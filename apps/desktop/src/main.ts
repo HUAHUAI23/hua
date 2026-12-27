@@ -64,6 +64,7 @@ import { WELCOME_IPC, needsWelcome, type WelcomeNotice } from './welcome-api.ts'
 import { connectDesktopWelcome, type DesktopWelcomeBackend } from './welcome-backend.ts'
 import { DesktopUpdateJournal } from './update-journal.ts'
 import { DesktopUpdatePreparationError } from './update-error.ts'
+import { optionalDownloadPrompt, optionalRestartPrompt } from './optional-update.ts'
 import { DesktopUpdateSchedule, resolveDesktopUpdateScheduleConfig } from './update-schedule.ts'
 import { desktopUpdateErrorSummary, presentDesktopUpdate } from './update-presentation.ts'
 import { desktopErrorState } from './startup-error.ts'
@@ -783,11 +784,16 @@ async function main(): Promise<void> {
     let shown = updateErrors.get(state)
     if (shown === undefined) {
       const handoffFailed = state.failedOperation === 'install' && shellInstallerOwnsQuit
+      const page = state.invalidManifest || (state.failedOperation === 'install' && !state.preparationFailure && !state.missingBytes)
+        ? updates.downloadPage : undefined
       shown = ordinaryMessageBox({ type: 'error', title: locale.messages.updateFailedTitle,
         message: handoffFailed && !recovery.active ? locale.messages.updateIncomplete : desktopUpdateErrorSummary(state, locale.messages),
-        ...(handoffFailed ? { buttons: [locale.messages.updateAcknowledge, locale.messages.mandatoryViewDownload], cancelId: 0 } : {}),
+        ...(handoffFailed ? { buttons: [locale.messages.updateAcknowledge, locale.messages.mandatoryViewDownload], cancelId: 0 }
+          : page ? { buttons: [locale.messages.mandatoryPage, locale.messages.updateClose], cancelId: 1 } : {}),
         technicalDetails: state.technicalDetails ?? state.message ?? '' }).then(async ({ response }) => {
-        if (handoffFailed && response === 1) await openDownloadPage()
+        if (handoffFailed) {
+          if (response === 1) await openDownloadPage()
+        } else if (page && response === 0) await shell.openExternal(page)
       })
       updateErrors.set(state, shown)
     }
@@ -844,6 +850,7 @@ async function main(): Promise<void> {
   const publishUpdate = (state: DesktopUpdateState): DesktopUpdateState => {
     updateJournal?.state(state)
     updateState = state
+    if (state.phase === 'available' && !updates.mandatory) queueMicrotask(offerOptionalUpdate)
     syncUpdateTiming(state)
     mandatoryUI?.sync()
     for (const window of BrowserWindow.getAllWindows()) {
@@ -963,14 +970,8 @@ async function main(): Promise<void> {
         if (isMandatory()) {
           if (!await mandatoryUI?.confirm(updates.state.version ?? '', active)) return false
         } else {
-          const ready = desktopUpdateReadyConfirmation(locale.messages, updates.state.version ?? '', process.platform)
-          const result = await updateDialog.show(parent, {
-            type: active ? 'warning' : 'info', title: locale.messages.updateTitle,
-            message: active ? locale.messages.updateActiveTasks : ready.message,
-            detail: active ? `${describeUpdateTasks(tasks, locale.messages)}\n\n${locale.messages.updateWaiting}` : ready.detail,
-            buttons: active ? [locale.messages.updateAfterTasks, locale.messages.updateLater] : [locale.messages.installAndRestart],
-            defaultId: 1, cancelId: 1,
-          })
+          const result = await updateDialog.show(parent,
+            optionalRestartPrompt(locale.messages, updates.state.version ?? '', process.platform, tasks))
           if (result.response !== 0 || isMandatory()) return false
         }
         if (active) {
@@ -1034,6 +1035,7 @@ async function main(): Promise<void> {
   }
 
   const updateSchedule = new DesktopUpdateSchedule(updates, resolveDesktopUpdateScheduleConfig(process.env))
+  const promptHistory = new UpdateState(app.getPath('userData'))
 
   const downloadUpdate = async (version: string, revision = updates.revision): Promise<DesktopUpdateState> => {
     void track('desktop_upgrade_click', {})
@@ -1308,8 +1310,15 @@ async function main(): Promise<void> {
   }
 
   let promptOperation: Promise<void> | undefined
+  function offerOptionalUpdate(): void {
+    const parent = currentDialogWindow()
+    if (!brand.updatesEnabled || quitting || promptOperation || updateDialog.isOpen || !parent?.isVisible() || parent.isMinimized()
+      || updates.state.phase !== 'available' || updates.optionalRelease === undefined) return
+    void openUpdatePrompt(false, true)
+  }
+
   /** Present check results only while their captured channel revision remains current. */
-  const openUpdatePrompt = (manual = false): Promise<void> => {
+  const openUpdatePrompt = (manual = false, automatic = false): Promise<void> => {
     if (!brand.updatesEnabled) return Promise.resolve()
     if (channelState?.error !== undefined) {
       return showConfigurationError()
@@ -1319,22 +1328,26 @@ async function main(): Promise<void> {
         updateDialog.focus()
         return Promise.resolve()
       }
+      const { version, phase } = updates.state
       const options = { type: 'info' as const, title: locale.messages.updateCheckTitle,
         message: updates.state.phase === 'downloading' ? locale.messages.updateDownloadInProgress : locale.messages.updateVerifying,
-        detail: updates.state.phase === 'downloading' ? locale.messages.updateDownloadDetail : '', buttons: [locale.messages.updateClose], cancelId: 0,
+        detail: phase === 'downloading' ? locale.messages.updateDownloadDetail : '',
+        buttons: phase === 'downloading' ? [locale.messages.updateClose, locale.messages.updateCancelDownload] : [locale.messages.updateClose],
+        cancelId: 0,
       }
-      return ordinaryMessageBox(options).then(() => {}).catch(async (error: unknown) => {
+      return ordinaryMessageBox(options).catch((error: unknown) => {
         console.error(error)
-        try { await dialog.showMessageBox(options) }
-        catch (nativeError) { console.error(nativeError) }
-      })
+        return dialog.showMessageBox(options)
+      }).then(({ response }) => {
+        if (response === 1 && version && phase === 'downloading') updates.cancelDownload(version)
+      }).catch((error: unknown) => { console.error(error) })
     }
     let failedOperation: 'check' | 'download' | 'install' = 'check'
     promptOperation ??= Promise.resolve().then(async () => {
       if (manual) updateJournal?.action('check-requested')
       if (isMandatory()) {
         mandatoryUI?.focus()
-        if (manual) await updateSchedule.check(true)
+        if (manual) mandatoryUI?.showCheckResult(await updateSchedule.check(true))
         return
       }
       let controller: AbortController | undefined
@@ -1370,13 +1383,16 @@ async function main(): Promise<void> {
           return
         }
         if (state.phase !== 'available' && !(state.phase === 'error' && state.failedOperation === 'download')) return
-        if (manual) {
-          const result = await ordinaryMessageBox({ title: locale.messages.updateCheckTitle,
-            message: formatDesktopMessage(locale.messages.updateAvailable, { version: state.version ?? '' }),
-            detail: locale.messages.updateDetail,
-            buttons: [locale.messages.updateDownload], cancelId: 1 })
-          if (result.response !== 0) return
-        }
+        const release = updates.optionalRelease
+        if (release && state.version === release.version) {
+          const first = await promptHistory.claimPrompt(release.version).catch((error: unknown) => {
+            console.error(error)
+            return false
+          })
+          if ((automatic && !first) || isQuitting() || revision !== updates.revision || updates.optionalRelease !== release) return
+        } else if (automatic) return
+        const result = await ordinaryMessageBox(optionalDownloadPrompt(locale.messages, state.version ?? '', release))
+        if (result.response !== 0) return
         if (!isMandatory() && state.version !== undefined) {
           controller?.abort()
           failedOperation = 'download'
@@ -1411,11 +1427,14 @@ async function main(): Promise<void> {
     if (!brand.updatesEnabled) return
     if (!quitting) void updateSchedule.check().catch((error: unknown) => { console.error(error) })
   }
-  powerMonitor.on('resume', automaticCheck)
+  const resumeCheck = (): void => {
+    if (brand.updatesEnabled && !quitting) void updateSchedule.resume().catch((error: unknown) => { console.error(error) })
+  }
+  powerMonitor.on('resume', resumeCheck)
   app.on('will-quit', () => {
     timing.dispose()
     updateSchedule.dispose()
-    powerMonitor.off('resume', automaticCheck)
+    powerMonitor.off('resume', resumeCheck)
     updates.dispose()
   })
 
@@ -1592,6 +1611,7 @@ async function main(): Promise<void> {
     browserGuests.bind(window, (guest, name) => shortcuts.attachGuest(window, guest, name))
     shortcuts.attach(window)
     window.on('focus', automaticCheck)
+    window.on('focus', offerOptionalUpdate)
     // Closing hides: the page and the Host keep running, and the next show resumes the same document.
     window.on('close', (event) => {
       if (quitting || shellInstallerOwnsQuit || sessionEnding) return
@@ -1878,9 +1898,9 @@ async function main(): Promise<void> {
   const exportRecovery = async (): Promise<void> => {
     const messages = locale.messages
     const text = await recoveryDiagnostic
-    if (!text) { await ordinaryMessageBox({ message: messages.reportUnavailable }); return }
-    const preview = await ordinaryMessageBox({ message: messages.recoveryExport, detail: text,
-      buttons: [messages.recoveryExport, messages.cancel], cancelId: 1 })
+    if (!text) { await ordinaryMessageBox({ message: messages.diagnosticUnavailable }); return }
+    const preview = await ordinaryMessageBox({ message: messages.diagnosticPreview, detail: messages.diagnosticLocal,
+      diagnosticJson: text, buttons: [messages.diagnosticSave, messages.cancel], cancelId: 1 })
     if (preview.response !== 0) return
     const result = await dialog.showSaveDialog({ defaultPath: 'hua-diagnostic.json' })
     if (!result.canceled && result.filePath) await writeFile(result.filePath, text, { mode: 0o600 })
@@ -1896,7 +1916,18 @@ async function main(): Promise<void> {
   showRecovery = async (original, error) => {
     const parent = currentDialogWindow()
     const repeated = launch.kind === 'pending' && launch.launches >= 2
-    if ((startupComplete && backendReady && !repeated) || !parent || parent.isDestroyed()) return dialog.showMessageBox(original)
+    if (!parent || parent.isDestroyed()) return dialog.showMessageBox(original)
+    if (startupComplete && backendReady && !repeated) {
+      const buttons = original.buttons ?? []
+      for (;;) {
+        const result = await dialog.showMessageBox({ ...original, buttons: [...buttons, locale.messages.recoveryExport] })
+        if (result.response !== buttons.length) return result
+        if (parent.isMinimized()) parent.restore()
+        parent.show()
+        parent.focus()
+        await exportRecovery().catch(async () => { await ordinaryMessageBox({ message: locale.messages.recoveryOperationFailed }) })
+      }
+    }
     parent.show()
     noteApplicationWindowShown()
     parent.focus()
@@ -1949,17 +1980,20 @@ async function main(): Promise<void> {
     mandatoryUI = new DesktopMandatoryUpdateWindow({
       overlays: updateOverlays,
       preload: fileURLToPath(new URL('./preload-mandatory.cjs', import.meta.url)), locale,
-      allowedPageOrigins: [], parent: () => mainWindow,
+      get allowedPageOrigins() { return updates.downloadPage ? [new URL(updates.downloadPage).origin] : [] },
+      parent: () => mainWindow,
       taskStatus: () => ({ taskStatus, waiting: timing.pending }),
-      policy: () => ({ blocking, checking: updates.state.phase === 'checking' }), update: () => updates.state,
+      policy: () => ({ blocking, checking: updates.state.phase === 'checking',
+        ...(updates.downloadPage ? { page: updates.downloadPage } : {}) }), update: () => updates.state,
       refresh: async () => {
         if (channelState?.error !== undefined) await showConfigurationError()
-        if (channelState?.error === undefined) await updateSchedule.check(true)
+        if (channelState?.error === undefined) mandatoryUI?.showCheckResult(await updateSchedule.check(true))
       },
+      cancelDownload: (version) => { updates.cancelDownload(version) },
       download: downloadUpdate, install: version => updates.install(version),
     })
   }
-  automaticCheck()
+  if (brand.updatesEnabled) updateSchedule.start()
   await reconcileBackend().catch(() => undefined)
   // Window lifecycle callbacks run while backend startup is pending.
   if (isQuitting() || recovery.active) return

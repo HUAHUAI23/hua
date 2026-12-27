@@ -12,7 +12,7 @@ document.getElementById('close').addEventListener('click', () => { respond(view.
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && view !== undefined) { event.preventDefault(); respond(view.cancelId) }
   if (event.key !== 'Tab') return
-  const controls = [...document.querySelectorAll('button:not(:disabled), details:not([hidden]) > summary, details[open]:not([hidden]) > pre')]
+  const controls = [...document.querySelectorAll('button:not(:disabled), #diagnostic-json:not([hidden]), details:not([hidden]) > summary, details[open]:not([hidden]) > pre')]
   if (controls.length === 0) { event.preventDefault(); return }
   const current = controls.indexOf(document.activeElement)
   const next = current < 0 ? (event.shiftKey ? controls.length - 1 : 0)
@@ -45,6 +45,10 @@ function render(state) {
   }
   document.getElementById('detail').textContent = state.detail
   document.getElementById('detail').hidden = state.detail === ''
+  const json = document.getElementById('diagnostic-json')
+  json.hidden = state.diagnosticJson === undefined
+  json.textContent = state.diagnosticJson ?? ''
+  json.scrollTop = 0
   document.getElementById('close').disabled = state.busyButton !== undefined
   document.getElementById('close').setAttribute('aria-label', state.closeLabel)
   document.getElementById('technical-details').hidden = state.technicalDetails === ''

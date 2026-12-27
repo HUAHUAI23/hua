@@ -1,13 +1,21 @@
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppUpdater } from 'electron-updater'
 import type { DesktopUpdateState } from '../src/ipc.ts'
+import { UpdateSpaceError } from '../src/update-space.ts'
 import { ClientReleaseError, type ReleaseDecision } from '../src/client-release.ts'
 import type { DesktopUpdateProvider } from '../src/updates/electron-updater/provider.ts'
 import { DesktopUpdateSchedule, resolveDesktopUpdateScheduleConfig } from '../src/update-schedule.ts'
 
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return { ...actual, rm: vi.fn(actual.rm) }
+})
 vi.mock('electron', () => ({ app: { isPackaged: false } }))
 vi.mock('electron-updater', () => ({ default: { autoUpdater: {} } }))
 const { DesktopUpdateCoordinator } = await import('../src/update-coordinator.ts')
@@ -118,6 +126,18 @@ describe('ordinary update polling', () => {
     expect(f.checkForUpdates).toHaveBeenCalledTimes(2)
   })
 
+  it('checks once on overdue resume when the monotonic clock paused during sleep', async () => {
+    const f = fixture()
+    f.schedule.start()
+    vi.setSystemTime(Date.now() + 29_999)
+    await f.schedule.resume()
+    expect(f.checkForUpdates).not.toHaveBeenCalled()
+    vi.setSystemTime(Date.now() + 1)
+    await f.schedule.resume()
+    await f.schedule.resume()
+    expect(f.checkForUpdates).toHaveBeenCalledOnce()
+  })
+
   it('ignores wall-clock changes and lets policy arrival bypass the automatic deadline silently', async () => {
     const f = fixture()
     await f.schedule.check()
@@ -183,6 +203,8 @@ describe('ordinary update polling', () => {
 })
 
 function manifestFixture(mandatory = false) {
+  const pending = mkdtempSync(join(tmpdir(), 'hua-update-pending-'))
+  cleanup.push(() => { rmSync(pending, { recursive: true, force: true }) })
   const file = import.meta.filename
   const bytes = readFileSync(file)
   const release = {
@@ -192,12 +214,18 @@ function manifestFixture(mandatory = false) {
   }
   const check = vi.fn<() => Promise<ReleaseDecision>>()
     .mockResolvedValue({ kind: mandatory ? 'mandatory' : 'optional', release })
+  class Token {
+    cancelled = false
+    cancel() { this.cancelled = true }
+  }
+  const token = new Token()
+  const space = vi.fn<(operation: number | 'install') => Promise<void>>().mockResolvedValue(undefined)
   class Updater extends EventEmitter {
     clientPromise!: Promise<DesktopUpdateProvider>
-    downloadedUpdateHelper = { file, clear: vi.fn() }
+    downloadedUpdateHelper = { get file() { return file }, cacheDirForPendingUpdate: pending, clear: vi.fn() }
     createProviderRuntimeOptions() { return { platform: 'win32', isUseMultipleRangeRequest: false } }
     async checkForUpdates() {
-      return { isUpdateAvailable: true, updateInfo: await (await this.clientPromise).getLatestVersion() }
+      return { cancellationToken: token, isUpdateAvailable: true, updateInfo: await (await this.clientPromise).getLatestVersion() }
     }
 
     downloadUpdate = vi.fn(async () => { this.emit('update-downloaded', release) })
@@ -206,10 +234,10 @@ function manifestFixture(mandatory = false) {
   const updater = new Updater()
   const publish = vi.fn((state: DesktopUpdateState) => state)
   const coordinator = new DesktopUpdateCoordinator(publish, async () => true, updater as object as AppUpdater,
-    () => true, () => '1.0.0', undefined, 'stable', undefined, check)
+    () => true, () => '1.0.0', undefined, 'stable', undefined, check, undefined, space)
   const schedule = new DesktopUpdateSchedule(coordinator, { intervalMs: 10_000, maxBackoffMs: 40_000, jitter: 0 })
   cleanup.push(() => { schedule.dispose(); coordinator.dispose() })
-  return { schedule, coordinator, updater, check, release, publish }
+  return { schedule, coordinator, updater, check, release, publish, token, space }
 }
 
 describe('signed manifest polling after a download attempt', () => {
@@ -271,9 +299,9 @@ describe('ordinary update polling disposal', () => {
 
 describe('ordinary update polling configuration', () => {
   it('resolves defaults and supports an explicit interval longer than the default backoff cap', () => {
-    expect(resolveDesktopUpdateScheduleConfig({})).toEqual({ intervalMs: 600_000, maxBackoffMs: 21_600_000, jitter: 0.2 })
+    expect(resolveDesktopUpdateScheduleConfig({})).toEqual({ intervalMs: 21_600_000, maxBackoffMs: 21_600_000, jitter: 0 })
     expect(resolveDesktopUpdateScheduleConfig({ DSH_DESKTOP_UPDATE_CHECK_INTERVAL_MS: '28800000' }))
-      .toEqual({ intervalMs: 28_800_000, maxBackoffMs: 28_800_000, jitter: 0.2 })
+      .toEqual({ intervalMs: 28_800_000, maxBackoffMs: 28_800_000, jitter: 0 })
   })
 
   it.each([
@@ -283,4 +311,134 @@ describe('ordinary update polling configuration', () => {
   ])('rejects invalid %s=%s at configuration load', (suffix, value) => {
     expect(() => resolveDesktopUpdateScheduleConfig({ [`DSH_DESKTOP_UPDATE_CHECK_${suffix}`]: value })).toThrow()
   })
+})
+
+it('keeps the last signed decision and reports a rejected manifest only to the caller', async () => {
+  const f = manifestFixture(true)
+  const available = await f.coordinator.check()
+  f.check.mockRejectedValue(new ClientReleaseError('HUA_UPDATE_MANIFEST_INVALID'))
+  for (const manual of [false, true]) {
+    expect(await f.coordinator.check(manual)).toMatchObject({ invalidManifest: true })
+    expect(f.coordinator.state).toBe(available)
+    expect(f.coordinator.mandatory).toBe(true)
+  }
+  expect(f.publish).toHaveBeenCalledOnce()
+})
+
+it('honors cancellation during artifact verification without progress events', async () => {
+  const f = manifestFixture(true)
+  const { version } = f.release
+  await f.coordinator.check()
+  const helper = f.updater.downloadedUpdateHelper
+  const path = join(helper.cacheDirForPendingUpdate, 'installer.exe')
+  writeFileSync(path, 'installer')
+  vi.spyOn(helper, 'file', 'get').mockImplementationOnce(() => {
+    f.coordinator.cancelDownload(version)
+    return import.meta.filename
+  })
+  expect(await f.coordinator.download(version)).toEqual({ phase: 'available', version })
+  expect(f.token.cancelled).toBe(true)
+  expect(helper.clear).toHaveBeenCalledOnce()
+  expect(existsSync(path)).toBe(false)
+  expect(f.publish).not.toHaveBeenCalledWith(expect.objectContaining({ phase: 'ready' }))
+  await expect(f.coordinator.install(version)).rejects.toThrow('not ready')
+})
+
+it('reports a locked pending file after silent helper cleanup and retains the checked release', async () => {
+  const f = manifestFixture(true)
+  const { version } = f.release
+  const helper = f.updater.downloadedUpdateHelper
+  const path = join(helper.cacheDirForPendingUpdate, 'partial.exe')
+  await f.coordinator.check()
+  f.updater.downloadUpdate.mockImplementationOnce(async () => {
+    writeFileSync(path, 'partial')
+    f.coordinator.cancelDownload(version)
+  })
+  vi.mocked(rm).mockRejectedValueOnce(Object.assign(new Error('locked'), { code: 'EPERM', path }))
+  const state = await f.coordinator.download(version)
+  expect(state).toMatchObject({ phase: 'error', version, failedOperation: 'download', downloadFailure: 'permission' })
+  expect(state.technicalDetails).toContain(path)
+  expect(helper.clear).toHaveBeenCalledOnce()
+  expect(readFileSync(path, 'utf8')).toBe('partial')
+  expect(f.coordinator.mandatory).toBe(true)
+  expect((await f.coordinator.download(version)).phase).toBe('ready')
+  expect(f.check).toHaveBeenCalledOnce()
+})
+
+it.each(['download', 'install'] as const)('reports failed cleanup after %s verification and requires a new download', async (stage) => {
+  const f = manifestFixture(true)
+  const { version, length } = f.release
+  const helper = f.updater.downloadedUpdateHelper
+  const path = join(helper.cacheDirForPendingUpdate, 'installer.exe')
+  const valid = readFileSync(helper.file)
+  vi.spyOn(helper, 'file', 'get').mockReturnValue(path)
+  await f.coordinator.check()
+  if (stage === 'install') {
+    writeFileSync(path, valid)
+    expect((await f.coordinator.download(version)).phase).toBe('ready')
+  }
+  writeFileSync(path, Buffer.alloc(length))
+  vi.mocked(rm).mockRejectedValueOnce(Object.assign(new Error('locked'), { code: 'EPERM', path }))
+  const state = await f.coordinator[stage](version)
+  expect(state).toMatchObject({ phase: 'error', failedOperation: 'download', downloadFailure: 'permission' })
+  expect(state.invalidArtifact).toBeUndefined()
+  expect(state.technicalDetails).toContain(path)
+  expect(helper.clear).toHaveBeenCalledOnce()
+  expect(existsSync(path)).toBe(true)
+  expect(f.coordinator.mandatory).toBe(true)
+  await expect(f.coordinator.install(version)).rejects.toThrow('not ready')
+  expect(f.updater.quitAndInstall).not.toHaveBeenCalled()
+  expect(await f.coordinator.download(version)).toMatchObject({ invalidArtifact: true })
+  expect(existsSync(path)).toBe(false)
+  writeFileSync(path, valid)
+  expect((await f.coordinator.download(version)).phase).toBe('ready')
+})
+
+it('cancels a transfer, clears pending bytes and retries with a fresh token', async () => {
+  const f = manifestFixture(true)
+  const { version } = f.release
+  await f.coordinator.check()
+  f.updater.downloadUpdate.mockImplementationOnce(async () => {
+    f.coordinator.cancelDownload('stale')
+    expect(f.token.cancelled).toBe(false)
+    f.coordinator.cancelDownload(version)
+    throw new Error('cancelled')
+  })
+  expect(await f.coordinator.download(version)).toEqual({ phase: 'available', version })
+  expect(f.token.cancelled).toBe(true)
+  expect(f.updater.downloadedUpdateHelper.clear).toHaveBeenCalledOnce()
+  expect(f.coordinator.mandatory).toBe(true)
+  expect((await f.coordinator.download(version)).phase).toBe('ready')
+  expect(f.updater.downloadUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ cancelled: false }))
+})
+
+it('checks signed length before transfer and preserves the installer when backup space runs out', async () => {
+  const f = manifestFixture()
+  const { version, length } = f.release
+  await f.coordinator.check()
+  f.space.mockRejectedValueOnce(new UpdateSpaceError(1))
+  expect(await f.coordinator.download(version)).toMatchObject({ failedOperation: 'download', missingBytes: 1 })
+  expect(f.space).toHaveBeenCalledWith(length)
+  expect(f.updater.downloadUpdate).not.toHaveBeenCalled()
+  await f.coordinator.download(version)
+  f.space.mockRejectedValueOnce(new UpdateSpaceError(123))
+  expect(await f.coordinator.install(version)).toMatchObject({ failedOperation: 'install', missingBytes: 123 })
+  expect(f.space).toHaveBeenLastCalledWith('install')
+  expect(f.updater.quitAndInstall).not.toHaveBeenCalled()
+  await f.coordinator.install(version)
+  expect(f.updater.quitAndInstall).toHaveBeenCalledOnce()
+  expect(f.updater.downloadUpdate).toHaveBeenCalledOnce()
+})
+
+it('keeps repeated checksum failures retryable without reprompting on automatic checks', async () => {
+  const f = manifestFixture()
+  await f.coordinator.check()
+  f.updater.downloadUpdate.mockRejectedValue(Object.assign(new Error('checksum'), { code: 'ERR_CHECKSUM_MISMATCH' }))
+  for (let attempt = 0; attempt < 2; attempt++) {
+    expect(await f.coordinator.download(f.release.version)).toMatchObject({ invalidArtifact: true })
+  }
+  f.publish.mockClear()
+  await f.coordinator.check()
+  expect(f.publish).not.toHaveBeenCalled()
+  expect(f.updater.downloadUpdate).toHaveBeenCalledTimes(2)
 })

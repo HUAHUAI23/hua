@@ -297,7 +297,7 @@ it('does not attempt to reveal an unavailable report', async () => {
   stopped.resolve(undefined)
   await recovery.report(new Error('fatal'), 'host')
   expect(operations.revealReport).not.toHaveBeenCalled()
-  expect(operations.show.mock.calls[0]![0].buttons).not.toContain(operations.messages().getDiagnosticReport)
+  expect(operations.show.mock.calls[0]![0].buttons).not.toContain(operations.messages().openLogFolder)
   expect(operations.show.mock.calls[0]![0].detail).toContain(operations.messages().reportUnavailable)
 })
 
@@ -322,7 +322,7 @@ it.each(['pending', 'failed'] as const)('keeps the recovery failure visible when
     const last = operations.show.mock.calls[2]![0]
     expect(last.message).toBe(operations.messages().recoveryOperationFailed)
     expect(last.detail).toContain('profile is read-only')
-    if (state === 'failed') expect(last.buttons).not.toContain(operations.messages().getDiagnosticReport)
+    if (state === 'failed') expect(last.buttons).not.toContain(operations.messages().openLogFolder)
     expect(last.detail).toContain(state === 'pending' ? operations.messages().reportPending : operations.messages().reportUnavailable)
     expect(operations.revealReport).not.toHaveBeenCalled()
     expect(operations.writeReport).toHaveBeenCalledOnce()

@@ -59,3 +59,41 @@ it('offers actionable filesystem recovery without exposing paths in the indicato
     }
   }
 })
+
+it('shows localized update recovery and rounds the missing space up to MiB', () => {
+  const failures: DesktopUpdateState[] = [
+    { phase: 'error', failedOperation: 'check' },
+    { phase: 'error', failedOperation: 'check', invalidManifest: true },
+    { phase: 'error', failedOperation: 'download', message: 'ETIMEDOUT' },
+    { phase: 'error', failedOperation: 'download', invalidArtifact: true },
+    { phase: 'error', failedOperation: 'download', downloadFailure: 'space' },
+    { phase: 'error', failedOperation: 'install', missingBytes: 1024 ** 2 + 1 },
+    { phase: 'error', failedOperation: 'install' },
+  ]
+  expect([en, zh].map(messages => [
+    messages.updateCancelDownload, ...failures.map(state => desktopUpdateErrorSummary(state, messages)),
+  ])).toMatchInlineSnapshot(`
+    [
+      [
+        "Cancel download",
+        "Temporarily unable to check for updates. Try again later.",
+        "The update information failed security verification.",
+        "Download interrupted. Check your connection and try again.",
+        "The update package failed verification and was deleted. Try downloading it again.",
+        "Not enough disk space to download the update. Free up space, then retry.",
+        "Free up another 2 MiB and try again.",
+        "The update did not finish. Try again later.",
+      ],
+      [
+        "取消下载",
+        "暂时无法检查更新，请稍后重试。",
+        "更新信息未通过安全校验。",
+        "下载中断，请检查网络连接后重试。",
+        "更新包未通过校验，已删除。请重新下载。",
+        "磁盘空间不足，无法下载更新。请释放空间后重试。",
+        "还需释放 2 MiB 磁盘空间，请释放后重试。",
+        "更新没有完成，请稍后重试。",
+      ],
+    ]
+  `)
+})

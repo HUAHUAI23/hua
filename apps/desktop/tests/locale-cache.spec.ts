@@ -29,7 +29,7 @@ it('uses the confirmed Japanese language for recovery before Host settings are a
   const cached = readDesktopLocaleCache(directory)
   const locale = cached === undefined ? resolveDesktopStartupLocale(null, ['en-US']) : resolveDesktopLocale(cached)
   expect(locale.id).toBe('ja')
-  expect(locale.messages.getDiagnosticReport).toBe('診断レポートを取得')
+  expect(locale.messages.openLogFolder).toBe('ログフォルダーを開く')
 })
 
 it.each(SHIPPED_LOCALE_IDS)('restores the confirmed shipped language %s before Host settings are available', (id) => {
@@ -38,7 +38,7 @@ it.each(SHIPPED_LOCALE_IDS)('restores the confirmed shipped language %s before H
   writeDesktopLocaleCache(directory, selected.id)
   const cached = readDesktopLocaleCache(directory)
   expect(cached).toBe(selected.id)
-  expect(resolveDesktopLocale(cached!).messages.getDiagnosticReport).toBe(selected.messages.getDiagnosticReport)
+  expect(resolveDesktopLocale(cached!).messages.openLogFolder).toBe(selected.messages.openLogFolder)
 })
 
 it.each(['', 'it', '{invalid'])('falls back to system language for an invalid cache: %s', (value) => {

@@ -124,6 +124,22 @@ async function main() {
       assert.equal((await f.coordinator.check()).version, '1.0.1-nightly.2')
       await assert.rejects(f.coordinator.download('1.0.1-nightly.1'), /stale/)
     })
+    await scenario('cancel-pending-download-and-retry', async () => {
+      const f = await fixture('hold-download')
+      const { version } = await f.coordinator.check()
+      const pending = f.coordinator.download(version)
+      await server.arrived()
+      try {
+        f.coordinator.cancelDownload(version)
+        assert.deepEqual(await pending, { phase: 'available', version })
+        assert.equal(f.updater.installerPath, null)
+        const cache = await readdir(join(f.directory, 'cache'), { recursive: true })
+        assert.ok(!cache.some(file => file.endsWith('.exe') || file.endsWith('update-info.json')))
+      } finally { server.release() }
+      server.select('healthy')
+      assert.equal((await f.coordinator.download(version)).phase, 'ready')
+      assert.equal(f.installations.length, 0)
+    })
     await scenario('user-download-progress-hash-and-separate-install', async () => {
       const f = await fixture('hold-download')
       const before = server.requests.length
@@ -309,6 +325,7 @@ async function main() {
         locale: resolveDesktopLocale('zh-CN'), allowedPageOrigins: ['https://downloads.example.com'],
         parent: () => parent, policy, update: () => f.coordinator.state,
         refresh: async () => { await f.coordinator.check(true); modal.sync() },
+        cancelDownload: version => f.coordinator.cancelDownload(version),
         download: async version => { const pending = f.coordinator.download(version); await Promise.resolve(); modal.sync();
           const state = await pending; modal.sync();
           return state.phase === 'ready' ? f.coordinator.install(version) : state },

@@ -4,12 +4,13 @@ import { Menu, Toast, IconWarningOutlineRegular, IconLoadingOutlineRegular, Icon
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { DesktopChannelSnapshot, DesktopChannelSource } from './desktop-channel-source.ts'
 import type { DesktopUpdateChannel } from '../types.ts'
+import { NightlyConfirmation } from './CurrentVersionRow.tsx'
 import css from './DesktopChannelRow.module.css'
 
 /** Framework-bound shell state and explicit selection action. */
 export interface DesktopChannelRowInjected {
   hooks: { channel: DesktopChannelSource['store'] }
-  select(channel: DesktopUpdateChannel): Promise<void>
+  select(channel: DesktopUpdateChannel, confirmNightly?: boolean): Promise<void>
 }
 
 /**
@@ -21,11 +22,15 @@ export function DesktopChannelRow({ useChannel, select, t }:
   PropsRuntime<'settings.general.group.updates.item'> & PropsLocale<'settings'> & InjectFace<DesktopChannelRowInjected>) {
   const { state, failed, pending } = useChannel(value => value)
   const [open, setOpen] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const dismiss = useCallback(() => { setConfirming(false) }, [])
+  const confirmUnlock = useCallback(() => { setConfirming(false); void select('nightly', true) }, [select])
   const closeMenu = useCallback((): void => { setOpen(false) }, [])
   const selectChannel = useCallback((id: string): void => {
     setOpen(false)
-    void select(id as DesktopUpdateChannel)
-  }, [select])
+    if (id === 'nightly' && !state?.unlocked) setConfirming(true)
+    else void select(id as DesktopUpdateChannel)
+  }, [select, state])
   const busy = pending !== undefined || state?.changing === true
   const channel = pending ?? state?.channel
   return <div className={css.row} role="group" aria-label={t('desktop.channel.title')}>
@@ -36,16 +41,17 @@ export function DesktopChannelRow({ useChannel, select, t }:
     </div>
     <Menu open={open} onClose={closeMenu} portal align="end"
       selectedId={channel ?? ''}
-      items={[{ id: 'stable', label: t('desktop.channel.stable') }, { id: 'develop', label: t('desktop.channel.develop') },
-        ...(state?.unlocked === true ? [{ id: 'nightly', label: t('desktop.channel.nightly') }] : [])]}
+      items={[{ id: 'stable', label: t('desktop.channel.stable') }, { id: 'nightly', label: t('desktop.channel.nightly') }]}
       onSelect={selectChannel}
       anchor={<button type="button" className={css.selector} disabled={busy || state === undefined}
         aria-busy={busy} aria-label={t('desktop.channel.title')} aria-haspopup="menu" aria-expanded={open}
         onClick={() => { setOpen(!open) }}>
-        {channel === undefined || channel === null
+        {channel === undefined || channel === null || channel === 'develop'
           ? t('desktop.channel.unavailable') : t(`desktop.channel.${channel}`)}
         {busy ? <IconLoadingOutlineRegular className={css.spinner} /> : <IconChevronDownOutlineRegular className={css.chevron} />}
       </button>} />
+    <NightlyConfirmation t={t} confirming={confirming && !busy} dismiss={dismiss}
+      confirmUnlock={confirmUnlock} />
   </div>
 }
 

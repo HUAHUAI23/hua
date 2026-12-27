@@ -65,6 +65,9 @@ export interface DesktopUpdateState {
   /** Main-owned preparation cause; UI wording is selected by the active locale. */
   readonly preparationFailure?: DesktopUpdatePreparationFailureKind
   /** Current filesystem failure, independent of previous cache cleanup attempts. */
+  readonly missingBytes?: number
+  readonly invalidManifest?: boolean
+  readonly invalidArtifact?: boolean
   readonly downloadFailure?: 'space' | 'permission' | 'busy'
 }
 

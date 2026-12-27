@@ -81,7 +81,7 @@ export class DesktopFatalRecovery {
         ? [messages.exitApplication, messages.restartApplication]
         : [messages.exitApplication, messages.restartApplication, messages.disableThirdPartyPlugins]
       const reportButton = this.reportState.kind === 'failed' ? undefined : buttons.length
-      if (reportButton !== undefined) buttons.push(messages.getDiagnosticReport)
+      if (reportButton !== undefined) buttons.push(messages.openLogFolder)
       const result = await this.operations.show({
         type: 'error',
         title: messages.startupFailed,
