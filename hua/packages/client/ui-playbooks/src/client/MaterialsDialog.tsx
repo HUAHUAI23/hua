@@ -22,26 +22,17 @@ export function MaterialsDialog({ actions, navigate, view, onOpenSource, onOpenM
 }) {
   const steps = view.method.stages.reduce((count, stage) => count + stage.steps.length, 0)
   const episodic = view.method.stages.filter(stage => stage.episodic)
-  // 方法快照没有题材字段，按阶段和步骤声明的写作目标决定入口。
-  const goals = view.method.stages.flatMap(stage => [
-    stage.title, stage.deliverable, stage.instruction, ...stage.steps.flatMap(step => [step.title, step.instruction]),
-  ]).join(' ')
-  const cast = /人物|角色|主角|配角|\b(?:characters?|cast|protagonists?)\b/iu.test(goals)
-  const bible = cast || /设定|场景|道具|世界观|\b(?:settings?|locations?|scenes?|props?|worldbuilding)\b/iu.test(goals)
   const assets = useQuery({
     queryKey: ['hua', 'playbooks', 'materials', view.scope],
-    enabled: bible,
     refetchOnMount: 'always',
     queryFn: () => actions.listStoryAssets(view.scope),
   })
   function collection(people: boolean) {
     const entries = assets.data?.filter(item => (item.type === 'character') === people)
+    if (!entries?.length) return null
     return <details className={styles.materialGroup}>
       <summary>{t(people ? 'characterStage' : 'storyBible')}</summary>
-      {assets.isError ? <p role="alert">{t('materialsError')} <Button onClick={retry}>{t('retry')}</Button></p>
-        : !entries ? <p role="status">{t('detailLoading')}</p>
-        : !entries.length ? <p className={styles.muted}>{t('materialsEmpty')}</p>
-        : entries.map(item => <div key={item.refKey}>
+      {entries.map(item => <div key={item.refKey}>
           <strong>{item.name}</strong>
           {item.type !== 'character' && <small> · {t(item.type === 'scene' ? 'storyScene' : 'storyProp')}</small>}
           {item.description && <p>{item.description}</p>}
@@ -81,8 +72,10 @@ export function MaterialsDialog({ actions, navigate, view, onOpenSource, onOpenM
           </div>
         </div>)}
       </details>}
-      {cast && collection(true)}
-      {bible && collection(false)}
+      {assets.isLoading && <p role="status">{t('detailLoading')}</p>}
+      {assets.isError && <p role="alert">{t('materialsError')} <Button onClick={retry}>{t('retry')}</Button></p>}
+      {collection(true)}
+      {collection(false)}
     </Dialog>
   )
 }

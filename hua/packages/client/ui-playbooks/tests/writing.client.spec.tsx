@@ -765,7 +765,7 @@ describe('位置与资料', () => {
     const dialog = within(await screen.findByRole('dialog', { name: zh.materials }))
     fireEvent.click(dialog.getByText(zh.episodeStructure))
     expect(dialog.getByText(/标题 2/)).toBeTruthy()
-    fireEvent.click(dialog.getByText(zh.characterStage))
+    fireEvent.click(await dialog.findByText(zh.characterStage))
     expect(await dialog.findByText('信使')).toBeTruthy()
     fireEvent.click(dialog.getByText(zh.storyBible))
     expect(dialog.getByText('灯塔')).toBeTruthy()
@@ -781,14 +781,31 @@ describe('位置与资料', () => {
     expect(await screen.findByText('稿件 1')).toBeTruthy()
   })
 
-  it('没有人物和分集的写作方法不展示故事入口', async () => {
+  it('方法未提人物时也按故事资产展示人物入口', async () => {
     const step = STAGED_METHOD.stages[0]!.steps[0]!
     const method = { ...STAGED_METHOD, stages: [{ ...STAGED_METHOD.stages[0]!, steps: [step] }], delivery: at.outline }
-    const { open } = setup({ method, episodes: 1 })
+    const { open, actions } = setup({ method, episodes: 1 })
+    vi.spyOn(actions, 'listStoryAssets').mockResolvedValue([
+      { type: 'character', name: '阿明', refKey: 'char-1', description: null },
+    ])
     await open()
     fireEvent.click(button(zh.materials))
     const dialog = within(await screen.findByRole('dialog', { name: zh.materials }))
+    expect(await dialog.findByText(zh.characterStage)).toBeTruthy()
     expect(dialog.queryByText(zh.episodeStructure)).toBeNull()
+    expect(dialog.queryByText(zh.storyBible)).toBeNull()
+  })
+
+  it('方法提及人物但故事资产为空时隐藏两个入口', async () => {
+    const { open, actions } = setup()
+    const list = vi.spyOn(actions, 'listStoryAssets')
+    await open()
+    fireEvent.click(button(zh.materials))
+    const dialog = within(await screen.findByRole('dialog', { name: zh.materials }))
+    await waitFor(() => {
+      expect(list).toHaveBeenCalled()
+      expect(dialog.queryByText(zh.detailLoading)).toBeNull()
+    })
     expect(dialog.queryByText(zh.characterStage)).toBeNull()
     expect(dialog.queryByText(zh.storyBible)).toBeNull()
   })
