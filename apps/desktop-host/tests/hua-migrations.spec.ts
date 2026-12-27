@@ -1,0 +1,84 @@
+/** Startup must stop before profile loading, even for a failure late in the migration list. */
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { inspect } from 'node:util'
+import { loadProfileDirectory } from '@deepseek-ai/dsh-app-boot'
+import { afterEach, assert, beforeEach, expect, it, vi } from 'vitest'
+import { HuaProfileStartupError, loadDesktopProfile } from '../src/hua-profile.ts'
+
+vi.mock('@deepseek-ai/dsh-app-boot', () => ({ loadProfileDirectory: vi.fn() }))
+
+let home: string
+let file: string
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), 'hua-startup-'))
+  file = join(home, 'hua.db')
+  vi.stubEnv('HUA_HOME', home)
+  vi.stubEnv('DSH_CLIENT_VERSION', '0.5.0-beta.1')
+})
+afterEach(() => {
+  vi.unstubAllEnvs()
+  vi.clearAllMocks()
+  rmSync(home, { recursive: true, force: true })
+})
+
+it('reports a missing Hua bundle as a profile failure before loading the profile', async () => {
+  vi.doMock('@hua/hua-base/migrations', () => {
+    throw Object.assign(new Error("Cannot find package '@hua/hua-base'"), { code: 'ERR_MODULE_NOT_FOUND' })
+  })
+  try {
+    const failure = await loadDesktopProfile(join(home, 'hua'), 'anchor').catch((error: unknown) => error)
+    assert.instanceOf(failure, HuaProfileStartupError)
+    expect(failure.failureKind).toBe('hua-profile')
+    expect(failure.message).toContain('@hua/hua-base')
+    expect(inspect(failure.cause)).toContain('ERR_MODULE_NOT_FOUND')
+    expect(loadProfileDirectory).not.toHaveBeenCalled()
+  } finally {
+    vi.doUnmock('@hua/hua-base/migrations')
+  }
+})
+
+it('rolls back earlier modules and stops before loading the profile on migration failure', async () => {
+  const db = new DatabaseSync(file)
+  db.exec('CREATE TABLE asset_image_requests (original TEXT)')
+  db.close()
+  await expect(loadDesktopProfile(join(home, 'hua'), 'anchor')).rejects.toMatchObject({
+    failure: { failureKind: 'hua-data', code: 'HUA_DB_MIGRATION_FAILED', module: 'asset_image_requests', version: 1 },
+  })
+  expect(loadProfileDirectory).not.toHaveBeenCalled()
+  const check = new DatabaseSync(file, { readOnly: true })
+  try {
+    expect(check.prepare('SELECT * FROM hua_migrations').all()).toEqual([])
+    expect(check.prepare("SELECT name FROM sqlite_schema WHERE name='media_objects'").get()).toBeUndefined()
+  } finally {
+    check.close()
+  }
+})
+
+it('rejects a corrupt SQLite file before profile loading', async () => {
+  writeFileSync(file, 'corrupt database')
+  await expect(loadDesktopProfile(join(home, 'hua'), 'anchor')).rejects.toMatchObject({
+    failure: { failureKind: 'hua-data', code: 'HUA_DB_CORRUPT' },
+  })
+  expect(loadProfileDirectory).not.toHaveBeenCalled()
+})
+
+it('loads the Hua profile only after committing the tool migrations', async () => {
+  await loadDesktopProfile(join(home, 'hua'), 'anchor')
+  expect(loadProfileDirectory).toHaveBeenCalledWith('dsh', join(home, 'hua'), 'anchor')
+  const db = new DatabaseSync(file, { readOnly: true })
+  try {
+    expect(db.prepare("SELECT version FROM hua_migrations WHERE module='asset_image_requests'").get()).toMatchObject({ version: 1 })
+  } finally {
+    db.close()
+  }
+})
+
+it('does not open a Hua database for other profiles', async () => {
+  vi.stubEnv('DSH_CLIENT_VERSION', undefined)
+  await loadDesktopProfile(join(home, 'desktop'), 'anchor')
+  expect(loadProfileDirectory).toHaveBeenCalledWith('dsh', join(home, 'desktop'), 'anchor')
+  expect(() => new DatabaseSync(file, { readOnly: true })).toThrow()
+})

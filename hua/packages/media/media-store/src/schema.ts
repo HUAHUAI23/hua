@@ -54,3 +54,8 @@ export const MEDIA_MIGRATIONS: readonly ModuleMigration[] = [{
     db.exec('ALTER TABLE media_derivations ADD COLUMN times_ms TEXT')
   },
 }]
+
+export { migrateMediaReference } from './records.ts'
+
+/** 迁移旧附件引用时也要登记这张表，确保同步写入 outbox。 */
+export const MEDIA_REFERENCE_TABLE = { table: 'media_refs', entityType: 'media_ref' } as const

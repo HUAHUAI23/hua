@@ -1,0 +1,64 @@
+import type { ModuleMigration } from '@hua/db'
+
+/** Forward-only schema owned by the canvas module. */
+export const CANVAS_MIGRATIONS: readonly ModuleMigration[] = [{
+  version: 1,
+  up(session) {
+    session.exec(
+      'CREATE TABLE canvases (id TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL, project_id TEXT, session_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER);' +
+      'CREATE TABLE canvas_updates (canvas_id TEXT NOT NULL REFERENCES canvases(id), seq INTEGER NOT NULL, "update" BLOB NOT NULL, origin_json TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (canvas_id, seq));' +
+      'CREATE TABLE canvas_snapshots (canvas_id TEXT PRIMARY KEY NOT NULL REFERENCES canvases(id), state BLOB NOT NULL, state_vector BLOB NOT NULL, last_seq INTEGER NOT NULL, created_at INTEGER NOT NULL);' +
+      'CREATE INDEX canvases_project_updated ON canvases(project_id, updated_at DESC);',
+    )
+  },
+}, {
+  version: 2,
+  up(session) {
+    session.exec(`CREATE TABLE canvas_view_state (
+      canvas_id TEXT PRIMARY KEY NOT NULL REFERENCES canvases(id) ON DELETE CASCADE,
+      width INTEGER NOT NULL CHECK(width BETWEEN 280 AND 640),
+      mode TEXT NOT NULL CHECK(mode IN ('docked','floating','conversation','canvas','collapsed'))
+    )`)
+  },
+}, {
+  version: 3,
+  up(session) {
+    session.exec("ALTER TABLE canvas_updates ADD COLUMN changes_json TEXT NOT NULL DEFAULT '[]'")
+  },
+}, {
+  version: 4,
+  up(session) {
+    session.exec(`CREATE TABLE canvas_agent_calls (
+      canvas_id TEXT NOT NULL REFERENCES canvases(id) ON DELETE CASCADE,
+      session_id TEXT NOT NULL, call_id TEXT NOT NULL, PRIMARY KEY (canvas_id, session_id, call_id)
+    );
+    INSERT OR IGNORE INTO canvas_agent_calls
+      SELECT canvas_id, json_extract(origin_json, '$.sessionId'), json_extract(origin_json, '$.callId')
+      FROM canvas_updates WHERE json_valid(origin_json) AND json_extract(origin_json, '$.author') = 'agent'
+      AND json_type(origin_json, '$.sessionId') = 'text' AND json_type(origin_json, '$.callId') = 'text'`)
+  },
+}, {
+  version: 5,
+  up() {
+    // Existing Yjs records already decode. The module version fences readers without M2 support.
+  },
+}, {
+  version: 6,
+  up(session) {
+    session.exec(`CREATE TABLE canvas_plan_projections (
+      canvas_id TEXT NOT NULL REFERENCES canvases(id) ON DELETE CASCADE,
+      projection_key TEXT NOT NULL,
+      node_id TEXT NOT NULL,
+      document_id TEXT NOT NULL,
+      input_fingerprint TEXT NOT NULL,
+      projected_prompt TEXT,
+      output_json TEXT,
+      PRIMARY KEY (canvas_id, projection_key)
+    ); CREATE INDEX canvas_plan_projections_node ON canvas_plan_projections(canvas_id, node_id)`)
+  },
+}, {
+  version: 7,
+  up() {
+    // Pre-section groups need no rewrite. Older readers reject the new group config.
+  },
+}]

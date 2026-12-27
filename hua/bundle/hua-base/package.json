@@ -4,10 +4,15 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./migrations": {
+      "types": "./lib/types/migrations.d.ts",
+      "default": "./lib/types/migrations.js"
+    },
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
   "files": [
+    "lib/types",
     "cordis.patch.yml"
   ],
   "dsh": {
@@ -54,6 +59,7 @@
     "@hua/playbooks": "workspace:~",
     "@hua/style-profiles": "workspace:~",
     "@hua/prompt-packs": "workspace:~",
+    "@hua/reference-video-local": "workspace:~",
     "@hua/skills": "workspace:~",
     "@hua/preset-general": "workspace:~",
     "@hua/agent-kit": "workspace:~",

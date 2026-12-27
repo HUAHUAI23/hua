@@ -1,0 +1,62 @@
+/** 桌面 Host 在解析 profile 之前升级本机数据库。 */
+import { Config, HuaDatabase, resolveConfig, upgradeDatabase, type ModuleMigrations, type UpgradeReport } from '@hua/db'
+import { MEDIA_MIGRATIONS, MEDIA_REFERENCE_TABLE } from '@hua/media-store/migrations'
+import { ATTACHMENT_IMAGE_MIGRATIONS } from '@hua/attachments-media/migrations'
+import { STORY_ASSET_MIGRATIONS } from '@hua/story-assets/migrations'
+import { ENTITLEMENT_MIGRATIONS } from '@hua/entitlement/migrations'
+import { CANVAS_MIGRATIONS } from '@hua/canvas-yjs/migrations'
+import { PROMPT_PRESET_MIGRATIONS } from '@hua/prompt-presets/migrations'
+import { PROMPT_PACK_MIGRATIONS } from '@hua/prompt-packs/migrations'
+import { DOCUMENT_MIGRATIONS } from '@hua/documents/migrations'
+import { REFERENCE_VIDEO_MIGRATIONS } from '@hua/reference-video-local/migrations'
+import { migrations as KNOWLEDGE_MIGRATIONS } from '@hua/knowledge/migrations'
+import { CONNECTION_MIGRATIONS } from '@hua/connections/migrations'
+import { GEN_TASK_MIGRATIONS, LOCAL_TASK_MIGRATIONS } from '@hua/gen-tasks/migrations'
+import { USAGE_MIGRATIONS } from '@hua/usage/migrations'
+import { FLOW_MIGRATIONS } from '@hua/flows/migrations'
+import { COMPOSE_MIGRATIONS } from '@hua/compose/migrations'
+import { STYLE_PROFILE_MIGRATIONS } from '@hua/style-profiles/migrations'
+import { CHAIN_MIGRATIONS } from '@hua/chains/migrations'
+import { PLAYBOOK_MIGRATIONS } from '@hua/playbooks/migrations'
+import { ASSET_IMAGE_REQUEST_MIGRATIONS } from '@hua/tool-assets/migrations'
+
+export { HuaDbError } from '@hua/db'
+
+/** 媒体先于附件，文档先于剧本，任务表先于成片合成。包含首次会话才会加载的工具。 */
+export const HUA_MIGRATIONS: readonly ModuleMigrations[] = [
+  { module: 'media', migrations: MEDIA_MIGRATIONS },
+  { module: 'attachment_images', migrations: ATTACHMENT_IMAGE_MIGRATIONS },
+  { module: 'story_assets', migrations: STORY_ASSET_MIGRATIONS },
+  { module: 'entitlement', migrations: ENTITLEMENT_MIGRATIONS },
+  { module: 'canvas', migrations: CANVAS_MIGRATIONS },
+  { module: 'prompt_presets', migrations: PROMPT_PRESET_MIGRATIONS },
+  { module: 'prompt_packs', migrations: PROMPT_PACK_MIGRATIONS },
+  { module: 'documents', migrations: DOCUMENT_MIGRATIONS },
+  { module: 'reference_video', migrations: REFERENCE_VIDEO_MIGRATIONS },
+  { module: 'knowledge', migrations: KNOWLEDGE_MIGRATIONS },
+  { module: 'connections', migrations: CONNECTION_MIGRATIONS },
+  { module: 'gen_tasks', migrations: GEN_TASK_MIGRATIONS },
+  { module: 'local_tasks', migrations: LOCAL_TASK_MIGRATIONS },
+  { module: 'usage', migrations: USAGE_MIGRATIONS },
+  { module: 'flows', migrations: FLOW_MIGRATIONS },
+  { module: 'compose', migrations: COMPOSE_MIGRATIONS },
+  { module: 'style_profiles', migrations: STYLE_PROFILE_MIGRATIONS },
+  { module: 'chains', migrations: CHAIN_MIGRATIONS },
+  { module: 'playbooks', migrations: PLAYBOOK_MIGRATIONS },
+  { module: 'asset_image_requests', migrations: ASSET_IMAGE_REQUEST_MIGRATIONS },
+]
+
+/**
+ * 失败时关闭连接并向 Host 抛出原始错误。插件随后自行打开同一数据库。
+ * @param appVersion - 桌面构建版本，写入更新前备份的文件名。
+ * @returns 本次提交的迁移和备份位置。
+ */
+export function upgradeHuaDatabase(appVersion: string): UpgradeReport {
+  const database = HuaDatabase.open(resolveConfig(Config({})))
+  try {
+    database.registerBackupTable(MEDIA_REFERENCE_TABLE)
+    return upgradeDatabase(database, HUA_MIGRATIONS, appVersion)
+  } finally {
+    database.close()
+  }
+}
