@@ -132,7 +132,7 @@ function workbench(app: App, model: ReturnType<typeof scriptedModel>) {
   const createScript = async (episodes = 2) => {
     await app.resizeWindow(1440, 900)
     await app.openCanvas()
-    await panel(/^(Documents|文档)$/)
+    await app.openDocumentsPanel()
     await app.page.getByRole('button', { name: /^(New document|新建文档)$/ }).click()
     const documentForm = app.page.getByTestId('create-document-modal')
     await documentForm.getByLabel(/^(Title|标题)$/).fill('雨夜灯塔原文')
@@ -723,12 +723,12 @@ test('产品 profile 中新建作品、写作并采用，助手可用工作台�
     await chooseEpisode(1)
     await expect(primary(/^(Go to: |查看：)/)).toBeVisible()
 
-    // 「制作」入口在画布标题栏，按作品和分集打开「本集资产」分区。
-    await app.reopenCanvas()
-    await page.getByTestId('canvas-production').click()
-    const production = page.getByTestId('canvas-production-dialog')
+    // 从作品列表按作品和分集打开「本集资产」分区。
+    await page.getByTestId('script-detail-back').click()
+    await page.getByTestId('writing-episodes').click()
+    const production = page.getByTestId('writing-episodes-dialog')
     await expect(production.getByTestId('production-work')).toContainText(title)
-    await shot('canvas-production')
+    await shot('writing-episodes')
     await production.locator('[data-episode-stage="episode_assets"]').click()
     const section = page.locator('.react-flow__node').filter({ has: page.locator('[data-group-header="true"]') })
     await expect(page.getByTestId('episode-stage-bar')).toBeVisible()

@@ -905,6 +905,11 @@ describe('ui-playbooks Cordis client plugin registration', () => {
     await waitFor(() => { expect(view.getByText('Plugin Seeded Script')).toBeTruthy() })
     expect(runtime.sessions.retainInfo(sessionId).getSnapshot().referenceCount).toBe(0)
 
+    const browse = vi.fn()
+    ctx.on('hua/documents/navigate', browse)
+    fireEvent.click(view.getByTestId('writing-documents'))
+    expect(browse).toHaveBeenCalledExactlyOnceWith({ scope })
+
     // 新建作品的原文来自 DOC Remote，粘贴的内容经它存为文档。
     const updated = vi.fn()
     ctx.on('hua/documents/client-updated', updated)
@@ -923,9 +928,9 @@ describe('ui-playbooks Cordis client plugin registration', () => {
     await waitFor(() => { expect(runtime.sessions.retainInfo(sessionId).getSnapshot().referenceCount).toBeGreaterThan(0) })
     fireEvent.click(view.getByTestId('script-detail-back'))
 
-    // 从画布的「制作」打开分镜视频，固定进入 Host 返回的分区。
-    fireEvent.click(await view.findByTestId('canvas-production'))
-    const production = within(await view.findByTestId('canvas-production-dialog'))
+    // 从文字创作的作品列表打开分镜视频，固定进入 Host 返回的分区。
+    fireEvent.click(await view.findByTestId('writing-episodes'))
+    const production = within(await view.findByTestId('writing-episodes-dialog'))
     await waitFor(() => { expect(production.getByTestId('production-work').textContent).toContain('Pasted') })
     await choose('production-work', 'Plugin Seeded Script')
     await waitFor(() => { expect(production.getByTestId('production-episode').textContent).toContain('Episode 2') })

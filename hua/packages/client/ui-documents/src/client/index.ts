@@ -1,5 +1,4 @@
-/** Client plugin registering the Hua Documents main panel and sidebar entry. */
-import { IconBrowseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+/** Client plugin registering the Hua Documents main panel. */
 import type {} from '@hua/canvas-yjs/remote'
 import type {} from '@hua/story-assets/remote'
 import documentsRemote from '@hua/documents/remote'
@@ -8,7 +7,6 @@ import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@hua/documents/types'
 import {
@@ -178,9 +176,9 @@ declare module '@deepseek-ai/cordis' {
      */
     'hua/documents/request-agent-sync'(request: DocumentAgentSyncRequest): Promise<DocumentAgentSyncResult> | undefined
     /**
-     * Open the Documents main panel focused on a specific document.
+     * Open a document or a workspace document list.
      * @mode emit
-     * @param target - Target document identifier and optional workspace scope.
+     * @param target - Document identifier or workspace scope to browse.
      */
     'hua/documents/navigate'(target: DocumentNavigateTarget): void
     /**
@@ -214,7 +212,7 @@ function unwrap<T>(result: RemoteResult<T>): T {
 }
 
 /**
- * Mount the `@hua/documents` remote, then register the Documents main panel and sidebar entry.
+ * Mount the `@hua/documents` remote, then register the Documents main panel.
  * @param ctx - Client Cordis context.
  * @returns Cleanup releasing mounted remote descriptors.
  */
@@ -297,12 +295,4 @@ function registerDocuments(ctx: Context): void {
     locale: NS,
     inject: () => ({ actions, queryClient }),
   }, DocumentsWorkspace))
-
-  ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
-    name: 'sidebar.panellist',
-    id: DOCUMENTS_PANEL_ID,
-    order: 7,
-    locale: NS,
-    label: () => ctx.locale.bind(NS)('panel'),
-  }, IconBrowseOutlineRegular))
 }

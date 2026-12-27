@@ -12,7 +12,6 @@ import type { DocumentsLocaleKey } from './locales.ts'
 import {
   documentsKeys,
   isDocumentVersionConflict,
-  isSameDocumentScope,
   mapDocumentErrorKey,
   resolveCanvasDocumentScope,
   useCanvasScopesQuery,
@@ -76,14 +75,21 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
   const [stalenessError, setStalenessError] = useState<string | undefined>()
   const [askingAgent, setAskingAgent] = useState(false)
 
-  const canvases = canvasesQuery.data ?? []
-  const activeScope = useMemo<DocumentScope | undefined>(() => {
-    if (selectedScope && canvases.some(canvas => isSameDocumentScope(resolveCanvasDocumentScope(canvas), selectedScope))) {
-      return selectedScope
+  const scopes = useMemo(() => {
+    const options = new Map<string, { scope: DocumentScope; label: string }>()
+    for (const canvas of canvasesQuery.data ?? []) {
+      const scope = resolveCanvasDocumentScope(canvas)
+      if (scope.kind === 'project') {
+        const key = `project:${scope.id}`
+        if (!options.has(key)) options.set(key, { scope, label: `${t('scopeProject')} · ${canvas.title}` })
+      }
+      // A canvas can still own documents created before it joined a project.
+      options.set(`canvas:${canvas.id}`, { scope: { kind: 'canvas', id: canvas.id }, label: canvas.title })
     }
-    const first = canvases[0]
-    return first ? resolveCanvasDocumentScope(first) : undefined
-  }, [canvases, selectedScope])
+    return options
+  }, [canvasesQuery.data, t])
+  const scopeKey = selectedScope ? `${selectedScope.kind}:${selectedScope.id}` : scopes.keys().next().value
+  const activeScope = scopeKey ? scopes.get(scopeKey)?.scope : undefined
 
   const listQuery = useDocumentsListQuery(
     actions,
@@ -107,6 +113,7 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
       setSearchQuery('')
       navigatedDocIdRef.current = target.documentId
       setSelectedDocumentId(target.documentId)
+      if (!target.documentId) return
       void queryClient.invalidateQueries({ queryKey: documentsKeys.content(target.documentId) })
       void queryClient.invalidateQueries({ queryKey: documentsKeys.staleness(target.documentId) })
     })
@@ -501,25 +508,20 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
             <select
               className={styles.scopeSelect}
               aria-label={t('scopeLabel')}
-              disabled={canvases.length === 0}
-              value={activeScope ? `${activeScope.kind}:${activeScope.id}` : ''}
+              disabled={scopes.size === 0}
+              value={activeScope ? scopeKey : ''}
               onChange={event => {
-                const target = canvases.find(canvas => `canvas:${canvas.id}` === event.target.value)
+                const target = scopes.get(event.target.value)
                 if (target) {
-                  setSelectedScope(resolveCanvasDocumentScope(target))
+                  setSelectedScope(target.scope)
                   setSelectedDocumentId(undefined)
                 }
               }}
             >
-              {canvases.length === 0 ? (
-                <option value="">{t('scopeEmpty')}</option>
-              ) : (
-                canvases.map(canvas => (
-                  <option key={canvas.id} value={`canvas:${canvas.id}`}>
-                    {canvas.title}
-                  </option>
-                ))
-              )}
+              {!activeScope && <option value="" disabled>{t(scopes.size ? 'scopeUnavailable' : 'scopeEmpty')}</option>}
+              {Array.from(scopes, ([key, option]) => (
+                <option key={key} value={key}>{option.label}</option>
+              ))}
             </select>
           </label>
 
@@ -550,8 +552,8 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
         </div>
       ) : !activeScope ? (
         <div className={styles.stateBox} data-testid="documents-no-scope">
-          <p className={styles.stateTitle}>{t('noScopeTitle')}</p>
-          <p className={styles.stateDescription}>{t('noScopeDescription')}</p>
+          <p className={styles.stateTitle}>{t(scopes.size ? 'scopeUnavailable' : 'noScopeTitle')}</p>
+          <p className={styles.stateDescription}>{t(scopes.size ? 'chooseScope' : 'noScopeDescription')}</p>
         </div>
       ) : (
         <div className={styles.body}>
