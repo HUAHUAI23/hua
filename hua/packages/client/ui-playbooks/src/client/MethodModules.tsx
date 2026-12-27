@@ -19,6 +19,7 @@ export function MethodModules({ method, t, onChange, selected, onSelect }: {
 }) {
   const [blocked, setBlocked] = useState(false)
   const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<'allModules' | 'usedModules' | 'unusedModules'>('allModules')
   const modules = method.modules ?? []
   const uses = (key: string) => method.stages.flatMap(stage => stage.steps.flatMap(step => {
     const fixed = step.modules?.includes(key)
@@ -66,7 +67,7 @@ export function MethodModules({ method, t, onChange, selected, onSelect }: {
         {formatMessage(t('moduleInUse'), { name: item.name, steps: references })}
         <button type="button" onClick={() => { setBlocked(false) }}>{t('closeWarning')}</button>
       </div>}
-      <input readOnly={!onChange} aria-label={t('kitModuleName')} placeholder={t('kitModuleName')} maxLength={200}
+      <input className={styles.moduleTitle} readOnly={!onChange} aria-label={t('kitModuleName')} placeholder={t('kitModuleName')} maxLength={200}
         value={item.name} onChange={e => patch({ name: e.target.value })} />
       <p>{references || t('unusedModule')}</p>
       <label>{t('kitModuleContent')}
@@ -81,7 +82,12 @@ export function MethodModules({ method, t, onChange, selected, onSelect }: {
   }
 
   const needle = query.trim().toLowerCase()
-  const visible = modules.filter(entry => entry.name.toLowerCase().includes(needle) || entry.key.toLowerCase().includes(needle))
+  const visible = modules.flatMap(entry => {
+    if (!entry.name.toLowerCase().includes(needle) && !entry.key.toLowerCase().includes(needle)) return []
+    const references = uses(entry.key)
+    if (filter !== 'allModules' && Boolean(references) !== (filter === 'usedModules')) return []
+    return [{ entry, references: references || t('unusedModule') }]
+  })
   return <div className={styles.modulePanel}>
     {onChange && <>
       <div className={styles.stepHeading}>
@@ -90,16 +96,23 @@ export function MethodModules({ method, t, onChange, selected, onSelect }: {
           const key = uuidv7()
           onChange([...modules, { key, name: t('newModule'), body: '', isEnabled: true, version: 1, activateWhen: [] }])
           setQuery('')
+          setFilter('allModules')
           onSelect(key)
         }}><IconPlusOutlineRegular size={16} />{t('kitAddModule')}</button>
       </div>
       <p>{t('sharedModules')}</p>
     </>}
-    <input type="search" aria-label={t('searchModules')} placeholder={t('searchModules')} value={query}
-      onChange={e => { setQuery(e.target.value) }} />
+    <div className={styles.moduleSearch}>
+      <input type="search" aria-label={t('searchModules')} placeholder={t('searchModules')} value={query}
+        onChange={e => { setQuery(e.target.value) }} />
+      <div className={styles.segment} role="group" aria-label={t('moduleUsage')}>
+        {(['allModules', 'usedModules', 'unusedModules'] as const).map(option =>
+          <button type="button" key={option} aria-pressed={filter === option}
+            onClick={() => { setFilter(option) }}>{t(option)}</button>)}
+      </div>
+    </div>
     {visible.length ? <div className={styles.moduleLibraryRows}>
-      {visible.map(entry => {
-        const references = uses(entry.key) || t('unusedModule')
+      {visible.map(({ entry, references }) => {
         return <button type="button" aria-label={[entry.name || t('kitModuleName'), references, t(entry.isEnabled ? 'moduleOn' : 'kitModuleOff')].join(' ')}
           data-module={entry.key} key={entry.key} onClick={() => { setBlocked(false); onSelect(entry.key) }}>
           <IconLayersOutlineRegular size={16} />
