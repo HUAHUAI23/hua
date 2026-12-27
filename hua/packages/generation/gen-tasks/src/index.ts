@@ -312,7 +312,7 @@ export class GenTasksService implements GenTasks {
         "SELECT id,status_version,submission_token,draft_json FROM gen_tasks WHERE status IN ('queued','submitting','running','downloading')",
       )
       // 备份后的提交记录可能已经丢失。标记和状态一起提交，失败时下次启动仍会拦截。
-      if (consumeTaskRestore(db)) {
+      if (consumeTaskRestore(db, 'gen-tasks')) {
         for (const row of rows) {
           const task = readTask(db, text(row.id), this.#active, dependencies, this.#displayRevision, this.#offline)
           if (!task) throw new GenTaskError('HUA_TASK_NOT_FOUND')

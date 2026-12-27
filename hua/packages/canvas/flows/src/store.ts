@@ -2,7 +2,7 @@
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { CanvasOrigin } from '@hua/canvas'
 import { CanvasIdSchema, GenTaskIdSchema, ModelKeySchema, NodeIdSchema, NodeMediaSlotsSchema, PriceSpecSchema } from '@hua/contracts'
-import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
+import { consumeTaskRestore, type HuaDb, type SqliteRow, type SqliteSession } from '@hua/db'
 import { hasGenerationTask, type GenTasks } from '@hua/gen-tasks'
 import { UUID_V7_PATTERN, type CanvasId, type GenTaskId, type NodeId } from '@hua/ids'
 import { z } from 'zod'
@@ -153,6 +153,21 @@ export class FlowStore {
 
   private write<T>(callback: (db: SqliteSession) => T): T {
     return storage(() => this.database.transaction(callback))
+  }
+
+  /** 备份之后可能已提交尚未绑定任务的成员。已绑定成员仍按任务 ID 对账。 */
+  settleRestoredReservations(): FlowRunId[] {
+    return this.write(db => {
+      if (!consumeTaskRestore(db, 'flows')) return []
+      const now = Date.now()
+      const rows = db.all(`UPDATE flow_node_states
+        SET status = 'unknown', updated_at = ?, settled_at = ?, inputs_json = NULL
+        WHERE status IN ('queued', 'running') AND gen_task_id IS NULL
+        RETURNING run_id`, [now, now])
+      const ids = new Set(rows.map(row => runIdSchema.parse(row.run_id)))
+      for (const id of ids) updateRun(db, id, now)
+      return [...ids]
+    })
   }
 
   /** Reserve member idempotency keys and, for a group, freeze the dependency order. */

@@ -548,15 +548,19 @@ export function upgradeDatabase(database: HuaDatabase, modules: readonly ModuleM
   return { ...migrateAll(database, modules), backupFile }
 }
 
-const TASK_RESTORE_KEY = 'pending_task_restore'
+const TASK_RESTORE_KEYS = {
+  'gen-tasks': 'pending_task_restore',
+  flows: 'pending_flow_restore',
+}
 
 /**
  * 在任务启动事务中领取恢复标记。事务回滚时标记也会恢复。
- * @param session - 生成任务重新调度前的写会话。
+ * @param session - 重新调度前的写会话。
+ * @param owner - 独立恢复其持久队列的服务。
  * @returns 本次启动是否需要先处理备份中的任务。
  */
-export function consumeTaskRestore(session: SqliteSession): boolean {
-  return Number(session.run('DELETE FROM hua_meta WHERE key = ?', [TASK_RESTORE_KEY]).changes) === 1
+export function consumeTaskRestore(session: SqliteSession, owner: keyof typeof TASK_RESTORE_KEYS): boolean {
+  return Number(session.run('DELETE FROM hua_meta WHERE key = ?', [TASK_RESTORE_KEYS[owner]]).changes) === 1
 }
 
 /**
@@ -603,7 +607,8 @@ function prepareRestore(candidate: string, config: ResolvedConfig): void {
     copy.prepare('SELECT module, version FROM hua_migrations LIMIT 1').get()
     // 标记必须随主文件一起换名，不能留在临时目录中的 WAL 里。
     copy.exec('PRAGMA journal_mode = DELETE')
-    copy.prepare("INSERT OR REPLACE INTO hua_meta(key, value) VALUES (?, '1')").run(TASK_RESTORE_KEY)
+    const mark = copy.prepare("INSERT OR REPLACE INTO hua_meta(key, value) VALUES (?, '1')")
+    for (const key of Object.values(TASK_RESTORE_KEYS)) mark.run(key)
   } finally {
     copy.close()
   }

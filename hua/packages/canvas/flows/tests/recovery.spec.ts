@@ -2,7 +2,8 @@ import { fork } from 'node:child_process'
 import { once } from 'node:events'
 import { dirname } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import { openTestDatabase } from '@hua/db'
+import type { CanvasNode } from '@hua/contracts'
+import { Config as DbConfig, type HuaDatabase, openTestDatabase, resolveConfig, restoreDatabase } from '@hua/db'
 import type { GenTaskDependencies } from '@hua/gen-tasks'
 import { RetryableSubmissionRejection } from '@hua/generation'
 import { newNodeId } from '@hua/ids'
@@ -27,6 +28,72 @@ async function killDuringCancellation(path: string, phase: 'queued' | 'running')
   expect(ready).toBe(phase === 'running')
   expect(child.killed).toBe(phase === 'running')
 }
+
+async function backupInterruptedRuns(database: HuaDatabase, submit: GenTaskDependencies['submit']) {
+  const original = new Context()
+  const origin = { author: 'person', clientId: 'test' } as const
+  const groupId = newNodeId()
+  const frame = { position: { x: 0, y: 0 } }
+  const nodes: CanvasNode[] = [
+    { id: groupId, createdBy: 'person', frame, data: { nodeType: 'flow_group', title: 'Group' } },
+    ...Array.from({ length: 5 }, (_, index): CanvasNode => ({
+      id: newNodeId(), createdBy: 'person', frame: { ...frame, parentId: groupId },
+      data: {
+        nodeType: 'image_generation', title: 'Image', prompt: String(index), model,
+        params: {}, mediaSlots: {}, mediaView: { versions: [] },
+      },
+    })),
+  ]
+  try {
+    await installHost(original, database, {}, submit)
+    const canvasId = original.canvas.create({ title: 'Restore' }).id
+    original.canvasYjs.transact(canvasId, origin, nodes.map(node => ({ kind: 'write_node', node })))
+    const group = original.flows.run(canvasId, { groupId }, origin)
+    const queued = original.flows.status(group.id).nodes.find(node => node.status === 'queued')
+    if (!queued) throw new Error('Expected a fifth member outside the concurrency limit')
+    expect(original.genTasks.list()).toHaveLength(4)
+    // A separate run interrupted between reserving a member and creating its task.
+    const unbound = new FlowStore(database).start(canvasId, origin, { nodeId: queued.nodeId })
+    const backup = database.backup()
+    await vi.waitFor(() => { expect(original.flows.status(group.id).status).toBe('cancelled') })
+    expect(submit).toHaveBeenCalledTimes(5)
+    return { runId: group.id, unbound, backup }
+  } finally {
+    await original.fiber.dispose()
+    database.close()
+  }
+}
+
+it('keeps queued and unbound members unknown across both restore and restart', async () => {
+  const { database, path, cleanup } = openTestDatabase()
+  const home = dirname(path)
+  vi.stubEnv('HUA_HOME', home)
+  const submit = vi.fn<GenTaskDependencies['submit']>().mockResolvedValue({ status: 'cancelled' })
+  try {
+    const snapshot = await backupInterruptedRuns(database, submit)
+    restoreDatabase(resolveConfig(DbConfig({ path }), { HUA_HOME: home }), snapshot.backup)
+    submit.mockClear()
+    for (let start = 0; start < 2; start++) {
+      const db = reopen(path, home)
+      const ctx = new Context()
+      try {
+        await installHost(ctx, db, {}, submit)
+        expect(submit).not.toHaveBeenCalled()
+        expect(ctx.genTasks.list().map(task => task.status)).toEqual(Array<string>(4).fill('unknown'))
+        const group = ctx.flows.status(snapshot.runId)
+        expect(group.status).toBe('unknown')
+        expect(group.nodes.map(node => node.status)).toEqual(Array<string>(5).fill('unknown'))
+        expect(ctx.flows.status(snapshot.unbound)).toMatchObject({ status: 'unknown', nodes: [{ status: 'unknown' }] })
+      } finally {
+        await ctx.fiber.dispose()
+        db.close()
+      }
+    }
+  } finally {
+    vi.unstubAllEnvs()
+    cleanup()
+  }
+})
 
 it('resumes A → B after a Host kill, while the cancelled invocation never submits B', async () => {
   const fixture = openTestDatabase()

@@ -33,12 +33,14 @@ describe('restoreDatabase', () => {
     try {
       expect(database.deviceId).toBe(deviceId)
       expect(database.read(db => db.all('SELECT id FROM snapshot'))).toEqual([{ id: 1 }])
-      expect(() => database.transaction(db => {
-        expect(consumeTaskRestore(db)).toBe(true)
-        throw new Error('interrupted')
-      })).toThrow('interrupted')
-      expect(database.transaction(consumeTaskRestore)).toBe(true)
-      expect(database.transaction(consumeTaskRestore)).toBe(false)
+      for (const owner of ['gen-tasks', 'flows'] as const) {
+        expect(() => database.transaction(db => {
+          expect(consumeTaskRestore(db, owner)).toBe(true)
+          throw new Error('interrupted')
+        })).toThrow('interrupted')
+        expect(database.transaction(db => consumeTaskRestore(db, owner))).toBe(true)
+        expect(database.transaction(db => consumeTaskRestore(db, owner))).toBe(false)
+      }
       database.backup()
       database.confirmAppVersion('1.0.0', { count: 1, maxAgeMs: 1 })
       for (const suffix of ['', '-wal', '-shm']) {
