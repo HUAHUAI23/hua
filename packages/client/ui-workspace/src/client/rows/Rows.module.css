@@ -126,7 +126,17 @@
 }
 
 .sessionRow .title {
-  margin: 0 12px 0 var(--dsh-sidebar-label-gap);
+  margin: 0 12px 0 0;
+}
+
+.sessionRow > .slot {
+  margin-inline-end: var(--dsh-sidebar-label-gap);
+}
+
+/* The renderer keeps the inline slot and item anchors even when plugins render nothing. */
+.sessionRow > .slot:empty,
+.sessionRow > .slot:has(> [data-slot]):not(:has([data-slot-item] > *)) {
+  display: var(--workspace-empty-marker-display, inline-flex);
 }
 
 .slot {

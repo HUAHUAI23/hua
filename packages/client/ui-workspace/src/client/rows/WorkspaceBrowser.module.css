@@ -393,6 +393,10 @@
   padding-bottom: 16px;
 }
 
+:global([data-sidebar-compact]) .flatList {
+  --workspace-empty-marker-display: none;
+}
+
 .flatList > * + *,
 .searchTree > [role='treeitem'] + [role='treeitem'],
 .groupSection > * + * {

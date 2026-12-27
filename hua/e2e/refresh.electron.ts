@@ -27,7 +27,15 @@ test('侧栏保留创作入口，亮暗主题下会话可收起并从图标栏�
     await input.fill(prompt)
     await input.press('Enter')
     await expect(page.getByText(/薄雾中/).first()).toBeVisible()
-    await expect(page.locator('[data-row-key^="session:"]').first()).toContainText('可以用三个镜头')
+    const row = page.locator('[data-row-key^="session:"]').first()
+    const title = row.getByText(/可以用三个镜头/)
+    const heading = page.getByText('最近会话', { exact: true })
+    await expect(title).toBeVisible()
+    await expect(heading).toBeVisible()
+    await expect.poll(async () => {
+      const [label, text] = await Promise.all([heading.boundingBox(), title.boundingBox()])
+      return label && text ? Math.abs(text.x - label.x) : Infinity
+    }).toBeLessThanOrEqual(1)
     for (const mode of ['light', 'dark'] as const) {
       const dark = mode === 'dark'
       if (dark) {
