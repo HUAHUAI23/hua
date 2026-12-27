@@ -186,19 +186,18 @@ export class DesktopUpdateCoordinator {
 
   /**
    * Check metadata without downloading, joining any current check.
-   * @param manual - Whether a failed check must remain visible in the status indicator.
-   * @returns The check result, including a silent automatic failure when applicable.
+   * @param manual - Publish check failures unless the user can install or retry a download.
+   * @returns The check result, including failures that leave the current action intact.
    */
   async check(manual = false): Promise<DesktopUpdateState> {
     this.assertLive()
     if (this.configurationError !== undefined || this.switching > 0
       || this.downloadOperation !== undefined || this.installOperation !== undefined || this.release.kind === 'handed-off'
-      || (this.downloaded && (!manual || !this.provider))) return this.current
-    if (!manual && this.current.phase === 'error' && this.current.failedOperation === 'download') return this.current
+      || (!this.provider && (this.downloaded || (!manual && this.downloadFailed)))) return this.current
     this.checkOperation ??= Promise.resolve().then(() => this.doCheck())
       .finally(() => { this.checkOperation = undefined })
     const result = await this.checkOperation
-    if (manual && result.phase === 'error') this.setState(result)
+    if (manual && result.failedOperation === 'check' && !this.downloaded && !this.downloadFailed) this.setState(result)
     return result
   }
 
@@ -296,6 +295,8 @@ export class DesktopUpdateCoordinator {
 
   private get downloaded(): boolean { return this.release.kind === 'downloaded' || this.release.kind === 'handed-off' }
 
+  private get downloadFailed(): boolean { return this.current.phase === 'error' && this.current.failedOperation === 'download' }
+
   private assertLive(): void {
     if (this.disposed) throw new Error('desktop update: coordinator is disposed')
   }
@@ -338,11 +339,12 @@ export class DesktopUpdateCoordinator {
       const previous = this.decision
       this.decision = decision
       this.cancellation = result.cancellationToken
-      // A fresh mandatory flag can apply to bytes that are already staged.
-      if (this.downloaded && previous.kind !== 'none' && decision.kind !== 'none'
+      // A policy change must reach the windows even when the install or retry action stays the same.
+      if ((this.downloaded || this.downloadFailed) && previous.kind !== 'none' && decision.kind !== 'none'
         && this.candidate === version && previous.release.sha256 === decision.release.sha256
         && previous.release.length === decision.release.length) {
-        return this.setState({ phase: 'ready', version })
+        if (previous.kind !== decision.kind) this.setState(this.current)
+        return this.current
       }
       this.release = result.isUpdateAvailable && gt(version, this.currentVersion())
         ? { kind: 'checked', version } : { kind: 'none' }

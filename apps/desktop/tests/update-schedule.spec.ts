@@ -1,8 +1,11 @@
+import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
+import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppUpdater } from 'electron-updater'
 import type { DesktopUpdateState } from '../src/ipc.ts'
-import { ClientReleaseError } from '../src/client-release.ts'
+import { ClientReleaseError, type ReleaseDecision } from '../src/client-release.ts'
+import type { DesktopUpdateProvider } from '../src/updates/electron-updater/provider.ts'
 import { DesktopUpdateSchedule, resolveDesktopUpdateScheduleConfig } from '../src/update-schedule.ts'
 
 vi.mock('electron', () => ({ app: { isPackaged: false } }))
@@ -176,6 +179,82 @@ describe('ordinary update polling', () => {
     expect(f.states).toEqual([{ phase: 'idle' }])
     await vi.advanceTimersByTimeAsync(100_000)
     expect(f.checkForUpdates).toHaveBeenCalledTimes(2)
+  })
+})
+
+function manifestFixture(mandatory = false) {
+  const file = import.meta.filename
+  const bytes = readFileSync(file)
+  const release = {
+    version: '2.0.0', minimumVersion: '1.0.0', mandatory, notes: '', publishedAt: '2026-12-01T00:00:00Z',
+    url: 'https://downloads.example.com/client', length: bytes.length,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+  }
+  const check = vi.fn<() => Promise<ReleaseDecision>>()
+    .mockResolvedValue({ kind: mandatory ? 'mandatory' : 'optional', release })
+  class Updater extends EventEmitter {
+    clientPromise!: Promise<DesktopUpdateProvider>
+    downloadedUpdateHelper = { file, clear: vi.fn() }
+    createProviderRuntimeOptions() { return { platform: 'win32', isUseMultipleRangeRequest: false } }
+    async checkForUpdates() {
+      return { isUpdateAvailable: true, updateInfo: await (await this.clientPromise).getLatestVersion() }
+    }
+
+    downloadUpdate = vi.fn(async () => { this.emit('update-downloaded', release) })
+    quitAndInstall = vi.fn()
+  }
+  const updater = new Updater()
+  const publish = vi.fn((state: DesktopUpdateState) => state)
+  const coordinator = new DesktopUpdateCoordinator(publish, async () => true, updater as object as AppUpdater,
+    () => true, () => '1.0.0', undefined, 'stable', undefined, check)
+  const schedule = new DesktopUpdateSchedule(coordinator, { intervalMs: 10_000, maxBackoffMs: 40_000, jitter: 0 })
+  cleanup.push(() => { schedule.dispose(); coordinator.dispose() })
+  return { schedule, coordinator, updater, check, release, publish }
+}
+
+describe('signed manifest polling after a download attempt', () => {
+  it.each(['ready', 'error'] as const)('detects a newer mandatory release after %s without downloading it', async (phase) => {
+    const { schedule, coordinator, updater, check, release } = manifestFixture()
+    await schedule.check()
+    if (phase === 'error') updater.downloadUpdate.mockRejectedValueOnce(new Error('disk full'))
+    const state = await coordinator.download(release.version)
+    expect(state.phase).toBe(phase)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(check).toHaveBeenCalledTimes(2)
+    expect(coordinator.state).toEqual(state)
+    expect(coordinator.mandatory).toBe(false)
+    check.mockResolvedValue({ kind: 'mandatory', release: { ...release, version: '2.0.1', mandatory: true } })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(coordinator.mandatory).toBe(true)
+    expect(coordinator.state).toEqual({ phase: 'available', version: '2.0.1' })
+    expect(updater.downloadUpdate).toHaveBeenCalledOnce()
+    await expect(coordinator.install(release.version)).rejects.toThrow('not ready')
+  })
+
+  it('lifts the mandatory flag and keeps the same installer ready on the next poll', async () => {
+    const { schedule, coordinator, updater, check, release, publish } = manifestFixture(true)
+    await schedule.check()
+    await coordinator.download(release.version)
+    expect(coordinator.mandatory).toBe(true)
+    publish.mockClear()
+    check.mockResolvedValue({ kind: 'optional', release: { ...release, mandatory: false } })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(coordinator.mandatory).toBe(false)
+    expect(publish).toHaveBeenCalledWith({ phase: 'ready', version: release.version })
+    expect(updater.downloadUpdate).toHaveBeenCalledOnce()
+    expect((await coordinator.install(release.version)).phase).toBe('installing')
+  })
+
+  it('returns a manual check failure while keeping the staged installer usable offline', async () => {
+    const { schedule, coordinator, check, release, publish } = manifestFixture()
+    await schedule.check()
+    await coordinator.download(release.version)
+    publish.mockClear()
+    check.mockRejectedValue(new Error('offline'))
+    expect(await schedule.check(true)).toMatchObject({ phase: 'error', failedOperation: 'check', message: 'offline' })
+    expect(publish).not.toHaveBeenCalled()
+    expect(coordinator.state).toEqual({ phase: 'ready', version: release.version })
+    expect((await coordinator.install(release.version)).phase).toBe('installing')
   })
 })
 

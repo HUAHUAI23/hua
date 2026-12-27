@@ -172,6 +172,7 @@ async function main() {
       assert.equal(f.coordinator.mandatory, true)
       server.policy('failure')
       assert.equal((await f.coordinator.check(true)).failedOperation, 'check')
+      assert.deepEqual(f.coordinator.state, { phase: 'ready', version })
       assert.equal(f.coordinator.mandatory, true)
       server.policy('clear')
       assert.equal((await f.coordinator.check(true)).phase, 'ready')
