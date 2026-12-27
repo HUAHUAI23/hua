@@ -453,6 +453,9 @@
 }
 
 .fontControls {
+  flex: none;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 6px;
   display: inline-flex;
   align-items: center;
   font-variant-numeric: tabular-nums;
@@ -658,7 +661,7 @@
 }
 
 /* 标题与状态放不下一行时，视图切换换到第二行。 */
-@container manuscript (max-width: 440px) {
+@container manuscript (max-width: 540px) {
   .manuscriptHeader {
     flex-wrap: wrap;
     row-gap: 4px;
@@ -668,6 +671,8 @@
   .manuscriptTitle {
     flex: 1 1 0;
   }
+
+  .fontControls { margin-left: auto; }
 
   .tabs {
     order: 1;

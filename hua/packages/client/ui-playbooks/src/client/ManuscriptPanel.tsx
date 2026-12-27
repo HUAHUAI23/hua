@@ -2,7 +2,7 @@
 import { useCallback, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
-  IconCloseOutlineRegular, IconFullscreenOutlineRegular,
+  IconClockOutlineRegular, IconCloseOutlineRegular, IconFullscreenOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { DocumentPlateEditor, VersionDiffView, type DocumentEditorLabels, type TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
 import { Button } from '@hua/ui-kit/client'
@@ -133,6 +133,8 @@ export function ManuscriptPanel({
           {TABS.map(([id, label]) => (
             <button
               aria-selected={tab === id}
+              aria-label={id === 'versions' ? t(label) : undefined}
+              title={id === 'versions' ? t(label) : undefined}
               className={styles.tab}
               key={id}
               onClick={() => {
@@ -143,9 +145,14 @@ export function ManuscriptPanel({
               role="tab"
               type="button"
             >
-              {t(label)}{id === 'basis' && view.changes.length > 0 ? ` · ${String(view.changes.length)}` : ''}
+              {id === 'versions' ? <IconClockOutlineRegular aria-hidden="true" size={16} /> : t(label)}{id === 'basis' && view.changes.length > 0 ? ` · ${String(view.changes.length)}` : ''}
             </button>
           ))}
+        </div>
+        <div className={styles.fontControls}>
+          <button type="button" aria-label={t('fontSmaller')} disabled={fontIndex === 0} onClick={() => { resize(FONT_SIZES[fontIndex - 1]) }}>−</button>
+          <button type="button" aria-label={t('fontReset')} title={t('fontReset')} onClick={() => { resize(13) }}>{fontSize}</button>
+          <button type="button" aria-label={t('fontLarger')} disabled={fontIndex === FONT_SIZES.length - 1} onClick={() => { resize(FONT_SIZES[fontIndex + 1]) }}>+</button>
         </div>
         <button aria-label={t(expanded ? 'manuscriptRestore' : 'manuscriptExpand')} aria-pressed={expanded} className={styles.iconButton}
           onClick={onToggleExpanded} title={t(expanded ? 'manuscriptRestore' : 'manuscriptExpand')} type="button">
@@ -225,11 +232,6 @@ export function ManuscriptPanel({
       ) : null}
       {tab === 'text' && (candidate !== undefined || data !== undefined) ? (
         <footer className={styles.manuscriptFooter}>
-          <div className={styles.fontControls}>
-            <button type="button" aria-label={t('fontSmaller')} disabled={fontIndex === 0} onClick={() => { resize(FONT_SIZES[fontIndex - 1]) }}>−</button>
-            <button type="button" aria-label={t('fontReset')} title={t('fontReset')} onClick={() => { resize(13) }}>{fontSize}</button>
-            <button type="button" aria-label={t('fontLarger')} disabled={fontIndex === FONT_SIZES.length - 1} onClick={() => { resize(FONT_SIZES[fontIndex + 1]) }}>+</button>
-          </div>
           {candidate !== undefined ? saved && (
             <Button aria-pressed={comparing} onClick={toggleComparing} variant="ghost">
               {t(comparing ? 'candidateRead' : 'candidateCompare')}
@@ -238,7 +240,6 @@ export function ManuscriptPanel({
             <>
               <span className={styles.muted}>{formatMessage(t('characters'), { count: text.length })}</span>
               <span className={styles.muted} role="status">{t(!dirty ? 'draftSaved' : manuscript.conflict ? 'draftUnsaved' : manuscript.failure ? 'draftSaveFailed' : 'draftUnsavedHint')}</span>
-              <Button disabled={locked} onClick={manuscript.retry} variant="ghost">{t('refreshDraft')}</Button>
             </>
           )}
         </footer>

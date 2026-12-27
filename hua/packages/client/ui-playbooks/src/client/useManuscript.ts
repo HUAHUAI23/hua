@@ -60,9 +60,12 @@ export function useManuscript({ actions, place, view, reload, paused }: {
   const busy = operation !== undefined
   const [conflict, setConflict] = useState<DocumentId>()
   const [failure, setFailure] = useState<{ readonly id: DocumentId, readonly key: PlaybooksLocaleKey }>()
+  const unsaved = id === undefined ? undefined : place.read().drafts[id]
   const query = useQuery({
     queryKey: ['hua', 'playbooks', 'draft', id, view?.revision, view?.changes],
     enabled: Boolean(saved),
+    // 助手可直接更新 DOC 而不改作品修订号。本机编辑与写入期间保留所见版本。
+    refetchInterval: unsaved || busy || paused ? false : 10_000,
     // 同一份稿件刷新时保留正文，编辑器不重建。
     placeholderData: (previous: ManuscriptContent | undefined) => previous?.current.documentId === id ? previous : undefined,
     queryFn: async (): Promise<ManuscriptContent> => {
@@ -73,7 +76,6 @@ export function useManuscript({ actions, place, view, reload, paused }: {
     },
   })
   const data = query.data
-  const unsaved = id === undefined ? undefined : place.read().drafts[id]
   const text = unsaved ? unsaved.content : data?.current.content ?? ''
   const dirty = unsaved !== undefined && unsaved.content !== data?.current.content
 

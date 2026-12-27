@@ -300,7 +300,7 @@ describe('PlaybooksWorkspace real theme browser acceptance', () => {
           await page.waitForSelector('button[aria-label="重置字号"]:text-is("14")')
           await captureWriting('text')
           await page.click('button[aria-label="重置字号"]')
-          await page.click('[role="tab"]:text-is("版本")')
+          await page.click('[role="tab"][aria-label="版本"]')
           await page.waitForSelector('text=运行编号')
           await captureWriting('history')
           await page.click('[role="tab"]:text-is("正文")')
