@@ -1,9 +1,10 @@
 /** 详情和导入确认展示同一份方法内容。 */
 import { useState } from 'react'
-import { Field, PromptModuleList, PromptPreview, Select } from '@hua/ui-kit/client'
-import { previewStep } from '@hua/playbooks/types'
+import { Field, Select } from '@hua/ui-kit/client'
+import { StepPreview } from './StepPreview.tsx'
 import type { MethodDefinition } from '@hua/playbooks/types'
 import { formatMessage, type TranslateFn } from './locales.ts'
+import { MethodModules } from './MethodModules.tsx'
 import styles from './playbooks.module.css'
 
 /** @param props - 已通过 Host 检查的方法，或随应用提供的内置方法。 */
@@ -11,6 +12,7 @@ export function MethodPreview({ method, t }: { method: MethodDefinition; t: Tran
   const stage = method.stages.find(item => item.id === method.delivery.stageId)
   const step = stage?.steps.find(item => item.id === method.delivery.stepId)
   const delivery = [...new Set([stage?.title, step?.title])].filter(Boolean).join(' / ')
+  const [moduleKey, setModuleKey] = useState<string>()
   const [preview, setPreview] = useState(false)
   const [selected, setSelected] = useState<string>()
   const positions = method.stages.flatMap(stage => stage.steps.map(step => ({ stage, step })))
@@ -43,10 +45,13 @@ export function MethodPreview({ method, t }: { method: MethodDefinition; t: Tran
         <Select value={current.step.id} onChange={setSelected}
           options={positions.map(({ step, stage }) => ({ value: step.id, label: `${stage.title} / ${step.title}` }))} />
       </Field>}
-      <PromptPreview t={t} count={modules.length} preview={preview} onPreview={setPreview}
-        text={preview && current ? previewStep(method, current.stage, current.step) : t('addStep')}>
-        <PromptModuleList modules={modules.map(item => ({ ...item, id: item.key, content: item.body }))} t={t} />
-      </PromptPreview>
+      <div className={styles.previewTabs}>
+        <button type="button" aria-pressed={!preview} onClick={() => { setPreview(false) }}>{t('kitModules')} · {modules.length}</button>
+        <button type="button" aria-pressed={preview} onClick={() => { setPreview(true) }}>{t('kitFullPreview')}</button>
+      </div>
+      {preview && current
+        ? <StepPreview key={current.step.id} method={method} stage={current.stage} step={current.step} t={t} />
+        : <MethodModules method={method} selected={moduleKey} onSelect={setModuleKey} t={t} />}
     </div>
   </div>
 }

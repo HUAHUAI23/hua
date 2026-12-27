@@ -27,6 +27,7 @@ import type {
 } from '@hua/playbooks'
 import { defaultMethod } from '@hua/playbooks'
 import { en as documentsEn, zh as documentsZh } from '@hua/ui-documents/client'
+import { StepPreview } from '../src/client/StepPreview.tsx'
 import * as uiPlaybooks from '../src/client/index.ts'
 import {
   createPlaybooksQueryClient,
@@ -1033,30 +1034,57 @@ describe('method editor', () => {
     }
   })
 
+  it('keeps paragraphs within the stage and step guidance and lists runtime inputs separately', () => {
+    const method = SAMPLE_METHOD_DEF
+    const step = { ...method.stages[0]!.steps[0]!, instruction: 'First\n\nSecond' }
+    const stage = { ...method.stages[0]!, instruction: 'Setup\n\nPayoff', steps: [step], deliverable: 'Final draft' }
+    const { container } = render(<StepPreview method={method} stage={stage} step={step} t={createTranslator()} />)
+    expect([...container.querySelectorAll('pre')].map(node => node.textContent)).toEqual([
+      '写作规则跟随当前提示词包',
+      stage.instruction,
+      'Script Draft\nFirst\n\nSecond\n\n交付成果 · Final draft',
+      '写作时填入\n初始材料\nEpisode Drafting · 前 1 集\n当前集数\n本轮要求（如有）',
+    ])
+  })
+
   it('edits shared guidance, blocks referenced deletion and previews only enabled modules before saving', async () => {
     const { bench, editor, method } = await openEditor(false, true)
     const original = method
     const first = original.modules![0]!
     const step = original.stages[0]!.steps[0]!
     fireEvent.click(editor.getByText(en.moduleEditor))
-    fireEvent.click(editor.getAllByLabelText(en.kitDeleteModule)[0]!)
+    const search = editor.getByLabelText(en.searchModules)
+    fireEvent.change(search, { target: { value: 'missing' } })
+    expect(editor.queryByRole('button', { name: /^Tone Writing/ })).toBeNull()
+    fireEvent.change(search, { target: { value: ' tone ' } })
+    fireEvent.click(editor.getByRole('button', { name: /^Tone Writing/ }))
+    fireEvent.click(editor.getByLabelText(en.kitDeleteModule))
     expect(editor.getByRole('alert').textContent).toContain(step.title)
     expect(editor.getByRole('alert').textContent).toContain('Final')
+    fireEvent.click(editor.getByText(en.moduleEditor))
+    fireEvent.click(editor.getByRole('button', { name: /^Tone Writing/ }))
+    expect(editor.queryByRole('alert')).toBeNull()
     fireEvent.change(editor.getAllByLabelText(en.kitModuleName)[0]!, { target: { value: 'Voice' } })
-    fireEvent.change(editor.getByLabelText(en.kitModuleContent + ' · Voice'), { target: { value: 'Use clear verbs' } })
+    fireEvent.change(editor.getByLabelText(en.kitModuleContent), { target: { value: 'Use clear verbs' } })
     fireEvent.click(editor.getByRole('button', { name: /1 · Writing/ }))
     fireEvent.click(editor.getByText(step.title))
     fireEvent.click(editor.getAllByText(en.stepPreview)[0]!)
-    expect(editor.getByText(/Use clear verbs/).textContent).toContain(step.instruction)
+    expect(editor.getByText(en.systemRules)).toBeTruthy()
+    expect(editor.getByText(en.stepGuidance)).toBeTruthy()
+    expect(editor.getByText('Use clear verbs', { selector: 'pre' })).toBeTruthy()
     fireEvent.click(editor.getByText(en.moduleEditor))
-    fireEvent.click(editor.getAllByRole('switch')[0]!)
+    fireEvent.click(editor.getByRole('button', { name: /^Voice Writing/ }))
+    fireEvent.change(editor.getByLabelText(en.conditions), { target: { value: 'Dialogue\nAction' } })
+    fireEvent.click(editor.getByRole('switch', { name: en.kitModuleEnabled }))
+    fireEvent.click(editor.getByText(en.backModules))
+    expect(editor.getByText(en.kitModuleOff)).toBeTruthy()
     fireEvent.click(editor.getByRole('button', { name: /1 · Writing/ }))
     expect(editor.getByText(new RegExp(step.instruction), { selector: 'pre' })).toBeTruthy()
     expect(editor.queryByText(/Use clear verbs/)).toBeNull()
     fireEvent.click(editor.getByText(en.publish))
     await waitFor(() => { expect(bench.playbooks.listMethods(method.scope).items).toHaveLength(2) })
     const saved = bench.playbooks.method(bench.playbooks.listMethods(method.scope).items.find(item => item.id !== method.id)!.id)
-    expect(saved.modules?.[0]).toMatchObject({ key: first.key, body: 'Use clear verbs', isEnabled: false, version: first.version + 1 })
+    expect(saved.modules?.[0]).toMatchObject({ key: first.key, body: 'Use clear verbs', activateWhen: ['Dialogue', 'Action'], isEnabled: false, version: first.version + 1 })
     expect(bench.playbooks.method(method.id).modules?.[0]).toEqual(first)
   })
 
@@ -1106,8 +1134,8 @@ describe('method editor', () => {
     expect(row.getByText(en.fixedModule).getAttribute('aria-pressed')).toBe('true')
     fireEvent.click(row.getByText(en.optionalModule))
     fireEvent.click(editor.getByText(en.moduleEditor))
-    fireEvent.click(editor.getByText(en.conditions))
-    fireEvent.change(editor.getByLabelText(en.newModule), { target: { value: 'Dialogue' } })
+    fireEvent.click(editor.getByRole('button', { name: /^New module (Writing|No steps)/ }))
+    fireEvent.change(editor.getByLabelText(en.conditions), { target: { value: 'Dialogue' } })
     fireEvent.click(editor.getByLabelText(en.kitDeleteModule))
     expect(editor.getByRole('alert').textContent).toContain(en.newModule)
     fireEvent.click(editor.getByRole('button', { name: /1 · Writing/ }))
@@ -1115,7 +1143,9 @@ describe('method editor', () => {
     expect(row.getByText(/Dialogue/)).toBeTruthy()
     fireEvent.click(row.getByTitle(en.removeModule + ' · ' + en.newModule))
     fireEvent.click(editor.getByText(en.moduleEditor))
+    fireEvent.click(editor.getByRole('button', { name: /^New module (Writing|No steps)/ }))
     fireEvent.click(editor.getByLabelText(en.kitDeleteModule))
+    expect(editor.queryByRole('button', { name: /^New module/ })).toBeNull()
     expect(editor.queryByLabelText(en.kitModuleName)).toBeNull()
   })
 

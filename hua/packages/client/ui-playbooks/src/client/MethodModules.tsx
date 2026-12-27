@@ -1,64 +1,112 @@
 /** 方法共享模块库与引用保护。 */
 import { useState } from 'react'
+import {
+  IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular, IconChevronUpOutlineRegular,
+  IconEyeOffOutlineRegular, IconEyeOutlineRegular, IconLayersOutlineRegular, IconPlusOutlineRegular, IconTrashOutlineRegular,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { uuidv7 } from '@hua/ids'
 import type { MethodDefinition, MethodModule } from '@hua/playbooks/types'
-import { PromptModuleList } from '@hua/ui-kit/client'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import styles from './playbooks.module.css'
 
-function card({ key, body, name, isEnabled, version, activateWhen }: MethodModule) {
-  return { id: key, content: body, name, isEnabled, version, activateWhen }
-}
-
-/** @param props - 只回传模块列表，步骤引用由步骤编辑器管理。 */
-export function MethodModules({ method, t, onChange }: {
+/** @param props - 步骤编辑器管理引用，模块库只修改当前方法的共享模块。 */
+export function MethodModules({ method, t, onChange, selected, onSelect }: {
   method: Pick<MethodDefinition, 'stages' | 'modules'>
   t: TranslateFn
-  onChange: (modules: readonly MethodModule[]) => void
+  onChange?: (modules: readonly MethodModule[]) => void
+  selected: string | undefined
+  onSelect: (key?: string) => void
 }) {
-  const [blocked, setBlocked] = useState<string>()
-  const positions = method.stages.flatMap(stage => stage.steps.map(step => ({
-    step, label: [stage.title || t('stageTitle'), step.title || t('stepTitle')].join(' / '),
-  })))
+  const [blocked, setBlocked] = useState(false)
+  const [query, setQuery] = useState('')
   const modules = method.modules ?? []
-  const uses = (key: string) => positions.filter(item => item.step.modules?.includes(key) || item.step.mayActivate?.includes(key))
-  const references = blocked ? uses(blocked) : []
-  const byKey = new Map(modules.map(item => [item.key, item]))
-  const optional = modules.filter(item => positions.some(({ step }) => step.mayActivate?.includes(item.key)))
-
-  function edit(items: readonly ReturnType<typeof card>[]) {
-    const removed = modules.find(module => !items.some(item => item.id === module.key))
-    if (removed && uses(removed.key).length) {
-      setBlocked(removed.key)
-      return
+  const uses = (key: string) => method.stages.flatMap(stage => stage.steps.flatMap(step => {
+    const fixed = step.modules?.includes(key)
+    if (!fixed && !step.mayActivate?.includes(key)) return []
+    return [(stage.title || t('stageTitle')) + ' / ' + (step.title || t('stepTitle')) + ' · ' + t(fixed ? 'fixedModule' : 'optionalModule')]
+  })).join(' · ')
+  const item = modules.find(entry => entry.key === selected)
+  if (item) {
+    const index = modules.indexOf(item)
+    const references = uses(item.key)
+    const patch = (change: Partial<MethodModule>) => onChange?.(modules.map(entry => entry === item ? { ...item, ...change } : entry))
+    function move(to: number) {
+      const next = modules.slice()
+      next.splice(to, 0, ...next.splice(index, 1))
+      onChange?.(next)
     }
-    setBlocked(undefined)
-    const library = items.map(({ id, content, name, isEnabled, version, activateWhen }) => {
-      return { key: id, body: content, name, isEnabled, version, activateWhen }
-    })
-    onChange(library)
+    return <div className={styles.modulePanel}>
+      <div className={styles.pickerHeading}>
+        <div className={styles.actions}>
+          <button type="button" onClick={() => { onSelect() }}>
+            <IconChevronLeftOutlineRegular size={16} />{t('backModules')}
+          </button>
+        </div>
+        {onChange && <div className={styles.actions}>
+          <button type="button" role="switch" aria-label={t('kitModuleEnabled')} aria-checked={item.isEnabled}
+            title={t(item.isEnabled ? 'disableModule' : 'kitModuleEnabled')} onClick={() => patch({ isEnabled: !item.isEnabled })}>
+            {item.isEnabled ? <IconEyeOutlineRegular size={16} /> : <IconEyeOffOutlineRegular size={16} />}
+            {t(item.isEnabled ? 'moduleOn' : 'kitModuleOff')}
+          </button>
+          <button type="button" aria-label={t('moveUp')} title={t('moveUp')} disabled={!index}
+            onClick={() => { move(index - 1) }}><IconChevronUpOutlineRegular size={16} /></button>
+          <button type="button" aria-label={t('moveDown')} title={t('moveDown')} disabled={index === modules.length - 1}
+            onClick={() => { move(index + 1) }}><IconChevronDownOutlineRegular size={16} /></button>
+          <button type="button" aria-label={t('kitDeleteModule')} title={t('kitDeleteModule')} onClick={() => {
+            if (references) {
+              setBlocked(true)
+              return
+            }
+            onChange(modules.filter(entry => entry !== item))
+            onSelect()
+          }}><IconTrashOutlineRegular size={16} /></button>
+        </div>}
+      </div>
+      {blocked && references && <div role="alert" className={styles.moduleWarning}>
+        {formatMessage(t('moduleInUse'), { name: item.name, steps: references })}
+        <button type="button" onClick={() => { setBlocked(false) }}>{t('closeWarning')}</button>
+      </div>}
+      <input readOnly={!onChange} aria-label={t('kitModuleName')} placeholder={t('kitModuleName')} maxLength={200}
+        value={item.name} onChange={e => patch({ name: e.target.value })} />
+      <p>{references || t('unusedModule')}</p>
+      <label>{t('kitModuleContent')}
+        <textarea readOnly={!onChange} rows={16} maxLength={100000} value={item.body}
+          onChange={e => patch({ body: e.target.value })} />
+      </label>
+      <label>{t('conditions')}
+        <textarea readOnly={!onChange} rows={4} value={item.activateWhen.join('\n')}
+          onChange={e => patch({ activateWhen: e.target.value ? e.target.value.split('\n') : [] })} />
+      </label>
+    </div>
   }
 
-  const editor = {
-    limit: 100, onChange: edit,
-    create: () => card({ key: uuidv7(), name: t('newModule'), body: '', isEnabled: true, version: 1, activateWhen: [] }),
-  }
+  const needle = query.trim().toLowerCase()
+  const visible = modules.filter(entry => entry.name.toLowerCase().includes(needle) || entry.key.toLowerCase().includes(needle))
   return <div className={styles.modulePanel}>
-    <h3>{t('moduleEditor')}</h3>
-    <p>{t('sharedModules')}</p>
-    {!!optional.length && <details className={styles.settings}>
-      <summary>{t('conditions')}</summary>
-      {optional.map(item => <label key={item.key}>{item.name}
-        <textarea value={item.activateWhen.join('\n')} onChange={e => {
-          const activateWhen = e.target.value ? e.target.value.split('\n') : []
-          onChange(modules.map(other => other === item ? { ...item, activateWhen } : other))
-        }} />
-      </label>)}
-    </details>}
-    {!!references.length && <div role="alert" className={styles.moduleWarning}>
-      {formatMessage(t('moduleInUse'), { name: byKey.get(blocked ?? '')?.name ?? '', steps: references.map(item => item.label).join(' · ') })}
-      <button type="button" onClick={() => { setBlocked(undefined) }}>{t('closeWarning')}</button>
-    </div>}
-    <PromptModuleList modules={modules.map(card)} t={t} editor={editor} />
+    {onChange && <>
+      <div className={styles.stepHeading}>
+        <h3>{t('moduleEditor')}</h3>
+        <button type="button" disabled={modules.length >= 100} onClick={() => {
+          const key = uuidv7()
+          onChange([...modules, { key, name: t('newModule'), body: '', isEnabled: true, version: 1, activateWhen: [] }])
+          setQuery('')
+          onSelect(key)
+        }}><IconPlusOutlineRegular size={16} />{t('kitAddModule')}</button>
+      </div>
+      <p>{t('sharedModules')}</p>
+    </>}
+    <input type="search" aria-label={t('searchModules')} placeholder={t('searchModules')} value={query}
+      onChange={e => { setQuery(e.target.value) }} />
+    {visible.length ? <div className={styles.moduleLibraryRows}>
+      {visible.map(entry => {
+        const references = uses(entry.key) || t('unusedModule')
+        return <button type="button" aria-label={[entry.name || t('kitModuleName'), references, t(entry.isEnabled ? 'moduleOn' : 'kitModuleOff')].join(' ')}
+          data-module={entry.key} key={entry.key} onClick={() => { setBlocked(false); onSelect(entry.key) }}>
+          <IconLayersOutlineRegular size={16} />
+          <span><span>{entry.name || t('kitModuleName')}</span><small title={references}>{references}</small></span>
+          <small>{t(entry.isEnabled ? 'moduleOn' : 'kitModuleOff')}</small>
+        </button>
+      })}
+    </div> : <p>{t('noMatches')}</p>}
   </div>
 }

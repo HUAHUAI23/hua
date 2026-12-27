@@ -67,7 +67,12 @@ export class TaskQueueRemote extends TypertRemoteService {
     const taskId = GenTaskIdSchema.parse(target.taskId)
     const existing = this.ctx.genTasks.get(taskId)
     if (!existing) throw new GenTaskError('HUA_TASK_NOT_FOUND')
-    await this.ctx.genTasks.cancel(taskId)
+    try {
+      await this.ctx.genTasks.cancel(taskId)
+    } catch (error) {
+      // The cloud attempt still has a durable cancellation intent while confirmation is pending.
+      if (existing.source !== 'cloud' || !(error instanceof GenTaskError) || error.code !== 'HUA_TASK_CANCEL_UNCONFIRMED') throw error
+    }
     const latest = this.ctx.genTasks.get(taskId)
     return latest ? this.project(latest) : null
   }
@@ -82,9 +87,10 @@ export class TaskQueueRemote extends TypertRemoteService {
     const taskId = GenTaskIdSchema.parse(target.taskId)
     const existing = this.ctx.genTasks.get(taskId)
     if (!existing) throw new GenTaskError('HUA_TASK_NOT_FOUND')
+    if (existing.cloudDisplay?.phase === 'expired') throw new GenTaskError('HUA_TASK_RESULT_EXPIRED')
     const updated = this.ctx.genTasks.retry(
       taskId,
-      target.confirmUnknown === true ? { confirmUnknown: true } : undefined,
+      target.downloadOnly === true ? { downloadOnly: true } : target.confirmUnknown === true ? { confirmUnknown: true } : undefined,
     )
     return this.project(updated)
   }
@@ -157,8 +163,9 @@ export class TaskQueueRemote extends TypertRemoteService {
       statusVersion: task.statusVersion,
       attempt: task.attempt,
       ...(task.errorCode ? { errorCode: task.errorCode } : {}),
-      ...(task.errorDetail ? { errorDetail: task.errorDetail } : {}),
+      ...(task.source !== 'cloud' && task.errorDetail ? { errorDetail: task.errorDetail } : {}),
       source: task.source,
+      ...(task.cloudDisplay && { cloudDisplay: task.cloudDisplay }),
       canvasId: task.origin.canvasId,
       nodeId: task.origin.nodeId,
       initiatorAuthor: task.origin.initiator.author,
