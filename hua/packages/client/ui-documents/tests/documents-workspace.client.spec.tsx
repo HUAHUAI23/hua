@@ -16,7 +16,7 @@ import {
   type DocumentScope,
   type SaveDocumentOptions,
 } from '@hua/documents'
-import { newCanvasId } from '@hua/ids'
+import { newCanvasId, newProjectId } from '@hua/ids'
 import * as uiDocuments from '../src/client/index.ts'
 import {
   createDocumentsQueryClient,
@@ -136,6 +136,40 @@ describe('DocumentsWorkspace render safety', () => {
     await open('Existing')
     await screen.findByDisplayValue('original')
     expect(store.read(doc.id).content).toBe('original')
+  })
+
+  it('opens and creates project documents while keeping canvas documents separate', async () => {
+    const other = { id: newCanvasId(), title: 'Other' }
+    const canvas = { id: newCanvasId(), projectId: newProjectId(), title: 'Writing' }
+    const scope = { kind: 'project', id: canvas.projectId } as const
+    const { store, actions } = createFakeActions([other, canvas, { ...canvas, id: newCanvasId(), title: 'Sibling' }])
+    store.create(scope, { kind: 'text', title: 'Existing', content: 'project body', author: 'person' })
+    store.create({ kind: 'canvas', id: canvas.id }, {
+      kind: 'text', title: 'Legacy', content: 'canvas body', author: 'person',
+    })
+    render(<DocumentsWorkspace actions={{ ...actions, onNavigate(listener) {
+      listener({ scope })
+      return () => {}
+    } }} queryClient={createDocumentsQueryClient()} t={createTranslator('en')} />)
+    await open('Existing')
+    await screen.findByDisplayValue('project body')
+    const picker = screen.getByLabelText<HTMLSelectElement>(en.scopeLabel)
+    expect(picker.value).toBe(`project:${scope.id}`)
+    expect(picker.options).toHaveLength(4)
+    fireEvent.click(screen.getByRole('button', { name: en.newDocument }))
+    const modal = within(screen.getByTestId('create-document-modal'))
+    fireEvent.change(modal.getByLabelText(en.createTitleLabel), { target: { value: 'New draft' } })
+    fireEvent.change(modal.getByLabelText(en.createContentLabel), { target: { value: 'draft body' } })
+    fireEvent.click(modal.getByRole('button', { name: en.createSubmit }))
+    await screen.findByDisplayValue('draft body')
+    expect(store.list(scope).map(doc => doc.title).sort()).toEqual(['Existing', 'New draft'])
+    expect(store.list({ kind: 'canvas', id: other.id })).toEqual([])
+    fireEvent.change(picker, { target: { value: `canvas:${canvas.id}` } })
+    await open('Legacy')
+    await screen.findByDisplayValue('canvas body')
+    fireEvent.change(picker, { target: { value: `project:${scope.id}` } })
+    await open('Existing')
+    await screen.findByDisplayValue('project body')
   })
 
   it('mounts each editor with its own document content, never an empty or previous draft', async () => {

@@ -1,7 +1,7 @@
 /** TanStack Query keys, hooks, and error classification helpers for `@hua/ui-documents`. */
 import type { AssetView } from '@hua/story-assets/types'
 import { QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { CanvasId } from '@hua/ids'
+import type { CanvasId, ProjectId } from '@hua/ids'
 import type {
   BasisStaleness,
   CreateDocumentInput,
@@ -22,6 +22,7 @@ import type { DocumentsLocaleKey } from './locales.ts'
 /** Minimal canvas summary needed for document scope selection. */
 export interface DocumentCanvasSummary {
   readonly id: CanvasId
+  readonly projectId?: ProjectId
   readonly title: string
 }
 
@@ -143,12 +144,12 @@ export function mapDocumentErrorKey(error: unknown): DocumentsLocaleKey {
 }
 
 /**
- * Build a canvas-level `DocumentScope` for a canvas summary.
+ * Use the same default document scope as the writing workspace.
  * @param canvas - Canvas summary returned by `canvas.list`.
- * @returns Canvas document scope.
+ * @returns The owning project or the standalone canvas.
  */
-export function resolveCanvasDocumentScope(canvas: Pick<DocumentCanvasSummary, 'id'>): DocumentScope {
-  return { kind: 'canvas', id: canvas.id }
+export function resolveCanvasDocumentScope(canvas: Pick<DocumentCanvasSummary, 'id' | 'projectId'>): DocumentScope {
+  return canvas.projectId ? { kind: 'project', id: canvas.projectId } : { kind: 'canvas', id: canvas.id }
 }
 
 /**
