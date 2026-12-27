@@ -26,7 +26,7 @@ function fixture(db: CloudDatabase) {
   return { sms, deliveries, provider, now }
 }
 
-it.skipIf(!hasPostgres)('reserves one send per phone and purpose, including concurrent first requests', () => withDatabase(async db => {
+it.skipIf(!hasPostgres)('shares one cooldown per phone across purposes, including concurrent first requests', () => withDatabase(async db => {
   await upgrade(db)
   const { sms, deliveries, now } = fixture(db)
   const send = () => sms.send(request, ip)
@@ -43,13 +43,13 @@ it.skipIf(!hasPostgres)('reserves one send per phone and purpose, including conc
   const stored = JSON.stringify([row, await db.select().from(authRateLimits), await db.select().from(authEvents)])
   expect(stored).not.toContain(request.phone)
   expect(stored).not.toContain(ip)
-  await sms.send({ ...request, purpose: 'login' }, ip)
+  await expect(sms.send({ ...request, purpose: 'login' }, ip)).rejects.toMatchObject({ status: 429 })
   now.setTime(now.getTime() + 59_999)
   await expect(send()).rejects.toMatchObject({ status: 429, retryAfterSeconds: 1 })
   now.setTime(now.getTime() + 1)
   await send()
   const live = (await db.select().from(smsChallenges)).filter(item => !item.consumedAt)
-  expect(live.map(item => item.purpose).sort()).toEqual(['login', 'register'])
+  expect(live.map(item => item.purpose)).toEqual(['register'])
   expect(live.some(item => item.id === row.id)).toBe(false)
 }))
 
@@ -89,6 +89,7 @@ it.skipIf(!hasPostgres)('requires consent and consumes registration once under c
   expect(user.email).toBeNull()
   expect(user.phoneEncrypted).toStartWith('v1.')
   expect(await db.select().from(accounts)).toMatchObject([{ ownerUserId: user.id, kind: 'personal', membershipTier: 'free' }])
+  f.now.setTime(f.now.getTime() + 60_000)
   const login = await issue(f, 'login')
   expect(await f.sms.verify(login, ip)).toEqual({ userId: user.id })
   await expect(f.sms.verify(login, ip)).rejects.toMatchObject({ status: 401 })
@@ -96,6 +97,7 @@ it.skipIf(!hasPostgres)('requires consent and consumes registration once under c
   await expect(f.sms.verify(await issue(f), ip)).rejects.toMatchObject({ status: 400 })
   expect(await db.select().from(accounts)).toHaveLength(1)
   await db.update(accounts).set({ status: 'disabled' }).where(eq(accounts.ownerUserId, user.id))
+  f.now.setTime(f.now.getTime() + 60_000)
   await expect(f.sms.verify(await issue(f, 'login'), ip)).rejects.toMatchObject({ status: 401 })
 }))
 
@@ -108,6 +110,7 @@ it.skipIf(!hasPostgres)('locks after five failures and rejects expired challenge
   expect(failures.filter(r => r.status === 'rejected' && r.reason.status === 401)).toHaveLength(4)
   await expect(f.sms.verify(input, ip)).rejects.toMatchObject({ status: 429, retryAfterSeconds: 300 })
   expect(await db.select().from(smsChallenges)).toMatchObject([{ attempts: 5 }])
+  f.now.setTime(f.now.getTime() + 60_000)
   await expect(f.sms.verify(await issue(f, 'login'), ip)).rejects.toMatchObject({ status: 401 })
   f.now.setTime(f.now.getTime() + 60_000)
   const fresh = await issue(f)
@@ -169,6 +172,7 @@ it.skipIf(!hasPostgres)('signs the registered account back in through the browse
   await upgrade(db)
   const f = fixture(db)
   const registered = await f.sms.verify(await issue(f), ip)
+  f.now.setTime(f.now.getTime() + 60_000)
   const { app } = createAuthApp(new PostgresAuthRepository(db), f.now, f.sms)
   const { post, user_code } = await startBrowserLogin(app)
   const sent = await post('/auth/sms/code', { ...request, purpose: 'login' })
@@ -254,11 +258,23 @@ it.skipIf(!hasPostgres)('limits requests per IP before captcha and shares hourly
     await expect(sms.send({ ...request, captcha: 'wrong' }, ip)).rejects.toMatchObject({ status: 400 })
   }
   await expect(sms.send(request, ip)).rejects.toMatchObject({ status: 429, retryAfterSeconds: 600 })
-  for (let i = 0; i < 5; i++) {
-    await sms.send(request, '192.0.2.2')
-    await sms.send({ ...request, purpose: 'login' }, '192.0.2.2')
+  for (let i = 0; i < 10; i++) {
+    await sms.send({ ...request, purpose: i % 2 ? 'login' : 'register' }, '192.0.2.2')
     now.setTime(now.getTime() + 60_000)
   }
-  await expect(sms.send(request, '192.0.2.3')).rejects.toMatchObject({ status: 429, retryAfterSeconds: 3300 })
+  await expect(sms.send(request, '192.0.2.3')).rejects.toMatchObject({ status: 429, retryAfterSeconds: 3000 })
   expect(deliveries).toHaveLength(10)
+}))
+
+it.skipIf(!hasPostgres)('limits deliveries globally across numbers, addresses and purposes', () => withDatabase(async db => {
+  await upgrade(db)
+  const { sms, deliveries, now } = fixture(db)
+  await sms.send(request, ip)
+  await db.update(authRateLimits).set({ attempts: 100 }).where(eq(authRateLimits.purpose, 'sms:minute'))
+  const send = () => sms.send({ ...request, phone: '+12025550124', purpose: 'login' }, '192.0.2.2')
+  await expect(send()).rejects.toMatchObject({ status: 429, retryAfterSeconds: 60 })
+  now.setTime(now.getTime() + 60_000)
+  await db.update(authRateLimits).set({ attempts: 10_000 }).where(eq(authRateLimits.purpose, 'sms:day'))
+  await expect(send()).rejects.toMatchObject({ status: 429, retryAfterSeconds: 86340 })
+  expect(deliveries).toHaveLength(1)
 }))
