@@ -170,7 +170,7 @@ export function Card(props: Props) {
   }
   if (meta.schema === 'hua.generate-image.v1' || meta.schema === 'hua.generate-video.v1') {
     if (props.actions.inlineGeneration) return props.fallback
-    return <GenerationCard key={props.callId} meta={meta} callId={props.callId} t={props.t} actions={props.actions} />
+    return <GenerationCard session={props.sessionId} key={props.callId} meta={meta} callId={props.callId} t={props.t} actions={props.actions} />
   }
   if (meta.schema === 'hua.compose.final-cut.v1' || meta.schema === 'hua.compose.status.v1' || meta.schema === 'hua.compose.cancel.v1') {
     const { t } = props
@@ -356,6 +356,32 @@ function registerCards(ctx: Context): void {
   })
   const actions: Actions = {
     editing: (key, nodeId) => { ctx.emit('hua/canvas/agent-edit', nodeId ? { key, nodeId } : { key }) },
+    results: {
+      async edit(sessionId, canvasId, nodeId, label, ref) {
+        const result = await ctx.bail('hua/canvas/reference-nodes', {
+          sessionId, canvasId,
+          nodes: [{ nodeId, title: label, reference: { source: 'canvasNode', ref, label, clipboardText: ref } }],
+        })
+        return result?.ok === true
+      },
+      async regenerate(sessionId, prompt) {
+        const binding = ctx.get('sessions')?.binding(sessionId)
+        if (!binding) throw new Error('HUA_SESSION_UNAVAILABLE')
+        unwrap(await binding.session.prompt([{ type: 'text', text: prompt }], 'queue'))
+      },
+      async createAsset(canvasId, type, name, videoMediaId) {
+        const canvas = unwrap(await ctx.remote.canvas.list()).items.find(item => item.id === canvasId)
+        if (!canvas) throw new Error('HUA_CANVAS_NOT_FOUND')
+        const asset = unwrap(await ctx.remote.storyAssets.upsert(
+          canvas.projectId ? { kind: 'project', id: canvas.projectId } : { kind: 'canvas', id: canvasId },
+          { name, type, createOnly: true, ...(videoMediaId && { videoMediaId }) },
+        ))
+        return asset.defaultVariantId
+      },
+      async attachImage(variant, mediaId) {
+        unwrap(await ctx.remote.storyAssets.addImage(variant, { mediaId, isPrimary: true }))
+      },
+    },
     get inlineGeneration() { return !!ctx.get('uiConversation') },
     listAssets: async scope => unwrap(await ctx.remote.storyAssets.list(scope, undefined)),
     onAssetsChanged: refresh => {
@@ -505,8 +531,8 @@ function registerCards(ctx: Context): void {
   }
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
     name: 'conversation.chat.node', key: 'hua-generation', locale: 'huaCards',
-  }, function GenerationResult({ node, t }: PropsRuntime<'conversation.chat.node', 'hua-generation'> & PropsLocale<'huaCards'>) {
-    return <GenerationCard key={node.id} meta={node.data} callId={node.id} t={t} actions={actions} />
+  }, function GenerationResult({ node, t, sessionId }: PropsRuntime<'conversation.chat.node', 'hua-generation'> & PropsLocale<'huaCards'>) {
+    return <GenerationCard session={sessionId} key={node.id} meta={node.data} callId={node.id} t={t} actions={actions} />
   }))
   const uiConversation = ctx.get('uiConversation')
   if (uiConversation) {

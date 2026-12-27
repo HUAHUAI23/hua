@@ -109,6 +109,8 @@ export interface CanvasNodeReferenceItem {
 
 /** Request to insert one or more canvas node references into the main conversation composer. */
 export interface CanvasNodeReferenceRequest {
+  /** Result cards belong to the displayed Session even when its canvas is closed. */
+  readonly sessionId?: SessionId
   readonly canvasId: CanvasId
   readonly nodes: readonly CanvasNodeReferenceItem[]
 }
@@ -645,10 +647,15 @@ function Workspace(props: (Props | (SharedProps & { standalone: Standalone })) &
   }, [actions, canvas, session, reveal])
 
   useEffect(() => {
-    if (!actions.onReferenceNodes || !canvas) return
+    if (!actions.onReferenceNodes) return
     return actions.onReferenceNodes(async request => {
-      if (request.canvasId !== canvas.id) return { ok: false, reason: 'canvas-mismatch' }
       if (request.nodes.length === 0) return { ok: false, reason: 'empty' }
+      if (request.sessionId) {
+        if (request.sessionId !== (session ?? activeSessionRef.current?.sessionId)) return { ok: false, reason: 'session-failed' }
+        const inserted = actions.insertReferences?.(request.sessionId, request.nodes.map(toFallbackNodeReference))
+        return inserted ? { ok: true, count: request.nodes.length, expanded: false } : { ok: false, reason: 'insert-unavailable' }
+      }
+      if (!canvas || request.canvasId !== canvas.id) return { ok: false, reason: 'canvas-mismatch' }
       if (activeSessionRef.current === null && !boundOnOpen && sendingRef.current) {
         return { ok: false, reason: 'insert-unavailable' }
       }

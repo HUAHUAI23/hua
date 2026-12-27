@@ -38,7 +38,6 @@
   background: transparent;
   line-height: 0;
 }
-.thumbImage { display: block; width: 120px; height: 120px; object-fit: cover; }
 .thumbFallback {
   display: flex;
   flex-direction: column;
@@ -73,7 +72,7 @@
   padding: 0;
 }
 .stageItem {
-  font-size: 11px;
+  font-size: 13px;
   padding: 2px 7px;
   border-radius: 999px;
   border: 1px solid var(--dsw-alias-border-l3);
@@ -88,7 +87,8 @@
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-interactive-bg-hover);
 }
-.card[data-card-kind="image"] small, .card[data-card-kind="video"] small, .stageItem { font-size: 13px; }
+.card[data-card-kind="image"] small, .card[data-card-kind="video"] small { font-size: 13px; }
+.card:has(.results) { scroll-margin-top: 16px; }
 .card .results {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
@@ -99,7 +99,7 @@
 .results .thumbButton, .results img, .results video { display: block; width: 100%; }
 .results img, .results video {
   object-fit: contain;
-  max-height: min(46vh, 420px);
+  max-height: min(38vh, 420px);
   background: var(--dsw-alias-interactive-bg-hover);
   border-radius: 8px;
 }
@@ -257,3 +257,38 @@
 .card[data-card-kind="chain"] :is(select, button) { max-width: 100%; overflow-wrap: anywhere; }
 .card[data-card-kind="chain"] article { margin-block: 8px; }
 .card[data-card-kind="document-changed"] details button { max-width: 100%; overflow-wrap: anywhere; }
+.resultActions, .assetForm {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+}
+.resultActions { margin-top: 8px; }
+.resultActions a {
+  padding: 5px 10px;
+  color: inherit;
+  background: var(--dsw-alias-interactive-bg-hover);
+  border-radius: 8px;
+  text-decoration: none;
+}
+.resultActions a:hover { text-decoration: underline; }
+.assetForm {
+  flex-basis: 100%;
+  min-width: 0;
+  padding: 10px 0;
+  border-top: 1px solid var(--dsw-alias-border-l3);
+  align-items: end;
+}
+.assetForm label { flex: 1 1 140px; min-width: 0; }
+.assetForm :is(input, select) {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-base);
+  color: inherit;
+  font: inherit;
+  border-radius: 8px;
+  padding: 5px;
+}

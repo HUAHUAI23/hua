@@ -251,6 +251,9 @@ test('普通新会话生图、修改并生成视频，全程保留对话页面',
       nodeType: 'image_generation', title: '窗边', prompt: '窗边的橘猫', model: 'image/openai/gpt-image-1',
     }] } }
     const source = nodeId(image.text)
+    if (blocks.some(block => block.text?.includes('再生成一次，保留原结果'))) {
+      return { name: 'generate_image', input: { nodeId: source } }
+    }
     const images = history.filter(call => call.name === 'generate_image')
     const video = history.find(call => call.name === 'generate_video')
     const latest = video ?? images.at(-1)
@@ -302,10 +305,60 @@ test('普通新会话生图、修改并生成视频，全程保留对话页面',
       await expect(images).toHaveCount(count)
       const result = count === 1 ? images.first() : page.locator('[data-card-kind="video"] figure video')
       await expect(result).toBeVisible()
-      await result.scrollIntoViewIfNeeded()
+      const card = count === 1 ? page.locator('[data-card-kind="image"]').first() : page.locator('[data-card-kind="video"]')
+      await card.evaluate(el => { el.scrollIntoView({ block: 'start' }) })
+      await page.mouse.move(1, 1)
       await expect.poll(() => result.evaluate(el => el.clientWidth)).toBeGreaterThan(280)
-      await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`result-${count}.png`) })
+      if (count === 1) {
+        await expect.poll(() => images.first().evaluate(el => el instanceof HTMLImageElement && el.naturalWidth > 0)).toBe(true)
+        await page.screenshot({ animations: 'disabled', path: test.info().outputPath('image-light.png') })
+        await card.getByRole('button', { name: '查看大图' }).click()
+        await expect(page.getByTestId('hua-media-viewer')).toBeVisible()
+        await page.keyboard.press('Escape')
+        await card.getByRole('link', { name: '下载' }).click()
+        await expect.poll(() => existsSync(join(app.home, 'download.png'))).toBe(true)
+      } else {
+        await result.evaluate(async el => {
+          if (!(el instanceof HTMLVideoElement)) throw new Error('Expected video')
+          await el.play()
+        })
+        await expect.poll(() => result.evaluate(el => el instanceof HTMLVideoElement && el.currentTime > 0)).toBe(true)
+        await page.screenshot({ animations: 'disabled', path: test.info().outputPath('video-light.png') })
+      }
+      await card.getByRole('button', { name: '存入素材库' }).click()
+      await card.getByLabel('素材名称').fill(count === 1 ? '窗边的猫' : '黑猫转头')
+      await card.getByRole('button', { name: '保存', exact: true }).click()
+      await expect(card.getByRole('status')).toHaveText('已存入素材库')
       await expect(surface).toHaveCount(0)
+    }
+    const card = page.locator('[data-card-kind="image"]').first()
+    await input.fill('保留这份草稿')
+    await card.getByRole('button', { name: '修改', exact: true }).click()
+    await expect(input).toContainText('图片 1')
+    await expect(input).toContainText('保留这份草稿')
+    await expect(surface).toHaveCount(0)
+    const scroll = page.locator('[data-ordinary=true] [data-conversation-scroll]')
+    const position = () => scroll.evaluate(el => el.scrollTop)
+    const locate = card.getByRole('button', { name: '在画布中查看' })
+    await locate.evaluate(el => { el.scrollIntoView({ block: 'center' }) })
+    const top = await position()
+    await locate.click()
+    await expect(page.locator('.react-flow__node-image_generation.selected')).toBeVisible()
+    await expect(page.locator('[data-ordinary=true]')).toHaveAttribute('data-mode', 'docked')
+    await expect(input).toHaveCount(1)
+    await expect(input).toContainText('图片 1')
+    await expect.poll(position).toBe(top)
+    await card.evaluate(el => { el.scrollIntoView({ block: 'center' }) })
+    for (const mode of ['light', 'dark']) {
+      if (mode === 'dark') {
+        await button('设置').click()
+        await settings.getByRole('button', { name: '通用', exact: true }).click()
+        await settings.getByRole('button', { name: '深色', exact: true }).click()
+        await page.keyboard.press('Escape')
+        await expect(settings).toHaveCount(0)
+      }
+      await page.mouse.move(1, 1)
+      await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`split-${mode}.png`) })
     }
     expect(history.filter(call => call.name !== 'check_task').map(call => call.name)).toEqual([
       'canvas_add_nodes', 'generate_image', 'canvas_update_node', 'generate_image', 'canvas_add_nodes', 'canvas_connect', 'generate_video',
@@ -313,5 +366,9 @@ test('普通新会话生图、修改并生成视频，全程保留对话页面',
     expect(providerReplay!.imageRequests.map(request => request.prompt)).toEqual(['窗边的橘猫', '窗边的黑猫'])
     expect(providerReplay!.videoRequests).toHaveLength(1)
     expect(JSON.stringify(providerReplay!.videoRequests[0].body.content)).toContain('first_frame')
+    await card.getByRole('button', { name: '重新生成' }).click()
+    await app.waitForApprovalPrompt()
+    expect(providerReplay!.imageRequests).toHaveLength(2)
+    await app.rejectSpend()
   }, { mediaImport: true, asyncProviders: { videoPollsBeforeSuccess: 1 }, llm })
 })

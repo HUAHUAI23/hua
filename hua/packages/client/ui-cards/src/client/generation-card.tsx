@@ -1,4 +1,6 @@
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { ResultActionsRow, type ResultActions } from './result-actions.tsx'
 import type { GenTaskStatus } from '@hua/contracts'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
@@ -22,10 +24,12 @@ export interface TaskCardActions {
   ): () => void
   onReset(refresh: () => void): () => void
   openMedia?(request: MediaViewerOpenRequest): boolean
+  results?: ResultActions
   tasks: TaskProjectionStore
 }
 
 interface GenerationCardProps {
+  readonly session: SessionId
   readonly meta: GenerationTaskPresentation
   readonly callId: string
   readonly t: PropsLocale<'huaCards'>['t']
@@ -77,7 +81,7 @@ function stageIndex(status: GenTaskStatus): number {
  * @param props - validated presentation metadata, call ID, locale helper, and Host actions.
  * @returns Card element, or null when another active card already owns the same taskId.
  */
-export function GenerationCard({ meta, callId, t, actions }: GenerationCardProps) {
+export function GenerationCard({ session, meta, callId, t, actions }: GenerationCardProps) {
   const video = meta.schema === 'hua.generate-video.v1'
   const title = t(video ? 'generateVideo' : 'generateImage')
   const instanceId = useId()
@@ -334,6 +338,9 @@ export function GenerationCard({ meta, callId, t, actions }: GenerationCardProps
   const detailText = sourceText ? `${estimateText} · ${sourceText}` : estimateText
   const errorKey = (task.errorCode && ERROR_KEYS[task.errorCode]) || 'errorGeneric'
   const activeStage = stageIndex(task.status)
+  const viewCanvas = <button type="button" disabled={locating} onClick={() => { void locate() }}>
+    {t(locating ? 'locating' : 'viewCanvas')}
+  </button>
 
   return <section className={css.card} data-task-id={task.taskId} data-task-status={task.status} data-card-kind={video ? 'video' : 'image'}>
     <header>
@@ -343,9 +350,7 @@ export function GenerationCard({ meta, callId, t, actions }: GenerationCardProps
     {hint && <p role="status">{t(`cloudHint_${hint}`)}</p>}
     <div>
       <span>{task.modelName}<small>{detailText}</small></span>
-      <button type="button" disabled={locating} onClick={() => { void locate() }}>
-        {t(locating ? 'locating' : 'viewCanvas')}
-      </button>
+      {(task.status !== 'succeeded' || !task.media.length) && viewCanvas}
     </div>
     {activeStage >= 0 && task.status !== 'succeeded' && !cloud?.pause && cloud?.phase !== 'cancel_pending' && cloud?.phase !== 'reconciling' && (
       <ol className={css.stageTrack} aria-label={title}>
@@ -403,9 +408,16 @@ export function GenerationCard({ meta, callId, t, actions }: GenerationCardProps
                   aria-label={t('openViewer')} onClick={event => { open(event.currentTarget) }}>
                   <img key={attempt} src={item.thumbUrl} alt={task.modelName} onError={() => { markCoverFailed(item.id) }} />
                 </button>}
-              {video && <button type="button" aria-haspopup="dialog" onClick={event => { open(event.currentTarget) }}>
-                {t('openVideoPlayer')}
-              </button>}
+              <figcaption className={css.resultActions}>
+                {actions.results && <ResultActionsRow session={session} item={item} video={video} index={index}
+                  canvas={task.canvasId} node={task.nodeId} t={t} actions={actions.results} />}
+                {viewCanvas}
+                {video && <button type="button" aria-haspopup="dialog" onClick={event => {
+                  const player = event.currentTarget.closest('figure')?.querySelector('video')
+                  if (player && !player.paused) player.pause()
+                  open(event.currentTarget)
+                }}>{t('openVideoPlayer')}</button>}
+              </figcaption>
             </figure>
           })
           : task.mediaIds.map(id => (

@@ -320,7 +320,7 @@ it('cold-recovers generate_image cards from Session events and ctx.remote withou
   expect(firstTexts).toMatchInlineSnapshot(`
     [
       "Image generation · Generating…AgentGPT Image 1Est. USD 0.25 · BYOKView on canvasQueuedSubmittingGenerating…DownloadingReadyCancel",
-      "Image generation · CompletedAgentGPT Image 1Est. USD 0.25 · Cloud creditsView on canvas",
+      "Image generation · CompletedAgentGPT Image 1Est. USD 0.25 · Cloud creditsEditRegenerateDownloadSave to assetsView on canvas",
       "Image generation · Generation failedAgentSeedream 3.0Est. USD 0.12 · BYOKView on canvasCould not download the generated image. You can retry.Retry",
       "Image generation · Status unconfirmedAgentSeedream 3.0Est. USD 0.12 · BYOKView on canvasSubmission outcome is unconfirmed. Check task records before deciding to retry.I checked the task record and want to retryConfirm retry",
     ]
@@ -783,7 +783,7 @@ it('cold-recovers video generation and flow run cards from Session events and ct
   expect(firstTexts).toMatchInlineSnapshot(`
     [
       "Video generation · Downloading result…AgentSeedance 1.0Est. CNY 2.50 · BYOKView on canvasQueuedSubmittingRenderingDownloadingReadyCancel",
-      "Video generation · CompletedAgentSeedance 1.0Est. CNY 2.50 · Cloud creditsView on canvasPlay video",
+      "Video generation · CompletedAgentSeedance 1.0Est. CNY 2.50 · Cloud creditsEditRegenerateDownloadSave to assetsView on canvasExpand video",
       "Flow run · FailedAgent1 done · 1 failed · 1 skipped3 nodes · Est. CNY 1.50Locate groupShow failed nodes onlyShot 1DoneLocateShot 2Failed · Generation task failed.LocateShot 3Skipped · Skipped after an upstream node failed.Locate",
       "Flow run · Running…Agent0 done · 0 failed · 0 skipped1 nodes · Est. CNY 0.50Hero ShotRunningLocateCancel flow",
     ]
