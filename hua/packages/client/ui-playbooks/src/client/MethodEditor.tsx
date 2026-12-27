@@ -1,7 +1,7 @@
 /** Draft editor for immutable method snapshots. */
 import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import {
-  IconChevronDownOutlineRegular, IconChevronUpOutlineRegular, IconCopyOutlineRegular,
+  IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular, IconChevronUpOutlineRegular, IconCopyOutlineRegular,
   IconLayersOutlineRegular, IconLinkOutlineRegular, IconPlusOutlineRegular, IconTrashOutlineRegular, Modal,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { Field, Select } from '@hua/ui-kit/client'
@@ -291,8 +291,13 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
     }}>
       <fieldset disabled={publish.isPending} className={styles.editorBody} data-checked={checked}>
         <nav className={styles.stageNav} aria-label={t('stageList')}>
-          <input aria-label={t('methodName')} placeholder={t('methodName')} required pattern=".*\S.*" value={draft.name}
-            onChange={e => { setDraft({ ...draft, name: e.target.value }) }} />
+          <div className={styles.methodHeading}>
+            <button type="button" aria-label={t('backMethods')} title={t('backMethods')} onClick={cancel}>
+              <IconChevronLeftOutlineRegular size={18} />
+            </button>
+            <input aria-label={t('methodName')} placeholder={t('methodName')} required pattern=".*\S.*" value={draft.name}
+              onChange={e => { setDraft({ ...draft, name: e.target.value }) }} />
+          </div>
           <h3>{t('stageList')}</h3>
           {stages.map((stage, i) => <button type="button" draggable key={stage.id} title={t('dragStage')}
             onDragStart={e => {

@@ -1060,6 +1060,7 @@
 .segment { padding: 2px; gap: 1px; }
 .editor .editRow .segment button { flex: 1; min-height: 28px; }
 .editor .segment button { min-height: 20px; padding: 2px 6px; }
+.moduleSearch .segment button[aria-pressed="true"],
 .editor .segment button[aria-pressed="true"] {
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-bg-base);
@@ -1146,6 +1147,19 @@
 }
 
 .editor .editorContent[hidden] { display: none; }
+.methodHeading, .moduleSearch { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.methodHeading input { min-width: 0; flex: 1; }
+.editor .methodHeading button { flex: none; padding: 6px; }
+.moduleSearch { flex-wrap: wrap; }
+.moduleSearch input { flex: 1 1 192px; min-width: 0; }
+.moduleSearch .segment button { min-height: 30px; padding-inline: 10px; }
+.modulePanel input.moduleTitle {
+  height: 40px;
+  font-size: 20px;
+  font-weight: 600;
+  background: transparent;
+  padding-inline: 0;
+}
 .modulePanel { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
 .modulePanel p { margin: 0; color: var(--dsw-alias-label-secondary); }
 .moduleWarning {
