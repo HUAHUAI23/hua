@@ -124,7 +124,7 @@ jobs:
 
   test-changed-files:
     if: github.event_name == 'pull_request' && github.event.action != 'edited'
-    needs: ci-build
+    needs: [ci-build, changes]
     name: Test changed files (${{ matrix.shard }}/3)
     concurrency:
       group: ${{ github.event_name == 'pull_request' && format('ci-{0}-tests-{1}', github.event.pull_request.number, matrix.shard) || format('ci-skipped-tests-{0}-{1}', github.run_id, matrix.shard) }}
@@ -164,6 +164,10 @@ jobs:
         run: source hua/scripts/engineer-env.sh CI >/dev/null && tar --extract --gzip --file "$RUNNER_TEMP/hua-ci-build/hua-ci-build.tar.gz" --directory .
       - name: Verify restored vendored package imports
         run: source hua/scripts/engineer-env.sh CI >/dev/null && node --input-type=module -e "await import('./vendor/cordis/lib/index.js')"
+      # 样式测试直接读磁盘，--changed 无法通过导入关系找到它们。
+      - name: Test client stylesheets
+        if: matrix.shard == 1 && needs.changes.outputs.client-css == 'true'
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm exec vitest run packages/client/ui-theme/tests/ --maxWorkers 2
       - name: Test changed files
         run: |
           source hua/scripts/engineer-env.sh CI >/dev/null && {
@@ -198,6 +202,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      client-css: ${{ steps.detect.outputs.client-css }}
       cloud-api: ${{ steps.detect.outputs.cloud-api }}
       desktop-e2e: ${{ steps.detect.outputs.desktop-e2e }}
     steps:
@@ -205,7 +210,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Detect cloud API and desktop UI changes
+      - name: Detect cloud API, desktop UI and client CSS changes
         id: detect
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -221,6 +226,8 @@ jobs:
           paths='^(hua/packages/(client|canvas|agent)/|hua/bundle/|hua/e2e/|apps/desktop/src/)'
           if grep -zEq "$paths" "$files"; then changed=true; else changed=false; fi
           echo "desktop-e2e=$changed" | tee -a "$GITHUB_OUTPUT"
+          if grep -zEq '^(hua/)?packages/client/.*\.css$' "$files"; then changed=true; else changed=false; fi
+          echo "client-css=$changed" | tee -a "$GITHUB_OUTPUT"
 
   cloud-api:
     needs: changes

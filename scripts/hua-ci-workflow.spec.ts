@@ -69,7 +69,7 @@ describe('Hua CI workflows', () => {
       && record(step.with, 'checkout settings')['fetch-depth'] === 0)).toBe(true)
 
     const tests = job(ci, 'test-changed-files')
-    expect(tests.needs).toBe('ci-build')
+    expect(tests.needs).toEqual(['ci-build', 'changes'])
     expect(tests['timeout-minutes']).toBe(20)
     expect(tests.strategy).toEqual({
       'fail-fast': false,
@@ -77,6 +77,11 @@ describe('Hua CI workflows', () => {
       matrix: { shard: [1, 2, 3] },
     })
     const testSteps = steps(ci, 'test-changed-files')
+    expect(job(ci, 'changes').outputs).toMatchObject({ 'client-css': '${{ steps.detect.outputs.client-css }}' })
+    expect(testSteps.find(step => step.name === 'Test client stylesheets')).toMatchObject({
+      if: "matrix.shard == 1 && needs.changes.outputs.client-css == 'true'",
+      run: 'source hua/scripts/engineer-env.sh CI >/dev/null && pnpm exec vitest run packages/client/ui-theme/tests/ --maxWorkers 2',
+    })
     const testText = testSteps.map(step => step.run).filter((run): run is string => typeof run === 'string').join(' ')
     expect(testText).toContain('vitest run --config "$config" --changed "$PR_BASE_SHA"')
     expect(testText).toContain('--shard "${{ matrix.shard }}/3"')
@@ -196,7 +201,7 @@ describe('Hua CI workflows', () => {
     expect(exitCode({ DESKTOP_CHANGED: '', DESKTOP_RESULT: 'skipped' })).toBe(1)
   })
 
-  it.skipIf(process.platform === 'win32')('detects cloud API and desktop UI changes from the changed file list', () => {
+  it.skipIf(process.platform === 'win32')('detects cloud API, desktop UI and client CSS changes from the changed file list', () => {
     const detect = steps(workflow('.github/workflows/hua-pr-checks.yml'), 'changes').find(step => step.id === 'detect')?.run
     if (typeof detect !== 'string') throw new TypeError('changes must run a detect script')
     // Run against a real repository: Git quotes non-ASCII paths unless the script asks for raw ones.
@@ -223,16 +228,20 @@ describe('Hua CI workflows', () => {
       run('git', ['commit', '--quiet', '--message', 'change'])
       return run('bash', ['-e', '-c', detect], { PR_BASE_SHA: base, RUNNER_TEMP: temp, GITHUB_OUTPUT: '/dev/null' }).split('\n')
     }
+    expect(outputs('packages/client/ui-sidebar/src/client/SidebarRoot.module.css'))
+      .toEqual(['cloud-api=false', 'desktop-e2e=false', 'client-css=true'])
+    expect(outputs('hua/packages/client/ui-canvas/src/client/画布.css'))
+      .toEqual(['cloud-api=false', 'desktop-e2e=true', 'client-css=true'])
     for (const file of [
       'hua/packages/client/ui-canvas/src/client/surface.tsx', 'hua/packages/canvas/canvas/src/index.ts',
       'hua/packages/agent/presets/src/index.ts', 'hua/bundle/src/index.ts', 'hua/e2e/fixtures.ts', 'apps/desktop/src/main.ts',
       'hua/e2e/画布.electron.ts',
-    ]) expect(outputs(file), file).toEqual(['cloud-api=false', 'desktop-e2e=true'])
+    ]) expect(outputs(file), file).toEqual(['cloud-api=false', 'desktop-e2e=true', 'client-css=false'])
     for (const file of ['hua/docs/STATUS.md', 'hua/packages/media/ffmpeg/README.md', 'apps/desktop/scripts/dev.ts']) {
-      expect(outputs(file), file).toEqual(['cloud-api=false', 'desktop-e2e=false'])
+      expect(outputs(file), file).toEqual(['cloud-api=false', 'desktop-e2e=false', 'client-css=false'])
     }
     for (const file of ['cloud/api/src/index.ts', 'cloud/api/src/作品.ts']) {
-      expect(outputs(file), file).toEqual(['cloud-api=true', 'desktop-e2e=false'])
+      expect(outputs(file), file).toEqual(['cloud-api=true', 'desktop-e2e=false', 'client-css=false'])
     }
   })
 
