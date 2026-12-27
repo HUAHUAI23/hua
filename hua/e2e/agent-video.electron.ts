@@ -327,6 +327,10 @@ test('普通新会话生图、修改并生成视频，全程保留对话页面',
       }
       await card.getByRole('button', { name: '存入素材库' }).click()
       await card.getByLabel('素材名称').fill(count === 1 ? '窗边的猫' : '黑猫转头')
+      await card.getByRole('button', { name: '素材类型 场景' }).click()
+      await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`asset-type-${count}.png`) })
+      await page.getByRole('menuitem', { name: '角色' }).click()
+      await expect(card.getByRole('button', { name: '素材类型 角色' })).toBeVisible()
       await card.getByRole('button', { name: '保存', exact: true }).click()
       await expect(card.getByRole('status')).toHaveText('已存入素材库')
       await expect(surface).toHaveCount(0)

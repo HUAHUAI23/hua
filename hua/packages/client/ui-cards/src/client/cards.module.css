@@ -51,18 +51,7 @@
 .mediaId { font-family: monospace; font-size: 11px; color: var(--dsw-alias-label-caption); }
 .confirm { display: flex; align-items: center; gap: 6px; margin: 4px 0 8px; font-size: 13px; cursor: pointer; }
 .syncRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; }
-.viewer {
-  max-width: min(92vw, 960px);
-  max-height: 90vh;
-  padding: 12px;
-  border: 1px solid var(--dsw-alias-border-l3);
-  border-radius: 12px;
-  background: var(--dsw-alias-bg-base);
-  color: var(--dsw-alias-label-primary);
-}
-.viewer::backdrop { background: rgba(0, 0, 0, 0.6); }
-.viewer img, .viewer video { display: block; max-width: 100%; max-height: 78vh; object-fit: contain; border-radius: 8px; }
-.viewerClose { margin-bottom: 8px; }
+.viewer { display: block; margin-inline: auto; max-width: 100%; max-height: 78vh; object-fit: contain; border-radius: 8px; }
 .stageTrack {
   display: flex;
   flex-wrap: wrap;
@@ -277,18 +266,13 @@
   flex-basis: 100%;
   min-width: 0;
   padding: 10px 0;
+  padding-inline-end: 24px;
   border-top: 1px solid var(--dsw-alias-border-l3);
   align-items: end;
 }
-.assetForm label { flex: 1 1 140px; min-width: 0; }
-.assetForm :is(input, select) {
-  display: block;
-  width: 100%;
-  margin-top: 4px;
-  border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-base);
-  color: inherit;
-  font: inherit;
-  border-radius: 8px;
-  padding: 5px;
+.assetForm > div {
+  display: grid;
+  flex: 1 1 140px;
+  gap: 4px;
 }
+.assetForm div { padding: 0; }

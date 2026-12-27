@@ -1,4 +1,7 @@
+import { kitEn, kitZh } from '@hua/ui-kit/client'
+
 export const en = {
+  ...kitEn,
   cloud_queued: 'Queued',
   cloud_running: 'Generating',
   cloud_cancel_pending: 'Cancelling',
@@ -109,7 +112,6 @@ export const en = {
   thumbUnavailable: 'Thumbnail temporarily unavailable.',
   retryThumb: 'Retry thumbnail',
   openViewer: 'Open image preview',
-  closeViewer: 'Close',
   errorDownloadFailed: 'Could not download the generated image. You can retry.',
   errorResultExpired: 'The provider result expired before download.',
   errorDeadlineExceeded: 'The generation task timed out.',
@@ -264,6 +266,7 @@ export const en = {
 export type CanvasCardsLocaleKey = keyof typeof en
 
 export const zh: Record<CanvasCardsLocaleKey, string> = {
+  ...kitZh,
   cloud_queued: '排队中',
   cloud_running: '生成中',
   cloud_cancel_pending: '取消中',
@@ -374,7 +377,6 @@ export const zh: Record<CanvasCardsLocaleKey, string> = {
   thumbUnavailable: '缩略图暂不可用。',
   retryThumb: '重试加载',
   openViewer: '查看大图',
-  closeViewer: '关闭',
   errorDownloadFailed: '生成结果下载失败，可以重试。',
   errorResultExpired: '厂商结果已过期，未能下载。',
   errorDeadlineExceeded: '生成任务超时。',

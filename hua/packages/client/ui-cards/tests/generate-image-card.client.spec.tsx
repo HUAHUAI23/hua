@@ -254,11 +254,10 @@ describe('GenerateImageCard', () => {
 
     // Open and close media viewer dialog
     fireEvent.click(openBtn)
-    const dialog = view.container.querySelector('dialog')!
-    expect(dialog).toBeTruthy()
+    const dialog = view.getByRole('dialog')
     expect(dialog.querySelector('img')?.getAttribute('src')).toBe(`/hua/media/${mediaId}`)
-    fireEvent.click(view.getByRole('button', { name: en.closeViewer }))
-    expect(view.container.querySelector('dialog')).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: en.kitClose }))
+    expect(view.queryByRole('dialog')).toBeNull()
 
     // Thumbnail load failure preserves status + mediaId and supports retry
     fireEvent.error(thumb)
@@ -303,11 +302,15 @@ describe('GenerateImageCard', () => {
     expect(results.regenerate).toHaveBeenCalledWith(sessionId, expect.stringContaining(ref))
     expect(actions.retryTask).not.toHaveBeenCalled()
     fireEvent.click(second.getByText(en.saveResult))
+    const type = second.getByRole('button', { name: en.assetType + ' ' + en.assetScene })
+    fireEvent.click(type)
+    fireEvent.click(view.getByRole('menuitem', { name: en.assetCharacter }))
     await act(async () => { fireEvent.click(second.getByText(en.save)) })
     expect(second.getByRole('alert').textContent).toBe(en.attachFailed)
+    expect(type.hasAttribute('disabled')).toBe(true)
     await act(async () => { fireEvent.click(second.getByText(en.retry)) })
     expect(second.getByRole('status').textContent).toBe(en.saved)
-    expect(results.createAsset).toHaveBeenCalledExactlyOnceWith(canvasId, 'scene', 'Image 2', undefined)
+    expect(results.createAsset).toHaveBeenCalledExactlyOnceWith(canvasId, 'character', 'Image 2', undefined)
     expect(results.attachImage).toHaveBeenCalledWith(variant, item.id)
     expect(results.attachImage).toHaveBeenCalledTimes(2)
   })

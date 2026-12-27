@@ -3,6 +3,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { ResultActionsRow, type ResultActions } from './result-actions.tsx'
 import type { GenTaskStatus } from '@hua/contracts'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
+import { Dialog } from '@hua/ui-kit/client'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { CardTaskMedia, CardTaskRetryTarget, CardTaskSnapshot, CardTaskTarget } from '../types.ts'
@@ -108,9 +109,7 @@ export function GenerationCard({ session, meta, callId, t, actions }: Generation
   const [failedCovers, setFailedCovers] = useState<ReadonlySet<MediaObjectId>>(() => new Set())
   const [coverAttempts, setCoverAttempts] = useState<Readonly<Record<string, number>>>({})
   const [viewer, setViewer] = useState<CardTaskMedia | null>(null)
-  const viewerRef = useRef<HTMLDialogElement>(null)
-  const viewerCloseRef = useRef<HTMLButtonElement>(null)
-  const openerRef = useRef<HTMLButtonElement | null>(null)
+  const closeViewer = useCallback(() => { setViewer(null) }, [])
   const generation = useRef(0)
   const watchingRef = useRef(false)
 
@@ -233,24 +232,6 @@ export function GenerationCard({ session, meta, callId, t, actions }: Generation
       offReset()
     }
   }, [actions, isOwner, meta.canvasId, meta.nodeId, meta.taskId, refreshTick])
-
-  useEffect(() => {
-    if (!viewer) return
-    const dialog = viewerRef.current
-    if (!dialog) return
-    if (!dialog.open) {
-      if (typeof dialog.showModal === 'function') dialog.showModal()
-      else dialog.setAttribute('open', '')
-    }
-    viewerCloseRef.current?.focus()
-    return () => {
-      if (dialog.open) {
-        if (typeof dialog.close === 'function') dialog.close()
-        else dialog.removeAttribute('open')
-      }
-      openerRef.current?.focus()
-    }
-  }, [viewer])
 
   if (!isOwner) return null
 
@@ -379,7 +360,7 @@ export function GenerationCard({ session, meta, callId, t, actions }: Generation
         {task.media.length > 0
           ? task.media.map((item, index) => {
             const attempt = coverAttempts[item.id] ?? 0
-            const open = (button: HTMLButtonElement) => {
+            const open = () => {
               const opened = actions.openMedia?.({
                 items: task.media.map(entry => ({
                   mediaId: entry.id,
@@ -393,7 +374,6 @@ export function GenerationCard({ session, meta, callId, t, actions }: Generation
                 source: 'card',
               })
               if (opened) return
-              openerRef.current = button
               setViewer(item)
             }
             return <figure key={`${item.id}:${index}`}>
@@ -405,7 +385,7 @@ export function GenerationCard({ session, meta, callId, t, actions }: Generation
                 ? <video key={attempt} controls playsInline preload="metadata" poster={item.thumbUrl}
                   src={item.fullUrl} aria-label={task.modelName} onError={() => { markCoverFailed(item.id) }} />
                 : <button type="button" className={css.thumbButton} aria-haspopup="dialog"
-                  aria-label={t('openViewer')} onClick={event => { open(event.currentTarget) }}>
+                  aria-label={t('openViewer')} onClick={open}>
                   <img key={attempt} src={item.thumbUrl} alt={task.modelName} onError={() => { markCoverFailed(item.id) }} />
                 </button>}
               <figcaption className={css.resultActions}>
@@ -415,7 +395,7 @@ export function GenerationCard({ session, meta, callId, t, actions }: Generation
                 {video && <button type="button" aria-haspopup="dialog" onClick={event => {
                   const player = event.currentTarget.closest('figure')?.querySelector('video')
                   if (player && !player.paused) player.pause()
-                  open(event.currentTarget)
+                  open()
                 }}>{t('openVideoPlayer')}</button>}
               </figcaption>
             </figure>
@@ -429,25 +409,10 @@ export function GenerationCard({ session, meta, callId, t, actions }: Generation
           ))}
       </div>
     )}
-    {viewer && <dialog
-      ref={viewerRef}
-      className={css.viewer}
-      aria-modal="true"
-      aria-label={task.modelName}
-      onCancel={event => { event.preventDefault(); setViewer(null) }}
-      onClick={event => { if (event.target === event.currentTarget) setViewer(null) }}
-    >
-      <button
-        ref={viewerCloseRef}
-        type="button"
-        className={css.viewerClose}
-        onClick={() => { setViewer(null) }}
-      >
-        {t('closeViewer')}
-      </button>
-      {video ? <video controls poster={viewer.thumbUrl} src={viewer.fullUrl} />
-        : <img src={viewer.fullUrl || viewer.thumbUrl} alt={task.modelName} />}
-    </dialog>}
+    {viewer && <Dialog size="lg" title={task.modelName} t={t} onClose={closeViewer}>
+      {video ? <video className={css.viewer} controls poster={viewer.thumbUrl} src={viewer.fullUrl} />
+        : <img className={css.viewer} src={viewer.fullUrl || viewer.thumbUrl} alt={task.modelName} />}
+    </Dialog>}
     {task.status === 'failed' && (!cloud || cloud.phase === 'failed') && <p role="alert">{t(errorKey)}</p>}
     {task.status === 'cancelled' && task.errorCode === 'HUA_TASK_CANCEL_UNCONFIRMED' && (
       <p role="status">{t('errorCancelUnconfirmed')}</p>

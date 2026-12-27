@@ -20,6 +20,7 @@
     { "path": "../../content/documents" },
     { "path": "../../content/story-assets" },
     { "path": "../../agent/tool-canvas/tsconfig.client.json" },
+    { "path": "../ui-kit" },
     { "path": "../ui-layout" },
     { "path": "../ui-media" },
     { "path": "../ui-playbooks/tsconfig.client.json" },

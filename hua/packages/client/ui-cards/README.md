@@ -4,9 +4,9 @@ Web 插件在 `tool.call.toolview` 注册 `canvas_add_nodes`、`canvas_update_no
 
 画布节点卡片只用记录中的数据重建内容。「撤销这次修改」只撤销该卡片记录的调用，后续修改已覆盖时显示原因。读取卡默认折叠，展开后按当前语言显示节点类型，包括视频生成、流程组、节点组和文档引用。新增和修改卡向 Host 查询撤销状态，在连接重置或收到 `hua/canvas/changed` 后刷新。撤销后显示“已撤销”和“重做”，恢复后可再次撤销。查询、撤销与重做都传画布 ID、调用 ID 和工具回执的写入序号。只有点击按钮才提交撤销或重做。
 
-生图任务卡（`hua.generate-image.v1`）与视频生成卡（`hua.generate-video.v1`）通过 Host 端 `CardTasksRemote`（`cardTasks.get` / `cardTasks.watch` / `cardTasks.retry` / `cardTasks.cancel`）按持久任务状态派生展示 `queued`、`submitting`、`running`、`downloading`、`succeeded`、`failed`、`cancelled` 与 `unknown`。同一 `taskId` 仅渲染一张卡，并按服务端单调递增的 `statusVersion` 合并乱序和重复事件。两类任务在对话正文中共用一张卡，收起工作详情后仍可查看进度、取消或重试。同组图片按输出顺序显示，点击后打开原图查看器。视频使用同源封面与原件在消息中播放，也可放大查看。仅点击「在画布中查看」才定位节点。
+生图任务卡（`hua.generate-image.v1`）与视频生成卡（`hua.generate-video.v1`）通过 Host 端 `CardTasksRemote`（`cardTasks.get` / `cardTasks.watch` / `cardTasks.retry` / `cardTasks.cancel`）按持久任务状态派生展示 `queued`、`submitting`、`running`、`downloading`、`succeeded`、`failed`、`cancelled` 与 `unknown`。同一 `taskId` 仅渲染一张卡，并按服务端单调递增的 `statusVersion` 合并乱序和重复事件。两类任务在对话正文中共用一张卡，收起工作详情后仍可查看进度、取消或重试。同组图片按输出顺序显示，点击后打开原图查看器。视频使用同源封面与原件在消息中播放，也可放大查看。全局媒体查看器不可用时，卡片用 `@hua/ui-kit` 的弹窗显示原图或播放视频。仅点击「在画布中查看」才定位节点。
 
-「修改」向当前草稿加入节点与具体媒体的引用。「重新生成」向同一会话发送请求，沿用助手的花费策略。下载使用原件地址。存入素材库时按画布所属项目或独立画布新建素材，名称重复时不会覆盖。视频随素材创建一起保存，图片关联失败可在原表单重试。
+「修改」向当前草稿加入节点与具体媒体的引用。「重新生成」向同一会话发送请求，沿用助手的花费策略。下载使用原件地址。存入素材库时按画布所属项目或独立画布新建素材，名称重复时不会覆盖。视频随素材创建一起保存，图片关联失败后保留所选类型和名称，重试时复用已创建的素材。
 
 `failed` 态提供稳定 i18n 错误摘要与重试入口；`unknown` 态需用户核实任务记录并勾选确认后才允许重试；事件流或缩略图暂不可用时保留当前状态和自备密钥任务的媒体 ID，并提供重试入口。
 

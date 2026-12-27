@@ -374,7 +374,7 @@ describe('GenerateVideoCard', () => {
     const dialog = view.getByRole('dialog', { hidden: true })
     expect(dialog.querySelector('video')?.getAttribute('src')).toBe(`/hua/media/${mediaId}`)
     expect(dialog.querySelector('video')?.getAttribute('poster')).toBe(`/hua/media/${mediaId}?v=thumb&rev=1`)
-    fireEvent.click(within(dialog).getByRole('button', { name: en.closeViewer, hidden: true }))
+    fireEvent.click(within(dialog).getByRole('button', { name: en.kitClose, hidden: true }))
     expect(view.queryByRole('dialog', { hidden: true })).toBeNull()
   })
 

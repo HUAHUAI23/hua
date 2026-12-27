@@ -3556,6 +3556,9 @@ importers:
       '@hua/tool-canvas':
         specifier: workspace:~
         version: link:../../agent/tool-canvas
+      '@hua/ui-kit':
+        specifier: workspace:~
+        version: link:../ui-kit
       '@hua/ui-layout':
         specifier: workspace:~
         version: link:../ui-layout

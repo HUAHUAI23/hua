@@ -3,7 +3,8 @@ import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import type { AssetType, VariantId } from '@hua/story-assets/types'
-import { useState } from 'react'
+import { Field, Select, TextInput } from '@hua/ui-kit/client'
+import { useCallback, useState, type ChangeEvent } from 'react'
 import type { CardTaskMedia } from '../types.ts'
 import { ASSET_TYPE_KEYS } from './asset-changed-card.tsx'
 import css from './cards.module.css'
@@ -37,6 +38,7 @@ export function ResultActionsRow({ session, canvas, node, item, index, video, ac
   const [form, setForm] = useState(false)
   const [type, setType] = useState<AssetType>('scene')
   const [name, setName] = useState(label)
+  const changeName = useCallback((event: ChangeEvent<HTMLInputElement>) => { setName(event.target.value) }, [])
   const [pending, setPending] = useState<'edit' | 'regenerate' | 'save'>()
   const [failure, setFailure] = useState<'editFailed' | 'regenerateFailed' | 'saveFailed' | 'attachFailed'>()
   const [saved, setSaved] = useState(false)
@@ -92,12 +94,13 @@ export function ResultActionsRow({ session, canvas, node, item, index, video, ac
       event.preventDefault()
       void save()
     }}>
-      <label>{t('assetName')}<input required maxLength={160} value={name} disabled={busy || !!created}
-        onChange={event => { setName(event.target.value) }} /></label>
-      <label>{t('assetType')}<select value={type} disabled={busy || !!created}
-        onChange={event => { setType(event.target.value as AssetType) }}>
-        {(['character', 'scene', 'prop'] as const).map(kind => <option key={kind} value={kind}>{t(ASSET_TYPE_KEYS[kind])}</option>)}
-      </select></label>
+      <Field label={t('assetName')}>
+        <TextInput required maxLength={160} value={name} disabled={busy || !!created} onChange={changeName} />
+      </Field>
+      <Field label={t('assetType')}>
+        <Select<AssetType> value={type} disabled={busy || !!created} onChange={setType}
+          options={(['character', 'scene', 'prop'] as const).map(value => ({ value, label: t(ASSET_TYPE_KEYS[value]) }))} />
+      </Field>
       <button type="submit" disabled={busy || !name.trim()}>{t(pending === 'save' ? 'saving' : created ? 'retry' : 'save')}</button>
       <button type="button" disabled={busy} onClick={() => { setForm(false); setFailure(undefined) }}>{t('dismiss')}</button>
     </form>}
