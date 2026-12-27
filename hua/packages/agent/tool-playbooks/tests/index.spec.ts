@@ -469,3 +469,25 @@ it('助手管理作品资料和当前步骤选择，回执带版本但不带正�
   expect(service.read(scriptId).supplements).toEqual([])
   expect(documents.read(documentId).content).toBe('新码头')
 })
+
+it('助手按待审稿修改且不弹写作确认，能查历史并取回', async () => {
+  const { ctx, service, invoke, create, execute } = await host()
+  const { scriptId, step } = await create()
+  const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  await invoke('run', { ...step, requestId: 'first', authorRequest: '写雨夜' })
+  const first = service.read(scriptId).activeRun!.id
+  await vi.waitFor(() => { expect(service.reconcile(first).state).toBe('awaiting_checkpoint') })
+  const revision = { ...step, requestId: 'revise', authorRequest: '缩短开头', candidateRunId: first, candidateText: '她停下脚步。' }
+  expect(await invoke('run', revision)).toMatchObject({ isError: false })
+  const next = service.read(scriptId).activeRun!.id
+  await vi.waitFor(() => { expect(service.reconcile(next).state).toBe('awaiting_checkpoint') })
+  expect(execute.mock.calls[1]?.[0].intent).toMatchObject({
+    authorRequest: '缩短开头', step: { current: { text: '她停下脚步。', authorEdits: ['她停下脚步。'], previousRequests: ['写雨夜'] } },
+  })
+  expect(approval).not.toHaveBeenCalled()
+  expect(await invoke('read', { view: 'candidates', id: scriptId })).toMatchObject({ value: { items: [{ runId: first }] } })
+  expect(await invoke('decide', { scriptId, expectedRevision: 1, runId: next, action: 'restore', restoreRunId: first }))
+    .toMatchObject({ value: { status: 'restored', runId: first } })
+  expect(service.read(scriptId).activeRun?.id).toBe(first)
+  expect(execute).toHaveBeenCalledTimes(2)
+})

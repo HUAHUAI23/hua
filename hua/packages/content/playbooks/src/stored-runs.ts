@@ -6,6 +6,7 @@ import type { SqliteRow, SqliteSession } from '@hua/db'
 import type { CostEstimate } from '@hua/generation'
 import { UUID_V7_PATTERN } from '@hua/ids'
 import { z } from 'zod'
+import type { AdoptedRevision, CandidateNotes } from './author-edits.ts'
 import { HUA_PLY_ERROR_CODES, PlaybookError, type PlaybookErrorCode } from './errors.ts'
 import type {
   CheckpointId, Material, Position, Quote, QuoteId, RequestId, RunId, RunState, RunView, ScriptId, StageId, Step, StepId,
@@ -37,6 +38,16 @@ const stateSchema = z.enum([
 ])
 const errorCodeSchema = z.enum(HUA_PLY_ERROR_CODES)
 
+const candidateSchema = z.strictObject({
+  runId: runIdSchema.nullable(), previousRequests: z.array(z.string()), authorEdits: z.array(z.string()),
+})
+
+function parseCandidate(value: string | null) {
+  if (value === null) return { restoreRunId: null, notes: undefined }
+  const { runId, ...notes } = candidateSchema.parse(JSON.parse(value))
+  return { restoreRunId: runId, notes }
+}
+
 const rowSchema = z.strictObject({
   id: runIdSchema,
   created_at: z.int(),
@@ -46,6 +57,8 @@ const rowSchema = z.strictObject({
   request_hash: quoteIdSchema,
   author_request_hash: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
   author_request: z.string().nullable(),
+  candidate_json: z.string().nullable(),
+  archived_candidate: z.literal([0, 1]),
   auto_origin_json: z.string().nullable(),
   expected_revision: z.int().positive(),
   position_json: z.string(),
@@ -64,6 +77,10 @@ export interface StoredScriptRun {
   readonly scriptId: ScriptId
   readonly requestId: RequestId
   readonly quoteId: QuoteId
+  readonly authorRequest: string | null
+  readonly restoreRunId: RunId | null
+  readonly notes: CandidateNotes | undefined
+  readonly archivedCandidate: boolean
   readonly authorRequestHash: string | null
   readonly autoOrigin: TaskInitiator | null
   readonly expectedRevision: number
@@ -102,6 +119,9 @@ export function parseStoredRun(raw: SqliteRow): StoredScriptRun {
     scriptId: row.script_id,
     requestId: row.request_id,
     quoteId: row.request_hash,
+    authorRequest: row.author_request,
+    ...parseCandidate(row.candidate_json),
+    archivedCandidate: row.archived_candidate === 1,
     authorRequestHash: row.author_request_hash,
     autoOrigin: row.auto_origin_json === null ? null : TaskInitiatorSchema.parse(JSON.parse(row.auto_origin_json)),
     expectedRevision: row.expected_revision,
@@ -164,15 +184,18 @@ export function findRunByRequest(db: SqliteSession, scriptId: ScriptId, requestI
 }
 
 /**
- * 读取已采纳运行的作者要求，供同一位置再次写作时提供给模型。
+ * 读取已采纳运行的要求和手改，供同一位置再次写作时提供给模型。
  * @param db - 当前 SQLite 会话。
  * @param scriptId - 作品标识。
- * @returns 按检查点索引的要求原文，不含升级前仅存哈希的运行。
+ * @returns 按检查点索引的修改记录，兼容只保存本轮要求的旧运行。
  */
-export function adoptedRequests(db: SqliteSession, scriptId: ScriptId): Map<CheckpointId, string> {
-  return new Map(db.all(`SELECT checkpoint_id, author_request FROM script_runs
-    WHERE script_id=? AND state='adopted' AND checkpoint_id IS NOT NULL AND author_request IS NOT NULL`, [scriptId])
-    .map(row => [checkpointIdSchema.parse(row.checkpoint_id), z.string().parse(row.author_request)]))
+export function adoptedRevisions(db: SqliteSession, scriptId: ScriptId): Map<CheckpointId, AdoptedRevision> {
+  return new Map(db.all(`SELECT checkpoint_id, author_request, candidate_json FROM script_runs
+    WHERE script_id=? AND state='adopted' AND checkpoint_id IS NOT NULL`, [scriptId])
+    .map(row => [checkpointIdSchema.parse(row.checkpoint_id), {
+      request: z.string().nullable().parse(row.author_request),
+      notes: parseCandidate(z.string().nullable().parse(row.candidate_json)).notes,
+    }]))
 }
 
 /**
@@ -211,6 +234,7 @@ export function insertQueuedRun(
     readonly id: RunId
     readonly scriptId: ScriptId
     readonly requestId: RequestId
+    readonly notes: CandidateNotes | undefined
     readonly quote: Quote
     readonly authorRequestHash: string | null
     readonly autoOrigin: TaskInitiator | null
@@ -224,14 +248,16 @@ export function insertQueuedRun(
     stepId: quote.step.stepId,
     episode: quote.step.episode,
   })
+  const candidate = entry.notes && { ...entry.notes, runId: quote.step.candidate?.runId ?? null }
   const inputsJson = JSON.stringify(materialsSchema.parse(quote.materials))
   const targetJson = JSON.stringify(targetSchema.parse(quote.target))
   db.run(`INSERT INTO script_runs (
     id, created_at, updated_at, script_id, request_id, request_hash, expected_revision,
-    position_json, inputs_json, target_json, author_request_hash, author_request, auto_origin_json, state, dispatch_started
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0)`, [
+    position_json, inputs_json, target_json, author_request_hash, author_request, auto_origin_json, candidate_json, state, dispatch_started
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0)`, [
     id, now, now, scriptId, requestId, quote.requestDigest, expectedRevision,
     positionJson, inputsJson, targetJson, entry.authorRequestHash, quote.step.authorRequest ?? null, entry.autoOrigin && JSON.stringify(entry.autoOrigin),
+    candidate ? JSON.stringify(candidate) : null,
   ])
   const inserted = findRunById(db, id)
   if (!inserted) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
@@ -240,6 +266,7 @@ export function insertQueuedRun(
 
 /** 更新 `script_runs` 状态及可选回执字段时的参数。 */
 export interface RunStatePatch {
+  readonly archivedCandidate?: boolean
   readonly fromStates?: readonly RunState[]
   readonly state: RunState
   readonly chainRunId?: ChainRunId | null
@@ -258,6 +285,10 @@ export interface RunStatePatch {
 export function updateRunState(db: SqliteSession, id: RunId, patch: RunStatePatch): StoredScriptRun {
   const sets = ['state=?', 'updated_at=?']
   const params: (string | number | null)[] = [patch.state, patch.now]
+  if (patch.archivedCandidate !== undefined) {
+    sets.push('archived_candidate=?')
+    params.push(Number(patch.archivedCandidate))
+  }
   if (patch.chainRunId !== undefined) {
     sets.push('chain_run_id=?')
     params.push(patch.chainRunId)
@@ -282,4 +313,17 @@ export function updateRunState(db: SqliteSession, id: RunId, patch: RunStatePatc
   const updated = findRunById(db, id)
   if (!updated) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
   return updated
+}
+
+/** @param db - 当前读事务。
+ * @param scriptId - 已授权的作品。
+ * @param position - 当前步骤与集号。
+ * @returns 被替换的候选索引，不读历史正文。
+ */
+export function candidateVersions(db: SqliteSession, scriptId: ScriptId, position: Position) {
+  return db.all(`SELECT id, chain_run_id, expected_revision FROM script_runs
+    WHERE script_id=? AND archived_candidate=1 AND json_extract(position_json,'$.stageId')=?
+    AND json_extract(position_json,'$.stepId')=? AND json_extract(position_json,'$.episode') IS ?
+    ORDER BY created_at DESC, id DESC`, [scriptId, position.stageId, position.stepId, position.episode])
+    .map(row => ({ runId: runIdSchema.parse(row.id), chainRunId: chainRunIdSchema.parse(row.chain_run_id), revision: positive.parse(row.expected_revision) }))
 }

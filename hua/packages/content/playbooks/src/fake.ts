@@ -196,7 +196,7 @@ export function createFakePlaybooks(options: FakePlaybooksOptions): Playbooks {
       authorize(scope)
       return pageOf([...scripts.values()].filter(s => sameScope(s.method.scope, scope)).map(s => s.listItem()), page)
     },
-    read: (id, focus) => script(id).view(focus),
+    read: (id, focus) => runs.read(script(id), focus),
     estimate: step => runs.estimate(script(step.scriptId), step),
     run: (step, quoteId, requestId) => runs.start(script(step.scriptId), step, quoteId, requestId),
     cancel: id => runs.reconcile(id, true),

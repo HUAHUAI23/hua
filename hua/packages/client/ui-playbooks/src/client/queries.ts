@@ -99,7 +99,7 @@ export interface PlaybooksActions {
   run(step: Step, quoteId: Quote['id'], requestId: RequestId): Promise<RunView>
   cancel(runId: RunId): Promise<RunView>
   reconcile(runId: RunId): Promise<RunView>
-  decide(edit: Edit, runId: RunId, action: 'adopt' | 'reject'): Promise<ScriptView>
+  decide(edit: Edit, runId: RunId, action: 'adopt' | 'reject' | { readonly restore: RunId }): Promise<ScriptView>
   exportWork(id: ScriptId, options: WorkExportOptions): Promise<WorkExport>
   handoff(id: ScriptId, episode: number | null): Promise<BasisRef>
   watchChain(sessionId: SessionId, id: ChainRunId, signal: AbortSignal): AsyncIterable<ChainSnapshot>

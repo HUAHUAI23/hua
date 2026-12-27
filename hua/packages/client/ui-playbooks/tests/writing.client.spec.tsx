@@ -175,7 +175,7 @@ describe('写作', () => {
     expect(primary().disabled).toBe(true)
 
     await settle(work.id)
-    await waitFor(() => { expect(editor()).toMatchObject({ value: '稿件 1', readOnly: true }) })
+    await waitFor(() => { expect(editor()).toMatchObject({ value: '稿件 1', readOnly: false }) })
     // 稿件面板打开时卡片不重复正文，收起后才显示摘要。确认只在底部。
     const card = within(screen.getByTestId('writing-card'))
     expect(card.queryByTestId('candidate-excerpt')).toBeNull()
@@ -223,6 +223,46 @@ describe('写作', () => {
     fireEvent.click(button(zh.sendRevision))
     await waitFor(() => { expect(run).toHaveBeenCalledTimes(1) })
     expect(run.mock.calls[0]![0]).toMatchObject({ ...at.outline, authorRequest: '缩短开头\n\n保留结尾' })
+  })
+
+  it('手改候选随修改意见提交，能在版本中取回原稿，重写不传旧稿', async () => {
+    const { open, mount, settle, work, playbooks, actions, execute } = setup()
+    const decide = vi.spyOn(actions, 'decide')
+    const storage = new Map<string, string>()
+    const store = () => createPlaceStore({ getItem: key => storage.get(key) ?? null, setItem: (key, value) => { storage.set(key, value) } })
+    const panel = await open(store())
+    fireEvent.click(primary())
+    await waitFor(() => { expect(execute).toHaveBeenCalledTimes(1) })
+    await settle(work.id)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    const first = playbooks.read(work.id).activeRun!.id
+    fireEvent.change(editor(), { target: { value: '作者写的开场' } })
+    expect(primary().disabled).toBe(true)
+    panel.unmount()
+    mount(store())
+    await waitFor(() => { expect(editor().value).toBe('作者写的开场') })
+    expect(execute).toHaveBeenCalledTimes(1)
+    fireEvent.click(button(zh.candidateReset))
+    expect(editor().value).toBe('稿件 1')
+    fireEvent.change(editor(), { target: { value: '作者写的开场' } })
+    fireEvent.change(screen.getByTestId('writing-request'), { target: { value: '换个结尾' } })
+    fireEvent.click(button(zh.sendRevision))
+    await waitFor(() => { expect(execute).toHaveBeenCalledTimes(2) })
+    expect(decide).not.toHaveBeenCalled()
+    expect(execute.mock.calls[1]![0].intent).toMatchObject({
+      authorRequest: '换个结尾', step: { current: { text: '作者写的开场', authorEdits: ['作者写的开场'] } },
+    })
+    await settle(work.id)
+    await waitFor(() => { expect(editor().value).toBe('稿件 2') })
+    fireEvent.click(screen.getByRole('tab', { name: zh.tabVersions }))
+    await screen.findByText('稿件 1')
+    expect(screen.queryByText(zh.draftError)).toBeNull()
+    fireEvent.click(button(zh.candidateRestore))
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    expect(playbooks.read(work.id).activeRun?.id).toBe(first)
+    fireEvent.click(button(zh.rewrite))
+    await waitFor(() => { expect(execute).toHaveBeenCalledTimes(3) })
+    expect(execute.mock.calls[2]![0].intent).not.toHaveProperty('step.current')
   })
 
   it('不满意时带着要求重写，旧候选稿不写入稿件', async () => {
@@ -318,7 +358,7 @@ describe('写作', () => {
     await waitFor(() => { expect(run).toHaveBeenCalledTimes(1) })
     expect(run.mock.calls[0]![0].authorRequest).toBeUndefined()
     await settle(work.id)
-    await waitFor(() => { expect(editor()).toMatchObject({ value: '稿件 2', readOnly: true }) })
+    await waitFor(() => { expect(editor()).toMatchObject({ value: '稿件 2', readOnly: false }) })
 
     fireEvent.click(button(zh.discardCandidate))
     await waitFor(() => { expect(editor()).toMatchObject({ value: '稿件 1', readOnly: false }) })

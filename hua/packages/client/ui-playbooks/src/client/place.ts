@@ -29,6 +29,8 @@ export interface Place {
   readonly fontSize?: number | undefined
   /** 链运行对应的步骤，episode 保存永久集键。 */
   readonly writingSteps?: Readonly<Record<string, Position & { readonly scriptId: ScriptId }>>
+  /** 每部作品保留当前待审稿的本机手改，按运行标识隔离。 */
+  readonly candidateDrafts?: Readonly<Record<string, { readonly runId: string; readonly content: string }>>
   readonly drafts: Readonly<Record<DocumentId, UnsavedDraft>>
 }
 
@@ -64,6 +66,11 @@ function isDrafts(value: unknown): value is Place['drafts'] {
     isRecord(draft) && typeof draft.base === 'number' && typeof draft.content === 'string')
 }
 
+function isCandidateDrafts(value: unknown): value is NonNullable<Place['candidateDrafts']> {
+  return isRecord(value) && Object.values(value).every(draft =>
+    isRecord(draft) && typeof draft.runId === 'string' && typeof draft.content === 'string')
+}
+
 function parse(raw: string | null): Place {
   const value: unknown = JSON.parse(raw ?? '{}')
   if (!isRecord(value)) return EMPTY
@@ -74,6 +81,7 @@ function parse(raw: string | null): Place {
       ? { width: clampPanelWidth(panel.width), closed: panel.closed } : EMPTY.panel,
     fontSize: typeof value.fontSize === 'number' ? value.fontSize : undefined,
     ...(isWritingSteps(value.writingSteps) ? { writingSteps: value.writingSteps } : {}),
+    ...(isCandidateDrafts(value.candidateDrafts) && { candidateDrafts: value.candidateDrafts }),
     drafts: isDrafts(drafts) ? drafts : EMPTY.drafts,
   }
 }

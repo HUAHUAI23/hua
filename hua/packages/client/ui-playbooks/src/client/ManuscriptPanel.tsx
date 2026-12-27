@@ -6,7 +6,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { DocumentPlateEditor, VersionDiffView, type DocumentEditorLabels, type TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
 import { Button } from '@hua/ui-kit/client'
-import type { Position, ScriptView } from '@hua/playbooks/types'
+import type { Position, RunId, ScriptView } from '@hua/playbooks/types'
 import { RevisionHistory } from './RevisionHistory.tsx'
 import type { ConversationTarget } from './conversationDock.tsx'
 import { BasisPath } from './BasisPath.tsx'
@@ -38,9 +38,51 @@ function editorLabels(t: DocumentCopy): DocumentEditorLabels {
   }
 }
 
+function CandidateHistory({ view, writing, onTab, t }: Pick<Parameters<typeof ManuscriptPanel>[0], 'view' | 'writing' | 'onTab' | 't'>) {
+  const [selected, select] = useState<RunId>()
+  const versions = view.candidateVersions ?? []
+  const version = versions.find(item => item.runId === selected) ?? versions[0]
+  const preview = useQuery({
+    queryKey: ['hua', 'playbooks', 'candidate', version?.chainRunId],
+    enabled: !!version,
+    queryFn: () => version && writing.readCandidate(version.chainRunId),
+    retry: false,
+  })
+  const restore = useHandler(() => {
+    if (version) void writing.restoreCandidate(version.runId).then(restored => {
+      if (restored) onTab('text')
+    })
+  })
+  const choose = useHandler((event: React.MouseEvent<HTMLButtonElement>) => {
+    select(versions.find(item => item.runId === event.currentTarget.value)?.runId)
+  })
+  if (!version) return null
+  return (
+    <div className={styles.versions}>
+      <div className={styles.toolbar}>
+        {versions.map((item, index) => (
+          <Button aria-pressed={item === version} key={item.runId} value={item.runId} onClick={choose} variant="ghost">
+            {formatMessage(t('candidateVersion'), { version: versions.length - index })}
+          </Button>
+        ))}
+      </div>
+      {preview.isError ? <p role="alert">{t('draftError')}</p>
+        : preview.isLoading ? <p role="status">{t('detailLoading')}</p>
+        : <pre className={styles.excerpt}>{preview.data}</pre>}
+      {view.activeRun?.state === 'awaiting_checkpoint' && view.revision === version.revision && (
+        <div className={styles.toolbar}>
+          <Button disabled={writing.busy || writing.candidateEdited || !preview.data} onClick={restore}>
+            {t('candidateRestore')}
+          </Button>
+        </div>
+      )}
+    </div>
+  )
+}
+
 /**
  * @param props - 焦点步骤的稿件、候选稿、当前视图与面板布局操作。
- * @returns 稿件面板。候选稿只读，采用后才可编辑。
+ * @returns 稿件面板。手改候选随本轮修改意见提交。
  */
 export function ManuscriptPanel({
   place, view, step, target, actions, manuscript, writing, tab, expanded, locked, documentCopy, navigate, onTab, onOpenDocument, onToggleExpanded, onClose, t,
@@ -139,7 +181,7 @@ export function ManuscriptPanel({
               key={id}
               onClick={() => {
                 select(undefined)
-                if (id === 'versions' && !manuscript.busy) manuscript.retry()
+                if (id === 'versions' && saved && !manuscript.busy) manuscript.retry()
                 onTab(id)
               }}
               role="tab"
@@ -186,7 +228,10 @@ export function ManuscriptPanel({
             {saved ? <Button onClick={onOpenDocument}>{t(data?.basis?.stale ? 'syncDraft' : 'editDraft')}</Button> : null}
           </div>
         ) : tab === 'versions' ? (
-          <RevisionHistory checkpoints={view.checkpoints} actions={actions} documentCopy={documentCopy} key={saved?.documentId} locked={locked} manuscript={manuscript} t={t} />
+          <>
+            {view.candidateVersions?.length ? <CandidateHistory view={view} writing={writing} onTab={onTab} t={t} /> : null}
+            {saved || !view.candidateVersions?.length ? <RevisionHistory checkpoints={view.checkpoints} actions={actions} documentCopy={documentCopy} key={saved?.documentId} locked={locked} manuscript={manuscript} t={t} /> : null}
+          </>
         ) : candidate !== undefined ? (
           comparing && saved ? (
             <VersionDiffView
@@ -200,7 +245,8 @@ export function ManuscriptPanel({
               targetVersion={saved.version + 1}
             />
           ) : (
-            <DocumentPlateEditor ariaLabel={title} content={candidate} format="protocol" key="candidate" labels={labels} readOnly readOnlyHint={t('candidateReadOnly')} />
+            <DocumentPlateEditor ariaLabel={title} content={candidate} format="protocol" key={view.activeRun?.id} labels={labels}
+              onChange={writing.editCandidate} readOnly={writing.busy || !view.actions.includes('adopt')} readOnlyHint={t('manuscriptLocked')} />
           )
         ) : data ? (
           <DocumentPlateEditor
@@ -232,6 +278,7 @@ export function ManuscriptPanel({
       ) : null}
       {tab === 'text' && (candidate !== undefined || data !== undefined) ? (
         <footer className={styles.manuscriptFooter}>
+          {writing.candidateEdited ? <Button disabled={writing.busy} onClick={writing.resetCandidate} variant="ghost">{t('candidateReset')}</Button> : null}
           {candidate !== undefined ? saved && (
             <Button aria-pressed={comparing} onClick={toggleComparing} variant="ghost">
               {t(comparing ? 'candidateRead' : 'candidateCompare')}

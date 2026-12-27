@@ -206,7 +206,7 @@ export function ScriptDetailShell({
 
   const failed = syncError !== undefined
   const focused = pending ? undefined : view
-  const writing = useWriting({ actions, sessionId, view: focused, reload, navigate })
+  const writing = useWriting({ actions, place, sessionId, view: focused, reload, navigate })
   const manuscript = useManuscript({ actions, place, view: focused, reload, paused: pending || failed || writing.busy || !!focused?.activeRun })
 
   // 助手在会话中开始写另一步时跟随过去，未保存的修改留在原步骤。
@@ -452,9 +452,9 @@ export function ScriptDetailShell({
           busy={writing.busy || (manuscript.busy && action.kind === 'amend')}
           canHandoff={focused.actions.includes('handoff') && !activeRun}
           canRewrite={connected && step?.status === 'done' && focused.actions.includes('estimate') && !manuscript.dirty}
-          disabled={failed || (!connected && (action.kind === 'write' || action.kind === 'confirm'))}
+          disabled={failed || (writing.candidateEdited && action.kind === 'confirm') || (!connected && (action.kind === 'write' || action.kind === 'confirm'))}
           exportButton={<WorkExportButton actions={actions} key={focused.id} script={focused} t={t} />}
-          notice={connected ? undefined : sessionNotice}
+          notice={connected ? writing.candidateEdited ? t('candidateEdited') : undefined : sessionNotice}
           onHistory={manuscript.saved ? showHistory : undefined}
           onHandoff={handoff}
           onPrimary={runPrimary}

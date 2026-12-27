@@ -431,7 +431,7 @@ export class PlaybooksController extends TypertRemoteService implements Omit<Pla
    * @returns 处理后的作品视图。
    */
   @Remote
-  decide(edit: Edit, runId: RunId, action: 'adopt' | 'reject'): ScriptView {
+  decide(edit: Edit, runId: RunId, action: 'adopt' | 'reject' | { readonly restore: RunId }): ScriptView {
     const remoteCtx = this.resolveRemoteContext()
     return this.execute(remoteCtx, 'HUA_PLY_OUTCOME_UNKNOWN', () => {
       this.assertScriptAccessible(remoteCtx, edit.scriptId)

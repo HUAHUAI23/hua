@@ -251,6 +251,100 @@ function setup(options: { method?: MethodDefinition; episodes?: readonly { episo
 }
 
 describe('持久单步写作运行与候选决策', () => {
+  it.each(['先采纳再手改', '先手改候选再采纳'] as const)('%s，重启后沿用各轮要求和仍在稿中的手改', async path => {
+    const { runner, work, makeRunner, documents, execute, estimateSpy } = setup({ method: { ...simpleMethod, formatVersion: 2 } })
+    async function write(step: Step) {
+      const run = runner.run(step, runner.estimate(step).id, reqId())
+      await vi.waitFor(() => { expect(runner.reconcile(run.id).state).toBe('awaiting_checkpoint') })
+      return run.id
+    }
+    execute.mockResolvedValueOnce({
+      status: 'succeeded', usage: defaultCost, diagnostics: [],
+      candidate: { chain: 'screenplay', content: '# 第一场 渡口夜雨', basisRefs: [work.source] },
+    })
+    const step = stepOf(work)
+    const first = await write({ ...step, authorRequest: '写雨夜' })
+    const text = '# 第一场 渡口夜雨\n林舟靠岸。\n雨停了。'
+    let next: Step
+    if (path === '先采纳再手改') {
+      const adopted = runner.decide(step, first, 'adopt')
+      const { documentId } = adopted.checkpoints[0]!
+      documents.save(documentId, text, { ...person, expectedVersion: 1 })
+      const amended = runner.amend(stepOf(adopted, work.focus), { documentId, version: 2 })
+      const revise = stepOf(amended, work.focus)
+      const second = await write({ ...revise, authorRequest: '缩短开头' })
+      next = { ...revise, candidate: { runId: second } }
+    } else {
+      const second = await write({ ...step, candidate: { runId: first, text }, authorRequest: '缩短开头' })
+      next = stepOf(runner.decide(step, second, 'adopt'), work.focus)
+    }
+    const reopened = makeRunner(undefined, true)
+    const third = { ...next, authorRequest: '加一句对白' }
+    const run = reopened.run(third, reopened.estimate(third).id, reqId())
+    await vi.waitFor(() => { expect(reopened.reconcile(run.id).state).toBe('awaiting_checkpoint') })
+    expect(execute.mock.calls[2]![0].intent).toMatchObject({
+      step: { current: { text: '# 第一场 渡口夜雨\n林舟靠岸。', previousRequests: ['写雨夜', '缩短开头'], authorEdits: ['林舟靠岸。'] } },
+    })
+    const adopted = reopened.decide(next, run.id, 'adopt')
+    reopened.estimate({ ...stepOf(adopted, work.focus), authorRequest: '修改结尾' })
+    expect(estimateSpy.mock.calls.at(-1)![0].intent).toMatchObject({
+      step: { current: { previousRequests: ['写雨夜', '缩短开头', '加一句对白'], authorEdits: ['林舟靠岸。'] } },
+    })
+  })
+
+  it('未采纳稿逐轮修改，重启重放同一请求，能取回旧候选并从头重写', async () => {
+    const { runner, chains, work, makeRunner, runSpy, applySpy } = setup()
+    const step = stepOf(work)
+    const initial = { ...step, authorRequest: '写雨夜' }
+    const first = runner.run(initial, runner.estimate(initial).id, reqId())
+    await vi.waitFor(() => { expect(chains.outcome(first.chainRunId!)?.status).toBe('succeeded') })
+    runner.reconcile(first.id)
+    const revise = { ...step, candidate: { runId: first.id, text: '# 第一场 渡口夜雨\n她默默上船。' }, authorRequest: '缩短开头' }
+    const quote = runner.estimate(revise)
+    const key = reqId()
+    const second = runner.run(revise, quote.id, key)
+    expect(runSpy.mock.calls[1]![1].intent).toMatchObject({
+      authorRequest: '缩短开头', step: { current: { text: revise.candidate.text, authorEdits: ['她默默上船。'], previousRequests: ['写雨夜'] } },
+    })
+    expect(() => runner.run(revise, quote.id, reqId())).toThrow(plyError('HUA_PLY_BUSY'))
+    await vi.waitFor(() => { expect(chains.outcome(second.chainRunId!)?.status).toBe('succeeded') })
+    const reopened = makeRunner(undefined, true)
+    expect(reopened.run(revise, quote.id, key)).toMatchObject({ id: second.id, state: 'awaiting_checkpoint' })
+    expect(() => reopened.run({ ...revise, candidate: { runId: first.id } }, quote.id, key)).toThrow(plyError('HUA_PLY_REQUEST_CONFLICT'))
+    expect(runSpy).toHaveBeenCalledTimes(2)
+    const again = { ...step, candidate: { runId: second.id }, authorRequest: '加一句对白' }
+    const third = reopened.run(again, reopened.estimate(again).id, reqId())
+    expect(runSpy.mock.calls[2]![1].intent).toMatchObject({
+      step: { current: { text: '# 第一场 渡口夜雨\n林舟靠岸。', authorEdits: [], previousRequests: ['写雨夜', '缩短开头'] } },
+    })
+    await vi.waitFor(() => { expect(chains.outcome(third.chainRunId!)?.status).toBe('succeeded') })
+    reopened.reconcile(third.id)
+    expect(reopened.read(work.id).candidateVersions?.map(v => v.runId)).toEqual([second.id, first.id])
+    expect(reopened.decide(step, third.id, { restore: first.id }).activeRun?.id).toBe(first.id)
+    const rewrite = { ...step, candidate: { runId: first.id } }
+    reopened.run(rewrite, reopened.estimate(rewrite).id, reqId())
+    expect(runSpy.mock.calls[3]![1].intent).not.toHaveProperty('step.current')
+    expect(applySpy).not.toHaveBeenCalled()
+  })
+
+  it('取消或派发失败恢复原候选，不增加采纳版本', async () => {
+    const { runner, work, chains, policy, makeRunner } = setup()
+    const step = stepOf(work)
+    const first = runner.run(step, runner.estimate(step).id, reqId())
+    await vi.waitFor(() => { expect(chains.outcome(first.chainRunId!)?.status).toBe('succeeded') })
+    runner.reconcile(first.id)
+    const revise = { ...step, candidate: { runId: first.id }, authorRequest: '保留结尾' }
+    const quote = runner.estimate(revise)
+    const next = runner.run(revise, quote.id, reqId())
+    expect(runner.cancel(next.id).state).toBe('cancelled')
+    expect(runner.read(work.id).activeRun?.id).toBe(first.id)
+    policy.chainApproved = false
+    expect(() => runner.run(revise, quote.id, reqId())).toThrow(plyError('HUA_PLY_APPROVAL_REQUIRED'))
+    const restored = makeRunner(undefined, true).read(work.id)
+    expect(restored.activeRun).toMatchObject({ id: first.id, state: 'awaiting_checkpoint' })
+    expect(restored.checkpoints).toHaveLength(0)
+  })
+
   it('把方法指令、全剧准备、跨阶段 follows 与承接窗口映射为稳定有序的 screenplay 请求并持久化运行', () => {
     const {
       database, documents, scope, runner, makeRunner, work, sourceDoc,
