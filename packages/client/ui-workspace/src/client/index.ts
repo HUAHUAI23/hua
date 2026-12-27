@@ -166,7 +166,7 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
   // One viewing-store instance, created here as ui-layout does for its layout
   // store: the browser declares the handle, and the UiWorkspace service writes
   // view order through the same instance the renderer hands the browser.
-  const viewHandle = createWorkspaceViewStore()
+  const viewHandle = createWorkspaceViewStore(config.recentSessionsFirst.get() ? 'flat' : 'workspace')
   const viewInstance = viewHandle.create()
   const viewStore: typeof viewHandle = { ...viewHandle, create: () => viewInstance }
   const rowToast = createSnapshotStore<RowToastState | null>(null)

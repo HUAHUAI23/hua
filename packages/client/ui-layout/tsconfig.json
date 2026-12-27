@@ -9,6 +9,12 @@
   ],
   "references": [
     {
+      "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../config"
+    },
+    {
       "path": "../../util/brand"
     },
     {

@@ -11,6 +11,8 @@ export interface Columns { sidebar: number; center: number; rightbar: number }
 export const CENTER_MIN = 400
 /** Sidebar drag clamp floor. */
 export const SIDEBAR_MIN = 264
+/** Expanded width and drag floor for the compact navigation preset. */
+export const SIDEBAR_COMPACT = 204
 /** Sidebar drag clamp ceiling. */
 export const SIDEBAR_MAX = 420
 /** Sidebar width before any user drag. */
@@ -51,13 +53,15 @@ export function clampWidth(px: number, min: number, max: number): number {
  * @param collapsedWidth - track width of the closed sidebar; the default keeps
  *   the icon rail, 0 hides the column entirely (macOS desktop).
  * @param centeredSidebar - place an expanded sidebar's edge at the frame midpoint.
+ * @param sidebarMin - minimum expanded width for the profile.
  * @returns actual widths after shrinking or removing the right track; only
  *   without that track may the center fall below its minimum, down to zero.
  */
 export function computeColumns(
   viewport: number, sidebar: number, rightbar: number, collapsedWidth = SIDEBAR_COLLAPSED, centeredSidebar = false,
+  sidebarMin = SIDEBAR_MIN,
 ): Columns {
-  const s = sidebar === 0 ? collapsedWidth : centeredSidebar ? viewport / 2 : clampWidth(sidebar, SIDEBAR_MIN, SIDEBAR_MAX)
+  const s = sidebar === 0 ? collapsedWidth : centeredSidebar ? viewport / 2 : clampWidth(sidebar, sidebarMin, SIDEBAR_MAX)
   const available = viewport - s - CENTER_MIN
   const r = rightbar === 0 || available < RIGHTBAR_MIN
     ? 0

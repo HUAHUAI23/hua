@@ -16,6 +16,8 @@ import type { HostObservable, SnapshotSelectorHook } from '@deepseek-ai/dsh-clie
 import type { PanelInfo } from './service.ts'
 import { AppFrame } from './AppFrame.tsx'
 import type { AppFrameInjected } from './AppFrame.tsx'
+import type { SyncedConfig } from '@deepseek-ai/dsh-client-config/types'
+import type { Config } from '../index.ts'
 import { createLayoutStore } from './stores.ts'
 import { LayoutController } from './service.ts'
 import type { ShortcutCommandId } from '@deepseek-ai/dsh-client-shortcuts/client'
@@ -163,8 +165,9 @@ export const inject = ['slots', 'theme', 'locale', 'shortcuts']
  * into 'root' with its child-slot declarations, the layout store seat,
  * and the shared root instance supplying commands and the panel-info source.
  * @param ctx - client root context.
+ * @param config - initial sidebar preset.
  */
-export function apply(ctx: ClientContext): void {
+export function apply(ctx: ClientContext, config: Partial<SyncedConfig<Config>> = {}): void {
   ctx.effect(() => ctx.locale.register('shortcuts.layout', { zh, en, ja, es, fr, de, ru, pt }), 'layout: command labels')
   const t = ctx.locale.bind('shortcuts.layout')
 
@@ -179,7 +182,7 @@ export function apply(ctx: ClientContext): void {
         return () => { query?.removeEventListener('change', listener) }
       },
     }
-    const handle = createLayoutStore()
+    const handle = createLayoutStore(config.compactSidebar?.get())
     const instance = handle.create()
     const store: typeof handle = { ...handle, create: () => instance }
     const retainMainPanels = (): void => {

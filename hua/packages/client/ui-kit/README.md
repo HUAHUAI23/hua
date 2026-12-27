@@ -2,7 +2,7 @@
 
 Hua 客户端共用的弹窗和表单组件。新弹窗、新表单都用这里的组件，不再手写遮罩、`role="dialog"` 或原生 `<select>`；`hua/scripts/verify-dialog-controls.ts` 会在 CI 中拒绝新增。
 
-尺寸、间距和行为以 mina 的 `packages/ui` 为准（控件高 32px、圆角 6px、弹窗内边距 20px、正文 14px、提示 12px）。底层是基线 `ui-primitives` 的 `Modal`、`Menu` 和 `Button`；颜色只用 `--dsw-alias-*`，明暗主题自动跟随。
+控件高 32px、圆角 8px，卡片圆角 12px，弹窗圆角 14px、内边距 20px。正文 14px，辅助文字 13px。底层是基线 `ui-primitives` 的 `Modal`、`Menu` 和 `Button`；颜色只用 `--dsw-alias-*`，明暗主题自动跟随。
 
 ## 接入
 

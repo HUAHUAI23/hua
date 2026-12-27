@@ -3227,12 +3227,18 @@ importers:
       '@deepseek-ai/dsh-client-locale':
         specifier: workspace:~
         version: link:../../../../packages/client/locale
+      '@deepseek-ai/dsh-client-ui-primitives':
+        specifier: workspace:~
+        version: link:../../../../packages/client/ui-primitives
       '@deepseek-ai/dsh-client-ui-renderer':
         specifier: workspace:~
         version: link:../../../../packages/client/ui-renderer
       '@deepseek-ai/dsh-client-ui-settings':
         specifier: workspace:~
         version: link:../../../../packages/client/ui-settings
+      '@deepseek-ai/dsh-client-ui-sidebar':
+        specifier: workspace:~
+        version: link:../../../../packages/client/ui-sidebar
       '@deepseek-ai/dsh-typert-protocol':
         specifier: workspace:~
         version: link:../../../../packages/typert/protocol
@@ -9748,6 +9754,10 @@ importers:
         version: 19.3.1(react@19.3.1)
 
   packages/client/ui-layout:
+    dependencies:
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
@@ -9755,6 +9765,9 @@ importers:
       '@deepseek-ai/dsh-brand':
         specifier: workspace:*
         version: link:../../util/brand
+      '@deepseek-ai/dsh-client-config':
+        specifier: workspace:*
+        version: link:../config
       '@deepseek-ai/dsh-client-locale':
         specifier: workspace:*
         version: link:../locale

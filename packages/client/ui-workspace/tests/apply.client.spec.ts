@@ -246,6 +246,14 @@ describe('ui-workspace apply', () => {
     ])
   })
 
+  it('starts with a flat list ordered by recency when the profile requests it', async () => {
+    const b = await bench()
+    declare(b.slots, 'sidebar.workspaces')
+    onTestFinished(() => b.ctx.fiber.dispose())
+    await b.ctx.plugin({ inject: [...inject], apply }, syncedConfig({ recentViewLimit: 10, recentSessionsFirst: true })).await()
+    expect(viewInstance(b.slots).getSnapshot()).toMatchObject({ groupBy: 'flat', orderBy: 'updated' })
+  })
+
   it('publishes the Workspace access Hook over the remoteAccess service', async () => {
     const b = await bench()
     onTestFinished(() => b.ctx.fiber.dispose())
