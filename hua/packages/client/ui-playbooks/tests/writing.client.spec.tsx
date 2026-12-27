@@ -597,6 +597,28 @@ describe('稿件', () => {
     expect(documents.history(id)).toHaveLength(1)
   })
 
+  it('连续保存折叠展示，已采用的手改稿独立显示，展开可看每版', async () => {
+    const { open, adopt, work, playbooks, documents } = setup()
+    await adopt(at.outline)
+    const view = playbooks.read(work.id, at.outline)
+    const id = view.checkpoints[0]!.documentId
+    documents.save(id, '手改稿', { expectedVersion: 1, author: 'person' })
+    playbooks.amend({ ...at.outline, scriptId: work.id, expectedRevision: view.revision }, { documentId: id, version: 2 })
+    documents.save(id, '第三版', { expectedVersion: 2, author: 'person' })
+    documents.save(id, '第四版', { expectedVersion: 3, author: 'person' })
+    await open()
+    fireEvent.click(steps()[0]!)
+    fireEvent.click(await screen.findByRole('tab', { name: zh.tabVersions }))
+    const summary = await screen.findByText('连续保存 v3–v4')
+    const group = summary.closest('details')!
+    expect(group.open).toBe(false)
+    expect(button(/v2 · 手动/).closest('details')).toBeNull()
+    fireEvent.click(summary)
+    expect(group.open).toBe(true)
+    fireEvent.click(within(group).getByRole('button', { name: /v3 · 手动/ }))
+    await waitFor(() => { expect(screen.getByTestId('diff').textContent).toContain('第三版') })
+  })
+
   it('时间线中预览并只撤销选中的旧改写，保留后补正文及其他改写', async () => {
     const { open, adopt, work, playbooks, documents } = setup()
     await adopt(at.outline)

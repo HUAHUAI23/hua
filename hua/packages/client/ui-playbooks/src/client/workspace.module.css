@@ -688,6 +688,12 @@
   border-right: 1px solid var(--dsw-alias-border-l3);
 }
 
+.timeline summary {
+  padding: 8px;
+  cursor: pointer;
+  font-size: 13px;
+}
+
 .timeline button {
   display: grid;
   gap: 4px;

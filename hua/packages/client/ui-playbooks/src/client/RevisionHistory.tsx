@@ -1,6 +1,7 @@
 /** 移植 mina 的历史时间线、逐处撤销和重叠选择，正文与版本均由 DOC 提供。 */
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import type { DocumentVersionMeta } from '@hua/documents/types'
 import { type Checkpoint, draftChanges, reverseDraft } from '@hua/playbooks/types'
 import { VersionDiffView, type TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
 import { Button } from '@hua/ui-kit/client'
@@ -20,6 +21,24 @@ interface Props {
 
 type Direction = 'undo' | 'redo'
 type Decision = 'current' | 'proposed'
+
+// DOC 的快捷键保存和自动保存都标为 person，已采用的版本单独列出。
+function groupHistory(history: readonly DocumentVersionMeta[], records: ReadonlyMap<number, Checkpoint>) {
+  const groups: DocumentVersionMeta[][] = []
+  let consecutive: DocumentVersionMeta[] | undefined
+  for (const item of history) {
+    if (item.author !== 'person' || records.has(item.version)) {
+      groups.push([item])
+      consecutive = undefined
+    } else if (consecutive) {
+      consecutive.push(item)
+    } else {
+      consecutive = [item]
+      groups.push(consecutive)
+    }
+  }
+  return groups
+}
 
 function Changes({ before, after, version, manuscript, locked, t, documentCopy }: Omit<Props, 'actions'> & {
   before: string, after: string, version: number
@@ -134,13 +153,23 @@ export function RevisionHistory(props: Props & { readonly checkpoints: readonly 
   return (
     <div className={styles.history}>
       <nav aria-label={t('revisionHistory')} className={styles.timeline}>
-        {manuscript.data.history.map(item => (
-          <button aria-current={item.version === version} key={item.id} type="button" onClick={() => { select(item.version) }}>
-            <span>v{item.version} · {t(item.author === 'agent' ? 'revisionAgent' : item.author === 'person' ? 'revisionPerson' : 'revisionSystem')}</span>
-            <small>{timestamp.format(item.createdAt)}</small>
-            {records.has(item.version) && <small>{formatMessage(t('adoptedDraft'), { version: item.version })}</small>}
-          </button>
-        ))}
+        {groupHistory(manuscript.data.history, records).map(group => {
+          const first = group[0]
+          const last = group.at(-1)
+          if (!first || !last) return null
+          const items = group.map(item => (
+            <button aria-current={item.version === version} key={item.id} type="button" onClick={() => { select(item.version) }}>
+              <span>v{item.version} · {t(item.author === 'agent' ? 'revisionAgent' : item.author === 'person' ? 'revisionPerson' : 'revisionSystem')}</span>
+              <small>{timestamp.format(item.createdAt)}</small>
+              {records.has(item.version) && <small>{formatMessage(t('adoptedDraft'), { version: item.version })}</small>}
+            </button>
+          ))
+          if (group.length === 1) return items
+          return <details key={first.id}>
+            <summary>{formatMessage(t('revisionGroup'), { from: last.version, to: first.version })}</summary>
+            {items}
+          </details>
+        })}
       </nav>
       <div className={styles.versions}>
         <div className={styles.toolbar}>
