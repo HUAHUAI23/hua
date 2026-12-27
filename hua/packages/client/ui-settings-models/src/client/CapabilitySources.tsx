@@ -110,7 +110,7 @@ function SourceRow({ kind, source, own, cloudAvailable, blocked, saving, t, onSe
           {option('byok', 'sourceByok', own.length > 0 ? undefined : t('sourceOwnUnavailable'))}
         </div>
       </div>
-      {!cloudAvailable && <p className={styles.rowDetail} data-tone="muted">{reason}</p>}
+      {!cloudAvailable && (kind === 'audio' || !blocked) && <p className={styles.rowDetail} data-tone="muted">{reason}</p>}
       {used ? <p className={styles.rowDetail} data-tone="muted">{used}</p> : null}
       {failure ? <p className={styles.rowDetail} data-tone="error" role="alert">{t(failure)}</p> : null}
     </li>

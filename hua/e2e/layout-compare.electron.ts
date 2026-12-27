@@ -18,6 +18,7 @@ test('对话与画布亮暗外观', async () => {
     await expect(page.locator('.react-flow__node').filter({ hasText: '黄昏街景' })).toBeVisible()
     await expect(page.getByText(/已在画布上添加文本节点/).first()).toBeVisible()
     const input = page.locator('[data-composer-input][contenteditable=true]')
+    await expect(page.getByTestId('canvas-compose')).toHaveCount(0)
     await input.fill('把街角的路灯也写进去')
     for (const mode of ['light', 'dark'] as const) {
       if (mode === 'dark') {

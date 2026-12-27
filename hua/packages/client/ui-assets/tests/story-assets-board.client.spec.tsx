@@ -194,7 +194,7 @@ describe('StoryAssetsBoard states and CRUD flows', () => {
     await waitFor(() => {
       expect(view.getByTestId('hua-assets-no-scope').textContent).toContain(zh.noScopeTitle)
     })
-    expect(view.getByRole('button', { name: zh.newAsset }).hasAttribute('disabled')).toBe(true)
+    expect(view.queryByRole('button', { name: zh.newAsset })).toBeNull()
   })
 
   it('supports filtering, searching, creating with @ref preview, editing, and soft-deleting', async () => {
@@ -474,7 +474,7 @@ describe('StoryAssetsBoard states and CRUD flows', () => {
       expect(view.getByTestId('hua-assets-reserved-refs-error').textContent).toContain(en.reservedRefsError)
     })
     const newAssetButtons = view.getAllByRole('button', { name: en.newAsset })
-    expect(newAssetButtons).toHaveLength(2)
+    expect(newAssetButtons).toHaveLength(1)
     for (const button of newAssetButtons) {
       expect(button.hasAttribute('disabled')).toBe(true)
     }
@@ -487,7 +487,7 @@ describe('StoryAssetsBoard states and CRUD flows', () => {
       }
     })
 
-    fireEvent.click(view.getAllByRole('button', { name: en.newAsset })[1]!)
+    fireEvent.click(view.getByRole('button', { name: en.newAsset }))
     const dialog = view.getByTestId('hua-assets-form-dialog')
     fireEvent.change(within(dialog).getByLabelText(en.fieldName), { target: { value: 'Alice' } })
     expect(shownRef(dialog)).toBe('@Alice')

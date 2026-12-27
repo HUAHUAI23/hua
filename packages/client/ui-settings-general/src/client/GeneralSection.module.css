@@ -11,9 +11,9 @@
 /* The page title keeps a 24px gap before the first visible group. */
 .title {
   margin: 0 0 -4px;
-  font-size: 18px;
+  font-size: 20px;
   line-height: 28px;
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .group {
@@ -27,7 +27,7 @@
   min-width: 0;
   padding: 0 16px;
   border: 0.5px solid var(--dsw-alias-settings-card-stroke);
-  border-radius: var(--dsw-radius-xl);
+  border-radius: var(--dsw-radius-lg);
   background: var(--dsw-alias-settings-card-fill);
 }
 
@@ -35,7 +35,7 @@
   margin: 0;
   font-size: 13px;
   line-height: 22px;
-  font-weight: 500;
+  font-weight: 600;
   color: var(--dsw-alias-label-primary);
 }
 

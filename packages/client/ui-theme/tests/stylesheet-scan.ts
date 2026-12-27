@@ -77,11 +77,11 @@ export function varReferences(value: string): string[] {
  * Dot directories hold VCS metadata and per-test temporary roots rather than
  * shipped source, and their owner can remove one while a scan reads it.
  * @param accepts - filename predicate.
- * @param root - tree to walk, the packages directory by default.
+ * @param root - tree to walk, the harness packages and Hua client trees by default.
  * @returns absolute paths under `root`, `/`-separated on every platform so
  *   specs can match repo-relative suffixes verbatim.
  */
-export function packageFiles(accepts: (name: string) => boolean, root: string = PACKAGES_DIR): string[] {
+export function packageFiles(accepts: (name: string) => boolean, root?: string): string[] {
   const found: string[] = []
   const walk = (dir: string): void => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -94,7 +94,8 @@ export function packageFiles(accepts: (name: string) => boolean, root: string = 
       } else if (accepts(entry.name)) found.push(path.replaceAll('\\', '/'))
     }
   }
-  walk(root)
+  walk(root ?? PACKAGES_DIR)
+  if (root === undefined) walk(join(PACKAGES_DIR, '../hua/packages/client'))
   return found
 }
 

@@ -43,9 +43,10 @@ function exempt(file: string): boolean {
  * @param css - stylesheet text.
  * @returns `selector { property: value }` descriptions of each violating declaration.
  */
-function colorViolations(css: string): string[] {
+function colorViolations(css: string, palette = false): string[] {
   return parseRules(css).flatMap(rule => rule.declarations
-    .filter(([property, value]) => !EXEMPT_PROPERTIES.test(property) && (
+    .filter(([property, value]) => !EXEMPT_PROPERTIES.test(property)
+      && !(palette && /^(--dsw-alias-|--dsw-specific-|--hua-reference)/.test(property)) && (
       value.includes('--dsw-static-')
       || [...value.matchAll(LITERAL_COLOR)].some(([literal = '']) => !transparentLiteral(literal))
     ))
@@ -101,10 +102,14 @@ it('rejects static palette steps and literal colors outside box shadows, masks a
   `)).toEqual([])
 })
 
+it('allows the Hua palette to define colors only through theme variables', () => {
+  expect(colorViolations('.brand { --dsw-alias-bg-base: #fff; color: #000; }', true)).toEqual(['.brand { color: #000 }'])
+})
+
 it('keeps feature stylesheets on alias tokens', () => {
   const files = stylesheets.filter(featureSource)
   expect(files.length).toBeGreaterThan(0)
-  const failures = files.flatMap(file => colorViolations(readFileSync(file, 'utf8')).map(violation => `${file}: ${violation}`))
+  const failures = files.flatMap(file => colorViolations(readFileSync(file, 'utf8'), file.endsWith('/hua/packages/client/ui-brand/src/client/theme.css')).map(violation => `${file}: ${violation}`))
   expect(failures).toEqual([])
 })
 

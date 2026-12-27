@@ -420,7 +420,7 @@ export function CanvasHome(props: Props) {
   if (activeCanvas === null) return <main className={css.home}>
     <header className={css.homeHeader}><h1>{t('home')}</h1><button disabled={loading} onClick={create}>{t('newCanvas')}</button></header>
     {loading ? <p role="status">{t('loading')}</p> : failure ? <Failure t={t} message={failure} retry={failure === 'error' ? refresh : create} /> : null}
-    {!loading && !failure && canvases.length === 0 ? <p>{t('empty')}</p> : null}
+    {!loading && !failure && canvases.length === 0 ? <p className={css.empty}>{t('empty')}</p> : null}
     <ul className={css.canvasList}>{canvases.map(canvas => <li key={canvas.id}>
       <button className={css.canvasCard} onClick={() => { open(canvas) }}><span>{canvas.title}</span><small>{t('open')}</small></button>
     </li>)}</ul>

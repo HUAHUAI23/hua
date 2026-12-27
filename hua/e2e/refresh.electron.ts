@@ -86,3 +86,48 @@ test('侧栏保留创作入口，亮暗主题下会话可收起并从图标栏�
     await page.screenshot({ animations: 'disabled', path: test.info().outputPath('narrow.png') })
   }, { llm: options => startHuaMockLlmServer({ ...options, defaultReply: reply }) })
 })
+
+test('创作页、画布首页和账号在亮暗主题下保留主操作', async () => {
+  await withApp(async ({ page, resizeWindow }) => {
+    await resizeWindow(1440, 900)
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    const panels = page.getByRole('navigation', { name: '全局面板' })
+    const settings = page.getByRole('dialog')
+    await button('Settings').click()
+    await button('General').click()
+    await button('English').click()
+    await page.getByRole('menuitem', { name: '中文' }).click()
+    for (const mode of ['light', 'dark']) {
+      const shot = async (name: string) => {
+        await page.mouse.move(1, 1)
+        await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`${name}-${mode}.png`) })
+      }
+      if (mode === 'dark') {
+        await button('设置').click()
+        await button('通用').click()
+        await button('深色').click()
+      }
+      await expect(settings.getByRole('button', { name: '通用', exact: true })).toBeVisible()
+      await shot('general')
+      await button('助手').click()
+      await expect(settings.getByRole('heading', { name: '会话偏好' })).toBeVisible()
+      await shot('preferences')
+      await page.keyboard.press('Escape')
+      await button('账号').click()
+      await expect(settings.getByRole('region', { name: 'Hua 账号' })).toBeVisible()
+      await shot('account')
+      await page.keyboard.press('Escape')
+      await panels.getByRole('button', { name: '画布', exact: true }).click()
+      await expect(button('新建画布')).toBeEnabled()
+      await shot('home')
+      await panels.getByRole('button', { name: '文字创作' }).click()
+      await expect(page.getByTestId('playbooks-workspace')).toBeVisible()
+      await expect(page.getByTestId('playbooks-loading-scopes')).toHaveCount(0)
+      await shot('writing')
+      await panels.getByRole('button', { name: '资产' }).click()
+      await expect(page.getByTestId('hua-assets-board')).toBeVisible()
+      await expect(page.getByTestId('hua-assets-loading')).toHaveCount(0)
+      await shot('assets')
+    }
+  })
+})
