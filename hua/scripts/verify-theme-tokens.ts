@@ -1,4 +1,4 @@
-/** Check Hua CSS references against ui-theme and the overlay inset published by AppFrame. */
+/** Check Hua CSS references against ui-theme and public layout variables. */
 
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
@@ -13,9 +13,13 @@ export interface ThemeTokenViolation {
 
 const DEFAULT_ROOT = resolve(import.meta.dirname, '../..')
 const THEME_STYLES_RELATIVE_DIR = join('packages', 'client', 'ui-theme', 'src', 'styles')
+const SIDEBAR_STYLES = 'ui-sidebar/src/client/SidebarRoot.module.css'
 const LAYOUT_TOKENS = [
   ['ui-layout/src/client/AppFrame.module.css', '--dsh-frame-overlay-top'],
   ['ui-conversation/src/client/skeleton/ConversationRoot.module.css', '--dsh-composer-height'],
+  [SIDEBAR_STYLES, '--dsh-sidebar-label-gap'],
+  [SIDEBAR_STYLES, '--dsh-sidebar-row-padding'],
+  [SIDEBAR_STYLES, '--dsh-sidebar-paint-inset'],
 ] as const
 const HUA_PACKAGES_RELATIVE_DIR = join('hua', 'packages')
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'lib', '__screenshots__'])
