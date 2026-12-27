@@ -1,7 +1,5 @@
 /** User-authorized downloads and separate installation of one version-bound Desktop release. */
 
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
 import { app } from 'electron'
 import electronUpdater, { type AppUpdater, type ProgressInfo, type UpdateInfo, type UpdateCheckResult } from 'electron-updater'
 import { gt, valid } from 'semver'
@@ -13,7 +11,6 @@ import type { DesktopUpdateChannel } from './update-channel.ts'
 import { ClientReleaseSource, type ReleaseDecision } from './client-release.ts'
 import { readPackagedCloud } from './cloud-environment.ts'
 import { UpdateState } from './update-state.ts'
-import { brand } from './brand.ts'
 import { InvalidArtifactError, verifyDesktopArtifact } from './updates/electron-updater/artifact.ts'
 import { selectUpdateChannel } from './updates/electron-updater/channel.ts'
 import { discardDesktopUpdate } from './updates/electron-updater/discard.ts'
@@ -71,7 +68,7 @@ export class DesktopUpdateCoordinator {
     private readonly publish: (state: DesktopUpdateState) => DesktopUpdateState,
     private readonly beforeRestart: (verify: () => Promise<void>) => Promise<boolean>,
     private readonly updater: AppUpdater = autoUpdater,
-    private readonly enabled: () => boolean = () => brand.updatesEnabled && app.isPackaged && process.platform === 'win32' && process.arch === 'x64' && existsSync(join(process.resourcesPath, 'app-update.yml')),
+    private readonly enabled: () => boolean = () => false,
     private readonly currentVersion: () => string = () => app.getVersion(),
     private readonly downloadResult?: (success: boolean, reason?: string) => void,
     private channel: DesktopUpdateChannel = 'nightly',
@@ -191,7 +188,8 @@ export class DesktopUpdateCoordinator {
   async check(manual = false): Promise<DesktopUpdateState> {
     this.assertLive()
     if (this.configurationError !== undefined || this.switching > 0
-      || this.downloadOperation !== undefined || this.installOperation !== undefined || this.downloaded) return this.current
+      || this.downloadOperation !== undefined || this.installOperation !== undefined || this.release.kind === 'handed-off'
+      || (this.downloaded && (!manual || !this.provider))) return this.current
     if (!manual && this.current.phase === 'error' && this.current.failedOperation === 'download') return this.current
     this.checkOperation ??= Promise.resolve().then(() => this.doCheck())
       .finally(() => { this.checkOperation = undefined })
@@ -243,6 +241,8 @@ export class DesktopUpdateCoordinator {
    * @returns Installation handoff or a recoverable preparation error.
    */
   async install(version: string, revision = this.generation): Promise<DesktopUpdateState> {
+    this.assertLive()
+    if (this.checkOperation) await this.checkOperation
     this.assertLive()
     if (revision !== this.generation) return this.current
     if (this.configurationError !== undefined || this.switching > 0) throw new Error('desktop update: channel selection is not ready')
@@ -327,8 +327,16 @@ export class DesktopUpdateCoordinator {
       if (result === null) throw new Error('desktop update: no check result was returned')
       const version = result.updateInfo.version
       if (valid(version) === null) throw new Error('desktop update: feed version is invalid')
-      this.decision = this.provider?.decision(result.updateInfo) ?? { kind: 'none' }
+      const decision = this.provider?.decision(result.updateInfo) ?? { kind: 'none' }
+      const previous = this.decision
+      this.decision = decision
       this.cancellation = result.cancellationToken
+      // A fresh mandatory flag can apply to bytes that are already staged.
+      if (this.downloaded && previous.kind !== 'none' && decision.kind !== 'none'
+        && this.candidate === version && previous.release.sha256 === decision.release.sha256
+        && previous.release.length === decision.release.length) {
+        return this.setState({ phase: 'ready', version })
+      }
       this.release = result.isUpdateAvailable && gt(version, this.currentVersion())
         ? { kind: 'checked', version } : { kind: 'none' }
       return this.setState(this.candidate === undefined ? { phase: 'idle' } : { phase: 'available', version })
