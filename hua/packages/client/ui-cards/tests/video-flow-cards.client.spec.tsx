@@ -215,6 +215,36 @@ describe('Composition cards', () => {
 })
 
 describe.each(['image', 'video'])('Cloud %s card', kind => {
+  describe.each(['failed', 'unknown'] as const)('%s', status => {
+    it.each(['reset', 'error'])('tracks account changes after a watch %s', async interruption => {
+      const { props, actions, taskId, emitSnapshot, emitReset, emitError } = videoFixture('zh', {
+        schema: `hua.generate-${kind}.v1`,
+      })
+      const cardProps = { ...props, toolName: `generate_${kind}` }
+      const task = { taskId, source: 'cloud', status, statusVersion: 3, media: [] } as const
+      const retry = status === 'failed' ? zh.retry : zh.confirmRetry
+      const interrupt = interruption === 'reset' ? emitReset : emitError
+      actions.getTask.mockResolvedValue({ ...task, cloudDisplay: { phase: status, revision: 1 } })
+      const view = render(<Card {...cardProps as ComponentProps<typeof Card>} />)
+      await act(async () => {})
+      await act(async () => { interrupt() })
+      expect(view.getByRole('button', { name: retry })).toBeTruthy()
+
+      act(() => { emitSnapshot({ ...task, cloudDisplay: { phase: status, revision: 2, pause: 'account_mismatch' } }) })
+      expect(view.container.textContent).toContain(zh.cloudHint_account_mismatch)
+      expect(view.queryByRole('button', { name: retry })).toBeNull()
+
+      actions.getTask.mockResolvedValue({ ...task, cloudDisplay: { phase: status, revision: 3, pause: 'signed_out' } })
+      await act(async () => { interrupt() })
+      expect(view.container.textContent).toContain(zh.cloudHint_signed_out)
+      expect(view.queryByRole('button', { name: retry })).toBeNull()
+
+      act(() => { emitSnapshot({ ...task, cloudDisplay: { phase: status, revision: 4 } }) })
+      expect(view.container.textContent).not.toContain(zh.cloudHint_signed_out)
+      expect(view.getByRole('button', { name: retry })).toBeTruthy()
+    })
+  })
+
   it.each(['reset', 'error'])('resumes retrieval after a watch %s and sign-in', async interruption => {
     const { props, actions, taskId, emitSnapshot, emitReset, emitError } = videoFixture('zh', {
       schema: `hua.generate-${kind}.v1`,

@@ -201,6 +201,8 @@ it('replays cloud phases and account pauses on recorded image cards without subm
     ['running', 'running', 'offline', 'Offline. Reconnect'],
     ['downloading', 'downloading', 'signed_out', 'Signed out.'],
     ['failed', 'download_failed', 'account_mismatch', 'Account changed.'],
+    ['failed', 'failed', 'account_mismatch', 'Account changed.'],
+    ['unknown', 'unknown', 'signed_out', 'Signed out.'],
   ] as const
   for (let offset = 0; offset < scenarios.length; offset += 4) {
     const batch = scenarios.slice(offset, offset + 4)
@@ -211,7 +213,7 @@ it('replays cloud phases and account pauses on recorded image cards without subm
       const value: CardTaskSnapshot = {
         taskId, source: 'cloud', status, statusVersion: 10, media: [],
         cloudDisplay: { phase, revision: 1, ...(pause && { pause }) },
-        ...(status === 'failed' && { errorCode: phase === 'expired' ? 'HUA_TASK_RESULT_EXPIRED' : 'HUA_TASK_DOWNLOAD_FAILED' }),
+        ...((phase === 'expired' || phase === 'download_failed') && { errorCode: phase === 'expired' ? 'HUA_TASK_RESULT_EXPIRED' : 'HUA_TASK_DOWNLOAD_FAILED' }),
       }
       return { ok: true, value }
     }

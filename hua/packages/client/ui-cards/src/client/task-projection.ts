@@ -41,7 +41,8 @@ export function isInProgressStatus(status: GenTaskStatus): boolean {
  * @returns Whether progress or account changes can still update the card.
  */
 export function needsTaskWatch(task: Pick<ProjectedTask, 'status' | 'cloudDisplay'>): boolean {
-  return isInProgressStatus(task.status) || task.cloudDisplay?.phase === 'download_failed'
+  const phase = task.cloudDisplay?.phase
+  return isInProgressStatus(task.status) || phase === 'download_failed' || phase === 'failed' || phase === 'unknown'
 }
 
 /**
