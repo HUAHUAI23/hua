@@ -1,5 +1,6 @@
 /** 注册模块迁移和 Host 服务。 */
 import type { Context } from '@deepseek-ai/cordis'
+import { registerRestartProbe } from '@hua/restart-guard'
 import { FLOW_MIGRATIONS } from './migrations.ts'
 import { z } from 'zod'
 import { installFlows } from './provider.ts'
@@ -27,6 +28,9 @@ export type Config = z.input<typeof Config>
 export function apply(ctx: Context, config?: Config): void {
   const { groupConcurrency } = Config.parse(config)
   ctx.effect(() => ctx.huaDb.registerMigrations('flows', FLOW_MIGRATIONS), 'flows migrations')
+  registerRestartProbe(ctx, 'flow', () => ctx.huaDb.read(db => ({
+    count: z.int().parse(db.get("SELECT COUNT(*) AS count FROM flow_runs WHERE status='running'")?.count),
+  })))
   ctx.plugin({
     name: 'hua-flows-executor',
     inject: ['huaDb', 'canvas', 'canvasYjs', 'generation', 'connections', 'genTasks', 'mediaDerive', 'mediaStore'],

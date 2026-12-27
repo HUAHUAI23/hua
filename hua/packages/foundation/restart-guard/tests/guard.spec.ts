@@ -1,6 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
 import { expect, it } from 'vitest'
-import { apply, createFakeRestartGuard } from '../src/index.ts'
+import { apply, beginTransfer, createFakeRestartGuard } from '../src/index.ts'
 
 it.each(['provider', 'fake'])('%s checks every live registration independently on each inspection', async (mode) => {
   const ctx = new Context()
@@ -24,6 +24,27 @@ it.each(['provider', 'fake'])('%s checks every live registration independently o
     expect(guard.inspect()).toEqual([work])
     second()
     expect(guard.inspect()).toEqual([])
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})
+
+it('keeps concurrent exports independent and releases failed writes', async () => {
+  const ctx = new Context()
+  try {
+    apply(ctx)
+    const blocker = { kind: 'transfer', count: 1 }
+    const write = async () => {
+      await using _first = beginTransfer(ctx)
+      {
+        await using _second = beginTransfer(ctx)
+        expect(ctx.restartGuard.inspect()).toEqual([blocker, blocker])
+      }
+      expect(ctx.restartGuard.inspect()).toEqual([blocker])
+      throw new Error('write failed')
+    }
+    await expect(write()).rejects.toThrow('write failed')
+    expect(ctx.restartGuard.inspect()).toEqual([])
   } finally {
     await ctx.fiber.dispose()
   }

@@ -2,6 +2,7 @@ import { dirname, join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { Config, HuaDatabase, openTestDatabase, type HuaDb } from '@hua/db'
 import { newCanvasId, newGenTaskId, newNodeId } from '@hua/ids'
+import { createFakeRestartGuard } from '@hua/restart-guard'
 import { expect, it, onTestFinished } from 'vitest'
 import * as flows from '@hua/flows'
 
@@ -25,6 +26,27 @@ function insertRun(database: HuaDb) {
   })
   return { runId, canvasId, nodeId, taskId, origin }
 }
+
+it('counts running person-initiated flows across canvases independently of their nodes', async () => {
+  const { database } = databaseFixture()
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  const guard = createFakeRestartGuard()
+  ctx.provide('huaDb', database)
+  ctx.provide('restartGuard', guard)
+  const plugin = ctx.plugin(flows)
+  await plugin
+  expect(guard.inspect()).toEqual([])
+  const { runId } = insertRun(database)
+  insertRun(database)
+  expect(guard.inspect()).toEqual([{ kind: 'flow', count: 2 }])
+  for (const status of ['succeeded', 'failed', 'cancelled', 'unknown']) {
+    database.transaction(db => db.run('UPDATE flow_runs SET status=? WHERE id=?', [status, runId]))
+    expect(guard.inspect(), status).toEqual([{ kind: 'flow', count: 1 }])
+  }
+  await plugin.dispose()
+  expect(guard.inspect()).toEqual([])
+})
 
 it('installs both local tables on an empty Host and releases the registration on unload', async () => {
   const { database } = databaseFixture()

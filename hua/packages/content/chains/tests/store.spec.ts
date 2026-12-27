@@ -1,6 +1,9 @@
 /** 单链占位、派发登记与恢复。 */
 import { once } from 'node:events'
 import { Worker } from 'node:worker_threads'
+import { Context } from '@deepseek-ai/cordis'
+import * as chains from '@hua/chains'
+import { createFakeRestartGuard } from '@hua/restart-guard'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { JobId } from '@deepseek-ai/dsh-jobs'
 import {
@@ -174,6 +177,27 @@ it('拒绝不同链的产物，成功后重放返回原运行和文档候选', (
 
 const all = { kind: 'all' } as const
 const script = { ...compiled, candidate: { chain: 'screenplay', content: '湖', basisRefs: [] } } as const
+
+it('工作台写作从登记到任一终态前阻止重启，无需 Job', async () => {
+  const { database, cleanup } = openTestDatabase()
+  onTestFinished(cleanup)
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  ctx.provide('huaDb', database)
+  const guard = createFakeRestartGuard()
+  ctx.provide('restartGuard', guard)
+  await ctx.plugin(chains)
+  for (const status of ['succeeded', 'cancelled', 'failed', 'interrupted', 'unknown'] as const) {
+    const { run } = ctx.chainStore.reserve({
+      ...input, request: { ...request, idempotencyKey: status }, playbookRunId: brandString<PlaybookRunId>(uuidv7()),
+    }, sessionId, 'CNY')
+    expect(guard.inspect()).toEqual([{ kind: 'chain', count: 1 }])
+    ctx.chainStore.settle(run.id, status === 'succeeded' ? script
+      : status === 'cancelled' ? { status, usage, diagnostics: [] }
+        : { status, usage, diagnostics: [], errorCode: 'HUA_CHAIN_INTERRUPTED' })
+    expect(guard.inspect(), status).toEqual([])
+  }
+})
 
 it('工作台专属意图跨重启保留，回执失败回滚序号，补记成功后重放不重复写', () => {
   const { database, store, path } = setup()

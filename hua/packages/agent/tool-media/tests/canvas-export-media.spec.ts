@@ -1,3 +1,4 @@
+import { createFakeRestartGuard } from '@hua/restart-guard'
 import { buffer } from 'node:stream/consumers'
 import { mkdir, mkdtemp, open, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -579,9 +580,12 @@ it('reports streaming progress and leaves zero partial or temporary files when c
   }], { author: 'person', clientId: 'ui' })
 
   const controller = new AbortController()
+  ctx.provide('restartGuard', createFakeRestartGuard())
+  let writing = false
   const progressLines: string[] = []
   const unsubscribe = ctx.jobs.events.subscribe({ owner: agent.session.id }, event => {
     if (event.type === 'progress' && event.job.progress) {
+      writing ||= ctx.restartGuard.inspect().some(blocker => blocker.kind === 'transfer')
       progressLines.push(event.job.progress)
       if (progressLines.length >= 2 && !controller.signal.aborted) {
         controller.abort()
@@ -599,6 +603,8 @@ it('reports streaming progress and leaves zero partial or temporary files when c
   })
 
   expect(res.isError).toBe(true)
+  expect(writing).toBe(true)
+  expect(ctx.restartGuard.inspect()).toEqual([])
   expect(progressLines.length).toBeGreaterThanOrEqual(2)
   const targetDir = join(workspace, 'partial-check')
   const entries = await readdir(targetDir).catch(() => [])

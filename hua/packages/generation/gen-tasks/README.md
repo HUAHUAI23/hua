@@ -1,5 +1,7 @@
 # @hua/gen-tasks
 
+重启检查跨项目统计生成任务（排队、提交、运行、下载）和本地合成任务（排队、运行），包括界面发起且尚未创建 Job 的任务。生成任务报告最晚截止时间。结果未知、已结束以及退出账号或切换账号、环境后暂停的云端任务不阻止重启。仅断网时仍检查原账号的任务。
+
 Host 通过 ctx.genTasks 创建和查询本机生成任务。SQLite 记录提交尝试、媒体资源和待投递终态，ctx.jobs 仅提供进程内进度。任务提交结果不明时，重试需明确确认。
 
 `readTaskReservations(db, sessionId)` 从持久任务读取 queued、submitting、running、downloading 和 unknown 的预留金额及结算键。回执未入账时按估价与已知实收的较大值预留。旧的 unknown 尝试在用户显式重试后仍占用额度，直到对应费用入账。

@@ -1,4 +1,5 @@
 /** 助手在会话可写目录内新建作品文件，路径决定格式。 */
+import { beginTransfer } from '@hua/restart-guard'
 import { realpath, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -36,6 +37,7 @@ async function save(ctx: Context, exec: ToolExecution, path: string, content: st
       throw new HarnessError('请选择当前会话可写目录内的位置。', 'HUA_PLY_EXPORT_DENIED')
     }
     signal.throwIfAborted()
+    await using _transfer = beginTransfer(ctx)
     await writeFile(join(directory, basename(path)), content, { flag: 'wx', mode: 0o600 })
   } catch (error) {
     if (error instanceof HarnessError || signal.aborted) throw error

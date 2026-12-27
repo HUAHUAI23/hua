@@ -1,5 +1,7 @@
 # @hua/flows
 
+重启检查按 `flow_runs` 中的 `running` 记录计数，每次流程运行只计一次。已请求取消的流程在运行结束后放行。
+
 Host 通过 `ctx.flows` 发起或取消画布流程，并查询运行、成员和有效输出。`hua/canvas/run-state` 在状态提交后发送完整的运行快照。运行态仅保存在本机。
 
 接口与存储约定见 [FLW 模块规格](../../../docs/modules/FLW.md)。

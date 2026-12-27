@@ -55,6 +55,7 @@
     "@hua/media-store": "workspace:~",
     "@hua/policy": "workspace:~",
     "@hua/reference-video": "workspace:~",
+    "@hua/restart-guard": "workspace:~",
     "@hua/story-assets": "workspace:~",
     "big.js": "^7.0.1",
     "zod": "4.6.6",

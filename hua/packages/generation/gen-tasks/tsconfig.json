@@ -48,6 +48,9 @@
       "path": "../../foundation/db"
     },
     {
+      "path": "../../foundation/restart-guard"
+    },
+    {
       "path": "../../../../packages/core/session"
     },
     {

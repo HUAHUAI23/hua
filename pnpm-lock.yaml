@@ -1747,6 +1747,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/restart-guard':
+        specifier: workspace:~
+        version: link:../../foundation/restart-guard
       jose:
         specifier: 6.2.3
         version: 6.2.3
@@ -2765,6 +2768,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/restart-guard':
+        specifier: workspace:~
+        version: link:../../foundation/restart-guard
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
@@ -2895,6 +2901,9 @@ importers:
       '@hua/playbooks':
         specifier: workspace:~
         version: link:../../content/playbooks
+      '@hua/restart-guard':
+        specifier: workspace:~
+        version: link:../../foundation/restart-guard
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
@@ -3152,6 +3161,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/restart-guard':
+        specifier: workspace:~
+        version: link:../../foundation/restart-guard
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -4246,6 +4258,9 @@ importers:
       '@hua/prompt-packs':
         specifier: workspace:~
         version: link:../prompt-packs
+      '@hua/restart-guard':
+        specifier: workspace:~
+        version: link:../../foundation/restart-guard
       '@hua/story-assets':
         specifier: workspace:~
         version: link:../story-assets
@@ -4549,6 +4564,9 @@ importers:
       '@hua/reference-video':
         specifier: workspace:~
         version: link:../reference-video
+      '@hua/restart-guard':
+        specifier: workspace:~
+        version: link:../../foundation/restart-guard
       '@hua/story-assets':
         specifier: workspace:~
         version: link:../story-assets
@@ -4761,6 +4779,9 @@ importers:
       '@hua/provider-callers':
         specifier: workspace:~
         version: link:../../provider-callers/provider-callers
+      '@hua/restart-guard':
+        specifier: workspace:~
+        version: link:../../foundation/restart-guard
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
@@ -5183,6 +5204,9 @@ importers:
       '@hua/media-store':
         specifier: workspace:~
         version: link:../media-store
+      '@hua/restart-guard':
+        specifier: workspace:~
+        version: link:../../foundation/restart-guard
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -5267,6 +5291,9 @@ importers:
       '@hua/media-derive':
         specifier: workspace:~
         version: link:../media-derive
+      '@hua/restart-guard':
+        specifier: workspace:~
+        version: link:../../foundation/restart-guard
       ipaddr.js:
         specifier: 2.5.0
         version: 2.5.0

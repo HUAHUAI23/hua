@@ -5,6 +5,7 @@ import sharp from 'sharp'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { createTestEnvironment } from '@hua/test-support'
+import { createFakeRestartGuard } from '@hua/restart-guard'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import type { JobHooks, JobId } from '@deepseek-ai/dsh-jobs'
 import { AccountError, createFakeCloudAccess } from '@hua/account'
@@ -1858,8 +1859,11 @@ describe('@hua/gen-tasks', () => {
       },
     }
     let signedIn!: () => void
+    let phase = 'signed-in'
+    const guard = createFakeRestartGuard()
+    ctx.provide('restartGuard', guard)
     ctx.provide('huaAccount', {
-      gatewayBaseUrl, state: () => ({ phase: 'signed-in' }), current: () => account.current(),
+      gatewayBaseUrl, state: () => ({ phase }), current: () => account.current(),
       request: account.request.bind(account),
       watch: (signal: AbortSignal) => new ReadableStream({
         start(controller) {
@@ -1882,6 +1886,17 @@ describe('@hua/gen-tasks', () => {
       await first
       const input = { draft: { model }, origin, source: 'cloud' as const, idempotencyKey: 'person' }
       const task = ctx.genTasks.create(input)
+      const blocker = [{ kind: 'generation', count: 1, until: task.deadlineAt }]
+      expect(guard.inspect()).toEqual(blocker)
+      phase = 'offline'
+      account.goOffline()
+      expect(guard.inspect()).toEqual(blocker)
+      account.clear()
+      expect(guard.inspect()).toEqual(blocker)
+      phase = 'signed-out'
+      expect(guard.inspect()).toEqual([])
+      phase = 'signed-in'
+      account.bind(identity)
       const stored = () => env.database.read(db => db.get('SELECT * FROM gen_tasks WHERE id=?', [task.id]))
       expect(stored()).toMatchObject({
         status: 'queued', connection_id: pinnedId,
@@ -1891,6 +1906,7 @@ describe('@hua/gen-tasks', () => {
       const token = String(stored()?.submission_token)
       expect(isUuidV7(token)).toBe(true)
       await first.dispose()
+      expect(guard.inspect()).toEqual([])
       registry.setSourceFor('image', 'byok')
       registration.updateModels([])
       account.bind(change === 'account' ? { ...identity, accountId: 'other' } : { ...identity, environment: 'https://other.test' })
@@ -1903,8 +1919,10 @@ describe('@hua/gen-tasks', () => {
       await ctx.plugin(genTasksPlugin)
       await new Promise(resolve => setImmediate(resolve))
       expect(ctx.genTasks.get(task.id)?.status).toBe(status)
+      expect(guard.inspect()).toEqual([])
       expect(send).not.toHaveBeenCalled()
       account.bind(identity)
+      expect(guard.inspect()).toEqual(blocker)
       signedIn()
       await vi.waitFor(() => { expect(ctx.genTasks.get(task.id)?.status).toBe('cancelled') })
       expect(send).toHaveBeenCalledExactlyOnceWith(status === 'submitting'
@@ -1914,6 +1932,46 @@ describe('@hua/gen-tasks', () => {
       expect(submit).toHaveBeenCalledOnce()
       expect(credentials).not.toHaveBeenCalled()
     } finally { await ctx.fiber.dispose() }
+  })
+
+  it('checks person-initiated generation and composition before dispatch and across every stored status', async () => {
+    const { env, store, deps, service } = await fixture(undefined, false)
+    service.dispose()
+    const ctx = new Context()
+    const guard = createFakeRestartGuard()
+    ctx.provide('restartGuard', guard)
+    ctx.provide('huaDb', env.database)
+    ctx.provide('mediaStore', store)
+    ctx.provide('jobs', { start: deps.startJob })
+    ctx.provide('generation', { validate, estimate: deps.estimate })
+    ctx.provide('generationRouteResolver', { resolve: deps.resolveRoute })
+    ctx.provide('connections', new FakeConnectionsService())
+    try {
+      await ctx.plugin(genTasksPlugin)
+      expect(guard.inspect()).toEqual([])
+      const task = ctx.genTasks.create({ draft: { model }, origin, source: 'byok', idempotencyKey: 'canvas' })
+      const generation = { kind: 'generation', count: 1, until: task.deadlineAt }
+      expect(guard.inspect()).toEqual([generation])
+      for (const status of ['submitting', 'running', 'downloading', 'succeeded', 'failed', 'cancelled', 'unknown']) {
+        env.database.transaction(db => db.run('UPDATE gen_tasks SET status=?', [status]))
+        expect(guard.inspect(), status).toEqual(['submitting', 'running', 'downloading'].includes(status) ? [generation] : [])
+      }
+      for (const key of ['one', 'two']) {
+        ctx.localTasks.enqueue({
+          projectId: newProjectId(), kind: 'compose', initiator: { author: 'person' }, idempotencyKey: key, inputDigest: key,
+        }, () => {})
+      }
+      const compose = { kind: 'compose', count: 2 }
+      expect(guard.inspect()).toEqual([compose])
+      for (const status of ['running', 'succeeded', 'failed', 'cancelled']) {
+        env.database.transaction(db => db.run('UPDATE local_tasks SET status=?', [status]))
+        expect(guard.inspect(), status).toEqual(status === 'running' ? [compose] : [])
+      }
+      env.database.transaction(db => { db.exec("UPDATE local_tasks SET status='running'; ALTER TABLE gen_tasks RENAME TO unavailable") })
+      expect(guard.inspect()).toEqual(expect.arrayContaining([compose, { kind: 'unknown', count: 1 }]))
+      env.database.transaction(db => { db.exec('ALTER TABLE unavailable RENAME TO gen_tasks') })
+    } finally { await ctx.fiber.dispose() }
+    expect(guard.inspect()).toEqual([])
   })
 
   it('installs and disposes the Host plugin while preserving applied migrations', async () => {

@@ -23,6 +23,7 @@ import {
   type ProviderTask,
 } from '@hua/provider-callers'
 import type { HuaDb, SqliteSession } from '@hua/db'
+import { registerRestartProbe } from '@hua/restart-guard'
 import { MediaError, type ImportOptions, type MediaOwnerScope, type MediaStoreHost } from '@hua/media-store'
 import { canvasProject, type CanvasService } from '@hua/canvas'
 import { GEN_TASK_MIGRATIONS } from './schema.ts'
@@ -1664,6 +1665,21 @@ declare module '@deepseek-ai/cordis' {
 export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => ctx.huaDb.registerMigrations('gen_tasks', GEN_TASK_MIGRATIONS), 'gen_tasks migrations')
   ctx.effect(() => ctx.huaDb.registerMigrations('local_tasks', LOCAL_TASK_MIGRATIONS), 'local_tasks migrations')
+  registerRestartProbe(ctx, 'compose', () => ctx.huaDb.read(db => ({
+    count: integer(db.get("SELECT COUNT(*) AS count FROM local_tasks WHERE kind='compose' AND status IN ('queued','running')")?.count),
+  })))
+  registerRestartProbe(ctx, 'generation', () => {
+    const account = ctx.get('huaAccount')
+    const phase = account?.state().phase
+    const binding = phase === 'signed-in' || phase === 'offline' ? account?.current() : null
+    // Until the Host can identify the offline account, keep its pending work protected.
+    const unresolved = !binding && (phase === 'offline' || phase === 'loading')
+    const row = ctx.huaDb.read(db => db.get(`SELECT COUNT(*) AS count, MAX(deadline_at) AS until FROM gen_tasks
+      WHERE status IN ('queued','submitting','running','downloading')
+        AND (connection_source <> 'cloud' OR ? OR (cloud_account_id=? AND cloud_environment=?))`,
+      [unresolved ? 1 : 0, binding?.accountId ?? null, binding?.environment ?? null]))
+    return { count: integer(row?.count), ...(row?.until !== null && { until: integer(row?.until) }) }
+  })
   ctx.effect(() => ctx.mediaStore.registerOwnerKind('task', 'local'), 'gen_tasks media owner')
   const localTasks = createPersistentLocalTasks({
     database: ctx.huaDb,

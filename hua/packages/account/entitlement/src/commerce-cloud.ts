@@ -31,6 +31,7 @@ import {
 import type { OrderId } from '@hua/ids'
 import { sameAccount } from './cache.ts'
 import { readJsonSafe } from './read-json.ts'
+import type { RestartBlocker } from '@hua/restart-guard'
 import { isOrderRegression, isOrderSettled, orderPhase } from './types.ts'
 
 /** 交易读写所需的账号能力，未登录浏览价格走公开请求。 */
@@ -59,6 +60,7 @@ interface TrackedOrder {
   confirmingSince: number | null
   /** 已通知过发放。 */
   granted: boolean
+  paidSince: number | null
   timer: ReturnType<typeof setTimeout> | null
   polling: boolean
   /** 已关闭、发放失败或超过查单时限，不再定时查单。 */
@@ -69,8 +71,17 @@ interface TrackedOrder {
 interface AccountScope {
   readonly owner: AccountBinding
   readonly abort: AbortController
+  requests: number
   readonly intents: Map<string, string>
   readonly orders: Map<OrderId, TrackedOrder>
+  /** 仅查到、尚未跟踪的待付单不进入 watchOrders。 */
+  readonly pendingUntil: Map<OrderId, number>
+}
+
+function checkoutDeadline(view: OrderView): number | null {
+  return orderPhase(view) === 'awaiting' && view.checkoutExpiresAt !== null
+    ? Math.min(view.expiresAt, view.checkoutExpiresAt)
+    : null
 }
 
 function invalidResponse(): AccountError {
@@ -181,6 +192,36 @@ export class CloudCommerce {
     if (previous !== undefined && previous !== fingerprint) throw new CloudHttpError('HUA_ORDER_KEY_CONFLICT', 409)
     scope.intents.set(intent.idempotencyKey, fingerprint)
 
+    scope.requests++
+    try {
+      return await this.submit(binding, scope, intent, active)
+    } finally {
+      scope.requests--
+    }
+  }
+
+  /** 只检查当前账号的在途请求和本地订单，查单不会延长到账期限。 */
+  restartBlockers(): RestartBlocker[] {
+    if (!this.scope) return []
+    const now = this.options.now()
+    const blockers: RestartBlocker[] = []
+    if (this.scope.requests) blockers.push({ kind: 'payment', count: this.scope.requests })
+    for (const until of this.scope.pendingUntil.values()) {
+      if (now < until) blockers.push({ kind: 'payment', count: 1, until })
+    }
+    for (const { view, paidSince } of this.scope.orders.values()) {
+      const phase = orderPhase(view)
+      if (phase === 'confirming' && paidSince === null) {
+        blockers.push({ kind: 'payment', count: 1 })
+        continue
+      }
+      const until = phase === 'confirming' && paidSince !== null ? paidSince + 10 * 60_000 : checkoutDeadline(view)
+      if (until !== null && now < until) blockers.push({ kind: 'payment', count: 1, until })
+    }
+    return blockers
+  }
+
+  private async submit(binding: AccountBinding, scope: AccountScope, intent: OrderIntent, active: AbortSignal): Promise<OrderView> {
     const response = await this.call(binding, intent.kind === 'create'
       ? {
           name: 'createOrder',
@@ -309,7 +350,7 @@ export class CloudCommerce {
   private scopeFor(binding: AccountBinding): AccountScope {
     if (this.scope && sameAccount(this.scope.owner, binding)) return this.scope
     this.reset()
-    this.scope = { owner: binding, abort: new AbortController(), intents: new Map(), orders: new Map() }
+    this.scope = { owner: binding, requests: 0, abort: new AbortController(), intents: new Map(), orders: new Map(), pendingUntil: new Map() }
     return this.scope
   }
 
@@ -353,10 +394,11 @@ export class CloudCommerce {
     if (known) return known
     const tracked: TrackedOrder = {
       amountMinor, deadline: view.expiresAt + this.options.pollTailMs, view,
-      confirmingSince: null, granted: false, timer: null, polling: false, stopped: false,
+      confirmingSince: null, paidSince: null, granted: false, timer: null, polling: false, stopped: false,
     }
     // 账号在请求途中换掉时，旧范围不再接收记录。
     if (this.scope === scope) {
+      scope.pendingUntil.delete(view.orderId)
       scope.orders.set(view.orderId, tracked)
       this.publish()
     }
@@ -373,7 +415,7 @@ export class CloudCommerce {
     return current
   }
 
-  /** 等待确认的订单接着查到有结果，包括重启后从列表读到的；其余只更新已有记录。 */
+  /** 等待确认的订单接着查到有结果，包括重启后从列表读到的；待付单只记录期限，不启动轮询。 */
   private note(scope: AccountScope, view: OrderView): OrderView {
     return orderPhase(view) === 'confirming' ? this.follow(scope, view) : this.observe(scope, view)
   }
@@ -385,10 +427,16 @@ export class CloudCommerce {
 
   private observe(scope: AccountScope, view: OrderView): OrderView {
     const tracked = scope.orders.get(view.orderId)
-    if (!tracked) return view
+    if (!tracked) {
+      const until = checkoutDeadline(view)
+      if (until !== null && this.options.now() < until) scope.pendingUntil.set(view.orderId, until)
+      else scope.pendingUntil.delete(view.orderId)
+      return view
+    }
     if (isOrderRegression(tracked.view, view)) return tracked.view
     if (orderPhase(view) !== 'confirming') tracked.confirmingSince = null
     else tracked.confirmingSince ??= this.options.now()
+    if (view.status === 'paid' || view.paymentStatus === 'paid') tracked.paidSince ??= this.options.now()
     // 解码后的字段顺序固定，可以直接比较文本。
     if (JSON.stringify(tracked.view) !== JSON.stringify(view)) {
       tracked.view = view

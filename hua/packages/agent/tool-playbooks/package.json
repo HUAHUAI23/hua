@@ -30,6 +30,7 @@
     "@hua/usage": "workspace:~"
   },
   "dependencies": {
+    "@hua/restart-guard": "workspace:~",
     "@deepseek-ai/dsh-agent": "workspace:~",
     "@deepseek-ai/dsh-brand": "workspace:~",
     "@deepseek-ai/dsh-error": "workspace:~",
