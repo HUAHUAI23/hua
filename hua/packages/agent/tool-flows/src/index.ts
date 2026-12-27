@@ -2,16 +2,18 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
-import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
+import { ToolArgsError, type ToolExecution, type ToolRunContext, type InferValue } from '@deepseek-ai/dsh-tools'
 import { budgetedGeneration, defineHuaTool, huaToolText, refreshBudget } from '@hua/agent-kit'
 import type {} from '@hua/usage'
 import { FlowError, type FlowRunId } from '@hua/flows'
 import { isUuidV7 } from '@hua/ids'
+import type { DownstreamRun } from './downstream.ts'
 import { start } from './job.ts'
 import { quote, quoteSnapshot, quoteSpec, sameQuote, type Quote } from './quote.ts'
+import type { RunArgs } from './plan.ts'
 
 export const name = 'hua-tool-flows'
-export const inject = ['huaTools', 'canvasSelection', 'canvas', 'flows', 'connections', 'generation', 'jobs']
+export const inject = ['huaTools', 'canvasSelection', 'canvas', 'flows', 'connections', 'generation', 'jobs', 'huaUsage']
 
 const requiredString = { type: 'string', required: true } as const
 const summary = {
@@ -43,75 +45,85 @@ export function apply(ctx: Context): void {
     return calls
   }
 
+  const downstream = new Map<FlowRunId, DownstreamRun>()
   const quotes = new WeakMap<ToolExecution, { initial: Quote; latest: Quote; calls: Set<string> }>()
+  const hua = {
+    sideEffect: 'spend', kind: 'job', requires: ['canvas', 'canvas-node'], produces: ['flow-run'],
+    async estimate(args: RunArgs, exec: ToolExecution) {
+      const previous = quotes.get(exec)
+      const calls = previous?.calls ?? await callsFor(exec)
+      if (calls.has(exec.callId)) throw new ToolArgsError(['此调用已请求运行，请用 check_task 核实，不要重复提交。'])
+      const latest = structuredClone(await quote(ctx, args, exec))
+      if (previous && !sameQuote(previous.initial, latest)) throw denied()
+      quotes.set(exec, { initial: previous?.initial ?? latest, latest, calls })
+      return latest.estimate
+    },
+    approvalDetails(_: RunArgs, exec: ToolExecution) {
+      const current = quotes.get(exec)?.latest
+      if (!current) throw denied()
+      const spec = quoteSpec(current)
+      return Promise.resolve({
+        canvasId: current.canvasId, target: current.id, model: [...new Set(current.items.map(item => item.model))].join('、'),
+        quotaSource: current.source, snapshot: quoteSnapshot(current), ...(spec && { spec }),
+      })
+    },
+  } as const
+  const schema = {
+    type: 'object', additionalProperties: false,
+    properties: {
+      ...summary, jobId: requiredString, canvasId: requiredString, nodeId: { type: 'string' }, groupId: { type: 'string' },
+      estimate: { type: 'object', required: true, additionalProperties: false,
+        properties: { amount: { type: 'number', required: true }, currency: requiredString } },
+    },
+  } as const
+  const output = {
+    schema,
+    render: (_: RunArgs, value: InferValue<typeof schema>) => huaToolText(`流程 ${value.runId} [${value.status}]，共 ${value.nodeCount} 个生成节点。用 check_task 查询。`),
+    presentationMeta: (_: RunArgs, value: InferValue<typeof schema>) => ({ schema: 'hua.flow.run.v1', version: 1, ...value }),
+  }
+  async function execute(args: RunArgs, exec: ToolRunContext) {
+    const saved = quotes.get(exec)
+    quotes.delete(exec)
+    if (!saved || saved.calls.has(exec.callId)) throw denied()
+    const { initial: approved, calls } = saved
+    let current: Quote
+    try {
+      current = await quote(ctx, args, exec)
+    } catch (error) {
+      if (error instanceof ToolArgsError) throw error
+      throw denied()
+    }
+    const { canvasId, seq } = approved
+    // 云端询价期间目标画布可能被编辑，另一次重入也可能已提交。
+    if (!sameQuote(approved, current) || !await refreshBudget(exec, current.estimate)
+      || calls.has(exec.callId)
+      || ctx.canvas.read(canvasId).seq !== seq) throw denied()
+    exec.signal.throwIfAborted()
+    calls.add(exec.callId)
+    const dispatch = budgetedGeneration(exec) ? current : approved
+    const { run, jobId } = start(ctx, dispatch, exec, downstream)
+    exec.concludeTurn()
+    const { amount, currency } = dispatch.estimate
+    return {
+      runId: run.id, jobId, canvasId: run.canvasId, ...run.target, status: run.status,
+      nodeCount: approved.items.length, estimate: { amount, currency },
+    }
+  }
   ctx.huaTools.register(defineHuaTool({
     name: 'flow_run',
-    description: '仅在用户明确要求时运行当前画布的一个生成节点或整个流程组。生成节点需配置模型和提示词。按全部生成节点汇总费用，经预算和审批策略放行后在后台运行。每次新调用可能收费，返回 runId 供 check_task 查询，勿自动重试。',
+    description: '仅在用户明确要求时运行一个生成节点或流程组，可指定组内部分成员。汇总所选节点费用并按审批策略后台运行，返回 runId 供 check_task 查询。每次调用可能收费，勿自动重试。',
     parameters: {
       nodeId: { type: 'string', description: '生图或视频节点 ID，与 groupId 二选一。' },
-      groupId: { type: 'string', description: 'flow_group 的 ID，与 nodeId 二选一。' },
+      groupId: { type: 'string', description: '流程组或托管分区的 ID。' },
+      memberIds: { type: 'array', items: { type: 'string' }, description: '仅运行组内这些生成节点，省略则运行整组。' },
     },
-    hua: {
-      sideEffect: 'spend', kind: 'job', requires: ['canvas', 'canvas-node'], produces: ['flow-run'],
-      async estimate(args, exec) {
-        const previous = quotes.get(exec)
-        const calls = previous?.calls ?? await callsFor(exec)
-        if (calls.has(exec.callId)) throw new ToolArgsError(['此调用已请求运行，请用 check_task 核实，不要重复提交。'])
-        const latest = structuredClone(await quote(ctx, args, exec))
-        if (previous && !sameQuote(previous.initial, latest)) throw denied()
-        quotes.set(exec, { initial: previous?.initial ?? latest, latest, calls })
-        return latest.estimate
-      },
-      approvalDetails(_, exec) {
-        const current = quotes.get(exec)?.latest
-        if (!current) throw denied()
-        const spec = quoteSpec(current)
-        return Promise.resolve({
-          canvasId: current.canvasId, target: current.id, model: [...new Set(current.items.map(item => item.model))].join('、'),
-          quotaSource: current.source, snapshot: quoteSnapshot(current), ...(spec && { spec }),
-        })
-      },
-    },
-    output: {
-      schema: {
-        type: 'object', additionalProperties: false,
-        properties: {
-          ...summary, jobId: requiredString, canvasId: requiredString, nodeId: { type: 'string' }, groupId: { type: 'string' },
-          estimate: { type: 'object', required: true, additionalProperties: false,
-            properties: { amount: { type: 'number', required: true }, currency: requiredString } },
-        },
-      },
-      render: (_, value) => huaToolText(`流程 ${value.runId} [${value.status}]，共 ${value.nodeCount} 个生成节点。用 check_task 查询。`),
-      presentationMeta: (_, value) => ({ schema: 'hua.flow.run.v1', version: 1, ...value }),
-    },
-    async execute(args, exec) {
-      const saved = quotes.get(exec)
-      quotes.delete(exec)
-      if (!saved || saved.calls.has(exec.callId)) throw denied()
-      const { initial: approved, calls } = saved
-      let current: Quote
-      try {
-        current = await quote(ctx, args, exec)
-      } catch (error) {
-        if (error instanceof ToolArgsError) throw error
-        throw denied()
-      }
-      const { canvasId, seq } = approved
-      // 云端询价期间目标画布可能被编辑，另一次重入也可能已提交。
-      if (!sameQuote(approved, current) || !await refreshBudget(exec, current.estimate)
-        || calls.has(exec.callId)
-        || ctx.canvas.read(canvasId).seq !== seq) throw denied()
-      exec.signal.throwIfAborted()
-      calls.add(exec.callId)
-      const dispatch = budgetedGeneration(exec) ? current : approved
-      const { run, jobId } = start(ctx, dispatch, exec)
-      exec.concludeTurn()
-      const { amount, currency } = dispatch.estimate
-      return {
-        runId: run.id, jobId, canvasId: run.canvasId, ...run.target, status: run.status,
-        nodeCount: approved.items.length, estimate: { amount, currency },
-      }
-    },
+    hua, output, execute,
+  }))
+  ctx.huaTools.register(defineHuaTool({
+    name: 'run_downstream',
+    description: '从指定生成节点开始运行下游，可限定到指定终点（含起点和终点）。整次运行汇总费用并按审批策略后台运行，返回 runId 供 check_task 查询。仅在用户明确要求时调用，可能收费，勿自动重试。',
+    parameters: { nodeId: requiredString, until: { type: 'string', description: '可达终点的节点 ID，省略则运行所有下游。' } },
+    hua, output, execute,
   }))
 
   ctx.huaTools.registerTask('flow', async (id, exec, cancel) => {
@@ -119,7 +131,8 @@ export function apply(ctx: Context): void {
     const canvasId = ctx.canvasSelection.current(ctx.canvas, exec.agent.session)
     const runId = brandString<FlowRunId>(id)
     try {
-      let view = ctx.flows.status(runId)
+      const chain = downstream.get(runId)
+      let view = chain?.view ?? ctx.flows.status(runId)
       const own = view.origin.author === 'agent' && view.origin.sessionId === exec.agent.session.id
       if (!own && view.origin.author !== 'person') return
       if (!own && view.canvasId !== canvasId) {
@@ -128,8 +141,9 @@ export function apply(ctx: Context): void {
         if (!projectId || !ctx.canvas.list({ projectId }).some(item => item.id === view.canvasId && item.projectId === projectId)) return
       }
       if (cancel) {
-        await ctx.flows.cancel(runId)
-        view = ctx.flows.status(runId)
+        if (chain) await chain.cancel?.()
+        else await ctx.flows.cancel(runId)
+        view = chain?.view ?? ctx.flows.status(runId)
       }
       const nodes = view.nodes.map(({ nodeId, status, stale, genTaskId, errorCode }) => ({
         nodeId, status, ...(stale !== undefined && { stale }), ...(genTaskId && { genTaskId }), ...(errorCode && { errorCode }),

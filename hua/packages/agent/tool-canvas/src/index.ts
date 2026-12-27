@@ -25,6 +25,7 @@ import {
   type GenerationModelLookup,
 } from './contract-schema.ts'
 import { directoryTools } from './directory.ts'
+import { historyTools } from './history.ts'
 import { graphTools } from './graph.ts'
 import { canvasToolMetadata } from './metadata.ts'
 import { createCanvasReadTool } from './read.ts'
@@ -191,6 +192,7 @@ export function apply(ctx: Context): void {
     createCanvasAddNodesTool(ctx.canvas, logger, getGeneration, lookup),
     createCanvasUpdateNodeTool(ctx.canvas, logger, getGeneration, lookup),
     ...graphTools(ctx.canvas, logger),
+    ...historyTools(ctx.canvas, logger),
   ]
   for (const tool of tools) ctx.huaTools.register(tool)
 }
