@@ -1,6 +1,6 @@
 // @vitest-environment node
-import { existsSync, mkdirSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { mkdirSync } from 'node:fs'
+import { loadChromium } from '../../ui-kit/tests/chromium.client.ts'
 import { resolve } from 'node:path'
 import { createServer, type Plugin } from 'vite'
 import tsconfigPaths from 'vite-tsconfig-paths'
@@ -18,36 +18,6 @@ interface BrowserPage {
 interface BrowserInstance {
   newPage(options?: { viewport?: { width: number; height: number } }): Promise<BrowserPage>
   close(): Promise<void>
-}
-
-interface ChromiumLauncher {
-  executablePath(): string
-  launch(options?: { headless?: boolean }): Promise<BrowserInstance>
-}
-
-function loadChromium(): ChromiumLauncher | null {
-  const repoRoot = process.cwd()
-  const candidates = [
-    resolve(repoRoot, 'hua/benchmarks/canvas-render/package.json'),
-    resolve(repoRoot, 'hua/e2e/package.json'),
-    resolve(repoRoot, 'apps/web/package.json'),
-    resolve(repoRoot, 'package.json'),
-  ]
-  for (const anchor of candidates) {
-    if (!existsSync(anchor)) continue
-    const req = createRequire(anchor)
-    for (const pkg of ['playwright-core', 'playwright']) {
-      try {
-        const mod = req(pkg) as { chromium?: ChromiumLauncher }
-        if (mod.chromium && existsSync(mod.chromium.executablePath())) {
-          return mod.chromium
-        }
-      } catch (_error) {
-        // Try the next workspace resolver when playwright is not installed at this anchor.
-      }
-    }
-  }
-  return null
 }
 
 function parseRgb(color: string, backdrop?: string): [number, number, number] {
@@ -221,9 +191,10 @@ createRoot(document.getElementById('root')).render(React.createElement(App))
   }
 }
 
-describe('SpendApprovalCard real theme browser acceptance', () => {
-  it.skipIf(!loadChromium())('renders readable badges and session approval button under real light and dark themes', async () => {
-    const chromium = loadChromium()!
+const chromium = loadChromium<BrowserInstance>()
+
+describe.skipIf(!chromium)('SpendApprovalCard real theme browser acceptance', () => {
+  it('renders readable badges and session approval button under real light and dark themes', async () => {
     const repoRoot = process.cwd()
     const pkgRoot = resolve(repoRoot, 'hua/packages/client/ui-cards')
     const server = await createServer({
@@ -243,7 +214,7 @@ describe('SpendApprovalCard real theme browser acceptance', () => {
       throw new Error('Failed to resolve fixture server port')
     }
 
-    const browser = await chromium.launch({ headless: true })
+    const browser = await chromium!.launch({ headless: true })
     const screenshotDir = resolve(pkgRoot, 'tests/__screenshots__')
     if (process.env.CAPTURE_SCREENSHOTS === '1') {
       mkdirSync(screenshotDir, { recursive: true })

@@ -1,10 +1,10 @@
 // @vitest-environment node
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { loadChromium } from '../../ui-kit/tests/chromium.client.ts'
 import { resolve } from 'node:path'
 import { createServer, type Plugin } from 'vite'
 import tsconfigPaths from 'vite-tsconfig-paths'
 import { describe, expect, it } from 'vitest'
+import { browserFixture } from '../../ui-canvas/tests/browser-fixture.client.ts'
 
 interface BrowserPage {
   on?(event: 'pageerror' | 'console', listener: (arg: unknown) => void): void
@@ -21,36 +21,6 @@ interface BrowserPage {
 interface BrowserInstance {
   newPage(options?: { viewport?: { width: number; height: number } }): Promise<BrowserPage>
   close(): Promise<void>
-}
-
-interface ChromiumLauncher {
-  executablePath(): string
-  launch(options?: { headless?: boolean }): Promise<BrowserInstance>
-}
-
-function loadChromium(): ChromiumLauncher | null {
-  const repoRoot = process.cwd()
-  const candidates = [
-    resolve(repoRoot, 'hua/benchmarks/canvas-render/package.json'),
-    resolve(repoRoot, 'hua/e2e/package.json'),
-    resolve(repoRoot, 'apps/web/package.json'),
-    resolve(repoRoot, 'package.json'),
-  ]
-  for (const anchor of candidates) {
-    if (!existsSync(anchor)) continue
-    const req = createRequire(anchor)
-    for (const pkg of ['playwright-core', 'playwright']) {
-      try {
-        const mod = req(pkg) as { chromium?: ChromiumLauncher }
-        if (mod.chromium && existsSync(mod.chromium.executablePath())) {
-          return mod.chromium
-        }
-      } catch {
-        // Try the next workspace resolver when playwright is not installed at this anchor.
-      }
-    }
-  }
-  return null
 }
 
 const VIRTUAL_ENTRY_ID = '/@hua-locate-folded-fixture.tsx'
@@ -325,10 +295,10 @@ createRoot(document.getElementById('root')).render(
   }
 }
 
-const chromium = loadChromium()
+const chromium = loadChromium<BrowserInstance>()
 
-describe('CanvasHome folded conversation locate Chromium regression', () => {
-  it.skipIf(!chromium)('reveals nested useSearchableHidden turn/group containers into visible scrollport and reports failure when unrevealable', async () => {
+describe.skipIf(!chromium)('CanvasHome folded conversation locate Chromium regression', () => {
+  it('reveals nested useSearchableHidden turn/group containers into visible scrollport and reports failure when unrevealable', async () => {
     const repoRoot = process.cwd()
     // Use ui-canvas as Vite root so virtual entry resolves react-dom, yjs, and @xyflow/react alongside ui-layout.
     const pkgRoot = resolve(repoRoot, 'hua/packages/client/ui-canvas')
@@ -338,6 +308,7 @@ describe('CanvasHome folded conversation locate Chromium regression', () => {
       logLevel: 'silent',
       server: { host: '127.0.0.1', port: 0, strictPort: false, fs: { allow: [repoRoot] } },
       plugins: [
+        browserFixture('locate-folded'),
         tsconfigPaths({ projects: [resolve(repoRoot, 'tsconfig.base.json')] }),
         fixturePlugin(repoRoot),
       ],
