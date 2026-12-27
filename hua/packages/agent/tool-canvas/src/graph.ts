@@ -132,7 +132,7 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
       },
       output: {
         schema: { type: 'object', properties: { ...receipt, nodeIds: nodeIdsParam }, additionalProperties: false },
-        render: (_, value) => huaToolText(`已更新节点布局：${value.nodeIds.join('、')}。`),
+        render: (_, value) => huaToolText(`已更新节点布局：${value.nodeIds.join('、')}（seq: ${value.seq}）。`),
       },
       execute(args, exec) {
         if (Object.keys(args).some(key => key !== 'moves' && key !== 'detach')) {
@@ -255,7 +255,7 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
       parameters: { nodeIds: nodeIdsParam },
       output: {
         schema: { type: 'object', properties: { ...receipt, nodeIds: nodeIdsParam }, additionalProperties: false },
-        render: (_, value) => huaToolText(`已删除节点 ${value.nodeIds.join('、')}。`),
+        render: (_, value) => huaToolText(`已删除节点 ${value.nodeIds.join('、')}（seq: ${value.seq}）。`),
       },
       execute(args, exec) {
         if (Object.keys(args).some(key => key !== 'nodeIds')) {
@@ -315,7 +315,7 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
           additionalProperties: false,
         },
         render: (_, value) => huaToolText(
-          `已连接 ${value.edges.map(edge => `${edge.source} → ${edge.target}${edge.targetSlot ? ` (${edge.targetSlot})` : ` (${edge.kind})`}${edge.id ? ` [${edge.id}]` : ''}`).join('；')}。`,
+          `已连接 ${value.edges.map(edge => `${edge.source} → ${edge.target}${edge.targetSlot ? ` (${edge.targetSlot})` : ` (${edge.kind})`}${edge.id ? ` [${edge.id}]` : ''}`).join('；')}（seq: ${value.seq}）。`,
         ),
       },
       execute(args, exec) {
@@ -389,7 +389,7 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
       parameters: { edgeIds: edgeIdsParam },
       output: {
         schema: { type: 'object', properties: { ...receipt, edgeIds: edgeIdsParam }, additionalProperties: false },
-        render: (_, value) => huaToolText(`已断开连线 ${value.edgeIds.join('、')}。`),
+        render: (_, value) => huaToolText(`已断开连线 ${value.edgeIds.join('、')}（seq: ${value.seq}）。`),
       },
       execute(args, exec) {
         if (Object.keys(args).some(key => key !== 'edgeIds')) {
@@ -412,7 +412,7 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
       },
       output: {
         schema: { type: 'object', properties: { ...receipt, groupId: id }, additionalProperties: false },
-        render: (_, value) => huaToolText(`已编组，groupId 为 ${value.groupId}。`),
+        render: (_, value) => huaToolText(`已编组，groupId 为 ${value.groupId}（seq: ${value.seq}）。`),
       },
       execute(args, exec) {
         if (Object.keys(args).some(key => key !== 'nodeIds' && key !== 'kind' && key !== 'title')) {
@@ -461,7 +461,7 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
       },
       output: {
         schema: { type: 'object', properties: { ...receipt, groupIds: nodeIdsParam }, additionalProperties: false },
-        render: (_, value) => huaToolText(`已解组 ${value.groupIds.join('、')}。`),
+        render: (_, value) => huaToolText(`已解组 ${value.groupIds.join('、')}（seq: ${value.seq}）。`),
       },
       execute(args, exec) {
         if (Object.keys(args).some(key => key !== 'groupIds')) {
@@ -494,7 +494,7 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
       },
       output: {
         schema: { type: 'object', properties: { ...receipt, nodeIds: nodeIdsParam }, additionalProperties: false },
-        render: (_, value) => huaToolText(`已更新节点输出版本选择：${value.nodeIds.join('、')}。`),
+        render: (_, value) => huaToolText(`已更新节点输出版本选择：${value.nodeIds.join('、')}（seq: ${value.seq}）。`),
       },
       execute(args, exec) {
         if (Object.keys(args).some(key => key !== 'selections') || args.selections.length === 0) {

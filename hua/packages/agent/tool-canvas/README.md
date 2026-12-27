@@ -1,8 +1,8 @@
 # @hua/tool-canvas
 
-`@hua/tool-canvas` 将当前会话的画布选择、读取与草稿编辑能力，按原子动作暴露为 13 个面向模型的工具。所有工具均只通过 Host `ctx.canvas`（以及可选的 `ctx.generation.models` 已登记模型目录）读写权威 `Y.Doc`，新增或修改生图、生视频提示词时，通过 `ctx.storyAssets` 按项目或独立画布解析 @名称 并保存稳定键；同名未注明类型时，整次写入取消并返回可选名称。工具不直接访问 SQLite、Yjs 内部结构或客户端镜像，也不触发图片/视频生成或产生花费。
+`@hua/tool-canvas` 将当前会话的画布选择、读取与草稿编辑能力，按原子动作暴露为 15 个面向模型的工具。所有工具均只通过 Host `ctx.canvas`（以及可选的 `ctx.generation.models` 已登记模型目录）读写权威 `Y.Doc`，新增或修改生图、生视频提示词时，通过 `ctx.storyAssets` 按项目或独立画布解析 @名称 并保存稳定键；同名未注明类型时，整次写入取消并返回可选名称。工具不直接访问 SQLite、Yjs 内部结构或客户端镜像，也不触发图片/视频生成或产生花费。
 
-## 1. 原子工具清单（13 个）
+## 1. 原子工具清单（15 个）
 
 内容编辑支持批量提交，一次调用在 Host 上组成一个带 `{ author: 'agent', sessionId, callId: rootCallId }` 的可撤销事务：
 
@@ -11,6 +11,8 @@
 | `list_canvases` | `read` | — | 列出可用画布与当前项，不创建画布。 |
 | `create_canvas` | `draft` | — | 新建画布并选中。 |
 | `open_canvas` | `draft` | — | 仅切换当前会话的操作目标，不导航或改绑主会话。 |
+| `undo_edit` | `draft` | `undoAgentCall` | 用原始写入序号撤销当前会话的调用。 |
+| `redo_edit` | `draft` | `redoAgentCall` | 用同一原始序号恢复已撤销的调用。 |
 | `canvas_read` | `read` | —（`canvas.read`） | 没有操作画布时返回空节点和连线，省略画布 ID。分页读取当前画布节点与关联连线摘要，或按 `nodeIds` + `depth: "full"` 读取完整节点字段与关联连线。 |
 | `canvas_add_nodes` | `draft` | `add_node`（含可选 `ensure_section`、`insert_section_nodes`） | 批量新建 `text`、`image_generation`、`video_generation`、`local_upload`、`document_ref` 节点，可选指定初始 `frame` 或归入剧集托管分区 `section`。分区的 `scriptId` 和 `episode` 原样取自 `playbook_handoff` 的 `episodeId`。 |
 | `canvas_update_node` | `draft` | `update_node`（跨槽位移动上游连线时同事务组合 `disconnect` + `connect`） | 修改单个已有节点的可编辑内容字段（标题、正文、提示词、模型、参数、媒体输入槽位、本地媒体或文档引用）。 |
@@ -48,7 +50,7 @@
 | 直接写入裸 `frame.parentId` | **不开放** | 分组与托管分区归属必须通过 `canvas_group`、`canvas_ungroup`、`canvas_move_nodes(detach: true)` 或 `canvas_add_nodes(section)` 维护，防止绕过分组嵌套约束。 |
 | 剪贴板复制 / 粘贴 / 创建副本（`copy_nodes` / `paste_nodes` / `duplicate_nodes`） | **不开放独立剪贴板** | 剪贴板是客户端连接态交互；Agent 可用 `canvas_read(depth: "full")` 读取源节点后调用 `canvas_add_nodes` 无状态批量创建副本。 |
 | 从本地磁盘选择文件上传（HTTP `CANVAS_UPLOAD_PATH`） | **不在本包开放** | 由 `@hua/tool-media` 的 `canvas_import_media` 导入会话允许目录内的文件；`tool-canvas` 仅引用媒体库中已入库的 `mediaObjectId`，不直接读取宿主磁盘路径。 |
-| 撤销 / 重做（`undo` / `redo` / `undoAgentCall`） | **不向模型开放** | 每次 Agent 工具调用已按 `rootCallId` 独立记入撤销历史，由用户在画布或工具卡片上决定撤销/重做；Agent 调整内容时直接提交新草稿操作。 |
+| 撤销 / 重做 | `undo_edit`、`redo_edit` | 按当前画布的 `seq` 核对写入来源、会话和可选的 `callId`。历史已清理或操作被覆盖时拒绝执行，不能访问用户的撤销栈。 |
 | 画布视口缩放、平移、面板宽度与折叠（`canvas_view_state`） | **不开放** | 纯客户端个人视图状态，不属于画布创作内容且不进入撤销历史。 |
 
 ## 3. 何时使用高层工具，何时直接编辑画布

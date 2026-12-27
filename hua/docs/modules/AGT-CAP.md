@@ -26,11 +26,11 @@
 | `canvas.hasNode` | 已有工具 | `canvas_read` | 按节点 ID 查是否仍存在 |
 | `canvas.saveView` | 纯显示状态 | — | 保存个人视口与布局 |
 | `canvas.edit` | 已有工具 | `canvas_add_nodes`、`canvas_update_node`、`canvas_move_nodes`、`canvas_remove_nodes`、`canvas_connect`、`canvas_disconnect`、`canvas_group`、`canvas_ungroup` | 内容与布局编辑按操作分发，复制可读后新建，见 #802 |
-| `canvas.undo` | 缺工具 | `undo_edit` | C3 · 撤回指定可撤销事务，返回序号 |
-| `canvas.redo` | 缺工具 | `redo_edit` | C3 · 重做指定事务，返回序号 |
+| `canvas.undo` | 已有工具 | `undo_edit` | C3 · 撤回指定可撤销事务，返回序号 |
+| `canvas.redo` | 已有工具 | `redo_edit` | C3 · 重做指定事务，返回序号 |
 | `canvas.canUndoAgentCall` | 纯显示状态 | — | 卡片按钮是否可用，执行时由 Host 重新检查 |
-| `canvas.undoAgentCall` | 缺工具 | `undo_edit` | C3 · 按 callId 撤回当前会话的操作 |
-| `canvas.redoAgentCall` | 缺工具 | `redo_edit` | C3 · 按 callId 恢复 |
+| `canvas.undoAgentCall` | 已有工具 | `undo_edit` | C3 · 按 callId 撤回当前会话的操作 |
+| `canvas.redoAgentCall` | 已有工具 | `redo_edit` | C3 · 按 callId 恢复 |
 | `canvasImages.models` | 缺工具 | `list_models` | M1 · 图像模型与可用性 |
 | `canvasImages.generationModels` | 缺工具 | `list_models` | M1 · 生成模型、能力与可选参数 |
 | `canvasImages.reconcileParams` | 已有工具 | `canvas_update_node` | 换模型的参数适配归入编辑，界面草稿建议无需独立工具 |
@@ -216,6 +216,8 @@
 | `canvas_group` | 画布 | 是 | `group_nodes` | 同级成员组成的新组 ID |
 | `canvas_ungroup` | 画布 | 是 | `ungroup_nodes` | 已解散组 ID |
 | `canvas_select_output` | 画布 | 是 | `select_output` | 选版后的节点 ID，含恢复跟随最新 |
+| `undo_edit` | 画布 | 是 | `undo_edit` | 仅撤销本会话在当前画布的原始写入，返回调用 ID 和新序号 |
+| `redo_edit` | 画布 | 是 | `redo_edit` | 按原始序号重做本会话的调用，返回新序号 |
 | `canvas_import_media` | 文件 | 是 | `import_media` | 上传节点和媒体 ID（#803） |
 | `canvas_export_media` | 文件 | 是 | `export_media` | 工作区副本与清单（#803） |
 | `media_view` | 看与审 | 否 | `view_image`、`watch_video` | 图片像素或视频观察，帧时间采样进服务 |

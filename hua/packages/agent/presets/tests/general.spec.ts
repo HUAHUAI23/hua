@@ -256,8 +256,8 @@ it('isolates tools and services across sessions and intersects Agent restriction
     'canvas_select_output', 'canvas_ungroup', 'canvas_update_node', 'check_doc_sources', 'check_task',
     'create_asset', 'create_canvas', 'create_variant', 'delete_asset', 'delete_variant', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'flow_run', 'generate_image', 'generate_video',
     'list_canvases', 'list_doc_versions', 'list_node_attempts', 'list_reserved_refs', 'list_tasks', 'media_view', 'open_canvas', 'prepare_asset_node',
-    'reference_analyze', 'reference_read', 'reference_update', 'remove_asset_image', 'restore_doc_version', 'retry_download', 'retry_save', 'retry_task',
-    'skill', 'todo_write', 'update_asset', 'update_asset_image', 'update_variant',
+    'redo_edit', 'reference_analyze', 'reference_read', 'reference_update', 'remove_asset_image', 'restore_doc_version', 'retry_download', 'retry_save', 'retry_task',
+    'skill', 'todo_write', 'undo_edit', 'update_asset', 'update_asset_image', 'update_variant',
   ])
   expect(ctx.tools.getAll()).toEqual([])
   expect(ctx.get('huaTools')).toBeDefined()
