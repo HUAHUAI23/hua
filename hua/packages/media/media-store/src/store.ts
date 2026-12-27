@@ -34,6 +34,10 @@ export class Store extends References implements MediaStoreHost {
     this.restored = undefined
   }
 
+  get activeImports() {
+    return this.#imports
+  }
+
   idle() {
     return this.#imports === 0 && Date.now() - this.lastActivity >= this.config.gcIdleMs
   }

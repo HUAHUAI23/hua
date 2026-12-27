@@ -1,3 +1,4 @@
+import type {} from '@hua/restart-guard'
 import { ImageRuntime } from '@hua/media-derive'
 import type { Context } from '@deepseek-ai/cordis'
 import { homedir } from 'node:os'
@@ -91,6 +92,12 @@ export async function apply(ctx: Context, config: Config) {
   await recover(ctx.huaDb, home, config.tempFileRetentionMs, (id, state) => {
     ctx.emit('hua/media/availability-changed', id, state)
   }, sha256 => { logger.warn('Isolated orphaned media original', { sha256 }) })
+  ctx.inject(['restartGuard'], scope => {
+    scope.effect(() => scope.restartGuard.register('transfer', () => {
+      const count = store.activeImports
+      return count ? [{ kind: 'transfer', count }] : []
+    }))
+  })
   ctx.inject(['ffmpeg'], scope => {
     scope.effect(() => {
       store.ffmpeg = scope.ffmpeg

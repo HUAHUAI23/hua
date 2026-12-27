@@ -2,6 +2,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { OrderIdSchema } from '@hua/contracts'
 import { openTestDatabase } from '@hua/db'
 import { newOrderId, uuidv7 } from '@hua/ids'
+import { createFakeRestartGuard } from '@hua/restart-guard'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as entitlement from '../src/index.ts'
 import { EntitlementsRemoteController } from '../src/controller.ts'
@@ -20,6 +21,7 @@ async function setup(options: { orderPollIntervalMs?: number; orderPollTailMs?: 
   const { database, cleanup } = openTestDatabase()
   const ctx = new Context()
   ctx.provide('huaDb', database)
+  ctx.provide('restartGuard', createFakeRestartGuard())
   await ctx.plugin(entitlement)
   const clock = { now: iat * 1000 }
   const server = createCommerceServer(() => clock.now)
@@ -59,6 +61,13 @@ async function signedIn(options: Parameters<typeof setup>[0] = {}) {
 }
 
 const signal = new AbortController().signal
+
+async function placePreviousOrder(server: ReturnType<typeof createCommerceServer>) {
+  const response = await server.respond({
+    name: 'createOrder', idempotencyKey: uuidv7(), body: { product_id: 'pro-monthly', product_version: '1', method_id: 'alipay' },
+  })
+  return OrderIdSchema.parse((await response.json() as { order_id: string }).order_id)
+}
 
 function createIntent(overrides: Partial<Extract<Parameters<entitlement.Entitlements['order']>[0], { kind: 'create' }>> = {}) {
   return {
@@ -110,6 +119,63 @@ describe.each(contractSubjects)('order contract: %s', (_name, subject) => {
 })
 
 describe('CloudEntitlements orders', () => {
+  it.each(['list', 'detail'])('blocks on first %s read of an unpaid order without polling', async source => {
+    const { ctx, service, server, clock } = await signedIn()
+    vi.useFakeTimers()
+    const orderId = await placePreviousOrder(server)
+    const row = server.orders.get(orderId)!
+    const until = clock.now + 500
+    if (source === 'list') row.expires_at = new Date(until).toISOString()
+    else row.checkout!.expires_at = new Date(until).toISOString()
+
+    await service.orders(source === 'list' ? {} : { orderId }, signal)
+    clock.now = until - 1
+    await vi.advanceTimersByTimeAsync(499)
+    expect(server.count('getOrder')).toBe(source === 'list' ? 0 : 1)
+    expect(ctx.restartGuard.inspect()).toEqual([{ kind: 'payment', count: 1, until }])
+    clock.now = until
+    expect(ctx.restartGuard.inspect()).toEqual([])
+  })
+
+  it('blocks during requests and cancellation, releasing at QR expiry or cancellation', async () => {
+    const { ctx, service, server, clock } = await signedIn({ orderPollIntervalMs: 60_000 })
+    const inspect = () => ctx.restartGuard.inspect()
+    const pending = service.order(createIntent(), signal)
+    expect(inspect()).toEqual([{ kind: 'payment', count: 1 }])
+    const { orderId } = await pending
+    const row = server.orders.get(orderId)!
+    const until = clock.now + 500
+    row.checkout!.expires_at = new Date(until).toISOString()
+    await service.checkout(orderId, signal)
+    expect(inspect()).toEqual([{ kind: 'payment', count: 1, until }])
+    clock.now = until
+    expect(inspect()).toEqual([])
+    const cancel = service.order({ kind: 'cancel', idempotencyKey: uuidv7(), orderId }, signal)
+    expect(inspect()).toEqual([{ kind: 'payment', count: 1 }])
+    await cancel
+    clock.now += 600_000
+    expect(inspect()).toEqual([{ kind: 'payment', count: 1 }])
+    row.status = 'cancelled'
+    await service.orders({ orderId }, signal)
+    expect(inspect()).toEqual([])
+  })
+
+  it.each(['grant', 'timeout'])('releases a paid order on %s without extending the deadline', async outcome => {
+    const { ctx, service, server, clock } = await signedIn({ orderPollIntervalMs: 60_000 })
+    const { orderId } = await service.order(createIntent(), signal)
+    Object.assign(server.orders.get(orderId)!, { status: 'paid', payment_status: 'paid' })
+    await service.orders({ orderId }, signal)
+    const until = clock.now + 600_000
+    clock.now = until - 1
+    await service.orders({ orderId }, signal)
+    expect(ctx.restartGuard.inspect()).toEqual([{ kind: 'payment', count: 1, until }])
+    if (outcome === 'grant') {
+      server.grant(orderId)
+      await service.orders({ orderId }, signal)
+    } else clock.now = until
+    expect(ctx.restartGuard.inspect()).toEqual([])
+  })
+
   it('resends the original key and body after a lost reply and creates one order', async () => {
     const env = await signedIn()
     const intent = createIntent()
@@ -317,9 +383,7 @@ describe('CloudEntitlements orders', () => {
   it('resumes unconfirmed orders found in the list and leaves the others alone', async () => {
     const env = await signedIn()
     // 上次运行时下的单：一单已付款待发放，一单待付，一单使用不认识的支付方式。
-    const place = async () => (await env.server.respond({
-      name: 'createOrder', idempotencyKey: uuidv7(), body: { product_id: 'pro-monthly', product_version: '1', method_id: 'alipay' },
-    }).then(response => response.json()) as { order_id: string }).order_id
+    const place = () => placePreviousOrder(env.server)
     const [paid, unpaid, foreign] = [await place(), await place(), await place()]
     Object.assign(env.server.orders.get(paid)!, { status: 'paid', payment_status: 'paid' })
     Object.assign(env.server.orders.get(foreign)!, { method_id: 'unionpay' })

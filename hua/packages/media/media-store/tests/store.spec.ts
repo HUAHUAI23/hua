@@ -1,3 +1,4 @@
+import { createFakeRestartGuard } from '@hua/restart-guard'
 import { Socket } from 'node:net'
 import { IncomingMessage, type RequestOptions } from 'node:http'
 import { createHash } from 'node:crypto'
@@ -266,9 +267,15 @@ it('mounts the Host store without a video service and emits only committed metad
   ctx.provide('huaDb', env.database)
   const listener = vi.fn()
   ctx.on('hua/media/imported', listener)
+  ctx.provide('restartGuard', createFakeRestartGuard())
   await ctx.plugin(media, Config({}))
   const bytes = await sharp({ create: { width: 2, height: 2, channels: 3, background: 'red' } }).jpeg().toBuffer()
-  const object = await ctx.mediaStore.importStream(stream(bytes), upload)
+  const pending = ctx.mediaStore.importStream(stream(bytes), upload)
+  const invalid = ctx.mediaStore.importStream(stream(Buffer.from('invalid')), upload)
+  expect(ctx.restartGuard.inspect()).toEqual([{ kind: 'transfer', count: 2 }])
+  await expect(invalid).rejects.toMatchObject({ code: 'HUA_MEDIA_UNSUPPORTED_TYPE' })
+  const object = await pending
+  expect(ctx.restartGuard.inspect()).toEqual([])
   expect(listener).toHaveBeenCalledWith({ id: object.id, bytes: bytes.length, sha256: object.sha256, mime: 'image/jpeg', purpose: 'upload' })
 })
 

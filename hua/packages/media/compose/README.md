@@ -43,3 +43,5 @@ Host 将同一份 `ComposeRenderOptions` 传给 `providePersistentCompose` 和 `
 工作台的 save 只接收项目和成功任务 ID，由 Host 打开系统保存对话框（Windows PowerShell、macOS AppleScript、Linux Zenity）。用户确认后流式复制 MED 原件到目标同目录，核对长度后原子替换。
 
 ComposeController.watch 在订阅时读取项目最近 20 条任务，按 TSK 已提交的更新、结算与恢复事件刷新。取消请求交给 TSK，断开订阅仅释放监听。
+
+成片导出从选定目标后的写入到临时文件清理结束阻止更新重启。

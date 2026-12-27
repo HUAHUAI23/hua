@@ -27,6 +27,7 @@ Host 只按当前环境的公钥表选择 Ed25519 公钥，验签后核对声明
 
 `CloudEntitlements` 还实现 `offers/order/orders/checkout/watchOrders/transactions/estimate`，账号对象需另外提供 `requestPublic`，供未登录浏览价格：
 
+- 重启检查只读当前账号的本机状态。建单和取消请求在途、待付二维码有效、取消待确认时阻止更新。从列表或详情首次读到的待付单也会阻止更新，直到订单或二维码中较早的一项过期。读取待付单不会启动轮询。已付款从首次观察到付款起最多等 10 分钟，到账即放行。
 - 写请求不自动重试。在途幂等键按账号存在内存中，超时后调用方用原键和原参数重发；同键换参数直接报 `HUA_ORDER_KEY_CONFLICT`，不发请求。202 回执按订单号读当前状态。
 - 订单金额与建单时确认的金额不符时，`order` 和 `checkout` 报 `HUA_PRICING_CHANGED`，不返回二维码。二维码只随 `checkout` 返回值交给调用方。
 - 建单返回 202 时可能还没有二维码。此时用原键重发 `order` 才会让服务端继续取码，只重复 `checkout` 没有作用。

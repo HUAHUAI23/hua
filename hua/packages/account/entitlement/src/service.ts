@@ -241,6 +241,9 @@ export class CloudEntitlements implements Entitlements {
       pollTailMs: validatePositiveInt(options.orderPollTailMs ?? DEFAULT_ORDER_POLL_TAIL_MS, 'orderPollTailMs'),
       maxConfirmIntervalMs: this.maxRetryBackoffMs,
     })
+    ctx.inject(['restartGuard'], scope => {
+      scope.effect(() => scope.restartGuard.register('payment', () => this.commerce.restartBlockers()))
+    })
     this.schedule = new MembershipSchedule({
       now: this.now,
       read: signal => this.commerce.membership(signal),

@@ -33,6 +33,7 @@
     "@hua/connections": "workspace:~"
   },
   "dependencies": {
+    "@hua/restart-guard": "workspace:~",
     "@deepseek-ai/dsh-typert-protocol": "workspace:^",
     "@hua/account": "workspace:~",
     "@hua/contracts": "workspace:~",

@@ -28,3 +28,5 @@ Host 构造工作台时，在同步的 `canAccess` 中对照 `getPlaybookToolInv
 从 `playbook_read` 的 `history` 取得检查点 ID。`playbook_continue` 从该结果继续，`playbook_redo_step` 将这一步置为待写。工具展示稿件、版本和受影响的后续步骤，作者单次批准后复核预览，返回新稿件版本、检查点、修订和写作位置。两者均不启动模型。
 
 作品资料用 `playbook_material_add` 添加、`playbook_material_rename` 改名、`playbook_material_replace` 按版本替换、`playbook_material_remove` 移除。文字附件传原文件名与完整正文。用 `playbook_read` 的 `materials` 读取指定位置的选择、文档 ID 和当前版本，正文用 `doc_read`。用 `playbook_material_select` 提交该步全部参考 ID，空列表清除选择。
+
+导出作品写入文件期间阻止更新重启。
