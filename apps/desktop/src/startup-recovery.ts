@@ -56,7 +56,7 @@ export function recoveryDialog(messages: DesktopMessages, failure: HuaDataFailur
       break
     default: {
       const other = (original.buttons ?? []).map((_, index) => index).slice(2)
-      return choices(messages, original.message, [1, 'check', ...(repeated ? ['page' as const] : []), ...other, 0], original)
+      return choices(messages, original.message, [1, 'check', ...(repeated ? ['page' as const] : []), ...other, 'export', 0], original)
     }
   }
   if (repeated && !actions.includes('check')) actions.push('check', 'page')

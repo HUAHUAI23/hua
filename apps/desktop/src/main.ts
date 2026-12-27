@@ -1878,9 +1878,9 @@ async function main(): Promise<void> {
   const exportRecovery = async (): Promise<void> => {
     const messages = locale.messages
     const text = await recoveryDiagnostic
-    if (!text) { await ordinaryMessageBox({ message: messages.reportUnavailable }); return }
-    const preview = await ordinaryMessageBox({ message: messages.recoveryExport, detail: text,
-      buttons: [messages.recoveryExport, messages.cancel], cancelId: 1 })
+    if (!text) { await ordinaryMessageBox({ message: messages.diagnosticUnavailable }); return }
+    const preview = await ordinaryMessageBox({ message: messages.diagnosticPreview, detail: messages.diagnosticLocal,
+      diagnosticJson: text, buttons: [messages.diagnosticSave, messages.cancel], cancelId: 1 })
     if (preview.response !== 0) return
     const result = await dialog.showSaveDialog({ defaultPath: 'hua-diagnostic.json' })
     if (!result.canceled && result.filePath) await writeFile(result.filePath, text, { mode: 0o600 })
@@ -1896,7 +1896,15 @@ async function main(): Promise<void> {
   showRecovery = async (original, error) => {
     const parent = currentDialogWindow()
     const repeated = launch.kind === 'pending' && launch.launches >= 2
-    if ((startupComplete && backendReady && !repeated) || !parent || parent.isDestroyed()) return dialog.showMessageBox(original)
+    if (!parent || parent.isDestroyed()) return dialog.showMessageBox(original)
+    if (startupComplete && backendReady && !repeated) {
+      const buttons = original.buttons ?? []
+      for (;;) {
+        const result = await dialog.showMessageBox({ ...original, buttons: [...buttons, locale.messages.recoveryExport] })
+        if (result.response !== buttons.length) return result
+        await exportRecovery().catch(async () => { await ordinaryMessageBox({ message: locale.messages.recoveryOperationFailed }) })
+      }
+    }
     parent.show()
     noteApplicationWindowShown()
     parent.focus()
