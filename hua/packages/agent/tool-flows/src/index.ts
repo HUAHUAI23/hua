@@ -121,13 +121,13 @@ export function apply(ctx: Context): void {
     try {
       let view = ctx.flows.status(runId)
       const own = view.origin.author === 'agent' && view.origin.sessionId === exec.agent.session.id
+      if (!own && view.origin.author !== 'person') return
       if (!own && view.canvasId !== canvasId) {
         if (!canvasId) return
         const { projectId } = ctx.canvas.get(canvasId)
         if (!projectId || !ctx.canvas.list({ projectId }).some(item => item.id === view.canvasId && item.projectId === projectId)) return
       }
       if (cancel) {
-        if (view.origin.author !== 'person' && !(view.origin.author === 'agent' && view.origin.sessionId === exec.agent.session.id)) return
         await ctx.flows.cancel(runId)
         view = ctx.flows.status(runId)
       }
