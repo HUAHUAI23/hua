@@ -101,6 +101,8 @@ export interface GenTask {
   readonly source: ConnectionSource
   readonly connectionId?: string
   readonly providerTaskId?: string
+  /** 仅当前尝试收到供应商明确失败回执时为真。旧记录和轮询异常均未确认。 */
+  readonly providerFailureConfirmed?: boolean
   readonly status: GenTaskStatus
   readonly statusVersion: number
   readonly attempt: number
@@ -294,6 +296,7 @@ interface TransitionFields {
   readonly errorCode?: string | null
   readonly errorDetail?: string
   readonly providerTaskId?: string
+  readonly providerFailureConfirmed?: 1
   readonly usageJson?: string
   readonly nextPollAt?: number
   readonly providerResultJson?: string | null
@@ -504,7 +507,8 @@ export class GenTasksService implements GenTasks {
     const now = this.#now()
     const taskId = GenTaskIdSchema.parse(id)
     const changed = this.dependencies.database.transaction(db => {
-      const prior = db.get('SELECT draft_json,status,status_version,attempt,provider_result_json,error_code,connection_source FROM gen_tasks WHERE id=?', [taskId])
+      const prior = db.get(`SELECT draft_json,status,status_version,attempt,provider_result_json,error_code,connection_source,
+        provider_task_id,provider_failure_confirmed FROM gen_tasks WHERE id=?`, [taskId])
       if (!prior || typeof prior.status !== 'string') throw new GenTaskError('HUA_TASK_NOT_FOUND')
       if (prior.error_code === 'HUA_TASK_APPROVAL_REQUIRED') throw new GenTaskError('HUA_TASK_APPROVAL_REQUIRED')
       if (prior.connection_source === 'cloud' && !this.#matchingBinding(taskId)) throw new GenTaskError('HUA_TASK_OWNER_MISMATCH')
@@ -514,12 +518,15 @@ export class GenTasksService implements GenTasks {
       if (!retryDownload && prior.status !== 'failed' && !(prior.status === 'unknown' && options.confirmUnknown === true)) {
         throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
       }
-      if (options.approval && (retryDownload || prior.status !== 'failed')) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+      if (options.approval && (retryDownload || prior.status !== 'failed' ||
+        (prior.provider_task_id !== null && prior.provider_failure_confirmed !== 1))) {
+        throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+      }
       const target = retryDownload ? 'downloading' : 'queued'
       const update = db.run(`UPDATE gen_tasks SET status=?,status_version=status_version+1,
         retry_approval_json=CASE WHEN ?='downloading' THEN retry_approval_json ELSE ? END,
         submission_token=CASE WHEN ?='downloading' THEN submission_token ELSE NULL END,
-        provider_task_id=CASE WHEN ?='downloading' THEN provider_task_id ELSE NULL END,
+        provider_task_id=CASE WHEN ?='downloading' THEN provider_task_id ELSE NULL END,provider_failure_confirmed=0,
         provider_result_json=CASE WHEN ?='downloading' THEN provider_result_json ELSE NULL END,
         cloud_cancel_requested_at=NULL,submission_blocked=0,error_code=NULL,error_detail=NULL,settled_at=NULL,next_poll_at=NULL,deadline_at=?,updated_at=? WHERE id=? AND status=? AND status_version=?`,
       [target, target, options.approval ? JSON.stringify(options.approval) : null,
@@ -1128,11 +1135,7 @@ export class GenTasksService implements GenTasks {
       return
     }
     if (start.status === 'failed') {
-      const errorCode = HUA_GEN_ERROR_CODES.find(code => code === start.errorCode) ?? 'HUA_GEN_PROVIDER_FAILED'
-      this.#transition(task, 'failed', {
-        ...(start.providerTaskId === undefined ? {} : { providerTaskId: start.providerTaskId }),
-        errorCode,
-      })
+      this.#confirmProviderFailure(task, start)
       return
     }
     if (this.#now() >= task.deadlineAt && start.status === 'running' && start.providerTaskId) {
@@ -1218,6 +1221,14 @@ export class GenTasksService implements GenTasks {
 
   #nextPoll(task: GenTask, step: number, hint = 0): number {
     return Math.min(task.deadlineAt, this.#now() + Math.max(this.#delay(step), Number.isFinite(hint) ? Math.ceil(hint) : 0))
+  }
+
+  #confirmProviderFailure(task: GenTask, receipt: ProviderStart | ProviderPoll): void {
+    const errorCode = HUA_GEN_ERROR_CODES.find(code => code === receipt.errorCode) ?? 'HUA_GEN_PROVIDER_FAILED'
+    this.#transition(task, 'failed', {
+      ...(receipt.providerTaskId === undefined ? {} : { providerTaskId: receipt.providerTaskId }),
+      errorCode, providerFailureConfirmed: 1,
+    })
   }
 
   async #poll(task: GenTask, attempt: Attempt, providerTaskId: string, next: number): Promise<void> {
@@ -1312,8 +1323,7 @@ export class GenTasksService implements GenTasks {
         return
       }
       if (poll?.status === 'failed') {
-        const errorCode = HUA_GEN_ERROR_CODES.find(code => code === poll.errorCode) ?? 'HUA_GEN_PROVIDER_FAILED'
-        this.#transition(task, 'failed', { errorCode })
+        this.#confirmProviderFailure(task, poll)
         return
       }
       next = this.#nextPoll(task, step, poll?.retryAfterMs ?? retryAfterMs)
@@ -1972,6 +1982,7 @@ function readTask(db: SqliteSession, id: string, active: ReadonlyMap<GenTaskId, 
     source: row.connection_source === 'cloud' ? 'cloud' as const : 'byok' as const,
     ...(typeof row.connection_id === 'string' ? { connectionId: row.connection_id } : {}),
     ...(typeof row.provider_task_id === 'string' ? { providerTaskId: row.provider_task_id } : {}),
+    ...(row.provider_failure_confirmed === 1 && { providerFailureConfirmed: true }),
     status: GenTaskStatusSchema.parse(row.status), statusVersion: integer(row.status_version), attempt: integer(row.attempt),
     ...(typeof row.error_code === 'string' ? { errorCode: row.error_code } : {}),
     ...(typeof row.error_detail === 'string' ? { errorDetail: row.error_detail } : {}),
@@ -2006,7 +2017,8 @@ function updateTaskState(store: MediaStoreHost, db: SqliteSession, task: GenTask
   const values: (string | number | null)[] = [to, now]
   for (const [key, value] of Object.entries(fields)) {
     const column = ({ submissionToken: 'submission_token', nextPollAt: 'next_poll_at', errorCode: 'error_code', errorDetail: 'error_detail', providerTaskId: 'provider_task_id',
-      providerResultJson: 'provider_result_json', usageJson: 'usage_json', settledAt: 'settled_at' } as Record<string, string>)[key]
+      providerFailureConfirmed: 'provider_failure_confirmed', providerResultJson: 'provider_result_json',
+      usageJson: 'usage_json', settledAt: 'settled_at' } as Record<string, string>)[key]
     if (column) {
       set.push(`${column}=?`)
       values.push(value === undefined ? null : value as string | number | null)

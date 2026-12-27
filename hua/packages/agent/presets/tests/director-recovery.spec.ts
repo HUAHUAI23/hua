@@ -604,6 +604,42 @@ it('restores the original running task until cancellation is confirmed and notif
   after.expectRemaining(1)
 })
 
+it.each(['wrong ID', 'invalid key', 'matching ID'] as const)('requires a confirmed failure before retrying an accepted task after polling with %s', async outcome => {
+  const fake = provider()
+  fake.submit.mockResolvedValueOnce({ status: 'running', providerTaskId: 'remote-A' })
+    .mockResolvedValueOnce({ status: 'running', providerTaskId: 'remote-B' })
+  if (outcome === 'invalid key') fake.poll.mockRejectedValueOnce(new GenerationError('unauthorized', 'HUA_GEN_INVALID_KEY'))
+  else fake.poll.mockResolvedValueOnce({ status: 'failed', providerTaskId: outcome === 'matching ID' ? 'remote-A' : 'other' })
+  const { ctx, invoke, ask, a, agent } = await scene(fake)
+  agent.session.append('turn/start', { turn: 1 })
+  const canvasId = ctx.canvas.canvasForSession(sessionId)
+  assert.isDefined(canvasId)
+  const run = ctx.flows.run(canvasId, { nodeId: a }, { author: 'person', clientId: 'ui' })
+  await vi.waitFor(() => { expect(ctx.flows.status(run.id).status).toBe('failed') })
+  const taskId = ctx.flows.nodeState(canvasId, a)?.genTaskId
+  assert.isDefined(taskId)
+  expect(ctx.genTasks.get(taskId)).toMatchObject({
+    status: 'failed', providerTaskId: 'remote-A', attempt: 1,
+    errorCode: outcome === 'invalid key' ? 'HUA_GEN_INVALID_KEY' : 'HUA_GEN_PROVIDER_FAILED',
+  })
+  const conflict = { isError: true, error: { info: { code: 'HUA_TASK_STATE_CONFLICT' } } }
+  if (outcome === 'matching ID') {
+    fake.poll.mockResolvedValueOnce({ status: 'failed', providerTaskId: 'remote-A' })
+    expect(await invoke('retry_task', { taskId }, 'retry')).toMatchObject({ value: { taskId, status: 'queued' } })
+    await vi.waitFor(() => {
+      expect(ctx.genTasks.get(taskId)).toMatchObject({ status: 'failed', providerTaskId: 'remote-B', attempt: 2 })
+    })
+    expect(await invoke('retry_task', { taskId }, 'stale-receipt')).toMatchObject(conflict)
+    expect(ask).toHaveBeenCalledOnce()
+    expect(fake.submit).toHaveBeenCalledTimes(2)
+  } else {
+    expect(await invoke('retry_task', { taskId }, 'retry')).toMatchObject(conflict)
+    expect(ask).not.toHaveBeenCalled()
+    expect(fake.submit).toHaveBeenCalledOnce()
+    expect(ctx.genTasks.get(taskId)).toMatchObject({ status: 'failed', attempt: 1 })
+  }
+})
+
 it.each(['pending', 'charged'] as const)('blocks retry after local polling expires with the provider receipt %s', async state => {
   const fake = provider()
   const receipt = Promise.withResolvers<Awaited<ReturnType<typeof fake.poll>>>()

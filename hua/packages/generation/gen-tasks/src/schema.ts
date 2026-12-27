@@ -117,6 +117,13 @@ export const GEN_TASK_MIGRATIONS: readonly ModuleMigration[] = [{
       ALTER TABLE gen_task_attempts ADD COLUMN retry_approval_json TEXT CHECK(retry_approval_json IS NULL OR json_valid(retry_approval_json));
     `)
   },
+}, {
+  version: 8,
+  up(db) {
+    db.exec(`
+      ALTER TABLE gen_tasks ADD COLUMN provider_failure_confirmed INTEGER NOT NULL DEFAULT 0 CHECK(provider_failure_confirmed IN (0, 1));
+    `)
+  },
 }]
 
 /** SQLite schema for the TSK-owned local execution queue. */

@@ -381,9 +381,6 @@ function failedTask(ctx: Context, id: string, exec: ToolExecution) {
     task.errorCode === 'HUA_TASK_CANCEL_UNCONFIRMED' || task.resources.some(resource => resource.role === 'output')) {
     throw new NodeInputError('HUA_TASK_STATE_CONFLICT', '仅能重试已确认失败且没有产物的任务。结果未知时请先核实，勿重新提交。')
   }
-  if (task.errorCode === 'HUA_TASK_DEADLINE_EXCEEDED' && task.providerTaskId !== undefined) {
-    throw new NodeInputError('HUA_TASK_STATE_CONFLICT', '供应商已接单，本地轮询超时。请先核实原任务的结果和费用，勿重新提交。')
-  }
   if (task.errorCode === 'HUA_TASK_RESULT_EXPIRED' || task.cloudDisplay?.phase === 'expired') {
     throw new NodeInputError('HUA_TASK_RESULT_EXPIRED', '原产物已过期，勿重试生成。')
   }
@@ -392,6 +389,9 @@ function failedTask(ctx: Context, id: string, exec: ToolExecution) {
   }
   if (task.errorCode === 'HUA_TASK_APPROVAL_REQUIRED') {
     throw new NodeInputError(task.errorCode, '原审批不可用，请核实节点后重新申请生成。')
+  }
+  if (task.providerTaskId !== undefined && !task.providerFailureConfirmed) {
+    throw new NodeInputError('HUA_TASK_STATE_CONFLICT', '供应商已接单，尚未确认原任务失败。请先核实原任务的结果和费用，勿重新提交。')
   }
   return task
 }

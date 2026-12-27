@@ -634,7 +634,7 @@ it('writes only the missing version for the latest failed run without starting a
 
 it('prices the persisted manual draft and retries a provider-confirmed failure only after approval', async () => {
   const { ctx, task, tasks, invokeTool, approve, retry, create, nodes } = await manualTasks()
-  tasks.set(taskId, { ...task, providerTaskId: 'remote', errorCode: 'HUA_GEN_PROVIDER_FAILED' })
+  tasks.set(taskId, { ...task, providerTaskId: 'remote', providerFailureConfirmed: true, errorCode: 'HUA_GEN_PROVIDER_FAILED' })
   nodes[0] = { ...nodes[0]!, data: { ...image, prompt: 'later edits' } }
   retry.mockReturnValue({ ...task, status: 'queued', statusVersion: 3 })
   const result = await invokeTool('retry_task', { taskId })
@@ -648,11 +648,22 @@ it('prices the persisted manual draft and retries a provider-confirmed failure o
   expect(JSON.stringify(result)).not.toContain('private')
 })
 
-it.each(['denied', 'changed', 'unbound'] as const)('prevents retry when approval is %s', async reason => {
+it('requires a failure receipt before quoting an accepted task even for older records', async () => {
+  const { ctx, task, tasks, invokeTool, approve, retry } = await manualTasks()
+  tasks.set(taskId, { ...task, providerTaskId: 'remote', errorCode: 'HUA_GEN_PROVIDER_FAILED' })
+  const estimate = vi.spyOn(ctx.generation, 'estimate')
+  expect(await invokeTool('retry_task', { taskId })).toMatchObject({ isError: true })
+  expect(estimate).not.toHaveBeenCalled()
+  expect(approve).not.toHaveBeenCalled()
+  expect(retry).not.toHaveBeenCalled()
+})
+
+it.each(['denied', 'changed', 'unbound', 'unconfirmed'] as const)('prevents retry when approval is %s', async reason => {
   const { task, invokeTool, approve, retry, tasks, canvasForSession } = await manualTasks()
   approve.mockImplementation(async () => {
     if (reason === 'changed') tasks.set(taskId, { ...task, statusVersion: 4 })
     if (reason === 'unbound') canvasForSession.mockReturnValue(undefined)
+    if (reason === 'unconfirmed') tasks.set(taskId, { ...task, providerTaskId: 'remote' })
     return reason !== 'denied'
   })
   expect(await invokeTool('retry_task', { taskId })).toMatchObject({ isError: true })

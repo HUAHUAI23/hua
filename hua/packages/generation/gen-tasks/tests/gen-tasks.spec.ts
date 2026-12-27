@@ -217,14 +217,15 @@ describe('@hua/gen-tasks', () => {
   )
 
   it('restores the retry quote and rechecks its price before resubmitting a manual task', async () => {
-    const submit = vi.fn<GenTaskDependencies['submit']>().mockRejectedValueOnce(new GenerationError('rejected', 'HUA_GEN_PROVIDER_FAILED'))
+    const submit = vi.fn<GenTaskDependencies['submit']>().mockResolvedValueOnce({ status: 'failed', providerTaskId: 'remote' })
     const { service, deps, env } = await fixture(submit)
     const { draft, origin: { initiator } } = agentInput('retry-session')
     const { id } = service.create({ draft, origin, source: 'byok', idempotencyKey: 'manual' })
     await vi.waitFor(() => { expect(service.get(id)?.status).toBe('failed') })
+    expect(service.get(id)?.providerFailureConfirmed).toBe(true)
     const estimate = { amount: 2, currency: 'USD', metrics: {} }
     const digest = genTasksPlugin.taskApprovalDigest(draft, validate(draft), estimate, 'byok')
-    service.retry(id, { approval: { initiator, estimate, digest } })
+    expect(service.retry(id, { approval: { initiator, estimate, digest } }).providerFailureConfirmed).toBeUndefined()
     service.dispose()
     expect(env.database.read(db => genTasksPlugin.readTaskReservations(db, initiator.sessionId))).toEqual([
       { callId: initiator.callId, amount: 2, currency: 'USD', chargeRef: `generation:${id}:2:charge` },
@@ -1405,6 +1406,10 @@ describe('@hua/gen-tasks', () => {
     onTestFinished(() => { service.dispose() })
     await vi.advanceTimersByTimeAsync(10)
     expect(service.get(id)).toMatchObject({ status: 'failed', errorCode: 'HUA_GEN_PROVIDER_FAILED', providerTaskId: 'remote' })
+    const { origin: { initiator } } = agentInput('one')
+    const estimate = { amount: 1, currency: 'USD', metrics: {} }
+    const digest = genTasksPlugin.taskApprovalDigest({ model: video }, validate({ model: video }), estimate, 'byok')
+    expect(() => service.retry(id, { approval: { initiator, estimate, digest } })).toThrow('HUA_TASK_STATE_CONFLICT')
     expect(callFinished.mock.calls.map(([event]) => [event.operation, event.outcome, event.metric, event.quantity, event.costRef])).toEqual([
       ['start', 'succeeded', 'call', 1, undefined],
       ['poll', 'failed', 'call', 1, undefined],
@@ -1866,7 +1871,7 @@ describe('@hua/gen-tasks', () => {
     expect(service.get(id)?.resources).toHaveLength(1)
   })
 
-  it.each([3, 5])('upgrades v%i twice without guessing cloud bindings or backing up tasks', async version => {
+  it.each([3, 5, 7])('upgrades v%i twice without guessing cloud bindings or backing up tasks', async version => {
     const env = await createTestEnvironment()
     cleanup = () => env.cleanup()
     env.database.registerMigrations('gen_tasks', GEN_TASK_MIGRATIONS.slice(0, version))
@@ -1884,10 +1889,10 @@ describe('@hua/gen-tasks', () => {
       try {
         db.registerMigrations('gen_tasks', GEN_TASK_MIGRATIONS)
         expect(db.read(session => session.all(`SELECT connection_source, connection_id, cloud_account_id,
-          cloud_environment, cloud_inputs_json, cloud_cancel_requested_at FROM gen_tasks ORDER BY connection_source`)))
+          cloud_environment, cloud_inputs_json, cloud_cancel_requested_at, provider_failure_confirmed FROM gen_tasks ORDER BY connection_source`)))
           .toEqual(['byok', 'cloud'].map(source => ({
             connection_source: source, connection_id: connectionId, cloud_account_id: null,
-            cloud_environment: null, cloud_inputs_json: null, cloud_cancel_requested_at: null,
+            cloud_environment: null, cloud_inputs_json: null, cloud_cancel_requested_at: null, provider_failure_confirmed: 0,
           })))
         expect(db.read(session => session.all('SELECT * FROM cloud_outbox'))).toHaveLength(0)
       } finally { db.close() }

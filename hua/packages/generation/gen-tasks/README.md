@@ -4,6 +4,8 @@
 
 Host 通过 ctx.genTasks 创建和查询本机生成任务。SQLite 记录提交尝试、媒体资源和待投递终态，ctx.jobs 仅提供进程内进度。任务提交结果不明时，重试需明确确认。
 
+任务服务将提交或按提交键查回的明确失败回执、远端任务 ID 匹配的轮询失败回执与失败状态一起写入 SQLite，标记 `GenTask.providerFailureConfirmed`。轮询异常和旧记录均不推断为已确认失败。已有远端任务 ID 时，助手重试必须在入队事务中验证该标记，重新入队后清除标记。
+
 助手重新生成时，`retry(id, { approval })` 将本次发起会话、调用 ID、估价和审批摘要与入队状态一起保存。提交前按本次审批复核，每次实际提交都保留对应审批，延迟回执按原尝试结算。任务 ID、原发起人和画布写回目标不变。界面重新生成时沿用原任务信息，恢复下载时保留已提交尝试的审批。
 
 `readTaskReservations(db, sessionId)` 从持久任务读取 queued、submitting、running、downloading 和 unknown 的预留金额及结算键。回执未入账时按估价与已知实收的较大值预留。旧的 unknown 尝试在用户显式重试后仍占用额度，直到对应费用入账。
