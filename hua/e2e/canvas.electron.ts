@@ -150,7 +150,7 @@ test('普通会话打开画布、放大、关闭再展开，保留回答、草�
     const input = page.locator('[data-composer-input][contenteditable="true"]')
     await input.fill('我想画一张清晨的山谷。')
     await input.press('Enter')
-    await expect(page.getByText(/山谷的光线 60/)).toBeVisible()
+    await expect(page.getByText(/山谷的光线渐渐明亮。$/)).toBeVisible()
     await input.fill('保留这份草稿')
     const original = await input.elementHandle()
     const open = page.getByRole('button', { name: /^(Open canvas|打开画布)$/ })
@@ -163,21 +163,27 @@ test('普通会话打开画布、放大、关闭再展开，保留回答、草�
     await page.screenshot({ animations: 'disabled', path: test.info().outputPath('ordinary.png') })
     const previous = await flow.elementHandle()
     const transform = await flow.evaluate(element => element.style.transform)
+    const overflow = () => scroll.evaluate(element => element.scrollHeight - element.clientHeight)
+    await expect.poll(overflow).toBeGreaterThan(200)
     await scroll.evaluate(element => { element.scrollTop = 125 })
-    await expect.poll(() => scroll.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
-    const top = await scroll.evaluate(element => element.scrollTop)
+    const position = () => scroll.evaluate(element => element.scrollTop)
+    await expect.poll(position).toBe(125)
     await editor.getByRole('button', { name: /Enlarge canvas|放大画布/ }).click()
     await expect(input).toBeVisible()
     await expect(input).toHaveText('保留这份草稿')
+    await editor.getByRole('button', { name: /Show conversation|展开对话/ }).click()
+    await expect(editor).toHaveAttribute('data-mode', 'docked')
+    await expect.poll(position).toBe(125)
     await editor.getByRole('button', { name: /Close canvas|关闭画布/ }).click()
     await expect(flow).toBeHidden()
+    await expect.poll(overflow).toBe(0)
     await open.click()
     await expect(flow).toBeVisible()
     await expect(input).toHaveCount(1)
     expect(await original?.evaluate(element => element.isConnected)).toBe(true)
     expect(await previous?.evaluate(element => element.isConnected)).toBe(true)
     await expect(input).toHaveText('保留这份草稿')
-    await expect.poll(() => scroll.evaluate(element => element.scrollTop)).toBeCloseTo(top, 0)
+    await expect.poll(position).toBe(125)
     expect(await flow.evaluate(element => element.style.transform)).toBe(transform)
 
     try {
@@ -197,7 +203,7 @@ test('普通会话打开画布、放大、关闭再展开，保留回答、草�
         replying = true
         return reply.promise
       }
-      return Array.from({ length: 60 }, (_, index) => '山谷的光线 ' + String(index + 1)).join('\n\n')
+      return '晨雾从山坡缓缓散去，云层间透出第一缕日光。'.repeat(34) + '山谷的光线渐渐明亮。'
     }),
   })
 })

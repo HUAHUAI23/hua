@@ -31,6 +31,7 @@ export function useCanvasSplit(actions: CanvasPanelInjected, id: CanvasId | unde
   const [requested, setRequested] = useState(() => restoredMode(initial))
   const [saveFailed, setSaveFailed] = useState(false)
   const revision = useRef(0)
+  const reading = useRef<{ body: HTMLElement; top: number } | null>(null)
   const narrow = total > 0 && total <= 720
   const mode: Mode = !id || requested === 'closed' ? 'closed' : narrow ? 'canvas' : requested
   const width = clampConversationWidth(preview ?? preferred ?? total / 3, total)
@@ -53,6 +54,12 @@ export function useCanvasSplit(actions: CanvasPanelInjected, id: CanvasId | unde
   }, [id, initial?.width, initial?.mode])
 
   const save = useCallback((next: Mode, size = preferred) => {
+    // Reflow at full width can clamp scrollTop to zero. Leave bottom-follow to Conversation.
+    if (mode === 'docked' && next !== 'docked') {
+      const body = conversation.current?.querySelector<HTMLElement>('[data-conversation-scroll]')
+      reading.current = body && body.scrollTop + body.clientHeight < body.scrollHeight - 1
+        ? { body, top: body.scrollTop } : null
+    }
     setRequested(next)
     setPreview(undefined)
     if (!id || next === 'closed') return
@@ -62,18 +69,35 @@ export function useCanvasSplit(actions: CanvasPanelInjected, id: CanvasId | unde
     void actions.saveView({ canvasId: id, mode: next, width: size ?? clampConversationWidth(total / 3, total) }).catch(() => {
       if (current === revision.current) setSaveFailed(true)
     })
-  }, [actions, id, preferred, total])
+  }, [actions, id, mode, preferred, total])
 
   const reveal = useCallback(() => { save(narrow ? 'closed' : 'docked') }, [narrow, save])
   const showCanvas = useCallback(() => { setRequested('docked') }, [])
   const retrySave = useCallback(() => { save(requested) }, [requested, save])
   const previous = useRef<Mode>(mode)
   useLayoutEffect(() => {
+    if (!id) reading.current = null
+    const saved = reading.current
+    if (saved && mode === 'docked') {
+      reading.current = null
+      if (conversation.current?.contains(saved.body)) saved.body.scrollTop = saved.top
+    }
     const from = previous.current
     previous.current = mode
     if (from === mode) return
     const button = mode === 'closed' ? openButton : expandButton
     if (!conversation.current?.contains(document.activeElement) || mode === 'canvas') button.current?.focus({ preventScroll: true })
+  }, [id, mode])
+
+  useLayoutEffect(() => {
+    const saved = reading.current
+    if (!saved || mode !== 'closed') return
+    const top = saved.body.scrollTop
+    const onScroll = () => {
+      if (saved.body.scrollTop !== top) reading.current = null
+    }
+    saved.body.addEventListener('scroll', onScroll)
+    return () => { saved.body.removeEventListener('scroll', onScroll) }
   }, [mode])
 
   return { workspace, conversation, expandButton, openButton, mode, narrow, width, total, style, save, reveal, showCanvas, retrySave, saveFailed, setPreview }
