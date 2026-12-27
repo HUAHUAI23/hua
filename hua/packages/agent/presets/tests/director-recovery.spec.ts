@@ -14,7 +14,7 @@ import { recordUsage } from '@hua/usage'
 import { openAIImageSpec } from '@hua/generation-openai-images'
 import { GOOGLE_GENAI_MODEL_SPECS, VOLCENGINE_SEEDREAM_SPECS } from '@hua/model-catalog'
 import {
-  createGoogleGenaiImageCallers, createVolcengineArkSeedreamCallers, GoogleVeoCaller, ProviderCallerError,
+  createGoogleGenaiImageCallers, createVolcengineArkSeedreamCallers, GOOGLE_GENAI_FORMAT, GoogleVeoCaller, ProviderCallerError,
   type HttpTransport, type ModelCaller,
 } from '@hua/provider-callers'
 import { assert, expect, it, onTestFinished, vi } from 'vitest'
@@ -625,10 +625,18 @@ it('restores the original running task until cancellation is confirmed and notif
   after.expectRemaining(1)
 })
 
+const imagenError = { code: 400, status: 'INVALID_ARGUMENT' }
+const imagenOutput = {
+  bytesBase64Encoded: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+  mimeType: 'image/png',
+}
+
 it.each([
   { kind: 'video', body: '{"name":"operations/B","done":false}', retry: false },
   { kind: 'video', body: '{"name":"operations/A","done":true,"response":{}}', retry: false },
   { kind: 'image', body: '{"predictions":', retry: false },
+  { kind: 'image', body: JSON.stringify({ error: imagenError, predictions: [imagenOutput] }), retry: false },
+  { kind: 'image', body: JSON.stringify({ error: imagenError }), retry: true },
   { kind: 'video', body: '{"name":"operations/A","done":true,"error":{"code":3}}', retry: true },
 ])('checks the Google HTTP receipt before approving retry_task for $body', async ({ kind, body, retry }) => {
   const imagen = kind === 'image'
@@ -641,12 +649,22 @@ it.each([
   await checkHttpRetry(spec, caller, body, retry)
 })
 
+const seedreamError = { code: 'OutputImageSensitiveContentDetected' }
 for (const spec of VOLCENGINE_SEEDREAM_SPECS) {
   it.each([
     { body: '{"data":', retry: false },
     { body: '{"data":[]}', retry: false },
     { body: '{"data":[{"url":"http://fake.invalid/image.png"}]}', retry: false },
     { body: '{"error":{}}', retry: false },
+    {
+      body: JSON.stringify({
+        error: seedreamError, data: [{ url: 'https://cdn.example.test/outputs/a.png' }], usage: { generated_images: 1 },
+      }),
+      retry: false,
+    },
+    { body: JSON.stringify({ error: seedreamError, data: [{ b64_json: imagenOutput.bytesBase64Encoded }] }), retry: false },
+    { body: JSON.stringify({ error: seedreamError, usage: { generated_images: 1 } }), retry: false },
+    { body: JSON.stringify({ error: seedreamError }), retry: true },
     {
       body: '{"data":[{"error":{"code":"OutputImageSensitiveContentDetected"}},{"url":"https://fake.invalid/a.png"}]}',
       retry: false,
@@ -677,8 +695,9 @@ async function checkHttpRetry(spec: ModelSpec, caller: ModelCaller, body: string
     draft: { model: spec.key, params: { prompt: '湖面' } }, source: 'byok', idempotencyKey: 'manual',
     origin: { kind: 'canvas_node', canvasId, nodeId: a, initiator: { author: 'person' } },
   })
+  const rejection = caller.format === GOOGLE_GENAI_FORMAT ? 'HUA_GEN_PROVIDER_FAILED' : 'HUA_GEN_CONTENT_REJECTED'
   const imageReceipt = retry
-    ? { status: 'failed', errorCode: 'HUA_GEN_CONTENT_REJECTED' }
+    ? { status: 'failed', errorCode: rejection }
     : { status: 'unknown', errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' }
   const receipt = video ? { status: 'failed', providerTaskId: 'operations/A' } : imageReceipt
   await vi.waitFor(() => { expect(ctx.genTasks.get(taskId)).toMatchObject({ attempt: 1, ...receipt }) })

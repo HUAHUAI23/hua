@@ -95,6 +95,35 @@ function extractErrorEnvelope(payload: Record<string, unknown> | undefined, ok: 
   return undefined
 }
 
+function imageRefusalCode(entry: unknown): string | undefined {
+  if (typeof entry !== 'object' || entry === null || !('error' in entry)) return undefined
+  if (('url' in entry && entry.url != null) || ('b64_json' in entry && entry.b64_json != null)) return undefined
+  const { error } = entry
+  if (typeof error !== 'object' || error === null || !('code' in error)) return undefined
+  return sanitizeProviderCode(error.code)
+}
+
+/**
+ * @param payload - Ark 同步生图的成功响应。
+ * @param topLevelCode - 顶层错误码。
+ * @returns 仅在用量和逐图结果均未指示可能已生成图片时，返回明确的拒绝码。
+ */
+export function imageRejectionCode(payload: Readonly<Record<string, unknown>>, topLevelCode?: string): string | undefined {
+  const { data, usage } = payload
+  if (typeof usage === 'object' && usage !== null && 'generated_images' in usage && usage.generated_images !== 0) {
+    return undefined
+  }
+  if (data == null) return topLevelCode
+  if (!Array.isArray(data)) return undefined
+  let firstCode = topLevelCode
+  for (const entry of data) {
+    const code = imageRefusalCode(entry)
+    if (code === undefined) return undefined
+    firstCode ??= code
+  }
+  return firstCode
+}
+
 function mergeChunks(chunks: readonly Uint8Array[], totalBytes: number): Uint8Array {
   const merged = new Uint8Array(totalBytes)
   let offset = 0
@@ -297,7 +326,7 @@ export async function sendArkJsonRequest(
 
   const nestedError = extractErrorEnvelope(payload, true)
   if (nestedError !== undefined) {
-    const providerCode = sanitizeProviderCode(nestedError.code ?? nestedError.type)
+    const providerCode = imageRejectionCode(payload, sanitizeProviderCode(nestedError.code ?? nestedError.type))
     const failure = arkFailureCode(providerCode)
     const retryable = providerCode === undefined ||
       (failure === 'HUA_GEN_PROVIDER_FAILED' && isTransientProviderError(nestedError, providerCode))

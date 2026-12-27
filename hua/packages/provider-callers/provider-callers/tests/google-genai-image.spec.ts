@@ -194,6 +194,18 @@ describe('Google GenAI image caller fixtures', () => {
     else await expect(pending).rejects.not.toHaveProperty('retryAfterMs', 2000)
   })
 
+  it('leaves a Gemini HTTP 200 error with inline image data unresolved', async () => {
+    const { request, transport } = createTransport()
+    const model = GOOGLE_GENAI_IMAGE_MODELS[1]
+    request.mockResolvedValueOnce(Response.json({
+      error: { code: 400, status: 'INVALID_ARGUMENT' },
+      candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: GOOGLE_TINY_PNG_BASE64 } }] } }],
+    }))
+    await expect(selectCaller(model).start(makeTask(model), makeContext(transport)))
+      .rejects.toMatchObject({ code: 'HUA_GEN_PROVIDER_RETRYABLE', statusCode: 200 })
+    expect(request).toHaveBeenCalledOnce()
+  })
+
   it.each(['{"predictions":', '', '{"error":{}}', '{"error":{"code":0}}', '{"predictions":[]}', '{"predictions":[{}]}'])(
     'leaves an unreadable or incomplete HTTP 200 response unresolved: %s', async body => {
       const { request, transport } = createTransport()

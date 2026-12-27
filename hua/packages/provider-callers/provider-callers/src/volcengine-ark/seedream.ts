@@ -10,11 +10,12 @@ import type {
   ProviderStart,
   ProviderTask,
 } from '../index.ts'
-import { ProviderCallerError, assertNotCancelled, sanitizeProviderCode } from '../errors.ts'
+import { ProviderCallerError, assertNotCancelled } from '../errors.ts'
 import {
   VOLCENGINE_ARK_FORMAT,
   VOLCENGINE_ARK_IMAGE_GENERATION_PATH,
   arkFailureCode,
+  imageRejectionCode,
   resolveArkEndpoint,
   sendArkJsonRequest,
 } from './http.ts'
@@ -240,32 +241,12 @@ const seedream55ImageSchema = createArkImageEntrySchema(99)
 
 type ValidatedArkImage = z.output<typeof seedream55ImageSchema>
 
-function imageRefusalCode(entry: unknown): string | undefined {
-  if (typeof entry !== 'object' || entry === null || !('error' in entry)) return undefined
-  if (('url' in entry && entry.url != null) || ('b64_json' in entry && entry.b64_json != null)) return undefined
-  const { error } = entry
-  if (typeof error !== 'object' || error === null || !('code' in error)) return undefined
-  return sanitizeProviderCode(error.code)
-}
-
-// A partial refusal does not rule out billable output for the other images.
-function extractPerImageRefusalCode(data: unknown): string | undefined {
-  if (!Array.isArray(data)) return undefined
-  let firstCode: string | undefined
-  for (const entry of data) {
-    const code = imageRefusalCode(entry)
-    if (code === undefined) return undefined
-    firstCode ??= code
-  }
-  return firstCode
-}
-
 function imageOutputError(
   model: string,
-  data: unknown,
+  payload: Readonly<Record<string, unknown>>,
   meta: { readonly statusCode?: number; readonly requestId?: string },
 ): ProviderCallerError {
-  const code = extractPerImageRefusalCode(data)
+  const code = imageRejectionCode(payload)
   if (code === undefined) {
     return new ProviderCallerError(
       `Volcengine Ark ${model} returned invalid image output`, 'HUA_GEN_PROVIDER_RETRYABLE', meta,
@@ -432,7 +413,7 @@ export function parseVolcengineSeedreamProResponse(
     const parsed = z.array(seedreamProImageSchema).min(1).max(params.layerDecomposition ? 17 : 1).parse(payload.data)
     images = params.layerDecomposition ? validateLayerOrder(parsed) : parsed
   } catch {
-    throw imageOutputError('Seedream Pro', payload.data, meta)
+    throw imageOutputError('Seedream Pro', payload, meta)
   }
   const outputs = mapImagesToOutputs(images, image => (
     params.layerDecomposition && image.z_index !== 0
@@ -463,7 +444,7 @@ export function parseVolcengineSeedream55Response(
     const parsed = z.array(seedream55ImageSchema).min(1).max(params.layerDecomposition ? 100 : 1).parse(payload.data)
     images = params.layerDecomposition ? validateLayerOrder(parsed) : parsed
   } catch {
-    throw imageOutputError('Seedream 5.5', payload.data, meta)
+    throw imageOutputError('Seedream 5.5', payload, meta)
   }
   const outputs = mapImagesToOutputs(images, image => (
     params.layerDecomposition && image.z_index !== 0

@@ -161,6 +161,11 @@ async function readText(response: Response, signal?: AbortSignal): Promise<strin
   return decoder.decode(bytes)
 }
 
+// A malformed or filtered image may still have been generated and billed.
+function hasImageResults(value: unknown): boolean {
+  return value != null && (!Array.isArray(value) || value.length > 0)
+}
+
 function classifyStatus(response: Response, error?: JsonRecord): 'HUA_GEN_PROVIDER_FAILED' | 'HUA_GEN_PROVIDER_RETRYABLE' {
   const status = response.ok ? error?.code : response.status
   const transient = response.ok && typeof error?.status === 'string' && RETRYABLE_STATUSES.has(error.status)
@@ -291,7 +296,9 @@ async function submit(task: ProviderTask, context: ProviderCallContext, model: G
   const record = isRecord(payload) ? payload : undefined
   const error = record && isRecord(record.error) ? record.error : undefined
   const providerCode = sanitizeProviderCode(error?.status) ?? sanitizeProviderCode(error?.code)
-  if (!response.ok || (error && hasGoogleFailure(error))) {
+  const rejected = error && hasGoogleFailure(error)
+    && !hasImageResults(record?.predictions) && !hasImageResults(record?.candidates)
+  if (!response.ok || rejected) {
     const statusCode = response.status
     const code = classifyStatus(response, error)
     throw providerFailure(
