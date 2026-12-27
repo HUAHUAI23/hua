@@ -58,7 +58,14 @@ export interface MediaOwnerRef { readonly kind: string; readonly id: string; rea
  */
 export type MediaOwnerScope = (ownerId: string, role?: string) => ProjectId | undefined
 /** Generation outputs reject plain text, Markdown and PDF before publication. */
-export interface ImportOptions { purpose: MediaPurpose; owner?: MediaOwnerRef; signal?: AbortSignal; maxDurationMs?: number }
+export interface ImportOptions {
+  purpose: MediaPurpose
+  owner?: MediaOwnerRef
+  signal?: AbortSignal
+  maxDurationMs?: number
+  /** Joins the transaction that makes the object ready. A throw rolls the media record back and fails the import. */
+  onCommit?: (object: MediaObject, session: SqliteSession) => void
+}
 export interface ImportUrlOptions extends ImportOptions {
   headers?: Readonly<Record<string, string>>
   /** Overrides the Host redirect limit. Zero keeps the request on the supplied host. */

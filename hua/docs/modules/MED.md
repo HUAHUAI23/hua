@@ -29,9 +29,9 @@ M1 提供媒体对象、引用、图片/视频缩略图、基本元数据和同�
 
 ```ts
 interface MediaStore {
-  importFile(path: string, options: { purpose: MediaPurpose; owner?: MediaOwnerRef; move?: boolean; signal?: AbortSignal }): Promise<MediaObject>
-  importStream(stream: ReadableStream<Uint8Array>, options: { purpose: MediaPurpose; owner?: MediaOwnerRef; mimeHint?: string; signal?: AbortSignal }): Promise<MediaObject>
-  importUrl(url: string, options: { purpose: MediaPurpose; owner?: MediaOwnerRef; headers?: Readonly<Record<string, string>>; signal?: AbortSignal; maxRedirects?: number; expected?: { sha256?: string; bytes?: number; mime?: string } }): Promise<MediaObject>
+  importFile(path: string, options: { purpose: MediaPurpose; owner?: MediaOwnerRef; move?: boolean; signal?: AbortSignal; onCommit?: (object: MediaObject, session: SqliteSession) => void }): Promise<MediaObject>
+  importStream(stream: ReadableStream<Uint8Array>, options: { purpose: MediaPurpose; owner?: MediaOwnerRef; mimeHint?: string; signal?: AbortSignal; onCommit?: (object: MediaObject, session: SqliteSession) => void }): Promise<MediaObject>
+  importUrl(url: string, options: { purpose: MediaPurpose; owner?: MediaOwnerRef; headers?: Readonly<Record<string, string>>; signal?: AbortSignal; onCommit?: (object: MediaObject, session: SqliteSession) => void; maxRedirects?: number; expected?: { sha256?: string; bytes?: number; mime?: string } }): Promise<MediaObject>
   get(id: MediaObjectId): MediaObject | undefined
   open(id: MediaObjectId, range?: ByteRange, signal?: AbortSignal): Promise<OpenedMedia>
   ref(id: MediaObjectId, owner: MediaOwnerRef, session?: SqliteSession): void
@@ -70,7 +70,7 @@ interface MediaDerive {
 
 当前解析器：`canvas_node`（canvas-yjs，从 `<canvasId>:<nodeId>` 取画布所属项目）、`task`（gen-tasks，经任务来源画布）、`compose_job`（compose，`compose_jobs.project_id`）、`story_asset_image` 与 `story_asset_voice`（story-assets）、`reference_video`（reference-video-local），三者按 `project` 作用域或画布所属项目解析；`chat_attachment`（attachments-media）恒为 `undefined`。
 
-`importFile` 默认复制文件。`move: true` 时，只能在媒体文件与数据库记录均提交后删除源文件；遇到已存在的相同对象时，也在确认复用记录和引用提交成功后删除源文件。失败时保留调用方源文件。`importStream` 消费单个流并施加背压。`importUrl` 遵守 §5 的约束，且只有在正文校验和提交后才返回。每种导入方法都接收用途与可选的媒体引用。相同字节再次导入时复用现有 ready 对象，并至多添加一条相同的引用。`media_objects.purpose` 与 `source_kind` 记录首次提交的来源分类，后续用途与所有者由 `media_refs.role` 表达，内容寻址对象不会因复用改写来源分类。
+`importFile` 默认复制文件。`move: true` 时，只能在媒体文件与数据库记录均提交后删除源文件；遇到已存在的相同对象时，也在确认复用记录和引用提交成功后删除源文件。失败时保留调用方源文件。`importStream` 消费单个流并施加背压。`importUrl` 遵守 §5 的约束，且只有在正文校验和提交后才返回。每种导入方法都接收用途与可选的媒体引用。`onCommit` 在写入 ready 记录的同一事务中执行，供调用方同时保存自己的状态，抛错时媒体记录一并回滚，导入失败。相同字节再次导入时复用现有 ready 对象，并至多添加一条相同的引用。`media_objects.purpose` 与 `source_kind` 记录首次提交的来源分类，后续用途与所有者由 `media_refs.role` 表达，内容寻址对象不会因复用改写来源分类。
 
 同一 `(media_id, owner_kind, owner_id, role)` 元组的 `ref` 与 `unref` 具备幂等性。再次添加软删除过的相同引用时恢复原记录并递增 `rev`。领域服务将当前 `SqliteSession` 传给 `ref` 与 `unref`，使领域实体与引用在同一事务提交；省略 session 时，媒体服务创建短事务。`restore` 在同一事务内恢复被回收对象并添加引用。只有 `deleted_at IS NULL` 的引用才计入使用中数量。存在使用中引用的媒体对象不能移入回收站或永久清理。
 

@@ -467,6 +467,22 @@ it.each(['sha256', 'bytes', 'mime'] as const)('publishes nothing when the downlo
   await expect(store.importUrl(remoteUrl, { ...upload, expected: promised })).resolves.toMatchObject(promised)
 })
 
+it('commits the caller record with the media object or neither of them', async () => {
+  const { store, database, bytes, imported } = await fixture()
+  const count = () => database.read(db => db.get('SELECT count(*) AS total FROM media_objects'))?.total
+  reply(200, {}, bytes)
+  await expect(store.importUrl(remoteUrl, { ...upload, onCommit: () => { throw new Error('caller state changed') } }))
+    .rejects.toMatchObject(interrupted)
+  expect(count()).toBe(0)
+  expect(imported).not.toHaveBeenCalled()
+  reply(200, {}, bytes)
+  const seen: unknown[] = []
+  const object = await store.importUrl(remoteUrl, { ...upload, onCommit: (media, db) => {
+    seen.push(media, db.get('SELECT id FROM media_objects WHERE id=?', [media.id])?.id)
+  } })
+  expect(seen).toEqual([object, object.id])
+})
+
 it('reports a rejected signed link and refuses redirects when the caller allows none', async () => {
   const { store } = await fixture()
   for (const status of [401, 403, 404, 410]) {

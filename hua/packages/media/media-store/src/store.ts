@@ -135,7 +135,9 @@ export class Store extends References implements MediaStoreHost {
         unreferenced_since=CASE WHEN unreferenced_since IS NOT NULL THEN excluded.unreferenced_since END,
         last_verified_at=excluded.last_verified_at, updated_at=excluded.updated_at`, [id,now,now,now,now])
       if (options.owner) this.ref(id, options.owner, db)
-      return { object: ready(db, id), restored: prior?.status === 'trashed' }
+      const object = ready(db, id)
+      options.onCommit?.(object, db)
+      return { object, restored: prior?.status === 'trashed' }
     })
   }
 
