@@ -7,6 +7,7 @@ import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness, provideWorki
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import * as Jsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import Approval from '@deepseek-ai/dsh-user-approval'
@@ -135,6 +136,7 @@ export async function createChainToolHost(options: ChainTestOptions = {}) {
 
   await mountAgentLoopTestDependencies(ctx)
   provideWorkingDirectoryFixture(ctx, home)
+  if (options.local === 'priced') await ctx.plugin(Jsonl, { root: join(home, 'sessions'), compression: 'none' })
   await ctx.plugin(TokenMeter)
   if (!options.missingApproval) await ctx.plugin(Approval)
   if (options.restore) await copyFile(options.restore.database, join(home, 'hua.db'))

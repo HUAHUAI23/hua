@@ -1,14 +1,29 @@
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import type { ChainRunId } from '@hua/chains'
+import { readChainInputSnapshots, type ChainRunId } from '@hua/chains'
 import { newDocumentId } from '@hua/documents'
-import { expect, it, vi } from 'vitest'
+import { assert, expect, it, vi } from 'vitest'
 import { Playback, replay } from '../../../../evals/run.ts'
 import * as toolChains from '../src/index.ts'
 import { assetCandidateId, createChainToolHost, route } from './fixture.ts'
 
 const scriptArgs = { title: '雨夜', instruction: '写一场雨夜重逢' }
+
+async function recordedHost(text: string) {
+  const host = await createChainToolHost({ local: 'priced' })
+  const { llm } = host.ctx
+  vi.spyOn(llm, 'resolveModelInfo').mockResolvedValue({
+    provider: route.provider, id: route.model, name: route.model, inputModalities: ['text'],
+  })
+  vi.spyOn(llm, 'stream').mockImplementation(async function* () {
+    yield { type: 'text-delta', index: 0, text }
+    yield { type: 'block-end', index: 0, block: { type: 'text', text } }
+    yield { type: 'usage', usage: { inputTokens: 120, outputTokens: 60 } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  })
+  return host
+}
 
 async function setup(local = false) {
   const host = await createChainToolHost({ local })
@@ -59,15 +74,24 @@ it('按能力注册九个创作工具和十四个提示词工具，拒绝混入�
 })
 
 it('普通会话可在自动创建的画布中写剧本，不占用主会话', async () => {
-  const { ctx, openAgent, invoke } = await createChainToolHost({ local: 'priced' })
-  ctx.llm.registerAdapter([route.provider], new Playback({
-    prompt: scriptArgs.instruction, replies: ['# 第一场 雨夜\n\n久别的朋友在雨里重逢。'], tools: [], errors: [],
-  }))
+  const content = '# 第一场 雨夜\n\n久别的朋友在雨里重逢。'
+  const { ctx, openAgent, invoke, documents } = await recordedHost(content)
   const chat = await openAgent('unbound')
   const result = await invoke(chat, 'write_script', scriptArgs)
   expect(result.isError, JSON.stringify(result)).toBe(false)
-  expect(ctx.canvasSelection.current(ctx.canvas, chat.session)).toBeDefined()
+  expect(result.value).toMatchObject({
+    status: 'succeeded', meta: { chain: 'screenplay', status: 'succeeded' },
+    result: { usage: { metrics: { inputTokens: 120, outputTokens: 60 } } },
+  })
+  const id = ctx.canvasSelection.current(ctx.canvas, chat.session)
+  assert.isDefined(id)
   expect(ctx.canvas.canvasForSession(chat.session.id)).toBeUndefined()
+  const scripts = documents.list({ kind: 'canvas', id }, { kind: 'script' })
+  expect(scripts).toMatchObject([{ title: scriptArgs.title }])
+  const documentId = scripts[0]!.id
+  expect(result.value).toMatchObject({ receipt: { kind: 'document', documentId, version: 1 } })
+  expect(documents.read(documentId)).toMatchObject({ version: 1, author: 'agent', content })
+  expect(await readChainInputSnapshots(chat.session)).toHaveLength(1)
 })
 
 it('新建与改稿返回文档版本和镜号，原稿保留，跨域读取被拒绝', async () => {
