@@ -1,12 +1,14 @@
 /** 展开步骤后编辑参考、成果与模块的使用方式。 */
 import { useCallback } from 'react'
-import type { ContextRef, MethodModule, StepDefinition } from '@hua/playbooks/types'
+import type { ContextRef, MethodModule, StageDefinition, StepDefinition } from '@hua/playbooks/types'
 import { Field, Select } from '@hua/ui-kit/client'
 import type { TranslateFn } from './locales.ts'
 import { References, StepModules } from './StepMaterials.tsx'
 import styles from './playbooks.module.css'
 
 interface Props {
+  stages: readonly StageDefinition[]
+  stage: StageDefinition
   step: StepDefinition
   choices: readonly ContextRef[]
   material: (ref: ContextRef) => string | undefined
@@ -18,10 +20,10 @@ interface Props {
 }
 
 /** @param props - 本步可读的稿件及同一方法内的模块。 */
-export function StepFields({ step, choices, material, modules, result, wrongOrder, change, t }: Props) {
+export function StepFields({ step, stages, stage, choices, material, modules, result, wrongOrder, change, t }: Props) {
   const changeContext = useCallback((context: readonly ContextRef[]) => { change({ context }) }, [change])
   const changeScope = useCallback((scope: StepDefinition['scope']) => { change({ scope }) }, [change])
-  const changeCheckpoint = useCallback((checkpoint: NonNullable<StepDefinition['checkpoint']>) => { change({ checkpoint }) }, [change])
+  const checkpoint = step.checkpoint ?? 'required'
   return <div className={styles.stepFields}>
     <div className={styles.editRow}>
       <label>{t('stepTitle')}<input required pattern=".*\S.*" value={step.title} onChange={e => { change({ title: e.target.value }) }} /></label>
@@ -30,7 +32,7 @@ export function StepFields({ step, choices, material, modules, result, wrongOrde
     </div>
     <label>{t('instruction')}<textarea rows={5} required aria-invalid={!step.instruction.trim()} value={step.instruction}
       onChange={e => { change({ instruction: e.target.value }) }} /></label>
-    <References {...{ choices, material, t }} context={step.context} onChange={changeContext} />
+    <References {...{ choices, material, stages, stage, t }} context={step.context} onChange={changeContext} />
     <StepModules {...{ step, modules, change, t }} />
     <div className={styles.editRow}>
       <Field label={t('stepScope')} error={wrongOrder ? t('scopeOrder') : undefined}>
@@ -38,8 +40,10 @@ export function StepFields({ step, choices, material, modules, result, wrongOrde
           options={[{ value: 'series', label: t('series') }, { value: 'episode', label: t('episode') }]} />
       </Field>
       <Field label={t('confirmation')}>
-        <Select value={step.checkpoint ?? 'required'} onChange={changeCheckpoint}
-          options={[{ value: 'required', label: t('manualConfirm') }, { value: 'auto_if_ready', label: t('autoConfirm') }]} />
+        <div className={styles.segment} role="group" aria-label={t('confirmation')}>
+          <button type="button" aria-pressed={checkpoint === 'required'} onClick={() => { change({ checkpoint: 'required' }) }}>{t('manualConfirm')}</button>
+          <button type="button" aria-pressed={checkpoint === 'auto_if_ready'} onClick={() => { change({ checkpoint: 'auto_if_ready' }) }}>{t('autoConfirm')}</button>
+        </div>
       </Field>
     </div>
   </div>

@@ -1,9 +1,9 @@
 /** 创建向导与步骤详情共用的参考选择器，以及步骤的模块列表。 */
-import { useCallback, useState } from 'react'
+import { Fragment, type ReactNode, useCallback, useState } from 'react'
 import { IconChevronUpOutlineRegular, IconCloseOutlineRegular, IconLayersOutlineRegular, IconPlusOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { Select } from '@hua/ui-kit/client'
-import type { ContextRef, MethodModule, StepDefinition } from '@hua/playbooks/types'
-import { participation } from './authoring.ts'
+import type { ContextRef, MethodModule, StageDefinition, StepDefinition } from '@hua/playbooks/types'
+import { participation, timeline } from './authoring.ts'
 import type { TranslateFn } from './locales.ts'
 import { inputKey } from './methodDraft.ts'
 import styles from './playbooks.module.css'
@@ -13,10 +13,11 @@ interface PickerProps {
   action: string
   search: string
   t: TranslateFn
-  items: readonly { id: string; name: string; checked?: boolean; disabled?: boolean; toggle: () => void }[]
+  children?: ReactNode
+  items: readonly { group?: string | undefined; id: string; name: string; checked?: boolean; disabled?: boolean; toggle: () => void }[]
 }
 
-function Picker({ label, action, search, items, t }: PickerProps) {
+function Picker({ label, action, search, items, children, t }: PickerProps) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const matches = items.filter(item => item.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
@@ -29,12 +30,16 @@ function Picker({ label, action, search, items, t }: PickerProps) {
       </button>
     </div>
     {open && <div className={styles.sourceList}>
+      {children}
       <input type="search" aria-label={search} placeholder={search} value={query} onChange={e => { setQuery(e.target.value) }}
         onKeyDown={e => { if (e.key === 'Enter') e.preventDefault() }} />
       <div>
-        {matches.map(item => item.checked === undefined
+        {matches.map((item, index) => <Fragment key={item.id}>
+          {item.group && item.group !== matches[index - 1]?.group && <h4>{item.group}</h4>}
+          {item.checked === undefined
           ? <button type="button" key={item.id} onClick={item.toggle}><IconPlusOutlineRegular size={14} />{item.name}</button>
-          : <label key={item.id}><input type="checkbox" disabled={item.disabled} checked={item.checked} onChange={item.toggle} />{item.name}</label>)}
+          : <label key={item.id}><input type="checkbox" disabled={item.disabled} checked={item.checked} onChange={item.toggle} />{item.name}</label>}
+        </Fragment>)}
         {!matches.length && <small>{t('noMatches')}</small>}
       </div>
     </div>}
@@ -42,6 +47,8 @@ function Picker({ label, action, search, items, t }: PickerProps) {
 }
 
 interface ReferencesProps {
+  stages: readonly StageDefinition[]
+  stage: StageDefinition | undefined
   choices: readonly ContextRef[]
   context: readonly ContextRef[]
   material: (ref: ContextRef) => string | undefined
@@ -51,17 +58,27 @@ interface ReferencesProps {
 }
 
 /** @param props - 可用材料、已选参考和创建时必须保留的原稿。 */
-export function References({ choices, context, material, requiredId, onChange, t }: ReferencesProps) {
+export function References({ stages, stage, choices, context, material, requiredId, onChange, t }: ReferencesProps) {
   const locked = (ref: ContextRef) => ref.kind === 'step' && ref.stepId === requiredId
   const remove = (key: string) => { onChange(context.filter(ref => inputKey(ref) !== key)) }
   const items = choices.map(ref => {
     const id = inputKey(ref)
     const checked = context.some(item => inputKey(item) === id)
-    return { id, name: material(ref) ?? t('brokenRef'), checked, disabled: locked(ref),
+    const groupIndex = ref.kind === 'step' ? stages.findIndex(item => item.id === ref.stageId) : -1
+    const group = groupIndex < 0 ? undefined : `${groupIndex + 1} · ${stages[groupIndex]?.title}`
+    return { id, group, name: material(ref) ?? t('brokenRef'), checked, disabled: locked(ref),
       toggle: () => { if (checked) remove(id); else onChange([...context, ref]) } }
   })
   return <section className={styles.materials} aria-label={t('inputMaterial')}>
-    <Picker label={t('inputMaterial')} action={t('addMaterial')} search={t('searchReferences')} items={items} t={t} />
+    <Picker label={t('inputMaterial')} action={t('addMaterial')} search={t('searchReferences')} items={items} t={t}>
+      <div className={styles.choices}>
+        <button type="button" onClick={() => {
+          const prior = timeline(stages, stage, choices)
+          onChange(prior.some(locked) ? prior : [...prior, ...context.filter(locked)])
+        }}>{t('selectPreceding')}</button>
+        <button type="button" onClick={() => { onChange(context.filter(locked)) }}>{t(requiredId ? 'sourceOnly' : 'clearSelection')}</button>
+      </div>
+    </Picker>
     <div className={styles.chips}>
       {!context.length && <small>{t('noReferences')}</small>}
       {context.map((ref, index) => {

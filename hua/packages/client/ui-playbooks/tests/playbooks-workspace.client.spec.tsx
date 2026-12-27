@@ -832,6 +832,7 @@ describe('ui-playbooks Cordis client plugin registration', () => {
       ({ ok: true as const, value: { seq: 1, nodeId: sections[kind] } }))
     const mountRemote = vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
     runtime.remote.provideNamespaces({
+      storyAssets: { get: vi.fn(), manifest: vi.fn(), upsert: vi.fn() },
       chains: { watch: vi.fn(), outcome: vi.fn() },
       compose: { plan: vi.fn(), validate: vi.fn(), create: vi.fn() },
       playbooks: {
@@ -1286,7 +1287,15 @@ describe('method editor', () => {
     fireEvent.click(add)
     const row = within(editor.getByRole('group', { name: /1.3 · 续写/ }))
     fireEvent.change(row.getByLabelText(en.resultTitle), { target: { value: 'Closing' } })
-    choose(row.getByLabelText(en.confirmation), en.autoConfirm)
+    fireEvent.click(row.getByText(en.addMaterial))
+    expect(row.getByRole('heading', { name: '1 · Writing', hidden: true })).toBeTruthy()
+    fireEvent.click(row.getByText(en.clearSelection))
+    expect(row.queryByTitle(en.removeMaterial + ' · ' + en.sourceText)).toBeNull()
+    fireEvent.click(row.getByText(en.selectPreceding))
+    expect(row.getByTitle(en.removeMaterial + ' · ' + en.sourceText)).toBeTruthy()
+    fireEvent.click(row.getByTitle(en.removeMaterial + ' · 1.2 · Writing / Final'))
+    fireEvent.click(row.getByText(en.autoConfirm))
+    expect(row.getByText(en.autoConfirm).getAttribute('aria-pressed')).toBe('true')
     fireEvent.click(editor.getByText(en.publish))
     await waitFor(() => { expect(bench.publishMethod).toHaveBeenCalledTimes(1) })
     const copy = bench.playbooks.listMethods(method.scope).items.find(item => item.id !== method.id)

@@ -222,7 +222,7 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
               onClick={() => { setPreviewId(previewId === step.id ? undefined : step.id) }}>{t('stepPreview')}</button>
           </div>
           {previewId === step.id && <pre className={styles.stepPreview}>{previewStep(draft, stage, step)}</pre>}
-          <StepFields {...{ t, step, change, material, choices, result, wrongOrder }} modules={draft.modules ?? []} />
+          <StepFields {...{ t, step, change, material, choices, stages, stage, result, wrongOrder }} modules={draft.modules ?? []} />
         </details>
         <div className={styles.stepActions}>
           {controls(j, steps.length, to => { reorder(j, to) }, () => { setSteps(steps.toSpliced(j, 1)) })}
@@ -320,7 +320,7 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
           {!modulesOpen && refreshError}
           {stages.map(renderStage)}
           <details className={styles.settings} open={!stages.length || !target}>
-            <summary>{t('methodSettings')}</summary>
+            <summary><IconChevronDownOutlineRegular size={16} />{t('methodSettings')}</summary>
             <div className={styles.editRow}>
               <Field label={t('methodLanguage')}>
                 <Select value={draft.language} onChange={chooseLanguage}

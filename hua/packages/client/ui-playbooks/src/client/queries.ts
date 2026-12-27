@@ -1,4 +1,5 @@
 /** TanStack Query keys, hooks, and Host action contract for `@hua/ui-playbooks`. */
+import type { AssetView } from '@hua/story-assets/types'
 import type { ChainRunId, ChainSnapshot, RemoteChainOutcome } from '@hua/chains/types'
 import { QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
@@ -65,6 +66,7 @@ export interface ComposeActions {
 /** Host remote and client navigation operations consumed by `PlaybooksWorkspace`. */
 export interface PlaybooksActions {
   readonly compose?: ComposeActions
+  listStoryAssets(scope: DocumentScope): Promise<readonly Pick<AssetView, 'type' | 'name' | 'description' | 'refKey'>[]>
   listCanvases(): Promise<readonly PlaybookCanvasSummary[]>
   listScripts(scope: DocumentScope, page?: Page): Promise<PageOf<ScriptSummary>>
   readScript(id: ScriptId, focus?: Position): Promise<ScriptView>

@@ -11,6 +11,7 @@ import { RevisionHistory } from './RevisionHistory.tsx'
 import type { ConversationTarget } from './conversationDock.tsx'
 import { BasisPath } from './BasisPath.tsx'
 import { formatMessage, type TranslateFn, writingTokens } from './locales.ts'
+import type { PlaceStore } from './place.ts'
 import type { StepItem } from './progress.ts'
 import type { PlaybooksActions } from './queries.ts'
 import { useHandler } from './useHandler.ts'
@@ -20,6 +21,8 @@ import styles from './workspace.module.css'
 
 /** 面板内的三个视图。 */
 export type ManuscriptTab = 'text' | 'versions' | 'basis'
+
+const FONT_SIZES = [12, 13, 14, 16, 18]
 
 const TABS = [['text', 'tabText'], ['versions', 'tabVersions'], ['basis', 'tabBasis']] as const
 
@@ -40,8 +43,9 @@ function editorLabels(t: DocumentCopy): DocumentEditorLabels {
  * @returns 稿件面板。候选稿只读，采用后才可编辑。
  */
 export function ManuscriptPanel({
-  view, step, target, actions, manuscript, writing, tab, expanded, locked, documentCopy, navigate, onTab, onOpenDocument, onToggleExpanded, onClose, t,
+  place, view, step, target, actions, manuscript, writing, tab, expanded, locked, documentCopy, navigate, onTab, onOpenDocument, onToggleExpanded, onClose, t,
 }: {
+  readonly place: PlaceStore
   readonly target: ConversationTarget | undefined
   readonly view: ScriptView
   readonly step: StepItem | undefined
@@ -60,6 +64,16 @@ export function ManuscriptPanel({
   readonly onClose: () => void
   readonly t: TranslateFn
 }) {
+  const [fontSize, setFontSize] = useState(() => {
+    const stored = place.read().fontSize
+    return stored && FONT_SIZES.includes(stored) ? stored : 13
+  })
+  const fontIndex = FONT_SIZES.indexOf(fontSize)
+  function resize(size: number | undefined) {
+    if (!size) return
+    place.write({ fontSize: size })
+    setFontSize(size)
+  }
   const [comparing, setComparing] = useState(false)
   const [selection, select] = useState<{ text: string, source: string, version: number, start?: number }>()
   const [failed, setFailed] = useState(false)
@@ -141,7 +155,7 @@ export function ManuscriptPanel({
         </button>
       </header>
 
-      <div className={styles.manuscriptBody} role="tabpanel" onSelect={event => {
+      <div className={styles.manuscriptBody} style={{ fontSize }} role="tabpanel" onSelect={event => {
         if (tab !== 'text' || candidate !== undefined || version === undefined) return
         const field = event.target
         const range = window.getSelection()
@@ -164,7 +178,7 @@ export function ManuscriptPanel({
             {saved ? <Button onClick={onOpenDocument}>{t(data?.basis?.stale ? 'syncDraft' : 'editDraft')}</Button> : null}
           </div>
         ) : tab === 'versions' ? (
-          <RevisionHistory actions={actions} documentCopy={documentCopy} key={saved?.documentId} locked={locked} manuscript={manuscript} t={t} />
+          <RevisionHistory checkpoints={view.checkpoints} actions={actions} documentCopy={documentCopy} key={saved?.documentId} locked={locked} manuscript={manuscript} t={t} />
         ) : candidate !== undefined ? (
           comparing && saved ? (
             <VersionDiffView
@@ -188,7 +202,7 @@ export function ManuscriptPanel({
             key={data.current.documentId}
             labels={labels}
             onChange={manuscript.edit}
-            readOnly={locked}
+            readOnly={manuscript.editorLocked}
             readOnlyHint={t('manuscriptLocked')}
           />
         ) : <p className={styles.empty} role="status">{t(manuscript.loading ? 'detailLoading' : 'manuscriptEmpty')}</p>}
@@ -208,18 +222,22 @@ export function ManuscriptPanel({
           {failed ? <span role="alert">{t('selectionFailed')}</span> : null}
         </div>
       ) : null}
-      {tab === 'text' && (candidate !== undefined ? saved !== undefined : data !== undefined) ? (
+      {tab === 'text' && (candidate !== undefined || data !== undefined) ? (
         <footer className={styles.manuscriptFooter}>
-          {candidate !== undefined ? (
+          <div className={styles.fontControls}>
+            <button type="button" aria-label={t('fontSmaller')} disabled={fontIndex === 0} onClick={() => { resize(FONT_SIZES[fontIndex - 1]) }}>−</button>
+            <button type="button" aria-label={t('fontReset')} title={t('fontReset')} onClick={() => { resize(13) }}>{fontSize}</button>
+            <button type="button" aria-label={t('fontLarger')} disabled={fontIndex === FONT_SIZES.length - 1} onClick={() => { resize(FONT_SIZES[fontIndex + 1]) }}>+</button>
+          </div>
+          {candidate !== undefined ? saved && (
             <Button aria-pressed={comparing} onClick={toggleComparing} variant="ghost">
               {t(comparing ? 'candidateRead' : 'candidateCompare')}
             </Button>
           ) : (
             <>
               <span className={styles.muted}>{formatMessage(t('characters'), { count: text.length })}</span>
-              <span className={styles.muted} role="status">{t(dirty ? 'draftUnsavedHint' : 'draftSaved')}</span>
+              <span className={styles.muted} role="status">{t(!dirty ? 'draftSaved' : manuscript.conflict ? 'draftUnsaved' : manuscript.failure ? 'draftSaveFailed' : 'draftUnsavedHint')}</span>
               <Button disabled={locked} onClick={manuscript.retry} variant="ghost">{t('refreshDraft')}</Button>
-              <Button busy={manuscript.busy && dirty} disabled={!dirty || locked} onClick={save}>{t('draftSave')}</Button>
             </>
           )}
         </footer>
