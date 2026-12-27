@@ -11,11 +11,40 @@ import { fileURLToPath } from 'node:url'
 import { dump } from 'js-yaml'
 import { readPrimaryRuntime, workspaceDependencyPaths } from '../../../packages/skill/tool-workspace-dependencies/src/index.ts'
 import { createSafeStorageChannel } from '../src/safe-storage-channel.ts'
-import { DesktopHostProcess } from '../src/host-process.ts'
+import { DesktopHostFatalError, DesktopHostProcess } from '../src/host-process.ts'
 import { createPluginProfile } from '../src/project-manager.ts'
 import type { DesktopRuntimeDescriptor } from '../src/runtime-tree.ts'
 
 const OFFICE_SKILLS = ['office']
+
+// Host diagnostics can contain paths, credentials and arbitrary plugin output.
+const databaseReasons = new Map([
+  ['HUA_DB_OPEN_FAILED', 'could not open the database'],
+  ['HUA_DB_CORRUPT', 'database integrity check failed'],
+  ['HUA_DB_MODULE_TOO_NEW', 'database schema is newer than this build'],
+  ['HUA_DB_MIGRATION_INVALID', 'invalid migration definition'],
+  ['HUA_DB_MIGRATION_FAILED', 'database migration failed'],
+  ['HUA_DB_BACKUP_FAILED', 'pre-update backup failed'],
+  ['HUA_DB_RESTORE_FAILED', 'database restore failed'],
+  ['HUA_DB_NESTED_TRANSACTION', 'nested database transaction'],
+  ['HUA_DB_TRANSACTION_ENDED', 'transaction already ended'],
+  ['HUA_DB_ASYNC_CALLBACK', 'asynchronous database callback'],
+  ['HUA_DB_TABLE_NOT_SYNCABLE', 'table is unavailable for backup writes'],
+  ['HUA_DB_SYNCABLE_FIELD_MANAGED', 'write to a managed field'],
+  ['HUA_DB_ROW_NOT_FOUND', 'missing database row'],
+  ['HUA_DB_READ_ONLY', 'write attempted in a read-only transaction'],
+  ['HUA_DB_ROLLBACK_FAILED', 'database rollback failed'],
+])
+
+function reportStartupFailure(error: unknown): never {
+  if (!(error instanceof DesktopHostFatalError) || !error.dataFailure) throw error
+  const { code } = error.dataFailure
+  const reason = error.diagnostic?.includes('Missing Desktop client version')
+    ? 'Missing Desktop client version (DSH_CLIENT_VERSION)'
+    : databaseReasons.get(code) ?? 'database initialization failed'
+  const safeCode = databaseReasons.has(code) ? code : 'HUA_DB_UNKNOWN'
+  throw new Error(`desktop runtime: Hua database startup failed [${safeCode}] ${reason}`)
+}
 
 /**
  * Require the bundled `office` skill to be listed and loaded with a nonempty body.
@@ -31,6 +60,7 @@ export function assertOfficeSkillsLoadable(results: ReadonlyArray<{ readonly nam
 /**
  * Check CLI package operations, Hua Host startup, renderer plugin activation, external plugins, Office skill loading,
  * and real Office rendering, conversion, and recalculation.
+ * The verified release supplies the Host client version. Database failures report only recognized codes and reasons.
  * @param root - Materialized dsh resources.
  * @param node - Prepared target Electron executable.
  * @param runtime - Verified resource descriptor.
@@ -75,7 +105,8 @@ export async function smokeDesktopRuntime(
       encryptStringAsync: () => Promise.reject(new Error('Smoke profile has no keychain')),
       decryptStringAsync: () => Promise.reject(new Error('Smoke profile has no keychain')),
     }, process.platform)],
-    environment: hostEnvironment, primaryRuntime: join(resourcesRuntime, 'primary-runtime'),
+    environment: { ...hostEnvironment, DSH_CLIENT_VERSION: runtime.release.version, DSH_DESKTOP_HOST_STDERR: '0' },
+    primaryRuntime: join(resourcesRuntime, 'primary-runtime'),
     packageManager: { pnpm: join(resourcesRuntime, 'primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.mjs'), nodeBin: join(resourcesRuntime, 'bin') },
   })
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -227,7 +258,7 @@ export function apply(ctx) {
       { id: 'webserver', config: { host: '127.0.0.1', port: 0 } },
       ...(intelMacCI ? [{ id: 'office-kit', config: { timeoutMs: 120_000 } }] : []),
     ]))
-    const ready = await Promise.race([host.start(), new Promise<never>((_, reject) => {
+    const ready = await Promise.race([host.start().catch(reportStartupFailure), new Promise<never>((_, reject) => {
       timer = setTimeout(() => { reject(new Error('desktop runtime: Host readiness exceeded 120 seconds')) }, 120_000)
     })])
     clearTimeout(timer)
