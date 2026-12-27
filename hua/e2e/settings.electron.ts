@@ -29,7 +29,7 @@ test('设置按用途分组，切换主题和模型分类后返回原会话', as
         await button('深色').click()
       }
       await button('助手模型').click()
-      await expect(settings.getByText(/用于助手对话和写作/u)).toBeVisible()
+      await expect(settings.getByText(/^用于助手对话和写作。/u)).toBeVisible()
       await expect(settings.locator('[data-capability]')).toHaveCount(1)
       await expect(settings.locator('[data-capability="llm"]')).toBeVisible()
       await shot(`assistant-${mode}`)
