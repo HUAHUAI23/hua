@@ -4,8 +4,9 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type {} from '@hua/policy'
 import { CanvasError } from '@hua/canvas'
+import type {} from '@hua/canvas/selection'
 import { uuidv7 } from '@hua/ids'
-import type { EnsureCanvasMainSessionRequest, EnsureCanvasMainSessionValue } from './types.ts'
+import type { EnsureCanvasMainSessionRequest, EnsureCanvasMainSessionValue, SessionCanvasValue } from './types.ts'
 
 /** UI-LAYOUT owns the first-message Session lifecycle. */
 export class CanvasSessionRemoteController extends TypertRemoteService {
@@ -33,19 +34,30 @@ export class CanvasSessionRemoteController extends TypertRemoteService {
     return { sessionId }
   }
 
+  /** Open the assistant's current target, creating it only on an explicit request from the desktop owner. */
+  @Remote
+  async openSessionCanvas(sessionId: SessionId): Promise<SessionCanvasValue> {
+    const agent = await this.ownerAgent(sessionId)
+    return { canvasId: agent.ctx.canvasSelection.target(this.ctx.canvas, agent.session) }
+  }
+
   /** Only the desktop owner may read or change media generation permission. */
   @Remote
   async generationPermission(sessionId: SessionId, direct: boolean | null): Promise<boolean> {
+    const { session } = await this.ownerAgent(sessionId)
+    if (direct !== null) this.ctx.huaPolicy.setDirect(session, direct)
+    return this.ctx.huaPolicy.direct(session)
+  }
+
+  private async ownerAgent(sessionId: SessionId) {
     const peer = this.ctx.invocation?.peer
     if (peer?.principal.kind !== 'owner' || peer.signal.aborted) {
-      throw new CanvasError('Only the session owner can change permissions', 'HUA_CANVAS_NOT_FOUND')
+      throw new CanvasError('This action requires the session owner', 'HUA_CANVAS_NOT_FOUND')
     }
     const result = await this.ctx.sessionController.resolveAgent(sessionId)
     if ('error' in result) throw result.error
     peer.signal.throwIfAborted()
-    const { session } = result.agent
-    if (direct !== null) this.ctx.huaPolicy.setDirect(session, direct)
-    return this.ctx.huaPolicy.direct(session)
+    return result.agent
   }
 
   private async openSession(sessionId: SessionId): Promise<void> {

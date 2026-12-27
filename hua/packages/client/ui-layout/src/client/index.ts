@@ -212,6 +212,7 @@ function registerCanvas(ctx: Context): void {
     },
     createCanvas: (title) => ctx.remote.canvas.create({ title }).then(unwrap),
     ensureMainSession: (canvasId) => ctx.remote.canvasLayout.ensureMainSession({ canvasId }).then(unwrap),
+    openSessionCanvas: sessionId => ctx.remote.canvasLayout.openSessionCanvas(sessionId).then(result => unwrap(result).canvasId),
     retain: (sessionId: import('@deepseek-ai/dsh-session/types').SessionId) => ctx.sessions.retain(sessionId, {
       source: 'huaCanvas',
       facets: { conversation: true },

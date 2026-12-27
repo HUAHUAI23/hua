@@ -20,6 +20,7 @@
 | `canvas.list` | 已有工具 | `list_canvases` | 返回可访问画布的 ID、标题、项目与当前项 |
 | `canvas.create` | 已有工具 | `create_canvas` | 用标题建空画布，返回 ID 并选中 |
 | `canvasLayout.ensureMainSession` | 纯显示状态 | — | 仅服务于画布面板首次发消息。助手用 `open_canvas` 选择操作画布，不创建或改绑主会话 |
+| `canvasLayout.openSessionCanvas` | 已有工具 | `list_canvases`、`create_canvas`、`open_canvas` | 普通会话打开助手当前选择的画布，没有目标时按会话主题创建并选中 |
 | `canvasLayout.generationPermission` | 本人操作 | — | 仅用户可在会话权限菜单查看和切换生成确认方式，助手不能代改 |
 | `canvas.snapshot` | 已有工具 | `canvas_read` | 节点与边的当前内容，向量增量由界面同步 |
 | `canvas.follow` | 纯显示状态 | — | Y.Doc 增量订阅，断线重同步 |
