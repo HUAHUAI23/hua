@@ -1,11 +1,13 @@
 /** 参考 mina ScriptMaterialsPanel 的正文与参考列表，以及 ScriptMessageAttachments 的附件预览。 */
 import { readWritingAttachment } from './writingAttachment.ts'
-import { useRef, useState, type ChangeEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import {
-  IconFlatListOutlineRegular, IconFolderOpenOutlineRegular, IconLayersOutlineRegular, IconUsersOutlineRegular,
+  IconFlatListOutlineRegular, IconFolderOpenOutlineRegular, IconListPenOutlineRegular, IconLayersOutlineRegular, IconUsersOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { useQuery } from '@tanstack/react-query'
 import { Button, Dialog, Field, Notice, TextArea, TextInput } from '@hua/ui-kit/client'
+import { MAX_CREATIVE_NOTES_LENGTH } from '@hua/playbooks/types'
+import { StepPreview } from './StepPreview.tsx'
 import type { Position, ScriptChange, ScriptView, WorkMaterial } from '@hua/playbooks/types'
 import { mapPlaybookErrorKey, MAX_SCRIPT_TITLE_LENGTH } from './domain.ts'
 import { episodeLabel, formatMessage, type TranslateFn } from './locales.ts'
@@ -38,6 +40,7 @@ interface MaterialsProps {
 const entries = {
   episodeStructure: IconFlatListOutlineRegular,
   materials: IconFolderOpenOutlineRegular,
+  creativeNotes: IconListPenOutlineRegular,
   characterStage: IconUsersOutlineRegular,
   storyBible: IconLayersOutlineRegular,
 }
@@ -75,10 +78,12 @@ export function MaterialEntries(props: Omit<MaterialsProps, 'onClose'>) {
   return <>
     {episodic.length > 0 && view.episodes.length > 0 && entry('episodeStructure')}
     {entry('materials')}
+    {entry('creativeNotes')}
     {people.length > 0 && entry('characterStage')}
     {settings.length > 0 && entry('storyBible')}
     {assets.isError && <Button title={t('materialsError')} aria-label={`${t('materialsError')} · ${t('retry')}`} onClick={retry}>{t('retry')}</Button>}
-    {panel === 'materials' ? <MaterialsDialog {...props} onClose={onClose} /> : panel ? (
+    {panel === 'creativeNotes' ? <CreativeNotesDialog key={view.id} {...props} onClose={onClose} />
+      : panel === 'materials' ? <MaterialsDialog {...props} onClose={onClose} /> : panel ? (
       <Dialog title={t(panel)} onClose={onClose} t={t}>
         <div className={styles.materialGroup}>
           {panel === 'episodeStructure' ? view.episodes.map(item => <div key={item.episode}>
@@ -260,4 +265,103 @@ function MaterialsDialog({ view, actions, locked, reload, onOpenSource, onOpenMe
       </div>
     </Dialog>
   )
+}
+
+function CreativeNotesDialog({ view, actions, locked, reload, onClose, t }: MaterialsProps) {
+  const [saved, setSaved] = useState(view)
+  const [closing, setClosing] = useState(false)
+  const [text, setText] = useState(view.creativeNotes ?? '')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<ReturnType<typeof mapPlaybookErrorKey>>()
+  const [preview, setPreview] = useState(false)
+  const [composing, setComposing] = useState(false)
+  const [conflict, setConflict] = useState(false)
+  const latest = saved.creativeNotes ?? ''
+  const dirty = text.trim() !== latest
+  if (!busy && !composing && view.revision > saved.revision) {
+    const incoming = view.creativeNotes ?? ''
+    setSaved(view)
+    if (!dirty) setText(incoming)
+    setConflict(dirty && text.trim() !== incoming && (conflict || incoming !== latest))
+    setError(undefined)
+  }
+  const stage = view.method.stages.find(item => item.id === view.focus.stageId)
+  const step = stage?.steps.find(item => item.id === view.focus.stepId)
+  const save = useHandler(async (close: boolean, replace = false) => {
+    if (busy || locked || composing || !dirty || conflict !== replace) return
+    setConflict(false)
+    setClosing(close)
+    setBusy(true)
+    setError(undefined)
+    try {
+      const next = await actions.updateScript({ scriptId: view.id, expectedRevision: saved.revision },
+        { kind: 'setCreativeNotes', text })
+      setSaved(next)
+      reload()
+      if (close) onClose()
+    } catch (cause) {
+      setClosing(false)
+      const key = mapPlaybookErrorKey(cause)
+      setError(key)
+      if (key === 'errorRevisionConflict') reload()
+    } finally {
+      setBusy(false)
+    }
+  })
+  useEffect(() => {
+    if (!dirty || busy || locked || composing || conflict || error) return
+    const timer = window.setTimeout(() => { void save(false) }, 600)
+    return () => { window.clearTimeout(timer) }
+  }, [dirty, text, busy, locked, composing, conflict, error, save])
+  const close = useHandler(() => {
+    if (dirty && !error && !locked && !conflict) void save(true)
+    else onClose()
+  })
+  const toggle = useHandler(() => { setPreview(value => !value) })
+  const retry = useHandler(() => {
+    if (error === 'errorRevisionConflict') reload()
+    else void save(false)
+  })
+  const acceptLatest = useHandler(() => {
+    setConflict(false)
+    setText(latest)
+    setError(undefined)
+  })
+  const replaceLatest = useHandler(() => { void save(false, true) })
+  const startComposition = useHandler(() => { setComposing(true) })
+  const endComposition = useHandler(() => { setComposing(false) })
+  const changeNotes = useHandler((event: ChangeEvent<HTMLTextAreaElement>) => {
+    setText(event.target.value)
+    if (event.target.value.trim() === latest) setConflict(false)
+  })
+  return <Dialog title={t('creativeNotes')} description={t('notesHint')} t={t} testId="creative-notes"
+    onClose={close} busy={busy} dirty={dirty && (!!error || locked || conflict)}
+    footer={<>
+      <span className={styles.muted} role="status">
+        {busy ? t('draftUnsavedHint') : dirty ? t('draftUnsaved') : t('draftSaved')}
+      </span>
+      {error && !conflict && <Button onClick={retry} disabled={locked}>{t(error === 'errorRevisionConflict' ? 'detailReload' : 'retry')}</Button>}
+      {stage && step && <Button onClick={toggle}>{t(preview ? 'creativeNotes' : 'stepPreview')}</Button>}
+    </>}>
+    {conflict && <>
+      <Notice tone="error">{t('notesConflict')}</Notice>
+      <Field label={t('notesLatest')}>
+        <TextArea aria-label={t('notesLatest')} rows={3} readOnly value={latest} />
+      </Field>
+      <div className={styles.cardActions}>
+        <Button onClick={acceptLatest}>{t('draftUseLatest')}</Button>
+        <Button onClick={replaceLatest} disabled={locked}>{t('notesReplace')}</Button>
+      </div>
+    </>}
+    {error && !conflict && <Notice tone="error">{t(error)}</Notice>}
+    {locked && <Notice>{t('errorBusy')}</Notice>}
+    {preview && stage && step
+      ? <StepPreview method={view.method} stage={stage} step={step} creativeNotes={text.trim()} t={t} />
+      : <Field label={t('creativeNotes')} hint={`${String(text.length)} / ${String(MAX_CREATIVE_NOTES_LENGTH)}`}>
+        <TextArea aria-label={t('creativeNotes')} data-modal-autofocus="" rows={7} readOnly={locked || closing}
+          maxLength={MAX_CREATIVE_NOTES_LENGTH} value={text} placeholder={t('notesPlaceholder')}
+          onCompositionStart={startComposition} onCompositionEnd={endComposition}
+          onChange={changeNotes} />
+      </Field>}
+  </Dialog>
 }

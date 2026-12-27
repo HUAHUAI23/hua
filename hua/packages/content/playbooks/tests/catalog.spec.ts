@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { openTestDatabase } from '@hua/db'
+import { Config, HuaDatabase, openTestDatabase } from '@hua/db'
 import { createDocumentsService, DOCUMENT_MIGRATIONS } from '@hua/documents'
 import { newCanvasId, uuidv7 } from '@hua/ids'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -115,6 +115,26 @@ describe('持久化方法与作品目录', () => {
     const read = vi.spyOn(ctx.documents, 'read')
     expect(service.list(scope).items).toMatchObject([{ id, archived: true, excerpt: '序章' }])
     expect(read).not.toHaveBeenCalled()
+  })
+
+  it('备份恢复保留当时的长期要求，之后清空不改变备份', () => {
+    const { database, ctx, scope, service, definition } = setup()
+    const work = service.createFromText(scope, {
+      title: '相遇', methodId: service.publish(scope, definition).id, requestId: brandString<playbooks.RequestId>(uuidv7()),
+      text: '海上', episodes: [{ episode: 1, title: '开始' }],
+    }, 'person')
+    const scriptId = work.id
+    service.update({ scriptId, expectedRevision: 1 }, { kind: 'setCreativeNotes', text: '不用旁白' })
+    const path = database.backup()
+    service.update({ scriptId, expectedRevision: 2 }, { kind: 'setCreativeNotes', text: '  ' })
+    expect(service.read(scriptId).creativeNotes).toBeUndefined()
+    const restored = HuaDatabase.open({ ...Config({}), path, backupDirectory: `${path}.backups` })
+    try {
+      const catalog = playbooks.createPlaybookCatalog({ ctx, database: restored, documents: ctx.documents, canAccess: () => true })
+      expect(catalog.read(scriptId)).toMatchObject({ creativeNotes: '不用旁白', revision: 2 })
+    } finally {
+      restored.close()
+    }
   })
 
   it('原文、作品和备份队列原子提交，丢失回执后重放只创建一份', () => {

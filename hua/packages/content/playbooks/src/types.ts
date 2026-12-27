@@ -12,6 +12,9 @@ import type { PlaybookErrorCode, PlaybookErrorDetails } from './errors.ts'
 
 export type { PlaybookErrorCode, PlaybookErrorDetails }
 
+/** 与 mina 剧本创作备注的长度限制一致。 */
+export const MAX_CREATIVE_NOTES_LENGTH = 4000
+
 /** 一次方法发布的快照标识。 */
 export type MethodId = Branded<'HuaMethodId'>
 /** 作品标识，由 `@hua/contracts` 声明。Remote 类型必须从本子路径导出，因此这里保留别名。 */
@@ -194,6 +197,7 @@ export interface WorkMaterial extends BasisRef {
 
 /** 一次只提交一个动作。删除有采纳稿的集须明确确认。 */
 export type ScriptChange =
+  | { readonly kind: 'setCreativeNotes'; readonly text: string }
   | { readonly kind: 'addMaterial'; readonly title: string; readonly text: string; readonly fileName?: string }
   | { readonly kind: 'replaceMaterial'; readonly target: BasisRef; readonly text: string; readonly fileName?: string }
   | { readonly kind: 'renameMaterial'; readonly documentId: BasisRef['documentId']; readonly title: string }
@@ -372,6 +376,8 @@ export interface FollowingStep {
 
 /** 作品及所选位置的独立快照，历史按检查点序号升序。 */
 export interface ScriptView extends ScriptSummary {
+  /** 整部作品后续写作的长期要求，空值省略。 */
+  readonly creativeNotes?: string
   readonly supplements?: readonly WorkMaterial[]
   readonly method: MethodSnapshot
   readonly source: BasisRef

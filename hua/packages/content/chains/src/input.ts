@@ -219,7 +219,11 @@ export function resolveContext(input: ChainRequest, services: Readers) {
     const { chain, intent } = input
     switch (chain) {
       case 'screenplay': {
-        const { step, authorRequest } = intent
+        const { step, authorRequest, creativeNotes } = intent
+        const requests = {
+          ...(creativeNotes && { creativeNotes }),
+          ...(authorRequest !== undefined && { authorRequest }),
+        }
         if (step) {
           const { continuity = [] } = intent
           if (intent.draft || (step.references && step.references.length !== continuity.length)) {
@@ -237,13 +241,13 @@ export function resolveContext(input: ChainRequest, services: Readers) {
               ...(step.current.authorEdits.length && { authorEdits: step.current.authorEdits }),
               ...(step.current.previousRequests.length && { previousRequests: step.current.previousRequests }),
             }),
-            ...(authorRequest !== undefined && { authorRequest }),
+            ...requests,
           }
         }
         return {
           instruction: intent.instruction, source: intent.source && read(intent.source),
           draft: intent.draft && read(intent.draft), continuity: intent.continuity?.map(read),
-          ...(authorRequest !== undefined && { authorRequest }),
+          ...requests,
         }
       }
       case 'style':

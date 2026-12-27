@@ -177,6 +177,7 @@ export function createPlaybookCatalogCore(
     }
     const work = new ScriptState(snapshot, input, options.documents, brandString<ScriptId>(text(row.id)),
       number(row.revision), number(row.updated_at), cache)
+    if (row.creative_notes !== undefined) work.creativeNotes = text(row.creative_notes)
     if (row.supplements_json != null) work.supplements = supplements.parse(JSON.parse(text(row.supplements_json)))
     work.archived = row.archived === 1
     work.excerpt = text(row.excerpt)
@@ -379,6 +380,7 @@ export function createPlaybookCatalogCore(
         }
         db.writeSyncable('scripts', {
           id: work.id, title: work.input.title, archived: Number(work.archived), revision: work.revision,
+          creative_notes: work.creativeNotes,
           supplements_json: JSON.stringify(work.supplements),
           episodes_json: JSON.stringify(work.input.episodes),
           episode_keys: JSON.stringify({ keys: work.episodeKeys, last: work.lastEpisodeKey }),

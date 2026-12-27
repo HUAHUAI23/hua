@@ -125,6 +125,19 @@ it('方法包预览拒批不写库，激活和重命名沿用新标识，删除�
   expect(service.read(scriptId).method.id).toBe(methodId)
 })
 
+it('助手读写和清除作品长期要求，拒绝超长或过期写入', async () => {
+  const { invoke, create } = await host()
+  const { scriptId } = await create()
+  const set = (expectedRevision: number, text: string) => invoke('set_creative_notes', { scriptId, expectedRevision, text })
+  const read = async () => (await invoke('read', { view: 'script', id: scriptId })).value
+  expect(await set(1, '长'.repeat(4001))).toMatchObject({ isError: true })
+  expect(await set(1, ' 克制 ')).toMatchObject({ value: { revision: 2 } })
+  expect(await set(1, '')).toMatchObject({ isError: true })
+  expect(await read()).toMatchObject({ creativeNotes: '克制' })
+  expect(await set(2, '')).toMatchObject({ value: { revision: 3 } })
+  expect(await read()).not.toHaveProperty('creativeNotes')
+})
+
 it('工作台写作无需审批，超预算和伪造许可不派发', async () => {
   const { invoke, ctx, agent, create, price, execute, service } = await host()
   const { step } = await create()
@@ -146,6 +159,7 @@ it('工作台写作无需审批，超预算和伪造许可不派发', async () =
     ['playbook_redo_step', 'instant', 'draft'], ['playbook_rename', 'instant', 'draft'],
     ['playbook_rename_method', 'instant', 'draft'], ['playbook_revisions', 'instant', 'read'],
     ['playbook_rewrite_selection', 'instant', 'draft'], ['playbook_run', 'job', 'model'],
+    ['playbook_set_creative_notes', 'instant', 'draft'],
     ['playbook_unarchive', 'instant', 'draft'], ['playbook_undo_change', 'instant', 'draft'],
   ])
   const run = vi.spyOn(service, 'run')

@@ -5,14 +5,19 @@ import { ChainError } from '../../errors.ts'
 import { parseJsonValue } from '../../json-output.ts'
 import { chainUserMessage, type ChainInputSnapshot } from '../../replay.ts'
 import type { ChainRequest } from '../../requests.ts'
-import { writingRules } from './rules.ts'
+import { notesRule, writingRules } from './rules.ts'
 
 /** @param input - 当前链的请求。
  * @param registered - 普通链使用的协议。
  * @returns 独立步骤使用平台写作规则，其他请求沿用注册协议。
  */
 export function writingProtocols(input: ChainRequest, registered: PromptProtocols): PromptProtocols {
-  if (input.chain !== 'screenplay' || !input.intent.step) return registered
+  if (input.chain !== 'screenplay') return registered
+  if (!input.intent.step) {
+    return input.intent.creativeNotes
+      ? { ...registered, system: [registered.system, notesRule[input.locale]].join('\n') }
+      : registered
+  }
   const { title, isLast = false } = input.intent.step
   const { system, output, language, constraint } = writingRules(input.locale, { title, isLast })
   return { system, output: [output, language, constraint].join('\n\n') }
@@ -40,7 +45,7 @@ export async function routeWritingModules(
   }
   const data = {
     step: { title: step.title, task: instruction, episode: step.episode, result: step.result, stageInstruction: step.stageInstruction },
-    work: step.work, authorRequest, previousRequests: step.current?.previousRequests, currentText: step.current?.text,
+    work: step.work, creativeNotes: request.intent.creativeNotes, authorRequest, previousRequests: step.current?.previousRequests, currentText: step.current?.text,
     material: input.context.documents.map((document, index) => ({ ...step.references?.[index - (source ? 1 : 0)], ...document })),
     candidates: step.mayActivate.map(({ key, name, activateWhen }) => ({ key, name, conditions: activateWhen })),
   }

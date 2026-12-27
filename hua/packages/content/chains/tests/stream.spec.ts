@@ -35,7 +35,7 @@ async function host(custom?: chains.ChainExecutor, step?: chains.ChainIntents['s
   const request: chains.ChainRequest = {
     ...base, chain: 'screenplay', intent: {
       instruction: '开场', target,
-      ...(step && { step, authorRequest: '只用一句话', source: { documentId: source.id, version: 1 } }),
+      ...(step && { step, creativeNotes: '语气克制', authorRequest: '只用一句话', source: { documentId: source.id, version: 1 } }),
     },
   }
   const limits = { maxRepairs: 1, maxInputTokens: 1000, maxTokens: 100 }
@@ -308,7 +308,7 @@ it.each([true, false])('平台规则与规则引用的数据一起发送，末�
   expect(data).toHaveProperty('instruction')
   expect(data).toMatchObject({
     work: { title: '潮汐', episodeCount: 12 }, references: [], episode: 2, result: '方案',
-    currentText: '# 当前稿', authorEdits: ['作者改过的话'], previousRequests: ['以往要求'],
+    creativeNotes: '语气克制', authorRequest: '只用一句话', currentText: '# 当前稿', authorEdits: ['作者改过的话'], previousRequests: ['以往要求'],
   })
   // 会话日志可还原发送的规则与数据，快照用于审阅规则改动。
   const [logged] = await chains.readChainInputSnapshots(session)
