@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ModelBilling } from '@hua/ui-settings-models/client'
-import type { RefObject, SubmitEvent } from 'react'
-import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { KeyboardEvent, ReactNode, SubmitEvent } from 'react'
+import type { PropsLocale, PropsRenderSlots, PropsRenderFactories, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ReferenceInsert } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -9,12 +9,14 @@ import type { CanvasMeta } from '@hua/canvas/types'
 import type { CanvasId, NodeId } from '@hua/ids'
 import type { CanvasListValue, CanvasView } from '@hua/canvas-yjs/types'
 import type { CanvasLocaleKey } from './locales.ts'
+import { Divider, useCanvasSplit, useComposerHeight } from './split.tsx'
 import css from './panel.module.css'
 
 const draftCommands = ['screenplay', 'style', 'assetsExtract', 'storyboard', 'shotsCompile', 'review', 'watch'] as const
 
 type Translate = PropsLocale<'huaCanvas'>['t']
-type Props = PropsRuntime<'main'> & PropsRenderSlots<'hua.canvas.inspector' | 'hua.canvas.actions' | 'hua.canvas.conversation' | 'hua.canvas.surface'> & PropsLocale<'huaCanvas'> & { readonly actions: CanvasPanelInjected; readonly billing?: ModelBilling | undefined }
+type SharedProps = PropsRenderFactories & PropsLocale<'huaCanvas'> & { readonly actions: CanvasPanelInjected; readonly billing?: ModelBilling | undefined }
+type Props = SharedProps & PropsRenderSlots<'hua.canvas.inspector' | 'hua.canvas.conversation'>
 
 export interface CanvasFocus {
   readonly canvasId: CanvasId
@@ -67,6 +69,8 @@ export interface CanvasPanelInjected {
   readonly saveView: (view: CanvasView) => Promise<void>
   readonly createCanvas: (title: string) => Promise<{ readonly id: CanvasId }>
   readonly ensureMainSession: (canvasId: CanvasId) => Promise<{ readonly sessionId: SessionId }>
+  readonly openSessionCanvas?: (sessionId: SessionId) => Promise<CanvasId>
+  readonly settings?: () => void
   readonly retain: (sessionId: SessionId) => SessionReference
   /** Collapse the app navigation sidebar to its rail while the editor is open; returns the release function. */
   readonly collapseNavigation?: () => () => void
@@ -93,25 +97,6 @@ function escapeCssAttr(value: string): string {
   return typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
     ? CSS.escape(value)
     : value.replace(/["\\]/g, '\\$&')
-}
-
-/** Narrowest docked conversation column. */
-const CONVERSATION_MIN_WIDTH = 280
-/** Widest docked conversation column as a share of the editor. */
-const CONVERSATION_MAX_RATIO = 0.45
-/** Narrowest canvas column beside the docked conversation. */
-const CANVAS_MIN_WIDTH = 360
-const RESIZE_HANDLE_WIDTH = 6
-
-/**
- * Clamp a docked conversation width to the editor's bounds.
- * @param width - requested width in px.
- * @param total - editor width in px; 0 before the first layout skips the upper bound.
- * @returns width between 280 px and the smaller of 45 % of the editor and the space left for a 360 px canvas.
- */
-export function clampConversationWidth(width: number, total: number): number {
-  const max = total > 0 ? Math.min(total * CONVERSATION_MAX_RATIO, total - RESIZE_HANDLE_WIDTH - CANVAS_MIN_WIDTH) : Infinity
-  return Math.round(Math.max(CONVERSATION_MIN_WIDTH, Math.min(max, width)))
 }
 
 const MAX_HISTORY_LOAD_PAGES = 50
@@ -288,7 +273,7 @@ function waitForConversationMessage(
   })
 }
 
-/** Home list and canvas-first workspace with an embedded Conversation. */
+/** Canvas list and its local conversation. */
 export function CanvasHome(props: Props) {
   const { actions, t } = props
   const [canvases, setCanvases] = useState<readonly CanvasMeta[]>([])
@@ -364,51 +349,106 @@ export function CanvasHome(props: Props) {
   </>
 }
 
+interface Standalone {
+  readonly sessionId: SessionId | undefined
+  readonly content: ReactNode
+  readonly hero: boolean
+}
+
+interface RetainedCanvas {
+  readonly id: CanvasId
+  readonly reopen: () => void
+}
+
+/** Leave embedded conversations alone. The main scroll body keeps the original Conversation factory context. */
+export function SessionCanvas({ usePanelInfo, useSessions, children, hero, ...props }: PropsRuntime<'conversation.hero.frame'> & SharedProps & { children: ReactNode }) {
+  const main = usePanelInfo(info => info.activePanelId === null)
+  const sessionId = useSessions(state => Object.values(state.byId).find(item => (item.retainedBy.mainView ?? 0) > 0)?.id)
+  if (!main) return children
+  return <SessionWorkspace {...props} standalone={{ sessionId, content: children, hero }} />
+}
+
+function SessionWorkspace({ standalone, ...props }: SharedProps & { standalone: Standalone }) {
+  const { sessionId } = standalone
+  const { actions } = props
+  const [opened, setOpened] = useState<{ session: SessionId; canvas: CanvasMeta; view: CanvasView | undefined; focus: CanvasFocus | undefined }>()
+  const [loading, setLoading] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const generation = useRef(0)
+  const current = opened?.session === sessionId ? opened : undefined
+  const open = useCallback(async (target?: CanvasFocus, retained?: RetainedCanvas) => {
+    if (!sessionId || !actions.openSessionCanvas) return
+    const request = ++generation.current
+    setFailed(false)
+    setLoading(true)
+    try {
+      const id = target?.canvasId ?? await actions.openSessionCanvas(sessionId)
+      if (request !== generation.current) return
+      if (retained?.id === id) {
+        retained.reopen()
+        return
+      }
+      const { items, views } = await actions.listCanvases()
+      if (request !== generation.current) return
+      const canvas = items.find(item => item.id === id)
+      if (!canvas) { setFailed(true); return }
+      setOpened({ session: sessionId, canvas, view: views.find(view => view.canvasId === id), focus: target })
+    } catch {
+      if (request === generation.current) setFailed(true)
+    } finally {
+      if (request === generation.current) setLoading(false)
+    }
+  }, [actions, sessionId])
+
+  useEffect(() => {
+    setOpened(undefined)
+    setFailed(false)
+    setLoading(false)
+    const release = sessionId && actions.onNavigate(target => { void open(target) })
+    return () => { generation.current++; if (release) release() }
+  }, [actions, open, sessionId])
+
+  const requestOpen = useCallback((retained?: RetainedCanvas) => { void open(undefined, retained) }, [open])
+  return <Workspace {...props} standalone={standalone} canvas={current?.canvas} initial={current?.view} focus={current?.focus}
+    open={requestOpen} opening={loading} openFailed={failed} />
+}
+
 const noBilling = () => undefined
 const noSubscription = () => () => {}
 
-function Workspace({ actions, billing, t, SessionProvider, renderSlot, canvas, home, initial, focus }: Props & { focus: CanvasFocus | undefined; initial: CanvasView | undefined; canvas: CanvasMeta; home: () => void }) {
+function Workspace(props: (Props | (SharedProps & { standalone: Standalone })) & {
+  canvas: CanvasMeta | undefined
+  initial: CanvasView | undefined
+  focus: CanvasFocus | undefined
+  home?: () => void
+  open?: (retained?: RetainedCanvas) => void
+  opening?: boolean
+  openFailed?: boolean
+}) {
+  const { actions, billing, t, renderFactorySlot, canvas, home, initial, focus, open, opening } = props
+  const standalone = 'standalone' in props ? props.standalone : undefined
   const status = useSyncExternalStore(billing?.subscribe ?? noSubscription, billing?.get ?? noBilling)
   const blocked = status && (status.failed || !status.sources.llm || (status.sources.llm === 'cloud' && Boolean(status.cloud.blocked)))
   const [activeSession, setActiveSession] = useState<SessionReference | null>(null)
   const [commandOpen, setCommandOpen] = useState(false)
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
-  const [mode, setMode] = useState<CanvasView['mode']>(initial?.mode ?? 'docked')
-  // Undefined until resized or restored: the column then follows the one-third default in CSS.
-  const [conversationWidth, setConversationWidth] = useState<number | undefined>(initial?.width)
-  const [saveFailed, setSaveFailed] = useState(false)
-  const revision = useRef(0)
-  const collapsed = mode === 'collapsed' || mode === 'canvas'
-  const full = mode === 'conversation'
-  const workspaceRef = useRef<HTMLElement>(null)
-  const conversationRef = useRef<HTMLElement>(null)
-  const currentWidth = useCallback((): number => {
-    if (conversationWidth !== undefined) return conversationWidth
-    const measured = conversationRef.current?.getBoundingClientRect().width ?? 0
-    const total = workspaceRef.current?.getBoundingClientRect().width ?? 0
-    return clampConversationWidth(measured > 0 ? measured : total / 3, total)
-  }, [conversationWidth])
-  const save = useCallback((next: CanvasView['mode'], width = currentWidth()) => {
-    setMode(next)
-    setSaveFailed(false)
-    const current = ++revision.current
-    void actions.saveView({ canvasId: canvas.id, width, mode: next }).catch(() => {
-      if (current === revision.current) setSaveFailed(true)
-    })
-  }, [actions, canvas.id, currentWidth])
-  useEffect(() => actions.collapseNavigation?.(), [actions])
-  useEffect(() => {
-    if (focus) setMode(current => current === 'conversation' ? 'docked' : current)
-  }, [focus])
-  const retrySave = useCallback(() => { save(mode) }, [save, mode])
+  const split = useCanvasSplit(actions, canvas?.id, initial)
+  const { mode, save, reveal, conversation: conversationRef, showCanvas, retrySave } = split
+  const collapsed = mode === 'canvas'
+  const closed = mode === 'closed'
+  const session = standalone?.sessionId
+  useComposerHeight(split.workspace, collapsed, !!session || !!activeSession)
+  useEffect(() => home ? actions.collapseNavigation?.() : undefined, [actions, home])
+  useLayoutEffect(() => {
+    if (focus) showCanvas()
+  }, [focus, showCanvas])
   const retainRef = useRef<ReturnType<CanvasPanelInjected['retain']> | null>(null)
   const [failure, setFailure] = useState(false)
   // A reconnect can expose a binding before the first prompt has been accepted.
-  const [boundOnOpen] = useState(canvas.sessionId !== undefined)
-  const [restoring, setRestoring] = useState(boundOnOpen)
+  const boundOnOpen = !!standalone || canvas?.sessionId !== undefined
+  const [restoring, setRestoring] = useState(boundOnOpen && !standalone)
   const [retry, setRetry] = useState(0)
-  const drag = useRef<{ x: number; width: number } | null>(null)
   const mounted = useRef(false)
   const isMounted = () => mounted.current
   const modeRef = useRef(mode)
@@ -419,7 +459,6 @@ function Workspace({ actions, billing, t, SessionProvider, renderSlot, canvas, h
   sendingRef.current = sending
   const form = useRef<HTMLFormElement>(null)
   const draftTextareaRef = useRef<HTMLTextAreaElement>(null)
-  // Expanding the conversation moves the first-message composer into it, so focus waits for that commit.
   const [draftFocus, setDraftFocus] = useState(0)
   useEffect(() => {
     const textarea = draftTextareaRef.current
@@ -437,16 +476,11 @@ function Workspace({ actions, billing, t, SessionProvider, renderSlot, canvas, h
     setRetry(value => value + 1)
   }, [])
   const empty = useCallback(() => <div className={css.conversationEmpty}>{t('conversation')}</div>, [t])
-  const resize = (width: number) => {
-    const next = clampConversationWidth(width, workspaceRef.current?.getBoundingClientRect().width ?? 0)
-    setConversationWidth(next)
-    if (!drag.current) save(mode, next)
-  }
-
   useEffect(() => {
     mounted.current = true
     let disposed = false
-    if (boundOnOpen) {
+    if (session) setActiveSession(null)
+    if (boundOnOpen && canvas && !session) {
       setRestoring(true)
       void actions.ensureMainSession(canvas.id).then(async ({ sessionId }) => {
         if (disposed) return
@@ -466,17 +500,18 @@ function Workspace({ actions, billing, t, SessionProvider, renderSlot, canvas, h
       retainRef.current?.release()
       retainRef.current = null
     }
-  }, [actions, boundOnOpen, canvas.id, retry])
+  }, [actions, boundOnOpen, canvas?.id, session, retry])
 
   useEffect(() => {
-    if (!actions.onLocateConversation) return
+    if (!actions.onLocateConversation || !canvas) return
     return actions.onLocateConversation(async target => {
       if (target.canvasId !== canvas.id) return { ok: false, reason: 'not-found' }
-      if (modeRef.current === 'collapsed' || modeRef.current === 'canvas') {
-        save('docked')
-      }
+      if (modeRef.current === 'canvas') reveal()
       let targetSessionId: SessionId | undefined
-      if (target.sessionId) {
+      if (session && target.sessionId && target.sessionId !== session) return { ok: false, reason: 'not-found' }
+      if (session) {
+        targetSessionId = session
+      } else if (target.sessionId) {
         targetSessionId = SessionId(target.sessionId)
       } else if (!activeSessionRef.current && canvas.sessionId !== undefined) {
         try {
@@ -539,10 +574,10 @@ function Workspace({ actions, billing, t, SessionProvider, renderSlot, canvas, h
       setTimeout(() => { visibleElement.removeAttribute('data-conversation-located') }, 2000)
       return { ok: true }
     })
-  }, [actions, canvas.id, canvas.sessionId, save])
+  }, [actions, canvas, session, reveal])
 
   useEffect(() => {
-    if (!actions.onReferenceNodes) return
+    if (!actions.onReferenceNodes || !canvas) return
     return actions.onReferenceNodes(async request => {
       if (request.canvasId !== canvas.id) return { ok: false, reason: 'canvas-mismatch' }
       if (request.nodes.length === 0) return { ok: false, reason: 'empty' }
@@ -550,8 +585,8 @@ function Workspace({ actions, billing, t, SessionProvider, renderSlot, canvas, h
         return { ok: false, reason: 'insert-unavailable' }
       }
       const inserts = request.nodes.map(toFallbackNodeReference)
-      const expanded = modeRef.current === 'collapsed' || modeRef.current === 'canvas'
-      if (expanded) save('docked')
+      const expanded = modeRef.current === 'canvas'
+      if (expanded) reveal()
 
       if (activeSessionRef.current === null && !boundOnOpen) {
         const text = inserts.map(item => item.clipboardText).join(' ')
@@ -562,7 +597,9 @@ function Workspace({ actions, billing, t, SessionProvider, renderSlot, canvas, h
 
       if (actions.insertReferences) {
         let targetSessionId: SessionId
-        if (activeSessionRef.current) {
+        if (session) {
+          targetSessionId = session
+        } else if (activeSessionRef.current) {
           try {
             await activeSessionRef.current.ready
             if (!isMounted()) return { ok: false, reason: 'session-failed' }
@@ -599,11 +636,11 @@ function Workspace({ actions, billing, t, SessionProvider, renderSlot, canvas, h
 
       return { ok: false, reason: 'insert-unavailable' }
     })
-  }, [actions, boundOnOpen, canvas.id, save])
+  }, [actions, boundOnOpen, canvas, session, reveal])
 
   const submit = async (event: SubmitEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
-    if (blocked || draft.trim() === '' || sendingRef.current) return
+    if (!canvas || blocked || draft.trim() === '' || sendingRef.current) return
     sendingRef.current = true
     setSending(true)
     setFailure(false)
@@ -638,7 +675,7 @@ function Workspace({ actions, billing, t, SessionProvider, renderSlot, canvas, h
     }
   }
 
-  const draftForm = activeSession === null && !boundOnOpen ? <form ref={form} className={css.draft}
+  const draftForm = activeSession === null && !boundOnOpen ? <form data-first-message ref={form} className={css.draft}
     onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setCommandOpen(false) }}
     onKeyDown={event => {
       if (event.nativeEvent.isComposing || event.defaultPrevented) return
@@ -669,15 +706,14 @@ function Workspace({ actions, billing, t, SessionProvider, renderSlot, canvas, h
     </div>}
     <button disabled={blocked || sending || draft.trim() === ''}>{sending ? t('loading') : t('send')}</button>
   </form> : null
-  const widthStyle = conversationWidth === undefined ? undefined : { '--conversation-width': String(conversationWidth) + 'px' } as React.CSSProperties
-
-  const carriedFocus = useRef<string | null>(null)
-  const layoutButtons = <LayoutButtons mode={mode} collapsed={collapsed} full={full} save={save} t={t} carriedFocus={carriedFocus} />
-
-  return <main ref={workspaceRef} className={css.workspace} data-collapsed={collapsed} data-mode={mode} onKeyDown={event => {
+  const onKeyDown = useCallback((event: KeyboardEvent<HTMLElement>) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing) return
-    if (event.key === 'Escape' && (full || mode === 'canvas')) save('docked')
-    if (event.key !== '/' || event.altKey || event.ctrlKey || event.metaKey) return
+    if (event.key === 'Escape' && collapsed) {
+      event.preventDefault()
+      reveal()
+      return
+    }
+    if (standalone || event.key !== '/' || event.altKey || event.ctrlKey || event.metaKey) return
     const target = event.target
     if (!(target instanceof HTMLElement) || !target.matches('[data-composer-input][contenteditable="true"]')) return
     // Conversation's launcher opens at the current selection without inserting a trigger into the draft.
@@ -685,119 +721,71 @@ function Workspace({ actions, billing, t, SessionProvider, renderSlot, canvas, h
     if (!launcher) return
     event.preventDefault()
     if (launcher.getAttribute('aria-expanded') !== 'true') launcher.click()
-  }} style={widthStyle}>
-    {!collapsed ? <>
-      <aside className={css.conversation} ref={conversationRef} aria-label={t('conversation')}>
-        {full && <header className={css.tools}>{layoutButtons}</header>}
-        <div className={css.conversationBody}>
-          <SessionProvider session={activeSession ?? undefined} empty={empty}>
-            {renderSlot('hua.canvas.conversation', {})}
-          </SessionProvider>
-        </div>
-        {draftForm}
-      </aside>
-      <button className={css.resize} aria-label={t('resize')} onPointerDown={event => {
-        event.currentTarget.setPointerCapture(event.pointerId)
-        drag.current = { x: event.clientX, width: currentWidth() }
-      }} onLostPointerCapture={() => { drag.current = null; save(mode) }} onPointerMove={event => {
-        if (drag.current) resize(drag.current.width + event.clientX - drag.current.x)
-      }} onKeyDown={event => {
-        if (event.key === 'ArrowRight') resize(currentWidth() + 20)
-        if (event.key === 'ArrowLeft') resize(currentWidth() - 20)
-      }} />
-    </> : null}
-    <section className={css.canvasArea} inert={full}>
-      <header className={css.canvasHeader}>
-        <button disabled={sending} onClick={home}>{t('home')}</button>
-        <h1>{canvas.title}</h1>
-        {renderSlot('hua.canvas.actions', { canvasId: canvas.id })}
-        {!full ? layoutButtons : null}
-      </header>
-      <div className={css.canvasPlaceholder} aria-label={canvas.title}>{renderSlot('hua.canvas.surface', { canvasId: canvas.id, conversationVisible: !collapsed, ...(focus && { focus }) })}</div>
-      {restoring && <p role="status">{t('loading')}</p>}
-      {failure && <Failure t={t} message={boundOnOpen ? 'sessionError' : 'sendError'} retry={retrySession} />}
-      {collapsed ? draftForm : null}
-    </section>
-    {activeSession && renderSlot('hua.canvas.inspector', { sessionId: activeSession.sessionId })}
-    {saveFailed && <Failure t={t} message="saveError" retry={retrySave} />}
-  </main>
+  }, [collapsed, reveal, standalone])
+  const openCanvas = useCallback(() => {
+    const reopen = () => { save('docked') }
+    if (open) open(canvas && { id: canvas.id, reopen })
+    else reopen()
+  }, [canvas, open, save])
+  const Container = standalone ? 'section' : 'main'
+  return <Container ref={split.workspace} className={css.workspace} data-collapsed={collapsed} data-mode={mode} data-ordinary={!!standalone}
+    style={split.style} onKeyDown={onKeyDown}>
+    <aside className={css.conversation} ref={conversationRef} aria-label={t('conversation')}>
+      {closed && (home || (session && !standalone.hero)) && <header className={css.chatHeader}>
+        {home && <button type="button" disabled={sending} onClick={home}>{t('home')}</button>}
+        <button type="button" ref={split.openButton} disabled={opening} onClick={openCanvas}>{t('open')}</button>
+      </header>}
+      {'standalone' in props ? props.standalone.content : <div className={css.conversationBody}>
+        <props.SessionProvider session={activeSession ?? undefined} empty={empty}>
+          {props.renderSlot('hua.canvas.conversation', {})}
+        </props.SessionProvider>
+      </div>}
+      {draftForm}
+    </aside>
+    {mode === 'docked' && <Divider split={split} label={t('resize')} />}
+    {canvas && renderFactorySlot('hua.canvas.pane', { canvas, focus, home, actions, sending, split })}
+    {props.openFailed && <Failure message="error" retry={openCanvas} t={t} />}
+    {restoring && <p role="status">{t('loading')}</p>}
+    {failure && <Failure t={t} message={boundOnOpen ? 'sessionError' : 'sendError'} retry={retrySession} />}
+    {activeSession && 'renderSlot' in props && props.renderSlot('hua.canvas.inspector', { sessionId: activeSession.sessionId })}
+    {split.saveFailed && <Failure t={t} message="saveError" retry={retrySave} />}
+  </Container>
 }
 
-/** The group moves between the two pane headers, so the focused action is handed from the unmounting copy to the next. */
-function LayoutButtons({ mode, collapsed, full, save, t, carriedFocus }: {
-  readonly mode: CanvasView['mode']
-  readonly collapsed: boolean
-  readonly full: boolean
-  readonly save: (next: CanvasView['mode']) => void
-  readonly t: Translate
-  readonly carriedFocus: RefObject<string | null>
-}) {
-  const group = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    const node = group.current
-    if (carriedFocus.current !== null) {
-      node?.querySelector<HTMLButtonElement>(`[data-layout-action="${carriedFocus.current}"]`)?.focus()
-      carriedFocus.current = null
-    }
-    return () => {
-      const active = document.activeElement
-      if (active instanceof HTMLElement && node?.contains(active)) carriedFocus.current = active.dataset.layoutAction ?? null
-    }
-  }, [carriedFocus])
-  const collapseLabel = t(collapsed ? 'expand' : 'collapse')
-  const floating = mode === 'floating'
-  const floatLabel = t(floating ? 'dock' : 'float')
-  const fullLabel = t(full ? 'restore' : 'fullscreen')
-  return <div ref={group} className={css.layoutGroup} role="group" aria-label={t('layoutControls')} data-layout-controls="true">
-    <button
-      type="button"
-      className={css.layoutButton}
-      data-layout-action="collapse"
-      aria-label={collapseLabel}
-      title={collapseLabel}
-      aria-expanded={!collapsed}
-      data-active={!collapsed ? 'true' : undefined}
-      onClick={() => { save(collapsed ? 'docked' : 'collapsed') }}
-    >
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <rect x="2" y="2.5" width="12" height="11" rx="2" />
-        <path d="M6 2.5v11" />
-      </svg>
-    </button>
-    <button
-      type="button"
-      className={css.layoutButton}
-      data-layout-action="float"
-      aria-label={floatLabel}
-      title={floatLabel}
-      aria-pressed={floating}
-      onClick={() => { save(floating ? 'docked' : 'floating') }}
-    >
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <rect x="2" y="2.5" width="12" height="11" rx="2" />
-        <rect x="4" y="4.5" width="4.5" height="7" rx="1" fill={floating ? 'currentColor' : 'none'} fillOpacity={floating ? 0.25 : 0} />
-      </svg>
-    </button>
-    <button
-      type="button"
-      className={css.layoutButton}
-      data-layout-action="full"
-      aria-label={fullLabel}
-      title={fullLabel}
-      aria-pressed={full}
-      onClick={() => { save(full ? 'docked' : 'conversation') }}
-    >
-      {full ? (
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M6 2.5v3.5H2.5M10 13.5V10h3.5M13.5 6H10V2.5M2.5 10H6v3.5" />
-        </svg>
-      ) : (
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" />
-        </svg>
-      )}
-    </button>
-  </div>
+export interface PaneInput {
+  readonly canvas: CanvasMeta
+  readonly focus: CanvasFocus | undefined
+  readonly home: (() => void) | undefined
+  readonly actions: CanvasPanelInjected
+  readonly sending: boolean
+  readonly split: ReturnType<typeof useCanvasSplit>
+}
+
+/** The surface stays mounted and inert when the user closes the canvas. */
+export function CanvasPane({ canvas, focus, home, actions, sending, split, t, renderSlot }: PaneInput & PropsLocale<'huaCanvas'> & PropsRenderSlots<'hua.canvas.actions' | 'hua.canvas.surface'>) {
+  const { save, reveal } = split
+  const collapsed = split.mode === 'canvas'
+  const [undo, setUndo] = useState<() => void>()
+  const onUndoChange = useCallback((command: (() => void) | undefined) => { setUndo(() => command) }, [])
+  return <section className={css.canvasArea} inert={split.mode === 'closed'}>
+    <header className={css.canvasHeader}>
+      {home && <button type="button" disabled={sending} onClick={home}>{t('home')}</button>}
+      {renderSlot('hua.canvas.actions', { canvasId: canvas.id })}
+      <h1 title={canvas.title}>{canvas.title}</h1>
+      <div className={css.layoutGroup} role="group" aria-label={t('layoutControls')} data-layout-controls="true">
+        <button type="button" disabled={!undo} onClick={undo}>{t('undo')}</button>
+        {actions.settings && <button type="button" onClick={actions.settings}>{t('settings')}</button>}
+        <button type="button" aria-expanded={!collapsed} ref={split.expandButton}
+          onClick={() => { if (collapsed) reveal(); else save('canvas') }}>{t(collapsed ? 'expand' : 'enlarge')}</button>
+        <button type="button" aria-label={t('close')} title={t('close')} onClick={() => { save('closed') }}>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+            <path d="M3.5 3.5l9 9m0-9-9 9" />
+          </svg>
+        </button>
+      </div>
+    </header>
+    <div className={css.canvasPlaceholder} aria-label={canvas.title}>{renderSlot('hua.canvas.surface', { canvasId: canvas.id, conversationVisible: true, onUndoChange, ...(focus && { focus }) })}</div>
+  </section>
 }
 
 function Failure({ t, retry, message }: { readonly message: CanvasLocaleKey; readonly t: Translate; readonly retry: () => void }) {
