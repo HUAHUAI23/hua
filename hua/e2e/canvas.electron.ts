@@ -247,7 +247,8 @@ test('普通会话打开画布、放大、关闭再展开，保留回答、草�
         replying = true
         return reply.promise
       }
-      return '晨雾从山坡缓缓散去，云层间透出第一缕日光。'.repeat(34) + '山谷的光线渐渐明亮。'
+      // Each line wraps in the split pane but fits at full width even without CJK fonts.
+      return 'The morning mist lifts as the first sunlight reaches the valley.  \n'.repeat(16) + '山谷的光线渐渐明亮。'
     }),
   })
 })
@@ -335,15 +336,18 @@ test('右键、双击空白处与「新建节点」按钮打开同一新建菜�
     const box = await pane.boundingBox()
     if (!box) throw new Error('canvas pane is not visible')
     const point = (fx: number, fy: number) => ({ x: box.x + box.width * fx, y: box.y + box.height * fy })
+    // Selecting a new node can pan and zoom the viewport to clear its composer.
+    const viewport = page.locator('.react-flow__viewport')
     const expectCenteredAt = async (selector: string, at: { x: number; y: number }) => {
       const node = page.locator(selector)
-      await expect(node).toHaveCount(1)
-      const rect = await node.boundingBox()
-      expect(rect && Math.abs(rect.x + rect.width / 2 - at.x)).toBeLessThan(48)
-      expect(rect && Math.abs(rect.y + rect.height / 2 - at.y)).toBeLessThan(48)
+      await expect(node).toBeVisible()
+      const center = await canvasPoint(node)
+      expect(Math.abs(center.x - at.x)).toBeLessThan(3)
+      expect(Math.abs(center.y - at.y)).toBeLessThan(3)
     }
 
     const video = point(0.3, 0.35)
+    const videoCenter = await canvasPoint(viewport, video)
     await page.mouse.dblclick(video.x, video.y)
     await expect(items).toHaveCount(kinds.length)
     expect(await items.evaluateAll(elements => elements.map(element => element.getAttribute('data-node-kind')))).toEqual(kinds)
@@ -352,16 +356,17 @@ test('右键、双击空白处与「新建节点」按钮打开同一新建菜�
     await page.screenshot({ path: test.info().outputPath('add-menu-double-click.png') })
     await menu.getByRole('menuitem', { name: /Generate video|生成视频/ }).click()
     await expect(menu).toBeHidden()
-    await expectCenteredAt('.react-flow__node-video_generation', video)
+    await expectCenteredAt('.react-flow__node-video_generation', videoCenter)
     await expect(page.locator('.react-flow__node-video_generation.selected')).toHaveCount(1)
 
     await page.mouse.click(box.x + box.width * 0.04, box.y + box.height * 0.6)
     await expect(page.locator('.react-flow__node.selected')).toHaveCount(0)
     const text = point(0.7, 0.35)
+    const textCenter = await canvasPoint(viewport, text)
     await page.mouse.click(text.x, text.y, { button: 'right' })
     await expect(items).toHaveCount(kinds.length)
     await menu.getByRole('menuitem', { name: /^(Text|文本)/ }).click()
-    await expectCenteredAt('.react-flow__node-text', text)
+    await expectCenteredAt('.react-flow__node-text', textCenter)
 
     await page.getByRole('button', { name: /New node|新建节点/ }).click()
     const picker = page.waitForEvent('filechooser')
@@ -679,7 +684,8 @@ for (const kind of ['image_generation', 'video_generation']) {
       const inputs = page.locator('[data-side="target"]')
       await expect(inputs).toHaveCount(1)
       await expect(page.locator('[data-side="source"]')).toHaveCount(1)
-      await page.locator('[data-handle-id="output"]').hover()
+      // Aim at the visible plus. The 1px anchor can shrink below a pixel after auto-zoom.
+      await page.locator('[data-handle-id="output"]').hover({ position: { x: 18, y: 0 } })
       await page.mouse.down()
       for (const input of await inputs.all()) {
         const box = await input.boundingBox()
