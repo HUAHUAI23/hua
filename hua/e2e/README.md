@@ -21,6 +21,14 @@ source hua/scripts/engineer-env.sh E2 >/dev/null && xvfb-run -a pnpm --filter @h
 
 PR 改动 `hua/packages/client/`、`hua/packages/canvas/`、`hua/packages/agent/`、`hua/bundle/`、`hua/e2e/` 或 `apps/desktop/src/` 时，`.github/workflows/hua-pr-checks.yml` 的 `desktop-e2e` 任务使用 `ci-build` 的构建产物，分 3 片运行全部桌面用例，第 1 片还运行 `test:snapshot` 中 `hua/packages/` 下的回放。结果计入 `ci` 检查，其他 PR 跳过。失败产物名为 `hua-e2e-results-<分片>`。分片按用例划分，因此同一文件的用例不能依赖执行顺序。本地复现某一片：在上面的 `test` 命令后加 `--fully-parallel --shard 1/3`。
 
+隔离云端用例由全量检查单独运行，普通 Playwright 配置和 PR 分片不收集它。Ubuntu 24.04 需安装 PostgreSQL 16（含 `pg_virtualenv`）、Redis、Bun 1.4.3、Xvfb 和 xauth。完成桌面构建后，从仓库根目录运行：
+
+```sh
+source hua/scripts/engineer-env.sh E6 >/dev/null && xvfb-run -a bash hua/e2e/cloud/run.sh
+```
+
+脚本按次创建临时 PostgreSQL 集群和 Redis 实例，在回环端口启动 API、网关、worker 和部署冒烟的模拟短信、支付及厂商，退出时清理。测试使用临时签名密钥和对象存储，无需真实密钥。桌面先以真实模式登录、查看价格、购买会员，核对余额、流水和本机验签目录，断开 API 后创建画布节点。退出登录后重启到回环 BYOK 回放，检查原画布并继续编辑。`cloud-sources` 附件记录三类云端选择按钮的状态，用例尚未覆盖收费调用和视频恢复。
+
 每个用例的输出目录都有 `desktop.log`，记录主进程、Host 和渲染进程的输出。用例失败或即将超时时，`withApp` 另存 `failure.png`。
 
 Linux 使用工作区的 Electron 二进制和已构建的主进程、Host、Web 产物。首次安装 Electron 时需要预先缓存对应版本的发行包。测试运行时不下载浏览器或创作运行时，也不使用真实模型密钥。截图写入 `hua/e2e/.results/`。
