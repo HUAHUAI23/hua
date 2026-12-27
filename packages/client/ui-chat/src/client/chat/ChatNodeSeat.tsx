@@ -49,7 +49,7 @@ function turnOf(node: ChatNode | undefined): number | undefined {
  * only seats whose visibility actually changes.
  */
 export const ChatNodeSeat = memo(function ChatNodeSeat({
-  nodeKey, groupPart, useChatNode, useChatNodeProcess, usePresentation,
+  nodeKey, nodeStore, groupPart, useChatNode, useChatNodeProcess, usePresentation,
   cwd, openFile, inspectCall, inspectRequest, forkAt,
   loadImage, useStore, actions, renderSlot, t, useChatNodeBottom, deferCollapse, useGroupAction,
 }: ChatNodeSeatProps) {
@@ -159,6 +159,17 @@ export const ChatNodeSeat = memo(function ChatNodeSeat({
   // distribute an object containing a union into a union of objects itself.
   const routedOwner = { ...owner, node: routedNode } as RoutedChatNodeOwner
   const flowKey = groupPart === undefined || groupPart === 'response' ? routedNode.key : JSON.stringify([routedNode.key, groupPart])
+  const content = renderSlot('conversation.chat.node', routedOwner, {
+    entryKey: routedNode.kind,
+    hookContext,
+    fallback: (
+      <JsonBlock
+        label={t('message.unknownSurface', { type: routedNode.kind })}
+        payload={routedNode.data}
+        truncatedLabel={truncatedLabel}
+      />
+    ),
+  })
   return (
     <div
       ref={wrapperRef}
@@ -173,16 +184,8 @@ export const ChatNodeSeat = memo(function ChatNodeSeat({
       data-turn-process-member={processMember || undefined}
       data-turn-process-hidden={processHidden || undefined}
     >
-      {renderSlot('conversation.chat.node', routedOwner, {
-        entryKey: routedNode.kind,
-        hookContext,
-        fallback: (
-          <JsonBlock
-            label={t('message.unknownSurface', { type: routedNode.kind })}
-            payload={routedNode.data}
-            truncatedLabel={truncatedLabel}
-          />
-        ),
+      {renderSlot('conversation.chat.presentation', { node: routedNode, nodes: nodeStore }, {
+        entryKey: routedNode.kind, children: content,
       })}
     </div>
   )

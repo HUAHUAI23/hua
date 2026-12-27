@@ -26,6 +26,7 @@ import { useManuscript } from './useManuscript.ts'
 import { useWriting } from './useWriting.ts'
 import { WorkspaceSplit } from './WorkspaceSplit.tsx'
 import { EpisodeActions } from './WorkActions.tsx'
+import { WritingResults, rememberWriting } from './WritingPresentation.tsx'
 import { WritingCard } from './WritingCard.tsx'
 import styles from './workspace.module.css'
 
@@ -115,6 +116,7 @@ export function ScriptDetailShell({
   const [handoffFailed, setHandoffFailed] = useState(false)
   const target = useConversationTarget(dock)
 
+  const currentView = useRef(initialView)
   const sync = useMemo(() => new PlaybookScriptSync({
     transport: {
       read: (id, position) => actions.readScript(id, position),
@@ -125,7 +127,12 @@ export function ScriptDetailShell({
     scope,
     scriptId,
     ...(focus ? { focus } : {}),
+    onFrame: frame => {
+      if (frame.kind === 'run' && frame.event.scriptId === scriptId) rememberWriting(place, frame.event, currentView.current)
+    },
     onView: view => {
+      currentView.current = view
+      if (view.activeRun) rememberWriting(place, view.activeRun, view)
       setSyncedView(view)
       setFocus(previous => previous ?? view.focus)
       syncErrorRef.current = undefined
@@ -135,7 +142,7 @@ export function ScriptDetailShell({
       syncErrorRef.current = error
       setSyncError(error)
     },
-  }), [actions, scope, scriptId])
+  }), [actions, place, scope, scriptId])
 
   useEffect(() => {
     setSyncedView(initialView?.id === scriptId ? initialView : undefined)
@@ -403,7 +410,11 @@ export function ScriptDetailShell({
       >
         <section aria-label={t('conversationHeading')} className={styles.conversation} data-testid="playbooks-conversation-pane"
           {...{ [WRITING_CONVERSATION]: '' }}>
-          <div className={styles.conversationBody}>{conversation}</div>
+          <div className={styles.conversationBody}>
+            <WritingResults value={view && { view, place, t, open: position => { navigate(position); openPanel() } }}>
+              {conversation}
+            </WritingResults>
+          </div>
           {card && (target ? createPortal(card, target.element) : card)}
         </section>
       </WorkspaceSplit>

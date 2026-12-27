@@ -940,3 +940,58 @@ it('replays the recorded chain cost and blockers without a live chain service', 
   expect(view.getByText(/3\/3/)).toBeTruthy()
   expect(remote).not.toHaveBeenCalled()
 })
+
+it('cold-replays writing notices once while keeping other jobs and mixed replies', async () => {
+  stubDomApis()
+  const { canvasId, scope, scriptId, position } = writingTarget
+  const sessionId = SessionId('writing-results')
+  const canvas = { id: canvasId, title: 'Canvas B', projectId: scope.id, sessionId }
+  const chainId = (id: number) => `018f2f4e-7a50-7cc0-8a12-0d8d4ef0b20${String(id)}`
+  const saved = localStorage.getItem('hua.playbooks.place')
+  localStorage.setItem('hua.playbooks.place', JSON.stringify({
+    open: { canvasId, scriptId, title: 'Return', position },
+    writingSteps: Object.fromEntries([2, 3, 4, 6].map(id => [chainId(id), { ...position, scriptId }])),
+    panel: { width: 46, closed: true },
+  }))
+  onTestFinished(() => {
+    if (saved === null) localStorage.removeItem('hua.playbooks.place')
+    else localStorage.setItem('hua.playbooks.place', saved)
+  })
+  const read = async () => ({
+    ok: true, value: {
+      id: scriptId, scope, focus: position, title: 'Return', revision: 2, source: { version: 1 },
+      episodes: [{ episode: 1, title: 'Arrival' }], episodeKeys: [1],
+      method: { name: 'Episodic', stages: [{
+        id: 'drafts', title: 'Drafts', episodic: true, steps: [{ id: 'write', scope: 'episode', title: 'Write' }],
+      }] },
+      stages: [{ stageId: 'drafts', completed: 0, total: 1, batch: { index: 1, from: 1, to: 1 },
+        locked: false, redo: false, resume: position, steps: [{ position, state: 'ready' }] }],
+      activeRun: { id: 'run', position, scriptId, chainRunId: chainId(1), state: 'awaiting_checkpoint' },
+      following: null, checkpoints: [], changes: [], waiting: [], actions: [],
+    },
+  })
+  const { runtime, view } = await mountReplay('writing-results.session.v4.jsonl', sessionId, {
+    canvas: { list: async () => ({ ok: true, value: { items: [canvas], views: [] } }) },
+    canvasLayout: {}, documents: {}, cardTasks: {},
+    chains: { watch: async function* () {
+      yield { run: { id: chainId(1), application: 'playbook', status: 'succeeded' },
+        outcome: { status: 'succeeded', receipts: [], candidate: { chain: 'screenplay', content: 'Arrival draft' } } }
+    } },
+    playbooks: { list: async () => ({ ok: true, value: { items: [] } }), watch: async function* () {}, read },
+  }, true)
+  onTestFinished(() => runtime.dispose())
+  const pane = await view.findByTestId('playbooks-conversation-pane')
+  const chatView = within(pane)
+  await chatView.findByText('Reply 6')
+  await chatView.findByTestId('candidate-excerpt')
+  const results = chatView.getAllByRole('region', { name: 'Writing result' })
+  expect(results.map(el => el.textContent)).toEqual([
+    'Ep 1 · WriteDraft readyOpen draft', 'Ep 1 · WriteWriting failed', 'Ep 1 · WriteWriting cancelled',
+    'Ep 1 · WriteWriting interrupted', 'Ep 1 · WriteDraft ready',
+  ])
+  expect(chatView.queryAllByText(/^Reply /).map(el => el.textContent)).toEqual(['Reply 5', 'Reply 6'])
+  expect(pane.querySelectorAll('[data-turn-trigger]')).toHaveLength(2)
+  expect(view.getByText('Reply 1')).toBeTruthy()
+  fireEvent.click(within(results[0]!).getByRole('button', { name: 'Open draft' }))
+  expect(await view.findByTestId('manuscript-panel')).toBeTruthy()
+})
