@@ -11,6 +11,7 @@ import type { CostEstimate, GenerationService, ValidatedGeneration } from '@hua/
 import { installCanvasSelection } from './canvas-selection.ts'
 import { taskTools, type TaskHandler } from './tasks.ts'
 
+export type { CanvasSelection } from '@hua/canvas/selection'
 export type { CanvasSelectionEvent } from './canvas-selection.ts'
 export type { TaskHandler, TaskReport } from './tasks.ts'
 

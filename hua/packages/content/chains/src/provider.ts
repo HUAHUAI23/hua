@@ -4,6 +4,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { episodeSectionTitle } from '@hua/canvas'
+import type {} from '@hua/canvas/selection'
 import {
   formatChatModelKey,
   LlmModelPricingError,

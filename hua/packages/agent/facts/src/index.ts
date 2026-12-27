@@ -10,6 +10,7 @@ import type { ContextFormed, ContextSnapshotSection, MessageSourceMap, UserMessa
 import type {} from '@deepseek-ai/dsh-token-meter'
 import type { Session, SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import { CanvasError } from '@hua/canvas'
+import type {} from '@hua/canvas/selection'
 import type { CanvasChange, CanvasSnapshot } from '@hua/canvas'
 import { isUuidV7 } from '@hua/ids'
 import Schema from '@deepseek-ai/schemastery'
