@@ -36,7 +36,7 @@ import { createPathPresence, type MentionSessionId } from './path-presence.ts'
 import { fileReferenceRule, folderReferenceRule, mentionPath } from './user-text-rules.ts'
 export type {} from './user-text-rules.ts'
 import type {
-  ClientSessionContext, InputTriggerCrumb, InputTriggerServiceContract, InputTriggerSource,
+  ClientSessionContext, InputTriggerCandidate, InputTriggerCrumb, InputTriggerServiceContract, InputTriggerSource,
 } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import { formatFileMention } from '@deepseek-ai/dsh-file-reference/grammar'
 import type { FileReferenceCandidate } from '@deepseek-ai/dsh-file-reference/types'
@@ -44,6 +44,22 @@ import type { SessionReferenceMentionCandidate } from '@deepseek-ai/dsh-session-
 import { abbreviateHomePath, fileAddressFor, resolveWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
 import { en, ja, es, fr, de, ru, pt, NS, zh, type ReferenceKey } from './locales.ts'
 import { registerReferenceMenu } from './context-menu.ts'
+
+type Rows = readonly InputTriggerCandidate[]
+type Arrange = (rows: Rows, session: ClientSessionContext, workspace: string | undefined, query: string) => Rows | Promise<Rows>
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    referenceCandidates: {
+      /**
+       * Arrange the combined file and session suggestions in registration order.
+       * @param arrange - Returns a reordered subset of the supplied rows.
+       * @returns Disposer removing this contribution.
+       */
+      register(arrange: Arrange): () => void
+    }
+  }
+}
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
   interface SessionReferenceSourceMap {
@@ -88,6 +104,13 @@ export function apply(ctx: ClientContext): void {
     yield ctx.slots.register({
       name: 'conversation.user.text.node', key: 'folder', priority: 100, inject: presenceFor,
     }, FolderReference)
+  })
+  const arrangements = new Set<Arrange>()
+  ctx.provide('referenceCandidates', {
+    register(arrange) {
+      arrangements.add(arrange)
+      return () => { arrangements.delete(arrange) }
+    },
   })
   const source: InputTriggerSource = {
     trigger: '@',
@@ -138,11 +161,17 @@ export function apply(ctx: ClientContext): void {
           ),
         }
       })
-      return [
+      let rows: Rows = [
         ...fileItems.flatMap(candidate => fileCandidate(candidate, quoted === true, withLocation, t)),
         ...sessionRows.filter(item => item.child).map(item => item.row),
         ...sessionRows.filter(item => !item.child).map(item => item.row),
       ]
+      for (const arrange of arrangements) {
+        const next = await arrange(rows, session, sessionDirectory(sessions, session.sessionId), query)
+        signal.throwIfAborted()
+        if (arrangements.has(arrange)) rows = next
+      }
+      return rows
     },
     header(_session: ClientSessionContext, req) {
       return crumbsFor(req.query, req.quoted === true, req.drilled, t)

@@ -55,6 +55,9 @@
       "path": "../../../../packages/client/ui-input-trigger"
     },
     {
+      "path": "../../../../packages/client/ui-reference"
+    },
+    {
       "path": "../../../../packages/client/locale/tsconfig.client.json"
     }
   ]

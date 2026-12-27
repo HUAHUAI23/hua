@@ -1,6 +1,9 @@
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-input-trigger/client'
+import type {} from '@deepseek-ai/dsh-client-ui-reference/client'
+import { Mirror } from './mirror.ts'
+import { arrangeReferences, listMentionDocuments } from './mention-menu.ts'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type {} from '@hua/ui-layout/client'
 import { kitEn, kitZh } from '@hua/ui-kit/client'
@@ -464,7 +467,7 @@ const en = {
   referenceImageDuration: 'Set the duration to 8 seconds to use reference images.',
   needReference: 'Add a reference image, video or audio clip.',
 
-  ambiguousAsset: 'Choose a reference for this shared name', assetPicker: 'Assets', noAssets: 'No matching media yet.', assetsFailed: 'Could not load assets. Try again.',
+  ambiguousAsset: 'Choose a reference for this shared name', nodeSection: 'Canvas nodes', documentSection: 'Documents', storySection: 'Story assets', assetPicker: 'Assets', noAssets: 'No matching media yet.', assetsFailed: 'Could not load assets. Try again.',
   batchActions: 'Batch actions', runSelected: 'Run selected nodes', reorderMedia: 'Drag to reorder or drag away to remove',
   prompt: 'Prompt', model: 'Model', run: 'Run', remove: 'Remove', cancel: 'Cancel',
   invalid: 'Choose a valid PNG, JPEG or WebP image.', submitting: 'Submitting…', cancelling: 'Cancelling…', running: 'Generating…', queued: 'Queued', downloading: 'Preparing result…', cancelled: 'Cancelled', unknown: 'Needs confirmation',
@@ -748,7 +751,7 @@ const zh: Record<keyof typeof en, string> = {
   referenceImageDuration: '使用参考图时，请将时长设为 8 秒',
   needReference: '请添加参考图、视频或音频',
 
-  ambiguousAsset: '素材重名，请选用以下引用', assetPicker: '资产', noAssets: '暂无可用素材', assetsFailed: '加载资产失败，请重试',
+  ambiguousAsset: '素材重名，请选用以下引用', nodeSection: '画布节点', documentSection: '文档', storySection: '故事资产', assetPicker: '资产', noAssets: '暂无可用素材', assetsFailed: '加载资产失败，请重试',
   batchActions: '批量操作', runSelected: '运行选中节点', reorderMedia: '拖动排序，拖远移除',
   prompt: '提示词', model: '模型', run: '运行', remove: '移除', cancel: '取消',
   invalid: '请选择有效的 PNG、JPEG 或 WebP 图片。', submitting: '正在提交…', cancelling: '正在取消…', running: '生成中…', queued: '排队中', downloading: '正在准备结果…', cancelled: '已取消', unknown: '等待确认',
@@ -1156,34 +1159,97 @@ function register(ctx: Context) {
       return { ok: false, reason: 'no-handler' }
     },
   }
+  const findCanvas = async (sessionId: string) =>
+    (await ctx.remote.canvas.list().then(unwrap)).items.find(item => item.sessionId === sessionId)
+  const lookups = new WeakMap<AbortSignal, ReturnType<typeof findCanvas>>()
+  function boundCanvas(sessionId: string, signal: AbortSignal) {
+    const current = lookups.get(signal)
+    if (current) return current
+    const lookup = findCanvas(sessionId)
+    lookups.set(signal, lookup)
+    return lookup
+  }
+  ctx.inject(['referenceCandidates'], scope => {
+    scope.effect(() => scope.referenceCandidates.register(async (rows, session, workspace, query) => {
+      const result = await ctx.remote.canvas.list()
+      const bound = result.ok && result.value.items.some(item => item.sessionId === session.sessionId)
+      return arrangeReferences(rows, workspace, query, bound, result.ok ? result.value.desktopProfileDir : undefined)
+    }), 'ui-canvas: session and file suggestions')
+  })
   ctx.inject(['inputTriggers'], scope => {
+    const t = ctx.locale.bind('huaFlow')
     scope.effect(
-      () => scope.inputTriggers.registerSource(createCanvasNodeTriggerSource()),
+      () => scope.inputTriggers.registerSource(createCanvasNodeTriggerSource({
+        async candidates(session, { query, signal, quoted, drilled }) {
+          if (quoted || drilled) return []
+          const canvas = await boundCanvas(session.sessionId, signal)
+          if (!canvas || signal.aborted) return []
+          const mirror = new Mirror()
+          try {
+            const snapshot = await ctx.remote.canvas.snapshot({ canvasId: canvas.id }, mirror.vector()).then(unwrap)
+            signal.throwIfAborted()
+            return mirror.receive(snapshot, true).nodes.flatMap(({ data }) => {
+              const insert = toCanvasNodeReferenceInsert(data)
+              return insert.label.toLowerCase().includes(query.toLowerCase())
+                ? [{ name: insert.label, section: t('nodeSection'), value: insert.ref }] : []
+            })
+          } finally {
+            mirror.dispose()
+          }
+        },
+      })),
       'ui-canvas: @ canvas node reference source',
     )
     scope.effect(() => scope.inputTriggers.registerSource({
+      name: 'canvasDocument',
+      trigger: '@',
+      order: -10,
+      showGroupTitle: false,
+      async candidates(session, { query, signal, quoted, drilled }) {
+        if (quoted || drilled) return []
+        const canvas = await boundCanvas(session.sessionId, signal)
+        if (!canvas || signal.aborted) return []
+        const docs = await listMentionDocuments(canvas, query, scope =>
+          ctx.remote.documents.list(scope, undefined).then(unwrap))
+        return docs.map(doc => ({
+          name: doc.title, section: t('documentSection'), value: '@[' + doc.title.replace(/[\r\n[\]]/g, ' ') + '](document:' + doc.id + ')',
+        }))
+      },
+      onPick({ candidate }) {
+        const ref = candidate.value
+        if (ref) return { insert: { source: 'canvasDocument', label: candidate.name, ref, clipboardText: ref } }
+      },
+      codec: { clipboardText: ref => ref, serialize: ref => Promise.resolve(ref) },
+    }), 'ui-canvas: @ documents')
+    scope.effect(() => scope.inputTriggers.registerSource({
       name: 'storyMedia',
       trigger: '@',
+      order: -30,
       showGroupTitle: false,
-      async candidates(session, { query, signal }) {
-        const canvas = (await ctx.remote.canvas.list().then(unwrap)).items.find(item => item.sessionId === session.sessionId)
+      async candidates(session, { query, signal, quoted, drilled }) {
+        if (quoted || drilled) return []
+        const canvas = await boundCanvas(session.sessionId, signal)
         if (!canvas || signal.aborted) return []
         const assets = await ctx.remote.storyAssets.list(canvas.projectId
           ? { kind: 'project', id: canvas.projectId } : { kind: 'canvas', id: canvas.id }, undefined).then(unwrap)
-        const t = ctx.locale.bind('huaFlow')
-        const matches = assets.filter(item => item.voiceMediaId || item.videoCount > 0)
+        const rank = { character: 0, scene: 1, prop: 2 }
+        const ordered = [...assets].sort((a, b) => rank[a.type] - rank[b.type])
+        const matches = ordered.filter(item => item.voiceMediaId || item.videoCount > 0)
         const details = await Promise.all(matches.map(item => ctx.remote.storyAssets.get(item.id).then(unwrap)))
-        return details.flatMap(asset => {
+        const entries = ordered.map(asset => ({
+          name: asset.name, section: t('storySection'), value: '@' + asset.refKey,
+        }))
+        return entries.concat(details.flatMap(asset => {
           function reference(mediaId: string, kind: string) {
             const name = asset.name + ' · ' + kind
             const label = name.replace(/[\r\n[\]]/g, ' ')
-            return { name, section: t('assetPicker'), value: '@[' + label + '](asset:' + asset.refKey + ',media:' + mediaId + ')' }
+            return { name, section: t('storySection'), value: '@[' + label + '](asset:' + asset.refKey + ',media:' + mediaId + ')' }
           }
           return [
             ...asset.voices.map((id, i) => reference(id, i === 0 ? t('primaryVoice') : t('voiceLabel') + ' ' + String(i + 1))),
             ...asset.videos.map((video, i) => reference(video.mediaId, t('videoLabel') + ' ' + String(i + 1))),
           ]
-        }).filter(item => item.name.toLowerCase().includes(query.toLowerCase()))
+        })).filter(item => item.name.toLowerCase().includes(query.toLowerCase()))
       },
       onPick({ candidate }) {
         const ref = candidate.value
