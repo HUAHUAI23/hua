@@ -8,7 +8,7 @@
   "artifactName": "hua",
   "byokOnly": true,
   "updatesEnabled": false,
-  "updatePolicyPath": "/v1/client/update-policy",
+  "updatePolicyPath": "/v1/client/latest",
   "assets": {
     "icon": "hua/brand/assets/hua-icon.png",
     "iconSvg": "hua/brand/assets/hua-icon.svg",
