@@ -224,3 +224,4 @@
 | UIR-5 | 画布设置与提示词包 [#1015](https://github.com/HUAHUAI23/hua/issues/1015) | 2 | UIR-2、UIR-4 |
 | UIR-6 | 去掉「文档」入口与「制作」按钮 [#1016](https://github.com/HUAHUAI23/hua/issues/1016) | 2 | UIR-2 |
 | UIR-7 | 其余页面统一新样式 [#1017](https://github.com/HUAHUAI23/hua/issues/1017) | 3 | UIR-1、UIR-6 |
+| UIR-8 | 替换为新标志「四格花」 [#1021](https://github.com/HUAHUAI23/hua/issues/1021) | 1.5 | UIR-1 |
