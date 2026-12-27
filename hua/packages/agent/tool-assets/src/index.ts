@@ -6,17 +6,25 @@ import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import { MediaObjectIdSchema } from '@hua/contracts'
 import { MediaError } from '@hua/media-store'
-import type { AssetInput, AssetScope, ResolvedRef } from '@hua/story-assets'
+import type { AssetId, AssetInput, AssetScope, ResolvedRef } from '@hua/story-assets'
 import { assetNames } from '@hua/story-assets/types'
 import { AssetError } from '@hua/story-assets'
 
+import type { AssetActionsRemote } from '@hua/ui-assets'
 import { registerGeneration } from './generate.ts'
 import { deletionPreview } from './references.ts'
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    assetActionsRemote: Pick<AssetActionsRemote, 'saveVariant' | 'openImageNode'>
+  }
+}
 
 export const name = 'hua-tool-assets'
 export const inject = ['huaTools', 'canvas', 'storyAssets', 'mediaStore', 'documents']
 
-type AssetOperation = 'asset_list' | 'asset_read' | 'create_asset' | 'update_asset' | 'delete_asset' | 'adopt_asset_image' | 'remove_asset_image' | 'asset_attach_image' | 'asset_voice' | 'asset_video'
+type AssetOperation = 'list_reserved_refs' | 'create_variant' | 'update_variant' | 'delete_variant' | 'prepare_asset_node' | 'update_asset_image'
+  | 'asset_list' | 'asset_read' | 'create_asset' | 'update_asset' | 'delete_asset' | 'adopt_asset_image' | 'remove_asset_image' | 'asset_attach_image' | 'asset_voice' | 'asset_video'
 
 class AssetToolError extends HarnessError {
   constructor(override readonly code: string, message: string, options?: ErrorOptions) {
@@ -30,11 +38,19 @@ function agentFor(exec: ToolExecution): Agent {
   throw new AssetToolError('HUA_ASSET_AGENT_REQUIRED', 'Call this tool from an active Hua conversation.')
 }
 
-function scopeFor(ctx: Context, agent: Agent): AssetScope {
+function boundCanvas(ctx: Context, agent: Agent) {
   const canvasId = ctx.canvas.canvasForSession(agent.session.id)
   if (!canvasId) {
     throw new AssetToolError('HUA_ASSET_CANVAS_NOT_BOUND', 'Open a conversation with a bound canvas, then retry.')
   }
+  return canvasId
+}
+
+function scopeFor(ctx: Context, agent: Agent): AssetScope {
+  return canvasScope(ctx, boundCanvas(ctx, agent))
+}
+
+function canvasScope(ctx: Context, canvasId: ReturnType<typeof boundCanvas>): AssetScope {
   const canvas = ctx.canvas.get(canvasId)
   return canvas.projectId
     ? { kind: 'project', id: canvas.projectId }
@@ -267,37 +283,173 @@ export function apply(ctx: Context): void {
   }))
 
   register(defineHuaTool({
-    name: 'delete_asset',
-    description: '删除资产及其状态和图片绑定。先展示引用它的分镜与节点，用户确认后用返回的确认码删除。',
-    hua: draft,
-    parameters: { ref, confirmation: { type: 'string', description: '用户确认影响范围后传回的确认码。' } },
+    name: 'list_reserved_refs',
+    description: '列出当前画布或项目已占用及删除后仍保留的引用键。只读免费。',
+    hua: { sideEffect: 'read', kind: 'instant', requires: ['canvas', 'story-assets'] },
+    parameters: {},
     output: {
       schema: { type: 'object', additionalProperties: false, properties: {
-        deleted: { type: 'boolean', required: true }, summary: { type: 'string', required: true },
-        references: { type: 'array', items: { type: 'string' }, required: true }, confirmation: { type: 'string' },
+        refs: { type: 'array', required: true, items: { type: 'string' } },
       } },
-      render: (_args, value) => huaToolText(value.summary),
+      render: (_args, value) => huaToolText(JSON.stringify(value.refs)),
     },
-    execute(args, exec) {
+    execute(_args, exec) {
       try {
-        const scope = scopeFor(ctx, agentFor(exec))
-        const asset = ctx.storyAssets.get(assetId(ctx, scope, args.ref))
-        const { token, references } = deletionPreview(ctx, asset)
-        if (token !== args.confirmation) {
-          const summary = [`将删除「${asset.name}」及其状态和图片绑定。`,
-            ...(references.length ? references : ['未找到引用分镜或节点。']),
-            `请告知用户影响范围，确认后传入 confirmation=${token}。`].join('\n')
-          return Promise.resolve({ deleted: false, confirmation: token, references, summary })
-        }
-        ctx.storyAssets.delete(asset.id)
-        return Promise.resolve({ deleted: true, references, summary: `已删除「${asset.name}」。` })
+        return Promise.resolve({ refs: [...ctx.storyAssets.reservedRefs(scopeFor(ctx, agentFor(exec)))] })
       } catch (error) {
-        throw serviceFailure(error, 'delete_asset')
+        throw serviceFailure(error, 'list_reserved_refs')
       }
     },
   }))
 
+  const variantRef = { ...ref, description: 'asset_read 返回的非默认状态引用。' } as const
+  function variantFor(scope: AssetScope, key: string) {
+    const target = resolve(ctx, scope, key)
+    if (target.kind !== 'variant') throw new AssetToolError('HUA_ASSET_REF_INVALID', '请用 asset_read 获取状态引用。')
+    const asset = ctx.storyAssets.get(target.assetId)
+    const variant = asset.variants.find(item => item.id === target.variantId)
+    if (!variant || variant.id === asset.defaultVariantId) {
+      throw new AssetToolError('HUA_ASSET_CONFLICT', '请选择仍存在的非默认状态。')
+    }
+    return { asset, variant }
+  }
+
+  const confirmation = { type: 'string', description: '用户确认影响范围后传回的确认码。' } as const
+  const deletionOutput = {
+    schema: { type: 'object', additionalProperties: false, properties: {
+      deleted: { type: 'boolean', required: true }, summary: { type: 'string', required: true },
+      references: { type: 'array', items: { type: 'string' }, required: true }, confirmation: { type: 'string' },
+    } },
+    render: (_args: object, value: { summary: string }) => huaToolText(value.summary),
+  } as const
+  function remove(operation: 'delete_asset' | 'delete_variant') {
+    return (args: { ref: string; confirmation?: string }, exec: ToolExecution) => {
+      try {
+        const scope = scopeFor(ctx, agentFor(exec))
+        const { asset, variant } = operation === 'delete_variant'
+          ? variantFor(scope, args.ref)
+          : { asset: ctx.storyAssets.get(assetId(ctx, scope, args.ref)), variant: undefined }
+        if (variant && asset.variants.some(item => item.inheritsFromVariantId === variant.id)) {
+          throw new AssetToolError('HUA_ASSET_CONFLICT', '其他状态仍继承此状态，无法删除。')
+        }
+        const { token, references } = deletionPreview(ctx, asset, variant)
+        const label = variant ? `「${asset.name}」的状态「${variant.title}」(${variant.refKey})` : `「${asset.name}」`
+        if (token !== args.confirmation) {
+          const impact = variant ? `及其 ${asset.images.filter(image => image.variantId === variant.id).length} 张图片绑定` : '及其状态和图片绑定'
+          const summary = [`将删除${label}${impact}。`,
+            ...(references.length ? references : ['未找到引用分镜或节点。']),
+            `请告知用户影响范围，确认后传入 confirmation=${token}。`].join('\n')
+          return Promise.resolve({ deleted: false, confirmation: token, references, summary })
+        }
+        if (variant) ctx.storyAssets.deleteVariant(variant.id)
+        else ctx.storyAssets.delete(asset.id)
+        return Promise.resolve({ deleted: true, references, summary: `已删除${label}。` })
+      } catch (error) {
+        throw serviceFailure(error, operation)
+      }
+    }
+  }
+  register(defineHuaTool({
+    name: 'delete_asset',
+    description: '删除资产及其状态和图片绑定。先展示引用它的分镜与节点，用户确认后用返回的确认码删除。',
+    hua: draft, parameters: { ref, confirmation }, output: deletionOutput, execute: remove('delete_asset'),
+  }))
+  register(defineHuaTool({
+    name: 'delete_variant',
+    description: '删除非默认状态和图片绑定。先展示受影响的分镜与节点，用户确认后用返回的确认码删除。',
+    hua: draft, parameters: { ref: variantRef, confirmation }, output: deletionOutput, execute: remove('delete_variant'),
+  }))
+
+  const text = { type: 'string', required: true } as const
+  ctx.inject(['assetActionsRemote'], host => {
+    const variantOutput = {
+      schema: { type: 'object', additionalProperties: false, properties: { ref: text, stateKey: text, title: text } },
+      render: (_args: object, value: { ref: string; title: string }) => huaToolText(`已保存状态「${value.title}」 ${value.ref}。`),
+    } as const
+    function savedVariant(id: AssetId, stateKey: string) {
+      const saved = host.storyAssets.get(id).variants.find(item => item.stateKey === stateKey)
+      if (!saved) throw new AssetToolError('HUA_ASSET_CONFLICT', '请用 asset_read 核对保存结果。')
+      return { ref: saved.refKey, stateKey, title: saved.title }
+    }
+    host.huaTools.register(defineHuaTool({
+      name: 'create_variant',
+      description: '为资产新增状态。stateKey 是唯一且固定的状态键，title 是显示标题，如「少年」。',
+      hua: draft, parameters: { ref, stateKey: text, title: text }, output: variantOutput,
+      execute(args, exec) {
+        try {
+          const id = assetId(host, scopeFor(host, agentFor(exec)), args.ref)
+          const stateKey = args.stateKey.normalize('NFKC').trim()
+          host.assetActionsRemote.saveVariant({ assetId: id, mode: 'create', variant: { stateKey, title: args.title } })
+          return Promise.resolve(savedVariant(id, stateKey))
+        } catch (error) {
+          throw serviceFailure(error, 'create_variant')
+        }
+      },
+    }))
+    host.huaTools.register(defineHuaTool({
+      name: 'update_variant',
+      description: '按非默认状态引用修改标题，保留状态键与图片绑定。',
+      hua: draft, parameters: { ref: variantRef, title: text }, output: variantOutput,
+      execute(args, exec) {
+        try {
+          const { asset, variant } = variantFor(scopeFor(host, agentFor(exec)), args.ref)
+          host.assetActionsRemote.saveVariant({
+            assetId: asset.id, mode: 'edit', variantId: variant.id,
+            variant: { stateKey: variant.stateKey, title: args.title },
+          })
+          return Promise.resolve(savedVariant(asset.id, variant.stateKey))
+        } catch (error) {
+          throw serviceFailure(error, 'update_variant')
+        }
+      },
+    }))
+    host.huaTools.register(defineHuaTool({
+      name: 'prepare_asset_node',
+      description: '在当前画布定位或新建预填的图片生成节点。提供资产或状态引用。不会发起生成或收费。',
+      hua: { ...draft, produces: ['canvas'] },
+      parameters: { ref: { ...ref, description: '资产或状态引用。' } },
+      output: {
+        schema: { type: 'object', additionalProperties: false, properties: {
+          canvasId: text, nodeId: text, created: { type: 'boolean', required: true },
+        } },
+        render: (_args, value) => huaToolText(JSON.stringify(value)),
+      },
+      execute(args, exec) {
+        try {
+          const canvasId = boundCanvas(host, agentFor(exec))
+          const target = resolve(host, canvasScope(host, canvasId), args.ref)
+          if (target.kind === 'image') throw new AssetToolError('HUA_ASSET_REF_INVALID', '请传入资产或状态引用。')
+          return Promise.resolve(host.assetActionsRemote.openImageNode({
+            canvasId, assetId: target.assetId,
+            ...(target.kind === 'variant' && { variantId: target.variantId }),
+          }))
+        } catch (error) {
+          throw serviceFailure(error, 'prepare_asset_node')
+        }
+      },
+    }))
+  })
+
   const imageWrite = { ...draft, produces: ['story-asset-image'] } as const
+  register(defineHuaTool({
+    name: 'update_asset_image',
+    description: '按图片引用修改说明，空字符串清除说明。不会切换主图。',
+    hua: imageWrite, parameters: { ref: { ...ref, description: 'asset_read 返回的图片引用。' }, caption: text },
+    output: {
+      schema: { type: 'object', additionalProperties: false, properties: { ref: text, isPrimary: { type: 'boolean', required: true } } },
+      render: (_args, value) => huaToolText(`已更新图片 ${value.ref} 的说明。`),
+    },
+    execute(args, exec) {
+      try {
+        const target = resolve(ctx, scopeFor(ctx, agentFor(exec)), args.ref)
+        if (target.kind !== 'image') throw new AssetToolError('HUA_ASSET_REF_INVALID', '请用 asset_read 获取图片引用。')
+        const image = ctx.storyAssets.updateImage(target.imageId, { caption: args.caption || null })
+        return Promise.resolve({ ref: image.refKey, isPrimary: image.isPrimary })
+      } catch (error) {
+        throw serviceFailure(error, 'update_asset_image')
+      }
+    },
+  }))
   function imageChange(operation: 'adopt_asset_image' | 'remove_asset_image') {
     const adopt = operation === 'adopt_asset_image'
     return {

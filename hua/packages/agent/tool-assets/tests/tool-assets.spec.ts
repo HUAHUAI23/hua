@@ -13,6 +13,7 @@ import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId, newProjectId, n
 import { MediaError, type MediaObject, type MediaStoreHost } from '@hua/media-store'
 import { AssetError, createFakeStoryAssets, StoryAssetsController, type AssetScope } from '@hua/story-assets'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { AssetActionsRemote } from '@hua/ui-assets'
 import * as plugin from '../src/index.ts'
 
 const sessionId = SessionId('asset-tools-session')
@@ -52,6 +53,7 @@ async function setup(scope: AssetScope = { kind: 'canvas', id: newCanvasId() }) 
   ctx.provide('documents', createFakeDocuments())
   ctx.provide('canvas', canvas)
   ctx.provide('storyAssets', storyAssets)
+  const actions = new AssetActionsRemote(ctx)
   const registration = ctx.plugin(plugin)
   await registration
   const harness = await mountAgentLoopTestHarness(ctx)
@@ -59,7 +61,7 @@ async function setup(scope: AssetScope = { kind: 'canvas', id: newCanvasId() }) 
   const invoke = (name: string, args: object) => executeModelToolFixture(ctx, {
     name, agent, callId, arguments: args, signal: new AbortController().signal,
   })
-  return { ctx, canvas, storyAssets, getMedia, registration, agent, invoke, scope }
+  return { ctx, actions, canvas, storyAssets, getMedia, registration, agent, invoke, scope }
 }
 
 afterEach(() => vi.restoreAllMocks())
@@ -341,4 +343,66 @@ describe('story asset tools', () => {
     await checkFailure(image.id)
     expect(addImage).toHaveBeenCalledOnce()
   })
+})
+
+it('uses Host variant keys, protects the default and refreshes deletion previews for the selected state only', async () => {
+  const { ctx, storyAssets, canvas, scope, invoke } = await setup()
+  const asset = storyAssets.upsert(scope, { name: '林花', type: 'character' }, { author: 'person' })
+  const create = { ref: asset.refKey, stateKey: 'young', title: '少年' }
+  const created = await invoke('create_variant', create)
+  expect(created.isError).toBe(false)
+  const [base, young] = storyAssets.get(asset.id).variants
+  if (!base || !young) throw new Error('Expected two states')
+  const ref = young.refKey
+  expect(created.value).toMatchObject({ ref })
+  expect((await invoke('create_variant', { ...create, stateKey: ' young ', title: '重复' })).error?.info?.code).toBe('HUA_ASSET_CONFLICT')
+  expect((await invoke('delete_variant', { ref: base.refKey })).isError).toBe(true)
+  expect((await invoke('update_variant', { ref, title: '受伤' })).value).toEqual({ ref, stateKey: 'young', title: '受伤' })
+  expect(storyAssets.get(asset.id).variants[1]).toEqual({ ...young, title: '受伤' })
+  const image = storyAssets.addImage(young.id, newMediaObjectId())
+  canvas.read.mockReturnValue({ nodes: [] })
+  const addDoc = (title: string, key: string) => ctx.documents.create(scope, {
+    kind: 'storyboard', title, author: 'person', content: '@' + key,
+  })
+  addDoc('默认', base.refKey)
+  addDoc('状态', ref)
+  const preview = await invoke('delete_variant', { ref })
+  expect(preview.value).toMatchObject({ deleted: false, references: [expect.stringContaining('状态')] })
+  addDoc('配图', image.refKey)
+  const confirm = (value: unknown) => invoke('delete_variant', { ref, confirmation: (value as { confirmation: string }).confirmation })
+  const changed = await confirm(preview.value)
+  expect(changed.value).toMatchObject({ deleted: false })
+  expect(JSON.stringify(changed.value)).toContain('配图')
+  expect((await confirm(changed.value)).value).toMatchObject({ deleted: true })
+  expect(storyAssets.get(asset.id)).toMatchObject({ variants: [base], images: [] })
+  storyAssets.upsert({ kind: 'canvas', id: newCanvasId() }, { type: 'prop', name: 'other' }, { author: 'person' })
+  const reserved = await invoke('list_reserved_refs', {})
+  expect(reserved.value).toEqual({ refs: storyAssets.reservedRefs(scope) })
+  expect(storyAssets.reservedRefs(scope)).toEqual(expect.arrayContaining([ref, image.refKey]))
+})
+
+it('edits only the caption and reuses the Host prefilled node without a generation service', async () => {
+  const { storyAssets, canvas, scope, invoke } = await setup()
+  const asset = storyAssets.upsert(scope, {
+    name: '林花', type: 'character', description: '蓝衣', variants: [{ stateKey: 'young', title: '少年' }],
+  }, { author: 'person' })
+  const young = storyAssets.get(asset.id).variants[1]!
+  const primary = storyAssets.addImage(young.id, newMediaObjectId(), { isPrimary: true })
+  const image = storyAssets.addImage(young.id, newMediaObjectId(), { isPrimary: false })
+  const ref = image.refKey
+  expect((await invoke('update_asset_image', { ref, caption: '侧面' })).value).toEqual({ ref, isPrimary: false })
+  expect(storyAssets.get(asset.id).images).toEqual([primary, { ...image, caption: '侧面' }])
+  await invoke('update_asset_image', { ref, caption: '' })
+  expect(storyAssets.get(asset.id).images[1]?.caption).toBeNull()
+  const nodeId = newNodeId()
+  const canvasId = canvas.canvasForSession(sessionId)
+  canvas.read.mockReturnValue({ nodes: [] })
+  canvas.apply.mockReturnValue({ created: { 'asset-image-node': nodeId } })
+  const prepare = () => invoke('prepare_asset_node', { ref: young.refKey })
+  expect((await prepare()).value).toEqual({ canvasId, nodeId, created: true })
+  const prompt = `@${young.refKey} 蓝衣`
+  expect(canvas.apply.mock.calls[0]?.[1]).toMatchObject([{ op: 'add_node', node: { nodeType: 'image_generation', prompt } }])
+  canvas.read.mockReturnValue({ nodes: [{ id: nodeId, data: { nodeType: 'image_generation', prompt } }] })
+  expect((await prepare()).value).toEqual({ canvasId, nodeId, created: false })
+  expect(canvas.apply).toHaveBeenCalledTimes(1)
 })

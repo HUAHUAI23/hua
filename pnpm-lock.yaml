@@ -2318,6 +2318,9 @@ importers:
       '@hua/story-assets':
         specifier: workspace:~
         version: link:../../content/story-assets
+      '@hua/ui-assets':
+        specifier: workspace:~
+        version: link:../../client/ui-assets
       '@types/big.js':
         specifier: ^6.2.2
         version: 6.2.2

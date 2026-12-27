@@ -51,6 +51,7 @@
     "@hua/ids": "workspace:~",
     "@hua/media-store": "workspace:~",
     "@hua/story-assets": "workspace:~",
+    "@hua/ui-assets": "workspace:~",
     "@types/big.js": "^6.2.2"
   },
   "files": ["lib/index.js", "lib/types/**/*.js", "lib/types/**/*.d.ts", "src"]
