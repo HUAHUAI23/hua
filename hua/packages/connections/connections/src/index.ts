@@ -136,6 +136,8 @@ export type ConnectionHealth = 'healthy' | 'degraded' | 'open' | 'half_open'
 export interface ConnectionHealthEvent {
   readonly connectionId: ConnectionId
   readonly state: ConnectionHealth
+  /** Updated public model IDs when a cloud connection changes availability. */
+  readonly cloudModels?: readonly string[]
   readonly errorCode?: GenerationErrorCode
 }
 
@@ -143,6 +145,8 @@ export interface ConnectionHealthEvent {
 export interface ConnectionHealthUpdate {
   readonly connectionId: string
   readonly state: ConnectionHealth
+  /** Updated public model IDs when a cloud connection changes availability. */
+  readonly cloudModels?: readonly string[]
   readonly errorCode?: GenerationErrorCode
 }
 
@@ -355,7 +359,9 @@ export class ConnectionSelector {
     this.#resetRotation(previous.record)
     this.#resetRotation(entry.record)
     Object.assign(previous, entry)
-    if (changed) this.#notify?.({ connectionId: key, state: entry.record.health })
+    if (entry.record.source === 'cloud') {
+      this.#notify?.({ connectionId: key, state: entry.record.health, cloudModels: entry.record.models })
+    } else if (changed) this.#notify?.({ connectionId: key, state: entry.record.health })
   }
 
   /** Remove one connection and notify provider-route consumers. */
@@ -564,7 +570,7 @@ declare module '@deepseek-ai/cordis' {
   interface Context { connections: ConnectionsService }
   interface Events {
     /**
-     * The connection changed health state.
+     * The connection changed health state or cloud model availability.
      * @mode emit
      * @param event Connection identity, new state and optional generation error code.
      */
@@ -786,7 +792,7 @@ export class ConnectionsRemoteController extends TypertRemoteService {
   }
 
   /**
-   * Subscribe to live `hua/generation/connection-health` state transitions.
+   * Subscribe to live connection health and cloud model availability.
    * @param signal - Remote subscriber lifetime.
    * @returns Future connection health updates in emit order until disconnect or plugin disposal.
    */
@@ -800,6 +806,7 @@ export class ConnectionsRemoteController extends TypertRemoteService {
       pending.push({
         connectionId: String(event.connectionId),
         state: event.state,
+        ...(event.cloudModels && { cloudModels: event.cloudModels }),
         ...(event.errorCode === undefined ? {} : { errorCode: event.errorCode }),
       })
       ready.resolve()

@@ -182,6 +182,20 @@ it('blocks unsupported and local URL targets without contacting a server', async
   }
 })
 
+it('limits local cloud imports to the approved origin without headers or redirects', async () => {
+  const { store, bytes } = await fixture()
+  const cloudLoopbackOrigin = 'http://127.0.0.1:9000'
+  const options = { purpose: 'generation_output', cloudLoopbackOrigin, maxRedirects: 0 } as const
+  const url = cloudLoopbackOrigin + '/media'
+  const blocked = { code: 'HUA_MEDIA_REMOTE_URL_BLOCKED' }
+  await expect(store.importUrl('http://127.0.0.1:9001/media', options)).rejects.toMatchObject(blocked)
+  await expect(store.importUrl(url, { ...options, headers: {} })).rejects.toMatchObject(blocked)
+  await expect(store.importUrl(url, { ...options, maxRedirects: 1 })).rejects.toMatchObject(blocked)
+  await expect(store.importUrl(url, { ...options, ...upload })).rejects.toMatchObject(blocked)
+  reply(200, { 'content-type': 'image/png' }, bytes)
+  await expect(store.importUrl(url, options)).resolves.toMatchObject({ mime: 'image/png' })
+})
+
 it('never overwrites a conflicting original with the same byte length', async () => {
   const { store, home, database, file, bytes } = await fixture()
   const { id } = await store.importFile(file, upload)

@@ -434,11 +434,11 @@ Source: [`hua/packages/generation/gen-tasks/src/index.ts`](../../hua/packages/ge
 
 #### `hua/generation/connection-health` — emit
 
-The connection changed health state.
+The connection changed health state or cloud model availability.
 
 ```ts cordis-catalog
 /**
- * The connection changed health state.
+ * The connection changed health state or cloud model availability.
  * @mode emit
  * @param event Connection identity, new state and optional generation error code.
  */

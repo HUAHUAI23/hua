@@ -8,6 +8,7 @@ import { uuidv7 } from '@hua/ids'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import * as entitlement from '../src/index.ts'
 import type { CatalogKind } from '../src/catalog.ts'
+import { createFakeAccount } from './account-fixture.ts'
 
 const API_BASE_URL = 'https://api.example.test'
 const CDN_ORIGIN = 'https://cdn.example.test'
@@ -59,6 +60,7 @@ async function setup(options: {
   kinds?: readonly CatalogKind[]
   maxArtifactBytes?: number
   pollIntervalMs?: number
+  now?: () => number
   validateArtifact?: (kind: CatalogKind, data: unknown) => boolean
   fetchHandler?: (url: string, init?: RequestInit) => Promise<Response>
 } = {}) {
@@ -98,7 +100,7 @@ async function setup(options: {
       clientPlatform: 'linux',
       keysFor: env => env === API_BASE_URL ? keys : new Map(),
       fetchImpl,
-      now: () => now,
+      now: options.now ?? (() => now),
       ...(options.maxArtifactBytes !== undefined ? { maxArtifactBytes: options.maxArtifactBytes } : {}),
       ...(options.pollIntervalMs !== undefined ? { pollIntervalMs: options.pollIntervalMs } : {}),
       ...(options.validateArtifact !== undefined ? { validateArtifact: options.validateArtifact } : {}),
@@ -108,6 +110,7 @@ async function setup(options: {
   const rows = () => database.read(tx => tx.all('SELECT * FROM cloud_cache'))
   const cache = createCache()
   return {
+    ctx,
     database,
     path,
     primary,
@@ -156,6 +159,130 @@ it('verifies the release sample that Cloud API publishes byte for byte', async (
     models: [{ id: 'sample', name: '示例模型' }],
   })
   expect(entitlement.verifyCatalogArtifactText(sample.artifact + ' ', manifest, 1024)).toBeNull()
+})
+
+it('notifies watchers at the freshness deadline even when the next sync is unavailable', async () => {
+  const env = await setup({ pollIntervalMs: 1000 })
+  const controller = new AbortController()
+  vi.useFakeTimers()
+  try {
+    await env.cache.sync(controller.signal)
+    const stream = env.cache.watch(controller.signal)[Symbol.asyncIterator]()
+    expect((await stream.next()).value).toMatchObject({ current: true })
+    const expired = stream.next()
+    env.setTime(1_800_000_002_000)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect((await expired).value).toMatchObject({ current: false })
+    controller.abort()
+    await stream.return?.()
+  } finally {
+    env.cache.stop()
+    vi.useRealTimers()
+  }
+})
+
+it('keeps the catalog current through a failed six-hour poll and retries when the network returns', async () => {
+  let online = true
+  const env = await setup({
+    now: () => Date.now(),
+    fetchHandler: async () => {
+      if (!online) throw new Error('offline')
+      return Response.json({ items: [] })
+    },
+  })
+  vi.useFakeTimers()
+  try {
+    env.cache.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(env.cache.getState().current).toBe(true)
+    online = false
+    await vi.advanceTimersByTimeAsync(6 * 60 * 60 * 1000)
+    expect(env.calls).toHaveLength(2)
+    expect(env.cache.getState()).toMatchObject({ current: true, error: 'HUA_CATALOG_UNAVAILABLE' })
+    online = true
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(env.calls).toHaveLength(3)
+    expect(env.cache.getState()).toMatchObject({ current: true, error: null })
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(env.calls).toHaveLength(3)
+    expect(env.cache.getState().current).toBe(true)
+  } finally {
+    env.cache.stop()
+    vi.useRealTimers()
+  }
+})
+
+it('checks an expired catalog within a minute after sleep even if timers were suspended', async () => {
+  const env = await setup({ now: () => Date.now() })
+  vi.useFakeTimers()
+  try {
+    env.cache.start()
+    await vi.advanceTimersByTimeAsync(0)
+    vi.setSystemTime(Date.now() + 8 * 60 * 60 * 1000)
+    expect(env.cache.getState().current).toBe(false)
+    expect(env.calls).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(env.calls).toHaveLength(2)
+    expect(env.cache.getState().current).toBe(true)
+  } finally {
+    env.cache.stop()
+    vi.useRealTimers()
+  }
+})
+
+it('expires during an outage, retries at the deadline and stops retrying on disposal', async () => {
+  let online = true
+  const env = await setup({
+    now: () => Date.now(),
+    pollIntervalMs: 90_000,
+    fetchHandler: async () => new Response('{"items":[]}', { status: online ? 200 : 503 }),
+  })
+  vi.useFakeTimers()
+  try {
+    env.cache.start()
+    await vi.advanceTimersByTimeAsync(0)
+    online = false
+    await vi.advanceTimersByTimeAsync(179_999)
+    expect(env.cache.getState().current).toBe(true)
+    expect(env.calls).toHaveLength(3)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(env.cache.getState().current).toBe(false)
+    expect(env.calls).toHaveLength(4)
+    online = true
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(env.cache.getState().current).toBe(true)
+    env.cache.stop()
+    await vi.advanceTimersByTimeAsync(180_000)
+    expect(env.calls).toHaveLength(5)
+  } finally {
+    env.cache.stop()
+    vi.useRealTimers()
+  }
+})
+
+it('checks the public catalog on sign-in and reconnect without waiting for a retry timer', async () => {
+  let online = false
+  const env = await setup({
+    fetchHandler: async () => new Response('{"items":[]}', { status: online ? 200 : 503 }),
+  })
+  const fake = createFakeAccount(async () => new Response(null, { status: 403 }))
+  const service = new entitlement.CloudEntitlements(env.ctx, {
+    db: env.database, account: fake.account, keysFor: () => new Map(), catalog: env.cache,
+  })
+  try {
+    env.cache.start()
+    await vi.waitFor(() => { expect(env.cache.getState().error).toBe('HUA_CATALOG_UNAVAILABLE') })
+    online = true
+    fake.signIn()
+    await vi.waitFor(() => { expect(env.cache.getState().current).toBe(true) })
+    fake.goOffline()
+    await vi.waitFor(() => { expect(service.getState().offline).toBe(true) })
+    expect(env.calls).toHaveLength(2)
+    fake.signIn()
+    await vi.waitFor(() => { expect(env.calls).toHaveLength(3) })
+  } finally {
+    env.cache.stop()
+  }
 })
 
 it('syncs models and pricing incrementally, omits Bearer auth, persists in cloud_cache, and reloads offline', async () => {
@@ -216,9 +343,13 @@ it('syncs models and pricing incrementally, omits Bearer auth, persists in cloud
   expect(second.entries.pricing?.data).toEqual({ rules: [{ id: 'r1' }] })
   expect(env.calls.find(c => c.url.includes('since=2'))).toBeDefined()
 
-  // Empty response keeps trusted cache intact.
+  // An unchanged cursor also renews freshness without rewriting the artifact.
+  env.setTime(1_800_000_005_000 + 7 * 60 * 60 * 1000)
+  expect(env.cache.getState().current).toBe(false)
   nextItems = []
   const unchanged = await env.cache.sync(new AbortController().signal)
+  expect(unchanged.current).toBe(true)
+  expect(unchanged.updatedAt).toBe(second.updatedAt)
   expect(unchanged.cursor).toBe('5')
   expect(unchanged.error).toBeNull()
 
@@ -547,6 +678,7 @@ it('coalesces concurrent syncs, isolates caller cancellation, validates custom a
     const dispose = env.cache.start()
     await vi.advanceTimersByTimeAsync(0)
     expect(latestCalls).toBe(2)
+    env.setTime(1_800_000_001_000)
     await vi.advanceTimersByTimeAsync(1000)
     expect(latestCalls).toBe(3)
     dispose()

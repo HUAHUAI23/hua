@@ -70,6 +70,8 @@ export interface ImportUrlOptions extends ImportOptions {
   headers?: Readonly<Record<string, string>>
   /** Overrides the Host redirect limit. Zero keeps the request on the supplied host. */
   maxRedirects?: number
+  /** Exact loopback origin approved by the development cloud route for a redirect-free output download. */
+  cloudLoopbackOrigin?: string
   /** Promised content. A mismatch fails as HUA_MEDIA_REMOTE_FETCH_FAILED before anything is published. */
   expected?: Readonly<{ sha256?: string; bytes?: number; mime?: string }>
 }

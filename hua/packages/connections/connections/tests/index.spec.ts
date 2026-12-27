@@ -409,12 +409,14 @@ describe('connection health', () => {
     const second = stream.next()
     ctx.emit('hua/generation/connection-health', {
       connectionId: targetId,
+      cloudModels: [],
       state: 'healthy',
     })
     expect(await second).toEqual({
       done: false,
       value: {
         connectionId: String(targetId),
+        cloudModels: [],
         state: 'healthy',
       },
     })

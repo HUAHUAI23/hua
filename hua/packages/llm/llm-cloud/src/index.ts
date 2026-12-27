@@ -41,6 +41,7 @@ import {
 import { FakeConnectionsService, followCloudModels, type CloudCatalogSource, type ConnectionsService } from '@hua/connections'
 import type { CloudBillingChangedEvent } from '@hua/entitlement'
 import { uuidv7 } from '@hua/ids'
+import { bindProductCatalog } from './product-catalog.ts'
 import { readCloudLlmModels } from './catalog.ts'
 import {
   createFakeCloudChatBundle,
@@ -487,9 +488,11 @@ export const name = 'hua-llm-cloud'
 /** 依赖 `llm`、`huaAccount` 与 `connections` 服务。 */
 export const inject = ['llm', 'huaAccount', 'connections']
 
-/** 装配方传入的依赖，不来自 profile 文件。 */
+/** 云端对话配置。 */
 export interface Config {
-  /** 已验签的模型目录，与 `provideCloudConnections` 使用同一份。真实模式必填，mock 模式忽略。 */
+  /** 产品 profile 由 Host 提供目录并注册三类连接。 */
+  readonly useHostCatalog?: boolean
+  /** 独立装配时由调用方提供已验签的模型目录。 */
   readonly catalog?: CloudCatalogSource
   /** 结果未知时按键查账的次数与退避，缺省见 {@link DEFAULT_CHAT_LOOKUP_POLICY}。 */
   readonly lookup?: Partial<ChatLookupPolicy>
@@ -509,9 +512,9 @@ export function apply(ctx: Context, config: Config = {}): void {
       resolveImageAttachmentAccess(attachments, path => ctx.get('fs')?.processPathFromHostPath(path), ref),
   }
   const lookup = config.lookup === undefined ? {} : { lookup: config.lookup }
-  const register = (adapter: CloudLlmAdapter): void => {
-    ctx.effect(() => {
-      const unregister = ctx.llm.registerAdapter([HUA_CLOUD_LLM_PROVIDER], adapter)
+  const register = (adapter: CloudLlmAdapter, scope = ctx): void => {
+    scope.effect(() => {
+      const unregister = scope.llm.registerAdapter([HUA_CLOUD_LLM_PROVIDER], adapter)
       return async () => {
         unregister()
         await adapter.dispose()
@@ -520,6 +523,17 @@ export function apply(ctx: Context, config: Config = {}): void {
   }
   if (process.env.HUA_MODEL_MODE !== 'real') {
     register(createFakeCloudLlmSetup({ ...host, ...lookup }).adapter)
+    return
+  }
+  if (config.useHostCatalog) {
+    ctx.inject(['huaCatalog'], child => {
+      const catalog = child.huaCatalog
+      if (!catalog) throw new TypeError('hua-llm-cloud requires the verified model catalog in real mode')
+      const listCatalogModels = bindProductCatalog(child, catalog)
+      register(new CloudLlmAdapter({
+        account: child.huaAccount, connections: child.connections, listCatalogModels, ...host, ...lookup,
+      }), child)
+    })
     return
   }
   const { catalog } = config
