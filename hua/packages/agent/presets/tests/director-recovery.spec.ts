@@ -668,46 +668,67 @@ for (const caller of createGoogleGenaiImageCallers()) {
     { name: 'image inside a filtered result', entries: [filteredImage] },
     { name: 'only filtered candidates', entries: [filtered, filtered] },
   ])(`blocks retry_task before approval for ${spec.displayName} with $name`, async ({ entries }) => {
-    await checkHttpRetry(spec, caller, JSON.stringify({ [results]: entries }), false, entries.length)
+    await checkHttpRetry(spec, caller, JSON.stringify({ [results]: entries }), false, { count: entries.length })
   })
   it(`allows approval for a whole-request rejection from ${spec.displayName}`, async () => {
     const rejection = imagen ? { error: imagenError } : { promptFeedback: { blockReason: 'SAFETY' } }
-    await checkHttpRetry(spec, caller, JSON.stringify(rejection), true, 2)
+    await checkHttpRetry(spec, caller, JSON.stringify(rejection), true, { count: 2 })
   })
 }
 
 const seedreamError = { code: 'OutputImageSensitiveContentDetected' }
 for (const spec of VOLCENGINE_SEEDREAM_SPECS) {
+  const caller = createVolcengineArkSeedreamCallers().find(item => item.key === spec.key)
+  assert.isDefined(caller)
   it.each([
     { body: '{"data":', retry: false },
     { body: '{"data":[]}', retry: false },
     { body: '{"data":[{"url":"http://fake.invalid/image.png"}]}', retry: false },
     { body: '{"error":{}}', retry: false },
-    {
-      body: JSON.stringify({
-        error: seedreamError, data: [{ url: 'https://cdn.example.test/outputs/a.png' }], usage: { generated_images: 1 },
-      }),
-      retry: false,
-    },
     { body: JSON.stringify({ error: seedreamError, data: [{ b64_json: imagenOutput.bytesBase64Encoded }] }), retry: false },
     { body: JSON.stringify({ error: seedreamError, usage: { generated_images: 1 } }), retry: false },
-    { body: JSON.stringify({ error: seedreamError }), retry: true },
-    {
-      body: '{"data":[{"error":{"code":"OutputImageSensitiveContentDetected"}},{"url":"https://fake.invalid/a.png"}]}',
-      retry: false,
-    },
-    { body: '{"data":[{"error":{"code":"OutputImageSensitiveContentDetected"}}]}', retry: true },
+    { body: JSON.stringify({ data: [{ error: seedreamError }, { url: 'https://fake.invalid/a.png' }] }), retry: false },
+    { body: JSON.stringify({ data: [{ error: seedreamError }] }), retry: false },
   ])(`checks the ${spec.displayName} HTTP receipt before approving retry_task for $body`, async ({ body, retry }) => {
-    const caller = createVolcengineArkSeedreamCallers().find(item => item.key === spec.key)
-    assert.isDefined(caller)
     await checkHttpRetry(spec, caller, body, retry)
+  })
+
+  for (const status of [200, 400]) {
+    it.each([
+      {
+        name: 'an image and billed usage',
+        receipt: { error: seedreamError, data: [{ url: 'https://cdn.example.test/outputs/a.png' }], usage: { generated_images: 1 } },
+      },
+      { name: 'a task ID', receipt: { error: seedreamError, id: 'task-123' } },
+      {
+        name: 'a refused candidate with token usage',
+        receipt: { data: [{ error: seedreamError }], usage: { output_tokens: 1024, total_tokens: 1034 } },
+      },
+      { name: 'an unrecognized field', receipt: { error: seedreamError, extra: true } },
+      { name: 'an unrecognized error', receipt: { error: { code: 'UnknownError' } } },
+      { name: 'a missing code', receipt: { error: {} } },
+    ])(`blocks ${spec.displayName} retry_task for HTTP ${status} with $name`, async ({ receipt }) => {
+      await checkHttpRetry(spec, caller, JSON.stringify(receipt), false, { status })
+    })
+
+    it(`allows ${spec.displayName} retry_task for HTTP ${status} with a whole-request refusal`, async () => {
+      await checkHttpRetry(spec, caller, JSON.stringify({ error: seedreamError }), true, { status })
+    })
+  }
+
+  it(`blocks ${spec.displayName} retry_task for HTTP 429 with a task ID`, async () => {
+    const body = JSON.stringify({ error: { code: 'RateLimitExceeded' }, id: 'task-123' })
+    await checkHttpRetry(spec, caller, body, false, { status: 429 })
   })
 }
 
-async function checkHttpRetry(spec: ModelSpec, caller: ModelCaller, body: string, retry: boolean, count?: number) {
+async function checkHttpRetry(
+  spec: ModelSpec, caller: ModelCaller, body: string, retry: boolean,
+  { count, status = 200 }: { count?: number; status?: number } = {},
+) {
   const video = spec.kind === 'video'
   const request = vi.fn<HttpTransport['request']>(async (_, init) =>
-    video && init?.method === 'POST' ? Response.json({ name: 'operations/A' }) : new Response(body))
+    video && init?.method === 'POST' ? Response.json({ name: 'operations/A' }) : new Response(body, { status }))
   const { ctx, invoke, ask, agent } = await boot(provider(undefined, { spec, caller, transport: { request } }), undefined, null)
   agent.session.append('turn/start', { turn: 1 })
   const { id: canvasId } = ctx.canvas.create({ title: spec.displayName })

@@ -14,7 +14,7 @@ import { replaySeedreamResponse } from '../../../provider-callers/provider-calle
 import { CanvasImages } from '../src/index.ts'
 
 it.each([
-  { sample: 'perImageRefusal', code: 'HUA_GEN_CONTENT_REJECTED' },
+  { sample: 'perImageRefusal', code: 'HUA_TASK_SUBMISSION_UNKNOWN' },
   { sample: 'videoPoll', code: 'HUA_GEN_CONTENT_REJECTED' },
   { sample: 'privacy', code: 'HUA_GEN_REAL_PERSON_REJECTED' },
   { sample: 'invalidParameter400', code: 'HUA_GEN_PROVIDER_FAILED' },
@@ -66,11 +66,12 @@ it.each([
     op: 'add_node', tempId: 'shot', node: { nodeType, title: 'Shot', model: spec.key, prompt: 'Sunrise' },
   }], { author: 'person', clientId: 'local' }).created.shot!
   host.runNode({ canvasId, nodeId })
-  await vi.waitFor(() => { expect(ctx.flows.nodeState(canvasId, nodeId)?.status).toBe('failed') })
+  const status = sample === 'perImageRefusal' ? 'unknown' : 'failed'
+  await vi.waitFor(() => { expect(ctx.flows.nodeState(canvasId, nodeId)?.status).toBe(status) })
   const task = ctx.genTasks.get(ctx.flows.nodeState(canvasId, nodeId)!.genTaskId!)
   const state = host.nodeRunStates({ canvasId })[0]!
   expect(task?.errorCode).toBe(code)
-  expect(state).toMatchObject({ nodeId, status: 'failed', errorCode: code })
+  expect(state).toMatchObject({ nodeId, status, errorCode: code })
   expect(JSON.stringify([task, state])).not.toMatch(/SensitiveContentDetected|private fixture text|画一只猫/)
   expect(request).toHaveBeenCalledTimes(video ? moderationFlow.length : 1)
 })

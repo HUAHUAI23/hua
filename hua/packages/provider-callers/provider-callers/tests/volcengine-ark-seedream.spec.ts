@@ -416,7 +416,7 @@ describe('Volcengine Ark error normalization to HUA_GEN_*', () => {
     },
     {
       fixture: 'plainTextAuth401',
-      code: 'HUA_GEN_PROVIDER_FAILED',
+      code: 'HUA_GEN_PROVIDER_RETRYABLE',
       statusCode: 401,
     },
     {
@@ -466,7 +466,7 @@ describe('Volcengine Ark error normalization to HUA_GEN_*', () => {
     },
     {
       fixture: 'okNestedPermanentError',
-      code: 'HUA_GEN_PROVIDER_FAILED',
+      code: 'HUA_GEN_PROVIDER_RETRYABLE',
       statusCode: 200,
       providerCode: '50411',
     },
@@ -478,9 +478,8 @@ describe('Volcengine Ark error normalization to HUA_GEN_*', () => {
     },
     {
       fixture: 'perImageRefusal',
-      code: 'HUA_GEN_CONTENT_REJECTED',
+      code: 'HUA_GEN_PROVIDER_RETRYABLE',
       statusCode: 200,
-      providerCode: 'OutputImageSensitiveContentDetected',
     },
     {
       fixture: 'emptyData',
@@ -518,6 +517,28 @@ describe('Volcengine Ark error normalization to HUA_GEN_*', () => {
     })
     await expect(pending).rejects.not.toThrow(/画一只猫|fixture-only/)
     expect(request).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    { status: 202, error: { code: 'InvalidParameter' } },
+    { status: 400, error: { code: 'InvalidParameter', id: 'task-123' } },
+    { status: 500, error: { code: 'InvalidParameter' } },
+  ])('keeps ambiguous HTTP $status parameter errors unconfirmed', async ({ status, error }) => {
+    const { transport, request } = createMockTransport()
+    request.mockResolvedValueOnce(Response.json({ error }, { status }))
+    const caller = createVolcengineArkSeedreamProCaller()
+    await expect(caller.start(makeProTask(), makeContext(transport))).rejects.toMatchObject({
+      code: 'HUA_GEN_PROVIDER_RETRYABLE', statusCode: status,
+    })
+  })
+
+  it('does not confirm rate limiting from a truncated HTTP 429 body', async () => {
+    const { transport, request } = createMockTransport()
+    const body = JSON.stringify({ error: { code: 'RateLimitExceeded' } }).padEnd(64 * 1024 + 1)
+    request.mockResolvedValueOnce(new Response(body, { status: 429 }))
+    const pending = createVolcengineArkSeedreamProCaller().start(makeProTask(), makeContext(transport))
+    await expect(pending).rejects.toMatchObject({ code: 'HUA_GEN_PROVIDER_RETRYABLE' })
+    await expect(pending).rejects.not.toHaveProperty('statusCode', 429)
   })
 
   it('leaves the submission unconfirmed when the success body exceeds the response limit', async () => {
