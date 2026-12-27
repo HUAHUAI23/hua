@@ -2184,6 +2184,12 @@ importers:
       '@hua/media-store':
         specifier: workspace:~
         version: link:../../media/media-store
+      '@hua/model-catalog':
+        specifier: workspace:~
+        version: link:../../model-catalog/model-catalog
+      '@hua/provider-callers':
+        specifier: workspace:~
+        version: link:../../provider-callers/provider-callers
       '@hua/skills':
         specifier: workspace:~
         version: link:../skills

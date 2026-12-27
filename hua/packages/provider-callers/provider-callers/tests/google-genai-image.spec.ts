@@ -194,17 +194,31 @@ describe('Google GenAI image caller fixtures', () => {
     else await expect(pending).rejects.not.toHaveProperty('retryAfterMs', 2000)
   })
 
-  it('cancels oversized error bodies while preserving HTTP retry information', async () => {
+  it.each(['{"predictions":', '', '{"error":{}}', '{"error":{"code":0}}', '{"predictions":[]}', '{"predictions":[{}]}'])(
+    'leaves an unreadable or incomplete HTTP 200 response unresolved: %s', async body => {
+      const { request, transport } = createTransport()
+      const model = GOOGLE_GENAI_IMAGE_MODELS[0]
+      request.mockResolvedValueOnce(new Response(body))
+      await expect(selectCaller(model).start(makeTask(model), makeContext(transport)))
+        .rejects.toMatchObject({ code: 'HUA_GEN_PROVIDER_RETRYABLE', statusCode: 200 })
+      expect(request).toHaveBeenCalledOnce()
+    },
+  )
+
+  it.each([
+    { status: 200, limit: 16 * 1024 * 1024 },
+    { status: 503, limit: 64 * 1024, retryAfterMs: 3000 },
+  ])('cancels oversized HTTP $status bodies without confirming failure', async ({ status, limit, retryAfterMs }) => {
     const { request, transport } = createTransport()
     const model = GOOGLE_GENAI_IMAGE_MODELS[0]
     const cancel = vi.fn()
     const body = new ReadableStream({
-      start(controller) { controller.enqueue(new Uint8Array(64 * 1024 + 1)) },
+      start(controller) { controller.enqueue(new Uint8Array(limit + 1)) },
       cancel,
     })
-    request.mockResolvedValueOnce(new Response(body, { status: 503, headers: { 'retry-after': '3' } }))
+    request.mockResolvedValueOnce(new Response(body, { status, headers: { 'retry-after': '3' } }))
     await expect(selectCaller(model).start(makeTask(model), makeContext(transport)))
-      .rejects.toMatchObject({ code: 'HUA_GEN_PROVIDER_RETRYABLE', statusCode: 503, retryAfterMs: 3000 })
+      .rejects.toMatchObject({ code: 'HUA_GEN_PROVIDER_RETRYABLE', statusCode: status, ...(retryAfterMs && { retryAfterMs }) })
     expect(cancel).toHaveBeenCalledOnce()
   })
 

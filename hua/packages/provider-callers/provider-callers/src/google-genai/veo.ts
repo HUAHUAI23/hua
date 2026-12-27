@@ -5,6 +5,7 @@ import type { ModelKey } from '@hua/contracts'
 import { z } from 'zod'
 import { assertNotCancelled, parseRetryAfterMs, ProviderCallerError, sanitizeProviderCode } from '../errors.ts'
 import type { ModelCaller, ProviderCallContext, ProviderMediaResolver, ProviderOutput, ProviderPoll, ProviderStart, ProviderTask } from '../index.ts'
+import { hasGoogleFailure } from './error.ts'
 
 const parameters = z.object({
   prompt: z.string().trim().min(1),
@@ -80,7 +81,7 @@ async function request(context: ProviderCallContext, url: URL, body?: string) {
   const parsed = operation.safeParse(payload)
   if (response.ok && parsed.success) return { data: parsed.data, delay }
   const error = errorEnvelope.safeParse(payload).data?.error
-  if (!response.ok || error) {
+  if (!response.ok || (error && hasGoogleFailure(error))) {
     const status = response.ok ? error?.code : response.status
     const retryable = status === 408 || status === 429 || (status !== undefined && status >= 500)
       || error?.status === 'RESOURCE_EXHAUSTED' || error?.status === 'UNAVAILABLE'
@@ -180,22 +181,29 @@ export class GoogleVeoCaller implements ModelCaller {
       throw new ProviderCallerError('Invalid Veo operation name', 'HUA_GEN_INVALID_CONFIG')
     }
     const { data, delay } = await request(context, endpoint(context, providerTaskId))
-    if (data.name !== providerTaskId) return failed(providerTaskId, 'Mismatched Veo operation')
+    // 只有原操作的明确失败回执才允许重新付费提交。解析失败只结束本地轮询。
+    if (data.name !== providerTaskId) throw new ProviderCallerError('Mismatched Veo operation', 'HUA_GEN_PROVIDER_FAILED')
     if (data.error) {
+      if (!data.done || data.response !== undefined || !hasGoogleFailure(data.error)) {
+        throw new ProviderCallerError('Invalid Veo failure receipt', 'HUA_GEN_PROVIDER_FAILED')
+      }
       const cancelled = data.error.code === 1 || data.error.status === 'CANCELLED'
       return failed(providerTaskId, cancelled ? 'Veo operation cancelled' : 'Veo operation failed')
     }
     if (!data.done) return { status: 'running', providerTaskId, ...delay }
     const videoResult = result.safeParse(data.response).data?.generateVideoResponse
-    if (videoResult?.raiMediaFilteredCount) return failed(providerTaskId, 'Veo output filtered')
     const samples = videoResult?.generatedSamples
-    if (!samples?.length) return failed(providerTaskId, 'Missing Veo video')
+    if (videoResult?.raiMediaFilteredCount) {
+      if (samples?.length) throw new ProviderCallerError('Ambiguous Veo output', 'HUA_GEN_PROVIDER_FAILED')
+      return failed(providerTaskId, 'Veo output filtered')
+    }
+    if (!samples?.length) throw new ProviderCallerError('Missing Veo video', 'HUA_GEN_PROVIDER_FAILED')
     const outputs: ProviderOutput[] = []
     for (const { video } of samples) {
       const url = URL.parse(video.uri)
       if (url?.protocol !== 'https:' || url.username || url.password || url.hash
         || Array.from(url.searchParams.keys()).some(key => /^(?:key|x-goog-api-key|access_token)$/i.test(key))) {
-        return failed(providerTaskId, 'Invalid Veo download URL')
+        throw new ProviderCallerError('Invalid Veo download URL', 'HUA_GEN_PROVIDER_FAILED')
       }
       outputs.push({ url: video.uri, mimeType: video.mimeType ?? 'video/mp4' })
     }

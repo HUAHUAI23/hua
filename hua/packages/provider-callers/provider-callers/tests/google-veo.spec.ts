@@ -130,11 +130,21 @@ describe('Veo HTTP replay', () => {
   it.each([
     { ...completed, name: 'operations/another' },
     { name, done: true, response: {} },
-    { name, done: true, error: { code: 3, message: 'private' } },
+    { name, done: true, error: {} },
+    { name, done: true, error: { code: 0, status: 'OK' } },
+    { name, done: false, error: { code: 3 } },
+    { ...completed, error: { code: 3 } },
+    { name, done: true, response: { generateVideoResponse: { ...completed.response.generateVideoResponse, raiMediaFilteredCount: 1 } } },
     ...['file:///private', uri + '&key=private', uri + '&X-Goog-Api-Key=private', uri + '&access_token=private']
       .map(url => ({ name, done: true, response: { generateVideoResponse: { generatedSamples: [{ video: { uri: url } }] } } })),
-  ])('rejects invalid or failed operations without leaking details', async reply => {
-    const poll = await caller.poll(task, replay(reply).bound)
+  ])('stops polling an invalid receipt without confirming a provider failure', async reply => {
+    const poll = caller.poll(task, replay(reply).bound)
+    await expect(poll).rejects.toMatchObject({ code: 'HUA_GEN_PROVIDER_FAILED' })
+    await expect(poll).rejects.not.toThrow(/private/)
+  })
+
+  it('returns a confirmed failure for the requested operation without leaking details', async () => {
+    const poll = await caller.poll(task, replay({ name, done: true, error: { code: 3, message: 'private' } }).bound)
     expect(poll).toMatchObject({ status: 'failed', providerTaskId: name, errorCode: 'HUA_GEN_PROVIDER_FAILED' })
     expect(JSON.stringify(poll)).not.toContain('private')
   })

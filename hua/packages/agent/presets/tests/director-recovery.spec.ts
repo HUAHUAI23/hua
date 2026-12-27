@@ -12,6 +12,8 @@ import * as tasks from '@hua/gen-tasks'
 import { GenerationError } from '@hua/generation'
 import { recordUsage } from '@hua/usage'
 import { openAIImageSpec } from '@hua/generation-openai-images'
+import { GOOGLE_GENAI_FORMAT, GOOGLE_GENAI_MODEL_SPECS, type GoogleModelSpec } from '@hua/model-catalog'
+import { createGoogleGenaiImageCallers, GoogleVeoCaller, ProviderCallerError, type HttpTransport } from '@hua/provider-callers'
 import { assert, expect, it, onTestFinished, vi } from 'vitest'
 import { Playback } from '../../../../evals/run.ts'
 import { binding, routeResolver } from '../../../generation/gen-tasks/tests/fixture.ts'
@@ -20,8 +22,9 @@ import { host, route } from './host.ts'
 
 const sessionId = SessionId('director-recovery')
 
-function provider(download?: Promise<never>) {
+function provider(download?: Promise<never>, google?: { spec: GoogleModelSpec; transport: HttpTransport }) {
   return {
+    google,
     adapter: new Playback({ prompt: '', replies: [], tools: [], errors: [] }),
     submit: vi.fn<tasks.GenTaskDependencies['submit']>(),
     poll: vi.fn<NonNullable<tasks.TaskCaller['poll']>>(),
@@ -53,17 +56,35 @@ async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot, budget:
           return { agent }
         },
       })
+      const { google } = fake
+      const connection = google
+        ? { ...binding, format: GOOGLE_GENAI_FORMAT, kind: google.spec.kind, models: [google.spec.key] }
+        : binding
       ctx.provide('connections', {
-        resolveSource: () => 'byok', select: () => binding, list: () => [binding],
+        resolveSource: () => 'byok', select: () => connection, list: () => [connection],
         selector: { reportSuccess: vi.fn(), reportFailure: vi.fn(), release: vi.fn() },
       })
-      ctx.provide('generationRouteResolver', routeResolver)
-      vi.spyOn(ctx.generation, 'submit').mockImplementation(fake.submit)
-      const caller: tasks.TaskCaller = {
-        format: binding.format, key: openAIImageSpec.key, start: vi.fn(), poll: fake.poll, cancel: fake.cancel,
-        queryByToken: fake.queryByToken,
+      if (google) {
+        const { spec, transport } = google
+        ctx.provide('generationRouteResolver', {
+          resolve: (...args: Parameters<typeof routeResolver.resolve>) => ({
+            ...routeResolver.resolve(...args), format: connection.format, baseUrl: connection.baseUrl, transport,
+          }),
+        })
+        ctx.generation.models.register(spec)
+        const caller = spec.kind === 'video' ? new GoogleVeoCaller(spec.key)
+          : createGoogleGenaiImageCallers().find(item => item.key === spec.key)
+        assert.isDefined(caller)
+        ctx.generation.registerCaller(caller.format, spec.key, caller)
+      } else {
+        ctx.provide('generationRouteResolver', routeResolver)
+        vi.spyOn(ctx.generation, 'submit').mockImplementation(fake.submit)
+        const caller: tasks.TaskCaller = {
+          format: binding.format, key: openAIImageSpec.key, start: vi.fn(), poll: fake.poll, cancel: fake.cancel,
+          queryByToken: fake.queryByToken,
+        }
+        ctx.generation.callers.register(binding.format, openAIImageSpec.key, caller)
       }
-      ctx.generation.callers.register(binding.format, openAIImageSpec.key, caller)
       await ctx.plugin(tasks, { pollBackoffMs: [10], ...defaultDeadlineMs && { defaultDeadlineMs } })
     },
   })
@@ -604,12 +625,60 @@ it('restores the original running task until cancellation is confirmed and notif
   after.expectRemaining(1)
 })
 
+it.each([
+  { kind: 'video', body: '{"name":"operations/B","done":false}', retry: false },
+  { kind: 'video', body: '{"name":"operations/A","done":true,"response":{}}', retry: false },
+  { kind: 'image', body: '{"predictions":', retry: false },
+  { kind: 'video', body: '{"name":"operations/A","done":true,"error":{"code":3}}', retry: true },
+])('checks the Google HTTP receipt before approving retry_task for $body', async ({ kind, body, retry }) => {
+  const imagen = kind === 'image'
+  const model = imagen ? 'image/google/imagen-4.0-generate-001' : 'video/google/veo-3.1-generate-preview'
+  const spec = GOOGLE_GENAI_MODEL_SPECS.find(item => item.key === model)
+  assert.isDefined(spec)
+  const request = vi.fn<HttpTransport['request']>(async (_, init) =>
+    !imagen && init?.method === 'POST' ? Response.json({ name: 'operations/A' }) : new Response(body))
+  const { ctx, invoke, ask, agent } = await boot(provider(undefined, { spec, transport: { request } }), undefined, 10)
+  agent.session.append('turn/start', { turn: 1 })
+  const { id: canvasId } = ctx.canvas.create({ title: 'Google 回执' })
+  ctx.canvas.bindSession(canvasId, sessionId)
+  const { created: { a } } = ctx.canvas.apply(canvasId, [{
+    op: 'add_node', tempId: 'a', node: {
+      nodeType: imagen ? 'image_generation' : 'video_generation', title: 'a', prompt: '湖面', model: spec.key,
+    },
+  }], { author: 'person', clientId: 'ui' })
+  assert.isDefined(a)
+  const { id: taskId } = ctx.genTasks.create({
+    draft: { model: spec.key, params: { prompt: '湖面' } }, source: 'byok', idempotencyKey: 'google',
+    origin: { kind: 'canvas_node', canvasId, nodeId: a, initiator: { author: 'person' } },
+  })
+  await vi.waitFor(() => { expect(ctx.genTasks.get(taskId)?.status).toBe(imagen ? 'unknown' : 'failed') })
+  expect(ctx.genTasks.get(taskId)?.providerFailureConfirmed === true).toBe(retry)
+  const methods = () => request.mock.calls.map(([, init]) => init?.method)
+  expect(methods()).toEqual(imagen ? ['POST'] : ['POST', 'GET'])
+  const result = await invoke('retry_task', { taskId }, 'retry')
+  if (retry) {
+    expect(result).toMatchObject({ value: { taskId, status: 'queued' } })
+    expect(ask).toHaveBeenCalledOnce()
+    await vi.waitFor(() => { expect(ctx.genTasks.get(taskId)).toMatchObject({ attempt: 2, status: 'failed' }) })
+    expect(methods()).toEqual(['POST', 'GET', 'POST', 'GET'])
+  } else {
+    expect(result).toMatchObject({ isError: true, error: { info: { code: 'HUA_TASK_STATE_CONFLICT' } } })
+    expect(ask).not.toHaveBeenCalled()
+    expect(ctx.genTasks.get(taskId)).toMatchObject({
+      attempt: 1, ...(imagen ? { status: 'unknown', errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' }
+        : { status: 'failed', providerTaskId: 'operations/A' }),
+    })
+    expect(methods()).toEqual(imagen ? ['POST'] : ['POST', 'GET'])
+  }
+})
+
 it.each(['wrong ID', 'invalid key', 'matching ID'] as const)('requires a confirmed failure before retrying an accepted task after polling with %s', async outcome => {
   const fake = provider()
   fake.submit.mockResolvedValueOnce({ status: 'running', providerTaskId: 'remote-A' })
     .mockResolvedValueOnce({ status: 'running', providerTaskId: 'remote-B' })
-  if (outcome === 'invalid key') fake.poll.mockRejectedValueOnce(new GenerationError('unauthorized', 'HUA_GEN_INVALID_KEY'))
-  else fake.poll.mockResolvedValueOnce({ status: 'failed', providerTaskId: outcome === 'matching ID' ? 'remote-A' : 'other' })
+  if (outcome === 'invalid key') {
+    fake.poll.mockRejectedValueOnce(new ProviderCallerError('unauthorized', 'HUA_GEN_PROVIDER_FAILED', { statusCode: 401 }))
+  } else fake.poll.mockResolvedValueOnce({ status: 'failed', providerTaskId: outcome === 'matching ID' ? 'remote-A' : 'other' })
   const { ctx, invoke, ask, a, agent } = await scene(fake)
   agent.session.append('turn/start', { turn: 1 })
   const canvasId = ctx.canvas.canvasForSession(sessionId)

@@ -11,6 +11,7 @@ import {
   sanitizeRequestId,
 } from '../errors.ts'
 import type { ModelCaller, ProviderCallContext, ProviderOutput, ProviderStart, ProviderTask } from '../index.ts'
+import { hasGoogleFailure } from './error.ts'
 
 /** Google GenAI API format for image-generation models. */
 export const GOOGLE_GENAI_FORMAT = 'google-genai'
@@ -136,7 +137,7 @@ async function readText(response: Response, signal?: AbortSignal): Promise<strin
       if (length > limit) {
         await reader.cancel().catch(() => undefined)
         if (!response.ok) return ''
-        throw providerFailure('Google GenAI response exceeded maximum size', 'HUA_GEN_PROVIDER_FAILED', {
+        throw providerFailure('Google GenAI response exceeded maximum size', 'HUA_GEN_PROVIDER_RETRYABLE', {
           statusCode: response.status,
         })
       }
@@ -290,7 +291,7 @@ async function submit(task: ProviderTask, context: ProviderCallContext, model: G
   const record = isRecord(payload) ? payload : undefined
   const error = record && isRecord(record.error) ? record.error : undefined
   const providerCode = sanitizeProviderCode(error?.status) ?? sanitizeProviderCode(error?.code)
-  if (!response.ok || error) {
+  if (!response.ok || (error && hasGoogleFailure(error))) {
     const statusCode = response.status
     const code = classifyStatus(response, error)
     throw providerFailure(
@@ -304,8 +305,8 @@ async function submit(task: ProviderTask, context: ProviderCallContext, model: G
       },
     )
   }
-  if (!record) {
-    throw providerFailure('Google GenAI returned an invalid response', 'HUA_GEN_PROVIDER_FAILED', {
+  if (!record || error) {
+    throw providerFailure('Google GenAI returned an invalid response', 'HUA_GEN_PROVIDER_RETRYABLE', {
       statusCode: response.status,
       ...(requestId === undefined ? {} : { requestId }),
     })
@@ -318,11 +319,12 @@ async function submit(task: ProviderTask, context: ProviderCallContext, model: G
       ? record.candidates.filter(isRecord).map(filteredReason).find(reason => reason !== undefined)
       : undefined
     const safetyImage = Array.isArray(record.predictions)
-      && record.predictions.some(prediction => isRecord(prediction) && typeof prediction.raiFilteredReason === 'string')
+      && record.predictions.some(prediction => isRecord(prediction)
+        && typeof prediction.raiFilteredReason === 'string' && prediction.raiFilteredReason.trim().length > 0)
     const safetyCode = blockReason ?? candidateReason ?? (safetyImage ? 'SAFETY' : undefined)
     throw providerFailure(
       safetyCode ? 'Google GenAI blocked the image request' : 'Google GenAI returned no valid image output',
-      'HUA_GEN_PROVIDER_FAILED',
+      safetyCode ? 'HUA_GEN_PROVIDER_FAILED' : 'HUA_GEN_PROVIDER_RETRYABLE',
       {
         statusCode: response.status,
         ...(safetyCode === undefined ? {} : { providerCode: safetyCode }),
