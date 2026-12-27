@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppUpdater } from 'electron-updater'
 import type { DesktopUpdateState } from '../src/ipc.ts'
+import { ClientReleaseError } from '../src/client-release.ts'
 import { DesktopUpdateSchedule, resolveDesktopUpdateScheduleConfig } from '../src/update-schedule.ts'
 
 vi.mock('electron', () => ({ app: { isPackaged: false } }))
@@ -72,6 +73,26 @@ describe('ordinary update polling', () => {
       expect(f.checkForUpdates).toHaveBeenCalledTimes(5)
     },
   )
+
+  it.each([
+    [429, '30', 30_000],
+    [503, 'Thu, 01 Jan 2026 00:00:35 GMT', 35_000],
+    [429, 'invalid', 20_000],
+    [503, '900', 40_000],
+    [408, '30', 20_000],
+  ] as const)('bounds automatic retry for HTTP %i with Retry-After %s', async (status, header, delay) => {
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+    const f = fixture()
+    f.checkForUpdates.mockRejectedValueOnce(new ClientReleaseError('HUA_UPDATE_UNAVAILABLE', status, header))
+    await f.schedule.check()
+    expect(f.states).toEqual([])
+    await vi.advanceTimersByTimeAsync(delay - 1)
+    expect(f.checkForUpdates).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(f.checkForUpdates).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(f.checkForUpdates).toHaveBeenCalledTimes(3)
+  })
 
   it('starts the delay at completion and joins a manual caller without hiding its failure', async () => {
     const f = fixture()
@@ -171,9 +192,9 @@ describe('ordinary update polling disposal', () => {
 
 describe('ordinary update polling configuration', () => {
   it('resolves defaults and supports an explicit interval longer than the default backoff cap', () => {
-    expect(resolveDesktopUpdateScheduleConfig({})).toEqual({ intervalMs: 600_000, maxBackoffMs: 3_600_000, jitter: 0.2 })
-    expect(resolveDesktopUpdateScheduleConfig({ DSH_DESKTOP_UPDATE_CHECK_INTERVAL_MS: '7200000' }))
-      .toEqual({ intervalMs: 7_200_000, maxBackoffMs: 7_200_000, jitter: 0.2 })
+    expect(resolveDesktopUpdateScheduleConfig({})).toEqual({ intervalMs: 600_000, maxBackoffMs: 21_600_000, jitter: 0.2 })
+    expect(resolveDesktopUpdateScheduleConfig({ DSH_DESKTOP_UPDATE_CHECK_INTERVAL_MS: '28800000' }))
+      .toEqual({ intervalMs: 28_800_000, maxBackoffMs: 28_800_000, jitter: 0.2 })
   })
 
   it.each([

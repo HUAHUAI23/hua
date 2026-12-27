@@ -8,7 +8,7 @@ import { DesktopUpdateHttpExecutor } from './updates/electron-updater/http-execu
 import { installDesktopUpdateProvider } from './updates/electron-updater/provider.ts'
 import { DesktopUpdatePreparationError, downloadFailureDetails } from './update-error.ts'
 import type { DesktopUpdateChannel } from './update-channel.ts'
-import { ClientReleaseSource, type ReleaseDecision } from './client-release.ts'
+import { ClientReleaseError, ClientReleaseSource, type ReleaseDecision } from './client-release.ts'
 import { readPackagedCloud } from './cloud-environment.ts'
 import { UpdateState } from './update-state.ts'
 import { InvalidArtifactError, verifyDesktopArtifact } from './updates/electron-updater/artifact.ts'
@@ -24,6 +24,7 @@ export class DesktopUpdateCoordinator {
   private readonly provider?: ReturnType<typeof installDesktopUpdateProvider>
   private decision: ReleaseDecision = { kind: 'none' }
   private checking: AbortController | undefined
+  private retryHeader: string | undefined
   private disposed = false
   private generation = 0
   private switching = 0
@@ -114,6 +115,9 @@ export class DesktopUpdateCoordinator {
 
   /** Only an accepted manifest for the current channel can require an update. */
   get mandatory(): boolean { return this.decision.kind === 'mandatory' }
+
+  /** Retry-After for the failed manifest request, kept out of renderer state. */
+  get retryAfter(): string | undefined { return this.retryHeader }
 
   /** Reason ordinary updates are suspended, independently of the last operation result. */
   get configurationFailure(): 'startup' | 'cleanup' | undefined { return this.configurationError }
@@ -242,8 +246,10 @@ export class DesktopUpdateCoordinator {
    */
   async install(version: string, revision = this.generation): Promise<DesktopUpdateState> {
     this.assertLive()
-    if (this.checkOperation) await this.checkOperation
-    this.assertLive()
+    if (this.checkOperation) {
+      await this.checkOperation
+      this.assertLive()
+    }
     if (revision !== this.generation) return this.current
     if (this.configurationError !== undefined || this.switching > 0) throw new Error('desktop update: channel selection is not ready')
     if (!this.downloaded || this.downloadOperation !== undefined || version !== this.candidate) throw new Error('desktop update: confirmed target is not ready')
@@ -318,6 +324,7 @@ export class DesktopUpdateCoordinator {
 
   private async doCheck(): Promise<DesktopUpdateState> {
     const generation = this.generation
+    this.retryHeader = undefined
     try {
       this.assertLive()
       if (!this.enabled()) throw new Error('desktop update: this application has no packaged update source')
@@ -342,6 +349,9 @@ export class DesktopUpdateCoordinator {
       return this.setState(this.candidate === undefined ? { phase: 'idle' } : { phase: 'available', version })
     } catch (error) {
       if (generation !== this.generation || this.disposed) return this.current
+      if (error instanceof ClientReleaseError && (error.status === 429 || error.status === 503)) {
+        this.retryHeader = error.retryAfter ?? undefined
+      }
       return this.failure(error, 'check')
     } finally {
       this.checking = undefined
