@@ -52,6 +52,7 @@ export function MaterialEntries(props: Omit<MaterialsProps, 'onClose'>) {
   const episodic = view.method.stages.filter(stage => stage.episodic)
   const assets = useQuery({
     queryKey: ['hua', 'playbooks', 'materials', view.scope],
+    refetchInterval: 10_000,
     refetchOnMount: 'always',
     refetchOnWindowFocus: true,
     queryFn: () => actions.listStoryAssets(view.scope),
@@ -62,7 +63,10 @@ export function MaterialEntries(props: Omit<MaterialsProps, 'onClose'>) {
   const entry = (id: keyof typeof entries) => {
     const Icon = entries[id]
     return <button type="button" className={styles.materialEntry} aria-label={t(id)} title={t(id)}
-      onClick={() => { setPanel(id) }}>
+      onClick={() => {
+        setPanel(id)
+        if (id === 'characterStage' || id === 'storyBible') void assets.refetch()
+      }}>
       <Icon aria-hidden="true" size={16} /><span>{t(id)}</span>
     </button>
   }

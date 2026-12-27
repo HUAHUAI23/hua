@@ -140,7 +140,7 @@ export function useManuscript({ actions, place, view, reload, paused }: {
     saved,
     data,
     loading: query.isLoading,
-    busy: busy || query.isFetching,
+    busy: busy || (query.isFetching && (!data || query.isPlaceholderData || query.isError)),
     editorLocked: paused || operation === 'exclusive',
     failure: failure && failure.id === id ? failure.key : query.isError ? 'draftError' : undefined,
     text,
