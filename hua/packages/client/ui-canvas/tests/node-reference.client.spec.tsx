@@ -224,9 +224,11 @@ describe('Surface node context menu and selection floating bar', () => {
     )
     const actions = createStaticActions(Y.encodeStateAsUpdate(doc), referenceNodes)
 
+    const onTopicChange = vi.fn<NonNullable<React.ComponentProps<typeof Surface>['onTopicChange']>>()
     render(
       <Surface
         canvasId={canvasId}
+        onTopicChange={onTopicChange}
         actions={actions}
         images={imageService()}
         t={translate as never}
@@ -241,6 +243,10 @@ describe('Surface node context menu and selection floating bar', () => {
     const barSingle = await screen.findByRole('toolbar', { name: 'Selected node actions' })
     expect(barSingle.getAttribute('data-selected-count')).toBe('1')
     expect(barSingle.textContent).toContain('分镜 A')
+    const topic = onTopicChange.mock.lastCall?.[0]
+    expect(topic?.nodeId).toBe(nodeA)
+    expect(topic?.mentionedIn(`请修改 @[旧标题](node:${nodeA})`)).toBe(true)
+    expect(topic?.mentionedIn(`@[分镜 A](node:${nodeB})`)).toBe(false)
 
     // Multi-select second node while holding Shift (React Flow tracks multiSelectionKeyCode via keydown)
     fireEvent.keyDown(document, { key: 'Shift' })

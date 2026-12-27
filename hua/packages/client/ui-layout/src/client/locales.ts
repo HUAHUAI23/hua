@@ -1,6 +1,7 @@
 export const en = {
   askGeneration: 'Ask before generating', directGeneration: 'Generate directly', generationSettingFailed: 'Could not access generation permissions. Try again.',
   close: 'Close canvas', enlarge: 'Enlarge canvas', undo: 'Undo', settings: 'Canvas settings',
+  topic: 'Discussing: ', removeTopic: 'Remove reference',
   panel: 'Canvas',
   home: 'Your canvases',
   newCanvas: 'New canvas',
@@ -25,6 +26,7 @@ export const en = {
 export const zh = {
   askGeneration: '生成前问我', directGeneration: '直接生成', generationSettingFailed: '无法读写生成权限，请重试',
   close: '关闭画布', enlarge: '放大画布', undo: '撤销', settings: '画布设置',
+  topic: '正在说：', removeTopic: '取消引用',
   panel: '画布',
   home: '你的画布',
   newCanvas: '新建画布',

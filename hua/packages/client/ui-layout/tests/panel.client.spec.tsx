@@ -8,10 +8,15 @@ import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { newCanvasId, newNodeId } from '@hua/ids'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { registerPane } from '../src/client/index.ts'
-import { CanvasHome, type CanvasPanelInjected } from '../src/client/panel.tsx'
+import { CanvasHome, CanvasTopicDock, type CanvasPanelInjected } from '../src/client/panel.tsx'
 import { en, zh } from '../src/client/locales.ts'
 
-it.each(['Enter', 'Send'])('sends a bound canvas draft with %s without an assistant picker', async trigger => {
+it.each([
+  { bound: true, trigger: 'Enter', dismissed: true },
+  { bound: true, trigger: 'Send', dismissed: false },
+  { bound: false, trigger: 'Send', dismissed: true },
+  { bound: false, trigger: 'Send', dismissed: false },
+])('preserves references on rename without a picker (bound=$bound, $trigger, dismissed=$dismissed)', async ({ bound, trigger, dismissed }) => {
   Range.prototype.getBoundingClientRect = () => new DOMRect()
   onTestFinished(() => { Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect') })
   Object.defineProperty(document, 'fonts', { configurable: true, value: new EventTarget() })
@@ -37,7 +42,7 @@ it.each(['Enter', 'Send'])('sends a bound canvas draft with %s without an assist
   const actions: CanvasPanelInjected = {
     onNavigate: () => vi.fn(), onReset: () => vi.fn(),
     saveView: async () => {},
-    listCanvases: async () => ({ views: [], items: [{ id, title: 'Bound', createdAt: 0, updatedAt: 0, sessionId }] }),
+    listCanvases: async () => ({ views: [], items: [{ id, title: 'Bound', createdAt: 0, updatedAt: 0, ...(bound && { sessionId }) }] }),
     createCanvas: async () => ({ id }),
     ensureMainSession: async () => ({ sessionId }),
     retain: target => runtime.sessions.retain(target, { source: 'huaCanvas', facets: { conversation: true } }),
@@ -49,23 +54,53 @@ it.each(['Enter', 'Send'])('sends a bound canvas draft with %s without an assist
     children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
     inject: (): { actions: CanvasPanelInjected } => ({ actions }),
   }, CanvasHome)
-  runtime.slots.register({ name: 'hua.canvas.surface' }, () => null)
+  const nodeId = newNodeId()
+  const other = newNodeId()
+  runtime.slots.register({ name: 'conversation.input.dock', id: 'hua-canvas-topic', locale: 'huaCanvas' }, CanvasTopicDock)
+  runtime.slots.register({ name: 'hua.canvas.surface' }, ({ onTopicChange }) => <>
+    {['Original', 'Renamed', 'Other'].map(label => {
+      const id = label === 'Other' ? other : nodeId
+      const token = `@[${label}](node:${id})`
+      return <button key={label} onClick={() => { onTopicChange?.({
+        nodeId: id, reference: { label, source: 'canvasNode', ref: token, clipboardText: token },
+        mentionedIn: draft => draft.includes(`(node:${id})`),
+      }) }}>{label}</button>
+    })}
+  </>)
   runtime.slots.register({ name: 'hua.canvas.conversation' }, ({ renderFactorySlot }) => renderFactorySlot('conversation.content', {
     variant: 'embedded', phase: 'active', hero: false, onWorkspaceSelected: async () => {},
   }))
   const view = runtime.renderRoot()
   fireEvent.click(await view.findByText('Bound'))
-  await vi.waitFor(() => { expect(view.container.querySelector('[data-composer-input]')).toBeTruthy() })
+  const editor = await vi.waitFor(() => {
+    const element = view.container.querySelector(bound ? '[data-composer-input]' : '[data-first-message] textarea')
+    if (!element) throw new Error('Waiting for composer')
+    return element
+  })
   expect(view.queryByRole('combobox', { name: /Assistant|助手选择/ })).toBeNull()
-  const input = runtime.ctx.conversation.input.for(runtime.sessions.scope(sessionId)!)
-  await act(async () => { input.setDraft('Keep this draft') })
-  const editor = view.container.querySelector('[data-composer-input]')!
-  const send = view.getByRole('button', { name: /Send message|发送消息/ })
+  const topic = () => view.queryByRole('button', { name: /Remove reference|取消引用/ })
+  fireEvent.click(view.getByText('Original'))
+  expect(topic()?.textContent).toContain('Original')
+  fireEvent.click(topic()!)
+  fireEvent.click(view.getByText('Other'))
+  expect(topic()?.textContent).toContain('Other')
+  fireEvent.click(view.getByText('Original'))
+  expect(topic()?.textContent).toContain('Original')
+  const draft = dismissed ? 'Keep this draft' : `@[Original](node:${nodeId}) Keep this draft`
+  if (bound) {
+    const input = runtime.ctx.conversation.input.for(runtime.sessions.scope(sessionId)!)
+    await act(async () => { input.setDraft(draft) })
+  } else fireEvent.change(editor, { target: { value: draft } })
+  if (dismissed) fireEvent.click(topic()!)
+  expect(topic()).toBeNull()
+  fireEvent.click(view.getByText('Renamed'))
+  expect(topic()).toBeNull()
+  const send = view.getByRole('button', { name: /^(Send( message)?|发送(消息)?)$/ })
   expect(send).toHaveProperty('disabled', false)
   if (trigger === 'Enter') fireEvent.keyDown(editor, { key: 'Enter', code: 'Enter' })
   else fireEvent.click(send)
   await vi.waitFor(() => { expect(prompt).toHaveBeenCalledOnce() })
-  expect(prompt.mock.calls[0]?.[0]).toEqual([{ type: 'text', text: 'Keep this draft' }])
+  expect(prompt.mock.calls[0]?.[0]).toEqual([{ type: 'text', text: draft }])
 })
 
 it.each(['hua-general', 'hua-director'])('retains the first draft on failure and reopens a %s session without a picker', async preset => {

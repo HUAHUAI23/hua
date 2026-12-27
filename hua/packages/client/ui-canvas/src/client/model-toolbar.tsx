@@ -1,5 +1,5 @@
 /** ModelSpec controls for the generation dock. Popovers stay in the top layer above the scrolling dock. */
-import { useId, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import {
   IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconClockOutlineRegular,
   IconLayersOutlineRegular, IconSlidersTwoOutlineRegular, IconWindowOutlineRegular,
@@ -7,7 +7,7 @@ import {
 import type { GenerationModelOption, ModelFrameSelector, ModelParamField, ModelParamOption } from '../types.ts'
 import type { CanvasTranslate } from './node-registry.ts'
 import { frameSelectionPatch, readFrameSelection } from './frame-selection.ts'
-import { renderField, type ModelParamsFormProps } from './model-params-form.tsx'
+import { renderField, useParamDrafts, type ModelParamsFormProps } from './model-params-form.tsx'
 import { resolveFieldValue } from './model-params.ts'
 import css from './model-toolbar.module.css'
 
@@ -105,7 +105,9 @@ function CountPicker({ field, ui, values, disabled = false, t, onChange }: Contr
   const max = field.max ?? 16
   const value = Number(resolveFieldValue(field, values, ui.defaults) ?? 1)
   const presets = [2, 4].filter(count => count <= max)
-  const custom = presets.includes(value) ? 1 : value
+  const [editing, setEditing] = useState<number>()
+  const initial = editing ?? value
+  const custom = presets.includes(initial) ? 1 : initial
   function commit(input: HTMLInputElement, force = false) {
     const parsed = Number.parseInt(input.value, 10)
     if (Number.isFinite(parsed) && (force || input.value !== String(custom))) {
@@ -116,8 +118,8 @@ function CountPicker({ field, ui, values, disabled = false, t, onChange }: Contr
   return <Popup variant="count" label={t('count')} disabled={disabled} trigger={value}>
     <div>
       <input type="number" aria-label={t('count')} min={1} max={max} step={1} disabled={disabled}
-        key={value} defaultValue={custom} onFocus={event => { event.currentTarget.select() }}
-        onBlur={event => { commit(event.currentTarget) }}
+        key={initial} defaultValue={custom} onFocus={event => { setEditing(value); event.currentTarget.select() }}
+        onBlur={event => { commit(event.currentTarget); setEditing(undefined) }}
         onKeyDown={event => {
           event.stopPropagation()
           if (event.key === 'Enter' || event.key === 'Escape') {
@@ -174,6 +176,7 @@ function durationField(field: ModelParamField, fixed: boolean, fallback: unknown
 /** Present each model's declared parameters once, with dependent options updated in the same edit. */
 export function ModelControls(props: Controls & { personGeneration?: string | undefined }) {
   const { ui, values, onChange, disabled = false, t } = props
+  const drafts = useParamDrafts(props)
   const mode = values.omniReferenceTaskType
   const layers = values.layerDecomposition === true
   const hasMaxImages = Object.hasOwn(ui.defaults, 'maxImages')
@@ -212,7 +215,7 @@ export function ModelControls(props: Controls & { personGeneration?: string | un
       }
       if (key === 'background' && next[key] === 'transparent') next.outputFormat = 'png'
       onChange(next)
-    }, key === 'personGeneration' && props.personGeneration
+    }, drafts.input, key === 'personGeneration' && props.personGeneration
       ? { allowed: props.personGeneration, automatic: t('automatic') }
       : undefined)
     if (current.section !== 'basic' || current.kind !== 'select') return input
@@ -230,6 +233,7 @@ export function ModelControls(props: Controls & { personGeneration?: string | un
   const rest = fields.filter(field => !first.includes(field))
   const advanced = rest.filter(field => field.section === 'advanced')
   return <>
+    {drafts.notices}
     <div className={css.basic} data-param-section="basic">
       {first.map(control)}
       {frame && <FramePicker {...props} frame={frame} />}

@@ -89,7 +89,7 @@ import {
 } from './section-focus.tsx'
 import { CanvasNodeToolbar, RunSlot } from './node-toolbar.tsx'
 import { Mirror, type Card, type Graph } from './mirror.ts'
-import { toCanvasNodeReferenceInsert } from './node-reference.tsx'
+import { extractCanvasNodeMentions, toCanvasNodeReferenceInsert } from './node-reference.tsx'
 import {
   defaultMediaUrlFor,
   type CanvasMediaVariant,
@@ -168,7 +168,7 @@ function miniMapColor(node: { selected?: boolean }) {
   return node.selected ? '#3779eb' : '#8497b6'
 }
 
-type Props = Pick<PropsRuntime<'hua.canvas.surface'>, 'canvasId' | 'conversationVisible' | 'onUndoChange' | 'closeSettings' | 'focus' | 'sectionFocus'> & PropsLocale<'huaFlow'> & Partial<PropsRenderSlots<'hua.canvas.stage' | 'hua.canvas.prompts'>> & {
+type Props = Pick<PropsRuntime<'hua.canvas.surface'>, 'canvasId' | 'conversationVisible' | 'onUndoChange' | 'onTopicChange' | 'closeSettings' | 'focus' | 'sectionFocus'> & PropsLocale<'huaFlow'> & Partial<PropsRenderSlots<'hua.canvas.stage' | 'hua.canvas.prompts'>> & {
   actions: Actions
   images: Images
   registry?: NodeUiRegistry
@@ -386,6 +386,7 @@ export function Surface({
   conversationVisible,
   onUndoChange,
   closeSettings,
+  onTopicChange,
   focus,
   sectionFocus,
   actions,
@@ -455,7 +456,8 @@ export function Surface({
   const [graph, setGraph] = useState<Graph>()
   const [loadedModels, setLoadedModels] = useState<readonly GenerationModelOption[]>([])
   const [highlightStore] = useState(createHighlightStore)
-  const [reveal, setReveal] = useState<{ readonly ids: readonly string[] }>()
+  const [editingStore] = useState(createHighlightStore)
+  useEffect(() => actions.onAgentEdits?.(ids => { editingStore.replace(ids) }), [actions, editingStore])
   const [runtimeStore] = useState(createNodeRuntimeStore)
   const [pendingWrites, setPendingWrites] = useState(0)
   const [pendingEdits] = useState(createPendingNodeEditStore)
@@ -578,7 +580,6 @@ export function Surface({
         if (highlighted.length) {
           clearHighlightTimer()
           highlightStore.replace(highlighted)
-          setReveal({ ids: highlighted })
           highlightTimer.current = setTimeout(() => {
             highlightStore.clear()
             highlightTimer.current = null
@@ -781,34 +782,6 @@ export function Surface({
       }
     }
   }, [canvasId, sectionFocus, sectionFocusStore])
-
-  // Bring Agent-written nodes into view once React Flow has measured them, keeping the zoom unless they cannot fit.
-  useEffect(() => {
-    if (!reveal || !ready || !graph) return
-    const ids = reveal.ids.filter(id => graph.nodes.some(node => node.id === id && !node.hidden))
-    if (!ids.length) return
-    const frame = requestAnimationFrame(() => {
-      const instance = flow.current
-      const element = area.current
-      if (!instance || !element) return
-      setReveal(current => (current === reveal ? undefined : current))
-      const bounds = instance.getNodesBounds(ids)
-      const view = instance.getViewport()
-      const visible = {
-        x: -view.x / view.zoom, y: -view.y / view.zoom,
-        width: element.clientWidth / view.zoom, height: element.clientHeight / view.zoom,
-      }
-      const inside = bounds.x >= visible.x && bounds.y >= visible.y
-        && bounds.x + bounds.width <= visible.x + visible.width && bounds.y + bounds.height <= visible.y + visible.height
-      if (inside) return
-      if (bounds.width * 1.2 > visible.width || bounds.height * 1.2 > visible.height) {
-        void instance.fitBounds(bounds, { padding: 0.15, duration: REVEAL_DURATION_MS })
-        return
-      }
-      void instance.setCenter(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, { zoom: view.zoom, duration: REVEAL_DURATION_MS })
-    })
-    return () => { cancelAnimationFrame(frame) }
-  }, [graph, ready, reveal])
 
   useEffect(() => {
     if (removalSeq === undefined) return
@@ -1631,6 +1604,7 @@ export function Surface({
       onRetryRunStateSync: generation?.nodeRunStates ? handleRetryRunStateSync : undefined,
       onRefreshModels: generation && !models ? handleRefreshModels : undefined,
       validateParams: bridgeValidateParams,
+      editing: editingStore,
       isHighlighted: highlightStore.isHighlighted,
       subscribeHighlight: highlightStore.subscribe,
       collapsedGroupIds,
@@ -1645,7 +1619,7 @@ export function Surface({
       ...(documents ? { documents } : {}),
       canvasId,
     } : null),
-    [mirror, registry, billing, quoteNode, urlFor, t, resolvedModels, pendingEdits, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, resolvedOnChangeNode, selectOutput, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, collapsedGroupIds, toggleGroupCollapse, handleGroupLayoutChange, activeFocusedSectionId, handleEnterSectionFocus, locateNode, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia, documents, canvasId],
+    [mirror, registry, billing, quoteNode, urlFor, t, resolvedModels, pendingEdits, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, resolvedOnChangeNode, selectOutput, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, editingStore, collapsedGroupIds, toggleGroupCollapse, handleGroupLayoutChange, activeFocusedSectionId, handleEnterSectionFocus, locateNode, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia, documents, canvasId],
   )
   const selectedNodes = useMemo(
     () => (projectedGraph?.nodes ?? []).filter(node => node.selected && !node.hidden),
@@ -1663,6 +1637,14 @@ export function Surface({
   const selectedNode = useSyncExternalStore(subscribeSelectedNode, getSelectedNode, getSelectedNode)
   const SelectedComposer = selectedNode ? registry.get(selectedNode.data.nodeType)?.composer : undefined
   const selectedNodeId = selectedNode?.id
+  const selectedTitle = selectedNode?.data.title
+  useLayoutEffect(() => {
+    onTopicChange?.(selectedNodeId && selectedTitle !== undefined ? {
+      nodeId: selectedNodeId,
+      reference: toCanvasNodeReferenceInsert({ nodeId: selectedNodeId, title: selectedTitle }),
+      mentionedIn: draft => extractCanvasNodeMentions(draft).some(mention => mention.nodeId === selectedNodeId),
+    } : undefined)
+  }, [onTopicChange, selectedNodeId, selectedTitle])
   const changeSelectedVideoInput = useCallback(async (change: VideoInputChange) => {
     if (selectedNodeId) await changeVideoInput(selectedNodeId, change)
   }, [changeVideoInput, selectedNodeId])
@@ -1953,6 +1935,7 @@ export function Surface({
     const strip = card.querySelector(`.${css.outputStrip}`)
     // Reframe on selection and layout changes only. Panning and zooming remain under user control.
     const observer = new ResizeObserver(() => {
+      if (dock.querySelector(`.${css.promptConflict}`)) return
       const bounds = surface.getBoundingClientRect()
       const panel = dock.getBoundingClientRect()
       const box = card.getBoundingClientRect()

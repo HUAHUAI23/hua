@@ -57,6 +57,7 @@ export interface CanvasNodeContextValue extends RunPricing {
   subscribeNode?: ((id: string, listener: () => void) => () => void) | undefined
   getRuntime?: ((id: NodeId) => CanvasNodeRuntimeState | undefined) | undefined
   subscribeRuntime?: ((id: NodeId, listener: () => void) => () => void) | undefined
+  editing?: { isHighlighted(id: string): boolean; subscribe(id: string, listener: () => void): () => void }
   isHighlighted?: ((id: string) => boolean) | undefined
   subscribeHighlight?: ((id: string, listener: () => void) => () => void) | undefined
   onLocateConversation?: ((target: Omit<ConversationLocateTarget, 'canvasId'>) => Promise<ConversationLocateResult> | ConversationLocateResult) | undefined
@@ -281,7 +282,11 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
     () => (ctx?.isHighlighted ? ctx.isHighlighted(id) : false),
     [ctx, id],
   )
-  const highlighted = useSyncExternalStore(subscribeHighlight, getHighlighted, getHighlighted)
+  const editing = useSyncExternalStore(
+    useCallback(listener => ctx?.editing?.subscribe(id, listener) ?? noopSubscribe(), [ctx, id]),
+    () => ctx?.editing?.isHighlighted(id) ?? false,
+  )
+  const highlighted = useSyncExternalStore(subscribeHighlight, getHighlighted, getHighlighted) || editing
 
   const updateNodeInternals = useUpdateNodeInternals()
   const nodeId = node?.id
@@ -431,7 +436,9 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
   // Flow settlements also write with a plan origin, including on restored canvases.
   const pendingPlan = attribution?.author === 'plan' && node.createdBy === 'plan'
     && 'mediaView' in node.data && !node.data.mediaView.versions.length && !displayRunStatus
-  const badge = attribution && (attribution.author === 'agent' || pendingPlan) ? (
+  const badge = editing ? (
+    <span className={css.badgeAnchor}><span className={css.agentBadge} data-highlighted="true">{ctx.t('agentEditing')}</span></span>
+  ) : attribution && (attribution.author === 'agent' || pendingPlan) ? (
     <AgentBadge
       nodeId={id}
       attribution={attribution}

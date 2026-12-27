@@ -62,6 +62,35 @@ function makeGenerationNode(
   }
 }
 
+it.each(['keepPrompt', 'viewPrompt'] as const)('keeps a focused local prompt until the user chooses %s', choice => {
+  const node = makeGenerationNode('image_generation', { versions: [] })
+  if (node.data.nodeType !== 'image_generation') throw new Error('Expected an image node')
+  const onChangeNode = vi.fn()
+  const composer = (current: CanvasNode) => <GenerationComposer id={node.id} node={current} urlFor={defaultMediaUrlFor}
+    t={t} onChangeNode={onChangeNode} />
+  const view = render(composer(node))
+  const field = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Prompt' })
+  fireEvent.focus(field)
+  fireEvent.change(field, { target: { value: 'Local' } })
+  view.rerender(composer({ ...node, data: { ...node.data, prompt: 'Local' } }))
+  const latest = { ...node.data, prompt: 'Remote', params: { count: 2 } }
+  view.rerender(composer({ ...node, data: latest }))
+  expect(field.value).toBe('Local')
+  expect(view.getByText('Remote')).toBeTruthy()
+  fireEvent.change(field, { target: { value: 'Local draft' } })
+  fireEvent.blur(field)
+  expect(onChangeNode).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('button', { name: choice }))
+  expect(view.queryByText('newerPrompt')).toBeNull()
+  if (choice === 'keepPrompt') {
+    expect(onChangeNode).toHaveBeenLastCalledWith({ ...latest, prompt: 'Local draft' })
+    expect(field.value).toBe('Local draft')
+  } else {
+    expect(onChangeNode).toHaveBeenCalledTimes(1)
+    expect(field.value).toBe('Remote')
+  }
+})
+
 describe('version-gallery-model', () => {
   it('retains task output identity across versions and falls back to media id', () => {
     expect(versionSelectionKey({ taskId: 'task-1', index: 0 })).toBe('task:task-1:0')
@@ -252,6 +281,7 @@ describe('VersionGallery & GenerationComposer', () => {
       <VersionGallery nodeId={node.id} nodeTitle="Shot" kind="image" mediaView={{ versions }}
         t={t} urlFor={defaultMediaUrlFor} onSelectOutput={vi.fn()} />
     </>)
+    expect(screen.getByText('v1')).toBeTruthy()
     expect(screen.queryByTestId('node-version-gallery')).toBeNull()
   })
 

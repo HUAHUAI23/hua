@@ -8,7 +8,6 @@ import type { CanvasLocaleKey } from './locales.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
-import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-permission-presets/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -18,7 +17,9 @@ import {
   CanvasHome,
   SessionCanvas,
   CanvasPane,
+  CanvasTopicDock,
   type PaneInput,
+  type CanvasTopic,
   type CanvasFocus,
   type CanvasNodeReferenceItem,
   type CanvasNodeReferenceRequest,
@@ -52,6 +53,12 @@ declare module '@deepseek-ai/cordis' {
      * @param id - updated canvas.
      */
     'hua/canvas/changed'(id: CanvasId): void
+    /**
+     * Track a live tool call targeting an existing canvas node.
+     * @mode emit
+     * @param call - Stable call identity and target, removed when the call settles.
+     */
+    'hua/canvas/agent-edit'(call: { key: string; nodeId?: string }): void
     /**
      * Focus the conversation message or tool call that produced a canvas node change.
      * @mode bail
@@ -100,6 +107,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
         onUndoChange?: (undo: (() => void) | undefined) => void
         /** Present settings while the toolbar supplies a close action. */
         closeSettings?: () => void
+        /** Only a single selected node can be the implicit subject of a message. */
+        onTopicChange?: (topic: CanvasTopic | undefined) => void
         focus?: CanvasFocus
         sectionFocus?: { readonly sectionNodeId: import('@hua/ids').NodeId; readonly pinned?: boolean | undefined }
       }
@@ -255,6 +264,9 @@ function registerCanvas(ctx: Context): void {
     if (ctx.layout.panelInfo.getSnapshot().activePanelId === null) ctx.layout.selectPanel(PANEL_ID)
     return release
   })
+  ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+    name: 'conversation.input.dock', id: 'hua-canvas-topic', order: 10, locale: NS,
+  }, CanvasTopicDock))
   ctx.slots.inject('hua.canvas.conversation', () => ctx.slots.register({
     name: 'hua.canvas.conversation',
   }, ({ renderFactorySlot }) => renderFactorySlot('conversation.content', {

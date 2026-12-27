@@ -84,7 +84,7 @@ test.describe('「画一只猫」演示脚本（第 1–8 步）', () => {
       const node = page.locator('.react-flow__node-image_generation')
       await node.click()
       await page.getByLabel(/^(Prompt|提示词)$/).fill('画一只猫')
-      await page.getByRole('button', { name: /^(Run|运行)$/ }).click()
+      await page.getByRole('button', { name: /^(Generate|生成)$/ }).click()
       await completed(node, home, 'person', 1)
       expect(requests).toMatchObject([{ prompt: '画一只猫' }])
       await page.screenshot({ path: test.info().outputPath('manual.png') })
@@ -177,7 +177,7 @@ test.describe('「画一只猫」演示脚本（第 1–8 步）', () => {
       const agentCard = page.locator('section[data-call-id]').first()
       const stepActivity = page.locator('[data-step-process]').filter({ has: agentCard }).locator('button[data-process-activity]')
       if (await stepActivity.count()) await stepActivity.click()
-      const undoButton = agentCard.getByRole('button', { name: /^(Undo|撤销)$/ })
+      const undoButton = agentCard.getByRole('button', { name: /^(Undo this change|撤销这次修改)$/ })
       await expect(undoButton).toBeEnabled()
       await undoButton.click()
 

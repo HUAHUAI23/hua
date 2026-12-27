@@ -26,8 +26,12 @@ const initialRect = { width: 320, height: 48 }
 export function VersionGallery(props: VersionGalleryProps) {
   const { mediaView, kind } = props
   const model = useMemo(() => buildNodeVersionGallery(mediaView, kind), [mediaView, kind])
-  if (model.items.length < 2 || !props.onSelectOutput) return null
-  return <OutputStrip key={props.nodeId} {...props} model={model} />
+  const current = model.items.find(item => item.key === model.effectiveKey)
+  if (!current) return null
+  return <>
+    <span className={css.versionLabel} data-node-version={current.versionNumber}>{formatVersionLabel(current)}</span>
+    {model.items.length > 1 && props.onSelectOutput && <OutputStrip key={props.nodeId} {...props} model={model} />}
+  </>
 }
 
 function OutputStrip({ model, urlFor, t, onSelectOutput, nodeTitle }: VersionGalleryProps & {

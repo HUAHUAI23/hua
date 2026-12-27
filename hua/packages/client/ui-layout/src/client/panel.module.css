@@ -85,6 +85,25 @@
 .workspace > [role=alert], .workspace > [role=status] { position: absolute; z-index: 10; inset: 8px 16px auto; background: var(--dsw-alias-bg-base); padding: 12px; }
 .conversation .draft { flex: none; flex-wrap: wrap; box-sizing: border-box; width: min(100%, 820px); margin: 0 auto; padding: 12px; }
 .conversation .draft textarea { min-height: 80px; max-height: 35vh; }
+.topicSeat { padding-inline: var(--dsh-composer-side-clearance); }
+.topicSeat .topic { max-width: var(--dsh-composer-card-max-width); margin-inline: auto; }
+.topic { display: flex; flex-basis: 100%; min-width: 0; max-width: 100%; }
+.topic button, .draft .topic button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 13px;
+  color: var(--hua-reference-text);
+  background: var(--hua-reference-bg);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.topic button:hover, .draft .topic button:hover { border-color: var(--hua-reference); background: var(--hua-reference-bg); }
+.topic span:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .draft textarea::placeholder { color: var(--dsw-alias-label-secondary); opacity: 1; }
 @container (max-width: 560px) {
   .canvasHeader { padding: 6px; }

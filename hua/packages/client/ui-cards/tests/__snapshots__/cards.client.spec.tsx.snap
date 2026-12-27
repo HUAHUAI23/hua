@@ -2,8 +2,8 @@
 
 exports[`reconstructs compact cards from paired Session calls and results without writes 1`] = `
 [
-  "Nodes added · 1AgentSunriseImage generationLocateUndo",
-  "Node updatedAgentDaybreakTitle · LayoutLocateUndo",
+  "Nodes added · 1AgentSunriseImage generationLocateUndo this change",
+  "Node updatedAgentDaybreakTitle · LayoutLocateUndo this change",
   "AgentCanvas read · 1 nodeSunriseImage generationLocate",
 ]
 `;

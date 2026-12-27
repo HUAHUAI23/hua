@@ -339,6 +339,7 @@ export const EVENT_WALK_EXEMPTIONS: Record<string, string> = {
   'command/executed': 'client-face local command acknowledgment — packages/client/ui-commands/README.md owns the API',
   'connection/reset': 'client-face transport signal — packages/api/session-controller/README.md owns the API',
   'hua/assets/navigate': 'client-face asset board navigation signal — hua/packages/client/ui-cards/README.md owns the API',
+  'hua/canvas/agent-edit': 'client-face canvas node edit activity signal — hua/packages/client/ui-layout/README.md owns the API',
   'hua/canvas/changed': 'client-face canvas update refresh signal — hua/packages/client/ui-layout/README.md owns the API',
   'hua/canvas/locate-conversation': 'client-face canvas-to-conversation message focus request — hua/packages/client/ui-layout/README.md owns the API',
   'hua/canvas/navigate': 'client-face canvas navigation signal — hua/packages/client/ui-layout/README.md owns the API',

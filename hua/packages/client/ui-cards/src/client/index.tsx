@@ -84,6 +84,7 @@ const DOCUMENTS_PANEL_ID = 'hua-documents' as MainPanelId
 export const inject = ['slots', 'locale', 'remote', 'remote.canvas']
 
 interface Actions extends ChainActions, TaskCardActions, FlowRunCardActions, AssetCardActions, DocumentCardActions {
+  editing?(key: string, nodeId?: string): void
   openPlaybook(target: PlaybookNavigateTarget): void
   openModelPrice: (modelKey: string) => void
   canUndo(canvasId: CanvasId, callId: string, seq: number): Promise<RemoteResult<AgentUndoStatus>>
@@ -140,6 +141,15 @@ function PreviewCut({ id, actions, t }: { id: MediaObjectId; actions: Actions; t
  * @returns Versioned tool card or the generic Harness fallback row.
  */
 export function Card(props: Props) {
+  const target = props.phase !== 'result' && props.toolName === 'canvas_update_node'
+    ? props.block.args.value('nodeId') : undefined
+  const { actions, sessionId, callId } = props
+  useEffect(() => {
+    if (!actions.editing || typeof target !== 'string' || !target) return
+    const key = JSON.stringify([sessionId, callId])
+    actions.editing(key, target)
+    return () => { actions.editing?.(key) }
+  }, [actions, sessionId, callId, target])
   if (props.phase !== 'result') return props.fallback
   if (props.block.isError) {
     const model = unpricedModel(props.block)
@@ -346,6 +356,7 @@ function registerCards(ctx: Context): void {
     for (const refresh of resetListeners) refresh()
   })
   const actions: Actions = {
+    editing: (key, nodeId) => { ctx.emit('hua/canvas/agent-edit', nodeId ? { key, nodeId } : { key }) },
     listAssets: async scope => unwrap(await ctx.remote.storyAssets.list(scope, undefined)),
     onAssetsChanged: refresh => {
       assetListeners.add(refresh)

@@ -85,10 +85,24 @@ it('returns the supplied Harness row without querying or writing for unknown met
   expect(actions.undo).not.toHaveBeenCalled()
 })
 
+it('marks only the live canvas update target and clears it when the call settles', () => {
+  const { actions, props, id } = fixture()
+  const editing = vi.fn<(key: string, nodeId?: string) => void>()
+  const live = {
+    ...props, actions: { ...actions, editing }, sessionId: 'session', toolName: 'canvas_update_node',
+    phase: 'start', block: { args: { value: (key: string) => key === 'nodeId' ? id : undefined } },
+  }
+  const view = render(<Card {...live as ComponentProps<typeof Card>} />)
+  expect(editing).toHaveBeenCalledWith(expect.any(String), id)
+  const key = editing.mock.calls[0]![0]
+  view.rerender(<Card {...{ ...live, phase: 'result', block: { isError: true } } as ComponentProps<typeof Card>} />)
+  expect(editing).toHaveBeenLastCalledWith(key)
+})
+
 it('queries without writing on replay and submits only the recorded call on explicit undo', async () => {
   const { actions, canvasId, props } = fixture()
   const view = render(<Card {...props as ComponentProps<typeof Card>} />)
-  const button = await view.findByRole('button', { name: 'Undo' })
+  const button = await view.findByRole('button', { name: en.undo })
   expect(actions.canUndo).toHaveBeenCalledWith(canvasId, 'call', 1)
   expect(actions.undo).not.toHaveBeenCalled()
   fireEvent.click(button)
@@ -146,7 +160,7 @@ it('计划回执先给出分区入口，再列出逐镜节点', async () => {
 it('refreshes after a change and shows unavailable destinations without losing the card', async () => {
   const { actions, canvasId, id, props } = fixture()
   const view = render(<Card {...props as ComponentProps<typeof Card>} />)
-  const button = await view.findByRole('button', { name: 'Undo' })
+  const button = await view.findByRole('button', { name: en.undo })
   actions.canUndo.mockResolvedValueOnce({ ok: true, value: 'superseded' })
   await act(async () => { actions.subscribe.mock.calls[0]![1]() })
   expect(button.hasAttribute('disabled')).toBe(true)

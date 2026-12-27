@@ -145,7 +145,7 @@ it('replays recorded canvas calls through chat and keyed tool views without edit
   await view.findByText('Redo', { selector: 'button' })
   expect(rows.map(row => row.closest('section, details')?.textContent)).toMatchInlineSnapshot(`
     [
-      "Nodes added · 2AgentSunriseTextLocateCatImage generationLocateEpisode sectionNew nodes were placed hereLocateUndo history was cleared on restart.Undo",
+      "Nodes added · 2AgentSunriseTextLocateCatImage generationLocateEpisode sectionNew nodes were placed hereLocateUndo history was cleared on restart.Undo this change",
       "Node updatedAgentDaybreakTitleLocateAlready undone.Redo",
       "AgentCanvas read · 2 nodesDaybreakTextLocate",
     ]
@@ -306,7 +306,7 @@ it('cold-recovers generate_image cards from Session events and ctx.remote withou
     ])
     const thumb = view.container.querySelector('section[data-task-status="succeeded"] button[aria-label="Open image preview"] img')
     expect(thumb?.getAttribute('src')).toBe(`/hua/media/${mediaId}?v=thumb&rev=1`)
-    expect(view.queryByText('Undo')).toBeNull()
+    expect(view.queryByText('Undo this change')).toBeNull()
     const confirmBtn = view.container.querySelector('section[data-task-status="unknown"] footer button')
     expect(confirmBtn?.textContent).toBe('Confirm retry')
     expect(confirmBtn?.hasAttribute('disabled')).toBe(true)

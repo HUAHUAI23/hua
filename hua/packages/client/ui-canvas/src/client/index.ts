@@ -474,6 +474,7 @@ const en = {
 
   ambiguousAsset: 'Choose a reference for this shared name', nodeSection: 'Canvas nodes', documentSection: 'Documents', storySection: 'Story assets', assetPicker: 'Assets', noAssets: 'No matching media yet.', assetsFailed: 'Could not load assets. Try again.',
   batchActions: 'Batch actions', runSelected: 'Run selected nodes', reorderMedia: 'Drag to reorder or drag away to remove',
+  generate: 'Generate', newerPrompt: 'A new prompt is available.', newerParam: 'New value', keepPrompt: 'Keep mine', viewPrompt: 'Use new version',
   prompt: 'Prompt', model: 'Model', run: 'Run', remove: 'Remove', cancel: 'Cancel',
   invalid: 'Choose a valid PNG, JPEG or WebP image.', submitting: 'Submitting…', cancelling: 'Cancelling…', running: 'Generating…', queued: 'Queued', downloading: 'Preparing result…', cancelled: 'Cancelled', unknown: 'Needs confirmation',
   taskError: 'Generation failed. Check your connection and try again.', succeeded: 'Completed', versions: 'Versions', body: 'Text content',
@@ -527,7 +528,7 @@ const en = {
   keyboard_guide_chat_escape: "Close the command menu",
   keyboard_guide_note: "Shortcuts stay out of the way while you are typing: nothing here fires when the focus is in a text field, a menu, or a panel.",
   failed: 'Could not save the change.', zoomIn: 'Zoom in', zoomOut: 'Zoom out',
-  agentBadge: 'Agent', planBadge: 'Plan',
+  agentBadge: 'Agent', agentEditing: 'Assistant editing', planBadge: 'Plan',
   agentCreated: 'Created by Agent', agentModified: 'Modified by Agent',
   planCreated: 'Created by Plan', planModified: 'Modified by Plan',
   sourceConversation: 'Conversation', sourceToolCall: 'Tool call', sourcePlanRun: 'Plan run',
@@ -763,6 +764,7 @@ const zh: Record<keyof typeof en, string> = {
 
   ambiguousAsset: '素材重名，请选用以下引用', nodeSection: '画布节点', documentSection: '文档', storySection: '故事资产', assetPicker: '资产', noAssets: '暂无可用素材', assetsFailed: '加载资产失败，请重试',
   batchActions: '批量操作', runSelected: '运行选中节点', reorderMedia: '拖动排序，拖远移除',
+  generate: '生成', newerPrompt: '提示词有新版本', newerParam: '有新版本', keepPrompt: '保留我的修改', viewPrompt: '使用新版本',
   prompt: '提示词', model: '模型', run: '运行', remove: '移除', cancel: '取消',
   invalid: '请选择有效的 PNG、JPEG 或 WebP 图片。', submitting: '正在提交…', cancelling: '正在取消…', running: '生成中…', queued: '排队中', downloading: '正在准备结果…', cancelled: '已取消', unknown: '等待确认',
   taskError: '生成失败，请检查模型连接后重试。', succeeded: '已完成', versions: '版本', body: '正文',
@@ -816,7 +818,7 @@ const zh: Record<keyof typeof en, string> = {
   keyboard_guide_chat_escape: "关闭命令菜单",
   keyboard_guide_note: "打字时快捷键会让路：焦点在文本框、菜单或面板里时，这里的任何一条都不会触发。",
   failed: '无法保存更改。', zoomIn: '放大', zoomOut: '缩小',
-  agentBadge: 'Agent', planBadge: '计划',
+  agentBadge: '助手', agentEditing: '助手正在改', planBadge: '计划',
   agentCreated: '由 Agent 创建', agentModified: '由 Agent 修改',
   planCreated: '由计划创建', planModified: '由计划修改',
   sourceConversation: '对话', sourceToolCall: '工具调用', sourcePlanRun: '计划运行',
@@ -1099,7 +1101,19 @@ function register(ctx: Context) {
   ctx.on('hua/canvas/section-focus', request => {
     for (const listener of sectionFocusListeners) listener(request)
   })
+  const edits = new Map<string, string>()
+  const editingListeners = new Set<(ids: Iterable<string>) => void>()
+  ctx.on('hua/canvas/agent-edit', ({ key, nodeId }) => {
+    if (nodeId) edits.set(key, nodeId)
+    else edits.delete(key)
+    for (const listener of editingListeners) listener(edits.values())
+  })
   const actions: Actions = {
+    onAgentEdits(listener) {
+      editingListeners.add(listener)
+      listener(edits.values())
+      return () => { editingListeners.delete(listener) }
+    },
     changed: id => { ctx.emit('hua/canvas/changed', id) },
     snapshot: (canvasId, vector) => ctx.remote.canvas.snapshot({ canvasId }, vector),
     follow: (canvasId, seq, signal) => ctx.remote.canvas.follow({ canvasId }, seq, signal),
