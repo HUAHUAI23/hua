@@ -272,7 +272,8 @@ test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进�
     await expect(failure).toHaveCount(0)
 
     // 重试成功后第一步立即成为已采用版本，工作区转到第二步。
-    const steps = page.getByRole('navigation', { name: /^(Steps|步骤)$/ }).getByRole('button')
+    const stepNav = page.getByRole('navigation', { name: /^(Steps|步骤)$/ })
+    const steps = stepNav.getByRole('button')
     await expect(steps).toHaveCount(5)
     await expect(steps.nth(1)).toHaveAttribute('aria-current', 'step')
     await expect(steps.nth(0)).toHaveAttribute('data-status', 'done')
@@ -315,7 +316,7 @@ test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进�
     await failure.getByRole('button', { name: /^(Retry|重试)$/ }).click()
     await expect(failure).toHaveCount(0)
     await amend.click()
-    await button(/^(Open draft|打开稿件)$/).click()
+    await stepNav.locator('..').getByRole('button', { name: /^(Open draft|打开稿件)$/ }).click()
     const adoptedV2 = /^(Adopted|已采用) v2$/
     await expect(panel().locator('header').getByText(adoptedV2)).toBeVisible()
     const history = panel().getByRole('navigation', { name: /^(Revision history|修改记录)$/ })

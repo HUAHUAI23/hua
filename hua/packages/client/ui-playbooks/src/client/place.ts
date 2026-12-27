@@ -27,6 +27,8 @@ export interface Place {
   readonly open?: OpenPlace | undefined
   readonly panel: { readonly width: number, readonly closed: boolean }
   readonly fontSize?: number | undefined
+  /** 链运行对应的步骤，episode 保存永久集键。 */
+  readonly writingSteps?: Readonly<Record<string, Position & { readonly scriptId: ScriptId }>>
   readonly drafts: Readonly<Record<DocumentId, UnsavedDraft>>
 }
 
@@ -52,6 +54,11 @@ function isOpen(value: unknown): value is OpenPlace {
     && typeof value.title === 'string' && (value.position === undefined || isPosition(value.position))
 }
 
+function isWritingSteps(value: unknown): value is NonNullable<Place['writingSteps']> {
+  return isRecord(value) && Object.values(value).every(item =>
+    isRecord(item) && typeof item.scriptId === 'string' && isPosition(item))
+}
+
 function isDrafts(value: unknown): value is Place['drafts'] {
   return isRecord(value) && Object.values(value).every(draft =>
     isRecord(draft) && typeof draft.base === 'number' && typeof draft.content === 'string')
@@ -66,6 +73,7 @@ function parse(raw: string | null): Place {
     panel: isRecord(panel) && typeof panel.width === 'number' && typeof panel.closed === 'boolean'
       ? { width: clampPanelWidth(panel.width), closed: panel.closed } : EMPTY.panel,
     fontSize: typeof value.fontSize === 'number' ? value.fontSize : undefined,
+    ...(isWritingSteps(value.writingSteps) ? { writingSteps: value.writingSteps } : {}),
     drafts: isDrafts(drafts) ? drafts : EMPTY.drafts,
   }
 }

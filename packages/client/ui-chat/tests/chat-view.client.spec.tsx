@@ -489,7 +489,9 @@ function makeHarness(
   const renderFlowSlot: ChatFlowSlotProps['renderSlot'] = (key: string, owner: object, opts?: {
     fallback?: React.ReactNode
     hookContext?: unknown
+    children?: React.ReactNode
   }) => {
+    if (key === 'conversation.chat.presentation') return opts?.children
     if (key === 'conversation.chat.node') {
       return renderNodeSlot(key, owner as RoutedChatNodeOwner, opts as Parameters<NodeRenderer>[2])
     }
