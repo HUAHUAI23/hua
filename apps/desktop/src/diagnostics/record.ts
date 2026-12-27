@@ -54,7 +54,10 @@ function scan(text: string, context: DiagnosticContext, field: 'description' | '
   }
   if (context.username) {
     const literal = context.username.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
-    const username = new RegExp('(?<![\\p{L}\\p{N}_])' + literal + '(?![\\p{L}\\p{N}_])', 'iu')
+    const adjacent = field === 'description'
+      ? '[[\\p{L}\\p{N}_]--\\p{Script=Han}]'
+      : '[\\p{L}\\p{N}_]'
+    const username = new RegExp('(?<!' + adjacent + ')' + literal + '(?!' + adjacent + ')', 'iv')
     for (const value of externalValues) {
       if (!value) continue
       const match = username.exec(value)

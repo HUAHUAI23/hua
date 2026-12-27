@@ -92,6 +92,16 @@ it.each(['task-1 卡住', 'disk-full 错误', '时区 Asia/Shanghai'])('allows d
   expect(renderDiagnostic(input, context, description).ok).toBe(true)
 })
 
+it.each(['张三', 'li', 'Jane Smith'])('blocks %s next to Chinese text at its UTF-16 offsets', (username) => {
+  const facts = { ...context, username }
+  expect(renderDiagnostic(input, facts, `我的用户名是${username}，启动失败`)).toEqual({
+    ok: false, field: 'description', start: 6, end: 6 + username.length,
+  })
+  expect(renderDiagnostic(input, facts, `🚩用户${username}启动失败`)).toEqual({
+    ok: false, field: 'description', start: 4, end: 4 + username.length,
+  })
+})
+
 it('blocks whole usernames in external fields and reports the complete match after a partial match', () => {
   const facts = { ...context, username: 'li' }
   expect(renderDiagnostic(input, facts, 'lib/LI/file')).toEqual({ ok: false, field: 'description', start: 4, end: 6 })
