@@ -43,6 +43,7 @@ import { createRoot } from 'react-dom/client'
 import ${theme('design-platform')}
 import ${theme('base')}
 import ${theme('gradient-shadow-text')}
+import ${source('ui-brand/src/client/theme.css')}
 import { installIconSprite } from ${JSON.stringify(resolve(ROOT, 'packages/client/ui-theme/src/client/icon-sprite.ts'))}
 import { AssetFormModal } from ${source('ui-assets/src/client/AssetFormModal.tsx')}
 import { zh as assetsZh } from ${source('ui-assets/src/client/locales.ts')}
@@ -182,6 +183,49 @@ describe.skipIf(!chromium)('migrated dialogs in a browser', () => {
     if (scene === 'staleness') await page.waitForSelector('[data-testid="version-diff-content"]')
     expect(errors).toEqual([])
     return page
+  }
+
+  for (const mode of ['light', 'dark'] as const) {
+    it(`keeps the ${mode} palette readable on conversation, navigation and dialog surfaces`, async () => {
+      const page = await open('asset', 1440, 900, mode)
+      const result = await page.evaluate(() => {
+        const dialog = getComputedStyle(document.querySelector('[role="dialog"]')!)
+        const field = getComputedStyle(document.querySelector('[role="dialog"] input')!)
+        const submit = getComputedStyle(document.querySelector('button[type="submit"]')!)
+        const body = getComputedStyle(document.body)
+        const token = (name: string) => body.getPropertyValue(name).trim()
+        const probe = document.body.appendChild(document.createElement('span'))
+        function luminance(color: string) {
+          probe.style.color = color
+          const rgb = getComputedStyle(probe).color.match(/\d+/g)!.map(channel => {
+            const value = Number(channel) / 255
+            return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+          })
+          return 0.2126 * rgb[0]! + 0.7152 * rgb[1]! + 0.0722 * rgb[2]!
+        }
+        function contrast(foreground: string, background: string) {
+          const a = luminance(foreground)
+          const b = luminance(background)
+          return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+        }
+        const surfaces = [body.backgroundColor, dialog.backgroundColor, token('--dsw-specific-sidebar-fill'),
+          token('--dsw-specific-bubble'), token('--dsw-alias-interactive-bg-active')]
+        const ratios = {
+          primary: Math.min(...surfaces.map(bg => contrast(token('--dsw-alias-label-primary'), bg))),
+          secondary: Math.min(...surfaces.map(bg => contrast(token('--dsw-alias-label-secondary'), bg))),
+          reference: contrast(token('--hua-reference-text'), token('--hua-reference-bg')),
+          button: contrast(submit.color, submit.backgroundColor),
+          field: contrast(field.color, field.backgroundColor),
+          error: contrast(token('--dsw-alias-state-error-primary'), dialog.backgroundColor),
+        }
+        probe.remove()
+        return { ratios, radii: [dialog.borderRadius, field.borderRadius, submit.borderRadius], fill: submit.backgroundColor }
+      })
+      await page.close()
+      expect(result.radii).toEqual(['14px', '8px', '8px'])
+      expect(result.fill).toBe(mode === 'light' ? 'rgb(31, 30, 27)' : 'rgb(246, 243, 236)')
+      for (const [role, ratio] of Object.entries(result.ratios)) expect(ratio, role).toBeGreaterThanOrEqual(4.5)
+    }, 30_000)
   }
 
   it('keeps every dialog inside the window with its actions visible', async () => {

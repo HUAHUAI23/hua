@@ -64,9 +64,9 @@ function resize(width: number): void {
   })
 }
 
-function mountFrame(windowWidth = frameWidth, content?: AppFrameProps['renderSlot']) {
+function mountFrame(windowWidth = frameWidth, content?: AppFrameProps['renderSlot'], compactSidebar = false) {
   vi.stubGlobal('innerWidth', windowWidth)
-  const instance = createLayoutStore().create()
+  const instance = createLayoutStore(compactSidebar).create()
   const slotCalls: { key: string; props: object; options: RenderOpts | undefined }[] = []
   const renderSlot: AppFrameProps['renderSlot'] = (key, owner, options) => {
     slotCalls.push({ key, props: owner, options })
@@ -280,6 +280,25 @@ describe('AppFrame', () => {
     // The rail keeps the window chrome housed: no shell.leading seat.
     expect(queryByTestId('shell.leading-content')).toBeNull()
     expect(frame.querySelector('[data-shell-leading-band]')).toBeNull()
+  })
+
+  it.each([
+    { chrome: 'darwin', rail: 76 },
+    { chrome: 'windows', rail: 56 },
+  ])('keeps the compact $chrome navigation accessible after a manual collapse', ({ chrome, rail }) => {
+    if (chrome === 'darwin') document.documentElement.dataset.platform = 'darwin'
+    if (chrome === 'windows') document.documentElement.setAttribute('data-windows-titlebar', '')
+    try {
+      const { frame, instance, sidebarOwner } = mountFrame(1440, undefined, true)
+      expect(tracks(frame)[0]).toBe(204)
+      act(() => { instance.actions.toggleSidebar() })
+      expect(sidebarOwner()).toMatchObject({ collapsed: true, width: rail, drawer: false })
+      expect(frame.dataset.sidebarRail).toBe('true')
+      act(() => { instance.actions.toggleSidebar() })
+      expect(tracks(frame)[0]).toBe(204)
+    } finally {
+      document.documentElement.removeAttribute('data-windows-titlebar')
+    }
   })
 
   it('mounts the shell.leading seat only while the darwin collapse hides the column', () => {

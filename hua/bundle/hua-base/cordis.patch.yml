@@ -3,6 +3,14 @@
   config:
     listOfficialBundlesByDefault: false
 
+- id: ui-layout
+  config:
+    compactSidebar: true
+
+- id: ui-workspace
+  config:
+    recentSessionsFirst: true
+
 # Hua owns the logo, account and Models settings. Do not offer upstream onboarding,
 # data sharing, plugin creation or recommendations in the creative workspace.
 - id: ui-brand-official

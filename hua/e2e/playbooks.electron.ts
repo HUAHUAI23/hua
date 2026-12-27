@@ -114,6 +114,7 @@ function workbench(app: App, model: ReturnType<typeof scriptedModel>) {
   }
   const send = async (text: string) => {
     const composer = app.page.getByTestId('playbooks-conversation-pane').getByRole('textbox')
+    await expect(composer).toHaveAttribute('contenteditable', 'true')
     await composer.fill(text)
     await composer.press('Enter')
   }
@@ -507,11 +508,15 @@ test('文字创作只用会话输入框，开始写作带入草稿，发送修�
     expect(requests[0]).toContain(note)
     await onlyComposer()
     await expect(composer).toHaveAccessibleName(/怎样修改|How should/)
-    for (const name of [/^(Episode structure|分集结构)$/, /^(Story materials|故事资料)$/, /^(Creative notes|创作备注)$/]) {
-      const entry = detail.getByRole('button', { name })
-      await expect(entry).toBeVisible()
-      await expect(entry.getByText(name)).toBeHidden()
+    const expectMaterialEntries = async (mode: 'labelled' | 'icons') => {
+      for (const name of [/^(Episode structure|分集结构)$/, /^(Story materials|故事资料)$/, /^(Creative notes|创作备注)$/]) {
+        const entry = detail.getByRole('button', { name })
+        await expect(entry).toBeVisible()
+        if (mode === 'labelled') await expect(entry.getByText(name)).toBeVisible()
+        else await expect(entry.getByText(name)).toBeHidden()
+      }
     }
+    await expectMaterialEntries('labelled')
     await shot('single-composer-1440')
     await send(revision)
     await expect(candidate()).toContainText('枪声划破浓雾')
@@ -528,6 +533,7 @@ test('文字创作只用会话输入框，开始写作带入草稿，发送修�
     await shot('single-composer-revised-1440')
     await app.resizeWindow(1100, 800)
     await onlyComposer()
+    await expectMaterialEntries('icons')
     await shot('single-composer-revised-1100')
     await candidate().getByRole('tab', { name: /版本|Versions/ }).click()
     await expect(candidate()).toContainText('从船夫手里接过密信')

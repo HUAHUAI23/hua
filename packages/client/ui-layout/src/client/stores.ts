@@ -6,7 +6,7 @@ import { defineStore, type EngineStoreHandle } from '@deepseek-ai/dsh-client-sto
 import type { MainPanelId } from './service.ts'
 import {
   clampWidth, RIGHTBAR_DEFAULT_RATIO, RIGHTBAR_MAX_RATIO, RIGHTBAR_MIN,
-  SIDEBAR_AUTO_COLLAPSE, SIDEBAR_DEFAULT, SIDEBAR_DRAWER_BREAKPOINT, SIDEBAR_MAX, SIDEBAR_MIN,
+  SIDEBAR_AUTO_COLLAPSE, SIDEBAR_COMPACT, SIDEBAR_DEFAULT, SIDEBAR_DRAWER_BREAKPOINT, SIDEBAR_MAX, SIDEBAR_MIN,
 } from './columns.ts'
 
 /**
@@ -23,6 +23,7 @@ type LayoutState = {
 
 type LayoutInfo = {
   sidebar: number
+  compactSidebar: boolean
   /**
    * Width to reopen when a temporary collapse is released, or null when none is
    * held. Any sidebar choice by the user clears it, so a release never overrides it.
@@ -85,14 +86,17 @@ type LayoutActions = {
  * and keeps that px preference across resizes and close. Drag writes clamp to
  * the current frame's range. Narrow sidebar toggles change only the expansion
  * override; opening the right panel clears that override.
+ * @param compactSidebar - use the compact sidebar width and desktop rail.
  * @returns the store handle (spec + type + identity + factory in one).
  */
-export function createLayoutStore(): EngineStoreHandle<LayoutState, LayoutActions>  {
+export function createLayoutStore(compactSidebar = false): EngineStoreHandle<LayoutState, LayoutActions> {
+  const defaultWidth = compactSidebar ? SIDEBAR_COMPACT : SIDEBAR_DEFAULT
   const handle = defineStore({
     init: (): LayoutState => ({
       panelInfo: { activePanelId: null },
       layoutInfo: {
-        sidebar: SIDEBAR_DEFAULT,
+        sidebar: defaultWidth,
+        compactSidebar,
         collapsedSidebar: null,
         railHolds: 0,
         viewportWidth: window.innerWidth,
@@ -117,7 +121,7 @@ export function createLayoutStore(): EngineStoreHandle<LayoutState, LayoutAction
       setSidebar: (d, px: number) => {
         d.layoutInfo.rightbarInstant = false
         d.layoutInfo.collapsedSidebar = null
-        d.layoutInfo.sidebar = clampWidth(px, SIDEBAR_MIN, SIDEBAR_MAX)
+        d.layoutInfo.sidebar = clampWidth(px, compactSidebar ? SIDEBAR_COMPACT : SIDEBAR_MIN, SIDEBAR_MAX)
       },
       // Narrow toggles flip only the override: the width preference survives
       // untouched, so re-widening restores the pre-squeeze layout.
@@ -125,7 +129,7 @@ export function createLayoutStore(): EngineStoreHandle<LayoutState, LayoutAction
         d.layoutInfo.rightbarInstant = false
         d.layoutInfo.collapsedSidebar = null
         if (d.layoutInfo.viewportWidth < SIDEBAR_AUTO_COLLAPSE) d.layoutInfo.narrowExpanded = !d.layoutInfo.narrowExpanded
-        else d.layoutInfo.sidebar = d.layoutInfo.sidebar === 0 ? SIDEBAR_DEFAULT : 0
+        else d.layoutInfo.sidebar = d.layoutInfo.sidebar === 0 ? defaultWidth : 0
       },
       // A temporary collapse holds the rail and remembers the open width; narrow frames only drop the expansion override.
       collapseSidebar: (d) => {

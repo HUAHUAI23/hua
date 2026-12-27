@@ -85,6 +85,22 @@ describe('verify-theme-tokens', () => {
     })
   })
 
+  it('accepts only public sidebar spacing declared by SidebarRoot', () => {
+    const file = 'hua/packages/client/ui-sample/src/client/account.module.css'
+    const root = createFixtureRoot(':root { --dsw-alias-bg-base: white; }', {
+      'packages/client/ui-sidebar/src/client/SidebarRoot.module.css':
+        '.root { --dsh-sidebar-label-gap: 6px; --dsh-sidebar-row-padding: 12px; --dsh-sidebar-private: 1px; }',
+      [file]: [
+        '.row { gap: var(--dsh-sidebar-label-gap); padding: var(--dsh-sidebar-row-padding);',
+        '  border-width: var(--dsh-sidebar-paint-inset); margin: var(--dsh-sidebar-private); }',
+      ].join('\n'),
+    })
+    expect(findUndefinedThemeTokenReferences(root)).toEqual([
+      { file, line: 2, token: '--dsh-sidebar-paint-inset' },
+      { file, line: 2, token: '--dsh-sidebar-private' },
+    ])
+  })
+
   it('rejects undefined --ds* references in CSS and TSX files', () => {
     const root = createFixtureRoot(
       'body {\n  --dsw-alias-bg-base: #fff;\n}\n',

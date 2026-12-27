@@ -16,7 +16,7 @@ it('keeps the signed-in account when the device code response arrives after auth
   const started = Promise.withResolvers<AccountSnapshot>()
   const authorized = Promise.withResolvers<AccountSnapshot>()
   const response = Promise.withResolvers<AccountSnapshot>()
-  const register = vi.fn<(slot: { inject: () => AccountSectionInjected }) => void>()
+  const register = vi.fn<(slot: { name: string; inject: () => AccountSectionInjected }) => void>()
   const context = {
     inject: (_services: string[], run: (ctx: Context) => void) => { run(context as never) },
     locale: { register: vi.fn(), bind: () => (key: string) => key, getLocale: () => ({ active: 'zh' }) },
@@ -43,7 +43,7 @@ it('keeps the signed-in account when the device code response arrives after auth
     },
   }
   const release = await apply(context as never)
-  const { actions } = register.mock.calls[0]![0].inject()
+  const { actions } = register.mock.calls.find(([slot]) => slot.name === 'settings.section')![0].inject()
   const pending = actions.startSignIn()
   await authorized.promise
   expect(actions.getSnapshot()).toEqual(member)

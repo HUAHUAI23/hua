@@ -1,0 +1,137 @@
+/* Hua owns the palette. Outrank both platform palettes irrespective of plugin load order. */
+html body:not([data-ds-dark-theme]) {
+  --dsw-specific-sidebar-fill: #f3f1ec;
+  --dsw-alias-bg-base: #faf9f6;
+  --dsw-alias-bg-layer-1: #fff;
+  --dsw-alias-label-primary: #1f1e1b;
+  --dsw-alias-label-secondary: #66635b;
+  --dsw-alias-border-l2: #e2dfd7;
+  --dsw-alias-border-l3: #dedbd3;
+  --dsw-specific-bubble: #eeebe3;
+  --dsw-alias-button-primary-hover: #383631;
+  --dsw-alias-label-primary-foreground: #fff;
+  --dsw-alias-interactive-bg-hover: #eeebe3;
+  --dsw-alias-interactive-bg-active: #e6e2d9;
+  --hua-reference: #4176e6;
+  --hua-reference-bg: #edf2fd;
+  --hua-reference-text: #2a56b4;
+  --dsw-alias-state-error-primary: #982d2d;
+  --dsw-alias-state-warn-primary: #804600;
+  --dsw-alias-state-success-primary: #236441;
+}
+
+html body[data-ds-dark-theme] {
+  --dsw-specific-sidebar-fill: #1f1e1b;
+  --dsw-alias-bg-base: #252421;
+  --dsw-alias-bg-layer-1: #302f2b;
+  --dsw-alias-label-primary: #f6f3ec;
+  --dsw-alias-label-secondary: #c4bfb4;
+  --dsw-alias-border-l2: #42403a;
+  --dsw-alias-border-l3: #504d46;
+  --dsw-specific-bubble: #3b3933;
+  --dsw-alias-button-primary-hover: #e6e2d9;
+  --dsw-alias-label-primary-foreground: #1f1e1b;
+  --dsw-alias-interactive-bg-hover: #383630;
+  --dsw-alias-interactive-bg-active: #434038;
+  --hua-reference: #87adff;
+  --hua-reference-bg: #263856;
+  --hua-reference-text: #b8d0ff;
+  --dsw-alias-state-error-primary: #ffb6ae;
+  --dsw-alias-state-warn-primary: #ffcb87;
+  --dsw-alias-state-success-primary: #9fdfb2;
+}
+
+html:root body {
+  --dsw-alias-bg-layer-2: var(--dsw-alias-bg-layer-1);
+  --dsw-alias-bg-layer-3: var(--dsw-alias-bg-layer-1);
+  --dsw-alias-label-tertiary: var(--dsw-alias-label-secondary);
+  --dsw-alias-label-caption: var(--dsw-alias-label-secondary);
+  --dsw-alias-label-dimmed: var(--dsw-alias-label-secondary);
+  --dsw-alias-label-primary-dimmed: var(--dsw-alias-label-primary);
+  --dsw-alias-label-primary-inverted: var(--dsw-alias-label-primary-foreground);
+  --dsw-alias-brand-primary: var(--dsw-alias-label-primary);
+  --dsw-alias-border-l1: var(--dsw-alias-border-l2);
+  --dsw-alias-border-l4: color-mix(in srgb, var(--dsw-alias-label-primary) 35%, var(--dsw-alias-bg-layer-1));
+  --dsw-alias-border-selected: var(--dsw-alias-label-primary);
+  --dsw-alias-interactive-bg-hover-solid: var(--dsw-alias-interactive-bg-hover);
+  --dsw-alias-card-fill: var(--dsw-alias-bg-layer-1);
+  --dsw-alias-card-fill-hover: var(--dsw-alias-interactive-bg-hover);
+  --dsw-alias-button-elevated-fill: var(--dsw-alias-bg-layer-1);
+  --dsw-alias-button-floating-hover: var(--dsw-alias-interactive-bg-hover);
+  --dsw-alias-button-primary-fill: var(--dsw-alias-label-primary);
+  --dsw-alias-state-business-primary: var(--dsw-alias-label-primary);
+  --dsw-alias-state-business-tertiary: var(--dsw-alias-interactive-bg-active);
+  --dsw-alias-state-warn-label: var(--dsw-alias-state-warn-primary);
+  --dsw-specific-sidebar-nav-item-active: var(--dsw-alias-interactive-bg-active);
+  --dsw-specific-sidebar-nav-item-active-accent: var(--dsw-alias-interactive-bg-active);
+  --dsw-specific-sidebar-tint: var(--dsw-specific-sidebar-fill);
+  --dsw-specific-sidebar-wash-top: transparent;
+  --dsw-specific-sidebar-wash-bottom: transparent;
+  --dsw-specific-selector: var(--dsw-alias-interactive-bg-hover);
+  --dsw-specific-input-major: var(--dsw-alias-bg-layer-1);
+  --dsw-font-markdown-h1-font-weight: 600;
+  --dsw-font-markdown-h2-font-weight: 600;
+  --dsw-font-markdown-h3-font-weight: 600;
+  --dsw-font-markdown-table-head-font-weight: 600;
+  --dsw-font-markdown-small-font-size: 13px;
+  --dsw-font-markdown-small-strong-font-size: 13px;
+  --dsw-font-markdown-small-italic-font-size: 13px;
+  --dsw-font-markdown-small-strong-italic-font-size: 13px;
+  --dsh-sidebar-time-size: 13px;
+  --dsw-radius-md: 8px;
+  --dsw-radius-lg: 12px;
+  --dsw-radius-xl: 14px;
+  --dsw-radius-panel: 14px;
+}
+
+html body [data-composer-card] {
+  --dsw-radius-panel: 16px;
+  --dsw-alias-button-info-fill: var(--dsw-alias-button-primary-fill);
+  --dsw-alias-button-info-hover: var(--dsw-alias-button-primary-hover);
+  --dsw-alias-label-on-color: var(--dsw-alias-label-primary-foreground);
+}
+
+html body [data-composer-stat],
+html body [data-clock='end'] span,
+html body [data-clock='end'] button[aria-haspopup='dialog'] {
+  font-size: max(13px, var(--dsh-content-font-size-secondary, 13px));
+}
+
+html body [data-composer-card] button[aria-haspopup] {
+  font-size: 13px;
+  font-weight: 400;
+}
+
+html body [data-chat-aside] * {
+  --dsw-elevation-panel: var(--dsw-elevation-stroke);
+}
+
+html body [data-composer-chip] {
+  --dsw-alias-state-business-primary: var(--hua-reference-text);
+  background: var(--hua-reference-bg);
+  border-radius: var(--dsw-radius-xs);
+  outline: 1px solid var(--hua-reference);
+}
+
+[data-hua-brand] {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  font-size: 16px;
+  letter-spacing: 0;
+  line-height: 20px;
+}
+
+[data-hua-version] {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 16px;
+  letter-spacing: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-sidebar-workspace-header] { font-size: 13px; }

@@ -5,4 +5,6 @@ import type { Volatile } from '@deepseek-ai/cordis'
 export interface WorkspaceNavigationConfig {
   /** Recently viewed Sessions needing no attention kept loaded besides the main-view Session. */
   recentViewLimit: Volatile<number>
+  /** Default to one list sorted by recency until the user chooses a grouping. */
+  recentSessionsFirst: Volatile<boolean>
 }
