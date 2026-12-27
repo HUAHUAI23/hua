@@ -167,18 +167,18 @@
 | `huaExtensions.installServer` | 本人操作 | — | #859 · 用户安装可信服务并填写密钥，MCP 调用沿用底座权限 |
 | `huaExtensions.changeServer` | 本人操作 | — | #859 · 启停服务时注册或撤回工具，删除时清理独占密钥 |
 | `mcpManager.watch` | 纯显示状态 | — | #859 · 底座 MCP 连接状态及错误 |
-| `connections.list` | 缺工具 | `list_connections` | M2 · 脱敏连接、模型、健康状态 |
-| `connections.vendors` | 缺工具 | `list_vendors` | M2 · 厂商及支持能力 |
+| `connections.list` | 已有工具 | `list_connections` | M2 · 脱敏连接、模型、健康状态 |
+| `connections.vendors` | 已有工具 | `list_vendors` | M2 · 厂商及支持能力 |
 | `connections.customChatModels` | 纯显示状态 | — | 仅决定连接编辑器为哪些目录外模型显示“支持看图”复选框，保存见 `connections.upsert` |
-| `connections.upsert` | 缺工具 | `create_connection`、`update_connection` | M3 · 非密钥配置分开建改，填密钥及跨源重新授权仅本人 |
-| `connections.removeConnection` | 缺工具 | `remove_connection` | M3 · 按 ID 移除，连带清理密钥由 Host 处理 |
-| `connections.test` | 缺工具 | `test_connection` | M2 · 只返回连通性与安全错误码 |
+| `connections.upsert` | 已有工具 | `create_connection`、`update_connection` | M3 · 非密钥配置分开建改，填密钥及跨源重新授权仅本人 |
+| `connections.removeConnection` | 已有工具 | `remove_connection` | M3 · 按 ID 移除，连带清理密钥由 Host 处理 |
+| `connections.test` | 已有工具 | `test_connection` | M2 · 只返回连通性与安全错误码 |
 | `connections.sourceFor` | 已有工具 | `read_model_source` | M4 · 能力当前来源 |
 | `connections.setSourceFor` | 已有工具 | `select_model_source` | M4 · 切换云端或自带密钥来源，不授予花费权限 |
-| `connections.listChatModelPrices` | 缺工具 | `list_model_prices` | M5 · 对话模型价目 |
-| `connections.getModelPrice` | 缺工具 | `read_model_price` | M5 · 返回指定厂商与模型的价格、单位、币种 |
-| `connections.saveModelPrice` | 缺工具 | `save_model_price` | M6 · 写入本地单价，返回记录 |
-| `connections.removeModelPrice` | 缺工具 | `remove_model_price` | M6 · 删除本地单价，返回生效来源 |
+| `connections.listChatModelPrices` | 已有工具 | `list_model_prices` | M5 · 对话模型价目 |
+| `connections.getModelPrice` | 已有工具 | `read_model_price` | M5 · 返回指定厂商与模型的价格、单位、币种 |
+| `connections.saveModelPrice` | 已有工具 | `save_model_price` | M6 · 写入本地单价，返回记录 |
+| `connections.removeModelPrice` | 已有工具 | `remove_model_price` | M6 · 删除本地单价，返回生效来源 |
 | `connections.followSources` | 纯显示状态 | — | 各能力的计费来源变更流 |
 | `connections.followHealth` | 纯显示状态 | — | 连接健康变更流，当前值见 M2 |
 | `huaUsage.breakdown` | 缺工具 | `read_usage` | U1 · 按时间和模型汇总用量与费用 |
@@ -247,6 +247,16 @@
 | `doc_create` | 文档 | 是 | `create_doc` | 文档 ID 和首版 |
 | `doc_save` | 文档 | 是 | `save_doc` | 追加版本号 |
 | `list_models` | 模型 | 是 | `list_models` | 对话、图片和视频模型的 ID、参数、能力和可用性 |
+| `list_connections` | 模型 | 是 | `list_connections` | 脱敏地址、模型与健康状态 |
+| `list_vendors` | 模型 | 是 | `list_vendors` | 厂商、用途、协议与模型 |
+| `test_connection` | 模型 | 是 | `test_connection` | 连通性、诊断码、耗时与 HTTP 状态 |
+| `create_connection` | 模型 | 是 | `create_connection` | 自带密钥连接 ID 和填写密钥的位置 |
+| `update_connection` | 模型 | 是 | `update_connection` | 修改后的非密钥配置或重新授权提示 |
+| `remove_connection` | 模型 | 是 | `remove_connection` | 已移除的连接 ID |
+| `list_model_prices` | 模型 | 是 | `list_model_prices` | 对话模型价目与缺价状态 |
+| `read_model_price` | 模型 | 是 | `read_model_price` | 每百万 token 单价、币种和来源 |
+| `save_model_price` | 模型 | 是 | `save_model_price` | 本地覆盖记录和生效单价 |
+| `remove_model_price` | 模型 | 是 | `remove_model_price` | 恢复的内置单价或缺价状态 |
 | `read_model_source` | 模型 | 是 | `read_model_source` | 指定用途的来源 |
 | `select_model_source` | 模型 | 是 | `select_model_source` | 指定用途切换后的来源，不改变生成审批 |
 | `generate_image` | 生成 | 是 | `generate_image` | 图片任务 ID |

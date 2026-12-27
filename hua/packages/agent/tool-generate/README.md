@@ -8,6 +8,10 @@ Host 插件通过 `@hua/agent-kit` 注册 `generate_image` 和 `generate_video`�
 
 `read_model_source` 与 `select_model_source` 按用途读取和切换全局来源（`byok` 或 `cloud`），不更改生成权限。
 
+`list_vendors` 列厂商和协议，`list_connections` 查脱敏连接，`test_connection` 返回诊断码和耗时。`create_connection`、`update_connection` 和 `remove_connection` 共用设置页的连接控制器。云端连接只读。密钥和跨源换址的重新授权由用户在「设置 → 助手模型 → 我的连接」完成。
+
+`list_model_prices` 和 `read_model_price` 查询对话模型每百万 token 的单价与币种。`save_model_price` 和 `remove_model_price` 只改本地单价，不改变云端计费。来源 `user`、`builtin`、`missing` 分别表示用户设置、内置价和缺价，缺价不能视为免费。
+
 仅在用户明确要求生成或重新生成图片、视频时调用。用 `canvas_read` 查找当前会话中已配置模型、提示词和参数的生图或视频生成节点，仅传 `{ nodeId }`。视频模型必须支持异步任务。缺少节点或配置无效时，根据错误码刷新画布或修正节点。缺少审批、被拒绝或超出预算时停止，不自动重试。
 
 工具用 FLW 的 `resolveNodeTaskInput` 解析节点和参考媒体，校验生成参数。图片和视频在首次报价时固定目标画布。切换操作画布不会重定向任务，目标删除或生成输入变化仍会阻止派发。以下报价核对适用于需要确认的调用。每次生图调用在 Host 内存中绑定会话、画布、节点和首次报价。输入身份（草稿、完整 `ValidatedGeneration` 与来源）与获批费用上限分别核对，任务持久化含获批上限估价的摘要，首次调度或重启恢复时在调用厂商前再次核对。输入或计价条件变化、费用上涨时停止提交，需发起新调用并重新审批。通过后以 Agent 会话和调用 ID 为发起人，通过 `flows.run` 单节点运行，从该次运行读取任务并关联到发起会话的 job。同一调用重入时复用已有任务。仅 FLW 在成功时追加 `mediaView.versions`，失败时记录节点错误并保留已有版本。创建前取消会中止提交，创建后使用 `cancel_task` 或任务界面显式取消。

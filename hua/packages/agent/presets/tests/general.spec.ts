@@ -254,10 +254,10 @@ it('isolates tools and services across sessions and intersects Agent restriction
     'adopt_asset_image', 'asset_attach_image', 'asset_list', 'asset_read', 'asset_video', 'asset_voice', 'cancel_task', 'canvas_add_nodes',
     'canvas_connect', 'canvas_disconnect', 'canvas_export_media', 'canvas_group', 'canvas_import_media', 'canvas_move_nodes', 'canvas_read', 'canvas_remove_nodes',
     'canvas_select_output', 'canvas_ungroup', 'canvas_update_node', 'check_doc_sources', 'check_task',
-    'create_asset', 'create_canvas', 'create_variant', 'delete_asset', 'delete_variant', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'flow_run', 'generate_image', 'generate_video',
-    'list_canvases', 'list_doc_versions', 'list_models', 'list_node_attempts', 'list_reserved_refs', 'list_tasks', 'media_view', 'open_canvas', 'prepare_asset_node', 'read_model_source',
-    'redo_edit', 'reference_analyze', 'reference_read', 'reference_update', 'remove_asset_image', 'restore_doc_version', 'retry_download', 'retry_save', 'retry_task', 'run_downstream', 'select_model_source',
-    'skill', 'todo_write', 'undo_edit', 'update_asset', 'update_asset_image', 'update_variant',
+    'create_asset', 'create_canvas', 'create_connection', 'create_variant', 'delete_asset', 'delete_variant', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'flow_run', 'generate_image', 'generate_video',
+    'list_canvases', 'list_connections', 'list_doc_versions', 'list_model_prices', 'list_models', 'list_node_attempts', 'list_reserved_refs', 'list_tasks', 'list_vendors', 'media_view', 'open_canvas', 'prepare_asset_node', 'read_model_price', 'read_model_source',
+    'redo_edit', 'reference_analyze', 'reference_read', 'reference_update', 'remove_asset_image', 'remove_connection', 'remove_model_price', 'restore_doc_version', 'retry_download', 'retry_save', 'retry_task', 'run_downstream', 'save_model_price', 'select_model_source',
+    'skill', 'test_connection', 'todo_write', 'undo_edit', 'update_asset', 'update_asset_image', 'update_connection', 'update_variant',
   ])
   expect(ctx.tools.getAll()).toEqual([])
   expect(ctx.get('huaTools')).toBeDefined()
