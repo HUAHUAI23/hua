@@ -705,11 +705,16 @@ describe('ModelsSettingsSection', () => {
 })
 
 describe('plugin apply', () => {
-  it('blocks a bound chat until its own source arrives and then shows cloud billing', async () => {
+  it('blocks chat without a local model and releases the block when switching to available cloud billing', async () => {
     const ctx = new Context()
     const first = Promise.withResolvers<undefined>()
+    const cloud = Promise.withResolvers<undefined>()
     const set = vi.fn()
     let block: { reason: string } | undefined
+    const directory = { status: 'ready', groups: [], failures: [] }
+    ctx.provide('modelDirectories', { directoryFor: () => ({
+      store: { subscribe: () => vi.fn(), getSnapshot: () => directory },
+    }) } as never)
     ctx.provide('conversation', { blocks: {
       storeFor: () => ({ getSnapshot: () => block }),
       set: (_id: string, next: typeof block) => { block = next; set(next) },
@@ -722,6 +727,8 @@ describe('plugin apply', () => {
       async *[Symbol.asyncIterator]() {
         yield { value: { kind: 'image', source: 'byok' }, accept: vi.fn() }
         await first.promise
+        yield { value: { kind: 'llm', source: 'byok' }, accept: vi.fn() }
+        await cloud.promise
         yield { value: { kind: 'llm', source: 'cloud' }, accept: vi.fn() }
       },
       dispose: vi.fn(),
@@ -741,6 +748,9 @@ describe('plugin apply', () => {
       expect(await screen.findByText(en.sourceLoading)).toBeTruthy()
       expect(set).toHaveBeenLastCalledWith({ reason: en.sourceLoading })
       await act(async () => { first.resolve(undefined) })
+      expect(await screen.findByRole('button', { name: en.setupAssistant })).toBeTruthy()
+      expect(set).toHaveBeenLastCalledWith({ reason: en.noAssistantModel })
+      await act(async () => { cloud.resolve(undefined) })
       expect(await screen.findByText(en.tokenBilling)).toBeTruthy()
       expect(screen.getByText(/Pro · 123/u)).toBeTruthy()
       expect(set).toHaveBeenLastCalledWith(undefined)

@@ -2,7 +2,7 @@
 import { useLayoutEffect, useSyncExternalStore, type ComponentType } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type {} from '@deepseek-ai/dsh-client-ui-model-selection/client'
+import type { ModelDirectory } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type {} from '@hua/ui-account/client'
 import type { CapabilitySource } from './connection-health-domain.ts'
 import type { ModelsSettingsLocaleKey } from './locales.ts'
@@ -44,15 +44,28 @@ function SourceMenu({ billing, t, dismiss }: ChatProps & { dismiss: () => void }
   </button>
 }
 
-function ChatBilling({ billing, t, block }: ChatProps & { block?: (reason: string) => () => void }) {
+type Block = (reason: string) => () => void
+
+function ChatDock({ directory, ...props }: ChatProps & { directory: ModelDirectory['store']; block: Block }) {
+  const { status, groups, failures } = useSyncExternalStore(fn => directory.subscribe(fn), () => directory.getSnapshot())
+  const empty = status === 'ready' && failures.length === 0 && groups.every(group => !group.models.length)
+  return <ChatBilling {...props} empty={empty} />
+}
+
+function ChatBilling({ billing, t, block, empty }: ChatProps & { block?: Block; empty?: boolean }) {
   const { cloud, sources: { llm }, failed } = useSyncExternalStore(billing.subscribe, billing.get)
   const pending = !llm && !failed
-  const reason = failed ? t('loadError') : pending ? t('sourceLoading') : llm === 'cloud' ? cloud.blocked : undefined
+  const reason = failed ? t('loadError') : pending ? t('sourceLoading') : llm === 'cloud'
+    ? cloud.blocked
+    : empty ? t('noAssistantModel') : undefined
   useLayoutEffect(() => reason ? block?.(reason) : undefined, [block, reason])
   if (pending || failed) {
     return <div className={styles.chatBilling} role="status">{reason}</div>
   }
   if (llm === 'byok') {
+    if (empty) return <div className={styles.chatBilling} data-dock="true">
+      <button type="button" onClick={billing.openAssistant}>{t('setupAssistant')}</button>
+    </div>
     return block ? null : <div className={styles.chatBilling}>
       <span>{t('sourceByok')}</span>
       <button type="button" onClick={billing.openAssistant}>{t('changeSource')}</button>
@@ -111,11 +124,11 @@ export function registerBilling(ctx: Context): void {
   ctx.slots.inject('conversation.input.model.options', () => ctx.slots.register({
     name: 'conversation.input.model.options', id: 'hua-model-source', order: 5, inject: () => ({ billing, t }),
   }, SourceMenu))
-  ctx.inject(['conversation'], scope => {
+  ctx.inject(['conversation', 'modelDirectories'], scope => {
     scope.slots.inject('conversation.input.dock', () => scope.slots.register({
       name: 'conversation.input.dock', id: 'hua-chat-billing', order: 90,
       inject: sessionId => ({
-        billing, t,
+        billing, t, directory: scope.modelDirectories.directoryFor(sessionId).store,
         block(reason: string) {
           const { blocks } = scope.conversation
           const store = blocks.storeFor(sessionId)
@@ -124,6 +137,6 @@ export function registerBilling(ctx: Context): void {
           return () => { if (store.getSnapshot() === owned) blocks.set(sessionId, undefined) }
         },
       }),
-    }, ChatBilling))
+    }, ChatDock))
   })
 }
