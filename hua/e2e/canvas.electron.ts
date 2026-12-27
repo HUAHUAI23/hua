@@ -208,6 +208,43 @@ test('普通会话打开画布、放大、关闭再展开，保留回答、草�
   })
 })
 
+test('普通会话关闭画布后，重新打开助手用 open_canvas 选中的画布', async () => {
+  const switchPrompt = '切换到已有的分集画布'
+  let targetId: string
+  await withApp(async ({ openCanvas, page, prepareSections, resizeWindow }) => {
+    await resizeWindow(1440, 900)
+    await openCanvas()
+    const target = await prepareSections()
+    targetId = target.canvasId
+    await page.getByRole('button', { name: /^(New session|新建会话)$/ }).last().click()
+    const editor = page.locator('[data-ordinary=true][data-mode]')
+    const input = editor.locator('[data-composer-input][contenteditable="true"]')
+    await input.fill('先构思山谷草图')
+    await input.press('Enter')
+    await expect(editor.getByText('先画清晨的山谷。', { exact: true })).toBeVisible()
+    const open = editor.getByRole('button', { name: /^(Open canvas|打开画布)$/ })
+    await open.click()
+    await expect(editor.locator('.react-flow')).toBeVisible()
+    const section = editor.locator(`.react-flow__node[data-id="${target.assetsSectionId}"]`)
+    await expect(section).toHaveCount(0)
+    await editor.getByRole('button', { name: /Close canvas|关闭画布/ }).click()
+    await input.fill(switchPrompt)
+    await input.press('Enter')
+    await expect(editor.getByText('已选中分集画布。', { exact: true })).toBeVisible()
+    await expect(editor).toHaveAttribute('data-mode', 'closed')
+    await open.click()
+    await expect(editor.getByRole('heading', { name: /Untitled canvas 1|未命名画布 1/ })).toBeVisible()
+    await expect(section).toBeVisible()
+  }, {
+    asyncProviders: {},
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
+      if (!blocks.some(block => block.text?.includes(switchPrompt))) return '先画清晨的山谷。'
+      if (blocks.some(block => block.type === 'tool_result')) return '已选中分集画布。'
+      return { name: 'open_canvas', input: { canvasId: targetId } }
+    }),
+  })
+})
+
 test('手动运行生图节点后显示已入库的图片', async () => {
   await withApp(async ({ openCanvas, page, requests, home, resizeWindow }) => {
     await openCanvas()

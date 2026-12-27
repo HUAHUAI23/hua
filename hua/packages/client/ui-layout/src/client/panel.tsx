@@ -355,6 +355,11 @@ interface Standalone {
   readonly hero: boolean
 }
 
+interface RetainedCanvas {
+  readonly id: CanvasId
+  readonly reopen: () => void
+}
+
 /** Leave embedded conversations alone. The main scroll body keeps the original Conversation factory context. */
 export function SessionCanvas({ usePanelInfo, useSessions, children, hero, ...props }: PropsRuntime<'conversation.hero.frame'> & SharedProps & { children: ReactNode }) {
   const main = usePanelInfo(info => info.activePanelId === null)
@@ -365,19 +370,24 @@ export function SessionCanvas({ usePanelInfo, useSessions, children, hero, ...pr
 
 function SessionWorkspace({ standalone, ...props }: SharedProps & { standalone: Standalone }) {
   const { sessionId } = standalone
-  const { actions, t } = props
+  const { actions } = props
   const [opened, setOpened] = useState<{ session: SessionId; canvas: CanvasMeta; view: CanvasView | undefined; focus: CanvasFocus | undefined }>()
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState(false)
   const generation = useRef(0)
   const current = opened?.session === sessionId ? opened : undefined
-  const open = useCallback(async (target?: CanvasFocus) => {
+  const open = useCallback(async (target?: CanvasFocus, retained?: RetainedCanvas) => {
     if (!sessionId || !actions.openSessionCanvas) return
     const request = ++generation.current
     setFailed(false)
     setLoading(true)
     try {
       const id = target?.canvasId ?? await actions.openSessionCanvas(sessionId)
+      if (request !== generation.current) return
+      if (retained?.id === id) {
+        retained.reopen()
+        return
+      }
       const { items, views } = await actions.listCanvases()
       if (request !== generation.current) return
       const canvas = items.find(item => item.id === id)
@@ -398,12 +408,9 @@ function SessionWorkspace({ standalone, ...props }: SharedProps & { standalone: 
     return () => { generation.current++; if (release) release() }
   }, [actions, open, sessionId])
 
-  const requestOpen = useCallback(() => { void open() }, [open])
-  return <>
-    <Workspace {...props} standalone={standalone} canvas={current?.canvas} initial={current?.view} focus={current?.focus}
-      open={requestOpen} opening={loading} />
-    {failed && <Failure message="error" retry={requestOpen} t={t} />}
-  </>
+  const requestOpen = useCallback((retained?: RetainedCanvas) => { void open(undefined, retained) }, [open])
+  return <Workspace {...props} standalone={standalone} canvas={current?.canvas} initial={current?.view} focus={current?.focus}
+    open={requestOpen} opening={loading} openFailed={failed} />
 }
 
 const noBilling = () => undefined
@@ -414,8 +421,9 @@ function Workspace(props: (Props | (SharedProps & { standalone: Standalone })) &
   initial: CanvasView | undefined
   focus: CanvasFocus | undefined
   home?: () => void
-  open?: () => void
+  open?: (retained?: RetainedCanvas) => void
   opening?: boolean
+  openFailed?: boolean
 }) {
   const { actions, billing, t, renderFactorySlot, canvas, home, initial, focus, open, opening } = props
   const standalone = 'standalone' in props ? props.standalone : undefined
@@ -714,16 +722,18 @@ function Workspace(props: (Props | (SharedProps & { standalone: Standalone })) &
     event.preventDefault()
     if (launcher.getAttribute('aria-expanded') !== 'true') launcher.click()
   }, [collapsed, reveal, standalone])
+  const openCanvas = useCallback(() => {
+    const reopen = () => { save('docked') }
+    if (open) open(canvas && { id: canvas.id, reopen })
+    else reopen()
+  }, [canvas, open, save])
   const Container = standalone ? 'section' : 'main'
   return <Container ref={split.workspace} className={css.workspace} data-collapsed={collapsed} data-mode={mode} data-ordinary={!!standalone}
     style={split.style} onKeyDown={onKeyDown}>
     <aside className={css.conversation} ref={conversationRef} aria-label={t('conversation')}>
       {closed && (home || (session && !standalone.hero)) && <header className={css.chatHeader}>
         {home && <button type="button" disabled={sending} onClick={home}>{t('home')}</button>}
-        <button type="button" ref={split.openButton} disabled={opening} onClick={() => {
-          if (canvas) save('docked')
-          else open?.()
-        }}>{t('open')}</button>
+        <button type="button" ref={split.openButton} disabled={opening} onClick={openCanvas}>{t('open')}</button>
       </header>}
       {'standalone' in props ? props.standalone.content : <div className={css.conversationBody}>
         <props.SessionProvider session={activeSession ?? undefined} empty={empty}>
@@ -734,6 +744,7 @@ function Workspace(props: (Props | (SharedProps & { standalone: Standalone })) &
     </aside>
     {mode === 'docked' && <Divider split={split} label={t('resize')} />}
     {canvas && renderFactorySlot('hua.canvas.pane', { canvas, focus, home, actions, sending, split })}
+    {props.openFailed && <Failure message="error" retry={openCanvas} t={t} />}
     {restoring && <p role="status">{t('loading')}</p>}
     {failure && <Failure t={t} message={boundOnOpen ? 'sessionError' : 'sendError'} retry={retrySession} />}
     {activeSession && 'renderSlot' in props && props.renderSlot('hua.canvas.inspector', { sessionId: activeSession.sessionId })}
