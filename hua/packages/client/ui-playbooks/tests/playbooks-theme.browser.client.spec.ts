@@ -75,6 +75,8 @@ const unused = () => { throw new Error('unused') }
 const scope = { kind: 'canvas', id: canvasId }
 const method = builtinSnapshot(scope, 'zh-Hans')
 const stage = method.stages[0]
+const writingModel = { provider: 'local', model: 'Qwen3.5-Plus' }
+stage.steps[1].model = writingModel
 const focus = { stageId: stage.id, stepId: stage.steps[1].id, episode: null }
 const documentId = uuidv7()
 const source = { documentId: uuidv7(), version: 1 }
@@ -89,9 +91,6 @@ const actions = {
   ],
   retainSession: sessionId => ({
     sessionId, ready: Promise.resolve(), release() {},
-    binding: { session: { projections: { faceOf: () => ({
-      subscribe: () => () => {}, getSnapshot: () => ({ next: { model: 'Qwen3.5-Plus' } }),
-    }) } } },
   }),
   listCanvases: async () => [{ id: canvasId, title: '主画布 · 第一集', sessionId: 'writing' }],
   listScripts: async () => ({
@@ -117,7 +116,7 @@ const actions = {
     ],
     nextCursor: null,
   }),
-  listModels: async () => [{ provider: 'local', providerName: '本机', model: 'writer', name: 'Writer' }],
+  listModels: async () => [{ ...writingModel, providerName: '本机', name: 'Writer' }],
   listMethods: async () => ({
     items: [
       {
@@ -283,13 +282,9 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
           await page.waitForSelector('button[aria-label="重置字号"]:text-is("14")')
           await page.waitForSelector('[data-testid="stage-intro"] ol li')
           expect(await page.evaluate(() => document.querySelectorAll('[data-document-toolbar] button svg').length)).toBe(7)
-          expect(await page.evaluate(() => {
-            const input = document.querySelector<HTMLTextAreaElement>('[data-testid="playbooks-conversation-pane"] textarea')
-            return input !== null && !input.disabled && !input.readOnly && input.rows >= 3 && input.clientHeight > 50
-              && document.querySelector<HTMLButtonElement>('button[title="添加附件"]') !== null
-              && document.body.textContent?.includes('Qwen3.5-Plus')
-              && [...document.querySelectorAll('button')].some(button => button.textContent === '发送修改意见' && button.disabled)
-          })).toBe(true)
+          // The main conversation slot mounts in Electron. The writing card owns only the step model.
+          await page.waitForSelector('[data-testid="playbooks-conversation-pane"] :text-is("步骤模型 · Qwen3.5-Plus")')
+          expect(await page.evaluate(() => document.querySelectorAll('[data-testid="playbooks-conversation-pane"] textarea').length)).toBe(0)
           await captureWriting('text')
           const notes = '保持克制的语气，用动作表达情绪。每集不超过 800 字，避免旁白。'
           await page.click('button[aria-label="创作备注"]')
