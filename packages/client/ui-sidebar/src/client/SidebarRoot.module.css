@@ -587,8 +587,10 @@
   font-weight: 400;
 }
 
-:global([data-sidebar-compact]) .root:not(.collapsed) .newSession:hover {
-  background: var(--dsw-alias-interactive-bg-hover);
+@media (hover: hover) {
+  :global([data-sidebar-compact]) .root:not(.collapsed) .newSession:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
 }
 
 :global([data-sidebar-compact]) .root:not(.collapsed) .newSessionContent {
