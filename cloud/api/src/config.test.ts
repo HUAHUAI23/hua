@@ -39,7 +39,13 @@ it('needs only the database, public origin and payment keys for the worker', () 
     publicBaseUrl: HUA_CLOUD_PUBLIC_URL,
     paymentKeys: { active: '1' },
     alerts: { kind: 'log' },
+    holdReviewMs: 86_400_000,
   })
+  expect(loadWorkerConfig({ ...worker, HUA_CLOUD_HOLD_REVIEW_MS: '3600000' }).holdReviewMs).toBe(3_600_000)
+  for (const value of ['0', '1.5', '86400001', 'bad']) {
+    expect(() => loadWorkerConfig({ ...worker, HUA_CLOUD_HOLD_REVIEW_MS: value }))
+      .toThrow('HUA_CLOUD_HOLD_REVIEW_MS')
+  }
   for (const value of [undefined, 'secret-text']) {
     expect(() => loadWorkerConfig({ ...worker, HUA_CLOUD_PAYMENT_KEYS: value }))
       .toThrow(/^Invalid Cloud API configuration for: HUA_CLOUD_PAYMENT_KEYS$/)

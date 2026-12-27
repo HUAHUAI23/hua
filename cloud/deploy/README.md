@@ -42,6 +42,7 @@ done
 | `HUA_CLOUD_TRUSTED_PROXIES` | api、gateway | 否 | 否 | 可信反向代理的地址或 CIDR 网段，逗号分隔，见[客户端地址](#客户端地址)。api 与 gateway 经过同一组代理时填相同的值 |
 | `HUA_CLOUD_API_HOST`、`HUA_CLOUD_GATEWAY_HOST`、`HUA_CLOUD_WORKER_HOST` | 对应服务 | 否 | 否 | 监听地址，默认 `0.0.0.0` |
 | `HUA_CLOUD_API_PORT`、`HUA_CLOUD_GATEWAY_PORT`、`HUA_CLOUD_WORKER_PORT` | 对应服务 | 否 | 否 | 监听端口，默认见上表 |
+| `HUA_CLOUD_HOLD_REVIEW_MS` | worker | 否 | 否 | 已发送但结果未知的调用进入人工核查时告警。核查时长为 1 至 86400000 的整数毫秒，默认 86400000，冻结总时长上限为 24 小时 |
 | `HUA_CLOUD_API_DRAIN_MS`、`HUA_CLOUD_GATEWAY_DRAIN_MS`、`HUA_CLOUD_WORKER_DRAIN_MS` | 对应服务 | 否 | 否 | 停止时等待在途工作的最长毫秒数，默认 30000 |
 
 三个 `*_KEYS` 的格式相同：`{"active":"<版本>","keys":{"<版本>":"<32 字节的 base64>"}}`。各用不同的密钥。轮换时加入新版本并改 `active`，旧版本保留到没有数据使用它为止。

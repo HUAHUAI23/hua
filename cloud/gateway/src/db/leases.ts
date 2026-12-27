@@ -200,14 +200,16 @@ export function reschedule(db: Connection, lease: WorkLease, nextCheck: Date) {
  * @param lease - Live media work lease.
  * @param nextCheck - Next scheduled poll timestamp when no unseen cancellation arrived.
  * @param sawCancel - Whether `cancel_requested_at` was already observed at the start of this pass.
+ * @param running - A fresh poll confirmed the task is queued or running again.
  * @returns True when this lease still owned the active record and yielded it.
  */
-export function rescheduleMedia(db: Connection, lease: WorkLease, nextCheck: Date, sawCancel = false) {
+export function rescheduleMedia(db: Connection, lease: WorkLease, nextCheck: Date, sawCancel = false, running = false) {
   if (lease.kind !== 'media') throw new TypeError('Expected a media task')
   const due = sawCancel
     ? sql`${nextCheck.toISOString()}::timestamptz`
     : sql`CASE WHEN cancel_requested_at IS NOT NULL THEN clock_timestamp() ELSE ${nextCheck.toISOString()}::timestamptz END`
-  return updateLive(db, lease, sql`lease_until = NULL, next_check_at = ${due}`)
+  const status = running ? sql`status = 'running',` : sql.empty()
+  return updateLive(db, lease, sql`${status} lease_until = NULL, next_check_at = ${due}`)
 }
 
 /**
@@ -227,7 +229,8 @@ export type Completion =
   | { from: 'held' | 'submitting' | 'streaming' | 'reconciling'; to: 'interrupted' }
   | { from: 'streaming' | 'transferring' | 'reconciling'; to: 'succeeded' }
 
-function terminal(status: Completion['to']) {
+/** Terminal fields shared by leased work, unsent calls and unverified outcomes. */
+export function terminal(status: Completion['to']) {
   return sql`status = ${status}, settled_at = clock_timestamp(), lease_until = NULL, next_check_at = NULL`
 }
 

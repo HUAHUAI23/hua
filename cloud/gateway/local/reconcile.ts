@@ -9,12 +9,14 @@ import { createDatabase } from '../../api/src/db/client.ts'
 import { createAlertChannel, createOperatorAlerts, type ReconciliationSummary } from '../../api/src/ops/alerts.ts'
 import { createMethodTradeQuery, DailyReconciliation } from '../../api/src/ops/reconciliation.ts'
 import { createPayments } from '../../api/src/orders/payments.ts'
+import { auditGateway } from '../src/billing/audit.ts'
 
 const config = loadWorkerConfig()
 const { db, close } = createDatabase(config.databaseUrl)
 const alerts = createOperatorAlerts(createAlertChannel(config.alerts))
 const { methods } = createPayments(db, config, { alert: alerts.payment })
 const reconciliation = new DailyReconciliation(db, {
+  auditGateway,
   maxAttempts: 1, queryTrade: createMethodTradeQuery(db, methods), alerts,
 })
 

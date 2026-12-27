@@ -1,6 +1,7 @@
 import { expect, it } from 'bun:test'
 import { uuidv7 } from '@hua/ids'
 import { sql } from 'drizzle-orm'
+import { migrateGateway } from '../../gateway/src/db/migrate.ts'
 import { grantMembershipPeriod } from '../src/growth/periods.ts'
 import { productForOrder } from '../src/growth/products.ts'
 import type { OperatorAlert } from '../src/ops/alerts.ts'
@@ -10,6 +11,7 @@ import { hasPostgres, withDatabase } from './postgres.ts'
 
 it.skipIf(!hasPostgres)('runs payment checks and due grants as a process and stops on SIGTERM', () => withDatabase(async db => {
   const setup = await setupOrders(db)
+  await migrateGateway(db)
   const { orderId } = await buy(setup, db, 'studio')
   await setup.orders.cancel(setup.accountId, 'cancel', orderId)
   // A membership that started before the worker did, with its first month still to post.
@@ -46,6 +48,7 @@ it.skipIf(!hasPostgres)('runs payment checks and due grants as a process and sto
 
 it.skipIf(!hasPostgres)('delivers payment and daily reconciliation alerts over a configured webhook channel', () => withDatabase(async db => {
   const setup = await setupOrders(db)
+  await migrateGateway(db)
   const { orderId, paymentId } = await buy(setup, db, 'studio')
   // Pre-position the payment at five unanswered checks so the next failure crosses MAX_ATTEMPTS (6).
   await db.execute(sql`
