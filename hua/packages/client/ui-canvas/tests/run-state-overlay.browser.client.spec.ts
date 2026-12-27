@@ -169,7 +169,42 @@ const generation = {
   },
 }
 
-createRoot(document.getElementById('root')).render(
+if (location.hash) {
+  const [lang, theme] = location.hash.slice(1).split('-')
+  const { NodeRunOverlay } = await import(${JSON.stringify(resolve(repoRoot, 'hua/packages/client/ui-canvas/src/client/node-run-overlay.tsx'))})
+  const { default: css } = await import(${JSON.stringify(resolve(repoRoot, 'hua/packages/client/ui-canvas/src/client/surface.module.css'))})
+  const { GenerateImageCard } = await import(${JSON.stringify(resolve(repoRoot, 'hua/packages/client/ui-cards/src/client/generate-image-card.tsx'))})
+  const { GenerateVideoCard } = await import(${JSON.stringify(resolve(repoRoot, 'hua/packages/client/ui-cards/src/client/generate-video-card.tsx'))})
+  const { TaskProjectionStore } = await import(${JSON.stringify(resolve(repoRoot, 'hua/packages/client/ui-cards/src/client/task-projection.ts'))})
+  const locales = await import(${JSON.stringify(resolve(repoRoot, 'hua/packages/client/ui-cards/src/client/locales.ts'))})
+  await import(${JSON.stringify(resolve(repoRoot, 'packages/client/ui-theme/src/styles/design-platform.css'))})
+  document.body.style.colorScheme = theme
+  if (theme === 'dark') document.body.setAttribute('data-ds-dark-theme', '')
+  const t = (key, params) => (locales[lang][key] ?? key).replace('{amount}', params?.amount ?? '{amount}')
+  const canvasText = key => key === 'sourceCloud' ? (lang === 'zh' ? '云端 AI' : 'Cloud AI') : t(key)
+  const samples = ['queued', 'running', 'cancel_pending', 'reconciling', 'downloading', 'expired', 'download_failed', 'offline', 'signed_out', 'account_mismatch']
+  const cards = samples.map((sample, index) => {
+    const pause = index >= 7 ? sample : undefined
+    const phase = pause ? 'downloading' : sample
+    const status = ['expired', 'download_failed'].includes(phase) ? 'failed'
+      : ['cancel_pending', 'reconciling'].includes(phase) ? 'running' : phase
+    const taskId = String(index)
+    const runtime = { status, cloudDisplay: { phase, pause, revision: 1 },
+      errorCode: phase === 'download_failed' ? 'HUA_TASK_DOWNLOAD_FAILED' : undefined }
+    const video = index === 2 || index === 3
+    const meta = { canvasId, taskId, nodeId: newNodeId(), status, source: 'cloud', mediaIds: [],
+      modelName: video ? 'Seedance 1.0' : 'GPT Image 1', estimate: { currency: 'HUA_CREDIT', amount: 80 } }
+    const actions = { tasks: new TaskProjectionStore(), onReset: () => () => {}, watchTask: () => () => {},
+      getTask: async () => ({ ...runtime, taskId, source: 'cloud', media: [], statusVersion: 2 }) }
+    return React.createElement('div', { key: taskId, style: { display: 'grid', gridTemplateColumns: '275px 1fr', gap: 16 } },
+      React.createElement('div', { className: css.nodeShell },
+        React.createElement(NodeRunOverlay, { runtime, t: canvasText, nodeId: meta.nodeId, nodeType: video ? 'video_generation' : 'image_generation', flows: {} })),
+      React.createElement(video ? GenerateVideoCard : GenerateImageCard, { meta, t, actions, callId: taskId }))
+  })
+  createRoot(document.getElementById('root')).render(React.createElement('div', {
+    className: css.surface, style: { display: 'grid', padding: 24, gap: 24, gridTemplateColumns: '1fr 1fr' }
+  }, cards))
+} else createRoot(document.getElementById('root')).render(
   React.createElement('div', { style: { position: 'relative', width: '1320px', height: '620px', background: '#f6f7f9' } },
     React.createElement(Surface, {
       canvasId,
@@ -311,6 +346,17 @@ describe.skipIf(!chromium)('NodeRunOverlay browser layout and screenshots', () =
       const dialogShot = resolve(shotDir, 'node-run-states-unknown-dialog.png')
       await page.screenshot({ path: dialogShot })
 
+      const cloud = await browser.newPage({ viewport: { width: 1490, height: 970 } })
+      cloud.on?.('pageerror', error => { errors.push(String(error)) })
+      for (const lang of ['zh', 'en']) {
+        for (const theme of ['light', 'dark']) {
+          await cloud.goto('about:blank')
+          await cloud.goto(`http://127.0.0.1:${port}/#${lang}-${theme}`, { waitUntil: 'networkidle' })
+          await cloud.waitForSelector('[data-task-id="6"] footer button', { timeout: 5_000 })
+          expect(await cloud.evaluate(() => document.body.innerText)).not.toMatch(/HUA_|https?:|\{amount\}/)
+          await cloud.screenshot({ path: resolve(shotDir, `cloud-tasks-${lang}-${theme}.png`) })
+        }
+      }
       expect(existsSync(gridShot)).toBe(true)
       expect(existsSync(dialogShot)).toBe(true)
       expect(errors).toEqual([])

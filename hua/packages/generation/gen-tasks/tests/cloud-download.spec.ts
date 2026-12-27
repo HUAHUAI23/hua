@@ -127,7 +127,7 @@ describe('cloud output download', () => {
     expect(stored()?.provider_result_json).toContain('mediaObjectId')
     download.mockClear().mockImplementation(importFile)
     failures.push(new Error('offline'), new Error('offline'))
-    tasks.retry(id)
+    tasks.retry(id, { downloadOnly: true })
     await vi.waitFor(() => { expect(failures).toHaveLength(0); expect(tasks.get(id)?.status).toBe('failed') })
     expect(tasks.get(id)?.errorCode).toBe('HUA_TASK_DOWNLOAD_FAILED')
     expect(download).not.toHaveBeenCalled()
@@ -135,6 +135,7 @@ describe('cloud output download', () => {
     await vi.waitFor(() => { expect(tasks.get(id)?.status).toBe('succeeded') })
     expect(download.mock.calls.map(([url]) => slotOf(url))).toEqual([1])
     expect(tasks.get(id)?.resources).toHaveLength(2)
+    expect(() => tasks.retry(id, { downloadOnly: true })).toThrow()
     paidOnce()
   })
 
@@ -161,6 +162,10 @@ describe('cloud output download', () => {
     account.bind({ ...identity, accountId: 'other' })
     tasks.pauseCloudDownloads()
     expect(signal?.aborted).toBe(true)
+    expect(tasks.get(id)?.cloudDisplay).toMatchObject({ phase: 'downloading', pause: 'account_mismatch' })
+    tasks.refreshCloudDisplay(true)
+    expect(tasks.get(id)?.cloudDisplay?.pause).toBe('offline')
+    tasks.refreshCloudDisplay(false)
     const before = operations.length
     tasks.resumeCloudTasks()
     await new Promise(resolve => setImmediate(resolve))

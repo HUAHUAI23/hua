@@ -72,6 +72,21 @@ function setup(initial?: GenTask) {
 }
 
 describe('CardTasksRemote', () => {
+  it('keeps pending cloud cancellation visible and refuses stale retries after expiry', async () => {
+    const task = createTask({ source: 'cloud', status: 'running', cloudDisplay: { phase: 'running', revision: 1 } })
+    const target = { canvasId: task.origin.canvasId, nodeId: task.origin.nodeId, taskId: task.id }
+    const fixture = setup(task)
+    const { remote, cancel, retry } = fixture
+    cancel.mockImplementationOnce(async () => {
+      fixture.setTask({ ...task, cloudDisplay: { phase: 'cancel_pending', revision: 2 } })
+      throw new GenTaskError('HUA_TASK_CANCEL_UNCONFIRMED')
+    })
+    expect((await remote.cancel(target)).cloudDisplay?.phase).toBe('cancel_pending')
+    fixture.setTask({ ...task, status: 'failed', cloudDisplay: { phase: 'expired', revision: 3 } })
+    expect(() => remote.retry(target)).toThrow('HUA_TASK_RESULT_EXPIRED')
+    expect(retry).not.toHaveBeenCalled()
+  })
+
   it('projects persistent task state with same-origin thumbnail URLs from mediaStore.urlFor', () => {
     const mediaA = newMediaObjectId()
     const mediaB = newMediaObjectId()

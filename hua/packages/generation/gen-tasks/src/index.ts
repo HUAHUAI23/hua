@@ -26,7 +26,7 @@ import type { HuaDb, SqliteSession } from '@hua/db'
 import { MediaError, type ImportOptions, type MediaOwnerScope, type MediaStoreHost } from '@hua/media-store'
 import { canvasProject, type CanvasService } from '@hua/canvas'
 import { GEN_TASK_MIGRATIONS } from './schema.ts'
-import { checkCloudTaskBinding, type CloudTaskBinding } from './cloud-recovery.ts'
+import { deriveCloudTaskDisplayPhase, checkCloudTaskBinding, type CloudTaskBinding } from './cloud-recovery.ts'
 import { cloudInputPreparer, prepareMedia } from './media.ts'
 import { Receipts, type DeliveryReceipts } from './receipts.ts'
 
@@ -67,6 +67,13 @@ export interface GenTaskResource {
   readonly ordinal: number
 }
 
+/** Account-safe presentation data. Revision orders updates within one durable status version. */
+export interface CloudTaskDisplay {
+  readonly revision: number
+  readonly phase: ReturnType<typeof deriveCloudTaskDisplayPhase> | 'expired' | 'download_failed'
+  readonly pause?: NonNullable<ReturnType<typeof checkCloudTaskBinding>>
+}
+
 /** Safe task projection. Credentials, submission tokens and provider response bodies are omitted. */
 export interface GenTask {
   readonly id: GenTaskId
@@ -88,6 +95,7 @@ export interface GenTask {
   readonly cancelRequestedAt?: number
   /** Last in-flight gateway receipt reports an unresolved billing or provider outcome. */
   readonly reconciling?: boolean
+  readonly cloudDisplay?: CloudTaskDisplay
   readonly deadlineAt: number
   readonly estimate: CostEstimate
   /** Amount reported by the provider on a successful receipt. An estimate is never substituted. */
@@ -181,7 +189,7 @@ export interface GenTasks {
   }): GenTask
   get(id: GenTaskId): GenTask | undefined
   list(filter?: GenTaskFilter): readonly GenTask[]
-  retry(id: GenTaskId, options?: { readonly confirmUnknown?: boolean }): GenTask
+  retry(id: GenTaskId, options?: { readonly confirmUnknown?: boolean; readonly downloadOnly?: boolean }): GenTask
   /**
    * Prevent new submissions without interrupting receipt reconciliation.
    * @param db - The caller's cancellation transaction.
@@ -277,6 +285,8 @@ export class GenTasksService implements GenTasks {
   readonly #token: (source: ConnectionSource) => string
   readonly #downloads = new Map<GenTaskId, AbortController>()
   readonly #active = new Map<GenTaskId, Attempt>()
+  #displayRevision = Date.now()
+  #offline = false
   readonly #paused = new Set<GenTaskId>()
   readonly #pollSlots: PollSlots
   readonly #config: Config
@@ -407,6 +417,22 @@ export class GenTasksService implements GenTasks {
     }
   }
 
+  /** Refresh open cards without settling tasks or mutating the provider attempt.
+   * @param offline Whether the account service reports a network outage.
+   */
+  refreshCloudDisplay(offline: boolean): void {
+    this.#offline = offline
+    this.#displayRevision++
+    const rows = this.dependencies.database.read(db => db.all(
+      `SELECT id FROM gen_tasks WHERE connection_source='cloud' AND status NOT IN ('succeeded','cancelled')
+        AND (error_code IS NULL OR error_code <> 'HUA_TASK_RESULT_EXPIRED')`,
+    ))
+    for (const row of rows) {
+      const task = this.requireTask(GenTaskIdSchema.parse(row.id))
+      this.dependencies.emit?.('hua/task/updated', task, task.status)
+    }
+  }
+
   /** Stop cloud downloads whose original account is no longer online. {@link resumeCloudTasks} restarts them. */
   pauseCloudDownloads(): void {
     for (const id of [...this.#downloads.keys()]) this.#pauseIfUnbound(this.requireTask(id))
@@ -414,7 +440,7 @@ export class GenTasksService implements GenTasks {
 
   get(id: GenTaskId): GenTask | undefined {
     const parsedId = GenTaskIdSchema.parse(id)
-    return this.dependencies.database.read(db => readTask(db, parsedId, this.#active))
+    return this.dependencies.database.read(db => readTask(db, parsedId, this.#active, this.dependencies, this.#displayRevision, this.#offline))
   }
 
   list(filter: GenTaskFilter = {}): readonly GenTask[] {
@@ -433,10 +459,10 @@ export class GenTasksService implements GenTasks {
     params.push(limit)
     return this.dependencies.database.read(db => db.all(
       `SELECT id FROM gen_tasks ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT ?`, params,
-    ).flatMap(row => typeof row.id === 'string' ? [readTask(db, row.id, this.#active)].filter((task): task is GenTask => task !== undefined) : []))
+    ).flatMap(row => typeof row.id === 'string' ? [readTask(db, row.id, this.#active, this.dependencies, this.#displayRevision, this.#offline)].filter((task): task is GenTask => task !== undefined) : []))
   }
 
-  retry(id: GenTaskId, options: { readonly confirmUnknown?: boolean } = {}): GenTask {
+  retry(id: GenTaskId, options: { readonly confirmUnknown?: boolean; readonly downloadOnly?: boolean } = {}): GenTask {
     if (this.#disposed) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
     const now = this.#now()
     const taskId = GenTaskIdSchema.parse(id)
@@ -447,7 +473,7 @@ export class GenTasksService implements GenTasks {
       if (prior.connection_source === 'cloud' && !this.#matchingBinding(taskId)) throw new GenTaskError('HUA_TASK_OWNER_MISMATCH')
       const retryDownload = prior.status === 'failed' && typeof prior.provider_result_json === 'string'
         && prior.error_code === 'HUA_TASK_DOWNLOAD_FAILED'
-      if (!retryDownload && prior.error_code === 'HUA_TASK_DOWNLOAD_FAILED') throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+      if (!retryDownload && (options.downloadOnly || prior.error_code === 'HUA_TASK_DOWNLOAD_FAILED')) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
       if (!retryDownload && prior.status !== 'failed' && !(prior.status === 'unknown' && options.confirmUnknown === true)) {
         throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
       }
@@ -510,6 +536,7 @@ export class GenTasksService implements GenTasks {
           [now, now, id, task.status, task.statusVersion, task.attempt],
         ))
         if (!Number(result.changes)) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+        this.#displayRevision++
         this.#notify(this.requireTask(id), task.status)
       }
       if (!attempt || !task.providerTaskId || task.status === 'submitting') throw new GenTaskError('HUA_TASK_CANCEL_UNCONFIRMED')
@@ -1261,6 +1288,7 @@ export class GenTasksService implements GenTasks {
       if (poll && task.source === 'cloud') {
         if (Boolean(attempt.reconciling) !== Boolean(poll.reconciling)) {
           attempt.reconciling = Boolean(poll.reconciling)
+          this.#displayRevision++
           this.#notify(this.requireTask(id), task.status)
         }
         if (attempt.cancelAfterPollAt !== undefined && pollAt >= attempt.cancelAfterPollAt) {
@@ -1567,7 +1595,7 @@ export class GenTasksService implements GenTasks {
   }
 
   requireTask(id: string): GenTask {
-    const task = this.dependencies.database.read(db => readTask(db, GenTaskIdSchema.parse(id), this.#active))
+    const task = this.dependencies.database.read(db => readTask(db, GenTaskIdSchema.parse(id), this.#active, this.dependencies, this.#displayRevision, this.#offline))
     if (!task) throw new GenTaskError('HUA_TASK_NOT_FOUND')
     return task
   }
@@ -1677,6 +1705,7 @@ export function apply(ctx: Context, config: Config): void {
     void (async () => {
       for await (const state of scope.huaAccount.watch(watcher.signal)) {
         if (watcher.signal.aborted) return
+        service.refreshCloudDisplay(state.phase === 'offline')
         service.pauseCloudDownloads()
         if (state.phase === 'signed-in') service.resumeCloudTasks()
       }
@@ -1842,7 +1871,7 @@ function reportedAmount(usage: unknown): number | undefined {
   return typeof amount === 'number' && Number.isFinite(amount) && amount >= 0 ? amount : undefined
 }
 
-function readTask(db: SqliteSession, id: string, active: ReadonlyMap<GenTaskId, Attempt>): GenTask | undefined {
+function readTask(db: SqliteSession, id: string, active: ReadonlyMap<GenTaskId, Attempt>, dependencies: GenTaskDependencies, revision: number, offline: boolean): GenTask | undefined {
   const row = db.get('SELECT * FROM gen_tasks WHERE id=?', [id])
   if (!row) return undefined
   const origin = parseOrigin(row.origin_json)
@@ -1872,7 +1901,14 @@ function readTask(db: SqliteSession, id: string, active: ReadonlyMap<GenTaskId, 
       role: text(resource.role), slot: text(resource.slot), mediaId: MediaObjectIdSchema.parse(resource.mediaId), ordinal: integer(resource.ordinal),
     })),
   }
-  return output
+  if (output.source !== 'cloud') return output
+  const phase = output.errorCode === 'HUA_TASK_RESULT_EXPIRED' ? 'expired'
+    : output.errorCode === 'HUA_TASK_DOWNLOAD_FAILED' ? 'download_failed' : deriveCloudTaskDisplayPhase(output)
+  const pause = offline ? 'offline' : checkCloudTaskBinding(dependencies.currentCloudBinding?.() ?? null, true, {
+    accountId: String(row.cloud_account_id), environment: String(row.cloud_environment),
+  })
+  const actionable = phase !== 'expired' && phase !== 'succeeded' && phase !== 'cancelled'
+  return { ...output, cloudDisplay: { phase, revision, ...(actionable && pause && { pause }) } }
 }
 
 function inputRefs(store: MediaStoreHost, db: SqliteSession, id: GenTaskId, draft: { readonly media?: readonly { readonly mediaObjectId: MediaObjectId }[] }, action: 'ref' | 'unref'): void {
