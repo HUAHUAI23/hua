@@ -14,6 +14,7 @@ export interface UpdateDialogView {
   readonly revision: number
   readonly locale: string
   readonly title: string
+  readonly diagnosticJson?: string
   readonly deadline?: number
   readonly message: string
   readonly detail: string
@@ -26,6 +27,7 @@ export interface UpdateDialogView {
 
 /** Electron message options with separately expandable, main-owned diagnostics. */
 export interface UpdateDialogOptions extends MessageBoxOptions {
+  readonly diagnosticJson?: string
   readonly deadline?: number
   readonly technicalDetails?: string
   /** Synchronous auxiliary action that leaves the current prompt and choices open. */
@@ -109,6 +111,7 @@ export class DesktopUpdateDialog {
     this.view = surface
     this.parent = parent
     let view: UpdateDialogView = { revision: ++this.revision, locale: locale.id, title: options.title ?? '', message: options.message,
+      ...(options.diagnosticJson === undefined ? {} : { diagnosticJson: options.diagnosticJson }),
       ...(options.deadline === undefined ? {} : { deadline: options.deadline }),
       detail: options.detail ?? '', buttons, cancelId, closeLabel: locale.messages.updateClose,
       technicalDetails: options.technicalDetails ?? '', technicalDetailsLabel: locale.messages.updateTechnicalDetails }

@@ -262,7 +262,7 @@ const harness = await vi.hoisted(async () => {
     set prepareUpdate(value: () => Promise<boolean>) { prepareUpdate = value },
     get publishUpdate() { return publishUpdate! },
     set publishUpdate(value: (state: DesktopUpdateState) => DesktopUpdateState) { publishUpdate = value },
-    dialog: { showOpenDialog: vi.fn(), showErrorBox: vi.fn(), showMessageBox: vi.fn() },
+    dialog: { showSaveDialog: vi.fn(), showOpenDialog: vi.fn(), showErrorBox: vi.fn(), showMessageBox: vi.fn() },
     openExternal: vi.fn(async () => {}),
     showItemInFolder: vi.fn(),
     protocolHandle: vi.fn<(scheme: string, handler: (request: Request) => Response | Promise<Response>) => void>(),
@@ -2692,8 +2692,69 @@ describe('desktop main startup', () => {
     harness.prepared.reject(new Error('runtime resources missing'))
     await harness.dialogShown.promise
     expect((harness.dialog.showMessageBox.mock.calls[0]![0] as MessageBoxOptions).detail).toContain('runtime resources missing')
-    expect((harness.dialog.showMessageBox.mock.calls[0]![0] as MessageBoxOptions).buttons).toEqual(['Restart', 'Check for Updates', 'Disable third-party plugins, back up profile patch, and restart', 'Get diagnostic report', 'Exit'])
+    expect((harness.dialog.showMessageBox.mock.calls[0]![0] as MessageBoxOptions).buttons).toEqual(['Restart', 'Check for Updates', 'Disable third-party plugins, back up profile patch, and restart', 'Open log folder', 'Export diagnostics', 'Exit'])
     expect(harness.windows[0]!.urls).toEqual(['dsh-app://app/'])
+  })
+
+  it.each(['hidden', 'minimized'])('reveals the %s window for runtime diagnostics and returns to recovery on cancel', async (state) => {
+    const host = await readyWorkspace()
+    const window = harness.windows[0]!
+    window.visible = state !== 'hidden'
+    window.minimized = state === 'minimized'
+    window.restore.mockImplementationOnce(() => { window.minimized = false })
+    window.show.mockImplementationOnce(() => { window.visible = true })
+    window.focus.mockClear()
+    vi.mocked(saveDiagnostic).mockImplementationOnce(async (_directory, _input, _context, preview) => {
+      preview?.('{}')
+      return false
+    })
+    const dialog = harness.dialog.showMessageBox
+    const recovery = {
+      buttons: [en.exitApplication, en.restartApplication, en.disableThirdPartyPlugins, en.openLogFolder, en.recoveryExport],
+      defaultId: 1, cancelId: 0,
+    }
+    let visibleAtPreview = false
+    dialog.mockResolvedValueOnce({ response: 4 }).mockImplementationOnce(async () => {
+      visibleAtPreview = window.isVisible() && !window.isMinimized() && window.focus.mock.calls.length > 0
+      return { response: 1 }
+    }).mockResolvedValueOnce({ response: 0 })
+    host.options.onFailure!(new Error('Host exited'))
+    await host.stopping.promise
+    host.exited.resolve()
+    await harness.quitCompleted.promise
+    expect(dialog.mock.calls[0]![0]).toMatchObject(recovery)
+    expect(dialog.mock.calls[1]![0]).toMatchObject({ diagnosticJson: '{}', cancelId: 1 })
+    expect(visibleAtPreview).toBe(true)
+    expect(harness.dialog.showSaveDialog).not.toHaveBeenCalled()
+    expect(dialog.mock.calls[2]![0]).toMatchObject(recovery)
+  })
+
+  it.each(['save', 'dismiss', 'cancel', 'unavailable', 'write failure'])('exports only the scanned recovery preview: %s', async (choice) => {
+    const text = JSON.stringify({ description: '启动失败', frames: ['<external>'] }, null, 2)
+    const filePath = join(harness.app.getPath('userData'), '诊断 report.json')
+    vi.mocked(saveDiagnostic).mockImplementationOnce(async (_directory, _input, _context, preview) => {
+      if (choice !== 'unavailable') preview?.(text)
+      return false
+    })
+    harness.dialog.showMessageBox.mockImplementationOnce(async (options: MessageBoxOptions) => ({
+      response: options.buttons?.indexOf(en.recoveryExport),
+    })).mockResolvedValueOnce({ response: choice === 'dismiss' ? 1 : 0 })
+    harness.dialog.showSaveDialog.mockResolvedValue({
+      canceled: choice === 'cancel', filePath: choice === 'write failure' ? harness.app.getPath('userData') : filePath,
+    })
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.reject(new Error('PRIVATE'))
+    await harness.dialogShown.promise
+    const preview: unknown = harness.dialog.showMessageBox.mock.calls[1]![0]
+    if (choice === 'unavailable') expect(preview).toMatchObject({ message: en.diagnosticUnavailable })
+    else expect(preview).toMatchObject({ diagnosticJson: text, buttons: [en.diagnosticSave, en.cancel], cancelId: 1 })
+    expect(harness.dialog.showSaveDialog).toHaveBeenCalledTimes(choice === 'dismiss' || choice === 'unavailable' ? 0 : 1)
+    if (choice === 'save') expect(readFileSync(filePath)).toEqual(Buffer.from(text))
+    else expect(existsSync(filePath)).toBe(false)
+    if (choice === 'write failure') expect(harness.dialog.showMessageBox.mock.calls[2]![0]).toMatchObject({ message: en.recoveryOperationFailed })
+    expect(harness.openExternal).not.toHaveBeenCalled()
+    expect(harness.showItemInFolder).not.toHaveBeenCalled()
   })
 
   it.each(['preload', 'renderer'])('retains the document after a fatal %s failure and reports only the first error', async (kind) => {

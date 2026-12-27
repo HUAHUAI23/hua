@@ -30,7 +30,7 @@ it.each(['zh-CN', 'en'])('offers only the applicable actions and keeps cancellat
     detail: m.recoveryNewer, buttons: [m.updateCheckTitle, m.mandatoryViewDownload, m.recoveryPrevious, m.exitApplication], cancelId: 3,
   })
   expect(dialog()).toMatchObject({ ...original,
-    buttons: [m.restartApplication, m.updateCheckTitle, m.disableThirdPartyPlugins, m.exitApplication] })
+    buttons: [m.restartApplication, m.updateCheckTitle, m.disableThirdPartyPlugins, m.recoveryExport, m.exitApplication] })
   for (const code of [undefined, 'HUA_DB_CORRUPT', 'HUA_DB_MIGRATION_FAILED', 'HUA_DB_MODULE_TOO_NEW']) {
     const { buttons } = dialog(code, true)
     expect(buttons).toContain(m.updateCheckTitle)
