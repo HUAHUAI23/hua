@@ -39,6 +39,7 @@
 | 提示词模块 | `prompt_module_add` 追加、`prompt_module_edit` 修改名称、正文或开关、`prompt_module_move` 移动、`prompt_module_delete` 删除 | 展示差异并确认后返回包版本和有序模块键，冲突保留双方内容 |
 | 风格 | 设定画面风格 | 藏在 `chain_run` 中 |
 | 分镜到画布 | 把分镜表放到画布 | 拆成 `chain_compile`、`chain_apply` 两步 |
+| 模型 | `list_models` 查询可用性、能力和参数；`read_model_source` 查询来源；`select_model_source` 切换来源 | 模型目录或指定用途当前来源，生成仍走原审批 |
 | 生成 | 生成图片；生成视频；运行一组节点 | 已有 |
 | 看与审 | 看图片；看视频；审阅镜头 | 看图与抽帧合在 `media_view`；看片与审阅藏在 `chain_run` 中 |
 | 参考片 | 拆解参考视频；设定复刻范围；读取拆解 | 七个工具，含采样、绑定等内部步骤（#809） |

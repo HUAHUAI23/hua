@@ -8,7 +8,7 @@
 
 - 文档可枚举历史、读指定版本、检查上游变化并按当前版本号恢复。资产可查保留引用、管理状态、修改图片说明和切换主图。准备节点不提交生成。
 - [画布工具](../../packages/agent/tool-canvas/README.md)已能断线、解组和切换历史输出。流程工具目前只接受单个节点或整组，不能指定组内子集或下游终点。助手可查找、新建和选取画布，会话选择与页面导航互相独立。
-- 知识库、对话预设、可用模型与价格、用量与余额、账号与会员状态都缺查询入口。上下文中偶尔出现的摘要不能代替用户主动查询。价格查询只读，生成审批按 #818，不增加单独报价工具。
+- 知识库、对话预设、模型价格、用量与余额、账号与会员状态都缺查询入口。上下文中偶尔出现的摘要不能代替用户主动查询。价格查询只读，生成审批按 #818，不增加单独报价工具。
 - 能力按 `hua/packages/agent/tool-*/src` 和 `hua/packages/agent/agent-kit/src` 的定义判断，装配见 `hua/bundle/hua-base/cordis.patch.yml`。以默认通用助手为准，服务可用性、模型模态和会话权限仍需满足。只读状态快照与业务结果可由助手查询；纯显示状态只含订阅、布局、按钮提示等交互细节。
 
 ## 2. Host 方法登记
@@ -31,8 +31,8 @@
 | `canvas.canUndoAgentCall` | 纯显示状态 | — | 卡片按钮是否可用，执行时由 Host 重新检查 |
 | `canvas.undoAgentCall` | 已有工具 | `undo_edit` | C3 · 按 callId 撤回当前会话的操作 |
 | `canvas.redoAgentCall` | 已有工具 | `redo_edit` | C3 · 按 callId 恢复 |
-| `canvasImages.models` | 缺工具 | `list_models` | M1 · 图像模型与可用性 |
-| `canvasImages.generationModels` | 缺工具 | `list_models` | M1 · 生成模型、能力与可选参数 |
+| `canvasImages.models` | 已有工具 | `list_models` | M1 · 图像模型与可用性 |
+| `canvasImages.generationModels` | 已有工具 | `list_models` | M1 · 生成模型、能力与可选参数 |
 | `canvasImages.reconcileParams` | 已有工具 | `canvas_update_node` | 换模型的参数适配归入编辑，界面草稿建议无需独立工具 |
 | `canvasImages.validateParams` | 已有工具 | `canvas_add_nodes`、`canvas_update_node` | 提交时按模型校验并返回字段错误 |
 | `canvasImages.updateNode` | 已有工具 | `canvas_update_node` | 返回变更字段 |
@@ -159,7 +159,7 @@
 | `compose.cancel` | 已有工具 | `cancel_task` | 取消当前项目内手动或本会话发起的合成 |
 | `compose.watch` | 纯显示状态 | — | 项目合成状态推送，项目任务发现见 T1 |
 | `compose.save` | 缺工具 | `export_movie` | C6 · 复制合成结果到允许目录，返回相对路径，系统文件选择仍由本人完成 |
-| `generation.models` | 缺工具 | `list_models` | M1 · 生成设置中的可用模型 |
+| `generation.models` | 已有工具 | `list_models` | M1 · 生成设置中的可用模型 |
 | `huaExtensions.listSkills` | 纯显示状态 | — | #859 · 技能安装位置与启停状态，可调用技能由底座目录提供 |
 | `huaExtensions.installSkill` | 本人操作 | — | #859 · 用户授权安装本机第三方技能 |
 | `huaExtensions.changeSkill` | 本人操作 | — | #859 · 授予或撤回第三方技能访问权，涉及共享目录 |
@@ -172,8 +172,8 @@
 | `connections.upsert` | 缺工具 | `create_connection`、`update_connection` | M3 · 非密钥配置分开建改，填密钥及跨源重新授权仅本人 |
 | `connections.removeConnection` | 缺工具 | `remove_connection` | M3 · 按 ID 移除，连带清理密钥由 Host 处理 |
 | `connections.test` | 缺工具 | `test_connection` | M2 · 只返回连通性与安全错误码 |
-| `connections.sourceFor` | 缺工具 | `read_model_source` | M4 · 能力当前来源 |
-| `connections.setSourceFor` | 缺工具 | `select_model_source` | M4 · 切换云端或自带密钥来源，不授予花费权限 |
+| `connections.sourceFor` | 已有工具 | `read_model_source` | M4 · 能力当前来源 |
+| `connections.setSourceFor` | 已有工具 | `select_model_source` | M4 · 切换云端或自带密钥来源，不授予花费权限 |
 | `connections.listChatModelPrices` | 缺工具 | `list_model_prices` | M5 · 对话模型价目 |
 | `connections.getModelPrice` | 缺工具 | `read_model_price` | M5 · 返回指定厂商与模型的价格、单位、币种 |
 | `connections.saveModelPrice` | 缺工具 | `save_model_price` | M6 · 写入本地单价，返回记录 |
@@ -245,6 +245,9 @@
 | `doc_read` | 文档 | 是 | `read_doc` | 指定版本的正文和依据 |
 | `doc_create` | 文档 | 是 | `create_doc` | 文档 ID 和首版 |
 | `doc_save` | 文档 | 是 | `save_doc` | 追加版本号 |
+| `list_models` | 模型 | 是 | `list_models` | 对话、图片和视频模型的 ID、参数、能力和可用性 |
+| `read_model_source` | 模型 | 是 | `read_model_source` | 指定用途的来源 |
+| `select_model_source` | 模型 | 是 | `select_model_source` | 指定用途切换后的来源，不改变生成审批 |
 | `generate_image` | 生成 | 是 | `generate_image` | 图片任务 ID |
 | `generate_video` | 生成 | 是 | `generate_video` | 视频任务 ID |
 | `flow_run` | 流程 | 有重叠 | `run_flow` | 保留一组节点的一次运行 ID，单节点交给对应生成工具 |
