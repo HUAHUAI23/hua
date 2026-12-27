@@ -18,7 +18,7 @@ const title = '雨夜灯塔'
 const scripts = ['第一场 雾港 夜\n林岚提灯踏上栈桥，从船夫手里接过密信。', '第一场 栈桥 夜\n渡船失联，林岚望着远处的船灯。'] as const
 const stage = 'drafts'
 const step = 'write'
-const materialsName = /^(Materials and settings|资料与设定)$/
+const materialsName = /^(Story materials|故事资料)$/
 
 interface ToolResult { readonly text: string; readonly failed: boolean }
 

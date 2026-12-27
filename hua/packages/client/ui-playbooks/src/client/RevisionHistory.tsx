@@ -179,7 +179,6 @@ export function RevisionHistory(props: Props & { readonly checkpoints: readonly 
           {restore ? <Button disabled={locked || manuscript.dirty || !query.data} onClick={restoreVersion}>
             {formatMessage(t('restoreDraft'), { version: restore })}
           </Button> : null}
-          <Button disabled={locked} onClick={manuscript.retry} variant="ghost">{t('refreshDraft')}</Button>
         </div>
         {record && <div className={styles.muted}>
           {formatMessage(t(record.kind === 'adopt' ? 'writingRunRecord' : 'writingEditRecord'), { number: record.seq })}

@@ -61,13 +61,13 @@ function FormattingToolbar({
   )
 
   const actions = [
-    { key: 'bold', glyph: 'B', label: labels.bold, run: () => { editor.tf.toggleMark(KEYS.bold) }, block: false },
-    { key: 'italic', glyph: 'I', label: labels.italic, run: () => { editor.tf.toggleMark(KEYS.italic) }, block: false },
-    { key: 'code', glyph: '</>', label: labels.code, run: () => { editor.tf.toggleMark(KEYS.code) }, block: false },
-    { key: 'subheading', glyph: 'H3', label: labels.subheading, run: () => { editor.tf.setNodes({ type: KEYS.h3 }) }, block: true },
-    { key: 'bullet', glyph: '•', label: labels.bulletList, run: () => { toggleList(editor, { listStyleType: 'disc' }) }, block: true },
-    { key: 'ordered', glyph: '1.', label: labels.orderedList, run: () => { toggleList(editor, { listStyleType: 'decimal' }) }, block: true },
-    { key: 'quote', glyph: '“', label: labels.quote, run: () => { editor.tf.setNodes({ type: KEYS.blockquote }) }, block: true },
+    { key: 'bold', path: 'M6 4h7a4 4 0 0 1 0 8H6zm0 8h8a4 4 0 0 1 0 8H6z', label: labels.bold, run: () => { editor.tf.toggleMark(KEYS.bold) }, block: false },
+    { key: 'italic', path: 'M10 4h9M5 20h9M15 4 9 20', label: labels.italic, run: () => { editor.tf.toggleMark(KEYS.italic) }, block: false },
+    { key: 'code', path: 'M7 7l-5 5 5 5m10-10 5 5-5 5M14 4l-4 16', label: labels.code, run: () => { editor.tf.toggleMark(KEYS.code) }, block: false },
+    { key: 'subheading', path: 'M3 5v14M13 5v14M3 12h10m3 1a3 2 0 1 1 3 2 3 2 0 1 1-3 2', label: labels.subheading, run: () => { editor.tf.setNodes({ type: KEYS.h3 }) }, block: true },
+    { key: 'bullet', path: 'M4 6h.5M4 12h.5M4 18h.5M9 6h12M9 12h12M9 18h12', label: labels.bulletList, run: () => { toggleList(editor, { listStyleType: 'disc' }) }, block: true },
+    { key: 'ordered', path: 'M3 5l2-1v5M3 15a2 2 0 1 1 3 2l-3 3h4M10 7h11M10 17h11', label: labels.orderedList, run: () => { toggleList(editor, { listStyleType: 'decimal' }) }, block: true },
+    { key: 'quote', path: 'M10 6c-5 0-7 4-7 9v3h7v-7H6c0-2 2-3 4-3zm11 0c-5 0-7 4-7 9v3h7v-7h-4c0-2 2-3 4-3z', label: labels.quote, run: () => { editor.tf.setNodes({ type: KEYS.blockquote }) }, block: true },
   ]
 
   return (
@@ -77,7 +77,7 @@ function FormattingToolbar({
       data-document-toolbar="formatting"
       className={styles.plateToolbar}
     >
-      {actions.map(({ key, glyph, label, run, block }) => (
+      {actions.map(({ key, path, label, run, block }) => (
         <button
           key={key}
           type="button"
@@ -91,7 +91,10 @@ function FormattingToolbar({
             run()
           }}
         >
-          {glyph}
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none"
+            stroke="currentColor" strokeWidth={key === 'bold' ? 3 : 2} strokeLinecap="round" strokeLinejoin="round">
+            <path d={path} />
+          </svg>
         </button>
       ))}
       {readOnly ? (

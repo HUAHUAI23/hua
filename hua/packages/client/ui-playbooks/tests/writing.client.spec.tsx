@@ -24,6 +24,7 @@ vi.mock('@hua/ui-documents/client', () => ({
 beforeEach(() => { HTMLElement.prototype.scrollIntoView = vi.fn() })
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
 })
 
@@ -76,14 +77,22 @@ function setup({ method = STAGED_METHOD, episodes = 2 } = {}) {
 }
 
 describe('写作', () => {
-  it('本机缺少步骤模型时在开写前提示并保持写作入口可用', async () => {
+  it.each([
+    { provider: 'elsewhere', expected: 'writer' },
+    { provider: 'local', expected: 'test-model' },
+  ])('本机只有 $provider 提供 writer 时，写作输入框显示 $expected', async ({ provider, expected }) => {
     const model = { provider: 'elsewhere', model: 'writer' }
     const { open, actions } = setup({ method: {
       ...STAGED_METHOD,
       stages: STAGED_METHOD.stages.map(stage => ({ ...stage, steps: stage.steps.map(step => ({ ...step, model })) })),
     } })
-    await open(undefined, { ...actions, listModels: async () => [] })
-    expect(await screen.findByText('writer · ' + zh.missingModel)).toBeTruthy()
+    await open(undefined, { ...actions, listModels: async () => [
+      { provider, providerName: 'Provider', model: 'writer', name: 'Writer' },
+    ] })
+    const notice = 'writer · ' + zh.missingModel
+    if (expected === 'test-model') expect(await screen.findByText(notice)).toBeTruthy()
+    expect((await screen.findByTitle(expected)).textContent).toBe(expected)
+    if (expected === 'writer') expect(screen.queryByText(notice)).toBeNull()
     expect(primary().disabled).toBe(false)
   })
 
@@ -127,6 +136,27 @@ describe('写作', () => {
     }
   })
 
+  it('空会话列出本阶段步骤，开始对话后收起说明并保留输入', async () => {
+    const { actions, work } = setup()
+    const dock = createConversationDock()
+    render(<PlaybooksWorkspace actions={actions} dock={dock} documentCopy={documentCopy} place={createPlaceStore()}
+      queryClient={createPlaybooksQueryClient()} t={createTranslator('zh')}
+      SessionProvider={({ children }) => <>{children}</>}
+      renderSlot={() => <div><div data-testid="intro-host" /><textarea aria-label="会话" /></div>} />)
+    fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
+    const input = await screen.findByLabelText<HTMLTextAreaElement>('会话')
+    const introHost = screen.getByTestId('intro-host')
+    const target = { element: document.createElement('div'), append: () => true }
+    act(() => { dock.set({ ...target, introHost }) })
+    expect(within(introHost).getAllByRole('listitem').map(item => item.textContent))
+      .toEqual(STAGED_METHOD.stages[0]!.steps.map(step => step.title))
+    fireEvent.change(input, { target: { value: '加入伏笔' } })
+    act(() => { dock.set(target) })
+    expect(screen.queryByTestId('stage-intro')).toBeNull()
+    expect(screen.getByLabelText('会话')).toBe(input)
+    expect(input.value).toBe('加入伏笔')
+  })
+
   it('一次点击开始写作，确认后接着写下一步', async () => {
     const { open, settle, work, playbooks, actions } = setup()
     const run = vi.spyOn(actions, 'run')
@@ -149,7 +179,9 @@ describe('写作', () => {
     // 稿件面板打开时卡片不重复正文，收起后才显示摘要。确认只在底部。
     const card = within(screen.getByTestId('writing-card'))
     expect(card.queryByTestId('candidate-excerpt')).toBeNull()
-    expect(card.getAllByRole('button').map(item => item.textContent)).toEqual([zh.discardCandidate, zh.rewrite])
+    expect(card.getByRole<HTMLButtonElement>('button', { name: zh.sendRevision }).disabled).toBe(true)
+    expect(card.getByRole('button', { name: zh.discardCandidate })).toBeTruthy()
+    expect(card.getByRole('button', { name: zh.rewrite })).toBeTruthy()
     fireEvent.click(button(zh.manuscriptClose))
     expect(card.getByTestId('candidate-excerpt').textContent).toBe('稿件 1')
     fireEvent.click(card.getByRole('button', { name: zh.openManuscript }))
@@ -171,6 +203,28 @@ describe('写作', () => {
     expect(run).toHaveBeenCalledTimes(2)
   })
 
+  it('已采用的步骤只发送非空意见，并把文字附件加入本次要求', async () => {
+    const { open, adopt, actions } = setup()
+    await adopt(at.outline)
+    const run = vi.spyOn(actions, 'run')
+    await open()
+    fireEvent.click(steps()[0]!)
+    const input = await screen.findByTestId<HTMLTextAreaElement>('writing-request')
+    expect(input.rows).toBeGreaterThan(1)
+    expect(screen.getByText('test-model')).toBeTruthy()
+    expect(button(zh.sendRevision).disabled).toBe(true)
+    fireEvent.change(input, { target: { value: '   ' } })
+    expect(button(zh.sendRevision).disabled).toBe(true)
+    fireEvent.change(input, { target: { value: '  缩短开头' } })
+    const file = new File(['保留结尾'], '意见.md')
+    Object.defineProperty(file, 'arrayBuffer', { value: async () => new TextEncoder().encode('保留结尾').buffer })
+    fireEvent.change(input.parentElement!.querySelector('input[type=file]')!, { target: { files: [file] } })
+    await waitFor(() => { expect(input.value).toBe('  缩短开头\n\n保留结尾') })
+    fireEvent.click(button(zh.sendRevision))
+    await waitFor(() => { expect(run).toHaveBeenCalledTimes(1) })
+    expect(run.mock.calls[0]![0]).toMatchObject({ ...at.outline, authorRequest: '缩短开头\n\n保留结尾' })
+  })
+
   it('不满意时带着要求重写，旧候选稿不写入稿件', async () => {
     const { open, settle, work, playbooks, actions } = setup()
     const run = vi.spyOn(actions, 'run')
@@ -180,7 +234,7 @@ describe('写作', () => {
     await settle(work.id)
     await waitFor(() => { expect(editor().value).toBe('稿件 1') })
     fireEvent.change(screen.getByTestId('writing-request'), { target: { value: '更紧凑' } })
-    fireEvent.click(button(zh.rewrite))
+    fireEvent.click(button(zh.sendRevision))
     await waitFor(() => { expect(run).toHaveBeenCalledTimes(2) })
     expect(run.mock.calls[1]![0]).toMatchObject({ ...at.outline, authorRequest: '更紧凑' })
     await settle(work.id)
@@ -257,8 +311,12 @@ describe('写作', () => {
     const run = vi.spyOn(actions, 'run')
     await open()
     fireEvent.click(steps()[0]!)
-    fireEvent.click(await screen.findByRole('button', { name: zh.rewrite }))
+    fireEvent.change(await screen.findByTestId('writing-request'), { target: { value: '暂不发送' } })
+    const bar = within(screen.getByRole('toolbar', { name: zh.barLabel }))
+    expect(bar.getByRole('button', { name: zh.stepHistory }).querySelector('svg')).toBeTruthy()
+    fireEvent.click(bar.getByRole('button', { name: zh.rewrite }))
     await waitFor(() => { expect(run).toHaveBeenCalledTimes(1) })
+    expect(run.mock.calls[0]![0].authorRequest).toBeUndefined()
     await settle(work.id)
     await waitFor(() => { expect(editor()).toMatchObject({ value: '稿件 2', readOnly: true }) })
 
@@ -827,14 +885,18 @@ describe('位置与资料', () => {
       { type: 'scene', name: '灯塔', refKey: 'scene-1', description: null },
     ])
     await open()
-    fireEvent.click(button(zh.materials))
-    const dialog = within(await screen.findByRole('dialog', { name: zh.materials }))
-    fireEvent.click(dialog.getByText(zh.episodeStructure))
-    expect(dialog.getByText(/标题 2/)).toBeTruthy()
-    fireEvent.click(await dialog.findByText(zh.characterStage))
-    expect(await dialog.findByText('信使')).toBeTruthy()
-    fireEvent.click(dialog.getByText(zh.storyBible))
-    expect(dialog.getByText('灯塔')).toBeTruthy()
+    fireEvent.click(button(zh.episodeStructure))
+    const episodes = within(await screen.findByRole('dialog', { name: zh.episodeStructure }))
+    expect(episodes.getByText(/标题 2/)).toBeTruthy()
+    expect(episodes.queryByText('信使')).toBeNull()
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    fireEvent.click(await screen.findByRole('button', { name: zh.characterStage }))
+    const people = within(await screen.findByRole('dialog', { name: zh.characterStage }))
+    expect(people.getByText('信使')).toBeTruthy()
+    expect(people.queryByText('灯塔')).toBeNull()
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    fireEvent.click(button(zh.storyBible))
+    expect(within(await screen.findByRole('dialog', { name: zh.storyBible })).getByText('灯塔')).toBeTruthy()
     expect(listStoryAssets).toHaveBeenCalledWith(scope)
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
     fireEvent.click(steps()[0]!)
@@ -847,6 +909,63 @@ describe('位置与资料', () => {
     expect(await screen.findByText('稿件 1')).toBeTruthy()
   })
 
+  it.each([false, true])('稿件轮询期间故事资料保持焦点，读取完成后显示助手保存的新稿（前次失败 %s）', async failed => {
+    const { open, actions, adopt, playbooks, work } = setup()
+    await adopt(at.outline)
+    const id = playbooks.read(work.id, at.outline).checkpoints[0]!.documentId
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    await open()
+    fireEvent.click(steps()[0]!)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    fireEvent.click(button(zh.materials))
+    const body = await screen.findByPlaceholderText<HTMLTextAreaElement>(zh.supplementPlaceholder)
+    body.focus()
+    fireEvent.change(body, { target: { value: '雾港' } })
+    await actions.saveSource(id, '助手新稿', 1)
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof actions.readDraft>>>()
+    const read = vi.spyOn(actions, 'readDraft')
+    if (failed) {
+      read.mockRejectedValueOnce(new Error('offline'))
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+      await screen.findByText(zh.draftError)
+      read.mockClear()
+    }
+    read.mockReturnValueOnce(pending.promise)
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    expect(read).toHaveBeenCalledWith(id)
+    expect(body.disabled).toBe(false)
+    expect(document.activeElement).toBe(body)
+    fireEvent.change(body, { target: { value: '雾港密信' } })
+    pending.resolve(actions.readDraft(id))
+    await waitFor(() => { expect(editor().value).toBe('助手新稿') })
+    expect(body).toMatchObject({ value: '雾港密信', disabled: false })
+    expect(document.activeElement).toBe(body)
+    fireEvent.keyDown(body, { key: 'Escape' })
+    fireEvent.change(editor(), { target: { value: '本机修改' } })
+    read.mockClear()
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    expect(read).not.toHaveBeenCalled()
+    expect(editor().value).toBe('本机修改')
+  })
+
+  it('助手新增人物后轮询显示入口，打开时重新读取，弹窗内继续更新', async () => {
+    const { open, actions } = setup()
+    const list = vi.spyOn(actions, 'listStoryAssets').mockResolvedValue([])
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    await open()
+    expect(screen.queryByRole('button', { name: zh.characterStage })).toBeNull()
+    const person = { type: 'character', name: '阿明', refKey: 'char-1', description: null } as const
+    list.mockResolvedValue([person])
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    const entry = await screen.findByRole('button', { name: zh.characterStage })
+    list.mockResolvedValue([{ ...person, name: '小明' }])
+    fireEvent.click(entry)
+    expect(await screen.findByText('小明')).toBeTruthy()
+    list.mockResolvedValue([{ ...person, name: '明叔' }])
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    expect(await screen.findByText('明叔')).toBeTruthy()
+  })
+
   it('方法未提人物时也按故事资产展示人物入口', async () => {
     const step = STAGED_METHOD.stages[0]!.steps[0]!
     const method = { ...STAGED_METHOD, stages: [{ ...STAGED_METHOD.stages[0]!, steps: [step] }], delivery: at.outline }
@@ -855,28 +974,21 @@ describe('位置与资料', () => {
       { type: 'character', name: '阿明', refKey: 'char-1', description: null },
     ])
     await open()
-    fireEvent.click(button(zh.materials))
-    const dialog = within(await screen.findByRole('dialog', { name: zh.materials }))
-    expect(await dialog.findByText(zh.characterStage)).toBeTruthy()
-    expect(dialog.queryByText(zh.episodeStructure)).toBeNull()
-    expect(dialog.queryByText(zh.storyBible)).toBeNull()
+    expect(await screen.findByRole('button', { name: zh.characterStage })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: zh.episodeStructure })).toBeNull()
+    expect(screen.queryByRole('button', { name: zh.storyBible })).toBeNull()
   })
 
   it('方法提及人物但故事资产为空时隐藏两个入口', async () => {
     const { open, actions } = setup()
     const list = vi.spyOn(actions, 'listStoryAssets')
     await open()
-    fireEvent.click(button(zh.materials))
-    const dialog = within(await screen.findByRole('dialog', { name: zh.materials }))
-    await waitFor(() => {
-      expect(list).toHaveBeenCalled()
-      expect(dialog.queryByText(zh.detailLoading)).toBeNull()
-    })
-    expect(dialog.queryByText(zh.characterStage)).toBeNull()
-    expect(dialog.queryByText(zh.storyBible)).toBeNull()
+    await waitFor(() => { expect(list).toHaveBeenCalled() })
+    expect(screen.queryByRole('button', { name: zh.characterStage })).toBeNull()
+    expect(screen.queryByRole('button', { name: zh.storyBible })).toBeNull()
   })
 
-  it('资料与设定列出原文和方法，Esc 关闭', async () => {
+  it('故事资料列出原文和方法，Esc 关闭', async () => {
     const { open, source, scope, openDocuments } = setup()
     await open()
     fireEvent.click(button(zh.materials))
