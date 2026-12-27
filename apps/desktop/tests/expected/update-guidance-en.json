@@ -6,6 +6,12 @@
     "update": "Download update"
   },
   {
+    "title": "Update to continue",
+    "detail": "This version is no longer supported. Update to continue. Tasks in progress will keep running until you confirm installation and restart.",
+    "version": "New version: 0.1.7-alpha.2",
+    "update": "Cancel download"
+  },
+  {
     "title": "Update ready",
     "detail": "The app will close during the update and reopen automatically when it is complete.",
     "version": "New version: 0.1.7-alpha.2",

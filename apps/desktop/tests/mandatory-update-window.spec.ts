@@ -40,6 +40,7 @@ function setup(platform: NodeJS.Platform = 'darwin', beforeSync?: (surface: Retu
   owner.webContents.mainFrame.url = 'dsh-app://app/'
   let policy: DesktopPolicyState = { blocking: true, checking: false, page: 'https://downloads.example.com/desktop' }
   let update: DesktopUpdateState = { phase: 'ready', version: '1.0.1-nightly.1' }
+  const cancelDownload = vi.fn()
   const install = vi.fn(async () => update)
   const createOverlay = (): WindowFixture => window
   const create = createOverlay as () => BrowserWindow
@@ -47,14 +48,14 @@ function setup(platform: NodeJS.Platform = 'darwin', beforeSync?: (surface: Retu
   const parent = currentParent as () => BrowserWindow
   ui = new DesktopMandatoryUpdateWindow({ overlays: { create }, preload: 'owned', locale: resolveDesktopLocale('zh'),
     allowedPageOrigins: ['https://downloads.example.com'], parent,
-    policy: () => policy, update: () => update, refresh: async () => {}, download: async () => update, install })
+    policy: () => policy, update: () => update, refresh: async () => {}, download: async () => update, cancelDownload, install })
   beforeSync?.(window)
   ui.sync()
   const event = { sender: window.webContents, senderFrame: window.webContents.mainFrame }
   const view = () => native.handlers.get(MANDATORY_IPC.status)!(event) as MandatoryUpdateView
   const action = (name: string, version: string = '1.0.1-nightly.1', revision = view().confirmation?.revision) =>
     native.handlers.get(MANDATORY_IPC.action)!(event, name, version, revision)
-  return { view, action, install, owner, policy(next: DesktopPolicyState) { policy = next; ui!.sync() },
+  return { view, action, cancelDownload, install, owner, policy(next: DesktopPolicyState) { policy = next; ui!.sync() },
     update(next: DesktopUpdateState) { update = next; ui!.sync() } }
 }
 
@@ -424,5 +425,13 @@ it('rechecks recovery after an aborted native prompt finishes following a foregr
   await Promise.resolve()
   expect(native.messageBox).toHaveBeenCalledTimes(2)
   expect(native.quit).not.toHaveBeenCalled()
+  expect(f.view().policy.blocking).toBe(true)
+})
+
+it('forwards cancellation without releasing the mandatory block', async () => {
+  const f = setup('win32')
+  f.update({ phase: 'downloading', version: '2.0.0' })
+  await f.action('cancel', '2.0.0')
+  expect(f.cancelDownload).toHaveBeenCalledWith('2.0.0')
   expect(f.view().policy.blocking).toBe(true)
 })

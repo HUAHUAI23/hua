@@ -229,6 +229,7 @@ it.each(['en', 'zh-CN'])('records mandatory update guidance and actions across i
   vi.spyOn(p.dom.window.Date, 'now').mockReturnValue(0)
   const taskStatus = describeUpdateTasks([{ kind: 'generation', count: 2 }, { kind: 'flow', count: 1 }], locale.messages)
   const states: MandatoryUpdateView[] = [base,
+    { ...base, update: { ...base.update, phase: 'downloading', percent: 42 } },
     { ...base, update: { ...base.update, phase: 'ready' }, confirmation: { active: false, version: '0.1.7-alpha.2', revision: 1 } },
     { ...base, taskStatus, waiting: true, update: { ...base.update, phase: 'ready' } },
     { ...base, update: { ...base.update, phase: 'ready' }, confirmation: { active: false, deadline: 60_000,
@@ -303,4 +304,19 @@ it('accepts another response after a keep-open action publishes its next revisio
   p.element('actions').querySelectorAll('button')[2]!.click()
   expect(respond.mock.calls).toEqual([[1, 1], [2, 1], [3, 2]])
   expect(p.document.body.classList.contains('visible')).toBe(false)
+})
+
+it('lets the user cancel while the mandatory download action is still pending', async () => {
+  const p = mandatoryPage({ phase: 'available', version: '2.0.0' })
+  await expect.poll(() => p.element('update').textContent).toBe('下载更新')
+  const pending = Promise.withResolvers<undefined>()
+  p.action.mockReturnValueOnce(pending.promise)
+  p.element('update').click()
+  p.publish({ ...p.initial, update: { phase: 'downloading', version: '2.0.0', percent: 42 } })
+  expect(p.element('update').textContent).toBe('取消下载')
+  p.element('update').click()
+  expect(p.action).toHaveBeenLastCalledWith('cancel', '2.0.0', undefined)
+  pending.resolve(undefined)
+  p.publish(p.initial)
+  expect(p.element('update').textContent).toBe('下载更新')
 })

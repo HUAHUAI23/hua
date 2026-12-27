@@ -10,6 +10,8 @@ import { DesktopUpdatePreparationError, downloadFailureDetails } from './update-
 import type { DesktopUpdateChannel } from './update-channel.ts'
 import { ClientReleaseError, ClientReleaseSource, type ReleaseDecision } from './client-release.ts'
 import { readPackagedCloud } from './cloud-environment.ts'
+import { resolveHuaHome } from './paths.ts'
+import { UpdateSpaceError, updateSpaceCheck } from './update-space.ts'
 import { UpdateState } from './update-state.ts'
 import { InvalidArtifactError, verifyDesktopArtifact } from './updates/electron-updater/artifact.ts'
 import { selectUpdateChannel } from './updates/electron-updater/channel.ts'
@@ -25,6 +27,7 @@ export class DesktopUpdateCoordinator {
   private decision: ReleaseDecision = { kind: 'none' }
   private manualCheck = false
   private checking: AbortController | undefined
+  private page: string | undefined
   private retryHeader: string | undefined
   private disposed = false
   private generation = 0
@@ -65,6 +68,7 @@ export class DesktopUpdateCoordinator {
    * @param channel - Initial runtime channel; omitted test/local callers retain nightly.
    * @param discard - Clears settled library targets and platform resources before another channel is used.
    * @param history - Persistent state for packaged installations or a local test directory.
+   * @param checkSpace - Checks the signed download size or the installation and backup volumes.
    * @param checkRelease - Local qualification source for an injected NSIS updater.
    */
   constructor(
@@ -78,6 +82,7 @@ export class DesktopUpdateCoordinator {
     private readonly discard: (updater: AppUpdater) => Promise<void> = discardDesktopUpdate,
     checkRelease?: (channel: DesktopUpdateChannel, signal: AbortSignal) => Promise<ReleaseDecision>,
     private readonly history?: UpdateState,
+    private readonly checkSpace = updater === autoUpdater ? updateSpaceCheck(updater, resolveHuaHome()) : undefined,
   ) {
     if (updater === autoUpdater) {
       // electron-updater omits this internal transport property from its public declarations.
@@ -91,6 +96,7 @@ export class DesktopUpdateCoordinator {
       checkRelease = async (channel, signal) => {
         if (channel === 'develop') throw new Error('desktop update: unsupported release channel')
         const cloud = await readPackagedCloud(process.resourcesPath)
+        this.page = cloud.environment === 'none' ? undefined : cloud.downloadPageUrl
         return new ClientReleaseSource(cloud, {
           channel, platform: 'windows', arch: 'x64', currentVersion: this.currentVersion(),
         }, state).check(signal)
@@ -118,6 +124,9 @@ export class DesktopUpdateCoordinator {
 
   /** Only an accepted manifest for the current channel can require an update. */
   get mandatory(): boolean { return this.decision.kind === 'mandatory' }
+
+  /** The package owns the fallback URL independently of the remote manifest. */
+  get downloadPage(): string | undefined { return this.page }
 
   /** Retry-After for the failed manifest request, kept out of renderer state. */
   get retryAfter(): string | undefined { return this.retryHeader }
@@ -201,8 +210,16 @@ export class DesktopUpdateCoordinator {
     this.checkOperation ??= Promise.resolve().then(() => this.doCheck())
       .finally(() => { this.checkOperation = undefined; this.manualCheck = false })
     const result = await this.checkOperation
-    if (manual && result.failedOperation === 'check' && !this.downloaded && !this.downloadFailed) this.setState(result)
+    if (manual && result.failedOperation === 'check' && !result.invalidManifest && !this.downloaded && !this.downloadFailed) this.setState(result)
     return result
+  }
+
+  /**
+   * Cancel only the active transfer, leaving its checked metadata available.
+   * @param version - Version displayed when the user requested cancellation.
+   */
+  cancelDownload(version: string): void {
+    if (this.current.phase === 'downloading' && version === this.candidate) this.cancellation?.cancel()
   }
 
   /**
@@ -222,9 +239,19 @@ export class DesktopUpdateCoordinator {
       this.assertLive()
       if (this.candidate === undefined) throw new Error('desktop update: no checked update is available')
       if (version !== this.candidate) throw new Error('desktop update: download confirmation is stale')
+      // A cancelled token is single-use. Retries need the same runtime class as the pinned updater.
+      if (this.cancellation?.cancelled) {
+        const Token = this.cancellation.constructor as new () => NonNullable<UpdateCheckResult['cancellationToken']>
+        this.cancellation = new Token()
+      }
+      const token = this.cancellation
       this.setState({ phase: 'downloading', version, percent: 0 })
       try {
-        await this.updater.downloadUpdate(this.cancellation)
+        if (this.decision.kind !== 'none' && this.checkSpace) await this.checkSpace(this.decision.release.length)
+        if (generation !== this.generation) return this.current
+        this.assertLive()
+        if (!token?.cancelled) await this.updater.downloadUpdate(token)
+        if (token?.cancelled) return await this.finishCancellation(version, generation)
         if (generation !== this.generation || this.disposed) return this.current
         if (!this.downloaded) throw new Error('desktop update: platform preparation did not report readiness')
         await this.verifyArtifact()
@@ -234,6 +261,7 @@ export class DesktopUpdateCoordinator {
       } catch (error) {
         if (generation !== this.generation || this.disposed) return this.current
         this.release = { kind: 'checked', version }
+        if (token?.cancelled) return this.finishCancellation(version, generation)
         this.downloadResult?.(false, error instanceof DesktopUpdatePreparationError ? error.kind : 'download_failed')
         return this.setState(this.failure(error, 'download'))
       }
@@ -261,7 +289,7 @@ export class DesktopUpdateCoordinator {
       this.setState({ phase: 'installing', version })
       try {
         let verification: Promise<void> | undefined
-        const verify = () => verification ??= this.verifyArtifact()
+        const verify = () => verification ??= this.verifyInstallation()
         if (!await this.beforeRestart(verify, afterCountdown)) return this.setState({ phase: 'ready', version })
         await verify()
         this.assertLive()
@@ -289,12 +317,34 @@ export class DesktopUpdateCoordinator {
   /** Remove owned listeners and prevent pending library operations from publishing into closed UI. */
   dispose(): void {
     this.disposed = true
+    this.cancellation?.cancel()
     this.checking?.abort()
     this.updater.off('download-progress', this.onProgress)
     this.updater.off('update-downloaded', this.onDownloaded)
     // Pending updater promises can still emit EventEmitter errors during shutdown.
     void Promise.allSettled([this.checkOperation, this.downloadOperation, this.installOperation, this.switchTail])
       .then(() => { this.updater.off('error', this.onError) })
+  }
+
+  private async finishCancellation(version: string, generation: number): Promise<DesktopUpdateState> {
+    // A cache hit or final rename can complete after cancellation. Retire the file but keep the provider.
+    const owner = this.updater as object as { downloadedUpdateHelper?: { clear(): Promise<void> } }
+    try {
+      await owner.downloadedUpdateHelper?.clear()
+    } catch (error) {
+      if (generation !== this.generation || this.disposed) return this.current
+      this.release = { kind: 'checked', version }
+      return this.setState(this.failure(error, 'download'))
+    }
+    if (generation !== this.generation || this.disposed) return this.current
+    this.release = { kind: 'checked', version }
+    return this.setState({ phase: 'available', version })
+  }
+
+  private async verifyInstallation(): Promise<void> {
+    await this.verifyArtifact()
+    await this.checkSpace?.('install')
+    this.assertLive()
   }
 
   private async verifyArtifact(): Promise<void> {
@@ -323,6 +373,10 @@ export class DesktopUpdateCoordinator {
   private failure(error: unknown, failedOperation: 'check' | 'download' | 'install'): DesktopUpdateState {
     return { phase: 'error', ...this.target(), failedOperation,
       message: error instanceof Error ? error.message : String(error),
+      ...(error instanceof UpdateSpaceError ? { missingBytes: error.missingBytes } : {}),
+      ...(error instanceof ClientReleaseError && error.code === 'HUA_UPDATE_MANIFEST_INVALID' ? { invalidManifest: true } : {}),
+      ...(error instanceof InvalidArtifactError || (error instanceof Error && 'code' in error && error.code === 'ERR_CHECKSUM_MISMATCH')
+        ? { invalidArtifact: true } : {}),
       ...(failedOperation === 'download' ? downloadFailureDetails(error) : {}),
       ...(error instanceof DesktopUpdatePreparationError ? {
         preparationFailure: error.kind,

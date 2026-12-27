@@ -783,11 +783,16 @@ async function main(): Promise<void> {
     let shown = updateErrors.get(state)
     if (shown === undefined) {
       const handoffFailed = state.failedOperation === 'install' && shellInstallerOwnsQuit
+      const page = state.invalidManifest || (state.failedOperation === 'install' && !state.preparationFailure && !state.missingBytes)
+        ? updates.downloadPage : undefined
       shown = ordinaryMessageBox({ type: 'error', title: locale.messages.updateFailedTitle,
         message: handoffFailed && !recovery.active ? locale.messages.updateIncomplete : desktopUpdateErrorSummary(state, locale.messages),
-        ...(handoffFailed ? { buttons: [locale.messages.updateAcknowledge, locale.messages.mandatoryViewDownload], cancelId: 0 } : {}),
+        ...(handoffFailed ? { buttons: [locale.messages.updateAcknowledge, locale.messages.mandatoryViewDownload], cancelId: 0 }
+          : page ? { buttons: [locale.messages.mandatoryPage, locale.messages.updateClose], cancelId: 1 } : {}),
         technicalDetails: state.technicalDetails ?? state.message ?? '' }).then(async ({ response }) => {
-        if (handoffFailed && response === 1) await openDownloadPage()
+        if (handoffFailed) {
+          if (response === 1) await openDownloadPage()
+        } else if (page && response === 0) await shell.openExternal(page)
       })
       updateErrors.set(state, shown)
     }
@@ -1319,22 +1324,26 @@ async function main(): Promise<void> {
         updateDialog.focus()
         return Promise.resolve()
       }
+      const { version, phase } = updates.state
       const options = { type: 'info' as const, title: locale.messages.updateCheckTitle,
         message: updates.state.phase === 'downloading' ? locale.messages.updateDownloadInProgress : locale.messages.updateVerifying,
-        detail: updates.state.phase === 'downloading' ? locale.messages.updateDownloadDetail : '', buttons: [locale.messages.updateClose], cancelId: 0,
+        detail: phase === 'downloading' ? locale.messages.updateDownloadDetail : '',
+        buttons: phase === 'downloading' ? [locale.messages.updateClose, locale.messages.updateCancelDownload] : [locale.messages.updateClose],
+        cancelId: 0,
       }
-      return ordinaryMessageBox(options).then(() => {}).catch(async (error: unknown) => {
+      return ordinaryMessageBox(options).catch((error: unknown) => {
         console.error(error)
-        try { await dialog.showMessageBox(options) }
-        catch (nativeError) { console.error(nativeError) }
-      })
+        return dialog.showMessageBox(options)
+      }).then(({ response }) => {
+        if (response === 1 && version && phase === 'downloading') updates.cancelDownload(version)
+      }).catch((error: unknown) => { console.error(error) })
     }
     let failedOperation: 'check' | 'download' | 'install' = 'check'
     promptOperation ??= Promise.resolve().then(async () => {
       if (manual) updateJournal?.action('check-requested')
       if (isMandatory()) {
         mandatoryUI?.focus()
-        if (manual) await updateSchedule.check(true)
+        if (manual) mandatoryUI?.showCheckResult(await updateSchedule.check(true))
         return
       }
       let controller: AbortController | undefined
@@ -1949,13 +1958,16 @@ async function main(): Promise<void> {
     mandatoryUI = new DesktopMandatoryUpdateWindow({
       overlays: updateOverlays,
       preload: fileURLToPath(new URL('./preload-mandatory.cjs', import.meta.url)), locale,
-      allowedPageOrigins: [], parent: () => mainWindow,
+      get allowedPageOrigins() { return updates.downloadPage ? [new URL(updates.downloadPage).origin] : [] },
+      parent: () => mainWindow,
       taskStatus: () => ({ taskStatus, waiting: timing.pending }),
-      policy: () => ({ blocking, checking: updates.state.phase === 'checking' }), update: () => updates.state,
+      policy: () => ({ blocking, checking: updates.state.phase === 'checking',
+        ...(updates.downloadPage ? { page: updates.downloadPage } : {}) }), update: () => updates.state,
       refresh: async () => {
         if (channelState?.error !== undefined) await showConfigurationError()
-        if (channelState?.error === undefined) await updateSchedule.check(true)
+        if (channelState?.error === undefined) mandatoryUI?.showCheckResult(await updateSchedule.check(true))
       },
+      cancelDownload: (version) => { updates.cancelDownload(version) },
       download: downloadUpdate, install: version => updates.install(version),
     })
   }

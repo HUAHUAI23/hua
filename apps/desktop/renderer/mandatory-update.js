@@ -33,6 +33,7 @@ function render(view) {
   if (downloadable) { primary = failed ? messages.updateRetry : messages.updateDownload; action = 'download' }
   if (ready) { primary = view.deferred ? messages.mandatoryContinue : messages.updateRetry; action = 'install' }
   if (view.deferred) { title = messages.mandatoryReady; detail = messages.mandatoryDeferred }
+  if (update.phase === 'downloading') { primary = messages.updateCancelDownload; action = 'cancel' }
   if (update.phase === 'downloading') status = format(messages.updateDownloading, { percent: String(Math.floor(update.percent ?? 0)) })
   if (update.phase === 'verifying') status = messages.updateVerifying
   if (update.phase === 'installing') status = messages.mandatoryInspecting
@@ -88,7 +89,7 @@ function render(view) {
   element('update').hidden = !primary
   element('update').textContent = primary
   element('update').dataset.action = action
-  element('update').disabled = busy && !confirming
+  element('update').disabled = busy && !confirming && action !== 'cancel'
   element('later').textContent = confirmation?.deadline === undefined ? messages.updateLater : messages.updatePostpone
   element('later').hidden = !confirmation?.active && confirmation?.deadline === undefined
   element('refresh').textContent = configurationError ? messages.updateConfigurationDetails
@@ -110,15 +111,15 @@ function render(view) {
 }
 
 async function act(action) {
-  const navigation = ['page', 'copy'].includes(action)
+  const independent = ['page', 'copy', 'cancel'].includes(action)
   const confirmation = current?.confirmation !== undefined && ['install', 'wait', 'later'].includes(action)
-  if (current === undefined || (busy && !navigation && !confirmation)) return
-  if (!navigation) busy = true
+  if (current === undefined || (busy && !independent && !confirmation)) return
+  if (!independent) busy = true
   localError = undefined
   render(current)
   try { await api.action(action, current.confirmation?.version ?? current.update.version, current.confirmation?.revision) }
   catch { localError = current.locale.messages.mandatoryActionFailed }
-  finally { if (!navigation) busy = false; render(current) }
+  finally { if (!independent) busy = false; render(current) }
 }
 
 for (const action of ['refresh', 'page', 'copy', 'later']) element(action).addEventListener('click', () => { void act(action) })
