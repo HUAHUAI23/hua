@@ -38,6 +38,7 @@ import { desktopTargetPlatform, resolveDesktopBuildTarget, resolveDesktopTargetB
 import { buildNativePackages, verifyNativePackages } from './native-package-builds.mjs'
 import { desktopRuntimeFileExclusion } from './runtime-file-policy.ts'
 import { prepareMacOSCua } from './prepare-macos-cua.ts'
+import macOSCuaLock from './macos-cua-lock.json' with { type: 'json' }
 import { verifyWindowsCuaHelper } from './verify-windows-cua-helper.ts'
 import { selectOfficeEngine } from '../../../scripts/libreoffice-packages.mjs'
 
@@ -172,7 +173,7 @@ async function main(): Promise<void> {
     if (target.platform === 'win32') verifyWindowsCuaHelper(DSH_OUTPUT_ROOT, target.arch)
     if (target.platform === 'darwin' && process.env.DSH_DESKTOP_UNSIGNED === '1') {
       await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'macos:cua-helper', async () => {
-        prepareMacOSCua(DSH_OUTPUT_ROOT, target.arch, resolve(APP_ROOT, '../../packages/experimental/cua-macos/native'), BUILD_PATHS.downloads)
+        await prepareMacOSCua(DSH_OUTPUT_ROOT, target.arch, resolve(APP_ROOT, '../../packages/experimental/cua-macos/native'), BUILD_PATHS.downloads, macOSCuaLock)
       })
     }
     // Declared native addons are compiled and checked against their build records before macOS signing rewrites them;

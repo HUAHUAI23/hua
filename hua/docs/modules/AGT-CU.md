@@ -18,7 +18,11 @@
 
 ## 2. 安装包现状
 
-#853 在 `prepare-dsh.ts` 组装 Hua 运行时的阶段调用 `prepare-macos-cua.ts`。macOS 按架构和源码摘要缓存 ad-hoc 签名后的完整应用，摘要覆盖 Swift 源码、包定义、构建脚本、Info.plist、图标和许可文件。更新 Hua 版本不会改变缓存键。缓存命中时复用原字节，摘要、架构或签名校验失败则停止打包。缓存丢失时需要重新编译，工具链变化可能影响二进制。安装包验收从三种安装包各自的 `app.asar.unpacked/dsh` 启动辅助程序，读取权限状态后退出，不申请权限。
+`prepare-dsh.ts` 组装 Hua 运行时的阶段调用 `prepare-macos-cua.ts`。ad-hoc 签名后的完整应用按源码摘要长期保存在仓库的 Release 附件中（标签 `hua-cua-<源码摘要>`，每个架构一个 `tar.gz`），摘要覆盖 Swift 源码、包定义、构建脚本、Info.plist、图标和许可文件，不含 Hua 版本。测试包、正式包和本机打包都按 `apps/desktop/scripts/macos-cua-lock.json` 下载同一份附件并校验 SHA-256。打包从不编译辅助程序：源码摘要与锁文件不符、附件缺失、SHA-256、架构或签名校验失败都停止打包。
+
+修改辅助程序源码时，在该分支上运行手动工作流「Hua Computer Use helper」（`gh workflow run hua-cua-helper.yml --ref <分支>`），它编译两个架构、创建 Release 并在运行摘要中给出新的锁文件，把锁文件提交到同一分支。已发布的附件不替换、不删除，否则用户要重新授权。首个 Release（摘要 `eeec60da…`）取自 Actions 运行 52002502751 的 macOS 测试包，字节与已发出的安装包一致。
+
+安装包验收从三种安装包各自的 `app.asar.unpacked/dsh` 启动辅助程序，读取权限状态后退出，不申请权限。
 
 以下是 #804 的调研基线。检查对象是 `main` 提交 `c3bb0acc4` 的打包产物（Actions 运行 51900890067），用 7-Zip 列出安装包并读取 `app.asar` 目录。
 
