@@ -75,7 +75,35 @@ it('does not interpret a multiline error message as an application frame', () =>
   expect(result.text).not.toContain('MARK')
 })
 
-it.each(['sk-MARK', 'eyJabc.def.ghi', 'test@example.com', '13800138000', '张三', '/opt/private'])(
+it.each(['li', 'an', 'ma', 'app', 'node', 'stable', '1'])('allows fixed fields and partial matches for %s', (username) => {
+  const error = Object.assign(new Error(), { stack: 'Error\n    at /opt/Hua/lib/main.js:1:2' })
+  expect(renderDiagnostic({ ...input, error }, { ...context, username }).ok).toBe(true)
+})
+
+it.each(['node_modules/@deepseek-ai/dsh-core/lib/index.js', 'lib/task-runner.js', 'lib/disk-space.js'])(
+  'keeps async application frame %s', (file) => {
+    const error = Object.assign(new Error(), { code: 'ECONNREFUSED', stack: 'Error\n    at async file:///opt/Hua/' + file + ':8:4' })
+    const result = renderDiagnostic({ ...input, error }, context)
+    if (!result.ok) throw new Error('Unexpected rejection')
+    expect(JSON.parse(result.text)).toMatchObject({ failure: { code: 'ECONNREFUSED', frames: [file + ':8'] } })
+  })
+
+it.each(['task-1 卡住', 'disk-full 错误', '时区 Asia/Shanghai'])('allows description %s', (description) => {
+  expect(renderDiagnostic(input, context, description).ok).toBe(true)
+})
+
+it('blocks whole usernames in external fields and reports the complete match after a partial match', () => {
+  const facts = { ...context, username: 'li' }
+  expect(renderDiagnostic(input, facts, 'lib/LI/file')).toEqual({ ok: false, field: 'description', start: 4, end: 6 })
+  const error = Object.assign(new Error(), { stack: 'Error\n    at /opt/Hua/lib/li/main.js:8:4' })
+  expect(renderDiagnostic({ ...input, error }, facts)).toMatchObject({ ok: false, field: 'record' })
+  expect(renderDiagnostic(input, { ...facts, plugins: { failedBuiltins: ['li'], thirdPartyCount: 0 } })).toMatchObject({ ok: false })
+  expect(renderDiagnostic(input, { ...facts, database: {
+    migrations: [{ module: 'li', version: 1 }], quickCheck: true, bytes: 0,
+  } })).toMatchObject({ ok: false })
+})
+
+it.each(['sk-MARK', 'ASIAMARK1234', 'AKIAMARK1234', 'AIzaMARK1234', 'eyJabc.def.ghi', 'test@example.com', '13800138000', '张三', '/opt/private'])(
   'blocks %s in the description and in the final record without echoing it', (value) => {
     const facts = { ...context, home: '/opt/private' }
     expect(renderDiagnostic(input, facts, '前缀 ' + value)).toEqual({

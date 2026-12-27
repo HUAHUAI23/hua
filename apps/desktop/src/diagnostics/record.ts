@@ -38,19 +38,35 @@ export type DiagnosticResult =
   | { ok: false; field: 'description' | 'record'; start: number; end: number }
 
 const sensitive = [
-  /(?:sk-|pk-|AKIA|ASIA|AIza|gh[pousr]_|github_pat_|xox[baprs]-|Bearer\s+|-----BEGIN [A-Z ]*PRIVATE KEY)[\w.+/=-]*/iu,
+  /\b(?:sk-|pk-|gh[pousr]_|github_pat_|xox[baprs]-)[\w-]{4,}/iu,
+  /\b(?:AKIA|ASIA|AIza)[\w-]{4,}/u,
+  /(?:\bBearer\s+|-----BEGIN [A-Z ]*PRIVATE KEY)[\w.+/=-]*/iu,
   /\beyJ[\w-]*\.[\w-]+\.[\w-]*/u,
-  /[^\s@"\\]{1,128}@[^\s@"\\]+\.[a-z]{2,}/iu,
+  /[^\s@"/\\]{1,128}@[^\s@"/\\]+\.[a-z]{2,}/iu,
   /(?:\+?86[ -]?)?1[3-9]\d[ -]?\d{4}[ -]?\d{4}/u,
 ]
 
-function scan(text: string, context: DiagnosticContext, field: 'description' | 'record'): DiagnosticResult | undefined {
+function scan(text: string, context: DiagnosticContext, field: 'description' | 'record',
+  externalValues: readonly (string | undefined)[]): DiagnosticResult | undefined {
   for (const pattern of sensitive) {
     const match = pattern.exec(text)
     if (match) return { ok: false, field, start: match.index, end: match.index + match[0].length }
   }
+  if (context.username) {
+    const literal = context.username.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
+    const username = new RegExp('(?<![\\p{L}\\p{N}_])' + literal + '(?![\\p{L}\\p{N}_])', 'iu')
+    for (const value of externalValues) {
+      if (!value) continue
+      const match = username.exec(value)
+      if (!match) continue
+      if (field === 'description') return { ok: false, field, start: match.index, end: match.index + match[0].length }
+      const prefix = JSON.stringify(value.slice(0, match.index)).slice(0, -1)
+      const start = text.indexOf(JSON.stringify(value).slice(0, -1)) + prefix.length
+      return { ok: false, field, start, end: start + JSON.stringify(match[0]).length - 2 }
+    }
+  }
   const folded = text.toLowerCase()
-  for (const value of [context.username, context.home, context.home.replaceAll('\\', '/')]) {
+  for (const value of [context.home, context.home.replaceAll('\\', '/')]) {
     if (!value) continue
     const needle = field === 'record' ? JSON.stringify(value).slice(1, -1) : value
     const start = folded.indexOf(needle.toLowerCase())
@@ -66,7 +82,7 @@ function bucket(bytes: number | undefined): string | undefined {
 }
 
 function frame(line: string, root: string): string {
-  const match = /^\s+at (?:.* \()?((?:file:\/\/|[A-Za-z]:[\\/]|\/).+):(\d+):\d+\)?$/u.exec(line)
+  const match = /^\s+at (?:async )?(?:.* \()?((?:file:\/\/|[A-Za-z]:[\\/]|\/).+):(\d+):\d+\)?$/u.exec(line)
   if (!match?.[1] || !match[2]) return '<external>'
   const path = win32.isAbsolute(root) && !posix.isAbsolute(root) ? win32 : posix
   let file = match[1]
@@ -80,7 +96,7 @@ function frame(line: string, root: string): string {
   return local + ':' + match[2]
 }
 
-const codes = new Set(['ENOENT', 'EPERM', 'EACCES', 'ENOSPC', 'EBUSY', 'EIO', 'ECONNRESET', 'ETIMEDOUT',
+const codes = new Set(['ENOENT', 'EPERM', 'EACCES', 'ENOSPC', 'EBUSY', 'EIO', 'ENOTFOUND', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT',
   'SQLITE_BUSY', 'SQLITE_CORRUPT', 'SQLITE_NOTADB', 'HUA_UPDATE_MANIFEST_INVALID', 'HUA_UPDATE_ARTIFACT_INVALID'])
 
 function failure(error: unknown, root: string) {
@@ -109,17 +125,18 @@ function version(value?: string): string | undefined {
  */
 export function renderDiagnostic(input: Pick<CrashReportInput, 'app' | 'error' | 'source' | 'time' | 'phase'>,
   context: DiagnosticContext, description = ''): DiagnosticResult {
-  const rejected = scan(description, context, 'description')
+  const rejected = scan(description, context, 'description', [description])
   if (rejected) return rejected
   const { app } = input
   const { update, plugins, database, tasks, commit } = context
+  const details = failure(input.error, context.root)
   const text = JSON.stringify({
     app: { version: version(app.version), channel: context.channel, cloud: context.cloud,
       commit: commit && /^[a-f\d]{7,40}$/iu.test(commit) ? commit : undefined,
       electron: version(app.electron), node: version(app.node) },
     system: { platform: app.platform, arch: app.arch, locale: app.locale, version: context.osVersion,
       memory: bucket(context.memoryBytes), freeDisk: bucket(context.freeBytes) },
-    failure: { time: input.time.toISOString(), source: input.source, phase: input.phase, ...failure(input.error, context.root) },
+    failure: { time: input.time.toISOString(), source: input.source, phase: input.phase, ...details },
     update: update && { from: version(app.version), to: version(update.version), phase: update.phase,
       category: update.downloadFailure ?? update.preparationFailure ?? update.failedOperation, percent: update.percent },
     plugins: plugins && { failedBuiltins: plugins.failedBuiltins, thirdPartyCount: plugins.thirdPartyCount },
@@ -128,5 +145,10 @@ export function renderDiagnostic(input: Pick<CrashReportInput, 'app' | 'error' |
     tasks: tasks && Object.fromEntries(statuses.map(status => [status, tasks[status]])),
     description,
   }, null, 2)
-  return scan(text, context, 'record') ?? { ok: true, text }
+  const frames = 'frames' in details ? details.frames : undefined
+  const paths = frames?.filter(frame => frame !== '<external>').map(frame => frame.replace(/:\d+$/u, ''))
+  return scan(text, context, 'record', [
+    context.osVersion, app.locale, ...(paths ?? []),
+    ...(plugins?.failedBuiltins ?? []), ...(database?.migrations.map(item => item.module) ?? []),
+  ]) ?? { ok: true, text }
 }
