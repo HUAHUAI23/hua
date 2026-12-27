@@ -3,6 +3,8 @@
   "compilerOptions": { "rootDir": "src", "outDir": "lib/types" },
   "include": ["src"],
   "references": [
+    { "path": "../../account/account" },
+    { "path": "../../account/entitlement" },
     { "path": "../../connections/connections" },
     { "path": "../../../../vendor/cordis" },
     { "path": "../../../../packages/core/tools" },
