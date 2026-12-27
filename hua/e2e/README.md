@@ -21,13 +21,13 @@ source hua/scripts/engineer-env.sh E2 >/dev/null && xvfb-run -a pnpm --filter @h
 
 PR 改动 `hua/packages/client/`、`hua/packages/canvas/`、`hua/packages/agent/`、`hua/bundle/`、`hua/e2e/` 或 `apps/desktop/src/` 时，`.github/workflows/hua-pr-checks.yml` 的 `desktop-e2e` 任务使用 `ci-build` 的构建产物，分 3 片运行全部桌面用例，第 1 片还运行 `test:snapshot` 中 `hua/packages/` 下的回放。结果计入 `ci` 检查，其他 PR 跳过。失败产物名为 `hua-e2e-results-<分片>`。分片按用例划分，因此同一文件的用例不能依赖执行顺序。本地复现某一片：在上面的 `test` 命令后加 `--fully-parallel --shard 1/3`。
 
-隔离云端用例由全量检查单独运行，普通 Playwright 配置和 PR 分片不收集它。Ubuntu 24.04 需安装 PostgreSQL 16（含 `pg_virtualenv`）、Redis、Bun 1.4.3、Xvfb 和 xauth。完成桌面构建后，从仓库根目录运行：
+隔离云端用例由全量检查单独运行，普通 Playwright 配置和 PR 分片不收集它。Ubuntu 24.04 需安装 PostgreSQL 16（含 `pg_virtualenv`）、Redis、Bun 1.4.3、Xvfb 和 xauth。完成桌面构建并按上文设置 `HUA_FFMPEG_ROOT` 后，从仓库根目录运行：
 
 ```sh
 source hua/scripts/engineer-env.sh E6 >/dev/null && xvfb-run -a bash hua/e2e/cloud/run.sh
 ```
 
-脚本按次创建临时 PostgreSQL 集群和 Redis 实例，在回环端口启动 API、网关、worker 和部署冒烟的模拟短信、支付及厂商，退出时清理。测试使用临时签名密钥和对象存储，无需真实密钥。桌面先以真实模式登录、查看价格、购买会员，核对余额、流水和本机验签目录。停掉 API 后，检查刷新失败提示和缓存余额，再创建画布节点。退出登录后重启到回环 BYOK 回放，检查原画布并继续编辑。`cloud-sources` 附件记录三类云端选择按钮的状态。产品装配由 #967 跟进，收费调用、视频恢复和断网不回退由 #968 验收。
+脚本按次创建临时 PostgreSQL 集群和 Redis 实例，在回环端口启动 API、网关、worker 和部署冒烟的模拟短信、支付及厂商，退出时清理。测试使用临时签名密钥和对象存储，无需真实密钥。桌面使用产品 profile 登录并购买会员，核对本机验签目录，在设置中选择三类云端来源。首条对话和自动标题各扣 40 额度，图片扣 7 额度，视频扣 5 额度，每步检查余额、冻结额和流水。模拟厂商等桌面重启后才完成视频，测试核对提交次数、任务回执和本机媒体入库。另一次计费预留冻结剩余额度后，对话须提示额度不足，并引导用户查看额度流水或购买额度。释放预留并停掉网关后，对话须提示连接失败，并引导用户检查网络后重新发送消息。两次故障后均检查云端来源保持不变、回环 BYOK 请求数为零。停掉 API 后仍能编辑画布，退出登录后显式使用 BYOK 回放继续编辑。
 
 每个用例的输出目录都有 `desktop.log`，记录主进程、Host 和渲染进程的输出。用例失败或即将超时时，`withApp` 另存 `failure.png`。
 

@@ -23,6 +23,7 @@ export class DesktopUpdateCoordinator {
   private release: { kind: 'none' } | { kind: 'checked' | 'downloaded' | 'handed-off'; version: string } = { kind: 'none' }
   private readonly provider?: ReturnType<typeof installDesktopUpdateProvider>
   private decision: ReleaseDecision = { kind: 'none' }
+  private manualCheck = false
   private checking: AbortController | undefined
   private retryHeader: string | undefined
   private disposed = false
@@ -63,6 +64,7 @@ export class DesktopUpdateCoordinator {
    * @param downloadResult - Once per completed download attempt, including platform preparation failures.
    * @param channel - Initial runtime channel; omitted test/local callers retain nightly.
    * @param discard - Clears settled library targets and platform resources before another channel is used.
+   * @param history - Persistent state for packaged installations or a local test directory.
    * @param checkRelease - Local qualification source for an injected NSIS updater.
    */
   constructor(
@@ -75,6 +77,7 @@ export class DesktopUpdateCoordinator {
     private channel: DesktopUpdateChannel = 'nightly',
     private readonly discard: (updater: AppUpdater) => Promise<void> = discardDesktopUpdate,
     checkRelease?: (channel: DesktopUpdateChannel, signal: AbortSignal) => Promise<ReleaseDecision>,
+    private readonly history?: UpdateState,
   ) {
     if (updater === autoUpdater) {
       // electron-updater omits this internal transport property from its public declarations.
@@ -84,7 +87,7 @@ export class DesktopUpdateCoordinator {
         Number(process.env.DSH_DESKTOP_UPDATE_HTTP_IDLE_TIMEOUT_MS ?? 60_000),
         (authInfo, callback) => { updater.emit('login', authInfo, callback) },
       )
-      const state = new UpdateState(app.getPath('userData'))
+      const state = this.history ??= new UpdateState(app.getPath('userData'))
       checkRelease = async (channel, signal) => {
         if (channel === 'develop') throw new Error('desktop update: unsupported release channel')
         const cloud = await readPackagedCloud(process.resourcesPath)
@@ -194,8 +197,9 @@ export class DesktopUpdateCoordinator {
     if (this.configurationError !== undefined || this.switching > 0
       || this.downloadOperation !== undefined || this.installOperation !== undefined || this.release.kind === 'handed-off'
       || (!this.provider && (this.downloaded || (!manual && this.downloadFailed)))) return this.current
+    this.manualCheck ||= manual
     this.checkOperation ??= Promise.resolve().then(() => this.doCheck())
-      .finally(() => { this.checkOperation = undefined })
+      .finally(() => { this.checkOperation = undefined; this.manualCheck = false })
     const result = await this.checkOperation
     if (manual && result.failedOperation === 'check' && !this.downloaded && !this.downloadFailed) this.setState(result)
     return result
@@ -261,6 +265,12 @@ export class DesktopUpdateCoordinator {
         if (!await this.beforeRestart(verify, afterCountdown)) return this.setState({ phase: 'ready', version })
         await verify()
         this.assertLive()
+        if (this.decision.kind !== 'none' && this.history) {
+          await this.history.setInstallation({
+            from: this.currentVersion(), to: version, sha256: this.decision.release.sha256, startedAt: new Date().toISOString(),
+          })
+          this.assertLive()
+        }
         this.release = { kind: 'handed-off', version }
         this.updater.quitAndInstall(true, true)
         return this.current
@@ -337,6 +347,16 @@ export class DesktopUpdateCoordinator {
       const version = result.updateInfo.version
       if (valid(version) === null) throw new Error('desktop update: feed version is invalid')
       const decision = this.provider?.decision(result.updateInfo) ?? { kind: 'none' }
+      if (this.history && !this.downloaded && !this.downloadFailed) {
+        const { failed } = await this.history.read()
+        if (generation !== this.generation) return this.current
+        this.assertLive()
+        if (!this.manualCheck && failed?.version === version && failed.count >= 2) {
+          this.decision = { kind: 'none' }
+          this.release = { kind: 'none' }
+          return this.setState({ phase: 'idle' })
+        }
+      }
       const previous = this.decision
       this.decision = decision
       this.cancellation = result.cancellationToken

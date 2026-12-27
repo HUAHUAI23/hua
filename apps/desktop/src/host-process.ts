@@ -59,7 +59,9 @@ const dataFailureSchema = z.object({
   code: z.string().min(1),
   module: z.string().min(1).optional(),
   version: z.number().int().positive().optional(),
+  requiredBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
 }).refine(value => (value.module === undefined) === (value.version === undefined))
+  .refine(value => value.requiredBytes === undefined || value.code === 'HUA_DB_BACKUP_FAILED')
 
 interface PlatformSessionEvent {
   readonly type: 'platform-session'
@@ -229,6 +231,8 @@ export interface DesktopHostProcessOptions {
   readonly primaryRuntime?: string
   /** Bundled pnpm entry and Node launcher directory, scoped to package operations. */
   readonly packageManager?: { readonly pnpm: string; readonly nodeBin: string }
+  /** User-confirmed backup for this child only, after the previous child stopped. */
+  readonly restoreBackup?: string
   /** Absolute path of the receiver preinstalled by Desktop. */
   readonly frameReceiverPath?: string
   /** Receives the first unexpected child failure, including after readiness. */
@@ -293,6 +297,7 @@ export class DesktopHostProcess {
       // Empty asks the Host for the payload beside its runtime directory, so that layout has one owner.
       primaryRuntime ?? '',
       ...packageManager === undefined ? [] : [packageManager.pnpm, packageManager.nodeBin],
+      ...(this.options.restoreBackup === undefined ? [] : ['--restore-backup', this.options.restoreBackup]),
       ...(frameReceiverPath === undefined ? [] : ['--frame-receiver-path', frameReceiverPath]),
     ], {
       cwd: this.projectDir,
@@ -376,11 +381,11 @@ export class DesktopHostProcess {
 
   /**
    * Inspect active work or lock request admission for update handoff.
-   * @param action - Read-only inspection, admission lock, or recovery unlock.
+   * @param action - Read-only inspection, admission lock, recovery unlock, or stable startup confirmation.
    * @returns Remaining work by kind. Locking drains admitted API requests before inspecting tasks;
    * an unanswered drain fails at the control-request deadline without authorizing installation.
    */
-  async updateTasks(action: 'inspect' | 'lock' | 'unlock'): Promise<readonly DesktopUpdateBlocker[]> {
+  async updateTasks(action: 'inspect' | 'lock' | 'unlock' | 'confirm-startup'): Promise<readonly DesktopUpdateBlocker[]> {
     const response = await this.control({ type: 'update-tasks', action }, 10_000, 'desktop update: task inspection timed out', 'desktop update')
     if (response.type !== 'update-tasks') throw new Error('desktop update: Host answered with a different control response')
     return response.blockers
@@ -411,7 +416,7 @@ export class DesktopHostProcess {
   }
 
   private async control(
-    request: { readonly type: 'update-tasks'; readonly action: 'inspect' | 'lock' | 'unlock' } | { readonly type: 'quit-inspection' }
+    request: { readonly type: 'update-tasks'; readonly action: 'inspect' | 'lock' | 'unlock' | 'confirm-startup' } | { readonly type: 'quit-inspection' }
       | { readonly type: 'file-drag-resource'; readonly address: string },
     deadlineMs: number, deadlineMessage: string, operation: string, signal?: AbortSignal,
   ): Promise<DesktopHostControlResponse> {

@@ -46,7 +46,7 @@ async function main(): Promise<void> {
   const { values, positionals: [pnpm, nodeBin] } = parseArgs({
     args: process.argv.slice(5),
     allowPositionals: true,
-    options: { 'frame-receiver-path': { type: 'string' } },
+    options: { 'restore-backup': { type: 'string' }, 'frame-receiver-path': { type: 'string' } },
   })
   const receiverPath = values['frame-receiver-path']
   if (receiverPath !== undefined && !isAbsolute(receiverPath)) throw new Error('--frame-receiver-path must be absolute')
@@ -54,7 +54,7 @@ async function main(): Promise<void> {
   process.env.DSH_PRIMARY_RUNTIME = process.argv[4] || join(runtimeDir, '..', 'runtime', 'primary-runtime')
   const installAnchor = join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh', 'package.json')
   if (process.env.DSH_DESKTOP_HOST_STDERR === '1') process.stderr.write('dsh desktop host: profile load started\n')
-  const profile = await loadDesktopProfile(projectDir, installAnchor)
+  const profile = await loadDesktopProfile(projectDir, installAnchor, values['restore-backup'])
   if (process.env.DSH_DESKTOP_HOST_STDERR === '1') {
     process.stderr.write(formatProfileStartupDiagnostic(profile, installAnchor))
   }
@@ -146,10 +146,20 @@ async function main(): Promise<void> {
       return
     }
     if (message.type !== 'update-tasks' || !('requestId' in message) || !Number.isSafeInteger(message.requestId)
-      || !('action' in message) || !['inspect', 'lock', 'unlock'].includes(String(message.action))) return
+      || !('action' in message) || !['inspect', 'lock', 'unlock', 'confirm-startup'].includes(String(message.action))) return
     void (async () => {
       try {
         if (stopping !== undefined || control.updateTasks === undefined) throw new Error('desktop update: Host is unavailable')
+        if (message.action === 'confirm-startup') {
+          if (profile.name === 'hua') {
+            const { confirmHuaStartup } = await import('@hua/hua-base/migrations')
+            const version = process.env.DSH_CLIENT_VERSION
+            if (!version || !canPublish()) throw new Error('desktop update: startup unavailable')
+            confirmHuaStartup(version)
+          }
+          await send({ type: 'update-tasks', requestId: message.requestId, blockers: [] })
+          return
+        }
         const blockers = await control.updateTasks(message.action as 'inspect' | 'lock' | 'unlock')
         await send({ type: 'update-tasks', requestId: message.requestId, blockers })
       } catch (error) {

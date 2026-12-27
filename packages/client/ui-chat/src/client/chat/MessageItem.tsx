@@ -62,6 +62,8 @@ function failureMessage(
   if (code === 'INTERRUPTED') return t('message.failure.interrupted')
   if (code === 'ACCOUNT_SIGN_IN_REQUIRED') return t('message.failure.accountSignInRequired')
   if (code === 'CONTENT_REFUSED') return t('message.failure.contentRefused')
+  if (code === 'HUA_GW_INSUFFICIENT_CREDITS') return t('message.failure.cloudCredits')
+  if (code === 'HUA_ACCOUNT_UNAVAILABLE') return t('message.failure.cloudUnavailable')
   if (code === 'QUOTA' || code === 'ACCOUNT_QUOTA') return t('message.failure.quota')
   return code === 'AUTH' ? t('message.failure.auth') : message
 }

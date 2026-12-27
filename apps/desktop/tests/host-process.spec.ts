@@ -516,8 +516,16 @@ process.send({ type: 'starting', runId: randomUUID() })
     await expect(host.start()).rejects.toThrow(message)
   })
 
-  it('delivers database recovery details to Main on startup failure', async () => {
-    const dataFailure = { failureKind: 'hua-data', code: 'HUA_DB_MIGRATION_FAILED', module: 'media', version: 2 }
+  it.each([0, -1, 1.5, '4096', Number.MAX_SAFE_INTEGER + 1])('rejects invalid backup sizes from the Host: %s', async (requiredBytes) => {
+    const event = { type: 'fatal', message: 'backup failed', failureKind: 'hua-data', code: 'HUA_DB_BACKUP_FAILED', requiredBytes }
+    const host = hostProcess(projectWithHost(`process.send(${JSON.stringify(event)}); process.disconnect()`))
+    await expect(host.start()).rejects.toThrow('invalid IPC event')
+  })
+
+  it.each([
+    { failureKind: 'hua-data', code: 'HUA_DB_MIGRATION_FAILED', module: 'media', version: 2 },
+    { failureKind: 'hua-data', code: 'HUA_DB_BACKUP_FAILED', requiredBytes: 1048577 },
+  ])('delivers $code recovery details to Main on startup failure', async (dataFailure) => {
     const host = hostProcess(projectWithHost(
       `process.send(${JSON.stringify({ type: 'fatal', message: 'startup failed', ...dataFailure })}); process.disconnect()`,
     ))

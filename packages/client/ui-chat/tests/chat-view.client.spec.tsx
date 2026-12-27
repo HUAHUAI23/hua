@@ -2779,6 +2779,7 @@ describe('ChatView', () => {
     const h = makeHarness({ nodes: [
       user(1, 'try'), turnError(2, 'AUTH'), turnError(3), turnError(4, 'QUOTA'), turnError(5, 'ACCOUNT_QUOTA'),
       turnError(6, 'INTERRUPTED'), turnError(7, 'CONTENT_REFUSED'),
+      turnError(8, 'HUA_GW_INSUFFICIENT_CREDITS'), turnError(9, 'HUA_ACCOUNT_UNAVAILABLE'),
     ] })
     const view = render(<h.ChatView {...h.props} />)
     const statuses = view.getAllByRole('status')
@@ -2789,6 +2790,8 @@ describe('ChatView', () => {
       '本轮运行失败当前请求的额度已用尽ACCOUNT_QUOTA',
       '任务已停止Hua 进程在本轮完成前退出（例如被强制结束、崩溃或关闭超时），重新启动后本轮已中止。未完成的工具调用结果未知。',
       '本轮运行失败模型的内容安全审查拦截了本次请求或回复，请修改内容后重试。CONTENT_REFUSED',
+      '本轮运行失败云端额度不足，请在「设置」的「账号」中查看额度流水或购买额度HUA_GW_INSUFFICIENT_CREDITS',
+      '本轮运行失败无法连接云端网关，请检查网络连接后重新发送消息HUA_ACCOUNT_UNAVAILABLE',
     ])
     // The transient notice is the frame-wide host's job; the failure row keeps
     // neither a recharge affordance nor a toast of its own.
