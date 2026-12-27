@@ -50,6 +50,21 @@ function createGuard(): RestartGuard {
   }
 }
 
+/**
+ * Track one local task source for the lifetime of both plugins.
+ * @param ctx - Host context owning the task source.
+ * @param kind - Reason to report when work is outstanding.
+ * @param read - Synchronous count and optional latest deadline across all projects.
+ */
+export function registerRestartProbe(ctx: Context, kind: RestartBlockerKind, read: () => Omit<RestartBlocker, 'kind'>): void {
+  ctx.inject(['restartGuard'], scope => {
+    scope.effect(() => scope.restartGuard.register(kind, () => {
+      const work = read()
+      return work.count === 0 ? [] : [{ kind, ...work }]
+    }))
+  })
+}
+
 /** @returns An isolated guard for tests with caller-controlled local probes. */
 export function createFakeRestartGuard(): RestartGuard {
   return createGuard()

@@ -4761,6 +4761,9 @@ importers:
       '@hua/provider-callers':
         specifier: workspace:~
         version: link:../../provider-callers/provider-callers
+      '@hua/restart-guard':
+        specifier: workspace:~
+        version: link:../../foundation/restart-guard
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~

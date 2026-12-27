@@ -38,7 +38,8 @@
     "@hua/generation-route": "workspace:~",
     "@hua/ids": "workspace:~",
     "@hua/media-store": "workspace:~",
-    "@hua/provider-callers": "workspace:~"
+    "@hua/provider-callers": "workspace:~",
+    "@hua/restart-guard": "workspace:~"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
