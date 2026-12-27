@@ -39,11 +39,10 @@ export interface DocumentAgentSyncResult {
   readonly message?: string
 }
 
-/** Target payload when navigating directly to a document from another panel (such as canvas `document_ref`). */
-export interface DocumentNavigateTarget {
-  readonly documentId: DocumentId
-  readonly scope?: DocumentScope
-}
+/** Open a specific document or browse the writing workspace's document list. */
+export type DocumentNavigateTarget =
+  | { readonly documentId: DocumentId; readonly scope?: DocumentScope }
+  | { readonly scope: DocumentScope; readonly documentId?: never }
 
 /** Client-side notification emitted after a document is saved or restored in the editor. */
 export interface DocumentClientUpdatePayload {

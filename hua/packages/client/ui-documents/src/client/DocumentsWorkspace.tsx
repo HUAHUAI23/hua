@@ -107,6 +107,7 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
       setSearchQuery('')
       navigatedDocIdRef.current = target.documentId
       setSelectedDocumentId(target.documentId)
+      if (!target.documentId) return
       void queryClient.invalidateQueries({ queryKey: documentsKeys.content(target.documentId) })
       void queryClient.invalidateQueries({ queryKey: documentsKeys.staleness(target.documentId) })
     })

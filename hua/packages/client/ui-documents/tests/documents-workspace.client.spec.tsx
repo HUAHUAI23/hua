@@ -124,6 +124,20 @@ describe('DocumentsWorkspace render safety', () => {
     return spy
   }
 
+  it('opens the writing canvas list even when another canvas is first', async () => {
+    const canvas = { id: newCanvasId(), title: 'Writing' }
+    const scope: DocumentScope = { kind: 'canvas', id: canvas.id }
+    const { store, actions } = createFakeActions([{ id: newCanvasId(), title: 'Other' }, canvas])
+    const doc = store.create(scope, { kind: 'text', title: 'Existing', content: 'original', author: 'person' })
+    render(<DocumentsWorkspace actions={{ ...actions, onNavigate(listener) {
+      listener({ scope })
+      return () => {}
+    } }} queryClient={createDocumentsQueryClient()} t={createTranslator('en')} />)
+    await open('Existing')
+    await screen.findByDisplayValue('original')
+    expect(store.read(doc.id).content).toBe('original')
+  })
+
   it('mounts each editor with its own document content, never an empty or previous draft', async () => {
     await renderWithTwoDocuments()
     await open('First')

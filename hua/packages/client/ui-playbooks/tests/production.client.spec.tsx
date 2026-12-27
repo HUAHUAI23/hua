@@ -2,7 +2,9 @@
 import { newCanvasId, newMediaObjectId, newProjectId } from '@hua/ids'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { CanvasProduction } from '../src/client/CanvasProduction.tsx'
+import { QueryClientProvider } from '@tanstack/react-query'
+import { CanvasCompose } from '../src/client/CanvasCompose.tsx'
+import { EpisodeLibrary } from '../src/client/EpisodeLibrary.tsx'
 import { createComposeSessions } from '../src/client/composeSession.ts'
 import { createPlaybooksQueryClient, zh, type PlaybooksActions } from '../src/client/index.ts'
 import { at, choose, createFakeWorkbench, createTranslator, SAMPLE_METHOD_DEF, STAGED_METHOD } from './workbench.client.ts'
@@ -33,30 +35,36 @@ function setup(method = STAGED_METHOD) {
   }
   const actions: PlaybooksActions = { ...bench.actions, compose }
   const composeSessions = createComposeSessions()
-  const mount = () => render(<CanvasProduction actions={actions} canvasId={canvas.id} composeSessions={composeSessions}
-    queryClient={createPlaybooksQueryClient()} t={createTranslator('zh')} />)
+  const mount = () => {
+    const queryClient = createPlaybooksQueryClient()
+    const t = createTranslator('zh')
+    return render(<QueryClientProvider client={queryClient}>
+      <EpisodeLibrary actions={actions} canvasId={canvas.id} scope={scope} t={t} />
+      <CanvasCompose actions={actions} canvasId={canvas.id} composeSessions={composeSessions} queryClient={queryClient} t={t} />
+    </QueryClientProvider>)
+  }
   const panel = mount()
-  const open = async () => {
-    fireEvent.click(screen.getByTestId('canvas-production'))
-    return within(await screen.findByTestId('canvas-production-dialog'))
+  const open = async (id = 'canvas-compose') => {
+    fireEvent.click(screen.getByTestId(id))
+    return within(await screen.findByTestId(id + '-dialog'))
   }
   const close = async () => {
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
-    await waitFor(() => { expect(screen.queryByTestId('canvas-production-dialog')).toBeNull() })
+    await waitFor(() => { expect(screen.queryByTestId('canvas-compose-dialog')).toBeNull() })
   }
   return { ...bench, actions, canvas, scope, work, compose, panel, mount, open, close }
 }
 
 it('按作品和分集打开资产与分镜阶段，失败时提示并可重试', async () => {
   const { open, openEpisodeStage, canvas, scope, work } = setup()
-  const dialog = await open()
+  const dialog = await open('writing-episodes')
   await dialog.findByTestId('production-episode')
   await choose('production-episode', /^第 2 集/)
   openEpisodeStage.mockRejectedValueOnce(new Error('offline'))
   fireEvent.click(dialog.getByRole('button', { name: '本集分镜视频' }))
   expect((await dialog.findByRole('alert')).textContent).toBe(zh.stageOpenFailed)
   fireEvent.click(dialog.getByRole('button', { name: '本集资产' }))
-  await waitFor(() => { expect(screen.queryByTestId('canvas-production-dialog')).toBeNull() })
+  await waitFor(() => { expect(screen.queryByTestId('writing-episodes-dialog')).toBeNull() })
   const target = { canvasId: canvas.id, scope, scriptId: work.id, episodeKey: 2, scriptTitle: '雾港密信', position: at.episode(2) }
   expect(openEpisodeStage.mock.calls).toEqual([[{ ...target, kind: 'episode_shots' }], [{ ...target, kind: 'episode_assets' }]])
 })
@@ -125,12 +133,14 @@ it('方法不分集时说明没有分集，没有作品时引导先写作', asyn
     ...SAMPLE_METHOD_DEF,
     stages: [{ ...whole, steps: [{ ...stage.steps[0]!, scope: 'series', context: [{ kind: 'source' }] }] }],
   })
-  const dialog = await open()
+  const dialog = await open('writing-episodes')
   expect(await dialog.findByText(zh.productionNoEpisodes)).toBeTruthy()
   cleanup()
   const canvas = { id: newCanvasId(), title: '空画布' }
-  render(<CanvasProduction actions={createFakeWorkbench([canvas]).actions} canvasId={canvas.id} composeSessions={createComposeSessions()}
-    queryClient={createPlaybooksQueryClient()} t={createTranslator('zh')} />)
-  fireEvent.click(screen.getByTestId('canvas-production'))
+  render(<QueryClientProvider client={createPlaybooksQueryClient()}>
+    <EpisodeLibrary actions={createFakeWorkbench([canvas]).actions} canvasId={canvas.id}
+      scope={{ kind: 'canvas', id: canvas.id }} t={createTranslator('zh')} />
+  </QueryClientProvider>)
+  fireEvent.click(screen.getByTestId('writing-episodes'))
   expect(await screen.findByText(zh.productionNoWork)).toBeTruthy()
 })

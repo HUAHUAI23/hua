@@ -1,4 +1,4 @@
-/** Client plugin registering the Writing main panel, its conversation, the sidebar entry, and the canvas production entry. */
+/** Client plugin registering the Writing main panel, its conversation, the sidebar entry, and the canvas final cut entry. */
 import { WritingPresentation } from './WritingPresentation.tsx'
 import type {} from '@hua/chains/remote'
 import type {} from '@hua/ui-settings-models/client'
@@ -27,7 +27,7 @@ import { NodeIdSchema } from '@hua/contracts'
 import type { CanvasId, NodeId } from '@hua/ids'
 import { createElement } from 'react'
 import { BUILTIN_METHOD_ID } from '@hua/playbooks/types'
-import { CanvasProduction } from './CanvasProduction.tsx'
+import { CanvasCompose } from './CanvasCompose.tsx'
 import { createComposeSessions } from './composeSession.ts'
 import { ConversationDockHost, createConversationDock } from './conversationDock.tsx'
 import { createPlaceStore } from './place.ts'
@@ -341,8 +341,8 @@ function registerPlaybooks(ctx: Context): void {
       ctx.emit('hua/canvas/navigate', { canvasId, nodeId: sectionNodeId, pinned: true })
     },
     openDocuments: (scope, documentId) => {
-      if (scope && documentId) ctx.emit('hua/documents/navigate', { scope, documentId })
-      ctx.layout.selectPanel(DOCUMENTS_PANEL_ID)
+      if (scope) ctx.emit('hua/documents/navigate', documentId ? { scope, documentId } : { scope })
+      else ctx.layout.selectPanel(DOCUMENTS_PANEL_ID)
     },
     onNavigate: (listener) => {
       navigateListener = listener
@@ -399,11 +399,11 @@ function registerPlaybooks(ctx: Context): void {
 
   ctx.slots.inject('hua.canvas.actions', () => ctx.slots.register({
     name: 'hua.canvas.actions',
-    id: 'hua-production',
+    id: 'hua-compose',
     order: 0,
     locale: NS,
     inject: () => ({ actions, queryClient, composeSessions }),
-  }, ({ canvasId, ...props }) => createElement(CanvasProduction, { key: canvasId, canvasId, ...props })))
+  }, ({ canvasId, ...props }) => createElement(CanvasCompose, { key: canvasId, canvasId, ...props })))
 
   ctx.slots.inject('hua.canvas.stage', () => ctx.slots.register({
     name: 'hua.canvas.stage',

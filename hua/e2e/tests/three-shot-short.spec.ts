@@ -92,8 +92,11 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
         await expect(app.page.getByText(/已创建分镜文档「雨夜老港口三镜头分镜」/)).toBeVisible()
 
         await expect(app.page.getByRole('button', { name: /^(Stop generating|停止生成)$/ })).toHaveCount(0)
-        await app.openDocumentsPanel()
-        await app.selectDocument(/雨夜老港口三镜头分镜/)
+        await app.page.getByRole('button', { name: /^(Completed in|已完成)/ }).last().click()
+        await app.page.getByRole('button', { name: /^(Called tools|已调用工具)$/ }).last().click()
+        const result = app.page.locator('[data-card-kind="document-changed"]').filter({ hasText: '雨夜老港口三镜头分镜' })
+        await result.getByRole('button', { name: /^(Open in editor|在编辑器打开)$/ }).click()
+        await expect(app.page.getByTestId('document-plate-editor')).toBeVisible()
         await expect(app.page.getByTestId('document-version-badge')).toContainText(/v1/i)
 
         const manualEditText = '镜头二补充：船灯在雾中闪烁亮起。'
@@ -105,6 +108,10 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
           containsEdit: true,
         })
         await app.page.screenshot({ path: test.info().outputPath('three-shot-step4-document.png') })
+        await app.openDocumentsPanel()
+        const reopened = await app.selectDocument(/雨夜老港口三镜头分镜/)
+        await expect(reopened).toContainText(manualEditText)
+        await expect(app.page.getByTestId('document-version-badge')).toContainText(/v2/i)
 
         // ── 步骤 5：生成三个镜头的首帧图片 ──
         await returnToCanvas(app.page)
