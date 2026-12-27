@@ -118,7 +118,7 @@
 | `chains.cancel` | 已有工具 | `cancel_task` | 取消并保留用量 |
 | `chains.watch` | 纯显示状态 | — | 链进度与结束通知 |
 | `playbooks.list` | 已有工具 | `playbook_read` | 作品列表 |
-| `playbooks.read` | 已有工具 | `playbook_read` | 焦点、阶段、检查点和历史候选 |
+| `playbooks.read` | 已有工具 | `playbook_read` | 焦点、阶段、剧本创作备注、检查点和历史候选 |
 | `playbooks.listModels` | 已有工具 | `playbook_read` | models 分页列出写作步骤可选的模型名称与标识 |
 | `playbooks.listMethods` | 已有工具 | `playbook_read` | 方法列表 |
 | `playbooks.method` | 已有工具 | `playbook_read` | 方法步骤与发送内容预览 |
@@ -130,7 +130,7 @@
 | `playbooks.previewMethodImport` | 已有工具 | `playbook_import` | 导入前校验文件并预览 |
 | `playbooks.create` | 已有工具 | `playbook_create` | 从已有文档的当前版本创建作品 |
 | `playbooks.createFromText` | 已有工具 | `playbook_create_from_text` | 在同一事务中保存原文与初版并创建作品，按作用域和请求 ID 去重 |
-| `playbooks.update` | 已有工具 | `playbook_rename`、`playbook_archive`、`playbook_unarchive`、`playbook_episode_add`、`playbook_episode_rename`、`playbook_episode_delete`、`playbook_material_add`、`playbook_material_replace`、`playbook_material_rename`、`playbook_material_remove`、`playbook_material_select` | 校验修订后管理作品、分集、文字和附件资料，按步骤选择参考 |
+| `playbooks.update` | 已有工具 | `playbook_set_creative_notes`、`playbook_rename`、`playbook_archive`、`playbook_unarchive`、`playbook_episode_add`、`playbook_episode_rename`、`playbook_episode_delete`、`playbook_material_add`、`playbook_material_replace`、`playbook_material_rename`、`playbook_material_remove`、`playbook_material_select` | 校验修订后管理作品、分集、文字和附件资料，按步骤选择参考 |
 | `playbooks.removeScript` | 已有工具 | `playbook_delete` | 经作者确认删除作品，保留文档与画布内容 |
 | `playbooks.estimate` | 已有工具 | `playbook_run` | 写作前内部估算，#818 |
 | `playbooks.run` | 已有工具 | `playbook_run` | 启动单步写作，传 candidateRunId 与要求修改待审稿，可带手改正文。无要求则从头写 |
@@ -270,6 +270,7 @@
 | `playbook_export_work` | 工作台 | 是 | `playbook_export_work` | 作品 TXT 或 Markdown 文件和跳过的稿件 |
 | `playbook_create` | 工作台 | 是 | `create_work` | 从已有文档创建的作品 ID、修订和位置 |
 | `playbook_create_from_text` | 工作台 | 是 | `create_work_from_text` | 新作品 ID、修订、位置及原文文档 ID 和版本 |
+| `playbook_set_creative_notes` | 工作台 | 是 | `playbook_set_creative_notes` | 作品 ID、长期要求的更新结果与新修订 |
 | `playbook_rename` | 工作台 | 是 | `rename_work` | 作品 ID、新名称和新修订 |
 | `playbook_archive` | 工作台 | 是 | `archive_work` | 作品 ID、已归档状态和新修订 |
 | `playbook_unarchive` | 工作台 | 是 | `unarchive_work` | 作品 ID、取消归档后的状态和新修订 |

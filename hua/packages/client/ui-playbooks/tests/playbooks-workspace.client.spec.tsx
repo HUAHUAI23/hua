@@ -1055,7 +1055,7 @@ describe('method editor', () => {
       '写作规则跟随当前提示词包',
       stage.instruction,
       'Script Draft\nFirst\n\nSecond\n\n交付成果 · Final draft',
-      '写作时填入\n初始材料\nEpisode Drafting · 前 1 集\n当前集数\n本轮要求（如有）',
+      '写作时填入\n初始材料\nEpisode Drafting · 前 1 集\n当前集数\n剧本创作备注（如有）\n本轮要求（如有）',
     ])
   })
 

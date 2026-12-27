@@ -9,16 +9,18 @@ const titles = {
 } as const satisfies Record<PreviewSection['kind'], string>
 
 /** @param props - 当前草稿或快照，按实际发送的内容分区展示。 */
-export function StepPreview({ method, stage, step, t }: {
+export function StepPreview({ method, stage, step, creativeNotes, t }: {
   method: Pick<MethodDefinition, 'language' | 'formatVersion' | 'stages' | 'modules'>
   stage: StageDefinition
   step: StepDefinition
+  creativeNotes?: string
   t: TranslateFn
 }) {
   return <div className={styles.stepPreview}>
     {previewSections(method, stage, step).map(({ kind, module, body }, index) => {
-      const text = kind === 'optional' ? [t('conditionalPreview'), body].join('\n') : body
-      return <details key={module ? 'module-' + module.key : kind}>
+      const text = kind === 'optional' ? [t('conditionalPreview'), body].join('\n')
+        : kind === 'inputs' && creativeNotes ? [body, '', t('creativeNotes'), creativeNotes].join('\n') : body
+      return <details open={kind === 'inputs' && creativeNotes !== undefined} key={module ? 'module-' + module.key : kind}>
         <summary><small>{index + 1}</small><span>{[t(titles[kind]), module?.name].filter(Boolean).join(' · ')}</span>
           <small>{formatMessage(t('previewChars'), { count: text.length })}</small>
         </summary>
