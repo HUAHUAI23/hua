@@ -56,6 +56,7 @@ export function previewSections(method: Pick<MethodDefinition, 'language' | 'for
     inputs.unshift(zh ? '作品标题与总集数（分集方法）' : 'Work title, and episode count for episodic methods')
     inputs.push(zh ? '本步当前稿、作者改过的段落与以往要求（再次写作时）' : 'Current text, passages the author changed and earlier requests, when writing again')
   }
+  inputs.push(zh ? '剧本创作备注（如有）' : 'Script creative notes, if supplied')
   inputs.push(zh ? '本轮要求（如有）' : 'Current request, if supplied')
   const { constraint, ...rules } = writingRules(method.language, guidance)
   return [

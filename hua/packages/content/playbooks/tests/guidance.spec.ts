@@ -16,7 +16,7 @@ it.each(['zh-Hans', 'en'] as const)('%s 方法按区预览与发送相同的规�
 
 it('两种语言的规则逐条对应，且只引用实际发送的字段', () => {
   const sent = new Set(['work.title', 'work.episodeCount', 'source', 'references', 'stageNumber', 'stageInstruction', 'episode', 'result',
-    'instruction', 'modules', 'activatedModules', 'currentText', 'authorEdits', 'previousRequests', 'authorRequest'])
+    'instruction', 'modules', 'activatedModules', 'currentText', 'authorEdits', 'previousRequests', 'creativeNotes', 'authorRequest'])
   const step = { title: '步骤', isLast: true }
   const zh = writingRules('zh-Hans', step)
   const en = writingRules('en', step)

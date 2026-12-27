@@ -82,6 +82,7 @@ const writingModule = z.strictObject({
 })
 const intents = {
   screenplay: z.strictObject({
+    creativeNotes: z.string().optional(),
     authorRequest: z.string().optional(),
     step: z.strictObject({
       title: z.string(), stageInstruction: z.string().optional(), episode: z.int().positive().nullable(), result: z.string(),

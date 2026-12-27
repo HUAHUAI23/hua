@@ -150,7 +150,7 @@ function register(ctx: Context): void {
     ctx.effect(() => ctx.huaTools.register(entry), tool)
   }
 
-  instant('playbook_read', '用 models 查看步骤可选模型。读方法（含内置 builtin）或作品列表、方法步骤、作品当前状态，或按位置读检查点历史、分集、作品资料（materials）与过期依据。按用户要求传 prompt 和 position 预览步骤发送内容。续页传回 next 中的字段。candidates 按位置列出可取回的历史候选，正文用 doc_read。', 'read', read,
+  instant('playbook_read', '用 models 查看步骤可选模型。读方法（含内置 builtin）或作品列表、方法步骤、作品当前状态与剧本创作备注（script），或按位置读检查点历史、分集、作品资料（materials）与过期依据。按用户要求传 prompt 和 position 预览步骤发送内容。续页传回 next 中的字段。candidates 按位置列出可取回的历史候选，正文用 doc_read。', 'read', read,
     (args, scope) => lookup(ctx.playbooks, scope, args))
 
   instant('playbook_publish', '发布新的不可变写作方法，返回方法 ID 和阶段摘要。步骤只能引用先前的输出。', 'draft', publish,
@@ -258,6 +258,8 @@ function register(ctx: Context): void {
       kind: 'selectMaterials', position: focus(args.position), documentIds: args.documentIds.map(materialId),
     }))
 
+  instant('playbook_set_creative_notes', '设置整部作品之后每一步写作的长期要求，最多 4000 字符，空字符串清除。返回新修订。', 'draft',
+    { ...edit, text }, (args, scope) => update(scope, args, { kind: 'setCreativeNotes', text: args.text }))
   instant('playbook_rename', '修改作品名称，返回作品 ID 和新修订。', 'draft', { ...edit, title: text },
     (args, scope) => update(scope, args, { kind: 'rename', title: args.title }))
   instant('playbook_archive', '将作品移入已归档，返回作品 ID 和新修订。', 'draft', edit,

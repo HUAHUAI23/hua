@@ -10,6 +10,12 @@ export interface WritingRules {
   readonly constraint: string
 }
 
+/** 旧版方法仅在附有备注时追加这条规则。 */
+export const notesRule = {
+  'zh-Hans': '剧本创作备注（`creativeNotes`）是整部作品的长期要求，与本轮要求（`authorRequest`）冲突时以本轮为准。',
+  en: 'Creative notes (`creativeNotes`) apply to the whole work. Follow the current request (`authorRequest`) wherever they conflict.',
+}
+
 const zh: Omit<WritingRules, 'constraint'> = {
   system: [
     '只返回本步这一份成果的完整正文。不要返回 JSON 外壳、补丁、路由字段或单独的执行报告。',
@@ -28,6 +34,7 @@ const zh: Omit<WritingRules, 'constraint'> = {
     '前几集已采用正文中的事件、反转和重场戏已经发生。除非本集计划要求呼应或重现，不要在本集再演一遍。集号大于 `episode` 的参考只用于铺垫和衔接，不要提前写出后面的事件。',
     '有 `currentText` 时，它已包含作者的选择。在它上面原地修改，保留作者写过或改过的内容，尤其是 `authorEdits` 列出的段落，只改本轮要求或明确矛盾所涉及的地方。没有本轮要求时，按本步目标和最新参考完善当前稿，`authorEdits` 列出的段落仍然保留。始终返回修改后的完整成果。',
     '作者的本轮要求（`authorRequest`）是这一次的任务。本步以往的要求（`previousRequests`，从早到晚）已体现在当前稿中，仍适用的继续遵守，与本轮要求冲突时以本轮为准。',
+    notesRule['zh-Hans'],
     '最后交付时保留最新已采用稿的内容和作者的选择。去掉过程说明，但不要把内容概括掉、重复段落，或只为套用方法模板而改写。',
     '只交付本步要求的规划稿或创作正文。不要附加执行报告、检查结论或流程操作，不要用代码围栏包裹整份成果，也不要写 @ref 标记。',
   ].join('\n'),
@@ -56,6 +63,7 @@ const en: Omit<WritingRules, 'constraint'> = {
     'Events, reversals and set pieces in earlier episodes’ adopted text have already happened. Do not stage them again in this episode unless the plan for this episode calls for an echo or a return. References with an episode number above `episode` are only for setup and transition; do not write their events early.',
     'When `currentText` is present, it already carries the author’s choices. Revise it in place: keep what the author wrote or changed, above all the passages listed in `authorEdits`, and change only what the current request or a clear contradiction requires. Without a current request, improve the current text against the step goal and the latest references, still keeping the `authorEdits` passages. Always return the complete revised result.',
     'The author’s current request (`authorRequest`) is this turn’s task. Earlier requests for this step (`previousRequests`, oldest first) are already reflected in the current text; keep honouring those that still apply, and follow the current request where they conflict.',
+    notesRule.en,
     'Final delivery preserves the latest adopted draft’s content and author choices. Remove process notes without summarizing away content, repeating passages, or rewriting it just to fit a method template.',
     'Deliver only the planning draft or creative work requested by this step. Do not append an execution report, validation verdict or workflow controls, do not enclose the whole result in a code fence, and do not write @ref tokens.',
   ].join('\n'),
