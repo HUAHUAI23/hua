@@ -3,9 +3,13 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
+
+const brand: { assets: { iconSvg: string; mark: string; markDark: string } } =
+  createRequire(import.meta.url)('../../../hua/brand/brand.json')
 
 /** Canonical Hua SVG used by Desktop, the Web mark, and generated install icons. */
-export const HUA_ICON_SOURCE = fileURLToPath(new URL('../../../hua/brand/assets/hua-icon.svg', import.meta.url))
+export const HUA_ICON_SOURCE = resolve(import.meta.dirname, '../../..', brand.assets.iconSvg)
 
 /** Directory containing the generated Web install icons. */
 export const ICON_OUTPUT_DIRECTORY = fileURLToPath(new URL('../public/', import.meta.url))
@@ -37,7 +41,7 @@ export async function renderAppIcons(source: string): Promise<readonly { variant
   const { default: sharp } = await import('sharp')
   return Promise.all(APP_ICON_VARIANTS.map(async (variant) => {
     const image = sharp(Buffer.from(source)).resize(variant.size, variant.size)
-    if (variant.opaque) image.flatten({ background: '#171923' })
+    if (variant.opaque) image.flatten({ background: '#faf9f6' })
     return { variant, png: await image.png().toBuffer() }
   }))
 }
@@ -46,7 +50,9 @@ async function main(): Promise<void> {
   const source = await readFile(HUA_ICON_SOURCE, 'utf8')
   const icons = await renderAppIcons(source)
   await Promise.all(icons.map(({ variant, png }) => writeFile(resolve(ICON_OUTPUT_DIRECTORY, variant.file), png)))
-  await Promise.all(['favicon.svg', 'favicon-dark.svg'].map(file => writeFile(resolve(ICON_OUTPUT_DIRECTORY, file), source)))
+  for (const [file, asset] of [['favicon.svg', brand.assets.mark], ['favicon-dark.svg', brand.assets.markDark]] as const) {
+    await writeFile(resolve(ICON_OUTPUT_DIRECTORY, file), await readFile(resolve(import.meta.dirname, '../../..', asset)))
+  }
   console.info(`app icons: wrote ${icons.map(icon => icon.variant.file).join(', ')} and Hua favicons to ${ICON_OUTPUT_DIRECTORY}`)
 }
 

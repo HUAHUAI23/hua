@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="472" height="40" viewBox="0 0 472 40">
+  <svg width="40" height="40" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <path fill="#faf9f6" transform="rotate(0 50 50)" d="M26 6a20 20 0 0 1 20 20v20H26a20 20 0 0 1 0-40Z"/>
+  <path fill="#ff6a4d" transform="translate(5 -5) rotate(90 50 50)" d="M26 6a20 20 0 0 1 20 20v20H26a20 20 0 0 1 0-40Z"/>
+  <path fill="#faf9f6" transform="rotate(180 50 50)" d="M26 6a20 20 0 0 1 20 20v20H26a20 20 0 0 1 0-40Z"/>
+  <path fill="#faf9f6" transform="rotate(270 50 50)" d="M26 6a20 20 0 0 1 20 20v20H26a20 20 0 0 1 0-40Z"/>
+</svg>
+  <text x="50" y="31" fill="#faf9f6" font-family="Arial, sans-serif" font-size="30" font-weight="600">hua</text>
+</svg>

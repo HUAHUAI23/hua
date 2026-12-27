@@ -8,6 +8,7 @@ import { DocumentError, type DocumentId, type DocumentKind, type DocumentScope }
 import type {} from '@hua/canvas'
 import { assetNames } from '@hua/story-assets/types'
 import { isUuidV7, type CanvasId, type ProjectId } from '@hua/ids'
+import { registerChatTools } from './chat.ts'
 
 export const name = 'hua-tool-documents'
 export const inject = ['huaTools', 'documents', 'canvasSelection', 'canvas', 'storyAssets']
@@ -142,6 +143,7 @@ const changeOutput = {
  * @param ctx - 决定工具可见范围并提供文档服务的上下文。
  */
 export function apply(ctx: Context): void {
+  ctx.inject(['knowledge', 'promptPresets', 'freeChat'], registerChatTools)
   const documents = ctx.documents
   function encodeContent(owner: DocumentScope, documentKind: DocumentKind, content: string) {
     if (documentKind !== 'storyboard' || !content.includes('@')) return content

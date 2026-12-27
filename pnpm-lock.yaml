@@ -2582,6 +2582,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/tool-media':
+        specifier: workspace:~
+        version: link:../tool-media
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
@@ -2625,9 +2628,18 @@ importers:
       '@hua/documents':
         specifier: workspace:~
         version: link:../../content/documents
+      '@hua/free-chat':
+        specifier: workspace:~
+        version: link:../free-chat
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/knowledge':
+        specifier: workspace:~
+        version: link:../knowledge
+      '@hua/prompt-presets':
+        specifier: workspace:~
+        version: link:../prompt-presets
       '@hua/story-assets':
         specifier: workspace:~
         version: link:../../content/story-assets
@@ -2650,6 +2662,9 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:~
         version: link:../../../../packages/core/session
+      '@deepseek-ai/dsh-token-meter':
+        specifier: workspace:^
+        version: link:../../../../packages/llm/token-meter
       '@deepseek-ai/dsh-tool-testkit':
         specifier: workspace:~
         version: link:../../../../packages/test-support/tool-testkit
@@ -2726,6 +2741,9 @@ importers:
       '@deepseek-ai/dsh-tools':
         specifier: workspace:~
         version: link:../../../../packages/core/tools
+      '@hua/account':
+        specifier: workspace:~
+        version: link:../../account/account
       '@hua/agent-kit':
         specifier: workspace:~
         version: link:../agent-kit
@@ -2741,6 +2759,9 @@ importers:
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
+      '@hua/entitlement':
+        specifier: workspace:~
+        version: link:../../account/entitlement
       '@hua/flows':
         specifier: workspace:~
         version: link:../../canvas/flows

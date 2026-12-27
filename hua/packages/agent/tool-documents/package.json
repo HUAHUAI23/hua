@@ -27,6 +27,7 @@
     "@deepseek-ai/dsh-llm": "workspace:~",
     "@deepseek-ai/dsh-session": "workspace:~",
     "@deepseek-ai/dsh-tool-testkit": "workspace:~",
+    "@deepseek-ai/dsh-token-meter": "workspace:^",
     "@hua/db": "workspace:~"
   },
   "dependencies": {
@@ -36,6 +37,9 @@
     "@hua/agent-kit": "workspace:~",
     "@hua/canvas": "workspace:~",
     "@hua/documents": "workspace:~",
+    "@hua/free-chat": "workspace:~",
+    "@hua/knowledge": "workspace:~",
+    "@hua/prompt-presets": "workspace:~",
     "@hua/ids": "workspace:~",
     "@hua/story-assets": "workspace:~"
   }
