@@ -38,7 +38,6 @@
   background: transparent;
   line-height: 0;
 }
-.thumbImage { display: block; width: 120px; height: 120px; object-fit: cover; }
 .thumbFallback {
   display: flex;
   flex-direction: column;
@@ -52,18 +51,7 @@
 .mediaId { font-family: monospace; font-size: 11px; color: var(--dsw-alias-label-caption); }
 .confirm { display: flex; align-items: center; gap: 6px; margin: 4px 0 8px; font-size: 13px; cursor: pointer; }
 .syncRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; }
-.viewer {
-  max-width: min(92vw, 960px);
-  max-height: 90vh;
-  padding: 12px;
-  border: 1px solid var(--dsw-alias-border-l3);
-  border-radius: 12px;
-  background: var(--dsw-alias-bg-base);
-  color: var(--dsw-alias-label-primary);
-}
-.viewer::backdrop { background: rgba(0, 0, 0, 0.6); }
-.viewer img, .viewer video { display: block; max-width: 100%; max-height: 78vh; object-fit: contain; border-radius: 8px; }
-.viewerClose { margin-bottom: 8px; }
+.viewer { display: block; margin-inline: auto; max-width: 100%; max-height: 78vh; object-fit: contain; border-radius: 8px; }
 .stageTrack {
   display: flex;
   flex-wrap: wrap;
@@ -73,7 +61,7 @@
   padding: 0;
 }
 .stageItem {
-  font-size: 11px;
+  font-size: 13px;
   padding: 2px 7px;
   border-radius: 999px;
   border: 1px solid var(--dsw-alias-border-l3);
@@ -88,30 +76,21 @@
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-interactive-bg-hover);
 }
-.card .videoCoverButton {
-  position: relative;
-  padding: 0;
-  border: 1px solid var(--dsw-alias-border-l3);
-  border-radius: 8px;
-  overflow: hidden;
-  background: transparent;
-  line-height: 0;
+.card[data-card-kind="image"] small, .card[data-card-kind="video"] small { font-size: 13px; }
+.card:has(.results) { scroll-margin-top: 16px; }
+.card .results {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  align-items: start;
+  gap: 16px;
 }
-.videoCoverImage { display: block; width: 160px; height: 96px; object-fit: cover; }
-.playBadge {
-  position: absolute;
-  inset: 50% auto auto 50%;
-  transform: translate(-50%, -50%);
-  width: 30px;
-  height: 30px;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.65);
-  color: #ffffff;
-  font-size: 12px;
-  padding-inline-start: 2px;
+.results figure { margin: 0; min-width: 0; }
+.results .thumbButton, .results img, .results video { display: block; width: 100%; }
+.results img, .results video {
+  object-fit: contain;
+  max-height: min(38vh, 420px);
+  background: var(--dsw-alias-interactive-bg-hover);
+  border-radius: 8px;
 }
 .card .flowNodeList {
   display: flex;
@@ -267,3 +246,33 @@
 .card[data-card-kind="chain"] :is(select, button) { max-width: 100%; overflow-wrap: anywhere; }
 .card[data-card-kind="chain"] article { margin-block: 8px; }
 .card[data-card-kind="document-changed"] details button { max-width: 100%; overflow-wrap: anywhere; }
+.resultActions, .assetForm {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+}
+.resultActions { margin-top: 8px; }
+.resultActions a {
+  padding: 5px 10px;
+  color: inherit;
+  background: var(--dsw-alias-interactive-bg-hover);
+  border-radius: 8px;
+  text-decoration: none;
+}
+.resultActions a:hover { text-decoration: underline; }
+.assetForm {
+  flex-basis: 100%;
+  min-width: 0;
+  padding: 10px 0;
+  padding-inline-end: 24px;
+  border-top: 1px solid var(--dsw-alias-border-l3);
+  align-items: end;
+}
+.assetForm > div {
+  display: grid;
+  flex: 1 1 140px;
+  gap: 4px;
+}
+.assetForm div { padding: 0; }

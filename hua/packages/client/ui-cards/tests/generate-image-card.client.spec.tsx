@@ -6,6 +6,8 @@ import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Suspense, type ComponentProps } from 'react'
+import { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { VariantId } from '@hua/story-assets/types'
 import type { GenTaskStatus } from '@hua/contracts'
 import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
 import * as uiMedia from '@hua/ui-media/client'
@@ -252,11 +254,10 @@ describe('GenerateImageCard', () => {
 
     // Open and close media viewer dialog
     fireEvent.click(openBtn)
-    const dialog = view.container.querySelector('dialog')!
-    expect(dialog).toBeTruthy()
+    const dialog = view.getByRole('dialog')
     expect(dialog.querySelector('img')?.getAttribute('src')).toBe(`/hua/media/${mediaId}`)
-    fireEvent.click(view.getByRole('button', { name: en.closeViewer }))
-    expect(view.container.querySelector('dialog')).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: en.kitClose }))
+    expect(view.queryByRole('dialog')).toBeNull()
 
     // Thumbnail load failure preserves status + mediaId and supports retry
     fireEvent.error(thumb)
@@ -269,9 +270,49 @@ describe('GenerateImageCard', () => {
 
     // Locate canvas node
     actions.locate.mockResolvedValueOnce(false)
-    await act(async () => { fireEvent.click(view.getByRole('button', { name: en.locate })) })
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: en.viewCanvas })) })
     expect(actions.locate).toHaveBeenCalledWith(canvasId, nodeId)
     expect(view.getByText(en.unavailable)).toBeTruthy()
+  })
+
+  it('targets the selected result and retries attachment without creating a second asset', async () => {
+    const { props, actions, canvasId, nodeId, taskId } = fixture()
+    const sessionId = SessionId('image-results')
+    const media = [newMediaObjectId(), newMediaObjectId()].map(id => ({
+      id, thumbUrl: `/thumb/${id}`, fullUrl: `/original/${id}`,
+    }))
+    actions.getTask.mockResolvedValue({ taskId, media, status: 'succeeded', statusVersion: 2 })
+    const variant = 'variant' as VariantId
+    const results = {
+      edit: vi.fn(async () => true),
+      regenerate: vi.fn(async () => {}),
+      createAsset: vi.fn(async () => variant),
+      attachImage: vi.fn(async () => {}).mockRejectedValueOnce(new Error('offline')),
+    }
+    const view = render(<Card {...{ ...props, sessionId, actions: { ...actions, results } } as ComponentProps<typeof Card>} />)
+    const figures = await view.findAllByRole('figure')
+    expect(figures).toHaveLength(2)
+    const second = within(figures[1]!)
+    const item = media[1]!
+    expect(second.getByRole('link', { name: en.downloadResult }).getAttribute('href')).toBe(item.fullUrl)
+    await act(async () => { fireEvent.click(second.getByText(en.editResult)) })
+    const ref = `@[Image 2 · ${item.id}](node:${nodeId})`
+    expect(results.edit).toHaveBeenCalledWith(sessionId, canvasId, nodeId, 'Image 2', ref)
+    await act(async () => { fireEvent.click(second.getByText(en.regenerate)) })
+    expect(results.regenerate).toHaveBeenCalledWith(sessionId, expect.stringContaining(ref))
+    expect(actions.retryTask).not.toHaveBeenCalled()
+    fireEvent.click(second.getByText(en.saveResult))
+    const type = second.getByRole('button', { name: en.assetType + ' ' + en.assetScene })
+    fireEvent.click(type)
+    fireEvent.click(view.getByRole('menuitem', { name: en.assetCharacter }))
+    await act(async () => { fireEvent.click(second.getByText(en.save)) })
+    expect(second.getByRole('alert').textContent).toBe(en.attachFailed)
+    expect(type.hasAttribute('disabled')).toBe(true)
+    await act(async () => { fireEvent.click(second.getByText(en.retry)) })
+    expect(second.getByRole('status').textContent).toBe(en.saved)
+    expect(results.createAsset).toHaveBeenCalledExactlyOnceWith(canvasId, 'character', 'Image 2', undefined)
+    expect(results.attachImage).toHaveBeenCalledWith(variant, item.id)
+    expect(results.attachImage).toHaveBeenCalledTimes(2)
   })
 
   it('orders cloud updates within one status version and requests retrieval only', async () => {

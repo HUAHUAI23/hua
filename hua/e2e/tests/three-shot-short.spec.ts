@@ -152,13 +152,15 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
 
         // 在媒体播放器中验证镜头 1 视频可正常加载播放
         await shot1VideoNode.locator('button[aria-haspopup="dialog"][aria-label="镜头一视频"]').click()
-        const videoElement = app.page.locator('video').first()
+        const viewer = app.page.getByRole('dialog', { name: /Media viewer|媒体查看器/ })
+        const videoElement = viewer.locator('video')
         await expect(videoElement).toBeVisible()
         await expect(videoElement).toHaveAttribute('src', /\/hua\/media\//)
         await expect.poll(() => videoElement.evaluate(el => (el as HTMLVideoElement).readyState)).toBeGreaterThanOrEqual(1)
         await app.page.screenshot({ path: test.info().outputPath('three-shot-step6-video-player.png') })
         await app.page.keyboard.press('Escape')
-        await expect(videoElement).toHaveCount(0)
+        await expect(viewer).toHaveCount(0)
+        await expect(app.page.locator('[data-card-kind="video"] figure video')).toBeVisible()
 
         // 镜头 2 视频审批与完成（首帧接续镜头 1 尾帧）
         await app.approveSpend()

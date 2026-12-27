@@ -319,10 +319,10 @@ it('cold-recovers generate_image cards from Session events and ctx.remote withou
 
   expect(firstTexts).toMatchInlineSnapshot(`
     [
-      "Image generation · Generating…AgentGPT Image 1Est. USD 0.25 · BYOKLocate",
-      "Image generation · CompletedAgentGPT Image 1Est. USD 0.25 · Cloud creditsLocate",
-      "Image generation · Generation failedAgentSeedream 3.0Est. USD 0.12 · BYOKLocateCould not download the generated image. You can retry.Retry",
-      "Image generation · Status unconfirmedAgentSeedream 3.0Est. USD 0.12 · BYOKLocateSubmission outcome is unconfirmed. Check task records before deciding to retry.I checked the task record and want to retryConfirm retry",
+      "Image generation · Generating…AgentGPT Image 1Est. USD 0.25 · BYOKView on canvasQueuedSubmittingGenerating…DownloadingReadyCancel",
+      "Image generation · CompletedAgentGPT Image 1Est. USD 0.25 · Cloud creditsEditRegenerateDownloadSave to assetsView on canvas",
+      "Image generation · Generation failedAgentSeedream 3.0Est. USD 0.12 · BYOKView on canvasCould not download the generated image. You can retry.Retry",
+      "Image generation · Status unconfirmedAgentSeedream 3.0Est. USD 0.12 · BYOKView on canvasSubmission outcome is unconfirmed. Check task records before deciding to retry.I checked the task record and want to retryConfirm retry",
     ]
   `)
   expect(getTask).toHaveBeenCalledTimes(8)
@@ -769,8 +769,10 @@ it('cold-recovers video generation and flow run cards from Session events and ct
     expect(flowCards).toHaveLength(2)
     expect(videoCards.map(el => el.getAttribute('data-task-status'))).toEqual(['downloading', 'succeeded'])
     expect(flowCards.map(el => el.getAttribute('data-run-status'))).toEqual(['failed', 'running'])
-    const coverImg = view.container.querySelector('section[data-card-kind="video"] img')
-    expect(coverImg?.getAttribute('src')).toBe(`/hua/media/${videoMediaId}?v=thumb&rev=1`)
+    const player = view.container.querySelector('section[data-card-kind="video"] video')
+    expect(player?.getAttribute('poster')).toBe(`/hua/media/${videoMediaId}?v=thumb&rev=1`)
+    expect(player?.hasAttribute('controls')).toBe(true)
+    expect(player?.getAttribute('src')).toBe(`/hua/media/${videoMediaId}`)
     const texts = [...videoCards, ...flowCards].map(el => el.textContent)
     if (boot === 0) firstTexts = texts
     else expect(texts).toEqual(firstTexts)
@@ -780,8 +782,8 @@ it('cold-recovers video generation and flow run cards from Session events and ct
 
   expect(firstTexts).toMatchInlineSnapshot(`
     [
-      "Video generation · Downloading result…AgentSeedance 1.0Est. CNY 2.50 · BYOKLocateQueuedSubmittingRenderingDownloadingReadyCancel",
-      "Video generation · CompletedAgentSeedance 1.0Est. CNY 2.50 · Cloud creditsLocateQueuedSubmittingRenderingDownloadingReady▶",
+      "Video generation · Downloading result…AgentSeedance 1.0Est. CNY 2.50 · BYOKView on canvasQueuedSubmittingRenderingDownloadingReadyCancel",
+      "Video generation · CompletedAgentSeedance 1.0Est. CNY 2.50 · Cloud creditsEditRegenerateDownloadSave to assetsView on canvasExpand video",
       "Flow run · FailedAgent1 done · 1 failed · 1 skipped3 nodes · Est. CNY 1.50Locate groupShow failed nodes onlyShot 1DoneLocateShot 2Failed · Generation task failed.LocateShot 3Skipped · Skipped after an upstream node failed.Locate",
       "Flow run · Running…Agent0 done · 0 failed · 0 skipped1 nodes · Est. CNY 0.50Hero ShotRunningLocateCancel flow",
     ]

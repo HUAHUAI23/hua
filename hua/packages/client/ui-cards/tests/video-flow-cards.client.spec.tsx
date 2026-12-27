@@ -331,11 +331,11 @@ describe('GenerateVideoCard', () => {
         }],
       })
     })
-    expect(view.container.querySelector('[data-stage="succeeded"]')?.getAttribute('data-state')).toBe('done')
+    expect(view.container.querySelector('[data-stage]')).toBeNull()
     expect(view.getByRole('button', { name: en.openVideoPlayer })).toBeTruthy()
   })
 
-  it('opens @hua/ui-media video player on cover click and falls back to inline video dialog when unavailable', async () => {
+  it('opens @hua/ui-media video player on expand and falls back to inline video dialog when unavailable', async () => {
     const mediaId = newMediaObjectId()
     const { props, actions, taskId, emitSnapshot } = videoFixture('en')
     const view = render(<Card {...props as ComponentProps<typeof Card>} />)
@@ -374,7 +374,7 @@ describe('GenerateVideoCard', () => {
     const dialog = view.getByRole('dialog', { hidden: true })
     expect(dialog.querySelector('video')?.getAttribute('src')).toBe(`/hua/media/${mediaId}`)
     expect(dialog.querySelector('video')?.getAttribute('poster')).toBe(`/hua/media/${mediaId}?v=thumb&rev=1`)
-    fireEvent.click(within(dialog).getByRole('button', { name: en.closeViewer, hidden: true }))
+    fireEvent.click(within(dialog).getByRole('button', { name: en.kitClose, hidden: true }))
     expect(view.queryByRole('dialog', { hidden: true })).toBeNull()
   })
 
@@ -401,7 +401,7 @@ describe('GenerateVideoCard', () => {
     expect(view.queryByRole('button', { name: en.cancelTask })).toBeNull()
   })
 
-  it('recovers video cover failure and stream disconnection on reset', async () => {
+  it('recovers inline playback failure and stream disconnection on reset', async () => {
     const mediaId = newMediaObjectId()
     const { props, actions, taskId, emitSnapshot, emitError, emitReset } = videoFixture('en', { status: 'running' })
     actions.getTask.mockRejectedValueOnce(new Error('offline'))
@@ -424,13 +424,13 @@ describe('GenerateVideoCard', () => {
       emitError()
       emitReset()
     })
-    const img = view.container.querySelector('img')
+    const img = view.container.querySelector('video')
     expect(img).toBeTruthy()
     if (img) fireEvent.error(img)
     expect(view.container.textContent).toContain(en.videoCoverUnavailable)
     expect(view.container.textContent).toContain(mediaId)
     fireEvent.click(view.getByRole('button', { name: en.retryThumb }))
-    expect(view.container.querySelector('img')).toBeTruthy()
+    expect(view.container.querySelector('video')).toBeTruthy()
     await act(async () => {
       emitSnapshot({ taskId, status: 'running', statusVersion: 1, media: [] })
     })

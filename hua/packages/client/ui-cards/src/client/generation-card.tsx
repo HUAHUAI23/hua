@@ -1,13 +1,15 @@
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { ResultActionsRow, type ResultActions } from './result-actions.tsx'
 import type { GenTaskStatus } from '@hua/contracts'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
+import { Dialog } from '@hua/ui-kit/client'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { CardTaskMedia, CardTaskRetryTarget, CardTaskSnapshot, CardTaskTarget } from '../types.ts'
 import type { CanvasCardsLocaleKey } from './locales.ts'
 import { formatGenerationCost } from './cost.ts'
-import type { GenerateImagePresentation } from './router.ts'
-import { initialTaskProjection, needsTaskWatch, type ProjectedTask, type TaskProjectionStore } from './task-projection.ts'
+import { initialTaskProjection, isInProgressStatus, needsTaskWatch, type GenerationTaskPresentation, type ProjectedTask, type TaskProjectionStore } from './task-projection.ts'
 import css from './cards.module.css'
 
 /** Task-card actions injected by the client plugin. */
@@ -23,11 +25,13 @@ export interface TaskCardActions {
   ): () => void
   onReset(refresh: () => void): () => void
   openMedia?(request: MediaViewerOpenRequest): boolean
+  results?: ResultActions
   tasks: TaskProjectionStore
 }
 
-interface GenerateImageCardProps {
-  readonly meta: GenerateImagePresentation
+interface GenerationCardProps {
+  readonly session: SessionId
+  readonly meta: GenerationTaskPresentation
   readonly callId: string
   readonly t: PropsLocale<'huaCards'>['t']
   readonly actions: TaskCardActions
@@ -44,6 +48,14 @@ const STATUS_KEYS: Readonly<Record<GenTaskStatus, CanvasCardsLocaleKey>> = {
   unknown: 'statusUnknown',
 }
 
+const VIDEO_STAGES: readonly { readonly status: GenTaskStatus; readonly labelKey: CanvasCardsLocaleKey }[] = [
+  { status: 'queued', labelKey: 'videoStageQueued' },
+  { status: 'submitting', labelKey: 'videoStageSubmitting' },
+  { status: 'running', labelKey: 'videoStageRunning' },
+  { status: 'downloading', labelKey: 'videoStageDownloading' },
+  { status: 'succeeded', labelKey: 'videoStageSucceeded' },
+]
+
 const ERROR_KEYS: Readonly<Record<string, CanvasCardsLocaleKey>> = {
   HUA_TASK_DOWNLOAD_FAILED: 'errorDownloadFailed',
   HUA_TASK_RESULT_EXPIRED: 'errorResultExpired',
@@ -55,16 +67,24 @@ const ERROR_KEYS: Readonly<Record<string, CanvasCardsLocaleKey>> = {
   HUA_TASK_SUBMISSION_UNKNOWN: 'errorSubmissionUnknown',
   HUA_TASK_STATE_CONFLICT: 'errorStateConflict',
   HUA_TASK_NOT_FOUND: 'errorNotFound',
+  HUA_TASK_CANCELLED: 'errorCancelled',
+  HUA_TASK_CANCEL_UNCONFIRMED: 'errorCancelUnconfirmed',
 }
 
 const MAX_WATCH_RECOVERY_ATTEMPTS = 1
 
+function stageIndex(status: GenTaskStatus): number {
+  return VIDEO_STAGES.findIndex(stage => stage.status === status)
+}
+
 /**
- * Render a persistent generation task card for hua.generate-image.v1 without a canvas undo button.
+ * Render one generation task and follow it through cancellation, retry and media delivery.
  * @param props - validated presentation metadata, call ID, locale helper, and Host actions.
  * @returns Card element, or null when another active card already owns the same taskId.
  */
-export function GenerateImageCard({ meta, callId, t, actions }: GenerateImageCardProps) {
+export function GenerationCard({ session, meta, callId, t, actions }: GenerationCardProps) {
+  const video = meta.schema === 'hua.generate-video.v1'
+  const title = t(video ? 'generateVideo' : 'generateImage')
   const instanceId = useId()
   const ownerId = `${callId}:${instanceId}`
   const subscribeOwner = useCallback(
@@ -83,13 +103,13 @@ export function GenerateImageCard({ meta, callId, t, actions }: GenerateImageCar
   const [locateUnavailable, setLocateUnavailable] = useState(false)
   const [retrying, setRetrying] = useState(false)
   const [retryError, setRetryError] = useState(false)
+  const [cancelling, setCancelling] = useState(false)
+  const [cancelError, setCancelError] = useState(false)
   const [confirmedUnknown, setConfirmedUnknown] = useState(false)
-  const [failedThumbs, setFailedThumbs] = useState<ReadonlySet<MediaObjectId>>(() => new Set())
-  const [thumbAttempts, setThumbAttempts] = useState<Readonly<Record<string, number>>>({})
+  const [failedCovers, setFailedCovers] = useState<ReadonlySet<MediaObjectId>>(() => new Set())
+  const [coverAttempts, setCoverAttempts] = useState<Readonly<Record<string, number>>>({})
   const [viewer, setViewer] = useState<CardTaskMedia | null>(null)
-  const viewerRef = useRef<HTMLDialogElement>(null)
-  const viewerCloseRef = useRef<HTMLButtonElement>(null)
-  const openerRef = useRef<HTMLButtonElement | null>(null)
+  const closeViewer = useCallback(() => { setViewer(null) }, [])
   const generation = useRef(0)
   const watchingRef = useRef(false)
 
@@ -213,24 +233,6 @@ export function GenerateImageCard({ meta, callId, t, actions }: GenerateImageCar
     }
   }, [actions, isOwner, meta.canvasId, meta.nodeId, meta.taskId, refreshTick])
 
-  useEffect(() => {
-    if (!viewer) return
-    const dialog = viewerRef.current
-    if (!dialog) return
-    if (!dialog.open) {
-      if (typeof dialog.showModal === 'function') dialog.showModal()
-      else dialog.setAttribute('open', '')
-    }
-    viewerCloseRef.current?.focus()
-    return () => {
-      if (dialog.open) {
-        if (typeof dialog.close === 'function') dialog.close()
-        else dialog.removeAttribute('open')
-      }
-      openerRef.current?.focus()
-    }
-  }, [viewer])
-
   if (!isOwner) return null
 
   const locate = async () => {
@@ -269,21 +271,40 @@ export function GenerateImageCard({ meta, callId, t, actions }: GenerateImageCar
     }
   }
 
+  const handleCancel = async () => {
+    if (cancelling || !actions.cancelTask) return
+    setCancelling(true)
+    setCancelError(false)
+    try {
+      const updated = await actions.cancelTask({
+        canvasId: task.canvasId,
+        nodeId: task.nodeId,
+        taskId: task.taskId,
+      })
+      const merged = actions.tasks.apply(updated)
+      if (merged) setTask(merged)
+    } catch {
+      setCancelError(true)
+    } finally {
+      setCancelling(false)
+    }
+  }
+
   const refresh = () => {
     setRefreshTick(value => value + 1)
   }
 
-  const markThumbFailed = (id: MediaObjectId) => {
-    setFailedThumbs(prev => {
+  const markCoverFailed = (id: MediaObjectId) => {
+    setFailedCovers(prev => {
       const next = new Set(prev)
       next.add(id)
       return next
     })
   }
 
-  const retryThumb = (id: MediaObjectId) => {
-    setThumbAttempts(prev => ({ ...prev, [id]: (prev[id] ?? 0) + 1 }))
-    setFailedThumbs(prev => {
+  const retryCover = (id: MediaObjectId) => {
+    setCoverAttempts(prev => ({ ...prev, [id]: (prev[id] ?? 0) + 1 }))
+    setFailedCovers(prev => {
       const next = new Set(prev)
       next.delete(id)
       return next
@@ -297,91 +318,105 @@ export function GenerateImageCard({ meta, callId, t, actions }: GenerateImageCar
   const sourceText = task.source === 'cloud' ? t('sourceCloud') : task.source === 'byok' ? t('sourceByok') : ''
   const detailText = sourceText ? `${estimateText} · ${sourceText}` : estimateText
   const errorKey = (task.errorCode && ERROR_KEYS[task.errorCode]) || 'errorGeneric'
+  const activeStage = stageIndex(task.status)
+  const viewCanvas = <button type="button" disabled={locating} onClick={() => { void locate() }}>
+    {t(locating ? 'locating' : 'viewCanvas')}
+  </button>
 
-  return <section className={css.card} data-task-id={task.taskId} data-task-status={task.status}>
+  return <section className={css.card} data-task-id={task.taskId} data-task-status={task.status} data-card-kind={video ? 'video' : 'image'}>
     <header>
-      <strong>{t('generateImage')} · {cloud ? t(`cloud_${cloud.phase}`) : t(STATUS_KEYS[task.status])}</strong>
+      <strong>{title} · {cloud ? t(`cloud_${cloud.phase}`) : t(STATUS_KEYS[task.status])}</strong>
       <small>{t('agent')}</small>
     </header>
     {hint && <p role="status">{t(`cloudHint_${hint}`)}</p>}
     <div>
       <span>{task.modelName}<small>{detailText}</small></span>
-      <button type="button" disabled={locating} onClick={() => { void locate() }}>
-        {t(locating ? 'locating' : 'locate')}
-      </button>
+      {(task.status !== 'succeeded' || !task.media.length) && viewCanvas}
     </div>
+    {activeStage >= 0 && task.status !== 'succeeded' && !cloud?.pause && cloud?.phase !== 'cancel_pending' && cloud?.phase !== 'reconciling' && (
+      <ol className={css.stageTrack} aria-label={title}>
+        {VIDEO_STAGES.map((stage, index) => {
+          const state = index < activeStage
+            ? 'done'
+            : index === activeStage
+              ? 'active'
+              : 'pending'
+          return (
+            <li
+              key={stage.status}
+              className={css.stageItem}
+              data-stage={stage.status}
+              data-state={state}
+              aria-current={state === 'active' ? 'step' : undefined}
+            >
+              {t(!video && stage.status === 'running' ? 'statusRunning' : stage.labelKey)}
+            </li>
+          )
+        })}
+      </ol>
+    )}
     {task.status === 'succeeded' && (task.media.length > 0 || task.mediaIds.length > 0) && (
-      <div className={css.mediaRow}>
+      <div className={css.results}>
         {task.media.length > 0
           ? task.media.map((item, index) => {
-            const attempt = thumbAttempts[item.id] ?? 0
-            const failed = failedThumbs.has(item.id)
-            if (failed) {
-              return <div key={item.id} className={css.thumbFallback}>
-                <span>{t('thumbUnavailable')}</span>
-                {task.source !== 'cloud' && <code className={css.mediaId}>{item.id}</code>}
-                <button type="button" onClick={() => { retryThumb(item.id) }}>{t('retryThumb')}</button>
-              </div>
+            const attempt = coverAttempts[item.id] ?? 0
+            const open = () => {
+              const opened = actions.openMedia?.({
+                items: task.media.map(entry => ({
+                  mediaId: entry.id,
+                  src: entry.fullUrl,
+                  thumbSrc: entry.thumbUrl,
+                  ...(video && { posterSrc: entry.thumbUrl }),
+                  kind: video ? 'video' : 'image',
+                  title: task.modelName,
+                })),
+                index,
+                source: 'card',
+              })
+              if (opened) return
+              setViewer(item)
             }
-            return <button
-              key={`${item.id}:${attempt}`}
-              type="button"
-              className={css.thumbButton}
-              aria-haspopup="dialog"
-              aria-label={t('openViewer')}
-              onClick={event => {
-                const opened = actions.openMedia?.({
-                  items: task.media.map(entry => ({
-                    mediaId: entry.id,
-                    src: entry.fullUrl,
-                    thumbSrc: entry.thumbUrl,
-                    kind: 'image' as const,
-                    title: task.modelName,
-                  })),
-                  index,
-                  source: 'card',
-                })
-                if (opened) return
-                openerRef.current = event.currentTarget
-                setViewer(item)
-              }}
-            >
-              <img
-                className={css.thumbImage}
-                src={item.thumbUrl}
-                alt={task.modelName}
-                onError={() => { markThumbFailed(item.id) }}
-              />
-            </button>
+            return <figure key={`${item.id}:${index}`}>
+              {failedCovers.has(item.id) ? <div className={css.thumbFallback}>
+                <span>{t(video ? 'videoCoverUnavailable' : 'thumbUnavailable')}</span>
+                {task.source !== 'cloud' && <code className={css.mediaId}>{item.id}</code>}
+                <button type="button" onClick={() => { retryCover(item.id) }}>{t('retryThumb')}</button>
+              </div> : video
+                ? <video key={attempt} controls playsInline preload="metadata" poster={item.thumbUrl}
+                  src={item.fullUrl} aria-label={task.modelName} onError={() => { markCoverFailed(item.id) }} />
+                : <button type="button" className={css.thumbButton} aria-haspopup="dialog"
+                  aria-label={t('openViewer')} onClick={open}>
+                  <img key={attempt} src={item.thumbUrl} alt={task.modelName} onError={() => { markCoverFailed(item.id) }} />
+                </button>}
+              <figcaption className={css.resultActions}>
+                {actions.results && <ResultActionsRow session={session} item={item} video={video} index={index}
+                  canvas={task.canvasId} node={task.nodeId} t={t} actions={actions.results} />}
+                {viewCanvas}
+                {video && <button type="button" aria-haspopup="dialog" onClick={event => {
+                  const player = event.currentTarget.closest('figure')?.querySelector('video')
+                  if (player && !player.paused) player.pause()
+                  open()
+                }}>{t('openVideoPlayer')}</button>}
+              </figcaption>
+            </figure>
           })
           : task.mediaIds.map(id => (
             <div key={id} className={css.thumbFallback}>
-              <span>{t('thumbUnavailable')}</span>
+              <span>{t(video ? 'videoCoverUnavailable' : 'thumbUnavailable')}</span>
               {task.source !== 'cloud' && <code className={css.mediaId}>{id}</code>}
               <button type="button" onClick={refresh}>{t('retryThumb')}</button>
             </div>
           ))}
       </div>
     )}
-    {viewer && <dialog
-      ref={viewerRef}
-      className={css.viewer}
-      aria-modal="true"
-      aria-label={task.modelName}
-      onCancel={event => { event.preventDefault(); setViewer(null) }}
-      onClick={event => { if (event.target === event.currentTarget) setViewer(null) }}
-    >
-      <button
-        ref={viewerCloseRef}
-        type="button"
-        className={css.viewerClose}
-        onClick={() => { setViewer(null) }}
-      >
-        {t('closeViewer')}
-      </button>
-      <img src={viewer.fullUrl || viewer.thumbUrl} alt={task.modelName} />
-    </dialog>}
+    {viewer && <Dialog size="lg" title={task.modelName} t={t} onClose={closeViewer}>
+      {video ? <video className={css.viewer} controls poster={viewer.thumbUrl} src={viewer.fullUrl} />
+        : <img className={css.viewer} src={viewer.fullUrl || viewer.thumbUrl} alt={task.modelName} />}
+    </Dialog>}
     {task.status === 'failed' && (!cloud || cloud.phase === 'failed') && <p role="alert">{t(errorKey)}</p>}
+    {task.status === 'cancelled' && task.errorCode === 'HUA_TASK_CANCEL_UNCONFIRMED' && (
+      <p role="status">{t('errorCancelUnconfirmed')}</p>
+    )}
     {task.status === 'unknown' && !cloud?.pause && <>
       <p role="status">{t('unknownHint')}</p>
       <label className={css.confirm}>
@@ -394,11 +429,17 @@ export function GenerateImageCard({ meta, callId, t, actions }: GenerateImageCar
       </label>
     </>}
     {retryError && <p role="alert">{t('retryFailed')}</p>}
+    {cancelError && <p role="alert">{t('cancelFailed')}</p>}
     {syncError && <div className={css.syncRow}>
       <small role="status">{t('taskSyncFailed')}</small>
       <button type="button" onClick={refresh}>{t('refreshTask')}</button>
     </div>}
     {locateUnavailable && <p role="status">{t('unavailable')}</p>}
+    {isInProgressStatus(task.status) && (!cloud || (!cloud.pause && (cloud.phase === 'queued' || cloud.phase === 'running'))) && actions.cancelTask && <footer>
+      <button type="button" disabled={cancelling} onClick={() => { void handleCancel() }}>
+        {t(cancelling ? 'cancellingTask' : 'cancelTask')}
+      </button>
+    </footer>}
     {task.status === 'failed' && !cloud?.pause && cloud?.phase !== 'expired' && <footer>
       <button type="button" disabled={retrying} onClick={() => { void handleRetry(false) }}>
         {t(retrying ? 'retrying' : cloud?.phase === 'download_failed' ? 'retrieveAgain' : 'retry')}

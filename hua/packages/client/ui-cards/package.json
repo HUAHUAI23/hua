@@ -29,6 +29,7 @@
   "dsh": {
     "client": {
       "platform": "web",
+      "external": ["@hua/ui-kit/client"],
       "inject": [
         "@deepseek-ai/dsh-client-ui-tool",
         "@hua/ui-layout"
@@ -57,6 +58,7 @@
     "@hua/policy": "workspace:~",
     "@hua/story-assets": "workspace:~",
     "@hua/tool-canvas": "workspace:~",
+    "@hua/ui-kit": "workspace:~",
     "@hua/ui-layout": "workspace:~",
     "zod": "4.6.6"
   },
