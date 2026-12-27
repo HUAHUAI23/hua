@@ -19,6 +19,10 @@ function restoredMode(view?: CanvasView): Mode {
   return view?.mode === 'canvas' || view?.mode === 'collapsed' ? 'canvas' : 'docked'
 }
 
+function isNarrow(total: number) {
+  return total > 0 && total <= 720
+}
+
 /** A closed panel and a narrow single column are local to this window. */
 export function useCanvasSplit(actions: CanvasPanelInjected, id: CanvasId | undefined, initial: CanvasView | undefined) {
   const workspace = useRef<HTMLElement>(null)
@@ -27,41 +31,57 @@ export function useCanvasSplit(actions: CanvasPanelInjected, id: CanvasId | unde
   const expandButton = useRef<HTMLButtonElement>(null)
   const [total, setTotal] = useState(0)
   const [preferred, setPreferred] = useState(initial?.width)
-  const [preview, setPreview] = useState<number>()
+  const [preview, setPreviewWidth] = useState<number>()
   const [requested, setRequested] = useState(() => restoredMode(initial))
   const [saveFailed, setSaveFailed] = useState(false)
   const revision = useRef(0)
   const reading = useRef<{ body: HTMLElement; top: number } | null>(null)
-  const narrow = total > 0 && total <= 720
+  const narrow = isNarrow(total)
   const mode: Mode = !id || requested === 'closed' ? 'closed' : narrow ? 'canvas' : requested
+  const previewing = preview !== undefined
+  const previous = useRef({ mode, previewing, total })
   const width = clampConversationWidth(preview ?? preferred ?? total / 3, total)
   const style = { '--conversation-width': String(width) + 'px' } as CSSProperties
+
+  // Read the committed split before reflow can clamp scrollTop. Conversation owns bottom-follow.
+  const rememberReading = useCallback(() => {
+    if (previous.current.mode !== 'docked' || previous.current.previewing || reading.current) return
+    const body = conversation.current?.querySelector<HTMLElement>('[data-conversation-scroll]')
+    reading.current = body && body.scrollTop + body.clientHeight < body.scrollHeight - 1
+      ? { body, top: body.scrollTop } : null
+  }, [])
 
   useLayoutEffect(() => {
     const element = workspace.current
     if (!element || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(([entry]) => { if (entry) setTotal(entry.contentRect.width) })
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return
+      const size = entry.contentRect.width
+      // The sidebar can return one layout after the split does.
+      if (size !== previous.current.total) rememberReading()
+      if (isNarrow(size)) setPreviewWidth(undefined)
+      setTotal(size)
+    })
     setTotal(element.clientWidth)
     observer.observe(element)
     return () => { observer.disconnect() }
-  }, [])
+  }, [rememberReading])
   useLayoutEffect(() => {
     revision.current++
     setPreferred(initial?.width)
     setRequested(restoredMode(initial))
     setSaveFailed(false)
-    setPreview(undefined)
+    setPreviewWidth(undefined)
   }, [id, initial?.width, initial?.mode])
 
+  const setPreview = (size: number | undefined) => {
+    if (size !== undefined) rememberReading()
+    setPreviewWidth(size)
+  }
   const save = useCallback((next: Mode, size = preferred) => {
-    // Reflow at full width can clamp scrollTop to zero. Leave bottom-follow to Conversation.
-    if (mode === 'docked' && next !== 'docked') {
-      const body = conversation.current?.querySelector<HTMLElement>('[data-conversation-scroll]')
-      reading.current = body && body.scrollTop + body.clientHeight < body.scrollHeight - 1
-        ? { body, top: body.scrollTop } : null
-    }
+    if (next !== 'docked') rememberReading()
     setRequested(next)
-    setPreview(undefined)
+    setPreviewWidth(undefined)
     if (!id || next === 'closed') return
     setPreferred(size)
     const current = ++revision.current
@@ -69,36 +89,43 @@ export function useCanvasSplit(actions: CanvasPanelInjected, id: CanvasId | unde
     void actions.saveView({ canvasId: id, mode: next, width: size ?? clampConversationWidth(total / 3, total) }).catch(() => {
       if (current === revision.current) setSaveFailed(true)
     })
-  }, [actions, id, mode, preferred, total])
+  }, [actions, id, preferred, rememberReading, total])
 
   const reveal = useCallback(() => { save(narrow ? 'closed' : 'docked') }, [narrow, save])
   const showCanvas = useCallback(() => { setRequested('docked') }, [])
   const retrySave = useCallback(() => { save(requested) }, [requested, save])
-  const previous = useRef<Mode>(mode)
   useLayoutEffect(() => {
-    if (!id) reading.current = null
-    const saved = reading.current
-    if (saved && mode === 'docked') {
-      reading.current = null
-      if (conversation.current?.contains(saved.body)) saved.body.scrollTop = saved.top
-    }
-    const from = previous.current
-    previous.current = mode
+    const from = previous.current.mode
+    previous.current = { mode, previewing, total }
     if (from === mode) return
     const button = mode === 'closed' ? openButton : expandButton
     if (!conversation.current?.contains(document.activeElement) || mode === 'canvas') button.current?.focus({ preventScroll: true })
-  }, [id, mode])
+  }, [mode, previewing, total])
 
   useLayoutEffect(() => {
     const saved = reading.current
-    if (!saved || mode !== 'closed') return
-    const top = saved.body.scrollTop
-    const onScroll = () => {
-      if (saved.body.scrollTop !== top) reading.current = null
+    if (!saved) return
+    const { body, top } = saved
+    if (!id || !conversation.current?.contains(body)) {
+      reading.current = null
+      return
     }
-    saved.body.addEventListener('scroll', onScroll)
-    return () => { saved.body.removeEventListener('scroll', onScroll) }
-  }, [mode])
+    if (mode === 'canvas' || previewing) return
+    if (mode === 'docked') {
+      body.scrollTop = top
+      if (Math.abs(body.scrollTop - top) < 1) {
+        reading.current = null
+        return
+      }
+    }
+    // A later resize can make the saved offset reachable. A new scroll takes priority.
+    const landed = body.scrollTop
+    const onScroll = () => {
+      if (body.scrollTop !== landed) reading.current = null
+    }
+    body.addEventListener('scroll', onScroll)
+    return () => { body.removeEventListener('scroll', onScroll) }
+  }, [id, mode, previewing, total])
 
   return { workspace, conversation, expandButton, openButton, mode, narrow, width, total, style, save, reveal, showCanvas, retrySave, saveFailed, setPreview }
 }

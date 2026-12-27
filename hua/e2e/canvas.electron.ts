@@ -93,6 +93,14 @@ test('菜单新建生图节点可撤销，撤销后可继续新建', async () =>
   })
 })
 
+async function dragDividerToEdge(editor: Locator, side: 'left' | 'right') {
+  const box = (await editor.boundingBox())!
+  const { mouse } = editor.page()
+  await editor.getByRole('separator', { name: /Resize conversation|调整对话宽度/ }).hover()
+  await mouse.down()
+  await mouse.move(box.x + (side === 'left' ? 8 : box.width - 8), box.y + box.height / 2, { steps: 5 })
+}
+
 test('对话分隔线支持键盘和双击，拖到两端可放大和关闭画布，窄窗保留唯一草稿', async () => {
   await withApp(async ({ openCanvas, page, resizeWindow }) => {
     await resizeWindow(1440, 900)
@@ -108,19 +116,14 @@ test('对话分隔线支持键盘和双击，拖到两端可放大和关闭画�
     await expect.poll(width).toBeCloseTo(start + 20, 0)
     await handle.dblclick()
     await expect.poll(width).toBeCloseTo(start, 0)
-    const drag = async (side: 'left' | 'right') => {
-      const box = (await editor.boundingBox())!
-      await handle.hover()
-      await page.mouse.down()
-      await page.mouse.move(box.x + (side === 'left' ? 8 : box.width - 8), box.y + box.height / 2, { steps: 5 })
-      await page.mouse.up()
-    }
-    await drag('left')
+    await dragDividerToEdge(editor, 'left')
+    await page.mouse.up()
     await expect(editor).toHaveAttribute('data-mode', 'canvas')
     await expect(editor.locator('[data-draft-dock]')).toHaveCount(0)
     await expect(draft).toBeVisible()
     await editor.getByRole('button', { name: /Show conversation|展开对话/ }).click()
-    await drag('right')
+    await dragDividerToEdge(editor, 'right')
+    await page.mouse.up()
     await expect(editor).toHaveAttribute('data-mode', 'closed')
     await expect(editor.locator('.react-flow')).toBeHidden()
     await editor.getByRole('button', { name: /Open canvas|打开画布/ }).click()
@@ -185,6 +188,47 @@ test('普通会话打开画布、放大、关闭再展开，保留回答、草�
     await expect(input).toHaveText('保留这份草稿')
     await expect.poll(position).toBe(125)
     expect(await flow.evaluate(element => element.style.transform)).toBe(transform)
+
+    await resizeWindow(1200, 800)
+    await expect.poll(overflow).toBeGreaterThan(400)
+    const readingTop = (await overflow()) - 100
+    await scroll.evaluate((element, top) => { element.scrollTop = top }, readingTop)
+    await expect.poll(position).toBe(readingTop)
+    await dragDividerToEdge(editor, 'right')
+    await expect.poll(overflow).toBeLessThan(readingTop)
+    await page.mouse.up()
+    await expect(editor).toHaveAttribute('data-mode', 'closed')
+    await open.click()
+    await expect(editor).toHaveAttribute('data-mode', 'docked')
+    await expect.poll(position).toBe(readingTop)
+
+    const width = () => scroll.evaluate(element => element.clientWidth)
+    const dockedWidth = await width()
+    const roundTrip = async () => {
+      await resizeWindow(710, 800)
+      await expect(editor).toHaveAttribute('data-mode', 'canvas')
+      await resizeWindow(1200, 800)
+      await expect(editor).toHaveAttribute('data-mode', 'docked')
+      await expect.poll(width).toBe(dockedWidth)
+    }
+    await roundTrip()
+    await expect.poll(position).toBe(readingTop)
+
+    await resizeWindow(1200, 640)
+    await editor.getByRole('button', { name: /Close canvas|关闭画布/ }).click()
+    await expect.poll(position).toBeGreaterThan(0)
+    await scroll.hover()
+    await page.mouse.wheel(0, -1000)
+    await expect.poll(position).toBe(0)
+    await open.click()
+    await expect(editor).toHaveAttribute('data-mode', 'docked')
+    await expect.poll(position).toBe(0)
+
+    await scroll.evaluate(element => { element.scrollTop = element.scrollHeight })
+    const atBottom = () => scroll.evaluate(element => element.scrollTop + element.clientHeight === element.scrollHeight)
+    await expect.poll(atBottom).toBe(true)
+    await roundTrip()
+    await expect.poll(atBottom).toBe(true)
 
     try {
       await input.press('Enter')
