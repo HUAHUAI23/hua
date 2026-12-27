@@ -26,6 +26,8 @@ export const Config = z.strictObject({
   catalogKinds: z.array(z.enum(CATALOG_KINDS)).min(1).default([...CATALOG_KINDS]),
   catalogClientVersion: z.string().min(1).default(DEFAULT_CLIENT_VERSION),
   catalogPollIntervalMs: z.number().int().min(1).max(MAX_TIMER_MS).optional(),
+  catalogGraceMs: z.number().int().min(1).max(MAX_TIMER_MS).optional(),
+  catalogCheckIntervalMs: z.number().int().min(1).max(MAX_TIMER_MS).optional(),
 }).refine((config) => {
   const entitlement = new Set(Object.values(config.publicKeys).flat().map(key => key.x))
   return Object.values(config.catalogPublicKeys).flat().every(key => !entitlement.has(key.x))

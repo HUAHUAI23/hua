@@ -1,6 +1,8 @@
 # @hua/entitlement
 
-目录快照的 `current` 表示最近一次成功同步仍在配置的刷新周期内。没有新版本的成功检查也会续期。重启后首次检查前以缓存写入时间为准。过期保留已验签内容，暂停提供新云端调用。
+目录快照的 `current` 表示上次成功检查距今未超过轮询周期和续期宽限之和。宽限由 `catalogGraceMs` 指定，默认 10 分钟，最长为一个轮询周期。没有新版本的成功检查也会续期。重启后首次检查前以缓存写入时间为准。到期立即检查，保留已验签内容，暂停提供新云端调用，直到检查成功。
+
+Host 按 `catalogCheckIntervalMs` 核对系统时间，默认每分钟一次，休眠唤醒后补做错过的检查。失败后按同一间隔重试，最长不超过轮询周期。登录或重连时立即检查。目录出现故障时，在线手动刷新权益也会触发目录检查。
 
 Host 通过 `ctx.entitlements` 读取权益、订阅变化、请求刷新、判断本地订阅功能，并处理会员与加购商品（`offers`）、订单创建与取消（`order`）、订单列表（`orders`）、内存态扫码收款复核（`checkout`）、服务端账务流水（`transactions`）、本会话订单的变化（`watchOrders`）和云端免费询价（`estimate`）。界面可从 `@hua/entitlement/types` 导入只读的 `EntitlementView`。快照使用 Unix 毫秒和十进制整数字符串，余额缺失与余额为零含义不同。余额只供展示，`OrderView` 省略二维码支付链接原文。基础能力始终可用，云端请求由服务端鉴权。Cordis 事件 `hua/entitlement/changed` 与 `hua/cloud/billing-changed` 分别广播快照变化和账务更新信号。
 

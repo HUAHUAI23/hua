@@ -389,6 +389,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
 
   const logger = ctx.logger('hua-entitlement')
   let catalogStatus: CatalogStatus | null = null
+  let catalog: CatalogCache | undefined
   const catalogListeners = new Set<(status: CatalogStatus | null) => void>()
   const setCatalogStatus = (next: CatalogStatus | null): void => {
     if (catalogStatus?.error === next?.error && catalogStatus?.hasCachedContent === next?.hasCachedContent) return
@@ -415,7 +416,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       clientVersion: parsed.catalogClientVersion,
       keysFor,
       ...(parsed.catalogPollIntervalMs !== undefined ? { pollIntervalMs: parsed.catalogPollIntervalMs } : {}),
+      ...(parsed.catalogGraceMs !== undefined ? { graceMs: parsed.catalogGraceMs } : {}),
+      ...(parsed.catalogCheckIntervalMs !== undefined ? { checkIntervalMs: parsed.catalogCheckIntervalMs } : {}),
     })
+    if (!missingKeys) catalog = cache
     ctx.provide('huaCatalog', cache)
     ctx.effect(() => {
       const watcher = new AbortController()
@@ -468,6 +472,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     if (accountLifecycle.signal.aborted) return
     const service = new CloudEntitlements(child, {
       db: child.huaDb, account: child.huaAccount, keysFor, catalogStatus,
+      ...(catalog ? { catalog } : {}),
     })
     const onCatalogStatus = (status: CatalogStatus | null): void => { service.setCatalogStatus(status) }
     catalogListeners.add(onCatalogStatus)

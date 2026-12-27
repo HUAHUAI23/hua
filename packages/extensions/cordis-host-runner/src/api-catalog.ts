@@ -6591,8 +6591,8 @@ export const EVENT_API: readonly EventApiEntry[] = [
     name: 'hua/generation/connection-health',
     mode: 'emit',
     signature: '\'hua/generation/connection-health\'(event: ConnectionHealthEvent): void',
-    summary: 'The connection changed health state.',
-    description: 'The connection changed health state.',
+    summary: 'The connection changed health state or cloud model availability.',
+    description: 'The connection changed health state or cloud model availability.',
     parameters: [{ name: 'event', description: 'Connection identity, new state and optional generation error code.' }],
   },
   {

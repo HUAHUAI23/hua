@@ -20,6 +20,8 @@ const DEFAULT_MAX_ARTIFACT_BYTES = 10 * 1024 * 1024
 const MAX_MANIFEST_RESPONSE_BYTES = 1 * 1024 * 1024
 const DEFAULT_REQUEST_TIMEOUT_MS = 10_000
 const DEFAULT_POLL_INTERVAL_MS = 6 * 60 * 60 * 1000
+const DEFAULT_GRACE_MS = 10 * 60 * 1000
+const DEFAULT_CHECK_INTERVAL_MS = 60_000
 const MAX_TIMER_MS = 2_147_483_647
 
 const positiveInt64 = z.string().max(19).regex(/^[1-9][0-9]*$/)
@@ -71,7 +73,7 @@ export interface CatalogSnapshot {
   readonly cursor: string
   readonly syncing: boolean
   readonly updatedAt: number | null
-  /** Last successful check, including an unchanged catalog, is within the configured refresh interval. */
+  /** Last successful check, including an unchanged catalog, is within the poll interval plus renewal grace. */
   readonly current: boolean
   readonly entries: Readonly<Partial<Record<CatalogKind, VerifiedCatalogEntry>>>
   readonly error: CatalogErrorCode | null
@@ -96,6 +98,10 @@ export interface CatalogCacheOptions {
   readonly maxArtifactBytes?: number
   readonly requestTimeoutMs?: number
   readonly pollIntervalMs?: number
+  /** Extra validity after a poll falls due, capped at one polling interval. */
+  readonly graceMs?: number
+  /** Maximum delay between wall-clock checks and between retries after a failure. */
+  readonly checkIntervalMs?: number
   /** Optional schema validator invoked on parsed artifact JSON before commit. */
   readonly validateArtifact?: (kind: CatalogKind, data: unknown) => boolean
 }
@@ -207,12 +213,14 @@ export class CatalogCache {
   private readonly maxArtifactBytes: number
   private readonly requestTimeoutMs: number
   private readonly pollIntervalMs: number
+  private readonly validityMs: number
+  private readonly checkIntervalMs: number
 
   private cursor = '0'
   private cursorMatchesKinds = false
   private updatedAt: number | null = null
   private checkedAt: number | null = null
-  private expiry: ReturnType<typeof setTimeout> | undefined
+  private nextSyncAt: number | null = null
   private entries: Partial<Record<CatalogKind, VerifiedCatalogEntry>> = {}
   private storedEntries: Partial<Record<CatalogKind, StoredCatalogEntry>> = {}
   private error: CatalogErrorCode | null = null
@@ -226,7 +234,7 @@ export class CatalogCache {
   } | null = null
   private readonly listeners = new Set<() => void>()
   private lifecycle = new AbortController()
-  private timer: ReturnType<typeof setInterval> | null = null
+  private timer: ReturnType<typeof setTimeout> | undefined
   private disposed = false
 
   constructor(private readonly options: CatalogCacheOptions) {
@@ -255,6 +263,9 @@ export class CatalogCache {
     this.maxArtifactBytes = validatePositiveInt(options.maxArtifactBytes ?? DEFAULT_MAX_ARTIFACT_BYTES, 'maxArtifactBytes', Number.MAX_SAFE_INTEGER)
     this.requestTimeoutMs = validatePositiveInt(options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS, 'requestTimeoutMs', MAX_TIMER_MS)
     this.pollIntervalMs = validatePositiveInt(options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS, 'pollIntervalMs', MAX_TIMER_MS)
+    const grace = validatePositiveInt(options.graceMs ?? DEFAULT_GRACE_MS, 'graceMs', MAX_TIMER_MS)
+    this.validityMs = this.pollIntervalMs + Math.min(grace, this.pollIntervalMs)
+    this.checkIntervalMs = validatePositiveInt(options.checkIntervalMs ?? DEFAULT_CHECK_INTERVAL_MS, 'checkIntervalMs', MAX_TIMER_MS)
   }
 
   /** Synchronously return the current catalog snapshot without network or disk I/O. */
@@ -332,37 +343,23 @@ export class CatalogCache {
   }
 
   /**
-   * Load from disk, trigger an initial sync, and schedule periodic refreshes every `pollIntervalMs`.
+   * Load from disk, sync immediately, then poll with shorter retries on failure.
    *
    * @returns Disposer that cancels the timer and aborts any in-flight sync.
    */
   start(): () => void {
     this.disposed = false
     if (this.lifecycle.signal.aborted) this.lifecycle = new AbortController()
-    const run = (): void => {
-      if (this.disposed) return
-      void this.sync(this.lifecycle.signal).catch((_aborted: unknown) => {
-        // Sync records non-abort failures in snapshot state; lifecycle abort stops polling cleanly.
-      })
-    }
-    void this.load().then(() => {
-      if (this.diskLoaded) run()
-    })
-    if (this.timer === null) {
-      this.timer = setInterval(run, this.pollIntervalMs)
-      this.timer.unref()
-    }
+    this.nextSyncAt = this.now()
+    this.refresh()
     return () => { this.stop() }
   }
 
   /** Stop periodic polling and abort in-flight sync work. */
   stop(): void {
     this.disposed = true
-    if (this.timer !== null) {
-      clearInterval(this.timer)
-      this.timer = null
-    }
-    clearTimeout(this.expiry)
+    this.nextSyncAt = null
+    clearTimeout(this.timer)
     this.lifecycle.abort()
     this.pending?.controller.abort()
   }
@@ -443,7 +440,7 @@ export class CatalogCache {
     this.cursor = kindsMatch ? parsed.cursor : '0'
     this.cursorMatchesKinds = kindsMatch
     this.updatedAt = typeof row.updated_at === 'number' ? row.updated_at : null
-    this.confirm(this.updatedAt)
+    this.checkedAt = this.updatedAt
     this.error = null
     this.notify()
     return this.getState()
@@ -456,6 +453,10 @@ export class CatalogCache {
   private finishPending(controller: AbortController): void {
     if (this.pending?.controller === controller) {
       this.pending = null
+      if (this.nextSyncAt !== null) {
+        const retry = Math.min(this.checkIntervalMs, this.pollIntervalMs)
+        this.nextSyncAt = this.now() + (this.error === null ? this.pollIntervalMs : retry)
+      }
       this.notify()
     }
   }
@@ -496,7 +497,7 @@ export class CatalogCache {
       if (rawBody.items.length === 0) {
         if (!signal.aborted && this.pending?.controller === controller) {
           this.error = null
-          this.confirm(this.now())
+          this.checkedAt = this.now()
         }
         return finish()
       }
@@ -590,7 +591,7 @@ export class CatalogCache {
       this.cursor = nextCursor
       this.cursorMatchesKinds = true
       this.updatedAt = now
-      this.confirm(now)
+      this.checkedAt = now
       this.error = null
       return finish()
     } catch (error) {
@@ -651,17 +652,34 @@ export class CatalogCache {
   private freshFor(): number {
     if (this.checkedAt === null) return 0
     const age = this.now() - this.checkedAt
-    return age < 0 ? 0 : Math.max(0, this.pollIntervalMs - age)
+    return age < 0 ? 0 : Math.max(0, this.validityMs - age)
   }
 
-  private confirm(time: number | null): void {
-    this.checkedAt = time
-    clearTimeout(this.expiry)
+  private refresh(): void {
+    void this.sync(this.lifecycle.signal).catch((_aborted: unknown) => {
+      // Sync records non-abort failures in snapshot state; lifecycle abort stops polling cleanly.
+    })
+  }
+
+  private schedule(): void {
+    clearTimeout(this.timer)
+    if (this.disposed) return
     const remaining = this.freshFor()
-    if (remaining > 0) this.expiry = setTimeout(() => { this.notify() }, remaining).unref()
+    const due = this.pending ? null : this.nextSyncAt
+    if (remaining === 0 && due === null) return
+    const untilPoll = due === null ? Infinity : Math.max(0, due - this.now())
+    const wait = Math.min(this.checkIntervalMs, remaining || Infinity, untilPoll)
+    this.timer = setTimeout(() => {
+      // Sleep can advance the wall clock without advancing the timer.
+      const expired = remaining > 0 && this.freshFor() === 0
+      if (due !== null && (expired || this.now() >= due)) this.refresh()
+      else if (expired) this.notify()
+      else this.schedule()
+    }, wait).unref()
   }
 
   private notify(): void {
+    this.schedule()
     for (const wake of this.listeners) wake()
   }
 }

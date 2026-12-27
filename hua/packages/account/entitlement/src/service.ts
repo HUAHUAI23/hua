@@ -8,6 +8,7 @@ import type { HuaDb } from '@hua/db'
 import type { OrderId } from '@hua/ids'
 import { z } from 'zod'
 import { EntitlementCache, sameAccount } from './cache.ts'
+import type { CatalogCache } from './catalog.ts'
 import { CloudCommerce, type CommerceAccount } from './commerce-cloud.ts'
 import type { Entitlements } from './index.ts'
 import { readJsonSafe } from './read-json.ts'
@@ -73,6 +74,8 @@ export interface CloudEntitlementsOptions {
   readonly scheduleCheckIntervalMs?: number
   /** 初始目录同步故障状态，未提供或为 null 时表示正常或未启用。 */
   readonly catalogStatus?: CatalogStatus | null
+  /** 只在启用联网同步且已配置验签公钥时提供。 */
+  readonly catalog?: Pick<CatalogCache, 'sync'>
 }
 
 interface PendingTask {
@@ -192,6 +195,7 @@ export class CloudEntitlements implements Entitlements {
   private readonly commerce: CloudCommerce
   private readonly schedule: MembershipSchedule
   private readonly account: EntitlementAccount
+  private readonly catalog: CloudEntitlementsOptions['catalog']
   private readonly now: () => number
   private readonly refreshLeadMs: number
   private readonly retryBackoffMs: number
@@ -216,6 +220,7 @@ export class CloudEntitlements implements Entitlements {
 
   constructor(private readonly ctx: Context, options: CloudEntitlementsOptions) {
     this.account = options.account
+    this.catalog = options.catalog
     this.now = options.now ?? Date.now
     this.refreshLeadMs = validatePositiveInt(options.refreshLeadMs ?? DEFAULT_REFRESH_LEAD_MS, 'refreshLeadMs')
     this.retryBackoffMs = validatePositiveInt(options.retryBackoffMs ?? DEFAULT_RETRY_BACKOFF_MS, 'retryBackoffMs')
@@ -332,6 +337,7 @@ export class CloudEntitlements implements Entitlements {
     if (this.disposed) return this.getState()
     const binding = this.account.current()
     if (!binding || this.offline) return this.getState()
+    if (this.catalogStatus) this.refreshCatalog()
     const combined = this.triggerBoth(binding).then(() => this.getState())
     const cancelled = Promise.withResolvers<never>()
     const abort = (): void => { cancelled.reject(signal.reason) }
@@ -441,7 +447,10 @@ export class CloudEntitlements implements Entitlements {
         this.adoptBinding(binding)
         void this.loadCache(binding)
       }
-      if (rebound || reconnected) void this.triggerBoth(binding)
+      if (rebound || reconnected) {
+        this.refreshCatalog()
+        void this.triggerBoth(binding)
+      }
       this.emitChanged()
       return
     }
@@ -538,6 +547,12 @@ export class CloudEntitlements implements Entitlements {
       return
     }
     this.refreshUnlessWaiting(operation, binding, skipBackoff)
+  }
+
+  private refreshCatalog(): void {
+    void this.catalog?.sync(this.lifecycle.signal).catch((_aborted: unknown) => {
+      // 目录故障由目录快照发布，卸载只取消本次等待。
+    })
   }
 
   private async triggerBoth(binding: AccountBinding): Promise<void> {
