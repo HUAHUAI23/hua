@@ -454,6 +454,32 @@ it.each([
   expect(imported).not.toHaveBeenCalled()
 })
 
+it.each(['sha256', 'bytes', 'mime'] as const)('publishes nothing when the downloaded %s differs from the promise', async field => {
+  const { home, store, database, bytes, imported } = await fixture()
+  const promised = { sha256: createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length, mime: 'image/png' }
+  const wrong = { sha256: '0'.repeat(64), bytes: bytes.length + 1, mime: 'image/webp' }
+  reply(200, {}, bytes)
+  await expect(store.importUrl(remoteUrl, { ...upload, expected: { ...promised, [field]: wrong[field] } })).rejects.toMatchObject(interrupted)
+  await expect(readdir(join(home, 'media'))).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(database.read(db => db.all('SELECT id FROM media_objects'))).toEqual([])
+  expect(imported).not.toHaveBeenCalled()
+  reply(200, {}, bytes)
+  await expect(store.importUrl(remoteUrl, { ...upload, expected: promised })).resolves.toMatchObject(promised)
+})
+
+it('reports a rejected signed link and refuses redirects when the caller allows none', async () => {
+  const { store } = await fixture()
+  for (const status of [401, 403, 404, 410]) {
+    reply(status, {})
+    await expect(store.importUrl(remoteUrl, upload)).rejects.toMatchObject({ ...interrupted, reason: 'LINK_REJECTED' })
+  }
+  reply(503, {})
+  await expect(store.importUrl(remoteUrl, upload)).rejects.toMatchObject({ ...interrupted, reason: undefined })
+  const { sent } = reply(302, { location: 'http://provider.example.test/other' })
+  await expect(store.importUrl(remoteUrl, { ...upload, maxRedirects: 0 })).rejects.toMatchObject({ code: 'HUA_MEDIA_REMOTE_URL_BLOCKED' })
+  expect(sent).toHaveBeenCalledOnce()
+})
+
 function suffix(bytes: Buffer, offset: number) {
   return { 'content-range': `bytes ${offset}-${bytes.length - 1}/${bytes.length}`,
     'content-length': String(bytes.length - offset) }
