@@ -8,13 +8,14 @@ import { SESSION_FORMAT_VERSION, SessionId, SessionLogOffset } from '@deepseek-a
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as kit from '@hua/agent-kit'
 import { CanvasError, type CanvasService } from '@hua/canvas'
+import { FakeConnectionsService } from '@hua/connections'
 import { GenTaskIdSchema, type CanvasEdge, type CanvasNode, type GenTaskStatus } from '@hua/contracts'
 import { openTestDatabase } from '@hua/db'
 import * as flows from '@hua/flows'
 import { taskApprovalDigest, type GenTask, type GenTasks } from '@hua/gen-tasks'
 import * as generation from '@hua/generation'
 import { openAIImageSpec } from '@hua/generation-openai-images'
-import { newCanvasId, newEdgeId, newGenTaskId, newProjectId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
+import { newCanvasId, newConnectionId, newEdgeId, newGenTaskId, newProjectId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
 import { volcengineSeedance20Spec } from '@hua/model-catalog'
 import { assert, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as plugin from '../src/index.ts'
@@ -89,7 +90,9 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
     if (submitted) submitted = { ...submitted, status: 'cancelled', updatedAt: 2 }
   })
   const resolveSource = vi.fn((): 'byok' | 'cloud' => 'byok')
-  ctx.provide('connections', { resolveSource } as never)
+  const connections = new FakeConnectionsService()
+  connections.resolveSource = resolveSource
+  ctx.provide('connections', connections)
   ctx.provide('genTasks', { create, attachJob, retry, cancel, get: () => submitted, list: () => submitted ? [submitted] : [] })
   await ctx.plugin(flows)
   const registration = ctx.plugin(plugin)
@@ -685,4 +688,50 @@ it.each(['unknown', 'download', 'expired', 'reconciling', 'succeeded'] as const)
   }
   expect(approve).not.toHaveBeenCalled()
   expect(retry).not.toHaveBeenCalled()
+})
+
+it('lists the same public parameters and selectable routes as the Host without exposing connection settings', async () => {
+  const { ctx, invokeTool, approve, create } = await setup()
+  ctx.connections.selector.register({
+    id: newConnectionId(), kind: 'image', source: 'byok', upstream: 'private-relay', format: 'openai-compatible',
+    baseUrl: 'https://private.invalid', secretRef: 'private-ref', models: [image.model],
+    weight: 1, enabled: true, health: 'healthy', healthScore: 1,
+  })
+  vi.spyOn(ctx.llm, 'listProviders').mockReturnValue([{ id: 'local', name: '对话' }])
+  const chat = { provider: 'local', id: 'chat', name: '对话' }
+  vi.spyOn(ctx.llm, 'listModels').mockResolvedValue([chat])
+  vi.spyOn(ctx.llm, 'resolveModelInfo').mockResolvedValue({ ...chat, context: { contextWindow: 4096 } })
+  const result = await invokeTool('list_models', {})
+  expect(result).toMatchObject({ isError: false, value: [
+    { kind: 'llm', key: 'chat', available: true, params: { contextWindow: 4096 } },
+    {
+      kind: 'image', key: image.model, source: 'byok', available: true, capabilities: openAIImageSpec.capabilities,
+      params: { properties: { quality: { default: 'medium' } } },
+    },
+    { kind: 'video', key: video.model, available: false },
+  ] })
+  expect(result.value).toHaveProperty('[2].params')
+  expect(JSON.stringify(result)).not.toContain('private')
+  ctx.connections.setSourceFor('image', 'cloud')
+  expect(await invokeTool('list_models', { kind: 'image' })).toMatchObject({ value: [{ key: image.model, available: false }] })
+  expect(approve).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
+})
+
+it('selects only the requested source and leaves the generation policy in control', async () => {
+  const { ctx, invokeTool, invoke, approve, create } = await setup()
+  expect((await invokeTool('select_model_source', { kind: 'image', source: 'invalid' })).isError).toBe(true)
+  for (const kind of ['image', 'video', 'llm', 'audio'] as const) {
+    const selection = { kind, source: 'cloud' }
+    expect(ctx.connections.sourceFor(kind)).toBe('byok')
+    expect(await invokeTool('select_model_source', selection)).toMatchObject({ isError: false, value: selection })
+    expect(ctx.connections.sourceFor(kind)).toBe('cloud')
+    expect(await invokeTool('read_model_source', { kind })).toMatchObject({ value: selection })
+  }
+  expect(await invokeTool('select_model_source', { kind: 'image', source: 'byok' })).toMatchObject({ value: { source: 'byok' } })
+  expect(approve).not.toHaveBeenCalled()
+  approve.mockResolvedValue(false)
+  expect((await invoke()).isError).toBe(true)
+  expect(approve).toHaveBeenCalledOnce()
+  expect(create).not.toHaveBeenCalled()
 })

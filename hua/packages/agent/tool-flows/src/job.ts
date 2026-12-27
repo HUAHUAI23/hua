@@ -3,7 +3,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { JobOutcome } from '@deepseek-ai/dsh-jobs'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
-import { FlowError, type FlowRun } from '@hua/flows'
+import { FlowError, type FlowRun, type FlowRunId } from '@hua/flows'
+import { followDownstream, type DownstreamRun } from './downstream.ts'
 import type { Quote } from './quote.ts'
 
 declare module '@deepseek-ai/dsh-jobs' {
@@ -13,7 +14,7 @@ declare module '@deepseek-ai/dsh-jobs' {
 }
 
 /** 先通过 Job 准入，再同步提交一次已批准的运行。 */
-export function start(ctx: Context, approved: Quote, exec: ToolExecution) {
+export function start(ctx: Context, approved: Quote, exec: ToolExecution, downstream: Map<FlowRunId, DownstreamRun>) {
   const { canvasId, sessionId, target, id } = approved
   const { callId, rootCallId } = exec
   let accepted: FlowRun | undefined
@@ -21,13 +22,15 @@ export function start(ctx: Context, approved: Quote, exec: ToolExecution) {
     const jobId = ctx.jobs.start({
       owner: sessionId, kind: 'hua-flow', label: `画布流程 ${id}`, toolCall: { callId, rootCallId },
       run(handle) {
-        const run = ctx.flows.run(canvasId, target, { author: 'agent', sessionId, callId }, {
+        const origin = { author: 'agent', sessionId, callId } as const
+        const approval = {
           estimates: new Map(approved.items.map(item => [item.id, {
             ...item.estimate,
             model: item.draft.model,
             params: item.params,
           }])),
-        })
+        }
+        const run = ctx.flows.run(canvasId, target, origin, approval)
         accepted = run
         const { promise: done, resolve } = Promise.withResolvers<JobOutcome>()
         let closed = false
@@ -45,7 +48,12 @@ export function start(ctx: Context, approved: Quote, exec: ToolExecution) {
             detail: `${run.id} ${status}`,
           })
         }
-        const stop = ctx.on('hua/canvas/run-state', view => {
+        const follow = exec.name === 'run_downstream' && approved.items.length > 1
+          ? followDownstream(ctx, ctx.flows.status(run.id), approved,
+            nodeId => ctx.flows.run(canvasId, { nodeId }, origin, approval), update)
+          : undefined
+        if (follow) downstream.set(run.id, follow.record)
+        const stop = follow?.stop ?? ctx.on('hua/canvas/run-state', view => {
           if (view.id === run.id) update(view)
         })
         const release = ctx.effect(() => () => {
@@ -55,7 +63,10 @@ export function start(ctx: Context, approved: Quote, exec: ToolExecution) {
             resolve({ status: 'failed', detail: `${run.id} 已停止跟踪，请用 check_task 核实。` })
           }
         }, 'hua-flow monitor')
-        update(run)
+        if (follow) {
+          follow.advance()
+          accepted = follow.record.view
+        } else update(run)
         return {
           done,
           cancel(reason) {
@@ -63,7 +74,7 @@ export function start(ctx: Context, approved: Quote, exec: ToolExecution) {
               void release()
             } else if (!closed && !cancelling) {
               cancelling = true
-              void ctx.flows.cancel(run.id).catch(() => {
+              void (follow?.record.cancel?.() ?? ctx.flows.cancel(run.id)).catch(() => {
                 finish({ status: 'failed', detail: `${run.id} 未确认取消，请用 check_task 核实。` })
               })
             }

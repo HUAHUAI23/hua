@@ -17,6 +17,7 @@ import {
 } from '@hua/generation'
 import { registerRecovery } from './recovery.ts'
 import { accessibleTask, registerDiscovery } from './tasks.ts'
+import { registerModelTools } from './models.ts'
 
 export const name = 'hua-tool-generate'
 export const inject = ['huaTools', 'canvasSelection', 'canvas', 'canvasYjs', 'generation', 'connections', 'genTasks', 'flows', 'mediaDerive', 'mediaStore']
@@ -185,6 +186,7 @@ function videoCard(task: GenTask, modelName: string) {
  * @param ctx - 提供画布、生成和任务服务的 Host 上下文。
  */
 export function apply(ctx: Context): void {
+  registerModelTools(ctx)
   type Quote = Awaited<ReturnType<typeof quote>>
   const quotes = new WeakMap<ToolExecution, { initial: Quote; current: Quote }>()
   // Harness 为每次调用快照参数，execute 和 presentationMeta 共享该参数对象。
