@@ -24,6 +24,8 @@ Pre-update backups are named `pre-update-{from}-{to}.db`, and a retry replaces t
 
 The provider backs up before pending migrations and once daily with `VACUUM INTO`, checks backups with `quick_check`, and retains the newest seven files by default. `backupRetention`, `busyTimeoutMs`, and `backupCheckIntervalMs` are configurable. `openTestDatabase()` creates an isolated temporary database and returns a cleanup function.
 
+用户确认且 Host 停止后，调用 `restoreDatabase(config, backupFile)`，传入备份目录内的每日或更新前备份完整路径。它先校验临时副本并写入任务恢复标记，再将原库与 WAL、SHM、回滚日志移到返回的 `backups/replaced-*/` 目录。自动清理保留这个目录。任务服务在启动写事务中调用 `consumeTaskRestore(session)`，将标记与任务状态一起提交。恢复失败时保持 Host 停止，若报告 `HUA_DB_ROLLBACK_FAILED`，需从报错目录人工复原文件。
+
 The first open generates a UUIDv7 device ID and stores it in `hua_meta`. `ctx.huaDb.deviceId` exposes the persisted identity. A process creates at most one migration backup, and a module's initial schema creation does not create a migration backup.
 
 ## Syncable records
@@ -32,4 +34,4 @@ Register cloud-space tables with `registerBackupTable`, then call `session.write
 
 ## Known limitations
 
-The provider reports corruption and lists recent backups, but an in-app restore workflow is not implemented. `VACUUM INTO` runs synchronously on the Host thread, so large databases can block the application while backups run. A pre-update backup of a 1 GiB database took 11.2 seconds on the shared development server (2026-12-27), including `quick_check` and `fsync`.
+The provider reports corruption and lists recent backups. `VACUUM INTO` runs synchronously on the Host thread, so large databases can block the application while backups run. A pre-update backup of a 1 GiB database took 11.2 seconds on the shared development server (2026-12-27), including `quick_check` and `fsync`.

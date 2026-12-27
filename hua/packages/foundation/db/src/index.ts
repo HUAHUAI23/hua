@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import { closeSync, fsyncSync, mkdirSync, openSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs'
+import { closeSync, copyFileSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue, type StatementResultingChanges } from 'node:sqlite'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { Context } from '@deepseek-ai/cordis'
@@ -16,6 +16,7 @@ export const HUA_DB_ERROR_CODES = [
   'HUA_DB_MIGRATION_INVALID',
   'HUA_DB_MIGRATION_FAILED',
   'HUA_DB_BACKUP_FAILED',
+  'HUA_DB_RESTORE_FAILED',
   'HUA_DB_NESTED_TRANSACTION',
   'HUA_DB_TRANSACTION_ENDED',
   'HUA_DB_ASYNC_CALLBACK',
@@ -545,6 +546,91 @@ export function upgradeDatabase(database: HuaDatabase, modules: readonly ModuleM
   if (!hasHistory) return migrateAll(database, modules)
   const backupFile = database.backupBeforeUpdate(appVersion)
   return { ...migrateAll(database, modules), backupFile }
+}
+
+const TASK_RESTORE_KEY = 'pending_task_restore'
+
+/**
+ * 在任务启动事务中领取恢复标记。事务回滚时标记也会恢复。
+ * @param session - 生成任务重新调度前的写会话。
+ * @returns 本次启动是否需要先处理备份中的任务。
+ */
+export function consumeTaskRestore(session: SqliteSession): boolean {
+  return Number(session.run('DELETE FROM hua_meta WHERE key = ?', [TASK_RESTORE_KEY]).changes) === 1
+}
+
+/**
+ * 仅在 Host 已停止且用户确认后调用。备份和被替换的文件均保留。
+ * @param config - Host 使用的数据库和备份路径。
+ * @param backupFile - 备份目录中的每日或更新前备份的完整路径。
+ * @returns 保存原数据库及其附属文件的目录。
+ * @throws HuaDbError 恢复失败时禁止启动 Host。回滚失败时保留已移走的文件供人工恢复。
+ */
+export function restoreDatabase(config: ResolvedConfig, backupFile: string): string {
+  validateConfig(config)
+  try {
+    const selected = readdirSync(config.backupDirectory, { withFileTypes: true }).find(entry =>
+      entry.isFile() && (entry.name.startsWith('hua-') || entry.name.startsWith(UPDATE_BACKUP_PREFIX))
+      && entry.name.endsWith('.db') && join(config.backupDirectory, entry.name) === backupFile)
+    if (!selected || backupFile === config.path) throw new Error('Invalid Hua backup selection')
+
+    const staging = mkdtempSync(join(dirname(config.path), '.hua-restore-'))
+    try {
+      const candidate = join(staging, basename(config.path))
+      copyFileSync(backupFile, candidate)
+      prepareRestore(candidate, config)
+      const timestamp = new Date().toISOString().replaceAll(':', '-')
+      const replaced = mkdtempSync(join(config.backupDirectory, `replaced-${timestamp}-`))
+      replaceDatabase(config.path, candidate, replaced)
+      return replaced
+    } finally {
+      rmSync(staging, { recursive: true, force: true })
+    }
+  } catch (error) {
+    if (error instanceof HuaDbError) throw error
+    throw new HuaDbError('SQLite backup restore failed', 'HUA_DB_RESTORE_FAILED', { cause: error })
+  }
+}
+
+function prepareRestore(candidate: string, config: ResolvedConfig): void {
+  const copy = new DatabaseSync(candidate)
+  try {
+    assertIntegrity(copy, config)
+    // 空文件和其他 SQLite 数据库也可能通过 quick_check。
+    if (!copy.prepare("SELECT value FROM hua_meta WHERE key = 'device_id'").get()?.value) {
+      throw new Error('Missing Hua database identity')
+    }
+    copy.prepare('SELECT module, version FROM hua_migrations LIMIT 1').get()
+    // 标记必须随主文件一起换名，不能留在临时目录中的 WAL 里。
+    copy.exec('PRAGMA journal_mode = DELETE')
+    copy.prepare("INSERT OR REPLACE INTO hua_meta(key, value) VALUES (?, '1')").run(TASK_RESTORE_KEY)
+  } finally {
+    copy.close()
+  }
+  syncFile(candidate)
+}
+
+function replaceDatabase(path: string, candidate: string, replaced: string): void {
+  const moved: string[] = []
+  try {
+    for (const file of [path, `${path}-wal`, `${path}-shm`, `${path}-journal`]) {
+      const info = lstatSync(file, { throwIfNoEntry: false })
+      if (!info) continue
+      if (!info.isFile()) throw new Error('Expected a regular SQLite file')
+      renameSync(file, join(replaced, basename(file)))
+      moved.push(file)
+    }
+    renameSync(candidate, path)
+  } catch (error) {
+    try {
+      for (const file of moved.reverse()) renameSync(join(replaced, basename(file)), file)
+    } catch (rollbackError) {
+      throw new HuaDbError(`Original SQLite files remain in ${replaced}`, 'HUA_DB_ROLLBACK_FAILED', {
+        cause: new AggregateError([error, rollbackError]),
+      })
+    }
+    throw error
+  }
 }
 
 /** Opens an isolated temporary database for package and integration tests. */
