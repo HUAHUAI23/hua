@@ -98,6 +98,28 @@ describe('story asset tools', () => {
     expect(await invoke('remove_asset_image', { ref })).toMatchObject({ isError: true })
   })
 
+  it('returns preview clips and removes their bindings by scoped asset reference', async () => {
+    const { storyAssets, scope, invoke } = await setup()
+    const { id, refKey: ref } = storyAssets.upsert(scope, { type: 'prop', name: '灯' }, { author: 'person' })
+    const mediaId = newMediaObjectId()
+    expect(await invoke('asset_video', { action: 'bind', ref, mediaId })).toMatchObject({ isError: false })
+    expect(JSON.stringify(await invoke('asset_read', { ref }))).toContain('预览视频 ' + mediaId)
+    await invoke('asset_video', { action: 'remove', ref, mediaId })
+    expect(storyAssets.get(id).videos).toEqual([])
+  })
+
+  it('binds and selects character audio by scoped reference', async () => {
+    const { storyAssets, scope, invoke } = await setup()
+    const { id, refKey: ref } = storyAssets.upsert(scope, { type: 'character', name: 'Lin' }, { author: 'person' })
+    const primary = newMediaObjectId()
+    for (const mediaId of [newMediaObjectId(), primary, primary]) {
+      expect(await invoke('asset_voice', { action: 'bind', ref, mediaId })).toMatchObject({ isError: false })
+    }
+    await invoke('asset_voice', { action: 'primary', ref, mediaId: primary })
+    expect(storyAssets.get(id).voices).toHaveLength(2)
+    expect(JSON.stringify(await invoke('asset_read', { ref }))).toContain('主声音 ' + primary)
+  })
+
   it('invalidates deletion when a node consumes the selected output or character voice', async () => {
     const { scope, canvas, invoke, storyAssets } = await setup()
     const voiceMediaId = newMediaObjectId()

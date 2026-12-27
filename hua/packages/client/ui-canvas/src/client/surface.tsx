@@ -475,7 +475,7 @@ export function Surface({
   const [small, setSmall] = useState(false)
   const [mapOpen, setMapOpen] = useState(false)
   const [zoom, setZoom] = useState(1)
-  const [assetTarget, setAssetTarget] = useState<{ mediaId: MediaObjectId; title: string }>()
+  const [assetTarget, setAssetTarget] = useState<{ kind: 'audio' | 'image' | 'video'; mediaId: MediaObjectId; title: string }>()
   const [savedMedia, setSavedMedia] = useState<ReadonlySet<MediaObjectId>>(new Set())
   const [contextMenu, setContextMenu] = useState<{ readonly node: Card; readonly x: number; readonly y: number } | null>(null)
   const [collapsedGroupIds, setCollapsedGroupIds] = useState<ReadonlySet<string>>(() => new Set())
@@ -1818,7 +1818,7 @@ export function Surface({
     contextMenu && selectedNodes.length > 1 && selectedNodes.some(node => node.id === contextMenu.node.id),
   )
   const closeAsset = useCallback((success: boolean) => {
-    if (success && assetTarget) setSavedMedia(current => new Set(current).add(assetTarget.mediaId))
+    if (success && assetTarget?.kind === 'image') setSavedMedia(current => new Set(current).add(assetTarget.mediaId))
     setAssetTarget(undefined)
     focusPane()
   }, [assetTarget, focusPane])
@@ -2120,10 +2120,10 @@ export function Surface({
       replacement.current.click()
     },
     save: () => {
-      if (toolbarMedia?.mediaId) setAssetTarget({ mediaId: toolbarMedia.mediaId, title: toolbarMedia.title })
+      if (toolbarMedia?.mediaId && toolbarMedia.kind) setAssetTarget({ kind: toolbarMedia.kind, mediaId: toolbarMedia.mediaId, title: toolbarMedia.title })
     },
     saved: Boolean(toolbarMedia?.mediaId && savedMedia.has(toolbarMedia.mediaId)),
-    canSave: Boolean(generation?.assets && toolbarMedia?.mediaId && toolbarMedia.kind === 'image'),
+    canSave: Boolean(generation?.assets && toolbarMedia?.mediaId),
   }
   const groupActions = {
     fit: () => {
@@ -2573,14 +2573,14 @@ export function Surface({
         <div className={css.contextMenuHeader}>{contextMenu.node.data.title}</div>
         {media && generation?.assets && <>
           <button type="button" role="menuitem" className={css.contextMenuItem} data-action="save-asset"
-            disabled={disabled || !media.mediaId || media.kind !== 'image' || saved}
+            disabled={disabled || !media.mediaId || saved}
             onClick={() => {
-              if (media.mediaId) setAssetTarget({ mediaId: media.mediaId, title: media.title })
+              if (media.mediaId && media.kind) setAssetTarget({ kind: media.kind, mediaId: media.mediaId, title: media.title })
               setContextMenu(null)
             }}>
             <AssetIcon saved={saved} />{t(saved ? 'savedAsset' : 'saveAsset')}
           </button>
-          <small>{t(!media.mediaId ? 'noPreview' : media.kind === 'image' ? 'assetHint' : 'imageOnly')}</small>
+          <small>{t(!media.mediaId ? 'noPreview' : media.kind === 'image' ? 'assetHint' : media.kind === 'audio' ? 'saveVoice' : 'videoHint')}</small>
         </>}
         {contextCanGroupFlow && (
           <button

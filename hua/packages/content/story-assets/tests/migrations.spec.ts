@@ -64,6 +64,31 @@ it('versions all three entities, records tombstones and releases each backup reg
   database.registerMigrations('story_assets', assets.STORY_ASSET_MIGRATIONS)()
 })
 
+it('keeps the single voice on a version 2 character without writing a backup revision', async () => {
+  const { database, cleanup } = openTestDatabase()
+  onTestFinished(cleanup)
+  const release = database.registerMigrations('story_assets', assets.STORY_ASSET_MIGRATIONS.slice(0, 2))
+  const tables = ['story_asset', 'story_asset_variant'].map(entityType =>
+    database.registerBackupTable({ table: entityType + 's', entityType }))
+  const id = assets.newAssetId()
+  const voice = newMediaObjectId()
+  const scope = { scope_kind: 'canvas', scope_id: newCanvasId() }
+  database.transaction(db => {
+    db.writeSyncable('story_assets', {
+      ...scope, id, ref_key: 'char_li', asset_type: 'character', name: 'Li', name_key: 'li',
+      voice_media_id: voice, origin_json: JSON.stringify({ author: 'person' }),
+    })
+    db.writeSyncable('story_asset_variants', {
+      ...scope, id: assets.newVariantId(), asset_id: id, state_key: 'base', title: '默认', ref_key: 'var_li',
+    })
+  })
+  for (const dispose of tables) dispose()
+  release()
+  const { ctx } = await install(database)
+  expect(ctx.storyAssets.get(id)).toMatchObject({ voiceMediaId: voice, voices: [voice] })
+  expect(database.read(db => db.all('SELECT rev FROM cloud_outbox WHERE entity_id=?', [id]))).toEqual([{ rev: 1 }])
+})
+
 it('reopens the same schema and resumes revisions without replaying inserts', async () => {
   const { database, path, plugin, image } = await fixture()
   await plugin.dispose()
@@ -75,7 +100,7 @@ it('reopens the same schema and resumes revisions without replaying inserts', as
   reopened.transaction(db => { db.writeSyncable('story_asset_images', { id: image.id, caption: '侧面' }) })
   reopened.read(db => {
     expect(db.all("SELECT version FROM hua_migrations WHERE module = 'story_assets' ORDER BY version"))
-      .toEqual([{ version: 1 }, { version: 2 }])
+      .toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }])
     expect(db.all('SELECT * FROM story_asset_images')).toEqual([expect.objectContaining({ ...image, rev: 2, caption: '侧面' })])
     expect(db.get('SELECT COUNT(*) AS total FROM cloud_outbox')).toEqual({ total: 4 })
   })

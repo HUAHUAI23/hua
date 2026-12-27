@@ -70,7 +70,7 @@ async function mediaSetup() {
   })
   const view = (callId: string) => invoke(callId, 'media_view', { mediaId })
   const attach = (callId: string, ref: string) => invoke(callId, 'asset_attach_image', { mediaId, ref })
-  return { ctx, agent, projectId, mediaId, person, upload, save, view, attach }
+  return { ctx, agent, projectId, mediaId, person, upload, save, view, attach, invoke }
 }
 
 const mediaDenied = { isError: true, error: { info: { code: 'HUA_DIRECTOR_MEDIA_DENIED' } } }
@@ -87,6 +87,20 @@ it('checks live project access before saving media attachments', async () => {
   ctx.canvas.undo(shared.id, person)
   expect(await view('revoked')).toMatchObject(mediaDenied)
   expect(save).toHaveBeenCalledOnce()
+})
+
+it.each(['asset_voice', 'asset_video'])('checks project membership and media kind before %s', async name => {
+  const { ctx, agent, projectId, mediaId, upload, invoke } = await mediaSetup()
+  const canvas = ctx.canvas.create({ title: '甲', projectId })
+  ctx.canvas.bindSession(canvas.id, agent.session.id)
+  const asset = ctx.storyAssets.upsert({ kind: 'project', id: projectId }, { type: 'character', name: '林岚' }, { author: 'person' })
+  const args = { ref: asset.refKey, action: 'bind', mediaId }
+  expect(await invoke('foreign', name, args)).toMatchObject(mediaDenied)
+  upload(canvas.id)
+  expect(await invoke('wrong-kind', name, args)).toMatchObject({
+    isError: true, error: { info: { code: 'HUA_ASSET_MEDIA_INVALID' } },
+  })
+  expect(ctx.storyAssets.get(asset.id)).toMatchObject({ voices: [], videos: [] })
 })
 
 it('cannot grant project access by attaching a foreign image to a local asset', async () => {

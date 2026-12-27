@@ -4,7 +4,7 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {
   AddImageRequest, AssetDetail, AssetFilter, AssetId, AssetImage, AssetImageId, AssetInput,
   AssetScope, AssetView, ManifestOptions, RemoteAssetManifest, ResolvedRef, ResolveImageOptions, StoryAssets,
-  StoryAssetsChange, UpdateImageInput, VariantId,
+  StoryAssetsChange, UpdateImageInput, VariantId, VideoRequest, VoiceRequest,
 } from './contract.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -27,6 +27,18 @@ export class StoryAssetsController extends TypertRemoteService {
       for (const close of this.closeWatchers) close()
       this.closeWatchers.clear()
     }, 'story-assets: remote watchers')
+  }
+
+  /** @param id - asset. @param input - video and requested edit. */
+  @Remote
+  changeVideo(id: AssetId, input: VideoRequest): void {
+    this.assets.changeVideo(id, input)
+  }
+
+  /** @param id - character. @param input - audio and requested edit. */
+  @Remote
+  changeVoice(id: AssetId, input: VoiceRequest): void {
+    this.assets.changeVoice(id, input.mediaId, input.action)
   }
 
   /** @param scope - visible project or canvas. @param filter - optional category. @returns Live summaries. */

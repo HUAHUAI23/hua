@@ -20,6 +20,21 @@ const character = { type: 'character', name: 'Li' } as const
  * @param setup - creates empty scopes and distinct image and audio objects.
  */
 export function storyAssetsContract(setup: () => Fixture | Promise<Fixture>): void {
+  it('binds voices once, selects a primary and promotes the next voice on removal', async () => {
+    const { assets, canvas, voice, images: [second, missing] } = await setup()
+    const { id } = assets.upsert(canvas, character, origin)
+    expect(assets.changeVoice(id, voice, 'bind')).toEqual([voice])
+    expect(assets.changeVoice(id, second, 'bind')).toEqual([voice, second])
+    expect(assets.changeVoice(id, second, 'bind')).toEqual([voice, second])
+    expect(assets.changeVoice(id, second, 'primary')).toEqual([second, voice])
+    expect(assets.get(id)).toMatchObject({ voices: [second, voice], voiceMediaId: second })
+    expect(() => assets.changeVoice(id, missing, 'primary')).toThrow(AssetError)
+    expect(assets.changeVoice(id, second, 'remove')).toEqual([voice])
+    expect(assets.list(canvas)[0]?.voiceMediaId).toBe(voice)
+    const prop = assets.upsert(canvas, { type: 'prop', name: 'P' }, origin)
+    expect(() => assets.changeVoice(prop.id, voice, 'bind')).toThrow(AssetError)
+  })
+
   it('round trips old prompts through renamed and ambiguous display names', async () => {
     const { assets, canvas } = await setup()
     const scene = assets.upsert(canvas, { type: 'scene', name: '旧港口' }, origin)
@@ -70,7 +85,7 @@ export function storyAssetsContract(setup: () => Fixture | Promise<Fixture>): vo
       id: a.id, type: 'character', name: '李华', description: null, voiceMediaId: null,
     }, origin)
     expect(assets.list(canvas)).toEqual([{ ...a, name: '李华', voiceMediaId: null }])
-    expect(assets.get(a.id)).toEqual({ ...renamed, variants: initial.variants, images: [] })
+    expect(assets.get(a.id)).toEqual({ ...renamed, variants: initial.variants, images: [], voices: [], videos: [] })
     expect(initial.name).toBe('li')
     expect(assets.resolveRef(canvas, '@var_char-li-base')).toEqual({
       kind: 'variant', assetId: a.id, variantId: a.defaultVariantId,
