@@ -1,9 +1,10 @@
 import { readdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { ReadableStream } from 'node:stream/web'
 import sharp from 'sharp'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import { Config as DbConfig, HuaDatabase, resolveConfig, restoreDatabase } from '@hua/db'
 import { createTestEnvironment } from '@hua/test-support'
 import { createFakeRestartGuard } from '@hua/restart-guard'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
@@ -92,6 +93,69 @@ describe('@hua/gen-tasks', () => {
     if (initiator.author !== 'agent') throw new Error('Expected an agent')
     return { draft: { model }, origin: { ...origin, initiator }, source: 'byok' as const, idempotencyKey: 'agent' }
   }
+
+  it('commits the restore marker, task attempts and Agent deliveries together before any submission', async () => {
+    const sent = Promise.withResolvers<ProviderStart>()
+    const before = vi.fn<GenTaskDependencies['submit']>().mockReturnValue(sent.promise)
+    const { env, service, deps } = await fixture(before)
+    const input = agentInput('owner')
+    const cancelled = service.create({ ...input, origin, idempotencyKey: 'cancelled' })
+    await service.cancel(cancelled.id)
+    const submitting = service.create(input)
+    await vi.waitFor(() => { expect(before).toHaveBeenCalledOnce() })
+    const queued = service.create({ ...input, idempotencyKey: 'queued' })
+    const backup = env.database.backup()
+    service.dispose()
+    sent.resolve({ status: 'cancelled' })
+    await new Promise(resolve => setImmediate(resolve))
+    env.database.close()
+
+    const config = resolveConfig(DbConfig({ path: env.databasePath, backupDirectory: dirname(backup) }))
+    restoreDatabase(config, backup)
+    const database = HuaDatabase.open(config)
+    const mediaStore = new Store(database, env.home, MediaConfig({}))
+    mediaStore.registerOwnerKind('task', 'local')
+    const submit = vi.fn<GenTaskDependencies['submit']>().mockResolvedValue({ status: 'cancelled' })
+    const recovered = vi.fn()
+    const emit = vi.fn()
+    const restored = { ...deps, database, mediaStore, submit, recovered, emit, createToken: () => 'new-token' }
+    let current: GenTasksService | undefined
+    try {
+      database.transaction(db => { db.exec(`CREATE TRIGGER block_delivery BEFORE INSERT ON gen_task_deliveries
+        BEGIN SELECT RAISE(ABORT, 'delivery failed'); END`) })
+      expect(() => new GenTasksService(restored)).toThrow('delivery failed')
+      expect(database.read(db => db.get("SELECT count(*) AS n FROM gen_tasks WHERE status='unknown'")?.n)).toBe(0)
+      database.transaction(db => { db.exec('DROP TRIGGER block_delivery') })
+      current = new GenTasksService(restored)
+      await new Promise(resolve => setImmediate(resolve))
+      expect(current.get(cancelled.id)?.status).toBe('cancelled')
+      expect(current.get(queued.id)).toMatchObject({ status: 'unknown', statusVersion: 2, attempt: 0 })
+      expect(current.get(submitting.id)).toMatchObject({
+        status: 'unknown', statusVersion: 3, attempt: 1, connectionId, errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN',
+      })
+      expect(database.read(db => db.all('SELECT state, submission_token FROM gen_task_attempts'))).toEqual([
+        { state: 'unknown', submission_token: 'submission-token' },
+      ])
+      expect(database.read(db => db.all('SELECT task_id, status_version, state FROM gen_task_deliveries ORDER BY status_version'))).toEqual([
+        { task_id: queued.id, status_version: 2, state: 'pending' },
+        { task_id: submitting.id, status_version: 3, state: 'pending' },
+      ])
+      expect(emit).toHaveBeenCalledWith('hua/task/settled', expect.objectContaining({ id: queued.id }), 'queued')
+      expect(emit).toHaveBeenCalledWith('hua/task/settled', expect.objectContaining({ id: submitting.id }), 'submitting')
+      current.dispose()
+      current = new GenTasksService(restored)
+      await new Promise(resolve => setImmediate(resolve))
+      expect(current.create(input).status).toBe('unknown')
+      expect(() => current!.retry(queued.id)).toThrow()
+      expect(submit).not.toHaveBeenCalled()
+      expect(recovered).not.toHaveBeenCalled()
+      current.retry(queued.id, { confirmUnknown: true })
+      await vi.waitFor(() => { expect(submit).toHaveBeenCalledOnce() })
+    } finally {
+      current?.dispose()
+      database.close()
+    }
+  })
 
   it.each(['unchanged', 'default quality', 'price', 'source', 'missing digest'])(
     'checks queued Agent approval after restart with %s', async change => {

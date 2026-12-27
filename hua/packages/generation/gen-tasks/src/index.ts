@@ -22,7 +22,7 @@ import {
   type ProviderStart,
   type ProviderTask,
 } from '@hua/provider-callers'
-import type { HuaDb, SqliteSession } from '@hua/db'
+import { consumeTaskRestore, type HuaDb, type SqliteSession } from '@hua/db'
 import { registerRestartProbe } from '@hua/restart-guard'
 import { MediaError, type ImportOptions, type MediaOwnerScope, type MediaStoreHost } from '@hua/media-store'
 import { canvasProject, type CanvasService } from '@hua/canvas'
@@ -275,6 +275,15 @@ interface Attempt {
   reconciling?: boolean
 }
 
+interface TransitionFields {
+  readonly errorCode?: string | null
+  readonly errorDetail?: string
+  readonly providerTaskId?: string
+  readonly usageJson?: string
+  readonly nextPollAt?: number
+  readonly providerResultJson?: string | null
+}
+
 const TASK_OWNER_ROLE = 'result'
 
 /** Owns task persistence, submission, result import and transient jobs. */
@@ -297,16 +306,28 @@ export class GenTasksService implements GenTasks {
     this.#pollSlots = new PollSlots(this.#config)
     this.#now = dependencies.now ?? Date.now
     this.#token = source => dependencies.createToken?.() ?? (source === 'cloud' ? uuidv7() : randomUUID())
+    const restored: GenTask[] = []
     const pending = dependencies.database.transaction(db => {
       const rows = db.all(
         "SELECT id,status_version,submission_token,draft_json FROM gen_tasks WHERE status IN ('queued','submitting','running','downloading')",
       )
+      // 备份后的提交记录可能已经丢失。标记和状态一起提交，失败时下次启动仍会拦截。
+      if (consumeTaskRestore(db)) {
+        for (const row of rows) {
+          const task = readTask(db, text(row.id), this.#active, dependencies, this.#displayRevision, this.#offline)
+          if (!task) throw new GenTaskError('HUA_TASK_NOT_FOUND')
+          this.#writeTransition(db, task, 'unknown', { errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' })
+          restored.push(task)
+        }
+        return []
+      }
       for (const row of rows) {
         const draft = GenerationTaskDraftSchema.parse(parseJson(row.draft_json))
         inputRefs(dependencies.mediaStore, db, GenTaskIdSchema.parse(row.id), draft, 'ref')
       }
       return rows
     })
+    for (const { id, status } of restored) this.#notify(this.requireTask(id), status)
     for (const row of pending) {
       const id = GenTaskIdSchema.parse(row.id)
       const version = integer(row.status_version)
@@ -1574,20 +1595,20 @@ export class GenTasksService implements GenTasks {
     await this.#download(task.id, task.source === 'cloud' ? outputs : undefined)
   }
 
-  #transition(task: GenTask, to: GenTaskStatus, fields: {
-    readonly errorCode?: string | null; readonly errorDetail?: string; readonly providerTaskId?: string;
-    readonly usageJson?: string; readonly nextPollAt?: number; readonly providerResultJson?: string | null;
-  }): GenTask {
+  #writeTransition(db: SqliteSession, task: GenTask, to: GenTaskStatus, fields: TransitionFields): void {
     const { id, status, attempt } = task
     const now = this.#now()
     const settledAt = isSettled(to) ? now : null
     const token = this.#active.get(id)?.token
-    this.dependencies.database.transaction(db => {
-      updateTaskState(this.dependencies.mediaStore, db, task, to, now, { nextPollAt: null, ...fields, settledAt }, token)
-      if (status !== 'queued') db.run('UPDATE gen_task_attempts SET state=?,settled_at=?,error_code=? WHERE task_id=? AND attempt=?', [
-        to, settledAt, fields.errorCode ?? null, id, attempt,
-      ])
-    })
+    updateTaskState(this.dependencies.mediaStore, db, task, to, now, { nextPollAt: null, ...fields, settledAt }, token)
+    if (status !== 'queued') db.run('UPDATE gen_task_attempts SET state=?,settled_at=?,error_code=? WHERE task_id=? AND attempt=?', [
+      to, settledAt, fields.errorCode ?? null, id, attempt,
+    ])
+  }
+
+  #transition(task: GenTask, to: GenTaskStatus, fields: TransitionFields): GenTask {
+    const { id, status } = task
+    this.dependencies.database.transaction(db => { this.#writeTransition(db, task, to, fields) })
     this.#paused.delete(id)
     if (to !== 'running') this.#stop(id)
     const updated = this.requireTask(id)
