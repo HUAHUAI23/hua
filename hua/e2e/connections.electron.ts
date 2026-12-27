@@ -97,11 +97,16 @@ test('用向导保存的密钥在重启后仍显示已配置', async () => {
   test.setTimeout(150_000)
   await withApp(async ({ page, electron, restart }) => {
     await stubSafeStorage(electron())
+    await page.getByRole('button', { name: /^(New session|新建会话)$/ }).last().click()
+    const draft = page.locator('[data-composer-input][contenteditable=true]')
+    await draft.fill('画一幅雨后山茶花')
     await openModelsSettings(page)
     const dialog = await addImageConnection(page, { vendor: /^Volcengine/, apiKey, name: '验收连接' })
     await closeConnectionResult(dialog)
     await expect(connectionCard(page, '验收连接')).toContainText('••••1234')
 
+    await page.keyboard.press('Escape')
+    await expect(draft).toHaveText('画一幅雨后山茶花')
     const reopened = await restart()
     await stubSafeStorage(electron())
     await openModelsSettings(reopened)

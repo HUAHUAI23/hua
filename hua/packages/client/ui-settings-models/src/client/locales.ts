@@ -4,8 +4,10 @@ import { kitEn, kitZh } from '@hua/ui-kit/client'
 
 /** English copy dictionary (sentence case). */
 export const en = {
+  setupAssistant: 'Set up chat and writing',
+  setupGeneration: 'Set up images and video',
   remoteTitle: 'Remote connection',
-  remoteUnavailable: 'Remote pairing is disabled in this version. Use Hua on this device.',
+  remoteUnavailable: 'Remote pairing is disabled in this version. You can still connect to model providers on this device.',
   extensions: 'Skills and MCP',
   extHelp: 'For Jianying, put the skill folder in the user or project .agents/skills directory or paste instructions here. Add the supplied MCP command or URL, then ask the assistant to read a draft.',
   extTrust: 'Only install services you trust. Local commands run with your permissions. Enter secrets only in the key field, protected by the system keychain.',
@@ -191,7 +193,7 @@ export const en = {
   testKeychain: 'Hua could not read the key from the system keychain.',
   testQuota: 'The account has no balance left. Top it up with the provider.',
   testRateLimited: 'Too many requests. Test again in a moment.',
-  testUnreachable: 'The address cannot be reached. Check the address and your network.',
+  testUnreachable: 'The connection failed or timed out. Check the address and network, then try again.',
   testEndpoint: 'The address is not a model service. Check the address.',
   testUnavailable: 'The service has a problem right now. Test again later.',
   testCancelled: 'The connection changed during the test. Test it again.',
@@ -364,8 +366,10 @@ export type ModelsSettingsLocaleKey = keyof typeof en
 
 /** Chinese copy dictionary. */
 export const zh: Record<ModelsSettingsLocaleKey, string> = {
+  setupAssistant: '设置对话和写作模型',
+  setupGeneration: '设置图片和视频模型',
   remoteTitle: '远程连接',
-  remoteUnavailable: '当前版本未启用远程配对，请在本机使用 Hua。',
+  remoteUnavailable: '当前版本未启用远程配对。你仍可在本机连接模型服务。',
   extensions: '技能与 MCP',
   extHelp: '以剪映为例，按提供方说明将技能包放入用户或项目的 .agents/skills，或在这里粘贴技能说明。使用剪映 MCP 时，添加提供方给出的命令或网址，然后在对话中请助手读取草稿。',
   extTrust: '请只安装你信任的服务。本地命令会以你的权限运行。密钥只填在密钥栏，由系统钥匙串保护。',
@@ -551,7 +555,7 @@ export const zh: Record<ModelsSettingsLocaleKey, string> = {
   testKeychain: '无法从系统钥匙串读取密钥。',
   testQuota: '余额不足，请到服务商处充值。',
   testRateLimited: '请求太频繁，请稍后再测试。',
-  testUnreachable: '地址连不上，请检查地址和网络。',
+  testUnreachable: '连接失败或服务商响应超时，请检查地址和网络后重试。',
   testEndpoint: '这个地址不是模型服务，请检查地址。',
   testUnavailable: '服务商暂时出错，请稍后再测试。',
   testCancelled: '测试时连接有改动，请重新测试。',
