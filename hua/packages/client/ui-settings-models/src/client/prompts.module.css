@@ -1,7 +1,7 @@
 .library, .editor { color: var(--dsw-alias-label-primary); font-size: 14px; }
 .library { container-type: inline-size; }
 .library header, .error { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 16px; }
-.library header p, .intro p, .editor nav span, .status { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 20px; margin: 0; }
+.library header p, .intro p, .editor nav span, .status { color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 20px; margin: 0; }
 .library header p { flex: 1 1 240px; }
 .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 @container (width < 1056px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

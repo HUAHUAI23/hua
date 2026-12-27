@@ -2,6 +2,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
+import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
@@ -16,7 +17,7 @@ import { createPriceFocus } from './price-focus.ts'
 import { createConnectionTests } from './connection-tests.ts'
 import { registerBilling } from './model-billing.tsx'
 import { registerSettingsChrome } from './settings-chrome.tsx'
-import { PromptModulesSettingsSection, type PromptModulesSettingsActions } from './PromptModulesSettingsSection.tsx'
+import { PromptModulesSettingsSection, PromptShortcut, type PromptModulesSettingsActions } from './PromptModulesSettingsSection.tsx'
 import { UsageSettingsSection, type UsageSettingsActions } from './UsageSettingsSection.tsx'
 import type { PromptAbility, PromptFocus } from './prompt-modules-domain.ts'
 import { en, zh, type ModelsSettingsLocaleKey } from './locales.ts'
@@ -126,6 +127,9 @@ declare module '@deepseek-ai/cordis' {
 }
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
+  interface SlotMap {
+    'hua.canvas.prompts': { kind: 'single'; scope: 'root' }
+  }
   interface LocaleNamespaceMap { 'settings.huaModels': ModelsSettingsLocaleKey }
 }
 
@@ -134,9 +138,6 @@ export const HUA_MODELS_SETTINGS_SECTION_ID = 'hua-models'
 
 /** Settings section slot identifier registered in `settings.section` for Usage statistics. */
 export const HUA_USAGE_SETTINGS_SECTION_ID = 'hua-usage'
-
-/** Settings section slot identifier registered in `settings.section` for Chain prompt modules. */
-export const HUA_PROMPTS_SETTINGS_SECTION_ID = 'hua-prompts'
 
 const NS = 'settings.huaModels'
 
@@ -261,7 +262,6 @@ function registerPromptModulesSection(ctx: Context): void {
   const focus = createPriceFocus<PromptFocus>()
   ctx.on('hua/prompts/open', (ability, locale = 'zh-Hans') => {
     focus.request({ ability, locale })
-    ctx.emit('settings/open-section', HUA_PROMPTS_SETTINGS_SECTION_ID)
   })
   const actions: PromptModulesSettingsActions = {
     catalog: (...args) => ctx.remote.promptPacks.catalog(...args).then(unwrap),
@@ -277,11 +277,12 @@ function registerPromptModulesSection(ctx: Context): void {
     replaceModules: (...args) => ctx.remote.promptPacks.replaceModules(...args).then(unwrap),
   }
 
-  ctx.slots.inject('settings.section', () => ctx.slots.register({
-    name: 'settings.section',
-    id: HUA_PROMPTS_SETTINGS_SECTION_ID,
-    order: 17,
-    label: () => t('promptsNav'),
-    inject: () => ({ actions, t, focus, locale: ctx.locale.getLocale().active.startsWith('zh') ? 'zh-Hans' as const : 'en' as const }),
+  const inject = () => ({ actions, t, locale: ctx.locale.getLocale().active.startsWith('zh') ? 'zh-Hans' as const : 'en' as const })
+  ctx.slots.inject('hua.canvas.prompts', () => ctx.slots.register({
+    name: 'hua.canvas.prompts', inject,
   }, PromptModulesSettingsSection))
+  ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+    name: 'shell.overlay', id: 'hua.prompt.shortcut', order: 61,
+    inject: () => ({ ...inject(), focus }),
+  }, PromptShortcut))
 }

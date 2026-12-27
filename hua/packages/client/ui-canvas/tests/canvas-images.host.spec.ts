@@ -55,6 +55,7 @@ describe('ModelSpec parameter validation & reconciliation against real catalog s
     const ui = target.ui!
     const reconciled = reconcileModelParams(previous, ui, target.paramsSchema)
     const params = paramsForMedia({ mediaSlots: { firstFrame: [item] } }, target, reconciled)
+    expect(paramsForMedia({ targetSlot: 'firstFrame' }, target, reconciled)).toEqual(params)
     expect(params).toMatchObject({ ...previous, ratio: 'adaptive' })
     expect(validateModelParams(params, ui, target.paramsSchema).valid).toBe(true)
     expect(() => target.prepareConfig({ params: { prompt, ...params }, media })).not.toThrow()
@@ -107,6 +108,8 @@ describe('ModelSpec parameter validation & reconciliation against real catalog s
       expect(target.prepareConfig({ params: { prompt, ...params }, media })).toMatchObject({ params: { personGeneration: allowed } })
       expect(() => target.prepareConfig({ params: { prompt, ...params, personGeneration: rejected }, media })).toThrow()
     }
+    const incoming = paramsForMedia({ targetSlot: 'referenceImages' }, target, { durationSeconds: 4, personGeneration: 'allow_all' })
+    expect(incoming).toEqual({ durationSeconds: 8 })
     expect(videoMediaRules({}, target.key, true).personGeneration).toBe('allow_adult')
   })
 

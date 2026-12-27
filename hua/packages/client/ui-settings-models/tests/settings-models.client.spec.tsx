@@ -15,7 +15,6 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   HUA_MODELS_SETTINGS_SECTION_ID,
-  HUA_PROMPTS_SETTINGS_SECTION_ID,
   HUA_USAGE_SETTINGS_SECTION_ID,
   ModelsSettingsSection,
   PromptModulesSettingsSection,
@@ -839,11 +838,7 @@ describe('plugin apply', () => {
       UsageSettingsSection,
     )
     expect(registerSlot).toHaveBeenCalledWith(
-      expect.objectContaining({
-        name: 'settings.section',
-        id: HUA_PROMPTS_SETTINGS_SECTION_ID,
-        order: 17,
-      }),
+      expect.objectContaining({ name: 'hua.canvas.prompts' }),
       PromptModulesSettingsSection,
     )
 
@@ -856,7 +851,7 @@ describe('plugin apply', () => {
     )
     const icons = registerSlot.mock.calls.filter(([slot]) => slot.name === 'settings.section.icon')
     expect(icons.map(([slot]) => slot.id)).toEqual([
-      HUA_MODELS_SETTINGS_SECTION_ID, 'hua-generation-models', HUA_USAGE_SETTINGS_SECTION_ID, HUA_PROMPTS_SETTINGS_SECTION_ID, 'hua-extensions',
+      HUA_MODELS_SETTINGS_SECTION_ID, 'hua-generation-models', HUA_USAGE_SETTINGS_SECTION_ID, 'hua-extensions',
     ])
 
     expect(section('hua-extensions')).toMatchObject({ order: 18 })
@@ -889,9 +884,10 @@ describe('plugin apply', () => {
     expect(openSection).toHaveBeenCalledWith('hua-models')
     expect(priceFocus.getSnapshot()).toBe('p/m')
 
-    const promptsEntry = section(HUA_PROMPTS_SETTINGS_SECTION_ID)
+    expect(registerSlot.mock.calls.some(([slot]) => slot.name === 'settings.section' && slot.id === 'hua-prompts')).toBe(false)
+    const promptsEntry = registerSlot.mock.calls.find(([slot]) => slot.name === 'shell.overlay' && slot.id === 'hua.prompt.shortcut')![0]
     ctx.emit('hua/prompts/open', 'storyboard')
-    expect(openSection).toHaveBeenLastCalledWith('hua-prompts')
+    expect(openSection).toHaveBeenCalledTimes(1)
     const { focus } = promptsEntry.inject() as { actions: unknown; focus: PriceFocus<PromptFocus> }
     expect(focus.getSnapshot()).toEqual({ ability: 'storyboard', locale: 'zh-Hans' })
     ctx.emit('hua/prompts/open', 'storyboard', 'en')

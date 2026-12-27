@@ -385,6 +385,11 @@ export type {
 
 const en = {
   ...kitEn,
+  canvasSettings: 'Canvas settings', generationDefaults: 'Generation defaults', promptPackages: 'Prompt packages',
+  generationDefaultsHint: 'Changes apply to new nodes on this canvas. Changing a parameter selects the current model.',
+  defaultImage: 'Image generation', defaultVideo: 'Video generation', followModel: 'Automatic',
+  missingDefault: 'This model is unavailable. New nodes will use the first available model until it reconnects.',
+  defaultsError: 'Could not access canvas settings. Check local storage and try again.',
   cloud_queued: 'Queued',
   cloud_running: 'Generating',
   cloud_cancel_pending: 'Cancelling',
@@ -669,6 +674,11 @@ const en = {
 }
 const zh: Record<keyof typeof en, string> = {
   ...kitZh,
+  canvasSettings: '画布设置', generationDefaults: '生成默认值', promptPackages: '提示词包',
+  generationDefaultsHint: '仅用于这张画布上新建的节点。调整参数后会固定使用当前模型。',
+  defaultImage: '图片生成', defaultVideo: '视频生成', followModel: '自动选择',
+  missingDefault: '所选模型暂不可用，新节点会先使用可用的模型。连接恢复后会继续使用所选模型。',
+  defaultsError: '无法读写画布设置，请检查本地存储后重试',
   cloud_queued: '排队中',
   cloud_running: '生成中',
   cloud_cancel_pending: '取消中',
@@ -1434,7 +1444,10 @@ function register(ctx: Context) {
   const registry = ctx.canvasNodeUi.registry
   ctx.slots.inject('hua.canvas.surface', () => ctx.slots.register({
     name: 'hua.canvas.surface', locale: 'huaFlow',
-    children: { 'hua.canvas.stage': { kind: 'single', scope: 'root' } },
+    children: {
+      'hua.canvas.stage': { kind: 'single', scope: 'root' },
+      'hua.canvas.prompts': { kind: 'single', scope: 'root' },
+    },
     inject: () => ({ actions, images, registry, generation, documents, billing: ctx.get('huaModelBilling') }),
   }, Surface))
 }

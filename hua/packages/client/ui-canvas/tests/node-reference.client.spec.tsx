@@ -360,8 +360,11 @@ it.each(['submit', 'menu'])('binds a draft prompt to asset keys via %s', async e
     fireEvent.click(addButton())
     fireEvent.click(screen.getByRole('menuitem', { name: /^image/ }))
   }
-  await vi.waitFor(() => { expect(updateNode).toHaveBeenCalled() })
-  expect(updateNode.mock.calls[0]?.[2]).toMatchObject({ prompt: '夜晚的@scene_1' })
+  await vi.waitFor(() => { expect(input).toHaveProperty('value', '') })
+  expect(edit).toHaveBeenCalledWith(canvasId, expect.objectContaining({
+    op: 'add_node', node: { nodeType: 'image_generation', title: 'image', prompt: '夜晚的@scene_1' },
+  }))
+  expect(updateNode).not.toHaveBeenCalled()
 })
 
 it('opens the image menu, restores focus on Escape and submits a canvas edit from either entry', async () => {
@@ -382,7 +385,7 @@ it('opens the image menu, restores focus on Escape and submits a canvas edit fro
   expect(document.activeElement).toBe(button)
   fireEvent.click(button)
   await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: /^image/ })) })
-  expect(edit).toHaveBeenCalledWith(canvasId, expect.objectContaining({ op: 'add_image', title: 'image' }))
+  expect(edit).toHaveBeenCalledWith(canvasId, expect.objectContaining({ op: 'add_node', node: { nodeType: 'image_generation', title: 'image' } }))
   expect(screen.queryByText('Node preview')).toBeNull()
   expect(run).not.toHaveBeenCalled()
   const syncBadge = screen.getByRole('status', { name: 'synced' })
