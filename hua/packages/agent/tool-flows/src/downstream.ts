@@ -4,6 +4,12 @@ import { FlowError, type FlowRunView, type NodeRunState } from '@hua/flows'
 import type { NodeId } from '@hua/ids'
 import type { Quote } from './quote.ts'
 
+// Flows 在提交生成任务前拒绝的目标、输入和审批错误。任务创建或回执读取失败时无法确认是否已提交。
+const submissionRejections = new Set<FlowError['code']>([
+  'HUA_FLOW_TARGET_INVALID', 'HUA_FLOW_NO_OUTPUT', 'HUA_FLOW_INPUT_UNSUPPORTED',
+  'HUA_FLOW_INPUT_LIMIT', 'HUA_FLOW_INPUT_CHANGED',
+])
+
 /** 当前会话的下游调用。结束后只保留查询回执。 */
 export interface DownstreamRun {
   view: FlowRunView
@@ -77,6 +83,10 @@ export function followDownstream(
           if (!member) throw new FlowError('HUA_FLOW_RUN_NOT_FOUND')
           states.set(item.id, member)
         } catch (error) {
+          if (error instanceof FlowError && submissionRejections.has(error.code)) {
+            states.set(item.id, { ...node, status: 'failed', errorCode: error.code })
+            continue
+          }
           ctx.logger('hua-tool-flows').warn('下游节点提交未确认', { nodeId: item.id, cause: error })
           states.set(item.id, { ...node, status: 'unknown', errorCode: 'HUA_FLOW_TASK_FAILED' })
         }

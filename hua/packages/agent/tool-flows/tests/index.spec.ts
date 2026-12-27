@@ -1,5 +1,6 @@
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import { FlowError } from '@hua/flows'
 import { openAIImageSpec } from '@hua/generation-openai-images'
 import { newMediaObjectId, newProjectId } from '@hua/ids'
 import { volcengineSeedance20Spec, volcengineSeedreamProSpec } from '@hua/model-catalog'
@@ -470,7 +471,7 @@ it('rejects reachable cycles before dispatch even with an endpoint', async () =>
   expect(() => planRun(cyclic, { nodeId: a, until: b }, true)).toThrow('HUA_FLOW_CYCLE_DETECTED')
 })
 
-it.each(['finish', 'cancel', 'edit', 'failure', 'branches'])('approves one downstream run and handles %s', async scenario => {
+it.each(['finish', 'cancel', 'edit', 'failure', 'branches', 'source change', 'unreadable receipt'])('approves one downstream run and handles %s', async scenario => {
   const { ctx, agent, id, a, b, note, invoke, create, run, jobs } = await setup()
   const { created: { c } } = ctx.canvas.apply(id, [
     { op: 'add_node', tempId: 'c', node: { nodeType: 'image_generation', title: 'C', model: openAIImageSpec.key, prompt: 'C' } },
@@ -509,6 +510,13 @@ it.each(['finish', 'cancel', 'edit', 'failure', 'branches'])('approves one downs
   if (scenario === 'edit') {
     ctx.canvas.apply(id, [{ op: 'update_node', nodeId: b, patch: { nodeType: 'image_generation', prompt: '修改' } }], person)
   }
+  if (scenario === 'source change') {
+    expect(task.source).toBe('byok')
+    useCloudQuotes(ctx)
+  }
+  if (scenario === 'unreadable receipt') {
+    vi.spyOn(ctx.flows, 'status').mockImplementationOnce(() => { throw new FlowError('HUA_FLOW_STORAGE_FAILED') })
+  }
   const resources = [{ ordinal: 0, mediaId: newMediaObjectId(), role: 'output', slot: 'main' }] as const
   ctx.emit('hua/task/settled', {
     ...task, status: scenario === 'failure' ? 'failed' : scenario === 'cancel' ? 'cancelled' : 'succeeded', resources: [...resources],
@@ -521,9 +529,24 @@ it.each(['finish', 'cancel', 'edit', 'failure', 'branches'])('approves one downs
       ctx.emit('hua/task/settled', { ...submission.value, status: 'succeeded', resources: [...resources] })
     }
   }
-  const status = complete ? 'succeeded' : scenario === 'cancel' ? 'cancelled' : 'failed'
-  expect(await invoke({ taskId }, 'check_task')).toMatchObject({ value: { status, progress: { completed: total, total } } })
-  expect(create).toHaveBeenCalledTimes(complete ? total : 1)
+  const resultView = await invoke({ taskId }, 'check_task')
+  if (scenario === 'source change') {
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(ctx.flows.nodeState(id, b)).toBeUndefined()
+    expect(resultView).toMatchObject({ value: {
+      status: 'failed', errorCode: 'HUA_FLOW_INPUT_CHANGED', progress: { completed: 2, total: 2 },
+      nodes: [{ nodeId: a, status: 'succeeded' }, { nodeId: b, status: 'failed', errorCode: 'HUA_FLOW_INPUT_CHANGED' }],
+    } })
+  } else if (scenario === 'unreadable receipt') {
+    expect(resultView).toMatchObject({ value: {
+      status: 'unknown', progress: { completed: 1, total: 2 },
+      nodes: [{ nodeId: a, status: 'succeeded' }, { nodeId: b, status: 'unknown', errorCode: 'HUA_FLOW_TASK_FAILED' }],
+    } })
+  } else {
+    const status = complete ? 'succeeded' : scenario === 'cancel' ? 'cancelled' : 'failed'
+    expect(resultView).toMatchObject({ value: { status, progress: { completed: total, total } } })
+  }
+  expect(create).toHaveBeenCalledTimes(complete || scenario === 'unreadable receipt' ? total : 1)
   expect(ctx.huaUsage.runReservations(agent.session.id)).toEqual([])
   expect(ask).toHaveBeenCalledOnce()
   expect(jobs).toHaveLength(1)
