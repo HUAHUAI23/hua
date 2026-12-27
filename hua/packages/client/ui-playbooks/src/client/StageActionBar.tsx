@@ -5,7 +5,7 @@ import { Button } from '@hua/ui-kit/client'
 import type { Position, ScriptView } from '@hua/playbooks/types'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { formatMessage, type TranslateFn } from './locales.ts'
-import type { PrimaryAction, StepItem } from './progress.ts'
+import type { PrimaryAction } from './progress.ts'
 import styles from './workspace.module.css'
 
 function actionCopy(action: PrimaryAction, view: ScriptView, t: TranslateFn): { readonly label: string, readonly hint: string } {
@@ -43,12 +43,10 @@ function actionCopy(action: PrimaryAction, view: ScriptView, t: TranslateFn): { 
  * @param props - 当前主操作、是否可执行，以及不与主操作竞争的次要操作。
  * @returns 固定在底部的工具条。
  */
-export function StageActionBar({ action, view, step, total, exportButton, notice, busy, disabled, canRewrite, canHandoff, onPrimary, onRewrite, onHandoff, t }: {
+export function StageActionBar({ action, view, exportButton, notice, busy, disabled, canRewrite, canHandoff, onPrimary, onRewrite, onHandoff, t }: {
   readonly exportButton: ReactNode
   readonly action: PrimaryAction
   readonly view: ScriptView
-  readonly step: StepItem | undefined
-  readonly total: number
   /** 暂时不能操作的原因，代替默认说明。 */
   readonly notice: string | undefined
   readonly busy: boolean
@@ -66,7 +64,7 @@ export function StageActionBar({ action, view, step, total, exportButton, notice
   return (
     <footer aria-label={t('barLabel')} className={styles.actionBar} data-action={action.kind} role="toolbar">
       <p className={styles.actionHint}>
-        {step ? <span className={styles.muted}>{formatMessage(t('stepOf'), { current: step.no, total })} · </span> : null}{notice ?? hint}
+        {notice ?? hint}
       </p>
       {exportButton}
       {canRewrite ? <Button disabled={disabled || busy} onClick={onRewrite} variant="ghost">{t('rewrite')}</Button> : null}

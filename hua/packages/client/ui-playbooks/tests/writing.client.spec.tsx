@@ -127,6 +127,27 @@ describe('写作', () => {
     }
   })
 
+  it('空会话列出本阶段步骤，开始对话后收起说明并保留输入', async () => {
+    const { actions, work } = setup()
+    const dock = createConversationDock()
+    render(<PlaybooksWorkspace actions={actions} dock={dock} documentCopy={documentCopy} place={createPlaceStore()}
+      queryClient={createPlaybooksQueryClient()} t={createTranslator('zh')}
+      SessionProvider={({ children }) => <>{children}</>}
+      renderSlot={() => <div><div data-testid="intro-host" /><textarea aria-label="会话" /></div>} />)
+    fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
+    const input = await screen.findByLabelText<HTMLTextAreaElement>('会话')
+    const introHost = screen.getByTestId('intro-host')
+    const target = { element: document.createElement('div'), append: () => true }
+    act(() => { dock.set({ ...target, introHost }) })
+    expect(within(introHost).getAllByRole('listitem').map(item => item.textContent))
+      .toEqual(STAGED_METHOD.stages[0]!.steps.map(step => step.title))
+    fireEvent.change(input, { target: { value: '加入伏笔' } })
+    act(() => { dock.set(target) })
+    expect(screen.queryByTestId('stage-intro')).toBeNull()
+    expect(screen.getByLabelText('会话')).toBe(input)
+    expect(input.value).toBe('加入伏笔')
+  })
+
   it('一次点击开始写作，确认后接着写下一步', async () => {
     const { open, settle, work, playbooks, actions } = setup()
     const run = vi.spyOn(actions, 'run')
@@ -827,14 +848,18 @@ describe('位置与资料', () => {
       { type: 'scene', name: '灯塔', refKey: 'scene-1', description: null },
     ])
     await open()
-    fireEvent.click(button(zh.materials))
-    const dialog = within(await screen.findByRole('dialog', { name: zh.materials }))
-    fireEvent.click(dialog.getByText(zh.episodeStructure))
-    expect(dialog.getByText(/标题 2/)).toBeTruthy()
-    fireEvent.click(await dialog.findByText(zh.characterStage))
-    expect(await dialog.findByText('信使')).toBeTruthy()
-    fireEvent.click(dialog.getByText(zh.storyBible))
-    expect(dialog.getByText('灯塔')).toBeTruthy()
+    fireEvent.click(button(zh.episodeStructure))
+    const episodes = within(await screen.findByRole('dialog', { name: zh.episodeStructure }))
+    expect(episodes.getByText(/标题 2/)).toBeTruthy()
+    expect(episodes.queryByText('信使')).toBeNull()
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    fireEvent.click(await screen.findByRole('button', { name: zh.characterStage }))
+    const people = within(await screen.findByRole('dialog', { name: zh.characterStage }))
+    expect(people.getByText('信使')).toBeTruthy()
+    expect(people.queryByText('灯塔')).toBeNull()
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    fireEvent.click(button(zh.storyBible))
+    expect(within(await screen.findByRole('dialog', { name: zh.storyBible })).getByText('灯塔')).toBeTruthy()
     expect(listStoryAssets).toHaveBeenCalledWith(scope)
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
     fireEvent.click(steps()[0]!)
@@ -855,28 +880,21 @@ describe('位置与资料', () => {
       { type: 'character', name: '阿明', refKey: 'char-1', description: null },
     ])
     await open()
-    fireEvent.click(button(zh.materials))
-    const dialog = within(await screen.findByRole('dialog', { name: zh.materials }))
-    expect(await dialog.findByText(zh.characterStage)).toBeTruthy()
-    expect(dialog.queryByText(zh.episodeStructure)).toBeNull()
-    expect(dialog.queryByText(zh.storyBible)).toBeNull()
+    expect(await screen.findByRole('button', { name: zh.characterStage })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: zh.episodeStructure })).toBeNull()
+    expect(screen.queryByRole('button', { name: zh.storyBible })).toBeNull()
   })
 
   it('方法提及人物但故事资产为空时隐藏两个入口', async () => {
     const { open, actions } = setup()
     const list = vi.spyOn(actions, 'listStoryAssets')
     await open()
-    fireEvent.click(button(zh.materials))
-    const dialog = within(await screen.findByRole('dialog', { name: zh.materials }))
-    await waitFor(() => {
-      expect(list).toHaveBeenCalled()
-      expect(dialog.queryByText(zh.detailLoading)).toBeNull()
-    })
-    expect(dialog.queryByText(zh.characterStage)).toBeNull()
-    expect(dialog.queryByText(zh.storyBible)).toBeNull()
+    await waitFor(() => { expect(list).toHaveBeenCalled() })
+    expect(screen.queryByRole('button', { name: zh.characterStage })).toBeNull()
+    expect(screen.queryByRole('button', { name: zh.storyBible })).toBeNull()
   })
 
-  it('资料与设定列出原文和方法，Esc 关闭', async () => {
+  it('故事资料列出原文和方法，Esc 关闭', async () => {
     const { open, source, scope, openDocuments } = setup()
     await open()
     fireEvent.click(button(zh.materials))

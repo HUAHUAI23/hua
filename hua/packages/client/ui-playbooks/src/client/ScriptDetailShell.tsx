@@ -14,7 +14,7 @@ import { extractPlaybookErrorCode, isSamePlaybookScope, mapPlaybookErrorKey } fr
 import { episodeLabel, formatMessage, type TranslateFn } from './locales.ts'
 import { ManuscriptPanel, type ManuscriptTab } from './ManuscriptPanel.tsx'
 import { CheckpointDialog } from './CheckpointDialog.tsx'
-import { MaterialsDialog } from './MaterialsDialog.tsx'
+import { MaterialEntries } from './MaterialsDialog.tsx'
 import type { PlaceStore } from './place.ts'
 import { primaryAction, samePosition, stepItems } from './progress.ts'
 import { useWritingModels, type PlaybooksActions } from './queries.ts'
@@ -111,7 +111,6 @@ export function ScriptDetailShell({
   const [expanded, setExpanded] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [tab, setTab] = useState<ManuscriptTab>('text')
-  const [materials, setMaterials] = useState(false)
   const [requests, setRequests] = useState<Readonly<Record<string, string>>>({})
   const [handoffFailed, setHandoffFailed] = useState(false)
   const target = useConversationTarget(dock)
@@ -268,8 +267,6 @@ export function ScriptDetailShell({
     openPanel()
     reload()
   })
-  const openMaterials = useCallback(() => { setMaterials(true) }, [])
-  const closeMaterials = useCallback(() => { setMaterials(false) }, [])
   const openSource = useCallback(() => { navigate(null) }, [navigate])
   const openMethod = useHandler(() => { onOpenMethodLibrary(view?.method.id) })
   const openDocument = useHandler(() => {
@@ -325,6 +322,19 @@ export function ScriptDetailShell({
     return <p className={styles.empty} role="alert">{t('canvasUnavailable')}</p>
   }
 
+  const intro = stage && (
+    <div className={styles.intro} data-testid="stage-intro">
+      <section>
+        <h3>{stage.title}</h3>
+        <p>{stage.openingMessage || formatMessage(t('stageIntro'), { stage: stage.title })}</p>
+        <ol>
+          {steps.map(item => <li key={item.position.stepId} aria-current={item.current ? 'step' : undefined}>
+            {item.title}
+          </li>)}
+        </ol>
+      </section>
+    </div>
+  )
   const card = focused && (
     <WritingCard
       disabled={pending || failed || !connected}
@@ -367,7 +377,8 @@ export function ScriptDetailShell({
                 />
               ) : null}
               {stage?.episodic ? <EpisodeActions actions={actions} onUpdated={updateEpisodes} script={view} t={t} /> : null}
-              <Button onClick={openMaterials} variant="ghost">{t('materials')}</Button>
+              <MaterialEntries actions={actions} navigate={navigate} locked={locked} reload={reload}
+                onOpenMethod={openMethod} onOpenSource={openSource} t={t} view={view} />
             </div>
           </>
         ) : null}
@@ -378,6 +389,7 @@ export function ScriptDetailShell({
         {manuscript.saved ? <Button onClick={showHistory} variant="ghost">{t('stepHistory')}</Button> : null}
         {hasManuscript && panel.closed
           ? <Button onClick={openPanel} variant="ghost">{t('openManuscript')}</Button> : null}
+        {step && <span className={styles.stepCount}>{formatMessage(t('stepOf'), { current: step.no, total: steps.length })}</span>}
       </div>
 
       <WorkspaceSplit
@@ -412,9 +424,16 @@ export function ScriptDetailShell({
           {...{ [WRITING_CONVERSATION]: '' }}>
           <div className={styles.conversationBody}>
             <WritingResults value={view && { view, place, t, open: position => { navigate(position); openPanel() } }}>
-              {conversation}
+              {conversation ?? intro}
+              {target?.introHost && createPortal(intro, target.introHost)}
             </WritingResults>
           </div>
+          {!conversation && step?.status === 'done' && focused?.actions.includes('estimate') && (
+            <div className={styles.card}>
+              <textarea aria-label={t('requestLabel')} className={styles.requestInput} rows={2}
+                placeholder={t('requestRewrite')} value={request} onChange={event => { setRequest(event.target.value) }} />
+            </div>
+          )}
           {card && (target ? createPortal(card, target.element) : card)}
         </section>
       </WorkspaceSplit>
@@ -440,9 +459,7 @@ export function ScriptDetailShell({
           onHandoff={handoff}
           onPrimary={runPrimary}
           onRewrite={rewrite}
-          step={step}
           t={t}
-          total={steps.length}
           view={focused}
         />
       ) : (
@@ -453,19 +470,6 @@ export function ScriptDetailShell({
         <CheckpointDialog actions={actions} key={requestKey} latest={manuscript.saved} manuscript={manuscript}
           locked={locked} onClose={closeHistory} onReopened={reopened} reload={reload}
           t={t} title={[stage?.title, step.title].filter(Boolean).join(' · ')} view={focused} />
-      ) : null}
-      {materials && view ? (
-        <MaterialsDialog
-          actions={actions}
-          navigate={navigate}
-          locked={locked}
-          reload={reload}
-          onClose={closeMaterials}
-          onOpenMethod={openMethod}
-          onOpenSource={openSource}
-          t={t}
-          view={view}
-        />
       ) : null}
     </div>
   )

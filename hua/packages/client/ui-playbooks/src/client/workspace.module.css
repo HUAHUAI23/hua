@@ -30,7 +30,7 @@
   margin: 0;
   overflow: hidden;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -46,7 +46,7 @@
   overscroll-behavior-x: contain;
   scrollbar-width: none;
   border-radius: 8px;
-  background: var(--dsw-alias-bg-layer-2);
+  background: var(--dsw-alias-bg-module-platform);
 }
 
 .stage {
@@ -73,7 +73,7 @@
 .stage[aria-current='step'] {
   background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-primary);
-  font-weight: 600;
+  font-weight: 500;
   box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
 }
 
@@ -90,6 +90,7 @@
   font-weight: 500;
 }
 
+.stepCount,
 .stageCount {
   flex: none;
   color: var(--dsw-alias-label-secondary);
@@ -103,6 +104,25 @@
   align-items: center;
   gap: 4px;
   margin-left: auto;
+}
+
+.materialEntry {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.materialEntry:hover {
+  background: var(--dsw-alias-bg-module-platform);
 }
 
 .episode {
@@ -147,13 +167,13 @@
 }
 
 .step:hover:not(:disabled) {
-  background: var(--dsw-alias-bg-layer-2);
+  background: var(--dsw-alias-bg-module-platform);
 }
 
 .step[aria-current='step'] {
-  background: var(--dsw-alias-bg-layer-2);
+  background: var(--dsw-alias-bg-module-platform);
   color: var(--dsw-alias-label-primary);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .stepTitle {
@@ -267,6 +287,45 @@
   width: 100%;
   height: 100%;
 }
+
+.intro {
+  display: flex;
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 16px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+[data-conversation-scroll] > .intro {
+  position: absolute;
+  inset: 0 0 var(--dsh-composer-height, 152px);
+}
+
+.intro section {
+  margin: auto;
+  width: min(100%, 440px);
+}
+
+.intro h3,
+.intro p {
+  text-align: center;
+  margin: 8px 0;
+}
+
+.intro h3 { font-size: 15px; font-weight: 500; }
+.intro p { color: var(--dsw-alias-label-secondary); line-height: 1.6; }
+
+.intro ol {
+  margin: 16px 0 0;
+  padding: 8px 16px 8px 36px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 10px;
+}
+
+.intro li { padding: 7px 4px; }
+.intro li::marker { color: var(--dsw-alias-label-secondary); }
+.intro li[aria-current] { font-weight: 500; }
 
 /* 与内嵌会话的输入框同宽。 */
 .card {
@@ -559,12 +618,6 @@
   overflow-wrap: anywhere;
 }
 
-.materialGroup summary {
-  cursor: pointer;
-  padding: 12px 0 4px;
-  font-weight: 500;
-}
-
 .materialGroup > div { padding: 8px 12px; }
 .materialGroup p { margin: 4px 0; white-space: pre-wrap; }
 
@@ -638,6 +691,9 @@
 }
 
 @container writing (max-width: 900px) {
+  .materialEntry span { display: none; }
+  .headerTools { flex-wrap: wrap; max-width: 55%; justify-content: flex-end; }
+
   .stageCount {
     display: none;
   }

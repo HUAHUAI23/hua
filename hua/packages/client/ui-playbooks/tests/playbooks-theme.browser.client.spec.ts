@@ -105,7 +105,7 @@ const unused = () => { throw new Error('unused') }
 const scope = { kind: 'canvas', id: canvasId }
 const method = builtinSnapshot(scope, 'zh-Hans')
 const stage = method.stages[0]
-const focus = { stageId: stage.id, stepId: stage.steps[0].id, episode: null }
+const focus = { stageId: stage.id, stepId: stage.steps[1].id, episode: null }
 const documentId = uuidv7()
 const source = { documentId: uuidv7(), version: 1 }
 const checkpoint = { id: uuidv7(), kind: 'adopt', seq: 1, position: focus, documentId, version: 1, runId: uuidv7(), inputs: [] }
@@ -159,14 +159,14 @@ const actions = {
   readScript: async () => ({
     ...(await actions.listScripts()).items[0], method, focus, source, checkpoints: [checkpoint],
     stages: method.stages.map((item, i) => ({
-      stageId: item.id, total: item.steps.length, completed: i ? 0 : 1, locked: i > 0, redo: false, batch: null,
+      stageId: item.id, total: item.steps.length, completed: i ? 0 : 2, locked: i > 0, redo: false, batch: null,
       resume: focus, steps: item.steps.map((step, j) => ({
-        position: { stageId: item.id, stepId: step.id, episode: null }, state: i || j > 1 ? 'waiting' : j ? 'ready' : 'done',
+        position: { stageId: item.id, stepId: step.id, episode: null }, state: i || j > 2 ? 'waiting' : j === 2 ? 'ready' : 'done',
       })),
     })),
     episodes: ['夜渡', '旧信', '灯塔', '归途', '风暴', '清晨'].map((title, i) => ({ title, episode: i + 1 })),
     episodeKeys: [1, 2, 3, 4, 5, 6], activeRun: null, waiting: [], changes: [], actions: ['estimate'],
-    following: { position: { ...focus, stepId: stage.steps[1].id }, missing: null },
+    following: { position: { ...focus, stepId: stage.steps[2].id }, missing: null },
   }),
   createScript: unused,
   readMethod: unused,
@@ -298,19 +298,25 @@ describe('PlaybooksWorkspace real theme browser acceptance', () => {
           }
           await page.click('button[aria-label="增大字号"]')
           await page.waitForSelector('button[aria-label="重置字号"]:text-is("14")')
+          await page.waitForSelector('[data-testid="stage-intro"] ol li')
+          expect(await page.evaluate(() => document.querySelectorAll('[data-document-toolbar] button svg').length)).toBe(7)
+          expect(await page.evaluate(() => {
+            const input = document.querySelector<HTMLTextAreaElement>('[data-testid="playbooks-conversation-pane"] textarea')
+            return input !== null && !input.disabled && !input.readOnly && input.clientHeight > 0
+          })).toBe(true)
           await captureWriting('text')
           await page.click('button[aria-label="重置字号"]')
           await page.click('[role="tab"][aria-label="版本"]')
           await page.waitForSelector('text=运行编号')
           await captureWriting('history')
           await page.click('[role="tab"]:text-is("正文")')
-          await page.click('button:text-is("资料与设定")')
-          for (const title of ['分集结构', '人物', '设定集']) await page.click(`summary:text-is("${title}")`)
-          await page.waitForSelector('text=旧港灯塔')
-          await captureWriting('materials')
-          await page.click('summary:text-is("分集结构")')
-          await captureWriting('assets')
-          await page.click('[role="dialog"] button[aria-label="关闭"]')
+          for (const [title, content] of [['分集结构', '夜渡'], ['人物', '林澈'], ['设定集', '旧港灯塔'], ['故事资料', '原文']] as const) {
+            await page.click(`button[aria-label="${title}"]`)
+            await page.waitForSelector(`[role="dialog"] :text("${content}")`, { timeout: 5000 })
+            if (title === '设定集') await captureWriting('assets')
+            if (title === '故事资料') await captureWriting('materials')
+            await page.click('[role="dialog"] button[aria-label="关闭"]')
+          }
         }
         await page.click('[data-testid="script-detail-back"]')
         await page.setViewportSize({ width: 1440, height: 900 })

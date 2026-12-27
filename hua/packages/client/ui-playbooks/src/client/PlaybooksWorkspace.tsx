@@ -310,11 +310,6 @@ function PlaybooksWorkspaceInner({
     setCreateOpen(false)
   }, [])
 
-  const emptyConversation = useCallback(
-    () => <div className={styles.conversationEmpty}>{t('conversationEmpty')}</div>,
-    [t],
-  )
-
   const scopeError = canvasesQuery.isError ? (
     <div className={styles.stateBox} data-testid="playbooks-scope-error" role="alert">
       <p className={styles.stateTitle}>{t('scopeError')}</p>
@@ -332,15 +327,11 @@ function PlaybooksWorkspaceInner({
     <p className={styles.conversationEmpty} role="status">{t('conversationRestoring')}</p>
   ) : sessionError ? (
     <p className={styles.conversationEmpty} role="alert">{t('conversationError')}</p>
-  ) : SessionProvider && renderSlot ? (
-    <SessionProvider empty={emptyConversation} session={activeSession ?? undefined}>
+  ) : activeSession && SessionProvider && renderSlot ? (
+    <SessionProvider session={activeSession}>
       {renderSlot('hua.playbooks.conversation', {})}
     </SessionProvider>
-  ) : (
-    <div className={styles.conversationEmpty} data-session-id={activeSession?.sessionId ?? ''}>
-      {t('conversationEmpty')}
-    </div>
-  )
+  ) : null
   // 打开的作品自带顶栏。
   const working = view === 'script' && activeScope !== undefined && openedScript !== undefined && !canvasesQuery.isError
 
