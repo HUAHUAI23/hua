@@ -4,6 +4,8 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { selectPackagedCloud, writePackagedCloud } from '../scripts/prepare-cloud-environment.ts'
+import { CLOUD_RESOURCE, readPackagedCloud } from '../src/cloud-environment.ts'
 import { ClientReleaseSource } from '../src/client-release.ts'
 import { UpdateState } from '../src/update-state.ts'
 
@@ -18,6 +20,7 @@ const sample = {
 const { privateKey, publicKey } = generateKeyPairSync('ed25519')
 const cloud = {
   environment: 'staging', schemaVersion: 1, apiBaseUrl: 'https://api.example.test/base/',
+  downloadPageUrl: 'https://www.example.test/download',
   gatewayBaseUrl: 'https://gateway.example.test', entitlementPublicKeys: [],
   catalogPublicKeys: [
     { kid: sample.kid, x: 'YkxrWEbL6nPM7SE_xb28SVa0pl6xrbofz6VIawXhHxU' },
@@ -51,6 +54,11 @@ afterEach(async () => {
 })
 
 it('shares one anonymous request and accepts the fake platform signature', async () => {
+  const packaged = selectPackagedCloud({ unsigned: true, skipNotarization: false, cloud: 'staging' }, undefined, {
+    staging: { ...cloud, entitlementPublicKeys: [{ kid: 'entitlement', x: 'E'.repeat(43) }] },
+  })
+  writePackagedCloud(join(dir, CLOUD_RESOURCE), packaged)
+  source = new ClientReleaseSource(await readPackagedCloud(dir), target, state)
   request.mockResolvedValueOnce(Response.json(sample))
   const result = source.check(signal)
   expect(source.check(signal)).toBe(result)

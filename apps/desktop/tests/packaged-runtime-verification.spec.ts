@@ -1,8 +1,10 @@
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import type { PackagedCloud } from '../src/cloud-environment.ts'
 
 const { readPackagedCloud, verifyDesktopRuntime, verifyFfmpegResources } = vi.hoisted(() => ({
-  readPackagedCloud: vi.fn<(resources: string) => Promise<void>>(async () => undefined),
+  readPackagedCloud: vi.fn<(resources: string) => Promise<PackagedCloud>>()
+    .mockResolvedValue({ schemaVersion: 1, environment: 'none' }),
   verifyFfmpegResources: vi.fn<(root: string, platform: string) => Promise<void>>(async () => undefined),
   verifyDesktopRuntime: vi.fn<(root: string, expected: string) => Promise<void>>(async () => undefined),
 }))
@@ -26,7 +28,13 @@ const ENVIRONMENT = {
   DOWNLOAD_TEST_RELEASE_ID: '0123456789abcdef0123456789abcdef',
 }
 
-const CONTEXT = { appOutDir: 'out', packager: { getResourcesDir: () => 'out/resources' } }
+const CONTEXT = {
+  appOutDir: 'out',
+  packager: {
+    appInfo: { updaterCacheDirName: 'hua-updater' },
+    getResourcesDir: () => 'out/resources',
+  },
+}
 
 /**
  * Run the packaging hook that verifies the bundled runtime.

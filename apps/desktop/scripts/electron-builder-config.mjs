@@ -20,26 +20,33 @@ import {
   resolveWindowsUpdatePublisher,
   scrubWindowsSigningEnvironment,
 } from './windows-sign.mjs'
-import {
-  resolveDesktopAutoUpdateConfig,
-  resolveDesktopUpdateChannel,
-} from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
+import { resolveDesktopUpdateChannel } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
 import { resolveDesktopBuildCommit } from './desktop-build-commit.mjs'
 import { resolveDesktopBuildVersion } from './desktop-build-version.mjs'
-import { resolveDesktopPolicyEnvironment } from './desktop-policy-environment.mjs'
 import { desktopArtifactOutput, desktopTargetBuildPaths, resolveDesktopBuildTarget } from './desktop-build-paths.mjs'
 import { installWindowsDirectoryInstaller } from './windows-directory-installer.mjs'
 import { preserveWindowsRuntimeSignature, signWindowsCode } from './windows-runtime-signature.mjs'
 import { prepareWindowsAsarUnpack, verifyWindowsAsarUnpack } from './windows-asar-unpack.mjs'
 import { recordPackagingEvent } from './packaging-run.mjs'
-import {
-  resolveMacOSAppUpdateFeed,
-  verifyMacOSAppUpdateConfig,
-  writeMacOSAppUpdateConfig,
-} from './macos-app-update-config.mjs'
+import { writeMacOSAppUpdateConfig as writeAppUpdateConfig } from './macos-app-update-config.mjs'
 
 const brand = JSON.parse(readFileSync(new URL('../../../hua/brand/brand.json', import.meta.url), 'utf8'))
 const brandAsset = key => fileURLToPath(new URL(`../../../${brand.assets[key]}`, import.meta.url))
+
+/**
+ * Supply electron-updater's cache directory for signed and unsigned Windows packages.
+ * @param {string} resourcesDir - Assembled application resources.
+ * @param {import('../src/cloud-environment.ts').PackagedCloud} cloud - Validated packaged settings.
+ * @param {boolean} enabled - Product update switch.
+ * @param {'stable' | 'nightly' | 'develop'} channel - Selected build channel.
+ * @param {string} cacheDirectory - Cache directory name from electron-builder.
+ * @returns {Promise<void>} Resolves after any required configuration is written.
+ */
+export async function writeWindowsUpdateConfig(resourcesDir, cloud, enabled, channel, cacheDirectory) {
+  if (!enabled || cloud.environment === 'none') return
+  if (channel === 'develop') throw new Error('desktop package: Hua updates require stable or nightly')
+  await writeAppUpdateConfig(resourcesDir, { publicUrl: cloud.apiBaseUrl, channel }, cacheDirectory)
+}
 
 /**
  * Create electron-builder configuration from one release environment.
@@ -70,7 +77,7 @@ export function createElectronBuilderConfig(
   if (skipNotarization && (unsigned || resolvedPlatform !== 'darwin')) throw new Error('Skipping notarization requires a signed macOS build')
   const packagesMacOS = targetPlatform === 'darwin' || (targetPlatform === undefined && hostPlatform === 'darwin')
   const packagesWindows = resolvedPlatform === 'win32'
-  const policy = !brand.updatesEnabled || (packagesMacOS && unsigned) ? undefined : resolveDesktopPolicyEnvironment(env)
+  const channel = resolveDesktopUpdateChannel(env)
   if (resolvedPlatform === 'win32') installWindowsDirectoryInstaller()
   const macOSSigning = packagesMacOS && !unsigned ? resolveMacOSSigningEnvironment(env) : undefined
   if (packagesMacOS && !unsigned && !skipNotarization) resolveMacOSNotarizationEnvironment(env)
@@ -107,7 +114,6 @@ export function createElectronBuilderConfig(
   if (windowsSigner !== undefined) {
     installWindowsNsisBootstrapSigner({ sign: windowsSigner })
   }
-  const update = unsigned || !brand.updatesEnabled ? undefined : resolveDesktopAutoUpdateConfig(env, resolvedPlatform, resolvedArch)
   if (preparedRuntime !== undefined) buildPaths.dsh = preparedRuntime
   // electron-builder merges extraMetadata into the packaged manifest, so a build version here reaches
   // the artifact names, the update feed, and the installed app.getVersion() the updater compares against.
@@ -119,8 +125,7 @@ export function createElectronBuilderConfig(
     protocols: [{ name: brand.productName, schemes: [brand.protocol] }],
     extraMetadata: {
       dshDesktopAppId: appId,
-      dshDesktopUpdateChannel: update?.channel ?? resolveDesktopUpdateChannel(env),
-      ...(policy === undefined ? {} : { dshMandatoryUpdatePolicy: policy }),
+      dshDesktopUpdateChannel: channel,
       ...buildVersion === productVersion ? {} : { version: buildVersion },
       ...packaged === undefined ? {} : { dshBuildCommit: packaged.commit, dshBuildDirty: packaged.dirty },
     },
@@ -214,23 +219,19 @@ export function createElectronBuilderConfig(
         primaryRuntimeDestination = join(context.appOutDir, 'resources', 'runtime', 'primary-runtime')
         dshDestination = join(context.appOutDir, 'resources', 'app.asar.unpacked', 'dsh')
       }
-      if (policy === undefined) return
-      const { resolveDesktopPolicyConfig } = await import('../lib/types/mandatory-update-policy.js')
-      resolveDesktopPolicyConfig(policy)
     },
     afterPack: async context => {
       const { verifyDesktopRuntime } = await import('../lib/types/runtime-tree.js')
       const resourcesDir = context.packager.getResourcesDir(context.appOutDir)
-      if (resolvedPlatform === 'darwin' && update !== undefined) {
-        await writeMacOSAppUpdateConfig(resourcesDir, resolveMacOSAppUpdateFeed(context.packager.config.publish),
-          context.packager.appInfo.updaterCacheDirName)
-      }
       await verifyDesktopRuntime(buildPaths.dsh, productVersion, { platform: resolvedPlatform, arch: resolvedArch })
       const { verifyFfmpegResources } = await import('../lib/types/ffmpeg-resources.js')
       await verifyFfmpegResources(join(resourcesDir, ffmpegResources), resolvedPlatform)
       // electron-builder only warns about a missing extra resource.
       const { readPackagedCloud } = await import('../lib/types/cloud-environment.js')
-      await readPackagedCloud(resourcesDir)
+      const cloud = await readPackagedCloud(resourcesDir)
+      if (packagesWindows && resolvedArch === 'x64') {
+        await writeWindowsUpdateConfig(resourcesDir, cloud, brand.updatesEnabled, channel, context.packager.appInfo.updaterCacheDirName)
+      }
       // Unsigned Windows builds skip electron-builder's afterSign hook.
       if (packagesWindows && unsigned) await verifyWindowsAsarUnpack(buildPaths.dsh, resourcesDir, windowsCode)
     },
@@ -249,11 +250,6 @@ export function createElectronBuilderConfig(
         await verifyFfmpegResources(ffmpegRoot, resolvedPlatform)
       }
       if (context.electronPlatformName !== 'darwin' || unsigned) return
-      const appPath = join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`)
-      if (update !== undefined) {
-        await verifyMacOSAppUpdateConfig(appPath, resolveMacOSAppUpdateFeed(context.packager.config.publish),
-          context.packager.appInfo.updaterCacheDirName)
-      }
       verifyMacOSSignatureAfterSign(context, macOSSigning ?? resolveMacOSSigningEnvironment(env))
     },
     artifactBuildCompleted: artifact => {
@@ -295,6 +291,7 @@ export function createElectronBuilderConfig(
       differentialPackage: true,
     },
     detectUpdateChannel: false,
-    publish: update === undefined ? null : [{ provider: 'generic', url: update.publicUrl, channel: update.channel }],
+    // The signed manifest supplies the installer URL. Keep electron-builder from generating a second feed.
+    publish: null,
   }
 }
