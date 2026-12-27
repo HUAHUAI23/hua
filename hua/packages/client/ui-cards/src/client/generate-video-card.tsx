@@ -263,6 +263,7 @@ export function GenerateVideoCard({ meta, callId, t, actions }: GenerateVideoCar
         canvasId: task.canvasId,
         nodeId: task.nodeId,
         taskId: task.taskId,
+        ...(task.cloudDisplay?.phase === 'download_failed' && { downloadOnly: true }),
         ...(confirmUnknown ? { confirmUnknown: true } : {}),
       })
       const merged = actions.tasks.apply(updated)
@@ -317,6 +318,9 @@ export function GenerateVideoCard({ meta, callId, t, actions }: GenerateVideoCar
   }
 
   const estimateText = formatGenerationCost(task.estimate, task.actualAmount, t)
+  const cloud = task.cloudDisplay
+  const phase = cloud?.phase
+  const hint = cloud?.pause ?? (phase === 'succeeded' || phase === 'cancelled' || phase === 'failed' || phase === 'unknown' ? undefined : phase)
   const sourceText = task.source === 'cloud' ? t('sourceCloud') : task.source === 'byok' ? t('sourceByok') : ''
   const detailText = sourceText ? `${estimateText} · ${sourceText}` : estimateText
   const errorKey = (task.errorCode && ERROR_KEYS[task.errorCode]) || 'errorGeneric'
@@ -324,16 +328,17 @@ export function GenerateVideoCard({ meta, callId, t, actions }: GenerateVideoCar
 
   return <section className={css.card} data-task-id={task.taskId} data-task-status={task.status} data-card-kind="video">
     <header>
-      <strong>{t('generateVideo')} · {t(STATUS_KEYS[task.status])}</strong>
-      <small title={callId}>{t('agent')}</small>
+      <strong>{t('generateVideo')} · {cloud ? t(`cloud_${cloud.phase}`) : t(STATUS_KEYS[task.status])}</strong>
+      <small>{t('agent')}</small>
     </header>
+    {hint && <p role="status">{t(`cloudHint_${hint}`)}</p>}
     <div>
       <span>{task.modelName}<small>{detailText}</small></span>
       <button type="button" disabled={locating} onClick={() => { void locate() }}>
         {t(locating ? 'locating' : 'locate')}
       </button>
     </div>
-    {activeStage >= 0 && (
+    {activeStage >= 0 && !cloud?.pause && cloud?.phase !== 'cancel_pending' && cloud?.phase !== 'reconciling' && (
       <ol className={css.stageTrack} aria-label={t('generateVideo')}>
         {VIDEO_STAGES.map((stage, index) => {
           const state = index < activeStage || (task.status === 'succeeded' && index === activeStage)
@@ -364,7 +369,7 @@ export function GenerateVideoCard({ meta, callId, t, actions }: GenerateVideoCar
             if (failed) {
               return <div key={item.id} className={css.thumbFallback}>
                 <span>{t('videoCoverUnavailable')}</span>
-                <code className={css.mediaId}>{item.id}</code>
+                {task.source !== 'cloud' && <code className={css.mediaId}>{item.id}</code>}
                 <button type="button" onClick={() => { retryCover(item.id) }}>{t('retryThumb')}</button>
               </div>
             }
@@ -404,7 +409,7 @@ export function GenerateVideoCard({ meta, callId, t, actions }: GenerateVideoCar
           : task.mediaIds.map(id => (
             <div key={id} className={css.thumbFallback}>
               <span>{t('videoCoverUnavailable')}</span>
-              <code className={css.mediaId}>{id}</code>
+              {task.source !== 'cloud' && <code className={css.mediaId}>{id}</code>}
               <button type="button" onClick={refresh}>{t('retryThumb')}</button>
             </div>
           ))}
@@ -428,11 +433,11 @@ export function GenerateVideoCard({ meta, callId, t, actions }: GenerateVideoCar
       </button>
       <video controls poster={viewer.thumbUrl} src={viewer.fullUrl} />
     </dialog>}
-    {task.status === 'failed' && <p role="alert">{t(errorKey)}</p>}
+    {task.status === 'failed' && (!cloud || cloud.phase === 'failed') && <p role="alert">{t(errorKey)}</p>}
     {task.status === 'cancelled' && task.errorCode === 'HUA_TASK_CANCEL_UNCONFIRMED' && (
       <p role="status">{t('errorCancelUnconfirmed')}</p>
     )}
-    {task.status === 'unknown' && <>
+    {task.status === 'unknown' && !cloud?.pause && <>
       <p role="status">{t('unknownHint')}</p>
       <label className={css.confirm}>
         <input
@@ -450,17 +455,17 @@ export function GenerateVideoCard({ meta, callId, t, actions }: GenerateVideoCar
       <button type="button" onClick={refresh}>{t('refreshTask')}</button>
     </div>}
     {locateUnavailable && <p role="status">{t('unavailable')}</p>}
-    {isInProgressStatus(task.status) && actions.cancelTask && <footer>
+    {isInProgressStatus(task.status) && (!cloud || (!cloud.pause && (cloud.phase === 'queued' || cloud.phase === 'running'))) && actions.cancelTask && <footer>
       <button type="button" disabled={cancelling} onClick={() => { void handleCancel() }}>
         {t(cancelling ? 'cancellingTask' : 'cancelTask')}
       </button>
     </footer>}
-    {task.status === 'failed' && <footer>
+    {task.status === 'failed' && !cloud?.pause && cloud?.phase !== 'expired' && <footer>
       <button type="button" disabled={retrying} onClick={() => { void handleRetry(false) }}>
-        {t(retrying ? 'retrying' : 'retry')}
+        {t(retrying ? 'retrying' : cloud?.phase === 'download_failed' ? 'retrieveAgain' : 'retry')}
       </button>
     </footer>}
-    {task.status === 'unknown' && <footer>
+    {task.status === 'unknown' && !cloud?.pause && <footer>
       <button type="button" disabled={retrying || !confirmedUnknown} onClick={() => { void handleRetry(true) }}>
         {t(retrying ? 'retrying' : 'confirmRetry')}
       </button>

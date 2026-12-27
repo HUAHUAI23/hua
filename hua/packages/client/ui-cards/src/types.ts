@@ -16,6 +16,7 @@ export interface CardTaskTarget {
 
 /** Retry request for a failed or user-confirmed unknown generation task. */
 export interface CardTaskRetryTarget extends CardTaskTarget {
+  readonly downloadOnly?: boolean
   readonly confirmUnknown?: boolean
 }
 
@@ -32,6 +33,7 @@ export interface CardTaskSnapshot {
   readonly taskId: GenTaskId
   readonly status: GenTaskStatus
   readonly statusVersion: number
+  readonly cloudDisplay?: import('@hua/gen-tasks').CloudTaskDisplay
   readonly errorCode?: string
   readonly source?: CardTaskSource
   readonly media: readonly CardTaskMedia[]

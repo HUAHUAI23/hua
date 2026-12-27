@@ -55,9 +55,10 @@ export class CardTasksRemote extends TypertRemoteService {
     if (!current || !matchesTarget(current, parsed)) {
       throw new GenTaskError('HUA_TASK_NOT_FOUND')
     }
+    if (current.cloudDisplay?.phase === 'expired') throw new GenTaskError('HUA_TASK_RESULT_EXPIRED')
     const updated = this.ctx.genTasks.retry(
       parsed.taskId,
-      target.confirmUnknown === true ? { confirmUnknown: true } : undefined,
+      target.downloadOnly === true ? { downloadOnly: true } : target.confirmUnknown === true ? { confirmUnknown: true } : undefined,
     )
     return this.project(updated)
   }
@@ -74,7 +75,12 @@ export class CardTasksRemote extends TypertRemoteService {
     if (!current || !matchesTarget(current, parsed)) {
       throw new GenTaskError('HUA_TASK_NOT_FOUND')
     }
-    await this.ctx.genTasks.cancel(parsed.taskId)
+    try {
+      await this.ctx.genTasks.cancel(parsed.taskId)
+    } catch (error) {
+      // The cloud attempt still has a durable cancellation intent while confirmation is pending.
+      if (current.source !== 'cloud' || !(error instanceof GenTaskError) || error.code !== 'HUA_TASK_CANCEL_UNCONFIRMED') throw error
+    }
     const updated = this.ctx.genTasks.get(parsed.taskId)
     if (!updated || !matchesTarget(updated, parsed)) {
       throw new GenTaskError('HUA_TASK_NOT_FOUND')
@@ -341,6 +347,7 @@ export class CardTasksRemote extends TypertRemoteService {
       ...(task.actualAmount !== undefined && { actualAmount: task.actualAmount }),
       ...(task.errorCode ? { errorCode: task.errorCode } : {}),
       source: task.source,
+      ...(task.cloudDisplay && { cloudDisplay: task.cloudDisplay }),
       media,
     }
   }

@@ -187,6 +187,52 @@ it('replays a recorded composition result without task or model services', async
   expect(write).not.toHaveBeenCalled()
 })
 
+it('replays cloud phases and account pauses on recorded image cards without submitting or downloading', async () => {
+  stubDomApis()
+  const write = vi.fn()
+  const scenarios = [
+    ['queued', 'queued', undefined, 'Queued'],
+    ['running', 'running', undefined, 'Generating'],
+    ['running', 'cancel_pending', undefined, 'Cancelling'],
+    ['running', 'reconciling', undefined, 'Checking charges'],
+    ['downloading', 'downloading', undefined, 'Retrieving result'],
+    ['failed', 'expired', undefined, 'Result expired'],
+    ['failed', 'download_failed', undefined, 'Retry retrieval'],
+    ['running', 'running', 'offline', 'Offline. Reconnect'],
+    ['downloading', 'downloading', 'signed_out', 'Signed out.'],
+    ['failed', 'download_failed', 'account_mismatch', 'Account changed.'],
+  ] as const
+  for (let offset = 0; offset < scenarios.length; offset += 4) {
+    const batch = scenarios.slice(offset, offset + 4)
+    const get = async ({ taskId }: CardTaskTarget) => {
+      const scenario = batch[Number(taskId.slice(-1)) - 1]
+      if (!scenario) return { ok: true, value: null }
+      const [status, phase, pause] = scenario
+      const value: CardTaskSnapshot = {
+        taskId, source: 'cloud', status, statusVersion: 10, media: [],
+        cloudDisplay: { phase, revision: 1, ...(pause && { pause }) },
+        ...(status === 'failed' && { errorCode: phase === 'expired' ? 'HUA_TASK_RESULT_EXPIRED' : 'HUA_TASK_DOWNLOAD_FAILED' }),
+      }
+      return { ok: true, value }
+    }
+    const { runtime, view } = await mountReplay('generate-image.session.v4.jsonl', `cloud-cards-${offset}`, {
+      canvas: { apply: write }, cardTasks: { get, retry: write, cancel: write, watch: async function* (_target: CardTaskTarget, signal: AbortSignal) {
+        if (!signal.aborted) await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+      } },
+      genTasks: { create: write },
+    })
+    onTestFinished(() => runtime.dispose())
+    await waitFor(() => {
+      for (const [index, [, , , text]] of batch.entries()) {
+        const card = view.container.querySelector(`[data-task-id$="000${index + 1}"]`)
+        expect(card?.textContent).toContain(text)
+        expect(card?.textContent).not.toMatch(/HUA_|01a28100|https?:/)
+      }
+    })
+  }
+  expect(write).not.toHaveBeenCalled()
+})
+
 it('cold-recovers generate_image cards from Session events and ctx.remote without writes', async () => {
   stubDomApis()
   const mediaId = '01a28100-0000-7000-8000-000000000099'

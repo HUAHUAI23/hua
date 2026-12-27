@@ -153,7 +153,8 @@ export function mergeTaskUpdate(
   incoming: TaskQueueItem,
 ): TaskQueueItem[] {
   const existing = current.find(item => item.taskId === incoming.taskId)
-  if (existing && incoming.statusVersion < existing.statusVersion) {
+  if (existing && (incoming.statusVersion < existing.statusVersion
+    || (incoming.statusVersion === existing.statusVersion && (incoming.cloudDisplay?.revision ?? 0) < (existing.cloudDisplay?.revision ?? 0)))) {
     return [...current]
   }
   const next = existing

@@ -18,6 +18,7 @@ export interface ProjectedTask {
   readonly status: GenTaskStatus
   readonly statusVersion: number
   readonly fromHost: boolean
+  readonly cloudDisplay?: CardTaskSnapshot['cloudDisplay']
   readonly errorCode?: string
   readonly source?: CardTaskSource
   readonly mediaIds: readonly MediaObjectId[]
@@ -57,7 +58,8 @@ export function initialTaskProjection(meta: GenerationTaskPresentation): Project
 export function mergeTaskSnapshot(current: ProjectedTask, incoming: CardTaskSnapshot): ProjectedTask {
   if (incoming.taskId !== current.taskId) return current
   if (incoming.statusVersion < current.statusVersion) return current
-  if (incoming.statusVersion === current.statusVersion && current.fromHost) return current
+  if (incoming.statusVersion === current.statusVersion && current.fromHost
+    && (incoming.cloudDisplay?.revision ?? 0) <= (current.cloudDisplay?.revision ?? 0)) return current
   const mediaIds = incoming.media.length > 0
     ? incoming.media.map(item => item.id)
     : incoming.status === 'succeeded'
@@ -75,6 +77,7 @@ export function mergeTaskSnapshot(current: ProjectedTask, incoming: CardTaskSnap
     status: incoming.status,
     statusVersion: incoming.statusVersion,
     fromHost: true,
+    ...(incoming.cloudDisplay && { cloudDisplay: incoming.cloudDisplay }),
     ...(incoming.errorCode === undefined ? {} : { errorCode: incoming.errorCode }),
     ...(source === undefined ? {} : { source }),
     mediaIds,

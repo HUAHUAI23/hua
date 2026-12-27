@@ -274,6 +274,25 @@ describe('GenerateImageCard', () => {
     expect(view.getByText(en.unavailable)).toBeTruthy()
   })
 
+  it('orders cloud updates within one status version and requests retrieval only', async () => {
+    const { props, actions, taskId, emitSnapshot } = fixture('zh')
+    const view = render(<Card {...props as ComponentProps<typeof Card>} />)
+    await act(async () => {})
+    const snapshot = { taskId, source: 'cloud', status: 'running', statusVersion: 3, media: [] } as const
+    act(() => {
+      emitSnapshot({ ...snapshot, cloudDisplay: { phase: 'cancel_pending', revision: 1 } })
+      emitSnapshot({ ...snapshot, cloudDisplay: { phase: 'reconciling', revision: 2 } })
+      emitSnapshot({ ...snapshot, cloudDisplay: { phase: 'running', revision: 1 } })
+    })
+    expect(view.container.textContent).toContain(zh.cloud_reconciling)
+    act(() => { emitSnapshot({ ...snapshot, status: 'failed', statusVersion: 4, cloudDisplay: { phase: 'expired', revision: 3 } }) })
+    expect(view.queryByText(zh.retry)).toBeNull()
+    act(() => { emitSnapshot({ ...snapshot, status: 'failed', statusVersion: 5, cloudDisplay: { phase: 'download_failed', revision: 4 } }) })
+    fireEvent.click(view.getByText(zh.retrieveAgain))
+    await act(async () => {})
+    expect(actions.retryTask).toHaveBeenCalledWith(expect.objectContaining({ taskId, downloadOnly: true }))
+  })
+
   it('shows stable i18n error summary on failed state and submits retry on click', async () => {
     const { props, actions, canvasId, nodeId, taskId } = fixture('zh')
     actions.getTask.mockResolvedValueOnce({

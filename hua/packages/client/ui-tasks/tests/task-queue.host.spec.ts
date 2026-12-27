@@ -106,6 +106,9 @@ describe('TaskQueueRemote (Host)', () => {
     })
     const newer = createTask({
       model: 'volcengine/seedance-1.0-pro',
+      source: 'cloud',
+      cloudDisplay: { phase: 'reconciling', revision: 2 },
+      errorDetail: 'https://cdn.example.test/?signature=must-not-leak',
       status: 'running',
       createdAt: 3_000,
       updatedAt: 5_000,
@@ -114,6 +117,8 @@ describe('TaskQueueRemote (Host)', () => {
 
     const result = remote.list({ limit: 500 })
     expect(result.map(item => item.taskId)).toEqual([newer.id, older.id])
+    expect(result[0]?.cloudDisplay).toEqual(newer.cloudDisplay)
+    expect(result[0]).not.toHaveProperty('errorDetail')
     expect(result[1]?.media).toEqual([
       { id: mediaFirst, thumbUrl: `/hua/media/${mediaFirst}?v=thumb`, fullUrl: `/hua/media/${mediaFirst}` },
       { id: mediaSecond, thumbUrl: `/hua/media/${mediaSecond}?v=thumb`, fullUrl: `/hua/media/${mediaSecond}` },

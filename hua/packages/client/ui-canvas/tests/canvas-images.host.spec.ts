@@ -670,7 +670,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
 
     // Snapshot preserves skipped and enriches running -> submitting from genTasks.
     expect(host.nodeRunStates({ canvasId })).toEqual([
-      { nodeId: nodeA, runId, status: 'submitting', createdAt: 1_000, updatedAt: 1_100 },
+      { nodeId: nodeA, runId, byok: true, status: 'submitting', createdAt: 1_000, updatedAt: 1_100 },
       {
         nodeId: nodeB,
         runId,
@@ -865,10 +865,10 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     // Snapshot projection preserves specific TSK error codes under HUA_FLOW_TASK_FAILED
     // while keeping independent FLW errors such as HUA_FLOW_STORAGE_FAILED.
     expect(host.nodeRunStates({ canvasId })).toEqual([
-      { nodeId: nodeDownload, runId, status: 'failed', errorCode: 'HUA_TASK_DOWNLOAD_FAILED', createdAt: 1_000, updatedAt: 1_150 },
-      { nodeId: nodeExpired, runId, status: 'failed', errorCode: 'HUA_TASK_RESULT_EXPIRED', createdAt: 1_000, updatedAt: 1_250 },
-      { nodeId: nodeTimeout, runId, status: 'failed', errorCode: 'HUA_TASK_DEADLINE_EXCEEDED', createdAt: 1_000, updatedAt: 1_350 },
-      { nodeId: nodeStorage, runId, status: 'failed', errorCode: 'HUA_FLOW_STORAGE_FAILED', createdAt: 1_000, updatedAt: 1_450 },
+      { nodeId: nodeDownload, runId, byok: true, status: 'failed', errorCode: 'HUA_TASK_DOWNLOAD_FAILED', createdAt: 1_000, updatedAt: 1_150 },
+      { nodeId: nodeExpired, runId, byok: true, status: 'failed', errorCode: 'HUA_TASK_RESULT_EXPIRED', createdAt: 1_000, updatedAt: 1_250 },
+      { nodeId: nodeTimeout, runId, byok: true, status: 'failed', errorCode: 'HUA_TASK_DEADLINE_EXCEEDED', createdAt: 1_000, updatedAt: 1_350 },
+      { nodeId: nodeStorage, runId, byok: true, status: 'failed', errorCode: 'HUA_FLOW_STORAGE_FAILED', createdAt: 1_000, updatedAt: 1_450 },
     ])
 
     // Live stream projection matches the snapshot for all FLW + TSK combinations.
@@ -1021,7 +1021,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
 
     // Initial snapshot surfaces HUA_TASK_DOWNLOAD_FAILED instead of generic HUA_FLOW_TASK_FAILED.
     expect(host.nodeRunStates({ canvasId })).toEqual([
-      { nodeId, runId, status: 'failed', errorCode: 'HUA_TASK_DOWNLOAD_FAILED', createdAt: 1_000, updatedAt: 1_250 },
+      { nodeId, runId, byok: true, status: 'failed', errorCode: 'HUA_TASK_DOWNLOAD_FAILED', createdAt: 1_000, updatedAt: 1_250 },
     ])
 
     // Reject stale runId without retrying or re-submitting.
@@ -1046,13 +1046,13 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     await Promise.resolve()
     const handle = host.retryDownload({ canvasId, nodeId, runId })
     expect(handle).toEqual({ id: runId, createdAt: 1_000 })
-    expect(retryTaskSpy).toHaveBeenCalledWith(taskId)
+    expect(retryTaskSpy).toHaveBeenCalledWith(taskId, { downloadOnly: true })
     expect(flowRunSpy).not.toHaveBeenCalled()
     expect(generationSubmitCount).toBe(1)
 
     // During download recovery, snapshot reports downloading without errorCode.
     expect(host.nodeRunStates({ canvasId })).toEqual([
-      { nodeId, runId, status: 'downloading', createdAt: 1_000, updatedAt: 2_000 },
+      { nodeId, runId, byok: true, status: 'downloading', createdAt: 1_000, updatedAt: 2_000 },
     ])
 
     // Download completes and settles task -> CanvasImages appends output to node and emits succeeded.
@@ -1074,7 +1074,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     expect(transactSpy).toHaveBeenCalledTimes(1)
     expect(nodeData.mediaView.versions).toEqual([{ taskId, mediaIds: [outputMediaId] }])
     expect(host.nodeRunStates({ canvasId })).toEqual([
-      { nodeId, runId, status: 'succeeded', createdAt: 1_000, updatedAt: 2_500 },
+      { nodeId, runId, byok: true, status: 'succeeded', createdAt: 1_000, updatedAt: 2_500 },
     ])
     expect(generationSubmitCount).toBe(1)
 
@@ -1222,6 +1222,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
       {
         nodeId,
         runId,
+        byok: true,
         status: 'failed',
         errorCode: 'HUA_FLOW_STORAGE_FAILED',
         error: 'disk full',
@@ -1238,6 +1239,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
       {
         nodeId,
         runId,
+        byok: true,
         status: 'failed',
         errorCode: 'HUA_FLOW_STORAGE_FAILED',
         error: 'disk full',
@@ -1254,14 +1256,14 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     const third = createHost()
     onTestFinished(async () => { await third.ctx.fiber.dispose() })
     expect(third.host.nodeRunStates({ canvasId })).toEqual([
-      { nodeId, runId, status: 'succeeded', createdAt: 1_000, updatedAt: 2_500 },
+      { nodeId, runId, byok: true, status: 'succeeded', createdAt: 1_000, updatedAt: 2_500 },
     ])
     expect(nodeData.mediaView.versions).toEqual([{ taskId, mediaIds: [outputMediaId] }])
     expect(transactSpy).toHaveBeenCalledTimes(1)
 
     // Subsequent reconnect snapshot reads keep succeeded and do not rewrite Y.Doc.
     expect(third.host.nodeRunStates({ canvasId })).toEqual([
-      { nodeId, runId, status: 'succeeded', createdAt: 1_000, updatedAt: 2_500 },
+      { nodeId, runId, byok: true, status: 'succeeded', createdAt: 1_000, updatedAt: 2_500 },
     ])
     expect(transactSpy).toHaveBeenCalledTimes(1)
     expect(flowRunSpy).not.toHaveBeenCalled()
@@ -1389,14 +1391,14 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     // Storage recovers -> same Host reconnect snapshot idempotently backfills missing output.
     failWrite = false
     expect(host.nodeRunStates({ canvasId })).toEqual([
-      { nodeId, runId, status: 'succeeded', createdAt: 1_000, updatedAt: 2_500 },
+      { nodeId, runId, byok: true, status: 'succeeded', createdAt: 1_000, updatedAt: 2_500 },
     ])
     expect(nodeData.mediaView.versions).toEqual([{ taskId, mediaIds: [outputMediaId] }])
     expect(transactSpy).toHaveBeenCalledTimes(3)
 
     // Second reconnect on the same Host does not duplicate versions or rewrite Y.Doc.
     expect(host.nodeRunStates({ canvasId })).toEqual([
-      { nodeId, runId, status: 'succeeded', createdAt: 1_000, updatedAt: 2_500 },
+      { nodeId, runId, byok: true, status: 'succeeded', createdAt: 1_000, updatedAt: 2_500 },
     ])
     expect(nodeData.mediaView.versions).toHaveLength(1)
     expect(transactSpy).toHaveBeenCalledTimes(3)
@@ -1435,6 +1437,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     expect(host.retrySave({ canvasId, nodeId, runId })).toEqual({
       nodeId,
       runId,
+      byok: true,
       status: 'succeeded',
       createdAt: 1_000,
       updatedAt: 2_500,
@@ -1444,7 +1447,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     expect(nodeData.mediaView.versions).toEqual([{ taskId, mediaIds: [outputMediaId] }])
     expect(transactSpy).toHaveBeenCalledTimes(2)
     expect(host.nodeRunStates({ canvasId })).toEqual([
-      { nodeId, runId, status: 'succeeded', createdAt: 1_000, updatedAt: 2_500 },
+      { nodeId, runId, byok: true, status: 'succeeded', createdAt: 1_000, updatedAt: 2_500 },
     ])
     expect(transactSpy).toHaveBeenCalledTimes(2)
     expect(flowRunSpy).not.toHaveBeenCalled()
@@ -1539,7 +1542,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     // Rebuilt Host while task is downloading -> subsequent HUA_TASK_RESULT_EXPIRED must push to followRuns.
     const rebuiltExpired = createHost()
     expect(rebuiltExpired.host.nodeRunStates({ canvasId })).toEqual([
-      { nodeId, runId, status: 'downloading', createdAt: 1_000, updatedAt: 2_000 },
+      { nodeId, runId, byok: true, status: 'downloading', createdAt: 1_000, updatedAt: 2_000 },
     ])
 
     const expiredController = new AbortController()
@@ -1562,7 +1565,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     await expiredReader
     expect(expiredReceived).toEqual([{ status: 'downloading' }, { status: 'failed', errorCode: 'HUA_TASK_RESULT_EXPIRED' }])
     expect(rebuiltExpired.host.nodeRunStates({ canvasId })).toEqual([
-      { nodeId, runId, status: 'failed', errorCode: 'HUA_TASK_RESULT_EXPIRED', createdAt: 1_000, updatedAt: 2_600 },
+      { nodeId, runId, byok: true, status: 'failed', errorCode: 'HUA_TASK_RESULT_EXPIRED', createdAt: 1_000, updatedAt: 2_600 },
     ])
     await rebuiltExpired.ctx.fiber.dispose()
 
@@ -1592,7 +1595,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     await cancelledReader
     expect(cancelledReceived).toEqual([{ status: 'downloading' }, { status: 'cancelled' }])
     expect(rebuiltCancelled.host.nodeRunStates({ canvasId })).toEqual([
-      { nodeId, runId, status: 'cancelled', createdAt: 1_000, updatedAt: 3_500 },
+      { nodeId, runId, byok: true, status: 'cancelled', createdAt: 1_000, updatedAt: 3_500 },
     ])
     expect(flowRunSpy).not.toHaveBeenCalled()
     expect(generationSubmitCount).toBe(1)

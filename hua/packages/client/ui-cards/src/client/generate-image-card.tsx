@@ -262,6 +262,7 @@ export function GenerateImageCard({ meta, callId, t, actions }: GenerateImageCar
         canvasId: task.canvasId,
         nodeId: task.nodeId,
         taskId: task.taskId,
+        ...(task.cloudDisplay?.phase === 'download_failed' && { downloadOnly: true }),
         ...(confirmUnknown ? { confirmUnknown: true } : {}),
       })
       const merged = actions.tasks.apply(updated)
@@ -297,15 +298,19 @@ export function GenerateImageCard({ meta, callId, t, actions }: GenerateImageCar
   }
 
   const estimateText = formatGenerationCost(task.estimate, task.actualAmount, t)
+  const cloud = task.cloudDisplay
+  const phase = cloud?.phase
+  const hint = cloud?.pause ?? (phase === 'succeeded' || phase === 'cancelled' || phase === 'failed' || phase === 'unknown' ? undefined : phase)
   const sourceText = task.source === 'cloud' ? t('sourceCloud') : task.source === 'byok' ? t('sourceByok') : ''
   const detailText = sourceText ? `${estimateText} · ${sourceText}` : estimateText
   const errorKey = (task.errorCode && ERROR_KEYS[task.errorCode]) || 'errorGeneric'
 
   return <section className={css.card} data-task-id={task.taskId} data-task-status={task.status}>
     <header>
-      <strong>{t('generateImage')} · {t(STATUS_KEYS[task.status])}</strong>
-      <small title={callId}>{t('agent')}</small>
+      <strong>{t('generateImage')} · {cloud ? t(`cloud_${cloud.phase}`) : t(STATUS_KEYS[task.status])}</strong>
+      <small>{t('agent')}</small>
     </header>
+    {hint && <p role="status">{t(`cloudHint_${hint}`)}</p>}
     <div>
       <span>{task.modelName}<small>{detailText}</small></span>
       <button type="button" disabled={locating} onClick={() => { void locate() }}>
@@ -321,7 +326,7 @@ export function GenerateImageCard({ meta, callId, t, actions }: GenerateImageCar
             if (failed) {
               return <div key={item.id} className={css.thumbFallback}>
                 <span>{t('thumbUnavailable')}</span>
-                <code className={css.mediaId}>{item.id}</code>
+                {task.source !== 'cloud' && <code className={css.mediaId}>{item.id}</code>}
                 <button type="button" onClick={() => { retryThumb(item.id) }}>{t('retryThumb')}</button>
               </div>
             }
@@ -359,7 +364,7 @@ export function GenerateImageCard({ meta, callId, t, actions }: GenerateImageCar
           : task.mediaIds.map(id => (
             <div key={id} className={css.thumbFallback}>
               <span>{t('thumbUnavailable')}</span>
-              <code className={css.mediaId}>{id}</code>
+              {task.source !== 'cloud' && <code className={css.mediaId}>{id}</code>}
               <button type="button" onClick={refresh}>{t('retryThumb')}</button>
             </div>
           ))}
@@ -383,8 +388,8 @@ export function GenerateImageCard({ meta, callId, t, actions }: GenerateImageCar
       </button>
       <img src={viewer.fullUrl || viewer.thumbUrl} alt={task.modelName} />
     </dialog>}
-    {task.status === 'failed' && <p role="alert">{t(errorKey)}</p>}
-    {task.status === 'unknown' && <>
+    {task.status === 'failed' && (!cloud || cloud.phase === 'failed') && <p role="alert">{t(errorKey)}</p>}
+    {task.status === 'unknown' && !cloud?.pause && <>
       <p role="status">{t('unknownHint')}</p>
       <label className={css.confirm}>
         <input
@@ -401,12 +406,12 @@ export function GenerateImageCard({ meta, callId, t, actions }: GenerateImageCar
       <button type="button" onClick={refresh}>{t('refreshTask')}</button>
     </div>}
     {locateUnavailable && <p role="status">{t('unavailable')}</p>}
-    {task.status === 'failed' && <footer>
+    {task.status === 'failed' && !cloud?.pause && cloud?.phase !== 'expired' && <footer>
       <button type="button" disabled={retrying} onClick={() => { void handleRetry(false) }}>
-        {t(retrying ? 'retrying' : 'retry')}
+        {t(retrying ? 'retrying' : cloud?.phase === 'download_failed' ? 'retrieveAgain' : 'retry')}
       </button>
     </footer>}
-    {task.status === 'unknown' && <footer>
+    {task.status === 'unknown' && !cloud?.pause && <footer>
       <button type="button" disabled={retrying || !confirmedUnknown} onClick={() => { void handleRetry(true) }}>
         {t(retrying ? 'retrying' : 'confirmRetry')}
       </button>
