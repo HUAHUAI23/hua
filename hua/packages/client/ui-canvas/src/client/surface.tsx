@@ -166,7 +166,7 @@ function miniMapColor(node: { selected?: boolean }) {
   return node.selected ? '#3779eb' : '#8497b6'
 }
 
-type Props = Pick<PropsRuntime<'hua.canvas.surface'>, 'canvasId' | 'focus' | 'sectionFocus'> & PropsLocale<'huaFlow'> & Partial<PropsRenderSlots<'hua.canvas.stage'>> & {
+type Props = Pick<PropsRuntime<'hua.canvas.surface'>, 'canvasId' | 'conversationVisible' | 'focus' | 'sectionFocus'> & PropsLocale<'huaFlow'> & Partial<PropsRenderSlots<'hua.canvas.stage'>> & {
   actions: Actions
   images: Images
   registry?: NodeUiRegistry
@@ -381,6 +381,7 @@ function formatConnectionRejection(
 /** Render confirmed cards and keep gesture previews out of the mirror. */
 export function Surface({
   canvasId,
+  conversationVisible,
   focus,
   sectionFocus,
   actions,
@@ -2307,7 +2308,7 @@ export function Surface({
     }),
     [disabled, focusedEdges, handleDisconnectEdge, hasDisconnectAction, t],
   )
-  const showDraft = !selectedNodes.length && resolvedOnChangeNode && !overview
+  const showDraft = !conversationVisible && !selectedNodes.length && resolvedOnChangeNode && !overview
   const syncStatus = offline ? 'disconnected' : failed ? 'unsaved' : saving || pendingWrites > 0 || !ready ? 'syncing' : 'synced'
   const focused = focus && selectedNodes.length === 1 && selectedNodes[0]?.id === focus.nodeId ? selectedNodes[0] : undefined
   const mapBounds = mapOpen && overview ? getNodesBounds(visibleProjectedNodes) : undefined
@@ -2435,7 +2436,7 @@ export function Surface({
       <button type="button" onClick={() => audioDialog.current?.close()}>{t('close')}</button>
       <audio aria-label={audio.title} src={urlFor(audio.mediaId)} controls autoPlay />
     </dialog>}
-    {names === null && ((needsNames && !selectedNodes.length && !overview) || graph?.nodes.some(({ data }) => typeof data.prompt === 'string' && data.prompt.includes('@'))) && <p className={css.notice} role="alert">{t('assetsFailed')}</p>}
+    {names === null && ((needsNames && showDraft) || graph?.nodes.some(({ data }) => typeof data.prompt === 'string' && data.prompt.includes('@'))) && <p className={css.notice} role="alert">{t('assetsFailed')}</p>}
     <AssetNamesContext.Provider value={names ?? emptyNames}>
     <RunSlot.Provider value={selectedNode && runSlot ? { id: selectedNode.id, element: runSlot, disabled, ...groupActions } : null}>
     {projectedGraph && nodeContext && <CanvasNodeProvider value={nodeContext}>

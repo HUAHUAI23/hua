@@ -9,7 +9,7 @@ Hua 侧栏的画布入口打开首页。打开未绑定画布时，草稿只保�
 
 画布标题栏在标题与布局按钮之间渲染列表插槽 `hua.canvas.actions`，其他插件可登记入口，条目收到当前画布 ID。
 
-布局收到 `hua/canvas/navigate` 后打开画布面板，向 `hua.canvas.surface` 传递已验证的画布与节点 ID。面板未挂载时保留最近一次请求。
+布局收到 `hua/canvas/navigate` 后打开画布面板，向 `hua.canvas.surface` 传递已验证的画布与节点 ID 和对话可见状态。面板未挂载时保留最近一次请求。
 
 布局通过 `hua/canvas/locate-conversation`（bail 事件）响应画布角标的来源定位请求：必要时展开对话区、分页加载历史消息并逐层展开折叠容器，将来源消息滚动到可视区并短暂高亮。
 
