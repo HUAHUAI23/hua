@@ -38,7 +38,7 @@ export function MethodModules({ method, t, onChange, selected, onSelect }: {
     return <div className={styles.modulePanel}>
       <div className={styles.pickerHeading}>
         <div className={styles.actions}>
-          <button type="button" onClick={() => { setBlocked(false); onSelect() }}>
+          <button type="button" onClick={() => { onSelect() }}>
             <IconChevronLeftOutlineRegular size={16} />{t('backModules')}
           </button>
         </div>
@@ -97,11 +97,11 @@ export function MethodModules({ method, t, onChange, selected, onSelect }: {
     </>}
     <input type="search" aria-label={t('searchModules')} placeholder={t('searchModules')} value={query}
       onChange={e => { setQuery(e.target.value) }} />
-    {visible.length ? <div className={styles.moduleRows}>
+    {visible.length ? <div className={styles.moduleLibraryRows}>
       {visible.map(entry => {
         const references = uses(entry.key) || t('unusedModule')
         return <button type="button" aria-label={[entry.name || t('kitModuleName'), references, t(entry.isEnabled ? 'moduleOn' : 'kitModuleOff')].join(' ')}
-          data-module={entry.key} key={entry.key} onClick={() => { onSelect(entry.key) }}>
+          data-module={entry.key} key={entry.key} onClick={() => { setBlocked(false); onSelect(entry.key) }}>
           <IconLayersOutlineRegular size={16} />
           <span><span>{entry.name || t('kitModuleName')}</span><small title={references}>{references}</small></span>
           <small>{t(entry.isEnabled ? 'moduleOn' : 'kitModuleOff')}</small>

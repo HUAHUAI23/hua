@@ -441,6 +441,10 @@ describe('PlaybooksWorkspace real theme browser acceptance', () => {
           await page.click(row + '[open] button:text-is("预览")')
           await page.waitForSelector('[data-step][open] summary:has-text("受众心理画像分类器")')
           await page.evaluate(() => { document.querySelector('[data-step][open]')?.scrollIntoView({ block: 'start' }) })
+          expect(await page.evaluate(() => {
+            const name = document.querySelector('[data-step][open] button[title="受众心理画像分类器"]')
+            return name && name.clientWidth > 0 && name.scrollWidth <= name.clientWidth
+          })).toBe(true)
           if (process.env.MODULE_SCREENSHOTS) {
             await page.screenshot({ path: resolve(process.env.MODULE_SCREENSHOTS, `preview-${width}-${theme}.png`) })
           }

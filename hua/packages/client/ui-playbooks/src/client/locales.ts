@@ -647,7 +647,7 @@ export const zh: Record<PlaybooksLocaleKey, string> = {
   conditions: '激活条件（每行一条）',
   sharedModules: '修改模块会影响所有使用它的步骤。新建后，展开步骤即可添加模块。',
   moduleInUse: '无法删除「{name}」，请先从这些步骤移除 · {steps}',
-  moduleInvalid: '请检查模块名称、正文长度和启用条件',
+  moduleInvalid: '请检查模块名称、正文长度和激活条件',
   closeWarning: '关闭提示',
   moduleEditor: '模块库',
   systemRules: '系统规则',
