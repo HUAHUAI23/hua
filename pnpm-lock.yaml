@@ -1550,6 +1550,9 @@ importers:
       '@hua/generation-volcengine-ark':
         specifier: workspace:~
         version: link:../../packages/generation/generation-volcengine-ark
+      '@hua/restart-guard':
+        specifier: workspace:*
+        version: link:../../packages/foundation/restart-guard
       '@hua/hello':
         specifier: workspace:*
         version: link:../../packages/foundation/hello
@@ -4689,6 +4692,12 @@ importers:
       '@deepseek-ai/dsh-brand':
         specifier: workspace:*
         version: link:../../../../packages/util/brand
+
+  hua/packages/foundation/restart-guard:
+    dependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
 
   hua/packages/generation/gen-tasks:
     dependencies:
