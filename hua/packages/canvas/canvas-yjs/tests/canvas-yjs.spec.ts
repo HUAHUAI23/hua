@@ -277,7 +277,8 @@ describe('@hua/canvas-yjs', () => {
 
     const image = nodes.find(item => item.data.nodeType === 'image_generation')!
     const downstream = {
-      op: 'add_node', node: { nodeType: 'video_generation', title: 'Video' }, x: 400, y: 20,
+      op: 'add_node', x: 400, y: 20,
+      node: { nodeType: 'video_generation', title: 'Video', prompt: 'Pan', params: { durationSeconds: 8, ratio: 'adaptive' } },
       incoming: { kind: 'media', source: image.id, targetSlot: 'firstFrame' },
     } as const
     expect(() => remote.edit(target, { ...downstream, incoming: { ...downstream.incoming, source: newNodeId() } })).toThrow()
@@ -288,6 +289,7 @@ describe('@hua/canvas-yjs', () => {
     const snapshot = context.canvas.read(id)
     expect(snapshot.edges).toMatchObject([{ ...downstream.incoming, target: added.nodeId }])
     expect(snapshot.nodes.find(item => item.id === added.nodeId)?.data).toMatchObject({
+      ...downstream.node,
       mediaSlots: { firstFrame: [{ source: { type: 'node_output', nodeId: image.id } }] },
     })
     remote.undo(target)
@@ -295,6 +297,7 @@ describe('@hua/canvas-yjs', () => {
     expect(context.canvas.read(id).edges).toEqual([])
     remote.redo(target)
     expect(context.canvas.read(id).edges).toEqual(snapshot.edges)
+    expect(context.canvas.read(id).nodes.find(item => item.id === added.nodeId)?.data).toMatchObject(downstream.node)
   })
 
   it('registers the module migration and internal service through the plugin entry', () => {

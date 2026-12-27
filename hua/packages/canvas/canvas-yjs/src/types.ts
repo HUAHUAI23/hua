@@ -38,7 +38,13 @@ export interface CanvasView {
 
 /** A standalone node a person can create from the canvas add menu. */
 export type CanvasAddLeaf =
-  | { readonly nodeType: 'image_generation' | 'video_generation'; readonly title: string; readonly model?: string }
+  | {
+    readonly nodeType: 'image_generation' | 'video_generation'
+    readonly title: string
+    readonly model?: string
+    readonly prompt?: string
+    readonly params?: Readonly<Record<string, string | number | boolean>>
+  }
   | { readonly nodeType: 'text'; readonly title: string }
   | { readonly nodeType: 'local_upload'; readonly title: string; readonly media?: LocalUploadMedia }
 

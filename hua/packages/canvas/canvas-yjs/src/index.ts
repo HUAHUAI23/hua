@@ -160,7 +160,12 @@ function addLeafInit(leaf: CanvasAddLeaf): NodeInit {
   switch (leaf.nodeType) {
     case 'image_generation':
     case 'video_generation':
-      return { nodeType: leaf.nodeType, title: leaf.title, ...(leaf.model !== undefined && { model: ModelKeySchema.parse(leaf.model) }) }
+      return {
+        nodeType: leaf.nodeType, title: leaf.title,
+        ...(leaf.model !== undefined && { model: ModelKeySchema.parse(leaf.model) }),
+        ...(leaf.prompt !== undefined && { prompt: leaf.prompt }),
+        ...(leaf.params !== undefined && { params: leaf.params }),
+      }
     case 'text':
       return { nodeType: 'text', title: leaf.title, text: '' }
     case 'local_upload':

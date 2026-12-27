@@ -422,9 +422,7 @@ export function Surface({
   }, [registry, registryVersion])
 
   const preferences = useCanvasDefaults(canvasId)
-  const [pendingSelection, setPendingSelection] = useState<{
-    nodeId: string; seq: number; prompt?: string; defaults?: Record<string, ModelParamValue>
-  }>()
+  const [pendingSelection, setPendingSelection] = useState<{ nodeId: string; seq: number }>()
   const [draftPrompt, setDraftPrompt] = useState('')
   const draftAdd = useRef<HTMLButtonElement>(null)
   const [historyId, setHistoryId] = useState<NodeId>()
@@ -1020,9 +1018,7 @@ export function Surface({
     })
   }, [])
 
-  const edit = useCallback(async (
-    operation: Parameters<Actions['edit']>[1], prompt?: string, defaults?: Record<string, ModelParamValue>,
-  ) => {
+  const edit = useCallback(async (operation: Parameters<Actions['edit']>[1], submittedDraft?: string) => {
     setSaving(true)
     setFailed(false)
     try {
@@ -1039,7 +1035,8 @@ export function Surface({
       if (activeCanvasRef.current !== canvasId || typeof operation === 'string') return true
       if (operation.op === 'remove_nodes' && typeof result.value === 'number') setRemovalSeq(result.value)
       if (typeof result.value === 'object') {
-        setPendingSelection({ ...result.value, ...(prompt && { prompt }), ...(defaults && { defaults }) })
+        setPendingSelection(result.value)
+        if (submittedDraft) setDraftPrompt(current => current === submittedDraft ? '' : current)
         if (operation.op === 'add_image' || operation.op === 'add_node') setAddition(result.value)
       }
       if (operation.op === 'undo_add_image') setAddition(undefined)
@@ -1368,18 +1365,6 @@ export function Surface({
     if (!pendingSelection || !mirror || mirror.seq < pendingSelection.seq) return
     const target = graph?.nodes.find(node => node.id === pendingSelection.nodeId)
     if (!target && mirror.getNode(pendingSelection.nodeId)) return
-    const { prompt, defaults } = pendingSelection
-    if (target?.selected && (prompt || defaults) && resolvedOnChangeNode) {
-      const node = mirror.getNode(target.id)
-      const created = node?.data.nodeType === 'flow_group'
-        ? mirror.listNodes().find(item => item.frame.parentId === node.id) : node
-      if (created && (created.data.nodeType === 'image_generation' || created.data.nodeType === 'video_generation')) {
-        const { data } = created
-        const params = defaults && data.model ? paramsForMedia(data, { key: data.model }, defaults) : {}
-        resolvedOnChangeNode(created.id, { ...data, params: { ...params, ...data.params }, ...(prompt && { prompt }) })
-        if (prompt) setDraftPrompt('')
-      }
-    }
     if (!target || target.selected) {
       setPendingSelection(undefined)
       return
@@ -1387,7 +1372,7 @@ export function Surface({
     setGraph(current => current && {
       ...current, nodes: current.nodes.map(item => ({ ...item, selected: item.id === target.id })),
     })
-  }, [addition, graph, mirror, pendingSelection, resolvedOnChangeNode])
+  }, [addition, graph, mirror, pendingSelection])
 
   const effectiveGetRuntime = useCallback(
     (id: NodeId) => runtimeStore.getMerged(id, getRuntime ? getRuntime(id) : undefined),
@@ -2172,27 +2157,34 @@ export function Surface({
   const encodedDraft = (names ?? emptyNames).encode(draftPrompt)
   const needsNames = Boolean(generation?.listPromptAssets && !names && draftPrompt.includes('@'))
   const draftBlocked = needsNames || encodedDraft.choices.length > 0
+  const addLeaf = useCallback((
+    kind: Exclude<CanvasAddLeaf['nodeType'], 'local_upload'>, edge?: EdgeInit,
+  ): CanvasAddLeaf => {
+    if (kind === 'text') return { nodeType: kind, title: t('addText') }
+    const image = kind === 'image_generation'
+    const model = image ? imageModel : videoModel
+    const defaults = image ? imageParams : videoParams
+    const params = model && defaults && paramsForMedia(
+      edge?.kind === 'media' ? edge : { mediaSlots: {} }, model, defaults, edge?.kind === 'continuation',
+    )
+    return {
+      nodeType: kind, title: image ? t('image') : t('addVideo'),
+      ...(model && { model: model.key }), ...(params && { params }),
+    }
+  }, [imageModel, imageParams, t, videoModel, videoParams])
   const createImage = (point = flowPoint(), fromDraft = false) => {
     if (!point || disabled || (fromDraft && draftBlocked)) return
     const { w, h } = registry.get('image_generation')?.defaultSize ?? nodeSizes.image_generation
     setAddMenu(undefined)
     area.current?.focus({ preventScroll: true })
     void edit({
-      op: 'add_image',
-      title: t('image'),
+      op: 'add_node',
+      node: { ...addLeaf('image_generation'), ...(fromDraft && { prompt: encodedDraft.text }) },
       x: point.x - w / 2,
       y: point.y - h / 2,
-      ...(imageModel && { model: imageModel.key }),
       ...(activeFocusedSectionId ? { sectionId: activeFocusedSectionId } : {}),
-    }, fromDraft ? encodedDraft.text : undefined, imageParams)
+    }, fromDraft ? draftPrompt : undefined)
   }
-  const addLeaf = useCallback((kind: Exclude<CanvasAddLeaf['nodeType'], 'local_upload'>): CanvasAddLeaf => {
-    switch (kind) {
-      case 'image_generation': return { nodeType: kind, title: t('image'), ...(imageModel && { model: imageModel.key }) }
-      case 'video_generation': return { nodeType: kind, title: t('addVideo'), ...(videoModel && { model: videoModel.key }) }
-      case 'text': return { nodeType: kind, title: t('addText') }
-    }
-  }, [imageModel, t, videoModel])
   const edgeForDrop = useCallback((drop: ConnectionDrop, kind: CanvasAddMenuKind) => {
     if (!mirror || (kind !== 'image_generation' && kind !== 'video_generation')) return
     const model = kind === 'image_generation' ? imageModel : videoModel
@@ -2271,7 +2263,7 @@ export function Surface({
       : { kind: edge.kind, source: edge.source })
     const node: CanvasAddNode = kind === 'flow_group' ? { nodeType: kind, member: addLeaf('image_generation') }
       : kind === 'node_group' ? { nodeType: kind, member: addLeaf('text') }
-      : addLeaf(kind)
+      : addLeaf(kind, edge)
     const { w, h } = registry.get('member' in node ? node.member.nodeType : node.nodeType)?.defaultSize ?? nodeSizes.image_generation
     const centerY = point.toolbar && kind === 'video_generation' ? point.y - 80 / zoom : point.y
     void edit({
@@ -2281,8 +2273,7 @@ export function Surface({
       y: centerY - h / 2,
       ...(incoming && { incoming }),
       ...(activeFocusedSectionId ? { sectionId: activeFocusedSectionId } : {}),
-    }, undefined, kind === 'video_generation' ? videoParams
-      : kind === 'image_generation' || kind === 'flow_group' ? imageParams : undefined)
+    })
   }
   const openAddMenu = useCallback((event: ReactMouseEvent | MouseEvent) => {
     const draft = event.currentTarget === draftAdd.current

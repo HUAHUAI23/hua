@@ -93,8 +93,32 @@ test('画布默认值用于本画布的新节点，恢复提示词后保留个�
     await expect(quality).toHaveValue('high')
     await expect(duration).toHaveValue('8')
     await page.keyboard.press('Escape')
-    await page.getByRole('button', { name: 'New node', exact: true }).click()
-    await page.locator('[data-canvas-add-menu] [data-node-kind="image_generation"]').click()
-    await expect(page.getByTestId('generation-composer').locator('[data-param-key="quality"] select')).toHaveValue('high')
+    const canvas = page.locator('[data-canvas-surface]')
+    const undoCreation = canvas.getByRole('button', { name: 'Undo creation', exact: true })
+    for (const [kind, key, value] of [
+      ['image_generation', 'quality', 'high'],
+      ['video_generation', 'durationSeconds', '8'],
+    ] as const) {
+      const node = canvas.locator(`.react-flow__node-${kind}`)
+      const parameter = page.getByTestId('generation-composer').locator(`[data-param-key="${key}"] select`)
+      const create = async () => {
+        await page.getByRole('button', { name: 'New node', exact: true }).click()
+        await page.locator(`[data-canvas-add-menu] [data-node-kind="${kind}"]`).click()
+        await expect(parameter).toHaveValue(value)
+        await expect(canvas.locator('[data-sync]')).toHaveAttribute('data-sync', 'synced')
+        await expect(undoCreation).toBeEnabled()
+      }
+      await create()
+      await undoCreation.click()
+      await expect(node).toHaveCount(0)
+      await create()
+      await canvas.press('ControlOrMeta+z')
+      await expect(node).toHaveCount(0)
+      await canvas.press('ControlOrMeta+Shift+z')
+      await node.click()
+      await expect(parameter).toHaveValue(value)
+      await canvas.press('ControlOrMeta+z')
+      await expect(node).toHaveCount(0)
+    }
   }, { asyncProviders: {} })
 })
