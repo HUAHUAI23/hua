@@ -233,6 +233,15 @@ createRoot(document.getElementById('root')).render(React.createElement(Showcase)
 
   return {
     name: 'hua-documents-states-browser-fixture',
+    // The virtual HTML entry is invisible to Vite's cold-start dependency scan.
+    config() {
+      return {
+        optimizeDeps: {
+          entries: [workspacePath, queriesPath, localesPath, docRefPath, registryPath],
+          include: ['react', 'react-dom/client', 'react/jsx-dev-runtime'],
+        },
+      }
+    },
     resolveId(id) {
       if (id === VIRTUAL_ENTRY_ID) return RESOLVED_VIRTUAL_ENTRY_ID
       return undefined
