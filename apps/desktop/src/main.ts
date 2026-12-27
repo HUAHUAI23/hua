@@ -1902,6 +1902,9 @@ async function main(): Promise<void> {
       for (;;) {
         const result = await dialog.showMessageBox({ ...original, buttons: [...buttons, locale.messages.recoveryExport] })
         if (result.response !== buttons.length) return result
+        if (parent.isMinimized()) parent.restore()
+        parent.show()
+        parent.focus()
         await exportRecovery().catch(async () => { await ordinaryMessageBox({ message: locale.messages.recoveryOperationFailed }) })
       }
     }

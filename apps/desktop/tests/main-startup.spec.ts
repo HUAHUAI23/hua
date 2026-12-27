@@ -2671,6 +2671,39 @@ describe('desktop main startup', () => {
     expect(harness.windows[0]!.urls).toEqual(['dsh-app://app/'])
   })
 
+  it.each(['hidden', 'minimized'])('reveals the %s window for runtime diagnostics and returns to recovery on cancel', async (state) => {
+    const host = await readyWorkspace()
+    const window = harness.windows[0]!
+    window.visible = state !== 'hidden'
+    window.minimized = state === 'minimized'
+    window.restore.mockImplementationOnce(() => { window.minimized = false })
+    window.show.mockImplementationOnce(() => { window.visible = true })
+    window.focus.mockClear()
+    vi.mocked(saveDiagnostic).mockImplementationOnce(async (_directory, _input, _context, preview) => {
+      preview?.('{}')
+      return false
+    })
+    const dialog = harness.dialog.showMessageBox
+    const recovery = {
+      buttons: [en.exitApplication, en.restartApplication, en.disableThirdPartyPlugins, en.openLogFolder, en.recoveryExport],
+      defaultId: 1, cancelId: 0,
+    }
+    let visibleAtPreview = false
+    dialog.mockResolvedValueOnce({ response: 4 }).mockImplementationOnce(async () => {
+      visibleAtPreview = window.isVisible() && !window.isMinimized() && window.focus.mock.calls.length > 0
+      return { response: 1 }
+    }).mockResolvedValueOnce({ response: 0 })
+    host.options.onFailure!(new Error('Host exited'))
+    await host.stopping.promise
+    host.exited.resolve()
+    await harness.quitCompleted.promise
+    expect(dialog.mock.calls[0]![0]).toMatchObject(recovery)
+    expect(dialog.mock.calls[1]![0]).toMatchObject({ diagnosticJson: '{}', cancelId: 1 })
+    expect(visibleAtPreview).toBe(true)
+    expect(harness.dialog.showSaveDialog).not.toHaveBeenCalled()
+    expect(dialog.mock.calls[2]![0]).toMatchObject(recovery)
+  })
+
   it.each(['save', 'dismiss', 'cancel', 'unavailable', 'write failure'])('exports only the scanned recovery preview: %s', async (choice) => {
     const text = JSON.stringify({ description: '启动失败', frames: ['<external>'] }, null, 2)
     const filePath = join(harness.app.getPath('userData'), '诊断 report.json')
