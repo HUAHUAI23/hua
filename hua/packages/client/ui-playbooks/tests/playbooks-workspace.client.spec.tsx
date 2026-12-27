@@ -832,6 +832,7 @@ describe('ui-playbooks Cordis client plugin registration', () => {
       ({ ok: true as const, value: { seq: 1, nodeId: sections[kind] } }))
     const mountRemote = vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
     runtime.remote.provideNamespaces({
+      storyAssets: { get: vi.fn(), manifest: vi.fn(), upsert: vi.fn() },
       chains: { watch: vi.fn(), outcome: vi.fn() },
       compose: { plan: vi.fn(), validate: vi.fn(), create: vi.fn() },
       playbooks: {
