@@ -1,8 +1,9 @@
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import { FakeConnectionsService } from '@hua/connections'
 import { FlowError } from '@hua/flows'
 import { openAIImageSpec } from '@hua/generation-openai-images'
-import { newMediaObjectId, newProjectId } from '@hua/ids'
+import { newConnectionId, newMediaObjectId, newProjectId } from '@hua/ids'
 import { volcengineSeedance20Spec, volcengineSeedreamProSpec } from '@hua/model-catalog'
 import { assert, expect, it, onTestFinished, vi } from 'vitest'
 import { Playback, replay } from '../../../../evals/run.ts'
@@ -471,8 +472,25 @@ it('rejects reachable cycles before dispatch even with an endpoint', async () =>
   expect(() => planRun(cyclic, { nodeId: a, until: b }, true)).toThrow('HUA_FLOW_CYCLE_DETECTED')
 })
 
-it.each(['finish', 'cancel', 'edit', 'failure', 'branches', 'source change', 'unreadable receipt'])('approves one downstream run and handles %s', async scenario => {
+it.each([
+  'finish', 'cancel', 'edit', 'failure', 'branches', 'source change', 'missing cloud connection', 'unreadable receipt',
+])('approves one downstream run and handles %s', async scenario => {
   const { ctx, agent, id, a, b, note, invoke, create, run, jobs } = await setup()
+  const changeSource = scenario === 'source change' || scenario === 'missing cloud connection'
+  const connections = new FakeConnectionsService()
+  if (changeSource) {
+    connections.upsert({
+      id: newConnectionId(), kind: 'image', source: 'byok', upstream: 'openai', format: 'openai-compatible',
+      baseUrl: 'https://byok.invalid', secretRef: 'test-ref', models: [openAIImageSpec.key],
+      weight: 1, enabled: true, health: 'healthy', healthScore: 1,
+    })
+    if (scenario === 'source change') {
+      connections.registerCloudConnection({
+        kind: 'image', gatewayBaseUrl: 'https://cloud.invalid', models: [openAIImageSpec.key],
+      })
+    }
+    vi.spyOn(ctx.connections, 'resolveSource').mockImplementation((kind, model) => connections.resolveSource(kind, model))
+  }
   const { created: { c } } = ctx.canvas.apply(id, [
     { op: 'add_node', tempId: 'c', node: { nodeType: 'image_generation', title: 'C', model: openAIImageSpec.key, prompt: 'C' } },
   ], person)
@@ -510,9 +528,9 @@ it.each(['finish', 'cancel', 'edit', 'failure', 'branches', 'source change', 'un
   if (scenario === 'edit') {
     ctx.canvas.apply(id, [{ op: 'update_node', nodeId: b, patch: { nodeType: 'image_generation', prompt: '修改' } }], person)
   }
-  if (scenario === 'source change') {
+  if (changeSource) {
     expect(task.source).toBe('byok')
-    useCloudQuotes(ctx)
+    connections.setSourceFor('image', 'cloud')
   }
   if (scenario === 'unreadable receipt') {
     vi.spyOn(ctx.flows, 'status').mockImplementationOnce(() => { throw new FlowError('HUA_FLOW_STORAGE_FAILED') })
@@ -530,7 +548,7 @@ it.each(['finish', 'cancel', 'edit', 'failure', 'branches', 'source change', 'un
     }
   }
   const resultView = await invoke({ taskId }, 'check_task')
-  if (scenario === 'source change') {
+  if (changeSource) {
     expect(run).toHaveBeenCalledTimes(2)
     expect(ctx.flows.nodeState(id, b)).toBeUndefined()
     expect(resultView).toMatchObject({ value: {

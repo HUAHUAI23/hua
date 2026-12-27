@@ -1,6 +1,7 @@
 /** 和画布一样以起点的运行 ID 标识下游调用，后继只在前驱成功后交给 Flows。 */
 import type { Context } from '@deepseek-ai/cordis'
-import { FlowError, type FlowRunView, type NodeRunState } from '@hua/flows'
+import { FlowError, type FlowRun, type FlowRunView, type NodeRunState } from '@hua/flows'
+import { GenerationError } from '@hua/generation'
 import type { NodeId } from '@hua/ids'
 import type { Quote } from './quote.ts'
 
@@ -9,6 +10,13 @@ const submissionRejections = new Set<FlowError['code']>([
   'HUA_FLOW_TARGET_INVALID', 'HUA_FLOW_NO_OUTPUT', 'HUA_FLOW_INPUT_UNSUPPORTED',
   'HUA_FLOW_INPUT_LIMIT', 'HUA_FLOW_INPUT_CHANGED',
 ])
+
+function rejectionCode(error: unknown): FlowError['code'] | undefined {
+  // 获批时可用的计费来源在创建运行前已失效，不能沿用原审批。
+  if (error instanceof GenerationError && error.code === 'HUA_GEN_CONNECTION_MISSING') return 'HUA_FLOW_INPUT_CHANGED'
+  if (error instanceof FlowError && submissionRejections.has(error.code)) return error.code
+  return undefined
+}
 
 /** 当前会话的下游调用。结束后只保留查询回执。 */
 export interface DownstreamRun {
@@ -25,7 +33,7 @@ export interface DownstreamRun {
  * @returns 下游进度与监听器的释放函数。
  */
 export function followDownstream(
-  ctx: Context, first: FlowRunView, quote: Quote, submit: (nodeId: NodeId) => FlowRunView,
+  ctx: Context, first: FlowRunView, quote: Quote, submit: (nodeId: NodeId) => FlowRun,
   update: (view: FlowRunView) => void,
 ) {
   const states = new Map<NodeId, NodeRunState>(first.nodes.map(node => [node.nodeId, node]))
@@ -69,6 +77,7 @@ export function followDownstream(
       } else if (inputs.some(status => status !== 'running' && status !== 'queued' && status !== 'succeeded')) {
         states.set(item.id, { ...node, status: 'skipped', errorCode: 'HUA_FLOW_UPSTREAM_FAILED' })
       } else if (inputs.every(status => status === 'succeeded')) {
+        let child: FlowRun | undefined
         try {
           // 只允许本次运行写回上游输出。外部编辑、选版和来源切换均不能沿用原审批。
           const changes = ctx.canvas.describeChanges(first.canvasId, cursor)
@@ -77,14 +86,15 @@ export function followDownstream(
             continue
           }
           cursor = changes.at(-1)?.seq ?? cursor
-          const next = submit(item.id)
-          own.add(next.id)
-          const [member] = next.nodes
+          child = submit(item.id)
+          own.add(child.id)
+          const [member] = ctx.flows.status(child.id).nodes
           if (!member) throw new FlowError('HUA_FLOW_RUN_NOT_FOUND')
           states.set(item.id, member)
         } catch (error) {
-          if (error instanceof FlowError && submissionRejections.has(error.code)) {
-            states.set(item.id, { ...node, status: 'failed', errorCode: error.code })
+          const errorCode = child ? undefined : rejectionCode(error)
+          if (errorCode) {
+            states.set(item.id, { ...node, status: 'failed', errorCode })
             continue
           }
           ctx.logger('hua-tool-flows').warn('下游节点提交未确认', { nodeId: item.id, cause: error })

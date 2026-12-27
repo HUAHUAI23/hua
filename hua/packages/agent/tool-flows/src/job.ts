@@ -4,7 +4,6 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { JobOutcome } from '@deepseek-ai/dsh-jobs'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import { FlowError, type FlowRun, type FlowRunId } from '@hua/flows'
-import type { NodeId } from '@hua/ids'
 import { followDownstream, type DownstreamRun } from './downstream.ts'
 import type { Quote } from './quote.ts'
 
@@ -50,10 +49,8 @@ export function start(ctx: Context, approved: Quote, exec: ToolExecution, downst
           })
         }
         const follow = exec.name === 'run_downstream' && approved.items.length > 1
-          ? followDownstream(ctx, ctx.flows.status(run.id), approved, (nodeId: NodeId) => {
-            const child = ctx.flows.run(canvasId, { nodeId }, origin, approval)
-            return ctx.flows.status(child.id)
-          }, update)
+          ? followDownstream(ctx, ctx.flows.status(run.id), approved,
+            nodeId => ctx.flows.run(canvasId, { nodeId }, origin, approval), update)
           : undefined
         if (follow) downstream.set(run.id, follow.record)
         const stop = follow?.stop ?? ctx.on('hua/canvas/run-state', view => {
