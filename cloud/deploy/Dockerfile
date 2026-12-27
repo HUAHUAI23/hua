@@ -29,7 +29,7 @@ COPY cloud/gateway/src cloud/gateway/src
 COPY cloud/worker/src cloud/worker/src
 # 每个入口打成一个文件，运行镜像不需要 node_modules。
 RUN bun build --target=bun --root . --outdir /out \
-      cloud/api/src/index.ts cloud/api/src/db/migrate.ts cloud/api/src/scripts/entitlement-keys.ts \
+      cloud/api/src/index.ts cloud/api/src/db/migrate.ts cloud/api/src/scripts/entitlement-keys.ts cloud/api/src/scripts/ops.ts \
       cloud/gateway/src/index.ts cloud/gateway/src/db/migrate.ts cloud/worker/src/index.ts \
       cloud/worker/src/check-config.ts
 
@@ -62,6 +62,7 @@ HEALTHCHECK CMD ["bun", "-e", "process.exit((await fetch('http://127.0.0.1:' + (
 CMD ["bun", "cloud/worker/src/index.js"]
 
 FROM runtime AS migrate
+COPY --from=build /out/cloud/api/src/scripts/ops.js cloud/api/src/scripts/ops.js
 COPY --from=build /out/cloud/api/src/db/migrate.js cloud/api/src/db/migrate.js
 COPY --from=build /out/cloud/api/src/scripts/entitlement-keys.js cloud/api/src/scripts/entitlement-keys.js
 COPY --from=build /out/cloud/gateway/src/db/migrate.js cloud/gateway/src/db/migrate.js
@@ -78,4 +79,5 @@ RUN bun build --target=bun --root . --outdir /out \
       cloud/gateway/local/reconcile.ts
 
 FROM runtime AS local
+COPY --from=build /out/cloud/api/src/scripts/ops.js ops.js
 COPY --from=build-local /out/cloud/gateway/local .

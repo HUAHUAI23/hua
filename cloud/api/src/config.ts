@@ -145,6 +145,17 @@ function readSettings<Schema extends z.ZodObject>(schema: Schema, env: Record<st
   return { data: parsed.data, publicUrl, alerts }
 }
 
+/** Catalog and routing operators do not need the worker's payment keys. */
+export function loadOpsDatabaseUrl(env = process.env) {
+  const schema = configSchema.pick({ HUA_CLOUD_ENV: true, HUA_CLOUD_DATABASE_URL: true })
+  const parsed = schema.safeParse(env)
+  const invalid = deploymentViolations(env, Object.keys(schema.shape))
+  if (!parsed.success || invalid.length) {
+    throw new ConfigError('Cloud operations', [...invalid, ...(parsed.error?.issues.map(issue => String(issue.path[0])) ?? [])])
+  }
+  return parsed.data.HUA_CLOUD_DATABASE_URL
+}
+
 /**
  * Reads the keys that seal entitlement signing keys, for scripts that need no other setting.
  * @param env Process environment.

@@ -1,73 +1,88 @@
-/** Publishes the products, prices, payment channel, model channel and buckets the local services need. Repeatable. */
-import { uuidv7 } from '@hua/ids'
+/** Provision the local services with the same server commands used after deployment. */
+import { generateKeyPairSync } from 'node:crypto'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { AwsClient } from 'aws4fetch'
 import { sql } from 'drizzle-orm'
-import { loadConfig } from '../../api/src/config.ts'
+import { loadOpsDatabaseUrl } from '../../api/src/config.ts'
 import { createDatabase } from '../../api/src/db/client.ts'
-import { putProduct } from '../../api/src/growth/products.ts'
-import { AlipayGateway } from '../../api/src/payments/alipay/gateway.ts'
-import { PaymentMethods } from '../../api/src/payments/methods.ts'
-import { SecretBox } from '../../api/src/payments/secret-box.ts'
-import { putPricingRule } from '../../api/src/pricing/admin.ts'
-import { ChannelKeyring } from '../src/channels/keyring.ts'
-import { PlatformChannels } from '../src/channels/platform.ts'
-import { loadGatewayConfig } from '../src/config.ts'
-import { OPENAI_CHAT_FORMAT } from '../src/llm/openai.ts'
 import { bucketNames, storageSettings } from './storage.ts'
 
-const { databaseUrl, paymentKeys, publicBaseUrl } = loadConfig()
-if (!paymentKeys) throw new Error('HUA_CLOUD_PAYMENT_KEYS is required')
-const { channelKeys } = loadGatewayConfig()
-const { db, close } = createDatabase(databaseUrl)
-const { merchant_id, credential } = await (await fetch(process.env.LOCAL_FAKES_URL + '/credential')).json()
-
-const sale = { currency: 'CNY' as const, method_ids: ['alipay' as const], price_minor: '9900' }
-const methods = new PaymentMethods({
-  gateways: { alipay: new AlipayGateway() }, credentials: new Map([['local', credential]]),
-  secrets: new SecretBox(paymentKeys.active, paymentKeys.keys), publicBaseUrl,
-})
-try {
-  await db.transaction(async tx => {
-    const [seeded] = await tx.execute(sql`SELECT 1 FROM growth.membership_plans WHERE product_key = 'studio'`)
-    if (seeded) return
-    await putProduct(tx, 'studio', { expected_version: '0', enabled: true, product: {
+const sale = { currency: 'CNY', method_ids: ['alipay'], price_minor: '9900' }
+const settings = {
+  products: {
+    studio: { enabled: true, product: {
       ...sale, kind: 'membership', tier: 'studio', period_months: 1, features: [],
       quotas: { monthly_credits: '100000', concurrency: 3, space_quota_bytes: '0' },
-    } })
-    await putProduct(tx, 'credits', { expected_version: '0', enabled: true, product: { ...sale, kind: 'credit_top_up', credits: '5000' } })
-    for (const metric of ['input_tokens', 'cached_tokens', 'output_tokens'] as const) {
-      await putPricingRule(tx, 'chat-' + metric, { expected_version: '0', rule: {
-        task_kind: 'llm', metric, provider: 'local', model: 'chat', tier: 'studio', unit: '1',
-        unit_price: metric === 'output_tokens' ? '2' : '1', starts_at: '1970-01-01T00:00:00.000Z', ends_at: null,
-      } })
-    }
-  })
+    } },
+    credits: { enabled: true, product: { ...sale, kind: 'credit_top_up', credits: '5000' } },
+    space: { enabled: true, product: { ...sale, kind: 'space_addon', period_months: 1, space_quota_bytes: '1000' } },
+  },
+  pricing_rules: Object.fromEntries(['input_tokens', 'cached_tokens', 'output_tokens'].map(metric => ['chat-' + metric, {
+    task_kind: 'llm', metric, provider: 'local', model: 'chat', tier: 'studio', unit: '1',
+    unit_price: metric === 'output_tokens' ? '2' : '1', starts_at: '1970-01-01T00:00:00.000Z', ends_at: null,
+  }])),
+  channels: {
+    '019c0000-0000-7000-8000-000000000001': {
+      enabled: true, upstream: 'https://llm.invalid/v1', format: 'openai-chat', weight: '1', key_ref: 'local',
+      models: { chat: { capabilities: { max_output_tokens: 4096 } } },
+    },
+  },
+  models: [{ id: 'chat', name: 'Local chat', kind: 'llm' }],
+}
 
-  // The simulated provider has new keys after every restart.
-  await db.transaction(async tx => {
-    const [latest] = await tx.execute<{ version: string }>(sql`
+const storage = storageSettings()
+const s3 = new AwsClient({ ...storage, service: 's3' })
+for (const bucket of bucketNames) {
+  const response = await s3.fetch(`${storage.endpoint}/${bucket}`, { method: 'PUT' })
+  if (!response.ok && response.status !== 409) throw new Error(`Could not create bucket ${bucket}: ${response.status}`)
+}
+
+const dir = await mkdtemp(join(tmpdir(), 'seed-'))
+async function file(name: string, value: object) {
+  const path = join(dir, name)
+  await writeFile(path, JSON.stringify(value), { mode: 0o600 })
+  return path
+}
+
+async function ops(args: string[], env: Record<string, string>, stdin?: string) {
+  const child = Bun.spawn([process.execPath, 'ops.js', ...args], {
+    env: { ...process.env, ...env }, stdin: stdin ? Buffer.from(stdin) : 'ignore', stdout: 'inherit', stderr: 'inherit',
+  })
+  if (await child.exited !== 0) throw new Error('Local configuration failed')
+}
+
+try {
+  const config = await file('config.json', settings)
+  const { privateKey } = generateKeyPairSync('ed25519')
+  const env = {
+    HUA_CLOUD_CATALOG_FILE: await file('catalog.json', {
+      kid: 'local', private_key: privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64'),
+      public_url: 'https://release.invalid', storage: { ...storage, bucket: 'release' },
+    }),
+  }
+  const keys = JSON.stringify({ local: 'local' })
+  await ops(['config', 'check', config, '-'], env, keys)
+  await ops(['config', 'apply', config, '-'], env, keys)
+  await ops(['config', 'apply', config], env)
+
+  // The simulated payment provider has new keys after every restart.
+  const { merchant_id, credential } = await (await fetch(process.env.LOCAL_FAKES_URL + '/credential')).json()
+  const database = createDatabase(loadOpsDatabaseUrl())
+  try {
+    const [latest] = await database.db.execute<{ version: string }>(sql`
       SELECT coalesce(max(version), 0)::text AS version FROM payments.payment_methods WHERE method_key = 'alipay'`)
-    await methods.put(tx, 'alipay', {
+    const payment = await file('payment.json', {
       provider: 'alipay', key_ref: 'local', merchant_id, expected_version: latest!.version, enabled: true,
     })
-  })
-
-  const channels = new PlatformChannels(db, new ChannelKeyring(channelKeys.active, channelKeys.keys))
-  if (!(await channels.list()).length) {
-    const { channelId } = await channels.create({
-      upstream: 'https://llm.invalid/v1', format: OPENAI_CHAT_FORMAT, modelAliases: {}, weight: 1n,
-    }, Buffer.from('local'))
-    await db.execute(sql`INSERT INTO gateway.ai_model_capabilities (id, channel_id, model_key, capabilities)
-      VALUES (${uuidv7()}, ${channelId}, 'chat', '{"max_output_tokens": 4096}')`)
-  }
-
-  const { endpoint, region, accessKeyId, secretAccessKey } = storageSettings()
-  const s3 = new AwsClient({ accessKeyId, secretAccessKey, region, service: 's3' })
-  for (const bucket of bucketNames) {
-    const response = await s3.fetch(`${endpoint}/${bucket}`, { method: 'PUT' })
-    if (!response.ok && response.status !== 409) throw new Error(`Could not create bucket ${bucket}: ${response.status}`)
+    await ops(['put', 'payment-methods/alipay', payment], {
+      HUA_CLOUD_PAYMENT_CREDENTIALS_FILE: await file('payment-keys.json', { local: credential }),
+    })
+  } finally {
+    await database.close()
   }
   console.info('Local data is ready')
 } finally {
-  await close()
+  await rm(dir, { recursive: true, force: true })
 }
