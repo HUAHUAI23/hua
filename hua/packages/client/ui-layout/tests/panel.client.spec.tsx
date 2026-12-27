@@ -25,7 +25,7 @@ it.each([
   onTestFinished(() => runtime.dispose())
   const sessionId = SessionId('blank-canvas')
   const prompt = vi.fn<import('@deepseek-ai/dsh-api-session-controller/client').ISession['prompt']>(async () => ({ ok: true, value: { accepted: true } } as const))
-  await runtime.sessions.add({ id: sessionId, summary: { blank: true, projectionValues: { agentPreset: 'hua-general' } }, session: { prompt } })
+  await runtime.sessions.add({ id: sessionId, snapshot: { blank: true }, summary: { blank: true, projectionValues: { agentPreset: 'hua-general' } }, session: { prompt } })
   const locale = new LocaleRuntime(runtime.ctx)
   runtime.ctx.provide('locale', locale)
   runtime.slots.installLocale(locale)
@@ -73,7 +73,7 @@ it.each([
   const view = runtime.renderRoot()
   fireEvent.click(await view.findByText('Bound'))
   const editor = await vi.waitFor(() => {
-    const element = view.container.querySelector(bound ? '[data-composer-input]' : '[data-first-message] textarea')
+    const element = view.container.querySelector('[data-composer-input]')
     if (!element) throw new Error('Waiting for composer')
     return element
   })
@@ -87,29 +87,44 @@ it.each([
   fireEvent.click(view.getByText('Original'))
   expect(topic()?.textContent).toContain('Original')
   const draft = dismissed ? 'Keep this draft' : `@[Original](node:${nodeId}) Keep this draft`
-  if (bound) {
-    const input = runtime.ctx.conversation.input.for(runtime.sessions.scope(sessionId)!)
+  const input = runtime.ctx.conversation.input.for(runtime.sessions.scope(sessionId)!)
+  await act(async () => { input.setDraft(draft) })
+  if (!bound) {
+    const example = await view.findByRole('button', { name: en.scene })
+    fireEvent.click(example)
+    await vi.waitFor(() => { expect(editor.textContent).toContain(en.scene) })
+    expect(prompt).not.toHaveBeenCalled()
     await act(async () => { input.setDraft(draft) })
-  } else fireEvent.change(editor, { target: { value: draft } })
+  }
   if (dismissed) fireEvent.click(topic()!)
   expect(topic()).toBeNull()
   fireEvent.click(view.getByText('Renamed'))
   expect(topic()).toBeNull()
   const send = view.getByRole('button', { name: /^(Send( message)?|发送(消息)?)$/ })
   expect(send).toHaveProperty('disabled', false)
+  if (!bound && dismissed) {
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof prompt>>>()
+    prompt.mockReturnValueOnce(pending.promise)
+    fireEvent.click(send)
+    await vi.waitFor(() => { expect(prompt).toHaveBeenCalledOnce() })
+    expect(input.canInsertReferences()).toBe(false)
+    pending.reject(new Error('Offline'))
+    await vi.waitFor(() => { expect(input.canInsertReferences()).toBe(true) })
+    expect(input.state.getSnapshot().draft).toBe(draft)
+    expect(view.container.querySelector('[data-composer-input]')).toBe(editor)
+    prompt.mockClear()
+  }
   if (trigger === 'Enter') fireEvent.keyDown(editor, { key: 'Enter', code: 'Enter' })
   else fireEvent.click(send)
   await vi.waitFor(() => { expect(prompt).toHaveBeenCalledOnce() })
   expect(prompt.mock.calls[0]?.[0]).toEqual([{ type: 'text', text: draft }])
 })
 
-it.each(['hua-general', 'hua-director'])('retains the first draft on failure and reopens a %s session without a picker', async preset => {
+it.each(['hua-general', 'hua-director'])('retries opening the composer and reopens a %s session without a picker', async preset => {
   const runtime = await SlotTestRuntime.create()
   onTestFinished(() => runtime.dispose())
   const sessionId = SessionId('canvas-test')
-  const send = vi.fn(async () => ({ ok: true, value: { accepted: true } } as const))
-  send.mockRejectedValueOnce(new Error('Prompt refused'))
-  await runtime.sessions.add({ id: sessionId, summary: { projectionValues: { agentPreset: preset } }, session: { prompt: send } })
+  await runtime.sessions.add({ id: sessionId, summary: { projectionValues: { agentPreset: preset } }, session: {} })
   const locale = new LocaleRuntime(runtime.ctx)
   runtime.ctx.provide('locale', locale)
   runtime.slots.installLocale(locale)
@@ -133,18 +148,11 @@ it.each(['hua-general', 'hua-director'])('retains the first draft on failure and
   }
   await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, ({ renderSlot }) =>
     renderSlot('main', {}, { entryKey: 'hua-canvas' }))
-  const listeners = new Set<() => void>()
-  const sources: { llm?: 'byok' | 'cloud' } = {}
-  let snapshot = { sources, failed: false, cloud: { blocked: undefined, summary: '', revision: 1 } }
-  const billing = {
-    get: () => snapshot, DraftNotice: () => null, openModels: vi.fn(), openAccount: vi.fn(),
-    subscribe: (notify: () => void) => { listeners.add(notify); return () => { listeners.delete(notify) } },
-  }
   runtime.ctx.effect(() => registerPane(runtime.slots), 'canvas pane')
   runtime.slots.register({
     name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
     children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
-    inject: () => ({ actions, billing }),
+    inject: () => ({ actions }),
   }, CanvasHome)
   runtime.slots.register({ name: 'hua.canvas.conversation' }, props => <span>{props.sessionId}</span>)
   runtime.slots.register({ name: 'hua.canvas.surface' }, ({ focus }) => <span>{focus?.nodeId}</span>)
@@ -165,29 +173,12 @@ it.each(['hua-general', 'hua-director'])('retains the first draft on failure and
   fireEvent.click(view.getByRole('button', { name: /Enlarge canvas|放大画布/ }))
   expect(saveView).toHaveBeenCalledWith({ canvasId: id, mode: 'canvas', width: 300 })
   fireEvent.click(view.getByRole('button', { name: /Show conversation|展开对话/ }))
-  expect(ensure).not.toHaveBeenCalled()
+  await view.findByRole('alert')
   expect(view.queryByRole('combobox')).toBeNull()
-  const input = view.getByRole('textbox')
-  fireEvent.change(input, { target: { value: 'Draw a cat' } })
-  expect(view.getByRole('button', { name: /Send|发送/ })).toHaveProperty('disabled', true)
-  fireEvent.keyDown(input, { key: 'Enter' })
-  expect(ensure).not.toHaveBeenCalled()
-  expect(send).not.toHaveBeenCalled()
-  act(() => {
-    snapshot = { ...snapshot, sources: { llm: preset === 'hua-general' ? 'cloud' : 'byok' } }
-    for (const notify of listeners) notify()
-  })
-  expect(view.getByDisplayValue('Draw a cat')).toBe(input)
-  fireEvent.click(view.getByRole('button', { name: /Send|发送/ }))
-  await view.findByRole('alert')
-  expect(view.getByDisplayValue('Draw a cat')).toBe(input)
-  fireEvent.click(view.getByRole('button', { name: /Retry|重试/ }))
-  await view.findByRole('alert')
-  expect(view.getByDisplayValue('Draw a cat')).toBe(input)
   expect(runtime.sessions.retainInfo(sessionId).getSnapshot().referenceCount).toBe(0)
   fireEvent.click(view.getByRole('button', { name: /Retry|重试/ }))
   await view.findByText(sessionId)
-  expect(send).toHaveBeenCalledWith([{ type: 'text', text: 'Draw a cat' }], 'queue')
+  expect(ensure).toHaveBeenCalledTimes(2)
   listCanvases.mockResolvedValue({ views: [], items: [{ id, title: 'Storyboard', createdAt: 0, updatedAt: 0, sessionId }] })
   expect(releaseNavigation).not.toHaveBeenCalled()
   fireEvent.click(view.getByRole('button', { name: /Your canvases|你的画布/ }))
@@ -196,7 +187,7 @@ it.each(['hua-general', 'hua-director'])('retains the first draft on failure and
   fireEvent.click(await view.findByText('Storyboard'))
   await view.findByText(sessionId)
   expect(view.queryByRole('combobox')).toBeNull()
-  expect(send).toHaveBeenCalledTimes(2)
+  expect(ensure).toHaveBeenCalledTimes(3)
 })
 
 it('expands conversation, pages older history to locate agent calls, and reports missing plan or failed session', async () => {
@@ -503,7 +494,7 @@ it('reveals nested hidden="until-found" turn and step containers before scrollin
   expect(view.getByText('Stuck hidden row').getAttribute('data-conversation-located')).toBeNull()
 })
 
-it('expands a collapsed conversation sidebar and inserts single and multi-node references into a bound session', async () => {
+it.each([true, false])('expands a collapsed conversation and inserts references through the resident editor (bound=%s)', async bound => {
   const runtime = await SlotTestRuntime.create()
   onTestFinished(() => runtime.dispose())
   const sessionId = SessionId('sess-ref-main')
@@ -534,7 +525,7 @@ it('expands a collapsed conversation sidebar and inserts single and multi-node r
     saveView,
     listCanvases: async () => ({
       views: [{ canvasId, mode: 'collapsed', width: 360 }],
-      items: [{ id: canvasId, title: 'Reference Canvas', sessionId, createdAt: 0, updatedAt: 0 }],
+      items: [{ id: canvasId, title: 'Reference Canvas', ...(bound && { sessionId }), createdAt: 0, updatedAt: 0 }],
     }),
     createCanvas: async () => ({ id: canvasId }),
     ensureMainSession,
@@ -600,229 +591,6 @@ it('expands a collapsed conversation sidebar and inserts single and multi-node r
   expect(ensureMainSession).toHaveBeenCalledTimes(1)
 })
 
-it('preserves existing draft text on an unbound canvas even when insertReferences is provided, defers session creation until send, and uses insertReferences afterwards', async () => {
-  const runtime = await SlotTestRuntime.create()
-  onTestFinished(() => runtime.dispose())
-  const sessionId = SessionId('sess-ref-draft')
-  const send = vi.fn(async () => ({ ok: true, value: { accepted: true } } as const))
-  await runtime.sessions.add({ id: sessionId, session: { prompt: send } })
-
-  const locale = new LocaleRuntime(runtime.ctx)
-  runtime.ctx.provide('locale', locale)
-  runtime.slots.installLocale(locale)
-  runtime.ctx.effect(() => locale.register('huaCanvas', { en, zh }), 'canvas draft ref locale')
-
-  const canvasId = newCanvasId()
-  const nodeA = newNodeId()
-  const nodeB = newNodeId()
-  const saveView = vi.fn(async () => {})
-  const ensureMainSession = vi.fn(async () => ({ sessionId }))
-  // Production index.ts always supplies insertReferences; return false initially to prove
-  // an unbound canvas neither invokes it nor prematurely creates/switches the session.
-  const insertReferences = vi.fn(() => false)
-  let referenceNodes: Parameters<NonNullable<CanvasPanelInjected['onReferenceNodes']>>[0] | undefined
-  const actions: CanvasPanelInjected = {
-    onNavigate: () => vi.fn(),
-    onReferenceNodes: listener => {
-      referenceNodes = listener
-      return () => { referenceNodes = undefined }
-    },
-    insertReferences,
-    onReset: () => vi.fn(),
-    saveView,
-    listCanvases: async () => ({
-      views: [{ canvasId, mode: 'collapsed', width: 360 }],
-      items: [{ id: canvasId, title: 'Draft Ref Canvas', createdAt: 0, updatedAt: 0 }],
-    }),
-    createCanvas: async () => ({ id: canvasId }),
-    ensureMainSession,
-    retain: target => runtime.sessions.retain(target, { source: 'huaCanvas' }),
-  }
-
-  await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, ({ renderSlot }) =>
-    renderSlot('main', {}, { entryKey: 'hua-canvas' }))
-  runtime.ctx.effect(() => registerPane(runtime.slots), 'canvas pane')
-  runtime.slots.register({
-    name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
-    children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
-    inject: (): { actions: CanvasPanelInjected } => ({ actions }),
-  }, CanvasHome)
-  runtime.slots.register({ name: 'hua.canvas.conversation' }, props => <div data-testid="conv-slot">{props.sessionId ?? 'empty'}</div>)
-  runtime.slots.register({ name: 'hua.canvas.surface' }, () => <span>surface</span>)
-
-  const view = runtime.renderRoot()
-  fireEvent.click(await view.findByText('Draft Ref Canvas'))
-  await view.findByText('surface')
-  expect(view.queryByTestId('conv-slot')).toBeNull()
-
-  const textarea = view.getByRole('textbox') as HTMLTextAreaElement
-  fireEvent.change(textarea, { target: { value: '请把光影改成黄昏' } })
-  textarea.blur()
-  expect(document.activeElement).not.toBe(textarea)
-
-  let res: Awaited<ReturnType<NonNullable<typeof referenceNodes>>> | undefined
-  await act(async () => {
-    res = await referenceNodes!({
-      canvasId,
-      nodes: [
-        { nodeId: nodeA, title: '分镜一' },
-        { nodeId: nodeB, title: '雨夜特写' },
-      ],
-    })
-  })
-
-  expect(res).toEqual({ ok: true, count: 2, expanded: true })
-  expect(saveView).toHaveBeenCalledWith({ canvasId, mode: 'docked', width: 360 })
-  expect(view.getByRole('main').getAttribute('data-collapsed')).toBe('false')
-  expect(view.getByRole('button', { name: /Enlarge canvas|放大画布/ }).getAttribute('aria-expanded')).toBe('true')
-  expect(view.queryByTestId('conv-slot')).toBeNull()
-  expect(ensureMainSession).not.toHaveBeenCalled()
-  expect(insertReferences).not.toHaveBeenCalled()
-  // The composer moved into the expanded conversation column.
-  const composer = view.getByRole('textbox') as HTMLTextAreaElement
-  expect(composer.closest('aside')).not.toBeNull()
-  expect(document.activeElement).toBe(composer)
-  const expectedText = `请把光影改成黄昏 @[分镜一](node:${nodeA}) @[雨夜特写](node:${nodeB}) `
-  expect(composer.value).toBe(expectedText)
-
-  // First send creates and binds the main session with both original draft text and references.
-  fireEvent.click(view.getByRole('button', { name: /Send|发送/ }))
-  await view.findByText(sessionId)
-  expect(ensureMainSession).toHaveBeenCalledTimes(1)
-  expect(ensureMainSession).toHaveBeenCalledWith(canvasId)
-  expect(send).toHaveBeenCalledWith([{ type: 'text', text: expectedText }], 'queue')
-
-  // Subsequent references on the now-bound session route through insertReferences (addReferences).
-  insertReferences.mockReturnValueOnce(true)
-  let followUp: Awaited<ReturnType<NonNullable<typeof referenceNodes>>> | undefined
-  await act(async () => {
-    followUp = await referenceNodes!({
-      canvasId,
-      nodes: [{ nodeId: nodeA, title: '分镜一' }],
-    })
-  })
-  expect(followUp).toEqual({ ok: true, count: 1, expanded: false })
-  expect(ensureMainSession).toHaveBeenCalledTimes(1)
-  expect(insertReferences).toHaveBeenCalledTimes(1)
-  expect(insertReferences).toHaveBeenCalledWith(sessionId, [
-    { source: 'canvasNode', ref: `@[分镜一](node:${nodeA})`, label: '分镜一', clipboardText: `@[分镜一](node:${nodeA})` },
-  ])
-})
-
-it('rejects node references while the initial draft send is pending and inserts normally once bound', async () => {
-  const runtime = await SlotTestRuntime.create()
-  onTestFinished(() => runtime.dispose())
-  const sessionId = SessionId('sess-ref-pending')
-  let resolvePrompt: ((result: { readonly ok: true; readonly value: { readonly accepted: true } }) => void) | undefined
-  let markPromptCalled: (() => void) | undefined
-  const promptCalled = new Promise<void>(resolve => { markPromptCalled = resolve })
-  const send = vi.fn(() => {
-    markPromptCalled?.()
-    return new Promise<{ readonly ok: true; readonly value: { readonly accepted: true } }>(resolve => {
-      resolvePrompt = resolve
-    })
-  })
-  await runtime.sessions.add({ id: sessionId, session: { prompt: send } })
-
-  const locale = new LocaleRuntime(runtime.ctx)
-  runtime.ctx.provide('locale', locale)
-  runtime.slots.installLocale(locale)
-  runtime.ctx.effect(() => locale.register('huaCanvas', { en, zh }), 'canvas pending send ref locale')
-
-  const canvasId = newCanvasId()
-  const nodeA = newNodeId()
-  const nodeB = newNodeId()
-  const nodeC = newNodeId()
-  const ensureMainSession = vi.fn(async () => ({ sessionId }))
-  const insertReferences = vi.fn(() => true)
-  let referenceNodes: Parameters<NonNullable<CanvasPanelInjected['onReferenceNodes']>>[0] | undefined
-  const actions: CanvasPanelInjected = {
-    onNavigate: () => vi.fn(),
-    onReferenceNodes: listener => {
-      referenceNodes = listener
-      return () => { referenceNodes = undefined }
-    },
-    insertReferences,
-    onReset: () => vi.fn(),
-    saveView: vi.fn(async () => {}),
-    listCanvases: async () => ({
-      views: [{ canvasId, mode: 'docked', width: 360 }],
-      items: [{ id: canvasId, title: 'Pending Send Canvas', createdAt: 0, updatedAt: 0 }],
-    }),
-    createCanvas: async () => ({ id: canvasId }),
-    ensureMainSession,
-    retain: target => runtime.sessions.retain(target, { source: 'huaCanvas' }),
-  }
-
-  await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, ({ renderSlot }) =>
-    renderSlot('main', {}, { entryKey: 'hua-canvas' }))
-  runtime.ctx.effect(() => registerPane(runtime.slots), 'canvas pane')
-  runtime.slots.register({
-    name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
-    children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
-    inject: (): { actions: CanvasPanelInjected } => ({ actions }),
-  }, CanvasHome)
-  runtime.slots.register({ name: 'hua.canvas.conversation' }, props => <div data-testid="conv-slot">{props.sessionId ?? 'empty'}</div>)
-  runtime.slots.register({ name: 'hua.canvas.surface' }, () => <span>surface</span>)
-
-  const view = runtime.renderRoot()
-  fireEvent.click(await view.findByText('Pending Send Canvas'))
-  await view.findByText('surface')
-
-  const textarea = view.getByRole('textbox') as HTMLTextAreaElement
-  fireEvent.change(textarea, { target: { value: '调整节奏' } })
-  await act(async () => {
-    await referenceNodes!({
-      canvasId,
-      nodes: [
-        { nodeId: nodeA, title: '分镜一' },
-        { nodeId: nodeB, title: '雨夜特写' },
-      ],
-    })
-  })
-  const sentText = `调整节奏 @[分镜一](node:${nodeA}) @[雨夜特写](node:${nodeB}) `
-  expect(textarea.value).toBe(sentText)
-
-  // Start initial send and wait until session.prompt is awaiting confirmation.
-  fireEvent.click(view.getByRole('button', { name: /Send|发送/ }))
-  await promptCalled
-  expect(textarea.disabled).toBe(true)
-
-  // Referencing a third node while the first send is in flight must reject rather than silently drop.
-  let duringSend: Awaited<ReturnType<NonNullable<typeof referenceNodes>>> | undefined
-  await act(async () => {
-    duringSend = await referenceNodes!({
-      canvasId,
-      nodes: [{ nodeId: nodeC, title: '夜景镜头' }],
-    })
-  })
-  expect(duringSend).toEqual({ ok: false, reason: 'insert-unavailable' })
-  expect(textarea.value).toBe(sentText)
-  expect(insertReferences).not.toHaveBeenCalled()
-
-  // Complete the initial send and verify subsequent references insert into the bound session.
-  await act(async () => {
-    resolvePrompt?.({ ok: true, value: { accepted: true } })
-  })
-  await view.findByText(sessionId)
-  expect(send).toHaveBeenCalledWith([{ type: 'text', text: sentText }], 'queue')
-  expect(ensureMainSession).toHaveBeenCalledTimes(1)
-
-  let afterSend: Awaited<ReturnType<NonNullable<typeof referenceNodes>>> | undefined
-  await act(async () => {
-    afterSend = await referenceNodes!({
-      canvasId,
-      nodes: [{ nodeId: nodeC, title: '夜景镜头' }],
-    })
-  })
-  expect(afterSend).toEqual({ ok: true, count: 1, expanded: false })
-  expect(ensureMainSession).toHaveBeenCalledTimes(1)
-  expect(insertReferences).toHaveBeenCalledTimes(1)
-  expect(insertReferences).toHaveBeenCalledWith(sessionId, [
-    { source: 'canvasNode', ref: `@[夜景镜头](node:${nodeC})`, label: '夜景镜头', clipboardText: `@[夜景镜头](node:${nodeC})` },
-  ])
-})
-
 it.each(['floating', 'conversation'] as const)('opens legacy %s preferences side by side and keeps the same draft and canvas', async mode => {
   const runtime = await SlotTestRuntime.create()
   onTestFinished(() => runtime.dispose())
@@ -830,6 +598,7 @@ it.each(['floating', 'conversation'] as const)('opens legacy %s preferences side
   runtime.ctx.provide('locale', locale)
   runtime.slots.installLocale(locale)
   runtime.ctx.effect(() => locale.register('huaCanvas', { en, zh }), 'canvas layout test locale')
+  await runtime.sessions.add({ id: SessionId('s-layout'), session: {} })
   const canvasId = newCanvasId()
   const saveView = vi.fn(async () => {})
   const actions: CanvasPanelInjected = {
@@ -850,13 +619,13 @@ it.each(['floating', 'conversation'] as const)('opens legacy %s preferences side
     inject: (): { actions: CanvasPanelInjected } => ({ actions }),
   }, CanvasHome)
   runtime.slots.register({ name: 'hua.canvas.surface' }, () => <span>graph</span>)
-  runtime.slots.register({ name: 'hua.canvas.conversation' }, () => <div>Chat</div>)
+  runtime.slots.register({ name: 'hua.canvas.conversation' }, () => <input />)
   const view = runtime.renderRoot()
   fireEvent.click(await view.findByText('Demo'))
 
   const workspace = view.getByRole('main')
   const graph = view.getByText('graph')
-  const draft = view.getByRole('textbox')
+  const draft = await view.findByRole('textbox')
   fireEvent.change(draft, { target: { value: '未发草稿' } })
   const button = (name: string) => view.getByRole('button', { name })
   expect(workspace.dataset.mode).toBe('docked')

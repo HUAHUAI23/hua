@@ -178,7 +178,7 @@ export function useComposerHeight(workspace: RefObject<HTMLElement | null>, wide
   useLayoutEffect(() => {
     const root = workspace.current
     if (!wide || !root || typeof ResizeObserver === 'undefined') return
-    const seat = root.querySelector<HTMLElement>('[data-composer-seat], [data-first-message]')
+    const seat = root.querySelector<HTMLElement>('[data-composer-seat]')
     if (!seat) return
     const measure = () => { root.style.setProperty('--composer-height', String(seat.offsetHeight) + 'px') }
     const observer = new ResizeObserver(measure)

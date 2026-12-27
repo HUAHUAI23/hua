@@ -118,7 +118,7 @@ test('新画布无需选择助手即可开始对话并修改画布', async () =>
     await expect(assistant).toHaveCount(0)
     await conversation.getByRole('textbox').fill('讲一个雨夜灯塔的故事')
     await screenshots(page, 'single-assistant-draft')
-    await page.getByRole('button', { name: /^(Send|发送)$/ }).click()
+    await page.getByRole('button', { name: /^(Send message|发送消息)$/ }).click()
     await expect(page.locator('.react-flow__node [data-author="agent"]')).toBeVisible()
     await expect(assistant).toHaveCount(0)
     await expect(conversation.getByRole('alert')).toHaveCount(0)

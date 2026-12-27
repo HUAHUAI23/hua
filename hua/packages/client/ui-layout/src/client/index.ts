@@ -54,6 +54,13 @@ declare module '@deepseek-ai/cordis' {
      */
     'hua/canvas/changed'(id: CanvasId): void
     /**
+     * Resolve @ candidates for an embedded composer before its first message.
+     * @mode bail
+     * @param sessionId - The editor's Session.
+     * @returns Its unbound canvas while mounted.
+     */
+    'hua/canvas/draft-target'(sessionId: import('@deepseek-ai/dsh-session/types').SessionId): CanvasId | undefined
+    /**
      * Track a live tool call targeting an existing canvas node.
      * @mode emit
      * @param call - Stable call identity and target, removed when the call settles.
@@ -241,7 +248,8 @@ function registerCanvas(ctx: Context): void {
       return saved
     },
     createCanvas: (title) => ctx.remote.canvas.create({ title }).then(unwrap),
-    ensureMainSession: (canvasId) => ctx.remote.canvasLayout.ensureMainSession({ canvasId }).then(unwrap),
+    ensureMainSession: canvasId => ctx.remote.canvasLayout.ensureMainSession({ canvasId, draft: true }).then(unwrap),
+    trackDraft: (sessionId, canvasId) => ctx.on('hua/canvas/draft-target', id => id === sessionId ? canvasId : undefined),
     openSessionCanvas: sessionId => ctx.remote.canvasLayout.openSessionCanvas(sessionId).then(result => unwrap(result).canvasId),
     retain: (sessionId: import('@deepseek-ai/dsh-session/types').SessionId) => ctx.sessions.retain(sessionId, {
       source: 'huaCanvas',
@@ -259,7 +267,7 @@ function registerCanvas(ctx: Context): void {
       name: 'main', key: PANEL_ID,
       children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
       locale: NS,
-      inject: () => ({ actions, billing: ctx.get('huaModelBilling') }),
+      inject: () => ({ actions }),
     }, CanvasHome)
     if (ctx.layout.panelInfo.getSnapshot().activePanelId === null) ctx.layout.selectPanel(PANEL_ID)
     return release

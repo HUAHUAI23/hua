@@ -284,9 +284,9 @@ function workspace(
       await waitForEditorLayout(handle.page)
     },
     async chat(text: string) {
-      const input = handle.page.getByPlaceholder(/Describe what you want to create|描述你想创作的内容/)
+      const input = handle.page.locator('main[data-mode] aside [data-composer-input][contenteditable=true]')
       await input.fill(text)
-      await handle.page.getByRole('button', { name: /^(Send|发送)$/ }).click()
+      await handle.page.getByRole('button', { name: /^(Send message|发送消息)$/ }).click()
     },
     async waitForNode(title: string | RegExp) {
       const node = generationNode(handle.page, title)
