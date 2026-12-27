@@ -156,7 +156,7 @@ export async function resolveSessionSandbox(
 ): Promise<SessionAllowedSandbox> {
   signal.throwIfAborted()
   if (!agent) {
-    throw new CanvasMediaToolError('HUA_CANVAS_AGENT_REQUIRED', '请在绑定画布的活跃会话中调用此工具。')
+    throw new CanvasMediaToolError('HUA_CANVAS_AGENT_REQUIRED', '请在活跃会话中调用此工具。')
   }
   const sandboxPolicy = ctx.get('sandboxPolicy')
   const policy = sandboxPolicy?.resolve({ session: agent.session })

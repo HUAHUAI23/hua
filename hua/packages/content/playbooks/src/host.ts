@@ -6,6 +6,7 @@ import type { JobToolCall } from '@deepseek-ai/dsh-jobs'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import type { CanvasMeta } from '@hua/canvas'
+import type {} from '@hua/canvas/selection'
 import type {} from '@hua/chains'
 import { resolveLiveChatModelPrice } from '@hua/connections'
 import type { TaskInitiator } from '@hua/contracts'
@@ -94,7 +95,8 @@ export function mountPlaybooksHost(ctx: Context): void {
     function toolMatchesScope(scope: DocumentScope): boolean {
       const tool = getPlaybookToolInvocation()
       if (!tool || !sameScope(tool.scope, scope)) return false
-      const canvasId = host.canvas.canvasForSession(tool.author.sessionId)
+      const target = host.get('canvasSelection')?.active(tool.author.sessionId)
+      const canvasId = target ?? host.canvas.canvasForSession(tool.author.sessionId)
       if (!canvasId || canvasId !== tool.canvasId) return false
       let meta: CanvasMeta
       try {
@@ -104,7 +106,7 @@ export function mountPlaybooksHost(ctx: Context): void {
         return false
       }
       return meta.id === canvasId
-        && meta.sessionId === tool.author.sessionId
+        && (target === canvasId || meta.sessionId === tool.author.sessionId)
         && scopeMatchesCanvas(meta, scope)
     }
 

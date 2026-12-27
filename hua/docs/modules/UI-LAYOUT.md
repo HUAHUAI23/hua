@@ -32,7 +32,7 @@ Client 导航使用 harness 的 `ctx.layout.selectPanel(panelId)`，数据读取
 | `openConversation()` | `ctx.layout.selectPanel(null)` |
 | 首次发送消息 | Client 调用 `canvasLayout.ensureMainSession({ canvasId })`；Host 先读 `canvases.session_id`，为空时生成 UUIDv7 候选 ID 并调用 CNV `bindSession`，随后用最终绑定 ID 打开或创建 Session。Client 取得该会话引用后调用 `session.prompt` 发送消息 |
 
-M1 一张画布只有一个主会话，`canvases.session_id` 可为空。打开画布不创建会话，第一次发送消息时才创建。`ensureMainSession` 可并发重试；CNV `bindSession` 在单个 SQLite 事务中只设置空绑定并返回最终绑定值。绑定可能指向尚未创建的 Session。并发调用和创建失败后的重试复用同一绑定 ID，已存在时直接打开。导航参数不放进 Session 历史。
+M1 一张画布只有一个主会话，`canvases.session_id` 可为空。打开画布不创建会话，第一次发送消息时才创建。`ensureMainSession` 可并发重试；CNV `bindSession` 在单个 SQLite 事务中只设置空绑定并返回最终绑定值。绑定可能指向尚未创建的 Session。并发调用和创建失败后的重试复用同一绑定 ID，已存在时直接打开。导航参数不放进 Session 历史。助手的 `open_canvas` 只写入会话操作目标，不调用面板导航或 `ensureMainSession`，详见 [CNV §3](CNV.md#3-服务接口)。
 
 ## 4. 数据
 

@@ -23,9 +23,9 @@ interface Args {
 }
 
 function plan(ctx: Context, args: Args, exec: ToolExecution) {
-  const sessionId = exec.agent?.session.id
-  const canvasId = sessionId && ctx.canvas.canvasForSession(sessionId)
-  if (!sessionId || !canvasId) throw new ToolArgsError(['请先打开已绑定画布的会话。'])
+  if (!exec.agent) throw new ToolArgsError(['请在对话中调用。'])
+  const sessionId = exec.agent.session.id
+  const canvasId = ctx.canvasSelection.target(ctx.canvas, exec.agent.session, exec)
   const { projectId } = ctx.canvas.get(canvasId)
   const scope: AssetScope = projectId ? { kind: 'project', id: projectId } : { kind: 'canvas', id: canvasId }
   const style = ctx.styleProfiles.read(scope)?.image
@@ -169,7 +169,7 @@ export function registerGeneration(ctx: Context) {
         if (!approved) throw changed()
         const { items, source, model } = approved.input
         return Promise.resolve({
-          target: `生成 ${items.length} 张资产图：${items.map(item => item.title).join('、')}`, quotaSource: source, model,
+          canvasId: approved.input.canvasId, target: `生成 ${items.length} 张资产图：${items.map(item => item.title).join('、')}`, quotaSource: source, model,
           snapshot: createHash('sha256').update(JSON.stringify(approved.input)).digest('hex'),
         })
       },

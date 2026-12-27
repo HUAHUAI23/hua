@@ -1,14 +1,34 @@
+import TypertGateway from '@deepseek-ai/dsh-api-gateway'
+import RemoteAccess from '@deepseek-ai/dsh-api-remote-access'
+import { Peer } from '@deepseek-ai/dsh-client-connection'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import type { ChainRunId } from '@hua/chains'
+import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
+import { readChainInputSnapshots, type ChainRunId, type ChainSnapshot } from '@hua/chains'
 import { newDocumentId } from '@hua/documents'
-import { expect, it, vi } from 'vitest'
+import { newProjectId } from '@hua/ids'
+import { assert, expect, it, vi } from 'vitest'
 import { Playback, replay } from '../../../../evals/run.ts'
 import * as toolChains from '../src/index.ts'
 import { assetCandidateId, createChainToolHost, route } from './fixture.ts'
 
 const scriptArgs = { title: '雨夜', instruction: '写一场雨夜重逢' }
+
+async function recordedHost(text: string) {
+  const host = await createChainToolHost({ local: 'priced' })
+  const { llm } = host.ctx
+  vi.spyOn(llm, 'resolveModelInfo').mockResolvedValue({
+    provider: route.provider, id: route.model, name: route.model, inputModalities: ['text'],
+  })
+  vi.spyOn(llm, 'stream').mockImplementation(async function* () {
+    yield { type: 'text-delta', index: 0, text }
+    yield { type: 'block-end', index: 0, block: { type: 'text', text } }
+    yield { type: 'usage', usage: { inputTokens: 120, outputTokens: 60 } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  })
+  return host
+}
 
 async function setup(local = false) {
   const host = await createChainToolHost({ local })
@@ -20,7 +40,7 @@ async function setup(local = false) {
 }
 
 it('按能力注册九个创作工具和十四个提示词工具，拒绝混入其他动作、跨画布或自报授权', async () => {
-  const { ctx, agent, call, openAgent, invoke, startJob } = await setup(true)
+  const { ctx, agent, call, startJob } = await setup(true)
   const tools = ctx.tools.getAll(agent)
   const promptReads = ['prompt_pack_export', 'prompt_pack_list', 'prompt_pack_preview', 'prompt_pack_read']
   const promptDrafts = [
@@ -55,8 +75,28 @@ it('按能力注册九个创作工具和十四个提示词工具，拒绝混入�
   }
   expect((await call('watch_video', { segments: [] })).isError).toBe(true)
   expect((await call('revise_script', scriptArgs)).isError).toBe(true)
-  expect((await invoke(await openAgent('unbound'), 'write_script', scriptArgs)).isError).toBe(true)
   expect(startJob).not.toHaveBeenCalled()
+})
+
+it('普通会话可在自动创建的画布中写剧本，不占用主会话', async () => {
+  const content = '# 第一场 雨夜\n\n久别的朋友在雨里重逢。'
+  const { ctx, openAgent, invoke, documents } = await recordedHost(content)
+  const chat = await openAgent('unbound')
+  const result = await invoke(chat, 'write_script', scriptArgs)
+  expect(result.isError, JSON.stringify(result)).toBe(false)
+  expect(result.value).toMatchObject({
+    status: 'succeeded', meta: { chain: 'screenplay', status: 'succeeded' },
+    result: { usage: { metrics: { inputTokens: 120, outputTokens: 60 } } },
+  })
+  const id = ctx.canvasSelection.current(ctx.canvas, chat.session)
+  assert.isDefined(id)
+  expect(ctx.canvas.canvasForSession(chat.session.id)).toBeUndefined()
+  const scripts = documents.list({ kind: 'canvas', id }, { kind: 'script' })
+  expect(scripts).toMatchObject([{ title: scriptArgs.title }])
+  const documentId = scripts[0]!.id
+  expect(result.value).toMatchObject({ receipt: { kind: 'document', documentId, version: 1 } })
+  expect(documents.read(documentId)).toMatchObject({ version: 1, author: 'agent', content })
+  expect(await readChainInputSnapshots(chat.session)).toHaveLength(1)
 })
 
 it('新建与改稿返回文档版本和镜号，原稿保留，跨域读取被拒绝', async () => {
@@ -115,6 +155,72 @@ it('卡片逐项采纳资产，实际引用键可从作用域清单读回', asyn
   const selected = ctx.chains.apply(runId, { kind: 'asset', itemId: assetCandidateId('cand-1') }, { author: 'person' })
   expect(selected).toMatchObject({ kind: 'asset', refKey: storyAssets.list(scope)[0]!.refKey })
   expect(storyAssets.list(scope)).toHaveLength(1)
+})
+
+it.each(['主画布', '无主会话的独立画布', '其他会话的项目画布'])('从%s切走后只有发起会话可在卡片中读取和采纳资产', async target => {
+  const { ctx, openAgent, invoke, documents, storyAssets } = await recordedHost(JSON.stringify({
+    assets: [{ ref: 'boat', assetType: 'prop', name: '小船', description: '木船', evidence: '小船' }],
+  }))
+  await ctx.plugin(TypertRegistry)
+  await ctx.plugin(RemoteAccess)
+  await ctx.plugin(TypertGateway)
+  const peer = new Peer(ctx, { principal: { kind: 'owner' } })
+  const chat = await openAgent('chat')
+  const other = await openAgent('other')
+  const projectId = target === '其他会话的项目画布' ? newProjectId() : undefined
+  const { id } = ctx.canvas.create({ title: '渡口', ...(projectId && { projectId }) })
+  if (projectId) ctx.canvas.bindSession(id, other.session.id)
+  if (target === '主画布') ctx.canvas.bindSession(id, chat.session.id)
+  else ctx.canvasSelection.select(ctx.canvas, chat.session, id, 'open')
+  const original = ctx.canvas.get(id)
+  ctx.canvasSelection.select(ctx.canvas, other.session, id, 'open')
+  const scope = projectId ? { kind: 'project', id: projectId } as const : { kind: 'canvas', id } as const
+  const script = documents.create(scope, { kind: 'script', title: '渡口', content: '小船靠岸。', author: 'person' })
+  const result = await invoke(chat, 'extract_assets', { script: { documentId: script.id, version: 1 } })
+  expect(result.value).toMatchObject({ status: 'succeeded', meta: { chain: 'assets_extract', receiptCount: 0 } })
+  const { runId } = result.value as { runId: ChainRunId }
+  const next = ctx.canvas.create({ title: '切换后' })
+  ctx.canvasSelection.select(ctx.canvas, chat.session, next.id, 'open')
+  const watch = async (sessionId: SessionId) => {
+    const stream = await ctx.typertGateway.stream({ namespace: 'chains', method: 'watch', args: { sessionId, runId }, peer })
+    return stream[Symbol.asyncIterator]()
+  }
+  const stream = await watch(chat.session.id)
+  try {
+    const { run, outcome } = (await stream.next()).value as ChainSnapshot
+    expect(run).toMatchObject({ id: runId, status: 'succeeded', scope })
+    assert(outcome?.status === 'succeeded' && outcome.candidate.chain === 'assets_extract')
+    expect(outcome.candidate.items).toMatchObject([{ input: { name: '小船' } }])
+    const selection = { kind: 'asset', itemId: outcome.candidate.items[0]!.itemId }
+    const apply = (sessionId: SessionId) => ctx.typertGateway.invoke({
+      namespace: 'chains', method: 'apply', args: { sessionId, runId, selection }, peer,
+    })
+    const forbidden = { code: 'HUA_CHAIN_FORBIDDEN' }
+    await expect((await watch(other.session.id)).next()).rejects.toMatchObject(forbidden)
+    await expect(apply(other.session.id)).rejects.toMatchObject(forbidden)
+    if (target !== '主画布') {
+      for (const method of ['get', 'outcome', 'cancel']) {
+        await expect(ctx.typertGateway.invoke({
+          namespace: 'chains', method, args: { sessionId: chat.session.id, runId }, peer,
+        })).rejects.toMatchObject(forbidden)
+      }
+    }
+    const changed = vi.spyOn(ctx.canvas, 'get').mockReturnValue({ ...original, projectId: newProjectId() })
+    await expect((await watch(chat.session.id)).next()).rejects.toMatchObject(forbidden)
+    await expect(apply(chat.session.id)).rejects.toMatchObject(forbidden)
+    changed.mockRestore()
+    expect(storyAssets.list(scope)).toHaveLength(0)
+    const receipt = await apply(chat.session.id)
+    expect(receipt).toMatchObject({ ...selection, runId })
+    expect((await stream.next()).value).toMatchObject({ outcome: { receipts: [receipt] } })
+    expect(await apply(chat.session.id)).toEqual(receipt)
+    expect(storyAssets.list(scope)).toMatchObject([{ name: '小船' }])
+    expect(storyAssets.list({ kind: 'canvas', id: next.id })).toHaveLength(0)
+    expect(ctx.canvas.get(id).sessionId).toBe(original.sessionId)
+    expect(ctx.canvas.canvasForSession(chat.session.id)).toBe(target === '主画布' ? id : undefined)
+  } finally {
+    await stream.return?.()
+  }
 })
 
 it('本地编译遇到阻塞时返回逐镜原因，成功时直接插入画布，不发起生成', async () => {

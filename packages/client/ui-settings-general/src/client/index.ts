@@ -8,7 +8,7 @@
  * Feature-owned rows and sections stay with their features.
  * Export discipline: packages/client/AGENTS.md.
  */
-import type { Context as ClientContext } from '@deepseek-ai/cordis'
+import type { Context as ClientContext, Volatile } from '@deepseek-ai/cordis'
 // Type-only: pulls the remoteAccess service merge (ctx.remoteAccess).
 import type {} from '@deepseek-ai/dsh-api-remote-access/client'
 // Type-only: pulls the ctx.remote merge and its fixed Host facts.
@@ -36,12 +36,12 @@ import { compareGroupOrder } from './group-order.ts'
 import { createSettingsShellStore } from './shell-store.ts'
 import { SettingsRoot } from './SettingsRoot.tsx'
 import { DesktopUpdateBadge } from './DesktopUpdateIndicator.tsx'
-import type { DesktopUpdateBridge } from '../types.ts'
+import type { DesktopUpdateBridge, SettingsPageSections } from '../types.ts'
 import { DesktopChannelSource, type DesktopChannelSnapshot } from './desktop-channel-source.ts'
 import { DesktopChannelRow, type DesktopChannelRowInjected, DesktopChannelToast } from './DesktopChannelRow.tsx'
 import { DesktopUpdateSource } from './desktop-update-source.ts'
 import { CloseLabel, HeaderContent, TriggerContent } from './chrome.tsx'
-import { GeneralSection, type GeneralSectionInjected } from './GeneralSection.tsx'
+import { AssistantSection, GeneralSection, type GeneralSectionInjected } from './GeneralSection.tsx'
 import { SettingsSectionView } from './SettingsSectionView.tsx'
 import { GeneralGroup, DisplayGroup, InteractionGroup, NotificationsGroup, DataGroup, UpdatesGroup } from './GeneralGroup.tsx'
 import { CurrentVersionRow, type CurrentVersionRowInjected } from './CurrentVersionRow.tsx'
@@ -84,8 +84,11 @@ export const inject = ['slots', 'locale', 'connection', 'remote', 'remote.settin
  * Register the `settings` dictionaries, the chrome content, and the General
  * section, each once its slot declaration is on the ledger.
  * @param ctx - client root context.
+ * @param config - Initial settings layout supplied by the profile.
  */
-export function apply(ctx: ClientContext): void {
+export function apply(ctx: ClientContext, config: { pageSections?: Volatile<SettingsPageSections | undefined> } = {}): void {
+  const layout = config.pageSections?.get()
+  const pageSections = layout && (layout.basic.length || layout.models.length || layout.extensions.length) ? layout : undefined
   ctx.slots.inject('settings.general.group.display.item', () => ctx.slots.register({
     name: 'settings.general.group.display.item', id: 'developer-tools', order: 15, locale: NS,
     inject: (): DeveloperToolsRowInjected => ({
@@ -153,11 +156,18 @@ export function apply(ctx: ClientContext): void {
     label: () => t('general.group.general'),
     children: { 'settings.general.item': { kind: 'list', scope: 'root' } },
   }, GeneralGroup))
-  ctx.slots.inject('settings.general.group', () => ctx.slots.register({
-    name: 'settings.general.group', id: 'display', order: 20,
-    label: () => t('general.group.display'),
-    children: { 'settings.general.group.display.item': { kind: 'list', scope: 'root' } },
-  }, DisplayGroup))
+  const displayItems = { 'settings.general.group.display.item': { kind: 'list', scope: 'root' } } as const
+  if (pageSections) {
+    ctx.slots.inject('settings.section', () => ctx.slots.register({
+      name: 'settings.section', id: 'assistant', order: 1, locale: NS,
+      label: () => t('page.assistant'), children: displayItems,
+    }, AssistantSection))
+  } else {
+    ctx.slots.inject('settings.general.group', () => ctx.slots.register({
+      name: 'settings.general.group', id: 'display', order: 20,
+      label: () => t('general.group.display'), children: displayItems,
+    }, DisplayGroup))
+  }
   ctx.slots.inject('settings.general.group', () => ctx.slots.register({
     name: 'settings.general.group', id: 'interaction', order: 30,
     label: () => t('general.group.interaction'),
@@ -200,6 +210,7 @@ export function apply(ctx: ClientContext): void {
   let onboardingVersion = -1
   let onboardingSteps: readonly SettingsOnboardingStep[] = []
   const shellInjected = (): SettingsRootInjected => ({
+    pageSections,
     openDesktopUpdate: () => { desktopUpdate.open() },
     reconnect: () => { connection.reconnect() },
     hooks: {
@@ -213,7 +224,7 @@ export function apply(ctx: ClientContext): void {
           if (version !== rowsVersion || revision !== rowsRevision) {
             rowsVersion = version
             rowsRevision = revision
-            rows = ctx.slots.entries('settings.section')
+            rows = ctx.slots.entriesOfSlot('settings.section')
               .map(e => ({
                 /* v8 ignore next -- list-slot registration requires id (SlotCore rejects an entry without one) */
                 id: e.options.id ?? '',
@@ -322,7 +333,7 @@ export function apply(ctx: ClientContext): void {
     name: 'settings.section',
     id: 'general',
     order: 0,
-    label: () => t('general.nav'),
+    label: () => t(pageSections ? 'page.general' : 'general.nav'),
     locale: NS,
     children: { 'settings.general.group': { kind: 'list', scope: 'root' } },
     inject: (): GeneralSectionInjected => {

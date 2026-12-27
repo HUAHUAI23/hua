@@ -33,7 +33,7 @@ export type CanvasOrigin =
   | { readonly author: 'agent'; readonly sessionId: string; readonly callId: string }
   | { readonly author: 'plan'; readonly planRunId: string }
 
-/** A connected person's gestures, one Agent call in the bound Session, or one plan run. */
+/** A connected person's gestures, one Agent call in its initiating Session, or one plan run. */
 export type UndoScope = Extract<CanvasOrigin, { author: 'person' | 'agent' | 'plan' }>
 
 /** Host 为已确认的编译结果指定的事务来源。 */
@@ -208,21 +208,24 @@ export interface CanvasService {
   /** Reports whether the Host still authorizes undo for one Agent call.
    * @param canvasId - canvas containing the recorded call.
    * @param callId - ID from the trusted Agent origin.
+   * @param seq - Recorded write sequence. Only Host callers with an unambiguous call ID may omit it.
    * @returns the Host's current undo state.
    */
-  canUndoAgentCall(canvasId: CanvasId, callId: AgentCallId): AgentUndoStatus
+  canUndoAgentCall(canvasId: CanvasId, callId: AgentCallId, seq?: number): AgentUndoStatus
   /** Undoes only the Agent-originated update group associated with a recorded call.
    * @param canvasId - canvas containing the recorded call.
    * @param callId - ID from the trusted Agent origin.
+   * @param seq - Recorded write sequence. Only Host callers with an unambiguous call ID may omit it.
    * @returns `undone` or the current state that prevents an undo.
    */
-  undoAgentCall(canvasId: CanvasId, callId: AgentCallId): AgentUndoStatus
-  /** Restores an undone call in the bound Session and returns its current undo state.
+  undoAgentCall(canvasId: CanvasId, callId: AgentCallId, seq?: number): AgentUndoStatus
+  /** Restores an undone call in its initiating Session and returns its current undo state.
    * @param canvasId - canvas containing the recorded call.
    * @param callId - ID from the trusted Agent origin.
+   * @param seq - Recorded write sequence. Only Host callers with an unambiguous call ID may omit it.
    * @returns `available` when restored, or the current state preventing redo.
    */
-  redoAgentCall(canvasId: CanvasId, callId: AgentCallId): AgentUndoStatus
+  redoAgentCall(canvasId: CanvasId, callId: AgentCallId, seq?: number): AgentUndoStatus
   /** Returns a stable fingerprint of the current canvas content. */
   fingerprint(id: CanvasId): string
   /** Returns persisted changes after a sequence, excluding an optional origin. */

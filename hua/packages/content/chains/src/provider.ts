@@ -4,6 +4,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { episodeSectionTitle } from '@hua/canvas'
+import type {} from '@hua/canvas/selection'
 import {
   formatChatModelKey,
   LlmModelPricingError,
@@ -12,6 +13,7 @@ import {
   resolveLiveChatModelPrice,
 } from '@hua/connections'
 import type { TaskInitiator } from '@hua/contracts'
+import type { CanvasId } from '@hua/ids'
 import type {} from '@hua/policy'
 import { recordUsage } from '@hua/usage'
 import { applyStoredCandidate, recoverStoredApplications, type ChainApplicationHost } from './apply.ts'
@@ -23,6 +25,7 @@ import { extractionContext, resolveContext, type ChainInputServices } from './in
 import { localChains } from './local.ts'
 import { prepareScreenplayQuote, type ChainLimits, type ChainPrice, type ChainPricing } from './quote.ts'
 import type { ChainRequest, ChainRunId } from './requests.ts'
+import type { Selection } from './results.ts'
 import { createSpendHandler, normalizeChainSpendConfig, type ChainSpendConfig, type Routes } from './spend.ts'
 import type { StoredChainRun } from './store.ts'
 import { fingerprint, requestHash } from './stored-input.ts'
@@ -30,15 +33,37 @@ import { workUnits } from './work-units.ts'
 
 const compilerVersion = 'hua-1'
 
-function authorize(ctx: Context, request: ChainRequest, sessionId: SessionId | undefined) {
-  const id = sessionId && ctx.canvas.canvasForSession(sessionId)
-  if (!id) throw new ChainError('HUA_CHAIN_FORBIDDEN')
+function checkCanvas(ctx: Context, request: ChainRequest, id: CanvasId) {
   const canvas = ctx.canvas.get(id)
   const { scope } = request
-  if (canvas.id !== id || canvas.sessionId !== sessionId
+  if (canvas.id !== id
     || (canvas.projectId ? scope.kind !== 'project' || scope.id !== canvas.projectId : scope.kind !== 'canvas' || scope.id !== id)
     || (request.chain === 'shots_compile' && request.intent.canvasId !== id)) throw new ChainError('HUA_CHAIN_FORBIDDEN')
   return canvas
+}
+
+function authorize(ctx: Context, request: ChainRequest, sessionId: SessionId | undefined) {
+  const target = sessionId && ctx.get('canvasSelection')?.active(sessionId)
+  const id = target || (sessionId && ctx.canvas.canvasForSession(sessionId))
+  if (!id) throw new ChainError('HUA_CHAIN_FORBIDDEN')
+  const canvas = checkCanvas(ctx, request, id)
+  if (!target && canvas.sessionId !== sessionId) throw new ChainError('HUA_CHAIN_FORBIDDEN')
+  return id
+}
+
+function authorizeCard(ctx: Context, entry: StoredChainRun, sessionId: SessionId) {
+  const { request, initiator, basis } = entry
+  if (entry.sessionId !== sessionId || initiator.author !== 'agent' || initiator.sessionId !== sessionId) {
+    throw new ChainError('HUA_CHAIN_FORBIDDEN')
+  }
+  const id = request.scope.kind === 'canvas' ? request.scope.id : basis?.canvasId ?? entry.run.targetCanvasId
+  // 旧项目记录没有保存画布，只允许沿用原主会话绑定。
+  if (!id) {
+    const main = ctx.canvas.canvasForSession(sessionId)
+    if (!main || checkCanvas(ctx, request, main).sessionId !== sessionId) throw new ChainError('HUA_CHAIN_FORBIDDEN')
+    return
+  }
+  checkCanvas(ctx, request, id)
 }
 
 function resources(ctx: Context): NonNullable<ChainInputServices['shotResources']> {
@@ -76,16 +101,16 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
     return entry
   }
 
-  function applicationHost(
-    request: ChainRequest,
-    basis: StoredChainRun['basis'],
-    sessionId: SessionId,
-    expectedOwner?: PlaybookRunId,
-  ): ChainApplicationHost {
+  function applicationHost(entry: StoredChainRun, expectedOwner?: PlaybookRunId): ChainApplicationHost {
+    const { request, basis, sessionId } = entry
     return {
       authorize(input, caller, owner) {
         if (owner !== expectedOwner) throw new ChainError('HUA_CHAIN_FORBIDDEN')
-        authorize(ctx, input, caller.author === 'agent' ? caller.sessionId : sessionId)
+        if (!owner && caller.author === 'person' && entry.initiator.author === 'agent') {
+          authorizeCard(ctx, entry, sessionId)
+        } else {
+          authorize(ctx, input, caller.author === 'agent' ? caller.sessionId : sessionId)
+        }
       },
       verify: () => undefined,
       context() {
@@ -152,7 +177,23 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
     return run
   }
 
+  function applyDirect(entry: StoredChainRun, selection: Selection, origin: TaskInitiator) {
+    const host = applicationHost(entry)
+    recoverStoredApplications(store, host, entry.run.id)
+    return applyStoredCandidate(store, host, entry.run.id, selection, origin)
+  }
+
   const chains: Chains = {
+    agentCard(sessionId, id) {
+      const entry = store.get(id)
+      if (entry.initiator.author !== 'agent' || entry.playbookRunId) return undefined
+      authorizeCard(ctx, entry, sessionId)
+      return {
+        run: entry.run,
+        outcome: () => store.outcome(id),
+        apply: selection => applyDirect(entry, selection, { author: 'person' }),
+      }
+    },
     list: () => localChains.list(),
     estimate(request, sessionId) {
       authorize(ctx, request, sessionId)
@@ -177,16 +218,13 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
       return jobs.cancel(id)
     },
     apply(id, selection, origin) {
-      const { request, basis, sessionId } = access(id)
-      const host = applicationHost(request, basis, sessionId)
-      recoverStoredApplications(store, host, id)
-      return applyStoredCandidate(store, host, id, selection, origin)
+      return applyDirect(access(id), selection, origin)
     },
   }
   for (const pendingId of store.pendingApplicationRuns()) {
     try {
-      const { request, basis, sessionId, playbookRunId } = store.get(pendingId)
-      recoverStoredApplications(store, applicationHost(request, basis, sessionId, playbookRunId), pendingId)
+      const entry = store.get(pendingId)
+      recoverStoredApplications(store, applicationHost(entry, entry.playbookRunId), pendingId)
     } catch (cause) {
       ctx.logger('hua-chains').warn('冷启动补记待确认链应用回执失败', { runId: pendingId, cause })
     }
@@ -354,8 +392,7 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
       })
     },
     apply(playbookRunId, id, origin) {
-      const { request, basis, sessionId } = access(id)
-      const host = applicationHost(request, basis, sessionId, playbookRunId)
+      const host = applicationHost(access(id), playbookRunId)
       recoverStoredApplications(store, host, id)
       const receipt = applyStoredCandidate(store, host, id, { kind: 'all' }, origin, playbookRunId)
       if (receipt.kind !== 'document') throw new ChainError('HUA_CHAIN_OUTPUT_INVALID')

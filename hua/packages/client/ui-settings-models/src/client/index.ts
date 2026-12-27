@@ -227,13 +227,16 @@ function registerModelsSection(ctx: Context): void {
     ctx.emit('settings/open-section', HUA_MODELS_SETTINGS_SECTION_ID)
   })
 
-  ctx.slots.inject('settings.section', () => ctx.slots.register({
-    name: 'settings.section',
-    id: HUA_MODELS_SETTINGS_SECTION_ID,
-    order: 15,
-    label: () => t('nav'),
-    inject: () => ({ actions, priceFocus, tests, t, billing: ctx.get('huaModelBilling') }),
-  }, ModelsSettingsSection))
+  for (const [id, page, label] of [
+    [HUA_MODELS_SETTINGS_SECTION_ID, 'assistant', 'nav'],
+    ['hua-generation-models', 'generation', 'generationNav'],
+  ] as const) {
+    ctx.slots.inject('settings.section', () => ctx.slots.register({
+      name: 'settings.section', id, order: 15,
+      label: () => t(label),
+      inject: () => ({ page, actions, priceFocus, tests, t, billing: ctx.get('huaModelBilling') }),
+    }, ModelsSettingsSection))
+  }
 }
 
 function registerUsageSection(ctx: Context): void {

@@ -107,11 +107,11 @@ async function checkBilling(page: Page, count: 2 | 3 | 4) {
 }
 
 async function addByok(page: Page) {
-  const settings = await openModelsSettings(page)
+  await page.getByRole('button', { name: '设置', exact: true }).click()
+  const settings = page.getByRole('dialog', { name: '设置' })
+  await settings.getByRole('button', { name: '助手模型' }).click()
   await settings.getByRole('button', { name: '新增连接' }).first().click()
   const dialog = page.getByRole('dialog', { name: '新增连接' })
-  await dialog.getByRole('radio', { name: /^对话/u }).click()
-  await dialog.getByRole('button', { name: '继续' }).click()
   await dialog.getByRole('radio', { name: /^OpenAI(?! compatible)/u }).click()
   await dialog.getByRole('button', { name: '继续' }).click()
   const relay = dialog.getByRole('radio', { name: /^中转站/u })
@@ -127,7 +127,8 @@ async function addByok(page: Page) {
 
 async function expectCloudOnly(page: Page) {
   const settings = await openModelsSettings(page)
-  for (const kind of ['llm', 'image', 'video']) {
+  for (const kind of ['image', 'video', 'llm']) {
+    if (kind === 'llm') await settings.getByRole('button', { name: '助手模型' }).click()
     await expect(settings.locator(`[data-capability="${kind}"]`)).toHaveAttribute('data-source', 'cloud')
   }
   await page.keyboard.press('Escape')
@@ -186,9 +187,10 @@ test('隔离云端逐笔核对对话和生成费用，重启取回视频，余�
     await expect(entries).toHaveCount(1)
     await expect(entries).toContainText('+100,000')
     const settings = page.getByRole('dialog', { name: '设置' })
-    await settings.getByRole('button', { name: 'AI 服务' }).click()
+    await settings.getByRole('button', { name: '助手模型' }).click()
     await expect(settings.getByText(/高级版 · 可用 100,000 额度/u)).toBeVisible()
     for (const kind of ['llm', 'image', 'video']) {
+      if (kind === 'image') await settings.getByRole('button', { name: '生成模型' }).click()
       const source = settings.locator(`[data-capability="${kind}"]`).getByRole('button', { name: '云端 AI', exact: true })
       await source.click()
       await expect(source).toHaveAttribute('aria-pressed', 'true')
@@ -248,7 +250,7 @@ test('隔离云端逐笔核对对话和生成费用，重启取回视频，余�
     await expect(nodes).toHaveCount(1)
     await control('online')
     await restored.getByRole('button', { name: '设置', exact: true }).click()
-    await panel.getByRole('button', { name: 'AI 服务' }).click()
+    await panel.getByRole('button', { name: '助手模型' }).click()
     const own = panel.locator('[data-capability="llm"]').getByRole('button', { name: '我的连接' })
     await own.click()
     await expect(own).toHaveAttribute('aria-pressed', 'true')

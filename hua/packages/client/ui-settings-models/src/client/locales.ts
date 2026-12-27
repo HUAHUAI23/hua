@@ -4,6 +4,8 @@ import { kitEn, kitZh } from '@hua/ui-kit/client'
 
 /** English copy dictionary (sentence case). */
 export const en = {
+  remoteTitle: 'Remote connection',
+  remoteUnavailable: 'Remote pairing is disabled in this version. Use Hua on this device.',
   extensions: 'Skills and MCP',
   extHelp: 'For Jianying, put the skill folder in the user or project .agents/skills directory or paste instructions here. Add the supplied MCP command or URL, then ask the assistant to read a draft.',
   extTrust: 'Only install services you trust. Local commands run with your permissions. Enter secrets only in the key field, protected by the system keychain.',
@@ -39,8 +41,11 @@ export const en = {
   extUser: 'User folder',
   extProject: 'Project folder',
   ...kitEn,
-  nav: 'AI services',
-  title: 'AI services',
+  nav: 'Assistant models',
+  title: 'Assistant models',
+  assistantDescription: 'Choose the models the assistant uses for conversations and writing.',
+  generationNav: 'Generation models',
+  generationDescription: 'Choose the models used to generate images and videos.',
   refresh: 'Refresh',
   retry: 'Retry',
   loadError: 'Could not load the settings.',
@@ -85,6 +90,7 @@ export const en = {
   actionDisable: 'Disable connection',
   actionDelete: 'Delete connection',
   fieldKind: 'Capability',
+  assistantEmpty: 'No connections yet. Add your own key for conversations and writing.',
   connectionsEmpty: 'No connections yet. Add one to generate with your own key.',
   connectionsDisabled: 'Disabled connections',
   connectionShare: '{percent}% of requests',
@@ -358,6 +364,8 @@ export type ModelsSettingsLocaleKey = keyof typeof en
 
 /** Chinese copy dictionary. */
 export const zh: Record<ModelsSettingsLocaleKey, string> = {
+  remoteTitle: '远程连接',
+  remoteUnavailable: '当前版本未启用远程配对，请在本机使用 Hua。',
   extensions: '技能与 MCP',
   extHelp: '以剪映为例，按提供方说明将技能包放入用户或项目的 .agents/skills，或在这里粘贴技能说明。使用剪映 MCP 时，添加提供方给出的命令或网址，然后在对话中请助手读取草稿。',
   extTrust: '请只安装你信任的服务。本地命令会以你的权限运行。密钥只填在密钥栏，由系统钥匙串保护。',
@@ -393,8 +401,11 @@ export const zh: Record<ModelsSettingsLocaleKey, string> = {
   extUser: '用户目录',
   extProject: '项目目录',
   ...kitZh,
-  nav: 'AI 服务',
-  title: 'AI 服务',
+  nav: '助手模型',
+  title: '助手模型',
+  assistantDescription: '用于助手对话和写作。可在这里管理连接、切换来源和填写模型价格。',
+  generationNav: '生成模型',
+  generationDescription: '用于生成图片和视频。可分别选择图片和视频的模型来源。',
   refresh: '刷新',
   retry: '重试',
   loadError: '设置加载失败。',
@@ -439,6 +450,7 @@ export const zh: Record<ModelsSettingsLocaleKey, string> = {
   actionDisable: '停用连接',
   actionDelete: '删除连接',
   fieldKind: '能力类型',
+  assistantEmpty: '还没有连接。添加自己的密钥后即可用于助手对话和写作。',
   connectionsEmpty: '还没有连接。添加自己的密钥后即可开始生成。',
   connectionsDisabled: '已停用的连接',
   connectionShare: '占 {percent}%',

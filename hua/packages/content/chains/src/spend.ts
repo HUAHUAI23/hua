@@ -10,6 +10,7 @@ import {
   resolveChatModelRuntime,
   resolveLiveChatModelPrice,
 } from '@hua/connections'
+import type { CanvasId } from '@hua/ids'
 import type {} from '@hua/media-store'
 import { recordUsage } from '@hua/usage'
 import { z } from 'zod'
@@ -58,12 +59,12 @@ export function createSpendHandler(
   routesOrConfig: Routes | ChainSpendConfig,
   services: Omit<ChainInputServices, 'readMedia' | 'promptPacks'>,
   compilerVersion: string,
-  authorize: (request: ChainRequest, sessionId: SessionId) => void,
+  authorize: (request: ChainRequest, sessionId: SessionId) => CanvasId,
 ): ChainSpend {
   const spendConfig = normalizeChainSpendConfig(routesOrConfig)
   async function prepare(...[request, owner, toolCall, signal]: Parameters<ChainSpend['run']>) {
     const { session } = owner
-    authorize(request, session.id)
+    const canvasId = authorize(request, session.id)
     const current = () => session.requestHeader()?.config ?? owner.model.current()
     const selected = current()
     const explicit = spendConfig.routes.find(row => row.provider === selected?.provider && row.model === selected.model)
@@ -161,6 +162,7 @@ export function createSpendHandler(
     const { context } = resolveContext(request, services)
     const basis = {
       contextHash: fingerprint(context),
+      ...(request.scope.kind === 'project' && { canvasId }),
       ...(context.assetFingerprints && {
         extraction: { sourceHash: extractionSourceHash(context), fingerprints: context.assetFingerprints },
       }),

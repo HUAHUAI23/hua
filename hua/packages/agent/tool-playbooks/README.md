@@ -1,6 +1,6 @@
 # @hua/tool-playbooks
 
-Host 提供 `ctx.playbooks` 后，插件在 Agent 会话中注册工作台工具，双向核对会话与画布并限定项目或独立画布。方法发布和作品创建由工作台校验引用、原文版本与集目录。
+会话没有操作画布时，读取工具返回空列表，不创建画布。Host 提供 `ctx.playbooks` 后，插件在 Agent 会话中注册工作台工具，由 Host 按调用时选中的画布限定项目或独立画布。方法发布和作品创建由工作台校验引用、原文版本与集目录。
 
 `playbook_export_work` 接收作品 `scriptId`、会话可写目录下的 `path`（.txt 或 .md）和可选的 `range`（`final` 或 `all`）。导出单独请求用户确认路径和缺稿提示，完全权限会话也需确认。确认后独占新建文件。同名文件保留。没有可导出的已采用稿件时返回 `blocked`。写作方法 JSON 沿用 `playbook_export`。
 

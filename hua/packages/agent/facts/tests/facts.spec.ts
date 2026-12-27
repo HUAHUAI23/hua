@@ -343,7 +343,7 @@ describe('@hua/facts', () => {
     canvas.state.seq = 4
     canvas.state.fingerprint = 'fp-4'
     canvas.state.changes = [
-      { seq: 2, origin: { author: 'agent', sessionId: 's', callId: 'c' }, kind: 'node_added', nodeId: node.id, summary: 'agent node' },
+      { seq: 2, origin: { author: 'agent', sessionId: SESSION_ID, callId: 'c' }, kind: 'node_added', nodeId: node.id, summary: 'agent node' },
       { seq: 3, origin: { author: 'plan', planRunId: 'p' }, kind: 'field_changed', nodeId: node.id, field: 'text', summary: 'plan text' },
       { seq: 4, origin: { author: 'person', clientId: 'person-1' }, kind: 'field_changed', nodeId: node.id, field: 'text', summary: 'user edit' },
     ]
@@ -354,7 +354,7 @@ describe('@hua/facts', () => {
 
     canvas.state.seq = 5
     canvas.state.fingerprint = 'fp-5'
-    canvas.state.changes = [{ seq: 5, origin: { author: 'agent', sessionId: 's', callId: 'c2' }, kind: 'field_changed', nodeId: node.id, field: 'text', summary: 'agent only' }]
+    canvas.state.changes = [{ seq: 5, origin: { author: 'agent', sessionId: SESSION_ID, callId: 'c2' }, kind: 'field_changed', nodeId: node.id, field: 'text', summary: 'agent only' }]
     const third = await step(ctx, agent, [user('third')])
     expect(messagesOf(third).map(message => text(message))).toEqual(['third'])
     expect(eventsOf(agent.session, 'hua/facts-watermark')).toHaveLength(1)
@@ -646,7 +646,7 @@ describe('@hua/facts', () => {
     expect(eventsOf(agent.session, 'hua/facts-injected')).toHaveLength(0)
   })
 
-  it('filters Agent and plan origins in the service changes contract', async () => {
+  it('includes other sessions but filters own and plan origins', async () => {
     const { ctx, agent, canvas } = await setup()
     const service = ctx.huaFacts
     const nodeId = newNodeId()
@@ -658,7 +658,7 @@ describe('@hua/facts', () => {
       { seq: 6, origin: { author: 'person', clientId: 'p' }, kind: 'edge_changed' },
     ]
     const result = await service.changes(agent.session.id, 1)
-    expect(result.changes.map(change => change.seq)).toEqual([5, 6])
-    expect(result.changes[0]?.summary).toBe('final')
+    expect(result.changes.map(change => change.seq)).toEqual([2, 5, 6])
+    expect(result.changes[1]?.summary).toBe('final')
   })
 })

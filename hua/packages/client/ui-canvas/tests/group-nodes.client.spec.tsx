@@ -614,25 +614,25 @@ describe('Surface group / ungroup / collapse / group run integration', () => {
       </div>,
     )
 
+    await screen.findByRole('status', { name: 'synced' })
     await waitFor(() => {
       expect(container.querySelector(`[data-node-id="${nodeA}"]`)).toBeTruthy()
       expect(container.querySelector(`[data-node-id="${nodeB}"]`)).toBeTruthy()
     })
 
-    // Select nodeA and shift-select nodeB to reveal the grouping selection toolbar.
     const rfNodeA = container.querySelector(`.react-flow__node[data-id="${nodeA}"]`) as HTMLElement
     const rfNodeB = container.querySelector(`.react-flow__node[data-id="${nodeB}"]`) as HTMLElement
     fireEvent.click(rfNodeA)
-    fireEvent.keyDown(window, { key: 'Shift' })
+    await waitFor(() => { expect(rfNodeA.querySelector('[data-selected="true"]')).toBeTruthy() })
+    fireEvent.keyDown(window, { key: 'Shift', shiftKey: true })
     fireEvent.click(rfNodeB, { shiftKey: true })
     fireEvent.keyUp(window, { key: 'Shift' })
 
-    const groupFlowBtn = await waitFor(() => {
-      const btn = container.querySelector('[data-action="group-flow"]')
-      expect(btn).toBeInstanceOf(HTMLButtonElement)
-      return btn as HTMLButtonElement
-    })
-    fireEvent.click(groupFlowBtn)
+    const toolbar = await screen.findByRole('toolbar', { name: 'selectionActions' })
+    expect(toolbar.getAttribute('data-selected-count')).toBe('2')
+    const groupFlowBtn = toolbar.querySelector('[data-action="group-flow"]')
+    expect(groupFlowBtn).toBeInstanceOf(HTMLButtonElement)
+    fireEvent.click(groupFlowBtn as HTMLButtonElement)
 
     await waitFor(() => {
       expect(groupNodesSpy).toHaveBeenCalledWith(canvasId, [nodeA, nodeB], 'flow_group')

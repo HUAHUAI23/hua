@@ -24,8 +24,8 @@ it('keeps the versioned identity and plugin list stable across locales', () => {
   expect(zh).toMatchObject({ id: 'hua-general', name: 'Hua 助手' })
   expect(en.name).toBe('Hua assistant')
   expect(en.description).not.toBe(zh.description)
-  expect(personaVersion).toBe('hua-general/v2')
-  expect(createHash('sha256').update(persona).digest('hex')).toBe('d72ea33dd101f38084fa44706ad955344ed912732db551699a5f6ecdd4c625c9')
+  expect(personaVersion).toBe('hua-general/v3')
+  expect(createHash('sha256').update(persona).digest('hex')).toBe('c5055abb33824f473dcae146d14b8e34838bf3f98364415600ab937b3632010c')
   expect(persona).not.toMatch(/\{\{|\d{4}|canvas_|generate_image|media_view|nodeId|schema|任务状态/)
   expect(zh.plugins[0]).toEqual({ id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: persona } })
   expect(en.plugins).toStrictEqual(zh.plugins)
@@ -254,8 +254,8 @@ it('isolates tools and services across sessions and intersects Agent restriction
     'adopt_asset_image', 'asset_attach_image', 'asset_list', 'asset_read', 'asset_video', 'asset_voice', 'cancel_task', 'canvas_add_nodes',
     'canvas_connect', 'canvas_disconnect', 'canvas_export_media', 'canvas_group', 'canvas_import_media', 'canvas_move_nodes', 'canvas_read', 'canvas_remove_nodes',
     'canvas_select_output', 'canvas_ungroup', 'canvas_update_node', 'check_doc_sources', 'check_task',
-    'create_asset', 'create_variant', 'delete_asset', 'delete_variant', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'flow_run', 'generate_image', 'generate_video',
-    'list_doc_versions', 'list_reserved_refs', 'media_view', 'prepare_asset_node',
+    'create_asset', 'create_canvas', 'create_variant', 'delete_asset', 'delete_variant', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'flow_run', 'generate_image', 'generate_video',
+    'list_canvases', 'list_doc_versions', 'list_reserved_refs', 'media_view', 'open_canvas', 'prepare_asset_node',
     'reference_analyze', 'reference_read', 'reference_update', 'remove_asset_image', 'restore_doc_version',
     'skill', 'todo_write', 'update_asset', 'update_asset_image', 'update_variant',
   ])

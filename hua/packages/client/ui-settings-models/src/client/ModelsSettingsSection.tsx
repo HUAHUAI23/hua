@@ -1,4 +1,4 @@
-/** The "AI services" settings page: saved connections first, then per-use sources, then prices and models. */
+/** Assistant and generation models: saved connections first, then per-use sources, then prices and models. */
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type {
@@ -21,7 +21,6 @@ import { ModelPricesSection, type ModelPriceActions } from './ModelPricesSection
 import type { ConnectionTests } from './connection-tests.ts'
 import type { PriceFocus } from './price-focus.ts'
 import {
-  CONNECTION_KINDS,
   buildCatalogEntries,
   toggleConnectionPayload,
   type ConnectionUpsertPayload,
@@ -54,11 +53,17 @@ export interface ModelsSettingsActions extends ModelPriceActions {
 
 /** Props injected into {@link ModelsSettingsSection} by the settings slot. */
 export interface ModelsSettingsSectionProps {
+  readonly page: 'assistant' | 'generation'
   readonly billing?: ModelBilling | undefined
   readonly actions: ModelsSettingsActions
   readonly t: (key: ModelsSettingsLocaleKey) => string
   readonly priceFocus: PriceFocus
   readonly tests: ConnectionTests
+}
+
+const PAGE_KINDS: Record<ModelsSettingsSectionProps['page'], readonly ConnectionKind[]> = {
+  assistant: ['llm'],
+  generation: ['image', 'video', 'audio'],
 }
 
 type LoadPhase = 'loading' | 'ready' | 'error'
@@ -69,7 +74,9 @@ interface FormModalState {
 }
 
 /** Render saved connections, the per-use source choice, and the collapsed price and model lists. */
-export function ModelsSettingsSection({ actions, priceFocus, tests, t, billing }: ModelsSettingsSectionProps) {
+export function ModelsSettingsSection({ page, actions, priceFocus, tests, t, billing }: ModelsSettingsSectionProps) {
+  const assistant = page === 'assistant'
+  const kinds = PAGE_KINDS[page]
   const [phase, setPhase] = useState<LoadPhase>('loading')
   const [models, setModels] = useState<readonly ModelInfo[]>([])
   const [connections, setConnections] = useState<readonly ConnectionSettingsView[]>([])
@@ -86,17 +93,19 @@ export function ModelsSettingsSection({ actions, priceFocus, tests, t, billing }
   const [missingPrices, setMissingPrices] = useState(0)
   const requestSeq = useRef(0)
   const testStates = useSyncExternalStore(tests.subscribe, tests.getSnapshot)
-  const requestedPrice = useSyncExternalStore(priceFocus.subscribe, priceFocus.getSnapshot)
+  const priceRequest = useSyncExternalStore(priceFocus.subscribe, priceFocus.getSnapshot)
+
+  const requestedPrice = assistant ? priceRequest : undefined
 
   const loadData = useCallback(async () => {
     const seq = ++requestSeq.current
     setPhase('loading')
     try {
       const [nextModels, nextConnections, nextVendors, sourceEntries] = await Promise.all([
-        actions.listModels(),
+        assistant ? [] : actions.listModels(),
         actions.listConnections(),
         actions.listVendors(),
-        Promise.all(CONNECTION_KINDS.map(async kind => [kind, await actions.getCapabilitySource(kind)] as const)),
+        Promise.all(kinds.map(async kind => [kind, await actions.getCapabilitySource(kind)] as const)),
       ])
       if (seq !== requestSeq.current) return
       const nextSources: Record<ConnectionKind, CapabilitySource> = { ...DEFAULT_CAPABILITY_SOURCES }
@@ -104,7 +113,7 @@ export function ModelsSettingsSection({ actions, priceFocus, tests, t, billing }
         nextSources[kind] = source
       }
       setModels(nextModels)
-      setConnections(nextConnections)
+      setConnections(nextConnections.filter(item => kinds.includes(item.kind)))
       setVendors(nextVendors)
       setSources(nextSources)
       setPhase('ready')
@@ -112,7 +121,7 @@ export function ModelsSettingsSection({ actions, priceFocus, tests, t, billing }
       if (seq !== requestSeq.current) return
       setPhase('error')
     }
-  }, [actions])
+  }, [actions, assistant, kinds])
 
   useEffect(() => {
     void loadData()
@@ -149,9 +158,12 @@ export function ModelsSettingsSection({ actions, priceFocus, tests, t, billing }
     () => buildCatalogEntries(models, connections, vendors),
     [models, connections, vendors],
   )
-  const choiceKinds = billing ? CONNECTION_KINDS : CONNECTION_KINDS.filter(kind => cloud.has(kind) || sources[kind] === 'cloud')
-  // With nothing connected the page only says so; a price link still needs its list.
-  const showLists = saved.length > 0 || pricesOpen || requestedPrice !== undefined
+  const choiceKinds = kinds.filter(kind => {
+    if (kind === 'audio' && !cloud.has(kind) && !saved.some(item => item.kind === kind)) return false
+    return billing !== undefined || cloud.has(kind) || sources[kind] === 'cloud'
+  })
+  // Chat prices can also belong to models supplied by the profile.
+  const showLists = assistant || saved.length > 0
 
   const handleSaveConnection = useCallback(async (payload: ConnectionUpsertPayload): Promise<ConnectionSettingsView> => {
     const next = await actions.upsertConnection(payload)
@@ -211,7 +223,10 @@ export function ModelsSettingsSection({ actions, priceFocus, tests, t, billing }
 
   return (
     <section className={styles.root} aria-labelledby="hua-settings-models-title">
-      <h1 className={styles.srOnly} id="hua-settings-models-title">{t('title')}</h1>
+      <header className={styles.titleGroup}>
+        <h1 className={styles.title} id="hua-settings-models-title">{t(assistant ? 'title' : 'generationNav')}</h1>
+        <p className={styles.listIntro}>{t(assistant ? 'assistantDescription' : 'generationDescription')}</p>
+      </header>
 
       {phase === 'loading' ? <p className={styles.sectionSubtitle} role="status">{t('loading')}</p> : null}
 
@@ -236,7 +251,7 @@ export function ModelsSettingsSection({ actions, priceFocus, tests, t, billing }
               </Button>
             </div>
             {toggleFailed ? <div className={styles.inlineBanner} role="alert">{t('errorToggleGeneric')}</div> : null}
-            {saved.length === 0 ? <p className={styles.emptyLine}>{t('connectionsEmpty')}</p> : (
+            {saved.length === 0 ? <p className={styles.emptyLine}>{t(assistant ? 'assistantEmpty' : 'connectionsEmpty')}</p> : (
               <>
                 <p className={styles.listIntro}>{t('sectionConnectionsSubtitle')}</p>
                 <ConnectionList
@@ -271,25 +286,27 @@ export function ModelsSettingsSection({ actions, priceFocus, tests, t, billing }
 
           {showLists ? (
             <div>
-              <Fold
-                hint={missingPrices > 0 ? t('priceMissingCount').replace('{count}', () => String(missingPrices)) : undefined}
-                id="hua-prices"
-                onToggle={setPricesOpen}
-                open={pricesOpen || requestedPrice !== undefined}
-                title={t('priceSectionTitle')}
-              >
-                <ModelPricesSection
-                  actions={actions}
-                  focus={priceFocus}
-                  onMissingChange={setMissingPrices}
-                  revision={JSON.stringify([sources.llm, connections.filter(item => item.kind === 'llm')
-                    .map(item => [item.id, item.enabled, item.upstream, item.models])])}
-                  t={t}
-                />
-              </Fold>
-              <Fold id="hua-catalog" onToggle={setCatalogOpen} open={catalogOpen} title={t('sectionCatalogTitle')}>
+              {assistant && (
+                <Fold
+                  hint={missingPrices > 0 ? t('priceMissingCount').replace('{count}', () => String(missingPrices)) : undefined}
+                  id="hua-prices"
+                  onToggle={setPricesOpen}
+                  open={pricesOpen || requestedPrice !== undefined}
+                  title={t('priceSectionTitle')}
+                >
+                  <ModelPricesSection
+                    actions={actions}
+                    focus={priceFocus}
+                    onMissingChange={setMissingPrices}
+                    revision={JSON.stringify([sources.llm, connections
+                      .map(item => [item.id, item.enabled, item.upstream, item.models])])}
+                    t={t}
+                  />
+                </Fold>
+              )}
+              {catalogEntries.length > 0 && <Fold id="hua-catalog" onToggle={setCatalogOpen} open={catalogOpen} title={t('sectionCatalogTitle')}>
                 <ModelCatalogSection entries={catalogEntries} t={t} />
-              </Fold>
+              </Fold>}
             </div>
           ) : null}
         </>
@@ -300,7 +317,7 @@ export function ModelsSettingsSection({ actions, priceFocus, tests, t, billing }
           customChatModels={actions.customChatModels}
           connection={formModal.connection}
           connections={connections}
-          defaultKind="image"
+          defaultKind={assistant ? 'llm' : 'image'}
           onClose={closeFormModal}
           onSave={handleSaveConnection}
           onTest={handleTestConnection}

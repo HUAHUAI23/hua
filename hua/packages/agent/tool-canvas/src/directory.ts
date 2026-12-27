@@ -1,0 +1,65 @@
+/** 选择只影响当前会话的后续工具，不导航到画布面板。 */
+import type { Context } from '@deepseek-ai/cordis'
+import { ToolArgsError } from '@deepseek-ai/dsh-tools'
+import { defineHuaTool, huaToolText } from '@hua/agent-kit'
+import type { CanvasMeta } from '@hua/canvas'
+import { CanvasIdSchema } from '@hua/contracts'
+import { requireAgent } from './tool-utils.ts'
+
+const text = { type: 'string', required: true } as const
+const entry = {
+  type: 'object', additionalProperties: false,
+  properties: { canvasId: text, title: text, projectId: { type: 'string' }, current: { type: 'boolean', required: true } },
+} as const
+const output = { schema: entry, render: (_args: object, value: object) => huaToolText(JSON.stringify(value)) }
+
+function describe({ id, title, projectId }: CanvasMeta, current = true) {
+  return { canvasId: id, title, ...(projectId && { projectId }), current }
+}
+
+/** @param ctx - 提供本地画布与会话选择的助手预设。 */
+export function directoryTools(ctx: Context) {
+  return [
+    defineHuaTool({
+      name: 'list_canvases',
+      description: '列出可用画布的 ID、标题、所属项目和当前项。用户指定已有画布或需要定位成片项目时，先查找再用 open_canvas 选择。',
+      parameters: {},
+      hua: { sideEffect: 'read', kind: 'instant', produces: ['canvas-list'] },
+      output: {
+        schema: { type: 'array', items: entry },
+        render: (_args, value) => huaToolText(JSON.stringify(value)),
+      },
+      execute(_, exec) {
+        const { session } = requireAgent(exec.agent)
+        const current = ctx.canvasSelection.current(ctx.canvas, session)
+        return Promise.resolve(ctx.canvas.list().map(meta => describe(meta, meta.id === current)))
+      },
+    }),
+    defineHuaTool({
+      name: 'create_canvas',
+      description: '按标题创建空画布并选作本会话的操作目标。普通创作会自动建图，仅在需要单独新建时调用。',
+      parameters: { title: text },
+      hua: { sideEffect: 'draft', kind: 'instant', produces: ['canvas'] },
+      output,
+      execute({ title }, exec) {
+        const { session } = requireAgent(exec.agent)
+        if (!title.trim() || title.trim().length > 200) throw new ToolArgsError(['画布标题须为 1 至 200 个字符。'])
+        const { id } = ctx.canvas.create({ title: title.trim() })
+        return Promise.resolve(describe(ctx.canvasSelection.select(ctx.canvas, session, id, 'create')))
+      },
+    }),
+    defineHuaTool({
+      name: 'open_canvas',
+      description: '按 list_canvases 返回的 ID 选择本会话后续操作的画布。保留原主会话和历史，不切换用户页面。',
+      parameters: { canvasId: text },
+      hua: { sideEffect: 'draft', kind: 'instant', produces: ['canvas'] },
+      output,
+      execute({ canvasId }, exec) {
+        const { session } = requireAgent(exec.agent)
+        const id = CanvasIdSchema.safeParse(canvasId)
+        if (!id.success) throw new ToolArgsError(['请使用 list_canvases 返回的画布 ID。'])
+        return Promise.resolve(describe(ctx.canvasSelection.select(ctx.canvas, session, id.data, 'open')))
+      },
+    }),
+  ]
+}

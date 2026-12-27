@@ -84,7 +84,8 @@ export function ConnectionDialog({
   const [draft, setDraft] = useState(opened)
   const [saved, setSaved] = useState(opened)
   const [savedId, setSavedId] = useState<string | undefined>()
-  const [step, setStep] = useState(connection ? DETAILS_STEP : 0)
+  const firstStep = defaultKind === 'llm' ? 1 : 0
+  const [step, setStep] = useState(connection ? DETAILS_STEP : firstStep)
   const [stage, setStage] = useState<Stage>('form')
   const [errors, setErrors] = useState<ConnectionDraftErrors>({})
   const [saveError, setSaveError] = useState<ModelsSettingsLocaleKey | undefined>()
@@ -196,7 +197,7 @@ export function ConnectionDialog({
   const adding = connection === undefined
   const secondary = stage === 'result'
     ? failed ? <Button onClick={onClose}>{t('dialogKeep')}</Button> : null
-    : adding && step > 0 && savedId === undefined
+    : adding && step > firstStep && savedId === undefined
       ? <Button disabled={stage !== 'form'} onClick={back}>{t('dialogBack')}</Button>
       : <Button disabled={stage === 'saving'} onClick={onClose}>{t('kitCancel')}</Button>
   const submitLabel = stage === 'result' ? t(failed ? 'dialogReturn' : 'dialogDone')
@@ -204,7 +205,7 @@ export function ConnectionDialog({
 
   return (
     <Dialog
-      banner={adding ? <Steps current={step} labels={[t('stepUse'), t('stepVendor'), t('stepDetails')]} t={t} /> : undefined}
+      banner={adding ? <Steps current={step - firstStep} labels={[t('stepUse'), t('stepVendor'), t('stepDetails')].slice(firstStep)} t={t} /> : undefined}
       busy={stage === 'saving'}
       description={t('dialogDescription')}
       dirty={stage === 'form' && isDraftDirty(draft, saved)}
@@ -227,7 +228,7 @@ export function ConnectionDialog({
           <RadioCards
             aria-label={t('stepUse')}
             onChange={chooseKind}
-            options={NEW_CONNECTION_KINDS.map(kind => ({ value: kind, label: kindName(kind, t), description: kindDescription(kind, t) }))}
+            options={NEW_CONNECTION_KINDS.filter(kind => kind !== 'llm').map(kind => ({ value: kind, label: kindName(kind, t), description: kindDescription(kind, t) }))}
             value={draft.kind === 'audio' ? 'image' : draft.kind}
           />
         ) : step === 1 ? (

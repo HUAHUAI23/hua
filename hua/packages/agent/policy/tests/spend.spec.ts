@@ -259,3 +259,18 @@ it('rechecks the session budget against the approved ceiling when a delayed quot
   expect(await invoke('discounted')).toMatchObject({ error: { info: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } } })
   expect(create).not.toHaveBeenCalled()
 })
+
+it('切换操作画布不改变原报价、审批记录和派发目标', async () => {
+  const { ctx, agent, create, canvasId, invoke } = await imageHost()
+  const other = ctx.canvas.create({ title: '另一张画布' })
+  const request = vi.spyOn(ctx.approval, 'request').mockImplementationOnce(() => {
+    ctx.canvasSelection.select(ctx.canvas, agent.session, other.id, 'open')
+    return Promise.resolve('allowed-once')
+  })
+  expect(await invoke('quoted')).toMatchObject({ isError: false, meta: { canvasId } })
+  expect(request).toHaveBeenCalledOnce()
+  expect(create.mock.calls[0]?.[0].origin).toMatchObject({ canvasId, initiator: { sessionId: agent.session.id } })
+  expect(ctx.canvasSelection.current(ctx.canvas, agent.session)).toBe(other.id)
+  const audit = (await agent.session.readEvents()).filter(event => event.type === 'hua/approval')
+  expect(audit.map(event => event.data.canvasId)).toEqual([canvasId, canvasId])
+})

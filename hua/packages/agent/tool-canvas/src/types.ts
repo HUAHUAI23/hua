@@ -61,7 +61,8 @@ export interface CanvasReadPresentation {
 
 /** The model-facing value returned by canvas_read. */
 export interface CanvasReadResult {
-  readonly canvasId: string
+  /** Omitted when the conversation has no selected or bound canvas. */
+  readonly canvasId?: string
   readonly seq: number
   readonly depth: 'summary' | 'full'
   readonly totalNodes: number

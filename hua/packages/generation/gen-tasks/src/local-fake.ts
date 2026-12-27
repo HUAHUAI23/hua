@@ -163,6 +163,10 @@ export function createFakeLocalTasks({ database, events, startJob }: FakeLocalTa
       updated(task)
       return structuredClone(task)
     },
+    projectForSession(taskId, sessionId) {
+      const task = entries.get(taskId)?.task
+      if (task?.initiator.author === 'agent' && task.initiator.sessionId === sessionId) return task.projectId
+    },
     get(projectId, taskId) {
       return structuredClone(lookup(projectId, taskId).task)
     },

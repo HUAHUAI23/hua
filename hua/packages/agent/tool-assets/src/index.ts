@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { HarnessError } from '@deepseek-ai/dsh-error'
-import type { ToolExecution, ToolExecutionInput } from '@deepseek-ai/dsh-tools'
+import { ToolArgsError, type ToolExecution, type ToolExecutionInput } from '@deepseek-ai/dsh-tools'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import { MediaObjectIdSchema } from '@hua/contracts'
 import { MediaError } from '@hua/media-store'
@@ -14,7 +14,7 @@ import { registerGeneration } from './generate.ts'
 import { deletionPreview } from './references.ts'
 
 export const name = 'hua-tool-assets'
-export const inject = ['huaTools', 'canvas', 'storyAssets', 'mediaStore', 'documents']
+export const inject = ['huaTools', 'canvasSelection', 'canvas', 'storyAssets', 'mediaStore', 'documents']
 
 type AssetOperation = 'list_reserved_refs' | 'create_variant' | 'update_variant' | 'delete_variant' | 'prepare_asset_node' | 'update_asset_image'
   | 'asset_list' | 'asset_read' | 'create_asset' | 'update_asset' | 'delete_asset' | 'adopt_asset_image' | 'remove_asset_image' | 'asset_attach_image' | 'asset_voice' | 'asset_video'
@@ -31,19 +31,15 @@ function agentFor(exec: ToolExecutionInput): Agent {
   throw new AssetToolError('HUA_ASSET_AGENT_REQUIRED', 'Call this tool from an active Hua conversation.')
 }
 
-function boundCanvas(ctx: Context, agent: Agent) {
-  const canvasId = ctx.canvas.canvasForSession(agent.session.id)
-  if (!canvasId) {
-    throw new AssetToolError('HUA_ASSET_CANVAS_NOT_BOUND', 'Open a conversation with a bound canvas, then retry.')
-  }
-  return canvasId
+function targetCanvas(ctx: Context, agent: Agent) {
+  return ctx.canvasSelection.target(ctx.canvas, agent.session)
 }
 
 function scopeFor(ctx: Context, agent: Agent): AssetScope {
-  return canvasScope(ctx, boundCanvas(ctx, agent))
+  return canvasScope(ctx, targetCanvas(ctx, agent))
 }
 
-function canvasScope(ctx: Context, canvasId: ReturnType<typeof boundCanvas>): AssetScope {
+function canvasScope(ctx: Context, canvasId: ReturnType<typeof targetCanvas>): AssetScope {
   const canvas = ctx.canvas.get(canvasId)
   return canvas.projectId
     ? { kind: 'project', id: canvas.projectId }
@@ -55,6 +51,7 @@ function invalidImage(cause?: Error): AssetToolError {
 }
 
 function serviceFailure(error: unknown, operation: AssetOperation): AssetToolError {
+  if (error instanceof ToolArgsError) throw error
   if (error instanceof AssetToolError) return error
   if (error instanceof MediaError || (error instanceof AssetError && error.code === 'HUA_ASSET_MEDIA_INVALID')) {
     if (operation === 'asset_video') return new AssetToolError('HUA_ASSET_MEDIA_INVALID', 'Choose an imported video clip.', { cause: error })
@@ -126,8 +123,8 @@ export function apply(ctx: Context): void {
     },
     execute(args, exec) {
       try {
-        const scope = scopeFor(ctx, agentFor(exec))
-        const all = ctx.storyAssets.list(scope)
+        const agent = agentFor(exec)
+        const all = ctx.canvasSelection.current(ctx.canvas, agent.session) ? ctx.storyAssets.list(scopeFor(ctx, agent)) : []
         const names = assetNames(all)
         const assets = all.filter(item => !args.type || item.type === args.type).map(item => ({
           ref: names.display(`@${item.refKey}`), type: item.type, name: item.name,
@@ -172,7 +169,9 @@ export function apply(ctx: Context): void {
     },
     execute(args, exec) {
       try {
-        const scope = scopeFor(ctx, agentFor(exec))
+        const agent = agentFor(exec)
+        if (!ctx.canvasSelection.current(ctx.canvas, agent.session)) return Promise.resolve({ summary: '当前对话没有可读取的故事资产。' })
+        const scope = scopeFor(ctx, agent)
         const target = resolve(ctx, scope, args.ref)
         const asset = ctx.storyAssets.get(target.assetId)
         const variants = target.kind === 'asset' ? asset.variants
@@ -289,7 +288,9 @@ export function apply(ctx: Context): void {
     },
     execute(_args, exec) {
       try {
-        return Promise.resolve({ refs: [...ctx.storyAssets.reservedRefs(scopeFor(ctx, agentFor(exec)))] })
+        const agent = agentFor(exec)
+        if (!ctx.canvasSelection.current(ctx.canvas, agent.session)) return Promise.resolve({ refs: [] })
+        return Promise.resolve({ refs: [...ctx.storyAssets.reservedRefs(scopeFor(ctx, agent))] })
       } catch (error) {
         throw serviceFailure(error, 'list_reserved_refs')
       }
@@ -410,7 +411,7 @@ export function apply(ctx: Context): void {
     },
     execute(args, exec) {
       try {
-        const canvasId = boundCanvas(ctx, agentFor(exec))
+        const canvasId = targetCanvas(ctx, agentFor(exec))
         const target = resolve(ctx, canvasScope(ctx, canvasId), args.ref)
         if (target.kind === 'image') throw new AssetToolError('HUA_ASSET_REF_INVALID', '请传入资产或状态引用。')
         return Promise.resolve(actions.openImageNode({

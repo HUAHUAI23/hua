@@ -31,7 +31,7 @@ export type {
 }
 
 export const name = 'hua-tool-media'
-export const inject = ['huaTools', 'mediaStore', 'mediaDerive', 'attachments', 'llm']
+export const inject = ['huaTools', 'canvasSelection', 'mediaStore', 'mediaDerive', 'attachments', 'llm']
 
 /** 工作区媒体与画布互通的限额配置。 */
 export const Config = Schema.object({

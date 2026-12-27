@@ -83,6 +83,17 @@ async function setup(scope: AssetScope = { kind: 'canvas', id: newCanvasId() }, 
 afterEach(() => vi.restoreAllMocks())
 
 describe('story asset tools', () => {
+  it('returns no asset matches without creating a canvas for reads', async () => {
+    const { canvas, invoke } = await setup()
+    vi.mocked(canvas.canvasForSession).mockReturnValue(undefined)
+    expect(await invoke('asset_list', {})).toMatchObject({ isError: false, value: { assets: [] } })
+    expect(await invoke('list_reserved_refs', {})).toMatchObject({ isError: false, value: { refs: [] } })
+    const detail = await invoke('asset_read', { ref: '@character_1' })
+    expect(detail.isError).toBe(false)
+    expect(detail.value).not.toHaveProperty('asset')
+    expect(canvas.create).not.toHaveBeenCalled()
+  })
+
   it('registers read and draft metadata and resolves the project scope for the Session canvas', async () => {
     const scope: AssetScope = { kind: 'project', id: newProjectId() }
     const { ctx, canvas, scope: actualScope, registration, agent, invoke } = await setup(scope)
@@ -451,6 +462,20 @@ it.each(['少年', 'YOUNG'])('invalidates deletion confirmation when a shot sele
   expect(changed.value).not.toMatchObject({ confirmation })
   expect(JSON.stringify(changed.value)).not.toContain('第1镜')
   expect(storyAssets.get(asset.id).variants).toContainEqual(young)
+})
+
+it('在选中的其他会话画布读取保留引用并准备节点', async () => {
+  const { ctx, agent, storyAssets, scope, invoke } = await setup(undefined, true)
+  if (scope.kind !== 'canvas') throw new Error('Expected bound canvas')
+  const { id } = ctx.canvas.create({ title: '其他会话' })
+  ctx.canvas.bindSession(id, SessionId('other'))
+  ctx.canvasSelection.select(ctx.canvas, agent.session, id, 'open')
+  const selected = { kind: 'canvas', id } as const
+  const asset = storyAssets.upsert(selected, { type: 'prop', name: '雨伞' }, { author: 'person' })
+  expect((await invoke('list_reserved_refs', {})).value).toEqual({ refs: storyAssets.reservedRefs(selected) })
+  expect((await invoke('prepare_asset_node', { ref: asset.refKey })).value).toMatchObject({ canvasId: id, created: true })
+  expect(ctx.canvas.read(id).nodes).toHaveLength(1)
+  expect(ctx.canvas.read(scope.id).nodes).toEqual([])
 })
 
 it('records the agent call for undo and reuses the node without writing', async () => {

@@ -42,7 +42,7 @@ async function setup(options: { attachFails?: boolean } = {}) {
   await ctx.plugin(agentKit)
   const canvas: CanvasService = {
     canvasForSession: vi.fn(() => canvasId),
-    get: vi.fn<CanvasService['get']>(id => ({ id, title: 'Project canvas', projectId, createdAt: 1, updatedAt: 1 })),
+    get: vi.fn<CanvasService['get']>(id => ({ id, title: 'Canvas', ...(id === canvasId && { projectId }), createdAt: 1, updatedAt: 1 })),
     read: vi.fn(), create: vi.fn(), list: vi.fn(), bindSession: vi.fn(), apply: vi.fn(),
     undo: vi.fn(), redo: vi.fn(), canUndoAgentCall: vi.fn(), undoAgentCall: vi.fn(), redoAgentCall: vi.fn(),
     fingerprint: vi.fn(), describeChanges: vi.fn(),
@@ -63,16 +63,15 @@ async function setup(options: { attachFails?: boolean } = {}) {
     if (options.attachFails) throw new LocalTaskError('HUA_TASK_OWNER_MISMATCH')
     return jobId
   })
-  const get = vi.fn<LocalTasks['get']>((project, id) => {
+  const projectForSession = vi.fn<LocalTasks['projectForSession']>((id, owner) => {
     const task = tasks.get(id)
-    if (task?.projectId !== project) throw new LocalTaskError('HUA_TASK_NOT_FOUND')
-    return task
+    if (task?.initiator.author === 'agent' && task.initiator.sessionId === owner) return task.projectId
   })
   ctx.provide('canvas', canvas)
   ctx.provide('composePlanner', { plan })
   ctx.provide('compose', compose)
   ctx.provide('localTasks', {
-    registerExecutor: vi.fn(), findByKey: vi.fn(), enqueue: vi.fn(), get, list: vi.fn(), cancel: vi.fn(), attachJob,
+    registerExecutor: vi.fn(), findByKey: vi.fn(), enqueue: vi.fn(), get: vi.fn(), projectForSession, list: vi.fn(), cancel: vi.fn(), attachJob,
   })
   await ctx.plugin(plugin)
   const harness = await mountAgentLoopTestHarness(ctx)
@@ -85,7 +84,7 @@ async function setup(options: { attachFails?: boolean } = {}) {
     if (!task) throw new Error('Expected a submitted composition')
     return task.taskId
   }
-  return { ctx, agent, plan, compose, create, attachJob, tasks, get, query, cancel, invoke, taskId }
+  return { ctx, agent, plan, compose, create, attachJob, tasks, projectForSession, query, cancel, invoke, taskId }
 }
 
 describe('compose tools', () => {
@@ -134,14 +133,19 @@ describe('compose tools', () => {
     expect(tools.create).toHaveBeenCalledOnce()
   })
 
-  it('reports cancellation of a queued task in the current session', async () => {
+  it('queries and cancels a queued task in its original project after switching to a standalone canvas', async () => {
     const own = await setup()
     await own.invoke('compose_final_cut', { edl })
     const taskId = own.taskId()
+    const standalone = newCanvasId()
+    own.ctx.canvasSelection.select(own.ctx.canvas, own.agent.session, standalone, 'open')
+    expect(await own.invoke('check_task', { taskId })).toMatchObject({ value: { status: 'queued' } })
+    expect(own.query).toHaveBeenCalledExactlyOnceWith(projectId, taskId)
     expect(await own.invoke('cancel_task', { taskId })).toMatchObject({
       isError: false, value: { taskId, status: 'cancelled' }, meta: { schema: 'hua.task.v1' },
     })
     expect(own.cancel).toHaveBeenCalledExactlyOnceWith(projectId, taskId)
+    expect(own.ctx.canvasSelection.current(own.ctx.canvas, own.agent.session)).toBe(standalone)
     expect(await own.invoke('check_task', { taskId })).toMatchObject({ value: { status: 'cancelled' } })
   })
 
@@ -164,8 +168,8 @@ describe('compose tools', () => {
   })
 
   it.each(['check_task', 'cancel_task'])('%s preserves other local task errors', async tool => {
-    const { get, invoke, query, cancel } = await setup()
-    get.mockImplementationOnce(() => { throw new LocalTaskError('HUA_TASK_STATE_CONFLICT') })
+    const { projectForSession, invoke, query, cancel } = await setup()
+    projectForSession.mockImplementationOnce(() => { throw new LocalTaskError('HUA_TASK_STATE_CONFLICT') })
     expect(await invoke(tool, { taskId: uuidv7() })).toMatchObject({
       isError: true,
       error: { message: 'HUA_TASK_STATE_CONFLICT', info: { name: 'LocalTaskError', code: 'HUA_TASK_STATE_CONFLICT' } },

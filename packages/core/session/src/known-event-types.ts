@@ -43,6 +43,7 @@ export const KNOWN_SESSION_EVENT_TYPES: ReadonlySet<string> = new Set([
   'hook/invoked',
   'hook/result',
   'hua/approval',
+  'hua/canvas-selected',
   'hua/chain-request',
   'hua/facts-injected',
   'hua/facts-read-failed',

@@ -7,7 +7,7 @@ import { createChainToolHost } from './fixture.ts'
 const location = { chain: 'writing.storyboard', locale: 'zh-Hans' } as const
 const original = { name: '光线', content: '冷光' }
 
-async function setup() {
+async function setup(bound = true) {
   const { ctx, openAgent, invoke } = await createChainToolHost()
   ctx.provide('promptProtocols', (chain, locale) => {
     const def = chainDefinitions.find(item => item.promptKey === chain)
@@ -16,13 +16,19 @@ async function setup() {
   await ctx.plugin(packs)
   const agent = await openAgent('prompts')
   const canvas = ctx.canvas.create({ title: '分镜' })
-  ctx.canvas.bindSession(canvas.id, agent.session.id)
+  if (bound) ctx.canvas.bindSession(canvas.id, agent.session.id)
   const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
   return {
-    service: ctx.promptPacks, approval,
+    ctx, agent, service: ctx.promptPacks, approval,
     run: (name: string, args: object = {}) => invoke(agent, name, args),
   }
 }
+
+it('读取本机提示词包不创建画布', async () => {
+  const { ctx, agent, run } = await setup(false)
+  expect(await run('prompt_pack_list')).toMatchObject({ isError: false, value: { status: 'ok' } })
+  expect(ctx.canvasSelection.current(ctx.canvas, agent.session)).toBeUndefined()
+})
 
 it('列出、复制、预览、切换和导出导入均通过工具获得可用的包 ID', async () => {
   const { service, run, approval } = await setup()

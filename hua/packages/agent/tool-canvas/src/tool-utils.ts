@@ -38,6 +38,9 @@ export function canvasForAgent(
   logger?: CanvasToolLogger,
   operation = 'canvas operation',
 ): CanvasId {
+  const selection = agent.ctx.get('canvasSelection')
+  const canvas = agent.ctx.get('canvas')
+  if (selection && canvas) return selection.target(canvas, agent.session)
   let canvasId: CanvasId | undefined
   try {
     canvasId = service.canvasForSession(agent.session.id)
@@ -45,7 +48,7 @@ export function canvasForAgent(
     throw canvasFailure(error, logger, operation)
   }
   if (canvasId !== undefined) return canvasId
-  throw new CanvasToolError('HUA_CANVAS_NOT_BOUND', 'This conversation has no main canvas. Open or select a conversation with a bound canvas, then try again.')
+  throw new CanvasToolError('HUA_CANVAS_NOT_BOUND', 'No canvas target is available. Use list_canvases or create_canvas.')
 }
 
 /** Convert a Host Canvas failure into a stable model-facing correction. */
@@ -61,7 +64,7 @@ export function canvasFailure(error: unknown, logger?: CanvasToolLogger, operati
   const guidance = error.code === 'HUA_CANVAS_STORAGE_FAILED'
     ? 'The canvas could not confirm this operation. Read the canvas before trying again.'
     : error.code === 'HUA_CANVAS_NOT_FOUND'
-      ? 'The canvas is no longer available. Open a conversation with an active canvas and try again.'
+      ? 'The canvas is no longer available. Use list_canvases or create_canvas.'
       : error.code === 'HUA_CANVAS_NODE_NOT_FOUND'
         ? 'That node no longer exists. Use canvas_read to refresh the node IDs, then try again.'
         : error.code === 'HUA_CANVAS_TEXT_CONFLICT'

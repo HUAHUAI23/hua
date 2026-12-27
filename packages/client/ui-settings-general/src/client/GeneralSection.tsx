@@ -4,6 +4,23 @@ import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import css from './GeneralSection.module.css'
 
+/** Chat preferences use the same contributions in the standalone Assistant section.
+ * @param props - The locale and display preference outlet.
+ * @returns The Assistant page.
+ */
+export function AssistantSection({ renderSlot, t }: PropsRuntime<'settings.section'> & PropsLocale<'settings'>
+  & PropsRenderSlots<'settings.general.group.display.item'>) {
+  return (
+    <div className={css.section}>
+      <h2 className={css.title}>{t('page.assistant')}</h2>
+      <section className={css.group}>
+        <h3 className={css.groupTitle}>{t('general.group.display')}</h3>
+        <div className={css.card}>{renderSlot('settings.general.group.display.item', {})}</div>
+      </section>
+    </div>
+  )
+}
+
 /** Winning group identities and resolved labels, in display order. */
 export interface GeneralSectionInjected {
   hooks: { groups: ObservableSnapshot<readonly { id: string; label: string }[]> }
