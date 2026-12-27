@@ -23,7 +23,7 @@ import {
   type ProviderTask,
 } from '@hua/provider-callers'
 import type { HuaDb, SqliteSession } from '@hua/db'
-import { MediaError, type MediaOwnerScope, type MediaStoreHost } from '@hua/media-store'
+import { MediaError, type ImportOptions, type MediaOwnerScope, type MediaStoreHost } from '@hua/media-store'
 import { canvasProject, type CanvasService } from '@hua/canvas'
 import { GEN_TASK_MIGRATIONS } from './schema.ts'
 import { checkCloudTaskBinding, type CloudTaskBinding } from './cloud-recovery.ts'
@@ -1299,7 +1299,7 @@ export class GenTasksService implements GenTasks {
     if (this.#disposed) return
     const task = this.requireTask(id)
     if (task.status !== 'downloading' || this.#pauseIfUnbound(task)) return
-    const outputs = liveOutputs ?? readOutputs(this.dependencies.database.read(db => db.get('SELECT provider_result_json FROM gen_tasks WHERE id=?', [id])?.provider_result_json))
+    let outputs = liveOutputs ?? readOutputs(this.dependencies.database.read(db => db.get('SELECT provider_result_json FROM gen_tasks WHERE id=?', [id])?.provider_result_json))
     if (!outputs.length) {
       this.#transition(task, 'failed', { errorCode: 'HUA_TASK_DOWNLOAD_FAILED' })
       return
@@ -1315,14 +1315,18 @@ export class GenTasksService implements GenTasks {
         const output = outputs[ordinal]
         if (!output) continue
         const media = task.source === 'cloud'
-          ? await this.#importCloudOutput(task, output, links, controller)
+          // 未交付的原件可能已被媒体库回收，此时重新下载。
+          ? this.#importedMedia(output) ?? await this.#importCloudOutput(task, output, links, controller, ({ id: mediaObjectId }, db) => {
+            const saved = outputs.with(ordinal, { ...output, mediaObjectId })
+            this.#saveImported(db, task, saved)
+            outputs = saved
+          })
           : await this.#importOutput(output, signal)
         signal.throwIfAborted()
         if (!media || (output.bytes !== undefined && output.bytes !== media.bytes)
           || (output.mimeType !== undefined && output.mimeType !== media.mime)
           || (output.sha256 !== undefined && output.sha256 !== media.sha256)) throw new GenTaskError('HUA_TASK_DOWNLOAD_FAILED')
         resources.push({ role: 'output', slot: output.slot ?? 'default', mediaId: media.id, ordinal })
-        if (task.source === 'cloud') this.#saveImported(task, outputs, resources)
       }
       const now = this.#now()
       this.dependencies.database.transaction(db => {
@@ -1350,30 +1354,32 @@ export class GenTasksService implements GenTasks {
     this.#notify(this.requireTask(id), 'downloading')
   }
 
-  /** 崩溃后已入库的槽位直接复用，不重新下载。 */
-  #saveImported(task: GenTask, outputs: readonly ProviderOutput[], resources: readonly GenTaskResource[]): void {
-    const imported = new Map(resources.map(({ ordinal, mediaId }) => [ordinal, mediaId]))
-    const saved = outputs.map((output, ordinal) => {
-      const mediaObjectId = imported.get(ordinal)
-      return mediaObjectId === undefined ? output : { ...output, mediaObjectId }
-    })
-    this.dependencies.database.transaction(db => {
-      const result = db.run(`UPDATE gen_tasks SET provider_result_json=?
-        WHERE id=? AND status='downloading' AND status_version=? AND attempt=?`,
-      [persistOutputs(task, saved), task.id, task.statusVersion, task.attempt])
-      if (Number(result.changes) !== 1) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
-    })
+  /** 与原件在同一事务中记下媒体 ID，崩溃后该槽位不再依赖远端对象。 */
+  #saveImported(db: SqliteSession, task: GenTask, outputs: readonly ProviderOutput[]): void {
+    const result = db.run(`UPDATE gen_tasks SET provider_result_json=?
+      WHERE id=? AND status='downloading' AND status_version=? AND attempt=?`,
+    [persistOutputs(task, outputs), task.id, task.statusVersion, task.attempt])
+    if (Number(result.changes) !== 1) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
   }
 
-  async #importCloudOutput(task: GenTask, output: ProviderOutput, links: Map<string, string>, controller: AbortController) {
+  /** 只有文件确实缺失才算没有原件。损坏或隔离的原件仍然报错。 */
+  #importedMedia(output: ProviderOutput) {
+    if (!output.mediaObjectId) return
+    try {
+      return this.dependencies.mediaStore.get(MediaObjectIdSchema.parse(output.mediaObjectId))
+    } catch (error) {
+      if (error instanceof MediaError && error.code === 'HUA_MEDIA_FILE_MISSING') return
+      throw error
+    }
+  }
+
+  async #importCloudOutput(
+    task: GenTask, output: ProviderOutput, links: Map<string, string>, controller: AbortController,
+    onCommit: NonNullable<ImportOptions['onCommit']>,
+  ) {
     const { mediaStore } = this.dependencies
     const { signal } = controller
     const { slot = 'default', sha256, bytes, mimeType: mime } = output
-    if (output.mediaObjectId) {
-      const media = mediaStore.get(MediaObjectIdSchema.parse(output.mediaObjectId))
-      // 未交付的原件可能已被媒体库回收，此时重新下载。
-      if (media?.status === 'ready') return media
-    }
     for (let retry = 0; ; retry++) {
       let retryAfterMs: number | undefined
       try {
@@ -1387,7 +1393,7 @@ export class GenTasksService implements GenTasks {
         if (url === undefined) throw new GenTaskError('HUA_TASK_RESULT_EXPIRED')
         if (!route.acceptsDownload?.(url)) throw new GenTaskError('HUA_TASK_DOWNLOAD_FAILED')
         return await mediaStore.importUrl(url, {
-          purpose: 'generation_output', signal, maxRedirects: 0,
+          purpose: 'generation_output', signal, maxRedirects: 0, onCommit,
           expected: { ...(sha256 !== undefined && { sha256 }), ...(bytes !== undefined && { bytes }), ...(mime !== undefined && { mime }) },
         })
       } catch (error) {

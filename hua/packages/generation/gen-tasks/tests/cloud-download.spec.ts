@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { writeFile } from 'node:fs/promises'
+import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import type { CloudOperation } from '@hua/account'
+import { MediaObjectIdSchema } from '@hua/contracts'
 import { MediaError, type ImportUrlOptions } from '@hua/media-store'
 import { createMockHttpServer, createTestEnvironment } from '@hua/test-support'
 import sharp from 'sharp'
@@ -43,7 +44,7 @@ describe('cloud output download', () => {
       if (operation.name === 'submitMediaTask') gateway.settleSucceeded(gateway.freezes[0]!.taskId, ...outputs)
       return response
     }, trusted)
-    const importFile = (url: string, { purpose }: ImportUrlOptions) => host.store.importFile(join(env.home, `${slotOf(url)}.png`), { purpose })
+    const importFile = (url: string, options: ImportUrlOptions) => host.store.importFile(join(env.home, `${slotOf(url)}.png`), options)
     const download = vi.spyOn(host.store, 'importUrl').mockImplementation(importFile)
     const services: GenTasksService[] = []
     onTestFinished(async () => {
@@ -74,6 +75,7 @@ describe('cloud output download', () => {
     expect(tasks.get(id)?.resources.map(({ slot, ordinal }) => [slot, ordinal])).toEqual([['default', 0], ['output_1', 1]])
     expect(download.mock.calls.map(([, options]) => options)).toEqual(outputs.map(({ sha256, bytes, mime }) => ({
       purpose: 'generation_output', signal: expect.any(AbortSignal) as AbortSignal, maxRedirects: 0, expected: { sha256, bytes, mime },
+      onCommit: expect.any(Function) as () => void,
     })))
     expect(saved.join()).not.toContain(downloadOrigin)
     expect(saved[1]).toContain('mediaObjectId')
@@ -173,34 +175,57 @@ describe('cloud output download', () => {
     paidOnce()
   })
 
-  it('downloads a finished slot again when the media library no longer has it', async () => {
-    const { open, store, download, importFile, paidOnce } = await delivered()
-    download.mockImplementation((url, options) => slotOf(url) === 0 ? importFile(url, options) : new Promise(() => {}))
-    const first = open()
-    const { id } = first.create(input)
-    await vi.waitFor(() => { expect(download).toHaveBeenCalledTimes(2) })
-    first.dispose()
+  /** Slot 0 is imported and recorded, then slot 1 fails, so an explicit retry has to reuse or replace slot 0. */
+  async function halfDelivered() {
+    const host = await delivered()
+    const { open, download, importFile, store, env } = host
+    download.mockImplementation((url, options) => slotOf(url) ? Promise.reject(rejectedLink()) : importFile(url, options))
+    const tasks = open({ config: { pollBackoffMs: [5], downloadRetryLimit: 0 } })
+    const { id } = tasks.create(input)
+    await vi.waitFor(() => { expect(tasks.get(id)).toMatchObject({ status: 'failed', errorCode: 'HUA_TASK_DOWNLOAD_FAILED' }) })
+    const mediaId = MediaObjectIdSchema.parse(env.database.read(db => db.get('SELECT id FROM media_objects'))?.id)
     download.mockClear().mockImplementation(importFile)
-    vi.spyOn(store, 'get').mockReturnValueOnce(undefined)
-    const restarted = open()
-    await vi.waitFor(() => { expect(restarted.get(id)?.status).toBe('succeeded') })
+    return { ...host, tasks, id, mediaId, original: store.pathFor(mediaId) }
+  }
+
+  it.each(['missing', 'trashed'] as const)('downloads a finished slot again when its original is %s', async state => {
+    const { tasks, id, mediaId, original, env, store, download, paidOnce } = await halfDelivered()
+    if (state === 'missing') await rm(original)
+    else env.database.transaction(db => { db.writeSyncable('media_objects', { id: mediaId, status: 'trashed' }) })
+    tasks.retry(id)
+    await vi.waitFor(() => { expect(tasks.get(id)?.status).toBe('succeeded') })
     expect(download.mock.calls.map(([url]) => slotOf(url))).toEqual([0, 1])
+    expect(tasks.get(id)?.resources[0]?.mediaId).toBe(mediaId)
+    expect(store.pathFor(mediaId)).toBe(original)
+    paidOnce()
+  })
+
+  it.each(['corrupt', 'quarantined'])('does not replace a finished slot whose original is %s', async state => {
+    const { tasks, id, mediaId, env, download, stored, paidOnce } = await halfDelivered()
+    env.database.transaction(db => db.run('UPDATE media_local_state SET availability=? WHERE media_id=?', [state, mediaId]))
+    tasks.retry(id)
+    await vi.waitFor(() => { expect(tasks.get(id)).toMatchObject({ status: 'failed', errorCode: 'HUA_TASK_DOWNLOAD_FAILED' }) })
+    expect(download).not.toHaveBeenCalled()
+    expect(stored()?.provider_result_json).toContain(mediaId)
     paidOnce()
   })
 })
 
 it.concurrent.each([
-  ['after slot 0', [0, 1]],
-  ['before slot 1', [1]],
-  ['after slot 1', [1]],
-  ['after delivery', []],
-] as const)('delivers each slot once after the Host crashes %s', async (point, remaining) => {
+  ['after slot 0', 'available', [1]],
+  ['before slot 1', 'available', [1]],
+  ['before slot 1', 'available without the slot 0 original', [0, 1]],
+  ['after slot 1', 'available', []],
+  ['after slot 1', 'expired', []],
+  ['after delivery', 'expired', []],
+] as const)('delivers each slot once after the Host crashes %s and the remote objects are %s', async (point, state, remaining) => {
   const env = await createTestEnvironment()
   const http = await createMockHttpServer()
   const outputs = await twoOutputs()
   await Promise.all(outputs.map(({ file }, slot) => writeFile(join(env.home, `${slot}.png`), file)))
   // The gateway outlives the Host, as it does in production.
-  const gateway = new FakeCloudMediaGateway()
+  let gatewayNow = 1_000
+  const gateway = new FakeCloudMediaGateway(() => gatewayNow)
   const answer = async (operation: CloudOperation, signal: AbortSignal) => {
     const response = await gateway.respond(identity as never, operation, signal)
     if (operation.name === 'submitMediaTask') gateway.settleSucceeded(gateway.freezes[0]!.taskId, ...outputs)
@@ -220,9 +245,11 @@ it.concurrent.each([
     const db = reopen(env.databasePath, env.home)
     const { store, open } = cloudHost(db, env.home, answer)
     const crashed = db.read(tx => tx.all('SELECT id FROM media_objects ORDER BY id'))
+    if (state === 'expired') gatewayNow += 73 * 3_600_000
+    else if (state !== 'available') await rm(store.pathFor(MediaObjectIdSchema.parse(crashed[0]?.id)))
     const signaturesBefore = gateway.signatures
-    const download = vi.spyOn(store, 'importUrl').mockImplementation((url, { purpose }) =>
-      store.importFile(join(env.home, `${slotOf(url)}.png`), { purpose }))
+    const download = vi.spyOn(store, 'importUrl').mockImplementation((url, options) =>
+      store.importFile(join(env.home, `${slotOf(url)}.png`), options))
     const tasks = open()
     try {
       await vi.waitFor(() => { expect(tasks.list()[0]?.status).toBe('succeeded') })
