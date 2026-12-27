@@ -133,6 +133,47 @@ export function notifyDocumentUpdated(ctx: Context, version: DocumentVersion): v
   notify(version, item => { ctx.emit('hua/documents/updated', item) }, ctx.logger('hua-documents'))
 }
 
+function appendInTransaction(db: SqliteSession, current: DocumentVersionMeta, author: DocumentAuthor, content: string, refs: readonly BasisRef[]): DocumentVersion {
+  validateBasis(refs)
+  const versionNumber = current.version + 1
+  const versionId = newDocumentVersionId()
+  db.writeSyncable('documents', { id: current.documentId, current_version: versionNumber })
+  db.writeSyncable('document_versions', {
+    id: versionId, document_id: current.documentId, version: versionNumber, content,
+    author, basis_refs_json: JSON.stringify(refs),
+  })
+  return version(rowOrThrow(db.get('SELECT * FROM document_versions WHERE id=?', [versionId]), 'HUA_DOC_VERSION_NOT_FOUND'))
+}
+
+function currentVersion(db: SqliteSession, documentId: DocumentId, expectedVersion?: number): DocumentVersionMeta {
+  const row = rowOrThrow(db.get(
+    `SELECT v.id, v.document_id, v.version, v.author, v.basis_refs_json, v.created_at
+     FROM documents d JOIN document_versions v ON v.document_id=d.id AND v.version=d.current_version
+     WHERE d.id=? AND d.deleted_at IS NULL AND v.deleted_at IS NULL`, [documentId],
+  ), 'HUA_DOC_NOT_FOUND')
+  const current = versionMeta(row)
+  if (expectedVersion !== undefined && current.version !== expectedVersion) {
+    throw new DocumentError('HUA_DOC_VERSION_CONFLICT', current.version)
+  }
+  return current
+}
+
+/**
+ * @param db - 调用方持有的写事务，提交后由调用方发布版本事件。
+ * @param documentId - 已授权的文档。
+ * @param sourceVersion - 要复制的历史版本，保留原依据。
+ * @param options - 预览时的当前版本和操作人。
+ * @returns 追加的版本。
+ */
+export function restoreDocumentVersion(db: SqliteSession, documentId: DocumentId, sourceVersion: number,
+  options: { readonly expectedVersion: number; readonly author: DocumentAuthor }): DocumentVersion {
+  const current = currentVersion(db, documentId, options.expectedVersion)
+  const source = version(rowOrThrow(db.get(
+    'SELECT * FROM document_versions WHERE document_id=? AND version=? AND deleted_at IS NULL', [documentId, sourceVersion],
+  ), 'HUA_DOC_VERSION_NOT_FOUND'))
+  return appendInTransaction(db, current, options.author, source.content, source.basisRefs)
+}
+
 /** Host service backed by the registered documents SQLite tables. */
 class DocumentsService implements Documents {
   readonly #database: HuaDb
@@ -182,20 +223,14 @@ class DocumentsService implements Documents {
   }
 
   restoreVersion(documentId: DocumentId, sourceVersion: number, options: { readonly expectedVersion: number; readonly author: DocumentAuthor }): DocumentVersion {
-    const result = this.#write(db => {
-      const current = this.#current(db, documentId, options.expectedVersion)
-      const source = version(rowOrThrow(db.get(
-        'SELECT * FROM document_versions WHERE document_id=? AND version=? AND deleted_at IS NULL', [documentId, sourceVersion],
-      ), 'HUA_DOC_VERSION_NOT_FOUND'))
-      return this.#appendInTransaction(db, current, options.author, source.content, source.basisRefs)
-    })
+    const result = this.#write(db => restoreDocumentVersion(db, documentId, sourceVersion, options))
     this.#notify(result)
     return result
   }
 
   staleness(documentId: DocumentId): BasisStaleness {
     return this.#read(db => {
-      const current = this.#current(db, documentId).basisRefs
+      const current = currentVersion(db, documentId).basisRefs
       const changes = current.flatMap(ref => {
         const row = db.get('SELECT current_version FROM documents WHERE id=? AND deleted_at IS NULL', [ref.documentId])
         const currentVersion = row ? integer(row.current_version) : null
@@ -207,36 +242,11 @@ class DocumentsService implements Documents {
 
   #append(documentId: DocumentId, expectedVersion: number, author: DocumentAuthor, content: string, refs?: readonly BasisRef[]): DocumentVersion {
     const result = this.#write(db => {
-      const current = this.#current(db, documentId, expectedVersion)
-      return this.#appendInTransaction(db, current, author, content, refs ?? current.basisRefs)
+      const current = currentVersion(db, documentId, expectedVersion)
+      return appendInTransaction(db, current, author, content, refs ?? current.basisRefs)
     })
     this.#notify(result)
     return result
-  }
-
-  #appendInTransaction(db: SqliteSession, current: DocumentVersionMeta, author: DocumentAuthor, content: string, refs: readonly BasisRef[]): DocumentVersion {
-    validateBasis(refs)
-    const versionNumber = current.version + 1
-    const versionId = newDocumentVersionId()
-    db.writeSyncable('documents', { id: current.documentId, current_version: versionNumber })
-    db.writeSyncable('document_versions', {
-      id: versionId, document_id: current.documentId, version: versionNumber, content,
-      author, basis_refs_json: JSON.stringify(refs),
-    })
-    return version(rowOrThrow(db.get('SELECT * FROM document_versions WHERE id=?', [versionId]), 'HUA_DOC_VERSION_NOT_FOUND'))
-  }
-
-  #current(db: SqliteSession, documentId: DocumentId, expectedVersion?: number): DocumentVersionMeta {
-    const row = rowOrThrow(db.get(
-      `SELECT v.id, v.document_id, v.version, v.author, v.basis_refs_json, v.created_at
-       FROM documents d JOIN document_versions v ON v.document_id=d.id AND v.version=d.current_version
-       WHERE d.id=? AND d.deleted_at IS NULL AND v.deleted_at IS NULL`, [documentId],
-    ), 'HUA_DOC_NOT_FOUND')
-    const current = versionMeta(row)
-    if (expectedVersion !== undefined && current.version !== expectedVersion) {
-      throw new DocumentError('HUA_DOC_VERSION_CONFLICT', current.version)
-    }
-    return current
   }
 
   #read<T>(callback: (db: SqliteSession) => T): T {

@@ -119,9 +119,9 @@ export function inspectHistory(
     }
     if (!saved) continue
     const diffs = trace(saved)
-    if (!diffs.length) valid.add(slot)
+    if (!diffs.length && !(saved.kind === 'reopen' && saved.mode === 'redo')) valid.add(slot)
     if (diffs.some(diff => diff.currentVersion === null && !diff.deletedEpisode)) blocked.add(slot)
     changes.set(slot, diffs)
   }
-  return { versions, valid, changes, blocked }
+  return { versions, valid, changes, blocked, trace }
 }

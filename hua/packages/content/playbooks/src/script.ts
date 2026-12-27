@@ -9,7 +9,7 @@ import { expand, followingStep, locate, nextSlot, progression, type Slot } from 
 import { stableReferenceOrder } from './step-request.ts'
 import type {
   BasisChange, Checkpoint, CheckpointId, CreateScriptInput, Material, MethodSnapshot, PlaybookAction,
-  CreateFromTextInput, ScriptChange, Position, Quote, RunId, RunView, ScriptId, ScriptSummary, ScriptView, Step,
+  CreateFromTextInput, ScriptChange, Position, Quote, ReopenTarget, RunId, RunView, ScriptId, ScriptSummary, ScriptView, Step,
 } from './types.ts'
 
 /**
@@ -348,13 +348,15 @@ export class ScriptState {
    * @param ref - 已经写入的文档版本。
    * @param inputs - 写入该版时的实际依据。
    * @param runId - 由 CHN 应用时的工作台运行。
+   * @param reopen - 从历史稿件继续或重做时记录来源。
    * @returns 已追加的检查点。
    */
-  append(slot: Slot, ref: BasisRef, inputs: readonly Material[], runId?: RunId): Checkpoint {
+  append(slot: Slot, ref: BasisRef, inputs: Checkpoint['inputs'], runId?: RunId, reopen?: ReopenTarget): Checkpoint {
     const cp: Checkpoint = {
       id: brandString<CheckpointId>(uuidv7()), position: slot.position, seq: (slot.history.at(-1)?.seq ?? 0) + 1,
       parentId: slot.history.at(-1)?.id ?? null, ...basis(ref), inputs,
-      ...(runId ? { kind: 'adopt', runId } as const : { kind: 'amend' } as const),
+      ...(reopen ? { kind: 'reopen', mode: reopen.mode, sourceId: reopen.checkpointId } as const
+        : runId ? { kind: 'adopt', runId } as const : { kind: 'amend' } as const),
     }
     slot.history.push(cp)
     this.revision++
@@ -403,8 +405,8 @@ export class ScriptState {
   handoff(episode: number | null): BasisRef {
     const slot = locate(this.slots, { ...this.method.delivery, episode })
     const cp = latest(slot)
-    const changes = this.inspect().changes.get(slot)
-    if (changes?.length) throw new PlaybookError('HUA_PLY_STALE_INPUT', { positions: [slot.position], changes })
+    const { changes, valid } = this.inspect()
+    if (!valid.has(slot)) throw new PlaybookError('HUA_PLY_STALE_INPUT', { positions: [slot.position], changes: changes.get(slot) ?? [] })
     return basis(cp)
   }
 }

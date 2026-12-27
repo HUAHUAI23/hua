@@ -127,7 +127,7 @@ it('工作台写作无需审批，超预算和伪造许可不派发', async () =
   expect(ctx.huaTools.list(agent).map(t => [t.name, t.hua.kind, t.hua.sideEffect]).sort()).toEqual([
     ['cancel_task', 'instant', 'draft'], ['check_task', 'instant', 'read'],
     ['playbook_activate', 'instant', 'draft'], ['playbook_amend', 'instant', 'draft'],
-    ['playbook_archive', 'instant', 'draft'], ['playbook_copy', 'instant', 'draft'],
+    ['playbook_archive', 'instant', 'draft'], ['playbook_continue', 'instant', 'draft'], ['playbook_copy', 'instant', 'draft'],
     ['playbook_create', 'instant', 'draft'], ['playbook_create_from_text', 'instant', 'draft'],
     ['playbook_decide', 'instant', 'draft'], ['playbook_delete', 'instant', 'draft'],
     ['playbook_delete_method', 'instant', 'draft'], ['playbook_episode_add', 'instant', 'draft'],
@@ -135,7 +135,7 @@ it('工作台写作无需审批，超预算和伪造许可不派发', async () =
     ['playbook_export', 'instant', 'read'], ['playbook_handoff', 'instant', 'read'],
     ['playbook_import', 'instant', 'draft'], ['playbook_publish', 'instant', 'draft'],
     ['playbook_read', 'instant', 'read'], ['playbook_redo_change', 'instant', 'draft'],
-    ['playbook_rename', 'instant', 'draft'],
+    ['playbook_redo_step', 'instant', 'draft'], ['playbook_rename', 'instant', 'draft'],
     ['playbook_rename_method', 'instant', 'draft'], ['playbook_revisions', 'instant', 'read'],
     ['playbook_rewrite_selection', 'instant', 'draft'], ['playbook_run', 'job', 'model'],
     ['playbook_unarchive', 'instant', 'draft'], ['playbook_undo_change', 'instant', 'draft'],
@@ -231,6 +231,31 @@ it('采纳与手改分别确认，重读和交接不能把历史摘要替换成�
   expect(await invoke('read', { ...page, view: 'changes', ...next })).toMatchObject({
     meta: { position: step.position, items: [{ documentId: doc.id, position: null }] },
   })
+})
+
+it('切换历史结果需单次确认，审批期间的手改优先，重做不派发模型', async () => {
+  const { ctx, service, invoke, create, documents, execute } = await host()
+  const { scriptId, step } = await create()
+  const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  const position = service.read(scriptId).focus
+  await invoke('run', { ...step, requestId: 'history' })
+  const runId = service.read(scriptId).activeRun!.id
+  await vi.waitFor(() => { expect(service.reconcile(runId).state).toBe('awaiting_checkpoint') })
+  expect(await invoke('decide', { scriptId, expectedRevision: 1, runId, action: 'adopt' })).toMatchObject({ isError: false })
+  const cp = service.read(scriptId, position).checkpoints[0]!
+  const args = { ...step, checkpointId: cp.id, expectedRevision: 2 }
+  approval.mockResolvedValueOnce('rejected')
+  expect(await invoke('redo_step', args)).toMatchObject({ isError: true })
+  expect(approval.mock.calls.at(-1)?.[0].reason).toContain('重做这一步')
+  approval.mockImplementationOnce(async () => {
+    documents.save(cp.documentId, '最新手改', { author: 'person', expectedVersion: 1 })
+    return 'allowed-once'
+  })
+  expect(await invoke('continue', args)).toMatchObject({ isError: true })
+  expect(documents.read(cp.documentId).content).toBe('最新手改')
+  expect(await invoke('redo_step', args)).toMatchObject({ meta: { status: 'reopened', revision: 3, position: step.position } })
+  expect(await invoke('continue', { ...args, expectedRevision: 3 })).toMatchObject({ meta: { revision: 4, document: { version: 4 } } })
+  expect(execute).toHaveBeenCalledTimes(1)
 })
 
 it('取消不覆盖已完成候选，拒绝需作者确认且不推进', async () => {
