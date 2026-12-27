@@ -432,7 +432,7 @@ def cycle(only=None):
             return
         review = job["kind"] == "review"
         if review and pool == job["original"]:
-            reason = "跨池不可用超过 10 分钟" if enabled - {pool} else "仅启用作者池"
+            reason = "跨池暂无可用名额" if enabled - {pool} else "仅启用作者池"
             note = f"同池审查（降级）：{reason}，使用 {pool} 池的 {slot} 槽位。"
             run("gh", "pr", "comment", str(job["pr"]), "--body", note)
             print(f"#{job['number']} {note}", flush=True)
@@ -474,7 +474,10 @@ def cycle(only=None):
                 if "cross_unavailable" not in job:
                     job["cross_unavailable"] = now
                     store(job)
-                can_fallback = not (enabled - {job["original"]}) or now - job["cross_unavailable"] > CROSS_WAIT
+                # 其他池都要冷却更久时，等待没有意义，直接同池审查。
+                others_cooling = all(health[p].get("until", 0) > now + CROSS_WAIT
+                                     for p in enabled - {job["original"]})
+                can_fallback = others_cooling or now - job["cross_unavailable"] > CROSS_WAIT
                 if can_fallback and not job["reviewer"].startswith(job["author"] + "-"):
                     others = [s for s in free if s != job["author"]]
                     fallback = choose(job["original"], True) if others else None

@@ -76,6 +76,46 @@ function setup({ method = STAGED_METHOD, episodes = 2 } = {}) {
 }
 
 describe('写作', () => {
+  it('导出前列出缺稿，调整范围后重新检查，只下载确认过的阶段成果', async () => {
+    const { open, adopt, actions, work } = setup()
+    await adopt(at.outline)
+    await adopt(at.cast)
+    await adopt(at.episode(1))
+    const read = vi.spyOn(actions, 'exportWork')
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const blob = vi.fn((_file: Blob | MediaSource) => 'blob:work')
+    vi.stubGlobal('URL', class extends URL {
+      static override createObjectURL = blob
+      static override revokeObjectURL = vi.fn()
+    })
+    try {
+      await open()
+      fireEvent.click(button(zh.exportWork))
+      const dialog = within(await screen.findByTestId('export-work'))
+      fireEvent.click(dialog.getByText('Markdown'))
+      const submit = () => { fireEvent.click(dialog.getByRole('button', { name: zh.exportWork })) }
+      submit()
+      await dialog.findByText(/第 2 集 · 标题 2 · 缺稿/)
+      expect(read).toHaveBeenCalledWith(work.id, { format: 'md', range: 'final' })
+      expect(click).not.toHaveBeenCalled()
+      fireEvent.click(dialog.getByText(zh.exportAll))
+      submit()
+      fireEvent.click(await dialog.findByRole('button', { name: zh.exportContinue }))
+      expect(read).toHaveBeenCalledTimes(2)
+      expect(click).toHaveBeenCalledTimes(1)
+      expect(click.mock.instances[0]).toMatchObject({ download: '雾港密信.md' })
+      const file = blob.mock.calls[0]![0]
+      if (!(file instanceof Blob)) throw new Error('未下载作品文件')
+      const reader = new FileReader()
+      reader.readAsText(file)
+      await waitFor(() => { expect(reader.readyState).toBe(FileReader.DONE) })
+      expect(reader.result).toBe('# 雾港密信\n\n## 故事梳理\n\n稿件 2\n\n## 分集写作\n\n### 第 1 集 · 标题 1\n\n稿件 3\n')
+    } finally {
+      click.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('一次点击开始写作，确认后接着写下一步', async () => {
     const { open, settle, work, playbooks, actions } = setup()
     const run = vi.spyOn(actions, 'run')

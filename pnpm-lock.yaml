@@ -2844,6 +2844,9 @@ importers:
       '@deepseek-ai/dsh-jobs':
         specifier: workspace:~
         version: link:../../../../packages/jobs/jobs
+      '@deepseek-ai/dsh-sandbox-policy':
+        specifier: workspace:~
+        version: link:../../../../packages/sandbox/sandbox-policy
       '@deepseek-ai/dsh-tools':
         specifier: workspace:~
         version: link:../../../../packages/core/tools
@@ -2853,6 +2856,9 @@ importers:
       '@deepseek-ai/dsh-util-values':
         specifier: workspace:~
         version: link:../../../../packages/util/values
+      '@deepseek-ai/dsh-working-directory':
+        specifier: workspace:~
+        version: link:../../../../packages/session/working-directory
       '@hua/agent-kit':
         specifier: workspace:~
         version: link:../agent-kit

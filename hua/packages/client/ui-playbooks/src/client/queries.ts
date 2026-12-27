@@ -7,6 +7,7 @@ import type { BasisStaleness, BasisRef, DocumentContent, DocumentId, DocumentVer
 import type { ComposeProgress, ComposeTarget, ComposeSaveResult, ComposeInput, ComposeReply, ComposeScope } from '@hua/compose/types'
 import type { CanvasId, ProjectId } from '@hua/ids'
 import type {
+  WorkExport, WorkExportOptions,
   CreateScriptInput, CreateFromTextInput, ScriptChange,
   Edit,
   Quote,
@@ -96,6 +97,7 @@ export interface PlaybooksActions {
   cancel(runId: RunId): Promise<RunView>
   reconcile(runId: RunId): Promise<RunView>
   decide(edit: Edit, runId: RunId, action: 'adopt' | 'reject'): Promise<ScriptView>
+  exportWork(id: ScriptId, options: WorkExportOptions): Promise<WorkExport>
   handoff(id: ScriptId, episode: number | null): Promise<BasisRef>
   watchChain(sessionId: SessionId, id: ChainRunId, signal: AbortSignal): AsyncIterable<ChainSnapshot>
   amend(step: Step, draft: BasisRef): Promise<ScriptView>

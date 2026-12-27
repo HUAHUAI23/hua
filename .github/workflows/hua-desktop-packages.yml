@@ -19,6 +19,8 @@ on:
       - apps/desktop/scripts/electron-builder-*
       - apps/desktop/scripts/desktop-build-*
       - apps/desktop/scripts/prepare-*
+      - apps/desktop/scripts/macos-cua-lock.json
+      - apps/desktop/scripts/build-macos-cua.ts
       - apps/desktop/scripts/*runtime*
       - apps/desktop/scripts/windows-asar-*
       - apps/desktop/scripts/windows-timestamp*
@@ -86,12 +88,6 @@ jobs:
         id: electron
         shell: bash
         run: echo "version=$(node -p "require('./apps/desktop/node_modules/electron/package.json').version")" >> "$GITHUB_OUTPUT"
-      - name: Reuse the signed Hua Computer Use application
-        if: startsWith(matrix.target, 'mac-')
-        uses: actions/cache@v4
-        with:
-          path: apps/desktop/.desktop-build/downloads/cua-macos
-          key: hua-cua-${{ matrix.target }}-${{ hashFiles('packages/experimental/cua-macos/native/Sources/**', 'packages/experimental/cua-macos/native/Package.swift', 'packages/experimental/cua-macos/native/build_app.py', 'packages/experimental/cua-macos/native/Info.plist', 'packages/experimental/cua-macos/native/HuaComputerUse.icns', 'packages/experimental/cua-macos/native/LICENSE.*') }}
       - name: Restore FFmpeg downloads and finished macOS builds
         id: ffmpeg-cache
         uses: actions/cache/restore@v4

@@ -9,6 +9,7 @@ import { expand, followingStep, locate, nextSlot, progression, type Slot } from 
 import { stepGuidance } from './guidance.ts'
 import { stableReferenceOrder } from './step-request.ts'
 import type {
+  WorkExport, WorkExportOptions,
   BasisChange, Checkpoint, CheckpointId, CreateScriptInput, Material, MethodSnapshot, PlaybookAction,
   CreateFromTextInput, ScriptChange, Position, Quote, ReopenTarget, RunId, RunView, ScriptId, ScriptSummary, ScriptView, Step,
 } from './types.ts'
@@ -168,6 +169,46 @@ export class ScriptState {
 
   private inspect() {
     return inspectHistory(this.slots, this.docs, this.method.scope, this.input.source, this.basisCache)
+  }
+
+  /**
+   * @param options - 按方法的交付位置或阶段末步选稿。
+   * @returns 按阶段、集号排列的文稿，未采用的候选不会替代定稿。
+   */
+  exportWork({ format, range }: WorkExportOptions): WorkExport {
+    const { valid } = this.inspect()
+    const pending = this.active?.view.state === 'awaiting_checkpoint'
+      ? locate(this.slots, this.active.view.position) : undefined
+    const warnings: WorkExport['warnings'][number][] = []
+    const heading = (level: number, text: string) => (format === 'md' ? '#'.repeat(level) + ' ' : '') + text
+    const sections: string[] = []
+    for (const stage of this.method.stages) {
+      const delivery = stage.id === this.method.delivery.stageId
+      if (!delivery && range === 'final') continue
+      const step = delivery ? this.method.delivery.stepId : stage.steps.at(-1)?.id
+      const parts: string[] = []
+      for (const slot of this.slots) {
+        if (slot.position.stageId !== stage.id || slot.position.stepId !== step) continue
+        const number = slot.position.episode
+        const episode = number === null ? undefined : this.input.episodes[number - 1]
+        const label = episode && (this.method.language === 'en' ? `Episode ${number} · ${episode.title}` : `第 ${number} 集 · ${episode.title}`)
+        const title = label ? stage.title + ' / ' + label : stage.title
+        const cp = slot.history.at(-1)
+        if (pending === slot) warnings.push({ title, reason: 'pending' })
+        if (!cp) {
+          if (pending !== slot) warnings.push({ title, reason: 'missing' })
+          continue
+        }
+        if (!valid.has(slot)) {
+          warnings.push({ title, reason: 'stale' })
+          continue
+        }
+        if (label) parts.push(heading(3, label))
+        parts.push(this.docs.read(cp.documentId, { version: cp.version }).content)
+      }
+      if (parts.length) sections.push(heading(2, stage.title), ...parts)
+    }
+    return { content: sections.length ? [heading(1, this.input.title), ...sections].join('\n\n') + '\n' : '', warnings }
   }
 
   private summary(valid: ReadonlySet<Slot>): ScriptSummary {

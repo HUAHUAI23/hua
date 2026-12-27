@@ -79,7 +79,7 @@ class Dispatch(unittest.TestCase):
     @patch("controller.time.time")
     def test_same_pool_waits_and_requires_another_slot(self, clock):
         self.queue_reviews(1)
-        save(self.root / "health.json", dict(codex={}, agy={}, aiproxy=dict(until=2000)))
+        (self.root / "pause-aiproxy").touch()
         clock.side_effect = [100, 700, 701, 702]
         cycle()
         cycle()
@@ -94,11 +94,21 @@ class Dispatch(unittest.TestCase):
         self.assertIn("同池审查（降级）", str(run.call_args_list))
         self.assertIn("同池审查（降级）", str(log.call_args_list))
 
+    @patch("controller.run")
+    @patch("controller.time.time", return_value=100)
+    def test_long_cooldown_falls_back_without_waiting(self, clock, run):
+        self.queue_reviews(1)
+        save(self.root / "health.json", dict(codex={}, agy={}, aiproxy=dict(until=2000)))
+        cycle()
+        self.start.assert_called_once()
+        job = self.start.call_args.args[0]
+        self.assertEqual((job["pool"], job["slot"]), ("codex", "E1"))
+
     @patch("controller.time.time")
     def test_cross_pool_recovery_takes_priority_after_cooldown(self, clock):
         self.queue_reviews(1)
         save(self.root / "health.json", dict(codex={}, agy={}, aiproxy=dict(until=2000)))
-        clock.side_effect = [100, 2001]
+        clock.side_effect = [1500, 2001]
         cycle()
         self.start.assert_not_called()
         cycle()
@@ -265,7 +275,7 @@ class Dispatch(unittest.TestCase):
 
     def test_review_waiting_for_cross_pool_holds_new_tasks(self):
         self.queue_reviews(1)
-        save(self.root / "health.json", dict(codex={}, agy={}, aiproxy=dict(until=2**40)))
+        (self.root / "pause-aiproxy").touch()
         issues = [dict(number=1, labels=[dict(name="in-review")], body=""),
                   dict(number=7, labels=[dict(name="ready")], body="", milestone=dict(title="M2"))]
         self.issues.side_effect = lambda *args: [issue.copy() for issue in issues]

@@ -287,6 +287,7 @@ function registerPlaybooks(ctx: Context): void {
     cancel: id => ctx.remote.playbooks.cancel(id).then(unwrap),
     reconcile: id => ctx.remote.playbooks.reconcile(id).then(unwrap),
     decide: (edit, id, action) => ctx.remote.playbooks.decide(edit, id, action).then(unwrap),
+    exportWork: (id, options) => ctx.remote.playbooks.exportWork(id, options).then(unwrap),
     handoff: (id, episode) => ctx.remote.playbooks.handoff(id, episode).then(unwrap),
     watchChain: (session, id, signal) => ctx.remote.chains.watch(session, id, signal),
     previewReopen: target => ctx.remote.playbooks.previewReopen(target).then(unwrap),

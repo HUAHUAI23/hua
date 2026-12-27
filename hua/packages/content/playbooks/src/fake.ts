@@ -216,6 +216,7 @@ export function createFakePlaybooks(options: FakePlaybooksOptions): Playbooks {
       if (cp) committed(work, cp)
       return work.view(step)
     },
+    exportWork: (id, options) => script(id).exportWork(options),
     handoff: (id, episode) => script(id).handoff(episode),
   }
 }

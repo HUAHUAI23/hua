@@ -269,7 +269,7 @@ export function createPlaybookCatalogCore(
   }
 
   const catalog: Pick<Playbooks,
-    'publish' | 'copyMethod' | 'renameMethod' | 'setDefaultMethod' | 'deleteMethod' | 'listMethods' | 'method' | 'create' | 'createFromText' | 'update' | 'remove' | 'list' | 'read' | 'handoff' | 'amend' | 'previewReopen' | 'reopen'> & {
+    'publish' | 'copyMethod' | 'renameMethod' | 'setDefaultMethod' | 'deleteMethod' | 'listMethods' | 'method' | 'create' | 'createFromText' | 'update' | 'remove' | 'list' | 'read' | 'exportWork' | 'handoff' | 'amend' | 'previewReopen' | 'reopen'> & {
       /** Host 持有 CHN 的文档回执后，提交正在采纳的运行。 */
       commitAdoption(edit: Edit, runId: RunId, receipt: DocumentReceipt): void
     } = {
@@ -385,6 +385,9 @@ export function createPlaybookCatalogCore(
     read(id, focus) {
       return storage(() => database.read(db => previewScript(db, id)).view(focus))
     },
+    exportWork(id, options) {
+      return storage(() => database.read(db => script(db, id).exportWork(options)))
+    },
     handoff(id, episode) {
       return storage(() => database.read(db => script(db, id).handoff(episode)))
     },
@@ -458,7 +461,7 @@ export function createPlaybookCatalogCore(
 
 /** @param options - 每次调用时复核权限，提交后才通知监听器。 */
 export function createPlaybookCatalog(options: PlaybookCatalogOptions): Pick<Playbooks,
-  'publish' | 'copyMethod' | 'renameMethod' | 'setDefaultMethod' | 'deleteMethod' | 'listMethods' | 'method' | 'create' | 'createFromText' | 'update' | 'remove' | 'list' | 'read' | 'handoff' | 'amend' | 'previewReopen' | 'reopen'> & {
+  'publish' | 'copyMethod' | 'renameMethod' | 'setDefaultMethod' | 'deleteMethod' | 'listMethods' | 'method' | 'create' | 'createFromText' | 'update' | 'remove' | 'list' | 'read' | 'exportWork' | 'handoff' | 'amend' | 'previewReopen' | 'reopen'> & {
     /** Host 持有 CHN 的文档回执后，提交正在采纳的运行。 */
     commitAdoption(edit: Edit, runId: RunId, receipt: DocumentReceipt): void
   } {

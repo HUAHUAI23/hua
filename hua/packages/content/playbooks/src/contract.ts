@@ -1,6 +1,7 @@
 /** Host 向工作台、工具和事实摘要提供的同步服务。 */
 import type { BasisRef, DocumentScope } from '@hua/documents'
 import type {
+  WorkExport, WorkExportOptions,
   CreateFromTextInput, CreateScriptInput, ScriptChange, Edit, PublishMethodInput, MethodId, MethodSnapshot, MethodPage, Page, PageOf,
   PlaybookChanged, PlaybookCheckpointEvent, PlaybookRunEvent, Position, Quote, QuoteId, RequestId, RunId,
   ReopenPreview, ReopenTarget, RunView, ScriptId, ScriptSummary, ScriptView, Step,
@@ -136,6 +137,12 @@ export interface Playbooks {
    * @returns 追加历史版本和检查点后的写作位置。
    */
   reopen(target: ReopenTarget, fingerprint: string, author: 'person' | 'agent'): ScriptView
+  /**
+   * @param id - 作品标识。
+   * @param options - 文件格式与阶段范围。
+   * @returns 已采用稿件及导出前需确认的问题。
+   */
+  exportWork(id: ScriptId, options: WorkExportOptions): WorkExport
   /**
    * @param id - 作品标识。
    * @param episode - 分集编号或全剧的 null。
