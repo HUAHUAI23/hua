@@ -1,5 +1,9 @@
 /** 参考 mina ScriptMaterialsPanel 的正文与参考列表，以及 ScriptMessageAttachments 的附件预览。 */
+import { readWritingAttachment } from './writingAttachment.ts'
 import { useRef, useState, type ChangeEvent } from 'react'
+import {
+  IconFlatListOutlineRegular, IconFolderOpenOutlineRegular, IconLayersOutlineRegular, IconUsersOutlineRegular,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { useQuery } from '@tanstack/react-query'
 import { Button, Dialog, Field, Notice, TextArea, TextInput } from '@hua/ui-kit/client'
 import type { Position, ScriptChange, ScriptView, WorkMaterial } from '@hua/playbooks/types'
@@ -19,11 +23,7 @@ interface Draft {
 
 const empty: Draft = { original: '', text: '', title: '' }
 
-/**
- * @param props - 当前步骤、文档读写与工作区导航。
- * @returns 按作品管理资料，按步骤选择参考的弹窗。
- */
-export function MaterialsDialog({ view, actions, navigate, locked, reload, onOpenSource, onOpenMethod, onClose, t }: {
+interface MaterialsProps {
   readonly navigate: (target: Position) => void
   readonly view: ScriptView
   readonly actions: PlaybooksActions
@@ -33,26 +33,81 @@ export function MaterialsDialog({ view, actions, navigate, locked, reload, onOpe
   readonly onOpenMethod: () => void
   readonly onClose: () => void
   readonly t: TranslateFn
-}) {
+}
+
+const entries = {
+  episodeStructure: IconFlatListOutlineRegular,
+  materials: IconFolderOpenOutlineRegular,
+  characterStage: IconUsersOutlineRegular,
+  storyBible: IconLayersOutlineRegular,
+}
+
+/**
+ * @param props - 当前作品和参考资料的读写操作。
+ * @returns 顶栏入口与当前选中的资料窗口。
+ */
+export function MaterialEntries(props: Omit<MaterialsProps, 'onClose'>) {
+  const { view, actions, navigate, t } = props
+  const [panel, setPanel] = useState<keyof typeof entries>()
+  const onClose = useHandler(() => { setPanel(undefined) })
   const episodic = view.method.stages.filter(stage => stage.episodic)
   const assets = useQuery({
     queryKey: ['hua', 'playbooks', 'materials', view.scope],
+    refetchInterval: 10_000,
     refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
     queryFn: () => actions.listStoryAssets(view.scope),
   })
-  function collection(people: boolean) {
-    const entries = assets.data?.filter(item => (item.type === 'character') === people)
-    if (!entries?.length) return null
-    return <details className={styles.materialGroup}>
-      <summary>{t(people ? 'characterStage' : 'storyBible')}</summary>
-      {entries.map(item => <div key={item.refKey}>
-          <strong>{item.name}</strong>
-          {item.type !== 'character' && <small> · {t(item.type === 'scene' ? 'storyScene' : 'storyProp')}</small>}
-          {item.description && <p>{item.description}</p>}
-        </div>)}
-    </details>
-  }
   const retry = useHandler(() => { void assets.refetch() })
+  const people = assets.data?.filter(item => item.type === 'character') ?? []
+  const settings = assets.data?.filter(item => item.type !== 'character') ?? []
+  const entry = (id: keyof typeof entries) => {
+    const Icon = entries[id]
+    return <button type="button" className={styles.materialEntry} aria-label={t(id)} title={t(id)}
+      onClick={() => {
+        setPanel(id)
+        if (id === 'characterStage' || id === 'storyBible') void assets.refetch()
+      }}>
+      <Icon aria-hidden="true" size={16} /><span>{t(id)}</span>
+    </button>
+  }
+
+  return <>
+    {episodic.length > 0 && view.episodes.length > 0 && entry('episodeStructure')}
+    {entry('materials')}
+    {people.length > 0 && entry('characterStage')}
+    {settings.length > 0 && entry('storyBible')}
+    {assets.isError && <Button title={t('materialsError')} aria-label={`${t('materialsError')} · ${t('retry')}`} onClick={retry}>{t('retry')}</Button>}
+    {panel === 'materials' ? <MaterialsDialog {...props} onClose={onClose} /> : panel ? (
+      <Dialog title={t(panel)} onClose={onClose} t={t}>
+        <div className={styles.materialGroup}>
+          {panel === 'episodeStructure' ? view.episodes.map(item => <div key={item.episode}>
+            <strong>{episodeLabel(t, item)}</strong>
+            <div className={styles.toolbar}>
+              {episodic.map(stage => {
+                const step = stage.steps.findLast(entry => entry.scope === 'episode')
+                if (!step) return null
+                const stageLocked = view.stages.find(progress => progress.stageId === stage.id)?.locked
+                return <button key={stage.id} type="button" className={styles.tab} disabled={stageLocked} onClick={() => {
+                  navigate({ stageId: stage.id, stepId: step.id, episode: item.episode })
+                  onClose()
+                }}>{stage.title}</button>
+              })}
+            </div>
+          </div>) : (panel === 'characterStage' ? people : settings).map(item => (
+            <div key={item.refKey}>
+              <strong>{item.name}</strong>
+              {item.type !== 'character' && <small> · {t(item.type === 'scene' ? 'storyScene' : 'storyProp')}</small>}
+              {item.description && <p>{item.description}</p>}
+            </div>
+          ))}
+        </div>
+      </Dialog>
+    ) : null}
+  </>
+}
+
+function MaterialsDialog({ view, actions, locked, reload, onOpenSource, onOpenMethod, onClose, t }: MaterialsProps) {
   const steps = view.method.stages.flatMap(stage => stage.steps)
   const step = steps.find(s => s.id === view.focus.stepId)
   const items = view.supplements ?? []
@@ -94,15 +149,7 @@ export function MaterialsDialog({ view, actions, navigate, locked, reload, onOpe
     setBusy(true)
     setError('')
     try {
-      if (!/\.(txt|md|markdown)$/i.test(source.name)) {
-        setError(t('errorAttachment'))
-        return
-      }
-      const content = new TextDecoder('utf-8', { fatal: true }).decode(await source.arrayBuffer())
-      if (!content.trim() || content.includes('\0')) {
-        setError(t('errorAttachment'))
-        return
-      }
+      const content = await readWritingAttachment(source)
       setDraft({ ...draft, title: title || source.name, text: content, fileName: source.name })
     } catch (_unreadableFile) {
       setError(t('errorAttachment'))
@@ -209,27 +256,6 @@ export function MaterialsDialog({ view, actions, navigate, locked, reload, onOpe
               <Button disabled={busy || dirty || removing} onClick={onOpenMethod}>{t('materialsView')}</Button>
             </li>
           </ul>
-          {episodic.length > 0 && <details className={styles.materialGroup}>
-            <summary>{t('episodeStructure')}</summary>
-            {view.episodes.map(item => <div key={item.episode}>
-              <strong>{episodeLabel(t, item)}</strong>
-              <div className={styles.toolbar}>
-                {episodic.map(stage => {
-                  const step = stage.steps.findLast(entry => entry.scope === 'episode')
-                  if (!step) return null
-                  const stageLocked = view.stages.find(progress => progress.stageId === stage.id)?.locked
-                  return <button key={stage.id} type="button" className={styles.tab} disabled={busy || dirty || removing || stageLocked} onClick={() => {
-                    navigate({ stageId: stage.id, stepId: step.id, episode: item.episode })
-                    onClose()
-                  }}>{stage.title}</button>
-                })}
-              </div>
-            </div>)}
-          </details>}
-          {assets.isLoading && <p role="status">{t('detailLoading')}</p>}
-          {assets.isError && <p role="alert">{t('materialsError')} <Button onClick={retry}>{t('retry')}</Button></p>}
-          {collection(true)}
-          {collection(false)}
         </aside>
       </div>
     </Dialog>

@@ -1,5 +1,5 @@
 /** Main Playbooks panel combining work list, method library, creation wizard, and the opened work with its retained conversation. */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
@@ -106,6 +106,14 @@ function PlaybooksWorkspaceInner({
   )
 
   const activeSession = boundSession && boundSession.canvasId === activeCanvas?.id ? boundSession.reference : null
+  const selection = activeSession?.binding.session.projections.faceOf('modelSelection')
+  const subscribeModel = useCallback((notify: () => void) => selection?.subscribe(notify) ?? (() => {}), [selection])
+  const model = useSyncExternalStore(subscribeModel, () => {
+    const value = selection?.getSnapshot()
+    if (!value || typeof value !== 'object' || !('next' in value)) return
+    const next = value.next
+    if (next && typeof next === 'object' && 'model' in next && typeof next.model === 'string') return next.model
+  })
   // 列表页没有会话栏，打开作品后才绑定当前画布的主会话。
   const sessionCanvas = view === 'script' ? activeCanvas : undefined
   const scopeKey = activeScope ? `${activeScope.kind}:${activeScope.id}` : ''
@@ -310,11 +318,6 @@ function PlaybooksWorkspaceInner({
     setCreateOpen(false)
   }, [])
 
-  const emptyConversation = useCallback(
-    () => <div className={styles.conversationEmpty}>{t('conversationEmpty')}</div>,
-    [t],
-  )
-
   const scopeError = canvasesQuery.isError ? (
     <div className={styles.stateBox} data-testid="playbooks-scope-error" role="alert">
       <p className={styles.stateTitle}>{t('scopeError')}</p>
@@ -332,15 +335,11 @@ function PlaybooksWorkspaceInner({
     <p className={styles.conversationEmpty} role="status">{t('conversationRestoring')}</p>
   ) : sessionError ? (
     <p className={styles.conversationEmpty} role="alert">{t('conversationError')}</p>
-  ) : SessionProvider && renderSlot ? (
-    <SessionProvider empty={emptyConversation} session={activeSession ?? undefined}>
+  ) : activeSession && SessionProvider && renderSlot ? (
+    <SessionProvider session={activeSession}>
       {renderSlot('hua.playbooks.conversation', {})}
     </SessionProvider>
-  ) : (
-    <div className={styles.conversationEmpty} data-session-id={activeSession?.sessionId ?? ''}>
-      {t('conversationEmpty')}
-    </div>
-  )
+  ) : null
   // 打开的作品自带顶栏。
   const working = view === 'script' && activeScope !== undefined && openedScript !== undefined && !canvasesQuery.isError
 
@@ -447,6 +446,7 @@ function PlaybooksWorkspaceInner({
           ) : view === 'script' && openedScript ? (
             <ScriptDetailShell
               key={JSON.stringify([activeScope.kind, activeScope.id, activeCanvas?.id, openedScript.id])}
+              model={model}
               sessionId={activeSession?.sessionId}
               sessionNotice={t(sessionError ? 'conversationError' : 'conversationRestoring')}
               actions={actions}
