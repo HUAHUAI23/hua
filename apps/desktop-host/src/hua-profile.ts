@@ -1,4 +1,4 @@
-/** Fail Desktop startup when the Hua profile's product bundle was skipped. */
+/** Stop Desktop startup if the Hua bundle or its database is unavailable. */
 
 import { basename } from 'node:path'
 import { loadProfileDirectory } from '@deepseek-ai/dsh-app-boot'
@@ -12,10 +12,11 @@ export class HuaProfileStartupError extends Error {
 
   /**
    * @param bundleName - Unavailable built-in Hua profile bundle.
-   * @param reason - Resolver diagnostic retained for the crash report.
+   * @param reason - Bundle loading diagnostic retained for the crash report.
+   * @param options - Original import failure when the migration entry cannot load.
    */
-  constructor(bundleName: string, reason: string) {
-    super(`HUA_PROFILE_BUNDLE_UNAVAILABLE: ${bundleName}: ${reason}`)
+  constructor(bundleName: string, reason: string, options?: ErrorOptions) {
+    super(`HUA_PROFILE_BUNDLE_UNAVAILABLE: ${bundleName}: ${reason}`, options)
   }
 }
 
@@ -65,13 +66,16 @@ export class HuaDataStartupError extends Error {
 
 /**
  * Upgrade the Hua database before reading any profile patches or starting plugins.
+ * @throws HuaProfileStartupError if the migration entry cannot load, or HuaDataStartupError if the upgrade fails.
  * @param projectDir - Profile directory whose basename identifies the profile.
  * @param installAnchor - Installed CLI manifest used to resolve profile bundles.
  * @returns The loaded profile after the database connection has closed.
  */
 export async function loadDesktopProfile(projectDir: string, installAnchor: string) {
   if (basename(projectDir) === 'hua') {
-    const { upgradeHuaDatabase, HuaDbError } = await import('@hua/hua-base/migrations')
+    const { upgradeHuaDatabase, HuaDbError } = await import('@hua/hua-base/migrations').catch((cause: unknown) => {
+      throw new HuaProfileStartupError(HUA_BUNDLE, String(cause), { cause })
+    })
     try {
       const version = process.env.DSH_CLIENT_VERSION
       if (!version) throw new Error('Missing Desktop client version')

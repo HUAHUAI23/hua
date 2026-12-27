@@ -3,9 +3,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { inspect } from 'node:util'
 import { loadProfileDirectory } from '@deepseek-ai/dsh-app-boot'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { loadDesktopProfile } from '../src/hua-profile.ts'
+import { afterEach, assert, beforeEach, expect, it, vi } from 'vitest'
+import { HuaProfileStartupError, loadDesktopProfile } from '../src/hua-profile.ts'
 
 vi.mock('@deepseek-ai/dsh-app-boot', () => ({ loadProfileDirectory: vi.fn() }))
 
@@ -21,6 +22,22 @@ afterEach(() => {
   vi.unstubAllEnvs()
   vi.clearAllMocks()
   rmSync(home, { recursive: true, force: true })
+})
+
+it('reports a missing Hua bundle as a profile failure before loading the profile', async () => {
+  vi.doMock('@hua/hua-base/migrations', () => {
+    throw Object.assign(new Error("Cannot find package '@hua/hua-base'"), { code: 'ERR_MODULE_NOT_FOUND' })
+  })
+  try {
+    const failure = await loadDesktopProfile(join(home, 'hua'), 'anchor').catch((error: unknown) => error)
+    assert.instanceOf(failure, HuaProfileStartupError)
+    expect(failure.failureKind).toBe('hua-profile')
+    expect(failure.message).toContain('@hua/hua-base')
+    expect(inspect(failure.cause)).toContain('ERR_MODULE_NOT_FOUND')
+    expect(loadProfileDirectory).not.toHaveBeenCalled()
+  } finally {
+    vi.doUnmock('@hua/hua-base/migrations')
+  }
 })
 
 it('rolls back earlier modules and stops before loading the profile on migration failure', async () => {
