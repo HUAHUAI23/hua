@@ -40,6 +40,7 @@
       "@hua/ui-assets/types": ["./hua/packages/client/ui-assets/src/types.ts"],
       "@hua/ui-assets/client": ["./hua/packages/client/ui-assets/src/client/index.ts"],
       "@hua/ui-documents/client": ["./hua/packages/client/ui-documents/src/client/index.ts"],
+      "@hua/ui-playbooks/types": ["./hua/packages/client/ui-playbooks/src/types.ts"],
       "@hua/ui-playbooks/client": ["./hua/packages/client/ui-playbooks/src/client/index.ts"],
       "@hua/ui-tasks/types": ["./hua/packages/client/ui-tasks/src/types.ts"],
       "@hua/ui-tasks/client": ["./hua/packages/client/ui-tasks/src/client/index.ts"],

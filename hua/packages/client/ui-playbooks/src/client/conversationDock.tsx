@@ -11,6 +11,8 @@ export interface ConversationTarget {
   readonly element: HTMLElement
   /** 空会话中用于显示阶段说明的容器。 */
   readonly introHost?: HTMLElement | null
+  /** 仅在写作启动成功、输入未再变化时清空原稿。 */
+  readonly takeDraft?: () => { text: string; clear: () => void }
   /** 追加到输入框，不覆盖已有内容。返回是否写入。 */
   readonly append: (text: string) => boolean
 }
@@ -65,9 +67,9 @@ export function ConversationDockHost({ dock, inputActions, useInput, session }: 
 } & Pick<PropsRuntime<'conversation.input.dock'>, 'inputActions' | 'useInput' | 'session'>) {
   const blank = session.blank && !session.running && !session.promptAttempted
   const host = useRef<HTMLDivElement>(null)
-  const empty = useInput(input => input.draft.trim() === '')
-  const latest = useRef({ empty, inputActions })
-  latest.current = { empty, inputActions }
+  const input = useInput(state => state)
+  const latest = useRef({ input, inputActions })
+  latest.current = { input, inputActions }
   useLayoutEffect(() => {
     const element = host.current
     const conversation = element?.closest<HTMLElement>(`[${WRITING_CONVERSATION}]`)
@@ -75,11 +77,23 @@ export function ConversationDockHost({ dock, inputActions, useInput, session }: 
     const target: ConversationTarget = {
       element,
       introHost: blank ? element.closest<HTMLElement>('[data-conversation-scroll]') : null,
+      takeDraft: () => {
+        const { draft, draftRev } = latest.current.input
+        return {
+          text: draft.trim(),
+          clear: () => {
+            const current = latest.current
+            if (draft.trim() && current.input.draftRev === draftRev && current.input.phase === 'plain') {
+              current.inputActions.setDraft('')
+            }
+          },
+        }
+      },
       append: text => {
-        const input = latest.current
+        const { input, inputActions } = latest.current
         let written = true
-        if (input.empty) input.inputActions.setDraft(text)
-        else written = input.inputActions.insertText(`\n${text}`, input.inputActions.captureInsertion())
+        if (!input.draft.trim()) inputActions.setDraft(text)
+        else written = inputActions.insertText(`\n${text}`, inputActions.captureInsertion())
         conversation.querySelector<HTMLElement>('[data-composer-input]')?.focus()
         return written
       },

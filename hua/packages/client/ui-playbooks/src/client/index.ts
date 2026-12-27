@@ -10,6 +10,7 @@ import type {} from '@hua/story-assets/remote'
 import type {} from '@hua/ui-documents/client'
 import type {} from '@hua/ui-layout/client'
 import type {} from '@hua/ui-layout-host/remote'
+import writingRemote from '@hua/ui-playbooks/remote'
 import composeRemote from '@hua/compose/remote'
 import playbooksRemote from '@hua/playbooks/remote'
 import type { Context } from '@deepseek-ai/cordis'
@@ -186,21 +187,27 @@ function unwrap<T>(result: RemoteResult<T>): T {
  * Mount the playbooks and compose remotes, then register the Playbooks main panel,
  * embedded conversation slot, and sidebar switcher entry.
  * @param ctx - Client Cordis context.
- * @returns Cleanup releasing both remote descriptors.
+ * @returns Cleanup releasing the remote descriptors.
  */
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const disposePlaybooks = await ctx.remote.$mount(playbooksRemote)
   let disposeCompose: (() => Promise<void>) | undefined
+  let disposeWriting: (() => Promise<void>) | undefined
   const dispose = async () => {
     try {
-      await disposeCompose?.()
+      await disposeWriting?.()
     } finally {
-      await disposePlaybooks()
+      try {
+        await disposeCompose?.()
+      } finally {
+        await disposePlaybooks()
+      }
     }
   }
   try {
+    disposeWriting = await ctx.remote.$mount(writingRemote)
     disposeCompose = await ctx.remote.$mount(composeRemote)
-    ctx.inject(['remote.playbooks', 'remote.compose', 'remote.chains', 'remote.storyAssets'], registerPlaybooks)
+    ctx.inject(['remote.playbooks', 'remote.writingContext', 'remote.compose', 'remote.chains', 'remote.storyAssets'], registerPlaybooks)
     return dispose
   } catch (error) {
     await dispose()
@@ -303,6 +310,11 @@ function registerPlaybooks(ctx: Context): void {
     reopen: (target, fingerprint) => ctx.remote.playbooks.reopen(target, fingerprint).then(unwrap),
     amend: (step, draft) => ctx.remote.playbooks.amend(step, draft).then(unwrap),
     onDocumentUpdate: listener => ctx.on('hua/documents/client-updated', event => { listener(event.documentId) }),
+    followWriting: (session, focus, signal) => ctx.remote.writingContext.follow(session, focus, signal),
+    showPlaceholder: (session, text) => ctx.slots.register({
+      name: 'conversation.input.placeholder',
+      select: owner => owner.sessionId === session ? text : null,
+    }, ({ matched }) => createElement('span', null, matched)),
     watchScript: (request, signal) => ctx.remote.playbooks.watch(request, signal),
     ensureMainSession: (canvasId) => ctx.remote.canvasLayout.ensureMainSession({ canvasId }).then(unwrap),
     retainSession: (sessionId: SessionId) => {

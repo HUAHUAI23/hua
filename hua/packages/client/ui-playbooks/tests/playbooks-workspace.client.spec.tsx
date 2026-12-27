@@ -833,6 +833,7 @@ describe('ui-playbooks Cordis client plugin registration', () => {
       ({ ok: true as const, value: { seq: 1, nodeId: sections[kind] } }))
     const mountRemote = vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
     runtime.remote.provideNamespaces({
+      writingContext: { follow: vi.fn(async function* () { yield true }) },
       storyAssets: { get: vi.fn(), manifest: vi.fn(), upsert: vi.fn() },
       chains: { watch: vi.fn(), outcome: vi.fn() },
       compose: { plan: vi.fn(), validate: vi.fn(), create: vi.fn() },
@@ -894,7 +895,7 @@ describe('ui-playbooks Cordis client plugin registration', () => {
     await runtime.mount(uiPlaybooks)
 
     // Mount playbooks and compose (never re-mounting canvasRemote or documentsRemote)
-    expect(mountRemote).toHaveBeenCalledTimes(2)
+    expect(mountRemote).toHaveBeenCalledTimes(3)
 
     // Emit hua/playbooks/navigate -> selects PLAYBOOKS_PANEL_ID
     ctx.emit('hua/playbooks/navigate', { view: 'scripts' })

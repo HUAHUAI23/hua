@@ -305,7 +305,7 @@ function register(ctx: Context): void {
     })
   const quotes = new WeakMap<ToolExecution, ReturnType<typeof estimate>>()
   const run = defineHuaTool({
-    name: 'playbook_run', description: '启动单步后台写作，返回运行与 job ID。待审稿修改传 candidateRunId 和 authorRequest，无需先拒绝。用 check_task 核对。按方法确认方式采纳，勿自动重试。',
+    name: 'playbook_run', description: '仅在用户要求写作或改稿时启动单步后台写作，返回运行与 job ID。工作区的修改意见默认针对当前位置，沿用 scriptId、expectedRevision 和 position。修改待审稿传 candidateRunId、authorRequest 和已提供的手改 candidateText，无需先拒绝。用 check_task 核对。按方法确认方式采纳，勿自动重试。',
     parameters: runInput, output: output('playbook_run'),
     hua: {
       kind: 'job', sideEffect: 'model', requires: ['canvas', 'playbooks'],

@@ -1,5 +1,5 @@
 /** 打开的作品：顶栏阶段导航、步骤条、会话与稿件分栏、底部主操作。结构移植自 mina ScriptWorkbenchPage。 */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { IconChevronLeftOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -33,7 +33,6 @@ import styles from './workspace.module.css'
 /** Props for `ScriptDetailShell`. */
 export interface ScriptDetailShellProps {
   /** 已接通的画布主会话。写作由它执行，接通前不能开始。 */
-  readonly model?: string | undefined
   readonly sessionId?: SessionId | undefined
   /** 会话未接通时的说明。 */
   readonly sessionNotice?: string | undefined
@@ -100,7 +99,7 @@ function StageNav({ view, focus, onSelect, t }: {
  * @returns 作品工作区。
  */
 export function ScriptDetailShell({
-  actions, place, model: sessionModel, sessionId, sessionNotice, scope, scriptId, initialFocus, initialTitle, initialView, conversation, dock,
+  actions, place, sessionId, sessionNotice, scope, scriptId, initialFocus, initialTitle, initialView, conversation, dock,
   onBackToList, onOpenMethodLibrary, onPlace, onMissing, t, documentCopy,
 }: ScriptDetailShellProps) {
   const [focus, setFocus] = useState<Position | undefined>(initialFocus ?? initialView?.focus)
@@ -112,7 +111,7 @@ export function ScriptDetailShell({
   const [expanded, setExpanded] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [tab, setTab] = useState<ManuscriptTab>('text')
-  const [requests, setRequests] = useState<Readonly<Record<string, string>>>({})
+  const [contextError, setContextError] = useState(false)
   const [handoffFailed, setHandoffFailed] = useState(false)
   const target = useConversationTarget(dock)
 
@@ -231,12 +230,40 @@ export function ScriptDetailShell({
   const availableModel = stepModel && models.data?.find(item =>
     item.provider === stepModel.provider && item.model === stepModel.model)
   const missingModel = stepModel && models.data && !availableModel
-  // 集号会随删集前移，按永久集键保留各步的要求。
-  const requestKey = JSON.stringify([
+  // 删集后显示集号前移，稿件和历史仍按永久集键定位。
+  const positionKey = JSON.stringify([
     activeFocus?.stageId, activeFocus?.stepId, activeFocus?.episode ? view?.episodeKeys[activeFocus.episode - 1] : null,
   ])
-  const request = requests[requestKey] ?? ''
-  const setRequest = useHandler((text: string) => { setRequests(all => ({ ...all, [requestKey]: text })) })
+  const placeholder = step && formatMessage(t(
+    step.status === 'review' || step.status === 'done' || step.status === 'redo' ? 'requestRewrite' : 'requestWrite',
+  ), { step: step.title })
+  useLayoutEffect(() => {
+    if (sessionId && target && placeholder) return actions.showPlaceholder?.(sessionId, placeholder)
+  }, [actions, sessionId, target, placeholder])
+
+  const candidateRunId = step?.status === 'review' ? focused?.activeRun?.id : undefined
+  const candidateText = candidateRunId && writing.candidateEdited ? writing.candidate : undefined
+  useEffect(() => {
+    setContextError(false)
+    const { followWriting } = actions
+    if (!followWriting || !sessionId || !focused || !stage || !step || failed || !isSamePlaybookScope(focused.scope, scope)) return
+    const controller = new AbortController()
+    const { signal } = controller
+    const follow = async () => {
+      const frames = followWriting(sessionId, {
+        scriptId: focused.id, title: focused.title, expectedRevision: focused.revision,
+        position: focused.focus, stage: stage.title, step: step.title,
+        ...(candidateRunId && { candidateRunId }),
+        ...(candidateText !== undefined && { candidateText }),
+      }, signal)
+      for await (const ready of frames) {
+        if (!signal.aborted) setContextError(!ready)
+      }
+    }
+    const closed = () => { if (!signal.aborted) setContextError(true) }
+    void follow().then(closed, closed)
+    return () => { controller.abort() }
+  }, [actions, sessionId, focused, stage, step?.title, candidateRunId, candidateText, failed, scope])
   const connected = sessionId !== undefined
   const hasManuscript = manuscript.saved !== undefined || writing.candidate !== undefined
   // 读取下一个位置期间保持分栏，避免会话宽度来回跳动。
@@ -287,7 +314,8 @@ export function ScriptDetailShell({
     } else reload()
   })
   const write = async () => {
-    if (await writing.write(request.trim() || undefined)) setRequest('')
+    const draft = target?.takeDraft?.()
+    if (await writing.write(draft?.text || undefined)) draft?.clear()
   }
   const send = useHandler(() => { void write() })
   const rewrite = useHandler(() => { void writing.write() })
@@ -339,21 +367,22 @@ export function ScriptDetailShell({
     </div>
   )
   const card = focused && (
-    <WritingCard
-      key={requestKey}
-      model={availableModel?.model ?? sessionModel}
-      disabled={pending || failed || !connected || (step?.status === 'done' && manuscript.dirty)}
-      manuscriptOpen={!panel.closed}
-      onOpenManuscript={openPanel}
-      onRequest={setRequest}
-      onSend={send}
-      onRewrite={rewrite}
-      request={request}
-      step={step}
-      t={t}
-      view={focused}
-      writing={writing}
-    />
+    <>
+      <WritingCard
+        key={positionKey}
+        disabled={failed || !connected}
+        manuscriptOpen={!panel.closed}
+        onOpenManuscript={openPanel}
+        onRewrite={rewrite}
+        step={step}
+        t={t}
+        view={focused}
+        writing={writing}
+      />
+      {availableModel && <span className={styles.stepModel} title={availableModel.model}>
+        {formatMessage(t('writingModel'), { model: availableModel.model })}
+      </span>}
+    </>
   )
 
   return (
@@ -404,7 +433,7 @@ export function ScriptDetailShell({
             actions={actions}
             documentCopy={documentCopy}
             expanded={expanded}
-            key={requestKey}
+            key={positionKey}
             locked={locked}
             manuscript={manuscript}
             navigate={navigate}
@@ -444,6 +473,7 @@ export function ScriptDetailShell({
         </div>
       ) : null}
       {handoffFailed ? <p className={styles.notice} role="alert">{t('handoffFailed')}</p> : null}
+      {contextError && <div className={styles.notice} role="alert">{t('writingContextError')}</div>}
       {missingModel && <div className={styles.notice} role="status">{stepModel.model} · {t('missingModel')}</div>}
       {focused ? <StageRunNotices locked={locked} manuscript={manuscript} onOpenPrice={actions.openModelPrice} t={t} writing={writing} /> : null}
       {focused && action ? (
@@ -467,7 +497,7 @@ export function ScriptDetailShell({
       )}
 
       {historyOpen && focused && manuscript.saved && step ? (
-        <CheckpointDialog actions={actions} key={requestKey} latest={manuscript.saved} manuscript={manuscript}
+        <CheckpointDialog actions={actions} key={positionKey} latest={manuscript.saved} manuscript={manuscript}
           locked={locked} onClose={closeHistory} onReopened={reopened} reload={reload}
           t={t} title={[stage?.title, step.title].filter(Boolean).join(' · ')} view={focused} />
       ) : null}

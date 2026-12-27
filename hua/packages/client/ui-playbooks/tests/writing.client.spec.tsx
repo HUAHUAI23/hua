@@ -62,9 +62,23 @@ function setup({ method = STAGED_METHOD, episodes = 2 } = {}) {
     await vi.waitFor(() => { expect(playbooks.reconcile(run.id).state).toBe('awaiting_checkpoint') })
     playbooks.decide(step, run.id, 'adopt')
   }
+  const dock = createConversationDock()
+  const follow = vi.fn<NonNullable<PlaybooksActions['followWriting']>>(async function* (_session, _focus, signal) {
+    yield true
+    if (!signal.aborted) await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+  })
+  bench.actions.followWriting = follow
+  const composer = () => screen.getByLabelText<HTMLTextAreaElement>('会话')
+  const takeDraft = () => {
+    const input = composer()
+    return { text: input.value, clear: () => { input.value = '' } }
+  }
+  const attach = (element: HTMLDivElement | null) => {
+    dock.set(element ? { element, append: () => false, takeDraft } : undefined)
+  }
   const mount = (place: PlaceStore = createPlaceStore(), actions: PlaybooksActions = bench.actions) => render(
-    <PlaybooksWorkspace actions={actions} documentCopy={documentCopy} place={place} queryClient={createPlaybooksQueryClient()}
-      renderSlot={() => <textarea aria-label="会话" />}
+    <PlaybooksWorkspace actions={actions} dock={dock} documentCopy={documentCopy} place={place} queryClient={createPlaybooksQueryClient()}
+      renderSlot={() => <><div ref={attach} /><textarea aria-label="会话" /></>}
       SessionProvider={({ children }) => <>{children}</>} t={createTranslator('zh')} />,
   )
   const open = async (place?: PlaceStore, actions?: PlaybooksActions) => {
@@ -73,7 +87,17 @@ function setup({ method = STAGED_METHOD, episodes = 2 } = {}) {
     await waitFor(() => { expect(primary().disabled).toBe(false) })
     return panel
   }
-  return { ...bench, canvasId, scope, source, work, adopt, mount, open }
+  const revise = async (authorRequest: string) => {
+    const focus = follow.mock.calls.at(-1)![1]
+    const { scriptId, position, expectedRevision, candidateRunId, candidateText } = focus
+    expect(candidateRunId).toBe(playbooks.read(work.id).activeRun!.id)
+    const quote = await bench.actions.estimate({
+      scriptId, expectedRevision, ...position, authorRequest,
+      candidate: { runId: candidateRunId!, ...(candidateText !== undefined && { text: candidateText }) },
+    })
+    await bench.actions.run(quote.step, quote.id, brandString<RequestId>(uuidv7()))
+  }
+  return { ...bench, canvasId, scope, source, work, adopt, mount, open, composer, revise, follow }
 }
 
 describe('写作', () => {
@@ -91,7 +115,7 @@ describe('写作', () => {
     ] })
     const notice = 'writer · ' + zh.missingModel
     if (expected === 'test-model') expect(await screen.findByText(notice)).toBeTruthy()
-    expect((await screen.findByTitle(expected)).textContent).toBe(expected)
+    else expect((await screen.findByTitle(expected)).textContent).toContain(expected)
     if (expected === 'writer') expect(screen.queryByText(notice)).toBeNull()
     expect(primary().disabled).toBe(false)
   })
@@ -168,7 +192,7 @@ describe('写作', () => {
     expect(screen.queryByTestId('manuscript-panel')).toBeNull()
     expect(primary().textContent).toBe('开始写作：故事梗概')
 
-    fireEvent.change(screen.getByTestId('writing-request'), { target: { value: '多写悬念' } })
+    fireEvent.change(screen.getByLabelText('会话'), { target: { value: '多写悬念' } })
     fireEvent.click(primary())
     await waitFor(() => { expect(steps()[0]!.dataset.status).toBe('writing') })
     expect(run.mock.calls[0]![0]).toMatchObject({ ...at.outline, authorRequest: '多写悬念' })
@@ -179,7 +203,8 @@ describe('写作', () => {
     // 稿件面板打开时卡片不重复正文，收起后才显示摘要。确认只在底部。
     const card = within(screen.getByTestId('writing-card'))
     expect(card.queryByTestId('candidate-excerpt')).toBeNull()
-    expect(card.getByRole<HTMLButtonElement>('button', { name: zh.sendRevision }).disabled).toBe(true)
+    expect(card.queryByRole('textbox')).toBeNull()
+    expect(screen.getByLabelText<HTMLTextAreaElement>('会话').value).toBe('')
     expect(card.getByRole('button', { name: zh.discardCandidate })).toBeTruthy()
     expect(card.getByRole('button', { name: zh.rewrite })).toBeTruthy()
     fireEvent.click(button(zh.manuscriptClose))
@@ -203,30 +228,22 @@ describe('写作', () => {
     expect(run).toHaveBeenCalledTimes(2)
   })
 
-  it('已采用的步骤只发送非空意见，并把文字附件加入本次要求', async () => {
-    const { open, adopt, actions } = setup()
+  it('切到已采用步骤时更新会话上下文，保留未发送的草稿', async () => {
+    const { open, adopt, composer, follow, work } = setup()
     await adopt(at.outline)
-    const run = vi.spyOn(actions, 'run')
     await open()
+    fireEvent.change(composer(), { target: { value: '缩短开头' } })
+    const previous = follow.mock.calls.at(-1)![2]
     fireEvent.click(steps()[0]!)
-    const input = await screen.findByTestId<HTMLTextAreaElement>('writing-request')
-    expect(input.rows).toBeGreaterThan(1)
-    expect(screen.getByText('test-model')).toBeTruthy()
-    expect(button(zh.sendRevision).disabled).toBe(true)
-    fireEvent.change(input, { target: { value: '   ' } })
-    expect(button(zh.sendRevision).disabled).toBe(true)
-    fireEvent.change(input, { target: { value: '  缩短开头' } })
-    const file = new File(['保留结尾'], '意见.md')
-    Object.defineProperty(file, 'arrayBuffer', { value: async () => new TextEncoder().encode('保留结尾').buffer })
-    fireEvent.change(input.parentElement!.querySelector('input[type=file]')!, { target: { files: [file] } })
-    await waitFor(() => { expect(input.value).toBe('  缩短开头\n\n保留结尾') })
-    fireEvent.click(button(zh.sendRevision))
-    await waitFor(() => { expect(run).toHaveBeenCalledTimes(1) })
-    expect(run.mock.calls[0]![0]).toMatchObject({ ...at.outline, authorRequest: '缩短开头\n\n保留结尾' })
+    await waitFor(() => { expect(follow.mock.calls.at(-1)![1]).toMatchObject({ scriptId: work.id, position: at.outline }) })
+    expect(previous.aborted).toBe(true)
+    expect(follow.mock.calls.at(-1)![1]).not.toHaveProperty('candidateRunId')
+    expect(composer().value).toBe('缩短开头')
+    expect(screen.queryByTestId('writing-card')).toBeNull()
   })
 
   it('手改候选随修改意见提交，能在版本中取回原稿，重写不传旧稿', async () => {
-    const { open, mount, settle, work, playbooks, actions, execute } = setup()
+    const { open, revise, mount, settle, work, playbooks, actions, execute } = setup()
     const decide = vi.spyOn(actions, 'decide')
     const storage = new Map<string, string>()
     const store = () => createPlaceStore({ getItem: key => storage.get(key) ?? null, setItem: (key, value) => { storage.set(key, value) } })
@@ -245,8 +262,7 @@ describe('写作', () => {
     fireEvent.click(button(zh.candidateReset))
     expect(editor().value).toBe('稿件 1')
     fireEvent.change(editor(), { target: { value: '作者写的开场' } })
-    fireEvent.change(screen.getByTestId('writing-request'), { target: { value: '换个结尾' } })
-    fireEvent.click(button(zh.sendRevision))
+    await act(() => revise('换个结尾'))
     await waitFor(() => { expect(execute).toHaveBeenCalledTimes(2) })
     expect(decide).not.toHaveBeenCalled()
     expect(execute.mock.calls[1]![0].intent).toMatchObject({
@@ -266,15 +282,14 @@ describe('写作', () => {
   })
 
   it('不满意时带着要求重写，旧候选稿不写入稿件', async () => {
-    const { open, settle, work, playbooks, actions } = setup()
+    const { open, revise, settle, work, playbooks, actions } = setup()
     const run = vi.spyOn(actions, 'run')
     await open()
     fireEvent.click(primary())
     await waitFor(() => { expect(run).toHaveBeenCalledTimes(1) })
     await settle(work.id)
     await waitFor(() => { expect(editor().value).toBe('稿件 1') })
-    fireEvent.change(screen.getByTestId('writing-request'), { target: { value: '更紧凑' } })
-    fireEvent.click(button(zh.sendRevision))
+    await act(() => revise('更紧凑'))
     await waitFor(() => { expect(run).toHaveBeenCalledTimes(2) })
     expect(run.mock.calls[1]![0]).toMatchObject({ ...at.outline, authorRequest: '更紧凑' })
     await settle(work.id)
@@ -351,7 +366,7 @@ describe('写作', () => {
     const run = vi.spyOn(actions, 'run')
     await open()
     fireEvent.click(steps()[0]!)
-    fireEvent.change(await screen.findByTestId('writing-request'), { target: { value: '暂不发送' } })
+    fireEvent.change(await screen.findByLabelText('会话'), { target: { value: '暂不发送' } })
     const bar = within(screen.getByRole('toolbar', { name: zh.barLabel }))
     expect(bar.getByRole('button', { name: zh.stepHistory }).querySelector('svg')).toBeTruthy()
     fireEvent.click(bar.getByRole('button', { name: zh.rewrite }))
@@ -828,14 +843,14 @@ describe('稿件', () => {
     }] } })
     await open()
     await choose('writing-episode', /^第 2 集/)
-    fireEvent.change(await screen.findByTestId('writing-request'), { target: { value: '更紧凑' } })
+    fireEvent.change(await screen.findByLabelText('会话'), { target: { value: '更紧凑' } })
     fireEvent.click(button(zh.manageEpisodes))
     fireEvent.click(within(await screen.findByTestId('manage-episodes')).getAllByRole('button', { name: zh.deleteWork })[0]!)
     fireEvent.click(within(await screen.findByTestId('confirm-delete')).getByRole('button', { name: zh.deleteWork }))
     await waitFor(() => { expect(playbooks.read(work.id).episodes).toEqual([{ episode: 1, title: '标题 2' }]) })
     await waitFor(() => { expect(screen.getByTestId('writing-episode').dataset.value).toBe('1') })
     expect(screen.getByTestId('writing-episode').textContent).toContain('标题 2')
-    await waitFor(() => { expect(screen.getByTestId<HTMLTextAreaElement>('writing-request').value).toBe('更紧凑') })
+    await waitFor(() => { expect(screen.getByLabelText<HTMLTextAreaElement>('会话').value).toBe('更紧凑') })
   })
 
   it('恢复的旧稿依据已过期时先去文档核对，不能直接采用', async () => {
