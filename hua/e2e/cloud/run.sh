@@ -2,6 +2,9 @@
 # pg_virtualenv 为每次运行创建并销毁独立的 PostgreSQL 集群。
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
+# 全量检查已在桌面验收之前准备带校验值的 FFmpeg。
+if [[ -z ${HUA_FFMPEG_ROOT:-} && -n ${RUNNER_TEMP:-} ]]; then export HUA_FFMPEG_ROOT="$RUNNER_TEMP/hua-ffmpeg"; fi
+: "${HUA_FFMPEG_ROOT:?请按 hua/e2e/README.md 准备 FFmpeg}"
 unset PGHOST PGUSER PGDATABASE PGPORT PGSERVICE
 export PGPORT
 PGPORT=$(node --input-type=module -e "

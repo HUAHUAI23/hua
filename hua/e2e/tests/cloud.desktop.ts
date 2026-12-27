@@ -1,11 +1,13 @@
 /** Desktop product profile against a fresh Cloud API, gateway and worker. */
+import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test } from 'playwright/test'
+import { expect, test, type Page } from 'playwright/test'
 import { withApp } from '../fixtures.ts'
+import { closeConnectionResult, openModelsSettings } from '../helpers/product-ui.ts'
 import { openAccount } from '../helpers/account.ts'
 
-async function control(action: 'pay' | 'offline' | 'online') {
+async function control(action: 'pay' | 'offline' | 'online' | 'gateway-offline' | 'hold' | 'release') {
   const response = await fetch(`${process.env.HUA_E2E_CONTROL}/${action}`, {
     method: 'POST', headers: { Authorization: 'Bearer ' + process.env.HUA_E2E_TOKEN },
   })
@@ -37,7 +39,112 @@ async function authorize(verification: string) {
   return approved.headers.get('location')!
 }
 
-test('隔离云端购买会员、核对流水，离线创作并在退出登录后使用 BYOK', async () => {
+const imageModel = 'image/volcengine/doubao-seedream-5-0-pro-260628'
+const videoModel = 'video/volcengine/doubao-seedance-2-0-260128'
+
+async function sendCloudChat(page: Page, prompt: string) {
+  await expect(page.getByRole('button', { name: /选择模型/u })).toContainText('Local chat')
+  const input = page.locator('[data-composer-input][contenteditable="true"]')
+  await input.fill(prompt)
+  await input.press('Enter')
+}
+
+async function generate(page: Page, kind: 'image' | 'video', model: string, prompt: string) {
+  await page.getByRole('button', { name: '新建节点' }).click()
+  await page.locator(`[data-node-kind="${kind}_generation"]`).click()
+  const composer = page.getByTestId('generation-composer')
+  await composer.getByRole('button', { name: '模型', exact: true }).click()
+  await composer.locator(`[data-model-key="${model}"]`).click()
+  await composer.getByRole('textbox', { name: '提示词' }).fill(prompt)
+  await expect(composer).toContainText('云端 AI')
+  await composer.getByTestId('node-run-button').click()
+}
+
+function tasks(home: string) {
+  const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
+  try {
+    const rows = db.prepare(`SELECT t.model_key AS model, t.connection_source AS source, t.status,
+      t.provider_task_id AS receipt, t.error_code AS error, m.mime FROM gen_tasks t
+      LEFT JOIN gen_task_resources r ON r.task_id = t.id AND r.role = 'output'
+      LEFT JOIN media_objects m ON m.id = r.media_id AND m.status = 'ready'
+      ORDER BY t.created_at`).all()
+    if (rows.some(row => row.status === 'failed')) throw new Error(JSON.stringify(rows))
+    return rows
+  } finally {
+    db.close()
+  }
+}
+
+async function checkBilling(page: Page, count: 2 | 3 | 4) {
+  await page.getByRole('button', { name: '设置', exact: true }).click()
+  const settings = page.getByRole('dialog', { name: '设置' })
+  await settings.getByRole('button', { name: '账号', exact: true }).click()
+  const account = settings.getByRole('region', { name: 'Hua 账号' })
+  await account.getByRole('button', { name: '刷新', exact: true }).click()
+  // The product generates a title alongside the first reply. Each uses 20 input and 10 output tokens.
+  const charges = [
+    ['chat', '-40', '99,960'],
+    ['chat', '-40', '99,920'],
+    [imageModel, '-7', '99,913'],
+    [videoModel, '-5', '99,908'],
+  ] as const
+  await expect(account.locator('dt', { hasText: /^可用$/u }).locator('+ dd')).toHaveText(charges[count - 1]![2])
+  await expect(account.locator('dt', { hasText: /^冻结$/u }).locator('+ dd')).toHaveText('0')
+  await account.getByRole('button', { name: '额度流水', exact: true }).click()
+  const entries = account.getByRole('list', { name: '额度流水' }).getByRole('listitem')
+  await expect(entries).toHaveCount(count + 1)
+  await expect(entries.last()).toContainText('+100,000')
+  for (const [index, [model, amount, balance]] of charges.slice(0, count).entries()) {
+    const entry = entries.nth(count - index - 1)
+    await expect(entry).toContainText(model)
+    await expect(entry.getByText(amount, { exact: true })).toBeVisible()
+    await expect(entry).toContainText('余额 ' + balance)
+  }
+  await page.keyboard.press('Escape')
+}
+
+async function addByok(page: Page) {
+  const settings = await openModelsSettings(page)
+  await settings.getByRole('button', { name: '新增连接' }).first().click()
+  const dialog = page.getByRole('dialog', { name: '新增连接' })
+  await dialog.getByRole('radio', { name: /^对话/u }).click()
+  await dialog.getByRole('button', { name: '继续' }).click()
+  await dialog.getByRole('radio', { name: /^OpenAI(?! compatible)/u }).click()
+  await dialog.getByRole('button', { name: '继续' }).click()
+  const relay = dialog.getByRole('radio', { name: /^中转站/u })
+  if (await relay.isVisible()) await relay.click()
+  await dialog.getByLabel('地址', { exact: true }).fill(process.env.HUA_E2E_FAKES + '/byok/v1')
+  await dialog.getByLabel('API 密钥', { exact: true }).fill('local-only-test-key')
+  await dialog.getByRole('button', { name: '保存连接' }).click()
+  await expect(dialog.getByTestId('connection-test-result')).toBeVisible()
+  await closeConnectionResult(dialog)
+  await expect(settings.locator('[data-capability="llm"]').getByRole('button', { name: '我的连接' })).toBeEnabled()
+  await page.keyboard.press('Escape')
+}
+
+async function expectCloudOnly(page: Page) {
+  const settings = await openModelsSettings(page)
+  for (const kind of ['llm', 'image', 'video']) {
+    await expect(settings.locator(`[data-capability="${kind}"]`)).toHaveAttribute('data-source', 'cloud')
+  }
+  await page.keyboard.press('Escape')
+  const response = await fetch(process.env.HUA_E2E_FAKES + '/byok/count')
+  expect(response.ok).toBe(true)
+  expect(await response.json()).toBe(0)
+}
+
+async function expectRefusal(page: Page, prompt: string, code: string, reason: string, recovery: string) {
+  await page.getByRole('button', { name: '新建会话', exact: true }).first().click()
+  await sendCloudChat(page, prompt)
+  const error = page.locator('[data-conversation-content]').getByRole('status').filter({ hasText: code })
+  await expect(error).toBeVisible()
+  await expect(error.getByText(reason)).toBeVisible()
+  await expect(error.getByText(recovery)).toBeVisible()
+  await test.info().attach(code, { body: await error.innerText(), contentType: 'text/plain' })
+  await expectCloudOnly(page)
+}
+
+test('隔离云端逐笔核对对话和生成费用，重启取回视频，余额不足或断网保留云端来源', async () => {
   await withApp(async ({ page, home, electron, resizeWindow, openCanvas, chat, restart, reopenCanvas }) => {
     const app = electron()
     const account = await openAccount(page, app, resizeWindow)
@@ -75,35 +182,77 @@ test('隔离云端购买会员、核对流水，离线创作并在退出登录�
     const entries = account.getByRole('list', { name: '额度流水' }).getByRole('listitem')
     await expect(entries).toHaveCount(1)
     await expect(entries).toContainText('+100,000')
-    await control('offline')
-    await button('刷新').click()
-    await expect(account.getByText(/无法刷新会员与额度|当前离线/u)).toBeVisible()
-    await expect(available).toHaveText('100,000')
-    await page.keyboard.press('Escape')
-    await openCanvas()
-    await page.getByRole('button', { name: '新建节点' }).click()
-    await page.getByRole('menuitem', { name: /^文本/u }).click()
-    const nodes = page.locator('.react-flow__node-text')
-    await expect(nodes).toHaveCount(1)
-    await control('online')
-    await page.getByRole('button', { name: '设置', exact: true }).click()
     const settings = page.getByRole('dialog', { name: '设置' })
-    await settings.getByRole('button', { name: '账号', exact: true }).click()
-    await button('刷新').click()
-    await expect(available).toHaveText('100,000')
     await settings.getByRole('button', { name: 'AI 服务' }).click()
     await expect(settings.getByText(/高级版 · 可用 100,000 额度/u)).toBeVisible()
-    const sources = []
     for (const kind of ['llm', 'image', 'video']) {
       const source = settings.locator(`[data-capability="${kind}"]`).getByRole('button', { name: '云端 AI', exact: true })
-      await expect(source).toBeVisible()
-      sources.push({ kind, enabled: await source.isEnabled(), reason: await source.getAttribute('title') })
+      await source.click()
+      await expect(source).toHaveAttribute('aria-pressed', 'true')
     }
-    await test.info().attach('cloud-sources', { body: JSON.stringify(sources), contentType: 'application/json' })
-    await settings.getByRole('button', { name: '账号', exact: true }).click()
-    await button('退出登录').click()
-    await expect(account.getByText('登录后查看会员与额度')).toBeVisible()
     await page.keyboard.press('Escape')
+    const workspace = join(home, 'cloud-chat')
+    await mkdir(workspace)
+    await page.getByRole('button', { name: '新建会话', exact: true }).first().click()
+    await page.getByRole('button', { name: '选择工作区', exact: true }).click()
+    await page.getByText('cloud-chat', { exact: true }).click()
+    await page.getByRole('button', { name: '打开', exact: true }).click()
+    await page.getByRole('button', { name: /选择模型/u }).click()
+    await page.getByRole('menuitemradio', { name: /Local chat/u }).click()
+    await sendCloudChat(page, '描写清晨的湖泊')
+    await expect(page.locator('[data-conversation-content]').getByText(/word1 word2 .*word10/u)).toBeVisible()
+    await checkBilling(page, 2)
+    await openCanvas()
+    await generate(page, 'image', imageModel, '湖边的木船')
+    const image = { model: imageModel, source: 'cloud', status: 'succeeded', mime: 'image/png' }
+    await expect.poll(() => tasks(home)).toMatchObject([image])
+    await checkBilling(page, 3)
+    await generate(page, 'video', videoModel, '镜头缓缓移向湖边的木船')
+    const video = { model: videoModel, source: 'cloud', status: 'running', receipt: expect.any(String), mime: null }
+    await expect.poll(() => tasks(home)).toMatchObject([image, video])
+    const receipt = tasks(home)[1]!.receipt
+    const restored = await restart('product')
+    await reopenCanvas()
+    const finish = await fetch(process.env.HUA_E2E_FAKES + '/media/finish', { method: 'POST' })
+    expect(finish.ok).toBe(true)
+    await expect.poll(() => tasks(home)).toMatchObject([image, { ...video, receipt, status: 'succeeded', mime: 'video/mp4' }])
+    await checkBilling(restored, 4)
+    const submissions = await fetch(process.env.HUA_E2E_FAKES + '/media/submitted')
+    expect(await submissions.json()).toEqual({ image: 1, video: 1 })
+    await addByok(restored)
+    await expectCloudOnly(restored)
+    await control('hold')
+    await expectRefusal(restored, '再写一句湖边的景色', 'HUA_GW_INSUFFICIENT_CREDITS',
+      '云端额度不足', '在「设置」的「账号」中查看额度流水或购买额度')
+    await control('release')
+    await control('gateway-offline')
+    await expectRefusal(restored, '描写湖上的清风', 'HUA_ACCOUNT_UNAVAILABLE',
+      '无法连接云端网关', '检查网络连接后重新发送消息')
+    await checkBilling(restored, 4)
+    await restored.getByRole('button', { name: '设置', exact: true }).click()
+    const panel = restored.getByRole('dialog', { name: '设置' })
+    await panel.getByRole('button', { name: '账号', exact: true }).click()
+    const profile = panel.getByRole('region', { name: 'Hua 账号' })
+    await control('offline')
+    await profile.getByRole('button', { name: '刷新', exact: true }).click()
+    await expect(profile.getByText(/无法刷新会员与额度|当前离线/u)).toBeVisible()
+    await expect(profile.locator('dt', { hasText: /^可用$/u }).locator('+ dd')).toHaveText('99,908')
+    await restored.keyboard.press('Escape')
+    await reopenCanvas()
+    await restored.getByRole('button', { name: '新建节点' }).click()
+    await restored.getByRole('menuitem', { name: /^文本/u }).click()
+    const nodes = restored.locator('.react-flow__node-text')
+    await expect(nodes).toHaveCount(1)
+    await control('online')
+    await restored.getByRole('button', { name: '设置', exact: true }).click()
+    await panel.getByRole('button', { name: 'AI 服务' }).click()
+    const own = panel.locator('[data-capability="llm"]').getByRole('button', { name: '我的连接' })
+    await own.click()
+    await expect(own).toHaveAttribute('aria-pressed', 'true')
+    await panel.getByRole('button', { name: '账号', exact: true }).click()
+    await profile.getByRole('button', { name: '退出登录' }).click()
+    await expect(profile.getByText('登录后查看会员与额度')).toBeVisible()
+    await restored.keyboard.press('Escape')
     await expect(nodes).toHaveCount(1)
     const reopened = await restart('replay')
     await reopenCanvas()
@@ -112,5 +261,5 @@ test('隔离云端购买会员、核对流水，离线创作并在退出登录�
     await chat('在画布上添加文本节点：清晨的湖泊')
     await expect(reopened.getByText(/已在画布上添加文本节点/u)).toBeVisible()
     await expect(saved).toHaveCount(2)
-  }, { models: 'product' })
+  }, { models: 'product', mediaImport: true })
 })

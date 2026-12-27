@@ -1,3 +1,6 @@
+import { EventEmitter } from 'node:events'
+import { UpdateState } from '../src/update-state.ts'
+import type { DesktopUpdateProvider } from '../src/updates/electron-updater/provider.ts'
 import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -8,6 +11,8 @@ import { expect, it, vi } from 'vitest'
 import type { ReleaseDecision } from '../src/client-release.ts'
 import { installDesktopUpdateProvider } from '../src/updates/electron-updater/provider.ts'
 import { verifyDesktopArtifact } from '../src/updates/electron-updater/artifact.ts'
+
+vi.mock('electron-updater', () => ({ default: { autoUpdater: {} } }))
 
 const release = {
   version: '2.0.0', minimumVersion: '1.0.0', mandatory: false, notes: 'update',
@@ -57,6 +62,47 @@ it.each(['length', 'replacement', 'missing'])('revokes the pending installer on 
     expect(clear).toHaveBeenCalledOnce()
     await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' })
   } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('suppresses repeated failed targets until a manual check and persists the verified handoff before quitting', async () => {
+  const { DesktopUpdateCoordinator } = await import('../src/update-coordinator.ts')
+  const dir = await mkdtemp(join(tmpdir(), 'hua-install-'))
+  const file = join(dir, 'installer.exe')
+  const history = new UpdateState(dir)
+  const from = '1.0.0'
+  const quitAndInstall = vi.fn()
+  const updater = Object.assign(new EventEmitter(), {
+    clientPromise: Promise.resolve<DesktopUpdateProvider | undefined>(undefined),
+    createProviderRuntimeOptions: () => ({ executor: {}, platform: 'win32', isUseMultipleRangeRequest: false }),
+    async checkForUpdates() {
+      const provider = await this.clientPromise
+      if (!provider) throw new Error('missing provider')
+      return { isUpdateAvailable: true, updateInfo: await provider.getLatestVersion() }
+    },
+    downloadUpdate: async () => { updater.emit('update-downloaded', release) },
+    downloadedUpdateHelper: { file }, quitAndInstall,
+  })
+  const coordinator = new DesktopUpdateCoordinator(state => state, async () => true, updater as object as AppUpdater,
+    () => true, () => from, undefined, 'stable', undefined, async () => ({ kind: 'optional', release }), history)
+  try {
+    await writeFile(file, 'abc')
+    for (let index = 0; index < 2; index++) {
+      await history.setInstallation({ from, to: release.version, sha256: release.sha256, startedAt: release.publishedAt })
+      await history.beginStartup(from)
+    }
+    expect(await coordinator.check()).toEqual({ phase: 'idle' })
+    expect(await coordinator.check(true)).toEqual({ phase: 'available', version: release.version })
+    expect(await coordinator.download(release.version)).toMatchObject({ phase: 'ready' })
+    const record = vi.spyOn(history, 'setInstallation').mockRejectedValueOnce(new Error('disk full'))
+    expect(await coordinator.install(release.version)).toMatchObject({ phase: 'error', failedOperation: 'install' })
+    expect(quitAndInstall).not.toHaveBeenCalled()
+    await coordinator.install(release.version)
+    expect(record).toHaveBeenCalledBefore(quitAndInstall)
+    expect((await history.read()).installation).toMatchObject({ from, to: release.version, sha256: release.sha256 })
+  } finally {
+    coordinator.dispose()
     await rm(dir, { recursive: true, force: true })
   }
 })

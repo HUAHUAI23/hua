@@ -6,6 +6,7 @@ import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { z } from 'zod'
 
 const installation = z.object({
+  launches: z.number().int().nonnegative().optional(),
   from: z.string().min(1), to: z.string().min(1),
   sha256: z.string().regex(/^[0-9a-f]{64}$/u), startedAt: z.iso.datetime(),
 })
@@ -13,8 +14,15 @@ const schema = z.object({
   deviceId: z.uuidv7(),
   publishedAt: z.record(z.string(), z.iso.datetime()),
   installation: installation.optional(),
+  failed: z.object({ version: z.string().min(1), count: z.number().int().positive() }).optional(),
 })
 type State = z.infer<typeof schema>
+
+/** Outcome for this process only. A later installer handoff supersedes the pending launch. */
+export type InstallationStartup =
+  | { kind: 'normal' }
+  | { kind: 'incomplete'; version: string; muted: boolean }
+  | { kind: 'pending'; installation: z.infer<typeof installation>; launches: number }
 
 function initialState(): State {
   // Replace the timestamp and version bits, retaining the random tail and RFC variant.
@@ -83,6 +91,46 @@ export class UpdateState {
       if (latest && timestamp(latest) > timestamp(publishedAt)) return false
       state.publishedAt[scope] = publishedAt
       return true
+    })
+  }
+
+  /**
+   * Consume a failed handoff once or count the target launch before starting the Host.
+   * @param version - Installed application version.
+   * @returns The notice or confirmation required for this launch.
+   */
+  beginStartup(version: string): Promise<InstallationStartup> {
+    return this.#change<InstallationStartup>((state) => {
+      const pending = state.installation
+      if (!pending) return { kind: 'normal' }
+      if (version === pending.to) {
+        const launches = (pending.launches ?? 0) + 1
+        pending.launches = launches
+        return { kind: 'pending', installation: pending, launches }
+      }
+      delete state.installation
+      if (version !== pending.from) {
+        // A separate installer replaced the application.
+        delete state.failed
+        return { kind: 'normal' }
+      }
+      const count = state.failed?.version === pending.to ? state.failed.count + 1 : 1
+      state.failed = { version: pending.to, count }
+      return { kind: 'incomplete', version: pending.to, muted: count >= 2 }
+    })
+  }
+
+  /**
+   * @param launch - Target launch that remained healthy for the confirmation interval.
+   * @returns Completion without clearing a newer installation or launch.
+   */
+  confirmStartup(launch: Extract<InstallationStartup, { kind: 'pending' }>): Promise<void> {
+    return this.#change((state) => {
+      const pending = state.installation
+      if (pending?.startedAt !== launch.installation.startedAt || pending.to !== launch.installation.to
+        || pending.sha256 !== launch.installation.sha256 || pending.launches !== launch.launches) return
+      delete state.installation
+      delete state.failed
     })
   }
 

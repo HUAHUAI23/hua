@@ -7,10 +7,10 @@ import type { ElectronApplication } from 'playwright/test'
  */
 export async function stubSafeStorage(app: ElectronApplication): Promise<void> {
   await app.evaluate(({ safeStorage }) => {
-    const scramble = (value: Buffer): Buffer => Buffer.from(value.map(byte => byte ^ 0x5a))
+    const mask = 0x5a
     safeStorage.isEncryptionAvailable = () => true
     safeStorage.getSelectedStorageBackend = () => 'gnome_libsecret'
-    safeStorage.encryptString = value => scramble(Buffer.from(value))
-    safeStorage.decryptString = value => scramble(value).toString()
+    safeStorage.encryptString = value => Buffer.from(Buffer.from(value).map(byte => byte ^ mask))
+    safeStorage.decryptString = value => Buffer.from(value.map(byte => byte ^ mask)).toString()
   })
 }

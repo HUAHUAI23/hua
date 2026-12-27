@@ -40,6 +40,26 @@ it('reports a missing Hua bundle as a profile failure before loading the profile
   }
 })
 
+it('reports the required backup space before loading plugins when the disk is full', async () => {
+  const { HuaDbError } = await import('@hua/hua-base/migrations')
+  const requiredBytes = 513 * 1024 * 1024
+  const cause = Object.assign(new Error('disk full'), { code: 'ENOSPC' })
+  vi.doMock('@hua/hua-base/migrations', () => ({
+    HuaDbError,
+    upgradeHuaDatabase() {
+      throw new HuaDbError('backup failed', 'HUA_DB_BACKUP_FAILED', { cause }, undefined, undefined, requiredBytes)
+    },
+  }))
+  try {
+    await expect(loadDesktopProfile(join(home, 'hua'), 'anchor')).rejects.toMatchObject({
+      failure: { failureKind: 'hua-data', code: 'HUA_DB_BACKUP_FAILED', requiredBytes },
+    })
+    expect(loadProfileDirectory).not.toHaveBeenCalled()
+  } finally {
+    vi.doUnmock('@hua/hua-base/migrations')
+  }
+})
+
 it('rolls back earlier modules and stops before loading the profile on migration failure', async () => {
   const db = new DatabaseSync(file)
   db.exec('CREATE TABLE asset_image_requests (original TEXT)')
@@ -81,4 +101,18 @@ it('does not open a Hua database for other profiles', async () => {
   await loadDesktopProfile(join(home, 'desktop'), 'anchor')
   expect(loadProfileDirectory).toHaveBeenCalledWith('dsh', join(home, 'desktop'), 'anchor')
   expect(() => new DatabaseSync(file, { readOnly: true })).toThrow()
+})
+
+it('records the installed version only on explicit confirmation', async () => {
+  await loadDesktopProfile(join(home, 'hua'), 'anchor')
+  const { confirmHuaStartup } = await import('@hua/hua-base/migrations')
+  const db = new DatabaseSync(file, { readOnly: true })
+  try {
+    const query = db.prepare("SELECT value FROM hua_meta WHERE key='app_version'")
+    expect(query.get()).toBeUndefined()
+    confirmHuaStartup('0.5.0-beta.1')
+    expect(query.get()).toMatchObject({ value: '0.5.0-beta.1' })
+  } finally {
+    db.close()
+  }
 })
