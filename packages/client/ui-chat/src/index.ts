@@ -16,6 +16,8 @@ export {
 
 /** Runtime preferences projected to the browser. */
 export interface Config {
+  /** Combine session timings and token usage in one composer dialog. */
+  groupStatistics: Volatile<boolean>
   /** Completed turn transcript presentation. */
   transcriptView: Volatile<ChatSettings['transcriptView']>
   /** When completed work details return to their historical presentation. */
@@ -30,6 +32,7 @@ export interface Config {
 
 /** Live preferences projected to the browser. */
 export const Config = z.object({
+  groupStatistics: z.boolean().default(false).volatile(),
   [TRANSCRIPT_VIEW_FIELD]: ChatSettingsFields[TRANSCRIPT_VIEW_FIELD].volatile(),
   collapseTiming: ChatSettingsFields.collapseTiming.volatile(),
   foldedReplies: ChatSettingsFields.foldedReplies.volatile(),

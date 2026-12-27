@@ -40,7 +40,8 @@ test.describe('「画一只猫」演示脚本（第 1–8 步）', () => {
 
   test('第 3–5 步：Agent 生图、卡片定位与按提示词变更重新生成', async () => {
     const gate = Promise.withResolvers<void>()
-    await withApp(async ({ openCanvas, chat, page, home, requests }) => {
+    await withApp(async ({ openCanvas, chat, page, home, requests, resizeWindow }) => {
+      await resizeWindow(1440, 900)
       await openCanvas()
       const node = page.locator('.react-flow__node-image_generation')
       const approve = page.getByRole('button', { name: /Allow once|允许一次/ })
@@ -51,6 +52,16 @@ test.describe('「画一只猫」演示脚本（第 1–8 步）', () => {
         await approve.click()
         await expect(node.locator('[data-run-status="submitting"], [data-run-status="running"]').first()).toBeVisible()
         await page.screenshot({ path: test.info().outputPath('running.png') })
+        await page.getByRole('button', { name: /Open task queue|展开任务队列/ }).click()
+        await expect(page.locator('li[data-task-id]')).toHaveCount(1)
+        await expect(page.getByText(/Generation task [0-9a-f-]+/i)).toHaveCount(0)
+        for (const colorScheme of ['light', 'dark'] as const) {
+          await page.emulateMedia({ colorScheme })
+          await expect(page.locator('body')).toHaveCSS('background-color',
+            colorScheme === 'dark' ? 'rgb(37, 36, 33)' : 'rgb(250, 249, 246)')
+          await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`queue-${colorScheme}.png`) })
+        }
+        await page.getByRole('button', { name: /Close task queue|关闭任务队列/ }).click()
       } finally {
         gate.resolve()
       }

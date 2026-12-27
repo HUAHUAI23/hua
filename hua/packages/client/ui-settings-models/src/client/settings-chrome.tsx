@@ -3,7 +3,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import {
-  IconAgentPresetOutlineMedium, IconPluginPinwheelOutlineMedium, IconGaugeOutlineMedium, IconLayersOutlineMedium,
+  IconDataOutlineMedium, IconPluginPinwheelOutlineMedium, IconGaugeOutlineMedium, IconLayersOutlineMedium,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
 import type { ModelsSettingsLocaleKey } from './locales.ts'
@@ -16,7 +16,7 @@ function RemoteAvailability({ t }: { t: (key: ModelsSettingsLocaleKey) => string
   </section>
 }
 
-function AssistantIcon() { return <IconAgentPresetOutlineMedium size={16} /> }
+function AssistantIcon() { return <IconDataOutlineMedium size={16} /> }
 function ModelsIcon() { return <IconLayersOutlineMedium size={16} /> }
 function UsageIcon() { return <IconGaugeOutlineMedium size={16} /> }
 function ExtensionsIcon() { return <IconPluginPinwheelOutlineMedium size={16} /> }

@@ -34,6 +34,7 @@ import { createRoot } from 'react-dom/client'
 import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
 import ${JSON.stringify(themeCssPath)}
 import ${JSON.stringify(baseCssPath)}
+import ${JSON.stringify(resolve(repoRoot, 'hua/packages/client/ui-brand/src/client/theme.css'))}
 import { TaskBar } from ${JSON.stringify(taskBarPath)}
 import { zh } from ${JSON.stringify(localesPath)}
 

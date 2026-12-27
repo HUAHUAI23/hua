@@ -40,6 +40,7 @@ import { createRoot } from 'react-dom/client'
 import { newCanvasId, uuidv7 } from '@hua/ids'
 import ${JSON.stringify(themeCssPath)}
 import ${JSON.stringify(baseCssPath)}
+import ${JSON.stringify(resolve(repoRoot, 'hua/packages/client/ui-brand/src/client/theme.css'))}
 import { PlaybooksWorkspace } from ${JSON.stringify(workspacePath)}
 import { createPlaybooksQueryClient } from ${JSON.stringify(queriesPath)}
 import { zh } from ${JSON.stringify(localesPath)}

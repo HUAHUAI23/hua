@@ -155,6 +155,7 @@ async function runGeneration(ctx: Context, home: string, ref: string, key: strin
   }, new AbortController().signal)
   ctx.provide('generationRouteResolver', resolver)
   ctx.provide('generation', {
+    listModels: () => [{ key: model, kind: binding.kind }],
     validate, estimate: () => ({ currency: 'USD', amount: 1, metrics: {} }),
     submit: async (_task: unknown, route: ConnectionRoute) => route.transport.request(binding.baseUrl),
   })

@@ -865,17 +865,30 @@ describe('@hua/gen-tasks', () => {
 
   function withJobs(deps: GenTaskDependencies) {
     const jobs: JobHooks[] = []
+    const labels: string[] = []
     const updateProgress = vi.fn()
     const service = new GenTasksService({
       ...deps,
       startJob: spec => {
+        labels.push(spec.label)
         const id = `job-${jobs.length}` as JobId
         jobs.push(spec.run({ id, append: vi.fn(), updateProgress }))
         return id
       },
     })
-    return { jobs, service, updateProgress }
+    return { jobs, labels, service, updateProgress }
   }
+
+  it.each([['image', '图片生成'], ['video', '视频生成'], ['audio', '音频生成']] as const)(
+    'labels a %s job with its media type', async (kind, label) => {
+      const { deps } = await fixture()
+      const { labels, service } = withJobs({ ...deps, modelKind: () => kind })
+      const input = agentInput('job-title')
+      service.attachJob(service.create(input).id, input.origin.initiator.sessionId)
+      expect(labels).toEqual([label])
+      service.dispose()
+    },
+  )
 
   it('records only real provider calls and attaches the estimate to the successful result', async () => {
     const callFinished = vi.fn<NonNullable<GenTaskDependencies['callFinished']>>()

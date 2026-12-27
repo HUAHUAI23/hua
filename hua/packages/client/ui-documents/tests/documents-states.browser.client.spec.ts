@@ -37,6 +37,7 @@ import { createRoot } from 'react-dom/client'
 import { newCanvasId, newNodeId, uuidv7 } from '@hua/ids'
 import ${JSON.stringify(themeCssPath)}
 import ${JSON.stringify(baseCssPath)}
+import ${JSON.stringify(resolve(repoRoot, 'hua/packages/client/ui-brand/src/client/theme.css'))}
 import { DocumentsWorkspace } from ${JSON.stringify(workspacePath)}
 import { createDocumentsQueryClient } from ${JSON.stringify(queriesPath)}
 import { zh as docZh } from ${JSON.stringify(localesPath)}

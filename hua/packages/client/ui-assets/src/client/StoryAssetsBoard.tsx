@@ -304,18 +304,15 @@ function StoryAssetsBoardContent({
             </label>
           ) : null}
 
-          <button
-            className={css.primaryButton}
-            disabled={!canCreate}
-            onClick={openCreate}
-            type="button"
-          >
-            {t('newAsset')}
-          </button>
+          {activeScope && (assets.length > 0 || assetsQuery.isError) && (
+            <button className={css.primaryButton} disabled={!canCreate} onClick={openCreate} type="button">
+              {t('newAsset')}
+            </button>
+          )}
         </div>
       </header>
 
-      <div className={css.toolbar}>
+      {activeScope ? <div className={css.toolbar}>
         <div aria-label={t('fieldType')} className={css.filterGroup} role="tablist">
           <button
             aria-selected={typeFilter === 'all'}
@@ -363,7 +360,7 @@ function StoryAssetsBoardContent({
             </button>
           ) : null}
         </div>
-      </div>
+      </div> : null}
 
       <div className={css.workspace} data-detail-open={selectedAsset ? 'true' : 'false'}>
         <section className={css.content}>

@@ -152,6 +152,8 @@ export interface GenTaskDependencies {
   readonly resolveRoute: GenerationRouteResolver['resolve']
   readonly submit: (task: ValidatedGeneration, route: ConnectionRoute) => Promise<ProviderStart>
   readonly resolveCaller: (format: string, model: ValidatedGeneration['model']) => TaskCaller
+  /** 用注册的模型类型生成后台任务名称，模型下架不影响已提交任务的监控。 */
+  readonly modelKind?: (key: string) => ValidatedGeneration['kind'] | undefined
   readonly startJob: (spec: JobSpec) => JobId
   readonly canvas?: () => Pick<CanvasService, 'get' | 'read'> | undefined
   readonly mediaStore: MediaStoreHost
@@ -665,9 +667,11 @@ export class GenTasksService implements GenTasks {
     if (this.#disposed) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
     const existing = this.#jobs.get(taskId)
     if (existing) return existing.id
+    const kind = this.dependencies.modelKind?.(task.model) ?? task.model.split('/')[0]
+    const label = kind === 'image' ? '图片生成' : kind === 'video' ? '视频生成' : kind === 'audio' ? '音频生成' : '媒体生成'
     return this.dependencies.startJob({
       kind: 'hua-generation',
-      label: `Generation task ${taskId}`,
+      label,
       owner,
       run: (handle: JobHandle): JobHooks => {
         const { promise: done, resolve } = Promise.withResolvers<JobOutcome>()
@@ -1743,6 +1747,7 @@ export function apply(ctx: Context, config: Config): void {
   const service = new GenTasksService({
     database: ctx.huaDb, config,
     validate: draft => ctx.generation.validate(draft),
+    modelKind: key => ctx.generation.listModels().find(model => model.key === key)?.kind,
     estimate: task => ctx.generation.estimate(task),
     quoteCloud: (task, signal) => ctx.generation.quote(task, 'cloud', signal),
     selectConnection: request => ctx.connections.select(request),

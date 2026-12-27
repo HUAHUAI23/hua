@@ -1944,10 +1944,12 @@ test('从分集推进本集资产与分镜视频，产出落入两个分区且�
   const addAssets = '生成第 1 集的角色与场景资产'
   const addShots = '把第 1 集分镜插入画布'
   let episode: PreparedEpisode | undefined
-  await withApp(async ({ openCanvas, page, prepareEpisode, reopenCanvas, resizeWindow }) => {
+  await withApp(async ({ page, prepareEpisode, reopenCanvas, resizeWindow }) => {
     await resizeWindow(1440, 900)
-    await openCanvas()
     episode = await prepareEpisode()
+    // Refresh the canvas list after seeding the project through the Host fixture.
+    await page.reload()
+    await reopenCanvas(/分集项目/)
 
     const sections = page.locator('.react-flow__node').filter({ has: page.locator('[data-group-header="true"]') })
     const videos = page.locator('.react-flow__node-video_generation')
@@ -2031,7 +2033,7 @@ test('从分集推进本集资产与分镜视频，产出落入两个分区且�
 
     // Leaving the canvas panel drops the pin. The full canvas holds exactly the two sections.
     await stageBar.getByRole('button', { name: /Back to Writing|返回文字创作/ }).click()
-    await reopenCanvas()
+    await reopenCanvas(/分集项目/)
     await expect(stageBar).toHaveCount(0)
     await expect(sections).toHaveCount(2)
     await page.getByRole('button', { name: /^(Fit view|适应视图)$/ }).click()
@@ -2039,7 +2041,7 @@ test('从分集推进本集资产与分镜视频，产出落入两个分区且�
     await shot('episode-canvas')
     await page.getByTestId('canvas-compose').click()
     const compose = page.getByTestId('canvas-compose-dialog')
-    await expect(compose).toBeVisible()
+    await expect(compose.getByRole('button', { name: /Load selected takes|载入已选镜头/ })).toBeEnabled()
     await expect(compose.locator('[data-episode-stage]')).toHaveCount(0)
     await shot('canvas-compose')
     await page.keyboard.press('Escape')

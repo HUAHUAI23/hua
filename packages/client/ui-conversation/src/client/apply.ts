@@ -169,10 +169,21 @@ function concreteConversation(ctx: Context): ConversationController {
  * @param ctx - Client root context.
  * @param config - Host-synced live configuration.
  */
-export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): void {
+export function apply(ctx: Context, config: SyncedConfig<Omit<ConversationConfig, 'trajectoryInMenu'>> & {
+  readonly trajectoryInMenu?: SyncedConfig<ConversationConfig>['trajectoryInMenu']
+}): void {
   const sessions = ctx.sessions
   const slots = ctx.slots
   const fileUploadLimit = config.maxConcurrentFileUploads
+  const trajectoryInMenu = config.trajectoryInMenu?.get() === true
+  if (trajectoryInMenu) {
+    ctx.inject(['contextMenus'], (scope) => {
+      scope.effect(() => scope.contextMenus.register({
+        id: 'session.switchView', target: 'sessionHeader', order: 100,
+        resolve: ({ switchView }) => switchView ? [{ id: 'switch', ...switchView }] : [],
+      }), 'ui-conversation: session view menu')
+    })
+  }
   const workspaceNavigation = ctx.get('uiWorkspace') as WorkspaceNavigation
   const uiConversation = new UiConversation(ctx, sessions)
   uiConversation.userText.register(sessionReferenceRule)
@@ -479,6 +490,7 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
     store: conversationStore,
     inject: (sessionId: SessionId, actions: BoundActions<typeof conversationStore>): ConversationSessionHeaderInjected => ({
       hooks: { conversationViews, entryPins: viewPins.unpinned, entryActions: viewActions },
+      trajectoryInMenu,
       setPinned: viewPins.setPinned,
       open: (id) => { workspaceNavigation.openSession(id) },
       selectView: (view) => {

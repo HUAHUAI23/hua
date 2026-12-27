@@ -9,7 +9,7 @@ import { bindSnapshotSelector, makeTranslate } from '@deepseek-ai/dsh-client-tes
 import { en as commonEn } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import { PartialArguments } from '@deepseek-ai/dsh-util-values'
-import { ActivityPill, UsagePill, deriveStats, formatDuration, type StatPillProps } from '../src/client/chat/StatsPills.tsx'
+import { ActivityPill, UsagePill, SessionStatsPill, deriveStats, formatDuration, type StatPillProps } from '../src/client/chat/StatsPills.tsx'
 import { formatTokens } from '../src/client/chat/token-format.ts'
 import { en, zh } from '../src/client/locale.ts'
 import { chatSnapshotFixture } from './chat-snapshot-fixture.client.ts'
@@ -169,6 +169,23 @@ describe('composer stats pills', () => {
   const timedStep = (): AssistantMessageNode => ({
     ...assistant(1, 1, { outputTokens: 60 }),
     timing: { stepStartTime: 1_000, firstTokenTime: 1_800, completedTime: 4_800 },
+  })
+
+  it('groups the activity and billing details behind one button and keeps compact readings available', () => {
+    const { source } = makeSource({ nodes: [timedStep()] })
+    const view = render(<SessionStatsPill {...props(source)} />)
+    expect(view.container.textContent).toBe('Session statistics')
+    fireEvent.click(view.getByRole('button'))
+    const dialog = view.getByRole('dialog')
+    expect(dialog.textContent).toContain('20 tok/s')
+    expect(dialog.textContent).toContain('Token usage105 tok')
+    expect(dialog.textContent).toContain('90%')
+    view.rerender(<SessionStatsPill {...props(source)} usePerformanceUsage={select => select('compact')} />)
+    expect(dialog.textContent).toContain('20 tok/s')
+    expect(dialog.textContent).toContain('90%')
+    expect(dialog.textContent).not.toContain('Token usage')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(view.queryByRole('dialog')).toBeNull()
   })
 
   it('compact keeps only speed and cache hit, with no interactive statistics', () => {

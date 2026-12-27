@@ -45,7 +45,7 @@ function setup(method = STAGED_METHOD) {
   }
   const panel = mount()
   const open = async (id = 'canvas-compose') => {
-    fireEvent.click(screen.getByTestId(id))
+    fireEvent.click(await screen.findByTestId(id))
     return within(await screen.findByTestId(id + '-dialog'))
   }
   const close = async () => {
@@ -143,4 +143,15 @@ it('方法不分集时说明没有分集，没有作品时引导先写作', asyn
   </QueryClientProvider>)
   fireEvent.click(screen.getByTestId('writing-episodes'))
   expect(await screen.findByText(zh.productionNoWork)).toBeTruthy()
+})
+
+it('独立画布不提供成片入口', async () => {
+  const { actions, panel } = setup()
+  panel.unmount()
+  const canvas = { id: newCanvasId(), title: '独立画布' }
+  const client = createPlaybooksQueryClient()
+  render(<CanvasCompose actions={{ ...actions, listCanvases: async () => [canvas] }} canvasId={canvas.id}
+    composeSessions={createComposeSessions()} queryClient={client} t={createTranslator('zh')} />)
+  await waitFor(() => { expect(client.isFetching()).toBe(0) })
+  expect(screen.queryByTestId('canvas-compose')).toBeNull()
 })

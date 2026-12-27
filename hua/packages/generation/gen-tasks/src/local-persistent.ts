@@ -365,7 +365,7 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
     const prior = jobs.get(taskId)
     if (prior) return prior.id
     const id = options.startJob({
-      kind: 'hua-compose', owner, label: `Compose ${taskId}`,
+      kind: 'hua-compose', owner, label: '成片合成',
       toolCall: { callId: task.initiator.callId, rootCallId: task.initiator.callId },
       run({ id: jobId }) {
         const { promise: done, resolve } = Promise.withResolvers<JobOutcome>()

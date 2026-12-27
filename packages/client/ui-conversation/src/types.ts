@@ -4,6 +4,8 @@ import type { BusyEnterBehavior } from './submission-settings.ts'
 
 /** Live preferences; the browser receives every field through its synced Config. */
 export interface ConversationConfig {
+  /** Offer Trajectory in the session header menu instead of a persistent tab. */
+  trajectoryInMenu: Volatile<boolean>
   /** Enter key behavior while a turn is running. */
   busyEnter: Volatile<BusyEnterBehavior>
   /** Maximum generic-file uploads allowed to run concurrently in browser Workers. */

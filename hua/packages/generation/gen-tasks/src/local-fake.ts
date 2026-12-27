@@ -236,7 +236,7 @@ export function createFakeLocalTasks({ database, events, startJob }: FakeLocalTa
       if (initiator.author !== 'agent' || initiator.sessionId !== owner) throw new LocalTaskError('HUA_TASK_OWNER_MISMATCH')
       if (entry.job) return entry.job.id
       return startJob({
-        kind: 'hua-compose', owner, label: `Compose ${taskId}`,
+        kind: 'hua-compose', owner, label: '成片合成',
         toolCall: { callId: initiator.callId, rootCallId: initiator.callId },
         run({ id }) {
           const { promise: done, resolve } = Promise.withResolvers<JobOutcome>()

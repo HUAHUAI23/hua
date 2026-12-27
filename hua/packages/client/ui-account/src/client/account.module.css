@@ -38,8 +38,8 @@
   gap: 10px;
   justify-items: start;
   padding: 16px;
-  border: 1px solid var(--dsw-alias-border-l3);
-  border-radius: 12px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-lg);
 }
 
 .card > div {
@@ -61,8 +61,9 @@
 
 .badge {
   padding: 2px 10px;
-  border: 1px solid var(--dsw-alias-border-l3);
+  border: 0.5px solid var(--dsw-alias-border-l3);
   border-radius: 999px;
+  corner-shape: round;
   font-weight: 600;
 }
 
@@ -128,8 +129,8 @@
   justify-content: space-between;
   gap: 12px;
   padding: 10px 12px;
-  border: 1px solid var(--dsw-alias-border-l3);
-  border-radius: 8px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
 }
 
 .planText {
@@ -153,10 +154,11 @@
 .state {
   margin-left: 4px;
   padding: 1px 8px;
-  border: 1px solid var(--dsw-alias-border-l3);
+  border: 0.5px solid var(--dsw-alias-border-l3);
   border-radius: 999px;
+  corner-shape: round;
   color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .state[data-phase='awaiting'],
@@ -183,8 +185,8 @@
 .input {
   height: 32px;
   padding: 0 10px;
-  border: 1px solid var(--dsw-alias-border-l3);
-  border-radius: 8px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-primary);
   font-size: 13px;
@@ -216,8 +218,8 @@
   gap: 8px;
   height: 36px;
   padding: 0 12px;
-  border: 1px solid var(--dsw-alias-border-l3);
-  border-radius: 8px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
   cursor: pointer;
 }
 
@@ -235,8 +237,8 @@
   width: 224px;
   height: 224px;
   overflow: hidden;
-  border: 1px solid var(--dsw-alias-border-l3);
-  border-radius: 12px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-lg);
   text-align: center;
 }
 
@@ -269,12 +271,12 @@
   justify-content: center;
   height: 32px;
   padding: 0 12px;
-  border: 1px solid var(--dsw-alias-border-l3);
-  border-radius: 8px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-primary);
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
   cursor: pointer;
 }
 
@@ -284,8 +286,10 @@
   color: var(--dsw-alias-label-primary-foreground);
 }
 
-.button:hover:enabled {
-  background: var(--dsw-alias-interactive-bg-hover);
+@media (hover: hover) {
+  .button:hover:enabled {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
 }
 
 .button:disabled,
@@ -319,4 +323,6 @@
   width: 36px;
 }
 
-.accountAction:hover { background-color: var(--dsw-alias-interactive-bg-hover); }
+@media (hover: hover) {
+  .accountAction:hover { background-color: var(--dsw-alias-interactive-bg-hover); }
+}

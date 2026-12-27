@@ -1,7 +1,7 @@
 .card {
   padding: 10px 14px;
-  border: 1px solid var(--dsw-alias-border-l3);
-  border-radius: 12px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-lg);
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-bg-base);
   overflow-wrap: anywhere;
@@ -10,13 +10,13 @@
 }
 .card :is(header, div, footer) { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .card div { padding: 8px 0; }
-.card small { display: block; color: var(--dsw-alias-label-caption); font-size: 12px; }
-.card footer { border-top: 1px solid var(--dsw-alias-border-l3); padding-top: 6px; justify-content: flex-end; }
+.card small { display: block; color: var(--dsw-alias-label-caption); font-size: 13px; }
+.card footer { border-top: 0.5px solid var(--dsw-alias-border-l3); padding-top: 6px; justify-content: flex-end; }
 .card button {
   flex: none;
   padding: 5px 10px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md);
   font: inherit;
   color: inherit;
   background: var(--dsw-alias-interactive-bg-hover);
@@ -24,7 +24,9 @@
 .card[data-card-kind="playbook"] :is(small, code) { color: var(--dsw-alias-label-secondary); }
 .card .playbookActions { flex-wrap: wrap; margin-top: 8px; }
 .card summary, .card button:enabled { cursor: pointer; }
-.card button:enabled:hover { text-decoration: underline; }
+@media (hover: hover) {
+  .card button:enabled:hover { text-decoration: underline; }
+}
 .card button:disabled { color: var(--dsw-alias-label-caption); background: transparent; }
 .card summary small { float: right; margin-inline-start: 8px; font-weight: normal; }
 .card summary { font-weight: 600; }
@@ -32,8 +34,8 @@
 .mediaRow { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 0; align-items: flex-start; }
 .card .thumbButton {
   padding: 0;
-  border: 1px solid var(--dsw-alias-border-l3);
-  border-radius: 8px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
   overflow: hidden;
   background: transparent;
   line-height: 0;
@@ -45,13 +47,13 @@
   gap: 6px;
   padding: 8px 10px;
   border: 1px dashed var(--dsw-alias-border-l3);
-  border-radius: 8px;
-  font-size: 12px;
+  border-radius: var(--dsw-radius-md);
+  font-size: 13px;
 }
-.mediaId { font-family: monospace; font-size: 11px; color: var(--dsw-alias-label-caption); }
+.mediaId { font-family: monospace; font-size: 13px; color: var(--dsw-alias-label-caption); }
 .confirm { display: flex; align-items: center; gap: 6px; margin: 4px 0 8px; font-size: 13px; cursor: pointer; }
 .syncRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; }
-.viewer { display: block; margin-inline: auto; max-width: 100%; max-height: 78vh; object-fit: contain; border-radius: 8px; }
+.viewer { display: block; margin-inline: auto; max-width: 100%; max-height: 78vh; object-fit: contain; border-radius: var(--dsw-radius-md); }
 .stageTrack {
   display: flex;
   flex-wrap: wrap;
@@ -64,7 +66,8 @@
   font-size: 13px;
   padding: 2px 7px;
   border-radius: 999px;
-  border: 1px solid var(--dsw-alias-border-l3);
+  corner-shape: round;
+  border: 0.5px solid var(--dsw-alias-border-l3);
   color: var(--dsw-alias-label-caption);
 }
 .stageItem[data-state="active"] {
@@ -90,7 +93,7 @@
   object-fit: contain;
   max-height: min(38vh, 420px);
   background: var(--dsw-alias-interactive-bg-hover);
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md);
 }
 .card .flowNodeList {
   display: flex;
@@ -105,19 +108,19 @@
   justify-content: space-between;
   gap: 8px;
   padding: 4px 0;
-  border-top: 1px solid var(--dsw-alias-border-l3);
+  border-top: 0.5px solid var(--dsw-alias-border-l3);
 }
 .card .entityRow { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; }
 .card .entitySummary { display: flex; align-items: center; justify-content: flex-start; gap: 10px; min-width: 0; flex: 1; padding: 0; }
 .card .entityInfo { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 3px; min-width: 0; padding: 0; }
 .entityTitle { font-weight: 600; overflow-wrap: anywhere; }
-.entityMeta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--dsw-alias-label-caption); }
+.entityMeta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; color: var(--dsw-alias-label-caption); }
 .refBadge {
   font-family: monospace;
-  font-size: 11px;
+  font-size: 13px;
   padding: 1px 5px;
   border-radius: 4px;
-  border: 1px solid var(--dsw-alias-border-l3);
+  border: 0.5px solid var(--dsw-alias-border-l3);
   color: var(--dsw-alias-label-primary);
 }
 .assetThumb { display: block; width: 56px; height: 56px; object-fit: cover; }
@@ -146,10 +149,11 @@
   align-items: center;
   padding: 2px 8px;
   border-radius: 999px;
-  font-size: 12px;
-  font-weight: 500;
+  corner-shape: round;
+  font-size: 13px;
+  font-weight: 600;
   line-height: 1.4;
-  border: 1px solid var(--dsw-alias-border-l3);
+  border: 0.5px solid var(--dsw-alias-border-l3);
 }
 .approvalBadgePending {
   background: var(--dsw-alias-state-warn-tertiary);
@@ -173,7 +177,7 @@
   gap: 8px 14px;
   margin: 0;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-interactive-bg-hover);
 }
 .card .approvalField {
@@ -186,13 +190,13 @@
   min-width: 0;
 }
 .approvalField dt {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--dsw-alias-label-caption);
 }
 .approvalField dd {
   margin: 0;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
   color: var(--dsw-alias-label-primary);
   overflow-wrap: anywhere;
 }
@@ -201,12 +205,12 @@
 }
 .approvalError {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--dsw-alias-state-error-primary);
 }
 .approvalNote {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--dsw-alias-label-caption);
 }
 .card .approvalActions {
@@ -216,11 +220,11 @@
   gap: 8px;
 }
 .card .approvalRejectBtn {
-  border: 1px solid var(--dsw-alias-border-l3);
+  border: 0.5px solid var(--dsw-alias-border-l3);
   background: transparent;
 }
 .card .approvalOnceBtn {
-  border: 1px solid var(--dsw-alias-border-l3);
+  border: 0.5px solid var(--dsw-alias-border-l3);
   background: var(--dsw-alias-interactive-bg-hover);
 }
 .card .approvalSessionBtn {
@@ -258,16 +262,18 @@
   padding: 5px 10px;
   color: inherit;
   background: var(--dsw-alias-interactive-bg-hover);
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-sm);
   text-decoration: none;
 }
-.resultActions a:hover { text-decoration: underline; }
+@media (hover: hover) {
+  .resultActions a:hover { text-decoration: underline; }
+}
 .assetForm {
   flex-basis: 100%;
   min-width: 0;
   padding: 10px 0;
   padding-inline-end: 24px;
-  border-top: 1px solid var(--dsw-alias-border-l3);
+  border-top: 0.5px solid var(--dsw-alias-border-l3);
   align-items: end;
 }
 .assetForm > div {

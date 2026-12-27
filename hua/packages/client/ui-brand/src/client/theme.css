@@ -42,6 +42,18 @@ html body[data-ds-dark-theme] {
 }
 
 html:root body {
+  --hua-input-radius: 16px;
+  --dsw-alias-settings-card-stroke: var(--dsw-alias-border-l2);
+  --dsw-alias-settings-card-fill: var(--dsw-alias-bg-layer-1);
+  --dsw-alias-bg-module-platform: var(--dsw-specific-sidebar-fill);
+  --dsw-alias-appearance-selected-fill: var(--dsw-alias-interactive-bg-active);
+  --dsw-alias-appearance-selected-border: var(--dsw-alias-label-secondary);
+  --dsw-alias-button-ghost-active-fill: var(--dsw-alias-interactive-bg-active);
+  --dsw-alias-button-ghost-active-border: var(--dsw-alias-border-l3);
+  --dsw-alias-button-ghost-active-hover: var(--dsw-alias-interactive-bg-hover);
+  --dsw-alias-button-floating-fill: var(--dsw-alias-bg-layer-1);
+  --dsw-alias-turn-trigger-bg: var(--dsw-specific-bubble);
+  --dsw-alias-turn-trigger-bg-hover: var(--dsw-alias-interactive-bg-active);
   --dsw-alias-bg-layer-2: var(--dsw-alias-bg-layer-1);
   --dsw-alias-bg-layer-3: var(--dsw-alias-bg-layer-1);
   --dsw-alias-label-tertiary: var(--dsw-alias-label-secondary);
@@ -85,7 +97,7 @@ html:root body {
 }
 
 html body [data-composer-card] {
-  --dsw-radius-panel: 16px;
+  --dsw-radius-panel: var(--hua-input-radius);
   --dsw-alias-button-info-fill: var(--dsw-alias-button-primary-fill);
   --dsw-alias-button-info-hover: var(--dsw-alias-button-primary-hover);
   --dsw-alias-label-on-color: var(--dsw-alias-label-primary-foreground);
@@ -125,17 +137,6 @@ body[data-ds-dark-theme] [data-hua-mark] {
   font-size: 16px;
   letter-spacing: 0;
   line-height: 20px;
-}
-
-[data-hua-version] {
-  color: var(--dsw-alias-label-secondary);
-  font-size: 13px;
-  font-weight: 400;
-  line-height: 16px;
-  letter-spacing: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 [data-sidebar-workspace-header] { font-size: 13px; }

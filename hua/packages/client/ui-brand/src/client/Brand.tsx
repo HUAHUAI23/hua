@@ -15,16 +15,8 @@ export function HuaBrandMark({ size }: HuaBrandMarkProps) {
 
 /**
  * Render the Hua wordmark in the sidebar's product-name slot.
- * @returns Product name with the installed version when available.
+ * @returns The product name. General settings display the installed version.
  */
 export function HuaBrandName() {
-  const desktop = (globalThis as { dshDesktop?: { productVersion?: string } }).dshDesktop
-  const version = desktop?.productVersion ?? process.env.DSH_CLIENT_VERSION
-  return (
-    <span data-hua-brand="">
-      hua{version && (
-        <small data-hua-version="" title={version}>{version}</small>
-      )}
-    </span>
-  )
+  return <span data-hua-brand="">hua</span>
 }

@@ -672,8 +672,13 @@ describe('SessionPanel', () => {
         expect(headOf(id).lastElementChild).toBe(grip)
         expect([grip.tagName, grip.getAttribute('aria-hidden')]).toEqual(['SPAN', 'true'])
       }
-      // The panel's only button is the control a section put in its own title row.
-      expect(screen.getAllByRole('button').map(button => button.getAttribute('aria-label') ?? button.textContent)).toEqual(['刷新'])
+      const disclosure = screen.getByRole('button', { name: '环境' })
+      expect(disclosure.getAttribute('aria-expanded')).toBe('false')
+      expect(headOf('environment').nextElementSibling?.hasAttribute('hidden')).toBe(true)
+      fireEvent.click(disclosure)
+      expect(disclosure.getAttribute('aria-expanded')).toBe('true')
+      expect(headOf('environment').nextElementSibling?.hasAttribute('hidden')).toBe(false)
+      expect(screen.getByRole('button', { name: '刷新' })).toBeTruthy()
       // Environment keeps its place: its title row is no drag source and has no handle.
       expect(headOf('environment').draggable).toBe(false)
       expect(gripOf('environment')).toBeNull()

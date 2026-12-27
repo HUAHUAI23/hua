@@ -28,7 +28,11 @@ import type { UserTextDocumentInput, UserTextEvaluator, UserTextId, UserTextNode
 declare module '@deepseek-ai/dsh-client-ui-context-menu/client' {
   interface ContextMenuTargetMap {
     /** Session Header More menu, independent of Session-row and title context actions. */
-    sessionHeader: { readonly sessionId: SessionId }
+    sessionHeader: {
+      readonly sessionId: SessionId
+      /** Alternate view available through the header menu. */
+      readonly switchView?: { readonly label: string; readonly run: () => void }
+    }
   }
 }
 
@@ -561,7 +565,8 @@ export interface ConversationViewActionsOwnerProps {
 
 /** Business callbacks injected into the strict Session header. */
 export interface ConversationSessionHeaderInjected {
-  /** Open the clicked title's actions. */
+  /** Place the Trajectory view in the header menu. */
+  readonly trajectoryInMenu?: boolean
   /** Package-owned View roster source bound only for the Conversation header. */
   readonly hooks: {
     readonly conversationViews: ObservableSnapshot<readonly ViewTab[]>
