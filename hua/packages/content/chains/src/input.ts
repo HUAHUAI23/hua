@@ -220,14 +220,30 @@ export function resolveContext(input: ChainRequest, services: Readers) {
     switch (chain) {
       case 'screenplay': {
         const { step, authorRequest } = intent
-        if (step && intent.draft) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+        if (step) {
+          const { continuity = [] } = intent
+          if (intent.draft || (step.references && step.references.length !== continuity.length)) {
+            throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+          }
+          // 规则按这些字段名引用数据，改名时同步修改 writing/screenplay/rules.ts。
+          return {
+            work: step.work,
+            source: intent.source && read(intent.source),
+            references: continuity.map((ref, index) => ({ ...step.references?.[index], content: read(ref) })),
+            title: step.title, stageInstruction: step.stageInstruction, episode: step.episode, result: step.result,
+            instruction: intent.instruction, modules: step.modules,
+            ...(step.current && {
+              currentText: step.current.text,
+              ...(step.current.authorEdits.length && { authorEdits: step.current.authorEdits }),
+              ...(step.current.previousRequests.length && { previousRequests: step.current.previousRequests }),
+            }),
+            ...(authorRequest !== undefined && { authorRequest }),
+          }
+        }
         return {
           instruction: intent.instruction, source: intent.source && read(intent.source),
           draft: intent.draft && read(intent.draft), continuity: intent.continuity?.map(read),
           ...(authorRequest !== undefined && { authorRequest }),
-          ...(step && {
-            title: step.title, stageInstruction: step.stageInstruction, episode: step.episode, result: step.result, modules: step.modules,
-          }),
         }
       }
       case 'style':

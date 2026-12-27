@@ -5,20 +5,17 @@ import { ChainError } from '../../errors.ts'
 import { parseJsonValue } from '../../json-output.ts'
 import { chainUserMessage, type ChainInputSnapshot } from '../../replay.ts'
 import type { ChainRequest } from '../../requests.ts'
+import { writingRules } from './rules.ts'
 
 /** @param input - 当前链的请求。
  * @param registered - 普通链使用的协议。
- * @returns 独立步骤使用通用成稿规则，其他请求沿用注册协议。
+ * @returns 独立步骤使用平台写作规则，其他请求沿用注册协议。
  */
 export function writingProtocols(input: ChainRequest, registered: PromptProtocols): PromptProtocols {
   if (input.chain !== 'screenplay' || !input.intent.step) return registered
-  return input.locale === 'zh-Hans' ? {
-    system: '按阶段指导、本步目标、所附模块和本轮要求独立成稿。只使用提供的初始材料和所选参考，不推测未提供的前文。',
-    output: '用简体中文只输出本步完整的 Markdown 成果，不附解释、外层代码围栏或 @ref 标记。',
-  } : {
-    system: 'Write an independent step result using the stage guidance, step goal, supplied modules and current request. Use only the supplied source and selected references.',
-    output: 'Return only the complete Markdown result in English without commentary, enclosing code fences or @ref tokens.',
-  }
+  const { title, isLast = false } = input.intent.step
+  const { system, output, language, constraint } = writingRules(input.locale, { title, isLast })
+  return { system, output: [output, language, constraint].join('\n\n') }
 }
 
 const answer = z.object({ decisions: z.array(z.object({ key: z.string(), activate: z.boolean() })) })
@@ -33,7 +30,7 @@ export async function routeWritingModules(
   request: ChainRequest<'screenplay'>,
   route: (snapshot: ChainInputSnapshot) => Promise<string>,
 ): Promise<ChainInputSnapshot> {
-  const { instruction, authorRequest, step } = request.intent
+  const { instruction, authorRequest, source, step } = request.intent
   if (!step?.mayActivate.length) return input
   const protocols = {
     system: input.locale === 'zh-Hans'
@@ -43,7 +40,8 @@ export async function routeWritingModules(
   }
   const data = {
     step: { title: step.title, task: instruction, episode: step.episode, result: step.result, stageInstruction: step.stageInstruction },
-    authorRequest, material: input.context.documents,
+    work: step.work, authorRequest, previousRequests: step.current?.previousRequests, currentText: step.current?.text,
+    material: input.context.documents.map((document, index) => ({ ...step.references?.[index - (source ? 1 : 0)], ...document })),
     candidates: step.mayActivate.map(({ key, name, activateWhen }) => ({ key, name, conditions: activateWhen })),
   }
   const raw = await route({

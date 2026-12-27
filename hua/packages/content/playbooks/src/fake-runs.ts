@@ -134,6 +134,7 @@ export function createRuns(
       return uncertain(entry, ids)
     }
     const cp = script.append(slot, receipt, quote.materials, view.id)
+    if (quote.step.authorRequest !== undefined) script.requests.set(cp.id, quote.step.authorRequest)
     const result = transition(entry, 'adopted', ids)
     committed(script, cp)
     return result

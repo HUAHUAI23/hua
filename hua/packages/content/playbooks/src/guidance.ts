@@ -1,4 +1,5 @@
 /** 预览和运行按步骤引用顺序读取同一份指导。 */
+import { writingRules } from '@hua/chains/types'
 import { PlaybookError } from './errors.ts'
 import type { MethodDefinition, StageDefinition, StepDefinition } from './types.ts'
 
@@ -16,6 +17,7 @@ export function stepGuidance(method: Pick<MethodDefinition, 'modules'>, stage: S
   })
   return {
     title: step.title,
+    isLast: stage.steps.at(-1)?.id === step.id,
     result: stage.steps.at(-1)?.id === step.id ? stage.deliverable ?? step.title : step.title,
     ...(stage.instruction && { stageInstruction: stage.instruction }),
     modules: enabled(step.modules).map(({ key, name, body, version }) => ({ key, name, body, version })),
@@ -24,12 +26,20 @@ export function stepGuidance(method: Pick<MethodDefinition, 'modules'>, stage: S
   }
 }
 
+/** 预览的一个分区，body 为该区发送或填入的内容。 */
+export interface PreviewSection {
+  readonly kind: 'system' | 'output' | 'language' | 'constraint' | 'stage' | 'step' | 'inputs' | 'module' | 'optional'
+  /** 模块标识与名称，仅模块分区提供。 */
+  readonly module?: { readonly key: string; readonly name: string }
+  readonly body: string
+}
+
 /** @param method - 方法库草稿或已发布方法。
  * @param stage - 所在阶段。
  * @param step - 选中的步骤。
- * @returns 按方法语言显示的发送内容。作品材料与按需模块的判断留到运行时。
+ * @returns 按方法语言列出的规则、指导、运行时材料与模块。规则与实际发送的正文相同，格式版本 1 的规则由提示词包决定。
  */
-export function previewStep(method: Pick<MethodDefinition, 'language' | 'formatVersion' | 'stages' | 'modules'>, stage: StageDefinition, step: StepDefinition): string {
+export function previewSections(method: Pick<MethodDefinition, 'language' | 'formatVersion' | 'stages' | 'modules'>, stage: StageDefinition, step: StepDefinition): PreviewSection[] {
   const zh = method.language === 'zh-Hans'
   const guidance = stepGuidance(method, stage, step)
   const inputs = step.context.map(ref => {
@@ -42,17 +52,39 @@ export function previewStep(method: Pick<MethodDefinition, 'language' | 'formatV
     }
   })
   if (step.scope === 'episode') inputs.push(zh ? '当前集数' : 'Episode number')
+  if (method.formatVersion === 2) {
+    inputs.unshift(zh ? '作品标题与总集数（分集方法）' : 'Work title, and episode count for episodic methods')
+    inputs.push(zh ? '本步当前稿、作者改过的段落与以往要求（再次写作时）' : 'Current text, passages the author changed and earlier requests, when writing again')
+  }
   inputs.push(zh ? '本轮要求（如有）' : 'Current request, if supplied')
-  const fixed = guidance.modules.map(item => [item.name, item.body].join('\n'))
-  const optional = guidance.mayActivate.map(item => [item.name, ...item.activateWhen, item.body].join('\n'))
+  const { constraint, ...rules } = writingRules(method.language, guidance)
   return [
-    method.formatVersion === 1 ? (zh ? '写作规则跟随当前提示词包' : 'Writing rules follow the active prompt package') : zh
-      ? '按阶段指导、本步目标、所附模块和本轮要求独立成稿。只使用提供的初始材料和所选参考，不推测未提供的前文。\n用简体中文只输出本步完整的 Markdown 成果，不附解释、外层代码围栏或 @ref 标记。'
-      : 'Write an independent step result using the stage guidance, step goal, supplied modules and current request. Use only the supplied source and selected references.\nReturn only the complete Markdown result in English without commentary, enclosing code fences or @ref tokens.',
-    guidance.stageInstruction, [step.title, step.instruction].join('\n'),
-    (zh ? '交付成果 · ' : 'Result · ') + guidance.result,
-    [zh ? '写作时填入' : 'Filled in at run time', ...inputs].join('\n'),
-    ...fixed,
-    ...(optional.length ? [zh ? '按需使用（仅在满足条件时发送）' : 'Sent only if conditions match', ...optional] : []),
-  ].filter(Boolean).join('\n\n')
+    ...(method.formatVersion === 2 ? [
+      { kind: 'system', body: rules.system }, { kind: 'output', body: rules.output },
+      { kind: 'language', body: rules.language }, { kind: 'constraint', body: constraint },
+    ] as const : [
+      { kind: 'system', body: zh ? '写作规则跟随当前提示词包' : 'Writing rules follow the active prompt package' },
+    ] as const),
+    ...(guidance.stageInstruction ? [{ kind: 'stage', body: guidance.stageInstruction }] as const : []),
+    { kind: 'step', body: [step.title, step.instruction, '', (zh ? '交付成果 · ' : 'Result · ') + guidance.result].join('\n') },
+    { kind: 'inputs', body: [zh ? '写作时填入' : 'Filled in at run time', ...inputs].join('\n') },
+    ...guidance.modules.map(({ key, name, body }) => ({ kind: 'module', module: { key, name }, body }) as const),
+    ...guidance.mayActivate.map(({ key, name, activateWhen, body }) =>
+      ({ kind: 'optional', module: { key, name }, body: [...activateWhen, body].join('\n') }) as const),
+  ]
+}
+
+/** @param method - 方法库草稿或已发布方法。
+ * @param stage - 所在阶段。
+ * @param step - 选中的步骤。
+ * @returns 各分区按顺序拼接的文本。作品材料与按需模块的判断留到运行时。
+ */
+export function previewStep(method: Pick<MethodDefinition, 'language' | 'formatVersion' | 'stages' | 'modules'>, stage: StageDefinition, step: StepDefinition): string {
+  const sections = previewSections(method, stage, step)
+  const optional = sections.findIndex(item => item.kind === 'optional')
+  const parts = sections.map(({ module, body }) => module ? [module.name, body].join('\n') : body)
+  if (optional >= 0) {
+    parts.splice(optional, 0, method.language === 'zh-Hans' ? '按需使用（仅在满足条件时发送）' : 'Sent only if conditions match')
+  }
+  return parts.join('\n\n')
 }

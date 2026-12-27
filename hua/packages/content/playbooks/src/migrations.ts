@@ -195,6 +195,14 @@ export const PLAYBOOK_MIGRATIONS: readonly ModuleMigration[] = [{
       db.exec("ALTER TABLE scripts ADD COLUMN supplements_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(supplements_json) AND json_type(supplements_json)='array')")
     }
   },
+}, {
+  version: 9,
+  up(db) {
+    // 只有哈希的旧运行无法还原要求原文。
+    if (!db.all('PRAGMA table_info(script_runs)').some(column => column.name === 'author_request')) {
+      db.exec('ALTER TABLE script_runs ADD COLUMN author_request TEXT')
+    }
+  },
 }]
 
 /** 工作台 Host 插件名。 */

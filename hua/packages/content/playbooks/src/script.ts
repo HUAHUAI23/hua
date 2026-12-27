@@ -7,6 +7,7 @@ import { type BasisCache, inspectHistory, sameBasis } from './history.ts'
 import { PlaybookError } from './errors.ts'
 import { expand, followingStep, locate, nextSlot, progression, type Slot } from './positions.ts'
 import { stepGuidance } from './guidance.ts'
+import { currentRevision } from './author-edits.ts'
 import { stableReferenceOrder } from './step-request.ts'
 import type {
   WorkExport, WorkExportOptions,
@@ -90,6 +91,8 @@ export class ScriptState {
   excerpt = ''
   episodeKeys: number[]
   lastEpisodeKey: number
+  /** 已采纳运行的作者要求，仅在准备写作时加载。 */
+  requests = new Map<CheckpointId, string>()
   active: { view: RunView; quote: Pick<Quote, 'materials' | 'target'> } | null = null
 
   constructor(
@@ -413,6 +416,19 @@ export class ScriptState {
     return inputs
   }
 
+  private reference({ documentId, position }: Material) {
+    if (!position) return { title: this.supplement(documentId).title }
+    const index = this.method.stages.findIndex(item => item.id === position.stageId)
+    const stage = this.method.stages[index]
+    if (!stage) throw new PlaybookError('HUA_PLY_INVALID_METHOD')
+    const { definition } = locate(this.slots, position)
+    return {
+      title: stage.steps.at(-1) === definition ? stage.deliverable ?? definition.title : definition.title,
+      stageNumber: index + 1, stage: stage.title,
+      ...(position.episode !== null && { episode: position.episode }),
+    }
+  }
+
   /**
    * @param slot - 待写作的位置。
    * @param authorRequest - 仅随本次请求发送的要求。
@@ -431,16 +447,28 @@ export class ScriptState {
       })
     }
     const source = materials.find(ref => ref.documentId === this.input.source.documentId)
-    const continuity = materials.filter(ref => ref !== source).map(basis)
+    const references = materials.filter(ref => ref !== source)
+    const continuity = references.map(basis)
     const stage = this.method.stages.find(item => item.id === slot.position.stageId)
     if (!stage) throw new PlaybookError('HUA_PLY_INVALID_METHOD')
     const { definition, position } = slot
     const guidance = stepGuidance(this.method, stage, definition)
+    const current = this.method.formatVersion === 2
+      ? currentRevision(slot.history, ref => this.docs.read(ref.documentId, { version: ref.version }).content, this.requests, authorRequest)
+      : undefined
     const intent: ChainRequest<'screenplay'>['intent'] = {
       instruction: definition.instruction,
       ...(authorRequest !== undefined && { authorRequest }),
       ...(this.method.formatVersion === 2 && {
-        step: { ...guidance, episode: position.episode },
+        step: {
+          ...guidance, episode: position.episode,
+          work: {
+            title: this.input.title,
+            ...(this.method.stages.some(item => item.episodic) && { episodeCount: this.input.episodes.length }),
+          },
+          references: references.map(ref => this.reference(ref)),
+          ...(current && { current }),
+        },
       }),
       target: saved
         ? { kind: 'save', documentId: saved.documentId, expectedVersion: saved.version }
