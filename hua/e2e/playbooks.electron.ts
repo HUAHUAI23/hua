@@ -106,8 +106,14 @@ function workbench(app: App, model: ReturnType<typeof scriptedModel>) {
     await app.page.getByRole('menuitem', { name: new RegExp(`^(Ep|第) ${String(episode)}\\b`) }).click()
     await expect(app.page.getByTestId('writing-episode')).toHaveAttribute('data-value', String(episode))
   }
+  const onlyComposer = async () => {
+    const workspace = app.page.getByTestId('playbook-script-detail')
+    // 稿件正文编辑器独立于会话，工作区的消息输入只允许一个。
+    await expect(workspace.locator('textarea:visible, input[type=text]:visible, [data-composer-input]:visible')).toHaveCount(1)
+    await expect(workspace.getByTestId('playbooks-conversation-pane').getByRole('textbox')).toBeVisible()
+  }
   const send = async (text: string) => {
-    const composer = app.page.getByTestId('playbooks-conversation-pane').getByRole('textbox', { name: /Message or run a task|发消息或创建任务/ })
+    const composer = app.page.getByTestId('playbooks-conversation-pane').getByRole('textbox')
     await composer.fill(text)
     await composer.press('Enter')
   }
@@ -163,7 +169,7 @@ function workbench(app: App, model: ReturnType<typeof scriptedModel>) {
     await form.getByRole('button', { name: /^(Create work|新建作品)$/ }).click()
     await expect(app.page.getByTestId('script-detail-title')).toHaveText(title)
   }
-  return { shot, open, button, primary, candidate, chooseEpisode, send, requestStyle, createScript }
+  return { shot, open, button, primary, candidate, chooseEpisode, send, onlyComposer, requestStyle, createScript }
 }
 
 const story = '第一集林岚抵达雾港接下密信。第二集渡船失联。'
@@ -195,7 +201,7 @@ test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进�
   const model = scriptedModel(() => ({ scriptId: '', revision: 0 }))
   await withApp(async app => {
     let page = app.page
-    const { open, shot, button, primary, candidate } = workbench(app, model)
+    const { open, shot, button, primary, candidate, onlyComposer } = workbench(app, model)
     const shotBoth = async (name: string) => {
       await shot(`${name}-1440`)
       await app.resizeWindow(1100, 800)
@@ -240,6 +246,7 @@ test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进�
     const stage = (index: number) => page.getByRole('navigation', { name: /^(Stages|阶段)$/ }).getByRole('button').nth(index)
     await expect(primary(/^(Start writing: |开始写作：)/)).toBeEnabled()
     await expect(panel()).toHaveCount(0)
+    await onlyComposer()
     await expect(stage(1)).toBeDisabled()
     await shotBoth('workspace-ready')
     await primary(/^(Start writing: |开始写作：)/).click()
@@ -260,6 +267,7 @@ test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进�
     await shot('failure-expanded')
     await button(/^(Restore layout|还原布局)$/).click()
     await expect(conversation).toBeVisible()
+    await onlyComposer()
     await app.resizeWindow(620, 800)
     await expect(conversation).toBeHidden()
     await confirm.click()
@@ -280,6 +288,7 @@ test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进�
     await expect(steps.nth(1)).toHaveAttribute('data-status', 'review')
     await steps.nth(0).click()
     await expect(panel().getByText(/^(Adopted|已采用) v1$/)).toBeVisible()
+    await onlyComposer()
     await steps.nth(1).click()
 
     // 其余步骤逐个确认，最后一步采用后才完成首阶段。
@@ -457,6 +466,66 @@ test('助手替换资料后，打开的已采纳稿件显示依据版本变化�
     expect(model.writes).toHaveLength(1)
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => model.reply(blocks, options.defaultReply)),
+  })
+})
+
+test('文字创作只用会话输入框，开始写作带入草稿，发送修改意见替换同一集的候选稿', async () => {
+  const model = scriptedModel(() => ({ scriptId: '', revision: 0 }))
+  const note = '保留雾港的场景'
+  const revision = '开头更紧张一些'
+  const revised = '第一场 雾港 夜\n枪声划破浓雾，林岚攥紧密信。'
+  const requests: string[] = []
+  let context: Record<string, unknown> | undefined
+  await withApp(async app => {
+    const { createScript, candidate, primary, send, shot, onlyComposer } = workbench(app, model)
+    await createScript()
+    const detail = app.page.getByTestId('playbook-script-detail')
+    const pane = detail.getByTestId('playbooks-conversation-pane')
+    const composer = pane.getByRole('textbox')
+    await onlyComposer()
+    await expect(composer).toHaveAccessibleName(/创作要求|Share ideas/)
+    await composer.fill(note)
+    await primary(/^(Start writing: |开始写作：)剧本$/).click()
+    await expect(candidate()).toContainText('从船夫手里接过密信')
+    expect(requests[0]).toContain(note)
+    await onlyComposer()
+    await expect(composer).toHaveAccessibleName(/怎样修改|How should/)
+    await shot('single-composer-1440')
+    await send(revision)
+    await expect(candidate()).toContainText('枪声划破浓雾')
+    await onlyComposer()
+    expect(context).toMatchObject({
+      title, stage: '初稿', step: '剧本', position: { stageId: stage, stepId: step, episode: 1 },
+      candidateRunId: expect.any(String), scriptId: expect.any(String), expectedRevision: expect.any(Number),
+    })
+    expect(requests).toHaveLength(2)
+    expect(requests[1]).toContain(revision)
+    expect(requests[1]).toContain('从船夫手里接过密信')
+    await expect(detail.getByTestId('writing-episode')).toHaveAttribute('data-value', '1')
+    await expect(primary(/^(Confirm and write: |确认并继续：)/)).toBeEnabled()
+    await shot('single-composer-revised-1440')
+    await app.resizeWindow(1100, 800)
+    await onlyComposer()
+    await shot('single-composer-revised-1100')
+    await candidate().getByRole('tab', { name: /版本|Versions/ }).click()
+    await expect(candidate()).toContainText('从船夫手里接过密信')
+  }, {
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
+      const text = blocks.map(block => block.text ?? '').join('\n')
+      if (text.includes(instruction)) {
+        requests.push(text)
+        return requests.length === 1 ? scripts[0] : revised
+      }
+      const index = blocks.findLastIndex(block => block.text?.includes(revision))
+      if (index === -1) return model.reply(blocks, options.defaultReply)
+      if (blocks.slice(index + 1).some(block => block.type === 'tool_result')) return options.defaultReply
+      // 只根据本轮模型实际收到的位置调用工具，不从数据库或测试夹具补入参数。
+      const data = blocks.slice(index).flatMap(block => block.text?.split('\n') ?? []).find(line => line.startsWith('{"scriptId"'))
+      if (!data) return '没有收到当前步骤'
+      context = JSON.parse(data) as Record<string, unknown>
+      const { scriptId, expectedRevision, position, candidateRunId } = context
+      return { name: 'playbook_run', input: { scriptId, expectedRevision, position, candidateRunId, authorRequest: revision, requestId: 'revise-opening' } }
+    }),
   })
 })
 
