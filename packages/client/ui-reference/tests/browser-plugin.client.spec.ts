@@ -205,6 +205,16 @@ describe('apply', () => {
 })
 
 describe('candidates', () => {
+  it('restores file and session order when a candidate filter is removed', async () => {
+    const b = await bench()
+    const list = async () => (await b.source.candidates(session, request(''))).map(row => row.icon)
+    expect(await list()).toEqual(['folder', 'file', 'session'])
+    const dispose = b.ctx.referenceCandidates.register(rows => rows.filter(row => row.icon === 'session'))
+    expect(await list()).toEqual(['session'])
+    dispose()
+    expect(await list()).toEqual(['folder', 'file', 'session'])
+  })
+
   it('waits for initial history before both lookups and releases its reference after they settle', async () => {
     const opened = Promise.withResolvers<undefined>()
     const response = Promise.withResolvers<RemoteEnvelope<FileReferenceCandidate[]>>()

@@ -116,3 +116,5 @@ These limits define when the reference source cannot help; they are current pack
 None.
 
 </details>
+
+Plugins can register a reversible filter or ordering function with `ctx.referenceCandidates.register` inside an effect. Each receives the preceding rows, session, workspace directory and query. Without registrations, files precede sessions.
