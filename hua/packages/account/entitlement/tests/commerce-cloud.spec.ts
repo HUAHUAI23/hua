@@ -62,6 +62,13 @@ async function signedIn(options: Parameters<typeof setup>[0] = {}) {
 
 const signal = new AbortController().signal
 
+async function placePreviousOrder(server: ReturnType<typeof createCommerceServer>) {
+  const response = await server.respond({
+    name: 'createOrder', idempotencyKey: uuidv7(), body: { product_id: 'pro-monthly', product_version: '1', method_id: 'alipay' },
+  })
+  return OrderIdSchema.parse((await response.json() as { order_id: string }).order_id)
+}
+
 function createIntent(overrides: Partial<Extract<Parameters<entitlement.Entitlements['order']>[0], { kind: 'create' }>> = {}) {
   return {
     kind: 'create' as const,
@@ -112,6 +119,24 @@ describe.each(contractSubjects)('order contract: %s', (_name, subject) => {
 })
 
 describe('CloudEntitlements orders', () => {
+  it.each(['list', 'detail'])('blocks on first %s read of an unpaid order without polling', async source => {
+    const { ctx, service, server, clock } = await signedIn()
+    vi.useFakeTimers()
+    const orderId = await placePreviousOrder(server)
+    const row = server.orders.get(orderId)!
+    const until = clock.now + 500
+    if (source === 'list') row.expires_at = new Date(until).toISOString()
+    else row.checkout!.expires_at = new Date(until).toISOString()
+
+    await service.orders(source === 'list' ? {} : { orderId }, signal)
+    clock.now = until - 1
+    await vi.advanceTimersByTimeAsync(499)
+    expect(server.count('getOrder')).toBe(source === 'list' ? 0 : 1)
+    expect(ctx.restartGuard.inspect()).toEqual([{ kind: 'payment', count: 1, until }])
+    clock.now = until
+    expect(ctx.restartGuard.inspect()).toEqual([])
+  })
+
   it('blocks during requests and cancellation, releasing at QR expiry or cancellation', async () => {
     const { ctx, service, server, clock } = await signedIn({ orderPollIntervalMs: 60_000 })
     const inspect = () => ctx.restartGuard.inspect()
@@ -358,9 +383,7 @@ describe('CloudEntitlements orders', () => {
   it('resumes unconfirmed orders found in the list and leaves the others alone', async () => {
     const env = await signedIn()
     // 上次运行时下的单：一单已付款待发放，一单待付，一单使用不认识的支付方式。
-    const place = async () => (await env.server.respond({
-      name: 'createOrder', idempotencyKey: uuidv7(), body: { product_id: 'pro-monthly', product_version: '1', method_id: 'alipay' },
-    }).then(response => response.json()) as { order_id: string }).order_id
+    const place = () => placePreviousOrder(env.server)
     const [paid, unpaid, foreign] = [await place(), await place(), await place()]
     Object.assign(env.server.orders.get(paid)!, { status: 'paid', payment_status: 'paid' })
     Object.assign(env.server.orders.get(foreign)!, { method_id: 'unionpay' })
