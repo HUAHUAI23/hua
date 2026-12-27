@@ -240,7 +240,7 @@ const harness = await vi.hoisted(async () => {
     windows, views, hosts, handlers, app, FakeWindow, FakeView, FakeHost, powerMonitor, nativeTheme, analytics,
     trays, FakeTray, backgroundNotice, shellDialog,
     menu, popup, socketHeaders: vi.fn(), connectWelcome: vi.fn(), removeLegacyHostCookies: vi.fn(async () => {}), hostCookies: {},
-    loginShell, readLoginShell, updateCheck, updateDownload, updateInstall,
+    loginShell, readLoginShell, updateCheck, updateDownload, updateInstall, cancelDownload: vi.fn(),
     platformDispose,
     platformCloseAndWait,
 
@@ -417,6 +417,8 @@ vi.mock('../src/update-coordinator.ts', () => ({ DesktopUpdateCoordinator: class
     if (harness.mandatory) harness.publishUpdate(result)
     return result
   }
+  readonly downloadPage = 'https://downloads.example.com/desktop'
+  readonly cancelDownload = harness.cancelDownload
   readonly download = harness.updateDownload
   readonly install = harness.updateInstall
   readonly dispose = vi.fn()
@@ -2087,6 +2089,18 @@ describe('desktop main startup', () => {
     expect(harness.updateInstall).not.toHaveBeenCalled()
   })
 
+  it('offers the packaged download page when a manifest is rejected', async () => {
+    await readyForUpdate()
+    harness.updateCheck.mockResolvedValueOnce({ phase: 'error', failedOperation: 'check', invalidManifest: true })
+    harness.dialog.showMessageBox.mockResolvedValue({ response: 0 })
+    await invoke(DESKTOP_IPC.updatesOpen, 'app')
+    expect(harness.dialog.showMessageBox).toHaveBeenLastCalledWith(expect.objectContaining({
+      message: en.updateInvalidManifest, buttons: [en.mandatoryPage, en.updateClose],
+    }))
+    expect(harness.openExternal).toHaveBeenCalledWith('https://downloads.example.com/desktop')
+    expect(harness.updateDownload).not.toHaveBeenCalled()
+  })
+
   it('reports a manual check failure without offering a download', async () => {
     await readyForUpdate()
     harness.updateCheck.mockResolvedValueOnce({ phase: 'error', failedOperation: 'check', message: 'Feed unavailable' })
@@ -2094,7 +2108,7 @@ describe('desktop main startup', () => {
     await invoke(DESKTOP_IPC.updatesOpen, 'app')
     expect(harness.dialog.showMessageBox).toHaveBeenCalledTimes(2)
     expect(harness.dialog.showMessageBox).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'error',
-      message: 'Could not check for updates. Please try again later.', technicalDetails: 'Feed unavailable' }))
+      message: en.updateCheckFailed, technicalDetails: 'Feed unavailable' }))
     expect(harness.updateDownload).not.toHaveBeenCalled()
   })
 
@@ -2151,7 +2165,7 @@ describe('desktop main startup', () => {
     const check = applicationMenuItems().find(item => item.label === en.checkUpdatesMenu)!.click as () => void
     check()
     await vi.waitFor(() => { expect(harness.dialog.showMessageBox).toHaveBeenCalledWith(expect.objectContaining({
-      message: en.updateDownloadInProgress, detail: en.updateDownloadDetail, buttons: [en.updateClose],
+      message: en.updateDownloadInProgress, detail: en.updateDownloadDetail, buttons: [en.updateClose, en.updateCancelDownload],
     })) })
     expect(harness.updateCheck).toHaveBeenCalledTimes(checks)
     harness.shellDialog.isOpen = true
@@ -2168,6 +2182,15 @@ describe('desktop main startup', () => {
     expect(harness.updateInstall).toHaveBeenCalledOnce()
   })
 
+  it('cancels the displayed transfer from the progress dialog', async () => {
+    await readyForUpdate()
+    harness.updateState = { phase: 'downloading', version: '1.0.1' }
+    harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 1 })
+    await invoke(DESKTOP_IPC.updatesOpen, 'app')
+    expect(harness.cancelDownload).toHaveBeenCalledWith('1.0.1')
+    expect(harness.updateInstall).not.toHaveBeenCalled()
+  })
+
   it.each(['downloading', 'verifying'] as const)('explains %s when checking from the menu without another update operation', async (phase) => {
     await readyForUpdate()
     harness.updateState = { phase, version: '1.0.1-nightly.1', percent: 21 }
@@ -2176,7 +2199,8 @@ describe('desktop main startup', () => {
     check()
     await vi.waitFor(() => { expect(harness.dialog.showMessageBox).toHaveBeenCalledWith(expect.objectContaining({
       message: phase === 'downloading' ? en.updateDownloadInProgress : en.updateVerifying,
-      detail: phase === 'downloading' ? en.updateDownloadDetail : '', buttons: [en.updateClose], cancelId: 0,
+      detail: phase === 'downloading' ? en.updateDownloadDetail : '',
+      buttons: phase === 'downloading' ? [en.updateClose, en.updateCancelDownload] : [en.updateClose], cancelId: 0,
     })) })
     expect(harness.updateCheck).toHaveBeenCalledTimes(checks)
     expect(harness.updateDownload).not.toHaveBeenCalled()
@@ -2201,7 +2225,8 @@ describe('desktop main startup', () => {
     expect(first).toEqual(expect.objectContaining(harness.dialog.showMessageBox.mock.calls[1]!.at(-1)))
     expect(first).toEqual(expect.objectContaining({
       type: 'info', message: phase === 'downloading' ? en.updateDownloadInProgress : en.updateVerifying,
-      detail: phase === 'downloading' ? en.updateDownloadDetail : '', buttons: [en.updateClose],
+      detail: phase === 'downloading' ? en.updateDownloadDetail : '',
+      buttons: phase === 'downloading' ? [en.updateClose, en.updateCancelDownload] : [en.updateClose],
     }))
     expect(console.error).toHaveBeenCalledWith(expect.objectContaining({ message: 'overlay unavailable' }))
     expect(harness.dialog.showErrorBox).not.toHaveBeenCalled()

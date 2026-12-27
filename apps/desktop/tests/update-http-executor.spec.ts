@@ -14,6 +14,26 @@ function fixture() {
 }
 
 describe('Electron updater inactivity deadline', () => {
+  it('aborts the active request on download cancellation and removes its timer', () => {
+    const request = Object.assign(new EventEmitter(), { end: vi.fn(), abort: vi.fn(() => { request.emit('abort') }) })
+    let cancel!: () => void
+    class Executor extends DesktopUpdateHttpExecutor {
+      start() {
+        this.doDownload({}, {
+          onCancel: (abort) => { cancel = abort }, callback: vi.fn(), destination: 'pending.exe',
+          responseHandler: null, options: {} as Parameters<DesktopUpdateHttpExecutor['download']>[2],
+        }, 0)
+      }
+    }
+    const executor = new Executor(60_000)
+    vi.spyOn(executor, 'createRequest').mockReturnValue(request as object as ClientRequest)
+    executor.start()
+    expect(vi.getTimerCount()).toBe(1)
+    cancel()
+    expect(request.abort).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('aborts a request that never receives headers without waiting for a Node socket event', async () => {
     const { request, reject } = fixture()
     await vi.advanceTimersByTimeAsync(1000)

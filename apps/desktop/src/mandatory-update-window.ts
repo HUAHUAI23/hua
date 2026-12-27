@@ -1,6 +1,7 @@
 /** Shell-owned modal policy UI; only explicit actions authorize downloads or browser navigation. */
 
 import { app, type BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
+import { desktopUpdateErrorSummary } from './update-presentation.ts'
 import type { DesktopLocale } from './locale.ts'
 import { assertDesktopSender, type DesktopUpdateState } from './ipc.ts'
 import { desktopPolicyPage, type DesktopPolicyState } from './mandatory-update-policy.ts'
@@ -9,7 +10,7 @@ import type { DesktopUpdateOverlay, DesktopUpdateOverlays } from './update-overl
 import { DesktopUpdateAttention } from './update-attention.ts'
 
 /** A renderer action never carries a URL or authorizes a different version. */
-export type MandatoryUpdateAction = 'refresh' | 'download' | 'install' | 'wait' | 'later' | 'page' | 'copy'
+export type MandatoryUpdateAction = 'refresh' | 'cancel' | 'download' | 'install' | 'wait' | 'later' | 'page' | 'copy'
 
 /** Combined view rendered as text by the shell-owned page. */
 export interface MandatoryUpdateView {
@@ -43,6 +44,7 @@ export interface MandatoryUpdateWindowOptions {
   readonly update: () => DesktopUpdateState
   readonly taskStatus?: () => { taskStatus: string; waiting: boolean }
   readonly refresh: () => Promise<void>
+  readonly cancelDownload: (version: string) => void
   readonly download: (version: string) => Promise<DesktopUpdateState>
   readonly install: (version: string) => Promise<DesktopUpdateState>
 }
@@ -87,8 +89,13 @@ export class DesktopMandatoryUpdateWindow {
     ipcMain.handle(MANDATORY_IPC.action, (event, action: unknown, version: unknown, confirmationRevision: unknown) => {
       this.assertSender(event)
       if (!this.options.policy().blocking) throw new Error('desktop policy: no mandatory decision is active')
-      if (typeof action !== 'string' || !['refresh', 'download', 'install', 'wait', 'later', 'page', 'copy'].includes(action)) throw new Error('desktop policy: invalid action')
+      if (typeof action !== 'string' || !['refresh', 'cancel', 'download', 'install', 'wait', 'later', 'page', 'copy'].includes(action)) throw new Error('desktop policy: invalid action')
       if (['download', 'install', 'wait', 'later'].includes(action) && typeof version !== 'string') throw new Error('desktop policy: missing confirmed version')
+      if (action === 'cancel') {
+        if (typeof version !== 'string') throw new Error('desktop policy: missing download version')
+        this.options.cancelDownload(version)
+        return Promise.resolve()
+      }
       if (action === 'page' || action === 'copy') return this.navigate(action)
       if (this.confirmation !== undefined && (action === 'install' || action === 'wait' || action === 'later')) {
         if (version !== this.confirmation.version || confirmationRevision !== this.confirmation.revision) {
@@ -242,6 +249,15 @@ export class DesktopMandatoryUpdateWindow {
     this.window.webContents.send(MANDATORY_IPC.state, this.view())
   }
 
+  /**
+   * A failed manual check can leave the active mandatory target unchanged.
+   * @param result - Check outcome returned directly to the caller.
+   */
+  showCheckResult(result: DesktopUpdateState): void {
+    this.error = result.failedOperation === 'check' ? desktopUpdateErrorSummary(result, this.options.locale.messages) : undefined
+    this.sync()
+  }
+
   /** Focus the block instead of opening ordinary product or plugin interactions. */
   focus(): void {
     this.sync()
@@ -365,7 +381,10 @@ export class DesktopMandatoryUpdateWindow {
       ? { ...this.options.locale, messages: { ...this.options.locale.messages,
         mandatoryReadyDetail: this.options.locale.messages.updateDownloadedDetailWindows } }
       : this.options.locale
-    return { locale, policy: this.options.policy(), update: this.options.update(),
+    const update = this.options.update()
+    const error = this.error ?? (update.phase === 'error' && update.failedOperation !== 'configuration'
+      ? desktopUpdateErrorSummary(update, locale.messages) : undefined)
+    return { locale, policy: this.options.policy(), update,
       ...this.options.taskStatus?.(),
       deferred: this.deferred,
       ...(this.confirmation === undefined ? {}
@@ -373,7 +392,7 @@ export class DesktopMandatoryUpdateWindow {
           ...(this.confirmation.deadline === undefined ? {} : { deadline: this.confirmation.deadline }) } }),
       ...(this.restart === undefined ? {} : { restart: this.restart }),
       ...(this.navigation === undefined ? {} : { navigation: this.navigation }),
-      ...(this.error === undefined ? {} : { error: this.error }) }
+      ...(error === undefined ? {} : { error }) }
   }
 
   private finishConfirmation(approved: boolean): void {

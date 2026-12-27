@@ -15,9 +15,19 @@ export class DesktopUpdateHttpExecutor extends ElectronHttpExecutor {
     }
   }
 
+  private registerAbort: ((abort: () => void) => void) | undefined
+
+  protected override doDownload(...args: Parameters<ElectronHttpExecutor['doDownload']>): void {
+    // The pinned downloader registers promise cancellation but omits request.abort(). Each redirect
+    // synchronously installs a new request and replaces the previous cancellation handler.
+    this.registerAbort = args[1].onCancel
+    try { super.doDownload(...args) } finally { this.registerAbort = undefined }
+  }
+
   override addErrorAndTimeoutHandlers(request: ClientRequest, reject: (error: Error) => void): void {
     // The upstream socket timer is for Node HTTP; Electron ClientRequest has response/close events instead.
     super.addErrorAndTimeoutHandlers(request, reject, this.idleTimeoutMs)
+    this.registerAbort?.(() => { request.abort() })
     let response: IncomingMessage | undefined
     let timer: ReturnType<typeof setTimeout>
     const stop = (): void => {

@@ -15,12 +15,11 @@ export class InvalidArtifactError extends HarnessError {
 /**
  * @param updater - Pinned updater whose pending file is used by quitAndInstall.
  * @param release - Manifest authorizing the download.
- * @returns After the actual installer matches both signed fields. Rejects after revoking invalid bytes.
+ * @returns After the actual installer matches both signed fields. The coordinator must discard the pending download on rejection.
  */
 export async function verifyDesktopArtifact(updater: AppUpdater, release: VerifiedRelease): Promise<void> {
-  // The protected helper owns the install path and can clear the cache without losing the checked target.
   const { downloadedUpdateHelper: helper } = updater as object as {
-    downloadedUpdateHelper: { file: string | null; clear(): Promise<void> } | null
+    downloadedUpdateHelper: { file: string | null } | null
   }
   const path = helper?.file
   if (!helper || !path) throw new InvalidArtifactError()
@@ -31,9 +30,7 @@ export async function verifyDesktopArtifact(updater: AppUpdater, release: Verifi
     for await (const chunk of chunks) hash.update(chunk)
     if (input.bytesRead === release.length && hash.digest('hex') === release.sha256) return
   } catch (error) {
-    await helper.clear()
     throw new InvalidArtifactError(error)
   }
-  await helper.clear()
   throw new InvalidArtifactError()
 }
