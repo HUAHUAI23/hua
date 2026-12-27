@@ -280,7 +280,7 @@
 .page .navTitle,
 .page .nav {
   background: var(--dsw-specific-sidebar-fill);
-  border-right: 1px solid var(--dsw-alias-border-l2);
+  border-right: 0.5px solid var(--dsw-alias-border-l2);
 }
 
 .page .navTitle {
@@ -304,8 +304,10 @@
   cursor: pointer;
 }
 
-.back:hover {
-  background: var(--dsw-alias-interactive-bg-hover);
+@media (hover: hover) {
+  .back:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
 }
 
 .page .navList {
