@@ -377,9 +377,12 @@ export function apply(ctx: Context): void {
 function failedTask(ctx: Context, id: string, exec: ToolExecution) {
   const task = accessibleTask(ctx, id, exec)
   if (!task) throw new NodeInputError('HUA_TASK_NOT_FOUND', '找不到可访问的生成任务。')
-  if (task.status !== 'failed' || task.reconciling || task.errorCode === 'HUA_TASK_SUBMISSION_UNKNOWN' ||
+  if (task.status === 'unknown' || task.errorCode === 'HUA_TASK_SUBMISSION_UNKNOWN') {
+    throw new NodeInputError('HUA_TASK_STATE_CONFLICT', '生成结果未知，可能已扣费。请告知用户并先核实结果和费用，由用户决定是否重新生成，勿自动重试。')
+  }
+  if (task.status !== 'failed' || task.reconciling ||
     task.errorCode === 'HUA_TASK_CANCEL_UNCONFIRMED' || task.resources.some(resource => resource.role === 'output')) {
-    throw new NodeInputError('HUA_TASK_STATE_CONFLICT', '仅能重试已确认失败且没有产物的任务。结果未知时请先核实，勿重新提交。')
+    throw new NodeInputError('HUA_TASK_STATE_CONFLICT', '仅能重试已确认失败且没有产物的任务。')
   }
   if (task.errorCode === 'HUA_TASK_RESULT_EXPIRED' || task.cloudDisplay?.phase === 'expired') {
     throw new NodeInputError('HUA_TASK_RESULT_EXPIRED', '原产物已过期，勿重试生成。')

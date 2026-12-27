@@ -649,6 +649,33 @@ it.each([
   await checkHttpRetry(spec, caller, body, retry)
 })
 
+for (const caller of createGoogleGenaiImageCallers()) {
+  const spec = GOOGLE_GENAI_MODEL_SPECS.find(item => item.key === caller.key)
+  assert.isDefined(spec)
+  const imagen = caller.key === 'image/google/imagen-4.0-generate-001'
+  const filtered = imagen ? { raiFilteredReason: 'blocked' } : { finishReason: 'IMAGE_SAFETY' }
+  const data = imagenOutput.bytesBase64Encoded
+  const missingMime = imagen
+    ? { bytesBase64Encoded: data }
+    : { finishReason: 'STOP', content: { parts: [{ inlineData: { data } }] } }
+  const filteredImage = imagen
+    ? { ...filtered, ...imagenOutput }
+    : { ...filtered, content: { parts: [{ inlineData: { data, mimeType: 'image/png' } }] } }
+  const results = imagen ? 'predictions' : 'candidates'
+  it.each([
+    { name: 'filtered and missing MIME type', entries: [filtered, missingMime] },
+    { name: 'unconfirmed and filtered', entries: [{}, filtered] },
+    { name: 'image inside a filtered result', entries: [filteredImage] },
+    { name: 'only filtered candidates', entries: [filtered, filtered] },
+  ])(`blocks retry_task before approval for ${spec.displayName} with $name`, async ({ entries }) => {
+    await checkHttpRetry(spec, caller, JSON.stringify({ [results]: entries }), false, entries.length)
+  })
+  it(`allows approval for a whole-request rejection from ${spec.displayName}`, async () => {
+    const rejection = imagen ? { error: imagenError } : { promptFeedback: { blockReason: 'SAFETY' } }
+    await checkHttpRetry(spec, caller, JSON.stringify(rejection), true, 2)
+  })
+}
+
 const seedreamError = { code: 'OutputImageSensitiveContentDetected' }
 for (const spec of VOLCENGINE_SEEDREAM_SPECS) {
   it.each([
@@ -677,7 +704,7 @@ for (const spec of VOLCENGINE_SEEDREAM_SPECS) {
   })
 }
 
-async function checkHttpRetry(spec: ModelSpec, caller: ModelCaller, body: string, retry: boolean) {
+async function checkHttpRetry(spec: ModelSpec, caller: ModelCaller, body: string, retry: boolean, count?: number) {
   const video = spec.kind === 'video'
   const request = vi.fn<HttpTransport['request']>(async (_, init) =>
     video && init?.method === 'POST' ? Response.json({ name: 'operations/A' }) : new Response(body))
@@ -692,7 +719,8 @@ async function checkHttpRetry(spec: ModelSpec, caller: ModelCaller, body: string
   }], { author: 'person', clientId: 'ui' })
   assert.isDefined(a)
   const { id: taskId } = ctx.genTasks.create({
-    draft: { model: spec.key, params: { prompt: '湖面' } }, source: 'byok', idempotencyKey: 'manual',
+    draft: { model: spec.key, params: { prompt: '湖面', ...(count !== undefined && { count }) } },
+    source: 'byok', idempotencyKey: 'manual',
     origin: { kind: 'canvas_node', canvasId, nodeId: a, initiator: { author: 'person' } },
   })
   const rejection = caller.format === GOOGLE_GENAI_FORMAT ? 'HUA_GEN_PROVIDER_FAILED' : 'HUA_GEN_CONTENT_REJECTED'
@@ -713,6 +741,7 @@ async function checkHttpRetry(spec: ModelSpec, caller: ModelCaller, body: string
     expect(methods()).toEqual([...sequence, ...sequence])
   } else {
     expect(result).toMatchObject({ isError: true, error: { info: { code: 'HUA_TASK_STATE_CONFLICT' } } })
+    if (!video) expect(JSON.stringify(result.content)).toContain('可能已扣费')
     expect(ask).not.toHaveBeenCalled()
     expect(ctx.genTasks.get(taskId)).toMatchObject({ attempt: 1, ...receipt })
     expect(methods()).toEqual(sequence)

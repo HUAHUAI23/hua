@@ -140,7 +140,7 @@ describe('Google GenAI image caller fixtures', () => {
     expect(result.usage).toEqual({ images: 1 })
   })
 
-  it('normalizes safety-filtered image responses without exposing response text', async () => {
+  it('keeps a prompt block with candidates unresolved without exposing response text', async () => {
     const { request, transport } = createTransport()
     request.mockResolvedValueOnce(replayGoogleGenaiResponse('safetyFiltered'))
     const pending = selectCaller(GOOGLE_GENAI_IMAGE_MODELS[2]).start(
@@ -149,7 +149,7 @@ describe('Google GenAI image caller fixtures', () => {
     )
 
     await expect(pending).rejects.toMatchObject({
-      code: 'HUA_GEN_PROVIDER_FAILED',
+      code: 'HUA_GEN_PROVIDER_RETRYABLE',
       statusCode: 200,
       providerCode: 'SAFETY',
     })
@@ -170,7 +170,24 @@ describe('Google GenAI image caller fixtures', () => {
       }],
     }))
     await expect(selectCaller(model).start(makeTask(model), makeContext(transport)))
-      .rejects.toMatchObject({ code: 'HUA_GEN_PROVIDER_FAILED', providerCode: finishReason })
+      .rejects.toMatchObject({ code: 'HUA_GEN_PROVIDER_RETRYABLE', providerCode: finishReason })
+  })
+
+  it.each([
+    { status: 200, body: { error: { code: 400 } } },
+    { status: 200, body: { error: { code: 400, status: 'UNKNOWN' } } },
+    { status: 200, body: { error: { code: 400, status: 'INVALID_ARGUMENT', taskId: 'A' } } },
+    { status: 200, body: { promptFeedback: { blockReason: 'SAFETY' }, name: 'operations/A' } },
+    { status: 200, body: { promptFeedback: { blockReason: 'OTHER' } } },
+    { status: 400, body: { error: { code: 400, status: 'INVALID_ARGUMENT' }, predictions: [{}] } },
+    { status: 429, body: { error: { code: 429, status: 'RESOURCE_EXHAUSTED' }, candidates: [{}] } },
+  ])('does not confirm rejection for HTTP $status with $body', async ({ status, body }) => {
+    const { request, transport } = createTransport()
+    const model = GOOGLE_GENAI_IMAGE_MODELS[0]
+    request.mockResolvedValueOnce(Response.json(body, { status }))
+    const pending = selectCaller(model).start(makeTask(model), makeContext(transport))
+    await expect(pending).rejects.toMatchObject({ code: 'HUA_GEN_PROVIDER_RETRYABLE' })
+    await expect(pending).rejects.not.toMatchObject({ statusCode: 429 })
   })
 
   it.each([
