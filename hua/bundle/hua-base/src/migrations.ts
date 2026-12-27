@@ -60,3 +60,16 @@ export function upgradeHuaDatabase(appVersion: string): UpgradeReport {
     database.close()
   }
 }
+
+/**
+ * 仅在主窗口与 Host 持续就绪后登记版本，失败启动保留更新前备份。
+ * @param appVersion - 当前运行的桌面版本。
+ */
+export function confirmHuaStartup(appVersion: string): void {
+  const database = HuaDatabase.open(resolveConfig(Config({})))
+  try {
+    database.confirmAppVersion(appVersion, { count: 2, maxAgeMs: 30 * 86_400_000 })
+  } finally {
+    database.close()
+  }
+}

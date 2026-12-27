@@ -146,10 +146,20 @@ async function main(): Promise<void> {
       return
     }
     if (message.type !== 'update-tasks' || !('requestId' in message) || !Number.isSafeInteger(message.requestId)
-      || !('action' in message) || !['inspect', 'lock', 'unlock'].includes(String(message.action))) return
+      || !('action' in message) || !['inspect', 'lock', 'unlock', 'confirm-startup'].includes(String(message.action))) return
     void (async () => {
       try {
         if (stopping !== undefined || control.updateTasks === undefined) throw new Error('desktop update: Host is unavailable')
+        if (message.action === 'confirm-startup') {
+          if (profile.name === 'hua') {
+            const { confirmHuaStartup } = await import('@hua/hua-base/migrations')
+            const version = process.env.DSH_CLIENT_VERSION
+            if (!version || !canPublish()) throw new Error('desktop update: startup unavailable')
+            confirmHuaStartup(version)
+          }
+          await send({ type: 'update-tasks', requestId: message.requestId, blockers: [] })
+          return
+        }
         const blockers = await control.updateTasks(message.action as 'inspect' | 'lock' | 'unlock')
         await send({ type: 'update-tasks', requestId: message.requestId, blockers })
       } catch (error) {

@@ -82,3 +82,17 @@ it('does not open a Hua database for other profiles', async () => {
   expect(loadProfileDirectory).toHaveBeenCalledWith('dsh', join(home, 'desktop'), 'anchor')
   expect(() => new DatabaseSync(file, { readOnly: true })).toThrow()
 })
+
+it('records the installed version only on explicit confirmation', async () => {
+  await loadDesktopProfile(join(home, 'hua'), 'anchor')
+  const { confirmHuaStartup } = await import('@hua/hua-base/migrations')
+  const db = new DatabaseSync(file, { readOnly: true })
+  try {
+    const query = db.prepare("SELECT value FROM hua_meta WHERE key='app_version'")
+    expect(query.get()).toBeUndefined()
+    confirmHuaStartup('0.5.0-beta.1')
+    expect(query.get()).toMatchObject({ value: '0.5.0-beta.1' })
+  } finally {
+    db.close()
+  }
+})

@@ -44,6 +44,8 @@ import { desktopUpdateReadyConfirmation, formatDesktopMessage, resolveDesktopLoc
 import type { DesktopMessages } from './locale.ts'
 import { claimDesktopSingleInstance } from './single-instance.ts'
 import { DesktopUpdateTiming, describeUpdateTasks } from './update-timing.ts'
+import { StartupConfirmation } from './startup-confirmation.ts'
+import { UpdateState, type InstallationStartup } from './update-state.ts'
 import { DesktopUpdateCoordinator } from './update-coordinator.ts'
 import { prepareDesktopUpdateWindow } from './update-window.ts'
 import { DesktopCommandManager } from './command-management.ts'
@@ -100,6 +102,7 @@ let windowsLanguage: string | undefined = readDesktopLocaleCache(app.getPath('us
  * false when a restart returns it to starting, frozen during shutdown so a
  * failure while tearing down a ready backend still reads as `running`.
  */
+let startupConfirmation: StartupConfirmation | undefined
 let backendReady = false
 let startupFailurePresented = false
 /** Error-level console output of the primary window, attached to crash reports. */
@@ -212,6 +215,7 @@ function persistCrashReport(error: unknown, source: CrashReportSource): Promise<
 }
 
 function reportFatal(error: unknown, source: CrashReportSource): void {
+  startupConfirmation?.dispose()
   if (startupFailurePresented) return
   console.error(error)
   if (shuttingDown) {
@@ -754,11 +758,12 @@ async function main(): Promise<void> {
           await textures.dispose().catch((error: unknown) => { console.error('Shared texture cleanup failed', error) })
         }
       },
-      updateTasks: (action: 'inspect' | 'lock' | 'unlock') => host.updateTasks(action),
+      updateTasks: (action: 'inspect' | 'lock' | 'unlock' | 'confirm-startup') => host.updateTasks(action),
       inspectQuit: () => host.inspectQuit(),
       resolveDragResource: (address: string, signal?: AbortSignal) => host.resolveDragResource(address, signal),
     }
   }, (state) => {
+    startupConfirmation?.hostReady(state.phase === 'ready')
     if (state.phase === 'error') {
       if (!backendReady && state.failure instanceof DesktopHostFatalError && state.failure.failureKind === 'hua-profile') {
         presentStartupFailure(state.failure, 'host', mainWindow ?? null)
@@ -1591,6 +1596,7 @@ async function main(): Promise<void> {
     }
     window.on('closed', () => {
       if (mainWindow !== window) return
+      startupConfirmation?.windowLoaded(false)
       mainWindow = undefined
       void textures.reset().catch((error: unknown) => { console.error('Shared texture cleanup failed', error) })
     })
@@ -1608,10 +1614,15 @@ async function main(): Promise<void> {
     })
     // Only a committed cross-document navigation replaces the document; cancelled, intercepted, and same-document
     // navigations keep its textures.
+    window.webContents.on('did-finish-load', () => {
+      if (mainWindow === window) startupConfirmation?.windowLoaded(true)
+    })
     window.webContents.on('did-navigate', () => {
+      if (mainWindow === window) startupConfirmation?.windowLoaded(false)
       void textures.reset().catch((error: unknown) => { console.error('Shared texture cleanup after navigation failed', error) })
     })
     window.webContents.on('render-process-gone', (_event, details) => {
+      if (mainWindow === window) startupConfirmation?.windowLoaded(false)
       void textures.reset().catch((error: unknown) => { console.error('Shared texture cleanup failed', error) })
       navigation = undefined
       if (!quitting && !window.isDestroyed() && details.reason !== 'clean-exit') {
@@ -1756,6 +1767,7 @@ async function main(): Promise<void> {
   })
   if (process.platform !== 'win32') powerMonitor.on('shutdown', () => { sessionEnding = true })
   const finishQuit = (): void => {
+    startupConfirmation?.dispose()
     quitting = true
     shuttingDown = true
     updateJournal?.action('quit-requested')
@@ -1803,6 +1815,19 @@ async function main(): Promise<void> {
     }).catch((error: unknown) => { console.error(error); if (!quitting && !shellInstallerOwnsQuit) finishQuit() })
   })
 
+  const userData = app.getPath('userData')
+  const history = new UpdateState(userData)
+  let launch: InstallationStartup = { kind: 'normal' }
+  if (existsSync(join(userData, 'update-state.json'))) {
+    try { launch = await history.beginStartup(app.getVersion()) }
+    catch (error) { console.error('desktop: could not reconcile pending installation', error) }
+  }
+  startupConfirmation = new StartupConfirmation(async () => {
+    const host = backend.host
+    if (!host || shuttingDown || recovery.active) return
+    await host.updateTasks('confirm-startup')
+    if (launch.kind === 'pending') await history.confirmStartup(launch)
+  })
   mainWindow = createMainWindow()
   if (brand.updatesEnabled) {
     mandatoryUI = new DesktopMandatoryUpdateWindow({
