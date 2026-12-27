@@ -894,7 +894,7 @@ async function main(): Promise<void> {
         checkHost()
         if (host === undefined) return false
         try {
-          return await host.updateTasks(action)
+          return (await host.updateTasks(action)).length > 0
         } catch (error) {
           throw new DesktopUpdatePreparationError('tasks-unavailable', locale.messages.updateTasksUnavailable,
             error instanceof Error ? error.message : String(error))

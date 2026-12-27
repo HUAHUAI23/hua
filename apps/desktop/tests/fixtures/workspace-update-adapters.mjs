@@ -14,7 +14,7 @@ export class DesktopUpdateCoordinator extends Coordinator {
 export class DesktopHostProcess extends Host {
   async updateTasks(action) {
     const result = await super.updateTasks(action)
-    fixture.taskQueries.push({ at: Date.now(), action, active: result })
+    fixture.taskQueries.push({ at: Date.now(), action, active: result.length > 0 })
     return result
   }
   constructor(node, runtime, project, options) {

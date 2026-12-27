@@ -21,7 +21,8 @@ const installAnchor = require.resolve('@deepseek-ai/dsh/package.json')
 const running = await runProfile({ environment: loadLayeredEnv('dsh'), profile: 'desktop',
   resolvedProfile: { profile: loadProfileDirectory('dsh', project, installAnchor), installAnchor },
   patchFiles: [], args: ['--no-open', '--port', '0'] })
-const host = { updateTasks: installDesktopUpdateTaskControl(running.ctx), dispose: () => running.shutdown.shutdown(0) }
+const control = installDesktopUpdateTaskControl(running.ctx)
+const host = { updateTasks: async action => (await control(action)).length > 0, dispose: () => running.shutdown.shutdown(0) }
 const applicationUrl = running.ctx.connection.authenticatedUrl(`http://127.0.0.1:${running.ctx.webServer.port}`)
 const exchange = await fetch(applicationUrl, { redirect: 'manual' })
 const cookie = exchange.headers.get('set-cookie')?.split(';', 1)[0]

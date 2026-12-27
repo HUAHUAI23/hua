@@ -1,5 +1,5 @@
 import { parsePluginOperationRecord } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
-import type { DesktopHostProcessOptions } from '../src/host-process.ts'
+import type { DesktopHostProcessOptions, DesktopUpdateBlocker } from '../src/host-process.ts'
 import type { AccountView } from '@deepseek-ai/dsh-deepseek-account/types'
 import { WINDOWS_TITLEBAR_HEIGHT } from '../src/windows-layout.ts'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -171,7 +171,7 @@ const harness = await vi.hoisted(async () => {
     }
   }
   class FakeHost {
-    readonly updateTasks = vi.fn(async (_action: 'inspect' | 'lock' | 'unlock') => false)
+    readonly updateTasks = vi.fn(async (_action: 'inspect' | 'lock' | 'unlock'): Promise<readonly DesktopUpdateBlocker[]> => [])
     readonly inspectQuit = vi.fn(async () => ({ activeTasks: false, scheduledTasks: false }))
     url = 'http://127.0.0.1:3080/'
     fetch = vi.fn(async () => Response.json({ hasApiKey: true, writable: true, localePreference: null, themePreference: 'system' }))
@@ -2227,7 +2227,7 @@ describe('desktop main startup', () => {
 
   it('rechecks admission after approval and rejects work that started during confirmation', async () => {
     const host = await readyForUpdate()
-    host.updateTasks.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    host.updateTasks.mockResolvedValueOnce([]).mockResolvedValueOnce([{ kind: 'flow', count: 1 }])
     harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 0 })
     await expect(harness.prepareUpdate()).rejects.toMatchObject({ kind: 'tasks-changed' })
     expect(host.updateTasks.mock.calls).toEqual([['inspect'], ['lock'], ['unlock']])
@@ -2236,7 +2236,7 @@ describe('desktop main startup', () => {
 
   it('offers only deferral when tasks are active', async () => {
     const host = await readyForUpdate()
-    host.updateTasks.mockResolvedValue(true)
+    host.updateTasks.mockResolvedValue([{ kind: 'flow', count: 1 }])
     harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 0 })
     await expect(harness.prepareUpdate()).resolves.toBe(false)
     expect(harness.dialog.showMessageBox).toHaveBeenCalledWith(expect.objectContaining({
@@ -2265,7 +2265,7 @@ describe('desktop main startup', () => {
 
   it('unlocks admission without stopping the Host when request draining fails', async () => {
     const host = await readyForUpdate()
-    host.updateTasks.mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('task inspection timed out'))
+    host.updateTasks.mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('task inspection timed out'))
     harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 0 })
     await expect(harness.prepareUpdate()).rejects.toMatchObject({ kind: 'tasks-unavailable', technicalDetails: 'task inspection timed out' })
     expect(host.updateTasks.mock.calls).toEqual([['inspect'], ['lock'], ['unlock']])
@@ -2455,7 +2455,7 @@ describe('desktop main startup', () => {
     expect(fileDrag.install).toHaveBeenCalledTimes(2)
     const replacement = harness.hosts[1]!
     replacement.url = 'http://127.0.0.1:3099/?token=replacement'
-    if (mandatory) replacement.updateTasks.mockResolvedValue(true)
+    if (mandatory) replacement.updateTasks.mockResolvedValue([{ kind: 'flow', count: 1 }])
     const retry = harness.prepareUpdate()
     expect(replacement.updateTasks).not.toHaveBeenCalled()
     replacement.ready.resolve()
@@ -2490,7 +2490,7 @@ describe('desktop main startup', () => {
     harness.publishUpdate({ phase: 'error', version: '1.0.1-nightly.1', failedOperation: 'install', message: 'Task teardown failed' })
     await restarted
     const replacement = harness.hosts[1]!
-    if (mandatory) replacement.updateTasks.mockResolvedValue(true)
+    if (mandatory) replacement.updateTasks.mockResolvedValue([{ kind: 'flow', count: 1 }])
     const retry = harness.prepareUpdate()
     expect(replacement.updateTasks).not.toHaveBeenCalled()
     replacement.ready.resolve()

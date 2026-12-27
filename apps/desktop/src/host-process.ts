@@ -46,6 +46,14 @@ type FatalEvent = {
   readonly diagnostic?: string
 } & (HuaDataFailure | { readonly failureKind?: 'hua-profile' })
 
+const updateBlockers = z.array(z.object({
+  kind: z.enum(['agent', 'generation', 'flow', 'chain', 'compose', 'payment', 'transfer']),
+  count: z.number().int().positive(),
+}))
+
+/** Local work reported by a successful Host inspection. */
+export type DesktopUpdateBlocker = z.infer<typeof updateBlockers>[number]
+
 const dataFailureSchema = z.object({
   failureKind: z.literal('hua-data'),
   code: z.string().min(1),
@@ -69,7 +77,7 @@ type DesktopHostEvent = ReadyEvent | FatalEvent | PlatformSessionEvent | {
 } | {
   readonly type: 'update-tasks'
   readonly requestId: number
-  readonly active: boolean
+  readonly blockers: readonly DesktopUpdateBlocker[]
   readonly error?: string
 } | {
   readonly type: 'quit-inspection'
@@ -139,7 +147,7 @@ function isDesktopHostEvent(message: unknown): message is DesktopHostEvent {
       return typeof candidate.message === 'string' && (candidate.diagnostic === undefined || typeof candidate.diagnostic === 'string')
         && (candidate.failureKind === undefined || candidate.failureKind === 'hua-profile' || dataFailureSchema.safeParse(candidate).success)
     case 'update-tasks':
-      return Number.isSafeInteger(candidate.requestId) && typeof candidate.active === 'boolean'
+      return Number.isSafeInteger(candidate.requestId) && updateBlockers.safeParse(candidate.blockers).success
         && (candidate.error === undefined || typeof candidate.error === 'string')
     case 'file-drag-resource': {
       const resource = candidate.resource
@@ -369,13 +377,13 @@ export class DesktopHostProcess {
   /**
    * Inspect active work or lock request admission for update handoff.
    * @param action - Read-only inspection, admission lock, or recovery unlock.
-   * @returns Whether live tasks would be affected. Locking drains admitted API requests before inspecting tasks;
+   * @returns Remaining work by kind. Locking drains admitted API requests before inspecting tasks;
    * an unanswered drain fails at the control-request deadline without authorizing installation.
    */
-  async updateTasks(action: 'inspect' | 'lock' | 'unlock'): Promise<boolean> {
+  async updateTasks(action: 'inspect' | 'lock' | 'unlock'): Promise<readonly DesktopUpdateBlocker[]> {
     const response = await this.control({ type: 'update-tasks', action }, 10_000, 'desktop update: task inspection timed out', 'desktop update')
     if (response.type !== 'update-tasks') throw new Error('desktop update: Host answered with a different control response')
-    return response.active
+    return response.blockers
   }
 
   /**

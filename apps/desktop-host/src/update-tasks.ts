@@ -1,24 +1,26 @@
 /** Desktop installation admission and task inspection for the shared Web Host. */
 
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@hua/restart-guard'
+import type { RestartBlocker } from '@hua/restart-guard'
 import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-jobs'
 import type {} from '@deepseek-ai/dsh-client-connection'
 
 /**
- * Whether stopping the Host now would interrupt work: a generating or tool-running
+ * Count work that stopping the Host would interrupt: a generating or tool-running
  * agent (including subagents and turns waiting for approval), queued inbox
  * messages, or a running or stopping background job.
  * @param liveAgents - Current agent roster.
  * @param jobs - Job registry queried for the global roster and each agent's own jobs.
- * @returns true when any of those conditions holds.
+ * @returns Number of busy agents and live jobs.
  */
-export function hasDesktopActiveTasks(liveAgents: ReturnType<Context['agents']['list']>, jobs: Context['jobs']): boolean {
-  return liveAgents.some(agent => agent.status === 'running'
-    || agent.inbox.nextTurn.length > 0 || agent.inbox.nextStep.length > 0)
-    || [undefined, ...liveAgents].some(agent => jobs.list(agent?.id)
-      .some(job => job.status === 'running' || job.status === 'stopping'))
+export function countDesktopActiveTasks(liveAgents: ReturnType<Context['agents']['list']>, jobs: Context['jobs']): number {
+  let count = liveAgents.filter(agent => agent.status === 'running'
+    || agent.inbox.nextTurn.length > 0 || agent.inbox.nextStep.length > 0).length
+  for (const agent of [undefined, ...liveAgents]) {
+    count += jobs.list(agent?.id).filter(job => job.status === 'running' || job.status === 'stopping').length
+  }
+  return count
 }
 
 /**
@@ -26,7 +28,7 @@ export function hasDesktopActiveTasks(liveAgents: ReturnType<Context['agents']['
  * @param ctx - Booted Desktop profile context; disposal removes the request listener.
  * @returns Task inspector whose lock refuses new API requests, drains admitted requests, and rechecks work.
  */
-export function installDesktopUpdateTaskControl(ctx: Context): (action: 'inspect' | 'lock' | 'unlock') => Promise<boolean> {
+export function installDesktopUpdateTaskControl(ctx: Context): (action: 'inspect' | 'lock' | 'unlock') => Promise<readonly RestartBlocker[]> {
   let locked = false
   let lockGeneration = 0
   let stopped = false
@@ -61,6 +63,7 @@ export function installDesktopUpdateTaskControl(ctx: Context): (action: 'inspect
     // Profiles without hua-base only have the built-in Agent and Job registries.
     const blockers = ctx.get('restartGuard')?.inspect() ?? []
     if (blockers.some(blocker => blocker.kind === 'unknown')) throw new Error('desktop update: task status is unknown')
-    return blockers.length > 0 || hasDesktopActiveTasks(agents.list(), jobs)
+    const count = countDesktopActiveTasks(agents.list(), jobs)
+    return count === 0 ? blockers : [...blockers, { kind: 'agent', count }]
   }
 }

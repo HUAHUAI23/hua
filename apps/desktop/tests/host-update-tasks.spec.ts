@@ -64,14 +64,16 @@ describe('Desktop Host update task protection', () => {
   it('rechecks local work at lock time alongside agents and jobs', async () => {
     const guard = createFakeRestartGuard()
     ctx.provide('restartGuard', guard)
-    expect(await inspect('inspect')).toBe(false)
+    expect(await inspect('inspect')).toEqual([])
     const remove = guard.register('generation', () => [{ kind: 'generation', count: 1 }])
-    expect(await inspect('lock')).toBe(true)
+    const paid = guard.register('payment', () => [{ kind: 'payment', count: 2 }])
+    expect(await inspect('lock')).toEqual([{ kind: 'generation', count: 1 }, { kind: 'payment', count: 2 }])
+    paid()
     remove()
     jobs.set(undefined, ['running'])
-    expect(await inspect('unlock')).toBe(true)
+    expect(await inspect('unlock')).toEqual([{ kind: 'agent', count: 1 }])
     jobs.clear()
-    expect(await inspect('inspect')).toBe(false)
+    expect(await inspect('inspect')).toEqual([])
   })
 
   it('refuses inspection and lock on probe failure and releases admission on unlock', async () => {
@@ -81,7 +83,7 @@ describe('Desktop Host update task protection', () => {
     await expect(inspect('inspect')).rejects.toThrow('task status is unknown')
     await expect(inspect('lock')).rejects.toThrow('task status is unknown')
     remove()
-    expect(await inspect('unlock')).toBe(false)
+    expect(await inspect('unlock')).toEqual([])
     const admitted = vi.fn(async () => {})
     await request(admitted).done
     expect(admitted).toHaveBeenCalledOnce()
@@ -92,11 +94,11 @@ describe('Desktop Host update task protection', () => {
     if (kind === 'running') agent.status = 'running'
     else agent.inbox[kind].push({ queued: true })
     agents.push(agent)
-    expect(await inspect('inspect')).toBe(true)
+    expect(await inspect('inspect')).toEqual([{ kind: 'agent', count: 1 }])
     agent.status = 'idle'
     agent.inbox.nextTurn.length = 0
     agent.inbox.nextStep.length = 0
-    expect(await inspect('inspect')).toBe(false)
+    expect(await inspect('inspect')).toEqual([])
   })
 
   it.each(['running', 'stopping'] as const)('counts global and agent-owned %s jobs', async (status) => {
@@ -104,9 +106,9 @@ describe('Desktop Host update task protection', () => {
     agents.push(agent)
     for (const owner of [undefined, agent.id]) {
       jobs.set(owner, [status])
-      expect(await inspect('inspect')).toBe(true)
+      expect(await inspect('inspect')).toEqual([{ kind: 'agent', count: 1 }])
       jobs.set(owner, ['completed'])
-      expect(await inspect('inspect')).toBe(false)
+      expect(await inspect('inspect')).toEqual([])
     }
   })
 
@@ -117,7 +119,7 @@ describe('Desktop Host update task protection', () => {
     const pending = request(next)
     try {
       await entered.promise
-      expect(await inspect('inspect')).toBe(false)
+      expect(await inspect('inspect')).toEqual([])
       let drained = false
       const locking = inspect('lock').then((active) => { drained = true; return active })
       const refused = request(next)
@@ -127,8 +129,8 @@ describe('Desktop Host update task protection', () => {
       expect(next).toHaveBeenCalledOnce()
       expect(drained).toBe(false)
       finish.resolve(undefined)
-      expect(await locking).toBe(false)
-      expect(await inspect('unlock')).toBe(false)
+      expect(await locking).toEqual([])
+      expect(await inspect('unlock')).toEqual([])
       const admitted = vi.fn(async () => {})
       await request(admitted).done
       expect(admitted).toHaveBeenCalledOnce()
@@ -136,7 +138,7 @@ describe('Desktop Host update task protection', () => {
       finish.resolve(undefined)
       await pending.done
     }
-    expect(await inspect('inspect')).toBe(false)
+    expect(await inspect('inspect')).toEqual([])
   })
 
   it('detects task creation by an admitted write before handing off the lock', async () => {
@@ -151,10 +153,10 @@ describe('Desktop Host update task protection', () => {
     })
     try {
       await entered.promise
-      expect(await inspect('inspect')).toBe(false)
+      expect(await inspect('inspect')).toEqual([])
       const locking = inspect('lock')
       finish.resolve(undefined)
-      expect(await locking).toBe(true)
+      expect(await locking).toEqual([{ kind: 'agent', count: 1 }])
     } finally { finish.resolve(undefined); await pending.done }
   })
 
@@ -175,11 +177,11 @@ describe('Desktop Host update task protection', () => {
 
   it('releases request accounting when the bridge rejects', async () => {
     await expect(request(async () => { throw new Error('disconnected') }).done).rejects.toThrow('disconnected')
-    expect(await inspect('inspect')).toBe(false)
+    expect(await inspect('inspect')).toEqual([])
   })
 
   it('removes admission on disposal and refuses further inspection', async () => {
-    expect(await inspect('lock')).toBe(false)
+    expect(await inspect('lock')).toEqual([])
     await ctx.fiber.dispose()
     const next = vi.fn(async () => {})
     await request(next).done

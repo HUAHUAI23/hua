@@ -201,7 +201,7 @@ async function qualify() {
     await press(mainWindow, acknowledgeNotice)
     await waitFor(async () => !await mainWindow.webContents.executeJavaScript(`!!(${acknowledgeNotice})`), 'first-run notice dismissal')
     console.log('workspace qualification: first-run notice dismissed')
-    await waitFor(async () => !await fixture.host.updateTasks('inspect'), 'workspace startup API requests to settle')
+    await waitFor(async () => (await fixture.host.updateTasks('inspect')).length === 0, 'workspace startup API requests to settle')
     console.log('workspace qualification: startup API requests settled')
     const messages = resolveDesktopLocale(app.getLocale()).messages
     await screenshot(mainWindow, 'workspace.png')
@@ -351,7 +351,7 @@ async function qualify() {
     cases.push('actual-host-teardown-timeout-refuses-installer')
     await clickText(failedStop, messages.updateAcknowledge)
     await waitFor(() => fixture.host !== stoppedHost && fixture.readyHosts.has(fixture.host), 'replacement Host after non-graceful shutdown')
-    await waitFor(async () => !await fixture.host.updateTasks('inspect'), 'replacement Host ready without active work')
+    await waitFor(async () => (await fixture.host.updateTasks('inspect')).length === 0, 'replacement Host ready without active work')
     await press(mainWindow, `document.querySelector('button[data-error="true"]')`)
     const retryInstall = await dialogWith(confirmation.message)
     assert.equal(fixture.installations.length, 0)
