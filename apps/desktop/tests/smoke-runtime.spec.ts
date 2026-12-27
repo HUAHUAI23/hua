@@ -11,15 +11,21 @@ import * as DesktopAuthentication from '@deepseek-ai/dsh-host-authentication-des
 import { load } from 'js-yaml'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { assertOfficeSkillsLoadable, smokeDesktopRuntime } from '../scripts/smoke-runtime.ts'
+import { DesktopHostFatalError, type DesktopHostProcessOptions } from '../src/host-process.ts'
 import { runtimeFixture } from './runtime-fixture.ts'
 
 const boundary = vi.hoisted(() => ({
+  configure: vi.fn<(options: DesktopHostProcessOptions) => void>(),
   start: vi.fn<() => Promise<{ url: string; injections: []; authenticationCookie: string }>>(),
   stop: vi.fn(async () => {}),
   run: vi.fn<(_executable: string, _args: string[], _options: { cwd?: string }) => Promise<{ stdout: string; stderr: string }>>(),
 }))
-vi.mock('../src/host-process.ts', () => ({
+vi.mock('../src/host-process.ts', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/host-process.ts')>(),
   DesktopHostProcess: class {
+    constructor(_node: string, _root: string, _profile: string, options: DesktopHostProcessOptions) {
+      boundary.configure(options)
+    }
     start = boundary.start
     stop = boundary.stop
   },
@@ -30,6 +36,7 @@ vi.mock('node:child_process', async (importOriginal) => {
     execFile: Object.assign(vi.fn(), { [promisify.custom]: boundary.run }) }
 })
 afterEach(() => {
+  boundary.configure.mockClear()
   boundary.start.mockReset()
   boundary.stop.mockClear()
   boundary.run.mockReset()
@@ -121,8 +128,12 @@ it.each([
     return { stdout: '', stderr: '' }
   })
   vi.spyOn(console, 'log').mockImplementation(() => {})
-  await smokeDesktopRuntime(join(root, 'payload'), process.execPath, { ...runtime, platform, arch },
-    { HUA_ROLE: role, DSH_DESKTOP_UNSIGNED: unsigned }, resources)
+  const smoke = () => smokeDesktopRuntime(join(root, 'payload'), process.execPath, { ...runtime, platform, arch },
+    { HUA_ROLE: role, DSH_DESKTOP_UNSIGNED: unsigned, DSH_CLIENT_VERSION: 'stale' }, resources)
+  await smoke()
+  expect(boundary.configure.mock.calls[0]![0].environment).toMatchObject({
+    DSH_CLIENT_VERSION: runtime.release.version, DSH_DESKTOP_HOST_STDERR: '0',
+  })
   expect(boundary.run).toHaveBeenCalledWith(expect.any(String),
     expect.arrayContaining([expect.stringContaining('client-activation.mjs')]), expect.any(Object))
   expect(requests.map(request => request.path)).toEqual([
@@ -133,6 +144,18 @@ it.each([
   expect(requests.every(request => request.cookie === cookie)).toBe(true)
   expect(boundary.stop).toHaveBeenCalledOnce()
   expect(smokeHome).toBeDefined()
+  expect(existsSync(smokeHome!)).toBe(false)
+
+  boundary.start.mockRejectedValueOnce(new DesktopHostFatalError('Hua database startup failed',
+    'Error: Missing Desktop client version\nTOKEN=private', { failureKind: 'hua-data', code: 'HUA_DB_OPEN_FAILED' }))
+  await expect(smoke()).rejects.toThrow(
+    /^desktop runtime: Hua database startup failed \[HUA_DB_OPEN_FAILED\] Missing Desktop client version \(DSH_CLIENT_VERSION\)$/u,
+  )
+  boundary.start.mockRejectedValueOnce(new DesktopHostFatalError('Hua database startup failed',
+    'Error: TOKEN=private', { failureKind: 'hua-data', code: 'HUA_DB_MIGRATION_FAILED' }))
+  await expect(smoke()).rejects.toThrow(
+    /^desktop runtime: Hua database startup failed \[HUA_DB_MIGRATION_FAILED\] database migration failed$/u,
+  )
   expect(existsSync(smokeHome!)).toBe(false)
 })
 
