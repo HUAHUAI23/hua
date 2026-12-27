@@ -2,7 +2,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
 /** Register the Chat Conversation target, renderers, stats, and details surface. */
 import type {} from '@deepseek-ai/dsh-client-ui-file-drag/client'
 import type {} from '@deepseek-ai/dsh-client-product-analytics/client'
-import type { Context } from '@deepseek-ai/cordis'
+import type { Context, Volatile } from '@deepseek-ai/cordis'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type { SessionBinding } from '@deepseek-ai/dsh-api-session-controller/client'
@@ -37,7 +37,7 @@ import { ChatView } from './chat/ChatView.tsx'
 import { ChatFlow } from './chat/ChatFlow.tsx'
 import { registerChatNodeRenderers } from './chat/register-node-renderers.ts'
 import { UserContent } from './chat/UserContent.tsx'
-import { ActivityPill, UsagePill } from './chat/StatsPills.tsx'
+import { ActivityPill, SessionStatsPill, UsagePill } from './chat/StatsPills.tsx'
 import { registerConversationNodes } from './conversation-nodes/register.ts'
 import { registerFenceLayers } from './fence/register.ts'
 import { QuotaNoticeHost } from './chat/QuotaNoticeHost.tsx'
@@ -87,8 +87,9 @@ export const inject = [
 /**
  * Mount all Chat-owned contributions.
  * @param ctx - Client root context.
+ * @param config - Profile choice for composer statistics.
  */
-export function apply(ctx: Context): void {
+export function apply(ctx: Context, config: { groupStatistics?: Volatile<boolean | undefined> } = {}): void {
   const quotaNotice = createSnapshotStore<QuotaNoticeState | null>(null)
   let quotaNoticeSeq = 0
   // Each hold is its own token, so a release can only drop the hold it was
@@ -357,9 +358,14 @@ export function apply(ctx: Context): void {
     }),
   }, QuotaNoticeHost))
 
-  // One dock entry per pill, so a plugin replaces or adds a single pill by id.
   const statPillInject = () => ({ hooks: { performanceUsage } })
   ctx.slots.inject('conversation.composer.dock', function* () {
+    if (config.groupStatistics?.get()) {
+      yield ctx.slots.register({
+        name: 'conversation.composer.dock', id: 'statistics', order: 0, locale: NS, inject: statPillInject,
+      }, SessionStatsPill)
+      return
+    }
     yield ctx.slots.register({
       name: 'conversation.composer.dock', id: 'activity', order: 0, locale: NS, inject: statPillInject,
     }, ActivityPill)

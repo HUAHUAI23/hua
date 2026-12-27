@@ -8,7 +8,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {
   ConversationSessionHeaderSlotProps, ConversationSessionSlotProps, ConversationViewActionsOwnerProps,
 } from '../contract/slots.ts'
-import { resolveActiveView } from '../view-selection.ts'
+import { resolveActiveView, TRAJECTORY_VIEW_ID } from '../view-selection.ts'
 import { FIXED_VIEW_ID } from '../view-pins.ts'
 import { DefaultConversationViews } from './DefaultConversationViews.tsx'
 import css from './ConversationRoot.module.css'
@@ -108,13 +108,16 @@ function equalBreadcrumbs(left: readonly Breadcrumb[], right: readonly Breadcrum
  * @returns Session navigation controls, with title and tabs after conversation starts.
  */
 export function ConversationSessionHeader({
-  sessionId, hideChrome, useSessions, useConversationViews, useStore,
+  sessionId, hideChrome, useSessions, useConversationViews, useStore, trajectoryInMenu,
   renderSlot, renderFactorySlot, open, useContextMenu, selectView, setPinned, t, useEntryPins, useEntryActions,
 }: ConversationSessionHeaderProps) {
   const { getTriggerProps } = useContextMenu()
-  const tabs = useConversationViews(value => value)
+  const views = useConversationViews(value => value)
   const selectedId = useStore(s => s.view)
-  const active = resolveActiveView(tabs, selectedId)
+  const active = resolveActiveView(views, selectedId)
+  const tabs = useMemo(() => trajectoryInMenu ? views.filter(view => view.id !== TRAJECTORY_VIEW_ID) : views, [trajectoryInMenu, views])
+  const alternateId = active?.id === TRAJECTORY_VIEW_ID ? FIXED_VIEW_ID : TRAJECTORY_VIEW_ID
+  const alternate = trajectoryInMenu && views.find(view => view.id === alternateId)
   const ancestry = useSessions(s => deriveAncestry(s, sessionId), equalBreadcrumbs)
   const unpinned = useEntryPins(ids => ids)
   const hasEntryActions = useEntryActions(registered => registered)
@@ -218,7 +221,10 @@ export function ConversationSessionHeader({
             <div className={css.headerUtilities}>
               {renderSlot('conversation.session.header.utilities', {})}
               {renderFactorySlot('contextMenu.button', {
-                target: { kind: 'sessionHeader', value: { sessionId } },
+                target: { kind: 'sessionHeader', value: {
+                  sessionId,
+                  ...(alternate && { switchView: { label: alternate.label, run: () => { selectView(alternate.id) } } }),
+                } },
                 label: t('header.more'), size: 'sm',
               })}
             </div>

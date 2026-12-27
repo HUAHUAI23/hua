@@ -2,7 +2,7 @@
 import {
   useCallback, useEffect, useId, useMemo, useRef, useState, type AnimationEvent, type DragEvent, type FocusEvent, type ReactNode,
 } from 'react'
-import { IconDragHandleOutlineRegular, isBehindModal, observeComposition, useRowDragPreview } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconDragHandleOutlineRegular, isBehindModal, observeComposition, useRowDragPreview } from '@deepseek-ai/dsh-client-ui-primitives/client'
 // Type-only: the `useMediaQuery` standard prop merge.
 import type {} from '@deepseek-ai/dsh-client-ui-responsive/client'
 import { panelElementId, toggleElementId } from './element-ids.ts'
@@ -252,6 +252,7 @@ export function SessionPanel({
   [rendered, dismissOverlay])
   useOverlayDismissal(panel, presentation === 'overlay', toggleElementId(sessionId), dismissOverlay)
   const focus = useFocusReturn(presentation === 'hidden', toggleElementId(sessionId))
+  const [environmentOpen, setEnvironmentOpen] = useState(false)
   const reorder = useSectionReorder(moveSection)
   const endMotion = useCallback((event: AnimationEvent<HTMLElement>): void => {
     // Rows animate too, and their events bubble; only the panel's own animation ends its entrance or exit.
@@ -291,7 +292,15 @@ export function SessionPanel({
                 {...reorder.section(section.id)}
               >
                 <div className={css.head} {...reorder.head(section.id)}>
-                  <h2 id={titleId} className={css.title}>{section.label}</h2>
+                  <h2 id={titleId} className={css.title}>
+                    {section.id === ENVIRONMENT_SECTION_ID ? (
+                      <button type="button" className={css.disclosure} aria-expanded={environmentOpen}
+                        onClick={() => { setEnvironmentOpen(value => !value) }}>
+                        {environmentOpen ? <IconChevronDownOutlineRegular size={14} /> : <IconChevronRightOutlineRegular size={14} />}
+                        {section.label}
+                      </button>
+                    ) : section.label}
+                  </h2>
                   <div className={css.actions}>
                     {renderSlot('conversation.session.panel.section.actions', {}, { entryKey: section.id })}
                   </div>
@@ -301,7 +310,7 @@ export function SessionPanel({
                     </span>
                   )}
                 </div>
-                <div className={css.body}>
+                <div className={css.body} hidden={section.id === ENVIRONMENT_SECTION_ID && !environmentOpen}>
                   {renderSlot('conversation.session.panel.section', owner, { only: section.id })}
                 </div>
               </section>

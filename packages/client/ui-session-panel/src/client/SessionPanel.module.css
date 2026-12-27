@@ -247,6 +247,21 @@
   white-space: nowrap;
 }
 
+.disclosure {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  padding: 2px 0;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.body[hidden] { display: none; }
+
 /* Takes what the title leaves and clips first, so long progress never squeezes the title. */
 .actions {
   display: inline-flex;

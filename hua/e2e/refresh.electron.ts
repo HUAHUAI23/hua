@@ -32,6 +32,19 @@ test('侧栏保留创作入口，亮暗主题下会话可收起并从图标栏�
     const heading = page.getByText('最近会话', { exact: true })
     await expect(title).toBeVisible()
     await expect(heading).toBeVisible()
+    await expect(page.locator('[data-hua-brand]')).toHaveText('hua')
+    await expect(page.getByRole('tab', { name: '轨迹' })).toHaveCount(0)
+    const environment = button('环境')
+    await expect(environment).toHaveAttribute('aria-expanded', 'false')
+    await environment.click()
+    await expect(environment).toHaveAttribute('aria-expanded', 'true')
+    await environment.click()
+    await button('更多操作').click()
+    await page.getByRole('menuitem', { name: '轨迹' }).click()
+    await expect(page.getByRole('toolbar', { name: '轨迹工具栏' })).toBeVisible()
+    await button('更多操作').click()
+    await page.getByRole('menuitem', { name: '对话' }).click()
+    await expect(input).toBeVisible()
     await expect.poll(async () => {
       const [label, text] = await Promise.all([heading.boundingBox(), title.boundingBox()])
       return label && text ? Math.abs(text.x - label.x) : Infinity
@@ -52,6 +65,14 @@ test('侧栏保留创作入口，亮暗主题下会话可收起并从图标栏�
       const bubble = page.locator('[data-message-bubble]')
       await expect(bubble).toHaveCount(1)
       await expect(bubble).toHaveText(prompt)
+      await expect(page.locator('[data-composer-stat]')).toHaveCount(1)
+      await button('会话统计').click()
+      const stats = page.getByRole('dialog', { name: '会话统计' })
+      await expect(stats).toContainText('Token 用量')
+      await expect(stats).toContainText('缓存命中')
+      await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`statistics-${mode}.png`) })
+      await page.keyboard.press('Escape')
+      await expect(stats).toHaveCount(0)
       await expect(bubble).toHaveCSS('background-color', dark ? 'rgb(59, 57, 51)' : 'rgb(238, 235, 227)')
     }
     await expect(page.locator('[data-sidebar-workspace-header]')).toContainText('最近会话')
@@ -108,6 +129,7 @@ test('创作页、画布首页和账号在亮暗主题下保留主操作', async
         await button('深色').click()
       }
       await expect(settings.getByRole('button', { name: '通用', exact: true })).toBeVisible()
+      await expect(settings.getByText(/^当前版本：/u)).toBeAttached()
       await shot('general')
       await button('助手').click()
       await expect(settings.getByRole('heading', { name: '会话偏好' })).toBeVisible()
@@ -127,7 +149,53 @@ test('创作页、画布首页和账号在亮暗主题下保留主操作', async
       await panels.getByRole('button', { name: '资产' }).click()
       await expect(page.getByTestId('hua-assets-board')).toBeVisible()
       await expect(page.getByTestId('hua-assets-loading')).toHaveCount(0)
+      await expect(page.getByTestId('hua-assets-no-scope')).toBeVisible()
+      await expect(page.getByTestId('hua-assets-board').getByRole('button')).toHaveCount(0)
       await shot('assets')
     }
+  })
+})
+
+test('独立画布可新建资产、作品和文档，弹窗可用 Escape 返回', async () => {
+  await withApp(async ({ page, openCanvas, openDocumentsPanel, resizeWindow }) => {
+    await resizeWindow(1440, 900)
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    await button('Settings').click()
+    await button('General').click()
+    await button('English').click()
+    await page.getByRole('menuitem', { name: '中文' }).click()
+    await page.keyboard.press('Escape')
+    await openCanvas()
+    await expect(page.getByTestId('canvas-compose')).toHaveCount(0)
+    const panels = page.getByRole('navigation', { name: '全局面板' })
+    const shot = async (name: string) => {
+      await page.mouse.move(1, 1)
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme })
+        await expect(page.locator('body')).toHaveCSS('background-color',
+          colorScheme === 'dark' ? 'rgb(37, 36, 33)' : 'rgb(250, 249, 246)')
+        await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`${name}-${colorScheme}.png`) })
+      }
+    }
+    const dismiss = async (testId: string, name: string) => {
+      const dialog = page.getByTestId(testId)
+      await expect(dialog).toBeVisible()
+      await shot(name)
+      await page.keyboard.press('Escape')
+      await expect(dialog).toHaveCount(0)
+    }
+    await panels.getByRole('button', { name: '资产', exact: true }).click()
+    await expect(page.getByTestId('hua-assets-empty')).toBeVisible()
+    await shot('library')
+    await button('新建资产').click()
+    await dismiss('hua-assets-form-dialog', 'new-asset')
+    await panels.getByRole('button', { name: '文字创作', exact: true }).click()
+    await page.getByTestId('playbooks-new-script-button').click()
+    await dismiss('create-script-modal', 'new-script')
+    await openDocumentsPanel()
+    await expect(page.getByTestId('documents-list-empty')).toBeVisible()
+    await shot('documents')
+    await button('新建文档').click()
+    await dismiss('create-document-modal', 'new-document')
   })
 })

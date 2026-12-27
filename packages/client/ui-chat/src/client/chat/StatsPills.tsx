@@ -1,9 +1,4 @@
-// Composer statistics pills, each its own 'conversation.composer.dock' list
-// entry (activity, usage) so a plugin can replace or add one pill by id.
-// Compact keeps speed and cache hit as plain readings; Detailed adds counts,
-// token totals, and click-open dialogs. Settled-node identity prevents
-// stream-delta updates from rerendering the pills.
-
+/** Session performance and billing, displayed together or as separate dock entries. */
 import { memo, useMemo, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { IconDatabaseOutlineRegular, IconGaugeOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -130,7 +125,7 @@ export interface StatPillProps extends InjectFace<PerformanceUsageInjected> {
 }
 
 /** Dock entry id carried as `data-composer-stat` on each pill. */
-type StatId = 'activity' | 'usage'
+type StatId = 'activity' | 'usage' | 'statistics'
 
 interface PillContent {
   stat: StatId
@@ -200,7 +195,7 @@ function PlainPill({ stat, icon, label, text }: PillContent) {
  */
 function DialogPill({ stat, icon, label, text, title, titleValue, children }: PillContent & {
   title: string
-  titleValue?: string
+  titleValue?: string | undefined
   children: ReactNode
 }) {
   const { open, setOpen, rootRef, panelRef, anchorName } = useStatDialog()
@@ -263,32 +258,7 @@ export const ActivityPill = memo(function ActivityPill({ useChat, useProjection,
   return (
     // The counts head the dialog, so a cut-off reading stays complete once the dialog opens.
     <DialogPill {...content} title={t('stats.dialog.title')} titleValue={counts}>
-      <dl className={dialogCss.details} data-session-stats-details>
-        {stats.llmMs > 0 && (
-          <>
-            <dt>{t('stats.dialog.llmTime')}</dt>
-            <dd>{formatDuration(stats.llmMs, t)}</dd>
-          </>
-        )}
-        {stats.toolMs > 0 && (
-          <>
-            <dt>{t('stats.dialog.toolTime')}</dt>
-            <dd>{formatDuration(stats.toolMs, t)}</dd>
-          </>
-        )}
-        {stats.ttftSteps > 0 && (
-          <>
-            <dt>{t('stats.dialog.ttft')}</dt>
-            <dd>{formatDuration(stats.ttftMs / stats.ttftSteps, t)}</dd>
-          </>
-        )}
-        {speed !== null && (
-          <>
-            <dt>{t('stats.dialog.speed')}</dt>
-            <dd>{speed}</dd>
-          </>
-        )}
-      </dl>
+      <TimingRows stats={stats} speed={speed} t={t} />
     </DialogPill>
   )
 })
@@ -317,32 +287,99 @@ export const UsagePill = memo(function UsagePill({ useProjection, usePerformance
       title={t('stats.dialog.usageTitle')}
       titleValue={exactCount(total, t)}
     >
-      {/* jscpd:ignore-start -- the session-total bucket rows deliberately mirror
-          TurnUsagePanel's per-turn dl: same skin, different data contract (the
-          buckets are always present here; per-turn fields are optional). A
-          session that never wrote cache drops the row, as the per-turn panel
-          drops its absent fields. */}
-      <dl className={dialogCss.details} data-session-stats-usage>
-        {cacheHit !== null && (
-          <>
-            <dt>{t('message.turnUsage.cacheHit')}</dt>
-            <dd>{`${cacheHit}%`}</dd>
-          </>
-        )}
-        <dt>{t('message.turnUsage.input')}</dt>
-        <dd>{exactCount(usage.uncachedInputTokens, t)}</dd>
-        <dt>{t('message.turnUsage.cacheRead')}</dt>
-        <dd>{exactCount(usage.cacheReadTokens, t)}</dd>
-        {usage.cacheWriteTokens !== 0 && (
-          <>
-            <dt>{t('message.turnUsage.cacheWrite')}</dt>
-            <dd>{exactCount(usage.cacheWriteTokens, t)}</dd>
-          </>
-        )}
-        <dt>{t('message.turnUsage.output')}</dt>
-        <dd>{exactCount(usage.outputTokens, t)}</dd>
-      </dl>
-      {/* jscpd:ignore-end */}
+      <TokenRows usage={usage} cacheHit={cacheHit} t={t} />
+    </DialogPill>
+  )
+})
+
+function TimingRows({ stats, speed, t }: { stats: WindowStats; speed: string | null; t: Translate }) {
+  return (
+    <dl className={dialogCss.details} data-session-stats-details>
+      {stats.llmMs > 0 && (
+        <>
+          <dt>{t('stats.dialog.llmTime')}</dt>
+          <dd>{formatDuration(stats.llmMs, t)}</dd>
+        </>
+      )}
+      {stats.toolMs > 0 && (
+        <>
+          <dt>{t('stats.dialog.toolTime')}</dt>
+          <dd>{formatDuration(stats.toolMs, t)}</dd>
+        </>
+      )}
+      {stats.ttftSteps > 0 && (
+        <>
+          <dt>{t('stats.dialog.ttft')}</dt>
+          <dd>{formatDuration(stats.ttftMs / stats.ttftSteps, t)}</dd>
+        </>
+      )}
+      {speed !== null && (
+        <>
+          <dt>{t('stats.dialog.speed')}</dt>
+          <dd>{speed}</dd>
+        </>
+      )}
+    </dl>
+  )
+}
+
+function TokenRows({ usage, cacheHit, t }: { usage: TokenUsageProjection; cacheHit: string | null; t: Translate }) {
+  return (
+    <dl className={dialogCss.details} data-session-stats-usage>
+      {cacheHit !== null && (
+        <>
+          <dt>{t('message.turnUsage.cacheHit')}</dt>
+          <dd>{`${cacheHit}%`}</dd>
+        </>
+      )}
+      <dt>{t('message.turnUsage.input')}</dt>
+      <dd>{exactCount(usage.uncachedInputTokens, t)}</dd>
+      <dt>{t('message.turnUsage.cacheRead')}</dt>
+      <dd>{exactCount(usage.cacheReadTokens, t)}</dd>
+      {usage.cacheWriteTokens !== 0 && (
+        <>
+          <dt>{t('message.turnUsage.cacheWrite')}</dt>
+          <dd>{exactCount(usage.cacheWriteTokens, t)}</dd>
+        </>
+      )}
+      <dt>{t('message.turnUsage.output')}</dt>
+      <dd>{exactCount(usage.outputTokens, t)}</dd>
+    </dl>
+  )
+}
+
+/** One dock entry for the session statistics, including sessions with only billing or only timing data. */
+export const SessionStatsPill = memo(function SessionStatsPill({ useChat, useProjection, usePerformanceUsage, t }: StatPillProps) {
+  const stats = useSessionStats(useChat, useProjection)
+  const usage = useProjection('tokenUsage')
+  const compact = usePerformanceUsage(mode => mode === 'compact')
+  const total = usage ? billedInputTokens(usage) + usage.outputTokens : 0
+  const speed = stats.decodeMs > 0 ? decodeSpeed(stats, t) : null
+  const cacheHit = usage && total > 0 ? cacheHitPercent(usage) : null
+  if (compact ? speed === null && cacheHit === null : stats.steps === 0 && total === 0) return null
+  const title = t('stats.dialog.title')
+  const counts = t('stats.counts', { turns: stats.turns, steps: stats.steps })
+  return (
+    <DialogPill stat="statistics" icon={<IconGaugeOutlineRegular />} {...reading(title, null)}
+      title={title} titleValue={compact || !stats.steps ? undefined : counts}>
+      {compact ? (
+        <dl className={dialogCss.details}>
+          {speed && <><dt>{t('stats.dialog.speed')}</dt><dd>{speed}</dd></>}
+          {cacheHit !== null && <><dt>{t('message.turnUsage.cacheHit')}</dt><dd>{cacheHit}%</dd></>}
+        </dl>
+      ) : (
+        <>
+          {stats.steps > 0 && <TimingRows stats={stats} speed={speed} t={t} />}
+          {usage && total > 0 && <>
+            <div className={dialogCss.title}>
+              <span>{t('stats.dialog.usageTitle')}</span>
+              <span className={dialogCss.titleValue}>{exactCount(total, t)}</span>
+            </div>
+            <div className={dialogCss.titleRule} aria-hidden />
+            <TokenRows usage={usage} cacheHit={cacheHit} t={t} />
+          </>}
+        </>
+      )}
     </DialogPill>
   )
 })

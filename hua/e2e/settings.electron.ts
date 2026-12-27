@@ -38,6 +38,7 @@ test('设置按用途分组，切换主题和模型分类后返回原会话', as
       await expect(settings.locator('[data-capability]')).toHaveCount(2)
       await expect(settings.locator('[data-capability="image"]')).toBeVisible()
       await expect(settings.locator('[data-capability="video"]')).toBeVisible()
+      await expect(settings.getByText(/登录后查看会员与额度/u)).toHaveCount(1)
       await shot(`generation-${mode}`)
     }
     await resizeWindow(1024, 720)

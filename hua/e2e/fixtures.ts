@@ -260,7 +260,7 @@ function workspace(
       }
       return await response.json() as PreparedEpisodeSections
     },
-    /** Create a two-episode script plus the storyboard of episode 1 on a canvas. Needs `asyncProviders`. */
+    /** Create a two-episode script plus the storyboard of episode 1 on the specified canvas or a new project canvas. Needs `asyncProviders`. */
     async prepareEpisode(canvasId?: string): Promise<PreparedEpisode> {
       const { port, token } = JSON.parse(await readFile(join(home, 'e2e-control.json'), 'utf8')) as { port: number; token: string }
       const response = await fetch(`http://127.0.0.1:${String(port)}/prepare-episode`, {

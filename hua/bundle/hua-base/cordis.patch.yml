@@ -7,6 +7,14 @@
   config:
     compactSidebar: true
 
+- id: ui-chat
+  config:
+    groupStatistics: true
+
+- id: ui-conversation
+  config:
+    trajectoryInMenu: true
+
 - id: ui-settings-general
   config:
     pageSections:
