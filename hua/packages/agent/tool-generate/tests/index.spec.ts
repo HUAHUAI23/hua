@@ -633,13 +633,16 @@ it('writes only the missing version for the latest failed run without starting a
 })
 
 it('prices the persisted manual draft and retries the original task only after approval', async () => {
-  const { task, invokeTool, approve, retry, create, nodes } = await manualTasks()
+  const { ctx, task, invokeTool, approve, retry, create, nodes } = await manualTasks()
   nodes[0] = { ...nodes[0]!, data: { ...image, prompt: 'later edits' } }
   retry.mockReturnValue({ ...task, status: 'queued', statusVersion: 3 })
   const result = await invokeTool('retry_task', { taskId })
   expect(result).toMatchObject({ concludesTurn: true, value: { taskId, status: 'queued', statusVersion: 3 } })
   expect(approve).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: 'retry_task' }), task.estimate)
-  expect(retry).toHaveBeenCalledExactlyOnceWith(taskId)
+  expect(retry).toHaveBeenCalledExactlyOnceWith(taskId, { approval: {
+    initiator: { author: 'agent', sessionId, callId }, estimate: task.estimate,
+    digest: taskApprovalDigest(task.draft, ctx.generation.validate(task.draft), task.estimate, task.source),
+  } })
   expect(create).not.toHaveBeenCalled()
   expect(JSON.stringify(result)).not.toContain('private')
 })

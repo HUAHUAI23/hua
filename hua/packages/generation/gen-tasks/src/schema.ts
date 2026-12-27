@@ -109,6 +109,14 @@ export const GEN_TASK_MIGRATIONS: readonly ModuleMigration[] = [{
       ALTER TABLE gen_tasks ADD COLUMN cloud_cancel_requested_at INTEGER;
     `)
   },
+}, {
+  version: 7,
+  up(db) {
+    db.exec(`
+      ALTER TABLE gen_tasks ADD COLUMN retry_approval_json TEXT CHECK(retry_approval_json IS NULL OR json_valid(retry_approval_json));
+      ALTER TABLE gen_task_attempts ADD COLUMN retry_approval_json TEXT CHECK(retry_approval_json IS NULL OR json_valid(retry_approval_json));
+    `)
+  },
 }]
 
 /** SQLite schema for the TSK-owned local execution queue. */

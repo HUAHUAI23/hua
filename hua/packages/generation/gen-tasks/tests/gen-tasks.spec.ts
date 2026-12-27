@@ -216,6 +216,27 @@ describe('@hua/gen-tasks', () => {
     },
   )
 
+  it('restores the retry quote and rechecks its price before resubmitting a manual task', async () => {
+    const submit = vi.fn<GenTaskDependencies['submit']>().mockRejectedValueOnce(new GenerationError('rejected', 'HUA_GEN_PROVIDER_FAILED'))
+    const { service, deps, env } = await fixture(submit)
+    const { draft, origin: { initiator } } = agentInput('retry-session')
+    const { id } = service.create({ draft, origin, source: 'byok', idempotencyKey: 'manual' })
+    await vi.waitFor(() => { expect(service.get(id)?.status).toBe('failed') })
+    const estimate = { amount: 2, currency: 'USD', metrics: {} }
+    const digest = genTasksPlugin.taskApprovalDigest(draft, validate(draft), estimate, 'byok')
+    service.retry(id, { approval: { initiator, estimate, digest } })
+    service.dispose()
+    expect(env.database.read(db => genTasksPlugin.readTaskReservations(db, initiator.sessionId))).toEqual([
+      { callId: initiator.callId, amount: 2, currency: 'USD', chargeRef: `generation:${id}:2:charge` },
+    ])
+    const recovered = new GenTasksService({ ...deps, createToken: () => 'retry-token', estimate: () => ({ ...estimate, amount: 3 }) })
+    try {
+      expect(recovered.get(id)).toMatchObject({ origin, retryInitiator: initiator, estimate })
+      await vi.waitFor(() => { expect(recovered.get(id)?.errorCode).toBe('HUA_TASK_APPROVAL_REQUIRED') })
+      expect(submit).toHaveBeenCalledOnce()
+    } finally { recovered.dispose() }
+  })
+
   it('rejects a different approval at creation and stops a price change during route resolution', async () => {
     const { deps, service: base } = await fixture()
     base.dispose()

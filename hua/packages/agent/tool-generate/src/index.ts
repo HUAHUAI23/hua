@@ -443,10 +443,15 @@ function registerRetry(ctx: Context) {
       if (!current || !sameQuote(initial, current) || !await refreshBudget(exec, current.estimate)) throw approvalChanged()
       exec.signal.throwIfAborted()
       const task = failedTask(ctx, args.taskId, exec)
-      if (task.statusVersion !== initial.statusVersion || task.source !== initial.source ||
-        inputDigest(task.draft, ctx.generation.validate(task.draft), task.source) !== initial.digest) throw approvalChanged()
+      const validated = ctx.generation.validate(task.draft)
+      if (!exec.agent || task.statusVersion !== initial.statusVersion || task.source !== initial.source ||
+        inputDigest(task.draft, validated, task.source) !== initial.digest) throw approvalChanged()
+      const estimate = taskQuote(initial.estimate, current.estimate)
       try {
-        const updated = ctx.genTasks.retry(task.id)
+        const updated = ctx.genTasks.retry(task.id, { approval: {
+          initiator: { author: 'agent', sessionId: exec.agent.session.id, callId: exec.callId },
+          estimate, digest: taskApprovalDigest(task.draft, validated, estimate, task.source),
+        } })
         exec.concludeTurn()
         return { taskId: updated.id, status: updated.status, statusVersion: updated.statusVersion }
       } catch (cause) {

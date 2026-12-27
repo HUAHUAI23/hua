@@ -604,11 +604,13 @@ it('restores the original running task until cancellation is confirmed and notif
   after.expectRemaining(1)
 })
 
-it('retries a failed canvas submission on the same queue record after a fresh approval', async () => {
+it('reserves and settles an approved retry of a manual task against the retrying session', async () => {
   const fake = provider()
+  const receipt = Promise.withResolvers<Awaited<ReturnType<typeof fake.poll>>>()
+  fake.poll.mockReturnValue(receipt.promise)
   fake.submit.mockRejectedValueOnce(new GenerationError('rejected', 'HUA_GEN_PROVIDER_FAILED'))
-    .mockResolvedValueOnce({ status: 'running', providerTaskId: 'remote', retryAfterMs: 60_000 })
-  const { ctx, invoke, ask, a, agent } = await scene(fake)
+    .mockResolvedValueOnce({ status: 'running', providerTaskId: 'remote' })
+  const { ctx, invoke, ask, a, b, agent, usage, expectRemaining } = await scene(fake, 0.042)
   agent.session.append('turn/start', { turn: 1 })
   const canvasId = ctx.canvas.canvasForSession(sessionId)
   assert.isDefined(canvasId)
@@ -623,6 +625,19 @@ it('retries a failed canvas submission on the same queue record after a fresh ap
   await vi.waitFor(() => { expect(ctx.genTasks.list()).toMatchObject([{ id: taskId, status: 'running', attempt: 2 }]) })
   expect(await invoke('retry_task', { taskId }, 'duplicate')).toMatchObject({ isError: true })
   expect(ask).toHaveBeenCalledOnce()
+  expect(await invoke('generate_image', { nodeId: b }, 'while-running')).toMatchObject(budgetDenied)
+  expect(ctx.huaDb.read(db => tasks.readTaskReservations(db, sessionId))).toEqual([
+    { callId: 'retry', amount: 0.042, currency: 'USD', chargeRef: `generation:${taskId}:2:charge` },
+  ])
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+  const { id: mediaObjectId } = await ctx.mediaStore.importStream(ReadableStream.from([bytes]), { purpose: 'generation_output' })
+  receipt.resolve({ status: 'succeeded', providerTaskId: 'remote', outputs: [{ mediaObjectId }], usage: { images: 1, actualAmount: 0.025 } })
+  await vi.waitFor(() => { expect(ctx.genTasks.get(taskId)?.status).toBe('succeeded') })
+  expect(ctx.huaDb.read(db => tasks.readTaskReservations(db, sessionId))).toEqual([])
+  expect(usage().filter(group => group.currency === 'USD')).toMatchObject([{ calls: 1, costRef: 0.025 }])
+  expectRemaining(0.017)
+  expect(await invoke('generate_image', { nodeId: b }, 'after-settlement')).toMatchObject(budgetDenied)
+  expect(ask).toHaveBeenCalledTimes(3)
   expect(fake.submit).toHaveBeenCalledTimes(2)
 })
 
