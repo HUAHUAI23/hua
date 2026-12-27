@@ -105,6 +105,8 @@ let windowsLanguage: string | undefined = readDesktopLocaleCache(app.getPath('us
  * failure while tearing down a ready backend still reads as `running`.
  */
 let backendReady = false
+/** A temporary window for a keychain prompt or recovery does not complete startup. */
+let startupComplete = false
 let showRecovery: (options: Electron.MessageBoxOptions, error: unknown) =>
 Promise<Electron.MessageBoxReturnValue | 'restored' | 'installing'> = options => dialog.showMessageBox(options)
 let resumeRecovery: (() => Promise<void>) | undefined
@@ -189,7 +191,7 @@ function persistCrashReport(error: unknown, source: CrashReportSource): Promise<
   const input: CrashReportInput = {
     operationHistoryPlanned: !shuttingDown && !operationReportsStopping,
     source,
-    phase: backendReady ? 'running' : 'startup',
+    phase: startupComplete && backendReady ? 'running' : 'startup',
     error,
     ...(error instanceof DesktopHostFatalError && error.diagnostic !== undefined ? { hostDiagnostic: error.diagnostic } : {}),
     rendererConsole: rendererConsole.snapshot(),
@@ -1650,6 +1652,7 @@ async function main(): Promise<void> {
     if (process.platform === 'win32') window.setBackgroundColor(chromeFallbackFill())
     if (activate) window.show()
     else window.showInactive()
+    startupComplete = true
     noteApplicationWindowShown()
     const wasInWorkspace = enteredWorkspace
     enteredWorkspace = true
@@ -1711,6 +1714,7 @@ async function main(): Promise<void> {
         },
         skip: enterWorkspace,
       }, { byokOnly: brand.byokOnly, keyAvailable })
+      startupComplete = true
       noteApplicationWindowShown()
       const window = welcomeWindow
       if (accountEnabled) window.once('closed', () => {
@@ -1885,8 +1889,9 @@ async function main(): Promise<void> {
   showRecovery = async (original, error) => {
     const parent = currentDialogWindow()
     const repeated = launch.kind === 'pending' && launch.launches >= 2
-    if ((backendReady && !repeated) || !parent || parent.isDestroyed()) return dialog.showMessageBox(original)
+    if ((startupComplete && backendReady && !repeated) || !parent || parent.isDestroyed()) return dialog.showMessageBox(original)
     parent.show()
+    noteApplicationWindowShown()
     parent.focus()
     const messages = locale.messages
     const failure = error instanceof DesktopHostFatalError ? error : undefined

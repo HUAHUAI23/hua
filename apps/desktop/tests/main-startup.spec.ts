@@ -540,6 +540,20 @@ describe('desktop main startup', () => {
     expect(harness.ipcOn).not.toHaveBeenCalledWith(type, expect.any(Function))
   })
 
+  async function expectStorageProbeReply(processHost: typeof harness.hosts[number]) {
+    const child = { connected: true, send: vi.fn(() => true), kill: vi.fn(() => true) }
+    const host = { stopping: () => false, fail: vi.fn() }
+    const requestId = '5f0c2a43-5d0e-4c8e-9d0b-0b7e8f0f4a11'
+    const type = 'hua-safe-storage'
+    const channels = processHost.options.channels
+    expect(channels?.some(channel => channel.attach(child, host)({ type, requestId, request: { op: 'probe' } }))).toBe(true)
+    await vi.waitFor(() => {
+      expect(child.send).toHaveBeenCalledWith({
+        type, requestId, result: { op: 'error', name: 'SafeStorageError', code: 'SAFE_STORAGE_UNAVAILABLE' },
+      }, expect.any(Function))
+    })
+  }
+
   it('shows the starting main window before a keychain request that precedes every product window', async () => {
     await import('../src/main.ts')
     await harness.preparing.promise
@@ -547,17 +561,7 @@ describe('desktop main startup', () => {
     await harness.hostStarted.promise
     const window = harness.windows[0]!
     expect(window.show).not.toHaveBeenCalled()
-    const child = { connected: true, send: vi.fn(() => true), kill: vi.fn(() => true) }
-    const host = { stopping: () => false, fail: vi.fn() }
-    const requestId = '5f0c2a43-5d0e-4c8e-9d0b-0b7e8f0f4a11'
-    const type = 'hua-safe-storage'
-    const channels = harness.hosts[0]!.options.channels
-    expect(channels?.some(channel => channel.attach(child, host)({ type, requestId, request: { op: 'probe' } }))).toBe(true)
-    await vi.waitFor(() => {
-      expect(child.send).toHaveBeenCalledWith({
-        type, requestId, result: { op: 'error', name: 'SafeStorageError', code: 'SAFE_STORAGE_UNAVAILABLE' },
-      }, expect.any(Function))
-    })
+    await expectStorageProbeReply(harness.hosts[0]!)
     expect(window.show).toHaveBeenCalledOnce()
   })
 
@@ -2822,7 +2826,7 @@ describe('desktop main startup', () => {
     })
   })
 
-  it('passes a confirmed local backup only to the replacement Host', async () => {
+  it('passes the backup only to the replacement Host and answers its keychain request before ready', async () => {
     const backups = join(harness.app.getPath('userData'), 'backups')
     const file = join(backups, 'pre-update-1-2.db')
     mkdirSync(backups)
@@ -2844,6 +2848,7 @@ describe('desktop main startup', () => {
     const replacement = harness.hosts[1]!
     expect(replacement.options.restoreBackup).toBe(file)
     expect(host.options.restoreBackup).toBeUndefined()
+    await expectStorageProbeReply(replacement)
     replacement.ready.resolve()
     await vi.waitFor(() => { expect(harness.windows[0]!.urls).toHaveLength(2) })
   })
@@ -3097,7 +3102,7 @@ describe('desktop main startup', () => {
     expect(harness.hosts).toHaveLength(1)
   })
 
-  it('keeps recovery visible when the backend fails during the welcome preference read', async () => {
+  it('offers a repair check when the backend fails during the welcome preference read', async () => {
     const preferences = Promise.withResolvers<Response>()
     await import('../src/main.ts')
     await harness.preparing.promise
@@ -3108,15 +3113,20 @@ describe('desktop main startup', () => {
     const startup = expect(Promise.resolve(invoke(DESKTOP_IPC.boot))).rejects.toThrow('Desktop Host is unavailable')
     host.ready.resolve()
     await vi.waitFor(() => { expect(host.fetch).toHaveBeenCalledOnce() })
+    harness.updateCheck.mockClear()
+    harness.dialog.showMessageBox.mockImplementationOnce(async (options: MessageBoxOptions) => ({
+      response: options.buttons?.indexOf(en.updateCheckTitle) ?? -1,
+    }))
     host.exited.resolve()
     host.options.onFailure!(new Error('backend exited during startup preferences'))
-    await harness.dialogShown.promise
+    await vi.waitFor(() => { expect(harness.updateCheck).toHaveBeenCalledWith(true) })
     preferences.resolve(Response.json({ hasApiKey: true, localePreference: null }))
     await startup
     expect(harness.windows[0]!.urls).not.toContain('http://127.0.0.1:3080/')
     const failureDialog = harness.dialog.showMessageBox.mock.calls[0]![0] as { detail: string }
     expect(failureDialog.detail).toContain('backend exited during startup preferences')
-    expect(harness.windows[0]!.show).not.toHaveBeenCalled()
+    expect(harness.windows[0]!.show).toHaveBeenCalledOnce()
+    expect(vi.mocked(writeCrashReport).mock.calls[0]![1].phase).toBe('startup')
   })
 
   it('waits for a pending child to exit on quit without late window navigation', async () => {
