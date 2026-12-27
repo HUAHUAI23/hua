@@ -75,7 +75,8 @@ export async function smokeDesktopRuntime(
       encryptStringAsync: () => Promise.reject(new Error('Smoke profile has no keychain')),
       decryptStringAsync: () => Promise.reject(new Error('Smoke profile has no keychain')),
     }, process.platform)],
-    environment: hostEnvironment, primaryRuntime: join(resourcesRuntime, 'primary-runtime'),
+    environment: { ...hostEnvironment, DSH_CLIENT_VERSION: runtime.release.version },
+    primaryRuntime: join(resourcesRuntime, 'primary-runtime'),
     packageManager: { pnpm: join(resourcesRuntime, 'primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.mjs'), nodeBin: join(resourcesRuntime, 'bin') },
   })
   let timer: ReturnType<typeof setTimeout> | undefined

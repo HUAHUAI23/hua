@@ -11,16 +11,18 @@ import * as DesktopAuthentication from '@deepseek-ai/dsh-host-authentication-des
 import { load } from 'js-yaml'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { assertOfficeSkillsLoadable, smokeDesktopRuntime } from '../scripts/smoke-runtime.ts'
+import type { DesktopHostProcessOptions } from '../src/host-process.ts'
 import { runtimeFixture } from './runtime-fixture.ts'
 
 const boundary = vi.hoisted(() => ({
-  start: vi.fn<() => Promise<{ url: string; injections: []; authenticationCookie: string }>>(),
+  start: vi.fn<(environment?: NodeJS.ProcessEnv) => Promise<{ url: string; injections: []; authenticationCookie: string }>>(),
   stop: vi.fn(async () => {}),
   run: vi.fn<(_executable: string, _args: string[], _options: { cwd?: string }) => Promise<{ stdout: string; stderr: string }>>(),
 }))
 vi.mock('../src/host-process.ts', () => ({
   DesktopHostProcess: class {
-    start = boundary.start
+    constructor(_node: string, _root: string, _profile: string, private readonly options: DesktopHostProcessOptions) {}
+    start = () => boundary.start(this.options.environment)
     stop = boundary.stop
   },
 }))
@@ -122,7 +124,8 @@ it.each([
   })
   vi.spyOn(console, 'log').mockImplementation(() => {})
   await smokeDesktopRuntime(join(root, 'payload'), process.execPath, { ...runtime, platform, arch },
-    { HUA_ROLE: role, DSH_DESKTOP_UNSIGNED: unsigned }, resources)
+    { HUA_ROLE: role, DSH_DESKTOP_UNSIGNED: unsigned, DSH_CLIENT_VERSION: role === 'CI' ? undefined : '0.0.0' }, resources)
+  expect(boundary.start).toHaveBeenCalledWith(expect.objectContaining({ DSH_CLIENT_VERSION: runtime.release.version }))
   expect(boundary.run).toHaveBeenCalledWith(expect.any(String),
     expect.arrayContaining([expect.stringContaining('client-activation.mjs')]), expect.any(Object))
   expect(requests.map(request => request.path)).toEqual([
