@@ -56,7 +56,7 @@ export function useManuscript({ actions, place, view, reload, paused }: {
   const saved = view?.checkpoints.at(-1)
   const id = saved?.documentId
   const [, setEdits] = useState(0)
-  const [operation, setOperation] = useState<'save' | 'exclusive'>()
+  const [operation, setOperation] = useState<'save' | 'exclusive' | 'retry'>()
   const busy = operation !== undefined
   const [conflict, setConflict] = useState<DocumentId>()
   const [failure, setFailure] = useState<{ readonly id: DocumentId, readonly key: PlaybooksLocaleKey }>()
@@ -140,7 +140,7 @@ export function useManuscript({ actions, place, view, reload, paused }: {
     saved,
     data,
     loading: query.isLoading,
-    busy: busy || (query.isFetching && (!data || query.isPlaceholderData || query.isError)),
+    busy: busy || (query.isFetching && (!data || query.isPlaceholderData)),
     editorLocked: paused || operation === 'exclusive',
     failure: failure && failure.id === id ? failure.key : query.isError ? 'draftError' : undefined,
     text,
@@ -177,9 +177,11 @@ export function useManuscript({ actions, place, view, reload, paused }: {
         void save()
         return
       }
+      if (busy) return
       setFailure(undefined)
+      setOperation('retry')
       reload()
-      void query.refetch()
+      void query.refetch().finally(() => { setOperation(undefined) })
     },
   }
 }

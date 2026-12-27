@@ -873,7 +873,7 @@ describe('位置与资料', () => {
     expect(await screen.findByText('稿件 1')).toBeTruthy()
   })
 
-  it('稿件轮询期间故事资料保持焦点，读取完成后显示助手保存的新稿', async () => {
+  it.each([false, true])('稿件轮询期间故事资料保持焦点，读取完成后显示助手保存的新稿（前次失败 %s）', async failed => {
     const { open, actions, adopt, playbooks, work } = setup()
     await adopt(at.outline)
     const id = playbooks.read(work.id, at.outline).checkpoints[0]!.documentId
@@ -887,7 +887,14 @@ describe('位置与资料', () => {
     fireEvent.change(body, { target: { value: '雾港' } })
     await actions.saveSource(id, '助手新稿', 1)
     const pending = Promise.withResolvers<Awaited<ReturnType<typeof actions.readDraft>>>()
-    const read = vi.spyOn(actions, 'readDraft').mockReturnValueOnce(pending.promise)
+    const read = vi.spyOn(actions, 'readDraft')
+    if (failed) {
+      read.mockRejectedValueOnce(new Error('offline'))
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+      await screen.findByText(zh.draftError)
+      read.mockClear()
+    }
+    read.mockReturnValueOnce(pending.promise)
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
     expect(read).toHaveBeenCalledWith(id)
     expect(body.disabled).toBe(false)
