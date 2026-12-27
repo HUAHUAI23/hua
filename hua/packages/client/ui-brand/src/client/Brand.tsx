@@ -24,7 +24,7 @@ export function HuaBrandName() {
     <span data-hua-brand="" style={{ display: 'flex', alignItems: 'baseline', minWidth: 0 }}>
       Hua{version && (
         <small data-hua-version="" title={version} style={{
-          fontSize: 11, fontWeight: 400, letterSpacing: 0, marginLeft: 6,
+          fontSize: 13, fontWeight: 400, letterSpacing: 0, marginLeft: 6,
           overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
         }}>{version}</small>
       )}
