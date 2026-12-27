@@ -8,6 +8,7 @@ import { SESSION_FORMAT_VERSION, SessionId, SessionLogOffset } from '@deepseek-a
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as kit from '@hua/agent-kit'
 import { CanvasError, type CanvasService } from '@hua/canvas'
+import * as connectionPlugin from '@hua/connections'
 import { FakeConnectionsService } from '@hua/connections'
 import { GenTaskIdSchema, type CanvasEdge, type CanvasNode, type GenTaskStatus } from '@hua/contracts'
 import { openTestDatabase } from '@hua/db'
@@ -36,7 +37,7 @@ const video = {
   params: { durationSeconds: 5, resolution: '720p' }, mediaSlots: {}, mediaView: { versions: [] },
 } satisfies CanvasNode['data']
 
-async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' = 'image') {
+async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' = 'image', realConnections = false) {
   const ctx = new Context()
   const { database, cleanup } = openTestDatabase()
   onTestFinished(async () => {
@@ -90,9 +91,18 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
     if (submitted) submitted = { ...submitted, status: 'cancelled', updatedAt: 2 }
   })
   const resolveSource = vi.fn((): 'byok' | 'cloud' => 'byok')
-  const connections = new FakeConnectionsService()
-  connections.resolveSource = resolveSource
-  ctx.provide('connections', connections)
+  const unset = vi.fn(async () => {})
+  if (realConnections) {
+    ctx.provide('credentials', {
+      set: vi.fn(async () => {}), unset,
+      describe: vi.fn(async () => ({ configured: true, writable: true, source: 'keychain', masked: '••••abcd' })),
+    } as never)
+    await ctx.plugin(connectionPlugin)
+  } else {
+    const connections = new FakeConnectionsService()
+    connections.resolveSource = resolveSource
+    ctx.provide('connections', connections)
+  }
   ctx.provide('genTasks', { create, attachJob, retry, cancel, get: () => submitted, list: () => submitted ? [submitted] : [] })
   await ctx.plugin(flows)
   const registration = ctx.plugin(plugin)
@@ -108,7 +118,7 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
   const invokeTool = (name: string, args: unknown) => executeModelToolFixture(ctx, {
     name, agent, callId, arguments: args, signal: controller.signal,
   })
-  return { ctx, agent, registration, canvases, transact, nodes, edges, derive, canvasForSession, create, attachJob, retry, cancel, approve, removePolicy, controller, invoke, invokeTool, resolveSource }
+  return { ctx, agent, registration, canvases, transact, nodes, edges, derive, canvasForSession, create, attachJob, retry, cancel, approve, removePolicy, controller, invoke, invokeTool, resolveSource, unset }
 }
 
 describe('generate_image', () => {
@@ -734,4 +744,98 @@ it('selects only the requested source and leaves the generation policy in contro
   expect((await invoke()).isError).toBe(true)
   expect(approve).toHaveBeenCalledOnce()
   expect(create).not.toHaveBeenCalled()
+})
+
+async function settingsHost() {
+  const host = await setup('queued', 'image', true)
+  const remote: unknown = host.ctx.get('connectionsRemote')
+  assert(remote instanceof connectionPlugin.ConnectionsRemoteController)
+  return { ...host, remote }
+}
+
+const config = {
+  kind: 'image', upstream: '官方图片', format: 'volcengine-ark', vendor: 'volcengine',
+  models: [], baseUrl: 'https://private.invalid/v1', weight: 3,
+} as const
+
+it('uses settings for vendor discovery, creation and partial edits without accepting credentials', async () => {
+  const { invokeTool, remote } = await settingsHost()
+  expect((await invokeTool('list_vendors', {})).value).toEqual(remote.vendors())
+  for (const extra of [{ secret: 'private' }, { source: 'cloud' }, { id: newConnectionId() }]) {
+    expect((await invokeTool('create_connection', { ...config, ...extra })).isError).toBe(true)
+  }
+  expect(await remote.list()).toEqual([])
+  const created = await invokeTool('create_connection', config)
+  const [view] = await remote.list('image')
+  assert(view)
+  expect(created.value).toMatchObject(view)
+  expect(JSON.stringify(created.value)).toContain('我的连接')
+  expect(JSON.stringify(created)).not.toContain('private.invalid')
+  expect((await invokeTool('list_connections', { kind: 'image' })).value).toEqual([view])
+  const changed = await invokeTool('update_connection', { id: view.id, enabled: false })
+  expect(changed.value).toMatchObject({ ...view, enabled: false })
+  expect((await invokeTool('update_connection', { id: newConnectionId(), enabled: true })).isError).toBe(true)
+  expect(await remote.list()).toEqual([{ ...view, enabled: false }])
+})
+
+it('keeps keys in settings, rejects origin changes and removes the saved credential with the connection', async () => {
+  const { invokeTool, remote, unset, ctx } = await settingsHost()
+  const { id } = await remote.upsert({ ...config, models: [], source: 'byok', secret: 'private-key' })
+  expect((await invokeTool('update_connection', { id, secret: 'replacement' })).isError).toBe(true)
+  const denied = await invokeTool('update_connection', { id, baseUrl: 'https://other.invalid' })
+  expect(denied.isError).toBe(true)
+  expect(JSON.stringify(denied)).toContain('我的连接')
+  expect(ctx.connections.list()[0]?.baseUrl).toBe(config.baseUrl)
+  const updated = await invokeTool('update_connection', { id, weight: 2 })
+  expect(updated.value).toMatchObject({ id, weight: 2, credentialConfigured: true })
+  const list = await invokeTool('list_connections', {})
+  expect(JSON.stringify([updated, list, denied])).not.toMatch(/abcd|private|secretRef|maskedSecret|HUA_CONNECTION_/)
+  vi.spyOn(ctx.connections, 'test').mockResolvedValue({
+    ok: false, outcome: 'auth', status: 401, latencyMs: 12, message: 'private upstream text',
+  })
+  const probe = await invokeTool('test_connection', { id })
+  expect(probe.value).toEqual({ id, ok: false, outcome: 'auth', status: 401, latencyMs: 12 })
+  expect(JSON.stringify(probe)).not.toContain('private')
+  vi.mocked(ctx.connections.test).mockRejectedValue(new Error('private upstream failure'))
+  const failed = await invokeTool('test_connection', { id })
+  expect(failed.isError).toBe(true)
+  expect(JSON.stringify(failed)).not.toContain('private')
+  expect((await invokeTool('remove_connection', { id })).value).toEqual({ id })
+  expect(unset).toHaveBeenCalledOnce()
+  expect(await remote.list()).toEqual([])
+})
+
+it('keeps Host cloud routes read-only', async () => {
+  const { invokeTool, ctx, remote } = await settingsHost()
+  const id = newConnectionId()
+  ctx.connections.registerCloudConnection({ id, kind: 'image', gatewayBaseUrl: 'https://gateway.invalid', models: [image.model] })
+  const before = await remote.list()
+  expect((await invokeTool('update_connection', { id, enabled: false })).isError).toBe(true)
+  expect((await invokeTool('remove_connection', { id })).isError).toBe(true)
+  expect(await remote.list()).toEqual(before)
+})
+
+it('distinguishes missing, free and built-in prices and only changes local overrides', async () => {
+  const { invokeTool, remote, ctx } = await settingsHost()
+  const cloudSource = ctx.connections.sourceFor('llm')
+  const custom = { provider: 'local', model: 'custom' }
+  const builtin = { provider: 'openai', model: 'gpt-4o' }
+  const unit = '每百万 token'
+  expect((await invokeTool('read_model_price', custom)).value).toEqual({
+    ...remote.getModelPrice(custom.provider, custom.model), unit, source: 'missing',
+  })
+  for (const key of [custom, builtin]) {
+    const args = { ...key, currency: 'CNY', input: 0, output: 2, cacheWrite: 1 }
+    expect((await invokeTool('save_model_price', { ...args, output: -1 })).isError).toBe(true)
+    const saved = await invokeTool('save_model_price', args)
+    expect(saved.value).toEqual({ ...remote.getModelPrice(key.provider, key.model), unit, source: 'user' })
+    expect(saved.value).toMatchObject({ effective: { currency: 'CNY', input: 0, output: 2, cacheRead: 0, cacheWrite: 1 } })
+    expect((await invokeTool('list_model_prices', {})).value).toEqual(
+      (await remote.listChatModelPrices()).map(view => ({ ...view, source: view.effective?.source ?? 'missing', unit })),
+    )
+    const removed = await invokeTool('remove_model_price', key)
+    expect(removed.value).toMatchObject(key === custom ? { source: 'missing' } : { source: 'builtin', effective: { currency: 'USD' } })
+  }
+  expect(ctx.connections.listModelPrices()).toEqual([])
+  expect(ctx.connections.sourceFor('llm')).toBe(cloudSource)
 })
