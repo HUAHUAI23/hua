@@ -6,6 +6,7 @@ import { volcengineSeedance20Spec, volcengineSeedreamProSpec } from '@hua/model-
 import { assert, expect, it, onTestFinished, vi } from 'vitest'
 import { Playback, replay } from '../../../../evals/run.ts'
 import { host, route, useCloudQuotes } from '../../presets/tests/host.ts'
+import { planRun } from '../src/plan.ts'
 
 const person = { author: 'person', clientId: 'canvas' } as const
 
@@ -438,3 +439,93 @@ it.each(['spec', 'price version', 'unchanged'] as const)(
     }
   },
 )
+
+it('quotes and runs only selected group members, rejecting invalid subsets before approval', async () => {
+  const { ctx, id, a, b, groupId, note, invoke, create, run } = await setup()
+  const ask = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  for (const args of [{ groupId, memberIds: [] }, { groupId, memberIds: [a, a] }, { groupId, memberIds: [note] },
+    { groupId, memberIds: [groupId] }, { nodeId: a, memberIds: [b] }]) {
+    expect((await invoke(args)).isError).toBe(true)
+  }
+  expect(ask).not.toHaveBeenCalled()
+  const target = { groupId, memberIds: [b] }
+  const result = await invoke(target)
+  expect(result).toMatchObject({ isError: false, value: { nodeCount: 1, groupId } })
+  expect(ask).toHaveBeenCalledOnce()
+  expect(run.mock.calls[0]?.[1]).toEqual(target)
+  expect(create).toHaveBeenCalledOnce()
+  expect(create.mock.calls[0]?.[0].origin.nodeId).toBe(b)
+  const ui = ctx.flows.run(id, target, person)
+  expect(ctx.flows.status(ui.id).nodes.map(node => node.nodeId)).toEqual([b])
+  expect(create.mock.calls[1]?.[0].draft).toEqual(create.mock.calls[0]?.[0].draft)
+})
+
+it('rejects reachable cycles before dispatch even with an endpoint', async () => {
+  const { ctx, id, a, b } = await setup(0, true)
+  ctx.canvas.apply(id, [{ op: 'connect', edge: { kind: 'continuation', source: a, target: b } }], person)
+  const snapshot = ctx.canvas.read(id)
+  const edge = snapshot.edges[0]
+  assert.isDefined(edge)
+  const cyclic = { ...snapshot, edges: [edge, { ...edge, source: b, target: a }] }
+  expect(() => planRun(cyclic, { nodeId: a, until: b }, true)).toThrow('HUA_FLOW_CYCLE_DETECTED')
+})
+
+it.each(['finish', 'cancel', 'edit', 'failure', 'branches'])('approves one downstream run and handles %s', async scenario => {
+  const { ctx, agent, id, a, b, note, invoke, create, run, jobs } = await setup()
+  const { created: { c } } = ctx.canvas.apply(id, [
+    { op: 'add_node', tempId: 'c', node: { nodeType: 'image_generation', title: 'C', model: openAIImageSpec.key, prompt: 'C' } },
+  ], person)
+  assert.isDefined(c)
+  ctx.canvas.apply(id, [
+    { op: 'connect', edge: { kind: 'media', source: a, target: b, targetSlot: 'inputImages' } },
+    { op: 'connect', edge: { kind: 'media', source: a, target: c, targetSlot: 'inputImages' } },
+  ], person)
+  const all = planRun(ctx.canvas.read(id), { nodeId: a }, true)
+  expect(new Set(all.plan.map(entry => entry.node.id))).toEqual(new Set([a, b, c]))
+  const ask = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  for (const args of [{ nodeId: a, until: note }, { nodeId: b, until: a }, { nodeId: note }]) {
+    expect((await invoke(args, 'run_downstream')).isError).toBe(true)
+  }
+  expect(ask).not.toHaveBeenCalled()
+  const branches = scenario === 'branches'
+  const total = branches ? 3 : 2
+  const result = await invoke(branches ? { nodeId: a } : { nodeId: a, until: b }, 'run_downstream')
+  const taskId = ctx.flows.nodeState(id, a)?.runId
+  expect(result).toMatchObject({ isError: false, value: { nodeCount: total, runId: taskId } })
+  expect(run).toHaveBeenCalledOnce()
+  expect(await invoke({ taskId }, 'check_task')).toMatchObject({
+    value: { progress: { completed: 0, total }, nodes: [
+      { nodeId: a, status: 'running' }, { nodeId: b, status: 'queued' }, ...(branches ? [{ nodeId: c, status: 'queued' }] : []),
+    ] },
+  })
+  expect(ctx.huaUsage.runReservations(agent.session.id)).toHaveLength(total - 1)
+  const task = create.mock.results[0]?.type === 'return' ? create.mock.results[0].value : undefined
+  assert.isDefined(task)
+  if (scenario === 'cancel') {
+    const cancel = vi.spyOn(ctx.flows, 'cancel').mockResolvedValue()
+    expect((await invoke({ taskId }, 'cancel_task')).isError).toBe(false)
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(taskId)
+  }
+  if (scenario === 'edit') {
+    ctx.canvas.apply(id, [{ op: 'update_node', nodeId: b, patch: { nodeType: 'image_generation', prompt: '修改' } }], person)
+  }
+  const resources = [{ ordinal: 0, mediaId: newMediaObjectId(), role: 'output', slot: 'main' }] as const
+  ctx.emit('hua/task/settled', {
+    ...task, status: scenario === 'failure' ? 'failed' : scenario === 'cancel' ? 'cancelled' : 'succeeded', resources: [...resources],
+  })
+  const complete = scenario === 'finish' || branches
+  if (complete) {
+    expect(run.mock.calls.slice(1).map(call => call[1])).toEqual(branches ? [{ nodeId: b }, { nodeId: c }] : [{ nodeId: b }])
+    for (const submission of create.mock.results.slice(1)) {
+      assert(submission.type === 'return')
+      ctx.emit('hua/task/settled', { ...submission.value, status: 'succeeded', resources: [...resources] })
+    }
+  }
+  const status = complete ? 'succeeded' : scenario === 'cancel' ? 'cancelled' : 'failed'
+  expect(await invoke({ taskId }, 'check_task')).toMatchObject({ value: { status, progress: { completed: total, total } } })
+  expect(create).toHaveBeenCalledTimes(complete ? total : 1)
+  expect(ctx.huaUsage.runReservations(agent.session.id)).toEqual([])
+  expect(ask).toHaveBeenCalledOnce()
+  expect(jobs).toHaveLength(1)
+  await expect(jobs[0]?.done).resolves.toMatchObject({ status: complete ? 'completed' : scenario === 'cancel' ? 'killed' : 'failed' })
+})
