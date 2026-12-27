@@ -31,13 +31,15 @@
 
 名称按 NFKC 规范化并去除首尾空白，匹配时忽略大小写。改名保留原有 ID 与引用键。描述和角色声音引用可用 `null` 清空。变体按资产内的 `stateKey` 合入，保留未列出的状态。默认状态为 `base`，新状态可继承该资产已有的变体，创建后继承关系固定。资产、变体和图片分别使用 `char_` / `scene_` / `prop_`、`var_`、`img_` 前缀，作用域内重名时分配新键。
 
+`changeVoice(id, mediaId, action)` 仅对角色有效。`bind` 绑定可用的音频，首条自动成为主声音，重复绑定不写入。`primary` 将已有声音移到首位。`remove` 解除绑定，移除主声音后由下一条接替。`get` 的 `voices` 按主声音在前返回，摘要的 `voiceMediaId` 与首项一致。旧 `upsert` 字段替换主声音，传 `null` 清空全部。迁移版本 3 将其他声音存到 `other_voices_json`，旧行默认空数组。所有声音按角色 ID 和媒体 ID 分别计数，软删除时全部解除。
+
 ## 4. 数据
 
 `hua.db` 模块 `story_assets` 的第 1 版迁移创建三张 STRICT 表，第 2 版增加资产、变体和图片引用键格式触发器。每表共用 UUIDv7 文本主键 `id`、`scope_kind`、`scope_id`、`ref_key`，在作用域内唯一索引引用键。变体与图片通过复合外键约束所属资产及作用域。表内保留墓碑，旧引用键不再分配。
 
 | 表 | 业务数据与约束 | 备份实体 |
 |---|---|---|
-| `story_assets` | 类型、名称、规范化名称、描述、角色声音媒体 ID、发起人 JSON。有效资产按作用域、类型和规范化名称唯一。 | `story_asset` |
+| `story_assets` | 类型、名称、规范化名称、描述、主声音媒体 ID、其他声音 ID 数组、发起人 JSON。有效资产按作用域、类型和规范化名称唯一。 | `story_asset` |
 | `story_asset_variants` | 资产 ID、状态键、标题、继承来源。有效状态键在资产内唯一，默认状态由 `base` 标识。 | `story_asset_variant` |
 | `story_asset_images` | 资产 ID、变体 ID、媒体 ID、图片说明、主图标记。有效媒体在资产内唯一，每个变体最多一张有效主图。 | `story_asset_image` |
 

@@ -35,6 +35,7 @@ const fixture = (): Fixture => {
   })
   let rejectRef = false
   const media = {
+    get: () => ({ status: 'ready', mime: 'audio/wav' }),
     registerOwnerKind: () => () => undefined,
     ref(id: MediaObjectId, owner: MediaOwnerRef, session?: SqliteSession) {
       if (!session) throw new Error('Expected the story asset transaction')
@@ -110,6 +111,20 @@ it('rolls back media references and image rows when media reference creation fai
   )
   expect(database.read(session => session.all('SELECT id FROM story_asset_images'))).toEqual([])
   expect(database.read(session => session.all('SELECT * FROM test_media_refs'))).toEqual([])
+})
+
+it('backs up voice edits once and releases every voice when deleting the character', () => {
+  const { assets, canvas, voice, images: [second], database } = fixture()
+  const { id } = assets.upsert(canvas, { type: 'character', name: 'Li', voiceMediaId: voice }, { author: 'person' })
+  assets.changeVoice(id, second, 'bind')
+  assets.changeVoice(id, second, 'bind')
+  assets.changeVoice(id, second, 'primary')
+  const refs = () => database.read(db => db.all('SELECT * FROM test_media_refs'))
+  expect(refs()).toHaveLength(2)
+  expect(database.read(db => db.all('SELECT rev FROM cloud_outbox WHERE entity_id=? ORDER BY rev', [id])))
+    .toEqual([{ rev: 1 }, { rev: 2 }, { rev: 3 }])
+  assets.delete(id)
+  expect(refs()).toEqual([])
 })
 
 it('keeps voice media references atomic across replacement, clearing, deletion and failure', () => {

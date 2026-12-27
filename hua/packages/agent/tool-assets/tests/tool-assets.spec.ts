@@ -98,6 +98,18 @@ describe('story asset tools', () => {
     expect(await invoke('remove_asset_image', { ref })).toMatchObject({ isError: true })
   })
 
+  it('binds and selects character audio by scoped reference', async () => {
+    const { storyAssets, scope, invoke } = await setup()
+    const { id, refKey: ref } = storyAssets.upsert(scope, { type: 'character', name: 'Lin' }, { author: 'person' })
+    const primary = newMediaObjectId()
+    for (const mediaId of [newMediaObjectId(), primary, primary]) {
+      expect(await invoke('asset_voice', { action: 'bind', ref, mediaId })).toMatchObject({ isError: false })
+    }
+    await invoke('asset_voice', { action: 'primary', ref, mediaId: primary })
+    expect(storyAssets.get(id).voices).toHaveLength(2)
+    expect(JSON.stringify(await invoke('asset_read', { ref }))).toContain('主声音 ' + primary)
+  })
+
   it('invalidates deletion when a node consumes the selected output or character voice', async () => {
     const { scope, canvas, invoke, storyAssets } = await setup()
     const voiceMediaId = newMediaObjectId()

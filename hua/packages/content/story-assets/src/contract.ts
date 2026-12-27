@@ -109,8 +109,17 @@ export interface AssetImage {
   readonly isPrimary: boolean
 }
 
+export interface VoiceRequest {
+  readonly mediaId: MediaObjectId
+  readonly action: VoiceAction
+}
+
+export type VoiceAction = 'bind' | 'primary' | 'remove'
+
 /** Asset and all its live states and media bindings. */
 export interface AssetDetail extends AssetView {
+  /** Primary first. The first item is also exposed as voiceMediaId. */
+  readonly voices: readonly MediaObjectId[]
   readonly variants: readonly AssetVariant[]
   readonly images: readonly AssetImage[]
 }
@@ -193,6 +202,13 @@ export interface StoryAssets {
    * @throws AssetError with HUA_ASSET_NOT_FOUND for an absent asset.
    */
   delete(id: AssetId): void
+  /**
+   * @param id - live character.
+   * @param mediaId - imported audio.
+   * @param action - bind once, select a bound voice or detach it.
+   * @returns Current voices, primary first.
+   */
+  changeVoice(id: AssetId, mediaId: MediaObjectId, action: VoiceAction): readonly MediaObjectId[]
   /**
    * @param id - non-default variant to soft-delete with its images.
    * @returns Nothing after the variant and its media references are removed.

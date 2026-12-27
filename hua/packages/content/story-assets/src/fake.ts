@@ -1,4 +1,5 @@
 /** In-memory provider for consumers that do not load a database or media store. */
+import { editVoices, replacePrimary } from './voices.ts'
 import { assetKey } from './names.ts'
 import {
   AssetError, newAssetId, newAssetImageId, newVariantId,
@@ -53,7 +54,7 @@ function mergeVariants(
   return [...variants.values()]
 }
 
-function summary({ variants: _variants, images: _images, ...view }: AssetDetail): AssetView {
+function summary({ voices: _voices, variants: _variants, images: _images, ...view }: AssetDetail): AssetView {
   return structuredClone(view)
 }
 
@@ -112,8 +113,15 @@ export function createFakeStoryAssets(): StoryAssets {
       const taken = keys(scope)
       const variants = mergeVariants(view, prior?.variants ?? [], input.variants ?? [], taken)
       for (const variant of variants) taken.add(variant.refKey)
-      records.set(view.id, { ...view, variants, images: prior?.images ?? [] })
+      records.set(view.id, { ...view, voices: replacePrimary(prior?.voices ?? [], input.voiceMediaId), variants, images: prior?.images ?? [] })
       return structuredClone(view)
+    },
+    changeVoice(id, mediaId, action) {
+      const asset = records.get(id)
+      if (!asset) throw new AssetError('HUA_ASSET_NOT_FOUND')
+      const voices = editVoices(asset, mediaId, action)
+      records.set(id, { ...asset, voices, voiceMediaId: voices[0] ?? null })
+      return [...voices]
     },
     delete(id) {
       if (!records.delete(id)) throw new AssetError('HUA_ASSET_NOT_FOUND')
