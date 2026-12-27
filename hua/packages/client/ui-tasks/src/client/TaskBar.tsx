@@ -36,7 +36,7 @@ function taskModelName(model: string) {
 export interface TaskBarActions {
   readonly listTasks: () => Promise<readonly TaskQueueItem[]>
   readonly cancelTask: (taskId: GenTaskId) => Promise<TaskQueueItem | null>
-  readonly retryTask: (taskId: GenTaskId, options?: { readonly confirmUnknown?: boolean }) => Promise<TaskQueueItem>
+  readonly retryTask: (taskId: GenTaskId, options?: { readonly confirmUnknown?: boolean; readonly downloadOnly?: boolean }) => Promise<TaskQueueItem>
   readonly watchTasks: (onEvent: (event: TaskQueueEvent) => void) => () => void
   readonly onReset: (refresh: () => void) => () => void
   readonly locateNode: (target: CanvasFocus) => void
@@ -196,7 +196,7 @@ export function TaskBar({ actions, t, initialExpanded = false }: TaskBarProps) {
     try {
       const updated = await actions.retryTask(
         task.taskId,
-        confirmUnknown ? { confirmUnknown: true } : undefined,
+        task.cloudDisplay?.phase === 'download_failed' ? { downloadOnly: true } : confirmUnknown ? { confirmUnknown: true } : undefined,
       )
       if (!mountedRef.current) return
       setTasks(current => mergeTaskUpdate(current, updated))
@@ -462,8 +462,11 @@ interface TaskRowProps {
 
 function TaskRow({ task, t, busy, onCancel, onRetry, onLocate }: TaskRowProps) {
   const progress = resolveTaskProgress(task)
-  const cancellable = isTaskCancellable(task.status)
-  const retryable = isTaskRetryable(task.status)
+  const cloud = task.cloudDisplay
+  const phase = cloud?.phase
+  const hint = cloud?.pause ?? (phase === 'succeeded' || phase === 'cancelled' || phase === 'failed' || phase === 'unknown' ? undefined : phase)
+  const cancellable = isTaskCancellable(task.status) && (!cloud || (!cloud.pause && (cloud.phase === 'queued' || cloud.phase === 'running')))
+  const retryable = isTaskRetryable(task.status) && !cloud?.pause && cloud?.phase !== 'expired'
   const showError = task.status === 'failed' || (task.status === 'cancelled' && Boolean(task.errorCode))
 
   return (
@@ -471,7 +474,7 @@ function TaskRow({ task, t, busy, onCancel, onRetry, onLocate }: TaskRowProps) {
       <div className={css.rowTop}>
         <div className={css.rowMeta}>
           <span className={css.modelName}>{taskModelName(task.model)}</span>
-          <span className={statusBadgeClass(task.status)}>{t(mapTaskStatusLocaleKey(task.status))}</span>
+          <span className={statusBadgeClass(task.status)}>{cloud ? t(`cloud_${cloud.phase}`) : t(mapTaskStatusLocaleKey(task.status))}</span>
           <span className={`${css.badge} ${css.badgeNeutral}`}>
             {task.source === 'byok' ? t('sourceByok') : t('sourceCloud')}
           </span>
@@ -511,13 +514,14 @@ function TaskRow({ task, t, busy, onCancel, onRetry, onLocate }: TaskRowProps) {
               disabled={busy}
               onClick={() => { onRetry(task) }}
             >
-              {busy ? t('actionRetrying') : t('actionRetry')}
+              {busy ? t('actionRetrying') : t(cloud?.phase === 'download_failed' ? 'retrieveAgain' : 'actionRetry')}
             </button>
           )}
         </div>
       </div>
 
-      {progress && (
+      {hint && <div role="status" className={css.unknownWarning}>{t(`cloudHint_${hint}`)}</div>}
+      {progress && !cloud?.pause && (
         <div className={css.progressWrap}>
           <div
             className={css.progressTrack}
@@ -540,10 +544,10 @@ function TaskRow({ task, t, busy, onCancel, onRetry, onLocate }: TaskRowProps) {
         </div>
       )}
 
-      {showError && (
+      {showError && (!cloud || cloud.phase === 'failed') && (
         <div className={css.errorSummary} data-task-error="true">
           {t(mapTaskErrorLocaleKey(task.errorCode))}
-          {task.errorDetail ? ` (${task.errorDetail})` : ''}
+          {task.source !== 'cloud' && task.errorDetail ? ` (${task.errorDetail})` : ''}
         </div>
       )}
 

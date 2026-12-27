@@ -514,6 +514,8 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
                     ...(update.createdAt !== undefined ? { createdAt: update.createdAt } : {}),
                     ...(update.updatedAt !== undefined ? { updatedAt: update.updatedAt } : {}),
                     ...(update.error !== undefined ? { error: update.error } : {}),
+                    ...(update.cloudDisplay && { cloudDisplay: update.cloudDisplay }),
+                    ...(update.byok && { byok: true }),
                     ...(update.errorCode !== undefined ? { errorCode: update.errorCode } : {}),
                   },
                   { source: 'live' },

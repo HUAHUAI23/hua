@@ -49,6 +49,8 @@ export interface CanvasNodeRuntimeState {
   cancelling?: boolean
   unknownConfirmed?: boolean
   error?: string
+  byok?: boolean
+  cloudDisplay?: import('@hua/gen-tasks').CloudTaskDisplay
   errorCode?: string
   durationMs?: number
   groupProgress?: CanvasGroupRunProgress
