@@ -1,7 +1,7 @@
 /** 详情和导入确认展示同一份方法内容。 */
 import { useState } from 'react'
-import { Field, PromptPreview, Select } from '@hua/ui-kit/client'
-import { previewStep } from '@hua/playbooks/types'
+import { Field, Select } from '@hua/ui-kit/client'
+import { StepPreview } from './StepPreview.tsx'
 import type { MethodDefinition } from '@hua/playbooks/types'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import { MethodModules } from './MethodModules.tsx'
@@ -45,10 +45,13 @@ export function MethodPreview({ method, t }: { method: MethodDefinition; t: Tran
         <Select value={current.step.id} onChange={setSelected}
           options={positions.map(({ step, stage }) => ({ value: step.id, label: `${stage.title} / ${step.title}` }))} />
       </Field>}
-      <PromptPreview t={t} count={modules.length} preview={preview} onPreview={setPreview}
-        text={preview && current ? previewStep(method, current.stage, current.step) : t('addStep')}>
-        <MethodModules method={method} selected={moduleKey} onSelect={setModuleKey} t={t} />
-      </PromptPreview>
+      <div className={styles.previewTabs}>
+        <button type="button" aria-pressed={!preview} onClick={() => { setPreview(false) }}>{t('kitModules')} · {modules.length}</button>
+        <button type="button" aria-pressed={preview} onClick={() => { setPreview(true) }}>{t('kitFullPreview')}</button>
+      </div>
+      {preview && current
+        ? <StepPreview key={current.step.id} method={method} stage={current.stage} step={current.step} t={t} />
+        : <MethodModules method={method} selected={moduleKey} onSelect={setModuleKey} t={t} />}
     </div>
   </div>
 }

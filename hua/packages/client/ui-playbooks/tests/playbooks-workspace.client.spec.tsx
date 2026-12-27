@@ -27,6 +27,7 @@ import type {
 } from '@hua/playbooks'
 import { defaultMethod } from '@hua/playbooks'
 import { en as documentsEn, zh as documentsZh } from '@hua/ui-documents/client'
+import { StepPreview } from '../src/client/StepPreview.tsx'
 import * as uiPlaybooks from '../src/client/index.ts'
 import {
   createPlaybooksQueryClient,
@@ -1033,6 +1034,19 @@ describe('method editor', () => {
     }
   })
 
+  it('keeps paragraphs within the stage and step guidance and lists runtime inputs separately', () => {
+    const method = SAMPLE_METHOD_DEF
+    const step = { ...method.stages[0]!.steps[0]!, instruction: 'First\n\nSecond' }
+    const stage = { ...method.stages[0]!, instruction: 'Setup\n\nPayoff', steps: [step], deliverable: 'Final draft' }
+    const { container } = render(<StepPreview method={method} stage={stage} step={step} t={createTranslator()} />)
+    expect([...container.querySelectorAll('pre')].map(node => node.textContent)).toEqual([
+      '写作规则跟随当前提示词包',
+      stage.instruction,
+      'Script Draft\nFirst\n\nSecond\n\n交付成果 · Final draft',
+      '写作时填入\n初始材料\nEpisode Drafting · 前 1 集\n当前集数\n本轮要求（如有）',
+    ])
+  })
+
   it('edits shared guidance, blocks referenced deletion and previews only enabled modules before saving', async () => {
     const { bench, editor, method } = await openEditor(false, true)
     const original = method
@@ -1052,7 +1066,9 @@ describe('method editor', () => {
     fireEvent.click(editor.getByRole('button', { name: /1 · Writing/ }))
     fireEvent.click(editor.getByText(step.title))
     fireEvent.click(editor.getAllByText(en.stepPreview)[0]!)
-    expect(editor.getByText(/Use clear verbs/).textContent).toContain(step.instruction)
+    expect(editor.getByText(en.systemRules)).toBeTruthy()
+    expect(editor.getByText(en.stepGuidance)).toBeTruthy()
+    expect(editor.getByText('Use clear verbs', { selector: 'pre' })).toBeTruthy()
     fireEvent.click(editor.getByText(en.moduleEditor))
     fireEvent.click(editor.getByRole('button', { name: /^Voice Writing/ }))
     fireEvent.change(editor.getByLabelText(en.conditions), { target: { value: 'Dialogue\nAction' } })

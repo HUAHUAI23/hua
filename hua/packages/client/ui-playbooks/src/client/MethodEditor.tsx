@@ -7,7 +7,8 @@ import {
 import { Field, Select } from '@hua/ui-kit/client'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { DocumentScope } from '@hua/documents/types'
-import { BUILTIN_METHOD_ID, previewStep, type ContextRef, type MethodDefinition, type MethodModule, type MethodSnapshot, type StageDefinition, type StepDefinition, type StepRef } from '@hua/playbooks/types'
+import { BUILTIN_METHOD_ID, type ContextRef, type MethodDefinition, type MethodModule, type MethodSnapshot, type StageDefinition, type StepDefinition, type StepRef } from '@hua/playbooks/types'
+import { StepPreview } from './StepPreview.tsx'
 import { MethodModules } from './MethodModules.tsx'
 import { mapPlaybookErrorKey } from './domain.ts'
 import { formatMessage, type TranslateFn } from './locales.ts'
@@ -222,7 +223,7 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
             <button type="button" aria-expanded={previewId === step.id}
               onClick={() => { setPreviewId(previewId === step.id ? undefined : step.id) }}>{t('stepPreview')}</button>
           </div>
-          {previewId === step.id && <pre className={styles.stepPreview}>{previewStep(draft, stage, step)}</pre>}
+          {previewId === step.id && <StepPreview method={draft} stage={stage} step={step} t={t} />}
           <StepFields {...{ t, step, change, material, choices, stages, stage, result, wrongOrder }} modules={draft.modules ?? []} />
         </details>
         <div className={styles.stepActions}>
