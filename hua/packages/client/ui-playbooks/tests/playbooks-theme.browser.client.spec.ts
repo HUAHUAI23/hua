@@ -420,16 +420,22 @@ describe('PlaybooksWorkspace real theme browser acceptance', () => {
           await page.click(toggle)
         }
         await page.click('[role="dialog"] nav button:has-text("模块库")')
-        await page.waitForSelector('[role="dialog"] [aria-label="模块名称"]')
+        await page.waitForSelector('[role="dialog"] input[aria-label="搜索模块"]')
         for (const width of [1440, 1100]) {
           await page.setViewportSize({ width, height: 900 })
           expect(await page.evaluate(() => {
             const panel = document.querySelector('[role="dialog"] fieldset:not([hidden])')
-            return panel && panel.scrollWidth <= panel.clientWidth && panel.querySelectorAll('article').length === 41
+            return panel && panel.scrollWidth <= panel.clientWidth && panel.querySelectorAll('button[data-module]').length === 41
           })).toBe(true)
           if (process.env.MODULE_SCREENSHOTS) {
             await page.screenshot({ path: resolve(process.env.MODULE_SCREENSHOTS, `modules-${width}-${theme}.png`) })
           }
+          await page.click('[role="dialog"] button[data-module] >> nth=0')
+          await page.waitForSelector('[role="dialog"] [aria-label="模块名称"]')
+          if (process.env.MODULE_SCREENSHOTS) {
+            await page.screenshot({ path: resolve(process.env.MODULE_SCREENSHOTS, `detail-${width}-${theme}.png`) })
+          }
+          await page.click('button:text-is("返回模块库")')
           await page.click('[role="dialog"] nav button[draggable] >> nth=0')
           await page.click(row + ' >> nth=0 >> summary')
           await page.click(row + '[open] button:text-is("预览")')

@@ -1148,7 +1148,6 @@
 .editor .editorContent[hidden] { display: none; }
 .modulePanel { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
 .modulePanel p { margin: 0; color: var(--dsw-alias-label-secondary); }
-.modulePanel article textarea { max-height: 240px; overflow-y: auto; }
 .moduleWarning {
   position: sticky;
   top: 0;
@@ -1171,3 +1170,30 @@
   border: 1px solid var(--dsw-alias-border-l3);
   border-radius: 8px;
 }
+
+.modulePanel label { display: grid; gap: 6px; }
+.modulePanel :is(input, textarea) { width: 100%; box-sizing: border-box; }
+.modulePanel p { overflow-wrap: anywhere; }
+.moduleRows { border: 1px solid var(--dsw-alias-border-l3); border-radius: 8px; overflow: hidden; }
+.moduleRows button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  text-align: left;
+}
+.moduleRows button + button { border-top: 1px solid var(--dsw-alias-border-l3); }
+.moduleRows button:is(:hover, :focus-visible) { background: var(--dsw-alias-interactive-bg-hover); }
+.moduleRows button > span { display: grid; gap: 4px; }
+.moduleRows button > span > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.moduleRows :is(svg, small) { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.editor .modulePanel .actions button { width: auto; min-width: 28px; padding: 0 5px; }
+.editor .modulePanel .actions { opacity: 1; }
+.modulePanel textarea[rows="16"] { min-height: min(48vh, 512px); }

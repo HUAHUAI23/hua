@@ -44,6 +44,7 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
   const [initial] = useState(() => initialDraft(t('localeTag') === 'en' ? 'en' : 'zh-Hans', snapshot))
   const [draft, setDraft] = useState(initial)
   const [previewId, setPreviewId] = useState<StepDefinition['id']>()
+  const [moduleKey, setModuleKey] = useState<string>()
   const [modulesOpen, setModulesOpen] = useState(false)
   const [checked, setChecked] = useState(false)
   const suspendedInputs = useRef(new Map<StepDefinition['id'], number[]>())
@@ -73,7 +74,7 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
     if (!publish.isPending && (draft === initial || window.confirm(t('discardDraft')))) onClose()
   }, [publish.isPending, draft, initial, t, onClose])
 
-  const invalidModule = draft.modules?.some(item => !item.name.trim() || item.name.length > 200 || item.body.length > 100_000
+  const invalidModule = draft.modules?.find(item => !item.name.trim() || item.name.length > 200 || item.body.length > 100_000
     || item.activateWhen.length > 20 || item.activateWhen.some(condition => !condition.trim() || condition.length > 1000))
   const { stages, delivery } = draft
   const active = stages.find(stage => stage.id === selectedId) ?? stages[0]
@@ -263,6 +264,7 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
       const invalid = e.currentTarget.querySelector<HTMLElement>('input:invalid, textarea:invalid, [aria-invalid="true"]')
       setChecked(!!invalid || !!invalidModule)
       if (invalidModule) {
+        setModuleKey(invalidModule.key)
         setModulesOpen(true)
         return
       }
@@ -308,13 +310,13 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
           <button type="button" aria-invalid={!stages.length} onClick={() => { setCreating('new') }}>
             <IconPlusOutlineRegular size={14} />{t('addStage')}
           </button>
-          <button type="button" aria-current={modulesOpen ? 'page' : undefined} onClick={() => { setModulesOpen(true) }}>
+          <button type="button" aria-current={modulesOpen ? 'page' : undefined} onClick={() => { setModuleKey(undefined); setModulesOpen(true) }}>
             <IconLayersOutlineRegular size={16} /><span>{t('moduleEditor')}</span><small>{draft.modules?.length ?? 0}</small>
           </button>
         </nav>
         {modulesOpen && <div className={styles.editorContent}>
           {refreshError}
-          <MethodModules method={draft} t={t} onChange={changeModules} />
+          <MethodModules method={draft} t={t} selected={moduleKey} onSelect={setModuleKey} onChange={changeModules} />
         </div>}
         <div hidden={modulesOpen} className={styles.editorContent}>
           {!modulesOpen && refreshError}
