@@ -1049,6 +1049,28 @@ describe('位置与资料', () => {
     expect(screen.queryByRole('button', { name: zh.storyBible })).toBeNull()
   })
 
+  it('关闭备注时立即保存，失败保留输入并允许重试，清空不改变已采用稿', async () => {
+    const { actions, open, work, playbooks, adopt } = setup()
+    await adopt(at.outline)
+    const before = playbooks.read(work.id, at.outline).checkpoints
+    vi.spyOn(actions, 'updateScript').mockRejectedValueOnce(new Error('offline'))
+    await open()
+    fireEvent.click(button(zh.creativeNotes))
+    const dialog = await screen.findByRole('dialog', { name: zh.creativeNotes })
+    const input = within(dialog).getByRole<HTMLTextAreaElement>('textbox')
+    fireEvent.change(input, { target: { value: '不用旁白' } })
+    fireEvent.keyDown(input, { key: 'Escape' })
+    await within(dialog).findByRole('alert')
+    expect(input.value).toBe('不用旁白')
+    fireEvent.click(within(dialog).getByRole('button', { name: zh.retry }))
+    await waitFor(() => { expect(playbooks.read(work.id).creativeNotes).toBe('不用旁白') })
+    fireEvent.change(input, { target: { value: '' } })
+    fireEvent.keyDown(input, { key: 'Escape' })
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    expect(playbooks.read(work.id).creativeNotes).toBeUndefined()
+    expect(playbooks.read(work.id, at.outline).checkpoints).toEqual(before)
+  })
+
   it('故事资料列出原文和方法，Esc 关闭', async () => {
     const { open, source, scope, openDocuments } = setup()
     await open()
