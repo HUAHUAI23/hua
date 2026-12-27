@@ -1,6 +1,7 @@
 /** Electron Node-mode child lifecycle for the shared Web application. */
 
 import { spawn, type ChildProcess, type Serializable } from 'node:child_process'
+import { ProcessExitError } from './diagnostics/record.ts'
 import { DesktopParentAuthentication } from './parent-authentication.ts'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -340,9 +341,9 @@ export class DesktopHostProcess {
     // Descendants can keep stdout or stderr open after the Host has died.
     child.once('exit', (code, signal) => {
       const suffix = this.stderr.trim() === '' ? '' : `: ${this.stderr.trim()}`
-      if (signal !== null) this.fail(new Error(`dsh desktop host stopped by ${signal}${suffix}`))
-      else if (code !== 0) this.fail(new Error(`dsh desktop host exited with ${String(code)}${suffix}`))
-      else this.fail(new Error(`dsh desktop host stopped${suffix}`))
+      if (signal !== null) this.fail(new ProcessExitError(`dsh desktop host stopped by ${signal}${suffix}`, code))
+      else if (code !== 0) this.fail(new ProcessExitError(`dsh desktop host exited with ${String(code)}${suffix}`, code))
+      else this.fail(new ProcessExitError(`dsh desktop host stopped${suffix}`, code))
     })
     this.exitPromise = new Promise<void>((resolve) => { child.once('close', () => { resolve() }) })
     return this.readyPromise

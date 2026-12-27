@@ -14,6 +14,7 @@ import { MANDATORY_IPC } from '../src/mandatory-update-ipc.ts'
 import { DesktopHostFatalError, DesktopHostUncleanExitError } from '../src/host-process.ts'
 import { en, zh } from '../src/locale.ts'
 import { DesktopUpdatePreparationError } from '../src/update-error.ts'
+import { saveDiagnostic } from '../src/diagnostics/store.ts'
 import { writeCrashReport } from '../src/crash-report.ts'
 import { runOperationReportJob } from '../src/operation-report-job.ts'
 
@@ -40,6 +41,7 @@ vi.mock('../src/web-document.ts', () => ({
 vi.mock('../src/operation-report-job.ts', () => ({ runOperationReportJob: vi.fn(async () => ({ appended: false, timedOut: false, cancelled: false })) }))
 // Report persistence has its own unit tests; here it resolves within microtasks so the fatal
 // dialog never outlives the test that triggered it.
+vi.mock('../src/diagnostics/store.ts', () => ({ saveDiagnostic: vi.fn(async () => true) }))
 vi.mock('../src/crash-report.ts', async importOriginal => ({
   ...await importOriginal<typeof import('../src/crash-report.ts')>(),
   writeCrashReport: vi.fn<(...args: unknown[]) => Promise<string | undefined>>(),
@@ -2624,12 +2626,15 @@ describe('desktop main startup', () => {
     await harness.preparing.promise
     const window = harness.windows[0]!
     if (kind === 'preload') window.webContents.emit('preload-error', {}, 'preload-app.cjs', new Error('preload unavailable'))
-    else window.webContents.emit('render-process-gone', {}, { reason: 'crashed' })
+    else window.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 23 })
     window.webContents.emit('preload-error', {}, 'preload-app.cjs', new Error('secondary failure'))
     harness.prepared.reject(new Error('backend also failed'))
     await harness.dialogShown.promise
     expect(harness.dialog.showMessageBox).toHaveBeenCalledOnce()
     expect((harness.dialog.showMessageBox.mock.calls[0]![0] as MessageBoxOptions).detail).not.toContain('secondary failure')
+    if (kind === 'renderer') {
+      expect(vi.mocked(saveDiagnostic).mock.calls.at(-1)?.[1]).toMatchObject({ source: 'renderer', error: { exitCode: 23 } })
+    }
     expect(window.urls).toEqual(['dsh-app://app/'])
   })
 

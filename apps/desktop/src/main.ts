@@ -50,7 +50,9 @@ import { serveWebDocument, forwardWebRequest, removeLegacyHostCookies } from './
 import { DesktopFatalRecovery } from './fatal-recovery.ts'
 import { packagedCloudEnvironment } from './cloud-environment.ts'
 import { packagedFfmpegEnvironment } from './ffmpeg-resources.ts'
-import { pruneCrashReports, RendererConsoleTail, writeCrashReport, type CrashReportSource } from './crash-report.ts'
+import { ProcessExitError, type DiagnosticContext } from './diagnostics/record.ts'
+import { saveDiagnostic } from './diagnostics/store.ts'
+import { type CrashReportInput, pruneCrashReports, RendererConsoleTail, writeCrashReport, type CrashReportSource } from './crash-report.ts'
 import { OperationJournal } from './operation-journal.ts'
 import { runOperationReportJob, type OperationReportJobResult } from './operation-report-job.ts'
 import { openWelcomeWindow } from './welcome-window.ts'
@@ -169,9 +171,13 @@ async function waitForOperationReports(): Promise<void> {
   } finally { clearTimeout(timer) }
 }
 
+let diagnosticCloud: DiagnosticContext['cloud']
+let updateState: DesktopUpdateState = { phase: 'idle' }
+let channelState: DesktopChannelState | undefined
+
 function persistCrashReport(error: unknown, source: CrashReportSource): Promise<string | undefined> {
   const directory = app.getPath('logs')
-  const report = writeCrashReport(directory, {
+  const input: CrashReportInput = {
     operationHistoryPlanned: !shuttingDown && !operationReportsStopping,
     source,
     phase: backendReady ? 'running' : 'startup',
@@ -183,6 +189,13 @@ function persistCrashReport(error: unknown, source: CrashReportSource): Promise<
       electron: process.versions.electron, node: process.versions.node, locale: currentDesktopLocale().id,
     },
     time: new Date(),
+  }
+  const report = writeCrashReport(directory, input)
+  void saveDiagnostic(directory, input, {
+    root: app.getAppPath(), update: updateState, channel: channelState?.channel ?? null,
+    ...(diagnosticCloud === undefined ? {} : { cloud: diagnosticCloud }),
+  }).then((saved) => {
+    if (!saved) console.warn('desktop: sanitized diagnostic unavailable')
   })
   void report.then((path) => {
     if (path !== undefined && operationReportJob === undefined && !shuttingDown && !operationReportsStopping) {
@@ -473,6 +486,8 @@ async function main(): Promise<void> {
   let hostEnvironment: NodeJS.ProcessEnv = process.env
   const prepareHostEnvironment = async (): Promise<void> => {
     const inherited = await loginShell
+    const cloud = app.isPackaged ? await packagedCloudEnvironment(process.resourcesPath) : undefined
+    diagnosticCloud = cloud?.HUA_CLOUD_ENVIRONMENT
     hostEnvironment = {
       ...inherited, HUA_HOME: process.env.HUA_HOME, DSH_HOME: process.env.DSH_HOME,
       ...(app.isPackaged ? {
@@ -480,7 +495,7 @@ async function main(): Promise<void> {
         // configured; unpackaged launches keep the simulation default so development never spends money by accident.
         HUA_MODEL_MODE: inherited.HUA_MODEL_MODE || 'real',
         ...await packagedFfmpegEnvironment(process.resourcesPath),
-        ...await packagedCloudEnvironment(process.resourcesPath),
+        ...cloud,
       } : {}),
     }
     console.info(`desktop: model mode ${hostEnvironment.HUA_MODEL_MODE === 'real' ? 'real' : 'mock'}`)
@@ -516,8 +531,6 @@ async function main(): Promise<void> {
   let requireCleanStop = false
   let updateStoppedHost = false
   let updateStopFailure: DesktopHostUncleanExitError | undefined
-  let updateState: DesktopUpdateState = { phase: 'idle' }
-  let channelState: DesktopChannelState | undefined
   const updatePresentation = (state: DesktopUpdateState) => ({ ...presentDesktopUpdate(state),
     ...(channelState?.error === undefined ? {} : { configurationError: channelState.error }) })
   const systemLanguages = app.getPreferredSystemLanguages()
@@ -1541,7 +1554,7 @@ async function main(): Promise<void> {
       void textures.reset().catch((error: unknown) => { console.error('Shared texture cleanup failed', error) })
       navigation = undefined
       if (!quitting && !window.isDestroyed() && details.reason !== 'clean-exit') {
-        reportFatal(new Error(`Desktop renderer exited: ${details.reason}`), 'renderer')
+        reportFatal(new ProcessExitError(`Desktop renderer exited: ${details.reason}`, details.exitCode), 'renderer')
       }
     })
     return window
