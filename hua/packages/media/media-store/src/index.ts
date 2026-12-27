@@ -7,7 +7,7 @@ import { Derivatives, type DerivedEvent, type MediaDerive } from './derive.ts'
 import { MediaGc } from './gc.ts'
 import { Store } from './store.ts'
 import { mediaRoute } from './route.ts'
-import { MEDIA_MIGRATIONS } from './schema.ts'
+import { MEDIA_MIGRATIONS, MEDIA_REFERENCE_TABLE } from './schema.ts'
 import { recover, type Availability } from './recovery.ts'
 import type { Config, MediaObject, MediaStoreHost } from './types.ts'
 
@@ -69,7 +69,7 @@ declare module '@deepseek-ai/cordis' {
 export async function apply(ctx: Context, config: Config) {
   const home = resolve(process.env.HUA_HOME ?? join(homedir(), '.hua'))
   ctx.effect(() => ctx.huaDb.registerMigrations('media', MEDIA_MIGRATIONS), 'media migrations')
-  for (const [table, entityType] of [['media_objects','media_object'],['media_refs','media_ref']] as const) {
+  for (const { table, entityType } of [{ table: 'media_objects', entityType: 'media_object' }, MEDIA_REFERENCE_TABLE]) {
     ctx.effect(() => ctx.huaDb.registerBackupTable({ table, entityType }), table)
   }
   const store = new Store(ctx.huaDb, home, config, undefined, ({ id, sha256, bytes, mime, purpose }) => {

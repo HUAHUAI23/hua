@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { expect, test, type ElectronApplication, type Locator, type Page } from 'playwright/test'
 import { ACCESS_TOKEN_SECONDS, startAccountCloud, type AccountCloud } from './fixtures/account-cloud.ts'
 import { withApp } from './fixtures.ts'
-import { stubSafeStorage } from './helpers/safe-storage.ts'
+import { openAccount } from './helpers/account.ts'
 
 /** 浅色与深色各截一张，文件名带主题。 */
 async function screenshots(page: Page, name: string) {
@@ -12,24 +12,6 @@ async function screenshots(page: Page, name: string) {
     await expect.poll(() => page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches)).toBe(colorScheme === 'dark')
     await page.screenshot({ path: test.info().outputPath(`account-${name}-${colorScheme}.png`), animations: 'disabled' })
   }
-}
-
-/** 打开中文界面的账号设置。 */
-async function openAccount(page: Page, app: ElectronApplication, resizeWindow: (width: number, height: number) => Promise<unknown>) {
-  // 无桌面钥匙串的开发机：只替换系统安全存储与打开浏览器，账号、权益与界面都走产品实现。
-  await stubSafeStorage(app)
-  await app.evaluate(({ shell }) => {
-    shell.openExternal = async (url) => { Reflect.set(globalThis, 'huaOpenedUrl', url) }
-  })
-  await resizeWindow(1440, 900)
-  await page.getByRole('button', { name: /^(Settings|设置)$/ }).click()
-  const settings = page.getByRole('dialog', { name: /^(Settings|设置)$/ })
-  // 截图使用中文界面。
-  await settings.getByRole('button', { name: /^(General|通用)$/ }).click()
-  await settings.getByRole('button', { name: /^English$/ }).click()
-  await page.getByRole('menuitem', { name: '中文' }).click()
-  await settings.getByRole('button', { name: /^(Account|账号)$/ }).click()
-  return settings.getByRole('region', { name: /^(Hua account|Hua 账号)$/ })
 }
 
 /** 从账号页发起登录，并模拟浏览器授权后的回调。 */

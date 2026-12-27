@@ -56,13 +56,16 @@ export function useManuscript({ actions, place, view, reload, paused }: {
   const saved = view?.checkpoints.at(-1)
   const id = saved?.documentId
   const [, setEdits] = useState(0)
-  const [operation, setOperation] = useState<'save' | 'exclusive'>()
+  const [operation, setOperation] = useState<'save' | 'exclusive' | 'retry'>()
   const busy = operation !== undefined
   const [conflict, setConflict] = useState<DocumentId>()
   const [failure, setFailure] = useState<{ readonly id: DocumentId, readonly key: PlaybooksLocaleKey }>()
+  const unsaved = id === undefined ? undefined : place.read().drafts[id]
   const query = useQuery({
     queryKey: ['hua', 'playbooks', 'draft', id, view?.revision, view?.changes],
     enabled: Boolean(saved),
+    // 助手可直接更新 DOC 而不改作品修订号。本机编辑与写入期间保留所见版本。
+    refetchInterval: unsaved || busy || paused ? false : 10_000,
     // 同一份稿件刷新时保留正文，编辑器不重建。
     placeholderData: (previous: ManuscriptContent | undefined) => previous?.current.documentId === id ? previous : undefined,
     queryFn: async (): Promise<ManuscriptContent> => {
@@ -73,7 +76,6 @@ export function useManuscript({ actions, place, view, reload, paused }: {
     },
   })
   const data = query.data
-  const unsaved = id === undefined ? undefined : place.read().drafts[id]
   const text = unsaved ? unsaved.content : data?.current.content ?? ''
   const dirty = unsaved !== undefined && unsaved.content !== data?.current.content
 
@@ -138,7 +140,7 @@ export function useManuscript({ actions, place, view, reload, paused }: {
     saved,
     data,
     loading: query.isLoading,
-    busy: busy || query.isFetching,
+    busy: busy || (query.isFetching && (!data || query.isPlaceholderData)),
     editorLocked: paused || operation === 'exclusive',
     failure: failure && failure.id === id ? failure.key : query.isError ? 'draftError' : undefined,
     text,
@@ -175,9 +177,11 @@ export function useManuscript({ actions, place, view, reload, paused }: {
         void save()
         return
       }
+      if (busy) return
       setFailure(undefined)
+      setOperation('retry')
       reload()
-      void query.refetch()
+      void query.refetch().finally(() => { setOperation(undefined) })
     },
   }
 }

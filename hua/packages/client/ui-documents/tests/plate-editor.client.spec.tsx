@@ -50,7 +50,9 @@ describe('DocumentPlateEditor real Plate shell', () => {
       />,
     )
 
-    expect(screen.getByRole('toolbar', { name: en.toolbarFormatting })).toBeTruthy()
+    const toolbar = screen.getByRole('toolbar', { name: en.toolbarFormatting })
+    expect(toolbar.querySelectorAll('button svg')).toHaveLength(7)
+    expect(toolbar.textContent).toBe('')
     expect(screen.getByRole('button', { name: en.toolbarBold })).toBeTruthy()
     expect(screen.getByText('sec_act1')).toBeTruthy()
     expect(screen.getByText(en.recordKindChar)).toBeTruthy()

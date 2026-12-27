@@ -1,0 +1,36 @@
+/** 注册模块迁移和 Host 服务。 */
+import type { Context } from '@deepseek-ai/cordis'
+import { FLOW_MIGRATIONS } from './migrations.ts'
+import { z } from 'zod'
+import { installFlows } from './provider.ts'
+import { FlowsRemoteController } from './remote.ts'
+
+/** Host migration plugin for the flows module. */
+export const name = 'hua-flows'
+
+/** The schema is independent of the canvas and task providers. */
+export const inject = ['huaDb']
+
+/** Maximum concurrent generation tasks within each group run. */
+export const Config = z.strictObject({
+  groupConcurrency: z.int().positive().default(4),
+}).prefault({})
+
+/** Validated Host flow settings. */
+export type Config = z.input<typeof Config>
+
+/**
+ * Installs local migrations before starting the execution provider.
+ * @param ctx - Host context with the local database.
+ * @param config - Optional group execution settings.
+ */
+export function apply(ctx: Context, config?: Config): void {
+  const { groupConcurrency } = Config.parse(config)
+  ctx.effect(() => ctx.huaDb.registerMigrations('flows', FLOW_MIGRATIONS), 'flows migrations')
+  ctx.plugin({
+    name: 'hua-flows-executor',
+    inject: ['huaDb', 'canvas', 'canvasYjs', 'generation', 'connections', 'genTasks', 'mediaDerive', 'mediaStore'],
+    apply(child: Context) { installFlows(child, groupConcurrency) },
+  })
+  ctx.plugin(FlowsRemoteController)
+}
