@@ -1,5 +1,6 @@
 /** Dynamic ModelSpec parameter form shared by video_generation and image_generation inspectors. */
 
+import { useState } from 'react'
 import type { CanvasNode } from '@hua/contracts'
 import type { ModelParamField, ModelParamValue, ModelParamsUi } from '../types.ts'
 import type { CanvasTranslate } from './node-registry.ts'
@@ -28,6 +29,29 @@ function updateParam(
     return Object.fromEntries(Object.entries(values).filter(([entryKey]) => entryKey !== key))
   }
   return { ...values, [key]: nextValue }
+}
+
+// A mirror update can replace the controlled value between keystrokes.
+function ParamInput({ field, values, disabled, onChange, current }: Pick<ModelParamsFormProps, 'values' | 'disabled' | 'onChange'> & {
+  field: ModelParamField
+  current: string
+}) {
+  const [draft, setDraft] = useState<string>()
+  const numeric = field.kind !== 'text'
+  return <input type={numeric ? 'number' : 'text'} disabled={disabled} value={draft ?? current}
+    min={field.min} max={field.max} step={numeric ? field.step ?? (field.kind === 'integer' ? 1 : 'any') : undefined}
+    onFocus={event => { setDraft(event.currentTarget.value) }}
+    onChange={event => {
+      const raw = event.currentTarget.value
+      if (draft !== undefined) setDraft(raw)
+      if (!numeric) onChange(updateParam(values, field.key, raw))
+      else if (!raw.trim()) onChange(updateParam(values, field.key, undefined))
+      else {
+        const parsed = Number(raw)
+        if (Number.isFinite(parsed)) onChange(updateParam(values, field.key, field.kind === 'integer' ? Math.trunc(parsed) : parsed))
+      }
+    }}
+    onBlur={() => { setDraft(undefined) }} />
 }
 
 /** Render a typed field for the preview or the generation toolbar. */
@@ -73,31 +97,16 @@ export function renderField(
       )
     }
 
+    case 'text':
     case 'number':
     case 'integer': {
-      const current = typeof resolved === 'number' && Number.isFinite(resolved) ? String(resolved) : ''
-      const step = field.step ?? (field.kind === 'integer' ? 1 : 'any')
+      const current = field.kind === 'text'
+        ? typeof resolved === 'string' ? resolved : ''
+        : typeof resolved === 'number' && Number.isFinite(resolved) ? String(resolved) : ''
       return (
         <label key={field.key} className={css.paramField} data-param-key={field.key} data-param-kind={field.kind}>
           <span>{label}</span>
-          <input
-            type="number"
-            disabled={disabled}
-            min={field.min}
-            max={field.max}
-            step={step}
-            value={current}
-            onChange={event => {
-              const raw = event.target.value.trim()
-              if (!raw) {
-                onChange(updateParam(values, field.key, undefined))
-                return
-              }
-              const parsed = Number(raw)
-              if (!Number.isFinite(parsed)) return
-              onChange(updateParam(values, field.key, field.kind === 'integer' ? Math.trunc(parsed) : parsed))
-            }}
-          />
+          <ParamInput field={field} values={values} disabled={disabled} current={current} onChange={onChange} />
         </label>
       )
     }
@@ -144,23 +153,6 @@ export function renderField(
             }}
           />
           <span>{label}</span>
-        </label>
-      )
-    }
-
-    case 'text': {
-      const current = typeof resolved === 'string' ? resolved : ''
-      return (
-        <label key={field.key} className={css.paramField} data-param-key={field.key} data-param-kind="text">
-          <span>{label}</span>
-          <input
-            type="text"
-            disabled={disabled}
-            value={current}
-            onChange={event => {
-              onChange(updateParam(values, field.key, event.target.value))
-            }}
-          />
         </label>
       )
     }

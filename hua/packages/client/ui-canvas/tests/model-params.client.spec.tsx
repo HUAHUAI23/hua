@@ -27,6 +27,36 @@ afterEach(() => {
 
 const translate = (key: string): string => key
 
+it('preserves active parameter inputs across concurrent updates and commits against the latest other fields', () => {
+  const ui: ModelParamsUi = {
+    defaults: { count: 1, negativePrompt: '' },
+    fields: [
+      { key: 'count', label: 'Count', kind: 'integer', section: 'basic', min: 1, max: 16 },
+      { key: 'negativePrompt', label: 'Negative prompt', kind: 'text', section: 'basic' },
+    ],
+  }
+  const onChange = vi.fn()
+  const controls = (count: number, negativePrompt: string) => <ModelControls ui={ui} values={{ count, negativePrompt }}
+    t={translate} onChange={onChange} />
+  const view = render(controls(1, ''))
+  const field = screen.getByRole<HTMLInputElement>('textbox')
+  fireEvent.focus(field)
+  fireEvent.change(field, { target: { value: 'Fog' } })
+  view.rerender(controls(2, 'Rain'))
+  expect(field.value).toBe('Fog')
+  fireEvent.change(field, { target: { value: 'Fog and rain' } })
+  expect(onChange).toHaveBeenLastCalledWith({ count: 2, negativePrompt: 'Fog and rain' })
+  fireEvent.blur(field)
+  const count = screen.getByRole<HTMLInputElement>('spinbutton', { hidden: true })
+  fireEvent.focus(count)
+  fireEvent.change(count, { target: { value: '3' } })
+  view.rerender(controls(4, 'Haze'))
+  expect(screen.getByRole('spinbutton', { hidden: true })).toBe(count)
+  expect(count.value).toBe('3')
+  fireEvent.blur(count)
+  expect(onChange).toHaveBeenLastCalledWith({ count: 3, negativePrompt: 'Haze' })
+})
+
 const seedance20Model: GenerationModelOption = {
   key: ModelKeySchema.parse('video/volcengine/doubao-seedance-2-0-260128'),
   kind: 'video',

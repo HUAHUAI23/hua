@@ -1,5 +1,5 @@
 /** ModelSpec controls for the generation dock. Popovers stay in the top layer above the scrolling dock. */
-import { useId, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import {
   IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconClockOutlineRegular,
   IconLayersOutlineRegular, IconSlidersTwoOutlineRegular, IconWindowOutlineRegular,
@@ -105,7 +105,9 @@ function CountPicker({ field, ui, values, disabled = false, t, onChange }: Contr
   const max = field.max ?? 16
   const value = Number(resolveFieldValue(field, values, ui.defaults) ?? 1)
   const presets = [2, 4].filter(count => count <= max)
-  const custom = presets.includes(value) ? 1 : value
+  const [editing, setEditing] = useState<number>()
+  const initial = editing ?? value
+  const custom = presets.includes(initial) ? 1 : initial
   function commit(input: HTMLInputElement, force = false) {
     const parsed = Number.parseInt(input.value, 10)
     if (Number.isFinite(parsed) && (force || input.value !== String(custom))) {
@@ -116,8 +118,8 @@ function CountPicker({ field, ui, values, disabled = false, t, onChange }: Contr
   return <Popup variant="count" label={t('count')} disabled={disabled} trigger={value}>
     <div>
       <input type="number" aria-label={t('count')} min={1} max={max} step={1} disabled={disabled}
-        key={value} defaultValue={custom} onFocus={event => { event.currentTarget.select() }}
-        onBlur={event => { commit(event.currentTarget) }}
+        key={initial} defaultValue={custom} onFocus={event => { setEditing(value); event.currentTarget.select() }}
+        onBlur={event => { commit(event.currentTarget); setEditing(undefined) }}
         onKeyDown={event => {
           event.stopPropagation()
           if (event.key === 'Enter' || event.key === 'Escape') {
