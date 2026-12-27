@@ -135,7 +135,7 @@ async function readBoundedText(
           }
           break
         }
-        throw new ProviderCallerError('Volcengine Ark response exceeded maximum size', 'HUA_GEN_PROVIDER_FAILED', {
+        throw new ProviderCallerError('Volcengine Ark response exceeded maximum size', 'HUA_GEN_PROVIDER_RETRYABLE', {
           statusCode: response.status,
           ...(requestId === undefined ? {} : { requestId }),
         })
@@ -289,7 +289,7 @@ export async function sendArkJsonRequest(
   const rawBody = await readBoundedText(response, MAX_ARK_RESPONSE_BYTES, false, context.signal, requestId)
   const payload = parseJsonObject(rawBody)
   if (payload === undefined) {
-    throw new ProviderCallerError('Volcengine Ark returned a non-JSON response', 'HUA_GEN_PROVIDER_FAILED', {
+    throw new ProviderCallerError('Volcengine Ark returned a non-JSON response', 'HUA_GEN_PROVIDER_RETRYABLE', {
       statusCode: response.status,
       ...(requestId === undefined ? {} : { requestId }),
     })
@@ -299,7 +299,8 @@ export async function sendArkJsonRequest(
   if (nestedError !== undefined) {
     const providerCode = sanitizeProviderCode(nestedError.code ?? nestedError.type)
     const failure = arkFailureCode(providerCode)
-    const retryable = failure === 'HUA_GEN_PROVIDER_FAILED' && isTransientProviderError(nestedError, providerCode)
+    const retryable = providerCode === undefined ||
+      (failure === 'HUA_GEN_PROVIDER_FAILED' && isTransientProviderError(nestedError, providerCode))
     const detail = providerCode === undefined ? '' : ` (${providerCode})`
     throw new ProviderCallerError(
       `Volcengine Ark returned provider error${detail}`,

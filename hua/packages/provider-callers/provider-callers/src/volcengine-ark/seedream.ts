@@ -240,16 +240,40 @@ const seedream55ImageSchema = createArkImageEntrySchema(99)
 
 type ValidatedArkImage = z.output<typeof seedream55ImageSchema>
 
+function imageRefusalCode(entry: unknown): string | undefined {
+  if (typeof entry !== 'object' || entry === null || !('error' in entry)) return undefined
+  if (('url' in entry && entry.url != null) || ('b64_json' in entry && entry.b64_json != null)) return undefined
+  const { error } = entry
+  if (typeof error !== 'object' || error === null || !('code' in error)) return undefined
+  return sanitizeProviderCode(error.code)
+}
+
+// A partial refusal does not rule out billable output for the other images.
 function extractPerImageRefusalCode(data: unknown): string | undefined {
   if (!Array.isArray(data)) return undefined
+  let firstCode: string | undefined
   for (const entry of data) {
-    if (typeof entry !== 'object' || entry === null) continue
-    const errorField = (entry as { readonly error?: unknown }).error
-    if (typeof errorField !== 'object' || errorField === null) continue
-    const code = sanitizeProviderCode((errorField as { readonly code?: unknown }).code)
-    if (code !== undefined) return code
+    const code = imageRefusalCode(entry)
+    if (code === undefined) return undefined
+    firstCode ??= code
   }
-  return undefined
+  return firstCode
+}
+
+function imageOutputError(
+  model: string,
+  data: unknown,
+  meta: { readonly statusCode?: number; readonly requestId?: string },
+): ProviderCallerError {
+  const code = extractPerImageRefusalCode(data)
+  if (code === undefined) {
+    return new ProviderCallerError(
+      `Volcengine Ark ${model} returned invalid image output`, 'HUA_GEN_PROVIDER_RETRYABLE', meta,
+    )
+  }
+  return new ProviderCallerError(
+    `Volcengine Ark ${model} refused image output (${code})`, arkFailureCode(code), { ...meta, providerCode: code },
+  )
 }
 
 function validateLayerOrder(images: ValidatedArkImage[]): ValidatedArkImage[] {
@@ -408,20 +432,7 @@ export function parseVolcengineSeedreamProResponse(
     const parsed = z.array(seedreamProImageSchema).min(1).max(params.layerDecomposition ? 17 : 1).parse(payload.data)
     images = params.layerDecomposition ? validateLayerOrder(parsed) : parsed
   } catch {
-    // Distinguish explicit per-image moderation refusals from malformed or empty outputs.
-    const refusedCode = extractPerImageRefusalCode(payload.data)
-    if (refusedCode !== undefined) {
-      throw new ProviderCallerError(
-        `Volcengine Ark Seedream Pro refused image output (${refusedCode})`,
-        arkFailureCode(refusedCode),
-        { ...meta, providerCode: refusedCode },
-      )
-    }
-    throw new ProviderCallerError(
-      'Volcengine Ark Seedream Pro returned invalid image output',
-      'HUA_GEN_PROVIDER_FAILED',
-      meta,
-    )
+    throw imageOutputError('Seedream Pro', payload.data, meta)
   }
   const outputs = mapImagesToOutputs(images, image => (
     params.layerDecomposition && image.z_index !== 0
@@ -452,20 +463,7 @@ export function parseVolcengineSeedream55Response(
     const parsed = z.array(seedream55ImageSchema).min(1).max(params.layerDecomposition ? 100 : 1).parse(payload.data)
     images = params.layerDecomposition ? validateLayerOrder(parsed) : parsed
   } catch {
-    // Distinguish explicit per-image moderation refusals from malformed or empty outputs.
-    const refusedCode = extractPerImageRefusalCode(payload.data)
-    if (refusedCode !== undefined) {
-      throw new ProviderCallerError(
-        `Volcengine Ark Seedream 5.5 refused image output (${refusedCode})`,
-        arkFailureCode(refusedCode),
-        { ...meta, providerCode: refusedCode },
-      )
-    }
-    throw new ProviderCallerError(
-      'Volcengine Ark Seedream 5.5 returned invalid image output',
-      'HUA_GEN_PROVIDER_FAILED',
-      meta,
-    )
+    throw imageOutputError('Seedream 5.5', payload.data, meta)
   }
   const outputs = mapImagesToOutputs(images, image => (
     params.layerDecomposition && image.z_index !== 0

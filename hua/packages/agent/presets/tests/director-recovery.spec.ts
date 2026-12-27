@@ -9,11 +9,14 @@ import * as jsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { setApprovalPolicy, type ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import * as tasks from '@hua/gen-tasks'
-import { GenerationError } from '@hua/generation'
+import { GenerationError, type ModelSpec } from '@hua/generation'
 import { recordUsage } from '@hua/usage'
 import { openAIImageSpec } from '@hua/generation-openai-images'
-import { GOOGLE_GENAI_FORMAT, GOOGLE_GENAI_MODEL_SPECS, type GoogleModelSpec } from '@hua/model-catalog'
-import { createGoogleGenaiImageCallers, GoogleVeoCaller, ProviderCallerError, type HttpTransport } from '@hua/provider-callers'
+import { GOOGLE_GENAI_MODEL_SPECS, VOLCENGINE_SEEDREAM_SPECS } from '@hua/model-catalog'
+import {
+  createGoogleGenaiImageCallers, createVolcengineArkSeedreamCallers, GoogleVeoCaller, ProviderCallerError,
+  type HttpTransport, type ModelCaller,
+} from '@hua/provider-callers'
 import { assert, expect, it, onTestFinished, vi } from 'vitest'
 import { Playback } from '../../../../evals/run.ts'
 import { binding, routeResolver } from '../../../generation/gen-tasks/tests/fixture.ts'
@@ -22,9 +25,9 @@ import { host, route } from './host.ts'
 
 const sessionId = SessionId('director-recovery')
 
-function provider(download?: Promise<never>, google?: { spec: GoogleModelSpec; transport: HttpTransport }) {
+function provider(download?: Promise<never>, http?: { spec: ModelSpec; caller: ModelCaller; transport: HttpTransport }) {
   return {
-    google,
+    http,
     adapter: new Playback({ prompt: '', replies: [], tools: [], errors: [] }),
     submit: vi.fn<tasks.GenTaskDependencies['submit']>(),
     poll: vi.fn<NonNullable<tasks.TaskCaller['poll']>>(),
@@ -56,25 +59,22 @@ async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot, budget:
           return { agent }
         },
       })
-      const { google } = fake
-      const connection = google
-        ? { ...binding, format: GOOGLE_GENAI_FORMAT, kind: google.spec.kind, models: [google.spec.key] }
+      const { http } = fake
+      const connection = http
+        ? { ...binding, format: http.caller.format, kind: http.spec.kind, models: [http.spec.key] }
         : binding
       ctx.provide('connections', {
         resolveSource: () => 'byok', select: () => connection, list: () => [connection],
         selector: { reportSuccess: vi.fn(), reportFailure: vi.fn(), release: vi.fn() },
       })
-      if (google) {
-        const { spec, transport } = google
+      if (http) {
+        const { spec, caller, transport } = http
         ctx.provide('generationRouteResolver', {
           resolve: (...args: Parameters<typeof routeResolver.resolve>) => ({
             ...routeResolver.resolve(...args), format: connection.format, baseUrl: connection.baseUrl, transport,
           }),
         })
         ctx.generation.models.register(spec)
-        const caller = spec.kind === 'video' ? new GoogleVeoCaller(spec.key)
-          : createGoogleGenaiImageCallers().find(item => item.key === spec.key)
-        assert.isDefined(caller)
         ctx.generation.registerCaller(caller.format, spec.key, caller)
       } else {
         ctx.provide('generationRouteResolver', routeResolver)
@@ -635,42 +635,70 @@ it.each([
   const model = imagen ? 'image/google/imagen-4.0-generate-001' : 'video/google/veo-3.1-generate-preview'
   const spec = GOOGLE_GENAI_MODEL_SPECS.find(item => item.key === model)
   assert.isDefined(spec)
+  const caller = imagen ? createGoogleGenaiImageCallers().find(item => item.key === spec.key)
+    : new GoogleVeoCaller(spec.key)
+  assert.isDefined(caller)
+  await checkHttpRetry(spec, caller, body, retry)
+})
+
+for (const spec of VOLCENGINE_SEEDREAM_SPECS) {
+  it.each([
+    { body: '{"data":', retry: false },
+    { body: '{"data":[]}', retry: false },
+    { body: '{"data":[{"url":"http://fake.invalid/image.png"}]}', retry: false },
+    { body: '{"error":{}}', retry: false },
+    {
+      body: '{"data":[{"error":{"code":"OutputImageSensitiveContentDetected"}},{"url":"https://fake.invalid/a.png"}]}',
+      retry: false,
+    },
+    { body: '{"data":[{"error":{"code":"OutputImageSensitiveContentDetected"}}]}', retry: true },
+  ])(`checks the ${spec.displayName} HTTP receipt before approving retry_task for $body`, async ({ body, retry }) => {
+    const caller = createVolcengineArkSeedreamCallers().find(item => item.key === spec.key)
+    assert.isDefined(caller)
+    await checkHttpRetry(spec, caller, body, retry)
+  })
+}
+
+async function checkHttpRetry(spec: ModelSpec, caller: ModelCaller, body: string, retry: boolean) {
+  const video = spec.kind === 'video'
   const request = vi.fn<HttpTransport['request']>(async (_, init) =>
-    !imagen && init?.method === 'POST' ? Response.json({ name: 'operations/A' }) : new Response(body))
-  const { ctx, invoke, ask, agent } = await boot(provider(undefined, { spec, transport: { request } }), undefined, 10)
+    video && init?.method === 'POST' ? Response.json({ name: 'operations/A' }) : new Response(body))
+  const { ctx, invoke, ask, agent } = await boot(provider(undefined, { spec, caller, transport: { request } }), undefined, null)
   agent.session.append('turn/start', { turn: 1 })
-  const { id: canvasId } = ctx.canvas.create({ title: 'Google 回执' })
+  const { id: canvasId } = ctx.canvas.create({ title: spec.displayName })
   ctx.canvas.bindSession(canvasId, sessionId)
   const { created: { a } } = ctx.canvas.apply(canvasId, [{
     op: 'add_node', tempId: 'a', node: {
-      nodeType: imagen ? 'image_generation' : 'video_generation', title: 'a', prompt: '湖面', model: spec.key,
+      nodeType: video ? 'video_generation' : 'image_generation', title: 'a', prompt: '湖面', model: spec.key,
     },
   }], { author: 'person', clientId: 'ui' })
   assert.isDefined(a)
   const { id: taskId } = ctx.genTasks.create({
-    draft: { model: spec.key, params: { prompt: '湖面' } }, source: 'byok', idempotencyKey: 'google',
+    draft: { model: spec.key, params: { prompt: '湖面' } }, source: 'byok', idempotencyKey: 'manual',
     origin: { kind: 'canvas_node', canvasId, nodeId: a, initiator: { author: 'person' } },
   })
-  await vi.waitFor(() => { expect(ctx.genTasks.get(taskId)?.status).toBe(imagen ? 'unknown' : 'failed') })
-  expect(ctx.genTasks.get(taskId)?.providerFailureConfirmed === true).toBe(retry)
+  const imageReceipt = retry
+    ? { status: 'failed', errorCode: 'HUA_GEN_CONTENT_REJECTED' }
+    : { status: 'unknown', errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' }
+  const receipt = video ? { status: 'failed', providerTaskId: 'operations/A' } : imageReceipt
+  await vi.waitFor(() => { expect(ctx.genTasks.get(taskId)).toMatchObject({ attempt: 1, ...receipt }) })
+  if (video) expect(ctx.genTasks.get(taskId)?.providerFailureConfirmed === true).toBe(retry)
+  const sequence = video ? ['POST', 'GET'] : ['POST']
   const methods = () => request.mock.calls.map(([, init]) => init?.method)
-  expect(methods()).toEqual(imagen ? ['POST'] : ['POST', 'GET'])
+  expect(methods()).toEqual(sequence)
   const result = await invoke('retry_task', { taskId }, 'retry')
   if (retry) {
     expect(result).toMatchObject({ value: { taskId, status: 'queued' } })
     expect(ask).toHaveBeenCalledOnce()
     await vi.waitFor(() => { expect(ctx.genTasks.get(taskId)).toMatchObject({ attempt: 2, status: 'failed' }) })
-    expect(methods()).toEqual(['POST', 'GET', 'POST', 'GET'])
+    expect(methods()).toEqual([...sequence, ...sequence])
   } else {
     expect(result).toMatchObject({ isError: true, error: { info: { code: 'HUA_TASK_STATE_CONFLICT' } } })
     expect(ask).not.toHaveBeenCalled()
-    expect(ctx.genTasks.get(taskId)).toMatchObject({
-      attempt: 1, ...(imagen ? { status: 'unknown', errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' }
-        : { status: 'failed', providerTaskId: 'operations/A' }),
-    })
-    expect(methods()).toEqual(imagen ? ['POST'] : ['POST', 'GET'])
+    expect(ctx.genTasks.get(taskId)).toMatchObject({ attempt: 1, ...receipt })
+    expect(methods()).toEqual(sequence)
   }
-})
+}
 
 it.each(['wrong ID', 'invalid key', 'matching ID'] as const)('requires a confirmed failure before retrying an accepted task after polling with %s', async outcome => {
   const fake = provider()

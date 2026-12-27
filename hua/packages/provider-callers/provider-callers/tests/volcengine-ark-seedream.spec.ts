@@ -484,22 +484,22 @@ describe('Volcengine Ark error normalization to HUA_GEN_*', () => {
     },
     {
       fixture: 'emptyData',
-      code: 'HUA_GEN_PROVIDER_FAILED',
+      code: 'HUA_GEN_PROVIDER_RETRYABLE',
       statusCode: 200,
     },
     {
       fixture: 'malformedJson',
-      code: 'HUA_GEN_PROVIDER_FAILED',
+      code: 'HUA_GEN_PROVIDER_RETRYABLE',
       statusCode: 200,
     },
     {
       fixture: 'unsafeHttpOutputUrl',
-      code: 'HUA_GEN_PROVIDER_FAILED',
+      code: 'HUA_GEN_PROVIDER_RETRYABLE',
       statusCode: 200,
     },
     {
       fixture: 'malformedBase64Output',
-      code: 'HUA_GEN_PROVIDER_FAILED',
+      code: 'HUA_GEN_PROVIDER_RETRYABLE',
       statusCode: 200,
     },
   ])('normalizes $fixture to $code without leaking upstream body or secrets', async expected => {
@@ -520,6 +520,15 @@ describe('Volcengine Ark error normalization to HUA_GEN_*', () => {
     expect(request).toHaveBeenCalledOnce()
   })
 
+  it('leaves the submission unconfirmed when the success body exceeds the response limit', async () => {
+    const { transport, request } = createMockTransport()
+    request.mockResolvedValueOnce(new Response(new Uint8Array(16 * 1024 * 1024 + 1)))
+    const caller = createVolcengineArkSeedreamProCaller()
+    await expect(caller.start(makeProTask(), makeContext(transport))).rejects.toMatchObject({
+      code: 'HUA_GEN_PROVIDER_RETRYABLE', statusCode: 200,
+    })
+  })
+
   it('rejects undecodable base64 image payloads with invalid length or padding', async () => {
     const { transport, request } = createMockTransport()
     const pro = createVolcengineArkSeedreamProCaller()
@@ -531,7 +540,7 @@ describe('Volcengine Ark error normalization to HUA_GEN_*', () => {
         headers: { 'content-type': 'application/json' },
       }))
       await expect(pro.start(makeProTask(), makeContext(transport))).rejects.toMatchObject({
-        code: 'HUA_GEN_PROVIDER_FAILED',
+        code: 'HUA_GEN_PROVIDER_RETRYABLE',
         statusCode: 200,
       })
 
@@ -540,7 +549,7 @@ describe('Volcengine Ark error normalization to HUA_GEN_*', () => {
         headers: { 'content-type': 'application/json' },
       }))
       await expect(v55.start(make55Task(), makeContext(transport))).rejects.toMatchObject({
-        code: 'HUA_GEN_PROVIDER_FAILED',
+        code: 'HUA_GEN_PROVIDER_RETRYABLE',
         statusCode: 200,
       })
     }
@@ -610,12 +619,12 @@ describe('Volcengine Ark error normalization to HUA_GEN_*', () => {
     await expect(pro.start(
       makeProTask({ prompt: '', layerDecomposition: true, size: 'auto', inputImages: [{ mediaObjectId: MEDIA_ID_1 }] }),
       makeContext(transport, { resolveMedia: () => 'https://media.example.test/inputs/poster.png' }),
-    )).rejects.toMatchObject({ code: 'HUA_GEN_PROVIDER_FAILED' })
+    )).rejects.toMatchObject({ code: 'HUA_GEN_PROVIDER_RETRYABLE' })
 
     await expect(v55.start(
       make55Task({ prompt: '', layerDecomposition: true, size: 'auto', inputImages: [{ mediaObjectId: MEDIA_ID_1 }] }),
       makeContext(transport, { resolveMedia: () => 'https://media.example.test/inputs/poster.png' }),
-    )).rejects.toMatchObject({ code: 'HUA_GEN_PROVIDER_FAILED' })
+    )).rejects.toMatchObject({ code: 'HUA_GEN_PROVIDER_RETRYABLE' })
   })
 
   it('redacts transport errors and preserves connection-missing HarnessErrors', async () => {
