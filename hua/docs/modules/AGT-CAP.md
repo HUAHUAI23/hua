@@ -91,16 +91,16 @@
 | `storyAssets.watch` | 纯显示状态 | — | 资产目录变动通知 |
 | `assetActions.saveVariant` | 已有工具 | `create_variant`、`update_variant` | A2 · 独立新增状态、改状态标题，返回状态引用 |
 | `assetActions.openImageNode` | 已有工具 | `prepare_asset_node` | A3 · 取或建预填节点，返回节点 ID，不触发 #817 的付费生成 |
-| `knowledge.listCollections` | 缺工具 | `list_collections` | K1 · 返回库 ID 与名称 |
-| `knowledge.createCollection` | 缺工具 | `create_collection` | K1 · 返回新库 ID |
-| `knowledge.importEntry` | 缺工具 | `import_knowledge` | K2 · 返回所属库和条目 ID |
-| `freeChat.getBinding` | 缺工具 | `read_chat_binding` | K3 · 会话当前知识库与预设 |
-| `freeChat.setCollection` | 缺工具 | `select_collection` | K3 · 选择或清除会话知识库，返回绑定 |
-| `freeChat.setPreset` | 缺工具 | `select_preset` | K3 · 选择或清除对话预设，返回绑定 |
-| `promptPresets.list` | 缺工具 | `list_presets` | P1 · 对话预设目录与内容 |
-| `promptPresets.create` | 缺工具 | `create_preset` | P1 · 新预设 ID |
-| `promptPresets.update` | 缺工具 | `update_preset` | P2 · 更新后的预设 |
-| `promptPresets.delete` | 缺工具 | `delete_preset` | P2 · 删除结果 |
+| `knowledge.listCollections` | 已有工具 | `list_collections` | 返回库 ID 与名称 |
+| `knowledge.createCollection` | 已有工具 | `create_collection` | 返回新库 ID |
+| `knowledge.importEntry` | 已有工具 | `import_knowledge` | 返回所属库和条目 ID |
+| `freeChat.getBinding` | 已有工具 | `read_chat_binding` | 会话当前知识库与预设 |
+| `freeChat.setCollection` | 已有工具 | `select_collection` | 选择或清除会话知识库，返回绑定 |
+| `freeChat.setPreset` | 已有工具 | `select_preset` | 选择或清除对话预设，返回绑定 |
+| `promptPresets.list` | 已有工具 | `list_presets` | 对话预设目录与内容 |
+| `promptPresets.create` | 已有工具 | `create_preset` | 新预设 ID |
+| `promptPresets.update` | 已有工具 | `update_preset` | 更新后的预设 |
+| `promptPresets.delete` | 已有工具 | `delete_preset` | 删除结果 |
 | `promptPacks.catalog` | 已有工具 | `prompt_pack_list` | 包目录、当前选择和切换版本 |
 | `promptPacks.readPackage` | 已有工具 | `prompt_pack_read` | 按包、链和语言读取有序模块，含停用项 |
 | `promptPacks.preview` | 已有工具 | `prompt_pack_preview` | 系统协议、启用模块和输出要求 |
@@ -252,6 +252,16 @@
 | `generate_video` | 生成 | 是 | `generate_video` | 视频任务 ID |
 | `flow_run` | 流程 | 有重叠 | `run_flow` | 按组或指定成员返回一次运行 ID，兼容已有单节点调用 |
 | `run_downstream` | 流程 | 是 | `run_downstream` | 从起点到可选终点汇总审批，返回起点运行 ID |
+| `list_collections` | 知识库 | 是 | `list_collections` | 返回库 ID 与名称 |
+| `create_collection` | 知识库 | 是 | `create_collection` | 返回新库 ID |
+| `import_knowledge` | 知识库 | 是 | `import_knowledge` | 返回所属库和条目 ID |
+| `read_chat_binding` | 对话 | 是 | `read_chat_binding` | 会话当前知识库与预设 |
+| `select_collection` | 对话 | 是 | `select_collection` | 选择或清除会话知识库，返回绑定 |
+| `select_preset` | 对话 | 是 | `select_preset` | 选择或清除对话预设，返回绑定 |
+| `list_presets` | 对话预设 | 是 | `list_presets` | 对话预设目录与内容 |
+| `create_preset` | 对话预设 | 是 | `create_preset` | 新预设 ID |
+| `update_preset` | 对话预设 | 是 | `update_preset` | 更新后的预设 |
+| `delete_preset` | 对话预设 | 是 | `delete_preset` | 删除结果 |
 | `list_tasks` | 任务 | 是 | `list_tasks` | 当前画布或项目的分页任务、流程与节点状态 |
 | `list_node_attempts` | 任务 | 是 | `list_node_attempts` | 当前节点的生成尝试、时间、提示词与错误码 |
 | `retry_download` | 任务 | 是 | `retry_download` | 沿用任务恢复原产物下载 |

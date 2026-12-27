@@ -7,6 +7,10 @@ import {
 import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SESSION_FORMAT_VERSION, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import TokenMeter from '@deepseek-ai/dsh-token-meter'
+import * as freeChat from '@hua/free-chat'
+import * as knowledge from '@hua/knowledge'
+import * as presets from '@hua/prompt-presets'
 import * as kit from '@hua/agent-kit'
 import { openTestDatabase } from '@hua/db'
 import * as documents from '@hua/documents'
@@ -29,6 +33,10 @@ async function fixture(bound = true) {
   await mountAgentLoopTestDependencies(ctx)
   ctx.provide('huaDb', database)
   await ctx.plugin(documents)
+  await ctx.plugin(TokenMeter)
+  await ctx.plugin(knowledge)
+  await ctx.plugin(presets)
+  await ctx.plugin(freeChat)
   await ctx.plugin(kit)
   ctx.provide('storyAssets', createFakeStoryAssets())
   const canvasId = newCanvasId()
@@ -41,7 +49,7 @@ async function fixture(bound = true) {
     agent, callId, name, arguments: args, signal: new AbortController().signal,
   })
   assert.instanceOf(ctx.documents, documents.DocumentsController)
-  return { ctx, agent, registration, remote: ctx.documents, invoke }
+  return { ctx, agent, harness, registration, remote: ctx.documents, invoke }
 }
 
 it('keeps read and draft metadata local and removes it with the plugin', async () => {
@@ -242,4 +250,49 @@ it('文档列表和新建省略范围时使用操作画布所属的项目', asyn
   const [created] = remote.list(scope)
   assert.isDefined(created)
   expect(await invoke('doc_list', {})).toMatchObject({ value: { documents: [{ id: created.id }] } })
+})
+
+it('shares collection identities and import limits and scopes selections to the calling session', async () => {
+  const { ctx, invoke, harness } = await fixture(false)
+  const other = await harness.create(SessionId('other'))
+  expect(await invoke('list_collections', {})).toMatchObject({ value: [] })
+  const name = '场景'
+  const created = await invoke('create_collection', { name })
+  const collection = ctx.knowledge.createCollection(name)
+  expect(created).toMatchObject({ value: collection })
+  expect(await invoke('list_collections', {})).toMatchObject({ value: [collection] })
+  const collectionId = collection.id
+  const entry = { collectionId, kind: 'file', name: '夜景.md', text: '远处的灯' } as const
+  expect(await invoke('import_knowledge', entry)).toMatchObject({ value: { collectionId, status: 'created' } })
+  expect(await invoke('import_knowledge', entry)).toMatchObject({ value: ctx.knowledge.importEntry(entry) })
+  for (const patch of [{ name: '../夜景.md' }, { text: 'a'.repeat(65537) }]) {
+    expect(await invoke('import_knowledge', { ...entry, ...patch })).toMatchObject({ isError: true })
+  }
+  expect(await invoke('select_collection', { collectionId })).toMatchObject({ value: { collectionId } })
+  expect(await invoke('read_chat_binding', {})).toMatchObject({ value: ctx.freeChat.getBinding(sessionId) })
+  expect(ctx.freeChat.getBinding(other.session.id).collectionId).toBeNull()
+  expect(await invoke('select_collection', { collectionId: null })).toMatchObject({ value: { collectionId: null } })
+})
+
+it('keeps the rendered selection after editing and deleting a same-name user preset', async () => {
+  const { ctx, invoke } = await fixture(false)
+  const input = { name: '风格', category: '场景', template: '{{色调}}夜景' }
+  const first = ctx.promptPresets.create(input)
+  const created = await invoke('create_preset', input)
+  const second = ctx.promptPresets.list(input.category).find(item => item.name === input.name && item.id !== first.id)
+  assert.isDefined(second)
+  expect(created).toMatchObject({ value: second })
+  expect(await invoke('list_presets', { category: input.category })).toMatchObject({ value: ctx.promptPresets.list(input.category) })
+  const { id } = second
+  const collectionId = ctx.knowledge.createCollection('资料').id
+  ctx.freeChat.setCollection(sessionId, collectionId)
+  expect(await invoke('select_preset', { id, values: {} })).toMatchObject({ isError: true })
+  const binding = { collectionId, preset: { id, text: '蓝色夜景' } }
+  expect(await invoke('select_preset', { id, values: { 色调: '蓝色' } })).toMatchObject({ value: binding })
+  const updated = await invoke('update_preset', { id, template: '日景' })
+  expect(updated).toMatchObject({ value: { ...second, template: '日景', variables: [] } })
+  expect(await invoke('delete_preset', { id })).toMatchObject({ value: { id } })
+  expect(ctx.promptPresets.get(first.id)).toEqual(first)
+  expect(ctx.freeChat.getBinding(sessionId)).toEqual(binding)
+  expect(await invoke('select_preset', { id: null })).toMatchObject({ value: { collectionId, preset: null } })
 })
