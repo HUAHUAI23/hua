@@ -8,6 +8,7 @@ import type {
   PreToolDecision, ToolDefinition, ToolExecution, ValueSchemaSpec,
 } from '@deepseek-ai/dsh-tools'
 import type { CostEstimate, GenerationService, ValidatedGeneration } from '@hua/generation'
+import { installCanvasSelection } from './canvas-selection.ts'
 import { taskTools, type TaskHandler } from './tasks.ts'
 
 export type { TaskHandler, TaskReport } from './tasks.ts'
@@ -194,7 +195,7 @@ declare module '@deepseek-ai/cordis' {
 }
 
 export const name = 'hua-agent-kit'
-export const inject = ['tools']
+export const inject = ['tools', 'sessionProjections']
 
 const modes = new WeakMap<ToolExecution, GenerationMode>()
 const approved = new WeakMap<ToolExecution, HuaSpendPolicy>()
@@ -237,7 +238,9 @@ export async function refreshBudget(exec: ToolExecution, estimate: CostEstimate)
  * Install the Host registry used by policy and preset assembly.
  * @param ctx - Plugin context owning the registry.
  */
-export function apply(ctx: Context): void {
+export async function apply(ctx: Context): Promise<void> {
+  await installCanvasSelection(ctx)
+  ctx.fiber.assertActive()
   new HuaToolRegistry(ctx)
   const denied = {
     kind: 'deny',

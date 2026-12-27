@@ -1,4 +1,4 @@
-/** Agent tools for reading and editing the main canvas through the Host Canvas Service. */
+/** Agent tools for reading and editing the selected canvas through the Host Canvas Service. */
 
 import type { Context } from '@deepseek-ai/cordis'
 import { scopeOf } from '@deepseek-ai/dsh-scope'
@@ -24,6 +24,7 @@ import {
   validateGenerationNodeConfig,
   type GenerationModelLookup,
 } from './contract-schema.ts'
+import { directoryTools } from './directory.ts'
 import { graphTools } from './graph.ts'
 import { canvasToolMetadata } from './metadata.ts'
 import { createCanvasReadTool } from './read.ts'
@@ -33,7 +34,7 @@ import type { AddedCanvasNode } from './types.ts'
 import { createCanvasUpdateNodeTool } from './update.ts'
 
 export const name = 'hua-tool-canvas'
-export const inject = ['tools', 'canvas', 'huaTools', 'storyAssets']
+export const inject = ['tools', 'canvas', 'huaTools', 'storyAssets', 'canvasSelection']
 
 export type { AddedCanvasNode, CanvasNodesAddedPresentation } from './types.ts'
 export { canvasToolMetadata } from './metadata.ts'
@@ -185,6 +186,7 @@ export function apply(ctx: Context): void {
     return assetNames(ctx.storyAssets.list(projectId ? { kind: 'project', id: projectId } : { kind: 'canvas', id }))
   }
   const tools: readonly HuaToolDefinition[] = [
+    ...directoryTools(ctx),
     createCanvasReadTool(ctx.canvas, logger),
     createCanvasAddNodesTool(ctx.canvas, logger, getGeneration, lookup),
     createCanvasUpdateNodeTool(ctx.canvas, logger, getGeneration, lookup),

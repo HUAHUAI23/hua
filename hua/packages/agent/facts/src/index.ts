@@ -77,10 +77,16 @@ export class HuaFactsService extends Service implements HuaFacts {
     this.config = config
   }
 
+  private currentCanvas(sessionId: SessionId) {
+    const session = this.ctx.agents.get(sessionId)?.session
+    const selection = this.ctx.get('canvasSelection')
+    return session && selection ? selection.current(this.canvas, session) : this.canvas.canvasForSession(sessionId)
+  }
+
   /** Read the current overview for a Session's bound canvas. */
   snapshot(sessionId: SessionId): Promise<CanvasFactsSnapshot | undefined> {
     return Promise.resolve().then(() => {
-      const canvasId = this.canvas.canvasForSession(sessionId)
+      const canvasId = this.currentCanvas(sessionId)
       if (canvasId === undefined) return undefined
       const snapshot = this.canvas.read(canvasId)
       const meta = this.canvas.get(canvasId)
@@ -96,11 +102,11 @@ export class HuaFactsService extends Service implements HuaFacts {
   /** Read persisted changes after a canvas sequence. */
   changes(sessionId: SessionId, sinceSeq: number): Promise<CanvasFactsDelta> {
     return Promise.resolve().then(() => {
-      const canvasId = this.canvas.canvasForSession(sessionId)
+      const canvasId = this.currentCanvas(sessionId)
       if (canvasId === undefined) throw new FactsReadError('HUA_FACTS_CANVAS_NOT_BOUND', 'The Session has no bound canvas.')
       const snapshot = this.canvas.read(canvasId)
       const changes = coalesceChanges(this.canvas.describeChanges(canvasId, sinceSeq)
-        .filter(isExternalChange))
+        .filter(change => isExternalChange(change, sessionId)))
       return {
         canvasId,
         seq: snapshot.seq,
@@ -172,7 +178,7 @@ export class HuaFactsService extends Service implements HuaFacts {
     const cursor = await restoreCursor(session)
     let canvasId: CanvasId | undefined
     try {
-      canvasId = this.canvas.canvasForSession(session.id)
+      canvasId = this.currentCanvas(session.id)
     } catch (error) {
       return this.errorMessage(undefined, toReadError(error))
     }
@@ -200,7 +206,7 @@ export class HuaFactsService extends Service implements HuaFacts {
       }
       return this.errorMessage(canvasId, toReadError(error))
     }
-    const external = coalesceChanges(changes.filter(isExternalChange))
+    const external = coalesceChanges(changes.filter(change => isExternalChange(change, session.id)))
     if (external.length === 0) {
       return { kind: 'watermark', event: { sessionId: session.id, canvasId, seq: current.seq, fingerprint } }
     }
@@ -311,8 +317,8 @@ function renderEntries(kind: BudgetInput['factKind'], entries: readonly string[]
 }
 
 /** Identify changes that belong in model context. */
-function isExternalChange(change: CanvasChange): boolean {
-  return change.origin.author !== 'agent' && change.origin.author !== 'plan'
+function isExternalChange(change: CanvasChange, sessionId: SessionId): boolean {
+  return change.origin.author === 'person' || (change.origin.author === 'agent' && change.origin.sessionId !== sessionId)
 }
 
 /** Keep the last write to each node field in place. Independent changes can share a transaction seq. */

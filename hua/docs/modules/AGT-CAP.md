@@ -7,7 +7,7 @@
 在 `hua/packages/client/*/src` 中按 `ctx.remote.服务.方法` 去重，含别名、订阅和索引调用。每个方法登记为已有工具、缺工具、本人操作或纯显示状态。按同一用户目标判断覆盖，部分可做的按缺口登记。一个方法可以承载多个能力，一个能力也可能对应多个界面入口。挂载描述符的 `$mount`、管理流的 `$stream` 不调用业务方法，流内的 Host 调用仍登记。HTTP、底座自带工具和客户端本地事件不计入分母。
 
 - 文档可枚举历史、读指定版本、检查上游变化并按当前版本号恢复。资产可查保留引用、管理状态、修改图片说明和切换主图。准备节点不提交生成。
-- [画布工具](../../packages/agent/tool-canvas/README.md)已能断线、解组和切换历史输出。流程工具目前只接受单个节点或整组，不能指定组内子集或下游终点。创建画布和切换画布仍缺，后者还涉及主会话和客户端定位。
+- [画布工具](../../packages/agent/tool-canvas/README.md)已能断线、解组和切换历史输出。流程工具目前只接受单个节点或整组，不能指定组内子集或下游终点。助手可查找、新建和选取画布，会话选择与页面导航互相独立。
 - 知识库、对话预设、可用模型与价格、用量与余额、账号与会员状态都缺查询入口。上下文中偶尔出现的摘要不能代替用户主动查询。价格查询只读，生成审批按 #818，不增加单独报价工具。
 - 能力按 `hua/packages/agent/tool-*/src` 和 `hua/packages/agent/agent-kit/src` 的定义判断，装配见 `hua/bundle/hua-base/cordis.patch.yml`。以默认通用助手为准，服务可用性、模型模态和会话权限仍需满足。只读状态快照与业务结果可由助手查询；纯显示状态只含订阅、布局、按钮提示等交互细节。
 
@@ -17,9 +17,9 @@
 
 | Host 方法 | 分类 | 工具 | 覆盖依据、例外理由或待补产出 |
 | --- | --- | --- | --- |
-| `canvas.list` | 缺工具 | `list_canvases` | C1 · 返回可访问画布的 ID、标题与当前项 |
-| `canvas.create` | 缺工具 | `create_canvas` | C1 · 用标题建空画布，返回 ID |
-| `canvasLayout.ensureMainSession` | 缺工具 | `open_canvas` | C2 · 切换还需 ui-layout 定位和保留主会话，返回目标画布与会话 ID |
+| `canvas.list` | 已有工具 | `list_canvases` | 返回可访问画布的 ID、标题、项目与当前项 |
+| `canvas.create` | 已有工具 | `create_canvas` | 用标题建空画布，返回 ID 并选中 |
+| `canvasLayout.ensureMainSession` | 纯显示状态 | — | 仅服务于画布面板首次发消息。助手用 `open_canvas` 选择操作画布，不创建或改绑主会话 |
 | `canvasLayout.generationPermission` | 本人操作 | — | 仅用户可在会话权限菜单查看和切换生成确认方式，助手不能代改 |
 | `canvas.snapshot` | 已有工具 | `canvas_read` | 节点与边的当前内容，向量增量由界面同步 |
 | `canvas.follow` | 纯显示状态 | — | Y.Doc 增量订阅，断线重同步 |
@@ -203,6 +203,9 @@
 
 | 当前工具 | 领域 | 原子性 | 目标工具 | 产出与处理 |
 | --- | --- | --- | --- | --- |
+| `list_canvases` | 画布 | 是 | `list_canvases` | 可用画布、项目和当前项 |
+| `create_canvas` | 画布 | 是 | `create_canvas` | 新建并选为操作目标的画布 |
+| `open_canvas` | 画布 | 是 | `open_canvas` | 当前会话选中的已有画布，不影响用户页面 |
 | `canvas_read` | 画布 | 是 | `read_canvas` | 画布摘要或详情，深度是同一读取的投影 |
 | `canvas_add_nodes` | 画布 | 是 | `create_nodes` | 同一事务批量建节点，返回节点 ID |
 | `canvas_update_node` | 画布 | 是 | `update_node` | 内容变更字段，按节点类型校验 |

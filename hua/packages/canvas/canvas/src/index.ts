@@ -4,6 +4,7 @@
  * @module @hua/canvas
  */
 
+import type { Session } from '@deepseek-ai/dsh-session'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { CanvasId, EdgeId, NodeId, ProjectId } from '@hua/ids'
 import type {
@@ -232,9 +233,24 @@ export interface CanvasService {
 /** CHN 所需的画布能力。尚未实现计划插入的 Host 不能用作计划应用目标。 */
 export type PlanCanvasService = Required<Pick<CanvasService, 'insertPlan' | 'read' | 'fingerprint'>>
 
+/** 会话的操作目标独立于 CanvasMeta.sessionId，仅 Host 能变更。 */
+export interface CanvasSelection {
+  /** 显式选择优先于主画布。此读取不创建画布。 */
+  current(canvas: Pick<CanvasService, 'canvasForSession'>, session: Session): CanvasId | undefined
+  /** 首次使用自动创建。相同调用在估价、审批和执行时使用同一目标。 */
+  target(canvas: CanvasService, session: Session, call?: object): CanvasId
+  /** 验证目标存在后将选择追加到会话记录。 */
+  select(canvas: CanvasService, session: Session, id: CanvasId, source: 'create' | 'open'): CanvasMeta
+  /** 仅对当前工具执行栈暴露由 Host 确定的目标。 */
+  active(sessionId: SessionId): CanvasId | undefined
+  /** 通过调用对象隔离并发工具的操作目标。 */
+  run<T>(call: object, execute: () => T): T
+}
+
 declare module '@deepseek-ai/cordis' {
   interface Context {
     /** Host-authoritative canvas data and operations. */
     canvas: CanvasService
+    canvasSelection: CanvasSelection
   }
 }

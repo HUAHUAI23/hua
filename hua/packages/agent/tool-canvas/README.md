@@ -1,13 +1,16 @@
 # @hua/tool-canvas
 
-`@hua/tool-canvas` 将当前 Agent 主会话绑定画布的读取与草稿编辑能力，按原子动作暴露为 10 个面向模型的工具。所有工具均只通过 Host `ctx.canvas`（以及可选的 `ctx.generation.models` 已登记模型目录）读写权威 `Y.Doc`，新增或修改生图、生视频提示词时，通过 `ctx.storyAssets` 按项目或独立画布解析 @名称 并保存稳定键；同名未注明类型时，整次写入取消并返回可选名称。工具不直接访问 SQLite、Yjs 内部结构或客户端镜像，也不触发图片/视频生成或产生花费。
+`@hua/tool-canvas` 将当前会话的画布选择、读取与草稿编辑能力，按原子动作暴露为 13 个面向模型的工具。所有工具均只通过 Host `ctx.canvas`（以及可选的 `ctx.generation.models` 已登记模型目录）读写权威 `Y.Doc`，新增或修改生图、生视频提示词时，通过 `ctx.storyAssets` 按项目或独立画布解析 @名称 并保存稳定键；同名未注明类型时，整次写入取消并返回可选名称。工具不直接访问 SQLite、Yjs 内部结构或客户端镜像，也不触发图片/视频生成或产生花费。
 
-## 1. 原子工具清单（10 个）
+## 1. 原子工具清单（13 个）
 
-每个工具只做一件事，同一动作支持批量提交，一次调用在 Host 上组成一个带 `{ author: 'agent', sessionId, callId: rootCallId }` 的可撤销事务：
+内容编辑支持批量提交，一次调用在 Host 上组成一个带 `{ author: 'agent', sessionId, callId: rootCallId }` 的可撤销事务：
 
 | 工具 | 副作用 | 对应的 `CanvasOp` | 说明 |
 |---|---|---|---|
+| `list_canvases` | `read` | — | 列出可用画布与当前项，不创建画布。 |
+| `create_canvas` | `draft` | — | 新建画布并选中。 |
+| `open_canvas` | `draft` | — | 仅切换当前会话的操作目标，不导航或改绑主会话。 |
 | `canvas_read` | `read` | —（`canvas.read`） | 分页读取当前画布节点与关联连线摘要，或按 `nodeIds` + `depth: "full"` 读取完整节点字段与关联连线。 |
 | `canvas_add_nodes` | `draft` | `add_node`（含可选 `ensure_section`、`insert_section_nodes`） | 批量新建 `text`、`image_generation`、`video_generation`、`local_upload`、`document_ref` 节点，可选指定初始 `frame` 或归入剧集托管分区 `section`。分区的 `scriptId` 和 `episode` 原样取自 `playbook_handoff` 的 `episodeId`。 |
 | `canvas_update_node` | `draft` | `update_node`（跨槽位移动上游连线时同事务组合 `disconnect` + `connect`） | 修改单个已有节点的可编辑内容字段（标题、正文、提示词、模型、参数、媒体输入槽位、本地媒体或文档引用）。 |
