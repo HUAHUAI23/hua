@@ -244,6 +244,7 @@ export function apply(ctx: Context): void {
   ctx.slots.inject('conversation.chat.flow', () => ctx.slots.register({
     name: 'conversation.chat.flow', locale: NS, store: chatStore,
     children: {
+      'conversation.chat.presentation': { kind: 'hoc', scope: 'session' },
       'conversation.chat.node': { kind: 'keyed', scope: 'session', inject: CHAT_NODE_INJECT },
     },
     inject: (sessionId: SessionId): ChatFlowDataInjected => {
