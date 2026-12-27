@@ -289,6 +289,8 @@ function registerPlaybooks(ctx: Context): void {
     decide: (edit, id, action) => ctx.remote.playbooks.decide(edit, id, action).then(unwrap),
     handoff: (id, episode) => ctx.remote.playbooks.handoff(id, episode).then(unwrap),
     watchChain: (session, id, signal) => ctx.remote.chains.watch(session, id, signal),
+    previewReopen: target => ctx.remote.playbooks.previewReopen(target).then(unwrap),
+    reopen: (target, fingerprint) => ctx.remote.playbooks.reopen(target, fingerprint).then(unwrap),
     amend: (step, draft) => ctx.remote.playbooks.amend(step, draft).then(unwrap),
     onDocumentUpdate: listener => ctx.on('hua/documents/client-updated', event => { listener(event.documentId) }),
     watchScript: (request, signal) => ctx.remote.playbooks.watch(request, signal),

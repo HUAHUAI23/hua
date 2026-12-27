@@ -716,3 +716,57 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.checkpoints {
+  display: grid;
+  grid-template-columns: minmax(140px, 26%) minmax(0, 1fr);
+  height: min(52vh, 480px);
+  margin-inline: -8px;
+  font-size: 13px;
+}
+
+.checkpointBody {
+  min-width: 0;
+  overflow: auto;
+  padding: 8px 16px;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+
+.checkpointBody h3 {
+  margin: 0 0 12px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.checkpointBody .notice {
+  margin-bottom: 20px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 6px;
+}
+
+.checkpointBody .muted {
+  flex: none;
+}
+
+.resultText {
+  white-space: pre-wrap;
+}
+
+.checkpoints .timeline button[aria-current='true'] {
+  background: var(--dsw-alias-bg-layer-3);
+}
+
+.checkpointBody .materials {
+  gap: 0;
+}
+
+.checkpointBody .materials > li {
+  padding: 12px 0;
+  border-top: 1px solid var(--dsw-alias-border-l3);
+}
+
+.backToResult {
+  margin-inline-end: auto;
+}

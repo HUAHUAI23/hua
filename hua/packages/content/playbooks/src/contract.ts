@@ -3,7 +3,7 @@ import type { BasisRef, DocumentScope } from '@hua/documents'
 import type {
   CreateFromTextInput, CreateScriptInput, ScriptChange, Edit, PublishMethodInput, MethodId, MethodSnapshot, MethodPage, Page, PageOf,
   PlaybookChanged, PlaybookCheckpointEvent, PlaybookRunEvent, Position, Quote, QuoteId, RequestId, RunId,
-  RunView, ScriptId, ScriptSummary, ScriptView, Step,
+  ReopenPreview, ReopenTarget, RunView, ScriptId, ScriptSummary, ScriptView, Step,
 } from './types.ts'
 
 export type { PlaybookChanged, PlaybookCheckpointEvent, PlaybookRunEvent }
@@ -124,6 +124,18 @@ export interface Playbooks {
    * @throws PlaybookError 读取稿件失败时保留 details.causeCode，不追加检查点。
    */
   amend(step: Step, draft: BasisRef): ScriptView
+  /**
+   * @param target - 所选历史检查点与继续或重做方式。
+   * @returns 将切换的稿件和沿实际引用受影响的后续步骤。
+   */
+  previewReopen(target: ReopenTarget): ReopenPreview
+  /**
+   * @param target - 已预览的操作。
+   * @param fingerprint - 作者确认的预览摘要。
+   * @param author - 操作来源。
+   * @returns 追加历史版本和检查点后的写作位置。
+   */
+  reopen(target: ReopenTarget, fingerprint: string, author: 'person' | 'agent'): ScriptView
   /**
    * @param id - 作品标识。
    * @param episode - 分集编号或全剧的 null。

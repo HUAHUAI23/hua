@@ -157,6 +157,8 @@ const actions = {
   handoff: unused,
   watchChain: unused,
   amend: unused,
+  previewReopen: unused,
+  reopen: unused,
 }
 
 function App() {

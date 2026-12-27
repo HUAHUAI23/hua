@@ -12,13 +12,15 @@ SQLite 方法摘要列表只读取并校验摘要元数据。方法详情与作�
 
 粘贴原文用 `createFromText` 在同一事务中写 DOC、作品与备份队列。同域同请求 ID 重试返回原作品，内容变化报冲突。列表含创建版原文首个非空行、归档状态和集数（不分集为 null）。`update` 修改标题、归档状态或分集，`remove` 软删除作品，保留原文、稿件和画布投影。两者检查作品修订和活动运行。删集需至少保留一集，已有采纳稿时需确认。显示集号重新连续编号，`ScriptView.episodeKeys` 按集目录顺序给出检查点和画布分区使用的永久集键，删除的键不复用。
 
+从历史结果继续或重做时，`previewReopen` 沿已保存的检查点引用追踪当前稿，忽略只约束顺序的前置步骤。`reopen` 在写事务中重算预览，作品修订、原文或稿件版本发生变化、存在活动任务时拒绝执行。确认后将所选版本及原依据追加到 DOC，同时追加检查点、递增作品修订。重做时本步保持待写，重新生成仍需走单步写作流程。继续时若原依据已经过期，仍提示更新。后续旧稿原样保留。
+
 Host 提交变更后发送通知，消费方按载荷中的标识重新查询。
 
 | 事件 | 载荷 | 通知内容 |
 | --- | --- | --- |
 | `hua/playbooks/changed` | `PlaybookChanged` | 方法发布、作品创建或修订涉及的作用域和记录 |
 | `hua/playbooks/run` | `PlaybookRunEvent` | 单步运行的位置、状态、链运行 ID 和错误码。首次找回链运行 ID 时即使仍为 `unknown` 也通知一次 |
-| `hua/playbooks/checkpoint` | `PlaybookCheckpointEvent` | 采纳或手改后的作品修订、位置、检查点序号和文档版本 |
+| `hua/playbooks/checkpoint` | `PlaybookCheckpointEvent` | 采纳、手改或切换历史结果后的作品修订、位置、检查点序号和文档版本 |
 
 `createFakePlaybooks` 接收同一个 DOC 服务、`createFakeChains` 的 `chains` 和 `playbooks`（传给 `playbookChains`），以及 Host 绑定的 `canAccess`、`approved` 和 `origin`。每个实例独立保存记录。测试可通过 `onChanged`、`onRun`、`onCheckpoint` 接收通知，使用 `reconcile` 模拟 Host 收到链终态后的回查。内存服务不建表、不启动真实 job，也不持久化记录。
 

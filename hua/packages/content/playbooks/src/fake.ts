@@ -4,6 +4,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { Documents, DocumentScope } from '@hua/documents'
 import { uuidv7 } from '@hua/ids'
 import type { PlaybookChanged, PlaybookCheckpointEvent, PlaybookRunEvent, Playbooks } from './contract.ts'
+import { planReopen } from './reopen.ts'
 import { PlaybookError } from './errors.ts'
 import { validateMethod } from './positions.ts'
 import { createRuns, type RunOptions } from './fake-runs.ts'
@@ -12,7 +13,7 @@ import type { Checkpoint, PublishMethodInput, MethodId, MethodSnapshot, MethodSu
 
 /** Host 注入的授权、共享 DOC、CHN 服务和提交后通知。 */
 export interface FakePlaybooksOptions extends RunOptions {
-  readonly documents: Pick<Documents, 'list' | 'read' | 'create'>
+  readonly documents: Pick<Documents, 'list' | 'read' | 'create' | 'restoreVersion'>
   readonly canAccess: (scope: DocumentScope) => boolean
   readonly onChanged?: (event: PlaybookChanged) => void
   readonly onRun?: (event: PlaybookRunEvent) => void
@@ -196,6 +197,19 @@ export function createFakePlaybooks(options: FakePlaybooksOptions): Playbooks {
     cancel: id => runs.reconcile(id, true),
     reconcile: id => runs.reconcile(id),
     decide: runs.decide,
+    previewReopen(target) {
+      return structuredClone(planReopen(script(target.scriptId), target).preview)
+    },
+    reopen(target, confirmed, author) {
+      const work = script(target.scriptId)
+      const { preview, source, slot } = planReopen(work, target)
+      if (confirmed !== preview.fingerprint) throw new PlaybookError('HUA_PLY_STALE_INPUT')
+      const version = options.documents.restoreVersion(source.documentId, source.version, {
+        expectedVersion: preview.target.version, author,
+      })
+      committed(work, work.append(slot, version, source.inputs, undefined, target))
+      return work.view(preview.resume)
+    },
     amend(step, draft) {
       const work = script(step.scriptId)
       const cp = work.amend(step, draft)

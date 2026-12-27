@@ -9,7 +9,7 @@ import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import type {} from '@hua/connections'
 import type { DocumentScope } from '@hua/documents'
-import { BUILTIN_METHOD_ID, defaultMethod, exportMethod, previewMethodImport, PlaybookError, type MethodId, type PlaybookErrorCode, type RequestId, type ScriptChange, type RunId, type ScriptId } from '@hua/playbooks'
+import { BUILTIN_METHOD_ID, defaultMethod, exportMethod, previewMethodImport, PlaybookError, type CheckpointId, type ReopenManuscript, type ReopenTarget, type MethodId, type PlaybookErrorCode, type RequestId, type ScriptChange, type RunId, type ScriptId } from '@hua/playbooks'
 import { checkKeys, create, definition, basis, document, episode, focus, integer, position, publish, text } from './input.ts'
 import { builtinLanguage, libraryMethod, lookup, preview, read, receipt, running, scoped } from './read.ts'
 import { listRevisions, prepareRevision, reverse, revisions, rewrite } from './draft.ts'
@@ -122,6 +122,12 @@ function register(ctx: Context): void {
           return { ...result, scope: access.scope, canvasId: access.canvasId }
         } catch (error) {
           if (exec.signal.aborted) throw error
+          if ((tool === 'playbook_continue' || tool === 'playbook_redo_step') && error instanceof PlaybookError) {
+            if (error.code === 'HUA_PLY_BUSY') throw new HarnessError('作品有未结束的任务，请处理后重新预览。', error.code)
+            if (error.code === 'HUA_PLY_STALE_INPUT' || error.code === 'HUA_PLY_REVISION_CONFLICT') {
+              throw new HarnessError('作品或稿件已变化，请重新读取和预览，勿自动重试。', error.code)
+            }
+          }
           failure(error)
         }
       },
@@ -332,6 +338,37 @@ function register(ctx: Context): void {
     reverse, (args, scope) => prepareRevision(ctx, scope, args, 'undo'))
   instant('playbook_redo_change', '重做稿件某一版的全部或指定修改，保留后续编辑。重叠时返回冲突供作者逐处决定，确认后返回新版本。', 'draft',
     reverse, (args, scope) => prepareRevision(ctx, scope, args, 'redo'))
+
+  const checkpoint = { ...step, checkpointId: text } as const
+  function reopen(args: InferArgs<typeof checkpoint>, scope: DocumentScope, mode: ReopenTarget['mode']) {
+    const scriptId = brandString<ScriptId>(args.scriptId)
+    const position = focus(args.position)
+    const work = scoped(scope, ctx.playbooks.read(scriptId, position))
+    const target = { scriptId, position, expectedRevision: args.expectedRevision, checkpointId: brandString<CheckpointId>(args.checkpointId), mode }
+    const plan = ctx.playbooks.previewReopen(target)
+    const label = (item: ReopenManuscript) =>
+      `${item.position.episode ? `第${item.position.episode}集 · ` : ''}${item.stepTitle}《${item.title}》v${item.version}`
+    const action = mode === 'redo' ? '重做这一步' : '从这里继续'
+    const reason = [
+      `《${work.title}》${action}：${label(plan.target)}，取 v${plan.sourceVersion} 另存为新版本。旧稿保留，不会自动生成。`,
+      plan.staleInputs ? '旧结果的依据已变化，本步仍需更新。' : '',
+      plan.affected.length ? '以下步骤和稿件需更新：' : '没有受影响的后续稿件。',
+      ...plan.affected.map(label),
+    ].filter(Boolean).join('\n')
+    return {
+      reason,
+      commit() {
+        const view = ctx.playbooks.reopen(target, plan.fingerprint, 'agent')
+        const saved = ctx.playbooks.read(scriptId, position).checkpoints.at(-1)
+        if (!saved) throw new PlaybookError('HUA_PLY_OUTCOME_UNKNOWN')
+        return { status: 'reopened', scriptId, revision: view.revision, position: { ...view.focus }, ...receipt(saved) }
+      },
+    }
+  }
+  instant('playbook_continue', '从指定检查点的旧结果继续写作。展示受影响的步骤与稿件，经作者确认后返回下一位置和新版本。', 'draft',
+    checkpoint, (args, scope) => reopen(args, scope, 'continue'))
+  instant('playbook_redo_step', '回到指定检查点重做这一步，保留旧稿。展示影响并经作者确认后返回待写位置，不自动生成。', 'draft',
+    checkpoint, (args, scope) => reopen(args, scope, 'redo'))
 
   instant('playbook_amend', '仅按作者明确指示将手改稿的确切 DOC 版本确认为检查点。', 'draft',
     { ...step, draft: basis }, (args, scope) => {

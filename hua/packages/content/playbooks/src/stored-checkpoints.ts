@@ -18,6 +18,8 @@ const inputs = z.array(z.union([
   ref.extend({ position: z.null() }),
   ref.extend({ position, checkpointId, sourceSeq: positive }),
 ]))
+// 重新打开的稿件沿用同位置历史检查点的完整依据（包括已删除的集）。
+const reopened = z.tuple([z.strictObject({ sourceId: checkpointId, mode: z.enum(['continue', 'redo']) })])
 const record = z.strictObject({
   id: checkpointId, stage_id: stageId, step_id: stepId, episode_no: z.int().nonnegative(),
   seq: positive, parent_id: checkpointId.nullable(), document_id: DocumentIdSchema, version: positive,
@@ -32,7 +34,10 @@ function unchanged(row: SqliteRow, raw: SqliteRow): boolean {
 
 function decode(raw: SqliteRow) {
   const row = record.parse(raw)
-  return { row, materials: inputs.parse(JSON.parse(row.inputs_json)) }
+  const value: unknown = JSON.parse(row.inputs_json)
+  const first: unknown = Array.isArray(value) ? value[0] : undefined
+  if (first && typeof first === 'object' && 'sourceId' in first) return { row, reopen: reopened.parse(value)[0] }
+  return { row, materials: inputs.parse(value) }
 }
 
 type Stored = ReturnType<typeof decode>
@@ -67,14 +72,16 @@ export class CheckpointReader {
 function restore(work: ScriptState, rows: readonly Stored[]): void {
   const sequences = new Map(rows.map(({ row }) => [row.id, row.seq]))
   const slots = new Map(work.slots.map(slot => [JSON.stringify([slot.position.stepId, storageKey(work, slot.position.episode)]), slot]))
-  for (const { row, materials } of rows) {
+  for (const { row, materials, reopen } of rows) {
     const slot = slots.get(JSON.stringify([row.step_id, row.episode_no]))
     const parent = slot?.history.at(-1)
     if (!slot || slot.position.stageId !== row.stage_id || (parent?.id ?? null) !== row.parent_id
       || (parent && (parent.documentId !== row.document_id || parent.seq >= row.seq))) {
       throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
     }
-    const refs = materials.map((input): Checkpoint['inputs'][number] => {
+    const source = reopen && slot.history.find(cp => cp.id === reopen.sourceId)
+    if (reopen && !source) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
+    const refs = source?.inputs ?? materials?.map((input): Checkpoint['inputs'][number] => {
       if (input.position === null) return input
       const { sourceSeq, ...material } = input
       const seq = sequences.get(input.checkpointId)
@@ -85,11 +92,13 @@ function restore(work: ScriptState, rows: readonly Stored[]): void {
       if (seq !== undefined || input.position.episode > work.lastEpisodeKey) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
       return { ...material, position: null, deletedEpisode: true }
     })
+    if (!refs) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
     const run = row.run_id ? { runId: brandString<RunId>(row.run_id) } : {}
     slot.history.push({
       id: row.id, position: slot.position, seq: row.seq, parentId: row.parent_id,
       documentId: row.document_id, version: row.version, inputs: refs,
-      ...(row.author === 'person' ? { kind: 'amend' } as const : { kind: 'adopt', ...run } as const),
+      ...(reopen ? { kind: 'reopen', ...reopen } as const
+        : row.author === 'person' ? { kind: 'amend' } as const : { kind: 'adopt', ...run } as const),
     })
   }
 }
@@ -113,8 +122,9 @@ export function saveCheckpoint(db: SqliteSession, work: ScriptState, cp: Checkpo
   db.writeSyncable('script_checkpoints', {
     id: cp.id, script_id: work.id, stage_id: cp.position.stageId, step_id: cp.position.stepId,
     episode_no: storageKey(work, cp.position.episode), seq: cp.seq, parent_id: cp.parentId,
-    document_id: cp.documentId, version: cp.version, inputs_json: JSON.stringify(inputs.parse(materials)),
-    author: cp.kind === 'amend' ? 'person' : 'agent',
+    document_id: cp.documentId, version: cp.version, inputs_json: JSON.stringify(cp.kind === 'reopen'
+      ? reopened.parse([{ sourceId: cp.sourceId, mode: cp.mode }]) : inputs.parse(materials)),
+    author: cp.kind === 'adopt' ? 'agent' : 'person',
   })
   db.writeSyncable('scripts', { id: work.id, revision: work.revision })
 }

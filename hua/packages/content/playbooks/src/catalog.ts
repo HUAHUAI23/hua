@@ -5,10 +5,11 @@ import { adoptedCheckpoint, saveAdoption } from './adoption.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
 import { z } from 'zod'
-import { insertDocument, notifyDocumentUpdated, type Documents, type DocumentScope } from '@hua/documents'
+import { insertDocument, notifyDocumentUpdated, restoreDocumentVersion, type Documents, type DocumentScope } from '@hua/documents'
 import { DocumentIdSchema } from '@hua/contracts'
 import { uuidv7 } from '@hua/ids'
 import type { PlaybookChanged, PlaybookCheckpointEvent, Playbooks } from './contract.ts'
+import { planReopen } from './reopen.ts'
 import { PlaybookError } from './errors.ts'
 import type { BasisCache } from './history.ts'
 import { validateMethod } from './positions.ts'
@@ -268,7 +269,7 @@ export function createPlaybookCatalogCore(
   }
 
   const catalog: Pick<Playbooks,
-    'publish' | 'copyMethod' | 'renameMethod' | 'setDefaultMethod' | 'deleteMethod' | 'listMethods' | 'method' | 'create' | 'createFromText' | 'update' | 'remove' | 'list' | 'read' | 'handoff' | 'amend'> & {
+    'publish' | 'copyMethod' | 'renameMethod' | 'setDefaultMethod' | 'deleteMethod' | 'listMethods' | 'method' | 'create' | 'createFromText' | 'update' | 'remove' | 'list' | 'read' | 'handoff' | 'amend' | 'previewReopen' | 'reopen'> & {
       /** Host 持有 CHN 的文档回执后，提交正在采纳的运行。 */
       commitAdoption(edit: Edit, runId: RunId, receipt: DocumentReceipt): void
     } = {
@@ -387,6 +388,27 @@ export function createPlaybookCatalogCore(
     handoff(id, episode) {
       return storage(() => database.read(db => script(db, id).handoff(episode)))
     },
+    previewReopen(target) {
+      return storage(() => database.read(db => planReopen(editable(db, target), target).preview))
+    },
+    reopen(target, confirmed, author) {
+      const { cp, version, event, resume } = storage(() => database.transaction(db => {
+        const work = editable(db, target)
+        const { preview, source, slot } = planReopen(work, target)
+        if (confirmed !== preview.fingerprint) throw new PlaybookError('HUA_PLY_STALE_INPUT')
+        const version = restoreDocumentVersion(db, source.documentId, source.version, {
+          expectedVersion: preview.target.version, author,
+        })
+        const cp = work.append(slot, version, source.inputs, undefined, target)
+        saveCheckpoint(db, work, cp)
+        const event = { scriptId: work.id, revision: work.revision, position: slot.position }
+        return { cp, version, event: { ...event, scope: work.method.scope, methodId: work.method.id }, resume: preview.resume }
+      }))
+      notifyDocumentUpdated(ctx, version)
+      notify(event)
+      notifyCheckpoint({ scriptId: event.scriptId, revision: event.revision, position: cp.position, seq: cp.seq, ...basis(cp) })
+      return catalog.read(target.scriptId, resume)
+    },
     amend(step, draft) {
       const { cp, view } = storage(() => database.transaction(db => {
         const work = script(db, step.scriptId)
@@ -436,7 +458,7 @@ export function createPlaybookCatalogCore(
 
 /** @param options - 每次调用时复核权限，提交后才通知监听器。 */
 export function createPlaybookCatalog(options: PlaybookCatalogOptions): Pick<Playbooks,
-  'publish' | 'copyMethod' | 'renameMethod' | 'setDefaultMethod' | 'deleteMethod' | 'listMethods' | 'method' | 'create' | 'createFromText' | 'update' | 'remove' | 'list' | 'read' | 'handoff' | 'amend'> & {
+  'publish' | 'copyMethod' | 'renameMethod' | 'setDefaultMethod' | 'deleteMethod' | 'listMethods' | 'method' | 'create' | 'createFromText' | 'update' | 'remove' | 'list' | 'read' | 'handoff' | 'amend' | 'previewReopen' | 'reopen'> & {
     /** Host 持有 CHN 的文档回执后，提交正在采纳的运行。 */
     commitAdoption(edit: Edit, runId: RunId, receipt: DocumentReceipt): void
   } {

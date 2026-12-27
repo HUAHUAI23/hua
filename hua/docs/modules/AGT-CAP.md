@@ -134,6 +134,8 @@
 | `playbooks.cancel` | 已有工具 | `cancel_task` | 请求取消 |
 | `playbooks.reconcile` | 已有工具 | `check_task` | 回执核对 |
 | `playbooks.decide` | 已有工具 | `playbook_decide` | 采纳或拒绝 |
+| `playbooks.previewReopen` | 已有工具 | `playbook_continue`、`playbook_redo_step` | 确认前展示受影响的步骤和稿件 |
+| `playbooks.reopen` | 已有工具 | `playbook_continue`、`playbook_redo_step` | 按预览切换历史检查点 |
 | `playbooks.amend` | 已有工具 | `playbook_amend` | 确认手改稿 |
 | `playbooks.handoff` | 已有工具 | `playbook_handoff` | 确切采纳版本 |
 | `playbooks.watch` | 纯显示状态 | — | 工作台状态推送 |
@@ -275,6 +277,8 @@
 | `playbook_rewrite_selection` | 工作台 | 是 | `playbook_rewrite_selection` | 预览并确认选区改写后返回新稿版本 |
 | `playbook_undo_change` | 工作台 | 是 | `playbook_undo_change` | 撤销指定修改的冲突或确认后的新版本 |
 | `playbook_redo_change` | 工作台 | 是 | `playbook_redo_change` | 重做指定修改的冲突或确认后的新版本 |
+| `playbook_continue` | 工作台 | 是 | `playbook_continue` | 从旧结果继续，返回新版本和下一位置 |
+| `playbook_redo_step` | 工作台 | 是 | `playbook_redo_step` | 回到历史步骤，返回待写位置和新版本 |
 | `playbook_amend` | 工作台 | 是 | `confirm_revision` | 将手改版本确认为检查点 |
 | `reference_analyze` | 参考片 | 是 | `analyze_reference` | 从附件或节点启动拆解，返回参考片、运行和作业 ID |
 | `reference_read` | 参考片 | 是 | `read_reference` | 列出参考片或读取拆解、分镜和复刻选择 |
