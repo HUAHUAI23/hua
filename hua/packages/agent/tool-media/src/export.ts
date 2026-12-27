@@ -2,8 +2,9 @@
 
 import { beginTransfer } from '@hua/restart-guard'
 import { randomUUID } from 'node:crypto'
-import { constants } from 'node:fs'
-import { copyFile, link, lstat, open, rm } from 'node:fs/promises'
+import { constants, createReadStream } from 'node:fs'
+import { pipeline } from 'node:stream/promises'
+import { copyFile, link, lstat, open, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Context, Logger } from '@deepseek-ai/cordis'
 import { ToolArgsError, type GenericCallView, type ToolExecution } from '@deepseek-ai/dsh-tools'
@@ -951,4 +952,50 @@ export function createCanvasExportMediaTool(
       }
     },
   })
+}
+
+/**
+ * 将成片写入会话允许的目录，完整复制后独占发布。
+ * @param ctx - 提供原始媒体与工作区策略的 Host。
+ * @param exec - 调用会话和取消信号。
+ * @param directory - 用户指定的目标目录。
+ * @param mediaId - 已通过任务归属检查的成片媒体。
+ * @param taskId - 用作文件名的合成任务 UUID。
+ * @returns 相对目录和文件名。
+ */
+export async function exportMovieFile(ctx: Context, exec: ToolExecution, directory: string, mediaId: MediaObjectId, taskId: string): Promise<string> {
+  const { signal } = exec
+  const store = ctx.mediaStore
+  const object = store.get(mediaId)
+  if (!object) throw new CanvasMediaToolError('HUA_COMPOSE_MEDIA_UNAVAILABLE', '成片媒体不可用，请检查本地文件。')
+  if (!/^[a-f0-9-]+$/.test(taskId)) throw new ToolArgsError(['合成任务 ID 无效。'])
+  const fileName = `${taskId}.mp4`
+  try {
+    const sandbox = await resolveSessionSandbox(ctx, exec.agent, 'write', signal)
+    const { canonicalDir, displayDir } = await ensureExportDirectory(directory, sandbox, signal)
+    const target = join(canonicalDir, fileName)
+    await assertTargetAbsent(target, fileName)
+    await using _transfer = beginTransfer(ctx)
+    const temporary = join(canonicalDir, `.hua-${randomUUID()}.tmp`)
+    const file = await open(temporary, 'wx', 0o600)
+    try {
+      await pipeline(createReadStream(store.pathFor(mediaId)), file.createWriteStream(), { signal })
+      if ((await stat(temporary)).size !== object.bytes) {
+        throw new CanvasMediaToolError('HUA_COMPOSE_EXPORT_FAILED', '成片复制不完整，请检查源文件。')
+      }
+      signal.throwIfAborted()
+      await publishCopy(temporary, target)
+      return join(displayDir, fileName)
+    } finally {
+      await file.close()
+      await rm(temporary, { force: true })
+    }
+  } catch (cause) {
+    signal.throwIfAborted()
+    if (cause instanceof CanvasMediaToolError) throw cause
+    if (cause instanceof Error && 'code' in cause && cause.code === 'EEXIST') {
+      throw new CanvasMediaToolError('HUA_MEDIA_EXPORT_EXISTS', '目标文件已存在，请选择其他目录。', { cause })
+    }
+    throw new CanvasMediaToolError('HUA_COMPOSE_EXPORT_FAILED', '导出成片失败，请检查文件、目录权限和磁盘空间。', { cause })
+  }
 }

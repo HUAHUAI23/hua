@@ -153,12 +153,12 @@
 | `reference.save` | 本人操作 | — | 按 #809 保留本人对原片分镜的校正，助手读取校正结果后另写新分镜 |
 | `reference.cancel` | 已有工具 | `cancel_task` | 按运行 ID 取消，也可按作业 ID 用 `job_kill` 取消 |
 | `reference.watch` | 纯显示状态 | — | 目录和进度变动通知 |
-| `compose.plan` | 缺工具 | `read_cut` | C5 · 可独立查看当前镜头选版清单或逐镜诊断 |
-| `compose.validate` | 缺工具 | `check_cut` | C5 · 不提交任务即返回时长、空间估算或错误行 |
+| `compose.plan` | 已有工具 | `read_cut` | 可独立查看当前镜头选版清单或逐镜诊断 |
+| `compose.validate` | 已有工具 | `check_cut` | 不提交任务即返回时长、空间估算或错误行 |
 | `compose.create` | 已有工具 | `compose_final_cut` | 提交固定选版清单，返回任务 ID |
 | `compose.cancel` | 已有工具 | `cancel_task` | 取消当前项目内手动或本会话发起的合成 |
 | `compose.watch` | 纯显示状态 | — | 项目合成状态推送，项目任务发现见 T1 |
-| `compose.save` | 缺工具 | `export_movie` | C6 · 复制合成结果到允许目录，返回相对路径，系统文件选择仍由本人完成 |
+| `compose.save` | 已有工具 | `export_movie` | 复制合成结果到允许目录，返回相对路径，系统文件选择仍由本人完成 |
 | `generation.models` | 已有工具 | `list_models` | M1 · 生成设置中的可用模型 |
 | `huaExtensions.listSkills` | 纯显示状态 | — | #859 · 技能安装位置与启停状态，可调用技能由底座目录提供 |
 | `huaExtensions.installSkill` | 本人操作 | — | #859 · 用户授权安装本机第三方技能 |
@@ -269,6 +269,9 @@
 | `retry_task` | 任务 | 是 | `retry_task` | 失败任务重新估价审批后返回原任务 ID 和状态版本 |
 | `check_task` | 任务 | 是 | `check_task` | 状态、进度、费用、结果 ID 和失败原因，查询工作台任务时核对回执（#816） |
 | `cancel_task` | 任务 | 是 | `cancel_task` | 取消结果与已发生费用（#816） |
+| `read_cut` | 成片 | 是 | `read_cut` | 当前镜号、选版和剪辑清单或逐镜问题 |
+| `check_cut` | 成片 | 是 | `check_cut` | 预检时长、所需字节或错误行，不创建任务 |
+| `export_movie` | 成片 | 是 | `export_movie` | 任务 ID 和允许目录下新建的 MP4 相对路径 |
 | `compose_final_cut` | 成片 | 是 | `compose_movie` | 成片任务 ID，选版检查内置 |
 | `write_script` | 剧本 | 是 | `write_script` | 新剧本文档、正文与版本 |
 | `revise_script` | 剧本 | 是 | `revise_script` | 原剧本的新版本与正文 |
