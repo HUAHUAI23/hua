@@ -101,6 +101,9 @@
     - id: credentials-keychain
       name: '@hua/credentials-keychain'
 
+    - id: hua-restart-guard
+      name: '@hua/restart-guard'
+
     - id: hua-db
       name: '@hua/db'
 
