@@ -181,18 +181,18 @@
 | `connections.removeModelPrice` | 已有工具 | `remove_model_price` | M6 · 删除本地单价，返回生效来源 |
 | `connections.followSources` | 纯显示状态 | — | 各能力的计费来源变更流 |
 | `connections.followHealth` | 纯显示状态 | — | 连接健康变更流，当前值见 M2 |
-| `huaUsage.breakdown` | 缺工具 | `read_usage` | U1 · 按时间和模型汇总用量与费用 |
-| `huaAccount.state` | 缺工具 | `read_account` | U2 · 登录和离线状态，仅返回必要的脱敏身份 |
+| `huaUsage.breakdown` | 已有工具 | `read_usage` | U1 · 按时间和模型汇总用量与费用 |
+| `huaAccount.state` | 已有工具 | `read_account` | U2 · 登录和离线状态，不返回身份与登录凭据 |
 | `huaAccount.watch` | 纯显示状态 | — | 账号状态订阅 |
 | `huaAccount.startSignIn` | 本人操作 | — | 本人发起浏览器登录 |
 | `huaAccount.cancelSignIn` | 本人操作 | — | 取消本人的登录流程 |
 | `huaAccount.retry` | 本人操作 | — | 使用保存的凭据恢复登录 |
 | `huaAccount.signOut` | 本人操作 | — | 退出登录并撤销本地凭据 |
-| `huaEntitlements.state` | 缺工具 | `read_membership`、`read_balance` | U2 · 分开查会员期限与可用余额，含缓存时间和过期标记 |
-| `huaEntitlements.refresh` | 缺工具 | `read_membership`、`read_balance` | U2 · 查询时可要求最新值，失败须标明过期 |
-| `huaEntitlements.offers` | 缺工具 | `list_plans` | U3 · 会员方案和公开价格 |
-| `huaEntitlements.transactions` | 缺工具 | `list_transactions` | U1 · 分页账变明细 |
-| `huaEntitlements.orders` | 缺工具 | `list_orders` | U3 · 订单状态与金额，隐藏支付链接 |
+| `huaEntitlements.state` | 已有工具 | `read_membership`、`read_balance` | U2 · 分开查会员期限与可用余额，含凭证期限、余额同步时间和过期标记 |
+| `huaEntitlements.refresh` | 已有工具 | `read_membership`、`read_balance` | U2 · 查询时可要求最新值，失败须标明过期 |
+| `huaEntitlements.offers` | 已有工具 | `list_plans`、`read_membership` | U3 · 会员方案和公开价格，U2 · 实际会员周期 |
+| `huaEntitlements.transactions` | 已有工具 | `list_transactions` | U1 · 分页账变明细 |
+| `huaEntitlements.orders` | 已有工具 | `list_orders` | U3 · 订单状态与金额，隐藏支付链接 |
 | `huaEntitlements.order` | 本人操作 | — | 本人创建付款订单 |
 | `huaEntitlements.checkout` | 本人操作 | — | 本人进入付款 |
 | `huaEntitlements.watch` | 纯显示状态 | — | 会员与余额刷新通知 |
@@ -246,6 +246,13 @@
 | `doc_read` | 文档 | 是 | `read_doc` | 指定版本的正文和依据 |
 | `doc_create` | 文档 | 是 | `create_doc` | 文档 ID 和首版 |
 | `doc_save` | 文档 | 是 | `save_doc` | 追加版本号 |
+| `read_usage` | 用量 | 是 | `read_usage` | 按时间、模型和来源统计调用量及分币种参考费用 |
+| `list_transactions` | 用量 | 是 | `list_transactions` | 云端额度变动、变动后余额和下一页游标 |
+| `read_account` | 账号 | 是 | `read_account` | 登录阶段、离线状态与错误类别 |
+| `read_membership` | 会员 | 是 | `read_membership` | 会员周期、权益凭证期限与缓存状态 |
+| `read_balance` | 账号 | 是 | `read_balance` | 可用、冻结和本月已用额度、同步时间与过期标记 |
+| `list_plans` | 会员 | 是 | `list_plans` | 公开商品、方案与人民币分价 |
+| `list_orders` | 订单 | 是 | `list_orders` | 订单号、金额（人民币分）、支付与到账状态和下一页游标 |
 | `list_models` | 模型 | 是 | `list_models` | 对话、图片和视频模型的 ID、参数、能力和可用性 |
 | `list_connections` | 模型 | 是 | `list_connections` | 脱敏地址、模型与健康状态 |
 | `list_vendors` | 模型 | 是 | `list_vendors` | 厂商、用途、协议与模型 |

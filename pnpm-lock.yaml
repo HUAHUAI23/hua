@@ -2741,6 +2741,9 @@ importers:
       '@deepseek-ai/dsh-tools':
         specifier: workspace:~
         version: link:../../../../packages/core/tools
+      '@hua/account':
+        specifier: workspace:~
+        version: link:../../account/account
       '@hua/agent-kit':
         specifier: workspace:~
         version: link:../agent-kit
@@ -2756,6 +2759,9 @@ importers:
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
+      '@hua/entitlement':
+        specifier: workspace:~
+        version: link:../../account/entitlement
       '@hua/flows':
         specifier: workspace:~
         version: link:../../canvas/flows

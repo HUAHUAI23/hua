@@ -14,6 +14,8 @@ import { GenTaskIdSchema, type CanvasEdge, type CanvasNode, type GenTaskStatus }
 import { openTestDatabase } from '@hua/db'
 import * as flows from '@hua/flows'
 import { taskApprovalDigest, type GenTask, type GenTasks } from '@hua/gen-tasks'
+import * as usage from '@hua/usage'
+import { AccountError } from '@hua/account'
 import * as generation from '@hua/generation'
 import { openAIImageSpec } from '@hua/generation-openai-images'
 import { newCanvasId, newConnectionId, newEdgeId, newGenTaskId, newProjectId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
@@ -838,4 +840,107 @@ it('distinguishes missing, free and built-in prices and only changes local overr
   }
   expect(ctx.connections.listModelPrices()).toEqual([])
   expect(ctx.connections.sourceFor('llm')).toBe(cloudSource)
+})
+
+describe('用量与账号只读工具', () => {
+  it('按模型和半开时间区间返回与设置页面相同的分币种参考费用', async () => {
+    const { ctx, invokeTool } = await setup()
+    await ctx.plugin(usage)
+    for (const [createdAt, modelKey] of [[10, 'chat'], [11, 'other'], [12, 'chat']] as const) {
+      usage.recordUsage(ctx, {
+        callRef: String(createdAt), modelKey, createdAt, source: 'byok', metric: 'token', quantity: 3,
+        costRef: 0.25, currency: 'USD', latencyMs: 1, outcome: 'succeeded',
+      })
+    }
+    const args = { from: 10, to: 12, modelKey: 'chat', source: 'byok' } as const
+    const expected = ctx.huaUsage.breakdown(args)
+    expect(expected.byokCostRef).toEqual([{ currency: 'USD', costRef: 0.25 }])
+    expect(await invokeTool('read_usage', args)).toMatchObject({ isError: false, value: expected })
+    expect(await invokeTool('read_usage', { from: 12, to: 10 })).toMatchObject({ isError: true })
+  })
+
+  async function billing() {
+    const fixture = await setup()
+    const account = {
+      phase: 'signed-in', user: { displayName: 'private-name', id: 'private-user' }, accountId: 'private-account',
+      login: { userCode: 'private-code', verifyUrl: 'private-url' }, error: null,
+    }
+    const balance = { available: '9007199254740993', held: '1', total: '9007199254740994', usedThisMonth: '37', asOf: 20 }
+    const view = { state: 'valid', plan: 'pro', offline: false, error: null, balanceStale: false, balance, expiresAt: 100 }
+    const membership = { tier: 'pro', startsAt: 5, endsAt: 500, nextGrantAt: 250, addons: [] }
+    const items = [{ productId: 'pro', priceMinor: '1999', currency: 'CNY' }]
+    const offers = vi.fn(async () => ({ membership, items }))
+    const refresh = vi.fn(async () => view)
+    const transactions = vi.fn(async () => ({ items: [{ delta: '-37', balanceAfter: balance.available }], nextCursor: 'next' }))
+    const orders = vi.fn(async () => ({
+      items: [{
+        orderId: '01950000-0000-7000-8000-000000000001', productId: 'pro', amountMinor: '1999', currency: 'CNY',
+        status: 'paid', paymentStatus: 'paid', grantStatus: 'granted', expiresAt: 40, checkoutUrl: 'private-url',
+      }], nextCursor: null,
+    }))
+    fixture.ctx.provide('huaAccount', { state: () => account })
+    fixture.ctx.provide('huaEntitlements', { state: () => view, refresh, offers, transactions, orders })
+    return { ...fixture, account, view, membership, items, offers, refresh, transactions, orders }
+  }
+
+  it('未登录仍能查询公开价格，账号与商品结果不包含身份、授权信息或私人会员周期', async () => {
+    const { account, invokeTool, items, refresh, transactions } = await billing()
+    account.phase = 'signed-out'
+    const result = await invokeTool('read_account', {})
+    expect(result).toMatchObject({ isError: false, value: { phase: 'signed-out' } })
+    expect(JSON.stringify(result)).not.toContain('private-')
+    expect((await invokeTool('list_plans', {})).value).toEqual({ items })
+    expect(await invokeTool('read_balance', { refresh: true })).toMatchObject({ value: { balance: null, stale: true } })
+    expect(refresh).not.toHaveBeenCalled()
+    transactions.mockRejectedValueOnce(new AccountError('HUA_ACCOUNT_NOT_SIGNED_IN', 'private-account'))
+    const failure = await invokeTool('list_transactions', {})
+    expect(failure).toMatchObject({ isError: true, error: { info: { code: 'HUA_ACCOUNT_NOT_SIGNED_IN' } } })
+    expect(JSON.stringify(failure)).not.toContain('private-account')
+  })
+
+  it('把会员周期与凭证有效期分开，离线过期时只显示标有同步时间的缓存', async () => {
+    const { account, view, membership, invokeTool, offers, refresh } = await billing()
+    expect(await invokeTool('read_membership', { refresh: true })).toMatchObject({
+      value: { membership, cacheExpiresAt: 100, stale: false },
+    })
+    expect(refresh).toHaveBeenCalledOnce()
+    expect(await invokeTool('read_balance', {})).toMatchObject({ value: { balance: view.balance, stale: false } })
+    view.balanceStale = true
+    expect(await invokeTool('read_balance', { refresh: true })).toMatchObject({ value: { balance: view.balance, stale: true } })
+    account.phase = 'offline'
+    view.state = 'expired'
+    expect(await invokeTool('read_membership', {})).toMatchObject({
+      value: { state: 'expired', offline: true, membership: null, stale: true },
+    })
+    expect(offers).toHaveBeenCalledOnce()
+    expect(await invokeTool('read_balance', {})).toMatchObject({ value: { balance: view.balance, stale: true, offline: true } })
+  })
+
+  it('查询会员周期期间切换账号时丢弃旧账号结果', async () => {
+    const { account, invokeTool, offers, membership, items } = await billing()
+    offers.mockImplementationOnce(() => {
+      account.accountId = 'other-account'
+      return Promise.resolve({ membership, items })
+    })
+    expect(await invokeTool('read_membership', {})).toMatchObject({
+      isError: true, error: { info: { code: 'HUA_ACCOUNT_NOT_SIGNED_IN' } },
+    })
+  })
+
+  it('传递账变与订单分页条件，保留整数金额和状态，排除支付链接', async () => {
+    const { invokeTool, orders, transactions, approve } = await billing()
+    const args = { from: 1, to: 20, model: 'chat', type: 'settle', cursor: 'page2', limit: 2 }
+    expect(await invokeTool('list_transactions', args)).toMatchObject({
+      value: { items: [{ delta: '-37', balanceAfter: '9007199254740993' }], nextCursor: 'next' },
+    })
+    expect(transactions).toHaveBeenCalledWith(args, expect.any(AbortSignal))
+    const filter = { status: 'paid', cursor: 'page2', limit: 1 }
+    const result = await invokeTool('list_orders', filter)
+    expect(orders).toHaveBeenCalledWith(filter, expect.any(AbortSignal))
+    expect(result).toMatchObject({ value: { items: [{ amountMinor: '1999', currency: 'CNY', status: 'paid', grantStatus: 'granted' }], nextCursor: null } })
+    expect(JSON.stringify(result)).not.toContain('private-url')
+    expect(await invokeTool('list_orders', { limit: 101 })).toMatchObject({ isError: true })
+    expect(await invokeTool('list_transactions', { from: 3, to: 3 })).toMatchObject({ isError: true })
+    expect(approve).not.toHaveBeenCalled()
+  })
 })
