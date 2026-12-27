@@ -83,6 +83,7 @@
 | `storyAssets.reservedRefs` | 缺工具 | `list_reserved_refs` | A1 · 已占用与保留的引用名 |
 | `storyAssets.delete` | 已有工具 | `delete_asset` | #817 先说明引用影响，返回删除结果 |
 | `storyAssets.deleteVariant` | 缺工具 | `delete_variant` | A2 · 状态删除结果与受影响引用 |
+| `storyAssets.changeVoice` | 已有工具 | `asset_voice` | 绑定、切换主声音或移除角色声音 |
 | `storyAssets.addImage` | 已有工具 | `asset_attach_image` | 已导入图片挂到状态，可在添加时设主图 |
 | `storyAssets.updateImage` | 缺工具 | `update_asset_image` | A3 改说明。`adopt_asset_image` 已能切换主图并返回图片引用 |
 | `storyAssets.removeImage` | 已有工具 | `remove_asset_image` | 解除关联，返回已移除的图片引用 |
@@ -221,6 +222,7 @@
 | `adopt_asset_image` | 资产 | 是 | `adopt_asset_image` | 选用的主图引用 |
 | `remove_asset_image` | 资产 | 是 | `remove_asset_image` | 已移除的图片引用 |
 | `generate_asset_images` | 资产 | 是 | `generate_asset_images` | 逐项节点和任务，完成后回报关联图片引用 |
+| `asset_voice` | 资产 | 是 | `asset_voice` | 角色声音媒体 ID，主声音在前 |
 | `asset_attach_image` | 资产 | 是 | `attach_asset_image` | 关联后的图片引用，独立选主图见 #817 |
 | `doc_list` | 文档 | 是 | `list_docs` | 文档摘要列表 |
 | `doc_read` | 文档 | 是 | `read_doc` | 指定版本的正文和依据 |

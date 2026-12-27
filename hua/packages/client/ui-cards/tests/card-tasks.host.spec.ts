@@ -221,7 +221,7 @@ describe('CardTasksRemote', () => {
       refKey: '@char_lin',
       name: 'Lin',
       description: null,
-      voiceMediaId: null,
+      voiceMediaId: null, voices: [],
       defaultVariantId: variantId,
       origin: { author: 'person' },
       variants: [{ id: variantId, assetId, stateKey: 'base', title: 'Base', refKey: '@var_lin_base' }],

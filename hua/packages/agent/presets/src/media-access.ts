@@ -30,15 +30,17 @@ function canUseMedia(ctx: Context, sessionId: SessionId | undefined, args: unkno
     if (Object.values(data.mediaSlots).some(items => items.some(({ source }) =>
       source.type === 'media_object' && source.mediaObjectId === mediaId))) return true
   }
-  return ctx.storyAssets.list({ kind: 'canvas', id }).some(asset =>
-    ctx.storyAssets.get(asset.id).images.some(image => image.mediaId === mediaId))
+  return ctx.storyAssets.list({ kind: 'canvas', id }).some(asset => {
+    const detail = ctx.storyAssets.get(asset.id)
+    return detail.voices.includes(mediaId) || detail.images.some(image => image.mediaId === mediaId)
+  })
 }
 
 /** @param ctx - 当前预设的工具作用域。 */
 export function apply(ctx: Context): void {
   if (!scopeOf(ctx)) throw new Error('Media access requires a preset scope')
   ctx.tools.guard(exec => {
-    if (!exec.definition || (exec.name !== 'media_view' && exec.name !== 'asset_attach_image')) return
+    if (!exec.definition || (exec.name !== 'media_view' && exec.name !== 'asset_attach_image' && exec.name !== 'asset_voice')) return
     if (canUseMedia(ctx, exec.agent?.session.id, exec.arguments)) return
     return {
       reason: '当前作品无权使用该媒体。请选择已关联到当前作品的素材。',

@@ -251,7 +251,7 @@ it('isolates tools and services across sessions and intersects Agent restriction
   const agent = await open('general')
   const tools = () => ctx.tools.getAll(agent).map(row => row.name).sort()
   expect(tools()).toEqual([
-    'adopt_asset_image', 'asset_attach_image', 'asset_list', 'asset_read', 'cancel_task', 'canvas_add_nodes',
+    'adopt_asset_image', 'asset_attach_image', 'asset_list', 'asset_read', 'asset_voice', 'cancel_task', 'canvas_add_nodes',
     'canvas_connect', 'canvas_disconnect', 'canvas_export_media', 'canvas_group', 'canvas_import_media', 'canvas_move_nodes', 'canvas_read', 'canvas_remove_nodes',
     'canvas_select_output', 'canvas_ungroup', 'canvas_update_node', 'check_task', 'create_asset', 'delete_asset', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'flow_run', 'generate_image', 'generate_video', 'media_view',
     'reference_analyze', 'reference_read', 'reference_update', 'remove_asset_image',
