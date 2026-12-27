@@ -140,6 +140,7 @@ const actions = {
     ],
     nextCursor: null,
   }),
+  listModels: async () => [{ provider: 'local', providerName: '本机', model: 'writer', name: 'Writer' }],
   listMethods: async () => ({
     items: [
       {
@@ -410,6 +411,9 @@ describe('PlaybooksWorkspace real theme browser acceptance', () => {
           await page.click(toggle)
           await page.waitForSelector('[data-step][open] textarea')
           await capture('expanded')
+          await page.evaluate(() => { document.querySelector('[data-step][open] [role="group"]')?.scrollIntoView({ block: 'center' }) })
+          await page.waitForSelector('[data-step][open] button:has-text("跟随作品")')
+          await capture('model')
           for (const [label, state] of [['选择', 'references'], ['添加模块', 'modules']] as const) {
             await page.click(`[data-step][open] button:text-is("${label}")`)
             await page.waitForSelector('[data-step][open] input[type="search"]')

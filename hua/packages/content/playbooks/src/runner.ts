@@ -4,6 +4,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import {
   ChainError, type ChainOutcome, type ChainRun, type Chains, type ChainSettledEvent, type DocumentReceipt, type PlaybookChains,
 } from '@hua/chains'
+import type { DocumentScope } from '@hua/documents'
 import type { TaskInitiator } from '@hua/contracts'
 import { uuidv7 } from '@hua/ids'
 import { createPlaybookCatalogCore, type PlaybookCatalogOptions } from './catalog.ts'
@@ -16,7 +17,7 @@ import {
   findActiveRun, findRunById, findRunByRequest, insertQueuedRun, recoveryIds, toRunView, updateRunState,
   type RunRuntimeMeta, type StoredScriptRun,
 } from './stored-runs.ts'
-import type { Quote, QuoteId, RunId, RunState, RunView, Step } from './types.ts'
+import type { Quote, QuoteId, RunId, RunState, RunView, Step, StepDefinition } from './types.ts'
 
 const MAX_CACHED_QUOTES = 512
 const MAX_CACHED_META = 1024
@@ -24,9 +25,15 @@ const MAX_CACHED_META = 1024
 /** Host 为单步写作运行服务注入数据库、DOC、CHN、审批与运行通知。 */
 export interface PlaybookRunnerOptions extends PlaybookCatalogOptions {
   /** CHN 报价、取消与只读运行核对入口。 */
-  readonly chains: Pick<Chains, 'estimate' | 'get' | 'outcome' | 'findByKey' | 'cancel'>
+  readonly chains: Pick<Chains, 'get' | 'outcome' | 'findByKey' | 'cancel'> & {
+    estimate(...args: [...Parameters<Chains['estimate']>, model?: StepDefinition['model']]): ReturnType<Chains['estimate']>
+  }
   /** 绑定 PLY 运行的派发与唯一应用入口。 */
-  readonly playbookChains: Pick<PlaybookChains, 'run' | 'apply'>
+  readonly playbookChains: Pick<PlaybookChains, 'apply'> & {
+    run(...args: [...Parameters<PlaybookChains['run']>, model?: StepDefinition['model']]): ChainRun
+  }
+  /** 按方法快照解析实际路由，并将同一选择绑定到报价服务。 */
+  readonly resolveRoute?: (scope: DocumentScope, model: StepDefinition['model']) => NonNullable<Quote['route']>
   /** Host 对当前冻结报价的审批结果。 */
   readonly approved: (quote: Quote) => boolean
   /** Host 从当前调用者解析的发起人。 */
@@ -124,7 +131,10 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
 
   function prepareStep(step: Step) {
     const work = storage(() => database.read(db => script(db, step.scriptId)))
-    return quoteStep(work, step, options.chains)
+    const route = options.resolveRoute?.(work.method.scope, locate(work.slots, step).definition.model)
+    if (route?.mode !== 'step') return quoteStep(work, step, options.chains, route)
+    const model = { provider: route.provider, model: route.model }
+    return quoteStep(work, step, { estimate: request => options.chains.estimate(request, undefined, model) }, route)
   }
 
   function markState(
@@ -523,6 +533,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
           queued.id,
           { ...request, idempotencyKey: runIdempotencyKey(queued.id) },
           options.owner,
+          ...(quote.route?.mode === 'step' ? [{ provider: quote.route.provider, model: quote.route.model }] as const : []),
         )
       } catch (cause) {
         const error = mapRunError(cause)

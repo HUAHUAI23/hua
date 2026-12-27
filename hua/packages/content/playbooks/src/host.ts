@@ -22,7 +22,7 @@ import {
 } from './remote-context.ts'
 import { mapRunError } from './step-request.ts'
 import { createPlaybookRunner } from './runner.ts'
-import type { Quote, QuoteId } from './types.ts'
+import type { Quote, QuoteId, StepDefinition } from './types.ts'
 
 const MAX_QUOTES_PER_PEER = 64
 
@@ -156,7 +156,25 @@ export function mountPlaybooksHost(ctx: Context): void {
       throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
     }
 
-    function currentRoute(scope: DocumentScope): { session: Session; stamp: RouteStamp } | undefined {
+    // 同步报价和派发复核只接受本轮准备时查到的目录，连接变更后必须重新准备。
+    const catalogs = new Map<string, Set<string>>()
+    let generation = 0
+    host.on('llm/adapters-updated', () => { generation++; catalogs.clear() })
+    host.on('llm/models-updated', provider => { generation++; catalogs.delete(provider) })
+
+    function resolveRoute(scope: DocumentScope, requested: StepDefinition['model']): NonNullable<Quote['route']> {
+      if (requested) {
+        const models = catalogs.get(requested.provider)
+        if (!models) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
+        if (models.has(requested.model)) return { ...requested, mode: 'step' }
+      }
+      const { session, owner } = resolveSessionBinding(scope)
+      const selected = owner?.model.current() ?? session.requestHeader()?.config
+      if (!selected?.provider || !selected.model) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
+      return { provider: selected.provider, model: selected.model, mode: requested ? 'fallback' : 'work' }
+    }
+
+    function currentRoute(scope: DocumentScope, quote: Quote): { session: Session; stamp: RouteStamp } | undefined {
       let binding: ResolvedSessionBinding
       try {
         binding = resolveSessionBinding(scope)
@@ -164,7 +182,8 @@ export function mountPlaybooksHost(ctx: Context): void {
         // 会话尚未绑定或已不可访问时视为无有效路由快照。
         return undefined
       }
-      const selected = binding.owner?.model.current() ?? binding.session.requestHeader()?.config
+      const selected = quote.route?.mode === 'step' ? quote.route
+        : binding.owner?.model.current() ?? binding.session.requestHeader()?.config
       if (!selected?.provider || !selected.model) return undefined
       const quotaSource = host.get('connections')?.sourceFor('llm') ?? 'byok'
       const livePrice = resolveLiveChatModelPrice(host, selected.provider, selected.model)
@@ -198,7 +217,7 @@ export function mountPlaybooksHost(ctx: Context): void {
 
     function recordPeerQuote(peer: PeerScope, scope: DocumentScope, quote: Quote): void {
       if (!isLiveOwnerPeer(peer)) return
-      const route = currentRoute(scope)
+      const route = currentRoute(scope, quote)
       if (!route) return
       const ledger = ensurePeerLedger(peer)
       ledger.quotes.delete(quote.id)
@@ -220,7 +239,7 @@ export function mountPlaybooksHost(ctx: Context): void {
       const recorded = ledger?.quotes.get(quote.id)
       if (!recorded || !isDeepStrictEqual(recorded.quote, quote)) return false
       if (!scopeExists(recorded.scope)) return false
-      const route = currentRoute(recorded.scope)
+      const route = currentRoute(recorded.scope, quote)
       if (!route) return false
       const { session, stamp } = route
       if (stamp.sessionId !== recorded.sessionId
@@ -268,11 +287,12 @@ export function mountPlaybooksHost(ctx: Context): void {
         return false
       },
       origin: resolveOrigin,
+      resolveRoute,
       chains: {
-        estimate(request) {
+        estimate(request, _sessionId, stepModel) {
           if (request.chain !== 'screenplay') throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
           const { session, owner } = resolveSessionBinding(request.scope)
-          return host.playbookChains.estimate(request, session, owner)
+          return host.playbookChains.estimate(request, session, owner, stepModel)
         },
         get: id => host.chains.get(id),
         outcome: id => host.chains.outcome(id),
@@ -280,12 +300,13 @@ export function mountPlaybooksHost(ctx: Context): void {
         cancel: id => host.chains.cancel(id),
       },
       playbookChains: {
-        run(playbookRunId, request) {
+        run(playbookRunId, request, _owner, stepModel) {
           const { session, owner, toolCall } = resolveSessionBinding(request.scope)
           const initiator = resolveOrigin()
           return exitPlaybookRemoteContext(() => host.playbookChains.run(playbookRunId, request, {
             session,
             initiator,
+            ...(stepModel && { stepModel }),
             ...(owner ? { owner } : {}),
             ...(toolCall ? { toolCall } : {}),
           }))
@@ -298,11 +319,36 @@ export function mountPlaybooksHost(ctx: Context): void {
 
     const service: Playbooks = {
       ...runner,
-      async prepareModel(scope) {
+      async listModels(scope) {
+        if (!canAccess(scope)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+        const llm = host.get('llm')
+        if (!llm) return []
+        const groups = await Promise.allSettled(llm.listProviders().map(async provider => {
+          const models = await llm.listModels(provider.id)
+          return models.map(item => ({
+            provider: provider.id, providerName: provider.name, model: item.id, name: item.name,
+          }))
+        }))
+        return groups.flatMap(group => group.status === 'fulfilled' ? group.value : [])
+      },
+      async prepareModel(scope, step) {
         if (!canAccess(scope)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
         const { session, owner } = resolveSessionBinding(scope)
         try {
-          await host.playbookChains.prepareModel(session, owner)
+          const view = runner.read(step.scriptId)
+          if (!sameScope(scope, view.scope)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+          const requested = view.method.stages.find(stage => stage.id === step.stageId)
+            ?.steps.find(item => item.id === step.stepId)?.model
+          if (requested) {
+            const version = generation
+            const llm = host.get('llm')
+            const models = llm?.listProviders().some(item => item.id === requested.provider)
+              ? await llm.listModels(requested.provider) : []
+            if (generation !== version) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
+            catalogs.set(requested.provider, new Set(models.map(item => item.id)))
+          }
+          const route = resolveRoute(scope, requested)
+          await host.playbookChains.prepareModel(session, owner, route.mode === 'step' ? requested : undefined)
         } catch (cause) {
           throw mapRunError(cause)
         }

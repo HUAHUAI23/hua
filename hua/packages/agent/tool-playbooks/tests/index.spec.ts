@@ -13,6 +13,7 @@ import { host, method } from './fixture.ts'
 it('项目画布回执保留核验过的来源，模型摘要不含导航字段', async () => {
   const projectId = newProjectId()
   const { invoke, canvasId } = await host(projectId)
+  expect(await invoke('read', { view: 'models' })).toMatchObject({ value: { status: 'models', items: [] } })
   const list = await invoke('read', { view: 'scripts' })
   expect(list).toMatchObject({ meta: { scope: { kind: 'project', id: projectId }, canvasId } })
   expect(list.content).toEqual([{ type: 'text', text: JSON.stringify({ status: 'scripts', items: [] }) }])
@@ -309,11 +310,11 @@ it('发布带模块的写作方法，摘要仅展示使用方式和末步成果'
     modules: [{ key: 'M1', name: '结构', body: 'PRIVATE-BODY', activateWhen: ['转折'], version: 1, isEnabled: true }],
     stages: [{
       ...stage, instruction: 'PRIVATE-GUIDE', openingMessage: '开场', deliverable: '本集正文',
-      steps: [{ ...stage.steps[0], modules: [], mayActivate: ['M1'], checkpoint: 'auto_if_ready' }],
+      steps: [{ ...stage.steps[0], model: { provider: 'local', model: 'writer' }, modules: [], mayActivate: ['M1'], checkpoint: 'auto_if_ready' }],
     }],
   })
   expect(result).toMatchObject({ value: {
-    formatVersion: 2, items: [{ modules: [], mayActivate: ['M1'], checkpoint: 'auto_if_ready', deliverable: '本集正文' }],
+    formatVersion: 2, items: [{ model: { provider: 'local', model: 'writer' }, modules: [], mayActivate: ['M1'], checkpoint: 'auto_if_ready', deliverable: '本集正文' }],
   } })
   expect(JSON.stringify(result)).not.toContain('PRIVATE')
 })

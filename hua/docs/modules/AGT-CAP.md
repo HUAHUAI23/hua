@@ -117,9 +117,10 @@
 | `chains.watch` | 纯显示状态 | — | 链进度与结束通知 |
 | `playbooks.list` | 已有工具 | `playbook_read` | 作品列表 |
 | `playbooks.read` | 已有工具 | `playbook_read` | 焦点、阶段与检查点 |
+| `playbooks.listModels` | 已有工具 | `playbook_read` | models 分页列出写作步骤可选的模型名称与标识 |
 | `playbooks.listMethods` | 已有工具 | `playbook_read` | 方法列表 |
 | `playbooks.method` | 已有工具 | `playbook_read` | 方法步骤与发送内容预览 |
-| `playbooks.publish` | 已有工具 | `playbook_publish` | 发布不可变方法 |
+| `playbooks.publish` | 已有工具 | `playbook_publish` | 发布或修改方法时可为步骤指定 model（provider 与 model ID），省略则跟随作品 |
 | `playbooks.copyMethod` | 已有工具 | `playbook_copy` | 复制方法 |
 | `playbooks.renameMethod` | 已有工具 | `playbook_rename_method` | 重命名方法 |
 | `playbooks.deleteMethod` | 已有工具 | `playbook_delete_method` | 删除方法，保留已建作品 |

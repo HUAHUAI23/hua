@@ -106,7 +106,7 @@ function estimate(ctx: Context, args: InferArgs<typeof runInput>, exec: ToolExec
 function register(ctx: Context): void {
   function instant<const S extends ParameterSchemaSpec>(
     tool: string, description: string, sideEffect: 'read' | 'draft', parameters: S,
-    execute: (args: InferArgs<S>, scope: DocumentScope) => Result | { reason: string, commit(exec: ToolExecution): Result | Promise<Result> } | { prepare(): Promise<void>, commit(): Result },
+    execute: (args: InferArgs<S>, scope: DocumentScope) => Result | Promise<Result> | { reason: string, commit(exec: ToolExecution): Result | Promise<Result> } | { prepare(): Promise<void>, commit(): Result },
     confirm?: (args: InferArgs<S>) => string,
   ) {
     const entry = defineHuaTool({
@@ -119,7 +119,7 @@ function register(ctx: Context): void {
           const input = structuredClone(args)
           if (confirm) await authorize(ctx, exec, access, confirm(input))
           const owner = exec.agent ? { owner: exec.agent } : undefined
-          const planned = withAccess(access, () => execute(input, access.scope), undefined, owner)
+          const planned = await withAccess(access, () => execute(input, access.scope), undefined, owner)
           if ('status' in planned) return { ...planned, scope: access.scope, canvasId: access.canvasId }
           if ('prepare' in planned) {
             await planned.prepare()
@@ -144,7 +144,7 @@ function register(ctx: Context): void {
     ctx.effect(() => ctx.huaTools.register(entry), tool)
   }
 
-  instant('playbook_read', '读方法（含内置 builtin）或作品列表、方法步骤、作品当前状态，或按位置读检查点历史、分集、作品资料（materials）与过期依据。按用户要求传 prompt 和 position 预览步骤发送内容。续页传回 next 中的字段。候选在工作台查看，正文用 doc_read。', 'read', read,
+  instant('playbook_read', '用 models 查看步骤可选模型。读方法（含内置 builtin）或作品列表、方法步骤、作品当前状态，或按位置读检查点历史、分集、作品资料（materials）与过期依据。按用户要求传 prompt 和 position 预览步骤发送内容。续页传回 next 中的字段。候选在工作台查看，正文用 doc_read。', 'read', read,
     (args, scope) => lookup(ctx.playbooks, scope, args))
 
   instant('playbook_publish', '发布新的不可变写作方法，返回方法 ID 和阶段摘要。步骤只能引用先前的输出。', 'draft', publish,
@@ -305,7 +305,9 @@ function register(ctx: Context): void {
         let snapshot: ReturnType<typeof estimate>
         try {
           const access = binding(ctx, exec)
-          await withAccess(access, () => ctx.playbooks.prepareModel?.(access.scope), undefined,
+          await withAccess(access, () => ctx.playbooks.prepareModel?.(access.scope, {
+            scriptId: brandString<ScriptId>(args.scriptId), ...focus(args.position),
+          }), undefined,
             exec.agent ? { owner: exec.agent } : undefined)
           exec.signal.throwIfAborted()
           snapshot = estimate(ctx, args, exec)
@@ -330,6 +332,8 @@ function register(ctx: Context): void {
         })
         if (result.state === 'running' || result.state === 'queued') exec.concludeTurn()
         return Promise.resolve({
+          ...(quote.route && { model: { provider: quote.route.provider, model: quote.route.model },
+            ...(quote.route.mode === 'fallback' && { warning: '指定模型在本机不可用，已跟随作品模型。' }) }),
           ...running(result), scope: access.scope, canvasId: access.canvasId,
           ...(quote.ceiling.currency !== 'UNPRICED' && { estimate: { amount: quote.ceiling.amount, currency: quote.ceiling.currency } }),
         })

@@ -1,6 +1,11 @@
 /** 用稳定 ID 展开全剧和逐集位置，顺序门槛与实际送给 CHN 的材料分开。 */
+import { z } from 'zod'
 import { PlaybookError } from './errors.ts'
 import type { BasisChange, Checkpoint, EpisodeBatch, EpisodeSpec, FollowingStep, MethodDefinition, Position, StageId, StageProgress, StepDefinition, StepId, StepState } from './types.ts'
+
+const identifier = z.string().min(1).refine(id => id === id.trim())
+/** 发布与导入共用，排除连接参数、凭证和账号字段。 */
+export const stepModel = z.strictObject({ provider: identifier, model: identifier })
 
 /** 单个位置独立绑定稿件和采纳历史。 */
 export interface Slot {
@@ -52,6 +57,7 @@ export function validateMethod(method: MethodDefinition): void {
     for (const step of sequence) {
       if (!step.id.trim() || !step.title.trim() || !step.instruction.trim() || steps.has(step.id)) invalid()
       if (legacy && (step.modules || step.mayActivate || step.checkpoint)) invalid()
+      if (step.model !== undefined && !stepModel.safeParse(step.model).success) invalid()
       const selected = [...step.modules ?? [], ...step.mayActivate ?? []]
       if (new Set(selected).size !== selected.length || selected.some(key => !keys.has(key))) invalid()
       if (step.scope === 'episode') perEpisode = true

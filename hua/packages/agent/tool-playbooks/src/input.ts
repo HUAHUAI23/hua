@@ -26,6 +26,7 @@ const step = {
     id: text, title: text, instruction: text, scope: { ...text, enum: ['series', 'episode'] },
     modules: { ...keys, description: '固定使用的模块键。' },
     mayActivate: { ...keys, description: '仅在本次材料满足启用条件时使用的模块键。' },
+    model: { ...object, properties: { provider: text, model: text }, description: '使用已配置的提供方和模型 ID。省略或本机未配置时跟随作品。' },
     checkpoint: { type: 'string', enum: ['required', 'auto_if_ready'], description: '默认必须确认。auto_if_ready 在检查通过后自动采纳。' },
     context: { type: 'array', required: true, items: context },
   },
