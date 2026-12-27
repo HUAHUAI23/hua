@@ -8,20 +8,28 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import * as jsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { setApprovalPolicy, type ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
+import { ConnectionIdSchema } from '@hua/contracts'
 import * as tasks from '@hua/gen-tasks'
-import { GenerationError } from '@hua/generation'
+import { GenerationError, type ModelSpec } from '@hua/generation'
 import { recordUsage } from '@hua/usage'
 import { openAIImageSpec } from '@hua/generation-openai-images'
+import { GOOGLE_GENAI_MODEL_SPECS, VOLCENGINE_SEEDREAM_SPECS, volcengineSeedance20Spec } from '@hua/model-catalog'
+import {
+  createGoogleGenaiImageCallers, createVolcengineArkSeedreamCallers, GoogleVeoCaller, ProviderCallerError, VolcengineArkSeedanceCaller,
+  type HttpTransport, type ModelCaller,
+} from '@hua/provider-callers'
 import { assert, expect, it, onTestFinished, vi } from 'vitest'
 import { Playback } from '../../../../evals/run.ts'
+import { createCaller } from '../../../generation/generation-openai-images/src/caller.ts'
 import { binding, routeResolver } from '../../../generation/gen-tasks/tests/fixture.ts'
 import { presetId } from '../src/index.ts'
 import { host, route } from './host.ts'
 
 const sessionId = SessionId('director-recovery')
 
-function provider(download?: Promise<never>) {
+function provider(download?: Promise<never>, http?: { spec: ModelSpec; caller: ModelCaller; transport: HttpTransport; backup?: boolean }) {
   return {
+    http,
     adapter: new Playback({ prompt: '', replies: [], tools: [], errors: [] }),
     submit: vi.fn<tasks.GenTaskDependencies['submit']>(),
     poll: vi.fn<NonNullable<tasks.TaskCaller['poll']>>(),
@@ -53,17 +61,36 @@ async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot, budget:
           return { agent }
         },
       })
+      const { http } = fake
+      const connection = http
+        ? { ...binding, format: http.caller.format, kind: http.spec.kind, models: [http.spec.key] }
+        : binding
+      const backup = { ...connection, id: ConnectionIdSchema.parse('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b003') }
+      const routes = http?.backup ? [connection, backup] : [connection]
       ctx.provide('connections', {
-        resolveSource: () => 'byok', select: () => binding, list: () => [binding],
+        resolveSource: () => 'byok', list: () => routes,
+        select: ({ excludedConnectionIds }: Parameters<tasks.GenTaskDependencies['selectConnection']>[0]) =>
+          routes.find(route => !excludedConnectionIds?.includes(route.id)) ?? connection,
         selector: { reportSuccess: vi.fn(), reportFailure: vi.fn(), release: vi.fn() },
       })
-      ctx.provide('generationRouteResolver', routeResolver)
-      vi.spyOn(ctx.generation, 'submit').mockImplementation(fake.submit)
-      const caller: tasks.TaskCaller = {
-        format: binding.format, key: openAIImageSpec.key, start: vi.fn(), poll: fake.poll, cancel: fake.cancel,
-        queryByToken: fake.queryByToken,
+      if (http) {
+        const { spec, caller, transport } = http
+        ctx.provide('generationRouteResolver', {
+          resolve: (record: typeof connection, taskId: string, token: string) => ({
+            ...routeResolver.resolve(record, taskId, token), connectionId: record.id, format: record.format, baseUrl: record.baseUrl, transport,
+          }),
+        })
+        if (spec.key !== openAIImageSpec.key) ctx.generation.models.register(spec)
+        ctx.generation.registerCaller(caller.format, spec.key, caller)
+      } else {
+        ctx.provide('generationRouteResolver', routeResolver)
+        vi.spyOn(ctx.generation, 'submit').mockImplementation(fake.submit)
+        const caller: tasks.TaskCaller = {
+          format: binding.format, key: openAIImageSpec.key, start: vi.fn(), poll: fake.poll, cancel: fake.cancel,
+          queryByToken: fake.queryByToken,
+        }
+        ctx.generation.callers.register(binding.format, openAIImageSpec.key, caller)
       }
-      ctx.generation.callers.register(binding.format, openAIImageSpec.key, caller)
       await ctx.plugin(tasks, { pollBackoffMs: [10], ...defaultDeadlineMs && { defaultDeadlineMs } })
     },
   })
@@ -507,7 +534,7 @@ it('deduplicates unconfirmed notices and re-quotes only the failed shot on expli
     return false
   })
   first.resolve(success)
-  second.reject(new GenerationError('rejected', 'HUA_GEN_PROVIDER_FAILED'))
+  second.reject(new GenerationError('rejected', 'HUA_GEN_PROVIDER_FAILED', { submissionRejected: true }))
   await vi.waitFor(() => { expect(before.receipts()).toEqual(['unknown', 'unknown']) })
   await before.agent.whenIdle()
   unconfirmed.mockRestore()
@@ -602,4 +629,371 @@ it('restores the original running task until cancellation is confirmed and notif
   expect(await after.notices()).toEqual([{ taskId, statusVersion: after.ctx.genTasks.get(taskId)!.statusVersion }])
   expect(after.usage()).toMatchObject([{ calls: 2, costRef: 0 }])
   after.expectRemaining(1)
+})
+
+const googleError = { code: 400, status: 'INVALID_ARGUMENT' }
+const veoModel = 'video/google/veo-3.1-generate-preview'
+const videoResponse = {
+  generateVideoResponse: { generatedSamples: [{ video: { uri: 'https://example.test/video.mp4' } }] },
+}
+const imagenOutput = {
+  bytesBase64Encoded: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+  mimeType: 'image/png',
+}
+
+it.each([
+  { kind: 'video', body: '{"name":"operations/B","done":false}', retry: false },
+  { kind: 'video', body: '{"name":"operations/A","done":true,"response":{}}', retry: false },
+  { kind: 'image', body: '{"predictions":', retry: false },
+  { kind: 'image', body: JSON.stringify({ error: googleError, predictions: [imagenOutput] }), retry: false },
+  { kind: 'image', body: JSON.stringify({ error: googleError }), retry: true },
+  { kind: 'video', body: '{"name":"operations/A","done":true,"error":{"code":3}}', retry: true },
+])('checks the Google HTTP receipt before approving retry_task for $body', async ({ kind, body, retry }) => {
+  const imagen = kind === 'image'
+  const model = imagen ? 'image/google/imagen-4.0-generate-001' : veoModel
+  const spec = GOOGLE_GENAI_MODEL_SPECS.find(item => item.key === model)
+  assert.isDefined(spec)
+  const caller = imagen ? createGoogleGenaiImageCallers().find(item => item.key === spec.key)
+    : new GoogleVeoCaller(spec.key)
+  assert.isDefined(caller)
+  await checkHttpRetry(spec, caller, body, retry, { poll: !imagen })
+})
+
+it.each([
+  { status: 400, receipt: { name: 'operations/A', done: false }, retry: false },
+  { status: 429, receipt: { name: 'operations/A', done: false }, retry: false },
+  { status: 400, receipt: { name: 'operations/A', done: true, response: videoResponse }, retry: false },
+  { status: 200, receipt: { error: googleError, response: videoResponse }, retry: false },
+  { status: 429, receipt: { error: { code: 429, status: 'RESOURCE_EXHAUSTED' }, name: 'operations/A' }, retry: false },
+  { status: 400, receipt: { error: googleError }, retry: true },
+])('checks the Veo POST receipt before approving retry_task for HTTP $status $receipt', async ({ status, receipt, retry }) => {
+  const spec = GOOGLE_GENAI_MODEL_SPECS.find(item => item.key === veoModel)
+  assert.isDefined(spec)
+  await checkHttpRetry(spec, new GoogleVeoCaller(spec.key), JSON.stringify(receipt), retry, { status })
+})
+
+for (const caller of createGoogleGenaiImageCallers()) {
+  const spec = GOOGLE_GENAI_MODEL_SPECS.find(item => item.key === caller.key)
+  assert.isDefined(spec)
+  const imagen = caller.key === 'image/google/imagen-4.0-generate-001'
+  const filtered = imagen ? { raiFilteredReason: 'blocked' } : { finishReason: 'IMAGE_SAFETY' }
+  const data = imagenOutput.bytesBase64Encoded
+  const missingMime = imagen
+    ? { bytesBase64Encoded: data }
+    : { finishReason: 'STOP', content: { parts: [{ inlineData: { data } }] } }
+  const filteredImage = imagen
+    ? { ...filtered, ...imagenOutput }
+    : { ...filtered, content: { parts: [{ inlineData: { data, mimeType: 'image/png' } }] } }
+  const results = imagen ? 'predictions' : 'candidates'
+  it.each([
+    { name: 'filtered and missing MIME type', entries: [filtered, missingMime] },
+    { name: 'unconfirmed and filtered', entries: [{}, filtered] },
+    { name: 'image inside a filtered result', entries: [filteredImage] },
+    { name: 'only filtered candidates', entries: [filtered, filtered] },
+  ])(`blocks retry_task before approval for ${spec.displayName} with $name`, async ({ entries }) => {
+    await checkHttpRetry(spec, caller, JSON.stringify({ [results]: entries }), false, { count: entries.length })
+  })
+  it(`allows approval for a whole-request rejection from ${spec.displayName}`, async () => {
+    const rejection = imagen ? { error: googleError } : { promptFeedback: { blockReason: 'SAFETY' } }
+    await checkHttpRetry(spec, caller, JSON.stringify(rejection), true, { count: 2 })
+  })
+}
+
+const seedreamError = { code: 'OutputImageSensitiveContentDetected' }
+for (const spec of VOLCENGINE_SEEDREAM_SPECS) {
+  const caller = createVolcengineArkSeedreamCallers().find(item => item.key === spec.key)
+  assert.isDefined(caller)
+  it.each([
+    { body: '{"data":', retry: false },
+    { body: '{"data":[]}', retry: false },
+    { body: '{"data":[{"url":"http://fake.invalid/image.png"}]}', retry: false },
+    { body: '{"error":{}}', retry: false },
+    { body: JSON.stringify({ error: seedreamError, data: [{ b64_json: imagenOutput.bytesBase64Encoded }] }), retry: false },
+    { body: JSON.stringify({ error: seedreamError, usage: { generated_images: 1 } }), retry: false },
+    { body: JSON.stringify({ data: [{ error: seedreamError }, { url: 'https://fake.invalid/a.png' }] }), retry: false },
+    { body: JSON.stringify({ data: [{ error: seedreamError }] }), retry: false },
+  ])(`checks the ${spec.displayName} HTTP receipt before approving retry_task for $body`, async ({ body, retry }) => {
+    await checkHttpRetry(spec, caller, body, retry)
+  })
+
+  for (const status of [200, 400]) {
+    it.each([
+      {
+        name: 'an image and billed usage',
+        receipt: { error: seedreamError, data: [{ url: 'https://cdn.example.test/outputs/a.png' }], usage: { generated_images: 1 } },
+      },
+      { name: 'a task ID', receipt: { error: seedreamError, id: 'task-123' } },
+      {
+        name: 'a refused candidate with token usage',
+        receipt: { data: [{ error: seedreamError }], usage: { output_tokens: 1024, total_tokens: 1034 } },
+      },
+      { name: 'an unrecognized field', receipt: { error: seedreamError, extra: true } },
+      { name: 'an unrecognized error', receipt: { error: { code: 'UnknownError' } } },
+      { name: 'a missing code', receipt: { error: {} } },
+    ])(`blocks ${spec.displayName} retry_task for HTTP ${status} with $name`, async ({ receipt }) => {
+      await checkHttpRetry(spec, caller, JSON.stringify(receipt), false, { status })
+    })
+
+    it(`allows ${spec.displayName} retry_task for HTTP ${status} with a whole-request refusal`, async () => {
+      await checkHttpRetry(spec, caller, JSON.stringify({ error: seedreamError }), true, { status })
+    })
+  }
+
+  it(`blocks ${spec.displayName} retry_task for HTTP 429 with a task ID`, async () => {
+    const body = JSON.stringify({ error: { code: 'RateLimitExceeded' }, id: 'task-123' })
+    await checkHttpRetry(spec, caller, body, false, { status: 429 })
+  })
+}
+
+const arkId = 'cgt-fixture-001'
+const arkVideo = { id: arkId, status: 'succeeded', content: { video_url: 'https://media.example.test/video.mp4' } }
+const arkError = { code: 'InvalidParameter', message: 'invalid' }
+
+it.each([
+  { status: 400, receipt: arkVideo, retry: false },
+  { status: 200, receipt: { ...arkVideo, error: arkError }, retry: false },
+  { status: 429, receipt: { id: arkId, error: { code: 'RateLimitExceeded' } }, retry: false },
+  { status: 400, receipt: { error: arkError }, retry: true },
+])('checks Seedance HTTP $status before allowing a new submission', async ({ status, receipt, retry }) => {
+  const caller = new VolcengineArkSeedanceCaller(volcengineSeedance20Spec.key, { GenerationError })
+  await checkHttpRetry(volcengineSeedance20Spec, caller, JSON.stringify(receipt), retry, { status, backup: true })
+})
+
+it.each([true, false])('checks a failed Seedance poll with output present = %s', async output => {
+  const caller = new VolcengineArkSeedanceCaller(volcengineSeedance20Spec.key)
+  const receipt = { id: arkId, status: 'failed', error: arkError, ...(output && { content: arkVideo.content }) }
+  await checkHttpRetry(volcengineSeedance20Spec, caller, JSON.stringify(receipt), !output, { poll: true })
+})
+
+const openAICaller = createCaller(({ transport }) => ({ transport, url: new URL('https://fake.invalid/v1/images/generations') }))
+const openAIOutput = { data: [{ b64_json: imagenOutput.bytesBase64Encoded }] }
+it.each([
+  { status: 400, receipt: openAIOutput, backup: false, retry: false },
+  { status: 429, receipt: openAIOutput, backup: false, retry: false },
+  { status: 429, receipt: openAIOutput, backup: true, retry: false },
+  { status: 429, receipt: { ...openAIOutput, error: { type: 'rate_limit_error' } }, backup: true, retry: false },
+  { status: 400, receipt: { error: { type: 'invalid_request_error' } }, backup: false, retry: true },
+])('checks OpenAI Images HTTP $status with backup = $backup and retry = $retry', async ({ status, receipt, backup, retry }) => {
+  await checkHttpRetry(openAIImageSpec, openAICaller, JSON.stringify(receipt), retry, { status, backup })
+})
+
+it.each(['failed', 'failed with task ID', 'exception', 'HTTP 429'])('blocks both retry paths after an unmarked first POST returns %s', async outcome => {
+  const caller: ModelCaller = {
+    format: openAICaller.format, key: openAIImageSpec.key,
+    async start(_task, { transport }) {
+      const response = await transport.request('https://fake.invalid/generate', { method: 'POST' })
+      if (response.status === 429) throw new ProviderCallerError('limited', 'HUA_GEN_PROVIDER_RETRYABLE', { statusCode: 429 })
+      if (outcome === 'exception') throw new GenerationError('failed', 'HUA_GEN_PROVIDER_FAILED')
+      return { status: 'failed', ...(outcome === 'failed with task ID' && { providerTaskId: 'remote' }) }
+    },
+  }
+  await checkHttpRetry(openAIImageSpec, caller, '{}', false, { backup: true, status: outcome === 'HTTP 429' ? 429 : 200 })
+})
+
+it('switches once on an explicit OpenAI rate limit and stops on a conflicting backup response', async () => {
+  await checkHttpRetry(openAIImageSpec, openAICaller, JSON.stringify(openAIOutput), false, {
+    status: 429, backup: true, limitedFirst: true,
+  })
+})
+
+async function checkHttpRetry(
+  spec: ModelSpec, caller: ModelCaller, body: string, retry: boolean,
+  { count, status = 200, poll = false, backup = false, limitedFirst = false }: {
+    count?: number; status?: number; poll?: boolean; backup?: boolean; limitedFirst?: boolean
+  } = {},
+) {
+  const video = spec.kind === 'video'
+  const seedance = spec.key === volcengineSeedance20Spec.key
+  const accepted = seedance ? { id: arkId } : { name: 'operations/A' }
+  const request = vi.fn<HttpTransport['request']>(async (_, init) =>
+    poll && init?.method === 'POST' ? Response.json(accepted) : new Response(body, { status }))
+  if (limitedFirst) request.mockResolvedValueOnce(Response.json({ error: { type: 'rate_limit_error' } }, { status: 429 }))
+  const { ctx, invoke, ask, agent } = await boot(provider(undefined, { spec, caller, transport: { request }, backup }), undefined, null)
+  agent.session.append('turn/start', { turn: 1 })
+  const { id: canvasId } = ctx.canvas.create({ title: spec.displayName })
+  ctx.canvas.bindSession(canvasId, sessionId)
+  const { created: { a } } = ctx.canvas.apply(canvasId, [{
+    op: 'add_node', tempId: 'a', node: {
+      nodeType: video ? 'video_generation' : 'image_generation', title: 'a', prompt: '湖面', model: spec.key,
+    },
+  }], { author: 'person', clientId: 'ui' })
+  assert.isDefined(a)
+  const { id: taskId } = ctx.genTasks.create({
+    draft: { model: spec.key, params: { prompt: '湖面', ...(count !== undefined && { count }) } },
+    source: 'byok', idempotencyKey: 'manual',
+    origin: { kind: 'canvas_node', canvasId, nodeId: a, initiator: { author: 'person' } },
+  })
+  const rejection = VOLCENGINE_SEEDREAM_SPECS.some(item => item.key === spec.key) ? 'HUA_GEN_CONTENT_REJECTED' : 'HUA_GEN_PROVIDER_FAILED'
+  const submission = retry
+    ? { status: 'failed', errorCode: rejection }
+    : { status: 'unknown', errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' }
+  const receipt = poll ? { status: 'failed', providerTaskId: seedance ? arkId : 'operations/A' } : submission
+  const attempt = limitedFirst ? 2 : 1
+  await vi.waitFor(() => { expect(ctx.genTasks.get(taskId)).toMatchObject({ attempt, ...receipt }) })
+  expect(ctx.genTasks.get(taskId)?.providerFailureConfirmed === true).toBe(retry)
+  const sequence = poll ? ['POST', 'GET'] : ['POST']
+  if (limitedFirst) sequence.unshift('POST')
+  const methods = () => request.mock.calls.map(([, init]) => init?.method)
+  expect(methods()).toEqual(sequence)
+  const result = await invoke('retry_task', { taskId }, 'retry')
+  if (retry) {
+    expect(result).toMatchObject({ value: { taskId, status: 'queued' } })
+    expect(ask).toHaveBeenCalledOnce()
+    await vi.waitFor(() => { expect(ctx.genTasks.get(taskId)).toMatchObject({ attempt: 2, status: 'failed' }) })
+    expect(methods()).toEqual([...sequence, ...sequence])
+  } else {
+    expect(result).toMatchObject({ isError: true, error: { info: { code: 'HUA_TASK_STATE_CONFLICT' } } })
+    if (!poll) {
+      expect(JSON.stringify(result.content)).toContain('可能已扣费')
+      expect(() => ctx.genTasks.retry(taskId)).toThrow('HUA_TASK_STATE_CONFLICT')
+    }
+    expect(ask).not.toHaveBeenCalled()
+    expect(ctx.genTasks.get(taskId)).toMatchObject({ attempt, ...receipt })
+    expect(methods()).toEqual(sequence)
+  }
+}
+
+it.each(['wrong ID', 'invalid key', 'matching ID'] as const)('requires a confirmed failure before retrying an accepted task after polling with %s', async outcome => {
+  const fake = provider()
+  fake.submit.mockResolvedValueOnce({ status: 'running', providerTaskId: 'remote-A' })
+    .mockResolvedValueOnce({ status: 'running', providerTaskId: 'remote-B' })
+  if (outcome === 'invalid key') {
+    fake.poll.mockRejectedValueOnce(new ProviderCallerError('unauthorized', 'HUA_GEN_PROVIDER_FAILED', { statusCode: 401 }))
+  } else fake.poll.mockResolvedValueOnce({ status: 'failed', providerTaskId: outcome === 'matching ID' ? 'remote-A' : 'other' })
+  const { ctx, invoke, ask, a, agent } = await scene(fake)
+  agent.session.append('turn/start', { turn: 1 })
+  const canvasId = ctx.canvas.canvasForSession(sessionId)
+  assert.isDefined(canvasId)
+  const run = ctx.flows.run(canvasId, { nodeId: a }, { author: 'person', clientId: 'ui' })
+  await vi.waitFor(() => { expect(ctx.flows.status(run.id).status).toBe('failed') })
+  const taskId = ctx.flows.nodeState(canvasId, a)?.genTaskId
+  assert.isDefined(taskId)
+  expect(ctx.genTasks.get(taskId)).toMatchObject({
+    status: 'failed', providerTaskId: 'remote-A', attempt: 1,
+    errorCode: outcome === 'invalid key' ? 'HUA_GEN_INVALID_KEY' : 'HUA_GEN_PROVIDER_FAILED',
+  })
+  const conflict = { isError: true, error: { info: { code: 'HUA_TASK_STATE_CONFLICT' } } }
+  if (outcome === 'matching ID') {
+    fake.poll.mockResolvedValueOnce({ status: 'failed', providerTaskId: 'remote-A' })
+    expect(await invoke('retry_task', { taskId }, 'retry')).toMatchObject({ value: { taskId, status: 'queued' } })
+    await vi.waitFor(() => {
+      expect(ctx.genTasks.get(taskId)).toMatchObject({ status: 'failed', providerTaskId: 'remote-B', attempt: 2 })
+    })
+    expect(await invoke('retry_task', { taskId }, 'stale-receipt')).toMatchObject(conflict)
+    expect(ask).toHaveBeenCalledOnce()
+    expect(fake.submit).toHaveBeenCalledTimes(2)
+  } else {
+    expect(await invoke('retry_task', { taskId }, 'retry')).toMatchObject(conflict)
+    expect(ask).not.toHaveBeenCalled()
+    expect(fake.submit).toHaveBeenCalledOnce()
+    expect(ctx.genTasks.get(taskId)).toMatchObject({ status: 'failed', attempt: 1 })
+  }
+})
+
+it.each(['pending', 'charged'] as const)('blocks retry after local polling expires with the provider receipt %s', async state => {
+  const fake = provider()
+  const receipt = Promise.withResolvers<Awaited<ReturnType<typeof fake.poll>>>()
+  fake.submit.mockResolvedValue({ status: 'running', providerTaskId: 'remote' })
+  fake.poll.mockReturnValue(receipt.promise)
+  const { ctx, invoke, ask, a, agent } = await scene(fake, 1, 500)
+  agent.session.append('turn/start', { turn: 1 })
+  const canvasId = ctx.canvas.canvasForSession(sessionId)
+  assert.isDefined(canvasId)
+  const run = ctx.flows.run(canvasId, { nodeId: a }, { author: 'person', clientId: 'ui' })
+  await vi.waitFor(() => { expect(fake.poll).toHaveBeenCalledOnce() })
+  await vi.waitFor(() => { expect(ctx.flows.status(run.id).status).toBe('failed') })
+  const taskId = ctx.flows.nodeState(canvasId, a)?.genTaskId
+  assert.isDefined(taskId)
+  const charges = () => ctx.huaDb.read(db => db.all('SELECT call_ref, cost_ref FROM usage_records WHERE cost_ref IS NOT NULL'))
+  const firstCharge = [{ call_ref: `generation:${taskId}:1:charge`, cost_ref: 0.025 }]
+  const succeed = async () => {
+    receipt.resolve({
+      status: 'succeeded', providerTaskId: 'remote', outputs: [{ url: 'https://fake.invalid/late.png' }],
+      usage: { images: 1, actualAmount: 0.025 },
+    })
+    await vi.waitFor(() => { expect(charges()).toEqual(firstCharge) })
+  }
+  if (state === 'charged') await succeed()
+  else expect(charges()).toEqual([])
+  expect(ctx.genTasks.get(taskId)).toMatchObject({
+    status: 'failed', providerTaskId: 'remote', errorCode: 'HUA_TASK_DEADLINE_EXCEEDED', resources: [],
+  })
+  expect(await invoke('retry_task', { taskId }, 'retry')).toMatchObject({
+    isError: true, error: { info: { code: 'HUA_TASK_STATE_CONFLICT' } },
+  })
+  if (state === 'pending') await succeed()
+  expect(ask).not.toHaveBeenCalled()
+  expect(ctx.genTasks.get(taskId)).toMatchObject({ status: 'failed', attempt: 1 })
+  expect(fake.submit).toHaveBeenCalledOnce()
+  expect(charges()).toEqual(firstCharge)
+})
+
+it('reserves and settles an approved retry of a manual task against the retrying session', async () => {
+  const fake = provider()
+  const receipt = Promise.withResolvers<Awaited<ReturnType<typeof fake.poll>>>()
+  fake.poll.mockReturnValue(receipt.promise)
+  fake.submit.mockRejectedValueOnce(new GenerationError('rejected', 'HUA_GEN_PROVIDER_FAILED', { submissionRejected: true }))
+    .mockResolvedValueOnce({ status: 'running', providerTaskId: 'remote' })
+  const { ctx, invoke, ask, a, b, agent, usage, expectRemaining } = await scene(fake, 0.042)
+  agent.session.append('turn/start', { turn: 1 })
+  const canvasId = ctx.canvas.canvasForSession(sessionId)
+  assert.isDefined(canvasId)
+  const run = ctx.flows.run(canvasId, { nodeId: a }, { author: 'person', clientId: 'ui' })
+  await vi.waitFor(() => { expect(ctx.flows.status(run.id).status).toBe('failed') })
+  const taskId = ctx.flows.nodeState(canvasId, a)?.genTaskId
+  assert.isDefined(taskId)
+  expect(await invoke('list_node_attempts', { nodeId: a }, 'history')).toMatchObject({
+    value: { items: [{ taskId, status: 'failed', author: 'person', prompt: 'a' }] },
+  })
+  expect(await invoke('retry_task', { taskId }, 'retry')).toMatchObject({ value: { taskId, status: 'queued' } })
+  await vi.waitFor(() => { expect(ctx.genTasks.list()).toMatchObject([{ id: taskId, status: 'running', attempt: 2 }]) })
+  expect(await invoke('retry_task', { taskId }, 'duplicate')).toMatchObject({ isError: true })
+  expect(ask).toHaveBeenCalledOnce()
+  expect(await invoke('generate_image', { nodeId: b }, 'while-running')).toMatchObject(budgetDenied)
+  expect(ctx.huaDb.read(db => tasks.readTaskReservations(db, sessionId))).toEqual([
+    { callId: 'retry', amount: 0.042, currency: 'USD', chargeRef: `generation:${taskId}:2:charge` },
+  ])
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+  const { id: mediaObjectId } = await ctx.mediaStore.importStream(ReadableStream.from([bytes]), { purpose: 'generation_output' })
+  receipt.resolve({ status: 'succeeded', providerTaskId: 'remote', outputs: [{ mediaObjectId }], usage: { images: 1, actualAmount: 0.025 } })
+  await vi.waitFor(() => { expect(ctx.genTasks.get(taskId)?.status).toBe('succeeded') })
+  expect(ctx.huaDb.read(db => tasks.readTaskReservations(db, sessionId))).toEqual([])
+  expect(usage().filter(group => group.currency === 'USD')).toMatchObject([{ calls: 1, costRef: 0.025 }])
+  expectRemaining(0.017)
+  expect(await invoke('generate_image', { nodeId: b }, 'after-settlement')).toMatchObject(budgetDenied)
+  expect(ask).toHaveBeenCalledTimes(3)
+  expect(fake.submit).toHaveBeenCalledTimes(2)
+})
+
+it('downloads and writes back one paid result without another submission, approval or charge', async () => {
+  const fake = provider()
+  const { ctx, agent, generate, invoke, ask, a, usage } = await scene(fake)
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+  const media = await ctx.mediaStore.importStream(ReadableStream.from([bytes]), { purpose: 'generation_output' })
+  const download = vi.spyOn(ctx.mediaStore, 'importUrl').mockRejectedValue(new Error('offline'))
+  fake.submit.mockResolvedValueOnce({
+    status: 'succeeded', outputs: [{ url: 'https://fake.invalid/result.png' }], usage: { images: 1, actualAmount: 0.025 },
+  })
+  await generate(a)
+  await vi.waitFor(() => { expect(ctx.genTasks.list()).toMatchObject([{ status: 'failed', errorCode: 'HUA_TASK_DOWNLOAD_FAILED' }]) })
+  await agent.whenIdle()
+  const canvasId = ctx.canvas.canvasForSession(sessionId)
+  assert.isDefined(canvasId)
+  const state = ctx.flows.nodeState(canvasId, a)
+  assert.isDefined(state?.genTaskId)
+  const target = { taskId: state.genTaskId, runId: state.runId }
+  download.mockClear().mockResolvedValue(media)
+  expect(await invoke('retry_task', { taskId: target.taskId }, 'paid')).toMatchObject({ isError: true })
+  expect(await invoke('retry_download', target, 'download')).toMatchObject({ value: { ...target, status: 'downloading' } })
+  await vi.waitFor(() => { expect(ctx.genTasks.list()).toMatchObject([{ status: 'succeeded', attempt: 1 }]) })
+  for (const call of ['save', 'repeat']) {
+    expect(await invoke('retry_save', target, call)).toMatchObject({ value: { ...target, status: 'succeeded' } })
+  }
+  expect(ctx.canvas.read(canvasId).nodes.find(node => node.id === a)?.data).toMatchObject({
+    mediaView: { versions: [{ taskId: target.taskId, mediaIds: [media.id] }] },
+  })
+  expect(download).toHaveBeenCalledOnce()
+  expect(fake.submit).toHaveBeenCalledOnce()
+  expect(ask).toHaveBeenCalledOnce()
+  expect(usage()).toMatchObject([{ costRef: 0.025 }])
 })

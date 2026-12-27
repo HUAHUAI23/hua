@@ -1,7 +1,7 @@
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { openAIImageSpec } from '@hua/generation-openai-images'
-import { newMediaObjectId } from '@hua/ids'
+import { newMediaObjectId, newProjectId } from '@hua/ids'
 import { volcengineSeedance20Spec, volcengineSeedreamProSpec } from '@hua/model-catalog'
 import { assert, expect, it, onTestFinished, vi } from 'vitest'
 import { Playback, replay } from '../../../../evals/run.ts'
@@ -13,7 +13,8 @@ async function setup(budget: number | null = 1, video = false) {
   const env = await host(budget === null ? {} : { sessionBudget: { USD: budget, CNY: video ? 5 : 0, HUA_CREDIT: 100 } })
   const { ctx, open } = env
   const agent = await open('flow')
-  const { id } = ctx.canvas.create({ title: '分镜' })
+  const projectId = newProjectId()
+  const { id } = ctx.canvas.create({ title: '分镜', projectId })
   ctx.canvas.bindSession(id, agent.session.id)
   if (video) ctx.generation.models.register(volcengineSeedance20Spec)
   const generator = video
@@ -34,7 +35,7 @@ async function setup(budget: number | null = 1, video = false) {
   const invoke = (args: unknown, name = 'flow_run', caller = agent) => executeModelToolFixture(ctx, {
     agent: caller, name, arguments: args, callId: ToolCallId(name), signal: new AbortController().signal,
   })
-  return { ...env, id, agent, a, b, note, groupId, run, invoke }
+  return { ...env, id, projectId, agent, a, b, note, groupId, run, invoke }
 }
 
 it('rejects Seedance reference videos before approving the upstream generation', async () => {
@@ -110,9 +111,30 @@ it('approves one group quote, runs the same DAG as the canvas and reports each m
   expect(run).toHaveBeenCalledOnce()
   expect(approve).toHaveBeenCalledOnce()
   const ui = ctx.flows.run(id, { groupId }, person)
-  expect(await invoke({ taskId: ui.id }, 'cancel_task')).toMatchObject({ isError: true, error: { info: { code: 'HUA_TASK_NOT_FOUND' } } })
-  expect(ctx.flows.status(ui.id).nodes.map(n => n.status)).toEqual(nodes.map(n => n.status))
+  const cancel = vi.spyOn(ctx.flows, 'cancel').mockResolvedValue()
+  expect(await invoke({}, 'list_tasks')).toMatchObject({ value: { items: [
+    { taskId: ui.id, kind: 'flow', nodes: [{ nodeId: a, genTaskId: ctx.flows.nodeState(id, a)?.genTaskId }, { nodeId: b }] },
+  ] } })
+  expect(await invoke({ taskId: ui.id }, 'cancel_task')).toMatchObject({ value: { taskId: ui.id, status: 'running' } })
+  expect(cancel).toHaveBeenCalledExactlyOnceWith(ui.id)
   expect(create.mock.calls[1]![0].draft).toEqual(create.mock.calls[0]![0].draft)
+})
+
+it('hides another session’s runs across project canvases while keeping manual runs visible', async () => {
+  const { ctx, open, id, projectId, a, b, invoke } = await setup()
+  vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  const other = await open('other')
+  const sibling = ctx.canvas.create({ title: '同项目', projectId })
+  ctx.canvas.bindSession(sibling.id, other.session.id)
+  expect(await invoke({ nodeId: a })).toMatchObject({ isError: false })
+  const taskId = ctx.flows.nodeState(id, a)!.runId
+  expect(await invoke({ scope: 'project' }, 'list_tasks', other)).toMatchObject({ value: { items: [] } })
+  for (const tool of ['check_task', 'cancel_task']) {
+    expect(await invoke({ taskId }, tool, other)).toMatchObject({ error: { info: { code: 'HUA_TASK_NOT_FOUND' } } })
+  }
+  expect(await invoke({ taskId }, 'check_task')).toMatchObject({ value: { taskId } })
+  const manual = ctx.flows.run(id, { nodeId: b }, person)
+  expect(await invoke({ taskId: manual.id }, 'check_task', other)).toMatchObject({ value: { taskId: manual.id } })
 })
 
 it('submits only the chosen node and restricts run reads to the bound canvas', async () => {

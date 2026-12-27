@@ -129,10 +129,10 @@ describe('Seedance HTTP replay', () => {
     expect(JSON.stringify(result)).not.toContain(rejected.error.code)
   })
 
-  it('treats moderation errors in a creation response as refusals even if an ID is present', async () => {
+  it('leaves a submission unconfirmed when a moderation error includes a task ID', async () => {
     const { context } = replay(rejected)
     await expect(caller.start(task, context)).rejects.toMatchObject({
-      code: 'HUA_GEN_CONTENT_REJECTED', message: 'Ark rejected the request',
+      code: 'HUA_GEN_PROVIDER_RETRYABLE', message: 'Unconfirmed Ark submission',
     })
   })
 
@@ -154,7 +154,7 @@ describe('Seedance HTTP replay', () => {
     const operation = caller.start(task, context)
     await expect(operation).rejects.toBeInstanceOf(GenerationError)
     await expect(operation).rejects.toMatchObject({
-      code: status >= 429 ? 'HUA_GEN_PROVIDER_RETRYABLE' : 'HUA_GEN_CONTENT_REJECTED',
+      code: status === 400 ? 'HUA_GEN_CONTENT_REJECTED' : 'HUA_GEN_PROVIDER_RETRYABLE',
       message: `Ark returned HTTP ${status}`,
     })
     expect(requests).toHaveLength(1)

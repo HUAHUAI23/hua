@@ -5,9 +5,30 @@ import type { HttpTransport } from '@hua/provider-callers'
 import { z } from 'zod'
 import { format, imageConfig, model, openAIImageSpec } from './model.ts'
 
+const rejection = z.strictObject({
+  error: z.strictObject({
+    type: z.enum(['invalid_request_error', 'authentication_error', 'permission_error', 'rate_limit_error']),
+    message: z.string().optional(),
+    param: z.string().nullable().optional(),
+    code: z.string().nullable().optional(),
+  }),
+})
+
+function isSubmissionRejection(status: number, payload: unknown): boolean {
+  const parsed = rejection.safeParse(payload)
+  if (!parsed.success) return false
+  const { type, code } = parsed.data.error
+  if (type === 'rate_limit_error') return status === 429 && (code == null || code === 'rate_limit_exceeded')
+  if (type === 'authentication_error') return status === 401 && (code == null || code === 'invalid_api_key')
+  if (type === 'permission_error') return status === 403 && code == null
+  if (status === 401) return code == null || code === 'invalid_api_key'
+  return status === 400 && (code == null || code === 'invalid_parameter' || code === 'content_policy_violation')
+}
+
 const tokens = z.int().nonnegative()
 const imageResponse = z.object({
   data: z.tuple([z.object({ b64_json: z.base64().startsWith('iVBORw0KGgo') })]),
+  error: z.never().optional(),
   output_format: z.literal('png').optional(),
   usage: z.object({ input_tokens: tokens, output_tokens: tokens, total_tokens: tokens }).optional(),
 })
@@ -46,13 +67,6 @@ async function submit(target: RequestTarget, body: string | FormData, signal?: A
     throw new GenerationError('Image request failed', 'HUA_GEN_PROVIDER_RETRYABLE')
   }
   checkCancellation(signal)
-  if (!response.ok) {
-    const { status } = response
-    await response.body?.cancel().catch(() => undefined)
-    const message = `Image provider returned HTTP ${status}`
-    if (status === 429) throw new RetryableSubmissionRejection(message)
-    throw new GenerationError(message, status === 408 || status >= 500 ? 'HUA_GEN_PROVIDER_RETRYABLE' : 'HUA_GEN_PROVIDER_FAILED')
-  }
   let json: unknown
   try {
     json = await response.json()
@@ -62,6 +76,13 @@ async function submit(target: RequestTarget, body: string | FormData, signal?: A
     throw new GenerationError('Image response interrupted', 'HUA_GEN_PROVIDER_RETRYABLE')
   }
   checkCancellation(signal)
+  if (!response.ok) {
+    const { status } = response
+    const message = `Image provider returned HTTP ${status}`
+    if (!isSubmissionRejection(status, json)) throw new GenerationError(message, 'HUA_GEN_PROVIDER_RETRYABLE')
+    if (status === 429) throw new RetryableSubmissionRejection(message)
+    throw new GenerationError(message, 'HUA_GEN_PROVIDER_FAILED', { submissionRejected: true })
+  }
   const result = imageResponse.safeParse(json)
   if (!result.success) throw invalidResponse()
   const { data: [image], usage } = result.data

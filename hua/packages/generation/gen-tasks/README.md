@@ -4,6 +4,10 @@
 
 Host 通过 ctx.genTasks 创建和查询本机生成任务。SQLite 记录提交尝试、媒体资源和待投递终态，ctx.jobs 仅提供进程内进度。任务提交结果不明时，重试需明确确认。
 
+请求发出后，只有适配器用 `submissionRejected: true` 明确标记受理前整单拒绝，任务才按提交失败结算。无标记的异常或 `failed` 提交回执（包括按提交键查回的原回执）均进入 `unknown`，即使带有远端任务 ID。此时助手不能发起重试审批，用户须显式确认可能重复收费才能重新提交。轮询原任务时，只有任务 ID 匹配且无产物的失败回执可确认失败。任务服务将上述两种确认与失败状态一起写入 SQLite。助手重试已有提交尝试的任务时，入队事务复核 `GenTask.providerFailureConfirmed`，重新入队后清除标记。
+
+助手重新生成时，`retry(id, { approval })` 将本次发起会话、调用 ID、估价和审批摘要与入队状态一起保存。提交前按本次审批复核，每次实际提交都保留对应审批，延迟回执按原尝试结算。任务 ID、原发起人和画布写回目标不变。界面重新生成时沿用原任务信息，恢复下载时保留已提交尝试的审批。
+
 `readTaskReservations(db, sessionId)` 从持久任务读取 queued、submitting、running、downloading 和 unknown 的预留金额及结算键。回执未入账时按估价与已知实收的较大值预留。旧的 unknown 尝试在用户显式重试后仍占用额度，直到对应费用入账。
 
 TSK 在发布计费事件前把成功回执按提交尝试写入 `gen_task_pending_charges`。任务完成、下载失败或重试均不清除这条记录。用量服务确认入账后，在同一事务内清除它。
@@ -49,7 +53,7 @@ Host 通过 ctx.generationRouteResolver 解析每次操作的凭据，任务库�
 `ctx.genTasks.deliveryReceipts(leaseMs)` 合并生成和本地任务，提供通知收据的扫描、按会话领取、续租和确认操作。每批收据使用独立的租约令牌，过期接管后旧令牌不能写回。只有投递方确认 Session 刷盘成功后才写入送达时间。
 
 
-每次实际调用提供方的 start、poll 和远程 cancel 都会发出 hua/generation/call-finished，事件包含操作类型、任务、连接、来源、会话、指标、耗时与结果。未到达调用方的请求不会产生记录。已确认的拒绝和永久错误记为 `failed`，因中止而拒绝的调用记为 `cancelled`，结果无法确认的调用记为 `unknown`。轮询返回的任务 ID 必须与请求一致。错配时仅记录一次失败调用，不采用响应中的用量。成功回执优先按估价币种的 `usage.actualAmount` 或 `usage.costRef` 入账，缺少有效非负金额时沿用估价。成功提交、轮询或重启后按 token 查到同一成功回执，都使用 `generation:<任务 ID>:<attempt>:charge` 作为用量去重键。
+每次实际调用提供方的 start、poll 和远程 cancel 都会发出 hua/generation/call-finished，事件包含操作类型、任务、连接、来源、会话、指标、耗时与结果。未到达调用方的请求不会产生记录。明确拒单和轮询永久错误记为 `failed`，因中止而拒绝的调用记为 `cancelled`，结果无法确认的调用记为 `unknown`。轮询返回的任务 ID 必须与请求一致。错配时仅记录一次失败调用，不采用响应中的用量。成功回执优先按估价币种的 `usage.actualAmount` 或 `usage.costRef` 入账，缺少有效非负金额时沿用估价。成功提交、轮询或重启后按 token 查到同一成功回执，都使用 `generation:<任务 ID>:<attempt>:charge` 作为用量去重键。
 
 ## 本地任务接口
 

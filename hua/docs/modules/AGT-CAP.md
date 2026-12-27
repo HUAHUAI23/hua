@@ -50,26 +50,26 @@
 | `canvasImages.runNode` | 已有工具 | `generate_image`、`generate_video`、`flow_run` | 单节点运行 |
 | `canvasImages.runGroup` | 缺工具 | `run_flow` | C4 · flow_run 可跑整组，缺 memberIds 子集 |
 | `canvasImages.runDownstream` | 缺工具 | `run_downstream` | C4 · 支持起点和可选终点 until，返回运行 ID |
-| `canvasImages.read` | 缺工具 | `check_task` | 人工发起的图片任务不可查，`check_task` 只查本会话发起的生成任务 |
-| `canvasImages.nodeHistory` | 缺工具 | `list_node_attempts` | T1 · 成功版本可读，缺人工失败尝试、时间和提示词 |
-| `canvasImages.nodeRunStates` | 缺工具 | `list_tasks` | T1 · 按画布列节点运行状态，含活动任务 ID |
+| `canvasImages.read` | 已有工具 | `check_task` | 按任务 ID 读取生成状态与产物 |
+| `canvasImages.nodeHistory` | 已有工具 | `list_node_attempts` | 节点尝试含手动失败记录、时间和提示词 |
+| `canvasImages.nodeRunStates` | 已有工具 | `list_tasks` | 按画布列流程和节点状态、关联任务 ID |
 | `canvasImages.followRuns` | 纯显示状态 | — | 节点状态增量推送 |
-| `canvasImages.retryDownload` | 缺工具 | `retry_download` | T2 · 恢复已有产物下载，返回原运行状态 |
-| `canvasImages.retrySave` | 缺工具 | `retry_save` | T2 · 重试写回，返回原运行状态 |
-| `canvasImages.cancelRun` | 缺工具 | `cancel_task` | `cancel_task` 只能停止本会话发起的流程，不能停止人工发起的流程 |
-| `cardTasks.get` | 已有工具 | `check_task` | 当前会话生成任务和结果 ID |
+| `canvasImages.retryDownload` | 已有工具 | `retry_download` | 仅恢复原任务下载，返回任务状态及对应运行 ID |
+| `canvasImages.retrySave` | 已有工具 | `retry_save` | 原运行产物去重写回，返回任务状态与运行 ID |
+| `canvasImages.cancelRun` | 已有工具 | `cancel_task` | 按运行 ID 停止流程，也可用生成任务 ID 停止下载 |
+| `cardTasks.get` | 已有工具 | `check_task` | 手动和本会话生成任务及结果 ID |
 | `cardTasks.watch` | 纯显示状态 | — | 任务卡实时进度 |
 | `cardTasks.cancel` | 已有工具 | `cancel_task` | 取消生成，返回最新状态 |
-| `cardTasks.retry` | 缺工具 | `retry_task` | T3 · 返回重试回执 |
+| `cardTasks.retry` | 已有工具 | `retry_task` | 确认失败后按原任务重试并返回状态版本 |
 | `cardTasks.getAsset` | 已有工具 | `asset_read` | 用资产引用读卡片内容 |
 | `cardTasks.getDocument` | 已有工具 | `doc_read` | 按 ID 读正文 |
 | `cardTasks.getFlowRun` | 已有工具 | `check_task` | 当前画布内的流程及逐节点状态 |
 | `cardTasks.watchFlowRun` | 纯显示状态 | — | 流程卡实时进度 |
-| `cardTasks.cancelFlowRun` | 缺工具 | `cancel_task` | 卡片按画布和运行 ID 停止流程，`cancel_task` 还要求本会话发起 |
-| `taskQueue.list` | 缺工具 | `list_tasks` | T1 · 当前可访问范围的分页队列与任务 ID |
+| `cardTasks.cancelFlowRun` | 已有工具 | `cancel_task` | 停止可访问的手动或本会话流程 |
+| `taskQueue.list` | 已有工具 | `list_tasks` | 当前画布或项目的近期任务分页与任务 ID |
 | `taskQueue.watch` | 纯显示状态 | — | 底栏增量更新 |
-| `taskQueue.retry` | 缺工具 | `retry_task` | T3 · 按失败原因重试，返回任务 ID |
-| `taskQueue.cancel` | 缺工具 | `cancel_task` | 队列包含人工发起的生成任务，`cancel_task` 只能取消本会话发起的生成任务 |
+| `taskQueue.retry` | 已有工具 | `retry_task` | 重新生成须经花费策略，下载失败用 retry_download，未知结果拒绝重试 |
+| `taskQueue.cancel` | 已有工具 | `cancel_task` | 取消可访问的生成任务，含手动任务 |
 | `documents.list` | 已有工具 | `doc_list` | 摘要和版本 |
 | `documents.read` | 已有工具 | `doc_read` | 可传 version 读历史正文 |
 | `documents.create` | 已有工具 | `doc_create` | 返回文档 ID 与第 1 版 |
@@ -156,7 +156,7 @@
 | `compose.plan` | 缺工具 | `read_cut` | C5 · 可独立查看当前镜头选版清单或逐镜诊断 |
 | `compose.validate` | 缺工具 | `check_cut` | C5 · 不提交任务即返回时长、空间估算或错误行 |
 | `compose.create` | 已有工具 | `compose_final_cut` | 提交固定选版清单，返回任务 ID |
-| `compose.cancel` | 缺工具 | `cancel_task` | 面板可取消项目内人工发起的合成，`cancel_task` 只允许取消本会话发起的合成 |
+| `compose.cancel` | 已有工具 | `cancel_task` | 取消当前项目内手动或本会话发起的合成 |
 | `compose.watch` | 纯显示状态 | — | 项目合成状态推送，项目任务发现见 T1 |
 | `compose.save` | 缺工具 | `export_movie` | C6 · 复制合成结果到允许目录，返回相对路径，系统文件选择仍由本人完成 |
 | `generation.models` | 缺工具 | `list_models` | M1 · 生成设置中的可用模型 |
@@ -246,6 +246,11 @@
 | `generate_image` | 生成 | 是 | `generate_image` | 图片任务 ID |
 | `generate_video` | 生成 | 是 | `generate_video` | 视频任务 ID |
 | `flow_run` | 流程 | 有重叠 | `run_flow` | 保留一组节点的一次运行 ID，单节点交给对应生成工具 |
+| `list_tasks` | 任务 | 是 | `list_tasks` | 当前画布或项目的分页任务、流程与节点状态 |
+| `list_node_attempts` | 任务 | 是 | `list_node_attempts` | 当前节点的生成尝试、时间、提示词与错误码 |
+| `retry_download` | 任务 | 是 | `retry_download` | 沿用任务恢复原产物下载 |
+| `retry_save` | 任务 | 是 | `retry_save` | 去重写回原节点版本 |
+| `retry_task` | 任务 | 是 | `retry_task` | 失败任务重新估价审批后返回原任务 ID 和状态版本 |
 | `check_task` | 任务 | 是 | `check_task` | 状态、进度、费用、结果 ID 和失败原因，查询工作台任务时核对回执（#816） |
 | `cancel_task` | 任务 | 是 | `cancel_task` | 取消结果与已发生费用（#816） |
 | `compose_final_cut` | 成片 | 是 | `compose_movie` | 成片任务 ID，选版检查内置 |

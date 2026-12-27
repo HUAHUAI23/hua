@@ -1,6 +1,7 @@
 /** Runtime-neutral Volcengine Ark HTTP request/response handling and error normalization. */
 
 import { HarnessError } from '@deepseek-ai/dsh-error'
+import { z } from 'zod'
 import type { ProviderCallContext } from '../index.ts'
 import {
   ProviderCallerError,
@@ -8,7 +9,6 @@ import {
   parseRetryAfterMs,
   sanitizeProviderCode,
   sanitizeRequestId,
-  type ProviderCallerErrorOptions,
 } from '../errors.ts'
 
 /** API format identifier for Volcengine Ark image and video callers. */
@@ -24,15 +24,12 @@ const MAX_ARK_REQUEST_BYTES = 16 * 1024 * 1024
 const MAX_ARK_RESPONSE_BYTES = 16 * 1024 * 1024
 const MAX_ARK_ERROR_BYTES = 64 * 1024
 
-const TRANSIENT_PROVIDER_ERROR = /rate[_ -]?limit|too[_ -]many|timeout|timed[_ -]out|busy|overload|temporar|unavailable|try[_ -]again|throttl|稍后|繁忙|超时/i
-
 const utf8Encoder = new TextEncoder()
 const utf8Decoder = new TextDecoder()
 
 interface ArkErrorEnvelope {
   readonly code?: unknown
   readonly type?: unknown
-  readonly message?: unknown
 }
 
 /** Parsed JSON response returned by an Ark HTTP operation. */
@@ -76,7 +73,7 @@ function parseJsonObject(text: string): Record<string, unknown> | undefined {
   try {
     parsed = JSON.parse(text)
   } catch {
-    // Non-JSON responses (plain-text auth errors or HTML gateway pages) are classified by HTTP status.
+    // A non-JSON response cannot confirm a request-level refusal.
     return undefined
   }
   return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
@@ -84,15 +81,48 @@ function parseJsonObject(text: string): Record<string, unknown> | undefined {
     : undefined
 }
 
-function extractErrorEnvelope(payload: Record<string, unknown> | undefined, ok: boolean): ArkErrorEnvelope | undefined {
+function extractErrorEnvelope(payload: Record<string, unknown> | undefined): ArkErrorEnvelope | undefined {
   const nested = payload?.error
   if (typeof nested === 'object' && nested !== null && !Array.isArray(nested)) {
     return nested
   }
-  if (!ok && payload !== undefined) {
-    return payload
+  return payload
+}
+
+// Only a complete request-level error can rule out a paid submission, even on HTTP 4xx.
+const requestError = z.strictObject({
+  code: z.string(),
+  message: z.string().optional(),
+  type: z.enum(['BadRequest', 'TooManyRequests']).optional(),
+})
+const requestRejection = z.union([z.strictObject({ error: requestError }), requestError])
+
+/**
+ * @param response - Ark submission response.
+ * @param payload - Complete response body.
+ * @param kind - Requested output type.
+ * @returns Whether the response rejects the entire request before acceptance.
+ */
+export function isArkRequestRejection(response: Response, payload: unknown, kind: 'image' | 'video'): boolean {
+  const parsed = requestRejection.safeParse(payload)
+  if (!parsed.success) return false
+  const { code, type } = 'error' in parsed.data ? parsed.data.error : parsed.data
+  if (code === 'RateLimitExceeded') {
+    return response.status === 429 && (type === undefined || type === 'TooManyRequests')
   }
-  return undefined
+  if (code === 'AuthenticationError') return type === undefined && (response.status === 200 || response.status === 401)
+  if (code === 'AccessDenied') return type === undefined && (response.status === 200 || response.status === 403)
+  if (type === 'TooManyRequests' || ![200, 400, 422].includes(response.status)) return false
+  if (kind === 'video') {
+    return code === 'InvalidParameter' || /^(?:InputText|InputImage|InputVideo|OutputVideo)SensitiveContentDetected(?:\.(?:PolicyViolation|PrivacyInformation))?$/.test(code)
+  }
+  return code === 'InvalidParameter' || code === 'InvalidImage'
+    || /^(?:InputText|InputImage|OutputImage)SensitiveContentDetected(?:\.(?:PolicyViolation|PrivacyInformation))?$/.test(code)
+}
+
+// Suppress ambiguous rate-limit diagnostics when the response is incomplete.
+function unconfirmedStatus(response: Response): { statusCode?: number } {
+  return response.status === 429 ? {} : { statusCode: response.status }
 }
 
 function mergeChunks(chunks: readonly Uint8Array[], totalBytes: number): Uint8Array {
@@ -108,7 +138,6 @@ function mergeChunks(chunks: readonly Uint8Array[], totalBytes: number): Uint8Ar
 async function readBoundedText(
   response: Response,
   maxBytes: number,
-  truncateOnLimit: boolean,
   signal?: AbortSignal,
   requestId?: string,
 ): Promise<string> {
@@ -125,18 +154,10 @@ async function readBoundedText(
       const chunk = step.value
       if (totalBytes + chunk.byteLength > maxBytes) {
         await reader.cancel().catch(() => {
-          // Best-effort cancellation of oversized upstream body before throwing or truncating.
+          // Best-effort cancellation of oversized upstream body before throwing.
         })
-        if (truncateOnLimit) {
-          const remaining = maxBytes - totalBytes
-          if (remaining > 0) {
-            chunks.push(chunk.subarray(0, remaining))
-            totalBytes += remaining
-          }
-          break
-        }
-        throw new ProviderCallerError('Volcengine Ark response exceeded maximum size', 'HUA_GEN_PROVIDER_FAILED', {
-          statusCode: response.status,
+        throw new ProviderCallerError('Volcengine Ark response exceeded maximum size', 'HUA_GEN_PROVIDER_RETRYABLE', {
+          ...unconfirmedStatus(response),
           ...(requestId === undefined ? {} : { requestId }),
         })
       }
@@ -147,7 +168,7 @@ async function readBoundedText(
     assertNotCancelled(signal, error)
     if (error instanceof ProviderCallerError) throw error
     throw new ProviderCallerError('Volcengine Ark response interrupted', 'HUA_GEN_PROVIDER_RETRYABLE', {
-      statusCode: response.status,
+      ...unconfirmedStatus(response),
       ...(requestId === undefined ? {} : { requestId }),
     })
   } finally {
@@ -171,23 +192,23 @@ export function arkFailureCode(code: unknown) {
  * Extract the safe failure category and sanitized upstream error code from a failed Ark response.
  * @param response - Non-2xx Ark HTTP response.
  * @param signal - Optional request cancellation signal.
- * @returns Normalized permanent failure category and optional identifier-shaped upstream code.
+ * @returns Safe failure category, whole-request rejection evidence for video and optional upstream code.
  */
 export async function readArkFailure(
   response: Response,
   signal?: AbortSignal,
-): Promise<{ readonly code: ReturnType<typeof arkFailureCode>; readonly providerCode?: string }> {
+): Promise<{ readonly code: ReturnType<typeof arkFailureCode>; readonly rejected: boolean; readonly providerCode?: string }> {
   try {
-    const body = await readBoundedText(response, MAX_ARK_ERROR_BYTES, true, signal)
-    const error = extractErrorEnvelope(parseJsonObject(body), false)
+    const payload = parseJsonObject(await readBoundedText(response, MAX_ARK_ERROR_BYTES, signal))
+    const error = extractErrorEnvelope(payload)
     const providerCode = sanitizeProviderCode(error?.code ?? error?.type)
     return {
-      code: arkFailureCode(providerCode),
+      code: arkFailureCode(providerCode), rejected: isArkRequestRejection(response, payload, 'video'),
       ...(providerCode === undefined ? {} : { providerCode }),
     }
   } catch (error) {
     assertNotCancelled(signal, error)
-    return { code: 'HUA_GEN_PROVIDER_FAILED' }
+    return { code: 'HUA_GEN_PROVIDER_FAILED', rejected: false }
   }
 }
 
@@ -198,15 +219,6 @@ export async function readArkFailure(
  */
 export async function readArkFailureCode(response: Response, signal?: AbortSignal) {
   return (await readArkFailure(response, signal)).code
-}
-
-function isRetryableHttpStatus(status: number): boolean {
-  return status === 408 || status === 429 || status >= 500
-}
-
-function isTransientProviderError(envelope: ArkErrorEnvelope, providerCode?: string): boolean {
-  const message = typeof envelope.message === 'string' ? envelope.message : ''
-  return TRANSIENT_PROVIDER_ERROR.test(`${providerCode ?? ''} ${message}`)
 }
 
 function mapTransportFailure(error: unknown): ProviderCallerError {
@@ -228,6 +240,8 @@ function mapTransportFailure(error: unknown): ProviderCallerError {
 /**
  * Send one JSON request to a Volcengine Ark endpoint via the injected `HttpTransport`
  * and normalize all transport, HTTP, and provider-envelope failures to `HUA_GEN_*`.
+ * Only a complete Seedream request rejection confirms a failed submission.
+ * An unconfirmed submission must not be resubmitted automatically.
  * @param url - Validated HTTPS target URL.
  * @param body - Serializable JSON request body.
  * @param context - Runtime-neutral provider call context supplying transport, headers, and signal.
@@ -266,53 +280,26 @@ export async function sendArkJsonRequest(
   const requestId = sanitizeRequestId(response.headers)
   const retryAfterMs = parseRetryAfterMs(response.headers)
 
-  if (!response.ok) {
-    const rawBody = await readBoundedText(response, MAX_ARK_ERROR_BYTES, true, context.signal, requestId)
-    const payload = parseJsonObject(rawBody)
-    const envelope = extractErrorEnvelope(payload, false)
+  const limit = response.ok ? MAX_ARK_RESPONSE_BYTES : MAX_ARK_ERROR_BYTES
+  const rawBody = await readBoundedText(response, limit, context.signal, requestId)
+  const payload = parseJsonObject(rawBody)
+  if (!response.ok || !payload || 'error' in payload || 'code' in payload) {
+    const envelope = extractErrorEnvelope(payload)
     const providerCode = sanitizeProviderCode(envelope?.code ?? envelope?.type)
-    const retryable = isRetryableHttpStatus(response.status)
-    const options: ProviderCallerErrorOptions = {
-      statusCode: response.status,
-      ...(providerCode === undefined ? {} : { providerCode }),
-      ...(requestId === undefined ? {} : { requestId }),
-      ...(retryable && retryAfterMs !== undefined ? { retryAfterMs } : {}),
-    }
+    const rejected = isArkRequestRejection(response, payload, 'image')
+    const retryable = !rejected || response.status === 429
     const detail = providerCode === undefined ? '' : ` (${providerCode})`
     throw new ProviderCallerError(
       `Volcengine Ark returned HTTP ${response.status}${detail}`,
       retryable ? 'HUA_GEN_PROVIDER_RETRYABLE' : arkFailureCode(providerCode),
-      options,
-    )
-  }
-
-  const rawBody = await readBoundedText(response, MAX_ARK_RESPONSE_BYTES, false, context.signal, requestId)
-  const payload = parseJsonObject(rawBody)
-  if (payload === undefined) {
-    throw new ProviderCallerError('Volcengine Ark returned a non-JSON response', 'HUA_GEN_PROVIDER_FAILED', {
-      statusCode: response.status,
-      ...(requestId === undefined ? {} : { requestId }),
-    })
-  }
-
-  const nestedError = extractErrorEnvelope(payload, true)
-  if (nestedError !== undefined) {
-    const providerCode = sanitizeProviderCode(nestedError.code ?? nestedError.type)
-    const failure = arkFailureCode(providerCode)
-    const retryable = failure === 'HUA_GEN_PROVIDER_FAILED' && isTransientProviderError(nestedError, providerCode)
-    const detail = providerCode === undefined ? '' : ` (${providerCode})`
-    throw new ProviderCallerError(
-      `Volcengine Ark returned provider error${detail}`,
-      retryable ? 'HUA_GEN_PROVIDER_RETRYABLE' : failure,
       {
-        statusCode: response.status,
+        ...(rejected ? { statusCode: response.status, submissionRejected: true } : unconfirmedStatus(response)),
         ...(providerCode === undefined ? {} : { providerCode }),
         ...(requestId === undefined ? {} : { requestId }),
         ...(retryable && retryAfterMs !== undefined ? { retryAfterMs } : {}),
       },
     )
   }
-
   return {
     status: response.status,
     payload,

@@ -216,6 +216,47 @@ describe('@hua/gen-tasks', () => {
     },
   )
 
+  it.each(['permanent error', 'failure with output'])('blocks approved retry without a task ID after a %s', async reason => {
+    const submit = vi.fn<GenTaskDependencies['submit']>()
+    if (reason === 'permanent error') submit.mockRejectedValue(new GenerationError('Invalid response', 'HUA_GEN_PROVIDER_FAILED'))
+    else submit.mockResolvedValue({ status: 'failed', outputs: [{ url: 'https://media.example.test/video.mp4' }] })
+    const { service } = await fixture(submit)
+    const { draft, origin: { initiator } } = agentInput('retry-session')
+    const { id } = service.create({ draft, origin, source: 'byok', idempotencyKey: 'manual' })
+    await vi.waitFor(() => { expect(service.get(id)).toMatchObject({ status: 'unknown', attempt: 1 }) })
+    expect(service.get(id)?.providerFailureConfirmed).toBeUndefined()
+    expect(() => service.retry(id)).toThrow('HUA_TASK_STATE_CONFLICT')
+    const estimate = { amount: 2, currency: 'USD', metrics: {} }
+    const digest = genTasksPlugin.taskApprovalDigest(draft, validate(draft), estimate, 'byok')
+    expect(() => service.retry(id, { approval: { initiator, estimate, digest } })).toThrow('HUA_TASK_STATE_CONFLICT')
+    expect(submit).toHaveBeenCalledOnce()
+    service.dispose()
+  })
+
+  it('restores the retry quote and rechecks its price before resubmitting a manual task', async () => {
+    const submit = vi.fn<GenTaskDependencies['submit']>().mockRejectedValueOnce(
+      new GenerationError('rejected', 'HUA_GEN_PROVIDER_FAILED', { submissionRejected: true }),
+    )
+    const { service, deps, env } = await fixture(submit)
+    const { draft, origin: { initiator } } = agentInput('retry-session')
+    const { id } = service.create({ draft, origin, source: 'byok', idempotencyKey: 'manual' })
+    await vi.waitFor(() => { expect(service.get(id)?.status).toBe('failed') })
+    expect(service.get(id)?.providerFailureConfirmed).toBe(true)
+    const estimate = { amount: 2, currency: 'USD', metrics: {} }
+    const digest = genTasksPlugin.taskApprovalDigest(draft, validate(draft), estimate, 'byok')
+    expect(service.retry(id, { approval: { initiator, estimate, digest } }).providerFailureConfirmed).toBeUndefined()
+    service.dispose()
+    expect(env.database.read(db => genTasksPlugin.readTaskReservations(db, initiator.sessionId))).toEqual([
+      { callId: initiator.callId, amount: 2, currency: 'USD', chargeRef: `generation:${id}:2:charge` },
+    ])
+    const recovered = new GenTasksService({ ...deps, createToken: () => 'retry-token', estimate: () => ({ ...estimate, amount: 3 }) })
+    try {
+      expect(recovered.get(id)).toMatchObject({ origin, retryInitiator: initiator, estimate })
+      await vi.waitFor(() => { expect(recovered.get(id)?.errorCode).toBe('HUA_TASK_APPROVAL_REQUIRED') })
+      expect(submit).toHaveBeenCalledOnce()
+    } finally { recovered.dispose() }
+  })
+
   it('rejects a different approval at creation and stops a price change during route resolution', async () => {
     const { deps, service: base } = await fixture()
     base.dispose()
@@ -1060,11 +1101,12 @@ describe('@hua/gen-tasks', () => {
     expect(holds()).toEqual([original])
   })
 
-  it.each(['unsupported', 'no match', 'offline'])('records one unknown outcome when token lookup is %s', async mode => {
+  it.each(['unsupported', 'no match', 'offline', 'an unmarked failure'])('records one unknown outcome when token lookup is %s', async mode => {
     const { deps, env, id } = await interruptedSubmission()
     const submit = vi.fn(deps.submit)
     const queryByToken = vi.fn<NonNullable<genTasksPlugin.TaskCaller['queryByToken']>>()
     if (mode === 'offline') queryByToken.mockRejectedValue(new Error('offline'))
+    if (mode === 'an unmarked failure') queryByToken.mockResolvedValue({ status: 'failed', providerTaskId: 'remote' })
     const service = new GenTasksService({
       ...deps, submit,
       resolveCaller: (format, key) => ({ ...deps.resolveCaller(format, key), ...(mode !== 'unsupported' && { queryByToken }) }),
@@ -1073,6 +1115,7 @@ describe('@hua/gen-tasks', () => {
       status: 'unknown', errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN', connectionId, attempt: 1, statusVersion: 3,
     }) })
     expect(queryByToken).toHaveBeenCalledTimes(mode === 'unsupported' ? 0 : 1)
+    if (mode === 'an unmarked failure') expect(service.get(id)?.providerTaskId).toBe('remote')
     expect(() => service.retry(id)).toThrow('HUA_TASK_STATE_CONFLICT')
     expect(env.database.read(db => db.all('SELECT state,submission_token FROM gen_task_attempts'))).toEqual([
       { state: 'unknown', submission_token: 'submission-token' },
@@ -1360,15 +1403,15 @@ describe('@hua/gen-tasks', () => {
     ])
   })
 
-  it('records a permanent submission error as a failed call without a cost estimate', async () => {
+  it('records an unmarked submission error as an unknown call without a cost estimate', async () => {
     const submit = vi.fn<GenTaskDependencies['submit']>()
       .mockRejectedValue(new GenerationError('Unsupported generation', 'HUA_GEN_UNSUPPORTED'))
     const callFinished = vi.fn<NonNullable<GenTaskDependencies['callFinished']>>()
     const { service, id } = await remote({}, { submit, callFinished })
     onTestFinished(() => { service.dispose() })
-    expect(service.get(id)).toMatchObject({ status: 'failed', errorCode: 'HUA_GEN_UNSUPPORTED' })
+    expect(service.get(id)).toMatchObject({ status: 'unknown', errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' })
     expect(callFinished).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      taskId: id, operation: 'start', outcome: 'failed',
+      taskId: id, operation: 'start', outcome: 'unknown',
     }))
     expect(callFinished.mock.calls[0]?.[0]).not.toHaveProperty('costRef')
   })
@@ -1384,6 +1427,10 @@ describe('@hua/gen-tasks', () => {
     onTestFinished(() => { service.dispose() })
     await vi.advanceTimersByTimeAsync(10)
     expect(service.get(id)).toMatchObject({ status: 'failed', errorCode: 'HUA_GEN_PROVIDER_FAILED', providerTaskId: 'remote' })
+    const { origin: { initiator } } = agentInput('one')
+    const estimate = { amount: 1, currency: 'USD', metrics: {} }
+    const digest = genTasksPlugin.taskApprovalDigest({ model: video }, validate({ model: video }), estimate, 'byok')
+    expect(() => service.retry(id, { approval: { initiator, estimate, digest } })).toThrow('HUA_TASK_STATE_CONFLICT')
     expect(callFinished.mock.calls.map(([event]) => [event.operation, event.outcome, event.metric, event.quantity, event.costRef])).toEqual([
       ['start', 'succeeded', 'call', 1, undefined],
       ['poll', 'failed', 'call', 1, undefined],
@@ -1845,7 +1892,7 @@ describe('@hua/gen-tasks', () => {
     expect(service.get(id)?.resources).toHaveLength(1)
   })
 
-  it.each([3, 5])('upgrades v%i twice without guessing cloud bindings or backing up tasks', async version => {
+  it.each([3, 5, 7])('upgrades v%i twice without guessing cloud bindings or backing up tasks', async version => {
     const env = await createTestEnvironment()
     cleanup = () => env.cleanup()
     env.database.registerMigrations('gen_tasks', GEN_TASK_MIGRATIONS.slice(0, version))
@@ -1863,10 +1910,10 @@ describe('@hua/gen-tasks', () => {
       try {
         db.registerMigrations('gen_tasks', GEN_TASK_MIGRATIONS)
         expect(db.read(session => session.all(`SELECT connection_source, connection_id, cloud_account_id,
-          cloud_environment, cloud_inputs_json, cloud_cancel_requested_at FROM gen_tasks ORDER BY connection_source`)))
+          cloud_environment, cloud_inputs_json, cloud_cancel_requested_at, provider_failure_confirmed FROM gen_tasks ORDER BY connection_source`)))
           .toEqual(['byok', 'cloud'].map(source => ({
             connection_source: source, connection_id: connectionId, cloud_account_id: null,
-            cloud_environment: null, cloud_inputs_json: null, cloud_cancel_requested_at: null,
+            cloud_environment: null, cloud_inputs_json: null, cloud_cancel_requested_at: null, provider_failure_confirmed: 0,
           })))
         expect(db.read(session => session.all('SELECT * FROM cloud_outbox'))).toHaveLength(0)
       } finally { db.close() }
@@ -2270,7 +2317,7 @@ describe('@hua/gen-tasks', () => {
         urls.push(await resolve(item))
         expect(() => resolve({ ...item, mediaObjectId: '/tmp/arbitrary' })).toThrow()
         expect(() => resolve({ ...item, kind: 'audio' })).toThrow()
-        throw new GenerationError('rejected', 'HUA_GEN_PROVIDER_FAILED')
+        throw new GenerationError('rejected', 'HUA_GEN_PROVIDER_FAILED', { submissionRejected: true })
       },
     })
     onTestFinished(() => { recovered.dispose() })
@@ -2354,7 +2401,7 @@ describe('@hua/gen-tasks', () => {
       validate: input => generation.validate(input),
       async submit(_task, route) {
         urls.push(await route.resolveMedia!(item))
-        throw new GenerationError('rejected', 'HUA_GEN_PROVIDER_FAILED')
+        throw new GenerationError('rejected', 'HUA_GEN_PROVIDER_FAILED', { submissionRejected: true })
       },
     })
     onTestFinished(() => { recovered.dispose() })
