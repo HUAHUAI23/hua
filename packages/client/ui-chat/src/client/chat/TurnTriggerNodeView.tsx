@@ -27,10 +27,15 @@ const TRIGGER_ICONS: Record<TurnTriggerIcon, ComponentType<IconProps>> = {
 }
 
 /** Render recorded trigger attribution above the whole-Turn disclosure. */
-export function TurnTriggerNodeView({ node, t }: Pick<ChatNodeViewProps<'turn-trigger'>, 'node' | 't'>) {
+export function TurnTriggerNodeView({ node, t, turnProcess }: Pick<ChatNodeViewProps<'turn-trigger'>, 'node' | 't' | 'turnProcess'>) {
   const [open, setOpen] = useState(false)
   const bodyId = useId()
   const details = turnTriggerDetails(node.data)
+  // The final reply reports the writing result. Keep the job receipt until that reply exists.
+  const source = node.data.source
+  if (details.icon === 'job' && turnProcess && turnProcess.spec.answerStep !== null
+    && source && typeof source === 'object' && 'summary' in source && typeof source.summary === 'string'
+    && /^hua-chain screenplay \S+ \[status: completed(?:,|\])/u.test(source.summary)) return null
   const TriggerIcon = TRIGGER_ICONS[details.icon]
   if (details.compact) return (
     <div className={css.continuation} data-generation-continuation>

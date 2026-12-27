@@ -24,6 +24,27 @@ function trigger(source: unknown): ChatNode<'turn-trigger'> {
 }
 
 describe('Turn trigger notices', () => {
+  it('keeps a writing receipt until the final reply and preserves unrelated jobs and failures', () => {
+    const t = makeTranslate(en)
+    const turnProcess = {
+      hasContent: false, foldable: false, open: false, setOpen: () => {},
+      spec: {
+        turn: 1, controlAnchorSeq: 4, processStartSeq: 4, answerAnchorSeq: 8, answerStep: 1,
+        inlineReasoning: false, messageCount: 0, toolCallCount: 0, subagentCount: 0,
+      },
+    }
+    const job = (summary: string) => trigger({ kind: 'tool-jobs', summary })
+    const node = job('hua-chain screenplay id [status: completed, id succeeded]')
+    const view = render(<TurnTriggerNodeView node={node} t={t} />)
+    expect(view.getByRole('button')).toBeTruthy()
+    view.rerender(<TurnTriggerNodeView node={node} t={t} turnProcess={turnProcess} />)
+    expect(view.queryByRole('button')).toBeNull()
+    for (const summary of ['hua-chain screenplay id [status: failed]', 'hua-chain image id [status: completed]']) {
+      view.rerender(<TurnTriggerNodeView node={job(summary)} t={t} turnProcess={turnProcess} />)
+      expect(view.getByRole('button')).toBeTruthy()
+    }
+  })
+
   it.each([
     [en, 'Requested to continue generation'],
     [zh, '已请求继续生成'],
