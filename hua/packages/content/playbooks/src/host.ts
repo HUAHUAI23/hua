@@ -298,6 +298,18 @@ export function mountPlaybooksHost(ctx: Context): void {
 
     const service: Playbooks = {
       ...runner,
+      async listModels(scope) {
+        if (!canAccess(scope)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+        const llm = host.get('llm')
+        if (!llm) return []
+        const groups = await Promise.allSettled(llm.listProviders().map(async provider => {
+          const models = await llm.listModels(provider.id)
+          return models.map(item => ({
+            provider: provider.id, providerName: provider.name, model: item.id, name: item.name,
+          }))
+        }))
+        return groups.flatMap(group => group.status === 'fulfilled' ? group.value : [])
+      },
       async prepareModel(scope) {
         if (!canAccess(scope)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
         const { session, owner } = resolveSessionBinding(scope)

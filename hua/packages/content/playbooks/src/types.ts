@@ -85,6 +85,14 @@ export interface StepDefinition {
   readonly checkpoint?: 'required' | 'auto_if_ready'
 }
 
+/** 本机模型目录，名称用于显示，标识用于方法引用。 */
+export interface WritingModel {
+  readonly provider: string
+  readonly model: string
+  readonly name: string
+  readonly providerName: string
+}
+
 /** 首批包含准备步骤，之后从 resumeStep 逐集执行。 */
 export interface EpisodicConfig {
   readonly batchSize: number

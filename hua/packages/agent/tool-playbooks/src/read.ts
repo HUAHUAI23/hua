@@ -14,7 +14,7 @@ export const builtinLanguage = {
 
 export const read = {
   language: builtinLanguage,
-  view: { ...text, enum: ['methods', 'scripts', 'method', 'prompt', 'script', 'history', 'episodes', 'changes', 'materials'] },
+  view: { ...text, enum: ['models', 'methods', 'scripts', 'method', 'prompt', 'script', 'history', 'episodes', 'changes', 'materials'] },
   id: { type: 'string', description: '列表以外必填，method 和 prompt 传方法 ID，其余传作品 ID。' },
   position,
   limit: { type: 'integer', description: '每页 1–20 条，默认 2。' },
@@ -113,6 +113,12 @@ function summary(work: ScriptView) {
 export function lookup(service: Playbooks, scope: DocumentScope, args: InferArgs<typeof read>) {
   const { view, id, before, limit = 2, offset = 0 } = args
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 20 || !Number.isSafeInteger(offset) || offset < 0) invalid()
+  if (view === 'models') {
+    if (id !== undefined || args.position || before) invalid()
+    return service.listModels?.(scope).then(models => ({
+      status: view, ...page(models.map(item => ({ ...item })), offset, limit),
+    })) ?? { status: view, items: [] }
+  }
   if (view === 'methods' || view === 'scripts') {
     if (id !== undefined || args.position || args.offset !== undefined) invalid()
     if (view === 'scripts') {

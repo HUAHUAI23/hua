@@ -1,7 +1,7 @@
 /** Host 向工作台、工具和事实摘要提供的同步服务。 */
 import type { BasisRef, DocumentScope } from '@hua/documents'
 import type {
-  WorkExport, WorkExportOptions,
+  WritingModel, WorkExport, WorkExportOptions,
   CreateFromTextInput, CreateScriptInput, ScriptChange, Edit, PublishMethodInput, MethodId, MethodSnapshot, MethodPage, Page, PageOf,
   PlaybookChanged, PlaybookCheckpointEvent, PlaybookRunEvent, Position, Quote, QuoteId, RequestId, RunId,
   ReopenPreview, ReopenTarget, RunView, ScriptId, ScriptSummary, ScriptView, Step,
@@ -11,6 +11,8 @@ export type { PlaybookChanged, PlaybookCheckpointEvent, PlaybookRunEvent }
 
 /** 每次访问均检查 Host 授权，越域和不存在统一报 HUA_PLY_NOT_FOUND。 */
 export interface Playbooks {
+  /** 只列出已注册且可枚举的对话模型。 */
+  listModels?(scope: DocumentScope): Promise<readonly WritingModel[]>
   /** 动态模型路由在同步校验写作材料之前读取模型能力。 */
   prepareModel?(scope: DocumentScope): Promise<void>
   /**

@@ -76,6 +76,17 @@ function setup({ method = STAGED_METHOD, episodes = 2 } = {}) {
 }
 
 describe('写作', () => {
+  it('本机缺少步骤模型时在开写前提示并保持写作入口可用', async () => {
+    const model = { provider: 'elsewhere', model: 'writer' }
+    const { open, actions } = setup({ method: {
+      ...STAGED_METHOD,
+      stages: STAGED_METHOD.stages.map(stage => ({ ...stage, steps: stage.steps.map(step => ({ ...step, model })) })),
+    } })
+    await open(undefined, { ...actions, listModels: async () => [] })
+    expect(await screen.findByText('writer · ' + zh.missingModel)).toBeTruthy()
+    expect(primary().disabled).toBe(false)
+  })
+
   it('导出前列出缺稿，调整范围后重新检查，只下载确认过的阶段成果', async () => {
     const { open, adopt, actions, work } = setup()
     await adopt(at.outline)

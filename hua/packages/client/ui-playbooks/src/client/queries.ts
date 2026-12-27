@@ -8,7 +8,7 @@ import type { BasisStaleness, BasisRef, DocumentContent, DocumentId, DocumentVer
 import type { ComposeProgress, ComposeTarget, ComposeSaveResult, ComposeInput, ComposeReply, ComposeScope } from '@hua/compose/types'
 import type { CanvasId, ProjectId } from '@hua/ids'
 import type {
-  WorkExport, WorkExportOptions,
+  WritingModel, WorkExport, WorkExportOptions,
   CreateScriptInput, CreateFromTextInput, ScriptChange,
   Edit,
   Quote,
@@ -71,6 +71,7 @@ export interface PlaybooksActions {
   listScripts(scope: DocumentScope, page?: Page): Promise<PageOf<ScriptSummary>>
   readScript(id: ScriptId, focus?: Position): Promise<ScriptView>
   createScript(scope: DocumentScope, input: CreateScriptInput): Promise<ScriptView>
+  listModels?(scope: DocumentScope): Promise<readonly WritingModel[]>
   listMethods(scope: DocumentScope, page?: Page): Promise<MethodPage>
   copyMethod(scope: DocumentScope, id: MethodId, name: string): Promise<MethodSnapshot>
   renameMethod(scope: DocumentScope, id: MethodId, name: string): Promise<MethodSnapshot>
@@ -121,6 +122,19 @@ export interface PlaybooksActions {
 export interface CreateScriptVariables {
   readonly scope: DocumentScope
   readonly input: CreateScriptInput | CreateFromTextInput
+}
+
+/**
+ * @param actions - 工作台 Host 接口。
+ * @param scope - 当前方法或作品的作用域，未指定模型的作品无需加载。
+ * @returns 可供步骤选用的本机对话模型。
+ */
+export function useWritingModels(actions: PlaybooksActions, scope?: DocumentScope) {
+  return useQuery({
+    queryKey: ['hua', 'playbooks', 'models', scope?.kind, scope?.id],
+    enabled: !!scope,
+    queryFn: () => scope && actions.listModels ? actions.listModels(scope) : [],
+  })
 }
 
 /** Hierarchical TanStack Query keys for the Playbooks client plugin. */

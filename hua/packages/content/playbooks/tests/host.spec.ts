@@ -251,6 +251,18 @@ async function openWritingStep(sessionBudget: number) {
   return { state, first, agent, ownerA, scope, work, step }
 }
 
+it('只返回可枚举模型的标识和名称，隔离单个提供方的目录错误', async () => {
+  const { first, ownerA, scope } = await openWritingStep(1)
+  vi.spyOn(first.ctx.llm, 'listProviders').mockReturnValue([{ id: 'local', name: 'Local' }, { id: 'other', name: 'Other' }])
+  vi.spyOn(first.ctx.llm, 'listModels').mockImplementation(async provider => {
+    if (provider === 'other') throw new Error('offline')
+    return [{ provider, id: 'draft', name: 'Writer', description: 'internal' }]
+  })
+  expect(await first.invoke(ownerA, 'listModels', { scope })).toEqual([
+    { provider: 'local', providerName: 'Local', model: 'draft', name: 'Writer' },
+  ])
+})
+
 it.each([false, true])('工作台有报价但会话预算为零时不派发写作，直接生成 %s', async direct => {
   const { first, agent, ownerA, step } = await openWritingStep(0)
   first.ctx.huaPolicy.setDirect(agent.session, direct)

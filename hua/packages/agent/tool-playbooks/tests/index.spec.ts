@@ -13,6 +13,7 @@ import { host, method } from './fixture.ts'
 it('项目画布回执保留核验过的来源，模型摘要不含导航字段', async () => {
   const projectId = newProjectId()
   const { invoke, canvasId } = await host(projectId)
+  expect(await invoke('read', { view: 'models' })).toMatchObject({ value: { status: 'models', items: [] } })
   const list = await invoke('read', { view: 'scripts' })
   expect(list).toMatchObject({ meta: { scope: { kind: 'project', id: projectId }, canvasId } })
   expect(list.content).toEqual([{ type: 'text', text: JSON.stringify({ status: 'scripts', items: [] }) }])

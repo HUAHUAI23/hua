@@ -15,7 +15,7 @@ import {
   type ResolvedPlaybookAccess,
 } from './remote-context.ts'
 import type {
-  WorkExport, WorkExportOptions,
+  WritingModel, WorkExport, WorkExportOptions,
   CreateFromTextInput, CreateScriptInput, ScriptChange, Edit, MethodDefinition, PublishMethodInput, MethodId, MethodSnapshot, MethodPage, Page, PageOf,
   PlaybookChanged, PlaybookChangedFrame, PlaybookCheckpointEvent, PlaybookCheckpointFrame, PlaybookResetFrame,
   PlaybookResetReason, PlaybookRevisionCursor, PlaybookRunEvent, PlaybookRunFrame, PlaybookWatchFrame,
@@ -147,6 +147,17 @@ export class PlaybooksController extends TypertRemoteService implements Omit<Pla
       this.logs.clear()
       this.scriptScopes.clear()
     }, 'playbooks: remote watchers')
+  }
+
+  /**
+   * @param scope - 已授权的作品作用域。
+   * @returns 本机可供写作步骤选择的模型。
+   */
+  @Remote
+  async listModels(scope: DocumentScope): Promise<readonly WritingModel[]> {
+    const remoteCtx = this.resolveRemoteContext()
+    const target = this.resolveScope(remoteCtx, scope)
+    return this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => this.service.listModels?.(target) ?? [])
   }
 
   /**

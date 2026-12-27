@@ -987,6 +987,7 @@ describe('method editor', () => {
     let reset: (() => void) | undefined
     const actions: PlaybooksActions = {
       ...bench.actions,
+      listModels: async () => [{ provider: 'local', providerName: 'Local', model: 'writer', name: 'Writer' }],
       onReset(listener) {
         reset = listener
         return () => { reset = undefined }
@@ -998,6 +999,17 @@ describe('method editor', () => {
     fireEvent.click(await screen.findByText(en.editCopy))
     return { bench, script, method, reset: () => reset?.(), editor: within(screen.getByRole('dialog')) }
   }
+
+  it('publishes the selected model IDs without the display names', async () => {
+    const { bench, editor } = await openEditor()
+    const row = editor.getByRole('group', { name: /1.1 · Draft/ })
+    fireEvent.click(row.querySelector('summary')!)
+    fireEvent.click(within(row).getByText(en.followWork))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Writer · Local' }))
+    fireEvent.click(editor.getByText(en.publish))
+    await waitFor(() => { expect(bench.publishMethod).toHaveBeenCalledOnce() })
+    expect(bench.publishMethod.mock.calls[0]?.[1].stages[0]?.steps[0]?.model).toEqual({ provider: 'local', model: 'writer' })
+  })
 
   it('publishes a copied built-in script stage with its own prior episodes', async () => {
     const { bench, editor, method } = await openEditor(true)
