@@ -62,6 +62,23 @@ export interface WritingModule {
   readonly version: number
 }
 
+/** 与承接材料逐项对应的来源说明，供模型判断范围、先后和冲突。作品资料没有阶段与集号。 */
+export interface WritingReference {
+  readonly title: string
+  readonly stageNumber?: number
+  readonly stage?: string
+  readonly episode?: number
+}
+
+/** 本步已采用的当前稿。只作为修改对象，不计入上游依据，版本由写入目标锁定。 */
+export interface WritingRevision {
+  readonly text: string
+  /** 当前稿中仍保留的作者改动，按出现顺序排列。 */
+  readonly authorEdits: readonly string[]
+  /** 形成当前稿的以往要求，从早到晚。 */
+  readonly previousRequests: readonly string[]
+}
+
 /** 各链所需的业务输入。审批、归属和作者由 Host 独立确定。 */
 export interface ChainIntents {
   readonly screenplay: {
@@ -74,6 +91,12 @@ export interface ChainIntents {
       readonly result: string
       readonly modules: readonly WritingModule[]
       readonly mayActivate: readonly (WritingModule & { readonly activateWhen: readonly string[] })[]
+      /** 整合阶段成果的末步。 */
+      readonly isLast?: boolean
+      readonly work?: { readonly title: string; readonly episodeCount?: number }
+      /** 顺序与 continuity 一致。 */
+      readonly references?: readonly WritingReference[]
+      readonly current?: WritingRevision
     }
     readonly target: DocumentTarget
     readonly source?: DocumentSource

@@ -139,6 +139,7 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     expect(initial).toMatchObject({
       source, authorRequest: '本轮限制', instruction: '列提纲',
       step: {
+        isLast: false, work: { title: '潮汐' }, references: [],
         stageInstruction: '精简', result: '方案', modules: [{ key: 'fixed', version: 2, body: '动静结合' }],
         mayActivate: [{ key: 'maybe', activateWhen: ['有人物'] }],
       },
@@ -150,7 +151,10 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     await vi.waitFor(() => { expect(service.reconcile(final.id).state).toBe('awaiting_checkpoint') })
     expect(execute.mock.calls[1]![0].intent).toEqual({
       instruction: '独立写作', target: { kind: 'create', title: '潮汐 成稿' },
-      step: { title: '整合', stageInstruction: '精简', result: '成稿', episode: null, modules: [], mayActivate: [] },
+      step: {
+        title: '整合', stageInstruction: '精简', result: '成稿', episode: null, modules: [], mayActivate: [],
+        isLast: true, work: { title: '潮汐' }, references: [],
+      },
     })
     const adopted = service.decide(edit(next), final.id, 'adopt')
     const ref = service.handoff(work.id, null)
@@ -160,6 +164,61 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     expect(ref.documentId).toBe(adopted.checkpoints[0]?.documentId)
     expect(documents.list(scope, { kind: 'script' })).toHaveLength(2)
     expect(documents.read(ref.documentId).basisRefs).toEqual([])
+  })
+
+  it('再次写作时发送当前稿、作者改动与以往要求，参考注明阶段和集号', async () => {
+    const { service, documents, execute, start, input } = setup()
+    const outline = brandString<StepId>('outline')
+    const plan = brandString<StageId>('plan')
+    const method = service.publish(scope, {
+      ...definition, formatVersion: 2,
+      stages: [{
+        id: plan, title: '大纲', deliverable: '全剧大纲',
+        steps: [{ id: outline, title: '列大纲', scope: 'series', instruction: '列大纲', context: [{ kind: 'source' }] }],
+      }, {
+        ...definition.stages[0]!, steps: [{
+          ...definition.stages[0]!.steps[0]!,
+          context: [{ kind: 'step', stageId: plan, stepId: outline }, { kind: 'continuity', count: 1 }],
+        }],
+      }],
+    })
+    const work = service.create(scope, { ...input, methodId: method.id })
+    const step = (episode: number) => ({ ...edit(service.read(work.id)), stageId, stepId, episode })
+    async function write(at: Step, authorRequest?: string) {
+      const run = start({ ...at, ...(authorRequest !== undefined && { authorRequest }) })
+      await vi.waitFor(() => { expect(service.reconcile(run.id).state).toBe('awaiting_checkpoint') })
+      const intent = execute.mock.calls.at(-1)![0].intent
+      return { intent, adopt: () => service.decide(at, run.id, 'adopt'), reject: () => service.decide(at, run.id, 'reject') }
+    }
+    const planned = await write(edit(work))
+    expect(planned.intent).not.toHaveProperty('step.current')
+    planned.adopt()
+    const [first] = (await write(step(1), '开头更安静')).adopt().checkpoints
+    const text = ['海上日出。', '', '她没有回头。', '船已经走远。'].join('\n')
+    documents.save(first!.documentId, text, { ...person, expectedVersion: 1 })
+    service.amend(step(1), { documentId: first!.documentId, version: 2 })
+
+    const rejected = await write(step(1), '结尾更紧张')
+    expect(rejected.intent).toMatchObject({
+      authorRequest: '结尾更紧张', target: { kind: 'save', expectedVersion: 2 },
+      step: {
+        isLast: true, work: { title: '潮汐', episodeCount: 2 },
+        references: [{ title: '全剧大纲', stageNumber: 1, stage: '大纲' }],
+        current: { text, authorEdits: ['她没有回头。\n船已经走远。'], previousRequests: ['开头更安静'] },
+      },
+    })
+    expect(rejected.intent).not.toHaveProperty('draft')
+    rejected.reject()
+
+    // 已放弃的候选没有改变当前稿，它的要求不算已体现的以往要求，重试同一要求也不重复列出。
+    const retried = await write(step(1), '开头更安静')
+    expect(retried.intent).toMatchObject({ step: { current: { previousRequests: [] } } })
+    retried.adopt()
+    const second = await write(step(2))
+    expect(second.intent).toMatchObject({ step: { references: [
+      { title: '全剧大纲', stageNumber: 1 }, { title: '剧本', stageNumber: 2, stage: '初稿', episode: 1 },
+    ] } })
+    expect(second.intent).not.toHaveProperty('step.current')
   })
 
   it('隔离同 ID 的项目与画布，撤销权限后已有作品和运行不可见', () => {

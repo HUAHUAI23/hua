@@ -45,6 +45,7 @@ const rowSchema = z.strictObject({
   request_id: requestIdSchema,
   request_hash: quoteIdSchema,
   author_request_hash: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
+  author_request: z.string().nullable(),
   auto_origin_json: z.string().nullable(),
   expected_revision: z.int().positive(),
   position_json: z.string(),
@@ -163,6 +164,18 @@ export function findRunByRequest(db: SqliteSession, scriptId: ScriptId, requestI
 }
 
 /**
+ * 读取已采纳运行的作者要求，供同一位置再次写作时提供给模型。
+ * @param db - 当前 SQLite 会话。
+ * @param scriptId - 作品标识。
+ * @returns 按检查点索引的要求原文，不含升级前仅存哈希的运行。
+ */
+export function adoptedRequests(db: SqliteSession, scriptId: ScriptId): Map<CheckpointId, string> {
+  return new Map(db.all(`SELECT checkpoint_id, author_request FROM script_runs
+    WHERE script_id=? AND state='adopted' AND checkpoint_id IS NOT NULL AND author_request IS NOT NULL`, [scriptId])
+    .map(row => [checkpointIdSchema.parse(row.checkpoint_id), z.string().parse(row.author_request)]))
+}
+
+/**
  * 查询作品当前处于活动状态的运行记录。
  * @param db - 当前 SQLite 会话。
  * @param scriptId - 作品标识。
@@ -215,10 +228,10 @@ export function insertQueuedRun(
   const targetJson = JSON.stringify(targetSchema.parse(quote.target))
   db.run(`INSERT INTO script_runs (
     id, created_at, updated_at, script_id, request_id, request_hash, expected_revision,
-    position_json, inputs_json, target_json, author_request_hash, auto_origin_json, state, dispatch_started
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0)`, [
+    position_json, inputs_json, target_json, author_request_hash, author_request, auto_origin_json, state, dispatch_started
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0)`, [
     id, now, now, scriptId, requestId, quote.requestDigest, expectedRevision,
-    positionJson, inputsJson, targetJson, entry.authorRequestHash, entry.autoOrigin && JSON.stringify(entry.autoOrigin),
+    positionJson, inputsJson, targetJson, entry.authorRequestHash, quote.step.authorRequest ?? null, entry.autoOrigin && JSON.stringify(entry.autoOrigin),
   ])
   const inserted = findRunById(db, id)
   if (!inserted) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')

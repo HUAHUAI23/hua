@@ -14,7 +14,9 @@
 - **方法包：** 由阶段、步骤和模块组成，三者都可编辑。阶段说明目标和成果，步骤决定顺序、参考、成果与确认方式，模块是可被多个步骤使用的写作指导，分固定使用与按需使用。
 - **默认方法：** 移植 mina 当前默认包，梗概、大纲、分集细纲、分集正文共 23 步，含 M01–M41 全部模块。用户默认能看到全部内容，也可以直接修改，或从空白开始。
 - **方法库交互：** 按 mina 的卡片列表与整页编辑器，与画布提示词包共用组件（#845）。内置内容可见、可直接修改：保存时自动存为「我的版本」并生效，原文保留，可恢复默认，更新 hua 不覆盖用户版本。
-- **独立步骤：** 每步独立成稿，末步是阶段成果。只发送本步目标、所选参考、初始材料和本轮要求，不隐式带入历史对话。依据 mina 的 `docs/design/script-step-isolation/README.md`。
+- **独立步骤：** 每步独立成稿，末步是阶段成果。发送本步目标、所选参考、初始材料和作者要求，不隐式带入历史对话。依据 mina 的 `docs/design/script-step-isolation/README.md`。
+- **平台规则：** 每步另附系统规则、输出规则、工作语言和本步范围，中英文方法各一份，由 `@hua/chains/types` 的 `writingRules` 提供，运行与预览共用。规则按字段名引用实际发送的数据：作品标题与总集数、注明阶段和集号的参考、当前稿、作者改过的段落和以往要求。规则属于应用，不写入方法快照，已有作品下次写作即使用新规则。格式版本 1 的方法仍跟随提示词包。
+- **再次写作：** 位置已有采纳稿时发送当前稿并要求原地修改。作者改动取自手改检查点，只列仍在当前稿中的段落。以往要求取自形成当前稿的已采纳运行，不含已放弃的候选。从历史稿继续时沿所选来源取，选择重做时不发送旧稿。当前稿由写入目标锁定版本，不计入上游依据。
 - **与 mina 的差别：** mina 为此单独实现了一套 Agent。hua 只有一个助手，写作在同一个会话中进行，每项动作都是助手工具。
 - **边界：** 只负责文字。分集资产、分镜和成片从画布与助手进入，不放在这里；定稿通过「交给助手制作」带进会话。制片工作台不在第一个正式版本中。
 
@@ -111,9 +113,9 @@ interface Playbooks {
 | `script_methods` | `scope_kind, scope_id, name, definition_json, fingerprint`，按作用域、更新时间和 ID 索引。内置方法在选用时固化快照 | 是 |
 | `scripts` | `scope_kind, scope_id, title, method_id, source_document_id, source_version, episodes_json, revision, archived, excerpt, episode_keys?, create_request?, create_hash?`。方法外键，集目录保存集号与标题。按作用域、更新时间和 ID 索引 | 是 |
 | `script_checkpoints` | `script_id, stage_id, step_id, episode_no, seq, parent_id?, document_id, version, inputs_json, author`。作品和同位置父记录外键。分集使用不复用的永久集键，全剧落库为 0。位置四元组加正序号唯一，最大序号为当前采纳稿。按文档 ID、版本索引 | 是 |
-| `script_runs` | `script_id, request_id, request_hash, position_json, inputs_json, target_json, state, chain_run_id?, checkpoint_id?, error_code?`。作品外键，作品与请求 ID 唯一，链运行 ID 非空时唯一。按作品建活动状态部分唯一索引 | 否 |
+| `script_runs` | `script_id, request_id, request_hash, position_json, inputs_json, target_json, author_request?, state, chain_run_id?, checkpoint_id?, error_code?`。作品外键，作品与请求 ID 唯一，链运行 ID 非空时唯一。按作品建活动状态部分唯一索引 | 否 |
 
-检查点的 `inputs_json` 保存直接依据、来源位置及采纳序号，原文只记版本引用。备份表均加 `deleted_at`（可空毫秒）、`rev`（整数）、`origin_device_id`（文本），用 `huaDb.transaction` 内的 `writeSyncable` 同步写 `cloud_outbox`。业务修订与备份修订独立。活动运行的变化仅写本机表，作品修订随采纳事务递增。检查点、作品修订与运行回执同事务提交。备份恢复从方法、作品、检查点和 DOC 版本重建进度，不依赖本机运行 ID。
+检查点的 `inputs_json` 保存直接依据、来源位置及采纳序号，原文只记版本引用。备份表均加 `deleted_at`（可空毫秒）、`rev`（整数）、`origin_device_id`（文本），用 `huaDb.transaction` 内的 `writeSyncable` 同步写 `cloud_outbox`。业务修订与备份修订独立。活动运行的变化仅写本机表，作品修订随采纳事务递增。检查点、作品修订与运行回执同事务提交。备份恢复从方法、作品、检查点和 DOC 版本重建进度，不依赖本机运行 ID。`author_request` 只存本机，恢复的作品和升级前的运行没有以往要求。
 
 DOC 独占稿件正文及全部版本，CHN 持有候选和用量，Session 保存工具调用、结果和模型可见材料。无新增媒体、独立稿件文件、钥匙串条目或云端业务表。Session 和外部模型调用都不纳入数据库事务。
 
