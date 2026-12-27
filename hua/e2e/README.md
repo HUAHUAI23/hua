@@ -27,7 +27,7 @@ PR 改动 `hua/packages/client/`、`hua/packages/canvas/`、`hua/packages/agent/
 source hua/scripts/engineer-env.sh E6 >/dev/null && xvfb-run -a bash hua/e2e/cloud/run.sh
 ```
 
-脚本按次创建临时 PostgreSQL 集群和 Redis 实例，在回环端口启动 API、网关、worker 和部署冒烟的模拟短信、支付及厂商，退出时清理。测试使用临时签名密钥和对象存储，无需真实密钥。桌面先以真实模式登录、查看价格、购买会员，核对余额、流水和本机验签目录，断开 API 后创建画布节点。退出登录后重启到回环 BYOK 回放，检查原画布并继续编辑。`cloud-sources` 附件记录三类云端选择按钮的状态，用例尚未覆盖收费调用和视频恢复。
+脚本按次创建临时 PostgreSQL 集群和 Redis 实例，在回环端口启动 API、网关、worker 和部署冒烟的模拟短信、支付及厂商，退出时清理。测试使用临时签名密钥和对象存储，无需真实密钥。桌面先以真实模式登录、查看价格、购买会员，核对余额、流水和本机验签目录。停掉 API 后，检查刷新失败提示和缓存余额，再创建画布节点。退出登录后重启到回环 BYOK 回放，检查原画布并继续编辑。`cloud-sources` 附件记录三类云端选择按钮的状态。产品装配由 #967 跟进，收费调用、视频恢复和断网不回退由 #968 验收。
 
 每个用例的输出目录都有 `desktop.log`，记录主进程、Host 和渲染进程的输出。用例失败或即将超时时，`withApp` 另存 `failure.png`。
 

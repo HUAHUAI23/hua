@@ -149,7 +149,7 @@ try {
     const origin = env.LOCAL_API_URL
     const desktop = start(['pnpm', '--filter', '@hua/e2e', 'exec', 'playwright', 'test', '-c', 'playwright.cloud.config.ts'], {
       env: {
-        ...process.env, PGPASSWORD: '', DEEPSEEK_API_KEY: '',
+        ...process.env, TMPDIR: home, PGPASSWORD: '', DEEPSEEK_API_KEY: '',
         HUA_CLOUD_ENVIRONMENT: 'development', HUA_ACCOUNT_API_BASE_URL: origin, HUA_AI_GATEWAY_BASE_URL: env.LOCAL_GATEWAY_URL,
         HUA_ENTITLEMENT_PUBLIC_KEYS: JSON.stringify({ [origin]: [{ kid, x }] }),
         HUA_CATALOG_PUBLIC_KEYS: JSON.stringify({ [origin]: [{ kid: 'desktop', x: (await crypto.subtle.exportKey('jwk', publicKey)).x }] }),

@@ -79,6 +79,7 @@ jobs:
       - name: Test desktop membership and billing against the isolated cloud
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
+          sudo apt-get update
           sudo apt-get install -y postgresql-16 redis-server
           source hua/scripts/engineer-env.sh CI >/dev/null && xvfb-run -a bash hua/e2e/cloud/run.sh
       - name: Upload E2E failure artifacts
