@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { loadChromium } from '../../ui-kit/tests/chromium.client.ts'
 import { resolve } from 'node:path'
 import { createServer, type Plugin } from 'vite'
 import tsconfigPaths from 'vite-tsconfig-paths'
@@ -23,36 +23,6 @@ interface BrowserPage {
 interface BrowserInstance {
   newPage(options?: { viewport?: { width: number; height: number } }): Promise<BrowserPage>
   close(): Promise<void>
-}
-
-interface ChromiumLauncher {
-  executablePath(): string
-  launch(options?: { headless?: boolean }): Promise<BrowserInstance>
-}
-
-function loadChromium(): ChromiumLauncher | null {
-  const repoRoot = process.cwd()
-  const candidates = [
-    resolve(repoRoot, 'hua/benchmarks/canvas-render/package.json'),
-    resolve(repoRoot, 'hua/e2e/package.json'),
-    resolve(repoRoot, 'apps/web/package.json'),
-    resolve(repoRoot, 'package.json'),
-  ]
-  for (const anchor of candidates) {
-    if (!existsSync(anchor)) continue
-    const req = createRequire(anchor)
-    for (const pkg of ['playwright-core', 'playwright']) {
-      try {
-        const mod = req(pkg) as { chromium?: ChromiumLauncher }
-        if (mod.chromium && existsSync(mod.chromium.executablePath())) {
-          return mod.chromium
-        }
-      } catch {
-        // Try the next workspace resolver when playwright is not installed at this anchor.
-      }
-    }
-  }
-  return null
 }
 
 const VIRTUAL_ENTRY_ID = '/@hua-node-reference-fixture.ts'
@@ -355,10 +325,10 @@ createRoot(document.getElementById('root')).render(h(App))
   }
 }
 
-const chromium = loadChromium()
+const chromium = loadChromium<BrowserInstance>()
 
-describe('canvas node @ reference browser flow', () => {
-  it.skipIf(!chromium)('auto-expands sidebar on right-click @ mention, supports multi-node selection bar, and captures screenshot', async () => {
+describe.skipIf(!chromium)('canvas node @ reference browser flow', () => {
+  it('auto-expands sidebar on right-click @ mention, supports multi-node selection bar, and captures screenshot', async () => {
     const repoRoot = process.cwd()
     const pkgRoot = resolve(repoRoot, 'hua/packages/client/ui-canvas')
     const server = await createServer({

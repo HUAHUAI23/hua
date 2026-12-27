@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { existsSync, mkdirSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { loadChromium } from '../../ui-kit/tests/chromium.client.ts'
 import { resolve } from 'node:path'
 import { createServer, type Plugin } from 'vite'
 import tsconfigPaths from 'vite-tsconfig-paths'
@@ -17,36 +17,6 @@ interface BrowserPage {
 interface BrowserInstance {
   newPage(options?: { viewport?: { width: number; height: number } }): Promise<BrowserPage>
   close(): Promise<void>
-}
-
-interface ChromiumLauncher {
-  executablePath(): string
-  launch(options?: { headless?: boolean }): Promise<BrowserInstance>
-}
-
-function loadChromium(): ChromiumLauncher | null {
-  const repoRoot = process.cwd()
-  const candidates = [
-    resolve(repoRoot, 'hua/benchmarks/canvas-render/package.json'),
-    resolve(repoRoot, 'hua/e2e/package.json'),
-    resolve(repoRoot, 'apps/web/package.json'),
-    resolve(repoRoot, 'package.json'),
-  ]
-  for (const anchor of candidates) {
-    if (!existsSync(anchor)) continue
-    const req = createRequire(anchor)
-    for (const pkg of ['playwright-core', 'playwright']) {
-      try {
-        const mod = req(pkg) as { chromium?: ChromiumLauncher }
-        if (mod.chromium && existsSync(mod.chromium.executablePath())) {
-          return mod.chromium
-        }
-      } catch {
-        // Try the next workspace resolver when playwright is not installed at this anchor.
-      }
-    }
-  }
-  return null
 }
 
 const VIRTUAL_ENTRY_ID = '/@hua-free-chat-states-fixture.tsx'
@@ -411,10 +381,10 @@ createRoot(document.getElementById('root')).render(React.createElement(Showcase)
   }
 }
 
-const chromium = loadChromium()
+const chromium = loadChromium<BrowserInstance>()
 
-describe('FreeChatToolbar light/dark theme browser screenshots', () => {
-  it.skipIf(!chromium)('renders light and dark themes with ready, empty, loading, and error states', async () => {
+describe.skipIf(!chromium)('FreeChatToolbar light/dark theme browser screenshots', () => {
+  it('renders light and dark themes with ready, empty, loading, and error states', async () => {
     const repoRoot = process.cwd()
     const pkgRoot = resolve(repoRoot, 'hua/packages/client/ui-free-chat')
     const server = await createServer({

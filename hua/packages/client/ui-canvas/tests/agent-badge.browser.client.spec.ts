@@ -1,6 +1,5 @@
 // @vitest-environment node
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { loadChromium } from '../../ui-kit/tests/chromium.client.ts'
 import { resolve } from 'node:path'
 import { createServer, type Plugin } from 'vite'
 import tsconfigPaths from 'vite-tsconfig-paths'
@@ -28,36 +27,6 @@ interface BrowserPage {
 interface BrowserInstance {
   newPage(options?: { viewport?: { width: number; height: number } }): Promise<BrowserPage>
   close(): Promise<void>
-}
-
-interface ChromiumLauncher {
-  executablePath(): string
-  launch(options?: { headless?: boolean }): Promise<BrowserInstance>
-}
-
-function loadChromium(): ChromiumLauncher | null {
-  const repoRoot = process.cwd()
-  const candidates = [
-    resolve(repoRoot, 'hua/benchmarks/canvas-render/package.json'),
-    resolve(repoRoot, 'hua/e2e/package.json'),
-    resolve(repoRoot, 'apps/web/package.json'),
-    resolve(repoRoot, 'package.json'),
-  ]
-  for (const anchor of candidates) {
-    if (!existsSync(anchor)) continue
-    const req = createRequire(anchor)
-    for (const pkg of ['playwright-core', 'playwright']) {
-      try {
-        const mod = req(pkg) as { chromium?: ChromiumLauncher }
-        if (mod.chromium && existsSync(mod.chromium.executablePath())) {
-          return mod.chromium
-        }
-      } catch {
-        // Try the next workspace resolver when playwright is not installed at this anchor.
-      }
-    }
-  }
-  return null
 }
 
 const VIRTUAL_ENTRY_ID = '/@hua-agent-badge-fixture.tsx'
@@ -212,10 +181,10 @@ createRoot(document.getElementById('root')).render(
   }
 }
 
-const chromium = loadChromium()
+const chromium = loadChromium<BrowserInstance>()
 
-describe('AgentBadge Chromium visibility regression', () => {
-  it.skipIf(!chromium)('flips popover downward at default (0, 0) node, keeps all fields inside surface, and allows continuous pointer click', async () => {
+describe.skipIf(!chromium)('AgentBadge Chromium visibility regression', () => {
+  it('flips popover downward at default (0, 0) node, keeps all fields inside surface, and allows continuous pointer click', async () => {
     const repoRoot = process.cwd()
     const pkgRoot = resolve(repoRoot, 'hua/packages/client/ui-canvas')
     const server = await createServer({
