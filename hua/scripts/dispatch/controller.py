@@ -12,6 +12,7 @@ import traceback
 
 from common import (EFFORTS, HERE, LOGS, METERED, POOLS, ROOT, STATE, TASKS, gh, model_config, pool_model, read,
                     run, save, session_cli)
+from desktop_checks import TARGETS, infrastructure
 from policy import (LABELS, decision, label, latest_review, latest_vote, limits,
                     new_task, next_reviewer, next_stage, priority, ready, remaining_quota, retry, self_review)
 from rebase import behind_main, compare_main, needs_rebase, waiting_for_checks
@@ -149,12 +150,22 @@ def failed_checks(pr):
         pending = outcome in ("QUEUED", "PENDING", "IN_PROGRESS", "WAITING", "REQUESTED")
         key = (pending and not start, start, check.get("completedAt") or "", index)
         if name not in latest or key > latest[name][0]:
-            latest[name] = (key, outcome, pending)
-    failures = {name for name, (_, outcome, _) in latest.items()
-                if outcome in ("FAILURE", "TIMED_OUT", "CANCELLED", "ERROR")}
-    ci = {name: key[1] for name, (key, _, _) in latest.items()
+            latest[name] = (key, outcome, pending, check)
+    failures = set()
+    for name, (_, outcome, _, check) in latest.items():
+        if outcome not in ("FAILURE", "TIMED_OUT", "CANCELLED", "ERROR"):
+            continue
+        if name in TARGETS:
+            try:
+                if infrastructure(check, outcome):
+                    continue
+            except (OSError, subprocess.SubprocessError, ValueError):
+                # 未能核实执行机是否接单，下一轮重查。
+                continue
+        failures.add(name)
+    ci = {name: key[1] for name, (key, _, _, _) in latest.items()
           if name in ("ci", "ci-build") or name.startswith("Test changed files (")}
-    if any(pending for name, (_, _, pending) in latest.items() if name in ci):
+    if any(pending for name, (_, _, pending, _) in latest.items() if name in ci):
         return failures - ci.keys()
     # 新构建完成到分片、汇总开始之间，旧结果仍可能出现在 rollup 中。
     if "ci" in failures and ci["ci"] < max(ci.values()):

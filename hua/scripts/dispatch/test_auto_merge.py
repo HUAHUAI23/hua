@@ -9,7 +9,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from controller import reconcile, stage
+from controller import failed_checks, reconcile, stage
 from policy import decision, new_task
 from rebase import needs_rebase, ready, record_path, waiting_for_checks
 from test_flow import HERE, script
@@ -42,9 +42,14 @@ case "$1 $2" in
     if [[ "$2" == */commits/"${WAIT_SHA:-none}"/check-runs* ]]; then
       echo '{"check_runs":[{"name":"commit-check","conclusion":"success"}]}'
     else
-      jq -n --arg signature "${SIGNATURE:-success}" --arg ci "${SUMMARY:-success}" \
-        '{check_runs:[{name:"commit-check",conclusion:$signature},{name:"ci",status:"completed",conclusion:$ci}]}'
+      jq -n --argjson packages "${PACKAGES:-[]}" --arg signature "${SIGNATURE:-success}" --arg ci "${SUMMARY:-success}" \
+        '{check_runs:([{name:"commit-check",conclusion:$signature},{name:"ci",status:"completed",conclusion:$ci}] + $packages)}'
+      if [[ -n "${PAGE_TWO:-}" && "$*" == *--paginate* ]]; then
+        echo "$PAGE_TWO"
+      fi
     fi ;;
+  "api "*/actions/jobs/*/rerun) echo "$*" >> "$HOME/actions" ;;
+  "api "*/actions/jobs/*) echo "$JOB" ;;
   "api "*/compare/main...*) cat "$HOME/comparison.json" ;;
   "api "*/git/commits/*) git show -s --format='{"tree":{"sha":"%T"}}' "${2##*/}" ;;
   "api "*/commits/*)
@@ -240,6 +245,68 @@ esac
         self.assertEqual(self.cycle(), "")
         self.pr["comments"].append(dict(self.pr["comments"][0], createdAt="5"))
         self.assertIn("Reviewed-by: self", self.cycle())
+
+    def packages(self):
+        return [dict(name="Unsigned " + target, id=i, status="completed", conclusion="success")
+                for i, target in enumerate(("win-x64", "mac-arm64", "mac-x64"), 1)]
+
+    def test_package_matrix_requires_all_targets_and_latest_results(self):
+        checks = self.packages()
+        self.assertIn("pr merge", self.cycle(PACKAGES=json.dumps(checks)))
+        self.assertEqual(self.cycle(PACKAGES=json.dumps(checks[1:])), "")
+        self.assertEqual(self.cycle(PAGE_TWO=json.dumps(dict(check_runs=checks[:1]))), "")
+        for check in checks:
+            rerun = dict(check, id=4, status="in_progress", conclusion=None)
+            self.assertEqual(self.cycle(PACKAGES=json.dumps([rerun, *checks])), "")
+            rerun.update(status="completed", conclusion="failure")
+            self.assertEqual(self.cycle(PACKAGES=json.dumps([rerun, *checks]),
+                                        JOB=json.dumps(dict(runner_id=5, steps=[{}]))), "")
+
+    def test_packaging_failure_returns_to_author_even_with_cancelled_sibling(self):
+        self.pr.update(state="OPEN", headRefName="e1/TEST", statusCheckRollup=[
+            dict(name="Unsigned mac-arm64", conclusion="CANCELLED"),
+            dict(name="Unsigned win-x64", conclusion="FAILURE", detailsUrl="https://github.com/a/b/actions/runs/1/job/2")])
+        issue = dict(number=42, labels={"in-review"}, body="")
+        job = new_task(issue, "E1", "codex", "E2-test")
+        with patch("desktop_checks.gh", return_value=dict(runner_id=0, steps=[])):
+            self.assertFalse(failed_checks(self.pr))
+        with patch("desktop_checks.gh", return_value=dict(runner_id=5, steps=[{}])), \
+                patch("controller.set_label"), patch("rebase.gh", return_value=self.comparison):
+            stage(job, issue, self.pr)
+        self.assertEqual((job["kind"], job["slot"]), ("fix", "E1"))
+
+    def test_only_unassigned_mac_jobs_can_age_out(self):
+        old = dict(status="queued", runner_id=0, created_at="2026-01-01T00:00:00Z")
+        for check in self.packages():
+            checks = self.packages()
+            checks[check["id"] - 1].update(status="queued", conclusion=None)
+            packages = json.dumps(checks)
+            for job in (dict(old, created_at="2099-01-01T00:00:00Z"), dict(old, runner_id=7),
+                        dict(old, status="in_progress")):
+                self.assertEqual(self.cycle(PACKAGES=packages, JOB=json.dumps(job)), "")
+            actions = self.cycle(PACKAGES=packages, JOB=json.dumps(old))
+            if check["name"] == "Unsigned win-x64":
+                self.assertEqual(actions, "")
+            else:
+                self.assertIn("pr merge", actions)
+                self.assertIn("pr comment", actions)
+                self.assertIn(check["name"] + " 排队超过 60 分钟", actions)
+
+    def test_retry_once_per_target_and_head_without_merging(self):
+        checks = self.packages()
+        checks[0]["conclusion"] = "cancelled"
+        checks[1]["conclusion"] = "failure"
+        env = dict(PACKAGES=json.dumps(checks), JOB=json.dumps(dict(runner_id=0, steps=[])))
+        self.assertEqual(self.cycle(DRY_RUN="1", **env), "")
+        actions = self.cycle(**env)
+        self.assertNotIn("pr merge", actions)
+        for job in (1, 2):
+            self.assertIn(f"/actions/jobs/{job}/rerun -X POST", actions)
+        checks[0]["id"] = 4
+        env.update(PACKAGES=json.dumps(checks))
+        self.assertEqual(self.cycle(**env), "")
+        self.pr["headRefOid"] = "def"
+        self.assertIn("/actions/jobs/4/rerun", self.cycle(**env))
 
     def test_only_one_merge_pinned_to_checked_head(self):
         actions = self.cycle(HUA_MERGE_ONLY_PR="")

@@ -3,7 +3,7 @@
 # 合并的决定由审查人的 /approve 做出（方向性路径还要 B0 的 /approve，由 review-gate 检查）；本脚本只负责执行。
 # 条件（全部满足才合并）：
 #   1. 非草稿，没有冲突，分支包含当前 main，或在本次批准下同步过且距同步不超过 24 小时；
-#   2. 最新提交上 commit-check、review-gate 和本轮 ci 汇总均成功；
+#   2. 最新提交上 commit-check、review-gate 和本轮 ci 汇总均成功，触发的桌面打包满足放行条件；
 #   3. 交叉审查人的 /approve 或作者的 /approve self 晚于最新提交（批准覆盖了最新代码）。
 #      自动同步 main 且文件树与预期一致时保留原批准，自审还需核对同步父提交与 GitHub 签名。
 # 最终提交信息：PR 标题 (#号) + Task、Engineer、Reviewed-by。
@@ -64,11 +64,13 @@ for n in $(gh pr list --state open --json number,isDraft --jq 'sort_by(.number)[
     [ -n "$issue" ] && [ "$gate" = "self PR #$n issue #$issue" ] && self_issue "$issue" || continue
     reviewer=self
   fi
-  runs=$(gh api "repos/$repo/commits/$sha/check-runs?per_page=100" 2>/dev/null) || continue
+  runs=$(gh api "repos/$repo/commits/$sha/check-runs?per_page=100" --paginate 2>/dev/null |
+    jq -cs '{total_count: .[0].total_count, check_runs: [.[].check_runs[]]}') || continue
   latest() { jq -r --arg n "$1" '[.check_runs[] | select(.name == $n)] | sort_by(.started_at) | last | if . == null then "" else (.conclusion // .status) end' <<<"$runs"; }
   [ "$(latest commit-check)" = success ] || continue
   # 旧基线的构建失败不能阻止同步 main。更新后由下一轮重新查询新提交的全部检查。
   check_base || continue
+  packages=$(python3 -B "$(dirname "$0")/dispatch/desktop_checks.py" "$sha" <<<"$runs") || continue
   # 旧工作流的汇总可能延迟启动。只认最新构建所属的检查套件，同套件重跑时还要排除上次汇总。
   jq -e '
     def checks($name): [.check_runs[] | select(.name == $name and .conclusion != "skipped")];
@@ -88,7 +90,7 @@ for n in $(gh pr list --state open --json number,isDraft --jq 'sort_by(.number)[
   body=$(printf 'Task: %s\nEngineer: %s\nReviewed-by: %s' "$task" "$engineer" "$reviewer")
   if [ "$dry_run" = 1 ]; then echo "可合并 #$n $title"; continue; fi
   if gh pr merge "$n" --match-head-commit "$sha" --squash --subject "$title (#$n)" --body "$body" >/dev/null 2>&1; then
-    gh pr comment "$n" --body "已自动合并：审查人 $reviewer 的批准覆盖最新提交，检查全部通过（hua/scripts/auto-merge.sh）。" >/dev/null 2>&1
+    gh pr comment "$n" --body "已自动合并：审查人 $reviewer 的批准覆盖最新提交，${packages:-检查全部通过}（hua/scripts/auto-merge.sh）。" >/dev/null 2>&1
     echo "已合并 #$n $title"
   else
     echo "合并失败 #$n $title"
