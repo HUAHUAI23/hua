@@ -9,12 +9,14 @@ import { defineHuaTool, generationQuote, huaToolText, refreshBudget } from '@hua
 import type {} from '@hua/usage'
 import { CanvasError } from '@hua/canvas'
 import type {} from '@hua/connections'
-import { GenTaskIdSchema, GenTaskStatusSchema, NodeIdSchema } from '@hua/contracts'
+import { GenTaskStatusSchema, NodeIdSchema } from '@hua/contracts'
 import { FlowError, resolveNodeTaskInput, type NodeTaskRequest } from '@hua/flows'
 import { GenTaskError, taskApprovalDigest, type GenTask } from '@hua/gen-tasks'
 import {
   CloudQuoteError, GenerationError, InputMediaError, quoteStillValid, taskQuote, type CostEstimate, type GenerationTaskDraft, type ValidatedGeneration,
 } from '@hua/generation'
+
+import { accessibleTask, registerDiscovery } from './tasks.ts'
 
 export const name = 'hua-tool-generate'
 export const inject = ['huaTools', 'canvasSelection', 'canvas', 'generation', 'connections', 'genTasks', 'flows', 'mediaDerive', 'mediaStore']
@@ -156,17 +158,6 @@ async function quoteVideo(ctx: Context, args: { nodeId: string }, exec: ToolExec
     }
     throw new HarnessError('无法确认视频生成费用，请检查画布和模型配置。', 'HUA_GEN_ESTIMATE_UNAVAILABLE')
   }
-}
-
-function taskForSession(ctx: Context, rawTaskId: string, exec: ToolExecution): GenTask | undefined {
-  const parsed = GenTaskIdSchema.safeParse(rawTaskId)
-  if (!parsed.success) return
-  const sessionId = exec.agent?.session.id
-  const task = sessionId ? ctx.genTasks.get(parsed.data) : undefined
-  if (!task || task.id !== parsed.data || task.origin.initiator.author !== 'agent' || task.origin.initiator.sessionId !== sessionId) {
-    return
-  }
-  return task
 }
 
 function taskSummary(task: GenTask) {
@@ -353,8 +344,9 @@ export function apply(ctx: Context): void {
     },
   }))
 
+  registerDiscovery(ctx)
   ctx.huaTools.registerTask('generation', async (id, exec, cancel) => {
-    let task = taskForSession(ctx, id, exec)
+    let task = accessibleTask(ctx, id, exec)
     if (!task || !exec.agent) return
     if (cancel) {
       try {
@@ -363,7 +355,7 @@ export function apply(ctx: Context): void {
         const code = error instanceof GenTaskError ? error.code : 'HUA_TASK_STATE_CONFLICT'
         throw new HarnessError('任务当前无法取消，请在任务界面核实状态和费用，勿重新提交。', code)
       }
-      task = taskForSession(ctx, id, exec)
+      task = accessibleTask(ctx, id, exec)
       if (!task) throw new HarnessError('取消结果未确认，请核实状态和费用，勿重新提交。', 'HUA_TASK_NOT_FOUND')
     }
     const value = taskSummary(task)

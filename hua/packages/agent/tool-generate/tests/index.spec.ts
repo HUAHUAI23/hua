@@ -14,7 +14,7 @@ import * as flows from '@hua/flows'
 import { taskApprovalDigest, type GenTask, type GenTasks } from '@hua/gen-tasks'
 import * as generation from '@hua/generation'
 import { openAIImageSpec } from '@hua/generation-openai-images'
-import { newCanvasId, newEdgeId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
+import { newCanvasId, newEdgeId, newGenTaskId, newProjectId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
 import { volcengineSeedance20Spec } from '@hua/model-catalog'
 import { assert, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as plugin from '../src/index.ts'
@@ -60,10 +60,10 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
   }]
   const edges: CanvasEdge[] = []
   const canvasForSession = vi.fn<CanvasService['canvasForSession']>(() => canvasId)
+  const canvases = [{ id: canvasId, title: '画布', projectId: newProjectId(), createdAt: 1, updatedAt: 1 }]
   ctx.provide('canvas', {
     canvasForSession, read: id => ({ id, seq: 1, nodes, edges }),
-    get: vi.fn<CanvasService['get']>(id => ({ id, title: '画布', createdAt: 1, updatedAt: 1 })),
-    apply: vi.fn(), create: vi.fn(), list: vi.fn(), bindSession: vi.fn(),
+    apply: vi.fn(), get: id => ({ ...canvases[0]!, id }), create: vi.fn(), list: () => canvases, bindSession: vi.fn(),
     undo: vi.fn(), redo: vi.fn(), canUndoAgentCall: vi.fn(), undoAgentCall: vi.fn(), redoAgentCall: vi.fn(),
     fingerprint: vi.fn(), describeChanges: vi.fn(),
   } satisfies CanvasService)
@@ -104,7 +104,7 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
   const invokeTool = (name: string, args: unknown) => executeModelToolFixture(ctx, {
     name, agent, callId, arguments: args, signal: controller.signal,
   })
-  return { ctx, agent, registration, nodes, edges, derive, canvasForSession, create, attachJob, retry, cancel, approve, removePolicy, controller, invoke, invokeTool, resolveSource }
+  return { ctx, agent, registration, canvases, nodes, edges, derive, canvasForSession, create, attachJob, retry, cancel, approve, removePolicy, controller, invoke, invokeTool, resolveSource }
 }
 
 describe('generate_image', () => {
@@ -517,4 +517,68 @@ describe.each(['image', 'video'] as const)('cloud %s generation', kind => {
     expect(approve).not.toHaveBeenCalled()
     expect(create).not.toHaveBeenCalled()
   })
+})
+
+async function manualTasks(status: GenTaskStatus = 'failed') {
+  const env = await setup()
+  const { ctx } = env
+  const draft = ctx.generation.fromCanvasNode(canvasId, nodeId)
+  const validated = ctx.generation.validate(draft)
+  const task: GenTask = {
+    id: taskId, status, draft, model: validated.model, config: validated.config,
+    origin: { kind: 'canvas_node', canvasId, nodeId, initiator: { author: 'person' } },
+    idempotencyKey: 'private-key', source: 'byok', estimate: ctx.generation.estimate(validated),
+    attempt: 1, statusVersion: 2, createdAt: 2, updatedAt: 3, deadlineAt: 999, resources: [],
+    errorDetail: 'private-url', ...(status === 'failed' && { errorCode: 'HUA_TASK_PROVIDER_FAILED' }),
+  }
+  const tasks = new Map([[taskId, task]])
+  vi.spyOn(ctx.genTasks, 'list').mockImplementation(() => [...tasks.values()])
+  vi.spyOn(ctx.genTasks, 'get').mockImplementation(id => tasks.get(id))
+  env.cancel.mockImplementation(async id => { tasks.set(id, { ...task, id, status: 'cancelled' }) })
+  return { ...env, task, tasks }
+}
+
+it('pages manual failures and discloses saved prompts only for the selected node', async () => {
+  const { invokeTool, task, tasks, canvases, cancel, canvasForSession } = await manualTasks()
+  const sibling = newCanvasId()
+  canvases.push({ ...canvases[0]!, id: sibling })
+  const projectTask = newGenTaskId()
+  tasks.set(projectTask, { ...task, id: projectTask, origin: { ...task.origin, canvasId: sibling } })
+  const older = newGenTaskId()
+  tasks.set(older, { ...task, id: older, createdAt: 1 })
+  const outside = newGenTaskId()
+  tasks.set(outside, { ...task, id: outside, origin: { ...task.origin, canvasId: newCanvasId() } })
+  const foreign = newGenTaskId()
+  tasks.set(foreign, { ...task, id: foreign, origin: {
+    ...task.origin, initiator: { author: 'agent', sessionId: SessionId('other'), callId },
+  } })
+  const first = await invokeTool('list_tasks', { limit: 1, status: 'failed' })
+  expect(first).toMatchObject({ value: { items: [{ taskId, author: 'person', errorCode: task.errorCode }], nextCursor: taskId } })
+  expect(JSON.stringify(first)).not.toContain('private')
+  expect(await invokeTool('list_tasks', { cursor: taskId })).toMatchObject({ value: { items: [{ taskId: older }] } })
+  const project = await invokeTool('list_tasks', { scope: 'project' })
+  expect(JSON.stringify(project.value)).toContain(projectTask)
+  expect(await invokeTool('list_tasks', { cursor: outside })).toMatchObject({ isError: true })
+  expect(await invokeTool('list_tasks', { limit: 0 })).toMatchObject({ isError: true })
+  const history = await invokeTool('list_node_attempts', { nodeId })
+  expect(history).toMatchObject({ value: { items: [
+    { taskId, createdAt: 2, prompt: 'private prompt', status: 'failed' }, { taskId: older },
+  ] } })
+  expect(JSON.stringify(history)).not.toContain('private-url')
+  expect(await invokeTool('check_task', { taskId: projectTask })).toMatchObject({ value: { taskId: projectTask } })
+  for (const id of [outside, foreign]) {
+    expect(await invokeTool('cancel_task', { taskId: id })).toMatchObject({ error: { info: { code: 'HUA_TASK_NOT_FOUND' } } })
+  }
+  canvasForSession.mockReturnValue(undefined)
+  expect(await invokeTool('list_tasks', {})).toMatchObject({ isError: true })
+  expect(await invokeTool('cancel_task', { taskId })).toMatchObject({ isError: true })
+  expect(cancel).not.toHaveBeenCalled()
+})
+
+it('reports the latest state after cancelling a manual generation', async () => {
+  const { invokeTool, cancel } = await manualTasks('running')
+  expect(await invokeTool('cancel_task', { taskId })).toMatchObject({
+    value: { taskId, status: 'cancelled', cost: { unknownSpend: true } }, meta: { schema: 'hua.task.v1' },
+  })
+  expect(cancel).toHaveBeenCalledExactlyOnceWith(taskId)
 })

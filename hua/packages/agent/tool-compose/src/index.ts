@@ -61,8 +61,19 @@ function taskForSession(ctx: Context, id: string, exec: ToolExecution) {
   const parsed = ComposeTaskIdSchema.safeParse(id)
   if (!parsed.success) return
   if (!exec.agent) return
-  const projectId = ctx.localTasks.projectForSession(parsed.data, exec.agent.session.id)
-  if (projectId) return { projectId, taskId: parsed.data }
+  const original = ctx.localTasks.projectForSession(parsed.data, exec.agent.session.id)
+  if (original) return { projectId: original, taskId: parsed.data }
+  const canvasId = ctx.canvasSelection.current(ctx.canvas, exec.agent.session)
+  const projectId = canvasId && ctx.canvas.get(canvasId).projectId
+  if (!projectId) return
+  try {
+    const { initiator } = ctx.localTasks.get(projectId, parsed.data)
+    if (initiator.author === 'person') {
+      return { projectId, taskId: parsed.data }
+    }
+  } catch (error) {
+    if (!(error instanceof LocalTaskError && error.code === 'HUA_TASK_NOT_FOUND')) throw error
+  }
 }
 
 function failure(code: string, stage: string, itemIndex?: number) {

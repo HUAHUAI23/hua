@@ -110,8 +110,12 @@ it('approves one group quote, runs the same DAG as the canvas and reports each m
   expect(run).toHaveBeenCalledOnce()
   expect(approve).toHaveBeenCalledOnce()
   const ui = ctx.flows.run(id, { groupId }, person)
-  expect(await invoke({ taskId: ui.id }, 'cancel_task')).toMatchObject({ isError: true, error: { info: { code: 'HUA_TASK_NOT_FOUND' } } })
-  expect(ctx.flows.status(ui.id).nodes.map(n => n.status)).toEqual(nodes.map(n => n.status))
+  const cancel = vi.spyOn(ctx.flows, 'cancel').mockResolvedValue()
+  expect(await invoke({}, 'list_tasks')).toMatchObject({ value: { items: [
+    { taskId: ui.id, kind: 'flow', nodes: [{ nodeId: a, genTaskId: ctx.flows.nodeState(id, a)?.genTaskId }, { nodeId: b }] },
+  ] } })
+  expect(await invoke({ taskId: ui.id }, 'cancel_task')).toMatchObject({ value: { taskId: ui.id, status: 'running' } })
+  expect(cancel).toHaveBeenCalledExactlyOnceWith(ui.id)
   expect(create.mock.calls[1]![0].draft).toEqual(create.mock.calls[0]![0].draft)
 })
 

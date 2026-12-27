@@ -63,6 +63,11 @@ async function setup(options: { attachFails?: boolean } = {}) {
     if (options.attachFails) throw new LocalTaskError('HUA_TASK_OWNER_MISMATCH')
     return jobId
   })
+  const get = vi.fn<LocalTasks['get']>((project, id) => {
+    const task = tasks.get(id)
+    if (task?.projectId !== project) throw new LocalTaskError('HUA_TASK_NOT_FOUND')
+    return task
+  })
   const projectForSession = vi.fn<LocalTasks['projectForSession']>((id, owner) => {
     const task = tasks.get(id)
     if (task?.initiator.author === 'agent' && task.initiator.sessionId === owner) return task.projectId
@@ -71,7 +76,7 @@ async function setup(options: { attachFails?: boolean } = {}) {
   ctx.provide('composePlanner', { plan })
   ctx.provide('compose', compose)
   ctx.provide('localTasks', {
-    registerExecutor: vi.fn(), findByKey: vi.fn(), enqueue: vi.fn(), get: vi.fn(), projectForSession, list: vi.fn(), cancel: vi.fn(), attachJob,
+    registerExecutor: vi.fn(), findByKey: vi.fn(), enqueue: vi.fn(), get, projectForSession, list: vi.fn(), cancel: vi.fn(), attachJob,
   })
   await ctx.plugin(plugin)
   const harness = await mountAgentLoopTestHarness(ctx)
@@ -147,6 +152,15 @@ describe('compose tools', () => {
     expect(own.cancel).toHaveBeenCalledExactlyOnceWith(projectId, taskId)
     expect(own.ctx.canvasSelection.current(own.ctx.canvas, own.agent.session)).toBe(standalone)
     expect(await own.invoke('check_task', { taskId })).toMatchObject({ value: { status: 'cancelled' } })
+  })
+
+  it('reads and cancels a manual composition in the bound project', async () => {
+    const { compose, tasks, invoke, cancel } = await setup()
+    const { taskId } = await compose.create(projectId, edl, { author: 'person' }, 'manual')
+    tasks.set(taskId, { ...localTask(taskId), initiator: { author: 'person' } })
+    expect(await invoke('check_task', { taskId })).toMatchObject({ value: { taskId, status: 'queued' } })
+    expect(await invoke('cancel_task', { taskId })).toMatchObject({ value: { taskId, status: 'cancelled' } })
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(projectId, taskId)
   })
 
   it.each(['check_task', 'cancel_task'])('%s hides whether another session owns the task', async tool => {
