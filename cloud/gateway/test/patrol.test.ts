@@ -261,7 +261,8 @@ postgres('opens one review window on a late first pass, alerts immediately and a
     expect(await runReview(db, settlements, ['settle', 'llm', call.id, String((await row(call)).hold_id),
       uuidv7(), '3', '1', '2'])).toEqual({ changed: true })
     expect(await hold(call)).toMatchObject({ status: 'settled' })
-    await db.execute(sql`UPDATE billing.billing_holds SET expires_at = now(), patrol_at = now() WHERE call_id = ${task.id}`)
+    const deadline = sql`date_trunc('milliseconds', now())`
+    await db.execute(sql`UPDATE billing.billing_holds SET expires_at = ${deadline}, patrol_at = ${deadline} WHERE call_id = ${task.id}`)
     expect(await patrol.advance()).toBe(1)
     expect(await hold(task)).toMatchObject({ status: 'released', outcome: { reason: 'expired_unverified' } })
     expect(notices).toHaveLength(2)
