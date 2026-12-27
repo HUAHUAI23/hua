@@ -7,7 +7,8 @@ import { desktopErrorState } from './startup-error.ts'
 
 interface RecoveryOperations {
   messages(): DesktopMessages
-  show(options: MessageBoxOptions): Promise<MessageBoxReturnValue>
+  show(options: MessageBoxOptions, error: unknown): Promise<MessageBoxReturnValue | 'restored' | 'installing'>
+  resume?(): Promise<void>
   stop(): Promise<void>
   disablePlugins(): Promise<void>
   exit(): void
@@ -81,7 +82,7 @@ export class DesktopFatalRecovery {
         : [messages.exitApplication, messages.restartApplication, messages.disableThirdPartyPlugins]
       const reportButton = this.reportState.kind === 'failed' ? undefined : buttons.length
       if (reportButton !== undefined) buttons.push(messages.getDiagnosticReport)
-      const { response } = await this.operations.show({
+      const result = await this.operations.show({
         type: 'error',
         title: messages.startupFailed,
         message,
@@ -92,7 +93,15 @@ export class DesktopFatalRecovery {
         defaultId: 1,
         cancelId: 0,
         noLink: true,
-      })
+      }, error)
+      if (result === 'installing') return
+      if (result === 'restored') {
+        this.reported = false
+        this.reportState = { kind: 'pending' }
+        await this.operations.resume?.()
+        return
+      }
+      const { response } = result
       if (response === reportButton) {
         await this.waitForReport(report)
         if (this.reportState.kind === 'ready') {

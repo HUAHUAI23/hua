@@ -39,3 +39,41 @@ it.each(['{', '{}'])('resets corrupt state %s once', async (raw) => {
   expect(await state.read()).toEqual(reset)
   expect(warn).toHaveBeenCalledOnce()
 })
+
+const attempt = { from: '1.0.0', to: '2.0.0', sha256: 'b'.repeat(64), startedAt: '2026-12-01T00:00:00Z' }
+
+it('consumes an incomplete installation once and mutes only the same failed target', async () => {
+  const state = new UpdateState(dir)
+  for (const muted of [false, true]) {
+    await state.setInstallation(attempt)
+    expect(await state.beginStartup(attempt.from)).toEqual({ kind: 'incomplete', version: attempt.to, muted })
+    expect(await new UpdateState(dir).beginStartup(attempt.from)).toEqual({ kind: 'normal' })
+  }
+  await state.setInstallation({ ...attempt, to: '3.0.0' })
+  expect(await state.beginStartup(attempt.from)).toMatchObject({ kind: 'incomplete', muted: false })
+})
+
+it('counts unconfirmed launches and clears only the launch that survived', async () => {
+  const state = new UpdateState(dir)
+  await state.setInstallation(attempt)
+  const first = await state.beginStartup(attempt.to)
+  const second = await new UpdateState(dir).beginStartup(attempt.to)
+  if (first.kind !== 'pending' || second.kind !== 'pending') throw new Error('expected pending launches')
+  expect([first.launches, second.launches]).toEqual([1, 2])
+  await state.confirmStartup(first)
+  expect((await state.read()).installation?.launches).toBe(2)
+  await state.confirmStartup(second)
+  expect((await state.read()).installation).toBeUndefined()
+})
+
+it('keeps a newer handoff and discards it on an unrelated manual upgrade', async () => {
+  const state = new UpdateState(dir)
+  await state.setInstallation(attempt)
+  const first = await state.beginStartup(attempt.to)
+  if (first.kind !== 'pending') throw new Error('expected pending launch')
+  await state.setInstallation({ ...attempt, from: '2.0.0', to: '3.0.0' })
+  await state.confirmStartup(first)
+  expect((await state.read()).installation?.to).toBe('3.0.0')
+  expect(await state.beginStartup('4.0.0')).toEqual({ kind: 'normal' })
+  expect((await state.read()).installation).toBeUndefined()
+})

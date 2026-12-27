@@ -46,6 +46,8 @@ export class HuaDbError extends HarnessError {
     options?: ErrorOptions,
     readonly backupFiles?: readonly string[],
     readonly migration?: MigrationRef,
+    /** Estimated free space for the temporary pre-update backup, including pages still in WAL. */
+    readonly requiredBytes?: number,
   ) {
     super(message, code, options)
     this.name = 'HuaDbError'
@@ -378,12 +380,15 @@ export class HuaDatabase implements HuaDb {
     const fromVersion = typeof stored === 'string' && APP_VERSION_PATTERN.test(stored) ? stored : 'unknown'
     const filename = join(this.#config.backupDirectory, `${UPDATE_BACKUP_PREFIX}${fromVersion}-${toVersion}.db`)
     const temporary = `${filename}.tmp`
+    let requiredBytes: number | undefined
     try {
+      const size = this.#writer.prepare('SELECT page_count * page_size AS bytes FROM pragma_page_count(), pragma_page_size()').get()
+      if (typeof size?.bytes === 'number') requiredBytes = size.bytes
       rmSync(temporary, { force: true })
       this.#writeCheckedBackup(temporary)
       renameSync(temporary, filename)
     } catch (error) {
-      throw new HuaDbError('Pre-update SQLite backup failed', 'HUA_DB_BACKUP_FAILED', { cause: error })
+      throw new HuaDbError('Pre-update SQLite backup failed', 'HUA_DB_BACKUP_FAILED', { cause: error }, undefined, undefined, requiredBytes)
     }
     return filename
   }

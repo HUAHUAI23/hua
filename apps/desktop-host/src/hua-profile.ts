@@ -55,7 +55,7 @@ export function assertHuaProfileReady(profile: DesktopLoadedProfile): void {
 /** The shell receives only recovery fields outside the private diagnostic. */
 export class HuaDataStartupError extends Error {
   /**
-   * @param failure - Database error code and migration identity when available.
+   * @param failure - Database error code with migration identity or estimated backup size when available.
    * @param cause - Original failure for the Host diagnostic.
    */
   constructor(readonly failure: HuaDataFailure, cause: unknown) {
@@ -69,9 +69,10 @@ export class HuaDataStartupError extends Error {
  * @throws HuaProfileStartupError if the migration entry cannot load, or HuaDataStartupError if the upgrade fails.
  * @param projectDir - Profile directory whose basename identifies the profile.
  * @param installAnchor - Installed CLI manifest used to resolve profile bundles.
+ * @param backupFile - One user-confirmed backup to restore before migrations.
  * @returns The loaded profile after the database connection has closed.
  */
-export async function loadDesktopProfile(projectDir: string, installAnchor: string) {
+export async function loadDesktopProfile(projectDir: string, installAnchor: string, backupFile?: string) {
   if (basename(projectDir) === 'hua') {
     const { upgradeHuaDatabase, HuaDbError } = await import('@hua/hua-base/migrations').catch((cause: unknown) => {
       throw new HuaProfileStartupError(HUA_BUNDLE, String(cause), { cause })
@@ -79,10 +80,13 @@ export async function loadDesktopProfile(projectDir: string, installAnchor: stri
     try {
       const version = process.env.DSH_CLIENT_VERSION
       if (!version) throw new Error('Missing Desktop client version')
-      upgradeHuaDatabase(version)
+      upgradeHuaDatabase(version, backupFile)
     } catch (cause) {
       if (cause instanceof HuaDbError) {
-        throw new HuaDataStartupError({ failureKind: 'hua-data', code: cause.code, ...cause.migration }, cause)
+        throw new HuaDataStartupError({
+          failureKind: 'hua-data', code: cause.code, ...cause.migration,
+          ...(cause.requiredBytes === undefined ? {} : { requiredBytes: cause.requiredBytes }),
+        }, cause)
       }
       // SQLite can reject a corrupt file while enabling WAL, before quick_check.
       const corrupt = cause instanceof Error && 'errcode' in cause && (cause.errcode === 11 || cause.errcode === 26)

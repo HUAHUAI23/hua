@@ -13,6 +13,7 @@ import { WELCOME_IPC } from '../src/welcome-api.ts'
 import { MANDATORY_IPC } from '../src/mandatory-update-ipc.ts'
 import { DesktopHostFatalError, DesktopHostUncleanExitError } from '../src/host-process.ts'
 import { en, zh } from '../src/locale.ts'
+import { UpdateState } from '../src/update-state.ts'
 import { DesktopUpdatePreparationError } from '../src/update-error.ts'
 import { saveDiagnostic } from '../src/diagnostics/store.ts'
 import { writeCrashReport } from '../src/crash-report.ts'
@@ -539,6 +540,20 @@ describe('desktop main startup', () => {
     expect(harness.ipcOn).not.toHaveBeenCalledWith(type, expect.any(Function))
   })
 
+  async function expectStorageProbeReply(processHost: typeof harness.hosts[number]) {
+    const child = { connected: true, send: vi.fn(() => true), kill: vi.fn(() => true) }
+    const host = { stopping: () => false, fail: vi.fn() }
+    const requestId = '5f0c2a43-5d0e-4c8e-9d0b-0b7e8f0f4a11'
+    const type = 'hua-safe-storage'
+    const channels = processHost.options.channels
+    expect(channels?.some(channel => channel.attach(child, host)({ type, requestId, request: { op: 'probe' } }))).toBe(true)
+    await vi.waitFor(() => {
+      expect(child.send).toHaveBeenCalledWith({
+        type, requestId, result: { op: 'error', name: 'SafeStorageError', code: 'SAFE_STORAGE_UNAVAILABLE' },
+      }, expect.any(Function))
+    })
+  }
+
   it('shows the starting main window before a keychain request that precedes every product window', async () => {
     await import('../src/main.ts')
     await harness.preparing.promise
@@ -546,17 +561,7 @@ describe('desktop main startup', () => {
     await harness.hostStarted.promise
     const window = harness.windows[0]!
     expect(window.show).not.toHaveBeenCalled()
-    const child = { connected: true, send: vi.fn(() => true), kill: vi.fn(() => true) }
-    const host = { stopping: () => false, fail: vi.fn() }
-    const requestId = '5f0c2a43-5d0e-4c8e-9d0b-0b7e8f0f4a11'
-    const type = 'hua-safe-storage'
-    const channels = harness.hosts[0]!.options.channels
-    expect(channels?.some(channel => channel.attach(child, host)({ type, requestId, request: { op: 'probe' } }))).toBe(true)
-    await vi.waitFor(() => {
-      expect(child.send).toHaveBeenCalledWith({
-        type, requestId, result: { op: 'error', name: 'SafeStorageError', code: 'SAFE_STORAGE_UNAVAILABLE' },
-      }, expect.any(Function))
-    })
+    await expectStorageProbeReply(harness.hosts[0]!)
     expect(window.show).toHaveBeenCalledOnce()
   })
 
@@ -2662,7 +2667,7 @@ describe('desktop main startup', () => {
     harness.prepared.reject(new Error('runtime resources missing'))
     await harness.dialogShown.promise
     expect((harness.dialog.showMessageBox.mock.calls[0]![0] as MessageBoxOptions).detail).toContain('runtime resources missing')
-    expect((harness.dialog.showMessageBox.mock.calls[0]![0] as MessageBoxOptions).buttons).toEqual(['Exit', 'Restart', 'Disable third-party plugins, back up profile patch, and restart', 'Get diagnostic report'])
+    expect((harness.dialog.showMessageBox.mock.calls[0]![0] as MessageBoxOptions).buttons).toEqual(['Restart', 'Check for Updates', 'Disable third-party plugins, back up profile patch, and restart', 'Get diagnostic report', 'Exit'])
     expect(harness.windows[0]!.urls).toEqual(['dsh-app://app/'])
   })
 
@@ -2768,6 +2773,161 @@ describe('desktop main startup', () => {
     expect((harness.dialog.showMessageBox.mock.calls[0]![0] as MessageBoxOptions).detail).toContain('profile has no cordis.yml')
   })
 
+  it('clears the pending handoff only after the Host confirms a fully loaded minute', async () => {
+    const history = new UpdateState(harness.app.getPath('userData'))
+    await history.setInstallation({ from: '0.9.0', to: '1.0.0', sha256: 'a'.repeat(64), startedAt: '2026-12-01T00:00:00Z' })
+    const host = await readyForUpdate()
+    await Promise.resolve(invoke(DESKTOP_IPC.boot))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(host.updateTasks).not.toHaveBeenCalled()
+    harness.windows[0]!.webContents.emit('did-finish-load')
+    await vi.advanceTimersByTimeAsync(59_999)
+    expect((await history.read()).installation?.launches).toBe(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(host.updateTasks).toHaveBeenCalledWith('confirm-startup')
+    await vi.waitFor(async () => { expect((await history.read()).installation).toBeUndefined() })
+  })
+
+  it('checks, downloads and confirms a repair with the failed Host stopped', async () => {
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    const host = harness.hosts[0]!
+    const version = '1.0.1'
+    harness.updateCheck.mockResolvedValue({ phase: 'available', version })
+    harness.updateDownload.mockResolvedValue({ phase: 'ready', version })
+    harness.updateInstall.mockImplementationOnce(async () => {
+      expect(await harness.prepareUpdate()).toBe(true)
+      return { phase: 'installing', version }
+    })
+    harness.dialog.showMessageBox.mockImplementation((options: MessageBoxOptions) => {
+      const response = options.buttons?.indexOf(en.updateCheckTitle) ?? -1
+      return Promise.resolve({ response: response < 0 ? 0 : response })
+    })
+    const failure = new DesktopHostFatalError('migration', undefined, { failureKind: 'hua-data', code: 'HUA_DB_MIGRATION_FAILED' })
+    host.options.onFailure!(failure)
+    host.ready.reject(failure)
+    await host.stopping.promise
+    host.exited.resolve()
+    await vi.waitFor(() => { expect(harness.updateInstall).toHaveBeenCalledOnce() })
+    expect(harness.updateCheck).toHaveBeenLastCalledWith(true)
+    expect(harness.updateDownload).toHaveBeenCalledWith(version, 0)
+    expect(host.updateTasks).not.toHaveBeenCalled()
+    expect(harness.hosts).toHaveLength(1)
+    expect(harness.dialog.showMessageBox.mock.calls[0]![0]).toMatchObject({ detail: en.recoveryUpgrade })
+    harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 0 }).mockImplementation(() => new Promise(() => {}))
+    harness.publishUpdate({ phase: 'error', failedOperation: 'install', version, message: 'blocked' })
+    await vi.waitFor(() => {
+      expect(harness.dialog.showMessageBox.mock.calls.at(-2)?.[0]).toMatchObject({
+        message: en.updateInstallFailed, buttons: [en.updateAcknowledge, en.mandatoryViewDownload],
+      })
+      expect(harness.dialog.showMessageBox.mock.lastCall?.[0]).toMatchObject({ detail: en.recoveryUpgrade })
+    })
+  })
+
+  async function openMandatoryRepair() {
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    const host = harness.hosts[0]!
+    const version = '1.0.1'
+    harness.updateCheck.mockImplementation(async (manual) => {
+      if (manual) {
+        harness.mandatory = true
+        harness.updateState = { phase: 'available', version }
+      }
+      return harness.updateState
+    })
+    harness.dialog.showMessageBox.mockImplementationOnce(async (options: MessageBoxOptions) => ({
+      response: options.buttons!.indexOf(en.updateCheckTitle),
+    })).mockResolvedValueOnce({ response: 0 })
+    const failure = new DesktopHostFatalError('migration', undefined, { failureKind: 'hua-data', code: 'HUA_DB_MIGRATION_FAILED' })
+    host.options.onFailure!(failure)
+    host.ready.reject(failure)
+    await host.stopping.promise
+    host.exited.resolve()
+    const owner = harness.windows[0]!.webContents
+    const event = { sender: owner, senderFrame: owner.mainFrame }
+    const status = () => harness.handlers.get(MANDATORY_IPC.status)!(event)
+    await vi.waitFor(() => {
+      expect(status()).toMatchObject({ policy: { blocking: true }, update: { phase: 'available', version } })
+    })
+    expect(harness.updateDownload).not.toHaveBeenCalled()
+    return { host, version, event, status }
+  }
+
+  it('returns to recovery when a new manifest clears the mandatory repair', async () => {
+    const { status } = await openMandatoryRepair()
+    harness.mandatory = false
+    harness.updateState = { phase: 'idle' }
+    harness.publishUpdate(harness.updateState)
+    await vi.waitFor(() => {
+      expect(harness.dialog.showMessageBox.mock.lastCall?.[0]).toMatchObject({ detail: en.recoveryUpgrade })
+    })
+    expect(status()).toHaveProperty('policy.blocking', false)
+    expect(harness.updateDownload).not.toHaveBeenCalled()
+  })
+
+  it('requires download and restart confirmation for a mandatory repair after migration failure', async () => {
+    const { host, version, event, status } = await openMandatoryRepair()
+    harness.updateDownload.mockImplementationOnce(async () => {
+      harness.updateState = { phase: 'ready', version }
+      return harness.publishUpdate(harness.updateState)
+    })
+    const handoff = vi.fn()
+    harness.updateInstall.mockImplementation(async () => {
+      if (await harness.prepareUpdate()) handoff()
+      return { phase: 'installing', version }
+    })
+    const download = harness.handlers.get(MANDATORY_IPC.action)!(event, 'download', version)
+    await answerMandatory('install')
+    await download
+    expect(harness.updateDownload).toHaveBeenCalledWith(version, 0)
+    expect(harness.updateInstall).toHaveBeenCalledWith(version, 0)
+    expect(handoff).toHaveBeenCalledOnce()
+    expect(status()).toHaveProperty('restart', 'preparing')
+    harness.updateState = { phase: 'error', failedOperation: 'install', version, message: 'blocked' }
+    harness.publishUpdate(harness.updateState)
+    expect(status()).toMatchObject({ policy: { blocking: true }, update: { failedOperation: 'install' } })
+    const retry = harness.handlers.get(MANDATORY_IPC.action)!(event, 'install', version)
+    await answerMandatory('install')
+    await retry
+    expect(handoff).toHaveBeenCalledTimes(2)
+    expect(harness.updateDownload).toHaveBeenCalledOnce()
+    expect(host.updateTasks).not.toHaveBeenCalled()
+    expect(harness.hosts).toHaveLength(1)
+    expect(harness.dialog.showMessageBox).toHaveBeenCalledTimes(2)
+  })
+
+  it('passes the backup only to the replacement Host and answers its keychain request before ready', async () => {
+    const backups = join(harness.app.getPath('userData'), 'backups')
+    const file = join(backups, 'pre-update-1-2.db')
+    mkdirSync(backups)
+    writeFileSync(file, 'fake')
+    harness.dialog.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [file] })
+    harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 0 }).mockResolvedValueOnce({ response: 0 })
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    const host = harness.hosts[0]!
+    const failure = new DesktopHostFatalError('corrupt', undefined, { failureKind: 'hua-data', code: 'HUA_DB_CORRUPT' })
+    host.options.onFailure!(failure)
+    host.ready.reject(failure)
+    await host.stopping.promise
+    expect(harness.hosts).toHaveLength(1)
+    host.exited.resolve()
+    await vi.waitFor(() => { expect(harness.hosts).toHaveLength(2) })
+    const replacement = harness.hosts[1]!
+    expect(replacement.options.restoreBackup).toBe(file)
+    expect(host.options.restoreBackup).toBeUndefined()
+    await expectStorageProbeReply(replacement)
+    replacement.ready.resolve()
+    await vi.waitFor(() => { expect(harness.windows[0]!.urls).toHaveLength(2) })
+  })
+
   it('shows the dedicated startup page for an unavailable Hua profile bundle', async () => {
     await import('../src/main.ts')
     await harness.preparing.promise
@@ -2784,8 +2944,11 @@ describe('desktop main startup', () => {
     expect(window.webContents.executeJavaScript.mock.calls[0]![0]).toContain('data-hua-startup-failure')
     expect(window.webContents.executeJavaScript.mock.calls[0]![0]).toContain(en.startupHuaBundleUnavailable)
     expect(window.webContents.executeJavaScript.mock.calls[0]![0]).not.toContain(failure.message)
+    await harness.dialogShown.promise
     expect(window.show).toHaveBeenCalledOnce()
-    expect(harness.dialog.showMessageBox).not.toHaveBeenCalled()
+    const options = harness.dialog.showMessageBox.mock.calls[0]![0] as MessageBoxOptions
+    expect(options.detail).toBe(en.startupHuaBundleUnavailable)
+    expect(options.buttons).toContain(en.updateCheckTitle)
     await vi.waitFor(() => { expect(writeCrashReport).toHaveBeenCalledOnce() })
   })
 
@@ -3014,7 +3177,7 @@ describe('desktop main startup', () => {
     expect(harness.hosts).toHaveLength(1)
   })
 
-  it('keeps recovery visible when the backend fails during the welcome preference read', async () => {
+  it('offers a repair check when the backend fails during the welcome preference read', async () => {
     const preferences = Promise.withResolvers<Response>()
     await import('../src/main.ts')
     await harness.preparing.promise
@@ -3025,15 +3188,20 @@ describe('desktop main startup', () => {
     const startup = expect(Promise.resolve(invoke(DESKTOP_IPC.boot))).rejects.toThrow('Desktop Host is unavailable')
     host.ready.resolve()
     await vi.waitFor(() => { expect(host.fetch).toHaveBeenCalledOnce() })
+    harness.updateCheck.mockClear()
+    harness.dialog.showMessageBox.mockImplementationOnce(async (options: MessageBoxOptions) => ({
+      response: options.buttons?.indexOf(en.updateCheckTitle) ?? -1,
+    }))
     host.exited.resolve()
     host.options.onFailure!(new Error('backend exited during startup preferences'))
-    await harness.dialogShown.promise
+    await vi.waitFor(() => { expect(harness.updateCheck).toHaveBeenCalledWith(true) })
     preferences.resolve(Response.json({ hasApiKey: true, localePreference: null }))
     await startup
     expect(harness.windows[0]!.urls).not.toContain('http://127.0.0.1:3080/')
     const failureDialog = harness.dialog.showMessageBox.mock.calls[0]![0] as { detail: string }
     expect(failureDialog.detail).toContain('backend exited during startup preferences')
-    expect(harness.windows[0]!.show).not.toHaveBeenCalled()
+    expect(harness.windows[0]!.show).toHaveBeenCalledOnce()
+    expect(vi.mocked(writeCrashReport).mock.calls[0]![1].phase).toBe('startup')
   })
 
   it('waits for a pending child to exit on quit without late window navigation', async () => {
