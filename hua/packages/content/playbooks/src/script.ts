@@ -76,9 +76,16 @@ export function validateText(input: CreateFromTextInput): void {
   validateEpisodes(input.episodes)
 }
 
+interface Supplement {
+  documentId: BasisRef['documentId']
+  title: string
+  selections: { stepId: Position['stepId']; episodeKey: number | null }[]
+}
+
 /** 工作台作品，集号连续，持久化位置键在删集后保持不变。 */
 export class ScriptState {
   slots: Slot[]
+  supplements: Supplement[] = []
   archived = false
   excerpt = ''
   episodeKeys: number[]
@@ -107,11 +114,70 @@ export class ScriptState {
     if (this.active) throw new PlaybookError('HUA_PLY_BUSY', { scriptId: this.id, runId: this.active.view.id })
   }
 
-  /** @param change - 已检查修订与活动运行的单次编辑。 */
-  update(change: ScriptChange): void {
+  /** 替换正文沿用 DOC 的独立版本，原有检查点保持不变。
+   * @param change - 已检查作品修订与活动运行的资料替换。
+   * @param docs - 授权的文档服务。
+   * @param author - 入口绑定的作者。
+   */
+  replaceMaterial(change: Extract<ScriptChange, { kind: 'replaceMaterial' }>, docs: Pick<Documents, 'save'>, author: 'person' | 'agent') {
+    if (!change.text.trim()) throw new PlaybookError('HUA_PLY_MISSING_INPUT')
+    const { documentId, version } = change.target
+    this.supplement(documentId)
+    if (this.inspect().versions.get(documentId) !== version) throw new PlaybookError('HUA_PLY_STALE_INPUT')
+    try {
+      docs.save(documentId, change.text, { expectedVersion: version, author })
+    } catch (cause) {
+      if (!(cause instanceof DocumentError)) throw cause
+      throw new PlaybookError(cause.code === 'HUA_DOC_VERSION_CONFLICT' ? 'HUA_PLY_STALE_INPUT' : 'HUA_PLY_STORAGE_FAILED',
+        { causeCode: cause.code }, { cause })
+    }
+  }
+
+  private selectionKey({ stepId, episode }: Position) {
+    const episodeKey = episode === null ? null : this.episodeKeys[episode - 1]
+    if (episodeKey === undefined) throw new PlaybookError('HUA_PLY_INVALID_POSITION')
+    return { stepId, episodeKey }
+  }
+
+  private selected(item: Supplement, position: Position) {
+    const key = this.selectionKey(position)
+    return item.selections.some(s => s.stepId === key.stepId && s.episodeKey === key.episodeKey)
+  }
+
+  /** @param documentId - 只能修改本作品的资料。 */
+  supplement(documentId: BasisRef['documentId']): Supplement {
+    const item = this.supplements.find(s => s.documentId === documentId)
+    if (!item) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+    return item
+  }
+
+  /**
+   * @param change - 已检查修订与活动运行的单次编辑。
+   * @param create - 在作品写入事务内创建资料文档。
+   */
+  update(change: Exclude<ScriptChange, { kind: 'replaceMaterial' }>, create: (title: string, text: string) => BasisRef['documentId']): void {
     const title = 'title' in change ? change.title.trim() : ''
     if ('title' in change && !title) throw new PlaybookError('HUA_PLY_MISSING_INPUT')
     switch (change.kind) {
+      case 'addMaterial':
+        if (!change.text.trim()) throw new PlaybookError('HUA_PLY_MISSING_INPUT')
+        this.supplements.push({ documentId: create(title, change.text), title, selections: [] })
+        break
+      case 'renameMaterial':
+        this.supplement(change.documentId).title = title
+        break
+      case 'removeMaterial':
+        this.supplements.splice(this.supplements.indexOf(this.supplement(change.documentId)), 1)
+        break
+      case 'selectMaterials': {
+        const key = this.selectionKey(locate(this.slots, change.position).position)
+        const selected = new Set(change.documentIds.map(id => this.supplement(id)))
+        for (const item of this.supplements) {
+          item.selections = item.selections.filter(s => s.stepId !== key.stepId || s.episodeKey !== key.episodeKey)
+          if (selected.has(item)) item.selections.push(key)
+        }
+        break
+      }
       case 'rename':
         this.input = { ...this.input, title }
         break
@@ -138,7 +204,8 @@ export class ScriptState {
               throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED', { scriptId: this.id })
             }
             episodes.splice(index, 1)
-            this.episodeKeys.splice(index, 1)
+            const [removed] = this.episodeKeys.splice(index, 1)
+            for (const item of this.supplements) item.selections = item.selections.filter(s => s.episodeKey !== removed)
           }
         }
         this.input = { ...this.input, episodes: episodes.map((e, i) => ({ title: e.title, episode: i + 1 })) }
@@ -168,7 +235,8 @@ export class ScriptState {
   }
 
   private inspect() {
-    return inspectHistory(this.slots, this.docs, this.method.scope, this.input.source, this.basisCache)
+    return inspectHistory(this.slots, this.docs, this.method.scope, this.input.source, this.basisCache,
+      new Set(this.supplements.map(s => s.documentId)))
   }
 
   /**
@@ -260,6 +328,10 @@ export class ScriptState {
     }
     return structuredClone({
       ...this.summary(valid), method: this.method, source: this.input.source, episodes: this.input.episodes, episodeKeys: this.episodeKeys,
+      supplements: this.supplements.map(item => ({
+        documentId: item.documentId, title: item.title, version: versions.get(item.documentId) ?? 0,
+        selected: this.selected(item, slot.position),
+      })),
       stages: progression(this.slots, valid, changes, slot.position.episode), focus: slot.position,
       following: followingStep(this.slots, slot, valid, next => !blocked.has(next) && !edited(next)),
       checkpoints: slot.history, activeRun: this.active?.view ?? null, waiting,
@@ -309,6 +381,12 @@ export class ScriptState {
       if (!version) throw new PlaybookError('HUA_PLY_MISSING_INPUT', { positions: [slot.position] })
       inputs.push({ documentId, version, position: null })
     }
+    for (const item of this.supplements) {
+      if (!this.selected(item, slot.position)) continue
+      const version = versions.get(item.documentId)
+      if (!version) throw new PlaybookError('HUA_PLY_MISSING_INPUT', { positions: [slot.position] })
+      inputs.push({ documentId: item.documentId, version, position: null })
+    }
     const upstream: Material[] = []
     const selected = new Set(slot.inputs)
     const episode = slot.position.episode
@@ -352,8 +430,8 @@ export class ScriptState {
         changes: [{ ...basis(saved), position: slot.position, currentVersion }],
       })
     }
-    const source = materials.find(ref => ref.position === null)
-    const continuity = materials.filter(ref => ref.position !== null).map(basis)
+    const source = materials.find(ref => ref.documentId === this.input.source.documentId)
+    const continuity = materials.filter(ref => ref !== source).map(basis)
     const stage = this.method.stages.find(item => item.id === slot.position.stageId)
     if (!stage) throw new PlaybookError('HUA_PLY_INVALID_METHOD')
     const { definition, position } = slot

@@ -69,10 +69,11 @@ export interface Playbooks {
   createFromText(scope: DocumentScope, input: CreateFromTextInput, author: 'person' | 'agent'): ScriptView
   /**
    * @param edit - 作品与预期修订。
-   * @param change - 作品或集目录操作。
+   * @param change - 作品、资料或集目录操作。附件由入口先接收。
+   * @param author - 入口绑定的资料作者，默认为本人。
    * @returns 更新后的作品。
    */
-  update(edit: Edit, change: ScriptChange): ScriptView
+  update(edit: Edit, change: ScriptChange, author?: 'person' | 'agent'): ScriptView
   /**
    * @param edit - 作品与预期修订。保留 DOC 和画布内容。
    */

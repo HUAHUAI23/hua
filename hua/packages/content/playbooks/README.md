@@ -16,6 +16,8 @@ SQLite 方法摘要列表只读取并校验摘要元数据。方法详情与作�
 
 从历史结果继续或重做时，`previewReopen` 沿已保存的检查点引用追踪当前稿，忽略只约束顺序的前置步骤。`reopen` 在写事务中重算预览，作品修订、原文或稿件版本发生变化、存在活动任务时拒绝执行。确认后将所选版本及原依据追加到 DOC，同时追加检查点、递增作品修订。重做时本步保持待写，重新生成仍需走单步写作流程。继续时若原依据已经过期，仍提示更新。后续旧稿原样保留。
 
+作品资料存为同域 DOC，目录记录显示名和每步选择（步骤 ID 与永久集键），旧作品默认空目录。添加资料与创建文档在同一事务提交。改名、移除与选择检查作品修订，替换正文另检查并递增 DOC 版本。移除保留原文档和检查点。工作台与助手通过底座接收 UTF-8 文本或 Markdown 附件，无法完整投影时报 `HUA_PLY_UNREADABLE_ATTACHMENT`。估价时所选资料当前版进入 `continuity` 和依据，更新或移除仅使相关稿件过期。
+
 Host 提交变更后发送通知，消费方按载荷中的标识重新查询。
 
 | 事件 | 载荷 | 通知内容 |
@@ -26,7 +28,7 @@ Host 提交变更后发送通知，消费方按载荷中的标识重新查询。
 
 `createFakePlaybooks` 接收同一个 DOC 服务、`createFakeChains` 的 `chains` 和 `playbooks`（传给 `playbookChains`），以及 Host 绑定的 `canAccess`、`approved` 和 `origin`。每个实例独立保存记录。测试可通过 `onChanged`、`onRun`、`onCheckpoint` 接收通知，使用 `reconcile` 模拟 Host 收到链终态后的回查。内存服务不建表、不启动真实 job，也不持久化记录。
 
-fake 在追加检查点时增加作品修订。请求重放与决定重放先核对已有记录。采纳中或结果不明的运行仍占用活动名额。工作台位置沿用 PLY-0 样本的稳定步骤 ID。全文准备只展开一次，各集从准备完成处按集内顺序推进。`continuity` 为 0 时不等待前几集。阶段默认等待上一阶段完成，指定 `follows` 后按同集交付稿就绪情况开放。语言使用 CHN 的 `zh-Hans` 或 `en`。材料只传所选原文和上游版本，检查点另存对应位置和父检查点。
+fake 在追加检查点时增加作品修订。请求重放与决定重放先核对已有记录。采纳中或结果不明的运行仍占用活动名额。工作台位置沿用 PLY-0 样本的稳定步骤 ID。全文准备只展开一次，各集从准备完成处按集内顺序推进。`continuity` 为 0 时不等待前几集。阶段默认等待上一阶段完成，指定 `follows` 后按同集交付稿就绪情况开放。语言使用 CHN 的 `zh-Hans` 或 `en`。材料只传所选原文、作品资料和上游版本，检查点另存对应位置和父检查点。
 
 `PlaybooksController` 通过 `playbooks` Remote 命名空间适配全部查询、命令与 `watch` 订阅流（对应 `@hua/playbooks/remote` 与 `@hua/playbooks/types`）。客户端通过 `playbooks.removeScript` 调用服务的 `remove` 删除作品。每次 Remote 调用均由 Host 从当前 `Peer` 解析作者（固定为 `person`）、绑定作用域、域归属与审批状态，经 `runWithPlaybookRemoteContext` / `getPlaybookRemoteContext` 传入服务；客户端不能指定作者或伪造审批，越权与不存在统一返回 `HUA_PLY_NOT_FOUND`，非预期内部异常不会泄露路径、提示词或堆栈。
 

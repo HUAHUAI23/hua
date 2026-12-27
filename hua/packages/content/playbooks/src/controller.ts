@@ -3,6 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService, remoteErrorOf, type PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import type { BasisRef, DocumentScope } from '@hua/documents'
 import { uuidv7 } from '@hua/ids'
+import { admitMaterialAttachment } from './material-attachment.ts'
 import type { Playbooks } from './contract.ts'
 import { previewMethodImport } from './transfer.ts'
 import { PlaybookError, type PlaybookErrorCode } from './errors.ts'
@@ -116,7 +117,7 @@ function validateWatchRequest(request: PlaybookWatchRequest): void {
  * 适配文字创作 Remote 查询、命令与重连订阅。
  * Host 按连接解析发起人与作用域，拒绝越权访问，并仅推送不含正文的失效帧。
  */
-export class PlaybooksController extends TypertRemoteService implements Omit<Playbooks, 'estimate' | 'prepareModel'> {
+export class PlaybooksController extends TypertRemoteService implements Omit<Playbooks, 'estimate' | 'prepareModel' | 'update'> {
   /** 本次 Host 控制器生命周期的唯一流代际，重启后变化。 */
   readonly epoch: string
 
@@ -288,8 +289,12 @@ export class PlaybooksController extends TypertRemoteService implements Omit<Pla
    * @returns 更新后视图。
    */
   @Remote
-  update(edit: Edit, change: ScriptChange): ScriptView {
+  async update(edit: Edit, change: ScriptChange): Promise<ScriptView> {
     const remoteCtx = this.resolveRemoteContext()
+    if ('fileName' in change) {
+      const view = this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => this.assertScriptAccessible(remoteCtx, edit.scriptId))
+      await admitMaterialAttachment(this.hostCtx, view, edit.expectedRevision, change)
+    }
     return this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => {
       this.assertScriptAccessible(remoteCtx, edit.scriptId)
       return this.service.update(edit, change)

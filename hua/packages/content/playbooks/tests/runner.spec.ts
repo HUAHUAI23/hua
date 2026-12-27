@@ -1311,3 +1311,40 @@ describe.each(['zh-Hans', 'en'] as const)('%s 默认方法的同阶段回看', l
       expect(request.intent.continuity).toEqual(expected.map(({ documentId, version }) => ({ documentId, version })))
     })
 })
+
+it('只读取本步选中的设定资料，重启后按写作时的版本提示变化并保留原稿', async () => {
+  const { runner, work, chains, documents, makeRunner, execute } = setup()
+  const added = runner.update(stepOf(work), { kind: 'addMaterial', title: '渡口设定', text: '渡口只有一盏蓝灯。' })
+  const material = added.supplements![0]!
+  const ref = { documentId: material.documentId, version: 1 }
+  const extra = runner.update(stepOf(added), { kind: 'addMaterial', title: '备用', text: '不应发送' })
+  const selected = runner.update(stepOf(extra), {
+    kind: 'selectMaterials', position: work.focus, documentIds: [ref.documentId],
+  })
+  expect(makeRunner().read(work.id, { ...work.focus, episode: 2 }).supplements?.some(item => item.selected)).toBe(false)
+  const step = stepOf(selected)
+  const quote = runner.estimate(step)
+  expect(quote.materials).toEqual([{ ...work.source, position: null }, { ...ref, position: null }])
+  const run = runner.run(step, quote.id, reqId())
+  await vi.waitFor(() => { expect(chains.outcome(run.chainRunId!)).toMatchObject({ status: 'succeeded' }) })
+  expect(execute.mock.calls[0]?.[0].intent).toMatchObject({ source: work.source, continuity: [ref] })
+  expect(documents.read(ref.documentId, { version: ref.version }).content).toBe('渡口只有一盏蓝灯。')
+  runner.reconcile(run.id)
+  runner.decide(step, run.id, 'adopt')
+  const reopened = makeRunner()
+  const saved = reopened.read(work.id, work.focus)
+  expect(saved.changes).toEqual([])
+  const draft = saved.checkpoints[0]!
+  expect(documents.read(draft.documentId).basisRefs).toContainEqual(ref)
+  const replace = { kind: 'replaceMaterial', target: ref, text: '渡口已拆除。' } as const
+  reopened.update(stepOf(saved), replace)
+  const stale = reopened.read(work.id, work.focus)
+  expect(stale.changes).toEqual([{ ...ref, position: null, currentVersion: 2 }])
+  expect(stale.checkpoints).toEqual(saved.checkpoints)
+  expect(documents.read(draft.documentId).version).toBe(1)
+  expect(execute).toHaveBeenCalledTimes(1)
+  expect(() => reopened.update(stepOf(stale), replace)).toThrow(plyError('HUA_PLY_STALE_INPUT'))
+  const removed = reopened.update(stepOf(stale), { kind: 'removeMaterial', documentId: ref.documentId })
+  expect(removed.changes).toMatchObject([{ removedMaterial: true }])
+  expect(reopened.estimate(stepOf(removed)).materials).toEqual([{ ...work.source, position: null }])
+})

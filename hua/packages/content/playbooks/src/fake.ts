@@ -13,7 +13,7 @@ import type { Checkpoint, PublishMethodInput, MethodId, MethodSnapshot, MethodSu
 
 /** Host 注入的授权、共享 DOC、CHN 服务和提交后通知。 */
 export interface FakePlaybooksOptions extends RunOptions {
-  readonly documents: Pick<Documents, 'list' | 'read' | 'create' | 'restoreVersion'>
+  readonly documents: Pick<Documents, 'list' | 'read' | 'create' | 'restoreVersion' | 'save'>
   readonly canAccess: (scope: DocumentScope) => boolean
   readonly onChanged?: (event: PlaybookChanged) => void
   readonly onRun?: (event: PlaybookRunEvent) => void
@@ -174,10 +174,12 @@ export function createFakePlaybooks(options: FakePlaybooksOptions): Playbooks {
       requests.set(key, { id: view.id, payload })
       return view
     },
-    update(edit, change) {
+    update(edit, change, author = 'person') {
       const work = script(edit.scriptId)
       work.check(edit.expectedRevision)
-      work.update(change)
+      if (change.kind === 'replaceMaterial') work.replaceMaterial(change, options.documents, author)
+      else work.update(change, (title, content) =>
+        options.documents.create(work.method.scope, { title, content, author, kind: 'text' }).id)
       notify(options.onChanged, { scope: work.method.scope, methodId: work.method.id, scriptId: work.id, revision: work.revision })
       return work.view()
     },
