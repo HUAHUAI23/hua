@@ -7,6 +7,7 @@ it.each(['zh-Hans', 'en'] as const)('%s 方法按区预览与发送相同的规�
   const stage = method.stages[0]!
   for (const step of [stage.steps[0]!, stage.steps.at(-1)!]) {
     const sections = previewSections(method, stage, step)
+    expect(sections.find(section => section.kind === 'inputs')?.body.split('\n')).toContain(language === 'en' ? 'Creative notes, if supplied' : '创作备注（如有）')
     const rules = writingRules(language, { title: step.title, isLast: step === stage.steps.at(-1) })
     expect(sections.slice(0, 4)).toEqual((['system', 'output', 'language', 'constraint'] as const).map(kind => ({ kind, body: rules[kind] })))
     const text = previewStep(method, stage, step)

@@ -12,7 +12,7 @@ export interface WritingRules {
 
 /** 旧版方法仅在附有备注时追加这条规则。 */
 export const notesRule = {
-  'zh-Hans': '剧本创作备注（`creativeNotes`）是整部作品的长期要求，与本轮要求（`authorRequest`）冲突时以本轮为准。',
+  'zh-Hans': '创作备注（`creativeNotes`）是整部作品的长期要求，与本轮要求（`authorRequest`）冲突时以本轮为准。',
   en: 'Creative notes (`creativeNotes`) apply to the whole work. Follow the current request (`authorRequest`) wherever they conflict.',
 }
 
