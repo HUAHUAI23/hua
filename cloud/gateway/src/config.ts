@@ -1,8 +1,10 @@
+import { VOLCENGINE_SEEDANCE_KEYS, VOLCENGINE_SEEDREAM_5_5_KEY, VOLCENGINE_SEEDREAM_5_PRO_KEY } from '@hua/provider-callers'
 import { z } from 'zod'
 import { loadConfig, secretKeys, toSecretKeys, type ApiConfig } from '../../api/src/config.ts'
 import { ConfigError } from '../../api/src/environment.ts'
 import type { AdmissionConfig } from './admission/redis.ts'
 import type { LlmBilling } from './billing/limits.ts'
+import { loadTemporaryBucket } from './media/storage.ts'
 import type { StreamLimits } from './llm/stream.ts'
 
 const count = z.int().positive()
@@ -11,12 +13,24 @@ const rule = (limit: number) => z.strictObject({ limit: count, window_ms: count 
 /** Below the idle timeout of the listener, which would otherwise cut a waiting call off. */
 const wait = count.max(240_000)
 
+const priorities = z.record(z.string().min(1), z.int())
+const imageKeys = new Set<string>([VOLCENGINE_SEEDREAM_5_PRO_KEY, VOLCENGINE_SEEDREAM_5_5_KEY])
+const mediaKeys = new Set<string>([...imageKeys, ...VOLCENGINE_SEEDANCE_KEYS])
+const mediaModel = z.strictObject({
+  provider: z.string().min(1),
+  tiers: priorities,
+  max: count,
+  spec: z.record(z.string().min(1), z.array(z.string().min(1)).min(1)).default({}),
+  max_inputs: count.default(14),
+  max_input_bytes: count.default(32 * 1024 * 1024),
+})
+
 const llm = z.strictObject({
   provider: z.string().min(1),
   context_tokens: count,
   overhead_tokens: z.int().nonnegative(),
   /** Tiers that may call the model, with their priority in the queue. Higher goes first. */
-  tiers: z.record(z.string().min(1), z.int()),
+  tiers: priorities,
   images: z.strictObject({
     tokens_per_image: count, max_images: count, max_edge: count, max_bytes: count,
   }).optional(),
@@ -25,11 +39,13 @@ const llm = z.strictObject({
 /** Contents of `HUA_CLOUD_GATEWAY_CONFIG`. Only `llm` is required. */
 const gatewaySchema = z.strictObject({
   llm: z.record(z.string().min(1), llm),
+  media: z.record(z.string().refine(key => mediaKeys.has(key)), mediaModel).default({}),
   /** Calls served at once by all instances together. */
   concurrency: count.default(200),
   /** Calls sent at once to one provider channel. */
   channel_concurrency: count.default(50),
   delivery: z.strictObject({
+    origins: z.array(z.url({ protocol: /^https$/ }).refine(value => URL.parse(value)?.origin === value)).optional(),
     concurrency: count.default(2), max_bytes: count.default(134_217_728),
   }).prefault({}),
   queue: z.strictObject({ max_waiters: count, max_wait_ms: count }).prefault({ max_waiters: 200, max_wait_ms: 10_000 }),
@@ -75,15 +91,36 @@ export function loadGatewayConfig(env: Record<string, string | undefined> = proc
   }
   const keys = secretKeys.safeParse(env.HUA_CLOUD_CHANNEL_KEYS)
   if (!keys.success) invalid.push('HUA_CLOUD_CHANNEL_KEYS')
+  let bucket: ReturnType<typeof loadTemporaryBucket>
+  try {
+    bucket = loadTemporaryBucket(env)
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error
+    invalid.push(...error.variables)
+  }
+  const workerToken = env.HUA_CLOUD_WORKER_TOKEN
+  if (workerToken !== undefined && (workerToken.length < 32 || /\s/.test(workerToken))) invalid.push('HUA_CLOUD_WORKER_TOKEN')
   const parsed = json.pipe(gatewaySchema).safeParse(env.HUA_CLOUD_GATEWAY_CONFIG)
   if (!parsed.success) {
     invalid.push(...parsed.error.issues.map(({ path }) => ['HUA_CLOUD_GATEWAY_CONFIG', ...path].join('.')))
   }
-  if (!api || !keys.success || !parsed.success) throw new ConfigError('Cloud gateway', invalid)
+  if (invalid.length || !api || !keys.success || !parsed.success) throw new ConfigError('Cloud gateway', invalid)
   const { llm, queue, rate_limits, stream, ...rest } = parsed.data
   const limit = ({ limit, window_ms }: { limit: number; window_ms: number }) => ({ limit, windowMs: window_ms })
   return {
     api,
+    bucket,
+    workerToken,
+    origins: new Set(rest.delivery.origins),
+    media: new Map(Object.entries(rest.media).map(([name, model]) => {
+      const image = imageKeys.has(name)
+      return [name, {
+        kind: image ? 'image' as const : 'video' as const,
+        tiers: new Map(Object.entries(model.tiers)),
+        billing: { provider: model.provider, param: image ? 'count' : 'durationSeconds', max: model.max, spec: model.spec },
+        limits: { maxInputs: model.max_inputs, maxBytes: model.max_input_bytes },
+      }]
+    })),
     delivery: { concurrency: rest.delivery.concurrency, maxBytes: rest.delivery.max_bytes },
     channelKeys: toSecretKeys(keys.data),
     models: new Map(Object.entries(llm).map(([name, { provider, context_tokens, overhead_tokens, tiers, images }]): [string, GatewayModel] => [name, {

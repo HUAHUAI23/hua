@@ -8,6 +8,12 @@
 !packages/util/brand/src/**
 !hua/packages/foundation/ids/package.json
 !hua/packages/foundation/ids/src/**
+!packages/util/error/package.json
+!packages/util/error/src/**
+!hua/packages/foundation/contracts/package.json
+!hua/packages/foundation/contracts/src/**
+!hua/packages/provider-callers/provider-callers/package.json
+!hua/packages/provider-callers/provider-callers/src/**
 !cloud/api/package.json
 !cloud/api/src/**
 !cloud/api/drizzle/**
