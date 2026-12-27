@@ -10,7 +10,11 @@ import { DesktopUpdateHttpExecutor } from './updates/electron-updater/http-execu
 import { installDesktopUpdateProvider } from './updates/electron-updater/provider.ts'
 import { DesktopUpdatePreparationError, downloadFailureDetails } from './update-error.ts'
 import type { DesktopUpdateChannel } from './update-channel.ts'
-import type { DesktopUpdateConfigVersion } from './update-settings.ts'
+import { ClientReleaseSource, type ReleaseDecision } from './client-release.ts'
+import { readPackagedCloud } from './cloud-environment.ts'
+import { UpdateState } from './update-state.ts'
+import { brand } from './brand.ts'
+import { InvalidArtifactError, verifyDesktopArtifact } from './updates/electron-updater/artifact.ts'
 import { selectUpdateChannel } from './updates/electron-updater/channel.ts'
 import { discardDesktopUpdate } from './updates/electron-updater/discard.ts'
 
@@ -20,6 +24,9 @@ const { autoUpdater } = electronUpdater
 export class DesktopUpdateCoordinator {
   private current: DesktopUpdateState = { phase: 'idle' }
   private release: { kind: 'none' } | { kind: 'checked' | 'downloaded' | 'handed-off'; version: string } = { kind: 'none' }
+  private readonly provider?: ReturnType<typeof installDesktopUpdateProvider>
+  private decision: ReleaseDecision = { kind: 'none' }
+  private checking: AbortController | undefined
   private disposed = false
   private generation = 0
   private switching = 0
@@ -51,29 +58,25 @@ export class DesktopUpdateCoordinator {
 
   /**
    * @param publish - Receives observable states for every Desktop window.
-   * @param beforeRestart - Completes task authorization, admission locking, and owned-process shutdown.
+   * @param beforeRestart - Requests confirmation and calls the verifier before locking or stopping the Host.
    * @param updater - Process-owned Electron updater, replaceable at the network/platform test boundary.
    * @param enabled - Whether this process has a packaged update source.
    * @param currentVersion - Actual installed application version.
    * @param downloadResult - Once per completed download attempt, including platform preparation failures.
    * @param channel - Initial runtime channel; omitted test/local callers retain nightly.
    * @param discard - Clears settled library targets and platform resources before another channel is used.
-   * @param feedState - Samples current settings config generation, unlock status, and bundled dsh version for feed headers.
+   * @param checkRelease - Local qualification source for an injected NSIS updater.
    */
   constructor(
     private readonly publish: (state: DesktopUpdateState) => DesktopUpdateState,
-    private readonly beforeRestart: () => Promise<boolean>,
+    private readonly beforeRestart: (verify: () => Promise<void>) => Promise<boolean>,
     private readonly updater: AppUpdater = autoUpdater,
-    private readonly enabled: () => boolean = () => app.isPackaged && existsSync(join(process.resourcesPath, 'app-update.yml')),
+    private readonly enabled: () => boolean = () => brand.updatesEnabled && app.isPackaged && process.platform === 'win32' && process.arch === 'x64' && existsSync(join(process.resourcesPath, 'app-update.yml')),
     private readonly currentVersion: () => string = () => app.getVersion(),
     private readonly downloadResult?: (success: boolean, reason?: string) => void,
     private channel: DesktopUpdateChannel = 'nightly',
     private readonly discard: (updater: AppUpdater) => Promise<void> = discardDesktopUpdate,
-    private readonly feedState?: () => {
-      readonly configVersion: DesktopUpdateConfigVersion
-      readonly unlocked: boolean
-      readonly bundledDshVersion?: string
-    },
+    checkRelease?: (channel: DesktopUpdateChannel, signal: AbortSignal) => Promise<ReleaseDecision>,
   ) {
     if (updater === autoUpdater) {
       // electron-updater omits this internal transport property from its public declarations.
@@ -83,16 +86,22 @@ export class DesktopUpdateCoordinator {
         Number(process.env.DSH_DESKTOP_UPDATE_HTTP_IDLE_TIMEOUT_MS ?? 60_000),
         (authInfo, callback) => { updater.emit('login', authInfo, callback) },
       )
-      installDesktopUpdateProvider(updater, () => {
-        const state = this.feedState?.()
-        const clientVersion = this.currentVersion()
-        return {
-          configVersion: state?.configVersion ?? '0',
-          channel: this.channel,
-          channelSource: state?.unlocked === true ? 'explicit' : 'default',
-          clientVersion,
-          bundledDshVersion: state?.bundledDshVersion ?? clientVersion,
-        }
+      const state = new UpdateState(app.getPath('userData'))
+      checkRelease = async (channel, signal) => {
+        if (channel === 'develop') throw new Error('desktop update: unsupported release channel')
+        const cloud = await readPackagedCloud(process.resourcesPath)
+        return new ClientReleaseSource(cloud, {
+          channel, platform: 'windows', arch: 'x64', currentVersion: this.currentVersion(),
+        }, state).check(signal)
+      }
+    }
+    if (checkRelease) {
+      const check = checkRelease
+      this.provider = installDesktopUpdateProvider(updater, this.currentVersion, () => {
+        if (!this.checking) throw new Error('desktop update: no active check')
+        return check(this.channel, AbortSignal.any([this.checking.signal, AbortSignal.timeout(
+          Number(process.env.DSH_DESKTOP_UPDATE_HTTP_IDLE_TIMEOUT_MS ?? 60_000),
+        )]))
       })
     }
     this.updater.autoDownload = false
@@ -105,6 +114,9 @@ export class DesktopUpdateCoordinator {
 
   /** Latest observable state; complete download identity remains main-process-owned. */
   get state(): DesktopUpdateState { return this.current }
+
+  /** Only an accepted manifest for the current channel can require an update. */
+  get mandatory(): boolean { return this.decision.kind === 'mandatory' }
 
   /** Reason ordinary updates are suspended, independently of the last operation result. */
   get configurationFailure(): 'startup' | 'cleanup' | undefined { return this.configurationError }
@@ -148,10 +160,12 @@ export class DesktopUpdateCoordinator {
       if (channel === this.channel && this.configurationError === undefined) return 'unchanged' as const
       await persist()
       this.generation++
+      this.checking?.abort()
       this.cancellation?.cancel()
       await Promise.allSettled([this.checkOperation, this.downloadOperation])
       this.assertLive()
       this.release = { kind: 'none' }
+      this.decision = { kind: 'none' }
       this.cancellation = undefined
       try { await this.discard(this.updater) } catch (error) {
         this.suspendConfiguration('desktop update: could not retire the previous update', 'cleanup')
@@ -208,6 +222,8 @@ export class DesktopUpdateCoordinator {
         await this.updater.downloadUpdate(this.cancellation)
         if (generation !== this.generation || this.disposed) return this.current
         if (!this.downloaded) throw new Error('desktop update: platform preparation did not report readiness')
+        await this.verifyArtifact()
+        if (generation !== this.generation) return this.current
         this.downloadResult?.(true)
         return this.setState({ phase: 'ready', version })
       } catch (error) {
@@ -234,12 +250,19 @@ export class DesktopUpdateCoordinator {
     this.installOperation ??= Promise.resolve().then(async () => {
       this.setState({ phase: 'installing', version })
       try {
-        if (!await this.beforeRestart()) return this.setState({ phase: 'ready', version })
+        let verification: Promise<void> | undefined
+        const verify = () => verification ??= this.verifyArtifact()
+        if (!await this.beforeRestart(verify)) return this.setState({ phase: 'ready', version })
+        await verify()
         this.assertLive()
         this.release = { kind: 'handed-off', version }
         this.updater.quitAndInstall(true, true)
         return this.current
       } catch (error) {
+        if (error instanceof InvalidArtifactError) {
+          this.release = { kind: 'checked', version }
+          return this.setState(this.failure(error, 'download'))
+        }
         if (this.current.phase === 'error' && this.current.failedOperation === 'install') return this.current
         return this.setState(this.failure(error, 'install'))
       }
@@ -250,11 +273,17 @@ export class DesktopUpdateCoordinator {
   /** Remove owned listeners and prevent pending library operations from publishing into closed UI. */
   dispose(): void {
     this.disposed = true
+    this.checking?.abort()
     this.updater.off('download-progress', this.onProgress)
     this.updater.off('update-downloaded', this.onDownloaded)
     // Pending updater promises can still emit EventEmitter errors during shutdown.
     void Promise.allSettled([this.checkOperation, this.downloadOperation, this.installOperation, this.switchTail])
       .then(() => { this.updater.off('error', this.onError) })
+  }
+
+  private async verifyArtifact(): Promise<void> {
+    if (this.decision.kind !== 'none') await verifyDesktopArtifact(this.updater, this.decision.release)
+    this.assertLive()
   }
 
   private get candidate(): string | undefined { return this.release.kind === 'none' ? undefined : this.release.version }
@@ -292,18 +321,22 @@ export class DesktopUpdateCoordinator {
     try {
       this.assertLive()
       if (!this.enabled()) throw new Error('desktop update: this application has no packaged update source')
+      this.checking = new AbortController()
       const result = await this.updater.checkForUpdates()
       if (generation !== this.generation || this.disposed) return this.current
       if (result === null) throw new Error('desktop update: no check result was returned')
-      this.cancellation = result.cancellationToken
       const version = result.updateInfo.version
       if (valid(version) === null) throw new Error('desktop update: feed version is invalid')
+      this.decision = this.provider?.decision(result.updateInfo) ?? { kind: 'none' }
+      this.cancellation = result.cancellationToken
       this.release = result.isUpdateAvailable && gt(version, this.currentVersion())
         ? { kind: 'checked', version } : { kind: 'none' }
       return this.setState(this.candidate === undefined ? { phase: 'idle' } : { phase: 'available', version })
     } catch (error) {
       if (generation !== this.generation || this.disposed) return this.current
       return this.failure(error, 'check')
+    } finally {
+      this.checking = undefined
     }
   }
 }
