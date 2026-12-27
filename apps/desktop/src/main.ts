@@ -837,10 +837,14 @@ async function main(): Promise<void> {
       if (state.phase === 'ready' && state.version !== undefined) await updates.install(state.version, updates.revision, true)
     },
   })
+  const syncUpdateTiming = (state: DesktopUpdateState): void => {
+    const allowMandatory = !recovery.active || finishRepair !== undefined
+    timing.sync(mandatoryUI !== undefined && updates.mandatory && allowMandatory, state.phase === 'ready')
+  }
   const publishUpdate = (state: DesktopUpdateState): DesktopUpdateState => {
     updateJournal?.state(state)
     updateState = state
-    timing.sync(mandatoryUI !== undefined && updates.mandatory && !recovery.active, state.phase === 'ready')
+    syncUpdateTiming(state)
     mandatoryUI?.sync()
     for (const window of BrowserWindow.getAllWindows()) {
       window.webContents.send(DESKTOP_IPC.updatesPresentation, updatePresentation(state))
@@ -875,8 +879,10 @@ async function main(): Promise<void> {
           if (workspaceRecovery === recovery) workspaceRecovery = undefined
         })
       }
-      const resume = finishRepair
+      const resume = updates.mandatory ? undefined : finishRepair
       void shown.catch((error: unknown) => { console.error(error) }).finally(resume)
+    } else if (!updates.mandatory && !shellInstallerOwnsQuit) {
+      finishRepair?.()
     }
     return state
   }
@@ -1785,6 +1791,7 @@ async function main(): Promise<void> {
     startupConfirmation?.dispose()
     quitting = true
     shuttingDown = true
+    finishRepair?.()
     updateJournal?.action('quit-requested')
     quitConfirmation.dispose()
     backgroundNotice?.dispose()
@@ -1896,8 +1903,7 @@ async function main(): Promise<void> {
     const messages = locale.messages
     const failure = error instanceof DesktopHostFatalError ? error : undefined
     if (failure?.failureKind === 'hua-profile') original.detail = messages.startupHuaBundleUnavailable
-    blocking = false
-    mandatoryUI?.sync()
+    timing.sync(false, false)
     const { options, actions } = recoveryDialog(messages, failure?.dataFailure, original, repeated)
     for (;;) {
       const result = await ordinaryMessageBox(options, parent)
@@ -1908,9 +1914,13 @@ async function main(): Promise<void> {
           case 'retry': return { ...result, response: 1 }
           case 'check':
             await checkForRepair()
-            // The installer can reject asynchronously after quitAndInstall returned.
-            if (shellInstallerOwnsQuit && !shuttingDown) {
-              await new Promise<void>((resolve) => { finishRepair = resolve })
+            // Keep recovery behind the mandatory window until policy clears or the installer quits.
+            // An optional installer can also reject asynchronously after quitAndInstall returns.
+            if ((updates.mandatory || shellInstallerOwnsQuit) && !shuttingDown) {
+              await new Promise<void>((resolve) => {
+                finishRepair = resolve
+                syncUpdateTiming(updates.state)
+              })
               finishRepair = undefined
             }
             if (shuttingDown) return 'installing'

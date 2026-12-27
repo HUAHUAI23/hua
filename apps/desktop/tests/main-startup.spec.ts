@@ -2826,6 +2826,81 @@ describe('desktop main startup', () => {
     })
   })
 
+  async function openMandatoryRepair() {
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    const host = harness.hosts[0]!
+    const version = '1.0.1'
+    harness.updateCheck.mockImplementation(async (manual) => {
+      if (manual) {
+        harness.mandatory = true
+        harness.updateState = { phase: 'available', version }
+      }
+      return harness.updateState
+    })
+    harness.dialog.showMessageBox.mockImplementationOnce(async (options: MessageBoxOptions) => ({
+      response: options.buttons!.indexOf(en.updateCheckTitle),
+    })).mockResolvedValueOnce({ response: 0 })
+    const failure = new DesktopHostFatalError('migration', undefined, { failureKind: 'hua-data', code: 'HUA_DB_MIGRATION_FAILED' })
+    host.options.onFailure!(failure)
+    host.ready.reject(failure)
+    await host.stopping.promise
+    host.exited.resolve()
+    const owner = harness.windows[0]!.webContents
+    const event = { sender: owner, senderFrame: owner.mainFrame }
+    const status = () => harness.handlers.get(MANDATORY_IPC.status)!(event)
+    await vi.waitFor(() => {
+      expect(status()).toMatchObject({ policy: { blocking: true }, update: { phase: 'available', version } })
+    })
+    expect(harness.updateDownload).not.toHaveBeenCalled()
+    return { host, version, event, status }
+  }
+
+  it('returns to recovery when a new manifest clears the mandatory repair', async () => {
+    const { status } = await openMandatoryRepair()
+    harness.mandatory = false
+    harness.updateState = { phase: 'idle' }
+    harness.publishUpdate(harness.updateState)
+    await vi.waitFor(() => {
+      expect(harness.dialog.showMessageBox.mock.lastCall?.[0]).toMatchObject({ detail: en.recoveryUpgrade })
+    })
+    expect(status()).toHaveProperty('policy.blocking', false)
+    expect(harness.updateDownload).not.toHaveBeenCalled()
+  })
+
+  it('requires download and restart confirmation for a mandatory repair after migration failure', async () => {
+    const { host, version, event, status } = await openMandatoryRepair()
+    harness.updateDownload.mockImplementationOnce(async () => {
+      harness.updateState = { phase: 'ready', version }
+      return harness.publishUpdate(harness.updateState)
+    })
+    const handoff = vi.fn()
+    harness.updateInstall.mockImplementation(async () => {
+      if (await harness.prepareUpdate()) handoff()
+      return { phase: 'installing', version }
+    })
+    const download = harness.handlers.get(MANDATORY_IPC.action)!(event, 'download', version)
+    await answerMandatory('install')
+    await download
+    expect(harness.updateDownload).toHaveBeenCalledWith(version, 0)
+    expect(harness.updateInstall).toHaveBeenCalledWith(version, 0)
+    expect(handoff).toHaveBeenCalledOnce()
+    expect(status()).toHaveProperty('restart', 'preparing')
+    harness.updateState = { phase: 'error', failedOperation: 'install', version, message: 'blocked' }
+    harness.publishUpdate(harness.updateState)
+    expect(status()).toMatchObject({ policy: { blocking: true }, update: { failedOperation: 'install' } })
+    const retry = harness.handlers.get(MANDATORY_IPC.action)!(event, 'install', version)
+    await answerMandatory('install')
+    await retry
+    expect(handoff).toHaveBeenCalledTimes(2)
+    expect(harness.updateDownload).toHaveBeenCalledOnce()
+    expect(host.updateTasks).not.toHaveBeenCalled()
+    expect(harness.hosts).toHaveLength(1)
+    expect(harness.dialog.showMessageBox).toHaveBeenCalledTimes(2)
+  })
+
   it('passes the backup only to the replacement Host and answers its keychain request before ready', async () => {
     const backups = join(harness.app.getPath('userData'), 'backups')
     const file = join(backups, 'pre-update-1-2.db')
