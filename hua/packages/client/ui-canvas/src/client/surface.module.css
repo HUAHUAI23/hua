@@ -1980,6 +1980,9 @@
   padding: 0 6px;
   font-size: 14px;
 }
+.composeToolbar:has(> .promptConflict) { flex-wrap: wrap; }
+.composeToolbar > .promptConflict { order: -1; flex: 0 0 100%; min-width: 0; flex-wrap: wrap; }
+.composeToolbar > .promptConflict button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composeToolbar .inspectorActions { flex: none; }
 @container (max-width: 540px) {
   .composeToolbar { flex-wrap: wrap; }

@@ -474,7 +474,7 @@ const en = {
 
   ambiguousAsset: 'Choose a reference for this shared name', nodeSection: 'Canvas nodes', documentSection: 'Documents', storySection: 'Story assets', assetPicker: 'Assets', noAssets: 'No matching media yet.', assetsFailed: 'Could not load assets. Try again.',
   batchActions: 'Batch actions', runSelected: 'Run selected nodes', reorderMedia: 'Drag to reorder or drag away to remove',
-  generate: 'Generate', newerPrompt: 'A new prompt is available.', keepPrompt: 'Keep mine', viewPrompt: 'Use new version',
+  generate: 'Generate', newerPrompt: 'A new prompt is available.', newerParam: 'New value', keepPrompt: 'Keep mine', viewPrompt: 'Use new version',
   prompt: 'Prompt', model: 'Model', run: 'Run', remove: 'Remove', cancel: 'Cancel',
   invalid: 'Choose a valid PNG, JPEG or WebP image.', submitting: 'Submitting…', cancelling: 'Cancelling…', running: 'Generating…', queued: 'Queued', downloading: 'Preparing result…', cancelled: 'Cancelled', unknown: 'Needs confirmation',
   taskError: 'Generation failed. Check your connection and try again.', succeeded: 'Completed', versions: 'Versions', body: 'Text content',
@@ -764,7 +764,7 @@ const zh: Record<keyof typeof en, string> = {
 
   ambiguousAsset: '素材重名，请选用以下引用', nodeSection: '画布节点', documentSection: '文档', storySection: '故事资产', assetPicker: '资产', noAssets: '暂无可用素材', assetsFailed: '加载资产失败，请重试',
   batchActions: '批量操作', runSelected: '运行选中节点', reorderMedia: '拖动排序，拖远移除',
-  generate: '生成', newerPrompt: '提示词有新版本', keepPrompt: '保留我的修改', viewPrompt: '使用新版本',
+  generate: '生成', newerPrompt: '提示词有新版本', newerParam: '有新版本', keepPrompt: '保留我的修改', viewPrompt: '使用新版本',
   prompt: '提示词', model: '模型', run: '运行', remove: '移除', cancel: '取消',
   invalid: '请选择有效的 PNG、JPEG 或 WebP 图片。', submitting: '正在提交…', cancelling: '正在取消…', running: '生成中…', queued: '排队中', downloading: '正在准备结果…', cancelled: '已取消', unknown: '等待确认',
   taskError: '生成失败，请检查模型连接后重试。', succeeded: '已完成', versions: '版本', body: '正文',

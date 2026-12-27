@@ -64,6 +64,7 @@ function Inspector({
 }) {
   const { value, status, progress } = node.data
   const abort = useRef<AbortController | null>(null)
+  const [paramConflict, setParamConflict] = useState(false)
   const [invalid, setInvalid] = useState(false)
   const [view, setView] = useState(false)
   const opener = useRef<HTMLButtonElement>(null)
@@ -148,7 +149,7 @@ function Inspector({
     {image && status && <p role={status === 'failed' ? 'alert' : 'status'}>{status === 'failed' ? t('taskError') : t(status)}</p>}
     {image && <form onSubmit={event => {
       event.preventDefault()
-      if (!busy && image.prompt.trim()) void actions.run(node.id, newGenTaskId())
+      if (!busy && !paramConflict && image.prompt.trim()) void actions.run(node.id, newGenTaskId())
     }}>
       <fieldset disabled={busy}>
         <label>{t('prompt')}<textarea value={image.prompt} onChange={e => { save({ ...image, prompt: e.target.value }) }} /></label>
@@ -160,6 +161,7 @@ function Inspector({
         }}>
           {actions.models.map(model => <option key={model.key} value={model.key}>{model.displayName}</option>)}</select></label>
         {specUi && <ModelParamsForm
+          key={image.model} onConflictChange={setParamConflict}
           ui={specUi}
           values={image.params}
           disabled={busy}
@@ -167,7 +169,7 @@ function Inspector({
           formatLabel={formatImageFieldLabel}
           onChange={handleImageParamsChange}
         />}
-        <button className={css.run} disabled={!image.prompt.trim() || !actions.validParams(image.model, image.params)}>{t('run')}</button>
+        <button className={css.run} disabled={paramConflict || !image.prompt.trim() || !actions.validParams(image.model, image.params)}>{t('run')}</button>
       </fieldset>
       {image.mediaView.versions.length > 0 && <label>{t('versions')}
         <select disabled={busy} value={image.mediaView.selected?.taskId} onChange={event => {

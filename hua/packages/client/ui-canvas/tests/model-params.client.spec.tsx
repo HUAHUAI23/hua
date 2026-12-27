@@ -436,6 +436,64 @@ describe('GenerationComposer & video run/cancel', () => {
       source: { type: 'media_object' as const, mediaObjectId: newMediaObjectId() } }
   }
 
+  it.each(['keepPrompt', 'viewPrompt'])('resolves a layer count conflict after direct blur before generation with %s', async choice => {
+    const model: GenerationModelOption = {
+      ...seedreamImageModel,
+      key: ModelKeySchema.parse('image/volcengine/doubao-seedream-5-5-261028'),
+      displayName: 'Seedream 5.5',
+      ui: {
+        defaults: { layerDecomposition: false, maxImages: 30, textRecognition: false },
+        fields: [
+          { key: 'layerDecomposition', label: 'Layers', kind: 'boolean', section: 'basic' },
+          { key: 'maxImages', label: 'Max images', kind: 'integer', section: 'advanced', min: 2, max: 100 },
+          { key: 'textRecognition', label: 'Text recognition', kind: 'boolean', section: 'advanced' },
+        ],
+      },
+    }
+    const node = makeImageNode({ model: model.key })
+    const data = node.data
+    if (data.nodeType !== 'image_generation') throw new Error('Expected image fixture')
+    const mediaSlots = { inputImages: [mediaItem()] }
+    const onChangeNode = vi.fn<(next: CanvasNode['data']) => void>()
+    const run = vi.fn(async () => ({ id: 'layers' }))
+    const validateParams = vi.fn(() => ({ valid: true, missingKeys: [], invalidKeys: [] }))
+    const composer = (maxImages: number, textRecognition = false) => <GenerationComposer id={node.id}
+      node={{ ...node, data: { ...data, mediaSlots,
+        params: { layerDecomposition: true, maxImages, textRecognition } } }}
+      models={[model]} t={translate} onChangeNode={onChangeNode} urlFor={defaultMediaUrlFor}
+      flows={{ run, cancel: vi.fn() }} validateParams={validateParams} />
+    const view = render(composer(30))
+    const field = screen.getByLabelText<HTMLInputElement>('maxImages')
+    const button = screen.getByTestId<HTMLButtonElement>('node-run-button')
+    fireEvent.focus(field)
+    fireEvent.change(field, { target: { value: '8' } })
+    expect(onChangeNode.mock.lastCall?.[0]).toMatchObject({ params: { maxImages: 8 } })
+    view.rerender(composer(8))
+    expect(screen.queryByText(/newerParam/)).toBeNull()
+    view.rerender(composer(40, true))
+    fireEvent.blur(field)
+    expect(field.value).toBe('8')
+    expect(screen.getByText(/newerParam/).closest('[role=status]')?.textContent).toContain('40')
+    expect(button.disabled).toBe(true)
+    fireEvent.submit(button.closest('form')!)
+    expect(run).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(choice) }))
+    if (choice === 'keepPrompt') {
+      expect(onChangeNode).toHaveBeenLastCalledWith(expect.objectContaining({
+        params: { layerDecomposition: true, maxImages: 8, textRecognition: true },
+      }))
+      expect(button.disabled).toBe(true)
+      view.rerender(composer(8, true))
+    } else expect(onChangeNode).toHaveBeenCalledTimes(1)
+    const expected = choice === 'keepPrompt' ? 8 : 40
+    expect(field.value).toBe(String(expected))
+    expect(screen.queryByText(/newerParam/)).toBeNull()
+    expect(button.disabled).toBe(false)
+    fireEvent.click(button)
+    await waitFor(() => { expect(run).toHaveBeenCalledWith({ nodeId: node.id }) })
+    expect(validateParams).toHaveBeenLastCalledWith(model.key, { layerDecomposition: true, maxImages: expected, textRecognition: true })
+  })
+
   function expectBlocked(message: string) {
     expect(screen.getAllByText(message)).toHaveLength(2)
     const button = screen.getByTestId<HTMLButtonElement>('node-run-button')

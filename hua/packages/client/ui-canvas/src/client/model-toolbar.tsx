@@ -7,7 +7,7 @@ import {
 import type { GenerationModelOption, ModelFrameSelector, ModelParamField, ModelParamOption } from '../types.ts'
 import type { CanvasTranslate } from './node-registry.ts'
 import { frameSelectionPatch, readFrameSelection } from './frame-selection.ts'
-import { renderField, type ModelParamsFormProps } from './model-params-form.tsx'
+import { renderField, useParamDrafts, type ModelParamsFormProps } from './model-params-form.tsx'
 import { resolveFieldValue } from './model-params.ts'
 import css from './model-toolbar.module.css'
 
@@ -176,6 +176,7 @@ function durationField(field: ModelParamField, fixed: boolean, fallback: unknown
 /** Present each model's declared parameters once, with dependent options updated in the same edit. */
 export function ModelControls(props: Controls & { personGeneration?: string | undefined }) {
   const { ui, values, onChange, disabled = false, t } = props
+  const drafts = useParamDrafts(props)
   const mode = values.omniReferenceTaskType
   const layers = values.layerDecomposition === true
   const hasMaxImages = Object.hasOwn(ui.defaults, 'maxImages')
@@ -214,7 +215,7 @@ export function ModelControls(props: Controls & { personGeneration?: string | un
       }
       if (key === 'background' && next[key] === 'transparent') next.outputFormat = 'png'
       onChange(next)
-    }, key === 'personGeneration' && props.personGeneration
+    }, drafts.input, key === 'personGeneration' && props.personGeneration
       ? { allowed: props.personGeneration, automatic: t('automatic') }
       : undefined)
     if (current.section !== 'basic' || current.kind !== 'select') return input
@@ -232,6 +233,7 @@ export function ModelControls(props: Controls & { personGeneration?: string | un
   const rest = fields.filter(field => !first.includes(field))
   const advanced = rest.filter(field => field.section === 'advanced')
   return <>
+    {drafts.notices}
     <div className={css.basic} data-param-section="basic">
       {first.map(control)}
       {frame && <FramePicker {...props} frame={frame} />}

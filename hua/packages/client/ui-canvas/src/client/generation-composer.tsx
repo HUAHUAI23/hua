@@ -284,6 +284,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
     shown: string
   }>()
   const [focused, setFocused] = useState(false)
+  const [paramConflict, setParamConflict] = useState(false)
   const [conflict, setConflict] = useState(false)
   const changed = edit && edit.before !== data?.prompt && edit.stored !== data?.prompt
   if (edit && (edit.id !== id || (edit.names !== names && !focused && !conflict))) {
@@ -343,7 +344,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
     !busy && unknownRunKey && !runtime?.unknownConfirmed && confirmedUnknownKey !== unknownRunKey,
   )
   const mediaError = media.error ?? (readiness?.mediaIssue && t(readiness.mediaIssue))
-  const canRun = !conflict && !choices.length && !controlsDisabled && !blocked && (!cloud || Boolean(price.quote))
+  const canRun = !conflict && !paramConflict && !choices.length && !controlsDisabled && !blocked && (!cloud || Boolean(price.quote))
     && runStateReady && !isUnknownUnconfirmed && Boolean(flows) && (readiness?.canRun ?? false)
 
   const runtimeErrorMessage = runtime?.status === 'failed' || runtime?.error || runtime?.errorCode
@@ -581,7 +582,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
             t={t} onSelect={handleModelChange} />
           {selectedModel && <ModelControls key={selectedModel.key} ui={selectedModel.ui} values={data.params}
             personGeneration={videoMediaRules(data.mediaSlots, selectedModel.key, continuation).personGeneration}
-            disabled={controlsDisabled} t={t} onChange={handleParamsChange} />}
+            disabled={controlsDisabled} t={t} onChange={handleParamsChange} onConflictChange={setParamConflict} />}
           {props.sendToAgent && <button type="button" aria-label={t('sendToAgent')} title={t('sendToAgent')}
             data-action="reference-agent" onClick={props.sendToAgent}>@</button>}
           <div className={css.inspectorActions}>
