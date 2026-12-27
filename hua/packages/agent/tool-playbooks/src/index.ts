@@ -70,7 +70,7 @@ async function authorize(ctx: Context, exec: ToolExecution, access: PlaybookTool
   const answer = await approval.request({
     agent: exec.agent, toolName: exec.name, callId: exec.callId, signal: exec.signal,
     reason: `请确认本次工作台操作，付费授权不包含此决定。${reason}`,
-  })
+  }, exec.name === 'playbook_export_work' ? 'confirmation' : 'permission')
   if (answer !== 'allowed-once' || !isDeepStrictEqual(access, binding(ctx, exec))) {
     throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
   }
