@@ -122,7 +122,12 @@ export class DesktopUpdateCoordinator {
   /** Latest observable state; complete download identity remains main-process-owned. */
   get state(): DesktopUpdateState { return this.current }
 
-  /** Only an accepted manifest for the current channel can require an update. */
+  /** Signed metadata for the current optional release. */
+  get optionalRelease() {
+    return this.decision.kind === 'optional' ? this.decision.release : undefined
+  }
+
+  /** Whether the current signed policy requires an update. */
   get mandatory(): boolean { return this.decision.kind === 'mandatory' }
 
   /** The package owns the fallback URL independently of the remote manifest. */

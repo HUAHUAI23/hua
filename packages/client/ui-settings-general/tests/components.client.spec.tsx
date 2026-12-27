@@ -557,13 +557,19 @@ it('does not describe a saved selection that failed to apply as unsaved', () => 
 })
 
 
-it('offers only stable and develop before nightly is unlocked', () => {
+it('offers stable and nightly and asks before unlocking nightly', () => {
   const state = createSnapshotStore({ failed: false, state: { channel: 'stable' as const, unlocked: false, changing: false } })
   const select = vi.fn(async () => {})
   render(<DesktopChannelRow {...kit} t={t} useChannel={bindSnapshotSelector(state)} select={select} />)
   fireEvent.click(screen.getByRole('button', { name: 'Update channel' }))
   expect(screen.getByRole('menuitem', { name: 'Stable' })).toBeDefined()
-  expect(screen.queryByRole('menuitem', { name: 'Nightly' })).toBeNull()
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Development' }))
-  expect(select).toHaveBeenCalledExactlyOnceWith('develop')
+  expect(screen.queryByRole('menuitem', { name: 'Development' })).toBeNull()
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Nightly' }))
+  expect(select).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(select).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Update channel' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Nightly' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Switch to nightly' }))
+  expect(select).toHaveBeenCalledExactlyOnceWith('nightly', true)
 })

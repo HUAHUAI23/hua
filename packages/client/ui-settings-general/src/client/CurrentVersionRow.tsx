@@ -63,29 +63,43 @@ export function CurrentVersionRow({ t, useChannel, unlock }: CurrentVersionRowPr
         {t('general.currentVersion', { version })}
       </div>
       {canUnlock && (
-        <Modal
-          open={confirming}
-          tone="warning"
-          title={t('desktop.channel.unlock.title')}
-          description={t('desktop.channel.unlock.description')}
-          closeLabel={t('close')}
-          onClose={dismiss}
-          backdropBlur={false}
-          footer={(
-            <>
-              <Button variant="outline" data-modal-autofocus onClick={dismiss}>
-                {t('desktop.channel.unlock.cancel')}
-              </Button>
-              <Button
-                variant="primary"
-                onClick={confirmUnlock}
-              >
-                {t('desktop.channel.unlock.confirm')}
-              </Button>
-            </>
-          )}
-        />
+        <NightlyConfirmation t={t} confirming={confirming} dismiss={dismiss} confirmUnlock={confirmUnlock} />
       )}
     </>
+  )
+}
+
+/**
+ * @param props - Nightly channel warning and explicit user decision.
+ * @returns A confirmation with initial focus on Cancel.
+ */
+export function NightlyConfirmation({ t, confirming, dismiss, confirmUnlock }: PropsLocale<'settings'> & {
+  confirming: boolean
+  dismiss: () => void
+  confirmUnlock: () => void
+}) {
+  return (
+    <Modal
+      open={confirming}
+      tone="warning"
+      title={t('desktop.channel.unlock.title')}
+      description={t('desktop.channel.unlock.description')}
+      closeLabel={t('close')}
+      onClose={dismiss}
+      backdropBlur={false}
+      footer={(
+        <>
+          <Button variant="outline" data-modal-autofocus onClick={dismiss}>
+            {t('desktop.channel.unlock.cancel')}
+          </Button>
+          <Button
+            variant="primary"
+            onClick={confirmUnlock}
+          >
+            {t('desktop.channel.unlock.confirm')}
+          </Button>
+        </>
+      )}
+    />
   )
 }
