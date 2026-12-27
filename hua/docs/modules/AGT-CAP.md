@@ -116,7 +116,7 @@
 | `chains.cancel` | 已有工具 | `cancel_task` | 取消并保留用量 |
 | `chains.watch` | 纯显示状态 | — | 链进度与结束通知 |
 | `playbooks.list` | 已有工具 | `playbook_read` | 作品列表 |
-| `playbooks.read` | 已有工具 | `playbook_read` | 焦点、阶段与检查点 |
+| `playbooks.read` | 已有工具 | `playbook_read` | 焦点、阶段、检查点和历史候选 |
 | `playbooks.listModels` | 已有工具 | `playbook_read` | models 分页列出写作步骤可选的模型名称与标识 |
 | `playbooks.listMethods` | 已有工具 | `playbook_read` | 方法列表 |
 | `playbooks.method` | 已有工具 | `playbook_read` | 方法步骤与发送内容预览 |
@@ -131,10 +131,10 @@
 | `playbooks.update` | 已有工具 | `playbook_rename`、`playbook_archive`、`playbook_unarchive`、`playbook_episode_add`、`playbook_episode_rename`、`playbook_episode_delete`、`playbook_material_add`、`playbook_material_replace`、`playbook_material_rename`、`playbook_material_remove`、`playbook_material_select` | 校验修订后管理作品、分集、文字和附件资料，按步骤选择参考 |
 | `playbooks.removeScript` | 已有工具 | `playbook_delete` | 经作者确认删除作品，保留文档与画布内容 |
 | `playbooks.estimate` | 已有工具 | `playbook_run` | 写作前内部估算，#818 |
-| `playbooks.run` | 已有工具 | `playbook_run` | 启动单步写作 |
+| `playbooks.run` | 已有工具 | `playbook_run` | 启动单步写作，传 candidateRunId 与要求修改待审稿，可带手改正文。无要求则从头写 |
 | `playbooks.cancel` | 已有工具 | `cancel_task` | 请求取消 |
 | `playbooks.reconcile` | 已有工具 | `check_task` | 回执核对 |
-| `playbooks.decide` | 已有工具 | `playbook_decide` | 采纳或拒绝 |
+| `playbooks.decide` | 已有工具 | `playbook_decide` | 采纳、拒绝或取回历史候选 |
 | `playbooks.previewReopen` | 已有工具 | `playbook_continue`、`playbook_redo_step` | 确认前展示受影响的步骤和稿件 |
 | `playbooks.reopen` | 已有工具 | `playbook_continue`、`playbook_redo_step` | 按预览切换历史检查点 |
 | `playbooks.amend` | 已有工具 | `playbook_amend` | 确认手改稿 |
@@ -279,8 +279,8 @@
 | `playbook_material_remove` | 工作台 | 是 | `playbook_material_remove` | 移除资料后的作品修订，保留原文档 |
 | `playbook_material_select` | 工作台 | 是 | `playbook_material_select` | 指定步骤参考资料后的作品修订 |
 | `playbook_handoff` | 工作台 | 是 | `read_handoff` | 采纳版本与阻塞路径 |
-| `playbook_run` | 工作台 | 否 | `write_script`、`revise_script` | 按当前作品阶段写或改，返回作品的新版本与阶段 |
-| `playbook_decide` | 工作台 | 否 | `accept_draft`、`reject_draft` | 作者明确指示后分别返回检查点或拒绝结果 |
+| `playbook_run` | 工作台 | 否 | `write_script`、`revise_script` | 按当前阶段写作、修改待审稿或从头重写，返回运行 ID |
+| `playbook_decide` | 工作台 | 否 | `accept_draft`、`reject_draft` | 作者明确指示后采纳、拒绝或从候选历史取回 |
 | `playbook_revisions` | 工作台 | 是 | `playbook_revisions` | 稿件版本、作者、时间与逐处修改摘要 |
 | `playbook_rewrite_selection` | 工作台 | 是 | `playbook_rewrite_selection` | 预览并确认选区改写后返回新稿版本 |
 | `playbook_undo_change` | 工作台 | 是 | `playbook_undo_change` | 撤销指定修改的冲突或确认后的新版本 |

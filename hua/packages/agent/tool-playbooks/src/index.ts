@@ -82,12 +82,15 @@ async function authorize(ctx: Context, exec: ToolExecution, access: PlaybookTool
 const edit = { scriptId: text, expectedRevision: integer } as const
 const step = { ...edit, position: { ...position, required: true } } as const
 const runInput = {
-  ...step, authorRequest: { type: 'string', description: '只随本轮发送的写作要求。' },
+  ...step, authorRequest: { type: 'string', description: '本轮写作要求。' },
+  candidateRunId: { type: 'string', description: '替换待审稿时传当前运行 ID。带要求时在原稿上修改，不带要求时从头重写。' },
+  candidateText: { type: 'string', description: '仅在作者手改后随修改意见传入完整候选正文。' },
   requestId: { ...text, description: '非空幂等键。重做换新键，结果不明先核对。' },
 } as const
 
 function estimate(ctx: Context, args: InferArgs<typeof runInput>, exec: ToolExecution) {
   checkKeys(args, runInput)
+  if (args.candidateText !== undefined && !args.candidateRunId) throw new PlaybookError('HUA_PLY_MISSING_INPUT')
   if (!args.requestId.trim()) throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT')
   const access = binding(ctx, exec)
   const scriptId = brandString<ScriptId>(args.scriptId)
@@ -96,6 +99,9 @@ function estimate(ctx: Context, args: InferArgs<typeof runInput>, exec: ToolExec
     scoped(access.scope, ctx.playbooks.read(scriptId, location))
     return ctx.playbooks.estimate({
       scriptId, expectedRevision: args.expectedRevision, ...location,
+      ...(args.candidateRunId !== undefined && { candidate: {
+        runId: brandString<RunId>(args.candidateRunId), ...(args.candidateText !== undefined && { text: args.candidateText }),
+      } }),
       ...(args.authorRequest !== undefined && { authorRequest: args.authorRequest }),
     })
   }, undefined, exec.agent ? { owner: exec.agent } : undefined)
@@ -144,7 +150,7 @@ function register(ctx: Context): void {
     ctx.effect(() => ctx.huaTools.register(entry), tool)
   }
 
-  instant('playbook_read', '用 models 查看步骤可选模型。读方法（含内置 builtin）或作品列表、方法步骤、作品当前状态，或按位置读检查点历史、分集、作品资料（materials）与过期依据。按用户要求传 prompt 和 position 预览步骤发送内容。续页传回 next 中的字段。候选在工作台查看，正文用 doc_read。', 'read', read,
+  instant('playbook_read', '用 models 查看步骤可选模型。读方法（含内置 builtin）或作品列表、方法步骤、作品当前状态，或按位置读检查点历史、分集、作品资料（materials）与过期依据。按用户要求传 prompt 和 position 预览步骤发送内容。续页传回 next 中的字段。candidates 按位置列出可取回的历史候选，正文用 doc_read。', 'read', read,
     (args, scope) => lookup(ctx.playbooks, scope, args))
 
   instant('playbook_publish', '发布新的不可变写作方法，返回方法 ID 和阶段摘要。步骤只能引用先前的输出。', 'draft', publish,
@@ -297,7 +303,7 @@ function register(ctx: Context): void {
     })
   const quotes = new WeakMap<ToolExecution, ReturnType<typeof estimate>>()
   const run = defineHuaTool({
-    name: 'playbook_run', description: '启动单步后台写作，返回运行与 job ID。用 check_task 核对。按方法确认方式采纳，勿自动重试。',
+    name: 'playbook_run', description: '启动单步后台写作，返回运行与 job ID。待审稿修改传 candidateRunId 和 authorRequest，无需先拒绝。用 check_task 核对。按方法确认方式采纳，勿自动重试。',
     parameters: runInput, output: output('playbook_run'),
     hua: {
       kind: 'job', sideEffect: 'model', requires: ['canvas', 'playbooks'],
@@ -367,18 +373,26 @@ function register(ctx: Context): void {
     }
   })
 
-  instant('playbook_decide', '仅按作者明确指示采纳或拒绝待审候选，单独确认。', 'draft',
-    { ...edit, runId: text, action: { ...text, enum: ['adopt', 'reject'] } }, (args, scope) => {
+  instant('playbook_decide', '仅按作者明确指示采纳、拒绝待审候选，或用 restoreRunId 取回同一修订的历史候选，单独确认。', 'draft',
+    { ...edit, runId: text, action: { ...text, enum: ['adopt', 'reject', 'restore'] }, restoreRunId: { type: 'string' } }, (args, scope) => {
       const scriptId = brandString<ScriptId>(args.scriptId)
       const runId = brandString<RunId>(args.runId)
       scoped(scope, ctx.playbooks.read(scriptId))
+      if (args.action === 'restore') {
+        if (!args.restoreRunId) throw new PlaybookError('HUA_PLY_MISSING_INPUT')
+        const restore = brandString<RunId>(args.restoreRunId)
+        const work = ctx.playbooks.decide({ scriptId, expectedRevision: args.expectedRevision }, runId, { restore })
+        return { status: 'restored', scriptId, runId: restore, revision: work.revision, position: { ...work.focus } }
+      }
       const work = ctx.playbooks.decide({ scriptId, expectedRevision: args.expectedRevision }, runId, args.action)
       const cp = work.checkpoints.find(item => item.kind === 'adopt' && item.runId === runId)
       return {
         status: args.action === 'adopt' ? 'adopted' : 'rejected', scriptId, runId, revision: work.revision,
         position: { ...work.focus }, ...(cp && receipt(cp)),
       }
-    }, args => `${args.action === 'adopt' ? '采纳' : '拒绝'}候选 ${args.runId}，作品 ${args.scriptId} r${args.expectedRevision}。`)
+    }, args => args.action === 'restore'
+      ? `用历史候选 ${args.restoreRunId ?? ''} 替换当前候选 ${args.runId}，作品 ${args.scriptId} r${args.expectedRevision}。`
+      : `${args.action === 'adopt' ? '采纳' : '拒绝'}候选 ${args.runId}，作品 ${args.scriptId} r${args.expectedRevision}。`)
 
   instant('playbook_revisions', '查看指定步骤稿件的修改记录，按版本查看逐处修改的序号和摘要。draft 传当前稿版本，全文用 doc_read。', 'read',
     revisions, (args, scope) => listRevisions(ctx, scope, args))
