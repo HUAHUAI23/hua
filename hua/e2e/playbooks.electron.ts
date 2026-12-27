@@ -9,6 +9,7 @@ const prompts = {
   publish: '发布逐集写作方法',
   reset: '恢复内置默认写作方法',
   read: '查看作品当前进度',
+  replace: '把渡口设定改成两盏红灯',
   run: '续写第二集',
   chain: '归纳画面风格',
 } as const
@@ -17,6 +18,7 @@ const title = '雨夜灯塔'
 const scripts = ['第一场 雾港 夜\n林岚提灯踏上栈桥，从船夫手里接过密信。', '第一场 栈桥 夜\n渡船失联，林岚望着远处的船灯。'] as const
 const stage = 'drafts'
 const step = 'write'
+const materialsName = /^(Materials and settings|资料与设定)$/
 
 interface ToolResult { readonly text: string; readonly failed: boolean }
 
@@ -26,7 +28,7 @@ function resultText(block: ScriptedMessageBlock): string {
 }
 
 /** 对话请求按最后一条作者指令回放工具调用，写作请求按方法指令回放正文。 */
-function scriptedModel(target: () => { readonly scriptId: string; readonly revision: number }) {
+function scriptedModel(target: () => { readonly scriptId: string; readonly revision: number; readonly materialId?: string }) {
   const tools = new Map<keyof typeof prompts, ToolResult>()
   const writes: string[] = []
   function call(prompt: keyof typeof prompts): ScriptedLlmReply {
@@ -48,7 +50,11 @@ function scriptedModel(target: () => { readonly scriptId: string; readonly revis
         name: 'set_style', input: { description: '雨夜冷色调水墨风' },
       }
     }
-    const { scriptId, revision } = target()
+    const { scriptId, revision, materialId } = target()
+    if (prompt === 'replace') return {
+      name: 'playbook_material_replace',
+      input: { scriptId, expectedRevision: revision, target: { documentId: materialId, version: 1 }, text: '两盏红灯' },
+    }
     if (prompt === 'read') return { name: 'playbook_read', input: { view: 'script', id: scriptId, position: { stageId: stage, stepId: step, episode: 1 } } }
     return {
       name: 'playbook_run',
@@ -115,7 +121,7 @@ function workbench(app: App, model: ReturnType<typeof scriptedModel>) {
     return conversation
   }
   /** 原文由作者在文档面板创建，方法由 Agent 发布，作品在工作台新建。 */
-  const createScript = async () => {
+  const createScript = async (episodes = 2) => {
     await app.resizeWindow(1440, 900)
     await app.openCanvas()
     await panel(/^(Documents|文档)$/)
@@ -153,6 +159,7 @@ function workbench(app: App, model: ReturnType<typeof scriptedModel>) {
     await form.getByRole('button', { name: /逐集写作/ }).click()
     await expect(picker).toContainText('逐集写作')
     await expect(form.getByTestId('create-script-episode-count')).toHaveValue('2')
+    if (episodes !== 2) await form.getByTestId('create-script-episode-count').fill(String(episodes))
     await form.getByRole('button', { name: /^(Create work|新建作品)$/ }).click()
     await expect(app.page.getByTestId('script-detail-title')).toHaveText(title)
   }
@@ -318,7 +325,6 @@ test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进�
     await primary(/^(Next stage: |进入下一阶段：)/).click()
     await expect(stage(1)).toHaveAttribute('aria-current', 'step')
     await expect(primary(/^(Start writing: |开始写作：)/)).toBeEnabled()
-    const materialsName = /^(Materials and settings|资料与设定)$/
     await button(materialsName).click()
     const materials = page.getByRole('dialog', { name: materialsName })
     await expect(materials).toBeVisible()
@@ -404,6 +410,52 @@ test('从空白新建不分集的文案方法，写出初稿并改写定稿', as
       requests.push(text)
       return drafts[requests.length - 1] ?? options.defaultReply
     }),
+  })
+})
+
+test('助手替换资料后，打开的已采纳稿件显示依据版本变化并保留原文', async () => {
+  test.setTimeout(180_000)
+  let target = { scriptId: '', revision: 0, materialId: '' }
+  const model = scriptedModel(() => target)
+  await withApp(async app => {
+    const { page } = app
+    const { createScript, button, primary, candidate, send } = workbench(app, model)
+    await createScript(1)
+    await button(materialsName).click()
+    const materials = page.getByRole('dialog', { name: materialsName })
+    await materials.getByRole('textbox', { name: /^(Material name|资料名称)$/ }).fill('渡口')
+    await materials.getByRole('textbox', { name: /^(Content|资料正文)$/ }).fill('一盏蓝灯')
+    await materials.getByRole('button', { name: /^(Add material|添加资料)$/ }).click()
+    const checkbox = materials.getByRole('checkbox', { name: '渡口' })
+    await checkbox.click()
+    await expect(checkbox).toBeChecked()
+    await page.keyboard.press('Escape')
+    await expect(materials).toHaveCount(0)
+
+    await primary(/^(Start writing: |开始写作：)剧本$/).click()
+    await expect(candidate()).toContainText('从船夫手里接过密信')
+    await primary(/^(Confirm and finish|确认，完成)/).click()
+    const adopted = candidate().getByText(/^(Adopted|已采用) v1$/)
+    await expect(adopted).toBeVisible()
+    await expect(candidate().getByRole('tab', { name: /^(Sources|依据)$/ })).toBeVisible()
+    const db = new DatabaseSync(join(app.home, 'hua.db'), { readOnly: true })
+    try {
+      target = db.prepare(`SELECT id AS scriptId, revision, json_extract(supplements_json, '$[0].documentId') AS materialId
+        FROM scripts`).get() as typeof target
+    } finally {
+      db.close()
+    }
+    await send(prompts.replace)
+    await expect.poll(() => model.tools.get('replace')?.failed).toBe(false)
+    expect(JSON.parse(model.tools.get('replace')!.text)).toMatchObject({ revision: target.revision, version: 2 })
+    await candidate().getByRole('tab', { name: /^(Sources|依据) · 1$/ }).click()
+    await expect(candidate().getByRole('button', { name: /渡口 · v1 → v2/ })).toBeVisible()
+    await candidate().getByRole('tab', { name: /^(Text|正文)$/ }).click()
+    await expect(adopted).toBeVisible()
+    await expect(candidate().locator('[contenteditable="true"]')).toHaveText(scripts[0], { useInnerText: true })
+    expect(model.writes).toHaveLength(1)
+  }, {
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => model.reply(blocks, options.defaultReply)),
   })
 })
 

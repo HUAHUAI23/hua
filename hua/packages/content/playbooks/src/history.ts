@@ -32,11 +32,13 @@ type Reference = Material | Checkpoint
  * @param docs - 与工作台共用的 DOC 服务。
  * @param scope - 已获授权的作品作用域。
  * @param source - 原文起点，后续写作可使用其新版本。
+ * @param supplements - 作品资料，移除后旧稿仍保留读取版本。
  * @param cache - 只读视图在数据库未变时复用的依据。
  * @returns 有效位置、受影响的实际版本及缺失或循环导致的阻塞。
  */
 export function inspectHistory(
   slots: readonly Slot[], docs: Pick<Documents, 'list' | 'read'>, scope: DocumentScope, source: BasisRef, cache?: BasisCache,
+  supplements: ReadonlySet<BasisRef['documentId']> = new Set(),
 ) {
   const versions = new Map(docs.list(scope).map(d => [d.id, d.currentVersion]))
   const index = new Map(slots.flatMap(slot => slot.history.map(cp => [cp.id, { slot, cp }] as const)))
@@ -92,7 +94,9 @@ export function inspectHistory(
       }
       const version = versions.get(input.documentId)
       if (!input.position) {
-        if (input.documentId !== source.documentId || !read(input)) diffs.set(key(input), change(input, null))
+        if (input.documentId !== source.documentId && !supplements.has(input.documentId)) {
+          diffs.set(key(input), { ...change(input, null), removedMaterial: true })
+        } else if (!read(input)) diffs.set(key(input), change(input, null))
         else if (version !== input.version) diffs.set(key(input), change(input, version ?? null))
         continue
       }
@@ -120,7 +124,7 @@ export function inspectHistory(
     if (!saved) continue
     const diffs = trace(saved)
     if (!diffs.length && !(saved.kind === 'reopen' && saved.mode === 'redo')) valid.add(slot)
-    if (diffs.some(diff => diff.currentVersion === null && !diff.deletedEpisode)) blocked.add(slot)
+    if (diffs.some(diff => diff.currentVersion === null && !diff.deletedEpisode && !diff.removedMaterial)) blocked.add(slot)
     changes.set(slot, diffs)
   }
   return { versions, valid, changes, blocked, trace }

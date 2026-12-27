@@ -1,5 +1,5 @@
 /** Focused checkpoint inputs and transitive differences supplied by the Host. */
-import type { BasisStaleness, DocumentContent } from '@hua/documents/types'
+import type { BasisRef, BasisStaleness, DocumentContent } from '@hua/documents/types'
 import type { Position, ScriptView } from '@hua/playbooks/types'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import styles from './playbooks.module.css'
@@ -25,9 +25,10 @@ export function locationLabel(view: ScriptView, position: Position | null, t: Tr
  * @param props - Focused view and navigation to its upstream positions or source.
  * @returns Exact recorded versions and the first changed input in method order.
  */
-export function BasisPath({ view, pending, navigate, t }: {
+export function BasisPath({ view, pending, navigate, openMaterial, t }: {
   pending: { current: DocumentContent, basis: BasisStaleness | undefined } | undefined
   view: ScriptView
+  openMaterial: (id: BasisRef['documentId']) => void
   navigate: (position: Position | null) => void
   t: TranslateFn
 }) {
@@ -38,6 +39,14 @@ export function BasisPath({ view, pending, navigate, t }: {
   const location = (id: string) => {
     const input = saved?.inputs.find(item => item.documentId === id)
     return { position: input?.position ?? null, deletedEpisode: Boolean(input && 'deletedEpisode' in input) }
+  }
+  const label = (id: string, position: Position | null) =>
+    !position && id !== view.source.documentId
+      ? view.supplements?.find(item => item.documentId === id)?.title ?? t('supplementRemoved')
+      : locationLabel(view, position, t)
+  function open(id: BasisRef['documentId'], position: Position | null) {
+    if (!position && id !== view.source.documentId) openMaterial(id)
+    else navigate(position)
   }
   const direct = pending?.basis?.changes.map(change => ({ ...change, ...location(change.documentId) })) ?? []
   const changes = [...direct, ...view.changes.filter(change => !direct.some(input =>
@@ -52,9 +61,9 @@ export function BasisPath({ view, pending, navigate, t }: {
       </p>
       {changes.map((change, index) => (
         <button type="button" key={JSON.stringify([change.documentId, change.version, change.position])}
-          className={styles.detailStepButton} disabled={change.deletedEpisode} onClick={() => { navigate(change.position) }}>
+          className={styles.detailStepButton} disabled={change.deletedEpisode} onClick={() => { open(change.documentId, change.position) }}>
           {index === 0 && <strong>{t('firstChanged')} · </strong>}
-          {change.deletedEpisode ? t('basisDeletedEpisode') : locationLabel(view, change.position, t)} · v{change.version} → {change.currentVersion === null ? t('unavailable') : `v${change.currentVersion}`}
+          {change.deletedEpisode ? t('basisDeletedEpisode') : label(change.documentId, change.position)} · v{change.version} → {change.currentVersion === null ? t('unavailable') : `v${change.currentVersion}`}
         </button>
       ))}
     </>}
@@ -79,12 +88,12 @@ export function BasisPath({ view, pending, navigate, t }: {
     </>}
   </>
 
-  function basisButton({ documentId, version }: { documentId: string, version: number }) {
+  function basisButton({ documentId, version }: BasisRef) {
     const { position, deletedEpisode } = location(documentId)
     return (
       <button type="button" key={documentId} className={styles.detailStepButton} disabled={deletedEpisode}
-        onClick={() => { navigate(position) }}>
-        {deletedEpisode ? t('basisDeletedEpisode') : locationLabel(view, position, t)} · v{version}
+        onClick={() => { open(documentId, position) }}>
+        {deletedEpisode ? t('basisDeletedEpisode') : label(documentId, position)} · v{version}
       </button>
     )
   }

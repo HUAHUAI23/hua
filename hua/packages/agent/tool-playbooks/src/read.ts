@@ -14,7 +14,7 @@ export const builtinLanguage = {
 
 export const read = {
   language: builtinLanguage,
-  view: { ...text, enum: ['methods', 'scripts', 'method', 'prompt', 'script', 'history', 'episodes', 'changes'] },
+  view: { ...text, enum: ['methods', 'scripts', 'method', 'prompt', 'script', 'history', 'episodes', 'changes', 'materials'] },
   id: { type: 'string', description: '列表以外必填，method 和 prompt 传方法 ID，其余传作品 ID。' },
   position,
   limit: { type: 'integer', description: '每页 1–20 条，默认 2。' },
@@ -168,6 +168,7 @@ export function lookup(service: Playbooks, scope: DocumentScope, args: InferArgs
     status: view, scriptId: work.id, revision: work.revision,
     ...(view !== 'episodes' && { position: { ...work.focus } }),
   }
+  if (view === 'materials') return { ...key, ...page((work.supplements ?? []).map(item => ({ ...item })), offset, limit) }
   if (view === 'episodes') return { ...key, ...page(work.episodes.map(e => ({ ...e })), offset, limit) }
   if (view === 'changes') return { ...key, ...page(work.changes.map(c => ({ ...c, position: c.position && { ...c.position } })), offset, limit) }
   return { ...key, ...page(work.checkpoints.map(cp => ({ ...receipt(cp), seq: cp.seq, kind: cp.kind })), offset, limit) }

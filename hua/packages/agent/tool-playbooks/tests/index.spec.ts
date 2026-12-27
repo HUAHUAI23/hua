@@ -137,7 +137,10 @@ it('工作台写作无需审批，超预算和伪造许可不派发', async () =
     ['playbook_delete_method', 'instant', 'draft'], ['playbook_episode_add', 'instant', 'draft'],
     ['playbook_episode_delete', 'instant', 'draft'], ['playbook_episode_rename', 'instant', 'draft'],
     ['playbook_export', 'instant', 'read'], ['playbook_export_work', 'instant', 'draft'], ['playbook_handoff', 'instant', 'read'],
-    ['playbook_import', 'instant', 'draft'], ['playbook_publish', 'instant', 'draft'],
+    ['playbook_import', 'instant', 'draft'],
+    ['playbook_material_add', 'instant', 'draft'], ['playbook_material_remove', 'instant', 'draft'],
+    ['playbook_material_rename', 'instant', 'draft'], ['playbook_material_replace', 'instant', 'draft'],
+    ['playbook_material_select', 'instant', 'draft'], ['playbook_publish', 'instant', 'draft'],
     ['playbook_read', 'instant', 'read'], ['playbook_redo_change', 'instant', 'draft'],
     ['playbook_redo_step', 'instant', 'draft'], ['playbook_rename', 'instant', 'draft'],
     ['playbook_rename_method', 'instant', 'draft'], ['playbook_revisions', 'instant', 'read'],
@@ -443,4 +446,25 @@ it('完全权限下仍询问缺稿，拒绝不写文件，同意只导出已采�
   expect(await invoke('export_work', { scriptId, path })).toMatchObject({ value: { status: 'exported', warnings: [warning] } })
   expect(prompts).toEqual([prompts[0], prompts[0]])
   expect(await readFile(join(home, path), 'utf8')).toBe('# 海上\n\n## 初稿\n\n### 第 1 集 · 相遇\n\nPRIVATE-DRAFT\n')
+})
+
+it('助手管理作品资料和当前步骤选择，回执带版本但不带正文', async () => {
+  const { invoke, create, service, documents } = await host()
+  const { scriptId, step } = await create()
+  const edit = { scriptId, expectedRevision: 1 }
+  const added = await invoke('material_add', { ...edit, title: '港口', text: '旧码头' })
+  const { documentId, version } = service.read(scriptId).supplements![0]!
+  expect(added.value).toMatchObject({ documentId, version, revision: 2 })
+  expect(documents.read(documentId).author).toBe('agent')
+  expect((await invoke('material_rename', { ...edit, expectedRevision: 2, documentId, title: '渡口' })).value).toMatchObject({ revision: 3 })
+  expect((await invoke('material_select', { ...step, expectedRevision: 3, documentIds: [documentId] })).value).toMatchObject({ revision: 4 })
+  const read = await invoke('read', { view: 'materials', id: scriptId, position: step.position })
+  expect(read.value).toMatchObject({ items: [{ documentId, version, title: '渡口', selected: true }] })
+  expect(JSON.stringify(read.content)).not.toContain('旧码头')
+  const replace = { scriptId, expectedRevision: 4, target: { documentId, version }, text: '新码头' }
+  expect(await invoke('material_replace', { ...replace, fileName: 'image.png' })).toMatchObject({ isError: true })
+  expect((await invoke('material_replace', replace)).value).toMatchObject({ documentId, version: 2 })
+  expect((await invoke('material_remove', { ...edit, expectedRevision: 4, documentId })).value).toMatchObject({ revision: 5 })
+  expect(service.read(scriptId).supplements).toEqual([])
+  expect(documents.read(documentId).content).toBe('新码头')
 })
