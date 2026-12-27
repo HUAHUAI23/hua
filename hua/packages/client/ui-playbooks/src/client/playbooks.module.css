@@ -1143,8 +1143,6 @@
 
 .editor .editorContent[hidden] { display: none; }
 .modulePanel { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
-.modulePanel > label { display: grid; gap: 6px; }
-.modulePanel select { max-width: 100%; color: inherit; background: var(--dsw-alias-bg-base); }
 .modulePanel p { margin: 0; color: var(--dsw-alias-label-secondary); }
 .modulePanel article textarea { max-height: 240px; overflow-y: auto; }
 .moduleWarning {

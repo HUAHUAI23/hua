@@ -1,6 +1,6 @@
 /** 详情和导入确认展示同一份方法内容。 */
 import { useState } from 'react'
-import { PromptModuleList, PromptPreview } from '@hua/ui-kit/client'
+import { Field, PromptModuleList, PromptPreview, Select } from '@hua/ui-kit/client'
 import { previewStep } from '@hua/playbooks/types'
 import type { MethodDefinition } from '@hua/playbooks/types'
 import { formatMessage, type TranslateFn } from './locales.ts'
@@ -39,11 +39,10 @@ export function MethodPreview({ method, t }: { method: MethodDefinition; t: Tran
       </li>)}
     </ol>
     <div className={styles.modulePanel}>
-      {current && <label>{t('moduleStep')}
-        <select value={current.step.id} onChange={e => { setSelected(e.target.value) }}>
-          {positions.map(({ step, stage }) => <option key={step.id} value={step.id}>{stage.title} / {step.title}</option>)}
-        </select>
-      </label>}
+      {current && <Field label={t('moduleStep')}>
+        <Select value={current.step.id} onChange={setSelected}
+          options={positions.map(({ step, stage }) => ({ value: step.id, label: `${stage.title} / ${step.title}` }))} />
+      </Field>}
       <PromptPreview t={t} count={modules.length} preview={preview} onPreview={setPreview}
         text={preview && current ? previewStep(method, current.stage, current.step) : t('addStep')}>
         <PromptModuleList modules={modules.map(item => ({ ...item, id: item.key, content: item.body }))} t={t} />

@@ -305,6 +305,14 @@ describe('PlaybooksWorkspace real theme browser acceptance', () => {
         expect(libraryText).not.toContain('只读')
         await page.click('button[aria-label="查看短剧创作"]')
         await page.waitForSelector('[data-testid="method-snapshot-detail"]')
+        await page.click('[data-testid="method-snapshot-detail"] button:text-is("完整预览")')
+        const previewText = () => page.evaluate(() => document.querySelector('[data-testid="method-snapshot-detail"] pre')?.textContent)
+        const firstPreview = await previewText()
+        expect(firstPreview).toBeTruthy()
+        await page.click('[data-testid="method-snapshot-detail"] button[aria-haspopup="menu"]')
+        await page.click('[role="menuitem"]:visible >> nth=1')
+        expect(await previewText()).toBeTruthy()
+        expect(await previewText()).not.toBe(firstPreview)
         await page.click('[data-testid="method-snapshot-detail"] button:has-text("编辑")')
         const row = '[role="dialog"] [data-stage]:visible [data-step]'
         await page.waitForSelector(row)
@@ -377,5 +385,5 @@ describe('PlaybooksWorkspace real theme browser acceptance', () => {
       await browser.close()
       await server.close()
     }
-  }, process.env.MODULE_SCREENSHOTS ? 60_000 : 30_000)
+  }, 60_000)
 })
