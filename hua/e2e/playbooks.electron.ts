@@ -114,6 +114,7 @@ function workbench(app: App, model: ReturnType<typeof scriptedModel>) {
   }
   const send = async (text: string) => {
     const composer = app.page.getByTestId('playbooks-conversation-pane').getByRole('textbox')
+    // The submission echo can appear before the Host accepts the draft and unlocks the editor.
     await expect(composer).toHaveAttribute('contenteditable', 'true')
     await composer.fill(text)
     await composer.press('Enter')
@@ -502,6 +503,12 @@ test('文字创作只用会话输入框，开始写作带入草稿，发送修�
     const composer = pane.getByRole('textbox')
     await onlyComposer()
     await expect(composer).toHaveAccessibleName(/创作要求|Share ideas/)
+    await expect(composer).toBeEditable()
+    await expect(pane.getByRole('button', { name: /添加文件或调用指令|Add files or run commands/ })).toBeEnabled()
+    await expect(pane.getByRole('button', { name: /^(发送消息|Send message)$/ })).toBeDisabled()
+    // The shared editor grows with the draft instead of reserving three empty rows.
+    await composer.fill('第一行\n第二行\n第三行')
+    await expect.poll(() => composer.evaluate(input => input.clientHeight)).toBeGreaterThan(50)
     await composer.fill(note)
     await primary(/^(Start writing: |开始写作：)剧本$/).click()
     await expect(candidate()).toContainText('从船夫手里接过密信')
