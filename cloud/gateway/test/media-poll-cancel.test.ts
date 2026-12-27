@@ -1115,3 +1115,14 @@ live('takes over verified outputs without polling again and charges once despite
       SELECT delta::text FROM billing.billing_transactions WHERE type = 'settle' AND ref_id = ${task.id}`)
     expect(charges.map(row => row.delta)).toEqual(['-7'])
   }))
+
+live('a fresh running receipt takes a task out of reconciliation before the next hold patrol', () =>
+  withMediaHarness(async ({ addChannel, submitTask, db, instances, makeDueNow, readTaskRow, readCredits }) => {
+    await addChannel('https://ark.example/v3', 'channel-secret')
+    const task = await submitTask(0)
+    await db.execute(sql`UPDATE gateway.gateway_tasks SET status = 'reconciling' WHERE id = ${task.id}`)
+    await makeDueNow(task.id)
+    expect(await instances[0]!.worker.advance()).toBe(1)
+    expect(await readTaskRow(task.id)).toMatchObject({ status: 'running', lease_until: null })
+    expect(await readCredits()).toEqual({ balance: '1000', held: '7' })
+  }))

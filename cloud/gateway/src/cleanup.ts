@@ -8,7 +8,7 @@ import { temporaryUploadKey } from './media/inputs.ts'
 import type { TemporaryStorage } from './media/storage.ts'
 
 /** Retention of call and task metadata. Accounting entries belong to CLD-API and are not touched. */
-const METADATA_RETENTION = '18 months'
+export const METADATA_RETENTION = '18 months'
 
 /** Timing of one cleanup process. */
 export type CleanupLimits = {
