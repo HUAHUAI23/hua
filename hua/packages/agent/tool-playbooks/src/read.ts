@@ -96,6 +96,7 @@ function summary(work: ScriptView) {
     && active.position.episode === work.focus.episode
   return {
     status: 'script', scriptId: work.id, revision: work.revision, position: { ...work.focus }, actions: [...work.actions],
+    ...(work.creativeNotes && { creativeNotes: work.creativeNotes }),
     ...(latest && receipt(latest)),
     ...(here ? running(active) : active && { activeRunId: active.id }),
     ...(work.waiting.length && { waiting: work.waiting.slice(0, 2).map(p => ({ ...p })) }),

@@ -248,6 +248,11 @@ export function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) 
     execute,
     playbooks,
     settle,
+    announceChange: async (event: Extract<PlaybookWatchFrame, { kind: 'changed' }>['event']) => {
+      version += 1
+      frame = { kind: 'changed', epoch: 'test', sequence: version, event }
+      await act(async () => { for (const wake of [...waiting]) wake() })
+    },
     publishMethod,
     actions,
     openCanvas,

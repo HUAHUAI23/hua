@@ -12,7 +12,7 @@ interface BrowserPage {
   waitForSelector(selector: string, options?: { timeout?: number }): Promise<unknown>
   locator(selector: string): { screenshot(options: { path: string }): Promise<Buffer> }
   hover(selector: string): Promise<void>
-  click(selector: string): Promise<void>
+  fill(selector: string, text: string): Promise<void>
   screenshot(options: { path: string; animations?: 'disabled'; fullPage?: boolean }): Promise<Buffer>
   evaluate<R, A = void>(fn: (arg: A) => R, arg?: A): Promise<R>
   click(selector: string): Promise<void>
@@ -110,6 +110,8 @@ const documentId = uuidv7()
 const source = { documentId: uuidv7(), version: 1 }
 const checkpoint = { id: uuidv7(), kind: 'adopt', seq: 1, position: focus, documentId, version: 1, runId: uuidv7(), inputs: [] }
 const result = '大雨封港的那一晚，末班渡轮载来了一位故人。\\n\\n灯塔守夜人林澈在码头认出了失踪多年的妹妹。她递过一封写给十年前的信，信封上的邮戳却是明天。'
+let creativeNotes = ''
+let revision = 3
 const actions = {
   listStoryAssets: async () => [
     { type: 'character', name: '林澈', description: '守夜人，十年来每晚都去码头等最后一班船。', refKey: 'c1' },
@@ -161,8 +163,14 @@ const actions = {
     nextCursor: null,
   }),
   ensureMainSession: async () => ({ sessionId: 'session' }),
+  updateScript: async (edit, change) => {
+    if (edit.expectedRevision !== revision || change.kind !== 'setCreativeNotes') throw new Error('Unexpected edit')
+    creativeNotes = change.text.trim()
+    revision++
+    return actions.readScript()
+  },
   readScript: async () => ({
-    ...(await actions.listScripts()).items[0], method, focus, source, checkpoints: [checkpoint],
+    ...(await actions.listScripts()).items[0], method, focus, source, checkpoints: [checkpoint], creativeNotes, revision,
     stages: method.stages.map((item, i) => ({
       stageId: item.id, total: item.steps.length, completed: i ? 0 : 2, locked: i > 0, redo: false, batch: null,
       resume: focus, steps: item.steps.map((step, j) => ({
@@ -313,6 +321,18 @@ describe('PlaybooksWorkspace real theme browser acceptance', () => {
               && [...document.querySelectorAll('button')].some(button => button.textContent === '发送修改意见' && button.disabled)
           })).toBe(true)
           await captureWriting('text')
+          const notes = '保持克制的语气，用动作表达情绪。每集不超过 800 字，避免旁白。'
+          await page.click('button[aria-label="剧本创作备注"]')
+          await page.fill('[data-testid="creative-notes"] textarea', notes)
+          await page.waitForSelector('[data-testid="creative-notes"] [role="status"]:text-is("已自动保存")')
+          await captureWriting('notes')
+          await page.click('[role="dialog"] button[aria-label="关闭"]')
+          await page.click('button[aria-label="剧本创作备注"]')
+          await page.click('[role="dialog"] button:text-is("预览")')
+          await page.waitForSelector('[role="dialog"] details[open] summary:has-text("本次内容")')
+          expect(await page.evaluate(() => document.querySelector('[role="dialog"] details[open] pre')?.textContent)).toContain(notes)
+          await captureWriting('notes-preview')
+          await page.click('[role="dialog"] button[aria-label="关闭"]')
           await page.click('button[aria-label="重置字号"]')
           await page.click('[role="tab"][aria-label="版本"]')
           await page.waitForSelector('text=运行编号')
