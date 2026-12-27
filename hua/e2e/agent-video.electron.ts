@@ -277,9 +277,17 @@ test('普通新会话生图、修改并生成视频，全程保留对话页面',
   })
   await withApp(async app => {
     const { page, providerReplay } = app
-    await page.getByRole('button', { name: /^(新建会话|New session)$/ }).first().click()
+    await app.resizeWindow(1440, 900)
     const input = page.locator('[data-composer-input][contenteditable="true"]')
-    await expect(input).toBeVisible()
+    await expect(page.getByRole('treeitem').first()).toBeVisible()
+    const settings = page.getByRole('dialog')
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    await button('Settings').click()
+    await settings.getByRole('button', { name: 'General', exact: true }).click()
+    await settings.getByRole('button', { name: 'English', exact: true }).click()
+    await page.getByRole('menuitem', { name: '中文' }).click()
+    await page.keyboard.press('Escape')
+    await button('新建会话').last().click()
     const surface = page.locator('[data-canvas-surface="true"]')
     for (const [prompt, count, reply] of [[draw, 1, imageDone], [edit, 2, videoDone]] as const) {
       await input.fill(prompt)
@@ -290,6 +298,13 @@ test('普通新会话生图、修改并生成视频，全程保留对话页面',
         await app.approveSpend()
       }
       await expect(page.getByText(reply, { exact: true }).first()).toBeVisible()
+      const images = page.locator('[data-card-kind="image"] figure img')
+      await expect(images).toHaveCount(count)
+      const result = count === 1 ? images.first() : page.locator('[data-card-kind="video"] figure video')
+      await expect(result).toBeVisible()
+      await result.scrollIntoViewIfNeeded()
+      await expect.poll(() => result.evaluate(el => el.clientWidth)).toBeGreaterThan(280)
+      await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`result-${count}.png`) })
       await expect(surface).toHaveCount(0)
     }
     expect(history.filter(call => call.name !== 'check_task').map(call => call.name)).toEqual([

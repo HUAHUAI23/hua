@@ -269,7 +269,7 @@ describe('GenerateImageCard', () => {
 
     // Locate canvas node
     actions.locate.mockResolvedValueOnce(false)
-    await act(async () => { fireEvent.click(view.getByRole('button', { name: en.locate })) })
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: en.viewCanvas })) })
     expect(actions.locate).toHaveBeenCalledWith(canvasId, nodeId)
     expect(view.getByText(en.unavailable)).toBeTruthy()
   })
