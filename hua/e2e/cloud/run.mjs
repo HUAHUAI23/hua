@@ -101,6 +101,7 @@ try {
   const gateway = await service('GATEWAY', 'gateway/src/index.ts')
   await service('WORKER', 'worker/src/index.ts')
   // The S3 fixture verifies the original signed host. Route its public URL to its private listener.
+  const mediaTypes = new Map()
   const edge = Bun.serve({
     hostname: host, port: 0,
     async fetch(request) {
@@ -110,8 +111,14 @@ try {
         method: request.method, headers: request.headers, body: request.body, redirect: 'error',
       })
       if (!pathname.startsWith('/v1/media/') || !response.ok) return response
-      const body = (await response.text()).replaceAll(store.bucket.public_url, store.bucket.endpoint + '/temporary')
-      return new Response(body, { status: response.status, headers: { 'Content-Type': 'application/json' } })
+      const body = await response.json()
+      for (const output of body.outputs ?? []) {
+        if (!output.download_url?.startsWith(store.bucket.public_url + '/')) continue
+        const url = new URL(output.download_url)
+        mediaTypes.set(url.pathname, output.mime)
+        output.download_url = control.url.origin + url.pathname + url.search
+      }
+      return Response.json(body, { status: response.status })
     },
   })
   const token = randomBytes(32).toString('hex')
@@ -121,6 +128,11 @@ try {
     hostname: host, port: 0,
     async fetch(request) {
       const path = new URL(request.url).pathname
+      if (request.method === 'GET' && mediaTypes.has(path)) {
+        const response = await store.get(request.url)
+        if (!response.ok) return response
+        return new Response(response.body, { headers: { 'Content-Type': mediaTypes.get(path) } })
+      }
       if (path.startsWith('/catalog/')) {
         const bytes = store.objects.get('/release' + path)
         return bytes ? new Response(bytes) : new Response(null, { status: 404 })
@@ -167,6 +179,9 @@ try {
     const models = Object.keys({ ...llm, ...media }).map(id => ({
       id, name: id === 'chat' ? 'Local chat' : id, kind: id === 'chat' ? 'llm' : id.split('/')[0],
     }))
+    // Product conversations send tool definitions. The compose smoke only asks for plain text.
+    await database.db.execute(`UPDATE gateway.ai_model_capabilities
+      SET capabilities = capabilities || '{"tools":true}'::jsonb WHERE model_key = 'chat'`)
     const releases = new CatalogReleases({
       db: database.db, publicBaseUrl: control.url.origin,
       signingKey: async () => ({ kid: 'desktop', privateKey }),
@@ -182,7 +197,7 @@ try {
       env: {
         ...process.env, TMPDIR: home, PGPASSWORD: '', DEEPSEEK_API_KEY: '',
         HUA_CLOUD_ENVIRONMENT: 'development', HUA_ACCOUNT_API_BASE_URL: origin, HUA_AI_GATEWAY_BASE_URL: edge.url.origin,
-        HUA_MEDIA_ORIGINS: JSON.stringify([store.bucket.endpoint]),
+        HUA_MEDIA_ORIGINS: JSON.stringify([control.url.origin]),
         HUA_ENTITLEMENT_PUBLIC_KEYS: JSON.stringify({ [origin]: [{ kid, x }] }),
         HUA_CATALOG_PUBLIC_KEYS: JSON.stringify({ [origin]: [{ kid: 'desktop', x: (await crypto.subtle.exportKey('jwk', publicKey)).x }] }),
         HUA_CATALOG_ARTIFACT_ORIGINS: JSON.stringify([control.url.origin]),
