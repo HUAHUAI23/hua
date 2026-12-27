@@ -178,7 +178,7 @@ export function ManuscriptPanel({
             {saved ? <Button onClick={onOpenDocument}>{t(data?.basis?.stale ? 'syncDraft' : 'editDraft')}</Button> : null}
           </div>
         ) : tab === 'versions' ? (
-          <RevisionHistory actions={actions} documentCopy={documentCopy} key={saved?.documentId} locked={locked} manuscript={manuscript} t={t} />
+          <RevisionHistory checkpoints={view.checkpoints} actions={actions} documentCopy={documentCopy} key={saved?.documentId} locked={locked} manuscript={manuscript} t={t} />
         ) : candidate !== undefined ? (
           comparing && saved ? (
             <VersionDiffView

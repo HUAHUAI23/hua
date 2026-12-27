@@ -101,6 +101,7 @@ const methodId = uuidv7()
 const unused = () => { throw new Error('unused') }
 
 const actions = {
+  listStoryAssets: async () => [],
   listCanvases: async () => [{ id: canvasId, title: '主画布 · 第一集' }],
   listScripts: async () => ({
     items: [

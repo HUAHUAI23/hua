@@ -440,6 +440,8 @@ export function ScriptDetailShell({
       ) : null}
       {materials && view ? (
         <MaterialsDialog
+          actions={actions}
+          navigate={navigate}
           onClose={closeMaterials}
           onOpenMethod={openMethod}
           onOpenSource={openSource}

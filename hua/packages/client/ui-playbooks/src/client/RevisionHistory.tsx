@@ -1,7 +1,7 @@
 /** 移植 mina 的历史时间线、逐处撤销和重叠选择，正文与版本均由 DOC 提供。 */
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { draftChanges, reverseDraft } from '@hua/playbooks/types'
+import { type Checkpoint, draftChanges, reverseDraft } from '@hua/playbooks/types'
 import { VersionDiffView, type TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
 import { Button } from '@hua/ui-kit/client'
 import { formatMessage, type TranslateFn } from './locales.ts'
@@ -103,7 +103,8 @@ function Changes({ before, after, version, manuscript, locked, t, documentCopy }
 /** @param props - 当前稿、只读版本查询和受版本保护的写入。
  * @returns 左侧全部保存记录及所选版本的正文和差异。
  */
-export function RevisionHistory(props: Props) {
+export function RevisionHistory(props: Props & { readonly checkpoints: readonly Checkpoint[] }) {
+  const records = new Map(props.checkpoints.map(checkpoint => [checkpoint.version, checkpoint]))
   const { actions, manuscript, locked, t, documentCopy } = props
   const [selected, select] = useState<number>()
   const [mode, setMode] = useState<'full' | 'diff' | 'current'>('diff')
@@ -127,6 +128,7 @@ export function RevisionHistory(props: Props) {
   const restore = current && version === current.version ? current.version - 1 : version
   const restoreVersion = useHandler(() => { if (restore) void manuscript.restore(restore) })
   if (!current || !version) return <p className={styles.empty}>{t(manuscript.loading ? 'detailLoading' : 'versionsEmpty')}</p>
+  const record = records.get(version)
   const comparing = mode === 'current' && version !== current.version
   const full = mode === 'full' || (version === 1 && !comparing)
   return (
@@ -136,7 +138,7 @@ export function RevisionHistory(props: Props) {
           <button aria-current={item.version === version} key={item.id} type="button" onClick={() => { select(item.version) }}>
             <span>v{item.version} · {t(item.author === 'agent' ? 'revisionAgent' : item.author === 'person' ? 'revisionPerson' : 'revisionSystem')}</span>
             <small>{timestamp.format(item.createdAt)}</small>
-            {item.version === manuscript.saved?.version ? <small>{formatMessage(t('adoptedDraft'), { version: item.version })}</small> : null}
+            {records.has(item.version) && <small>{formatMessage(t('adoptedDraft'), { version: item.version })}</small>}
           </button>
         ))}
       </nav>
@@ -150,6 +152,13 @@ export function RevisionHistory(props: Props) {
           </Button> : null}
           <Button disabled={locked} onClick={manuscript.retry} variant="ghost">{t('refreshDraft')}</Button>
         </div>
+        {record && <div className={styles.muted}>
+          {formatMessage(t(record.kind === 'adopt' ? 'writingRunRecord' : 'writingEditRecord'), { number: record.seq })}
+          {record.kind === 'adopt' && record.runId && <details>
+            <summary>{t('writingRunId')}</summary>
+            <code>{record.runId}</code>
+          </details>}
+        </div>}
         {manuscript.dirty ? <p className={styles.muted}>{t('saveBeforeChange')}</p> : null}
         {query.isError ? <p role="alert">{t('draftError')} <Button onClick={retry}>{t('retry')}</Button></p>
           : !query.data ? <p role="status">{t('detailLoading')}</p>

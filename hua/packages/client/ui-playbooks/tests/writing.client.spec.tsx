@@ -753,6 +753,46 @@ describe('位置与资料', () => {
     expect(await screen.findByTestId(`playbook-script-card-${work.id}`)).toBeTruthy()
   })
 
+  it('旧版方法按作品分集和故事资产展示资料，沿用原有写作记录', async () => {
+    const { open, actions, adopt, work, playbooks, scope } = setup()
+    await adopt(at.outline)
+    const listStoryAssets = vi.spyOn(actions, 'listStoryAssets').mockResolvedValue([
+      { type: 'character', name: '阿明', refKey: 'char-1', description: '信使' },
+      { type: 'scene', name: '灯塔', refKey: 'scene-1', description: null },
+    ])
+    await open()
+    fireEvent.click(button(zh.materials))
+    const dialog = within(await screen.findByRole('dialog', { name: zh.materials }))
+    fireEvent.click(dialog.getByText(zh.episodeStructure))
+    expect(dialog.getByText(/标题 2/)).toBeTruthy()
+    fireEvent.click(dialog.getByText(zh.characterStage))
+    expect(await dialog.findByText('信使')).toBeTruthy()
+    fireEvent.click(dialog.getByText(zh.storyBible))
+    expect(dialog.getByText('灯塔')).toBeTruthy()
+    expect(listStoryAssets).toHaveBeenCalledWith(scope)
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    fireEvent.click(steps()[0]!)
+    await screen.findByTestId('editor')
+    fireEvent.click(screen.getByRole('tab', { name: zh.tabVersions }))
+    const record = playbooks.read(work.id, at.outline).checkpoints[0]!
+    expect(record.kind).toBe('adopt')
+    if (record.kind !== 'adopt' || !record.runId) throw new Error('Missing run')
+    expect(await screen.findByText(record.runId)).toBeTruthy()
+    expect(await screen.findByText('稿件 1')).toBeTruthy()
+  })
+
+  it('没有人物和分集的写作方法不展示故事入口', async () => {
+    const step = STAGED_METHOD.stages[0]!.steps[0]!
+    const method = { ...STAGED_METHOD, stages: [{ ...STAGED_METHOD.stages[0]!, steps: [step] }], delivery: at.outline }
+    const { open } = setup({ method, episodes: 1 })
+    await open()
+    fireEvent.click(button(zh.materials))
+    const dialog = within(await screen.findByRole('dialog', { name: zh.materials }))
+    expect(dialog.queryByText(zh.episodeStructure)).toBeNull()
+    expect(dialog.queryByText(zh.characterStage)).toBeNull()
+    expect(dialog.queryByText(zh.storyBible)).toBeNull()
+  })
+
   it('资料与设定列出原文和方法，Esc 关闭', async () => {
     const { open, source, scope, openDocuments } = setup()
     await open()
