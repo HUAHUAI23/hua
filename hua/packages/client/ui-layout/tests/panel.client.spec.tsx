@@ -7,7 +7,7 @@ import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { newCanvasId, newNodeId } from '@hua/ids'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import type {} from '../src/client/index.ts'
+import { registerPane } from '../src/client/index.ts'
 import { CanvasHome, type CanvasPanelInjected } from '../src/client/panel.tsx'
 import { en, zh } from '../src/client/locales.ts'
 
@@ -43,9 +43,10 @@ it.each(['Enter', 'Send'])('sends a bound canvas draft with %s without an assist
     retain: target => runtime.sessions.retain(target, { source: 'huaCanvas', facets: { conversation: true } }),
     collapseNavigation: () => vi.fn(),
   }
+  runtime.ctx.effect(() => registerPane(runtime.slots), 'canvas pane')
   runtime.slots.register({
     name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
-    children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.actions': { kind: 'list', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+    children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
     inject: (): { actions: CanvasPanelInjected } => ({ actions }),
   }, CanvasHome)
   runtime.slots.register({ name: 'hua.canvas.surface' }, () => null)
@@ -104,9 +105,10 @@ it.each(['hua-general', 'hua-director'])('retains the first draft on failure and
     get: () => snapshot, DraftNotice: () => null, openModels: vi.fn(), openAccount: vi.fn(),
     subscribe: (notify: () => void) => { listeners.add(notify); return () => { listeners.delete(notify) } },
   }
+  runtime.ctx.effect(() => registerPane(runtime.slots), 'canvas pane')
   runtime.slots.register({
     name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
-    children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.actions': { kind: 'list', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+    children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
     inject: () => ({ actions, billing }),
   }, CanvasHome)
   runtime.slots.register({ name: 'hua.canvas.conversation' }, props => <span>{props.sessionId}</span>)
@@ -120,13 +122,13 @@ it.each(['hua-general', 'hua-director'])('retains the first draft on failure and
   act(() => { navigate({ canvasId: id, nodeId }) })
   await view.findByText(nodeId)
   // jsdom lays out nothing, so the one-third default resolves to the 280 px minimum.
-  const handle = view.getByRole('button', { name: /Resize conversation|调整对话宽度/ })
+  const handle = view.getByRole('separator', { name: /Resize conversation|调整对话宽度/ })
   fireEvent.keyDown(handle, { key: 'ArrowLeft' })
   expect(saveView).toHaveBeenLastCalledWith({ canvasId: id, mode: 'docked', width: 280 })
   fireEvent.keyDown(handle, { key: 'ArrowRight' })
   expect(saveView).toHaveBeenLastCalledWith({ canvasId: id, mode: 'docked', width: 300 })
-  fireEvent.click(view.getByRole('button', { name: /Hide conversation|收起对话/ }))
-  expect(saveView).toHaveBeenCalledWith({ canvasId: id, mode: 'collapsed', width: 300 })
+  fireEvent.click(view.getByRole('button', { name: /Enlarge canvas|放大画布/ }))
+  expect(saveView).toHaveBeenCalledWith({ canvasId: id, mode: 'canvas', width: 300 })
   fireEvent.click(view.getByRole('button', { name: /Show conversation|展开对话/ }))
   expect(ensure).not.toHaveBeenCalled()
   expect(view.queryByRole('combobox')).toBeNull()
@@ -266,9 +268,10 @@ it('expands conversation, pages older history to locate agent calls, and reports
   const scrollIntoView = vi.fn()
   await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, ({ renderSlot }) =>
     renderSlot('main', {}, { entryKey: 'hua-canvas' }))
+  runtime.ctx.effect(() => registerPane(runtime.slots), 'canvas pane')
   runtime.slots.register({
     name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
-    children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.actions': { kind: 'list', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+    children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
     inject: (): { actions: CanvasPanelInjected } => ({ actions }),
   }, CanvasHome)
   runtime.slots.register({ name: 'hua.canvas.conversation' }, function ConversationView(props) {
@@ -404,9 +407,10 @@ it('reveals nested hidden="until-found" turn and step containers before scrollin
 
   await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, ({ renderSlot }) =>
     renderSlot('main', {}, { entryKey: 'hua-canvas' }))
+  runtime.ctx.effect(() => registerPane(runtime.slots), 'canvas pane')
   runtime.slots.register({
     name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
-    children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.actions': { kind: 'list', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+    children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
     inject: (): { actions: CanvasPanelInjected } => ({ actions }),
   }, CanvasHome)
   runtime.slots.register({ name: 'hua.canvas.conversation' }, function FoldedConversation() {
@@ -504,9 +508,10 @@ it('expands a collapsed conversation sidebar and inserts single and multi-node r
 
   await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, ({ renderSlot }) =>
     renderSlot('main', {}, { entryKey: 'hua-canvas' }))
+  runtime.ctx.effect(() => registerPane(runtime.slots), 'canvas pane')
   runtime.slots.register({
     name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
-    children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.actions': { kind: 'list', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+    children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
     inject: (): { actions: CanvasPanelInjected } => ({ actions }),
   }, CanvasHome)
   runtime.slots.register({ name: 'hua.canvas.conversation' }, props => <div data-testid="conv-slot">{props.sessionId ?? 'empty'}</div>)
@@ -515,7 +520,7 @@ it('expands a collapsed conversation sidebar and inserts single and multi-node r
   const view = runtime.renderRoot()
   fireEvent.click(await view.findByText('Reference Canvas'))
   await view.findByText('surface')
-  expect(view.queryByTestId('conv-slot')).toBeNull()
+  const original = await view.findByTestId('conv-slot')
 
   const wrongCanvas = await referenceNodes!({
     canvasId: newCanvasId(),
@@ -544,7 +549,8 @@ it('expands a collapsed conversation sidebar and inserts single and multi-node r
     { source: 'canvasNode', ref: `@[开场分镜](node:${nodeA})`, label: '开场分镜', clipboardText: `@[开场分镜](node:${nodeA})` },
     { source: 'canvasNode', ref: `@[雨夜特写](node:${nodeB})`, label: '雨夜特写', clipboardText: `@[雨夜特写](node:${nodeB})` },
   ])
-  expect((await view.findByTestId('conv-slot')).textContent).toBe(sessionId)
+  expect(view.getByTestId('conv-slot')).toBe(original)
+  expect(original.textContent).toBe(sessionId)
 
   // Already expanded -> expanded: false, reuses active session without calling ensureMainSession again
   insertReferences.mockReturnValueOnce(false)
@@ -600,9 +606,10 @@ it('preserves existing draft text on an unbound canvas even when insertReference
 
   await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, ({ renderSlot }) =>
     renderSlot('main', {}, { entryKey: 'hua-canvas' }))
+  runtime.ctx.effect(() => registerPane(runtime.slots), 'canvas pane')
   runtime.slots.register({
     name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
-    children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.actions': { kind: 'list', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+    children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
     inject: (): { actions: CanvasPanelInjected } => ({ actions }),
   }, CanvasHome)
   runtime.slots.register({ name: 'hua.canvas.conversation' }, props => <div data-testid="conv-slot">{props.sessionId ?? 'empty'}</div>)
@@ -632,7 +639,7 @@ it('preserves existing draft text on an unbound canvas even when insertReference
   expect(res).toEqual({ ok: true, count: 2, expanded: true })
   expect(saveView).toHaveBeenCalledWith({ canvasId, mode: 'docked', width: 360 })
   expect(view.getByRole('main').getAttribute('data-collapsed')).toBe('false')
-  expect(view.getByRole('button', { name: /Hide conversation|收起对话/ }).getAttribute('aria-expanded')).toBe('true')
+  expect(view.getByRole('button', { name: /Enlarge canvas|放大画布/ }).getAttribute('aria-expanded')).toBe('true')
   expect(view.queryByTestId('conv-slot')).toBeNull()
   expect(ensureMainSession).not.toHaveBeenCalled()
   expect(insertReferences).not.toHaveBeenCalled()
@@ -714,9 +721,10 @@ it('rejects node references while the initial draft send is pending and inserts 
 
   await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, ({ renderSlot }) =>
     renderSlot('main', {}, { entryKey: 'hua-canvas' }))
+  runtime.ctx.effect(() => registerPane(runtime.slots), 'canvas pane')
   runtime.slots.register({
     name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
-    children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.actions': { kind: 'list', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+    children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
     inject: (): { actions: CanvasPanelInjected } => ({ actions }),
   }, CanvasHome)
   runtime.slots.register({ name: 'hua.canvas.conversation' }, props => <div data-testid="conv-slot">{props.sessionId ?? 'empty'}</div>)
@@ -780,7 +788,7 @@ it('rejects node references while the initial draft send is pending and inserts 
   ])
 })
 
-it('renders a single unified icon group for canvas layout controls without duplicate entries', async () => {
+it.each(['floating', 'conversation'] as const)('opens legacy %s preferences side by side and keeps the same draft and canvas', async mode => {
   const runtime = await SlotTestRuntime.create()
   onTestFinished(() => runtime.dispose())
   const locale = new LocaleRuntime(runtime.ctx)
@@ -793,96 +801,44 @@ it('renders a single unified icon group for canvas layout controls without dupli
     onNavigate: () => vi.fn(),
     onReset: () => vi.fn(),
     saveView,
-    listCanvases: async () => ({ views: [], items: [{ id: canvasId, title: 'Demo', createdAt: 0, updatedAt: 0 }] }),
+    listCanvases: async () => ({ views: [{ canvasId, width: 360, mode }], items: [{ id: canvasId, title: 'Demo', createdAt: 0, updatedAt: 0 }] }),
     createCanvas: async () => ({ id: canvasId }),
     ensureMainSession: async () => ({ sessionId: SessionId('s-layout') }),
     retain: target => runtime.sessions.retain(target, { source: 'huaCanvas' }),
   }
   await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, ({ renderSlot }) =>
     renderSlot('main', {}, { entryKey: 'hua-canvas' }))
+  runtime.ctx.effect(() => registerPane(runtime.slots), 'canvas pane')
   runtime.slots.register({
     name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
-    children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.actions': { kind: 'list', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+    children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
     inject: (): { actions: CanvasPanelInjected } => ({ actions }),
   }, CanvasHome)
-  runtime.slots.register({ name: 'hua.canvas.surface' }, () => null)
+  runtime.slots.register({ name: 'hua.canvas.surface' }, () => <span>graph</span>)
   runtime.slots.register({ name: 'hua.canvas.conversation' }, () => <div>Chat</div>)
   const view = runtime.renderRoot()
   fireEvent.click(await view.findByText('Demo'))
 
-  const groups = () => view.container.querySelectorAll('[data-layout-controls="true"]')
-  expect(groups()).toHaveLength(1)
-  expect(view.queryByRole('button', { name: /Expand canvas|全屏画布/ })).toBeNull()
-  expect(view.queryByRole('button', { name: /^(Conversation|对话)$/ })).toBeNull()
-
-  const collapseBtn = view.getByRole('button', { name: /Hide conversation|收起对话/ })
-  const floatBtn = view.getByRole('button', { name: /Float|浮动/ })
-  const fullBtn = view.getByRole('button', { name: /Full screen|全屏对话/ })
-  expect(collapseBtn.getAttribute('title')).toBeTruthy()
-  expect(floatBtn.getAttribute('title')).toBeTruthy()
-  expect(fullBtn.getAttribute('title')).toBeTruthy()
-
-  fireEvent.click(floatBtn)
-  expect(saveView).toHaveBeenLastCalledWith(expect.objectContaining({ canvasId, mode: 'floating' }))
-  expect(groups()).toHaveLength(1)
-
-  fireEvent.click(fullBtn)
-  expect(saveView).toHaveBeenLastCalledWith(expect.objectContaining({ canvasId, mode: 'conversation' }))
-  expect(groups()).toHaveLength(1)
-
-  fireEvent.click(view.getByRole('button', { name: /Restore layout|退出全屏/ }))
-  expect(saveView).toHaveBeenLastCalledWith(expect.objectContaining({ canvasId, mode: 'docked' }))
-  expect(groups()).toHaveLength(1)
-})
-
-it('keeps focus on the matching layout button across full screen so Escape still leaves it', async () => {
-  const runtime = await SlotTestRuntime.create()
-  onTestFinished(() => runtime.dispose())
-  const locale = new LocaleRuntime(runtime.ctx)
-  runtime.ctx.provide('locale', locale)
-  runtime.slots.installLocale(locale)
-  runtime.ctx.effect(() => locale.register('huaCanvas', { en, zh }), 'canvas layout focus test locale')
-  const canvasId = newCanvasId()
-  const actions: CanvasPanelInjected = {
-    onNavigate: () => vi.fn(),
-    onReset: () => vi.fn(),
-    saveView: async () => {},
-    listCanvases: async () => ({ views: [], items: [{ id: canvasId, title: 'Demo', createdAt: 0, updatedAt: 0 }] }),
-    createCanvas: async () => ({ id: canvasId }),
-    ensureMainSession: async () => ({ sessionId: SessionId('s-layout-focus') }),
-    retain: target => runtime.sessions.retain(target, { source: 'huaCanvas' }),
-  }
-  await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, ({ renderSlot }) =>
-    renderSlot('main', {}, { entryKey: 'hua-canvas' }))
-  runtime.slots.register({
-    name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
-    children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.actions': { kind: 'list', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
-    inject: (): { actions: CanvasPanelInjected } => ({ actions }),
-  }, CanvasHome)
-  runtime.slots.register({ name: 'hua.canvas.surface' }, () => null)
-  runtime.slots.register({ name: 'hua.canvas.conversation' }, () => <div>Chat</div>)
-  const view = runtime.renderRoot()
-  fireEvent.click(await view.findByText('Demo'))
-  const workspace = view.container.querySelector('main[data-mode]')!
-  const button = (name: RegExp) => view.getByRole('button', { name })
-  const press = (element: HTMLElement) => { element.focus(); fireEvent.click(element) }
-  const escape = () => { fireEvent.keyDown(document.activeElement!, { key: 'Escape' }) }
-
-  press(button(/Full screen|全屏对话/))
-  expect(document.activeElement).toBe(button(/Restore layout|退出全屏/))
-  escape()
-  expect(workspace.getAttribute('data-mode')).toBe('docked')
-  expect(document.activeElement).toBe(button(/Full screen|全屏对话/))
-
-  press(button(/Full screen|全屏对话/))
-  press(button(/Restore layout|退出全屏/))
-  expect(document.activeElement).toBe(button(/Full screen|全屏对话/))
-
-  // Leaving full screen through another control of the group keeps focus on that control.
-  press(button(/Full screen|全屏对话/))
-  press(button(/Hide conversation|收起对话/))
-  expect(workspace.getAttribute('data-mode')).toBe('collapsed')
-  expect(document.activeElement).toBe(button(/Show conversation|展开对话/))
-  press(button(/Full screen|全屏对话/))
-  expect(document.activeElement).toBe(button(/Restore layout|退出全屏/))
+  const workspace = view.getByRole('main')
+  const graph = view.getByText('graph')
+  const draft = view.getByRole('textbox')
+  fireEvent.change(draft, { target: { value: '未发草稿' } })
+  const button = (name: string) => view.getByRole('button', { name })
+  expect(workspace.dataset.mode).toBe('docked')
+  expect(view.getByRole('separator').getAttribute('aria-valuenow')).toBe('360')
+  expect(view.queryByRole('button', { name: /Float|Dock|Full screen/ })).toBeNull()
+  fireEvent.click(button('Enlarge canvas'))
+  expect(workspace.dataset.mode).toBe('canvas')
+  expect(document.activeElement).toBe(button('Show conversation'))
+  fireEvent.keyDown(workspace, { key: 'Escape' })
+  expect(workspace.dataset.mode).toBe('docked')
+  expect(document.activeElement).toBe(button('Enlarge canvas'))
+  fireEvent.click(button('Close canvas'))
+  expect(workspace.dataset.mode).toBe('closed')
+  expect(document.activeElement).toBe(button('Open canvas'))
+  fireEvent.click(button('Open canvas'))
+  expect(workspace.dataset.mode).toBe('docked')
+  expect(view.getByDisplayValue('未发草稿')).toBe(draft)
+  expect(view.getByText('graph')).toBe(graph)
+  expect(saveView).toHaveBeenLastCalledWith({ canvasId, width: 360, mode: 'docked' })
 })

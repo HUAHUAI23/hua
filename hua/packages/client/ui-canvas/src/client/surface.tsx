@@ -166,7 +166,7 @@ function miniMapColor(node: { selected?: boolean }) {
   return node.selected ? '#3779eb' : '#8497b6'
 }
 
-type Props = Pick<PropsRuntime<'hua.canvas.surface'>, 'canvasId' | 'conversationVisible' | 'focus' | 'sectionFocus'> & PropsLocale<'huaFlow'> & Partial<PropsRenderSlots<'hua.canvas.stage'>> & {
+type Props = Pick<PropsRuntime<'hua.canvas.surface'>, 'canvasId' | 'conversationVisible' | 'onUndoChange' | 'focus' | 'sectionFocus'> & PropsLocale<'huaFlow'> & Partial<PropsRenderSlots<'hua.canvas.stage'>> & {
   actions: Actions
   images: Images
   registry?: NodeUiRegistry
@@ -382,6 +382,7 @@ function formatConnectionRejection(
 export function Surface({
   canvasId,
   conversationVisible,
+  onUndoChange,
   focus,
   sectionFocus,
   actions,
@@ -2025,6 +2026,18 @@ export function Surface({
   focusPane, registry.get('local_upload')?.defaultSize)
   const disabled = blocked || mediaImport.state === 'uploading'
 
+  const history = useCallback((operation: 'undo' | 'redo') => {
+    focusPane()
+    if (saving || historyQueue.length) setHistoryQueue(queue => [...queue, operation])
+    else void edit(operation)
+  }, [edit, focusPane, historyQueue.length, saving])
+  const canUseHistory = !offline && !!projectedGraph && mediaImport.state !== 'uploading'
+  useLayoutEffect(() => {
+    if (!onUndoChange || !canUseHistory) return
+    onUndoChange(() => { history('undo') })
+    return () => { onUndoChange(undefined) }
+  }, [canUseHistory, history, onUndoChange])
+
   // The mirror can show the edit before its RPC returns. Preserve shortcuts in that interval.
   useEffect(() => {
     const operation = historyQueue[0]
@@ -2359,10 +2372,7 @@ export function Surface({
         if (!ownsShortcut(event.target)) return
         event.preventDefault()
         event.stopPropagation()
-        focusPane()
-        const operation = redo ? 'redo' : 'undo'
-        if (saving || historyQueue.length) setHistoryQueue(queue => [...queue, operation])
-        else void edit(operation)
+        history(redo ? 'redo' : 'undo')
         return
       }
       if (saving) return
