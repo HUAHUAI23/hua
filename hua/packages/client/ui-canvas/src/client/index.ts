@@ -3,6 +3,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type {} from '@hua/ui-layout/client'
+import { kitEn, kitZh } from '@hua/ui-kit/client'
 import type { PromptAbility } from '@hua/ui-settings-models/client'
 import { PromptMenu } from './prompt-menu.tsx'
 import type {} from '@hua/ui-media/client'
@@ -380,6 +381,7 @@ export type {
 }
 
 const en = {
+  ...kitEn,
   cloud_queued: 'Queued',
   cloud_running: 'Generating',
   cloud_cancel_pending: 'Cancelling',
@@ -663,6 +665,7 @@ const en = {
   rerunDownstream: 'Rerun downstream',
 }
 const zh: Record<keyof typeof en, string> = {
+  ...kitZh,
   cloud_queued: '排队中',
   cloud_running: '生成中',
   cloud_cancel_pending: '取消中',

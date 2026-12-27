@@ -1030,7 +1030,8 @@ test('从画布保存视频片段，在对话中引用并在素材库预览', as
     await node.click({ button: 'right', position: { x: 12, y: 12 } })
     await page.locator('[data-action="save-asset"]').click()
     const dialog = page.getByRole('dialog', { name: /Save video clip|保存视频片段/ })
-    await dialog.locator('select').first().selectOption('scene')
+    await dialog.getByRole('button', { name: /Category|类别/ }).click()
+    await page.getByRole('menuitem', { name: /^(Scene|场景)$/ }).click()
     await dialog.locator('input').fill('旧港')
     await dialog.locator('video').evaluate(async element => {
       const player = element as HTMLVideoElement
@@ -1083,6 +1084,7 @@ test('从画布保存视频片段，在对话中引用并在素材库预览', as
 test('从画布存为角色声音，在对话中引用并在素材库试听', async () => {
   await withApp(async ({ openCanvas, page, resizeWindow, chat, openAssetsBoard, home }) => {
     await resizeWindow(1440, 900)
+    await page.emulateMedia({ colorScheme: 'light' })
     await openCanvas()
     await page.getByRole('button', { name: /New node|新建节点/ }).click()
     const picker = page.waitForEvent('filechooser')
@@ -1111,7 +1113,9 @@ test('从画布存为角色声音，在对话中引用并在素材库试听', as
     const another = node.filter({ hasText: 'second.wav' })
     await another.click({ button: 'right', position: { x: 12, y: 12 } })
     await page.locator('[data-action="save-asset"]').click()
-    await dialog.locator('select').selectOption({ label: '林岚' })
+    await dialog.getByRole('button', { name: /New character|新建角色/ }).click()
+    await page.getByRole('menuitem', { name: '林岚', exact: true }).click()
+    await expect(dialog.getByRole('textbox')).toHaveCount(0)
     await dialog.locator('[type="submit"]').click()
     await expect(dialog).toHaveCount(0)
     await chat('查看画布')
