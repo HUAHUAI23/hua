@@ -478,6 +478,14 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
       }
       return structuredClone(task)
     },
+    projectForSession(taskId, sessionId) {
+      return options.database.read(db => {
+        const row = db.get('SELECT project_id, initiator_json FROM local_tasks WHERE task_id=?', [taskId])
+        if (!row) return
+        const initiator = TaskInitiatorSchema.parse(parseJson(row.initiator_json))
+        if (initiator.author === 'agent' && initiator.sessionId === sessionId) return ProjectIdSchema.parse(row.project_id)
+      })
+    },
     get(projectId, taskId) { return options.database.read(db => structuredClone(lookup(db, projectId, taskId))) },
     list(projectId, limit) {
       const bounded = Math.min(20, Math.max(1, limit))

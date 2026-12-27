@@ -41,6 +41,17 @@ function request(): LocalTaskRequest {
  * @param setup - 每项用例独立的 ctx.localTasks、ctx.huaDb 和手动调度入口。
  */
 export function localTaskContract(setup: () => Fixture | Promise<Fixture>) {
+  it('only resolves the original project for the agent session that submitted the task', async () => {
+    const { ctx: { localTasks } } = await setup()
+    const owner = SessionId('owner')
+    const initiator = TaskInitiatorSchema.parse({ author: 'agent', sessionId: owner, callId: 'call' })
+    const task = localTasks.enqueue({ ...request(), initiator, idempotencyKey: 'owner:call' }, () => {})
+    const personal = localTasks.enqueue(request(), () => {})
+    expect(localTasks.projectForSession(task.taskId, owner)).toBe(task.projectId)
+    expect(localTasks.projectForSession(task.taskId, SessionId('other'))).toBeUndefined()
+    expect(localTasks.projectForSession(personal.taskId, owner)).toBeUndefined()
+  })
+
   it('回调写入后抛错，回滚清单且不占键、不发事件，可用原键重试', async () => {
     const { ctx } = await setup()
     const { huaDb, localTasks } = ctx

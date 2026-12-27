@@ -111,6 +111,12 @@ export interface LocalTasks {
    */
   get(projectId: ProjectId, taskId: LocalTaskId): LocalTask
   /**
+   * @param taskId - 已提交任务的 ID。
+   * @param sessionId - 发起工具调用的真实会话。
+   * @returns 该会话所提交任务的原项目，任务不存在或属于其他发起者时返回 undefined。
+   */
+  projectForSession(taskId: LocalTaskId, sessionId: SessionId): ProjectId | undefined
+  /**
    * @param projectId - 当前项目。
    * @param limit - 条数，1–20。
    * @returns 按创建时间、任务 ID 倒序排列的快照。
