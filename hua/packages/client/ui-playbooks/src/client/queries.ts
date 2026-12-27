@@ -1,4 +1,5 @@
 /** TanStack Query keys, hooks, and Host action contract for `@hua/ui-playbooks`. */
+import type { WritingFocus } from '../types.ts'
 import type { AssetView } from '@hua/story-assets/types'
 import type { ChainRunId, ChainSnapshot, RemoteChainOutcome } from '@hua/chains/types'
 import { QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -107,6 +108,8 @@ export interface PlaybooksActions {
   previewReopen(target: ReopenTarget): Promise<ReopenPreview>
   reopen(target: ReopenTarget, fingerprint: string): Promise<ScriptView>
   onDocumentUpdate?(listener: (id: DocumentId) => void): () => void
+  followWriting?(this: void, session: SessionId, focus: WritingFocus, signal: AbortSignal): AsyncIterable<boolean>
+  showPlaceholder?(session: SessionId, text: string): () => void
   watchScript?(request: PlaybookWatchRequest, signal: AbortSignal): AsyncIterable<PlaybookWatchFrame>
   ensureMainSession?(canvasId: CanvasId): Promise<{ readonly sessionId: SessionId }>
   retainSession?(sessionId: SessionId): SessionReference

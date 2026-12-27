@@ -1,0 +1,19 @@
+{
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types",
+    "tsBuildInfoFile": "lib/tsconfig.host.tsbuildinfo"
+  },
+  "include": ["src/index.ts", "src/types.ts"],
+  "references": [
+    { "path": "../../../../vendor/cordis" },
+    { "path": "../../../../packages/core/agent" },
+    { "path": "../../../../packages/core/session" },
+    { "path": "../../../../packages/llm/llm" },
+    { "path": "../../../../packages/typert/protocol" },
+    { "path": "../../media/compose" },
+    { "path": "../../content/compose-planner" },
+    { "path": "../../content/playbooks" }
+  ]
+}

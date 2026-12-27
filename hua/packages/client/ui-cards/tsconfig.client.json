@@ -22,7 +22,7 @@
     { "path": "../../agent/tool-canvas/tsconfig.client.json" },
     { "path": "../ui-layout" },
     { "path": "../ui-media" },
-    { "path": "../ui-playbooks" },
+    { "path": "../ui-playbooks/tsconfig.client.json" },
     { "path": "../ui-settings-models" },
     { "path": "../../../../packages/util/brand" },
     { "path": "../../../../packages/client/ui-layout" },

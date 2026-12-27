@@ -1,0 +1,38 @@
+{
+  "extends": "../../../../tsconfig.base.client.json",
+  "compilerOptions": {
+    "composite": true,
+    "rootDir": "src",
+    "outDir": "lib/types",
+    "tsBuildInfoFile": "lib/tsconfig.client.tsbuildinfo"
+  },
+  "include": ["src/client", "src/style.d.ts", "src/types.ts"],
+  "references": [
+    { "path": "../../media/compose" },
+    { "path": "../../content/compose-planner" },
+    { "path": "../../../../packages/client/ui-primitives" },
+    { "path": "../../../../packages/api/session-controller/tsconfig.client.json" },
+    { "path": "../../../../packages/client/locale/tsconfig.client.json" },
+    { "path": "../../../../packages/client/ui-chat/tsconfig.client.json" },
+    { "path": "../../../../packages/client/ui-conversation/tsconfig.client.json" },
+    { "path": "../../../../packages/client/ui-layout/tsconfig.json" },
+    { "path": "../../../../packages/client/ui-renderer/tsconfig.json" },
+    { "path": "../../../../packages/client/ui-session/tsconfig.json" },
+    { "path": "../../../../packages/client/ui-sidebar" },
+    { "path": "../../../../packages/client/ui-slots" },
+    { "path": "../../../../packages/typert/protocol" },
+    { "path": "../../../../packages/util/values" },
+    { "path": "../../canvas/canvas-yjs" },
+    { "path": "../../content/chains" },
+    { "path": "../../content/documents" },
+    { "path": "../../content/playbooks" },
+    { "path": "../../content/story-assets" },
+    { "path": "../../foundation/contracts" },
+    { "path": "../../foundation/ids" },
+    { "path": "../ui-documents" },
+    { "path": "../ui-kit" },
+    { "path": "../ui-layout" },
+    { "path": "../ui-layout-host" },
+    { "path": "../ui-settings-models" }
+  ]
+}
