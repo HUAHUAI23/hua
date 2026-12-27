@@ -12,16 +12,23 @@ COPY patches patches
 COPY cloud/api/package.json cloud/api/
 COPY cloud/gateway/package.json cloud/gateway/
 COPY hua/packages/foundation/ids/package.json hua/packages/foundation/ids/
+COPY packages/util/error/package.json packages/util/error/
+COPY hua/packages/foundation/contracts/package.json hua/packages/foundation/contracts/
+COPY hua/packages/provider-callers/provider-callers/package.json hua/packages/provider-callers/provider-callers/
 COPY packages/util/brand/package.json packages/util/brand/
 RUN pnpm install --frozen-lockfile --prod --ignore-scripts --filter @hua/cloud-api... --filter @hua/cloud-gateway...
 
 FROM ${BUN_IMAGE} AS build
 WORKDIR /src
 COPY --from=dependencies /src .
+COPY packages/util/error/src packages/util/error/src
+COPY hua/packages/foundation/contracts/src hua/packages/foundation/contracts/src
+COPY hua/packages/provider-callers/provider-callers/src hua/packages/provider-callers/provider-callers/src
 COPY packages/util/brand/src packages/util/brand/src
 COPY hua/packages/foundation/ids/src hua/packages/foundation/ids/src
 # 工作区包按 package.json 的 exports 从 lib/ 解析。
-RUN for package in packages/util/brand hua/packages/foundation/ids; do \
+RUN for package in packages/util/brand hua/packages/foundation/ids \
+      packages/util/error hua/packages/foundation/contracts hua/packages/provider-callers/provider-callers; do \
       bun build "$package/src/index.ts" --outfile "$package/lib/index.js" --target=node --packages=external || exit 1; \
     done
 COPY cloud/api/src cloud/api/src
@@ -74,6 +81,7 @@ CMD ["sh", "-c", "bun cloud/api/src/db/migrate.js && bun cloud/gateway/src/db/mi
 FROM build AS build-local
 COPY cloud/api/test/alipay-fixture.ts cloud/api/test/alipay-fixture.ts
 COPY cloud/gateway/local cloud/gateway/local
+COPY cloud/gateway/test/output-fixture.ts cloud/gateway/test/
 RUN bun build --target=bun --root . --outdir /out \
       cloud/gateway/local/api.ts cloud/gateway/local/fakes.ts cloud/gateway/local/seed.ts cloud/gateway/local/smoke.ts \
       cloud/gateway/local/reconcile.ts
@@ -81,3 +89,4 @@ RUN bun build --target=bun --root . --outdir /out \
 FROM runtime AS local
 COPY --from=build /out/cloud/api/src/scripts/ops.js ops.js
 COPY --from=build-local /out/cloud/gateway/local .
+COPY cloud/gateway/test/blue.mp4 .

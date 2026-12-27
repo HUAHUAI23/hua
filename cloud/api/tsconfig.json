@@ -14,5 +14,7 @@
     "strict": true,
     "skipLibCheck": true
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "../worker/src/**/*.ts"]
+  "include": ["src/**/*.ts", "test/**/*.ts", "../worker/src/**/*.ts"],
+  // The gateway checks this entry point after building its provider callers.
+  "exclude": ["../worker/src/check-config.ts"]
 }

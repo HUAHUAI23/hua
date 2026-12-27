@@ -32,3 +32,15 @@ it('names the invalid setting without quoting it', () => {
   expect(() => load({ llm: {}, stream: { idle_ms: 600_000 } })).toThrow('HUA_CLOUD_GATEWAY_CONFIG.stream.idle_ms')
   expect(() => load({ llm: {} }, { HUA_CLOUD_CHANNEL_KEYS: 'secret' })).toThrow(new RegExp(`^${invalid}HUA_CLOUD_CHANNEL_KEYS$`))
 })
+
+it('binds supported media keys to their billing dimensions and accepts only exact HTTPS origins', () => {
+  const key = 'video/volcengine/doubao-seedance-2-0-260128'
+  const entry = { provider: 'ark', tiers: { studio: 1 }, max: 15, spec: { resolution: ['720p'] } }
+  const config = load({ llm: {}, media: { [key]: entry } })
+  expect(config.media.get(key)?.billing).toEqual({ provider: 'ark', param: 'durationSeconds', max: 15, spec: entry.spec })
+  expect(() => load({ llm: {}, media: { unknown: entry } })).toThrow('HUA_CLOUD_GATEWAY_CONFIG.media')
+  for (const origin of ['http://files.test', 'https://files.test/path', 'https://user@files.test']) {
+    expect(() => load({ llm: {}, delivery: { origins: [origin] } })).toThrow('delivery.origins')
+  }
+  expect(() => load({ llm: {} }, { HUA_CLOUD_WORKER_TOKEN: 'short' })).toThrow('HUA_CLOUD_WORKER_TOKEN')
+})

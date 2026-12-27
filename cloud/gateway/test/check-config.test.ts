@@ -27,6 +27,8 @@ it('lists every missing and invalid variable of each process', () => {
     'api HUA_CLOUD_DATABASE_URL missing',
     'gateway HUA_CLOUD_DATABASE_URL missing',
     'gateway HUA_CLOUD_CHANNEL_KEYS invalid',
+    'gateway HUA_CLOUD_TEMP_BUCKET.endpoint invalid',
+    'gateway HUA_CLOUD_TEMP_BUCKET.public_url invalid',
     'gateway HUA_CLOUD_GATEWAY_PORT invalid',
     'worker HUA_CLOUD_DATABASE_URL missing',
     'worker HUA_CLOUD_PAYMENT_KEYS missing',

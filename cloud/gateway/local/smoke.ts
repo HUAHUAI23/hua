@@ -1,15 +1,20 @@
 /**
  * Walks the local services through sign-in, purchase, payment, credits and a metered chat.
  * `drain` instead holds one slow answer open, so that the gateway can be stopped meanwhile.
- * `restart` restarts each service over an unpaid order and an open hold. `smoke.sh` performs the requests
- * it prints as `@@ stop|start <service>`.
+ * `restart` covers unpaid orders, active chats and media holds. `smoke.sh` performs the requests
+ * printed as `@@ stop|start <service>`.
  */
 import assert from 'node:assert/strict'
 import { createHash, randomBytes, randomInt } from 'node:crypto'
 import { uuidv7 } from '@hua/ids'
+import { VOLCENGINE_SEEDANCE_2_0_KEY, VOLCENGINE_SEEDREAM_5_PRO_KEY } from '@hua/provider-callers'
 import { S3Client } from 'bun'
+import { sql } from 'drizzle-orm'
 import { S3CatalogStorage } from '../../api/src/catalog/storage.ts'
+import { createDatabase } from '../../api/src/db/client.ts'
+import type { MediaTaskRequest } from '../src/app.ts'
 import { S3TemporaryStorage } from '../src/media/storage.ts'
+import { playable, png } from '../test/output-fixture.ts'
 import { storageSettings } from './storage.ts'
 
 const { LOCAL_API_URL: api, LOCAL_GATEWAY_URL: gateway, LOCAL_WORKER_URL: worker, LOCAL_FAKES_URL: fakes } = process.env
@@ -186,15 +191,91 @@ async function restart(name: 'api' | 'gateway' | 'worker') {
   step(`${name} restarted`, 'order granted once, hold charged once')
 }
 
+/** Hold both jobs over a gateway restart, after image verification and before the first video poll. */
+async function restartMedia() {
+  assert.equal(process.env.HUA_CLOUD_ENV, 'development')
+  const before = await balance()
+  const counts = await call(fakes + '/media/submitted')
+  const tasks = gateway + '/v1/media/tasks'
+  const submit = (body: MediaTaskRequest) => call(tasks, {
+    body, headers: { 'Idempotency-Key': body.client_task_id }, expect: 202,
+  })
+  const image = { client_task_id: uuidv7(), kind: 'image' as const, model: VOLCENGINE_SEEDREAM_5_PRO_KEY }
+  const ticket = await call(gateway + '/v1/media/inputs', {
+    body: { ...image, slot: 'reference', mime: 'image/png', bytes: String(png.length), sha256: createHash('sha256').update(png).digest('hex') },
+  })
+  const put = await fetch(ticket.put_url.replace('https:', 'http:'), {
+    method: 'PUT', headers: { 'Content-Type': 'image/png' }, body: png,
+  })
+  assert.equal(put.status, 200, await put.text())
+  const jobs: MediaTaskRequest[] = [
+    { ...image, inputs: [ticket.input_id], params: {
+      prompt: 'clouds', count: 1, layerDecomposition: false, background: 'opaque',
+      optimizePromptMode: 'standard', size: '2K', watermark: false,
+    } },
+    { client_task_id: uuidv7(), kind: 'video', model: VOLCENGINE_SEEDANCE_2_0_KEY, inputs: [], params: {
+      prompt: 'sea', durationSeconds: 6, resolution: '1080p', ratio: 'adaptive', generateAudio: true, returnLastFrame: false,
+    } },
+  ]
+  await control('stop', 'worker')
+  const { db, close } = createDatabase(process.env.HUA_CLOUD_DATABASE_URL!)
+  try {
+    // Seedream is synchronous. Fail just this UUID's settlement transaction in the disposable smoke database.
+    const constraint = sql.identifier('smoke_' + image.client_task_id)
+    await db.execute(sql`ALTER TABLE gateway.gateway_tasks ADD CONSTRAINT ${constraint}
+      CHECK (client_task_id <> ${image.client_task_id} OR status <> 'succeeded') NOT VALID`.inlineParams())
+    try {
+      for (const job of jobs) {
+        const task = await submit(job)
+        assert.equal(task.status, job.kind === 'image' ? 'transferring' : 'running')
+        assert.equal(task.billing.state, 'held')
+      }
+    } finally {
+      await db.execute(sql`ALTER TABLE gateway.gateway_tasks DROP CONSTRAINT ${constraint}`)
+    }
+    assert.equal((await call(api + '/v1/billing/overview')).held, '13')
+    await control('stop', 'gateway')
+    await control('start', 'gateway')
+    await control('start', 'worker')
+
+    for (const job of jobs) {
+      const result = await until(job.kind + ' settlement', async () => {
+        const task = await call(tasks + '/by-key/' + job.client_task_id)
+        return task.billing.state !== 'held' && task
+      })
+      const isImage = job.kind === 'image'
+      assert.deepEqual([result.status, result.billing.state, result.billing.charged_amount],
+        ['succeeded', 'settled', isImage ? '7' : '5'])
+      assert.deepEqual(result.billing.usage, isImage ? { images: '1' } : { milliseconds: '4123' })
+      assert.equal((await submit(job)).id, result.id)
+      const { outputs } = await call(tasks + '/' + result.id)
+      assert.equal(outputs.length, 1)
+      const download = await fetch(outputs[0].download_url.replace('https:', 'http:'))
+      assert.equal(download.status, 200)
+      assert.deepEqual(Buffer.from(await download.arrayBuffer()), isImage ? png : playable)
+      const holds = await db.execute(sql`SELECT h.status FROM billing.billing_holds h
+        JOIN gateway.gateway_tasks t ON t.id = h.call_id WHERE t.client_task_id = ${job.client_task_id}`)
+      assert.deepEqual(holds.map(row => row.status), ['settled'])
+    }
+    assert.deepEqual(await call(fakes + '/media/submitted'), { image: counts.image + 1, video: counts.video + 1 })
+    const overview = await call(api + '/v1/billing/overview')
+    assert.deepEqual([overview.balance, overview.held], [String(before - 12n), '0'])
+    step('gateway restarted with image and video', 'one hold and submission each, charged 7 + 5')
+  } finally {
+    await close()
+  }
+}
+
 if (process.argv[2] === 'restart') {
   await signIn()
   await buy('studio', true)
   for (const name of ['api', 'gateway', 'worker'] as const) await restart(name)
-  // One membership grant, three top-ups and three charged answers. Nothing was entered twice.
+  await restartMedia()
+  // One membership grant, three top-ups, three charged answers and two media tasks.
   const { items } = await call(api + '/v1/billing/transactions?limit=100')
-  assert.equal(items.length, 7, JSON.stringify(items))
-  assert.equal(await balance(), 114_880n)
-  step('ledger after the restarts', '7 entries, balance 114880')
+  assert.equal(items.length, 9, JSON.stringify(items))
+  assert.equal(await balance(), 114_868n)
+  step('ledger after the restarts', '9 entries, balance 114868')
 } else if (process.argv[2] === 'drain') {
   await signIn()
   await buy('studio', true)

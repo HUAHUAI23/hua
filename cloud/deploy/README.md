@@ -38,7 +38,9 @@ done
 | `HUA_CLOUD_ENTITLEMENT_KEYS` | api、密钥脚本 | 否 | 是 | 加密权益签名私钥。不设置时不提供 `GET /v1/entitlements` |
 | `HUA_CLOUD_CHANNEL_KEYS` | gateway、配置渠道的运营命令 | 写入启用渠道时必填 | 是 | 加密模型渠道凭据，网关保留在途任务引用的旧版本 |
 | `HUA_CLOUD_GATEWAY_CONFIG` | gateway | 是 | 否 | 模型、准入档位与限额，见[网关配置](#网关配置) |
-| `HUA_CLOUD_TEMP_BUCKET` | worker | 否 | 是 | 网关临时桶，见[临时桶与数据保留](#临时桶与数据保留)。不设置时 worker 不删除对象 |
+| `HUA_CLOUD_TEMP_BUCKET` | gateway、worker | 媒体必填 | 是 | 两个进程使用同一个[临时桶](#临时桶与数据保留)。不设置时 worker 不删除对象 |
+| `HUA_CLOUD_WORKER_TOKEN` | gateway、worker | 媒体必填 | 是 | 两端相同的随机令牌，至少 32 个字符，不含空白 |
+| `HUA_CLOUD_GATEWAY_URL` | worker | 媒体必填 | 否 | 网关内网 HTTPS 地址。与令牌一起设置或一起省略 |
 | `HUA_CLOUD_TRUSTED_PROXIES` | api、gateway | 否 | 否 | 可信反向代理的地址或 CIDR 网段，逗号分隔，见[客户端地址](#客户端地址)。api 与 gateway 经过同一组代理时填相同的值 |
 | `HUA_CLOUD_API_HOST`、`HUA_CLOUD_GATEWAY_HOST`、`HUA_CLOUD_WORKER_HOST` | 对应服务 | 否 | 否 | 监听地址，默认 `0.0.0.0` |
 | `HUA_CLOUD_API_PORT`、`HUA_CLOUD_GATEWAY_PORT`、`HUA_CLOUD_WORKER_PORT` | 对应服务 | 否 | 否 | 监听端口，默认见上表 |
@@ -46,8 +48,6 @@ done
 | `HUA_CLOUD_API_DRAIN_MS`、`HUA_CLOUD_GATEWAY_DRAIN_MS`、`HUA_CLOUD_WORKER_DRAIN_MS` | 对应服务 | 否 | 否 | 停止时等待在途工作的最长毫秒数，默认 30000 |
 
 三个 `*_KEYS` 的格式相同：`{"active":"<版本>","keys":{"<版本>":"<32 字节的 base64>"}}`。各用不同的密钥。轮换时加入新版本并改 `active`，旧版本保留到没有数据使用它为止。
-
-打开存储桶的目录发布和媒体任务还没有接入任何进程。
 
 ### 预发布与正式环境
 
@@ -99,6 +99,28 @@ docker run --rm --env-file <环境文件> hua-cloud-migrate bun cloud/worker/src
 - 容器内存预算还需加上网关和对话请求的常驻开销，以及并发数乘以单次转存的下载、回读缓冲与 FFmpeg 解码工作集。按最大分辨率压测峰值后留出余量，内存紧张时降低并发。临时空间不足时保持冻结，校验完成后才结算。
 - 可选项及默认值：`concurrency` 200（全部实例合计）、`channel_concurrency` 50（每个渠道）、`queue` `{"max_waiters":200,"max_wait_ms":10000}`、`rate_limits` 每分钟账号 60、设备 60、IP 600、`retry_window_ms` 86400000、`stream` `{"first_chunk_ms":120000,"idle_ms":120000,"total_ms":1800000,"drain_ms":30000}`。
 - `first_chunk_ms` 与 `idle_ms` 不能超过 240000。负载均衡的空闲超时要大于这两个值，并关闭对 `text/event-stream` 的缓冲。
+
+### 图片与视频
+
+在 `HUA_CLOUD_GATEWAY_CONFIG` 中增加以下两个字段，保留原有的 `llm`。示例价格按图片尺寸和视频分辨率区分，`spec` 要覆盖价格规则使用的全部参数，统一单价时可省略。填入厂商实际交付文件的 HTTPS 来源，只写协议、主机和非默认端口，不带路径或末尾斜线。
+
+```json
+{
+  "media": {
+    "image/volcengine/doubao-seedream-5-0-pro-260628": {
+      "provider": "ark", "tiers": { "studio": 0 }, "max": 17, "spec": { "size": ["2K"] }
+    },
+    "video/volcengine/doubao-seedance-2-0-260128": {
+      "provider": "ark", "tiers": { "studio": 0 }, "max": 15, "spec": { "resolution": ["720p", "1080p"] }
+    }
+  },
+  "delivery": { "origins": ["https://outputs.example.com"] }
+}
+```
+
+- 网关支持 Seedream 5.0 Pro、5.5 和 Seedance 调用器声明的模型键。`max` 为最大图片张数（含分层）或最大视频秒数，自动时长按上限冻结。Seedream 5.0 Pro 分层最多返回 17 张，5.5 最多返回 100 张。转存和重启恢复都按该任务冻结时记录的张数校验。配置对应档位的 `images` 或 `milliseconds` 价格。每个模型默认最多 14 个输入槽，每份 32 MiB，可用 `max_inputs` 和 `max_input_bytes` 调整。
+- 配置启用的 `volcengine-ark` 渠道，在 `gateway.ai_model_capabilities` 中关联模型，按渠道能力填写 `inputs`。发布签名目录前，在 gateway 镜像中运行 `bun cloud/gateway/src/index.js models`。输出的 `models` 数组仅用于按 ID 筛选待发布条目。签名目录中的每项都要保留 `id`、`name` 和 `kind`，不能直接发布命令输出。渠道变更后重新生成并发布。缺少渠道、临时桶、令牌或交付来源时，清单排除相应媒体模型，旧客户端的新请求在冻结前返回 503 和具体原因，对话仍可用。
+- 只允许 worker 从内网访问 `POST /internal/media/tasks/:id/advance`。先部署网关和 worker，确认令牌、地址及桶配置一致再开放渠道。worker 按租约轮询和处理取消，网关校验转存文件后结算。下线前先停止新提交，等在途任务和补取窗口结束再撤销桶、来源和内部访问权限。
 
 ### 临时桶与数据保留
 
@@ -201,8 +223,9 @@ bash cloud/deploy/smoke.sh
 1. 构建镜像，启动，执行迁移。seed 用运营命令预检、应用和重复应用配置，配置模拟支付渠道，等全部服务就绪。
 2. 主流程：短信注册（假手机）、下单、假渠道付款、发放额度、查询余额、网关对话（模拟厂商）、结算后核对余额，以及模型目录摘要核对和对象存储读写。
 3. 重启：依次停启 `api`、`gateway`、`worker`，每次都留一个未支付订单和一个持有冻结的进行中回答。重启后订单只发放一次，冻结只扣费一次，重复的支付通知和重复的请求不改变余额。
-4. 每日对账：调用 worker 的每日任务（按次日 00:21 UTC 触发，当天数据才到期），结果必须无差异。
-5. 删除本次的容器、数据卷、网络和镜像标签。构建缓存和基础镜像保留。
+4. 媒体恢复：暂停 worker，上传参考图，向模拟厂商各提交一次图片和视频。在冒烟专用数据库中，用仅针对本次图片任务的临时约束让首次结算回滚，保留已校验的图片。视频保留厂商任务 ID。确认共冻结 13 点后重启网关并启动 worker，按原键查询、重复提交，再按任务 ID 下载并逐字节核对。每项只有一次冻结和一次厂商提交，图片扣 7 点，视频按 4123 毫秒扣 5 点，最终余额 114868 点，无剩余冻结。
+5. 每日对账：调用 worker 的每日任务（按次日 00:21 UTC 触发，当天数据才到期），结果必须无差异。
+6. 删除本次的容器、数据卷、网络和镜像标签。构建缓存和基础镜像保留。
 
 全部成功时退出码为 0。任何一步失败、或按 Ctrl-C 中断时返回非 0，同样清理环境，各步骤与各服务的日志留在 `cloud/deploy/smoke-logs/<运行编号>/`，查完自行删除。每次运行使用独立的 compose 项目和镜像标签，不发布任何端口，可以并行运行，也不影响上面手工启动的环境。
 
@@ -231,4 +254,3 @@ bash cloud/deploy/smoke.sh
 
 - 正式 api 入口没有短信渠道，也没有注册入口，只能用预先写入数据库的账号密码登录。
 - 运营配置只提供[服务器命令](#运营配置)，没有管理网页。
-- 网关只提供对话。图片和视频请求返回 403。
