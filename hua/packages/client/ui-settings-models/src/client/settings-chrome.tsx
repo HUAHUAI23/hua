@@ -3,7 +3,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import {
-  IconAgentPresetOutlineMedium, IconPluginPinwheelOutlineMedium, IconGaugeOutlineMedium, IconLayersOutlineMedium, IconListPenOutlineMedium,
+  IconAgentPresetOutlineMedium, IconPluginPinwheelOutlineMedium, IconGaugeOutlineMedium, IconLayersOutlineMedium,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
 import type { ModelsSettingsLocaleKey } from './locales.ts'
@@ -19,7 +19,6 @@ function RemoteAvailability({ t }: { t: (key: ModelsSettingsLocaleKey) => string
 function AssistantIcon() { return <IconAgentPresetOutlineMedium size={16} /> }
 function ModelsIcon() { return <IconLayersOutlineMedium size={16} /> }
 function UsageIcon() { return <IconGaugeOutlineMedium size={16} /> }
-function PromptsIcon() { return <IconListPenOutlineMedium size={16} /> }
 function ExtensionsIcon() { return <IconPluginPinwheelOutlineMedium size={16} /> }
 function NoDocumentAction() { return null }
 
@@ -28,7 +27,6 @@ const SECTION_ICONS = {
   'hua-models': AssistantIcon,
   'hua-generation-models': ModelsIcon,
   'hua-usage': UsageIcon,
-  'hua-prompts': PromptsIcon,
   'hua-extensions': ExtensionsIcon,
 } as const
 

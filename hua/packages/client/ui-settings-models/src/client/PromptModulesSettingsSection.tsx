@@ -2,7 +2,7 @@
 import { type ChangeEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { IconEllipsisOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PromptCatalog, PromptChainKey, PromptLocale, PromptPackage } from '@hua/prompt-packs/types'
-import { Button, ConfirmDeleteDialog, Field, FormDialog, LibraryCard, TextArea, TextInput } from '@hua/ui-kit/client'
+import { Button, ConfirmDeleteDialog, Dialog, Field, FormDialog, LibraryCard, TextArea, TextInput } from '@hua/ui-kit/client'
 import type { PriceFocus } from './price-focus.ts'
 import { abilities, type PromptFocus, type PromptModulesSettingsActions, type Translate } from './prompt-modules-domain.ts'
 import { PromptPackageEditor } from './PromptPackageEditor.tsx'
@@ -11,12 +11,12 @@ import css from './prompts.module.css'
 
 export type { PromptModulesSettingsActions } from './prompt-modules-domain.ts'
 
-/** Props injected by the settings slot. */
+/** Package library rendered inside canvas settings or from a result card. */
 export interface PromptModulesSettingsSectionProps {
   readonly actions: PromptModulesSettingsActions
   readonly t: Translate
   readonly locale: PromptLocale
-  readonly focus: PriceFocus<PromptFocus>
+  readonly focus?: PriceFocus<PromptFocus>
 }
 
 type Form = { kind: 'new' } | { kind: 'rename' | 'delete' | 'copy' | 'restore'; pack: PromptPackage }
@@ -35,7 +35,7 @@ function download(name: string, content: string) {
  * @returns Package cards or the full-window module editor.
  */
 export function PromptModulesSettingsSection({ actions, t, locale, focus }: PromptModulesSettingsSectionProps) {
-  const requested = useSyncExternalStore(focus.subscribe, focus.getSnapshot)
+  const pending = useRef(focus?.getSnapshot())
   const [catalog, setCatalog] = useState<PromptCatalog>()
   const [target, setTarget] = useState<Target>()
   const [form, setForm] = useState<Form>()
@@ -51,13 +51,14 @@ export function PromptModulesSettingsSection({ actions, t, locale, focus }: Prom
       if (!live) return
       setCatalog(next)
       const active = next.packages.find(pack => pack.active)
+      const requested = pending.current
       if (requested && active) {
         setTarget({ pack: active, chain: abilities[requested.ability][0], locale: requested.locale })
-        focus.consume()
+        pending.current = undefined
       }
     }, () => { if (live) setError(t('loadError')) })
     return () => { live = false }
-  }, [actions, revision, requested, focus, t])
+  }, [actions, revision, t])
 
   const reload = useCallback(() => {
     setTarget(undefined)
@@ -197,4 +198,16 @@ function PackageForm({ form, t, busy, error, onClose, submit }: {
       <TextArea value={description} maxLength={500} onChange={describe} />
     </Field>}
   </FormDialog>
+}
+
+/** Open the selected capability even when a conversation has no visible canvas.
+ * @param props - Library actions and the active shortcut.
+ * @returns A dismissible library or nothing until a shortcut is selected.
+ */
+export function PromptShortcut({ focus, ...props }: PromptModulesSettingsSectionProps & { focus: PriceFocus<PromptFocus> }) {
+  const target = useSyncExternalStore(focus.subscribe, focus.getSnapshot)
+  if (!target) return null
+  return <Dialog size="page" t={props.t} title={props.t('promptsNav')} onClose={focus.consume}>
+    <PromptModulesSettingsSection {...props} focus={focus} />
+  </Dialog>
 }

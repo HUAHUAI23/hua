@@ -70,7 +70,6 @@ export interface CanvasPanelInjected {
   readonly createCanvas: (title: string) => Promise<{ readonly id: CanvasId }>
   readonly ensureMainSession: (canvasId: CanvasId) => Promise<{ readonly sessionId: SessionId }>
   readonly openSessionCanvas?: (sessionId: SessionId) => Promise<CanvasId>
-  readonly settings?: () => void
   readonly retain: (sessionId: SessionId) => SessionReference
   /** Collapse the app navigation sidebar to its rail while the editor is open; returns the release function. */
   readonly collapseNavigation?: () => () => void
@@ -708,6 +707,7 @@ function Workspace(props: (Props | (SharedProps & { standalone: Standalone })) &
   </form> : null
   const onKeyDown = useCallback((event: KeyboardEvent<HTMLElement>) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing) return
+    if (event.target instanceof Element && event.target.closest('[role="dialog"]')) return
     if (event.key === 'Escape' && collapsed) {
       event.preventDefault()
       reveal()
@@ -743,7 +743,7 @@ function Workspace(props: (Props | (SharedProps & { standalone: Standalone })) &
       {draftForm}
     </aside>
     {mode === 'docked' && <Divider split={split} label={t('resize')} />}
-    {canvas && renderFactorySlot('hua.canvas.pane', { canvas, focus, home, actions, sending, split })}
+    {canvas && renderFactorySlot('hua.canvas.pane', { canvas, focus, home, sending, split })}
     {props.openFailed && <Failure message="error" retry={openCanvas} t={t} />}
     {restoring && <p role="status">{t('loading')}</p>}
     {failure && <Failure t={t} message={boundOnOpen ? 'sessionError' : 'sendError'} retry={retrySession} />}
@@ -756,15 +756,15 @@ export interface PaneInput {
   readonly canvas: CanvasMeta
   readonly focus: CanvasFocus | undefined
   readonly home: (() => void) | undefined
-  readonly actions: CanvasPanelInjected
   readonly sending: boolean
   readonly split: ReturnType<typeof useCanvasSplit>
 }
 
 /** The surface stays mounted and inert when the user closes the canvas. */
-export function CanvasPane({ canvas, focus, home, actions, sending, split, t, renderSlot }: PaneInput & PropsLocale<'huaCanvas'> & PropsRenderSlots<'hua.canvas.actions' | 'hua.canvas.surface'>) {
+export function CanvasPane({ canvas, focus, home, sending, split, t, renderSlot }: PaneInput & PropsLocale<'huaCanvas'> & PropsRenderSlots<'hua.canvas.actions' | 'hua.canvas.surface'>) {
   const { save, reveal } = split
   const collapsed = split.mode === 'canvas'
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [undo, setUndo] = useState<() => void>()
   const onUndoChange = useCallback((command: (() => void) | undefined) => { setUndo(() => command) }, [])
   return <section className={css.canvasArea} inert={split.mode === 'closed'}>
@@ -774,7 +774,7 @@ export function CanvasPane({ canvas, focus, home, actions, sending, split, t, re
       <h1 title={canvas.title}>{canvas.title}</h1>
       <div className={css.layoutGroup} role="group" aria-label={t('layoutControls')} data-layout-controls="true">
         <button type="button" disabled={!undo} onClick={undo}>{t('undo')}</button>
-        {actions.settings && <button type="button" onClick={actions.settings}>{t('settings')}</button>}
+        <button type="button" onClick={() => { setSettingsOpen(true) }}>{t('settings')}</button>
         <button type="button" aria-expanded={!collapsed} ref={split.expandButton}
           onClick={() => { if (collapsed) reveal(); else save('canvas') }}>{t(collapsed ? 'expand' : 'enlarge')}</button>
         <button type="button" aria-label={t('close')} title={t('close')} onClick={() => { save('closed') }}>
@@ -784,7 +784,8 @@ export function CanvasPane({ canvas, focus, home, actions, sending, split, t, re
         </button>
       </div>
     </header>
-    <div className={css.canvasPlaceholder} aria-label={canvas.title}>{renderSlot('hua.canvas.surface', { canvasId: canvas.id, conversationVisible: true, onUndoChange, ...(focus && { focus }) })}</div>
+    <div className={css.canvasPlaceholder} aria-label={canvas.title}>{renderSlot('hua.canvas.surface', { canvasId: canvas.id, conversationVisible: true, onUndoChange,
+      ...(settingsOpen && { closeSettings: () => { setSettingsOpen(false) } }), ...(focus && { focus }) })}</div>
   </section>
 }
 

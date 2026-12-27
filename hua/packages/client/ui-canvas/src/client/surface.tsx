@@ -1,6 +1,8 @@
 import { assetNames, type AssetView } from '@hua/story-assets/types'
 import { AssetNamesContext } from './asset-names.ts'
 import type { ModelBilling } from '@hua/ui-settings-models/client'
+import { CanvasSettings, generationChoice, useCanvasDefaults } from './canvas-settings.tsx'
+import { paramsForMedia } from '../model-media.ts'
 import { SelectionRun } from './selection-run.tsx'
 import { IconPlusOutlineRegular, IconRightUpOutlineRegular, IconTrashOutlineRegular, IconSpeakerOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Images } from './preview-host.ts'
@@ -166,7 +168,7 @@ function miniMapColor(node: { selected?: boolean }) {
   return node.selected ? '#3779eb' : '#8497b6'
 }
 
-type Props = Pick<PropsRuntime<'hua.canvas.surface'>, 'canvasId' | 'conversationVisible' | 'onUndoChange' | 'focus' | 'sectionFocus'> & PropsLocale<'huaFlow'> & Partial<PropsRenderSlots<'hua.canvas.stage'>> & {
+type Props = Pick<PropsRuntime<'hua.canvas.surface'>, 'canvasId' | 'conversationVisible' | 'onUndoChange' | 'closeSettings' | 'focus' | 'sectionFocus'> & PropsLocale<'huaFlow'> & Partial<PropsRenderSlots<'hua.canvas.stage' | 'hua.canvas.prompts'>> & {
   actions: Actions
   images: Images
   registry?: NodeUiRegistry
@@ -383,6 +385,7 @@ export function Surface({
   canvasId,
   conversationVisible,
   onUndoChange,
+  closeSettings,
   focus,
   sectionFocus,
   actions,
@@ -418,7 +421,10 @@ export function Surface({
     }
   }, [registry, registryVersion])
 
-  const [pendingSelection, setPendingSelection] = useState<{ nodeId: string; seq: number; prompt?: string }>()
+  const preferences = useCanvasDefaults(canvasId)
+  const [pendingSelection, setPendingSelection] = useState<{
+    nodeId: string; seq: number; prompt?: string; defaults?: Record<string, ModelParamValue>
+  }>()
   const [draftPrompt, setDraftPrompt] = useState('')
   const draftAdd = useRef<HTMLButtonElement>(null)
   const [historyId, setHistoryId] = useState<NodeId>()
@@ -1014,7 +1020,9 @@ export function Surface({
     })
   }, [])
 
-  const edit = useCallback(async (operation: Parameters<Actions['edit']>[1], prompt?: string) => {
+  const edit = useCallback(async (
+    operation: Parameters<Actions['edit']>[1], prompt?: string, defaults?: Record<string, ModelParamValue>,
+  ) => {
     setSaving(true)
     setFailed(false)
     try {
@@ -1031,7 +1039,7 @@ export function Surface({
       if (activeCanvasRef.current !== canvasId || typeof operation === 'string') return true
       if (operation.op === 'remove_nodes' && typeof result.value === 'number') setRemovalSeq(result.value)
       if (typeof result.value === 'object') {
-        setPendingSelection(prompt ? { ...result.value, prompt } : result.value)
+        setPendingSelection({ ...result.value, ...(prompt && { prompt }), ...(defaults && { defaults }) })
         if (operation.op === 'add_image' || operation.op === 'add_node') setAddition(result.value)
       }
       if (operation.op === 'undo_add_image') setAddition(undefined)
@@ -1360,11 +1368,16 @@ export function Surface({
     if (!pendingSelection || !mirror || mirror.seq < pendingSelection.seq) return
     const target = graph?.nodes.find(node => node.id === pendingSelection.nodeId)
     if (!target && mirror.getNode(pendingSelection.nodeId)) return
-    if (target?.selected && pendingSelection.prompt && resolvedOnChangeNode) {
-      const created = mirror.getNode(target.id)
-      if (created?.data.nodeType === 'image_generation') {
-        resolvedOnChangeNode(created.id, { ...created.data, prompt: pendingSelection.prompt })
-        setDraftPrompt('')
+    const { prompt, defaults } = pendingSelection
+    if (target?.selected && (prompt || defaults) && resolvedOnChangeNode) {
+      const node = mirror.getNode(target.id)
+      const created = node?.data.nodeType === 'flow_group'
+        ? mirror.listNodes().find(item => item.frame.parentId === node.id) : node
+      if (created && (created.data.nodeType === 'image_generation' || created.data.nodeType === 'video_generation')) {
+        const { data } = created
+        const params = defaults && data.model ? paramsForMedia(data, { key: data.model }, defaults) : {}
+        resolvedOnChangeNode(created.id, { ...data, params: { ...params, ...data.params }, ...(prompt && { prompt }) })
+        if (prompt) setDraftPrompt('')
       }
     }
     if (!target || target.selected) {
@@ -1993,8 +2006,8 @@ export function Surface({
     return () => { observer.disconnect() }
   }, [SelectedComposer, selectedNodeId, historyOpen, ready, selectedOutputs])
   const blocked = offline || saving || !projectedGraph
-  const imageModel = resolvedModels?.find(model => model.kind === 'image' && model.hasConnection !== false)
-  const videoModel = resolvedModels?.find(model => model.kind === 'video' && model.hasConnection !== false)
+  const { model: imageModel, params: imageParams } = useMemo(() => generationChoice('image', resolvedModels, preferences.defaults.image), [resolvedModels, preferences.defaults.image])
+  const { model: videoModel, params: videoParams } = useMemo(() => generationChoice('video', resolvedModels, preferences.defaults.video), [resolvedModels, preferences.defaults.video])
   /** Flow-space point under a client coordinate, or a free spot near the left third of the view for toolbar creation. */
   const flowPoint = useCallback((clientX?: number, clientY?: number) => {
     const rect = area.current?.getBoundingClientRect()
@@ -2171,7 +2184,7 @@ export function Surface({
       y: point.y - h / 2,
       ...(imageModel && { model: imageModel.key }),
       ...(activeFocusedSectionId ? { sectionId: activeFocusedSectionId } : {}),
-    }, fromDraft ? encodedDraft.text : undefined)
+    }, fromDraft ? encodedDraft.text : undefined, imageParams)
   }
   const addLeaf = useCallback((kind: Exclude<CanvasAddLeaf['nodeType'], 'local_upload'>): CanvasAddLeaf => {
     switch (kind) {
@@ -2268,7 +2281,8 @@ export function Surface({
       y: centerY - h / 2,
       ...(incoming && { incoming }),
       ...(activeFocusedSectionId ? { sectionId: activeFocusedSectionId } : {}),
-    })
+    }, undefined, kind === 'video_generation' ? videoParams
+      : kind === 'image_generation' || kind === 'flow_group' ? imageParams : undefined)
   }
   const openAddMenu = useCallback((event: ReactMouseEvent | MouseEvent) => {
     const draft = event.currentTarget === draftAdd.current
@@ -2364,7 +2378,7 @@ export function Surface({
       void edit({ op: 'paste_nodes', ...(activeFocusedSectionId ? { sectionId: activeFocusedSectionId } : {}) })
     }}
     onKeyDown={event => {
-      if (offline || !projectedGraph || mediaImport.state === 'uploading' || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey) return
+      if (closeSettings || offline || !projectedGraph || mediaImport.state === 'uploading' || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey) return
       const key = event.key.toLowerCase()
       const modifier = event.ctrlKey || event.metaKey
       const redo = (modifier && event.shiftKey && key === 'z') || (event.ctrlKey && key === 'y')
@@ -2486,6 +2500,8 @@ export function Surface({
         </ReactFlow>
       </CanvasEdgeProvider>
     </CanvasNodeProvider>}
+    {closeSettings && <CanvasSettings preferences={preferences} models={resolvedModels ?? []}
+      prompts={renderSlot?.('hua.canvas.prompts', {})} onClose={closeSettings} t={t} />}
     {addMenu && <div ref={menuRef} className={`${css.contextMenu} ${css.addMenu}`} role="menu" aria-label={t('newNode')}
       data-canvas-add-menu="true" onKeyDown={moveAddMenuFocus}
       style={{ left: addMenu.left, top: addMenu.top, transform: addMenu.above ? 'translateY(-100%)' : undefined, width: addMenu.width, maxHeight: addMenu.maxHeight }}>

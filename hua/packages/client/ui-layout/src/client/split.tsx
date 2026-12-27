@@ -97,7 +97,7 @@ export function useCanvasSplit(actions: CanvasPanelInjected, id: CanvasId | unde
   useLayoutEffect(() => {
     const from = previous.current.mode
     previous.current = { mode, previewing, total }
-    if (from === mode) return
+    if (from === mode || document.activeElement?.closest('[role="dialog"]')) return
     const button = mode === 'closed' ? openButton : expandButton
     if (!conversation.current?.contains(document.activeElement) || mode === 'canvas') button.current?.focus({ preventScroll: true })
   }, [mode, previewing, total])

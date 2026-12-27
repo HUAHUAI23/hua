@@ -98,6 +98,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
         conversationVisible?: boolean
         /** Publish the same undo command the canvas uses for keyboard shortcuts. */
         onUndoChange?: (undo: (() => void) | undefined) => void
+        /** Present settings while the toolbar supplies a close action. */
+        closeSettings?: () => void
         focus?: CanvasFocus
         sectionFocus?: { readonly sectionNodeId: import('@hua/ids').NodeId; readonly pinned?: boolean | undefined }
       }
@@ -236,7 +238,6 @@ function registerCanvas(ctx: Context): void {
       source: 'huaCanvas',
       facets: { conversation: true },
     }),
-    settings: () => { ctx.emit('settings/open-section', 'hua-generation-models') },
     collapseNavigation: () => ctx.layout.collapseSidebar(),
   }
   ctx.effect(() => registerPane(ctx.slots), 'hua canvas pane')
