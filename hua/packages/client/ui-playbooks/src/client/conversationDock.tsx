@@ -9,6 +9,8 @@ export const WRITING_CONVERSATION = 'data-writing-conversation'
 /** 当前显示的会话提供的位置与输入能力。 */
 export interface ConversationTarget {
   readonly element: HTMLElement
+  /** 空会话中用于显示阶段说明的容器。 */
+  readonly introHost?: HTMLElement | null
   /** 追加到输入框，不覆盖已有内容。返回是否写入。 */
   readonly append: (text: string) => boolean
 }
@@ -58,9 +60,10 @@ function noTarget() {
  * @param props - 连接与当前会话的输入操作。
  * @returns 空容器。
  */
-export function ConversationDockHost({ dock, inputActions, useInput }: {
+export function ConversationDockHost({ dock, inputActions, useInput, session }: {
   readonly dock: ConversationDock
-} & Pick<PropsRuntime<'conversation.input.dock'>, 'inputActions' | 'useInput'>) {
+} & Pick<PropsRuntime<'conversation.input.dock'>, 'inputActions' | 'useInput' | 'session'>) {
+  const blank = session.blank && !session.running && !session.promptAttempted
   const host = useRef<HTMLDivElement>(null)
   const empty = useInput(input => input.draft.trim() === '')
   const latest = useRef({ empty, inputActions })
@@ -71,6 +74,7 @@ export function ConversationDockHost({ dock, inputActions, useInput }: {
     if (!element || !conversation) return
     const target: ConversationTarget = {
       element,
+      introHost: blank ? element.closest<HTMLElement>('[data-conversation-scroll]') : null,
       append: text => {
         const input = latest.current
         let written = true
@@ -82,6 +86,6 @@ export function ConversationDockHost({ dock, inputActions, useInput }: {
     }
     dock.set(target)
     return () => { if (dock.getSnapshot() === target) dock.set(undefined) }
-  }, [dock])
+  }, [dock, blank])
   return <div ref={host} />
 }

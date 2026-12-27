@@ -14,7 +14,7 @@ import { extractPlaybookErrorCode, isSamePlaybookScope, mapPlaybookErrorKey } fr
 import { episodeLabel, formatMessage, type TranslateFn } from './locales.ts'
 import { ManuscriptPanel, type ManuscriptTab } from './ManuscriptPanel.tsx'
 import { CheckpointDialog } from './CheckpointDialog.tsx'
-import { MaterialsDialog } from './MaterialsDialog.tsx'
+import { MaterialEntries } from './MaterialsDialog.tsx'
 import type { PlaceStore } from './place.ts'
 import { primaryAction, samePosition, stepItems } from './progress.ts'
 import { useWritingModels, type PlaybooksActions } from './queries.ts'
@@ -33,6 +33,7 @@ import styles from './workspace.module.css'
 /** Props for `ScriptDetailShell`. */
 export interface ScriptDetailShellProps {
   /** 已接通的画布主会话。写作由它执行，接通前不能开始。 */
+  readonly model?: string | undefined
   readonly sessionId?: SessionId | undefined
   /** 会话未接通时的说明。 */
   readonly sessionNotice?: string | undefined
@@ -99,7 +100,7 @@ function StageNav({ view, focus, onSelect, t }: {
  * @returns 作品工作区。
  */
 export function ScriptDetailShell({
-  actions, place, sessionId, sessionNotice, scope, scriptId, initialFocus, initialTitle, initialView, conversation, dock,
+  actions, place, model: sessionModel, sessionId, sessionNotice, scope, scriptId, initialFocus, initialTitle, initialView, conversation, dock,
   onBackToList, onOpenMethodLibrary, onPlace, onMissing, t, documentCopy,
 }: ScriptDetailShellProps) {
   const [focus, setFocus] = useState<Position | undefined>(initialFocus ?? initialView?.focus)
@@ -111,7 +112,6 @@ export function ScriptDetailShell({
   const [expanded, setExpanded] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [tab, setTab] = useState<ManuscriptTab>('text')
-  const [materials, setMaterials] = useState(false)
   const [requests, setRequests] = useState<Readonly<Record<string, string>>>({})
   const [handoffFailed, setHandoffFailed] = useState(false)
   const target = useConversationTarget(dock)
@@ -226,10 +226,11 @@ export function ScriptDetailShell({
   const steps = view ? stepItems(view, activeFocus) : []
   const step = steps.find(item => item.current)
   const stage = view?.method.stages.find(item => item.id === activeFocus?.stageId)
-  const model = stage?.steps.find(item => item.id === activeFocus?.stepId)?.model
-  const models = useWritingModels(actions, model ? focused?.scope : undefined)
-  const missingModel = model && models.data && !models.data.some(item =>
-    item.provider === model.provider && item.model === model.model)
+  const stepModel = stage?.steps.find(item => item.id === activeFocus?.stepId)?.model
+  const models = useWritingModels(actions, stepModel ? focused?.scope : undefined)
+  const availableModel = stepModel && models.data?.find(item =>
+    item.provider === stepModel.provider && item.model === stepModel.model)
+  const missingModel = stepModel && models.data && !availableModel
   // 集号会随删集前移，按永久集键保留各步的要求。
   const requestKey = JSON.stringify([
     activeFocus?.stageId, activeFocus?.stepId, activeFocus?.episode ? view?.episodeKeys[activeFocus.episode - 1] : null,
@@ -268,8 +269,6 @@ export function ScriptDetailShell({
     openPanel()
     reload()
   })
-  const openMaterials = useCallback(() => { setMaterials(true) }, [])
-  const closeMaterials = useCallback(() => { setMaterials(false) }, [])
   const openSource = useCallback(() => { navigate(null) }, [navigate])
   const openMethod = useHandler(() => { onOpenMethodLibrary(view?.method.id) })
   const openDocument = useHandler(() => {
@@ -290,7 +289,8 @@ export function ScriptDetailShell({
   const write = async () => {
     if (await writing.write(request.trim() || undefined)) setRequest('')
   }
-  const rewrite = useHandler(() => { void write() })
+  const send = useHandler(() => { void write() })
+  const rewrite = useHandler(() => { void writing.write() })
   const sendHandoff = async () => {
     if (!view) return
     setHandoffFailed(false)
@@ -311,7 +311,7 @@ export function ScriptDetailShell({
   const runPrimary = useHandler(() => {
     if (!view || !action) return
     switch (action.kind) {
-      case 'write': rewrite(); break
+      case 'write': if (action.again) rewrite(); else send(); break
       case 'check': writing.check(); break
       case 'confirm': writing.adopt(action.following); break
       case 'amend': void manuscript.amend(); break
@@ -325,12 +325,28 @@ export function ScriptDetailShell({
     return <p className={styles.empty} role="alert">{t('canvasUnavailable')}</p>
   }
 
+  const intro = stage && (
+    <div className={styles.intro} data-testid="stage-intro">
+      <section>
+        <h3>{stage.title}</h3>
+        <p>{stage.openingMessage || formatMessage(t('stageIntro'), { stage: stage.title })}</p>
+        <ol>
+          {steps.map(item => <li key={item.position.stepId} aria-current={item.current ? 'step' : undefined}>
+            {item.title}
+          </li>)}
+        </ol>
+      </section>
+    </div>
+  )
   const card = focused && (
     <WritingCard
-      disabled={pending || failed || !connected}
+      key={requestKey}
+      model={availableModel?.model ?? sessionModel}
+      disabled={pending || failed || !connected || (step?.status === 'done' && manuscript.dirty)}
       manuscriptOpen={!panel.closed}
       onOpenManuscript={openPanel}
       onRequest={setRequest}
+      onSend={send}
       onRewrite={rewrite}
       request={request}
       step={step}
@@ -367,7 +383,8 @@ export function ScriptDetailShell({
                 />
               ) : null}
               {stage?.episodic ? <EpisodeActions actions={actions} onUpdated={updateEpisodes} script={view} t={t} /> : null}
-              <Button onClick={openMaterials} variant="ghost">{t('materials')}</Button>
+              <MaterialEntries actions={actions} navigate={navigate} locked={locked} reload={reload}
+                onOpenMethod={openMethod} onOpenSource={openSource} t={t} view={view} />
             </div>
           </>
         ) : null}
@@ -375,9 +392,9 @@ export function ScriptDetailShell({
 
       <div className={styles.rail}>
         <StepRail onSelect={navigate} steps={steps} t={t} />
-        {manuscript.saved ? <Button onClick={showHistory} variant="ghost">{t('stepHistory')}</Button> : null}
         {hasManuscript && panel.closed
           ? <Button onClick={openPanel} variant="ghost">{t('openManuscript')}</Button> : null}
+        {step && <span className={styles.stepCount}>{formatMessage(t('stepOf'), { current: step.no, total: steps.length })}</span>}
       </div>
 
       <WorkspaceSplit
@@ -412,7 +429,8 @@ export function ScriptDetailShell({
           {...{ [WRITING_CONVERSATION]: '' }}>
           <div className={styles.conversationBody}>
             <WritingResults value={view && { view, place, t, open: position => { navigate(position); openPanel() } }}>
-              {conversation}
+              {conversation ?? intro}
+              {target?.introHost && createPortal(intro, target.introHost)}
             </WritingResults>
           </div>
           {card && (target ? createPortal(card, target.element) : card)}
@@ -426,7 +444,7 @@ export function ScriptDetailShell({
         </div>
       ) : null}
       {handoffFailed ? <p className={styles.notice} role="alert">{t('handoffFailed')}</p> : null}
-      {missingModel && <div className={styles.notice} role="status">{model.model} · {t('missingModel')}</div>}
+      {missingModel && <div className={styles.notice} role="status">{stepModel.model} · {t('missingModel')}</div>}
       {focused ? <StageRunNotices locked={locked} manuscript={manuscript} onOpenPrice={actions.openModelPrice} t={t} writing={writing} /> : null}
       {focused && action ? (
         <StageActionBar
@@ -437,12 +455,11 @@ export function ScriptDetailShell({
           disabled={failed || (!connected && (action.kind === 'write' || action.kind === 'confirm'))}
           exportButton={<WorkExportButton actions={actions} key={focused.id} script={focused} t={t} />}
           notice={connected ? undefined : sessionNotice}
+          onHistory={manuscript.saved ? showHistory : undefined}
           onHandoff={handoff}
           onPrimary={runPrimary}
           onRewrite={rewrite}
-          step={step}
           t={t}
-          total={steps.length}
           view={focused}
         />
       ) : (
@@ -453,19 +470,6 @@ export function ScriptDetailShell({
         <CheckpointDialog actions={actions} key={requestKey} latest={manuscript.saved} manuscript={manuscript}
           locked={locked} onClose={closeHistory} onReopened={reopened} reload={reload}
           t={t} title={[stage?.title, step.title].filter(Boolean).join(' · ')} view={focused} />
-      ) : null}
-      {materials && view ? (
-        <MaterialsDialog
-          actions={actions}
-          navigate={navigate}
-          locked={locked}
-          reload={reload}
-          onClose={closeMaterials}
-          onOpenMethod={openMethod}
-          onOpenSource={openSource}
-          t={t}
-          view={view}
-        />
       ) : null}
     </div>
   )

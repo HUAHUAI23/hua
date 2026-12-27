@@ -13,7 +13,10 @@ export interface ThemeTokenViolation {
 
 const DEFAULT_ROOT = resolve(import.meta.dirname, '../..')
 const THEME_STYLES_RELATIVE_DIR = join('packages', 'client', 'ui-theme', 'src', 'styles')
-const FRAME_STYLES = join('packages', 'client', 'ui-layout', 'src', 'client', 'AppFrame.module.css')
+const LAYOUT_TOKENS = [
+  ['ui-layout/src/client/AppFrame.module.css', '--dsh-frame-overlay-top'],
+  ['ui-conversation/src/client/skeleton/ConversationRoot.module.css', '--dsh-composer-height'],
+] as const
 const HUA_PACKAGES_RELATIVE_DIR = join('hua', 'packages')
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'lib', '__screenshots__'])
 const SOURCE_EXTENSIONS = new Set(['.css', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.html', '.svg'])
@@ -44,7 +47,7 @@ function* definedTokens(file: string): Iterable<string> {
 }
 
 /**
- * Collect ui-theme declarations and the public overlay inset when AppFrame defines it.
+ * Collect ui-theme declarations and public layout variables declared by their owners.
  * @param sourceRoot - Repository root directory.
  * @returns Set of defined `--ds*` token names.
  */
@@ -58,11 +61,9 @@ export function collectDefinedThemeTokens(sourceRoot = DEFAULT_ROOT): Set<string
   if (tokens.size === 0) {
     throw new Error(`verify-theme-tokens: no --ds* definitions found under ${THEME_STYLES_RELATIVE_DIR}`)
   }
-  const frame = join(sourceRoot, FRAME_STYLES)
-  if (existsSync(frame)) {
-    for (const name of definedTokens(frame)) {
-      if (name === '--dsh-frame-overlay-top') tokens.add(name)
-    }
+  for (const [path, token] of LAYOUT_TOKENS) {
+    const file = join(sourceRoot, 'packages', 'client', path)
+    if (existsSync(file) && [...definedTokens(file)].includes(token)) tokens.add(token)
   }
   return tokens
 }

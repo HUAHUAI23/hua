@@ -70,6 +70,21 @@ describe('verify-theme-tokens', () => {
     expect(findUndefinedThemeTokenReferences(root)).toEqual([{ file, line: 1, token: '--dsh-frame-overlay-top' }])
   })
 
+  it('accepts only the declared composer height from ConversationRoot', () => {
+    const file = 'hua/packages/client/ui-sample/src/client/intro.module.css'
+    const files = { [file]: '.intro { bottom: var(--dsh-composer-height, 152px); left: var(--dsh-private); }' }
+    const theme = ':root { --dsw-alias-bg-base: white; }'
+    const root = createFixtureRoot(theme, {
+      ...files,
+      'packages/client/ui-conversation/src/client/skeleton/ConversationRoot.module.css':
+        '.root { --dsh-composer-height: initial; --dsh-private: 1px; }',
+    })
+    expect(findUndefinedThemeTokenReferences(root)).toEqual([{ file, line: 1, token: '--dsh-private' }])
+    expect(findUndefinedThemeTokenReferences(createFixtureRoot(theme, files))).toContainEqual({
+      file, line: 1, token: '--dsh-composer-height',
+    })
+  })
+
   it('rejects undefined --ds* references in CSS and TSX files', () => {
     const root = createFixtureRoot(
       'body {\n  --dsw-alias-bg-base: #fff;\n}\n',
