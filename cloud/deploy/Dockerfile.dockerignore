@@ -21,6 +21,8 @@
 !cloud/gateway/package.json
 !cloud/gateway/src/**
 !cloud/gateway/drizzle/**
+!cloud/gateway/test/output-fixture.ts
+!cloud/gateway/test/blue.mp4
 !cloud/gateway/local/**
 !cloud/worker/src/**
 **/*.test.ts

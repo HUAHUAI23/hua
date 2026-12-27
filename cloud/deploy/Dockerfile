@@ -81,6 +81,7 @@ CMD ["sh", "-c", "bun cloud/api/src/db/migrate.js && bun cloud/gateway/src/db/mi
 FROM build AS build-local
 COPY cloud/api/test/alipay-fixture.ts cloud/api/test/alipay-fixture.ts
 COPY cloud/gateway/local cloud/gateway/local
+COPY cloud/gateway/test/output-fixture.ts cloud/gateway/test/
 RUN bun build --target=bun --root . --outdir /out \
       cloud/gateway/local/api.ts cloud/gateway/local/fakes.ts cloud/gateway/local/seed.ts cloud/gateway/local/smoke.ts \
       cloud/gateway/local/reconcile.ts
@@ -88,3 +89,4 @@ RUN bun build --target=bun --root . --outdir /out \
 FROM runtime AS local
 COPY --from=build /out/cloud/api/src/scripts/ops.js ops.js
 COPY --from=build-local /out/cloud/gateway/local .
+COPY cloud/gateway/test/blue.mp4 .
