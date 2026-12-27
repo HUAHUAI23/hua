@@ -1,8 +1,9 @@
 /** Asset detail panel: variant management (add/edit/delete/inheritance/copy @var_*), image gallery (thumbnails/upload/primary/remove), media viewer trigger, and canvas image-node jump. */
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type ReactNode, type SubmitEvent } from 'react'
+import { useMutation } from '@tanstack/react-query'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { CanvasId } from '@hua/ids'
+import type { CanvasId, MediaObjectId } from '@hua/ids'
 import type {
   AssetDetail,
   AssetImage,
@@ -24,6 +25,7 @@ import {
   type StoryAssetsActions,
 } from './queries.ts'
 import {
+  ASSET_MEDIA_ROUTE_PREFIX,
   assetMediaThumbUrl,
   assetTypeLocaleKey,
   isAllowedAssetImageMime,
@@ -204,6 +206,13 @@ export function AssetDetailPanel({
   onClose,
 }: AssetDetailPanelProps) {
   const detailQuery = useStoryAssetDetailQuery(actions, asset.id)
+  const voiceMutation = useMutation({
+    mutationFn: async ({ mediaId, action }: { mediaId: MediaObjectId; action: 'primary' | 'remove' }) => {
+      if (!actions.changeVoice) throw new Error('HUA_ASSET_STORAGE_FAILED')
+      await actions.changeVoice(asset.id, mediaId, action)
+    },
+    onSuccess: () => detailQuery.refetch(),
+  })
   const saveVariantMutation = useSaveVariantMutation(actions)
   const deleteVariantMutation = useDeleteVariantMutation(actions)
   const uploadMutation = useUploadAssetImageMutation(actions)
@@ -715,6 +724,22 @@ export function AssetDetailPanel({
           </div>
         ) : (
           <>
+            {detail.voices.length > 0 && <section className={css.detailSection} data-testid="asset-voices">
+              <h3 className={css.sectionTitle}>{t('voicesTitle')}</h3>
+              {detail.voices.map((mediaId, index) => (
+                <div key={mediaId} className={css.recording}>
+                  <audio controls preload="none" src={ASSET_MEDIA_ROUTE_PREFIX + '/' + mediaId} />
+                  <div className={css.variantItemActions}>
+                    {index === 0 ? <span className={css.typeBadge}>{t('primaryVoice')}</span> :
+                      <button type="button" className={css.secondaryButton} disabled={voiceMutation.isPending}
+                        onClick={() => { voiceMutation.mutate({ mediaId, action: 'primary' }) }}>{t('makePrimaryVoice')}</button>}
+                    <button type="button" className={css.secondaryButton} disabled={voiceMutation.isPending}
+                      onClick={() => { voiceMutation.mutate({ mediaId, action: 'remove' }) }}>{t('removeVoice')}</button>
+                  </div>
+                </div>
+              ))}
+              {voiceMutation.isError && <p role="alert" className={css.errorText}>{t('voiceError')}</p>}
+            </section>}
             {/* Variants section */}
             <section className={css.detailSection} data-testid="hua-asset-variants-section">
               <div className={css.sectionHeader}>

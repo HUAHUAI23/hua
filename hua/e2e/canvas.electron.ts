@@ -1015,6 +1015,66 @@ test('提交图片期间 Host 意外退出后显示重启提示并结束提交�
   }, { expectHostExit: true, beforeImage: () => pending.promise })
 })
 
+test('从画布存为角色声音，在对话中引用并在素材库试听', async () => {
+  await withApp(async ({ openCanvas, page, resizeWindow, chat, openAssetsBoard, home }) => {
+    await resizeWindow(1440, 900)
+    await openCanvas()
+    await page.getByRole('button', { name: /New node|新建节点/ }).click()
+    const picker = page.waitForEvent('filechooser')
+    await page.locator('[data-node-kind="audio"]').click()
+    function recordingFile(hz: number) {
+      const path = join(home, String(hz) + '.wav')
+      execFileSync(join(process.env.HUA_FFMPEG_ROOT || '/usr', 'bin', 'ffmpeg'),
+        ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=' + String(hz) + ':duration=4', path])
+      return readFileSync(path)
+    }
+    const buffer = recordingFile(440)
+    await (await picker).setFiles({ name: 'sound.wav', mimeType: 'audio/wav', buffer })
+    const node = page.locator('.react-flow__node-local_upload')
+    await expect(node.locator('audio')).toBeVisible()
+    await node.click({ button: 'right', position: { x: 12, y: 12 } })
+    await page.locator('[data-action="save-asset"]').click()
+    const dialog = page.getByRole('dialog', { name: /Save as character voice|存为角色声音/ })
+    await dialog.locator('input').fill('林岚')
+    await page.screenshot({ path: test.info().outputPath('voice-save.png') })
+    await dialog.locator('[type="submit"]').click()
+    await expect(dialog).toHaveCount(0)
+    await page.getByRole('button', { name: /New node|新建节点/ }).click()
+    const second = page.waitForEvent('filechooser')
+    await page.locator('[data-node-kind="audio"]').click()
+    await (await second).setFiles({ name: 'second.wav', mimeType: 'audio/wav', buffer: recordingFile(660) })
+    const another = node.filter({ hasText: 'second.wav' })
+    await another.click({ button: 'right', position: { x: 12, y: 12 } })
+    await page.locator('[data-action="save-asset"]').click()
+    await dialog.locator('select').selectOption({ label: '林岚' })
+    await dialog.locator('[type="submit"]').click()
+    await expect(dialog).toHaveCount(0)
+    await chat('查看画布')
+    const composer = page.locator('aside [data-composer-input]')
+    await composer.press('@')
+    const option = page.getByRole('option').filter({ hasText: /林岚.*(Primary voice|主声音)/ })
+    await expect(option).toBeVisible()
+    await page.screenshot({ path: test.info().outputPath('voice-mention.png') })
+    await option.click()
+    await expect(page.locator('[data-composer-chip="storyMedia"]')).toContainText('林岚')
+    const board = await openAssetsBoard()
+    await board.getByRole('heading', { name: '林岚' }).click()
+    const voices = board.getByTestId('asset-voices')
+    await expect(voices.locator('audio')).toHaveCount(2)
+    const next = await voices.locator('audio').nth(1).getAttribute('src')
+    await voices.getByRole('button', { name: /Make primary|设为主声音/ }).click()
+    const player = voices.locator('audio').first()
+    await expect(player).toHaveAttribute('src', next!)
+    await expect(player).toBeVisible()
+    await player.evaluate(async element => {
+      const audio = element as HTMLAudioElement
+      audio.muted = true
+      await audio.play()
+    })
+    await page.screenshot({ path: test.info().outputPath('voice-preview.png') })
+  }, { mediaImport: true })
+})
+
 test('节点右键保存当前图片到故事资产，避免重复保存', async () => {
   await withApp(async ({ openCanvas, page, home, resizeWindow }) => {
     await resizeWindow(1440, 900)

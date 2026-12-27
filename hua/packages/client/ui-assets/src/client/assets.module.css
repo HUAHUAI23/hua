@@ -955,3 +955,14 @@
   font-weight: 600;
   color: var(--dsw-alias-label-secondary);
 }
+
+.recording {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.recording audio {
+  width: 100%;
+  min-width: 0;
+}
