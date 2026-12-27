@@ -477,6 +477,8 @@ export class FakeCloudMediaGateway {
   readonly providerSubmissions: string[] = []
   /** 若为 `true`，收到 `POST /media/tasks/:id/cancel` 时自动在下一轮查询前完成取消；设为 `false` 可手动测试 202 竞争。 */
   autoConfirmCancel = false
+  /** 每次读取快照都换发新签名，用于核对续签。 */
+  signatures = 0
   nextSubmitError: { readonly code: GatewayErrorCode; readonly status: number } | null = null
 
   private readonly inputs = new Map<string, StoredFakeMediaInput>()
@@ -589,12 +591,11 @@ export class FakeCloudMediaGateway {
   /** 模拟网关成功交付产物并按实结算额度（支持与 202 取消请求竞争）。 */
   settleSucceeded(
     taskId: string,
-    output: { readonly mime?: string; readonly bytes?: number; readonly sha256?: string; readonly ttlMs?: number } = {},
+    ...outputs: readonly { readonly mime?: string; readonly bytes?: number; readonly sha256?: string; readonly ttlMs?: number }[]
   ): void {
     const entry = this.tasks.get(taskId)
     if (!entry || entry.snapshot.billing.state !== 'held') throw new Error(`Expected active task ${taskId}`)
     const isImage = entry.snapshot.kind === 'image'
-    const expiresAt = new Date(this.now() + (output.ttlMs ?? 72 * 3_600_000)).toISOString()
     entry.snapshot = {
       ...entry.snapshot,
       status: 'succeeded',
@@ -604,12 +605,12 @@ export class FakeCloudMediaGateway {
         charged_amount: isImage ? '100' : '500',
         usage: isImage ? { images: '1' } : { milliseconds: '5000' },
       },
-      outputs: [{
+      outputs: (outputs.length ? outputs : [{}]).map(output => ({
         mime: output.mime ?? (isImage ? 'image/png' : 'video/mp4'),
         bytes: String(output.bytes ?? 1024),
         sha256: output.sha256 ?? 'a'.repeat(64),
-        expires_at: expiresAt,
-      }],
+        expires_at: new Date(this.now() + (output.ttlMs ?? 72 * 3_600_000)).toISOString(),
+      })),
     }
   }
 
@@ -625,10 +626,11 @@ export class FakeCloudMediaGateway {
 
   private serializeSnapshot(task: StoredFakeMediaTask, status: number): Response {
     const now = this.now()
+    const signature = task.snapshot.outputs.length ? ++this.signatures : 0
     const outputs = task.snapshot.outputs.map((item, idx) => (
       Date.parse(item.expires_at) <= now
         ? item
-        : { ...item, download_url: `${this.downloadOrigin}/${task.snapshot.id}/${idx}` }
+        : { ...item, download_url: `${this.downloadOrigin}/${task.snapshot.id}/${idx}?signature=${signature}` }
     ))
     return Response.json({ ...task.snapshot, outputs }, { status })
   }
@@ -765,7 +767,7 @@ export function createFakeCloudMediaSetup(options: {
     connections,
     account,
     trustedGatewayOrigin: gatewayBaseUrl,
-    trustedUploadOrigins: [gateway.uploadOrigin],
+    trustedUploadOrigins: [gateway.uploadOrigin, gateway.downloadOrigin],
     uploadTransport: gateway.uploadTransport,
   })
 
