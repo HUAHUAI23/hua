@@ -305,6 +305,14 @@ describe('PlaybooksWorkspace real theme browser acceptance', () => {
         expect(libraryText).not.toContain('只读')
         await page.click('button[aria-label="查看短剧创作"]')
         await page.waitForSelector('[data-testid="method-snapshot-detail"]')
+        await page.click('[data-testid="method-snapshot-detail"] button:text-is("完整预览")')
+        const previewText = () => page.evaluate(() => document.querySelector('[data-testid="method-snapshot-detail"] pre')?.textContent)
+        const firstPreview = await previewText()
+        expect(firstPreview).toBeTruthy()
+        await page.click('[data-testid="method-snapshot-detail"] button[aria-haspopup="menu"]')
+        await page.click('[role="menuitem"]:visible >> nth=1')
+        expect(await previewText()).toBeTruthy()
+        expect(await previewText()).not.toBe(firstPreview)
         await page.click('[data-testid="method-snapshot-detail"] button:has-text("编辑")')
         const row = '[role="dialog"] [data-stage]:visible [data-step]'
         await page.waitForSelector(row)
@@ -334,6 +342,29 @@ describe('PlaybooksWorkspace real theme browser acceptance', () => {
           }
           await page.click(toggle)
         }
+        await page.click('[role="dialog"] nav button:has-text("模块库")')
+        await page.waitForSelector('[role="dialog"] [aria-label="模块名称"]')
+        for (const width of [1440, 1100]) {
+          await page.setViewportSize({ width, height: 900 })
+          expect(await page.evaluate(() => {
+            const panel = document.querySelector('[role="dialog"] fieldset:not([hidden])')
+            return panel && panel.scrollWidth <= panel.clientWidth && panel.querySelectorAll('article').length === 41
+          })).toBe(true)
+          if (process.env.MODULE_SCREENSHOTS) {
+            await page.screenshot({ path: resolve(process.env.MODULE_SCREENSHOTS, `modules-${width}-${theme}.png`) })
+          }
+          await page.click('[role="dialog"] nav button[draggable] >> nth=0')
+          await page.click(row + ' >> nth=0 >> summary')
+          await page.click(row + '[open] button:text-is("预览")')
+          await page.waitForSelector('[role="dialog"] pre:has-text("受众心理画像分类器")')
+          await page.evaluate(() => { document.querySelector('[data-step][open]')?.scrollIntoView({ block: 'start' }) })
+          if (process.env.MODULE_SCREENSHOTS) {
+            await page.screenshot({ path: resolve(process.env.MODULE_SCREENSHOTS, `preview-${width}-${theme}.png`) })
+          }
+          await page.click(row + '[open] button:text-is("预览")')
+          await page.click(row + ' >> nth=0 >> summary')
+          await page.click('[role="dialog"] nav button:has-text("模块库")')
+        }
         await page.click('nav button:has-text("分集正文")')
         await page.click(row + ' >> nth=0 >> summary')
         await page.click('[data-stage]:visible [data-step][open] button[aria-label^="集数范围"]')
@@ -346,6 +377,7 @@ describe('PlaybooksWorkspace real theme browser acceptance', () => {
         await page.click('[role="dialog"][aria-label="这一步要做什么？"] button:text-is("添加步骤")')
         expect(await page.evaluate(() => document.querySelectorAll('[data-stage]:not([hidden]) [data-step]').length)).toBe(7)
         expect(pageErrors).toEqual([])
+        expect(pageErrors).toEqual([])
         await page.close?.()
       }
       expect(bgByTheme.light).not.toBe(bgByTheme.dark)
@@ -353,5 +385,5 @@ describe('PlaybooksWorkspace real theme browser acceptance', () => {
       await browser.close()
       await server.close()
     }
-  }, 30_000)
+  }, 60_000)
 })
