@@ -17,6 +17,9 @@ export interface CloudPublicKey { readonly kid: string; readonly x: string }
 export interface CloudSettings {
   readonly apiBaseUrl: string
   readonly gatewayBaseUrl: string
+  readonly downloadPageUrl: string
+  /** Installer origins only. An absent or empty list limits downloads to the API origin. */
+  readonly artifactOrigins?: readonly string[]
   readonly entitlementPublicKeys: readonly CloudPublicKey[]
   readonly catalogPublicKeys: readonly CloudPublicKey[]
 }
@@ -32,7 +35,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function readUrl(source: Record<string, unknown>, field: 'apiBaseUrl' | 'gatewayBaseUrl', problems: string[]): string {
+function readUrl(source: Record<string, unknown>, field: string, problems: string[]): string {
   const value = source[field]
   if (value === undefined || value === '') {
     problems.push(`${field} is missing`)
@@ -45,6 +48,23 @@ function readUrl(source: Record<string, unknown>, field: 'apiBaseUrl' | 'gateway
     return ''
   }
   return value
+}
+
+function readArtifactOrigins(value: unknown, problems: string[]): string[] {
+  if (value === undefined) return []
+  if (!Array.isArray(value)) {
+    problems.push('artifactOrigins must be an array of HTTPS origins')
+    return []
+  }
+  const origins: string[] = []
+  for (const item of value) {
+    const address = readUrl({ artifactOrigins: item }, 'artifactOrigins', problems)
+    if (!address) continue
+    const url = new URL(address)
+    if (url.pathname !== '/') problems.push('artifactOrigins must not include paths')
+    origins.push(url.origin)
+  }
+  return origins
 }
 
 function readKeys(
@@ -95,6 +115,8 @@ export function resolvePackagedCloud(environment: CloudEnvironmentName, settings
     gatewayBaseUrl: readUrl(source, 'gatewayBaseUrl', problems),
     entitlementPublicKeys: readKeys(source, 'entitlementPublicKeys', problems),
     catalogPublicKeys: readKeys(source, 'catalogPublicKeys', problems),
+    artifactOrigins: readArtifactOrigins(source.artifactOrigins, problems),
+    downloadPageUrl: readUrl(source, 'downloadPageUrl', problems),
   }
   const entitlement = new Set(resolved.entitlementPublicKeys.map(key => key.x))
   const sharedKeys = resolved.catalogPublicKeys.some(key => entitlement.has(key.x))

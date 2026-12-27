@@ -77,9 +77,9 @@ function verifyBrand(): void {
   verifyRendererBrand()
   const violations = findBrandViolations()
   if (brand.productName !== 'Hua' || brand.protocol !== 'hua' || brand.appId !== 'ai.hua.desktop'
-    || brand.updatesEnabled !== false || brand.byokOnly !== true
-    || brand.updatePolicyPath !== '/v1/client/update-policy') {
-    console.error('verify-brand: invalid Hua identity or M0 update setting')
+    || typeof brand.updatesEnabled !== 'boolean' || brand.byokOnly !== true
+    || brand.updatePolicyPath !== '/v1/client/latest') {
+    console.error('verify-brand: invalid Hua identity or update setting')
     process.exitCode = 1
   }
   if (brand.licenseNotice !== mitNotice) {

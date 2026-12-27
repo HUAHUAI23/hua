@@ -3,12 +3,16 @@
     "apiBaseUrl": "",
     "gatewayBaseUrl": "",
     "entitlementPublicKeys": [],
-    "catalogPublicKeys": []
+    "catalogPublicKeys": [],
+    "artifactOrigins": [],
+    "downloadPageUrl": ""
   },
   "production": {
     "apiBaseUrl": "",
     "gatewayBaseUrl": "",
     "entitlementPublicKeys": [],
-    "catalogPublicKeys": []
+    "catalogPublicKeys": [],
+    "artifactOrigins": [],
+    "downloadPageUrl": ""
   }
 }

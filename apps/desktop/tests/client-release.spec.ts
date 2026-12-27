@@ -18,6 +18,7 @@ const sample = {
 const { privateKey, publicKey } = generateKeyPairSync('ed25519')
 const cloud = {
   environment: 'staging', schemaVersion: 1, apiBaseUrl: 'https://api.example.test/base/',
+  downloadPageUrl: 'https://www.example.test/download',
   gatewayBaseUrl: 'https://gateway.example.test', entitlementPublicKeys: [],
   catalogPublicKeys: [
     { kid: sample.kid, x: 'YkxrWEbL6nPM7SE_xb28SVa0pl6xrbofz6VIawXhHxU' },

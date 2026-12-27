@@ -12,6 +12,8 @@ import { CLOUD_RESOURCE, CloudKeyReuseError, packagedCloudEnvironment, readPacka
 const entitlementKey = { kid: 'e1', x: 'E'.repeat(43) }
 const catalogKey = { kid: 'c1', x: 'C'.repeat(43) }
 const complete = {
+  downloadPageUrl: 'https://www.example.test/download',
+  artifactOrigins: ['https://cdn.example.test'],
   apiBaseUrl: 'https://api.example.test/base', gatewayBaseUrl: 'https://gw.example.test',
   entitlementPublicKeys: [entitlementKey], catalogPublicKeys: [catalogKey],
 }
@@ -45,7 +47,7 @@ describe('cloud environment selection', () => {
     expect(selectPackagedCloud({ ...release, cloud: 'production' }, 'production', settings).environment).toBe('production')
   })
 
-  it.each(['apiBaseUrl', 'gatewayBaseUrl', 'entitlementPublicKeys', 'catalogPublicKeys'] as const)(
+  it.each(['apiBaseUrl', 'gatewayBaseUrl', 'entitlementPublicKeys', 'catalogPublicKeys', 'downloadPageUrl'] as const)(
     'names a missing %s', (field) => {
       const { [field]: _omitted, ...settings } = complete
       expect(() => selectPackagedCloud({ ...release, cloud: 'staging' }, 'test', { staging: settings }))
@@ -58,6 +60,10 @@ describe('cloud environment selection', () => {
   })
 
   it.each([
+    [{ downloadPageUrl: 'http://example.test' }, 'downloadPageUrl must be a public HTTPS address'],
+    [{ artifactOrigins: 'https://cdn.example.test' }, 'artifactOrigins must be an array'],
+    [{ artifactOrigins: ['https://cdn.example.test/path'] }, 'artifactOrigins must not include paths'],
+    [{ artifactOrigins: ['http://cdn.example.test'] }, 'artifactOrigins must be a public HTTPS address'],
     [{ apiBaseUrl: 'http://api.example.test' }, 'apiBaseUrl must be a public HTTPS address'],
     [{ gatewayBaseUrl: 'https://127.0.0.1:3120' }, 'gatewayBaseUrl must be a public HTTPS address'],
     [{ entitlementPublicKeys: [{ ...entitlementKey, d: 'private' }] }, 'with only kid and x'],
@@ -113,8 +119,7 @@ describe('packaged cloud settings', () => {
     writeFileSync(join(resources, CLOUD_RESOURCE), JSON.stringify({
       schemaVersion: 1,
       environment: 'production',
-      apiBaseUrl: complete.apiBaseUrl,
-      gatewayBaseUrl: complete.gatewayBaseUrl,
+      ...complete,
       entitlementPublicKeys: [entitlementKey],
       catalogPublicKeys: [{ kid: 'c1', x: entitlementKey.x }],
     }))
