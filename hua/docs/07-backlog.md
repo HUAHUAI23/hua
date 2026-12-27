@@ -210,3 +210,17 @@
 ## M4 预览
 
 - **M4**：从 mina 后端裁剪出云端服务（accounts、growth、payments、billing、pricing、ai-routing）、AI 网关、权益签发、目录与提示词下发；桌面端的账号、权益、云端 adapter 插件。
+
+## 界面升级（2026-12-27 定稿）
+
+设计见 [ui-refresh.md](design/ui-refresh.md)。
+
+| ID | 任务 | 人日 | 依赖 |
+|---|---|---|---|
+| UIR-1 | 新主题、侧栏与消息样式 [#1011](https://github.com/HUAHUAI23/hua/issues/1011) | 2.5 | 无 |
+| UIR-2 | 对话与画布统一布局 [#1012](https://github.com/HUAHUAI23/hua/issues/1012) | 3 | AGT-CAP-1、UIR-1 |
+| UIR-3 | 人与助手在画布上协作 [#1013](https://github.com/HUAHUAI23/hua/issues/1013) | 3 | UIR-2 |
+| UIR-4 | 设置改为整页并分组 [#1014](https://github.com/HUAHUAI23/hua/issues/1014) | 2 | UIR-1 |
+| UIR-5 | 画布设置与提示词包 [#1015](https://github.com/HUAHUAI23/hua/issues/1015) | 2 | UIR-2、UIR-4 |
+| UIR-6 | 去掉「文档」入口与「制作」按钮 [#1016](https://github.com/HUAHUAI23/hua/issues/1016) | 2 | UIR-2 |
+| UIR-7 | 其余页面统一新样式 [#1017](https://github.com/HUAHUAI23/hua/issues/1017) | 3 | UIR-1、UIR-6 |

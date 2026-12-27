@@ -92,6 +92,20 @@ function createStaticActions(
 }
 
 describe('canvas node reference codec and session-log reconstruction', () => {
+  it('picks a node by its stable ID when titles match', async () => {
+    const insert = toCanvasNodeReferenceInsert({ nodeId: newNodeId(), title: '镜头' })
+    const candidate = { name: insert.label, value: insert.ref }
+    const source = createCanvasNodeTriggerSource({ candidates: async () => [candidate] })
+    const session = { sessionId: SessionId('canvas') }
+    const items = await source.candidates(session, {
+      position: 'inline', query: '镜', signal: new AbortController().signal, drilled: false,
+    })
+    expect(source.onPick({
+      session, candidate: items[0]!, position: 'inline', action: 'pick', via: 'menu',
+      span: { start: 0, end: 2, draftRev: 1 },
+    })).toEqual({ insert })
+  })
+
   it('formats, parses, serializes, and reconstructs single and multi-node mentions', async () => {
     const firstId = newNodeId()
     const secondId = newNodeId()

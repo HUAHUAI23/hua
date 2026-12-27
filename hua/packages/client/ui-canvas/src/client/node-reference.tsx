@@ -135,6 +135,7 @@ export const canvasNodeReferenceRule: UserTextRule<'canvasNode'> = {
 
 /** Options for {@link createCanvasNodeTriggerSource}. */
 export interface CanvasNodeTriggerSourceOptions {
+  readonly candidates?: InputTriggerSource['candidates']
   /** Optional handler invoked when a user activates an inserted canvas node chip in the composer. */
   readonly onOpenNode?: (nodeId: string) => boolean
 }
@@ -148,8 +149,12 @@ export function createCanvasNodeTriggerSource(options?: CanvasNodeTriggerSourceO
     trigger: '@',
     name: CANVAS_NODE_REFERENCE_SOURCE,
     showGroupTitle: false,
-    candidates: () => Promise.resolve([]),
-    onPick: () => undefined,
+    order: -20,
+    candidates: options?.candidates ?? (() => Promise.resolve([])),
+    onPick({ candidate }) {
+      const parsed = candidate.value && parseCanvasNodeMention(candidate.value)
+      if (parsed) return { insert: toCanvasNodeReferenceInsert(parsed) }
+    },
     openReference(_session, { ref }) {
       const parsed = parseCanvasNodeMention(ref)
       if (!parsed || !options?.onOpenNode) return false

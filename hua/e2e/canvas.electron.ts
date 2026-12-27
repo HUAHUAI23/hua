@@ -93,12 +93,72 @@ test('菜单新建生图节点可撤销，撤销后可继续新建', async () =>
   })
 })
 
+test('浮动对话与工具栏、缩放条和空画布提示互不遮挡', async () => {
+  await withApp(async ({ openCanvas, page, resizeWindow, chat }) => {
+    await page.emulateMedia({ colorScheme: 'light' })
+    await resizeWindow(1440, 900)
+    await openCanvas()
+    await chat('我想画一张清晨的山谷。')
+    await expect(page.getByText('你希望画面中有哪些细节？')).toBeVisible()
+    const editor = page.locator('main[data-mode]')
+    await editor.getByRole('button', { name: /^(Float|浮动)$/ }).click()
+    const conversation = editor.getByRole('complementary', { name: /^(Conversation|对话)$/ })
+    const toolbar = editor.locator('header').filter({ has: page.getByRole('heading', { name: /Untitled canvas|未命名画布/ }) })
+    const controls = editor.getByRole('button', { name: /Zoom out|缩小/ }).locator('..')
+    const hint = editor.getByText(/Add an image or text node|添加生图或文本节点/)
+    const rail = page.locator('[data-sidebar-rail]')
+    for (const width of [1440, 1024]) {
+      await resizeWindow(width, 900)
+      for (const sidebar of width === 1024 ? [0, 280, 320, 420] : [0, 280]) {
+        if (sidebar === 280) await page.keyboard.press('ControlOrMeta+b')
+        await expect(rail).toHaveCount(sidebar ? 0 : 1)
+        if (sidebar > 280) {
+          const handle = page.locator('[data-side="sidebar"]')
+          await handle.hover()
+          await page.mouse.down()
+          await page.mouse.move(sidebar, 450)
+          await page.mouse.up()
+        }
+        if (sidebar) await expect(editor).toHaveCSS('width', `${width - sidebar}px`)
+        await expect(conversation.locator('[data-composer-input]')).toBeVisible()
+        await expect(editor.locator('[data-draft-dock]')).toHaveCount(0)
+        await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`floating-${width}-${sidebar || 'rail'}.png`) })
+        for (const button of [
+          toolbar.getByRole('button', { name: /Your canvases|你的画布/ }),
+          toolbar.getByRole('button', { name: /Hide conversation|收起对话/ }),
+          controls.getByRole('button', { name: /New node|新建节点/ }),
+          controls.getByRole('button', { name: /Keyboard shortcuts|快捷键说明/ }),
+        ]) await button.click({ trial: true })
+        for (const part of [conversation, toolbar, controls, hint]) await expect(part).toBeInViewport({ ratio: 1 })
+        const [panel, bar, zoom, notice] = await Promise.all([conversation, toolbar, controls, hint].map(part => part.boundingBox()))
+        if (!panel || !bar || !zoom || !notice) throw new Error('Missing floating canvas controls')
+        expect(bar.y + bar.height).toBeLessThanOrEqual(panel.y)
+        expect(panel.x + panel.width).toBeLessThan(Math.min(zoom.x, notice.x))
+        expect(bar.y + bar.height).toBeLessThan(notice.y)
+        expect(notice.y + notice.height).toBeLessThan(zoom.y)
+      }
+      await page.keyboard.press('ControlOrMeta+b')
+    }
+  }, {
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey ?? '' }, () => '你希望画面中有哪些细节？'),
+  })
+})
+
 test('空选区输入栏保留草稿，提交后打开生图面板且不自动运行', async () => {
   await withApp(async ({ openCanvas, page, requests }) => {
     await openCanvas()
     const dock = page.locator('[data-draft-dock]')
+    await expect(dock).toHaveCount(0)
+    const hide = page.getByRole('button', { name: /^(Hide conversation|收起对话)$/ })
+    await hide.click()
     const draft = dock.getByRole('textbox')
     await draft.fill('穿过山谷的晨雾')
+    await page.getByRole('button', { name: /^(Show conversation|展开对话)$/ }).click()
+    await expect(dock).toHaveCount(0)
+    await page.getByRole('button', { name: /^(Float|浮动)$/ }).click()
+    await expect(dock).toHaveCount(0)
+    await hide.click()
+    await expect(draft).toHaveValue('穿过山谷的晨雾')
     await dock.getByRole('button', { name: /^(New node|新建节点)$/ }).click()
     await expect(page.locator('[data-canvas-add-menu]')).toBeVisible()
     await page.keyboard.press('Escape')
@@ -190,11 +250,12 @@ test('右键、双击空白处与「新建节点」按钮打开同一新建菜�
     await expect(items).toHaveCount(kinds.length)
     await menu.getByRole('menuitem', { name: /Local upload|本地上传/ }).click()
     await (await picker).setFiles({ name: 'scene.png', mimeType: 'image/png', buffer: Buffer.from(MOCK_PNG_BASE64.scene, 'base64') })
-    await expect(page.locator('.react-flow__node-local_upload')).toHaveCount(1)
+    const upload = page.locator('.react-flow__node-local_upload.selected')
+    await expect(upload).toHaveCount(1)
+    await expect.poll(() => upload.locator('img').evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
 
     // Keep the double click clear of both the square upload preview and its selection bar.
-    const flow = point(0.16, 0.83)
-    await page.mouse.dblclick(flow.x, flow.y)
+    await pane.dblclick({ position: { x: box.width * 0.08, y: box.height * 0.83 } })
     await menu.getByRole('menuitem', { name: /Flow group|流程组/ }).click()
     await expect(page.locator('.react-flow__node-flow_group')).toHaveCount(1)
     await expect(page.locator('.react-flow__node-image_generation')).toHaveCount(1)
@@ -650,7 +711,10 @@ test('生图选中和取消选中时小地图与视口控件均可点击', async
     const map = page.locator('.react-flow__minimap')
     const dock = page.locator('[data-canvas-dock]')
     for (const selected of [true, false]) {
-      if (!selected) await page.locator('.react-flow__pane').click({ position: { x: 24, y: 100 } })
+      if (!selected) {
+        await page.getByRole('button', { name: /^(Hide conversation|收起对话)$/ }).click()
+        await page.locator('.react-flow__pane').click({ position: { x: 24, y: 100 } })
+      }
       await expect(dock.getByTestId('generation-composer')).toHaveCount(selected ? 1 : 0)
       await expect(page.locator('[data-draft-dock]')).toHaveCount(selected ? 0 : 1)
       for (const [width, height] of [[1440, 900], [1050, 720]] as const) {
@@ -1056,11 +1120,12 @@ test('从画布保存视频片段，在对话中引用并在素材库预览', as
     await chat('查看画布')
     const composer = page.locator('aside [data-composer-input]')
     await composer.press('@')
-    const option = page.getByRole('option').filter({ hasText: '旧港' })
+    const clipName = /旧港 · (Video|视频) 1/
+    const option = page.getByRole('option').filter({ hasText: clipName })
     await expect(option).toBeVisible()
     await page.screenshot({ path: test.info().outputPath('video-mention.png') })
     await option.click()
-    await expect(page.locator('[data-composer-chip="storyMedia"]')).toContainText('旧港')
+    await expect(page.locator('[data-composer-chip="storyMedia"]')).toContainText(clipName)
     const board = await openAssetsBoard()
     await board.getByRole('heading', { name: '旧港' }).click()
     const clips = board.getByTestId('asset-videos')

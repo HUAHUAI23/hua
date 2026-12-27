@@ -713,7 +713,7 @@ function Workspace({ actions, billing, t, SessionProvider, renderSlot, canvas, h
         {renderSlot('hua.canvas.actions', { canvasId: canvas.id })}
         {!full ? layoutButtons : null}
       </header>
-      <div className={css.canvasPlaceholder} aria-label={canvas.title}>{renderSlot('hua.canvas.surface', { canvasId: canvas.id, ...(focus && { focus }) })}</div>
+      <div className={css.canvasPlaceholder} aria-label={canvas.title}>{renderSlot('hua.canvas.surface', { canvasId: canvas.id, conversationVisible: !collapsed, ...(focus && { focus }) })}</div>
       {restoring && <p role="status">{t('loading')}</p>}
       {failure && <Failure t={t} message={boundOnOpen ? 'sessionError' : 'sendError'} retry={retrySession} />}
       {collapsed ? draftForm : null}

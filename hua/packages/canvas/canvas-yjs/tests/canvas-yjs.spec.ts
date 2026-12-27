@@ -320,6 +320,17 @@ describe('@hua/canvas-yjs', () => {
     ))?.name).toBe('canvas_updates')
   })
 
+  it('returns the desktop profile directory with the canvas list even without a bound canvas', () => {
+    const database = createDatabase(databases)
+    const context = new Context()
+    contexts.push(context)
+    new CanvasServiceController(context, createProvider(database, providers))
+    context.provide('huaDb', database.database)
+    const desktopProfileDir = '/home/user/.hua/profiles/hua'
+    const remote = new CanvasRemoteController(context, { ...config, desktopProfileDir })
+    expect(remote.list()).toEqual({ items: [], views: [], desktopProfileDir })
+  })
+
   it('saves validated layout preferences separately from the canvas', () => {
     const database = createDatabase(databases)
     const provider = createProvider(database, providers)
