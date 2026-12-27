@@ -34,20 +34,22 @@
 .guide h2 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
 .guide button {
   padding: 10px 12px;
-  border: 1px solid var(--dsw-alias-border-l3);
-  border-radius: 8px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-bg-layer-1);
   color: inherit;
   font-size: 14px;
   text-align: start;
   cursor: pointer;
 }
-.guide button:hover { background: var(--dsw-alias-interactive-bg-hover); }
-.guide button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.guide button:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
 .canvasPlaceholder { background: radial-gradient(var(--dsw-alias-border-l3) 1px, transparent 1px) 0 0 / 20px 20px; }
 .home button, .canvasHeader button, .workspace > [role=alert] button, .chatHeader button { padding: 0 10px; height: 28px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-base); color: inherit; font-size: 13px; font-weight: 400; cursor: pointer; }
 @media (hover: hover) {
-  .home button:hover, .canvasHeader button:hover, .workspace > [role=alert] button:hover, .chatHeader button:hover { background: var(--dsw-alias-interactive-bg-hover); }
+  .guide button:hover, .home button:hover, .canvasHeader button:hover, .workspace > [role=alert] button:hover, .chatHeader button:hover { background: var(--dsw-alias-interactive-bg-hover); }
 }
 .home button { height: 32px; padding: 0 12px; border-radius: var(--dsw-radius-md); font-size: inherit; }
 .home .canvasCard { height: auto; padding: 16px; border-radius: var(--dsw-radius-lg); background: var(--dsw-alias-bg-layer-1); }
