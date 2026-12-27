@@ -46,7 +46,7 @@ async function main(): Promise<void> {
   const { values, positionals: [pnpm, nodeBin] } = parseArgs({
     args: process.argv.slice(5),
     allowPositionals: true,
-    options: { 'frame-receiver-path': { type: 'string' } },
+    options: { 'restore-backup': { type: 'string' }, 'frame-receiver-path': { type: 'string' } },
   })
   const receiverPath = values['frame-receiver-path']
   if (receiverPath !== undefined && !isAbsolute(receiverPath)) throw new Error('--frame-receiver-path must be absolute')
@@ -54,7 +54,7 @@ async function main(): Promise<void> {
   process.env.DSH_PRIMARY_RUNTIME = process.argv[4] || join(runtimeDir, '..', 'runtime', 'primary-runtime')
   const installAnchor = join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh', 'package.json')
   if (process.env.DSH_DESKTOP_HOST_STDERR === '1') process.stderr.write('dsh desktop host: profile load started\n')
-  const profile = await loadDesktopProfile(projectDir, installAnchor)
+  const profile = await loadDesktopProfile(projectDir, installAnchor, values['restore-backup'])
   if (process.env.DSH_DESKTOP_HOST_STDERR === '1') {
     process.stderr.write(formatProfileStartupDiagnostic(profile, installAnchor))
   }

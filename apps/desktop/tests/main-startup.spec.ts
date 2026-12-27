@@ -2662,7 +2662,7 @@ describe('desktop main startup', () => {
     harness.prepared.reject(new Error('runtime resources missing'))
     await harness.dialogShown.promise
     expect((harness.dialog.showMessageBox.mock.calls[0]![0] as MessageBoxOptions).detail).toContain('runtime resources missing')
-    expect((harness.dialog.showMessageBox.mock.calls[0]![0] as MessageBoxOptions).buttons).toEqual(['Exit', 'Restart', 'Disable third-party plugins, back up profile patch, and restart', 'Get diagnostic report'])
+    expect((harness.dialog.showMessageBox.mock.calls[0]![0] as MessageBoxOptions).buttons).toEqual(['Restart', 'Check for Updates', 'Disable third-party plugins, back up profile patch, and restart', 'Get diagnostic report', 'Exit'])
     expect(harness.windows[0]!.urls).toEqual(['dsh-app://app/'])
   })
 
@@ -2768,6 +2768,62 @@ describe('desktop main startup', () => {
     expect((harness.dialog.showMessageBox.mock.calls[0]![0] as MessageBoxOptions).detail).toContain('profile has no cordis.yml')
   })
 
+  it('checks, downloads and confirms a repair with the failed Host stopped', async () => {
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    const host = harness.hosts[0]!
+    const version = '1.0.1'
+    harness.updateCheck.mockResolvedValue({ phase: 'available', version })
+    harness.updateDownload.mockResolvedValue({ phase: 'ready', version })
+    harness.updateInstall.mockImplementationOnce(async () => {
+      expect(await harness.prepareUpdate()).toBe(true)
+      return { phase: 'installing', version }
+    })
+    harness.dialog.showMessageBox.mockImplementation((options: MessageBoxOptions) => {
+      const response = options.buttons?.indexOf(en.updateCheckTitle) ?? -1
+      return Promise.resolve({ response: response < 0 ? 0 : response })
+    })
+    const failure = new DesktopHostFatalError('migration', undefined, { failureKind: 'hua-data', code: 'HUA_DB_MIGRATION_FAILED' })
+    host.options.onFailure!(failure)
+    host.ready.reject(failure)
+    await host.stopping.promise
+    host.exited.resolve()
+    await vi.waitFor(() => { expect(harness.updateInstall).toHaveBeenCalledOnce() })
+    expect(harness.updateCheck).toHaveBeenLastCalledWith(true)
+    expect(harness.updateDownload).toHaveBeenCalledWith(version, 0)
+    expect(host.updateTasks).not.toHaveBeenCalled()
+    expect(harness.hosts).toHaveLength(1)
+    expect(harness.dialog.showMessageBox.mock.calls[0]![0]).toMatchObject({ detail: en.recoveryUpgrade })
+  })
+
+  it('passes a confirmed local backup only to the replacement Host', async () => {
+    const backups = join(harness.app.getPath('userData'), 'backups')
+    const file = join(backups, 'pre-update-1-2.db')
+    mkdirSync(backups)
+    writeFileSync(file, 'fake')
+    harness.dialog.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [file] })
+    harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 0 }).mockResolvedValueOnce({ response: 0 })
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    const host = harness.hosts[0]!
+    const failure = new DesktopHostFatalError('corrupt', undefined, { failureKind: 'hua-data', code: 'HUA_DB_CORRUPT' })
+    host.options.onFailure!(failure)
+    host.ready.reject(failure)
+    await host.stopping.promise
+    expect(harness.hosts).toHaveLength(1)
+    host.exited.resolve()
+    await vi.waitFor(() => { expect(harness.hosts).toHaveLength(2) })
+    const replacement = harness.hosts[1]!
+    expect(replacement.options.restoreBackup).toBe(file)
+    expect(host.options.restoreBackup).toBeUndefined()
+    replacement.ready.resolve()
+    await vi.waitFor(() => { expect(harness.windows[0]!.urls).toHaveLength(2) })
+  })
+
   it('shows the dedicated startup page for an unavailable Hua profile bundle', async () => {
     await import('../src/main.ts')
     await harness.preparing.promise
@@ -2784,8 +2840,11 @@ describe('desktop main startup', () => {
     expect(window.webContents.executeJavaScript.mock.calls[0]![0]).toContain('data-hua-startup-failure')
     expect(window.webContents.executeJavaScript.mock.calls[0]![0]).toContain(en.startupHuaBundleUnavailable)
     expect(window.webContents.executeJavaScript.mock.calls[0]![0]).not.toContain(failure.message)
+    await harness.dialogShown.promise
     expect(window.show).toHaveBeenCalledOnce()
-    expect(harness.dialog.showMessageBox).not.toHaveBeenCalled()
+    const options = harness.dialog.showMessageBox.mock.calls[0]![0] as MessageBoxOptions
+    expect(options.detail).toBe(en.startupHuaBundleUnavailable)
+    expect(options.buttons).toContain(en.updateCheckTitle)
     await vi.waitFor(() => { expect(writeCrashReport).toHaveBeenCalledOnce() })
   })
 

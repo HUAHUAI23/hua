@@ -229,6 +229,8 @@ export interface DesktopHostProcessOptions {
   readonly primaryRuntime?: string
   /** Bundled pnpm entry and Node launcher directory, scoped to package operations. */
   readonly packageManager?: { readonly pnpm: string; readonly nodeBin: string }
+  /** User-confirmed backup for this child only, after the previous child stopped. */
+  readonly restoreBackup?: string
   /** Absolute path of the receiver preinstalled by Desktop. */
   readonly frameReceiverPath?: string
   /** Receives the first unexpected child failure, including after readiness. */
@@ -293,6 +295,7 @@ export class DesktopHostProcess {
       // Empty asks the Host for the payload beside its runtime directory, so that layout has one owner.
       primaryRuntime ?? '',
       ...packageManager === undefined ? [] : [packageManager.pnpm, packageManager.nodeBin],
+      ...(this.options.restoreBackup === undefined ? [] : ['--restore-backup', this.options.restoreBackup]),
       ...(frameReceiverPath === undefined ? [] : ['--frame-receiver-path', frameReceiverPath]),
     ], {
       cwd: this.projectDir,

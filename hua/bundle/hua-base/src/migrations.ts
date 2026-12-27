@@ -1,4 +1,5 @@
 /** 桌面 Host 在解析 profile 之前升级本机数据库。 */
+import * as databaseApi from '@hua/db'
 import { Config, HuaDatabase, resolveConfig, upgradeDatabase, type ModuleMigrations, type UpgradeReport } from '@hua/db'
 import { MEDIA_MIGRATIONS, MEDIA_REFERENCE_TABLE } from '@hua/media-store/migrations'
 import { ATTACHMENT_IMAGE_MIGRATIONS } from '@hua/attachments-media/migrations'
@@ -49,10 +50,18 @@ export const HUA_MIGRATIONS: readonly ModuleMigrations[] = [
 /**
  * 失败时关闭连接并向 Host 抛出原始错误。插件随后自行打开同一数据库。
  * @param appVersion - 桌面构建版本，写入更新前备份的文件名。
+ * @param backupFile - 用户确认的备份，仅在上一个 Host 停止后传入。
  * @returns 本次提交的迁移和备份位置。
  */
-export function upgradeHuaDatabase(appVersion: string): UpgradeReport {
-  const database = HuaDatabase.open(resolveConfig(Config({})))
+export function upgradeHuaDatabase(appVersion: string, backupFile?: string): UpgradeReport {
+  const config = resolveConfig(Config({}))
+  if (backupFile !== undefined) {
+    // Older database packages cannot safely restore queued tasks. Never copy a backup directly.
+    const api: typeof databaseApi & { restoreDatabase?: (settings: typeof config, file: string) => string } = databaseApi
+    if (!api.restoreDatabase) throw new Error('Hua database restore unavailable')
+    api.restoreDatabase(config, backupFile)
+  }
+  const database = HuaDatabase.open(config)
   try {
     database.registerBackupTable(MEDIA_REFERENCE_TABLE)
     return upgradeDatabase(database, HUA_MIGRATIONS, appVersion)

@@ -69,9 +69,10 @@ export class HuaDataStartupError extends Error {
  * @throws HuaProfileStartupError if the migration entry cannot load, or HuaDataStartupError if the upgrade fails.
  * @param projectDir - Profile directory whose basename identifies the profile.
  * @param installAnchor - Installed CLI manifest used to resolve profile bundles.
+ * @param backupFile - One user-confirmed backup to restore before migrations.
  * @returns The loaded profile after the database connection has closed.
  */
-export async function loadDesktopProfile(projectDir: string, installAnchor: string) {
+export async function loadDesktopProfile(projectDir: string, installAnchor: string, backupFile?: string) {
   if (basename(projectDir) === 'hua') {
     const { upgradeHuaDatabase, HuaDbError } = await import('@hua/hua-base/migrations').catch((cause: unknown) => {
       throw new HuaProfileStartupError(HUA_BUNDLE, String(cause), { cause })
@@ -79,7 +80,7 @@ export async function loadDesktopProfile(projectDir: string, installAnchor: stri
     try {
       const version = process.env.DSH_CLIENT_VERSION
       if (!version) throw new Error('Missing Desktop client version')
-      upgradeHuaDatabase(version)
+      upgradeHuaDatabase(version, backupFile)
     } catch (cause) {
       if (cause instanceof HuaDbError) {
         throw new HuaDataStartupError({ failureKind: 'hua-data', code: cause.code, ...cause.migration }, cause)

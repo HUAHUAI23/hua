@@ -13,10 +13,11 @@ const filename = /^diagnostic-\d{13}-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}
  * @param directory - Desktop log directory.
  * @param input - Failure captured by the shell.
  * @param context - Main process installation and update facts.
+ * @param preview - Receives only the scanned contents of this report, even if the subsequent write fails.
  * @returns Whether the scanned record was saved and retention succeeded.
  */
 export async function saveDiagnostic(directory: string, input: CrashReportInput,
-  context: Pick<DiagnosticContext, 'root' | 'channel' | 'cloud' | 'update'>): Promise<boolean> {
+  context: Pick<DiagnosticContext, 'root' | 'channel' | 'cloud' | 'update'>, preview?: (text: string) => void): Promise<boolean> {
   try {
     await mkdir(directory, { recursive: true })
     const { username, homedir } = userInfo()
@@ -25,6 +26,7 @@ export async function saveDiagnostic(directory: string, input: CrashReportInput,
       ...context, username, home: homedir, memoryBytes: totalmem(), osVersion: release(), freeBytes: disk.bavail * disk.bsize,
     })
     if (!result.ok) return false
+    preview?.(result.text)
     const name = 'diagnostic-' + String(input.time.getTime()) + '-' + randomUUID() + '.json'
     await writeFile(join(directory, name), result.text, { flag: 'wx', mode: 0o600 })
     const names = (await readdir(directory)).filter(entry => filename.test(entry)).sort().reverse()

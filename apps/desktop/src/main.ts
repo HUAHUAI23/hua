@@ -8,8 +8,8 @@ import { isDesktopUpdateChannel } from './settings-file.ts'
 import type { ProductEventMap, ProductEvent } from '@deepseek-ai/dsh-client-product-analytics/types'
 import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
 import { existsSync } from 'node:fs'
-import { access, readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { access, lstat, readFile, writeFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   app,
@@ -44,6 +44,7 @@ import { desktopUpdateReadyConfirmation, formatDesktopMessage, resolveDesktopLoc
 import type { DesktopMessages } from './locale.ts'
 import { claimDesktopSingleInstance } from './single-instance.ts'
 import { DesktopUpdateTiming, describeUpdateTasks } from './update-timing.ts'
+import { installationNotice, isDesktopBackup, recoveryDialog } from './startup-recovery.ts'
 import { StartupConfirmation } from './startup-confirmation.ts'
 import { UpdateState, type InstallationStartup } from './update-state.ts'
 import { DesktopUpdateCoordinator } from './update-coordinator.ts'
@@ -51,7 +52,7 @@ import { prepareDesktopUpdateWindow } from './update-window.ts'
 import { DesktopCommandManager } from './command-management.ts'
 import { serveWebDocument, forwardWebRequest, removeLegacyHostCookies } from './web-document.ts'
 import { DesktopFatalRecovery } from './fatal-recovery.ts'
-import { packagedCloudEnvironment } from './cloud-environment.ts'
+import { packagedCloudEnvironment, readPackagedCloud } from './cloud-environment.ts'
 import { packagedFfmpegEnvironment } from './ffmpeg-resources.ts'
 import { ProcessExitError, type DiagnosticContext } from './diagnostics/record.ts'
 import { saveDiagnostic } from './diagnostics/store.ts'
@@ -96,15 +97,18 @@ let shuttingDown = false
  * development restart command. The installer handoff has its own before-quit branch.
  */
 let skipQuitConfirmation = false
+let startupConfirmation: StartupConfirmation | undefined
 let windowsLanguage: string | undefined = readDesktopLocaleCache(app.getPath('userData'))
 /**
  * Whether the backend has reached ready: false until the first ready, back to
  * false when a restart returns it to starting, frozen during shutdown so a
  * failure while tearing down a ready backend still reads as `running`.
  */
-let startupConfirmation: StartupConfirmation | undefined
 let backendReady = false
-let startupFailurePresented = false
+let showRecovery: (options: Electron.MessageBoxOptions, error: unknown) =>
+Promise<Electron.MessageBoxReturnValue | 'restored' | 'installing'> = options => dialog.showMessageBox(options)
+let resumeRecovery: (() => Promise<void>) | undefined
+let recoveryDiagnostic: Promise<string | undefined> | undefined
 /** Error-level console output of the primary window, attached to crash reports. */
 const rendererConsole = new RendererConsoleTail()
 
@@ -122,7 +126,8 @@ function quitWithoutConfirmation(): void {
 }
 const recovery = new DesktopFatalRecovery({
   messages: () => currentDesktopLocale().messages,
-  show: options => dialog.showMessageBox(options),
+  show: (options, error) => showRecovery(options, error),
+  resume: async () => { await resumeRecovery?.() },
   stop: () => { shuttingDown = true; return stopForRecovery() },
   disablePlugins: async () => {
     const manager = new DesktopProjectManager(desktopPaths(), runtimeResources())
@@ -195,11 +200,13 @@ function persistCrashReport(error: unknown, source: CrashReportSource): Promise<
     time: new Date(),
   }
   const report = writeCrashReport(directory, input)
-  void saveDiagnostic(directory, input, {
+  let preview: string | undefined
+  recoveryDiagnostic = saveDiagnostic(directory, input, {
     root: app.getAppPath(), update: updateState, channel: channelState?.channel ?? null,
     ...(diagnosticCloud === undefined ? {} : { cloud: diagnosticCloud }),
-  }).then((saved) => {
+  }, (text) => { preview = text }).then((saved) => {
     if (!saved) console.warn('desktop: sanitized diagnostic unavailable')
+    return preview
   })
   void report.then((path) => {
     if (path !== undefined && operationReportJob === undefined && !shuttingDown && !operationReportsStopping) {
@@ -216,7 +223,6 @@ function persistCrashReport(error: unknown, source: CrashReportSource): Promise<
 
 function reportFatal(error: unknown, source: CrashReportSource): void {
   startupConfirmation?.dispose()
-  if (startupFailurePresented) return
   console.error(error)
   if (shuttingDown) {
     // No dialog during shutdown, but the report still records what failed on the way out.
@@ -229,30 +235,6 @@ function reportFatal(error: unknown, source: CrashReportSource): void {
     await stopOperationReports()
     app.exit(1)
   })
-}
-
-function presentStartupFailure(error: unknown, source: CrashReportSource, window: BrowserWindow | null): void {
-  if (startupFailurePresented || shuttingDown) return
-  startupFailurePresented = true
-  const messages = currentDesktopLocale().messages
-  const failure = error instanceof DesktopHostFatalError && error.failureKind === 'hua-profile'
-    ? messages.startupHuaBundleUnavailable
-    : desktopErrorState(error).message
-  const script = desktopStartupFailureScript({ title: messages.startupFailed, summary: messages.fatalSummary,
-    detail: failure, nextStep: messages.startupReinstallAdvice })
-  if (window !== null && !window.isDestroyed()) {
-    window.show()
-    window.focus()
-    void window.webContents.executeJavaScript(script).catch((presentationError: unknown) => {
-      startupFailurePresented = false
-      console.error('desktop: startup failure page could not be rendered', presentationError)
-      reportFatal(error, source)
-    })
-  } else {
-    startupFailurePresented = false
-    reportFatal(error, source)
-  }
-  void persistCrashReport(error, source)
 }
 
 protocol.registerSchemesAsPrivileged([{
@@ -659,9 +641,11 @@ async function main(): Promise<void> {
     () => locale.id === 'zh-CN' ? 'zh_CN' : 'en_US', process.platform === 'win32' ? 'win32' : 'darwin',
     owner => isMandatory() || updateOverlays.input(owner).blocked)
   const accountChannel = accountPlatformChannel
+  let restoreBackup: string | undefined
   const backend = new DesktopBackendController((onFailure) => {
     const lifetime = new AbortController()
     const host = new DesktopHostProcess(resources.node, resources.dsh, activeProject, {
+      ...(restoreBackup === undefined ? {} : { restoreBackup }),
       inspectPort: developmentHostInspectPort(development),
       environment: {
         ...hostEnvironment, DSH_CLIENT_VERSION: desktopClientVersion(), DSH_CUA_PARENT_PID: String(process.pid),
@@ -766,7 +750,13 @@ async function main(): Promise<void> {
     startupConfirmation?.hostReady(state.phase === 'ready')
     if (state.phase === 'error') {
       if (!backendReady && state.failure instanceof DesktopHostFatalError && state.failure.failureKind === 'hua-profile') {
-        presentStartupFailure(state.failure, 'host', mainWindow ?? null)
+        const messages = currentDesktopLocale().messages
+        const script = desktopStartupFailureScript({ title: messages.startupFailed, summary: messages.fatalSummary,
+          detail: messages.startupHuaBundleUnavailable, nextStep: messages.startupReinstallAdvice })
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          void mainWindow.webContents.executeJavaScript(script).catch((error: unknown) => { console.error(error) })
+        }
+        reportFatal(state.failure, 'host')
       } else {
         if (backendReady && !shuttingDown && mainWindow && !mainWindow.isDestroyed()) {
           const messages = currentDesktopLocale().messages
@@ -843,7 +833,7 @@ async function main(): Promise<void> {
   const publishUpdate = (state: DesktopUpdateState): DesktopUpdateState => {
     updateJournal?.state(state)
     updateState = state
-    timing.sync(mandatoryUI !== undefined && updates.mandatory, state.phase === 'ready')
+    timing.sync(mandatoryUI !== undefined && updates.mandatory && !recovery.active, state.phase === 'ready')
     mandatoryUI?.sync()
     for (const window of BrowserWindow.getAllWindows()) {
       window.webContents.send(DESKTOP_IPC.updatesPresentation, updatePresentation(state))
@@ -1388,6 +1378,20 @@ async function main(): Promise<void> {
     return promptOperation
   }
 
+  const checkForRepair = async (): Promise<void> => {
+    if (brand.updatesEnabled) await openUpdatePrompt(true)
+    else await ordinaryMessageBox({ message: locale.messages.updateCheckFailed })
+  }
+  const openDownloadPage = async (): Promise<void> => {
+    try {
+      const cloud = await readPackagedCloud(process.resourcesPath)
+      if (cloud.environment === 'none') throw new Error('desktop: download page unavailable')
+      await shell.openExternal(cloud.downloadPageUrl)
+    } catch (error) {
+      console.error(error)
+      await ordinaryMessageBox({ message: locale.messages.mandatoryViewPageFailed })
+    }
+  }
   const automaticCheck = (): void => {
     if (!brand.updatesEnabled) return
     if (!quitting) void updateSchedule.check().catch((error: unknown) => { console.error(error) })
@@ -1822,12 +1826,96 @@ async function main(): Promise<void> {
     try { launch = await history.beginStartup(app.getVersion()) }
     catch (error) { console.error('desktop: could not reconcile pending installation', error) }
   }
-  startupConfirmation = new StartupConfirmation(async () => {
+  const confirmStartup = async (): Promise<void> => {
     const host = backend.host
     if (!host || shuttingDown || recovery.active) return
     await host.updateTasks('confirm-startup')
-    if (launch.kind === 'pending') await history.confirmStartup(launch)
-  })
+    if (launch.kind === 'pending') {
+      await history.confirmStartup(launch)
+      launch = { kind: 'normal' }
+    }
+  }
+  startupConfirmation = new StartupConfirmation(confirmStartup)
+  const backups = join(resolveHuaHome(), 'backups')
+  const restore = async (previous: boolean): Promise<boolean> => {
+    const messages = locale.messages
+    const selected = await dialog.showOpenDialog({ defaultPath: backups, properties: ['openFile'],
+      filters: [{ name: messages.recoveryRestore, extensions: ['db'] }] })
+    const file = selected.filePaths[0]
+    if (selected.canceled || !file) return false
+    if (dirname(file) !== backups || !isDesktopBackup(basename(file), previous)) throw new Error('desktop: invalid backup')
+    const info = await lstat(file)
+    if (!info.isFile()) throw new Error('desktop: invalid backup file')
+    const time = info.mtime.toLocaleString(locale.id)
+    const result = await ordinaryMessageBox({ message: messages.recoveryRestore,
+      detail: formatDesktopMessage(messages.recoveryConfirm, { time }), buttons: [messages.recoveryRestore, messages.cancel], cancelId: 1 })
+    if (result.response !== 0) return false
+    await backend.stop()
+    restoreBackup = file
+    try { await backend.start(prepareHostEnvironment) }
+    finally { restoreBackup = undefined }
+    return backend.host !== undefined
+  }
+  const exportRecovery = async (): Promise<void> => {
+    const messages = locale.messages
+    const text = await recoveryDiagnostic
+    if (!text) { await ordinaryMessageBox({ message: messages.reportUnavailable }); return }
+    const preview = await ordinaryMessageBox({ message: messages.recoveryExport, detail: text,
+      buttons: [messages.recoveryExport, messages.cancel], cancelId: 1 })
+    if (preview.response !== 0) return
+    const result = await dialog.showSaveDialog({ defaultPath: 'hua-diagnostic.json' })
+    if (!result.canceled && result.filePath) await writeFile(result.filePath, text, { mode: 0o600 })
+  }
+  resumeRecovery = async () => {
+    startupConfirmation = new StartupConfirmation(confirmStartup)
+    startupConfirmation.hostReady(backend.host !== undefined)
+    navigation = undefined
+    await navigateMain(applicationUrl)
+    await openInitialWindow()
+    publishUpdate(updates.state)
+  }
+  showRecovery = async (original, error) => {
+    const parent = currentDialogWindow()
+    const repeated = launch.kind === 'pending' && launch.launches >= 2
+    if ((backendReady && !repeated) || !parent || parent.isDestroyed()) return dialog.showMessageBox(original)
+    parent.show()
+    parent.focus()
+    const messages = locale.messages
+    const failure = error instanceof DesktopHostFatalError ? error : undefined
+    if (failure?.failureKind === 'hua-profile') original.detail = messages.startupHuaBundleUnavailable
+    blocking = false
+    mandatoryUI?.sync()
+    const { options, actions } = recoveryDialog(messages, failure?.dataFailure?.code, original, repeated)
+    for (;;) {
+      const result = await ordinaryMessageBox(options, parent)
+      const action = actions[result.response]
+      if (typeof action === 'number') return { ...result, response: action }
+      try {
+        switch (action) {
+          case 'retry': return { ...result, response: 1 }
+          case 'check':
+            await checkForRepair()
+            if (shellInstallerOwnsQuit) return 'installing'
+            break
+          case 'page': await openDownloadPage(); break
+          case 'restore':
+          case 'previous':
+            if (await restore(action === 'previous')) return 'restored'
+            break
+          case 'folder': {
+            const problem = await shell.openPath(backups)
+            if (problem) throw new Error(problem)
+            break
+          }
+          case 'export': await exportRecovery(); break
+          default: return { ...result, response: 0 }
+        }
+      } catch (failure) {
+        console.error('desktop: recovery action failed', failure)
+        await ordinaryMessageBox({ message: messages.recoveryOperationFailed })
+      }
+    }
+  }
   mainWindow = createMainWindow()
   if (brand.updatesEnabled) {
     mandatoryUI = new DesktopMandatoryUpdateWindow({
@@ -1846,7 +1934,13 @@ async function main(): Promise<void> {
   automaticCheck()
   await reconcileBackend().catch(() => undefined)
   // Window lifecycle callbacks run while backend startup is pending.
-  if (isQuitting()) return
+  if (isQuitting() || recovery.active) return
+  const notice = installationNotice(locale.messages, launch)
+  if (notice && !isMandatory()) {
+    const { response } = await ordinaryMessageBox(notice.options)
+    if (notice.actions[response] === 'page') await openDownloadPage()
+    if (notice.actions[response] === 'check') await checkForRepair()
+  }
   const window = currentMainWindow()
   if (window !== undefined && development && process.env.DSH_DESKTOP_OPEN_DEVTOOLS !== '0') {
     window.webContents.openDevTools({ mode: 'detach' })
