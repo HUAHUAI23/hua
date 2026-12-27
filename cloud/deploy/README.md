@@ -118,8 +118,8 @@ docker run --rm --env-file <环境文件> hua-cloud-migrate bun cloud/worker/src
 }
 ```
 
-- 网关支持 Seedream 5.0 Pro、5.5 和 Seedance 调用器声明的模型键。`max` 为最大图片张数（含分层）或最大视频秒数，自动时长按上限冻结。配置对应档位的 `images` 或 `milliseconds` 价格。每个模型默认最多 14 个输入槽，每份 32 MiB，可用 `max_inputs` 和 `max_input_bytes` 调整。
-- 配置启用的 `volcengine-ark` 渠道，在 `gateway.ai_model_capabilities` 中关联模型，按渠道能力填写 `inputs`。发布签名目录前，在 gateway 镜像中运行 `bun cloud/gateway/src/index.js models`，只发布输出的 `models` 数组所列的模型 ID。渠道变更后重新生成并发布。缺少渠道、临时桶、令牌或交付来源时，清单排除相应媒体模型，旧客户端的新请求在冻结前返回 503 和具体原因，对话仍可用。
+- 网关支持 Seedream 5.0 Pro、5.5 和 Seedance 调用器声明的模型键。`max` 为最大图片张数（含分层）或最大视频秒数，自动时长按上限冻结。Seedream 5.0 Pro 分层最多返回 17 张，5.5 最多返回 100 张。转存和重启恢复都按该任务冻结时记录的张数校验。配置对应档位的 `images` 或 `milliseconds` 价格。每个模型默认最多 14 个输入槽，每份 32 MiB，可用 `max_inputs` 和 `max_input_bytes` 调整。
+- 配置启用的 `volcengine-ark` 渠道，在 `gateway.ai_model_capabilities` 中关联模型，按渠道能力填写 `inputs`。发布签名目录前，在 gateway 镜像中运行 `bun cloud/gateway/src/index.js models`。输出的 `models` 数组仅用于按 ID 筛选待发布条目。签名目录中的每项都要保留 `id`、`name` 和 `kind`，不能直接发布命令输出。渠道变更后重新生成并发布。缺少渠道、临时桶、令牌或交付来源时，清单排除相应媒体模型，旧客户端的新请求在冻结前返回 503 和具体原因，对话仍可用。
 - 只允许 worker 从内网访问 `POST /internal/media/tasks/:id/advance`。先部署网关和 worker，确认令牌、地址及桶配置一致再开放渠道。worker 按租约轮询和处理取消，网关校验转存文件后结算。下线前先停止新提交，等在途任务和补取窗口结束再撤销桶、来源和内部访问权限。
 
 ### 临时桶与数据保留

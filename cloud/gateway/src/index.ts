@@ -68,7 +68,7 @@ const inputs = storage && new GatewayMediaInputs({
 const timing = { pollMs: 2_000, timeoutMs: 30_000 }
 const delivery = storage && new GatewayMediaDelivery({
   db, settlements, storage, transport, ...timing, ...config.delivery,
-  origins: config.origins, maxOutputs: 17, ttlSeconds: 900,
+  origins: config.origins, ttlSeconds: 900,
 })
 
 function requireStorage<T>(service: T | undefined): T {
