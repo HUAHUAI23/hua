@@ -116,7 +116,7 @@ export function createRuns(
     }
     const approved = quotes.get(quoteId)
     if (!approved || !isDeepStrictEqual(approved.step, step)) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
-    const { quote, request, slot } = estimate(script, step)
+    const { quote, request, slot, notes } = estimate(script, step)
     if (quote.id !== quoteId) {
       const priceChanged = !isDeepStrictEqual(approved.ceiling, quote.ceiling)
       throw new PlaybookError(priceChanged ? 'HUA_PLY_APPROVAL_REQUIRED' : 'HUA_PLY_STALE_INPUT')
@@ -127,7 +127,7 @@ export function createRuns(
     const id = brandString<RunId>(uuidv7())
     const view: RunView = { id, scriptId: script.id, position: slot.position, quoteId, requestId, state: 'queued' }
     const autoOrigin = quote.checkpoint === 'auto_if_ready' ? options.origin() : null
-    const entry: Entry = { script, slot, quote, autoOrigin, archived: false, notes: request.intent.step?.current, key: runIdempotencyKey(id), view, applying: false }
+    const entry: Entry = { script, slot, quote, autoOrigin, archived: false, notes, key: runIdempotencyKey(id), view, applying: false }
     runs.set(id, entry)
     requests.set(requestKey, entry)
     transition(entry, 'queued')
@@ -152,7 +152,7 @@ export function createRuns(
       return uncertain(entry, ids)
     }
     const cp = script.append(slot, receipt, quote.materials, view.id)
-    if (quote.step.authorRequest !== undefined) script.requests.set(cp.id, quote.step.authorRequest)
+    script.adopted.set(cp.id, { request: quote.step.authorRequest ?? null, notes: entry.notes })
     const result = transition(entry, 'adopted', ids)
     committed(script, cp)
     return result

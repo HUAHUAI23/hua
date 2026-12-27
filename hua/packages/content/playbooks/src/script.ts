@@ -8,7 +8,7 @@ import { type BasisCache, inspectHistory, sameBasis } from './history.ts'
 import { PlaybookError } from './errors.ts'
 import { expand, followingStep, locate, nextSlot, progression, type Slot } from './positions.ts'
 import { stepGuidance } from './guidance.ts'
-import { currentRevision, type CandidateNotes, type Revision } from './author-edits.ts'
+import { currentRevision, type AdoptedRevision, type CandidateNotes, type Revision } from './author-edits.ts'
 import { samePosition, stableReferenceOrder } from './step-request.ts'
 import type {
   WorkExport, WorkExportOptions,
@@ -85,8 +85,8 @@ export class ScriptState {
   excerpt = ''
   episodeKeys: number[]
   lastEpisodeKey: number
-  /** 已采纳运行的作者要求，仅在准备写作时加载。 */
-  requests = new Map<CheckpointId, string>()
+  /** 已采纳运行的作者要求与手改，仅在准备写作时加载。 */
+  adopted = new Map<CheckpointId, AdoptedRevision>()
   active: { view: RunView; quote: Pick<Quote, 'materials' | 'target'>; notes?: CandidateNotes; request?: string } | null = null
 
   constructor(
@@ -465,7 +465,7 @@ export class ScriptState {
     const { definition, position } = slot
     const guidance = stepGuidance(this.method, stage, definition)
     const current = candidate !== undefined ? candidate : this.method.formatVersion === 2
-      ? currentRevision(slot.history, ref => this.docs.read(ref.documentId, { version: ref.version }).content, this.requests, authorRequest)
+      ? currentRevision(slot.history, ref => this.docs.read(ref.documentId, { version: ref.version }).content, this.adopted, authorRequest)
       : undefined
     const intent: ChainRequest<'screenplay'>['intent'] = {
       instruction: definition.instruction,

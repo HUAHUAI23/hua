@@ -5,7 +5,7 @@ import { ChainError, type ChainRequest, type Chains } from '@hua/chains'
 import { DocumentError } from '@hua/documents'
 import type { CostEstimate } from '@hua/generation'
 import { PlaybookError, type PlaybookErrorCode } from './errors.ts'
-import { reviseCandidate, type Revision } from './author-edits.ts'
+import { reviseCandidate, type CandidateNotes, type Revision } from './author-edits.ts'
 import { locate, type Slot } from './positions.ts'
 import type { ScriptState } from './script.ts'
 import type { Material, Position, Quote, QuoteId, RunId, RunState, Step } from './types.ts'
@@ -141,6 +141,7 @@ function validateCeiling(ceiling: CostEstimate | undefined): CostEstimate {
 export interface PreparedStepQuote {
   readonly quote: Quote
   readonly request: ChainRequest<'screenplay'>
+  readonly notes: CandidateNotes | undefined
   readonly slot: Slot
 }
 
@@ -217,8 +218,11 @@ export function quoteStep(
     target: intent.target,
     ceiling,
   }))
+  const current = intent.step?.current
   return {
     quote,
+    // 无意见重写保留空记录，采纳后不再沿用被替换稿的要求和手改。
+    notes: current || step.candidate ? { previousRequests: current?.previousRequests ?? [], authorEdits: current?.authorEdits ?? [] } : undefined,
     request: deepFreeze(structuredClone(request)),
     slot,
   }

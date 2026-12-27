@@ -6,7 +6,7 @@ import type { SqliteRow, SqliteSession } from '@hua/db'
 import type { CostEstimate } from '@hua/generation'
 import { UUID_V7_PATTERN } from '@hua/ids'
 import { z } from 'zod'
-import type { CandidateNotes } from './author-edits.ts'
+import type { AdoptedRevision, CandidateNotes } from './author-edits.ts'
 import { HUA_PLY_ERROR_CODES, PlaybookError, type PlaybookErrorCode } from './errors.ts'
 import type {
   CheckpointId, Material, Position, Quote, QuoteId, RequestId, RunId, RunState, RunView, ScriptId, StageId, Step, StepId,
@@ -39,8 +39,14 @@ const stateSchema = z.enum([
 const errorCodeSchema = z.enum(HUA_PLY_ERROR_CODES)
 
 const candidateSchema = z.strictObject({
-  runId: runIdSchema, previousRequests: z.array(z.string()), authorEdits: z.array(z.string()),
+  runId: runIdSchema.nullable(), previousRequests: z.array(z.string()), authorEdits: z.array(z.string()),
 })
+
+function parseCandidate(value: string | null) {
+  if (value === null) return { restoreRunId: null, notes: undefined }
+  const { runId, ...notes } = candidateSchema.parse(JSON.parse(value))
+  return { restoreRunId: runId, notes }
+}
 
 const rowSchema = z.strictObject({
   id: runIdSchema,
@@ -72,7 +78,8 @@ export interface StoredScriptRun {
   readonly requestId: RequestId
   readonly quoteId: QuoteId
   readonly authorRequest: string | null
-  readonly candidate: (CandidateNotes & { readonly runId: RunId }) | null
+  readonly restoreRunId: RunId | null
+  readonly notes: CandidateNotes | undefined
   readonly archivedCandidate: boolean
   readonly authorRequestHash: string | null
   readonly autoOrigin: TaskInitiator | null
@@ -113,7 +120,7 @@ export function parseStoredRun(raw: SqliteRow): StoredScriptRun {
     requestId: row.request_id,
     quoteId: row.request_hash,
     authorRequest: row.author_request,
-    candidate: row.candidate_json === null ? null : candidateSchema.parse(JSON.parse(row.candidate_json)),
+    ...parseCandidate(row.candidate_json),
     archivedCandidate: row.archived_candidate === 1,
     authorRequestHash: row.author_request_hash,
     autoOrigin: row.auto_origin_json === null ? null : TaskInitiatorSchema.parse(JSON.parse(row.auto_origin_json)),
@@ -177,15 +184,18 @@ export function findRunByRequest(db: SqliteSession, scriptId: ScriptId, requestI
 }
 
 /**
- * 读取已采纳运行的作者要求，供同一位置再次写作时提供给模型。
+ * 读取已采纳运行的要求和手改，供同一位置再次写作时提供给模型。
  * @param db - 当前 SQLite 会话。
  * @param scriptId - 作品标识。
- * @returns 按检查点索引的要求原文，不含升级前仅存哈希的运行。
+ * @returns 按检查点索引的修改记录，兼容只保存本轮要求的旧运行。
  */
-export function adoptedRequests(db: SqliteSession, scriptId: ScriptId): Map<CheckpointId, string> {
-  return new Map(db.all(`SELECT checkpoint_id, author_request FROM script_runs
-    WHERE script_id=? AND state='adopted' AND checkpoint_id IS NOT NULL AND author_request IS NOT NULL`, [scriptId])
-    .map(row => [checkpointIdSchema.parse(row.checkpoint_id), z.string().parse(row.author_request)]))
+export function adoptedRevisions(db: SqliteSession, scriptId: ScriptId): Map<CheckpointId, AdoptedRevision> {
+  return new Map(db.all(`SELECT checkpoint_id, author_request, candidate_json FROM script_runs
+    WHERE script_id=? AND state='adopted' AND checkpoint_id IS NOT NULL`, [scriptId])
+    .map(row => [checkpointIdSchema.parse(row.checkpoint_id), {
+      request: z.string().nullable().parse(row.author_request),
+      notes: parseCandidate(z.string().nullable().parse(row.candidate_json)).notes,
+    }]))
 }
 
 /**
@@ -224,7 +234,7 @@ export function insertQueuedRun(
     readonly id: RunId
     readonly scriptId: ScriptId
     readonly requestId: RequestId
-    readonly notes?: CandidateNotes | undefined
+    readonly notes: CandidateNotes | undefined
     readonly quote: Quote
     readonly authorRequestHash: string | null
     readonly autoOrigin: TaskInitiator | null
@@ -238,10 +248,7 @@ export function insertQueuedRun(
     stepId: quote.step.stepId,
     episode: quote.step.episode,
   })
-  const candidate = quote.step.candidate && {
-    runId: quote.step.candidate.runId,
-    previousRequests: entry.notes?.previousRequests ?? [], authorEdits: entry.notes?.authorEdits ?? [],
-  }
+  const candidate = entry.notes && { ...entry.notes, runId: quote.step.candidate?.runId ?? null }
   const inputsJson = JSON.stringify(materialsSchema.parse(quote.materials))
   const targetJson = JSON.stringify(targetSchema.parse(quote.target))
   db.run(`INSERT INTO script_runs (

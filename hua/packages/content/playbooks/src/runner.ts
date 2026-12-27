@@ -14,7 +14,7 @@ import { sameBasis } from './history.ts'
 import { locate } from './positions.ts'
 import { canonicalDigest, isActiveRunState, mapRunError, quoteStep, runIdempotencyKey, samePosition } from './step-request.ts'
 import {
-  adoptedRequests, candidateVersions, findActiveRun, findRunById, findRunByRequest, insertQueuedRun, recoveryIds, toRunView, updateRunState,
+  adoptedRevisions, candidateVersions, findActiveRun, findRunById, findRunByRequest, insertQueuedRun, recoveryIds, toRunView, updateRunState,
   type RunRuntimeMeta, type StoredScriptRun,
 } from './stored-runs.ts'
 import type { Quote, QuoteId, RunId, RunState, RunView, Step, StepDefinition } from './types.ts'
@@ -96,7 +96,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     work.active = {
       view: runView(active),
       ...(active.authorRequest && { request: active.authorRequest }),
-      ...(active.candidate && { notes: active.candidate }),
+      ...(active.notes && { notes: active.notes }),
       quote: { materials: active.materials, target: active.target },
     }
   })
@@ -135,7 +135,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
   function prepareStep(step: Step) {
     const work = storage(() => database.read(db => {
       const loaded = script(db, step.scriptId)
-      loaded.requests = adoptedRequests(db, loaded.id)
+      loaded.adopted = adoptedRevisions(db, loaded.id)
       return loaded
     }))
     const route = options.resolveRoute?.(work.method.scope, locate(work.slots, step).definition.model)
@@ -150,8 +150,8 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
   ): StoredScriptRun {
     return storage(() => database.transaction(db => {
       const result = updateRunState(db, id, patch)
-      if (result.candidate && ['failed', 'cancelled', 'interrupted'].includes(result.state)) {
-        updateRunState(db, result.candidate.runId, {
+      if (result.restoreRunId && ['failed', 'cancelled', 'interrupted'].includes(result.state)) {
+        updateRunState(db, result.restoreRunId, {
           fromStates: ['rejected'], state: 'awaiting_checkpoint', archivedCandidate: false, now: patch.now,
         })
       }
@@ -501,7 +501,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
         }
         throw cause
       }
-      const { quote, request, slot } = prepared
+      const { quote, request, slot, notes } = prepared
       if (quote.id !== quoteId) {
         const inputDrifted = !isDeepStrictEqual(approvedQuote.materials, quote.materials)
           || !isDeepStrictEqual(approvedQuote.target, quote.target)
@@ -542,7 +542,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
           })
         }
         const stored = insertQueuedRun(db, {
-          notes: request.intent.step?.current,
+          notes,
           autoOrigin, authorRequestHash: authorRequestHash(step),
           id, scriptId: work.id, requestId, quote, expectedRevision: step.expectedRevision, now: Date.now(),
         })

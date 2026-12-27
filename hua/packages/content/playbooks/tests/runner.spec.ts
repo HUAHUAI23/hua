@@ -251,6 +251,47 @@ function setup(options: { method?: MethodDefinition; episodes?: readonly { episo
 }
 
 describe('持久单步写作运行与候选决策', () => {
+  it.each(['先采纳再手改', '先手改候选再采纳'] as const)('%s，重启后沿用各轮要求和仍在稿中的手改', async path => {
+    const { runner, work, makeRunner, documents, execute, estimateSpy } = setup({ method: { ...simpleMethod, formatVersion: 2 } })
+    async function write(step: Step) {
+      const run = runner.run(step, runner.estimate(step).id, reqId())
+      await vi.waitFor(() => { expect(runner.reconcile(run.id).state).toBe('awaiting_checkpoint') })
+      return run.id
+    }
+    execute.mockResolvedValueOnce({
+      status: 'succeeded', usage: defaultCost, diagnostics: [],
+      candidate: { chain: 'screenplay', content: '# 第一场 渡口夜雨', basisRefs: [work.source] },
+    })
+    const step = stepOf(work)
+    const first = await write({ ...step, authorRequest: '写雨夜' })
+    const text = '# 第一场 渡口夜雨\n林舟靠岸。\n雨停了。'
+    let next: Step
+    if (path === '先采纳再手改') {
+      const adopted = runner.decide(step, first, 'adopt')
+      const { documentId } = adopted.checkpoints[0]!
+      documents.save(documentId, text, { ...person, expectedVersion: 1 })
+      const amended = runner.amend(stepOf(adopted, work.focus), { documentId, version: 2 })
+      const revise = stepOf(amended, work.focus)
+      const second = await write({ ...revise, authorRequest: '缩短开头' })
+      next = { ...revise, candidate: { runId: second } }
+    } else {
+      const second = await write({ ...step, candidate: { runId: first, text }, authorRequest: '缩短开头' })
+      next = stepOf(runner.decide(step, second, 'adopt'), work.focus)
+    }
+    const reopened = makeRunner(undefined, true)
+    const third = { ...next, authorRequest: '加一句对白' }
+    const run = reopened.run(third, reopened.estimate(third).id, reqId())
+    await vi.waitFor(() => { expect(reopened.reconcile(run.id).state).toBe('awaiting_checkpoint') })
+    expect(execute.mock.calls[2]![0].intent).toMatchObject({
+      step: { current: { text: '# 第一场 渡口夜雨\n林舟靠岸。', previousRequests: ['写雨夜', '缩短开头'], authorEdits: ['林舟靠岸。'] } },
+    })
+    const adopted = reopened.decide(next, run.id, 'adopt')
+    reopened.estimate({ ...stepOf(adopted, work.focus), authorRequest: '修改结尾' })
+    expect(estimateSpy.mock.calls.at(-1)![0].intent).toMatchObject({
+      step: { current: { previousRequests: ['写雨夜', '缩短开头', '加一句对白'], authorEdits: ['林舟靠岸。'] } },
+    })
+  })
+
   it('未采纳稿逐轮修改，重启重放同一请求，能取回旧候选并从头重写', async () => {
     const { runner, chains, work, makeRunner, runSpy, applySpy } = setup()
     const step = stepOf(work)
