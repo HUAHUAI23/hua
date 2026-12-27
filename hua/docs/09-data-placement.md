@@ -182,7 +182,7 @@ M1 的 `canvases.session_id` 是可空的单个主会话引用，首次发送消
 | 要求 | 做法 |
 |---|---|
 | 不丢数据 | WAL + `synchronous = NORMAL`；所有写入在事务中；画布每次修改都立即追加 |
-| 自动备份 | 每天一次 + 每次迁移前，用 `VACUUM INTO` 备份 hua.db 到 `$HUA_HOME/backups/`，保留最近 7 份 |
+| 自动备份 | 每天一次 + 每次迁移前，用 `VACUUM INTO` 备份 hua.db 到 `$HUA_HOME/backups/`，保留最近 7 份。更新前备份 `pre-update-*.db` 单独保留，不计入这 7 份，也不进入云空间备份（[PLT-PKG §3.5](modules/PLT-PKG.md)） |
 | 损坏检测 | 启动时 `PRAGMA quick_check`；失败时提示用户从备份恢复 |
 | 媒体不丢 | 删除先进回收站；只有引用计数为零且超过保留期才真正删除 |
 | 磁盘空间 | 设置页显示空间占用（原件、派生文件、缓存、备份），提供清理派生文件与回收站的入口；生成与合成前检查剩余空间 |
