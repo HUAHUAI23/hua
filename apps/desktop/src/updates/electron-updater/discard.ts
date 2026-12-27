@@ -52,7 +52,7 @@ export async function discardDesktopUpdate(updater: AppUpdater): Promise<void> {
  * @param updater - Settled download whose checked provider must remain available for retry.
  * @returns After clearing the helper and removing any files its best-effort cleanup left behind.
  */
-export async function cancelDesktopDownload(updater: AppUpdater): Promise<void> {
+export async function clearPendingDownload(updater: AppUpdater): Promise<void> {
   const owner = updater as object as {
     downloadedUpdateHelper?: { cacheDirForPendingUpdate: string; clear(): Promise<void> } | null
   }

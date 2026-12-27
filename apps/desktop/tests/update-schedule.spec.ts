@@ -353,6 +353,35 @@ it('reports a locked pending file after silent helper cleanup and retains the ch
   expect(f.check).toHaveBeenCalledOnce()
 })
 
+it.each(['download', 'install'] as const)('reports failed cleanup after %s verification and requires a new download', async (stage) => {
+  const f = manifestFixture(true)
+  const { version, length } = f.release
+  const helper = f.updater.downloadedUpdateHelper
+  const path = join(helper.cacheDirForPendingUpdate, 'installer.exe')
+  const valid = readFileSync(helper.file)
+  vi.spyOn(helper, 'file', 'get').mockReturnValue(path)
+  await f.coordinator.check()
+  if (stage === 'install') {
+    writeFileSync(path, valid)
+    expect((await f.coordinator.download(version)).phase).toBe('ready')
+  }
+  writeFileSync(path, Buffer.alloc(length))
+  vi.mocked(rm).mockRejectedValueOnce(Object.assign(new Error('locked'), { code: 'EPERM', path }))
+  const state = await f.coordinator[stage](version)
+  expect(state).toMatchObject({ phase: 'error', failedOperation: 'download', downloadFailure: 'permission' })
+  expect(state.invalidArtifact).toBeUndefined()
+  expect(state.technicalDetails).toContain(path)
+  expect(helper.clear).toHaveBeenCalledOnce()
+  expect(existsSync(path)).toBe(true)
+  expect(f.coordinator.mandatory).toBe(true)
+  await expect(f.coordinator.install(version)).rejects.toThrow('not ready')
+  expect(f.updater.quitAndInstall).not.toHaveBeenCalled()
+  expect(await f.coordinator.download(version)).toMatchObject({ invalidArtifact: true })
+  expect(existsSync(path)).toBe(false)
+  writeFileSync(path, valid)
+  expect((await f.coordinator.download(version)).phase).toBe('ready')
+})
+
 it('cancels a transfer, clears pending bytes and retries with a fresh token', async () => {
   const f = manifestFixture(true)
   const { version } = f.release

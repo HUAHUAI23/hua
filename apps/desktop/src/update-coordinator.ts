@@ -15,7 +15,7 @@ import { UpdateSpaceError, updateSpaceCheck } from './update-space.ts'
 import { UpdateState } from './update-state.ts'
 import { InvalidArtifactError, verifyDesktopArtifact } from './updates/electron-updater/artifact.ts'
 import { selectUpdateChannel } from './updates/electron-updater/channel.ts'
-import { cancelDesktopDownload, discardDesktopUpdate } from './updates/electron-updater/discard.ts'
+import { clearPendingDownload, discardDesktopUpdate } from './updates/electron-updater/discard.ts'
 
 const { autoUpdater } = electronUpdater
 
@@ -251,19 +251,23 @@ export class DesktopUpdateCoordinator {
         if (generation !== this.generation) return this.current
         this.assertLive()
         if (!token?.cancelled) await this.updater.downloadUpdate(token)
-        if (token?.cancelled) return await this.finishCancellation(version, generation)
+        if (token?.cancelled) return await this.discardDownload(version, generation)
         if (generation !== this.generation || this.disposed) return this.current
         if (!this.downloaded) throw new Error('desktop update: platform preparation did not report readiness')
         await this.verifyArtifact()
-        if (token?.cancelled) return await this.finishCancellation(version, generation)
+        if (token?.cancelled) return await this.discardDownload(version, generation)
         if (generation !== this.generation) return this.current
         this.downloadResult?.(true)
         return this.setState({ phase: 'ready', version })
       } catch (error) {
         if (generation !== this.generation || this.disposed) return this.current
         this.release = { kind: 'checked', version }
-        if (token?.cancelled) return this.finishCancellation(version, generation)
+        if (token?.cancelled) return this.discardDownload(version, generation)
         this.downloadResult?.(false, error instanceof DesktopUpdatePreparationError ? error.kind : 'download_failed')
+        if (error instanceof InvalidArtifactError) return this.discardDownload(version, generation, error)
+        if (error instanceof Error && 'code' in error && error.code === 'ERR_CHECKSUM_MISMATCH') {
+          return this.discardDownload(version, generation, new InvalidArtifactError(error))
+        }
         return this.setState(this.failure(error, 'download'))
       }
     }).finally(() => { this.downloadOperation = undefined })
@@ -305,8 +309,7 @@ export class DesktopUpdateCoordinator {
         return this.current
       } catch (error) {
         if (error instanceof InvalidArtifactError) {
-          this.release = { kind: 'checked', version }
-          return this.setState(this.failure(error, 'download'))
+          return this.discardDownload(version, revision, error)
         }
         if (this.current.phase === 'error' && this.current.failedOperation === 'install') return this.current
         return this.setState(this.failure(error, 'install'))
@@ -327,17 +330,18 @@ export class DesktopUpdateCoordinator {
       .then(() => { this.updater.off('error', this.onError) })
   }
 
-  private async finishCancellation(version: string, generation: number): Promise<DesktopUpdateState> {
-    // A cache hit or final rename can complete after cancellation. Retire the file but keep the provider.
+  private async discardDownload(version: string, generation: number, invalid?: InvalidArtifactError): Promise<DesktopUpdateState> {
+    const stale = () => generation !== this.generation || this.disposed
+    if (stale()) return this.current
+    this.release = { kind: 'checked', version }
     try {
-      await cancelDesktopDownload(this.updater)
+      await clearPendingDownload(this.updater)
     } catch (error) {
-      if (generation !== this.generation || this.disposed) return this.current
-      this.release = { kind: 'checked', version }
+      if (stale()) return this.current
       return this.setState(this.failure(error, 'download'))
     }
-    if (generation !== this.generation || this.disposed) return this.current
-    this.release = { kind: 'checked', version }
+    if (stale()) return this.current
+    if (invalid) return this.setState(this.failure(invalid, 'download'))
     return this.setState({ phase: 'available', version })
   }
 
@@ -375,8 +379,7 @@ export class DesktopUpdateCoordinator {
       message: error instanceof Error ? error.message : String(error),
       ...(error instanceof UpdateSpaceError ? { missingBytes: error.missingBytes } : {}),
       ...(error instanceof ClientReleaseError && error.code === 'HUA_UPDATE_MANIFEST_INVALID' ? { invalidManifest: true } : {}),
-      ...(error instanceof InvalidArtifactError || (error instanceof Error && 'code' in error && error.code === 'ERR_CHECKSUM_MISMATCH')
-        ? { invalidArtifact: true } : {}),
+      ...(error instanceof InvalidArtifactError ? { invalidArtifact: true } : {}),
       ...(failedOperation === 'download' ? downloadFailureDetails(error) : {}),
       ...(error instanceof DesktopUpdatePreparationError ? {
         preparationFailure: error.kind,

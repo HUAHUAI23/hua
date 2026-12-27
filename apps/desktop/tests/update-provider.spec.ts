@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 import { UpdateState } from '../src/update-state.ts'
 import type { DesktopUpdateProvider } from '../src/updates/electron-updater/provider.ts'
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AppUpdater } from 'electron-updater'
@@ -46,21 +46,17 @@ it('keeps the signed URL and decision bound to each NSIS target without requesti
   expect(provider.resolveFiles(empty)).toEqual([])
 })
 
-it.each(['length', 'replacement', 'missing'])('revokes the pending installer on %s mismatch', async (mode) => {
+it.each(['length', 'replacement', 'missing'])('rejects the pending installer on %s mismatch', async (mode) => {
   const dir = await mkdtemp(join(tmpdir(), 'hua-artifact-'))
   const file = join(dir, 'installer.exe')
-  const clear = vi.fn(() => rm(file, { force: true }))
-  const updater = { downloadedUpdateHelper: { file, clear } } as object as AppUpdater
+  const updater = { downloadedUpdateHelper: { file } } as object as AppUpdater
   try {
     await writeFile(file, 'abc')
     await verifyDesktopArtifact(updater, release)
-    expect(clear).not.toHaveBeenCalled()
     if (mode === 'replacement') await writeFile(file, 'xyz')
     if (mode === 'missing') await rm(file)
     const expected = mode === 'length' ? { ...release, length: 4 } : release
     await expect(verifyDesktopArtifact(updater, expected)).rejects.toMatchObject({ code: 'HUA_UPDATE_ARTIFACT_INVALID' })
-    expect(clear).toHaveBeenCalledOnce()
-    await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' })
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
