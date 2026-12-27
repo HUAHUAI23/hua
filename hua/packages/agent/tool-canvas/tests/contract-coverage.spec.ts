@@ -947,3 +947,30 @@ describe('会话操作画布', () => {
     expect(ctx.canvas.canvasForSession(agent.session.id)).toBe(canvasId)
   })
 })
+
+it('limits undo and redo to the original write even when another session reuses the call ID', async () => {
+  const { ctx, canvasId, call } = await createCanvasToolHost()
+  const canvas = ctx.canvas
+  const add = (title: string) => ({ op: 'add_node', tempId: title, node: { nodeType: 'text', title, text: title } } as const)
+  const own = await call('canvas_add_nodes', { nodes: [{ title: '本人', text: '本人' }] }, 'shared')
+  const seq = canvas.read(canvasId).seq
+  expect(own).toMatchObject({ isError: false, value: { seq } })
+  const person = canvas.apply(canvasId, [add('用户')], { author: 'person', clientId: 'client' })
+  const other = canvas.apply(canvasId, [add('他人')], { author: 'agent', sessionId: 'other', callId: 'shared' })
+  const before = canvas.read(canvasId)
+  for (const args of [{ seq: person.seq }, { seq: other.seq }, { seq, callId: 'wrong' }, { seq, clientId: 'client' }, { seq: 0 }]) {
+    expect((await call('undo_edit', args)).isError).toBe(true)
+  }
+  expect(canvas.read(canvasId)).toEqual(before)
+  expect(await call('undo_edit', { seq })).toMatchObject({
+    isError: false, value: { callId: 'shared', originalSeq: seq, seq: before.seq + 1 },
+  })
+  expect(canvas.canUndoAgentCall(canvasId, 'shared', seq)).toBe('already-undone')
+  expect(canvas.read(canvasId).nodes.map(node => node.data.title).sort()).toEqual(['他人', '用户'])
+  expect((await call('undo_edit', { seq })).isError).toBe(true)
+  expect(canvas.undoAgentCall(canvasId, 'shared', other.seq)).toBe('undone')
+  expect((await call('redo_edit', { seq: other.seq })).isError).toBe(true)
+  expect(await call('redo_edit', { seq, callId: 'shared' })).toMatchObject({ isError: false, value: { seq: before.seq + 3 } })
+  expect((await call('redo_edit', { seq })).isError).toBe(true)
+  expect(canvas.read(canvasId).nodes.map(node => node.data.title).sort()).toEqual(['本人', '用户'])
+})
