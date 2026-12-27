@@ -35,6 +35,18 @@ export interface AdminOperations {
 
 type Operation = keyof AdminOperations
 
+/** Targets are opaque digests. Only field names may be retained from the input. */
+export async function auditWrite(
+  store: Pick<CloudDatabase, 'execute'>, actorId: string | null, operation: Operation | 'putChannel',
+  target: string | null, status: number, fields: string[], version?: string,
+) {
+  const client = operation === 'publishClient'
+  await store.execute(sql`
+    INSERT INTO ops.admin_audit_events (id, actor_id, operation, target, status, fields, version, client_version)
+    VALUES (${uuidv7()}, ${actorId}, ${operation}, ${target}, ${status}, ${JSON.stringify(fields)}::jsonb,
+            ${client ? null : version ?? null}, ${client ? version ?? null : null})`)
+}
+
 function failure(status: number, code: string, field?: string) {
   return Response.json({
     code, message: 'Request rejected', retryable: status >= 500, ...(field && { details: { field } }),
@@ -76,11 +88,7 @@ export function createAdminApp(
       const target = id ? hashOpaqueToken(id) : null
       let actor: Operator | undefined
       async function audit(store: Pick<CloudDatabase, 'execute'>, status: number, fields: string[], version?: string) {
-        const client = operation === 'publishClient'
-        await store.execute(sql`
-          INSERT INTO ops.admin_audit_events (id, actor_id, operation, target, status, fields, version, client_version)
-          VALUES (${uuidv7()}, ${actor?.id ?? null}, ${operation}, ${target}, ${status}, ${JSON.stringify(fields)}::jsonb,
-                  ${client ? null : version ?? null}, ${client ? version ?? null : null})`)
+        await auditWrite(store, actor?.id ?? null, operation, target, status, fields, version)
       }
 
       let response: Response
