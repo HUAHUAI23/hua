@@ -194,7 +194,7 @@ const cloudConnection = (kind: ConnectionKind): ConnectionSettingsView => ({
   credentialConfigured: false,
 })
 
-function renderSection(actions: ModelsSettingsActions, options: {
+function renderSection(page: 'assistant' | 'generation', actions: ModelsSettingsActions, options: {
   billing?: import('../src/client/model-billing.tsx').ModelBilling
   t?: typeof translateEn
   tests?: ConnectionTests
@@ -202,6 +202,7 @@ function renderSection(actions: ModelsSettingsActions, options: {
 } = {}) {
   return render(
     <ModelsSettingsSection
+      page={page}
       actions={actions}
       billing={options.billing}
       priceFocus={options.priceFocus ?? createPriceFocus()}
@@ -228,7 +229,7 @@ describe('ModelsSettingsSection', () => {
     const connections = sampleConnections.map((item, index) => (index === 1
       ? { ...item, vendor: 'openai', channel: 'official' as const }
       : item))
-    renderSection(createActions({ listConnections: vi.fn(async () => connections) }))
+    renderSection('generation', createActions({ listConnections: vi.fn(async () => connections) }))
     expect(screen.getByRole('status').textContent).toBe(en.loading)
 
     const card = await row('OpenAI Images')
@@ -239,29 +240,37 @@ describe('ModelsSettingsSection', () => {
     expect(card.textContent).not.toContain('https://')
     expect(card.textContent).not.toContain('openai-images')
     expect(screen.getAllByRole('heading', { level: 3 }).map(item => item.textContent))
-      .toEqual(['OpenAI Images', 'OpenAI Gateway'])
-    // Without the platform AI there is no choice to show, and both lists start closed.
+      .toEqual(['OpenAI Images'])
     expect(screen.queryByRole('heading', { name: en.sectionSourcesTitle })).toBeNull()
     expect(screen.queryByRole('tab')).toBeNull()
-    for (const title of [en.priceSectionTitle, en.sectionCatalogTitle]) {
-      expect(screen.getByRole('button', { name: new RegExp(`^${title}`, 'u') }).getAttribute('aria-expanded')).toBe('false')
-    }
+    expect(screen.queryByText(en.priceSectionTitle)).toBeNull()
+    expect(screen.getByRole('button', { name: new RegExp(en.sectionCatalogTitle, 'u') }).getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('loads only chat sources and prices for the assistant, independently of the generation catalog', async () => {
+    const actions = createActions()
+    renderSection('assistant', actions)
+    await row('OpenAI Gateway')
+    expect(screen.queryByRole('heading', { name: 'OpenAI Images' })).toBeNull()
+    expect(actions.listModels).not.toHaveBeenCalled()
+    expect(actions.getCapabilitySource).toHaveBeenCalledExactlyOnceWith('llm')
+    expect(screen.getByRole('button', { name: new RegExp(en.priceSectionTitle, 'u') }).getAttribute('aria-expanded')).toBe('false')
   })
 
   it('renders error state on load failure and recovers on retry', async () => {
     const listModels = vi.fn()
       .mockRejectedValueOnce(new Error('host offline'))
       .mockResolvedValueOnce(sampleModels)
-    renderSection(createActions({ listModels }))
+    renderSection('generation', createActions({ listModels }))
     expect((await screen.findByRole('alert')).textContent).toContain(en.loadError)
 
     fireEvent.click(screen.getByRole('button', { name: en.retry }))
-    await row('OpenAI Gateway')
+    await row('OpenAI Images')
     expect(listModels).toHaveBeenCalledTimes(2)
   })
 
   it('shows one sentence and one button when nothing is connected', async () => {
-    renderSection(createActions({ listConnections: vi.fn(async () => []) }))
+    renderSection('generation', createActions({ listConnections: vi.fn(async () => []) }))
     expect(await screen.findByText(en.connectionsEmpty)).toBeTruthy()
     expect(screen.getAllByRole('button').map(button => button.textContent)).toEqual([en.addConnection])
     expect(screen.queryByText(en.sectionConnectionsSubtitle)).toBeNull()
@@ -271,7 +280,7 @@ describe('ModelsSettingsSection', () => {
     const priceFocus = createPriceFocus()
     priceFocus.request('openai/unlisted')
     Element.prototype.scrollIntoView = vi.fn()
-    renderSection(createActions({
+    renderSection('assistant', createActions({
       listConnections: vi.fn(async () => []),
       getModelPrice: vi.fn<ModelsSettingsActions['getModelPrice']>(async (provider, model) =>
         ({ provider, model, modelKey: `${provider}/${model}` })),
@@ -285,8 +294,8 @@ describe('ModelsSettingsSection', () => {
   })
 
   it('filters the model list by use and name once it is opened', async () => {
-    renderSection(createActions())
-    await row('OpenAI Gateway')
+    renderSection('generation', createActions())
+    await row('OpenAI Images')
     openFold(en.sectionCatalogTitle)
     expect(screen.getByRole('heading', { name: 'GPT Image 1' })).toBeTruthy()
 
@@ -302,8 +311,8 @@ describe('ModelsSettingsSection', () => {
   })
 
   async function openNew(actions: ModelsSettingsActions, vendor = 'OpenAI') {
-    renderSection(actions)
-    await row('OpenAI Gateway')
+    renderSection('generation', actions)
+    await row('OpenAI Images')
     fireEvent.click(screen.getByRole('button', { name: en.addConnection }))
     const dialog = within(screen.getByRole('dialog'))
     expect(document.activeElement).toBe(dialog.getByRole('radio', { name: /^Images/u }))
@@ -392,12 +401,11 @@ describe('ModelsSettingsSection', () => {
 
   it('accepts typed model names for a chat service whose models are unknown', async () => {
     const actions = createActions()
-    renderSection(actions)
+    renderSection('assistant', actions)
     await row('OpenAI Gateway')
     fireEvent.click(screen.getByRole('button', { name: en.addConnection }))
     const dialog = within(screen.getByRole('dialog'))
-    fireEvent.click(dialog.getByRole('radio', { name: /^Chat/u }))
-    fireEvent.click(dialog.getByRole('button', { name: en.dialogContinue }))
+    expect(dialog.queryByRole('radio', { name: /^Images/u })).toBeNull()
     fireEvent.click(dialog.getByRole('radio', { name: /^OpenAI compatible/u }))
     fireEvent.click(dialog.getByRole('button', { name: en.dialogContinue }))
     expect(document.activeElement).toBe(dialog.getByLabelText(en.fieldBaseUrl))
@@ -467,7 +475,7 @@ describe('ModelsSettingsSection', () => {
       .mockResolvedValueOnce({ ok: false, outcome: 'skipped', latencyMs: 0, message: '' })
     const actions = createActions({ testConnection })
     const tests = createConnectionTests()
-    const first = renderSection(actions, { tests })
+    const first = renderSection('assistant', actions, { tests })
     const gateway = await row('OpenAI Gateway')
 
     fireEvent.click(within(gateway).getByRole('button', { name: en.actionTest }))
@@ -482,7 +490,7 @@ describe('ModelsSettingsSection', () => {
     expect(within(gateway).getByRole('status').textContent).toBe(en.statusTestFailed)
 
     first.unmount()
-    renderSection(actions, { tests })
+    renderSection('assistant', actions, { tests })
     const reopened = await row('OpenAI Gateway')
     expect(within(reopened).getByRole('status').textContent).toBe(en.statusTestFailed)
 
@@ -500,7 +508,7 @@ describe('ModelsSettingsSection', () => {
     const upsertConnection = vi.fn<ModelsSettingsActions['upsertConnection']>(async input => ({
       ...sampleConnections[1]!, enabled: input.enabled,
     }))
-    renderSection(createActions({ upsertConnection }))
+    renderSection('generation', createActions({ upsertConnection }))
     chooseFromMenu(await row('OpenAI Images'), 'OpenAI Images', en.actionDisable)
     const group = await screen.findByRole('button', { name: `${en.connectionsDisabled} · 1` })
     expect(upsertConnection).toHaveBeenCalledExactlyOnceWith({
@@ -518,7 +526,7 @@ describe('ModelsSettingsSection', () => {
   })
 
   it('reports a failed enable change', async () => {
-    renderSection(createActions({ upsertConnection: vi.fn(async () => { throw new Error('write failed') }) }))
+    renderSection('generation', createActions({ upsertConnection: vi.fn(async () => { throw new Error('write failed') }) }))
     chooseFromMenu(await row('OpenAI Images'), 'OpenAI Images', en.actionDisable)
     expect((await screen.findByRole('alert')).textContent).toBe(en.errorToggleGeneric)
   })
@@ -527,7 +535,7 @@ describe('ModelsSettingsSection', () => {
     const removeConnection = vi.fn<ModelsSettingsActions['removeConnection']>()
       .mockRejectedValueOnce(new Error('keychain'))
       .mockResolvedValue(undefined)
-    renderSection(createActions({ removeConnection }))
+    renderSection('assistant', createActions({ removeConnection }))
     chooseFromMenu(await row('OpenAI Gateway'), 'OpenAI Gateway', en.actionDelete)
 
     const dialog = within(screen.getByRole('dialog', { name: en.deleteDialogTitle.replace('{name}', 'OpenAI Gateway') }))
@@ -542,7 +550,7 @@ describe('ModelsSettingsSection', () => {
   })
 
   it('refuses to delete the only connection of a use that can switch to the platform AI first', async () => {
-    renderSection(createActions({ listConnections: vi.fn(async () => [...sampleConnections, cloudConnection('llm')]) }))
+    renderSection('assistant', createActions({ listConnections: vi.fn(async () => [...sampleConnections, cloudConnection('llm')]) }))
     chooseFromMenu(await row('OpenAI Gateway'), 'OpenAI Gateway', en.actionDelete)
     const dialog = within(screen.getByRole('dialog'))
     expect(dialog.getByText(en.deleteDialogLastInUse)).toBeTruthy()
@@ -555,7 +563,7 @@ describe('ModelsSettingsSection', () => {
       listConnections: async () => [saved],
       customChatModels: async () => ['local-vl'],
     })
-    renderSection(actions)
+    renderSection('assistant', actions)
     fireEvent.click(within(await row(saved.upstream)).getByRole('button', { name: en.actionManage }))
     const dialog = within(screen.getByRole('dialog'))
     fireEvent.click(dialog.getByRole('button', { name: new RegExp(en.kitAdvanced, 'u') }))
@@ -570,7 +578,7 @@ describe('ModelsSettingsSection', () => {
 
   it('opens a saved connection at its details, renames it without the key, and needs the key for a new address', async () => {
     const actions = createActions()
-    renderSection(actions)
+    renderSection('assistant', actions)
     fireEvent.click(within(await row('OpenAI Gateway')).getByRole('button', { name: en.actionManage }))
     const dialog = within(screen.getByRole('dialog', { name: en.dialogEditTitle }))
     expect(dialog.queryByRole('button', { name: en.dialogContinue })).toBeNull()
@@ -592,19 +600,18 @@ describe('ModelsSettingsSection', () => {
     })
   })
 
-  it('shows the balance and explains unsupported audio without changing the saved source', async () => {
+  it('shows the balance and omits unavailable audio without changing the saved source', async () => {
     const view = { sources: {}, failed: false, cloud: { summary: 'Pro · 0 credits available', blocked: undefined, revision: 1 } }
     const billing = { DraftNotice: () => null, get: () => view, subscribe: () => () => {}, openModels: vi.fn(), openAccount: vi.fn() }
     const actions = createActions({ listConnections: vi.fn(async () => [
       ...sampleConnections, cloudConnection('image'), { ...cloudConnection('video'), models: [] },
     ]) })
-    renderSection(actions, { billing })
+    renderSection('generation', actions, { billing })
     expect(await screen.findByText(/Pro · 0 credits available/u)).toBeTruthy()
     const video = screen.getByRole('group', { name: en.purposeVideo })
     expect(within(video).getByRole('button', { name: en.sourceCloud }).hasAttribute('disabled')).toBe(true)
-    const audio = screen.getByRole('group', { name: en.useAudio })
-    expect(within(audio).getByRole('button', { name: en.sourceCloud }).hasAttribute('disabled')).toBe(true)
-    expect(audio.closest('li')?.textContent).toContain(en.cloudNotSupported)
+    expect(screen.queryByRole('group', { name: en.useAudio })).toBeNull()
+    expect(screen.queryByRole('group', { name: en.useLlm })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: en.accountSettings }))
     expect(billing.openAccount).toHaveBeenCalledOnce()
     expect(actions.setCapabilitySource).not.toHaveBeenCalled()
@@ -616,7 +623,7 @@ describe('ModelsSettingsSection', () => {
     const view = { sources: {}, failed: false, cloud: { summary: 'Pro', blocked: undefined, revision: 1 } }
     const billing = { DraftNotice: () => null, get: () => view, subscribe: () => () => {}, openModels: vi.fn(), openAccount: vi.fn() }
     const actions = createActions({ followHealth: channel.followHealth, listConnections: async () => [connection] })
-    renderSection(actions, { billing })
+    renderSection('generation', actions, { billing })
     const image = await screen.findByRole('group', { name: en.purposeImage })
     const button = within(image).getByRole('button', { name: en.sourceCloud })
     const update = (cloudModels: readonly string[]) => {
@@ -635,7 +642,7 @@ describe('ModelsSettingsSection', () => {
     const setCapabilitySource = vi.fn<ModelsSettingsActions['setCapabilitySource']>()
       .mockResolvedValueOnce(undefined)
       .mockRejectedValueOnce(new Error('host write failed'))
-    renderSection(createActions({
+    renderSection('generation', createActions({
       setCapabilitySource,
       listConnections: vi.fn(async () => [...sampleConnections, cloudConnection('image'), cloudConnection('video')]),
     }))
@@ -660,7 +667,7 @@ describe('ModelsSettingsSection', () => {
   })
 
   it('says that a chosen platform AI which is gone is not replaced by the own connections', async () => {
-    renderSection(createActions({ getCapabilitySource: vi.fn(async kind => (kind === 'image' ? 'cloud' : 'byok')) }))
+    renderSection('generation', createActions({ getCapabilitySource: vi.fn(async kind => (kind === 'image' ? 'cloud' : 'byok')) }))
     expect((await screen.findByRole('alert')).textContent).toBe(en.sourcePlatformUnavailable)
     const image = within(screen.getByRole('group', { name: en.purposeImage }))
     expect(image.getByRole('button', { name: en.sourceByok }).hasAttribute('disabled')).toBe(false)
@@ -668,7 +675,7 @@ describe('ModelsSettingsSection', () => {
 
   it('follows connection health with a warning instead of a health badge', async () => {
     const channel = createHealthChannel()
-    const { unmount } = renderSection(createActions({ followHealth: channel.followHealth }))
+    const { unmount } = renderSection('assistant', createActions({ followHealth: channel.followHealth }))
     const gateway = await row('OpenAI Gateway')
     expect(gateway.textContent).not.toContain(en.healthPaused)
 
@@ -692,7 +699,7 @@ describe('ModelsSettingsSection', () => {
   it('provides complete zh/en locale dictionaries without internal terms in the Chinese copy', async () => {
     expect(Object.keys(zh).sort()).toEqual(Object.keys(en).sort())
     expect(JSON.stringify(zh)).not.toMatch(/BYOK|模型 Key|能力来源|回退/u)
-    renderSection(createActions(), { t: translateZh })
+    renderSection('assistant', createActions(), { t: translateZh })
     expect(await screen.findByRole('heading', { level: 1, name: zh.title })).toBeTruthy()
     expect(screen.getByRole('heading', { name: new RegExp(`^${zh.sectionConnectionsTitle}`, 'u') })).toBeTruthy()
   })
@@ -738,6 +745,12 @@ describe('plugin apply', () => {
       expect(await screen.findByText(en.tokenBilling)).toBeTruthy()
       expect(screen.getByText(/Pro · 123/u)).toBeTruthy()
       expect(set).toHaveBeenLastCalledWith(undefined)
+      const openSection = vi.fn()
+      ctx.on('settings/open-section', openSection)
+      fireEvent.click(screen.getByRole('button', { name: en.changeSource }))
+      expect(openSection).toHaveBeenLastCalledWith(HUA_MODELS_SETTINGS_SECTION_ID)
+      ctx.huaModelBilling.openModels()
+      expect(openSection).toHaveBeenLastCalledWith('hua-generation-models')
     } finally {
       await ctx.fiber.dispose()
     }
@@ -843,11 +856,13 @@ describe('plugin apply', () => {
     )
     const icons = registerSlot.mock.calls.filter(([slot]) => slot.name === 'settings.section.icon')
     expect(icons.map(([slot]) => slot.id)).toEqual([
-      HUA_MODELS_SETTINGS_SECTION_ID, HUA_USAGE_SETTINGS_SECTION_ID, HUA_PROMPTS_SETTINGS_SECTION_ID, 'hua-extensions',
+      HUA_MODELS_SETTINGS_SECTION_ID, 'hua-generation-models', HUA_USAGE_SETTINGS_SECTION_ID, HUA_PROMPTS_SETTINGS_SECTION_ID, 'hua-extensions',
     ])
 
     expect(section('hua-extensions')).toMatchObject({ order: 18 })
+    expect(section('hua-generation-models').inject()).toMatchObject({ page: 'generation' })
     const entry = section(HUA_MODELS_SETTINGS_SECTION_ID)
+    expect(entry.inject()).toMatchObject({ page: 'assistant' })
     const { actions } = entry.inject() as { actions: ModelsSettingsActions }
     await actions.listModels()
     await actions.listConnections()

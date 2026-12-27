@@ -22,7 +22,7 @@ test('没有连接时新增火山方舟图片连接，只填密钥，画布即�
     await settings.getByRole('button', { name: /^(General|通用)$/ }).click()
     await settings.getByRole('button', { name: /^English$/ }).click()
     await page.getByRole('menuitem', { name: '中文' }).click()
-    await settings.getByRole('button', { name: 'AI 服务' }).click()
+    await settings.getByRole('button', { name: '生成模型' }).click()
     await expect(settings.getByText('还没有连接。添加自己的密钥后即可开始生成。')).toBeVisible()
 
     // 全程只用键盘：方向键选择，回车继续。

@@ -1,23 +1,9 @@
-/**
- * Settings shell root: the sidebar-foot trigger row plus the centered modal
- * panel with the section nav rail. In browsers below 768px the panel fills
- * the viewport and the rail turns into a horizontal strip; Windows and macOS
- * desktop windows retain the rail
- * (SettingsRoot.module.css). The shell is a pure composition face —
- * slot-owned text (trigger label, panel title, close label, sections) arrives
- * from registrants through slots; accessible names resolve from localized
- * content (trigger: shell locale; dialog: aria-labelledby the title node;
- * close: visually-hidden slot text). Modal open state and the active section
- * id belong to the declared owner store; the onboarding coordinator mounts
- * exactly one ordered registrant while the sessions-derived empty-Hero fact
- * is active. Visible dialog chrome belongs to the step, so a
- * mounted-but-deciding step paints nothing here.
- */
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+/** Profile-selected settings page or dialog, sidebar trigger and onboarding coordinator. */
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
 import {
   ConnectionIndicator, Tooltip, useModalLayer,
-  IconAgentPresetOutlineMedium, IconArchiveOutlineMedium, IconCloseOutlineRegular, IconDataOutlineMedium,
+  IconAgentPresetOutlineMedium, IconArchiveOutlineMedium, IconCloseOutlineRegular, IconChevronLeftOutlineMedium, IconDataOutlineMedium,
   IconPersonalizationOutlineMedium, IconRemoteConnectionOutlineMedium, IconSettingsOutlineMedium, IconUserOutlineMedium,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ConnectionIndicatorState } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -34,14 +20,14 @@ const CONNECTING_MIN_VISIBLE_MS = 800
 function navIcon(id: string) {
   if (id === 'account') return <IconUserOutlineMedium size={16} />
   if (id === 'models') return <IconDataOutlineMedium size={16} />
-  if (id === 'agent-presets') return <IconAgentPresetOutlineMedium size={16} />
+  if (id === 'agent-presets' || id === 'assistant') return <IconAgentPresetOutlineMedium size={16} />
   if (id === 'plugins') return <IconPersonalizationOutlineMedium size={16} />
   if (id === 'archived-sessions') return <IconArchiveOutlineMedium size={16} />
   if (id === 'remote-connection') return <IconRemoteConnectionOutlineMedium size={16} />
   return <IconSettingsOutlineMedium size={16} />
 }
 
-type PanelProps = {
+type PanelProps = Pick<SettingsRootComponentProps, 'pageSections' | 't'> & {
   rows: readonly SettingsSectionRow[]
   renderSlot: SettingsRootComponentProps['renderSlot']
   renderFactorySlot: SettingsRootComponentProps['renderFactorySlot']
@@ -50,16 +36,26 @@ type PanelProps = {
   onClose: () => void
 }
 
-/**
- * Modal layer the root places in the application document's body: full-viewport
- * mask + centered panel. Close paths: the header button, a mask click, and
- * document-level Escape (mounted only while open, so the listener lifetime is
- * the panel's).
- */
-function SettingsPanel({ rows, renderSlot, renderFactorySlot, activeId, onSelect, onClose }: PanelProps) {
-  // Entries can unmount underneath the requested id, so the render-time
-  // projection falls back to the first row when the id is gone.
-  const active = rows.find(r => r.id === activeId)?.id ?? rows[0]?.id
+/** Unlisted plugin sections follow the profile's extensions in ledger order. */
+function navigation(rows: PanelProps['rows'], page: PanelProps['pageSections'], t: PanelProps['t']) {
+  if (!page) return [{ label: undefined, items: rows }]
+  const remaining = new Map(rows.map(row => [row.id, row]))
+  const take = (ids: readonly string[]) => ids.flatMap((id) => {
+    const row = remaining.get(id)
+    remaining.delete(id)
+    return row ? [row] : []
+  })
+  return [
+    { label: t('page.basic'), items: take(page.basic) },
+    { label: t('page.models'), items: take(page.models) },
+    { label: t('page.extensions'), items: [...take(page.extensions), ...remaining.values()] },
+  ].filter(group => group.items.length > 0)
+}
+
+/** The page and dialog share Escape, focus restoration and the section factory. */
+function SettingsPanel({ rows, pageSections, t, renderSlot, renderFactorySlot, activeId, onSelect, onClose }: PanelProps) {
+  const groups = navigation(rows, pageSections, t)
+  const active = rows.find(r => r.id === activeId)?.id ?? groups[0]?.items[0]?.id
   const titleId = useId()
 
   const panel = useRef<HTMLDivElement>(null)
@@ -70,43 +66,52 @@ function SettingsPanel({ rows, renderSlot, renderFactorySlot, activeId, onSelect
   // chrome row that declares window drag after it would override its subtraction.
   return (
     <div className={css.overlay} role="presentation">
-      <div className={css.mask} aria-hidden="true" onClick={onClose} />
-      <div ref={panel} tabIndex={-1} data-shortcut-modal="settings" className={css.panel} role="dialog" aria-modal="true" aria-labelledby={titleId}>
+      {!pageSections && <div className={css.mask} aria-hidden="true" onClick={onClose} />}
+      <div ref={panel} tabIndex={-1} data-shortcut-modal="settings" className={clsx(css.panel, pageSections && css.page)} role="dialog" aria-modal="true" aria-labelledby={titleId}>
         {/* The four seats stay direct children of the panel and take their
             places from its grid: title and header share the first row, the
             navigation and the active section the second. */}
-        <div className={css.navTitle} id={titleId} tabIndex={-1}
-          data-modal-autofocus={active === undefined ? '' : undefined}>{renderSlot('settings.header', {})}</div>
+        <div className={css.navTitle}>
+          {pageSections && <button type="button" className={css.back} onClick={onClose} aria-label={t('page.back')}>
+            <IconChevronLeftOutlineMedium size={18} />
+          </button>}
+          <span id={titleId} tabIndex={-1} data-modal-autofocus={active === undefined ? '' : undefined}>{renderSlot('settings.header', {})}</span>
+        </div>
         <nav className={css.nav}>
           <div className={css.navList}>
-            {rows.map(row => (
-              <button
-                key={row.id}
-                type="button"
-                className={clsx(css.navCell, row.id === active && css.active)}
-                aria-current={row.id === active ? 'true' : undefined}
-                data-modal-autofocus={row.id === active ? '' : undefined}
-                onFocus={(event) => { event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }}
-                onClick={() => { onSelect(row.id) }}
-              >
-                <span className={css.navIcon} aria-hidden="true">
-                  {renderSlot('settings.section.icon', { size: 16, active: row.id === active }, {
-                    only: row.id, fallback: navIcon(row.id),
-                  })}
-                </span>
-                <span className={css.navLabel}>{row.label}</span>
-              </button>
+            {groups.map(({ label, items }) => (
+              <Fragment key={label ?? 'all'}>
+                {label && <h2 className={css.groupTitle}>{label}</h2>}
+                {items.map(row => (
+                  <button
+                    key={row.id}
+                    type="button"
+                    className={clsx(css.navCell, row.id === active && css.active)}
+                    aria-current={row.id === active ? 'true' : undefined}
+                    data-modal-autofocus={row.id === active ? '' : undefined}
+                    onFocus={(event) => { event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }}
+                    onClick={() => { onSelect(row.id) }}
+                  >
+                    <span className={css.navIcon} aria-hidden="true">
+                      {renderSlot('settings.section.icon', { size: 16, active: row.id === active }, {
+                        only: row.id, fallback: navIcon(row.id),
+                      })}
+                    </span>
+                    <span className={css.navLabel}>{row.label}</span>
+                  </button>
+                ))}
+              </Fragment>
             ))}
           </div>
         </nav>
         <div className={css.header}>
           <div className={css.actions}>{renderSlot('settings.action', {})}</div>
-          <button type="button" className={css.close} onClick={onClose}>
+          {!pageSections && <button type="button" className={css.close} onClick={onClose}>
             <IconCloseOutlineRegular size={14} />
             <span className={css.hiddenLabel}>{renderSlot('settings.close', {})}</span>
-          </button>
+          </button>}
         </div>
-        <div className={css.options}>
+        <div key={active} className={css.options}>
           {active !== undefined && renderFactorySlot('settings.section.view', { id: active, close: onClose })}
         </div>
       </div>
@@ -264,6 +269,8 @@ export function SettingsRoot(props: SettingsRootComponentProps) {
         <Portal>
           <SettingsPanel
             rows={rows}
+            pageSections={props.pageSections}
+            t={t}
             renderSlot={renderSlot}
             renderFactorySlot={renderFactorySlot}
             activeId={activeId}

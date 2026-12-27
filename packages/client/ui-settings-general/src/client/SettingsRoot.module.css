@@ -264,6 +264,78 @@
   overflow-y: auto;
 }
 
+/* A grouped page occupies the application surface. The previous view stays mounted. */
+.page {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  grid-template-columns: 220px minmax(0, 1fr);
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--dsw-alias-bg-base);
+  box-sizing: border-box;
+  padding-top: var(--dsh-frame-top-clearance, 0px);
+}
+
+.page .navTitle,
+.page .nav {
+  background: var(--dsw-specific-sidebar-fill);
+  border-right: 1px solid var(--dsw-alias-border-l2);
+}
+
+.page .navTitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 18px 16px 8px;
+  font-weight: 600;
+}
+
+.back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  width: 32px;
+  height: 32px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.back:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.page .navList {
+  padding-bottom: 20px;
+  gap: 2px;
+}
+
+.groupTitle {
+  margin: 16px 12px 4px;
+  font-size: 13px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.page .navCell {
+  flex: none;
+  border-radius: var(--dsw-radius-sm);
+}
+
+.page .options {
+  padding: 10px max(32px, (100% - 800px) / 2) 48px;
+}
+
+@media (max-width: 767px) {
+  :global(html:not([data-windows-titlebar]):not([data-platform='darwin'])) .page .groupTitle {
+    display: none;
+  }
+}
+
 /* Browsers below 768px use the full-viewport panel and horizontal navigation.
    Windows custom captions and macOS native titlebars retain the desktop rail;
    their independent root markers exclude both window-chrome layouts. Linux

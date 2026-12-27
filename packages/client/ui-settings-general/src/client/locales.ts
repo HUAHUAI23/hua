@@ -2,6 +2,12 @@
 
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
+  'page.back': '返回',
+  'page.basic': '基础',
+  'page.models': '模型',
+  'page.extensions': '扩展',
+  'page.general': '通用',
+  'page.assistant': '助手',
   'desktop.channel.title': '更新渠道',
   'desktop.channel.description': '正式版适合日常使用；内测版可提前体验新功能，但可能不稳定。',
   'desktop.channel.stable': '正式版',
@@ -85,6 +91,12 @@ export type SettingsKey = keyof typeof zh
 
 /** English dictionary, checked complete against the zh key set. */
 export const en = {
+  'page.back': 'Back',
+  'page.basic': 'Basics',
+  'page.models': 'Models',
+  'page.extensions': 'Extensions',
+  'page.general': 'General',
+  'page.assistant': 'Assistant',
   'desktop.channel.title': 'Update channel',
   'desktop.channel.description': 'Stable is suitable for everyday use. Nightly offers early access to new features but may be unstable.',
   'desktop.channel.stable': 'Stable',
@@ -165,6 +177,12 @@ export const en = {
 
 /** Japanese copy, checked against the English keys. */
 export const ja = {
+  'page.back': '戻る',
+  'page.basic': '基本',
+  'page.models': 'モデル',
+  'page.extensions': '拡張機能',
+  'page.general': '一般',
+  'page.assistant': 'アシスタント',
   'desktop.channel.title': '更新チャンネル',
   'desktop.channel.description': '安定版は日常的な使用に適しています。開発版では新機能をいち早く試せますが、不安定な場合があります。',
   'desktop.channel.stable': '安定版',
@@ -245,6 +263,12 @@ export const ja = {
 
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
+  'page.back': 'Volver',
+  'page.basic': 'Básico',
+  'page.models': 'Modelos',
+  'page.extensions': 'Extensiones',
+  'page.general': 'General',
+  'page.assistant': 'Asistente',
   'desktop.channel.title': 'Canal de actualizaciones',
   'desktop.channel.description': 'Estable es adecuado para el uso diario. Desarrollo permite probar nuevas funciones antes, pero puede ser inestable.',
   'desktop.channel.stable': 'Estable',
@@ -325,6 +349,12 @@ export const es = {
 
 /** French dictionary, checked against the English keys. */
 export const fr = {
+  'page.back': 'Retour',
+  'page.basic': 'Général',
+  'page.models': 'Modèles',
+  'page.extensions': 'Extensions',
+  'page.general': 'Préférences',
+  'page.assistant': 'Assistant',
   'desktop.channel.title': 'Canal de mise à jour',
   'desktop.channel.description': 'Stable convient à un usage quotidien. Développement permet de découvrir les nouveautés en avance, mais peut être instable.',
   'desktop.channel.stable': 'Stable',
@@ -405,6 +435,12 @@ export const fr = {
 
 /** German dictionary, checked against the English keys. */
 export const de = {
+  'page.back': 'Zurück',
+  'page.basic': 'Grundlagen',
+  'page.models': 'Modelle',
+  'page.extensions': 'Erweiterungen',
+  'page.general': 'Allgemein',
+  'page.assistant': 'Assistent',
   'desktop.channel.title': 'Update-Kanal',
   'desktop.channel.description': 'Stabil eignet sich für den Alltag. Entwicklung bietet frühzeitigen Zugang zu neuen Funktionen, kann aber instabil sein.',
   'desktop.channel.stable': 'Stabil',
@@ -485,6 +521,12 @@ export const de = {
 
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
+  'page.back': 'Назад',
+  'page.basic': 'Основные',
+  'page.models': 'Модели',
+  'page.extensions': 'Расширения',
+  'page.general': 'Общие',
+  'page.assistant': 'Ассистент',
   'desktop.channel.title': 'Канал обновлений',
   'desktop.channel.description': 'Стабильный канал подходит для повседневного использования. Канал разработки позволяет раньше попробовать новые функции, но может быть нестабильным.',
   'desktop.channel.stable': 'Стабильный',
@@ -565,6 +607,12 @@ export const ru = {
 
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
+  'page.back': 'Voltar',
+  'page.basic': 'Básico',
+  'page.models': 'Modelos',
+  'page.extensions': 'Extensões',
+  'page.general': 'Geral',
+  'page.assistant': 'Assistente',
   'desktop.channel.title': 'Canal de atualização',
   'desktop.channel.description': 'Estável é adequado para o uso diário. Desenvolvimento oferece acesso antecipado a novos recursos, mas pode ser instável.',
   'desktop.channel.stable': 'Estável',
