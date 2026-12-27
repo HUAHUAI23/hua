@@ -33,6 +33,7 @@ import styles from './workspace.module.css'
 /** Props for `ScriptDetailShell`. */
 export interface ScriptDetailShellProps {
   /** 已接通的画布主会话。写作由它执行，接通前不能开始。 */
+  readonly model?: string | undefined
   readonly sessionId?: SessionId | undefined
   /** 会话未接通时的说明。 */
   readonly sessionNotice?: string | undefined
@@ -99,7 +100,7 @@ function StageNav({ view, focus, onSelect, t }: {
  * @returns 作品工作区。
  */
 export function ScriptDetailShell({
-  actions, place, sessionId, sessionNotice, scope, scriptId, initialFocus, initialTitle, initialView, conversation, dock,
+  actions, place, model, sessionId, sessionNotice, scope, scriptId, initialFocus, initialTitle, initialView, conversation, dock,
   onBackToList, onOpenMethodLibrary, onPlace, onMissing, t, documentCopy,
 }: ScriptDetailShellProps) {
   const [focus, setFocus] = useState<Position | undefined>(initialFocus ?? initialView?.focus)
@@ -287,7 +288,8 @@ export function ScriptDetailShell({
   const write = async () => {
     if (await writing.write(request.trim() || undefined)) setRequest('')
   }
-  const rewrite = useHandler(() => { void write() })
+  const send = useHandler(() => { void write() })
+  const rewrite = useHandler(() => { void writing.write() })
   const sendHandoff = async () => {
     if (!view) return
     setHandoffFailed(false)
@@ -308,7 +310,7 @@ export function ScriptDetailShell({
   const runPrimary = useHandler(() => {
     if (!view || !action) return
     switch (action.kind) {
-      case 'write': rewrite(); break
+      case 'write': if (action.again) rewrite(); else send(); break
       case 'check': writing.check(); break
       case 'confirm': writing.adopt(action.following); break
       case 'amend': void manuscript.amend(); break
@@ -337,10 +339,13 @@ export function ScriptDetailShell({
   )
   const card = focused && (
     <WritingCard
-      disabled={pending || failed || !connected}
+      key={requestKey}
+      model={model}
+      disabled={pending || failed || !connected || (step?.status === 'done' && manuscript.dirty)}
       manuscriptOpen={!panel.closed}
       onOpenManuscript={openPanel}
       onRequest={setRequest}
+      onSend={send}
       onRewrite={rewrite}
       request={request}
       step={step}
@@ -386,7 +391,6 @@ export function ScriptDetailShell({
 
       <div className={styles.rail}>
         <StepRail onSelect={navigate} steps={steps} t={t} />
-        {manuscript.saved ? <Button onClick={showHistory} variant="ghost">{t('stepHistory')}</Button> : null}
         {hasManuscript && panel.closed
           ? <Button onClick={openPanel} variant="ghost">{t('openManuscript')}</Button> : null}
         {step && <span className={styles.stepCount}>{formatMessage(t('stepOf'), { current: step.no, total: steps.length })}</span>}
@@ -428,12 +432,6 @@ export function ScriptDetailShell({
               {target?.introHost && createPortal(intro, target.introHost)}
             </WritingResults>
           </div>
-          {!conversation && step?.status === 'done' && focused?.actions.includes('estimate') && (
-            <div className={styles.card}>
-              <textarea aria-label={t('requestLabel')} className={styles.requestInput} rows={2}
-                placeholder={t('requestRewrite')} value={request} onChange={event => { setRequest(event.target.value) }} />
-            </div>
-          )}
           {card && (target ? createPortal(card, target.element) : card)}
         </section>
       </WorkspaceSplit>
@@ -456,6 +454,7 @@ export function ScriptDetailShell({
           disabled={failed || (!connected && (action.kind === 'write' || action.kind === 'confirm'))}
           exportButton={<WorkExportButton actions={actions} key={focused.id} script={focused} t={t} />}
           notice={connected ? undefined : sessionNotice}
+          onHistory={manuscript.saved ? showHistory : undefined}
           onHandoff={handoff}
           onPrimary={runPrimary}
           onRewrite={rewrite}

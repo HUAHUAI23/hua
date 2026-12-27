@@ -389,29 +389,54 @@
   overflow-wrap: anywhere;
 }
 
+.doneRequest {
+  width: calc(100% - 16px);
+  max-width: 912px;
+  margin: 0 auto 8px;
+  font-size: 13px;
+}
+
 .request {
   display: grid;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-base);
+}
+
+.request:focus-within {
+  border-color: var(--dsw-alias-border-selected);
+}
+
+.requestTools {
+  display: flex;
+  align-items: center;
   gap: 8px;
+}
+
+.requestModel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-secondary);
 }
 
 .requestInput {
   width: 100%;
-  min-height: 34px;
+  min-height: 5em;
   max-height: 120px;
-  padding: 7px 10px;
+  padding: 4px;
   box-sizing: border-box;
   field-sizing: content;
   resize: none;
-  border: 1px solid var(--dsw-alias-border-l3);
-  border-radius: 8px;
-  background: var(--dsw-alias-bg-base);
+  border: 0;
+  background: transparent;
   color: inherit;
   font: inherit;
   line-height: 1.5;
-}
-
-.requestInput:focus-visible {
-  border-color: var(--dsw-alias-border-selected);
   outline: none;
 }
 

@@ -115,7 +115,12 @@ const actions = {
     { type: 'character', name: '林澈', description: '守夜人，十年来每晚都去码头等最后一班船。', refKey: 'c1' },
     { type: 'scene', name: '旧港灯塔', description: '入夜后，灯塔的光扫过停航的渡口。', refKey: 's1' },
   ],
-  retainSession: sessionId => ({ sessionId, ready: Promise.resolve(), release() {} }),
+  retainSession: sessionId => ({
+    sessionId, ready: Promise.resolve(), release() {},
+    binding: { session: { projections: { faceOf: () => ({
+      subscribe: () => () => {}, getSnapshot: () => ({ next: { model: 'Qwen3.5-Plus' } }),
+    }) } } },
+  }),
   listCanvases: async () => [{ id: canvasId, title: '主画布 · 第一集', sessionId: 'writing' }],
   listScripts: async () => ({
     items: [
@@ -302,7 +307,10 @@ describe('PlaybooksWorkspace real theme browser acceptance', () => {
           expect(await page.evaluate(() => document.querySelectorAll('[data-document-toolbar] button svg').length)).toBe(7)
           expect(await page.evaluate(() => {
             const input = document.querySelector<HTMLTextAreaElement>('[data-testid="playbooks-conversation-pane"] textarea')
-            return input !== null && !input.disabled && !input.readOnly && input.clientHeight > 0
+            return input !== null && !input.disabled && !input.readOnly && input.rows >= 3 && input.clientHeight > 50
+              && document.querySelector<HTMLButtonElement>('button[title="添加附件"]') !== null
+              && document.body.textContent?.includes('Qwen3.5-Plus')
+              && [...document.querySelectorAll('button')].some(button => button.textContent === '发送修改意见' && button.disabled)
           })).toBe(true)
           await captureWriting('text')
           await page.click('button[aria-label="重置字号"]')

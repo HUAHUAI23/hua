@@ -79,6 +79,9 @@ export function createFakeSessionRef(sessionId: SessionId, ready = Promise.resol
   const release = vi.fn<SessionReference['release']>()
   const ref = {
     sessionId,
+    binding: { sessionId, session: { projections: { faceOf: () => ({
+      subscribe: () => () => {}, getSnapshot: () => ({ next: { model: 'test-model' } }),
+    }) } } },
     ready: ready.then(() => ({ sessionId })),
     release,
   } as Partial<SessionReference> as SessionReference

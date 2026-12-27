@@ -1,4 +1,5 @@
 /** 参考 mina ScriptMaterialsPanel 的正文与参考列表，以及 ScriptMessageAttachments 的附件预览。 */
+import { readWritingAttachment } from './writingAttachment.ts'
 import { useRef, useState, type ChangeEvent } from 'react'
 import {
   IconFlatListOutlineRegular, IconFolderOpenOutlineRegular, IconLayersOutlineRegular, IconUsersOutlineRegular,
@@ -148,15 +149,7 @@ function MaterialsDialog({ view, actions, locked, reload, onOpenSource, onOpenMe
     setBusy(true)
     setError('')
     try {
-      if (!/\.(txt|md|markdown)$/i.test(source.name)) {
-        setError(t('errorAttachment'))
-        return
-      }
-      const content = new TextDecoder('utf-8', { fatal: true }).decode(await source.arrayBuffer())
-      if (!content.trim() || content.includes('\0')) {
-        setError(t('errorAttachment'))
-        return
-      }
+      const content = await readWritingAttachment(source)
       setDraft({ ...draft, title: title || source.name, text: content, fileName: source.name })
     } catch (_unreadableFile) {
       setError(t('errorAttachment'))

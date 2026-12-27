@@ -1,6 +1,6 @@
 /** 工作区底部工具条：左侧说明此刻的情况，右侧是唯一的主操作。移植 mina StageActionBar 的布局与状态划分。 */
 import type { ReactNode } from 'react'
-import { IconChevronRightOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { IconChevronRightOutlineRegular, IconClockOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { Button } from '@hua/ui-kit/client'
 import type { Position, ScriptView } from '@hua/playbooks/types'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
@@ -43,7 +43,7 @@ function actionCopy(action: PrimaryAction, view: ScriptView, t: TranslateFn): { 
  * @param props - 当前主操作、是否可执行，以及不与主操作竞争的次要操作。
  * @returns 固定在底部的工具条。
  */
-export function StageActionBar({ action, view, exportButton, notice, busy, disabled, canRewrite, canHandoff, onPrimary, onRewrite, onHandoff, t }: {
+export function StageActionBar({ action, view, exportButton, notice, busy, disabled, canRewrite, canHandoff, onPrimary, onRewrite, onHandoff, onHistory, t }: {
   readonly exportButton: ReactNode
   readonly action: PrimaryAction
   readonly view: ScriptView
@@ -54,6 +54,7 @@ export function StageActionBar({ action, view, exportButton, notice, busy, disab
   /** 已采用的步骤仍可重写。 */
   readonly canRewrite: boolean
   readonly canHandoff: boolean
+  readonly onHistory: (() => void) | undefined
   readonly onPrimary: () => void
   readonly onRewrite: () => void
   readonly onHandoff: () => void
@@ -63,6 +64,9 @@ export function StageActionBar({ action, view, exportButton, notice, busy, disab
   const working = action.kind === 'writing'
   return (
     <footer aria-label={t('barLabel')} className={styles.actionBar} data-action={action.kind} role="toolbar">
+      {onHistory ? <Button onClick={onHistory} variant="ghost">
+        <IconClockOutlineRegular aria-hidden="true" size={16} />{t('stepHistory')}
+      </Button> : null}
       <p className={styles.actionHint}>
         {notice ?? hint}
       </p>
