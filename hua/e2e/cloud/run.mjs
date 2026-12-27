@@ -2,7 +2,7 @@
 import { randomBytes } from 'node:crypto'
 import { mkdtemp, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { delimiter, join, resolve } from 'node:path'
 import { BillingReserves } from '../../../cloud/api/src/billing/reserve.ts'
 import { BillingSettlements } from '../../../cloud/api/src/billing/settle.ts'
 import { enqueueEvent } from '../../../cloud/api/src/ops/events.ts'
@@ -21,7 +21,8 @@ const store = startObjectStore()
 const home = await mkdtemp(join(tmpdir(), 'hua-cloud-desktop-'))
 const env = {
   ...deployment['x-env'],
-  PATH, HOME: home, TMPDIR: home,
+  PATH: resolve(process.env.HUA_FFMPEG_ROOT, 'bin') + delimiter + PATH,
+  HOME: home, TMPDIR: home,
   HUA_CLOUD_DATABASE_URL: `postgres://${PGUSER}:${PGPASSWORD}@${host}:${PGPORT}/postgres`,
   HUA_CLOUD_ENTITLEMENT_KEYS: JSON.stringify({ active: '1', keys: { 1: randomBytes(32).toString('base64') } }),
   HUA_CLOUD_TEMP_BUCKET: JSON.stringify(store.bucket),
@@ -205,6 +206,14 @@ try {
       },
     })
     process.exitCode = await desktop.exited
+    if (process.exitCode !== 0) {
+      const tasks = await database.db.execute(`SELECT kind, status, error_code, lease_version::text,
+        cardinality(output_object_keys) AS expected_outputs,
+        (SELECT count(*)::int FROM gateway.gateway_temp_objects o WHERE o.task_id = t.id
+          AND o.purpose = 'output' AND o.verified_at IS NOT NULL AND o.deleted_at IS NULL) AS verified_outputs
+        FROM gateway.gateway_tasks t ORDER BY created_at`)
+      console.error('Gateway media tasks:', JSON.stringify(tasks))
+    }
   } finally {
     await database.close()
     await control.stop(true)
