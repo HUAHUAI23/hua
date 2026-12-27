@@ -21,6 +21,7 @@ export interface TaskQueueItem {
   readonly statusVersion: number
   readonly attempt: number
   readonly progress?: number
+  readonly cloudDisplay?: import('@hua/gen-tasks').CloudTaskDisplay
   readonly errorCode?: string
   readonly errorDetail?: string
   readonly source: TaskQueueSource
@@ -46,6 +47,7 @@ export interface TaskQueueActionTarget {
 
 /** Retry payload accepted by `taskQueue.retry`; `unknown` tasks require explicit confirmation. */
 export interface TaskQueueRetryTarget extends TaskQueueActionTarget {
+  readonly downloadOnly?: boolean
   readonly confirmUnknown?: boolean
 }
 

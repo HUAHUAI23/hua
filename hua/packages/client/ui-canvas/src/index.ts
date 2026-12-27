@@ -234,7 +234,9 @@ function projectNodeRunState(
     ...(state.stale !== undefined ? { stale: state.stale } : {}),
     createdAt: state.createdAt,
     updatedAt,
-    ...(error !== undefined ? { error } : {}),
+    ...(task?.cloudDisplay && { cloudDisplay: task.cloudDisplay }),
+    ...(task?.source === 'byok' && { byok: true }),
+    ...(task?.source !== 'cloud' && error !== undefined ? { error } : {}),
     ...(errorCode !== undefined ? { errorCode } : {}),
   }
 }
@@ -797,7 +799,7 @@ export class CanvasImages extends TypertRemoteService {
     this.settledFlowTasks.delete(task.id)
     this.downloadRecoveries.set(task.id, { canvasId, nodeId, runId: state.runId })
     try {
-      this.ctx.genTasks.retry(task.id)
+      this.ctx.genTasks.retry(task.id, { downloadOnly: true })
     } catch (error) {
       this.downloadRecoveries.delete(task.id)
       throw error
@@ -1093,14 +1095,15 @@ export class CanvasImages extends TypertRemoteService {
       if (pushed) notify()
     })
     const disposeTask = this.ctx.on('hua/task/updated', (task: GenTask) => {
-      if (!isActiveTaskStage(task.status)) return
+      const pausedResult = task.cloudDisplay && (task.status === 'failed' || task.status === 'unknown')
+      if (!isActiveTaskStage(task.status) && !pausedResult) return
       if (task.origin.canvasId !== canvasId) return
       const flows = this.ctx.get('flows')
       const latest = flows?.nodeState(canvasId, task.origin.nodeId)
       if (!latest || latest.genTaskId !== task.id) return
       const activeRun = latest.status === 'running'
       const activeDownloadRecovery = task.status === 'downloading' && isRecoverableFlowTaskFailure(latest, task)
-      if (!activeRun && !activeDownloadRecovery) return
+      if (!activeRun && !activeDownloadRecovery && !(pausedResult && latest.status === task.status)) return
       if (activeDownloadRecovery) {
         this.downloadRecoveries.set(task.id, { canvasId, nodeId: latest.nodeId, runId: latest.runId })
       }
