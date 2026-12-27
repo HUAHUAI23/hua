@@ -1,4 +1,6 @@
 /** In-memory provider for consumers that do not load a database or media store. */
+import type { AssetVideo } from '@hua/contracts'
+import type { MediaObjectId } from '@hua/ids'
 import { editVoices, replacePrimary } from './voices.ts'
 import { assetKey } from './names.ts'
 import {
@@ -54,7 +56,11 @@ function mergeVariants(
   return [...variants.values()]
 }
 
-function summary({ voices: _voices, variants: _variants, images: _images, ...view }: AssetDetail): AssetView {
+function fakeVideo(mediaId: MediaObjectId): AssetVideo {
+  return { mediaId, mime: 'video/mp4', poster: 'poster', durationMs: 1000, bytes: 1024 }
+}
+
+function summary({ videos: _videos, voices: _voices, variants: _variants, images: _images, ...view }: AssetDetail): AssetView {
   return structuredClone(view)
 }
 
@@ -103,7 +109,10 @@ export function createFakeStoryAssets(): StoryAssets {
       if (prior && (prior.type !== input.type || (match && match.id !== prior.id))) {
         throw new AssetError('HUA_ASSET_CONFLICT')
       }
+      if (input.videoMediaId && !input.createOnly) throw new AssetError('HUA_ASSET_INVALID_INPUT')
+      const videos = input.videoMediaId ? [fakeVideo(input.videoMediaId)] : prior?.videos ?? []
       const view: AssetView = {
+        videoCount: videos.length,
         id: prior?.id ?? newAssetId(), scope: { ...scope }, name, type: input.type, origin: { ...origin },
         refKey: prior?.refKey ?? allocateKey(prefixes[input.type], segment(name), keys(scope)),
         defaultVariantId: prior?.defaultVariantId ?? newVariantId(),
@@ -113,8 +122,18 @@ export function createFakeStoryAssets(): StoryAssets {
       const taken = keys(scope)
       const variants = mergeVariants(view, prior?.variants ?? [], input.variants ?? [], taken)
       for (const variant of variants) taken.add(variant.refKey)
-      records.set(view.id, { ...view, voices: replacePrimary(prior?.voices ?? [], input.voiceMediaId), variants, images: prior?.images ?? [] })
+      records.set(view.id, { ...view, videos, voices: replacePrimary(prior?.voices ?? [], input.voiceMediaId), variants, images: prior?.images ?? [] })
       return structuredClone(view)
+    },
+    changeVideo(id, { mediaId, action }) {
+      const asset = records.get(id)
+      if (!asset) throw new AssetError('HUA_ASSET_NOT_FOUND')
+      const exists = asset.videos.some(item => item.mediaId === mediaId)
+      if (action === 'bind' && exists) return structuredClone(asset.videos)
+      if (action === 'remove' && !exists) throw new AssetError('HUA_ASSET_INVALID_INPUT')
+      const videos = action === 'bind' ? [...asset.videos, fakeVideo(mediaId)] : asset.videos.filter(item => item.mediaId !== mediaId)
+      records.set(id, { ...asset, videos, videoCount: videos.length })
+      return structuredClone(videos)
     },
     changeVoice(id, mediaId, action) {
       const asset = records.get(id)

@@ -10,6 +10,8 @@ Host 工具通过 `@hua/agent-kit` 注册 `asset_list`、`asset_read`、`create_
 
 `asset_voice` 用 `bind`、`primary`、`remove` 绑定已导入音频、切换主声音或解除绑定。`asset_read` 和编辑结果按主声音在前列出媒体 ID。
 
+`asset_video` 用 `bind`、`remove` 管理角色、场景或道具的预览视频。`asset_read` 列出媒体 ID、格式、时长和大小，只供预览与对话引用。
+
 挂图前工具通过 `ctx.mediaStore.get` 检查媒体可用性和图片类型。媒体缺失、不可用或类型不符时返回 `HUA_ASSET_MEDIA_INVALID`，保留原有绑定和主图。请重新选择或导入图片。
 
 `adopt_asset_image` 和 `remove_asset_image` 接受图片引用，分别选为主图和解除绑定。`delete_asset` 先列出当前作用域中的分镜和节点，用户确认后带回 confirmation。预览检查角色声音、图片、上传媒体和下游节点实际使用的上游输出。资产内容或引用列表变化会重新预览。

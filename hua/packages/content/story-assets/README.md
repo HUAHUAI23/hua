@@ -10,6 +10,8 @@ Host 加载插件时，`ctx.huaDb` 执行 `story_assets` 迁移并注册三张�
 
 角色的 `changeVoice(id, mediaId, action)` 支持 `bind`、`primary`、`remove`。`get(id).voices` 返回主声音在前的音频 ID，旧字段 `voiceMediaId` 仍返回主声音。其他声音随资产行备份。
 
+角色、场景和道具可用 `changeVideo(id, { mediaId, action })` 绑定（`bind`）或移除（`remove`）预览视频。`get(id).videos` 提供时长、MIME、实际字节数和封面类型。视频随资产备份，软删除同时释放媒体引用，不加入生成清单。
+
 ## 契约测试
 
 契约测试使用 `createFakeStoryAssets()` 注入独立内存实例。fake 接受已分配的媒体 ID，不读取媒体文件。共享契约由 fake 与 SQLite 服务共同运行。

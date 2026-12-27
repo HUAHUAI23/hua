@@ -98,6 +98,16 @@ describe('story asset tools', () => {
     expect(await invoke('remove_asset_image', { ref })).toMatchObject({ isError: true })
   })
 
+  it('returns preview clips and removes their bindings by scoped asset reference', async () => {
+    const { storyAssets, scope, invoke } = await setup()
+    const { id, refKey: ref } = storyAssets.upsert(scope, { type: 'prop', name: '灯' }, { author: 'person' })
+    const mediaId = newMediaObjectId()
+    expect(await invoke('asset_video', { action: 'bind', ref, mediaId })).toMatchObject({ isError: false })
+    expect(JSON.stringify(await invoke('asset_read', { ref }))).toContain('预览视频 ' + mediaId)
+    await invoke('asset_video', { action: 'remove', ref, mediaId })
+    expect(storyAssets.get(id).videos).toEqual([])
+  })
+
   it('binds and selects character audio by scoped reference', async () => {
     const { storyAssets, scope, invoke } = await setup()
     const { id, refKey: ref } = storyAssets.upsert(scope, { type: 'character', name: 'Lin' }, { author: 'person' })

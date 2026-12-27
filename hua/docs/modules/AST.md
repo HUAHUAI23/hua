@@ -10,7 +10,7 @@
 
 ## 2. 包与角色
 
-`@hua/story-assets` 声明 Host 服务 `ctx.storyAssets`，提供迁移插件、SQLite 服务与内存 fake。插件注册迁移、备份规则和图片与声音的媒体引用所有者，并向 Host 提供持久化服务。测试可注入 `createFakeStoryAssets()`，也可用内存 SQLite 数据库测试真实服务。画布归属变更另行交付。
+`@hua/story-assets` 声明 Host 服务 `ctx.storyAssets`，提供迁移插件、SQLite 服务与内存 fake。插件注册迁移、备份规则和图片、声音与视频的媒体引用所有者，并向 Host 提供持久化服务。测试可注入 `createFakeStoryAssets()`，也可用内存 SQLite 数据库测试真实服务。画布归属变更另行交付。
 
 ## 3. 服务接口
 
@@ -21,7 +21,7 @@
 | `list(scope, filter?)` | 返回该作用域的资产摘要，可按类型筛选。空作用域返回空数组。 |
 | `get(id)` | 以全局资产 ID 取详情，包含变体与图片。 |
 | `upsert(scope, input, origin)` | 显式 ID 只更新当前作用域内的同类型资产。省略 ID 时按类型和规范化名称匹配，未命中就新建并分配默认变体。记录最近一次写入的发起人。返回摘要。 |
-| `delete(id)` | 软删除资产、变体和图片，并在同一事务移除图片与声音媒体引用。 |
+| `delete(id)` | 软删除资产、变体和图片，并在同一事务移除图片、声音与视频媒体引用。 |
 | `deleteVariant(id)` | 软删除非默认变体及图片。仍被其他有效变体继承时返回冲突。 |
 | `addImage(variantId, mediaId, opts?)` | 首图自动成为该变体主图。显式设主图时替换原主图。同一变体重复绑定返回原图片，可提升为主图。同一资产下的其他变体不能占用这张图。 |
 | `updateImage(id, input)` | 更新图片说明或主图选择。主图变更会备份所有受影响行。 |
@@ -33,17 +33,21 @@
 
 `changeVoice(id, mediaId, action)` 仅对角色有效。`bind` 绑定可用的音频，首条自动成为主声音，重复绑定不写入。`primary` 将已有声音移到首位。`remove` 解除绑定，移除主声音后由下一条接替。`get` 的 `voices` 按主声音在前返回，摘要的 `voiceMediaId` 与首项一致。旧 `upsert` 字段替换主声音，传 `null` 清空全部。迁移版本 3 将其他声音存到 `other_voices_json`，旧行默认空数组。所有声音按角色 ID 和媒体 ID 分别计数，软删除时全部解除。
 
+`changeVideo(id, { mediaId, action })` 适用于角色、场景和道具。`bind` 只接受就绪的 MP4 或 WebM 原件，同一资产重复绑定不写入。`remove` 解除绑定。新资产可用 `createOnly` 和 `videoMediaId` 在一次事务中绑定首段视频。摘要返回 `videoCount`，详情的 `videos` 按绑定顺序提供媒体 ID、时长（毫秒）、MIME、字节数和 `poster` 封面类型。视频用于预览与会话引用，编译清单和生成槽位不读取这些片段。
+
+版本 4 为 `story_assets` 增加 `videos_json`，已有资产默认为空数组。`story_asset_video` 按资产 ID 持有原件，软删除时释放引用。备份沿用媒体库按哈希去重的原件和实际 `media_objects.bytes`。封面按原件派生，不另传副本。云端剩余容量和拒收通知由 CLD-SPACE 提供，当前只写本地备份队列。
+
 ## 4. 数据
 
 `hua.db` 模块 `story_assets` 的第 1 版迁移创建三张 STRICT 表，第 2 版增加资产、变体和图片引用键格式触发器。每表共用 UUIDv7 文本主键 `id`、`scope_kind`、`scope_id`、`ref_key`，在作用域内唯一索引引用键。变体与图片通过复合外键约束所属资产及作用域。表内保留墓碑，旧引用键不再分配。
 
 | 表 | 业务数据与约束 | 备份实体 |
 |---|---|---|
-| `story_assets` | 类型、名称、规范化名称、描述、主声音媒体 ID、其他声音 ID 数组、发起人 JSON。有效资产按作用域、类型和规范化名称唯一。 | `story_asset` |
+| `story_assets` | 类型、名称、规范化名称、描述、主声音媒体 ID、其他声音 ID 数组、视频片段 JSON、发起人 JSON。有效资产按作用域、类型和规范化名称唯一。 | `story_asset` |
 | `story_asset_variants` | 资产 ID、状态键、标题、继承来源。有效状态键在资产内唯一，默认状态由 `base` 标识。 | `story_asset_variant` |
 | `story_asset_images` | 资产 ID、变体 ID、媒体 ID、图片说明、主图标记。有效媒体在资产内唯一，每个变体最多一张有效主图。 | `story_asset_image` |
 
-三表只能在 `huaDb.transaction` 内调用 `session.writeSyncable` 写入。数据库管理 `created_at`、`updated_at`、`deleted_at`（Unix 毫秒）、`rev` 和 `origin_device_id`，同事务写入 `cloud_outbox`。删除传 `{ id, deleted: true }`。实体只存媒体 ID。图片和声音原件的持久引用通过 `mediaStore.ref` / `unref` 在同一事务内维护。
+三表只能在 `huaDb.transaction` 内调用 `session.writeSyncable` 写入。数据库管理 `created_at`、`updated_at`、`deleted_at`（Unix 毫秒）、`rev` 和 `origin_device_id`，同事务写入 `cloud_outbox`。删除传 `{ id, deleted: true }`。实体只存媒体 ID。图片、声音和视频原件的持久引用通过 `mediaStore.ref` / `unref` 在同一事务内维护。
 
 ## 5. 事件、工具与界面
 

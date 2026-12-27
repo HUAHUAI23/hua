@@ -98,4 +98,10 @@ export const STORY_ASSET_MIGRATIONS: readonly ModuleMigration[] = [{
       CHECK (json_valid(other_voices_json) AND json_type(other_voices_json) = 'array'
         AND (voice_media_id IS NOT NULL OR json_array_length(other_voices_json) = 0))`)
   },
+}, {
+  version: 4,
+  up(db) {
+    db.exec(`ALTER TABLE story_assets ADD COLUMN videos_json TEXT NOT NULL DEFAULT '[]'
+      CHECK (json_valid(videos_json) AND json_type(videos_json) = 'array')`)
+  },
 }]

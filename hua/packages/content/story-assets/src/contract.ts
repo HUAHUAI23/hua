@@ -1,7 +1,7 @@
 /** Host service for scoped characters, scenes, props and their visual references. */
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
-import type { TaskInitiator } from '@hua/contracts'
+import type { AssetVideo, TaskInitiator } from '@hua/contracts'
 import { uuidv7, type CanvasId, type MediaObjectId, type ProjectId } from '@hua/ids'
 
 /** Stable asset identity across renames. */
@@ -62,6 +62,8 @@ export interface AssetInput {
   readonly type: AssetType
   readonly name: string
   readonly description?: string | null
+  /** Optional first clip when creating a new asset. */
+  readonly videoMediaId?: MediaObjectId
   readonly voiceMediaId?: MediaObjectId | null
   readonly variants?: readonly VariantInput[]
 }
@@ -74,6 +76,7 @@ export interface AssetView {
   readonly refKey: string
   readonly name: string
   readonly description: string | null
+  readonly videoCount: number
   readonly voiceMediaId: MediaObjectId | null
   readonly defaultVariantId: VariantId
   readonly origin: TaskInitiator
@@ -109,6 +112,11 @@ export interface AssetImage {
   readonly isPrimary: boolean
 }
 
+export interface VideoRequest {
+  readonly mediaId: MediaObjectId
+  readonly action: 'bind' | 'remove'
+}
+
 export interface VoiceRequest {
   readonly mediaId: MediaObjectId
   readonly action: VoiceAction
@@ -118,6 +126,7 @@ export type VoiceAction = 'bind' | 'primary' | 'remove'
 
 /** Asset and all its live states and media bindings. */
 export interface AssetDetail extends AssetView {
+  readonly videos: readonly AssetVideo[]
   /** Primary first. The first item is also exposed as voiceMediaId. */
   readonly voices: readonly MediaObjectId[]
   readonly variants: readonly AssetVariant[]
@@ -202,6 +211,12 @@ export interface StoryAssets {
    * @throws AssetError with HUA_ASSET_NOT_FOUND for an absent asset.
    */
   delete(id: AssetId): void
+  /**
+   * @param id - live asset in any category.
+   * @param input - bind a video once or detach it.
+   * @returns Current clips in binding order.
+   */
+  changeVideo(id: AssetId, input: VideoRequest): readonly AssetVideo[]
   /**
    * @param id - live character.
    * @param mediaId - imported audio.

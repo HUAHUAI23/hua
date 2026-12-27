@@ -3,7 +3,7 @@ import { editVoices, replacePrimary } from './voices.ts'
 import { assetKey } from './names.ts'
 import type { HuaDb, SqliteSession } from '@hua/db'
 import { MediaError, type MediaStore, type MediaOwnerRef } from '@hua/media-store'
-import { AssetVoicesSchema, TaskInitiatorSchema, type TaskInitiator } from '@hua/contracts'
+import { AssetVideosSchema, type AssetVideo, AssetVoicesSchema, TaskInitiatorSchema, type TaskInitiator } from '@hua/contracts'
 import { type CanvasId, type MediaObjectId, type ProjectId } from '@hua/ids'
 import {
   AssetError, newAssetId, newAssetImageId, newVariantId,
@@ -14,9 +14,9 @@ import {
 } from './contract.ts'
 import { buildAssetManifest } from './manifest.ts'
 import { selectAssetImage } from './image-selection.ts'
+import type { StoryAssetOwnerKind } from './scope.ts'
 
 type Row = Record<string, string | number | null>
-type OwnerKind = 'story_asset_image' | 'story_asset_voice'
 const prefixes: Record<AssetType, string> = { character: 'char', scene: 'scene', prop: 'prop' }
 
 function normalizeName(value: string): string {
@@ -58,7 +58,15 @@ function allocate(prefix: string, value: string, taken: Set<string>): string {
   return result
 }
 
-function readAsset(session: SqliteSession, record: Row): AssetView {
+function readVideos(record: Row): readonly AssetVideo[] {
+  try {
+    return AssetVideosSchema.parse(JSON.parse(record.videos_json as string))
+  } catch (cause) {
+    throw new AssetError('HUA_ASSET_STORAGE_FAILED', { cause })
+  }
+}
+
+function readAsset(session: SqliteSession, record: Row, videos = readVideos(record)): AssetView {
   const id = record.id
   if (typeof id !== 'string') throw new AssetError('HUA_ASSET_STORAGE_FAILED')
   const base = row(session,
@@ -78,6 +86,7 @@ function readAsset(session: SqliteSession, record: Row): AssetView {
     refKey: record.ref_key as string,
     name: record.name as string,
     description: record.description as string | null,
+    videoCount: videos.length,
     voiceMediaId: record.voice_media_id as MediaObjectId | null,
     defaultVariantId: base.id as VariantId,
     origin,
@@ -109,7 +118,7 @@ function readImage(row: Row): AssetImage {
   }
 }
 
-function owner(kind: OwnerKind, id: string, role: string): MediaOwnerRef {
+function owner(kind: StoryAssetOwnerKind, id: string, role: string): MediaOwnerRef {
   return { kind, id, role }
 }
 
@@ -136,14 +145,15 @@ function readVoices(record: Row) {
 }
 
 function assetDetail(session: SqliteSession, assetRow: Row): AssetDetail {
-  const asset = readAsset(session, assetRow)
+  const videos = readVideos(assetRow)
+  const asset = readAsset(session, assetRow, videos)
   const variants = rows<Row>(session,
     'SELECT * FROM story_asset_variants WHERE asset_id=? AND deleted_at IS NULL ORDER BY created_at,rowid', [asset.id])
     .map(readVariant)
   const images = rows<Row>(session,
     'SELECT * FROM story_asset_images WHERE asset_id=? AND deleted_at IS NULL ORDER BY created_at,rowid', [asset.id])
     .map(readImage)
-  return { ...asset, voices: readVoices(assetRow), variants, images }
+  return { ...asset, videos, voices: readVoices(assetRow), variants, images }
 }
 
 function scopedAssetRows(session: SqliteSession, scope: AssetScope, type?: AssetType): Row[] {
@@ -224,7 +234,7 @@ export function createStoryAssets(
       result = database.transaction(operation)
     } catch (error) {
       if (error instanceof AssetError) throw error
-      if (error instanceof MediaError && (method === 'upsert' || method === 'addImage' || method === 'changeVoice')) {
+      if (error instanceof MediaError && ['upsert', 'addImage', 'changeVoice', 'changeVideo'].includes(method)) {
         throw new AssetError('HUA_ASSET_MEDIA_INVALID', { cause: error })
       }
       throw new AssetError('HUA_ASSET_STORAGE_FAILED', { cause: error })
@@ -248,6 +258,15 @@ export function createStoryAssets(
       'SELECT id FROM story_asset_images WHERE variant_id=? AND is_primary=1 AND deleted_at IS NULL', [variantId])) {
       if (current.id !== exceptId) session.writeSyncable('story_asset_images', { id: current.id, is_primary: 0 })
     }
+  }
+
+  function bindVideo(session: SqliteSession, id: AssetId, mediaId: MediaObjectId): AssetVideo {
+    const object = media.get(mediaId)
+    if (object?.status !== 'ready' || (object.mime !== 'video/mp4' && object.mime !== 'video/webm') || object.durationMs === null) {
+      throw new AssetError('HUA_ASSET_MEDIA_INVALID')
+    }
+    media.ref(mediaId, owner('story_asset_video', id, 'original'), session)
+    return { mediaId, durationMs: object.durationMs, mime: object.mime, bytes: object.bytes, poster: 'poster' }
   }
 
   function syncVoices(session: SqliteSession, id: AssetId, before: readonly MediaObjectId[], after: readonly MediaObjectId[]) {
@@ -285,17 +304,19 @@ export function createStoryAssets(
     const existingBase = prior ? row(session,
       "SELECT id FROM story_asset_variants WHERE asset_id=? AND state_key='base' AND deleted_at IS NULL", [id]) : undefined
     const defaultVariantId = existingBase ? existingBase.id as VariantId : newVariantId()
+    if (input.videoMediaId && !input.createOnly) throw new AssetError('HUA_ASSET_INVALID_INPUT')
+    const videos = input.videoMediaId ? [bindVideo(session, id, input.videoMediaId)] : prior ? readVideos(prior) : []
     const previous = prior ? readVoices(prior) : []
     const voices = replacePrimary(previous, input.voiceMediaId)
     const voiceMediaId = voices[0] ?? null
     const description = input.description === undefined ? prior?.description as string | null ?? null : input.description
     const next: AssetView = {
-      id, scope: structuredClone(scope), type: input.type, refKey, name, description, voiceMediaId,
+      id, scope: structuredClone(scope), type: input.type, refKey, name, description, voiceMediaId, videoCount: videos.length,
       defaultVariantId, origin: structuredClone(origin),
     }
     const values = {
       id, ...scopeFields(scope), ref_key: refKey, asset_type: input.type, name, name_key: key,
-      description, voice_media_id: voiceMediaId, other_voices_json: JSON.stringify(voices.slice(1)), origin_json: JSON.stringify(origin),
+      videos_json: JSON.stringify(videos), description, voice_media_id: voiceMediaId, other_voices_json: JSON.stringify(voices.slice(1)), origin_json: JSON.stringify(origin),
     }
     session.writeSyncable('story_assets', values)
     syncVoices(session, id, previous, voices)
@@ -333,6 +354,21 @@ export function createStoryAssets(
         return { value: view, change: { kind: 'upsert', scope: view.scope, assetId: view.id } }
       })
     },
+    changeVideo(id, { mediaId, action }) {
+      return write('changeVideo', session => {
+        const record = liveAsset(session, id)
+        const current = readVideos(record)
+        const exists = current.some(item => item.mediaId === mediaId)
+        if (action === 'bind' && exists) return { value: current }
+        if (action === 'remove' && !exists) throw new AssetError('HUA_ASSET_INVALID_INPUT')
+        const videos = action === 'bind'
+          ? [...current, bindVideo(session, id, mediaId)]
+          : current.filter(item => item.mediaId !== mediaId)
+        if (action === 'remove') media.unref(mediaId, owner('story_asset_video', id, 'original'), session)
+        session.writeSyncable('story_assets', { id, videos_json: JSON.stringify(videos) })
+        return { value: videos, change: { kind: 'upsert', scope: fromScope(record), assetId: id } }
+      })
+    },
     changeVoice(id, mediaId, action) {
       return write('changeVoice', session => {
         const asset = assetDetail(session, liveAsset(session, id))
@@ -353,6 +389,7 @@ export function createStoryAssets(
           'SELECT id FROM story_asset_variants WHERE asset_id=? AND deleted_at IS NULL', [id])) {
           session.writeSyncable('story_asset_variants', { id: variant.id as string, deleted: true })
         }
+        for (const { mediaId } of asset.videos) media.unref(mediaId, owner('story_asset_video', id, 'original'), session)
         syncVoices(session, id, asset.voices, [])
         session.writeSyncable('story_assets', { id, deleted: true })
         return { value: undefined, change: { kind: 'delete', scope: asset.scope, assetId: id } }

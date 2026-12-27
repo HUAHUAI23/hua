@@ -13,6 +13,7 @@ interface Fixture {
   readonly canvas: Extract<AssetScope, { kind: 'canvas' }>
   readonly project: Extract<AssetScope, { kind: 'project' }>
   readonly images: readonly [MediaObjectId, MediaObjectId, MediaObjectId]
+  readonly clip: MediaObjectId
   readonly voice: MediaObjectId
   readonly database: ReturnType<typeof openTestDatabase>['database']
   failNextRef(): void
@@ -33,9 +34,12 @@ const fixture = (): Fixture => {
         role TEXT NOT NULL, PRIMARY KEY(media_id, owner_kind, owner_id, role)) STRICT;
     `)
   })
+  const clip = newMediaObjectId()
   let rejectRef = false
   const media = {
-    get: () => ({ status: 'ready', mime: 'audio/wav' }),
+    get: (id: MediaObjectId) => id === clip
+      ? { status: 'ready', mime: 'video/mp4', durationMs: 1250, bytes: 98234 }
+      : { status: 'ready', mime: 'audio/wav' },
     registerOwnerKind: () => () => undefined,
     ref(id: MediaObjectId, owner: MediaOwnerRef, session?: SqliteSession) {
       if (!session) throw new Error('Expected the story asset transaction')
@@ -56,7 +60,7 @@ const fixture = (): Fixture => {
     canvas: { kind: 'canvas', id: newCanvasId() },
     project: { kind: 'project', id: newProjectId() },
     images: [newMediaObjectId(), newMediaObjectId(), newMediaObjectId()],
-    voice: newMediaObjectId(),
+    clip, voice: newMediaObjectId(),
     database,
     failNextRef: () => { rejectRef = true },
   }
@@ -111,6 +115,44 @@ it('rolls back media references and image rows when media reference creation fai
   )
   expect(database.read(session => session.all('SELECT id FROM story_asset_images'))).toEqual([])
   expect(database.read(session => session.all('SELECT * FROM test_media_refs'))).toEqual([])
+})
+
+it.each(['character', 'scene', 'prop'] as const)('backs up video bindings and tombstones for %s', type => {
+  const setup = fixture()
+  const { assets, project, database, clip, voice } = setup
+  const { id } = assets.upsert(project, { type, name: 'Rain' }, { author: 'person' })
+  const bind = () => assets.changeVideo(id, { mediaId: clip, action: 'bind' })
+  const refs = () => database.read(db => db.all('SELECT media_id, owner_kind FROM test_media_refs'))
+  expect(() => assets.changeVideo(id, { mediaId: voice, action: 'bind' })).toThrow(expect.objectContaining({ code: 'HUA_ASSET_MEDIA_INVALID' }))
+  setup.failNextRef()
+  expect(bind).toThrow(expect.objectContaining({ code: 'HUA_ASSET_MEDIA_INVALID' }))
+  expect(refs()).toEqual([])
+  const video = { mediaId: clip, mime: 'video/mp4', poster: 'poster', durationMs: 1250, bytes: 98234 }
+  expect(bind()).toEqual([video])
+  expect(bind()).toEqual([video])
+  expect(assets.get(id)).toMatchObject({ videos: [video], videoCount: 1 })
+  expect(refs()).toEqual([{ media_id: clip, owner_kind: 'story_asset_video' }])
+  const scope = storyAssetProjectScope(database, { get: () => { throw new Error('not a canvas') } }, 'story_asset_video')
+  expect(scope(id)).toBe(project.id)
+  assets.changeVideo(id, { mediaId: clip, action: 'remove' })
+  expect(refs()).toEqual([])
+  bind()
+  assets.delete(id)
+  expect(refs()).toEqual([])
+  expect(database.read(db => db.get('SELECT deleted_at FROM story_assets WHERE id=?', [id])?.deleted_at)).toBeTypeOf('number')
+  expect(database.read(db => db.all('SELECT rev FROM cloud_outbox WHERE entity_id=? ORDER BY rev', [id])))
+    .toEqual([{ rev: 1 }, { rev: 2 }, { rev: 3 }, { rev: 4 }, { rev: 5 }])
+})
+
+it('creates an asset and its first clip atomically', () => {
+  const { assets, canvas, clip, voice } = fixture()
+  const create = (videoMediaId: MediaObjectId) => assets.upsert(canvas,
+    { type: 'scene', name: 'Rain', createOnly: true, videoMediaId }, { author: 'person' })
+  expect(() => create(voice)).toThrow(expect.objectContaining({ code: 'HUA_ASSET_MEDIA_INVALID' }))
+  expect(assets.list(canvas)).toEqual([])
+  const { id } = create(clip)
+  expect(assets.get(id).videos[0]?.mediaId).toBe(clip)
+  expect(assets.manifest(canvas).text).not.toContain(clip)
 })
 
 it('backs up voice edits once and releases every voice when deleting the character', () => {

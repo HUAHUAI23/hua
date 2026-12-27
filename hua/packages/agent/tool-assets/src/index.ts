@@ -16,7 +16,7 @@ import { deletionPreview } from './references.ts'
 export const name = 'hua-tool-assets'
 export const inject = ['huaTools', 'canvas', 'storyAssets', 'mediaStore', 'documents']
 
-type AssetOperation = 'asset_list' | 'asset_read' | 'create_asset' | 'update_asset' | 'delete_asset' | 'adopt_asset_image' | 'remove_asset_image' | 'asset_attach_image' | 'asset_voice'
+type AssetOperation = 'asset_list' | 'asset_read' | 'create_asset' | 'update_asset' | 'delete_asset' | 'adopt_asset_image' | 'remove_asset_image' | 'asset_attach_image' | 'asset_voice' | 'asset_video'
 
 class AssetToolError extends HarnessError {
   constructor(override readonly code: string, message: string, options?: ErrorOptions) {
@@ -48,6 +48,7 @@ function invalidImage(cause?: Error): AssetToolError {
 function serviceFailure(error: unknown, operation: AssetOperation): AssetToolError {
   if (error instanceof AssetToolError) return error
   if (error instanceof MediaError || (error instanceof AssetError && error.code === 'HUA_ASSET_MEDIA_INVALID')) {
+    if (operation === 'asset_video') return new AssetToolError('HUA_ASSET_MEDIA_INVALID', 'Choose an imported video clip.', { cause: error })
     if (operation === 'asset_voice') return new AssetToolError('HUA_ASSET_MEDIA_INVALID', 'Choose an imported audio recording.', { cause: error })
     return invalidImage(error)
   }
@@ -135,7 +136,7 @@ export function apply(ctx: Context): void {
 
   register(defineHuaTool({
     name: 'asset_read',
-    description: 'Read an asset from asset_list, or a state or image from asset_read. Returns its current description, voices, states and image references. This does not change data.',
+    description: 'Read an asset from asset_list, or a state or image from asset_read. Returns its current description, preview clips, voices, states and image references. This does not change data.',
     hua: { sideEffect: 'read', kind: 'instant', requires: ['canvas', 'story-assets'], produces: ['asset-detail'] },
     parameters: { ref: { type: 'string', required: true, description: 'A reference returned by asset_list or another asset_read.' } },
     output: {
@@ -145,6 +146,10 @@ export function apply(ctx: Context): void {
           name: { type: 'string', required: true }, description: { type: 'string' },
           variants: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
             ref: { type: 'string', required: true }, stateKey: { type: 'string', required: true }, title: { type: 'string', required: true },
+          } } },
+          videos: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
+            mediaId: { type: 'string', required: true }, mime: { type: 'string', required: true },
+            durationMs: { type: 'integer', required: true }, bytes: { type: 'integer', required: true },
           } } },
           voices: { type: 'array', required: true, items: { type: 'string' } },
           images: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
@@ -169,6 +174,7 @@ export function apply(ctx: Context): void {
           ref: assetNames(ctx.storyAssets.list(scope)).display(`@${asset.refKey}`), type: asset.type, name: asset.name,
           ...(asset.description ? { description: asset.description } : {}),
           variants: variants.map(item => ({ ref: item.refKey, stateKey: item.stateKey, title: item.title })),
+          videos: asset.videos.map(({ mediaId, durationMs, mime, bytes }) => ({ mediaId, durationMs, mime, bytes })),
           voices: [...asset.voices],
           images: images.map(item => ({
             ref: item.refKey, variantRef: variants.find(variant => variant.id === item.variantId)?.refKey ?? '',
@@ -178,6 +184,7 @@ export function apply(ctx: Context): void {
         const summary = [
           `${detail.ref}（${detail.type}）${detail.description ? summarize(detail.description) : ''}`,
           ...detail.variants.map(state => `状态 ${state.ref} ${summarize(state.title)}（${state.stateKey}）`),
+          ...detail.videos.map(clip => ['预览视频', clip.mediaId, clip.mime, String(clip.durationMs) + 'ms', String(clip.bytes) + 'B'].join(' ')),
           ...detail.voices.map((id, index) => (index === 0 ? '主声音 ' : '声音 ') + id),
           ...detail.images.map(image => [
             image.isPrimary ? '主图' : '图片', image.ref, image.variantRef, image.mediaId,
@@ -326,6 +333,36 @@ export function apply(ctx: Context): void {
     description: '从所属状态移除指定图片的绑定，保留媒体原件。',
     hua: imageWrite,
     ...imageChange('remove_asset_image'),
+  }))
+
+  register(defineHuaTool({
+    name: 'asset_video',
+    description: 'Bind or detach an imported video clip on a character, scene or prop. These clips are for preview and conversation references only. Do not use as generation inputs.',
+    hua: { sideEffect: 'draft', kind: 'instant', requires: ['canvas', 'story-assets'], produces: ['story-asset-video'] },
+    parameters: {
+      ref: { type: 'string', required: true, description: 'Asset reference from asset_list.' },
+      mediaId: { type: 'string', required: true, description: 'Imported video ID.' },
+      action: { type: 'string', required: true, enum: ['bind', 'remove'] },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: false, properties: {
+        mediaId: { type: 'string', required: true }, summary: { type: 'string', required: true },
+      } },
+      render: (_args, value) => huaToolText(value.summary),
+    },
+    execute(args, exec) {
+      try {
+        const scope = scopeFor(ctx, agentFor(exec))
+        const id = assetId(ctx, scope, args.ref)
+        const media = MediaObjectIdSchema.safeParse(args.mediaId)
+        if (!media.success) throw new AssetError('HUA_ASSET_MEDIA_INVALID')
+        ctx.storyAssets.changeVideo(id, { mediaId: media.data, action: args.action })
+        const summary = (args.action === 'bind' ? '已关联预览视频 ' : '已解除预览视频关联 ') + media.data
+        return Promise.resolve({ mediaId: media.data, summary })
+      } catch (error) {
+        throw serviceFailure(error, 'asset_video')
+      }
+    },
   }))
 
   register(defineHuaTool({

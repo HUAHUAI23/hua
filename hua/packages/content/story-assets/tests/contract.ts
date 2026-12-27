@@ -85,7 +85,7 @@ export function storyAssetsContract(setup: () => Fixture | Promise<Fixture>): vo
       id: a.id, type: 'character', name: '李华', description: null, voiceMediaId: null,
     }, origin)
     expect(assets.list(canvas)).toEqual([{ ...a, name: '李华', voiceMediaId: null }])
-    expect(assets.get(a.id)).toEqual({ ...renamed, variants: initial.variants, images: [], voices: [] })
+    expect(assets.get(a.id)).toEqual({ ...renamed, variants: initial.variants, images: [], voices: [], videos: [] })
     expect(initial.name).toBe('li')
     expect(assets.resolveRef(canvas, '@var_char-li-base')).toEqual({
       kind: 'variant', assetId: a.id, variantId: a.defaultVariantId,

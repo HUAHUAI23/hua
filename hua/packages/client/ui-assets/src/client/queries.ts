@@ -77,6 +77,7 @@ export interface StoryAssetsActions {
   readonly deleteAsset: (id: AssetId) => Promise<void>
   /** Soft-delete a non-default variant and its image bindings. */
   readonly deleteVariant?: (id: VariantId) => Promise<void>
+  readonly removeVideo?: (id: AssetId, mediaId: MediaObjectId) => Promise<void>
   readonly changeVoice?: (id: AssetId, mediaId: MediaObjectId, action: VoiceAction) => Promise<void>
   /** Bind an existing media object to a variant. */
   readonly addImage?: (variantId: VariantId, input: AddImageRequest) => Promise<AssetImage>
