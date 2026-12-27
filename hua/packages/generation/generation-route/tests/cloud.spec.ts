@@ -69,7 +69,8 @@ describe('cloud generation route resolver contract', () => {
     expect(uploadSend).toHaveBeenCalledOnce()
 
     expect(route.acceptsDownload?.(`${uploadOrigin}/output?signature=1`)).toBe(true)
-    for (const url of ['https://evil.invalid/output', uploadOrigin.replace('https:', 'http:'), `${gwOrigin}/output`, 'not a url']) {
+    expect(route.acceptsDownload?.(`${gwOrigin}/output`)).toBe(true)
+    for (const url of ['https://evil.invalid/output', uploadOrigin.replace('https:', 'http:'), `blob:${gwOrigin}/output`, 'not a url']) {
       expect(route.acceptsDownload?.(url)).toBe(false)
     }
 

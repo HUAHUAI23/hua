@@ -63,8 +63,12 @@ export function applyHealthUpdate(
 ): readonly ConnectionSettingsView[] {
   const index = connections.findIndex(item => item.id === update.connectionId)
   const existing = index === -1 ? undefined : connections[index]
-  if (!existing || existing.health === update.state) return connections
-  return connections.map((item, idx) => (idx === index ? { ...item, health: update.state } : item))
+  if (!existing) return connections
+  const models = existing.source === 'cloud' ? update.cloudModels : undefined
+  if (!models && existing.health === update.state) return connections
+  return connections.map((item, idx) => idx === index
+    ? { ...item, health: update.state, ...(models && { models }) }
+    : item)
 }
 
 function testMessage(outcome: ConnectionTestOutcome): Pick<Extract<ConnectionTestState, { messageKey: unknown }>, 'status' | 'messageKey'> {

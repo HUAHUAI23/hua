@@ -68,7 +68,9 @@ export class Store extends References implements MediaStoreHost {
     const timeout = AbortSignal.timeout(this.config.remoteFetchTimeoutMs)
     const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
     try {
-      return await this.runImport(() => transfer(this.home, url, options.headers, { ...this.config, maxRedirects }, signal,
+      const cloudLoopbackOrigin = options.purpose === 'generation_output' && maxRedirects === 0 && !options.headers
+        ? options.cloudLoopbackOrigin : undefined
+      return await this.runImport(() => transfer(this.home, url, options.headers, { ...this.config, maxRedirects, cloudLoopbackOrigin }, signal,
         (path, sha256, bytes, hint) => this.commit(path, sha256, bytes, options, 'url', signal, hint, expected)))
     } catch (error) { return failure(error, true) }
   }

@@ -7,7 +7,7 @@ TSK 调用 `ctx.generationRouteResolver.resolve(connection, taskId, submissionTo
 - `source === 'byok'`：只接受启用的 BYOK 生成连接和 `ctx.credentials.resolve` 返回的 `keychain` 凭据，不访问云端账号服务。
 - `source === 'cloud'`：要求无 `secretRef` 的只读 `hua-cloud` 连接，且任务固化的 `(accountId, environment)` 与 `ctx.huaAccount.current()` 在线绑定及可信网关源完全一致，不读取 BYOK 钥匙串。Host 仅在 real 模式按操作读取在线账号和该账号服务配置的网关。申请输入、提交与按键查询只能使用本次尝试的提交键。受限 transport 仅将 `/v1/media/*` 路径翻译为受限 `CloudOperation` 调用，可选的预签名 `PUT` 上传限定受信对象存储域名且剥离认证头，所有请求均拒绝重定向。
 
-Host 插件的 `trustedUploadOrigins` 只接受 HTTPS 源（例如 `https://objects.example.test`），默认禁止上传和下载产物。部署时须显式列出网关使用的对象存储源。云端路由的 `acceptsDownload(url)` 按同一列表判断产物下载地址是否受信。
+Host 插件只允许向网关与 `trustedUploadOrigins` 中的精确 HTTPS 来源（例如 `https://objects.example.test`）上传和下载。开发环境开启 `allowLoopback` 时也接受显式列出的 HTTP 回环来源。部署时须显式列出网关使用的对象存储源。云端路由的 `acceptsDownload(url)` 按同一列表判断产物下载地址是否受信。
 
 连接删除、来源或端点等绑定信息变化、换号/离线或钥匙串不可用均报 `HUA_GEN_CONNECTION_MISSING`（或对应账号错误），不跨来源回退。测试可用 `createFakeCloudGenerationRouteResolver` 注入内存态 `CloudAccess` 与上传桩。
 
