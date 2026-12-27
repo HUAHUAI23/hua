@@ -73,6 +73,8 @@ export interface MethodModule {
 
 /** 每步独立成稿。未声明确认方式时须人工采纳。 */
 export interface StepDefinition {
+  /** 只保存模型标识。省略时跟随作品。 */
+  readonly model?: { readonly provider: string; readonly model: string }
   readonly id: StepId
   readonly title: string
   readonly instruction: string
@@ -81,6 +83,14 @@ export interface StepDefinition {
   readonly modules?: readonly string[]
   readonly mayActivate?: readonly string[]
   readonly checkpoint?: 'required' | 'auto_if_ready'
+}
+
+/** 本机模型目录，名称用于显示，标识用于方法引用。 */
+export interface WritingModel {
+  readonly provider: string
+  readonly model: string
+  readonly name: string
+  readonly providerName: string
 }
 
 /** 首批包含准备步骤，之后从 resumeStep 逐集执行。 */
@@ -234,6 +244,8 @@ export type Material = BasisRef & (
 
 /** 费用上限、版本和写入目标均受请求摘要约束。 */
 export interface Quote {
+  /** 实际计价与派发模型，fallback 表示指定模型未在本机配置。 */
+  readonly route?: { readonly provider: string; readonly model: string; readonly mode: 'step' | 'work' | 'fallback' }
   readonly id: QuoteId
   readonly step: Step
   readonly checkpoint?: StepDefinition['checkpoint']

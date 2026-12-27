@@ -1,10 +1,11 @@
 import { expect, it, spyOn } from 'bun:test'
 import fs from 'node:fs/promises'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { uuidv7 } from '@hua/ids'
 import {
   ProviderCallerError,
   VOLCENGINE_ARK_FORMAT,
+  createVolcengineArkSeedream55Caller,
   createVolcengineArkSeedreamProCaller,
   type HttpTransport,
   type ProviderOutput,
@@ -38,7 +39,7 @@ import { damaged, playable, png } from './output-fixture.ts'
 import { hasRedis, withRedis, type LiveRedis } from './redis-fixture.ts'
 
 const live = it.skipIf(!hasPostgres || !hasRedis)
-const { key: imageModel } = createVolcengineArkSeedreamProCaller()
+const { key: proModel } = createVolcengineArkSeedreamProCaller()
 const imageParams = {
   prompt: 'confidential studio prompt',
   count: 1,
@@ -52,6 +53,7 @@ const workerToken = 'w'.repeat(40)
 const privateOutputUrl = 'https://upstream-media.example/private/out.png?token=secret-sig'
 
 interface HarnessConfig {
+  readonly image?: { model: string; max: number; transport: HttpTransport }
   readonly leaseMs?: number
   readonly pollMs?: number
   readonly timeoutMs?: number
@@ -65,6 +67,7 @@ async function setupHarness(
   store: ReturnType<typeof startObjectStore>,
   config: HarnessConfig = {},
 ) {
+  const imageModel = config.image?.model ?? proModel
   const leaseMs = config.leaseMs ?? 2_000
   const pollMs = config.pollMs ?? 200
   const timeoutMs = config.timeoutMs ?? 2_000
@@ -100,7 +103,7 @@ async function setupHarness(
     bindInputs: inputs.bind,
     mediaBilling: (kind, model) => kind === 'video'
       ? billing.services.mediaBilling(kind, model)
-      : { provider: 'fake', param: 'count', max: 17, spec: { size: ['1K', '1.5K', '2K'] } },
+      : { provider: 'fake', param: 'count', max: config.image?.max ?? 17, spec: { size: ['1K', '1.5K', '2K'] } },
   })
   const ledger = new BillingSettlements({ db, enqueueEvent, maxHoldMs: 60_000 })
   const settlements = new GatewaySettlements({ db, api: ledger })
@@ -147,7 +150,7 @@ async function setupHarness(
 
   function buildInstance(index: number) {
     const { transfer: defaultTransfer, delivered } = new GatewayMediaDelivery({
-      db, settlements, storage: store.storage, concurrency: 1, maxBytes: 4096, maxOutputs: 17, ttlSeconds: 60, timeoutMs, pollMs,
+      db, settlements, storage: store.storage, concurrency: 1, maxBytes: 4096, ttlSeconds: 60, timeoutMs, pollMs,
       origins: new Set([new URL(privateOutputUrl).origin]),
       transport: { async request(url, init) {
         downloads.push(String(url))
@@ -167,6 +170,7 @@ async function setupHarness(
       selector: new ChannelSelector(db, channels, { leaseMs, capacity: () => 10 }),
       prepare(request, verified) {
         const plan = prepareSeedream(request, verified)
+        if (config.image) return plan
         return {
           ...plan,
           async start(attempt) {
@@ -179,7 +183,7 @@ async function setupHarness(
           },
         }
       },
-      transport: { async request() { throw new Error('Direct HTTP unused when start is stubbed') } },
+      transport: config.image?.transport ?? { async request() { throw new Error('Direct HTTP unused when start is stubbed') } },
       transfer: (lease, outputs, usage, signal) => upstreamBehavior.onTransfer
         ? upstreamBehavior.onTransfer(lease, outputs, signal, index)
         : defaultTransfer(lease, outputs, usage, signal),
@@ -412,7 +416,7 @@ live('polls on the original pinned channel revision after rotation and disable, 
     const rotated = await channels.rotate(primary, {
       upstream: 'https://ark-v2.example/v3',
       format: VOLCENGINE_ARK_FORMAT,
-      modelAliases: { [imageModel]: 'alias-v2' },
+      modelAliases: { [proModel]: 'alias-v2' },
       weight: 10n,
     }, Buffer.from(secretV2, 'utf8'))
     expect(rotated?.revision).toBe(2n)
@@ -686,7 +690,7 @@ live('handles unsent and submitted cancellations, wakes mid-poll cancellations, 
     // 1. Unsent `held` task cancelled before any sender claims it: closes immediately with 200 and full refund.
     const unsentKey = uuidv7()
     const acceptedUnsent = await reservations.acceptMedia(
-      images(account, unsentKey, 1, { model: imageModel, params: imageParams }),
+      images(account, unsentKey, 1, { model: proModel, params: imageParams }),
     )
     expect(acceptedUnsent.outcome).toBe('accepted')
     const unsentCancelRes = await sendHttp(`tasks/${acceptedUnsent.ref.id}/cancel`, { method: 'POST', body: {} })
@@ -902,7 +906,7 @@ live('recovers interrupted async transfers from the receipt without regenerating
     // 3. Interrupted `submitting` task without a persisted receipt transitions to `reconciling` and keeps its hold.
     const stuckKey = uuidv7()
     const accepted = await reservations.acceptMedia(
-      images(account, stuckKey, 1, { model: imageModel, params: imageParams }),
+      images(account, stuckKey, 1, { model: proModel, params: imageParams }),
     )
     expect(accepted.outcome).toBe('accepted')
     expect(await beginSubmission(db, accepted.ref, {
@@ -918,6 +922,67 @@ live('recovers interrupted async transfers from the receipt without regenerating
     })
     // 1000 - 7 (recoverable settled) = 993 balance, with 7 held on reconciling task.
     expect(await readCredits()).toEqual({ balance: '993', held: '7' })
+  }))
+
+live('delivers all 22 Seedream 5.5 layers after another gateway takes over before settlement', async () => {
+  const { key: model } = createVolcengineArkSeedream55Caller()
+  const maxImages = 22
+  const requests: unknown[] = []
+  const transport: HttpTransport = {
+    async request(_url, init) {
+      requests.push(JSON.parse(String(init?.body)))
+      return Response.json({
+        data: Array.from({ length: maxImages }, (_, index) => ({
+          url: privateOutputUrl + '&layer=' + index, z_index: index,
+          bounding_box: { absolute: [0, 0, 1, 1], normalized: [0, 0, 1, 1] },
+        })),
+      })
+    },
+  }
+  await withMediaHarness(async ({
+    addChannel, sendHttp, store, settlements, makeDueNow, instances, downloads, readCredits,
+  }) => {
+    await addChannel('https://ark.example/v3', 'channel-secret')
+    const key = uuidv7()
+    const base = { client_task_id: key, kind: 'image', model }
+    const ticket = gatewaySchemas.MediaInput.parse(await (await sendHttp('inputs', { key, body: {
+      ...base, slot: 'source', mime: 'image/png', bytes: String(png.length), sha256: createHash('sha256').update(png).digest('hex'),
+    } })).json())
+    expect(await store.put(ticket.put_url, png, 'image/png')).toBe(200)
+    const params = {
+      ...imageParams, layerDecomposition: true, maxImages, background: 'auto', textRecognition: false, outputFormat: 'png',
+    }
+    const settle = settlements.settle.bind(settlements)
+    settlements.settle = async () => { throw new Error('Stopped before settlement') }
+    const response = await sendHttp('tasks', { key, body: { ...base, params, inputs: [ticket.input_id] } })
+    const task = gatewaySchemas.MediaTask.parse(await response.json())
+    expect(requests).toMatchObject([{ layer_decomposition_options: { max_images: maxImages } }])
+    expect(task).toMatchObject({ status: 'transferring', billing: { state: 'held', held_amount: '154' } })
+    expect(downloads).toHaveLength(maxImages)
+    settlements.settle = settle
+    await makeDueNow(task.id)
+    expect(await instances[1]!.worker.advance()).toBe(1)
+    const result = gatewaySchemas.MediaTask.parse(await (await sendHttp(`tasks/${task.id}`, { instance: 1 })).json())
+    expect(result).toMatchObject({ status: 'succeeded', billing: { state: 'settled', charged_amount: '154', usage: { images: '22' } } })
+    expect(result.outputs).toHaveLength(maxImages)
+    expect(result.outputs.every(file => file.download_url)).toBe(true)
+    expect(await readCredits()).toEqual({ balance: '846', held: '0' })
+    expect(requests).toHaveLength(1)
+    expect(downloads).toHaveLength(maxImages)
+  }, { image: { model, max: maxImages, transport }, timeoutMs: 15_000 })
+}, 30_000)
+
+live('rejects more images than the task reserved before downloading any output', () =>
+  withMediaHarness(async ({ addChannel, submitTask, upstreamBehavior, downloads, readCredits }) => {
+    await addChannel('https://ark.example/v3', 'channel-secret')
+    upstreamBehavior.onStart = async () => ({
+      status: 'succeeded', outputs: [{ url: privateOutputUrl }, { url: privateOutputUrl + '&extra' }],
+    })
+    expect(await submitTask()).toMatchObject({
+      status: 'failed', error_code: 'HUA_GW_DELIVERY_FAILED', outputs: [], billing: { state: 'released' },
+    })
+    expect(downloads).toHaveLength(0)
+    expect(await readCredits()).toEqual({ balance: '1000', held: '0' })
   }))
 
 live('recovers a synchronous image after a lost storage reply and signs only for the original account for 72 hours', () =>
@@ -979,7 +1044,7 @@ live('resumes the missing slot on the original receipt and charges only actual i
   }) => {
     const { channelId } = await addChannel('https://ark.example/v3', 'channel-secret')
     const { ref } = await reservations.acceptMedia(images(account, uuidv7(), 3, {
-      model: imageModel, params: { size: '2K', count: 3 },
+      model: proModel, params: { size: '2K', count: 3 },
     }))
     const lease = await beginSubmission(db, ref, { channelId, revision: 1n, submissionId: uuidv7() }, 5_000)
     await recordMediaReceipt(db, lease!, { status: 'running', id: 'img-123', nextCheck: new Date() })

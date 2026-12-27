@@ -64,3 +64,14 @@ it('默认参考保留此前阶段末步和本阶段前序步骤，不重复携�
     { kind: 'step', stageId: 'stage_5', stepId: 'step_5_1' }, { kind: 'continuity', count: 2 },
   ])
 })
+
+it('步骤模型只保留提供方和模型标识，拒绝附带凭据的导入', () => {
+  const original = previewMethodImport(JSON.stringify(pack))
+  const withModel = (model: { provider: string, model: string }) => exportMethod({
+    ...original, stages: original.stages.map(stage => ({ ...stage, steps: stage.steps.map(step => ({ ...step, model })) })),
+  })
+  const model = { provider: 'local', model: 'org/writer' }
+  expect(previewMethodImport(withModel(model)).stages[0]?.steps[0]?.model).toEqual(model)
+  const unsafe = { ...model, secretRef: 'private' }
+  expect(() => previewMethodImport(withModel(unsafe))).toThrow('HUA_PLY_INVALID_METHOD')
+})

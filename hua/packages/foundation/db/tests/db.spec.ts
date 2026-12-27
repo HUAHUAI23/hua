@@ -161,6 +161,26 @@ describe('@hua/db', () => {
       .toThrow(/cannot commit/i)
   })
 
+  it('rejects every session call after SQLite has ended the transaction', () => {
+    database.registerBackupTable({ table: 'assets', entityType: 'asset' })
+    const count = () => database.read((session) => session.get('SELECT COUNT(*) AS count FROM assets')?.count)
+    const ended: Error = expect.objectContaining({ code: 'HUA_DB_TRANSACTION_ENDED' }) as Error
+    expect(() => {
+      database.transaction((session) => {
+        session.exec('ROLLBACK')
+        expect(() => session.run('DELETE FROM assets')).toThrow(ended)
+        expect(() => session.all('SELECT 1')).toThrow(ended)
+        expect(() => session.get('SELECT 1')).toThrow(ended)
+        expect(() => { session.exec('BEGIN') }).toThrow(ended)
+        session.writeSyncable('assets', { id: 'asset-1', title: 'first' })
+      })
+    }).toThrow(ended)
+    expect(count()).toBe(0)
+
+    database.transaction((session) => { session.writeSyncable('assets', { id: 'asset-1', title: 'first' }) })
+    expect(count()).toBe(1)
+  })
+
   it('creates a checked VACUUM INTO backup', () => {
     const filename = database.backup()
     expect(filename).toMatch(/\.db$/)

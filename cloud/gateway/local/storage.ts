@@ -1,4 +1,4 @@
-/** Buckets of the local object storage. No running service opens one yet, so only the smoke test uses them. */
+/** Buckets of the local object storage. */
 export const bucketNames = ['staging', 'release', 'temporary'] as const
 
 /** @returns Connection settings of the local object storage. */

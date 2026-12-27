@@ -177,12 +177,12 @@ async function openHostInstance(state: {
   await ctx.plugin(documents)
   await ctx.plugin(promptPacks)
   await ctx.plugin(chains, {
-    routes: [{
-      ...ROUTE,
-      price: { currency: 'CNY', input: 1, output: 2, cacheRead: 1, cacheWrite: 1 },
+    routes: [ROUTE.model, 'writer', 'large'].map(model => ({
+      provider: ROUTE.provider, model,
+      price: { currency: 'CNY', input: 1, output: model === 'large' ? 500 : 2, cacheRead: 1, cacheWrite: 1 },
       limits: { maxRepairs: 1, maxInputTokens: 128000, maxTokens: 2048 },
       messageOverheadTokens: 16,
-    }],
+    })),
   })
   await ctx.plugin(playbooks)
 
@@ -215,7 +215,7 @@ async function createPlaybooksHostFixture() {
   return { state, first, reopen: () => openHostInstance(state) }
 }
 
-async function openWritingStep(sessionBudget: number) {
+async function openWritingStep(sessionBudget: number, model?: string) {
   const { state, first } = await createPlaybooksHostFixture()
   await first.ctx.plugin(Approval)
   await first.ctx.plugin(kit)
@@ -226,7 +226,13 @@ async function openWritingStep(sessionBudget: number) {
   const scope = { kind: 'canvas', id: canvas.id } as const
 
   const ownerA = first.makePeer({ kind: 'owner' })
-  const published = await first.invoke<MethodSnapshot>(ownerA, 'publish', { scope, definition: METHOD_DEF })
+  const definition = model ? {
+    ...METHOD_DEF,
+    stages: METHOD_DEF.stages.map(stage => ({ ...stage, steps: stage.steps.map(step => ({
+      ...step, model: { provider: ROUTE.provider, model },
+    })) })),
+  } : METHOD_DEF
+  const published = await first.invoke<MethodSnapshot>(ownerA, 'publish', { scope, definition })
   const sourceDoc = first.ctx.documents.create(scope, {
     kind: 'text',
     title: '原文',
@@ -250,6 +256,56 @@ async function openWritingStep(sessionBudget: number) {
 
   return { state, first, agent, ownerA, scope, work, step }
 }
+
+it.each(['writer', 'missing'])('按步骤模型 %s 报价并记账，缺失时跟随作品', async model => {
+  const { first, ownerA, step, agent } = await openWritingStep(1, model)
+  const { ctx } = first
+  vi.spyOn(ctx.llm, 'listProviders').mockReturnValue([{ id: ROUTE.provider, name: 'Local' }])
+  const list = vi.spyOn(ctx.llm, 'listModels').mockResolvedValue([])
+  const fallback = await first.invoke<Quote>(ownerA, 'estimate', { step })
+  expect(fallback.route).toEqual({ ...ROUTE, mode: 'fallback' })
+  list.mockResolvedValue([{ provider: ROUTE.provider, id: 'writer', name: 'Writer' }])
+  const quote = await first.invoke<Quote>(ownerA, 'estimate', { step })
+  const actual = model === 'writer' ? 'writer' : ROUTE.model
+  expect(quote.route).toMatchObject({ model: actual })
+  if (model === 'writer') {
+    expect(quote.ceiling).toEqual(fallback.ceiling)
+    expect(quote.id).not.toBe(fallback.id)
+    await expect(first.invoke(ownerA, 'run', {
+      step, quoteId: fallback.id, requestId: uuidv7(),
+    })).rejects.toMatchObject({ code: 'HUA_PLY_APPROVAL_REQUIRED' })
+  }
+  await first.invoke(ownerA, 'run', { step, quoteId: quote.id, requestId: uuidv7() })
+  await vi.waitFor(() => {
+    expect(ctx.huaDb.read(db => db.all("SELECT model_key FROM usage_records WHERE call_ref GLOB 'chain:*'")))
+      .toEqual([{ model_key: ROUTE.provider + '/' + actual }])
+  })
+  expect(agent.model.current()).toMatchObject(ROUTE)
+})
+
+it('按步骤选定的高价模型检查预算，不派发超额写作', async () => {
+  const { first, ownerA, step } = await openWritingStep(1, 'large')
+  vi.spyOn(first.ctx.llm, 'listProviders').mockReturnValue([{ id: ROUTE.provider, name: 'Local' }])
+  vi.spyOn(first.ctx.llm, 'listModels').mockResolvedValue([{ provider: ROUTE.provider, id: 'large', name: 'Large' }])
+  const quote = await first.invoke<Quote>(ownerA, 'estimate', { step })
+  expect(quote.ceiling.amount).toBeGreaterThan(1)
+  await expect(first.invoke(ownerA, 'run', {
+    step, quoteId: quote.id, requestId: uuidv7(),
+  })).rejects.toMatchObject({ code: 'HUA_PLY_BUDGET_EXCEEDED' })
+  expect(first.stream).not.toHaveBeenCalled()
+})
+
+it('只返回可枚举模型的标识和名称，隔离单个提供方的目录错误', async () => {
+  const { first, ownerA, scope } = await openWritingStep(1)
+  vi.spyOn(first.ctx.llm, 'listProviders').mockReturnValue([{ id: 'local', name: 'Local' }, { id: 'other', name: 'Other' }])
+  vi.spyOn(first.ctx.llm, 'listModels').mockImplementation(async provider => {
+    if (provider === 'other') throw new Error('offline')
+    return [{ provider, id: 'draft', name: 'Writer', description: 'internal' }]
+  })
+  expect(await first.invoke(ownerA, 'listModels', { scope })).toEqual([
+    { provider: 'local', providerName: 'Local', model: 'draft', name: 'Writer' },
+  ])
+})
 
 it.each([false, true])('工作台有报价但会话预算为零时不派发写作，直接生成 %s', async direct => {
   const { first, agent, ownerA, step } = await openWritingStep(0)

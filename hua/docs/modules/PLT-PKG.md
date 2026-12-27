@@ -222,14 +222,22 @@ interface ModuleMigrations {
  * 失败时抛出 HuaDbError，数据库内容与调用前相同。
  */
 function migrateAll(database: HuaDatabase, modules: readonly ModuleMigrations[]): MigrationReport
+
+/** 执行第 2–4 步：没有待执行项时直接返回，否则先备份再调用 migrateAll。Host 使用这个入口。 */
+function upgradeDatabase(database: HuaDatabase, modules: readonly ModuleMigrations[], appVersion: string): UpgradeReport
+
+/** HuaDatabase 的方法。确认新版本正常运行后调用：写入 hua_meta 的 app_version，再按保留规则清理更新前备份。 */
+confirmAppVersion(version: string, retention: { count: number; maxAgeMs: number }): void
 ```
+
+全新的数据库没有迁移记录，也没有用户数据，不做更新前备份。迁移中不得自行执行 `BEGIN`、`COMMIT` 或 `ROLLBACK`。SQLite 因约束冲突等原因提前结束事务后，写会话拒绝后续操作和版本登记（`HUA_DB_TRANSACTION_ENDED`），本次升级按失败处理。保留份数与天数由调用方从配置传入。
 
 任一步失败，Host 都不加载插件，通过现有的 `fatal` 消息返回 `failureKind: 'hua-data'`、错误码、模块名和版本号。主进程显示恢复窗口（§7.3），不进入工作区，因此任务调度不会启动，也不会产生新的费用。
 
 | 情况 | 数据状态 | 恢复方法 |
 |---|---|---|
 | 迁移失败（`HUA_DB_MIGRATION_FAILED`，新增） | 已全部撤销，与更新前相同 | 重试、安装修复版本，或从下载页装回旧版本。旧版本可直接打开 |
-| 磁盘空间不足 | 未改动 | 清理空间后重试 |
+| 更新前备份失败（`HUA_DB_BACKUP_FAILED`，新增），包括磁盘空间不足 | 未改动，不执行迁移 | 清理空间后重试 |
 | 数据库损坏（`HUA_DB_CORRUPT`） | 原文件保留 | 从备份恢复 |
 | 数据比应用新（`HUA_DB_MODULE_TOO_NEW`） | 未改动 | 安装新版本，或恢复更新前备份 |
 
@@ -413,7 +421,7 @@ Hua 0.5.0 已准备好
 - 自动检查不延迟主窗口显示。没有待执行迁移时，启动前的数据库步骤增加不超过 100 ms，不含现有的 `quick_check`。
 - `restartGuard.inspect()` 不超过 50 ms。
 - 校验 400 MiB 安装包不超过 5 秒，流式读取，额外内存不超过 16 MiB。
-- 需要备份与迁移时，启动画面显示「正在升级数据」。1 GiB 数据库的备份时间在实现任务中实测并记录。
+- 需要备份与迁移时，启动画面显示「正在升级数据」。1 GiB 数据库的更新前备份在共享开发机上实测 11.2 秒（2026-12-27，含 `quick_check` 与 `fsync`），用户电脑上的时间取决于磁盘。没有待执行迁移时 `upgradeDatabase` 用时 0.9 ms。
 - 生成脱敏诊断不超过 1 秒，不阻塞恢复窗口。
 
 检查间隔、首次延迟、磁盘余量、提示频率和等待时长都是经过校验的配置项。签名算法和校验步骤不可配置。

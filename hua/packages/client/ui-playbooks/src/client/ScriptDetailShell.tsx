@@ -17,7 +17,7 @@ import { CheckpointDialog } from './CheckpointDialog.tsx'
 import { MaterialsDialog } from './MaterialsDialog.tsx'
 import type { PlaceStore } from './place.ts'
 import { primaryAction, samePosition, stepItems } from './progress.ts'
-import type { PlaybooksActions } from './queries.ts'
+import { useWritingModels, type PlaybooksActions } from './queries.ts'
 import { StageActionBar } from './StageActionBar.tsx'
 import { StageRunNotices } from './StageRunNotices.tsx'
 import { StepRail } from './StepRail.tsx'
@@ -226,6 +226,10 @@ export function ScriptDetailShell({
   const steps = view ? stepItems(view, activeFocus) : []
   const step = steps.find(item => item.current)
   const stage = view?.method.stages.find(item => item.id === activeFocus?.stageId)
+  const model = stage?.steps.find(item => item.id === activeFocus?.stepId)?.model
+  const models = useWritingModels(actions, model ? focused?.scope : undefined)
+  const missingModel = model && models.data && !models.data.some(item =>
+    item.provider === model.provider && item.model === model.model)
   // 集号会随删集前移，按永久集键保留各步的要求。
   const requestKey = JSON.stringify([
     activeFocus?.stageId, activeFocus?.stepId, activeFocus?.episode ? view?.episodeKeys[activeFocus.episode - 1] : null,
@@ -422,6 +426,7 @@ export function ScriptDetailShell({
         </div>
       ) : null}
       {handoffFailed ? <p className={styles.notice} role="alert">{t('handoffFailed')}</p> : null}
+      {missingModel && <div className={styles.notice} role="status">{model.model} · {t('missingModel')}</div>}
       {focused ? <StageRunNotices locked={locked} manuscript={manuscript} onOpenPrice={actions.openModelPrice} t={t} writing={writing} /> : null}
       {focused && action ? (
         <StageActionBar

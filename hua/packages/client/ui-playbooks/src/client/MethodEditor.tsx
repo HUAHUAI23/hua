@@ -13,7 +13,7 @@ import { MethodModules } from './MethodModules.tsx'
 import { mapPlaybookErrorKey } from './domain.ts'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import { copyStage, inputKey, inputOptions, withSteps } from './methodDraft.ts'
-import { playbooksKeys, type PlaybooksActions } from './queries.ts'
+import { playbooksKeys, useWritingModels, type PlaybooksActions } from './queries.ts'
 import { move, moveStep } from './authoring.ts'
 import { CreationGuide } from './CreationGuide.tsx'
 import { StepFields } from './StepFields.tsx'
@@ -53,6 +53,7 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
   const dragging = useRef<{ stage: number; step?: number } | null>(null)
   const [creating, setCreating] = useState<StageDefinition | 'new'>()
   const client = useQueryClient()
+  const models = useWritingModels(actions, scope)
   const publish = useMutation({
     mutationFn: (draft: MethodDefinition) => {
       const originals = new Map(initial.modules?.map(item => [item.key, item]))
@@ -179,6 +180,10 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
 
     function renderStep(step: StepDefinition, j: number) {
       const change = (fields: Partial<StepDefinition>) => { setSteps(steps.with(j, { ...step, ...fields })) }
+      const onModel = (model: StepDefinition['model']) => {
+        const { model: _previous, ...rest } = step
+        setSteps(steps.with(j, model ? { ...rest, model } : rest))
+      }
       const choices = inputOptions(draft, i, j, step.scope === 'episode')
       const wrongOrder = step.scope === 'series' && steps.slice(0, j).some(s => s.scope === 'episode')
       const summary = step.context.map(ref => choices.some(option => inputKey(option) === inputKey(ref))
@@ -224,7 +229,7 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
               onClick={() => { setPreviewId(previewId === step.id ? undefined : step.id) }}>{t('stepPreview')}</button>
           </div>
           {previewId === step.id && <StepPreview method={draft} stage={stage} step={step} t={t} />}
-          <StepFields {...{ t, step, change, material, choices, stages, stage, result, wrongOrder }} modules={draft.modules ?? []} />
+          <StepFields models={models.data} {...{ onModel, t, step, change, material, choices, stages, stage, result, wrongOrder }} modules={draft.modules ?? []} />
         </details>
         <div className={styles.stepActions}>
           {controls(j, steps.length, to => { reorder(j, to) }, () => { setSteps(steps.toSpliced(j, 1)) })}

@@ -1,7 +1,9 @@
 /** Simulated phone, payment sandbox and model provider for the local compose file. State is lost on restart. */
 import { alipayServer, credential, merchant_id, signedNotification } from '../../api/test/alipay-fixture.ts'
+import { playable, png } from '../test/output-fixture.ts'
 
 type Trade = { amount: string; notifyPath: string; paid: boolean }
+const submitted = { image: 0, video: 0 }
 const trades = new Map<string, Trade>()
 const codes = new Map<string, string>()
 const encoder = new TextEncoder()
@@ -42,9 +44,10 @@ async function pay({ content, notify }: { content: string; notify: boolean }) {
 
 /** One word per part. A prompt containing `slow` takes about six seconds. */
 function chat(prompt: string) {
+  const id = 'chat-' + crypto.randomUUID()
   const pause = prompt.includes('slow') ? 600 : 20
   const send = (choices: object[], usage: object | null = null) =>
-    encoder.encode(`data: ${JSON.stringify({ id: 'local-chat', object: 'chat.completion.chunk', created: 0, model: 'local', choices, usage })}\n\n`)
+    encoder.encode(`data: ${JSON.stringify({ id, object: 'chat.completion.chunk', created: 0, model: 'local', choices, usage })}\n\n`)
   return new Response(new ReadableStream<Uint8Array>({
     async start(controller) {
       for (let word = 1; word <= 10; word++) {
@@ -63,6 +66,21 @@ Bun.serve({
   hostname: '0.0.0.0',
   port: 4000,
   routes: {
+    '/media/submitted': () => Response.json(submitted),
+    '/media/api/v3/images/generations': { POST: async request => {
+      if (!(await request.json()).image) return new Response('Missing reference image', { status: 400 })
+      submitted.image++
+      return Response.json({ data: [{ url: 'https://media.invalid/image.png' }] })
+    } },
+    '/media/api/v3/contents/generations/tasks': { POST: () => {
+      submitted.video++
+      return Response.json({ id: 'cgt-' + crypto.randomUUID() })
+    } },
+    '/media/api/v3/contents/generations/tasks/:id': request => Response.json({
+      id: request.params.id, status: 'succeeded', duration: 4.123, content: { video_url: 'https://media.invalid/video.mp4' },
+    }),
+    '/media/image.png': () => new Response(png, { headers: { 'Content-Type': 'image/png' } }),
+    '/media/video.mp4': () => new Response(playable, { headers: { 'Content-Type': 'video/mp4' } }),
     '/health': new Response('ok'),
     '/credential': Response.json({ merchant_id, credential }),
     '/sms': { POST: async request => {

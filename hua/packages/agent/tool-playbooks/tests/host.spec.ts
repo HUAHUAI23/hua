@@ -246,9 +246,12 @@ it('真实 Host 装配下 Agent 工具完成发布、建剧、紧预算单次计
 
 it.each([0.2, 'unlimited'] as const)('真实 Host 按材料选择模块、写作并自动采纳，预算 %s 时不请求生成批准', async budget => {
   const { ctx, stream, openBoundAgent } = await createRealToolHost(budget)
+  const model = { provider: ROUTE.provider, model: 'writer' }
   if (budget === 'unlimited') {
+    vi.spyOn(ctx.llm, 'listProviders').mockReturnValue([{ id: model.provider, name: 'Local' }])
+    vi.spyOn(ctx.llm, 'listModels').mockResolvedValue([{ provider: model.provider, id: model.model, name: 'Writer' }])
     vi.spyOn(ctx.llm, 'resolveModelInfo').mockResolvedValue({
-      provider: ROUTE.provider, id: ROUTE.model, name: ROUTE.model, inputModalities: ['text'],
+      provider: model.provider, id: model.model, name: model.model, inputModalities: ['text'],
       context: { contextWindow: 65536 }, defaultMaxTokens: 4096,
     })
   }
@@ -261,7 +264,7 @@ it.each([0.2, 'unlimited'] as const)('真实 Host 按材料选择模块、写作
     ...method, formatVersion: 2, modules: [module, { ...module, key: 'off', body: '已停用', isEnabled: false }],
     stages: [{
       ...stage, instruction: '突出环境', openingMessage: '欢迎语', deliverable: '短文',
-      steps: [{ ...stage.steps[0], modules: ['off'], mayActivate: ['sound'], checkpoint: 'auto_if_ready' }],
+      steps: [{ ...stage.steps[0], model, modules: ['off'], mayActivate: ['sound'], checkpoint: 'auto_if_ready' }],
     }],
   })).toMatchObject({ isError: false })
   expect(await invoke('create', {
@@ -278,7 +281,11 @@ it.each([0.2, 'unlimited'] as const)('真实 Host 按材料选择模块、写作
   const result = await invoke('run', {
     scriptId, expectedRevision: 1, position: { ...method.delivery, episode: 1 }, authorRequest: '只写一段', requestId: 'night',
   })
-  expect(result.isError).toBe(false)
+  expect(result).toMatchObject({
+    isError: false,
+    meta: budget === 'unlimited' ? { model } : { model: ROUTE, warning: '指定模型在本机不可用，已跟随作品模型。' },
+  })
+  expect(agent.model.current()).toMatchObject(ROUTE)
   await vi.waitFor(() => { expect(ctx.playbooks.read(scriptId)).toMatchObject({ revision: 2, activeRun: null }) })
   const { documentId } = ctx.playbooks.handoff(scriptId, 1)
   expect(ctx.documents.history(documentId)[0]?.author).toBe('agent')
@@ -286,11 +293,11 @@ it.each([0.2, 'unlimited'] as const)('真实 Host 按材料选择模块、写作
   expect(stream).toHaveBeenCalledTimes(2)
   if (budget === 'unlimited') {
     const usageRows = ctx.huaDb.read(db => db.all(
-      "SELECT quantity, currency, cost_ref FROM usage_records WHERE call_ref GLOB 'chain:*' AND metric='token' ORDER BY quantity",
+      "SELECT model_key, quantity, currency, cost_ref FROM usage_records WHERE call_ref GLOB 'chain:*' AND metric='token' ORDER BY quantity",
     ))
     expect(usageRows).toEqual([
-      { quantity: 80, currency: null, cost_ref: null },
-      { quantity: 150, currency: null, cost_ref: null },
+      { model_key: 'hua-mock/writer', quantity: 80, currency: null, cost_ref: null },
+      { model_key: 'hua-mock/writer', quantity: 150, currency: null, cost_ref: null },
     ])
   }
   const snapshots = await chains.readChainInputSnapshots(agent.session)

@@ -3,6 +3,7 @@ import { generateKeyPairSync } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { VOLCENGINE_ARK_FORMAT, VOLCENGINE_SEEDANCE_2_0_KEY, VOLCENGINE_SEEDREAM_5_PRO_KEY } from '@hua/provider-callers'
 import { AwsClient } from 'aws4fetch'
 import { sql } from 'drizzle-orm'
 import { loadOpsDatabaseUrl } from '../../api/src/config.ts'
@@ -10,6 +11,10 @@ import { createDatabase } from '../../api/src/db/client.ts'
 import { bucketNames, storageSettings } from './storage.ts'
 
 const sale = { currency: 'CNY', method_ids: ['alipay'], price_minor: '9900' }
+const media = [
+  { model: VOLCENGINE_SEEDREAM_5_PRO_KEY, task_kind: 'image', metric: 'images', unit: '1', unit_price: '7' },
+  { model: VOLCENGINE_SEEDANCE_2_0_KEY, task_kind: 'video', metric: 'milliseconds', unit: '1000', unit_price: '1' },
+] as const
 const settings = {
   products: {
     studio: { enabled: true, product: {
@@ -19,14 +24,23 @@ const settings = {
     credits: { enabled: true, product: { ...sale, kind: 'credit_top_up', credits: '5000' } },
     space: { enabled: true, product: { ...sale, kind: 'space_addon', period_months: 1, space_quota_bytes: '1000' } },
   },
-  pricing_rules: Object.fromEntries(['input_tokens', 'cached_tokens', 'output_tokens'].map(metric => ['chat-' + metric, {
-    task_kind: 'llm', metric, provider: 'local', model: 'chat', tier: 'studio', unit: '1',
-    unit_price: metric === 'output_tokens' ? '2' : '1', starts_at: '1970-01-01T00:00:00.000Z', ends_at: null,
-  }])),
+  pricing_rules: Object.fromEntries([
+    ...['input_tokens', 'cached_tokens', 'output_tokens'].map(metric => ['chat-' + metric, {
+      task_kind: 'llm', metric, provider: 'local', model: 'chat', tier: 'studio', unit: '1',
+      unit_price: metric === 'output_tokens' ? '2' : '1', starts_at: '1970-01-01T00:00:00.000Z', ends_at: null,
+    }]),
+    ...media.map(item => ['local-' + item.task_kind, {
+      ...item, provider: 'local', tier: 'studio', starts_at: '1970-01-01T00:00:00.000Z', ends_at: null,
+    }]),
+  ]),
   channels: {
     '019c0000-0000-7000-8000-000000000001': {
       enabled: true, upstream: 'https://llm.invalid/v1', format: 'openai-chat', weight: '1', key_ref: 'local',
       models: { chat: { capabilities: { max_output_tokens: 4096 } } },
+    },
+    '019c0000-0000-7000-8000-000000000002': {
+      enabled: true, upstream: 'https://media.invalid/api/v3', format: VOLCENGINE_ARK_FORMAT, weight: '1', key_ref: 'local',
+      models: Object.fromEntries(media.map(({ model }) => [model, { capabilities: { inputs: ['image', 'video', 'audio'] } }])),
     },
   },
   models: [{ id: 'chat', name: 'Local chat', kind: 'llm' }],

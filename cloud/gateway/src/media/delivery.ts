@@ -14,12 +14,13 @@ export interface DeliveryServices extends OutputSource {
   readonly settlements: Pick<GatewaySettlements, 'settle' | 'release'>
   readonly storage: Pick<TemporaryStorage, 'read' | 'write' | 'signDownload'>
   readonly concurrency: number
-  readonly maxOutputs: number
   readonly ttlSeconds: number
   readonly pollMs: number
 }
 
-type Manifest = { kind: 'image' | 'video'; synchronous: boolean; keys: string[] }
+// Bound allocation before loading the hold. Seedream 5.5 supports up to 100 layers.
+const MAX_OUTPUTS = 100
+type Manifest = { kind: 'image' | 'video'; synchronous: boolean; keys: string[]; image_limit: string | null }
 type Stored = { object_key: string; mime: string; bytes: string; sha256: string }
 type Download = Stored & { expires_at: string; deleted: boolean }
 
@@ -38,8 +39,10 @@ async function manifest(db: CloudDatabase, lease: WorkLease, count: number) {
         SELECT 'gateway/' || t.account_id || '/' || t.client_task_id || '/output/' || object_id
         FROM jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb) AS object_id
       ) END, updated_at = clock_timestamp()
-    WHERE id IN (SELECT id FROM locked WHERE lease_until > clock_timestamp())
-    RETURNING kind, provider_task_id IS NULL AS synchronous, to_json(output_object_keys) AS keys`)
+    FROM billing.billing_holds h
+    WHERE t.hold_id = h.id AND t.id IN (SELECT id FROM locked WHERE lease_until > clock_timestamp())
+    RETURNING t.kind, t.provider_task_id IS NULL AS synchronous, to_json(t.output_object_keys) AS keys,
+      h.request #>> '{limits,images}' AS image_limit`)
   return task
 }
 
@@ -66,8 +69,8 @@ export class GatewayMediaDelivery {
   readonly #waiting = new Set<() => void>()
 
   constructor(private readonly services: DeliveryServices) {
-    const { maxBytes, maxOutputs, timeoutMs, ttlSeconds, pollMs } = services
-    if (![services.concurrency, maxBytes, maxOutputs, timeoutMs, ttlSeconds, pollMs].every(n => Number.isSafeInteger(n) && n > 0)) {
+    const { maxBytes, timeoutMs, ttlSeconds, pollMs } = services
+    if (![services.concurrency, maxBytes, timeoutMs, ttlSeconds, pollMs].every(n => Number.isSafeInteger(n) && n > 0)) {
       throw new RangeError('Expected positive media delivery limits')
     }
   }
@@ -94,17 +97,18 @@ export class GatewayMediaDelivery {
   }
 
   readonly transfer: MediaPollServices['transfer'] = async (lease, outputs, usage, signal = new AbortController().signal) => {
-    const { db, settlements, storage, maxBytes, maxOutputs, pollMs } = this.services
+    const { db, settlements, storage, maxBytes, pollMs } = this.services
     if (lease.kind !== 'media') throw new TypeError('Expected a media lease')
     const retry = () => rescheduleMedia(db, lease, new Date(Date.now() + pollMs), true)
     if (!await this.#acquire(signal)) return
     try {
       signal.throwIfAborted()
-      if (outputs.length > maxOutputs) throw new InvalidOutput()
+      if (outputs.length > MAX_OUTPUTS) throw new InvalidOutput()
       const task = await manifest(db, lease, outputs.length)
       if (!task) return
       const count = task.keys.length
-      if (!count || count > maxOutputs || (outputs.length && outputs.length !== count) || (task.kind === 'video' && count > 2)) {
+      const limit = task.kind === 'video' ? 2 : Number(task.image_limit)
+      if (!count || !Number.isSafeInteger(limit) || count > limit || (outputs.length && outputs.length !== count)) {
         throw new InvalidOutput()
       }
       const saved = await db.execute<Stored>(sql`
