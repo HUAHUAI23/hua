@@ -5,6 +5,7 @@ import { ChainError, type ChainRequest, type Chains } from '@hua/chains'
 import { DocumentError } from '@hua/documents'
 import type { CostEstimate } from '@hua/generation'
 import { PlaybookError, type PlaybookErrorCode } from './errors.ts'
+import { reviseCandidate, type Revision } from './author-edits.ts'
 import { locate, type Slot } from './positions.ts'
 import type { ScriptState } from './script.ts'
 import type { Material, Position, Quote, QuoteId, RunId, RunState, Step } from './types.ts'
@@ -154,14 +155,27 @@ export interface PreparedStepQuote {
 export function quoteStep(
   script: ScriptState,
   step: Step,
-  chains: Pick<Chains, 'estimate'>,
+  chains: Pick<Chains, 'estimate' | 'outcome'>,
   route?: Quote['route'],
 ): PreparedStepQuote {
-  script.check(step.expectedRevision)
+  script.checkStep(step)
   const slot = locate(script.slots, step)
   let prepared: ReturnType<ScriptState['prepare']>
   try {
-    prepared = script.prepare(slot, step.authorRequest)
+    let candidate: Revision | null | undefined
+    if (step.candidate) {
+      candidate = null
+      if (step.authorRequest?.trim()) {
+        const active = script.active
+        const chainId = active?.view.chainRunId
+        const outcome = chainId && chains.outcome(chainId)
+        if (!outcome || outcome.runId !== chainId || outcome.status !== 'succeeded' || outcome.receipts.length
+          || outcome.candidate.chain !== 'screenplay') throw new PlaybookError('HUA_PLY_OUTCOME_UNKNOWN')
+        const original = outcome.candidate.content
+        candidate = reviseCandidate(original, step.candidate.text ?? original, active.notes, active.request)
+      }
+    }
+    prepared = script.prepare(slot, step.authorRequest, candidate)
   } catch (cause) {
     throw mapRunError(cause)
   }
@@ -188,8 +202,9 @@ export function quoteStep(
     stepId: slot.position.stepId,
     episode: slot.position.episode,
     ...(step.authorRequest !== undefined && { authorRequest: step.authorRequest }),
+    ...(step.candidate && { candidate: step.candidate }),
   }
-  const checkpoint = slot.definition.checkpoint ?? 'required'
+  const checkpoint = step.candidate ? 'required' : slot.definition.checkpoint ?? 'required'
   const requestDigest = canonicalDigest([edit, request, materials, ceiling, checkpoint, ...(route ? [route] : [])])
   const id = brandString<QuoteId>(requestDigest)
   const quote: Quote = deepFreeze(structuredClone({

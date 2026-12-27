@@ -8,8 +8,8 @@ import { type BasisCache, inspectHistory, sameBasis } from './history.ts'
 import { PlaybookError } from './errors.ts'
 import { expand, followingStep, locate, nextSlot, progression, type Slot } from './positions.ts'
 import { stepGuidance } from './guidance.ts'
-import { currentRevision } from './author-edits.ts'
-import { stableReferenceOrder } from './step-request.ts'
+import { currentRevision, type CandidateNotes, type Revision } from './author-edits.ts'
+import { samePosition, stableReferenceOrder } from './step-request.ts'
 import type {
   WorkExport, WorkExportOptions,
   BasisChange, Checkpoint, CheckpointId, CreateScriptInput, Material, MethodSnapshot, PlaybookAction,
@@ -87,7 +87,7 @@ export class ScriptState {
   lastEpisodeKey: number
   /** 已采纳运行的作者要求，仅在准备写作时加载。 */
   requests = new Map<CheckpointId, string>()
-  active: { view: RunView; quote: Pick<Quote, 'materials' | 'target'> } | null = null
+  active: { view: RunView; quote: Pick<Quote, 'materials' | 'target'>; notes?: CandidateNotes; request?: string } | null = null
 
   constructor(
     readonly method: MethodSnapshot,
@@ -109,6 +109,22 @@ export class ScriptState {
       throw new PlaybookError('HUA_PLY_REVISION_CONFLICT', { scriptId: this.id, revision: this.revision })
     }
     if (this.active) throw new PlaybookError('HUA_PLY_BUSY', { scriptId: this.id, runId: this.active.view.id })
+  }
+
+  /** @param step - 估价与占位时必须仍指向同一待审稿。 */
+  checkStep(step: Step): void {
+    if (!step.candidate) {
+      this.check(step.expectedRevision)
+      return
+    }
+    if (this.revision !== step.expectedRevision) throw new PlaybookError('HUA_PLY_REVISION_CONFLICT', { scriptId: this.id, revision: this.revision })
+    const active = this.active
+    if (!active || active.view.id !== step.candidate.runId || active.view.state !== 'awaiting_checkpoint'
+      || !samePosition(active.view.position, step)) throw new PlaybookError('HUA_PLY_BUSY', { scriptId: this.id })
+    if (step.candidate.text !== undefined && (!step.authorRequest?.trim() || !step.candidate.text.trim())) {
+      throw new PlaybookError('HUA_PLY_MISSING_INPUT')
+    }
+    if (step.authorRequest?.trim()) this.checkQuote(locate(this.slots, step), active.quote)
   }
 
   /** 替换正文沿用 DOC 的独立版本，原有检查点保持不变。
@@ -426,9 +442,10 @@ export class ScriptState {
   /**
    * @param slot - 待写作的位置。
    * @param authorRequest - 仅随本次请求发送的要求。
+   * @param candidate - 修改时使用待审稿，重写时传 null 跳过已采纳稿。
    * @returns 单步链意图与工作台独立保留的追溯信息。
    */
-  prepare(slot: Slot, authorRequest?: string) {
+  prepare(slot: Slot, authorRequest?: string, candidate?: Revision | null) {
     const status = this.inspect()
     if (status.blocked.has(slot)) throw new PlaybookError('HUA_PLY_MISSING_INPUT', { positions: [slot.position] })
     const materials = this.materials(slot, status)
@@ -447,13 +464,13 @@ export class ScriptState {
     if (!stage) throw new PlaybookError('HUA_PLY_INVALID_METHOD')
     const { definition, position } = slot
     const guidance = stepGuidance(this.method, stage, definition)
-    const current = this.method.formatVersion === 2
+    const current = candidate !== undefined ? candidate : this.method.formatVersion === 2
       ? currentRevision(slot.history, ref => this.docs.read(ref.documentId, { version: ref.version }).content, this.requests, authorRequest)
       : undefined
     const intent: ChainRequest<'screenplay'>['intent'] = {
       instruction: definition.instruction,
       ...(authorRequest !== undefined && { authorRequest }),
-      ...(this.method.formatVersion === 2 && {
+      ...((this.method.formatVersion === 2 || current) && {
         step: {
           ...guidance, episode: position.episode,
           work: {

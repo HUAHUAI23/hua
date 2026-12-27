@@ -50,6 +50,8 @@ export interface Edit {
 export type Step = Edit & Position & {
   /** 仅本轮发送，报价之后变更须重新估价。 */
   readonly authorRequest?: string
+  /** 替换指定待审稿。带要求时按原稿修改，不带要求时从头写。 */
+  readonly candidate?: { readonly runId: RunId; readonly text?: string }
 }
 
 /** 步骤只读取显式选择的材料，逐集依赖取同集的已采纳稿。 */
@@ -381,6 +383,8 @@ export interface ScriptView extends ScriptSummary {
   /** 阶段末为 `null`。 */
   readonly following: FollowingStep | null
   readonly checkpoints: readonly Checkpoint[]
+  /** 当前位置被替换的候选，按生成时间倒序。正文由对应的链保留。 */
+  readonly candidateVersions?: readonly { readonly runId: RunId; readonly chainRunId: ChainRun['id']; readonly revision: number }[]
   readonly activeRun: RunView | null
   readonly waiting: readonly Position[]
   readonly changes: readonly BasisChange[]

@@ -14,7 +14,7 @@ import { sameBasis } from './history.ts'
 import { locate } from './positions.ts'
 import { canonicalDigest, isActiveRunState, mapRunError, quoteStep, runIdempotencyKey, samePosition } from './step-request.ts'
 import {
-  adoptedRequests, findActiveRun, findRunById, findRunByRequest, insertQueuedRun, recoveryIds, toRunView, updateRunState,
+  adoptedRequests, candidateVersions, findActiveRun, findRunById, findRunByRequest, insertQueuedRun, recoveryIds, toRunView, updateRunState,
   type RunRuntimeMeta, type StoredScriptRun,
 } from './stored-runs.ts'
 import type { Quote, QuoteId, RunId, RunState, RunView, Step, StepDefinition } from './types.ts'
@@ -95,6 +95,8 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     if (!active) return
     work.active = {
       view: runView(active),
+      ...(active.authorRequest && { request: active.authorRequest }),
+      ...(active.candidate && { notes: active.candidate }),
       quote: { materials: active.materials, target: active.target },
     }
   })
@@ -117,6 +119,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
   }
 
   function authorRequestHash(step: Step) {
+    if (step.candidate) return canonicalDigest([step.candidate, step.authorRequest ?? null])
     return step.authorRequest === undefined ? null : canonicalDigest(step.authorRequest)
   }
 
@@ -138,14 +141,22 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     const route = options.resolveRoute?.(work.method.scope, locate(work.slots, step).definition.model)
     if (route?.mode !== 'step') return quoteStep(work, step, options.chains, route)
     const model = { provider: route.provider, model: route.model }
-    return quoteStep(work, step, { estimate: request => options.chains.estimate(request, undefined, model) }, route)
+    return quoteStep(work, step, { estimate: request => options.chains.estimate(request, undefined, model), outcome: id => options.chains.outcome(id) }, route)
   }
 
   function markState(
     id: RunId,
     patch: Parameters<typeof updateRunState>[2],
   ): StoredScriptRun {
-    return storage(() => database.transaction(db => updateRunState(db, id, patch)))
+    return storage(() => database.transaction(db => {
+      const result = updateRunState(db, id, patch)
+      if (result.candidate && ['failed', 'cancelled', 'interrupted'].includes(result.state)) {
+        updateRunState(db, result.candidate.runId, {
+          fromStates: ['rejected'], state: 'awaiting_checkpoint', archivedCandidate: false, now: patch.now,
+        })
+      }
+      return result
+    }))
   }
 
   function authorizedRun(id: RunId) {
@@ -352,9 +363,25 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     if (adopt) work.checkQuote(locate(work.slots, run.position), run)
   }
 
-  function decide(edit: Parameters<Playbooks['decide']>[0], runId: RunId, action: 'adopt' | 'reject') {
+  function decide(edit: Parameters<Playbooks['decide']>[0], runId: RunId, action: 'adopt' | 'reject' | { readonly restore: RunId }) {
     const { run } = authorizedRun(runId)
     if (run.scriptId !== edit.scriptId) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+    if (typeof action === 'object') {
+      const restored = storage(() => database.transaction(db => {
+        const work = script(db, edit.scriptId)
+        const prior = findRunById(db, action.restore)
+        if (work.revision !== edit.expectedRevision || !prior || prior.scriptId !== work.id
+          || prior.expectedRevision !== work.revision || !samePosition(prior.position, run.position)
+          || !prior.archivedCandidate || work.active?.view.id !== runId || work.active.view.state !== 'awaiting_checkpoint') {
+          throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT', { runId })
+        }
+        const now = Date.now()
+        updateRunState(db, runId, { fromStates: ['awaiting_checkpoint'], state: 'rejected', archivedCandidate: true, now })
+        return updateRunState(db, prior.id, { fromStates: ['rejected'], state: 'awaiting_checkpoint', archivedCandidate: false, now })
+      }))
+      emitRun(restored)
+      return catalog.read(run.scriptId, run.position)
+    }
     if (run.state === 'adopted' || run.state === 'rejected') {
       if (run.state !== (action === 'adopt' ? 'adopted' : 'rejected')) {
         throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT', { runId })
@@ -424,6 +451,11 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
 
   return {
     ...catalog,
+    read(id, focus) {
+      const view = catalog.read(id, focus)
+      const versions = storage(() => database.read(db => candidateVersions(db, id, view.focus)))
+      return versions.length ? { ...view, candidateVersions: versions } : view
+    },
     reconcile: id => reconcile(id),
     cancel: id => reconcile(id, 'cancel'),
     decide,
@@ -500,11 +532,17 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
           }
           return { created: false as const, stored: prior, scope: work.method.scope }
         }
-        work.check(step.expectedRevision)
+        work.checkStep(step)
         const currentSlot = locate(work.slots, step)
         work.checkQuote(currentSlot, quote)
         const id = brandString<RunId>(uuidv7())
+        if (step.candidate) {
+          updateRunState(db, step.candidate.runId, {
+            fromStates: ['awaiting_checkpoint'], state: 'rejected', archivedCandidate: true, now: Date.now(),
+          })
+        }
         const stored = insertQueuedRun(db, {
+          notes: request.intent.step?.current,
           autoOrigin, authorRequestHash: authorRequestHash(step),
           id, scriptId: work.id, requestId, quote, expectedRevision: step.expectedRevision, now: Date.now(),
         })

@@ -3,7 +3,25 @@ import type { ChainRequest } from '@hua/chains'
 import type { BasisRef } from '@hua/documents'
 import type { Checkpoint, CheckpointId } from './types.ts'
 
-type Revision = NonNullable<NonNullable<ChainRequest<'screenplay'>['intent']['step']>['current']>
+export type Revision = NonNullable<NonNullable<ChainRequest<'screenplay'>['intent']['step']>['current']>
+
+/** 当前稿之外需要跨轮次保留的修改信息。 */
+export type CandidateNotes = Pick<Revision, 'authorEdits' | 'previousRequests'>
+
+/** @param original - 链生成的待审正文。
+ * @param text - 作者本轮实际提交的正文。
+ * @param notes - 前轮请求中的手改和以往要求。
+ * @param request - 生成待审稿时使用的要求。
+ * @returns 仍在稿中的手改段落和截至上一轮的要求。
+ */
+export function reviseCandidate(original: string, text: string, notes?: CandidateNotes, request?: string): Revision {
+  const authored = new Set(notes?.authorEdits.flatMap(lines))
+  const before = new Set(lines(original))
+  for (const line of lines(text)) if (!before.has(line)) authored.add(line)
+  const previousRequests = [...notes?.previousRequests ?? []]
+  if (request?.trim()) previousRequests.push(request.trim())
+  return { text, authorEdits: authorPassages(text, authored), previousRequests }
+}
 
 function lines(text: string): string[] {
   return text.split('\n').map(line => line.trim()).filter(Boolean)

@@ -8,10 +8,11 @@ import type { TaskInitiator } from '@hua/contracts'
 import { uuidv7 } from '@hua/ids'
 import type { PlaybookRunEvent } from './contract.ts'
 import { PlaybookError } from './errors.ts'
+import type { CandidateNotes } from './author-edits.ts'
 import type { Slot } from './positions.ts'
 import { sameBasis } from './history.ts'
 import type { ScriptState } from './script.ts'
-import { isActiveRunState, mapRunError, quoteStep, runIdempotencyKey } from './step-request.ts'
+import { isActiveRunState, mapRunError, quoteStep, runIdempotencyKey, samePosition } from './step-request.ts'
 import type { Checkpoint, Edit, Quote, QuoteId, RequestId, RunId, RunState, RunView, Step } from './types.ts'
 
 /** 查链入口没有直接应用能力。授权和发起人由 Host 提供。 */
@@ -30,6 +31,8 @@ interface Entry {
   readonly key: string
   readonly autoOrigin: TaskInitiator | null
   view: RunView
+  readonly notes?: CandidateNotes | undefined
+  archived: boolean
   applying: boolean
 }
 
@@ -61,12 +64,26 @@ export function createRuns(
     return entry
   }
 
+  function archive(entry: Entry) {
+    entry.archived = true
+    entry.view = { ...entry.view, state: 'rejected' }
+  }
+
   function transition(entry: Entry, state: RunState, fields: RunUpdate = {}) {
     const { errorCode: _oldError, chainErrorCode: _oldCause, ...prior } = entry.view
     const next = { ...prior, state, ...fields }
     const changed = !isDeepStrictEqual(entry.view, next) || entry.script.active === null
     entry.view = next
-    entry.script.active = isActiveRunState(state) ? { view: next, quote: entry.quote } : null
+    entry.script.active = isActiveRunState(state) ? {
+      view: next, quote: entry.quote,
+      ...(entry.notes && { notes: entry.notes }),
+      ...(entry.quote.step.authorRequest && { request: entry.quote.step.authorRequest }),
+    } : null
+    if (entry.quote.step.candidate && ['failed', 'cancelled', 'interrupted'].includes(state)) {
+      const base = lookup(entry.quote.step.candidate.runId)
+      base.archived = false
+      transition(base, 'awaiting_checkpoint')
+    }
     if (changed) notify({
       scriptId: next.scriptId, runId: next.id, position: next.position, state,
       ...(next.chainRunId ? { chainRunId: next.chainRunId } : {}),
@@ -105,11 +122,12 @@ export function createRuns(
       throw new PlaybookError(priceChanged ? 'HUA_PLY_APPROVAL_REQUIRED' : 'HUA_PLY_STALE_INPUT')
     }
     if (!options.approved(structuredClone(quote))) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
-    script.check(step.expectedRevision)
+    script.checkStep(step)
+    if (step.candidate) archive(lookup(step.candidate.runId))
     const id = brandString<RunId>(uuidv7())
     const view: RunView = { id, scriptId: script.id, position: slot.position, quoteId, requestId, state: 'queued' }
     const autoOrigin = quote.checkpoint === 'auto_if_ready' ? options.origin() : null
-    const entry: Entry = { script, slot, quote, autoOrigin, key: runIdempotencyKey(id), view, applying: false }
+    const entry: Entry = { script, slot, quote, autoOrigin, archived: false, notes: request.intent.step?.current, key: runIdempotencyKey(id), view, applying: false }
     runs.set(id, entry)
     requests.set(requestKey, entry)
     transition(entry, 'queued')
@@ -183,7 +201,7 @@ export function createRuns(
     return transition(entry, 'awaiting_checkpoint', { ...ids, usage })
   }
 
-  function decide(edit: Edit, runId: RunId, action: 'adopt' | 'reject') {
+  function decide(edit: Edit, runId: RunId, action: 'adopt' | 'reject' | { readonly restore: RunId }) {
     const entry = lookup(runId)
     const { script, slot, quote, view } = entry
     if (script.id !== edit.scriptId) throw new PlaybookError('HUA_PLY_NOT_FOUND')
@@ -195,6 +213,15 @@ export function createRuns(
     }
     if (script.revision !== edit.expectedRevision) {
       throw new PlaybookError('HUA_PLY_REVISION_CONFLICT', { scriptId: script.id, revision: script.revision })
+    }
+    if (typeof action === 'object') {
+      const prior = lookup(action.restore)
+      if (prior.script !== script || !prior.archived || prior.quote.step.expectedRevision !== edit.expectedRevision
+        || !samePosition(view.position, prior.view.position)) throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT', { runId })
+      archive(entry)
+      prior.archived = false
+      transition(prior, 'awaiting_checkpoint')
+      return result()
     }
     if (action === 'reject') {
       transition(entry, 'rejected')
@@ -229,6 +256,13 @@ export function createRuns(
   }
 
   return {
+    read(script: ScriptState, focus?: RunView['position']) {
+      const view = script.view(focus)
+      const versions = [...runs.values()].reverse().flatMap(entry =>
+        entry.archived && entry.script === script && entry.view.chainRunId && samePosition(entry.view.position, view.focus)
+          ? [{ runId: entry.view.id, chainRunId: entry.view.chainRunId, revision: entry.quote.step.expectedRevision }] : [])
+      return versions.length ? { ...view, candidateVersions: versions } : view
+    },
     estimate: (script: ScriptState, step: Step) => structuredClone(estimate(script, step).quote),
     start, reconcile, decide,
   }

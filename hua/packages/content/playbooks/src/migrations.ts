@@ -201,4 +201,11 @@ export const PLAYBOOK_MIGRATIONS: readonly ModuleMigration[] = [{
       db.exec('ALTER TABLE script_runs ADD COLUMN author_request TEXT')
     }
   },
+}, {
+  version: 10,
+  up(db) {
+    const columns = new Set(db.all('PRAGMA table_info(script_runs)').map(column => column.name))
+    if (!columns.has('candidate_json')) db.exec('ALTER TABLE script_runs ADD COLUMN candidate_json TEXT CHECK (candidate_json IS NULL OR json_valid(candidate_json))')
+    if (!columns.has('archived_candidate')) db.exec('ALTER TABLE script_runs ADD COLUMN archived_candidate INTEGER NOT NULL DEFAULT 0 CHECK (archived_candidate IN (0, 1))')
+  },
 }]

@@ -117,10 +117,10 @@ export interface Playbooks {
   /**
    * @param edit - 当前作品与预期修订。
    * @param runId - 本作品的待审运行。
-   * @param action - 仅 PLY 可通过 PlaybookChains 应用，拒绝不写文档。
+   * @param action - 仅 PLY 可通过 PlaybookChains 应用，拒绝、取回同修订的历史候选均不写文档。
    * @returns 处理后的作品。同决定重放不追加检查点，反向决定冲突。
    */
-  decide(edit: Edit, runId: RunId, action: 'adopt' | 'reject'): ScriptView
+  decide(edit: Edit, runId: RunId, action: 'adopt' | 'reject' | { readonly restore: RunId }): ScriptView
   /**
    * @param step - 绑定稿件的位置与作品修订。
    * @param draft - 已手改或恢复的 DOC 当前版本。
