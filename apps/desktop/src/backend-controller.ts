@@ -27,6 +27,7 @@ interface Attempt<Host> {
   failure?: Error
   host?: Host
   cleanup?: Promise<void>
+  stopped?: boolean
 }
 
 /** Serializes retries and prevents children from outliving a closed window. */
@@ -48,6 +49,11 @@ export class DesktopBackendController<Host extends DesktopBackendHost> {
 
   /** Current availability, including the last startup or child failure. */
   get state(): DesktopBackendState { return this.current }
+
+  /** No child can accept work and any previous child has confirmed exit. */
+  get stopped(): boolean {
+    return this.pending === undefined && (this.attempt === undefined || this.attempt.stopped === true)
+  }
 
   /** Child available to application requests; absent during startup and teardown. */
   get host(): Host | undefined { return !this.closed && !this.attempt?.cancelled && this.current.phase === 'ready' ? this.attempt?.host : undefined }
@@ -130,7 +136,10 @@ export class DesktopBackendController<Host extends DesktopBackendHost> {
 
   private cleanup(attempt: Attempt<Host>): Promise<void> {
     if (attempt.cleanup === undefined) {
-      attempt.cleanup = Promise.resolve().then(async () => { await attempt.host?.stop() })
+      attempt.cleanup = Promise.resolve().then(async () => {
+        await attempt.host?.stop()
+        attempt.stopped = true
+      })
     }
     return attempt.cleanup
   }

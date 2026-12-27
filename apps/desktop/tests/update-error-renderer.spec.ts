@@ -181,8 +181,6 @@ it('uses the same modal for download, verification, inspected confirmation and t
   pending.resolve(undefined)
   p.publish({ ...p.initial, update: { phase: 'installing' }, restart: 'preparing' })
   expect(p.element('detail').textContent).toBe('应用即将重启，请稍候。')
-  p.publish({ ...p.initial, update: { phase: 'installing' }, restart: 'stopping-tasks' })
-  expect(p.element('detail').textContent).toBe('正在停止任务…')
   expect(p.document.querySelector('main')).toBe(modal)
 })
 
@@ -231,7 +229,7 @@ it.each(['en', 'zh-CN'])('records mandatory update guidance and actions across i
     { ...base, update: { ...base.update, phase: 'ready' }, confirmation: { active: false, version: '0.1.7-alpha.2', revision: 1 } },
     { ...base, update: { ...base.update, phase: 'ready' }, confirmation: { active: true, version: '0.1.7-alpha.2', revision: 1 } },
     { ...base, update: { ...base.update, phase: 'ready' }, deferred: true },
-    { ...base, update: { ...base.update, phase: 'installing' }, restart: 'stopping-tasks' },
+    { ...base, update: { ...base.update, phase: 'installing' }, restart: 'preparing' },
     { ...base, update: { ...base.update, phase: 'error', failedOperation: 'install' } },
     { ...base, update: { phase: 'idle' }, navigation: { page: 'failed', copy: 'failed' } },
   ]

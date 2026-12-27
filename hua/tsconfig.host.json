@@ -64,6 +64,9 @@
       "path": "packages/agent/facts/tsconfig.host.json"
     },
     {
+      "path": "packages/foundation/restart-guard"
+    },
+    {
       "path": "packages/foundation/hello"
     },
     {
