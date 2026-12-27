@@ -4,9 +4,10 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ChainOutcome, ChainSnapshot } from '@hua/chains/types'
 import { uuidv7 } from '@hua/ids'
-import type { FollowingStep, Position, Quote, RequestId, RunView, ScriptView } from '@hua/playbooks/types'
+import type { FollowingStep, Position, Quote, RequestId, RunId, RunView, ScriptView } from '@hua/playbooks/types'
 import { extractUnpricedModel, mapPlaybookErrorKey } from './domain.ts'
 import type { PlaybooksLocaleKey } from './locales.ts'
+import type { PlaceStore } from './place.ts'
 import { samePosition } from './progress.ts'
 import type { PlaybooksActions } from './queries.ts'
 
@@ -32,6 +33,11 @@ export interface Writing {
   readonly progress: { readonly completed: number, readonly total: number } | undefined
   /** 焦点位置待确认的完整候选稿。 */
   readonly candidate: string | undefined
+  readonly candidateEdited: boolean
+  readonly editCandidate: (text: string) => void
+  readonly resetCandidate: () => void
+  readonly restoreCandidate: (runId: RunId) => Promise<boolean>
+  readonly readCandidate: (id: NonNullable<RunView['chainRunId']>) => Promise<string>
   readonly usage: Quote['ceiling'] | undefined
   readonly disconnected: boolean
   readonly reconnect: () => void
@@ -61,8 +67,9 @@ function isStopped(state: RunView['state'] | ChainOutcome['status'] | undefined)
  * @param options - 作品视图、画布主会话、Host 操作，以及写入后刷新和切换位置的回调。
  * @returns 焦点位置的写作状态与操作。
  */
-export function useWriting({ actions, sessionId, view, reload, navigate }: {
+export function useWriting({ actions, place, sessionId, view, reload, navigate }: {
   readonly actions: PlaybooksActions
+  readonly place: PlaceStore
   readonly sessionId: SessionId | undefined
   readonly view: ScriptView | undefined
   readonly reload: () => void
@@ -103,6 +110,25 @@ export function useWriting({ actions, sessionId, view, reload, navigate }: {
   const here = view !== undefined && tracked !== undefined && samePosition(tracked.position, view.focus)
   const chain = here && snapshot?.run.id === chainId ? snapshot : undefined
   const outcome = chain?.outcome ?? undefined
+  const original = reviewing ? candidateOf(chain) : undefined
+  const [, refreshDraft] = useState(0)
+  const draft = view && place.read().candidateDrafts?.[view.id]
+  const candidate = original !== undefined && draft && draft.runId === run?.id ? draft.content : original
+  const candidateEdited = candidate !== original
+  useEffect(() => {
+    if (!view || !draft || (run && (!reviewing || run.id === draft.runId))) return
+    const { [view.id]: _previous, ...others } = place.read().candidateDrafts ?? {}
+    place.write({ candidateDrafts: others })
+  }, [view, draft, run, reviewing, place])
+
+  function editCandidate(content: string | undefined) {
+    if (!view || !run || original === undefined) return
+    const { [view.id]: _previous, ...others } = place.read().candidateDrafts ?? {}
+    place.write({ candidateDrafts: content === undefined || content === original
+      ? others : { ...others, [view.id]: { runId: run.id, content } } })
+    refreshDraft(count => count + 1)
+  }
+
   // 链失败可能早于作品状态送达，以先到的终态为准。
   const state = isStopped(outcome?.status) ? outcome.status : run ? undefined : recent?.state
   const code = outcome && 'errorCode' in outcome ? outcome.errorCode : recent?.chainErrorCode
@@ -130,6 +156,9 @@ export function useWriting({ actions, sessionId, view, reload, navigate }: {
 
   async function start(target: ScriptView, position: Position, request?: string): Promise<void> {
     const quote = await actions.estimate({
+      ...(target.activeRun?.state === 'awaiting_checkpoint' && {
+        candidate: { runId: target.activeRun.id, ...(request && candidateEdited && candidate !== undefined && { text: candidate }) },
+      }),
       scriptId: target.id, expectedRevision: target.revision, ...position, ...(request && { authorRequest: request }),
     })
     setLast(await actions.run(quote.step, quote.id, brandString<RequestId>(uuidv7())))
@@ -140,7 +169,19 @@ export function useWriting({ actions, sessionId, view, reload, navigate }: {
     failure: failure && samePosition(failure.position, view?.focus) ? failure : undefined,
     stopped: here && isStopped(state) ? { state, code } : undefined,
     progress: run && chain ? chain.run.progress : undefined,
-    candidate: reviewing ? candidateOf(chain) : undefined,
+    candidate, candidateEdited, editCandidate,
+    resetCandidate: () => { editCandidate(undefined) },
+    restoreCandidate: async restore => {
+      if (!view || !run || candidateEdited) return false
+      return submit(view.focus, async () => {
+        await actions.decide({ scriptId: view.id, expectedRevision: view.revision }, run.id, { restore })
+      })
+    },
+    readCandidate: async id => {
+      const result = sessionId && await actions.readChainOutcome(sessionId, id)
+      if (!result || result.status !== 'succeeded' || result.candidate.chain !== 'screenplay') throw new Error('HUA_PLY_NOT_FOUND')
+      return result.candidate.content
+    },
     usage: here ? outcome?.usage ?? tracked.usage : undefined,
     disconnected: here && disconnected,
     reconnect: () => { setAttempt(count => count + 1) },
@@ -149,10 +190,7 @@ export function useWriting({ actions, sessionId, view, reload, navigate }: {
       if (!view) return false
       return submit(view.focus, async () => {
         setLast(undefined)
-        // 候选稿占用活动名额，重写前先放弃它。
-        const target = run?.state === 'awaiting_checkpoint'
-          ? await actions.decide({ scriptId: view.id, expectedRevision: view.revision }, run.id, 'reject') : view
-        await start(target, view.focus, request)
+        await start(view, view.focus, request)
       })
     },
     stop: () => { if (view && run) void submit(view.focus, async () => { setLast(await actions.cancel(run.id)) }) },
@@ -165,7 +203,7 @@ export function useWriting({ actions, sessionId, view, reload, navigate }: {
       })
     },
     adopt: following => {
-      if (!view || !run) return
+      if (!view || !run || candidateEdited) return
       void submit(view.focus, async moveTo => {
         const adopted = await actions.decide({ scriptId: view.id, expectedRevision: view.revision }, run.id, 'adopt')
         setLast(undefined)

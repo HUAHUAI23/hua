@@ -38,7 +38,7 @@ export function WritingCard({ view, step, writing, request, disabled, manuscript
   const writable = view.actions.includes('estimate')
 
   const done = step.status === 'done'
-  const canSend = reviewing ? view.actions.includes('reject') : writable
+  const canSend = reviewing ? view.actions.includes('adopt') && !!candidate?.trim() : writable
   const attach = async (input: HTMLInputElement) => {
     const source = input.files?.[0]
     input.value = ''
@@ -116,8 +116,8 @@ export function WritingCard({ view, step, writing, request, disabled, manuscript
             <div className={styles.cardActions}>
               {candidate !== undefined && !manuscriptOpen
                 ? <Button onClick={onOpenManuscript} variant="ghost">{t('openManuscript')}</Button> : null}
-              <Button disabled={locked || !view.actions.includes('reject')} onClick={writing.reject} variant="ghost">{t('discardCandidate')}</Button>
-              <Button disabled={locked || !view.actions.includes('reject')} onClick={onRewrite}>{t('rewrite')}</Button>
+              <Button disabled={locked || writing.candidateEdited || !view.actions.includes('reject')} onClick={writing.reject} variant="ghost">{t('discardCandidate')}</Button>
+              <Button disabled={locked || writing.candidateEdited || !view.actions.includes('reject')} onClick={onRewrite}>{t('rewrite')}</Button>
             </div>
           ) : null}
         </>
