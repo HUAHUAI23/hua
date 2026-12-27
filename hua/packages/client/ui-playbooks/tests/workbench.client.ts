@@ -1,6 +1,6 @@
 /** 文字创作界面测试共用的内存服务与渲染入口。 */
 import { Context } from '@deepseek-ai/cordis'
-import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { SessionBinding, SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -77,14 +77,22 @@ export function createTranslator(language: 'en' | 'zh' = 'en') {
  */
 export function createFakeSessionRef(sessionId: SessionId, ready = Promise.resolve()) {
   const release = vi.fn<SessionReference['release']>()
-  const ref = {
+  const selection = {
+    subscribe: () => () => {},
+    getSnapshot: () => ({ next: { model: 'test-model' } }),
+  }
+  const session: Pick<SessionBinding['session'], 'sessionId' | 'projections'> = {
     sessionId,
-    binding: { sessionId, session: { projections: { faceOf: () => ({
-      subscribe: () => () => {}, getSnapshot: () => ({ next: { model: 'test-model' } }),
-    }) } } },
-    ready: ready.then(() => ({ sessionId })),
+    projections: { faceOf: () => selection },
+  }
+  const binding = { sessionId, session } as SessionBinding
+  const ref: SessionReference = {
+    sessionId,
+    binding,
+    ready: ready.then(() => binding),
     release,
-  } as Partial<SessionReference> as SessionReference
+    [Symbol.dispose]: release,
+  }
   return { ref, release }
 }
 
