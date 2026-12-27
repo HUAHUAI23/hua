@@ -368,7 +368,7 @@ export class PlaybooksController extends TypertRemoteService implements Omit<Pla
     if (this.service.prepareModel) {
       await this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => {
         const { scope } = this.assertScriptAccessible(remoteCtx, step.scriptId)
-        return this.service.prepareModel?.(scope)
+        return this.service.prepareModel?.(scope, step)
       })
     }
     return this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => {

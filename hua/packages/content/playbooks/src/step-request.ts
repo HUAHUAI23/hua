@@ -148,12 +148,14 @@ export interface PreparedStepQuote {
  * @param script - 已加载检查点和活动运行的作品状态。
  * @param step - 调用方声明的作品修订与坐标。
  * @param chains - 提供估价能力的 CHN 服务。
+ * @param route - 本次估价绑定的实际模型和选择方式。
  * @returns 不可变的冻结报价及对应请求。
  */
 export function quoteStep(
   script: ScriptState,
   step: Step,
   chains: Pick<Chains, 'estimate'>,
+  route?: Quote['route'],
 ): PreparedStepQuote {
   script.check(step.expectedRevision)
   const slot = locate(script.slots, step)
@@ -182,11 +184,12 @@ export function quoteStep(
     ...(step.authorRequest !== undefined && { authorRequest: step.authorRequest }),
   }
   const checkpoint = slot.definition.checkpoint ?? 'required'
-  const requestDigest = canonicalDigest([edit, request, materials, ceiling, checkpoint])
+  const requestDigest = canonicalDigest([edit, request, materials, ceiling, checkpoint, ...(route ? [route] : [])])
   const id = brandString<QuoteId>(requestDigest)
   const quote: Quote = deepFreeze(structuredClone({
     id,
     step: edit,
+    ...(route && { route }),
     checkpoint,
     requestDigest,
     materials,

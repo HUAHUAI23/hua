@@ -244,6 +244,8 @@ export type Material = BasisRef & (
 
 /** 费用上限、版本和写入目标均受请求摘要约束。 */
 export interface Quote {
+  /** 实际计价与派发模型，fallback 表示指定模型未在本机配置。 */
+  readonly route?: { readonly provider: string; readonly model: string; readonly mode: 'step' | 'work' | 'fallback' }
   readonly id: QuoteId
   readonly step: Step
   readonly checkpoint?: StepDefinition['checkpoint']

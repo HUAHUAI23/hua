@@ -305,7 +305,9 @@ function register(ctx: Context): void {
         let snapshot: ReturnType<typeof estimate>
         try {
           const access = binding(ctx, exec)
-          await withAccess(access, () => ctx.playbooks.prepareModel?.(access.scope), undefined,
+          await withAccess(access, () => ctx.playbooks.prepareModel?.(access.scope, {
+            scriptId: brandString<ScriptId>(args.scriptId), ...focus(args.position),
+          }), undefined,
             exec.agent ? { owner: exec.agent } : undefined)
           exec.signal.throwIfAborted()
           snapshot = estimate(ctx, args, exec)
@@ -330,6 +332,8 @@ function register(ctx: Context): void {
         })
         if (result.state === 'running' || result.state === 'queued') exec.concludeTurn()
         return Promise.resolve({
+          ...(quote.route && { model: { provider: quote.route.provider, model: quote.route.model },
+            ...(quote.route.mode === 'fallback' && { warning: '指定模型在本机不可用，已跟随作品模型。' }) }),
           ...running(result), scope: access.scope, canvasId: access.canvasId,
           ...(quote.ceiling.currency !== 'UNPRICED' && { estimate: { amount: quote.ceiling.amount, currency: quote.ceiling.currency } }),
         })

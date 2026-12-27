@@ -18,7 +18,7 @@ import { applyStoredCandidate, recoverStoredApplications, type ChainApplicationH
 import { compileDraft } from './chains/shots-compile/chain.ts'
 import type { Chains, PlaybookRunId } from './contract.ts'
 import { ChainError } from './errors.ts'
-import type { ChainPreview, ChainSpend, PlaybookChainHost } from './host.ts'
+import type { ChainPreview, ChainSpend, PlaybookChainBinding, PlaybookChainHost } from './host.ts'
 import { extractionContext, resolveContext, type ChainInputServices } from './input.ts'
 import { localChains } from './local.ts'
 import { prepareScreenplayQuote, type ChainLimits, type ChainPrice, type ChainPricing } from './quote.ts'
@@ -192,8 +192,8 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
     }
   }
   const modelLimits = { maxInputTokens: spendConfig.maxInputTokens, maxOutputTokens: spendConfig.maxTokens }
-  function screenplaySelection(session: Session, owner?: Agent) {
-    const current = () => (owner ?? ctx.get('agents')?.get(session.id))?.model.current()
+  function screenplaySelection(session: Session, owner?: Agent, stepModel?: PlaybookChainBinding['stepModel']) {
+    const current = () => stepModel ?? (owner ?? ctx.get('agents')?.get(session.id))?.model.current()
       ?? session.requestHeader()?.config
     const selected = current()
     const explicit = spendConfig.routes.find(row => row.provider === selected?.provider && row.model === selected.model)
@@ -201,8 +201,8 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
     return { current, selected, explicit }
   }
 
-  function selectScreenplayRoute(session: Session, owner?: Agent) {
-    const { current, selected, explicit } = screenplaySelection(session, owner)
+  function selectScreenplayRoute(session: Session, owner?: Agent, stepModel?: PlaybookChainBinding['stepModel']) {
+    const { current, selected, explicit } = screenplaySelection(session, owner, stepModel)
     const promptPacks = ctx.get('promptPacks')
     let provider: string
     let modelId: string
@@ -269,8 +269,8 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
     return { provider, modelId, limits, pricing, model, promptPacks, current }
   }
   const playbookChains: PlaybookChainHost = {
-    async prepareModel(session, owner) {
-      const { selected, explicit } = screenplaySelection(session, owner)
+    async prepareModel(session, owner, stepModel) {
+      const { selected, explicit } = screenplaySelection(session, owner, stepModel)
       if (explicit) return
       try {
         await resolveChatModelRuntime(ctx, selected, modelLimits)
@@ -278,9 +278,9 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
         throw new ChainError('HUA_CHAIN_ESTIMATE_UNAVAILABLE', { cause })
       }
     },
-    estimate(request, session, owner) {
+    estimate(request, session, owner, stepModel) {
       authorize(ctx, request, session.id)
-      const { limits, pricing, model, promptPacks } = selectScreenplayRoute(session, owner)
+      const { limits, pricing, model, promptPacks } = selectScreenplayRoute(session, owner, stepModel)
       return prepareScreenplayQuote({ request, initiator: { author: 'person' } }, {
         ...pricing,
         session,
@@ -291,7 +291,7 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
         services: { ...readers, promptPacks, chains },
       }).estimate
     },
-    run(playbookRunId, request, { session, initiator, owner, toolCall }) {
+    run(playbookRunId, request, { session, initiator, owner, toolCall, stepModel }) {
       authorize(ctx, request, session.id)
       const prior = store.findByKey(request.scope, request.idempotencyKey)
       if (prior) {
@@ -306,7 +306,7 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
       if (!llm || !sessions || !connections || !ctx.get('huaUsage')) {
         throw new ChainError('HUA_CHAIN_MODEL_UNAVAILABLE')
       }
-      const { provider, modelId, limits, pricing, model, promptPacks, current } = selectScreenplayRoute(session, owner)
+      const { provider, modelId, limits, pricing, model, promptPacks, current } = selectScreenplayRoute(session, owner, stepModel)
       const source = connections.sourceFor('llm')
       const { context } = resolveContext(request, { ...readers, chains })
       const basis = { contextHash: fingerprint(context) }

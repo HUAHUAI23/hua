@@ -14,7 +14,7 @@ export interface Playbooks {
   /** 只列出已注册且可枚举的对话模型。 */
   listModels?(scope: DocumentScope): Promise<readonly WritingModel[]>
   /** 动态模型路由在同步校验写作材料之前读取模型能力。 */
-  prepareModel?(scope: DocumentScope): Promise<void>
+  prepareModel?(scope: DocumentScope, step: Position & Pick<Step, 'scriptId'>): Promise<void>
   /**
    * @param scope - 项目或独立画布。
    * @param page - 可选的分页条件。
