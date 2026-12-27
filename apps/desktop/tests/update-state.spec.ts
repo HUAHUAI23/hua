@@ -77,3 +77,14 @@ it('keeps a newer handoff and discards it on an unrelated manual upgrade', async
   expect(await state.beginStartup('4.0.0')).toEqual({ kind: 'normal' })
   expect((await state.read()).installation).toBeUndefined()
 })
+
+it('prompts once per version and local day across restarts and channel changes', async () => {
+  const today = new Date(2026, 11, 27, 23, 59)
+  const first = new UpdateState(dir)
+  const second = new UpdateState(dir)
+  const claims = await Promise.all([first.claimPrompt('1.1.0', today), second.claimPrompt('1.1.0', today)])
+  expect(claims.sort()).toEqual([false, true])
+  expect(await first.claimPrompt('1.2.0', today)).toBe(true)
+  expect(await second.claimPrompt('1.1.0', today)).toBe(false)
+  expect(await second.claimPrompt('1.1.0', new Date(2026, 11, 28))).toBe(true)
+})

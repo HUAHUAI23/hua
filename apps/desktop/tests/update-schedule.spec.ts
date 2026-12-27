@@ -126,6 +126,18 @@ describe('ordinary update polling', () => {
     expect(f.checkForUpdates).toHaveBeenCalledTimes(2)
   })
 
+  it('checks once on overdue resume when the monotonic clock paused during sleep', async () => {
+    const f = fixture()
+    f.schedule.start()
+    vi.setSystemTime(Date.now() + 29_999)
+    await f.schedule.resume()
+    expect(f.checkForUpdates).not.toHaveBeenCalled()
+    vi.setSystemTime(Date.now() + 1)
+    await f.schedule.resume()
+    await f.schedule.resume()
+    expect(f.checkForUpdates).toHaveBeenCalledOnce()
+  })
+
   it('ignores wall-clock changes and lets policy arrival bypass the automatic deadline silently', async () => {
     const f = fixture()
     await f.schedule.check()
@@ -287,9 +299,9 @@ describe('ordinary update polling disposal', () => {
 
 describe('ordinary update polling configuration', () => {
   it('resolves defaults and supports an explicit interval longer than the default backoff cap', () => {
-    expect(resolveDesktopUpdateScheduleConfig({})).toEqual({ intervalMs: 600_000, maxBackoffMs: 21_600_000, jitter: 0.2 })
+    expect(resolveDesktopUpdateScheduleConfig({})).toEqual({ intervalMs: 21_600_000, maxBackoffMs: 21_600_000, jitter: 0 })
     expect(resolveDesktopUpdateScheduleConfig({ DSH_DESKTOP_UPDATE_CHECK_INTERVAL_MS: '28800000' }))
-      .toEqual({ intervalMs: 28_800_000, maxBackoffMs: 28_800_000, jitter: 0.2 })
+      .toEqual({ intervalMs: 28_800_000, maxBackoffMs: 28_800_000, jitter: 0 })
   })
 
   it.each([

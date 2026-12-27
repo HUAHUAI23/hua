@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url'
 import { app, BrowserWindow, nativeTheme, protocol } from 'electron'
 import { DesktopUpdateDialog } from '../../lib/types/update-dialog.js'
 import { DesktopBackgroundNotice } from '../../lib/types/background-notice.js'
-import { desktopUpdateReadyConfirmation, resolveDesktopLocale } from '../../lib/types/locale.js'
+import { optionalRestartPrompt } from '../../lib/types/optional-update.js'
+import { resolveDesktopLocale } from '../../lib/types/locale.js'
 
 async function rendered(window) {
   await window.webContents.executeJavaScript(`new Promise((resolve, reject) => {
@@ -42,13 +43,8 @@ export async function qualifyUpdateDialogs(root, fixture) {
     await f.coordinator.download(available.version)
     assert.equal(f.installations.length, 0)
     for (const active of [false, true]) {
-      const ready = desktopUpdateReadyConfirmation(messages, available.version, process.platform)
-      const options = {
-        title: messages.updateTitle,
-        message: active ? messages.updateActiveTasks : ready.message,
-        detail: active ? messages.updateWaiting : ready.detail,
-        buttons: active ? [messages.updateAfterTasks, messages.updateLater] : [messages.installAndRestart], cancelId: 1,
-      }
+      const options = optionalRestartPrompt(messages, available.version, process.platform,
+        active ? [{ kind: 'generation', count: 2 }, { kind: 'payment', count: 1 }] : [])
       f.restart(async () => (await dialogs.show(parent, options)).response === 0 && !active)
       const created = once(app, 'web-contents-created', { signal: AbortSignal.timeout(10_000) })
       const pending = f.coordinator.install(available.version)
