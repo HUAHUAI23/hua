@@ -115,6 +115,8 @@ interface AgentHistory {
 interface CanvasRoom {
   readonly doc: Y.Doc
   readonly calls: Map<string, AgentHistory>
+  readonly receipts: Map<number, AgentHistory>
+  readonly restoredSeq: number
   readonly clients: Map<string, Y.UndoManager>
   readonly plans: Map<string, { readonly origin: PlanOrigin; readonly manager: Y.UndoManager }>
   lastTextEdit?: CanvasChange
@@ -384,27 +386,29 @@ export class CanvasRemoteController extends TypertRemoteService {
   /** Query the Host-owned undo state for one recorded Agent call.
    * @param target - target canvas.
    * @param callId - recorded Agent tool call ID.
+   * @param seq - canvas sequence from the tool result.
    * @returns the Host's current undo state.
    */
   @Remote('canUndoAgentCall')
-  canUndoAgentCall(target: CanvasTarget, callId: string): AgentUndoStatus {
-    return this.ctx.canvas.canUndoAgentCall(historyTarget(target), callId)
+  canUndoAgentCall(target: CanvasTarget, callId: string, seq: number): AgentUndoStatus {
+    return this.ctx.canvas.canUndoAgentCall(historyTarget(target), callId, historySequence(seq))
   }
 
   /** Undo only the origin group authorized for one recorded Agent call.
    * @param target - target canvas.
    * @param callId - recorded Agent tool call ID.
+   * @param seq - canvas sequence from the tool result.
    * @returns `undone` or the current state that prevents an undo.
    */
   @Remote('undoAgentCall')
-  undoAgentCall(target: CanvasTarget, callId: string): AgentUndoStatus {
-    return this.ctx.canvas.undoAgentCall(historyTarget(target), callId)
+  undoAgentCall(target: CanvasTarget, callId: string, seq: number): AgentUndoStatus {
+    return this.ctx.canvas.undoAgentCall(historyTarget(target), callId, historySequence(seq))
   }
 
-  /** Restore a previously undone call from the bound Session. */
+  /** Restore the recorded call identified by its write sequence. */
   @Remote('redoAgentCall')
-  redoAgentCall(target: CanvasTarget, callId: string): AgentUndoStatus {
-    return this.ctx.canvas.redoAgentCall(historyTarget(target), callId)
+  redoAgentCall(target: CanvasTarget, callId: string, seq: number): AgentUndoStatus {
+    return this.ctx.canvas.redoAgentCall(historyTarget(target), callId, historySequence(seq))
   }
 
   /** Send one durable update at a time until the receiver needs a fresh snapshot. */
@@ -522,18 +526,18 @@ export class CanvasServiceController extends Service implements CanvasService {
     this.provider.redo(id, scope)
   }
 
-  redoAgentCall(id: CanvasId, callId: AgentCallId): AgentUndoStatus {
-    return this.provider.redoAgentCall(id, callId)
+  redoAgentCall(id: CanvasId, callId: AgentCallId, seq?: number): AgentUndoStatus {
+    return this.provider.redoAgentCall(id, callId, seq)
   }
 
   /** Reports the current authorization state for one Agent call. */
-  canUndoAgentCall(id: CanvasId, callId: AgentCallId): AgentUndoStatus {
-    return this.provider.canUndoAgentCall(id, callId)
+  canUndoAgentCall(id: CanvasId, callId: AgentCallId, seq?: number): AgentUndoStatus {
+    return this.provider.canUndoAgentCall(id, callId, seq)
   }
 
   /** Applies the undo item authorized for one Agent call. */
-  undoAgentCall(id: CanvasId, callId: AgentCallId): AgentUndoStatus {
-    return this.provider.undoAgentCall(id, callId)
+  undoAgentCall(id: CanvasId, callId: AgentCallId, seq?: number): AgentUndoStatus {
+    return this.provider.undoAgentCall(id, callId, seq)
   }
 
   /** Returns a stable fingerprint of the current canvas content. */
@@ -556,6 +560,11 @@ export class CanvasServiceController extends Service implements CanvasService {
   insertPlan(id: CanvasId, input: InsertPlanInput, origin: PlanOrigin): InsertPlanResult {
     return this.provider.insertPlan(id, input, origin)
   }
+}
+
+function historySequence(seq: number): number {
+  if (!Number.isSafeInteger(seq) || seq < 1) throw invalidOperation('Invalid canvas write sequence')
+  return seq
 }
 
 function historyTarget(target: CanvasTarget): CanvasId {
@@ -617,18 +626,18 @@ export class CanvasYjsService extends Service implements CanvasYjsProvider {
     this.provider.redo(id, scope)
   }
 
-  redoAgentCall(id: CanvasId, callId: AgentCallId): AgentUndoStatus {
-    return this.provider.redoAgentCall(id, callId)
+  redoAgentCall(id: CanvasId, callId: AgentCallId, seq?: number): AgentUndoStatus {
+    return this.provider.redoAgentCall(id, callId, seq)
   }
 
   /** Reports the current authorization state for one Agent call. */
-  canUndoAgentCall(id: CanvasId, callId: AgentCallId): AgentUndoStatus {
-    return this.provider.canUndoAgentCall(id, callId)
+  canUndoAgentCall(id: CanvasId, callId: AgentCallId, seq?: number): AgentUndoStatus {
+    return this.provider.canUndoAgentCall(id, callId, seq)
   }
 
   /** Applies the undo item authorized for one Agent call. */
-  undoAgentCall(id: CanvasId, callId: AgentCallId): AgentUndoStatus {
-    return this.provider.undoAgentCall(id, callId)
+  undoAgentCall(id: CanvasId, callId: AgentCallId, seq?: number): AgentUndoStatus {
+    return this.provider.undoAgentCall(id, callId, seq)
   }
 
   /** Returns a stable fingerprint of the current canvas content. */
@@ -825,16 +834,29 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
   }
 
   /** Returns the status of a live Agent undo group or its durable expired state. */
-  canUndoAgentCall(id: CanvasId, callId: AgentCallId): AgentUndoStatus {
-    const sessionId = this.get(id).sessionId
-    if (!sessionId) return 'unknown-call'
-    const history = this.getRoom(id).calls.get(JSON.stringify([sessionId, callId]))
-    if (history?.origin.sessionId === sessionId) return history.status
+  canUndoAgentCall(id: CanvasId, callId: AgentCallId, seq?: number): AgentUndoStatus {
+    const history = this.agentHistory(id, callId, seq)
+    return typeof history === 'string' ? history : history.status
+  }
+
+  private agentHistory(id: CanvasId, callId: AgentCallId, seq?: number): AgentHistory | 'unknown-call' | 'history-cleared' {
+    this.get(id)
+    const room = this.getRoom(id)
+    if (seq !== undefined) {
+      const history = room.receipts.get(seq)
+      if (history) return history.origin.callId === callId ? history : 'unknown-call'
+      if (seq > room.restoredSeq || seq < 1) return 'unknown-call'
+    }
     try {
-      const row = this.#database.read(session => session.get(
-        'SELECT call_id FROM canvas_agent_calls WHERE canvas_id = ? AND session_id = ? AND call_id = ?', [id, sessionId, callId],
+      const rows = this.#database.read(db => db.all(
+        'SELECT session_id FROM canvas_agent_calls WHERE canvas_id = ? AND call_id = ? LIMIT 2', [id, callId],
       ))
-      return row ? 'history-cleared' : 'unknown-call'
+      const [record] = rows
+      if (!record) return 'unknown-call'
+      // Compaction can remove old receipts. Never match a replayed card to a newer live group.
+      if (seq !== undefined) return 'history-cleared'
+      if (rows.length !== 1) return 'unknown-call'
+      return room.calls.get(JSON.stringify([record.session_id, callId])) ?? 'history-cleared'
     } catch (error) {
       throw storageError('Canvas Agent undo history could not be read', error)
     }
@@ -848,17 +870,19 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     this.applyHistory(id, scope, 'redo')
   }
 
-  undoAgentCall(id: CanvasId, callId: AgentCallId): AgentUndoStatus {
-    return this.applyAgentHistory(id, callId, 'undo')
+  undoAgentCall(id: CanvasId, callId: AgentCallId, seq?: number): AgentUndoStatus {
+    return this.applyAgentHistory(id, this.agentHistory(id, callId, seq), 'undo')
   }
 
-  redoAgentCall(id: CanvasId, callId: AgentCallId): AgentUndoStatus {
-    return this.applyAgentHistory(id, callId, 'redo')
+  redoAgentCall(id: CanvasId, callId: AgentCallId, seq?: number): AgentUndoStatus {
+    return this.applyAgentHistory(id, this.agentHistory(id, callId, seq), 'redo')
   }
 
   private applyHistory(id: CanvasId, scope: UndoScope, action: 'undo' | 'redo'): void {
     if (scope.author === 'agent') {
-      if (this.get(id).sessionId === scope.sessionId) this.applyAgentHistory(id, scope.callId, action)
+      this.get(id)
+      const history = this.getRoom(id).calls.get(JSON.stringify([scope.sessionId, scope.callId]))
+      if (history) this.applyAgentHistory(id, history, action)
       return
     }
     const room = this.getRoom(id)
@@ -875,12 +899,11 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     }
   }
 
-  private applyAgentHistory(id: CanvasId, callId: AgentCallId, action: 'undo' | 'redo'): AgentUndoStatus {
-    const status = this.canUndoAgentCall(id, callId)
-    if (status !== (action === 'undo' ? 'available' : 'already-undone')) return status
+  private applyAgentHistory(id: CanvasId, history: AgentHistory | 'unknown-call' | 'history-cleared', action: 'undo' | 'redo'): AgentUndoStatus {
+    if (typeof history === 'string') return history
+    if (history.status !== (action === 'undo' ? 'available' : 'already-undone')) return history.status
+    if (!history.manager) return 'history-cleared'
     const room = this.getRoom(id)
-    const history = room.calls.get(JSON.stringify([this.get(id).sessionId, callId]))
-    if (!history?.manager) return 'history-cleared'
     if (!this.commitHistory(id, room, history.origin, history.manager, action)) {
       supersede(history)
       return 'superseded'
@@ -1038,16 +1061,18 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     let token: CanvasOrigin = canonicalOrigin
     if (agent) {
       const key = JSON.stringify([agent.sessionId, agent.callId])
-      const existing = room.calls.get(key)
+      let existing = room.calls.get(key)
       if (!existing) {
         manager = new Y.UndoManager(room.doc, { trackedOrigins: new Set([agent]), captureTimeout: 0 })
-        room.calls.set(key, { origin: agent, changes: [...changes], manager, status: 'available' })
+        existing = { origin: agent, changes: [...changes], manager, status: 'available' }
+        room.calls.set(key, existing)
       } else if (existing.manager) {
         manager = existing.manager
         existing.status = 'available'
         token = existing.origin
         existing.changes.push(...changes)
       }
+      room.receipts.set(seq, existing)
     } else if (canonicalOrigin.author === 'plan') {
       const existing = room.plans.get(canonicalOrigin.planRunId)
       if (existing) {
@@ -1311,7 +1336,7 @@ function persistPlanChanges(session: SqliteSession, id: CanvasId, changes: reado
 }
 
 function createRoom(doc: Y.Doc, seq: number, lastActivityAt: number, plan = new Map<string, PlanProjectionRecord>()): CanvasRoom {
-  return { doc, seq, lastActivityAt, calls: new Map(), clients: new Map(), plans: new Map(), writeVersions: new Map(), plan }
+  return { doc, seq, lastActivityAt, restoredSeq: seq, receipts: new Map(), calls: new Map(), clients: new Map(), plans: new Map(), writeVersions: new Map(), plan }
 }
 
 function cloneDocument(doc: Y.Doc): Y.Doc {

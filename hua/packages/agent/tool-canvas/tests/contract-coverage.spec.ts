@@ -1,7 +1,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { ToolCallId } from '@deepseek-ai/dsh-llm'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as kit from '@hua/agent-kit'
 import type { CanvasOp } from '@hua/canvas'
@@ -16,7 +16,7 @@ import {
 } from '@hua/contracts'
 import { openTestDatabase } from '@hua/db'
 import * as generation from '@hua/generation'
-import { newGenTaskId, newMediaObjectId, newNodeId, uuidv7 } from '@hua/ids'
+import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId, uuidv7 } from '@hua/ids'
 import { GOOGLE_GENAI_MODEL_SPECS, VOLCENGINE_ARK_MODEL_SPECS } from '@hua/model-catalog'
 import { assert, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { z } from 'zod'
@@ -85,7 +85,7 @@ function assertContractCoverage(
   }
 }
 
-async function createCanvasToolHost(sessionName = 'canvas-contract-session') {
+async function createCanvasToolHost(sessionName = 'canvas-contract-session', bind = true) {
   const ctx = new Context()
   const { database, cleanup } = openTestDatabase()
   onTestFinished(async () => {
@@ -114,7 +114,7 @@ async function createCanvasToolHost(sessionName = 'canvas-contract-session') {
   const agent = await harness.create(SessionId(sessionName))
   await agent.ctx.plugin(toolCanvas)
   const canvasMeta = ctx.canvas.create({ title: '契约覆盖画布' })
-  ctx.canvas.bindSession(canvasMeta.id, agent.session.id)
+  if (bind) ctx.canvas.bindSession(canvasMeta.id, agent.session.id)
 
   let callCounter = 0
   const call = (name: string, args: Record<string, unknown>, customCallId?: string) => {
@@ -129,7 +129,7 @@ async function createCanvasToolHost(sessionName = 'canvas-contract-session') {
     })
   }
 
-  return { ctx, agent, canvasId: canvasMeta.id, call }
+  return { ctx, harness, agent, canvasId: canvasMeta.id, call }
 }
 
 describe('contract derivation & full operation/field coverage gate', () => {
@@ -835,4 +835,115 @@ it('binds generation prompts before applying a batch or patch and rejects ambigu
   expect(read().find(n => n.id === nodeId)?.data).toMatchObject({ prompt: '离开@scene_1' })
   expect((await update('@旧港口（场景）')).isError).toBe(false)
   expect(read().find(n => n.id === nodeId)?.data).toMatchObject({ prompt: '@scene_2' })
+})
+
+describe('会话操作画布', () => {
+  it('无操作画布时读取返回空节点和连线，不建图也不记录选择', async () => {
+    const { ctx, agent, call } = await createCanvasToolHost('empty-read', false)
+    const before = ctx.canvas.list()
+    const result = await call('canvas_read', {})
+    expect(result).toMatchObject({ isError: false, value: { totalNodes: 0, returnedNodes: 0, edgeCount: 0, nodes: [], edges: [] } })
+    expect(result.value).not.toHaveProperty('canvasId')
+    expect(ctx.canvas.list()).toEqual(before)
+    expect(ctx.canvasSelection.current(ctx.canvas, agent.session)).toBeUndefined()
+  })
+
+  it('列目录不建图，首次并发操作按对话主题建一张，重启后从日志恢复选择', async () => {
+    const { ctx, agent, call, canvasId } = await createCanvasToolHost('unbound-chat', false)
+    const { session } = agent
+    session.append('user/message', createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '画一只猫' }] }), { surfaceOp: 'append' })
+    expect(await call('list_canvases', {})).toMatchObject({ value: [{ canvasId, current: false }] })
+    expect(ctx.canvas.list()).toHaveLength(1)
+    const results = await Promise.all([call('canvas_read', {}), call('canvas_add_nodes', { nodes: [{ title: '猫', text: '小猫' }] }, 'cat')])
+    for (const result of results) expect(result.isError).toBeFalsy()
+    const id = ctx.sessionProjections.snapshot(session).values.huaCanvas
+    assert(id)
+    expect(ctx.canvas.get(id).title).toBe('画一只猫')
+    expect(ctx.canvas.read(id).nodes).toHaveLength(1)
+    expect(ctx.canvas.canvasForSession(session.id)).toBeUndefined()
+    const seq = ctx.canvas.read(id).seq
+    expect(ctx.canvas.undoAgentCall(id, 'cat', seq)).toBe('undone')
+    expect(ctx.canvas.read(id).nodes).toHaveLength(0)
+    expect(ctx.canvas.redoAgentCall(id, 'cat', seq)).toBe('available')
+    expect(ctx.canvas.read(id).nodes).toHaveLength(1)
+    const checkpoint = ctx.sessionProjections.checkpoint(session)
+    expect(await call('open_canvas', { canvasId })).toMatchObject({ value: { canvasId, current: true } })
+    const events = await session.readEvents()
+    expect(events.filter(e => e.type === 'hua/canvas-selected')).toMatchObject([
+      { ignorable: true, data: { source: 'automatic', canvasId: id } },
+      { ignorable: true, data: { source: 'open', canvasId } },
+    ])
+    const fresh = new Context()
+    onTestFinished(() => fresh.fiber.dispose())
+    await mountAgentLoopTestDependencies(fresh)
+    await fresh.plugin(kit)
+    await mountAgentLoopTestHarness(fresh)
+    const data = await fresh.sessionData.create(session.id, {}, { seed: structuredClone(events) })
+    const { agent: restored } = await fresh.agents.createFromData(data, { mode: 'restore' })
+    expect(fresh.canvasSelection.current(ctx.canvas, restored.session)).toBe(canvasId)
+    const saved = checkpoint.huaCanvas
+    assert.isDefined(saved)
+    for (const rows of [{}, checkpoint, { ...checkpoint, huaCanvas: { ...saved, ver: 99 } }]) {
+      const { snapshot } = fresh.sessionProjections.restore(rows, events, SessionLogOffset(0), session.header, session.inheritedEventCount)
+      expect(snapshot.values.huaCanvas).toBe(canvasId)
+    }
+    expect(ctx.canvas.list()).toHaveLength(2)
+  })
+
+  it('同名调用按卡片的写入序号撤销和重做，不借用主会话', async () => {
+    const { ctx, call, canvasId, harness } = await createCanvasToolHost()
+    const other = await harness.create(SessionId('other-chat'))
+    await other.ctx.plugin(toolCanvas)
+    ctx.canvasSelection.select(ctx.canvas, other.session, canvasId, 'open')
+    const name = 'canvas_add_nodes'
+    const callId = ToolCallId('same')
+    const args = (title: string) => ({ nodes: [{ title, text: title }] })
+    expect(await call(name, args('A'), callId)).toMatchObject({ value: { seq: 1 } })
+    const result = await executeModelToolFixture(ctx, {
+      agent: other, name, callId, arguments: args('B'), signal: new AbortController().signal,
+    })
+    expect(result).toMatchObject({ value: { seq: 2 } })
+    const titles = () => ctx.canvas.read(canvasId).nodes.map(node => node.data.title).sort()
+    expect(ctx.canvas.undoAgentCall(canvasId, callId)).toBe('unknown-call')
+    expect(ctx.canvas.undoAgentCall(canvasId, callId, 2)).toBe('undone')
+    expect(titles()).toEqual(['A'])
+    expect(ctx.canvas.redoAgentCall(canvasId, callId, 2)).toBe('available')
+    expect(titles()).toEqual(['A', 'B'])
+    expect(ctx.canvas.undoAgentCall(canvasId, callId, 1)).toBe('undone')
+    expect(titles()).toEqual(['B'])
+    expect(ctx.canvas.redoAgentCall(canvasId, callId, 1)).toBe('available')
+    expect(titles()).toEqual(['A', 'B'])
+  })
+
+  it('两会话编辑同一张画布，保留主会话及各自的撤销来源，失效选择不能回写主画布', async () => {
+    const { ctx, agent, call, canvasId, harness } = await createCanvasToolHost()
+    const other = await harness.create(SessionId('second-chat'))
+    await other.ctx.plugin(toolCanvas)
+    const invoke = (name: string, args: Record<string, unknown>) => executeModelToolFixture(ctx, {
+      agent: other, name, arguments: args, signal: new AbortController().signal, callId: ToolCallId(name),
+    })
+    expect(await invoke('open_canvas', { canvasId })).toMatchObject({ value: { canvasId } })
+    const args = { nodes: [{ title: '镜头', text: '黄昏' }] }
+    await Promise.all([call('canvas_add_nodes', args, 'first'), invoke('canvas_add_nodes', args)])
+    expect(ctx.canvas.get(canvasId).sessionId).toBe(agent.session.id)
+    expect(ctx.canvas.read(canvasId).nodes).toHaveLength(2)
+    expect(ctx.canvas.describeChanges(canvasId, 0).map(change => change.origin)).toEqual(expect.arrayContaining([
+      { author: 'agent', sessionId: agent.session.id, callId: 'first' },
+      { author: 'agent', sessionId: other.session.id, callId: 'canvas_add_nodes' },
+    ]))
+    const otherSeq = ctx.canvas.describeChanges(canvasId, 0).find(change =>
+      change.origin.author === 'agent' && change.origin.sessionId === other.session.id)?.seq
+    assert.isDefined(otherSeq)
+    expect(ctx.canvas.undoAgentCall(canvasId, 'canvas_add_nodes', otherSeq)).toBe('undone')
+    expect(ctx.canvas.read(canvasId).nodes).toHaveLength(1)
+    expect(ctx.canvas.redoAgentCall(canvasId, 'canvas_add_nodes', otherSeq)).toBe('available')
+    agent.session.append('hua/canvas-selected', { sessionId: agent.session.id, canvasId: newCanvasId(), source: 'open' }, { ignorable: true })
+    const missing = await call('canvas_add_nodes', args)
+    assert(missing.isError)
+    expect(missing.error.message).toContain('list_canvases')
+    expect(ctx.canvas.read(canvasId).nodes).toHaveLength(2)
+    expect(await call('create_canvas', { title: '雨夜' })).toMatchObject({ value: { title: '雨夜', current: true } })
+    expect(ctx.canvasSelection.current(ctx.canvas, other.session)).toBe(canvasId)
+    expect(ctx.canvas.canvasForSession(agent.session.id)).toBe(canvasId)
+  })
 })

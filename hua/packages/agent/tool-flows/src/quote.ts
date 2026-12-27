@@ -18,9 +18,9 @@ class InputError extends ToolArgsError {
 
 /** 从调用会话确定画布，不允许模型指定其他画布。 */
 export function binding(ctx: Context, exec: ToolExecution) {
-  const sessionId = exec.agent?.session.id
-  const canvasId = sessionId && ctx.canvas.canvasForSession(sessionId)
-  if (!sessionId || !canvasId) throw new InputError('HUA_CANVAS_NOT_BOUND', '请在绑定画布的会话中调用。')
+  if (!exec.agent) throw new InputError('HUA_CANVAS_AGENT_REQUIRED', '请在对话中调用。')
+  const sessionId = exec.agent.session.id
+  const canvasId = ctx.canvasSelection.target(ctx.canvas, exec.agent.session, exec)
   return { sessionId, canvasId }
 }
 

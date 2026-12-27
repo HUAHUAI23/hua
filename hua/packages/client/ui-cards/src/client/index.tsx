@@ -86,9 +86,9 @@ export const inject = ['slots', 'locale', 'remote', 'remote.canvas']
 interface Actions extends ChainActions, TaskCardActions, FlowRunCardActions, AssetCardActions, DocumentCardActions {
   openPlaybook(target: PlaybookNavigateTarget): void
   openModelPrice: (modelKey: string) => void
-  canUndo(canvasId: CanvasId, callId: string): Promise<RemoteResult<AgentUndoStatus>>
-  undo(canvasId: CanvasId, callId: string): Promise<RemoteResult<AgentUndoStatus>>
-  redo(canvasId: CanvasId, callId: string): Promise<RemoteResult<AgentUndoStatus>>
+  canUndo(canvasId: CanvasId, callId: string, seq: number): Promise<RemoteResult<AgentUndoStatus>>
+  undo(canvasId: CanvasId, callId: string, seq: number): Promise<RemoteResult<AgentUndoStatus>>
+  redo(canvasId: CanvasId, callId: string, seq: number): Promise<RemoteResult<AgentUndoStatus>>
   subscribe(canvasId: CanvasId, refresh: () => void): () => void
 }
 
@@ -274,7 +274,7 @@ function CanvasCard({ meta, title, t, actions, callId }: CardProps) {
       }).join(' · '))}
     {added && meta.sectionNodeId && row(meta.sectionNodeId, t('episodeSection'), t('sectionHint'))}
     {failure}
-    <CallHistory canvasId={meta.canvasId} callId={callId} t={t} actions={actions} />
+    <CallHistory canvasId={meta.canvasId} seq={meta.seq} callId={callId} t={t} actions={actions} />
   </section>
 }
 
@@ -283,7 +283,7 @@ const reasons = {
   'already-undone': 'alreadyUndone', undone: 'alreadyUndone', failed: 'undoFailed',
 } as const
 
-function CallHistory({ canvasId, callId, t, actions }: Omit<CardProps, 'meta' | 'title'> & { canvasId: CanvasId }) {
+function CallHistory({ canvasId, callId, seq, t, actions }: Omit<CardProps, 'meta' | 'title'> & { canvasId: CanvasId; seq: number }) {
   const [state, setState] = useState<AgentUndoStatus | 'loading' | 'failed'>('loading')
   const [busy, setBusy] = useState<'undo' | 'redo' | null>(null)
   const [retry, setRetry] = useState(0)
@@ -292,14 +292,14 @@ function CallHistory({ canvasId, callId, t, actions }: Omit<CardProps, 'meta' | 
     const refresh = () => {
       setState('loading')
       const current = ++generation.current
-      void actions.canUndo(canvasId, callId).then(result => {
+      void actions.canUndo(canvasId, callId, seq).then(result => {
         if (generation.current === current) setState(result.ok ? result.value : 'failed')
       }).catch(() => { if (generation.current === current) setState('failed') })
     }
     const unsubscribe = actions.subscribe(canvasId, refresh)
     refresh()
     return () => { generation.current++; unsubscribe() }
-  }, [actions, callId, canvasId, retry])
+  }, [actions, callId, canvasId, seq, retry])
   const action = state === 'undone' || state === 'already-undone' ? 'redo' : 'undo'
   const enabled = state === 'available' || action === 'redo'
   const submit = async () => {
@@ -307,7 +307,7 @@ function CallHistory({ canvasId, callId, t, actions }: Omit<CardProps, 'meta' | 
     const current = ++generation.current
     setBusy(action)
     try {
-      const result = await actions[action](canvasId, callId)
+      const result = await actions[action](canvasId, callId, seq)
       if (current === generation.current) setState(result.ok ? result.value : 'failed')
     } catch {
       if (current === generation.current) setState('failed')
@@ -359,9 +359,9 @@ function registerCards(ctx: Context): void {
     openModelPrice: modelKey => { ctx.emit('hua/models/open-price', modelKey) },
     tasks,
     flows,
-    canUndo: (canvasId, callId) => ctx.remote.canvas.canUndoAgentCall({ canvasId }, callId),
-    undo: (canvasId, callId) => ctx.remote.canvas.undoAgentCall({ canvasId }, callId),
-    redo: (canvasId, callId) => ctx.remote.canvas.redoAgentCall({ canvasId }, callId),
+    canUndo: (canvasId, callId, seq) => ctx.remote.canvas.canUndoAgentCall({ canvasId }, callId, seq),
+    undo: (canvasId, callId, seq) => ctx.remote.canvas.undoAgentCall({ canvasId }, callId, seq),
+    redo: (canvasId, callId, seq) => ctx.remote.canvas.redoAgentCall({ canvasId }, callId, seq),
     locate: async (canvasId, nodeId) => {
       const result = await ctx.remote.canvas.hasNode({ canvasId }, nodeId)
       if (!result.ok || !result.value) return false

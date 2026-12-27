@@ -45,7 +45,7 @@ function sameScope(a: ChainScope, b: ChainScope): boolean {
   return a.kind === b.kind && a.id === b.id
 }
 
-/** 每次调用都从当前绑定解析作用域，审批与资源授权由同一个 Host 服务执行。 */
+/** 工具卡片按运行记录授权，面板请求按主会话绑定授权。 */
 export class ChainsController extends TypertRemoteService {
   private readonly lifetime = new AbortController()
   private readonly canvas: Pick<CanvasService, 'canvasForSession' | 'get'>
@@ -56,17 +56,39 @@ export class ChainsController extends TypertRemoteService {
     ctx.effect(() => () => { this.lifetime.abort() }, 'chain watchers')
   }
 
-  private binding(sessionId: SessionId) {
+  private requireOwner(sessionId: SessionId) {
     const peer = this.ctx.invocation?.peer
     if (peer?.principal.kind !== 'owner' || peer.signal.aborted || typeof sessionId !== 'string' || !sessionId.trim()) {
       throw new ChainError('HUA_CHAIN_FORBIDDEN')
     }
+  }
+
+  private binding(sessionId: SessionId) {
+    this.requireOwner(sessionId)
     const canvasId = this.canvas.canvasForSession(sessionId)
     if (!canvasId) throw new ChainError('HUA_CHAIN_FORBIDDEN')
     const meta = this.canvas.get(canvasId)
     if (meta.id !== canvasId || meta.sessionId !== sessionId) throw new ChainError('HUA_CHAIN_FORBIDDEN')
     const scope: ChainScope = meta.projectId ? { kind: 'project', id: meta.projectId } : { kind: 'canvas', id: canvasId }
     return { scope, canvasId }
+  }
+
+  private card(sessionId: SessionId, runId: ChainRunId) {
+    this.requireOwner(sessionId)
+    if (!runIdSchema.safeParse(runId).success) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+    const card = this.ctx.chains.agentCard?.(sessionId, runId)
+    if (card) return card
+    const run = this.get(sessionId, runId)
+    return {
+      run,
+      outcome: () => this.ctx.chains.outcome(runId),
+      apply: (selection: Selection) => {
+        if (run.chain === 'shots_compile' && run.targetCanvasId !== this.binding(sessionId).canvasId) {
+          throw new ChainError('HUA_CHAIN_FORBIDDEN')
+        }
+        return this.ctx.chains.apply(runId, selection, { author: 'person' })
+      },
+    }
   }
 
   private request(sessionId: SessionId, input: RemoteChainRequest): ChainRequest {
@@ -130,25 +152,23 @@ export class ChainsController extends TypertRemoteService {
   /** @returns 当前用户确认的整份候选或单项资产回执。 */
   @Remote
   apply(sessionId: SessionId, runId: ChainRunId, selection: Selection): ApplyReceipt {
-    const run = this.get(sessionId, runId)
-    if (run.application !== 'direct' || (run.chain === 'shots_compile' && run.targetCanvasId !== this.binding(sessionId).canvasId)) {
-      throw new ChainError('HUA_CHAIN_FORBIDDEN')
-    }
+    const card = this.card(sessionId, runId)
+    if (card.run.application !== 'direct') throw new ChainError('HUA_CHAIN_FORBIDDEN')
     const parsed = selectionSchema.safeParse(selection)
     if (!parsed.success) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
-    return this.ctx.chains.apply(runId, parsed.data, { author: 'person' })
+    return card.apply(parsed.data)
   }
 
   /** @returns 初次连接、重连和新序号到达时补读的快照，慢消费者只保留最新一次刷新。 */
   @Remote({ mode: 'stream' })
   async *watch(sessionId: SessionId, runId: ChainRunId, signal: AbortSignal): AsyncIterable<ChainSnapshot> {
-    const { scope } = this.binding(sessionId)
+    let scope: ChainScope | undefined
     const stop = AbortSignal.any([signal, this.lifetime.signal])
     let seq = 0
     let next = Promise.withResolvers<void>()
     const wake = (): void => { next.resolve() }
     const refresh = (event: { scope: ChainScope; runId: ChainRunId; seq: number }): void => {
-      if (event.runId === runId && sameScope(event.scope, scope) && event.seq > seq) wake()
+      if (event.runId === runId && scope && sameScope(event.scope, scope) && event.seq > seq) wake()
     }
     const progress = this.ctx.on('hua/chains/progress', refresh)
     const settled = this.ctx.on('hua/chains/settled', refresh)
@@ -156,10 +176,12 @@ export class ChainsController extends TypertRemoteService {
     stop.addEventListener('abort', wake, { once: true })
     try {
       while (!stop.aborted) {
-        const run = this.get(sessionId, runId)
+        const card = this.card(sessionId, runId)
+        const { run } = card
+        scope = run.scope
         if (run.seq > seq) {
           seq = run.seq
-          const outcome = run.status === 'running' ? null : this.ctx.chains.outcome(runId) ?? null
+          const outcome = run.status === 'running' ? null : card.outcome() ?? null
           yield { run, outcome }
         }
         await next.promise

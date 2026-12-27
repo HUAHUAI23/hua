@@ -17,7 +17,7 @@ import {
 } from '@hua/generation'
 
 export const name = 'hua-tool-generate'
-export const inject = ['huaTools', 'canvas', 'generation', 'connections', 'genTasks', 'flows', 'mediaDerive', 'mediaStore']
+export const inject = ['huaTools', 'canvasSelection', 'canvas', 'generation', 'connections', 'genTasks', 'flows', 'mediaDerive', 'mediaStore']
 
 // agent-kit 允许可修正的参数错误穿过审批门控，其他估价异常一律拒绝。
 class NodeInputError extends ToolArgsError {
@@ -53,16 +53,15 @@ function approvalChanged() {
 }
 
 async function quote(ctx: Context, args: { nodeId: string }, exec: ToolExecution, approved?: Parameters<typeof price>[4]) {
-  const sessionId = exec.agent?.session.id
-  if (!sessionId) throw new NodeInputError('HUA_CANVAS_AGENT_REQUIRED', '请在绑定画布的会话中调用。')
+  if (!exec.agent) throw new NodeInputError('HUA_CANVAS_AGENT_REQUIRED', '请在对话中调用。')
+  const sessionId = exec.agent.session.id
   const parsed = NodeIdSchema.safeParse(args.nodeId)
   if (!parsed.success || Object.keys(args).length !== 1) {
     throw new ToolArgsError(['请只传入 canvas_read 返回的生图节点 nodeId。'])
   }
   const nodeId = parsed.data
   try {
-    const canvasId = ctx.canvas.canvasForSession(sessionId)
-    if (!canvasId) throw new NodeInputError('HUA_CANVAS_NOT_BOUND', '请先打开已绑定画布的会话。')
+    const canvasId = ctx.canvasSelection.target(ctx.canvas, exec.agent.session, exec)
     const snapshot = ctx.canvas.read(canvasId)
     const data = snapshot.nodes.find(node => node.id === nodeId)?.data
     if (!data) throw new NodeInputError('HUA_CANVAS_NODE_NOT_FOUND', '请用 canvas_read 确认生图节点仍然存在。')
@@ -76,7 +75,7 @@ async function quote(ctx: Context, args: { nodeId: string }, exec: ToolExecution
     return { sessionId, callId: exec.callId, canvasId, nodeId, digest: inputDigest(draft, validated, source), ...priced }
   } catch (error) {
     if (exec.signal.aborted) throw error
-    if (error instanceof NodeInputError) throw error
+    if (error instanceof ToolArgsError) throw error
     if (error instanceof CloudQuoteError || error instanceof InputMediaError) throw new NodeInputError(error.code, error.message)
     if (error instanceof CanvasError) {
       throw new NodeInputError(error.code, '请用 canvas_read 确认画布和生图节点仍然存在。')
@@ -126,14 +125,13 @@ function card(task: GenTask, modelName: string) {
 }
 
 async function quoteVideo(ctx: Context, args: { nodeId: string }, exec: ToolExecution, approved?: Parameters<typeof price>[4]) {
-  const sessionId = exec.agent?.session.id
-  if (!sessionId) throw new NodeInputError('HUA_CANVAS_AGENT_REQUIRED', '请在绑定画布的会话中调用。')
+  if (!exec.agent) throw new NodeInputError('HUA_CANVAS_AGENT_REQUIRED', '请在对话中调用。')
+  const sessionId = exec.agent.session.id
   const parsed = NodeIdSchema.safeParse(args.nodeId)
   if (!parsed.success || Object.keys(args).length !== 1) throw new ToolArgsError(['请只传入 canvas_read 返回的视频生成节点 nodeId。'])
   const nodeId = parsed.data
   try {
-    const canvasId = ctx.canvas.canvasForSession(sessionId)
-    if (!canvasId) throw new NodeInputError('HUA_CANVAS_NOT_BOUND', '请先打开已绑定画布的会话。')
+    const canvasId = ctx.canvasSelection.target(ctx.canvas, exec.agent.session, exec)
     const snapshot = ctx.canvas.read(canvasId)
     const data = snapshot.nodes.find(node => node.id === nodeId)?.data
     if (!data) throw new NodeInputError('HUA_CANVAS_NODE_NOT_FOUND', '请用 canvas_read 确认视频生成节点仍然存在。')
@@ -150,7 +148,7 @@ async function quoteVideo(ctx: Context, args: { nodeId: string }, exec: ToolExec
     return { sessionId, canvasId, nodeId, input, config: validated.config, ...await price(ctx, input.request.source, validated, exec, approved) }
   } catch (error) {
     exec.signal.throwIfAborted()
-    if (error instanceof NodeInputError) throw error
+    if (error instanceof ToolArgsError) throw error
     if (error instanceof CloudQuoteError || error instanceof InputMediaError) throw new NodeInputError(error.code, error.message)
     if (error instanceof CanvasError) throw new NodeInputError(error.code, '请用 canvas_read 确认画布和视频生成节点仍然存在。')
     if (error instanceof GenerationError || error instanceof FlowError) {
@@ -219,7 +217,7 @@ export function apply(ctx: Context): void {
         const current = quotes.get(exec)?.current
         if (!current) throw new HarnessError('无法确认审批信息，请重新估价。', 'HUA_GEN_ESTIMATE_UNAVAILABLE')
         return Promise.resolve({
-          target: current.nodeId, model: current.modelName, quotaSource: current.source,
+          canvasId: current.canvasId, target: current.nodeId, model: current.modelName, quotaSource: current.source,
           ...(current.spec && { spec: current.spec }),
           snapshot: { canvasId: current.canvasId, digest: current.digest },
         })
@@ -245,7 +243,7 @@ export function apply(ctx: Context): void {
       quotes.delete(exec)
       const current = previous && await quote(ctx, args, exec, previous)
       if (!current || !sameQuote(previous, current) || !await refreshBudget(exec, current.estimate)
-        || ctx.canvas.canvasForSession(previous.sessionId) !== previous.canvasId) {
+        || !ctx.canvas.read(previous.canvasId).nodes.some(node => node.id === previous.nodeId)) {
         throw approvalChanged()
       }
       const { sessionId, callId, canvasId, nodeId, modelName } = previous
@@ -302,7 +300,7 @@ export function apply(ctx: Context): void {
         if (!initial) throw new HarnessError('无法确认审批信息，请重新估价。', 'HUA_GEN_ESTIMATE_UNAVAILABLE')
         const current = videoDetails.has(exec) ? await quoteVideo(ctx, args, exec, initial) : initial
         videoDetails.add(exec)
-        return { target: current.nodeId, model: current.modelName, quotaSource: current.source,
+        return { canvasId: current.canvasId, target: current.nodeId, model: current.modelName, quotaSource: current.source,
           ...(current.spec && { spec: current.spec }),
           snapshot: structuredClone(current.input) }
       },
@@ -321,7 +319,7 @@ export function apply(ctx: Context): void {
       videoQuotes.delete(exec)
       const current = previous && await quoteVideo(ctx, args, exec, previous)
       if (!current || !sameQuote(previous, current) || !await refreshBudget(exec, current.estimate)
-        || ctx.canvas.canvasForSession(previous.sessionId) !== previous.canvasId) {
+        || !ctx.canvas.read(previous.canvasId).nodes.some(node => node.id === previous.nodeId)) {
         throw approvalChanged()
       }
       const { sessionId, canvasId, nodeId, modelName } = previous

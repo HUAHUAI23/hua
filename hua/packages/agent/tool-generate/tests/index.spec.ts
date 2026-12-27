@@ -7,7 +7,7 @@ import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SESSION_FORMAT_VERSION, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as kit from '@hua/agent-kit'
-import type { CanvasService } from '@hua/canvas'
+import { CanvasError, type CanvasService } from '@hua/canvas'
 import { GenTaskIdSchema, type CanvasEdge, type CanvasNode, type GenTaskStatus } from '@hua/contracts'
 import { openTestDatabase } from '@hua/db'
 import * as flows from '@hua/flows'
@@ -62,7 +62,8 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
   const canvasForSession = vi.fn<CanvasService['canvasForSession']>(() => canvasId)
   ctx.provide('canvas', {
     canvasForSession, read: id => ({ id, seq: 1, nodes, edges }),
-    apply: vi.fn(), get: vi.fn(), create: vi.fn(), list: vi.fn(), bindSession: vi.fn(),
+    get: vi.fn<CanvasService['get']>(id => ({ id, title: '画布', createdAt: 1, updatedAt: 1 })),
+    apply: vi.fn(), create: vi.fn(), list: vi.fn(), bindSession: vi.fn(),
     undo: vi.fn(), redo: vi.fn(), canUndoAgentCall: vi.fn(), undoAgentCall: vi.fn(), redoAgentCall: vi.fn(),
     fingerprint: vi.fn(), describeChanges: vi.fn(),
   } satisfies CanvasService)
@@ -140,17 +141,15 @@ describe('generate_image', () => {
   })
 
   it.each([
-    ['unbound', 'HUA_CANVAS_NOT_BOUND'],
     ['missing', 'HUA_CANVAS_NODE_NOT_FOUND'],
     ['text', 'HUA_GEN_UNSUPPORTED'],
     ['prompt', 'HUA_GEN_INVALID_CONFIG'],
     ['quality', 'HUA_GEN_INVALID_CONFIG'],
     ['source unavailable', 'HUA_GEN_CONNECTION_MISSING'],
   ])('rejects %s before pricing or requesting approval', async (scenario, code) => {
-    const { ctx, nodes, canvasForSession, invoke, approve, create, resolveSource } = await setup()
+    const { ctx, nodes, invoke, approve, create, resolveSource } = await setup()
     const estimate = vi.spyOn(ctx.generation, 'estimate')
     const node = nodes[0]!
-    if (scenario === 'unbound') canvasForSession.mockReturnValue(undefined)
     if (scenario === 'missing') nodes.pop()
     if (scenario === 'text') nodes[0] = { ...node, data: { nodeType: 'text', title: '标题', text: '文字' } }
     if (scenario === 'prompt') nodes[0] = { ...node, data: { ...image, prompt: ' ' } }
@@ -306,9 +305,37 @@ describe('Agent video generation tasks', () => {
     expect(attachJob).toHaveBeenCalledExactlyOnceWith(taskId, sessionId)
   })
 
-  it.each(['duration', 'source', 'video', 'binding', 'price', 'cancel'])(
+  it('keeps the quoted video on the original canvas after selection changes', async () => {
+    const { ctx, agent, invokeTool, approve, create } = await continuation()
+    const other = newCanvasId()
+    approve.mockImplementation(() => {
+      ctx.canvasSelection.select(ctx.canvas, agent.session, other, 'open')
+      return Promise.resolve(true)
+    })
+    expect(await invokeTool('generate_video', { nodeId })).toMatchObject({ isError: false, meta: { canvasId } })
+    expect(ctx.canvasSelection.current(ctx.canvas, agent.session)).toBe(other)
+    expect(create).toHaveBeenCalledOnce()
+  })
+
+  it('does not submit to a replacement when the quoted canvas disappears', async () => {
+    const { ctx, agent, invokeTool, approve, create } = await continuation()
+    const other = newCanvasId()
+    approve.mockImplementation(() => {
+      ctx.canvasSelection.select(ctx.canvas, agent.session, other, 'open')
+      vi.spyOn(ctx.canvas, 'get').mockImplementationOnce(() => {
+        throw new CanvasError('Canvas not found', 'HUA_CANVAS_NOT_FOUND')
+      })
+      return Promise.resolve(true)
+    })
+    const result = await invokeTool('generate_video', { nodeId })
+    assert(result.isError)
+    expect(result.error.message).toContain('list_canvases')
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it.each(['duration', 'source', 'video', 'price', 'cancel'])(
     'does not submit when %s changes during final continuation preparation', async change => {
-      const { ctx, invokeTool, approve, create, attachJob, nodes, controller, derive, resolveSource, canvasForSession } = await continuation()
+      const { ctx, invokeTool, approve, create, attachJob, nodes, controller, derive, resolveSource } = await continuation()
       approve.mockImplementation(async () => {
         derive.mockImplementationOnce(async () => {
           await Promise.resolve()
@@ -317,7 +344,6 @@ describe('Agent video generation tasks', () => {
           if (change === 'video') nodes[1] = {
             ...nodes[1]!, data: { ...video, mediaView: { versions: [{ taskId, mediaIds: [newMediaObjectId()] }] } },
           }
-          if (change === 'binding') canvasForSession.mockReturnValue(newCanvasId())
           if (change === 'price') vi.spyOn(ctx.generation, 'estimate').mockReturnValue({ currency: 'CNY', amount: 5, metrics: {} })
           if (change === 'cancel') controller.abort()
           return { bytes: Buffer.from('tail') }

@@ -1,8 +1,8 @@
 # @hua/tool-assets
 
-Host 工具通过 `@hua/agent-kit` 注册 `asset_list`、`asset_read`、`create_asset`、`update_asset`、`delete_asset`、`asset_attach_image`、`adopt_asset_image` 和 `remove_asset_image`，并直接调用 `ctx.storyAssets`。工具从 Agent Session 解析绑定画布，将项目画布映射到项目资产作用域，独立画布使用画布作用域。
+Host 工具通过 `@hua/agent-kit` 注册 `asset_list`、`asset_read`、`create_asset`、`update_asset`、`delete_asset`、`asset_attach_image`、`adopt_asset_image` 和 `remove_asset_image`，并直接调用 `ctx.storyAssets`。工具从 Agent Session 解析操作画布，将项目画布映射到项目资产作用域，独立画布使用画布作用域。
 
-读取工具是 `read` / `instant`，资产编辑工具是 `draft` / `instant`。写入来源由 Host 根据 Session 与工具调用生成。参数、资产引用和图片引用错误返回稳定错误码及可执行的修正建议。新建、修改和挂图返回 `hua.asset.changed.v1` 元数据，结果正文只包含引用和简短摘要。
+会话没有操作画布时，`asset_list` 和 `list_reserved_refs` 返回空列表，`asset_read` 返回无匹配说明。读取工具是 `read` / `instant`，资产编辑工具是 `draft` / `instant`。写入来源由 Host 根据 Session 与工具调用生成。参数、资产引用和图片引用错误返回稳定错误码及可执行的修正建议。新建、修改和挂图返回 `hua.asset.changed.v1` 元数据，结果正文只包含引用和简短摘要。
 
 ## Model Experience
 
@@ -16,7 +16,7 @@ Host 工具通过 `@hua/agent-kit` 注册 `asset_list`、`asset_read`、`create_
 
 `adopt_asset_image` 和 `remove_asset_image` 接受图片引用，分别选为主图和解除绑定。`delete_asset` 先列出当前作用域中的分镜和节点，用户确认后带回 confirmation。预览检查角色声音、图片、上传媒体和下游节点实际使用的上游输出。资产内容或引用列表变化会重新预览。
 
-未绑定画布、引用过期或服务错误时，按工具给出的错误码刷新信息或请用户打开正确的画布，不要猜测引用或重复未知结果的写操作。
+画布已删除、引用过期或服务错误时，按错误码刷新信息或用 `list_canvases` 和 `open_canvas` 选择其他画布，不要猜测引用或重复未知结果的写操作。
 
 助手在清单、详情和回执正文中使用 `@名称`。写操作的卡片元数据保留原键，便于改名后定位。
 

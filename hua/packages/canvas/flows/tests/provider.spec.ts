@@ -911,6 +911,7 @@ it('compares continuation videos captured before derivation and reports the pers
   settle(taskId, 'succeeded', videos.map((mediaId, ordinal) => ({ ordinal, mediaId, role: 'output', slot: 'main' })))
   const select = (index: number) => { ctx.flows.selectOutput(canvasId, id('B'), { taskId, index }, origin) }
   const sessionId = ctx.canvas.bindSession(canvasId, SessionId('second-shot'))
+  ctx.provide('agents', { get: () => undefined })
   const facts = new HuaFactsService(ctx, factsConfig({}))
   const before = ctx.canvas.read(canvasId).seq
   select(1)

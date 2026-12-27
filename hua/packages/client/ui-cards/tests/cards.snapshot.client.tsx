@@ -151,8 +151,8 @@ it('replays recorded canvas calls through chat and keyed tool views without edit
     ]
   `)
   expect(canUndoAgentCall.mock.calls).toEqual([
-    [{ canvasId: '01a280f2-fc39-758c-886e-10acc0ae2fb5' }, 'add-scene'],
-    [{ canvasId: '01a280f2-fc39-758c-886e-10acc0ae2fb5' }, 'rename-scene'],
+    [{ canvasId: '01a280f2-fc39-758c-886e-10acc0ae2fb5' }, 'add-scene', 1],
+    [{ canvasId: '01a280f2-fc39-758c-886e-10acc0ae2fb5' }, 'rename-scene', 2],
   ])
   expect(view.container.textContent).not.toContain('private prompt')
   expect(write).not.toHaveBeenCalled()

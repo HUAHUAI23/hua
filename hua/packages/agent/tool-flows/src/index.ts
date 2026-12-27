@@ -11,7 +11,7 @@ import { start } from './job.ts'
 import { quote, quoteSnapshot, quoteSpec, sameQuote, type Quote } from './quote.ts'
 
 export const name = 'hua-tool-flows'
-export const inject = ['huaTools', 'canvas', 'flows', 'connections', 'generation', 'jobs']
+export const inject = ['huaTools', 'canvasSelection', 'canvas', 'flows', 'connections', 'generation', 'jobs']
 
 const requiredString = { type: 'string', required: true } as const
 const summary = {
@@ -31,7 +31,7 @@ export function apply(ctx: Context): void {
   const submitted = new WeakMap<NonNullable<ToolExecution['agent']>['session'], Promise<Set<string>>>()
   async function callsFor(exec: ToolExecution) {
     const session = exec.agent?.session
-    if (!session) throw new ToolArgsError(['请在绑定画布的会话中调用。'])
+    if (!session) throw new ToolArgsError(['请在对话中调用。'])
     let calls = submitted.get(session)
     if (!calls) {
       calls = session.readEvents(session.inheritedEventCount).then(events => new Set<string>(
@@ -67,7 +67,7 @@ export function apply(ctx: Context): void {
         if (!current) throw denied()
         const spec = quoteSpec(current)
         return Promise.resolve({
-          target: current.id, model: [...new Set(current.items.map(item => item.model))].join('、'),
+          canvasId: current.canvasId, target: current.id, model: [...new Set(current.items.map(item => item.model))].join('、'),
           quotaSource: current.source, snapshot: quoteSnapshot(current), ...(spec && { spec }),
         })
       },
@@ -96,10 +96,10 @@ export function apply(ctx: Context): void {
         if (error instanceof ToolArgsError) throw error
         throw denied()
       }
-      const { sessionId, canvasId, seq } = approved
-      // 云端询价期间画布可能被编辑或改绑，另一次重入也可能已提交。
+      const { canvasId, seq } = approved
+      // 云端询价期间目标画布可能被编辑，另一次重入也可能已提交。
       if (!sameQuote(approved, current) || !await refreshBudget(exec, current.estimate)
-        || calls.has(exec.callId) || ctx.canvas.canvasForSession(sessionId) !== canvasId
+        || calls.has(exec.callId)
         || ctx.canvas.read(canvasId).seq !== seq) throw denied()
       exec.signal.throwIfAborted()
       calls.add(exec.callId)
@@ -116,14 +116,14 @@ export function apply(ctx: Context): void {
 
   ctx.huaTools.registerTask('flow', async (id, exec, cancel) => {
     if (!isUuidV7(id) || !exec.agent) return
-    const canvasId = ctx.canvas.canvasForSession(exec.agent.session.id)
-    if (!canvasId) return
+    const canvasId = ctx.canvasSelection.current(ctx.canvas, exec.agent.session)
     const runId = brandString<FlowRunId>(id)
     try {
       let view = ctx.flows.status(runId)
-      if (view.canvasId !== canvasId) return
+      const own = view.origin.author === 'agent' && view.origin.sessionId === exec.agent.session.id
+      if (view.canvasId !== canvasId && !own) return
       if (cancel) {
-        if (view.origin.author !== 'agent' || view.origin.sessionId !== exec.agent.session.id) return
+        if (!own) return
         await ctx.flows.cancel(runId)
         view = ctx.flows.status(runId)
       }

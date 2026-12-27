@@ -67,10 +67,10 @@ export function registerPromptTools(ctx: Context) {
       },
       async execute(args, exec) {
         rejectExtraKeys(args, Object.keys(parameters))
-        const binding = resolveBinding(ctx, exec)
         const input = structuredClone(args)
         try {
           if ('read' in action) return action.read(input)
+          const binding = resolveBinding(ctx, exec)
           const change = action.change(input)
           const approval = ctx.get('approval')
           const answer = await approval?.request({

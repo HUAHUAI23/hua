@@ -147,7 +147,7 @@ describe('canvas_add_nodes', () => {
     expect(result.isError).toBe(true)
     if (!result.isError) throw new Error('Expected a rejected call')
     expect(result.error.info).toMatchObject({ name: 'CanvasToolError', code: 'HUA_CANVAS_NOT_BOUND' })
-    expect(result.error.message).toContain('bound canvas')
+    expect(result.error.message).toContain('list_canvases')
     expect(apply).not.toHaveBeenCalled()
   })
 

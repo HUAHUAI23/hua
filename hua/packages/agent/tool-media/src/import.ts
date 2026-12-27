@@ -1,8 +1,8 @@
-/** 将会话允许目录内的图片、视频、音频文件导入为绑定画布上的上传节点。 */
+/** 将会话允许目录内的图片、视频、音频文件导入为当前操作画布上的上传节点。 */
 
 import { extname } from 'node:path'
 import type { Context, Logger } from '@deepseek-ai/cordis'
-import type { GenericCallView, ToolExecution } from '@deepseek-ai/dsh-tools'
+import { ToolArgsError, type GenericCallView, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import { defineHuaTool, huaToolText, type HuaToolDefinition } from '@hua/agent-kit'
 import { CanvasError, episodeSectionTitle, type CanvasOp, type CanvasService } from '@hua/canvas'
 import {
@@ -155,7 +155,7 @@ function mapImportError(error: unknown, logger: Pick<Logger, 'warn'>): CanvasMed
   if (error instanceof CanvasError) {
     logger.warn('Canvas rejected imported upload nodes', { tool: 'canvas_import_media', code: error.code })
     const message = error.code === 'HUA_CANVAS_NOT_FOUND'
-      ? '当前绑定画布已不存在，请切换到有效画布会话后重试。'
+      ? '画布已删除，请用 list_canvases 选择其他画布或 create_canvas 新建。'
       : '画布拒绝写入上传节点，请先用 canvas_read 检查画布状态。'
     return new CanvasMediaToolError(error.code, message, { cause: error })
   }
@@ -184,7 +184,7 @@ export function createCanvasImportMediaTool(
   ctx: Context,
   services: {
     readonly mediaStore: Pick<MediaStore, 'importStream'>
-    readonly canvas: Pick<CanvasService, 'canvasForSession' | 'apply'>
+    readonly canvas: CanvasService
   },
   config: ImportMediaToolConfig,
   logger: Pick<Logger, 'warn'>,
@@ -286,12 +286,9 @@ export function createCanvasImportMediaTool(
 
         const agent = exec.agent
         if (!agent) {
-          throw new CanvasMediaToolError('HUA_CANVAS_AGENT_REQUIRED', '请在绑定画布的活跃会话中调用此工具。')
+          throw new CanvasMediaToolError('HUA_CANVAS_AGENT_REQUIRED', '请在活跃会话中调用此工具。')
         }
-        const canvasId = services.canvas.canvasForSession(agent.session.id)
-        if (!canvasId) {
-          throw new CanvasMediaToolError('HUA_CANVAS_NOT_BOUND', '当前会话未绑定主画布，请先打开或切换到带画布的会话。')
-        }
+        const canvasId = ctx.canvasSelection.target(services.canvas, agent.session, exec)
 
         return await runMediaTransferJob(
           ctx,
@@ -457,6 +454,7 @@ export function createCanvasImportMediaTool(
       } catch (error) {
         exec.signal.throwIfAborted()
         if (error instanceof DOMException && error.name === 'AbortError') throw error
+        if (error instanceof ToolArgsError) throw error
         throw mapImportError(error, logger)
       }
     },

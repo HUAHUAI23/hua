@@ -1,5 +1,7 @@
 # @hua/canvas
 
+仅 Host 从 `@hua/canvas/selection` 引入 `CanvasSelection`，管理助手会话的操作目标。主会话绑定与会话内选择互相独立，见 [CNV §3](../../../docs/modules/CNV.md#3-服务接口)。
+
 Host Canvas Service Definition shared by the Client Remote Controller, Agent tools and canvas provider. The Host assigns each call origin and owns validation and mutation of canvas data. The Client receives snapshots and submits operations without direct Y.Doc writes.
 
 `connect` 可用 `incoming` 和 `targetTempId` 引用同批次前面新建的目标节点。临时 ID 仅在本批次有效，引用失败时整批回滚。`media` 连线可带 `order` 指定素材在槽位中的次序，省略时排在末尾。
@@ -20,9 +22,9 @@ Host callers resolve the active canvas with `canvasForSession`. A binding can pr
 
 `fingerprint` hashes the canonical node and edge projection. `describeChanges` returns bounded per-sequence changes and can exclude a trusted origin author. Cursors invalidated by compaction or rows created before change details were recorded return stable Canvas errors so callers can rebuild their watermark.
 
-`undo` 和 `redo` 按连接回退或恢复一次用户操作，也可指定主会话的一次 Agent 调用或一个计划运行 origin。空栈不增加画布序号。
+`undo` 和 `redo` 按连接回退或恢复一次用户操作，也可指定发起会话的一次 Agent 调用或一个计划运行 origin。空栈不增加画布序号。
 
-`canUndoAgentCall`、`undoAgentCall` 和 `redoAgentCall` 仅接受画布与调用 ID。Host 按画布主会话匹配已记录的 Agent 写入。未绑定或不匹配返回 `unknown-call`，可撤销返回 `available`，撤销成功返回 `undone`。重做仅在 `already-undone` 状态下执行，成功后返回 `available`。重复撤销、变更被覆盖、Host 重启分别返回 `already-undone`、`superseded`、`history-cleared`。
+`canUndoAgentCall`、`undoAgentCall` 和 `redoAgentCall` 按画布、调用 ID 和写入序号定位已记录的 Agent 写入。仅 Host 内部可省略序号，此时要求同一画布中的调用 ID 唯一。来源不匹配或调用有歧义时返回 `unknown-call`，可撤销返回 `available`，撤销成功返回 `undone`。重做仅在 `already-undone` 状态下执行，成功后返回 `available`。重复撤销、变更被覆盖、Host 重启分别返回 `already-undone`、`superseded`、`history-cleared`。
 
 ## 计划插入
 

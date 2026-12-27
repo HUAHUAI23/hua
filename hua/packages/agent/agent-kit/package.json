@@ -25,11 +25,18 @@
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-agent-loop-testkit": "workspace:~",
-    "@deepseek-ai/dsh-llm": "workspace:~",
     "@deepseek-ai/dsh-scope": "workspace:~",
-    "@deepseek-ai/dsh-session": "workspace:~",
     "@deepseek-ai/dsh-tool-testkit": "workspace:~",
     "@deepseek-ai/dsh-tools": "workspace:~",
     "@hua/generation": "workspace:~"
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh-llm": "workspace:~",
+    "@deepseek-ai/dsh-session": "workspace:~",
+    "@deepseek-ai/dsh-session-projection": "workspace:~",
+    "@deepseek-ai/dsh-session-title": "workspace:~",
+    "@hua/canvas": "workspace:~",
+    "@hua/contracts": "workspace:~",
+    "zod": "4.6.6"
   }
 }

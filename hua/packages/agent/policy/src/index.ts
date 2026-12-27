@@ -180,6 +180,7 @@ declare module '@deepseek-ai/dsh-session/types' {
       callId: string
       stage: 'request' | 'result'
       action: string
+      canvasId?: string
       target?: string
       model?: string
       /** Submitted parameters that decide the price, such as `resolution`. */
@@ -391,6 +392,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const fields = {
         callId: exec.callId,
         action: exec.name,
+        ...details.canvasId ? { canvasId: details.canvasId } : {},
         ...details.target ? { target: details.target } : {},
         ...details.model ? { model: details.model } : {},
         ...details.spec ? { spec: details.spec } : {},

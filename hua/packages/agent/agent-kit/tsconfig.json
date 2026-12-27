@@ -6,6 +6,12 @@
     { "path": "../../../../vendor/cordis" },
     { "path": "../../../../packages/core/scope" },
     { "path": "../../../../packages/core/tools" },
+    { "path": "../../../../packages/llm/llm" },
+    { "path": "../../../../packages/core/session" },
+    { "path": "../../../../packages/session/session-projection" },
+    { "path": "../../../../packages/session/session-title" },
+    { "path": "../../canvas/canvas" },
+    { "path": "../../foundation/contracts" },
     { "path": "../../generation/generation" }
   ]
 }

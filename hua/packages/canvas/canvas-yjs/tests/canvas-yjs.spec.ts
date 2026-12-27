@@ -509,7 +509,7 @@ describe('@hua/canvas-yjs', () => {
     expect(context.canvas.canUndoAgentCall(id, callOrigin.callId)).toBe('already-undone')
   })
 
-  it('limits undo to the bound session and refuses identity or scope supplied by a client', () => {
+  it('matches agent receipts across sessions and rejects identity or scope supplied by a client', () => {
     const database = createDatabase(databases)
     const provider = createProvider(database, providers)
     const context = new Context()
@@ -519,30 +519,38 @@ describe('@hua/canvas-yjs', () => {
     const { id } = service.create({ title: 'Authorization' })
     const target = { canvasId: id }
     const add = { op: 'add_node', node: { nodeType: 'text', title: 'Other' } } as const
-    service.apply(id, [add], { author: 'agent', sessionId: 'other', callId: 'call' })
+    const other = { author: 'agent', sessionId: 'other', callId: 'call' } as const
+    const { seq } = service.apply(id, [add], other)
     const nodeId = service.read(id).nodes[0]!.id
     expect(remote.hasNode(target, nodeId)).toBe(true)
     expect(remote.hasNode(target, newNodeId())).toBe(false)
     expect(remote.hasNode({ canvasId: newCanvasId() }, nodeId)).toBe(false)
-    expect(remote.canUndoAgentCall(target, 'call')).toBe('unknown-call')
+    expect(remote.canUndoAgentCall(target, 'call', seq)).toBe('available')
+    expect(remote.undoAgentCall(target, 'unrelated', seq)).toBe('unknown-call')
+    expect(remote.redoAgentCall(target, 'call', seq + 1)).toBe('unknown-call')
+    expect(() => remote.undoAgentCall(target, 'call', 0)).toThrow()
+    service.undo(id, other)
+    expect(service.read(id).nodes).toHaveLength(0)
+    service.redo(id, other)
     service.bindSession(id, SessionId('main'))
-    expect(remote.undoAgentCall(target, 'call')).toBe('unknown-call')
-    expect(remote.redoAgentCall(target, 'call')).toBe('unknown-call')
     expect(() => { remote.undo(target) }).toThrow()
     expect(() => { remote.redo(target) }).toThrow()
     for (const extra of [{ clientId: 'other' }, { author: 'agent' }, { sessionId: 'other' }, { scope: 'all' }]) {
       const forged = { ...target, ...extra }
-      expect(() => remote.canUndoAgentCall(forged, 'call')).toThrow()
-      expect(() => remote.undoAgentCall(forged, 'call')).toThrow()
-      expect(() => remote.redoAgentCall(forged, 'call')).toThrow()
+      expect(() => remote.canUndoAgentCall(forged, 'call', seq)).toThrow()
+      expect(() => remote.undoAgentCall(forged, 'call', seq)).toThrow()
+      expect(() => remote.redoAgentCall(forged, 'call', seq)).toThrow()
       expect(() => { remote.undo(forged) }).toThrow(/Unexpected canvas/)
       expect(() => { remote.redo(forged) }).toThrow(/Unexpected canvas/)
     }
-    service.apply(id, [add], { author: 'agent', sessionId: 'main', callId: 'call' })
-    expect(remote.undoAgentCall(target, 'call')).toBe('undone')
-    expect(remote.undoAgentCall(target, 'call')).toBe('already-undone')
-    expect(service.read(id).nodes).toHaveLength(1)
-    expect(remote.redoAgentCall(target, 'call')).toBe('available')
+    const main = service.apply(id, [add], { author: 'agent', sessionId: 'main', callId: 'call' })
+    provider.compact(id)
+    expect(remote.undoAgentCall(target, 'call', seq)).toBe('undone')
+    expect(remote.undoAgentCall(target, 'call', seq)).toBe('already-undone')
+    expect(remote.canUndoAgentCall(target, 'call', main.seq)).toBe('available')
+    expect(service.read(id).nodes.map(node => node.id)).not.toContain(nodeId)
+    expect(remote.redoAgentCall(target, 'call', seq)).toBe('available')
+    expect(remote.hasNode(target, nodeId)).toBe(true)
     expect(service.read(id).nodes).toHaveLength(2)
   })
 
@@ -740,6 +748,7 @@ describe('@hua/canvas-yjs', () => {
     provider.dispose()
     const restarted = createProvider(database, providers)
     expect(restarted.redoAgentCall(id, call.callId)).toBe('history-cleared')
+    expect(restarted.undoAgentCall(id, call.callId, 2)).toBe('history-cleared')
     restarted.undo(id, origin)
     restarted.redo(id, origin)
     expect(restarted.read(id)).toEqual(snapshot)

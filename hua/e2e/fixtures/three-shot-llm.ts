@@ -237,7 +237,8 @@ function parseMediaIds(raw: string): string[] {
   return matches ? [...matches] : []
 }
 
-function resolveGenerationOutcome(
+/** 依据本次调用后的回执、查询结果和唤醒消息确定生成结果。 */
+export function resolveGenerationOutcome(
   inv: ToolInvocation,
   blocks: readonly ScriptedMessageBlock[],
   invocations: readonly ToolInvocation[],

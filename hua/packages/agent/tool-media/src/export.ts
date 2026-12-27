@@ -6,7 +6,7 @@ import { constants } from 'node:fs'
 import { copyFile, link, lstat, open, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Context, Logger } from '@deepseek-ai/cordis'
-import type { GenericCallView, ToolExecution } from '@deepseek-ai/dsh-tools'
+import { ToolArgsError, type GenericCallView, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import { defineHuaTool, huaToolText, type HuaToolDefinition } from '@hua/agent-kit'
 import { CanvasError, type CanvasMeta, type CanvasService, type CanvasSnapshot } from '@hua/canvas'
 import { parseStoryboardDocument } from '@hua/chains'
@@ -471,7 +471,7 @@ function mapExportError(error: unknown, logger: Pick<Logger, 'warn'>): CanvasMed
   }
   if (error instanceof CanvasError) {
     logger.warn('Canvas read failed during media export', { tool: 'canvas_export_media', code: error.code })
-    return new CanvasMediaToolError(error.code, '读取当前画布状态失败，请确认会话仍绑定有效画布。', { cause: error })
+    return new CanvasMediaToolError(error.code, '读取当前画布状态失败，请用 list_canvases 核对目标。', { cause: error })
   }
   if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
     return new CanvasMediaToolError('HUA_MEDIA_EXPORT_EXISTS', '目标文件夹中已存在同名文件，导出不会覆盖已有文件。', { cause: error })
@@ -497,7 +497,7 @@ export function createCanvasExportMediaTool(
   ctx: Context,
   services: {
     readonly mediaStore: Pick<MediaStore, 'get' | 'open'>
-    readonly canvas: Pick<CanvasService, 'canvasForSession' | 'get' | 'read'>
+    readonly canvas: CanvasService
   },
   config: ExportMediaToolConfig,
   logger: Pick<Logger, 'warn'>,
@@ -611,12 +611,9 @@ export function createCanvasExportMediaTool(
 
         const agent = exec.agent
         if (!agent) {
-          throw new CanvasMediaToolError('HUA_CANVAS_AGENT_REQUIRED', '请在绑定画布的活跃会话中调用此工具。')
+          throw new CanvasMediaToolError('HUA_CANVAS_AGENT_REQUIRED', '请在活跃会话中调用此工具。')
         }
-        const canvasId = services.canvas.canvasForSession(agent.session.id)
-        if (!canvasId) {
-          throw new CanvasMediaToolError('HUA_CANVAS_NOT_BOUND', '当前会话未绑定主画布，请先打开或切换到带画布的会话。')
-        }
+        const canvasId = ctx.canvasSelection.target(services.canvas, agent.session, exec)
 
         const canvasMeta = services.canvas.get(canvasId)
         const snapshot = services.canvas.read(canvasId)
@@ -949,6 +946,7 @@ export function createCanvasExportMediaTool(
       } catch (error) {
         exec.signal.throwIfAborted()
         if (error instanceof DOMException && error.name === 'AbortError') throw error
+        if (error instanceof ToolArgsError) throw error
         throw mapExportError(error, logger)
       }
     },

@@ -98,14 +98,14 @@ async function createRealToolHost(sessionBudgetCny: number | 'unlimited' = 0.45)
   })
   await ctx.plugin(playbooks)
 
-  const openBoundAgent = async (name: string) => {
+  const openBoundAgent = async (name: string, bind = true) => {
     const { agent } = await ctx.agents.create({
       sessionId: SessionId(name),
       agentOptions: ROUTE,
       setup: async scoped => { await scoped.plugin(tools) },
     })
     const createdCanvas = ctx.canvas.create({ title: name })
-    ctx.canvas.bindSession(createdCanvas.id, agent.session.id)
+    if (bind) ctx.canvas.bindSession(createdCanvas.id, agent.session.id)
     const scope = { kind: 'canvas', id: createdCanvas.id } as const
     let seq = 0
     const invoke = (tool: string, args: object) => executeModelToolFixture(ctx, {
@@ -120,6 +120,14 @@ async function createRealToolHost(sessionBudgetCny: number | 'unlimited' = 0.45)
 
   return { ctx, stream, openBoundAgent }
 }
+
+it('普通对话列作品和检查未知任务不建图', async () => {
+  const { ctx, openBoundAgent } = await createRealToolHost('unlimited')
+  const chat = await openBoundAgent('no-target', false)
+  expect(await chat.invoke('read', { view: 'scripts' })).toMatchObject({ isError: false, value: { items: [] } })
+  expect((await chat.invoke('check_task', { taskId: 'unknown' })).isError).toBe(true)
+  expect(ctx.canvasSelection.current(ctx.canvas, chat.agent.session)).toBeUndefined()
+})
 
 it('真实 Host 装配下 Agent 工具完成发布、建剧、紧预算单次计费运行、采纳与交接，并阻断跨画布越权', async () => {
   // 预算 0.20 CNY：仅够容纳单次上限 (~0.116 CNY)，若 dispatching 与服务内复核重复计费 (>0.232 CNY) 则会被误拒。
@@ -306,4 +314,16 @@ it.each([0.2, 'unlimited'] as const)('真实 Host 按材料选择模块、写作
   const sent = JSON.stringify(snapshots[1]?.request)
   for (const value of ['突出环境', '钟声', '只写一段', '描写音色', '短文']) expect(sent).toContain(value)
   expect(sent).not.toMatch(/未选材料|已停用|欢迎语/)
+})
+
+it('会话选中已有画布后可以写作，原有主会话与本会话主画布保持不变', async () => {
+  const { ctx, openBoundAgent } = await createRealToolHost('unlimited')
+  const original = await openBoundAgent('original')
+  const writer = await openBoundAgent('guest')
+  ctx.canvasSelection.select(ctx.canvas, writer.agent.session, original.canvasId, 'open')
+  expect(await writer.invoke('publish', method)).toMatchObject({ isError: false })
+  expect(ctx.playbooks.listMethods(original.scope).items).toHaveLength(1)
+  expect(ctx.playbooks.listMethods(writer.scope).items).toHaveLength(0)
+  expect(ctx.canvas.get(original.canvasId).sessionId).toBe(original.agent.session.id)
+  expect(ctx.canvas.canvasForSession(writer.agent.session.id)).toBe(writer.canvasId)
 })

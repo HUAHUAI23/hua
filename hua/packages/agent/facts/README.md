@@ -1,10 +1,10 @@
 # @hua/facts
 
-`@hua/facts` injects a durable, bounded description of the canvas bound to the current Agent Session before each model step. It reads the Host Canvas Service and never writes canvas state.
+`@hua/facts` injects a durable, bounded description of the canvas selected by the current Agent Session or its main canvas before each model step. It reads the Host Canvas Service and never writes canvas state.
 
 ## Model experience
 
-The first message gives the canvas title, total node count, node type counts, and a `canvas_read` instruction. M1 does not report running or failed task counts until TSK or FLW provides durable state. Later messages contain only user or other external changes since the last recorded sequence. Agent and plan changes advance a durable watermark without adding model-visible text. Every facts message stays within the configured 300-token overview or 200-token change budget, folds complete change entries, and tells the model to use `canvas_read` for details.
+The first message gives the canvas title, total node count, node type counts, and a `canvas_read` instruction. M1 does not report running or failed task counts until TSK or FLW provides durable state. Later messages contain only user or other external changes since the last recorded sequence. Changes from the same Agent Session and plan changes advance a durable watermark without adding model-visible text. Every facts message stays within the configured 300-token overview or 200-token change budget, folds complete change entries, and tells the model to use `canvas_read` for details.
 
 The snapshot includes a count for every canvas node type. The overview message omits zero counts and groups unrecognized types under `other`.
 

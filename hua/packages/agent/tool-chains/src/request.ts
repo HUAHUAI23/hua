@@ -132,20 +132,15 @@ export function sameScope(a: ChainScope, b: ChainScope): boolean {
 export function resolveBinding(ctx: Context, exec: ToolExecution, passthroughInput = false): BoundScope {
   const agent = exec.agent
   if (!agent) {
-    const message = '请在绑定画布的会话中调用链工具。'
+    const message = '请在对话中调用链工具。'
     if (passthroughInput) throw new ChainToolInputError('HUA_CHAIN_FORBIDDEN', message)
     throw new HarnessError(message, 'HUA_CHAIN_FORBIDDEN')
   }
   const sessionId = agent.session.id
   try {
-    const canvasId = ctx.canvas.canvasForSession(sessionId)
-    if (!canvasId) {
-      const message = '请先打开已绑定画布的会话。'
-      if (passthroughInput) throw new ChainToolInputError('HUA_CHAIN_FORBIDDEN', message)
-      throw new HarnessError(message, 'HUA_CHAIN_FORBIDDEN')
-    }
+    const canvasId = ctx.canvasSelection.target(ctx.canvas, agent.session, exec)
     const meta = ctx.canvas.get(canvasId)
-    if (meta.id !== canvasId || meta.sessionId !== sessionId) {
+    if (meta.id !== canvasId) {
       const message = '当前会话未有效绑定到目标画布。'
       if (passthroughInput) throw new ChainToolInputError('HUA_CHAIN_FORBIDDEN', message)
       throw new HarnessError(message, 'HUA_CHAIN_FORBIDDEN')
