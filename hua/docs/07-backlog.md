@@ -264,6 +264,7 @@
 | WEB-3 | 浏览器版与命令行的密钥保存 [#1098](https://github.com/HUAHUAI23/hua/issues/1098) | 2 | WEB-1 |
 | WEB-4 | 浏览器版安装包、开机自启、升级与卸载 [#1099](https://github.com/HUAHUAI23/hua/issues/1099) | 3 | WEB-1、WEB-3 |
 | WEB-5 | 浏览器版端到端检查 [#1100](https://github.com/HUAHUAI23/hua/issues/1100) | 3 | WEB-2 |
+| WEB-6 | 浏览器版登录云端账号，设备码方式 [#1138](https://github.com/HUAHUAI23/hua/issues/1138) | 3 | WEB-2 WEB-3 |
 | EXT-1 | 恢复插件创建入口，补齐插件制作指南 [#1081](https://github.com/HUAHUAI23/hua/issues/1081) | 6 | — |
 | EXT-2 | 插件可注册生成厂商、测试连接并与内置模型同等使用 [#1083](https://github.com/HUAHUAI23/hua/issues/1083) | 3 | EXT-1 |
 | EXT-3 | 修复 hua 中安装、停用插件后不即时生效 [#1093](https://github.com/HUAHUAI23/hua/issues/1093) | 3 | EXT-1 |
