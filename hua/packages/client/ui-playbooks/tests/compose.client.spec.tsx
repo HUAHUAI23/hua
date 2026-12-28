@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { newCanvasId, newMediaObjectId, newProjectId } from '@hua/ids'
 import type { ComposeProgress, ComposeDraft, ComposeReply } from '@hua/compose/types'
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ComposeEditor } from '../src/client/ComposeEditor.tsx'
 import { createComposeSession, createComposeSessions } from '../src/client/composeSession.ts'
@@ -40,52 +40,54 @@ it('从空态载入项目选版并在对应镜头下展示预检错误', async (
   render(<ComposeEditor actions={actions} session={createComposeSession()} scope={scope} t={key => zh[key]} />)
   expect(screen.getByText(zh.composeEmpty)).toBeTruthy()
   click(zh.composeLoad)
-  expect((await screen.findByRole('alert')).textContent).toContain('镜头 2')
+  expect((await screen.findByRole('alert')).textContent).toContain('片段 2')
   expect(plan).toHaveBeenCalledWith(scope)
   click(zh.composeLoad)
-  await screen.findByText(zh.composeCheck)
-  click(zh.composeCheck)
-  await screen.findByText(/outMs/)
-  const clips = screen.getAllByRole('group', { name: /^镜头/ })
-  expect(clips.map(row => within(row).getByRole('alert').textContent)).toEqual(['请检查此项 · outMs', '请检查此项 · mediaId'])
+  await screen.findByText(zh.composeBadMedia)
+  const clips = screen.getAllByRole('group', { name: /^片段/ })
+  expect(clips.map(row => within(row).getByRole('alert').textContent)).toEqual([zh.composeBadRange, zh.composeBadMedia])
   expect(button(zh.composeCreate).disabled).toBe(true)
 })
 
 it('编辑使估算失效，校验中禁止提交，已提交快照只能复制后修改', async () => {
   const pending = Promise.withResolvers<ComposeReply>()
+  const validate = vi.fn(() => pending.promise)
   const create = vi.fn<ComposeActions['create']>().mockResolvedValue({ kind: 'submitted', taskId: 'receipt' })
   const actions: ComposeActions = {
     ...idleTasks,
     plan: async () => ({ kind: 'planned', draft }), create,
-    validate: vi.fn(() => pending.promise),
+    validate,
   }
   render(<ComposeEditor actions={actions} session={createComposeSession()} scope={scope} t={key => zh[key]} />)
   click(zh.composeLoad)
-  await screen.findByText(zh.composeCheck)
-  fireEvent.click(screen.getAllByText(zh.composeDown)[0]!)
+  const first = await screen.findByRole('group', { name: '片段 1' })
+  fireEvent.keyDown(within(first).getByRole('button', { pressed: true }), { key: 'ArrowRight' })
+  fireEvent.click(within(first).getByRole('button', { pressed: false }))
   fireEvent.click(screen.getAllByLabelText(zh.composeMute)[0]!)
   const change = (label: string, value: string) => fireEvent.change(screen.getAllByLabelText(label)[0]!, { target: { value } })
-  change(zh.composeIn, '200')
-  change(zh.composeFade, '800')
+  change(zh.composeIn, '0.2')
+  change(zh.composeFade, '0.8')
   change(zh.composeSize, '1080x1920')
   click('+ 配乐')
   const audio = newMediaObjectId()
   change(zh.composeMedia, audio)
   click('+ 字幕')
   change(zh.composeText, '第一行\n第二行')
-  click(zh.composeCheck)
   expect(button(zh.composeCreate).disabled).toBe(true)
   click(zh.composeCreate)
   expect(create).not.toHaveBeenCalled()
+  await waitFor(() => { expect(validate).toHaveBeenCalledOnce() })
   pending.resolve({ kind: 'validated', durationMs: 7000, requiredBytes: 1024 })
-  await screen.findByText(/7000 ms/)
+  await screen.findByText(/成片时长 7.0 秒/)
+  fireEvent.click(screen.getByRole('button', { name: /配乐 1 ·/ }))
   change(zh.composeGain, '0.5')
   expect(button(zh.composeCreate).disabled).toBe(true)
-  click(zh.composeCheck)
-  await screen.findByText(/7000 ms/)
+  await screen.findByText(/成片时长 7.0 秒/)
+  fireEvent.click(screen.getByRole('button', { name: /第一行/ }))
   click(zh.composeCreate)
-  await screen.findByText(/receipt/)
-  expect(screen.getByLabelText(zh.composeText).matches(':disabled')).toBe(true)
+  await screen.findByText(zh.composeCopy)
+  expect(screen.queryByText(/receipt|只读/)).toBeNull()
+  expect(screen.queryByLabelText(zh.composeText)).toBeNull()
   click(zh.composeCopy)
   change(zh.composeText, '副本')
   expect(button(zh.composeCreate).disabled).toBe(true)
@@ -103,7 +105,7 @@ it('编辑使估算失效，校验中禁止提交，已提交快照只能复制�
 it('独立画布清空入点后重启仍保留两段剪辑和字幕，补齐并重新校验后才能合成', async ({ onTestFinished }) => {
   const canvas = { canvasId: newCanvasId() }
   const validate = vi.fn<ComposeActions['validate']>().mockResolvedValue({
-    kind: 'validated', durationMs: 7550, requiredBytes: 1024,
+    kind: 'validated', durationMs: 7500, requiredBytes: 1024,
   })
   const actions = { ...idleTasks, plan: vi.fn(), create: vi.fn(), validate }
   const saved = { ...draft, captions: [{ startMs: 100, endMs: 900, text: '开场' }] }
@@ -121,16 +123,14 @@ it('独立画布清空入点后重启仍保留两段剪辑和字幕，补齐并�
   editor(restored)
   expect(screen.queryByText(zh.composeStorageFailed)).toBeNull()
   expect(firstIn().value).toBe('')
-  expect(screen.getByDisplayValue('开场')).toBeTruthy()
-  click(zh.composeCheck)
+  expect(screen.getByRole('button', { name: /开场/ })).toBeTruthy()
   expect(validate).not.toHaveBeenCalled()
   expect(button(zh.composeCreate).disabled).toBe(true)
-  fireEvent.change(firstIn(), { target: { value: '450' } })
+  fireEvent.change(firstIn(), { target: { value: '0.5' } })
   expect(button(zh.composeCreate).disabled).toBe(true)
-  click(zh.composeCheck)
-  await screen.findByText(/7550 ms/)
+  await screen.findByText(/成片时长 7.5 秒/)
   expect(validate).toHaveBeenCalledWith({
-    ...canvas, draft: { ...saved, clips: [{ ...draft.clips[0], inMs: 450 }, draft.clips[1]] },
+    ...canvas, draft: { ...saved, clips: [{ ...draft.clips[0], inMs: 500 }, draft.clips[1]] },
   })
   expect(button(zh.composeCreate).disabled).toBe(false)
 })
@@ -169,7 +169,7 @@ it('重连补读并忽略旧进度，失败保留上次预览，卸载只断开�
   expect(cancel).toHaveBeenCalledWith({ projectId: scope.projectId, taskId: running.taskId })
   expect(button(zh.composeCancelling).disabled).toBe(true)
   act(() => { reset() })
-  await screen.findByText(/HUA_COMPOSE_TIMEOUT/)
+  await screen.findByText(zh.composeRetryTask)
   expect(signals[0]?.aborted).toBe(true)
   expect(screen.getByLabelText(zh.composePreview, { selector: 'video' })).toBe(player)
   click(zh.composeSave)
@@ -198,4 +198,59 @@ it('运行中关闭面板只释放订阅，不请求取消', async () => {
   view.unmount()
   expect(closed).toHaveBeenCalledOnce()
   expect(cancel).not.toHaveBeenCalled()
+})
+
+it('快速编辑后忽略旧预检结果，过期错误不会覆盖新的估算', async () => {
+  const old = Promise.withResolvers<ComposeReply>()
+  const validate = vi.fn<ComposeActions['validate']>().mockReturnValueOnce(old.promise)
+    .mockResolvedValue({ kind: 'validated', durationMs: 7800, requiredBytes: 1024 })
+  const session = createComposeSession()
+  session.update({ draft })
+  render(<ComposeEditor actions={{ ...idleTasks, plan: vi.fn(), create: vi.fn(), validate }}
+    session={session} scope={scope} t={key => zh[key]} />)
+  await waitFor(() => { expect(validate).toHaveBeenCalledOnce() })
+  fireEvent.change(screen.getByLabelText(zh.composeIn), { target: { value: '0.2' } })
+  await screen.findByText(/成片时长 7.8 秒/)
+  await act(async () => {
+    old.resolve({ kind: 'invalid', issues: [{ section: 'clips', index: 0, code: 'outMs' }] })
+    await old.promise
+  })
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(button(zh.composeCreate).disabled).toBe(false)
+})
+
+it('旧版毫秒草稿保留原精度，裁剪终点按十分之一秒调整且不越过原件', () => {
+  const session = createComposeSession()
+  const original = draft.clips[0]!
+  session.update({ draft: { ...draft, clips: [{ ...original, inMs: 235 }] } })
+  render(<ComposeEditor actions={{ ...idleTasks, plan: vi.fn(), create: vi.fn(), validate: vi.fn() }}
+    sources={{ kind: 'planned', draft }} session={session} scope={scope} t={key => zh[key]} />)
+  fireEvent.click(screen.getByLabelText(zh.composeMute))
+  const end = button(zh.composeTrimEnd)
+  fireEvent.keyDown(end, { key: 'ArrowLeft' })
+  expect(session.read().draft?.clips[0]).toMatchObject({ inMs: 235, outMs: 3900, audio: 'mute' })
+  fireEvent.keyDown(end, { key: 'ArrowRight' })
+  fireEvent.keyDown(end, { key: 'ArrowRight' })
+  expect(session.read().draft?.clips[0]?.outMs).toBe(4000)
+})
+
+it('同一项目有多份成片时优先预览并保存当前画布提交的版本', async () => {
+  const session = createComposeSession()
+  session.update({ draft, result: { kind: 'submitted', taskId: 'mine' } })
+  const save = vi.fn<ComposeActions['save']>().mockResolvedValue('saved')
+  const actions: ComposeActions = {
+    ...idleTasks, plan: vi.fn(), create: vi.fn(), validate: vi.fn(), save,
+    async *watch(_owner, signal) {
+      yield ['other', 'mine'].map((taskId): ComposeProgress => ({
+        taskId, statusVersion: 1, status: 'succeeded', stage: 'import', completed: 1, total: 1,
+        previewUrl: '/hua/media/' + taskId,
+      }))
+      await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+    },
+  }
+  render(<ComposeEditor actions={actions} session={session} scope={scope} t={key => zh[key]} />)
+  expect((await screen.findByLabelText(zh.composePreview)).getAttribute('src')).toBe('/hua/media/mine')
+  click(zh.composeSave)
+  await screen.findByText(zh.composeSaved)
+  expect(save).toHaveBeenCalledWith({ projectId: scope.projectId, taskId: 'mine' })
 })

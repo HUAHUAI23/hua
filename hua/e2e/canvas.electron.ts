@@ -8,6 +8,7 @@ import { recording } from '../packages/generation/generation-openai-images/tests
 import { expect, test, type Locator, type Page } from 'playwright/test'
 import { generatedThumbnail, withApp, type PreparedEpisode } from './fixtures.ts'
 import { dropVideo } from './helpers/creation.ts'
+import { expectDecoded } from './helpers/media.ts'
 import { addImageNode, generateImage, generationNode } from './helpers/product-ui.ts'
 import { createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
 import { THREE_SHOT_VIDEO_MODEL_KEY } from './fixtures/three-shot-video-chain.ts'
@@ -2046,6 +2047,7 @@ test('从分集推进本集资产与分镜视频，产出落入两个分区且�
     const compose = page.getByTestId('canvas-compose-dialog')
     await expect(compose.getByRole('button', { name: /Load selected takes|载入已选镜头/ })).toBeEnabled()
     await expect(compose.locator('[data-episode-stage]')).toHaveCount(0)
+    await expectDecoded(compose.locator('img').first(), 'poster', 128)
     await shot('canvas-compose')
     await page.keyboard.press('Escape')
     await expect(compose).toHaveCount(0)

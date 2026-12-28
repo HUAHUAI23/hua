@@ -188,7 +188,7 @@ function App() {
             background: 'var(--dsw-alias-bg-base)',
           },
         },
-        h('header', { style: { fontWeight: 600, fontSize: 14 } }, '主会话 · Agent 对话'),
+        h('header', { style: { fontWeight: 600, fontSize: 14 } }, '主会话 · 助手对话'),
         h(
           'div',
           { 'data-testid': 'messages', style: { flex: 1, display: 'flex', flexDirection: 'column', gap: 10, overflow: 'auto' } },
@@ -250,7 +250,7 @@ function App() {
               'data-testid': 'composer-input',
               value: draftText,
               onChange: e => setDraftText(e.currentTarget.value),
-              placeholder: '输入指令给 Agent…',
+              placeholder: '输入指令给助手…',
               style: { flex: 1, border: '1px solid var(--dsw-alias-border-l3)', borderRadius: 8, padding: '6px 8px', fontSize: 13 },
             }),
             h(

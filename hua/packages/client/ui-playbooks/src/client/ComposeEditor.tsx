@@ -1,16 +1,18 @@
-/** 工作台成片清单。每次编辑使预检失效，提交后只允许另建副本。 */
-import { ComposeTasks } from './ComposeTasks.tsx'
-import { useCallback, useMemo, useSyncExternalStore } from 'react'
+/** 画布成片编辑器。只有当前草稿的预检结果可以用于合成。 */
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { uuidv7 } from '@hua/ids'
-import { Select } from '@hua/ui-kit/client'
-import type { ComposeDraft, ComposeIssue, ComposeReply, ComposeScope } from '@hua/compose/types'
+import type { ComposeDraft, ComposeReply, ComposeScope } from '@hua/compose/types'
+import { ClipPreview, ComposeInspector } from './ComposeInspector.tsx'
+import { ComposeTasks } from './ComposeTasks.tsx'
+import { ComposeTimeline } from './ComposeTimeline.tsx'
+import { incomplete, issueText, mediaUrl, seconds, type Clip, type Selection } from './composeTime.ts'
 import type { ComposeSession } from './composeSession.ts'
 import type { TranslateFn } from './locales.ts'
 import type { ComposeActions } from './queries.ts'
 import styles from './playbooks.module.css'
+import css from './compose.module.css'
 
 interface Props {
-  /** 随画布保留的清单，关闭编辑器后请求结果仍写入这里。 */
   session: ComposeSession
   sources?: Extract<ComposeReply, { kind: 'planned' }> | undefined
   scope: ComposeScope
@@ -18,174 +20,190 @@ interface Props {
   t: TranslateFn
 }
 
+const first: Selection = { section: 'clips', index: 0 }
+
+function Picker({ sources, add, close, t }: Pick<Props, 'sources' | 't'> & {
+  add: (clips: readonly Clip[]) => void
+  close?: (() => void) | undefined
+}) {
+  const [checked, setChecked] = useState<readonly number[]>([])
+  if (!sources) return null
+  const clips = sources.draft.clips
+  return <div className={css.picker}>
+    <div className={css.grid}>
+      {clips.map((clip, index) => {
+        const title = sources.titles?.[index] || t('composeClip') + ' ' + String(index + 1)
+        return <label key={index} title={title}>
+          <img src={mediaUrl(clip.mediaId, true)} alt="" />
+          <span><input type="checkbox" checked={checked.includes(index)} onChange={event => {
+            setChecked(event.target.checked ? [...checked, index] : checked.filter(item => item !== index))
+          }} /><strong>{title}</strong>{seconds(clip.outMs - clip.inMs, t)}</span>
+        </label>
+      })}
+    </div>
+    <div className={css.row}>
+      <button type="button" className={styles.secondaryButton} onClick={() => { add(clips) }}>{t('composeAll')}</button>
+      <div className={css.spacer} />
+      {close && <button type="button" className={styles.secondaryButton} onClick={close}>{t('cancel')}</button>}
+      <button type="button" className={styles.primaryButton} disabled={!checked.length}
+        onClick={() => { add(checked.flatMap(index => clips[index] ?? [])) }}>{t('composeAdd')} ({checked.length})</button>
+    </div>
+  </div>
+}
+
 /**
  * @param props - 当前画布、Host 操作与工作台词典。
- * @returns 按项目、画布和剧本独立挂载的清单编辑器。
+ * @returns 按画布保留的成片编辑器。
  */
 export function ComposeEditor({ session, scope, actions, sources, t }: Props) {
   const { draft, result, busy, failed, storageFailed } = useSyncExternalStore(session.subscribe, session.read)
+  const [selected, select] = useState(first)
+  const [picking, setPicking] = useState(false)
   const submitted = result?.kind === 'submitted'
-  const issues = result?.kind === 'invalid' ? result.issues : []
   const { projectId, canvasId } = scope
   const owner = useMemo(() => projectId ? { projectId } : { canvasId }, [projectId, canvasId])
-  const available = sources?.draft.clips ?? []
-  const label = (index: number) => sources?.titles?.[index] || available[index]?.mediaId
+  const issues = result?.kind === 'invalid' ? result.issues : []
+  const source = useCallback((clip: Clip) => {
+    const available = sources?.draft.clips ?? []
+    const index = available.findIndex(item => item.mediaId === clip.mediaId)
+    return {
+      title: sources?.titles?.[index] || t('composeClip') + ' ' + String((draft?.clips.indexOf(clip) ?? 0) + 1),
+      duration: available[index]?.outMs ?? clip.outMs,
+    }
+  }, [draft, sources, t])
   const edit = useCallback((next?: ComposeDraft) => {
     session.update({ draft: next, result: undefined, failed: false })
   }, [session])
-  const addClip = useCallback((value: string) => {
-    const clip = sources?.draft.clips[Number(value)]
-    if (sources && clip) edit({ ...(draft ?? sources.draft), clips: [...(draft?.clips ?? []), clip] })
-  }, [sources, draft, edit])
-  const picker = sources && !submitted && <label>{t('composeAdd')}
-    <Select aria-label={t('composeAdd')} disabled={busy} value="" placeholder={t('composeChoose')}
-      options={available.map((clip, index) => ({
-        value: String(index), label: `${index + 1} · ${label(index)} · ${clip.outMs} ms`,
-      }))}
-      onChange={addClip} />
-  </label>
+  const closePicker = useCallback(() => { setPicking(false) }, [])
+  const choose = useCallback((item: Selection) => {
+    select(item)
+    setPicking(false)
+  }, [])
+
+  useEffect(() => {
+    if (!draft?.clips.length || busy || result || failed) return
+    const missing = incomplete(draft)
+    if (missing.length) {
+      session.update({ result: { kind: 'invalid', issues: missing } })
+      return
+    }
+    let stale = false
+    const timer = setTimeout(() => {
+      void actions.validate({ ...owner, draft }).then(reply => {
+        if (!stale && session.read().draft === draft) session.update({ result: reply })
+      }, () => {
+        if (!stale && session.read().draft === draft) session.update({ failed: true })
+      })
+    }, 250)
+    return () => { stale = true; clearTimeout(timer) }
+  }, [actions, busy, draft, failed, owner, result, session])
 
   async function request(call: () => Promise<ComposeReply>) {
     if (session.read().busy) return
     session.update({ busy: true, failed: false })
     try {
       const reply = await call()
-      if (reply.kind === 'planned') edit(reply.draft)
-      else session.update({ result: reply })
+      if (reply.kind === 'planned') {
+        select(first)
+        edit(reply.draft)
+      } else session.update({ result: reply })
     } catch {
-      // A transport failure leaves submission uncertain. Require a new check before retrying.
-      session.update({ failed: true })
+      // 提交结果不确定，检查任务列表后只能从预检重试。
+      session.update({ failed: true, result: undefined })
     } finally {
       session.update({ busy: false })
     }
   }
 
-  function errors(section: ComposeIssue['section'], index: number) {
-    return issues.filter(issue => issue.section === section && issue.index === index).map((issue, i) =>
-      <span key={i} className={styles.warningBanner} role="alert">{t('composeInvalid')} · {issue.code}</span>)
-  }
+  const add = useCallback((clips: readonly Clip[]) => {
+    if (!sources) return
+    select({ section: 'clips', index: draft?.clips.length ?? 0 })
+    edit({ ...(draft ?? sources.draft), clips: [...(draft?.clips ?? []), ...clips] })
+    setPicking(false)
+  }, [draft, sources, edit])
 
-  function number(label: string, value: number, change: (value: number) => void, step: number | 'any' = 1) {
-    return <label>{label}
-      <input className={styles.textInput} type="number" min={0} step={step} required
-        value={Number.isFinite(value) ? value : ''}
-        onChange={event => { change(event.currentTarget.valueAsNumber) }} />
-    </label>
-  }
-
-  function move(index: number, delta?: number) {
-    if (!draft) return
+  const move = useCallback((from: number, to?: number) => {
+    if (!draft || from === to) return
     const clips = [...draft.clips]
-    const [clip] = clips.splice(index, 1)
-    if (clip && delta !== undefined) clips.splice(index + delta, 0, clip)
-    edit({ ...draft, clips: clips.map((item, i) => i === clips.length - 1 ? { ...item, dissolveMs: 0 } : item) })
-  }
+    const [clip] = clips.splice(from, 1)
+    if (clip && to !== undefined) clips.splice(to, 0, clip)
+    const last = clips.at(-1)
+    if (last) clips[clips.length - 1] = { ...last, dissolveMs: 0 }
+    select({ section: 'clips', index: to ?? Math.max(0, Math.min(from, clips.length - 1)) })
+    edit({ ...draft, clips })
+  }, [draft, edit])
 
-  return (
-    <form className={styles.compose} aria-busy={busy} onSubmit={event => {
-      event.preventDefault()
-      if (draft && !busy && !submitted) void request(() => actions.validate({ ...owner, draft }))
-    }}>
-      <ComposeTasks actions={actions} owner={owner} t={t} />
-      {busy && <span role="status">{t('composeBusy')}</span>}
-      {storageFailed && <p role="alert">{t('composeStorageFailed')}</p>}
-      {failed && <p role="alert">{t('composeFailed')}</p>}
-      {issues.map(({ section, index, code }, i) => {
-        if (draft && section !== 'general' && index !== undefined && draft[section][index]) return null
-        return <p key={i} role="alert">{index !== undefined && `${t('composeClip')} ${index + 1} · `}{t('composeInvalid')} · {code}</p>
-      })}
-      {!draft?.clips.length ? (
-        <>
-          <p>{t('composeEmpty')}</p>
-          <div className={styles.composeButtons}>
-            {picker}
-            {sources && <button type="button" disabled={busy} className={styles.secondaryButton}
-              onClick={() => { edit(sources.draft) }}>{t('composeAll')}</button>}
-            {projectId && <button type="button" className={styles.secondaryButton} disabled={busy}
-              onClick={() => { void request(() => actions.plan(scope)) }}>{t('composeLoad')}</button>}
-          </div>
-        </>
-      ) : (
-        <>
-          {submitted && <p role="status">{t('composeSubmitted')} · {result.taskId}</p>}
-          <fieldset disabled={busy || submitted}>
-            {picker}
-            <label>{t('composeSize')}
-              <select className={styles.scopeSelect} value={draft.output.size} onChange={event => {
-                const size = event.target.value === '1080x1920' ? '1080x1920' : '1920x1080'
-                edit({ ...draft, output: { ...draft.output, size } })
-              }}>
-                <option value="1920x1080">{t('composeWide')}</option>
-                <option value="1080x1920">{t('composeTall')}</option>
-              </select>
-            </label>
-            {draft.clips.map((clip, i) => {
-              const last = i === draft.clips.length - 1
-              const patch = (changes: Partial<typeof clip>) => { edit({ ...draft, clips: draft.clips.with(i, { ...clip, ...changes }) }) }
-              return <fieldset key={i}>
-                <legend>{t('composeClip')} {i + 1} · {label(available.findIndex(item => item.mediaId === clip.mediaId)) ?? clip.mediaId}</legend>
-                {number(t('composeIn'), clip.inMs, inMs => { patch({ inMs }) })}
-                {number(t('composeOut'), clip.outMs, outMs => { patch({ outMs }) })}
-                {!last && number(t('composeFade'), clip.dissolveMs, dissolveMs => { patch({ dissolveMs }) })}
-                <label><input type="checkbox" checked={clip.audio === 'mute'}
-                  onChange={event => { patch({ audio: event.target.checked ? 'mute' : 'keep' }) }} />{t('composeMute')}</label>
-                <div className={styles.composeButtons}>
-                  <button type="button" className={styles.secondaryButton} disabled={!i} onClick={() => { move(i, -1) }}>{t('composeUp')}</button>
-                  <button type="button" className={styles.secondaryButton} disabled={last} onClick={() => { move(i, 1) }}>{t('composeDown')}</button>
-                  <button type="button" className={styles.secondaryButton} onClick={() => { move(i) }}>{t('composeRemove')}</button>
-                </div>
-                {errors('clips', i)}
-              </fieldset>
-            })}
-            {draft.tracks.map((track, i) => {
-              const patch = (changes: Partial<typeof track>) => { edit({ ...draft, tracks: draft.tracks.with(i, { ...track, ...changes }) }) }
-              return <fieldset key={i}>
-                <legend>{t('composeTrack')} {i + 1}</legend>
-                <label>{t('composeMedia')}<input className={styles.textInput} value={track.mediaId}
-                  onChange={event => { patch({ mediaId: event.target.value }) }} /></label>
-                {number(t('composeIn'), track.inMs, inMs => { patch({ inMs }) })}
-                {number(t('composeOut'), track.outMs, outMs => { patch({ outMs }) })}
-                {number(t('composeAt'), track.atMs, atMs => { patch({ atMs }) })}
-                {number(t('composeGain'), track.gain, gain => { patch({ gain }) }, 'any')}
-                <button type="button" className={styles.secondaryButton}
-                  onClick={() => { edit({ ...draft, tracks: draft.tracks.toSpliced(i, 1) }) }}>{t('composeRemove')}</button>
-                {errors('tracks', i)}
-              </fieldset>
-            })}
-            <button type="button" className={styles.secondaryButton} onClick={() => {
-              edit({ ...draft, tracks: [...draft.tracks, { mediaId: '', inMs: 0, outMs: 1000, atMs: 0, gain: 1 }] })
-            }}>+ {t('composeTrack')}</button>
-            {draft.captions.map((caption, i) => {
-              const patch = (changes: Partial<typeof caption>) => { edit({ ...draft, captions: draft.captions.with(i, { ...caption, ...changes }) }) }
-              return <fieldset key={i}>
-                <legend>{t('composeCaption')} {i + 1}</legend>
-                {number(t('composeIn'), caption.startMs, startMs => { patch({ startMs }) })}
-                {number(t('composeOut'), caption.endMs, endMs => { patch({ endMs }) })}
-                <label>{t('composeText')}<textarea className={styles.textInput} value={caption.text}
-                  onChange={event => { patch({ text: event.target.value }) }} /></label>
-                <button type="button" className={styles.secondaryButton}
-                  onClick={() => { edit({ ...draft, captions: draft.captions.toSpliced(i, 1) }) }}>{t('composeRemove')}</button>
-                {errors('captions', i)}
-              </fieldset>
-            })}
-            <button type="button" className={styles.secondaryButton} onClick={() => {
-              const startMs = draft.captions.at(-1)?.endMs ?? 0
-              edit({ ...draft, captions: [...draft.captions, { startMs, endMs: startMs + 1000, text: '' }] })
-            }}>+ {t('composeCaption')}</button>
-          </fieldset>
-          {result?.kind === 'validated' && <span role="status">{t('composeEstimate')} · {result.durationMs} ms · {Math.ceil(result.requiredBytes / 1048576)} MiB</span>}
-          {submitted ? (
-            <button type="button" className={styles.secondaryButton} onClick={() => { edit(structuredClone(draft)) }}>{t('composeCopy')}</button>
-          ) : (
-            <div className={styles.composeButtons}>
-              <button type="button" className={styles.secondaryButton} disabled={busy} onClick={() => { edit() }}>{t('composeReset')}</button>
-              <button type="submit" className={styles.secondaryButton} disabled={busy}>{t('composeCheck')}</button>
-              <button type="button" className={styles.primaryButton} disabled={busy || failed || result?.kind !== 'validated'}
-                onClick={() => { void request(() => actions.create({ ...owner, draft }, uuidv7())) }}>{t('composeCreate')}</button>
+  const remove = useCallback(() => {
+    if (!draft) return
+    const { section, index } = selected
+    if (section === 'clips') move(index)
+    else {
+      edit({ ...draft, [section]: draft[section].toSpliced(index, 1) })
+      select(first)
+    }
+  }, [draft, selected, move, edit])
+
+  const clip = draft?.clips[selected.section === 'clips' ? selected.index : 0]
+  const issue = issues.find(item => item.section === selected.section && item.index === selected.index)
+  const title = selected.section === 'clips' && clip ? source(clip).title :
+    t(selected.section === 'tracks' ? 'composeTrack' : 'composeCaption') + ' ' + String(selected.index + 1)
+  return <div className={css.editor} aria-busy={busy}>
+    <ComposeTasks actions={actions} owner={owner} t={t} taskId={submitted ? result.taskId : undefined} editing={!!clip} />
+    {busy && <span role="status">{t('composeBusy')}</span>}
+    {storageFailed && <p role="alert">{t('composeStorageFailed')}</p>}
+    {failed && <div role="alert">{t('composeFailed')}
+      {clip && <button type="button" className={styles.secondaryButton} onClick={() => { edit(draft) }}>{t('retry')}</button>}
+    </div>}
+    {issues.map((item, i) => {
+      const { section, index } = item
+      if (draft && section !== 'general' && index !== undefined && draft[section][index]) return null
+      return <p key={i} role="alert">{index !== undefined && t('composeClip') + ' ' + String(index + 1) + ' · '}{issueText(item, t)}</p>
+    })}
+    {!draft || !clip ? <fieldset disabled={busy} className={css.empty}>
+      <div className={css.row}>
+        <span className={css.spacer}>{t('composeEmpty')}</span>
+        {projectId && <button type="button" className={styles.secondaryButton}
+          onClick={() => { void request(() => actions.plan(scope)) }}>{t('composeLoad')}</button>}
+      </div>
+      <Picker sources={sources} t={t} add={add} />
+    </fieldset> : <>
+      <fieldset disabled={busy || submitted} className={css.work}>
+        {!submitted && (picking
+          ? <Picker sources={sources} t={t} add={add} close={closePicker} />
+          : <div className={css.stage}>
+            <ClipPreview key={clip.mediaId + '/' + String(selected.index)} clip={clip} title={source(clip).title} t={t} />
+            <div className={css.side}>
+              <ComposeInspector draft={draft} selected={selected} title={title} edit={edit} remove={remove} t={t} />
+              {issue && <div role="alert">{issueText(issue, t)}</div>}
             </div>
-          )}
-        </>
-      )}
-    </form>
-  )
+          </div>)}
+        <div className={css.row}>
+          {!submitted && sources && !picking && <button type="button" className={styles.secondaryButton}
+            onClick={() => { setPicking(true) }}>{t('composeAdd')}</button>}
+          <span className={css.spacer}>{!submitted && t('composeHint')}</span>
+          <label>{t('composeSize')} <select className={styles.scopeSelect} value={draft.output.size} onChange={event => {
+            const size = event.target.value === '1080x1920' ? '1080x1920' : '1920x1080'
+            edit({ ...draft, output: { ...draft.output, size } })
+          }}>
+            <option value="1920x1080">{t('composeWide')}</option>
+            <option value="1080x1920">{t('composeTall')}</option>
+          </select></label>
+        </div>
+        <ComposeTimeline draft={draft} selected={selected} select={choose}
+          edit={edit} move={move} source={source} issues={issues} disabled={busy || submitted} t={t} />
+      </fieldset>
+      <div className={css.row}>
+        {submitted ? <button type="button" className={styles.primaryButton}
+          onClick={() => { edit(structuredClone(draft)) }}>{t('composeCopy')}</button> : <>
+          <button type="button" className={styles.secondaryButton} disabled={busy}
+            onClick={() => { select(first); setPicking(false); edit() }}>{t('composeReset')}</button>
+          <div className={css.spacer} />
+          {result?.kind === 'validated' && <span role="status">{t('composeEstimate')} {seconds(result.durationMs, t)} · {Math.ceil(result.requiredBytes / 1048576)} MiB</span>}
+          {!result && !busy && !failed && <span role="status">{t('composeChecking')}</span>}
+          <button type="button" className={styles.primaryButton} disabled={busy || failed || picking || result?.kind !== 'validated'}
+            onClick={() => { void request(() => actions.create({ ...owner, draft }, uuidv7())) }}>{t('composeCreate')}</button>
+        </>}
+      </div>
+    </>}
+  </div>
 }
