@@ -6,6 +6,7 @@
   "references": [
     { "path": "bundle/hua-base" },
     { "path": "bundle/hua-web" },
+    { "path": "packages/agent/cli-run" },
     { "path": "packages/media/attachments-media" },
     { "path": "packages/media/compose" },
     { "path": "packages/media/ffmpeg" },

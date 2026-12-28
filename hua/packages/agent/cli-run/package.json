@@ -1,0 +1,61 @@
+{
+  "name": "@hua/cli-run",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/types/index.js"
+    },
+    "./credentials": {
+      "types": "./lib/types/credentials.d.ts",
+      "default": "./lib/types/credentials.js"
+    },
+    "./startup": {
+      "types": "./lib/types/startup.d.ts",
+      "default": "./lib/types/startup.js"
+    },
+    "./prepare": {
+      "types": "./lib/types/prepare.d.ts",
+      "default": "./lib/types/prepare.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/types"
+  ],
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "workspace:~"
+  },
+  "dependencies": {
+    "@deepseek-ai/cordis-plugin-include": "workspace:~",
+    "@deepseek-ai/dsh-agent": "workspace:^",
+    "@deepseek-ai/dsh-agent-default-model": "workspace:^",
+    "@deepseek-ai/dsh-atomic-write": "workspace:^",
+    "@deepseek-ai/dsh-cmdline": "workspace:^",
+    "@deepseek-ai/dsh-credentials": "workspace:^",
+    "@deepseek-ai/dsh-error": "workspace:^",
+    "@deepseek-ai/dsh-headless": "workspace:^",
+    "@deepseek-ai/dsh-jobs": "workspace:^",
+    "@deepseek-ai/dsh-llm": "workspace:^",
+    "@deepseek-ai/dsh-session": "workspace:^",
+    "@deepseek-ai/dsh-tools": "workspace:^",
+    "@deepseek-ai/dsh-user-approval": "workspace:^",
+    "@deepseek-ai/dsh-workspace": "workspace:^",
+    "@deepseek-ai/dsh-workspace-changes": "workspace:^",
+    "@deepseek-ai/schemastery": "workspace:~",
+    "@hua/agent-kit": "workspace:^",
+    "@hua/canvas": "workspace:^",
+    "@hua/contracts": "workspace:^",
+    "@hua/gen-tasks": "workspace:^",
+    "@hua/hua-base": "workspace:^",
+    "@hua/ids": "workspace:^",
+    "@hua/media-store": "workspace:^",
+    "@hua/policy": "workspace:^",
+    "commander": "^15.0.0"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "workspace:~"
+  }
+}

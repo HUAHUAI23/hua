@@ -48,13 +48,24 @@ export async function runCli(options: RunCliOptions = {}): Promise<void> {
       process.exitCode = invocation.exitCode
       return
     case 'profile': {
+      let patchFiles = invocation.patches
+      if (invocation.profile === 'hua-run') {
+        // Claims the Hua data directory and enters the workspace before any configuration is read.
+        const { prepareHuaRun } = await import('@hua/cli-run/prepare')
+        const prepared = await prepareHuaRun(invocation.args, invocation.patches)
+        if ('exitCode' in prepared) {
+          process.exitCode = prepared.exitCode
+          return
+        }
+        patchFiles = [...prepared.patches]
+      }
       const { runProfile } = await import('./profile-boot.ts')
       try {
         await runProfile({
           environment: loadLayeredEnv('dsh'),
           profile: invocation.profile,
           fromDefaultProfile: invocation.fromDefaultProfile,
-          patchFiles: invocation.patches,
+          patchFiles,
           args: invocation.args,
           packageManager,
         })

@@ -20,6 +20,11 @@ export const PROFILE_TEMPLATES: Record<string, ProfileTemplate> = {
   'hua-web': {
     bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@hua/hua-base', '@hua/hua-web'],
   },
+  'hua-run': {
+    bundles: [
+      '@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-headless', '@hua/hua-base', '@hua/hua-run',
+    ],
+  },
   headless: {
     bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-headless'],
   },

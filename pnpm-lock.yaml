@@ -810,9 +810,15 @@ importers:
       '@deepseek-ai/dsh-webhook-github':
         specifier: workspace:*
         version: link:../../packages/experimental/webhook-github
+      '@hua/cli-run':
+        specifier: workspace:*
+        version: link:../../hua/packages/agent/cli-run
       '@hua/hua-base':
         specifier: workspace:*
         version: link:../../hua/bundle/hua-base
+      '@hua/hua-run':
+        specifier: workspace:*
+        version: link:../../hua/bundle/hua-run
       '@hua/hua-web':
         specifier: workspace:*
         version: link:../../hua/bundle/hua-web
@@ -1705,6 +1711,15 @@ importers:
         specifier: workspace:*
         version: link:../../../packages/experimental/cua-windows
 
+  hua/bundle/hua-run:
+    dependencies:
+      '@hua/cli-run':
+        specifier: workspace:^
+        version: link:../../packages/agent/cli-run
+      '@hua/hua-base':
+        specifier: workspace:^
+        version: link:../hua-base
+
   hua/bundle/hua-web:
     dependencies:
       '@deepseek-ai/dsh-client-connection':
@@ -1901,6 +1916,88 @@ importers:
       '@hua/test-support':
         specifier: workspace:~
         version: link:../../test-support/test-support
+
+  hua/packages/agent/cli-run:
+    dependencies:
+      '@deepseek-ai/cordis-plugin-include':
+        specifier: workspace:~
+        version: link:../../../../vendor/include
+      '@deepseek-ai/dsh-agent':
+        specifier: workspace:^
+        version: link:../../../../packages/core/agent
+      '@deepseek-ai/dsh-agent-default-model':
+        specifier: workspace:^
+        version: link:../../../../packages/core/agent-default-model
+      '@deepseek-ai/dsh-atomic-write':
+        specifier: workspace:^
+        version: link:../../../../packages/util/atomic-write
+      '@deepseek-ai/dsh-cmdline':
+        specifier: workspace:^
+        version: link:../../../../packages/boot/cmdline
+      '@deepseek-ai/dsh-credentials':
+        specifier: workspace:^
+        version: link:../../../../packages/credentials/credentials
+      '@deepseek-ai/dsh-error':
+        specifier: workspace:^
+        version: link:../../../../packages/util/error
+      '@deepseek-ai/dsh-headless':
+        specifier: workspace:^
+        version: link:../../../../packages/bundle/headless
+      '@deepseek-ai/dsh-jobs':
+        specifier: workspace:^
+        version: link:../../../../packages/jobs/jobs
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:^
+        version: link:../../../../packages/llm/llm
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:^
+        version: link:../../../../packages/core/session
+      '@deepseek-ai/dsh-tools':
+        specifier: workspace:^
+        version: link:../../../../packages/core/tools
+      '@deepseek-ai/dsh-user-approval':
+        specifier: workspace:^
+        version: link:../../../../packages/interaction/user-approval
+      '@deepseek-ai/dsh-workspace':
+        specifier: workspace:^
+        version: link:../../../../packages/workspace/workspace
+      '@deepseek-ai/dsh-workspace-changes':
+        specifier: workspace:^
+        version: link:../../../../packages/deliverables/workspace-changes
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../../vendor/schemastery
+        version: link:../../../../vendor/schemastery
+      '@hua/agent-kit':
+        specifier: workspace:^
+        version: link:../agent-kit
+      '@hua/canvas':
+        specifier: workspace:^
+        version: link:../../canvas/canvas
+      '@hua/contracts':
+        specifier: workspace:^
+        version: link:../../foundation/contracts
+      '@hua/gen-tasks':
+        specifier: workspace:^
+        version: link:../../generation/gen-tasks
+      '@hua/hua-base':
+        specifier: workspace:^
+        version: link:../../../bundle/hua-base
+      '@hua/ids':
+        specifier: workspace:^
+        version: link:../../foundation/ids
+      '@hua/media-store':
+        specifier: workspace:^
+        version: link:../../media/media-store
+      '@hua/policy':
+        specifier: workspace:^
+        version: link:../policy
+      commander:
+        specifier: ^15.0.0
+        version: 15.0.0
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
 
   hua/packages/agent/facts:
     dependencies:
