@@ -152,6 +152,8 @@ describe('WorkspaceController commands', () => {
     await controller.create({ path: occupied })
     const path = join(root, 'renamed')
     renameSync(source, path)
+    mkdirSync(source)
+    await expect(controller.create({ path: source, separate: true })).rejects.toMatchObject({ code: 'workspace/invalid-path' })
     await expect(controller.create({ path })).rejects.toMatchObject({
       code: 'workspace/possible-move', details: { candidates: [relocate] },
     })

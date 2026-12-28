@@ -2079,6 +2079,44 @@ describe('WorkspaceBrowser', () => {
     }
   })
 
+  it.each(['sidebar', 'shortcut'])('discards a cancelled relocation before adding via %s', async (entry) => {
+    const alpha = workspace('alpha', [])
+    const createWorkspace = vi.fn()
+      .mockRejectedValueOnce(Object.assign(new Error(), {
+        name: 'WorkspaceCreateError', rpcError: { code: 'workspace/possible-move', details: { candidates: [alpha.workspaceId] } },
+      }))
+      .mockRejectedValueOnce(Object.assign(new Error(), {
+        name: 'WorkspaceCreateError', rpcError: { code: 'workspace/invalid-path' },
+      }))
+      .mockResolvedValueOnce(workspace('other', []))
+    let flow: DirectoryFlowOwnerProps
+    const browser = mount({
+      useWorkspaces: hook(workspaceState([alpha])),
+      createWorkspace,
+      renderSlot: (name: string, owner: object) => {
+        if (name === 'sidebar.workspaces.directoryFlow') flow = owner as DirectoryFlowOwnerProps
+        return null
+      },
+    })
+    const add = () => fireEvent.click(screen.getByRole('button', { name: '添加工作区' }))
+    add()
+    await act(async () => { flow.onPicked('/wrong/alpha') })
+    fireEvent.click(screen.getByRole('button', { name: '重新指定文件夹' }))
+    await screen.findByRole('alert')
+    expect(createWorkspace).toHaveBeenLastCalledWith({ path: '/wrong/alpha', relocate: alpha.workspaceId })
+    if (entry === 'sidebar') {
+      fireEvent.click(screen.getByRole('button', { name: '取消' }))
+      add()
+    } else {
+      fireEvent.click(screen.getByRole('button', { name: '重新选择' }))
+      act(() => { flow.onCancel() })
+      act(() => { browser.controls.add() })
+    }
+    expect(flow!.open).toBe(true)
+    await act(async () => { flow.onPicked('/unrelated') })
+    expect(createWorkspace).toHaveBeenLastCalledWith({ path: '/unrelated' })
+  })
+
   it('rail add-workspace raises the directory flow in place, with no menu and no expansion', () => {
     const expandSidebar = vi.fn()
     mount({ wide: false, expandSidebar, useWorkspaces: hook(workspaceState([workspace('alpha', [])])) })

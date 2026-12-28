@@ -18,7 +18,7 @@ import { WorkspaceEntity } from './entity.ts'
 import type { WorkspaceEntityHost } from './entity.ts'
 
 export { WorkspaceMoveInvalidError } from './entity.ts'
-import { defaultWorkspaceTitle, fullyQualifiedWorkspacePath, realpathNormalize } from './paths.ts'
+import { defaultWorkspaceTitle, directoryKey, fullyQualifiedWorkspacePath, realpathNormalize } from './paths.ts'
 import { workspaceDomainSpec } from './spec.ts'
 import type { WorkspaceDomainState, WorkspaceRecord } from './spec.ts'
 import type { SessionActivity, Workspace, WorkspaceId as WorkspaceIdBrand } from './types.ts'
@@ -29,13 +29,6 @@ export type {
 export { workspaceDomainState, workspaceRecord, workspaceDomainSpec } from './spec.ts'
 export type { WorkspaceDomainState, WorkspaceRecord } from './spec.ts'
 export { realpathNormalize } from './paths.ts'
-
-/** The filesystem id survives a rename without storing any marker in the user's directory. */
-async function directoryKey(path: string): Promise<string | undefined> {
-  const info = await stat(path, { bigint: true })
-  if (!info.isDirectory()) throw new Error('Workspace path must name a directory')
-  return info.ino === 0n ? undefined : [info.dev, info.ino, info.birthtimeNs].join(':')
-}
 
 /** Identifies one workspace record (see `src/types.ts` for the brand rationale). */
 export type WorkspaceId = WorkspaceIdBrand
@@ -286,9 +279,11 @@ export class WorkspaceRegistry extends Service {
   private readonly host: WorkspaceEntityHost = {
     table: () => this.requireTable(),
     candidateMatches: (id, record) => {
+      // A former path can now point at an unrelated file or symlink.
+      const original = this.headers.get(id)?.cwd
+      if (original !== undefined && record.previousPaths?.includes(original)) return true
       const path = this.sessionPaths.get(id)
-      return path === undefined ? this.missingSessionPaths.has(id)
-        : path === record.path || record.previousPaths?.includes(path) === true
+      return path === undefined ? this.missingSessionPaths.has(id) : path === record.path
     },
     readSessionHeader: id => this.readSessionHeader(id),
     sessionHeader: (id) => {
@@ -678,14 +673,14 @@ export class WorkspaceRegistry extends Service {
   /**
    * Resolve by canonical directory path without creating or mutating a
    * workspace. A missing path rejects during `realpath`; an existing unowned
-   * directory returns `undefined`.
+   * directory or a replacement at the same path returns `undefined`.
    * @param path - Existing directory path in a fully qualified spelling.
    * @returns the workspace owning the canonical path, when one exists.
    */
   async resolveByPath(path: string): Promise<Workspace | undefined> {
     const canonical = await realpathNormalize(path)
     for (const entity of this.entities.values()) {
-      if (entity.path === canonical) return entity
+      if (entity.path === canonical && await entity.status() === 'ok') return entity
     }
     return undefined
   }
@@ -732,7 +727,9 @@ export class WorkspaceRegistry extends Service {
 
   private async createCanonical(canonical: string, title?: string, initialSessions?: SessionId[]): Promise<WorkspaceEntity> {
     for (const entity of this.entities.values()) {
-      if (entity.path === canonical) return entity
+      if (entity.path !== canonical) continue
+      if (await entity.status() !== 'ok') throw new Error('Directory path is registered to a missing workspace')
+      return entity
     }
 
     const workspaceName = title ?? defaultWorkspaceTitle(canonical)

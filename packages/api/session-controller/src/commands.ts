@@ -130,12 +130,14 @@ export class SessionCommandController {
         })
       }
     }
+    if (workspace) await this.requireDirectory(workspace)
     const cwd = workspace?.path ?? request.cwd ?? this.defaultCwd
     let created: ApiSessionCreated
     try {
       created = await this.agents.createSession({
         ...(request.sessionId === undefined ? {} : { sessionId: request.sessionId }),
         cwd,
+        ...(workspace && { workspace }),
         ...(request.agentPreset === undefined ? {} : { agentPreset: request.agentPreset }),
         reusable: sessionId => !this.ctx.workspaceRegistry.archivedSessionIds.includes(sessionId)
           && (workspace === undefined || workspace.sessionIds.includes(sessionId)),
@@ -293,6 +295,7 @@ export class SessionCommandController {
         {},
       )
     }
+    if (workspace) await this.requireDirectory(workspace)
     const childId = brandString<SessionId>(`session-${randomUUID()}`)
     const composition = await this.agents.composeAgent(this.agents.presetForObservation(source))
     try {
@@ -301,6 +304,7 @@ export class SessionCommandController {
       const child = await source.data.fork(childId, {
         at: boundary,
         meta: {
+          ...(workspace && { cwd: workspace.path }),
           // A side conversation records its source so the source can list its side conversations.
           ...(request.origin === 'side' ? { origin: request.origin, parentSession: request.sessionId } : {}),
           ...(composition.agentPreset === undefined
@@ -349,7 +353,8 @@ export class SessionCommandController {
     if (working && !working.environment(agent.session)) {
       const current = working.get(agent.session)
       const owner = this.ctx.workspaceRegistry.list().find(item =>
-        item.previousPaths?.includes(current) && item.sessionIds.includes(agent.session.id))
+        (current === item.path || item.previousPaths?.includes(current)) && item.sessionIds.includes(agent.session.id))
+      if (owner) await this.requireDirectory(owner)
       if (owner && current !== owner.path) {
         await working.set(agent, owner.path)
         if (this.hasPromptRequest(agent.session, request.requestId)) return { accepted: true }
@@ -609,6 +614,12 @@ export class SessionCommandController {
     const found = await this.agents.resolveAgent(sessionId)
     if ('error' in found) throw found.error
     return found.agent
+  }
+
+  private async requireDirectory(workspace: Workspace): Promise<void> {
+    if (await workspace.status() === 'missing-dir') {
+      throw new RemoteError('gateway/bad-request', `Locate the missing workspace folder "${workspace.path}" before continuing`, {})
+    }
   }
 
   private rejectCreation(error: unknown): never {

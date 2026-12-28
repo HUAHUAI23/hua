@@ -1,5 +1,5 @@
 /** 工作区文件夹在应用外改名后，重新关联原来的创作数据。 */
-import { mkdir, rename } from 'node:fs/promises'
+import { mkdir, rename, rmdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'playwright/test'
@@ -118,7 +118,8 @@ test('移动工作区后恢复原画布、任务历史、角色和作品', async
 })
 
 test('添加改名目录时确认关联，原对话可继续发送消息', async () => {
-  await withApp(async ({ page, home }) => {
+  await withApp(async app => {
+    const { page, home } = app
     const add = async (folder: string) => {
       await page.keyboard.press('ControlOrMeta+o')
       const dialog = page.getByRole('dialog')
@@ -137,13 +138,18 @@ test('添加改名目录时确认关联，原对话可继续发送消息', async
     const key = await selected.getAttribute('data-row-key')
     if (!key) throw new Error('未找到原工作区会话')
     await rename(original, join(home, '北岸第二季'))
+    await mkdir(original)
     await add('北岸第二季')
     await page.getByRole('button', { name: 'Locate folder' }).click()
     await expect(picker).toHaveText('北岸')
-    await page.locator(`[data-row-key="${key}"]`).click()
-    await expect(replies).toHaveCount(1)
-    await sendOrdinaryMessage(page, '继续写守塔人的故事')
-    await expect(page.getByRole('button', { name: /^Completed in/u })).toHaveCount(2)
-    await expect(replies).toHaveCount(2)
+    await rmdir(original)
+    await writeFile(original, '旧路径已被占用')
+    const restored = await app.restart()
+    await restored.locator(`[data-row-key="${key}"]`).click()
+    const history = restored.locator('[data-ordinary=true]').getByText('Hua mock reply', { exact: true })
+    await expect(history).toHaveCount(1)
+    await sendOrdinaryMessage(restored, '继续写守塔人的故事')
+    await expect(restored.getByRole('button', { name: /^Completed in/u })).toHaveCount(2)
+    await expect(history).toHaveCount(2)
   })
 })

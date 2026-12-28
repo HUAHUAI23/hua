@@ -743,7 +743,7 @@ unpinSession(sessionId: SessionId): Promise<void>
 /**
  * Resolve by canonical directory path without creating or mutating a
  * workspace. A missing path rejects during `realpath`; an existing unowned
- * directory returns `undefined`.
+ * directory or a replacement at the same path returns `undefined`.
  * @param path - Existing directory path in a fully qualified spelling.
  * @returns the workspace owning the canonical path, when one exists.
  */

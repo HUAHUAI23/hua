@@ -74,7 +74,7 @@ The first successful registration records its identity durably. Repeated calls r
 
 ### Grouping sessions under a project
 
-A session joins the project of the directory it runs in: create a session in a project's directory and it appears under that project, newest first. A session can only belong to one project. A new session must have a recorded directory that resolves to the project's directory. Already-accounted sessions keep their project and order when their fully qualified recorded path is missing, including a dangling symlink; renaming or reordering the project does not remove that ownership. Missing headers, invalid recorded paths, existing mismatched directories, and filesystem failures other than ENOENT remain excluded. Keeping ownership does not recreate the directory or relax new-session attachment, so a fork can still fail to attach while the directory is missing.
+A new session joins a project only when its recorded directory resolves to the registered directory. If a saved filesystem identity exists, replacing the folder at the same path leaves the project missing. Locate the original folder before reusing its registration. After relocation, an existing member whose header names a former registered path keeps its place even if another file occupies that path. A missing absolute path, including a dangling symlink, also preserves existing membership. Neither rule admits new sessions.
 
 ### Hiding and restoring sessions, and removing projects
 

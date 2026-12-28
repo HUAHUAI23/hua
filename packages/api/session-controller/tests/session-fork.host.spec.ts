@@ -432,14 +432,49 @@ describe('sessions.fork', () => {
   })
 
   /** A Workspace stub that records attachments; `accounted` lists the Sessions it already owns. */
-  function attachingWorkspace(accounted: SessionId[]) {
+  function attachingWorkspace(accounted: SessionId[], path = '/proj') {
     const attachSession = vi.fn<(sessionId: SessionId) => Promise<void>>().mockResolvedValue(undefined)
     const workspace = {
+      path,
+      status: async () => 'ok',
       sessionIds: accounted,
       attachSession,
     } as unknown as Workspace
     return { attachSession, workspace }
   }
+
+  it.each(['ordinary', 'side'])('forks a relocated member into the current directory (%s)', async (kind) => {
+    const { workspace, attachSession } = attachingWorkspace([sid('source')], '/moved')
+    const ctx = await composed([workspace])
+    try {
+      const source = await liveAgent(ctx, 'source', 1)
+      const response = await (await remote(ctx)).fork({
+        sessionId: source.id, ...(kind === 'side' ? { origin: 'side' as const } : {}),
+      })
+      if (!response.ok) throw response.error
+      const child = ctx.sessions.get(response.value.sessionId)!
+      expect(child.header.cwd).toBe(workspace.path)
+      expect(attachSession).toHaveBeenCalledWith(child.id)
+      expect(source.header.cwd).toBe('/proj')
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('rejects a missing workspace before publishing a fork', async () => {
+    const { workspace, attachSession } = attachingWorkspace([sid('source')])
+    vi.spyOn(workspace, 'status').mockResolvedValue('missing-dir')
+    const ctx = await composed([workspace])
+    try {
+      const source = await liveAgent(ctx, 'source', 1)
+      const response = await (await remote(ctx)).fork({ sessionId: source.id })
+      expect(response).toMatchObject({ ok: false, error: { code: 'gateway/bad-request' } })
+      expect(ctx.sessions.list().map(session => session.id)).toEqual([source.id])
+      expect(attachSession).not.toHaveBeenCalled()
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
 
   it('attaches a subagent fork to its nearest workspace-owning ancestor', async () => {
     const accounted: SessionId[] = []

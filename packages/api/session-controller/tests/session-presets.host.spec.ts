@@ -1,6 +1,6 @@
 /** Session creation, blank-Session reuse, and Agent preset identity through `session.create`. */
 
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -59,7 +59,11 @@ interface HarnessOptions {
   /** Requested presets whose resolution waits for the paired promise. */
   readonly resolving?: ReadonlyMap<string, Promise<void>>
   /** Workspace placement served to `workspaceId` requests. */
-  readonly workspace?: { readonly members: readonly SessionId[]; readonly archived: readonly SessionId[] }
+  readonly workspace?: {
+    readonly members: readonly SessionId[]
+    readonly archived: readonly SessionId[]
+    readonly previousPaths?: readonly string[]
+  }
 }
 
 const WORKSPACE = 'workspace-1' as WorkspaceId
@@ -116,7 +120,11 @@ async function harness(options: HarnessOptions = {}) {
   }
   for (const record of options.stored?.values() ?? []) await storeSession(ctx, record.header, record.events)
   const { members, archived } = options.workspace ?? { members: [], archived: [] }
-  const workspace = { id: WORKSPACE, path: cwd, sessionIds: members, attachSession: () => Promise.resolve() }
+  const workspace = {
+    id: WORKSPACE, path: cwd, previousPaths: options.workspace?.previousPaths, sessionIds: members,
+    status: () => Promise.resolve(existsSync(cwd) ? 'ok' : 'missing-dir'),
+    attachSession: () => Promise.resolve(),
+  }
   ctx.provide('workspaceRegistry', {
     get: (id: WorkspaceId) => id === WORKSPACE ? workspace : undefined,
     list: () => [workspace],
@@ -708,6 +716,33 @@ describe('session.create reuse of a stored blank Session', () => {
 })
 
 describe('session.create Workspace placement', () => {
+  it.each(['ordinary', 'canvas'])('never recreates a missing Workspace for a new %s Session', async (kind) => {
+    const { remote, cwd, ctx } = await harness({ presets: ['standard'] })
+    rmSync(cwd, { recursive: true })
+    const result = await remote.create({
+      workspaceId: WORKSPACE, ...(kind === 'canvas' ? { sessionId: brandString<SessionId>('canvas-new') } : {}),
+    })
+    expect(existsSync(cwd)).toBe(false)
+    expect(result).toMatchObject({ ok: false, error: { code: 'gateway/bad-request' } })
+    expect(ctx.sessions.list()).toHaveLength(0)
+  })
+
+  it('recognizes former header paths only for recorded members on cold and live reuse', async () => {
+    const member = brandString<SessionId>('original')
+    const other = brandString<SessionId>('unrelated')
+    const previous = join(tmpdir(), 'former-workspace')
+    const { remote, resumed } = await harness({
+      presets: ['standard'],
+      workspace: { members: [member], archived: [], previousPaths: [previous] },
+      stored: new Map([member, other].map(id => [id, { header: storedHeader(id, previous), events: [modelSelection(0)] }])),
+    })
+    const request = { sessionId: member, workspaceId: WORKSPACE }
+    expect(await remote.create(request)).toMatchObject({ ok: true, value: { sessionId: member } })
+    expect(await remote.create(request)).toMatchObject({ ok: true, value: { sessionId: member } })
+    expect(resumed).toEqual([member])
+    expect(await remote.create({ ...request, sessionId: other })).toMatchObject({ ok: false, error: { code: 'session/conflict' } })
+  })
+
   it('reuses a blank member of the requested Workspace', async () => {
     const draft = brandString<SessionId>('member-draft')
     const { remote } = await harness({ presets: ['standard'], workspace: { members: [draft], archived: [] } })

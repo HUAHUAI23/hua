@@ -122,14 +122,18 @@ export function WorkspacePickFlow({
   // framework-bound hook keeps occupancy live: flow plugins activate (and
   // HMR-reload) independently of this menu's renders.
   const flowAvailable = useDirectoryFlow(occupied => occupied)
+  const cancelFlow = useCallback(() => {
+    setFlowOpen(false)
+    setRelocating(undefined)
+  }, [])
   // An occupant that unloads mid-interaction leaves nobody to cancel: an
   // open flow over an empty hole withdraws so the menu actions come back.
   // flowOpen is a dependency because the flow can also OPEN over an already
   // empty hole (Choose again after the occupant unloaded with the error
   // dialog up) — that transition must snap back too, not just occupancy loss.
   useEffect(() => {
-    if (flowOpen && !flowAvailable) setFlowOpen(false)
-  }, [flowOpen, flowAvailable])
+    if (flowOpen && !flowAvailable) cancelFlow()
+  }, [flowOpen, flowAvailable, cancelFlow])
   const addEntries: MenuEntry[] = flowAvailable
     ? [{ id: ADD_WORKSPACE, label: t('menu.addWorkspace'), icon: <IconPlusOutlineRegular size={16} />, disabled: flowBusy }]
     : []
@@ -178,6 +182,7 @@ export function WorkspacePickFlow({
   const menuIsEmpty = !pinAdd && addEntries.length === 0
 
   const closeModal = useCallback((): void => {
+    setRelocating(undefined)
     setErrorOpen(false)
     setModalError(null)
   }, [])
@@ -205,9 +210,12 @@ export function WorkspacePickFlow({
       setPickingFolder(false)
       setFlowOpen(false)
     }
-  }, [onPick, t])
+  }, [createWorkspace, onPick, t])
 
-  const closeLocate = useCallback(() => { setLocateOpen(false) }, [])
+  const closeLocate = useCallback(() => {
+    setLocateOpen(false)
+    setRelocating(undefined)
+  }, [])
   const closeSuggestion = useCallback(() => { setSuggestion(undefined) }, [])
   const addSeparately = useCallback(() => {
     if (suggestion) void adoptDirectory({ path: suggestion.path, separate: true })
@@ -227,6 +235,11 @@ export function WorkspacePickFlow({
     setFlowOpen(true)
   }, [onClose])
 
+  const startAdd = useCallback(() => {
+    setRelocating(undefined)
+    openDirectoryFlow()
+  }, [openDirectoryFlow])
+
   // A menu exists to disambiguate between targets. With no workspaces listed
   // and the add action the only entry left, the anchor gesture IS that action:
   // a one-row popover would cost a click and offer nothing to choose between.
@@ -240,8 +253,8 @@ export function WorkspacePickFlow({
   // `flowBusy` gates this exactly as it disables the equivalent menu entry: a
   // pick still being adopted owns the surface until it settles.
   useEffect(() => {
-    if (open && addIsTheOnlyEntry && !flowBusy) openDirectoryFlow()
-  }, [open, addIsTheOnlyEntry, flowBusy, openDirectoryFlow])
+    if (open && addIsTheOnlyEntry && !flowBusy) startAdd()
+  }, [open, addIsTheOnlyEntry, flowBusy, startAdd])
 
   /** Owner side of the flow conversation: adopt keeps the flow open (busy) until the Host answers. */
   const flowOwner: DirectoryFlowOwnerProps = {
@@ -250,7 +263,7 @@ export function WorkspacePickFlow({
     onPicked: (path) => {
       void adoptDirectory(relocating ? { path, relocate: relocating.workspaceId } : { path })
     },
-    onCancel: () => { setFlowOpen(false) },
+    onCancel: cancelFlow,
     onError: (message) => {
       setFlowOpen(false)
       setModalError(message)
@@ -260,8 +273,7 @@ export function WorkspacePickFlow({
 
   const handleSelect = useCallback((id: string): void => {
     if (id === ADD_WORKSPACE) {
-      setRelocating(undefined)
-      openDirectoryFlow()
+      startAdd()
       return
     }
     const target = workspaces.find(item => item.workspaceId === id)
@@ -272,7 +284,7 @@ export function WorkspacePickFlow({
       return
     }
     onPick(id as WorkspaceId)
-  }, [onPick, openDirectoryFlow, workspaces, missing, onClose])
+  }, [onPick, startAdd, workspaces, missing, onClose])
 
   return (
     <>
