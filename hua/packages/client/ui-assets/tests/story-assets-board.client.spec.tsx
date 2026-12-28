@@ -231,34 +231,89 @@ describe('ref-preview and filtering helpers', () => {
 })
 
 describe('StoryAssetsBoard states and CRUD flows', () => {
-  it('copies an asset from another workspace and asks for a new name when it is taken', async () => {
-    const [current, other] = [newProjectId(), newProjectId()]
+  it('copies from A to C after changing the default B and resolving a name conflict in C', async () => {
+    const [source, current, destination] = [newProjectId(), newProjectId(), newProjectId()]
     const { store, actions } = createFakeActions([])
     const person = { author: 'person' } as const
-    store.upsert({ kind: 'project', id: other }, { type: 'character', name: '阿林', description: '船夫' }, person)
-    const mine = store.upsert({ kind: 'project', id: current }, { type: 'character', name: '阿林', description: '送信人' }, person)
+    const original = store.upsert({ kind: 'project', id: source }, { type: 'character', name: '阿林', description: '船夫' }, person)
+    const mine = store.upsert({ kind: 'project', id: current }, { type: 'character', name: '小青', description: '送信人' }, person)
+    const existing = store.upsert({ kind: 'project', id: destination }, { type: 'character', name: '阿林', description: '医生' }, person)
     const view = render(<StoryAssetsBoard queryClient={createStoryAssetsQueryClient()} t={createTranslator('zh')} actions={{
       ...actions,
       directory: async () => ({ items: [], views: [], currentProjectId: current, workspaces: [
-        { projectId: current, title: '夜渡', registered: true }, { projectId: other, title: '旧片', registered: false },
+        { projectId: source, title: '旧片', registered: false },
+        { projectId: destination, title: '海岛', registered: true },
+        { projectId: current, title: '夜渡', registered: true },
       ] }),
       copyAsset: async (id, scope, name) => store.copy(id, scope, { name }, person),
     }} />)
     await view.findByText('送信人')
-    expect(view.queryByRole('button', { name: '复制到本工作区' })).toBeNull()
-    fireEvent.change(view.getByLabelText('工作区'), { target: { value: other } })
-    fireEvent.click(await view.findByRole('button', { name: '复制到本工作区' }))
-    const dialog = await view.findByTestId('hua-assets-copy-dialog')
-    const submit = within(dialog).getByRole('button', { name: '复制' })
+    fireEvent.change(view.getByLabelText('工作区'), { target: { value: source } })
+    await view.findByText('船夫')
+    fireEvent.click(view.getByRole('button', { name: '复制到工作区…' }))
+    const dialog = within(await view.findByTestId('hua-assets-copy-dialog'))
+    const submit = dialog.getByRole('button', { name: '复制' })
+    const changeTarget = (from: string, to: string) => {
+      fireEvent.click(dialog.getByRole('button', { name: '目标工作区 ' + from }))
+      expect(view.queryByRole('menuitem', { name: '旧片' })).toBeNull()
+      fireEvent.click(view.getByRole('menuitem', { name: to }))
+    }
+    changeTarget('夜渡', '海岛')
     fireEvent.click(submit)
-    expect(await within(dialog).findByText('已有同类型的同名资产。')).toBeTruthy()
-    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: '船夫阿林' } })
+    expect((await dialog.findByRole('alert')).textContent).toContain('工作区「海岛」已有同类型的同名资产「阿林」')
+    changeTarget('海岛', '夜渡')
+    expect(dialog.queryByRole('alert')).toBeNull()
+    changeTarget('夜渡', '海岛')
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: '  ' } })
+    expect(submit.hasAttribute('disabled')).toBe(true)
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: ' 船夫阿林 ' } })
     fireEvent.click(submit)
-    expect(await view.findByText('已将「船夫阿林」复制到本工作区。')).toBeTruthy()
+    expect(await view.findByText('已将「船夫阿林」复制到工作区「海岛」。')).toBeTruthy()
     expect(view.queryByTestId('hua-assets-copy-dialog')).toBeNull()
-    fireEvent.change(view.getByLabelText('工作区'), { target: { value: current } })
+    expect(store.list(mine.scope)).toEqual([mine])
+    expect(store.list(original.scope)).toEqual([original])
+    expect(store.get(existing.id).description).toBe('医生')
+    fireEvent.change(view.getByLabelText('工作区'), { target: { value: destination } })
     expect(await view.findByText('船夫阿林')).toBeTruthy()
-    expect(store.get(mine.id).description).toBe('送信人')
+  })
+
+  it.each([
+    { type: 'scene', hasCurrent: true },
+    { type: 'prop', hasCurrent: false },
+  ] as const)('copies a $type between identically named workspaces (current workspace set: $hasCurrent)', async ({ type, hasCurrent }) => {
+    const source = newProjectId()
+    const destination = newProjectId()
+    const { store, actions } = createFakeActions([])
+    const person = { author: 'person' } as const
+    store.upsert({ kind: 'project', id: source }, { type, name: 'Moon', description: 'Blue' }, person)
+    const view = render(<StoryAssetsBoard queryClient={createStoryAssetsQueryClient()} t={createTranslator()} actions={{
+      ...actions,
+      directory: async () => ({ items: [], views: [], ...(hasCurrent && { currentProjectId: source }), workspaces: [
+        { projectId: source, title: 'Island', registered: true },
+        { projectId: destination, title: 'Island', registered: true },
+      ] }),
+      copyAsset: async (id, scope, name) => store.copy(id, scope, { name }, person),
+    }} />)
+    fireEvent.click(await view.findByRole('button', { name: 'Copy to workspace…' }))
+    const dialog = within(await view.findByTestId('hua-assets-copy-dialog'))
+    expect(dialog.getByRole('button', { name: 'Destination workspace Island (2)' })).toBeTruthy()
+    fireEvent.click(dialog.getByRole('button', { name: 'Copy' }))
+    expect(await view.findByText('Copied "Moon" to "Island (2)".')).toBeTruthy()
+    expect(store.list({ kind: 'project', id: destination })).toMatchObject([{ name: 'Moon', type }])
+  })
+
+  it('hides copy when the source is the only workspace', async () => {
+    const source = newProjectId()
+    const { store, actions } = createFakeActions([])
+    store.upsert({ kind: 'project', id: source }, { type: 'prop', name: '船桨', description: '木制' }, { author: 'person' })
+    const view = render(<StoryAssetsBoard queryClient={createStoryAssetsQueryClient()} t={createTranslator('zh')} actions={{
+      ...actions,
+      directory: async () => ({ items: [], views: [], currentProjectId: source,
+        workspaces: [{ projectId: source, title: '旧片', registered: true }] }),
+      copyAsset: vi.fn(),
+    }} />)
+    await view.findByText('木制')
+    expect(view.queryByRole('button', { name: '复制到工作区…' })).toBeNull()
   })
 
   it('renders loading, error with retry, and empty state in English', async () => {
