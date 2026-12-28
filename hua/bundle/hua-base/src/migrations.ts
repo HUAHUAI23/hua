@@ -1,6 +1,6 @@
 /** 桌面 Host 在解析 profile 之前升级本机数据库。 */
 import * as databaseApi from '@hua/db'
-import { Config, HuaDatabase, resolveConfig, upgradeDatabase, type ModuleMigrations, type UpgradeReport } from '@hua/db'
+import { claimDataDirectory, Config, HuaDatabase, resolveConfig, upgradeDatabase, type DataProgram, type ModuleMigrations, type UpgradeReport } from '@hua/db'
 import { MEDIA_MIGRATIONS, MEDIA_REFERENCE_TABLE } from '@hua/media-store/migrations'
 import { ATTACHMENT_IMAGE_MIGRATIONS } from '@hua/attachments-media/migrations'
 import { STORY_ASSET_MIGRATIONS } from '@hua/story-assets/migrations'
@@ -21,7 +21,7 @@ import { CHAIN_MIGRATIONS } from '@hua/chains/migrations'
 import { PLAYBOOK_MIGRATIONS } from '@hua/playbooks/migrations'
 import { ASSET_IMAGE_REQUEST_MIGRATIONS } from '@hua/tool-assets/migrations'
 
-export { HuaDbError } from '@hua/db'
+export { HuaDataInUseError, HuaDbError } from '@hua/db'
 
 /** 媒体先于附件，文档先于剧本，任务表先于成片合成。包含首次会话才会加载的工具。 */
 export const HUA_MIGRATIONS: readonly ModuleMigrations[] = [
@@ -46,6 +46,18 @@ export const HUA_MIGRATIONS: readonly ModuleMigrations[] = [
   { module: 'playbooks', migrations: PLAYBOOK_MIGRATIONS },
   { module: 'asset_image_requests', migrations: ASSET_IMAGE_REQUEST_MIGRATIONS },
 ]
+
+/**
+ * 独占本机数据目录，在恢复、升级数据库和启动插件之前调用。持有到进程退出，进程崩溃时由系统释放。
+ * @param program - 当前程序，供被拒绝的一方显示。
+ * @param waitMs - 占用者不是命令行时最多等待的毫秒数。
+ * @param signal - 提供时可中断等锁，省略时只按等待时限退出。
+ * @returns 释放函数，仅在不再启动 Host 时使用。
+ * @throws HuaDataInUseError 仍被其他进程占用，此时没有读写数据库。
+ */
+export function claimHuaData(program: DataProgram, waitMs = 0, signal?: AbortSignal): Promise<() => void> {
+  return claimDataDirectory(resolveConfig(Config({})).path, program, waitMs, signal)
+}
 
 /**
  * 失败时关闭连接并向 Host 抛出原始错误。插件随后自行打开同一数据库。

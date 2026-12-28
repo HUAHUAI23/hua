@@ -2195,6 +2195,11 @@ export interface Config {
   permissionMode?: string
   /** Approval behavior applied after preset selection; an explicit CLI flag takes precedence. Omission keeps current policy. */
   approvalPolicy?: ApprovalPolicy
+  /**
+   * Agent preset composed for the run and recorded in a fresh Session. An adopted Session must already run under it.
+   * Omission composes no preset and refuses a Session that records one.
+   */
+  agentPreset?: string
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-headless -->
