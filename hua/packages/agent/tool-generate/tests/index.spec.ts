@@ -145,6 +145,7 @@ describe.each(['image', 'video'] as const)('example vendor %s', kind => {
       kind, vendor: 'river', format: 'river-v1', upstream: 'River', baseUrl: 'http://127.0.0.1:9234/v1', models: [],
     })
     expect(connection.isError).toBe(false)
+    expect(connection.value).toMatchObject({ next: '请用户在「设置 → 生成模型 → 我的连接」填写密钥，不要在对话中提供。' })
     expect((await invokeTool('list_models', { kind })).value).toContainEqual(expect.objectContaining({
       key: model, available: true, displayName: kind === 'image' ? 'Still · River' : 'Motion · River',
     }))
@@ -808,13 +809,28 @@ it('uses settings for vendor discovery, creation and partial edits without accep
   const [view] = await remote.list('image')
   assert(view)
   expect(created.value).toMatchObject(view)
-  expect(JSON.stringify(created.value)).toContain('我的连接')
+  expect(created.value).toMatchObject({ next: '请用户在「设置 → 生成模型 → 我的连接」填写密钥，不要在对话中提供。' })
   expect(JSON.stringify(created)).not.toContain('private.invalid')
   expect((await invokeTool('list_connections', { kind: 'image' })).value).toEqual([view])
   const changed = await invokeTool('update_connection', { id: view.id, enabled: false })
   expect(changed.value).toMatchObject({ ...view, enabled: false })
+  expect(changed.value).toMatchObject({ next: '请用户在「设置 → 生成模型 → 我的连接」填写密钥，不要在对话中提供。' })
   expect((await invokeTool('update_connection', { id: newConnectionId(), enabled: true })).isError).toBe(true)
   expect(await remote.list()).toEqual([{ ...view, enabled: false }])
+})
+
+it('directs chat credentials to assistant models and rejects insecure generation addresses', async () => {
+  const { invokeTool, remote } = await settingsHost()
+  const chat = await invokeTool('create_connection', {
+    ...config, kind: 'llm', vendor: 'compatible', format: 'openai-compatible', models: ['custom'], enabled: false,
+  })
+  expect(chat.value).toMatchObject({ next: '请用户在「设置 → 助手模型 → 我的连接」填写密钥，不要在对话中提供。' })
+  const insecure = 'http://river.invalid/v1'
+  expect((await invokeTool('create_connection', { ...config, baseUrl: insecure })).isError).toBe(true)
+  const saved = await remote.upsert({ ...config, models: [], source: 'byok' })
+  const changed = await invokeTool('update_connection', { id: saved.id, baseUrl: insecure })
+  expect(changed.isError).toBe(true)
+  expect(await remote.list('image')).toEqual([saved])
 })
 
 it('keeps keys in settings, rejects origin changes and removes the saved credential with the connection', async () => {

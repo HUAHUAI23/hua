@@ -85,7 +85,9 @@ describe('HuaGenerationService', () => {
       ...route(), taskId: newGenTaskId(), submissionToken: 'attempt-1',
       signal: new AbortController().signal, baseUrl: 'https://provider.test/v1',
     }
-    await expect(service.submit(task, submission)).resolves.toMatchObject({ status: 'succeeded' })
+    const beforeStart = vi.fn()
+    await expect(service.submit(task, { ...submission, beforeStart })).resolves.toMatchObject({ status: 'succeeded' })
+    expect(beforeStart).toHaveBeenCalledBefore(start)
     expect(start).toHaveBeenCalledOnce()
     const { format: _format, ...context } = submission
     expect(start).toHaveBeenCalledWith(expect.objectContaining({ model: modelKey }), context)
@@ -133,9 +135,11 @@ describe('HuaGenerationService', () => {
     const service = new HuaGenerationService()
     service.models.register(spec())
     const task = service.validate({ model: modelKey })
-    expect(() => service.submit(task, route())).toThrow(
+    const beforeStart = vi.fn()
+    expect(() => service.submit(task, { ...route(), beforeStart })).toThrow(
       expect.objectContaining({ code: 'HUA_GEN_CALLER_MISSING' }),
     )
+    expect(beforeStart).not.toHaveBeenCalled()
     const caller = { format: 'test-images', key: modelKey, start: async () => ({ status: 'succeeded' as const }) }
     const dispose = service.registerCaller('test-images', modelKey, caller)
     expect(() => service.registerCaller('test-images', modelKey, caller)).toThrow(

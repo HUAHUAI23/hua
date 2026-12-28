@@ -130,6 +130,16 @@ test('生成厂商插件可即时启停，未提供测试和报价仍可保存�
     await captureThemes(page, 'ext-2-test')
     await dialog.getByRole('button', { name: '完成' }).click()
     await expect(settings.getByRole('heading', { name: /^River/ })).toBeVisible()
+    await settings.getByRole('button', { name: /模型清单/ }).click()
+    await settings.getByRole('searchbox', { name: '按名称搜索模型…' }).fill('River')
+    for (const name of ['Still · River', 'Motion · River']) {
+      const row = settings.getByRole('listitem').filter({ has: page.getByRole('heading', { name, exact: true }) })
+      await expect(row).toBeVisible()
+      await expect(row).toContainText('价格未知')
+      await expect(row).not.toContainText('UNPRICED')
+      await row.scrollIntoViewIfNeeded()
+    }
+    await captureThemes(page, 'ext-2-catalog')
     await page.keyboard.press('Escape')
     await expect(settings).toHaveCount(0)
     await app.openCanvas()

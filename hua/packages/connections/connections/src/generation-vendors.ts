@@ -3,6 +3,7 @@ import { GenerationError, type GenerationKind, type GenerationService, type Mode
 import { BUILT_IN_CATALOG, CONNECTION_VENDORS, catalogEntryFromSpec, type ConnectionVendor } from '@hua/model-catalog'
 import type { HttpTransport } from '@hua/provider-callers'
 import { z } from 'zod'
+import { allowedByokUrl } from './byok.ts'
 import type { ConnectionRecord } from './index.ts'
 import type { ConnectionTestOutcome } from './probe.ts'
 
@@ -19,11 +20,7 @@ const name = z.string().trim().min(1).max(100)
 const format = name.regex(/^[\w.-]+$/).refine(value => value !== 'hua-cloud')
 const offer = z.strictObject({
   format, relayFormat: format.optional(), families: name,
-  baseUrl: z.url({ protocol: /^https?$/ }).refine(value => {
-    const url = URL.parse(value)
-    return url !== null && !url.username && !url.password && !/[?#]/u.test(value)
-      && (url.protocol === 'https:' || ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))
-  }),
+  baseUrl: z.url().refine(allowedByokUrl),
 }).transform(({ format, families, baseUrl, relayFormat }) => ({
   format, families, baseUrl, ...(relayFormat && { relayFormat }),
 }))

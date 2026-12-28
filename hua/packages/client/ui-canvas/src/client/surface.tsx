@@ -627,11 +627,12 @@ export function Surface({
     }
     refreshModelsRef.current = loadModels
     const unsubscribe = actions.onReset(loadModels)
-    let sources = billing?.get().sources
+    let previous = billing?.get()
     const stopBilling = billing?.subscribe(() => {
-      const next = billing.get().sources
-      if (next.image !== sources?.image || next.video !== sources?.video) loadModels()
-      sources = next
+      const next = billing.get()
+      if (next.sources.image !== previous?.sources.image || next.sources.video !== previous?.sources.video
+        || next.vendorRevision !== previous?.vendorRevision) loadModels()
+      previous = next
     })
     const onFocus = () => { loadModels() }
     if (typeof window !== 'undefined') {

@@ -43,6 +43,7 @@ import {
   type ResolvedChatModelRoute,
 } from './llm-pricing.ts'
 import { GenerationVendors, type GenerationVendor } from './generation-vendors.ts'
+import { allowedByokUrl } from './byok.ts'
 export { byokTransport } from './byok.ts'
 export type { GenerationVendor, GenerationProbe } from './generation-vendors.ts'
 import { testConnection, type ConnectionTestResult } from './probe.ts'
@@ -387,9 +388,12 @@ export class ConnectionSelector {
   #eligible(request: SelectionRequest): Entry[] {
     const now = Date.now()
     const excluded = new Set(request.excludedConnectionIds ?? [])
+    const pluginModel = request.source === 'byok' && request.kind !== 'llm'
+      && this.vendors.get(request.model.split('/')[1])?.keys.has(request.model)
     return [...this.#connections.values()]
       .filter(({ record, retryAt }) => record.enabled && record.source === request.source
-        && record.kind === request.kind && (record.pluginVendor || this.vendors.get(record.vendor)
+        && record.kind === request.kind && validGenerationAddress(record)
+        && (record.pluginVendor || pluginModel
           ? this.vendors.serves(record, request.model)
           : connectionServes(record, request.model))
         && !excluded.has(record.id)
@@ -539,6 +543,15 @@ function cloneConnection(connection: ConnectionRecord): ConnectionRecord {
   }
 }
 
+function validGenerationAddress(record: Pick<ConnectionRecord, 'kind' | 'baseUrl' | 'source'>): boolean {
+  return record.source !== 'byok' || (record.kind !== 'image' && record.kind !== 'video') || allowedByokUrl(record.baseUrl)
+}
+
+function pluginConnection(record: Pick<ConnectionRecord, 'kind' | 'source'> & { vendor?: string | undefined }): boolean {
+  return record.source === 'byok' && (record.kind === 'image' || record.kind === 'video')
+    && !!record.vendor && !findConnectionVendor(record.vendor)
+}
+
 function normalizeConnection(input: z.output<typeof ConnectionRecordSchema>): ConnectionRecord {
   const { secretRef, vendor, pluginVendor, modelAliases, visionModels, ...base } = input
   const route = { ...base, ...(vendor === undefined ? {} : { vendor }) }
@@ -548,7 +561,7 @@ function normalizeConnection(input: z.output<typeof ConnectionRecordSchema>): Co
     : []
   return {
     ...route,
-    ...(pluginVendor && { pluginVendor }),
+    ...((pluginVendor || pluginConnection(route)) && { pluginVendor: true as const }),
     ...(custom.length > 0 && { visionModels: custom }),
     ...(secretRef === undefined ? {} : { secretRef }),
     ...(modelAliases === undefined ? {} : { modelAliases }),
@@ -668,6 +681,9 @@ export class ConnectionsRemoteController extends TypertRemoteService {
     if (baseUrl === undefined) {
       throw new GenerationError('Enter the address of the new connection', 'HUA_GEN_INVALID_CONFIG')
     }
+    if (!validGenerationAddress({ ...parsed, baseUrl })) {
+      throw new GenerationError('请使用 HTTPS 或本机回环 HTTP 地址', 'HUA_GEN_INVALID_CONFIG')
+    }
     let secretRef: string | undefined
     if (parsed.secret !== undefined) {
       secretRef = `HUA_CONNECTION_${String(id).replaceAll('-', '_').toUpperCase()}_${String(newConnectionId()).replaceAll('-', '_').toUpperCase()}`
@@ -703,7 +719,7 @@ export class ConnectionsRemoteController extends TypertRemoteService {
         || candidate.models.some(key => !vendors.serves(candidate, key))) {
         throw new GenerationError('厂商、模型或格式不可用，请检查插件和连接设置', 'HUA_GEN_INVALID_CONFIG')
       }
-    } else if (existing?.pluginVendor || (!candidate.models.length && !vendorHasModels(candidate.kind, candidate.vendor))) {
+    } else if (existing?.pluginVendor || pluginConnection(candidate) || (!candidate.models.length && !vendorHasModels(candidate.kind, candidate.vendor))) {
       throw new GenerationError('厂商不可用，请检查插件和连接设置', 'HUA_GEN_INVALID_CONFIG')
     }
     LlmRoutes.validate(candidate)
@@ -762,18 +778,22 @@ export class ConnectionsRemoteController extends TypertRemoteService {
   }
 
   /**
-   * Subscribe to the billing source of every capability.
+   * Subscribe to billing sources and changes to the generation vendor catalog.
    * @param signal - Remote subscriber lifetime.
-   * @returns The current source of all four capabilities, then each saved change in order.
+   * @returns The current sources, then saved source changes and vendor invalidations in order.
    */
   @Remote({ mode: 'stream' })
-  async *followSources(signal: AbortSignal): AsyncIterable<ConnectionSourceChangedEvent> {
+  async *followSources(signal: AbortSignal): AsyncIterable<ConnectionSourceChangedEvent | { kind: 'vendors' }> {
     const lifetime = AbortSignal.any([signal, this.lifetime.signal])
     if (lifetime.aborted) return
-    const pending: ConnectionSourceChangedEvent[] = []
+    const pending: (ConnectionSourceChangedEvent | { kind: 'vendors' })[] = []
     let ready = Promise.withResolvers<void>()
     const stop = this.ctx.on('hua/connections/source-changed', event => {
       pending.push(event)
+      ready.resolve()
+    })
+    const stopVendors = this.ctx.on('hua/connections/vendor-changed', () => {
+      pending.push({ kind: 'vendors' })
       ready.resolve()
     })
     const wake = (): void => { ready.resolve() }
@@ -790,6 +810,7 @@ export class ConnectionsRemoteController extends TypertRemoteService {
       }
     } finally {
       lifetime.removeEventListener('abort', wake)
+      stopVendors()
       stop()
     }
   }
@@ -948,7 +969,8 @@ export function apply(ctx: Context, config?: Config): void {
     list: kind => selector.list(kind),
     upsert(input) {
       cloud.assertEditable(input)
-      if (input.pluginVendor && !selector.vendors.get(input.vendor)) {
+      if (!validGenerationAddress(input)) throw new GenerationError('请使用 HTTPS 或本机回环 HTTP 地址', 'HUA_GEN_INVALID_CONFIG')
+      if ((input.pluginVendor || pluginConnection(input)) && !selector.vendors.get(input.vendor)) {
         throw new GenerationError('厂商已停用，请重新启用插件', 'HUA_GEN_INVALID_CONFIG')
       }
       const current = selector.list().some(record => record.id === input.id)

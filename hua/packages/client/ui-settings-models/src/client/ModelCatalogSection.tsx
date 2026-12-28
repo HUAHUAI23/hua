@@ -83,10 +83,12 @@ export function ModelCatalogSection({ entries, t }: { readonly entries: readonly
 }
 
 function CatalogRow({ entry, t }: { readonly entry: CatalogModelEntry; readonly t: Translate }) {
-  const billing = entry.pricing
-    ? [entry.pricing.currency, entry.pricing.billingMetric ? t(billingLabelKey(entry.pricing.billingMetric)) : undefined]
-      .filter(Boolean).join(' · ')
-    : undefined
+  let billing: string | undefined
+  if (entry.pricing?.currency === 'UNPRICED') billing = t('priceSourceUnknown')
+  else if (entry.pricing) {
+    const metric = entry.pricing.billingMetric
+    billing = [entry.pricing.currency, metric ? t(billingLabelKey(metric)) : undefined].filter(Boolean).join(' · ')
+  }
   const meta = [t(kindLocaleKey(entry.kind)), ...capabilityTags(entry.capabilities, t), billing].filter(Boolean).join(' · ')
 
   return (

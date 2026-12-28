@@ -7,7 +7,7 @@ GEN 提供图片、视频和音频生成的 Host 服务定义。它维护 `Model
 - `ModelSpec` 只描述模型语义，不执行网络请求。
 - caller 通过 `@hua/provider-callers` 的注入式 HTTP transport 发起请求。
 - `submissionRejected` 表示适配器已确认整单被拒。只有同时满足该条件和 HTTP 429 限流的可重试错误才会转为 `RetryableSubmissionRejection`，允许任务队列换线。
-- `submit` 将路由的 `baseUrl`、`taskId`、`submissionToken` 和 `signal` 传给 caller。任务 ID 与提交 token 不会自动写入 HTTP 请求，路由仅在 Host 内用于本次操作。
+- `submit` 将路由的 `baseUrl`、`taskId`、`submissionToken` 和 `signal` 传给 caller。自备密钥路由的 `beforeStart` 仅在模型、媒体和调用器检查通过后、调用 `start` 前同步触发。任务 ID 与提交 token 不会自动写入 HTTP 请求，路由仅在 Host 内用于本次操作。
 - `hua-cloud` 网关连接使用统一的媒体协议，模型的 `apiFormats` 仍约束自备密钥连接。只有网关 caller 能收到本次提交的 `cloudInputs`，用于按槽位读取原件、等待审批复核和上传 ID 落库 或沿用原键已有的输入 ID。
 - `generation` Typert namespace 暴露安全的模型列表与单模型公开能力信息，不暴露 ModelSpec 的 schema、闭包或 caller。
 - caller 仅在上游明确拒收且可重试时抛出 `RetryableSubmissionRejection`。普通 `HUA_GEN_PROVIDER_RETRYABLE` 允许重试幂等查询，提交时无法据此判断是否受理。

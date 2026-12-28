@@ -120,6 +120,71 @@ const vendor: connections.GenerationVendor = {
 }
 const input = { ...official, vendor: vendor.id, format, baseUrl: offer.baseUrl }
 
+it.each(['image', 'video'] as const)('checks %s vendor and address before writing a credential or a connection', async kind => {
+  const { ctx, controller, set } = await host()
+  const model = ModelKeySchema.parse(`${kind}/river/draw`)
+  const registration: connections.GenerationVendor = {
+    ...vendor, offers: { [kind]: offer },
+    models: [{
+      spec: { ...spec, key: model, kind, capabilities: { outputKind: kind } },
+      callers: [{ ...caller, key: model }],
+    }],
+  }
+  const request = { ...input, kind }
+  const invalid = { code: 'HUA_GEN_INVALID_CONFIG' }
+  for (const models of [[], [model]]) await expect(controller.upsert({ ...request, models })).rejects.toMatchObject(invalid)
+  const insecure = 'http://river.invalid/v1'
+  expect(() => ctx.connections.registerGenerationVendor({
+    ...registration, offers: { [kind]: { ...offer, baseUrl: insecure } },
+  })).toThrow('baseUrl')
+  const remove = ctx.connections.registerGenerationVendor(registration)
+  for (const baseUrl of [insecure, 'http://localhost.invalid', 'http://127.0.0.1.example']) {
+    await expect(controller.upsert({ ...request, baseUrl })).rejects.toMatchObject(invalid)
+  }
+  expect(set).not.toHaveBeenCalled()
+  expect(ctx.connections.list()).toHaveLength(0)
+  for (const baseUrl of [offer.baseUrl, 'http://127.0.0.1', 'http://[::1]:8000', 'https://river.invalid/v1']) {
+    const saved = await controller.upsert({ ...request, baseUrl, models: [model] })
+    expect(saved.pluginVendor).toBe(true)
+    set.mockClear()
+    await expect(controller.upsert({ ...request, id: saved.id, baseUrl: insecure })).rejects.toMatchObject(invalid)
+    expect(set).not.toHaveBeenCalled()
+    expect(ctx.connections.list().find(record => record.id === saved.id)?.baseUrl).toBe(baseUrl)
+  }
+  const candidates = () => ctx.connections.selector.candidates({ kind, source: 'byok', model })
+  expect(candidates()).toHaveLength(4)
+  remove()
+  await expect(controller.upsert({ ...request, models: [model] })).rejects.toMatchObject(invalid)
+  expect(candidates()).toHaveLength(0)
+  expect(set).not.toHaveBeenCalled()
+})
+
+it('normalizes old plugin records and only routes registered keys through a matching vendor and format', async () => {
+  const { ctx, controller } = await host()
+  const legacy: ConnectionInput = {
+    id: newConnectionId(), upstream: 'River', kind: 'image', source: 'byok', format, baseUrl: offer.baseUrl,
+    models: [key], weight: 1, enabled: true, health: 'healthy', healthScore: 1,
+  }
+  const { selector } = ctx.connections
+  selector.register({ ...legacy, vendor: vendor.id })
+  selector.register({ ...legacy, id: newConnectionId(), vendor: vendor.id, format: 'other' })
+  selector.register({ ...legacy, id: newConnectionId(), vendor: vendor.id, baseUrl: 'http://river.test' })
+  const candidates = () => selector.candidates({ kind: 'image', source: 'byok', model: key })
+  expect(candidates()).toHaveLength(0)
+  const abort = new AbortController()
+  const stream = controller.followSources(abort.signal)[Symbol.asyncIterator]()
+  for (let i = 0; i < 4; i++) await stream.next()
+  const remove = ctx.connections.registerGenerationVendor(vendor)
+  expect((await stream.next()).value).toEqual({ kind: 'vendors' })
+  selector.register({ ...legacy, id: newConnectionId(), vendor: 'compatible' })
+  selector.register({ ...legacy, id: newConnectionId() })
+  expect(candidates()).toMatchObject([{ id: legacy.id, pluginVendor: true }])
+  remove()
+  expect((await stream.next()).value).toEqual({ kind: 'vendors' })
+  abort.abort()
+  expect((await stream.next()).done).toBe(true)
+})
+
 it('shares plugin models across settings and routing, retaining the saved connection when disabled', async () => {
   const { ctx, controller } = await host()
   const remove = ctx.connections.registerGenerationVendor(vendor)

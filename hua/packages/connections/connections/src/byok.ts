@@ -3,6 +3,15 @@ import { GenerationError } from '@hua/generation'
 import type { HttpTransport } from '@hua/provider-callers'
 import type { ConnectionRecord } from './index.ts'
 
+/** @param value 厂商默认地址或用户输入的服务地址。
+ * @returns 是否允许向此地址发送凭据。
+ */
+export function allowedByokUrl(value: string): boolean {
+  const url = URL.parse(value)
+  return !!url && !url.username && !url.password && !/[?#\s]/u.test(value)
+    && (url.protocol === 'https:' || (url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)))
+}
+
 /**
  * @param record - 经过校验的连接快照。
  * @param key - 本次操作使用的密钥。

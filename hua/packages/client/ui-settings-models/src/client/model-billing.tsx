@@ -11,6 +11,7 @@ import styles from './settings-models.module.css'
 
 type Translate = (key: ModelsSettingsLocaleKey) => string
 interface BillingView {
+  readonly vendorRevision?: number
   readonly sources: Readonly<Partial<Record<'llm' | 'image' | 'video' | 'audio', CapabilitySource>>>
   readonly cloud: { readonly disabled?: true; readonly summary: string; readonly blocked: string | undefined; readonly revision: number }
   readonly failed: boolean
@@ -151,8 +152,9 @@ export function registerBilling(ctx: Context, tests: ConnectionTests): void {
     void (async () => {
       for await (const frame of stream) {
         if (controller.signal.aborted) return
-        const { kind, source } = frame.value
-        publish({ ...current, sources: { ...current.sources, [kind]: source } })
+        const update = frame.value
+        if (update.kind === 'vendors') publish({ ...current, vendorRevision: (current.vendorRevision ?? 0) + 1 })
+        else publish({ ...current, sources: { ...current.sources, [update.kind]: update.source } })
         frame.accept()
       }
     })().catch((_error: unknown) => {
