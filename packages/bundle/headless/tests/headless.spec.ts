@@ -70,6 +70,9 @@ interface BenchOptions {
   approvalPolicy?: ApprovalPolicy
   startupApprovalPolicy?: ApprovalPolicy
   additionalWritableRoots?: string[]
+  /** Preset the run composes. */
+  agentPreset?: string
+  aliases?: Record<string, string>
   observe?: () => Promise<ObservationStub>
   /** Leave the query service unmounted to exercise the fail-loud path. */
   omitSessionQuery?: boolean
@@ -221,7 +224,7 @@ async function bench(script: Script, options: BenchOptions = {}): Promise<{
   await ctx.plugin(AgentDefaultModelConfig, { provider: 'test-provider', model: 'test-model' })
   if (options.omitPresets !== true) {
     await ctx.plugin(Loader)
-    await ctx.plugin(AgentPresets, {})
+    await ctx.plugin(AgentPresets, { aliases: options.aliases ?? {} })
   }
   ctx.agents.setFactory({
     async createAgent(ownerCtx: Context, createOptions: CreateAgentOptions): Promise<AgentHandle> {
@@ -271,6 +274,7 @@ async function bench(script: Script, options: BenchOptions = {}): Promise<{
         ...options.json === undefined ? {} : { json: options.json },
         ...options.permissionMode === undefined ? {} : { permissionMode: options.permissionMode },
         ...options.approvalPolicy === undefined ? {} : { approvalPolicy: options.approvalPolicy },
+        ...options.agentPreset === undefined ? {} : { agentPreset: options.agentPreset },
       })
       return { code: await exited, out, err, order }
     },
@@ -983,6 +987,129 @@ describe('headless runner', () => {
     expect(result.code).toBe(1)
     expect(result.err).toContain('runs under agent preset "minimal"')
     await test.ctx.fiber.dispose()
+  })
+
+  /** Stand-in for a roster whose `writer-alias` names `writer`; the scripted Agents have no scope to bind. */
+  function providePresets(ctx: Context, recorded: string | null = null) {
+    const mount = vi.fn(async () => ({ id: 'writer' }))
+    ctx.provide('agentPresets', {
+      async resolve(id: string) {
+        if (id === 'minimal') return { id }
+        if (!id.startsWith('writer')) throw new Error(`Unknown agent preset: ${id}`)
+        return { id: 'writer' }
+      },
+      mount,
+      presetForSession: () => recorded,
+    } as never)
+    return mount
+  }
+
+  it('composes the configured agent preset before the task and records it in a fresh Session', async () => {
+    let session: Session | undefined
+    const test = await bench({ afterPrompt(live, message, agent) {
+      session = live
+      expect(mount).toHaveBeenCalledExactlyOnceWith(agent.ctx, 'writer')
+      appendTurn(live, 1, message, 'done', true)
+    } }, { agentPreset: 'writer-alias', omitPresets: true })
+    const mount = providePresets(test.ctx)
+    expect(await test.run()).toMatchObject({ code: 0, out: 'done\n' })
+    expect(session?.header.agentPreset).toBe('writer')
+    await test.ctx.fiber.dispose()
+  })
+
+  it('refuses an unknown or unavailable agent preset before submitting the task', async () => {
+    for (const available of [true, false]) {
+      const test = await bench({ afterPrompt() { throw new Error('must not run') } }, { agentPreset: 'missing', omitPresets: true })
+      if (available) providePresets(test.ctx)
+      const result = await test.run()
+      expect(result.code).toBe(1)
+      expect(result.err).toContain(available ? 'Unknown agent preset: missing' : 'agentPreset requires the agentPresets service')
+      await test.ctx.fiber.dispose()
+    }
+  })
+
+  it.each([
+    { recorded: 'writer', code: 0, message: '' },
+    { recorded: null, code: 1, message: 'runs without an agent preset, but this run composes "writer"' },
+    { recorded: 'minimal', code: 1, message: 'runs under agent preset "minimal"' },
+  ])('adopts only a Session recorded under the composed preset (recorded=$recorded)', async ({ recorded, code, message }) => {
+    const test = await bench({
+      afterPrompt(session, prompt) { appendTurn(session, 1, prompt, 'resumed', true) },
+    }, {
+      sessionId: 'session-exact', agentPreset: 'writer', omitPresets: true,
+      observe: () => Promise.resolve({
+        header: { cwd: process.cwd(), ...recorded === null ? {} : { agentPreset: recorded } },
+        events: [],
+        [Symbol.dispose]() {},
+      }),
+    })
+    providePresets(test.ctx, recorded)
+    await createLiveSession(test.ctx, { id: brandString<SessionId>('session-exact'), meta: { cwd: process.cwd() } })
+    const result = await test.run()
+    expect(result.code).toBe(code)
+    expect(result.err).toContain(message)
+    await test.ctx.fiber.dispose()
+  })
+
+  it.each(['header', 'selection'] as const)('adopts a registered alias in the %s without rewriting history', async (source) => {
+    const alias = 'hua-director'
+    const current = 'hua-general'
+    const header = { cwd: process.cwd(), ...source === 'header' ? { agentPreset: alias } : {} }
+    const test = await bench({
+      afterPrompt(session, prompt) { appendTurn(session, 1, prompt, 'resumed', true) },
+    }, {
+      sessionId: 'session-exact', agentPreset: current, aliases: { [alias]: current },
+      observe: () => Promise.resolve({
+        header,
+        events: source === 'header' ? [] : [{ type: 'agent-preset/selected', data: { agentPreset: alias } }],
+        [Symbol.dispose]() {},
+      }),
+    })
+    // The scripted factory has no Agent scope. Keep the registry's real alias resolution and projection.
+    const mount = vi.spyOn(AgentPresets.prototype, 'mount').mockResolvedValue({ id: current })
+    try {
+      const registry = test.ctx.agentPresets
+      const unregister = await registry.register({ id: current, plugins: [] })
+      test.ctx.effect(() => unregister)
+      const session = await createLiveSession(test.ctx, { id: brandString<SessionId>('session-exact'), meta: header })
+      if (source === 'selection') selectPreset(session, alias)
+      const result = await test.run()
+      expect(result.code, result.err).toBe(0)
+      expect(mount).toHaveBeenCalledWith(expect.anything(), current)
+      expect(session.header.agentPreset).toBe(header.agentPreset)
+      expect(registry.presetForSession(session)).toBe(alias)
+    } finally {
+      mount.mockRestore()
+      await test.ctx.fiber.dispose()
+    }
+  })
+
+  it('refuses a preset change while resolving the last recorded alias before submission', async () => {
+    let recorded = 'writer-alias'
+    let idle = false
+    const test = await bench({ afterPrompt() { throw new Error('must not run') } }, {
+      sessionId: 'session-exact', agentPreset: 'writer', omitPresets: true,
+      observe: () => Promise.resolve({
+        header: { cwd: process.cwd(), agentPreset: recorded }, events: [], [Symbol.dispose]() {},
+      }),
+      onWhenIdle() { idle = true },
+    })
+    try {
+      test.ctx.provide('agentPresets', {
+        async resolve() {
+          if (idle) recorded = 'minimal'
+          return { id: 'writer' }
+        },
+        mount: async () => ({ id: 'writer' }),
+        presetForSession: () => recorded,
+      } as never)
+      await createLiveSession(test.ctx, { id: brandString<SessionId>('session-exact'), meta: { cwd: process.cwd() } })
+      const result = await test.run()
+      expect(result.code).toBe(1)
+      expect(result.err).toContain('changed agent preset during adoption')
+    } finally {
+      await test.ctx.fiber.dispose()
+    }
   })
 
   it('rejects a persisted Session observed without its agent preset projection', async () => {

@@ -10,6 +10,17 @@ Kysely 0.29.9 builds SQLite query builders and compiles them with its SQLite com
 
 SQLite integers are returned as JavaScript numbers. `node:sqlite` rejects integer values outside the safe number range instead of silently losing precision. Callers that need larger integers must keep them as decimal text.
 
+## 数据目录独占
+
+同一时间只有一个进程可以打开 `hua.db`。画布和任务把序号与运行状态留在内存，两个 Host 共用目录会损坏数据。锁是对同目录 `hua.db.lock` 的 SQLite 独占事务，由系统持有，进程退出或崩溃时立即释放，不需要清理锁文件。`hua.db.lock.json` 记录占用者的程序名和进程号，只用于提示。
+
+- 在恢复、升级数据库和启动插件之前调用 `claimDataDirectory(path, program, waitMs)`，持有到进程退出。桌面版和命令行都这样做。
+- `hua-db` 插件在打开数据库之前也会取锁，同一进程内共用已持有的锁。打开数据库或注册插件失败时，只关闭本次连接并释放本次引用。`dsh hua` 浏览器界面只经过这一步。
+- 被其他进程占用时抛出 `HuaDataInUseError`（`HUA_DB_IN_USE`），`holder` 为占用者，此时没有读写数据库。
+- 桌面版异常退出后，它的 Host 最多还要 10 秒才退出。重新打开时最多等待 20 秒，收到关停请求或与桌面进程断连会中断等待，不再恢复或升级数据库。占用者是命令行时不等待。恢复窗口在已知时指出命令行任务、浏览器服务或桌面版，提供重试和退出。
+
+加入这把锁之前的版本不会检查占用，命令行和桌面版需使用同一版本。
+
 ## Migrations and backups
 
 桌面 hua profile 的迁移清单由 `@hua/hua-base/migrations` 导出。新增模块时导出独立的 `./migrations` 入口，在 `HUA_MIGRATIONS` 中按依赖顺序登记，并在插件的 `registerMigrations` 中复用同一组迁移。迁移只能使用传入的 SQLite 会话，不能依赖插件已启动。首次创建助手会话时才加载的模块也要登记。

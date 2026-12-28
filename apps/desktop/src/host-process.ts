@@ -60,8 +60,10 @@ const dataFailureSchema = z.object({
   module: z.string().min(1).optional(),
   version: z.number().int().positive().optional(),
   requiredBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+  program: z.enum(['desktop', 'cli', 'web']).optional(),
 }).refine(value => (value.module === undefined) === (value.version === undefined))
   .refine(value => value.requiredBytes === undefined || value.code === 'HUA_DB_BACKUP_FAILED')
+  .refine(value => value.program === undefined || value.code === 'HUA_DB_IN_USE')
 
 interface PlatformSessionEvent {
   readonly type: 'platform-session'

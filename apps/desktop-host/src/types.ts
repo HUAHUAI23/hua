@@ -53,4 +53,6 @@ export interface HuaDataFailure {
   readonly version?: number
   /** Estimated disk space for a pre-update backup, in bytes. */
   readonly requiredBytes?: number
+  /** Program holding the data directory when `code` is `HUA_DB_IN_USE`; absent when it cannot be identified. */
+  readonly program?: 'desktop' | 'cli' | 'web'
 }
