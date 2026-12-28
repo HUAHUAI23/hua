@@ -79,6 +79,11 @@ export async function installCanvasSelection(ctx: Context): Promise<void> {
     current(canvas, session) {
       return projection.stateOf(session).canvasId ?? canvas.canvasForSession(session.id)
     },
+    recordMain(canvas, session) {
+      if (projection.stateOf(session).canvasId !== null) return
+      const id = canvas.canvasForSession(session.id)
+      if (id !== undefined) select(session, id, 'open')
+    },
     select(canvas, session, id, source) {
       const meta = available(canvas, id)
       select(session, id, source)
