@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { CSSProperties, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { IconCheckCircleOutlineRegular } from './icons/index.tsx'
 import css from './Toast.module.css'
@@ -36,7 +36,7 @@ const FADE_MS = 1000
  * sentence. Each press is the owner's to handle (e.g. undo the reported
  * change, then unmount the toast). The banner surface stays click-through —
  * only the action text takes the pointer.
- * @param props.holdMs - full-opacity hold before the fade; defaults to 3000.
+ * @param props.holdMs - full-opacity hold before the fade; defaults to 3000. Pass null for owner dismissal.
  * @param props.anchor - optional element whose horizontal center the banner
  * follows (e.g. the composer card, so the banner centers over the chat column
  * rather than the whole window); omitted, it centers on the viewport.
@@ -48,13 +48,14 @@ export function Toast({ text, icon, tone, anchor, holdMs = HOLD_MS, actions, onD
   icon?: ReactNode
   tone?: 'success'
   anchor?: HTMLElement | null
-  holdMs?: number
+  holdMs?: number | null
   actions?: readonly { label: string; prefix?: string; onClick: () => void }[]
   onDone: () => void
 }) {
   const latestOnDone = useRef(onDone)
   useLayoutEffect(() => { latestOnDone.current = onDone }, [onDone])
   useEffect(() => {
+    if (holdMs === null) return
     const timer = setTimeout(() => { latestOnDone.current() }, holdMs + FADE_MS)
     return () => { clearTimeout(timer) }
   }, [holdMs])
@@ -78,8 +79,8 @@ export function Toast({ text, icon, tone, anchor, holdMs = HOLD_MS, actions, onD
       role="alert"
       style={{
         ...left === null ? {} : { left },
-        '--dsh-toast-hold': `${String(holdMs)}ms`,
-      } as CSSProperties}
+        ...holdMs === null ? { animation: 'none' } : { '--dsh-toast-hold': `${String(holdMs)}ms` },
+      }}
     >
       {tone === 'success'
         ? <span className={`${css.icon} ${css.success}`} aria-hidden><IconCheckCircleOutlineRegular /></span>
