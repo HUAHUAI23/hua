@@ -1193,9 +1193,11 @@ function register(ctx: Context) {
     },
   }
   const findCanvas = async (sessionId: ClientSessionContext['sessionId']) => {
+    const { items } = await ctx.remote.canvas.list().then(unwrap)
+    const selected = ctx.bail('hua/canvas/selected-target', sessionId)
+    if (selected) return items.find(item => item.id === selected)
     const draft = ctx.bail('hua/canvas/draft-target', sessionId)
-    return (await ctx.remote.canvas.list().then(unwrap)).items.find(item =>
-      item.sessionId === sessionId || (!item.sessionId && item.id === draft))
+    return items.find(item => item.sessionId === sessionId || (!item.sessionId && item.id === draft))
   }
   const listCanvasAssets = (canvas: CanvasMeta) =>
     ctx.remote.storyAssets.list(canvas.projectId

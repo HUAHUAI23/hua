@@ -27,7 +27,7 @@ export const storyReferenceRule: UserTextRule<'storyMedia'> = {
 type Props = UserTextNodeProps<'storyMedia'>
 
 /**
- * Keep raw text readable when the session has no bound canvas or the reference is stale.
+ * Keep raw text readable when the session has no canvas target or the reference is stale.
  * @param props - Stored reference and session-scoped asset lookup.
  * @returns An inline link for a live asset or the original text.
  */
