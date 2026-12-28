@@ -28,6 +28,14 @@
   disabled: false
 
 # 密钥和云端账号都要经桌面主进程读取，命令行里没有它。
+- id: hua-gen-tasks
+  config:
+    recoverOnStartup: false
+
+- id: hua-flows
+  config:
+    recoverOnStartup: false
+
 - id: credentials-keychain
   disabled: true
 

@@ -18,6 +18,7 @@
     { "path": "../../../../packages/bundle/headless" },
     { "path": "../../../../packages/jobs/jobs" },
     { "path": "../../../../packages/interaction/user-approval" },
+    { "path": "../../../../packages/session/working-directory" },
     { "path": "../../../../packages/workspace/workspace" },
     { "path": "../../../../packages/deliverables/workspace-changes" },
     { "path": "../../agent/agent-kit" },

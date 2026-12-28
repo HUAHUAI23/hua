@@ -613,6 +613,11 @@ it('resumes a reservation interrupted before task creation using the original ke
   const { ctx, plugin, database, canvasId, nodeId, create, settle } = await setup()
   await plugin.dispose()
   const id = new FlowStore(database).start(canvasId, origin, { nodeId })
+  const cli = ctx.plugin(flows, { recoverOnStartup: false })
+  await cli
+  expect(ctx.flows.status(id).status).toBe('running')
+  expect(create).not.toHaveBeenCalled()
+  await cli.dispose()
   await ctx.plugin(flows)
   expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ idempotencyKey: `${id}:${nodeId}` }))
   const taskId = ctx.flows.nodeState(canvasId, nodeId)?.genTaskId

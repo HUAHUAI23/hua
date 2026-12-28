@@ -354,6 +354,35 @@ describe('@hua/gen-tasks', () => {
     })
   })
 
+  it.each([openAIImageSpec.key, volcengineSeedreamProSpec.key, volcengineSeedance20Spec.key])(
+    'leaves all four pending phases of %s untouched when startup recovery is disabled', async key => {
+      const { env, deps, service } = await fixture()
+      const phases = ['queued', 'submitting', 'running', 'downloading']
+      for (const status of phases) {
+        const task = service.create({ draft: { model: key }, origin, source: 'byok', idempotencyKey: status })
+        env.database.transaction(db => db.run(
+          'UPDATE gen_tasks SET status=?,attempt=?,submission_token=?,connection_id=?,provider_task_id=?,provider_result_json=? WHERE id=?',
+          [status, status === 'queued' ? 0 : 1, status === 'queued' ? null : status, connectionId,
+            ['running', 'downloading'].includes(status) ? 'paid' : null, status === 'downloading' ? '{"outputs":[]}' : null, task.id],
+        ))
+      }
+      service.dispose()
+      const snapshot = () => env.database.read(db => db.all('SELECT * FROM gen_tasks ORDER BY id'))
+      const before = snapshot()
+      const recovered = vi.fn()
+      const resolveRoute = vi.fn<GenTaskDependencies['resolveRoute']>(async () => {
+        throw new GenerationError('No desktop credentials', 'HUA_GEN_CONNECTION_MISSING')
+      })
+      const cli = new GenTasksService({ ...deps, config: { recoverOnStartup: false }, recovered, resolveRoute })
+      const fresh = cli.create({ draft: { model: key }, origin, source: 'byok', idempotencyKey: 'fresh' })
+      await vi.waitFor(() => { expect(cli.get(fresh.id)?.errorCode).toBe('HUA_GEN_CONNECTION_MISSING') })
+      cli.dispose()
+      expect(recovered).not.toHaveBeenCalled()
+      expect(resolveRoute).toHaveBeenCalledTimes(1)
+      expect(snapshot().filter(row => row.id !== fresh.id)).toEqual(before)
+    },
+  )
+
   it('commits the restore marker, task attempts and Agent deliveries together before any submission', async () => {
     const sent = Promise.withResolvers<ProviderStart>()
     const before = vi.fn<GenTaskDependencies['submit']>().mockReturnValue(sent.promise)

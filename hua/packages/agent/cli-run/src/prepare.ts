@@ -57,8 +57,14 @@ async function desktopSettings(home: string): Promise<string | undefined> {
     if (typeof row !== 'object' || row === null || 'insert' in row || !('id' in row)) return []
     const { id } = row
     if (typeof id !== 'string' || COMMAND_ROWS.has(id)) return []
+    // 桌面补丁会整行替换 profile 的 config。沿用并发等设置，旧任务仍留给桌面版。
+    let config = 'config' in row ? row.config : undefined
+    if ((id === 'hua-gen-tasks' || id === 'hua-flows') && config !== undefined) {
+      if (config !== null && (typeof config !== 'object' || Array.isArray(config))) throw new Error(`${id} 的配置无效`)
+      config = { ...config, recoverOnStartup: false }
+    }
     const settings = {
-      ...'config' in row && row.config !== undefined ? { config: row.config } : {},
+      ...config !== undefined ? { config } : {},
       ...'disabled' in row && row.disabled === true ? { disabled: true } : {},
     }
     return Object.keys(settings).length ? [{ id, ...settings }] : []

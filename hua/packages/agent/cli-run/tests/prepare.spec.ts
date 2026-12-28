@@ -49,6 +49,10 @@ it('沿用桌面版的配置和关闭状态，不带入用户插件和由命令�
   writeFileSync(join(home, 'profiles/hua/cordis.patch.yml'), `
 - id: hua-policy
   config: { autonomy: full_auto }
+- id: hua-gen-tasks
+  config: { globalConcurrency: 2, recoverOnStartup: true }
+- id: hua-flows
+  config: { groupConcurrency: 3 }
 - id: tool-web
   disabled: true
 - id: tool-shell
@@ -66,6 +70,9 @@ it('沿用桌面版的配置和关闭状态，不带入用户插件和由命令�
   expect(result).toEqual({ patches: [settings, '/extra.yml'] })
   const text = readFileSync(settings, 'utf8')
   expect(text).toContain('autonomy: full_auto')
+  expect(text).toContain('globalConcurrency: 2')
+  expect(text).toContain('groupConcurrency: 3')
+  expect(text.match(/recoverOnStartup: false/gu)).toHaveLength(2)
   expect(text).toMatch(/id: tool-web\s+disabled: true/u)
   expect(text).not.toMatch(/tool-shell|webserver|hua-run|user-plugin/u)
   if (process.platform !== 'win32') expect(statSync(settings).mode & 0o777).toBe(0o600)

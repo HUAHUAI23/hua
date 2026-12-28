@@ -164,6 +164,38 @@ test('允许直接生成时返回图片文件，密钥不出现在输出和会�
   }, { llm: drawScript })
 })
 
+test('在非 Git 工作区写入 Markdown 后，文字和 JSON 均列出实际文件', async () => {
+  await withHome(async cli => {
+    for (const json of [true, false]) {
+      const path = join(cli.workspace, json ? '剧本.md' : '分镜.md')
+      const result = await huaRun([...json ? ['--json'] : [], json ? '写剧本' : '写分镜'], cli)
+      expect(result.code, result.stderr).toBe(0)
+      expect(await readFile(path, 'utf8')).toBe('灯塔')
+      if (json) expect(finalOf(result).files).toEqual([path])
+      else expect(result.stdout).toContain(`文件：${path}`)
+    }
+  }, {
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
+      if (collectInvocations(blocks).length) return '已写入。'
+      const file = blocks.some(block => block.text?.includes('写剧本')) ? '剧本.md' : '分镜.md'
+      return { name: 'write', input: { file_path: file, content: '灯塔' } }
+    }),
+  })
+})
+
+test('新建生成任务无法从桌面取密钥时说明原因，不向厂商提交', async () => {
+  await withHome(async cli => {
+    const result = await huaRun(['--json', '--allow-spend', '画一张灯塔'], {
+      ...cli, env: { ...cli.env, HUA_MOCK_IMAGE_DESKTOP_CREDENTIALS: '1' },
+    })
+    expect(result.code, result.stderr).toBe(1)
+    expect(finalOf(result).tasks, result.stderr).toMatchObject([{
+      status: 'failed', errorCode: 'HUA_GEN_CONNECTION_MISSING', message: expect.stringContaining('命令行目前不能使用桌面版保存的密钥'),
+    }])
+    expect(cli.requests).toHaveLength(0)
+  }, { llm: drawScript })
+})
+
 test('不能在终端确认时停止，不提交生成', async () => {
   await withHome(async cli => {
     const result = await huaRun(['画一张灯塔'], cli)
@@ -232,6 +264,7 @@ test('等待生成时按 Ctrl+C 正常退出，任务状态不变，之后不重
 
     const later = await huaRun(['--json', '你好'], cli)
     expect(later.code, later.stderr).toBe(0)
+    expect(task()).toMatchObject([{ status: 'running', attempt: 1 }])
     expect(cli.requests).toHaveLength(1)
     expect(finalOf(later).tasks).toEqual([])
     // 前一个会话的结果不在这次任务中送达，也不会为它再次调用模型。

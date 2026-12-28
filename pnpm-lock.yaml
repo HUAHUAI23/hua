@@ -1958,6 +1958,9 @@ importers:
       '@deepseek-ai/dsh-user-approval':
         specifier: workspace:^
         version: link:../../../../packages/interaction/user-approval
+      '@deepseek-ai/dsh-working-directory':
+        specifier: workspace:^
+        version: link:../../../../packages/session/working-directory
       '@deepseek-ai/dsh-workspace':
         specifier: workspace:^
         version: link:../../../../packages/workspace/workspace
