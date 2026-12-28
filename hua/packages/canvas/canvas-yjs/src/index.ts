@@ -1484,7 +1484,12 @@ function getStoredNodeType(node: Y.Map<unknown>): unknown {
 function nodeMedia(nodes: readonly CanvasNode[], includeSlots: boolean) {
   const uploads = new Map<string, MediaObjectId>()
   for (const { id, data } of nodes) {
-    if (data.nodeType === 'local_upload' && data.media) uploads.set(id, data.media.mediaObjectId)
+    if (data.nodeType === 'local_upload' && data.media) {
+      const versions = data.uploadHistory?.versions ?? [data.media]
+      versions.forEach((version, index) => {
+        uploads.set(index === 0 ? id : `${id}:v${index + 1}`, version.mediaObjectId)
+      })
+    }
     if (includeSlots && 'mediaSlots' in data) {
       for (const items of Object.values(data.mediaSlots)) {
         for (const item of items) {

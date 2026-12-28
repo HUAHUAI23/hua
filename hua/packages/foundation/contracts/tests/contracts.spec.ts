@@ -51,6 +51,22 @@ describe('canvas nodes', () => {
     },
   }
 
+  it('requires a consistent active upload and keeps history host-owned', () => {
+    const media = { mediaObjectId: mediaId, kind: 'audio', mimeType: 'audio/wav' }
+    const data = { nodeType: 'local_upload', title: 'Sound', media }
+    const previous = { ...media, name: 'previous.wav' }
+    const stored = (selected: number, first = previous) => ({
+      ...data, uploadHistory: { versions: [first, media], selected },
+    })
+    const valid = (upload: typeof data) => CanvasNodeSchema.safeParse({ ...imageNode, data: upload }).success
+    expect(valid(stored(1))).toBe(true)
+    expect(valid(stored(0))).toBe(false)
+    expect(valid(stored(2))).toBe(false)
+    expect(valid(stored(1, { ...previous, kind: 'video' }))).toBe(false)
+    expect(NodePatchSchema.safeParse(stored(1)).success).toBe(false)
+    expect(NodePatchSchema.safeParse({ ...data, selectedUpload: 1 }).success).toBe(false)
+  })
+
   it('parses each M1 node type', () => {
     expect(CanvasNodeSchema.parse(imageNode).data.nodeType).toBe('image_generation')
     expect(CanvasNodeSchema.parse({ ...imageNode, data: { nodeType: 'text', title: 'Notes', text: '' } }).data.nodeType).toBe('text')
