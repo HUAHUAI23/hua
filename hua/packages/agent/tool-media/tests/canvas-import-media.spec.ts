@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -10,6 +10,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as kit from '@hua/agent-kit'
 import * as canvasYjs from '@hua/canvas-yjs'
+import { planCut } from '@hua/compose-planner'
 import { ModelKeySchema } from '@hua/contracts'
 import * as db from '@hua/db'
 import { resolveNodeMediaInputs } from '@hua/flows'
@@ -273,6 +274,62 @@ it('imports workspace image, video and audio files as Agent upload nodes, connec
   expect(ctx.canvas.canUndoAgentCall(canvasMeta.id, 'import-batch-1')).toBe('available')
   expect(ctx.canvas.undoAgentCall(canvasMeta.id, 'import-batch-1')).toBe('undone')
   expect(ctx.canvas.read(canvasMeta.id).nodes.map(node => node.id)).toEqual([videoTarget])
+})
+
+it('updates only an explicit upload and resolves the selected video through the original edge', async () => {
+  const { ctx, agent, workspace } = await createHost()
+  const canvasMeta = ctx.canvas.create({ title: '版本' })
+  ctx.canvas.bindSession(canvasMeta.id, agent.session.id)
+  const update = (callId: string, files: object[]) => executeModelToolFixture(ctx, {
+    name: 'canvas_import_media', agent, callId: ToolCallId(callId), arguments: { files }, signal: new AbortController().signal,
+  })
+  const imagePath = 'still.png'
+  const videoPath = join(workspace, 'render.mp4')
+  await sharp({ create: { width: 4, height: 4, channels: 3, background: 'red' } }).png().toFile(join(workspace, imagePath))
+  await writeFile(videoPath, Buffer.concat([Buffer.from('\x00\x00\x00\x18ftypmp42'), Buffer.alloc(16 * 1024, 7)]))
+  const initialBytes = await readFile(videoPath)
+  expect((await update('initial-video', [{ path: videoPath }])).isError).toBe(false)
+  const nodeId = ctx.canvas.read(canvasMeta.id).nodes[0]!.id
+  const { created: { videoTarget } } = ctx.canvas.apply(canvasMeta.id, [
+    { op: 'add_node', tempId: 'videoTarget', node: { nodeType: 'video_generation', title: '下游', model: referenceVideoModelSpec.key } },
+  ], { author: 'person', clientId: 'ui' })
+  assert.isDefined(videoTarget)
+  ctx.canvas.apply(canvasMeta.id, [{ op: 'connect', edge: { kind: 'media', source: nodeId, target: videoTarget, targetSlot: 'referenceVideos' } }], { author: 'person', clientId: 'ui' })
+  const snapshot = () => ctx.canvas.read(canvasMeta.id)
+  const before = snapshot()
+  const resolvedInputs = await resolveNodeMediaInputs(ctx, before, videoTarget)
+  expect((await update('wrong-kind', [{ path: imagePath }, { path: imagePath, nodeId }])).isError).toBe(true)
+  expect((await update('wrong-node', [{ path: videoPath, nodeId: videoTarget }])).isError).toBe(true)
+  expect((await update('missing-target', [{ path: videoPath, nodeId: '' }])).isError).toBe(true)
+  expect(snapshot()).toEqual(before)
+  await writeFile(videoPath, Buffer.concat([Buffer.from('\x00\x00\x00\x18ftypmp42'), Buffer.alloc(16 * 1024, 8)]))
+  expect((await update('new-file', [{ path: videoPath }])).isError).toBe(false)
+  expect(snapshot().nodes).toHaveLength(before.nodes.length + 1)
+  expect(ctx.canvas.undoAgentCall(canvasMeta.id, 'new-file')).toBe('undone')
+  expect((await update('replace-video', [{ path: videoPath, nodeId }])).isError).toBe(false)
+  expect(snapshot().edges).toEqual(before.edges)
+  expect(snapshot().nodes).toHaveLength(before.nodes.length)
+  const current = snapshot().nodes.find(n => n.id === nodeId)?.data
+  assert(current?.nodeType === 'local_upload' && current.media)
+  expect(resolvedInputs).not.toContainEqual(expect.objectContaining({ mediaObjectId: current.media.mediaObjectId }))
+  expect(await resolveNodeMediaInputs(ctx, snapshot(), videoTarget)).toEqual([
+    { kind: 'video', role: 'reference', mediaObjectId: current.media.mediaObjectId },
+  ])
+  expect(ctx.canvas.undoAgentCall(canvasMeta.id, 'replace-video')).toBe('undone')
+  expect(snapshot().nodes).toEqual(before.nodes)
+  expect(ctx.canvas.redoAgentCall(canvasMeta.id, 'replace-video')).toBe('available')
+  expect((await update('select-first', [{ nodeId, version: 1 }])).isError).toBe(false)
+  expect(await resolveNodeMediaInputs(ctx, snapshot(), videoTarget)).toEqual(resolvedInputs)
+  const cut = planCut(ctx, { canvasId: canvasMeta.id, scope: { kind: 'canvas', id: canvasMeta.id } })
+  expect(cut.edl.clips).toMatchObject(resolvedInputs.map(({ mediaObjectId }) => ({ mediaId: mediaObjectId })))
+  const exported = await executeModelToolFixture(ctx, {
+    name: 'canvas_export_media', agent, callId: ToolCallId('export-selected-video'),
+    arguments: { directory: 'selected', nodeIds: [nodeId] }, signal: new AbortController().signal,
+  })
+  expect(exported.isError).toBe(false)
+  expect(await readFile(join(workspace, 'selected/01-render.mp4'))).toEqual(initialBytes)
+  expect(ctx.canvas.undoAgentCall(canvasMeta.id, 'select-first')).toBe('undone')
+  expect(snapshot().nodes.find(n => n.id === nodeId)?.data).toEqual(current)
 })
 
 it('rejects out-of-bounds paths, external symlinks, oversized files and unsupported formats with zero partial writes', async () => {

@@ -1,5 +1,6 @@
 /** Media attachments for a single generation draft. Graph connections retain their Host-owned edge. */
-import { useEffect, useRef, useState, type HTMLAttributes, type ReactNode } from 'react'
+import { CloseButton } from '@hua/ui-kit/client'
+import { useCallback, useEffect, useRef, useState, type HTMLAttributes, type ReactNode } from 'react'
 import { IconCloseOutlineRegular, IconFolderOpenOutlineRegular, IconPlusOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { LocalUploadMediaSchema, type CanvasNode, type MediaSlotItem, type MediaSlotName } from '@hua/contracts'
 import { newSlotItemId, type MediaObjectId } from '@hua/ids'
@@ -50,6 +51,7 @@ export function useMediaSlots(
   const [loading, setLoading] = useState(false)
   const pickers = useRef<Partial<Record<MediaSlotName, HTMLInputElement | null>>>({})
   const dialog = useRef<HTMLDialogElement>(null)
+  const closeDialog = useCallback(() => { dialog.current?.close() }, [])
   const active = useRef<AbortController | undefined>(undefined)
   useEffect(() => () => { active.current?.abort() }, [])
 
@@ -358,7 +360,7 @@ export function useMediaSlots(
     <dialog className={css.assetPicker} ref={dialog} aria-label={t('assetPicker')} onClick={event => {
       if (event.target === event.currentTarget) dialog.current?.close()
     }}>
-      <header>{t('assetPicker')}<button type="button" onClick={() => dialog.current?.close()} aria-label={t('close')}><IconCloseOutlineRegular size={16} /></button></header>
+      <header>{t('assetPicker')}<CloseButton label={t('close')} onClick={closeDialog} /></header>
       {loading && <progress />}
       {!loading && !choices?.length && !error && <p>{t('noAssets')}</p>}
       {error && <p role="alert">{error}</p>}

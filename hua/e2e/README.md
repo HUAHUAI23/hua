@@ -40,6 +40,8 @@ Linux 使用工作区的 Electron 二进制和已构建的主进程、Host、Web
 
 首次启动与重启均等应用文档开始加载后再通过 Playwright 访问主进程，并等待渲染进程完成插件激活检查。任一插件未激活时，夹具会报告控制台中的插件名和原因并关闭应用。
 
+`fork.electron.ts` 用回复和侧栏菜单分别创建分支。普通对话验证原对话跳转、重启和生成审批隔离。画布对话验证文档仍可列出，双方先后添加节点后看到相同的节点 ID。生成对话在厂商返回视频前创建分支，核对原图、视频状态、厂商请求次数，以及 SQLite 中的发起会话、计费和投递记录。设置上面的 `HUA_FFMPEG_ROOT` 后运行 `source hua/scripts/engineer-env.sh E6 >/dev/null && xvfb-run -a pnpm --filter @hua/e2e test fork.electron.ts`，将 E6 换成自己的槽位。
+
 新用例使用 `*.electron.ts` 文件。用 `withApp(async ({ openCanvas, reopenCanvas, chat, waitForNode, approveSpend, rejectSpend, openAssetsBoard, openDocumentsPanel, editDocument, selectNodeVersion, restart }) => { ... })` 启动独立应用。`openCanvas()` 从侧栏进入并新建画布，`reopenCanvas()` 重启后从画布列表重新打开已有画布，`chat(text)` 发送画布首条消息，`waitForNode(title)` 按卡片的无障碍名称查找唯一可见的生成节点，字符串精确匹配，默认标题可用正则匹配中英文，`approveSpend()` / `rejectSpend()` 处理费用审批条，`openAssetsBoard()` 打开故事资产板，`openDocumentsPanel()` / `selectDocument()` / `editDocument()` 打开并编辑保存文档，`listNodeVersions()` / `selectNodeVersion()` 切换生成节点的生效版本，`restart()` 关闭当前 Electron 实例并用同一 `home` 与本地回环 mock 服务重新启动应用。回调还可读取 `page`、临时目录 `home` 和图片请求数组 `requests`。退出时关闭应用与服务器并清理目录。
 
 `playbooks.electron.ts` 的「文案方法」用例从空白开始创建不分集的方法，在作品里采纳初稿和改写稿，并检查第二步模型请求包含第一步的正文。

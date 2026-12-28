@@ -25,7 +25,7 @@ PR_FIELDS = ("number,body,author,headRefName,headRefOid,commits,comments,state,i
 
 
 # 跨池审查无名额时，等待多久后允许同池的另一名工程师审查。
-CROSS_WAIT = 600
+CROSS_WAIT = 120
 # 未合并的 PR 达到此数时，只派 M0 新任务，先把写好的合并掉。
 MAX_OPEN_PRS = 7
 

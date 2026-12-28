@@ -63,6 +63,7 @@ test('没有连接时新增火山方舟图片连接，只填密钥，画布即�
     // 只改名称不需要密钥。
     await card.getByRole('button', { name: '管理连接' }).click()
     const editing = page.getByRole('dialog', { name: '编辑连接' })
+    await editing.getByRole('button', { name: /^高级设置/ }).click()
     await editing.getByLabel('连接名称').fill('我的方舟')
     await editing.getByRole('button', { name: '保存连接' }).click()
     await editing.getByRole('button', { name: '完成' }).click()

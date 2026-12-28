@@ -1,4 +1,5 @@
 /** Optimistic concurrency conflict comparison modal for `@hua/ui-documents`. */
+import { Button, CloseButton } from '@hua/ui-kit/client'
 import { useMemo } from 'react'
 import type { DocumentAuthor } from '@hua/documents/types'
 import { computeLineDiff, type DocumentConflictState } from './conflict.ts'
@@ -58,6 +59,7 @@ export function ConflictDialog({
         data-testid="document-conflict-dialog"
       >
         <div className={styles.modalHeader}>
+          <CloseButton label={t('kitClose')} disabled={isResolving} onClick={onKeepEditing} />
           <h3 id="hua-doc-conflict-title" className={styles.modalTitle}>
             {t('conflictTitle')}
           </h3>
@@ -125,32 +127,26 @@ export function ConflictDialog({
         </div>
 
         <div className={styles.modalFooter}>
-          <button
-            type="button"
-            className={styles.secondaryButton}
+          <Button
             disabled={isResolving}
             onClick={onKeepEditing}
           >
             {t('conflictKeepEditingAction')}
-          </button>
-          <button
-            type="button"
-            className={styles.secondaryButton}
+          </Button>
+          <Button
             disabled={isResolving}
             onClick={onRefreshLatest}
           >
             {t('conflictRefreshAction')}
-          </button>
-          <button
-            type="button"
-            className={styles.primaryButton}
+          </Button>
+          <Button variant="primary"
             disabled={isResolving}
             onClick={onSaveAsNewVersion}
           >
             {isResolving
               ? t('conflictSavingAction')
               : t('conflictSaveAsNewAction', { nextVersion: conflict.remoteVersion + 1 })}
-          </button>
+          </Button>
         </div>
       </div>
     </div>

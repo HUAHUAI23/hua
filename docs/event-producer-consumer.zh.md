@@ -59,7 +59,7 @@
 | `goal/changed` | `emit` | [`packages/goal/goal/src/domain.ts:115`](../packages/goal/goal/src/domain.ts) | [`goal`](../packages/goal/goal) (`emit`) | [`goal-round-driver`](../packages/goal/goal-round-driver) |
 | `hmr/change` | `emit` | [`packages/boot/hmr/src/index.ts:35`](../packages/boot/hmr/src/index.ts) | [`hmr`](../packages/boot/hmr) (`emit`) | - |
 | `hmr/reload` | `emit` | [`packages/boot/hmr/src/index.ts:40`](../packages/boot/hmr/src/index.ts) | [`hmr`](../packages/boot/hmr) (`emit`) | - |
-| `hua/canvas/run-state` | `emit` | [`hua/packages/canvas/flows/src/contract.ts:190`](../hua/packages/canvas/flows/src/contract.ts) | `flows` (`emit`) | `flows`, `policy`, `tool-flows`, `ui-canvas`, `ui-cards` |
+| `hua/canvas/run-state` | `emit` | [`hua/packages/canvas/flows/src/contract.ts:194`](../hua/packages/canvas/flows/src/contract.ts) | `flows` (`emit`) | `flows`, `policy`, `tool-flows`, `ui-canvas`, `ui-cards` |
 | `hua/chains/applied` | `emit` | [`hua/packages/content/chains/src/applications.ts:188`](../hua/packages/content/chains/src/applications.ts) | `chains` (`emit`) | `chains`, `playbooks` |
 | `hua/chains/progress` | `emit` | [`hua/packages/content/chains/src/jobs.ts:68`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains` |
 | `hua/chains/settled` | `emit` | [`hua/packages/content/chains/src/jobs.ts:74`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains`, `playbooks`, `tool-chains` |

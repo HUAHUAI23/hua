@@ -7,18 +7,22 @@ export DSH_HOME="$HUA_HOME/dsh"
 umask 077
 mkdir -p "$DSH_HOME"
 
-# 第一次准备底座。日常重启只重新打包 Hua 浏览器插件，Host 由 tsx 加载。
+# 第一次准备底座。日常重启同步打包 Hua 插件和负责发送检查、模型选择与报错的底座插件。
 if [[ ! -f apps/web/dist/index.html || ! -f hua/packages/client/ui-layout/lib/types/index.js ]]; then
   pnpm run build:artifacts
 fi
-pnpm exec tsc-compat -b hua/packages/client/ui-*/tsconfig.json
+pnpm exec tsc-compat -b hua/packages/client/ui-*/tsconfig.json \
+  packages/client/ui-{conversation,chat}/tsconfig.client.json packages/client/ui-model-selection/tsconfig.json
 node --input-type=module <<'JS'
 import { globSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { build } from 'tsdown'
 
 await build({
-  workspace: globSync('hua/packages/client/*/tsdown.config.ts').map(file => dirname(file)),
+  workspace: [
+    ...globSync('hua/packages/client/*/tsdown.config.ts').map(file => dirname(file)),
+    'packages/client/ui-conversation', 'packages/client/ui-model-selection', 'packages/client/ui-chat',
+  ],
   configLoader: 'native',
   env: { DSH_BUILD_FACE: 'client' },
 })

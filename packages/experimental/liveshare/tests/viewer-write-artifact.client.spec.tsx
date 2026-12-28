@@ -149,7 +149,7 @@ describe('Assembled liveshare viewer page on a writable share', () => {
     // opens on the branch verb and carries neither rename nor archive.
     const sourceVerbs = screen.getByRole('button', { name: /^会话“/u })
     await act(async () => { fireEvent.click(sourceVerbs) })
-    expect(await screen.findByRole('menuitem', { name: /^分叉会话/u })).toBeDefined()
+    expect(await screen.findByRole('menuitem', { name: /^创建分支/u })).toBeDefined()
     expect(screen.queryByRole('menuitem', { name: '重命名' })).toBeNull()
     expect(screen.queryByRole('menuitem', { name: '归档会话' })).toBeNull()
     await act(async () => { fireEvent.keyDown(document, { key: 'Escape' }) })
@@ -190,7 +190,7 @@ describe('Assembled liveshare viewer page on a writable share', () => {
     }, { timeout: 15_000 })
     expect(document.body.textContent).toContain('仅可查看')
     expect(screen.queryByRole('button', { name: '停止生成' })).toBeNull()
-    expect(screen.getAllByRole('button', { name: '在新对话中分支' }).length).toBeGreaterThan(0)
+    expect(screen.getAllByRole('button', { name: '创建分支' }).length).toBeGreaterThan(0)
     const beforeDeniedSend = owner.prompts.length
     const scope = inputFixture.context().get('sessions')?.scope('fx-alpha' as import('@deepseek-ai/dsh-session/types').SessionId)
     if (scope === undefined) throw new Error('source scope is missing after downgrade')
@@ -208,7 +208,7 @@ describe('Assembled liveshare viewer page on a writable share', () => {
     mode = { sessionMode: 'view', sessionModeReason: 'mode-view' }
     await act(async () => { window.dispatchEvent(new Event('focus')) })
     await waitFor(() => {
-      expect(screen.queryAllByRole('button', { name: '在新对话中分支' })).toHaveLength(0)
+      expect(screen.queryAllByRole('button', { name: '创建分支' })).toHaveLength(0)
     }, { timeout: 15_000 })
     expect(document.body.textContent).toContain('仅可查看')
     expect(screen.queryByRole('button', { name: '停止生成' })).toBeNull()

@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type ReactNode, type SubmitEvent } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { useVirtualizer } from '@tanstack/react-virtual'
+import { CloseButton } from '@hua/ui-kit/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CanvasId, MediaObjectId } from '@hua/ids'
 import type {
@@ -649,14 +650,7 @@ export function AssetDetailPanel({
             >
               {t('edit')}
             </button>
-            <button
-              aria-label={t('closeDetail')}
-              className={css.closeButton}
-              onClick={onClose}
-              type="button"
-            >
-              ×
-            </button>
+            <CloseButton label={t('closeDetail')} onClick={onClose} />
           </div>
         </div>
 

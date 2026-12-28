@@ -189,7 +189,7 @@ function PackageForm({ form, t, busy, error, onClose, submit }: {
   const props = { t, busy, error, onClose }
   if (form.kind === 'delete') return <ConfirmDeleteDialog {...props} title={t('packDelete')} confirmLabel={t('packDelete')}
     description={t('packConfirmDelete').replace('{name}', () => form.pack.name)} onConfirm={save} />
-  if (form.kind === 'restore') return <FormDialog {...props} title={t('packRestore')} description={t('packRestoreHint')}
+  if (form.kind === 'restore') return <FormDialog {...props} size="sm" title={t('packRestore')} description={t('packRestoreHint')}
     submitLabel={t('packRestore')} onSubmit={save} />
   return <FormDialog {...props} title={t(form.kind === 'copy' ? 'packCopy' : form.kind === 'new' ? 'packCreate' : 'packRename')}
     submitLabel={t('packSave')} submitDisabled={!name.trim()} onSubmit={save}>

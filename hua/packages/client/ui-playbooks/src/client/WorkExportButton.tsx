@@ -68,7 +68,7 @@ export function WorkExportButton({ actions, script, t }: Props) {
     <>
       <Button variant="ghost" onClick={show}><IconDownloadOutlineRegular aria-hidden="true" size={16} />{t('exportWork')}</Button>
       {open ? (
-        <FormDialog busy={busy} error={error} onClose={close} onSubmit={submit} size="sm" t={t}
+        <FormDialog busy={busy} error={error} onClose={close} onSubmit={submit} t={t}
           testId="export-work" title={t('exportWork')} submitDisabled={preview?.content === ''}
           submitLabel={t(preview?.content ? 'exportContinue' : 'exportWork')}>
           <Field label={t('exportFormat')}>

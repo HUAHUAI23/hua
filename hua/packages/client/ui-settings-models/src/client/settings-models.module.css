@@ -1,6 +1,7 @@
 /* All colors map strictly to --dsw-alias-* semantic tokens (ADR-0008). */
 
 .root {
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: 20px;
   color: var(--dsw-alias-label-primary);
@@ -221,6 +222,8 @@
 }
 
 .section {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: 12px;
 }
@@ -469,7 +472,7 @@
 .connectionForm {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 20px;
+  gap: 16px;
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -637,99 +640,63 @@
 }
 
 /* Usage statistics section */
-.usageControls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.usageFilterRow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+.usageHeader { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+.usageFilters {
+  display: grid;
+  grid-template-columns: minmax(0, 148px) minmax(0, 240px) auto;
+  justify-content: start;
   gap: 8px;
 }
-
-.usageModelSelect {
-  min-width: 180px;
-  max-width: 280px;
-  height: 30px;
-  padding: 0 10px;
-  border-radius: var(--dsw-radius-md);
+.usageFilters > button[type] { width: 32px; padding: 0; }
+.usageFilters svg { flex-shrink: 0; }
+.kpiGrid, .chart, .emptyChart {
+  margin: 0;
   border: 0.5px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-base);
-  color: var(--dsw-alias-label-primary);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-secondary);
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
-
 .kpiGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  gap: 10px;
-  margin: 0;
-  padding: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(128px, 100%), 1fr));
+  padding: 16px;
+  gap: 16px;
   list-style: none;
 }
-
-.kpiCard {
-  display: grid;
-  align-content: start;
-  gap: 6px;
-  padding: 14px 16px;
-  border-radius: var(--dsw-radius-lg);
-  border: 0.5px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-layer-1);
-  min-width: 0;
-}
-
-.kpiLabel {
-  margin: 0;
-  font-size: 13px;
+.kpiGrid strong {
+  display: block;
+  margin-top: 6px;
+  font-size: 21px;
   font-weight: 600;
-  color: var(--dsw-alias-label-secondary);
-}
-
-.kpiValue {
-  margin: 0;
-  font-size: 22px;
-  font-weight: 600;
-  line-height: 1.25;
   color: var(--dsw-alias-label-primary);
-  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
-
-.kpiValueSuccess {
-  color: var(--dsw-alias-state-success-primary);
-}
-
-.kpiValueError {
-  color: var(--dsw-alias-state-error-primary);
-}
-
-.kpiCostList {
+.kpiGrid li:last-child strong { font-size: 17px; }
+.chart, .emptyChart {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  align-items: baseline;
+  align-items: flex-end;
+  overflow-x: auto;
+  padding: 12px 16px;
+  height: 172px;
+  box-sizing: border-box;
 }
-
-.kpiCostItem {
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 1.25;
-  color: var(--dsw-alias-brand-text);
-  font-variant-numeric: tabular-nums;
+.emptyChart { align-items: center; justify-content: center; }
+.chart > div {
+  flex: 1 0 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
 }
-
-.kpiSubtext {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.4;
-  color: var(--dsw-alias-label-caption);
+.chart span { min-height: 18px; white-space: nowrap; }
+.chart i {
+  width: 62%;
+  max-width: 38px;
+  background: var(--dsw-alias-state-business-primary);
+  border-radius: var(--dsw-radius-sm) var(--dsw-radius-sm) 0 0;
 }
-
 .usageTableWrap {
   overflow-x: auto;
   border-radius: var(--dsw-radius-lg);
@@ -794,40 +761,6 @@
   margin-inline-start: 4px;
   font-size: 13px;
   color: var(--dsw-alias-label-caption);
-}
-
-.byokCostGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 10px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.byokCostCard {
-  display: grid;
-  gap: 6px;
-  padding: 12px 14px;
-  border-radius: var(--dsw-radius-md);
-  border: 0.5px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-layer-1);
-  min-width: 0;
-}
-
-.byokCostCardTop {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.byokCostAmount {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--dsw-alias-brand-text);
-  font-variant-numeric: tabular-nums;
 }
 
 .priceList {

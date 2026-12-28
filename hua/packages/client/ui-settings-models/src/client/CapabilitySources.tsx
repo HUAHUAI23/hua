@@ -30,19 +30,22 @@ const noSubscription = () => noBilling
 /** One row per use with a two-way choice. Sources are never switched automatically. */
 export function CapabilitySources({ billing, kinds, sources, connections, cloud, savingKind, onSelect, t }: CapabilitySourcesProps) {
   const status = useSyncExternalStore(billing?.subscribe ?? noSubscription, billing?.get ?? noBilling)?.cloud
+  const choices = status?.disabled ? kinds.filter(kind => sources[kind] === 'cloud') : kinds
+  if (!choices.length) return null
   return (
     <section aria-labelledby="hua-sources-heading" className={styles.section}>
       <div className={styles.sectionHeader}>
         <h2 className={styles.sectionTitle} id="hua-sources-heading">{t('sectionSourcesTitle')}</h2>
         <p className={styles.listIntro}>{t('sectionSourcesSubtitle')}</p>
       </div>
-      {billing && status && <div className={styles.chatBilling}>
+      {billing && status && !status.disabled && <div className={styles.chatBilling}>
         <span>{t('sourceCloud')} · {status.summary}</span>
         <button type="button" onClick={billing.openAccount}>{t('accountSettings')}</button>
       </div>}
       <ul className={styles.rows}>
-        {kinds.map(kind => (
+        {choices.map(kind => (
           <SourceRow
+            showCloud={!status?.disabled}
             cloudAvailable={cloud.has(kind) && !status?.blocked}
             blocked={status?.blocked}
             key={kind}
@@ -59,11 +62,12 @@ export function CapabilitySources({ billing, kinds, sources, connections, cloud,
   )
 }
 
-function SourceRow({ kind, source, own, cloudAvailable, blocked, saving, t, onSelect }: {
+function SourceRow({ kind, source, own, showCloud, cloudAvailable, blocked, saving, t, onSelect }: {
   readonly blocked: string | undefined
   readonly kind: ConnectionKind
   readonly source: CapabilitySource
   readonly own: readonly ConnectionSettingsView[]
+  readonly showCloud: boolean
   readonly cloudAvailable: boolean
   readonly saving: boolean
   readonly t: Translate
@@ -106,7 +110,7 @@ function SourceRow({ kind, source, own, cloudAvailable, blocked, saving, t, onSe
             : t(source === 'byok' ? 'billingOwn' : 'billingPlatform')}
         </span>
         <div aria-label={name} className={styles.sourceSegment} role="group">
-          {option('cloud', 'sourceCloud', cloudAvailable ? undefined : reason)}
+          {showCloud && option('cloud', 'sourceCloud', cloudAvailable ? undefined : reason)}
           {option('byok', 'sourceByok', own.length > 0 ? undefined : t('sourceOwnUnavailable'))}
         </div>
       </div>

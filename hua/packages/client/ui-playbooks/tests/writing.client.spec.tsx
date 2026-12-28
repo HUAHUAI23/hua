@@ -933,6 +933,159 @@ describe('位置与资料', () => {
     expect(await screen.findByTestId(`playbook-script-card-${work.id}`)).toBeTruthy()
   })
 
+  async function selectEpisode(name: RegExp) {
+    fireEvent.click(button(zh.episodeStructure))
+    const dialog = within(await screen.findByRole('dialog', { name: zh.episodeStructure }))
+    fireEvent.click(await dialog.findByRole('button', { name }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  }
+
+  it('分集结构允许查看缺少前置稿的分集，切换时不启动写作', async () => {
+    const { open, actions } = setup({ method: FOLLOWING_METHOD })
+    const run = vi.spyOn(actions, 'run')
+    const place = createPlaceStore()
+    place.write({ panel: { ...place.read().panel, closed: true } })
+    await open(place)
+    await selectEpisode(/标题 2 · 细纲 · 未开始/)
+    await waitFor(() => { expect(screen.getByTestId('writing-episode').dataset.value).toBe('2') })
+    fireEvent.click(button(zh.episodeStructure))
+    const rows = within(await screen.findByRole('dialog')).getAllByRole('listitem')
+    expect(rows[1]?.getAttribute('aria-current')).toBe('true')
+    expect(rows[0]?.hasAttribute('aria-current')).toBe(false)
+    expect(place.read().panel.closed).toBe(true)
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it('收起稿件后从分集结构跨集打开已完成的稿件', async () => {
+    const { open, adopt } = setup({ method: SAMPLE_METHOD_DEF })
+    await adopt(at.episode(1))
+    await adopt(at.episode(2))
+    await open()
+    await selectEpisode(/标题 1 · Episode Drafting · 已完成/)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    fireEvent.click(button(zh.manuscriptClose))
+    expect(screen.queryByTestId('editor')).toBeNull()
+    await selectEpisode(/标题 2 · Episode Drafting · 已完成/)
+    await waitFor(() => { expect(screen.getByTestId('writing-episode').dataset.value).toBe('2') })
+    await waitFor(() => { expect(editor().value).toBe('稿件 2') })
+  })
+
+  function setupThreeStepEpisode() {
+    const stage = SAMPLE_METHOD_DEF.stages[0]!
+    const last = stage.steps[0]!
+    const first = { ...last, id: at.outline.stepId, title: '前一步' }
+    const middle = { ...last, id: at.cast.stepId, title: '中间步' }
+    return setup({ method: {
+      ...SAMPLE_METHOD_DEF,
+      stages: [{
+        ...stage, episodic: { ...stage.episodic!, resumeStep: first.id },
+        steps: [
+          first,
+          { ...middle, context: [{ kind: 'step', stageId: stage.id, stepId: first.id }] },
+          { ...last, context: [{ kind: 'step', stageId: stage.id, stepId: middle.id }] },
+        ],
+      }],
+    } })
+  }
+
+  it('从分集结构点击进行中，直接展开非末步的待确认稿', async () => {
+    const { open, playbooks, work, settle } = setupThreeStepEpisode()
+    await open()
+    fireEvent.click(primary())
+    await waitFor(() => { expect(playbooks.read(work.id).activeRun?.position.stepId).toBe(at.outline.stepId) })
+    await settle(work.id)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    fireEvent.click(button(zh.manuscriptClose))
+    expect(screen.queryByTestId('editor')).toBeNull()
+    await selectEpisode(/标题 1 · Episode Drafting · 进行中/)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+  })
+
+  async function discardMiddleDraft() {
+    const { open, playbooks, work, settle, actions } = setupThreeStepEpisode()
+    await open()
+    fireEvent.click(primary())
+    await waitFor(() => { expect(playbooks.read(work.id).activeRun).toBeTruthy() })
+    await settle(work.id)
+    fireEvent.click(await screen.findByRole('button', { name: '确认并继续：中间步' }))
+    await waitFor(() => { expect(playbooks.read(work.id).activeRun?.position.stepId).toBe(at.cast.stepId) })
+    await settle(work.id)
+    await waitFor(() => { expect(editor().value).toBe('稿件 2') })
+    fireEvent.click(button(zh.discardCandidate))
+    await waitFor(() => { expect(steps().map(item => item.dataset.status)).toEqual(['done', 'ready', 'waiting']) })
+    expect(playbooks.read(work.id).activeRun).toBeNull()
+    expect(steps()[2]!.disabled).toBe(true)
+    return { actions, run: vi.spyOn(actions, 'run') }
+  }
+
+  async function switchToSecondEpisode() {
+    await selectEpisode(/标题 2 · Episode Drafting · 未开始/)
+    await waitFor(() => { expect(steps()[2]!.getAttribute('aria-current')).toBe('step') })
+    expect(screen.getByTestId('writing-episode').dataset.value).toBe('2')
+  }
+
+  async function expectMiddleStep() {
+    await waitFor(() => { expect(steps()[1]!.getAttribute('aria-current')).toBe('step') })
+    await waitFor(() => { expect(primary()).toMatchObject({ textContent: '开始写作：中间步', disabled: false }) })
+    expect(screen.getByTestId('writing-episode').dataset.value).toBe('1')
+  }
+
+  it.each([1, 2])('放弃中间步候选稿后，从第 %i 集点击第 1 集的进行中，直接选中中间步且不启动写作', async episode => {
+    const { run } = await discardMiddleDraft()
+    if (episode === 2) await switchToSecondEpisode()
+    await selectEpisode(/标题 1 · Episode Drafting · 进行中/)
+    await expectMiddleStep()
+    expect(run).not.toHaveBeenCalled()
+    fireEvent.click(steps()[0]!)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+  })
+
+  it.each(['成功', '重试成功'])('跨集补读期间禁止跳转，补读%s后可直达中间步且不启动写作', async outcome => {
+    const { actions, run } = await discardMiddleDraft()
+    await switchToSecondEpisode()
+    const pending = Promise.withResolvers<undefined>()
+    const read = actions.readScript.bind(actions)
+    let first = true
+    actions.readScript = async (id, focus) => {
+      if (focus?.episode === 1 && first) {
+        first = false
+        await pending.promise
+      }
+      return read(id, focus)
+    }
+    fireEvent.click(button(zh.episodeStructure))
+    const dialog = within(await screen.findByRole('dialog', { name: zh.episodeStructure }))
+    const loading = await dialog.findByRole<HTMLButtonElement>('button', { name: /标题 1 · Episode Drafting · 正在读取/ })
+    fireEvent.click(loading)
+    expect(loading.disabled).toBe(true)
+    expect(screen.getByRole('dialog', { name: zh.episodeStructure })).toBeTruthy()
+    expect(screen.getByTestId('writing-episode').dataset.value).toBe('2')
+    if (outcome === '重试成功') {
+      pending.reject(new Error('offline'))
+      fireEvent.click(await dialog.findByRole('button', { name: /标题 1 · Episode Drafting · .*重试/ }))
+    } else {
+      pending.resolve(undefined)
+    }
+    fireEvent.click(await dialog.findByRole('button', { name: /标题 1 · Episode Drafting · 进行中/ }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await expectMiddleStep()
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it('分集结构按集区分已采纳、待确认和未开始，并沿用自定义阶段名', async () => {
+    const { open, adopt, settle, work, playbooks } = setup({ method: SAMPLE_METHOD_DEF, episodes: 3 })
+    await adopt(at.episode(1))
+    await open()
+    fireEvent.click(primary())
+    await waitFor(() => { expect(playbooks.read(work.id).activeRun).toBeTruthy() })
+    await settle(work.id)
+    fireEvent.click(button(zh.episodeStructure))
+    const dialog = within(await screen.findByRole('dialog', { name: zh.episodeStructure }))
+    expect(await dialog.findByRole('button', { name: /标题 1 · Episode Drafting · 已完成/ })).toBeTruthy()
+    expect(await dialog.findByRole('button', { name: /标题 2 · Episode Drafting · 进行中/ })).toBeTruthy()
+    expect(await dialog.findByRole('button', { name: /标题 3 · Episode Drafting · 未开始/ })).toBeTruthy()
+  })
+
   it('旧版方法按作品分集和故事资产展示资料，沿用原有写作记录', async () => {
     const { open, actions, adopt, work, playbooks, scope } = setup()
     await adopt(at.outline)

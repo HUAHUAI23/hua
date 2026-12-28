@@ -80,7 +80,7 @@ class Dispatch(unittest.TestCase):
     def test_same_pool_waits_and_requires_another_slot(self, clock):
         self.queue_reviews(1)
         (self.root / "pause-aiproxy").touch()
-        clock.side_effect = [100, 700, 701, 702]
+        clock.side_effect = [100, 220, 221, 222]
         cycle()
         cycle()
         self.idle.side_effect = lambda slot, alert: slot == "E2"
@@ -108,7 +108,7 @@ class Dispatch(unittest.TestCase):
     def test_cross_pool_recovery_takes_priority_after_cooldown(self, clock):
         self.queue_reviews(1)
         save(self.root / "health.json", dict(codex={}, agy={}, aiproxy=dict(until=2000)))
-        clock.side_effect = [1500, 2001]
+        clock.side_effect = [1900, 2001]
         cycle()
         self.start.assert_not_called()
         cycle()

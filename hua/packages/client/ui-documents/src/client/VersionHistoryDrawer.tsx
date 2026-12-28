@@ -1,5 +1,6 @@
 /** Version history drawer displaying document revisions, two-version diff, and one-click restore. */
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { CloseButton } from '@hua/ui-kit/client'
 import type { DocumentAuthor, DocumentId } from '@hua/documents/types'
 import type { TranslateFn } from './ConflictDialog.tsx'
 import styles from './documents.module.css'
@@ -115,13 +116,7 @@ export function VersionHistoryDrawer({
           <h3 className={styles.historyTitle}>{t('historyDrawerTitle')}</h3>
           <span className={styles.statusText}>{documentTitle}</span>
         </div>
-        <button
-          type="button"
-          className={styles.secondaryButton}
-          onClick={onClose}
-        >
-          {t('historyClose')}
-        </button>
+        <CloseButton label={t('historyClose')} onClick={onClose} />
       </div>
 
       {restoreNotice ? (

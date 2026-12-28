@@ -1,4 +1,16 @@
+import { kitEn, kitZh } from '@hua/ui-kit/client'
+
 export const en = {
+  ...kitEn,
+  sceneText: 'At dawn, mist fills the valley. A lone hiker crosses the foreground on a wet stone trail. Use a wide frame, cool blue shadows and a narrow strip of warm light on the ridge.',
+  shotsText: '1. Wide shot. The tide retreats from an empty beach.\n2. Close-up. A hand picks up a weathered glass bottle.\n3. Reverse shot. A paper boat floats toward the horizon.',
+  styleText: 'Use midnight blue for the sky and deep slate for the buildings. Repeat amber window lights in puddles and reserve a single red accent for the last bus.',
+  nodes: ' nodes', noPreview: 'Preview unavailable', updated: 'Updated ', search: 'Search canvases',
+  noMatches: 'No matching canvases', example: 'Start from example', more: 'More',
+  rename: 'Rename', duplicate: 'Create a copy', delete: 'Delete', name: 'Canvas name', save: 'Save', copySuffix: ' copy',
+  deleteTitle: 'Delete canvas?', deleteDetail: 'This canvas will disappear from the list. Conversation history will be kept.',
+  manageError: 'Could not update this canvas. Refresh the list and check the name.',
+  exampleError: 'Canvas created, but the example could not be added. Refresh to see the canvas.',
   askGeneration: 'Ask before generating', directGeneration: 'Generate directly', generationSettingFailed: 'Could not access generation permissions. Try again.',
   close: 'Close canvas', enlarge: 'Enlarge canvas', undo: 'Undo', settings: 'Canvas settings',
   topic: 'Discussing: ', removeTopic: 'Remove reference',
@@ -24,6 +36,16 @@ export const en = {
 } as const
 
 export const zh = {
+  ...kitZh,
+  sceneText: '清晨，薄雾沿山谷铺开。近处的石径还带着水汽，远处有一位独行者。用横向远景构图，山体保持冷蓝色，只让山脊露出一道暖光。',
+  shotsText: '镜头一 · 远景：潮水退去，沙滩上空无一人。\n镜头二 · 特写：一只手捡起被海水磨白的玻璃瓶。\n镜头三 · 反打：一艘纸船正漂向海平线。',
+  styleText: '天空用深蓝，楼群用暗灰。窗里的琥珀色灯光映进路面的积水。全画面只留一处红色，给即将驶出画面的末班车。',
+  nodes: ' 个节点', noPreview: '预览不可用', updated: '更新于 ', search: '搜索画布',
+  noMatches: '没有找到匹配的画布', example: '从示例开始', more: '更多',
+  rename: '重命名', duplicate: '创建副本', delete: '删除', name: '画布名称', save: '保存', copySuffix: ' 副本',
+  deleteTitle: '删除画布？', deleteDetail: '这张画布会从列表中移除，对话记录会保留。',
+  manageError: '画布操作失败，请刷新列表后核对画布名称。',
+  exampleError: '画布已创建，示例内容写入失败。请刷新列表查看画布。',
   askGeneration: '生成前问我', directGeneration: '直接生成', generationSettingFailed: '无法读写生成权限，请重试',
   close: '关闭画布', enlarge: '放大画布', undo: '撤销', settings: '画布设置',
   topic: '正在说：', removeTopic: '取消引用',

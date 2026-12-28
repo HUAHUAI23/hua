@@ -247,11 +247,14 @@
 | WSP-5 | 用真实 Blender 验证工作区与画布的素材往返 [#1073](https://github.com/HUAHUAI23/hua/issues/1073) | 2 | WSP-3 |
 | UIR-23 | 没有账号插件时仍在发送前检查助手模型 [#1074](https://github.com/HUAHUAI23/hua/issues/1074) | 1 | — |
 | UIR-24 | 统一目录选择框，弹窗只开一层 [#1075](https://github.com/HUAHUAI23/hua/issues/1075) | 2 | UIR-21 |
+| UIR-25 | 统一画布顶栏按钮样式 [#1097](https://github.com/HUAHUAI23/hua/issues/1097) | 1 | — |
 | KB-1 | 知识库改为工作区文件，并提供维护页面 [#1076](https://github.com/HUAHUAI23/hua/issues/1076) | 5 | WSP-1 |
 | TPL-1 | 模板维护页，并从 / 菜单使用 [#1077](https://github.com/HUAHUAI23/hua/issues/1077) | 4 | KB-1 |
 | CLI-1 | 带画布与生成能力的 hua 命令行 [#1078](https://github.com/HUAHUAI23/hua/issues/1078) | 6 | WSP-1 |
 | WEB-1 | 个人部署的浏览器版：安装、密码登录与远程访问 [#1079](https://github.com/HUAHUAI23/hua/issues/1079) | 8 | UIR-23 |
 | WEB-2 | 浏览器版与桌面版功能对齐并纳入端到端检查 [#1080](https://github.com/HUAHUAI23/hua/issues/1080) | 8 | WEB-1 |
-| EXT-1 | 恢复插件创建入口，修复安装后不即时生效 [#1081](https://github.com/HUAHUAI23/hua/issues/1081) | 6 | — |
+| EXT-1 | 恢复插件创建入口，补齐插件制作指南 [#1081](https://github.com/HUAHUAI23/hua/issues/1081) | 6 | — |
 | EXT-2 | 用户可用插件接入新的生成模型 [#1083](https://github.com/HUAHUAI23/hua/issues/1083) | 6 | EXT-1 |
+| EXT-3 | 修复 hua 中安装、停用插件后不即时生效 [#1093](https://github.com/HUAHUAI23/hua/issues/1093) | 3 | EXT-1 |
+| TST-FIX-7 | Intel Mac 打包检查稳定通过 [#1095](https://github.com/HUAHUAI23/hua/issues/1095) | 2 | TST-FIX-6 |
 | TST-FIX-6 | 修复云端切换自备密钥重启后的失败，恢复全量检查 [#1087](https://github.com/HUAHUAI23/hua/issues/1087) | 1 | — |

@@ -1,6 +1,7 @@
 /** Per-node run-state corner badge, status/progress bar, error retry, and unknown confirmation dialog. */
 
-import { memo, useEffect, useMemo, useState } from 'react'
+import { Button, CloseButton } from '@hua/ui-kit/client'
+import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { IconShieldOutlineRegular, IconWarningOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { createPortal } from 'react-dom'
 import type { CanvasEdge, CanvasNode } from '@hua/contracts'
@@ -26,7 +27,7 @@ export interface NodeRunOverlayProps extends RunPricing {
   readonly flows?: CanvasFlowActions | undefined
   readonly runStateSync?: RunStateSyncStatus | undefined
   readonly hasDownstream?: boolean | undefined
-  /** Title of the continued video when it is the only upstream that can have changed. */
+  /** Title of the video supplying this shot's opening frame. */
   readonly continuedTitle?: string | undefined
 }
 
@@ -114,8 +115,13 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
   continuedTitle,
   nodes, edges, ...pricing
 }: NodeRunOverlayProps) {
-  const staleText = continuedTitle ? t('continuationStale', { node: continuedTitle }) : t('staleUpstreamUpdated')
+  const uploadUpdated = runtime?.staleReason === 'upload'
+  const staleText = uploadUpdated ? t('uploadUpdated')
+    : runtime?.staleReason === 'continuation' && continuedTitle
+      ? t('continuationStale', { node: continuedTitle })
+      : t('staleUpstreamUpdated')
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const dismiss = useCallback(() => { setConfirmOpen(false) }, [])
   const [confirmMode, setConfirmMode] = useState<'single' | 'downstream'>('single')
   const [retrying, setRetrying] = useState(false)
   const [retryError, setRetryError] = useState<string | undefined>(undefined)
@@ -252,7 +258,8 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
     void triggerRetry(false, 'downstream')
   }
 
-  const handleConfirmUnknownRetry = (event: React.MouseEvent<HTMLButtonElement>): void => {
+  const handleConfirmUnknownRetry = (event: React.SubmitEvent<HTMLFormElement>): void => {
+    event.preventDefault()
     event.stopPropagation()
     setConfirmOpen(false)
     void triggerRetry(true, confirmMode)
@@ -287,34 +294,24 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
         data-testid="unknown-retry-dialog"
         onClick={event => { event.stopPropagation() }}
       >
-        <strong id={`unknown-retry-title-${nodeId}`} className={css.unknownDialogTitle}>
-          {t('unknownConfirmTitle')}
-        </strong>
+        <header className={css.unknownDialogTitle}>
+          <strong id={`unknown-retry-title-${nodeId}`}>{t('unknownConfirmTitle')}</strong>
+          <CloseButton label={t('close')} onClick={dismiss} />
+        </header>
         <p id={`unknown-retry-body-${nodeId}`} className={css.unknownDialogBody}>
           {t('unknownConfirmBody')}
         </p>
-        <div className={css.unknownDialogActions}>
-          <button
-            type="button"
-            className={css.unknownDialogCancel}
-            data-testid="unknown-retry-cancel"
-            onClick={event => {
-              event.stopPropagation()
-              setConfirmOpen(false)
-            }}
-          >
-            {t('cancel')}
-          </button>
-          <button
-            type="button"
-            className={css.unknownDialogConfirm}
+        <form className={css.unknownDialogActions} onSubmit={handleConfirmUnknownRetry}>
+          <Button data-testid="unknown-retry-cancel" onClick={dismiss}>{t('cancel')}</Button>
+          <Button
+            variant="primary"
             data-testid="unknown-retry-confirm"
             disabled={!canRetry || !(confirmMode === 'downstream' ? downstreamPrice : price).ready()}
-            onClick={handleConfirmUnknownRetry}
+            type="submit"
           >
             {t('unknownConfirmAction')}
-          </button>
-        </div>
+          </Button>
+        </form>
       </div>
     </div>
   ) : null
@@ -347,7 +344,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
             title={staleText}
           >
             <span className={css.staleBadgeDot} aria-hidden="true" />
-            <span>{t('staleBadge')}</span>
+            <span>{uploadUpdated ? staleText : t('staleBadge')}</span>
           </span>
         )}
       </div>

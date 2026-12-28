@@ -63,8 +63,23 @@ function update(data: NodeData, patch: NodePatch): void {
     if (patch.selectedOutput === null) delete data.mediaView.selected
     else if (patch.selectedOutput !== undefined) data.mediaView.selected = patch.selectedOutput
   } else if (data.nodeType === 'local_upload' && patch.nodeType === 'local_upload') {
-    if (patch.media === null) delete data.media
-    else if (patch.media !== undefined) data.media = patch.media
+    if (patch.media === null) {
+      delete data.media
+      delete data.uploadHistory
+    } else if (patch.media !== undefined) {
+      if (data.media) {
+        if (data.media.kind !== patch.media.kind) throw invalidOperation('Replacement must have the same media kind')
+        const versions = [...(data.uploadHistory?.versions ?? [data.media]), patch.media]
+        data.uploadHistory = { versions, selected: versions.length - 1 }
+      }
+      data.media = patch.media
+    } else if (patch.selectedUpload !== undefined) {
+      const history = data.uploadHistory
+      const selected = history?.versions[patch.selectedUpload]
+      if (!history || !selected) throw invalidOperation('Upload version was not found')
+      history.selected = patch.selectedUpload
+      data.media = selected
+    }
   } else if (data.nodeType === 'text' && patch.nodeType === 'text' && patch.text !== undefined) {
     data.text = patch.text
   } else if (data.nodeType === 'document_ref' && patch.nodeType === 'document_ref' && patch.documentId !== undefined) {

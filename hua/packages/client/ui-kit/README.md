@@ -2,7 +2,7 @@
 
 Hua 客户端共用的弹窗和表单组件。新弹窗、新表单都用这里的组件，不再手写遮罩、`role="dialog"` 或原生 `<select>`；`hua/scripts/verify-dialog-controls.ts` 会在 CI 中拒绝新增。
 
-控件高 32px、圆角 8px，卡片圆角 12px，弹窗圆角 14px、内边距 20px。正文 14px，辅助文字 13px。底层是基线 `ui-primitives` 的 `Modal`、`Menu` 和 `Button`；颜色只用 `--dsw-alias-*`，明暗主题自动跟随。
+控件高 32px、圆角 8px，卡片圆角 12px，弹窗圆角 14px，标题、正文和页脚左右留 28px。标题上下留 16px，正文上下留 16px（表单 28px），页脚上下留 12px。标题与页脚固定，仅正文滚动。面板关闭用 `CloseButton`，顶部工具用 `ToolbarButton`，容器窄时可隐藏文字 span，保留图标和提示。正文 14px，辅助文字 13px。底层是基线 `ui-primitives` 的 `Modal`、`Menu` 和 `Button`；颜色只用 `--dsw-alias-*`，明暗主题自动跟随。
 
 ## 接入
 
@@ -61,7 +61,7 @@ const submit = useCallback(() => {
 
 | 组件 | 用途 |
 | --- | --- |
-| `Dialog` | 弹窗框架：标题、说明、滚动内容、底部操作栏。`size` 为 `sm`（384px）、`md`（600px）、`lg`（880px）；高度不超过窗口，底部始终可见 |
+| `Dialog` | 弹窗框架：标题、说明、滚动内容、底部操作栏。可用 `heading` 原位编辑标题，`title` 仍提供无障碍名称。`size` 按用途选择确认 `sm`（440px）、表单 `md`（640px）、浏览与编辑 `lg`（960px）。省略时，有 `onSubmit` 的表单用 `md`，其余有正文的用 `lg`，无正文的确认用 `sm`。随窗口缩窄，两侧各留至少 24px，底部操作始终可见 |
 | `FormDialog` | 带「取消」和提交按钮的弹窗；`secondary` 可把「取消」换成「上一步」 |
 | `ConfirmDeleteDialog` | 删除前确认，初始焦点在「取消」 |
 | `Field` | 标签、提示、错误；只包一个控件。`errorAction` 在错误旁放一个解决问题的按钮 |
@@ -93,3 +93,5 @@ fireEvent.click(screen.getByRole('menuitem', { name: '剧本' }))
 `LibraryCard` 接收封面、名称、说明、状态标记、统计信息和操作区。使用 `PromptPreview` 在模块列表和只读全文间切换，调用方提供完整文本和当前视图。将 `PromptModuleList` 作为子元素，传入带有稳定 `id`、`name`、`content` 和 `isEnabled` 的数组。只读时省略 `editor`，可编辑时传入 `create`、`onChange` 和可选的数量上限 `limit`。改名、开关、修改正文和调整顺序时保留每项的业务字段。保存由使用方负责。
 
 独占整个窗口的编辑器使用 `Dialog size="page"`，保留键盘焦点、关闭和未保存确认。
+
+`SegmentedControl` 用于时间范围等少量互斥选项。传入 `aria-label`、`options`、`value` 和 `onChange`，支持方向键切换。

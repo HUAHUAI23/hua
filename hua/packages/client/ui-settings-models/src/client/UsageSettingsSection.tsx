@@ -1,6 +1,8 @@
 /** Usage statistics settings section for Hua Settings. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Button, SegmentedControl, Select } from '@hua/ui-kit/client'
+import { IconRefreshOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { UsageBreakdown, UsageBreakdownQuery } from '@hua/usage/types'
 import type { ModelsSettingsLocaleKey } from './locales.ts'
 import styles from './settings-models.module.css'
@@ -71,7 +73,8 @@ export function UsageSettingsSection({
   const [range, setRange] = useState<UsageTimeRange>(initialRange)
   const [sourceFilter, setSourceFilter] = useState<UsageSourceFilter>('all')
   const [modelFilter, setModelFilter] = useState<string>('all')
-  const [breakdown, setBreakdown] = useState<UsageBreakdown | null>(null)
+  const [result, setResult] = useState<{ breakdown: UsageBreakdown; query: UsageBreakdownQuery }>()
+  const breakdown = result?.breakdown
   const requestSeq = useRef(0)
 
   const loadUsage = useCallback(async (selectedRange: UsageTimeRange) => {
@@ -81,7 +84,7 @@ export function UsageSettingsSection({
       const query = resolveTimeRangeQuery(selectedRange, now())
       const next = await actions.getBreakdown(query)
       if (seq !== requestSeq.current) return
-      setBreakdown(next)
+      setResult({ breakdown: next, query })
       setPhase('ready')
     } catch {
       if (seq !== requestSeq.current) return
@@ -107,213 +110,58 @@ export function UsageSettingsSection({
 
   const metrics = useMemo(() => summarizeFilteredRows(filteredRows), [filteredRows])
 
-  const hasAnyRecords = allRows.length > 0
-  const hasFilteredRecords = filteredRows.length > 0
+  const daily = useMemo(() => (breakdown?.daily ?? []).filter(row =>
+    (sourceFilter === 'all' || row.source === sourceFilter)
+    && (effectiveModelFilter === 'all' || row.modelKey === effectiveModelFilter)),
+  [breakdown, sourceFilter, effectiveModelFilter])
+  const images = daily.reduce((sum, row) => sum + row.images, 0)
+  const videos = daily.reduce((sum, row) => sum + row.videos, 0)
+  const reload = useCallback(() => { void loadUsage(range) }, [loadUsage, range])
 
   return (
     <section className={styles.root} aria-labelledby="hua-settings-usage-title">
-      <header className={styles.header}>
-        <div className={styles.titleGroup}>
-          <h1 id="hua-settings-usage-title" className={styles.title}>{t('usageTitle')}</h1>
-          <p className={styles.subtitle}>{t('usageSubtitle')}</p>
-        </div>
-        <div className={styles.headerActions}>
-          <button
-            type="button"
-            className={styles.secondaryButton}
-            disabled={phase === 'loading'}
-            onClick={() => { void loadUsage(range) }}
-          >
-            {t('refresh')}
-          </button>
-        </div>
+      <header className={styles.usageHeader}>
+        <h1 id="hua-settings-usage-title" className={styles.title}>{t('usageTitle')}</h1>
+        <SegmentedControl aria-label={t('usageRangeLabel')} value={range} onChange={setRange}
+          options={USAGE_TIME_RANGES.map(value => ({ value, label: t(rangeLabelKey(value)) }))} />
       </header>
-
-      <div className={styles.usageControls}>
-        <div className={styles.filterGroup} role="tablist" aria-label={t('usageRangeLabel')}>
-          {USAGE_TIME_RANGES.map(item => (
-            <button
-              key={item}
-              type="button"
-              role="tab"
-              aria-selected={range === item}
-              className={styles.filterTab}
-              disabled={phase === 'loading'}
-              onClick={() => { setRange(item) }}
-            >
-              {t(rangeLabelKey(item))}
-            </button>
-          ))}
-        </div>
-
-        <div className={styles.usageFilterRow}>
-          <div className={styles.filterGroup} role="radiogroup" aria-label={t('usageSourceFilterLabel')}>
-            {USAGE_SOURCE_FILTERS.map(item => (
-              <button
-                key={item}
-                type="button"
-                role="radio"
-                aria-checked={sourceFilter === item}
-                aria-selected={sourceFilter === item}
-                className={styles.filterTab}
-                disabled={phase === 'loading'}
-                onClick={() => { setSourceFilter(item) }}
-              >
-                {t(sourceFilterLabelKey(item))}
-              </button>
-            ))}
-          </div>
-
-          <select
-            className={styles.usageModelSelect}
-            aria-label={t('usageModelFilterLabel')}
-            value={effectiveModelFilter}
-            disabled={phase === 'loading' || availableModels.length === 0}
-            onChange={event => { setModelFilter(event.target.value) }}
-          >
-            <option value="all">{t('usageModelAll')}</option>
-            {availableModels.map(key => (
-              <option key={key} value={key}>{key}</option>
-            ))}
-          </select>
-        </div>
+      <div className={styles.usageFilters}>
+        <Select aria-label={t('usageSourceFilterLabel')} value={sourceFilter} onChange={setSourceFilter}
+          options={USAGE_SOURCE_FILTERS.map(value => ({ value, label: t(sourceFilterLabelKey(value)) }))} />
+        <Select aria-label={t('usageModelFilterLabel')} value={effectiveModelFilter} onChange={setModelFilter}
+          options={[{ value: 'all', label: t('usageModelAll') }, ...availableModels.map(value => ({ value, label: value }))]} />
+        <Button title={t('refresh')} aria-label={t('refresh')} disabled={phase === 'loading'} onClick={reload}>
+          <IconRefreshOutlineRegular size={16} />
+        </Button>
       </div>
-
-      {phase === 'loading' ? (
-        <div className={styles.stateBox} role="status" aria-live="polite">
-          <h2 className={styles.stateTitle}>{t('usageLoadingTitle')}</h2>
-          <p className={styles.stateDescription}>{t('usageLoadingDescription')}</p>
-        </div>
-      ) : null}
-
-      {phase === 'error' ? (
-        <div className={styles.errorBox} role="alert">
-          <h2 className={styles.stateTitle}>{t('usageLoadErrorTitle')}</h2>
-          <p className={styles.stateDescription}>{t('usageLoadErrorDescription')}</p>
-          <button type="button" className={styles.primaryButton} onClick={() => { void loadUsage(range) }}>
-            {t('retry')}
-          </button>
-        </div>
-      ) : null}
-
-      {phase === 'ready' && !hasAnyRecords ? (
-        <div className={styles.stateBox}>
-          <h2 className={styles.stateTitle}>{t('usageEmptyTitle')}</h2>
-          <p className={styles.stateDescription}>{t('usageEmptyDescription')}</p>
-          {range !== 'all' ? (
-            <button type="button" className={styles.secondaryButton} onClick={() => { setRange('all') }}>
-              {t('usageEmptySwitchAll')}
-            </button>
-          ) : null}
-        </div>
-      ) : null}
-
-      {phase === 'ready' && hasAnyRecords && !hasFilteredRecords ? (
-        <div className={styles.stateBox}>
-          <h2 className={styles.stateTitle}>{t('usageFilteredEmptyTitle')}</h2>
-          <p className={styles.stateDescription}>{t('usageFilteredEmptyDescription')}</p>
-          <button
-            type="button"
-            className={styles.secondaryButton}
-            onClick={() => {
-              setSourceFilter('all')
-              setModelFilter('all')
-            }}
-          >
-            {t('usageResetFilters')}
-          </button>
-        </div>
-      ) : null}
-
-      {phase === 'ready' && hasFilteredRecords ? (
+      {phase === 'loading' && <p role="status">{t('usageLoadingTitle')}</p>}
+      {phase === 'error' && <div className={styles.errorBox} role="alert">
+        <h2 className={styles.stateTitle}>{t('usageLoadErrorTitle')}</h2>
+        <p className={styles.stateDescription}>{t('usageLoadErrorDescription')}</p>
+        <Button onClick={reload}>{t('retry')}</Button>
+      </div>}
+      {phase === 'ready' && result ? (
         <>
           <ul className={styles.kpiGrid} aria-label={t('usageTitle')}>
-            <li className={styles.kpiCard} data-kpi="calls">
-              <p className={styles.kpiLabel}>{t('usageKpiTotalCalls')}</p>
-              <p className={styles.kpiValue}>{metrics.totals.calls.toLocaleString('en-US')}</p>
-              <p className={styles.kpiSubtext}>
-                {t('sourceByok')} {metrics.bySource.byok.calls} · {t('sourceCloud')} {metrics.bySource.cloud.calls}
-              </p>
-            </li>
-
-            <li className={styles.kpiCard} data-kpi="succeeded">
-              <p className={styles.kpiLabel}>{t('usageKpiSucceeded')}</p>
-              <p className={`${styles.kpiValue} ${styles.kpiValueSuccess}`}>
-                {metrics.totals.succeeded.toLocaleString('en-US')}
-              </p>
-              <p className={styles.kpiSubtext}>
-                {t('usageKpiSuccessRate')}: {formatSuccessRate(metrics.successRate)}
-              </p>
-            </li>
-
-            <li className={styles.kpiCard} data-kpi="failed">
-              <p className={styles.kpiLabel}>{t('usageKpiFailed')}</p>
-              <p className={`${styles.kpiValue} ${metrics.totals.failed > 0 ? styles.kpiValueError : ''}`}>
-                {metrics.totals.failed.toLocaleString('en-US')}
-              </p>
-              <p className={styles.kpiSubtext}>
-                {t('usageKpiCancelled')} {metrics.totals.cancelled} · {t('usageKpiUnknown')} {metrics.totals.unknown}
-              </p>
-            </li>
-
-            <li className={styles.kpiCard} data-kpi="byok-cost">
-              <p className={styles.kpiLabel}>{t('usageKpiByokCost')}</p>
-              {metrics.byokCostTotals.length > 0 ? (
-                <div className={styles.kpiCostList}>
-                  {metrics.byokCostTotals.map(entry => (
-                    <span key={entry.currency} className={styles.kpiCostItem}>
-                      {formatUsageCost(entry.costRef, entry.currency)}
-                    </span>
-                  ))}
-                </div>
-              ) : (
-                <p className={styles.kpiValue}>—</p>
-              )}
-              <p className={styles.kpiSubtext}>
-                {metrics.byokCostTotals.length > 0 ? t('sourceByok') : t('usageKpiNoCost')}
-              </p>
+            <li>{t('usageKpiTotalCalls')}<strong>{formatUsageQuantity(metrics.totals.calls)}</strong></li>
+            <li>{t('usageKpiSuccessRate')}<strong>{formatSuccessRate(metrics.successRate)}</strong></li>
+            <li>{t('usageOutputs')}<strong>{formatUsageQuantity(images)} / {formatUsageQuantity(videos)}</strong></li>
+            <li>{t('usageKpiByokCost')}
+              {metrics.byokCostTotals.length ? metrics.byokCostTotals.map(cost =>
+                <strong key={cost.currency}>{formatUsageCost(cost.costRef, cost.currency)}</strong>) : <strong>—</strong>}
             </li>
           </ul>
-
-          <section className={styles.section} aria-labelledby="hua-usage-byok-heading">
+          <section className={styles.section}>
             <div className={styles.sectionHeader}>
-              <h2 id="hua-usage-byok-heading" className={styles.sectionTitle}>{t('usageSectionByokTitle')}</h2>
-              <p className={styles.sectionSubtitle}>{t('usageSectionByokSubtitle')}</p>
+              <h2 className={styles.sectionTitle}>{t('usageDaily')}</h2>
+              <span className={styles.sectionSubtitle}>{t('usageByokCostNotice')}</span>
             </div>
-
-            <div className={styles.noticeBanner}>{t('usageByokCostNotice')}</div>
-
-            {metrics.byokCostRows.length > 0 ? (
-              <ul className={styles.byokCostGrid}>
-                {metrics.byokCostRows.map(row => (
-                  <li
-                    key={`${row.modelKey}:${row.metric}:${row.currency}`}
-                    className={styles.byokCostCard}
-                  >
-                    <div className={styles.byokCostCardTop}>
-                      <span className={styles.brandBadge}>{formatMetricLabel(row.metric, t)}</span>
-                      <span className={styles.byokCostAmount}>
-                        {formatUsageCost(row.costRef, row.currency)}
-                      </span>
-                    </div>
-                    <p className={styles.monoValue} title={row.modelKey}>{row.modelKey}</p>
-                    <p className={styles.kpiSubtext}>
-                      {t('usageColCalls')} {row.calls} · {t('usageColSucceeded')} {row.succeeded} · {t('usageColFailed')} {row.failed} · {t('usageColQuantity')} {formatUsageQuantity(row.quantity)}
-                    </p>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <div className={styles.stateBox}>
-                <p className={styles.stateDescription}>{t('usageByokEmptyDescription')}</p>
-              </div>
-            )}
+            <DailyChart rows={daily} query={result.query} label={t('usageDaily')}
+              empty={t(allRows.length ? 'usageFilteredEmptyTitle' : 'usageEmptyTitle')} />
           </section>
-
           <section className={styles.section} aria-labelledby="hua-usage-breakdown-heading">
             <div className={styles.sectionHeader}>
               <h2 id="hua-usage-breakdown-heading" className={styles.sectionTitle}>{t('usageSectionBreakdownTitle')}</h2>
-              <p className={styles.sectionSubtitle}>{t('usageSectionBreakdownSubtitle')}</p>
             </div>
 
             <div className={styles.usageTableWrap}>
@@ -339,11 +187,7 @@ export function UsageSettingsSection({
                         data-source={row.source}
                       >
                         <td className={styles.monoValue} title={row.modelKey}>{row.modelKey}</td>
-                        <td>
-                          <span className={row.source === 'byok' ? styles.enabledBadge : styles.badge}>
-                            {row.source === 'byok' ? t('sourceByok') : t('sourceCloud')}
-                          </span>
-                        </td>
+                        <td>{row.source === 'byok' ? t('sourceByok') : t('sourceCloud')}</td>
                         <td>{formatMetricLabel(row.metric, t)}</td>
                         <td className={styles.usageNumCell}>{row.calls.toLocaleString('en-US')}</td>
                         <td className={`${styles.usageNumCell} ${styles.usageSucceededText}`}>
@@ -372,4 +216,39 @@ export function UsageSettingsSection({
       ) : null}
     </section>
   )
+}
+
+function dayKey(date: Date) {
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-')
+}
+
+function DailyChart({ rows, query, label, empty }: {
+  rows: NonNullable<UsageBreakdown['daily']>
+  query: UsageBreakdownQuery
+  label: string
+  empty: string
+}) {
+  const totals = new Map<string, number>()
+  for (const row of rows) totals.set(row.day, (totals.get(row.day) ?? 0) + row.calls)
+  const first = rows.at(0)
+  const last = rows.at(-1)
+  if (!first || !last) return <div role="status" className={styles.emptyChart}>{empty}</div>
+  const date = new Date(query.from ?? first.day + 'T00:00:00')
+  const end = query.to === undefined ? last.day : dayKey(new Date(query.to - 1))
+  const days: string[] = []
+  date.setHours(12, 0, 0, 0)
+  for (; dayKey(date) <= end; date.setDate(date.getDate() + 1)) days.push(dayKey(date))
+  const peak = Math.max(1, ...totals.values())
+  return <div className={styles.chart} role="list" aria-label={label}>
+    {days.map((day, index) => {
+      const calls = totals.get(day) ?? 0
+      const caption = day + ' · ' + String(calls)
+      const show = index % Math.ceil(days.length / 8) === 0 || index === days.length - 1
+      return <div key={day} role="listitem" title={caption} aria-label={caption}>
+        <span>{days.length <= 12 ? calls : ''}</span>
+        <i style={{ height: 98 * calls / peak }} />
+        <span>{show ? day.slice(5).replace('-', '/') : ''}</span>
+      </div>
+    })}
+  </div>
 }

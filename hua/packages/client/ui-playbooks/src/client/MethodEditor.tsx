@@ -2,17 +2,19 @@
 import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import {
   IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular, IconChevronUpOutlineRegular, IconCopyOutlineRegular,
-  IconLayersOutlineRegular, IconLinkOutlineRegular, IconPlusOutlineRegular, IconTrashOutlineRegular, Modal,
+  IconPlusOutlineRegular, IconTrashOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { Field, Select } from '@hua/ui-kit/client'
+import { Button, Dialog, Field, Select } from '@hua/ui-kit/client'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { DocumentScope } from '@hua/documents/types'
 import { BUILTIN_METHOD_ID, type ContextRef, type MethodDefinition, type MethodModule, type MethodSnapshot, type StageDefinition, type StepDefinition, type StepRef } from '@hua/playbooks/types'
+import { MethodOutline, methodSummary } from './MethodOutline.tsx'
+import { useHandler } from './useHandler.ts'
 import { StepPreview } from './StepPreview.tsx'
 import { MethodModules } from './MethodModules.tsx'
 import { mapPlaybookErrorKey } from './domain.ts'
-import { formatMessage, type TranslateFn } from './locales.ts'
-import { copyStage, inputKey, inputOptions, withSteps } from './methodDraft.ts'
+import type { TranslateFn } from './locales.ts'
+import { copyStage, inputOptions, withSteps } from './methodDraft.ts'
 import { playbooksKeys, useWritingModels, type PlaybooksActions } from './queries.ts'
 import { move, moveStep } from './authoring.ts'
 import { CreationGuide } from './CreationGuide.tsx'
@@ -28,6 +30,7 @@ function initialDraft(language: MethodDefinition['language'], snapshot?: MethodS
 }
 
 interface Props {
+  position: StepRef | undefined
   refreshError: ReactNode
   snapshot?: MethodSnapshot | undefined
   actions: PlaybooksActions
@@ -41,7 +44,7 @@ interface Props {
  * @param props - Scoped publisher and optional template.
  * @returns A modal that submits only complete drafts with available inputs.
  */
-export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClose, onPublished }: Props) {
+export function MethodEditor({ position, refreshError, snapshot, actions, scope, t, onClose, onPublished }: Props) {
   const [initial] = useState(() => initialDraft(t('localeTag') === 'en' ? 'en' : 'zh-Hans', snapshot))
   const [draft, setDraft] = useState(initial)
   const [previewId, setPreviewId] = useState<StepDefinition['id']>()
@@ -49,8 +52,9 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
   const [modulesOpen, setModulesOpen] = useState(false)
   const [checked, setChecked] = useState(false)
   const suspendedInputs = useRef(new Map<StepDefinition['id'], number[]>())
-  const [selectedId, setSelectedId] = useState(initial.stages[0]?.id)
-  const dragging = useRef<{ stage: number; step?: number } | null>(null)
+  const [selectedId, setSelectedId] = useState(position?.stageId)
+  const [stepId, setStepId] = useState(position?.stepId)
+  const content = useRef<HTMLDivElement>(null)
   const [creating, setCreating] = useState<StageDefinition | 'new'>()
   const client = useQueryClient()
   const models = useWritingModels(actions, scope)
@@ -80,6 +84,13 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
     || item.activateWhen.length > 20 || item.activateWhen.some(condition => !condition.trim() || condition.length > 1000))
   const { stages, delivery } = draft
   const active = stages.find(stage => stage.id === selectedId) ?? stages[0]
+  const selectedStep = active?.steps.find(step => step.id === stepId) ?? active?.steps[0]
+  const select = useCallback((stage: StageDefinition, step?: StepDefinition) => {
+    setSelectedId(stage.id)
+    setStepId(step?.id)
+    setModulesOpen(false)
+    if (content.current) content.current.scrollTop = 0
+  }, [])
   const setStages = useCallback((next: readonly StageDefinition[], deliveryId = delivery?.stageId, upgrading = false) => {
     const selected = next.find(item => item.id === deliveryId)
     const last = selected?.steps.at(-1)
@@ -98,10 +109,9 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
     const next = creating === 'new' ? [...stages, stage] : stages.with(stages.indexOf(creating), stage)
     const wasLast = !delivery || !stages.some(item => item.id === delivery.stageId) || stages.at(-1)?.id === delivery.stageId
     setStages(next, creating === 'new' && wasLast ? stage.id : delivery?.stageId, true)
-    setModulesOpen(false)
-    setSelectedId(stage.id)
+    select(stage, stage.steps.at(-1))
     setCreating(undefined)
-  }, [creating, stages, delivery, setStages])
+  }, [creating, stages, delivery, setStages, select])
 
   const positions = useMemo(() => stages.flatMap((stage, i) => stage.steps.map((step, j) => ({
     final: j === stage.steps.length - 1,
@@ -186,9 +196,6 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
       }
       const choices = inputOptions(draft, i, j, step.scope === 'episode')
       const wrongOrder = step.scope === 'series' && steps.slice(0, j).some(s => s.scope === 'episode')
-      const summary = step.context.map(ref => choices.some(option => inputKey(option) === inputKey(ref))
-        ? material(ref) : t('brokenRef')).join(' · ') || t('noReferences')
-      const count = (step.modules?.length ?? 0) + (step.mayActivate?.length ?? 0)
       const final = j === steps.length - 1
       const reorder = (from: number, to: number) => { update(moveStep(stage, from, to)) }
       const result = final ? {
@@ -198,61 +205,35 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
           update(name.trim() ? { ...base, deliverable: name } : base)
         },
       } : undefined
-      return <fieldset key={step.id} className={styles.stepRow}
-        aria-label={`${i + 1}.${j + 1} · ${step.title}`}
-        onDragOver={event => {
-          if (dragging.current?.stage === i && dragging.current.step !== undefined) event.preventDefault()
-        }}
-        onDrop={event => {
-          const from = dragging.current
-          if (from?.stage !== i || from.step === undefined) return
-          event.preventDefault()
-          event.stopPropagation()
-          reorder(from.step, j)
-          dragging.current = null
-        }}>
-        <details data-step={step.id}>
-          <summary draggable title={t('dragStage')} onDragStart={event => {
-            dragging.current = { stage: i, step: j }
-            event.dataTransfer.setData('text/plain', step.title)
-          }} onDragEnd={() => { dragging.current = null }}>
-            <span className={styles.ordinal} data-final={final}>{j + 1}</span>
-            <span className={styles.stepSummary}>
-              <span>{step.title || t('missingTitle')}{final && <small>{t('stageResult')}</small>}</span>
-              <small><IconLinkOutlineRegular size={13} /><span title={summary}>{summary}</span>
-                <IconLayersOutlineRegular size={13} />{formatMessage(t('moduleCount'), { count })}</small>
-            </span>
-            <IconChevronDownOutlineRegular size={16} />
-          </summary>
-          <div className={styles.stepHeading}>
-            <button type="button" aria-expanded={previewId === step.id}
-              onClick={() => { setPreviewId(previewId === step.id ? undefined : step.id) }}>{t('stepPreview')}</button>
-          </div>
-          {previewId === step.id && <StepPreview method={draft} stage={stage} step={step} t={t} />}
-          <StepFields models={models.data} {...{ onModel, t, step, change, material, choices, stages, stage, result, wrongOrder }} modules={draft.modules ?? []} />
-        </details>
-        <div className={styles.stepActions}>
+      return <fieldset key={step.id} className={styles.stepRow} data-step={step.id} hidden={step !== selectedStep}
+        aria-label={`${i + 1}.${j + 1} · ${step.title}`}>
+        <div className={styles.stepHeading}>
+          <h3>{t('stepList')} · {i + 1}.{j + 1}</h3>
+          <button type="button" aria-expanded={previewId === step.id}
+            onClick={() => { setPreviewId(previewId === step.id ? undefined : step.id) }}>{t('stepPreview')}</button>
           {controls(j, steps.length, to => { reorder(j, to) }, () => { setSteps(steps.toSpliced(j, 1)) })}
         </div>
+        {previewId === step.id && <StepPreview method={draft} stage={stage} step={step} t={t} />}
+        <StepFields models={models.data} {...{ onModel, t, step, change, material, choices, stages, stage, result, wrongOrder }} modules={draft.modules ?? []} />
       </fieldset>
     }
 
     return <fieldset key={stage.id} data-stage={stage.id} hidden={stage !== active} className={styles.stagePanel}>
       <div className={styles.stageHeading}>
-        <input aria-label={t('stageTitle')} required pattern=".*\S.*" value={stage.title}
+        <input placeholder={t('stageTitle')} aria-label={t('stageTitle')} required pattern=".*\S.*" value={stage.title}
           onChange={e => { update({ ...stage, title: e.target.value }) }} />
-        {controls(i, stages.length, to => { setStages(move(stages, i, to)) }, () => { setStages(stages.toSpliced(i, 1)) },
-          () => { setStages(stages.toSpliced(i + 1, 0, copyStage(stage))) })}
-      </div>
-      <div className={styles.stepHeading}>
-        <h3>{t('stepList')}</h3>
         <button type="button" aria-invalid={!steps.length} onClick={() => { setCreating(stage) }}>
           <IconPlusOutlineRegular size={14} />{t('addStep')}
         </button>
+        {controls(i, stages.length, to => { setStages(move(stages, i, to)) }, () => { setStages(stages.toSpliced(i, 1)) },
+          () => { setStages(stages.toSpliced(i + 1, 0, copyStage(stage))) })}
       </div>
       {steps.map(renderStep)}
-      <label>{t('stageGoal')}<textarea rows={2} maxLength={100000} value={stage.instruction ?? ''}
-        onChange={e => { update({ ...stage, instruction: e.target.value }) }} /></label>
+      <details className={styles.settings}>
+        <summary><IconChevronDownOutlineRegular size={16} />{t('stageGoal')}</summary>
+        <textarea aria-label={t('stageGoal')} rows={3} maxLength={100000} value={stage.instruction ?? ''}
+          onChange={e => { update({ ...stage, instruction: e.target.value }) }} />
+      </details>
       {episodic && <div className={styles.editRow}>
         <label>{t('batch')}<input type="number" required min={1} max={20} value={episodic.batchSize}
           onChange={e => { update({ ...stage, episodic: { ...episodic, batchSize: Number(e.target.value) } }) }} /></label>
@@ -263,74 +244,70 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
     </fieldset>
   }
 
-  return <Modal open headless className={styles.editor ?? ''} title={t('editorTitle')} onClose={cancel}>
-    <form onChange={() => { setChecked(false) }} noValidate className={styles.modalPanel} onSubmit={e => {
-      e.preventDefault()
-      if (publish.isPending) return
-      const invalid = e.currentTarget.querySelector<HTMLElement>('input:invalid, textarea:invalid, [aria-invalid="true"]')
-      setChecked(!!invalid || !!invalidModule)
-      if (invalidModule) {
-        setModuleKey(invalidModule.key)
-        setModulesOpen(true)
-        return
+  const submit = useHandler(() => {
+    const invalid = content.current?.closest('form')?.querySelector<HTMLElement>('input:invalid, textarea:invalid, [aria-invalid="true"]')
+    setChecked(!!invalid || !!invalidModule)
+    if (invalidModule) {
+      setModuleKey(invalidModule.key)
+      setModulesOpen(true)
+      return
+    }
+    if (invalid) {
+      const details = invalid.closest('details')
+      if (details) details.open = true
+      const stage = invalid.closest<HTMLElement>('[data-stage]')
+      function focusInvalid() {
+        invalid?.focus()
+        invalid?.scrollIntoView({ block: 'center' })
       }
-      if (invalid) {
-        const details = invalid.closest('details')
-        if (details) details.open = true
-        const stage = invalid.closest<HTMLElement>('[data-stage]')
-        function focusInvalid() {
-          invalid?.focus()
-          invalid?.scrollIntoView({ block: 'center' })
-        }
-        setModulesOpen(false)
-        if (stage?.hidden || modulesOpen) {
-          if (stage?.hidden) setSelectedId(stages.find(item => item.id === stage.dataset.stage)?.id)
-          requestAnimationFrame(focusInvalid)
-        } else focusInvalid()
-      } else if (target) publish.mutate({ ...draft, delivery: { stageId: target.stageId, stepId: target.stepId } })
-    }}>
-      <fieldset disabled={publish.isPending} className={styles.editorBody} data-checked={checked}>
-        <nav className={styles.stageNav} aria-label={t('stageList')}>
-          <div className={styles.methodHeading}>
-            <button type="button" aria-label={t('backMethods')} title={t('backMethods')} onClick={cancel}>
-              <IconChevronLeftOutlineRegular size={18} />
-            </button>
-            <input aria-label={t('methodName')} placeholder={t('methodName')} required pattern=".*\S.*" value={draft.name}
-              onChange={e => { setDraft({ ...draft, name: e.target.value }) }} />
-          </div>
-          <h3>{t('stageList')}</h3>
-          {stages.map((stage, i) => <button type="button" draggable key={stage.id} title={t('dragStage')}
-            onDragStart={e => {
-              dragging.current = { stage: i }
-              e.dataTransfer.setData('text/plain', stage.title)
-            }}
-            onDragEnd={() => { dragging.current = null }}
-            onDragOver={e => { if (dragging.current?.step === undefined) e.preventDefault() }}
-            onDrop={e => {
-              e.preventDefault()
-              const from = dragging.current
-              if (from && from.step === undefined) setStages(move(stages, from.stage, i))
-              dragging.current = null
-            }}
-            aria-label={`${i + 1} · ${stage.title || t('missingTitle')} · ${formatMessage(t('methodStepsCount'), { count: stage.steps.length })}`}
-            aria-current={!modulesOpen && stage === active ? 'page' : undefined}
-            onClick={() => { setModulesOpen(false); setSelectedId(stage.id) }}>
-            <span>{i + 1}</span><span>{stage.title || t('missingTitle')}</span>
-            <small>{formatMessage(t('methodStepsCount'), { count: stage.steps.length })}</small>
-          </button>)}
+      setModulesOpen(false)
+      const row = invalid.closest<HTMLElement>('[data-step]')
+      if (stage?.hidden || row?.hidden || modulesOpen) {
+        const item = stages.find(entry => entry.id === stage?.dataset.stage)
+        if (item) select(item, item.steps.find(entry => entry.id === row?.dataset.step))
+        requestAnimationFrame(focusInvalid)
+      } else focusInvalid()
+    } else if (target) publish.mutate({ ...draft, delivery: { stageId: target.stageId, stepId: target.stepId } })
+  })
+  const openModules = useHandler(() => { setModuleKey(undefined); setModulesOpen(true) })
+  const reorder = useHandler((from: number, to: number, step?: number) => {
+    const stage = stages[from]
+    if (stage) setStages(step === undefined ? move(stages, from, to) : stages.with(from, moveStep(stage, step, to)))
+  })
+  if (creating) return <CreationGuide method={draft} stage={creating === 'new' ? undefined : creating}
+    t={t} material={material} onClose={closeGuide} onAdd={addStep} />
+  return <Dialog size="lg" title={t('editorTitle')} t={t} busy={publish.isPending} onClose={cancel} onSubmit={submit}
+    description={methodSummary(draft, t)}
+    heading={<div className={styles.methodHeading}>
+      <Button variant="ghost" aria-label={t('backMethods')} title={t('backMethods')} onClick={cancel} disabled={publish.isPending}>
+        <IconChevronLeftOutlineRegular size={18} />
+      </Button>
+      <input aria-label={t('methodName')} placeholder={t('methodName')} required pattern=".*\S.*" value={draft.name}
+        disabled={publish.isPending} aria-invalid={checked && !draft.name.trim()} data-modal-autofocus=""
+        onChange={e => { setChecked(false); setDraft({ ...draft, name: e.target.value }) }} />
+    </div>}
+    footer={<>
+        <p className={styles.modalSubtitle}>{t(snapshot?.id === BUILTIN_METHOD_ID ? 'builtinHint' : 'snapshotHint')}</p>
+        {checked && <span role="alert" className={styles.errorAlert}>{t(invalidModule ? 'moduleInvalid' : 'fixFields')}</span>}
+        {publish.isError && <span role="alert" className={styles.errorAlert}>{t(mapPlaybookErrorKey(publish.error))}</span>}
+        <Button disabled={publish.isPending} onClick={cancel}>{t('cancel')}</Button>
+        <Button variant="primary" disabled={publish.isPending} type="submit">{t(publish.isPending ? 'publishing' : 'publish')}</Button>
+    </>}>
+    <div className={styles.editor} onChange={() => { setChecked(false) }}>
+      <fieldset disabled={publish.isPending} className={styles.editorBody} data-empty={!stages.length && !modulesOpen} data-checked={checked}>
+        <MethodOutline method={draft} stage={active} step={selectedStep} t={t} modulesOpen={modulesOpen} onSelect={select}
+          onModules={openModules} onMove={reorder}>
           <button type="button" aria-invalid={!stages.length} onClick={() => { setCreating('new') }}>
             <IconPlusOutlineRegular size={14} />{t('addStage')}
           </button>
-          <button type="button" aria-current={modulesOpen ? 'page' : undefined} onClick={() => { setModuleKey(undefined); setModulesOpen(true) }}>
-            <IconLayersOutlineRegular size={16} /><span>{t('moduleEditor')}</span><small>{draft.modules?.length ?? 0}</small>
-          </button>
-        </nav>
+        </MethodOutline>
         {modulesOpen && <div className={styles.editorContent}>
           {refreshError}
           <MethodModules method={draft} t={t} selected={moduleKey} onSelect={setModuleKey} onChange={changeModules} />
         </div>}
-        <div hidden={modulesOpen} className={styles.editorContent}>
+        <div ref={content} hidden={modulesOpen} className={styles.editorContent}>
           {!modulesOpen && refreshError}
+          {!stages.length && <p className={styles.stepScope}>{t('emptyOutline')}</p>}
           {stages.map(renderStage)}
           <details className={styles.settings} open={!stages.length || !target}>
             <summary><IconChevronDownOutlineRegular size={16} />{t('methodSettings')}</summary>
@@ -349,17 +326,8 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
           </details>
         </div>
       </fieldset>
-      <footer className={styles.modalFooter}>
-        <p className={styles.modalSubtitle}>{t(snapshot?.id === BUILTIN_METHOD_ID ? 'builtinHint' : 'snapshotHint')}</p>
-        {checked && <span role="alert" className={styles.errorAlert}>{t(invalidModule ? 'moduleInvalid' : 'fixFields')}</span>}
-        {publish.isError && <span role="alert" className={styles.errorAlert}>{t(mapPlaybookErrorKey(publish.error))}</span>}
-        <button className={styles.secondaryButton} disabled={publish.isPending} type="button" onClick={cancel}>{t('cancel')}</button>
-        <button className={styles.primaryButton} disabled={publish.isPending} type="submit">{t(publish.isPending ? 'publishing' : 'publish')}</button>
-      </footer>
-    </form>
-    {creating && <CreationGuide method={draft} stage={creating === 'new' ? undefined : creating}
-      t={t} material={material} onClose={closeGuide} onAdd={addStep} />}
-  </Modal>
+    </div>
+  </Dialog>
 }
 
 interface FollowProps {

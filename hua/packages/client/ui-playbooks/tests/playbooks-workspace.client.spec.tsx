@@ -754,7 +754,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       expect(screen.getByTestId('method-snapshot-detail')).toBeTruthy()
       expect(screen.getByText('Episode Drafting')).toBeTruthy()
     })
-    expect(screen.getByTestId('method-snapshot-detail').textContent).toContain('Chinese · ' + en.methodDelivery + ': Episode Drafting / Script Draft')
+    expect(screen.getByTestId('method-snapshot-detail').textContent).toContain('Final output: Script Draft')
     fireEvent.click(screen.getByTestId('method-use-to-create'))
 
     const modal = await screen.findByTestId('create-script-modal')
@@ -961,7 +961,7 @@ describe('ui-playbooks Cordis client plugin registration', () => {
 })
 
 describe('method editor', () => {
-  async function openEditor(builtin = false, shared = false) {
+  async function openMethod(builtin = false, shared = false) {
     const scroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
     HTMLElement.prototype.scrollIntoView = vi.fn()
     onTestFinished(() => {
@@ -1003,9 +1003,28 @@ describe('method editor', () => {
     render(<PlaybooksWorkspace documentCopy={documentCopy} actions={actions} queryClient={createPlaybooksQueryClient()} t={t} />)
     fireEvent.click(await screen.findByTestId('playbooks-tab-methods'))
     fireEvent.click(await screen.findByText(builtin ? defaultMethod('en').name : method.name))
-    fireEvent.click(await screen.findByText(en.editCopy))
-    return { bench, script, method, reset: () => reset?.(), editor: within(screen.getByRole('dialog')) }
+    return { bench, script, method, reset: () => reset?.() }
   }
+
+  async function openEditor(builtin = false, shared = false) {
+    const workspace = await openMethod(builtin, shared)
+    fireEvent.click(await screen.findByText(en.editCopy))
+    return { ...workspace, editor: within(screen.getByRole('dialog')) }
+  }
+
+  it('edits the step shown in the new detail after saving a method', async () => {
+    await openMethod()
+    fireEvent.click(await screen.findByRole('button', { name: '1.2 Final' }))
+    fireEvent.click(screen.getByText(en.editCopy))
+    expect(screen.getByRole('group', { name: '1.2 · Final' })).toBeTruthy()
+    fireEvent.change(screen.getByLabelText(en.methodName), { target: { value: 'Revised method' } })
+    fireEvent.click(screen.getByText(en.publish))
+
+    const detail = within(await screen.findByTestId('method-snapshot-detail'))
+    expect(await detail.findByRole('button', { name: '1.1 Draft', current: 'step' })).toBeTruthy()
+    fireEvent.click(detail.getByText(en.editCopy))
+    expect(screen.getByRole('group', { name: '1.1 · Draft' })).toBeTruthy()
+  })
 
   it('publishes the selected model IDs without the display names', async () => {
     const { bench, editor } = await openEditor()
@@ -1139,7 +1158,7 @@ describe('method editor', () => {
     const guide = within(screen.getByRole('dialog', { name: en.choosePurpose }))
     fireEvent.click(guide.getByText(en.combine))
     fireEvent.click(guide.getByText(en.addStep))
-    fireEvent.click(editor.getByText(en.publish))
+    fireEvent.click(screen.getByText(en.publish))
     await waitFor(() => { expect(bench.publishMethod).toHaveBeenCalledTimes(1) })
     const copy = bench.playbooks.listMethods(method.scope).items.find(item => item.id !== method.id)
     const saved = bench.playbooks.method(copy!.id)
@@ -1151,10 +1170,8 @@ describe('method editor', () => {
     const { editor } = await openEditor(false)
     fireEvent.click(editor.getByText(en.moduleEditor))
     fireEvent.click(editor.getByText(en.kitAddModule))
-    expect(editor.queryByLabelText(en.moduleStep)).toBeNull()
     fireEvent.click(editor.getByRole('button', { name: /1 · Writing/ }))
     const row = within(editor.getByRole('group', { name: /1.1 ·/ }))
-    fireEvent.click(row.getByText('Draft'))
     expect(row.getByText(en.emptyModules)).toBeTruthy()
     fireEvent.click(row.getByText(en.moduleChoice))
     fireEvent.click(row.getByText(en.newModule))
@@ -1234,14 +1251,14 @@ describe('method editor', () => {
     expect(final.checked).toBe(false)
     fireEvent.click(final)
     fireEvent.click(guide.getByText(en.addStep))
-    fireEvent.click(editor.getByText(en.addStage))
+    fireEvent.click(screen.getByText(en.addStage))
     const next = within(screen.getByRole('dialog', { name: en.chooseStage }))
     fireEvent.change(next.getByLabelText(en.stageTitle), { target: { value: 'New' } })
     fireEvent.click(next.getByText(en.firstStep))
     fireEvent.click(next.getByText(en.analyze))
     fireEvent.click(next.getByText(en.addStage))
-    expect(editor.getByRole('button', { name: /New.*1 steps/ }).getAttribute('aria-current')).toBe('page')
-    fireEvent.click(editor.getByText(en.publish))
+    expect(screen.getByRole('button', { name: /New.*1 steps/ }).getAttribute('aria-current')).toBe('page')
+    fireEvent.click(screen.getByText(en.publish))
     await waitFor(() => { expect(bench.publishMethod).toHaveBeenCalledTimes(1) })
     const copy = bench.playbooks.listMethods(method.scope).items.find(item => item.id !== method.id)
     const saved = bench.playbooks.method(copy!.id)
@@ -1253,7 +1270,6 @@ describe('method editor', () => {
   it('opens module text, switches participation, removes and searches to add it again', async () => {
     const { editor } = await openEditor(true)
     const row = within(editor.getByRole('group', { name: /1.1 ·/ }))
-    fireEvent.click(row.getByText(defaultMethod('en').stages[0]!.steps[0]!.title))
     const list = within(row.getByRole('region', { name: en.stepModules }))
     const method = defaultMethod('en')
     const key = method.stages[0]!.steps[0]!.modules![0]
@@ -1308,6 +1324,7 @@ describe('method editor', () => {
 
   it('requires a replacement delivery and publishes the first episode step with its continuity window', async () => {
     const { bench, editor, method } = await openEditor()
+    fireEvent.click(editor.getByRole('button', { name: '1.2 Final' }))
     fireEvent.click(within(editor.getByRole('group', { name: /1.2 · Final/ })).getByTitle(en.removeStep))
     fireEvent.click(editor.getByText(en.publish))
     expect(document.activeElement).toBe(editor.getByLabelText(en.methodDelivery))
@@ -1342,7 +1359,7 @@ describe('method editor', () => {
     expect(guide.queryByTitle(en.removeMaterial + ' · 1.1 · Writing / Draft')).toBeNull()
     choose(guide.getByLabelText(en.continuationMode), en.withOriginal)
     fireEvent.click(add)
-    const row = within(editor.getByRole('group', { name: /1.3 · 续写/ }))
+    const row = within(screen.getByRole('group', { name: /1.3 · 续写/ }))
     fireEvent.change(row.getByLabelText(en.resultTitle), { target: { value: 'Closing' } })
     fireEvent.click(row.getByText(en.addMaterial))
     expect(row.getByRole('heading', { name: '1 · Writing', hidden: true })).toBeTruthy()
@@ -1353,7 +1370,7 @@ describe('method editor', () => {
     fireEvent.click(row.getByTitle(en.removeMaterial + ' · 1.2 · Writing / Final'))
     fireEvent.click(row.getByText(en.autoConfirm))
     expect(row.getByText(en.autoConfirm).getAttribute('aria-pressed')).toBe('true')
-    fireEvent.click(editor.getByText(en.publish))
+    fireEvent.click(screen.getByText(en.publish))
     await waitFor(() => { expect(bench.publishMethod).toHaveBeenCalledTimes(1) })
     const copy = bench.playbooks.listMethods(method.scope).items.find(item => item.id !== method.id)
     const saved = bench.playbooks.method(copy!.id)
@@ -1368,12 +1385,12 @@ describe('method editor', () => {
   it('drags a step and a stage independently and keeps the reference with its consumer', async () => {
     const { editor } = await openEditor()
     fireEvent.click(editor.getByTitle(en.copyStage))
-    const from = editor.getByRole('group', { name: /1.1 · Draft/ }).querySelector('summary')!
-    const transfer = { dataTransfer: { setData: vi.fn() } }
-    fireEvent.dragStart(from, transfer)
-    fireEvent.drop(editor.getByRole('group', { name: /1.2 · Final/ }), transfer)
-    expect(editor.getByRole('group', { name: /1.1 · Final/ }).textContent).toContain(en.brokenRef)
     const nav = within(editor.getByRole('navigation', { name: en.stageList }))
+    const transfer = { dataTransfer: { setData: vi.fn() } }
+    fireEvent.dragStart(nav.getByRole('button', { name: '1.1 Draft' }), transfer)
+    fireEvent.drop(nav.getByRole('button', { name: '1.2 Final' }), transfer)
+    fireEvent.click(nav.getByRole('button', { name: '1.1 Final' }))
+    expect(editor.getByRole('group', { name: /1.1 · Final/ }).textContent).toContain(en.brokenRef)
     fireEvent.dragStart(nav.getByRole('button', { name: /^1 · Writing/ }), transfer)
     fireEvent.drop(nav.getByRole('button', { name: /^2 · Writing/ }), transfer)
     expect(editor.getByRole('group', { name: /2.1 · Final/ }).textContent).toContain(en.brokenRef)
@@ -1385,7 +1402,7 @@ describe('method editor', () => {
     const guide = screen.getByRole('dialog', { name: en.chooseStage })
     fireEvent.keyDown(guide, { key: 'Escape' })
     expect(screen.queryByRole('dialog', { name: en.chooseStage })).toBeNull()
-    expect(editor.getByDisplayValue('Write')).toBeTruthy()
+    expect(screen.getByDisplayValue('Write')).toBeTruthy()
     expect(screen.getByRole('dialog', { name: en.editorTitle })).toBeTruthy()
   })
 

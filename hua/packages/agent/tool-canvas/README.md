@@ -79,3 +79,5 @@ source hua/scripts/engineer-env.sh E1 >/dev/null && pnpm exec vitest run --maxWo
   hua/packages/agent/tool-canvas/tests/tool-canvas-card.client.spec.tsx \
   hua/packages/agent/tool-canvas/tests/contract-coverage.spec.ts
 ```
+
+`manage_canvas` 使用目录中的 ID 重命名、创建副本或删除。删除须取得用户确认并传入当前标题和 `confirmed: true`。

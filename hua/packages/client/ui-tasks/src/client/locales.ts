@@ -1,7 +1,10 @@
 /** Localized copy for `@hua/ui-tasks` (English sentence case and Simplified Chinese). */
 
+import { kitEn, kitZh } from '@hua/ui-kit/client'
+
 /** English locale dictionary for `@hua/ui-tasks`. */
 export const en = {
+  ...kitEn,
   cloud_queued: 'Queued',
   cloud_running: 'Generating',
   cloud_cancel_pending: 'Cancelling',
@@ -99,6 +102,7 @@ export type TasksLocaleKey = keyof typeof en
 
 /** Simplified Chinese locale dictionary for `@hua/ui-tasks`. */
 export const zh: Record<TasksLocaleKey, string> = {
+  ...kitZh,
   cloud_queued: '排队中',
   cloud_running: '生成中',
   cloud_cancel_pending: '取消中',

@@ -11,6 +11,7 @@ import { Context } from '@deepseek-ai/cordis'
 import * as Y from 'yjs'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { openTestDatabase } from '../../../foundation/db/src/index.ts'
+import { pasteNodes } from '../src/clipboard.ts'
 import { apply, CanvasRemoteController, CANVAS_MIGRATIONS, CanvasServiceController, CanvasYjsProviderService, type Config } from '../src/index.js'
 
 const config = { snapshotUpdateThreshold: 50, snapshotIdleMs: 30_000, maxFrameBytes: 1_048_576, ackTimeoutMs: 30_000 } satisfies Config
@@ -27,7 +28,7 @@ describe('@hua/canvas-yjs', () => {
     for (const entry of databases.splice(0)) entry.cleanup()
   })
 
-  it('retains a shared upload through history and starts GC grace at the last node removal', async () => {
+  async function uploadFixture() {
     const entry = openTestDatabase()
     databases.push(entry)
     const { database } = entry
@@ -48,7 +49,53 @@ describe('@hua/canvas-yjs', () => {
     const node = { nodeType: 'local_upload', title: 'PNG', media: { mediaObjectId, kind: 'image', mimeType: 'image/png' } } as const
     const add = () => canvas.apply(id, [{ op: 'add_node', node, tempId: 'upload' }], origin).created.upload!
     const refs = () => database.read(db => db.all('SELECT owner_id FROM media_refs WHERE media_id=? AND deleted_at IS NULL', [mediaObjectId]))
+    return { context, canvas, id, store, node, add, refs, bytes, gc, projectId, mediaObjectId }
+  }
+
+  it('keeps versions referenced, copies only the selection and undoes each change independently', async () => {
+    const { canvas, id, store, node, add, refs, bytes } = await uploadFixture()
+    const nodeId = add()
+    const update = (patch: { media?: typeof node.media; selectedUpload?: number }) =>
+      canvas.apply(id, [{ op: 'update_node', nodeId, patch: { nodeType: 'local_upload', ...patch } }], origin)
+    const active = () => canvas.read(id).nodes.find(n => n.id === nodeId)?.data
+    const next = await store.importStream(ReadableStream.from([Buffer.concat([bytes, Buffer.of(1)])]), { purpose: 'upload' })
+    const media = { ...node.media, mediaObjectId: next.id }
+    update({ media })
+    update({ media: node.media })
+    expect(active()).toMatchObject({ media: node.media, uploadHistory: { selected: 2, versions: [node.media, media, node.media] } })
+    expect(refs()).toHaveLength(2)
+    expect(() => update({ selectedUpload: 3 })).toThrow()
+    expect(() => canvas.apply(id, [{ op: 'update_node', nodeId, patch: {
+      nodeType: 'local_upload', media: { ...media, kind: 'video', mimeType: 'video/mp4' },
+    } }], origin)).toThrow()
+    update({ selectedUpload: 1 })
+    expect(active()).toMatchObject({ media, uploadHistory: { selected: 1 } })
+    const { nodes } = canvas.read(id)
+    const { ops, first } = pasteNodes(nodes, nodes)
+    const copy = canvas.apply(id, ops, origin).created[first]
+    expect(canvas.read(id).nodes.find(n => n.id === copy)?.data).toEqual({ ...node, media })
+    canvas.undo(id, origin)
+    canvas.undo(id, origin)
+    expect(active()).toMatchObject({ media: node.media, uploadHistory: { selected: 2 } })
+    canvas.undo(id, origin)
+    expect(refs()).toHaveLength(1)
+    canvas.undo(id, origin)
+    expect(active()).toEqual(node)
+    canvas.redo(id, origin)
+    expect(active()).toMatchObject({ media, uploadHistory: { selected: 1 } })
+    canvas.apply(id, [{ op: 'remove_node', nodeId }], origin)
+    expect(refs()).toHaveLength(0)
+  })
+
+  it('retains a shared upload through history and starts GC grace at the last node removal', async () => {
+    const { context, canvas, id, store, node, add, refs, bytes, gc, projectId, mediaObjectId } = await uploadFixture()
     const first = add()
+    const directory = new CanvasRemoteController(context, config)
+    expect(directory.preview({ canvasId: id }).images).toEqual([mediaObjectId])
+    const copy = directory.manage({ action: 'duplicate', canvasId: id, title: 'Copy' })
+    expect(refs()).toHaveLength(2)
+    directory.manage({ action: 'delete', canvasId: copy.id, title: copy.title })
+    expect(refs()).toHaveLength(1)
     expect(store.projectAccess(projectId, mediaObjectId)).toBe(true)
     expect(store.projectAccess(newProjectId(), mediaObjectId)).toBe(false)
     canvas.undo(id, origin)
@@ -332,6 +379,34 @@ describe('@hua/canvas-yjs', () => {
     const desktopProfileDir = '/home/user/.hua/profiles/hua'
     const remote = new CanvasRemoteController(context, { ...config, desktopProfileDir })
     expect(remote.list()).toEqual({ items: [], views: [], desktopProfileDir })
+  })
+
+  it('reopens a copy with independent node and edge identities and no session or undo history', () => {
+    const database = createDatabase(databases)
+    const provider = createProvider(database, providers)
+    const context = new Context()
+    contexts.push(context)
+    new CanvasServiceController(context, provider)
+    context.provide('huaDb', database.database)
+    const remote = new CanvasRemoteController(context, config)
+    const projectId = newProjectId()
+    const { id } = context.canvas.create({ title: 'Original', projectId })
+    const first = createTextNodeProjection()
+    const second = createTextNodeProjection()
+    provider.transact(id, origin, [
+      { kind: 'write_node', node: first }, { kind: 'write_node', node: second },
+      { kind: 'write_edge', edge: { id: newEdgeId(), kind: 'reference', source: first.id, target: second.id } },
+    ])
+    const copy = remote.manage({ canvasId: id, action: 'duplicate', title: ' Copy ' })
+    expect(copy).toMatchObject({ title: 'Copy', projectId })
+    expect(remote.preview({ canvasId: copy.id })).toEqual({ count: 2, images: [], positions: [first.frame.position, second.frame.position] })
+    remote.manage({ canvasId: id, action: 'delete', title: 'Original' })
+    const reopened = createProvider(database, providers)
+    expect(() => reopened.read(id)).toThrow()
+    const { nodes, edges, seq } = reopened.read(copy.id)
+    expect(seq).toBe(0)
+    expect(nodes.map(node => node.id)).not.toContain(first.id)
+    expect(edges[0]).toMatchObject({ source: nodes[0]?.id, target: nodes[1]?.id })
   })
 
   it('saves validated layout preferences separately from the canvas', () => {

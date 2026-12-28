@@ -7,7 +7,7 @@ import { defineHuaTool, huaToolText, type HuaToolDefinition } from '@hua/agent-k
 import { CanvasError, episodeSectionTitle, type CanvasOp, type CanvasService } from '@hua/canvas'
 import {
   CanvasSectionSchema, NodeTitleSchema,
-  type CanvasSection, type LocalUploadMedia,
+  type CanvasSection, type LocalUploadMedia, type NodeCreator,
 } from '@hua/contracts'
 import type { CanvasId, NodeId } from '@hua/ids'
 import { MediaError, type MediaObject, type MediaStore } from '@hua/media-store'
@@ -28,7 +28,7 @@ export interface ImportMediaToolConfig {
 export interface ImportedCanvasMediaNode {
   readonly nodeId: NodeId
   readonly title: string
-  readonly createdBy: 'agent'
+  readonly createdBy: NodeCreator
   readonly mediaId: string
   readonly kind: 'image' | 'video' | 'audio'
   readonly mimeType: string
@@ -50,7 +50,9 @@ export interface CanvasImportMediaResult {
 }
 
 interface RawFileInput {
-  readonly path: string
+  readonly path?: string
+  readonly nodeId?: string
+  readonly version?: number
   readonly title?: string
 }
 
@@ -76,7 +78,7 @@ const outputSchema = {
         properties: {
           nodeId: { type: 'string', required: true },
           title: { type: 'string', required: true },
-          createdBy: { type: 'string', required: true, const: 'agent' },
+          createdBy: { type: 'string', required: true, enum: ['person', 'agent', 'plan'] },
           mediaId: { type: 'string', required: true },
           kind: { type: 'string', required: true, enum: ['image', 'video', 'audio'] },
           mimeType: { type: 'string', required: true },
@@ -172,7 +174,7 @@ function formatNodeLine(node: Omit<ImportedCanvasMediaNode, 'nodeId'> & { readon
 
 /**
  * 创建将会话工作区媒体文件导入为画布 `local_upload` 节点的工具。
- * 仅使用 `MediaStore` 公开接口 `importStream` 和 `CanvasService.apply`，整批归入同一 Agent 撤销单元。
+ * 使用媒体库和画布服务，整批归入同一 Agent 撤销单元。
  * @param ctx - Host 插件上下文。
  * @param services - 公开的媒体库与画布服务。
  * @param config - 经校验的导入限额配置。
@@ -183,7 +185,7 @@ function formatNodeLine(node: Omit<ImportedCanvasMediaNode, 'nodeId'> & { readon
 export function createCanvasImportMediaTool(
   ctx: Context,
   services: {
-    readonly mediaStore: Pick<MediaStore, 'importStream'>
+    readonly mediaStore: Pick<MediaStore, 'importStream' | 'get'>
     readonly canvas: CanvasService
   },
   config: ImportMediaToolConfig,
@@ -203,13 +205,15 @@ export function createCanvasImportMediaTool(
       files: {
         type: 'array',
         required: true,
-        description: '待导入的工作区媒体文件列表（图片、视频或音频），按顺序各自创建上传节点。',
+        description: '待导入的工作区媒体文件列表（图片、视频或音频），默认逐个新建节点。仅当用户明确要求更新时指定 nodeId，不能按文件名猜测。',
         items: {
           type: 'object',
           additionalProperties: false,
           properties: {
-            path: { type: 'string', required: true, description: '当前会话允许目录内的相对路径或绝对路径。' },
-            title: { type: 'string', description: '可选节点标题，省略时使用文件名（不含扩展名）。' },
+            path: { type: 'string', description: '导入时必填，当前会话允许目录内的相对路径或绝对路径。' },
+            nodeId: { type: 'string', description: '明确要更新的当前画布上传节点 ID，保留连线，追加同类素材并选用。' },
+            version: { type: 'integer', description: '仅切换已有版本时传 nodeId 和版本号（从 1 开始），此时不传 path。' },
+            title: { type: 'string', description: '可选节点标题，省略时保留原节点标题，新建时使用文件名（不含扩展名）。' },
           },
         },
       },
@@ -261,7 +265,7 @@ export function createCanvasImportMediaTool(
         card: 'generic',
         kind: 'edit',
         title: `导入 ${files.length} 个媒体文件到画布`,
-        locations: files.map(({ path }) => ({ path })),
+        locations: files.flatMap(({ path }) => path === undefined ? [] : [{ path }]),
       }
     },
     async execute(args, exec: ToolExecution) {
@@ -276,13 +280,25 @@ export function createCanvasImportMediaTool(
         if (args.files.length > config.maxBatchFiles) {
           throw new CanvasMediaToolError('HUA_MEDIA_INVALID_ARGS', `单次最多导入 ${config.maxBatchFiles} 个媒体文件，请分批导入。`)
         }
+        const targets = new Set<string>()
         for (const [index, entry] of args.files.entries()) {
-          if (Object.keys(entry).some(key => key !== 'path' && key !== 'title')) {
-            throw new CanvasMediaToolError('HUA_MEDIA_INVALID_ARGS', `第 ${index + 1} 个文件仅支持 path 和可选 title 字段。`)
+          if (Object.keys(entry).some(key => key !== 'path' && key !== 'title' && key !== 'nodeId' && key !== 'version')) {
+            throw new CanvasMediaToolError('HUA_MEDIA_INVALID_ARGS', `第 ${index + 1} 个文件包含不支持的字段。`)
+          }
+          if (entry.version === undefined ? !entry.path : entry.path !== undefined || !entry.nodeId || entry.version < 1) {
+            throw new CanvasMediaToolError('HUA_MEDIA_INVALID_ARGS', '请提供文件 path，或用 nodeId 和正整数 version 切换版本。')
+          }
+          if (entry.nodeId !== undefined) {
+            if (targets.has(entry.nodeId)) throw new CanvasMediaToolError('HUA_MEDIA_INVALID_ARGS', '每批只能更新同一上传节点一次。')
+            targets.add(entry.nodeId)
           }
           if (entry.title !== undefined) deriveTitle(entry.title, 'placeholder', index)
         }
         const section = parseSection(args.section)
+
+        if (section && targets.size === args.files.length) {
+          throw new CanvasMediaToolError('HUA_MEDIA_INVALID_ARGS', '只更新已有节点时请省略 section，原节点所在分组不变。')
+        }
 
         const agent = exec.agent
         if (!agent) {
@@ -303,9 +319,12 @@ export function createCanvasImportMediaTool(
             // 先对整批文件完成路径边界、符号链接、大小与文件头预检，任一失败时零入库、零建节点。
             const verified = []
             for (const [index, item] of (args.files as readonly RawFileInput[]).entries()) {
-              const source = await verifyImportFile(item.path, sandbox, config.maxImportFileBytes, signal)
-              const title = deriveTitle(item.title, source.fileName, index)
-              verified.push({ ...source, title })
+              if (item.path !== undefined) {
+                const source = await verifyImportFile(item.path, sandbox, config.maxImportFileBytes, signal)
+                verified.push({ ...source, title: deriveTitle(item.title, source.fileName, index) })
+              } else {
+                verified.push({ bytes: 0 })
+              }
             }
 
             const totalFiles = verified.length
@@ -319,17 +338,18 @@ export function createCanvasImportMediaTool(
               totalBytes,
             })
 
-            const stagedNodes: Array<{
+            const stagedNodes = new Map<number, {
               readonly title: string
               readonly fileName: string
               readonly media: MediaObject
               readonly kind: 'image' | 'video' | 'audio'
               readonly recommendedVideoSlot: ImportedCanvasMediaNode['recommendedVideoSlot']
               readonly uploadMedia: LocalUploadMedia
-            }> = []
+            }>()
 
             for (const [index, item] of verified.entries()) {
               signal.throwIfAborted()
+              if (!('canonicalPath' in item)) continue
               let currentFileBytes = 0
               report({
                 phase: 'importing',
@@ -367,7 +387,7 @@ export function createCanvasImportMediaTool(
                 ...(media.height !== null ? { height: media.height } : {}),
                 ...(media.durationMs !== null ? { durationMs: media.durationMs } : {}),
               }
-              stagedNodes.push({
+              stagedNodes.set(index, {
                 title: item.title,
                 fileName: safeName || item.title,
                 media,
@@ -395,22 +415,41 @@ export function createCanvasImportMediaTool(
               totalBytes,
             })
 
-            const adds = stagedNodes.map((entry, index) => ({
-              op: 'add_node' as const,
-              tempId: String(index),
-              node: {
-                nodeType: 'local_upload' as const,
-                title: entry.title,
-                media: entry.uploadMedia,
-              },
-            }))
-            const ops: CanvasOp[] = section
-              ? [
-                { op: 'ensure_section', section, title: episodeSectionTitle(section, 'zh-Hans'), tempId: 'section' },
-                ...adds,
-                { op: 'insert_section_nodes', sectionTempId: 'section', nodeIds: [], memberTempIds: adds.map(add => add.tempId) },
-              ]
-              : adds
+            const existing = targets.size ? services.canvas.read(canvasId).nodes : []
+            const additions: string[] = []
+            const ops: CanvasOp[] = []
+            const entries = args.files.map((file, index) => {
+              const target = existing.find(node => node.id === file.nodeId)
+              if (file.nodeId !== undefined && target?.data.nodeType !== 'local_upload') {
+                throw new CanvasMediaToolError('HUA_MEDIA_INVALID_ARGS', 'nodeId 必须指向当前画布的上传节点，请用 canvas_read 核对。')
+              }
+              if (file.version !== undefined) {
+                const selectedUpload = file.version - 1
+                const upload = target?.data.nodeType === 'local_upload' ? target.data.uploadHistory?.versions[selectedUpload] : undefined
+                const media = upload && services.mediaStore.get(upload.mediaObjectId)
+                if (!target || !upload || !media) throw new CanvasMediaToolError('HUA_MEDIA_INVALID_ARGS', '找不到该上传版本，请用 canvas_read 核对。')
+                const title = file.title === undefined ? target.data.title : deriveTitle(file.title, '', index)
+                ops.push({ op: 'update_node', nodeId: target.id, patch: { nodeType: 'local_upload', selectedUpload, title } })
+                return { target, title, media, fileName: upload.name ?? title, ...classifyMediaKind(media.mime) }
+              }
+              const entry = stagedNodes.get(index)
+              if (!entry) throw new CanvasMediaToolError('HUA_MEDIA_IMPORT_FAILED', '文件尚未入库，画布未更改。')
+              const title = file.title === undefined && target ? target.data.title : entry.title
+              if (target?.data.nodeType === 'local_upload') {
+                if (target.data.media && target.data.media.kind !== entry.kind) {
+                  throw new CanvasMediaToolError('HUA_MEDIA_INVALID_ARGS', '替换素材必须与原节点的媒体类型一致。')
+                }
+                ops.push({ op: 'update_node', nodeId: target.id, patch: { nodeType: 'local_upload', media: entry.uploadMedia, title } })
+              } else {
+                additions.push(String(index))
+                ops.push({ op: 'add_node', tempId: String(index), node: { nodeType: 'local_upload', title, media: entry.uploadMedia } })
+              }
+              return { ...entry, title, target }
+            })
+            if (section) {
+              ops.unshift({ op: 'ensure_section', section, title: episodeSectionTitle(section, 'zh-Hans'), tempId: 'section' })
+              ops.push({ op: 'insert_section_nodes', sectionTempId: 'section', nodeIds: [], memberTempIds: additions })
+            }
 
             const applied = services.canvas.apply(canvasId, ops, {
               author: 'agent',
@@ -418,8 +457,8 @@ export function createCanvasImportMediaTool(
               callId: exec.rootCallId,
             })
 
-            const nodes: ImportedCanvasMediaNode[] = stagedNodes.map((entry, index) => {
-              const nodeId = applied.created[String(index)]
+            const nodes: ImportedCanvasMediaNode[] = entries.map((entry, index) => {
+              const nodeId = entry.target?.id ?? applied.created[String(index)]
               if (!nodeId) {
                 throw new CanvasMediaToolError(
                   'HUA_CANVAS_RESULT_INCOMPLETE',
@@ -429,7 +468,7 @@ export function createCanvasImportMediaTool(
               return {
                 nodeId,
                 title: entry.title,
-                createdBy: 'agent',
+                createdBy: entry.target?.createdBy ?? 'agent',
                 mediaId: entry.media.id,
                 kind: entry.kind,
                 mimeType: entry.media.mime,

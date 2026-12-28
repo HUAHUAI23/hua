@@ -201,10 +201,13 @@ export function modelChoices(offer: VendorOfferView | undefined, models: readonl
  * Tell whether a value in the advanced settings differs from its default.
  * @param draft - Current draft.
  * @param offer - Offer of the chosen vendor.
+ * @param savedName - Existing name retained when the name field is cleared during editing.
  * @returns Whether the collapsed section should be marked.
  */
-export function isCustomized(draft: ConnectionDraft, offer: VendorOfferView | undefined): boolean {
-  return (draft.models.length > 0 && knowsModels(offer))
+export function isCustomized(draft: ConnectionDraft, offer: VendorOfferView | undefined, savedName?: string): boolean {
+  const name = draft.name.trim()
+  return (name !== '' && name !== savedName)
+    || (draft.models.length > 0 && knowsModels(offer))
     || draft.visionModels.length > 0
     || Object.values(draft.aliases).some(name => name.trim() !== '')
     || draft.weight.trim() !== '1'
@@ -343,5 +346,5 @@ export function validateDraft(draft: ConnectionDraft, context: ConnectionDraftCo
  * @returns Whether the section must open.
  */
 export function hasAdvancedError(errors: ConnectionDraftErrors, offer: VendorOfferView | undefined): boolean {
-  return Boolean(errors.weight ?? errors.format ?? errors.aliases ?? (knowsModels(offer) ? errors.models : undefined))
+  return Boolean(errors.name ?? errors.weight ?? errors.format ?? errors.aliases ?? (knowsModels(offer) ? errors.models : undefined))
 }

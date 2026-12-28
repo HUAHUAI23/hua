@@ -344,6 +344,7 @@ export class CardTasksRemote extends TypertRemoteService {
       taskId: task.id,
       status: task.status,
       statusVersion: task.statusVersion,
+      ...(task.origin.initiator.author === 'agent' && { ownerSessionId: task.origin.initiator.sessionId }),
       ...(task.actualAmount !== undefined && { actualAmount: task.actualAmount }),
       ...(task.errorCode ? { errorCode: task.errorCode } : {}),
       source: task.source,

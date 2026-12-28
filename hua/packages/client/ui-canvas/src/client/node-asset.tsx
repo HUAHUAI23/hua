@@ -4,7 +4,7 @@ import { IconCheckOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/c
 import type { CanvasNode } from '@hua/contracts'
 import type { CanvasId, MediaObjectId } from '@hua/ids'
 import type { AssetId, AssetType, AssetView, VariantId } from '@hua/story-assets/types'
-import { Button, Dialog, Field, Notice, Select, TextInput } from '@hua/ui-kit/client'
+import { Button, Dialog, Field, Notice, Select, TextArea, TextInput } from '@hua/ui-kit/client'
 import type { CanvasNodeUiProps } from './node-registry.ts'
 import { resolveEffectiveMediaId } from './version-gallery-model.ts'
 import css from './surface.module.css'
@@ -128,7 +128,7 @@ function RecordingDialog({ canvasId, mediaId, urlFor, t, actions, close, kind }:
 }
 
 function ImageDialog({ canvasId, mediaId, title, urlFor, t, actions, close }: DialogProps) {
-  const dialog = useRef<HTMLDialogElement>(null)
+  const input = useRef<HTMLInputElement>(null)
   const [name, setName] = useState(title.slice(0, 160))
   const [type, setType] = useState<AssetType>('prop')
   const [description, setDescription] = useState('')
@@ -136,12 +136,12 @@ function ImageDialog({ canvasId, mediaId, title, urlFor, t, actions, close }: Di
   const [failed, setFailed] = useState(false)
   const [created, setCreated] = useState<VariantId>()
   useEffect(() => {
-    const element = dialog.current
-    element?.showModal()
-    element?.querySelector('input')?.select()
-    return () => element?.close()
+    input.current?.select()
   }, [])
-  async function save() {
+  const cancel = useCallback(() => { close(false) }, [close])
+  const changeName = useCallback((event: ChangeEvent<HTMLInputElement>) => { setName(event.target.value) }, [])
+  const changeDescription = useCallback((event: ChangeEvent<HTMLTextAreaElement>) => { setDescription(event.target.value) }, [])
+  const save = useCallback(async () => {
     if (busy || !name.trim()) return
     setBusy(true)
     setFailed(false)
@@ -154,30 +154,29 @@ function ImageDialog({ canvasId, mediaId, title, urlFor, t, actions, close }: Di
       setFailed(true)
       setBusy(false)
     }
-  }
-  return <dialog ref={dialog} className={css.assetDialog} aria-label={t('saveAsset')}
-    onCancel={event => { event.preventDefault(); if (!busy) close(false) }}>
-    <form onSubmit={event => { event.preventDefault(); void save() }}>
-      <strong>{t('saveAsset')}</strong>
-      <small>{t('assetHint')}</small>
-      <img src={urlFor(mediaId, 'thumb')} alt={title} />
-      <fieldset disabled={busy || Boolean(created)}>
-        <label>{t('assetName')}<input required maxLength={160} value={name} onChange={event => { setName(event.target.value) }} /></label>
-        <label>{t('assetType')}<select value={type} onChange={event => {
-          const value = event.target.value
-          if (value === 'character' || value === 'scene' || value === 'prop') setType(value)
-        }}>
-          <option value="character">{t('assetCharacter')}</option>
-          <option value="scene">{t('assetScene')}</option>
-          <option value="prop">{t('assetProp')}</option>
-        </select></label>
-        <label>{t('assetDescription')}<textarea maxLength={1000} value={description} onChange={event => { setDescription(event.target.value) }} /></label>
-      </fieldset>
-      {failed && <div role="alert">{t(created ? 'assetPartial' : 'assetFailed')}</div>}
-      <footer>
-        <button type="button" disabled={busy} onClick={() => { close(false) }}>{t('cancel')}</button>
-        <button type="submit" disabled={busy || !name.trim()}>{t(busy ? 'savingImage' : 'saveImage')}</button>
-      </footer>
-    </form>
-  </dialog>
+  }, [actions, busy, canvasId, close, created, description, mediaId, name, type])
+  const submit = useCallback(() => { void save() }, [save])
+  const disabled = busy || Boolean(created)
+  return <Dialog title={t('saveAsset')} description={t('assetHint')} t={t} busy={busy} onClose={cancel} onSubmit={submit}
+    footer={<>
+      <Button disabled={busy} onClick={cancel}>{t('cancel')}</Button>
+      <Button variant="primary" type="submit" disabled={busy || !name.trim()}>{t(busy ? 'savingImage' : 'saveImage')}</Button>
+    </>}>
+    <img className={css.recordingVideo} src={urlFor(mediaId, 'thumb')} alt={title} />
+    <Field label={t('assetName')}>
+      <TextInput ref={input} data-modal-autofocus="" required disabled={disabled} maxLength={160} value={name} onChange={changeName} />
+    </Field>
+    <Field label={t('assetType')}>
+      <Select<AssetType> value={type} disabled={disabled} onChange={setType}
+        options={[
+          { value: 'character', label: t('assetCharacter') },
+          { value: 'scene', label: t('assetScene') },
+          { value: 'prop', label: t('assetProp') },
+        ]} />
+    </Field>
+    <Field label={t('assetDescription')}>
+      <TextArea rows={3} disabled={disabled} maxLength={1000} value={description} onChange={changeDescription} />
+    </Field>
+    {failed && <Notice tone="error">{t(created ? 'assetPartial' : 'assetFailed')}</Notice>}
+  </Dialog>
 }

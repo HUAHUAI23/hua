@@ -7399,6 +7399,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     declaredBy: 'an entry in \'sidebar.workspaces\' (client-ui-workspace), so it exists while that entry is mounted',
     occupants: [
       'client-ui-schedule SessionScheduleMark id \'schedule-mark\'',
+      'client-ui-workspace ForkSource id \'fork-source\'',
       'experimental-liveshare ViewerForkMarker id \'liveshare.fork\'',
     ],
     replaceRisk: 'none',

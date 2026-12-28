@@ -384,6 +384,13 @@ describe('contract derivation & full operation/field coverage gate', () => {
         media: { mediaObjectId: directMediaB, kind: 'image', mimeType: 'image/jpeg', name: 'new.jpg' },
       },
     })).isError).toBe(false)
+    expect((await call('canvas_update_node', {
+      nodeId: uploadId,
+      patch: { nodeType: 'local_upload', selectedUpload: 0 },
+    })).isError).toBe(false)
+    expect(ctx.canvas.read(canvasId).nodes.find(node => node.id === uploadId)?.data).toMatchObject({
+      media: { mediaObjectId: uploadMedia },
+    })
 
     expect((await call('canvas_update_node', {
       nodeId: docNodeId,
@@ -848,6 +855,26 @@ describe('会话操作画布', () => {
     expect(ctx.canvasSelection.current(ctx.canvas, agent.session)).toBeUndefined()
   })
 
+  it('画布副本独立，删除要求确认和最新名称', async () => {
+    const { ctx, call, canvasId } = await createCanvasToolHost('directory')
+    await call('canvas_add_nodes', { nodes: [{ title: '镜头', text: '海边' }] }, 'shot')
+    expect(await call('manage_canvas', { canvasId, action: 'rename', title: '原件' })).toMatchObject({ value: { title: '原件' } })
+    expect(await call('manage_canvas', { canvasId, action: 'duplicate', title: '副本' })).toMatchObject({ value: { title: '副本', current: false } })
+    const copy = ctx.canvas.list().find(item => item.title === '副本')!
+    expect(copy.sessionId).toBeUndefined()
+    const original = ctx.canvas.read(canvasId).nodes[0]!
+    const copied = ctx.canvas.read(copy.id).nodes[0]!
+    expect(copied.id).not.toBe(original.id)
+    expect(copied.data).toEqual(original.data)
+    const remove = { canvasId, title: '原件', action: 'delete' }
+    expect(await call('manage_canvas', remove)).toMatchObject({ isError: true })
+    expect(await call('manage_canvas', { ...remove, title: '过期', confirmed: true })).toMatchObject({ isError: true })
+    expect(await call('manage_canvas', { ...remove, confirmed: true })).toMatchObject({ value: { current: false } })
+    expect(() => ctx.canvas.read(canvasId)).toThrow()
+    expect(ctx.canvas.list()).toEqual([copy])
+    expect(ctx.canvas.read(copy.id).nodes).toHaveLength(1)
+  })
+
   it('列目录不建图，首次并发操作按对话主题建一张，重启后从日志恢复选择', async () => {
     const { ctx, agent, call, canvasId } = await createCanvasToolHost('unbound-chat', false)
     const { session } = agent
@@ -888,6 +915,24 @@ describe('会话操作画布', () => {
       expect(snapshot.values.huaCanvas).toBe(canvasId)
     }
     expect(ctx.canvas.list()).toHaveLength(2)
+  })
+
+  it('普通分支沿用分支点的画布，后续切换互不覆盖，侧对话不继承', async () => {
+    const { ctx, agent, canvasId } = await createCanvasToolHost('source', false)
+    const { session } = agent
+    const next = ctx.canvas.create({ title: '另一张' }).id
+    ctx.canvasSelection.select(ctx.canvas, session, canvasId, 'open')
+    const at = (await session.readEvents()).at(-1)!.seq
+    ctx.canvasSelection.select(ctx.canvas, session, next, 'open')
+    const source = await ctx.sessionData.create(SessionId('saved'), {}, { seed: await session.readEvents() })
+    onTestFinished(() => source.close())
+    const branch = await source.fork(SessionId('branch'), { at })
+    const { agent: child } = await ctx.agents.createFromData(branch, { mode: 'create' })
+    expect(ctx.canvasSelection.target(ctx.canvas, child.session)).toBe(canvasId)
+    expect(ctx.canvasSelection.current(ctx.canvas, session)).toBe(next)
+    const side = await source.fork(SessionId('side'), { at, meta: { origin: 'side', parentSession: session.id } })
+    const { agent: aside } = await ctx.agents.createFromData(side, { mode: 'create' })
+    expect(ctx.canvasSelection.current(ctx.canvas, aside.session)).toBeUndefined()
   })
 
   it('同名调用按卡片的写入序号撤销和重做，不借用主会话', async () => {

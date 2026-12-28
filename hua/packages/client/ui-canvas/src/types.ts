@@ -248,6 +248,7 @@ export interface CanvasNodeRunStateUpdate {
   readonly runId: string
   readonly status: CanvasNodeRunStatus
   readonly stale?: boolean
+  readonly staleReason?: import('@hua/flows').NodeStaleReason
   readonly createdAt?: number
   readonly updatedAt?: number
   readonly error?: string
@@ -301,10 +302,11 @@ export interface ImageTarget {
 /** Authenticated endpoint accepting a single raw media file. */
 export const CANVAS_UPLOAD_PATH = '/api/hua.canvas.upload'
 
-/** Local media chosen to replace the current upload in place. */
-export interface ReplaceUploadRequest extends RunCanvasNodeRequest {
-  readonly media: LocalUploadMedia
-}
+/** Append a local file or select a stored upload by its zero-based index. */
+export type ReplaceUploadRequest = RunCanvasNodeRequest & (
+  | { readonly media: LocalUploadMedia }
+  | { readonly selectedUpload: number }
+)
 
 /** Regroup the members under a different execution mode. */
 export interface ChangeGroupModeRequest extends UngroupCanvasNodeRequest {

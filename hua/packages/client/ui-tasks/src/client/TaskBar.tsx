@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { Button, CloseButton, Dialog } from '@hua/ui-kit/client'
 import type { GenTaskId } from '@hua/ids'
 import type { CanvasFocus } from '@hua/ui-layout/client'
 import type { TaskQueueEvent, TaskQueueItem } from '../types.ts'
@@ -216,6 +217,8 @@ export function TaskBar({ actions, t, initialExpanded = false }: TaskBarProps) {
     void runRetry(task, false)
   }, [runRetry])
 
+  const closeDrawer = useCallback(() => { setExpanded(false) }, [])
+  const closeConfirmation = useCallback(() => { setConfirmingUnknown(null) }, [])
   const handleConfirmUnknown = useCallback(() => {
     if (!confirmingUnknown) return
     const target = confirmingUnknown
@@ -282,15 +285,7 @@ export function TaskBar({ actions, t, initialExpanded = false }: TaskBarProps) {
               >
                 {t('refresh')}
               </button>
-              <button
-                type="button"
-                className={css.button}
-                aria-label={t('drawerClose')}
-                data-action="close-drawer"
-                onClick={() => { setExpanded(false) }}
-              >
-                {t('toggleCollapse')}
-              </button>
+              <CloseButton label={t('drawerClose')} data-action="close-drawer" onClick={closeDrawer} />
             </div>
           </header>
 
@@ -422,30 +417,11 @@ export function TaskBar({ actions, t, initialExpanded = false }: TaskBarProps) {
       </div>
 
       {confirmingUnknown && (
-        <div className={css.dialogBackdrop} data-hua-tasks-unknown-dialog="true">
-          <div className={css.dialog} role="dialog" aria-modal="true" aria-label={t('unknownConfirmTitle')}>
-            <h3 className={css.dialogTitle}>{t('unknownConfirmTitle')}</h3>
-            <p className={css.dialogBody}>{t('unknownConfirmBody')}</p>
-            <div className={css.dialogActions}>
-              <button
-                type="button"
-                className={css.button}
-                data-action="unknown-cancel"
-                onClick={() => { setConfirmingUnknown(null) }}
-              >
-                {t('unknownCancelAction')}
-              </button>
-              <button
-                type="button"
-                className={`${css.button} ${css.buttonPrimary}`}
-                data-action="unknown-confirm"
-                onClick={handleConfirmUnknown}
-              >
-                {t('unknownConfirmAction')}
-              </button>
-            </div>
-          </div>
-        </div>
+        <Dialog size="sm" title={t('unknownConfirmTitle')} description={t('unknownConfirmBody')} t={t}
+          onClose={closeConfirmation} footer={<>
+            <Button data-modal-autofocus="" data-action="unknown-cancel" onClick={closeConfirmation}>{t('unknownCancelAction')}</Button>
+            <Button variant="primary" data-action="unknown-confirm" onClick={handleConfirmUnknown}>{t('unknownConfirmAction')}</Button>
+          </>} />
       )}
     </div>
   )

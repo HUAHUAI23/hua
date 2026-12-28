@@ -5,10 +5,13 @@ import type { PropsLocale, PropsRenderSlots, PropsRenderFactories, PropsRuntime 
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ReferenceInsert } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { CanvasMeta } from '@hua/canvas/types'
+import { IconFullscreenOutlineRegular, IconPanelLeftOutlineRegular, IconSettingsOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { CloseButton, ToolbarButton } from '@hua/ui-kit/client'
+import type { CanvasManagement, CanvasMeta } from '@hua/canvas/types'
 import type { CanvasId, NodeId } from '@hua/ids'
-import type { CanvasListValue, CanvasView } from '@hua/canvas-yjs/types'
+import type { CanvasListValue, CanvasPreview, CanvasView } from '@hua/canvas-yjs/types'
 import type { CanvasLocaleKey } from './locales.ts'
+import { CanvasGallery } from './Gallery.tsx'
 import { Divider, useCanvasSplit, useComposerHeight } from './split.tsx'
 import css from './panel.module.css'
 
@@ -148,8 +151,11 @@ export interface CanvasPanelInjected {
   readonly onReferenceNodes?: (listener: (request: CanvasNodeReferenceRequest) => Promise<CanvasNodeReferenceResult>) => () => void
   readonly insertReferences?: (sessionId: SessionId, references: readonly ReferenceInsert[]) => boolean
   readonly onReset: (refresh: () => void) => () => void
+  readonly previewCanvas: (id: CanvasId) => Promise<CanvasPreview>
+  readonly manageCanvas: (input: CanvasManagement) => Promise<CanvasMeta>
   readonly listCanvases: () => Promise<CanvasListValue>
   readonly saveView: (view: CanvasView) => Promise<void>
+  readonly addExample: (id: CanvasId, text: string) => Promise<void>
   readonly createCanvas: (title: string) => Promise<{ readonly id: CanvasId }>
   readonly ensureMainSession: (canvasId: CanvasId) => Promise<{ readonly sessionId: SessionId }>
   readonly trackDraft?: (sessionId: SessionId, canvasId: CanvasId) => () => void
@@ -362,7 +368,7 @@ export function CanvasHome(props: Props) {
   const [canvases, setCanvases] = useState<readonly CanvasMeta[]>([])
   const [views, setViews] = useState<readonly CanvasView[]>([])
   const [loading, setLoading] = useState(true)
-  const [failure, setFailure] = useState<'createError' | 'error' | null>(null)
+  const [failure, setFailure] = useState<'createError' | 'exampleError' | 'error' | null>(null)
   const [activeId, setActiveId] = useState<CanvasId | null>(null)
   const [focus, setFocus] = useState<CanvasFocus>()
   const activeCanvas = canvases.find(canvas => canvas.id === activeId) ?? null
@@ -397,33 +403,42 @@ export function CanvasHome(props: Props) {
     if (!loading && !canvases.some(item => item.id === target.canvasId)) refresh()
   }), [actions, canvases, loading, refresh])
 
-  const open = (canvas: CanvasMeta): void => {
+  const open = useCallback((canvas: CanvasMeta): void => {
     setFocus(undefined)
     setActiveId(canvas.id)
     setFailure(null)
-  }
+  }, [])
 
-  const createCanvas = useCallback(async (): Promise<void> => {
+  const createCanvas = useCallback(async (example?: { title: string; text: string }): Promise<void> => {
     setLoading(true)
+    setFailure(null)
+    let created
     try {
-      const created = await actions.createCanvas(t('title') + ' ' + String(canvases.length + 1))
-      await reload()
-      setFocus(undefined)
-      setActiveId(created.id)
+      created = await actions.createCanvas(example?.title ?? t('title') + ' ' + String(canvases.length + 1))
     } catch {
       setLoading(false)
       setFailure('createError')
+      return
     }
+    if (example) {
+      try {
+        await actions.addExample(created.id, example.text)
+      } catch {
+        setLoading(false)
+        setFailure('exampleError')
+        return
+      }
+    }
+    await reload()
+    setFocus(undefined)
+    setActiveId(created.id)
   }, [actions, canvases.length, reload, t])
-  const create = useCallback(() => { void createCanvas() }, [createCanvas])
+  const create = useCallback((example?: { title: string; text: string }) => { void createCanvas(example) }, [createCanvas])
 
   if (activeCanvas === null) return <main className={css.home}>
-    <header className={css.homeHeader}><h1>{t('home')}</h1><button disabled={loading} onClick={create}>{t('newCanvas')}</button></header>
-    {loading ? <p role="status">{t('loading')}</p> : failure ? <Failure t={t} message={failure} retry={failure === 'error' ? refresh : create} /> : null}
-    {!loading && !failure && canvases.length === 0 ? <p className={css.empty}>{t('empty')}</p> : null}
-    <ul className={css.canvasList}>{canvases.map(canvas => <li key={canvas.id}>
-      <button className={css.canvasCard} onClick={() => { open(canvas) }}><span>{canvas.title}</span><small>{t('open')}</small></button>
-    </li>)}</ul>
+    <CanvasGallery items={canvases} t={t} actions={actions} ready={!loading && failure !== 'error'}
+      open={open} reload={refresh} create={create} />
+    {loading ? <p role="status">{t('loading')}</p> : failure ? <Failure t={t} message={failure} retry={refresh} /> : null}
   </main>
 
   return <>
@@ -733,21 +748,28 @@ export function CanvasPane({ canvas, focus, home, split, onTopicChange, t, rende
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [undo, setUndo] = useState<() => void>()
   const onUndoChange = useCallback((command: (() => void) | undefined) => { setUndo(() => command) }, [])
+  const openSettings = useCallback(() => { setSettingsOpen(true) }, [])
+  const toggleCanvas = useCallback(() => { if (collapsed) reveal(); else save('canvas') }, [collapsed, reveal, save])
+  const closeCanvas = useCallback(() => { save('closed') }, [save])
   return <section className={css.canvasArea} inert={split.mode === 'closed'}>
     <header className={css.canvasHeader}>
       {home && <button type="button" onClick={home}>{t('home')}</button>}
       {renderSlot('hua.canvas.actions', { canvasId: canvas.id })}
       <h1 title={canvas.title}>{canvas.title}</h1>
       <div className={css.layoutGroup} role="group" aria-label={t('layoutControls')} data-layout-controls="true">
-        <button type="button" disabled={!undo} onClick={undo}>{t('undo')}</button>
-        <button type="button" onClick={() => { setSettingsOpen(true) }}>{t('settings')}</button>
-        <button type="button" aria-expanded={!collapsed} ref={split.expandButton}
-          onClick={() => { if (collapsed) reveal(); else save('canvas') }}>{t(collapsed ? 'expand' : 'enlarge')}</button>
-        <button type="button" aria-label={t('close')} title={t('close')} onClick={() => { save('closed') }}>
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
-            <path d="M3.5 3.5l9 9m0-9-9 9" />
+        <ToolbarButton label={t('undo')} disabled={!undo} onClick={undo}>
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M6 2 2 6l4 4M2 6h7a5 5 0 0 1 5 5v2" />
           </svg>
-        </button>
+        </ToolbarButton>
+        <ToolbarButton label={t('settings')} onClick={openSettings}>
+          <IconSettingsOutlineRegular aria-hidden="true" size={16} />
+        </ToolbarButton>
+        <ToolbarButton label={t(collapsed ? 'expand' : 'enlarge')} aria-expanded={!collapsed} ref={split.expandButton}
+          onClick={toggleCanvas}>
+          {collapsed ? <IconPanelLeftOutlineRegular aria-hidden="true" size={16} /> : <IconFullscreenOutlineRegular aria-hidden="true" size={16} />}
+        </ToolbarButton>
+        <CloseButton label={t('close')} onClick={closeCanvas} />
       </div>
     </header>
     <div className={css.canvasPlaceholder} aria-label={canvas.title}>{renderSlot('hua.canvas.surface', { canvasId: canvas.id, conversationVisible: true, onUndoChange, onTopicChange,

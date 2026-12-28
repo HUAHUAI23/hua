@@ -12,18 +12,18 @@ import { isDeepStrictEqual } from 'node:util'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import Schema from '@deepseek-ai/schemastery'
 import { type RemoteStream, Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import type { AgentCallId, ApplyResult, CanvasChange, CanvasOp, CanvasOrigin, CanvasService, CanvasSnapshot, ChangeOptions, UndoScope } from '@hua/canvas'
+import type { CanvasManagement, AgentCallId, ApplyResult, CanvasChange, CanvasOp, CanvasOrigin, CanvasService, CanvasSnapshot, ChangeOptions, UndoScope } from '@hua/canvas'
 import type { AgentUndoStatus, CanvasMeta } from '@hua/canvas/types'
 import type { InsertPlanInput, InsertPlanResult, PlanOrigin } from '@hua/canvas'
-import type { CanvasTarget, CanvasAddLeaf, CanvasAddNode, CanvasEdit, CanvasDelta, CanvasFrame, CanvasAck, CanvasCreateRequest, CanvasView, CanvasListValue } from './types.ts'
-import { CanvasError, canvasProject } from '@hua/canvas'
+import type { CanvasPreview, CanvasTarget, CanvasAddLeaf, CanvasAddNode, CanvasEdit, CanvasDelta, CanvasFrame, CanvasAck, CanvasCreateRequest, CanvasView, CanvasListValue } from './types.ts'
+import { CanvasError, canvasProject, groupDisplayPositions } from '@hua/canvas'
 import {
   CanvasEdgeSchema, CanvasIdSchema, CanvasNodeSchema, CanvasSectionSchema, DocumentIdSchema, ModelKeySchema, NodeIdSchema, ProjectIdSchema,
 } from '@hua/contracts'
 import type { CanvasEdge, CanvasNode, NodeFrame, NodeInit } from '@hua/contracts'
 import type { MediaStore } from '@hua/media-store'
 import type { CanvasId, MediaObjectId, NodeId, ProjectId } from '@hua/ids'
-import { newCanvasId } from '@hua/ids'
+import { newCanvasId, newEdgeId, newNodeId } from '@hua/ids'
 import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
 import * as Y from 'yjs'
 import { captureNodes, pasteNodes } from './clipboard.ts'
@@ -67,7 +67,7 @@ export const inject = ['huaDb']
 export { CANVAS_MIGRATIONS }
 
 /** Internal methods shared by the Canvas service and sync implementation. */
-export interface CanvasYjsProvider extends Pick<CanvasService, 'undo' | 'redo' | 'canUndoAgentCall' | 'undoAgentCall' | 'redoAgentCall'> {
+export interface CanvasYjsProvider extends Pick<CanvasService, 'manage' | 'undo' | 'redo' | 'canUndoAgentCall' | 'undoAgentCall' | 'redoAgentCall'> {
   /** Creates canvas metadata and an empty Host-owned room. */
   create(input: { readonly title: string; readonly projectId?: ProjectId }): CanvasMeta
   /** Lists non-deleted canvas metadata. */
@@ -477,6 +477,31 @@ export class CanvasRemoteController extends TypertRemoteService {
     return view
   }
 
+  /** Read recent image IDs and a compact layout without transmitting the document. */
+  @Remote('preview')
+  preview(target: CanvasTarget): CanvasPreview {
+    const { nodes } = this.ctx.canvas.read(CanvasIdSchema.parse(target.canvasId))
+    const images = new Set<MediaObjectId>()
+    for (const { data } of nodes) {
+      if (data.nodeType === 'local_upload' && data.media?.kind === 'image') images.add(data.media.mediaObjectId)
+      if (data.nodeType === 'image_generation') {
+        for (const version of data.mediaView.versions) for (const media of version.mediaIds) images.add(media)
+      }
+    }
+    // Media IDs are UUIDv7, including uploads imported before their current placement.
+    const positions = groupDisplayPositions(nodes)
+    return {
+      count: nodes.length, images: [...images].sort().reverse().slice(0, 3),
+      positions: nodes.slice(0, 60).map(node => positions.get(node.id) ?? node.frame.position),
+    }
+  }
+
+  /** Apply the same directory operation as the assistant. */
+  @Remote('manage')
+  manage(input: CanvasManagement): CanvasMeta {
+    return this.ctx.canvas.manage({ ...input, canvasId: CanvasIdSchema.parse(input.canvasId) })
+  }
+
   /** Create one canvas from the Home view. */
   @Remote('create')
   create(input: CanvasCreateRequest): CanvasMeta {
@@ -496,6 +521,11 @@ export class CanvasServiceController extends Service implements CanvasService {
   /** Creates an empty persisted canvas. */
   create(input: { readonly title: string; readonly projectId?: ProjectId }): CanvasMeta {
     return this.provider.create(input)
+  }
+
+  /** Apply a directory change outside node undo history. */
+  manage(input: CanvasManagement): CanvasMeta {
+    return this.provider.manage(input)
   }
 
   /** Lists non-deleted canvases. */
@@ -596,6 +626,11 @@ export class CanvasYjsService extends Service implements CanvasYjsProvider {
   /** Creates canvas metadata and an empty Host-owned room. */
   create(input: { readonly title: string; readonly projectId?: ProjectId }): CanvasMeta {
     return this.provider.create(input)
+  }
+
+  /** Apply a directory change outside node undo history. */
+  manage(input: CanvasManagement): CanvasMeta {
+    return this.provider.manage(input)
   }
 
   /** Lists non-deleted canvas metadata. */
@@ -699,24 +734,57 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
 
   /** Creates canvas metadata and an empty Host-owned room. */
   create(input: { readonly title: string; readonly projectId?: ProjectId }): CanvasMeta {
-    const title = input.title.trim()
-    if (title.length === 0 || title.length > 200) {
-      throw new CanvasError('Canvas title must contain 1 to 200 characters', 'HUA_CANVAS_OP_INVALID')
+    return this.createEntry(input)
+  }
+
+  /** A copy has independent node identities, history and session binding. */
+  manage({ action, canvasId, title }: CanvasManagement): CanvasMeta {
+    const meta = this.get(canvasId)
+    const updatedAt = Date.now()
+    if (action === 'delete') {
+      if (meta.title !== title) throw invalidOperation('Confirm the current canvas title before deletion')
+      const room = this.getRoom(canvasId)
+      this.#database.transaction(db => {
+        db.run('UPDATE canvases SET deleted_at = ?, updated_at = ? WHERE id = ?', [updatedAt, updatedAt, canvasId])
+        this.syncMedia(db, canvasId, readSnapshot(canvasId, room).nodes, [])
+      })
+      this.#rooms.delete(canvasId)
+      room.doc.destroy()
+      for (const wake of this.#readers.get(canvasId) ?? []) wake()
+      return meta
     }
+    if (action === 'duplicate') {
+      return this.createEntry({ title, ...(meta.projectId && { projectId: meta.projectId }) }, this.read(canvasId))
+    }
+    const name = checkedTitle(title)
+    this.#database.transaction(db => db.run('UPDATE canvases SET title = ?, updated_at = ? WHERE id = ?', [name, updatedAt, canvasId]))
+    return { ...meta, title: name, updatedAt }
+  }
+
+  private createEntry(input: { readonly title: string; readonly projectId?: ProjectId }, source?: CanvasSnapshot): CanvasMeta {
+    const title = checkedTitle(input.title)
+    const doc = createDocument()
     const projectId = input.projectId
     const id = newCanvasId()
     const timestamp = Date.now()
     try {
+      if (source) copyGraph(doc, source)
       this.#database.transaction(session => {
         session.run(
           'INSERT INTO canvases (id, title, project_id, session_id, created_at, updated_at) VALUES (?, ?, ?, NULL, ?, ?)',
           [id, title, projectId ?? null, timestamp, timestamp],
         )
+        if (source) {
+          session.run('INSERT INTO canvas_snapshots (canvas_id, state, state_vector, last_seq, created_at) VALUES (?, ?, ?, 0, ?)',
+            [id, Y.encodeStateAsUpdate(doc), Y.encodeStateVector(doc), timestamp])
+          this.syncMedia(session, id, [], readDocument(doc).nodes)
+        }
       })
     } catch (error) {
+      doc.destroy()
       throw storageError('Canvas metadata could not be created', error)
     }
-    this.#rooms.set(id, createRoom(createDocument(), 0, timestamp))
+    this.#rooms.set(id, createRoom(doc, 0, timestamp))
     return { id, title, ...(projectId === undefined ? {} : { projectId }), createdAt: timestamp, updatedAt: timestamp }
   }
 
@@ -1129,18 +1197,22 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
         ])
       }
       persistPlanChanges(session, id, planChanges)
-      const prior = nodeMedia(before, !!this.mediaStore)
-      const next = nodeMedia(after, !!this.mediaStore)
-      for (const key of new Set([...prior.keys(), ...next.keys()])) {
-        const oldId = prior.get(key)
-        const newId = next.get(key)
-        if (oldId === newId) continue
-        if (!this.mediaStore) throw invalidOperation('Canvas upload requires the media store')
-        const owner = { kind: 'canvas_node', id: `${id}:${key}`, role: 'source' }
-        if (oldId) this.mediaStore.unref(oldId, owner, session)
-        if (newId) this.mediaStore.restore(newId, owner, session)
-      }
+      this.syncMedia(session, id, before, after)
     })
+  }
+
+  private syncMedia(session: SqliteSession, id: CanvasId, before: readonly CanvasNode[], after: readonly CanvasNode[]): void {
+    const prior = nodeMedia(before, !!this.mediaStore)
+    const next = nodeMedia(after, !!this.mediaStore)
+    for (const key of new Set([...prior.keys(), ...next.keys()])) {
+      const oldId = prior.get(key)
+      const newId = next.get(key)
+      if (oldId === newId) continue
+      if (!this.mediaStore) throw invalidOperation('Canvas upload requires the media store')
+      const owner = { kind: 'canvas_node', id: `${id}:${key}`, role: 'source' }
+      if (oldId) this.mediaStore.unref(oldId, owner, session)
+      if (newId) this.mediaStore.restore(newId, owner, session)
+    }
   }
 
   private publishUpdate(id: CanvasId, room: CanvasRoom, seq: number, timestamp: number): void {
@@ -1308,6 +1380,37 @@ function supersede(history: AgentHistory): void {
   history.manager = null
   history.changes.length = 0
   history.status = 'superseded'
+}
+
+function checkedTitle(title: string): string {
+  const name = title.trim()
+  if (!name || name.length > 200) throw invalidOperation('Canvas title must contain 1 to 200 characters')
+  return name
+}
+
+function copyGraph(doc: Y.Doc, source: CanvasSnapshot): void {
+  const ids = new Map(source.nodes.map(node => [node.id, newNodeId()]))
+  const mapped = (id: NodeId) => {
+    const next = ids.get(id)
+    if (!next) throw invalidOperation('Missing node in canvas copy')
+    return next
+  }
+  for (const node of source.nodes) {
+    const { data, frame } = structuredClone(node)
+    if (frame.parentId) frame.parentId = mapped(frame.parentId)
+    if ('mediaSlots' in data) {
+      for (const items of Object.values(data.mediaSlots)) {
+        for (const item of items) {
+          if (item.source.type === 'node_output') item.source.nodeId = mapped(item.source.nodeId)
+        }
+      }
+    }
+    writeNode(doc, { ...node, id: mapped(node.id), data, frame })
+  }
+  for (const edge of source.edges) {
+    writeEdge(doc, { ...edge, id: newEdgeId(), source: mapped(edge.source), target: mapped(edge.target) })
+  }
+  validateDocument(doc)
 }
 
 function createDocument(): Y.Doc {
@@ -1484,7 +1587,12 @@ function getStoredNodeType(node: Y.Map<unknown>): unknown {
 function nodeMedia(nodes: readonly CanvasNode[], includeSlots: boolean) {
   const uploads = new Map<string, MediaObjectId>()
   for (const { id, data } of nodes) {
-    if (data.nodeType === 'local_upload' && data.media) uploads.set(id, data.media.mediaObjectId)
+    if (data.nodeType === 'local_upload' && data.media) {
+      const versions = data.uploadHistory?.versions ?? [data.media]
+      versions.forEach((version, index) => {
+        uploads.set(index === 0 ? id : `${id}:v${index + 1}`, version.mediaObjectId)
+      })
+    }
     if (includeSlots && 'mediaSlots' in data) {
       for (const items of Object.values(data.mediaSlots)) {
         for (const item of items) {

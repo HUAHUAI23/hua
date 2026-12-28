@@ -19,6 +19,8 @@
 | --- | --- | --- | --- |
 | `canvas.list` | 已有工具 | `list_canvases` | 返回可访问画布的 ID、标题、项目与当前项 |
 | `canvas.create` | 已有工具 | `create_canvas` | 用标题建空画布，返回 ID 并选中 |
+| `canvas.preview` | 纯显示状态 | — | 列表卡片展示节点数、近期图片和布局位置 |
+| `canvas.manage` | 已有工具 | `manage_canvas` | 重命名、独立复制、核对原名后软删除 |
 | `canvasLayout.ensureMainSession` | 纯显示状态 | — | 仅服务于画布面板首次发消息。助手用 `open_canvas` 选择操作画布，不创建或改绑主会话 |
 | `canvasLayout.openSessionCanvas` | 已有工具 | `list_canvases`、`create_canvas`、`open_canvas` | 普通会话打开助手当前选择的画布，没有目标时按会话主题创建并选中 |
 | `canvasLayout.generationPermission` | 本人操作 | — | 仅用户可在会话权限菜单查看和切换生成确认方式，助手不能代改 |
@@ -207,6 +209,7 @@
 | --- | --- | --- | --- | --- |
 | `list_canvases` | 画布 | 是 | `list_canvases` | 可用画布、项目和当前项 |
 | `create_canvas` | 画布 | 是 | `create_canvas` | 新建并选为操作目标的画布 |
+| `manage_canvas` | 画布 | 是 | `manage_canvas` | 重命名、创建副本或经用户确认后删除画布 |
 | `open_canvas` | 画布 | 是 | `open_canvas` | 当前会话选中的已有画布，不影响用户页面 |
 | `canvas_read` | 画布 | 是 | `read_canvas` | 画布摘要或详情，深度是同一读取的投影 |
 | `canvas_add_nodes` | 画布 | 是 | `create_nodes` | 同一事务批量建节点，返回节点 ID |

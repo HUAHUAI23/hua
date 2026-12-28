@@ -6,7 +6,7 @@ Host provider for authoritative canvas rooms. It restores each room from its lat
 
 生成节点直接选取的媒体按 `<canvasId>:<nodeId>:<slotItemId>` 保留引用，移除、撤销和重做与槽位变更在同一事务中生效。来自连线的条目沿用上游节点的引用。
 
-本地上传节点以 `<canvasId>:<nodeId>` 作为 `canvas_node` 引用的 owner ID。MED 查询项目访问权时，Host 按画布当前所属项目解析该引用，已删除或未绑定项目的画布不授予访问权。
+本地上传节点的首版以 `<canvasId>:<nodeId>` 作为 `canvas_node` 引用的 owner ID。后续版本在末尾加 `:v2`、`:v3` 等，切换版本保留各版引用，复制节点只带当前素材。MED 查询项目访问权时，Host 按画布当前所属项目解析该引用，已删除或未绑定项目的画布不授予访问权。
 
 Canvas nodes use nested Y.Maps. Prompt and text fields use Y.Text. The provider validates node and edge projections before returning them to callers.
 
@@ -53,3 +53,5 @@ CHN 计划通过 `CanvasService.insertPlan` 应用。Host 检查画布或项目�
 `canvas.edit` 的 `remove_nodes` 按节点 ID 一次删除整批选区及关联连线。Host 展开组成员，保留文档引用，并解散删空的组。整批共用当前连接的一个撤销步骤。
 
 复制快照按连接和画布隔离。粘贴与创建副本以一次用户操作重建选中节点和组，保留提示词、模型、参数与直接媒体输入，重新分配 ID，不继承连线、任务和产出；选中托管分区复制时仅捕获其内部成员，不复制分区容器本身。`canvas.edit` 的 `add`、`add_image`、`add_node`、`duplicate_nodes` 与 `paste_nodes` 传入可选 `sectionId` 时，在同一事务中通过 `insert_section_nodes` 将新建顶层节点或组归入目标托管分区并排布。移出组保留绝对坐标，最后一个成员移出时普通组解组、托管分区保留。
+
+`preview` 只返回节点数、最近三张图片的 ID 与最多 60 个布局位置。复制在同一事务中持久化独立快照和媒体引用，保留项目与文档引用，不继承主会话、历史和执行状态。

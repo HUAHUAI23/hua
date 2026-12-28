@@ -1,6 +1,6 @@
 # @hua/canvas
 
-仅 Host 从 `@hua/canvas/selection` 引入 `CanvasSelection`，管理助手会话的操作目标。主会话绑定与会话内选择互相独立，见 [CNV §3](../../../docs/modules/CNV.md#3-服务接口)。
+仅 Host 从 `@hua/canvas/selection` 引入 `CanvasSelection`，管理助手会话的操作目标。主会话绑定与会话内选择互相独立。用户消息入队时，`recordMain` 为尚无选择记录的会话补记主画布，供普通分支继承，见 [CNV §3](../../../docs/modules/CNV.md#3-服务接口)。
 
 Host Canvas Service Definition shared by the Client Remote Controller, Agent tools and canvas provider. The Host assigns each call origin and owns validation and mutation of canvas data. The Client receives snapshots and submits operations without direct Y.Doc writes.
 
@@ -46,3 +46,5 @@ CHN 应用计划依赖 `PlanCanvasService`。在 Host 接入插入能力之前�
 `createFakePlanCanvas({ id, projectId })` 提供一张内存画布，省略 `projectId` 可模拟独立画布。通过 `editNode` 模拟移动、改写提示词和注入已成功的输出，通过 `origins` 检查实际提交的计划事务。fake 不依赖 Y.Doc、持久化或任务执行器。
 
 `canvasProject(canvas, id)` 返回画布所属项目，画布已删除、不存在或未绑定项目时返回 undefined。`scopeProject(canvas, kind, id)` 把领域表中的 `(scope_kind, scope_id)` 解析到项目，供各领域向 MED 注册媒体 owner 的项目解析器。
+
+`manage` 以 ID 重命名、复制或软删除画布。删除时传入已确认的当前标题，标题已变则拒绝。

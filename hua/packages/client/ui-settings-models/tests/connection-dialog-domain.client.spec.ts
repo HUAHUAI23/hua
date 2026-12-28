@@ -112,7 +112,7 @@ describe('advanced settings', () => {
   it('marks the section only when a value differs from its default', () => {
     expect(isCustomized(draft(), offer)).toBe(false)
     expect(isCustomized(draft({ aliases: { [seedream]: ' ' } }), offer)).toBe(false)
-    for (const patch of [{ models: [seedream] }, { aliases: { [seedream]: 'x' } }, { weight: '2' }, { format: 'openai-images' }]) {
+    for (const patch of [{ name: '我的方舟' }, { models: [seedream] }, { aliases: { [seedream]: 'x' } }, { weight: '2' }, { format: 'openai-images' }]) {
       expect(isCustomized(draft(patch), offer)).toBe(true)
     }
     expect(draft().format).toBe(AUTO_FORMAT)

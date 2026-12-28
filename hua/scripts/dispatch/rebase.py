@@ -11,8 +11,8 @@ from common import STATE, gh, read, run, save
 
 
 # B0 记录进度和调整派活时直接推送的路径，不参与 PR 的构建与测试。
-PROGRESS_PATHS = ("hua/docs/STATUS.md", "hua/docs/DECISIONS.md", "hua/docs/plan-overview.json",
-                  "hua/docs/16-task-dispatch.md", "hua/scripts/dispatch/")
+PROGRESS_PATHS = ("hua/docs/STATUS.md", "hua/docs/07-backlog.md", "hua/docs/DECISIONS.md",
+                  "hua/docs/plan-overview.json", "hua/docs/16-task-dispatch.md", "hua/scripts/dispatch/")
 
 
 def record_path(pr):
