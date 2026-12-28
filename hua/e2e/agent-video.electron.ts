@@ -4,7 +4,7 @@ import { existsSync, globSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { expect, test } from 'playwright/test'
-import { captureThemes, cutShots, dropVideo, expectShotSequence, openFirstSession, useChinese } from './helpers/creation.ts'
+import { captureThemes, cutShots, dropVideo, expectShotSequence, openFirstSession, sendOrdinaryMessage, useChinese } from './helpers/creation.ts'
 import { expectDecoded, seekToMiddle } from './helpers/media.ts'
 import { withApp } from './fixtures.ts'
 import { collectInvocations, createScriptedLlmServer, resolveGenerationOutcome, type ScriptedLlmReply, type ScriptedToolCall } from './fixtures/three-shot-llm.ts'
@@ -455,8 +455,7 @@ test('普通新会话生图、修改并生成视频，全程保留对话页面',
     const { input } = await openFirstSession(page)
     const surface = page.locator('[data-canvas-surface="true"]')
     for (const [prompt, count, reply] of [[draw, 1, imageDone], [edit, 2, videoDone]] as const) {
-      await input.fill(prompt)
-      await input.press('Enter')
+      await sendOrdinaryMessage(page, prompt, 'Enter')
       for (let i = 0; i < count; ++i) {
         await app.waitForApprovalPrompt()
         await expect(surface).toHaveCount(0)
@@ -587,8 +586,7 @@ test('普通对话连续生图，重启后从结果回到画布，助手接着�
       await expect(cards().locator('figure img')).toHaveCount(count)
       await expect(page.locator('[data-canvas-surface=true]')).toHaveCount(0)
     }
-    await composer().fill(draw)
-    await composer().press('Enter')
+    await sendOrdinaryMessage(page, draw, 'Enter')
     await generated(1)
     await action('修改').click()
     await expect(composer()).toContainText('图片 1')
