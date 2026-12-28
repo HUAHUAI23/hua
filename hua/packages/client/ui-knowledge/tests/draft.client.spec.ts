@@ -46,6 +46,8 @@ describe('draft', () => {
   const missing = new Error('missing')
   let disk: Map<string, KnowledgeText>
   let writes: string[]
+  /** Host 发布新正文之后、最终核对之前运行。 */
+  let published: (() => void) | undefined
   // 与 Host 相同，版本只取决于正文。
   const versionOf = (text: string) => ('v:' + text) as KnowledgeVersion
   const put = (target: string, text: string) => { disk.set(target, { text, version: versionOf(text) }) }
@@ -61,6 +63,7 @@ describe('draft', () => {
     vi.useFakeTimers()
     disk = new Map()
     writes = []
+    published = undefined
     held = undefined
     put(path, '一\r\n二')
   })
@@ -79,9 +82,11 @@ describe('draft', () => {
       if (matched) {
         put(target, text)
         writes.push(text)
+        published?.()
       }
+      const current = disk.get(target) ?? null
       await hold('write')
-      return matched ? { status: 'saved', version: versionOf(text) } : { status: 'conflict', current: file ?? null }
+      return current?.text === text ? { status: 'saved', version: current.version } : { status: 'conflict', current }
     },
     createCopy: async (target, text) => {
       put(target, text)
@@ -272,6 +277,26 @@ describe('draft', () => {
         ? { value: '我的，又改', save: 'dirty', conflict: { current: { text: '外部' } } }
         : { value: '外部', save: 'saved' })
     }
+  })
+
+  it.each(['外部', undefined])('keeps edits through refreshes when the saved file becomes %s before the save returns', async external => {
+    const draft = create()
+    await draft.open(path)
+    draft.edit('我的')
+    published = () => {
+      if (external === undefined) disk.delete(path)
+      else put(path, external)
+    }
+    const saving = draft.flush()
+    void draft.refresh()
+    expect(await saving).toBe(false)
+    published = undefined
+    await draft.refresh()
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS)
+    expect(textOf(path)).toBe(external)
+    expect(draft.getSnapshot()).toMatchObject({ value: '我的', save: 'dirty', conflict: { current: external === undefined ? null : { text: external } } })
+    await draft.resolve('both', '知识库/副本.md')
+    expect([textOf(path), textOf('知识库/副本.md')]).toEqual([external, '我的'])
   })
 
   it('uses the content on disk that arrived while the copy was being saved', async () => {

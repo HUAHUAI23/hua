@@ -116,7 +116,9 @@ describe('saving', () => {
     disk.step = (_when, name) => { steps++; seen.add(name) }
     expect(await files.write(scope, path, '我的', opened.version)).toMatchObject({ status: 'saved' })
     expect([...seen]).toEqual(expect.arrayContaining(['open', 'mkdir', 'rename', 'link', 'unlink', ...(noLinks ? ['copyFile'] : [])]))
-    for (let target = 1; target <= steps; target++) {
+    // 最后两步是打开新正文作最终核对。打开后才替换的文件等同于保存完成后的修改，此时旧句柄指向的原文件已清理。
+    const late = write === swap ? 1 : write === writeOpened ? 2 : 0
+    for (let target = 1; target <= steps - late; target++) {
       writeFileSync(at(path), '原文')
       opener = openSync(at(path), 'r+')
       let step = 0
@@ -126,12 +128,10 @@ describe('saving', () => {
       closeSync(opener)
       expect(text(path), `step ${String(target)}`).toBe('外部')
       expect(await deleted()).toEqual([])
-      // 新正文核对完毕后才被改写的，下一次保存会发现。
-      const next = result.status === 'saved' ? await files.write(scope, path, '我的', result.version) : result
-      expect(next).toMatchObject({ status: 'conflict', current: { text: '外部' } })
+      expect(result, `step ${String(target)}`).toMatchObject({ status: 'conflict', current: { text: '外部' } })
       // 冲突后按返回的版本选择「用我的修改」。
-      if (next.status !== 'conflict' || !next.current) throw new Error('expected a conflict')
-      expect(await files.write(scope, path, '我的', next.current.version)).toMatchObject({ status: 'saved' })
+      if (result.status !== 'conflict' || !result.current) throw new Error('expected a conflict')
+      expect(await files.write(scope, path, '我的', result.current.version)).toMatchObject({ status: 'saved' })
       expect(text(path)).toBe('我的')
       expect(existsSync(at('知识库/.trash'))).toBe(false)
     }

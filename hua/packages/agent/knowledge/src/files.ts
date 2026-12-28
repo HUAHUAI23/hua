@@ -321,12 +321,13 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
       const file = await this.locate(workspace, path)
       const found = await info(file)
       if (found && !found.isFile()) throw invalidPath()
-      if (version === null) await this.add(workspace, file, wanted)
-      else {
-        const saved = await this.exclusive([file], () => this.replace(workspace, path, file, wanted, version))
-        if (saved) return saved
+      if (version === null) {
+        await this.add(workspace, file, wanted)
+        return this.outcome(file, wanted)
       }
-      return this.outcome(file, wanted)
+      // 清理完原文件再核对。发布后已被其他程序改写时返回冲突，页面保留草稿。
+      return this.exclusive([file], async () =>
+        await this.replace(workspace, path, file, wanted, version) ?? this.outcome(file, wanted))
     })
   }
 
@@ -359,7 +360,7 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
   /**
    * 替换正文。其他程序不受写锁约束，因此先移走原文件并核对，再把新文件放到空出的位置，不直接覆盖。
    * 途中退出时，原文件和新正文都留在「最近删除」。
-   * @returns 没有保存时为 undefined，由调用方读取磁盘上的正文。
+   * @returns 版本已不同时为冲突，其他情况为 undefined，由调用方核对磁盘上的正文。
    */
   private async replace(
     workspace: string, path: string, file: string, text: string, version: KnowledgeVersion,
@@ -374,11 +375,9 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
       let done = false
       try {
         if (await matches(old.file, opened.text) && await this.put(workspace, next, file, text)) {
-          const result = await this.outcome(file, text)
           // 其他程序可能早已打开原文件，移走后才写入。最后清理原文件，此前的写入都能发现。
           done = await drop(old.file, opened.text)
-          if (done) return result
-          await this.withdraw(workspace, path, file, text)
+          if (!done) await this.withdraw(workspace, path, file, text)
         }
       } finally {
         // 没有保存时放回原文件。原处又有了新文件时，页面尚未显示过的内容留在「最近删除」。
