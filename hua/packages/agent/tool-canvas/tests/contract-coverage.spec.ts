@@ -384,6 +384,13 @@ describe('contract derivation & full operation/field coverage gate', () => {
         media: { mediaObjectId: directMediaB, kind: 'image', mimeType: 'image/jpeg', name: 'new.jpg' },
       },
     })).isError).toBe(false)
+    expect((await call('canvas_update_node', {
+      nodeId: uploadId,
+      patch: { nodeType: 'local_upload', selectedUpload: 0 },
+    })).isError).toBe(false)
+    expect(ctx.canvas.read(canvasId).nodes.find(node => node.id === uploadId)?.data).toMatchObject({
+      media: { mediaObjectId: uploadMedia },
+    })
 
     expect((await call('canvas_update_node', {
       nodeId: docNodeId,
