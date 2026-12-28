@@ -228,3 +228,5 @@
 | UIR-9 | 画布空会话与普通会话用同一个输入框 [#1039](https://github.com/HUAHUAI23/hua/issues/1039) | 1.5 | UIR-3 |
 | UIR-10 | 创作主线从头走查 [#1041](https://github.com/HUAHUAI23/hua/issues/1041) | 2 | AGT-CAP-2、UIR-3、UIR-7、UIR-9 |
 | UIR-11 | 首次使用与出错场景走查 [#1042](https://github.com/HUAHUAI23/hua/issues/1042) | 2 | UIR-7、UIR-9 |
+| UIR-12 | 任何画布都能成片 [#1047](https://github.com/HUAHUAI23/hua/issues/1047) | 2.5 | UIR-10 |
+| UIR-13 | 默认工作区创建失败的处理 [#1048](https://github.com/HUAHUAI23/hua/issues/1048) | 1 | UIR-11 |
