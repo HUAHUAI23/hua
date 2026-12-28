@@ -46,7 +46,7 @@ async function setup(options: { attachFails?: boolean; cwd?: string } = {}) {
   const canvas: CanvasService = {
     canvasForSession: vi.fn(() => canvasId),
     get: vi.fn<CanvasService['get']>(id => ({ id, title: 'Canvas', ...(id === canvasId && { projectId }), createdAt: 1, updatedAt: 1 })),
-    read: vi.fn(), create: vi.fn(), list: vi.fn(), bindSession: vi.fn(), apply: vi.fn(),
+    read: vi.fn(), manage: vi.fn(), create: vi.fn(), list: vi.fn(), bindSession: vi.fn(), apply: vi.fn(),
     undo: vi.fn(), redo: vi.fn(), canUndoAgentCall: vi.fn(), undoAgentCall: vi.fn(), redoAgentCall: vi.fn(),
     fingerprint: vi.fn(), describeChanges: vi.fn(),
   }

@@ -188,3 +188,32 @@ it('returns breakdown totals by source, model, outcome, and BYOK reference cost'
     rows: [],
   })
 })
+
+it('counts delivered images and videos once across task calls, excluding inputs and duration', async () => {
+  const fixture = openTestDatabase()
+  const ctx = new Context()
+  onTestFinished(() => { fixture.cleanup() })
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  ctx.provide('huaDb', fixture.database)
+  await ctx.plugin(plugin)
+  const taskId = newGenTaskId()
+  const call = {
+    taskId, source: 'byok', modelKey: 'video', metric: 'duration_second', quantity: 8,
+    latencyMs: 10, outcome: 'succeeded',
+  } as const
+  plugin.recordUsage(ctx, { ...call, callRef: 'start', createdAt: 1 })
+  plugin.recordUsage(ctx, { ...call, callRef: 'poll', createdAt: 86_400_001 })
+  expect(ctx.huaUsage.breakdown({ daily: true }).daily).toHaveLength(2)
+  fixture.database.transaction(db => {
+    db.exec(`CREATE TABLE gen_task_resources(task_id TEXT, role TEXT, media_id TEXT);
+      CREATE TABLE media_objects(id TEXT, mime TEXT);
+      INSERT INTO media_objects VALUES ('a','image/jpeg'),('b','video/mp4');`)
+    for (const [role, media] of [['input', 'a'], ['output', 'b'], ['output', 'a']] as const) {
+      db.run('INSERT INTO gen_task_resources VALUES (?, ?, ?)', [taskId, role, media])
+    }
+  })
+  expect(ctx.huaUsage.breakdown({ daily: true, modelKey: 'video' }).daily).toMatchObject([
+    { calls: 1, images: 0, videos: 0 }, { calls: 1, images: 1, videos: 1 },
+  ])
+  expect(ctx.huaUsage.breakdown({ daily: true, to: 1000 }).daily).toMatchObject([{ images: 0, videos: 0 }])
+})

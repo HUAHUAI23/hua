@@ -184,3 +184,21 @@ export function RadioCards<Value extends string>({
     </div>
   )
 }
+
+/**
+ * Choose one of a short list of visible options with native radio keyboard navigation.
+ * @param props - Label, choices and controlled selection.
+ * @returns An inline group of mutually exclusive options.
+ */
+export function SegmentedControl<Value extends string>({
+  value, options, onChange, disabled, 'aria-label': label,
+}: Pick<SelectProps<Value>, 'value' | 'options' | 'onChange' | 'disabled' | 'aria-label'>) {
+  const name = useId()
+  return <div role="radiogroup" aria-label={label} className={css.segments}>
+    {options.map(option => <label key={option.value}>
+      <input type="radio" name={name} value={option.value} checked={value === option.value}
+        disabled={disabled || option.disabled} onChange={() => { onChange(option.value) }} />
+      <span>{option.label}</span>
+    </label>)}
+  </div>
+}

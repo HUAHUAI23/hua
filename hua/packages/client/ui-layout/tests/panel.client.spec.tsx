@@ -43,6 +43,7 @@ it.each([
     onNavigate: () => vi.fn(), onReset: () => vi.fn(),
     saveView: async () => {},
     listCanvases: async () => ({ views: [], items: [{ id, title: 'Bound', createdAt: 0, updatedAt: 0, ...(bound && { sessionId }) }] }),
+    addExample: vi.fn(), previewCanvas: vi.fn(async () => ({ count: 0, images: [], positions: [] })), manageCanvas: vi.fn(),
     createCanvas: async () => ({ id }),
     ensureMainSession: async () => ({ sessionId }),
     retain: target => runtime.sessions.retain(target, { source: 'huaCanvas', facets: { conversation: true } }),
@@ -141,6 +142,7 @@ it.each(['hua-general', 'hua-director'])('retries opening the composer and reope
     onReset: () => vi.fn(),
     saveView,
     listCanvases,
+    addExample: vi.fn(), previewCanvas: vi.fn(async () => ({ count: 0, images: [], positions: [] })), manageCanvas: vi.fn(),
     createCanvas: async () => ({ id }),
     ensureMainSession: ensure,
     retain: target => runtime.sessions.retain(target, { source: 'huaCanvas' }),
@@ -158,7 +160,10 @@ it.each(['hua-general', 'hua-director'])('retries opening the composer and reope
   runtime.slots.register({ name: 'hua.canvas.surface' }, ({ focus }) => <span>{focus?.nodeId}</span>)
   const view = runtime.renderRoot()
   await view.findByRole('alert')
-  expect(view.queryByText(/Create a canvas to begin|新建画布以开始创作/)).toBeNull()
+  for (const locale of [en, zh]) {
+    expect(view.queryByText(locale.empty)).toBeNull()
+    expect(view.queryAllByText(locale.example)).toHaveLength(0)
+  }
   fireEvent.click(view.getByRole('button', { name: /Retry|重试/ }))
   fireEvent.click(await view.findByText('Storyboard'))
   const nodeId = newNodeId()
@@ -276,6 +281,7 @@ it('expands conversation, pages older history to locate agent calls, and reports
       views: [{ canvasId, width: 360, mode: 'collapsed' }],
       items: [{ id: canvasId, title: 'Storyboard', createdAt: 0, updatedAt: 0 }],
     }),
+    addExample: vi.fn(), previewCanvas: vi.fn(async () => ({ count: 0, images: [], positions: [] })), manageCanvas: vi.fn(),
     createCanvas: async () => ({ id: canvasId }),
     ensureMainSession: async () => ({ sessionId: sourceSession }),
     retain: target => {
@@ -415,6 +421,7 @@ it('reveals nested hidden="until-found" turn and step containers before scrollin
       views: [{ canvasId, width: 360, mode: 'docked' as const }],
       items: [{ id: canvasId, title: 'Folded Storyboard', sessionId: sourceSession, createdAt: 0, updatedAt: 0 }],
     })),
+    addExample: vi.fn(), previewCanvas: vi.fn(async () => ({ count: 0, images: [], positions: [] })), manageCanvas: vi.fn(),
     createCanvas: async () => ({ id: canvasId }),
     ensureMainSession: vi.fn(async () => ({ sessionId: sourceSession })),
     retain: target => runtime.sessions.retain(target, { source: 'huaCanvas' }),
@@ -527,6 +534,7 @@ it.each([true, false])('expands a collapsed conversation and inserts references 
       views: [{ canvasId, mode: 'collapsed', width: 360 }],
       items: [{ id: canvasId, title: 'Reference Canvas', ...(bound && { sessionId }), createdAt: 0, updatedAt: 0 }],
     }),
+    addExample: vi.fn(), previewCanvas: vi.fn(async () => ({ count: 0, images: [], positions: [] })), manageCanvas: vi.fn(),
     createCanvas: async () => ({ id: canvasId }),
     ensureMainSession,
     retain: target => runtime.sessions.retain(target, { source: 'huaCanvas' }),
@@ -606,6 +614,7 @@ it.each(['floating', 'conversation'] as const)('opens legacy %s preferences side
     onReset: () => vi.fn(),
     saveView,
     listCanvases: async () => ({ views: [{ canvasId, width: 360, mode }], items: [{ id: canvasId, title: 'Demo', createdAt: 0, updatedAt: 0 }] }),
+    addExample: vi.fn(), previewCanvas: vi.fn(async () => ({ count: 0, images: [], positions: [] })), manageCanvas: vi.fn(),
     createCanvas: async () => ({ id: canvasId }),
     ensureMainSession: async () => ({ sessionId: SessionId('s-layout') }),
     retain: target => runtime.sessions.retain(target, { source: 'huaCanvas' }),

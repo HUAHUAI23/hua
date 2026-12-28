@@ -278,13 +278,13 @@ function workspace(
     },
     async openCanvas() {
       await handle.page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ }).getByRole('button', { name: /^(Canvas|画布)$/ }).click()
-      await handle.page.getByRole('button', { name: /^(New canvas|新建画布)$/ }).click()
+      await handle.page.getByRole('list').getByRole('button', { name: /^(New canvas|新建画布)$/ }).click()
       await expect(handle.page.getByRole('heading', { name: /Untitled canvas|未命名画布/ })).toBeVisible()
       await waitForEditorLayout(handle.page)
     },
     async reopenCanvas(title: RegExp = /Untitled canvas 1|未命名画布 1/) {
       await handle.page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ }).getByRole('button', { name: /^(Canvas|画布)$/ }).click()
-      await handle.page.getByRole('button', { name: title }).click()
+      await handle.page.getByRole('list').getByTitle(title).click()
       await expect(handle.page.getByRole('heading', { name: title })).toBeVisible()
       await waitForEditorLayout(handle.page)
     },

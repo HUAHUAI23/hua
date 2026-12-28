@@ -62,8 +62,8 @@ export function registerAccountTools(ctx: Context): void {
   ctx.inject(['huaUsage'], scope => {
     scope.huaTools.register(defineHuaTool({
       name: 'read_usage', hua: read, output,
-      description: '按时间、模型和来源汇总本机调用、用量与分币种参考费用。云端实际扣额查 list_transactions。',
-      parameters: { ...time, modelKey: { type: 'string' }, source: { type: 'string', enum: ['byok', 'cloud'] } },
+      description: '按时间、模型和来源汇总本机调用、用量与分币种参考费用。daily 为 true 时包含每日调用与图片、视频产出。云端实际扣额查 list_transactions。',
+      parameters: { ...time, daily: { type: 'boolean' }, modelKey: { type: 'string' }, source: { type: 'string', enum: ['byok', 'cloud'] } },
       execute(args, exec) {
         return query(exec.signal, () => {
           if ((args.from ?? 0) < 0 || (args.to ?? Infinity) < (args.from ?? 0) || args.modelKey === '') {

@@ -250,6 +250,8 @@ function registerCanvas(ctx: Context): void {
       listeners.add(refresh)
       return () => { listeners.delete(refresh) }
     },
+    previewCanvas: canvasId => ctx.remote.canvas.preview({ canvasId }).then(unwrap),
+    manageCanvas: input => ctx.remote.canvas.manage(input).then(unwrap),
     listCanvases: async () => {
       await pending
       return ctx.remote.canvas.list().then(unwrap)
@@ -258,6 +260,9 @@ function registerCanvas(ctx: Context): void {
       const saved = pending.then(async () => { unwrap(await ctx.remote.canvas.saveView(view)) })
       pending = saved.catch(() => { /* The panel reports the failed write and allows retry. */ })
       return saved
+    },
+    addExample: async (canvasId, text) => {
+      unwrap(await ctx.remote.canvas.edit({ canvasId }, { op: 'add', title: ctx.locale.bind(NS)('example'), text }))
     },
     createCanvas: (title) => ctx.remote.canvas.create({ title }).then(unwrap),
     ensureMainSession: canvasId => ctx.remote.canvasLayout.ensureMainSession({ canvasId, draft: true }).then(unwrap),
