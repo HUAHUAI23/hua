@@ -76,7 +76,7 @@ test('侧栏保留创作入口，亮暗主题下会话可收起并从图标栏�
     }
     await expect(page.locator('[data-sidebar-workspace-header]')).toContainText('最近会话')
     await expect(page.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: /^(?!从侧边栏取消固定)/ }))
-      .toHaveText(['画布', '文字创作', '资产', '插件', '自动化任务', '更多'])
+      .toHaveText(['画布', '文字创作', '资产', '知识库', '插件', '自动化任务', '更多'])
     await expect(page.locator('[data-side="sidebar"]')).toHaveCSS('left', '204px')
     await page.locator('[data-sidebar-toggle]').click()
     await expect(button('账号')).toHaveText('')
