@@ -453,6 +453,21 @@ describe('composer focus handoff', () => {
     expect(document.activeElement).toBe(mobile ? view.container.querySelector('[data-composer-card]') : textarea)
   })
 
+  it('does not restore composer focus while a dialog has no focused control', async () => {
+    const { shell, textarea, sink } = bench()
+    writeDraft(shell, 'draft text')
+    const pending = Promise.withResolvers<SubmitOutcome>()
+    sink.mockReturnValueOnce(pending.promise)
+    fireEvent.keyDown(textarea, { key: 'Enter' })
+    expect(textarea.getAttribute('contenteditable')).toBe('false')
+    const dialog = render(<uiPrimitives.Modal open title="Settings" closeLabel="Close" onClose={vi.fn()} />)
+    dialog.getByRole('button', { name: 'Close' }).blur()
+    expect(document.activeElement).toBe(document.body)
+    await act(async () => { pending.resolve({ kind: 'success' }) })
+    expect(textarea.getAttribute('contenteditable')).toBe('true')
+    expect(document.activeElement).toBe(document.body)
+  })
+
   it('leaves the keyboard with a control the user moved to while a message was sending', async () => {
     const { shell, textarea, sink } = bench()
     const other = document.createElement('button')
@@ -1738,6 +1753,15 @@ describe('running and lock semantics', () => {
     // carries the newlines.
     expect(textarea.textContent).toBe('line'.repeat(40))
     expect(bench({ draft: 'a\nb' }).shell.snapshot.draft).toBe('a\nb')
+  })
+
+  it('keeps focus in an open dialog when the session changes behind it', () => {
+    const { view, props } = bench()
+    const dialog = render(<uiPrimitives.Modal open title="Settings" closeLabel="Close" onClose={vi.fn()} />)
+    const close = dialog.getByRole('button', { name: 'Close' })
+    expect(document.activeElement).toBe(close)
+    view.rerender(<InputBar {...props} sessionId={'s2' as SessionId} />)
+    expect(document.activeElement).toBe(close)
   })
 
   it('a session switch refocuses the editable surface with preventScroll', () => {
