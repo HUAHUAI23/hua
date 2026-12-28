@@ -163,7 +163,10 @@ test('上传素材替换两次后切回旧版，撤销与重启保留连线和�
       await (await picker).setFiles({ name: 'harbour.png', mimeType: 'image/png', buffer: Buffer.from(source, 'base64') })
       await expect(upload.locator('[data-node-version]')).toHaveText('v' + String(index + 2))
       await expect(upload).toHaveAttribute('data-id', id!)
-      await expect(stale).toHaveText(/Media updated|素材已更新/)
+      const updated = /^(Media updated|素材已更新)$/
+      await expect(stale).toHaveText(updated)
+      await expect(stale).toHaveAttribute('title', updated)
+      await expect(video.getByTestId('node-stale-reason')).toHaveText(updated)
       mediaIds.push(await activeMedia())
     }
     await clearSelection(page)

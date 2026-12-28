@@ -51,6 +51,8 @@ fake.settleNode(run.id, nodeId, { status: 'succeeded', genTaskId: taskId })
 
 有选定输出时仅取选定项，否则展开最新成功版本的全部媒体。可选输入缺失时跳过，必填项缺失报 `HUA_FLOW_NO_OUTPUT`。按 `ctx.generation.spec(model)` 检查角色支持和展开后的输入数与参考数，分别报 `HUA_FLOW_INPUT_UNSUPPORTED` 或 `HUA_FLOW_INPUT_LIMIT`。
 
+Host 比较上次成功时和当前整条上游链的输入。状态里的 `staleReason` 优先标明已换素材的上传节点（`upload`），其次是直接接续的视频换版（`continuation`），其他输入变化标为 `upstream`。原因变化时也会通知订阅方。恢复原输入后清除过期状态，不触发生成。
+
 视频节点有 `continuation` 入边时，`resolveNodeMediaInputs` 返回 Promise。首帧计入图片总数，模型必须支持 `supportsFirstFrame`。接续只取上游选定的视频，未选定时取最新成功版本的第一个视频。没有有效视频时报 `HUA_FLOW_NO_OUTPUT`。Host 通过 `mediaDerive` 抽取尾帧，把 PNG 导入 `mediaStore`，将图片 ID 作为 `first_frame` 交给任务服务。派生或导入失败时，运行成员记录 `HUA_FLOW_TAIL_FRAME_FAILED`，不提交生成任务。
 
 ## 订阅运行状态

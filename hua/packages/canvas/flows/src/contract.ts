@@ -72,6 +72,9 @@ export interface FlowRun {
   readonly settledAt?: number
 }
 
+/** Input change since the last successful generation, prioritizing uploads over a direct continuation. */
+export type NodeStaleReason = 'upload' | 'continuation' | 'upstream'
+
 /** One member's state for the task idempotency key `<runId>:<nodeId>`. */
 export interface NodeRunState {
   readonly runId: FlowRunId
@@ -79,6 +82,7 @@ export interface NodeRunState {
   readonly status: NodeRunStatus
   /** Live freshness of the node's last success, independent of this attempt's execution status. */
   readonly stale?: boolean
+  readonly staleReason?: NodeStaleReason
   readonly genTaskId?: GenTaskId
   readonly errorCode?: FlowErrorCode
   /** Safe diagnostic summary without provider payloads or credentials. */

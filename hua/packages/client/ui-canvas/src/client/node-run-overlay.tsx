@@ -25,9 +25,8 @@ export interface NodeRunOverlayProps extends RunPricing {
   readonly t: CanvasTranslate
   readonly flows?: CanvasFlowActions | undefined
   readonly runStateSync?: RunStateSyncStatus | undefined
-  readonly hasUploadInput?: boolean | undefined
   readonly hasDownstream?: boolean | undefined
-  /** Title of the continued video when it is the only upstream that can have changed. */
+  /** Title of the video supplying this shot's opening frame. */
   readonly continuedTitle?: string | undefined
 }
 
@@ -112,11 +111,14 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
   flows,
   runStateSync = 'ready',
   hasDownstream = false,
-  hasUploadInput,
   continuedTitle,
   nodes, edges, ...pricing
 }: NodeRunOverlayProps) {
-  const staleText = continuedTitle ? t('continuationStale', { node: continuedTitle }) : t('staleUpstreamUpdated')
+  const uploadUpdated = runtime?.staleReason === 'upload'
+  const staleText = uploadUpdated ? t('uploadUpdated')
+    : runtime?.staleReason === 'continuation' && continuedTitle
+      ? t('continuationStale', { node: continuedTitle })
+      : t('staleUpstreamUpdated')
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [confirmMode, setConfirmMode] = useState<'single' | 'downstream'>('single')
   const [retrying, setRetrying] = useState(false)
@@ -349,7 +351,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
             title={staleText}
           >
             <span className={css.staleBadgeDot} aria-hidden="true" />
-            <span>{t(hasUploadInput ? 'uploadUpdated' : 'staleBadge')}</span>
+            <span>{uploadUpdated ? staleText : t('staleBadge')}</span>
           </span>
         )}
       </div>

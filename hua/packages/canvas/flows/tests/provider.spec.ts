@@ -25,6 +25,11 @@ async function setup(mediaView: NodeMediaView = { versions: [] }, kind: 'image' 
     cleanup()
   })
   ctx.provide('huaDb', database)
+  const importStream = vi.fn()
+  ctx.provide('mediaStore', {
+    importStream, restore: vi.fn(), unref: vi.fn(),
+    registerOwnerKind: () => () => {}, registerOwnerScope: () => () => {},
+  })
   canvas.apply(ctx, canvas.Config({}))
   const canvasId = ctx.canvas.create({ title: 'Test' }).id
   const nodeId = newNodeId()
@@ -44,9 +49,7 @@ async function setup(mediaView: NodeMediaView = { versions: [] }, kind: 'image' 
   const capabilities = { outputKind: kind, maxInputImages: 4, supportsFirstFrame: true, supportsReferenceImages: true }
   ctx.provide('generation', { spec: () => ({ kind, capabilities }) })
   const derive = vi.fn<(...args: Parameters<typeof ctx.mediaDerive.derive>) => Promise<{ bytes: Buffer }>>()
-  const importStream = vi.fn()
   ctx.provide('mediaDerive', { derive })
-  ctx.provide('mediaStore', { importStream })
   const tasks = new Map<GenTaskId, GenTask>()
   const create = vi.fn((request: Parameters<GenTasks['create']>[0]): GenTask => {
     const task: GenTask = {
@@ -796,6 +799,70 @@ it('cancels a pending tail frame and ignores a late result before task creation'
   expect(submitted()).toEqual(['A'])
 })
 
+function connectUpload({ ctx, canvasId, id, nodeType }: Awaited<ReturnType<typeof setupGroup>>) {
+  const upload = newNodeId()
+  const media = { mediaObjectId: newMediaObjectId(), kind: 'image' as const, mimeType: 'image/png' }
+  ctx.canvasYjs.transact(canvasId, origin, [{
+    kind: 'write_node', node: {
+      id: upload, createdBy: 'person', frame: { position: { x: 0, y: 0 } },
+      data: { nodeType: 'local_upload', title: 'A', media },
+    },
+  }])
+  ctx.canvas.apply(canvasId, [{ op: 'connect', edge: {
+    kind: 'media', source: upload, target: id('B'), targetSlot: nodeType === 'video_generation' ? 'firstFrame' : 'inputImages',
+  } }], origin)
+  return {
+    replace: () => ctx.canvas.apply(canvasId, [{
+      op: 'update_node', nodeId: upload, patch: { nodeType: 'local_upload', media: { ...media, mediaObjectId: newMediaObjectId() } },
+    }], origin),
+    restore: () => ctx.canvas.apply(canvasId, [{
+      op: 'update_node', nodeId: upload, patch: { nodeType: 'local_upload', selectedUpload: 0 },
+    }], origin),
+  }
+}
+
+it('reports a changed upload through an unchanged continuation and clears both shots without running', async () => {
+  const fixture = await setupGroup(['B', 'C'], [['B', 'C']], 2, 'video')
+  const { runGroup, succeed, task, derive, importStream, events, submitted } = fixture
+  const upload = connectUpload(fixture)
+  derive.mockResolvedValue({ bytes: Buffer.from('tail') })
+  importStream.mockResolvedValue({ id: newMediaObjectId() })
+  runGroup()
+  succeed('B')
+  await vi.waitFor(() => { expect(task('C')).toBeDefined() })
+  succeed('C')
+  events.length = 0
+  upload.replace()
+  await vi.waitFor(() => { expect(events[0]?.nodes.map(node => node.staleReason)).toEqual(['upload', 'upload']) })
+  upload.restore()
+  await vi.waitFor(() => { expect(events[1]?.nodes.map(node => node.stale)).toEqual([false, false]) })
+  expect(submitted()).toEqual(['B', 'C'])
+  expect(derive).toHaveBeenCalledTimes(1)
+})
+
+it('updates the reason while a mixed input stays stale and clears it after both selections are restored', async () => {
+  const fixture = await setupGroup(['G', 'B'], [['G', 'B']])
+  const { ctx, canvasId, id, runGroup, task, settle, succeed, events, submitted } = fixture
+  const upload = connectUpload(fixture)
+  runGroup()
+  const taskId = task('G').id
+  settle(taskId, 'succeeded', [newMediaObjectId(), newMediaObjectId()].map((mediaId, ordinal) => ({
+    ordinal, mediaId, role: 'output', slot: 'main',
+  })))
+  succeed('B')
+  events.length = 0
+  ctx.flows.selectOutput(canvasId, id('G'), { taskId, index: 1 }, origin)
+  expect(events[0]?.nodes[1]).toMatchObject({ stale: true, staleReason: 'upstream' })
+  upload.replace()
+  await vi.waitFor(() => { expect(events[1]?.nodes[1]?.staleReason).toBe('upload') })
+  upload.restore()
+  await vi.waitFor(() => { expect(events[2]?.nodes[1]?.staleReason).toBe('upstream') })
+  ctx.flows.selectOutput(canvasId, id('G'), null, origin)
+  expect(events[3]?.nodes[1]?.stale).toBe(false)
+  expect(events[3]?.nodes[1]?.staleReason).toBeUndefined()
+  expect(submitted()).toEqual(['G', 'B'])
+})
+
 it('propagates media changes once per run, clears on reselection and retains the baseline on failed retry', async () => {
   const { ctx, canvasId, id, task, settle, succeed, runGroup, events } =
     await setupGroup(['A', 'B', 'C', 'D'], [['A', 'B'], ['B', 'C']])
@@ -917,7 +984,7 @@ it('compares continuation videos captured before derivation and reports the pers
   select(1)
   await vi.waitFor(() => { expect(task('C')).toBeDefined() })
   succeed('C')
-  expect(ctx.flows.status(run.id).nodes[2]).toMatchObject({ status: 'succeeded', stale: true })
+  expect(ctx.flows.status(run.id).nodes[2]).toMatchObject({ status: 'succeeded', stale: true, staleReason: 'continuation' })
   expect((await facts.changes(sessionId, before)).changes).toEqual([{
     seq: before + 1, nodeId: id('B'), origin, kind: 'output_selected', field: 'mediaView',
     summary: `Task ${taskId}, output 2`,

@@ -687,6 +687,7 @@ export function Surface({
           runId: update.runId,
           status: update.status,
           ...(update.stale !== undefined ? { stale: update.stale } : {}),
+          ...(update.staleReason && { staleReason: update.staleReason }),
           ...(update.createdAt !== undefined ? { createdAt: update.createdAt } : {}),
           ...(update.updatedAt !== undefined ? { updatedAt: update.updatedAt } : {}),
           ...(update.error !== undefined ? { error: update.error } : {}),

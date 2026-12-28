@@ -12,6 +12,7 @@ import type {
   CanvasFlowActions,
   CanvasGroupRunProgress,
   CanvasNodeRunStatus,
+  CanvasNodeRunStateUpdate,
   GenerationModelOption,
   ModelParamJsonValue,
   ModelParamValidationResult,
@@ -42,6 +43,7 @@ export interface CanvasNodeRuntimeState {
   runId?: string
   status?: CanvasNodeRunStatus
   stale?: boolean
+  staleReason?: CanvasNodeRunStateUpdate['staleReason']
   createdAt?: number
   updatedAt?: number
   uploadingMedia?: boolean

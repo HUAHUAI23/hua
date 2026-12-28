@@ -232,6 +232,7 @@ function projectNodeRunState(
     runId: state.runId,
     status,
     ...(state.stale !== undefined ? { stale: state.stale } : {}),
+    ...(state.staleReason && { staleReason: state.staleReason }),
     createdAt: state.createdAt,
     updatedAt,
     ...(task?.cloudDisplay && { cloudDisplay: task.cloudDisplay }),

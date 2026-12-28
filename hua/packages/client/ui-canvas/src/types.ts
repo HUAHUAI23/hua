@@ -248,6 +248,7 @@ export interface CanvasNodeRunStateUpdate {
   readonly runId: string
   readonly status: CanvasNodeRunStatus
   readonly stale?: boolean
+  readonly staleReason?: import('@hua/flows').NodeStaleReason
   readonly createdAt?: number
   readonly updatedAt?: number
   readonly error?: string

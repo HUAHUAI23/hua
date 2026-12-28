@@ -464,12 +464,11 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
       flows={ctx.flows}
       runStateSync={ctx.runStateSync}
       hasDownstream={hasDownstream}
-      hasUploadInput={isStale && slotSourceIds.some(id => ctx.mirror.getNode(id)?.data.nodeType === 'local_upload')}
       billing={ctx.billing}
       quoteNode={ctx.quoteNode}
       nodes={allNodes}
       edges={allEdges}
-      {...(continuationPreview && slotSourceIds.length === 1 ? { continuedTitle: continuationPreview.sourceTitle } : {})}
+      continuedTitle={continuationPreview?.sourceTitle}
     />
   ) : null
 
