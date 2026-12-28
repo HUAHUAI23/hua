@@ -20,7 +20,7 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ animations: 'disabled', path: test.info().outputPath(name + '.png') })
 }
 
-test('没有账号或密钥时从草稿设置两类模型，连接恢复后选模型并发送原草稿', async () => {
+test('没有账号或密钥时从草稿设置两类模型，首次连接后直接发送原草稿，手选模型失效时暂停发送', async () => {
   test.setTimeout(150_000)
   const prompt = '给雨后的山茶花写一段旁白'
   const answer = '雨停了，山茶花瓣上还留着一滴水。'
@@ -34,7 +34,7 @@ test('没有账号或密钥时从草稿设置两类模型，连接恢复后选�
       request.on('end', () => {
         chats.push(body)
         const chunk = {
-          id: 'first-use', object: 'chat.completion.chunk', created: 1, model: 'gpt-4o',
+          id: 'first-use', object: 'chat.completion.chunk', created: 1, model: 'chat-latest',
           choices: [{ index: 0, delta: { role: 'assistant', content: answer }, finish_reason: 'stop' }],
         }
         response.writeHead(200, { 'Content-Type': 'text/event-stream' })
@@ -122,15 +122,10 @@ test('没有账号或密钥时从草稿设置两类模型，连接恢复后选�
       await shot(page, 'generation')
       await button('返回').click()
       await expect(draft).toHaveText(prompt)
-      await expect(page.getByText('请在下方选择可用模型后再发送')).toBeVisible()
-      await expect(button('发送消息')).toBeDisabled()
-      await draft.press('Enter')
-      await expect(draft).toHaveText(prompt)
-      await shot(page, 'draft')
-      await button('请选择模型').click()
-      await page.getByRole('menuitemradio', { name: /^GPT-4o$/iu }).click()
+      const initialModel = button('选择模型，当前 Chat Latest')
+      await expect(initialModel).toBeVisible()
       await expect(button('发送消息')).toBeEnabled()
-      await expect(draft).toHaveText(prompt)
+      await shot(page, 'draft')
       expect(chats).toHaveLength(0)
       await button('发送消息').click()
       const conversation = page.getByLabel('对话', { exact: true })
@@ -140,12 +135,40 @@ test('没有账号或密钥时从草稿设置两类模型，连接恢复后选�
           model: string
           messages: { role: string; content: string | { text?: string }[] }[]
         }
-        return model === 'gpt-4o' && messages.some(({ role, content }) => role === 'user'
+        return model === 'chat-latest' && messages.some(({ role, content }) => role === 'user'
           && (typeof content === 'string' ? content === prompt : content.some(part => part.text === prompt)))
       })
       expect(delivered).toBe(true)
       await expect(page.getByText(/no adapter registered|NO_ADAPTER/iu)).toHaveCount(0)
       await shot(page, 'sent')
+
+      await initialModel.click()
+      await page.getByRole('menuitem', { name: /^模型/u }).click()
+      await page.getByRole('menuitemradio', { name: /^GPT-4o$/iu }).click()
+      await expect(button('选择模型，当前 GPT-4o')).toBeVisible()
+      const followUp = '把旁白缩成一句话'
+      await draft.fill(followUp)
+      await button('设置').click()
+      await button('助手模型').click()
+      await button('管理连接').click()
+      const edit = page.getByRole('dialog', { name: '编辑连接' })
+      await edit.getByRole('button', { name: '高级设置' }).click()
+      await edit.getByRole('button', { name: /^可用模型/u }).click()
+      await page.getByRole('menuitem', { name: 'Chat Latest', exact: true }).click()
+      await page.keyboard.press('Escape')
+      await expect(edit.getByRole('button', { name: /^可用模型/u })).toContainText('Chat Latest')
+      await button('保存连接').click()
+      await closeConnectionResult(edit)
+      await button('返回').click()
+      await expect(page.getByText('请在下方选择可用模型后再发送')).toBeVisible()
+      await expect(button('请选择模型')).toBeVisible()
+      await expect(button('发送消息')).toBeDisabled()
+      const before = chats.length
+      await draft.press('Enter')
+      await expect(draft).toHaveText(followUp)
+      await shot(page, 'reselect')
+      expect(chats).toHaveLength(before)
+      await expect(page.getByText(/no adapter registered|NO_ADAPTER/iu)).toHaveCount(0)
     }, { models: 'product', imageConnection: false })
   } finally {
     await new Promise<void>(resolve => {

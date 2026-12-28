@@ -1,10 +1,11 @@
 /** 对话与画布共用 Host 推送的来源和账号摘要，切换只通过设置中的用户操作完成。 */
-import { useLayoutEffect, useSyncExternalStore, type ComponentType } from 'react'
+import { useEffect, useLayoutEffect, useSyncExternalStore, type ComponentType } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ComposerBlock } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ModelDirectory } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type {} from '@hua/ui-account/client'
 import type { CapabilitySource } from './connection-health-domain.ts'
+import type { ConnectionTests } from './connection-tests.ts'
 import type { ModelsSettingsLocaleKey } from './locales.ts'
 import styles from './settings-models.module.css'
 
@@ -46,19 +47,33 @@ function SourceMenu({ billing, t, dismiss }: ChatProps & { dismiss: () => void }
 
 type Block = (block: ComposerBlock) => () => void
 
-function ChatDock({ directory, ...props }: ChatProps & { directory: ModelDirectory['store']; block: Block }) {
-  const { status, groups, failures, routable } = useSyncExternalStore(fn => directory.subscribe(fn), () => directory.getSnapshot())
-  const hasModels = groups.some(group => group.models.length > 0)
-  const empty = status === 'ready' && failures.length === 0 && !hasModels
-  return <ChatBilling {...props} empty={empty} needsSelection={hasModels && routable === false} />
+interface DockActions {
+  block: Block
+  selectInitial: (provider: string) => void
 }
 
-function ChatBilling({ billing, t, block, empty, needsSelection }: ChatProps & {
-  block?: Block; empty?: boolean; needsSelection?: boolean
+function ChatDock({ directory, tests, ...props }: ChatProps & DockActions & {
+  directory: ModelDirectory['store']; tests: ConnectionTests
+}) {
+  const { status, groups, failures, routable } = useSyncExternalStore(fn => directory.subscribe(fn), () => directory.getSnapshot())
+  const results = useSyncExternalStore(tests.subscribe, tests.getSnapshot)
+  const verified = Object.entries(results).findLast(([id, result]) => result.status === 'success'
+    && groups.some(group => group.id === `hua-${id}` && group.models.length > 0))
+  const initialProvider = verified && status === 'ready' ? `hua-${verified[0]}` : undefined
+  const hasModels = groups.some(group => group.models.length > 0)
+  const empty = status === 'ready' && failures.length === 0 && !hasModels
+  return <ChatBilling {...props} empty={empty} initialProvider={initialProvider} needsSelection={hasModels && routable === false} />
+}
+
+function ChatBilling({ billing, t, block, empty, initialProvider, needsSelection, selectInitial }: ChatProps & Partial<DockActions> & {
+  empty?: boolean; initialProvider?: string | undefined; needsSelection?: boolean
 }) {
   const { cloud, sources: { llm }, failed } = useSyncExternalStore(billing.subscribe, billing.get)
   const pending = !llm && !failed
   const selectModel = !failed && llm === 'byok' && needsSelection
+  useEffect(() => {
+    if (selectModel && initialProvider) selectInitial?.(initialProvider)
+  }, [selectModel, initialProvider, selectInitial])
   let reason: string | undefined
   if (failed) reason = t('loadError')
   else if (pending) reason = t('sourceLoading')
@@ -92,8 +107,9 @@ function ChatBilling({ billing, t, block, empty, needsSelection }: ChatProps & {
 /**
  * 注册来源订阅、模型菜单和发送前的额度提示。
  * @param ctx - 已装配连接与账号摘要的客户端。
+ * @param tests - 设置页中各连接最近一次验证的结果。
  */
-export function registerBilling(ctx: Context): void {
+export function registerBilling(ctx: Context, tests: ConnectionTests): void {
   const t = ctx.locale.bind('settings.huaModels') as Translate
   let current: BillingView = { sources: {}, cloud: ctx.huaCloudStatus.get(), failed: false }
   const listeners = new Set<() => void>()
@@ -135,10 +151,21 @@ export function registerBilling(ctx: Context): void {
     name: 'conversation.input.model.options', id: 'hua-model-source', order: 5, inject: () => ({ billing, t }),
   }, SourceMenu))
   ctx.inject(['conversation', 'modelDirectories'], scope => {
+    // A successful select can settle before the Session projection publishes the choice.
+    const attempted = new WeakMap<ModelDirectory, string>()
     scope.slots.inject('conversation.input.dock', () => scope.slots.register({
       name: 'conversation.input.dock', id: 'hua-chat-billing', order: 90,
       inject: sessionId => ({
-        billing, t, directory: scope.modelDirectories.directoryFor(sessionId).store,
+        billing, t, tests, directory: scope.modelDirectories.directoryFor(sessionId).store,
+        selectInitial(provider: string) {
+          const directory = scope.modelDirectories.directoryFor(sessionId)
+          const state = directory.store.getSnapshot()
+          if (!directory.usingDefault || state.status !== 'ready' || state.routable !== false || state.pending) return
+          const model = state.groups.find(group => group.id === provider)?.models[0]
+          if (!model || attempted.get(directory) === provider) return
+          attempted.set(directory, provider)
+          void directory.select({ provider, model: model.id })
+        },
         block(owned: ComposerBlock) {
           const { blocks } = scope.conversation
           const store = blocks.storeFor(sessionId)
