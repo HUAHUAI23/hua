@@ -35,6 +35,8 @@ function driver({ page }: App, model: ReturnType<typeof scriptedModel>) {
   return {
     input,
     async newSession() {
+      // 首次启动会在默认工作区建一个空会话；在它出现前点击会取消创建，停在「选择工作区」。
+      await expect(page.locator('[data-row-key^="session:"]').first()).toBeVisible()
       await page.getByRole('button', { name: 'New session', exact: true }).last().click()
       await expect(page.getByText('Into the Unknown', { exact: true })).toBeVisible()
     },
