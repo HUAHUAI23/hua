@@ -375,6 +375,7 @@ export function CanvasHome(props: Props) {
     !!directory.currentProjectId && canvas.projectId === directory.currentProjectId)
   const [views, setViews] = useState<readonly CanvasView[]>([])
   const [loading, setLoading] = useState(true)
+  const [creating, setCreating] = useState(false)
   const [failure, setFailure] = useState<'createError' | 'exampleError' | 'error' | null>(null)
   const [activeId, setActiveId] = useState<CanvasId | null>(null)
   const [focus, setFocus] = useState<CanvasFocus>()
@@ -418,13 +419,11 @@ export function CanvasHome(props: Props) {
   }, [])
 
   const createCanvas = useCallback(async (example?: { title: string; text: string }): Promise<void> => {
-    setLoading(true)
     setFailure(null)
     let created
     try {
       created = await actions.createCanvas(example?.title ?? t('title') + ' ' + String(canvases.length + 1))
     } catch {
-      setLoading(false)
       setFailure('createError')
       return
     }
@@ -432,7 +431,6 @@ export function CanvasHome(props: Props) {
       try {
         await actions.addExample(created.id, example.text)
       } catch {
-        setLoading(false)
         setFailure('exampleError')
         return
       }
@@ -441,10 +439,13 @@ export function CanvasHome(props: Props) {
     setFocus(undefined)
     setActiveId(created.id)
   }, [actions, canvases.length, reload, t])
-  const create = useCallback((example?: { title: string; text: string }) => { void createCanvas(example) }, [createCanvas])
+  const create = useCallback((example?: { title: string; text: string }) => {
+    setCreating(true)
+    void createCanvas(example).finally(() => { setCreating(false) })
+  }, [createCanvas])
 
   if (activeCanvas === null) return <main className={css.home}>
-    <CanvasGallery items={visible} workspaces={all ? directory?.workspaces : undefined} t={t} actions={actions} ready={!loading && failure !== 'error' && (!directory?.workspaces || !!directory.currentProjectId)}
+    <CanvasGallery items={visible} workspaces={all ? directory?.workspaces : undefined} t={t} actions={actions} creating={creating} ready={!creating && !loading && failure !== 'error' && (!directory?.workspaces || !!directory.currentProjectId)}
       open={open} reload={refresh} create={create}>
       {directory?.workspaces && <div>
         <Select aria-label={t('workspaceFilter')} value={all ? 'all' : 'current'}

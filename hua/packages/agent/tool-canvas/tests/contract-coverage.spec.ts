@@ -845,6 +845,31 @@ it('binds generation prompts before applying a batch or patch and rejects ambigu
 })
 
 describe('会话操作画布', () => {
+  it('create_canvas 等工作区登记后按当前会话归属创建并选中一张画布', async () => {
+    const { ctx, call, agent } = await createCanvasToolHost('workspace-starting', false)
+    const ready = Promise.withResolvers<undefined>()
+    const started = Promise.withResolvers<undefined>()
+    let registered = false
+    const workspace = { id: 'first', title: '默认', path: '/default-workspace', createdAt: '1', sessionIds: [agent.session.id] }
+    ctx.provide('workspaceRegistry', { list: () => registered ? [workspace] : [] })
+    ctx.provide('workspaceController', {
+      async initializeDefault() {
+        started.resolve(undefined)
+        await ready.promise
+        registered = true
+      },
+    })
+    const creation = call('create_canvas', { title: '启动时创建' })
+    await Promise.race([started.promise, creation])
+    expect(ctx.canvas.list()).toHaveLength(1)
+    ready.resolve(undefined)
+    const result = await creation
+    const projectId = ctx.canvas.projectForSession?.(agent.session.id)
+    expect(projectId).toBeDefined()
+    expect(result).toMatchObject({ value: { title: '启动时创建', current: true, projectId } })
+    expect(ctx.canvas.list()).toHaveLength(2)
+  })
+
   it('默认列工作区，全部只列元数据，不能打开别的工作区的画布', async () => {
     const { ctx, call } = await createCanvasToolHost('workspace-directory', false)
     const projectId = newProjectId()

@@ -19,7 +19,7 @@ import type { CanvasManagement, AgentCallId, ApplyResult, CanvasChange, CanvasOp
 import type { AgentUndoStatus, CanvasMeta } from '@hua/canvas/types'
 import type { InsertPlanInput, InsertPlanResult, PlanOrigin } from '@hua/canvas'
 import type { CanvasPreview, CanvasTarget, CanvasAddLeaf, CanvasAddNode, CanvasEdit, CanvasDelta, CanvasFrame, CanvasAck, CanvasCreateRequest, CanvasView, CanvasListValue } from './types.ts'
-import { CanvasError, canvasProject, groupDisplayPositions } from '@hua/canvas'
+import { CanvasError, canvasProject, groupDisplayPositions, prepareCanvasWorkspace } from '@hua/canvas'
 import {
   CanvasEdgeSchema, CanvasIdSchema, CanvasNodeSchema, CanvasSectionSchema, DocumentIdSchema, ModelKeySchema, NodeIdSchema, ProjectIdSchema,
 } from '@hua/contracts'
@@ -527,6 +527,7 @@ export class CanvasRemoteController extends TypertRemoteService {
   @Remote('create')
   async create(input: CanvasCreateRequest): Promise<CanvasMeta> {
     const { title, sessionId } = input
+    await prepareCanvasWorkspace(this.ctx, this.ctx.invocation?.signal ?? new AbortController().signal)
     if (sessionId === undefined) return this.ctx.canvas.create({ title })
     const projectId = await this.currentProject(sessionId, this.ctx.canvas.workspaces?.() ?? [])
     if (!projectId) throw invalidOperation('请先切换到工作区内的对话。')

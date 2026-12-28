@@ -3165,6 +3165,10 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+    devDependencies:
+      '@deepseek-ai/dsh-api-workspace-controller':
+        specifier: workspace:*
+        version: link:../../../../packages/api/workspace-controller
 
   hua/packages/canvas/canvas-yjs:
     dependencies:

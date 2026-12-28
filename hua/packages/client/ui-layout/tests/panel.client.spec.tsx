@@ -11,6 +11,41 @@ import { registerPane } from '../src/client/index.ts'
 import { CanvasHome, CanvasTopicDock, type CanvasPanelInjected } from '../src/client/panel.tsx'
 import { en, zh } from '../src/client/locales.ts'
 
+it.each([false, true])('keeps creation busy across list refreshes and rejects repeated clicks (existing=%s)', async existing => {
+  const runtime = await SlotTestRuntime.create()
+  onTestFinished(() => runtime.dispose())
+  const locale = new LocaleRuntime(runtime.ctx)
+  runtime.ctx.effect(() => locale.register('huaCanvas', { en, zh }), 'canvas test locale')
+  locale.setLocale('zh')
+  const pending = Promise.withResolvers<{ id: ReturnType<typeof newCanvasId> }>()
+  const createCanvas = vi.fn(() => pending.promise)
+  const item = { id: newCanvasId(), title: '旧画布', createdAt: 0, updatedAt: 0 }
+  let refresh = () => {}
+  const actions: CanvasPanelInjected = {
+    onNavigate: () => vi.fn(), onReset: notify => { refresh = notify; return vi.fn() },
+    addExample: vi.fn(), previewCanvas: async () => ({ count: 0, images: [], positions: [] }), manageCanvas: vi.fn(),
+    createCanvas, ensureMainSession: vi.fn(), retain: vi.fn(), saveView: vi.fn(),
+    listCanvases: async () => ({ items: existing ? [item] : [], views: [] }),
+  }
+  const view = render(<CanvasHome actions={actions} t={locale.bind('huaCanvas')} renderSlot={() => null}
+    renderFactorySlot={() => null} SessionProvider={() => null} />)
+  onTestFinished(() => { view.unmount() })
+  await view.findByText(existing ? item.title : zh.empty)
+  const buttons = view.getAllByRole('button', { name: zh.newCanvas })
+  expect(buttons).toHaveLength(existing ? 2 : 1)
+  fireEvent.click(buttons[0]!)
+  await act(async () => { refresh() })
+  for (const button of buttons) {
+    expect(button.getAttribute('aria-busy')).toBe('true')
+    fireEvent.click(button)
+  }
+  expect(createCanvas).toHaveBeenCalledOnce()
+  await act(async () => { pending.reject(new Error('workspace unavailable')) })
+  expect(view.getByRole('alert').textContent).toContain(zh.createError)
+  expect(view.getByRole('button', { name: zh.retry })).toBeTruthy()
+  expect(buttons[0]!.hasAttribute('disabled')).toBe(false)
+})
+
 it('shows canvases from other workspaces only while all workspaces is selected', async () => {
   const runtime = await SlotTestRuntime.create()
   onTestFinished(() => runtime.dispose())

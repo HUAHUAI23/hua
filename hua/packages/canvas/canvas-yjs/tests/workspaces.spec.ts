@@ -153,3 +153,41 @@ it('先读旧画布再按主会话迁移，失败可重试，已加载的房间�
     title: '迁移后编辑', text: docs.read(rows[1]!.doc.id).content,
   })
 })
+
+it('新建画布等待默认工作区登记，完成前不写入，完成后只创建一张', async () => {
+  const { ctx, database } = setup()
+  const provider = new CanvasYjsProviderService(database, Config({}))
+  onTestFinished(() => { provider.dispose() })
+  const canvas = new CanvasServiceController(ctx, provider)
+  const remote = new CanvasRemoteController(ctx, Config({}))
+  const registration = { id: WorkspaceId('first'), title: '默认', path: '/default-workspace', createdAt: '1', sessionIds: [] }
+  const ready = Promise.withResolvers<undefined>()
+  let registered = false
+  ctx.provide('workspaceRegistry', { list: () => registered ? [registration] : [] })
+  ctx.provide('workspaceController', {
+    async initializeDefault() {
+      await ready.promise
+      registered = true
+    },
+  })
+  const creation = remote.create({ title: '第一张' })
+  expect(canvas.list()).toHaveLength(0)
+  ready.resolve(undefined)
+  const created = await creation
+  expect(created.projectId).toBeDefined()
+  expect(created.projectId).toBe(canvas.workspaces()[0]?.projectId)
+  expect(canvas.list()).toEqual([created])
+})
+
+it('默认工作区初始化失败时新建明确报错且不写入', async () => {
+  const { ctx, database } = setup()
+  const provider = new CanvasYjsProviderService(database, Config({}))
+  onTestFinished(() => { provider.dispose() })
+  const canvas = new CanvasServiceController(ctx, provider)
+  const remote = new CanvasRemoteController(ctx, Config({}))
+  const cause = new Error('read-only directory')
+  ctx.provide('workspaceRegistry', { list: () => [] })
+  ctx.provide('workspaceController', { initializeDefault: async () => { throw cause } })
+  await expect(remote.create({ title: '第一张' })).rejects.toMatchObject({ code: 'HUA_CANVAS_OP_INVALID', cause })
+  expect(canvas.list()).toHaveLength(0)
+})
