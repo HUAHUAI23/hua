@@ -47,6 +47,9 @@ html:root body {
   --dsw-alias-brand-text: var(--dsw-alias-label-primary);
   --dsw-alias-menu-icon: var(--dsw-alias-label-primary);
   --dsw-alias-menu-group-header-fill: var(--dsw-alias-bg-overlay);
+  --dsw-alias-toast-bg: var(--dsw-alias-bg-overlay);
+  --dsw-alias-toast-label: var(--dsw-alias-label-primary);
+  --dsw-alias-toast-action: var(--dsw-alias-label-primary);
   --dsw-alias-tooltip-bg: var(--dsw-alias-bg-overlay);
   --dsw-alias-tooltip-key-bg: var(--dsw-alias-interactive-bg-hover);
   --dsw-alias-tooltip-label: var(--dsw-alias-label-primary);
@@ -109,12 +112,18 @@ html:root body {
 }
 
 html:root body [data-menu-material],
+html:root body [data-toast],
 html:root body [role='tooltip'] {
   border: 0;
   border-radius: var(--dsw-radius-lg);
   background: var(--dsw-alias-bg-overlay);
   --dsw-elevation-stroke-color: var(--dsw-alias-border-l3);
   box-shadow: var(--dsw-elevation-prominent);
+}
+
+html:root body [data-toast] button {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 /* MenuSurface places its non-interactive material first, behind the rows. */
