@@ -1998,6 +1998,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-scope':
+        specifier: workspace:^
+        version: link:../../../../packages/core/scope
 
   hua/packages/agent/facts:
     dependencies:

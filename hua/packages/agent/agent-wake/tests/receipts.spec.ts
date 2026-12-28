@@ -1,8 +1,31 @@
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { expect, it } from 'vitest'
 import { createTestEnvironment } from '@hua/test-support'
 import { reopen } from '../../../generation/gen-tasks/tests/fixture.ts'
 import { Receipts } from '../../../generation/gen-tasks/src/receipts.ts'
 import { migrate, session, settle } from './fixture.ts'
+
+it('reports undelivered results per Session until delivery is confirmed', async () => {
+  const env = await createTestEnvironment()
+  try {
+    migrate(env.database)
+    const receipts = new Receipts(env.database, 10)
+    const other = SessionId('other-session')
+    expect(receipts.undelivered(session)).toBe(false)
+    settle(env.database)
+    settle(env.database, 'succeeded', other)
+    expect(receipts.undelivered(session)).toBe(true)
+    const lease = receipts.claim(session, 100)!
+    expect(receipts.undelivered(session)).toBe(true)
+    receipts.finish(lease, 'unknown', 101)
+    expect(receipts.undelivered(session)).toBe(true)
+    receipts.finish(receipts.claim(session, 102)!, 'delivered', 103)
+    expect(receipts.undelivered(session)).toBe(false)
+    expect(receipts.undelivered(other)).toBe(true)
+  } finally {
+    await env.cleanup()
+  }
+})
 
 it('serializes competing writers and rejects late confirmation after takeover', async () => {
   const env = await createTestEnvironment()
