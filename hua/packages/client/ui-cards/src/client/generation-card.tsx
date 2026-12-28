@@ -311,6 +311,8 @@ export function GenerationCard({ session, meta, callId, t, actions }: Generation
     })
   }
 
+  const inherited = task.ownerSessionId !== undefined && task.ownerSessionId !== session
+  const canManage = task.fromHost && !inherited
   const estimateText = formatGenerationCost(task.estimate, task.actualAmount, t)
   const cloud = task.cloudDisplay
   const phase = cloud?.phase
@@ -326,7 +328,7 @@ export function GenerationCard({ session, meta, callId, t, actions }: Generation
   return <section className={css.card} data-task-id={task.taskId} data-task-status={task.status} data-card-kind={video ? 'video' : 'image'}>
     <header>
       <strong>{title} · {cloud ? t(`cloud_${cloud.phase}`) : t(STATUS_KEYS[task.status])}</strong>
-      <small>{t('agent')}</small>
+      <small>{t(inherited ? 'originalSessionTask' : 'agent')}</small>
     </header>
     {hint && <p role="status">{t(`cloudHint_${hint}`)}</p>}
     <div>
@@ -417,7 +419,7 @@ export function GenerationCard({ session, meta, callId, t, actions }: Generation
     {task.status === 'cancelled' && task.errorCode === 'HUA_TASK_CANCEL_UNCONFIRMED' && (
       <p role="status">{t('errorCancelUnconfirmed')}</p>
     )}
-    {task.status === 'unknown' && !cloud?.pause && <>
+    {canManage && task.status === 'unknown' && !cloud?.pause && <>
       <p role="status">{t('unknownHint')}</p>
       <label className={css.confirm}>
         <input
@@ -435,17 +437,17 @@ export function GenerationCard({ session, meta, callId, t, actions }: Generation
       <button type="button" onClick={refresh}>{t('refreshTask')}</button>
     </div>}
     {locateUnavailable && <p role="status">{t('unavailable')}</p>}
-    {isInProgressStatus(task.status) && (!cloud || (!cloud.pause && (cloud.phase === 'queued' || cloud.phase === 'running'))) && actions.cancelTask && <footer>
+    {canManage && isInProgressStatus(task.status) && (!cloud || (!cloud.pause && (cloud.phase === 'queued' || cloud.phase === 'running'))) && actions.cancelTask && <footer>
       <button type="button" disabled={cancelling} onClick={() => { void handleCancel() }}>
         {t(cancelling ? 'cancellingTask' : 'cancelTask')}
       </button>
     </footer>}
-    {task.status === 'failed' && !cloud?.pause && cloud?.phase !== 'expired' && <footer>
+    {canManage && task.status === 'failed' && !cloud?.pause && cloud?.phase !== 'expired' && <footer>
       <button type="button" disabled={retrying} onClick={() => { void handleRetry(false) }}>
         {t(retrying ? 'retrying' : cloud?.phase === 'download_failed' ? 'retrieveAgain' : 'retry')}
       </button>
     </footer>}
-    {task.status === 'unknown' && !cloud?.pause && <footer>
+    {canManage && task.status === 'unknown' && !cloud?.pause && <footer>
       <button type="button" disabled={retrying || !confirmedUnknown} onClick={() => { void handleRetry(true) }}>
         {t(retrying ? 'retrying' : 'confirmRetry')}
       </button>
