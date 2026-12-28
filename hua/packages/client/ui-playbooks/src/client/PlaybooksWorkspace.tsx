@@ -16,6 +16,7 @@ import {
   resolveCanvasPlaybookScope,
 } from './domain.ts'
 import type { TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
+import { Select } from '@hua/ui-kit/client'
 import type { ConversationDock } from './conversationDock.tsx'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import { EpisodeLibrary } from './EpisodeLibrary.tsx'
@@ -309,6 +310,11 @@ function PlaybooksWorkspaceInner({
 
   const closeCanvasMenu = useCallback(() => { setCanvasMenuOpen(false) }, [])
 
+  const changeWorkspaceFilter = useCallback((value: 'current' | 'all') => {
+    setAll(value === 'all')
+    setWorkspace({})
+  }, [])
+
   const selectCanvas = useCallback((id: string) => {
     setCanvasMenuOpen(false)
     const next = canvasesQuery.data?.items.find(canvas => canvas.id === id)
@@ -370,11 +376,14 @@ function PlaybooksWorkspaceInner({
           <div className={styles.titleRow}>
             <h1 className={styles.title}>{t('workbenchTitle')}</h1>
             {projects && view === 'scripts' ? (
-              <select className={styles.canvasMenuButton} aria-label={t('workspaceFilter')} value={all ? 'all' : 'current'}
-                onChange={event => { setAll(event.target.value === 'all'); setWorkspace({}) }}>
-                <option value="current">{t('currentWorkspace')}</option>
-                <option value="all">{t('allWorkspaces')}</option>
-              </select>
+              <div>
+                <Select aria-label={t('workspaceFilter')} value={all ? 'all' : 'current'}
+                  onChange={changeWorkspaceFilter}
+                  options={[
+                    { value: 'current', label: t('currentWorkspace') },
+                    { value: 'all', label: t('allWorkspaces') },
+                  ]} />
+              </div>
             ) : !projects && canvases.length > (activeScope ? 1 : 0) && (view !== 'script' || !activeScope) ? (
               <Menu
                 anchor={(

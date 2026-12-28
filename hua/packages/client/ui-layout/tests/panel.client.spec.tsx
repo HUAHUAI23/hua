@@ -1,15 +1,52 @@
 // @vitest-environment jsdom
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { act, fireEvent } from '@testing-library/react'
+import { act, fireEvent, render } from '@testing-library/react'
 import { apply, inject } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { SlotTestRuntime, stubConfigForm, syncedConfig } from '@deepseek-ai/dsh-client-test-runtime'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
-import { newCanvasId, newNodeId } from '@hua/ids'
+import { newCanvasId, newNodeId, newProjectId } from '@hua/ids'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { registerPane } from '../src/client/index.ts'
 import { CanvasHome, CanvasTopicDock, type CanvasPanelInjected } from '../src/client/panel.tsx'
 import { en, zh } from '../src/client/locales.ts'
+
+it('shows canvases from other workspaces only while all workspaces is selected', async () => {
+  const runtime = await SlotTestRuntime.create()
+  onTestFinished(() => runtime.dispose())
+  const locale = new LocaleRuntime(runtime.ctx)
+  runtime.ctx.effect(() => locale.register('huaCanvas', { en, zh }), 'canvas test locale')
+  locale.setLocale('zh')
+  const currentProjectId = newProjectId()
+  const other = newProjectId()
+  const actions: CanvasPanelInjected = {
+    onNavigate: () => vi.fn(), onReset: () => vi.fn(),
+    addExample: vi.fn(), previewCanvas: vi.fn(async () => ({ count: 0, images: [], positions: [] })), manageCanvas: vi.fn(),
+    createCanvas: vi.fn(), ensureMainSession: vi.fn(), retain: vi.fn(), saveView: vi.fn(),
+    listCanvases: async () => ({
+      views: [], currentProjectId,
+      workspaces: [
+        { projectId: currentProjectId, title: '甲', registered: true },
+        { projectId: other, title: '乙', registered: false },
+      ],
+      items: [
+        { id: newCanvasId(), projectId: currentProjectId, title: '分镜甲', createdAt: 0, updatedAt: 0 },
+        { id: newCanvasId(), projectId: other, title: '分镜乙', createdAt: 0, updatedAt: 0 },
+      ],
+    }),
+  }
+  const view = render(<CanvasHome actions={actions} t={locale.bind('huaCanvas')} renderSlot={() => null}
+    renderFactorySlot={() => null} SessionProvider={() => null} />)
+  onTestFinished(() => { view.unmount() })
+  await view.findByText('分镜甲')
+  expect(view.queryByText('分镜乙')).toBeNull()
+  fireEvent.click(view.getByRole('button', { name: /按工作区筛选 当前工作区/ }))
+  fireEvent.click(await view.findByRole('menuitem', { name: zh.allWorkspaces }))
+  expect(view.getByRole('button', { name: /分镜乙\s*乙/ })).toBeTruthy()
+  fireEvent.click(view.getByRole('button', { name: /按工作区筛选 全部工作区/ }))
+  fireEvent.click(await view.findByRole('menuitem', { name: zh.currentWorkspace }))
+  expect(view.queryByText('分镜乙')).toBeNull()
+})
 
 it.each([
   { bound: true, trigger: 'Enter', dismissed: true },

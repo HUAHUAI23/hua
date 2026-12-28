@@ -6,7 +6,7 @@ import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/c
 import type { ReferenceInsert } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { IconFullscreenOutlineRegular, IconPanelLeftOutlineRegular, IconSettingsOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { CloseButton, ToolbarButton } from '@hua/ui-kit/client'
+import { CloseButton, Select, ToolbarButton } from '@hua/ui-kit/client'
 import type { CanvasManagement, CanvasMeta } from '@hua/canvas/types'
 import type { CanvasId, NodeId } from '@hua/ids'
 import type { CanvasListValue, CanvasPreview, CanvasView } from '@hua/canvas-yjs/types'
@@ -368,6 +368,9 @@ export function CanvasHome(props: Props) {
   const [canvases, setCanvases] = useState<readonly CanvasMeta[]>([])
   const [directory, setDirectory] = useState<CanvasListValue>()
   const [all, setAll] = useState(false)
+  const changeWorkspaceFilter = useCallback((value: 'current' | 'all') => {
+    setAll(value === 'all')
+  }, [])
   const visible = all || !directory?.workspaces ? canvases : canvases.filter(canvas =>
     !!directory.currentProjectId && canvas.projectId === directory.currentProjectId)
   const [views, setViews] = useState<readonly CanvasView[]>([])
@@ -443,11 +446,14 @@ export function CanvasHome(props: Props) {
   if (activeCanvas === null) return <main className={css.home}>
     <CanvasGallery items={visible} workspaces={all ? directory?.workspaces : undefined} t={t} actions={actions} ready={!loading && failure !== 'error' && (!directory?.workspaces || !!directory.currentProjectId)}
       open={open} reload={refresh} create={create}>
-      {directory?.workspaces && <select aria-label={t('workspaceFilter')} value={all ? 'all' : 'current'}
-        onChange={event => { setAll(event.target.value === 'all') }}>
-        <option value="current">{t('currentWorkspace')}</option>
-        <option value="all">{t('allWorkspaces')}</option>
-      </select>}
+      {directory?.workspaces && <div>
+        <Select aria-label={t('workspaceFilter')} value={all ? 'all' : 'current'}
+          onChange={changeWorkspaceFilter}
+          options={[
+            { value: 'current', label: t('currentWorkspace') },
+            { value: 'all', label: t('allWorkspaces') },
+          ]} />
+      </div>}
     </CanvasGallery>
     {loading ? <p role="status">{t('loading')}</p> : failure ? <Failure t={t} message={failure} retry={refresh} /> : null}
   </main>
