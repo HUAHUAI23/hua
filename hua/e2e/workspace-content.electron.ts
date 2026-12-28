@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'playwright/test'
 import { withApp } from './fixtures.ts'
+import { openFirstSession } from './helpers/creation.ts'
 
 test('工作区隔离，同域画布共用角色，旧资产重启后归属稳定', async () => {
   test.setTimeout(150_000)
@@ -20,6 +21,7 @@ test('工作区隔离，同域画布共用角色，旧资产重启后归属稳�
       const db = new DatabaseSync(join(app.home, 'hua.db'), { readOnly: true })
       try { return db.prepare(sql).all(...params) } finally { db.close() }
     }
+    const scripts = app.page.getByTestId(/^playbook-script-card-/u)
     const write = async (title: string) => {
       await panel(/^(Writing|文字创作)$/u)
       await expect(app.page.getByRole('button', { name: /Filter by workspace|按工作区筛选/u })).toBeVisible()
@@ -30,9 +32,10 @@ test('工作区隔离，同域画布共用角色，旧资产重启后归属稳�
       await modal.getByRole('button', { name: /^(Create work|新建作品)$/u }).click()
       await expect(app.page.getByTestId('script-detail-title')).toHaveText(title)
       await app.page.getByTestId('script-detail-back').click()
+      await expect(scripts).toHaveCount(1)
+      await expect(scripts).toContainText(title)
     }
-    const role = async (workspace: RegExp, description: string) => {
-      await expect(button(/^(Choose workspace|选择工作区)$/u)).toHaveText(workspace)
+    const role = async (description: string) => {
       await app.openCanvas()
       await app.openAssetsBoard()
       await expect(app.page.getByTestId('hua-assets-empty')).toBeVisible()
@@ -42,14 +45,15 @@ test('工作区隔离，同域画布共用角色，旧资产重启后归属稳�
       await button(/^(Create asset|创建资产)$/u).click()
       await expect(app.page.getByTestId('hua-asset-detail-panel')).toContainText('林岚')
     }
-    // 首次导航前等默认工作区的空会话出现，切换后再核对新会话和目录归属。
-    const session = app.page.locator('[data-row-key^="session:"]')
-    await expect(session).toBeVisible()
+    // 进入文字创作后只显示作品筛选器，先在空白会话中核对工作区。
+    const { row: session } = await openFirstSession(app.page)
+    const workspace = button(/^(Choose workspace|选择工作区)$/u)
+    await expect(workspace).toHaveText(/^(Default workspace|默认工作区)$/u)
     const original = await session.getAttribute('data-row-key')
     if (!original) throw new Error('未找到默认工作区的会话')
     await write('海边来信')
     expect(rows('SELECT id FROM canvases')).toHaveLength(0)
-    await role(/^(Default workspace|默认工作区)$/u, '守塔人')
+    await role('守塔人')
     await panel(/^(Assets|资产)$/u)
     await expect(app.page.getByTestId('hua-assets-list')).toContainText('林岚')
     await app.openCanvas()
@@ -64,10 +68,10 @@ test('工作区隔离，同域画布共用角色，旧资产重启后归属稳�
     const picker = app.page.getByRole('dialog')
     await picker.getByText('雪原', { exact: true }).click()
     await picker.getByRole('button', { name: /^(Open|打开) 雪原$/u }).click()
-    await expect(button(/^(Choose workspace|选择工作区)$/u)).toHaveText('雪原')
+    await expect(workspace).toHaveText('雪原')
     await expect(session).toHaveAttribute('aria-selected', 'true')
     await expect(session).not.toHaveAttribute('data-row-key', original)
-    await role(/^雪原$/u, '列车长')
+    await role('列车长')
     const snow = rows('SELECT project_id FROM canvas_workspaces WHERE path=?', path)[0]?.project_id
     expect(snow).toBeTruthy()
     expect(rows("SELECT scope_id FROM story_assets WHERE description='列车长'")).toEqual([{ scope_id: snow }])
@@ -90,10 +94,9 @@ test('工作区隔离，同域画布共用角色，旧资产重启后归属稳�
       { title: '海边来信', scope_id: first?.project_id },
       { title: '雪原夜车', scope_id: snow },
     ])
-    await expect(app.page.getByTestId(/^playbook-script-card-/u)).toHaveCount(1)
     await showAllWorkspaces()
-    await expect(app.page.getByTestId(/^playbook-script-card-/u)).toHaveCount(2)
-    await expect(app.page.getByTestId(/^playbook-script-card-/u).filter({ hasText: '雪原夜车' })).toContainText('雪原')
+    await expect(scripts).toHaveCount(2)
+    await expect(scripts.filter({ hasText: '雪原夜车' })).toContainText('雪原')
     await shot('writing')
     expect(rows('SELECT DISTINCT project_id FROM canvases')).toHaveLength(2)
     const assets = rows('SELECT id,scope_id,name,ref_key,description FROM story_assets ORDER BY id')
