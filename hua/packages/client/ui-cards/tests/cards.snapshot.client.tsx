@@ -906,8 +906,12 @@ it('opens and reopens the 21st method from its recorded preview after a manual s
     items: methods.slice(0, 20), next: { limit: 20, before: { id: last.id, updatedAt: last.updatedAt } },
   } }))
   const method = vi.fn(async (id: string) => ({ ok: true, value: {
-    ...methods.find(item => item.id === id), language: 'en', delivery: { stageId: 'drafts', stepId: 'write' },
-    stages: [{ id: 'drafts', title: 'Drafts', steps: [{ id: 'write', title: 'Write' }] }],
+    ...methods.find(item => item.id === id), language: 'en', formatVersion: 2,
+    delivery: { stageId: 'drafts', stepId: 'write' },
+    stages: [{ id: 'drafts', title: 'Drafts', steps: [{
+      id: 'write', title: 'Write', scope: 'series', context: [{ kind: 'source' }],
+      instruction: 'Draft the story. Keep the original ending.',
+    }] }],
   } }))
   const { runtime, view } = await mountReplay('playbook.session.v4.jsonl', canvas.sessionId, {
     canvas: { list: async () => ({ ok: true, value: { items: [canvas], views: [] } }) },
@@ -920,6 +924,7 @@ it('opens and reopens the 21st method from its recorded preview after a manual s
     fireEvent.click(card.querySelector('button')!)
     const detail = within(await view.findByTestId('method-snapshot-detail'))
     await detail.findByText(target.name)
+    expect(detail.getByText('Draft the story.')).toBeTruthy()
     expect(method).toHaveBeenLastCalledWith(target.id)
     fireEvent.click(detail.getByTestId('method-use-to-create'))
     expect((await view.findByTestId('playbook-method-picker-trigger')).textContent).toContain(target.name)

@@ -3,13 +3,14 @@ import { type ComponentProps, type ReactNode, useCallback, useMemo, useRef, useS
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Button, Dialog, LibraryCard } from '@hua/ui-kit/client'
 import type { DocumentScope } from '@hua/documents/types'
-import { BUILTIN_METHOD_ID, builtinSnapshot, defaultMethod, exportMethod, type MethodDefinition, type MethodId, type MethodSnapshot, type MethodSummary } from '@hua/playbooks/types'
+import { BUILTIN_METHOD_ID, builtinSnapshot, defaultMethod, exportMethod, type MethodDefinition, type MethodId, type MethodSnapshot, type MethodSummary, type StepRef } from '@hua/playbooks/types'
 import { filterMethods, mapPlaybookErrorKey } from './domain.ts'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import { playbooksKeys, useMethodSnapshotQuery, useMethodsPagesQuery, type PlaybooksActions } from './queries.ts'
 import { MethodCard, StageCover } from './MethodCard.tsx'
 import { MethodEditor } from './MethodEditor.tsx'
 import { useHandler } from './useHandler.ts'
+import { methodSummary } from './MethodOutline.tsx'
 import { MethodPreview } from './MethodPreview.tsx'
 import styles from './playbooks.module.css'
 
@@ -47,6 +48,7 @@ export function MethodLibraryView({
 }: MethodLibraryViewProps) {
   const client = useQueryClient()
   const file = useRef<HTMLInputElement>(null)
+  const [position, setPosition] = useState<StepRef>()
   const [editing, setEditing] = useState<MethodSnapshot | 'new'>()
   const [pending, setPending] = useState<Pending>()
   const [name, setName] = useState('')
@@ -99,10 +101,10 @@ export function MethodLibraryView({
     inspect.reset()
     read.reset()
     switch (action) {
-      case 'open': onSelectMethod(method.id); break
+      case 'open': setPosition(undefined); onSelectMethod(method.id); break
       case 'use': onUseMethod(method); break
       case 'edit':
-      case 'export': read.mutate({ method, edit: action === 'edit' }); break
+      case 'export': setPosition(undefined); read.mutate({ method, edit: action === 'edit' }); break
       case 'copy': {
         const copy = formatMessage(t('methodCopyName'), { name: method.name })
         save.mutate(() => method.id === BUILTIN_METHOD_ID ? actions.publishMethod(scope, { ...defaultMethod(language), name: copy })
@@ -141,6 +143,7 @@ export function MethodLibraryView({
   const closeEditor = useCallback(() => { setEditing(undefined) }, [])
   const published = useCallback((result: MethodSnapshot) => {
     setEditing(undefined)
+    setPosition(undefined)
     onSelectMethod(result.id)
   }, [onSelectMethod])
   const refreshError = scopeError ?? (methods.isError && <div role="alert" className={styles.stateBox}>
@@ -148,7 +151,7 @@ export function MethodLibraryView({
     <p>{t(mapPlaybookErrorKey(methods.error))}</p>
     <button type="button" className={styles.secondaryButton} onClick={() => { void methods.refetch() }}>{t('retry')}</button>
   </div>)
-  if (editing) return <MethodEditor actions={actions} scope={scope} snapshot={editing === 'new' ? undefined : editing}
+  if (editing) return <MethodEditor position={editing === 'new' ? undefined : position} actions={actions} scope={scope} snapshot={editing === 'new' ? undefined : editing}
     t={t} onClose={closeEditor} refreshError={refreshError}
     onPublished={published} />
   if (refreshError) return refreshError
@@ -186,8 +189,9 @@ export function MethodLibraryView({
       disabled={methods.isFetchingNextPage} onClick={() => { void methods.fetchNextPage() }}>
       {t(methods.isFetchingNextPage ? 'loadingMore' : 'loadMore')}
     </button></div>}
-    {pending && <Dialog title={pending.kind === 'import' ? t('methodPreview') : submitLabel}
-      size={pending.kind === 'import' ? 'lg' : 'sm'} busy={save.isPending} onClose={close} t={t} onSubmit={confirm}
+    {pending && <Dialog title={pending.kind === 'import' ? pending.method.name : submitLabel}
+      description={pending.kind === 'import' ? methodSummary(pending.method, t) : undefined}
+      size={pending.kind === 'import' ? 'lg' : pending.kind === 'delete' ? 'sm' : 'md'} busy={save.isPending} onClose={close} t={t} onSubmit={confirm}
       footer={<>
         <Button disabled={busy} onClick={close}>{t('cancel')}</Button>
         <Button type="submit" variant={pending.kind === 'delete' ? 'danger' : 'primary'}
@@ -202,13 +206,14 @@ export function MethodLibraryView({
       </>}
       {failure}
     </Dialog>}
-    {selectedMethodId && <Dialog t={t} title={t('methodDetailTitle')} size="lg" testId="method-snapshot-detail"
+    {selectedMethodId && <Dialog t={t} title={selected?.name ?? t('methodDetailTitle')}
+      description={selected && methodSummary(selected, t)} size="lg" testId="method-snapshot-detail"
       onClose={closeDetail}
       footer={selected && <>
         <Button onClick={copySelected}>{t('editCopy')}</Button>
         <Button variant="primary" data-testid="method-use-to-create" onClick={createFromSelected}>{t('useMethodToCreate')}</Button>
       </>}>
-      {selected ? <MethodPreview method={selected} t={t} /> : detail.isError ? <div role="alert">
+      {selected ? <MethodPreview key={selected.id} method={selected} t={t} onSelect={setPosition} /> : detail.isError ? <div role="alert">
         <p>{t('methodDetailError')}</p>
         <button type="button" className={styles.secondaryButton} onClick={() => { void detail.refetch() }}>{t('retry')}</button>
       </div> : <p role="status">{t('methodDetailLoading')}</p>}

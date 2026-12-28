@@ -112,7 +112,7 @@ export function EpisodeLibrary(props: Props) {
       <button aria-haspopup="dialog" className={library.secondaryButton} data-testid="writing-episodes"
         onClick={() => { setOpen(true) }} type="button">{t('stageGroup')}</button>
       {open ? (
-        <Dialog onClose={close} t={t} testId="writing-episodes-dialog" title={t('stageGroup')}>
+        <Dialog size="lg" onClose={close} t={t} testId="writing-episodes-dialog" title={t('stageGroup')}>
           <div className={styles.production}>
             <EpisodeSection {...props} close={close} />
           </div>

@@ -370,6 +370,20 @@ describe('ModelsSettingsSection', () => {
     }))
   })
 
+  it('reveals a custom name error even after advanced settings have been closed', async () => {
+    const dialog = await openNew(createActions(), 'Volcengine')
+    const toggle = dialog.getByRole('button', { name: en.kitAdvanced })
+    fireEvent.click(toggle)
+    const name = dialog.getByLabelText(en.fieldName)
+    type(name, 'x'.repeat(201))
+    fireEvent.click(toggle)
+    expect(toggle.textContent).toContain(en.kitCustomized)
+    type(dialog.getByLabelText(en.fieldSecret), 'sk-1')
+    fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    await waitFor(() => { expect(document.activeElement).toBe(name) })
+  })
+
   it('limits models with the searchable picker and marks the collapsed advanced settings', async () => {
     const actions = createActions()
     const dialog = await openNew(actions, 'Volcengine')
@@ -574,6 +588,22 @@ describe('ModelsSettingsSection', () => {
     expect(actions.upsertConnection).not.toHaveBeenCalledWith(expect.objectContaining({ visionModels: ['local-vl'] }))
   })
 
+  it('marks a saved official connection only while its name differs from the saved name', async () => {
+    renderSection('generation', createActions())
+    fireEvent.click(within(await row('OpenAI Images')).getByRole('button', { name: en.actionManage }))
+    const dialog = within(screen.getByRole('dialog', { name: en.dialogEditTitle }))
+    const toggle = dialog.getByRole('button', { name: new RegExp(en.kitAdvanced, 'u') })
+    expect(toggle.textContent).not.toContain(en.kitCustomized)
+    fireEvent.click(toggle)
+    type(dialog.getByLabelText(en.fieldName), 'My images')
+    fireEvent.click(toggle)
+    expect(toggle.textContent).toContain(en.kitCustomized)
+    fireEvent.click(toggle)
+    type(dialog.getByLabelText(en.fieldName), '')
+    fireEvent.click(toggle)
+    expect(toggle.textContent).not.toContain(en.kitCustomized)
+  })
+
   it('opens a saved connection at its details, renames it without the key, and needs the key for a new address', async () => {
     const actions = createActions()
     renderSection('assistant', actions)
@@ -589,6 +619,7 @@ describe('ModelsSettingsSection', () => {
 
     type(dialog.getByLabelText(en.fieldBaseUrl), '')
     expect(dialog.queryByText(en.errorSecretForNewAddress)).toBeNull()
+    fireEvent.click(dialog.getByRole('button', { name: new RegExp(en.kitAdvanced, 'u') }))
     type(dialog.getByLabelText(en.fieldName), 'OpenAI Primary')
     fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
     await dialog.findByTestId('connection-test-result')

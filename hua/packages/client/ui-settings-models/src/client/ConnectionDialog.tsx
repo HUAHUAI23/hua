@@ -404,7 +404,7 @@ function Details({ customChatModels, draft, errors, vendor, vendors, offer, conn
         </div>
       ) : (
         <Field label={t('fieldChannel')}>
-          <RadioCards onChange={set.channel} options={channels} value={draft.channel} />
+          <RadioCards layout="row" onChange={set.channel} options={channels} value={draft.channel} />
         </Field>
       )}
 
@@ -429,7 +429,12 @@ function Details({ customChatModels, draft, errors, vendor, vendors, offer, conn
       <div className={styles.connectionKey}>
         <Field
           error={errorText(errors.secret)}
-          hint={t(connection ? 'fieldSecretSavedHint' : 'fieldSecretHint')}
+          hint={<span className={styles.connectionNote}>
+            <span>{t(connection ? 'fieldSecretSavedHint' : 'fieldSecretHint')}</span>
+            {draft.channel === 'official' && vendor?.keyUrl
+              ? <a className={styles.connectionLink} href={vendor.keyUrl} rel="noreferrer" target="_blank">{t('getKey')}</a>
+              : null}
+          </span>}
           label={t('fieldSecret')}
         >
           <SecretInput
@@ -442,7 +447,6 @@ function Details({ customChatModels, draft, errors, vendor, vendors, offer, conn
         </Field>
         {draft.channel === 'official' ? (
           <p className={styles.connectionNote}>
-            {vendor?.keyUrl ? <a className={styles.connectionLink} href={vendor.keyUrl} rel="noreferrer" target="_blank">{t('getKey')}</a> : null}
             <span>{t('officialHost').replace('{host}', () => officialHost)}</span>
           </p>
         ) : null}
@@ -450,15 +454,14 @@ function Details({ customChatModels, draft, errors, vendor, vendors, offer, conn
 
       {allowAll ? null : modelField}
 
-      <Field
-        error={errorText(errors.name)}
-        hint={t(connection ? 'fieldNameSavedHint' : 'fieldNameHint').replace('{name}', () => defaultName)}
-        label={t('fieldName')}
-      >
-        <TextInput autoComplete="off" onChange={set.name} placeholder={defaultName} value={draft.name} />
-      </Field>
-
-      <AdvancedSettings customized={isCustomized(draft, offer)} invalid={hasAdvancedError(errors, offer)} t={t}>
+      <AdvancedSettings customized={isCustomized(draft, offer, connection?.upstream)} invalid={hasAdvancedError(errors, offer)} t={t}>
+        <Field
+          error={errorText(errors.name)}
+          hint={t(connection ? 'fieldNameSavedHint' : 'fieldNameHint').replace('{name}', () => defaultName)}
+          label={t('fieldName')}
+        >
+          <TextInput autoComplete="off" onChange={set.name} placeholder={defaultName} value={draft.name} />
+        </Field>
         {allowAll ? modelField : null}
         {draft.kind === 'llm' && draft.models.length > 0 ? (
           <VisionOptions

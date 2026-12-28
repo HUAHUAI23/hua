@@ -76,7 +76,7 @@ function useEdit(props: Props | EpisodesProps) {
     if (!('title' in operation)) return null
     const title = t(operation.kind === 'rename' ? 'renameWork' : operation.kind === 'renameEpisode' ? 'renameEpisode' : 'addEpisode')
     return (
-      <FormDialog {...common} title={title} size="sm" submitLabel={t('saveTitle')} testId="edit-title"
+      <FormDialog {...common} title={title} submitLabel={t('saveTitle')} testId="edit-title"
         submitDisabled={!operation.title.trim()} onSubmit={save}>
         <Field label={t(operation.kind === 'rename' ? 'fieldTitle' : 'episodeTitle')}>
           <TextInput data-modal-autofocus="" value={operation.title} disabled={busy} maxLength={MAX_SCRIPT_TITLE_LENGTH}
@@ -130,7 +130,7 @@ export function EpisodeActions(props: EpisodesProps) {
     <>
       <Button onClick={show}>{t('manageEpisodes')}</Button>
       {dialog ?? (open && (
-        <Dialog title={t('manageEpisodes')} t={t} testId="manage-episodes" onClose={close}
+        <Dialog size="lg" title={t('manageEpisodes')} t={t} testId="manage-episodes" onClose={close}
           footer={<Button disabled={script.episodes.length >= MAX_WIZARD_EPISODES} onClick={add}>{t('addEpisode')}</Button>}>
           {script.episodes.map(({ episode, title }) => (
             <div key={episode} className={styles.episodeRow}>

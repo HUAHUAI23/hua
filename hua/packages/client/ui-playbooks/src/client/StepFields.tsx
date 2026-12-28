@@ -1,6 +1,7 @@
 /** 展开步骤后编辑参考、成果与模块的使用方式。 */
 import { useCallback } from 'react'
 import type { WritingModel, ContextRef, MethodModule, StageDefinition, StepDefinition } from '@hua/playbooks/types'
+import { IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { Field, Select } from '@hua/ui-kit/client'
 import type { TranslateFn } from './locales.ts'
 import { References, StepModules } from './StepMaterials.tsx'
@@ -38,8 +39,11 @@ export function StepFields({ models, onModel, step, stages, stage, choices, mate
       {result && <label>{t('resultTitle')}<input value={result.name} maxLength={200} placeholder={step.title}
         onChange={e => { result.setName(e.target.value) }} /></label>}
     </div>
-    <label>{t('instruction')}<textarea rows={5} required aria-invalid={!step.instruction.trim()} value={step.instruction}
-      onChange={e => { change({ instruction: e.target.value }) }} /></label>
+    <details className={styles.settings}>
+      <summary><IconChevronDownOutlineRegular size={16} />{t('assistantNotes')}</summary>
+      <textarea aria-label={t('instruction')} rows={5} required aria-invalid={!step.instruction.trim()} value={step.instruction}
+        onChange={e => { change({ instruction: e.target.value }) }} />
+    </details>
     <References {...{ choices, material, stages, stage, t }} context={step.context} onChange={changeContext} />
     <StepModules {...{ step, modules, change, t }} />
     <div className={styles.editRow}>

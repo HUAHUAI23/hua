@@ -13,9 +13,11 @@ const INVALID_CONTROL = '[aria-invalid="true"]:not(:disabled, [role="radiogroup"
 export interface DialogProps {
   /** Dialog heading, also its accessible name. */
   readonly title: string
+  /** Editable heading in place of the title. The title remains the accessible name. */
+  readonly heading?: ReactNode
   /** Optional sentence under the heading. */
   readonly description?: string | undefined
-  /** Width: `sm` 384px, `md` 600px, `lg` 880px, or `page` for a full-window editor. */
+  /** Defaults to 640px for forms, 960px for content, or 440px for a confirmation without a body. Use `page` for full-window editors. */
   readonly size?: 'sm' | 'md' | 'lg' | 'page'
   /** Whether an action is running; every way to close the dialog is then ignored. */
   readonly busy?: boolean
@@ -43,8 +45,9 @@ export interface DialogProps {
  * @returns The dialog, portaled to the document body.
  */
 export function Dialog({
-  title, description, size = 'md', busy = false, dirty = false, banner, footer, children, testId, t, onSubmit, onClose,
+  title, heading, description, size, busy = false, dirty = false, banner, footer, children, testId, t, onSubmit, onClose,
 }: DialogProps) {
+  const width = size ?? (onSubmit ? 'md' : children == null ? 'sm' : 'lg')
   const panel = useRef<HTMLElement | null>(null)
   const setPanel = useCallback((element: HTMLElement | null): void => { panel.current = element }, [])
   const resume = useRef<HTMLElement | null>(null)
@@ -113,7 +116,7 @@ export function Dialog({
   const content = (
     <>
       <div className={css.header}>
-        <h2 className={css.title} id={titleId}>{title}</h2>
+        {heading ?? <h2 className={css.title} id={titleId}>{title}</h2>}
         {description ? <p className={css.description} id={descriptionId}>{description}</p> : null}
       </div>
       {banner}
@@ -130,7 +133,7 @@ export function Dialog({
   )
 
   return (
-    <Modal className={`${css.dialog} ${css[size]}`} headless onClose={requestClose} open title={title}>
+    <Modal className={`${css.dialog} ${css[width]}`} headless onClose={requestClose} open title={title}>
       {onSubmit
         ? <form aria-busy={busy} className={css.panel} data-testid={testId} noValidate onKeyDown={keepTabInside} onSubmit={submit} ref={setPanel}>{content}</form>
         : <div aria-busy={busy} className={css.panel} data-testid={testId} onKeyDown={keepTabInside} ref={setPanel}>{content}</div>}
