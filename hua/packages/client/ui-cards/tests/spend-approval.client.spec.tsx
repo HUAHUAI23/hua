@@ -310,6 +310,27 @@ describe('SpendApprovalCard', () => {
     expect(onAllowOnce).toHaveBeenCalledOnce()
   })
 
+  it.each(['en', 'zh'] as const)('shows the %s unknown price without a zero estimate or session amount', lang => {
+    const dict = lang === 'en' ? en : zh
+    const price = { amount: 0, currency: 'UNPRICED' }
+    const view = render(
+      <SpendApprovalCard
+        requestKey="approval:plugin"
+        action="generate_video"
+        estimate={price}
+        sessionSpent={price}
+        quotaSource="byok"
+        canAnswer={() => true}
+        onAllowOnce={vi.fn(async () => {})}
+        onReject={vi.fn(async () => {})}
+        t={createLocale(lang)}
+      />,
+    )
+    expect(view.getByText(dict.priceUnknown)).toBeTruthy()
+    expect(view.container.textContent).not.toContain('UNPRICED')
+    expect(view.queryByText(dict.approvalFieldSessionSpent)).toBeNull()
+  })
+
   it('submits allow-once once and transitions to approved-once', async () => {
     const t = createLocale('zh')
     const onAllowOnce = vi.fn(async () => {})

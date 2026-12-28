@@ -1,11 +1,13 @@
-/** 在真实桌面装配中创建、安装、停用和卸载插件，不重启应用。 */
+/** 在真实桌面装配中验证插件的即时启停和重启恢复。 */
 import { cp, mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, test } from 'playwright/test'
 import { withApp } from './fixtures.ts'
 import { createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
 import { approveSpend } from './helpers/approval.ts'
-import { sendMessage } from './helpers/creation.ts'
+import { captureThemes, sendMessage, useChinese } from './helpers/creation.ts'
+import { connectionCard, openModelsSettings } from './helpers/product-ui.ts'
+import { stubSafeStorage } from './helpers/safe-storage.ts'
 
 const example = join(import.meta.dirname, '../packages/agent/skills/hua-plugin/example')
 const plugin = '@local/hua-quick-shot'
@@ -87,6 +89,69 @@ test('助手安装插件后立即可用，停用、启用和卸载不需要重�
     await apply('remove_bundle', { target: plugin })
     await expectPlugin(false)
   }, { llm: model.llm })
+})
+
+test('生成厂商插件可即时启停，未提供测试和报价仍可保存连接并选择模型', async () => {
+  test.setTimeout(180_000)
+  const model = scriptedModel()
+  await withApp(async app => {
+    const { page, home } = app
+    const chat = driver(app, model)
+    const source = join(home, 'generation-vendor')
+    await cp(join(example, '../generation-vendor'), source, { recursive: true })
+    expect(await chat.manage('install_bundle', { target: source })).toMatch(/application\W+applied/)
+    const models = async () => {
+      await chat.newSession()
+      return (await chat.send('CALL list_models {"kind":"video"}')).result
+    }
+    const target = '@local/river-generation'
+    expect(await models()).toContain('video/river/motion')
+    await chat.manage('set_bundle', { target, enabled: false })
+    expect(await models()).not.toContain('video/river/motion')
+    await chat.manage('set_bundle', { target, enabled: true })
+    expect(await models()).toContain('video/river/motion')
+    await stubSafeStorage(app.electron())
+    await app.resizeWindow(1440, 900)
+    await useChinese(page)
+    const settings = await openModelsSettings(page)
+    await settings.getByRole('button', { name: '新增连接' }).first().click()
+    const dialog = page.getByRole('dialog', { name: '新增连接' })
+    await dialog.getByRole('button', { name: '继续' }).click()
+    await expect(dialog.getByRole('radio', { name: /^OpenAI/ })).toBeVisible()
+    const river = dialog.getByRole('radio', { name: /^River/ })
+    await expect(river.locator('img')).toBeVisible()
+    await river.click()
+    await captureThemes(page, 'ext-2-vendor')
+    await dialog.getByRole('button', { name: '继续' }).click()
+    await expect(dialog.getByRole('link', { name: '去哪里获取密钥' })).toHaveAttribute('href', 'https://river.example/keys')
+    await dialog.getByLabel('API 密钥', { exact: true }).fill('river-local-example-0000000000000000test')
+    await dialog.getByRole('button', { name: '保存连接' }).click()
+    await expect(dialog.getByTestId('connection-test-result')).toHaveText('此厂商不支持测试')
+    await captureThemes(page, 'ext-2-test')
+    await dialog.getByRole('button', { name: '完成' }).click()
+    await expect(settings.getByRole('heading', { name: /^River/ })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(settings).toHaveCount(0)
+    await app.openCanvas()
+    await page.getByRole('button', { name: '新建节点' }).click()
+    await page.getByRole('menuitem', { name: '生成图片' }).click()
+    await page.locator('.react-flow__node-image_generation').click()
+    const composer = page.getByTestId('generation-composer')
+    await expect(composer.getByRole('button', { name: '模型', exact: true })).toContainText('Still')
+    await composer.getByRole('textbox', { name: '提示词' }).fill('水面映出山谷的晨光')
+    await expect(composer.getByText('价格未知')).toBeVisible()
+    await expect(composer.getByTestId('node-run-button')).toBeEnabled()
+    await captureThemes(page, 'ext-2-price')
+
+    const reopened = await app.restart()
+    await stubSafeStorage(app.electron())
+    const saved = await openModelsSettings(reopened)
+    await expect(connectionCard(reopened, /^River/)).toContainText('••••test')
+    await saved.getByRole('button', { name: /新增连接|Add connection/ }).first().click()
+    const add = reopened.getByRole('dialog', { name: /新增连接|Add connection/ })
+    await add.getByRole('button', { name: /继续|Continue/ }).click()
+    await expect(add.getByRole('radio', { name: /^River/ })).toBeVisible()
+  }, { llm: model.llm, imageConnection: false })
 })
 
 test('侧栏和「插件」页的创建入口都给出可发送的草稿', async () => {

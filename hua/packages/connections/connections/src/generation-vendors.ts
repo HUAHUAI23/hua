@@ -20,8 +20,8 @@ const format = name.regex(/^[\w.-]+$/).refine(value => value !== 'hua-cloud')
 const offer = z.strictObject({
   format, relayFormat: format.optional(), families: name,
   baseUrl: z.url({ protocol: /^https?$/ }).refine(value => {
-    const url = new URL(value)
-    return !url.username && !url.password && !/[?#]/u.test(value)
+    const url = URL.parse(value)
+    return url !== null && !url.username && !url.password && !/[?#]/u.test(value)
       && (url.protocol === 'https:' || ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))
   }),
 }).transform(({ format, families, baseUrl, relayFormat }) => ({
@@ -30,7 +30,10 @@ const offer = z.strictObject({
 const metadata = z.strictObject({
   id: name.regex(/^[a-z0-9][a-z0-9_-]*$/), name,
   icon: z.string().max(96 * 1024).regex(/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]+=*$/),
-  keyUrl: z.url({ protocol: /^https$/ }).refine(value => !new URL(value).username && !new URL(value).password),
+  keyUrl: z.url({ protocol: /^https$/ }).refine(value => {
+    const url = URL.parse(value)
+    return url !== null && !url.username && !url.password
+  }),
   offers: z.strictObject({ image: offer.optional(), video: offer.optional(), audio: offer.optional() }),
 })
 

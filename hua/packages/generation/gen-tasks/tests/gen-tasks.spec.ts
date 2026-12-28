@@ -88,6 +88,82 @@ describe('@hua/gen-tasks', () => {
     return { env, store, media, service, deps, routeCalls }
   }
 
+  it('resumes the example plugin video after restart and downloads from a different origin without resubmitting', async () => {
+    const { deps, store, service } = await fixture()
+    service.dispose()
+    const example = await import(new URL(
+      '../../../agent/skills/hua-plugin/generation-vendor/index.js', import.meta.url).href) as { apply: (ctx: Context) => void }
+    const key = ModelKeySchema.parse('video/river/motion')
+    const cdn = 'https://results.example/river.mp4'
+    const calls: string[] = []
+    const connection = {
+      ...binding, kind: 'video' as const, pluginVendor: true as const, vendor: 'river',
+      models: [], baseUrl: 'http://127.0.0.1:9234/v1', format: 'river-v1',
+    }
+    const fetchResult = vi.spyOn(store, 'importUrl').mockImplementation(async (url, options) => {
+      expect(url).toBe(cdn)
+      expect(options.headers).toBeUndefined()
+      return store.importStream(new ReadableStream({
+        start(controller) { controller.enqueue(Buffer.from('0000ftypmp42')); controller.close() },
+      }), options)
+    })
+    store.ffmpeg = {
+      async probe() {
+        return { format: { format_name: 'mp4', duration: '4' },
+          streams: [{ codec_type: 'video', duration: '4', width: 40, height: 30 }] }
+      },
+      async run() { return '' },
+    }
+    const callFinished = vi.fn<NonNullable<GenTaskDependencies['callFinished']>>()
+    const open = () => {
+      const ctx = new Context()
+      const connections = new FakeConnectionsService()
+      const generation = connections.generation
+      ctx.provide('connections', connections)
+      ctx.provide('generation', generation)
+      connections.upsert(connection)
+      const tasks = new GenTasksService({
+        ...deps, now: Date.now, config: { pollBackoffMs: [200] }, callFinished,
+        validate: draft => generation.validate(draft), estimate: task => generation.estimate(task),
+        submit: (task, route) => generation.submit(task, route),
+        modelKind: modelKey => generation.listModels().find(item => item.key === modelKey)?.kind,
+        resolveCaller: (format, modelKey) => generation.callers.resolve(format, modelKey),
+        selectConnection: request => connections.select(request), listConnections: kind => connections.list(kind),
+        resolveRoute: async (record, taskId, submissionToken, signal) => ({
+          taskId, submissionToken, signal, source: record.source, connectionId: record.id, format: record.format,
+          baseUrl: record.baseUrl,
+          transport: {
+            async request(input, init) {
+              const request = new Request(input, init)
+              calls.push(request.method + ' ' + request.url)
+              if (request.method === 'POST') return Response.json({ id: 'accepted' })
+              return Response.json({ id: 'accepted', status: 'succeeded', url: cdn, seconds: 4 })
+            },
+          },
+        }),
+      })
+      const close = async () => { tasks.dispose(); await ctx.fiber.dispose() }
+      onTestFinished(close)
+      return { ctx, tasks, close }
+    }
+    const first = open()
+    example.apply(first.ctx)
+    const { id } = first.tasks.create({ origin, draft: { model: key, params: { prompt: '清晨' } }, source: 'byok', idempotencyKey: 'video' })
+    await vi.waitFor(() => { expect(first.tasks.get(id)?.providerTaskId).toBe('accepted') })
+    await first.close()
+    const restarted = open()
+    await Promise.resolve()
+    expect(restarted.tasks.get(id)?.status).toBe('running')
+    example.apply(restarted.ctx)
+    restarted.tasks.vendorChanged({ keys: [key], available: true })
+    restarted.tasks.vendorChanged({ keys: [key], available: true })
+    await vi.waitFor(() => { expect(restarted.tasks.get(id)?.status).toBe('succeeded') })
+    expect(calls).toEqual([`POST ${connection.baseUrl}/videos`, `GET ${connection.baseUrl}/videos/accepted`])
+    expect(fetchResult).toHaveBeenCalledOnce()
+    expect(callFinished).toHaveBeenCalledWith(expect.objectContaining({ operation: 'poll', quantity: 4, metric: 'duration_second' }))
+    expect(restarted.tasks.get(id)?.resources).toHaveLength(1)
+  })
+
   function agentInput(sessionId: string) {
     const initiator = TaskOriginSchema.parse({ ...origin, initiator: { author: 'agent', sessionId, callId: 'call' } }).initiator
     if (initiator.author !== 'agent') throw new Error('Expected an agent')

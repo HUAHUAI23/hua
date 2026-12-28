@@ -319,6 +319,7 @@ export class GenTasksService implements GenTasks {
   #displayRevision = Date.now()
   #offline = false
   readonly #paused = new Set<GenTaskId>()
+  readonly #waitingForVendor = new Map<GenTaskId, string>()
   readonly #pollSlots: PollSlots
   readonly #config: Config
 
@@ -445,6 +446,42 @@ export class GenTasksService implements GenTasks {
     this.#stop(task.id)
     this.#paused.add(task.id)
     if (attempt?.submission === 'unsent') this.#notify(this.requireTask(task.id), task.status)
+    return true
+  }
+
+  /** 暂停已受理任务的轮询。重新注册后沿用原回执和提交令牌。
+   * @param event 本次注册或移除的模型。
+   */
+  vendorChanged(event: { keys: readonly string[]; available: boolean }): void {
+    if (this.#disposed) return
+    if (!event.available) {
+      for (const [id, attempt] of this.#active) {
+        if (!attempt.connection.pluginVendor || !event.keys.includes(attempt.validated.model)) continue
+        const task = this.requireTask(id)
+        if (task.status === 'running') {
+          this.#waitingForVendor.set(id, task.model)
+          this.#stop(id)
+        }
+      }
+      return
+    }
+    for (const [id, key] of this.#waitingForVendor) {
+      if (!event.keys.includes(key)) continue
+      this.#waitingForVendor.delete(id)
+      const row = this.dependencies.database.read(db => db.get(
+        "SELECT status_version,submission_token FROM gen_tasks WHERE id=? AND status IN ('running','queued','submitting')", [id]))
+      if (row) void this.#recover(id, integer(row.status_version), row.submission_token)
+        .catch((error: unknown) => { this.#backgroundFailure(id, error) })
+    }
+  }
+
+  #waitForVendor(task: GenTask, error: unknown): boolean {
+    if (!(error instanceof GenerationError) || error.code !== 'HUA_GEN_MODEL_NOT_FOUND' || task.source !== 'byok') return false
+    const [kind, vendor] = task.model.split('/')
+    if (kind !== 'image' && kind !== 'video') return false
+    if (!this.dependencies.listConnections(kind).some(record => record.pluginVendor && record.vendor === vendor
+      && (task.connectionId === undefined || record.id === task.connectionId))) return false
+    this.#waitingForVendor.set(task.id, task.model)
     return true
   }
 
@@ -805,6 +842,7 @@ export class GenTasksService implements GenTasks {
       validated = this.dependencies.validate(task.draft)
       connection = this.#boundConnection(task, validated)
     } catch (error) {
+      if (this.#waitForVendor(task, error)) return
       if (status === 'submitting') this.#transition(task, 'unknown', { errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' })
       else this.#transition(task, 'failed', {
         errorCode: error instanceof GenerationError || error instanceof GenTaskError ? error.code : 'HUA_TASK_ROUTE_UNAVAILABLE',
@@ -902,6 +940,7 @@ export class GenTasksService implements GenTasks {
         : this.dependencies.selectConnection({ kind: validated.kind, model: validated.model, source: task.source })
       if (connection.source !== task.source) throw new GenTaskError('HUA_TASK_ROUTE_UNAVAILABLE')
     } catch (error) {
+      if (this.#waitForVendor(task, error)) return
       this.#transition(task, 'failed', {
         errorCode: error instanceof GenerationError ? error.code : 'HUA_TASK_ROUTE_UNAVAILABLE',
         ...(error instanceof InputMediaError && { errorDetail: error.message }),
@@ -1234,6 +1273,11 @@ export class GenTasksService implements GenTasks {
 
   async #poll(task: GenTask, attempt: Attempt, providerTaskId: string, next: number): Promise<void> {
     const { id } = task
+    if (attempt.connection.pluginVendor && this.dependencies.modelKind && !this.dependencies.modelKind(task.model)) {
+      this.#waitingForVendor.set(id, task.model)
+      this.#stop(id)
+      return
+    }
     const { signal } = attempt.controller
     for (let step = 1; this.#active.get(id) === attempt; step++) {
       await wait(next - this.#now(), signal)
@@ -1772,6 +1816,7 @@ export function apply(ctx: Context, config: Config): void {
   })
   ctx.effect(() => () => { service.dispose() }, 'hua-gen-tasks.lifecycle')
   ctx.provide('genTasks', service)
+  ctx.on('hua/connections/vendor-changed', event => { service.vendorChanged(event) })
   ctx.inject(['huaAccount'], scope => {
     const watcher = new AbortController()
     scope.effect(() => () => { watcher.abort() }, 'hua-gen-tasks.account')

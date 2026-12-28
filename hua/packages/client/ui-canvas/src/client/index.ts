@@ -626,7 +626,7 @@ const en = {
   uploadUpdated: 'Media updated',
   staleBadge: 'Stale',
   staleUpstreamUpdated: 'Upstream version updated',
-  nodeEstimate: 'Est.', nodeCredits: 'credits', nodeUnpriced: 'Estimate unavailable',
+  nodeEstimate: 'Est.', nodeCredits: 'credits', nodeUnpriced: 'Estimate unavailable', nodePriceUnknown: 'Price unknown',
   rerunNode: 'Rerun',
   rerunDownstream: 'Rerun downstream',
 }
@@ -912,7 +912,7 @@ const zh: Record<keyof typeof en, string> = {
   uploadUpdated: '素材已更新',
   staleBadge: '已过期',
   staleUpstreamUpdated: '上游版本已更新',
-  nodeEstimate: '预计', nodeCredits: '额度', nodeUnpriced: '暂无估价',
+  nodeEstimate: '预计', nodeCredits: '额度', nodeUnpriced: '暂无估价', nodePriceUnknown: '价格未知',
   rerunNode: '重新运行',
   rerunDownstream: '从此处向下重跑',
 }

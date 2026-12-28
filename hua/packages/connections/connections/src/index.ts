@@ -917,7 +917,9 @@ export function apply(ctx: Context, config?: Config): void {
   const service: ConnectionsService = {
     selector,
     registerGenerationVendor(input) {
-      const remove = selector.vendors.register(input, ctx.generation)
+      const generation = ctx.get('generation')
+      if (!generation) throw new GenerationError('注册厂商前请加载生成服务', 'HUA_GEN_INVALID_REGISTRATION')
+      const remove = selector.vendors.register(input, generation)
       const keys = input.models.map(model => String(model.spec.key))
       ctx.emit('hua/connections/vendor-changed', { keys, available: true })
       let active = true

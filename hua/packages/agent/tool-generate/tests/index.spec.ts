@@ -10,7 +10,7 @@ import * as kit from '@hua/agent-kit'
 import { CanvasError, type CanvasService } from '@hua/canvas'
 import * as connectionPlugin from '@hua/connections'
 import { FakeConnectionsService } from '@hua/connections'
-import { GenTaskIdSchema, type CanvasEdge, type CanvasNode, type GenTaskStatus } from '@hua/contracts'
+import { GenTaskIdSchema, ModelKeySchema, type CanvasEdge, type CanvasNode, type GenTaskStatus } from '@hua/contracts'
 import { openTestDatabase } from '@hua/db'
 import * as flows from '@hua/flows'
 import { taskApprovalDigest, type GenTask, type GenTasks } from '@hua/gen-tasks'
@@ -122,6 +122,43 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
   })
   return { ctx, agent, registration, canvases, transact, nodes, edges, derive, canvasForSession, create, attachJob, retry, cancel, approve, removePolicy, controller, invoke, invokeTool, resolveSource, unset }
 }
+
+describe.each(['image', 'video'] as const)('example vendor %s', kind => {
+  it.each(['confirm', 'direct'] as const)('uses the selected inputs and %s spend policy even without a price', async mode => {
+    const { ctx, nodes, invokeTool, create, approve, removePolicy } = await setup('queued', kind, true)
+    const example = await import(new URL('../../skills/hua-plugin/generation-vendor/index.js', import.meta.url).href) as {
+      apply: (ctx: Context) => void
+    }
+    example.apply(ctx)
+    removePolicy()
+    ctx.provide('huaSpendPolicy', { generationMode: () => mode, approve })
+    const model = ModelKeySchema.parse(kind === 'image' ? 'image/river/still' : 'video/river/motion')
+    const slot = () => ({
+      id: newSlotItemId(), order: 0, required: true, source: { type: 'media_object' as const, mediaObjectId: newMediaObjectId() },
+    })
+    const first = slot()
+    const last = slot()
+    nodes[0] = { ...nodes[0]!, data: kind === 'image'
+      ? { ...image, model, params: {}, mediaSlots: { inputImages: [first] } }
+      : { ...video, model, params: {}, mediaSlots: { firstFrame: [first], lastFrame: [last] } } }
+    const connection = await invokeTool('create_connection', {
+      kind, vendor: 'river', format: 'river-v1', upstream: 'River', baseUrl: 'http://127.0.0.1:9234/v1', models: [],
+    })
+    expect(connection.isError).toBe(false)
+    expect((await invokeTool('list_models', { kind })).value).toContainEqual(expect.objectContaining({
+      key: model, available: true, displayName: kind === 'image' ? 'Still · River' : 'Motion · River',
+    }))
+    const result = await invokeTool(`generate_${kind}`, { nodeId })
+    expect(result).toMatchObject({ isError: false, meta: { estimate: { currency: 'UNPRICED' } } })
+    expect(approve).toHaveBeenCalledBefore(create)
+    expect(approve.mock.calls[0]?.[1].direct).toBe(mode === 'direct' ? true : undefined)
+    expect(create).toHaveBeenCalledOnce()
+    const media = create.mock.calls[0]?.[0].draft.media
+    expect(media?.map(input => [input.role, input.mediaObjectId])).toEqual(kind === 'image'
+      ? [['reference', first.source.mediaObjectId]]
+      : [['first_frame', first.source.mediaObjectId], ['last_frame', last.source.mediaObjectId]])
+  })
+})
 
 describe('generate_image', () => {
   it('uses the canvas draft and ModelSpec price for exactly one approved task and ends the turn', async () => {

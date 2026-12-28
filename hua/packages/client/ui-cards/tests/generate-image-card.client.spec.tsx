@@ -95,6 +95,14 @@ function fixture(language: 'en' | 'zh' = 'en', overrides: Record<string, unknown
 }
 
 describe('GenerateImageCard', () => {
+  it.each(['en', 'zh'] as const)('keeps an unpriced model distinct from a zero price in %s', async lang => {
+    const { props } = fixture(lang, { estimate: { amount: 0, currency: 'UNPRICED' } })
+    const view = render(<Card {...props as ComponentProps<typeof Card>} />)
+    await act(async () => {})
+    expect(view.container.textContent).toContain(lang === 'en' ? en.priceUnknown : zh.priceUnknown)
+    expect(view.container.textContent).not.toContain('UNPRICED')
+  })
+
   it.each([
     ['queued', en.statusQueued, zh.statusQueued],
     ['submitting', en.statusSubmitting, zh.statusSubmitting],
