@@ -24,7 +24,7 @@ async function expectInsideCanvas(page: Page, target: Locator) {
 }
 
 /** Create an image generation node through the "New node" menu, which leaves it selected with its composer open. */
-test('启动桌面应用并新建画布', async () => {
+test('启动桌面应用后立即新建画布', async () => {
   await withApp(async ({ openCanvas, page, home }) => {
     await openCanvas()
     await expect(page.getByText(/Add an image or text node to begin|添加生图或文本节点以开始创作/)).toBeVisible()
@@ -35,7 +35,7 @@ test('启动桌面应用并新建画布', async () => {
     } finally {
       db.close()
     }
-  })
+  }, { immediateStartup: true })
 })
 
 test('新画布使用普通会话输入框，示例只写入草稿', async () => {
