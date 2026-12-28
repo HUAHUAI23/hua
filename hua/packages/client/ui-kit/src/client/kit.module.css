@@ -24,7 +24,7 @@
   gap: 0;
   padding: 0;
   border: 0;
-  border-radius: var(--dsw-radius-lg);
+  border-radius: var(--dsw-radius-panel);
   background: var(--dsw-alias-bg-overlay);
   --dsw-elevation-stroke-color: var(--dsw-alias-border-l3);
 }
