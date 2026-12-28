@@ -401,6 +401,22 @@ ${available ? `- insert:
   })
 }
 
+const chineseLocale = '- id: locale\n  config:\n    preference: zh\n'
+
+async function openOrdinaryChat(app: App) {
+  const { page } = app
+  await openFirstSession(page)
+  await expect(page.getByRole('button', { name: '选择工作区', exact: true })).toHaveText('默认工作区')
+}
+
+// 输入框可写时，模型仍可能在加载。发送按钮会等到当前会话能接收草稿才启用。
+async function sendDraft(app: App, text: string) {
+  const input = app.page.locator('[data-composer-input][contenteditable=true]')
+  await expect(input).toContainText(text)
+  await app.page.getByRole('button', { name: '发送消息', exact: true }).click()
+  await expect(input).toHaveText('')
+}
+
 test('普通新会话生图、修改并生成视频，全程保留对话页面', async () => {
   const draw = '画一只坐在窗边的猫'
   const edit = '把这只猫改成黑猫，再用这张图片做一段视频'
@@ -448,11 +464,10 @@ test('普通新会话生图、修改并生成视频，全程保留对话页面',
   await withApp(async app => {
     const { page, providerReplay } = app
     await app.resizeWindow(1440, 900)
-    await expect(page.getByRole('treeitem').first()).toBeVisible()
+    const input = page.locator('[data-composer-input][contenteditable="true"]')
     const settings = page.getByRole('dialog')
     const button = (name: string) => page.getByRole('button', { name, exact: true })
-    await useChinese(page)
-    const { input } = await openFirstSession(page)
+    await openOrdinaryChat(app)
     const surface = page.locator('[data-canvas-surface="true"]')
     for (const [prompt, count, reply] of [[draw, 1, imageDone], [edit, 2, videoDone]] as const) {
       await sendOrdinaryMessage(page, prompt, 'Enter')
@@ -536,7 +551,7 @@ test('普通新会话生图、修改并生成视频，全程保留对话页面',
     await app.waitForApprovalPrompt()
     expect(providerReplay!.imageRequests).toHaveLength(2)
     await app.rejectSpend()
-  }, { mediaImport: true, asyncProviders: { videoPollsBeforeSuccess: 1 }, llm })
+  }, { mediaImport: true, asyncProviders: { videoPollsBeforeSuccess: 1 }, llm, patch: chineseLocale })
 })
 
 test('普通对话连续生图，重启后从结果回到画布，助手接着手改提示词并可单独撤销', async () => {
@@ -576,8 +591,7 @@ test('普通对话连续生图，重启后从结果回到画布，助手接着�
   await withApp(async app => {
     await app.resizeWindow(1440, 900)
     const { page } = app
-    await useChinese(page)
-    await openFirstSession(page)
+    await openOrdinaryChat(app)
     const composer = () => app.page.locator('[data-composer-input][contenteditable=true]')
     const cards = () => app.page.locator('[data-card-kind="image"]')
     const action = (name: string) => cards().last().getByRole('button', { name, exact: true })
@@ -593,7 +607,7 @@ test('普通对话连续生图，重启后从结果回到画布，助手接着�
     await action('修改').click()
     await expect(composer()).toContainText('图片 1')
     await page.keyboard.insertText(edit)
-    await page.getByRole('button', { name: '发送消息', exact: true }).click()
+    await sendDraft(app, edit)
     await expect(page.locator('[data-message-bubble]').last()).toContainText(edit)
     await generated(2)
     await action('重新生成').click()
@@ -642,5 +656,5 @@ test('普通对话连续生图，重启后从结果回到画布，助手接着�
     await expect(prompt).toHaveValue(manual)
     await expect(cards().locator('figure img')).toHaveCount(3)
     await resumed.screenshot({ path: test.info().outputPath('undone.png') })
-  }, { mediaImport: true, asyncProviders: {}, llm })
+  }, { mediaImport: true, asyncProviders: {}, llm, patch: chineseLocale })
 })

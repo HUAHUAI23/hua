@@ -42,6 +42,10 @@ Linux 使用工作区的 Electron 二进制和已构建的主进程、Host、Web
 
 从全新回放目录进入普通对话时，`openFirstSession` 等默认工作区的空白会话出现在侧栏后再点「新建会话」，并确认该行选中、输入框可编辑、回放模型和访问模式就绪。刷新模型时可以编辑草稿，发送仍可能被锁定。`sendOrdinaryMessage` 等草稿为空后点击输入框，确认焦点和折叠光标都在框内，再整段输入纯文本。核对全文并等「发送消息」可用后，只点击或按回车一次，再核对草稿已清空且当前对话出现对应的消息气泡。`sendMessage(input, text)` 填写本轮独有的文本，等按钮可用后点击一次，再核对只有一条匹配的用户消息。测试工作区选择或重启恢复时直接操作相应入口。
 
+新画布草稿和普通对话生图用例启动时指定中文。草稿用例按系统配色截图，核对文件选择器属于当前画布，切换布局后原输入框与附件仍在。普通对话用发送按钮提交草稿，清空后再核对审批与厂商请求次数。
+
+`workspace-content.electron.ts` 在空白会话中核对默认工作区和切换后的「雪原」。两个工作区各建一部作品和一个同名角色。用例检查各自的作品列表只显示本区作品，按目录路径核对角色与作品归属，并在两次重启后检查旧资产。
+
 `fork.electron.ts` 用回复和侧栏菜单分别创建分支。普通对话验证原对话跳转、重启和生成审批隔离。画布对话验证文档仍可列出，双方先后添加节点后看到相同的节点 ID。生成对话在厂商返回视频前创建分支，核对原图、视频状态、厂商请求次数，以及 SQLite 中的发起会话、计费和投递记录。设置上面的 `HUA_FFMPEG_ROOT` 后运行 `source hua/scripts/engineer-env.sh E6 >/dev/null && xvfb-run -a pnpm --filter @hua/e2e test fork.electron.ts`，将 E6 换成自己的槽位。
 
 新用例使用 `*.electron.ts` 文件。用 `withApp(async ({ openCanvas, reopenCanvas, chat, waitForNode, approveSpend, rejectSpend, openAssetsBoard, openDocumentsPanel, editDocument, selectNodeVersion, restart }) => { ... })` 启动独立应用。`openCanvas()` 从侧栏进入并新建画布，`reopenCanvas()` 重启后从画布列表重新打开已有画布，`chat(text)` 发送画布首条消息，`waitForNode(title)` 按卡片的无障碍名称查找唯一可见的生成节点，字符串精确匹配，默认标题可用正则匹配中英文，`approveSpend()` / `rejectSpend()` 处理费用审批条，`openAssetsBoard()` 打开故事资产板，`openDocumentsPanel()` / `selectDocument()` / `editDocument()` 打开并编辑保存文档，`listNodeVersions()` / `selectNodeVersion()` 切换生成节点的生效版本，`restart()` 关闭当前 Electron 实例并用同一 `home` 与本地回环 mock 服务重新启动应用。回调还可读取 `page`、临时目录 `home` 和图片请求数组 `requests`。退出时关闭应用与服务器并清理目录。

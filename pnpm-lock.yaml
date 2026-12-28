@@ -813,6 +813,9 @@ importers:
       '@hua/hua-base':
         specifier: workspace:*
         version: link:../../hua/bundle/hua-base
+      '@hua/hua-web':
+        specifier: workspace:*
+        version: link:../../hua/bundle/hua-web
       '@types/js-yaml':
         specifier: ^4.0.9
         version: 4.0.9
@@ -1698,6 +1701,22 @@ importers:
       '@deepseek-ai/dsh-cua-windows':
         specifier: workspace:*
         version: link:../../../packages/experimental/cua-windows
+
+  hua/bundle/hua-web:
+    dependencies:
+      '@deepseek-ai/dsh-client-connection':
+        specifier: workspace:*
+        version: link:../../../packages/client/connection
+      '@deepseek-ai/dsh-host-webserver':
+        specifier: workspace:*
+        version: link:../../../packages/host/webserver
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
 
   hua/e2e:
     devDependencies:
@@ -20244,6 +20263,9 @@ importers:
       '@deepseek-ai/dsh-launch-environment':
         specifier: workspace:*
         version: link:../../util/launch-environment
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
