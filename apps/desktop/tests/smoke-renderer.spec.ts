@@ -55,6 +55,11 @@ function windowFixture(
   const waitFor = vi.fn(async () => {
     if (duringBoot) events.emit('console', { text: () => duringBoot })
   })
+  const editorWaits = new Map([
+    ['main [data-session-loading]', vi.fn(async () => {})],
+    ['main header [data-layout-controls]', vi.fn(async () => {})],
+    ['main aside [data-composer-input]', vi.fn(async () => {})],
+  ])
   const newCanvasClick = vi.fn(async () => {})
   const headerClick = vi.fn(async () => {})
   function canvasButtons(header: boolean) {
@@ -76,6 +81,8 @@ function windowFixture(
     consoleMessages: async () => history.map(text => ({ text: () => text })),
     waitForURL: vi.fn(async () => {}),
     locator: vi.fn((selector: string, filter?: { hasText: RegExp }) => {
+      const editorWait = editorWaits.get(selector)
+      if (editorWait) return { waitFor: editorWait }
       if (selector === 'main > p') {
         return { waitFor: async () => {
           if (loadError || existingCanvas || !filter?.hasText.test('Create a canvas to begin.')) await new Promise(() => {})
@@ -128,7 +135,7 @@ function windowFixture(
   })
   const close = vi.fn(async () => {})
   const launch = vi.spyOn(_electron, 'launch').mockResolvedValue({ firstWindow: async () => page, close })
-  return { launch, page, close, waitFor, newCanvasClick, headerClick }
+  return { launch, page, close, editorWaits, waitFor, newCanvasClick, headerClick }
 }
 
 interface WelcomeState { readonly welcomeClosed: boolean; readonly mainVisible: boolean }
@@ -196,7 +203,7 @@ it('clicks the header when an existing canvas leaves two New canvas buttons on t
 })
 
 it('writes both home and editor screenshots plus diagnostics on a passing run', async () => {
-  const { launch, page, close } = windowFixture(['client booted'])
+  const { launch, page, close, editorWaits } = windowFixture(['client booted'])
   const home = mkdtempSync(join(tmpdir(), 'hua-installed-smoke-home-'))
   const diagnostics = join(home, 'diagnostics')
   onTestFinished(() => { rmSync(home, { recursive: true, force: true }) })
@@ -216,7 +223,10 @@ it('writes both home and editor screenshots plus diagnostics on a passing run', 
     path: join(home, 'canvas-editor.png'),
     animations: 'disabled',
   }))
-  // The editor capture waits for the settled navigation rail.
+  for (const [selector, wait] of editorWaits) {
+    expect(wait).toHaveBeenCalledWith({ state: selector.includes('loading') ? 'detached' : 'visible', timeout: 60_000 })
+    expect(wait.mock.invocationCallOrder[0]).toBeLessThan(page.screenshot.mock.invocationCallOrder[1]!)
+  }
   expect(page.waitForFunction).toHaveBeenCalledOnce()
   expect(page.waitForFunction.mock.invocationCallOrder[0]).toBeLessThan(page.screenshot.mock.invocationCallOrder[1]!)
   expect(readFileSync(join(diagnostics, 'renderer-console.log'), 'utf8')).toContain('client booted')
@@ -322,6 +332,22 @@ it('revisits a welcome window that reported about:blank before welcome.html load
   await smokeRenderer('Hua')
   expect(welcomeWindow.url.mock.results[0]?.value).toBe('about:blank')
   expect(skip).toHaveBeenCalledOnce()
+  expect(close).toHaveBeenCalledOnce()
+})
+
+it('keeps diagnostics and skips workspace actions when the conversation remains loading', async () => {
+  const { page, editorWaits, close } = windowFixture([], { bodyText: 'Loading canvases…' })
+  editorWaits.get('main [data-session-loading]')!.mockRejectedValueOnce(new Error('session wait timed out'))
+  const root = mkdtempSync(join(tmpdir(), 'hua-smoke-loading-'))
+  onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
+  const action = vi.fn()
+  const editorScreenshotPath = join(root, 'editor.png')
+  await expect(smokeRenderer('Hua', {
+    screenshotPath: join(root, 'home.png'), editorScreenshotPath, diagnosticDirectory: root, workspaceAction: action,
+  })).rejects.toThrow('session wait timed out')
+  expect(readFileSync(join(root, 'window-state.json'), 'utf8')).toContain('session wait timed out')
+  expect(page.screenshot).toHaveBeenCalledWith(expect.objectContaining({ path: editorScreenshotPath }))
+  expect(action).not.toHaveBeenCalled()
   expect(close).toHaveBeenCalledOnce()
 })
 

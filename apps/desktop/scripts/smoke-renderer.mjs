@@ -307,7 +307,7 @@ export async function captureBrandPages(app, page, directory) {
 /**
  * @param {string} executablePath Installed Electron executable.
  * @param {{ home?: string, developmentApp?: string, imageReplayEnv?: Record<string, string>, screenshotPath?: string, editorScreenshotPath?: string, brandScreenshotDirectory?: string, diagnosticDirectory?: string, timeoutMs?: number, workspaceAction?: (page: any) => Promise<void> }} [options] Isolated application data, screenshot destinations, diagnostics directory, and an action run in the workspace after the canvas editor opens.
- * @returns {Promise<{ hostOutput: string }>} Main and Host output after canvas home loads, a new canvas opens in the editor with a settled navigation rail showing Settings, `workspaceAction` completes, and all client plugins activate; rejects if startup failure replaces it.
+ * @returns {Promise<{ hostOutput: string }>} Main and Host output after canvas home loads, a new canvas opens in the editor with visible canvas controls, conversation input and settled navigation rail showing Settings, `workspaceAction` completes, and all client plugins activate; rejects if startup failure replaces it.
  */
 export async function smokeRenderer(executablePath, options = {}) {
   const ownedHome = options.home === undefined
@@ -456,6 +456,7 @@ export async function smokeRenderer(executablePath, options = {}) {
               if (options.brandScreenshotDirectory !== undefined) {
                 await captureBrandPages(app, page, options.brandScreenshotDirectory)
               }
+              const creationStart = Date.now()
               await newCanvasButton.click({ timeout: 15_000 })
               const editorHeading = page.getByRole('heading', { name: CANVAS_EDITOR_HEADING_PATTERN })
               const editorReady = (async () => {
@@ -478,6 +479,14 @@ export async function smokeRenderer(executablePath, options = {}) {
               } else {
                 await editorReady
               }
+              // The surface can render before the Host creates and binds the conversation.
+              recordRenderer(`[canvas] surface visible after ${Date.now() - creationStart}ms`)
+              await Promise.all([
+                page.locator('main [data-session-loading]').waitFor({ state: 'detached', timeout: WORKSPACE_VISIBLE_TIMEOUT_MS }),
+                page.locator('main header [data-layout-controls]').waitFor(visible),
+                page.locator('main aside [data-composer-input]').waitFor(visible),
+              ])
+              recordRenderer(`[canvas] conversation and controls visible after ${Date.now() - creationStart}ms`)
               const editorText = await page.locator('body').innerText()
               assertNoCanvasOrBrandErrors(editorText, 'canvas editor')
               await waitForEditorRail(page)

@@ -188,3 +188,40 @@ test('画布设置滚到窗口上沿时分辨率面板向下展开', async () =>
     await page.screenshot({ path: test.info().outputPath('frame-bottom.png') })
   }, { asyncProviders: {} })
 })
+
+test('会话加载提示留在对话区，画布顶栏仍可操作', async () => {
+  await withApp(async ({ page, openCanvas, resizeWindow }) => {
+    await resizeWindow(1440, 900)
+    await page.evaluate(() => {
+      const fetch = window.fetch
+      const pending = new Promise<void>(resolve => window.addEventListener('resume-session', () => resolve(), { once: true }))
+      window.fetch = async (input, init) => {
+        const url = input instanceof Request ? input.url : String(input)
+        if (url.endsWith('/canvasLayout/ensureMainSession')) await pending
+        return fetch(input, init)
+      }
+    })
+    await openCanvas()
+    const loading = page.getByText('Loading canvases…', { exact: true })
+    await expect(loading).toBeVisible()
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme })
+      await expect(page.locator('body')).toHaveCSS('background-color',
+        colorScheme === 'dark' ? 'rgb(37, 36, 33)' : 'rgb(250, 249, 246)')
+      await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`loading-${colorScheme}.png`) })
+    }
+    const settings = page.getByRole('button', { name: 'Canvas settings', exact: true })
+    for (const width of [1440, 1024]) {
+      await resizeWindow(width, 900)
+      await expect(page.locator('main aside [data-session-loading]')).toBeVisible()
+      await settings.click({ trial: true })
+    }
+    await page.getByRole('button', { name: 'Enlarge canvas' }).click()
+    await expect(loading).toBeHidden()
+    await page.getByRole('button', { name: 'Show conversation' }).click()
+    await expect(loading).toBeVisible()
+    await page.evaluate(() => window.dispatchEvent(new Event('resume-session')))
+    await expect(loading).toHaveCount(0)
+    await expect(page.locator('main aside [data-composer-input][contenteditable=true]')).toBeVisible()
+  })
+})
