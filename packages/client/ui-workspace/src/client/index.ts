@@ -314,6 +314,10 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
     renameSession,
   })
   const toastActions = {
+    recover: async (target: { path: string } | { workspaceId: WorkspaceId }) => {
+      const workspace = 'path' in target ? await workspaces.create(target) : target
+      await uiWorkspace.recoverWorkspace(workspace.workspaceId)
+    },
     undoArchive: unarchiveSession,
     showArchived: () => { viewInstance.actions.setArchivedFilter('show') },
     openForkSource: (sessionId: SessionId) => {

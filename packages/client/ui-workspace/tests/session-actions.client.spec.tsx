@@ -459,6 +459,7 @@ describe('RowActionToast', () => {
     const undoArchive = vi.fn()
     const showArchived = vi.fn()
     const openForkSource = vi.fn()
+    const recover = vi.fn()
     const runtime = await SlotTestRuntime.create()
     onTestFinished(() => runtime.dispose())
     const locale = new LocaleRuntime(runtime.ctx)
@@ -475,7 +476,7 @@ describe('RowActionToast', () => {
         subscribe: listener => view.subscribe(listener),
       }),
     }, {
-      undoArchive, showArchived, openForkSource,
+      undoArchive, showArchived, openForkSource, recover,
     })
     runtime.slots.register({
       name: 'shell.overlay', id: 'workspace.row-toast',
@@ -487,7 +488,7 @@ describe('RowActionToast', () => {
     const notify = (notice: RowToast): void => {
       act(() => { toast.set({ ...notice, seq: ++seq }) })
     }
-    return { dismissToast, undoArchive, showArchived, openForkSource, notify, locale, view }
+    return { dismissToast, undoArchive, showArchived, openForkSource, recover, notify, locale, view }
   }
 
   it('updates locale and archive actions without restarting the same notice', async () => {
@@ -692,7 +693,6 @@ describe('RowActionToast', () => {
     ['pinFailed', '置顶失败，请稍后重试'],
     ['unpinFailed', '取消置顶失败，请稍后重试'],
     ['archivedNotOpenable', '已归档对话暂时无法查看，请取消归档后查看'],
-    ['defaultWorkspaceFailed', '无法创建默认工作区，请通过“选择工作区”选择文件夹'],
   ] as const)('shows the %s warning and takes it down when its hold ends', async (kind, text) => {
     const { dismissToast, notify } = await toastSurface()
     vi.useFakeTimers()
@@ -706,6 +706,29 @@ describe('RowActionToast', () => {
       expect(screen.queryByRole('alert')).toBeNull()
     } finally {
       vi.useRealTimers()
+    }
+  })
+
+  it('keeps folder recovery available after cancellation or refusal and dismisses on success', async () => {
+    const { notify, recover, dismissToast } = await toastSurface()
+    const pick = vi.fn().mockResolvedValueOnce(null).mockResolvedValue('/drafts')
+    vi.stubGlobal('__DSH_DIRECTORY_PICKER__', { pick })
+    try {
+      notify({ kind: 'defaultWorkspaceFailed' })
+      const choose = async () => {
+        await act(async () => { fireEvent.click(screen.getByRole('button', { name: '选择文件夹' })) })
+      }
+      await choose()
+      expect(recover).not.toHaveBeenCalled()
+      recover.mockRejectedValueOnce(new Error('denied'))
+      await choose()
+      expect(screen.getByRole('alert').textContent).toContain('无法打开文件夹')
+      await choose()
+      expect(recover).toHaveBeenLastCalledWith({ path: '/drafts' })
+      expect(dismissToast).toHaveBeenCalledOnce()
+      expect(screen.queryByRole('alert')).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
     }
   })
 
