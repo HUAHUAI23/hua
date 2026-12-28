@@ -34,16 +34,22 @@ async function send(page: Page, prompt: string) {
   await expect(input).toHaveText(prompt)
   await conversation.getByRole('button', { name: '发送消息', exact: true }).click()
   await expect(input).toBeEmpty()
+  await expect(page.locator('[data-message-bubble]').last()).toHaveText(prompt)
 }
 
 async function branch(page: Page, entry: Entry, reply: string) {
   const answer = page.getByText(reply, { exact: true }).last()
   await expect(answer).toBeVisible()
+  // 回复可见时，本轮操作栏可能尚未挂载。两个入口都等到该轮可以创建分支。
+  const turn = await answer.evaluate(el => el.closest<HTMLElement>('[data-chat-turn]')?.dataset.chatTurn)
+  if (!turn) throw new Error('回复没有所属轮次')
+  const create = page.locator(`[data-turn-tail="${turn}"]`).getByRole('button', { name: '创建分支', exact: true })
+  await expect(create).toBeEnabled()
   const original = await selected(page).getAttribute('data-row-key')
   if (!original) throw new Error('未选中原对话')
   if (entry === '回复') {
     await answer.hover()
-    await button(page, '创建分支').last().click()
+    await create.click()
   } else {
     await selected(page).click({ button: 'right' })
     await page.getByRole('menuitem', { name: '创建分支', exact: true }).click()
