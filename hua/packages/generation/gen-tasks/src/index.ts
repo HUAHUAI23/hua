@@ -33,6 +33,7 @@ import { Receipts, type DeliveryReceipts } from './receipts.ts'
 
 export type { DeliveryLease, DeliveryReceipts, TaskNotice } from './receipts.ts'
 export * from './cloud-recovery.ts'
+export { canvasReferencesMedia } from './media.ts'
 export * from './local.ts'
 export * from './local-fake.ts'
 export * from './local-persistent.ts'

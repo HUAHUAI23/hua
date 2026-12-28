@@ -9,9 +9,9 @@ import {
 } from '@hua/contracts'
 import type { HuaDb } from '@hua/db'
 import { DocumentError, type DocumentContent, type DocumentId, type DocumentScope, type Documents } from '@hua/documents'
-import type { Flows } from '@hua/flows'
+import { effectiveOutput, type Flows } from '@hua/flows'
 import type { CanvasId, GenTaskId, MediaObjectId, NodeId } from '@hua/ids'
-import type { MediaObject } from '@hua/media-store'
+import { MediaError, type MediaObject } from '@hua/media-store'
 import {
   ComposePlannerError,
   type ComposePlan,
@@ -86,6 +86,49 @@ function dedupeIds<T extends string>(ids: readonly T[]): T[] {
 function inferOutputSize(media: ComposePlannerMediaInfo | undefined): EditList['output']['size'] {
   if (media?.width && media.height && media.height > media.width) return '1080x1920'
   return '1920x1080'
+}
+
+
+/**
+ * @param ctx - Host 画布、媒体库和分镜规划器。
+ * @param input - 目标画布与规划选项。指定镜号或接缝要求时必须使用分镜。
+ * @returns 固定媒体版本的剪辑清单与来源节点。
+ */
+export function planCut(ctx: Context, input: PlanComposeInput & { canvasId: CanvasId; fromCanvas?: boolean }) {
+  const { canvasId, scope, fromCanvas, ...options } = input
+  const byShot = options.shotIds || options.requireConfirmedSeams || options.documentId
+  if (byShot || (!fromCanvas && scope.kind === 'project')) {
+    return ctx.composePlanner.plan({ scope, canvasId, ...options })
+  }
+  const meta = ctx.canvas.get(canvasId)
+  if (scope.kind === 'project' ? meta.projectId !== scope.id : meta.projectId || canvasId !== scope.id) {
+    throw new ComposePlannerError('HUA_COMPOSE_PLANNER_NOT_FOUND')
+  }
+  const clips: Cut[] = []
+  const shots: (Pick<PlannedShot, 'itemIndex' | 'shotIndex' | 'nodeId' | 'mediaId' | 'selected' | 'title'> & { shotId?: ShotId })[] = []
+  let size: EditList['output']['size'] = '1920x1080'
+  for (const { id: nodeId, data } of ctx.canvas.read(canvasId).nodes) {
+    const outputs = data.nodeType === 'video_generation' ? effectiveOutput(data.mediaView)
+      : data.nodeType === 'local_upload' && data.media?.kind === 'video' ? [data.media.mediaObjectId] : undefined
+    for (const mediaId of outputs ?? []) {
+      let media: MediaObject | undefined
+      try {
+        media = ctx.mediaStore.get(mediaId)
+      } catch (error) {
+        if (error instanceof MediaError) continue
+        throw error
+      }
+      if (media?.status !== 'ready' || !media.mime.startsWith('video/') || !media.durationMs) continue
+      const itemIndex = clips.length
+      if (itemIndex === 0) size = inferOutputSize(media)
+      shots.push({ itemIndex, shotIndex: itemIndex + 1, nodeId, mediaId, title: data.title,
+        selected: data.nodeType === 'video_generation' && !!data.mediaView.selected })
+      clips.push({ mediaId, inMs: 0, outMs: media.durationMs, audio: 'keep', dissolveMs: 0 })
+    }
+  }
+  if (!clips.length) throw new ComposePlannerError('HUA_COMPOSE_PLANNER_MEDIA_UNAVAILABLE')
+  const edl: EditList = { version: 1, clips, tracks: [], captions: [], output: { size, fps: 30, format: 'mp4' } }
+  return { edl, shots, durationMs: timelineDurationMs(clips) }
 }
 
 function resolveOutputSource(

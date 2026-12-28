@@ -1,10 +1,10 @@
 import type { CanvasId, ProjectId } from '@hua/ids'
 
 /** 当前工作台选择的项目与画布。 */
-export interface ComposeScope { projectId: ProjectId; canvasId: CanvasId }
+export interface ComposeScope { projectId?: ProjectId; canvasId: CanvasId; fromCanvas?: boolean }
 
 /** 已固定媒体版本的项目清单。 */
-export interface ComposeInput { projectId: ProjectId; draft: ComposeDraft }
+export interface ComposeInput extends ComposeProject { draft: ComposeDraft }
 
 /** 工作台可编辑的 EDL 输入，媒体 ID 在 Host 解析后取得品牌。 */
 export interface ComposeDraft {
@@ -36,7 +36,7 @@ export interface ComposeIssue {
 
 /** 工作台按操作读取规划清单、预检估算或入队回执。 */
 export type ComposeReply =
-  | { kind: 'planned'; draft: ComposeDraft }
+  | { kind: 'planned'; draft: ComposeDraft; titles?: readonly string[] }
   | { kind: 'validated'; durationMs: number; requiredBytes: number }
   | { kind: 'submitted'; taskId: string }
   | { kind: 'invalid'; issues: readonly ComposeIssue[] }
@@ -54,8 +54,8 @@ export interface ComposeProgress {
   previewUrl?: string
 }
 
-/** 仅在当前项目内订阅任务。 */
-export interface ComposeProject { projectId: ProjectId }
+/** 项目任务传 projectId，独立画布任务传 canvasId。 */
+export interface ComposeProject { projectId?: ProjectId; canvasId?: CanvasId }
 
 /** 客户端不能指定输出路径或媒体。 */
 export interface ComposeTarget extends ComposeProject { taskId: string }

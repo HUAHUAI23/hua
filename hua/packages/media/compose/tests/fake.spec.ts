@@ -1,3 +1,4 @@
+import type { LocalTaskScope } from '@hua/gen-tasks'
 import { Context } from '@deepseek-ai/cordis'
 import { ComposeError, ComposeTaskIdSchema, createFakeCompose } from '@hua/compose'
 import { newMediaObjectId, uuidv7 } from '@hua/ids'
@@ -10,7 +11,7 @@ const person = { author: 'person' } as const
 function setup() {
   const primary = project()
   const other = project()
-  const projects = new Map([primary, other].map(item => [item.projectId, item]))
+  const projects = new Map<LocalTaskScope, typeof primary>([primary, other].map(item => [item.projectId, item]))
   const fake = createFakeCompose({
     media(projectId, id) {
       const assets = projects.get(projectId)
@@ -99,7 +100,7 @@ it('资源预检失败不入队，释放空间后可用同键重试', async () =
 it('预检执行 Host 限额、素材状态和可用空间检查', async () => {
   const { projectId, edl } = project()
   const base = {
-    media: (_projectId: typeof projectId, id: typeof edl.clips[number]['mediaId']) =>
+    media: (_projectId: LocalTaskScope, id: typeof edl.clips[number]['mediaId']) =>
       id === edl.clips[0]!.mediaId ? { kind: 'video' as const, durationMs: 6000, status: 'ready' as const, readable: true }
         : { kind: 'audio' as const, durationMs: 5000, status: 'ready' as const, readable: true },
     estimateBytes: () => 500,
@@ -115,7 +116,7 @@ it('预检执行 Host 限额、素材状态和可用空间检查', async () => {
 it('预检按清单需要调用 CMP-2a 的叠化和字幕能力探测', async () => {
   const fixture = setup()
   const { projectId, edl } = fixture
-  const media = (currentProjectId: typeof projectId, id: typeof edl.clips[number]['mediaId']) => {
+  const media = (currentProjectId: LocalTaskScope, id: typeof edl.clips[number]['mediaId']) => {
     const assets = fixture.projects.get(currentProjectId)
     if (id === assets?.video) return { kind: 'video' as const, durationMs: 6000 }
     if (id === assets?.audio) return { kind: 'audio' as const, durationMs: 5000 }

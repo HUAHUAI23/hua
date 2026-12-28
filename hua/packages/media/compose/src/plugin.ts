@@ -3,6 +3,7 @@ import { mkdir, realpath, statfs } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
+import { canvasReferencesMedia } from '@hua/gen-tasks'
 import { ComposeError, type ComposeTaskId } from './contract.ts'
 import { createPersistentComposeExecutor, type ComposeRenderOptions } from './execute.ts'
 import { projectComposeMedia } from './media.ts'
@@ -30,7 +31,10 @@ export async function apply(ctx: Context, config: Partial<ComposeConfig> = {}): 
   const options: ComposeRenderOptions = {
     config: resolved, workRoot, mediaStore, ffmpeg,
     retainUntilSettled({ taskId, generation }) { retained.set(taskId, generation) },
-    media: projectComposeMedia(mediaStore),
+    media: projectComposeMedia(mediaStore, (id, mediaId) => {
+      const canvas = ctx.get('canvas')
+      return !!canvas && !canvas.get(id).projectId && canvasReferencesMedia(canvas, id, mediaId)
+    }),
     async availableBytes() {
       const { bavail, bsize } = await statfs(workRoot)
       return bavail * bsize

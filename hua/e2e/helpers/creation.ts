@@ -1,7 +1,7 @@
 /** 创作走查使用同一套桌面语言和主题。 */
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
-import { SAMPLE_SHOT_MP4_PATH } from '../fixtures/three-shot-media.ts'
+import { loadSampleShotMp4, SAMPLE_SHOT_MP4_PATH } from '../fixtures/three-shot-media.ts'
 import { expect, test, type Page } from 'playwright/test'
 
 /** @param page - 新建用户目录后打开的主窗口。 */
@@ -53,4 +53,24 @@ export function expectShotSequence(file: string) {
   ], { env: { ...process.env, LD_LIBRARY_PATH: join(root, 'lib') } })
   const frames = [SAMPLE_SHOT_MP4_PATH, join(import.meta.dirname, '../fixtures/sample-shot-2.mp4')].map(decode)
   expect(decode(file).equals(Buffer.concat(frames))).toBe(true)
+}
+
+/**
+ * @param page - 打开画布的桌面窗口。
+ * @param shot - 两段位置与镜号相反的样片之一。
+ */
+export async function dropVideo(page: Page, shot: 1 | 2) {
+  const name = `S0${shot}.mp4`
+  await page.locator('.react-flow__pane').evaluate((pane, file) => {
+    const box = pane.getBoundingClientRect()
+    const dataTransfer = new DataTransfer()
+    const bytes = Uint8Array.from(atob(file.base64), c => c.charCodeAt(0))
+    dataTransfer.items.add(new File([bytes], file.name, { type: 'video/mp4' }))
+    pane.dispatchEvent(new DragEvent('drop', {
+      bubbles: true, cancelable: true, dataTransfer,
+      clientX: box.left + box.width * file.x, clientY: box.top + box.height / 3,
+    }))
+  }, { name, base64: (await loadSampleShotMp4(shot)).toString('base64'), x: shot === 2 ? 0.2 : 0.65 })
+  const node = page.locator('.react-flow__node-local_upload').filter({ hasText: name })
+  await expect(node.locator('video')).toHaveJSProperty('videoWidth', 128)
 }

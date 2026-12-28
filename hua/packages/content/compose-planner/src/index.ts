@@ -8,6 +8,7 @@ export {
   createComposePlanner,
   inject,
   name,
+  planCut,
   provideComposePlanner,
   readCanvasPlanShotBindings,
   type ComposePlannerMediaInfo,

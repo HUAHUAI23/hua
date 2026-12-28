@@ -166,7 +166,7 @@ test('独立画布可新建资产、作品和文档，弹窗可用 Escape 返回
     await page.getByRole('menuitem', { name: '中文' }).click()
     await page.keyboard.press('Escape')
     await openCanvas()
-    await expect(page.getByTestId('canvas-compose')).toHaveCount(0)
+    await expect(page.getByTestId('canvas-compose')).toBeDisabled()
     const panels = page.getByRole('navigation', { name: '全局面板' })
     const shot = async (name: string) => {
       await page.mouse.move(1, 1)

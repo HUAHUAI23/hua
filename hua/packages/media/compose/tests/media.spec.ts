@@ -1,4 +1,4 @@
-import { newMediaObjectId, newProjectId } from '@hua/ids'
+import { newCanvasId, newMediaObjectId, newProjectId } from '@hua/ids'
 import { MediaError, type MediaObject } from '@hua/media-store'
 import { expect, it } from 'vitest'
 import { projectComposeMedia } from '../src/index.ts'
@@ -32,4 +32,14 @@ it('reports unreadable originals as unavailable and propagates other failures', 
   expect(() => projectComposeMedia({ projectAccess: () => true, get() { throw failure } })(projectId, mediaId)).toThrow(failure)
   const scope = new MediaError('HUA_MEDIA_OWNER_SCOPE_MISSING')
   expect(() => projectComposeMedia({ projectAccess() { throw scope }, get: () => undefined })(projectId, mediaId)).toThrow(scope)
+})
+
+it('独立画布只读取本画布仍在引用的素材', () => {
+  const canvasId = newCanvasId()
+  const media = projectComposeMedia({
+    projectAccess: () => true, get: () => object('video/mp4', 1000),
+  }, (id, media) => id === canvasId && media === mediaId)
+  expect(media(`canvas:${canvasId}`, mediaId)?.durationMs).toBe(1000)
+  expect(media(`canvas:${newCanvasId()}`, mediaId)).toBeUndefined()
+  expect(media(`canvas:${canvasId}`, newMediaObjectId())).toBeUndefined()
 })

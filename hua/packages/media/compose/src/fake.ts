@@ -1,7 +1,8 @@
 /** 不启动编码器的成片服务，任务状态由测试显式推进。 */
+import type { LocalTaskScope } from '@hua/gen-tasks'
 import { isDeepStrictEqual } from 'node:util'
 import type { TaskInitiator } from '@hua/contracts'
-import { uuidv7, type MediaObjectId, type ProjectId } from '@hua/ids'
+import { uuidv7, type MediaObjectId } from '@hua/ids'
 import { ComposeError, ComposeTaskIdSchema, type Compose, type ComposeTaskId, type ComposeView } from './contract.ts'
 import { preflightCompose, type ComposeMediaInfo, type ComposePreflightOptions } from './preflight.ts'
 import type { EditList } from './edl.ts'
@@ -9,7 +10,7 @@ import type { EditList } from './edl.ts'
 /** 每次预检从当前项目读取素材和资源夹具。 */
 export interface FakeComposeOptions extends Omit<ComposePreflightOptions, 'media'> {
   /** 仅返回项目内可读、已就绪的原件。 */
-  readonly media: (projectId: ProjectId, mediaId: MediaObjectId) => ComposeMediaInfo | undefined
+  readonly media: (projectId: LocalTaskScope, mediaId: MediaObjectId) => ComposeMediaInfo | undefined
 }
 
 /** 模拟执行器释放资源时提交的结果。 */
@@ -25,18 +26,18 @@ export interface FakeCompose extends Compose {
    * @param projectId - 所属项目。
    * @param taskId - 待启动的任务。
    */
-  start(projectId: ProjectId, taskId: ComposeTaskId): Promise<void>
+  start(projectId: LocalTaskScope, taskId: ComposeTaskId): Promise<void>
   /**
    * 结算运行中的任务。取消请求优先于随后提交的结果。
    * @param projectId - 所属项目。
    * @param taskId - 运行中的任务。
    * @param outcome - 执行器结果。
    */
-  settle(projectId: ProjectId, taskId: ComposeTaskId, outcome: FakeComposeOutcome): void
+  settle(projectId: LocalTaskScope, taskId: ComposeTaskId, outcome: FakeComposeOutcome): void
 }
 
 interface Task {
-  readonly projectId: ProjectId
+  readonly projectId: LocalTaskScope
   readonly key: string
   readonly initiator: TaskInitiator
   readonly edl: EditList
@@ -60,11 +61,11 @@ export function createFakeCompose(options: FakeComposeOptions): FakeCompose {
   const tasks = new Map<ComposeTaskId, Task>()
   const pending = new Map<string, { readonly edl: EditList; readonly initiator: TaskInitiator; readonly promise: Promise<ComposeView> }>()
 
-  function projectTasks(projectId: ProjectId): Task[] {
+  function projectTasks(projectId: LocalTaskScope): Task[] {
     return Array.from(tasks.values()).filter(task => task.projectId === projectId)
   }
 
-  function lookup(projectId: ProjectId, taskId: ComposeTaskId): Task {
+  function lookup(projectId: LocalTaskScope, taskId: ComposeTaskId): Task {
     const task = tasks.get(taskId)
     if (task?.projectId !== projectId) throw new ComposeError('HUA_COMPOSE_NOT_FOUND')
     return task

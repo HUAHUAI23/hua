@@ -2,17 +2,17 @@
 import { randomUUID } from 'node:crypto'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { GenTaskIdSchema, ProjectIdSchema } from '@hua/contracts'
+import { GenTaskIdSchema } from '@hua/contracts'
 import type { HuaDb } from '@hua/db'
-import { isUuidV7, type GenTaskId, type ProjectId } from '@hua/ids'
-import type { LocalTaskId } from './local.ts'
+import { isUuidV7, type GenTaskId } from '@hua/ids'
+import { parseLocalTaskScope, type LocalTaskScope, type LocalTaskId } from './local.ts'
 
 const tables = ['gen_task_deliveries', 'local_task_deliveries'] as const
 
 /** 生成通知沿用既有 Session 记录。本地通知按项目回查，独立于生成任务的 ID 空间。 */
 export type TaskNotice =
   | { readonly kind?: 'generation'; readonly taskId: GenTaskId; readonly statusVersion: number }
-  | { readonly kind: 'compose'; readonly projectId: ProjectId; readonly taskId: LocalTaskId; readonly statusVersion: number }
+  | { readonly kind: 'compose'; readonly projectId: LocalTaskScope; readonly taskId: LocalTaskId; readonly statusVersion: number }
 
 /** 用于续租和写回同一批通知的所有权凭据。 */
 export interface DeliveryLease {
@@ -68,7 +68,7 @@ export class Receipts {
           } else {
             const id = row.task_id
             if (typeof id !== 'string' || !isUuidV7(id)) throw new Error('Invalid local task delivery ID')
-            notices.push({ kind: 'compose', projectId: ProjectIdSchema.parse(row.project_id), taskId: brandString<LocalTaskId>(id), statusVersion })
+            notices.push({ kind: 'compose', projectId: parseLocalTaskScope(row.project_id), taskId: brandString<LocalTaskId>(id), statusVersion })
           }
         }
       }

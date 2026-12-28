@@ -3,17 +3,40 @@ import type { Branded } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { JobId } from '@deepseek-ai/dsh-jobs'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import type { TaskInitiator } from '@hua/contracts'
+import { CanvasIdSchema, ProjectIdSchema, type TaskInitiator } from '@hua/contracts'
 import type { SqliteSession } from '@hua/db'
-import type { MediaObjectId, ProjectId } from '@hua/ids'
+import type { CanvasId, MediaObjectId, ProjectId } from '@hua/ids'
+
+/** project_id 保留原项目 UUID，独立画布另用带前缀的键，两个 ID 空间互不相交。 */
+export type LocalTaskScope = ProjectId | `canvas:${CanvasId}`
+
+/**
+ * @param value - 本地队列或合成表中的归属键。
+ * @returns 经校验的项目或独立画布键。
+ */
+export function parseLocalTaskScope(value: unknown): LocalTaskScope {
+  return typeof value === 'string' && value.startsWith('canvas:')
+    ? `canvas:${CanvasIdSchema.parse(value.slice(7))}`
+    : ProjectIdSchema.parse(value)
+}
+
+/**
+ * @param scope - 本地任务归属键。
+ * @returns 项目键保持原值，独立画布键解析为画布 ID。
+ */
+export function localTaskOwner(scope: LocalTaskScope) {
+  return !scope.startsWith('canvas:')
+    ? { kind: 'project' as const, id: ProjectIdSchema.parse(scope) }
+    : { kind: 'canvas' as const, id: CanvasIdSchema.parse(scope.slice(7)) }
+}
 
 /** TSK 为 compose 分配的 UUIDv7，与 CMP 的 ComposeTaskId 共用品牌。 */
 export type LocalTaskId = Branded<'HuaComposeTaskId'>
 
-/** 提交键在项目内唯一。inputDigest 由 CMP 对规范化清单计算。 */
+/** 提交键在项目或独立画布内唯一。inputDigest 由 CMP 对规范化清单计算。 */
 export interface LocalTaskRequest {
   readonly kind: 'compose'
-  readonly projectId: ProjectId
+  readonly projectId: LocalTaskScope
   readonly initiator: TaskInitiator
   readonly idempotencyKey: string
   readonly inputDigest: string
@@ -52,7 +75,7 @@ export type LocalTask = LocalTaskSnapshot & ({ readonly status: 'queued' | 'runn
 
 /** 开工时绑定代次。旧执行器无法为后续代次提交进度或结果。 */
 export interface LocalTaskExecution {
-  readonly projectId: ProjectId
+  readonly projectId: LocalTaskScope
   readonly taskId: LocalTaskId
   readonly generation: number
   readonly signal: AbortSignal
@@ -105,36 +128,36 @@ export interface LocalTasks {
    */
   enqueue(request: LocalTaskRequest, write: (db: SqliteSession, taskId: LocalTaskId) => void): LocalTask
   /**
-   * @param projectId - 当前项目。
+   * @param projectId - 所属项目或独立画布。
    * @param taskId - 任务 ID。
    * @returns 当前快照。
    */
-  get(projectId: ProjectId, taskId: LocalTaskId): LocalTask
+  get(projectId: LocalTaskScope, taskId: LocalTaskId): LocalTask
   /**
    * @param taskId - 已提交任务的 ID。
    * @param sessionId - 发起工具调用的真实会话。
-   * @returns 该会话所提交任务的原项目，任务不存在或属于其他发起者时返回 undefined。
+   * @returns 该会话所提交任务的原项目或独立画布，任务不存在或属于其他发起者时返回 undefined。
    */
-  projectForSession(taskId: LocalTaskId, sessionId: SessionId): ProjectId | undefined
+  projectForSession(taskId: LocalTaskId, sessionId: SessionId): LocalTaskScope | undefined
   /**
-   * @param projectId - 当前项目。
+   * @param projectId - 所属项目或独立画布。
    * @param limit - 条数，1–20。
    * @returns 按创建时间、任务 ID 倒序排列的快照。
    */
-  list(projectId: ProjectId, limit: number): readonly LocalTask[]
+  list(projectId: LocalTaskScope, limit: number): readonly LocalTask[]
   /**
-   * @param projectId - 当前项目。
+   * @param projectId - 所属项目或独立画布。
    * @param taskId - 任务 ID。
    * @returns 排队时直接取消，执行中请求中止并等待执行器释放资源后结算。已提交的终态不变。
    */
-  cancel(projectId: ProjectId, taskId: LocalTaskId): Promise<LocalTask>
+  cancel(projectId: LocalTaskScope, taskId: LocalTaskId): Promise<LocalTask>
   /**
-   * @param projectId - 当前项目。
+   * @param projectId - 所属项目或独立画布。
    * @param taskId - 任务 ID。
    * @param owner - 原发起 Agent 的 Session，个人任务拒绝绑定。
    * @returns 本进程的监视 Job，重复绑定复用活跃 Job。
    */
-  attachJob(projectId: ProjectId, taskId: LocalTaskId, owner: SessionId): JobId
+  attachJob(projectId: LocalTaskScope, taskId: LocalTaskId, owner: SessionId): JobId
 }
 
 type EventFields = Pick<LocalTask, 'kind' | 'projectId' | 'taskId' | 'statusVersion'>

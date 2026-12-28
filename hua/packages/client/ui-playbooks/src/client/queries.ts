@@ -6,7 +6,7 @@ import { QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } 
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { BasisStaleness, BasisRef, DocumentContent, DocumentId, DocumentVersionMeta, DocumentScope, DocumentView } from '@hua/documents/types'
-import type { ComposeProgress, ComposeTarget, ComposeSaveResult, ComposeInput, ComposeReply, ComposeScope } from '@hua/compose/types'
+import type { ComposeProject, ComposeProgress, ComposeTarget, ComposeSaveResult, ComposeInput, ComposeReply, ComposeScope } from '@hua/compose/types'
 import type { CanvasId, ProjectId } from '@hua/ids'
 import type {
   WritingModel, WorkExport, WorkExportOptions,
@@ -55,7 +55,7 @@ export interface PlaybookNavigateTarget {
 
 /** 成片工作台按当前项目执行的 Host 操作。 */
 export interface ComposeActions {
-  watch(projectId: ProjectId, signal: AbortSignal): AsyncIterable<readonly ComposeProgress[]>
+  watch(owner: ComposeProject, signal: AbortSignal): AsyncIterable<readonly ComposeProgress[]>
   onReset(listener: () => void): () => void
   cancel(target: ComposeTarget): Promise<string>
   save(target: ComposeTarget): Promise<ComposeSaveResult>
@@ -143,6 +143,7 @@ export function useWritingModels(actions: PlaybooksActions, scope?: DocumentScop
 /** Hierarchical TanStack Query keys for the Playbooks client plugin. */
 export const playbooksKeys = {
   all: ['hua', 'playbooks'] as const,
+  clips: (id: CanvasId) => ['hua', 'playbooks', 'clips', id] as const,
   canvases: () => ['hua', 'playbooks', 'canvases'] as const,
   scripts: (scope: DocumentScope | undefined) => ['hua', 'playbooks', 'scripts', scope?.kind ?? 'none', scope?.id ?? 'none'] as const,
   script: (id: ScriptId | undefined, focusKey?: string) => ['hua', 'playbooks', 'script', id ?? 'none', focusKey ?? 'default'] as const,

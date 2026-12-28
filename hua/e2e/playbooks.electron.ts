@@ -925,7 +925,7 @@ test('逐集写作改稿并采用，重启后交给助手制作分镜，在画�
     await page.getByTestId('episode-stage-bar').getByRole('button', { name: /Back to Writing|返回文字创作/ }).click()
     await app.reopenCanvas()
     await page.getByRole('button', { name: /^(Fit view|适应视图)$/ }).click()
-    await expect(page.getByTestId('canvas-compose')).toHaveCount(0)
+    await expect(page.getByTestId('canvas-compose')).toBeEnabled()
     await shot('generated')
     await app.chat(cut)
     await expect(page.getByText('成片已放回画布。', { exact: true })).toBeVisible()

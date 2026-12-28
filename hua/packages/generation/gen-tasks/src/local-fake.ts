@@ -4,9 +4,9 @@ import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { JobId, JobOutcome, JobSpec } from '@deepseek-ai/dsh-jobs'
 import type { HuaDb, SqliteSession } from '@hua/db'
-import { uuidv7, type ProjectId } from '@hua/ids'
+import { uuidv7 } from '@hua/ids'
 import {
-  LocalTaskError, type LocalTask, type LocalTaskExecutor, type LocalTaskId, type LocalTaskOutcome,
+  type LocalTaskScope, LocalTaskError, type LocalTask, type LocalTaskExecutor, type LocalTaskId, type LocalTaskOutcome,
   type LocalTaskProgress, type LocalTaskRequest, type LocalTasks,
 } from './local.ts'
 
@@ -20,17 +20,17 @@ export interface FakeLocalTaskOptions {
 /** 消费方只依赖 LocalTasks。测试可控制开工、失去执行权和重新认领。 */
 export interface FakeLocalTasks extends LocalTasks {
   /**
-   * @param projectId - 当前项目。
+   * @param projectId - 所属项目或独立画布。
    * @param taskId - 要认领的排队任务。
    * @returns 本代次提交的终态。代次失效时拒绝提交。
    */
-  run(projectId: ProjectId, taskId: LocalTaskId): Promise<LocalTask>
+  run(projectId: LocalTaskScope, taskId: LocalTaskId): Promise<LocalTask>
   /**
    * 模拟启动对账，撤销旧代次的执行权。未取消的运行中任务重新排队。
-   * @param projectId - 当前项目。
+   * @param projectId - 所属项目或独立画布。
    * @param taskId - 待恢复的任务。
    */
-  recover(projectId: ProjectId, taskId: LocalTaskId): void
+  recover(projectId: LocalTaskScope, taskId: LocalTaskId): void
 }
 
 interface Entry {
@@ -87,7 +87,7 @@ export function createFakeLocalTasks({ database, events, startJob }: FakeLocalTa
   const entries = new Map<LocalTaskId, Entry>()
   const executors = new Map<LocalTaskRequest['kind'], LocalTaskExecutor>()
 
-  function lookup(projectId: ProjectId, taskId: LocalTaskId): Entry {
+  function lookup(projectId: LocalTaskScope, taskId: LocalTaskId): Entry {
     const entry = entries.get(taskId)
     if (entry?.task.projectId !== projectId) throw new LocalTaskError('HUA_TASK_NOT_FOUND')
     return entry

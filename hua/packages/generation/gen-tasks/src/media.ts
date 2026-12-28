@@ -1,7 +1,7 @@
 /** Original bytes live only for one approved submission. */
 import type { CanvasService } from '@hua/canvas'
 import { InputMediaError, type CloudMediaInputPreparer, type MediaInput, type ValidatedGeneration } from '@hua/generation'
-import type { MediaObjectId } from '@hua/ids'
+import type { CanvasId, MediaObjectId } from '@hua/ids'
 import type { MediaStoreHost } from '@hua/media-store'
 import type { ProviderMediaResolver } from '@hua/provider-callers'
 import type { GenTask } from './index.ts'
@@ -14,7 +14,16 @@ function accessible(
   const { canvasId } = task.origin
   const { projectId } = canvas.get(canvasId)
   if (projectId) return store.projectAccess(projectId, id)
-  // Standalone canvases have no shared project. Only live sources on this canvas count.
+  return canvasReferencesMedia(canvas, canvasId, id)
+}
+
+/**
+ * @param canvas - Host 画布快照读取器。
+ * @param canvasId - 当前画布。
+ * @param id - 待使用的媒体。
+ * @returns 上传、生成版本或输入槽仍在引用该媒体。
+ */
+export function canvasReferencesMedia(canvas: Pick<CanvasService, 'read'>, canvasId: CanvasId, id: MediaObjectId): boolean {
   return canvas.read(canvasId).nodes.some(({ data }) => {
     if (data.nodeType === 'local_upload') return data.media?.mediaObjectId === id
     if (data.nodeType !== 'image_generation' && data.nodeType !== 'video_generation') return false

@@ -6,7 +6,7 @@ import type { Session } from '@deepseek-ai/dsh-session'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { Remote, TypertRemoteService, type RemoteStream } from '@deepseek-ai/dsh-typert-protocol'
 import { ComposeController } from '@hua/compose'
-import type {} from '@hua/compose-planner'
+import { planCut } from '@hua/compose-planner'
 import type { WritingFocus } from './types.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -117,7 +117,7 @@ export class WritingContext extends TypertRemoteService {
  */
 export function apply(ctx: Context): void {
   ctx.plugin(WritingContext)
-  ctx.inject(['compose', 'composePlanner'], host => {
-    new ComposeController(host, input => host.composePlanner.plan(input))
+  ctx.inject(['compose', 'composePlanner', 'canvas', 'mediaStore'], host => {
+    new ComposeController(host, input => planCut(host, input))
   })
 }

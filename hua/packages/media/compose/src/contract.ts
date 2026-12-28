@@ -1,8 +1,9 @@
 /** Host 端成片合成服务，供工具和工作台共用。 */
+import type { LocalTaskScope } from '@hua/gen-tasks'
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { TaskInitiator } from '@hua/contracts'
-import { UUID_V7_PATTERN, type MediaObjectId, type ProjectId } from '@hua/ids'
+import { UUID_V7_PATTERN, type MediaObjectId } from '@hua/ids'
 import { z } from 'zod'
 import type { EditList } from './edl.ts'
 
@@ -53,43 +54,43 @@ export interface ComposeView {
   readonly error?: { readonly code: ComposeErrorCode; readonly stage: Stage; readonly itemIndex?: number }
 }
 
-/** 项目内的成片合成任务。单项缺失与跨项目访问均报 HUA_COMPOSE_NOT_FOUND。 */
+/** 项目或独立画布内的成片合成任务。单项缺失与跨项目访问均报 HUA_COMPOSE_NOT_FOUND。 */
 export interface Compose {
   /**
    * 检查清单、素材可读性、编码能力与空间，不预留资源。
-   * @param projectId - 当前项目。
+   * @param projectId - 当前项目或独立画布。
    * @param edl - EDL v1 合成清单。
    * @returns 扣除叠化后的时长与所需字节数。
    */
-  validate(projectId: ProjectId, edl: EditList): Promise<{ durationMs: number; requiredBytes: number }>
+  validate(projectId: LocalTaskScope, edl: EditList): Promise<{ durationMs: number; requiredBytes: number }>
   /**
    * 先查项目内提交键，新请求通过预检后原子入队。异参重放报 HUA_COMPOSE_KEY_CONFLICT。
-   * @param projectId - 当前项目。
+   * @param projectId - 当前项目或独立画布。
    * @param edl - EDL v1 合成清单。
    * @param initiator - 用户或 Agent 的工具调用。
    * @param idempotencyKey - 用户提交的 UUID 或 Agent 的 sessionId:callId。
    * @returns 新任务的排队快照，或相同发起者与清单已提交的任务现状。
    */
-  create(projectId: ProjectId, edl: EditList, initiator: TaskInitiator, idempotencyKey: string): Promise<ComposeView>
+  create(projectId: LocalTaskScope, edl: EditList, initiator: TaskInitiator, idempotencyKey: string): Promise<ComposeView>
   /**
-   * @param projectId - 当前项目。
+   * @param projectId - 当前项目或独立画布。
    * @param taskId - 本地任务 ID。
    * @returns 任务当前快照。
    */
-  get(projectId: ProjectId, taskId: ComposeTaskId): ComposeView
+  get(projectId: LocalTaskScope, taskId: ComposeTaskId): ComposeView
   /**
-   * @param projectId - 当前项目。
+   * @param projectId - 当前项目或独立画布。
    * @param limit - 返回条数，1–20。
    * @returns 按创建时间、任务 ID 依次倒序排列的快照。
    */
-  list(projectId: ProjectId, limit: number): readonly ComposeView[]
+  list(projectId: LocalTaskScope, limit: number): readonly ComposeView[]
   /**
    * 请求取消，已提交的终态保持不变。
-   * @param projectId - 当前项目。
+   * @param projectId - 当前项目或独立画布。
    * @param taskId - 本地任务 ID。
    * @returns 请求后的当前快照，运行中的任务须等资源释放后才结算。
    */
-  cancel(projectId: ProjectId, taskId: ComposeTaskId): Promise<ComposeView>
+  cancel(projectId: LocalTaskScope, taskId: ComposeTaskId): Promise<ComposeView>
 }
 
 declare module '@deepseek-ai/cordis' {

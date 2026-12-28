@@ -1,10 +1,9 @@
 /** CMP 保存不可变的合成输入，通过 TSK 获取任务状态和进度。 */
 import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
-import { MediaObjectIdSchema, ProjectIdSchema } from '@hua/contracts'
+import { MediaObjectIdSchema } from '@hua/contracts'
 import type { SqliteSession } from '@hua/db'
-import { LocalTaskError, type LocalTask, type LocalTaskExecution, type LocalTaskExecutor, type LocalTaskOutcome, type LocalTaskRequest } from '@hua/gen-tasks'
-import type { ProjectId } from '@hua/ids'
+import { localTaskOwner, parseLocalTaskScope, type LocalTaskScope, LocalTaskError, type LocalTask, type LocalTaskExecution, type LocalTaskExecutor, type LocalTaskOutcome, type LocalTaskRequest } from '@hua/gen-tasks'
 import { MediaError } from '@hua/media-store'
 import { z } from 'zod'
 import { ComposeError, ComposeTaskIdSchema, HUA_COMPOSE_ERROR_CODES, type Compose, type ComposeTaskId, type ComposeView } from './contract.ts'
@@ -40,7 +39,7 @@ function inputs(edl: EditList) {
   return new Set([...edl.clips, ...edl.tracks].map(item => item.mediaId))
 }
 
-function readEdl(db: SqliteSession, projectId: ProjectId, taskId: ComposeTaskId): EditList {
+function readEdl(db: SqliteSession, projectId: LocalTaskScope, taskId: ComposeTaskId): EditList {
   const row = db.get('SELECT edl_json, edl_hash FROM compose_jobs WHERE project_id=? AND task_id=?', [projectId, taskId])
   if (typeof row?.edl_json !== 'string' || digest(row.edl_json) !== row.edl_hash) {
     throw new ComposeError('HUA_COMPOSE_PERSISTENCE_FAILED')
@@ -99,7 +98,7 @@ function activateCompose(ctx: Context, options: ComposePreflightOptions, executo
     return work
   }
 
-  function preflight(projectId: ProjectId, edl: EditList) {
+  function preflight(projectId: LocalTaskScope, edl: EditList) {
     stop.signal.throwIfAborted()
     return track(preflightCompose({ ...options, signal }, projectId, edl))
   }
@@ -123,7 +122,9 @@ function activateCompose(ctx: Context, options: ComposePreflightOptions, executo
     yield mediaStore.registerOwnerKind(ownerKind, 'local')
     yield mediaStore.registerOwnerScope(ownerKind, id => {
       const row = huaDb.read(db => db.get('SELECT project_id FROM compose_jobs WHERE task_id=?', [id]))
-      return row && ProjectIdSchema.parse(row.project_id)
+      if (!row) return
+      const owner = localTaskOwner(parseLocalTaskScope(row.project_id))
+      return owner.kind === 'project' ? owner.id : undefined
     })
     // TSK 注册执行器时同步结算中断任务，随后调度排队任务。
     huaDb.transaction(db => {
@@ -131,7 +132,7 @@ function activateCompose(ctx: Context, options: ComposePreflightOptions, executo
         WHERE task_id IN (SELECT task_id FROM compose_job_inputs)`)
       for (const row of jobs) {
         const id = ComposeTaskIdSchema.parse(row.task_id)
-        const task = localTasks.get(ProjectIdSchema.parse(row.project_id), id)
+        const task = localTasks.get(parseLocalTaskScope(row.project_id), id)
         if (task.status !== 'queued' && task.status !== 'running') continue
         const owner = { kind: ownerKind, id, role: 'input' }
         for (const input of db.all('SELECT media_id FROM compose_job_inputs WHERE task_id=?', [id])) {
