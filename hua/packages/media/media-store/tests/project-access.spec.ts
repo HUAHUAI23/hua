@@ -6,7 +6,7 @@ import { expect, it, onTestFinished } from 'vitest'
 import { Config, MEDIA_MIGRATIONS } from '../src/index.ts'
 import { Store } from '../src/store.ts'
 
-async function fixture() {
+async function fixture(purpose: 'upload' | 'generation_output' | 'derived' = 'upload') {
   const env = await createTestEnvironment()
   onTestFinished(() => env.cleanup())
   const { home, database } = env
@@ -25,8 +25,8 @@ async function fixture() {
       controller.enqueue(bytes)
       controller.close()
     },
-  }), { purpose: 'upload' })
-  return { store, id, a, b, projects }
+  }), { purpose })
+  return { store, id, a, b, projects, bytes }
 }
 
 it('grants each project that references shared media and denies a project without a reference', async () => {
@@ -96,6 +96,74 @@ it('lists each original once and keeps task prompts and file names inside the se
   expect(store.list({ projectId: b, search: 'HARBOR', source: 'upload' }, tasks).items)
     .toMatchObject([{ id, title: 'Harbor.png', canvasIds: [] }])
   expect(store.list({ projectId: a, search: 'Harbor' }, tasks).items).toEqual([])
+})
+
+it.each(['generation_output', 'upload'] as const)('filters shared bytes by each active source after importing %s first', async first => {
+  const { store, id, a, b, bytes } = await fixture(first)
+  const task = { kind: 'task', id: newGenTaskId(), role: 'result' }
+  const upload = { kind: 'library_upload', id: b, role: 'port.png' }
+  store.registerOwnerKind('library_upload', 'backup')
+  store.registerOwnerScope('library_upload', () => b)
+  store.registerOwnerScope('task', () => a)
+  const generatedFirst = first === 'generation_output'
+  store.ref(id, generatedFirst ? task : upload)
+  const reused = await store.importStream(ReadableStream.from([bytes]), {
+    purpose: generatedFirst ? 'upload' : 'generation_output', owner: generatedFirst ? upload : task,
+  })
+  expect(reused.id).toBe(id)
+  expect(store.list({}).items).toHaveLength(1)
+  expect(store.list({ projectId: b }).items).toMatchObject([{ id, source: 'upload', title: 'port.png' }])
+  expect(store.list({ projectId: a }).items).toMatchObject([{ id, source: 'generated', title: '' }])
+  expect(store.list({ source: 'upload' }).items).toMatchObject([{ id, projectIds: [b] }])
+  expect(store.list({ source: 'generated' }).items).toMatchObject([{ id, projectIds: [a], title: '' }])
+  expect(store.list({ source: 'generated', search: 'port' }).items).toEqual([])
+  expect(store.list({ search: 'port' }).items).toMatchObject([{ id, source: 'upload' }])
+  store.unref(id, task)
+  expect(store.list({ source: 'generated' }).items).toEqual([])
+})
+
+it('lists a derived frame only while an original reference exists', async () => {
+  const { store, id, b, bytes } = await fixture('derived')
+  store.registerOwnerScope('task', () => b)
+  store.ref(id, { kind: 'task', id: newGenTaskId(), role: 'input' })
+  expect(store.list({}).items).toEqual([])
+  store.registerOwnerKind('library_upload', 'backup')
+  store.registerOwnerScope('library_upload', () => b)
+  const owner = { kind: 'library_upload', id: b, role: 'frame.png' }
+  const uploaded = await store.importStream(ReadableStream.from([bytes]), { purpose: 'upload', owner })
+  expect(uploaded.id).toBe(id)
+  expect(store.list({}).items).toMatchObject([{ id, source: 'upload', title: 'frame.png' }])
+  expect(store.list({ projectId: b, source: 'upload' }).items).toMatchObject([{ id }])
+  store.unref(id, owner)
+  expect(store.list({ projectId: b }).items).toEqual([])
+  expect(store.list({}).items).toEqual([])
+  store.ref(id, { kind: 'task', id: newGenTaskId(), role: 'result' })
+  expect(store.list({ projectId: b }).items).toMatchObject([{ id, source: 'generated' }])
+})
+
+it('matches prompts and names only on references satisfying both canvas and workspace', async () => {
+  const { store, id, a, b } = await fixture()
+  const results = ['松林', '海港', '山谷'].map((prompt, i) => ({
+    id: newGenTaskId(), project: i === 2 ? b : a, prompt, canvasId: newCanvasId(),
+  }))
+  const tasks = { get(taskId: string) {
+    const item = results.find(r => r.id === taskId)
+    if (item) return { origin: { canvasId: item.canvasId }, model: 'test', draft: { params: { prompt: item.prompt } } }
+  } }
+  store.registerOwnerScope('task', taskId => results.find(r => r.id === taskId)?.project)
+  store.registerOwnerKind('library_upload', 'backup')
+  store.registerOwnerScope('library_upload', () => b)
+  store.ref(id, { kind: 'library_upload', id: b, role: 'secret.png' })
+  for (const result of results) store.ref(id, { kind: 'task', id: result.id, role: 'result' })
+  for (const { canvasId, prompt, project } of results) {
+    for (const scope of [{ canvasId }, { canvasId, projectId: project }]) {
+      expect(store.list(scope, tasks).items).toMatchObject([{ id, title: prompt, projectIds: [project], canvasIds: [canvasId] }])
+      for (const search of ['secret', ...results.filter(r => r.canvasId !== canvasId).map(r => r.prompt)]) {
+        expect(store.list({ ...scope, search }, tasks).items).toEqual([])
+      }
+    }
+    expect(store.list({ canvasId, projectId: project === a ? b : a }, tasks).items).toEqual([])
+  }
 })
 
 it('paginates by time and ID, excluding derived bytes and rejecting invalid cursors and limits', async () => {

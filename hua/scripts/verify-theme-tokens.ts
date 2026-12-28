@@ -13,10 +13,12 @@ export interface ThemeTokenViolation {
 
 const DEFAULT_ROOT = resolve(import.meta.dirname, '../..')
 const THEME_STYLES_RELATIVE_DIR = join('packages', 'client', 'ui-theme', 'src', 'styles')
+const FRAME_STYLES = 'ui-layout/src/client/AppFrame.module.css'
 const CONVERSATION_STYLES = 'ui-conversation/src/client/skeleton/ConversationRoot.module.css'
 const SIDEBAR_STYLES = 'ui-sidebar/src/client/SidebarRoot.module.css'
 const LAYOUT_TOKENS = [
-  ['ui-layout/src/client/AppFrame.module.css', '--dsh-frame-overlay-top'],
+  [FRAME_STYLES, '--dsh-frame-top-clearance'],
+  [FRAME_STYLES, '--dsh-frame-overlay-top'],
   [CONVERSATION_STYLES, '--dsh-composer-height'],
   [CONVERSATION_STYLES, '--dsh-composer-side-clearance'],
   [CONVERSATION_STYLES, '--dsh-composer-card-max-width'],

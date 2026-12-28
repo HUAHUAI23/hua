@@ -145,8 +145,9 @@ export function apply(ctx: Context, config: Config): void {
   })
   ctx.inject(['mediaStore'], scope => {
     scope.effect(() => scope.mediaStore.registerOwnerKind('canvas_node', 'backup'), 'canvas upload references')
-    scope.effect(() => scope.mediaStore.registerOwnerScope('canvas_node', ownerId =>
-      canvasProject(provider, CanvasIdSchema.parse(ownerId.split(':', 1)[0]))), 'canvas upload project scope')
+    scope.effect(() => scope.mediaStore.registerOwnerScope('canvas_node',
+      ownerId => canvasProject(provider, CanvasIdSchema.parse(ownerId.split(':', 1)[0])),
+      (ownerId, mediaId) => provider.uploadDetails(ownerId, mediaId)), 'canvas upload project scope')
     scope.effect(() => {
       provider.mediaStore = scope.mediaStore
       return () => { provider.mediaStore = undefined }
@@ -969,6 +970,28 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
   /** Reads the current validated room projection. */
   read(id: CanvasId): CanvasSnapshot {
     return readSnapshot(id, this.getRoom(id))
+  }
+
+  /** Resolve the filename of the referenced version even when a different version is selected. */
+  uploadDetails(ownerId: string, mediaId: MediaObjectId) {
+    const [id, nodeId, suffix] = ownerId.split(':')
+    const canvasId = CanvasIdSchema.parse(id)
+    if (!nodeId || (suffix && !/^v\d+$/.test(suffix))) return { canvasId }
+    let room: CanvasRoom
+    try {
+      room = this.getRoom(canvasId)
+    } catch (error) {
+      if (error instanceof CanvasError && error.code === 'HUA_CANVAS_NOT_FOUND') return
+      throw error
+    }
+    const node = room.doc.getMap('nodes').get(nodeId)
+    if (!node) return
+    const { data } = readNode(nodeId, node, room.doc.getMap('nodeFrames').get(nodeId))
+    if (data.nodeType !== 'local_upload' || !data.media) return
+    const versions = data.uploadHistory?.versions ?? [data.media]
+    const upload = versions[suffix ? Number(suffix.slice(1)) - 1 : 0]
+    if (upload?.mediaObjectId !== mediaId) return
+    return { canvasId, ...(upload.name && { title: upload.name }) }
   }
 
   /** Reads persisted metadata for one canvas. */

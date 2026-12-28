@@ -3,7 +3,7 @@ import type { ImageRuntime } from '@hua/media-derive'
 import type { ReadableStream } from 'node:stream/web'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { MediaObjectIdSchema } from '@hua/contracts'
-import type { MediaObjectId, ProjectId } from '@hua/ids'
+import type { CanvasId, MediaObjectId, ProjectId } from '@hua/ids'
 import type { SqliteSession } from '@hua/db'
 import Schema from '@deepseek-ai/schemastery'
 import { z } from 'zod'
@@ -58,6 +58,11 @@ export interface MediaOwnerRef { readonly kind: string; readonly id: string; rea
  * for example after its entity was deleted or when the owner is not project-scoped.
  */
 export type MediaOwnerScope = (ownerId: string, role?: string) => ProjectId | undefined
+/** Optional canvas and filename of this reference. Listing metadata never grants project access. */
+export type MediaOwnerDetails = (ownerId: string, mediaId: MediaObjectId) => {
+  readonly canvasId: CanvasId
+  readonly title?: string
+} | undefined
 /** Generation outputs reject plain text, Markdown and PDF before publication. */
 export interface ImportOptions {
   purpose: MediaPurpose
@@ -96,7 +101,7 @@ export interface MediaStore {
   urlFor(id: MediaObjectId, variant?: MediaVariant): string
   registerOwnerKind(kind: string, persistence: 'backup' | 'local'): () => void
   /** The domain that owns `kind` maps its owner IDs to projects. A second active resolver for one kind conflicts. */
-  registerOwnerScope(kind: string, resolve: MediaOwnerScope): () => void
+  registerOwnerScope(kind: string, resolve: MediaOwnerScope, details?: MediaOwnerDetails): () => void
   /**
    * True when at least one active `media_refs` or `media_runtime_refs` owner resolves to `projectId`. Ignores object
    * status; callers read availability through `get`. Throws `HUA_MEDIA_OWNER_SCOPE_MISSING` when an active owner kind

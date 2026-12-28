@@ -3,7 +3,7 @@ import { CanvasIdSchema, GenTaskIdSchema, MediaObjectIdSchema, ProjectIdSchema }
 import type { SqliteSession } from '@hua/db'
 import type { CanvasId, GenTaskId, ProjectId } from '@hua/ids'
 import { z } from 'zod'
-import type { MediaOwnerScope } from './types.ts'
+import type { MediaOwnerDetails, MediaOwnerScope } from './types.ts'
 
 import type { LibraryMedia, MediaFilter, MediaPage } from './library-types.ts'
 export type { LibraryMedia, MediaFilter, MediaPage } from './library-types.ts'
@@ -33,53 +33,98 @@ const rowSchema = z.object({
 })
 const normalize = (value: string) => value.normalize('NFKC').trim().toLowerCase()
 
-function describe(db: SqliteSession, row: z.output<typeof rowSchema>, filter: z.output<typeof query>,
-  scopes: ReadonlyMap<string, MediaOwnerScope>, tasks?: MediaTasks): LibraryMedia | undefined {
-  const projectIds = new Set<ProjectId>()
-  const canvasIds = new Set<CanvasId>()
-  let movie = row.purpose === 'compose_output'
-  let generated = row.purpose === 'generation_output'
-  const names = new Set<string>()
+/** Project authorization and optional canvas metadata registered by one owning domain. */
+export interface OwnerResolvers {
+  readonly resolve: MediaOwnerScope
+  readonly details: MediaOwnerDetails | undefined
+}
+
+type Row = z.output<typeof rowSchema>
+type Filter = z.output<typeof query>
+interface Reference {
+  source: LibraryMedia['source']
+  kind: LibraryMedia['kind']
+  projectId?: ProjectId
+  canvasId?: CanvasId
+  title?: string
+}
+
+function mediaKind(mime: string) {
+  if (mime.startsWith('video/')) return 'video'
+  if (mime.startsWith('audio/')) return 'audio'
+  return 'image'
+}
+
+function reference(row: Row, owner: string, id: string, role: string, scope: OwnerResolvers | undefined,
+  filter: Filter, tasks?: MediaTasks): Reference | undefined {
+  if (owner === 'task' && role !== 'result') return
+  if (owner === 'compose_job' && role !== 'output') return
+  const canvasId = owner === 'canvas_node' ? CanvasIdSchema.safeParse(id.split(':', 1)[0]).data : undefined
+  if (owner === 'canvas_node' && (!canvasId || (filter.canvasId && filter.canvasId !== canvasId))) return
+  const projectId = scope?.resolve(id, role)
+  if (filter.projectId && projectId !== filter.projectId) return
+  const ref: Reference = { kind: mediaKind(row.mime), source: 'upload', ...(projectId && { projectId }) }
+  if (owner === 'task') {
+    ref.source = 'generated'
+    const parsed = GenTaskIdSchema.safeParse(id)
+    const task = parsed.success && tasks?.get(parsed.data)
+    if (task) {
+      if (task.origin.canvasId) ref.canvasId = task.origin.canvasId
+      const prompt = task.draft.params?.prompt
+      ref.title = typeof prompt === 'string' && prompt.trim() ? prompt.trim().slice(0, 160) : task.model
+    }
+  } else if (owner === 'compose_job') {
+    ref.kind = 'movie'
+    ref.source = 'generated'
+    const details = !projectId && scope?.details?.(id, row.id)
+    if (details) ref.canvasId = details.canvasId
+  } else if (canvasId) {
+    const details = scope?.details?.(id, row.id)
+    if (scope?.details && !details) return
+    ref.canvasId = canvasId
+    if (details?.title) ref.title = details.title
+  } else if (owner === 'library_upload') {
+    ref.title = role
+  }
+  if (filter.canvasId && filter.canvasId !== ref.canvasId) return
+  return ref
+}
+
+function describe(db: SqliteSession, row: Row, filter: Filter,
+  scopes: ReadonlyMap<string, OwnerResolvers>, tasks?: MediaTasks): LibraryMedia | undefined {
+  const refs: Reference[] = []
   const owners = db.all(`SELECT owner_kind,owner_id,role FROM media_refs WHERE media_id=? AND deleted_at IS NULL
     UNION ALL SELECT owner_kind,owner_id,role FROM media_runtime_refs WHERE media_id=? ORDER BY owner_kind,owner_id,role`, [row.id, row.id])
   for (const owner of owners) {
     const kind = String(owner.owner_kind)
-    const id = String(owner.owner_id)
-    const role = String(owner.role)
-    if (role === 'input' && (kind === 'task' || kind === 'compose_job')) continue
-    const project = scopes.get(kind)?.(id, role)
-    if (filter.projectId && project !== filter.projectId) continue
-    if (project) projectIds.add(project)
-    if (kind === 'library_upload') names.add(role)
-    if (kind === 'compose_job' && role === 'output') movie = true
-    if (kind === 'canvas_node') {
-      const parsed = CanvasIdSchema.safeParse(id.split(':', 1)[0])
-      if (parsed.success) canvasIds.add(parsed.data)
-    }
-    if (kind === 'task' && role === 'result') {
-      generated = true
-      const parsed = GenTaskIdSchema.safeParse(id)
-      const task = parsed.success && tasks?.get(parsed.data)
-      if (task) {
-        if (task.origin.canvasId) canvasIds.add(task.origin.canvasId)
-        const prompt = task.draft.params?.prompt
-        names.add(typeof prompt === 'string' && prompt.trim() ? prompt.trim().slice(0, 160) : task.model)
-      }
-    }
+    const ref = reference(row, kind, String(owner.owner_id), String(owner.role), scopes.get(kind), filter, tasks)
+    if (ref) refs.push(ref)
   }
-  if ((filter.projectId && !projectIds.size) || (filter.canvasId && !canvasIds.has(filter.canvasId))) return
-  const kind = movie ? 'movie' : row.mime.startsWith('video/') ? 'video' : row.mime.startsWith('audio/') ? 'audio' : 'image'
-  const source = generated || movie ? 'generated' : 'upload'
-  if ((filter.kind && filter.kind !== kind) || (filter.source && filter.source !== source)) return
+  // An original can still be available before its first binding or during the GC grace period.
+  if (!refs.length && !filter.projectId && !filter.canvasId && row.purpose !== 'derived') {
+    const movie = row.purpose === 'compose_output'
+    refs.push({ kind: movie ? 'movie' : mediaKind(row.mime), source: movie || row.purpose === 'generation_output' ? 'generated' : 'upload' })
+  }
   const term = normalize(filter.search ?? '')
-  const title = [...names].find(name => normalize(name).includes(term))
-  if (term && !title && !row.id.includes(term) && !row.mime.includes(term)) return
+  const matchesObject = row.id.includes(term) || row.mime.includes(term)
+  const matches = refs.filter(ref => (!filter.kind || filter.kind === ref.kind)
+    && (!filter.source || filter.source === ref.source)
+    && (matchesObject || (ref.title && normalize(ref.title).includes(term))))
+  const selected = matches.find(ref => ref.kind === 'movie') ?? matches.find(ref => ref.source === 'generated')
+    ?? matches.find(ref => ref.title) ?? matches[0]
+  if (!selected) return
+  const projectIds = new Set<ProjectId>()
+  const canvasIds = new Set<CanvasId>()
+  for (const ref of matches) {
+    if (ref.projectId) projectIds.add(ref.projectId)
+    if (ref.canvasId) canvasIds.add(ref.canvasId)
+  }
   const { purpose: _purpose, ...info } = row
-  return { ...info, kind, source, title: title ?? [...names][0] ?? '', projectIds: [...projectIds], canvasIds: [...canvasIds] }
+  return { ...info, kind: selected.kind, source: selected.source, title: selected.title ?? '', projectIds: [...projectIds], canvasIds: [...canvasIds] }
 }
 
 /** Keyset pagination counts matches after resolving references, including shared originals only once. */
-export function listMedia(db: SqliteSession, input: MediaFilter, scopes: ReadonlyMap<string, MediaOwnerScope>, tasks?: MediaTasks): MediaPage {
+export function listMedia(db: SqliteSession, input: MediaFilter, scopes: ReadonlyMap<string, OwnerResolvers>, tasks?: MediaTasks): MediaPage {
   const filter = query.parse(input)
   let time = filter.cursor ? z.int().parse(Number(filter.cursor.split(':')[0])) : Number.MAX_SAFE_INTEGER
   let key = filter.cursor ? MediaObjectIdSchema.parse(filter.cursor.split(':')[1]) : ''
@@ -88,7 +133,7 @@ export function listMedia(db: SqliteSession, input: MediaFilter, scopes: Readonl
   for (;;) {
     const rows = db.all(`SELECT m.id, m.created_at AS createdAt, m.mime, m.width, m.height, m.duration_ms AS durationMs, m.purpose
       FROM media_objects m JOIN media_local_state s ON s.media_id=m.id
-      WHERE m.status='ready' AND m.deleted_at IS NULL AND s.availability='available' AND m.purpose!='derived'
+      WHERE m.status='ready' AND m.deleted_at IS NULL AND s.availability='available'
       AND (m.mime LIKE 'image/%' OR m.mime LIKE 'video/%' OR m.mime LIKE 'audio/%')
       AND (m.created_at,m.id)<(?,?) ORDER BY m.created_at DESC,m.id DESC LIMIT 128`, [time, key])
     for (const raw of rows) {

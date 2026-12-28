@@ -39,7 +39,7 @@ interface MediaStore {
   restore(id: MediaObjectId, owner: MediaOwnerRef, session?: SqliteSession): MediaObject
   urlFor(id: MediaObjectId, variant?: MediaVariant): string
   registerOwnerKind(kind: string, persistence: 'backup' | 'local'): () => void
-  registerOwnerScope(kind: string, resolve: (ownerId: string) => ProjectId | undefined): () => void
+  registerOwnerScope(kind: string, resolve: MediaOwnerScope, details?: MediaOwnerDetails): () => void
   projectAccess(projectId: ProjectId, mediaId: MediaObjectId): boolean
 }
 
@@ -67,6 +67,8 @@ interface MediaDerive {
 `MediaObjectId` 是 UUIDv7 记录 ID。`sha256` 是不可变的字节身份。`get` 只返回元数据。`open` 为 Host 消费者与媒体路由提供有界可读流。只有需要启动 ffmpeg 等进程的 Host 代码可以调用 `MediaStoreHost.pathFor`，该方法不在通用服务定义或 Remote 注册中暴露。模块用 `registerOwnerKind` 声明引用所有者的持久性并取得 disposer；未注册的 owner kind 失败，不静默按本地或云空间处理。
 
 媒体对象按内容在账号内去重，同一对象可被多个项目引用，MED 不保存项目字段。媒体属于项目 P，当且仅当存在一条有效的 `media_refs` 或 `media_runtime_refs` 引用，其 owner 解析到 P。owner 到项目的解析由拥有该 owner kind 的领域通过 `registerOwnerScope` 注册，MED 的 `projectAccess` 只汇总；不属于任何项目的 owner（如对话附件）解析为 `undefined`。任一有效引用的 owner kind 没有解析器时，`projectAccess` 抛出 `HUA_MEDIA_OWNER_SCOPE_MISSING`。需要按项目读取素材的消费者（如 CMP 预检）先调用 `projectAccess`，再用 `get` 读取元数据与可用性。写入活跃引用会授予对应项目访问权。除导入等明确授权的操作外，写入方应在创建引用前校验项目访问权，不能仅凭媒体 ID 授权。
+
+资产库可通过可选的 `details(ownerId, mediaId)` 读取引用所属的画布及文件名。该信息只用于列表筛选和展示，项目访问权仍由 `resolve(ownerId, role)` 决定。
 
 当前解析器：`canvas_node`（canvas-yjs，从 `<canvasId>:<nodeId>` 取画布所属项目）、`task`（gen-tasks，经任务来源画布）、`compose_job`（compose，`compose_jobs.project_id`）、`story_asset_image` 与 `story_asset_voice`（story-assets）、`reference_video`（reference-video-local），三者按 `project` 作用域或画布所属项目解析；`chat_attachment`（attachments-media）恒为 `undefined`。
 

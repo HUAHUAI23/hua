@@ -52,6 +52,26 @@ describe('@hua/canvas-yjs', () => {
     return { context, canvas, id, store, node, add, refs, bytes, gc, projectId, mediaObjectId }
   }
 
+  it('searches upload versions by their own canvas file names when bytes are shared', async () => {
+    const { canvas, id, store, node, projectId, mediaObjectId, bytes } = await uploadFixture()
+    const other = canvas.create({ title: 'Other', projectId }).id
+    const add = (target: typeof id, name: string) => canvas.apply(target, [{
+      op: 'add_node', node: { ...node, media: { ...node.media, name } }, tempId: 'upload',
+    }], origin).created.upload!
+    const nodeId = add(id, 'north.png')
+    add(other, 'south.png')
+    const next = await store.importStream(ReadableStream.from([Buffer.concat([bytes, Buffer.of(1)])]), { purpose: 'upload' })
+    canvas.apply(id, [{ op: 'update_node', nodeId, patch: {
+      nodeType: 'local_upload', media: { ...node.media, mediaObjectId: next.id, name: 'east.png' },
+    } }], origin)
+    expect(store.list({ canvasId: id, search: 'north' }).items).toMatchObject([{ id: mediaObjectId, title: 'north.png', source: 'upload' }])
+    expect(store.list({ projectId, canvasId: id, search: 'east' }).items).toMatchObject([{ id: next.id, title: 'east.png' }])
+    expect(store.list({ canvasId: other }).items).toMatchObject([{ id: mediaObjectId, title: 'south.png' }])
+    expect(store.list({ projectId, canvasId: id, search: 'south' }).items).toEqual([])
+    canvas.undo(id, origin)
+    expect(store.list({ canvasId: id }).items).toMatchObject([{ id: mediaObjectId, title: 'north.png' }])
+  })
+
   it('keeps versions referenced, copies only the selection and undoes each change independently', async () => {
     const { canvas, id, store, node, add, refs, bytes } = await uploadFixture()
     const nodeId = add()

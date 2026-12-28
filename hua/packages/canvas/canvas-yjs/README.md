@@ -8,7 +8,7 @@ Host provider for authoritative canvas rooms. It restores each room from its lat
 
 生成节点直接选取的媒体按 `<canvasId>:<nodeId>:<slotItemId>` 保留引用，移除、撤销和重做与槽位变更在同一事务中生效。来自连线的条目沿用上游节点的引用。
 
-本地上传节点的首版以 `<canvasId>:<nodeId>` 作为 `canvas_node` 引用的 owner ID。后续版本在末尾加 `:v2`、`:v3` 等，切换版本保留各版引用，复制节点只带当前素材。MED 查询项目访问权时，Host 按画布当前所属项目解析该引用，已删除或未绑定项目的画布不授予访问权。
+本地上传节点的首版以 `<canvasId>:<nodeId>` 作为 `canvas_node` 引用的 owner ID。后续版本在末尾加 `:v2`、`:v3` 等，切换版本保留各版引用，复制节点只带当前素材。资产库按引用中的版本号读取文件名，核对媒体 ID 后才返回标题。MED 查询项目访问权时，Host 按画布当前所属项目解析该引用，已删除或未绑定项目的画布不授予访问权。
 
 Canvas nodes use nested Y.Maps. Prompt and text fields use Y.Text. The provider validates node and edge projections before returning them to callers.
 

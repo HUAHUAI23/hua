@@ -1,8 +1,8 @@
-import { listMedia, type MediaFilter, type MediaTasks } from './library.ts'
+import { listMedia, type MediaFilter, type MediaTasks, type OwnerResolvers } from './library.ts'
 import { MediaObjectIdSchema } from '@hua/contracts'
 import type { HuaDb, SqliteSession } from '@hua/db'
 import { uuidv7, type MediaObjectId, type ProjectId } from '@hua/ids'
-import { MediaError, objectSchema, type MediaOwnerRef, type MediaOwnerScope, type MediaObject } from './types.ts'
+import { MediaError, objectSchema, type MediaOwnerDetails, type MediaOwnerRef, type MediaOwnerScope, type MediaObject } from './types.ts'
 
 const projection = 'SELECT id,sha256,mime,bytes,width,height,fps,duration_ms AS durationMs,has_audio AS hasAudio,purpose,source_kind AS sourceKind,status FROM media_objects'
 
@@ -27,14 +27,15 @@ export class References {
   protected lastActivity = Date.now()
   readonly #kinds = new Map<string, 'backup' | 'local'>()
   readonly #active = new Set<string>()
-  readonly #scopes = new Map<string, MediaOwnerScope>()
+  readonly #scopes = new Map<string, OwnerResolvers>()
   constructor(readonly database: HuaDb) {}
 
-  registerOwnerScope(kind: string, resolve: MediaOwnerScope) {
+  registerOwnerScope(kind: string, resolve: MediaOwnerScope, details?: MediaOwnerDetails) {
     if (!kind.trim() || this.#scopes.has(kind)) throw new MediaError('HUA_MEDIA_REFERENCE_CONFLICT')
-    this.#scopes.set(kind, resolve)
+    const entry = { resolve, details }
+    this.#scopes.set(kind, entry)
     return () => {
-      if (this.#scopes.get(kind) === resolve) this.#scopes.delete(kind)
+      if (this.#scopes.get(kind) === entry) this.#scopes.delete(kind)
     }
   }
 
@@ -59,7 +60,7 @@ export class References {
     // Check every kind before resolving so a missing resolver fails regardless of row order.
     const scoped = owners.map(row => {
       // STRICT TEXT columns.
-      const resolve = this.#scopes.get(String(row.owner_kind))
+      const resolve = this.#scopes.get(String(row.owner_kind))?.resolve
       if (!resolve) throw new MediaError('HUA_MEDIA_OWNER_SCOPE_MISSING')
       return { resolve, id: String(row.owner_id), role: String(row.role) }
     })
