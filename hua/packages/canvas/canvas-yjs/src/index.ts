@@ -4,7 +4,7 @@
  * @module @hua/canvas-yjs
  */
 
-import type {} from '@deepseek-ai/dsh-workspace'
+import type { Workspace } from '@deepseek-ai/dsh-workspace'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import { syncWorkspaces } from './workspaces.ts'
 import { CANVAS_MIGRATIONS } from './migrations.ts'
@@ -71,6 +71,8 @@ export { CANVAS_MIGRATIONS }
 
 /** Internal methods shared by the Canvas service and sync implementation. */
 export interface CanvasYjsProvider extends Pick<CanvasService, 'manage' | 'undo' | 'redo' | 'canUndoAgentCall' | 'undoAgentCall' | 'redoAgentCall'> {
+  /** @param registrations - 底座登记的目录。@returns 完成迁移并同步已加载房间后的工作区映射。 */
+  syncWorkspaces(registrations: readonly Workspace[]): readonly CanvasWorkspace[]
   /** Creates canvas metadata and an empty Host-owned room. */
   create(input: { readonly title: string; readonly projectId?: ProjectId }): CanvasMeta
   /** Lists non-deleted canvas metadata. */
@@ -543,7 +545,7 @@ export class CanvasServiceController extends Service implements CanvasService {
 
   workspaces(): readonly CanvasWorkspace[] {
     const registry = this.ctx.get('workspaceRegistry')
-    return registry ? syncWorkspaces(this.ctx.huaDb, registry.list()) : []
+    return registry ? this.provider.syncWorkspaces(registry.list()) : []
   }
 
   projectForSession(sessionId: SessionId, cwd?: string): ProjectId | undefined {
@@ -669,6 +671,10 @@ export class CanvasYjsService extends Service implements CanvasYjsProvider {
     this.provider = provider
   }
 
+  syncWorkspaces(registrations: readonly Workspace[]): readonly CanvasWorkspace[] {
+    return this.provider.syncWorkspaces(registrations)
+  }
+
   /** Creates canvas metadata and an empty Host-owned room. */
   create(input: { readonly title: string; readonly projectId?: ProjectId }): CanvasMeta {
     return this.provider.create(input)
@@ -776,6 +782,17 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     this.#database = database
     this.#config = config
     this.#warn = warn
+  }
+
+  syncWorkspaces(registrations: readonly Workspace[]): readonly CanvasWorkspace[] {
+    const { workspaces, updates } = syncWorkspaces(this.#database, registrations, this.#rooms)
+    for (const { id, update, seq, timestamp } of updates) {
+      const room = this.#rooms.get(id)
+      if (!room) continue
+      Y.applyUpdate(room.doc, update, 'workspace-migration')
+      this.publishUpdate(id, room, seq, timestamp)
+    }
+    return workspaces
   }
 
   /** Creates canvas metadata and an empty Host-owned room. */

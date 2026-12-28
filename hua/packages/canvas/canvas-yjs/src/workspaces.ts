@@ -2,15 +2,21 @@
 import { basename } from 'node:path'
 import type { Workspace } from '@deepseek-ai/dsh-workspace/types'
 import type { CanvasWorkspace } from '@hua/canvas'
-import { ProjectIdSchema } from '@hua/contracts'
+import { CanvasIdSchema, ProjectIdSchema } from '@hua/contracts'
 import type { HuaDb, SqliteSession } from '@hua/db'
-import { newProjectId, type ProjectId } from '@hua/ids'
+import { newProjectId, type CanvasId, type ProjectId } from '@hua/ids'
 import * as Y from 'yjs'
 
 type Registration = Pick<Workspace, 'id' | 'title' | 'path' | 'createdAt' | 'sessionIds'>
 
-/** @param database - 本地创作库。@param registrations - 底座当前登记的目录。@returns 包含已移除目录的映射。 */
-export function syncWorkspaces(database: HuaDb, registrations: readonly Registration[]): CanvasWorkspace[] {
+/**
+ * @param database - 本地创作库。
+ * @param registrations - 底座当前登记的目录。
+ * @param rooms - 已加载的画布，未加载的画布从数据库恢复，无需保留增量。
+ * @returns 目录映射和事务已提交的房间增量。
+ */
+export function syncWorkspaces(database: HuaDb, registrations: readonly Registration[], rooms: ReadonlyMap<CanvasId, unknown>) {
+  const updates: { id: CanvasId; seq: number; update: Uint8Array; timestamp: number }[] = []
   const saved = database.read(db => db.all('SELECT * FROM canvas_workspaces ORDER BY rowid'))
   const projects = new Map<string, CanvasWorkspace>()
   for (const row of saved) {
@@ -27,7 +33,7 @@ export function syncWorkspaces(database: HuaDb, registrations: readonly Registra
   }
   const items = [...projects.values()]
   const fallback = items.find(item => basename(item.path) === 'default-workspace') ?? items[0]
-  if (!fallback) return []
+  if (!fallback) return { workspaces: [], updates }
   if (changed.length || database.read(db => db.get('SELECT 1 FROM canvases WHERE project_id IS NULL LIMIT 1'))) {
     database.transaction(db => {
       for (const item of changed) {
@@ -41,13 +47,14 @@ export function syncWorkspaces(database: HuaDb, registrations: readonly Registra
       db.exec('PRAGMA defer_foreign_keys=ON')
       for (const row of legacy) {
         const owner = items.find(item => item.sessionIds.some(id => id === row.session_id)) ?? fallback
-        const id = String(row.id)
-        moveContent(db, id, owner.projectId, tables)
+        const id = CanvasIdSchema.parse(row.id)
+        const delta = moveContent(db, id, owner.projectId, tables)
+        if (delta && rooms.has(id)) updates.push({ id, ...delta })
         db.run('UPDATE canvases SET project_id=? WHERE id=?', [owner.projectId, id])
       }
     })
   }
-  return [fallback, ...items.filter(item => item !== fallback)]
+  return { workspaces: [fallback, ...items.filter(item => item !== fallback)], updates }
 }
 
 function moveContent(db: SqliteSession, canvas: string, project: ProjectId, tables: ReadonlySet<unknown>) {
@@ -103,7 +110,7 @@ function moveContent(db: SqliteSession, canvas: string, project: ProjectId, tabl
       db.writeSyncable(table, { id, ...fields })
     }
   }
-  if (keys.size) rewriteCanvas(db, canvas, keys)
+  if (keys.size) return rewriteCanvas(db, canvas, keys)
 }
 
 function rewrite(text: string, keys: ReadonlyMap<string, string>): string {
@@ -111,7 +118,7 @@ function rewrite(text: string, keys: ReadonlyMap<string, string>): string {
     '@' + (keys.get(key) ?? key))
 }
 
-// 在首次装入房间前追加一条 Yjs 增量，保留节点、连线与原有序列。
+// 从持久化状态生成增量，事务提交前不触碰已加载的房间。
 function rewriteCanvas(db: SqliteSession, canvas: string, keys: ReadonlyMap<string, string>) {
   const doc = new Y.Doc()
   try {
@@ -137,8 +144,12 @@ function rewriteCanvas(db: SqliteSession, canvas: string, keys: ReadonlyMap<stri
         changed = true
       }
     }
-    if (changed) db.run('INSERT INTO canvas_updates(canvas_id,seq,"update",origin_json,created_at) VALUES (?,?,?,?,?)',
-      [canvas, seq + 1, Y.encodeStateAsUpdate(doc, vector), JSON.stringify({ author: 'person', clientId: 'workspace-migration' }), Date.now()])
+    if (!changed) return
+    const update = Y.encodeStateAsUpdate(doc, vector)
+    const timestamp = Date.now()
+    db.run('INSERT INTO canvas_updates(canvas_id,seq,"update",origin_json,created_at) VALUES (?,?,?,?,?)',
+      [canvas, seq + 1, update, JSON.stringify({ author: 'person', clientId: 'workspace-migration' }), timestamp])
+    return { seq: seq + 1, update, timestamp }
   } finally {
     doc.destroy()
   }
