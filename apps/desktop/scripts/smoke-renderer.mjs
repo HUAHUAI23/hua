@@ -100,7 +100,7 @@ async function captureScreenshot({ app, page, path, timeoutMs = SCREENSHOT_TIMEO
   }
   if (app !== undefined && typeof app.evaluate === 'function') {
     const pngBase64 = await withTimeout(app.evaluate(async ({ BrowserWindow }) => {
-      const windows = BrowserWindow.getAllWindows().filter(win => !win.isDestroyed())
+      const windows = BrowserWindow.getAllWindows().filter(win => !win.isDestroyed() && !win.webContents.isDestroyed())
       const isAppWindow = win => win.webContents.getURL().startsWith('dsh-app://app/')
       const isWelcomeWindow = win => /welcome\.html(?:[?#]|$)/u.test(win.webContents.getURL())
       const target = windows.find(win => win.isVisible() && isAppWindow(win))
@@ -225,7 +225,8 @@ async function waitForWorkspaceVisible(app, welcomeWatcher) {
     welcomeWatcher.scan()
     await welcomeWatcher.settle()
     const state = await withTimeout(app.evaluate(({ BrowserWindow }) => {
-      const windows = BrowserWindow.getAllWindows().filter(win => !win.isDestroyed())
+      // A closing welcome window can outlive its WebContents.
+      const windows = BrowserWindow.getAllWindows().filter(win => !win.isDestroyed() && !win.webContents.isDestroyed())
       const welcomeOpen = windows.some(win => win.isVisible() && /welcome\.html(?:[?#]|$)/u.test(win.webContents.getURL()))
       const mainVisible = windows.some(win => win.webContents.getURL().startsWith('dsh-app://app/') && win.isVisible())
       return { welcomeOpen, mainVisible }
@@ -603,7 +604,7 @@ async function saveDiagnosticEvidence({
           destroyed: win.isDestroyed(),
           visible: win.isDestroyed() ? false : win.isVisible(),
           title: win.isDestroyed() ? null : win.getTitle(),
-          url: win.isDestroyed() ? null : win.webContents.getURL(),
+          url: win.isDestroyed() || win.webContents.isDestroyed() ? null : win.webContents.getURL(),
         })),
       ), DIAGNOSTIC_TIMEOUT_MS, 'BrowserWindow inspection timed out')
     }

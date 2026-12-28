@@ -81,6 +81,7 @@ it.each([
     requests.push({ path: request.url, cookie: request.headers.cookie })
     await next()
   })
+  let recalculation: 'success' | 'timeout' | 'invalid' = 'success'
   ctx.effect(() => ctx.webServer.registerFallback({
     handler(request, response) {
       const path = request.url
@@ -90,10 +91,13 @@ it.each([
       else if (path === '/desktop-smoke-install') response.end('{}')
       else if (path === '/desktop-smoke-installed') response.end('installed plugin ready')
       else if (path === '/desktop-smoke-skills') response.end(JSON.stringify(loadedSkills))
-      else if (path?.startsWith('/desktop-smoke-office/')) response.end('%PDF-1.7\nfixture\n%%EOF')
-      else if (path?.startsWith('/desktop-smoke-office-operations/')) response.end(JSON.stringify({
-        images: ['89504e470d0a1a0a'], converted: '504b0304', recalculated: path.endsWith('/xlsx') ? '504b0304' : null,
-      }))
+      else if (path?.endsWith('/pdf')) response.end('%PDF-1.7\nfixture\n%%EOF')
+      else if (path?.endsWith('/images')) response.end(JSON.stringify(['89504e470d0a1a0a']))
+      else if (path?.endsWith('/convert')) response.end('504b0304')
+      else if (path?.endsWith('/recalculate')) {
+        if (recalculation === 'timeout') response.writeHead(500).end('LibreOffice conversion timed out.')
+        else response.end(recalculation === 'success' ? '504b0304' : '')
+      }
       else response.writeHead(404).end()
     },
   }))
@@ -102,7 +106,7 @@ it.each([
     const patch = load(readFileSync(join(smokeHome!, 'profiles', 'hua', 'cordis.patch.yml'), 'utf8'))
     expect(patch).toEqual([
       { id: 'webserver', config: { host: '127.0.0.1', port: 0 } },
-      ...(extendOffice ? [{ id: 'office-kit', config: { timeoutMs: 120_000 } }] : []),
+      ...(extendOffice ? [{ id: 'office-kit', config: { timeoutMs: 240_000 } }] : []),
     ])
     return { url: ctx.webServer.getOrigin(), injections: [], authenticationCookie: cookie }
   })
@@ -127,7 +131,8 @@ it.each([
     }
     return { stdout: '', stderr: '' }
   })
-  vi.spyOn(console, 'log').mockImplementation(() => {})
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+  const deadlines = vi.spyOn(AbortSignal, 'timeout')
   const smoke = () => smokeDesktopRuntime(join(root, 'payload'), process.execPath, { ...runtime, platform, arch },
     { HUA_ROLE: role, DSH_DESKTOP_UNSIGNED: unsigned, DSH_CLIENT_VERSION: 'stale' }, resources)
   await smoke()
@@ -138,13 +143,27 @@ it.each([
     expect.arrayContaining([expect.stringContaining('client-activation.mjs')]), expect.any(Object))
   expect(requests.map(request => request.path)).toEqual([
     '/', '/desktop-smoke', '/desktop-smoke-hua', '/desktop-smoke-install', '/desktop-smoke-installed', '/desktop-smoke-skills',
-    '/desktop-smoke-office/docx', '/desktop-smoke-office/xlsx', '/desktop-smoke-office/pptx',
-    '/desktop-smoke-office-operations/docx', '/desktop-smoke-office-operations/xlsx', '/desktop-smoke-office-operations/pptx',
+    '/desktop-smoke-office/docx/pdf', '/desktop-smoke-office/xlsx/pdf', '/desktop-smoke-office/pptx/pdf',
+    '/desktop-smoke-office/docx/images', '/desktop-smoke-office/docx/convert',
+    '/desktop-smoke-office/xlsx/images', '/desktop-smoke-office/xlsx/convert', '/desktop-smoke-office/xlsx/recalculate',
+    '/desktop-smoke-office/pptx/images', '/desktop-smoke-office/pptx/convert',
   ])
+  expect(deadlines.mock.calls.slice(-10).map(([ms]) => ms)).toEqual(Array(10).fill(extendOffice ? 270_000 : 120_000))
+  expect(log).toHaveBeenCalledWith(expect.stringMatching(/^desktop runtime: xlsx recalculate passed in \d+ ms$/u))
   expect(requests.every(request => request.cookie === cookie)).toBe(true)
   expect(boundary.stop).toHaveBeenCalledOnce()
   expect(smokeHome).toBeDefined()
   expect(existsSync(smokeHome!)).toBe(false)
+
+  if (extendOffice) {
+    recalculation = 'timeout'
+    await expect(smoke()).rejects.toThrow('xlsx recalculate failed: LibreOffice conversion timed out.')
+    expect(requests.at(-1)?.path).toBe('/desktop-smoke-office/xlsx/recalculate')
+    recalculation = 'invalid'
+    await expect(smoke()).rejects.toThrow('invalid xlsx recalculate output')
+    expect(boundary.stop).toHaveBeenCalledTimes(3)
+    expect(existsSync(smokeHome!)).toBe(false)
+  }
 
   boundary.start.mockRejectedValueOnce(new DesktopHostFatalError('Hua database startup failed',
     'Error: Missing Desktop client version\nTOKEN=private', { failureKind: 'hua-data', code: 'HUA_DB_OPEN_FAILED' }))

@@ -299,11 +299,13 @@ export function desktopElectronBuilderArguments(
   ]
 }
 
-function unsignedStageTimeout(args: readonly string[]): number {
+function unsignedStageTimeout(args: readonly string[], env: NodeJS.ProcessEnv): number {
   if (args[0] === 'run' && args[1] === 'build') return 40 * 60_000
   // The first macOS preparation for an FFmpeg pin compiles it from source.
   if (args[0] === 'run' && args[1] === 'prepare:runtime') return 40 * 60_000
-  if (args.includes('scripts/smoke-packaged-runtime.ts')) return 7 * 60_000
+  // The Intel app repeats the same serial Office probes as prepare:dsh. Give both stages the same limit.
+  const intelMac = env.DSH_DESKTOP_TARGET_PLATFORM === 'darwin' && env.DSH_DESKTOP_TARGET_ARCH === 'x64'
+  if (!intelMac && args.includes('scripts/smoke-packaged-runtime.ts')) return 7 * 60_000
   return 15 * 60_000
 }
 
@@ -321,7 +323,7 @@ function runPnpm(
     const unsignedCI = env.HUA_ROLE === 'CI' && env.DSH_DESKTOP_UNSIGNED === '1'
     const stage = unsignedCI ? args.join(' ').replace(/ --(?:out|pack-destination) .*/u, '') : args.join(' ')
     return run.run(stage, process.execPath, [pnpmEntry, ...args], {
-      cwd, env, ...(unsignedCI ? { timeoutMs: unsignedStageTimeout(args) } : {}),
+      cwd, env, ...(unsignedCI ? { timeoutMs: unsignedStageTimeout(args, env) } : {}),
     })
   }
   return new Promise((resolvePromise, reject) => {
