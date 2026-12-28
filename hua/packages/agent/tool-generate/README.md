@@ -8,7 +8,7 @@ Host 插件通过 `@hua/agent-kit` 注册 `generate_image` 和 `generate_video`�
 
 `read_model_source` 与 `select_model_source` 按用途读取和切换全局来源（`byok` 或 `cloud`），不更改生成权限。
 
-`list_vendors` 列厂商和协议，`list_connections` 查脱敏连接，`test_connection` 返回诊断码和耗时。`create_connection`、`update_connection` 和 `remove_connection` 共用设置页的连接控制器。云端连接只读。密钥和跨源换址的重新授权由用户在「设置 → 助手模型 → 我的连接」完成。
+`list_vendors` 列厂商和协议，`list_connections` 查脱敏连接，`test_connection` 返回诊断码和耗时。`create_connection`、`update_connection` 和 `remove_connection` 共用设置页的连接控制器。云端连接只读。填写密钥和跨源换址的重新授权由用户完成。对话连接在「设置 → 助手模型 → 我的连接」，图片和视频连接在「设置 → 生成模型 → 我的连接」。
 
 `list_model_prices` 和 `read_model_price` 查询对话模型每百万 token 的单价与币种。`save_model_price` 和 `remove_model_price` 只改本地单价，不改变云端计费。来源 `user`、`builtin`、`missing` 分别表示用户设置、内置价和缺价，缺价不能视为免费。
 

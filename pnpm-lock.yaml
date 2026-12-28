@@ -813,6 +813,9 @@ importers:
       '@hua/hua-base':
         specifier: workspace:*
         version: link:../../hua/bundle/hua-base
+      '@hua/hua-web':
+        specifier: workspace:*
+        version: link:../../hua/bundle/hua-web
       '@types/js-yaml':
         specifier: ^4.0.9
         version: 4.0.9
@@ -1698,6 +1701,22 @@ importers:
       '@deepseek-ai/dsh-cua-windows':
         specifier: workspace:*
         version: link:../../../packages/experimental/cua-windows
+
+  hua/bundle/hua-web:
+    dependencies:
+      '@deepseek-ai/dsh-client-connection':
+        specifier: workspace:*
+        version: link:../../../packages/client/connection
+      '@deepseek-ai/dsh-host-webserver':
+        specifier: workspace:*
+        version: link:../../../packages/host/webserver
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
 
   hua/e2e:
     devDependencies:
@@ -3327,6 +3346,9 @@ importers:
 
   hua/packages/client/ui-assets:
     dependencies:
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:^
+        version: link:../../../../packages/core/session
       '@deepseek-ai/dsh-typert-protocol':
         specifier: workspace:^
         version: link:../../../../packages/typert/protocol
@@ -3357,6 +3379,9 @@ importers:
       '@hua/ui-layout':
         specifier: workspace:~
         version: link:../ui-layout
+      '@hua/ui-layout-host':
+        specifier: workspace:~
+        version: link:../ui-layout-host
       '@hua/ui-media':
         specifier: workspace:~
         version: link:../ui-media
@@ -3376,6 +3401,12 @@ importers:
       '@deepseek-ai/dsh-client-test-runtime':
         specifier: workspace:^
         version: link:../../../../packages/test-support/client-runtime
+      '@deepseek-ai/dsh-client-ui-file-actions':
+        specifier: workspace:^
+        version: link:../../../../packages/client/ui-file-actions
+      '@deepseek-ai/dsh-client-ui-input-trigger':
+        specifier: workspace:^
+        version: link:../../../../packages/client/ui-input-trigger
       '@deepseek-ai/dsh-client-ui-layout':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-layout
@@ -20244,6 +20275,9 @@ importers:
       '@deepseek-ai/dsh-launch-environment':
         specifier: workspace:*
         version: link:../../util/launch-environment
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~

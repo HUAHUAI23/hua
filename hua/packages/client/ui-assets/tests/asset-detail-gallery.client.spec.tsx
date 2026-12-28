@@ -432,7 +432,7 @@ describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', ()
     })
   })
 
-  it('integrates @hua/ui-assets plugin with @hua/ui-media overlay and hua/canvas/navigate event', async () => {
+  it('opens original details and navigates to a live canvas use', async () => {
     const runtime = await SlotTestRuntime.create()
     onTestFinished(() => runtime.dispose())
     const { ctx } = runtime
@@ -453,7 +453,9 @@ describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', ()
     ctx.on('hua/canvas/navigate', target => { navigated.push(target) })
 
     vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
+    const nodeId = newNodeId()
     runtime.remote.provideNamespaces({
+      canvasLayout: {},
       storyAssets: {
         list: vi.fn(async (s: AssetScope, filter?: AssetFilter) => ({ ok: true as const, value: store.list(s, filter) })),
         get: vi.fn(async (id: AssetId) => ({ ok: true as const, value: store.get(id) })),
@@ -466,8 +468,10 @@ describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', ()
         })),
       },
       assetActions: {
+        mediaUses: async () => ({ ok: true, value: [{ mediaId, canvasId, nodeId, canvasTitle: 'Episode 1', nodeTitle: 'Portrait' }] }),
         listMedia: async () => ({ ok: true, value: { items: [{
-          id: mediaId, title: 'Hero portrait', mime: 'image/png', kind: 'image', source: 'upload',
+          id: mediaId, revision: 0, title: 'Hero portrait', mime: 'image/png', kind: 'image', source: 'generated',
+          model: 'Model A', prompt: 'Rain on the window', sourceCanvasId: canvasId,
           width: 100, height: 200, durationMs: null, createdAt: 1, projectIds: [], canvasIds: [canvasId],
         }] } }),
       },
@@ -495,8 +499,14 @@ describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', ()
     fireEvent.click(await view.findByText('Alice'))
     expect(navigated).toEqual([{ canvasId, assetId: alice.id }])
     fireEvent.click(await view.findByRole('button', { name: 'Hero portrait' }))
-    await view.findByTestId('hua-media-viewer')
-    expect(view.getByTestId('hua-media-viewer').getAttribute('data-source')).toBe('gallery')
+    const details = within(await view.findByRole('dialog', { name: 'Asset details' }))
+    expect(details.getByText('Model A')).toBeTruthy()
+    expect(details.getByText('Rain on the window')).toBeTruthy()
+    expect(details.getByRole('img').getAttribute('src')).toBe('/hua/media/' + mediaId)
+    const jump = details.getByRole('button', { name: 'View on canvas' })
+    await waitFor(() => { expect(jump.hasAttribute('disabled')).toBe(false) })
+    fireEvent.click(jump)
+    expect(navigated.at(-1)).toEqual({ canvasId, nodeId })
   })
 
   it('preserves concurrent asset rename when submitting a stale variant form', async () => {

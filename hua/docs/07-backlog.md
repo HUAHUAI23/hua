@@ -251,6 +251,7 @@
 | UIR-24 | 统一目录选择框，弹窗只开一层 [#1075](https://github.com/HUAHUAI23/hua/issues/1075) | 2 | UIR-21 |
 | UIR-25 | 统一画布顶栏按钮样式 [#1097](https://github.com/HUAHUAI23/hua/issues/1097) | 1 | — |
 | UIR-26 | 全局资产的详情、批量操作与删除保护 [#1105](https://github.com/HUAHUAI23/hua/issues/1105) | 3 | UIR-19 |
+| UIR-27 | 首页文案换成 hua 的说法，修正几处界面细节 [#1133](https://github.com/HUAHUAI23/hua/issues/1133) | 1.5 | #1083 #1104 |
 | KB-1 | 知识库改为工作区文件，助手按需读取，迁移旧资料 [#1076](https://github.com/HUAHUAI23/hua/issues/1076) | 3 | WSP-1 |
 | KB-2 | 知识库维护页面 [#1104](https://github.com/HUAHUAI23/hua/issues/1104) | 3 | KB-1 |
 | TPL-1 | 模板维护页，并从 / 菜单使用 [#1077](https://github.com/HUAHUAI23/hua/issues/1077) | 4 | KB-2 |

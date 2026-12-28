@@ -7,6 +7,7 @@ import type { ConnectionId } from '@hua/ids'
 import type { ConnectionRecord } from './index.ts'
 import { findBuiltInChatModelForConnection } from './llm-pricing.ts'
 import { chatConnectionModels } from './vendors.ts'
+import { allowedByokUrl } from './byok.ts'
 
 /** Resolve a connection format to a protocol supported by pi-ai. */
 export function protocol(format: string) {
@@ -26,12 +27,10 @@ export function protocol(format: string) {
 
 /** Keep API version paths on OpenAI and Google gateways. Anthropic adds its own /v1. */
 export function endpoint(baseUrl: string, api: string): string {
-  const url = new URL(baseUrl)
-  if (url.username || url.password || url.search || url.hash
-    || (url.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) {
+  if (!allowedByokUrl(baseUrl)) {
     throw new GenerationError('Use HTTPS or a local endpoint without embedded credentials, query or fragment', 'HUA_GEN_INVALID_CONFIG')
   }
-  const base = url.href.replace(/\/+$/, '')
+  const base = new URL(baseUrl).href.replace(/\/+$/, '')
   return api === 'anthropic-messages' ? base.replace(/\/v1$/, '') : base
 }
 

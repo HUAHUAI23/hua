@@ -53,6 +53,15 @@ export const MEDIA_MIGRATIONS: readonly ModuleMigration[] = [{
   up(db) {
     db.exec('ALTER TABLE media_derivations ADD COLUMN times_ms TEXT')
   },
+}, {
+  version: 4,
+  up(db) {
+    db.exec(`
+      ALTER TABLE media_local_state ADD COLUMN library_hidden INTEGER NOT NULL DEFAULT 0 CHECK(library_hidden IN (0,1));
+      ALTER TABLE media_local_state ADD COLUMN library_rev INTEGER NOT NULL DEFAULT 0;
+      CREATE INDEX media_library_time ON media_objects(created_at DESC, id DESC) WHERE status='ready' AND deleted_at IS NULL;
+    `)
+  },
 }]
 
 export { migrateMediaReference } from './records.ts'

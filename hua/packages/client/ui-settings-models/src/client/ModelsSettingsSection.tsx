@@ -97,9 +97,9 @@ export function ModelsSettingsSection({ page, actions, priceFocus, tests, t, bil
 
   const requestedPrice = assistant ? priceRequest : undefined
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (refresh = false) => {
     const seq = ++requestSeq.current
-    setPhase('loading')
+    if (!refresh) setPhase('loading')
     try {
       const [nextModels, nextConnections, nextVendors, sourceEntries] = await Promise.all([
         assistant ? [] : actions.listModels(),
@@ -124,9 +124,16 @@ export function ModelsSettingsSection({ page, actions, priceFocus, tests, t, bil
   }, [actions, assistant, kinds])
 
   useEffect(() => {
+    let revision = billing?.get().vendorRevision
+    const stop = assistant ? undefined : billing?.subscribe(() => {
+      const next = billing.get().vendorRevision
+      if (next === revision) return
+      revision = next
+      void loadData(true)
+    })
     void loadData()
-    return () => { requestSeq.current += 1 }
-  }, [loadData])
+    return () => { stop?.(); requestSeq.current += 1 }
+  }, [assistant, billing, loadData])
 
   useEffect(() => {
     const controller = new AbortController()

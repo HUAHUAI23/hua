@@ -380,6 +380,23 @@ One capability's selected billing source changed after durable persistence.
 
 Source: [`hua/packages/connections/connections/src/index.ts`](../../hua/packages/connections/connections/src/index.ts)
 
+<a id="huaconnectionsvendor-changed--emit"></a>
+
+#### `hua/connections/vendor-changed` — emit
+
+A generation plugin registered or removed all its models.
+
+```ts cordis-catalog
+/**
+ * A generation plugin registered or removed all its models.
+ * @mode emit
+ * @param event Changed model keys and whether they are now available.
+ */
+'hua/connections/vendor-changed'(event: { keys: readonly string[]; available: boolean }): void
+```
+
+Source: [`hua/packages/connections/connections/src/index.ts`](../../hua/packages/connections/connections/src/index.ts)
+
 <a id="huadocumentsupdated--emit"></a>
 
 #### `hua/documents/updated` — emit

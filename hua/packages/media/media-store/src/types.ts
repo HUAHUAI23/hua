@@ -1,3 +1,4 @@
+import type { LibrarySelection } from './library-types.ts'
 import type { MediaFilter, MediaPage, MediaTasks } from './library.ts'
 import type { ImageRuntime } from '@hua/media-derive'
 import type { ReadableStream } from 'node:stream/web'
@@ -112,6 +113,11 @@ export interface MediaStore {
 export interface MediaStoreHost extends MediaStore {
   /** List available originals, optionally restricted to active references in one project or canvas. */
   list(filter: MediaFilter, tasks?: MediaTasks): MediaPage
+  /**
+   * Remove originals from the global library in one transaction, preserving all non-library owners.
+   * @param items Unique media IDs and revisions observed before confirmation. Stale selections abort the batch.
+   */
+  removeFromLibrary(items: readonly LibrarySelection[]): void
   readonly imageRuntime?: ImageRuntime
   pathFor(id: MediaObjectId): string
   /**

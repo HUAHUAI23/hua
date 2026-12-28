@@ -9,6 +9,25 @@ import { expect, it, onTestFinished } from 'vitest'
 import * as plugin from '../src/index.ts'
 import { USAGE_MIGRATIONS } from '../src/schema.ts'
 
+it('records unpriced generation once without a zero charge or synthetic currency', async () => {
+  const fixture = openTestDatabase()
+  onTestFinished(() => { fixture.cleanup() })
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  ctx.provide('huaDb', fixture.database)
+  await ctx.plugin(plugin)
+  const taskId = newGenTaskId()
+  const event: GenerationCallFinishedEvent = {
+    taskId, callRef: `generation:${taskId}:1:charge`, operation: 'poll', connectionId: newConnectionId(),
+    source: 'byok', modelKey: 'video/river/motion', currency: 'UNPRICED', costRef: 0,
+    metric: 'duration_second', quantity: 4, latencyMs: 1, outcome: 'succeeded', createdAt: 200,
+  }
+  plugin.recordUsage(ctx, event)
+  plugin.recordUsage(ctx, event)
+  expect(fixture.database.read(db => db.all('SELECT quantity,cost_ref,currency FROM usage_records')))
+    .toEqual([{ quantity: 4, cost_ref: null, currency: null }])
+})
+
 it('persists provider calls idempotently and summarizes a session over a time range', async () => {
   const fixture = openTestDatabase()
   onTestFinished(() => { fixture.cleanup() })

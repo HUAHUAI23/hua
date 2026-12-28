@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest'
 interface BrowserPage {
   on?(event: 'pageerror' | 'console', listener: (arg: unknown) => void): void
   goto(url: string, options?: { waitUntil?: string }): Promise<unknown>
+  click(selector: string): Promise<void>
   waitForSelector(selector: string, options?: { timeout?: number }): Promise<unknown>
   screenshot(options: { path: string; fullPage?: boolean }): Promise<Buffer>
   evaluate<R, A = void>(fn: (arg: A) => R, arg?: A): Promise<R>
@@ -142,6 +143,11 @@ const actions = {
   deleteAsset: async () => undefined,
 }
 
+const originals = Array.from({ length: 1000 }, (_, index) => ({
+  id: uuidv7(), revision: 0, kind: 'audio', title: '夜色-' + String(index + 1) + '.wav',
+  createdAt: now - index, mime: 'audio/wav', source: 'upload', projectIds: [], canvasIds: [],
+}))
+
 function App() {
   return React.createElement(
     'div',
@@ -149,7 +155,13 @@ function App() {
     React.createElement(AssetLibrary, {
       actions,
       queryClient: createStoryAssetsQueryClient(),
-      listMedia: async () => ({ items: [] }),
+      listMedia: async ({ kind, cursor, limit }) => {
+        if (kind !== 'audio') return { items: [] }
+        const start = Number(cursor ?? 0)
+        const end = start + limit
+        return { items: originals.slice(start, end), next: end < originals.length ? String(end) : undefined }
+      },
+      library: { currentCanvas: () => canvasId, uses: async () => [] },
       openStory: () => {},
       t,
     }),
@@ -250,6 +262,16 @@ describe.skipIf(!chromium)('AssetLibrary real theme browser acceptance', () => {
             fullPage: false,
           })
         }
+        await page.click('button:text-is("音频")')
+        await page.waitForSelector('text=夜色-1.wav')
+        await page.click('input[type=checkbox]')
+        await page.waitForSelector('text=已选 1 项')
+        await page.click('button:text-is("下一页")')
+        await page.waitForSelector('text=夜色-49.wav')
+        expect(await page.evaluate(() => document.querySelectorAll('[data-testid="hua-library-audio"]').length)).toBe(48)
+        await page.click('button:text-is("上一页")')
+        await page.waitForSelector('input[type=checkbox]:checked')
+        expect(pageErrors).toEqual([])
         await page.close?.()
       }
       expect(bgByTheme.light).not.toBe(bgByTheme.dark)
