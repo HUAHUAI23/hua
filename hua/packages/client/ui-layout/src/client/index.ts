@@ -254,7 +254,7 @@ function registerCanvas(ctx: Context): void {
     manageCanvas: input => ctx.remote.canvas.manage(input).then(unwrap),
     listCanvases: async () => {
       await pending
-      return ctx.remote.canvas.list().then(unwrap)
+      return ctx.remote.canvas.list(undefined).then(unwrap)
     },
     saveView: view => {
       const saved = pending.then(async () => { unwrap(await ctx.remote.canvas.saveView(view)) })

@@ -61,4 +61,11 @@ export const CANVAS_MIGRATIONS: readonly ModuleMigration[] = [{
   up() {
     // Pre-section groups need no rewrite. Older readers reject the new group config.
   },
+}, {
+  version: 8,
+  up(db) {
+    db.exec(`CREATE TABLE canvas_workspaces (
+      project_id TEXT PRIMARY KEY, path TEXT UNIQUE NOT NULL, title TEXT NOT NULL
+    ) STRICT;`)
+  },
 }]

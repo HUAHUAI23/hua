@@ -265,7 +265,7 @@ function registerPlaybooks(ctx: Context): void {
       validate: input => ctx.remote.compose.validate(input).then(unwrap),
       create: (input, key) => ctx.remote.compose.create(input, key).then(unwrap),
     },
-    listCanvases: async () => (await ctx.remote.canvas.list().then(unwrap)).items,
+    listCanvases: async () => (await ctx.remote.canvas.list(undefined).then(unwrap)).items,
     listScripts: (scope, page) => ctx.remote.playbooks.list(scope, page).then(unwrap),
     readScript: (id, focus) => ctx.remote.playbooks.read(id, focus).then(unwrap),
     createScript: (scope, input) => ctx.remote.playbooks.create(scope, input).then(unwrap),
@@ -281,7 +281,7 @@ function registerPlaybooks(ctx: Context): void {
     // Remote 按声明的参数个数校验调用，省略的可选参数也要占位。
     listStoryAssets: async scope => {
       const canvas = scope.kind === 'canvas'
-        ? (await ctx.remote.canvas.list().then(unwrap)).items.find(item => item.id === scope.id)
+        ? (await ctx.remote.canvas.list(undefined).then(unwrap)).items.find(item => item.id === scope.id)
         : undefined
       return ctx.remote.storyAssets.list(canvas?.projectId ? { kind: 'project', id: canvas.projectId } : scope, undefined).then(unwrap)
     },

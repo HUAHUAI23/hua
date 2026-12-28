@@ -4,6 +4,7 @@
  * @module @hua/canvas
  */
 
+import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { CanvasId, EdgeId, NodeId, ProjectId } from '@hua/ids'
 import type {
@@ -156,8 +157,21 @@ export interface CanvasManagement {
   readonly title: string
 }
 
+/** 本机工作区映射。目录与会话清单只在 Host 使用。 */
+export interface CanvasWorkspace {
+  readonly projectId: ProjectId
+  readonly workspaceId?: WorkspaceId
+  readonly title: string
+  readonly path: string
+  readonly sessionIds: readonly SessionId[]
+}
+
 /** Host-owned Canvas Service used by Client remotes and in-process callers. */
 export interface CanvasService {
+  /** @returns 当前登记的工作区和保留的历史归属，默认工作区在前。 */
+  workspaces?(): readonly CanvasWorkspace[]
+  /** @param sessionId - 当前会话。@param cwd - 会话头记录的目录。@returns 会话所属的创作范围。 */
+  projectForSession?(sessionId: SessionId, cwd?: string): ProjectId | undefined
   /**
    * Rename, duplicate or soft-delete a persisted canvas.
    * @param input - Target and new title, or confirmed current title for deletion.

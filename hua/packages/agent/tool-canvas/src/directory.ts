@@ -22,17 +22,18 @@ export function directoryTools(ctx: Context) {
   return [
     defineHuaTool({
       name: 'list_canvases',
-      description: '列出可用画布的 ID、标题、所属项目和当前项。用户指定已有画布或需要定位成片项目时，先查找再用 open_canvas 选择。',
-      parameters: {},
+      description: '默认列出本工作区画布的 ID、标题、所属工作区和当前项。用户指定已有画布或需要定位成片项目时，先查找再用 open_canvas 选择。',
+      parameters: { all: { type: 'boolean', description: '列出全部工作区的画布。跨工作区操作前须切换对话。' } },
       hua: { sideEffect: 'read', kind: 'instant', produces: ['canvas-list'] },
       output: {
         schema: { type: 'array', items: entry },
         render: (_args, value) => huaToolText(JSON.stringify(value)),
       },
-      execute(_, exec) {
+      execute({ all }, exec) {
         const { session } = requireAgent(exec.agent)
         const current = ctx.canvasSelection.current(ctx.canvas, session)
-        return Promise.resolve(ctx.canvas.list().map(meta => describe(meta, meta.id === current)))
+        const projectId = !all && ctx.canvas.projectForSession?.(session.id, session.header.cwd)
+        return Promise.resolve(ctx.canvas.list(projectId ? { projectId } : undefined).map(meta => describe(meta, meta.id === current)))
       },
     }),
     defineHuaTool({
@@ -44,7 +45,8 @@ export function directoryTools(ctx: Context) {
       execute({ title }, exec) {
         const { session } = requireAgent(exec.agent)
         if (!title.trim() || title.trim().length > 200) throw new ToolArgsError(['画布标题须为 1 至 200 个字符。'])
-        const { id } = ctx.canvas.create({ title: title.trim() })
+        const projectId = ctx.canvas.projectForSession?.(session.id, session.header.cwd)
+        const { id } = ctx.canvas.create({ title: title.trim(), ...(projectId && { projectId }) })
         return Promise.resolve(describe(ctx.canvasSelection.select(ctx.canvas, session, id, 'create')))
       },
     }),

@@ -1195,7 +1195,7 @@ function register(ctx: Context) {
     },
   }
   const findCanvas = async (sessionId: ClientSessionContext['sessionId']) => {
-    const { items } = await ctx.remote.canvas.list().then(unwrap)
+    const { items } = await ctx.remote.canvas.list(undefined).then(unwrap)
     const selected = ctx.bail('hua/canvas/selected-target', sessionId)
     if (selected) return items.find(item => item.id === selected)
     const draft = ctx.bail('hua/canvas/draft-target', sessionId)
@@ -1228,7 +1228,7 @@ function register(ctx: Context) {
   }
   ctx.inject(['referenceCandidates'], scope => {
     scope.effect(() => scope.referenceCandidates.register(async (rows, session, workspace, query) => {
-      const result = await ctx.remote.canvas.list()
+      const result = await ctx.remote.canvas.list(undefined)
       const bound = result.ok && (ctx.bail('hua/canvas/draft-target', session.sessionId) !== undefined
         || result.value.items.some(item => item.sessionId === session.sessionId))
       return arrangeReferences(rows, workspace, query, bound, result.ok ? result.value.desktopProfileDir : undefined)
@@ -1339,7 +1339,7 @@ function register(ctx: Context) {
     }, StoryReference))
   })
   const listPromptAssets: NonNullable<CanvasGenerationBridge['listPromptAssets']> = async canvasId => {
-    const canvas = (await ctx.remote.canvas.list().then(unwrap)).items.find(item => item.id === canvasId)
+    const canvas = (await ctx.remote.canvas.list(undefined).then(unwrap)).items.find(item => item.id === canvasId)
     if (!canvas) throw new Error('HUA_CANVAS_NOT_FOUND')
     return listCanvasAssets(canvas)
   }
@@ -1398,7 +1398,7 @@ function register(ctx: Context) {
           else await ctx.remote.storyAssets.changeVoice(target, input).then(unwrap)
           return
         }
-        const canvas = (await ctx.remote.canvas.list().then(unwrap)).items.find(item => item.id === canvasId)
+        const canvas = (await ctx.remote.canvas.list(undefined).then(unwrap)).items.find(item => item.id === canvasId)
         if (!canvas) throw new Error('HUA_CANVAS_NOT_FOUND')
         await ctx.remote.storyAssets.upsert(
           canvas.projectId ? { kind: 'project', id: canvas.projectId } : { kind: 'canvas', id: canvasId },
@@ -1406,7 +1406,7 @@ function register(ctx: Context) {
         ).then(unwrap)
       },
       async create(canvasId, type, name, description) {
-        const canvas = (await ctx.remote.canvas.list().then(unwrap)).items.find(item => item.id === canvasId)
+        const canvas = (await ctx.remote.canvas.list(undefined).then(unwrap)).items.find(item => item.id === canvasId)
         if (!canvas) throw new Error('HUA_CANVAS_NOT_FOUND')
         const asset = await ctx.remote.storyAssets.upsert(
           canvas.projectId ? { kind: 'project', id: canvas.projectId } : { kind: 'canvas', id: canvasId },

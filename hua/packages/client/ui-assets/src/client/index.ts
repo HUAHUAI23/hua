@@ -176,7 +176,7 @@ function registerAssets(ctx: Context): void {
 
   const actions: StoryAssetsActions = {
     createCanvas: title => ctx.remote.canvas.create({ title }).then(unwrap),
-    listCanvases: async () => (await ctx.remote.canvas.list().then(unwrap)).items,
+    listCanvases: async () => (await ctx.remote.canvas.list(undefined).then(unwrap)).items,
     listAssets: (scope, filter) => ctx.remote.storyAssets.list(scope, filter).then(unwrap),
     listReservedRefs: (scope) => ctx.remote.storyAssets.reservedRefs(scope).then(unwrap),
     getAsset: (id) => ctx.remote.storyAssets.get(id).then(unwrap),

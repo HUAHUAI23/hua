@@ -37,7 +37,7 @@ export interface PlaybookToolInvocationContext {
   /** 会话绑定的项目或独立画布作用域。 */
   readonly scope: DocumentScope
   /** 会话绑定的画布标识。 */
-  readonly canvasId: CanvasId
+  readonly canvasId?: CanvasId
   /** 可选：发起本次工具调用的 Agent 实例，用于模型选择与 job 归属。 */
   readonly owner?: Agent
   /** 可选：与本次工具执行关联的 job 调用链标识。 */

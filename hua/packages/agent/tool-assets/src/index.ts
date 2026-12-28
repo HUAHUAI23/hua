@@ -35,7 +35,14 @@ function targetCanvas(ctx: Context, agent: Agent) {
   return ctx.canvasSelection.target(ctx.canvas, agent.session)
 }
 
+function hasScope(ctx: Context, agent: Agent) {
+  return ctx.canvas.projectForSession?.(agent.session.id, agent.session.header.cwd)
+    ?? ctx.canvasSelection.current(ctx.canvas, agent.session)
+}
+
 function scopeFor(ctx: Context, agent: Agent): AssetScope {
+  const projectId = ctx.canvas.projectForSession?.(agent.session.id, agent.session.header.cwd)
+  if (projectId) return { kind: 'project', id: projectId }
   return canvasScope(ctx, targetCanvas(ctx, agent))
 }
 
@@ -124,7 +131,7 @@ export function apply(ctx: Context): void {
     execute(args, exec) {
       try {
         const agent = agentFor(exec)
-        const all = ctx.canvasSelection.current(ctx.canvas, agent.session) ? ctx.storyAssets.list(scopeFor(ctx, agent)) : []
+        const all = hasScope(ctx, agent) ? ctx.storyAssets.list(scopeFor(ctx, agent)) : []
         const names = assetNames(all)
         const assets = all.filter(item => !args.type || item.type === args.type).map(item => ({
           ref: names.display(`@${item.refKey}`), type: item.type, name: item.name,
@@ -170,7 +177,7 @@ export function apply(ctx: Context): void {
     execute(args, exec) {
       try {
         const agent = agentFor(exec)
-        if (!ctx.canvasSelection.current(ctx.canvas, agent.session)) return Promise.resolve({ summary: '当前对话没有可读取的故事资产。' })
+        if (!hasScope(ctx, agent)) return Promise.resolve({ summary: '当前对话没有可读取的故事资产。' })
         const scope = scopeFor(ctx, agent)
         const target = resolve(ctx, scope, args.ref)
         const asset = ctx.storyAssets.get(target.assetId)
@@ -289,7 +296,7 @@ export function apply(ctx: Context): void {
     execute(_args, exec) {
       try {
         const agent = agentFor(exec)
-        if (!ctx.canvasSelection.current(ctx.canvas, agent.session)) return Promise.resolve({ refs: [] })
+        if (!hasScope(ctx, agent)) return Promise.resolve({ refs: [] })
         return Promise.resolve({ refs: [...ctx.storyAssets.reservedRefs(scopeFor(ctx, agent))] })
       } catch (error) {
         throw serviceFailure(error, 'list_reserved_refs')
