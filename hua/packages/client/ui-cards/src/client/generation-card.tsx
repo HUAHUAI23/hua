@@ -329,7 +329,7 @@ export function GenerationCard({ session, meta, callId, t, actions }: Generation
 
   return <section className={css.card} data-task-id={task.taskId} data-task-status={task.status} data-card-kind={video ? 'video' : 'image'}>
     <header>
-      <strong>{title} · {cloud ? t(`cloud_${cloud.phase}`) : t(STATUS_KEYS[task.status])}</strong>
+      <strong>{title} · {cloud ? t(`cloud_${cloud.phase}`) : t(modelPaused ? 'statusPaused' : STATUS_KEYS[task.status])}</strong>
       <small>{t(inherited ? 'originalSessionTask' : 'agent')}</small>
     </header>
     {hint && <p role="status">{t(`cloudHint_${hint}`)}</p>}

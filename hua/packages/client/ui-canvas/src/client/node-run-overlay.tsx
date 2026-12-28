@@ -172,7 +172,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
   const guidance = modelPaused ? t('modelPaused') : hint && t(`cloudHint_${hint}`)
   const label = cloud
     ? `${t('sourceCloud')} · ${t(`cloud_${cloud.phase}`)}`
-    : displayStatus && `${runtime.byok ? t('sourceOwn') + ' · ' : ''}${badgeLabel(displayStatus, t)}`
+    : displayStatus && `${runtime.byok ? t('sourceOwn') + ' · ' : ''}${modelPaused && active ? t('statusPaused') : badgeLabel(displayStatus, t)}`
   const canRetry = !blocked && Boolean(flows) && !runtime.uploadingMedia && runStateSync === 'ready' && !retrying
   const progressValue = active
     ? (runtime.progress !== undefined ? clampProgress(runtime.progress) : DEFAULT_STAGE_PROGRESS[displayStatus])

@@ -581,7 +581,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
             <button type="button" onClick={price.retry}>{t('retryPrice')}</button></>}
         </div>}
         <div className={css.composeToolbar}>
-          <ModelPicker models={compatibleModels} selected={selectedModel} disabled={controlsDisabled}
+          <ModelPicker models={compatibleModels} selected={selectedModel} unavailable={readiness?.modelUnavailable} disabled={controlsDisabled}
             t={t} onSelect={handleModelChange} />
           {selectedModel && <ModelControls key={selectedModel.key} ui={selectedModel.ui} values={data.params}
             personGeneration={videoMediaRules(data.mediaSlots, selectedModel.key, continuation).personGeneration}

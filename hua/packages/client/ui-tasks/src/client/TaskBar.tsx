@@ -442,7 +442,7 @@ function TaskRow({ task, t, busy, onCancel, onRetry, onLocate }: TaskRowProps) {
       <div className={css.rowTop}>
         <div className={css.rowMeta}>
           <span className={css.modelName}>{taskModelName(task.model)}</span>
-          <span className={statusBadgeClass(task.status)}>{cloud ? t(`cloud_${cloud.phase}`) : t(mapTaskStatusLocaleKey(task.status))}</span>
+          <span className={statusBadgeClass(task.status)}>{cloud ? t(`cloud_${cloud.phase}`) : t(modelPaused ? 'statusPaused' : mapTaskStatusLocaleKey(task.status))}</span>
           <span className={`${css.badge} ${css.badgeNeutral}`}>
             {task.source === 'byok' ? t('sourceByok') : t('sourceCloud')}
           </span>

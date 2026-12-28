@@ -140,6 +140,7 @@ describe('task-queue-model pure helpers', () => {
     const mock = createMockActions([paused])
     const view = render(<TaskBar actions={mock.actions} t={createLocale('zh')} initialExpanded />)
     await waitFor(() => { expect(view.getByText(zh.modelPaused)).toBeTruthy() })
+    expect(view.getByText(zh.statusPaused)).toBeTruthy()
     expect(view.queryByRole('progressbar')).toBeNull()
     expect(view.container.querySelector('[data-action="cancel"]')).toBeTruthy()
   })

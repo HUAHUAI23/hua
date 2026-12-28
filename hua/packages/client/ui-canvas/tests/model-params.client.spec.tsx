@@ -1063,6 +1063,7 @@ describe('GenerationComposer & video run/cancel', () => {
     const view = render(<GenerationComposer {...props} node={node} models={[next]} />)
     expect(screen.getByTestId('inspector-model-unavailable').textContent).toBe('modelUnavailable')
     expect(screen.queryByTestId('inspector-missing-model')).toBeNull()
+    expect(screen.getByRole('button', { name: 'model' }).textContent).toContain('modelGone')
     expect(screen.getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(true)
     fireEvent.click(view.container.querySelector(`[data-model-key="${next.key}"]`)!)
     await waitFor(() => { expect(onChangeNode).toHaveBeenCalledWith(expect.objectContaining({ model: next.key, prompt: '清晨的河面' })) })

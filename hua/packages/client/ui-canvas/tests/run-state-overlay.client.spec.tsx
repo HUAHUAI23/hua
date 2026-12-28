@@ -101,6 +101,7 @@ describe('NodeRunOverlay states and interactions', () => {
     const props = { nodeId, nodeType: 'image_generation', t } as const
     const view = render(<NodeRunOverlay {...props} runtime={paused} />)
     expect(screen.getByTestId('node-run-bar').textContent).toContain(t('modelPaused'))
+    expect(screen.getByTestId('node-run-badge').textContent).toContain(t('statusPaused'))
     expect(screen.queryByTestId('node-run-progress')).toBeNull()
     view.rerender(<NodeRunOverlay {...props} runtime={{ ...paused, modelDisplay: { revision: 2, unavailable: false } }} />)
     expect(screen.getByTestId('node-run-bar').textContent).not.toContain(t('modelPaused'))

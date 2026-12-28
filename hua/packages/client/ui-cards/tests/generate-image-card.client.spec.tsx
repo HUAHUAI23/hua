@@ -332,6 +332,7 @@ describe('GenerateImageCard', () => {
     const paused = { ...snapshot, modelDisplay: { revision: 1, unavailable: true } }
     act(() => { emitSnapshot(paused) })
     expect(view.getByText(zh.modelPaused)).toBeTruthy()
+    expect(view.container.querySelector('header')!.textContent).toContain(zh.statusPaused)
     expect(view.queryByRole('list')).toBeNull()
     expect(view.getByText(zh.cancelTask)).toBeTruthy()
     act(() => {
