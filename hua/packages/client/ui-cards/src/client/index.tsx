@@ -258,8 +258,10 @@ function CanvasCard({ meta, title, t, actions, callId }: CardProps) {
       setPending(null)
     }
   }
-  const row = (id: NodeId, name: string, detail: string) => <div key={id}>
-    <span>{name.trim() || t('untitled')}<small>{detail}</small></span>
+  const row = (id: NodeId, name: string | undefined, detail: string) => <div key={id}>
+    <span className={name === undefined ? css.nodeId : undefined} title={name === undefined ? id : undefined}>
+      {name === undefined ? id : name.trim() || t('untitled')}<small>{detail}</small>
+    </span>
     <button type="button" disabled={pending !== null} onClick={() => { void locate(id) }}>
       {t(pending === id ? 'locating' : 'locate')}
     </button>
@@ -277,7 +279,7 @@ function CanvasCard({ meta, title, t, actions, callId }: CardProps) {
     <header><strong>{t(added ? 'added' : 'updated')}{added && ` · ${meta.nodes.length}`}</strong>
       {agent}</header>
     {added ? meta.nodes.map(node => row(node.id, node.title, t(node.type === 'text' ? 'textNode' : node.type)))
-      : row(meta.nodeId, title || meta.nodeId, meta.fields.map(field => {
+      : row(meta.nodeId, title || undefined, meta.fields.map(field => {
         const key = UPDATED_FIELD_KEYS[field]
         return key ? t(key) : field
       }).join(' · '))}
