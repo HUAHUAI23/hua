@@ -541,3 +541,26 @@ it('adds no price link to other chain failures', () => {
   expect(view.getByText('Generic result')).toBeTruthy()
   expect(view.queryByText(en.priceSettings)).toBeNull()
 })
+
+it.each(['en', 'zh'] as const)('拆分结果按顺序打开不同画布的同名节点，提示遗漏和打开失败 %s', async language => {
+  const { props, canvasId, id, actions } = fixture(language)
+  const other = newCanvasId()
+  const otherNode = newNodeId()
+  const meta = {
+    schema: 'hua.canvas.split.v1', version: 1, status: 'created',
+    canvases: [{ canvasId, nodeId: id, title: '雨夜' }, { canvasId: other, nodeId: otherNode, title: '雨夜' }],
+    gaps: [{ start: 1, end: 5, characters: 4 }],
+  }
+  const input = { ...props, toolName: 'split_text_to_canvases', block: { meta } }
+  const view = render(<Card {...input as ComponentProps<typeof Card>} />)
+  const buttons = view.getAllByRole('button')
+  expect(buttons).toHaveLength(2)
+  expect(view.getByText(/Skipped characters|未复制/u).textContent).toContain('4')
+  await act(async () => { fireEvent.click(buttons[1]!) })
+  expect(actions.locate).toHaveBeenCalledExactlyOnceWith(other, otherNode, true)
+  expect(view.getByRole('status').textContent).toBe(language === 'zh' ? zh.unavailable : en.unavailable)
+  actions.locate.mockResolvedValueOnce(true)
+  await act(async () => { fireEvent.click(buttons[0]!) })
+  expect(actions.locate).toHaveBeenLastCalledWith(canvasId, id, true)
+  expect(view.queryByRole('status')).toBeNull()
+})

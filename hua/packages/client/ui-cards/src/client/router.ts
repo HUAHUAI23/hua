@@ -19,6 +19,19 @@ import type { CardTaskSource } from '../types.ts'
 
 const stage = z.enum(['check', 'transcode', 'join', 'mix', 'subtitle', 'mux', 'import'])
 const count = z.int().nonnegative()
+const splitCard = z.object({
+  schema: z.literal('hua.canvas.split.v1'), version: z.literal(1),
+  status: z.enum(['created', 'updated', 'existing']),
+  canvases: z.array(z.object({ canvasId: CanvasIdSchema, nodeId: NodeIdSchema, title: z.string().trim().min(1) })),
+  gaps: z.array(z.object({ start: z.int().positive(), end: z.int().positive(), characters: z.int().positive() })
+    .refine(gap => gap.end - gap.start === gap.characters)),
+})
+/** 从工具结果或会话事件还原拆分卡片。 */
+export function readSplit(value: unknown) {
+  const raw = isRecord(value) && 'presentationMeta' in value ? value.presentationMeta : value
+  return splitCard.safeParse(raw).data ?? null
+}
+
 const recordedCompose = {
   version: z.literal(1),
   taskId: z.string().refine(isUuidV7).transform(id => brandString<ComposeTaskId>(id)),
@@ -330,6 +343,7 @@ export function readDocumentChangedPresentation(value: unknown): DocumentChanged
  */
 export function routeCanvasCard(tool: string, value: unknown) {
   switch (tool) {
+    case 'split_text_to_canvases': return readSplit(value)
     case 'canvas_add_nodes': return readCanvasNodesAddedPresentation(value)
     case 'canvas_update_node': return readCanvasUpdateNodePresentation(value)
     case 'canvas_read': return readCanvasReadPresentation(value)

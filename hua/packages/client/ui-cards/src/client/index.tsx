@@ -43,6 +43,7 @@ import { DocumentChangedCard, type DocumentCardActions } from './document-change
 import { FlowRunCard, type FlowRunCardActions } from './flow-run-card.tsx'
 import { FlowRunProjectionStore } from './flow-projection.ts'
 import { GenerationCard, type TaskCardActions } from './generation-card.tsx'
+import { splitDefinition } from './split-definition.ts'
 import { generationDefinition } from './generation-definition.ts'
 import {
   HuaApprovalHistoryCard,
@@ -85,7 +86,8 @@ export const inject = ['slots', 'locale', 'remote', 'remote.canvas']
 
 interface Actions extends ChainActions, TaskCardActions, FlowRunCardActions, AssetCardActions, DocumentCardActions {
   editing?(key: string, nodeId?: string): void
-  readonly inlineGeneration?: boolean
+  readonly inlineResults?: boolean
+  locate(canvasId: CanvasId, nodeId: NodeId, mainConversation?: boolean): Promise<boolean>
   openPlaybook(target: PlaybookNavigateTarget): void
   openModelPrice: (modelKey: string) => void
   canUndo(canvasId: CanvasId, callId: string, seq: number): Promise<RemoteResult<AgentUndoStatus>>
@@ -168,8 +170,9 @@ export function Card(props: Props) {
   if (meta.schema === 'hua.playbook.v1') {
     return <PlaybookCard key={props.callId} meta={meta} callId={props.callId} t={props.t} actions={props.actions} />
   }
+  if (meta.schema === 'hua.canvas.split.v1' && props.actions.inlineResults) return props.fallback
   if (meta.schema === 'hua.generate-image.v1' || meta.schema === 'hua.generate-video.v1') {
-    if (props.actions.inlineGeneration) return props.fallback
+    if (props.actions.inlineResults) return props.fallback
     return <GenerationCard session={props.sessionId} key={props.callId} meta={meta} callId={props.callId} t={props.t} actions={props.actions} />
   }
   if (meta.schema === 'hua.compose.final-cut.v1' || meta.schema === 'hua.compose.status.v1' || meta.schema === 'hua.compose.cancel.v1') {
@@ -247,27 +250,43 @@ const UPDATED_FIELD_KEYS: Readonly<Record<string, CanvasCardsLocaleKey>> = {
 function CanvasCard({ meta, title, t, actions, callId }: CardProps) {
   const [unavailable, setUnavailable] = useState(false)
   const [pending, setPending] = useState<NodeId | null>(null)
-  const locate = async (id: NodeId) => {
+  const locate = async (canvasId: CanvasId, id: NodeId) => {
     setPending(id)
     setUnavailable(false)
     try {
-      setUnavailable(!await actions.locate(meta.canvasId, id))
+      const found = meta.schema === 'hua.canvas.split.v1'
+        ? await actions.locate(canvasId, id, true)
+        : await actions.locate(canvasId, id)
+      setUnavailable(!found)
     } catch {
       setUnavailable(true)
     } finally {
       setPending(null)
     }
   }
+  const agent = <small title={callId}>{t('agent')}</small>
+  const failure = unavailable && <p role="status">{t('unavailable')}</p>
+  if (meta.schema === 'hua.canvas.split.v1') return <section className={css.card} data-call-id={callId} data-card-kind="split">
+    <header><strong>{t(meta.status === 'existing' ? 'splitExisting' : meta.status === 'updated' ? 'splitUpdated' : 'splitCreated')} · {meta.canvases.length}</strong>{agent}</header>
+    {meta.canvases.map(({ canvasId, nodeId, title }, index) => <div key={canvasId}>
+      <span>{index + 1}. {title}</span>
+      <button type="button" disabled={pending !== null} aria-label={t('splitOpen').replace('{title}', title)}
+        onClick={() => { void locate(canvasId, nodeId) }}>
+        {t(pending === nodeId ? 'locating' : 'splitOpenAction')}
+      </button>
+    </div>)}
+    {meta.status === 'existing' ? <small>{t('splitChoose')}</small> : meta.gaps.map(gap =>
+      <small key={gap.start}>{t('splitGap').replace('{start}', String(gap.start)).replace('{end}', String(gap.end - 1)).replace('{count}', String(gap.characters))}</small>)}
+    {failure}
+  </section>
   const row = (id: NodeId, name: string | undefined, detail: string) => <div key={id}>
     <span className={name === undefined ? css.nodeId : undefined} title={name === undefined ? id : undefined}>
       {name === undefined ? id : name.trim() || t('untitled')}<small>{detail}</small>
     </span>
-    <button type="button" disabled={pending !== null} onClick={() => { void locate(id) }}>
+    <button type="button" disabled={pending !== null} onClick={() => { void locate(meta.canvasId, id) }}>
       {t(pending === id ? 'locating' : 'locate')}
     </button>
   </div>
-  const agent = <small title={callId}>{t('agent')}</small>
-  const failure = unavailable && <p role="status">{t('unavailable')}</p>
   if (meta.schema === 'hua.canvas.read.v1') return <details className={css.card} data-call-id={callId}>
     <summary>{agent}{t('read')} · {meta.totalNodes === 1 ? t('oneNode') : t('count').replace('{count}', String(meta.totalNodes))}</summary>
     {meta.nodes.length === 0 && <small>{t('empty')}</small>}
@@ -384,7 +403,7 @@ function registerCards(ctx: Context): void {
         unwrap(await ctx.remote.storyAssets.addImage(variant, { mediaId, isPrimary: true }))
       },
     },
-    get inlineGeneration() { return !!ctx.get('uiConversation') },
+    get inlineResults() { return !!ctx.get('uiConversation') },
     listAssets: async scope => unwrap(await ctx.remote.storyAssets.list(scope, undefined)),
     onAssetsChanged: refresh => {
       assetListeners.add(refresh)
@@ -401,10 +420,10 @@ function registerCards(ctx: Context): void {
     canUndo: (canvasId, callId, seq) => ctx.remote.canvas.canUndoAgentCall({ canvasId }, callId, seq),
     undo: (canvasId, callId, seq) => ctx.remote.canvas.undoAgentCall({ canvasId }, callId, seq),
     redo: (canvasId, callId, seq) => ctx.remote.canvas.redoAgentCall({ canvasId }, callId, seq),
-    locate: async (canvasId, nodeId) => {
+    locate: async (canvasId, nodeId, mainConversation) => {
       const result = await ctx.remote.canvas.hasNode({ canvasId }, nodeId)
       if (!result.ok || !result.value) return false
-      ctx.emit('hua/canvas/navigate', { canvasId, nodeId })
+      ctx.emit('hua/canvas/navigate', { canvasId, nodeId, ...(mainConversation && { mainConversation }) })
       return true
     },
     subscribe: (canvasId, refresh) => {
@@ -508,6 +527,7 @@ function registerCards(ctx: Context): void {
   }
   ctx.effect(() => ctx.locale.register('huaCards', { en, zh }), 'hua canvas card dictionaries')
   for (const key of [
+    'split_text_to_canvases',
     'canvas_add_nodes',
     'canvas_update_node',
     'canvas_read',
@@ -536,13 +556,20 @@ function registerCards(ctx: Context): void {
   }, function GenerationResult({ node, t, sessionId }: PropsRuntime<'conversation.chat.node', 'hua-generation'> & PropsLocale<'huaCards'>) {
     return <GenerationCard session={sessionId} key={node.id} meta={node.data} callId={node.id} t={t} actions={actions} />
   }))
+  ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
+    name: 'conversation.chat.node', key: 'hua-split', locale: 'huaCards',
+  }, function SplitResult({ node, t }: PropsRuntime<'conversation.chat.node', 'hua-split'> & PropsLocale<'huaCards'>) {
+    return <CanvasCard key={node.id} title="" meta={node.data} callId={node.id} t={t} actions={actions} />
+  }))
   const uiConversation = ctx.get('uiConversation')
   if (uiConversation) {
     ctx.effect(() => uiConversation.events.register(huaApprovalDefinition), 'hua spend approval conversation node')
+    ctx.effect(() => uiConversation.events.register(splitDefinition), 'hua split conversation node')
     ctx.effect(() => uiConversation.events.register(generationDefinition), 'hua generation conversation node')
   } else if (ctx.on === Context.prototype.on) {
     ctx.inject(['uiConversation'], (scope) => {
       scope.effect(() => scope.uiConversation.events.register(huaApprovalDefinition), 'hua spend approval conversation node')
+      scope.effect(() => scope.uiConversation.events.register(splitDefinition), 'hua split conversation node')
       scope.effect(() => scope.uiConversation.events.register(generationDefinition), 'hua generation conversation node')
     })
   }
