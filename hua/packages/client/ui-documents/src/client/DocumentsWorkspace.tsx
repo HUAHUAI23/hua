@@ -1,5 +1,6 @@
 /** Main Documents workspace panel combining document list, Plate editor shell, and conflict resolution. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Button, Dialog } from '@hua/ui-kit/client'
 import { assetNames } from '@hua/story-assets/types'
 import { useQuery, QueryClientProvider, type QueryClient } from '@tanstack/react-query'
 import type { DocumentAuthor, DocumentContent, DocumentId, DocumentKind, DocumentScope } from '@hua/documents/types'
@@ -195,6 +196,7 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
   const isDirty = Boolean(loadedDoc && draftDocId === loadedDoc.documentId && draftContent !== baseContent)
 
   const [leave, setLeave] = useState<() => void>()
+  const cancelLeave = useCallback(() => { setLeave(undefined) }, [])
   useLayoutEffect(() => {
     if (!isDirty) return
     return actions.deferLeave?.(resume => { setLeave(() => resume) })
@@ -491,6 +493,17 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
 
   const totalCount = listQuery.data?.length ?? 0
 
+  const discardLeave = useCallback(() => {
+    setLeave(undefined)
+    leave?.()
+  }, [leave])
+  const saveLeave = useCallback(() => {
+    void handleSave().then(saved => {
+      setLeave(undefined)
+      if (saved) leave?.()
+    })
+  }, [handleSave, leave])
+
   return (
     <div className={styles.workspace} data-testid="documents-workspace">
       <header className={styles.header}>
@@ -772,27 +785,11 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
       )}
 
       {leave && (
-        <dialog ref={node => { if (node && !node.open) node.showModal() }}
-          className={styles.modalDialog} aria-labelledby="document-leave-title"
-          onCancel={event => {
-            event.preventDefault()
-            if (!saveMutation.isPending) setLeave(undefined)
-          }}>
-          <h3 id="document-leave-title" className={styles.modalTitle}>{t('unsavedChanges')}</h3>
-          <div className={styles.modalFooter}>
-            <button type="button" className={styles.secondaryButton} disabled={saveMutation.isPending}
-              onClick={() => { setLeave(undefined) }}>{t('cancel')}</button>
-            <button type="button" className={styles.secondaryButton} disabled={saveMutation.isPending}
-              onClick={() => { setLeave(undefined); leave() }}>{t('discardLeave')}</button>
-            <button type="button" className={styles.primaryButton} disabled={saveMutation.isPending}
-              onClick={() => {
-                void handleSave().then(saved => {
-                  setLeave(undefined)
-                  if (saved) leave()
-                })
-              }}>{t('saveLeave')}</button>
-          </div>
-        </dialog>
+        <Dialog t={t} title={t('unsavedChanges')} onClose={cancelLeave} busy={saveMutation.isPending} footer={<>
+          <Button disabled={saveMutation.isPending} onClick={cancelLeave}>{t('cancel')}</Button>
+          <Button disabled={saveMutation.isPending} onClick={discardLeave}>{t('discardLeave')}</Button>
+          <Button variant="primary" disabled={saveMutation.isPending} onClick={saveLeave}>{t('saveLeave')}</Button>
+        </>} />
       )}
 
       {createOpen ? (

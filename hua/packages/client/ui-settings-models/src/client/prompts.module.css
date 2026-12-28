@@ -6,7 +6,7 @@
 .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 @container (width < 1056px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @container (width < 520px) { .grid { grid-template-columns: 1fr; } }
-.editor { display: grid; align-items: start; grid-template-columns: 200px minmax(0, 1fr); gap: 24px; padding-top: 20px; border-top: 0.5px solid var(--dsw-alias-border-l2); }
+.editor { display: grid; align-items: start; grid-template-columns: 200px minmax(0, 1fr); gap: 24px; }
 .editor nav { display: grid; position: sticky; top: 0; gap: 16px; }
 .editor nav div { display: grid; gap: 2px; }
 .editor nav span { padding: 0 8px 4px; }

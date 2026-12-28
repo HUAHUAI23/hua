@@ -40,7 +40,7 @@
   height: 100%;
   overflow: auto;
   box-sizing: border-box;
-  padding: 14px 16px 28px;
+  padding: 0 20px 16px;
   display: grid;
   align-content: start;
   grid-template-columns: minmax(0, 900px);
@@ -91,7 +91,16 @@
   .inspector { width: min(420px, 100%); }
 }
 .panel h2, .panel h3, .panel strong, .panel legend { margin: 0; font-size: 14px; font-weight: 600; }
-.panel h2 { margin-inline-end: auto; }
+.panel > header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin-inline: -20px;
+  padding: 10px 20px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-base);
+}
+.panel h2 { margin-inline-end: auto; font-size: 16px; }
 .panel small, .panel label { font-size: 13px; color: var(--dsw-alias-label-caption); }
 .panel progress { width: 100%; }
 .panel [role=alert] { margin: 0; color: var(--dsw-alias-label-primary); }

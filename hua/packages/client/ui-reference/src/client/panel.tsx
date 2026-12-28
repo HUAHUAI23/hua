@@ -2,6 +2,7 @@
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { MediaObjectIdSchema } from '@hua/contracts'
 import type { BriefEdit, ReferenceBrief, Snapshot } from '@hua/reference-video-local/types'
+import { Button, CloseButton } from '@hua/ui-kit/client'
 import { mediaOriginalUrl } from '@hua/ui-media/client'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Connection, PanelActions } from './actions.ts'
@@ -40,17 +41,19 @@ export function ReferencePanel({ actions, target, t, close }: Props) {
     return () => { closed = true; active?.release() }
   }, [actions, epoch, target])
 
-  function leave() {
+  const leave = useCallback(() => {
     if (target.brief && !window.confirm(t('discard'))) return false
     if (target.leave?.() === false) return false
     delete target.brief
     return true
-  }
+  }, [target, t])
+  const reload = useCallback(() => { if (leave()) refresh(n => n + 1) }, [leave])
+  const dismiss = useCallback(() => { if (leave()) close?.() }, [close, leave])
   return <section className={css.panel} aria-label={t('reference_read')}>
     <header className={css.row}>
       <h2>{t('reference_read')}</h2>
-      <button type="button" onClick={() => { if (leave()) refresh(n => n + 1) }}>{t('refresh')}</button>
-      {close && <button type="button" onClick={() => { if (leave()) close() }}>{t('close')}</button>}
+      <Button onClick={reload}>{t('refresh')}</Button>
+      {close && <CloseButton label={t('close')} onClick={dismiss} />}
     </header>
     {failure && <p role="alert">{t('connectError')}</p>}
     {!failure && !connection && <p role="status">{t('loading')}</p>}
