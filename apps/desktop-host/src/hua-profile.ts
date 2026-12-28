@@ -78,15 +78,17 @@ const PREVIOUS_HOST_EXIT_MS = 20_000
  * which may restore or upgrade the database.
  * @param projectDir - Profile directory whose basename identifies the profile; other profiles own no Hua data.
  * @param waitMs - Maximum wait for a previous Host to exit. A command-line task is reported immediately.
+ * @param signal - Shell lifetime, when supplied. Otherwise only the wait limit applies.
  * @throws HuaProfileStartupError if the migration entry cannot load, or HuaDataStartupError while another process
  * uses the directory.
  */
-export async function claimDesktopData(projectDir: string, waitMs = PREVIOUS_HOST_EXIT_MS): Promise<void> {
+export async function claimDesktopData(projectDir: string, waitMs = PREVIOUS_HOST_EXIT_MS, signal?: AbortSignal): Promise<void> {
   if (basename(projectDir) !== 'hua') return
   const { claimHuaData, HuaDataInUseError } = await importMigrations()
   try {
-    await claimHuaData('desktop', waitMs)
+    await claimHuaData('desktop', waitMs, signal)
   } catch (cause) {
+    signal?.throwIfAborted()
     throw new HuaDataStartupError(cause instanceof HuaDataInUseError
       ? { failureKind: 'hua-data', code: cause.code, ...(cause.holder === undefined ? {} : { program: cause.holder.program }) }
       : { failureKind: 'hua-data', code: 'HUA_DB_OPEN_FAILED' }, cause)
@@ -99,11 +101,13 @@ export async function claimDesktopData(projectDir: string, waitMs = PREVIOUS_HOS
  * @param projectDir - Profile directory whose basename identifies the profile.
  * @param installAnchor - Installed CLI manifest used to resolve profile bundles.
  * @param backupFile - One user-confirmed backup to restore before migrations.
+ * @param signal - Shell lifetime, when supplied. Cancellation stops startup before restore and upgrade.
  * @returns The loaded profile after the database connection has closed.
  */
-export async function loadDesktopProfile(projectDir: string, installAnchor: string, backupFile?: string) {
+export async function loadDesktopProfile(projectDir: string, installAnchor: string, backupFile?: string, signal?: AbortSignal) {
   if (basename(projectDir) === 'hua') {
     const { upgradeHuaDatabase, HuaDbError } = await importMigrations()
+    signal?.throwIfAborted()
     try {
       const version = process.env.DSH_CLIENT_VERSION
       if (!version) throw new Error('Missing Desktop client version')

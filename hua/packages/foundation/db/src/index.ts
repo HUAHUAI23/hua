@@ -231,16 +231,18 @@ const LOCK_RETRY_MS = 200
  * @param path - `resolveConfig` 得到的数据库路径。
  * @param program - 当前程序，供被拒绝的一方显示。
  * @param waitMs - 占用者不是命令行时最多等待的毫秒数，用于等上一个桌面 Host 退出。命令行任务可能运行很久，始终立即报告。
+ * @param signal - 提供时，取消会中断等待并阻止再次取锁。省略时等待到超时。
  * @returns 可重复调用的释放函数。
  * @throws HuaDataInUseError 仍被其他进程占用。
  */
-export async function claimDataDirectory(path: string, program: DataProgram, waitMs = 0): Promise<() => void> {
+export async function claimDataDirectory(path: string, program: DataProgram, waitMs = 0, signal?: AbortSignal): Promise<() => void> {
   const deadline = Date.now() + waitMs
   for (;;) {
+    signal?.throwIfAborted()
     const lock = tryDataLock(path, program)
     if (lock.release !== undefined) return lock.release
     if (lock.holder?.program === 'cli' || Date.now() >= deadline) throw new HuaDataInUseError(path, lock.holder)
-    await sleep(LOCK_RETRY_MS)
+    await sleep(LOCK_RETRY_MS, undefined, { signal })
   }
 }
 
@@ -254,38 +256,38 @@ export function apply(ctx: Context, config: Config): void {
   const lock = tryDataLock(resolved.path, 'web')
   if (lock.release === undefined) throw new HuaDataInUseError(resolved.path, lock.holder)
   const { release } = lock
-  let database: HuaDatabase
+  let database: HuaDatabase | undefined
+  let timer: NodeJS.Timeout | undefined
+  const dispose = () => {
+    clearInterval(timer)
+    try {
+      database?.close()
+    } finally {
+      release()
+    }
+  }
   try {
     database = HuaDatabase.open(resolved)
+    const logger = ctx.logger('hua-db')
+    new HuaDbService(ctx, database)
+    const connection = database
+    ctx.effect(() => {
+      const backup = () => {
+        try {
+          connection.backupIfDue()
+        } catch (error) {
+          logger.warn('Daily SQLite backup failed', { error })
+        }
+      }
+      backup()
+      timer = setInterval(backup, resolved.backupCheckIntervalMs)
+      timer.unref()
+      return dispose
+    }, 'hua-db.backups')
   } catch (error) {
-    release()
+    dispose()
     throw error
   }
-  const logger = ctx.logger('hua-db')
-  new HuaDbService(ctx, database)
-  ctx.effect(() => {
-    try {
-      database.backupIfDue()
-    } catch (error) {
-      logger.warn('Daily SQLite backup failed', { error })
-    }
-    const timer = setInterval(() => {
-      try {
-        database.backupIfDue()
-      } catch (error) {
-        logger.warn('Daily SQLite backup failed', { error })
-      }
-    }, resolved.backupCheckIntervalMs)
-    timer.unref()
-    return () => {
-      clearInterval(timer)
-      try {
-        database.close()
-      } finally {
-        release()
-      }
-    }
-  }, 'hua-db.backups')
 }
 
 /** SQLite host database and its synchronous query/migration services. */

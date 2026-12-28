@@ -1,11 +1,13 @@
 /** Startup must stop before profile loading, even for a failure late in the migration list. */
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { EventEmitter } from 'node:events'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { inspect } from 'node:util'
 import { loadProfileDirectory } from '@deepseek-ai/dsh-app-boot'
 import { afterEach, assert, beforeEach, expect, it, vi } from 'vitest'
+import { DesktopAuthenticationEnd, receiveDesktopSecret } from '../src/authentication.ts'
 import { claimDesktopData, HuaDataStartupError, HuaProfileStartupError, loadDesktopProfile } from '../src/hua-profile.ts'
 
 vi.mock('@deepseek-ai/dsh-app-boot', () => ({ loadProfileDirectory: vi.fn() }))
@@ -118,7 +120,9 @@ it('records the installed version only on explicit confirmation', async () => {
 })
 
 it.each([
-  { holder: { program: 'cli', pid: 1 } as const, failure: { failureKind: 'hua-data', code: 'HUA_DB_IN_USE', program: 'cli' } },
+  ...(['cli', 'web', 'desktop'] as const).map(program => ({
+    holder: { program, pid: 1 }, failure: { failureKind: 'hua-data', code: 'HUA_DB_IN_USE', program },
+  })),
   { holder: undefined, failure: { failureKind: 'hua-data', code: 'HUA_DB_IN_USE' } },
 ])('names the program using the data directory to the shell', async ({ holder, failure }) => {
   const { HuaDataInUseError } = await import('@hua/hua-base/migrations')
@@ -128,7 +132,7 @@ it.each([
     const error = await claimDesktopData(join(home, 'hua')).catch((reason: unknown) => reason)
     assert.instanceOf(error, HuaDataStartupError)
     expect(error.failure).toEqual(failure)
-    expect(claimHuaData).toHaveBeenCalledExactlyOnceWith('desktop', 20_000)
+    expect(claimHuaData).toHaveBeenCalledExactlyOnceWith('desktop', 20_000, undefined)
     await claimDesktopData(join(home, 'desktop'))
     expect(claimHuaData).toHaveBeenCalledOnce()
   } finally {
@@ -142,4 +146,46 @@ it('reports a data directory it cannot lock as a database open failure', async (
   await expect(claimDesktopData(join(home, 'hua'))).rejects.toMatchObject({
     failure: { failureKind: 'hua-data', code: 'HUA_DB_OPEN_FAILED' },
   })
+})
+
+it.each(['shutdown', 'disconnect'])('stops waiting for the data directory on shell %s', async (action) => {
+  const channel = Object.assign(new EventEmitter(), { connected: true })
+  const receipt = receiveDesktopSecret(channel)
+  channel.emit('message', { type: 'desktop-auth', secret: 'A'.repeat(43) })
+  await receipt.secret
+  const migrations = await import('@hua/hua-base/migrations')
+  const started = Promise.withResolvers<undefined>()
+  vi.doMock('@hua/hua-base/migrations', () => ({
+    ...migrations,
+    claimHuaData(...args: Parameters<typeof migrations.claimHuaData>) {
+      const claim = migrations.claimHuaData(...args)
+      started.resolve(undefined)
+      return claim
+    },
+  }))
+  const lock = new DatabaseSync(file + '.lock')
+  try {
+    lock.exec('BEGIN EXCLUSIVE')
+    const startup = claimDesktopData(join(home, 'hua'), 20_000, receipt.signal)
+    await started.promise
+    if (action === 'shutdown') channel.emit('message', { type: 'shutdown' })
+    else channel.emit('disconnect')
+    await expect(startup).rejects.toBeInstanceOf(DesktopAuthenticationEnd)
+    lock.close()
+    const release = await migrations.claimHuaData('desktop')
+    release()
+    expect(existsSync(file)).toBe(false)
+  } finally {
+    if (lock.isOpen) lock.close()
+    vi.doUnmock('@hua/hua-base/migrations')
+  }
+})
+
+it('does not restore a backup, upgrade or load plugins after cancellation', async () => {
+  const controller = new AbortController()
+  controller.abort(new DesktopAuthenticationEnd('shutdown'))
+  await expect(loadDesktopProfile(join(home, 'hua'), 'anchor', 'backup.db', controller.signal))
+    .rejects.toBe(controller.signal.reason)
+  expect(existsSync(file)).toBe(false)
+  expect(loadProfileDirectory).not.toHaveBeenCalled()
 })

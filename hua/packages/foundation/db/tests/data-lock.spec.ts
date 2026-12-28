@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
-import { beforeEach, expect, it, onTestFinished } from 'vitest'
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import * as db from '../src/index.ts'
 
 let path: string
@@ -77,6 +77,31 @@ it('shares the lock inside one process and frees it with the last user', async (
   expect((await claimElsewhere('cli')).output).toBe(`refused:${String(process.pid)}`)
   await ctx.fiber.dispose()
   expect((await claimElsewhere('cli')).output).toBe('held')
+})
+
+it('closes only the failed registration and releases the last lock when the original service stops', async () => {
+  const ctx = await mountPlugin()
+  const close = vi.spyOn(db.HuaDatabase.prototype, 'close')
+  onTestFinished(() => { close.mockRestore() })
+  await expect(ctx.plugin(db, db.Config({ path }))).rejects.toThrow(/huaDb/)
+  expect(close).toHaveBeenCalledOnce()
+  expect(ctx.huaDb.read(sql => sql.get('SELECT 1 AS alive'))).toMatchObject({ alive: 1 })
+  expect((await claimElsewhere('cli')).output).toBe(`refused:${String(process.pid)}`)
+  await ctx.fiber.dispose()
+  expect(close).toHaveBeenCalledTimes(2)
+  expect((await claimElsewhere('cli')).output).toBe('held')
+})
+
+it('cancels a pending lock and does not claim the directory after the holder exits', async () => {
+  const other = await claimElsewhere('web')
+  const controller = new AbortController()
+  const waiting = db.claimDataDirectory(path, 'desktop', 30_000, controller.signal)
+  controller.abort()
+  await expect(waiting).rejects.toMatchObject({ name: 'AbortError' })
+  await other.crash()
+  await expect(db.claimDataDirectory(path, 'desktop', 0, controller.signal)).rejects.toBe(controller.signal.reason)
+  expect(existsSync(path)).toBe(false)
+  expect((await claimElsewhere('desktop')).output).toBe('held')
 })
 
 it('reports an unknown holder when its details are missing or damaged', async () => {

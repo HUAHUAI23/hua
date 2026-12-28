@@ -34,10 +34,16 @@ export function recoveryDialog(messages: DesktopMessages, failure: HuaDataFailur
   let message: string
   let actions: Action[]
   switch (failure?.code) {
-    case 'HUA_DB_IN_USE':
+    case 'HUA_DB_IN_USE': {
+      const details = {
+        cli: messages.recoveryInUseByTask,
+        web: messages.recoveryInUseByWeb,
+        desktop: messages.recoveryInUseByDesktop,
+      }
       // Neither an update nor a backup helps while another program runs, even after repeated failed starts.
       return choices(messages, messages.startupFailed, ['retry', 'exit'], { message: messages.startupFailed,
-        detail: failure.program === 'cli' ? messages.recoveryInUseByTask : messages.recoveryInUse })
+        detail: failure.program === undefined ? messages.recoveryInUse : details[failure.program] })
+    }
     case 'HUA_DB_BACKUP_FAILED':
       message = messages.recoveryBackup
       if (failure.requiredBytes !== undefined) {

@@ -525,7 +525,7 @@ process.send({ type: 'starting', runId: randomUUID() })
   it.each([
     { failureKind: 'hua-data', code: 'HUA_DB_MIGRATION_FAILED', module: 'media', version: 2 },
     { failureKind: 'hua-data', code: 'HUA_DB_BACKUP_FAILED', requiredBytes: 1048577 },
-    { failureKind: 'hua-data', code: 'HUA_DB_IN_USE', program: 'cli' },
+    ...['cli', 'web', 'desktop'].map(program => ({ failureKind: 'hua-data', code: 'HUA_DB_IN_USE', program })),
   ])('delivers $code recovery details to Main on startup failure', async (dataFailure) => {
     const host = hostProcess(projectWithHost(
       `process.send(${JSON.stringify({ type: 'fatal', message: 'startup failed', ...dataFailure })}); process.disconnect()`,

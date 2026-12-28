@@ -194,15 +194,18 @@ function requirePresets(ctx: Context): Context['agentPresets'] {
 }
 
 /** Reject a Session the one-shot runner must not adopt; `composed` is the preset this run mounts, if any. */
-function assertAdoptable(
-  header: AdoptableHeader, preset: string | null, composed: string | undefined, sessionId: SessionId, cwd: string,
-): void {
+async function assertAdoptable(
+  presets: Context['agentPresets'], header: AdoptableHeader, preset: string | null,
+  composed: string | undefined, sessionId: SessionId, cwd: string,
+): Promise<void> {
   // Resuming under another composition would silently replace the tools and
   // prompts the Session log records.
   if (preset === null && composed !== undefined) {
     throw new Error(`session "${sessionId}" runs without an agent preset, but this run composes "${composed}"`)
   }
-  if (preset !== null && preset !== composed) {
+  // The projection preserves the historical ID even when the registry maps it to a current preset.
+  const recorded = preset !== null && composed !== undefined ? (await presets.resolve(preset)).id : preset
+  if (preset !== null && recorded !== composed) {
     throw new Error(
       `session "${sessionId}" runs under agent preset "${preset}", which the one-shot runner does not compose`,
     )
@@ -262,7 +265,7 @@ async function resolveAgent(
     // The runner cannot claim an exclusive interval over an Agent it did not
     // create, so it refuses the identity; the adoptability rules run first so a
     // real mismatch is named instead of the generic refusal.
-    assertAdoptable(live.session.header, presets.presetForSession(live.session), composed, sessionId, cwd)
+    await assertAdoptable(presets, live.session.header, presets.presetForSession(live.session), composed, sessionId, cwd)
     throw new Error(`session "${sessionId}" is live in this process, so the one-shot runner cannot own an exclusive run interval`)
   }
   try {
@@ -271,12 +274,12 @@ async function resolveAgent(
     if (observedPreset === undefined) {
       throw new Error(`session "${sessionId}" was observed without its agent preset projection, so it cannot be adopted`)
     }
-    assertAdoptable(observation.header, observedPreset, composed, sessionId, cwd)
+    await assertAdoptable(presets, observation.header, observedPreset, composed, sessionId, cwd)
     const { agent } = await agents.resume({ resumeSessionId: sessionId, agentOptions, setup })
     // The observation is a snapshot: another writer may have appended a preset
     // selection before this process took the write lease. Re-check the Session
     // resume actually attached, now that no other process can append.
-    assertAdoptable(agent.session.header, presets.presetForSession(agent.session), composed, sessionId, cwd)
+    await assertAdoptable(presets, agent.session.header, presets.presetForSession(agent.session), composed, sessionId, cwd)
     return agent
   } catch (error: unknown) {
     if (!(error instanceof SessionQueryError) || error.code !== 'SESSION_QUERY_SESSION_NOT_FOUND') throw error
@@ -383,7 +386,12 @@ async function run(ctx: Context, config: Config, io: HeadlessIo): Promise<void> 
     // The resume-time check read a snapshot; an overlay can still append a
     // preset selection between it and the interval this run now owns, so
     // re-read the Session the runner holds before submitting the task.
-    assertAdoptable(agent.session.header, requirePresets(ctx).presetForSession(agent.session), composed, sessionId, cwd)
+    const registry = requirePresets(ctx)
+    const recorded = registry.presetForSession(agent.session)
+    await assertAdoptable(registry, agent.session.header, recorded, composed, sessionId, cwd)
+    if (registry.presetForSession(agent.session) !== recorded) {
+      throw new Error(`session "${sessionId}" changed agent preset during adoption`)
+    }
   }
   if (permissionMode !== undefined && permissions !== undefined) permissions.set(agent.session, permissionMode)
   if (approvalPolicy !== undefined && approval?.overrideOf(agent.session) !== approvalPolicy) {

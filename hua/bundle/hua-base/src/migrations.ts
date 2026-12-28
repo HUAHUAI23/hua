@@ -51,11 +51,12 @@ export const HUA_MIGRATIONS: readonly ModuleMigrations[] = [
  * 独占本机数据目录，在恢复、升级数据库和启动插件之前调用。持有到进程退出，进程崩溃时由系统释放。
  * @param program - 当前程序，供被拒绝的一方显示。
  * @param waitMs - 占用者不是命令行时最多等待的毫秒数。
+ * @param signal - 提供时可中断等锁，省略时只按等待时限退出。
  * @returns 释放函数，仅在不再启动 Host 时使用。
  * @throws HuaDataInUseError 仍被其他进程占用，此时没有读写数据库。
  */
-export function claimHuaData(program: DataProgram, waitMs = 0): Promise<() => void> {
-  return claimDataDirectory(resolveConfig(Config({})).path, program, waitMs)
+export function claimHuaData(program: DataProgram, waitMs = 0, signal?: AbortSignal): Promise<() => void> {
+  return claimDataDirectory(resolveConfig(Config({})).path, program, waitMs, signal)
 }
 
 /**

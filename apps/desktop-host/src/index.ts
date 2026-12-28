@@ -18,7 +18,7 @@ import { installDesktopUpdateTaskControl } from './update-tasks.ts'
 import { installDesktopQuitInspection } from './quit-inspection.ts'
 import { installPlatformSessionPublisher } from './platform-session.ts'
 import { installOperationDiagnostics } from './operation-diagnostics.ts'
-import { DesktopAuthenticationEnd, receiveDesktopSecret } from './authentication.ts'
+import { DesktopAuthenticationEnd, type DesktopSecretReceipt, receiveDesktopSecret } from './authentication.ts'
 import * as DesktopAuthentication from '@deepseek-ai/dsh-host-authentication-desktop'
 
 /** Exit deadline after the desktop shell disappears; shorter than the wait of a reopened application. */
@@ -34,16 +34,21 @@ async function main(): Promise<void> {
     if (!process.connected || process.send === undefined) { resolve(); return }
     process.send(message, (error) => { if (error === null) resolve(); else reject(error) })
   })
-  let secret: string
   try {
-    secret = await authentication.secret
-    authentication.signal.throwIfAborted()
+    await start(runId, authentication, send)
   } catch (error) {
     if (!(error instanceof DesktopAuthenticationEnd)) throw error
     if (error.kind === 'shutdown') await send({ type: 'shutdown-complete' })
     if (process.connected) process.disconnect()
-    return
   }
+}
+
+async function start(
+  runId: PluginOperationRunId, authentication: DesktopSecretReceipt, send: (message: object) => Promise<void>,
+): Promise<void> {
+  const secret = await authentication.secret
+  const { signal } = authentication
+  signal.throwIfAborted()
   const runtimeDir = process.argv[2] as string
   const projectDir = process.argv[3] as string
   const { values, positionals: [pnpm, nodeBin] } = parseArgs({
@@ -57,8 +62,10 @@ async function main(): Promise<void> {
   process.env.DSH_PRIMARY_RUNTIME = process.argv[4] || join(runtimeDir, '..', 'runtime', 'primary-runtime')
   const installAnchor = join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh', 'package.json')
   if (process.env.DSH_DESKTOP_HOST_STDERR === '1') process.stderr.write('dsh desktop host: profile load started\n')
-  await claimDesktopData(projectDir)
-  const profile = await loadDesktopProfile(projectDir, installAnchor, values['restore-backup'])
+  await claimDesktopData(projectDir, undefined, signal)
+  signal.throwIfAborted()
+  const profile = await loadDesktopProfile(projectDir, installAnchor, values['restore-backup'], signal)
+  signal.throwIfAborted()
   if (process.env.DSH_DESKTOP_HOST_STDERR === '1') {
     process.stderr.write(formatProfileStartupDiagnostic(profile, installAnchor))
   }

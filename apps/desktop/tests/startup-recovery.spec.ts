@@ -4,6 +4,24 @@ import { installationNotice, isDesktopBackup, recoveryDialog } from '../src/star
 
 const installation = { from: '1.0.0', to: '2.0.0', sha256: 'a'.repeat(64), startedAt: '2026-12-01T00:00:00Z' }
 
+it.each(['zh-CN', 'en', 'ja', 'es', 'fr', 'de', 'ru', 'pt'])('names the data holder and offers retry or exit in %s', (locale) => {
+  const m = resolveDesktopLocale(locale).messages
+  const details = { cli: m.recoveryInUseByTask, web: m.recoveryInUseByWeb, desktop: m.recoveryInUseByDesktop }
+  expect(new Set([m.recoveryInUse, ...Object.values(details)]).size).toBe(4)
+  for (const program of ['cli', 'web', 'desktop', undefined] as const) {
+    for (const repeated of [false, true]) {
+      const failure = { failureKind: 'hua-data', code: 'HUA_DB_IN_USE', ...program === undefined ? {} : { program } } as const
+      expect(recoveryDialog(m, failure, { message: m.fatalSummary }, repeated)).toMatchObject({
+        actions: ['retry', 'exit'],
+        options: {
+          detail: program === undefined ? m.recoveryInUse : details[program],
+          buttons: [m.recoveryRetry, m.exitApplication], cancelId: 1,
+        },
+      })
+    }
+  }
+})
+
 it.each(['zh-CN', 'en'])('offers only the applicable actions and keeps cancellation safe in %s', (locale) => {
   const m = resolveDesktopLocale(locale).messages
   const original = { message: m.fatalSummary, detail: 'startup error', buttons: [m.exitApplication, m.restartApplication, m.disableThirdPartyPlugins] }
@@ -29,14 +47,6 @@ it.each(['zh-CN', 'en'])('offers only the applicable actions and keeps cancellat
   expect(dialog('HUA_DB_MODULE_TOO_NEW')).toMatchObject({
     detail: m.recoveryNewer, buttons: [m.updateCheckTitle, m.mandatoryViewDownload, m.recoveryPrevious, m.exitApplication], cancelId: 3,
   })
-  // Updating or restoring cannot release the data, so repeated failures add no other action.
-  for (const repeated of [false, true]) {
-    expect(dialog('HUA_DB_IN_USE', repeated)).toMatchObject({
-      detail: m.recoveryInUse, buttons: [m.recoveryRetry, m.exitApplication], cancelId: 1,
-    })
-  }
-  expect(recoveryDialog(m, { failureKind: 'hua-data', code: 'HUA_DB_IN_USE', program: 'cli' }, original, false).options.detail)
-    .toBe(m.recoveryInUseByTask)
   expect(dialog()).toMatchObject({ ...original,
     buttons: [m.restartApplication, m.updateCheckTitle, m.disableThirdPartyPlugins, m.recoveryExport, m.exitApplication] })
   for (const code of [undefined, 'HUA_DB_CORRUPT', 'HUA_DB_MIGRATION_FAILED', 'HUA_DB_MODULE_TOO_NEW']) {
