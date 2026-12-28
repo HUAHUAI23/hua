@@ -231,3 +231,4 @@
 | UIR-12 | 任何画布都能成片 [#1047](https://github.com/HUAHUAI23/hua/issues/1047) | 2.5 | UIR-10 |
 | UIR-13 | 默认工作区创建失败的处理 [#1048](https://github.com/HUAHUAI23/hua/issues/1048) | 1 | UIR-11 |
 | UIR-14 | 成片编辑器改为可视的片段条 [#1054](https://github.com/HUAHUAI23/hua/issues/1054) | 3 | UIR-12 |
+| UIR-15 | 配乐可直接上传或从素材中选择 [#1056](https://github.com/HUAHUAI23/hua/issues/1056) | 2 | UIR-14 |
