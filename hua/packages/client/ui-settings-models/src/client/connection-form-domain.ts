@@ -207,6 +207,24 @@ export function filterConnections(
 }
 
 /**
+ * @param error - 凭据操作或连接查询返回的 Host 错误。
+ * @returns 可操作的凭据提示，其他错误由操作入口处理。
+ */
+export function credentialErrorKey(error: unknown): ModelsSettingsLocaleKey | undefined {
+  if (!error || typeof error !== 'object' || !('code' in error)) return
+  switch (error.code) {
+    case 'HUA_KEYCHAIN_DESKTOP_DIRECTORY': return 'errorDesktopDirectory'
+    case 'HUA_KEYCHAIN_WEB_DIRECTORY': return 'errorWebDirectory'
+    case 'HUA_KEYCHAIN_SETUP_REQUIRED': return 'errorCredentialSetup'
+    case 'HUA_KEYCHAIN_DOCUMENT_INVALID':
+    case 'HUA_KEYCHAIN_CIPHERTEXT_INVALID':
+    case 'HUA_KEYCHAIN_RECOVERY_REQUIRED': return 'errorCredentialRecovery'
+    case 'HUA_KEYCHAIN_STORAGE_UNAVAILABLE':
+    case 'HUA_KEYCHAIN_OPERATION_FAILED': return 'errorSubmitKeychainUnavailable'
+  }
+}
+
+/**
  * Map a Host error from `connections.upsert` to a localized message key.
  * @param error - Caught error value.
  * @returns Localized message key suitable for display in the connection dialog.
@@ -219,8 +237,7 @@ export function mapUpsertErrorKey(error: unknown): ModelsSettingsLocaleKey {
   if (/changing the connection origin/i.test(message)) return 'errorSubmitOriginKeyRequired'
   if (code === 'HUA_GEN_UNSUPPORTED' || /Unsupported LLM protocol/i.test(message)) return 'errorSubmitUnsupportedFormat'
   if (code === 'HUA_GEN_INVALID_CONFIG') return 'errorSubmitInvalidConfig'
-  if (code === 'HUA_KEYCHAIN_STORAGE_UNAVAILABLE' || code === 'HUA_KEYCHAIN_OPERATION_FAILED') return 'errorSubmitKeychainUnavailable'
-  return 'errorSubmitGeneric'
+  return credentialErrorKey(error) ?? 'errorSubmitGeneric'
 }
 
 /**

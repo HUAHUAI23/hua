@@ -1,6 +1,6 @@
 # @hua/credentials-keychain
 
-Desktop Host 侧的 `ctx.credentials` provider。Electron 主进程通过私有 Desktop Host IPC 加密和解密完整的 credential 文档，Host 只在 `$HUA_HOME/credentials.enc` 保存密文。
+桌面、浏览器和命令行共用的 `ctx.credentials` provider。Electron 主进程通过私有 Desktop Host IPC 加密和解密完整的 credential 文档，Host 只在 `$HUA_HOME/credentials.enc` 保存密文。
 
 ## 使用
 
@@ -8,7 +8,15 @@ Desktop Host 侧的 `ctx.credentials` provider。Electron 主进程通过私有 
 
 `resolve`、`set`、`unset` 与记录操作实现 `ctx.credentials` 服务。`describe` 只返回掩码预览。只有操作需要读取值时，Host 才会请求主进程解密。
 
-## 存储与错误
+## 浏览器与命令行
+
+`runtime: web` 使用[浏览器版凭据存储](../../../docs/adr/0006-byok-keychain-no-fallback.md)。在首次保存时创建系统主密钥，登录管理页通过仅限 Host 的 `huaCredentialStorage.status()` 查看方式，确认后才可调用 `enableFile()`。文件模式的保护范围和恢复步骤见[运行手册](../../../docs/runbooks/web-access.md)。不读取旧 YAML 或同名环境变量。错误码 `HUA_KEYCHAIN_SETUP_REQUIRED` 提示用户进入管理页，`HUA_KEYCHAIN_RECOVERY_REQUIRED` 提示恢复原来源。
+
+Linux 没有用户总线时无需安装 `busctl`。已记录的来源不随运行环境变化。浏览器版和桌面版遇到对方的凭据分别报 `HUA_KEYCHAIN_DESKTOP_DIRECTORY` 和 `HUA_KEYCHAIN_WEB_DIRECTORY`，提示分开使用数据目录。仅在浏览器版凭据无法恢复、所有者重新验证密码并确认后，登录管理页可调用 `reset()`，在写锁内留存旧文件并重新初始化。中断后请检查备份和来源记录，按运行手册重试。
+
+无桌面环境的 CLI-1 使用 [cli-credentials.patch.yml](../../../bundle/hua-base/cli-credentials.patch.yml) 覆盖占位服务，指定同一系统用户、`HUA_HOME` 和 `DSH_HOME`。配置 `runtime: cli` 复用同一加密文档和文件锁，没有初始化入口。缺少请求的凭据时报 `HUA_KEYCHAIN_CLI_UNAVAILABLE`。桌面密文只能通过桌面主进程读取。
+
+## 桌面存储与错误
 
 provider 通过主进程的 `safeStorage` 异步 API（`isAsyncEncryptionAvailable`、`encryptStringAsync`、`decryptStringAsync`）加密一个带版本号的 JSON 文档。macOS 首次写入时系统可能弹出钥匙串授权对话框；异步 API 不占用主进程的 UI 线程，等待授权期间窗口照常响应，设置页提示用户在系统对话框中选择「允许」。用户拒绝或 30 秒内没有应答时返回 `HUA_KEYCHAIN_STORAGE_UNAVAILABLE`，设置页据此说明如何重新授权。密文文件权限为 `0600`，其父目录以 `0700` 创建。写入使用仓库的原子替换与跨进程文件锁，读取者只会看到完整的旧文档或新文档，并发修改会保留其他 credentials。
 

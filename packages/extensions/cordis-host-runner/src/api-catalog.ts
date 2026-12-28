@@ -2399,6 +2399,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'source', description: 'the resolved regular source; its line-ending style and mode carry over.' }, { name: 'destination', description: 'the resolved destination within the same provider.' }, { name: 'options', description: 'optional hunks and the source/destination guards; an omitted guard is unconditional.' }, { name: 'signal', description: 'checked before destination staging; the commit then completes both effects.' }, { name: 'sandboxPolicy', description: 'the per-call mode and workspace root both paths run under; a sandboxing backend fences them, the bare backend ignores it. Omit to leave the backend its own default.' }],
         returns: 'the bounded LF source basis, the destination outcome, and the source-removal status.',
       },
+      {
+        signature: 'exclusive<T>(targets: readonly FsTarget[], operation: () => Promise<T>): Promise<T>',
+        description: 'Run a caller-owned change to these targets while no mutation of this provider touches them, for a publication that the guarded operations cannot express. Backends without per-target locks keep this default rejection.',
+        parameters: [{ name: 'targets', description: 'every target the change reads, replaces or removes.' }, { name: 'operation', description: 'the change; it must not mutate the same targets through this provider, which would wait for itself.' }],
+        returns: 'the operation\'s result.',
+      },
     ],
   },
   {

@@ -1,5 +1,5 @@
 /** 新增连接向导在产品 profile 中的验收：从没有连接开始，只填密钥保存，画布随即可以选用对应模型。 */
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, test } from 'playwright/test'
 import { withApp } from './fixtures.ts'
@@ -7,6 +7,35 @@ import { addImageConnection, closeConnectionResult, connectionCard, openModelsSe
 import { stubSafeStorage } from './helpers/safe-storage.ts'
 
 const apiKey = 'e2e-connection-key-1234'
+
+test('桌面版提示单独选择数据目录，不改写浏览器凭据并保留输入', async () => {
+  const ciphertext = Buffer.from('HUA-WEB-1\n' + 'x'.repeat(64))
+  const source = 'v1:file:' + 'a'.repeat(64)
+  await withApp(async ({ page, home, electron }) => {
+    await stubSafeStorage(electron())
+    const settings = await openModelsSettings(page)
+    await settings.getByRole('button', { name: /^(Add connection|新增连接)$/ }).first().click()
+    const dialog = page.getByRole('dialog', { name: /^(Add connection|新增连接)$/ })
+    const next = dialog.getByRole('button', { name: /^(Continue|继续)$/ })
+    await dialog.getByRole('radio', { name: /^(Images|图片)/ }).click()
+    await next.click()
+    await dialog.getByRole('radio', { name: /^Volcengine/ }).click()
+    await next.click()
+    const key = dialog.getByLabel(/^(API key|API 密钥)$/)
+    await key.fill(apiKey)
+    await dialog.getByRole('button', { name: /^(Save connection|保存连接)$/ }).click()
+    await expect(dialog.getByRole('alert')).toContainText(/由浏览器版保存，请在本版本使用单独的数据目录|browser app saved the keys.*separate data directory/u)
+    await expect(key).toHaveValue(apiKey)
+    expect(await readFile(join(home, 'credentials.enc'))).toEqual(ciphertext)
+    expect(await readFile(join(home, 'credentials.source'), 'utf8')).toBe(source)
+  }, {
+    imageConnection: false,
+    async prepareHome(home) {
+      await writeFile(join(home, 'credentials.enc'), ciphertext)
+      await writeFile(join(home, 'credentials.source'), source)
+    },
+  })
+})
 
 test('没有连接时新增火山方舟图片连接，只填密钥，画布即可选用 Seedream', async () => {
   test.setTimeout(150_000)
@@ -40,6 +69,8 @@ test('没有连接时新增火山方舟图片连接，只填密钥，画布即�
 
     const key = dialog.getByLabel('API 密钥', { exact: true })
     await expect(key).toBeFocused()
+    await expect(dialog.getByText('密钥由系统钥匙串保护。')).toBeVisible()
+    await expect(dialog.locator('a[href="/auth"]')).toHaveCount(0)
     await expect(dialog.getByLabel('地址', { exact: true })).toHaveCount(0)
     await expect(dialog.getByRole('link', { name: '去哪里获取密钥' })).toHaveAttribute('href', /console\.volcengine\.com/)
     await page.keyboard.type(apiKey)

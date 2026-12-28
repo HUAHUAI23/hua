@@ -22,6 +22,9 @@ function check(ui: string, rows: string[], base = rows, additionalTools: Record<
     write('packages/client/ui-docs/src/client/index.tsx', ui)
     write('packages/agent/tool-docs/src/index.ts', "register({ name: 'read_doc', hua: {} })")
     for (const [path, source] of Object.entries(additionalTools)) write(`packages/agent/${path}`, source)
+    const harnessTool = join(root, 'packages/fs/tool-fs/src/edit.ts')
+    mkdirSync(dirname(harnessTool), { recursive: true })
+    writeFileSync(harnessTool, "register({ name: 'edit' })")
     write('docs/modules/AGT-CAP.md', [tool, ...rows].join('\n'))
     return checkCapabilities(root, [tool, ...base].join('\n'))
   } finally {
@@ -54,6 +57,14 @@ test('rejects missing registrations, invalid tools, empty exception reasons and 
   assert.match(check('const d = ctx.remote.docs; d.remove()', []).join('\n'), /未登记 docs.remove/u)
   assert.throws(() => check(ui, [read, watch, read]), /重复登记/u)
   assert.throws(() => check('function run(key: string) { ctx.remote.docs[key]() }', []), /无法确定/u)
+})
+
+test('accepts harness tools only under their own category', () => {
+  const ui = 'ctx.remote.docs.read()'
+  const covered = read.replace('已有工具', '底座工具')
+  assert.deepEqual(check(ui, [covered.replace('read_doc', 'edit')]), [])
+  assert.match(check(ui, [covered]).join('\n'), /缺少有效工具.*read_doc/u)
+  assert.match(check(ui, [read.replace('read_doc', 'edit')]).join('\n'), /缺少有效工具.*edit/u)
 })
 
 test('compares gaps by method, including replacement at equal count and reopening a resolved gap', () => {

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { lstatSync } from 'node:fs'
+import { chmod, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -15,7 +16,7 @@ const { chromium, expect } = createRequire(new URL('../e2e/package.json', import
 async function withHost(home, run) {
   const host = spawn(process.execPath, [
     '--import', 'tsx/esm', 'apps/cli/src/bin.ts', '--profile', 'hua-web', '--port', '0', '--no-open',
-  ], { env: { ...process.env, HUA_HOME: home, DSH_HOME: join(home, 'dsh'), HUA_MODEL_MODE: 'mock' } })
+  ], { env: { ...process.env, HOME: home, HUA_HOME: join(home, 'data'), DSH_HOME: join(home, 'data', 'dsh'), HUA_MODEL_MODE: 'mock' } })
   const closed = once(host, 'close')
   const timeout = setTimeout(() => host.kill('SIGKILL'), 120_000)
   let output = ''
@@ -41,14 +42,60 @@ async function submit(page, name) {
   await Promise.all([page.waitForEvent('domcontentloaded'), page.getByRole('button', { name, exact: true }).click()])
 }
 
-test('正式 profile 首次设密、双设备撤销、改密和重启后重新登录', async () => {
+async function capture(page, name) {
+  if (process.env.HUA_WEB_SCREENSHOTS) {
+    await page.screenshot({ path: join(process.env.HUA_WEB_SCREENSHOTS, name + '.png'), fullPage: true })
+  }
+}
+
+async function models(page, origin) {
+  await page.goto(origin)
+  await page.getByRole('button', { name: /^(Settings|设置)$/ }).first().click()
+  const settings = page.getByRole('dialog', { name: /^(Settings|设置)$/ })
+  await settings.getByRole('button', { name: /^(Generation models|生成模型)$/ }).click()
+  return settings
+}
+
+// 在新增连接弹窗中完成授权。打开管理页不应丢失已输入的密钥。
+async function saveWithConsent(page, origin, home, consent, secret) {
+  const settings = await models(page, origin)
+  await settings.getByRole('button', { name: /^(Add connection|新增连接)$/ }).first().click()
+  const dialog = page.getByRole('dialog', { name: /^(Add connection|新增连接)$/ })
+  const next = dialog.getByRole('button', { name: /^(Continue|继续)$/ })
+  await dialog.getByRole('radio', { name: /^(Images|图片)/ }).click()
+  await next.click()
+  await dialog.getByRole('radio', { name: /^Volcengine/ }).click()
+  await next.click()
+  const key = dialog.getByLabel(/^(API key|API 密钥)$/)
+  const save = dialog.getByRole('button', { name: /^(Save connection|保存连接)$/ })
+  await key.fill(secret)
+  await save.click()
+  await expect(dialog.getByRole('alert')).toContainText('/auth')
+  await assert.rejects(stat(join(home, '.config', 'hua-web', 'master.key')), { code: 'ENOENT' })
+  const popup = page.waitForEvent('popup')
+  await dialog.locator('a[href="/auth"]').click()
+  const auth = await popup
+  await submit(auth, consent)
+  await expect(auth.getByRole('alert')).toContainText('已启用文件主密钥')
+  await auth.close()
+  await expect(key).toHaveValue(secret)
+  await save.click()
+  await expect(dialog.getByTestId('connection-test-result')).toBeVisible({ timeout: 15_000 })
+  assert.ok(!(await readFile(join(home, 'data', 'credentials.enc'))).includes(secret))
+  await assert.rejects(stat(join(home, 'data', 'dsh', '.credentials.yaml')), { code: 'ENOENT' })
+  await page.goto(origin + '/auth')
+}
+
+test('正式 profile 首次设密、无用户总线时确认保存、双设备撤销、改密、重启读取与重设', async () => {
   const browser = await chromium.launch()
   const home = await mkdtemp(join(tmpdir(), 'hua-web-login-'))
   const password = randomBytes(18).toString('hex')
+  const secret = randomBytes(18).toString('hex')
   const replacement = randomBytes(18).toString('hex')
   try {
     const first = await browser.newPage()
     const second = await browser.newPage({ colorScheme: 'dark', viewport: { width: 360, height: 640 } })
+    let fileMode = false
     const output = await withHost(home, async origin => {
       await first.goto(origin)
       await expect(first.getByRole('heading')).toHaveText('设置访问密码')
@@ -63,6 +110,29 @@ test('正式 profile 首次设密、双设备撤销、改密和重启后重新�
       await submit(second, '登录')
       await expect(second).toHaveURL(origin + '/')
       await first.goto(origin + '/auth')
+      await expect(first.getByRole('heading', { name: '凭据保护' })).toBeVisible()
+      const consent = '同意使用文件主密钥'
+      // 无用户总线的 Linux 容器必须实际完成保存和重启读取，不能因按钮缺失而跳过。
+      const runtime = process.env.XDG_RUNTIME_DIR
+      if (process.platform === 'linux' && !process.env.DBUS_SESSION_BUS_ADDRESS
+        && !(runtime && lstatSync(join(runtime, 'bus'), { throwIfNoEntry: false }))
+        && !lstatSync(`/run/user/${process.getuid()}/bus`, { throwIfNoEntry: false })) {
+        await expect(first.getByRole('button', { name: consent })).toBeVisible()
+      }
+      if (await first.getByRole('button', { name: consent }).isVisible()) {
+        fileMode = true
+        const key = join(home, '.config', 'hua-web', 'master.key')
+        await assert.rejects(stat(key), { code: 'ENOENT' })
+        await expect(first.getByText(/只保护单独泄露的密文/u)).toBeVisible()
+        await second.goto(origin + '/auth')
+        await expect(second.getByRole('button', { name: consent })).toBeVisible()
+        await capture(second, 'consent')
+        await saveWithConsent(first, origin, home, consent, secret)
+        assert.equal((await stat(key)).mode & 0o777, 0o600)
+        await submit(second, consent)
+        await expect(second.getByRole('alert')).toContainText('未能确认')
+        await expect(second.getByRole('button', { name: consent })).toHaveCount(0)
+      }
       await submit(first, '退出其他设备')
       await expect(first.getByRole('alert')).toHaveText('其他设备已退出')
       await second.goto(origin)
@@ -73,7 +143,7 @@ test('正式 profile 首次设密、双设备撤销、改密和重启后重新�
       await submit(first, '修改密码并退出其他设备')
       await expect(first.getByRole('alert')).toContainText('密码已修改')
     })
-    for (const value of [password, replacement, ...(await first.context().cookies()).map(item => item.value)]) {
+    for (const value of [password, replacement, secret, ...(await first.context().cookies()).map(item => item.value)]) {
       assert.ok(!output.includes(value), '日志不应含密码或登录凭据')
     }
     await withHost(home, async origin => {
@@ -85,6 +155,38 @@ test('正式 profile 首次设密、双设备撤销、改密和重启后重新�
       await first.getByLabel('密码').fill(replacement)
       await submit(first, '登录')
       await expect(first).toHaveURL(origin + '/')
+      if (fileMode) {
+        const settings = await models(first, origin)
+        await expect(settings.getByText('••••' + secret.slice(-4), { exact: false }).first()).toBeVisible()
+        await first.goto(origin + '/auth')
+        await expect(first.getByText(/已启用文件主密钥/u)).toBeVisible()
+        await chmod(join(home, '.config', 'hua-web', 'master.key'), 0o640)
+        await first.reload()
+        await expect(first.getByText(/恢复原主密钥/u)).toBeVisible()
+        await expect(first.getByRole('button', { name: '同意使用文件主密钥' })).toHaveCount(0)
+        await first.getByText('放弃已保存的密钥，重新设置').click()
+        await capture(first, 'recovery')
+        await first.setViewportSize({ width: 360, height: 640 })
+        await first.emulateMedia({ colorScheme: 'dark' })
+        assert.ok(await first.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+        await first.getByLabel('重新输入登录密码').fill(replacement)
+        await first.getByRole('checkbox', { name: '我确认放弃已保存的密钥' }).check()
+        await submit(first, '确认重新设置')
+        await expect(first.getByRole('alert')).toContainText('旧凭据已留存')
+        const backup = (await readdir(join(home, 'data'))).find(file => file.startsWith('credentials-backup-'))
+        assert.ok(backup)
+        for (const file of ['credentials.enc', 'credentials.source']) {
+          assert.ok((await stat(join(home, 'data', backup, file))).isFile())
+          await assert.rejects(stat(join(home, 'data', file)), { code: 'ENOENT' })
+        }
+        await capture(first, 'reset')
+        await first.setViewportSize({ width: 1280, height: 720 })
+        await submit(first, '同意使用文件主密钥')
+        await expect(first.getByRole('alert')).toContainText('已启用文件主密钥')
+        const after = await models(first, origin)
+        await expect(after.getByRole('heading', { name: /^Volcengine/ }).first()).toBeVisible()
+        await expect(after.getByText('••••' + secret.slice(-4), { exact: false })).toHaveCount(0)
+      }
     })
   } finally {
     await browser.close()

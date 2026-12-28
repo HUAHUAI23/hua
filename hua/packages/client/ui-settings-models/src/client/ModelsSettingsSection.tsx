@@ -22,6 +22,7 @@ import type { ConnectionTests } from './connection-tests.ts'
 import type { PriceFocus } from './price-focus.ts'
 import {
   buildCatalogEntries,
+  credentialErrorKey,
   toggleConnectionPayload,
   type ConnectionUpsertPayload,
 } from './connection-form-domain.ts'
@@ -66,7 +67,7 @@ const PAGE_KINDS: Record<ModelsSettingsSectionProps['page'], readonly Connection
   generation: ['image', 'video', 'audio'],
 }
 
-type LoadPhase = 'loading' | 'ready' | 'error'
+type LoadPhase = 'loading' | 'ready' | { error: ModelsSettingsLocaleKey }
 
 interface FormModalState {
   /** Connection to edit; absent when adding one. */
@@ -117,9 +118,9 @@ export function ModelsSettingsSection({ page, actions, priceFocus, tests, t, bil
       setVendors(nextVendors)
       setSources(nextSources)
       setPhase('ready')
-    } catch {
+    } catch (error) {
       if (seq !== requestSeq.current) return
-      setPhase('error')
+      setPhase({ error: credentialErrorKey(error) ?? 'loadError' })
     }
   }, [actions, assistant, kinds])
 
@@ -237,9 +238,9 @@ export function ModelsSettingsSection({ page, actions, priceFocus, tests, t, bil
 
       {phase === 'loading' ? <p className={styles.sectionSubtitle} role="status">{t('loading')}</p> : null}
 
-      {phase === 'error' ? (
+      {typeof phase === 'object' ? (
         <div className={styles.inlineBanner} role="alert">
-          <span>{t('loadError')}</span>
+          <span>{t(phase.error)}</span>
           <Button onClick={retry}>{t('retry')}</Button>
         </div>
       ) : null}

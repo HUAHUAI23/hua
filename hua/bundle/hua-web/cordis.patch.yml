@@ -1,9 +1,7 @@
-# WEB-1 使用现有凭据服务，密码认证不经过令牌交换或配对。
+# 保留 hua-base 对明文凭据服务的禁用。浏览器版和命令行共用服务器加密凭据。
 - id: credentials-keychain
-  disabled: true
-
-- id: credentials
-  disabled: false
+  config:
+    runtime: web
 
 - id: hua-account-platform
   disabled: true

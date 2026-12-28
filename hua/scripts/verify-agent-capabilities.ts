@@ -119,7 +119,13 @@ function inventory(root: string) {
     if (file.fileName.includes('/packages/agent/')) collectTools(file, tools)
     else if (file.fileName.includes('/client/') && file.text.includes('remote')) collectMethods(file, checker, methods)
   }
-  return { methods, tools }
+  return { methods, tools, baseTools: baseTools(root) }
+}
+
+/** Names of the tools that ship with the harness, such as read, edit and bash. */
+function baseTools(root: string): Set<string> {
+  const files = ts.sys.readDirectory(resolve(root, 'packages'), ['.ts'], ['**/*.d.ts'], ['*/tool-*/src/**/*'])
+  return new Set(files.flatMap(file => [...readFileSync(file, 'utf8').matchAll(/\bname: '(\w+)'/gu)].map(match => match[1])))
 }
 
 function rows(markdown: string) {
@@ -163,9 +169,10 @@ export function checkCapabilities(root: string, baseline: string | undefined): s
     }
     switch (status) {
       case '已有工具':
+      case '底座工具':
         for (const item of entry.split('、')) {
           const tool = /^`(\w+)`$/u.exec(item)?.[1]
-          if (!tool || !source.tools.has(tool)) errors.push(`${name} 缺少有效工具 ${item}`)
+          if (!tool || !(status === '底座工具' ? source.baseTools : source.tools).has(tool)) errors.push(`${name} 缺少有效工具 ${item}`)
         }
         break
       case '缺工具':
