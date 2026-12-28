@@ -70,6 +70,18 @@ Playwright 辅助函数按领域拆分在 `hua/e2e/helpers/`（`approval.ts`、`
 
 `canvas-files.electron.ts` 验收文件与画布互通：Agent 用 bash 调用 FFmpeg 渲染两段视频，导入画布并接为生视频节点的参考，再按镜号顺序导出副本和清单。
 
+`blender.electron.ts` 用脚本化对话驱动真实 Electron、Blender 和 FFmpeg。未设置 `HUA_BLENDER` 时跳过，测试不下载程序。先按上文准备桌面产物和 `HUA_FFMPEG_ROOT`，在会话可读的临时目录（例如 `~/.cache` 下的新目录，避免宿主机独立的 `/tmp`）解压官方 Blender 4.3.2 Linux x64 包，运行后删除临时目录。
+
+```sh
+source hua/scripts/engineer-env.sh E6 >/dev/null && HUA_BLENDER=/path/to/blender xvfb-run -a pnpm --filter @hua/e2e test blender.electron.ts
+```
+
+用例将 `fixtures/turntable.py` 交给助手的 `write` 工具，渲染两个镜头并重做远景。它核对原节点选版、两次整图导出的目录、清单、SRT 和视频字节，再逐包比较顺剪成片和两镜的顺序。控制台输出版本及每镜渲染秒数，截图写入 `.results`。另见 [Mac 剪映手工验收](../docs/demos/jianying-roundtrip.md)。
+
+2026-12-28 在 Linux x64 的隔离会话工作目录实测，Blender 4.3.2 用两个 CPU 线程渲染 384×216、12 帧/秒的 WebM。每镜 1 秒，蓝色远景用时 8.49 秒，橙色特写 9.38 秒，改色重渲染远景 9.37 秒（脚本内计时）。整条桌面用例用时 59.6 秒。两次导出分别写到 `导出/未命名画布 1` 和 `导出/未命名画布 1 (2)`。FFmpeg 顺剪后回导的第三个节点时长 2 秒，字幕单独交付。
+
+走查中，宿主机 `/tmp` 下的程序在助手会话内不可见，`bash` 回执带有非零退出码，但工具调用本身成功。继续导入只会得到「找不到指定的媒体文件」。因此先在会话里确认可执行文件路径，检查命令退出状态和渲染日志，再解码核对输出。
+
 Linux 桌面用例「新建独立画布」在空画布检查成片禁用，拖入两段样片，从「添加片段」菜单逐段选入，换序、裁剪、叠化并合成。重启后检查草稿和预览，点击另存为，用 FFprobe 核对 MP4 时长。只替换 zenity 选址，保存路径位于用例独立目录。
 
 `agent-video.electron.ts` 的「新建独立画布」用例从缩略图多选两段视频，拖动和键盘换序、拖动裁剪，检查自动报错、配乐与字幕轨道，合成后重启并另存为，核对时长和继续修改时的起点与转场。输出 1440×900 和 1024×700 的亮暗截图。
