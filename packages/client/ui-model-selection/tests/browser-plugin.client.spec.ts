@@ -450,7 +450,8 @@ describe('ui-model-selection dual entry', () => {
       b.mint('s1')
       const directory = b.ctx.modelDirectories.directoryFor(sid('s1'))
       await directory.load()
-      const next = directory.store.getSnapshot().current
+      const next = b.hostCurrent()
+      expect(directory.store.getSnapshot()).toMatchObject({ current: next, routable: true })
       expect(directory.usingDefault).toBe(true)
       b.setProjected(sid('s1'), { lastUsed: null, next })
       expect(directory.usingDefault).toBe(false)
