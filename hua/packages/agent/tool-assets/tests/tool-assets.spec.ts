@@ -105,7 +105,8 @@ describe('story asset tools', () => {
         width: 1920, height: 1080, durationMs: 2200, createdAt: 1, projectIds: [projectId], canvasIds: [] }],
       next: '1:' + mediaId,
     })
-    const result = await invoke('asset_list', { type: 'media' })
+    const result = await invoke('asset_list', { type: 'media', source: 'upload' })
+    expect(listMedia).toHaveBeenCalledWith({ projectId, source: 'upload', limit: 20 }, undefined)
     expect(result).toMatchObject({ isError: false, value: {
       media: [{ mediaId, title: 'Harbor.mp4', kind: 'video', source: 'upload' }], next: '1:' + mediaId,
     } })

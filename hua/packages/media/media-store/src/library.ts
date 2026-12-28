@@ -42,7 +42,7 @@ export interface OwnerResolvers {
 type Row = z.output<typeof rowSchema>
 type Filter = z.output<typeof query>
 interface Reference {
-  source: LibraryMedia['source']
+  source?: LibraryMedia['source']
   kind: LibraryMedia['kind']
   projectId?: ProjectId
   canvasId?: CanvasId
@@ -60,10 +60,12 @@ function reference(row: Row, owner: string, id: string, role: string, scope: Own
   if (owner === 'task' && role !== 'result') return
   if (owner === 'compose_job' && role !== 'output') return
   const canvasId = owner === 'canvas_node' ? CanvasIdSchema.safeParse(id.split(':', 1)[0]).data : undefined
-  if (owner === 'canvas_node' && (!canvasId || (filter.canvasId && filter.canvasId !== canvasId))) return
+  if (owner === 'canvas_node' && !canvasId) return
   const projectId = scope?.resolve(id, role)
   if (filter.projectId && projectId !== filter.projectId) return
-  const ref: Reference = { kind: mediaKind(row.mime), source: 'upload', ...(projectId && { projectId }) }
+  const uploaded = owner === 'library_upload' || owner === 'chat_attachment' || role === 'upload'
+  const ref: Reference = { kind: mediaKind(row.mime), ...(projectId && { projectId }) }
+  if (uploaded) ref.source = 'upload'
   if (owner === 'task') {
     ref.source = 'generated'
     const parsed = GenTaskIdSchema.safeParse(id)
@@ -86,8 +88,23 @@ function reference(row: Row, owner: string, id: string, role: string, scope: Own
   } else if (owner === 'library_upload') {
     ref.title = role
   }
-  if (filter.canvasId && filter.canvasId !== ref.canvasId) return
   return ref
+}
+
+// A binding carries ownership, but only an import or an output establishes a source.
+// Never copy titles or other projects' sources onto a binding of the same bytes.
+function resolveSources(refs: Reference[], purpose: string) {
+  const sources = new Map<ProjectId | CanvasId, LibraryMedia['source']>()
+  for (const ref of refs) {
+    if (!ref.source) continue
+    const id = ref.projectId ?? ref.canvasId
+    if (id && (ref.source === 'generated' || !sources.has(id))) sources.set(id, ref.source)
+  }
+  const original = purpose === 'generation_output' || purpose === 'compose_output' ? 'generated' : 'upload'
+  return refs.map(ref => {
+    const id = ref.projectId ?? ref.canvasId
+    return { ...ref, source: ref.source ?? (id && sources.get(id)) ?? original }
+  })
 }
 
 function describe(db: SqliteSession, row: Row, filter: Filter,
@@ -103,14 +120,17 @@ function describe(db: SqliteSession, row: Row, filter: Filter,
   // An original can still be available before its first binding or during the GC grace period.
   if (!refs.length && !filter.projectId && !filter.canvasId && row.purpose !== 'derived') {
     const movie = row.purpose === 'compose_output'
-    refs.push({ kind: movie ? 'movie' : mediaKind(row.mime), source: movie || row.purpose === 'generation_output' ? 'generated' : 'upload' })
+    refs.push({ kind: movie ? 'movie' : mediaKind(row.mime) })
   }
   const term = normalize(filter.search ?? '')
   const matchesObject = row.id.includes(term) || row.mime.includes(term)
-  const matches = refs.filter(ref => (!filter.kind || filter.kind === ref.kind)
+  const matches = resolveSources(refs, row.purpose).filter(ref => (!filter.canvasId || filter.canvasId === ref.canvasId)
+    && (!filter.kind || filter.kind === ref.kind)
     && (!filter.source || filter.source === ref.source)
     && (matchesObject || (ref.title && normalize(ref.title).includes(term))))
-  const selected = matches.find(ref => ref.kind === 'movie') ?? matches.find(ref => ref.source === 'generated')
+  const selected = matches.find(ref => ref.kind === 'movie')
+    ?? matches.find(ref => ref.source === 'generated' && ref.title)
+    ?? matches.find(ref => ref.source === 'generated')
     ?? matches.find(ref => ref.title) ?? matches[0]
   if (!selected) return
   const projectIds = new Set<ProjectId>()

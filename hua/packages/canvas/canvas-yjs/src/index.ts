@@ -1385,13 +1385,13 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     const prior = nodeMedia(before, !!this.mediaStore)
     const next = nodeMedia(after, !!this.mediaStore)
     for (const key of new Set([...prior.keys(), ...next.keys()])) {
-      const oldId = prior.get(key)
-      const newId = next.get(key)
-      if (oldId === newId) continue
+      const oldRef = prior.get(key)
+      const newRef = next.get(key)
+      if (oldRef?.mediaObjectId === newRef?.mediaObjectId && oldRef?.uploaded === newRef?.uploaded) continue
       if (!this.mediaStore) throw invalidOperation('Canvas upload requires the media store')
-      const owner = { kind: 'canvas_node', id: `${id}:${key}`, role: 'source' }
-      if (oldId) this.mediaStore.unref(oldId, owner, session)
-      if (newId) this.mediaStore.restore(newId, owner, session)
+      const owner = (uploaded?: true) => ({ kind: 'canvas_node', id: `${id}:${key}`, role: uploaded ? 'upload' : 'source' })
+      if (oldRef) this.mediaStore.unref(oldRef.mediaObjectId, owner(oldRef.uploaded), session)
+      if (newRef) this.mediaStore.restore(newRef.mediaObjectId, owner(newRef.uploaded), session)
     }
   }
 
@@ -1777,18 +1777,18 @@ function getStoredNodeType(node: Y.Map<unknown>): unknown {
 
 // A direct attachment can outlive its original asset or upload node. Graph inputs follow their source node.
 function nodeMedia(nodes: readonly CanvasNode[], includeSlots: boolean) {
-  const uploads = new Map<string, MediaObjectId>()
+  const uploads = new Map<string, { mediaObjectId: MediaObjectId; uploaded?: true | undefined }>()
   for (const { id, data } of nodes) {
     if (data.nodeType === 'local_upload' && data.media) {
       const versions = data.uploadHistory?.versions ?? [data.media]
       versions.forEach((version, index) => {
-        uploads.set(index === 0 ? id : `${id}:v${index + 1}`, version.mediaObjectId)
+        uploads.set(index === 0 ? id : `${id}:v${index + 1}`, version)
       })
     }
     if (includeSlots && 'mediaSlots' in data) {
       for (const items of Object.values(data.mediaSlots)) {
         for (const item of items) {
-          if (item.source.type === 'media_object') uploads.set(`${id}:${item.id}`, item.source.mediaObjectId)
+          if (item.source.type === 'media_object') uploads.set(`${id}:${item.id}`, item.source)
         }
       }
     }

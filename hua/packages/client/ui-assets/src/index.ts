@@ -202,7 +202,7 @@ export class AssetActionsRemote extends TypertRemoteService {
       const bound = this.ctx.storyAssets.addImage(variantId, media.id, {
         ...(caption !== undefined ? { caption } : {}),
         ...(isPrimary !== undefined ? { isPrimary } : {}),
-      })
+      }, 'upload')
       return Response.json(bound, { status: 200 })
     } catch (error) {
       if (limitError) {

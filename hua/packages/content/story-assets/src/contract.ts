@@ -234,9 +234,10 @@ export interface StoryAssets {
    * @param variantId - target state.
    * @param mediaId - image from the media store.
    * @param opts - caption for a new image and optional primary selection.
+   * @param origin - Set by the Host after importing a file for this image.
    * @returns The new or existing binding for the same variant and media.
    */
-  addImage(variantId: VariantId, mediaId: MediaObjectId, opts?: AddImageOptions): AssetImage
+  addImage(variantId: VariantId, mediaId: MediaObjectId, opts?: AddImageOptions, origin?: 'upload'): AssetImage
   /**
    * @param id - image binding to update.
    * @param input - caption or primary image selection.

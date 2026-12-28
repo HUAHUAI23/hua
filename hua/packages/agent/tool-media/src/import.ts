@@ -379,6 +379,7 @@ export function createCanvasImportMediaTool(
               const { kind, recommendedVideoSlot } = classifyMediaKind(media.mime)
               const safeName = Array.from(item.fileName.trim()).slice(0, 500).join('')
               const uploadMedia: LocalUploadMedia = {
+                uploaded: true,
                 mediaObjectId: media.id,
                 kind,
                 mimeType: media.mime,

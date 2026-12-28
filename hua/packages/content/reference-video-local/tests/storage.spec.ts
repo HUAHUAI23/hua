@@ -6,7 +6,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { ShotIdSchema } from '@hua/contracts'
 import { Config, HuaDatabase, openTestDatabase, type HuaDb } from '@hua/db'
 import * as documents from '@hua/documents'
-import { newCanvasId, newProjectId, uuidv7, type MediaObjectId } from '@hua/ids'
+import { newCanvasId, newGenTaskId, newProjectId, uuidv7, type MediaObjectId } from '@hua/ids'
 import * as media from '@hua/media-store'
 import type { ReferenceChanged, ReferenceId, RefRunId, Shot, ShotEdit } from '@hua/reference-video'
 import * as local from '@hua/reference-video-local'
@@ -81,8 +81,49 @@ async function setup(runShots: readonly Shot[] = candidates) {
     ]))
     return runId
   }
-  return { ...fixture, database, doc, original: video, attach, outbox, refs, run }
+  return { ...fixture, home: dirname(path), database, doc, original: video, attach, outbox, refs, run }
 }
+
+it.each(['generation_output', 'upload'] as const)('故事资产与参考视频复用 %s，不改变来源', async purpose => {
+  const { ctx, service, doc, probe, home } = await setup()
+  ctx.provide('canvas', { get: () => { throw new Error('unexpected canvas') } } as never)
+  await ctx.plugin(assets)
+  const store = ctx.mediaStore
+  store.registerOwnerKind('task', 'local')
+  store.registerOwnerScope('task', () => scope.id)
+  async function importMedia(name: string, bytes: Buffer) {
+    const path = join(home, name)
+    await writeFile(path, bytes)
+    const media = await store.importFile(path, { purpose })
+    if (purpose === 'generation_output') store.ref(media.id, { kind: 'task', id: newGenTaskId(), role: 'result' })
+    return media.id
+  }
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+  const image = await importMedia('image', png)
+  const videoMediaId = await importMedia('clip', Buffer.from('0000ftypmp42video'))
+  const reference = await importMedia('ref', Buffer.from('0000ftypmp42reference'))
+  probe.mockResolvedValueOnce({ format: { duration: '2', format_name: 'mp4' }, streams: [{ codec_type: 'audio' }] })
+  const voiceMediaId = await importMedia('voice', Buffer.from('0000ftypmp42audio'))
+  const { referenceId } = service.attach(scope, doc.id, reference)
+  const asset = ctx.storyAssets.upsert(scope, {
+    type: 'character', name: 'Lin', createOnly: true, videoMediaId, voiceMediaId,
+  }, { author: 'person' })
+  ctx.storyAssets.addImage(asset.defaultVariantId, image)
+  const list = (source?: 'upload' | 'generated') => store.list({ projectId: scope.id, ...(source && { source }) }).items.map(item => item.id)
+  const generated = purpose === 'generation_output'
+  expect(list(generated ? 'upload' : 'generated')).toEqual([])
+  expect(new Set(list(generated ? 'generated' : 'upload'))).toEqual(new Set([image, videoMediaId, voiceMediaId, reference]))
+  if (generated) {
+    const uploaded = await store.importFile(join(home, 'image'), { purpose: 'upload' })
+    ctx.storyAssets.addImage(asset.defaultVariantId, uploaded.id, {}, 'upload')
+    expect(list('upload')).toEqual([image])
+    expect(list('generated')).toContain(image)
+    expect(list()).toHaveLength(4)
+  }
+  ctx.storyAssets.delete(asset.id)
+  service.detach(referenceId)
+  expect(list('upload')).toEqual([])
+})
 
 it('复刻选择和拆解手改独立于分镜，旧版与越权写入都不覆盖新版', async () => {
   const { service, attach, run } = await setup()

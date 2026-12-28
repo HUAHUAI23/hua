@@ -24,9 +24,12 @@ export const MediaSlotNameSchema = z.enum([
   'inputImages', 'firstFrame', 'lastFrame', 'referenceImages', 'referenceVideos', 'referenceAudios',
 ])
 
+/** 仅从文件导入时标记。引用已有原件和旧数据不带此字段。 */
+const uploaded = z.literal(true).optional()
+
 /** 槽位条目的来源：媒体库中的对象，或上游节点的有效输出。 */
 export const MediaSlotSourceSchema = z.discriminatedUnion('type', [
-  z.strictObject({ type: z.literal('media_object'), mediaObjectId: MediaObjectIdSchema }),
+  z.strictObject({ type: z.literal('media_object'), mediaObjectId: MediaObjectIdSchema, uploaded }),
   z.strictObject({ type: z.literal('node_output'), nodeId: NodeIdSchema }),
 ])
 
@@ -83,6 +86,7 @@ export const ModelParamsSchema = z.record(z.string(), z.json())
 
 /** 本地上传节点引用的媒体。 */
 export const LocalUploadMediaSchema = z.strictObject({
+  uploaded,
   mediaObjectId: MediaObjectIdSchema,
   kind: z.enum(['image', 'video', 'audio']),
   mimeType: z.string().min(1),

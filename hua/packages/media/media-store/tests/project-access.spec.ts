@@ -98,6 +98,28 @@ it('lists each original once and keeps task prompts and file names inside the se
   expect(store.list({ projectId: a, search: 'Harbor' }, tasks).items).toEqual([])
 })
 
+it.each(['generation_output', 'upload'] as const)('keeps reuse local to the workspace after %s wins deduplication', async first => {
+  const { store, a, b, id } = await fixture(first)
+  const canvasId = newCanvasId()
+  const task = newGenTaskId()
+  const tasks = { get: () => ({ origin: { canvasId }, model: 'model', draft: { params: { prompt: 'Lighthouse' } } }) }
+  store.registerOwnerScope('task', () => a)
+  store.ref(id, { kind: 'task', id: task, role: 'result' })
+  store.registerOwnerKind('library_upload', 'backup')
+  store.registerOwnerScope('library_upload', () => b)
+  store.ref(id, { kind: 'library_upload', id: b, role: 'shore.png' })
+  store.registerOwnerKind('story_asset_image', 'backup')
+  store.registerOwnerScope('story_asset_image', key => key === 'left' ? a : b)
+  for (const key of ['left', 'right']) store.ref(id, { kind: 'story_asset_image', id: key, role: 'original' })
+  store.registerOwnerKind('canvas_node', 'backup')
+  store.registerOwnerScope('canvas_node', () => a)
+  store.ref(id, { kind: 'canvas_node', id: canvasId + ':node:slot', role: 'source' })
+  expect(store.list({ canvasId, source: 'upload' }, tasks).items).toEqual([])
+  expect(store.list({ source: 'generated' }, tasks).items).toMatchObject([{ id, title: 'Lighthouse', projectIds: [a] }])
+  expect(store.list({ source: 'upload' }, tasks).items).toMatchObject([{ id, title: 'shore.png', projectIds: [b] }])
+  expect(store.list({}, tasks).items).toHaveLength(1)
+})
+
 it.each(['generation_output', 'upload'] as const)('filters shared bytes by each active source after importing %s first', async first => {
   const { store, id, a, b, bytes } = await fixture(first)
   const task = { kind: 'task', id: newGenTaskId(), role: 'result' }
