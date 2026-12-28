@@ -647,6 +647,9 @@ importers:
       node-addon-require-builtin:
         specifier: ^0.1.10
         version: 0.1.10
+      pnpm:
+        specifier: ^11.28.5
+        version: 11.28.5
     devDependencies:
       '@agentclientprotocol/sdk':
         specifier: 1.4.0
