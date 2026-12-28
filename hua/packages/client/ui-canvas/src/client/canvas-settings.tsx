@@ -1,5 +1,6 @@
 /** Local preferences for the models and parameters used to create nodes on one canvas. */
 import { useCallback, useState, type ReactNode } from 'react'
+import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { Dialog, Select } from '@hua/ui-kit/client'
 import type { CanvasId } from '@hua/ids'
 import type { GenerationModelOption } from '../types.ts'
@@ -76,35 +77,41 @@ export function generationChoice(kind: Kind, models: readonly GenerationModelOpt
   return { model, params, available, missing: !!choice && !pinned }
 }
 
-interface Props {
+interface Props extends Partial<PropsRenderSlots<'hua.canvas.prompts'>> {
   preferences: ReturnType<typeof useCanvasDefaults>
   models: readonly GenerationModelOption[]
   t: CanvasTranslate
   onClose: () => void
-  prompts: ReactNode
 }
 
 /** Keep the canvas mounted while editing either its new-node defaults or the shared package library.
  * @param props - Active canvas preferences, model catalog and package slot.
  * @returns Full-window canvas settings.
  */
-export function CanvasSettings({ preferences, models, t, onClose, prompts }: Props) {
+export function CanvasSettings({ preferences, models, t, onClose, renderSlot }: Props) {
   const [page, setPage] = useState<'generationDefaults' | 'promptPackages'>('generationDefaults')
-  return <Dialog size="page" t={t} title={t('canvasSettings')} onClose={onClose}>
+  const renderSettings = useCallback((content: ReactNode) => <Dialog size="page" t={t} title={t('canvasSettings')} onClose={onClose}>
     <div className={css.layout}>
       <nav aria-label={t('canvasSettings')}>
         {(['generationDefaults', 'promptPackages'] as const).map(key =>
           <button type="button" key={key} aria-current={page === key ? 'page' : undefined}
             onClick={() => { setPage(key) }}>{t(key)}</button>)}
       </nav>
-      {page === 'promptPackages' ? prompts : <section className={css.defaults}>
-        <p>{t('generationDefaultsHint')}</p>
-        {preferences.error && <p role="alert">{t('defaultsError')}</p>}
-        {(['image', 'video'] as const).map(kind => <GenerationSection key={kind}
-          kind={kind} preferences={preferences} models={models} t={t} />)}
-      </section>}
+      {content}
     </div>
-  </Dialog>
+  </Dialog>, [t, onClose, page])
+  if (page === 'promptPackages') {
+    const fallback = renderSettings(null)
+    return renderSlot?.('hua.canvas.prompts', { renderLibrary: renderSettings }, { fallback }) ?? fallback
+  }
+  return renderSettings(
+    <section className={css.defaults}>
+      <p>{t('generationDefaultsHint')}</p>
+      {preferences.error && <p role="alert">{t('defaultsError')}</p>}
+      {(['image', 'video'] as const).map(kind => <GenerationSection key={kind}
+        kind={kind} preferences={preferences} models={models} t={t} />)}
+    </section>
+  )
 }
 
 function GenerationSection({ kind, preferences, models, t }: Pick<Props, 'preferences' | 'models' | 't'> & { kind: Kind }) {

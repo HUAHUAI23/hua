@@ -138,7 +138,7 @@ describe.skipIf(mode === 'record')('web e2e: workspace shortcuts', () => {
     await picker.getByRole('button', { name: 'Edit path', exact: true }).click()
     await picker.getByRole('textbox', { name: 'Edit path', exact: true }).fill(join(scaffold.workspaceCwd, 'keyboard-project'))
     await page.keyboard.press('Enter')
-    await picker.getByRole('button', { name: 'Open', exact: true }).click()
+    await picker.getByRole('button', { name: 'Open keyboard-project', exact: true }).click()
     await picker.waitFor({ state: 'hidden' })
     await expect.poll(() => scaffold.ctx.workspaceRegistry.resolveByPath(join(scaffold.workspaceCwd, 'keyboard-project'))).toBeDefined()
     const workspace = (await scaffold.ctx.workspaceRegistry.resolveByPath(join(scaffold.workspaceCwd, 'keyboard-project')))!

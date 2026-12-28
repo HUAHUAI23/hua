@@ -3,8 +3,11 @@
  * columns scroll, so shrinking the height keeps Open/Cancel reachable
  * instead of clipping them below a fixed overlay. */
 .dialog.dialog {
-  width: min(680px, 100%);
-  height: min(500px, calc(100dvh - 32px));
+  width: min(960px, 100%);
+  background: var(--dsw-alias-bg-overlay);
+  border-radius: var(--dsw-radius-panel);
+  --dsw-elevation-stroke-color: var(--dsw-alias-border-l3);
+  height: min(560px, calc(100dvh - 32px));
   padding: 0;
   gap: 0;
   /* The Modal card is an l2 surface and the columns below scroll on it:
@@ -24,39 +27,70 @@
 
 /* Header block: pl24 pr14 pt16 pb8, 8px between title row and crumb row. */
 .header {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  position: relative;
   flex: none;
-  padding: 16px 14px 8px 24px;
-  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+  padding: 16px 68px 16px 28px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
 }
 
 .title {
-  display: flex;
-  align-items: flex-end;
-  min-height: 28px;
   margin: 0;
   font-size: 16px;
-  line-height: 24px;
-  font-weight: 510;
+  line-height: 20px;
+  font-weight: 500;
   color: var(--dsw-alias-label-primary);
 }
 
-/* The bar IS the editor's box in both modes: it carries the rounded outline
- * and the inner padding, the crumbs and the input sit inside it, and hovering
- * the edit zone lights the whole row rather than the remainder right of the
- * crumbs. The negative left margin pays back the border and padding, so the
- * crumb (and input) text keeps the column the title sits in. */
+.close.close {
+  position: absolute;
+  top: 12px;
+  right: 28px;
+  width: 28px;
+  padding: 0;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.navigation {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 12px 28px 0;
+}
+
+.recent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.recent button {
+  min-width: 0;
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.pathName {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.empty {
+  margin: auto;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 14px;
+}
+
 .crumbBar {
   display: flex;
   align-items: center;
   gap: 4px;
   box-sizing: border-box;
-  min-height: 24px;
-  margin-left: -9px;
+  min-height: 32px;
   padding: 0 8px;
-  border: 1px solid transparent;
+  border: 0.5px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-sm);
 }
 
@@ -64,12 +98,12 @@
  * offers navigation, not path entry. Editing keeps the outline standing. */
 .crumbBar:has(.crumbEditZone:focus-visible),
 .crumbBar:has(.pathInput) {
-  border-color: var(--dsw-alias-border-l2);
+  border-color: var(--dsw-alias-label-secondary);
 }
 
 @media (hover: hover) {
   .crumbBar:has(.crumbEditZone:enabled:hover) {
-    border-color: var(--dsw-alias-border-l2);
+    border-color: var(--dsw-alias-label-secondary);
   }
 }
 
@@ -122,7 +156,7 @@
   font-size: 13px;
   line-height: 20px;
   font-weight: 500;
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsw-alias-label-secondary);
   cursor: pointer;
 }
 
@@ -140,48 +174,33 @@
 
 .crumbChevron {
   flex: none;
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsw-alias-label-secondary);
 }
 
-/* The empty remainder of the bar: a real click target that flips the bar into
- * path-edit mode. The pencil glyph seated at its right edge is the standing
- * affordance; the outline the gesture lights belongs to the bar, so the whole
- * row reads as the box the input will occupy. */
 .crumbEditZone {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  flex: 1 0 34px;
-  min-width: 34px;
-  height: 22px;
+  gap: 6px;
+  flex: 1 0 auto;
   padding: 0;
   border: none;
   background: transparent;
-  cursor: text;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  cursor: pointer;
   outline: none;
 }
 
-.crumbEditGlyph {
-  flex: none;
-  color: var(--dsw-alias-label-tertiary);
-}
-
-.crumbEditZone:focus-visible .crumbEditGlyph {
-  color: var(--dsw-alias-label-primary);
-}
-
 @media (hover: hover) {
-  .crumbEditZone:enabled:hover .crumbEditGlyph {
+  .crumbEditZone:enabled:hover {
     color: var(--dsw-alias-label-primary);
   }
 }
 
 .crumbEditZone:disabled {
-  cursor: default;
-}
-
-.crumbEditZone:disabled .crumbEditGlyph {
   color: var(--dsw-alias-label-caption);
+  cursor: default;
 }
 
 /* Chrome-free: the bar around it draws the box (border, radius, padding). */
@@ -211,7 +230,7 @@
   position: relative;
   /* Right inset is slimmer than the left: the trailing column's own 8px
    * scrollbar clearance makes up the optical difference. */
-  padding: 16px 16px 16px 24px;
+  padding: 16px 20px 16px 28px;
 }
 
 /* Columns split the row evenly around the divider (a solo column takes the
@@ -287,7 +306,7 @@
 
 .rowIconSelected {
   flex: none;
-  color: var(--dsw-alias-button-info-fill);
+  color: var(--dsw-alias-label-primary);
 }
 
 .rowName {
@@ -304,7 +323,7 @@
 
 .rowChevron {
   flex: none;
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsw-alias-label-secondary);
 }
 
 .status,
@@ -314,7 +333,7 @@
    * visible. Reserve its widest localized footprint so wrapped text cannot
    * run underneath it on a narrow card. */
   padding-right: 120px;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 18px;
 }
 
@@ -345,93 +364,43 @@
 
 /* Footer: l3 separator on top, symmetric padding so the row sits vertically
  * centered in the bar; New-folder and the show-hidden toggle pin left. */
-.footerBar {
+.footerBar,
+.createBody {
   display: flex;
   align-items: center;
-  /* Narrow viewports wrap the confirm/cancel pair onto their own row
-   * instead of clipping Open past the card's hidden overflow. */
   flex-wrap: wrap;
   gap: 8px;
   flex: none;
-  padding: 16px 24px;
-  border-top: 0.5px solid var(--dsw-alias-border-l3);
+  padding: 12px 28px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
 }
 
-/* Show-hidden toggle: a subtle fixed-label text button left of the gap;
- * the pressed state seats a check glyph after the label (Menu's selected
- * vocabulary; trailing so the label never shifts) instead of flipping the
- * wording. */
-.showHiddenToggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: none;
-  background: transparent;
-  padding: 0;
-  font-size: 13px;
-  line-height: 20px;
-  font-weight: 500;
-  color: var(--dsw-alias-label-secondary);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-@media (hover: hover) {
-  .showHiddenToggle:hover {
-    color: var(--dsw-alias-label-primary);
-  }
-}
-
-.showHiddenToggle:disabled {
-  color: var(--dsw-alias-label-caption);
-  cursor: default;
-}
-
-.showHiddenToggleActive {
-  color: var(--dsw-alias-label-primary);
+.footerBar button[aria-pressed="true"] {
+  background: var(--dsw-alias-interactive-bg-active);
 }
 
 .footerGap {
   flex: 1 1 0;
 }
 
-.footerAction {
+.footerAction.footerAction {
   min-width: 72px;
-}
-
-/* Nested create dialog (figma 813:23278): a small centered card. */
-.createDialog.createDialog {
-  width: min(380px, 100%);
-  padding: 0;
-  gap: 0;
-}
-
-.createBody {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 22px 24px 20px;
-}
-
-.createTitle {
-  margin: 0;
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 510;
-  color: var(--dsw-alias-label-primary);
+  max-width: min(40%, 320px);
 }
 
 .createIn {
   margin: 0;
+  overflow-wrap: anywhere;
+  max-width: 35%;
   font-size: 14px;
-  line-height: 22px;
   color: var(--dsw-alias-label-primary);
 }
 
 .createInput {
   box-sizing: border-box;
-  width: 100%;
-  height: 44px;
+  flex: 1 1 160px;
+  min-width: 0;
+  height: 36px;
   padding: 7px 14px;
   border: 0.5px solid var(--dsw-alias-border-l4);
   border-radius: var(--dsw-radius-lg);
@@ -440,6 +409,10 @@
   font-size: 14px;
   line-height: 22px;
   color: var(--dsw-alias-label-primary);
+}
+
+.createInput:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);
 }
 
 .createInput::placeholder {
@@ -451,5 +424,5 @@
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  margin-top: 8px;
+  margin-left: auto;
 }

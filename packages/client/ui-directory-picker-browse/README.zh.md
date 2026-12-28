@@ -29,7 +29,7 @@ kind: "package-reference"
 
 ### 导航与创建
 
-逐级进入文件夹、直接编辑路径，或用前缀过滤最后一栏；宿主标记的隐藏条目默认不显示，直到页脚开关揭开。**新建文件夹**打开一个嵌套创建对话框，目标为选中的文件夹，并选中它创建出来的那个；**打开**采纳选中的文件夹，没有选中时回落到当前层级。确认一个目录即为选中的路径；关闭对话框即为取消。
+逐级进入文件夹、直接编辑路径，或用前缀过滤最后一栏；宿主标记的隐藏条目默认不显示，直到页脚开关揭开。左右栏完整加载后，分别提示目录为空或只含隐藏子文件夹。工作区选择框按会话活动或工作区创建时间显示最近四个目录。**新建文件夹**在底部展开表单，创建后自动选中新目录。Esc 先取消创建。**打开**标明目标目录，没有子文件夹时也可直接打开。确认一个目录即为选中的路径；关闭对话框即为取消。
 
 -----
 
@@ -39,7 +39,7 @@ kind: "package-reference"
 <details>
 <summary>实现细节——点击展开</summary>
 
-对话框是本包的 `DirectoryBrowser.tsx`，一个由 ui-primitives 原子组件构成的 680×500 Miller 分栏视图（在较矮或较窄的视口中限制尺寸）；所有者提供列目录调用并可选提供子目录创建，工作区拾取经 `ctx.uiWorkspace` 到达 Host 的 `listDirectory` 与 `createDirectory` 原语。它的文案住在自己包内的 `directory-browser` locale 命名空间下，`locales.ts` 中带类型的字典通过一次调用注册。`ctx.slots.registerFactory()` 安装两个定义：`directory.browser.web` 以 `DirectoryFlowOwnerProps` 为入参 props、`BrowseFlowInjected`（列目录/创建回调与翻译文案）为注入面；`directory.browser.dialog` 接受任意所有者的目录来源与可选的创建调用，并注入本包翻译好的 label。两者都不依赖父声明，随本插件的 fiber 存活。浏览类失败留在对话框自己的提示区内，因此两个定义都不驱动所有者的 `onError` 分支。node 半部是一个空 `apply`，让插件留在宿主名单上。
+对话框是本包的 `DirectoryBrowser.tsx`，一个由 ui-primitives 原子组件构成的 960×560 Miller 分栏视图（在较矮或较窄的视口中限制尺寸）；所有者提供列目录调用并可选提供子目录创建，工作区拾取经 `ctx.uiWorkspace` 到达 Host 的 `listDirectory` 与 `createDirectory` 原语。它的文案住在自己包内的 `directory-browser` locale 命名空间下，`locales.ts` 中带类型的字典通过一次调用注册。`ctx.slots.registerFactory()` 安装两个定义：`directory.browser.web` 以 `DirectoryFlowOwnerProps` 为入参 props、`BrowseFlowInjected`（列目录/创建回调与翻译文案）为注入面；`directory.browser.dialog` 接受任意所有者的目录来源与可选的创建调用，并注入本包翻译好的 label。两者都不依赖父声明，随本插件的 fiber 存活。浏览类失败留在对话框自己的提示区内，因此两个定义都不驱动所有者的 `onError` 分支。node 半部是一个空 `apply`，让插件留在宿主名单上。
 
 New folder 和 Cancel 操作使用共享 [Button](../ui-primitives/README.zh.md) 的内侧细描边，保留布局边框，并使小数宽度的按钮保持完整描边。
 

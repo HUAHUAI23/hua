@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 /** Canvas generation defaults are local to the selected canvas and independent of package activation. */
-import { act, cleanup, renderHook } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ModelKeySchema } from '@hua/contracts'
 import { newCanvasId } from '@hua/ids'
-import { generationChoice, useCanvasDefaults } from '../src/client/canvas-settings.tsx'
+import { CanvasSettings, generationChoice, useCanvasDefaults } from '../src/client/canvas-settings.tsx'
 import type { GenerationModelOption } from '../src/types.ts'
 
 const video: GenerationModelOption = {
@@ -18,6 +18,17 @@ afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
   localStorage.clear()
+})
+
+it('keeps settings open and dismissible when the prompt slot has no registration', () => {
+  const onClose = vi.fn()
+  const { result } = renderHook(useCanvasDefaults, { initialProps: newCanvasId() })
+  render(<CanvasSettings preferences={result.current} models={[]} t={key => key} onClose={onClose}
+    renderSlot={(_key, _owner, options) => <>{options?.fallback}</>} />)
+  fireEvent.click(screen.getByRole('button', { name: 'promptPackages' }))
+  expect(screen.getByRole('dialog', { name: 'canvasSettings' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'kitClose' }))
+  expect(onClose).toHaveBeenCalledTimes(1)
 })
 
 it('restores independent choices on canvas switches and removes only the reset kind', () => {

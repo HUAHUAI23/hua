@@ -3,7 +3,7 @@
   display: flex;
   flex-direction: column;
   width: 100%;
-  background: var(--dsw-alias-bg-layer-1);
+  background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-primary);
   border-top: 0.5px solid var(--dsw-alias-border-l2);
   font-size: 13px;
@@ -71,8 +71,8 @@
 
 .tabActive {
   background: var(--dsw-alias-interactive-bg-active);
-  color: var(--dsw-alias-state-business-primary);
-  border-color: var(--dsw-alias-border-selected);
+  color: var(--dsw-alias-label-primary);
+  border-color: var(--dsw-alias-border-l3);
   font-weight: 600;
 }
 
@@ -227,8 +227,8 @@
 
 .button {
   appearance: none;
-  border: 0.5px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-base);
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-primary);
   border-radius: var(--dsw-radius-md);
   min-height: 32px;
@@ -250,8 +250,8 @@
 }
 
 .buttonPrimary {
-  border-color: var(--dsw-alias-state-business-primary);
-  background: var(--dsw-alias-state-business-primary);
+  border-color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-label-primary);
   color: var(--dsw-alias-label-primary-foreground);
 }
 
@@ -285,7 +285,7 @@
   height: 100%;
   border-radius: 999px;
   corner-shape: round;
-  background: var(--dsw-alias-state-business-primary);
+  background: var(--dsw-alias-label-primary);
   transition: width 160ms ease;
 }
 
@@ -331,7 +331,7 @@
   justify-content: space-between;
   gap: 12px;
   min-height: 32px;
-  padding: 4px 12px;
+  padding: 4px 16px;
 }
 
 .barLeft {
@@ -367,7 +367,7 @@
   height: 8px;
   border-radius: 999px;
   corner-shape: round;
-  background: var(--dsw-alias-state-business-primary);
+  background: var(--dsw-alias-label-primary);
   flex-shrink: 0;
 }
 
@@ -395,11 +395,15 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 3px 10px;
-  border-radius: var(--dsw-radius-md);
-  background: var(--dsw-alias-bg-base);
-  border: 0.5px solid var(--dsw-alias-border-l2);
+  padding-left: 12px;
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
   max-width: 480px;
+}
+
+.toast button {
+  flex: none;
 }
 
 .toastText {

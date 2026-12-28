@@ -1,5 +1,11 @@
 - dialog "Select Workspace Directory":
   - heading "Select Workspace Directory" [level=2]
+  - button "Close"
+  - group "Recent":
+    - text: Recent
+    - button "same-name"
+    - button "beta-ws"
+    - button "alpha-ws"
   - navigation:
     - button "Home"
     - button "browse-golden"
@@ -25,4 +31,4 @@
   - button "New folder"
   - button "Show hidden files"
   - button "Cancel"
-  - button "Open"
+  - button "Open browse-golden"

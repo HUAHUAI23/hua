@@ -1,5 +1,5 @@
 /** 新增连接向导在产品 profile 中的验收：从没有连接开始，只填密钥保存，画布随即可以选用对应模型。 */
-import { mkdir, readFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, test } from 'playwright/test'
 import { withApp } from './fixtures.ts'
@@ -96,17 +96,15 @@ test('没有连接时新增火山方舟图片连接，只填密钥，画布即�
 // 安装包验收用同一组操作保存密钥。
 test('用向导保存的密钥在重启后仍显示已配置', async () => {
   test.setTimeout(150_000)
-  await withApp(async ({ page, home, electron, restart }) => {
+  await withApp(async ({ page, electron, restart }) => {
     await stubSafeStorage(electron())
     await page.getByRole('button', { name: /^(New session|新建会话)$/ }).last().click()
     const draft = page.locator('[data-composer-input][contenteditable=true]')
     const choose = page.getByRole('button', { name: /^(Choose workspace|选择工作区)$/u })
     await expect(draft.or(choose).first()).toBeVisible()
     if (!await draft.isVisible()) {
-      await mkdir(join(home, 'drafts'))
       await choose.click()
-      await page.getByText('drafts', { exact: true }).click()
-      await page.getByRole('button', { name: /^(Open|打开)$/u }).click()
+      await page.getByRole('menuitem', { name: /^(Default workspace|默认工作区)$/u }).click()
     }
     await draft.fill('画一幅雨后山茶花')
     await openModelsSettings(page)
