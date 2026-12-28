@@ -61,6 +61,13 @@ declare module '@deepseek-ai/cordis' {
      */
     'hua/canvas/draft-target'(sessionId: import('@deepseek-ai/dsh-session/types').SessionId): CanvasId | undefined
     /**
+     * Read the session's selected canvas even when its panel is closed.
+     * @mode bail
+     * @param sessionId - The conversation containing the reference.
+     * @returns The selected canvas ID, or undefined to use the main or draft canvas.
+     */
+    'hua/canvas/selected-target'(sessionId: import('@deepseek-ai/dsh-session/types').SessionId): CanvasId | undefined
+    /**
      * Track a live tool call targeting an existing canvas node.
      * @mode emit
      * @param call - Stable call identity and target, removed when the call settles.
@@ -191,6 +198,11 @@ function registerCanvas(ctx: Context): void {
       if (ctx.layout.panelInfo.getSnapshot().activePanelId === null) return
     } else queued = target
     ctx.layout.selectPanel(PANEL_ID)
+  })
+  ctx.on('hua/canvas/selected-target', sessionId => {
+    const session = ctx.sessions.binding(sessionId)?.session
+    const selected = session?.projections.faceOf('huaCanvas').getSnapshot() as CanvasId | null | undefined
+    return selected ?? undefined
   })
   ctx.on('hua/canvas/locate-conversation', target => {
     if (!locateConversation) return undefined

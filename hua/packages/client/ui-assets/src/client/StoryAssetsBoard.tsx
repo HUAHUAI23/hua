@@ -6,6 +6,7 @@ import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CanvasMeta } from '@hua/canvas/types'
 import type { CanvasId } from '@hua/ids'
 import type { AssetId, AssetInput, AssetScope, AssetType, AssetView } from '@hua/story-assets/types'
+import { AssetCover } from './AssetCover.tsx'
 import { AssetDetailPanel } from './AssetDetailPanel.tsx'
 import { AssetFormModal, type FormTargetStatus } from './AssetFormModal.tsx'
 import { DeleteAssetDialog } from './DeleteAssetDialog.tsx'
@@ -35,6 +36,8 @@ export interface StoryAssetsBoardProps {
   readonly actions: StoryAssetsActions
   /** Shared TanStack QueryClient owned by the plugin or test. */
   readonly queryClient: QueryClient
+  /** Restrict the board to the mounted canvas and use its conversation. */
+  readonly drawer?: { close: () => void; insert: (item: AssetView | string) => boolean }
   /** Optional explicit scope; when omitted, canvases are loaded and the first is selected. */
   readonly scope?: AssetScope
   /** Optional explicit canvas ID for canvas image-node jump when `scope` is a project scope. */
@@ -55,6 +58,7 @@ export function StoryAssetsBoard({
   queryClient,
   scope,
   canvasId,
+  drawer,
   initialSelectedAssetId,
   t,
 }: StoryAssetsBoardProps) {
@@ -62,6 +66,7 @@ export function StoryAssetsBoard({
     <QueryClientProvider client={queryClient}>
       <StoryAssetsBoardContent
         actions={actions}
+        drawer={drawer}
         explicitCanvasId={canvasId}
         explicitScope={scope}
         initialSelectedAssetId={initialSelectedAssetId}
@@ -84,17 +89,21 @@ interface OpenFormState {
 
 function StoryAssetsBoardContent({
   actions,
+  drawer,
   explicitCanvasId,
   explicitScope,
   initialSelectedAssetId,
   t,
 }: {
   readonly actions: StoryAssetsActions
+  readonly drawer: StoryAssetsBoardProps['drawer']
   readonly explicitCanvasId: CanvasId | undefined
   readonly explicitScope: AssetScope | undefined
   readonly initialSelectedAssetId: AssetId | undefined
   readonly t: Translate
 }) {
+  const [insertFailed, setInsertFailed] = useState(false)
+  const insert = useCallback((item: AssetView | string) => { setInsertFailed(!drawer?.insert(item)) }, [drawer])
   const [selectedCanvasId, setSelectedCanvasId] = useState<string | null>(null)
   const [selectedAssetId, setSelectedAssetId] = useState<AssetId | null>(initialSelectedAssetId ?? null)
   const [typeFilter, setTypeFilter] = useState<AssetType | 'all'>('all')
@@ -114,11 +123,12 @@ function StoryAssetsBoardContent({
 
   const selectedCanvas: CanvasMeta | null = useMemo(() => {
     if (explicitScope !== undefined) return null
+    if (drawer) return canvases.find(canvas => canvas.id === explicitCanvasId) ?? null
     const first = canvases[0]
     if (!first) return null
     const matched = selectedCanvasId ? canvases.find(canvas => canvas.id === selectedCanvasId) : undefined
     return matched ?? first
-  }, [canvases, explicitScope, selectedCanvasId])
+  }, [canvases, drawer, explicitCanvasId, explicitScope, selectedCanvasId])
 
   const activeScope: AssetScope | null = useMemo(() => {
     if (explicitScope) return explicitScope
@@ -246,9 +256,12 @@ function StoryAssetsBoardContent({
   const handleFormSubmit = useCallback((input: AssetInput): void => {
     if (!formState || formTargetStatus !== 'valid') return
     upsertMutation.mutate({ scope: formState.target.scope, input }, {
-      onSuccess: () => { setFormState(null) },
+      onSuccess: saved => {
+        setFormState(null)
+        if (drawer) setSelectedAssetId(saved.id)
+      },
     })
-  }, [formState, formTargetStatus, upsertMutation])
+  }, [drawer, formState, formTargetStatus, upsertMutation])
   const closeDelete = useCallback((): void => { setPendingDelete(null) }, [])
   const handleDeleteConfirm = useCallback((): void => {
     if (!pendingDelete) return
@@ -265,10 +278,21 @@ function StoryAssetsBoardContent({
 
   const hasFilters = typeFilter !== 'all' || search.trim().length > 0
   const canOpenDetail = actions.getAsset !== undefined
+  const Container = drawer ? 'div' : 'main'
 
   return (
-    <main className={css.board} data-testid="hua-assets-board">
-      <header className={css.header}>
+    <Container className={css.board} data-testid="hua-assets-board">
+      {drawer ? <header className={css.drawerHeader}>
+        {selectedAsset ? <>
+          <button type="button" className={css.secondaryButton} onClick={closeDetail}>{t('drawerBack')}</button>
+          <button type="button" className={css.dangerGhostButton} onClick={() => { openDelete(selectedAsset) }}>{t('delete')}</button>
+        </> : <>
+          <h2>{t('drawerTitle')}</h2>
+          {assets.length > 0 && <button type="button" className={css.primaryButton} disabled={!canCreate}
+            onClick={openCreate}>{t('drawerNew')}</button>}
+        </>}
+        <button type="button" aria-label={t('drawerClose')} className={css.closeButton} onClick={drawer.close}>×</button>
+      </header> : <header className={css.header}>
         <div className={css.titleBlock}>
           <div className={css.titleRow}>
             <h1 className={css.title}>{t('title')}</h1>
@@ -317,9 +341,9 @@ function StoryAssetsBoardContent({
             </button>
           )}
         </div>
-      </header>
+      </header>}
 
-      {activeScope ? <div className={css.toolbar}>
+      {activeScope && !(drawer && selectedAsset) ? <div className={css.toolbar}>
         <div aria-label={t('fieldType')} className={css.filterGroup} role="tablist">
           <button
             aria-selected={typeFilter === 'all'}
@@ -351,7 +375,7 @@ function StoryAssetsBoardContent({
             aria-label={t('searchLabel')}
             className={css.searchInput}
             onChange={event => { setSearch(event.currentTarget.value) }}
-            placeholder={t('searchPlaceholder')}
+            placeholder={t(drawer ? 'drawerSearch' : 'searchPlaceholder')}
             role="searchbox"
             type="search"
             value={search}
@@ -370,7 +394,8 @@ function StoryAssetsBoardContent({
       </div> : null}
 
       <div className={css.workspace} data-detail-open={selectedAsset ? 'true' : 'false'}>
-        <section className={css.content}>
+        <section className={css.content} hidden={!!drawer && !!selectedAsset}>
+          {insertFailed && <p className={css.errorText} role="alert">{t('insertError')}</p>}
           {explicitScope === undefined && scopesQuery.isPending ? (
             <div className={css.stateBox} data-testid="hua-assets-loading" role="status">
               <p className={css.stateDescription}>{t('loadingScopes')}</p>
@@ -386,6 +411,8 @@ function StoryAssetsBoardContent({
                 {t('retry')}
               </button>
             </div>
+          ) : drawer && activeScope === null ? (
+            <p className={css.errorText} role="alert">{t('targetScopeMissing')}</p>
           ) : activeScope === null ? (
             <div className={css.stateBox} data-testid="hua-assets-no-scope">
               <h2 className={css.stateTitle}>{t('noScopeTitle')}</h2>
@@ -435,10 +462,12 @@ function StoryAssetsBoardContent({
               {assets.length === 0 ? (
                 <div className={css.stateBox} data-testid="hua-assets-empty">
                   <h2 className={css.stateTitle}>{t('emptyTitle')}</h2>
-                  <p className={css.stateDescription}>{t('emptyDescription')}</p>
+                  <p className={css.stateDescription}>{t(drawer ? 'drawerEmpty' : 'emptyDescription')}</p>
                   <button className={css.primaryButton} disabled={!canCreate} onClick={openCreate} type="button">
-                    {t('newAsset')}
+                    {t(drawer ? 'drawerNew' : 'newAsset')}
                   </button>
+                  {drawer && <button type="button" className={css.secondaryButton}
+                    onClick={() => { insert(t('extractRequest')) }}>{t('extract')}</button>}
                 </div>
               ) : filteredAssets.length === 0 ? (
                 <div className={css.stateBox} data-testid="hua-assets-empty-filtered">
@@ -457,6 +486,11 @@ function StoryAssetsBoardContent({
                     </button>
                   ) : null}
                 </div>
+              ) : drawer ? (
+                <ul className={css.coverGrid} data-testid="hua-assets-list">
+                  {filteredAssets.map(asset => <AssetCover key={asset.id} asset={asset} actions={actions} t={t}
+                    open={setSelectedAssetId} reference={insert} />)}
+                </ul>
               ) : (
                 <ul className={css.grid} data-testid="hua-assets-list">
                   {filteredAssets.map(asset => {
@@ -583,6 +617,6 @@ function StoryAssetsBoardContent({
           t={t}
         />
       ) : null}
-    </main>
+    </Container>
   )
 }
