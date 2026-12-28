@@ -180,6 +180,7 @@ test('上传素材替换两次后切回旧版，撤销与重启保留连线和�
     expect(await activeMedia()).toBe(mediaIds[1])
     await run(2, mediaIds[1])
     const next = await restart()
+    await resizeWindow(1440, 900)
     await reopenCanvas()
     const restored = next.locator('.react-flow__node-local_upload')
     await expect(restored).toHaveAttribute('data-id', id!)
@@ -187,8 +188,13 @@ test('上传素材替换两次后切回旧版，撤销与重启保留连线和�
     await expect(restored.getByTestId('node-version-gallery').getByRole('button')).toHaveCount(3)
     await expect(next.locator('g[data-edge-slot="firstFrame"]')).toHaveCount(1)
     await expect(next.getByTestId('node-stale-badge')).toHaveCount(0)
-    await next.screenshot({ path: test.info().outputPath('upload-restored.png') })
-  }, { mediaImport: true, asyncProviders: {} })
+    await expect(restored.locator('article img')).toHaveAttribute('src', new RegExp(mediaIds[1]))
+    await expect(next.locator('.react-flow__node-video_generation [data-node-version]')).toHaveText('v2')
+    await next.locator('.react-flow__node img').evaluateAll(async images => {
+      await Promise.all(images.map(image => (image as HTMLImageElement).decode()))
+    })
+    await next.screenshot({ path: test.info().outputPath('upload-restored.png'), animations: 'disabled' })
+  }, { mediaImport: true, asyncProviders: { videoPollsBeforeSuccess: 0 } })
 })
 
 test('视频拖到新的视频节点成为接续，一起运行时等待上一段并以其尾帧开场，上一段换版本后提示过期', async () => {
