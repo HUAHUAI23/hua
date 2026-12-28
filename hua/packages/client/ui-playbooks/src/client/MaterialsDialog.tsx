@@ -178,11 +178,19 @@ function EpisodeRow({ item, stages, view, actions, navigate, t, onClose }: Pick<
       {targets.map(({ last, label, target }) => {
         const progress = query.data?.find(entry => entry.stageId === last.stageId)
         const resolved = target ?? (progress && episodeTarget(progress, last))
-        const status = resolved?.state
-        const text = t(status ?? (query.isError ? 'detailError' : 'detailLoading'))
+        const canRetry = !resolved && !query.isPending && query.fetchStatus === 'idle'
+        const text = t(resolved?.state ?? (canRetry ? 'episodeProgressRetry' : 'detailLoading'))
         return <button type="button" key={last.stageId} aria-label={`${name} · ${label} · ${text}`}
-          onClick={() => { navigate(resolved?.position ?? last, status !== 'stepReady'); onClose() }}>
-          {label}<span data-status={status}>{text}</span>
+          disabled={!resolved && !canRetry}
+          onClick={() => {
+            if (!resolved) {
+              void query.refetch()
+              return
+            }
+            navigate(resolved.position, resolved.state !== 'stepReady')
+            onClose()
+          }}>
+          {label}<span data-status={resolved?.state}>{text}</span>
         </button>
       })}
     </div>

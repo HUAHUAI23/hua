@@ -644,9 +644,10 @@
 }
 
 .episodeActions span { flex: none; }
+.episodeActions button:disabled { cursor: default; }
 .episodeActions button:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); }
 @media (hover: hover) {
-  .episodeActions button:hover { background: var(--dsw-alias-interactive-bg-hover); }
+  .episodeActions button:enabled:hover { background: var(--dsw-alias-interactive-bg-hover); }
 }
 
 .materialGroup { overflow-wrap: anywhere; }
