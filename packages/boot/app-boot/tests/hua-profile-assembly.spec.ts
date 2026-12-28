@@ -140,3 +140,18 @@ it('mounts document tools inside hua-general only', () => {
     expect.objectContaining({ name: '@hua/tool-playbooks' }),
   ]))
 })
+
+it('keeps plugin creation available through the Hua assistant without optional upstream recommendations', () => {
+  const layers = ['packages/bundle/base', 'packages/bundle/web-app', 'hua/bundle/hua-base'].map(directory =>
+    loadOverlayPatches('hua-profile-test', fileURLToPath(new URL(`../../../../${directory}/cordis.patch.yml`, import.meta.url))))
+  const entries = composeEntries(layers)
+  const row = (id: string) => entries.find(entry => entry.id === id)
+  for (const id of ['entry-customization', 'creation-recommendations', 'plugin-recommendations',
+    'client-ui-creation-recommendations', 'client-ui-plugin-recommendations', 'client-ui-action-cards']) {
+    expect(row(id), id).toBeDefined()
+    expect(row(id)?.disabled, id).toBeFalsy()
+  }
+  expect(row('entry-customization')?.config).toEqual({ agentPreset: 'hua-general', pluginsPage: true })
+  expect(row('creation-recommendations')?.config).toEqual({ agentPreset: 'hua-general' })
+  expect(row('plugin-recommendations')?.config).toEqual({ offered: [] })
+})
