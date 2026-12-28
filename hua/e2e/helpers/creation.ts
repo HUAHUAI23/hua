@@ -23,6 +23,18 @@ export async function openFirstSession(page: Page) {
   return { row, input }
 }
 
+async function enterDraft(input: Locator, prompt: string) {
+  // 切换会话时编辑器可能先获得焦点，再恢复光标。等光标落在新草稿里再整段输入。
+  await expect(input).toBeEmpty()
+  await input.click()
+  await expect.poll(() => input.evaluate(element => {
+    const selection = window.getSelection()
+    return element === document.activeElement && selection?.isCollapsed && element.contains(selection.anchorNode)
+  })).toBe(true)
+  await input.page().keyboard.insertText(prompt)
+  await expect(input).toHaveText(prompt)
+}
+
 /**
  * 模型刷新期间仍可编辑草稿，发送解锁前按回车不会提交。只提交一次并核对当前对话中的消息。
  * @param page - 显示普通会话且草稿应为空的窗口。
@@ -33,15 +45,7 @@ export async function openFirstSession(page: Page) {
 export async function sendOrdinaryMessage(page: Page, prompt: string, via: 'click' | 'Enter' = 'click', expectedBubble = prompt) {
   const conversation = page.locator('[data-ordinary=true]')
   const input = conversation.locator('[data-composer-input][contenteditable=true]')
-  // 切换会话时编辑器可能先获得焦点，再恢复光标。等光标落在新草稿里再整段输入。
-  await expect(input).toBeEmpty()
-  await input.click()
-  await expect.poll(() => input.evaluate(element => {
-    const selection = window.getSelection()
-    return element === document.activeElement && selection?.isCollapsed && element.contains(selection.anchorNode)
-  })).toBe(true)
-  await page.keyboard.insertText(prompt)
-  await expect(input).toHaveText(prompt)
+  await enterDraft(input, prompt)
   const send = conversation.getByRole('button', { name: /^(Send message|发送消息)$/u })
   await expect(send).toBeEnabled()
   if (via === 'Enter') await input.press('Enter')
@@ -57,7 +61,7 @@ export async function sendOrdinaryMessage(page: Page, prompt: string, via: 'clic
  */
 export async function sendMessage(input: Locator, text: string) {
   const page = input.page()
-  await input.fill(text)
+  await enterDraft(input, text)
   await page.getByRole('button', { name: /^(Send message|发送消息)$/u }).click()
   await expect(page.locator('[data-message-bubble]').filter({ hasText: text })).toHaveCount(1)
 }

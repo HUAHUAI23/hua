@@ -2,6 +2,7 @@ import { IconHubOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/cli
 import layoutRemote from '@hua/ui-layout-host/remote'
 import canvasRemote from '@hua/canvas-yjs/remote'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
+import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { CanvasLocaleKey } from './locales.ts'
@@ -155,6 +156,8 @@ const NS = 'huaCanvas'
 
 /** Install canvas navigation and the keyed Canvas Home/main panel. */
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
+  // These IDs belong to ensureMainSession even before the first message binds a canvas.
+  ctx.on('workspace/blank-reserved', id => id.startsWith('canvas-') || id.startsWith('writing-') ? true : undefined)
   const dispose = await ctx.remote.$mount(canvasRemote)
   try {
     const release = await ctx.remote.$mount(layoutRemote)

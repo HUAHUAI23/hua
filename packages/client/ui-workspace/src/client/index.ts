@@ -84,6 +84,12 @@ export interface ArchiveNotice {
 declare module '@deepseek-ai/cordis' {
   interface Events {
     /**
+     * Return true when another view owns this blank and Workspace navigation must skip it.
+     * @param sessionId - blank Session considered for reuse or startup restoration.
+     * @mode bail
+     */
+    'workspace/blank-reserved'(sessionId: SessionId): true | undefined
+    /**
      * Replace the archive notice with a localized follow-up description.
      * @param sessionId - Session whose archive has succeeded.
      * @param next - fallback to the remaining notice providers.

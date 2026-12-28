@@ -1,8 +1,9 @@
 import { expect, it, vi } from 'vitest'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
+import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { apply } from '../src/client/index.ts'
 
-function createContext(initialPanel: string | null) {
+function createContext(initialPanel: string | null, events?: Context) {
   let activePanelId = initialPanel
   const selectPanel = vi.fn((panelId: string | null) => { activePanelId = panelId })
   const context = {
@@ -12,7 +13,7 @@ function createContext(initialPanel: string | null) {
     effect: vi.fn(),
     provide: vi.fn(),
     locale: { register: vi.fn() },
-    on: vi.fn(() => vi.fn()),
+    on: events?.on.bind(events) ?? vi.fn(() => vi.fn()),
     layout: {
       panelInfo: { getSnapshot: () => ({ activePanelId }) },
       selectPanel,
@@ -40,4 +41,18 @@ it('preserves an explicitly selected main panel', async () => {
   await apply(context as never)
 
   expect(selectPanel).not.toHaveBeenCalled()
+})
+
+it('reserves canvas and writing drafts for their own views', async () => {
+  const events = new Context()
+  const { context } = createContext(null, events)
+  try {
+    const dispose = await apply(context as never)
+    expect(events.bail('workspace/blank-reserved', SessionId('canvas-1'))).toBe(true)
+    expect(events.bail('workspace/blank-reserved', SessionId('writing-1'))).toBe(true)
+    expect(events.bail('workspace/blank-reserved', SessionId('session-canvas-1'))).toBeUndefined()
+    await dispose()
+  } finally {
+    await events.fiber.dispose()
+  }
 })
