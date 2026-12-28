@@ -51,6 +51,18 @@ function authorize(ctx: Context, request: ChainRequest, sessionId: SessionId | u
   return id
 }
 
+// 文字创作可以只有工作区会话。分镜编译等画布链仍须核验实际目标。
+function authorizeWriting(ctx: Context, request: ChainRequest, sessionId: SessionId) {
+  const project = ctx.canvas.projectForSession?.(sessionId)
+  if (!project) {
+    authorize(ctx, request, sessionId)
+    return
+  }
+  if (request.chain !== 'screenplay' || request.scope.kind !== 'project' || request.scope.id !== project) {
+    throw new ChainError('HUA_CHAIN_FORBIDDEN')
+  }
+}
+
 function authorizeCard(ctx: Context, entry: StoredChainRun, sessionId: SessionId) {
   const { request, initiator, basis } = entry
   if (entry.sessionId !== sessionId || initiator.author !== 'agent' || initiator.sessionId !== sessionId) {
@@ -97,7 +109,8 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
 
   function access(id: ChainRunId) {
     const entry = store.get(id)
-    authorize(ctx, entry.request, entry.sessionId)
+    if (entry.playbookRunId) authorizeWriting(ctx, entry.request, entry.sessionId)
+    else authorize(ctx, entry.request, entry.sessionId)
     return entry
   }
 
@@ -108,6 +121,8 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
         if (owner !== expectedOwner) throw new ChainError('HUA_CHAIN_FORBIDDEN')
         if (!owner && caller.author === 'person' && entry.initiator.author === 'agent') {
           authorizeCard(ctx, entry, sessionId)
+        } else if (owner) {
+          authorizeWriting(ctx, input, caller.author === 'agent' ? caller.sessionId : sessionId)
         } else {
           authorize(ctx, input, caller.author === 'agent' ? caller.sessionId : sessionId)
         }
@@ -317,7 +332,7 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
       }
     },
     estimate(request, session, owner, stepModel) {
-      authorize(ctx, request, session.id)
+      authorizeWriting(ctx, request, session.id)
       const { limits, pricing, model, promptPacks } = selectScreenplayRoute(session, owner, stepModel)
       return prepareScreenplayQuote({ request, initiator: { author: 'person' } }, {
         ...pricing,
@@ -330,7 +345,7 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
       }).estimate
     },
     run(playbookRunId, request, { session, initiator, owner, toolCall, stepModel }) {
-      authorize(ctx, request, session.id)
+      authorizeWriting(ctx, request, session.id)
       const prior = store.findByKey(request.scope, request.idempotencyKey)
       if (prior) {
         if (prior.playbookRunId !== playbookRunId || requestHash(prior) !== requestHash({ ...prior, request, playbookRunId })) {

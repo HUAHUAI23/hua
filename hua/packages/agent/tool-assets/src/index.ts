@@ -110,7 +110,7 @@ export function apply(ctx: Context): void {
 
   register(defineHuaTool({
     name: 'asset_list',
-    description: 'List story assets in the current canvas or its project. Write prompts and storyboards with the listed @names. Use asset_read on an asset reference to find its states and images.',
+    description: 'List story assets in the session workspace. Write prompts and storyboards with the listed @names. Use asset_read on an asset reference to find its states and images.',
     hua: { sideEffect: 'read', kind: 'instant', requires: ['canvas', 'story-assets'], produces: ['asset-list'] },
     parameters: {
       type: { type: 'string', enum: ['character', 'scene', 'prop'], description: 'Optional asset category filter.' },
@@ -139,7 +139,7 @@ export function apply(ctx: Context): void {
         }))
         const summaryText = assets.length
           ? `${assets.length} 个故事资产：${assets.map(item => item.ref).join('；')}`
-          : '当前画布或项目没有匹配的故事资产。'
+          : '当前工作区没有匹配的故事资产。'
         return Promise.resolve({ assets, summary: summaryText })
       } catch (error) {
         throw serviceFailure(error, 'asset_list')
@@ -229,7 +229,7 @@ export function apply(ctx: Context): void {
     return { ref: saved.refKey, name: saved.name, type: saved.type, summary: `已保存${kind} ${label}。` }
   }
   const draft = { sideEffect: 'draft', kind: 'instant', requires: ['canvas', 'story-assets'], produces: ['story-asset'] } as const
-  const ref = { type: 'string', required: true, description: '当前画布或项目的资产引用。' } as const
+  const ref = { type: 'string', required: true, description: '当前工作区的资产引用。' } as const
   const output = {
     schema: savedOutput,
     render: (_args: object, value: ReturnType<typeof save>) => huaToolText(value.summary),
@@ -284,7 +284,7 @@ export function apply(ctx: Context): void {
 
   register(defineHuaTool({
     name: 'list_reserved_refs',
-    description: '列出当前画布或项目已占用及删除后仍保留的引用键。只读免费。',
+    description: '列出当前工作区已占用及删除后仍保留的引用键。只读免费。',
     hua: { sideEffect: 'read', kind: 'instant', requires: ['canvas', 'story-assets'] },
     parameters: {},
     output: {

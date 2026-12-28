@@ -205,7 +205,7 @@ export function Card(props: Props) {
     return <FlowRunCard key={props.callId} meta={meta} callId={props.callId} t={props.t} actions={props.actions} />
   }
   if (meta.schema === 'hua.asset.changed.v1') {
-    return <AssetChangedCard key={props.callId} meta={meta} callId={props.callId} t={props.t} actions={props.actions} />
+    return <AssetChangedCard sessionId={props.sessionId} key={props.callId} meta={meta} callId={props.callId} t={props.t} actions={props.actions} />
   }
   if (meta.schema === 'hua.document.changed.v1') {
     return (

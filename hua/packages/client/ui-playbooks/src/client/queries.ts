@@ -1,5 +1,6 @@
 /** TanStack Query keys, hooks, and Host action contract for `@hua/ui-playbooks`. */
 import type { SoundtrackList, WritingFocus } from '../types.ts'
+import type { CanvasListValue } from '@hua/canvas-yjs/types'
 import type { AssetView } from '@hua/story-assets/types'
 import type { ChainRunId, ChainSnapshot, RemoteChainOutcome } from '@hua/chains/types'
 import { QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -71,6 +72,7 @@ export interface ComposeActions {
 export interface PlaybooksActions {
   readonly compose?: ComposeActions
   listStoryAssets(scope: DocumentScope): Promise<readonly Pick<AssetView, 'type' | 'name' | 'description' | 'refKey'>[]>
+  directory?(): Promise<CanvasListValue>
   listCanvases(): Promise<readonly PlaybookCanvasSummary[]>
   listScripts(scope: DocumentScope, page?: Page): Promise<PageOf<ScriptSummary>>
   readScript(id: ScriptId, focus?: Position): Promise<ScriptView>
@@ -114,6 +116,7 @@ export interface PlaybooksActions {
   followWriting?(this: void, session: SessionId, focus: WritingFocus, signal: AbortSignal): AsyncIterable<boolean>
   showPlaceholder?(session: SessionId, text: string): () => void
   watchScript?(request: PlaybookWatchRequest, signal: AbortSignal): AsyncIterable<PlaybookWatchFrame>
+  ensureWritingSession?(projectId: ProjectId): Promise<{ readonly sessionId: SessionId }>
   ensureMainSession?(canvasId: CanvasId): Promise<{ readonly sessionId: SessionId }>
   retainSession?(sessionId: SessionId): SessionReference
   openCanvas(canvasId?: CanvasId): void
@@ -143,12 +146,15 @@ export function useWritingModels(actions: PlaybooksActions, scope?: DocumentScop
   })
 }
 
+const scriptLists = ['hua', 'playbooks', 'scripts'] as const
+
 /** Hierarchical TanStack Query keys for the Playbooks client plugin. */
 export const playbooksKeys = {
   all: ['hua', 'playbooks'] as const,
   clips: (id: CanvasId) => ['hua', 'playbooks', 'clips', id] as const,
   canvases: () => ['hua', 'playbooks', 'canvases'] as const,
-  scripts: (scope: DocumentScope | undefined) => ['hua', 'playbooks', 'scripts', scope?.kind ?? 'none', scope?.id ?? 'none'] as const,
+  scriptLists,
+  scripts: (scope: DocumentScope | undefined) => [...scriptLists, scope?.kind ?? 'none', scope?.id ?? 'none'] as const,
   script: (id: ScriptId | undefined, focusKey?: string) => ['hua', 'playbooks', 'script', id ?? 'none', focusKey ?? 'default'] as const,
   methods: (scope: DocumentScope | undefined) => ['hua', 'playbooks', 'methods', scope?.kind ?? 'none', scope?.id ?? 'none'] as const,
   method: (id: MethodId | undefined) => ['hua', 'playbooks', 'method', id ?? 'none'] as const,
@@ -189,14 +195,24 @@ export function useCanvasScopesQuery(actions: PlaybooksActions) {
  * Paginated query for script summaries in the active scope.
  * @param actions - Playbooks client actions.
  * @param scope - Active document scope.
+ * @param projects - 全部工作区按同一时间和 ID 游标取下一页。
  * @returns TanStack infinite query result.
  */
-export function useScriptsPagesQuery(actions: PlaybooksActions, scope: DocumentScope | undefined) {
+export function useScriptsPagesQuery(actions: PlaybooksActions, scope: DocumentScope | undefined, projects?: readonly ProjectId[]) {
   return useInfiniteQuery({
-    queryKey: playbooksKeys.scripts(scope),
-    enabled: scope !== undefined,
+    queryKey: projects ? [...scriptLists, 'all', projects] : playbooksKeys.scripts(scope),
+    enabled: !!projects?.length || scope !== undefined,
     initialPageParam: undefined as Page | undefined,
-    queryFn: ({ pageParam }) => {
+    queryFn: async ({ pageParam }): Promise<PageOf<ScriptSummary>> => {
+      if (projects?.length) {
+        const limit = 20
+        const result = await Promise.all(projects.map(id => actions.listScripts({ kind: 'project', id }, { ...pageParam, limit })))
+        const rows = result.flatMap(page => page.items).sort((a, b) => b.updatedAt - a.updatedAt || b.id.localeCompare(a.id))
+        const items = rows.slice(0, limit)
+        const last = items.at(-1)
+        return last && (rows.length > limit || result.some(page => page.next))
+          ? { items, next: { before: { id: last.id, updatedAt: last.updatedAt } } } : { items }
+      }
       if (!scope) return Promise.resolve({ items: [] } as PageOf<ScriptSummary>)
       return actions.listScripts(scope, pageParam)
     },
@@ -300,9 +316,9 @@ export function useCreateScriptMutation(actions: PlaybooksActions) {
   return useMutation({
     mutationFn: ({ scope, input }: CreateScriptVariables) => 'text' in input
       ? actions.createFromText(scope, input) : actions.createScript(scope, input),
-    onSuccess: (created, variables) => {
+    onSuccess: created => {
       queryClient.setQueryData(playbooksKeys.script(created.id), created)
-      void queryClient.invalidateQueries({ queryKey: playbooksKeys.scripts(variables.scope) })
+      void queryClient.invalidateQueries({ queryKey: scriptLists })
     },
   })
 }

@@ -265,6 +265,7 @@ function registerPlaybooks(ctx: Context): void {
       validate: input => ctx.remote.compose.validate(input).then(unwrap),
       create: (input, key) => ctx.remote.compose.create(input, key).then(unwrap),
     },
+    directory: () => ctx.remote.canvas.list(ctx.bail('hua/workspace/current-session')).then(unwrap),
     listCanvases: async () => (await ctx.remote.canvas.list(undefined).then(unwrap)).items,
     listScripts: (scope, page) => ctx.remote.playbooks.list(scope, page).then(unwrap),
     readScript: (id, focus) => ctx.remote.playbooks.read(id, focus).then(unwrap),
@@ -326,6 +327,7 @@ function registerPlaybooks(ctx: Context): void {
       select: owner => owner.sessionId === session ? text : null,
     }, ({ matched }) => createElement('span', null, matched)),
     watchScript: (request, signal) => ctx.remote.playbooks.watch(request, signal),
+    ensureWritingSession: projectId => ctx.remote.canvasLayout.ensureMainSession({ projectId }).then(unwrap),
     ensureMainSession: (canvasId) => ctx.remote.canvasLayout.ensureMainSession({ canvasId }).then(unwrap),
     retainSession: (sessionId: SessionId) => {
       const sessions = ctx.get('sessions')

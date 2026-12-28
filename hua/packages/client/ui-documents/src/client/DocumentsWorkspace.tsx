@@ -78,18 +78,26 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
 
   const scopes = useMemo(() => {
     const options = new Map<string, { scope: DocumentScope; label: string }>()
-    for (const canvas of canvasesQuery.data ?? []) {
+    const directory = canvasesQuery.data
+    for (const item of directory?.workspaces ?? []) {
+      options.set('project:' + item.projectId, { scope: { kind: 'project', id: item.projectId }, label: item.title === 'default-workspace' ? t('defaultWorkspace') : item.title })
+    }
+    for (const canvas of directory?.items ?? []) {
       const scope = resolveCanvasDocumentScope(canvas)
       if (scope.kind === 'project') {
         const key = `project:${scope.id}`
         if (!options.has(key)) options.set(key, { scope, label: `${t('scopeProject')} · ${canvas.title}` })
       }
-      // A canvas can still own documents created before it joined a project.
+      if (directory?.workspaces && canvas.projectId) continue
       options.set(`canvas:${canvas.id}`, { scope: { kind: 'canvas', id: canvas.id }, label: canvas.title })
     }
     return options
   }, [canvasesQuery.data, t])
-  const scopeKey = selectedScope ? `${selectedScope.kind}:${selectedScope.id}` : scopes.keys().next().value
+  const selectedCanvas = selectedScope?.kind === 'canvas' && canvasesQuery.data?.workspaces
+    ? canvasesQuery.data.items.find(item => item.id === selectedScope.id) : undefined
+  const current = canvasesQuery.data?.currentProjectId
+  const scopeKey = selectedCanvas?.projectId ? 'project:' + selectedCanvas.projectId
+    : selectedScope ? `${selectedScope.kind}:${selectedScope.id}` : current ? 'project:' + current : scopes.keys().next().value
   const activeScope = scopeKey ? scopes.get(scopeKey)?.scope : undefined
 
   const listQuery = useDocumentsListQuery(

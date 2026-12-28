@@ -54,6 +54,12 @@ declare module '@deepseek-ai/cordis' {
      */
     'hua/canvas/changed'(id: CanvasId): void
     /**
+     * 取得主视图的会话。面板内的临时会话不改变工作区。
+     * @mode bail
+     * @returns 主视图保留的会话 ID，未选择时为空。
+     */
+    'hua/workspace/current-session'(): import('@deepseek-ai/dsh-session/types').SessionId | undefined
+    /**
      * Resolve @ candidates for an embedded composer before its first message.
      * @mode bail
      * @param sessionId - The editor's Session.
@@ -188,6 +194,9 @@ function registerCanvas(ctx: Context): void {
   ctx.on('connection/reset', () => {
     for (const refresh of listeners) refresh()
   })
+  const currentSession = () => Object.values(ctx.sessions.list.getSnapshot().byId)
+    .find(item => (item.retainedBy.mainView ?? 0) > 0)?.id
+  ctx.on('hua/workspace/current-session', currentSession)
   let queued: CanvasFocus | undefined
   let navigate: ((target: CanvasFocus) => void) | undefined
   let locateConversation: ((target: ConversationLocateTarget) => Promise<ConversationLocateResult>) | undefined
@@ -254,7 +263,7 @@ function registerCanvas(ctx: Context): void {
     manageCanvas: input => ctx.remote.canvas.manage(input).then(unwrap),
     listCanvases: async () => {
       await pending
-      return ctx.remote.canvas.list(undefined).then(unwrap)
+      return ctx.remote.canvas.list(currentSession()).then(unwrap)
     },
     saveView: view => {
       const saved = pending.then(async () => { unwrap(await ctx.remote.canvas.saveView(view)) })
@@ -264,7 +273,10 @@ function registerCanvas(ctx: Context): void {
     addExample: async (canvasId, text) => {
       unwrap(await ctx.remote.canvas.edit({ canvasId }, { op: 'add', title: ctx.locale.bind(NS)('example'), text }))
     },
-    createCanvas: (title) => ctx.remote.canvas.create({ title }).then(unwrap),
+    createCanvas: title => {
+      const sessionId = currentSession()
+      return ctx.remote.canvas.create({ title, ...(sessionId && { sessionId }) }).then(unwrap)
+    },
     ensureMainSession: canvasId => ctx.remote.canvasLayout.ensureMainSession({ canvasId, draft: true }).then(unwrap),
     trackDraft: (sessionId, canvasId) => ctx.on('hua/canvas/draft-target', id => id === sessionId ? canvasId : undefined),
     openSessionCanvas: sessionId => ctx.remote.canvasLayout.openSessionCanvas(sessionId).then(result => unwrap(result).canvasId),

@@ -1,11 +1,11 @@
 /** Main Playbooks panel combining work list, method library, creation wizard, and the opened work with its retained conversation. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
+import { QueryClientProvider, useQuery, type QueryClient } from '@tanstack/react-query'
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type { PropsRenderSlots, SessionProviderComponent } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { DocumentScope } from '@hua/documents/types'
-import type { CanvasId } from '@hua/ids'
+import type { CanvasListValue } from '@hua/canvas-yjs/types'
 import type { MethodId, MethodSummary, Position, ScriptId, ScriptSummary, ScriptView } from '@hua/playbooks/types'
 import { Menu, IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { CreateScriptModal, emptyScriptDraft, type ScriptDraft } from './CreateScriptModal.tsx'
@@ -25,7 +25,7 @@ import { createPlaceStore, type PlaceStore } from './place.ts'
 import { ScriptCard } from './ScriptCard.tsx'
 import {
   playbooksKeys,
-  useCanvasScopesQuery,
+  type PlaybookCanvasSummary,
   useScriptsPagesQuery,
   type PlaybooksActions,
   type PlaybookNavigateTarget,
@@ -60,12 +60,17 @@ function PlaybooksWorkspaceInner({
   SessionProvider,
   renderSlot,
 }: PlaybooksWorkspaceProps) {
-  const canvasesQuery = useCanvasScopesQuery(actions)
+  const [all, setAll] = useState(false)
+  const canvasesQuery = useQuery({
+    queryKey: [...playbooksKeys.canvases(), 'directory'],
+    queryFn: async (): Promise<Pick<CanvasListValue, 'currentProjectId' | 'workspaces'> & { items: readonly PlaybookCanvasSummary[] }> =>
+      actions.directory ? actions.directory() : { items: await actions.listCanvases() },
+  })
   const [place] = useState(() => givenPlace ?? createPlaceStore())
   // 上次离开时作品仍打开着，直接回到原位置。
   const [restored, setRestored] = useState(() => place.read().open)
   const [workspace, setWorkspace] = useState<Pick<PlaybookNavigateTarget, 'canvasId' | 'scope'>>(
-    restored ? { canvasId: restored.canvasId } : {},
+    restored?.projectId ? { scope: { kind: 'project', id: restored.projectId } } : restored?.canvasId ? { canvasId: restored.canvasId } : {},
   )
   const [view, setView] = useState<PlaybooksPanelView>(restored ? 'script' : 'scripts')
   const [archived, setArchived] = useState(false)
@@ -86,43 +91,56 @@ function PlaybooksWorkspaceInner({
   const [canvasMenuOpen, setCanvasMenuOpen] = useState(false)
 
   const [boundSession, setBoundSession] = useState<{
-    canvasId: CanvasId
+    owner: string
     reference: SessionReference
   } | null>(null)
   const [sessionRestoring, setSessionRestoring] = useState(false)
   const [sessionError, setSessionError] = useState(false)
   const retainRef = useRef<SessionReference | null>(null)
 
-  const canvases = canvasesQuery.data ?? []
+  const canvases = canvasesQuery.data?.items ?? []
+  const projects = canvasesQuery.data?.workspaces
+  const selectedProject = workspace.scope?.kind === 'project' ? workspace.scope.id
+    : workspace.canvasId ? canvases.find(item => item.id === workspace.canvasId)?.projectId
+    : canvasesQuery.data?.currentProjectId
+  const projectId = projects?.find(item => item.projectId === selectedProject)?.projectId
+  const workspaceTitle = (id: string) => {
+    const title = projects?.find(item => item.projectId === id)?.title
+    return title === 'default-workspace' ? t('defaultWorkspace') : title
+  }
   const matching = canvases.filter(canvas =>
-    (!workspace.canvasId || canvas.id === workspace.canvasId)
+    (!projects || canvas.projectId === projectId)
+    && (!workspace.canvasId || canvas.id === workspace.canvasId)
     && (!workspace.scope || isSamePlaybookScope(resolveCanvasPlaybookScope(canvas.id, canvas.projectId), workspace.scope)),
   )
   // 没有指定画布时使用画布面板最近显示的那张。
   const current = actions.currentCanvas?.()
   const activeCanvas = matching.find(canvas => canvas.id === current) ?? matching[0]
   const activeScope = useMemo<DocumentScope | undefined>(
-    () => activeCanvas && resolveCanvasPlaybookScope(activeCanvas.id, activeCanvas.projectId),
-    [activeCanvas?.id, activeCanvas?.projectId],
+    () => projectId ? { kind: 'project', id: projectId }
+      : activeCanvas && resolveCanvasPlaybookScope(activeCanvas.id, activeCanvas.projectId),
+    [activeCanvas?.id, activeCanvas?.projectId, projectId],
   )
 
-  const activeSession = boundSession && boundSession.canvasId === activeCanvas?.id ? boundSession.reference : null
-  // 列表页没有会话栏，打开作品后才绑定当前画布的主会话。
-  const sessionCanvas = view === 'script' ? activeCanvas : undefined
+  const sessionCanvas = view === 'script' && !projectId ? activeCanvas : undefined
+  const writingProject = view === 'script' ? projectId : undefined
+  const owner = writingProject ?? sessionCanvas?.id
+  const activeSession = boundSession && boundSession.owner === owner ? boundSession.reference : null
   const scopeKey = activeScope ? `${activeScope.kind}:${activeScope.id}` : ''
   const draft = drafts[scopeKey] ?? emptyScriptDraft()
   const changeDraft = useCallback((update: (draft: ScriptDraft) => ScriptDraft) => {
     setDrafts(all => ({ ...all, [scopeKey]: update(all[scopeKey] ?? emptyScriptDraft()) }))
   }, [scopeKey])
   useEffect(() => {
-    if (view === 'script' && activeCanvas && activeScope && !workspace.canvasId) {
+    if (view === 'script' && !projectId && activeCanvas && activeScope && !workspace.canvasId) {
       setWorkspace({ canvasId: activeCanvas.id, scope: activeScope })
     }
-  }, [activeCanvas, activeScope, view, workspace.canvasId])
+  }, [activeCanvas, activeScope, view, workspace.canvasId, projectId])
   // 记住的画布已删除时回到列表，不停在错误页。
   useEffect(() => {
     if (!restored || !canvasesQuery.data) return
-    if (canvasesQuery.data.some(canvas => canvas.id === restored.canvasId)) return
+    if (restored.projectId && restored.projectId === canvasesQuery.data.currentProjectId) return
+    if (!restored.projectId && canvasesQuery.data.items.some(canvas => canvas.id === restored.canvasId)) return
     setRestored(undefined)
     place.write({ open: undefined })
     setWorkspace({})
@@ -135,9 +153,11 @@ function PlaybooksWorkspaceInner({
   }, [openScript, place])
   const canvasId = activeCanvas?.id
   const rememberPlace = useCallback((title: string, position: Position) => {
-    if (canvasId && openScript) place.write({ open: { canvasId, scriptId: openScript, title, position } })
-  }, [canvasId, openScript, place])
-  const scriptsQuery = useScriptsPagesQuery(actions, activeScope)
+    if (openScript && (projectId || canvasId)) place.write({ open: {
+      ...(projectId ? { projectId } : canvasId && { canvasId }), scriptId: openScript, title, position,
+    } })
+  }, [canvasId, projectId, openScript, place])
+  const scriptsQuery = useScriptsPagesQuery(actions, activeScope, all && view === 'scripts' ? projects?.map(item => item.projectId) : undefined)
   const allScripts = useMemo(
     () => scriptsQuery.data?.pages.flatMap(page => page.items) ?? [],
     [scriptsQuery.data],
@@ -148,7 +168,7 @@ function PlaybooksWorkspaceInner({
   )
   const searching = searchQuery.trim().length > 0
 
-  // Retain the open script's canvas main conversation session when available.
+  // 作品会话按工作区保留，兼容尚未迁移的独立画布。
   useEffect(() => {
     let disposed = false
     const releaseCurrent = () => {
@@ -157,7 +177,7 @@ function PlaybooksWorkspaceInner({
       setBoundSession(null)
     }
 
-    if (!sessionCanvas || !actions.retainSession) {
+    if (!owner || !actions.retainSession) {
       releaseCurrent()
       setSessionRestoring(false)
       setSessionError(false)
@@ -166,8 +186,13 @@ function PlaybooksWorkspaceInner({
 
     const bindSession = async () => {
       setSessionError(false)
-      let targetSessionId = sessionCanvas.sessionId
-      if (!targetSessionId && actions.ensureMainSession) {
+      let targetSessionId = sessionCanvas?.sessionId
+      if (writingProject && actions.ensureWritingSession) {
+        setSessionRestoring(true)
+        targetSessionId = (await actions.ensureWritingSession(writingProject)).sessionId
+        if (disposed) return
+      }
+      if (!targetSessionId && sessionCanvas && actions.ensureMainSession) {
         setSessionRestoring(true)
         const ensured = await actions.ensureMainSession(sessionCanvas.id)
         if (disposed) return
@@ -193,7 +218,7 @@ function PlaybooksWorkspaceInner({
           return
         }
         if (retainRef.current === reference) {
-          setBoundSession({ canvasId: sessionCanvas.id, reference })
+          setBoundSession({ owner, reference })
           if (previous && previous !== reference) previous.release()
         }
       } catch {
@@ -220,7 +245,7 @@ function PlaybooksWorkspaceInner({
       retainRef.current?.release()
       retainRef.current = null
     }
-  }, [actions, sessionCanvas?.id, sessionCanvas?.sessionId])
+  }, [actions, owner, writingProject, sessionCanvas?.id, sessionCanvas?.sessionId])
 
   // Subscribe to cross-panel navigation requests.
   useEffect(() => {
@@ -267,26 +292,26 @@ function PlaybooksWorkspaceInner({
   }, [changeDraft])
 
   const openScriptSummary = useCallback((script: ScriptSummary) => {
-    if (!activeCanvas) return
-    setWorkspace({ canvasId: activeCanvas.id, scope: script.scope })
+    setRestored(undefined)
+    setWorkspace({ ...(!projects && activeCanvas && { canvasId: activeCanvas.id }), scope: script.scope })
     setOpenedScript({ id: script.id, title: script.title })
     setView('script')
-  }, [activeCanvas])
+  }, [activeCanvas, projects])
 
   const handleScriptCreated = useCallback((created: ScriptView) => {
     setCreateOpen(false)
     setArchived(false)
     changeDraft(() => emptyScriptDraft())
-    if (activeCanvas) setWorkspace({ canvasId: activeCanvas.id, scope: created.scope })
+    setWorkspace({ ...(!projects && activeCanvas && { canvasId: activeCanvas.id }), scope: created.scope })
     setOpenedScript({ id: created.id, title: created.title, snapshot: created })
     setView('script')
-  }, [activeCanvas, changeDraft])
+  }, [activeCanvas, projects, changeDraft])
 
   const closeCanvasMenu = useCallback(() => { setCanvasMenuOpen(false) }, [])
 
   const selectCanvas = useCallback((id: string) => {
     setCanvasMenuOpen(false)
-    const next = canvasesQuery.data?.find(canvas => canvas.id === id)
+    const next = canvasesQuery.data?.items.find(canvas => canvas.id === id)
     if (!next) return
     setWorkspace({ canvasId: next.id })
     setOpenedScript(undefined)
@@ -295,8 +320,10 @@ function PlaybooksWorkspaceInner({
   }, [canvasesQuery.data])
 
   const handleBackToList = useCallback(() => {
+    if (projects) setWorkspace({})
+    setRestored(undefined)
     setView('scripts')
-  }, [])
+  }, [projects])
 
   const handleOpenMethodLibrary = useCallback((methodId?: MethodId) => {
     setFocusedMethodId(methodId)
@@ -342,7 +369,13 @@ function PlaybooksWorkspaceInner({
         {working ? null : <header className={styles.header}>
           <div className={styles.titleRow}>
             <h1 className={styles.title}>{t('workbenchTitle')}</h1>
-            {canvases.length > (activeScope ? 1 : 0) && (view !== 'script' || !activeScope) ? (
+            {projects && view === 'scripts' ? (
+              <select className={styles.canvasMenuButton} aria-label={t('workspaceFilter')} value={all ? 'all' : 'current'}
+                onChange={event => { setAll(event.target.value === 'all'); setWorkspace({}) }}>
+                <option value="current">{t('currentWorkspace')}</option>
+                <option value="all">{t('allWorkspaces')}</option>
+              </select>
+            ) : !projects && canvases.length > (activeScope ? 1 : 0) && (view !== 'script' || !activeScope) ? (
               <Menu
                 anchor={(
                   <button
@@ -431,7 +464,7 @@ function PlaybooksWorkspaceInner({
             </div>
           ) : scopeError && (!activeScope || view !== 'methods') ? (
             scopeError
-          ) : !activeScope ? (
+          ) : !activeScope && !(all && projects && view === 'scripts') ? (
             <div className={styles.stateBox} data-testid="playbooks-no-scope">
               <p className={styles.stateTitle}>{workspace.canvasId || workspace.scope ? t('canvasUnavailable') : t('noScopeTitle')}</p>
               <p className={styles.stateDesc}>{t('noScopeDescription')}</p>
@@ -443,7 +476,7 @@ function PlaybooksWorkspaceInner({
                 {t('backToCanvas')}
               </button>
             </div>
-          ) : view === 'script' && openedScript ? (
+          ) : view === 'script' && openedScript && activeScope ? (
             <ScriptDetailShell
               key={JSON.stringify([activeScope.kind, activeScope.id, activeCanvas?.id, openedScript.id])}
               sessionId={activeSession?.sessionId}
@@ -464,7 +497,7 @@ function PlaybooksWorkspaceInner({
               scriptId={openedScript.id}
               t={t}
             />
-          ) : view === 'methods' ? (
+          ) : view === 'methods' && activeScope ? (
             <MethodLibraryView
               scopeError={scopeError}
               key={activeCanvas?.id}
@@ -529,10 +562,10 @@ function PlaybooksWorkspaceInner({
               ) : (
                 <div className={styles.scriptGrid} data-testid="playbooks-script-grid">
                   {visibleScripts.map(script => (
-                    <ScriptCard actions={actions} key={script.id} onOpen={openScriptSummary} script={script} t={t} />
+                    <ScriptCard workspaceTitle={all ? workspaceTitle(script.scope.id) : undefined} actions={actions} key={script.id} onOpen={openScriptSummary} script={script} t={t} />
                   ))}
 
-                  {!archived && <button
+                  {!archived && activeScope && <button
                     className={styles.newScriptCard}
                     data-testid="playbooks-new-script-card"
                     onClick={() => { openCreateModal(searchQuery.trim()) }}

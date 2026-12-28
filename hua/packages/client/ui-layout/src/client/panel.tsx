@@ -366,6 +366,10 @@ function waitForConversationMessage(
 export function CanvasHome(props: Props) {
   const { actions, t } = props
   const [canvases, setCanvases] = useState<readonly CanvasMeta[]>([])
+  const [directory, setDirectory] = useState<CanvasListValue>()
+  const [all, setAll] = useState(false)
+  const visible = all || !directory?.workspaces ? canvases : canvases.filter(canvas =>
+    !!directory.currentProjectId && canvas.projectId === directory.currentProjectId)
   const [views, setViews] = useState<readonly CanvasView[]>([])
   const [loading, setLoading] = useState(true)
   const [failure, setFailure] = useState<'createError' | 'exampleError' | 'error' | null>(null)
@@ -383,6 +387,7 @@ export function CanvasHome(props: Props) {
       if (current !== generation.current) return
       setCanvases(result.items)
       setViews(result.views)
+      setDirectory(result)
     } catch {
       if (current === generation.current) setFailure('error')
     } finally {
@@ -436,8 +441,14 @@ export function CanvasHome(props: Props) {
   const create = useCallback((example?: { title: string; text: string }) => { void createCanvas(example) }, [createCanvas])
 
   if (activeCanvas === null) return <main className={css.home}>
-    <CanvasGallery items={canvases} t={t} actions={actions} ready={!loading && failure !== 'error'}
-      open={open} reload={refresh} create={create} />
+    <CanvasGallery items={visible} workspaces={all ? directory?.workspaces : undefined} t={t} actions={actions} ready={!loading && failure !== 'error' && (!directory?.workspaces || !!directory.currentProjectId)}
+      open={open} reload={refresh} create={create}>
+      {directory?.workspaces && <select aria-label={t('workspaceFilter')} value={all ? 'all' : 'current'}
+        onChange={event => { setAll(event.target.value === 'all') }}>
+        <option value="current">{t('currentWorkspace')}</option>
+        <option value="all">{t('allWorkspaces')}</option>
+      </select>}
+    </CanvasGallery>
     {loading ? <p role="status">{t('loading')}</p> : failure ? <Failure t={t} message={failure} retry={refresh} /> : null}
   </main>
 

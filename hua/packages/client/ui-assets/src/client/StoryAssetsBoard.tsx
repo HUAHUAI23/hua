@@ -38,7 +38,7 @@ export interface StoryAssetsBoardProps {
   readonly queryClient: QueryClient
   /** Restrict the board to the mounted canvas and use its conversation. */
   readonly drawer?: { close: () => void; insert: (item: AssetView | string) => boolean }
-  /** Optional explicit scope; when omitted, canvases are loaded and the first is selected. */
+  /** Optional explicit scope. Defaults to the current workspace. */
   readonly scope?: AssetScope
   /** Optional explicit canvas ID for canvas image-node jump when `scope` is a project scope. */
   readonly canvasId?: CanvasId
@@ -119,21 +119,25 @@ function StoryAssetsBoardContent({
       await scopesQuery.refetch()
     },
   })
-  const canvases = scopesQuery.data ?? []
+  const canvases = scopesQuery.data?.items ?? []
+  const projects = scopesQuery.data?.workspaces
+  const selectedProject = drawer ? undefined : projects?.find(item => item.projectId === (selectedCanvasId ?? scopesQuery.data?.currentProjectId))
 
   const selectedCanvas: CanvasMeta | null = useMemo(() => {
     if (explicitScope !== undefined) return null
     if (drawer) return canvases.find(canvas => canvas.id === explicitCanvasId) ?? null
+    if (selectedProject) return canvases.find(item => item.projectId === selectedProject.projectId) ?? null
     const first = canvases[0]
     if (!first) return null
     const matched = selectedCanvasId ? canvases.find(canvas => canvas.id === selectedCanvasId) : undefined
     return matched ?? first
-  }, [canvases, drawer, explicitCanvasId, explicitScope, selectedCanvasId])
+  }, [canvases, drawer, explicitCanvasId, explicitScope, selectedCanvasId, selectedProject])
 
   const activeScope: AssetScope | null = useMemo(() => {
     if (explicitScope) return explicitScope
+    if (selectedProject) return { kind: 'project', id: selectedProject.projectId }
     return selectedCanvas ? resolveCanvasAssetScope(selectedCanvas) : null
-  }, [explicitScope, selectedCanvas])
+  }, [explicitScope, selectedCanvas, selectedProject])
 
   const activeCanvasId: CanvasId | null = useMemo(() => {
     if (explicitCanvasId) return explicitCanvasId
@@ -312,7 +316,7 @@ function StoryAssetsBoardContent({
         </div>
 
         <div className={css.headerActions}>
-          {explicitScope === undefined && canvases.length > 0 ? (
+          {explicitScope === undefined && (projects?.length || canvases.length > 0) ? (
             <label className={css.scopeLabel}>
               <span>{t('scopeLabel')}</span>
               <select
@@ -322,9 +326,9 @@ function StoryAssetsBoardContent({
                   setSelectedCanvasId(event.currentTarget.value)
                   setSelectedAssetId(null)
                 }}
-                value={selectedCanvas?.id ?? ''}
+                value={selectedProject?.projectId ?? selectedCanvas?.id ?? ''}
               >
-                {canvases.map(canvas => (
+                {projects ? projects.map(item => <option key={item.projectId} value={item.projectId}>{item.title === 'default-workspace' ? t('defaultWorkspace') : item.title}</option>) : canvases.map(canvas => (
                   <option key={canvas.id} value={canvas.id}>
                     {canvas.projectId
                       ? t('scopeCanvasProject', { title: canvas.title })

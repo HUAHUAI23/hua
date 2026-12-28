@@ -94,6 +94,23 @@ describe('story asset tools', () => {
     expect(canvas.create).not.toHaveBeenCalled()
   })
 
+  it('resolves the same role name in the session workspace before any canvas exists', async () => {
+    const { ctx, canvas, storyAssets, invoke } = await setup()
+    canvas.canvasForSession.mockReturnValue(undefined)
+    const seaside = newProjectId()
+    const snowfield = newProjectId()
+    const roles = [[seaside, '守塔人'], [snowfield, '列车长']] as const
+    for (const [id, description] of roles) {
+      storyAssets.upsert({ kind: 'project', id }, { type: 'character', name: '林岚', description }, { author: 'person' })
+    }
+    for (const [id, description] of roles) {
+      ctx.canvas.projectForSession = () => id
+      expect(await invoke('asset_read', { ref: '@林岚' })).toMatchObject({ value: { asset: { description } } })
+      expect(await invoke('asset_list', {})).toMatchObject({ value: { assets: [{ description }] } })
+    }
+    expect(canvas.create).not.toHaveBeenCalled()
+  })
+
   it('registers read and draft metadata and resolves the project scope for the Session canvas', async () => {
     const scope: AssetScope = { kind: 'project', id: newProjectId() }
     const { ctx, canvas, scope: actualScope, registration, agent, invoke } = await setup(scope)

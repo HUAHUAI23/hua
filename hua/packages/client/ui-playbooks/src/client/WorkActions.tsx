@@ -50,7 +50,7 @@ function useEdit(props: Props | EpisodesProps) {
       setError(t(mapPlaybookErrorKey(cause)))
     } finally {
       setBusy(false)
-      void client.invalidateQueries({ queryKey: playbooksKeys.scripts(script.scope) })
+      void client.invalidateQueries({ queryKey: playbooksKeys.scriptLists })
     }
   }, [actions, busy, client, close, props, script, t])
   const save = useCallback(() => {

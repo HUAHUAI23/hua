@@ -4,7 +4,6 @@ import type { ClientSessionContext } from '@deepseek-ai/dsh-client-ui-input-trig
 import type {} from '@deepseek-ai/dsh-client-ui-reference/client'
 import { StoryReference, storyReferenceRule } from './story-reference.tsx'
 import type { AssetView } from '@hua/story-assets/types'
-import type { CanvasMeta } from '@hua/canvas/types'
 import { Mirror } from './mirror.ts'
 import { arrangeReferences, listMentionDocuments } from './mention-menu.ts'
 import { Service, type Context } from '@deepseek-ai/cordis'
@@ -1195,21 +1194,23 @@ function register(ctx: Context) {
     },
   }
   const findCanvas = async (sessionId: ClientSessionContext['sessionId']) => {
-    const { items } = await ctx.remote.canvas.list(undefined).then(unwrap)
+    const { items, currentProjectId } = await ctx.remote.canvas.list(sessionId).then(unwrap)
     const selected = ctx.bail('hua/canvas/selected-target', sessionId)
-    if (selected) return items.find(item => item.id === selected)
     const draft = ctx.bail('hua/canvas/draft-target', sessionId)
-    return items.find(item => item.sessionId === sessionId || (!item.sessionId && item.id === draft))
+    const canvas = selected ? items.find(item => item.id === selected)
+      : items.find(item => item.sessionId === sessionId || (!item.sessionId && item.id === draft))
+    return { canvas, projectId: canvas?.projectId ?? currentProjectId }
   }
-  const listCanvasAssets = (canvas: CanvasMeta) =>
-    ctx.remote.storyAssets.list(canvas.projectId
-      ? { kind: 'project', id: canvas.projectId }
-      : { kind: 'canvas', id: canvas.id }, undefined).then(unwrap)
+  const listTargetAssets = ({ canvas, projectId }: Awaited<ReturnType<typeof findCanvas>>) => {
+    const scope = projectId ? { kind: 'project' as const, id: projectId }
+      : canvas && { kind: 'canvas' as const, id: canvas.id }
+    return scope ? ctx.remote.storyAssets.list(scope, undefined).then(unwrap) : Promise.resolve([])
+  }
   const pendingLists = new Map<ClientSessionContext['sessionId'], Promise<readonly AssetView[]>>()
   async function lookup(sessionId: ClientSessionContext['sessionId'], key: string) {
     let pending = pendingLists.get(sessionId)
     if (!pending) {
-      pending = findCanvas(sessionId).then(canvas => canvas ? listCanvasAssets(canvas) : [])
+      pending = findCanvas(sessionId).then(listTargetAssets)
         .finally(() => { pendingLists.delete(sessionId) })
       pendingLists.set(sessionId, pending)
     }
@@ -1240,7 +1241,7 @@ function register(ctx: Context) {
       () => scope.inputTriggers.registerSource(createCanvasNodeTriggerSource({
         async candidates(session, { query, signal, quoted, drilled }) {
           if (quoted || drilled) return []
-          const canvas = await boundCanvas(session.sessionId, signal)
+          const { canvas } = await boundCanvas(session.sessionId, signal)
           if (!canvas || signal.aborted) return []
           const mirror = new Mirror()
           try {
@@ -1265,10 +1266,12 @@ function register(ctx: Context) {
       showGroupTitle: false,
       async candidates(session, { query, signal, quoted, drilled }) {
         if (quoted || drilled) return []
-        const canvas = await boundCanvas(session.sessionId, signal)
-        if (!canvas || signal.aborted) return []
-        const docs = await listMentionDocuments(canvas, query, scope =>
-          ctx.remote.documents.list(scope, undefined).then(unwrap))
+        const { canvas, projectId } = await boundCanvas(session.sessionId, signal)
+        if (signal.aborted) return []
+        const list = (scope: DocumentScope) => ctx.remote.documents.list(scope, undefined).then(unwrap)
+        const docs = projectId
+          ? (await list({ kind: 'project', id: projectId })).filter(doc => doc.title.toLowerCase().includes(query.toLowerCase()))
+          : canvas ? await listMentionDocuments(canvas, query, list) : []
         return docs.map(doc => ({
           name: doc.title, section: t('documentSection'), value: '@[' + doc.title.replace(/[\r\n[\]]/g, ' ') + '](document:' + doc.id + ')',
         }))
@@ -1286,9 +1289,9 @@ function register(ctx: Context) {
       showGroupTitle: false,
       async candidates(session, { query, signal, quoted, drilled }) {
         if (quoted || drilled) return []
-        const canvas = await boundCanvas(session.sessionId, signal)
-        if (!canvas || signal.aborted) return []
-        const assets = await listCanvasAssets(canvas)
+        const target = await boundCanvas(session.sessionId, signal)
+        if (signal.aborted) return []
+        const assets = await listTargetAssets(target)
         const rank = { character: 0, scene: 1, prop: 2 }
         const ordered = [...assets].sort((a, b) => rank[a.type] - rank[b.type])
         const matches = ordered.filter(item => item.voiceMediaId || item.videoCount > 0)
@@ -1341,7 +1344,7 @@ function register(ctx: Context) {
   const listPromptAssets: NonNullable<CanvasGenerationBridge['listPromptAssets']> = async canvasId => {
     const canvas = (await ctx.remote.canvas.list(undefined).then(unwrap)).items.find(item => item.id === canvasId)
     if (!canvas) throw new Error('HUA_CANVAS_NOT_FOUND')
-    return listCanvasAssets(canvas)
+    return listTargetAssets({ canvas, projectId: canvas.projectId })
   }
   const generation: CanvasGenerationBridge = {
     onAssetsChanged(refresh) {

@@ -48,7 +48,7 @@ function sameScope(a: ChainScope, b: ChainScope): boolean {
 /** 工具卡片按运行记录授权，面板请求按主会话绑定授权。 */
 export class ChainsController extends TypertRemoteService {
   private readonly lifetime = new AbortController()
-  private readonly canvas: Pick<CanvasService, 'canvasForSession' | 'get'>
+  private readonly canvas: Pick<CanvasService, 'canvasForSession' | 'get' | 'projectForSession'>
 
   constructor(ctx: Context) {
     super(ctx, 'chainsRemote', { namespace: 'chains' })
@@ -128,9 +128,11 @@ export class ChainsController extends TypertRemoteService {
   /** @returns 经当前绑定复核的运行快照。 */
   @Remote
   get(sessionId: SessionId, runId: ChainRunId): ChainRun {
-    const { scope } = this.binding(sessionId)
+    this.requireOwner(sessionId)
     if (!runIdSchema.safeParse(runId).success) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
     const run = this.ctx.chains.get(runId)
+    const project = run.application === 'playbook' && this.canvas.projectForSession?.(sessionId)
+    const scope: ChainScope = project ? { kind: 'project', id: project } : this.binding(sessionId).scope
     if (!sameScope(scope, run.scope)) throw new ChainError('HUA_CHAIN_FORBIDDEN')
     return run
   }

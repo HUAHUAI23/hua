@@ -46,6 +46,7 @@
     "@deepseek-ai/dsh-client-ui-slots": "workspace:^",
     "@hua/contracts": "workspace:~",
     "@hua/ui-canvas": "workspace:~",
+    "@hua/ui-layout": "workspace:~",
     "@testing-library/react": "^16.3.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

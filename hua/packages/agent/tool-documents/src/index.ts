@@ -15,7 +15,7 @@ export const inject = ['huaTools', 'documents', 'canvasSelection', 'canvas', 'st
 
 const scope = {
   type: 'object', additionalProperties: false,
-  description: '文档所属项目或独立画布及其 UUIDv7。省略时使用当前会话的操作画布或所属项目。',
+  description: '文档所属工作区的项目范围和 UUIDv7。省略时使用会话所在工作区。',
   properties: {
     kind: { type: 'string', required: true, enum: ['project', 'canvas'] },
     id: { type: 'string', required: true },
@@ -323,7 +323,7 @@ export function apply(ctx: Context): void {
 
   ctx.huaTools.register(defineHuaTool({
     name: 'doc_create',
-    description: '需要新文档时，提供类型、标题和全文，默认使用当前画布或项目，创建第 1 版并返回文档 ID。免费写入草稿。',
+    description: '需要新文档时，提供类型、标题和全文，默认使用会话所在工作区，创建第 1 版并返回文档 ID。免费写入草稿。',
     parameters: createParameters,
     hua: { sideEffect: 'draft', kind: 'instant', produces: ['document'] },
     output: changeOutput,

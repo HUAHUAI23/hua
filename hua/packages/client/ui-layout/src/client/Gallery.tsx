@@ -1,9 +1,9 @@
 /** Home gallery, with one preview request per visible canvas. */
-import { type ChangeEvent, type MouseEvent, useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactNode, type ChangeEvent, type MouseEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { IconEllipsisOutlineRegular, IconPlusOutlineRegular, Menu, IconSearchOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { Button, ConfirmDeleteDialog, Field, FormDialog, TextInput } from '@hua/ui-kit/client'
 import type { CanvasManagement, CanvasMeta } from '@hua/canvas/types'
-import type { CanvasPreview } from '@hua/canvas-yjs/types'
+import type { CanvasListValue, CanvasPreview } from '@hua/canvas-yjs/types'
 import type { CanvasPanelInjected } from './panel.tsx'
 import type { CanvasLocaleKey } from './locales.ts'
 import css from './panel.module.css'
@@ -11,6 +11,8 @@ import css from './panel.module.css'
 type Translate = (key: CanvasLocaleKey) => string
 type Action = CanvasManagement['action']
 interface GalleryProps {
+  readonly children?: ReactNode
+  readonly workspaces?: CanvasListValue['workspaces']
   readonly items: readonly CanvasMeta[]
   readonly actions: Pick<CanvasPanelInjected, 'previewCanvas' | 'manageCanvas'>
   readonly t: Translate
@@ -52,7 +54,7 @@ function Preview({ data }: { readonly data: CanvasPreview | null | undefined }) 
   </span>
 }
 
-function CanvasCard({ item, actions, t, open, reload }: Pick<GalleryProps, 'actions' | 't' | 'open' | 'reload'> & { item: CanvasMeta }) {
+function CanvasCard({ item, workspaces, actions, t, open, reload }: Pick<GalleryProps, 'workspaces' | 'actions' | 't' | 'open' | 'reload'> & { item: CanvasMeta }) {
   const ref = useRef<HTMLLIElement>(null)
   const [data, setData] = useState<CanvasPreview | null>()
   const [menu, setMenu] = useState(false)
@@ -105,11 +107,13 @@ function CanvasCard({ item, actions, t, open, reload }: Pick<GalleryProps, 'acti
   const show = useCallback(() => { open(item) }, [item, open])
   const date = new Date(item.updatedAt)
   const dialog = { t, onClose: closeDialog, busy, error: error ? t('manageError') : undefined }
+  const workspace = workspaces?.find(entry => entry.projectId === item.projectId)?.title
   return <li ref={ref} className={css.tile}>
     <Button variant="ghost" className={css.canvasCard} onClick={show} title={item.title}>
       <Preview data={data} />
       <span className={css.details}>
         <strong>{item.title}</strong>
+        {workspace && <span>{workspace === 'default-workspace' ? t('defaultWorkspace') : workspace}</span>}
         <span>{data ? String(data.count) + t('nodes') : data === null ? t('noPreview') : '…'}</span>
         <time dateTime={date.toISOString()}>{t('updated')}{date.toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })}</time>
       </span>
@@ -135,7 +139,7 @@ function CanvasCard({ item, actions, t, open, reload }: Pick<GalleryProps, 'acti
  * @param props - Current list and navigation actions.
  * @returns A searchable, responsive card grid.
  */
-export function CanvasGallery({ items, t, actions, open, create, reload, ready }: GalleryProps) {
+export function CanvasGallery({ children, workspaces, items, t, actions, open, create, reload, ready }: GalleryProps) {
   const [query, setQuery] = useState('')
   const search = useCallback((event: ChangeEvent<HTMLInputElement>) => { setQuery(event.currentTarget.value) }, [])
   const start = useCallback((event: MouseEvent<HTMLButtonElement>) => {
@@ -148,6 +152,7 @@ export function CanvasGallery({ items, t, actions, open, create, reload, ready }
   return <>
     <header className={css.homeHeader}>
       <h1>{t('home')}</h1>
+      {children}
       {items.length > 0 && <div className={css.homeActions}>
         <label className={css.search}>
           <IconSearchOutlineRegular size={16} aria-hidden="true" />
@@ -160,7 +165,7 @@ export function CanvasGallery({ items, t, actions, open, create, reload, ready }
     </header>
     {ready && !visible.length && <p className={css.hint}>{t(items.length ? 'noMatches' : 'empty')}</p>}
     <ul className={css.canvasList}>
-      {visible.map(item => <CanvasCard key={item.id} item={item} actions={actions} t={t} open={open} reload={reload} />)}
+      {visible.map(item => <CanvasCard workspaces={workspaces} key={item.id} item={item} actions={actions} t={t} open={open} reload={reload} />)}
       <li className={css.tile}>
         <Button variant="ghost" className={css.newCanvas} onClick={blank} disabled={!ready}>
           <IconPlusOutlineRegular size={24} />{t('newCanvas')}

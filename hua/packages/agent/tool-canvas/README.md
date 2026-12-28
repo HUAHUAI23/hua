@@ -8,7 +8,7 @@
 
 | 工具 | 副作用 | 对应的 `CanvasOp` | 说明 |
 |---|---|---|---|
-| `list_canvases` | `read` | — | 列出可用画布与当前项，不创建画布。 |
+| `list_canvases` | `read` | — | 默认列出会话工作区中的画布与当前项，传 `all: true` 可查看全部工作区的画布。列举不会创建画布。 |
 | `create_canvas` | `draft` | — | 新建画布并选中。 |
 | `open_canvas` | `draft` | — | 仅切换当前会话的操作目标，不导航或改绑主会话。 |
 | `undo_edit` | `draft` | `undoAgentCall` | 用原始写入序号撤销当前会话的调用。 |

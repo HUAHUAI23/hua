@@ -6,7 +6,7 @@ import { expect, test } from 'playwright/test'
 import { withApp } from './fixtures.ts'
 import { MOCK_PNG_BASE64 } from './fixtures/three-shot-media.ts'
 
-test('从空资产页新建画布，写入失败后保留表单，恢复丢失的图片后原地重试', async () => {
+test('在空工作区新建资产，写入失败后保留表单，恢复丢失的图片后原地重试', async () => {
   await withApp(async ({ page, home, resizeWindow }) => {
     const button = (name: string) => page.getByRole('button', { name, exact: true })
     const shot = async (name: string) => {
@@ -21,7 +21,7 @@ test('从空资产页新建画布，写入失败后保留表单，恢复丢失�
     await page.keyboard.press('Escape')
     await button('资产').click()
     const board = page.getByTestId('hua-assets-board')
-    await expect(button('新建画布')).toBeEnabled()
+    await expect(button('新建资产')).toBeEnabled()
     await expect(board).not.toContainText('作用域')
     await shot('assets')
     await button('设置').click()
@@ -36,8 +36,7 @@ test('从空资产页新建画布，写入失败后保留表单，恢复丢失�
     await button('浅色').click()
     await page.keyboard.press('Escape')
     await resizeWindow(1440, 900)
-    await button('新建画布').click()
-    await expect(board.getByRole('combobox', { name: '画布' })).toContainText('未命名画布 1')
+    await expect(board.getByRole('combobox', { name: '工作区' })).toContainText('默认工作区')
     await button('新建资产').click()
     const name = page.getByPlaceholder(/输入清晰/u)
     await name.fill('山茶花')

@@ -6,7 +6,7 @@
 import { createServer } from 'node:http'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { newConnectionId, newProjectId } from '../packages/foundation/ids/lib/index.js'
+import { newConnectionId } from '../packages/foundation/ids/lib/index.js'
 import { createGenerationRouteResolver } from '../packages/generation/generation-route/lib/index.js'
 import { GenerationError } from '../packages/generation/generation/lib/index.js'
 import { createCaller as createOpenAICaller } from '../packages/generation/generation-openai-images/lib/types/caller.js'
@@ -431,7 +431,7 @@ export function apply(ctx) {
           return
         }
         if (request.headers.authorization === `Bearer ${value}` && request.method === 'POST' && request.url === '/prepare-episode') {
-          const { canvasId = ctx.canvas.create({ title: '分集项目', projectId: newProjectId() }).id } = await readJsonBody(request)
+          const { canvasId = ctx.canvas.create({ title: '分集项目' }).id } = await readJsonBody(request)
           const episode = prepareEpisode(ctx, canvasId)
           response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(episode))
           return
