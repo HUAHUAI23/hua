@@ -92,7 +92,7 @@ export function MaterialEntries(props: Omit<MaterialsProps, 'onClose'>) {
     {assets.isError && <Button title={t('materialsError')} aria-label={`${t('materialsError')} · ${t('retry')}`} onClick={retry}>{t('retry')}</Button>}
     {panel === 'creativeNotes' ? <CreativeNotesDialog key={view.id} {...props} onClose={onClose} />
       : panel === 'materials' ? <MaterialsDialog {...props} onClose={onClose} /> : panel ? (
-      <Dialog title={t(panel)} onClose={onClose} t={t}>
+      <Dialog size="lg" title={t(panel)} onClose={onClose} t={t}>
         {panel === 'episodeStructure' ? (
           <ol className={styles.episodeList}>
             {view.episodes.map(item => <EpisodeRow key={item.episode} item={item} stages={episodic}
@@ -419,7 +419,7 @@ function CreativeNotesDialog({ view, actions, locked, reload, onClose, t }: Mate
     setText(event.target.value)
     if (event.target.value.trim() === latest) setConflict(false)
   })
-  return <Dialog title={t('creativeNotes')} description={t('notesHint')} t={t} testId="creative-notes"
+  return <Dialog size="lg" title={t('creativeNotes')} description={t('notesHint')} t={t} testId="creative-notes"
     onClose={close} busy={busy} dirty={dirty && (!!error || locked || conflict)}
     footer={<>
       <span className={styles.muted} role="status">

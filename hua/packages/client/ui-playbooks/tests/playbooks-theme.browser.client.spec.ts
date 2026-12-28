@@ -383,18 +383,23 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
         expect(libraryText).not.toContain('只读')
         await page.click('button[aria-label="查看短剧创作"]')
         await page.waitForSelector('[data-testid="method-snapshot-detail"]')
+        expect(await page.evaluate(() => document.querySelector('nav button[aria-current="step"]')?.textContent)).toContain('创意诊断与受众共鸣')
+        expect(await page.evaluate(() => document.querySelector('[data-testid="method-snapshot-detail"]')?.textContent)).toContain('最后产出：分集正文')
+        await page.click('[data-testid="method-snapshot-detail"] nav button:has-text("分集细纲") >> nth=0')
+        await page.waitForSelector('text=每次写 5 集，参考前 3 集')
+        await page.click('[data-testid="method-snapshot-detail"] nav button:has-text("创意诊断与受众共鸣")')
         await page.click('[data-testid="method-snapshot-detail"] button:text-is("完整预览")')
         const previewText = () => page.evaluate(() => [...document.querySelectorAll('[data-testid="method-snapshot-detail"] pre')].map(el => el.textContent).join('\n'))
         const firstPreview = await previewText()
         expect(firstPreview).toBeTruthy()
-        await page.click('[data-testid="method-snapshot-detail"] button[aria-haspopup="menu"]')
-        await page.click('[role="menuitem"]:visible >> nth=1')
+        await page.click('[data-testid="method-snapshot-detail"] nav button:has-text("故事原型与叙事驱动")')
         expect(await previewText()).toBeTruthy()
         expect(await previewText()).not.toBe(firstPreview)
         await page.click('[data-testid="method-snapshot-detail"] button:has-text("编辑")')
-        const row = '[role="dialog"] [data-stage]:visible [data-step]'
+        const row = '[data-stage]:not([hidden]) [data-step]:not([hidden])'
         await page.waitForSelector(row)
-        expect(await page.evaluate(() => document.querySelectorAll('[data-step][open], [role="dialog"] select').length)).toBe(0)
+        expect(await page.evaluate(() => document.querySelector('nav button[aria-current="step"]')?.textContent)).toContain('故事原型与叙事驱动')
+        expect(await page.evaluate(() => document.querySelectorAll('[data-step] details[open], [role="dialog"] select').length)).toBe(0)
         for (const width of [1440, 1100]) {
           await page.setViewportSize({ width, height: 900 })
           const capture = async (state: string) => {
@@ -407,19 +412,19 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
           }
           await page.evaluate(() => { document.querySelector('[data-stage]:not([hidden])')?.parentElement?.scrollTo(0, 0) })
           await capture('collapsed')
-          const toggle = row + ' >> nth=1 >> summary'
+          const toggle = row + ' summary:has-text("给助手的说明")'
           await page.click(toggle)
-          await page.waitForSelector('[data-step][open] textarea')
+          await page.waitForSelector(row + ' textarea')
           await capture('expanded')
-          await page.evaluate(() => { document.querySelector('[data-step][open] [role="group"]')?.scrollIntoView({ block: 'center' }) })
-          await page.waitForSelector('[data-step][open] button:has-text("跟随作品")')
+          await page.evaluate(() => { document.querySelector('[data-stage]:not([hidden]) [data-step]:not([hidden]) [role="group"]')?.scrollIntoView({ block: 'center' }) })
+          await page.waitForSelector(row + ' button:has-text("跟随作品")')
           await capture('model')
           for (const [label, state] of [['选择', 'references'], ['添加模块', 'modules']] as const) {
-            await page.click(`[data-step][open] button:text-is("${label}")`)
-            await page.waitForSelector('[data-step][open] input[type="search"]')
-            await page.evaluate(() => { document.querySelector('[data-step][open] input[type="search"]')?.scrollIntoView({ block: 'center' }) })
+            await page.click(`${row} button:text-is("${label}")`)
+            await page.waitForSelector(row + ' input[type="search"]')
+            await page.evaluate(() => { document.querySelector('[data-stage]:not([hidden]) [data-step]:not([hidden]) input[type="search"]')?.scrollIntoView({ block: 'center' }) })
             await capture(state)
-            await page.click('[data-step][open] button:text-is("收起")')
+            await page.click('[data-stage]:not([hidden]) [data-step]:not([hidden]) button:text-is("收起")')
           }
           await page.click(toggle)
         }
@@ -441,30 +446,27 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
           }
           await page.click('button:text-is("返回模块库")')
           await page.click('[role="dialog"] nav button[draggable] >> nth=0')
-          await page.click(row + ' >> nth=0 >> summary')
-          await page.click(row + '[open] button:text-is("预览")')
-          await page.waitForSelector('[data-step][open] summary:has-text("受众心理画像分类器")')
-          await page.evaluate(() => { document.querySelector('[data-step][open]')?.scrollIntoView({ block: 'start' }) })
+          await page.click(row + ' button:text-is("预览")')
+          await page.waitForSelector(row + ' summary:has-text("受众心理画像分类器")')
+          await page.evaluate(() => { document.querySelector('[data-stage]:not([hidden]) [data-step]:not([hidden])')?.scrollIntoView({ block: 'start' }) })
           expect(await page.evaluate(() => {
-            const name = document.querySelector('[data-step][open] button[title="受众心理画像分类器"]')
+            const name = document.querySelector('[data-stage]:not([hidden]) [data-step]:not([hidden]) button[title="受众心理画像分类器"]')
             return name && name.clientWidth > 0 && name.scrollWidth <= name.clientWidth
           })).toBe(true)
           if (process.env.MODULE_SCREENSHOTS) {
             await page.screenshot({ path: resolve(process.env.MODULE_SCREENSHOTS, `preview-${width}-${theme}.png`) })
           }
-          const rules = '[data-step][open] details:has(> summary:has-text("系统规则"))'
+          const rules = row + ' details:has(> summary:has-text("系统规则"))'
           await page.click(rules + ' > summary')
           await page.waitForSelector(rules + '[open] pre')
           await page.click(rules + ' > summary')
-          await page.click(row + '[open] button:text-is("预览")')
-          await page.click(row + ' >> nth=0 >> summary')
+          await page.click(row + ' button:text-is("预览")')
           await page.click('[role="dialog"] nav button:has-text("模块库")')
         }
-        await page.click('nav button:has-text("分集正文")')
-        await page.click(row + ' >> nth=0 >> summary')
-        await page.click('[data-stage]:visible [data-step][open] button[aria-label^="集数范围"]')
+        await page.click('nav button:has-text("分集正文") >> nth=0')
+        await page.click(row + ' button[aria-label^="集数范围"]')
         await page.click('[role="menuitem"]:has-text("后续集交付稿 (2)")')
-        await page.waitForSelector('[data-step][open] button[aria-label^="集数范围"][data-value="2"]')
+        await page.waitForSelector(row + ' button[aria-label^="集数范围"][data-value="2"]')
         await page.click('[data-stage]:visible button:text-is("添加步骤")')
         await page.click('[role="dialog"] button:text-is("改写")')
         await page.click('[role="dialog"] button:has-text("请选择之前的稿件")')

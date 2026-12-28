@@ -239,7 +239,7 @@ describe.skipIf(!chromium)('migrated dialogs in a browser', () => {
         expect(box.bottom, at).toBeLessThanOrEqual(height)
         expect(box.left, at).toBeGreaterThanOrEqual(24)
         expect(box.right, at).toBeLessThanOrEqual(width - 24)
-        expect(box.right - box.left, at).toBe(Math.min(width - 48, scene === 'staleness' ? 960 : 640))
+        expect(box.right - box.left, at).toBe(Math.min(width - 48, scene === 'staleness' || scene === 'presets' ? 960 : 640))
         expect(box.footerTop, at).toBeGreaterThan(box.top)
         expect(box.footerBottom, at).toBeLessThanOrEqual(box.bottom)
         expect(box.pageScrolls, at).toBe(false)

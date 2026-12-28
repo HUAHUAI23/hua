@@ -120,7 +120,7 @@ function EpisodeRange({ context, index, source, onChange, t }: RangeProps) {
 interface ModuleProps {
   step: StepDefinition
   modules: readonly MethodModule[]
-  change: (fields: Partial<StepDefinition>) => void
+  change?: (fields: Partial<StepDefinition>) => void
   t: TranslateFn
 }
 
@@ -129,10 +129,11 @@ export function StepModules({ step, modules, change, t }: ModuleProps) {
   const [opened, setOpened] = useState<string>()
   const selected = [...step.modules ?? [], ...step.mayActivate ?? []]
   const items = modules.filter(item => !selected.includes(item.key)).map(item => ({
-    name: item.name, id: item.key, toggle: () => { change(participation(step, item.key, 'modules')) },
+    name: item.name, id: item.key, toggle: () => { change?.(participation(step, item.key, 'modules')) },
   }))
   return <section className={styles.materials} aria-label={t('stepModules')}>
-    <Picker label={t('stepModules')} action={t('moduleChoice')} search={t('searchModules')} items={items} t={t} />
+    {change ? <Picker label={t('stepModules')} action={t('moduleChoice')} search={t('searchModules')} items={items} t={t} />
+      : <h3>{t('stepModules')}</h3>}
     {!selected.length ? <small>{t('emptyModules')}</small> : <div className={styles.moduleRows}>
       {selected.map(key => {
         const item = modules.find(module => module.key === key)
@@ -143,14 +144,16 @@ export function StepModules({ step, modules, change, t }: ModuleProps) {
             <IconLayersOutlineRegular size={14} />
             <button type="button" aria-expanded={opened === key} disabled={!item} title={name}
               onClick={() => { setOpened(opened === key ? undefined : key) }}>{name}</button>
-            <div className={styles.segment}>
-              {(['modules', 'mayActivate'] as const).map(mode => <button type="button" key={mode}
-                aria-pressed={!!step[mode]?.includes(key)} onClick={() => { change(participation(step, key, mode)) }}>
-                {t(mode === 'modules' ? 'fixedModule' : 'optionalModule')}
-              </button>)}
-            </div>
-            <button type="button" aria-label={label} title={label}
-              onClick={() => { change(participation(step, key, 'off')) }}><IconCloseOutlineRegular size={14} /></button>
+            {change ? <>
+              <div className={styles.segment}>
+                {(['modules', 'mayActivate'] as const).map(mode => <button type="button" key={mode}
+                  aria-pressed={!!step[mode]?.includes(key)} onClick={() => { change(participation(step, key, mode)) }}>
+                  {t(mode === 'modules' ? 'fixedModule' : 'optionalModule')}
+                </button>)}
+              </div>
+              <button type="button" aria-label={label} title={label}
+                onClick={() => { change(participation(step, key, 'off')) }}><IconCloseOutlineRegular size={14} /></button>
+            </> : <small>{t(!item?.isEnabled ? 'kitModuleOff' : step.modules?.includes(key) ? 'fixedModule' : 'optionalModule')}</small>}
           </div>
           {opened === key && <p>{item?.body}</p>}
         </div>
