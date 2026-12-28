@@ -4,7 +4,10 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@hua/canvas'
-import type {} from '@hua/media-store'
+import { ProjectIdSchema } from '@hua/contracts'
+import type {} from '@hua/gen-tasks'
+import { MediaError } from '@hua/media-store'
+import type { MediaFilter, MediaPage } from '@hua/media-store/library-types'
 import {
   AssetError,
   AssetActions,
@@ -108,6 +111,36 @@ export class AssetActionsRemote extends TypertRemoteService {
     })
   }
 
+  /** Read local originals without changing the scope of story references. */
+  @Remote('listMedia')
+  listMedia(filter: MediaFilter): MediaPage {
+    return this.ctx.mediaStore.list(filter, this.ctx.get('genTasks'))
+  }
+
+  private async uploadOriginal(request: Request, params: URLSearchParams): Promise<Response> {
+    const name = params.get('filename')?.trim()
+    const project = ProjectIdSchema.safeParse(params.get('projectId'))
+    if (!request.body || !name || name.length > 255 || /[/\\]/u.test(name)
+      || !project.success || !this.ctx.canvas.workspaces?.().some(item => item.projectId === project.data)) {
+      return jsonError(400, 'HUA_ASSET_INVALID_INPUT', 'Choose a file and an existing workspace.')
+    }
+    const mime = parseContentType(request.headers.get('content-type'))
+    if (!/^(image|video|audio)\//u.test(mime)) return jsonError(415, 'HUA_ASSET_MEDIA_INVALID', 'Unsupported media type.')
+    try {
+      const media = await this.ctx.mediaStore.importStream(NodeReadableStream.from(request.body), {
+        purpose: 'upload', mimeHint: mime, signal: request.signal,
+        owner: { kind: 'library_upload', id: project.data, role: name },
+        onCommit(object) {
+          if (!/^(image|video|audio)\//u.test(object.mime)) throw new MediaError('HUA_MEDIA_UNSUPPORTED_TYPE')
+        },
+      })
+      return Response.json({ id: media.id })
+    } catch (error) {
+      if (!(error instanceof MediaError)) throw error
+      return jsonError(error.code === 'HUA_MEDIA_TOO_LARGE' ? 413 : 400, 'HUA_ASSET_MEDIA_INVALID', error.code)
+    }
+  }
+
   /**
    * Handle an authenticated streaming binary POST upload on {@link ASSET_IMAGE_UPLOAD_PATH}.
    * Validates MIME type and enforces {@link MAX_ASSET_IMAGE_UPLOAD_BYTES} before and during streaming.
@@ -120,6 +153,7 @@ export class AssetActionsRemote extends TypertRemoteService {
     }
 
     const url = new URL(request.url)
+    if (url.searchParams.has('filename')) return this.uploadOriginal(request, url.searchParams)
     const variantIdParam = url.searchParams.get('variantId')?.trim()
     if (!variantIdParam) {
       return jsonError(400, 'HUA_ASSET_INVALID_INPUT', 'Missing required variantId query parameter.')

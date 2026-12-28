@@ -561,6 +561,7 @@
       "@hua/gen-tasks/migrations": ["./hua/packages/generation/gen-tasks/src/schema.ts"],
       "@hua/hua-base/migrations": ["./hua/bundle/hua-base/src/migrations.ts"],
       "@hua/knowledge/migrations": ["./hua/packages/agent/knowledge/src/migrations.ts"],
+      "@hua/media-store/library-types": ["./hua/packages/media/media-store/src/library-types.ts"],
       "@hua/media-store/migrations": ["./hua/packages/media/media-store/src/schema.ts"],
       "@hua/playbooks/migrations": ["./hua/packages/content/playbooks/src/migrations.ts"],
       "@hua/prompt-packs/migrations": ["./hua/packages/content/prompt-packs/src/migrations.ts"],

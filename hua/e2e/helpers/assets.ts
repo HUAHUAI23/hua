@@ -1,7 +1,5 @@
 import { expect, type Locator, type Page } from 'playwright/test'
 
-const ASSETS_SIDEBAR_PATTERN = /^(Assets|资产)$/
-
 /**
  * Fill the open canvas asset dialog and select the scene category.
  * @param page - Active Electron renderer page.
@@ -19,12 +17,12 @@ export async function fillSceneAssetDialog(page: Page, name: string): Promise<Lo
 }
 
 /**
- * Open the Story Assets board from the left sidebar and wait for it to render.
+ * Open the Story Assets drawer on the current canvas and wait for it to render.
  * @param page - Active Electron renderer page.
  * @returns Locator for the visible Story Assets board.
  */
 export async function openAssetsBoard(page: Page): Promise<Locator> {
-  await page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ }).getByRole('button', { name: ASSETS_SIDEBAR_PATTERN }).click()
+  await page.getByRole('button', { name: /^(Characters and scenes|角色与场景)$/ }).click()
   const board = page.getByTestId('hua-assets-board')
   await expect(board).toBeVisible()
   return board
@@ -39,7 +37,6 @@ export async function openAssetsBoard(page: Page): Promise<Locator> {
 export async function expectAssetVisible(page: Page, nameOrRef: string | RegExp): Promise<Locator> {
   const board = page.getByTestId('hua-assets-board')
   await expect(board).toBeVisible()
-  // The reference badge now contains the name too. Only the exact title opens the asset.
   const item = board.getByTestId(/^hua-asset-card-/).getByText(nameOrRef, { exact: true })
   await expect(item).toBeVisible()
   return item

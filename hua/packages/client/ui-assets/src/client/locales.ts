@@ -3,6 +3,15 @@ import { kitEn, kitZh } from '@hua/ui-kit/client'
 /** English dictionary for the Hua story assets board (sentence case). */
 export const en = {
   ...kitEn,
+  librarySearch: 'Search assets', libraryUpload: 'Upload', libraryAll: 'All',
+  image: 'Images', video: 'Videos', audio: 'Audio', movie: 'Final cuts',
+  librarySource: 'Source', librarySources: 'All sources', generated: 'Generated', upload: 'Uploaded',
+  libraryWorkspaces: 'All workspaces', libraryCanvas: 'Canvas', libraryCanvases: 'All canvases',
+  libraryEmpty: 'No assets yet', libraryHint: 'Upload an image, video, or audio file. Generated media and story assets will also appear here.',
+  libraryReset: 'Clear filters', libraryLoad: 'Load more', libraryError: 'Could not load assets.',
+  libraryFailed: 'Could not upload {name}. Check the file and try again.',
+  libraryDownload: 'Download', libraryUnavailable: 'Preview unavailable', libraryNoCanvas: 'No canvas in this workspace',
+  libraryToday: 'Today', libraryType: 'Asset type', libraryUploading: 'Uploading…',
   drawerTitle: 'Characters and scenes',
   drawerClose: 'Close drawer',
   drawerNew: 'New',
@@ -153,6 +162,15 @@ export type AssetsLocaleKey = keyof typeof en
 /** Chinese dictionary for the Hua story assets board. */
 export const zh: Record<AssetsLocaleKey, string> = {
   ...kitZh,
+  librarySearch: '搜索资产', libraryUpload: '上传', libraryAll: '全部',
+  image: '图片', video: '视频', audio: '音频', movie: '成片',
+  librarySource: '来源', librarySources: '全部来源', generated: '生成', upload: '上传',
+  libraryWorkspaces: '全部工作区', libraryCanvas: '所属画布', libraryCanvases: '全部画布',
+  libraryEmpty: '还没有资产', libraryHint: '上传图片、视频或音频。生成的素材、成片和各工作区的角色、场景与道具也会出现在这里。',
+  libraryReset: '清除筛选', libraryLoad: '加载更多', libraryError: '无法加载资产',
+  libraryFailed: '未能上传「{name}」，请检查文件后重试',
+  libraryDownload: '下载', libraryUnavailable: '无法预览', libraryNoCanvas: '该工作区还没有画布',
+  libraryToday: '今天', libraryType: '资产类型', libraryUploading: '上传中…',
   drawerTitle: '角色与场景',
   drawerClose: '关闭抽屉',
   drawerNew: '新建',

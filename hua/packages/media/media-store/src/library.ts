@@ -1,38 +1,12 @@
 /** Read local originals by creation time. Owner services resolve their own project and task records. */
 import { CanvasIdSchema, GenTaskIdSchema, MediaObjectIdSchema, ProjectIdSchema } from '@hua/contracts'
 import type { SqliteSession } from '@hua/db'
-import type { CanvasId, GenTaskId, MediaObjectId, ProjectId } from '@hua/ids'
+import type { CanvasId, GenTaskId, ProjectId } from '@hua/ids'
 import { z } from 'zod'
 import type { MediaOwnerScope } from './types.ts'
 
-export interface MediaFilter {
-  readonly kind?: 'image' | 'video' | 'audio' | 'movie'
-  readonly source?: 'generated' | 'upload'
-  readonly projectId?: ProjectId
-  readonly canvasId?: CanvasId
-  readonly search?: string
-  readonly cursor?: string
-  readonly limit?: number
-}
-
-export interface LibraryMedia {
-  readonly id: MediaObjectId
-  readonly kind: 'image' | 'video' | 'audio' | 'movie'
-  readonly source: 'generated' | 'upload'
-  readonly title: string
-  readonly mime: string
-  readonly createdAt: number
-  readonly width: number | null
-  readonly height: number | null
-  readonly durationMs: number | null
-  readonly projectIds: ProjectId[]
-  readonly canvasIds: CanvasId[]
-}
-
-export interface MediaPage {
-  readonly items: LibraryMedia[]
-  readonly next?: string
-}
+import type { LibraryMedia, MediaFilter, MediaPage } from './library-types.ts'
+export type { LibraryMedia, MediaFilter, MediaPage } from './library-types.ts'
 
 /** Narrow read access avoids depending on the generation plugin that consumes this store. */
 export interface MediaTasks {
@@ -72,7 +46,7 @@ function describe(db: SqliteSession, row: z.output<typeof rowSchema>, filter: z.
     const kind = String(owner.owner_kind)
     const id = String(owner.owner_id)
     const role = String(owner.role)
-    if (role === 'input') continue
+    if (role === 'input' && (kind === 'task' || kind === 'compose_job')) continue
     const project = scopes.get(kind)?.(id, role)
     if (filter.projectId && project !== filter.projectId) continue
     if (project) projectIds.add(project)

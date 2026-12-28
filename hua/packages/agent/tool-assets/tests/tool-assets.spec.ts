@@ -45,7 +45,7 @@ async function setup(scope: AssetScope = { kind: 'canvas', id: newCanvasId() }, 
     fingerprint: vi.fn(), describeChanges: vi.fn(),
   } satisfies CanvasService
   const storyAssets = createFakeStoryAssets()
-  const listMedia = vi.fn(() => ({ items: [] }))
+  const listMedia = vi.fn<MediaStoreHost['list']>(() => ({ items: [] }))
   const getMedia = vi.fn<MediaStoreHost['get']>()
   ctx.provide('mediaStore', {
     list: listMedia, get: getMedia, importFile: vi.fn(), importStream: vi.fn(), importUrl: vi.fn(), open: vi.fn(),
@@ -94,6 +94,24 @@ describe('story asset tools', () => {
     expect(detail.isError).toBe(false)
     expect(detail.value).not.toHaveProperty('asset')
     expect(canvas.create).not.toHaveBeenCalled()
+  })
+
+  it('returns media IDs and a continuation without exposing story references or workspace IDs', async () => {
+    const projectId = newProjectId()
+    const { invoke, listMedia } = await setup({ kind: 'project', id: projectId })
+    const mediaId = newMediaObjectId()
+    listMedia.mockReturnValueOnce({
+      items: [{ id: mediaId, title: 'Harbor.mp4', mime: 'video/mp4', source: 'upload', kind: 'video',
+        width: 1920, height: 1080, durationMs: 2200, createdAt: 1, projectIds: [projectId], canvasIds: [] }],
+      next: '1:' + mediaId,
+    })
+    const result = await invoke('asset_list', { type: 'media' })
+    expect(result).toMatchObject({ isError: false, value: {
+      media: [{ mediaId, title: 'Harbor.mp4', kind: 'video', source: 'upload' }], next: '1:' + mediaId,
+    } })
+    expect(result.value).not.toHaveProperty('assets')
+    expect(JSON.stringify(result.value)).not.toContain(projectId)
+    expect(JSON.stringify(result.content)).toContain(mediaId)
   })
 
   it('resolves the same role name in the session workspace before any canvas exists', async () => {

@@ -83,11 +83,12 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
         const linLanItem = await app.expectAssetVisible('林岚')
         const harborItem = await app.expectAssetVisible('雨夜老港口')
         await expectAssetDetailHasLoadedImage(assetsBoard, linLanItem)
+        await assetsBoard.getByRole('button', { name: /^(Back to list|返回列表)$/ }).click()
         await expectAssetDetailHasLoadedImage(assetsBoard, harborItem)
         await app.page.screenshot({ path: test.info().outputPath('three-shot-step3-assets.png') })
 
         // ── 步骤 4：Agent 撰写分镜文档 + Plate 编辑器人工修改保存 ──
-        await returnToCanvas(app.page)
+        await assetsBoard.getByRole('button', { name: /^(Close drawer|关闭抽屉)$/ }).click()
         await sendFollowUp(app.page, THREE_SHOT_PROMPTS.writeStoryboard)
         await expect(app.page.getByText(/已创建分镜文档「雨夜老港口三镜头分镜」/)).toBeVisible()
 
