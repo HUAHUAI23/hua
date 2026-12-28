@@ -1,5 +1,7 @@
 /** The installed CLI uses the shared pnpm distribution with Electron's package-operation environment. */
 
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { runCli } from '@deepseek-ai/dsh/lib/bin.js'
@@ -30,6 +32,29 @@ it.each(['system-bin', undefined])('dispatches with bundled pnpm when PATH is %s
       },
     },
   })
+})
+
+it.each([true, false])('gives hua-run the packaged FFmpeg identity when its manifest exists: %s', async (present) => {
+  const resources = await mkdtemp(join(tmpdir(), 'hua-cli-ffmpeg-'))
+  try {
+    const root = join(resources, 'ffmpeg', `${process.platform}-${process.arch}`)
+    if (present) {
+      await mkdir(root, { recursive: true })
+      await writeFile(join(root, 'manifest.json'), JSON.stringify({ version: '7.1', ffmpegSha256: 'a', ffprobeSha256: 'b' }))
+    }
+    const names = ['HUA_FFMPEG_ROOT', 'HUA_FFMPEG_VERSION', 'HUA_FFMPEG_SHA256', 'HUA_FFPROBE_SHA256'] as const
+    for (const name of names) vi.stubEnv(name, 'inherited')
+    const { argv } = process
+    process.argv = [...argv.slice(0, 2), 'hua-run', 'task']
+    try {
+      await runDesktopCli(join(resources, 'runtime'))
+    } finally {
+      process.argv = argv
+    }
+    expect(names.map(name => process.env[name])).toEqual(present ? [root, '7.1', 'a', 'b'] : [root, '', '', ''])
+  } finally {
+    await rm(resources, { recursive: true, force: true })
+  }
 })
 
 it('locates the archive of an ASAR-contained runtime and leaves a prepared runtime without one', () => {

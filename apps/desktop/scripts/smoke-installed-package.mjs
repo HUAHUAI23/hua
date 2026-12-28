@@ -167,6 +167,7 @@ async function verifyHuaBundle(archivePath) {
     }
   }
   await visit('@hua/hua-base')
+  await visit('@hua/hua-run')
   console.log(
     `desktop acceptance: final application archive contains ${String(visited.size)} Hua runtime packages and ${String(verifiedFiles)} declared runtime files`,
   )

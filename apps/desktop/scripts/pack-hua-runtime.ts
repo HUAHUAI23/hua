@@ -1,4 +1,4 @@
-/** Pack the @hua workspace packages reachable from the Desktop Hua bundle. */
+/** Pack the @hua workspace packages reachable from the Desktop and command-line Hua bundles. */
 
 import { globSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -10,7 +10,7 @@ import { tarballName, type ReleaseMember } from '../../../scripts/release/famili
 import { tarballFiles } from '../../../scripts/release/tarball.ts'
 
 const REPOSITORY_ROOT = resolve(import.meta.dirname, '..', '..', '..')
-const ROOT_PACKAGE = '@hua/hua-base'
+const ROOT_PACKAGES = ['@hua/hua-base', '@hua/hua-run'] as const
 const DEPENDENCY_SECTIONS = ['dependencies', 'peerDependencies', 'optionalDependencies'] as const
 
 function packageMembers(root: string): Map<string, ReleaseMember> {
@@ -87,7 +87,7 @@ export function assertPackedRuntimeFiles(
 }
 
 /**
- * Select the workspace package closure needed by the Hua bundle.
+ * Select the workspace package closure needed by the Hua bundles.
  * @param root - Repository root directory.
  * @returns Sorted Hua runtime package descriptors.
  */
@@ -112,7 +112,7 @@ export function selectHuaRuntimePackages(root: string): ReleaseMember[] {
       }
     }
   }
-  visit(ROOT_PACKAGE)
+  for (const name of ROOT_PACKAGES) visit(name)
   return [...selected.values()].sort((left, right) => left.name.localeCompare(right.name))
 }
 
