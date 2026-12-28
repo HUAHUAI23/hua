@@ -48,6 +48,9 @@
     "src"
   ],
   "devDependencies": {
+    "@deepseek-ai/dsh-agent-loop-testkit": "workspace:~",
+    "@deepseek-ai/dsh-llm": "workspace:^",
+    "@hua/agent-kit": "workspace:~",
     "@hua/canvas-yjs": "workspace:~",
     "@hua/db": "workspace:~"
   }

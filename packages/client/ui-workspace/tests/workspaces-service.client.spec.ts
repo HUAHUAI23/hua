@@ -731,6 +731,7 @@ describe('UiWorkspaceService', () => {
 
     expect(b.sessions.fork).toHaveBeenCalledWith(expect.objectContaining({ sessionId: sid('source'), atSeq: 7 }))
     expect(onCreated).toHaveBeenCalledExactlyOnceWith(sid('forked'))
+    expect(b.view.getSnapshot().forkSources).toEqual({ forked: 'source' })
     expect(b.view.getSnapshot().sessionOrderByAccount.a).toEqual(['one', 'forked', 'source', 'three'])
   })
 
@@ -795,6 +796,7 @@ describe('UiWorkspaceService', () => {
     await forking
 
     expect(b.view.getSnapshot().sessionOrderByAccount).toEqual(before)
+    expect(b.view.getSnapshot().forkSources).toEqual(kind === 'disposal' ? undefined : { forked: 'source' })
   })
 
   it('leaves Last updated without a saved order when a fork completes', async () => {
@@ -809,7 +811,7 @@ describe('UiWorkspaceService', () => {
 
     await b.uiWorkspace.forkSession(sid('source'))
 
-    expect(b.view.getSnapshot()).toMatchObject({ orderBy: 'updated', sessionOrderByAccount: {} })
+    expect(b.view.getSnapshot()).toMatchObject({ orderBy: 'updated', sessionOrderByAccount: {}, forkSources: { forked: 'source' } })
   })
 
   it('does not supersede a pending Workspace selection when a sidebar fork completes', async () => {

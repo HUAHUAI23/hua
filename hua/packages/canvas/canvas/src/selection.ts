@@ -7,6 +7,8 @@ import type { CanvasMeta, CanvasService } from './index.ts'
 export interface CanvasSelection {
   /** 显式选择优先于主画布。此读取不创建画布。 */
   current(canvas: Pick<CanvasService, 'canvasForSession'>, session: Session): CanvasId | undefined
+  /** 仅在会话还没有选择记录时，写入主画布供普通分支继承。 */
+  recordMain(canvas: Pick<CanvasService, 'canvasForSession'>, session: Session): void
   /** 首次使用自动创建。相同调用在估价、审批和执行时使用同一目标。 */
   target(canvas: CanvasService, session: Session, call?: object): CanvasId
   /** 验证目标存在后将选择追加到会话记录。 */

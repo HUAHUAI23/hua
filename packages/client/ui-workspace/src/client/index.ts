@@ -1,4 +1,5 @@
 import { IconEditOutlineRegular, IconTrashOutlineRegular, IconPinFillRegular, IconPinOutlineRegular, IconUnarchiveOutlineRegular, IconArchiveOutlineRegular, IconBranchOutlineRegular, IconCopyOutlineRegular, IconMailReadOutlineRegular, IconMailUnreadOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { ForkSource } from './session-actions/ForkSource.tsx'
 import { SessionMenu } from './session-actions/SessionMenu.tsx'
 import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
 /**
@@ -436,6 +437,10 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
     },
     WorkspaceBrowser,
   ))
+  ctx.slots.inject('sidebar.session.row.leading', () => ctx.slots.register({
+    name: 'sidebar.session.row.leading', id: 'fork-source', locale: NS, store: viewStore,
+    inject: () => ({ openForkSource: toastActions.openForkSource }),
+  }, ForkSource))
   ctx.slots.inject('contextMenu.content', () => ctx.slots.register({
     name: 'contextMenu.content', key: 'session',
     children: { 'sidebar.workspaces.session.menu.item': {

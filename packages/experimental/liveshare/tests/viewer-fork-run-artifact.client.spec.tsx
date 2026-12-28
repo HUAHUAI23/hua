@@ -78,7 +78,7 @@ describe('Assembled liveshare viewer page stopping its own branch', () => {
 
     // Branching gives this page a Session of its own, and that child carries the reader's run.
     const branches = await screen.findAllByRole(
-      'button', { name: '在新对话中分支' }, { timeout: 15_000 },
+      'button', { name: '创建分支' }, { timeout: 15_000 },
     )
     const branch = branches.at(-1)
     if (branch === undefined) throw new Error('no branch action on the shared Session')

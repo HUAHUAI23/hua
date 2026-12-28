@@ -18,6 +18,7 @@ export interface ProjectedTask {
   readonly status: GenTaskStatus
   readonly statusVersion: number
   readonly fromHost: boolean
+  readonly ownerSessionId?: CardTaskSnapshot['ownerSessionId']
   readonly cloudDisplay?: CardTaskSnapshot['cloudDisplay']
   readonly errorCode?: string
   readonly source?: CardTaskSource
@@ -97,6 +98,7 @@ export function mergeTaskSnapshot(current: ProjectedTask, incoming: CardTaskSnap
     status: incoming.status,
     statusVersion: incoming.statusVersion,
     fromHost: true,
+    ownerSessionId: incoming.ownerSessionId,
     ...(incoming.cloudDisplay && { cloudDisplay: incoming.cloudDisplay }),
     ...(incoming.errorCode === undefined ? {} : { errorCode: incoming.errorCode }),
     ...(source === undefined ? {} : { source }),

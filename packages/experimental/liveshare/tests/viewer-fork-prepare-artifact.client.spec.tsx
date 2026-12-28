@@ -78,7 +78,7 @@ describe('Assembled liveshare viewer page prompting an unprepared branch', () =>
       expect(document.querySelector('[data-sample="bash"]')).not.toBeNull()
     }, { timeout: 30_000 })
     const branches = await screen.findAllByRole(
-      'button', { name: '在新对话中分支' }, { timeout: 15_000 },
+      'button', { name: '创建分支' }, { timeout: 15_000 },
     )
     const branch = branches.at(-1)
     expect(branch).toBeDefined()
