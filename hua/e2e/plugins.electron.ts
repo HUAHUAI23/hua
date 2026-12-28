@@ -60,13 +60,19 @@ function driver({ page }: App, model: ReturnType<typeof scriptedModel>) {
   }
 }
 
-test('助手安装插件后立即可用，停用、启用和卸载不需要重启', async () => {
+test('助手安装插件后立即可用，停用、启用和卸载不需要重启', () => checkLivePlugin())
+test('插件与内置条目共用 hua-hello ID 时，安装、停用、启用和卸载立即切换工具和界面', () => checkLivePlugin('hua-hello'))
+
+async function checkLivePlugin(rowId?: string) {
   const model = scriptedModel()
   await withApp(async (app) => {
     const { page, home } = app
     const chat = driver(app, model)
     const source = join(home, 'quick-shot')
     await cp(example, source, { recursive: true })
+    if (rowId) {
+      await writeFile(join(source, 'cordis.patch.yml'), JSON.stringify([{ insert: [{ id: rowId, name: plugin }] }]))
+    }
     const marker = page.locator('[data-hua-quick-shot]')
     const expectPlugin = async (available: boolean) => {
       // 已打开的页面和新会话都要更新。
@@ -89,7 +95,7 @@ test('助手安装插件后立即可用，停用、启用和卸载不需要重�
     await apply('remove_bundle', { target: plugin })
     await expectPlugin(false)
   }, { llm: model.llm })
-})
+}
 
 test('生成厂商插件可即时启停，未提供测试和报价仍可保存连接并选择模型', async () => {
   test.setTimeout(180_000)
