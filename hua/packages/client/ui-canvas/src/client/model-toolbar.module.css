@@ -53,18 +53,21 @@
   overflow: auto;
   overscroll-behavior: contain;
   margin: 0;
-  border-radius: var(--dsw-radius-md);
-  border: 0;
-  padding: 6px;
-  background: var(--dsw-alias-bg-base);
+  padding: 4px;
   color: var(--ink);
-  box-shadow: 0 2px 5px #00000008, 0 10px 30px -12px #0003, 0 0 0 1px var(--node-border);
+  border: 0;
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-overlay);
+  --dsw-elevation-stroke-color: var(--dsw-alias-border-l3);
+  box-shadow: var(--dsw-elevation-prominent);
 }
+.popup .panel button { font-size: 13px; line-height: 20px; }
+.popup .panel button[aria-pressed=true], [data-picker=count] .panel label:has(svg) { background: var(--dsw-alias-interactive-bg-hover); }
 .panel p { padding: 8px 0; color: var(--muted-ink); font-size: 14px; margin: 0; }
-[data-picker=models] .panel button { padding: 12px; gap: 12px; width: 100%; text-align: start; margin-bottom: 2px; }
+[data-picker=models] .panel button { padding: 6px 8px; gap: 8px; width: 100%; text-align: start; margin-bottom: 2px; }
 [data-picker=models] .panel button > span:first-child { background: var(--node-fill); border-radius: var(--dsw-radius-md); display: grid; place-items: center; width: 32px; height: 32px; flex: none; }
 [data-picker=models] .panel button > span:nth-child(2) { flex: 1; white-space: normal; overflow-wrap: anywhere; }
-.panel small { display: block; text-transform: uppercase; letter-spacing: .05em; color: var(--muted-ink); font-size: 13px; line-height: 14px; margin-top: 2px; }
+.panel small { display: block; text-transform: uppercase; letter-spacing: .05em; color: var(--muted-ink); font-size: 13px; line-height: 20px; margin-top: 2px; }
 [data-picker=frame] .panel { --width: 340px; padding: 16px; }
 .heading { color: var(--muted-ink); font-size: 13px; font-weight: 600; margin-bottom: 8px; }
 .grid + .heading { margin-top: 16px; }
@@ -75,7 +78,7 @@
 .panel .grid + .heading + .grid button { font-size: 13px; padding: 8px 0; display: grid; grid-template-rows: 16px auto; place-items: center; }
 .grid button span { border-radius: 2px; border: 1.5px solid currentColor; box-sizing: border-box; }
 [data-picker=count] .panel { --width: 80px; left: clamp(12px, anchor(center) - 40px, 100vw - 92px); }
-[data-picker=count] .panel > * { display: flex; align-items: center; justify-content: center; position: relative; width: 100%; padding: 10px; font-size: 13px; box-sizing: border-box; }
+[data-picker=count] .panel > * { display: flex; align-items: center; justify-content: center; position: relative; width: 100%; padding: 6px 8px; font-size: 13px; box-sizing: border-box; }
 [data-picker=count] .panel svg { position: absolute; right: 8px; }
 [data-picker=count] input { width: 100%; text-align: center; color: inherit; background: transparent; border: 0; appearance: textfield; }
 [data-picker=count] input::-webkit-inner-spin-button { appearance: none; }

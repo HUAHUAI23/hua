@@ -10,11 +10,12 @@
   grid-template-rows: auto auto minmax(0, 1fr);
   gap: 10px;
   padding: 16px;
-  border: 1px solid var(--node-border);
-  border-radius: var(--dsw-radius-md);
-  background: var(--node-muted);
-  box-shadow: 0 6px 24px #0002;
   font-size: 14px;
+  border: 0;
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-overlay);
+  --dsw-elevation-stroke-color: var(--dsw-alias-border-l3);
+  box-shadow: var(--dsw-elevation-prominent);
 }
 .history header, .history button.follow { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .history header { padding-bottom: 4px; }
