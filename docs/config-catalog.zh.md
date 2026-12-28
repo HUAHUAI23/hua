@@ -174,6 +174,8 @@ export type Config = PresetDefinition
 export interface Config {
   /** Deployment default when the caller omits a preset. Without one, such a caller fails. */
   default?: string
+  /** Retired IDs mapped directly to current declarations. */
+  aliases?: Record<string, string>
   /** User-selected default; edited through Settings. */
   selectedDefault: Volatile<string | undefined>
 }
@@ -1042,6 +1044,23 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-cordis-host-runner -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-creation-recommendations -->
+<a id="deepseek-aidsh-creation-recommendations"></a>
+
+## `@deepseek-ai/dsh-creation-recommendations`
+
+- `inject`: `tools` · `pluginManager` · `agents` · `subagents` · `profileContext` · `skills` · `actionCards`
+- `source`: [`packages/extensions/creation-recommendations/src/index.ts:31`](../packages/extensions/creation-recommendations/src/index.ts)
+
+```ts config-catalog
+/** Page creation settings. */
+export interface Config {
+  /** Agent preset composed for the background Creator; the profile must register it. */
+  agentPreset: string
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-creation-recommendations -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-credentials-local -->
 <a id="deepseek-aidsh-credentials-local"></a>
 
@@ -1070,11 +1089,15 @@ export interface Config {
 ## `@deepseek-ai/dsh-cua`
 
 - `refs`: `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/experimental/cua/src/index.ts:511`](../packages/experimental/cua/src/index.ts)
+- `source`: [`packages/experimental/cua/src/index.ts:536`](../packages/experimental/cua/src/index.ts)
 
 ```ts config-catalog
-/** Settings owned by the ui-cua profile entry. */
+/** Settings owned by the Computer Use profile entry. */
 export interface Config {
+  /** Offer in-conversation setup and require image input for desktop operations. */
+  desktopSettings: boolean
+  /** Withdraw the tools while retaining access to the permission controls. */
+  enabled: Volatile<boolean>
   /** Hide and reject explicit requests for the system mouse or keyboard. */
   blockSystemInput: Volatile<boolean>
 }
@@ -3502,6 +3525,8 @@ export interface PlanModeConfig {
 ```ts config-catalog
 /** The pnpm executable, registries, and limits for diagnostics, lookups and connection checks. */
 export interface Config {
+  /** Whether the GUI offers official bundles before the profile installs or enables them. */
+  listOfficialBundlesByDefault?: boolean
   /** The pnpm executable name or path; resolved through `PATH` like the `dsh plugin` command. */
   pnpmCommand?: string
   /** Maximum retained package-operation diagnostic bytes. */
@@ -3596,6 +3621,26 @@ export interface Config {
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-plugin-package-inventory-deepseek -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-plugin-recommendations -->
+<a id="deepseek-aidsh-plugin-recommendations"></a>
+
+## `@deepseek-ai/dsh-plugin-recommendations`
+
+- `inject`: `pluginManager` · `agents` · `skills` · `actionCards`
+- `source`: [`packages/extensions/plugin-recommendations/src/index.ts:32`](../packages/extensions/plugin-recommendations/src/index.ts)
+
+```ts config-catalog
+/** Recommendation settings. */
+export interface Config {
+  /** Plugins cards may offer: `all` official plugins and connectors, or only these package names; an empty list offers none. */
+  offered: OfferedPlugins
+}
+
+/** Plugins a profile lets cards offer: every official plugin and connector, or only the listed package names. */
+export type OfferedPlugins = 'all' | string[]
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-plugin-recommendations -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-ptc-runtime-node -->
 <a id="deepseek-aidsh-ptc-runtime-node"></a>
@@ -6139,7 +6184,6 @@ export interface Config {
 | `@deepseek-ai/dsh-computer-use` | — | [`packages/computer-use/computer-use/src/index.ts`](../packages/computer-use/computer-use/src/index.ts) |
 | `@deepseek-ai/dsh-config-editor` | `loader` · `profileContext` | [`packages/boot/config-editor/src/index.ts`](../packages/boot/config-editor/src/index.ts) |
 | `@deepseek-ai/dsh-cordis-client-runner` | — | [`packages/extensions/cordis-client-runner/src/index.ts`](../packages/extensions/cordis-client-runner/src/index.ts) |
-| `@deepseek-ai/dsh-creation-recommendations` | `tools` · `pluginManager` · `agents` · `subagents` · `profileContext` · `skills` · `actionCards` | [`packages/extensions/creation-recommendations/src/index.ts`](../packages/extensions/creation-recommendations/src/index.ts) |
 | `@deepseek-ai/dsh-deepseek-auth` | — | [`packages/account/deepseek-auth/src/index.ts`](../packages/account/deepseek-auth/src/index.ts) |
 | `@deepseek-ai/dsh-deepseek-llm-api-extensions` | — | [`packages/llm/deepseek-llm-api-extensions/src/index.ts`](../packages/llm/deepseek-llm-api-extensions/src/index.ts) |
 | `@deepseek-ai/dsh-deliverable-file-references` | `systemPrompt` | [`packages/deliverables/deliverable-file-references/src/index.ts`](../packages/deliverables/deliverable-file-references/src/index.ts) |
@@ -6161,7 +6205,6 @@ export interface Config {
 | `@deepseek-ai/dsh-mcp-resources` | `tools` | [`packages/mcp/mcp-resources/src/index.ts`](../packages/mcp/mcp-resources/src/index.ts) |
 | `@deepseek-ai/dsh-message-quotes` | — | [`packages/session/message-quotes/src/index.ts`](../packages/session/message-quotes/src/index.ts) |
 | `@deepseek-ai/dsh-otel` | — | [`packages/telemetry/otel/src/index.ts`](../packages/telemetry/otel/src/index.ts) |
-| `@deepseek-ai/dsh-plugin-recommendations` | `pluginManager` · `agents` · `skills` · `actionCards` | [`packages/extensions/plugin-recommendations/src/index.ts`](../packages/extensions/plugin-recommendations/src/index.ts) |
 | `@deepseek-ai/dsh-sandbox-policy-git` | `fs` · `sandboxPolicy` · `workingDirectory` | [`packages/experimental/sandbox-policy-git/src/index.ts`](../packages/experimental/sandbox-policy-git/src/index.ts) |
 | `@deepseek-ai/dsh-session-checkpoint-policy` | `llm` · `sessionPersistence` · `sessions` · `tools` | [`packages/session/session-checkpoint-policy/src/index.ts`](../packages/session/session-checkpoint-policy/src/index.ts) |
 | `@deepseek-ai/dsh-session-data-persisted` | — | [`packages/session/session-data-persisted/src/index.ts`](../packages/session/session-data-persisted/src/index.ts) |

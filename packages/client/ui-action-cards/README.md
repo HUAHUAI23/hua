@@ -25,7 +25,15 @@ Users see an optional action card below a completed answer: its title, a brief t
 <a id="use-this-package"></a>
 ## Use this package
 
-The Web composition ([`dsh-web-app`](../../bundle/web-app/README.md)) mounts this package beside its [Host service](../../interaction/action-cards/README.md). This browser contribution has no configuration fields. It adds the Personalized recommendations switch to Settings → General → Chat experience, after the work-details preferences (Work details, When to collapse work details, and Replies after collapse) and before Show coding view. The switch writes the Host service's `enabled` field.
+The Web composition ([`dsh-web-app`](../../bundle/web-app/README.md)) mounts this package beside its [Host service](../../interaction/action-cards/README.md). It adds the Personalized recommendations switch to Settings → General → Chat experience, after the work-details preferences (Work details, When to collapse work details, and Replies after collapse) and before Show coding view. The switch writes the Host service's `enabled` field.
+
+### Configuration
+
+| Field | Default | Effect |
+|:--|:--|:--|
+| `hiddenActions` | `[]` | Card actions this profile never shows. A card of a listed action shows neither its body nor the Not now fallback, whether its answer is new or comes from an earlier Session, and whatever decision it recorded. The value reaches the browser live. |
+
+A profile that does not offer a kind lists its action here; turning off only the kind's browser plugin leaves the fallback.
 
 ### Register a card body
 
@@ -39,7 +47,7 @@ A kind's browser plugin injects `actionCards` and registers its body inside its 
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-One `conversation.chat.turnTail` entry reads the `actionCards` Session projection and shows the card admitted in its Turn after that Turn has ended with a final answer; a Turn that ends without answer text shows no card, and should several cards share a Turn, the lowest card id is shown. The frame sets `data-action-card` to the card id and names its region by the card title. Folding counts a wide grapheme, such as a Chinese character, as two Latin-letter widths and folds after about 260; it never measures layout or alters the full text.
+One `conversation.chat.turnTail` entry reads the `actionCards` Session projection and shows the card admitted in its Turn after that Turn has ended with a final answer; a Turn that ends without answer text or whose card's action is in `hiddenActions` shows no card, and should several cards share a Turn, the lowest card id is shown. The frame sets `data-action-card` to the card id and names its region by the card title. Folding counts a wide grapheme, such as a Chinese character, as two Latin-letter widths and folds after about 260; it never measures layout or alters the full text.
 
 A `conversation.chat.markdown.fence` layer keyed `action-card` renders nothing, so these blocks stay hidden wherever the Chat flow renders Markdown: in answers, reasoning and compaction summaries, including blocks the Host does not admit. The plugin provides the body registry at its top level and registers its dictionaries and slot entries for the same lifetime; [`api-remotes`](../../api/remotes/README.md) mounts the `actionCards` Remote. The General settings row exists while the Host serves the `action-cards` configuration, shows the accepted `enabled` value, and keeps it with an error when a write is refused or fails.
 

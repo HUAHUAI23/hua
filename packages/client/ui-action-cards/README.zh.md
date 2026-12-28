@@ -25,7 +25,15 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-Web 组合（[`dsh-web-app`](../../bundle/web-app/README.zh.md)）会在本包旁挂载对应的 [Host 服务](../../interaction/action-cards/README.zh.md)。本浏览器组件没有配置字段。它在“设置 → 通用设置 → 会话偏好”中加入“个性化推荐”开关，位于工作步骤的三项偏好（“工作步骤展示”、“工作步骤收起时机”和“收起后显示的回复”）之后、“显示代码工作视图”之前。该开关写入 Host 服务的 `enabled` 字段。
+Web 组合（[`dsh-web-app`](../../bundle/web-app/README.zh.md)）会在本包旁挂载对应的 [Host 服务](../../interaction/action-cards/README.zh.md)。它在“设置 → 通用设置 → 会话偏好”中加入“个性化推荐”开关，位于工作步骤的三项偏好（“工作步骤展示”、“工作步骤收起时机”和“收起后显示的回复”）之后、“显示代码工作视图”之前。该开关写入 Host 服务的 `enabled` 字段。
+
+### 配置
+
+| 字段 | 默认值 | 作用 |
+|:--|:--|:--|
+| `hiddenActions` | `[]` | 此 profile 从不显示的卡片动作。列出的动作对应的卡片既不显示正文，也不显示只有“暂不需要”的后备内容；新回答、旧会话以及已有任何决定的卡片都是如此。取值会实时同步到浏览器。 |
+
+不提供某个种类的 profile 在这里列出它的动作；只关闭该种类的浏览器插件时，后备内容仍会显示。
 
 ### 注册卡片正文
 
@@ -39,7 +47,7 @@ Web 组合（[`dsh-web-app`](../../bundle/web-app/README.zh.md)）会在本包�
 <details>
 <summary>实现细节——点击展开</summary>
 
-一个 `conversation.chat.turnTail` 条目读取 `actionCards` 会话投影，在某一轮以最终回答结束后展示该轮接受的卡片；没有回答文本就结束的轮次不显示卡片，若同一轮有多张卡片，显示卡片 id 最小的一张。框架把 `data-action-card` 设为卡片 id，并以卡片标题命名所在区域。折叠时，宽字素（如汉字）按两个拉丁字母宽度计算，约 260 个单位后折叠；折叠不测量布局，也不改动完整文本。
+一个 `conversation.chat.turnTail` 条目读取 `actionCards` 会话投影，在某一轮以最终回答结束后展示该轮接受的卡片；没有回答文本就结束的轮次，以及卡片动作列在 `hiddenActions` 中的轮次不显示卡片，若同一轮有多张卡片，显示卡片 id 最小的一张。框架把 `data-action-card` 设为卡片 id，并以卡片标题命名所在区域。折叠时，宽字素（如汉字）按两个拉丁字母宽度计算，约 260 个单位后折叠；折叠不测量布局，也不改动完整文本。
 
 一个以 `action-card` 为键的 `conversation.chat.markdown.fence` 层不渲染任何内容，因此 Chat 流中凡是渲染 Markdown 的地方，这类代码块都被隐藏：包括回答、思考内容和压缩摘要中的代码块，以及 Host 没有收下的代码块。插件在顶层提供正文注册表，并在同一生命周期内注册词典和插槽条目；`actionCards` Remote 由 [`api-remotes`](../../api/remotes/README.zh.md) 挂载。通用设置里的开关行在 Host 提供 `action-cards` 配置时存在，显示已接受的 `enabled` 值；写入被拒绝或失败时保留原值并提示错误。
 

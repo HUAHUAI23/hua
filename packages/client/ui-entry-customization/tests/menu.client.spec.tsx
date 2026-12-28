@@ -5,21 +5,23 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { useState } from 'react'
-import { makeTranslate, SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
+import { makeTranslate, SlotTestRuntime, syncedConfig } from '@deepseek-ai/dsh-client-test-runtime'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { SyncedConfigValues } from '@deepseek-ai/dsh-client-config/types'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { TrackProductEvent } from '@deepseek-ai/dsh-client-product-analytics/client'
 import { EntryMenuContent } from '../src/client/EntryMenuContent.tsx'
 import { en } from '../src/client/locales.ts'
 import { apply, inject } from '../src/client/index.ts'
+import { Config } from '../src/index.ts'
 
 type Seats = 'sidebar.panellist.actions' | 'conversation.session.header.views.actions' | 'sidebar.right.tab.guide.actions'
 const SEATS = ['sidebar.panellist.actions', 'conversation.session.header.views.actions', 'sidebar.right.tab.guide.actions'] as const
 const runtimes = new Set<SlotTestRuntime>()
 afterEach(async () => {
   try { for (const runtime of runtimes) await runtime.dispose() }
-  finally { runtimes.clear(); cleanup(); vi.useRealTimers(); vi.unstubAllGlobals() }
+  finally { runtimes.clear(); cleanup(); dismiss.mockClear(); vi.useRealTimers(); vi.unstubAllGlobals() }
 })
 
 type ContentProps = ComponentProps<typeof EntryMenuContent>
@@ -132,7 +134,10 @@ describe('More menu rows', () => {
   })
 })
 
-function Frame({ renderSlot }: PropsRenderSlots<Seats>) {
+/** Closes the Add plugin menu of the frame below. */
+const dismiss = vi.fn()
+
+function Frame({ renderSlot }: PropsRenderSlots<Seats | 'plugins.add.actions'>) {
   const [pinned, setPinned] = useState(true)
   const [opened, setOpened] = useState('')
   const entries = [{ id: 'notes', label: 'Notes', pinned }]
@@ -145,13 +150,18 @@ function Frame({ renderSlot }: PropsRenderSlots<Seats>) {
         onDismiss: () => {},
       })}
     </div>)}
+    <div role="menu" aria-label="plugins.add.actions">{renderSlot('plugins.add.actions', { onDismiss: dismiss })}</div>
     <output data-testid="opened">{opened}</output>
   </>
 }
 
 async function bench(
   language: 'en' | 'zh' = 'en',
-  { analytics = true, navigation = true }: { analytics?: boolean; navigation?: boolean } = {},
+  { analytics = true, navigation = true, config = { agentPreset: 'cordis', pluginsPage: false } }: {
+    analytics?: boolean
+    navigation?: boolean
+    config?: SyncedConfigValues
+  } = {},
 ) {
   const runtime = await SlotTestRuntime.create()
   runtimes.add(runtime)
@@ -172,8 +182,9 @@ async function bench(
     'sidebar.panellist.actions': { kind: 'list', scope: 'root' },
     'conversation.session.header.views.actions': { kind: 'list', scope: 'root' },
     'sidebar.right.tab.guide.actions': { kind: 'list', scope: 'root' },
+    'plugins.add.actions': { kind: 'list', scope: 'root' },
   }, Frame)
-  const plugin = await runtime.mount({ inject: [...inject], apply })
+  const plugin = await runtime.mount({ inject: [...inject], apply }, syncedConfig<Config>(config))
   const view = runtime.renderRoot()
   return { runtime, openList, startSession, track, plugin, view }
 }
@@ -219,12 +230,12 @@ describe('More menu registrations', () => {
   })
 
   it.each([
-    ['en', 'sidebar.panellist.actions', 'Create a DSH plugin with a left sidebar entry.'],
-    ['en', 'conversation.session.header.views.actions', 'Create a DSH conversation view plugin.'],
-    ['en', 'sidebar.right.tab.guide.actions', 'Create a DSH plugin with a right sidebar entry.'],
-    ['zh', 'sidebar.panellist.actions', '创建一个带左侧栏入口的 DSH 插件。'],
-    ['zh', 'conversation.session.header.views.actions', '创建一个 DSH 会话视图插件。'],
-    ['zh', 'sidebar.right.tab.guide.actions', '创建一个带右侧栏入口的 DSH 插件。'],
+    ['en', 'sidebar.panellist.actions', 'Create a Hua plugin with a left sidebar entry.'],
+    ['en', 'conversation.session.header.views.actions', 'Create a Hua conversation view plugin.'],
+    ['en', 'sidebar.right.tab.guide.actions', 'Create a Hua plugin with a right sidebar entry.'],
+    ['zh', 'sidebar.panellist.actions', '创建一个带左侧栏入口的 Hua 插件。'],
+    ['zh', 'conversation.session.header.views.actions', '创建一个 Hua 会话视图插件。'],
+    ['zh', 'sidebar.right.tab.guide.actions', '创建一个带右侧栏入口的 Hua 插件。'],
   ] as const)('starts an unsent %s Creator draft from %s', async (language, seat, prompt) => {
     const b = await bench(language)
     fireEvent.click(within(b.view.getByRole('menu', { name: seat }))
@@ -259,4 +270,38 @@ describe('More menu registrations', () => {
     expect(b.startSession).toHaveBeenCalledOnce()
     expect(b.track).not.toHaveBeenCalled()
   })
+
+  it('creates with the preset the profile configures, or its default preset while the value is absent', async () => {
+    const create = (b: Awaited<ReturnType<typeof bench>>) => {
+      fireEvent.click(within(b.view.getByRole('menu', { name: 'sidebar.panellist.actions' })).getByRole('menuitem', { name: 'Create your plugin' }))
+    }
+    const configured = await bench('en', { config: { agentPreset: 'assistant', pluginsPage: false } })
+    create(configured)
+    expect(configured.startSession.mock.lastCall?.[1]).toMatchObject({ agentPreset: 'assistant' })
+    cleanup()
+    const absent = await bench('en', { config: {} })
+    create(absent)
+    expect(absent.startSession.mock.lastCall?.[1]).not.toHaveProperty('agentPreset')
+  })
+
+  it('offers creation in the Add plugin menu only where the profile asks for it', async () => {
+    const off = await bench()
+    expect(off.runtime.slots.entries('plugins.add.actions')).toEqual([])
+    cleanup()
+    const b = await bench('zh', { config: { agentPreset: 'assistant', pluginsPage: true } })
+    const menu = within(b.view.getByRole('menu', { name: 'plugins.add.actions' }))
+    fireEvent.click(menu.getByRole('menuitem', { name: /创建你的插件/u }))
+    expect(dismiss).toHaveBeenCalledOnce()
+    expect(dismiss.mock.invocationCallOrder[0]).toBeLessThan(b.startSession.mock.invocationCallOrder[0]!)
+    expect(b.startSession).toHaveBeenCalledExactlyOnceWith(undefined, {
+      agentPreset: 'assistant', prompt: '创建一个 Hua 插件。', whenDraftExists: 'append',
+    })
+    await b.plugin.dispose()
+    expect(b.runtime.slots.entries('plugins.add.actions')).toEqual([])
+  })
+})
+
+it('keeps the upstream creation behavior unless a profile configures it', () => {
+  const { agentPreset, pluginsPage } = Config({})
+  expect([agentPreset.get(), pluginsPage.get()]).toEqual(['cordis', false])
 })

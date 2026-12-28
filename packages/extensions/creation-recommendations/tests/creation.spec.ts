@@ -76,6 +76,24 @@ describe('interface creation', () => {
     for (const name of HIDDEN_BUNDLES) expect(content).not.toContain(JSON.stringify(name))
   })
 
+  it('creates with the agent preset the profile configures', async () => {
+    const f = await fixture(undefined, { agentPreset: 'assistant' })
+    await f.propose()
+    expect(await f.act('create')).toEqual({ status: 'accepted' })
+    expect(await f.complete()).toMatchObject({ provider: 'spawn', agentPreset: 'assistant' })
+  })
+
+  it('checks a page plan only against the plugins the Plugins page lists', async () => {
+    const f = await fixture()
+    const official = { ...installedBundle('listed'), official: true, installed: false, enabled: false }
+    f.bundles.push(official, { ...official, name: 'unlisted', listedByDefault: false },
+      { ...official, name: 'unlisted-running', listedByDefault: false, enabled: true })
+    const content = (await f.ctx.skills.get('personalized-pages'))?.content
+    expect(content).toContain('"name":"listed"')
+    expect(content).toContain('"name":"unlisted-running"')
+    expect(content).not.toContain('"name":"unlisted"')
+  })
+
   it('requires a logged proposal and explicit user creation, then reuses Creator with the chosen location', async () => {
     const f = await fixture()
     expect(await f.act('create')).toEqual({ status: 'refused', reason: 'unknown' })

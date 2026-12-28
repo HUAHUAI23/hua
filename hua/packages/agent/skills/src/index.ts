@@ -1,4 +1,4 @@
-/** 按制片阶段读取的操作指南。 */
+/** 按需读取的制片与插件制作指南。 */
 import { readFile } from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { scopeOf } from '@deepseek-ai/dsh-scope'
@@ -7,15 +7,22 @@ import { BUNDLED_SKILL_RANK, type SkillCandidate } from '@deepseek-ai/dsh-skill'
 export const name = 'hua-director-skills'
 export const inject = ['skills']
 
-function markdownGuide(guideName: string, description: string, revision: number) {
+/** 示例与正文一起发给模型，不要求助手能读取安装目录。 */
+const pluginExample = ['package.json', 'cordis.patch.yml', 'index.js', 'client.js', 'locale/zh.json', 'locale/en.json']
+
+function markdownGuide(guideName: string, description: string, revision: number, examples: readonly string[] = []) {
   return {
     name: guideName,
     description,
     async load(signal?: AbortSignal) {
       const file = new URL(`../${guideName}/SKILL.md`, import.meta.url)
       const raw = await readFile(file, { encoding: 'utf8', signal })
-      const instructions = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '').trim()
-      return { revision, instructions }
+      const body = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '').trim()
+      const files = await Promise.all(examples.map(async (path) => {
+        const source = await readFile(new URL(`../${guideName}/example/${path}`, import.meta.url), { encoding: 'utf8', signal })
+        return `\`${path}\`\n\n\`\`\`${path.split('.').at(-1)}\n${source.trim()}\n\`\`\``
+      }))
+      return { revision, instructions: [body, ...files].join('\n\n') }
     },
   }
 }
@@ -25,6 +32,7 @@ const guides = [
   markdownGuide('director-look', '需要确定视觉风格、提取或绑定角色、场景和道具时使用。', 5),
   markdownGuide('director-board', '需要制作、修改分镜或从现有分镜编译生成计划时使用。', 4),
   markdownGuide('director-finish', '需要按分镜生成或重做镜头、跟踪任务、看片审阅、选版、合成成片、用 Blender 等外部程序制作或更新素材、导出画布或交给剪映继续编辑时使用。', 5),
+  markdownGuide('hua-plugin', '用户要制作、修改或排查 Hua 插件，或要在界面上增加入口、面板、工具时使用。', 1, pluginExample),
 ]
 
 const catalog: SkillCandidate[] = guides.map(guide => ({

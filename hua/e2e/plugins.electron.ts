@@ -1,0 +1,239 @@
+/** 在真实桌面装配中创建、安装、停用和卸载插件，不重启应用。 */
+import { cp, mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { expect, test } from 'playwright/test'
+import { withApp } from './fixtures.ts'
+import { createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
+import { approveSpend } from './helpers/approval.ts'
+import { sendMessage } from './helpers/creation.ts'
+
+const example = join(import.meta.dirname, '../packages/agent/skills/hua-plugin/example')
+const plugin = '@local/hua-quick-shot'
+const composer = '[data-composer-input][contenteditable=true]'
+
+/** 模型只执行最近一条消息中写明的工具调用，并记录每次请求对应的消息编号、工具与结果。 */
+function scriptedModel() {
+  const requests: { turn?: string; tools: readonly string[]; result?: string }[] = []
+  return {
+    requests,
+    llm: ({ apiKey }: { apiKey: string }) => createScriptedLlmServer({ apiKey }, (blocks, tools) => {
+      if (!tools.length) return '插件'
+      const command = /^(?:CHECK|CALL (\w+) (\{.*\})) #(\d+)/
+      const from = blocks.findLastIndex(block => block.type === 'text' && command.test(block.text ?? ''))
+      const result = blocks.slice(from + 1).find(block => block.type === 'tool_result')
+      const [, tool, args, turn] = command.exec(blocks[from]?.text ?? '') ?? []
+      requests.push({ tools, ...(turn && { turn }), ...(result && { result: JSON.stringify(result.content) }) })
+      return tool && args && !result ? { name: tool, input: JSON.parse(args) } : '本轮结束'
+    }),
+  }
+}
+
+type App = Parameters<Parameters<typeof withApp>[0]>[0]
+
+function driver({ page }: App, model: ReturnType<typeof scriptedModel>) {
+  const input = page.locator(composer)
+  let turns = 0
+  return {
+    input,
+    async newSession() {
+      // 首次启动会在默认工作区建一个空会话；在它出现前点击会取消创建，停在「选择工作区」。
+      await expect(page.locator('[data-row-key^="session:"]').first()).toBeVisible()
+      await page.getByRole('button', { name: 'New session', exact: true }).last().click()
+      await expect(page.getByText('Into the Unknown', { exact: true })).toBeVisible()
+    },
+    /** 发送一条消息，返回回答它的请求；工具调用返回带结果的那次。生成完成后的唤醒会另外增加请求，不能按次数等待。 */
+    async send(text: string, beforeResult?: () => Promise<void>) {
+      const turn = String(++turns)
+      const answer = () => model.requests.find(request => request.turn === turn && (text === 'CHECK' || request.result !== undefined))
+      await sendMessage(input, `${text} #${turn}`)
+      await beforeResult?.()
+      await expect.poll(answer).toBeDefined()
+      return answer()!
+    },
+    async manage(action: string, args: object) {
+      await this.newSession()
+      const { result } = await this.send(`CALL plugin_manager ${JSON.stringify({ action, ...args })}`, () => approveSpend(page))
+      return result
+    },
+  }
+}
+
+test('助手安装插件后立即可用，停用、启用和卸载不需要重启', async () => {
+  const model = scriptedModel()
+  await withApp(async (app) => {
+    const { page, home } = app
+    const chat = driver(app, model)
+    const source = join(home, 'quick-shot')
+    await cp(example, source, { recursive: true })
+    const marker = page.locator('[data-hua-quick-shot]')
+    const expectPlugin = async (available: boolean) => {
+      // 已打开的页面和新会话都要更新。
+      await expect(marker).toHaveCount(available ? 1 : 0)
+      await chat.newSession()
+      expect((await chat.send('CHECK')).tools.includes('quick_shot')).toBe(available)
+      await expect(marker).toHaveCount(available ? 1 : 0)
+    }
+    const apply = async (action: string, args: object) => {
+      expect(await chat.manage(action, args)).toMatch(/application\W+applied/)
+    }
+    await expectPlugin(false)
+    await apply('install_bundle', { target: source })
+    await expectPlugin(true)
+    await page.screenshot({ path: test.info().outputPath('installed.png') })
+    await apply('set_bundle', { target: plugin, enabled: false })
+    await expectPlugin(false)
+    await apply('set_bundle', { target: plugin, enabled: true })
+    await expectPlugin(true)
+    await apply('remove_bundle', { target: plugin })
+    await expectPlugin(false)
+  }, { llm: model.llm })
+})
+
+test('侧栏和「插件」页的创建入口都给出可发送的草稿', async () => {
+  const model = scriptedModel()
+  await withApp(async (app) => {
+    const { page } = app
+    const { input } = driver(app, model)
+    const create = page.getByRole('menuitem', { name: /Create your (own )?plugin/i })
+    const expectDraft = async (name: string) => {
+      await expect(input).not.toBeEmpty()
+      await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled()
+      await page.screenshot({ path: test.info().outputPath(`${name}.png`) })
+      await input.press('Enter')
+      await expect.poll(() => model.requests.length).toBeGreaterThan(0)
+      expect(model.requests.at(-1)!.tools).toEqual(expect.arrayContaining(['plugin_manager', 'canvas_read']))
+      model.requests.length = 0
+    }
+    await page.getByRole('button', { name: 'More', exact: true }).click()
+    await create.click()
+    await expectDraft('sidebar-draft')
+    await page.getByRole('button', { name: 'Plugins', exact: true }).click()
+    await page.locator('button[aria-haspopup=menu]').filter({ visible: true }).last().click()
+    await page.screenshot({ path: test.info().outputPath('plugins-menu.png') })
+    await create.click()
+    await expectDraft('plugins-draft')
+  }, { llm: model.llm })
+})
+
+test('启动失败的插件在「插件」页说明原因，可以停用和卸载', async () => {
+  const model = scriptedModel()
+  await withApp(async (app) => {
+    const { page, home } = app
+    const source = join(home, 'broken')
+    await mkdir(source)
+    await writeFile(join(source, 'package.json'), JSON.stringify({
+      name: '@local/broken', version: '1.0.0', private: true, type: 'module', exports: './index.js',
+      dsh: { bundle: { patch: './cordis.patch.yml' } },
+    }))
+    await writeFile(join(source, 'cordis.patch.yml'), "- insert:\n    - id: broken\n      name: '@local/broken'\n")
+    await writeFile(join(source, 'index.js'), "export function apply() { throw new Error('缺少素材目录') }\n")
+    const result = await driver(app, model).manage('install_bundle', { target: source })
+    expect(result).toMatch(/application\W+failed/)
+    expect(result).toContain('缺少素材目录')
+    await page.getByRole('button', { name: 'Plugins', exact: true }).click()
+    await page.getByRole('button', { name: 'View @local/broken', exact: true }).click()
+    const reason = page.getByText('Reason: 缺少素材目录')
+    await expect(reason).toBeVisible()
+    // 原因写在组件名称下面，与名称左对齐。
+    const row = page.locator('[data-plugin-row]').filter({ has: reason })
+    const [title, text] = await Promise.all([row.getByText('@local/broken', { exact: true }).boundingBox(), reason.boundingBox()])
+    expect(text!.x).toBeCloseTo(title!.x, 0)
+    expect(text!.y).toBeGreaterThan(title!.y + title!.height)
+    await page.screenshot({ path: test.info().outputPath('broken-reason.png') })
+    const enabled = page.getByRole('switch', { name: 'Enable @local/broken', exact: true })
+    await enabled.click()
+    await expect(enabled).not.toBeChecked()
+    await expect(page.getByText('Reason: 缺少素材目录')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Uninstall @local/broken', exact: true }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Uninstall', exact: true }).click()
+    await expect(page.getByText('Built-in plugin settings', { exact: true })).toBeVisible()
+    await expect(page.getByText('@local/broken')).toHaveCount(0)
+  }, { llm: model.llm })
+})
+
+test('插件在当前对话的画布上增加节点，生成前按设置询问或直接提交', async () => {
+  const model = scriptedModel()
+  await withApp(async (app) => {
+    const { page, home, openCanvas } = app
+    const chat = driver(app, model)
+    const source = join(home, 'quick-shot')
+    await cp(example, source, { recursive: true })
+    await chat.manage('install_bundle', { target: source })
+    await openCanvas()
+    const shot = 'CALL quick_shot {"prompt":"雨夜港口","model":"image/openai/gpt-image-1","generate":true}'
+    const nodes = page.locator('.react-flow__node-image_generation')
+    const asked = await chat.send(shot, async () => {
+      await expect(page.getByText('Spend approval required')).toBeVisible()
+      await page.screenshot({ path: test.info().outputPath('ask.png') })
+      expect(app.requests).toHaveLength(0)
+      await approveSpend(page)
+    })
+    expect(asked.result).toMatch(/画布原有 0 个节点.*并提交生成/)
+    await expect(nodes).toHaveCount(1)
+    await expect(nodes.locator('img')).toBeVisible()
+    await page.getByRole('button', { name: /^Access mode/ }).click()
+    await page.getByRole('menuitem', { name: 'Generate directly', exact: true }).click()
+    const direct = await chat.send(shot)
+    expect(direct.result).toMatch(/画布原有 1 个节点.*并提交生成/)
+    await expect(nodes).toHaveCount(2)
+    await expect(nodes.locator('img')).toHaveCount(2)
+    expect(app.requests).toHaveLength(2)
+  }, { llm: model.llm })
+})
+
+test('回答中的官方插件推荐不显示卡片，助手建议的界面由后台助手制作，可以撤销和恢复', async () => {
+  const official = {
+    action: 'enable_official_plugin', title: '搜索旧会话', brief: '查找上周讨论的方案', details: { name: 'official-search' },
+  }
+  const proposal = {
+    action: 'create_personalized_page', title: '拍摄清单', brief: '在输入框下方显示拍摄清单提示。',
+    details: { slot: 'sidebar-right', initialContent: '1. 远景' },
+  }
+  let creatorTools: readonly string[] = []
+  await withApp(async (app) => {
+    const { page } = app
+    const card = page.locator('[data-action="create_personalized_page"]')
+    const marker = page.locator('[data-hua-quick-shot]')
+    const { input, newSession } = driver(app, scriptedModel())
+    await newSession()
+    await sendMessage(input, '找一下上周的方案')
+    // 卡片在本轮结束时随耗时一起出现。hua 不提供官方插件，既没有推荐卡，也没有只含「暂不需要」的兜底卡。
+    await expect(page.getByText(/^Completed in/)).toBeVisible()
+    await expect(page.getByText('可以搜索旧会话。', { exact: true })).toBeVisible()
+    await page.screenshot({ path: test.info().outputPath('official-hidden.png') })
+    await expect(page.locator('[data-action-card]')).toHaveCount(0, { timeout: 1_000 })
+    await expect(page.getByText('查找上周讨论的方案')).toHaveCount(0)
+    await sendMessage(input, '帮我做一个拍摄清单')
+    await expect(card).toContainText('拍摄清单')
+    await expect(marker).toHaveCount(0)
+    await card.getByRole('button', { name: 'Create', exact: true }).click()
+    await expect(card.getByRole('button', { name: 'Undo', exact: true })).toBeVisible()
+    await expect(marker).toHaveCount(1)
+    await page.screenshot({ path: test.info().outputPath('created.png') })
+    expect(creatorTools).toEqual(expect.arrayContaining(['canvas_read', 'generate_image', 'structured_output']))
+    await card.getByRole('button', { name: 'Undo', exact: true }).click()
+    await expect(marker).toHaveCount(0)
+    await card.getByRole('button', { name: 'Restore', exact: true }).click()
+    await expect(marker).toHaveCount(1)
+  }, {
+    llm: ({ apiKey }) => createScriptedLlmServer({ apiKey }, (blocks, tools) => {
+      const task = blocks.find(block => block.text?.startsWith('{"task":'))
+      const answer = (text: string, fields: object) => `${text}\n\n\`\`\`action-card\n${JSON.stringify(fields)}\n\`\`\``
+      if (!task) {
+        if (!tools.length) return '拍摄清单'
+        return blocks.some(block => block.text?.includes('帮我做一个拍摄清单')) ? answer('好的。', proposal) : answer('可以搜索旧会话。', official)
+      }
+      creatorTools = tools
+      if (blocks.some(block => block.type === 'tool_result')) return { name: 'structured_output', input: { ready: true } }
+      const { directory, packageName } = JSON.parse(task.text!) as { directory: string; packageName: string }
+      // 后台助手把示例改成预留的包名和条目名。
+      return {
+        name: 'bash',
+        input: {
+          description: '写入插件文件',
+          command: `cp -r '${example}/.' '${directory}' && cd '${directory}' && sed -i 's#id: hua-quick-shot#id: "${packageName}:page"#; s#@local/hua-quick-shot#${packageName}#' package.json cordis.patch.yml client.js`,
+        },
+      }
+    }),
+  })
+})

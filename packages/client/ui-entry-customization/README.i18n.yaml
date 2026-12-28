@@ -15,11 +15,14 @@
   en: 76368b6b1da79c80
   zh: 52384aee991ac542
 /deepseek-ai-dsh-client-ui-entry-customization/use-this-package:
-  en: 38c78ee0aa7349e6
-  zh: 911a68fd90e71ae4
+  en: a93b2fe7febec244
+  zh: e0c77c9651203da1
+/deepseek-ai-dsh-client-ui-entry-customization/use-this-package/configuration:
+  en: 92946ded22c76cba
+  zh: 2d90c58f2370355d
 /deepseek-ai-dsh-client-ui-entry-customization/understand-the-implementation:
-  en: cbde7d9e17be4db1
-  zh: c768e2bdb98727ba
+  en: 7df806e24a5829ed
+  zh: 253575af19ba66e6
 /deepseek-ai-dsh-client-ui-entry-customization/model-experience:
   en: b891f311c09d536f
   zh: 68c0f41fbfed0d73
@@ -27,8 +30,8 @@
   en: dc50ebf94183efa2
   zh: 617803c558367430
 /deepseek-ai-dsh-client-ui-entry-customization/known-limitations-and-deferred-work:
-  en: fe0eadab5528a411
-  zh: e5c1192378b4d26d
+  en: a7f1ab18f19742f0
+  zh: 9e9e7cb9eed2dfe5
 /deepseek-ai-dsh-client-ui-entry-customization/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

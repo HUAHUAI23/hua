@@ -71,6 +71,14 @@ describe('official recommendations', () => {
     expect(f.manager.setBundleEnabled).not.toHaveBeenCalled()
   })
 
+  it('refuses to describe or enable a card for a plugin the profile does not offer', async () => {
+    const f = await fixture({ offered: [] })
+    f.propose()
+    expect(await f.ctx.pluginRecommendations.describe(f.agent, cardId)).toEqual({ status: 'refused', reason: 'unavailable' })
+    expect(await f.ctx.actionCards.act(f.agent, cardId, 'enable')).toEqual({ status: 'refused', reason: 'unavailable' })
+    expect(f.manager.setBundleEnabled).not.toHaveBeenCalled()
+  })
+
   it('describes a logged card from the current catalog and refuses other cards and names outside it', async () => {
     const f = await fixture()
     expect(await f.ctx.pluginRecommendations.describe(f.agent, cardId)).toEqual({ status: 'refused', reason: 'unknown' })

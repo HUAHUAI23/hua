@@ -9,6 +9,7 @@
 import { getDshRuntimeVersion, loadLayeredEnv, StartupError } from '@deepseek-ai/dsh-app-boot'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { parseDshArgs } from './args.ts'
+import { bundledPnpm } from './bundled-pnpm.ts'
 import { reportStartupFailure } from './startup-diagnostics.ts'
 import type { RunProfileOptions } from './profile-boot.ts'
 
@@ -25,7 +26,7 @@ export type RunCliOptions = Pick<RunProfileOptions, 'packageManager'> & {
  */
 export async function runCli(options: RunCliOptions = {}): Promise<void> {
   const version = getDshRuntimeVersion()
-  const { manageDesktopProfile, ...profileOptions } = options
+  const { manageDesktopProfile, packageManager = bundledPnpm() } = options
   const invocation = parseDshArgs(process.argv.slice(2), version, manageDesktopProfile)
 
   switch (invocation.mode) {
@@ -41,7 +42,7 @@ export async function runCli(options: RunCliOptions = {}): Promise<void> {
           fromDefaultProfile: invocation.fromDefaultProfile,
           patchFiles: invocation.patches,
           args: invocation.args,
-          ...profileOptions,
+          packageManager,
         })
       } catch (error) {
         if (!(error instanceof StartupError)) throw error
@@ -52,7 +53,7 @@ export async function runCli(options: RunCliOptions = {}): Promise<void> {
     }
     case 'plugin': {
       const { runPlugin } = await import('./plugin.ts')
-      process.exitCode = await runPlugin(invocation.profile, invocation.args, options.packageManager)
+      process.exitCode = await runPlugin(invocation.profile, invocation.args, packageManager)
       break
     }
     case 'dump-config': {

@@ -14,6 +14,7 @@ import type { ActionCardBodyProps, RegisteredBody } from '../src/client/registry
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 type CardProps = ComponentProps<typeof ActionCard>
+type TailProps = ComponentProps<typeof ActionCardTail>
 const cardId = brandString<ActionCardId>('card-1')
 const proposal = { cardId, turn: 3, action: 'test_action', title: 'Counter', brief: 'Keep my task count visible.', details: { value: 'a' } }
 
@@ -26,12 +27,13 @@ function props(bodies: ReadonlyMap<string, RegisteredBody> = new Map(), decision
 }
 
 it('places the card admitted in its turn once the turn has ended with an answer, and leaves other turns empty', () => {
-  type Tail = ComponentProps<typeof ActionCardTail>
   const value = props()
   let view: ActionCardView | undefined
   const turnData = vi.fn().mockReturnValue({ closing: {} })
   const ended = { type: 'turn/end', seq: SessionSeq(1), time: 0, data: { turn: 3, reason: { kind: 'max-tokens' } } } as const
-  const tail = (end: typeof ended | undefined): Tail => ({ ...value, useProjection: () => view,
+  let hidden: readonly string[] | undefined
+  const tail = (end: typeof ended | undefined): TailProps => ({ ...value, useProjection: () => view,
+    useHiddenActions: selector => selector(hidden),
     turn: { turn: 3, start: undefined, end, status: end === undefined ? 'open' : 'closed', steps: [],
       data: { get: turnData, source: () => ({ getSnapshot: () => undefined, subscribe: () => () => {} }) } } })
   const card = (id: string, turn: number) => ({ ...proposal, cardId: brandString<ActionCardId>(id), turn })
@@ -53,6 +55,11 @@ it('places the card admitted in its turn once the turn has ended with an answer,
   view = { ...view, decisions: { a: { cardId: brandString<ActionCardId>('a'), action: 'test_action', phase: 'dismissed' } } }
   rerender(<ActionCardTail {...tail(ended)} />)
   expect(screen.getByRole('status').textContent).toBe(en.dismissed)
+  // A hidden action shows neither a body nor the fallback, whatever was recorded for the card.
+  hidden = ['test_action']
+  rerender(<ActionCardTail {...tail(ended)} />)
+  expect(screen.queryByRole('region')).toBeNull()
+  hidden = ['other_action']
   // A call id naming an inherited object member reads no decision.
   view = { decisions: {}, proposals: { toString: card('toString', 3) } }
   rerender(<ActionCardTail {...tail(ended)} />)

@@ -1,5 +1,6 @@
 /** Register the card frame, the hidden answer block, the General settings switch, their copy and the body registry. */
 import type { Context } from '@deepseek-ai/cordis'
+import type { SyncedConfig } from '@deepseek-ai/dsh-client-config/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
@@ -8,6 +9,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-action-cards/remote'
+import type { Config } from '../index.ts'
 import { ACTION_CARD_FENCE, ActionCardTail, HiddenCardBlock, type TailInjected } from './Card.tsx'
 import { SettingsRow, type CardSettings, type SettingsRowInjected } from './SettingsRow.tsx'
 import { ActionCardRegistry } from './registry.ts'
@@ -33,8 +35,9 @@ export const inject = ['slots', 'locale', 'remote', 'remote.actionCards', 'confi
 /**
  * Provide the body registry and register the UI for the plugin lifetime.
  * @param ctx - Client plugin context.
+ * @param config - Synced card actions the profile hides.
  */
-export function apply(ctx: Context): void {
+export function apply(ctx: Context, config: SyncedConfig<Config>): void {
   // Built at the plugin's top level: kinds register into it from their own apply.
   const registry = new ActionCardRegistry(ctx)
   ctx.reflect.provide('actionCards', registry)
@@ -43,7 +46,7 @@ export function apply(ctx: Context): void {
     name: 'conversation.chat.turnTail', id: '@deepseek-ai/dsh-client-ui-action-cards', locale: 'actionCards',
     inject: (sessionId: SessionId): TailInjected => ({
       sessionId,
-      hooks: { bodies: registry.source },
+      hooks: { bodies: registry.source, hiddenActions: config.hiddenActions },
       bind: locale => ctx.locale.bind(locale),
       act: async (cardId, verb, payload) => {
         const result = await ctx.remote.actionCards.act(sessionId, cardId, verb, payload)

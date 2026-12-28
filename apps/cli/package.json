@@ -123,6 +123,14 @@
     "@deepseek-ai/dsh-session-auto-resume": "workspace:*",
     "@deepseek-ai/dsh-client-ui-environment": "workspace:*"
   },
+  "peerDependencies": {
+    "pnpm": "^11.28.5"
+  },
+  "peerDependenciesMeta": {
+    "pnpm": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@hua/hua-base": "workspace:*",
     "@deepseek-ai/dsh-brand": "workspace:*",

@@ -25,8 +25,9 @@ export function registerCreationSkill(ctx: Context): void {
     return {
       ...summary,
       content: instructions + '\n## Existing capabilities to check against this page plan\n\n'
-        // The policy points the user to Plugins, which has no entry for a hidden bundle.
-        + JSON.stringify(bundles.filter(bundle => bundle.official && !HIDDEN_BUNDLES.has(bundle.name)).map(bundleCatalogEntry)),
+        // The policy points the user to Plugins, which has no entry for a hidden bundle or an unlisted one that is off.
+        + JSON.stringify(bundles.filter(bundle => bundle.official && !HIDDEN_BUNDLES.has(bundle.name)
+          && (bundle.listedByDefault !== false || bundle.enabled || bundle.installed)).map(bundleCatalogEntry)),
     }
   }))
 }

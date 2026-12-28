@@ -7,7 +7,7 @@ import { MOCK_PNG_BASE64, SAMPLE_SHOT_MP4_PATH } from './fixtures/three-shot-med
 test('全局资产上传、搜索、按来源和类型筛选，重启后原件仍能预览', async () => {
   test.setTimeout(150_000)
   await withApp(async app => {
-    const open = () => app.page.getByRole('navigation', { name: 'Global panels' }).getByRole('button', { name: 'Assets' }).click()
+    const open = () => app.page.getByRole('navigation', { name: 'Global panels' }).getByRole('button', { name: 'Assets', exact: true }).click()
     await app.resizeWindow(1024, 700)
     await open()
     const library = app.page.getByTestId('hua-library')
