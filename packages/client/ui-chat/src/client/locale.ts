@@ -182,7 +182,7 @@ export const zh = {
   'message.turnProcess.thoughtForAWhile': '已思考',
   'message.turnProcess.separator': ' · ',
   'message.stopped': '已停止',
-  'message.branch': '在新对话中分支',
+  'message.branch': '创建分支',
   'message.branchUnavailable': '仅可从已完成轮次的最后一条消息分支',
   'message.retry.active': '正在重试模型请求',
   'message.retry.cancelled': '模型请求重试已取消',

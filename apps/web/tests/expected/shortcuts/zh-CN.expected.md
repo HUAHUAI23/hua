@@ -25,8 +25,8 @@
         - button "修改重命名会话快捷键"
         - text: 重命名会话 ⌥ ⌘ G
       - listitem:
-        - button "修改分叉会话快捷键"
-        - text: 分叉会话 ⇧ ⌘ F
+        - button "修改创建分支快捷键"
+        - text: 创建分支 ⇧ ⌘ F
       - listitem:
         - button "修改归档会话快捷键"
         - text: 归档会话 ⌥ ⌘ A

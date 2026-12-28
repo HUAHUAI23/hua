@@ -201,7 +201,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     private readonly directoryPicker: ClientRemote['directoryPicker'],
     private readonly workspaces: IWorkspaces,
     private readonly sessions: ISessions,
-    private readonly view: Pick<WorkspaceViewStoreActions, 'pinSessionOrder' | 'placeForkOrder'>,
+    private readonly view: Pick<WorkspaceViewStoreActions, 'pinSessionOrder' | 'placeForkOrder' | 'rememberFork'>,
     private readonly notify: (toast: RowToast) => void,
     recentViewLimit: ObservableSnapshot<number | undefined>,
   ) {
@@ -346,6 +346,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       sessionId,
       increaseTitle: true,
       onCreated: (childId) => {
+        if (!this.lifetime.signal.aborted) this.view.rememberFork(childId, sessionId)
         onCreated?.(childId)
         this.placeFork(childId, sessionId)
       },

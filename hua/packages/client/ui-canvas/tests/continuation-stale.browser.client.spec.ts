@@ -182,8 +182,8 @@ const generation = {
   cancelRun: async () => {},
   nodeRunStates: async () => [
     { nodeId: shot1Id, runId: 'run-1', status: 'succeeded', stale: false, createdAt: 1000, updatedAt: 1000 },
-    { nodeId: shot2Id, runId: 'run-2', status: 'succeeded', stale: true, createdAt: 1001, updatedAt: 1001 },
-    { nodeId: shot3Id, runId: 'run-3', status: 'succeeded', stale: true, createdAt: 1002, updatedAt: 1002 },
+    { nodeId: shot2Id, runId: 'run-2', status: 'succeeded', stale: true, staleReason: 'continuation', createdAt: 1001, updatedAt: 1001 },
+    { nodeId: shot3Id, runId: 'run-3', status: 'succeeded', stale: true, staleReason: 'upstream', createdAt: 1002, updatedAt: 1002 },
   ],
   followRuns: async function* (_cid, signal) {
     while (!signal.aborted) {
@@ -329,7 +329,7 @@ describe.skipIf(!chromium)('Continuation tail-frame preview & stale rerun browse
       expect(before.staleBadgeCount).toBe(2)
       expect(before.staleReasons).toEqual([
         '镜头 1：雨夜开场 已换了版本，这条视频接的还是旧版本的尾帧',
-        '镜头 2：特写推镜 已换了版本，这条视频接的还是旧版本的尾帧',
+        '上游版本已更新',
       ])
       expect(before.downstreamButtonCount).toBe(1)
 

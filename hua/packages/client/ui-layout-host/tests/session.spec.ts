@@ -1,5 +1,8 @@
 import { Context } from '@deepseek-ai/cordis'
+import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { PeerId, RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
+import * as kit from '@hua/agent-kit'
 import { newCanvasId } from '@hua/ids'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { apply } from '@hua/canvas-yjs'
@@ -51,6 +54,8 @@ it('reuses an unbound composer until a user message or an explicit main-session 
   const canvas = context.canvas
   const first = canvas.create({ title: 'First' }).id
   const second = canvas.create({ title: 'Second' }).id
+  const recordMain = vi.fn()
+  context.provide('canvasSelection', { recordMain })
   const sessions = new Set<SessionId>()
   context.provide('sessionController', {
     resolveAgent: async (id: SessionId) => sessions.has(id) ? { agent: {} } : { error: { code: 'session/not-found' } },
@@ -72,13 +77,64 @@ it('reuses an unbound composer until a user message or an explicit main-session 
     } as never)
   }
   inserted('system')
+  expect(recordMain).not.toHaveBeenCalled()
   expect(canvas.canvasForSession(a.sessionId)).toBeUndefined()
   inserted('user')
   expect(canvas.canvasForSession(a.sessionId)).toBe(first)
+  expect(recordMain).toHaveBeenCalledExactlyOnceWith(canvas, { id: a.sessionId })
   expect(canvas.canvasForSession(b.sessionId)).toBeUndefined()
   expect(await open(second, false)).toEqual(b)
   expect(canvas.canvasForSession(b.sessionId)).toBe(second)
   expect(await open(first)).toEqual(a)
+})
+
+it.each(['显式绑定', '草稿'])('%s会话从画布页发消息后，分支共享主画布且后续消息保留主动切换的选择', async mode => {
+  const database = openTestDatabase()
+  const ctx = new Context()
+  onTestFinished(async () => {
+    await ctx.fiber.dispose()
+    database.cleanup()
+  })
+  ctx.provide('huaDb', database.database)
+  await mountAgentLoopTestDependencies(ctx)
+  await ctx.plugin(kit)
+  apply(ctx, { snapshotUpdateThreshold: 50, snapshotIdleMs: 30000, maxFrameBytes: 1_048_576, ackTimeoutMs: 30_000 })
+  const harness = await mountAgentLoopTestHarness(ctx)
+  const canvasId = ctx.canvas.create({ title: '文字创作' }).id
+  const source = await ctx.sessionData.create(SessionId(`canvas-${canvasId}`), {})
+  const { agent } = await ctx.agents.createFromData(source, { mode: 'create' })
+  ctx.provide('sessionController', { resolveAgent: async () => ({ agent }) })
+  const remote = new CanvasSessionRemoteController(ctx)
+  const { signal } = new AbortController()
+  if (mode === '显式绑定') {
+    await remote.ensureMainSession({ canvasId }, signal)
+    expect(ctx.canvas.canvasForSession(agent.session.id)).toBe(canvasId)
+  }
+  const open = () => remote.ensureMainSession({ canvasId, draft: true }, signal)
+  const send = (turn: number) => {
+    agent.inbox.append('next-turn', createUserMessage({ content: [{ type: 'text', text: '继续创作' }], source: { kind: 'user' } }))
+    agent.session.append('turn/start', { turn })
+    for (const message of harness.claim(agent, 'next-turn', turn)) {
+      agent.session.append('user/message', message, { surfaceOp: 'append' })
+    }
+    return agent.session.append('turn/end', { turn, reason: { kind: 'completed' } }).seq
+  }
+  await open()
+  const at = send(1)
+  const branch = await source.fork(SessionId('branch'), { at })
+  const { agent: child } = await ctx.agents.createFromData(branch, { mode: 'create' })
+  expect(ctx.canvasSelection.current(ctx.canvas, agent.session)).toBe(canvasId)
+  expect(ctx.canvasSelection.current(ctx.canvas, child.session)).toBe(canvasId)
+  expect(ctx.canvasSelection.target(ctx.canvas, child.session)).toBe(canvasId)
+  expect(ctx.canvas.list()).toHaveLength(1)
+
+  const next = ctx.canvas.create({ title: '另一张' }).id
+  ctx.canvasSelection.select(ctx.canvas, agent.session, next, 'open')
+  await open()
+  send(2)
+  expect(ctx.canvasSelection.current(ctx.canvas, agent.session)).toBe(next)
+  expect(ctx.canvasSelection.current(ctx.canvas, child.session)).toBe(canvasId)
+  expect((await agent.session.readEvents()).filter(event => event.type === 'hua/canvas-selected')).toHaveLength(2)
 })
 
 it('opens the owner’s session target without binding a new main session and stops after disconnect', async () => {

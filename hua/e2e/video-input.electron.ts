@@ -121,6 +121,85 @@ test('图片拖到生视频节点依次成为首帧和尾帧，切换到参考�
   }, { mediaImport: true, asyncProviders: {} })
 })
 
+test('上传素材替换两次后切回旧版，撤销与重启保留连线和生视频首帧', async () => {
+  await withApp(async ({ openCanvas, page, resizeWindow, providerReplay, restart, reopenCanvas }) => {
+    await resizeWindow(1440, 900)
+    await openCanvas()
+    const dock = page.getByTestId('generation-composer')
+    const video = await addVideo(page, 0.75, 0.3)
+    await dock.getByLabel(/^(Prompt|提示词)$/).fill('船驶入港口')
+    await clearSelection(page)
+    await dropImage(page, 'harbour.png', MOCK_PNG_BASE64.scene, 0.25, 0.3)
+    const upload = page.locator('.react-flow__node-local_upload')
+    const id = await upload.getAttribute('data-id')
+    const activeMedia = async () => {
+      const src = await upload.locator('article img').getAttribute('src')
+      const mediaId = src?.split('?')[0].split('/').at(-1)
+      if (!mediaId) throw new Error('Missing upload preview URL')
+      return mediaId
+    }
+    const mediaIds = [await activeMedia()]
+    await clearSelection(page)
+    await dragOnto(page, upload, video)
+    await expect(page.locator('g[data-edge-slot="firstFrame"]')).toHaveCount(1)
+    const stale = video.getByTestId('node-stale-badge')
+    async function run(count: number, expected: string) {
+      await clearSelection(page)
+      await video.click({ position: { x: 32, y: 24 } })
+      await dock.getByTestId('node-run-button').click()
+      await expect.poll(() => providerReplay?.videoRequests.length).toBe(count)
+      expect(providerReplay?.videoRequests[count - 1]?.body.content).toContainEqual({
+        type: 'image_url', role: 'first_frame', image_url: { url: `https://provider.replay.invalid/inputs/${expected}` },
+      })
+      await expect(video.locator('[data-run-status="succeeded"]').first()).toBeVisible()
+      await expect(stale).toHaveCount(0)
+      await clearSelection(page)
+    }
+    await run(1, mediaIds[0])
+    for (const [index, source] of [MOCK_PNG_BASE64.shot1, MOCK_PNG_BASE64.shot2].entries()) {
+      await upload.hover()
+      const picker = page.waitForEvent('filechooser')
+      await page.getByRole('button', { name: /Replace media|替换素材/ }).click()
+      await (await picker).setFiles({ name: 'harbour.png', mimeType: 'image/png', buffer: Buffer.from(source, 'base64') })
+      await expect(upload.locator('[data-node-version]')).toHaveText('v' + String(index + 2))
+      await expect(upload).toHaveAttribute('data-id', id!)
+      const updated = /^(Media updated|素材已更新)$/
+      await expect(stale).toHaveText(updated)
+      await expect(stale).toHaveAttribute('title', updated)
+      await expect(video.getByTestId('node-stale-reason')).toHaveText(updated)
+      mediaIds.push(await activeMedia())
+    }
+    await clearSelection(page)
+    await screenshots(page, resizeWindow, 'upload-versions')
+    await upload.getByTestId('version-select-upload:0').click()
+    await expect(stale).toHaveCount(0)
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect(upload.locator('[data-node-version]')).toHaveText('v3')
+    await expect(stale).toBeVisible()
+    await upload.getByTestId('version-select-upload:1').click()
+    await expect(upload.locator('[data-node-version]')).toHaveText('v2')
+    expect(providerReplay?.videoRequests).toHaveLength(1)
+    expect(new Set(mediaIds).size).toBe(3)
+    expect(await activeMedia()).toBe(mediaIds[1])
+    await run(2, mediaIds[1])
+    const next = await restart()
+    await resizeWindow(1440, 900)
+    await reopenCanvas()
+    const restored = next.locator('.react-flow__node-local_upload')
+    await expect(restored).toHaveAttribute('data-id', id!)
+    await expect(restored.getByTestId('version-select-upload:1')).toHaveAttribute('aria-pressed', 'true')
+    await expect(restored.getByTestId('node-version-gallery').getByRole('button')).toHaveCount(3)
+    await expect(next.locator('g[data-edge-slot="firstFrame"]')).toHaveCount(1)
+    await expect(next.getByTestId('node-stale-badge')).toHaveCount(0)
+    await expect(restored.locator('article img')).toHaveAttribute('src', new RegExp(mediaIds[1]))
+    await expect(next.locator('.react-flow__node-video_generation [data-node-version]')).toHaveText('v2')
+    await next.locator('.react-flow__node img').evaluateAll(async images => {
+      await Promise.all(images.map(image => (image as HTMLImageElement).decode()))
+    })
+    await next.screenshot({ path: test.info().outputPath('upload-restored.png'), animations: 'disabled' })
+  }, { mediaImport: true, asyncProviders: { videoPollsBeforeSuccess: 0 } })
+})
+
 test('视频拖到新的视频节点成为接续，一起运行时等待上一段并以其尾帧开场，上一段换版本后提示过期', async () => {
   await withApp(async ({ openCanvas, page, resizeWindow, providerReplay }) => {
     await resizeWindow(1440, 900)

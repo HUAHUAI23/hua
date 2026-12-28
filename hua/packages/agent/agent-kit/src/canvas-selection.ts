@@ -50,11 +50,14 @@ function available(canvas: CanvasService, id: Id): CanvasMeta {
 export async function installCanvasSelection(ctx: Context): Promise<void> {
   const projection = await ctx.sessionProjections.register({
     key: 'huaCanvas',
-    stateVersion: 1,
-    stateSchema: z.object({ sessionId: z.string(), canvasId: CanvasIdSchema.nullable(), topic: z.string() }),
-    init: header => ({ sessionId: header.id, canvasId: null, topic: '' }),
+    stateVersion: 2,
+    stateSchema: z.object({ sessionId: z.string(), inherited: z.number().int().nonnegative(), canvasId: CanvasIdSchema.nullable(), topic: z.string() }),
+    init: (header, inherited) => ({
+      sessionId: header.id, inherited: header.origin === undefined ? inherited : 0, canvasId: null, topic: '',
+    }),
     apply(state, event) {
-      if (event.type === 'hua/canvas-selected' && event.data.sessionId === state.sessionId) {
+      if (event.type === 'hua/canvas-selected'
+        && (event.data.sessionId === state.sessionId || event.seq < state.inherited)) {
         return { ...state, canvasId: CanvasIdSchema.parse(event.data.canvasId) }
       }
       if (state.canvasId) return state
@@ -75,6 +78,11 @@ export async function installCanvasSelection(ctx: Context): Promise<void> {
   ctx.provide('canvasSelection', {
     current(canvas, session) {
       return projection.stateOf(session).canvasId ?? canvas.canvasForSession(session.id)
+    },
+    recordMain(canvas, session) {
+      if (projection.stateOf(session).canvasId !== null) return
+      const id = canvas.canvasForSession(session.id)
+      if (id !== undefined) select(session, id, 'open')
     },
     select(canvas, session, id, source) {
       const meta = available(canvas, id)

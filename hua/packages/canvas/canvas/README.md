@@ -1,6 +1,6 @@
 # @hua/canvas
 
-仅 Host 从 `@hua/canvas/selection` 引入 `CanvasSelection`，管理助手会话的操作目标。主会话绑定与会话内选择互相独立，见 [CNV §3](../../../docs/modules/CNV.md#3-服务接口)。
+仅 Host 从 `@hua/canvas/selection` 引入 `CanvasSelection`，管理助手会话的操作目标。主会话绑定与会话内选择互相独立。用户消息入队时，`recordMain` 为尚无选择记录的会话补记主画布，供普通分支继承，见 [CNV §3](../../../docs/modules/CNV.md#3-服务接口)。
 
 Host Canvas Service Definition shared by the Client Remote Controller, Agent tools and canvas provider. The Host assigns each call origin and owns validation and mutation of canvas data. The Client receives snapshots and submits operations without direct Y.Doc writes.
 

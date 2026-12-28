@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { Context } from '@deepseek-ai/cordis'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
@@ -269,6 +270,25 @@ describe.each(['image', 'video'])('Cloud %s card', kind => {
 })
 
 describe('GenerateVideoCard', () => {
+  it('shows live status in a branch and keeps task controls in the source conversation', async () => {
+    const { props, taskId, actions, emitSnapshot } = videoFixture('zh', { status: 'running' })
+    const task = { taskId, ownerSessionId: SessionId('source'), media: [] }
+    actions.getTask.mockResolvedValue({ ...task, status: 'running', statusVersion: 1 })
+    const card = { ...props, sessionId: SessionId('branch') }
+    const view = render(<Card {...card as ComponentProps<typeof Card>} />)
+    expect(view.queryByRole('button', { name: zh.cancelTask })).toBeNull()
+    await view.findByText(zh.originalSessionTask)
+    expect(view.queryByRole('button', { name: zh.cancelTask })).toBeNull()
+    act(() => { emitSnapshot({ ...task, status: 'unknown', statusVersion: 2 }) })
+    expect(view.container.textContent).toContain(zh.statusUnknown)
+    expect(view.queryByRole('checkbox')).toBeNull()
+    expect(view.queryByRole('button', { name: zh.confirmRetry })).toBeNull()
+    act(() => { emitSnapshot({ ...task, status: 'failed', statusVersion: 3 }) })
+    expect(view.queryByRole('button', { name: zh.retry })).toBeNull()
+    view.rerender(<Card {...card as ComponentProps<typeof Card>} sessionId={task.ownerSessionId} />)
+    expect(view.getByRole('button', { name: zh.retry })).toBeTruthy()
+  })
+
   it.each([
     ['queued', en.statusQueued, zh.statusQueued],
     ['submitting', en.statusSubmitting, zh.statusSubmitting],
@@ -380,6 +400,7 @@ describe('GenerateVideoCard', () => {
 
   it('cancels an in-progress video task and shows unconfirmed cancellation warning when applicable', async () => {
     const { props, actions, canvasId, nodeId, taskId } = videoFixture('en', { status: 'running' })
+    actions.getTask.mockResolvedValue({ taskId, status: 'running', statusVersion: 3, media: [] })
     actions.cancelTask.mockResolvedValue({
       taskId,
       status: 'cancelled',

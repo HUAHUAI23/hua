@@ -23,8 +23,9 @@ Host 插件通过 `ctx.huaTools` 注册 `media_view`、`canvas_import_media` 和
 
 把会话允许目录内的图片、视频、音频文件导入为当前画布的上传节点。例如 `canvas_import_media({"files":[{"path":"renders/orbit.webm","title":"环绕镜头"}]})`。`title` 省略时用文件名。传 `section` 时把新节点放入该集分区，`scriptId` 和 `episode` 原样取自 `playbook_handoff` 的 `episodeId`。结果逐个列出节点 ID、媒体 ID、格式、尺寸、时长，以及连到生视频节点时用的 `targetSlot`。
 
-- 整批文件先完成路径、大小和文件头检查，再逐个入库，最后用一次 `ctx.canvas.apply` 建出全部节点。任一文件失败或中途取消时不建节点。已经入库的媒体没有引用，由媒体库的清理任务回收。
-- 节点的 `createdBy` 为 `agent`，画布显示 Agent 标记。整批导入是一个 Agent 撤销单元。
+- 相同路径或文件名默认仍新建节点。只有明确要求替换时才传 `{"files":[{"path":"renders/orbit.webm","nodeId":"原上传节点 ID"}]}`。同类素材追加为最新版本，保留原创建者、位置和连线，未指定标题时沿用原标题。用 `{"files":[{"nodeId":"原上传节点 ID","version":1}]}` 切回第一版。每批同一节点只能指定一次，更新已有节点不改变分区。
+- 整批文件先完成路径、大小和文件头检查，再逐个入库，最后用一次 `ctx.canvas.apply` 提交全部新增、更新和选用操作。任一文件失败或中途取消时不建节点。已经入库的媒体没有引用，由媒体库的清理任务回收。
+- 新建节点的 `createdBy` 为 `agent`，画布显示 Agent 标记。整批导入是一个 Agent 撤销单元。
 - 读取时核对文件仍是检查过的那一个，大小也没有变化，否则返回 `HUA_MEDIA_FILE_CHANGED`。
 
 ## `canvas_export_media`
