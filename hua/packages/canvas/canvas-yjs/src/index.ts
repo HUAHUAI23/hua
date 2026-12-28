@@ -4,6 +4,7 @@
  * @module @hua/canvas-yjs
  */
 
+import type {} from '@deepseek-ai/dsh-api-workspace-controller'
 import type { Workspace } from '@deepseek-ai/dsh-workspace'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import { SplitFiles } from './split-storage.ts'
@@ -17,7 +18,7 @@ import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import Schema from '@deepseek-ai/schemastery'
-import { type RemoteStream, Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { type RemoteStream, Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { CanvasManagement, AgentCallId, ApplyResult, CanvasChange, CanvasOp, CanvasOrigin, CanvasService, CanvasWorkspace, CanvasSnapshot, ChangeOptions, UndoScope } from '@hua/canvas'
 import type { AgentUndoStatus, CanvasMeta } from '@hua/canvas/types'
 import type { InsertPlanInput, InsertPlanResult, PlanOrigin } from '@hua/canvas'
@@ -532,10 +533,23 @@ export class CanvasRemoteController extends TypertRemoteService {
   @Remote('create')
   async create(input: CanvasCreateRequest): Promise<CanvasMeta> {
     const { title, sessionId } = input
+    const signal = this.ctx.invocation?.signal ?? new AbortController().signal
+    try {
+      await this.ctx.canvas.prepareWorkspace?.(signal)
+    } catch (cause) {
+      signal.throwIfAborted()
+      throw new RemoteError('canvas/workspace-unavailable', 'Could not prepare the default workspace.', {}, { cause })
+    }
     if (sessionId === undefined) return this.ctx.canvas.create({ title })
     const projectId = await this.currentProject(sessionId, this.ctx.canvas.workspaces?.() ?? [])
     if (!projectId) throw invalidOperation('请先切换到工作区内的对话。')
     return this.ctx.canvas.create({ title, projectId })
+  }
+}
+
+declare module '@deepseek-ai/dsh-typert-protocol' {
+  interface RemoteErrorDetailsMap {
+    'canvas/workspace-unavailable': {}
   }
 }
 
@@ -546,6 +560,21 @@ export class CanvasServiceController extends Service implements CanvasService {
   constructor(ctx: Context, provider: CanvasYjsProvider) {
     super(ctx, 'canvas')
     this.provider = provider
+  }
+
+  async prepareWorkspace(signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted()
+    const registry = this.ctx.get('workspaceRegistry')
+    if (!registry || registry.list().length) return
+    const controller = this.ctx.get('workspaceController')
+    if (!controller) return
+    try {
+      await controller.initializeDefault(signal)
+    } catch (cause) {
+      signal.throwIfAborted()
+      throw new CanvasError('无法创建默认工作区，请选择可写目录后重试。', 'HUA_CANVAS_OP_INVALID', { cause })
+    }
+    signal.throwIfAborted()
   }
 
   workspaces(): readonly CanvasWorkspace[] {

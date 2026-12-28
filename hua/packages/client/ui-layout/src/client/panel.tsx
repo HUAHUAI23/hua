@@ -375,7 +375,9 @@ export function CanvasHome(props: Props) {
     !!directory.currentProjectId && canvas.projectId === directory.currentProjectId)
   const [views, setViews] = useState<readonly CanvasView[]>([])
   const [loading, setLoading] = useState(true)
-  const [failure, setFailure] = useState<'createError' | 'exampleError' | 'error' | null>(null)
+  const [creating, setCreating] = useState(false)
+  type Creation = { title: string; text?: string }
+  const [failure, setFailure] = useState<'createError' | 'exampleError' | 'error' | Creation | null>(null)
   const [activeId, setActiveId] = useState<CanvasId | null>(null)
   const [focus, setFocus] = useState<CanvasFocus>()
   const activeCanvas = canvases.find(canvas => canvas.id === activeId) ?? null
@@ -417,22 +419,21 @@ export function CanvasHome(props: Props) {
     setFailure(null)
   }, [])
 
-  const createCanvas = useCallback(async (example?: { title: string; text: string }): Promise<void> => {
-    setLoading(true)
+  const createCanvas = useCallback(async (request: Creation): Promise<void> => {
     setFailure(null)
     let created
     try {
-      created = await actions.createCanvas(example?.title ?? t('title') + ' ' + String(canvases.length + 1))
-    } catch {
-      setLoading(false)
-      setFailure('createError')
+      created = await actions.createCanvas(request.title)
+    } catch (error) {
+      const unwritten = typeof error === 'object' && error !== null && 'code' in error
+        && error.code === 'canvas/workspace-unavailable'
+      setFailure(unwritten ? request : 'createError')
       return
     }
-    if (example) {
+    if (request.text !== undefined) {
       try {
-        await actions.addExample(created.id, example.text)
+        await actions.addExample(created.id, request.text)
       } catch {
-        setLoading(false)
         setFailure('exampleError')
         return
       }
@@ -440,11 +441,19 @@ export function CanvasHome(props: Props) {
     await reload()
     setFocus(undefined)
     setActiveId(created.id)
-  }, [actions, canvases.length, reload, t])
-  const create = useCallback((example?: { title: string; text: string }) => { void createCanvas(example) }, [createCanvas])
+  }, [actions, reload])
+  const create = useCallback((request?: Creation) => {
+    setCreating(true)
+    void createCanvas(request ?? { title: t('title') + ' ' + String(canvases.length + 1) }).finally(() => { setCreating(false) })
+  }, [canvases.length, createCanvas, t])
+  const retry = useCallback(() => {
+    if (failure && typeof failure !== 'string') create(failure)
+    else refresh()
+  }, [create, failure, refresh])
+  const notice = failure && <Failure t={t} message={typeof failure === 'string' ? failure : 'workspaceError'} retry={retry} />
 
   if (activeCanvas === null) return <main className={css.home}>
-    <CanvasGallery items={visible} workspaces={all ? directory?.workspaces : undefined} t={t} actions={actions} ready={!loading && failure !== 'error' && (!directory?.workspaces || !!directory.currentProjectId)}
+    <CanvasGallery items={visible} workspaces={all ? directory?.workspaces : undefined} t={t} actions={actions} creating={creating} ready={!creating && !loading && failure !== 'error' && (!directory?.workspaces || !!directory.currentProjectId)}
       open={open} reload={refresh} create={create}>
       {directory?.workspaces && <div>
         <Select aria-label={t('workspaceFilter')} value={all ? 'all' : 'current'}
@@ -455,11 +464,11 @@ export function CanvasHome(props: Props) {
           ]} />
       </div>}
     </CanvasGallery>
-    {loading ? <p role="status">{t('loading')}</p> : failure ? <Failure t={t} message={failure} retry={refresh} /> : null}
+    {loading ? <p role="status">{t('loading')}</p> : notice}
   </main>
 
   return <>
-    {failure && <Failure t={t} message={failure} retry={refresh} />}
+    {notice}
     <Workspace key={activeCanvas.id} {...props} focus={focus} initial={views.find(view => view.canvasId === activeCanvas.id)} canvas={activeCanvas} home={goHome} />
   </>
 }

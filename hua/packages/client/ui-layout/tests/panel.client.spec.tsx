@@ -11,6 +11,91 @@ import { registerPane } from '../src/client/index.ts'
 import { CanvasHome, CanvasTopicDock, type CanvasPanelInjected } from '../src/client/panel.tsx'
 import { en, zh } from '../src/client/locales.ts'
 
+it.each([false, true])('keeps creation busy across list refreshes and rejects repeated clicks (existing=%s)', async existing => {
+  const runtime = await SlotTestRuntime.create()
+  onTestFinished(() => runtime.dispose())
+  const locale = new LocaleRuntime(runtime.ctx)
+  runtime.ctx.effect(() => locale.register('huaCanvas', { en, zh }), 'canvas test locale')
+  locale.setLocale('zh')
+  const pending = Promise.withResolvers<{ id: ReturnType<typeof newCanvasId> }>()
+  const createCanvas = vi.fn(() => pending.promise)
+  const item = { id: newCanvasId(), title: '旧画布', createdAt: 0, updatedAt: 0 }
+  const listCanvases = vi.fn(async () => ({ items: existing ? [item] : [], views: [] }))
+  let refresh = () => {}
+  const actions: CanvasPanelInjected = {
+    onNavigate: () => vi.fn(), onReset: notify => { refresh = notify; return vi.fn() },
+    addExample: vi.fn(), previewCanvas: async () => ({ count: 0, images: [], positions: [] }), manageCanvas: vi.fn(),
+    createCanvas, ensureMainSession: vi.fn(), retain: vi.fn(), saveView: vi.fn(),
+    listCanvases,
+  }
+  const view = render(<CanvasHome actions={actions} t={locale.bind('huaCanvas')} renderSlot={() => null}
+    renderFactorySlot={() => null} SessionProvider={() => null} />)
+  onTestFinished(() => { view.unmount() })
+  await view.findByText(existing ? item.title : zh.empty)
+  const buttons = view.getAllByRole('button', { name: zh.newCanvas })
+  expect(buttons).toHaveLength(existing ? 2 : 1)
+  fireEvent.click(buttons[0]!)
+  await act(async () => { refresh() })
+  for (const button of buttons) {
+    expect(button.getAttribute('aria-busy')).toBe('true')
+    fireEvent.click(button)
+  }
+  expect(createCanvas).toHaveBeenCalledOnce()
+  await act(async () => { pending.reject(new Error('workspace unavailable')) })
+  expect(view.getByRole('alert').textContent).toContain(zh.createError)
+  await act(async () => { fireEvent.click(view.getByRole('button', { name: zh.retry })) })
+  expect(listCanvases).toHaveBeenCalledTimes(3)
+  expect(view.queryByRole('alert')).toBeNull()
+  expect(createCanvas).toHaveBeenCalledOnce()
+  expect(buttons[0]!.hasAttribute('disabled')).toBe(false)
+})
+
+it.each([
+  { language: 'zh', example: false },
+  { language: 'en', example: false },
+  { language: 'zh', example: true },
+] as const)('retries creation once after workspace preparation fails ($language, example=$example)', async ({ language, example }) => {
+  const runtime = await SlotTestRuntime.create()
+  onTestFinished(() => runtime.dispose())
+  const locale = new LocaleRuntime(runtime.ctx)
+  runtime.ctx.effect(() => locale.register('huaCanvas', { en, zh }), 'canvas test locale')
+  locale.setLocale(language)
+  const labels = { en, zh }[language]
+  const items: { id: ReturnType<typeof newCanvasId>; title: string; createdAt: number; updatedAt: number }[] = []
+  const createCanvas = vi.fn(async (title: string) => {
+    const item = { id: newCanvasId(), title, createdAt: 0, updatedAt: 0 }
+    items.push(item)
+    return item
+  }).mockRejectedValueOnce({ code: 'canvas/workspace-unavailable' })
+  const sessionId = SessionId('retry')
+  await runtime.sessions.add({ id: sessionId })
+  const actions: CanvasPanelInjected = {
+    onNavigate: () => vi.fn(), onReset: () => vi.fn(), addExample: vi.fn(),
+    previewCanvas: async () => ({ count: 0, images: [], positions: [] }), manageCanvas: vi.fn(),
+    createCanvas, ensureMainSession: vi.fn(async () => ({ sessionId })),
+    retain: target => runtime.sessions.retain(target, { source: 'huaCanvas' }), saveView: vi.fn(),
+    listCanvases: async () => ({ items: [...items], views: [] }),
+  }
+  const view = render(<CanvasHome actions={actions} t={locale.bind('huaCanvas')} renderSlot={() => null}
+    renderFactorySlot={() => null} SessionProvider={() => null} />)
+  onTestFinished(() => { view.unmount() })
+  await view.findByText(labels.empty)
+  const title = example ? labels.scene : labels.title + ' 1'
+  const start = example ? view.getByText(labels.scene) : view.getByRole('button', { name: labels.newCanvas })
+  await act(async () => { fireEvent.click(start) })
+  expect(view.getByRole('alert').textContent).toContain(labels.workspaceError)
+  expect(items).toHaveLength(0)
+  await act(async () => { fireEvent.click(view.getByRole('button', { name: labels.retry })) })
+  expect(createCanvas.mock.calls).toEqual([[title], [title]])
+  expect(items).toHaveLength(1)
+  expect(actions.ensureMainSession).toHaveBeenCalledWith(items[0]!.id)
+  if (example) {
+    expect(actions.addExample).toHaveBeenCalledOnce()
+    expect(actions.addExample).toHaveBeenCalledWith(items[0]!.id, labels.sceneText)
+  } else expect(actions.addExample).not.toHaveBeenCalled()
+  expect(view.queryByRole('alert')).toBeNull()
+})
+
 it('shows canvases from other workspaces only while all workspaces is selected', async () => {
   const runtime = await SlotTestRuntime.create()
   onTestFinished(() => runtime.dispose())
