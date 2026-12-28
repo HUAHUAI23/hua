@@ -82,6 +82,11 @@ describe('Hua CI workflows', () => {
       if: "matrix.shard == 1 && needs.changes.outputs.client-css == 'true'",
       run: 'source hua/scripts/engineer-env.sh CI >/dev/null && pnpm exec vitest run packages/client/ui-theme/tests/ --maxWorkers 2',
     })
+    expect(job(ci, 'changes').outputs).toMatchObject({ 'client-browser': '${{ steps.detect.outputs.client-browser }}' })
+    const changed = testSteps.find(step => step.name === 'Test changed files')
+    expect(changed?.env).toMatchObject({ CLIENT_BROWSER: '${{ needs.changes.outputs.client-browser }}' })
+    expect(changed?.run).toContain('if [[ "$CLIENT_BROWSER" == true ]]')
+    expect(changed?.run).toContain('pnpm exec vitest run --config "$config" .browser.client.spec.ts --maxWorkers 2 --shard "${{ matrix.shard }}/3"')
     const testText = testSteps.map(step => step.run).filter((run): run is string => typeof run === 'string').join(' ')
     expect(testText).toContain('vitest run --config "$config" --changed "$PR_BASE_SHA"')
     expect(testText).toContain('--shard "${{ matrix.shard }}/3"')
@@ -201,7 +206,7 @@ describe('Hua CI workflows', () => {
     expect(exitCode({ DESKTOP_CHANGED: '', DESKTOP_RESULT: 'skipped' })).toBe(1)
   })
 
-  it.skipIf(process.platform === 'win32')('detects cloud API, desktop UI and client CSS changes from the changed file list', () => {
+  it.skipIf(process.platform === 'win32')('detects cloud API, desktop UI, client browser and CSS changes from the changed file list', () => {
     const detect = steps(workflow('.github/workflows/hua-pr-checks.yml'), 'changes').find(step => step.id === 'detect')?.run
     if (typeof detect !== 'string') throw new TypeError('changes must run a detect script')
     // Run against a real repository: Git quotes non-ASCII paths unless the script asks for raw ones.
@@ -229,19 +234,24 @@ describe('Hua CI workflows', () => {
       return run('bash', ['-e', '-c', detect], { PR_BASE_SHA: base, RUNNER_TEMP: temp, GITHUB_OUTPUT: '/dev/null' }).split('\n')
     }
     expect(outputs('packages/client/ui-sidebar/src/client/SidebarRoot.module.css'))
-      .toEqual(['cloud-api=false', 'desktop-e2e=true', 'client-css=true'])
+      .toEqual(['cloud-api=false', 'desktop-e2e=true', 'client-css=true', 'client-browser=true'])
     expect(outputs('hua/packages/client/ui-canvas/src/client/画布.css'))
-      .toEqual(['cloud-api=false', 'desktop-e2e=true', 'client-css=true'])
+      .toEqual(['cloud-api=false', 'desktop-e2e=true', 'client-css=true', 'client-browser=true'])
     for (const file of [
-      'hua/packages/client/ui-canvas/src/client/surface.tsx', 'hua/packages/canvas/canvas/src/index.ts',
+      'hua/packages/client/ui-canvas/src/client/surface.tsx',
+      'hua/packages/client/ui-cards/src/client/generate-image-card.tsx',
+      'packages/client/ui-sidebar/src/client/Sidebar.tsx',
+    ]) expect(outputs(file), file).toEqual(['cloud-api=false', 'desktop-e2e=true', 'client-css=false', 'client-browser=true'])
+    for (const file of [
+      'hua/packages/canvas/canvas/src/index.ts',
       'hua/packages/agent/presets/src/index.ts', 'hua/bundle/src/index.ts', 'hua/e2e/fixtures.ts', 'apps/desktop/src/main.ts',
-      'hua/e2e/画布.electron.ts', 'apps/desktop/scripts/smoke-renderer.mjs', 'packages/client/ui-sidebar/src/client/Sidebar.tsx',
-    ]) expect(outputs(file), file).toEqual(['cloud-api=false', 'desktop-e2e=true', 'client-css=false'])
+      'hua/e2e/画布.electron.ts', 'apps/desktop/scripts/smoke-renderer.mjs',
+    ]) expect(outputs(file), file).toEqual(['cloud-api=false', 'desktop-e2e=true', 'client-css=false', 'client-browser=false'])
     for (const file of ['hua/docs/STATUS.md', 'hua/packages/media/ffmpeg/README.md', 'apps/desktop/scripts/dev.ts']) {
-      expect(outputs(file), file).toEqual(['cloud-api=false', 'desktop-e2e=false', 'client-css=false'])
+      expect(outputs(file), file).toEqual(['cloud-api=false', 'desktop-e2e=false', 'client-css=false', 'client-browser=false'])
     }
     for (const file of ['cloud/api/src/index.ts', 'cloud/api/src/作品.ts']) {
-      expect(outputs(file), file).toEqual(['cloud-api=true', 'desktop-e2e=false', 'client-css=false'])
+      expect(outputs(file), file).toEqual(['cloud-api=true', 'desktop-e2e=false', 'client-css=false', 'client-browser=false'])
     }
   })
 
