@@ -4,13 +4,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import { scopeOf } from '@deepseek-ai/dsh-scope'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { defineHuaTool, type HuaToolDefinition } from '@hua/agent-kit'
-import { episodeSectionTitle, type ApplyResult, type CanvasOp, type CanvasService } from '@hua/canvas'
+import { type ApplyResult, type CanvasOp, type CanvasService } from '@hua/canvas'
 import {
-  CanvasSectionSchema,
   NodeFrameSchema,
   NodeInitSchema,
   NodeTypeSchema,
-  type CanvasSection,
   type NodeFrame,
   type NodeInit,
 } from '@hua/contracts'
@@ -64,7 +62,6 @@ interface CanvasAddResult {
   readonly canvasId: CanvasId
   readonly seq: number
   readonly nodes: AddedCanvasNode[]
-  readonly sectionNodeId?: NodeId
 }
 
 const addNodeFrameSpec = deriveValueSpecFromZod(NodeFrameSchema, {
@@ -108,13 +105,12 @@ const output = {
           },
         },
       },
-      sectionNodeId: { type: 'string' },
     },
     additionalProperties: false,
   } as const,
   render: (_args: unknown, value: CanvasAddResult) => [{
     type: 'text' as const,
-    text: `Added ${value.nodes.length} ${value.nodes.every(node => node.type === 'text') ? 'text ' : ''}node${value.nodes.length === 1 ? '' : 's'} to ${value.sectionNodeId ? `section ${value.sectionNodeId} on ` : ''}the canvas at sequence ${value.seq}.\n`
+    text: `Added ${value.nodes.length} ${value.nodes.every(node => node.type === 'text') ? 'text ' : ''}node${value.nodes.length === 1 ? '' : 's'} to the canvas at sequence ${value.seq}.\n`
       + value.nodes.map(node => `${node.id} [${node.type}] ${node.title}: ${node.summary}`).join('\n'),
   }],
   presentationMeta: (_args: unknown, value: CanvasAddResult): JsonValue => ({
@@ -123,7 +119,6 @@ const output = {
     canvasId: value.canvasId,
     seq: value.seq,
     nodes: value.nodes.map(node => ({ id: node.id, type: node.type, title: node.title, summary: node.summary })),
-    ...(value.sectionNodeId === undefined ? {} : { sectionNodeId: value.sectionNodeId }),
   }),
 }
 
@@ -136,7 +131,7 @@ export function createCanvasAddNodesTool(
 ): HuaToolDefinition {
   return defineHuaTool({
     name: 'canvas_add_nodes',
-    description: '在当前会话画布批量新建文本、生图、生视频、本地媒体或文档引用节点，可选归入剧集分区。仅在单点或少量节点内容明确时调用；整集分镜落画布请优先用分镜编译工具。返回新建节点 ID 与摘要，不触发生成、不收费。',
+    description: '在当前会话画布批量新建文本、生图、生视频、本地媒体或文档引用节点。仅在单点或少量节点内容明确时调用；分镜表落画布请优先用分镜编译工具。返回新建节点 ID 与摘要，不触发生成、不收费。',
     hua: canvasToolMetadata.canvas_add_nodes,
     parameters: {
       nodes: {
@@ -144,26 +139,16 @@ export function createCanvasAddNodesTool(
         description: '要新建的一个或多个节点（默认由 Host 自动分配 ID 与坐标）。',
         items: addNodeItemSpec,
       },
-      section: {
-        type: 'object', additionalProperties: false,
-        description: '节点属于某一集剧本时传入，在同一撤销事务中找到或新建该集分区并收纳全部新建节点。',
-        properties: {
-          kind: { type: 'string', required: true, enum: ['episode_assets', 'episode_shots'], description: 'episode_assets 为角色/场景/道具资产分区，episode_shots 为镜头分区。' },
-          scriptId: { type: 'string', required: true, description: 'playbook_handoff 返回的剧本 scriptId。' },
-          episode: { type: 'integer', required: true, description: '原样传入 playbook_handoff 返回的 episodeId.episode（永久集键）。' },
-        },
-      },
     },
     output,
     execute(args, exec): Promise<CanvasAddResult> {
       const agent = requireAgent(exec.agent)
-      if (Object.keys(args).some(key => key !== 'nodes' && key !== 'section')) {
-        throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide only the nodes to add and an optional section. Hua assigns author, Session, call ID, and node IDs.')
+      if (Object.keys(args).some(key => key !== 'nodes')) {
+        throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide only the nodes to add. Hua assigns author, Session, call ID, and node IDs.')
       }
       if (args.nodes.length === 0) throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide at least one node.')
       const generation = getGeneration?.()
       const drafts = args.nodes.map((rawNode, index) => parseAddNodeItem(rawNode, index, generation))
-      const section = args.section && parseSection(args.section)
       const canvasId = canvasForAgent(canvas, agent, logger, 'canvas_add_nodes')
       const origin = {
         author: 'agent',
@@ -172,7 +157,7 @@ export function createCanvasAddNodesTool(
       } as const
       const bind = promptBinder(canvasId, lookup)
       const bound = drafts.map(draft => ({ ...draft, node: bind(draft.node) }))
-      const result = applyNodes(canvas, canvasId, bound, section, origin, logger)
+      const result = applyNodes(canvas, canvasId, bound, origin, logger)
       return Promise.resolve(toToolResult(canvasId, result, drafts))
     },
   })
@@ -253,19 +238,10 @@ function parseAddNodeItem(
   return { node, ...(frame === undefined ? {} : { frame }) }
 }
 
-function parseSection({ kind, scriptId, episode }: { kind: string; scriptId: string; episode: number }): CanvasSection {
-  const parsed = CanvasSectionSchema.safeParse({ kind, episodeId: { scriptId, episode } })
-  if (!parsed.success) {
-    throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide the section kind and both fields of episodeId from playbook_handoff.')
-  }
-  return parsed.data
-}
-
 function applyNodes(
   canvas: CanvasToolWriter,
   canvasId: CanvasId,
   drafts: readonly ParsedAddDraft[],
-  section: CanvasSection | undefined,
   origin: Extract<Parameters<CanvasService['apply']>[2], { author: 'agent' }>,
   logger?: CanvasToolLogger,
 ): ApplyResult {
@@ -276,14 +252,7 @@ function applyNodes(
       node: draft.node,
       ...(draft.frame === undefined ? {} : { frame: draft.frame }),
     }))
-    const ops: CanvasOp[] = section
-      ? [
-        { op: 'ensure_section', section, title: episodeSectionTitle(section, 'zh-Hans'), tempId: 'section' },
-        ...adds,
-        { op: 'insert_section_nodes', sectionTempId: 'section', nodeIds: [], memberTempIds: adds.map((_, i) => String(i)) },
-      ]
-      : adds
-    return canvas.apply(canvasId, ops, origin)
+    return canvas.apply(canvasId, adds, origin)
   } catch (error) {
     throw canvasFailure(error, logger, 'canvas_add_nodes')
   }
@@ -304,8 +273,7 @@ function toToolResult(
     }
     return { id, type: node.nodeType, title: node.title, summary: summarizeNode(node) }
   })
-  const sectionNodeId = result.created.section
-  return { canvasId, seq: result.seq, nodes, ...(sectionNodeId === undefined ? {} : { sectionNodeId }) }
+  return { canvasId, seq: result.seq, nodes }
 }
 
 function summarizeNode(node: NodeInit): string {

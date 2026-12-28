@@ -36,6 +36,8 @@ import { deriveMergedObjectSpecFromZod, extractContractFields } from '../src/ind
  * Operations in `CanvasOp` that are intentionally not exposed as Agent tools, with explicit rationale.
  */
 export const EXCLUDED_CANVAS_OPS = {
+  ensure_section: '仅为旧画布兼容保留，不再为分集创建分区。',
+  insert_section_nodes: '旧分区按普通分组操作。',
   replace_text_range: '预留的基于 baseSeq 的 UTF-16 文本区间操作（当前 Host stageOperations 未开放执行）；界面与 Agent 均通过 update_node 修改文本与提示词，由 Host 在 Y.Text 中原位写入并归入各自来源的撤销栈。',
 } as const satisfies Partial<Record<CanvasOp['op'], string>>
 
@@ -43,8 +45,6 @@ type OpenCanvasOp = Exclude<CanvasOp['op'], keyof typeof EXCLUDED_CANVAS_OPS>
 
 const EXPECTED_OPEN_CANVAS_OPS: Readonly<Record<OpenCanvasOp, true>> = {
   add_node: true,
-  ensure_section: true,
-  insert_section_nodes: true,
   update_node: true,
   remove_node: true,
   connect: true,
@@ -58,7 +58,7 @@ const EXPECTED_OPEN_CANVAS_OPS: Readonly<Record<OpenCanvasOp, true>> = {
  * Contract fields that are intentionally not directly writable as raw Agent parameters, with explicit rationale.
  */
 export const EXCLUDED_CONTRACT_FIELDS: Readonly<Record<string, string>> = {
-  'NodeFrame.parentId': '节点分组与分集分区归属必须经 canvas_group、canvas_ungroup、canvas_move_nodes(detach: true) 或 canvas_add_nodes(section) 维护，禁止裸写 frame.parentId 以免破坏分组嵌套不变量。',
+  'NodeFrame.parentId': '节点分组归属必须经 canvas_group、canvas_ungroup、canvas_move_nodes(detach: true) 维护，禁止裸写 frame.parentId 以免破坏分组嵌套不变量。',
 }
 
 /** Verify that every item in `allItems` is either covered by an Agent test case or documented in `exclusions` (never neither, never both). */
@@ -251,8 +251,7 @@ describe('contract derivation & full operation/field coverage gate', () => {
     const docIdA = DocumentIdSchema.parse(uuidv7())
     const docIdB = DocumentIdSchema.parse(uuidv7())
 
-    const addSectionBatch = await call('canvas_add_nodes', {
-      section: { kind: 'episode_shots', scriptId: uuidv7(), episode: 1 },
+    const addBatch = await call('canvas_add_nodes', {
       nodes: [
         {
           nodeType: 'image_generation',
@@ -279,8 +278,8 @@ describe('contract derivation & full operation/field coverage gate', () => {
         },
       ],
     })
-    expect(addSectionBatch.isError).toBe(false)
-    if (addSectionBatch.isError) throw new Error(addSectionBatch.error.message)
+    expect(addBatch.isError).toBe(false)
+    if (addBatch.isError) throw new Error(addBatch.error.message)
 
     const addRootBatch = await call('canvas_add_nodes', {
       nodes: [

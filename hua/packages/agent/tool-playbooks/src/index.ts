@@ -284,7 +284,7 @@ function register(ctx: Context): void {
     (args, scope) => update(scope, args, { kind: 'deleteEpisode', episode: args.episode, confirmed: true }),
     args => `删除作品 ${args.scriptId} 的第 ${args.episode} 集及其采纳记录？后续集号将前移。`)
 
-  instant('playbook_handoff', '交接指定集或全剧的确切采纳版本。缺稿或过期时返回阻塞路径，不得用最新稿替代。分集回执的 episodeId 用于素材、镜头和画布分区，原样传递其中的 scriptId 和 episode。position.episode 仅为显示集号。', 'read',
+  instant('playbook_handoff', '交接指定集或全剧的确切采纳版本。缺稿或过期时返回阻塞路径，不得用最新稿替代。分集回执的 episodeId 是作品内的永久集键。position.episode 仅为显示集号。', 'read',
     { scriptId: text, episode }, (args, scope) => {
       const scriptId = brandString<ScriptId>(args.scriptId)
       const work = scoped(scope, ctx.playbooks.read(scriptId))

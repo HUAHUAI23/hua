@@ -8,7 +8,7 @@ import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import { CanvasError } from '@hua/canvas'
 import type { ChainKey, ChainRequest, ChainRunId, ChainScope } from '@hua/chains'
 import {
-  CanvasIdSchema, DocumentIdSchema, EpisodeIdSchema, MediaObjectIdSchema, ModelKeySchema, ModelParamsSchema, ShotIdSchema,
+  CanvasIdSchema, DocumentIdSchema, MediaObjectIdSchema, ModelKeySchema, ModelParamsSchema, ShotIdSchema,
 } from '@hua/contracts'
 import { UUID_V7_PATTERN, type CanvasId } from '@hua/ids'
 import type { StyleProfileId } from '@hua/style-profiles'
@@ -92,7 +92,6 @@ const intentSchemas = {
     firstFrame: modelSchema.optional(),
     script: sourceSchema.optional(),
     uploads: z.array(MediaObjectIdSchema).optional(),
-    episodeId: EpisodeIdSchema.optional(),
   }),
   review: z.strictObject({
     ...shotSelectionFields,

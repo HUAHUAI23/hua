@@ -218,9 +218,6 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
 
           const dissolvedGroups = new Set<NodeId>()
           for (const [parentId, movingMembers] of detachingParents) {
-            const parent = byId.get(parentId)
-            const isManagedSection = parent?.data.nodeType === 'node_group' && parent.data.config !== undefined
-            if (isManagedSection) continue
             const hasRemainingSibling = snapshot.nodes.some(
               candidate => candidate.frame.parentId === parentId && !movingMembers.has(candidate.id),
             )
@@ -449,7 +446,7 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
 
     defineHuaTool({
       name: 'canvas_ungroup',
-      description: '批量解散当前画布上的流程组或普通节点组，保留组内全部成员节点与连线。用户要求拆开分组或切换组模式时调用；剧集托管分区不可解组。返回已解组的 groupIds，不收费。',
+      description: '批量解散当前画布上的流程组或普通节点组，保留组内全部成员节点与连线。用户要求拆开分组或切换组模式时调用。返回已解组的 groupIds，不收费。',
       hua: canvasToolMetadata.canvas_ungroup,
       parameters: {
         groupIds: {

@@ -114,7 +114,7 @@ export function apply(ctx: Context): void {
     description: '仅在用户明确要求时运行一个生成节点或流程组，可指定组内部分成员。汇总所选节点费用并按审批策略后台运行，返回 runId 供 check_task 查询。每次调用可能收费，勿自动重试。',
     parameters: {
       nodeId: { type: 'string', description: '生图或视频节点 ID，与 groupId 二选一。' },
-      groupId: { type: 'string', description: '流程组或托管分区的 ID。' },
+      groupId: { type: 'string', description: '流程组的 ID。' },
       memberIds: { type: 'array', items: { type: 'string' }, description: '仅运行组内这些生成节点，省略则运行整组。' },
     },
     hua, output, execute,

@@ -40,7 +40,6 @@ export interface ExportedCanvasMediaItem {
   readonly nodeType: 'video_generation' | 'image_generation' | 'local_upload'
   readonly title: string
   readonly shotId?: string
-  readonly episode?: number
   readonly kind: 'video' | 'image' | 'audio'
   readonly mimeType: string
   readonly bytes: number
@@ -102,7 +101,6 @@ const itemSchema = {
     nodeType: { type: 'string', required: true, enum: ['video_generation', 'image_generation', 'local_upload'] },
     title: { type: 'string', required: true },
     shotId: { type: 'string' },
-    episode: { type: 'integer' },
     kind: { type: 'string', required: true, enum: ['video', 'image', 'audio'] },
     mimeType: { type: 'string', required: true },
     bytes: { type: 'integer', required: true },
@@ -164,8 +162,6 @@ function kindForMime(mime: MediaObject['mime']): ExportKind | undefined {
 }
 
 interface NodeOrderHint {
-  readonly episode?: number
-  readonly sectionRank?: number
   readonly shotRank?: number
   readonly shotId?: string
   /** 文件名中的镜号，省略时用 `shotId`。 */
@@ -286,7 +282,6 @@ function buildOrderHints(
   snapshot: CanvasSnapshot,
   canvas: Pick<CanvasMeta, 'id' | 'projectId'>,
 ): { readonly hints: Map<NodeId, NodeOrderHint>; readonly mode: 'storyboard' | 'canvas' } {
-  const nodesById = new Map(snapshot.nodes.map(node => [node.id, node]))
   const storyboardOrder = readStoryboardShotOrder(ctx, canvas, snapshot.nodes)
   const continuations = snapshot.edges.filter(edge => edge.kind === 'continuation')
   const continued = new Set(continuations.flatMap(edge => [edge.source, edge.target]))
@@ -295,34 +290,17 @@ function buildOrderHints(
   let hasStoryboardSignal = false
 
   for (const node of snapshot.nodes) {
-    let episode: number | undefined
-    let sectionRank: number | undefined
-    let ancestorId = node.frame.parentId
-    const visited = new Set<NodeId>()
-    while (ancestorId && !visited.has(ancestorId)) {
-      visited.add(ancestorId)
-      const parent = nodesById.get(ancestorId)
-      if (!parent) break
-      if (parent.data.nodeType === 'node_group' && parent.data.config?.section) {
-        episode = parent.data.config.section.episodeId.episode
-        sectionRank = parent.data.config.section.kind === 'episode_shots' ? 0 : 1
-        break
-      }
-      ancestorId = parent.frame.parentId
-    }
 
     const fromDoc = storyboardOrder.get(node.id)
     const fromTitle = fromDoc ? undefined : extractTitleShotHint(node.data.title)
     const shotRank = fromDoc ? fromDoc.rank : fromTitle ? 10_000 + fromTitle.shotNumber : undefined
     const shotId = fromDoc?.shotId ?? fromTitle?.shotId
 
-    if (episode !== undefined || shotRank !== undefined || continued.has(node.id)) {
+    if (shotRank !== undefined || continued.has(node.id)) {
       hasStoryboardSignal = true
     }
 
     hints.set(node.id, {
-      ...(episode !== undefined ? { episode } : {}),
-      ...(sectionRank !== undefined ? { sectionRank } : {}),
       ...(shotRank !== undefined ? { shotRank } : {}),
       ...(shotId !== undefined ? { shotId } : {}),
       ...(fromDoc?.label !== undefined ? { shotLabel: fromDoc.label } : {}),
@@ -341,14 +319,6 @@ function compareExportNodes(
   const a = hints.get(left.id)
   const b = hints.get(right.id)
 
-  if (a?.episode !== b?.episode) {
-    if (a?.episode === undefined) return 1
-    if (b?.episode === undefined) return -1
-    return a.episode - b.episode
-  }
-  if (a?.sectionRank !== b?.sectionRank && a?.sectionRank !== undefined && b?.sectionRank !== undefined) {
-    return a.sectionRank - b.sectionRank
-  }
   if (a?.shotRank !== b?.shotRank) {
     if (a?.shotRank === undefined) return 1
     if (b?.shotRank === undefined) return -1
@@ -572,7 +542,6 @@ export function createCanvasExportMediaTool(
             nodeType: item.nodeType,
             title: item.title,
             ...(item.shotId !== undefined ? { shotId: item.shotId } : {}),
-            ...(item.episode !== undefined ? { episode: item.episode } : {}),
             kind: item.kind,
             mimeType: item.mimeType,
             bytes: item.bytes,
@@ -755,7 +724,6 @@ export function createCanvasExportMediaTool(
             nodeType: entry.node.data.nodeType,
             title: entry.node.data.title,
             ...(entry.hint?.shotId !== undefined ? { shotId: entry.hint.shotId } : {}),
-            ...(entry.hint?.episode !== undefined ? { episode: entry.hint.episode } : {}),
             kind: entry.kind,
             mimeType: entry.media.mime,
             bytes: entry.media.bytes,
