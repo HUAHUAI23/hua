@@ -1214,11 +1214,14 @@ describe('按原文拆分画布', () => {
     const source = { kind: 'work', id: uuidv7() }
     const scope = { kind: 'project', id: projectId }
     const documentId = uuidv7()
-    ctx.provide('playbooks', { read: () => ({ scope, source: { documentId, version: 2 } }) })
+    const draft = { documentId: uuidv7(), version: 3 }
+    ctx.provide('playbooks', { read: () => ({ scope, source: { documentId, version: 2 }, finalDrafts: [draft] }) })
     ctx.provide('documents', {
-      read: (id: string, { version }: { version: number }) => ({ document: { scope }, content: id === documentId && version === 2 ? '稿件原文' : '' }),
+      read: (id: string, { version }: { version: number }) => ({ document: { scope }, content: id === documentId && version === 2 ? '稿件原文' : id === draft.documentId && version === 3 ? '第二集\n 原文' : '' }),
     })
     expect((await split({ source })).value).toMatchObject({ preview: '稿件原文' })
+    expect((await split({ source: { ...source, ...draft } })).value).toMatchObject({ preview: '第二集\n 原文' })
+    expect((await split({ source: { ...source, ...draft, version: 2 } })).isError).toBe(true)
     scope.id = newProjectId()
     expect((await split({ source })).isError).toBe(true)
   })

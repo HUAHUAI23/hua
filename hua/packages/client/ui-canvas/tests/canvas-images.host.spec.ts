@@ -2454,11 +2454,12 @@ it('regroups members atomically and refuses nested conversions', async () => {
   expect(nodes.find(node => node.id === groupId)?.data).toEqual({ nodeType: 'flow_group', title: 'B' })
   expect(nodes.find(node => node.id === created.member)?.frame.parentId).toBe(groupId)
   const outer = ctx.canvas.apply(canvasId, [{ op: 'group', tempId: 'outer', kind: 'node_group', nodeIds: [groupId] }], origin)
-  expect(() => host.changeGroupMode({ canvasId, groupId, kind: 'node_group' })).toThrow('Cannot change group mode')
+  const nested = host.changeGroupMode({ canvasId, groupId, kind: 'node_group' })
+  expect(ctx.canvas.read(canvasId).nodes.find(node => node.id === nested.nodeId)?.frame.parentId).toBe(outer.created.outer)
   expect(() => host.changeGroupMode({ canvasId, groupId: outer.created.outer!, kind: 'flow_group' })).toThrow('Cannot change group mode')
 })
 
-it('allows switching sub-group run modes inside managed sections while keeping section parentId and undo/redo', async () => {
+it('allows switching sub-group run modes inside a legacy group while keeping section parentId and undo/redo', async () => {
   const ctx = new Context()
   const { database, cleanup } = openTestDatabase()
   onTestFinished(cleanup)
@@ -2487,7 +2488,7 @@ it('allows switching sub-group run modes inside managed sections while keeping s
     const sectionId = created.section!
     const flowGroupId = created.subGroup!
 
-    // Managed sections themselves cannot switch run mode.
+    // A group with subgroups cannot become a flow group.
     expect(() => host.changeGroupMode({ canvasId, groupId: sectionId, kind: 'flow_group' })).toThrow('Cannot change group mode')
 
     // Sub-group inside section can convert flow_group -> node_group while staying inside the section.

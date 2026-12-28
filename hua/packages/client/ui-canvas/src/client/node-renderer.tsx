@@ -14,10 +14,9 @@ import {
   resolveContinuationPreview,
 } from './continuation.ts'
 import { documentRefNodeDefinition, type CanvasDocumentBridge } from './document-ref-node.tsx'
-import { collectSectionRunIds } from '@hua/canvas'
+import { collectGroupRunIds } from '@hua/canvas'
 import { downstreamNodes, type RunPricing } from './run-price.tsx'
 import { NodeRunOverlay, resolveDisplayRunStatus } from './node-run-overlay.tsx'
-import { isSectionNode } from '../sections.ts'
 import type {
   CanvasFlowActions,
   GenerationModelOption,
@@ -77,8 +76,6 @@ export interface CanvasNodeContextValue extends RunPricing {
   onToggleGroupCollapse?: ((groupId: NodeId) => void) | undefined
   onUngroup?: ((groupId: NodeId) => void) | undefined
   onGroupLayoutChange?: ((groupId: NodeId, metrics: { readonly topInset?: number; readonly collapsedHeight?: number }) => void) | undefined
-  focusedSectionNodeId?: NodeId | undefined
-  onEnterSectionFocus?: ((sectionNodeId: NodeId) => void) | undefined
   onLocateNode?: ((id: NodeId) => void) | undefined
   documents?: CanvasDocumentBridge | undefined
   canvasId?: CanvasId | undefined
@@ -378,7 +375,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
     if (ctx.billing) {
       const nodes = ctx.listNodes?.() ?? mirror.listNodes()
       let members: readonly NodeId[] = []
-      if (isSectionNode(node)) members = collectSectionRunIds(nodes, node.id)
+      if (node.data.nodeType === 'node_group') members = collectGroupRunIds(nodes, node.id)
       else if (isGroup) members = nodes.filter(item => item.frame.parentId === node.id).map(item => item.id)
       else if (continuationSourceId) {
         const start = missingContinuationStart(node.id, id => mirror.getNode(id), allEdges)
@@ -454,8 +451,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
   const continuationPreview = preview && {
     ...preview, sourceTitle: videoSourceName(preview.sourceNodeId, ctx.mirror.listNodes(), ctx.t),
   }
-  // The section's status bar would cover its title. Members show their own progress and errors.
-  const runOverlay = (displayRunStatus || isStale) && !isSectionNode(node) ? (
+  const runOverlay = (displayRunStatus || isStale) ? (
     <NodeRunOverlay
       nodeId={node.id}
       nodeType={node.data.nodeType}
@@ -544,8 +540,6 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
           onToggleGroupCollapse: ctx.onToggleGroupCollapse,
           onUngroup: ctx.onUngroup,
           onGroupLayoutChange: ctx.onGroupLayoutChange,
-          focusedSectionNodeId: ctx.focusedSectionNodeId,
-          onEnterSectionFocus: ctx.onEnterSectionFocus,
           getMemberRuntime: ctx.getRuntime,
           subscribeMemberRuntime: ctx.subscribeRuntime,
         } : {})}

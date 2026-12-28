@@ -1,7 +1,7 @@
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { PeerId, RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import { Context } from '@deepseek-ai/cordis'
-import { collectSectionMemberIds, ensureSection, type CanvasOrigin } from '@hua/canvas'
+import { collectGroupMemberIds, ensureSection, type CanvasOrigin } from '@hua/canvas'
 import { CanvasSectionSchema, type CanvasNode } from '@hua/contracts'
 import { newEdgeId, newNodeId, uuidv7 } from '@hua/ids'
 import { expect, it, onTestFinished } from 'vitest'
@@ -38,7 +38,6 @@ it('resolves the authoritative section without overwriting a rename or adding un
   expect(ensure(other)).toBe(groupId)
   expect(read()).toEqual(before)
   expect(read().nodes[0]?.data).toEqual({ nodeType: 'node_group', title: 'Custom', config: { section } })
-  expect(() => canvas.apply(id, [{ op: 'ungroup', groupId }], origin)).toThrow()
   canvas.undo(id, other)
   expect(read().nodes[0]?.data.title).toBe('Assets')
   canvas.undo(id, origin)
@@ -86,8 +85,8 @@ it('keeps populated concurrent sections and references, removing only empty dupl
   expect(ensure()).toBe(large)
   expect(read().nodes).toEqual(before.nodes.filter(node => node.id !== empty))
   expect(read().edges).toEqual(before.edges)
-  expect(collectSectionMemberIds(read().nodes, large)).toEqual([large, nested, child])
-  expect(collectSectionMemberIds(read().nodes, empty)).toEqual([])
+  expect(collectGroupMemberIds(read().nodes, large)).toEqual([large, nested, child])
+  expect(collectGroupMemberIds(read().nodes, empty)).toEqual([])
   canvas.undo(id, origin)
   expect(read().nodes).toEqual(before.nodes)
   canvas.redo(id, origin)
@@ -165,7 +164,7 @@ it('creates a section and lays out nested groups in one Agent call without flatt
   expect(frame('flow').parentId).toBe(created.visual)
   expect(frame('a').parentId).toBe(created.flow)
   expect(frame('b').position.x - frame('a').position.x).toBe(630)
-  expect(collectSectionMemberIds(after.nodes, created.section!)).toHaveLength(5)
+  expect(collectGroupMemberIds(after.nodes, created.section!)).toHaveLength(5)
   expect(canvas.undoAgentCall(id, agent.callId)).toBe('undone')
   expect(read().nodes).toEqual([])
   expect(canvas.redoAgentCall(id, agent.callId)).toBe('available')
@@ -209,7 +208,7 @@ it('keeps a flow before its sibling when appending to a mixed row', () => {
   expect(positions()).toEqual(before)
 })
 
-it('places remote person creations, duplicates, and pastes inside the focused section without copying section shells', () => {
+it('copies, ungroups and removes legacy groups with their nested contents intact', () => {
   const { canvas, id, ensure, read } = setup()
   const context = new Context()
   const controller = new AbortController()
@@ -245,48 +244,30 @@ it('places remote person creations, duplicates, and pastes inside the focused se
   const target = { canvasId: id }
   const sectionId = ensure()
 
-  // Empty section cannot be copied on its own.
-  expect(() => remote.edit(target, { op: 'copy_nodes', nodeIds: [sectionId] })).toThrow()
-  // 工作台打开阶段时按分集定位，不看标题。
-  const { scriptId, episode } = section.episodeId
-  const locate = { op: 'ensure_section', kind: section.kind, scriptId, episode, title: '第 1 集' } as const
-  expect(remote.edit(target, locate)).toEqual({ seq: read().seq, nodeId: sectionId })
-  expect(() => remote.edit(target, { ...locate, scriptId: 'script' })).toThrow('Canvas section is invalid')
-  expect(() => remote.edit(target, { ...locate, episode: 0 })).toThrow('Canvas section is invalid')
-
-  // Creating text, image, and flow_group while focused attaches top-level items to the section.
-  remote.edit(target, { op: 'add', title: 'Note', text: 'Inside section', sectionId })
-  const imgReceipt = remote.edit(target, { op: 'add_image', title: 'Asset 1', x: 40, y: 80, sectionId })
-  const flowReceipt = remote.edit(target, {
-    op: 'add_node',
-    node: { nodeType: 'flow_group', member: { nodeType: 'image_generation', title: 'Flow shot' } },
-    x: 420,
-    y: 80,
-    sectionId,
-  })
-
-  expect(typeof imgReceipt).toBe('object')
-  expect(typeof flowReceipt).toBe('object')
-  const createdImageId = typeof imgReceipt === 'object' ? imgReceipt.nodeId : ''
-  const createdFlowId = typeof flowReceipt === 'object' ? flowReceipt.nodeId : ''
-
-  const afterCreate = read().nodes
-  const noteNode = afterCreate.find(node => node.data.nodeType === 'text')!
-  const imageNode = afterCreate.find(node => node.id === createdImageId)!
-  const flowNode = afterCreate.find(node => node.id === createdFlowId)!
-  expect(noteNode.frame.parentId).toBe(sectionId)
-  expect(imageNode.frame.parentId).toBe(sectionId)
-  expect(flowNode.frame.parentId).toBe(sectionId)
-
-  // Copying/duplicating the populated section copies its members into the target section without duplicating the section shell.
-  const otherSectionId = ensureSection(canvas, id, { ...section, kind: 'episode_shots' }, 'Shots', other)
+  remote.edit(target, { op: 'duplicate_nodes', nodeIds: [sectionId] })
+  const copy = read().nodes.find(node => node.id !== sectionId)!
+  expect(copy.data).toEqual({ nodeType: 'node_group', title: 'Assets' })
+  remote.edit(target, { op: 'remove_nodes', nodeIds: [copy.id] })
+  canvas.apply(id, [
+    { op: 'add_node', tempId: 'note', node: { nodeType: 'text', title: 'Note', text: 'Keep this' } },
+    { op: 'group', tempId: 'inner', kind: 'node_group', nodeIds: [], memberTempIds: ['note'] },
+    { op: 'insert_section_nodes', sectionId, nodeIds: [], memberTempIds: ['inner'] },
+  ], origin)
+  const rename = { op: 'rename_group', nodeId: sectionId, title: 'Renamed', expectedTitle: 'Assets' } as const
+  expect(() => remote.edit(target, { ...rename, title: ' ' })).toThrow()
+  remote.edit(target, rename)
+  expect(() => remote.edit(target, { ...rename, title: 'Stale' })).toThrow()
   remote.edit(target, { op: 'copy_nodes', nodeIds: [sectionId] })
-  remote.edit(target, { op: 'paste_nodes', sectionId: otherSectionId })
-  remote.edit(target, { op: 'duplicate_nodes', nodeIds: [createdImageId], sectionId: otherSectionId })
-
-  const finalNodes = read().nodes
-  expect(finalNodes.filter(node => node.data.nodeType === 'node_group' && Boolean(node.data.config?.section))).toHaveLength(2)
-  const otherMembers = collectSectionMemberIds(finalNodes, otherSectionId)
-  // Shots section (1) + pasted (note + image + flow_group + flow member = 4) + duplicated image (1) = 6 IDs total.
-  expect(otherMembers).toHaveLength(6)
+  remote.edit(target, { op: 'paste_nodes' })
+  expect(read().nodes).toHaveLength(6)
+  const pasted = read().nodes.find(node => node.id !== sectionId && !node.frame.parentId)!
+  expect(pasted.data).toEqual({ nodeType: 'node_group', title: 'Renamed' })
+  expect(collectGroupMemberIds(read().nodes, pasted.id)).toHaveLength(3)
+  remote.edit(target, { op: 'remove_nodes', nodeIds: [sectionId] })
+  expect(read().nodes).toHaveLength(3)
+  canvas.undo(id, origin)
+  expect(read().nodes).toHaveLength(6)
+  canvas.apply(id, [{ op: 'ungroup', groupId: sectionId }], origin)
+  expect(read().nodes).toHaveLength(5)
+  expect(read().nodes.filter(node => node.data.nodeType === 'text' && node.data.text === 'Keep this')).toHaveLength(2)
 })

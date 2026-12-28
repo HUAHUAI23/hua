@@ -148,7 +148,7 @@ const actions = {
       })),
     })),
     episodes: ['夜渡', '旧信', '灯塔', '归途', '风暴', '清晨'].map((title, i) => ({ title, episode: i + 1 })),
-    episodeKeys: [1, 2, 3, 4, 5, 6], activeRun: null, waiting: [], changes: [], actions: ['estimate'],
+    finalDrafts: [], episodeKeys: [1, 2, 3, 4, 5, 6], activeRun: null, waiting: [], changes: [], actions: ['estimate'],
     following: { position: { ...focus, stepId: stage.steps[2].id }, missing: null },
   }),
   createScript: unused,

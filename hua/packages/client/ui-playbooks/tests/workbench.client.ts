@@ -162,7 +162,6 @@ export function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) 
   }
 
   const openCanvas = vi.fn<PlaybooksActions['openCanvas']>()
-  const openEpisodeStage = vi.fn<PlaybooksActions['openEpisodeStage']>(async () => {})
   const openDocuments = vi.fn<NonNullable<PlaybooksActions['openDocuments']>>()
   const retainSession = vi.fn((sessionId: SessionId) => createFakeSessionRef(sessionId).ref)
   const ensureMainSession = vi.fn(async (canvasId: CanvasId) => ({
@@ -233,7 +232,6 @@ export function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) 
     ensureMainSession,
     retainSession,
     openCanvas,
-    openEpisodeStage,
     openDocuments,
     onNavigate: listener => {
       navigateListener = listener
@@ -256,7 +254,6 @@ export function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) 
     publishMethod,
     actions,
     openCanvas,
-    openEpisodeStage,
     openDocuments,
     retainSession,
     ensureMainSession,

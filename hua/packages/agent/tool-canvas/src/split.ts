@@ -67,6 +67,7 @@ export function splitTool(ctx: Context) {
           id: { type: 'string', description: '依次为无需 ID、本会话文字附件的附件 ID、媒体 ID 或唯一文件名、工作区文件路径、文字创作 scriptId。' },
           messageSeq: { type: 'integer', description: '用户消息序号，默认取最近一条消息，附件按本会话查找。确认或翻页时沿用返回值。' },
           documentId: { type: 'string', description: '作品默认读取原文，也可指定已采用稿件的 documentId。' },
+          version: { type: 'integer', description: '从作品交接定稿时，传入对应的 documentId 和 version，版本变化后停止。' },
         },
       },
       offset: { type: 'integer', description: '预览起点，首次省略，然后用 nextOffset。' },

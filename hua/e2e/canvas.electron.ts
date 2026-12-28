@@ -6,13 +6,12 @@ import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { recording } from '../packages/generation/generation-openai-images/tests/fixtures/images.ts'
 import { expect, test, type Locator, type Page } from 'playwright/test'
-import { generatedThumbnail, withApp, type PreparedEpisode } from './fixtures.ts'
+import { generatedThumbnail, withApp } from './fixtures.ts'
 import { fillSceneAssetDialog } from './helpers/assets.ts'
 import { dropVideo, openFirstSession, sendMessage } from './helpers/creation.ts'
 import { expectDecoded } from './helpers/media.ts'
 import { addImageNode, generateImage, generationNode } from './helpers/product-ui.ts'
 import { createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
-import { THREE_SHOT_VIDEO_MODEL_KEY } from './fixtures/three-shot-video-chain.ts'
 
 /** Wait until an element lies entirely inside the canvas pane, which excludes the docked conversation. */
 async function expectInsideCanvas(page: Page, target: Locator) {
@@ -1859,250 +1858,43 @@ test('模型工具条切换生图和视频模型时保留兼容字段并修正�
   }, { mediaImport: true, asyncProviders: {} })
 })
 
-test('托管分区支持进入与退出隔离视图、左上角面包屑与 Esc 返回、分区内子组切换及运行本组', async () => {
+test('已有分区显示为普通分组，可以重命名、运行、复制、删除和解组', async () => {
   await withApp(async ({ openCanvas, page, prepareSections, resizeWindow }) => {
     await resizeWindow(1440, 900)
     await openCanvas()
-
-    const sections = await prepareSections()
-    const assetsNode = page.locator(`.react-flow__node[data-id="${sections.assetsSectionId}"]`)
-    const shotsNode = page.locator(`.react-flow__node[data-id="${sections.shotsSectionId}"]`)
-    const freeNoteNode = page.locator(`.react-flow__node[data-id="${sections.freeNoteId}"]`)
-    const leadAssetNode = page.locator(`.react-flow__node[data-id="${sections.leadAssetId}"]`)
-    const sceneFlowNode = page.locator(`.react-flow__node[data-id="${sections.sceneFlowId}"]`)
-    const sceneFrontNode = page.locator(`.react-flow__node[data-id="${sections.sceneFrontId}"]`)
-    const sceneSideNode = page.locator(`.react-flow__node[data-id="${sections.sceneSideId}"]`)
-
-    await expect(assetsNode).toBeVisible()
-    await expect(shotsNode).toBeVisible()
-    await expect(freeNoteNode).toBeVisible()
-
-    // Structural section shell: Move grip + title, no collapse toggle, no ungroup button.
-    const assetsHeader = assetsNode.locator('[data-group-header="true"]')
-    await expect(assetsHeader).toContainText('本集资产')
-    await expect(assetsNode.locator('[data-action="toggle-collapse"]')).toHaveCount(0)
-    await expect(assetsNode.locator('[data-action="ungroup"]')).toHaveCount(0)
-
+    const ids = await prepareSections()
+    const node = (id: string) => page.locator(`.react-flow__node[data-id="${id}"]`)
+    const group = node(ids.assetsSectionId)
+    const header = group.locator('[data-group-header=true]')
+    const toolbar = page.locator(`[data-node-toolbar="${ids.assetsSectionId}"]`)
+    await expect(header).toContainText('本集资产')
+    await expect(group.locator('[data-action="toggle-collapse"]')).toBeVisible()
     await page.getByRole('button', { name: /^(Fit view|适应视图)$/ }).click()
-    await page.waitForTimeout(300)
-
-    // Select「本集资产」to reveal its section toolbar (`运行本组（3）`, `进入分区`, `适应内容`) and capture 1440px before-enter screenshots.
-    await assetsHeader.click()
-    const sectionToolbar = page.locator(`[data-node-toolbar="${sections.assetsSectionId}"]`)
-    await expect(sectionToolbar.getByRole('button', { name: /Run section \(3\)|运行本组（3）/ })).toBeVisible()
-    const enterBtn = sectionToolbar.getByRole('button', { name: /^(Enter section|进入分区)$/ })
-    await expect(enterBtn).toBeVisible()
-    await expect(sectionToolbar.getByRole('button', { name: /^(Fit to contents|适应内容)$/ })).toBeVisible()
-    await expect(sectionToolbar.getByRole('button', { name: /^(Ungroup|解组)$/ })).toHaveCount(0)
-
-    for (const colorScheme of ['light', 'dark'] as const) {
-      await page.emulateMedia({ colorScheme })
-      await page.waitForTimeout(150)
-      await page.screenshot({ path: test.info().outputPath(`section-before-${colorScheme}.png`) })
+    await header.click({ button: 'right' })
+    await page.getByRole('menuitem', { name: /Rename group|重命名分组/ }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('textbox').fill('雨巷')
+    await dialog.getByRole('button', { name: /^(Save|保存)$/ }).click()
+    await expect(header).toContainText('雨巷')
+    await header.click()
+    await expect(toolbar.getByRole('button', { name: /Enter section|进入分区/ })).toHaveCount(0)
+    await toolbar.getByRole('button', { name: /Run group|运行本组/ }).click()
+    for (const id of [ids.leadAssetId, ids.sceneFrontId, ids.sceneSideId]) {
+      await expect.poll(() => node(id).getByRole('img').first().evaluate(el => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
     }
-    await page.emulateMedia({ colorScheme: 'light' })
-
-    // Enter section: outside section & outside note hide, breadcrumb appears at top-left.
-    await enterBtn.click()
-    const breadcrumb = page.locator('[data-canvas-section-breadcrumb="true"]')
-    await expect(breadcrumb).toBeVisible()
-    await expect(breadcrumb).toContainText(/Episode canvas|本集画布/)
-    await expect(breadcrumb).toContainText('本集资产')
-    await expect(shotsNode).toHaveCount(0)
-    await expect(freeNoteNode).toHaveCount(0)
-    await expect(assetsNode).toBeVisible()
-    await expect(leadAssetNode).toBeVisible()
-    await expect(sceneFlowNode).toBeVisible()
-
-    // Select the focused section and run its three images in one plan. sceneFront starts only after leadAsset has produced its input.
-    await assetsHeader.click()
-    await expect(sectionToolbar.getByRole('button', { name: /^(Enter section|进入分区)$/ })).toHaveCount(0)
-    await sectionToolbar.getByRole('button', { name: /Run section \(3\)|运行本组（3）/ }).click()
-
-    for (const card of [leadAssetNode, sceneFrontNode, sceneSideNode]) {
-      const img = card.getByRole('img').first()
-      await expect.poll(() => img.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+    await header.click()
+    await page.keyboard.press('ControlOrMeta+d')
+    const copies = page.locator('[data-group-header=true]').filter({ hasText: '雨巷' })
+    await expect(copies).toHaveCount(2)
+    const copy = page.locator(`.react-flow__node.selected:not([data-id="${ids.assetsSectionId}"])`).filter({ hasText: '雨巷' })
+    await copy.locator('[data-group-header=true]').click({ button: 'right' })
+    await page.getByRole('menuitem', { name: /Delete|删除/ }).click()
+    await expect(copies).toHaveCount(1)
+    await header.click()
+    await toolbar.getByRole('button', { name: /^(Ungroup|解组)$/ }).click()
+    await expect(group).toHaveCount(0)
+    for (const id of [ids.leadAssetId, ids.sceneFlowId, ids.sceneFrontId, ids.sceneSideId, ids.shotsSectionId, ids.freeNoteId]) {
+      await expect(node(id)).toBeVisible()
     }
-
-    await expect(assetsNode.getByTestId('node-run-badge')).toHaveCount(0)
-
-    // Clear selection so the isolated section & breadcrumb are unobstructed for 1440px after-enter screenshots.
-    await page.keyboard.press('Escape')
-    await expect(page.locator('.react-flow__node.selected')).toHaveCount(0)
-    await expect(breadcrumb).toBeVisible()
-
-    for (const colorScheme of ['light', 'dark'] as const) {
-      await page.emulateMedia({ colorScheme })
-      await page.waitForTimeout(150)
-      await page.screenshot({ path: test.info().outputPath(`section-after-${colorScheme}.png`) })
-    }
-    await page.emulateMedia({ colorScheme: 'light' })
-
-    // Sub-group inside section can switch execution mode (`按连线运行` -> `单独运行`).
-    await sceneFlowNode.locator('[data-group-header="true"]').click()
-    const subGroupToolbar = page.locator(`[data-node-toolbar="${sections.sceneFlowId}"]`)
-    await subGroupToolbar.locator('button[data-mode="true"]').click()
-    const manualOption = page.getByRole('menuitemradio', { name: /Run individually|单独运行/ })
-    await expect(manualOption).toBeEnabled()
-    await manualOption.click()
-    await expect(page.locator('[data-group-kind="node_group"]').filter({ hasText: '场景三视图组' })).toBeVisible()
-
-    // Return via breadcrumb root button -> full canvas reappears.
-    await breadcrumb.getByRole('button', { name: /^(Episode canvas|本集画布)$/ }).click()
-    await expect(breadcrumb).toHaveCount(0)
-    await expect(shotsNode).toBeVisible()
-    await expect(freeNoteNode).toBeVisible()
-
-    // Re-enter section and press Escape to return to full canvas.
-    await assetsHeader.click()
-    await page.locator(`[data-node-toolbar="${sections.assetsSectionId}"]`).getByRole('button', { name: /^(Enter section|进入分区)$/ }).click()
-    await expect(breadcrumb).toBeVisible()
-    await expect(shotsNode).toHaveCount(0)
-    await page.keyboard.press('Escape')
-    await expect(breadcrumb).toHaveCount(0)
-    await expect(shotsNode).toBeVisible()
-    await expect(freeNoteNode).toBeVisible()
   }, { asyncProviders: {} })
-})
-
-test('从分集推进本集资产与分镜视频，产出落入两个分区且重复执行不新建分区', async () => {
-  const addAssets = '生成第 1 集的角色与场景资产'
-  const addShots = '把第 1 集分镜插入画布'
-  let episode: PreparedEpisode | undefined
-  await withApp(async ({ page, prepareEpisode, reopenCanvas, resizeWindow }) => {
-    await resizeWindow(1440, 900)
-    episode = await prepareEpisode()
-    // Refresh the canvas list after seeding the project through the Host fixture.
-    await page.reload()
-    await reopenCanvas(/分集项目/)
-
-    const sections = page.locator('.react-flow__node').filter({ has: page.locator('[data-group-header="true"]') })
-    const videos = page.locator('.react-flow__node-video_generation')
-    const stageBar = page.getByTestId('episode-stage-bar')
-    const detail = page.getByTestId('playbook-script-detail')
-    const breadcrumb = page.locator('[data-canvas-section-breadcrumb="true"]')
-    const shot = async (name: string) => {
-      for (const colorScheme of ['light', 'dark'] as const) {
-        await page.emulateMedia({ colorScheme })
-        await page.waitForTimeout(150)
-        await page.screenshot({ path: test.info().outputPath(`${name}-${colorScheme}.png`) })
-      }
-      await page.emulateMedia({ colorScheme: 'light' })
-    }
-    /** The workbench has created the canvas session, so the dock shows the composer of an existing conversation. */
-    const chat = async (text: string) => {
-      const composer = page.getByRole('textbox', { name: /Message or run a task|发消息或创建任务/ })
-      await composer.fill(text)
-      await composer.press('Enter')
-    }
-    /** The pinned view shows only the stage's section, so the visible section is the one the stage opened. */
-    const pinnedSection = async (title: RegExp) => {
-      await expect(stageBar).toBeVisible()
-      await expect(breadcrumb).toHaveCount(0)
-      await expect(sections).toHaveCount(1)
-      await expect(sections).toContainText(title)
-      return (await sections.getAttribute('data-id'))!
-    }
-
-    /** The Writing library opens the episode stages. */
-    const openStage = async (kind: 'episode_assets' | 'episode_shots', name?: string) => {
-      await page.getByTestId('script-detail-back').click()
-      await page.getByTestId('writing-episodes').click()
-      const production = page.getByTestId('writing-episodes-dialog')
-      await expect(production.locator('[data-episode-stage]')).toHaveCount(2)
-      if (name) await shot(name)
-      await production.locator(`[data-episode-stage="${kind}"]`).click()
-      await expect(production).toHaveCount(0)
-    }
-
-    // Opening the script in Writing creates the canvas session. Its episode stages share that session.
-    await page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ }).getByRole('button', { name: /^(Writing|文字创作)$/ }).click()
-    await page.getByTestId(`playbook-script-card-${episode.scriptId}`).click()
-    await expect(detail).toBeVisible()
-    await openStage('episode_assets', 'writing-episodes')
-    const assetsId = await pinnedSection(/第 1 集 · 本集资产|Ep\. 1 · Episode assets/)
-
-    // The Agent adds assets with the episode attribution. They land in the section opened above.
-    await chat(addAssets)
-    await expect(generationNode(page, '林岚定妆')).toHaveCount(1)
-    await expect(generationNode(page, '雾港栈桥')).toHaveCount(1)
-    expect(await pinnedSection(/第 1 集|Ep\. 1/)).toBe(assetsId)
-    await shot('episode-assets')
-
-    // Compiled shots land in the shot video section, which the compiler creates before the stage is opened.
-    await chat(addShots)
-    await expect(page.getByText('两镜已插入')).toBeVisible()
-    await expect(videos).toHaveCount(0)
-    await stageBar.locator('[data-episode-stage="episode_shots"]').click()
-    await expect(videos).toHaveCount(2)
-    const shotsId = await pinnedSection(/第 1 集|Ep\. 1/)
-    expect(shotsId).not.toBe(assetsId)
-    await shot('episode-shots')
-
-    // Escape does not leave a pinned section. The stage bar returns to the recorded episode.
-    await page.locator('.react-flow__pane').press('Escape')
-    await expect(stageBar).toBeVisible()
-    await stageBar.getByRole('button', { name: /Back to Writing|返回文字创作/ }).click()
-    await expect(detail).toBeVisible()
-
-    // Repeat every step: both sections are found again and shots are not inserted twice.
-    await openStage('episode_assets')
-    expect(await pinnedSection(/第 1 集|Ep\. 1/)).toBe(assetsId)
-    await chat(addAssets)
-    await expect(generationNode(page, '林岚定妆')).toHaveCount(2)
-    await chat(addShots)
-    await expect(page.getByText('两镜已插入')).toHaveCount(2)
-    await stageBar.locator('[data-episode-stage="episode_shots"]').click()
-    await expect(videos).toHaveCount(2)
-    expect(await pinnedSection(/第 1 集|Ep\. 1/)).toBe(shotsId)
-
-    // Leaving the canvas panel drops the pin. The full canvas holds exactly the two sections.
-    await stageBar.getByRole('button', { name: /Back to Writing|返回文字创作/ }).click()
-    await reopenCanvas(/分集项目/)
-    await expect(stageBar).toHaveCount(0)
-    await expect(sections).toHaveCount(2)
-    await page.getByRole('button', { name: /^(Fit view|适应视图)$/ }).click()
-    await page.waitForTimeout(300)
-    await shot('episode-canvas')
-    await expect(page.getByTestId('canvas-compose')).toBeDisabled()
-    await dropVideo(page, 1)
-    await page.getByTestId('canvas-compose').click()
-    const compose = page.getByTestId('canvas-compose-dialog')
-    await expect(compose.getByRole('button', { name: /Load selected takes|载入已选镜头/ })).toBeEnabled()
-    await expect(compose.locator('[data-episode-stage]')).toHaveCount(0)
-    await expectDecoded(compose.locator('img').first(), 'poster', 128)
-    await shot('canvas-compose')
-    await page.keyboard.press('Escape')
-    await expect(compose).toHaveCount(0)
-  }, {
-    mediaImport: true, asyncProviders: {},
-    llm: options => createScriptedLlmServer({ apiKey: options.apiKey ?? '' }, blocks => {
-      const start = blocks.findLastIndex(block => block.type === 'text' && (block.text?.includes(addAssets) || block.text?.includes(addShots)))
-      if (start < 0 || !episode) return options.defaultReply
-      const episodeId = { scriptId: episode.scriptId, episode: 1 }
-      const results = blocks.slice(start + 1).filter(block => block.type === 'tool_result').map(block => JSON.stringify(block))
-      if (blocks[start]!.text!.includes(addAssets)) {
-        return results.length ? '本集资产已放入分区' : {
-          name: 'canvas_add_nodes',
-          input: {
-            section: { kind: 'episode_assets', ...episodeId },
-            nodes: [
-              { nodeType: 'image_generation', title: '林岚定妆', prompt: '提灯少女，墨绿斗篷' },
-              { nodeType: 'image_generation', title: '雾港栈桥', prompt: '雨夜木栈桥，远处灯塔' },
-            ],
-          },
-        }
-      }
-      if (results.length === 0) {
-        return {
-          name: 'compile_shots',
-          input: {
-            storyboard: { documentId: episode.storyboardId, version: 1 }, shotIds: ['sh_dock', 'sh_note'],
-            video: { model: THREE_SHOT_VIDEO_MODEL_KEY, params: {} }, episodeId,
-          },
-        }
-      }
-      return '两镜已插入'
-    }),
-  })
 })

@@ -5,6 +5,7 @@ import { IconChevronLeftOutlineRegular } from '@deepseek-ai/dsh-client-ui-primit
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { DocumentScope } from '@hua/documents/types'
 import type { TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
+import { HandoffDialog } from './HandoffDialog.tsx'
 import { WorkExportButton } from './WorkExportButton.tsx'
 import { Button, Select } from '@hua/ui-kit/client'
 import { PlaybookScriptSync } from '@hua/playbooks/sync'
@@ -112,7 +113,7 @@ export function ScriptDetailShell({
   const [historyOpen, setHistoryOpen] = useState(false)
   const [tab, setTab] = useState<ManuscriptTab>('text')
   const [contextError, setContextError] = useState(false)
-  const [handoffFailed, setHandoffFailed] = useState(false)
+  const [handoffOpen, setHandoffOpen] = useState(false)
   const target = useConversationTarget(dock)
 
   const currentView = useRef(initialView)
@@ -199,7 +200,7 @@ export function ScriptDetailShell({
     if (!view) return
     if (!position) { actions.openDocuments?.(scope, view.source.documentId); return }
     setTab('text')
-    setHandoffFailed(false)
+    setHandoffOpen(false)
     setFocus(position)
   }, [actions, scope, view])
 
@@ -322,23 +323,12 @@ export function ScriptDetailShell({
   }
   const send = useHandler(() => { void write() })
   const rewrite = useHandler(() => { void writing.write() })
-  const sendHandoff = async () => {
-    if (!view) return
-    setHandoffFailed(false)
-    try {
-      const { episode } = view.focus
-      const { version } = await actions.handoff(view.id, episode)
-      const written = target?.append([
-        formatMessage(t(episode === null ? 'handoffWork' : 'handoffEpisode'), { title: view.title, episode: episode ?? 0, version }),
-        formatMessage(t('handoffReference'), { id: view.id }),
-      ].join('\n'))
-      if (!written) setHandoffFailed(true)
-      setExpanded(false)
-    } catch {
-      setHandoffFailed(true)
-    }
-  }
-  const handoff = useHandler(() => { void sendHandoff() })
+  const handoff = useHandler(() => { setHandoffOpen(true) })
+  const closeHandoff = useHandler(() => { setHandoffOpen(false) })
+  const ready = useHandler(() => {
+    setHandoffOpen(false)
+    setExpanded(false)
+  })
   const runPrimary = useHandler(() => {
     if (!view || !action) return
     switch (action.kind) {
@@ -475,7 +465,6 @@ export function ScriptDetailShell({
           <Button onClick={reload}>{t('detailReload')}</Button>
         </div>
       ) : null}
-      {handoffFailed ? <p className={styles.notice} role="alert">{t('handoffFailed')}</p> : null}
       {contextError && <div className={styles.notice} role="alert">{t('writingContextError')}</div>}
       {missingModel && <div className={styles.notice} role="status">{stepModel.model} · {t('missingModel')}</div>}
       {focused ? <StageRunNotices locked={locked} manuscript={manuscript} onOpenPrice={actions.openModelPrice} t={t} writing={writing} /> : null}
@@ -499,6 +488,8 @@ export function ScriptDetailShell({
         <footer className={styles.actionBar}><p className={styles.actionHint} data-testid="script-detail-loading" role="status">{failed ? '' : t('detailLoading')}</p></footer>
       )}
 
+      {handoffOpen && focused && <HandoffDialog actions={actions} key={focused.id + ':' + String(focused.revision)}
+        onClose={closeHandoff} onReady={ready} t={t} target={target} view={focused} />}
       {historyOpen && focused && manuscript.saved && step ? (
         <CheckpointDialog actions={actions} key={positionKey} latest={manuscript.saved} manuscript={manuscript}
           locked={locked} onClose={closeHistory} onReopened={reopened} reload={reload}

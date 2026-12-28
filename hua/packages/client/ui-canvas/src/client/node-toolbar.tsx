@@ -26,20 +26,6 @@ function Glyph({ path }: { path: string }) {
     strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={path} /></svg>
 }
 
-const MOVE_ICON_PATH = 'M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20'
-
-/** Four-way move grip glyph matching mina's StructuralGroupNodeShell header and enter-section action. */
-export function MoveGlyph({ size = 15, strokeWidth = 2, className }: {
-  readonly size?: number | undefined
-  readonly strokeWidth?: number | undefined
-  readonly className?: string | undefined
-}) {
-  return <svg aria-hidden="true" className={className} width={size} height={size} viewBox="0 0 24 24" fill="none"
-    stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round">
-    <path d={MOVE_ICON_PATH} />
-  </svg>
-}
-
 function Action({ label, disabled, click, children, showLabel }: {
   label: string; disabled?: boolean; click: () => void; children: ReactNode; showLabel?: boolean
 }) {
@@ -94,51 +80,27 @@ function GroupModeMenu({ flow, reason, t, change }: {
   </>
 }
 
-export interface SectionToolbarActions {
-  readonly runLabel: string
-  readonly canRun: boolean
-  readonly isFocused: boolean
-  readonly onRun: () => Promise<void>
-  readonly onEnter?: (() => void) | undefined
-}
-
-export function GroupActions({ id, flow, price, canRun, busy, modeDisabledReason, section, run, ungroup, t }: {
+export function GroupActions({ id, flow, price, canRun, busy, modeDisabledReason, run, ungroup, t }: {
   id: NodeId
   flow: boolean
   price: ReturnType<typeof useRunPrice>
   canRun: boolean
   busy: boolean
   modeDisabledReason?: string | undefined
-  section?: SectionToolbarActions | undefined
   run: () => Promise<void>
   ungroup: CanvasNodeUiProps['onUngroup']
   t: CanvasTranslate
 }) {
   const slot = useContext(RunSlot)
   const startRun = useCallback(() => { void run() }, [run])
-  const startSectionRun = useCallback(() => { if (section) void section.onRun() }, [section])
   const dissolve = useCallback(() => ungroup?.(id), [id, ungroup])
   if (!slot || slot.id !== id) return null
-  if (section) {
-    return createPortal(<>
-      <RunEstimate price={price} t={t} />
-      <Action label={section.runLabel} disabled={!section.canRun || slot.disabled || !price.ready()} click={startSectionRun}>
-        <IconPlayOutlineRegular size={15} />
-      </Action>
-      {!section.isFocused && section.onEnter && (
-        <Action label={t('enterSection')} disabled={slot.disabled} click={section.onEnter}>
-          <MoveGlyph size={15} />
-        </Action>
-      )}
-      <Action label={t('fitContents')} click={slot.fit}><IconFullscreenOutlineRegular size={15} /></Action>
-    </>, slot.element)
-  }
   const reason = busy || slot.disabled ? t('busyMode') : modeDisabledReason
   return createPortal(<>
-    {flow && <RunEstimate price={price} t={t} />}
-    {flow && <Action label={t('runGroup')} showLabel disabled={!canRun || slot.disabled || !price.ready()} click={startRun}>
+    <RunEstimate price={price} t={t} />
+    <Action label={t('runGroup')} showLabel disabled={!canRun || slot.disabled || !price.ready()} click={startRun}>
       <IconPlayOutlineRegular size={15} />
-    </Action>}
+    </Action>
     <Action label={t('fitContents')} click={slot.fit}><IconFullscreenOutlineRegular size={15} /></Action>
     <GroupModeMenu flow={flow} t={t} reason={reason} change={slot.changeMode} />
     <Action label={t('ungroup')} disabled={!ungroup || slot.disabled || busy} click={dissolve}>

@@ -6,13 +6,13 @@ Host Canvas Service Definition shared by the Client Remote Controller, Agent too
 
 `connect` 可用 `incoming` 和 `targetTempId` 引用同批次前面新建的目标节点。临时 ID 仅在本批次有效，引用失败时整批回滚。`media` 连线可带 `order` 指定素材在槽位中的次序，省略时排在末尾。
 
-Host 支持文本、上传、图像、视频、文档引用节点与两类分组。通过 `group` 组合非空、无重复且同父级的节点（`memberTempIds` 可引用同一批次中 `add_node` 或 `group` 以 `tempId` 新建的节点），`ungroup` 将成员还给原父级。普通组可包含流程组，托管分区可包含普通组和流程组。其他组嵌套均拒绝。分组保留绝对画布坐标，普通移动不能更改归属。显式 `move.detach` 将成员移出一层，普通组和流程组移出最后一个成员改用 `ungroup`。
+Host 支持文本、上传、图像、视频、文档引用节点与两类分组。通过 `group` 组合非空、无重复且同父级的节点（`memberTempIds` 可引用同一批次中 `add_node` 或 `group` 以 `tempId` 新建的节点），`ungroup` 将成员还给原父级。普通组可包含流程组，根层普通组还可包含一层普通组。其他组嵌套均拒绝。分组保留绝对画布坐标，普通移动不能更改归属。显式 `move.detach` 将成员移出一层，普通组和流程组移出最后一个成员改用 `ungroup`。
 
 界面按成员位置绘制展开的分组。`groupDisplayPositions(nodes)` 返回各分组显示的左上角坐标，留白取自 `canvasGroupPadding`。`move` 只写入 `frames` 中列出的节点，移动分组的调用方须同时提交后代的新坐标。
 
-## 托管分区
+## 旧分区兼容
 
-`ensureSection(canvas, id, section, title, origin)` 按画布、作品、集号和种类返回分区 ID。批量操作可直接提交 `ensure_section`，返回的 `created[tempId]` 也可指向已有分区。标题只在新建时使用。传入 `collectSectionMemberIds(snapshot.nodes, sectionNodeId)` 可按快照顺序取得分区自身和全部后代。
+`ensureSection(canvas, id, section, title, origin)` 按画布、作品、集号和种类返回分区 ID。批量操作可直接提交 `ensure_section`，返回的 `created[tempId]` 也可指向已有分区。标题只在新建时使用。传入 `collectGroupMemberIds(snapshot.nodes, sectionNodeId)` 可按快照顺序取得分区自身和全部后代。
 
 用 `insert_section_nodes` 将根层节点或组加入 `sectionId` 指定的分区。也可用 `sectionTempId` 引用本批次 `ensure_section` 解析的分区。`nodeIds` 之后可用 `memberTempIds` 追加本批新建的节点或组。已有成员可再次排布，其他组的成员须先移出。整批写入、撤销和重做各占一个序号。
 
@@ -32,7 +32,7 @@ Host callers resolve the active canvas with `canvasForSession`. A binding can pr
 
 CHN 应用计划依赖 `PlanCanvasService`。在 Host 接入插入能力之前，`CanvasService.insertPlan` 可缺省，调用方须禁用应用或明确报错。插入只写画布，不启动流程、模型或生成任务。
 
-调用 `insertPlan(id, input, origin)` 时，Host 从会话或已认证的 UI 上下文取得目标 `id`，指定 `{ author: 'plan', planRunId }`，并复核上游版本和资源绑定。CHN 保存审阅时的 `input`，其中 `canvasId` 固定目标，`scope` 是项目或独立画布，`expectedFingerprint` 是当时的 `fingerprint(id)`，`graph` 是完整的 `PlanGraph`。镜头属于剧本某一集时，`section` 给出目标分区和新建时使用的标题。`episodeSectionTitle(section, locale)` 生成带集号的标题，`findSection(nodes, section)` 查询已有分区。
+调用 `insertPlan(id, input, origin)` 时，Host 从会话或已认证的 UI 上下文取得目标 `id`，指定 `{ author: 'plan', planRunId }`，并复核上游版本和资源绑定。CHN 保存审阅时的 `input`，其中 `canvasId` 固定目标，`scope` 是项目或独立画布，`expectedFingerprint` 是当时的 `fingerprint(id)`，`graph` 是完整的 `PlanGraph`。分镜直接插入目标画布。`section` 兼容旧计划中的分区参数。
 
 | 拒绝原因 | CanvasError 代码 |
 | --- | --- |
