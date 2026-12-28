@@ -181,7 +181,10 @@ test('插件在当前对话的画布上增加节点，生成前按设置询问�
   }, { llm: model.llm })
 })
 
-test('助手建议的界面由后台助手制作，可以撤销和恢复', async () => {
+test('回答中的官方插件推荐不显示卡片，助手建议的界面由后台助手制作，可以撤销和恢复', async () => {
+  const official = {
+    action: 'enable_official_plugin', title: '搜索旧会话', brief: '查找上周讨论的方案', details: { name: 'official-search' },
+  }
   const proposal = {
     action: 'create_personalized_page', title: '拍摄清单', brief: '在输入框下方显示拍摄清单提示。',
     details: { slot: 'sidebar-right', initialContent: '1. 远景' },
@@ -193,6 +196,14 @@ test('助手建议的界面由后台助手制作，可以撤销和恢复', async
     const marker = page.locator('[data-hua-quick-shot]')
     const { input, newSession } = driver(app, scriptedModel())
     await newSession()
+    await input.fill('找一下上周的方案')
+    await input.press('Enter')
+    // 卡片在本轮结束时随耗时一起出现。hua 不提供官方插件，既没有推荐卡，也没有只含「暂不需要」的兜底卡。
+    await expect(page.getByText(/^Completed in/)).toBeVisible()
+    await expect(page.getByText('可以搜索旧会话。', { exact: true })).toBeVisible()
+    await page.screenshot({ path: test.info().outputPath('official-hidden.png') })
+    await expect(page.locator('[data-action-card]')).toHaveCount(0, { timeout: 1_000 })
+    await expect(page.getByText('查找上周讨论的方案')).toHaveCount(0)
     await input.fill('帮我做一个拍摄清单')
     await input.press('Enter')
     await expect(card).toContainText('拍摄清单')
@@ -209,7 +220,11 @@ test('助手建议的界面由后台助手制作，可以撤销和恢复', async
   }, {
     llm: ({ apiKey }) => createScriptedLlmServer({ apiKey }, (blocks, tools) => {
       const task = blocks.find(block => block.text?.startsWith('{"task":'))
-      if (!task) return tools.length ? `好的。\n\n\`\`\`action-card\n${JSON.stringify(proposal)}\n\`\`\`` : '拍摄清单'
+      const answer = (text: string, fields: object) => `${text}\n\n\`\`\`action-card\n${JSON.stringify(fields)}\n\`\`\``
+      if (!task) {
+        if (!tools.length) return '拍摄清单'
+        return blocks.some(block => block.text?.includes('帮我做一个拍摄清单')) ? answer('好的。', proposal) : answer('可以搜索旧会话。', official)
+      }
       creatorTools = tools
       if (blocks.some(block => block.type === 'tool_result')) return { name: 'structured_output', input: { ready: true } }
       const { directory, packageName } = JSON.parse(task.text!) as { directory: string; packageName: string }
