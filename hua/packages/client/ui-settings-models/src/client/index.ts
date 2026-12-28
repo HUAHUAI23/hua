@@ -168,7 +168,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'hua-ui-settings-models: locales')
     registerSettingsChrome(ctx)
     const tests = createConnectionTests()
-    ctx.inject(['remote.connections', 'huaCloudStatus'], scope => { registerBilling(scope, tests) })
+    ctx.inject(['remote.connections'], scope => { registerBilling(scope, tests) })
     ctx.inject(['remote.connections', 'remote.generation'], scope => { registerModelsSection(scope, tests) })
     ctx.inject(['remote.huaUsage'], registerUsageSection)
     ctx.inject(['remote.promptPacks'], registerPromptModulesSection)
@@ -207,7 +207,7 @@ function registerModelsSection(ctx: Context, tests: ConnectionTests): void {
     listVendors: () => ctx.remote.connections.vendors().then(unwrap),
     upsertConnection: async input => {
       const saved = unwrap(await ctx.remote.connections.upsert(input))
-      if (input.id && input.kind === 'llm') ctx.get('modelDirectories')?.refreshCatalog()
+      if (input.kind === 'llm') ctx.get('modelDirectories')?.refreshCatalog()
       return saved
     },
     removeConnection: id => ctx.remote.connections.removeConnection(id).then(unwrap),

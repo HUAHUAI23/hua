@@ -314,13 +314,15 @@ function HarnessUserOrigin({ useRenderer, owner, options }: {
 }
 
 function HarnessChatNode({
-  standard, owner, hookContext, compaction, usePerformanceUsage, toolOwners, fallback, renderAssistantSlot, renderUserChain,
+  standard, owner, hookContext, compaction, openModelSettings, usePerformanceUsage, toolOwners,
+  fallback, renderAssistantSlot, renderUserChain,
   renderUserActions,
 }: {
   readonly standard: HarnessStandardProps
   readonly owner: RoutedChatNodeOwner
   readonly hookContext: ChatNodeHookContext
   readonly usePerformanceUsage: React.ComponentProps<typeof TurnTailNodeView>['usePerformanceUsage']
+  readonly openModelSettings: () => void
   readonly compaction: Pick<React.ComponentProps<typeof CompactionNodeView>, 'openCompaction' | 'useCompactionPreview'>
   readonly toolOwners: ToolOwner[]
   readonly fallback: React.ReactNode
@@ -353,7 +355,7 @@ function HarnessChatNode({
     case 'model-retry':
       return <RetryNodeView {...nodeProps} node={owner.node} />
     case 'turn-error':
-      return <TurnErrorNodeView {...nodeProps} node={owner.node} />
+      return <TurnErrorNodeView {...nodeProps} node={owner.node} openModelSettings={openModelSettings} />
     case 'turn-max-tokens':
       return <TurnMaxTokensNodeView {...nodeProps} node={owner.node} />
     case 'inherited-history':
@@ -455,6 +457,7 @@ function makeHarness(
     read: () => savedScroll,
   }
   const forkAt = vi.fn()
+  const openModelSettings = vi.fn()
   const openCompaction = vi.fn<(seq: number, signal: AbortSignal) => Promise<string | null>>(async () => null)
   const compactionPreview = createSnapshotStore(true)
   const compaction = { openCompaction, useCompactionPreview: bindSnapshotSelector(compactionPreview) }
@@ -481,7 +484,7 @@ function makeHarness(
     name === 'conversation.chat.message.images' ? renderImages(name, owner, options) : renderReasoningSlot(name, owner, options)
   const renderNodeSlot: NodeRenderer = (key, owner, opts) => {
     if (nodeSlotOverride !== undefined) return nodeSlotOverride(key, owner, opts)
-    return <HarnessChatNode compaction={compaction} standard={props} owner={owner}
+    return <HarnessChatNode openModelSettings={openModelSettings} compaction={compaction} standard={props} owner={owner}
       hookContext={opts.hookContext} usePerformanceUsage={usePerformanceUsage}
       toolOwners={toolOwners} fallback={opts.fallback} renderAssistantSlot={renderAssistantSlot}
       renderUserChain={renderUserChain} renderUserActions={renderUserActions} />
@@ -629,7 +632,7 @@ function makeHarness(
     setConnection: (state: ConnectionState) => { connection.set(state) },
     openFile, openUserFile, loadOlder, consumeOlder, prepareOlder, loadThrough, openView,
     setOutline: (value: unknown) => { outlineValue = value },
-    chatScroll, forkAt, openCompaction, toolOwners, fenceCalls, asideRenders, userActionOwners,
+    chatScroll, forkAt, openCompaction, openModelSettings, toolOwners, fenceCalls, asideRenders, userActionOwners,
     setCompactionPreview: (available: boolean) => { compactionPreview.set(available) },
     setPerformanceUsage: (mode: 'compact' | 'detailed') => { performanceUsage.set(mode) },
     setGrouped: (value: ConversationGroupedView<ProcessGroupData> | undefined) => {
@@ -2773,6 +2776,17 @@ describe('ChatView', () => {
     const cancelledDisclosure = view.container.querySelector('[data-retry-row]') as HTMLElement
     expect(cancelledDisclosure.dataset.active).toBeUndefined()
     expect(within(cancelledDisclosure).getByRole('status').textContent).toContain('重试已取消')
+  })
+
+  it.each(['NO_ADAPTER', 'UNKNOWN_MODEL', 'MODEL_UNSUPPORTED', 'HUA_GEN_CONNECTION_MISSING'])('offers model settings for %s without showing diagnostics', (code) => {
+    const h = makeHarness({ nodes: [
+      user(1, 'try'), { ...turnError(2, code), message: 'no adapter registered for provider "deepseek-official"' },
+    ] })
+    const view = render(<h.ChatView {...h.props} />)
+    const row = view.getByRole('status')
+    expect(row.textContent).toBe('本轮运行失败当前助手模型不可用，请添加或选择可用模型后重新发送设置助手模型')
+    fireEvent.click(within(row).getByRole('button', { name: '设置助手模型' }))
+    expect(h.openModelSettings).toHaveBeenCalledOnce()
   })
 
   it('renders every terminal failure inline with neutral quota copy and no transient notice', () => {

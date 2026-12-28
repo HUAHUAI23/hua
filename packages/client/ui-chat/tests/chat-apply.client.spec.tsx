@@ -120,7 +120,7 @@ describe('Chat apply wiring', () => {
     expect(entry).not.toHaveProperty('UserContent')
   })
 
-  it('registers the frame-wide quota notice host and keeps the failure row injection-free', async () => {
+  it('keeps quota notices in the frame and gives the failure row only the model settings action', async () => {
     const b = await bench()
     try {
       const host = b.runtime.slots.entries('shell.overlay').find(entry => entry.options.id === 'chat.quota-notice')
@@ -134,10 +134,14 @@ describe('Chat apply wiring', () => {
       expect(notice.getSnapshot()).toBeNull()
       ;(face.dismissNotice as QuotaNoticeInjected['dismissNotice'])()
       expect(notice.getSnapshot()).toBeNull()
-      // The turn-error row carries neither a transient notice nor a chain child.
       const row = b.runtime.slots.entries('conversation.chat.node').find(entry => entry.options.key === 'turn-error')!
-      expect(row.inject).toBeUndefined()
+      const actions = row.inject!() as { openModelSettings: () => void }
+      expect(Object.keys(actions)).toEqual(['openModelSettings'])
       expect(row.children).toBeUndefined()
+      const openSection = vi.fn()
+      b.runtime.ctx.on('settings/open-section', openSection)
+      actions.openModelSettings()
+      expect(openSection).toHaveBeenCalledExactlyOnceWith('hua-models')
     } finally {
       await b.runtime.dispose()
     }

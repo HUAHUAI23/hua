@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import type { ComponentType } from 'react'
-import { registerBilling } from '../src/client/model-billing.tsx'
 import { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import { ModelKeySchema } from '@hua/contracts'
@@ -705,18 +704,20 @@ describe('ModelsSettingsSection', () => {
 })
 
 describe('plugin apply', () => {
-  it('requires a routable local selection before sending and keeps cloud billing independent', async () => {
+  it.each(['web-preview', 'desktop'])('blocks sending until the assistant is routable in %s', async profile => {
     const ctx = new Context()
     const first = Promise.withResolvers<undefined>()
     const cloud = Promise.withResolvers<undefined>()
     const set = vi.fn()
     let block: { reason: string } | undefined
-    const empty = { status: 'ready', groups: [], failures: [], routable: false }
+    const empty = {
+      status: 'ready', groups: [], failures: [], routable: false,
+      current: { provider: 'deepseek-official', model: 'default' },
+    }
     const available = { ...empty, groups: [
       { id: 'hua-other', models: [{ id: 'other' }] },
       { id: 'hua-new', models: [{ id: 'gpt' }, { id: 'second' }] },
     ] }
-    const tests = createConnectionTests()
     const select = vi.fn().mockResolvedValue({ ok: true })
     let directory: typeof empty | typeof available = empty
     let changed: () => void
@@ -724,45 +725,82 @@ describe('plugin apply', () => {
       act(() => { directory = next; changed() })
     }
     const controller = {
-      usingDefault: true, select,
+      usingDefault: profile === 'desktop', select,
       store: { subscribe: (notify: () => void) => { changed = notify; return vi.fn() }, getSnapshot: () => directory },
     }
-    ctx.provide('modelDirectories', { directoryFor: () => controller } as never)
+    const refreshCatalog = vi.fn(() => { update(available) })
+    ctx.provide('sessions', { subagentAddress: () => undefined } as never)
+    ctx.provide('modelDirectories', { directoryFor: () => controller, refreshCatalog } as never)
     ctx.provide('conversation', { blocks: {
       storeFor: () => ({ getSnapshot: () => block }),
       set: (_id: string, next: typeof block) => { block = next; set(next) },
     } } as never)
-    ctx.provide('locale', { bind: () => translateEn } as never)
-    ctx.provide('huaCloudStatus', {
+    ctx.provide('locale', { register: () => vi.fn(), bind: () => translateEn } as never)
+    if (profile === 'desktop') ctx.provide('huaCloudStatus', {
       get: () => ({ summary: 'Pro · 123', blocked: undefined, revision: 1 }), subscribe: () => vi.fn(),
     })
-    ctx.provide('remote', { $stream: () => ({
-      async *[Symbol.asyncIterator]() {
-        yield { value: { kind: 'image', source: 'byok' }, accept: vi.fn() }
-        await first.promise
-        yield { value: { kind: 'llm', source: 'byok' }, accept: vi.fn() }
-        await cloud.promise
-        yield { value: { kind: 'llm', source: 'cloud' }, accept: vi.fn() }
-      },
-      dispose: vi.fn(),
-    }) } as never)
+    ctx.provide('remote.connections', {} as never)
+    ctx.provide('remote.generation', {} as never)
+    ctx.provide('remote', {
+      $mount: async () => vi.fn(),
+      connections: { upsert: async () => ({ ok: true, value: sampleConnections[0] }) },
+      $stream: () => ({
+        async *[Symbol.asyncIterator]() {
+          yield { value: { kind: 'image', source: 'byok' }, accept: vi.fn() }
+          await first.promise
+          yield { value: { kind: 'llm', source: 'byok' }, accept: vi.fn() }
+          await cloud.promise
+          yield { value: { kind: 'llm', source: 'cloud' }, accept: vi.fn() }
+        },
+        dispose: vi.fn(),
+      }),
+    } as never)
     let dock: React.ReactNode
+    let settings: () => React.ComponentProps<typeof ModelsSettingsSection>
+    const openSection = vi.fn()
+    ctx.on('settings/open-section', openSection)
     ctx.provide('slots', {
       inject: (_name: string, fn: () => () => void) => fn(),
-      register: (entry: { id: string; inject: (id: string) => object }, Dock: ComponentType) => {
+      register: (entry: { name: string; id: string; inject: (id: string) => object }, Dock: ComponentType) => {
+        if (entry.name === 'settings.section' && entry.id === HUA_MODELS_SETTINGS_SECTION_ID) {
+          settings = () => entry.inject('') as React.ComponentProps<typeof ModelsSettingsSection>
+        }
         if (entry.id === 'hua-chat-billing') dock = <Dock {...entry.inject('bound')} />
         return vi.fn()
       },
     } as never)
+    const dispose = await apply(ctx)
     try {
-      registerBilling(ctx, tests)
       await waitFor(() => { expect(dock).toBeTruthy() })
       render(dock)
       expect(await screen.findByText(en.sourceLoading)).toBeTruthy()
-      expect(set).toHaveBeenLastCalledWith({ reason: en.sourceLoading })
+      const editing = profile === 'web-preview' ? { allowDraftEditing: true } : {}
+      expect(set).toHaveBeenLastCalledWith({ reason: en.sourceLoading, ...editing })
       await act(async () => { first.resolve(undefined) })
-      expect(await screen.findByRole('button', { name: en.setupAssistant })).toBeTruthy()
-      expect(set).toHaveBeenLastCalledWith({ reason: en.noAssistantModel })
+      fireEvent.click(await screen.findByRole('button', { name: en.setupAssistant }))
+      expect(openSection).toHaveBeenLastCalledWith(HUA_MODELS_SETTINGS_SECTION_ID)
+      expect(block).toEqual({ reason: en.noAssistantModel, ...editing })
+      const { tests, actions, billing } = settings!()
+      if (billing === undefined) throw new Error('Expected model billing in the settings section')
+      if (profile === 'web-preview') {
+        const section = renderSection('assistant', createActions(), { billing, tests })
+        await screen.findByRole('heading', { name: sampleConnections[0]!.upstream })
+        expect(screen.queryByText(en.sectionSourcesTitle)).toBeNull()
+        section.unmount()
+        renderSection('assistant', createActions({ getCapabilitySource: async () => 'cloud' }), { billing, tests })
+        expect(await screen.findByRole('button', { name: en.sourceByok })).toBeTruthy()
+        expect(screen.queryByRole('button', { name: en.sourceCloud })).toBeNull()
+        await actions.upsertConnection({
+          kind: 'llm', source: 'byok', upstream: 'Preview', format: 'openai-compatible',
+          models: ['other'], weight: 1, enabled: true,
+        })
+        expect(refreshCatalog).toHaveBeenCalledOnce()
+        expect(select).toHaveBeenCalledWith({ provider: 'hua-other', model: 'other' })
+        expect(block?.reason).toBe(en.selectAssistantModel)
+        update({ ...available, routable: true })
+        expect(block).toBeUndefined()
+        return
+      }
       update(available)
       expect(screen.getByRole('status').textContent).toBe(en.selectAssistantModel)
       expect(block).toEqual({ reason: en.selectAssistantModel, allowDraftEditing: true })
@@ -786,13 +824,13 @@ describe('plugin apply', () => {
       expect(await screen.findByText(en.tokenBilling)).toBeTruthy()
       expect(screen.getByText(/Pro · 123/u)).toBeTruthy()
       expect(set).toHaveBeenLastCalledWith(undefined)
-      const openSection = vi.fn()
-      ctx.on('settings/open-section', openSection)
       fireEvent.click(screen.getByRole('button', { name: en.changeSource }))
       expect(openSection).toHaveBeenLastCalledWith(HUA_MODELS_SETTINGS_SECTION_ID)
       ctx.huaModelBilling.openModels()
       expect(openSection).toHaveBeenLastCalledWith('hua-generation-models')
     } finally {
+      cleanup()
+      await dispose()
       await ctx.fiber.dispose()
     }
   })
@@ -816,6 +854,7 @@ describe('plugin apply', () => {
     const readPackage = vi.fn(async () => ({ ok: true, value: { modules: [] } }))
     ctx.provide('remote', {
       $mount: mount,
+      $stream: () => ({ async *[Symbol.asyncIterator]() {}, dispose: vi.fn() }),
       connections: {
         list: listConnections,
         vendors: listVendors,
