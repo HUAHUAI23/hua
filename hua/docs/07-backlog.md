@@ -232,3 +232,5 @@
 | UIR-13 | 默认工作区创建失败的处理 [#1048](https://github.com/HUAHUAI23/hua/issues/1048) | 1 | UIR-11 |
 | UIR-14 | 成片编辑器改为可视的片段条 [#1054](https://github.com/HUAHUAI23/hua/issues/1054) | 3 | UIR-12 |
 | UIR-15 | 配乐可直接上传或从素材中选择 [#1056](https://github.com/HUAHUAI23/hua/issues/1056) | 2 | UIR-14 |
+| UIR-16 | 统一全部浮层的底色、阴影与内部排版 [#1058](https://github.com/HUAHUAI23/hua/issues/1058) | 3 | — |
+| UIR-17 | 统一全部弹窗排版并重做分集结构 [#1059](https://github.com/HUAHUAI23/hua/issues/1059) | 3 | — |
