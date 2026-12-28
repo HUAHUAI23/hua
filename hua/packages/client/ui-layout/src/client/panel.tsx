@@ -7,10 +7,11 @@ import type { ReferenceInsert } from '@deepseek-ai/dsh-client-ui-conversation/cl
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { IconFullscreenOutlineRegular, IconPanelLeftOutlineRegular, IconSettingsOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { CloseButton, ToolbarButton } from '@hua/ui-kit/client'
-import type { CanvasMeta } from '@hua/canvas/types'
+import type { CanvasManagement, CanvasMeta } from '@hua/canvas/types'
 import type { CanvasId, NodeId } from '@hua/ids'
-import type { CanvasListValue, CanvasView } from '@hua/canvas-yjs/types'
+import type { CanvasListValue, CanvasPreview, CanvasView } from '@hua/canvas-yjs/types'
 import type { CanvasLocaleKey } from './locales.ts'
+import { CanvasGallery } from './Gallery.tsx'
 import { Divider, useCanvasSplit, useComposerHeight } from './split.tsx'
 import css from './panel.module.css'
 
@@ -150,8 +151,11 @@ export interface CanvasPanelInjected {
   readonly onReferenceNodes?: (listener: (request: CanvasNodeReferenceRequest) => Promise<CanvasNodeReferenceResult>) => () => void
   readonly insertReferences?: (sessionId: SessionId, references: readonly ReferenceInsert[]) => boolean
   readonly onReset: (refresh: () => void) => () => void
+  readonly previewCanvas: (id: CanvasId) => Promise<CanvasPreview>
+  readonly manageCanvas: (input: CanvasManagement) => Promise<CanvasMeta>
   readonly listCanvases: () => Promise<CanvasListValue>
   readonly saveView: (view: CanvasView) => Promise<void>
+  readonly addExample: (id: CanvasId, text: string) => Promise<void>
   readonly createCanvas: (title: string) => Promise<{ readonly id: CanvasId }>
   readonly ensureMainSession: (canvasId: CanvasId) => Promise<{ readonly sessionId: SessionId }>
   readonly trackDraft?: (sessionId: SessionId, canvasId: CanvasId) => () => void
@@ -364,7 +368,7 @@ export function CanvasHome(props: Props) {
   const [canvases, setCanvases] = useState<readonly CanvasMeta[]>([])
   const [views, setViews] = useState<readonly CanvasView[]>([])
   const [loading, setLoading] = useState(true)
-  const [failure, setFailure] = useState<'createError' | 'error' | null>(null)
+  const [failure, setFailure] = useState<'createError' | 'exampleError' | 'error' | null>(null)
   const [activeId, setActiveId] = useState<CanvasId | null>(null)
   const [focus, setFocus] = useState<CanvasFocus>()
   const activeCanvas = canvases.find(canvas => canvas.id === activeId) ?? null
@@ -399,33 +403,42 @@ export function CanvasHome(props: Props) {
     if (!loading && !canvases.some(item => item.id === target.canvasId)) refresh()
   }), [actions, canvases, loading, refresh])
 
-  const open = (canvas: CanvasMeta): void => {
+  const open = useCallback((canvas: CanvasMeta): void => {
     setFocus(undefined)
     setActiveId(canvas.id)
     setFailure(null)
-  }
+  }, [])
 
-  const createCanvas = useCallback(async (): Promise<void> => {
+  const createCanvas = useCallback(async (example?: { title: string; text: string }): Promise<void> => {
     setLoading(true)
+    setFailure(null)
+    let created
     try {
-      const created = await actions.createCanvas(t('title') + ' ' + String(canvases.length + 1))
-      await reload()
-      setFocus(undefined)
-      setActiveId(created.id)
+      created = await actions.createCanvas(example?.title ?? t('title') + ' ' + String(canvases.length + 1))
     } catch {
       setLoading(false)
       setFailure('createError')
+      return
     }
+    if (example) {
+      try {
+        await actions.addExample(created.id, example.text)
+      } catch {
+        setLoading(false)
+        setFailure('exampleError')
+        return
+      }
+    }
+    await reload()
+    setFocus(undefined)
+    setActiveId(created.id)
   }, [actions, canvases.length, reload, t])
-  const create = useCallback(() => { void createCanvas() }, [createCanvas])
+  const create = useCallback((example?: { title: string; text: string }) => { void createCanvas(example) }, [createCanvas])
 
   if (activeCanvas === null) return <main className={css.home}>
-    <header className={css.homeHeader}><h1>{t('home')}</h1><button disabled={loading} onClick={create}>{t('newCanvas')}</button></header>
-    {loading ? <p role="status">{t('loading')}</p> : failure ? <Failure t={t} message={failure} retry={failure === 'error' ? refresh : create} /> : null}
-    {!loading && !failure && canvases.length === 0 ? <p className={css.empty}>{t('empty')}</p> : null}
-    <ul className={css.canvasList}>{canvases.map(canvas => <li key={canvas.id}>
-      <button className={css.canvasCard} onClick={() => { open(canvas) }}><span>{canvas.title}</span><small>{t('open')}</small></button>
-    </li>)}</ul>
+    <CanvasGallery items={canvases} t={t} actions={actions} ready={!loading && failure !== 'error'}
+      open={open} reload={refresh} create={create} />
+    {loading ? <p role="status">{t('loading')}</p> : failure ? <Failure t={t} message={failure} retry={refresh} /> : null}
   </main>
 
   return <>

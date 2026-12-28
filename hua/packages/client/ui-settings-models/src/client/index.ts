@@ -248,7 +248,7 @@ function registerUsageSection(ctx: Context): void {
   const t = ctx.locale.bind(NS) as (key: ModelsSettingsLocaleKey) => string
 
   const actions: UsageSettingsActions = {
-    getBreakdown: query => ctx.remote.huaUsage.breakdown(query).then(unwrap),
+    getBreakdown: query => ctx.remote.huaUsage.breakdown({ ...query, daily: true }).then(unwrap),
   }
 
   ctx.slots.inject('settings.section', () => ctx.slots.register({

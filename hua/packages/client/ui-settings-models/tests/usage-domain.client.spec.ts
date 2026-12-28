@@ -66,18 +66,18 @@ const sampleRows: readonly UsageBreakdownRow[] = [
 
 describe('usage-domain', () => {
   it('resolves time range presets into half-open [from, to) queries', () => {
-    const now = 1_700_000_000_000
+    const now = new Date(2026, 2, 10, 15, 45).getTime()
     expect(resolveTimeRangeQuery('all', now)).toEqual({})
     expect(resolveTimeRangeQuery('24h', now)).toEqual({
       from: now - 24 * 60 * 60 * 1000,
       to: now,
     })
     expect(resolveTimeRangeQuery('7d', now)).toEqual({
-      from: now - 7 * 24 * 60 * 60 * 1000,
+      from: new Date(2026, 2, 4).getTime(),
       to: now,
     })
     expect(resolveTimeRangeQuery('30d', now)).toEqual({
-      from: now - 30 * 24 * 60 * 60 * 1000,
+      from: new Date(2026, 1, 9).getTime(),
       to: now,
     })
   })

@@ -68,7 +68,7 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
   const canvases = [{ id: canvasId, title: '画布', projectId: newProjectId(), createdAt: 1, updatedAt: 1 }]
   ctx.provide('canvas', {
     canvasForSession, read: id => ({ id, seq: 1, nodes, edges }),
-    apply: vi.fn(), get: id => ({ ...canvases[0]!, id }), create: vi.fn(), list: () => canvases, bindSession: vi.fn(),
+    apply: vi.fn(), get: id => ({ ...canvases[0]!, id }), manage: vi.fn(), create: vi.fn(), list: () => canvases, bindSession: vi.fn(),
     undo: vi.fn(), redo: vi.fn(), canUndoAgentCall: vi.fn(), undoAgentCall: vi.fn(), redoAgentCall: vi.fn(),
     fingerprint: vi.fn(), describeChanges: vi.fn(),
   } satisfies CanvasService)

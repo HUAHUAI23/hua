@@ -4,7 +4,7 @@ import { ToolArgsError } from '@deepseek-ai/dsh-tools'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import type { CanvasMeta } from '@hua/canvas'
 import { CanvasIdSchema } from '@hua/contracts'
-import { requireAgent } from './tool-utils.ts'
+import { canvasFailure, requireAgent } from './tool-utils.ts'
 
 const text = { type: 'string', required: true } as const
 const entry = {
@@ -46,6 +46,29 @@ export function directoryTools(ctx: Context) {
         if (!title.trim() || title.trim().length > 200) throw new ToolArgsError(['画布标题须为 1 至 200 个字符。'])
         const { id } = ctx.canvas.create({ title: title.trim() })
         return Promise.resolve(describe(ctx.canvasSelection.select(ctx.canvas, session, id, 'create')))
+      },
+    }),
+    defineHuaTool({
+      name: 'manage_canvas',
+      description: '重命名或复制画布时 title 为新名称。删除前先告知用户画布名称并取得确认，再用原名和 confirmed=true 删除。副本不继承对话。操作不会切换当前画布。',
+      parameters: {
+        canvasId: text, title: text, confirmed: { type: 'boolean' },
+        action: { type: 'string', enum: ['rename', 'duplicate', 'delete'], required: true },
+      },
+      hua: { sideEffect: 'draft', kind: 'instant', produces: ['canvas'] },
+      output,
+      execute({ canvasId, action, title, confirmed }, exec) {
+        const { session } = requireAgent(exec.agent)
+        const id = CanvasIdSchema.safeParse(canvasId)
+        if (!id.success) throw new ToolArgsError(['请使用 list_canvases 返回的画布 ID。'])
+        if (action === 'delete' && !confirmed) throw new ToolArgsError(['请先向用户确认删除这张画布。'])
+        const current = ctx.canvasSelection.current(ctx.canvas, session)
+        try {
+          const item = ctx.canvas.manage({ canvasId: id.data, action, title })
+          return Promise.resolve(describe(item, action !== 'delete' && item.id === current))
+        } catch (error) {
+          throw canvasFailure(error)
+        }
       },
     }),
     defineHuaTool({
