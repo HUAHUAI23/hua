@@ -81,6 +81,7 @@ def gh(*args):
 
 
 def estimate(body):
+    """返回人日。估时以小时填写，每人日折算为 2 小时，旧任务仍可用人日。"""
     import re
-    match = re.search(r"估时[：:\s]*(\d+(?:\.\d+)?)\s*人日", body or "")
-    return float(match[1]) if match else None
+    match = re.search(r"估时[：:\s]*(\d+(?:\.\d+)?)\s*(人日|小时)", body or "")
+    return float(match[1]) / (2 if match[2] == "小时" else 1) if match else None
