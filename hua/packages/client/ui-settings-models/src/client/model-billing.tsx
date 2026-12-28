@@ -12,7 +12,7 @@ import styles from './settings-models.module.css'
 type Translate = (key: ModelsSettingsLocaleKey) => string
 interface BillingView {
   readonly sources: Readonly<Partial<Record<'llm' | 'image' | 'video' | 'audio', CapabilitySource>>>
-  readonly cloud: { readonly summary: string; readonly blocked: string | undefined; readonly revision: number }
+  readonly cloud: { readonly disabled?: true; readonly summary: string; readonly blocked: string | undefined; readonly revision: number }
   readonly failed: boolean
 }
 
@@ -55,40 +55,45 @@ interface DockActions {
 function ChatDock({ directory, tests, ...props }: ChatProps & DockActions & {
   directory: ModelDirectory['store']; tests: ConnectionTests
 }) {
-  const { status, groups, failures, routable } = useSyncExternalStore(fn => directory.subscribe(fn), () => directory.getSnapshot())
+  const { status, groups, routable } = useSyncExternalStore(fn => directory.subscribe(fn), () => directory.getSnapshot())
   const results = useSyncExternalStore(tests.subscribe, tests.getSnapshot)
   const verified = Object.entries(results).findLast(([id, result]) => result.status === 'success'
     && groups.some(group => group.id === `hua-${id}` && group.models.length > 0))
+  const first = groups.find(group => group.models.length > 0)
   const initialProvider = verified && status === 'ready' ? `hua-${verified[0]}` : undefined
-  const hasModels = groups.some(group => group.models.length > 0)
-  const empty = status === 'ready' && failures.length === 0 && !hasModels
-  return <ChatBilling {...props} empty={empty} initialProvider={initialProvider} needsSelection={hasModels && routable === false} />
+  return <ChatBilling {...props}
+    resolving={routable === null && status !== 'error'}
+    empty={(!first && status === 'ready') || (routable === null && status === 'error')}
+    initialProvider={initialProvider} firstProvider={status === 'ready' ? first?.id : undefined}
+    needsSelection={!!first && routable === false} />
 }
 
-function ChatBilling({ billing, t, block, empty, initialProvider, needsSelection, selectInitial }: ChatProps & Partial<DockActions> & {
-  empty?: boolean; initialProvider?: string | undefined; needsSelection?: boolean
+function ChatBilling({ billing, t, block, resolving, empty, initialProvider, firstProvider, needsSelection, selectInitial }: ChatProps & Partial<DockActions> & {
+  resolving?: boolean; empty?: boolean; initialProvider?: string | undefined; firstProvider?: string | undefined; needsSelection?: boolean
 }) {
   const { cloud, sources: { llm }, failed } = useSyncExternalStore(billing.subscribe, billing.get)
-  const pending = !llm && !failed
+  const pending = !failed && (!llm || (llm === 'byok' && resolving))
   const selectModel = !failed && llm === 'byok' && needsSelection
+  const needsSetup = (llm === 'byok' && empty) || (cloud.disabled && llm === 'cloud')
+  const provider = initialProvider ?? (cloud.disabled ? firstProvider : undefined)
   useEffect(() => {
-    if (selectModel && initialProvider) selectInitial?.(initialProvider)
-  }, [selectModel, initialProvider, selectInitial])
+    if (selectModel && provider) selectInitial?.(provider)
+  }, [selectModel, provider, selectInitial])
   let reason: string | undefined
   if (failed) reason = t('loadError')
   else if (pending) reason = t('sourceLoading')
+  else if (needsSetup) reason = t('noAssistantModel')
   else if (llm === 'cloud') reason = cloud.blocked
-  else if (empty) reason = t('noAssistantModel')
   else if (selectModel) reason = t('selectAssistantModel')
   useLayoutEffect(() => {
-    if (reason) return block?.(selectModel ? { reason, allowDraftEditing: true } : { reason })
-  }, [block, reason, selectModel])
+    if (reason) return block?.(selectModel || needsSetup || pending ? { reason, allowDraftEditing: true } : { reason })
+  }, [block, reason, selectModel, needsSetup, pending])
   if (pending || failed) {
     return <div className={styles.chatBilling} role="status">{reason}</div>
   }
-  if (llm === 'byok') {
+  if (llm === 'byok' || cloud.disabled) {
     if (selectModel) return <div className={styles.chatBilling} data-dock="true" role="status">{reason}</div>
-    if (empty) return <div className={styles.chatBilling} data-dock="true">
+    if (needsSetup) return <div className={styles.chatBilling} data-dock="true">
       <button type="button" onClick={billing.openAssistant}>{t('setupAssistant')}</button>
     </div>
     return block ? null : <div className={styles.chatBilling}>
@@ -106,12 +111,13 @@ function ChatBilling({ billing, t, block, empty, initialProvider, needsSelection
 
 /**
  * 注册来源订阅、模型菜单和发送前的额度提示。
- * @param ctx - 已装配连接与账号摘要的客户端。
+ * @param ctx - 已装配连接服务的客户端。账号插件可选。
  * @param tests - 设置页中各连接最近一次验证的结果。
  */
 export function registerBilling(ctx: Context, tests: ConnectionTests): void {
   const t = ctx.locale.bind('settings.huaModels') as Translate
-  let current: BillingView = { sources: {}, cloud: ctx.huaCloudStatus.get(), failed: false }
+  const offline: BillingView['cloud'] = { disabled: true, summary: '', blocked: t('cloudCatalogUnavailable'), revision: 0 }
+  let current: BillingView = { sources: {}, cloud: offline, failed: false }
   const listeners = new Set<() => void>()
   const publish = (next: BillingView) => {
     current = next
@@ -126,9 +132,15 @@ export function registerBilling(ctx: Context, tests: ConnectionTests): void {
     openAccount: () => { ctx.emit('settings/open-section', 'account') },
   }
   ctx.provide('huaModelBilling', billing)
-  ctx.effect(() => ctx.huaCloudStatus.subscribe(() => {
-    publish({ ...current, cloud: ctx.huaCloudStatus.get() })
-  }), 'hua-models: cloud status')
+  ctx.inject(['huaCloudStatus'], scope => {
+    const update = () => { publish({ ...current, cloud: scope.huaCloudStatus.get() }) }
+    update()
+    scope.effect(() => scope.huaCloudStatus.subscribe(update), 'hua-models: cloud status')
+    scope.slots.inject('conversation.input.model.options', () => scope.slots.register({
+      name: 'conversation.input.model.options', id: 'hua-model-source', order: 5, inject: () => ({ billing, t }),
+    }, SourceMenu))
+    return () => { publish({ ...current, cloud: offline }) }
+  })
   ctx.effect(() => {
     const stream = ctx.remote.$stream({
       name: 'model sources', open: signal => ctx.remote.connections.followSources(signal),
@@ -147,9 +159,6 @@ export function registerBilling(ctx: Context, tests: ConnectionTests): void {
     })
     return () => { controller.abort(); void stream.dispose() }
   }, 'hua-models: sources')
-  ctx.slots.inject('conversation.input.model.options', () => ctx.slots.register({
-    name: 'conversation.input.model.options', id: 'hua-model-source', order: 5, inject: () => ({ billing, t }),
-  }, SourceMenu))
   ctx.inject(['conversation', 'modelDirectories'], scope => {
     // A successful select can settle before the Session projection publishes the choice.
     const attempted = new WeakMap<ModelDirectory, string>()

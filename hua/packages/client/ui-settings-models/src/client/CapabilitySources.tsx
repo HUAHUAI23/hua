@@ -30,13 +30,14 @@ const noSubscription = () => noBilling
 /** One row per use with a two-way choice. Sources are never switched automatically. */
 export function CapabilitySources({ billing, kinds, sources, connections, cloud, savingKind, onSelect, t }: CapabilitySourcesProps) {
   const status = useSyncExternalStore(billing?.subscribe ?? noSubscription, billing?.get ?? noBilling)?.cloud
+  if (status?.disabled && !kinds.some(kind => sources[kind] === 'cloud')) return null
   return (
     <section aria-labelledby="hua-sources-heading" className={styles.section}>
       <div className={styles.sectionHeader}>
         <h2 className={styles.sectionTitle} id="hua-sources-heading">{t('sectionSourcesTitle')}</h2>
         <p className={styles.listIntro}>{t('sectionSourcesSubtitle')}</p>
       </div>
-      {billing && status && <div className={styles.chatBilling}>
+      {billing && status && !status.disabled && <div className={styles.chatBilling}>
         <span>{t('sourceCloud')} · {status.summary}</span>
         <button type="button" onClick={billing.openAccount}>{t('accountSettings')}</button>
       </div>}
