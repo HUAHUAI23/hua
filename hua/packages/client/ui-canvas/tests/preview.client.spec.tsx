@@ -15,6 +15,12 @@ import { Preview } from '../src/client/preview.tsx'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
+async function waitForPreviewSuccess() {
+  // React Flow can render the node one commit after the inspector.
+  await screen.findByText('succeeded', { selector: 'aside [role="status"]' })
+  await screen.findByText('succeeded', { selector: 'article [role="status"]' })
+}
+
 function stubModalDialog() {
   const prototype = window.HTMLDialogElement.prototype
   const showModal = Object.getOwnPropertyDescriptor(prototype, 'showModal')
@@ -47,7 +53,7 @@ it('shows generated state and model settings, and closes uploaded media preview 
   expect((quality as HTMLSelectElement).value).toBe('medium')
   fireEvent.change(quality, { target: { value: 'high' } })
   fireEvent.click(run)
-  await screen.findByText('succeeded')
+  await waitForPreviewSuccess()
   expect(images.run).toHaveBeenCalledWith(expect.objectContaining({ quality: 'high' }))
   expect(controls.getByRole('status').textContent).toBe('succeeded')
 
@@ -57,7 +63,8 @@ it('shows generated state and model settings, and closes uploaded media preview 
   fireEvent.click(addButton)
   await screen.findByLabelText('body')
   fireEvent.change(screen.getByLabelText('body'), { target: { value: 'Notes stay editable' } })
-  expect(screen.getAllByText('Notes stay editable').length).toBe(2)
+  await screen.findByText('Notes stay editable', { selector: 'article p' })
+  expect(screen.getByLabelText<HTMLTextAreaElement>('body').value).toBe('Notes stay editable')
 
   const uploadButtons = screen.getAllByRole('button', { name: 'upload' })
   const uploadButton = uploadButtons[uploadButtons.length - 1]
@@ -104,7 +111,7 @@ it('retains drafts and generated versions when the locale function changes', asy
   await screen.findByText('temporary')
   fireEvent.change(screen.getByRole('textbox', { name: 'prompt' }), { target: { value: 'A quiet harbor' } })
   fireEvent.click(screen.getByRole('button', { name: 'run' }))
-  await screen.findByText('succeeded')
+  await waitForPreviewSuccess()
 
   fireEvent.click(screen.getByRole('button', { name: 'add' }))
   const text = await screen.findByLabelText('body')
@@ -112,8 +119,8 @@ it('retains drafts and generated versions when the locale function changes', asy
 
   result.rerender(<Preview images={images} canvasId={canvasId} close={vi.fn()} t={nextTranslate} />)
   await screen.findByText('next-temporary')
-  expect(screen.getByLabelText('next-body').value).toBe('Keep this note and generated version')
-  expect(screen.getByText('next-succeeded')).toBeTruthy()
+  expect(screen.getByLabelText<HTMLTextAreaElement>('next-body').value).toBe('Keep this note and generated version')
+  await screen.findByText('next-succeeded', { selector: 'article [role="status"]' })
   expect(screen.getByText((_, element) => element?.textContent === 'GPT image 1 · next-versions 1')).toBeTruthy()
 })
 
@@ -137,7 +144,6 @@ it('loads thumbnails before click and opens original image/video in global @hua/
 
   const overlayView = render(
     <uiMedia.MediaViewerOverlay
-      slot="shell.overlay"
       store={overlayStore!}
       t={locale.bind('huaMedia')}
     />,
@@ -166,19 +172,16 @@ it('loads thumbnails before click and opens original image/video in global @hua/
   const inspector = previewView.container.querySelector('aside')!
   fireEvent.change(within(inspector).getByRole('textbox', { name: 'prompt' }), { target: { value: 'Sunrise valley' } })
   fireEvent.click(within(inspector).getByRole('button', { name: 'run' }))
-  await screen.findByText('succeeded')
+  await waitForPreviewSuccess()
 
-  // Before click: only thumbnail URL is rendered, original is NOT loaded and viewer stays closed
-  const previewImgs = Array.from(previewView.container.querySelectorAll('img'))
-  expect(previewImgs.length).toBeGreaterThanOrEqual(2)
-  for (const img of previewImgs) {
-    expect(img.getAttribute('src')).toBe(`/hua/media/${imageId}?v=thumb&rev=1`)
+  const nodeThumbBtn = previewView.getByLabelText('image', { selector: 'article button[aria-haspopup="dialog"]' })
+  expect(previewView.container.querySelectorAll('img')).toHaveLength(2)
+  for (const region of [inspector, nodeThumbBtn]) {
+    expect(within(region).getByAltText('image').getAttribute('src')).toBe(`/hua/media/${imageId}?v=thumb&rev=1`)
   }
   expect(overlayView.queryByTestId('hua-media-viewer')).toBeNull()
 
   // Click canvas preview node thumbnail -> opens global viewer with original URL, no local dialog
-  const nodeThumbBtn = previewView.container.querySelector('article button[aria-haspopup="dialog"]') as HTMLButtonElement
-  expect(nodeThumbBtn).toBeTruthy()
   await act(async () => { fireEvent.click(nodeThumbBtn) })
   expect(previewView.container.querySelector('dialog')).toBeNull()
   const imageViewer = overlayView.getByTestId('hua-media-viewer')
@@ -257,7 +260,7 @@ it('forwards dynamic image model parameters such as watermark and outputFormat i
   const mediaId = newMediaObjectId()
   const run = vi.fn(async () => ({ id: taskId, status: 'succeeded' as const, mediaIds: [mediaId] }))
   const images: Images = {
-    models: vi.fn(async () => [{
+    models: vi.fn<Images['models']>().mockResolvedValue([{
       key: ModelKeySchema.parse('image/volcengine/doubao-seedream-5-5-260328'),
       displayName: 'Seedream 5.5',
       fields: [{ key: 'size', options: ['2K', '3K'], initial: '2K' }],
@@ -306,7 +309,7 @@ it('forwards dynamic image model parameters such as watermark and outputFormat i
   fireEvent.change(controls.getByRole('combobox', { name: 'Output format' }), { target: { value: 'jpeg' } })
   fireEvent.click(controls.getByRole('button', { name: 'run' }))
 
-  await screen.findByText('succeeded')
+  await waitForPreviewSuccess()
   expect(run).toHaveBeenCalledWith(expect.objectContaining({
     size: '3K',
     params: {

@@ -1,5 +1,5 @@
 import { expect, test } from 'playwright/test'
-import { withApp } from './fixtures.ts'
+import { waitForEditorLayout, withApp } from './fixtures.ts'
 
 test('画布顶栏的插槽按钮和布局按钮在并排视图中居中对齐', async () => {
   await withApp(async ({ page, openCanvas, resizeWindow }) => {
@@ -84,10 +84,20 @@ test('对话与画布亮暗外观', async () => {
 test('画布默认值用于本画布的新节点，恢复提示词后保留个人副本', async () => {
   await withApp(async ({ openCanvas, page, resizeWindow }) => {
     await openCanvas()
-    const open = page.getByRole('button', { name: 'Canvas settings', exact: true })
+    const canvas = page.locator('[data-canvas-surface]')
+    const sync = canvas.locator('[data-sync]')
     const panel = page.getByRole('dialog', { name: 'Canvas settings' })
     const quality = panel.locator('[data-param-key="quality"] select')
-    await open.click()
+    const openSettings = async () => {
+      await expect(sync).toHaveAttribute('data-sync', 'synced')
+      await page.getByRole('button', { name: 'Canvas settings', exact: true }).click()
+      await expect(panel).toBeVisible()
+    }
+    const closeSettings = async () => {
+      await page.keyboard.press('Escape')
+      await expect(panel).toHaveCount(0)
+    }
+    await openSettings()
     await quality.selectOption('high')
     const duration = panel.locator('[data-param-key="durationSeconds"] select')
     await duration.selectOption('8')
@@ -103,26 +113,26 @@ test('画布默认值用于本画布的新节点，恢复提示词后保留个�
     await page.getByRole('dialog', { name: 'Restore defaults' }).getByRole('button', { name: 'Restore defaults' }).click()
     await expect(panel.getByText('My version', { exact: true })).toBeVisible()
     await expect(panel.getByRole('button', { name: 'Restore defaults' })).toHaveCount(0)
-    await page.keyboard.press('Escape')
+    await closeSettings()
     const home = page.getByRole('button', { name: 'Your canvases' })
     await home.click()
     await page.locator('header').getByRole('button', { name: 'New canvas', exact: true }).click()
-    await open.click()
+    await waitForEditorLayout(page, /^Untitled canvas 2$/)
+    await openSettings()
     await resizeWindow(700, 780)
     await expect(quality).toBeVisible()
     await expect(quality).toHaveValue('medium')
     await expect(duration).toHaveValue('5')
     await expect(panel.locator(':focus')).toHaveCount(1)
-    await page.keyboard.press('Escape')
-    await expect(panel).toHaveCount(0)
+    await closeSettings()
     await resizeWindow(1440, 900)
     await home.click()
     await page.getByRole('list').getByTitle('Untitled canvas 1', { exact: true }).click()
-    await open.click()
+    await waitForEditorLayout(page, /^Untitled canvas 1$/)
+    await openSettings()
     await expect(quality).toHaveValue('high')
     await expect(duration).toHaveValue('8')
-    await page.keyboard.press('Escape')
-    const canvas = page.locator('[data-canvas-surface]')
+    await closeSettings()
     const undoCreation = canvas.getByRole('button', { name: 'Undo creation', exact: true })
     for (const [kind, key, value] of [
       ['image_generation', 'quality', 'high'],
@@ -134,7 +144,7 @@ test('画布默认值用于本画布的新节点，恢复提示词后保留个�
         await page.getByRole('button', { name: 'New node', exact: true }).click()
         await page.locator(`[data-canvas-add-menu] [data-node-kind="${kind}"]`).click()
         await expect(parameter).toHaveValue(value)
-        await expect(canvas.locator('[data-sync]')).toHaveAttribute('data-sync', 'synced')
+        await expect(sync).toHaveAttribute('data-sync', 'synced')
         await expect(undoCreation).toBeEnabled()
       }
       await create()

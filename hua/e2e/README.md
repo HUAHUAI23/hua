@@ -1,4 +1,4 @@
-# Hua 桌面端端到端测试
+# Hua 端到端测试
 
 PR 的 `build:check` 分别检查桌面用例和 [M3 离线验收脚本](m3/README.md)。加载工程师环境并构建引用项目后，可在仓库根目录分别运行 `pnpm exec tsc-compat -p hua/e2e/tsconfig.json` 和 `pnpm exec tsc-compat -p hua/e2e/m3/tsconfig.json`，无需启动 Electron。
 
@@ -9,6 +9,13 @@ source hua/scripts/engineer-env.sh E2 >/dev/null && pnpm run build:artifacts
 export HUA_FFMPEG_ROOT="$HOME/.cache/hua-e2e-ffmpeg"
 bash hua/scripts/prepare-e2e-ffmpeg.sh "$HUA_FFMPEG_ROOT"
 source hua/scripts/engineer-env.sh E2 >/dev/null && xvfb-run -a pnpm --filter @hua/e2e test
+```
+
+浏览器用例使用正式 `hua-web` 配置、临时用户目录和密码页，复用上述 FFmpeg 目录及桌面模型回放。PR 在第一个桌面分片单独运行，全量检查也运行一次。完整窗口的亮暗截图位于 `.results/web/`。
+
+```sh
+source hua/scripts/engineer-env.sh E3 >/dev/null && pnpm --filter @hua/e2e exec playwright install chromium
+source hua/scripts/engineer-env.sh E3 >/dev/null && pnpm --filter @hua/e2e test --config playwright.web.config.ts
 ```
 
 创作走查沿用上面的 FFmpeg 目录。只运行两条流程时，在测试命令末尾加 `agent-video.electron.ts playbooks.electron.ts -g '普通对话连续|逐集写作改稿'`。两条用例都从界面开始，使用本地模拟厂商，在 1440×900 和 1024×700 下保存亮色与暗色截图。
@@ -69,6 +76,8 @@ M2 无外网回放夹具位于 `hua/e2e/fixtures/`：
 - `sample-shot.mp4`、`sample-shot-2.mp4`（第二镜用 FFmpeg 的 negate 滤镜反色，确保抽取的尾帧不同）与 `three-shot-media.ts`：2 秒 128×72 H.264 合成短片样本与多槽位确定性 PNG 夹具，供尾帧抽帧与版本切换验证。`loadLargeShotMp4()` 在第一镜后追加 4 MiB 的 `free` 数据盒，用于检查拖动：几 KB 的样本会被一次读完，看不出响应缺少长度。`asyncProviders` 的 `largeVideo` 选项让视频回放返回它。
 
 Playwright 辅助函数按领域拆分在 `hua/e2e/helpers/`（`approval.ts`、`assets.ts`、`documents.ts`、`versions.ts`），既可直接导入，也已挂载到 `withApp` 工作区句柄。`helpers/product-ui.ts` 是设置页连接向导和画布生图的界面操作，桌面安装包验收（`apps/desktop/scripts/smoke-installed-package.mjs`）导入同一组函数；这两处界面改动时只改这里。它只使用定位器操作，并需同时适用中英文界面。
+
+从画布列表直接新建或切换画布后，用 `waitForEditorLayout(page, title)` 确认目标标题已出现、侧栏已收起且编辑器位置和宽度已稳定。`openCanvas()` 和 `reopenCanvas()` 已包含这项检查。`layout-compare.electron.ts` 还会在打开设置前确认画布已同步，逐张核对新节点的默认参数。
 
 `canvas.electron.ts` 在不同窗口尺寸下检查生图和生视频停靠面板、视口控件与小地图是否相互遮挡。调整窗口后，对话分栏可能继续改变画布宽度。每次比较的坐标都在同一次 `evaluate` 中读取，打开小地图后重新测量。
 

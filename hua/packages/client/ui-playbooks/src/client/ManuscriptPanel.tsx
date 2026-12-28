@@ -5,7 +5,7 @@ import {
   IconClockOutlineRegular, IconCloseOutlineRegular, IconFullscreenOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { DocumentPlateEditor, VersionDiffView, type DocumentEditorLabels, type TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
-import { Button } from '@hua/ui-kit/client'
+import { Button, isSaveShortcut } from '@hua/ui-kit/client'
 import type { Position, RunId, ScriptView } from '@hua/playbooks/types'
 import { RevisionHistory } from './RevisionHistory.tsx'
 import type { ConversationTarget } from './conversationDock.tsx'
@@ -162,9 +162,9 @@ export function ManuscriptPanel({
       data-testid="manuscript-panel"
       onKeyDown={event => {
         if (event.key === 'Escape' && expanded && !event.defaultPrevented) onToggleExpanded()
-        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+        if (isSaveShortcut(event.nativeEvent)) {
           event.preventDefault()
-          if (!locked) save()
+          if (!event.repeat && !locked) save()
         }
       }}
     >

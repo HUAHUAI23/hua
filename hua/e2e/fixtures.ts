@@ -207,11 +207,13 @@ ${useAsyncProviders ? `- id: hua-generation-volcengine-ark
 }
 
 /**
- * Wait until the canvas editor has collapsed the app navigation to its rail and the editor stopped moving,
- * so coordinates measured afterwards stay valid.
+ * Wait for the target canvas, the collapsed navigation rail and a stable editor position.
  * @param page - Main window.
+ * @param title - Expected canvas heading.
+ * @returns A promise that resolves once the editor stops moving.
  */
-async function waitForEditorLayout(page: Page) {
+export async function waitForEditorLayout(page: Page, title: RegExp) {
+  await expect(page.getByRole('heading', { name: title })).toBeVisible()
   await expect(page.locator('[data-sidebar-collapsed]')).toHaveCount(1)
   const editor = page.locator('main[data-mode]')
   let previous = ''
@@ -266,14 +268,12 @@ function workspace(
     async openCanvas() {
       await handle.page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ }).getByRole('button', { name: /^(Canvas|画布)$/ }).click()
       await handle.page.getByRole('list').getByRole('button', { name: /^(New canvas|新建画布)$/ }).click()
-      await expect(handle.page.getByRole('heading', { name: /Untitled canvas|未命名画布/ })).toBeVisible()
-      await waitForEditorLayout(handle.page)
+      await waitForEditorLayout(handle.page, /Untitled canvas|未命名画布/)
     },
     async reopenCanvas(title: RegExp = /Untitled canvas 1|未命名画布 1/) {
       await handle.page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ }).getByRole('button', { name: /^(Canvas|画布)$/ }).click()
       await handle.page.getByRole('list').getByTitle(title).click()
-      await expect(handle.page.getByRole('heading', { name: title })).toBeVisible()
-      await waitForEditorLayout(handle.page)
+      await waitForEditorLayout(handle.page, title)
     },
     async chat(text: string) {
       const input = handle.page.locator('main[data-mode] aside [data-composer-input][contenteditable=true]')
@@ -349,7 +349,8 @@ async function waitForClientActivation(page: Page) {
   }
 }
 
-function mediaImportEnv() {
+/** @returns 两端共用的固定版 FFmpeg 资源及校验值。 */
+export function mediaImportEnv() {
   const root = process.env.HUA_FFMPEG_ROOT
   if (!root) throw new Error('Set HUA_FFMPEG_ROOT to the managed E2E bundle (see hua/e2e/README.md)')
   // Linux x64 manifest for prepare-e2e-ffmpeg.sh. The Host verifies both files before use.

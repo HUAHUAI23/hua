@@ -270,6 +270,16 @@ describe('Hua CI workflows', () => {
     expect(text).toContain('tar --extract --gzip --file "$RUNNER_TEMP/hua-ci-build/hua-ci-build.tar.gz"')
     expect(text).toContain('pnpm --filter @hua/e2e test --fully-parallel --shard "${{ matrix.shard }}/3"')
     expect(text).toContain('pnpm run test:snapshot --maxWorkers 2 hua/packages/')
+    const browser = desktopSteps.findIndex(step => step.name === 'Install browser for Hua Web')
+    expect(desktopSteps[browser]).toMatchObject({
+      id: 'web-browser',
+      if: "${{ !cancelled() && matrix.shard == 1 && steps.native-imports.outcome == 'success' }}",
+    })
+    expect(desktopSteps[browser + 1]).toMatchObject({
+      name: 'Run Hua Web E2E tests',
+      if: "${{ !cancelled() && matrix.shard == 1 && steps.native-imports.outcome == 'success' && steps.web-browser.outcome == 'success' }}",
+    })
+    expect(desktopSteps[browser + 1]?.run).toContain('test --config playwright.web.config.ts')
     expect(text).not.toMatch(/\bbuild:|\bpnpm (?:run )?build\b/)
     expect(JSON.stringify(desktop)).not.toContain('secrets.')
     for (const step of desktopSteps) expect(step).not.toHaveProperty('continue-on-error')
@@ -383,10 +393,12 @@ describe('Hua CI workflows', () => {
       { name: 'Smoke test Electron' },
       { name: 'Prepare pinned FFmpeg for media import' },
       { name: 'Run desktop E2E tests except the M2 demo' },
+      { name: 'Run Hua Web E2E tests' },
       { name: 'Run M2 three-shot restart and version switch' },
       { uses: 'oven-sh/setup-bun@v2' },
       { name: 'Test desktop membership and billing against the isolated cloud' },
     ])
+    expect(checks.find(step => step.name === 'Run Hua Web E2E tests')?.run).toContain('test --config playwright.web.config.ts')
     expect(checks.at(-1)?.run).toContain('xvfb-run -a bash hua/e2e/cloud/run.sh')
     for (const step of checks) expect(step.if).toBe("${{ !cancelled() && steps.build.outcome == 'success' }}")
     for (const step of fullSteps) expect(step).not.toHaveProperty('continue-on-error')

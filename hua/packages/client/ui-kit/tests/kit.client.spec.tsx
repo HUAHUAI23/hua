@@ -4,13 +4,29 @@ import { useState } from 'react'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  AdvancedSettings, Button, ConfirmDeleteDialog, Dialog, Field, FormDialog, kitZh, PopoverPortal, RadioCards, SecretInput, Select,
+  AdvancedSettings, Button, ConfirmDeleteDialog, Dialog, Field, FormDialog, isSaveShortcut, kitZh, PopoverPortal, RadioCards, SecretInput, Select,
   Steps, TextArea, TextInput, type KitTranslate,
 } from '../src/client/index.ts'
 
 const t: KitTranslate = key => kitZh[key]
 
 afterEach(cleanup)
+
+it('recognizes Ctrl or Command with S across keyboard layouts, including held keys', () => {
+  const matches = (init: KeyboardEventInit) => isSaveShortcut(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, ...init }))
+  expect(matches({})).toBe(true)
+  expect(matches({ ctrlKey: false, metaKey: true, key: 'S' })).toBe(true)
+  expect(matches({ key: 'ы', code: 'KeyS' })).toBe(true)
+  expect(matches({ repeat: true })).toBe(true)
+  expect(matches({ ctrlKey: false })).toBe(false)
+  expect(matches({ key: 'd' })).toBe(false)
+  expect(matches({ altKey: true })).toBe(false)
+  expect(matches({ shiftKey: true })).toBe(false)
+  expect(matches({ isComposing: true })).toBe(false)
+  const handled = new KeyboardEvent('keydown', { key: 's', metaKey: true, cancelable: true })
+  handled.preventDefault()
+  expect(isSaveShortcut(handled)).toBe(false)
+})
 
 it('keeps the picker within the viewport on the roomier side of its trigger', () => {
   const anchor = document.createElement('button')

@@ -2134,7 +2134,8 @@ export function Surface({
       if (closeSettings || offline || !projectedGraph || mediaImport.state === 'uploading' || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey) return
       const key = event.key.toLowerCase()
       const modifier = event.ctrlKey || event.metaKey
-      const redo = (modifier && event.shiftKey && key === 'z') || (event.ctrlKey && key === 'y')
+      const desktop = 'dshDesktop' in globalThis
+      const redo = (modifier && event.shiftKey && key === 'z') || (desktop && event.ctrlKey && key === 'y')
       if (redo || (modifier && key === 'z')) {
         if (!ownsShortcut(event.target)) return
         event.preventDefault()
@@ -2158,9 +2159,10 @@ export function Surface({
       const remove = !modifier && (key === 'backspace' || key === 'delete')
       const selectAll = modifier && key === 'a'
       const fitView = !modifier && event.shiftKey && key === 'f'
-      const zoomIn = modifier && (key === '+' || key === '=')
-      const zoomOut = modifier && (key === '-' || key === '_')
-      const copy = modifier && !event.shiftKey && (key === 'c' || key === 'd') && selectedNodes.length > 0
+      const zoomIn = (modifier || !desktop) && (key === '+' || key === '=')
+      const zoomOut = (modifier || !desktop) && (key === '-' || key === '_')
+      const duplicate = key === 'd' && (modifier ? !event.shiftKey : !desktop && event.shiftKey)
+      const copy = (duplicate || (modifier && !event.shiftKey && key === 'c')) && selectedNodes.length > 0
       if (copy && key === 'c' && window.getSelection()?.type === 'Range') return
       if (!fitView && !zoomIn && !zoomOut && !copy && !remove && !selectAll) return
       if (!ownsShortcut(event.target)) return
@@ -2170,7 +2172,7 @@ export function Surface({
       if (zoomIn) { increaseZoom(); return }
       if (zoomOut) { decreaseZoom(); return }
       if (copy) {
-        if (!event.repeat) copyNodes(selectedNodes, key === 'd')
+        if (!event.repeat) copyNodes(selectedNodes, duplicate)
         return
       }
       if (remove) {

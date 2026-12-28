@@ -1,5 +1,6 @@
 /** Changes to the baseline settings window: a distinct icon per Hua page, and no document button outside the desktop app. */
 
+import { useEffect, useState } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import {
@@ -10,6 +11,35 @@ import { Button } from '@hua/ui-kit/client'
 import type { ModelsSettingsLocaleKey } from './locales.ts'
 import styles from './settings-models.module.css'
 
+function WebDeployment({ t }: { t: (key: ModelsSettingsLocaleKey) => string }) {
+  const [deployment, setDeployment] = useState<{ latest: string | null; failed: boolean }>()
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    void fetch('/auth', { method: 'HEAD', cache: 'no-store', signal }).then(response => {
+      if (signal.aborted || response.status !== 204) return
+      setDeployment({
+        latest: response.headers.get('X-Hua-Web-Update'),
+        failed: response.headers.has('X-Hua-Web-Update-Failed'),
+      })
+    }).catch(() => {
+      if (!signal.aborted) setDeployment(undefined)
+    })
+    return () => { controller.abort() }
+  }, [])
+  return <>
+    <div className={styles.row}>
+      <p className={styles.rowMeta}>{t('webComputer')}</p>
+      {deployment && <a className={styles.connectionLink} href="/auth" target="_blank" rel="noreferrer">{t('webDevices')}</a>}
+    </div>
+    {deployment?.latest && <div className={styles.noticeBanner} role="status">
+      <strong>{t('webUpdate')} {deployment.latest}</strong>
+      <p className={styles.rowMeta}>{t('webUpgrade')} <code>sh install-hua-web.sh</code></p>
+    </div>}
+    {deployment?.failed && <div className={styles.inlineBanner} role="alert">{t('webUpdateFailed')}</div>}
+  </>
+}
+
 function RemoteAvailability({ t, openAssistant, openGeneration }: {
   t: (key: ModelsSettingsLocaleKey) => string
   openAssistant: () => void
@@ -17,7 +47,9 @@ function RemoteAvailability({ t, openAssistant, openGeneration }: {
 }) {
   return <section className={styles.root}>
     <h1 className={styles.title}>{t('remoteTitle')}</h1>
-    <p className={styles.listIntro}>{t('remoteUnavailable')}</p>
+    {'dshDesktop' in globalThis
+      ? <p className={styles.listIntro}>{t('remoteUnavailable')}</p>
+      : <WebDeployment t={t} />}
     <div className={styles.headerActions}>
       <Button onClick={openAssistant}>{t('setupAssistant')}</Button>
       <Button onClick={openGeneration}>{t('setupGeneration')}</Button>

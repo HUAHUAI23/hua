@@ -633,7 +633,7 @@ describe('稿件', () => {
   }, 16000)
 
   it('直接修改并保存，采用后才用于后续步骤', async () => {
-    const { open, adopt, work, playbooks, documents } = setup()
+    const { open, adopt, work, playbooks, documents, actions } = setup()
     await adopt(at.outline)
     await adopt(at.cast)
     await open()
@@ -644,8 +644,13 @@ describe('稿件', () => {
     await waitFor(() => { expect(editor().value).toBe('稿件 1') })
     fireEvent.change(editor(), { target: { value: '手改稿' } })
     expect(screen.getByText(zh.draftUnsavedHint)).toBeTruthy()
-    fireEvent.keyDown(editor(), { key: 's', ctrlKey: true })
+    const save = vi.spyOn(actions, 'saveSource')
+    expect(fireEvent.keyDown(editor(), { key: 's', ctrlKey: true, altKey: true })).toBe(true)
+    expect(fireEvent.keyDown(editor(), { key: 's', ctrlKey: true, repeat: true })).toBe(false)
+    expect(save).not.toHaveBeenCalled()
+    expect(fireEvent.keyDown(editor(), { key: 's', ctrlKey: true })).toBe(false)
     await screen.findByText(zh.pendingDraft.replace('{version}', '2'))
+    expect(save).toHaveBeenCalledOnce()
     const [checkpoint] = playbooks.read(work.id, at.outline).checkpoints
     expect(documents.read(checkpoint!.documentId)).toMatchObject({ content: '手改稿', version: 2 })
     await waitFor(() => { expect(steps()[0]!.dataset.status).toBe('edited') })
@@ -665,7 +670,7 @@ describe('稿件', () => {
     const id = playbooks.read(work.id, at.outline).checkpoints[0]!.documentId
     fireEvent.change(editor(), { target: { value: '我的修改' } })
     documents.save(id, '助手的修改', { expectedVersion: 1, author: 'agent' })
-    fireEvent.keyDown(editor(), { key: 's', ctrlKey: true })
+    expect(fireEvent.keyDown(editor(), { key: 's', metaKey: true })).toBe(false)
     await screen.findByText(zh.draftConflict)
     expect(documents.read(id).content).toBe('助手的修改')
     expect(editor().value).toBe('我的修改')
