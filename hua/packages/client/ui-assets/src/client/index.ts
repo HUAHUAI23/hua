@@ -236,9 +236,13 @@ function registerAssets(ctx: Context): void {
       const sessionId = canvasId
         ? unwrap(await ctx.remote.canvasLayout.ensureMainSession({ canvasId, draft: true })).sessionId
         : current
-      if (!sessionId) return false
+      if (!sessionId) return 'unavailable'
+      const allowed = unwrap(await ctx.remote.assetActions.canReferenceMedia({
+        mediaId: item.id, sessionId, ...(canvasId && { canvasId }),
+      }))
+      if (!allowed) return 'needsLink'
       reference(item, sessionId, canvasId)
-      return true
+      return 'inserted'
     },
     async save(item, name) {
       const url = new URL('/hua/media/' + item.id, location.href).href

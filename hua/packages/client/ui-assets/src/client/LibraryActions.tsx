@@ -19,7 +19,7 @@ export interface LibraryActions {
   remove(items: LibraryRemoval, uses: LibraryUses): Promise<boolean>
   view(canvasId: CanvasId, nodeId?: NodeId): void
   add(canvasId: CanvasId, items: LibraryNode[]): Promise<void>
-  reference(item: LibraryNode, canvasId: CanvasId | undefined): Promise<boolean>
+  reference(item: LibraryNode, canvasId: CanvasId | undefined): Promise<'inserted' | 'unavailable' | 'needsLink'>
   save(item: LibraryMedia, name: string): Promise<boolean>
 }
 
@@ -113,13 +113,18 @@ export function LibraryControls({ items, detail, library, destinations, t, close
   const retry = useCallback(() => { void usage.refetch() }, [usage])
   const cancel = useCallback(() => { setError(''); setConfirm(false) }, [])
   const ask = useCallback(() => { setError(''); setConfirm(true) }, [])
-  const change = useCallback((id: string) => { setTarget(destinations.find(entry => entry.value === id)?.value) }, [destinations])
+  const change = useCallback((id: string) => {
+    setError('')
+    setTarget(destinations.find(entry => entry.value === id)?.value)
+  }, [destinations])
   const add = useCallback(() => {
     if (canvasId) void run(() => library.add(canvasId, items.map(request)))
   }, [canvasId, items, library, request, run])
   const reference = useCallback(() => {
     if (item) void run(async () => {
-      if (!await library.reference(request(item), canvasId)) setError(t('insertError'))
+      const result = await library.reference(request(item), canvasId)
+      if (result === 'needsLink') setError(t('linkBeforeReference'))
+      if (result === 'unavailable') setError(t('insertError'))
     })
   }, [canvasId, item, library, request, run, t])
   const view = useCallback(() => {

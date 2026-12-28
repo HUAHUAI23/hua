@@ -1,12 +1,14 @@
 /** The library uses local media files without creating a story or a canvas. */
 import { join } from 'node:path'
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { expect, test } from 'playwright/test'
 import { withApp } from './fixtures.ts'
+import { createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
 import { MOCK_PNG_BASE64, SAMPLE_SHOT_MP4_PATH } from './fixtures/three-shot-media.ts'
 
-test('全局资产上传、搜索、按来源和类型筛选，重启后原件仍能预览', async () => {
+test('全局资产上传、搜索、按来源和类型筛选，重启后预览并随草稿发送图片、视频和音频', async () => {
   test.setTimeout(150_000)
+  const submitted: string[] = []
   await withApp(async app => {
     const open = () => app.page.getByRole('navigation', { name: 'Global panels' }).getByRole('button', { name: 'Assets', exact: true }).click()
     await app.resizeWindow(1024, 700)
@@ -49,7 +51,30 @@ test('全局资产上传、搜索、按来源和类型筛选，重启后原件�
     await app.page.keyboard.press('Escape')
     await app.page.getByRole('button', { name: 'Voice.wav', exact: true }).click()
     await expect(details.locator('audio')).toHaveAttribute('controls', '')
-  }, { mediaImport: true })
+    await app.page.keyboard.press('Escape')
+    await app.openCanvas()
+    const draft = app.page.locator('main[data-mode] aside [data-composer-input][contenteditable=true]')
+    await draft.fill('Keep my original draft')
+    const ids: string[] = []
+    for (const [name, tag] of [['Harbor.png', 'img'], ['Harbor.mp4', 'video'], ['Voice.wav', 'audio']] as const) {
+      await open()
+      await app.page.getByRole('button', { name, exact: true }).click()
+      const src = await details.locator(tag).getAttribute('src')
+      expect(src).toMatch(/^\/hua\/media\/[^/]+$/u)
+      ids.push(src!.split('/').at(-1)!)
+      await details.getByRole('button', { name: 'Reference in chat' }).click()
+      await expect(draft).toContainText(name)
+    }
+    await app.page.getByRole('button', { name: 'Send message' }).click()
+    await expect.poll(() => submitted.some(text => text.includes('Keep my original draft')
+      && ids.every(id => text.includes('mediaId: ' + id)))).toBe(true)
+  }, {
+    mediaImport: true,
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
+      for (const block of blocks) if (block.text) submitted.push(block.text)
+      return options.defaultReply
+    }),
+  })
 })
 
 test('批量添加后查看使用位置、引用到草稿，从库中删除仍保留画布原件', async () => {
@@ -81,6 +106,11 @@ test('批量添加后查看使用位置、引用到草稿，从库中删除仍�
     await library.getByRole('button', { name: 'Add to current canvas' }).click()
     await expect(canvas).toContainText('River.png')
     await expect(canvas).toContainText('Forest.png')
+    await page.getByRole('button', { name: 'Undo', exact: true }).click()
+    await expect(canvas.locator('.react-flow__node-local_upload')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'New node' })).toBeEnabled()
+    await page.keyboard.press('ControlOrMeta+Shift+z')
+    await expect(canvas.locator('.react-flow__node-local_upload')).toHaveCount(2)
     await open()
     await original()
     await details.getByRole('button', { name: 'View on canvas' }).click()
@@ -108,4 +138,43 @@ test('批量添加后查看使用位置、引用到草稿，从库中删除仍�
     await app.page.getByRole('navigation', { name: 'Global panels' }).getByRole('button', { name: 'Assets' }).click()
     await expect(app.page.getByTestId('hua-assets-empty')).toBeVisible()
   }, { mediaImport: true, downloadFiles: ['river.png', 'forest.png'] })
+})
+
+test('跨工作区引用须先明确添加到目标画布，拒绝时保留草稿', async () => {
+  await withApp(async app => {
+    const { page } = app
+    const open = () => page.getByRole('navigation', { name: 'Global panels' }).getByRole('button', { name: 'Assets' }).click()
+    const library = page.getByTestId('hua-library')
+    const details = page.getByRole('dialog', { name: 'Asset details' })
+    const select = () => library.getByRole('button', { name: 'Cloud.png', exact: true }).click()
+    const reference = () => details.getByRole('button', { name: 'Reference in chat' }).click()
+    await app.openCanvas()
+    await open()
+    const chooser = page.waitForEvent('filechooser')
+    await library.getByRole('button', { name: 'Upload' }).click()
+    await (await chooser).setFiles({ name: 'Cloud.png', mimeType: 'image/png', buffer: Buffer.from(MOCK_PNG_BASE64.scene, 'base64') })
+    await select()
+    await details.getByRole('button', { name: 'Add to current canvas' }).click()
+    await expect(page.locator('[data-canvas-surface]')).toContainText('Cloud.png')
+    await mkdir(join(app.home, 'Snow'))
+    await page.keyboard.press('ControlOrMeta+o')
+    const picker = page.getByRole('dialog')
+    await picker.getByText('Snow', { exact: true }).click()
+    await picker.getByRole('button', { name: 'Open Snow' }).click()
+    await expect(page.getByRole('button', { name: 'Choose workspace', exact: true })).toHaveText('Snow')
+    await app.openCanvas()
+    const draft = page.locator('main[data-mode] aside [data-composer-input][contenteditable=true]')
+    await draft.fill('Keep this')
+    await open()
+    await select()
+    await reference()
+    await expect(details.getByRole('alert')).toContainText('Add this asset to the target canvas')
+    await details.getByRole('button', { name: 'Add to current canvas' }).click()
+    await expect(draft).toHaveText('Keep this')
+    await open()
+    await select()
+    await reference()
+    await expect(draft).toContainText('Cloud.png')
+    await expect(draft).toContainText('Keep this')
+  }, { mediaImport: true })
 })

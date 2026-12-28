@@ -1,9 +1,16 @@
 /** Host unit tests for AssetActionsRemote: binary upload route, variant save rename preservation, and canvas image-node locate/create. */
+import { dirname } from 'node:path'
+import { ReadableStream as NodeStream } from 'node:stream/web'
+import { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { PeerId, RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { CanvasOp, CanvasService, CanvasSnapshot } from '@hua/canvas'
+import { apply as applyCanvas, CanvasRemoteController, Config as CanvasConfig } from '@hua/canvas-yjs'
+import { openTestDatabase } from '@hua/db'
+import { apply as applyMedia, Config as MediaConfig } from '@hua/media-store'
 import { TaskInitiatorSchema, type CanvasNode } from '@hua/contracts'
-import { newCanvasId, newMediaObjectId, newNodeId, type CanvasId, type MediaObjectId, type NodeId } from '@hua/ids'
+import { newCanvasId, newMediaObjectId, newNodeId, newProjectId, type CanvasId, type MediaObjectId, type NodeId } from '@hua/ids'
 import type { ImportOptions, MediaObject, MediaStoreHost } from '@hua/media-store'
 import { createFakeStoryAssets, newVariantId, type AssetScope } from '@hua/story-assets'
 import {
@@ -15,6 +22,16 @@ import {
 const TINY_PNG_BYTES = Uint8Array.from(
   Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'),
 )
+
+function requestFrom(ctx: Context, id: string): RemoteInvocation {
+  const signal = new AbortController().signal
+  return {
+    request: { namespace: 'assetActions', method: 'addMedia', args: {} }, service: 'assetActionsRemote', signal,
+    peer: { id: id as PeerId, ctx, principal: { kind: 'owner' }, interactions: 'answer', signal, dispose: async () => {} },
+    uplinkWindow: { maxBytes: 256, frameOverheadBytes: 54 },
+    uplink: () => (async function* () {})(),
+  }
+}
 
 function createHostFixture() {
   const ctx = new Context()
@@ -119,11 +136,75 @@ function createHostFixture() {
   ctx.provide('canvas', canvas)
   ctx.provide('connection', connection as never)
 
-  const service = new AssetActionsRemote(ctx)
+  const service = new AssetActionsRemote(ctx.extend({ invocation: requestFrom(ctx, 'artist') }))
   return { ctx, service, removeFromLibrary, storyAssets, importStreamSpy, canvas, canvasId, nodes, importedIds, registeredRoutes }
 }
 
 describe('AssetActionsRemote (Host)', () => {
+  it('rejects an edit without a connected peer', () => {
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    const assets = new AssetActionsRemote(ctx)
+    expect(() => assets.addMedia({ canvasId: newCanvasId(), items: [{ id: newMediaObjectId(), title: 'Scene' }] }))
+      .toThrow('HUA_ASSET_INVALID_INPUT')
+  })
+
+  it.each([1, 2])('undoes and redoes %i originals and their media references only for the adding peer', async count => {
+    const entry = openTestDatabase()
+    const ctx = Object.assign(new Context(), { huaDb: entry.database })
+    onTestFinished(async () => {
+      await ctx.fiber.dispose()
+      vi.unstubAllEnvs()
+      entry.cleanup()
+    })
+    vi.stubEnv('HUA_HOME', dirname(entry.path))
+    await applyMedia(ctx, MediaConfig({}))
+    const config = CanvasConfig({})
+    applyCanvas(ctx, config)
+    const invocation = requestFrom(ctx, 'artist')
+    const artist = ctx.extend({ invocation })
+    const assets = new AssetActionsRemote(artist)
+    const history = new CanvasRemoteController(artist, config)
+    const original = invocation.peer
+    const other = requestFrom(ctx, 'other').peer
+    const projectId = newProjectId()
+    const source = newProjectId()
+    const { id: canvasId } = ctx.canvas.create({ title: 'Target', projectId })
+    const items: { id: MediaObjectId; title: string }[] = []
+    for (let i = 0; i < count; i++) {
+      const { id } = await ctx.mediaStore.importStream(NodeStream.from([Buffer.concat([TINY_PNG_BYTES, Buffer.of(i)])]), {
+        purpose: 'upload', owner: { kind: 'library_upload', id: source, role: 'Shared.png' },
+      })
+      items.push({ id, title: 'Shared.png' })
+    }
+    const sessionId = SessionId('canvas-' + canvasId)
+    const check = (linked: boolean) => {
+      expect(ctx.canvas.read(canvasId).nodes).toHaveLength(linked ? count : 0)
+      for (const { id: mediaId } of items) {
+        expect(ctx.mediaStore.projectAccess(source, mediaId)).toBe(true)
+        expect(assets.canReferenceMedia({ sessionId, canvasId, mediaId })).toBe(linked)
+        const refs = entry.database.read(db => db.all(
+          "SELECT owner_id FROM media_refs WHERE owner_kind='canvas_node' AND media_id=? AND deleted_at IS NULL", [mediaId]))
+        expect(refs).toHaveLength(linked ? 1 : 0)
+      }
+    }
+    check(false)
+    assets.addMedia({ canvasId, items })
+    check(true)
+    Object.assign(invocation, { peer: other })
+    history.undo({ canvasId })
+    Object.assign(invocation, { peer: original })
+    check(true)
+    history.undo({ canvasId })
+    check(false)
+    Object.assign(invocation, { peer: other })
+    history.redo({ canvasId })
+    Object.assign(invocation, { peer: original })
+    check(false)
+    history.redo({ canvasId })
+    check(true)
+  })
+
   it('requires a new confirmation when canvas input or version usage changes', () => {
     const { service, removeFromLibrary, canvasId, nodes } = createHostFixture()
     const id = newMediaObjectId()
@@ -352,7 +433,7 @@ describe('AssetActionsRemote (Host)', () => {
   })
 
   it('creates a new variant node instead of jumping to an existing default-state node when a non-default variant is selected', () => {
-    const { service, storyAssets, canvasId, nodes } = createHostFixture()
+    const { service, storyAssets, canvas, canvasId, nodes } = createHostFixture()
     const scope: AssetScope = { kind: 'canvas', id: canvasId }
     const alice = storyAssets.upsert(scope, {
       type: 'character',
@@ -384,7 +465,9 @@ describe('AssetActionsRemote (Host)', () => {
     expect(locatedBase).toEqual({ canvasId, nodeId: defaultNodeId, created: false })
 
     // Non-default variant ep02 must NOT fall back to the default-state node; it creates a new node with @var_*.
+    const apply = vi.spyOn(canvas, 'apply')
     const createdEp02 = service.openImageNode({ canvasId, assetId: alice.id, variantId: ep02.id })
+    expect(apply).toHaveBeenCalledWith(canvasId, expect.any(Array), { author: 'person', clientId: 'artist' })
     expect(createdEp02.created).toBe(true)
     expect(createdEp02.nodeId).not.toBe(defaultNodeId)
     expect(nodes).toHaveLength(2)

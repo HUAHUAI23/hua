@@ -1,4 +1,5 @@
 /** Shared Host/Client request, response, and upload-route contracts for `@hua/ui-assets`. */
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import type { LibrarySelection } from '@hua/media-store/library-types'
 import type { VariantId } from '@hua/story-assets/types'
@@ -32,6 +33,13 @@ export interface MediaUse {
   readonly canvasTitle: string
   readonly nodeId: NodeId
   readonly nodeTitle: string
+}
+
+/** Destination of a library reference, including a canvas draft before its first message. */
+export interface LibraryReference {
+  readonly mediaId: MediaObjectId
+  readonly sessionId: SessionId
+  readonly canvasId?: CanvasId
 }
 
 /** Original and user-visible title to place on the destination canvas. */

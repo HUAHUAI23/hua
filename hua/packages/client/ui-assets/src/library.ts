@@ -1,6 +1,6 @@
 /** User-directed reuse of local originals and deletion checks against live canvas snapshots. */
 import type { Context } from '@deepseek-ai/cordis'
-import type { CanvasOp, CanvasService } from '@hua/canvas'
+import type { CanvasOp, CanvasOrigin, CanvasService } from '@hua/canvas'
 import { CanvasIdSchema, MediaObjectIdSchema, NodeIdSchema } from '@hua/contracts'
 import type { CanvasId, MediaObjectId } from '@hua/ids'
 import type { LibrarySelection } from '@hua/media-store/library-types'
@@ -48,7 +48,7 @@ export function libraryUses(canvas: CanvasService, ids: MediaObjectId[]): MediaU
 }
 
 /** Read trusted metadata from the store and commit all local uploads as one person edit. */
-export function addLibraryNodes(ctx: Context, canvasId: CanvasId, items: LibraryNode[]) {
+export function addLibraryNodes(ctx: Context, canvasId: CanvasId, items: LibraryNode[], origin: Extract<CanvasOrigin, { author: 'person' }>) {
   const target = CanvasIdSchema.parse(canvasId)
   selection(items.map(item => item.id))
   const ops = items.map(({ id, title }, index): CanvasOp => {
@@ -65,6 +65,6 @@ export function addLibraryNodes(ctx: Context, canvasId: CanvasId, items: Library
       } },
     }
   })
-  const result = ctx.canvas.apply(target, ops, { author: 'person', clientId: 'ui-assets' })
+  const result = ctx.canvas.apply(target, ops, origin)
   return NodeIdSchema.parse(result.created['0'])
 }

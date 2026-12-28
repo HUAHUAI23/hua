@@ -34,6 +34,7 @@ import { _electron, expect, test, type ConsoleMessage, type ElectronApplication,
 import { prepareDevelopmentProject } from '../../apps/desktop/scripts/development-project.ts'
 import { resolveDesktopDevelopmentTarget } from '../../apps/desktop/scripts/desktop-build-paths.mjs'
 import { DESKTOP_HOST_PROTOCOL_VERSION } from '../../apps/desktop/src/host-protocol.ts'
+import { routeDownloads } from './helpers/media-page.mjs'
 import { startHuaMockLlmServer } from '../../apps/desktop/scripts/hua-mock-llm.ts'
 
 export interface PreparedEpisodeSections {
@@ -438,17 +439,7 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
           }, options.expectHostExit === true)
           if (options.mediaImport) {
             const files = options.downloadFiles ?? [options.downloadFile ?? 'download.png']
-            await app.evaluate(({ session }, destinations) => {
-              function next() {
-                const destination = destinations.shift()
-                if (!destination) return
-                session.defaultSession.once('will-download', (_event, item) => {
-                  item.setSavePath(destination)
-                  next()
-                })
-              }
-              next()
-            }, files.map(file => join(home, file)))
+            await app.evaluate(routeDownloads, files.map(file => join(home, file)))
           }
           if (models === 'product') {
             const welcome = () => app.windows().find(window => window.url().endsWith('/welcome.html'))

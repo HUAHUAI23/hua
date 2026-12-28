@@ -5,7 +5,7 @@ import type {} from '@deepseek-ai/dsh-client-connection'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@hua/canvas'
 import { addLibraryNodes, libraryUses, validateSelection } from './library.ts'
-import { ProjectIdSchema } from '@hua/contracts'
+import { CanvasIdSchema, MediaObjectIdSchema, ProjectIdSchema } from '@hua/contracts'
 import type {} from '@hua/gen-tasks'
 import { MediaError } from '@hua/media-store'
 import type { MediaFilter, MediaPage } from '@hua/media-store/library-types'
@@ -18,6 +18,7 @@ import {
 import {
   ASSET_IMAGE_UPLOAD_PATH,
   MAX_ASSET_IMAGE_UPLOAD_BYTES,
+  type LibraryReference,
   type LibraryIds,
   type LibraryUses,
   type LibraryRemoval,
@@ -117,6 +118,36 @@ export class AssetActionsRemote extends TypertRemoteService {
     })
   }
 
+  private personOrigin() {
+    const peer = this.ctx.invocation?.peer
+    if (!peer) throw new AssetError('HUA_ASSET_INVALID_INPUT')
+    return { author: 'person', clientId: peer.id } as const
+  }
+
+  /**
+   * Check the destination before inserting an original into a draft. This grants no access.
+   * @param request - Media and destination session, with its canvas for an unbound draft.
+   * @returns Whether the session can already use the original.
+   */
+  @Remote('canReferenceMedia')
+  canReferenceMedia(request: LibraryReference): boolean {
+    const mediaId = MediaObjectIdSchema.parse(request.mediaId)
+    const { canvas, mediaStore } = this.ctx
+    if (!mediaStore.get(mediaId)) return false
+    const project = canvas.projectForSession?.(request.sessionId)
+    if (project) return mediaStore.projectAccess(project, mediaId)
+    if (!request.canvasId) return false
+    const target = canvas.get(CanvasIdSchema.parse(request.canvasId))
+    if (target.projectId) return mediaStore.projectAccess(target.projectId, mediaId)
+    return canvas.read(target.id).nodes.some(({ data }) => {
+      if (data.nodeType === 'local_upload') return data.media?.mediaObjectId === mediaId
+      if (data.nodeType !== 'image_generation' && data.nodeType !== 'video_generation') return false
+      return data.mediaView.versions.some(version => version.mediaIds.includes(mediaId))
+        || Object.values(data.mediaSlots).some(items => items.some(({ source }) =>
+          source.type === 'media_object' && source.mediaObjectId === mediaId))
+    })
+  }
+
   /**
    * @param ids Originals selected in the global library.
    * @returns Live canvas uses across workspaces, independent of the list filters.
@@ -132,7 +163,7 @@ export class AssetActionsRemote extends TypertRemoteService {
    */
   @Remote('addMedia')
   addMedia(request: LibraryPlacement): LibraryFocus {
-    return { nodeId: addLibraryNodes(this.ctx, request.canvasId, request.items) }
+    return { nodeId: addLibraryNodes(this.ctx, request.canvasId, request.items, this.personOrigin()) }
   }
 
   /**
@@ -282,7 +313,7 @@ export class AssetActionsRemote extends TypertRemoteService {
    */
   @Remote('openImageNode')
   openImageNode(request: OpenAssetImageNodeRequest): OpenAssetImageNodeResult {
-    return new AssetActions(this.ctx).openImageNode(request, { author: 'person', clientId: 'ui-assets' })
+    return new AssetActions(this.ctx).openImageNode(request, this.personOrigin())
   }
 }
 

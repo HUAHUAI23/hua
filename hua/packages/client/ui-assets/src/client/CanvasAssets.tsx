@@ -1,6 +1,7 @@
 /** Canvas header action and the composer belonging to the same split view. */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import type {} from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type { Context } from '@deepseek-ai/cordis'
 import { IconLayersOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -40,6 +41,7 @@ type Insert = (item: AssetView | string) => boolean
 type Editors = WeakMap<Element, Insert>
 type EditorProps = Pick<PropsRuntime<'conversation.input.dock'>, 'session' | 'inputActions' | 'useInput'>
 
+const librarySource = 'libraryMedia'
 type PendingReference = { sessionId: string; item: LibraryNode }
 type References = { pending?: PendingReference }
 
@@ -54,7 +56,7 @@ function AssetComposer({ ctx, editors, session, inputActions, useInput, referenc
     const binding = ctx.get('sessions')?.binding(session.sessionId)
     const editor = binding && ctx.get('conversation')?.input.for(binding.ctx)
     const ref = 'mediaId: ' + pending.item.id
-    if (!editor?.addReferences([{ source: 'libraryMedia', label: pending.item.title, ref, clipboardText: ref }])) {
+    if (!editor?.addReferences([{ source: librarySource, label: pending.item.title, ref, clipboardText: ref }])) {
       setFailed(true)
     } else editor.focus()
   }, [ctx, references, session.sessionId])
@@ -131,6 +133,16 @@ function CanvasAssets({ canvasId, t, actions, queryClient, editors, subscribe }:
 export function registerCanvasAssets(ctx: Context, props: Pick<StoryAssetsBoardProps, 'actions' | 'queryClient'>) {
   const editors: Editors = new WeakMap()
   const references: References = {}
+  ctx.inject(['inputTriggers'], scope => {
+    // Library references are picked in the global panel, outside the @ menu.
+    scope.effect(() => scope.inputTriggers.registerSource({
+      name: librarySource,
+      trigger: '@',
+      candidates: () => Promise.resolve([]),
+      onPick: () => undefined,
+      codec: { clipboardText: ref => ref, serialize: ref => Promise.resolve(ref) },
+    }), 'ui-assets: library media references')
+  })
   function reference(item: LibraryNode, sessionId: string, canvasId: CanvasId | undefined) {
     references.pending = { sessionId, item }
     if (canvasId) ctx.emit('hua/canvas/navigate', { canvasId })
