@@ -3,6 +3,16 @@ import { kitEn, kitZh } from '@hua/ui-kit/client'
 /** English dictionary for the Hua story assets board (sentence case). */
 export const en = {
   ...kitEn,
+  drawerTitle: 'Characters and scenes',
+  drawerClose: 'Close drawer',
+  drawerNew: 'New',
+  drawerSearch: 'Search',
+  drawerBack: 'Back to list',
+  drawerEmpty: 'Add characters, scenes, and props to reuse their images, voices, and clips across shots.',
+  extract: 'Ask the assistant to extract from the script',
+  extractRequest: 'Extract characters, scenes, and props from the script and add them to this canvas’s story assets.',
+  referenceAsset: 'Reference in chat',
+  insertError: 'Could not insert into chat. Wait for the editor to be ready and try again.',
   panel: 'Assets',
   title: 'Story assets',
   subtitle: 'Shared characters, scenes, and props referenced with @name.',
@@ -143,6 +153,16 @@ export type AssetsLocaleKey = keyof typeof en
 /** Chinese dictionary for the Hua story assets board. */
 export const zh: Record<AssetsLocaleKey, string> = {
   ...kitZh,
+  drawerTitle: '角色与场景',
+  drawerClose: '关闭抽屉',
+  drawerNew: '新建',
+  drawerSearch: '搜索',
+  drawerBack: '返回列表',
+  drawerEmpty: '在这里整理角色、场景和道具，让不同镜头共用图片、声音和视频片段。',
+  extract: '让助手从剧本里提取',
+  extractRequest: '请从剧本中提取角色、场景和道具，添加到当前画布的故事资产中。',
+  referenceAsset: '引用到对话',
+  insertError: '无法填入对话，请等输入框就绪后重试',
   panel: '资产',
   title: '故事资产',
   subtitle: '通过 @名称 复用的角色、场景与道具资产。',

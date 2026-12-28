@@ -26,6 +26,7 @@ import {
   storyAssetsKeys,
   type StoryAssetsActions,
 } from './queries.ts'
+import { registerCanvasAssets } from './CanvasAssets.tsx'
 import { StoryAssetsBoard } from './StoryAssetsBoard.tsx'
 
 export { AssetDetailPanel, type AssetDetailPanelProps }
@@ -203,6 +204,8 @@ function registerAssets(ctx: Context): void {
     },
     emitChanged: (change) => { ctx.emit('hua/story-assets/changed', change) },
   }
+
+  registerCanvasAssets(ctx, { actions, queryClient })
 
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main',

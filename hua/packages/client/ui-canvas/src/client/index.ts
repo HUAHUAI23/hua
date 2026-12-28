@@ -2,6 +2,9 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ClientSessionContext } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type {} from '@deepseek-ai/dsh-client-ui-reference/client'
+import { StoryReference, storyReferenceRule } from './story-reference.tsx'
+import type { AssetView } from '@hua/story-assets/types'
+import type { CanvasMeta } from '@hua/canvas/types'
 import { Mirror } from './mirror.ts'
 import { arrangeReferences, listMentionDocuments } from './mention-menu.ts'
 import { Service, type Context } from '@deepseek-ai/cordis'
@@ -974,6 +977,12 @@ declare module '@deepseek-ai/cordis' {
   }
   interface Events {
     /**
+     * Reveal an existing story asset in its owning canvas.
+     * @mode emit
+     * @param target - Verified scope, asset and stable reference key.
+     */
+    'hua/assets/navigate'(target: { scope: AssetView['scope']; assetId: AssetView['id']; ref: string }): void
+    /**
      * Open the Documents main panel focused on a specific document.
      * @mode emit
      * @param target - Target document identifier and optional workspace scope.
@@ -1188,6 +1197,23 @@ function register(ctx: Context) {
     return (await ctx.remote.canvas.list().then(unwrap)).items.find(item =>
       item.sessionId === sessionId || (!item.sessionId && item.id === draft))
   }
+  const listCanvasAssets = (canvas: CanvasMeta) =>
+    ctx.remote.storyAssets.list(canvas.projectId
+      ? { kind: 'project', id: canvas.projectId }
+      : { kind: 'canvas', id: canvas.id }, undefined).then(unwrap)
+  const pendingLists = new Map<ClientSessionContext['sessionId'], Promise<readonly AssetView[]>>()
+  async function lookup(sessionId: ClientSessionContext['sessionId'], key: string) {
+    let pending = pendingLists.get(sessionId)
+    if (!pending) {
+      pending = findCanvas(sessionId).then(canvas => canvas ? listCanvasAssets(canvas) : [])
+        .finally(() => { pendingLists.delete(sessionId) })
+      pendingLists.set(sessionId, pending)
+    }
+    return pending.then(list => list.find(item => item.refKey === key), () => undefined)
+  }
+  function open(asset: AssetView) {
+    ctx.emit('hua/assets/navigate', { assetId: asset.id, scope: asset.scope, ref: asset.refKey })
+  }
   const lookups = new WeakMap<AbortSignal, ReturnType<typeof findCanvas>>()
   function boundCanvas(sessionId: ClientSessionContext['sessionId'], signal: AbortSignal) {
     const current = lookups.get(signal)
@@ -1258,8 +1284,7 @@ function register(ctx: Context) {
         if (quoted || drilled) return []
         const canvas = await boundCanvas(session.sessionId, signal)
         if (!canvas || signal.aborted) return []
-        const assets = await ctx.remote.storyAssets.list(canvas.projectId
-          ? { kind: 'project', id: canvas.projectId } : { kind: 'canvas', id: canvas.id }, undefined).then(unwrap)
+        const assets = await listCanvasAssets(canvas)
         const rank = { character: 0, scene: 1, prop: 2 }
         const ordered = [...assets].sort((a, b) => rank[a.type] - rank[b.type])
         const matches = ordered.filter(item => item.voiceMediaId || item.videoCount > 0)
@@ -1284,6 +1309,12 @@ function register(ctx: Context) {
         if (!ref) return
         return { insert: { source: 'storyMedia', label: candidate.name, ref, clipboardText: ref } }
       },
+      openReference(session, { ref }) {
+        const key = ref.startsWith('@[') ? /\(asset:([^,]+),/.exec(ref)?.[1] : ref.slice(1)
+        if (!key) return false
+        void lookup(session.sessionId, key).then(asset => { if (asset) open(asset) })
+        return true
+      },
       codec: { clipboardText: ref => ref, serialize: ref => Promise.resolve(ref) },
     }), 'ui-canvas: @ story asset recordings')
   })
@@ -1297,13 +1328,16 @@ function register(ctx: Context) {
       key: CANVAS_NODE_USER_TEXT_RULE_ID,
       priority: 100,
     }, CanvasNodeReference))
+    scope.effect(() => scope.uiConversation.userText.register(storyReferenceRule), 'ui-canvas: story references')
+    scope.slots.inject('conversation.user.text.node', () => scope.slots.register({
+      name: 'conversation.user.text.node', key: 'storyMedia', priority: 100,
+      inject: () => ({ lookup, open }),
+    }, StoryReference))
   })
   const listPromptAssets: NonNullable<CanvasGenerationBridge['listPromptAssets']> = async canvasId => {
     const canvas = (await ctx.remote.canvas.list().then(unwrap)).items.find(item => item.id === canvasId)
     if (!canvas) throw new Error('HUA_CANVAS_NOT_FOUND')
-    return ctx.remote.storyAssets.list(canvas.projectId
-      ? { kind: 'project', id: canvas.projectId }
-      : { kind: 'canvas', id: canvasId }, undefined).then(unwrap)
+    return listCanvasAssets(canvas)
   }
   const generation: CanvasGenerationBridge = {
     onAssetsChanged(refresh) {

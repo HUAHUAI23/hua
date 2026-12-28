@@ -3,6 +3,9 @@ import { useEffect, useRef, useState, type HTMLAttributes } from 'react'
 import { CANVAS_UPLOAD_PATH } from '../types.ts'
 import { nodeSize } from './node-size.ts'
 
+const storyImageType = 'application/x-hua-story-image'
+const storyImage = LocalUploadMediaSchema.pick({ mediaObjectId: true, name: true })
+
 const columns = 3
 const columnGap = 240
 const rowGap = 64
@@ -97,6 +100,29 @@ export function useMediaImport(
     setState(failure ?? 'idle')
   }
 
+  async function dropStoryImage(payload: string, point: Point | undefined) {
+    if (disabled || active.current || !point) return
+    const controller = new AbortController()
+    active.current = controller
+    focus()
+    setState('uploading')
+    try {
+      const image = storyImage.parse(JSON.parse(payload))
+      const response = await fetch('/hua/media/' + image.mediaObjectId, { method: 'HEAD', signal: controller.signal })
+      const mimeType = response.headers.get('content-type')
+      if (!response.ok || !mimeType?.startsWith('image/')) throw new Error('HUA_ASSET_MEDIA_INVALID')
+      controller.signal.throwIfAborted()
+      const media = { ...image, kind: 'image' as const, mimeType }
+      const { w, h } = nodeSize({ nodeType: 'local_upload', media }, defaultSize)
+      const created = await create(media, { x: point.x - w / 2, y: point.y - h / 2 })
+      if (!controller.signal.aborted) setState(created ? 'idle' : 'mediaWriteFailed')
+    } catch {
+      if (!controller.signal.aborted) setState('mediaImportFailed')
+    } finally {
+      if (active.current === controller) active.current = undefined
+    }
+  }
+
   const handlers: HTMLAttributes<HTMLDivElement> = {
     onPointerDownCapture(event) {
       if (ownsFiles(event.target)) anchor.current = pointAt(event.clientX, event.clientY)
@@ -108,15 +134,20 @@ export function useMediaImport(
       void ingest(Array.from(event.clipboardData.files))
     },
     onDragOver(event) {
-      if (!event.dataTransfer.types.includes('Files') || !ownsFiles(event.target)) return
+      if (!event.dataTransfer.types.some(type => type === 'Files' || type === storyImageType) || !ownsFiles(event.target)) return
       event.preventDefault()
       event.dataTransfer.dropEffect = disabled || active.current ? 'none' : 'copy'
     },
     onDrop(event) {
-      if (!event.dataTransfer.types.includes('Files') || !ownsFiles(event.target)) return
+      if (!event.dataTransfer.types.some(type => type === 'Files' || type === storyImageType) || !ownsFiles(event.target)) return
       event.preventDefault()
       event.stopPropagation()
-      void ingest(Array.from(event.dataTransfer.files), pointAt(event.clientX, event.clientY))
+      const point = pointAt(event.clientX, event.clientY)
+      if (event.dataTransfer.types.includes(storyImageType)) {
+        void dropStoryImage(event.dataTransfer.getData(storyImageType), point)
+      } else {
+        void ingest(Array.from(event.dataTransfer.files), point)
+      }
     },
   }
   return { handlers, picker, state, ingest, dismiss: () => { setState('idle') }, choose(point: Point, audioOnly: boolean) {

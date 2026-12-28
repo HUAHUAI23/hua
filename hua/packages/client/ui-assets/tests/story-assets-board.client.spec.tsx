@@ -913,3 +913,29 @@ describe('@hua/ui-assets Cordis plugin registration', () => {
     })
   })
 })
+
+it('pins the drawer to the requested project canvas, including when the canvas disappears', async () => {
+  const id = newCanvasId()
+  const projectId = newProjectId()
+  const other = { id: newCanvasId(), title: 'Other', createdAt: 1, updatedAt: 1 }
+  const canvas = { id, title: 'Episode', projectId, createdAt: 2, updatedAt: 2 }
+  const { actions, store } = createFakeActions([other, canvas])
+  const asset = store.upsert({ kind: 'project', id: projectId }, { type: 'character', name: 'Iris' }, AGENT_ORIGIN)
+  const queryClient = createStoryAssetsQueryClient()
+  onTestFinished(() => { queryClient.clear() })
+  const insert = vi.fn(() => true)
+  const view = render(<StoryAssetsBoard actions={{ ...actions, getAsset: async assetId => store.get(assetId) }}
+    canvasId={id} drawer={{ close: vi.fn(), insert }} queryClient={queryClient} t={createTranslator()} />)
+  fireEvent.click(await view.findByText(en.referenceAsset))
+  expect(insert).toHaveBeenCalledWith(asset)
+  expect(view.queryByRole('combobox')).toBeNull()
+  expect(view.queryByText(en.subtitle)).toBeNull()
+  expect(view.queryByTestId('hua-assets-counts')).toBeNull()
+  fireEvent.click(view.getByText('Iris'))
+  expect(await view.findByTestId('hua-asset-detail-panel')).toBeTruthy()
+  fireEvent.click(view.getByText(en.drawerBack))
+  expect(await view.findByTestId('hua-assets-list')).toBeTruthy()
+  await act(async () => { queryClient.setQueryData(storyAssetsKeys.scopes(), [other]) })
+  expect(await view.findByText(en.targetScopeMissing)).toBeTruthy()
+  expect(actions.listAssets).not.toHaveBeenCalledWith({ kind: 'canvas', id: other.id })
+})
