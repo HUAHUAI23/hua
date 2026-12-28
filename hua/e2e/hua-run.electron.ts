@@ -81,11 +81,11 @@ test('命令行与桌面版先后使用同一工作区，互相看到画布、�
       expect(final.canvases.map(canvas => canvas.title)).toEqual(episodes)
       expect(result.stdout).toContain('未命名画布')
     })
+    await expect(app.page.locator('[data-row-key^="session:"]').filter({ hasText: '拆分剧本' })).toBeVisible()
     await app.reopenCanvas(/第 1 集 雾港/u)
     await expect(app.page.locator('.react-flow__node').filter({ hasText: '守塔人林岚' })).toBeVisible()
     await app.openAssetsBoard()
     await app.expectAssetVisible('林岚')
-    await expect(app.page.locator('[data-row-key^="session:"]').filter({ hasText: '拆分剧本' })).toBeVisible()
   }, {
     asyncProviders: {},
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, (blocks, available) => {
@@ -222,6 +222,8 @@ test('等待生成时按 Ctrl+C 正常退出，任务状态不变，之后不重
     expect(later.code, later.stderr).toBe(0)
     expect(cli.requests).toHaveLength(1)
     expect(finalOf(later).tasks).toEqual([])
+    // 前一个会话的结果不在这次任务中送达，也不会为它再次调用模型。
+    expect(rows(cli.home, "SELECT state FROM gen_task_deliveries WHERE state != 'pending'")).toEqual([])
   }, {
     asyncImage: true,
     beforePoll: async () => {

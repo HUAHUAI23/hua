@@ -339,7 +339,7 @@
             name: '@hua/agent-wake'
             config:
               # 命令行只运行一个会话，不代替桌面版恢复其他会话。
-              liveOnly: !!js "ctx.get('headlessStartup') !== undefined"
+              liveOnly: !!js "ctx.get('profileContext')?.name === 'hua-run'"
           - id: hua-tool-canvas
             name: '@hua/tool-canvas'
           - id: hua-tool-media
