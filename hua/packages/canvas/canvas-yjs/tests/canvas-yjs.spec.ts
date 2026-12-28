@@ -49,7 +49,7 @@ describe('@hua/canvas-yjs', () => {
     const node = { nodeType: 'local_upload', title: 'PNG', media: { mediaObjectId, kind: 'image', mimeType: 'image/png' } } as const
     const add = () => canvas.apply(id, [{ op: 'add_node', node, tempId: 'upload' }], origin).created.upload!
     const refs = () => database.read(db => db.all('SELECT owner_id FROM media_refs WHERE media_id=? AND deleted_at IS NULL', [mediaObjectId]))
-    return { canvas, id, store, node, add, refs, bytes, gc, projectId, mediaObjectId }
+    return { context, canvas, id, store, node, add, refs, bytes, gc, projectId, mediaObjectId }
   }
 
   it('keeps versions referenced, copies only the selection and undoes each change independently', async () => {
@@ -88,7 +88,7 @@ describe('@hua/canvas-yjs', () => {
   })
 
   it('retains a shared upload through history and starts GC grace at the last node removal', async () => {
-    const { canvas, id, store, node, add, refs, bytes, gc, projectId, mediaObjectId } = await uploadFixture()
+    const { context, canvas, id, store, node, add, refs, bytes, gc, projectId, mediaObjectId } = await uploadFixture()
     const first = add()
     const directory = new CanvasRemoteController(context, config)
     expect(directory.preview({ canvasId: id }).images).toEqual([mediaObjectId])
