@@ -613,7 +613,9 @@ async create(path: string, title?: string): Promise<Workspace>
 
 /**
  * Initialize the default Workspace only while both the registry and Session
- * history are empty. Repeated requests reuse its durable identity; deleting
+ * history are empty at admission. Live Sessions started during directory
+ * preparation join only if all arrivals belong to the default directory.
+ * Repeated requests reuse its durable identity; deleting
  * that registration permanently disables automatic creation.
  * @param resolveDirectory - resolve the absolute directory; called only for
  * eligible creation, inside the registry mutation queue. Missing directories
