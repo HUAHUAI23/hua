@@ -456,6 +456,7 @@ test('普通新会话生图、修改并生成视频，全程保留对话页面',
     const surface = page.locator('[data-canvas-surface="true"]')
     for (const [prompt, count, reply] of [[draw, 1, imageDone], [edit, 2, videoDone]] as const) {
       await sendOrdinaryMessage(page, prompt, 'Enter')
+      await expect(page.locator('[data-message-bubble]').filter({ hasText: prompt })).toHaveCount(1)
       for (let i = 0; i < count; ++i) {
         await app.waitForApprovalPrompt()
         await expect(surface).toHaveCount(0)
@@ -587,6 +588,7 @@ test('普通对话连续生图，重启后从结果回到画布，助手接着�
       await expect(page.locator('[data-canvas-surface=true]')).toHaveCount(0)
     }
     await sendOrdinaryMessage(page, draw, 'Enter')
+    await expect(page.locator('[data-message-bubble]').filter({ hasText: draw })).toHaveCount(1)
     await generated(1)
     await action('修改').click()
     await expect(composer()).toContainText('图片 1')
