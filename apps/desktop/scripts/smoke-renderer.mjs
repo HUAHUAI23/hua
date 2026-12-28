@@ -16,7 +16,7 @@ const WORKSPACE_VISIBLE_TIMEOUT_MS = 60_000
 const BASELINE_DSH_PATTERN = /deepseek|\bDSH\b|深度求索/iu
 const CANVAS_LOAD_ERROR_PATTERN = /Could not load canvases|无法加载画布/iu
 const CANVAS_CREATE_ERROR_PATTERN = /Could not create canvas|无法新建画布/iu
-const CANVAS_HOME_READY_PATTERN = /Create a canvas to begin\.|新建画布以开始创作。|Open canvas|打开画布/u
+const CANVAS_EMPTY_PATTERN = /^(Create a canvas to begin\.|新建画布以开始创作。)/u
 const CANVAS_EDITOR_HEADING_PATTERN = /^(Untitled canvas|未命名画布)\s+\d+$/u
 const CANVAS_SURFACE_READY_PATTERN = /Add an image or text node to begin|添加生图或文本节点以开始创作/u
 const EDITOR_RAIL_TIMEOUT_MS = 15_000
@@ -429,20 +429,22 @@ export async function smokeRenderer(executablePath, options = {}) {
                 await canvasHeading.waitFor({ state: 'visible', timeout: 60_000 })
               }
               await page.getByRole('button', { name: /^(Writing|文字创作)$/u }).waitFor({ state: 'visible', timeout: 60_000 })
-              const newCanvasButton = page.getByRole('button', { name: /^(New canvas|新建画布)$/u })
-              await newCanvasButton.waitFor({ state: 'visible', timeout: 60_000 })
-              if (typeof page.getByText === 'function') {
-                const loadError = page.getByText(CANVAS_LOAD_ERROR_PATTERN).first()
-                  .waitFor({ state: 'visible', timeout: 60_000 }).then(() => 'load-error')
-                const homeLoaded = page.getByText(CANVAS_HOME_READY_PATTERN).first()
-                  .waitFor({ state: 'visible', timeout: 60_000 }).then(() => 'loaded')
-                void loadError.catch(() => {})
-                void homeLoaded.catch(() => {})
-                const homeStatus = await Promise.race([homeLoaded, loadError])
-                if (homeStatus === 'load-error') {
-                  throw new Error('desktop runtime: canvas home displayed load error (Host canvas service unavailable)')
-                }
+              const createName = /^(New canvas|新建画布)$/u
+              const headerButton = page.locator('main > header').getByRole('button', { name: createName })
+              const visible = { state: 'visible', timeout: 60_000 }
+              // The list tile exists even while loading. Only a populated gallery has a header button.
+              const homeStatus = await Promise.race([
+                headerButton.waitFor(visible).then(() => 'populated'),
+                page.locator('main > p', { hasText: CANVAS_EMPTY_PATTERN }).waitFor(visible).then(() => 'empty'),
+                page.getByText(CANVAS_LOAD_ERROR_PATTERN).first().waitFor(visible).then(() => 'load-error'),
+              ])
+              if (homeStatus === 'load-error') {
+                throw new Error('desktop runtime: canvas home displayed load error (Host canvas service unavailable)')
               }
+              const newCanvasButton = homeStatus === 'empty'
+                ? page.locator('main > ul').getByRole('button', { name: createName })
+                : headerButton
+              await newCanvasButton.waitFor(visible)
               const homeText = await page.locator('body').innerText()
               assertNoCanvasOrBrandErrors(homeText, 'canvas home')
               if (options.screenshotPath !== undefined) {
