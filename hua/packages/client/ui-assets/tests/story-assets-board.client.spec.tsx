@@ -12,7 +12,6 @@ import { newCanvasId, newMediaObjectId, newNodeId, newProjectId } from '@hua/ids
 import type { MediaStore } from '@hua/media-store'
 import * as storyAssetsPlugin from '@hua/story-assets'
 import { createFakeStoryAssets, type AssetFilter, type AssetId, type AssetInput, type AssetScope, type AssetView, type StoryAssetsChange } from '@hua/story-assets'
-import { AssetLibrary } from '../src/client/AssetLibrary.tsx'
 import * as uiAssets from '../src/client/index.ts'
 import { AssetLibrary } from '../src/client/AssetLibrary.tsx'
 import type { LibraryActions } from '../src/client/LibraryActions.tsx'
@@ -234,7 +233,12 @@ describe('ref-preview and filtering helpers', () => {
 describe('AssetLibrary workspace copies', () => {
   function renderLibrary(language: 'zh' | 'en', actions: StoryAssetsActions) {
     return render(<AssetLibrary queryClient={createStoryAssetsQueryClient()} t={createTranslator(language)}
-      listMedia={async () => ({ items: [] })} openStory={vi.fn()} actions={actions} />)
+      listMedia={async () => ({ items: [] })} openStory={vi.fn()} actions={actions}
+      library={{
+        currentCanvas: () => undefined, reference: vi.fn(), uses: async () => [],
+        add: vi.fn(), remove: vi.fn(), save: vi.fn(), view: vi.fn(),
+      }}
+    />)
   }
 
   it('copies from A to C after changing the default B and resolving a name conflict in C', async () => {
@@ -289,7 +293,7 @@ describe('AssetLibrary workspace copies', () => {
     const destination = newProjectId()
     const { store, actions } = createFakeActions([])
     const person = { author: 'person' } as const
-    store.upsert({ kind: 'project', id: source }, { type, name: 'Moon', description: 'Blue' }, person)
+    const original = store.upsert({ kind: 'project', id: source }, { type, name: 'Moon', description: 'Blue' }, person)
     const view = renderLibrary('en', {
       ...actions,
       directory: async () => ({ items: [], views: [], ...(hasCurrent && { currentProjectId: source }), workspaces: [
@@ -300,9 +304,10 @@ describe('AssetLibrary workspace copies', () => {
     })
     fireEvent.click(await view.findByRole('button', { name: 'Copy to workspace…' }))
     const dialog = within(await view.findByTestId('hua-assets-copy-dialog'))
-    expect(dialog.getByRole('button', { name: 'Destination workspace Island · ' + destination.slice(-6) })).toBeTruthy()
+    expect(dialog.getByRole('button', { name: 'Destination workspace Island (2)' })).toBeTruthy()
     fireEvent.click(dialog.getByRole('button', { name: 'Copy' }))
-    expect(await view.findByText('Copied "Moon" to "Island · ' + destination.slice(-6) + '".')).toBeTruthy()
+    expect(await view.findByText('Copied "Moon" to "Island (2)".')).toBeTruthy()
+    expect(store.list(original.scope)).toEqual([original])
     expect(store.list({ kind: 'project', id: destination })).toMatchObject([{ name: 'Moon', type }])
   })
 
