@@ -24,7 +24,7 @@ export type { InsertPlanResult } from '@hua/contracts'
 
 export * from './error.ts'
 export { canvasGroupPadding, groupDisplayPositions } from './group-layout.ts'
-export { collectSectionMemberIds, collectSectionRunIds, ensureSection, episodeSectionTitle, findSection } from './sections.ts'
+export { collectGroupMemberIds, collectGroupRunIds, ensureSection, findSection } from './sections.ts'
 export { createFakePlanCanvas, type FakePlanCanvas } from './fake.ts'
 export { canvasProject, scopeProject } from './project.ts'
 
@@ -89,6 +89,8 @@ export type CanvasOp =
     readonly kind: 'flow_group' | 'node_group'
     /** Members created earlier in the same batch by `add_node` or `group` with these `tempId` values. */
     readonly memberTempIds?: readonly string[]
+    /** Position for a pasted empty visual group, which has no member to anchor it. */
+    readonly emptyPosition?: NodeFrame['position']
     /** Allows a new flow group to be included in a visual group in this batch. */
     readonly tempId?: string
     readonly title?: string

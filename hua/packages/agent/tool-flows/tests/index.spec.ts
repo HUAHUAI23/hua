@@ -442,6 +442,39 @@ it.each(['spec', 'price version', 'unchanged'] as const)(
   },
 )
 
+it('offers ordinary groups directly to the model and submits their nested generators once', async () => {
+  const { ctx, agent, id, groupId, a, b, invoke, run, create, jobs } = await setup()
+  const tool = ctx.tools.get('flow_run', agent)
+  expect(tool?.description).toMatch(/普通组.*嵌套/)
+  expect(tool?.parameters).toHaveProperty('properties.groupId.description', expect.stringContaining('node_group'))
+  const { created: { outer } } = ctx.canvas.apply(id, [
+    { op: 'group', kind: 'node_group', tempId: 'outer', nodeIds: [groupId] },
+  ], person)
+  assert.isDefined(outer)
+  const approve = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  expect(await invoke({ groupId: outer })).toMatchObject({ isError: false, value: { groupId: outer, nodeCount: 2 } })
+  expect(approve).toHaveBeenCalledOnce()
+  expect(run).toHaveBeenCalledOnce()
+  expect(create.mock.calls.map(([request]) => request.origin.nodeId).sort()).toEqual([a, b].sort())
+  for (const submission of create.mock.results) {
+    assert(submission.type === 'return')
+    ctx.emit('hua/task/settled', {
+      ...submission.value, status: 'succeeded',
+      resources: [{ ordinal: 0, mediaId: newMediaObjectId(), role: 'output', slot: 'main' }],
+    })
+  }
+  await expect(jobs[0]?.done).resolves.toMatchObject({ status: 'completed' })
+})
+
+it('points to group members and dependencies when the target becomes invalid at submission', async () => {
+  const { ctx, groupId, invoke, run, create } = await setup()
+  vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  run.mockImplementationOnce(() => { throw new FlowError('HUA_FLOW_TARGET_INVALID') })
+  const result = await invoke({ groupId })
+  expect(result.error?.message).toMatch(/canvas_read.*组内生成节点.*依赖环路/)
+  expect(create).not.toHaveBeenCalled()
+})
+
 it('quotes and runs only selected group members, rejecting invalid subsets before approval', async () => {
   const { ctx, id, a, b, groupId, note, invoke, create, run } = await setup()
   const ask = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')

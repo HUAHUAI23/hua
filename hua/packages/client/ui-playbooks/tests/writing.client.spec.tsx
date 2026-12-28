@@ -4,6 +4,7 @@ import type { ChainCompletion } from '@hua/chains'
 import { newCanvasId, uuidv7 } from '@hua/ids'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { Position, RequestId, ScriptId } from '@hua/playbooks'
+import { HandoffDialog } from '../src/client/HandoffDialog.tsx'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPlaybooksQueryClient, PlaybooksWorkspace, zh, type PlaybooksActions } from '../src/client/index.ts'
@@ -1299,6 +1300,28 @@ describe('位置与资料', () => {
 })
 
 describe('交给助手制作', () => {
+  it('逐集勾选交付稿，跳过未定稿的集，不带入其他文字步骤', async () => {
+    const { playbooks, actions, adopt, work } = setup({ episodes: 3 })
+    for (const position of [at.outline, at.cast, at.episode(1), at.episode(2)]) await adopt(position)
+    const view = playbooks.read(work.id, at.episode(1))
+    const append = vi.fn((_text: string) => true)
+    const handoff = vi.spyOn(actions, 'handoff')
+    render(<HandoffDialog view={view} actions={actions} t={createTranslator('zh')} onClose={vi.fn()} onReady={vi.fn()}
+      target={{ element: document.createElement('div'), append }} />)
+    const boxes = screen.getAllByRole<HTMLInputElement>('checkbox')
+    expect(boxes.map(box => box.checked)).toEqual([true, false, false])
+    expect(boxes[2]?.disabled).toBe(true)
+    expect(screen.getByText(zh.handoffMissing)).toBeTruthy()
+    fireEvent.click(boxes[1]!)
+    fireEvent.click(screen.getByText(zh.handoffPrepare))
+    await waitFor(() => { expect(append).toHaveBeenCalledTimes(1) })
+    expect(handoff.mock.calls).toEqual([[work.id, 1], [work.id, 2]])
+    const text = append.mock.calls[0]![0]
+    for (const episode of [1, 2]) expect(text).toContain(playbooks.handoff(work.id, episode).documentId)
+    expect(text).not.toContain('第 3 集')
+    expect(text).not.toContain(playbooks.read(work.id, at.outline).checkpoints[0]!.documentId)
+  })
+
   it('把已采用的成稿写入会话输入框，不自动发送', async () => {
     const { adopt, actions, work } = setup({ episodes: 1 })
     for (const position of [at.outline, at.cast, at.episode(1)]) await adopt(position)
@@ -1313,8 +1336,9 @@ describe('交给助手制作', () => {
     fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
     await waitFor(() => { expect(primary().textContent).toBe(zh.barHandoff) })
     fireEvent.click(primary())
+    fireEvent.click(await screen.findByText(zh.handoffPrepare))
     await waitFor(() => { expect(append).toHaveBeenCalledTimes(1) })
-    expect(append).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`雾港密信.*第 1 集.*v1[^]*${work.id}`)))
+    expect(append).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`雾港密信[^]*split_text_to_canvases[^]*第 1 集.*v1[^]*${work.id}`)))
     element.remove()
   })
 
@@ -1324,6 +1348,7 @@ describe('交给助手制作', () => {
     vi.spyOn(actions, 'handoff').mockRejectedValue(new Error('offline'))
     await open()
     fireEvent.click(primary())
+    fireEvent.click(await screen.findByText(zh.handoffPrepare))
     expect(await screen.findByText(zh.handoffFailed)).toBeTruthy()
   })
 })

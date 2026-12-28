@@ -87,7 +87,6 @@ export const catalog = [
     parameters: {
       ...shots, ...context, video: { ...model, required: true }, firstFrame: model, script: source,
       uploads: { type: 'array', items: text },
-      episodeId: { type: 'object', additionalProperties: false, properties: { scriptId: requiredText, episode: integer } },
     },
   },
   {

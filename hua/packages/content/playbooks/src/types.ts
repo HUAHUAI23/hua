@@ -382,13 +382,15 @@ export interface ScriptView extends ScriptSummary {
   readonly method: MethodSnapshot
   readonly source: BasisRef
   readonly episodes: readonly EpisodeSpec[]
-  /** 与 episodes 同序，画布分区使用永久集键，显示集号从 1 连续编号。 */
+  /** 与 episodes 同序，记录永久集键，显示集号从 1 连续编号。 */
   readonly episodeKeys: readonly number[]
   readonly stages: readonly StageProgress[]
   readonly focus: Position
   /** 阶段末为 `null`。 */
   readonly following: FollowingStep | null
   readonly checkpoints: readonly Checkpoint[]
+  /** 交付步骤仍有效的已采纳版本，按集号排列，不分集时集号为 null。 */
+  readonly finalDrafts: readonly (BasisRef & { readonly episode: number | null })[]
   /** 当前位置被替换的候选，按生成时间倒序。正文由对应的链保留。 */
   readonly candidateVersions?: readonly { readonly runId: RunId; readonly chainRunId: ChainRun['id']; readonly revision: number }[]
   readonly activeRun: RunView | null

@@ -423,6 +423,11 @@ test('从空白新建不分集的文案方法，写出初稿并改写定稿', as
     await expect(candidate().getByText(/^(Adopted|已采用) v1$/)).toBeVisible()
     expect(requests).toHaveLength(2)
     expect(requests[1]).toContain(drafts[0])
+    await primary(/Let the assistant produce it|交给助手制作/).click()
+    const handoff = page.getByTestId('handoff-dialog')
+    await expect(handoff.getByRole('checkbox')).toHaveCount(0)
+    await handoff.getByRole('button', { name: /Add to conversation|填入对话/ }).click()
+    await expect(page.getByTestId('playbooks-conversation-pane').getByRole('textbox')).toContainText('split_text_to_canvases')
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
       const text = blocks.map(block => block.text ?? '').join('\n')
@@ -726,19 +731,9 @@ test('产品 profile 中新建作品、写作并采用，助手可用工作台�
     expect(stored().checkpoints).toEqual(before.checkpoints)
     await chooseEpisode(1)
     await expect(primary(/^(Go to: |查看：)/)).toBeVisible()
-
-    // 从作品列表按作品和分集打开「本集资产」分区。
     await page.getByTestId('script-detail-back').click()
-    await page.getByTestId('writing-episodes').click()
-    const production = page.getByTestId('writing-episodes-dialog')
-    await expect(production.getByTestId('production-work')).toContainText(title)
-    await shot('writing-episodes')
-    await production.locator('[data-episode-stage="episode_assets"]').click()
-    const section = page.locator('.react-flow__node').filter({ has: page.locator('[data-group-header="true"]') })
-    await expect(page.getByTestId('episode-stage-bar')).toBeVisible()
-    await expect(section).toHaveCount(1)
-    await expect(section).toContainText(/第 \d 集 · 本集资产|Ep\. \d · Episode assets/)
-    await shot('episode-assets')
+    await expect(page.getByTestId('writing-documents')).toBeVisible()
+    await expect(page.getByTestId('writing-episodes')).toHaveCount(0)
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => model.reply(blocks, options.defaultReply)),
   })
@@ -861,7 +856,7 @@ test('逐集写作改稿并采用，重启后交给助手制作分镜，在画�
   const llm = ({ apiKey, defaultReply }: { apiKey: string, defaultReply: string }) => createScriptedLlmServer({ apiKey }, blocks => {
     const text = blocks.map(block => block.text ?? '').join('\n')
     if (text.includes(instruction)) return text.includes(revision) ? revised : scripts[0]
-    const start = blocks.findLastIndex(block => block.text === cut || handoff.test(block.text ?? '') || block.text === revision)
+    const start = blocks.findLastIndex(block => block.text?.includes(cut) || handoff.test(block.text ?? '') || block.text === revision)
     if (start < 0) return model.reply(blocks, defaultReply)
     const request = blocks[start].text!
     const calls = collectInvocations(blocks.slice(start))
@@ -877,18 +872,22 @@ test('逐集写作改稿并采用，重启后交给助手制作分镜，在画�
       }
       if (!calls[1].text.includes('灯塔熄灭')) return '未读到采用稿。'
       if (calls.length === 2) return { name: 'doc_create', input: { kind: 'storyboard', title: '雾港分镜', content: shots } }
-      // 写作会话独立于画布主会话。制作时先选中同一工作区里已有的分集画布。
-      if (calls.length === 3) return { name: 'list_canvases', input: {} }
+      if (calls.length === 3) {
+        const documentId = /documentId ([\da-f-]{36})/.exec(request)?.[1]
+        if (!documentId || !request.includes('split_text_to_canvases')) return '缺少定稿文档。'
+        return { name: 'split_text_to_canvases', input: {
+          source: { kind: 'work', id: scriptId, documentId, version: Number(/v(\d+)[，,]\s*documentId/.exec(request)?.[1]) }, parts: [{ title: '第 1 集', start: 1 }],
+        } }
+      }
       if (calls.length === 4) {
-        const canvases = JSON.parse(calls[3].text) as { canvasId: string }[]
-        if (canvases.length !== 1) return '无法确定本集画布。'
+        const { canvases } = JSON.parse(calls[3].text) as { canvases: { canvasId: string }[] }
         return { name: 'open_canvas', input: { canvasId: canvases[0].canvasId } }
       }
       if (calls.length === 5) return { name: 'compile_shots', input: {
         storyboard: { documentId: /[\da-f-]{36}/.exec(calls[2].text)?.[0], version: 1 }, shotIds: ['sh_dock', 'sh_note'],
-        video: { model: THREE_SHOT_VIDEO_MODEL_KEY, params: {} }, episodeId: { scriptId, episode: 1 },
+        video: { model: THREE_SHOT_VIDEO_MODEL_KEY, params: {} },
       } }
-      return '分镜已放入本集画布。'
+      return '已放入目标画布。'
     }
     if (calls.length) return '已修改。'
     const context = writingContext(blocks.slice(start))
@@ -912,14 +911,16 @@ test('逐集写作改稿并采用，重启后交给助手制作分镜，在画�
     await expect(page.getByTestId('script-detail-title')).toHaveText(title)
     await expect(candidate()).toContainText('灯塔熄灭')
     await page.getByRole('button', { name: /Let the assistant produce it|交给助手制作/ }).click()
+    await page.getByRole('button', { name: '填入对话' }).click()
     const input = page.getByTestId('playbooks-conversation-pane').getByRole('textbox')
     await expect(input).toContainText(handoff)
     await shot('handoff-narrow')
     await input.press('Enter')
-    await expect(page.getByText('分镜已放入本集画布。', { exact: true })).toBeVisible()
-    await page.getByTestId('script-detail-back').click()
-    await page.getByTestId('writing-episodes').click()
-    await page.getByTestId('writing-episodes-dialog').locator('[data-episode-stage=episode_shots]').click()
+    await expect(page.getByText('已放入目标画布。', { exact: true })).toBeVisible()
+    await page.locator('[data-card-kind=split]').getByRole('button', { name: '打开第 1 集' }).click()
+    await expect(page.getByRole('heading', { name: '第 1 集' })).toBeVisible()
+    await expect(page.locator('.react-flow__node-text p.nowheel')).toHaveJSProperty('textContent', revised)
+    await expect(page.locator('.react-flow__node-node_group')).toHaveCount(0)
     const videos = page.locator('.react-flow__node-video_generation')
     await expect(videos).toHaveCount(2)
     await shot('storyboard-narrow')
@@ -930,11 +931,10 @@ test('逐集写作改稿并采用，重启后交给助手制作分镜，在画�
       await page.getByTestId('node-run-button').click()
       await expect(video.locator('[data-run-status=succeeded]').first()).toBeVisible()
     }
-    await page.getByTestId('episode-stage-bar').getByRole('button', { name: /Back to Writing|返回文字创作/ }).click()
-    await app.reopenCanvas()
     await page.getByRole('button', { name: /^(Fit view|适应视图)$/ }).click()
     await expect(page.getByTestId('canvas-compose')).toBeEnabled()
     await shot('generated')
+    await page.locator('.react-flow__pane').click({ position: { x: 32, y: 120 } })
     await app.chat(cut)
     await expect(page.getByText('成片已放回画布。', { exact: true })).toBeVisible()
     const movie = page.locator('.react-flow__node-local_upload').filter({ hasText: '顺剪成片' })

@@ -21,9 +21,9 @@ Host 插件通过 `ctx.huaTools` 注册 `media_view`、`canvas_import_media` 和
 
 ## `canvas_import_media`
 
-把会话允许目录内的图片、视频、音频文件导入为当前画布的上传节点。例如 `canvas_import_media({"files":[{"path":"renders/orbit.webm","title":"环绕镜头"}]})`。`title` 省略时用文件名。传 `section` 时把新节点放入该集分区，`scriptId` 和 `episode` 原样取自 `playbook_handoff` 的 `episodeId`。结果逐个列出节点 ID、媒体 ID、格式、尺寸、时长，以及连到生视频节点时用的 `targetSlot`。
+把会话允许目录内的图片、视频、音频文件导入为当前画布的上传节点。例如 `canvas_import_media({"files":[{"path":"renders/orbit.webm","title":"环绕镜头"}]})`。`title` 省略时用文件名。结果逐个列出节点 ID、媒体 ID、格式、尺寸、时长，以及连到生视频节点时用的 `targetSlot`。
 
-- 相同路径或文件名默认仍新建节点。只有明确要求替换时才传 `{"files":[{"path":"renders/orbit.webm","nodeId":"原上传节点 ID"}]}`。同类素材追加为最新版本，保留原创建者、位置和连线，未指定标题时沿用原标题。用 `{"files":[{"nodeId":"原上传节点 ID","version":1}]}` 切回第一版。每批同一节点只能指定一次，更新已有节点不改变分区。
+- 相同路径或文件名默认仍新建节点。只有明确要求替换时才传 `{"files":[{"path":"renders/orbit.webm","nodeId":"原上传节点 ID"}]}`。同类素材追加为最新版本，保留原创建者、位置和连线，未指定标题时沿用原标题。用 `{"files":[{"nodeId":"原上传节点 ID","version":1}]}` 切回第一版。每批同一节点只能指定一次，更新已有节点不改变分组。
 - 整批文件先完成路径、大小和文件头检查，再逐个入库，最后用一次 `ctx.canvas.apply` 提交全部新增、更新和选用操作。任一文件失败或中途取消时不建节点。已经入库的媒体没有引用，由媒体库的清理任务回收。
 - 新建节点的 `createdBy` 为 `agent`，画布显示 Agent 标记。整批导入是一个 Agent 撤销单元。
 - 读取时核对文件仍是检查过的那一个，大小也没有变化，否则返回 `HUA_MEDIA_FILE_CHANGED`。
@@ -32,7 +32,7 @@ Host 插件通过 `ctx.huaTools` 注册 `media_view`、`canvas_import_media` 和
 
 把画布当前选用的视频、图片、音频复制到会话允许目录内的文件夹。例如 `canvas_export_media({"directory":"deliverables/ep01","kinds":["video"]})`。`nodeIds` 可指定媒体节点或分组，省略时导出整张画布。生成节点导出的版本与下游节点取用的一致：有选用版本时取该版本，否则取最新成功版本的全部产出。
 
-- 文件名为「序号-镜号-标题」，例如 `01-S01-破晓森林.mp4`。顺序依次比较集号、分区、镜头和画布次序。画布次序让接续关系的上一镜在前，其余先分行、行内从左到右。
+- 文件名为「序号-镜号-标题」，例如 `01-S01-破晓森林.mp4`。顺序依次比较镜头和画布次序。画布次序让接续关系的上一镜在前，其余先分行、行内从左到右。
 - 镜头顺序是分镜文档中 `#shot <n> [sh_xxxx]` 的先后，与成片规划一致，节点归属取自投影记录。文件名用镜头序号（`S01`），稳定镜号 `sh_xxxx` 写在清单的 `shotId`。没有结构化镜号的文档按正文中 `S01` 这类镜号的先后排列，没有投影记录的节点按标题匹配。
 - `manifest.json` 记录画布、顺序依据和每个文件的节点 ID、标题、镜号、时长、尺寸、提示词。清单和工具结果都不含媒体库路径。
 - 可选 `captions` 沿用合成字幕字段，例如 `[{"startMs":0,"endMs":1500,"text":"天亮了。"}]`。时间按导出顺序拼接后的时间线计算。字幕按起点排序、区间不重叠、正文非空。传入时同批写出 UTF-8 的 `subtitles.srt`，清单与结果的 `subtitleFile` 给出文件名。省略时不生成字幕。

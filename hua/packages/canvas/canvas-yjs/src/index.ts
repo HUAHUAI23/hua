@@ -25,7 +25,7 @@ import type { InsertPlanInput, InsertPlanResult, PlanOrigin } from '@hua/canvas'
 import type { CanvasPreview, CanvasTarget, CanvasAddLeaf, CanvasAddNode, CanvasEdit, CanvasDelta, CanvasFrame, CanvasAck, CanvasCreateRequest, CanvasView, CanvasListValue } from './types.ts'
 import { CanvasError, canvasProject, groupDisplayPositions } from '@hua/canvas'
 import {
-  CanvasEdgeSchema, CanvasIdSchema, CanvasNodeSchema, CanvasSectionSchema, DocumentIdSchema, ModelKeySchema, NodeIdSchema, ProjectIdSchema,
+  CanvasEdgeSchema, CanvasIdSchema, CanvasNodeSchema, DocumentIdSchema, ModelKeySchema, NodeIdSchema, ProjectIdSchema,
 } from '@hua/contracts'
 import type { CanvasEdge, CanvasNode, NodeFrame, NodeInit } from '@hua/contracts'
 import type { MediaStore } from '@hua/media-store'
@@ -215,18 +215,14 @@ function removalOps(nodes: readonly CanvasNode[], ids: readonly string[]): Canva
   function visit(node: CanvasNode, inherited: boolean): boolean {
     const remove = selected.delete(node.id) || inherited
     if (node.data.nodeType === 'document_ref') return false
-    if (node.data.nodeType === 'node_group' && node.data.config) {
-      if (remove) throw invalidOperation('Cannot delete a managed section')
-      for (const member of children.get(node.id) ?? []) visit(member, false)
-      return false
-    }
     const members = children.get(node.id)
     if (members) {
       const empty = members.map(member => visit(member, remove)).every(Boolean)
       if (remove || empty) ops.push({ op: 'ungroup', groupId: node.id })
       return remove || empty
     }
-    if (remove) ops.push({ op: 'remove_node', nodeId: node.id })
+    if (remove) ops.push(node.data.nodeType === 'node_group'
+      ? { op: 'ungroup', groupId: node.id } : { op: 'remove_node', nodeId: node.id })
     return remove
   }
   for (const node of nodes) if (!node.frame.parentId) visit(node, false)
@@ -275,7 +271,6 @@ export class CanvasRemoteController extends TypertRemoteService {
         ? { nodeType: 'image_generation', title: edit.title, ...(edit.model !== undefined && { model: edit.model }) }
         : edit.node
       const frame = { position: { x: edit.x, y: edit.y } }
-      const sectionId = edit.sectionId !== undefined ? NodeIdSchema.parse(edit.sectionId) : undefined
       const ops: CanvasOp[] = 'member' in node
         ? [
           { op: 'add_node', tempId: 'member', node: addLeafInit(node.member), frame },
@@ -285,14 +280,6 @@ export class CanvasRemoteController extends TypertRemoteService {
       if (edit.op === 'add_node' && edit.incoming) {
         if ('member' in node) throw invalidOperation('Cannot connect to a group')
         ops.push({ op: 'connect', incoming: edit.incoming, targetTempId: 'node' })
-      }
-      if (sectionId !== undefined) {
-        ops.push({
-          op: 'insert_section_nodes',
-          sectionId,
-          nodeIds: [],
-          memberTempIds: ['member' in node ? 'group' : 'node'],
-        })
       }
       const result = this.ctx.canvas.apply(id, ops, origin)
       const member = result.created.member ? NodeIdSchema.parse(result.created.member) : undefined
@@ -309,20 +296,8 @@ export class CanvasRemoteController extends TypertRemoteService {
       return { seq: receipt.seq, nodeId: receipt.nodeId }
     }
     if (edit.op === 'add') {
-      const ops: CanvasOp[] = edit.sectionId !== undefined
-        ? [
-          { op: 'add_node', tempId: 'node', node: { nodeType: 'text', title: edit.title, text: edit.text } },
-          { op: 'insert_section_nodes', sectionId: NodeIdSchema.parse(edit.sectionId), nodeIds: [], memberTempIds: ['node'] },
-        ]
-        : [{ op: 'add_node', node: { nodeType: 'text', title: edit.title, text: edit.text } }]
+      const ops: CanvasOp[] = [{ op: 'add_node', node: { nodeType: 'text', title: edit.title, text: edit.text } }]
       return this.ctx.canvas.apply(id, ops, origin).seq
-    }
-    if (edit.op === 'ensure_section') {
-      const { kind, scriptId, episode, title } = edit
-      const section = CanvasSectionSchema.safeParse({ kind, episodeId: { scriptId, episode } })
-      if (!section.success) throw invalidOperation('Canvas section is invalid', section.error)
-      const { seq, created } = this.ctx.canvas.apply(id, [{ op: 'ensure_section', section: section.data, title, tempId: 'section' }], origin)
-      return { seq, nodeId: NodeIdSchema.parse(created.section) }
     }
     if (edit.op === 'copy_nodes' || edit.op === 'duplicate_nodes' || edit.op === 'paste_nodes') {
       const snapshot = this.ctx.canvas.read(id)
@@ -335,10 +310,16 @@ export class CanvasRemoteController extends TypertRemoteService {
         this.clipboard.set(peer.signal, { canvasId: id, nodes: copied })
         return snapshot.seq
       }
-      const sectionId = edit.sectionId !== undefined ? NodeIdSchema.parse(edit.sectionId) : undefined
-      const { ops, first } = pasteNodes(copied, snapshot.nodes, sectionId)
+      const { ops, first } = pasteNodes(copied, snapshot.nodes)
       const result = this.ctx.canvas.apply(id, ops, origin)
       return { seq: result.seq, nodeId: NodeIdSchema.parse(result.created[first]) }
+    }
+    if (edit.op === 'rename_group') {
+      const group = this.ctx.canvas.read(id).nodes.find(node => node.id === edit.nodeId)
+      if (!group || (group.data.nodeType !== 'node_group' && group.data.nodeType !== 'flow_group')
+        || group.data.title !== edit.expectedTitle) throw invalidOperation('Group changed before rename')
+      return this.ctx.canvas.apply(id, [{ op: 'update_node', nodeId: group.id,
+        patch: { nodeType: group.data.nodeType, title: edit.title } }], origin).seq
     }
     if (edit.op === 'detach') {
       const nodes = this.ctx.canvas.read(id).nodes
@@ -346,8 +327,7 @@ export class CanvasRemoteController extends TypertRemoteService {
       if (!member?.frame.parentId) throw invalidOperation('Select a grouped node')
       const { parentId, ...frame } = member.frame
       const hasSibling = nodes.some(node => node.id !== member.id && node.frame.parentId === parentId)
-      const parent = nodes.find(node => node.id === parentId)?.data
-      const op: CanvasOp = hasSibling || (parent?.nodeType === 'node_group' && parent.config)
+      const op: CanvasOp = hasSibling
         ? { op: 'move', detach: true, frames: { [member.id]: frame } }
         : { op: 'ungroup', groupId: parentId }
       return this.ctx.canvas.apply(id, [op], origin).seq

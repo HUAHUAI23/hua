@@ -13,7 +13,6 @@ import { createCaller as createOpenAICaller } from '../packages/generation/gener
 import { openAIImageSpec, format as openAIFormat } from '../packages/generation/generation-openai-images/lib/types/model.js'
 import { VOLCENGINE_ARK_FORMAT, VolcengineArkSeedanceCaller } from '../packages/provider-callers/provider-callers/lib/index.js'
 
-import { prepareEpisode } from './fixtures/playbook-episode.mjs'
 import { prepareThreeShotVideoChain, THREE_SHOT_VIDEO_MODEL_KEY as VIDEO_MODEL_KEY } from './fixtures/three-shot-video-chain.ts'
 
 export const inject = ['connections', 'generation', 'canvas', 'mediaStore']
@@ -428,12 +427,6 @@ export function apply(ctx) {
             freeNoteId: applied.created.freeNote,
             seq,
           }))
-          return
-        }
-        if (request.headers.authorization === `Bearer ${value}` && request.method === 'POST' && request.url === '/prepare-episode') {
-          const { canvasId = ctx.canvas.create({ title: '分集项目' }).id } = await readJsonBody(request)
-          const episode = prepareEpisode(ctx, canvasId)
-          response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(episode))
           return
         }
         response.writeHead(404).end()

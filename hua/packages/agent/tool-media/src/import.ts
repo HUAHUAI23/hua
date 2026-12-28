@@ -4,10 +4,10 @@ import { extname } from 'node:path'
 import type { Context, Logger } from '@deepseek-ai/cordis'
 import { ToolArgsError, type GenericCallView, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import { defineHuaTool, huaToolText, type HuaToolDefinition } from '@hua/agent-kit'
-import { CanvasError, episodeSectionTitle, type CanvasOp, type CanvasService } from '@hua/canvas'
+import { CanvasError, type CanvasOp, type CanvasService } from '@hua/canvas'
 import {
-  CanvasSectionSchema, NodeTitleSchema,
-  type CanvasSection, type LocalUploadMedia, type NodeCreator,
+  NodeTitleSchema,
+  type LocalUploadMedia, type NodeCreator,
 } from '@hua/contracts'
 import type { CanvasId, NodeId } from '@hua/ids'
 import { MediaError, type MediaObject, type MediaStore } from '@hua/media-store'
@@ -45,7 +45,6 @@ export interface ImportedCanvasMediaNode {
 export interface CanvasImportMediaResult {
   readonly canvasId: CanvasId
   readonly seq: number
-  readonly sectionNodeId?: NodeId
   readonly nodes: readonly ImportedCanvasMediaNode[]
 }
 
@@ -56,19 +55,12 @@ interface RawFileInput {
   readonly title?: string
 }
 
-interface RawSectionInput {
-  readonly kind: string
-  readonly scriptId: string
-  readonly episode: number
-}
-
 const outputSchema = {
   type: 'object',
   additionalProperties: false,
   properties: {
     canvasId: { type: 'string', required: true },
     seq: { type: 'integer', required: true },
-    sectionNodeId: { type: 'string' },
     nodes: {
       type: 'array',
       required: true,
@@ -107,21 +99,6 @@ function deriveTitle(explicitTitle: string | undefined, fileName: string, index:
   const parsed = NodeTitleSchema.safeParse(clipped)
   if (!parsed.success) {
     throw new CanvasMediaToolError('HUA_MEDIA_INVALID_ARGS', `第 ${index + 1} 个文件的节点标题无效，请提供非空标题。`)
-  }
-  return parsed.data
-}
-
-function parseSection(raw: RawSectionInput | undefined): CanvasSection | undefined {
-  if (!raw) return undefined
-  const parsed = CanvasSectionSchema.safeParse({
-    kind: raw.kind,
-    episodeId: { scriptId: raw.scriptId, episode: raw.episode },
-  })
-  if (!parsed.success) {
-    throw new CanvasMediaToolError(
-      'HUA_MEDIA_INVALID_ARGS',
-      '请传入有效的分集分区（kind、playbook_handoff 返回的 episodeId.scriptId 与 episodeId.episode）。',
-    )
   }
   return parsed.data
 }
@@ -217,21 +194,11 @@ export function createCanvasImportMediaTool(
           },
         },
       },
-      section: {
-        type: 'object',
-        additionalProperties: false,
-        description: '可选分集分区；传入时将所有新建上传节点放入该集分区。',
-        properties: {
-          kind: { type: 'string', required: true, enum: ['episode_assets', 'episode_shots'], description: '资产分区或分镜分区。' },
-          scriptId: { type: 'string', required: true, description: 'playbook_handoff 返回的剧本 ID。' },
-          episode: { type: 'integer', required: true, description: '原样传入 playbook_handoff 返回的 episodeId.episode（永久集键）。' },
-        },
-      },
     },
     output: {
       schema: outputSchema,
       render(_args, result) {
-        const target = result.sectionNodeId ? `画布分区 ${result.sectionNodeId}（seq ${result.seq}）` : `画布（seq ${result.seq}）`
+        const target = `画布（seq ${result.seq}）`
         const lines = result.nodes.map(formatNodeLine)
         return huaToolText(`已导入 ${result.nodes.length} 个媒体文件到${target}：\n${lines.join('\n')}`)
       },
@@ -241,7 +208,6 @@ export function createCanvasImportMediaTool(
           version: 1,
           canvasId: result.canvasId,
           seq: result.seq,
-          ...(result.sectionNodeId ? { sectionNodeId: result.sectionNodeId } : {}),
           nodes: result.nodes.map(node => ({
             nodeId: node.nodeId,
             title: node.title,
@@ -271,8 +237,8 @@ export function createCanvasImportMediaTool(
     async execute(args, exec: ToolExecution) {
       try {
         exec.signal.throwIfAborted()
-        if (Object.keys(args).some(key => key !== 'files' && key !== 'section')) {
-          throw new CanvasMediaToolError('HUA_MEDIA_INVALID_ARGS', '仅支持传入 files 与可选的 section。')
+        if (Object.keys(args).some(key => key !== 'files')) {
+          throw new CanvasMediaToolError('HUA_MEDIA_INVALID_ARGS', '仅支持传入 files。')
         }
         if (args.files.length === 0) {
           throw new CanvasMediaToolError('HUA_MEDIA_INVALID_ARGS', '请至少提供一个待导入的媒体文件。')
@@ -293,11 +259,6 @@ export function createCanvasImportMediaTool(
             targets.add(entry.nodeId)
           }
           if (entry.title !== undefined) deriveTitle(entry.title, 'placeholder', index)
-        }
-        const section = parseSection(args.section)
-
-        if (section && targets.size === args.files.length) {
-          throw new CanvasMediaToolError('HUA_MEDIA_INVALID_ARGS', '只更新已有节点时请省略 section，原节点所在分组不变。')
         }
 
         const agent = exec.agent
@@ -417,7 +378,6 @@ export function createCanvasImportMediaTool(
             })
 
             const existing = targets.size ? services.canvas.read(canvasId).nodes : []
-            const additions: string[] = []
             const ops: CanvasOp[] = []
             const entries = args.files.map((file, index) => {
               const target = existing.find(node => node.id === file.nodeId)
@@ -442,16 +402,10 @@ export function createCanvasImportMediaTool(
                 }
                 ops.push({ op: 'update_node', nodeId: target.id, patch: { nodeType: 'local_upload', media: entry.uploadMedia, title } })
               } else {
-                additions.push(String(index))
                 ops.push({ op: 'add_node', tempId: String(index), node: { nodeType: 'local_upload', title, media: entry.uploadMedia } })
               }
               return { ...entry, title, target }
             })
-            if (section) {
-              ops.unshift({ op: 'ensure_section', section, title: episodeSectionTitle(section, 'zh-Hans'), tempId: 'section' })
-              ops.push({ op: 'insert_section_nodes', sectionTempId: 'section', nodeIds: [], memberTempIds: additions })
-            }
-
             const applied = services.canvas.apply(canvasId, ops, {
               author: 'agent',
               sessionId: agent.session.id,
@@ -486,7 +440,6 @@ export function createCanvasImportMediaTool(
             return {
               canvasId,
               seq: applied.seq,
-              ...(applied.created.section ? { sectionNodeId: applied.created.section } : {}),
               nodes,
             } satisfies CanvasImportMediaResult
           },

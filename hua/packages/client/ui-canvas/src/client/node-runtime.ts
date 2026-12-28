@@ -14,7 +14,7 @@ export interface SetRemoteRuntimeOptions {
 /** Optional group-membership and external-runtime hooks for wrapFlows submission guards. */
 export interface WrapFlowsOptions {
   readonly getGroupRunnableMemberIds?: (groupId: NodeId) => readonly NodeId[]
-  /** True for a section, whose unknown results are confirmed on its members rather than on the container. */
+  /** True for a visual group, whose unknown results are confirmed on its members rather than on the container. */
   readonly confirmsThroughMembers?: (groupId: NodeId) => boolean
   readonly getExternalRuntime?: (nodeId: NodeId) => CanvasNodeRuntimeState | undefined
 }

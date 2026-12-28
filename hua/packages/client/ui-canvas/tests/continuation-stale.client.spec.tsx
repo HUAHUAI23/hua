@@ -88,7 +88,6 @@ const ZH_DICT: Record<string, string> = {
   uploadUpdated: '素材已更新',
   staleUpstreamUpdated: '上游版本已更新',
   runGroup: '运行整组',
-  runSection: '运行本组（{count}）',
   estimatedCost: '预计 {amount} 额度',
   rerunNode: '重新运行',
   rerunDownstream: '从此处向下重跑',
@@ -546,7 +545,7 @@ describe('Cloud prices before submission', () => {
         flows={{ run: vi.fn(), cancel: vi.fn(), runGroup }} billing={billing} quoteNode={quoteNode} />
     </RunSlot.Provider>)
     view.container.append(toolbar)
-    const button = screen.getByRole('button', { name: kind === 'group' ? '运行整组' : '运行本组（2）' })
+    const button = screen.getByRole('button', { name: '运行整组' })
     expect(button).toHaveProperty('disabled', true)
     expect(await screen.findByText('预计 24 额度')).toBeTruthy()
     expect(quoteNode.mock.calls.map(([id]) => id)).toEqual([a.id, b.id])
