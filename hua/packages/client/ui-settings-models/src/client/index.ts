@@ -17,7 +17,7 @@ import { createPriceFocus } from './price-focus.ts'
 import { createConnectionTests, type ConnectionTests } from './connection-tests.ts'
 import { registerBilling } from './model-billing.tsx'
 import { registerSettingsChrome } from './settings-chrome.tsx'
-import { PromptModulesSettingsSection, PromptShortcut, type PromptModulesSettingsActions } from './PromptModulesSettingsSection.tsx'
+import { PromptModulesSettingsSection, PromptShortcut, type PromptModulesSettingsActions, type PromptModulesSettingsSectionProps } from './PromptModulesSettingsSection.tsx'
 import { UsageSettingsSection, type UsageSettingsActions } from './UsageSettingsSection.tsx'
 import type { PromptAbility, PromptFocus } from './prompt-modules-domain.ts'
 import { en, zh, type ModelsSettingsLocaleKey } from './locales.ts'
@@ -128,7 +128,11 @@ declare module '@deepseek-ai/cordis' {
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
-    'hua.canvas.prompts': { kind: 'single'; scope: 'root' }
+    'hua.canvas.prompts': {
+      kind: 'single'
+      scope: 'root'
+      owner: Required<Pick<PromptModulesSettingsSectionProps, 'renderLibrary'>>
+    }
   }
   interface LocaleNamespaceMap { 'settings.huaModels': ModelsSettingsLocaleKey }
 }

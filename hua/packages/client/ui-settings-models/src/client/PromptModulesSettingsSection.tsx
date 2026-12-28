@@ -1,5 +1,5 @@
 /** Prompt package library, also reachable at a specific capability from a canvas conversation. */
-import { type ChangeEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { type ChangeEvent, type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { IconEllipsisOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PromptCatalog, PromptChainKey, PromptLocale, PromptPackage } from '@hua/prompt-packs/types'
 import { Button, ConfirmDeleteDialog, Dialog, Field, FormDialog, LibraryCard, TextArea, TextInput } from '@hua/ui-kit/client'
@@ -17,6 +17,8 @@ export interface PromptModulesSettingsSectionProps {
   readonly t: Translate
   readonly locale: PromptLocale
   readonly focus?: PriceFocus<PromptFocus>
+  /** Wrap only the library in its host dialog. Editors and forms own their own dialog. */
+  readonly renderLibrary?: (library: ReactNode) => ReactNode
 }
 
 type Form = { kind: 'new' } | { kind: 'rename' | 'delete' | 'copy' | 'restore'; pack: PromptPackage }
@@ -34,7 +36,7 @@ function download(name: string, content: string) {
  * @param props - Remote actions, locale and pending navigation request.
  * @returns Package cards or the full-window module editor.
  */
-export function PromptModulesSettingsSection({ actions, t, locale, focus }: PromptModulesSettingsSectionProps) {
+export function PromptModulesSettingsSection({ actions, t, locale, focus, renderLibrary }: PromptModulesSettingsSectionProps) {
   const pending = useRef(focus?.getSnapshot())
   const [catalog, setCatalog] = useState<PromptCatalog>()
   const [target, setTarget] = useState<Target>()
@@ -110,7 +112,8 @@ export function PromptModulesSettingsSection({ actions, t, locale, focus }: Prom
 
   if (target && catalog) return <PromptPackageEditor actions={actions} pack={target.pack} activeRev={catalog.activeRev}
     initialChain={target.chain} locale={target.locale} t={t} onClose={reload} />
-  return <section className={css.library}>
+  if (form) return <PackageForm form={form} t={t} busy={busy} error={error} onClose={close} submit={submit} />
+  const library = <section className={css.library}>
     <header>
       <p>{t('promptsSubtitle')}</p>
       {builtin && !builtin.active && <Button disabled={busy} onClick={restore}>{t('packRestore')}</Button>}
@@ -122,7 +125,7 @@ export function PromptModulesSettingsSection({ actions, t, locale, focus }: Prom
         if (selected) void run(async () => { await actions.importPackage(await selected.text()) }, true)
       }} />
     </header>
-    {error && !form && <div role="alert" className={css.error}>{error}<Button onClick={reload}>{t('refresh')}</Button></div>}
+    {error && <div role="alert" className={css.error}>{error}<Button onClick={reload}>{t('refresh')}</Button></div>}
     {!catalog && !error && <p role="status">{t('loading')}</p>}
     {catalog && <div className={css.grid}>
       {catalog.packages.map(pack => <PackageCard key={pack.id} pack={pack} t={t} busy={busy} open={open}
@@ -130,8 +133,8 @@ export function PromptModulesSettingsSection({ actions, t, locale, focus }: Prom
       <LibraryCard name={t('packCreate')} label={t('packCreate')} description={t('packNewHint')}
         cover={<PromptPackageGeometry variant="new" />} disabled={busy} onOpen={create} />
     </div>}
-    {form && <PackageForm form={form} t={t} busy={busy} error={error} onClose={close} submit={submit} />}
   </section>
+  return renderLibrary ? renderLibrary(library) : library
 }
 
 function PackageCard({ pack, t, busy, open, activate, openForm, exportFile }: {
@@ -206,8 +209,8 @@ function PackageForm({ form, t, busy, error, onClose, submit }: {
  */
 export function PromptShortcut({ focus, ...props }: PromptModulesSettingsSectionProps & { focus: PriceFocus<PromptFocus> }) {
   const target = useSyncExternalStore(focus.subscribe, focus.getSnapshot)
-  if (!target) return null
-  return <Dialog size="page" t={props.t} title={props.t('promptsNav')} onClose={focus.consume}>
-    <PromptModulesSettingsSection {...props} focus={focus} />
-  </Dialog>
+  const renderLibrary = useCallback((library: ReactNode) => (
+    <Dialog size="page" t={props.t} title={props.t('promptsNav')} onClose={focus.consume}>{library}</Dialog>
+  ), [focus, props.t])
+  return target ? <PromptModulesSettingsSection {...props} focus={focus} renderLibrary={renderLibrary} /> : null
 }
