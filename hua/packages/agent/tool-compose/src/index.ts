@@ -3,12 +3,12 @@ import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
-import { canvasProject } from '@hua/canvas'
+import type {} from '@hua/canvas'
 import { ComposeError, ComposeTaskIdSchema, EditListSchema, type ComposeView, type EditList } from '@hua/compose'
-import { ComposePlannerError } from '@hua/compose-planner'
+import { ComposePlannerError, planCut as resolveCut } from '@hua/compose-planner'
 import { ShotIdSchema } from '@hua/contracts'
 import { exportMovieFile } from '@hua/tool-media'
-import { LocalTaskError } from '@hua/gen-tasks'
+import { LocalTaskError, localTaskOwner, type LocalTaskScope } from '@hua/gen-tasks'
 
 export const name = 'hua-tool-compose'
 export const inject = ['huaTools', 'canvasSelection', 'canvas']
@@ -18,7 +18,7 @@ const integer = { type: 'integer', required: true } as const
 const source = { mediaId: requiredString, inMs: integer, outMs: integer }
 const edl = {
   type: 'object', additionalProperties: false,
-  description: '可选 EDL v1，时间单位为毫秒。视频片段必须按目标镜头顺序使用当前选版，省略时由分镜生成。',
+  description: '可选 EDL v1，时间单位为毫秒。只使用当前画布的有效视频。按分镜合成时须匹配目标镜头顺序。',
   properties: {
     version: { ...integer, const: 1 },
     clips: { type: 'array', required: true, items: {
@@ -53,8 +53,8 @@ function binding(ctx: Context, exec: ToolExecution) {
   const session = exec.agent?.session
   if (!session) throw new ToolArgsError(['请在对话中调用。'])
   const canvasId = ctx.canvasSelection.current(ctx.canvas, session)
-  const projectId = canvasId && canvasProject(ctx.canvas, canvasId)
-  if (!canvasId || !projectId) throw new HarnessError('成片需要项目画布。用 list_canvases 查看项目，按对话目标用 open_canvas 选中后重试。仅当无法确定项目时询问。', 'HUA_COMPOSE_NOT_FOUND')
+  if (!canvasId) throw new HarnessError('请用 list_canvases 找到目标画布，用 open_canvas 选中后重试。', 'HUA_COMPOSE_NOT_FOUND')
+  const projectId: LocalTaskScope = ctx.canvas.get(canvasId).projectId ?? `canvas:${canvasId}`
   return { sessionId: session.id, canvasId, projectId }
 }
 
@@ -65,8 +65,8 @@ function taskForSession(ctx: Context, id: string, exec: ToolExecution) {
   const original = ctx.localTasks.projectForSession(parsed.data, exec.agent.session.id)
   if (original) return { projectId: original, taskId: parsed.data }
   const canvasId = ctx.canvasSelection.current(ctx.canvas, exec.agent.session)
-  const projectId = canvasId && ctx.canvas.get(canvasId).projectId
-  if (!projectId) return
+  if (!canvasId) return
+  const projectId: LocalTaskScope = ctx.canvas.get(canvasId).projectId ?? `canvas:${canvasId}`
   try {
     const { initiator } = ctx.localTasks.get(projectId, parsed.data)
     if (initiator.author === 'person') {
@@ -107,8 +107,8 @@ function presentation<T extends { stage: string; completed: number; total: numbe
 }
 
 /**
- * 在当前会话的项目中注册成片合成工具。
- * @param ctx - 提供项目画布、合成规划、本地任务和任务服务的 Host 上下文。
+ * 在当前会话的画布上注册成片合成工具。
+ * @param ctx - 提供画布、合成规划、本地任务和任务服务的 Host 上下文。
  */
 export function apply(ctx: Context): void {
   ctx.inject(['composePlanner', 'compose', 'localTasks'], registerComposeTools)
@@ -124,15 +124,15 @@ const cutOutput = {
   } }, render,
 } as const
 
-function planCut(ctx: Context, target: ReturnType<typeof binding>) {
+function planCut(ctx: Context, target: ReturnType<typeof binding>, fromCanvas = false) {
   const { canvasId, projectId } = target
   try {
-    const { edl: draft, shots, durationMs } = ctx.composePlanner.plan({ scope: { kind: 'project', id: projectId }, canvasId })
+    const { edl: draft, shots, durationMs } = resolveCut(ctx, { scope: localTaskOwner(projectId), canvasId, fromCanvas })
     return {
       kind: 'planned' as const, durationMs,
       draft: { ...draft, clips: [...draft.clips], tracks: [...draft.tracks], captions: [...draft.captions] },
       shots: shots.map(({ itemIndex, shotIndex, shotId, nodeId, mediaId, selected }) =>
-        ({ itemIndex, shotIndex, shotId, nodeId, mediaId, selected })),
+        ({ itemIndex, shotIndex, ...(shotId && { shotId }), nodeId, mediaId, selected })),
     }
   } catch (error) {
     if (!(error instanceof ComposePlannerError)) throw error
@@ -145,18 +145,20 @@ function planCut(ctx: Context, target: ReturnType<typeof binding>) {
   }
 }
 
+const fromCanvas = { type: 'boolean', description: '直接使用画布上传和生成的有效视频，可用 edl 选取和排序。独立画布默认开启。' } as const
+
 function registerComposeTools(ctx: Context): void {
   ctx.huaTools.register(defineHuaTool({
-    name: 'read_cut', description: '读取当前项目镜头选版、镜号和剪辑清单 draft，或返回逐镜问题。', parameters: {},
+    name: 'read_cut', description: '读取当前画布的剪辑清单 draft、选版和可用镜号，或返回逐镜问题。', parameters: { fromCanvas },
     hua: read, output: cutOutput,
-    execute(_, exec) { return Promise.resolve(planCut(ctx, binding(ctx, exec))) },
+    execute(args, exec) { return Promise.resolve(planCut(ctx, binding(ctx, exec), args.fromCanvas)) },
   }))
   ctx.huaTools.register(defineHuaTool({
     name: 'check_cut', description: '预检当前选版或传入的 edl，返回时长、所需磁盘字节或错误行（index 从 0 开始）。不提交任务。',
-    parameters: { edl }, hua: read, output: cutOutput,
+    parameters: { edl, fromCanvas }, hua: read, output: cutOutput,
     async execute(args, exec) {
       const target = binding(ctx, exec)
-      const plan = args.edl ? undefined : planCut(ctx, target)
+      const plan = args.edl ? undefined : planCut(ctx, target, args.fromCanvas)
       if (plan?.kind === 'invalid') return plan
       const parsed = EditListSchema.safeParse(args.edl ?? plan?.draft)
       if (!parsed.success) {
@@ -182,7 +184,7 @@ function registerComposeTools(ctx: Context): void {
     output: { schema: { type: 'object', additionalProperties: false, properties: { taskId: requiredString, path: requiredString } }, render },
     async execute({ taskId, directory }, exec) {
       const owned = taskForSession(ctx, taskId, exec)
-      if (!owned) throw new HarnessError('当前会话或项目中找不到该合成任务。', 'HUA_COMPOSE_NOT_FOUND')
+      if (!owned) throw new HarnessError('当前会话或画布中找不到该合成任务。', 'HUA_COMPOSE_NOT_FOUND')
       const task = ctx.compose.get(owned.projectId, owned.taskId)
       if (task.status !== 'succeeded' || !task.outputMediaId) {
         throw new HarnessError('该任务没有可导出的成片，请用 check_task 查看进度。', 'HUA_COMPOSE_NOT_FOUND')
@@ -192,9 +194,9 @@ function registerComposeTools(ctx: Context): void {
   }))
   ctx.huaTools.register(defineHuaTool({
     name: 'compose_final_cut',
-    description: '仅在用户明确要求合成成片时调用。固定当前项目分镜的已选版本，提交本地免费任务。不能导出或覆盖外部文件。',
+    description: '仅在用户明确要求合成成片时调用。固定当前画布的视频版本，提交本地免费任务。不能导出或覆盖外部文件。',
     parameters: {
-      edl,
+      edl, fromCanvas,
       shotIds: { type: 'array', items: { type: 'string' }, description: '可选镜头 ID 顺序，省略时采用分镜顺序。' },
       requireConfirmedSeams: { type: 'boolean', description: '是否要求接续镜头的尾帧对齐已确认。' },
     },
@@ -207,8 +209,8 @@ function registerComposeTools(ctx: Context): void {
       presentationMeta: (_, value) => presentation('hua.compose.final-cut.v1', value),
     },
     async execute(args, exec) {
-      if (Object.keys(args).some(key => !['edl', 'shotIds', 'requireConfirmedSeams'].includes(key))) {
-        throw new ToolArgsError(['仅支持 EDL、镜头顺序和接缝确认选项，不支持导出路径。'])
+      if (Object.keys(args).some(key => !['edl', 'fromCanvas', 'shotIds', 'requireConfirmedSeams'].includes(key))) {
+        throw new ToolArgsError(['仅支持 EDL、画布选片、镜头顺序和接缝确认选项，不支持导出路径。'])
       }
       const { sessionId, canvasId, projectId } = binding(ctx, exec)
       const shotIds = args.shotIds?.map(id => {
@@ -225,14 +227,20 @@ function registerComposeTools(ctx: Context): void {
       let task: ComposeView
       let list: EditList
       try {
-        const plan = ctx.composePlanner.plan({
-          scope: { kind: 'project', id: projectId }, canvasId,
+        const byShot = shotIds || args.requireConfirmedSeams
+        if (args.fromCanvas && byShot) throw new ToolArgsError(['直接选片时不能指定分镜镜号或接缝要求。'])
+        const direct = !byShot && (args.fromCanvas || localTaskOwner(projectId).kind === 'canvas')
+        const plan = resolveCut(ctx, {
+          ...(direct && { fromCanvas: true }),
+          scope: localTaskOwner(projectId), canvasId,
           ...(shotIds && { shotIds }),
           ...(args.requireConfirmedSeams === undefined ? {} : { requireConfirmedSeams: args.requireConfirmedSeams }),
         })
         list = submitted ?? plan.edl
-        const mismatch = list.clips.findIndex((clip, i) => clip.mediaId !== plan.edl.clips[i]?.mediaId)
-        if (mismatch >= 0 || list.clips.length !== plan.edl.clips.length) {
+        const mismatch = direct
+          ? list.clips.findIndex(clip => !plan.edl.clips.some(current => current.mediaId === clip.mediaId))
+          : list.clips.findIndex((clip, i) => clip.mediaId !== plan.edl.clips[i]?.mediaId)
+        if (mismatch >= 0 || (!direct && list.clips.length !== plan.edl.clips.length)) {
           throw new ToolArgsError([`条目 ${mismatch >= 0 ? mismatch : list.clips.length}（从 0 开始）与当前选版不符，请重新核对镜头顺序和媒体 ID。`])
         }
         exec.signal.throwIfAborted()

@@ -2,13 +2,13 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { CanvasIdSchema, ProjectIdSchema } from '@hua/contracts'
-import type { LocalTaskScope } from '@hua/gen-tasks'
-import type { CanvasId, ProjectId } from '@hua/ids'
+import { localTaskOwner, type LocalTaskScope } from '@hua/gen-tasks'
+import type { CanvasId } from '@hua/ids'
 import { z } from 'zod'
 import { exportMovie } from './export.ts'
 import { ComposeError, ComposeTaskIdSchema } from './contract.ts'
 import { EditListSchema, type EditList } from './edl.ts'
-import type { ComposeTarget, ComposeProject, ComposeSaveResult, ComposeProgress, ComposeDraft, ComposeScope, ComposeInput, ComposeIssue, ComposeReply } from './types.ts'
+import type { ComposeTarget, ComposeProject, ComposeSaveResult, ComposeProgress, ComposeScope, ComposeInput, ComposeIssue, ComposeReply } from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -16,7 +16,7 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-type Plan = (input: { scope: { kind: 'project'; id: ProjectId }; canvasId: CanvasId }) => { edl: EditList }
+type Plan = (input: { scope: ReturnType<typeof localTaskOwner>; canvasId: CanvasId; fromCanvas?: boolean }) => { edl: EditList; shots?: readonly { title?: string }[] }
 
 const diagnostics = z.object({
   code: z.string().startsWith('HUA_COMPOSE_PLANNER_'),
@@ -27,15 +27,18 @@ function invalid(code: string): ComposeReply {
   return { kind: 'invalid', issues: [{ section: 'general', code }] }
 }
 
-/** 仅向桌面 owner 开放。规划器校验画布归属，预检逐项校验项目媒体。 */
+/** 仅向桌面 owner 开放。规划器校验画布归属，预检逐项校验所在项目或独立画布的媒体。 */
 export class ComposeController extends TypertRemoteService {
   constructor(ctx: Context, private readonly resolvePlan: Plan) {
     super(ctx, 'composeRemote', { namespace: 'compose' })
   }
 
-  private project(id: ProjectId) {
+  private owner({ projectId, canvasId }: ComposeProject): LocalTaskScope {
     if (this.ctx.invocation?.peer.principal.kind !== 'owner') throw new ComposeError('HUA_COMPOSE_NOT_FOUND')
-    return ProjectIdSchema.parse(id)
+    if (projectId !== undefined) return ProjectIdSchema.parse(projectId)
+    const id = CanvasIdSchema.parse(canvasId)
+    if (this.ctx.canvas.get(id).projectId) throw new ComposeError('HUA_COMPOSE_NOT_FOUND')
+    return `canvas:${id}`
   }
 
   /**
@@ -44,10 +47,13 @@ export class ComposeController extends TypertRemoteService {
    */
   @Remote
   plan(scope: ComposeScope): ComposeReply {
-    const id = this.project(scope.projectId)
+    const id = this.owner(scope)
     try {
-      const { edl } = this.resolvePlan({ scope: { kind: 'project', id }, canvasId: CanvasIdSchema.parse(scope.canvasId) })
-      return { kind: 'planned', draft: edl }
+      const { edl, shots } = this.resolvePlan({
+        scope: localTaskOwner(id), canvasId: CanvasIdSchema.parse(scope.canvasId),
+        ...(scope.fromCanvas && { fromCanvas: true }),
+      })
+      return { kind: 'planned', draft: edl, ...(shots && { titles: shots.map(item => item.title ?? '') }) }
     } catch (error) {
       const result = diagnostics.safeParse(error)
       if (!result.success) throw error
@@ -63,7 +69,7 @@ export class ComposeController extends TypertRemoteService {
    */
   @Remote
   async validate(input: ComposeInput): Promise<ComposeReply> {
-    return this.check(input.projectId, input.draft, async (id, edl) => ({
+    return this.check(input, async (id, edl) => ({
       kind: 'validated', ...await this.ctx.compose.validate(id, edl),
     }))
   }
@@ -75,7 +81,7 @@ export class ComposeController extends TypertRemoteService {
    */
   @Remote
   async create(input: ComposeInput, key: string): Promise<ComposeReply> {
-    return this.check(input.projectId, input.draft, async (id, edl) => {
+    return this.check(input, async (id, edl) => {
       const task = await this.ctx.compose.create(id, edl, { author: 'person' }, z.uuid().parse(key))
       return { kind: 'submitted', taskId: task.taskId }
     })
@@ -87,8 +93,8 @@ export class ComposeController extends TypertRemoteService {
    */
   @Remote
   async cancel(target: ComposeTarget): Promise<string> {
-    const { projectId, taskId } = target
-    return (await this.ctx.compose.cancel(this.project(projectId), ComposeTaskIdSchema.parse(taskId))).status
+    const { taskId } = target
+    return (await this.ctx.compose.cancel(this.owner(target), ComposeTaskIdSchema.parse(taskId))).status
   }
 
   /**
@@ -98,8 +104,7 @@ export class ComposeController extends TypertRemoteService {
    */
   @Remote({ mode: 'stream' })
   async *watch(target: ComposeProject, signal: AbortSignal): AsyncIterable<readonly ComposeProgress[]> {
-    const { projectId } = target
-    const id = this.project(projectId)
+    const id = this.owner(target)
     let dirty = true
     let wake: (() => void) | undefined
     const notify = () => { wake?.() }
@@ -135,14 +140,14 @@ export class ComposeController extends TypertRemoteService {
   }
 
   /**
-   * @param target - 已成功的项目任务。
+   * @param target - 已成功的合成任务。
    * @param signal - 断开时取消未完成的复制。
    * @returns 用户确认后的保存结果。
    */
   @Remote
   async save(target: ComposeTarget, signal: AbortSignal): Promise<ComposeSaveResult> {
-    const { projectId, taskId } = target
-    const task = this.ctx.compose.get(this.project(projectId), ComposeTaskIdSchema.parse(taskId))
+    const { taskId } = target
+    const task = this.ctx.compose.get(this.owner(target), ComposeTaskIdSchema.parse(taskId))
     if (task.status !== 'succeeded' || !task.outputMediaId) throw new ComposeError('HUA_COMPOSE_NOT_FOUND')
     const store = this.ctx.mediaStore
     const object = store.get(task.outputMediaId)
@@ -150,10 +155,10 @@ export class ComposeController extends TypertRemoteService {
     return exportMovie(store.pathFor(task.outputMediaId), object.bytes, signal, undefined, this.ctx)
   }
 
-  private async check(projectId: ProjectId, draft: ComposeDraft,
-    run: (id: ProjectId, edl: EditList) => Promise<ComposeReply>): Promise<ComposeReply> {
-    const id = this.project(projectId)
-    const parsed = EditListSchema.safeParse(draft)
+  private async check(target: ComposeInput,
+    run: (id: LocalTaskScope, edl: EditList) => Promise<ComposeReply>): Promise<ComposeReply> {
+    const id = this.owner(target)
+    const parsed = EditListSchema.safeParse(target.draft)
     if (!parsed.success) {
       const issues = parsed.error.issues.map(({ path: [section, index, field] }): ComposeIssue => ({
         section: section === 'clips' || section === 'tracks' || section === 'captions' ? section : 'general',
