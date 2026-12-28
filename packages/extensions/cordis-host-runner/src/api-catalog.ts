@@ -5903,6 +5903,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the durable Workspace, or undefined when first-use initialization is ineligible; creates no Session or message.',
       },
       {
+        signature: 'createDirectory(title: string, signal: AbortSignal): Promise<string>',
+        description: 'Create an empty directory for a new Workspace beside the default one. Host callers register the returned path themselves.',
+        parameters: [{ name: 'title', description: 'Workspace title that names the directory.' }, { name: 'signal', description: 'caller lifetime; cancels native directory lookup.' }],
+        returns: 'the created directory, never one that already existed.',
+      },
+      {
         signature: '@Remote(\'rename\') rename(request: WorkspaceRenameRequest): Promise<WorkspaceValue>',
         description: 'Rename one Workspace to a unique non-blank title.',
         parameters: [{ name: 'request', description: 'Workspace identity and proposed title.' }],

@@ -99,4 +99,9 @@ export const CANVAS_MIGRATIONS: readonly ModuleMigration[] = [{
       throw error
     }
   },
+}, {
+  version: 11,
+  up(db) {
+    db.exec('ALTER TABLE canvas_workspaces ADD COLUMN keep_here INTEGER NOT NULL DEFAULT 0 CHECK(keep_here IN (0,1))')
+  },
 }]

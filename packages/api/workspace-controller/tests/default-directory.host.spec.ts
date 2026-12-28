@@ -3,7 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { NativeCommandRunner } from '@deepseek-ai/dsh-native-command'
-import { defaultWorkspaceDirectory, prepareDefaultWorkspace, validateDocumentsDirectory } from '../src/default-directory.ts'
+import {
+  createNamedDirectory, defaultWorkspaceDirectory, prepareDefaultWorkspace, validateDocumentsDirectory, workspaceDirectoryName,
+} from '../src/default-directory.ts'
 
 describe('system Documents directory', () => {
   it.each([
@@ -97,6 +99,55 @@ describe('first-use directory preparation', () => {
       expect(path).toBe(join(home, 'deepseek-harness', 'default-workspace'))
       await writeFile(join(path, 'draft'), 'hello')
       await expect(prepareDefaultWorkspace(undefined, AbortSignal.abort(), 1000, options)).rejects.toThrow()
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('named Workspace directories', () => {
+  it.each([
+    ['夜渡：第一季', '夜渡：第一季'], [' a/b\\c:*?"<>|\n d. ', 'a b c d'], ['..', 'workspace'], ['///', 'workspace'],
+    ['CON', 'workspace CON'], ['com1.txt', 'workspace com1.txt'], ['console', 'console'], ['长'.repeat(80), '长'.repeat(60)],
+  ])('turns the title %j into the directory name %j', (title, name) => {
+    expect(workspaceDirectoryName(title)).toBe(name)
+  })
+
+  it('creates a new directory beside the default one and never adopts an existing entry', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'workspace-home-'))
+    try {
+      const signal = new AbortController().signal
+      const parent = join(home, 'Documents', 'deepseek-harness')
+      const create = () => createNamedDirectory(join(home, 'Documents'), '夜渡', signal, 1000)
+      expect(await create()).toBe(join(parent, '夜渡'))
+      await writeFile(join(parent, '夜渡', 'draft'), 'hello')
+      await writeFile(join(parent, '夜渡 2'), '')
+      expect(await create()).toBe(join(parent, '夜渡 3'))
+      expect(await readdir(parent)).toEqual(['夜渡', '夜渡 2', '夜渡 3'])
+      await writeFile(join(home, 'file'), '')
+      await expect(createNamedDirectory(join(home, 'file'), '夜渡', signal, 1000)).rejects.toThrow()
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('uses system Documents, then the home directory, and reports both failures', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'workspace-home-'))
+    try {
+      const signal = new AbortController().signal
+      let documents = join(home, 'Documents')
+      const options = { platform: 'linux' as const, home, run: async () => ({ stdout: documents, stderr: '' }) }
+      const create = (caller = signal) => createNamedDirectory(undefined, '夜渡', caller, 1000, options)
+      expect(await create()).toBe(join(home, 'deepseek-harness', '夜渡'))
+      await mkdir(documents)
+      expect(await create()).toBe(join(documents, 'deepseek-harness', '夜渡'))
+      documents = join(home, 'file')
+      await writeFile(documents, '')
+      expect(await create()).toBe(join(home, 'deepseek-harness', '夜渡 2'))
+      await expect(create(AbortSignal.abort())).rejects.toThrow()
+      await rm(join(home, 'deepseek-harness'), { recursive: true })
+      await writeFile(join(home, 'deepseek-harness'), '')
+      await expect(create()).rejects.toMatchObject({ errors: [expect.any(Error), expect.any(Error)] })
     } finally {
       await rm(home, { recursive: true, force: true })
     }

@@ -19,7 +19,7 @@ Extract characters, scenes, and props from the supplied script as a delta agains
 Return only JSON: {"assets":[{"ref":"courier","assetType":"character","name":"Li Hua","description":"Lean build, mole beside the right brow, blue delivery jacket and dark trousers","evidence":"Exact source passage","aliases":["Hua"],"states":[{"key":"rain-soaked","title":"Raincoat","inheritsFrom":"base","excerpt":"Exact source passage for this state"}]}],"unresolved":[]}.
 
 - One \`assets\` entry per identity. Use the exact existing manifest \`refKey\` (for example \`char_lihua\`) when referring to an existing asset; choose a unique local temporary \`ref\` for each new identity. Do not guess durable IDs or final \`refKey\` values for new assets; the Host assigns them on confirmation.
-- \`assetType\` must be \`"character"\`, \`"scene"\`, or \`"prop"\`. Keep \`name\` and \`aliases\` grounded in the source text. Reuse known identities; never merge ambiguous people—record uncertainty in \`unresolved\`.
+- \`assetType\` must be \`"character"\`, \`"scene"\`, or \`"prop"\`. Keep \`name\` and \`aliases\` grounded in the source text. Reuse known identities; never merge ambiguous people—record uncertainty in \`unresolved\`. When a character shares a listed name but age, occupation, or appearance clearly describe someone else, do not reuse that \`refKey\`; output the name with a new temporary \`ref\` so the user can confirm whether they are the same person.
 - \`description\` holds the asset's stable identity and default appearance. Every new or updated asset MUST include \`evidence\` (or a state \`excerpt\`) quoting the supporting script passage.
 - An existing asset that appears unchanged may either be omitted or copied verbatim with its existing \`name\`, \`description\`, and state titles; only genuine additions or changes become confirmation items.
 - \`states\` lists only persistent visual variants (outfit change, age period, lasting injury, damage, or scene condition). Omit \`base\` unless quoting it; never create states for camera angles, transient reactions, or repeated mentions. Non-default states may set \`inheritsFrom\` to an existing state key (or \`"base"\`) of the same asset; never reparent an existing state or form a cycle.
@@ -38,7 +38,7 @@ ${ASSET_MANIFEST_FORMAT}
 只返回 JSON：{"assets":[{"ref":"courier","assetType":"character","name":"李华","description":"身形清瘦，右侧眉尾有痣，穿蓝色快递外套与深色长裤","evidence":"对应的剧本原文依据","aliases":["华子"],"states":[{"key":"rain-soaked","title":"淋湿雨衣","inheritsFrom":"base","excerpt":"对应的状态原文片段"}]}],"unresolved":[]}。
 
 - 一个身份只对应一项 \`assets\`。沿用清单中已有资产时填写其准确的 \`refKey\`（如 \`char_lihua\`）；新身份自行取唯一本地临时 \`ref\`，不要推测新资产的正式 ID 或最终引用键，正式引用键由 Host 在确认写入时分配。
-- \`assetType\` 必须是 \`"character"\`、\`"scene"\` 或 \`"prop"\`。名称与 \`aliases\` 必须有原文依据；先复用已有身份，身份模糊时记录在 \`unresolved\`，不要猜测合并。
+- \`assetType\` 必须是 \`"character"\`、\`"scene"\` 或 \`"prop"\`。名称与 \`aliases\` 必须有原文依据；先复用已有身份，身份模糊时记录在 \`unresolved\`，不要猜测合并。与清单同名但年龄、职业、外貌等明显是另一个人时，不要沿用其 \`refKey\`，用新的临时 \`ref\` 和原名输出，由用户确认是不是同一个。
 - \`description\` 写资产的稳定身份事实与默认外观。每项新增或更新的资产都必须提供 \`evidence\`（或状态中的 \`excerpt\`）引用剧本原文依据。
 - 原文出场但未发生变化的已有资产可以省略，或原样保留既有名称、描述与状态标题；只有真正的新增或变更才会生成待确认项。
 - \`states\` 只写需要持续复用的外观变体（换装、年龄时期、持续伤势、破损、场景状况）；机位、瞬时表情与重复出场不新建状态。非默认状态可通过 \`inheritsFrom\` 指向同一资产的已有状态 key（或 \`"base"\`），不得修改已有状态的继承关系或形成环。

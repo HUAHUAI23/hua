@@ -811,6 +811,22 @@ describe('image draft rail', () => {
     expect(other.view.getByRole('alert').textContent).toContain('boom (gateway/internal)')
   })
 
+  it.each(['page', 'editor', 'picker'])('reports files refused while the session is unavailable via %s', (source) => {
+    const addFiles = vi.fn(() => null)
+    const { view, textarea, shell } = bench({ inert: true, addFiles })
+    const file = new File(['note'], 'note.txt')
+    if (source === 'picker') {
+      expect(shell.canPickFiles()).toBe(false)
+      fireEvent.change(view.container.querySelector<HTMLInputElement>('input[type=file]')!, { target: { files: [file] } })
+    } else {
+      fireEvent.paste(source === 'page' ? document.body : textarea, { clipboardData: {
+        items: [{ kind: 'file', getAsFile: () => file }], getData: () => '',
+      } })
+    }
+    expect(addFiles).not.toHaveBeenCalled()
+    expect(view.getByRole('alert').textContent).toContain(zh['attachment.dropBlocked'])
+  })
+
   it('marks the attachment slot unavailable while the composer is locked', () => {
     const result = bench({ addFiles: vi.fn(() => null), inert: true })
     expect(attachmentOwner(result.slotCalls).canAcceptDrop).toBe(false)

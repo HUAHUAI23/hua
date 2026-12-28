@@ -75,6 +75,8 @@ export interface StoryAssetsActions {
   readonly getAsset?: (id: AssetId) => Promise<AssetDetail>
   /** Create or update an asset (and optionally merge variants) in a scope. */
   readonly upsertAsset: (scope: AssetScope, input: AssetInput) => Promise<AssetView>
+  /** Copy an asset with its states, images and voices into another scope under the given name. */
+  readonly copyAsset?: (id: AssetId, scope: AssetScope, name: string) => Promise<AssetView>
   /** Create or update a single variant on Host while preserving the asset's current metadata (such as name). */
   readonly saveVariant?: (request: SaveAssetVariantRequest) => Promise<AssetView>
   /** Soft-delete an asset and its children. */
@@ -201,6 +203,36 @@ export function useStoryAssetDetailQuery(actions: StoryAssetsActions, assetId: A
       return actions.getAsset(assetId)
     },
     enabled: assetId !== null && actions.getAsset !== undefined,
+  })
+}
+
+/** Variables for {@link useCopyStoryAssetMutation}. */
+export interface CopyStoryAssetVariables {
+  /** Asset to copy. */
+  readonly id: AssetId
+  /** Destination scope. */
+  readonly scope: AssetScope
+  /** Name of the copy. */
+  readonly name: string
+}
+
+/**
+ * Mutation hook for copying an asset into another scope.
+ * @param actions - Injected remote actions.
+ * @returns TanStack Query mutation handle.
+ */
+export function useCopyStoryAssetMutation(actions: StoryAssetsActions) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ id, scope, name }: CopyStoryAssetVariables) => {
+      if (!actions.copyAsset) throw new Error('HUA_ASSET_STORAGE_FAILED')
+      return actions.copyAsset(id, scope, name)
+    },
+    onSuccess: ({ id, scope }) => {
+      const change: StoryAssetsChange = { kind: 'upsert', scope, assetId: id }
+      invalidateStoryAssetsChange(queryClient, change)
+      actions.emitChanged?.(change)
+    },
   })
 }
 

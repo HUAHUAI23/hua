@@ -234,7 +234,7 @@ export function createStoryAssets(
       result = database.transaction(operation)
     } catch (error) {
       if (error instanceof AssetError) throw error
-      if (error instanceof MediaError && ['upsert', 'addImage', 'changeVoice', 'changeVideo'].includes(method)) {
+      if (error instanceof MediaError && ['upsert', 'copy', 'addImage', 'changeVoice', 'changeVideo'].includes(method)) {
         throw new AssetError('HUA_ASSET_MEDIA_INVALID', { cause: error })
       }
       throw new AssetError('HUA_ASSET_STORAGE_FAILED', { cause: error })
@@ -337,6 +337,49 @@ export function createStoryAssets(
     return next
   }
 
+  function insertImage(session: SqliteSession, scope: AssetScope, input: Omit<AssetImage, 'id' | 'refKey'>, origin?: 'upload'): AssetImage {
+    const image: AssetImage = { ...input, id: newAssetImageId(), refKey: allocate('img', '', liveRefs(session, scope)) }
+    requireKey('img', image.refKey)
+    session.writeSyncable('story_asset_images', {
+      id: image.id, ...scopeFields(scope), ref_key: image.refKey, asset_id: image.assetId,
+      variant_id: image.variantId, media_id: image.mediaId, caption: image.caption, is_primary: Number(image.isPrimary),
+    })
+    media.ref(image.mediaId, owner('story_asset_image', image.id, origin ?? 'original'), session)
+    return image
+  }
+
+  function copyAsset(session: SqliteSession, source: AssetDetail, scope: AssetScope, name: string, origin: TaskInitiator): AssetView {
+    const { type, description, voices, voiceMediaId } = source
+    const copy = insertAsset(session, scope, { type, name, description, createOnly: true }, origin)
+    let variants = assetDetail(session, liveAsset(session, copy.id)).variants
+    const ids = new Map([[source.defaultVariantId, copy.defaultVariantId]])
+    const pending = source.variants.filter(item => item.id !== source.defaultVariantId)
+    while (pending.length) {
+      const index = pending.findIndex(item => !item.inheritsFromVariantId || ids.has(item.inheritsFromVariantId))
+      const [next] = pending.splice(index, 1)
+      if (index < 0 || !next) throw new AssetError('HUA_ASSET_STORAGE_FAILED')
+      const parent = next.inheritsFromVariantId && ids.get(next.inheritsFromVariantId)
+      variants = mergeVariants(session, scope, copy, variants, [{
+        stateKey: next.stateKey, title: next.title, ...(parent && { inheritsFromVariantId: parent }),
+      }])
+      const created = variants.find(item => item.stateKey === next.stateKey)
+      if (!created) throw new AssetError('HUA_ASSET_STORAGE_FAILED')
+      ids.set(next.id, created.id)
+    }
+    for (const { variantId, mediaId, caption, isPrimary } of source.images) {
+      const target = ids.get(variantId)
+      if (!target) throw new AssetError('HUA_ASSET_STORAGE_FAILED')
+      insertImage(session, scope, { assetId: copy.id, variantId: target, mediaId, caption, isPrimary })
+    }
+    const videos = source.videos.map(item => bindVideo(session, copy.id, item.mediaId))
+    syncVoices(session, copy.id, [], voices)
+    session.writeSyncable('story_assets', {
+      id: copy.id, videos_json: JSON.stringify(videos),
+      voice_media_id: voiceMediaId, other_voices_json: JSON.stringify(voices.slice(1)),
+    })
+    return { ...copy, voiceMediaId, videoCount: videos.length }
+  }
+
   function get(id: AssetId): AssetDetail {
     return database.read(session => assetDetail(session, liveAsset(session, id)))
   }
@@ -353,6 +396,13 @@ export function createStoryAssets(
       return write('upsert', session => {
         const view = insertAsset(session, scope, input, origin)
         return { value: view, change: { kind: 'upsert', scope: view.scope, assetId: view.id } }
+      })
+    },
+    copy(id, scope, { name }, origin) {
+      return write('copy', session => {
+        const source = assetDetail(session, liveAsset(session, id))
+        const value = copyAsset(session, source, scope, name ?? source.name, origin)
+        return { value, change: { kind: 'upsert', scope: value.scope, assetId: value.id } }
       })
     },
     changeVideo(id, { mediaId, action }) {
@@ -434,20 +484,10 @@ export function createStoryAssets(
           }
           return { value: prior }
         }
-        const taken = liveRefs(session, asset.scope)
-        const image: AssetImage = {
-          id: newAssetImageId(), assetId: asset.id, variantId, mediaId,
-          refKey: allocate('img', '', taken), caption: opts.caption ?? null,
-          isPrimary: opts.isPrimary === true || !row(session,
-            'SELECT id FROM story_asset_images WHERE variant_id=? AND is_primary=1 AND deleted_at IS NULL', [variantId]),
-        }
-        requireKey('img', image.refKey)
-        if (image.isPrimary) clearPrimary(session, variantId)
-        session.writeSyncable('story_asset_images', {
-          id: image.id, ...scopeFields(asset.scope), ref_key: image.refKey, asset_id: asset.id,
-          variant_id: variantId, media_id: mediaId, caption: image.caption, is_primary: Number(image.isPrimary),
-        })
-        media.ref(mediaId, owner('story_asset_image', image.id, origin ?? 'original'), session)
+        const isPrimary = opts.isPrimary === true || !row(session,
+          'SELECT id FROM story_asset_images WHERE variant_id=? AND is_primary=1 AND deleted_at IS NULL', [variantId])
+        if (isPrimary) clearPrimary(session, variantId)
+        const image = insertImage(session, asset.scope, { assetId: asset.id, variantId, mediaId, caption: opts.caption ?? null, isPrimary }, origin)
         return { value: image, change }
       })
     },

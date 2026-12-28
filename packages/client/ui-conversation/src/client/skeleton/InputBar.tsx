@@ -249,9 +249,13 @@ export const InputBar = memo(function InputBar({
   // client-side size or count limit and upload as soon as they are picked.
   // The host enforces the same image limits at submit for callers that bypass
   // this composer.
+  const canAcceptDrop = !uploadDenied && (subagent === null || continuable) && !locked && !machineBusy && addFiles !== undefined
   const intakeFiles = useCallback((files: readonly File[], directories?: ReadonlySet<File>): void => {
-    if (uploadDenied || locked || machineBusy || (subagent !== null && !continuable)
-      || addFiles === undefined || files.length === 0) return
+    if (files.length === 0) return
+    if (!canAcceptDrop) {
+      showToast(t('attachment.dropBlocked'))
+      return
+    }
     const rejected = ((): string | null => {
       // Child prompts support images, but not generic file receipts or the
       // Desktop path-reference fallback. Refuse mixed batches before intake.
@@ -277,9 +281,7 @@ export const InputBar = memo(function InputBar({
       return addFiles(files, directories)
     })()
     if (rejected !== null) showToast(rejected)
-  }, [uploadDenied, locked, machineBusy, subagent, continuable, addFiles, attachments, imageLimits, showToast, t])
-
-  const canAcceptDrop = !uploadDenied && (subagent === null || continuable) && !locked && !machineBusy && addFiles !== undefined
+  }, [canAcceptDrop, continuable, addFiles, attachments, imageLimits, showToast, t])
 
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const onPickFiles = (e: ChangeEvent<HTMLInputElement>): void => {
@@ -322,7 +324,8 @@ export const InputBar = memo(function InputBar({
     // The card is an unconditional descendant attached before this effect.
     card: cardRef.current as HTMLDivElement,
     occurrence,
-    accepts: () => gate.current.canAcceptDrop,
+    // The main composer also handles rejected page pastes so the user sees why no file was added.
+    accepts: () => occurrence === 'main' || gate.current.canAcceptDrop,
     add: (files, directories) => { gate.current.intakeFiles(files, directories) },
   }), [registerFileIntake, occurrence])
 

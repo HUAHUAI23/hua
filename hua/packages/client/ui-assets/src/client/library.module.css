@@ -131,6 +131,14 @@
 .story { display: block; }
 .story:disabled { cursor: default; }
 
+.copy {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+
 .card .frame, .grid > .frame {
   position: relative;
   display: grid;
