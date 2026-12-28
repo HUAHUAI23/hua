@@ -2,7 +2,6 @@
 
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { FreeChatBinding, PresetSelection } from '@hua/free-chat/types'
-import type { Collection, CollectionId, ImportRequest, ImportResult } from '@hua/knowledge/types'
 import type {
   PromptPreset,
   PromptPresetId,
@@ -19,18 +18,10 @@ export type FreeChatTranslator = (
 
 /** Async Host service bridge consumed by free-chat toolbar and modal components. */
 export interface FreeChatToolbarActions {
-  /** Read the current session's knowledge base and prompt preset binding. */
+  /** Read the current session's prompt preset binding. */
   readonly getBinding: (sessionId: SessionId) => Promise<FreeChatBinding>
-  /** Bind or clear the active knowledge collection for a session. */
-  readonly setCollection: (sessionId: SessionId, collectionId: CollectionId | null) => Promise<FreeChatBinding>
   /** Apply or clear a prompt preset for a session. */
   readonly setPreset: (sessionId: SessionId, selection: PresetSelection | null) => Promise<FreeChatBinding>
-  /** List all active local knowledge collections. */
-  readonly listCollections: () => Promise<readonly Collection[]>
-  /** Create (or return existing) local knowledge collection by name. */
-  readonly createCollection: (name: string) => Promise<Collection>
-  /** Import one plain-text or Markdown entry into a collection. */
-  readonly importEntry: (request: ImportRequest) => Promise<ImportResult>
   /** List all built-in and custom prompt presets. */
   readonly listPresets: () => Promise<readonly PromptPreset[]>
   /** Create a new custom prompt preset. */

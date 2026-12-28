@@ -1937,6 +1937,9 @@ importers:
       '@deepseek-ai/dsh-typert-protocol':
         specifier: workspace:^
         version: link:../../../../packages/typert/protocol
+      '@deepseek-ai/dsh-working-directory':
+        specifier: workspace:^
+        version: link:../../../../packages/session/working-directory
       '@deepseek-ai/schemastery':
         specifier: link:../../../../vendor/schemastery
         version: link:../../../../vendor/schemastery
@@ -1965,27 +1968,21 @@ importers:
 
   hua/packages/agent/knowledge:
     dependencies:
+      '@deepseek-ai/dsh-api-workspace-controller':
+        specifier: workspace:^
+        version: link:../../../../packages/api/workspace-controller
       '@deepseek-ai/dsh-brand':
         specifier: workspace:*
         version: link:../../../../packages/util/brand
       '@deepseek-ai/dsh-error':
         specifier: workspace:^
         version: link:../../../../packages/util/error
-      '@deepseek-ai/dsh-typert-protocol':
-        specifier: workspace:^
-        version: link:../../../../packages/typert/protocol
       '@deepseek-ai/schemastery':
         specifier: link:../../../../vendor/schemastery
         version: link:../../../../vendor/schemastery
       '@hua/db':
         specifier: workspace:^
         version: link:../../foundation/db
-      '@hua/ids':
-        specifier: workspace:~
-        version: link:../../foundation/ids
-      zod:
-        specifier: 4.6.6
-        version: 4.6.6
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
@@ -2667,9 +2664,6 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
-      '@hua/knowledge':
-        specifier: workspace:~
-        version: link:../knowledge
       '@hua/prompt-presets':
         specifier: workspace:~
         version: link:../prompt-presets
@@ -2704,6 +2698,9 @@ importers:
       '@hua/db':
         specifier: workspace:~
         version: link:../../foundation/db
+      '@hua/knowledge':
+        specifier: workspace:~
+        version: link:../knowledge
 
   hua/packages/agent/tool-flows:
     dependencies:
@@ -3760,9 +3757,6 @@ importers:
       '@hua/free-chat':
         specifier: workspace:~
         version: link:../../agent/free-chat
-      '@hua/knowledge':
-        specifier: workspace:~
-        version: link:../../agent/knowledge
       '@hua/prompt-presets':
         specifier: workspace:~
         version: link:../../agent/prompt-presets

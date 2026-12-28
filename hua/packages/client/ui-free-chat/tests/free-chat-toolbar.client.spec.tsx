@@ -3,7 +3,6 @@ import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { FreeChatBinding } from '@hua/free-chat/types'
-import type { Collection, CollectionId, EntryId } from '@hua/knowledge/types'
 import type { PromptPreset, PromptPresetId } from '@hua/prompt-presets/types'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -24,14 +23,7 @@ afterEach(() => {
 })
 
 const sid = (value: string): SessionId => brandString<SessionId>(value)
-const cid = (value: string): CollectionId => brandString<CollectionId>(value)
-const eid = (value: string): EntryId => brandString<EntryId>(value)
 const pid = (value: string): PromptPresetId => brandString<PromptPresetId>(value)
-
-const sampleCollections: readonly Collection[] = [
-  { id: cid('01950000-0000-7000-8000-000000000001'), name: '世界观设定' },
-  { id: cid('01950000-0000-7000-8000-000000000002'), name: '人物资料库' },
-]
 
 const samplePresets: readonly PromptPreset[] = [
   {
@@ -53,16 +45,11 @@ const samplePresets: readonly PromptPreset[] = [
 ]
 
 const translateZh: FreeChatTranslator = (key, params) => formatMessage(zh[key], params)
-const translateEn: FreeChatTranslator = (key, params) => formatMessage(en[key], params)
 
 function createActions(overrides: Partial<FreeChatToolbarActions> = {}): FreeChatToolbarActions {
   let binding: FreeChatBinding = { collectionId: null, preset: null }
   return {
     getBinding: vi.fn<FreeChatToolbarActions['getBinding']>(async () => binding),
-    setCollection: vi.fn<FreeChatToolbarActions['setCollection']>(async (_sessionId, collectionId) => {
-      binding = { ...binding, collectionId }
-      return binding
-    }),
     setPreset: vi.fn<FreeChatToolbarActions['setPreset']>(async (_sessionId, selection) => {
       binding = {
         ...binding,
@@ -70,15 +57,6 @@ function createActions(overrides: Partial<FreeChatToolbarActions> = {}): FreeCha
       }
       return binding
     }),
-    listCollections: vi.fn<FreeChatToolbarActions['listCollections']>(async () => sampleCollections),
-    createCollection: vi.fn<FreeChatToolbarActions['createCollection']>(async name => ({
-      id: cid('01950000-0000-7000-8000-000000000099'),
-      name,
-    })),
-    importEntry: vi.fn<FreeChatToolbarActions['importEntry']>(async () => ({
-      entryId: eid('01950000-0000-7000-8000-000000000201'),
-      status: 'created' as const,
-    })),
     listPresets: vi.fn<FreeChatToolbarActions['listPresets']>(async () => samplePresets),
     createPreset: vi.fn<FreeChatToolbarActions['createPreset']>(async input => ({
       id: pid('01950000-0000-7000-8000-000000000199'),
@@ -101,82 +79,6 @@ function createActions(overrides: Partial<FreeChatToolbarActions> = {}): FreeCha
 }
 
 describe('FreeChatToolbar', () => {
-  it('renders loading, error with retry, and empty states for knowledge picker', async () => {
-    let resolveList!: (items: readonly Collection[]) => void
-    const listCollections = vi.fn()
-      .mockImplementationOnce(() => new Promise<readonly Collection[]>(resolve => { resolveList = resolve }))
-      .mockRejectedValueOnce(new Error('sqlite busy'))
-      .mockResolvedValueOnce([])
-
-    const actions = createActions({ listCollections })
-    render(<FreeChatToolbar sessionId={sid('s-1')} actions={actions} t={translateEn} />)
-
-    fireEvent.click(screen.getByRole('button', { name: en.knowledgeButtonAria }))
-    expect(screen.getByRole('status').textContent).toContain(en.knowledgeLoading)
-
-    resolveList([])
-    expect(await screen.findByText(en.knowledgeEmptyTitle)).toBeTruthy()
-
-    // Trigger retry through a fresh mount that errors first
-    cleanup()
-    const errorActions = createActions({
-      listCollections: vi.fn()
-        .mockRejectedValueOnce(new Error('host offline'))
-        .mockResolvedValueOnce(sampleCollections),
-    })
-    render(<FreeChatToolbar sessionId={sid('s-2')} actions={errorActions} t={translateEn} />)
-    fireEvent.click(screen.getByRole('button', { name: en.knowledgeButtonAria }))
-
-    const alert = await screen.findByRole('alert')
-    expect(alert.textContent).toContain('host offline')
-
-    fireEvent.click(screen.getByRole('button', { name: en.retry }))
-    expect(await screen.findByText('世界观设定')).toBeTruthy()
-  })
-
-  it('binds/unbinds knowledge collections, creates a collection, and quick-imports text', async () => {
-    const actions = createActions()
-    render(<FreeChatToolbar sessionId={sid('s-kb')} actions={actions} t={translateZh} />)
-
-    fireEvent.click(screen.getByRole('button', { name: zh.knowledgeButtonAria }))
-    const option = await screen.findByRole('option', { name: '世界观设定' })
-    fireEvent.click(option)
-
-    await waitFor(() => {
-      expect(actions.setCollection).toHaveBeenCalledWith(sid('s-kb'), sampleCollections[0]!.id)
-    })
-    expect(screen.getByRole('button', { name: formatMessage(zh.knowledgeActiveAria, { name: '世界观设定' }) })).toBeTruthy()
-
-    // Reopen and create a new collection
-    fireEvent.click(screen.getByRole('button', { name: formatMessage(zh.knowledgeActiveAria, { name: '世界观设定' }) }))
-    fireEvent.click(screen.getByRole('button', { name: `+ ${zh.knowledgeCreateToggle}` }))
-    fireEvent.change(screen.getByPlaceholderText(zh.knowledgeCreatePlaceholder), { target: { value: '道具清单' } })
-    fireEvent.click(screen.getByRole('button', { name: zh.knowledgeCreateSubmit }))
-
-    expect(await screen.findByRole('option', { name: '道具清单' })).toBeTruthy()
-
-    // Switch to quick import view and import a Markdown note
-    fireEvent.click(screen.getByRole('button', { name: zh.knowledgeImportToggle }))
-    fireEvent.change(screen.getByLabelText(zh.knowledgeImportNameLabel), { target: { value: '第一章设定' } })
-    fireEvent.change(screen.getByLabelText(zh.knowledgeImportBodyLabel), { target: { value: '主角是一名独立导演。' } })
-    fireEvent.click(screen.getByRole('button', { name: zh.knowledgeImportSubmit }))
-
-    expect(await screen.findByText(zh.knowledgeImportCreated)).toBeTruthy()
-    expect(actions.importEntry).toHaveBeenCalledWith({
-      collectionId: cid('01950000-0000-7000-8000-000000000099'),
-      kind: 'text',
-      name: '第一章设定',
-      text: '主角是一名独立导演。',
-    })
-
-    // Return to list and unbind
-    fireEvent.click(screen.getByRole('button', { name: zh.knowledgeImportBack }))
-    fireEvent.click(screen.getByRole('option', { name: new RegExp(zh.knowledgeNoneOption) }))
-    await waitFor(() => {
-      expect(actions.setCollection).toHaveBeenCalledWith(sid('s-kb'), null)
-    })
-  })
-
   it('applies variable-free preset in one click and prompts for variables on parameterized presets', async () => {
     const actions = createActions()
     render(<FreeChatToolbar sessionId={sid('s-preset')} actions={actions} t={translateZh} />)
@@ -286,7 +188,7 @@ describe('FreeChatToolbar', () => {
     const actions = createActions({
       getBinding: vi.fn(async sessionId => (
         sessionId === sid('s-b')
-          ? { collectionId: sampleCollections[1]!.id, preset: null }
+          ? { collectionId: null, preset: { id: samplePresets[1]!.id, text: '示例' } }
           : { collectionId: null, preset: null }
       )),
     })
@@ -297,7 +199,7 @@ describe('FreeChatToolbar', () => {
     })
 
     rerender(<FreeChatToolbar sessionId={sid('s-b')} actions={actions} t={translateZh} />)
-    expect(await screen.findByRole('button', { name: formatMessage(zh.knowledgeActiveAria, { name: '人物资料库' }) })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: formatMessage(zh.presetActiveAria, { name: '快节奏剪辑指令' }) })).toBeTruthy()
   })
 })
 
@@ -305,9 +207,8 @@ describe('ui-free-chat plugin apply', () => {
   it('mounts remotes, registers locales and conversation.input.left slot, and disposes cleanly', async () => {
     const ctx = new Context()
     const disposeFreeChat = vi.fn(async () => {})
-    const disposeKnowledge = vi.fn(async () => {})
     const disposePresets = vi.fn(async () => {})
-    const mountResults = [disposeFreeChat, disposeKnowledge, disposePresets]
+    const mountResults = [disposeFreeChat, disposePresets]
     const $mount = vi.fn(async () => mountResults.shift()!)
 
     const registerLocale = vi.fn(() => () => {})
@@ -319,13 +220,7 @@ describe('ui-free-chat plugin apply', () => {
       $mount,
       freeChat: {
         getBinding: vi.fn(async () => ({ ok: true as const, value: { collectionId: null, preset: null } })),
-        setCollection: vi.fn(async () => ({ ok: true as const, value: { collectionId: null, preset: null } })),
         setPreset: vi.fn(async () => ({ ok: true as const, value: { collectionId: null, preset: null } })),
-      },
-      knowledge: {
-        listCollections: vi.fn(async () => ({ ok: true as const, value: [] })),
-        createCollection: vi.fn(async () => ({ ok: true as const, value: sampleCollections[0]! })),
-        importEntry: vi.fn(async () => ({ ok: true as const, value: { entryId: eid('e1'), status: 'created' } })),
       },
       promptPresets: {
         list: vi.fn(async () => ({ ok: true as const, value: [] })),
@@ -335,19 +230,18 @@ describe('ui-free-chat plugin apply', () => {
       },
     }
 
-    for (const key of ['remote', 'remote.freeChat', 'remote.knowledge', 'remote.promptPresets', 'locale', 'slots']) {
+    for (const key of ['remote', 'remote.freeChat', 'remote.promptPresets', 'locale', 'slots']) {
       ctx.provide(key)
     }
     ctx.set('remote', fakeRemote as never)
     ctx.set('remote.freeChat', fakeRemote.freeChat as never)
-    ctx.set('remote.knowledge', fakeRemote.knowledge as never)
     ctx.set('remote.promptPresets', fakeRemote.promptPresets as never)
     ctx.set('locale', { register: registerLocale, bind: bindLocale } as never)
     ctx.set('slots', { inject: injectSlot, register: registerSlot } as never)
 
     const cleanupPlugin = await apply(ctx)
 
-    expect($mount).toHaveBeenCalledTimes(3)
+    expect($mount).toHaveBeenCalledTimes(2)
     expect(registerLocale).toHaveBeenCalledWith('hua.freeChat', { en, zh })
     expect(injectSlot).toHaveBeenCalledWith('conversation.input.left', expect.any(Function))
     expect(registerSlot).toHaveBeenCalledWith(
@@ -360,22 +254,21 @@ describe('ui-free-chat plugin apply', () => {
 
     await cleanupPlugin()
     expect(disposeFreeChat).toHaveBeenCalledTimes(1)
-    expect(disposeKnowledge).toHaveBeenCalledTimes(1)
     expect(disposePresets).toHaveBeenCalledTimes(1)
     await ctx.fiber.dispose()
   })
 })
 
 describe('FreeChatToolbar responsive collapse', () => {
-  it('resolves full, icon-only, and more density from composer width and budget', () => {
+  it('resolves full and icon-only density from composer width and budget', () => {
     expect(resolveToolbarDensity(0, 0, 0)).toBe('full')
     expect(resolveToolbarDensity(600, 300, 168)).toBe('full')
     expect(resolveToolbarDensity(600, 120, 168)).toBe('icon')
     expect(resolveToolbarDensity(288, 96, 168)).toBe('icon')
-    expect(resolveToolbarDensity(288, 59, 168)).toBe('more')
+    expect(resolveToolbarDensity(288, 59, 168)).toBe('icon')
   })
 
-  it('collapses into the More menu when available width is too narrow for two icons and supports Escape', async () => {
+  it('opens the preset picker directly in a narrow composer and supports Escape', async () => {
     const originalResizeObserver = globalThis.ResizeObserver
     const ResizeObserverStub: typeof ResizeObserver = class {
       observe() {}
@@ -404,27 +297,13 @@ describe('FreeChatToolbar responsive collapse', () => {
         </div>,
       )
 
-      const moreBtn = await screen.findByRole('button', { name: zh.moreButtonAria })
-      expect(moreBtn.getAttribute('aria-expanded')).toBe('false')
-      expect(screen.queryByRole('button', { name: zh.knowledgeButtonAria })).toBeNull()
-
-      fireEvent.click(moreBtn)
-      expect(moreBtn.getAttribute('aria-expanded')).toBe('true')
-      const menu = screen.getByRole('menu', { name: zh.morePopoverTitle })
-      const knowledgeItem = () => within(screen.getByRole('menu', { name: zh.morePopoverTitle }))
-        .getByRole('menuitem', { name: zh.knowledgeButton })
-      expect(document.activeElement).toBe(within(menu).getByRole('menuitem', { name: zh.knowledgeButton }))
-      fireEvent.click(knowledgeItem())
-      expect(await screen.findByText(zh.knowledgePopoverTitle)).toBeTruthy()
-      const back = screen.getByRole('button', { name: new RegExp(zh.moreBack) })
-      expect(document.activeElement).toBe(back)
-
-      fireEvent.click(back)
-      expect(document.activeElement).toBe(knowledgeItem())
-
+      const presetBtn = await screen.findByRole('button', { name: zh.presetButtonAria })
+      expect(presetBtn.getAttribute('aria-expanded')).toBe('false')
+      fireEvent.click(presetBtn)
+      expect(await screen.findByRole('dialog')).toBeTruthy()
       fireEvent.keyDown(document, { key: 'Escape' })
       expect(screen.queryByRole('dialog')).toBeNull()
-      expect(document.activeElement).toBe(moreBtn)
+      expect(document.activeElement).toBe(presetBtn)
     } finally {
       rectSpy.mockRestore()
       globalThis.ResizeObserver = originalResizeObserver

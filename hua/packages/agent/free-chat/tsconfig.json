@@ -13,6 +13,7 @@
     { "path": "../../../../packages/session/session-projection" },
     { "path": "../../../../packages/llm/llm" },
     { "path": "../../../../packages/llm/token-meter" },
+    { "path": "../../../../packages/session/working-directory" },
     { "path": "../knowledge" },
     { "path": "../prompt-presets" }
   ]

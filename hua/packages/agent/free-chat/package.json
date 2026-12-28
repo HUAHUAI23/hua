@@ -34,6 +34,7 @@
     "@deepseek-ai/dsh-session-projection": "workspace:^",
     "@deepseek-ai/dsh-token-meter": "workspace:^",
     "@deepseek-ai/dsh-typert-protocol": "workspace:^",
+    "@deepseek-ai/dsh-working-directory": "workspace:^",
     "@deepseek-ai/schemastery": "workspace:~",
     "@hua/knowledge": "workspace:~",
     "@hua/prompt-presets": "workspace:~",

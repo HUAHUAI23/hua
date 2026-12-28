@@ -1,4 +1,4 @@
-/** Client plugin registering the free-chat knowledge base and prompt preset toolbar controls. */
+/** Client plugin registering the free-chat prompt preset control. */
 
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
@@ -7,7 +7,6 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import freeChatRemote from '@hua/free-chat/remote'
-import knowledgeRemote from '@hua/knowledge/remote'
 import promptPresetsRemote from '@hua/prompt-presets/remote'
 import { FreeChatToolbar } from './FreeChatToolbar.tsx'
 import { en, formatMessage, zh, type FreeChatLocaleKey } from './locales.ts'
@@ -17,17 +16,10 @@ export {
   FreeChatToolbar,
   resolveToolbarDensity,
   TOOLBAR_FULL_FALLBACK_WIDTH,
-  TOOLBAR_ICON_MIN_WIDTH,
   TOOLBAR_ICON_ROW_MAX_WIDTH,
   type FreeChatToolbarDensity,
   type FreeChatToolbarProps,
 } from './FreeChatToolbar.tsx'
-export {
-  KnowledgePicker,
-  KnowledgePopoverContent,
-  type KnowledgePickerProps,
-  type KnowledgePopoverContentProps,
-} from './KnowledgePicker.tsx'
 export {
   PresetManagerModal,
   type PresetManagerModalProps,
@@ -43,13 +35,9 @@ export {
   buildPresetVariableValues,
   errorMessage,
   extractTemplateVariables,
-  filterCollections,
   groupPresetsByCategory,
-  validateCollectionName,
-  validateImportForm,
   validatePresetForm,
   type PresetCategoryGroup,
-  type QuickImportFormValues,
   type TemplateVariableParseResult,
 } from './domain.ts'
 export { en, formatMessage, zh, type FreeChatLocaleKey } from './locales.ts'
@@ -77,27 +65,21 @@ function unwrap<T>(result: RemoteResult<T>): T {
 }
 
 /**
- * Mount the free-chat, knowledge, and prompt-preset remotes and register the composer toolbar controls.
+ * Mount the free-chat and prompt-preset remotes and register the composer toolbar controls.
  * @param ctx - Client Cordis context.
  * @returns Cleanup releasing mounted remote descriptors.
  */
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const disposeFreeChat = await ctx.remote.$mount(freeChatRemote)
   try {
-    const disposeKnowledge = await ctx.remote.$mount(knowledgeRemote)
+    const disposePresets = await ctx.remote.$mount(promptPresetsRemote)
     try {
-      const disposePresets = await ctx.remote.$mount(promptPresetsRemote)
-      try {
-        ctx.inject(['remote.freeChat', 'remote.knowledge', 'remote.promptPresets'], register)
-        return async () => {
-          await Promise.all([disposeFreeChat(), disposeKnowledge(), disposePresets()])
-        }
-      } catch (error) {
-        await disposePresets()
-        throw error
+      ctx.inject(['remote.freeChat', 'remote.promptPresets'], register)
+      return async () => {
+        await Promise.all([disposeFreeChat(), disposePresets()])
       }
     } catch (error) {
-      await disposeKnowledge()
+      await disposePresets()
       throw error
     }
   } catch (error) {
@@ -113,11 +95,7 @@ function register(ctx: Context): void {
 
   const actions: FreeChatToolbarActions = {
     getBinding: sessionId => ctx.remote.freeChat.getBinding(sessionId).then(unwrap),
-    setCollection: (sessionId, collectionId) => ctx.remote.freeChat.setCollection(sessionId, collectionId).then(unwrap),
     setPreset: (sessionId, selection) => ctx.remote.freeChat.setPreset(sessionId, selection).then(unwrap),
-    listCollections: () => ctx.remote.knowledge.listCollections().then(unwrap),
-    createCollection: name => ctx.remote.knowledge.createCollection(name).then(unwrap),
-    importEntry: request => ctx.remote.knowledge.importEntry(request).then(unwrap),
     listPresets: () => ctx.remote.promptPresets.list(undefined).then(unwrap),
     createPreset: input => ctx.remote.promptPresets.create(input).then(unwrap),
     updatePreset: (id, patch) => ctx.remote.promptPresets.update(id, patch).then(unwrap),
