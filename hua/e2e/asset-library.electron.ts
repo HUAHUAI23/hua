@@ -130,7 +130,7 @@ test('批量添加后查看使用位置、引用到草稿，从库中删除仍�
     await select()
     await library.getByRole('button', { name: 'Delete' }).click()
     const confirmation = page.getByRole('dialog', { name: 'Delete 2 from assets?' })
-    await expect(confirmation).toContainText('Untitled canvas')
+    await expect(confirmation.getByText('Untitled canvas 1 · Default workspace', { exact: true })).toHaveCount(2)
     await confirmation.getByRole('button', { name: 'Cancel' }).click()
     await expect(library.getByRole('listitem')).toHaveCount(2)
     await library.getByRole('button', { name: 'Delete' }).click()

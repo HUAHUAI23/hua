@@ -70,7 +70,11 @@ export function LibraryControls({ items, detail, library, destinations, t, close
   const uses = usage.data ?? []
   const source = destinations.find(entry => entry.value === item?.sourceCanvasId)
   const location = uses.find(use => use.canvasId === item?.sourceCanvasId) ?? uses[0]
+  const labels = new Map(destinations.map(({ value, label }) => [value, label]))
   const byMedia = Map.groupBy(uses, use => use.mediaId)
+  function usedCanvases(id: LibraryMedia['id']) {
+    return new Map((byMedia.get(id) ?? []).map(use => [use.canvasId, labels.get(use.canvasId) ?? use.canvasTitle]))
+  }
   const date = new Date(item?.createdAt ?? 0)
   const request = useCallback((entry: LibraryMedia) => ({ id: entry.id, title: mediaTitle(entry, t) }), [t])
   const run = useCallback(async (operation: () => Promise<void>) => {
@@ -153,8 +157,7 @@ export function LibraryControls({ items, detail, library, destinations, t, close
       {uses.length > 0 && <strong>{t('mediaUsed')}</strong>}
       {items.map(entry => <div key={entry.id}>
         <strong>{mediaTitle(entry, t)}</strong>
-        {byMedia.get(entry.id)?.map(use =>
-          <div key={use.canvasId + use.nodeId}>{use.canvasTitle} · {use.canvasId.slice(-6)} → {use.nodeTitle} · {use.nodeId.slice(-6)}</div>)}
+        {Array.from(usedCanvases(entry.id), ([id, label]) => <div key={id}>{label}</div>)}
       </div>)}
       {status}
     </div>
@@ -188,13 +191,13 @@ export function LibraryControls({ items, detail, library, destinations, t, close
           <strong>{title}</strong>
           <span>{t(item.kind)} · {t(item.source)} · {item.mime}</span>
           <dl>
-            <dt>{t('sourceCanvas')}</dt><dd>{source?.label ?? item.sourceCanvasId ?? t('noMetadata')}</dd>
+            <dt>{t('sourceCanvas')}</dt><dd>{source?.label ?? t('noMetadata')}</dd>
             <dt>{t('mediaTime')}</dt><dd>{date.toLocaleDateString() + ' ' + date.toLocaleTimeString(undefined, { hour12: false })}</dd>
             <dt>{t('mediaModel')}</dt><dd>{item.model || t('noMetadata')}</dd>
             <dt>{t('mediaPrompt')}</dt><dd>{item.prompt || t('noMetadata')}</dd>
           </dl>
           {checkError}
-          <Button disabled={(!location && !source) || busy || usage.isPending} title={location?.canvasTitle ?? source?.label} onClick={view}>{t('viewCanvas')}</Button>
+          <Button disabled={(!location && !source) || busy || usage.isPending} title={location ? labels.get(location.canvasId) ?? location.canvasTitle : source?.label} onClick={view}>{t('viewCanvas')}</Button>
           {!confirm && status}
         </div>
       </div>

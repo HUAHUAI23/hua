@@ -32,6 +32,23 @@ function day(time: number) {
   return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(part => String(part).padStart(2, '0')).join('-')
 }
 
+/** Only collisions need a date. Empty workspaces and equal timestamps can still tie. */
+function distinctNames<Id>(entries: { id: Id; name: string; updatedAt: number | undefined }[]) {
+  const names = new Map<Id, string>()
+  for (const [name, group] of Map.groupBy(entries, entry => entry.name)) {
+    const byTime = Map.groupBy(group, ({ updatedAt }) => {
+      if (group.length === 1 || updatedAt === undefined) return name
+      const date = new Date(updatedAt)
+      if (Number.isNaN(date.getTime())) return name
+      return name + ' · ' + day(updatedAt) + ' ' + date.toTimeString().slice(0, 8)
+    })
+    for (const [label, matches] of byTime) {
+      matches.forEach(({ id }, index) => names.set(id, matches.length === 1 ? label : label + ' (' + String(index + 1) + ')'))
+    }
+  }
+  return names
+}
+
 function duration(ms: number) {
   const seconds = Math.ceil(ms / 1000)
   return String(Math.floor(seconds / 60)) + ':' + String(seconds % 60).padStart(2, '0')
@@ -121,19 +138,23 @@ function LibraryContent({ actions, library, listMedia, openStory, queryClient, t
   const projectId = projects.find(item => item.projectId === project)?.projectId
   const choices = canvases.filter(item => !projectId || item.projectId === projectId)
   const selected = choices.find(item => item.id === canvas)
-  const projectName = (title: string) => title === 'default-workspace' ? t('defaultWorkspace') : title
-  const names = new Map(projects.map(item => {
-    const duplicate = projects.some(other => item.projectId !== other.projectId && projectName(item.title) === projectName(other.title))
-    return [item.projectId, projectName(item.title) + (duplicate ? ' · ' + item.projectId.slice(-6) : '')]
-  }))
-  const currentProject = directory.data?.currentProjectId
-  const canvasOption = (item: typeof canvases[number], showWorkspace: boolean) => {
-    const duplicate = canvases.some(other => other.id !== item.id && other.title === item.title && other.projectId === item.projectId)
-    const workspace = showWorkspace && item.projectId && names.get(item.projectId)
-    return { value: item.id, label: [item.title, workspace, duplicate && item.id.slice(-6)].filter(Boolean).join(' · ') }
+  const latest = new Map<ProjectId, number>()
+  for (const item of canvases) {
+    if (item.projectId && item.updatedAt > (latest.get(item.projectId) ?? -Infinity)) latest.set(item.projectId, item.updatedAt)
   }
-  const canvasOptions = choices.map(item => canvasOption(item, !projectId))
-  const destinations = canvases.map(item => canvasOption(item, true))
+  const names = distinctNames(projects.map(({ projectId: id, title }) => ({
+    id, name: title === 'default-workspace' ? t('defaultWorkspace') : title, updatedAt: latest.get(id),
+  })))
+  const currentProject = directory.data?.currentProjectId
+  function options(items: typeof canvases, showWorkspace: boolean) {
+    const labels = distinctNames(items.map(({ id, title, projectId, updatedAt }) => {
+      const workspace = showWorkspace && projectId && names.get(projectId)
+      return { id, name: workspace ? title + ' · ' + workspace : title, updatedAt }
+    }))
+    return items.map(({ id, title }) => ({ value: id, label: labels.get(id) ?? title }))
+  }
+  const destinations = options(canvases, true)
+  const canvasOptions = projectId ? options(choices, false) : destinations
   const term = search.normalize('NFKC').toLowerCase().trim()
   const showStory = (tab === 'libraryAll' || tab === 'drawerTitle') && source === 'librarySources'
   const scopes: AssetScope[] = [
