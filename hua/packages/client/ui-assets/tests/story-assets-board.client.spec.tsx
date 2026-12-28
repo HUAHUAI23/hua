@@ -8,11 +8,13 @@ import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-libra
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { CanvasMeta } from '@hua/canvas/types'
 import { openTestDatabase } from '@hua/db'
-import { newCanvasId, newProjectId } from '@hua/ids'
+import { newCanvasId, newMediaObjectId, newProjectId } from '@hua/ids'
 import type { MediaStore } from '@hua/media-store'
 import * as storyAssetsPlugin from '@hua/story-assets'
 import { createFakeStoryAssets, type AssetFilter, type AssetId, type AssetInput, type AssetScope, type AssetView, type StoryAssetsChange } from '@hua/story-assets'
 import * as uiAssets from '../src/client/index.ts'
+import { AssetLibrary } from '../src/client/AssetLibrary.tsx'
+import type { LibraryActions } from '../src/client/LibraryActions.tsx'
 import {
   ASSETS_PANEL_ID,
   countAssetsByType,
@@ -85,6 +87,44 @@ async function createRealHostStoryAssets() {
   await hostCtx.plugin(storyAssetsPlugin)
   return hostCtx
 }
+
+describe('global library chat references', () => {
+  it.each([true, false])('opens an original before the canvas directory refreshes (canvas selected: %s)', async selected => {
+    const queryClient = createStoryAssetsQueryClient()
+    onTestFinished(() => { queryClient.clear() })
+    queryClient.setQueryData(storyAssetsKeys.scopes(), { items: [] })
+    const directory = Promise.withResolvers<CanvasMeta[]>()
+    const canvas = { id: newCanvasId(), title: 'Harbor', createdAt: 1, updatedAt: 1 }
+    const target = selected ? canvas.id : undefined
+    const reference = vi.fn<LibraryActions['reference']>().mockResolvedValue('inserted')
+    const { actions } = createFakeActions([])
+    const media = { id: newMediaObjectId(), title: 'Harbor.png' }
+    const view = render(<AssetLibrary
+      actions={{ ...actions, listCanvases: () => directory.promise }}
+      queryClient={queryClient} t={createTranslator()} openStory={vi.fn()}
+      listMedia={async () => ({ items: [{
+        ...media, kind: 'image', mime: 'image/png', source: 'upload', revision: 0, createdAt: 1,
+        width: 1, height: 1, durationMs: null, projectIds: [], canvasIds: [],
+      }] })}
+      library={{
+        currentCanvas: () => target, reference, uses: async () => [],
+        add: vi.fn(), remove: vi.fn(), save: vi.fn(), view: vi.fn(),
+      }}
+    />)
+    fireEvent.click(await view.findByRole('button', { name: media.title }))
+    const button = await view.findByRole('button', { name: 'Reference in chat' })
+    if (selected) {
+      expect(button.hasAttribute('disabled')).toBe(true)
+      fireEvent.click(button)
+      expect(reference).not.toHaveBeenCalled()
+      directory.resolve([{ ...canvas, id: newCanvasId() }, canvas])
+      await waitFor(() => { expect(button.hasAttribute('disabled')).toBe(false) })
+    }
+    fireEvent.click(button)
+    expect(reference).toHaveBeenCalledExactlyOnceWith(media, target)
+    if (!selected) directory.resolve([])
+  })
+})
 
 describe('ref-preview and filtering helpers', () => {
   it('computes stable @ref keys matching Host rules including collision suffixes and CJK fallback', () => {

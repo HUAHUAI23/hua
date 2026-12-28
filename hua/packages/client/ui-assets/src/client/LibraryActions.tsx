@@ -54,6 +54,7 @@ interface Controls {
 export function LibraryControls({ items, detail, library, destinations, t, close, removed }: Controls) {
   const [target, setTarget] = useState(() => library.currentCanvas())
   const canvasId = destinations.find(entry => entry.value === target)?.value
+  const targetMissing = target !== undefined && canvasId === undefined
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -114,19 +115,21 @@ export function LibraryControls({ items, detail, library, destinations, t, close
   const cancel = useCallback(() => { setError(''); setConfirm(false) }, [])
   const ask = useCallback(() => { setError(''); setConfirm(true) }, [])
   const change = useCallback((id: string) => {
+    const destination = destinations.find(entry => entry.value === id)
+    if (!destination) return
     setError('')
-    setTarget(destinations.find(entry => entry.value === id)?.value)
+    setTarget(destination.value)
   }, [destinations])
   const add = useCallback(() => {
     if (canvasId) void run(() => library.add(canvasId, items.map(request)))
   }, [canvasId, items, library, request, run])
   const reference = useCallback(() => {
-    if (item) void run(async () => {
-      const result = await library.reference(request(item), canvasId)
+    if (item && !targetMissing) void run(async () => {
+      const result = await library.reference(request(item), target)
       if (result === 'needsLink') setError(t('linkBeforeReference'))
       if (result === 'unavailable') setError(t('insertError'))
     })
-  }, [canvasId, item, library, request, run, t])
+  }, [item, library, request, run, t, target, targetMissing])
   const view = useCallback(() => {
     if (location) library.view(location.canvasId, location.nodeId)
     else if (source) library.view(source.value)
@@ -164,7 +167,7 @@ export function LibraryControls({ items, detail, library, destinations, t, close
     </div>}
     <Button variant="primary" disabled={!canvasId || busy} title={!canvasId ? t('chooseCanvas') : undefined}
       onClick={add}>{t('addMedia')}</Button>
-    {detail && <Button disabled={busy} onClick={reference}>{t('referenceAsset')}</Button>}
+    {detail && <Button disabled={busy || targetMissing} onClick={reference}>{t('referenceAsset')}</Button>}
     <Button disabled={busy} onClick={save}>{t('saveMedia')}</Button>
     <Button disabled={busy} variant="danger" onClick={ask}>{t('delete')}</Button>
   </>

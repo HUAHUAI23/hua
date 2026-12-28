@@ -64,6 +64,7 @@ test('全局资产上传、搜索、按来源和类型筛选，重启后预览�
       ids.push(src!.split('/').at(-1)!)
       await details.getByRole('button', { name: 'Reference in chat' }).click()
       await expect(draft).toContainText(name)
+      await expect(draft).toContainText('Keep my original draft')
     }
     await app.page.getByRole('button', { name: 'Send message' }).click()
     await expect.poll(() => submitted.some(text => text.includes('Keep my original draft')
