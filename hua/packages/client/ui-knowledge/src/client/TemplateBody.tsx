@@ -1,15 +1,34 @@
 /** 正文中的填空是不可拆开的标签，读写时保留旧模板的原始占位符。 */
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState, type ClipboardEvent } from 'react'
 import { Button } from '@hua/ui-kit/client'
 import type { KnowledgeTranslate } from './types.ts'
 import css from './templates.module.css'
 
-function chip(token: string) {
-  const element = document.createElement('span')
-  element.contentEditable = 'false'
-  element.dataset.token = token
-  element.textContent = token.slice(2, -2).trim()
-  return element
+const fieldName = /^[\p{L}_][\p{L}\p{N}_]{0,63}$/u
+
+function parse(text: string) {
+  const fragment = document.createDocumentFragment()
+  for (const part of text.split(/(\{\{[^{}]+\}\})/gu)) {
+    if (!part) continue
+    const name = part.slice(2, -2).trim()
+    if (!part.startsWith('{{') || !part.endsWith('}}') || !fieldName.test(name)) {
+      fragment.append(part)
+      continue
+    }
+    const element = document.createElement('span')
+    element.contentEditable = 'false'
+    element.dataset.token = part
+    element.textContent = name
+    fragment.append(element)
+  }
+  return fragment
+}
+
+function selectedRange(root: HTMLElement) {
+  const selection = window.getSelection()
+  if (!selection?.rangeCount) return
+  const range = selection.getRangeAt(0)
+  if (root.contains(range.commonAncestorContainer)) return range
 }
 
 function serialize(node: Node): string {
@@ -31,35 +50,62 @@ export function TemplateBody({ t, initial, change, disabled }: Props) {
   const editor = useRef<HTMLDivElement>(null)
   const caret = useRef<Range | null>(null)
   const [field, setField] = useState<string>()
-  const valid = /^[\p{L}_][\p{L}\p{N}_]{0,63}$/u.test(field?.trim() ?? '')
+  const valid = fieldName.test(field?.trim() ?? '')
   useLayoutEffect(() => {
     const root = editor.current
     if (!root) return
-    root.replaceChildren(...initial.split(/(\{\{[^{}]+\}\})/gu).map((part, i) => i % 2 ? chip(part) : part))
+    root.replaceChildren(parse(initial))
     caret.current = null
     setField(undefined)
   }, [initial])
   const open = useCallback(() => { setField('') }, [])
   const close = useCallback(() => { setField(undefined) }, [])
-  function insert() {
-    if (!valid || !field) return
-    const root = editor.current
-    if (!root) return
-    const range = caret.current ?? document.createRange()
-    if (!root.contains(range.commonAncestorContainer)) {
-      range.selectNodeContents(root)
-      range.collapse(false)
-    }
-    const element = chip('{{' + field.trim() + '}}')
+  function insertAt(root: HTMLElement, range: Range, content: DocumentFragment) {
+    const last = content.lastChild
+    if (!last) return
     range.deleteContents()
-    range.insertNode(element)
-    range.setStartAfter(element)
+    range.insertNode(content)
+    range.setStartAfter(last)
     range.collapse(true)
     root.focus()
     window.getSelection()?.removeAllRanges()
     window.getSelection()?.addRange(range)
     change(serialize(root))
+  }
+  function insert() {
+    const root = editor.current
+    if (!root || !valid || !field || disabled) return
+    const range = caret.current ?? document.createRange()
+    if (!root.contains(range.commonAncestorContainer)) {
+      range.selectNodeContents(root)
+      range.collapse(false)
+    }
+    insertAt(root, range, parse('{{' + field.trim() + '}}'))
     setField(undefined)
+  }
+  function copySelection(event: ClipboardEvent<HTMLDivElement>) {
+    const root = event.currentTarget
+    const range = selectedRange(root)
+    if (!range || range.collapsed || disabled) return
+    const selected = range.cloneContents()
+    if (!selected.querySelector('[data-token]')) return
+    event.preventDefault()
+    event.clipboardData.setData('text/plain', serialize(selected))
+    if (event.type === 'cut') {
+      range.deleteContents()
+      change(serialize(root))
+    }
+  }
+  function paste(event: ClipboardEvent<HTMLDivElement>) {
+    const root = event.currentTarget
+    const range = selectedRange(root)
+    if (!range || disabled) return
+    const text = event.clipboardData.getData('text/plain')
+    if (!text.includes('{{')) return
+    const content = parse(text)
+    if (!content.childElementCount) return
+    event.preventDefault()
+    insertAt(root, range, content)
   }
   return <>
     <div className={css.bar}>
@@ -78,12 +124,8 @@ export function TemplateBody({ t, initial, change, disabled }: Props) {
     {field?.trim() && !valid && <span role="alert">{t('invalidBlank')}</span>}
     <div ref={editor} className={css.body} role="textbox" aria-label={t('templateBody')} aria-multiline="true"
       contentEditable={disabled ? false : 'plaintext-only'} suppressContentEditableWarning
-      onBlur={() => {
-        const selection = window.getSelection()
-        if (selection?.rangeCount && editor.current?.contains(selection.getRangeAt(0).commonAncestorContainer)) {
-          caret.current = selection.getRangeAt(0).cloneRange()
-        }
-      }}
+      onBlur={event => { caret.current = selectedRange(event.currentTarget)?.cloneRange() ?? null }}
+      onCopy={copySelection} onCut={copySelection} onPaste={paste}
       onInput={event => { change(serialize(event.currentTarget)) }} />
   </>
 }

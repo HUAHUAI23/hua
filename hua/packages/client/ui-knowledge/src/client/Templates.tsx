@@ -148,7 +148,10 @@ export function Templates({ actions, t, guard }: Props) {
             {!group.length && <p className={css.note}>{t('emptyGroup')}</p>}
             {group.map(item => <button type="button" key={item.id} className={styles.row}
               aria-pressed={item.id === current?.id} title={item.name + ' · ' + item.category}
-              disabled={busy} onClick={() => { guardChange(() => { reset(item) }) }}>
+              disabled={busy} onClick={() => {
+                if (item.id === current?.id) cancel()
+                else guardChange(() => { reset(item) })
+              }}>
               <span>{item.name}</span><small>{item.category}</small>
             </button>)}
           </section>

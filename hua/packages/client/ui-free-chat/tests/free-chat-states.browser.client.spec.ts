@@ -34,7 +34,7 @@ import ${source('hua/packages/client/ui-brand/src/client/theme.css')}
 import { TemplateDock } from ${source('hua/packages/client/ui-free-chat/src/client/TemplateDock.tsx')}
 import { zh } from ${source('hua/packages/client/ui-free-chat/src/client/locales.ts')}
 const theme = new URLSearchParams(location.search).get('theme')
-document.documentElement.dataset.theme = theme
+document.body.toggleAttribute('data-ds-dark-theme', theme === 'dark')
 document.documentElement.style.colorScheme = theme
 const editors = new Map()
 const inputActions = { insertText: () => true }
@@ -111,6 +111,7 @@ describe.skipIf(!chromium)('TemplateDock light/dark theme browser screenshots', 
     const browser = await chromium!.launch({ headless: true })
 
     try {
+      const backgrounds = new Set<string>()
       for (const theme of ['light', 'dark'] as const) {
         const page = await browser.newPage({ viewport: { width: 540, height: 250 } })
         const pageErrors: string[] = []
@@ -121,13 +122,13 @@ describe.skipIf(!chromium)('TemplateDock light/dark theme browser screenshots', 
         await page.waitForSelector('textarea', { timeout: 10_000 })
         expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('TEXTAREA')
         expect(pageErrors).toEqual([])
-        const themeAttr = await page.evaluate(() => document.documentElement.dataset.theme)
-        expect(themeAttr).toBe(theme)
+        backgrounds.add(await page.evaluate(() => getComputedStyle(document.body).backgroundColor))
 
         const outPath = resolve(screenshotDir, `free-chat-${theme}.png`)
         await page.screenshot({ path: outPath, fullPage: true })
         expect(existsSync(outPath)).toBe(true)
       }
+      expect(backgrounds.size).toBe(2)
     } finally {
       await browser.close()
       await server.close()
