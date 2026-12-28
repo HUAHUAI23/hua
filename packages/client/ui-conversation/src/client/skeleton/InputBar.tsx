@@ -17,7 +17,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import type { ChangeEvent, KeyboardEvent, MouseEvent } from 'react'
 import clsx from 'clsx'
 import {
-  focusWithoutRing, IconPlusOutlineMedium, IconTriangleRightFillRegular, IconWarningOutlineRegular, Toast, Tooltip,
+  focusWithoutRing, IconPlusOutlineMedium, IconTriangleRightFillRegular, IconWarningOutlineRegular, isBehindModal, Toast, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 // Type-only: the `useMobile` standard prop merge.
 import type {} from '@deepseek-ai/dsh-client-ui-responsive/client'
@@ -197,6 +197,7 @@ export const InputBar = memo(function InputBar({
   useEffect(() => {
     if (textLocked || editor === null) return
     if (mobile) return
+    if (isBehindModal(cardRef.current)) return
     focusDraftEditor(editor, revealSelection)
   }, [textLocked, sessionId, editor, mobile])
 
@@ -212,6 +213,7 @@ export const InputBar = memo(function InputBar({
     if (!busyPhaseSeen.current) return
     busyPhaseSeen.current = false
     if (textLocked || editor === null) return
+    if (isBehindModal(cardRef.current)) return
     if (document.activeElement !== null && document.activeElement !== document.body) return
     if (mobile) {
       if (cardRef.current !== null) focusWithoutRing(cardRef.current, { preventScroll: true })
