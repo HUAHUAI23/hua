@@ -1,9 +1,12 @@
 /** 文字创作的产品装配验收。服务、Remote 与 Agent 工具来自产品 profile，只有模型回复来自本地回放。 */
+import { existsSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { expect, test } from 'playwright/test'
+import { captureThemes, cutShots, expectShotSequence, useChinese } from './helpers/creation.ts'
 import { withApp } from './fixtures.ts'
-import { createScriptedLlmServer, type ScriptedLlmReply, type ScriptedMessageBlock } from './fixtures/three-shot-llm.ts'
+import { THREE_SHOT_VIDEO_MODEL_KEY } from './fixtures/three-shot-video-chain.ts'
+import { collectInvocations, createScriptedLlmServer, type ScriptedLlmReply, type ScriptedMessageBlock } from './fixtures/three-shot-llm.ts'
 
 const prompts = {
   publish: '发布逐集写作方法',
@@ -841,4 +844,99 @@ test('设定会话预算后缺价时对话和工作区均提示补价，填写�
     sessionBudget: 50
 `,
   })
+})
+
+test('逐集写作改稿并采用，重启后交给助手制作分镜，在画布生成并导出成片', async () => {
+  test.setTimeout(180_000)
+  const model = scriptedModel(() => ({ scriptId: '', revision: 0 }))
+  const revision = '改成灯灭后再接信'
+  const revised = '第一场 雾港 夜\n灯塔熄灭，林岚接过密信。'
+  const cut = '按分镜顺序剪成一条，放回画布供我下载'
+  const handoff = /(?:Work ID: |作品编号：)([\da-f-]{36})/
+  const shots = [
+    '#shot 1 [sh_dock] - 灯塔熄灭', 'duration: 5s', '---', '雾港栈桥，灯塔熄灭。',
+    '#shot 2 [sh_note] - 接过密信', 'duration: 5s', '---', '黑暗中林岚接过密信。',
+  ].join('\n')
+  const llm = ({ apiKey, defaultReply }: { apiKey: string, defaultReply: string }) => createScriptedLlmServer({ apiKey }, blocks => {
+    const text = blocks.map(block => block.text ?? '').join('\n')
+    if (text.includes(instruction)) return text.includes(revision) ? revised : scripts[0]
+    const start = blocks.findLastIndex(block => block.text?.includes(cut) || handoff.test(block.text ?? '') || block.text?.includes(revision))
+    if (start < 0) return model.reply(blocks, defaultReply)
+    const request = blocks[start].text!
+    const calls = collectInvocations(blocks.slice(start))
+    const failure = calls.find(call => call.failed)
+    if (failure) return failure.text
+    if (request.includes(cut)) return cutShots()[calls.length] ?? '成片已放回画布。'
+    const scriptId = handoff.exec(request)?.[1]
+    if (scriptId) {
+      if (!calls.length) return { name: 'playbook_read', input: { view: 'script', id: scriptId, position: { stageId: stage, stepId: step, episode: 1 } } }
+      if (calls.length === 1) {
+        const { document } = JSON.parse(calls[0].text) as { document: { documentId: string, version: number } }
+        return { name: 'doc_read', input: document }
+      }
+      if (!calls[1].text.includes('灯塔熄灭')) return '未读到采用稿。'
+      if (calls.length === 2) return { name: 'doc_create', input: { kind: 'storyboard', title: '雾港分镜', content: shots } }
+      if (calls.length === 3) return { name: 'compile_shots', input: {
+        storyboard: { documentId: /[\da-f-]{36}/.exec(calls[2].text)?.[0], version: 1 }, shotIds: ['sh_dock', 'sh_note'],
+        video: { model: THREE_SHOT_VIDEO_MODEL_KEY, params: {} }, episodeId: { scriptId, episode: 1 },
+      } }
+      return '分镜已放入本集画布。'
+    }
+    if (calls.length) return '已修改。'
+    const context = writingContext(blocks.slice(start))
+    return context ? revisionReply(context, revision) : '没有收到当前步骤'
+  })
+  await withApp(async app => {
+    const { createScript, primary, candidate, send, open } = workbench(app, model)
+    const shot = (name: string) => captureThemes(app.page, name)
+    await useChinese(app.page)
+    await createScript(1)
+    await primary(/^(Start writing: |开始写作：)剧本$/).click()
+    await expect(candidate()).toContainText('从船夫手里接过密信')
+    await send(revision)
+    await expect(candidate()).toContainText('灯塔熄灭')
+    await primary(/^(Confirm|确认)/).click()
+    await expect(candidate()).toContainText(/Adopted|已采用/)
+    await shot('adopted')
+    const page = await app.restart()
+    await app.resizeWindow(1024, 700)
+    await open()
+    await expect(page.getByTestId('script-detail-title')).toHaveText(title)
+    await expect(candidate()).toContainText('灯塔熄灭')
+    await page.getByRole('button', { name: /Let the assistant produce it|交给助手制作/ }).click()
+    const input = page.getByTestId('playbooks-conversation-pane').getByRole('textbox')
+    await expect(input).toContainText(handoff)
+    await shot('handoff-narrow')
+    await input.press('Enter')
+    await expect(page.getByText('分镜已放入本集画布。', { exact: true })).toBeVisible()
+    await page.getByTestId('script-detail-back').click()
+    await page.getByTestId('writing-episodes').click()
+    await page.getByTestId('writing-episodes-dialog').locator('[data-episode-stage=episode_shots]').click()
+    const videos = page.locator('.react-flow__node-video_generation')
+    await expect(videos).toHaveCount(2)
+    await shot('storyboard-narrow')
+    await app.resizeWindow(1440, 900)
+    await page.getByRole('button', { name: /^(Fit view|适应视图)$/ }).click()
+    for (const video of await videos.all()) {
+      await video.click({ position: { x: 32, y: 24 } })
+      await page.getByTestId('node-run-button').click()
+      await expect(video.locator('[data-run-status=succeeded]').first()).toBeVisible()
+    }
+    await page.getByTestId('episode-stage-bar').getByRole('button', { name: /Back to Writing|返回文字创作/ }).click()
+    await app.reopenCanvas()
+    await page.getByRole('button', { name: /^(Fit view|适应视图)$/ }).click()
+    await expect(page.getByTestId('canvas-compose')).toHaveCount(0)
+    await shot('generated')
+    await app.chat(cut)
+    await expect(page.getByText('成片已放回画布。', { exact: true })).toBeVisible()
+    const movie = page.locator('.react-flow__node-local_upload').filter({ hasText: '顺剪成片' })
+    await page.getByRole('button', { name: /^(Fit view|适应视图)$/ }).click()
+    await movie.locator('footer').click()
+    await expect(movie.locator('video')).toHaveJSProperty('duration', 4)
+    await page.locator('[data-node-toolbar] a[download]').click()
+    const saved = join(app.home, 'movie.webm')
+    await expect.poll(() => existsSync(saved)).toBe(true)
+    expectShotSequence(saved)
+    await shot('movie')
+  }, { llm, mediaImport: true, downloadFile: 'movie.webm', asyncProviders: { videoPollsBeforeSuccess: 1, videoClips: [1, 2] } })
 })

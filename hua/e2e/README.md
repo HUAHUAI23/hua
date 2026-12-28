@@ -11,6 +11,11 @@ bash hua/scripts/prepare-e2e-ffmpeg.sh "$HUA_FFMPEG_ROOT"
 source hua/scripts/engineer-env.sh E2 >/dev/null && xvfb-run -a pnpm --filter @hua/e2e test
 ```
 
+创作走查沿用上面的 FFmpeg 目录。只运行两条流程时，在测试命令末尾加 `agent-video.electron.ts playbooks.electron.ts -g '普通对话连续|逐集写作改稿'`。两条用例都从界面开始，使用本地模拟厂商，在 1440×900 和 1024×700 下保存亮色与暗色截图。
+
+- 普通对话从图片卡发起修改和重新生成，重启后从最近会话定位节点。确认助手读到刚刚手改的提示词，撤销助手修改后保留手改内容和三张结果。
+- 文字创作采用改稿，重启后点「交给助手制作」，发送预填要求。助手读取采用稿、创建分镜并插入本集画布。用户逐镜生成视频。新建的独立画布没有项目「成片」入口，用对话请助手按清单顺剪，下载成片并逐帧比对两段样片。
+
 只运行「画一只猫」M1 演示脚本：
 
 ```sh
