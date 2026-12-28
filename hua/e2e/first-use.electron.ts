@@ -20,10 +20,28 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ animations: 'disabled', path: test.info().outputPath(name + '.png') })
 }
 
-test('没有账号或密钥时从草稿设置两类模型，连接失败后能再试并返回草稿', async () => {
+test('没有账号或密钥时从草稿设置两类模型，连接恢复后选模型并发送原草稿', async () => {
   test.setTimeout(150_000)
+  const prompt = '给雨后的山茶花写一段旁白'
+  const answer = '雨停了，山茶花瓣上还留着一滴水。'
+  const chats: string[] = []
   let reply: number | 'offline' | 'timeout' = 401
   const server = createServer((request, response) => {
+    if (request.method === 'POST' && request.url === '/v1/chat/completions') {
+      let body = ''
+      request.setEncoding('utf8')
+      request.on('data', (chunk: string) => { body += chunk })
+      request.on('end', () => {
+        chats.push(body)
+        const chunk = {
+          id: 'first-use', object: 'chat.completion.chunk', created: 1, model: 'gpt-4o',
+          choices: [{ index: 0, delta: { role: 'assistant', content: answer }, finish_reason: 'stop' }],
+        }
+        response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+        response.end(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`)
+      })
+      return
+    }
     if (reply === 'offline') {
       request.socket.destroy()
       return
@@ -73,7 +91,9 @@ test('没有账号或密钥时从草稿设置两类模型，连接失败后能�
       await shot(page, 'invalid')
       await closeConnectionResult(dialog)
       await button('返回').click()
-      await draft.fill('给雨后的山茶花写一段旁白')
+      await draft.fill(prompt)
+      await expect(button('发送消息')).toBeDisabled()
+      await shot(page, 'draft-light')
       await button('设置').click()
       await button('助手模型').click()
       for (const [mode, message] of [
@@ -101,9 +121,31 @@ test('没有账号或密钥时从草稿设置两类模型，连接失败后能�
       await expect(page.locator('[data-capability="video"]')).toBeVisible()
       await shot(page, 'generation')
       await button('返回').click()
-      await expect(draft).toHaveText('给雨后的山茶花写一段旁白')
-      await expect(button('发送消息')).toBeEnabled()
+      await expect(draft).toHaveText(prompt)
+      await expect(page.getByText('请在下方选择可用模型后再发送')).toBeVisible()
+      await expect(button('发送消息')).toBeDisabled()
+      await draft.press('Enter')
+      await expect(draft).toHaveText(prompt)
       await shot(page, 'draft')
+      await button('请选择模型').click()
+      await page.getByRole('menuitemradio', { name: /^GPT-4o$/iu }).click()
+      await expect(button('发送消息')).toBeEnabled()
+      await expect(draft).toHaveText(prompt)
+      expect(chats).toHaveLength(0)
+      await button('发送消息').click()
+      const conversation = page.getByLabel('对话', { exact: true })
+      await expect(conversation.getByText(answer, { exact: true })).toBeVisible()
+      const delivered = chats.some(body => {
+        const { model, messages } = JSON.parse(body) as {
+          model: string
+          messages: { role: string; content: string | { text?: string }[] }[]
+        }
+        return model === 'gpt-4o' && messages.some(({ role, content }) => role === 'user'
+          && (typeof content === 'string' ? content === prompt : content.some(part => part.text === prompt)))
+      })
+      expect(delivered).toBe(true)
+      await expect(page.getByText(/no adapter registered|NO_ADAPTER/iu)).toHaveCount(0)
+      await shot(page, 'sent')
     }, { models: 'product', imageConnection: false })
   } finally {
     await new Promise<void>(resolve => {

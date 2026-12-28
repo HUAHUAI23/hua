@@ -1,7 +1,7 @@
 /** 对话与画布共用 Host 推送的来源和账号摘要，切换只通过设置中的用户操作完成。 */
 import { useLayoutEffect, useSyncExternalStore, type ComponentType } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { ComposerBlock } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ModelDirectory } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type {} from '@hua/ui-account/client'
 import type { CapabilitySource } from './connection-health-domain.ts'
@@ -44,25 +44,35 @@ function SourceMenu({ billing, t, dismiss }: ChatProps & { dismiss: () => void }
   </button>
 }
 
-type Block = (reason: string) => () => void
+type Block = (block: ComposerBlock) => () => void
 
 function ChatDock({ directory, ...props }: ChatProps & { directory: ModelDirectory['store']; block: Block }) {
-  const { status, groups, failures } = useSyncExternalStore(fn => directory.subscribe(fn), () => directory.getSnapshot())
-  const empty = status === 'ready' && failures.length === 0 && groups.every(group => !group.models.length)
-  return <ChatBilling {...props} empty={empty} />
+  const { status, groups, failures, routable } = useSyncExternalStore(fn => directory.subscribe(fn), () => directory.getSnapshot())
+  const hasModels = groups.some(group => group.models.length > 0)
+  const empty = status === 'ready' && failures.length === 0 && !hasModels
+  return <ChatBilling {...props} empty={empty} needsSelection={hasModels && routable === false} />
 }
 
-function ChatBilling({ billing, t, block, empty }: ChatProps & { block?: Block; empty?: boolean }) {
+function ChatBilling({ billing, t, block, empty, needsSelection }: ChatProps & {
+  block?: Block; empty?: boolean; needsSelection?: boolean
+}) {
   const { cloud, sources: { llm }, failed } = useSyncExternalStore(billing.subscribe, billing.get)
   const pending = !llm && !failed
-  const reason = failed ? t('loadError') : pending ? t('sourceLoading') : llm === 'cloud'
-    ? cloud.blocked
-    : empty ? t('noAssistantModel') : undefined
-  useLayoutEffect(() => reason ? block?.(reason) : undefined, [block, reason])
+  const selectModel = !failed && llm === 'byok' && needsSelection
+  let reason: string | undefined
+  if (failed) reason = t('loadError')
+  else if (pending) reason = t('sourceLoading')
+  else if (llm === 'cloud') reason = cloud.blocked
+  else if (empty) reason = t('noAssistantModel')
+  else if (selectModel) reason = t('selectAssistantModel')
+  useLayoutEffect(() => {
+    if (reason) return block?.(selectModel ? { reason, allowDraftEditing: true } : { reason })
+  }, [block, reason, selectModel])
   if (pending || failed) {
     return <div className={styles.chatBilling} role="status">{reason}</div>
   }
   if (llm === 'byok') {
+    if (selectModel) return <div className={styles.chatBilling} data-dock="true" role="status">{reason}</div>
     if (empty) return <div className={styles.chatBilling} data-dock="true">
       <button type="button" onClick={billing.openAssistant}>{t('setupAssistant')}</button>
     </div>
@@ -129,10 +139,9 @@ export function registerBilling(ctx: Context): void {
       name: 'conversation.input.dock', id: 'hua-chat-billing', order: 90,
       inject: sessionId => ({
         billing, t, directory: scope.modelDirectories.directoryFor(sessionId).store,
-        block(reason: string) {
+        block(owned: ComposerBlock) {
           const { blocks } = scope.conversation
           const store = blocks.storeFor(sessionId)
-          const owned = { reason }
           if (!store.getSnapshot()) blocks.set(sessionId, owned)
           return () => { if (store.getSnapshot() === owned) blocks.set(sessionId, undefined) }
         },

@@ -705,15 +705,21 @@ describe('ModelsSettingsSection', () => {
 })
 
 describe('plugin apply', () => {
-  it('blocks chat without a local model and releases the block when switching to available cloud billing', async () => {
+  it('requires a routable local selection before sending and keeps cloud billing independent', async () => {
     const ctx = new Context()
     const first = Promise.withResolvers<undefined>()
     const cloud = Promise.withResolvers<undefined>()
     const set = vi.fn()
     let block: { reason: string } | undefined
-    const directory = { status: 'ready', groups: [], failures: [] }
+    const empty = { status: 'ready', groups: [], failures: [], routable: false }
+    const available = { ...empty, groups: [{ models: [{ id: 'gpt' }] }] }
+    let directory: typeof empty | typeof available = empty
+    let changed: () => void
+    function update(next: typeof directory) {
+      act(() => { directory = next; changed() })
+    }
     ctx.provide('modelDirectories', { directoryFor: () => ({
-      store: { subscribe: () => vi.fn(), getSnapshot: () => directory },
+      store: { subscribe: (notify: () => void) => { changed = notify; return vi.fn() }, getSnapshot: () => directory },
     }) } as never)
     ctx.provide('conversation', { blocks: {
       storeFor: () => ({ getSnapshot: () => block }),
@@ -750,6 +756,15 @@ describe('plugin apply', () => {
       await act(async () => { first.resolve(undefined) })
       expect(await screen.findByRole('button', { name: en.setupAssistant })).toBeTruthy()
       expect(set).toHaveBeenLastCalledWith({ reason: en.noAssistantModel })
+      update(available)
+      expect(screen.getByRole('status').textContent).toBe(en.selectAssistantModel)
+      expect(block).toEqual({ reason: en.selectAssistantModel, allowDraftEditing: true })
+      update({ ...available, status: 'selecting' })
+      expect(block?.reason).toBe(en.selectAssistantModel)
+      update({ ...available, routable: true })
+      expect(block).toBeUndefined()
+      expect(screen.queryByText(en.selectAssistantModel)).toBeNull()
+      update(available)
       await act(async () => { cloud.resolve(undefined) })
       expect(await screen.findByText(en.tokenBilling)).toBeTruthy()
       expect(screen.getByText(/Pro · 123/u)).toBeTruthy()

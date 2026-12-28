@@ -5,6 +5,7 @@ import { kitEn, kitZh } from '@hua/ui-kit/client'
 /** English copy dictionary (sentence case). */
 export const en = {
   noAssistantModel: 'Add an assistant model before sending your message.',
+  selectAssistantModel: 'Choose a model below before sending.',
   setupAssistant: 'Set up chat and writing',
   setupGeneration: 'Set up images and video',
   remoteTitle: 'Remote connection',
@@ -368,6 +369,7 @@ export type ModelsSettingsLocaleKey = keyof typeof en
 /** Chinese copy dictionary. */
 export const zh: Record<ModelsSettingsLocaleKey, string> = {
   noAssistantModel: '还没有可用的助手模型，请先配置再发送。',
+  selectAssistantModel: '请在下方选择可用模型后再发送',
   setupAssistant: '设置对话和写作模型',
   setupGeneration: '设置图片和视频模型',
   remoteTitle: '远程连接',
