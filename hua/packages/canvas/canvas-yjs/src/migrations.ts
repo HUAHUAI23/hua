@@ -68,4 +68,15 @@ export const CANVAS_MIGRATIONS: readonly ModuleMigration[] = [{
       project_id TEXT PRIMARY KEY, path TEXT UNIQUE NOT NULL, title TEXT NOT NULL
     ) STRICT;`)
   },
+}, {
+  version: 9,
+  up(db) {
+    db.exec(`CREATE TABLE canvas_splits (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL, source_key TEXT NOT NULL, digest TEXT NOT NULL,
+      session_id TEXT NOT NULL, call_id TEXT NOT NULL, previous_id TEXT, entries TEXT NOT NULL,
+      undone INTEGER NOT NULL DEFAULT 0, UNIQUE(session_id, call_id)
+    ) STRICT;
+    CREATE INDEX canvas_splits_source ON canvas_splits(project_id, source_key);
+    CREATE INDEX canvas_splits_previous ON canvas_splits(previous_id, undone);`)
+  },
 }]
