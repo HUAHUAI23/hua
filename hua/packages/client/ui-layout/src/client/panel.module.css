@@ -80,6 +80,15 @@
   --dsh-composer-card-max-width: min(calc(100% - 16px), 912px);
   --dsh-chat-end-inset: 0px;
 }
+/* 右侧画布压窄对话时，用量和时间一起换行。 */
+.workspace[data-mode=docked] .conversation [data-clock=end] {
+  flex-wrap: wrap;
+  height: auto;
+  row-gap: 0;
+}
+.workspace[data-mode=docked] .conversation [data-clock=end] > span:last-child {
+  flex-shrink: 0;
+}
 .canvasArea {
   position: relative;
   grid-column: 3;
