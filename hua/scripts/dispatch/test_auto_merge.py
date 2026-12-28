@@ -292,15 +292,31 @@ esac
                 self.assertIn("pr comment", actions)
                 self.assertIn(check["name"] + " 排队超过 60 分钟", actions)
 
+    def test_unassigned_mac_is_skipped_only_when_the_other_mac_passed(self):
+        idle, ran = dict(runner_id=0, steps=[]), dict(runner_id=5, steps=[{}])
+        for index, check in enumerate(self.packages()):
+            checks = self.packages()
+            checks[index]["conclusion"] = "cancelled"
+            self.assertNotIn("pr merge", self.cycle(PACKAGES=json.dumps(checks), JOB=json.dumps(ran)))
+            actions = self.cycle(PACKAGES=json.dumps(checks), JOB=json.dumps(idle))
+            if check["name"] == "Unsigned win-x64":
+                self.assertNotIn("pr merge", actions)
+            else:
+                self.assertIn("pr merge", actions)
+                self.assertIn(check["name"] + " 未分到执行机", actions)
+        checks = self.packages()
+        checks[1]["conclusion"] = checks[2]["conclusion"] = "cancelled"
+        self.assertNotIn("pr merge", self.cycle(PACKAGES=json.dumps(checks), JOB=json.dumps(idle)))
+
     def test_retry_once_per_target_and_head_without_merging(self):
         checks = self.packages()
         checks[0]["conclusion"] = "cancelled"
-        checks[1]["conclusion"] = "failure"
+        checks[1]["conclusion"] = checks[2]["conclusion"] = "failure"
         env = dict(PACKAGES=json.dumps(checks), JOB=json.dumps(dict(runner_id=0, steps=[])))
         self.assertEqual(self.cycle(DRY_RUN="1", **env), "")
         actions = self.cycle(**env)
         self.assertNotIn("pr merge", actions)
-        for job in (1, 2):
+        for job in (1, 2, 3):
             self.assertIn(f"/actions/jobs/{job}/rerun -X POST", actions)
         checks[0]["id"] = 4
         env.update(PACKAGES=json.dumps(checks))

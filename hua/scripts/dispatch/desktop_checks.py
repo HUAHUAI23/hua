@@ -10,6 +10,7 @@ import sys
 from common import STATE, gh, run
 
 TARGETS = ("Unsigned win-x64", "Unsigned mac-arm64", "Unsigned mac-x64")
+MACS = TARGETS[1:]
 JOBS = "repos/{owner}/{repo}/actions/jobs"
 
 
@@ -35,6 +36,11 @@ def long_queue(check):
     return dt.datetime.now(dt.timezone.utc) - created > dt.timedelta(hours=1)
 
 
+def unassigned(check):
+    job = gh("api", f"{JOBS}/{check['id']}")
+    return not job.get("runner_id") and job.get("steps") == []
+
+
 def retry_once(head, check):
     # auto-merge.lock 串行化同一主机上的调度器与 keepalive。
     marker = STATE / f"desktop-retry-{head}-{check['name'].split()[-1]}"
@@ -58,21 +64,26 @@ def ready(head, data):
 
     blocked = len(latest) != len(TARGETS)
     waived = []
+    mac_passed = any((latest[name].get("conclusion") or "").upper() == "SUCCESS" for name in MACS if name in latest)
     for name, check in latest.items():
         if check["status"] == "completed":
             outcome = (check.get("conclusion") or "").upper()
             if outcome == "SUCCESS":
                 continue
+            # GitHub 没有空闲的 Mac 执行机时，另一种 Mac 已实际通过即可合并。交付安装包仍由主干打包验证全部平台。
+            if name in MACS and outcome == "CANCELLED" and mac_passed and unassigned(check):
+                waived.append(f"{name} 未分到执行机")
+                continue
             if infrastructure(check, outcome):
                 retry_once(head, check)
-        elif name.startswith("Unsigned mac-") and check["status"] == "queued" and long_queue(check):
-            waived.append(name)
+        elif name in MACS and check["status"] == "queued" and long_queue(check):
+            waived.append(f"{name} 排队超过 60 分钟仍未开始")
             continue
         blocked = True
     if blocked:
         return False
     if waived:
-        print("、".join(waived) + " 排队超过 60 分钟仍未开始，已按规则跳过等待")
+        print("、".join(waived) + "，已按规则跳过等待")
     return True
 
 
