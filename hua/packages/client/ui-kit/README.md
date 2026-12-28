@@ -57,6 +57,8 @@ const submit = useCallback(() => {
 
 ## 组件
 
+`PopoverPortal` 将带表单的选择面板挂到 `document.body`，在触发按钮上方或下方较宽裕的一侧打开，空间不足时在面板内滚动。点击外部或按 Escape 关闭，按 Escape 时焦点回到按钮。
+
 | 组件 | 用途 |
 | --- | --- |
 | `Dialog` | 弹窗框架：标题、说明、滚动内容、底部操作栏。`size` 为 `sm`（384px）、`md`（600px）、`lg`（880px）；高度不超过窗口，底部始终可见 |

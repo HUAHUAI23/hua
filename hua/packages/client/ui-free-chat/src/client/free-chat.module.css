@@ -61,7 +61,7 @@
 }
 
 .moreMenuList {
-  padding: 6px;
+  padding: 4px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -72,9 +72,9 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 8px 10px;
+  padding: 6px 8px;
   border-radius: var(--dsw-radius-md);
-  border: 1px solid transparent;
+  border: 0;
   background: transparent;
   color: var(--dsw-alias-label-primary);
   font-size: 13px;
@@ -115,9 +115,8 @@
 .moreSubHeader {
   display: flex;
   align-items: center;
-  padding: 6px 10px;
+  padding: 6px 12px;
   border-bottom: 0.5px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-layer-1);
 }
 
 .moreBackButton {
@@ -187,33 +186,12 @@
   opacity: 0.72;
 }
 
-.popover {
-  position: fixed;
-  z-index: 900;
-  width: 320px;
-  max-width: calc(100vw - 24px);
-  display: flex;
-  flex-direction: column;
-  border-radius: var(--dsw-radius-lg);
-  border: 0.5px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-overlay);
-  color: var(--dsw-alias-label-primary);
-  box-shadow: 0 12px 32px var(--dsw-alias-bg-mask-photo);
-  overflow: hidden;
-  font-size: 13px;
-}
-
-.popoverInline {
-  position: relative;
-  z-index: auto;
-}
-
 .popoverHeader {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 12px 8px;
+  padding: 6px 12px;
   border-bottom: 0.5px solid var(--dsw-alias-border-l3);
 }
 
@@ -222,6 +200,7 @@
   font-size: 13px;
   font-weight: 600;
   color: var(--dsw-alias-label-primary);
+  line-height: 20px;
 }
 
 .headerAction {
@@ -245,7 +224,7 @@
 }
 
 .searchRow {
-  padding: 8px 10px 6px;
+  padding: 6px 12px;
 }
 
 .input,
@@ -263,8 +242,8 @@
 
 .input,
 .select {
-  height: 30px;
-  padding: 0 9px;
+  height: 32px;
+  padding: 0 8px;
 }
 
 .textarea {
@@ -284,14 +263,15 @@
 .list {
   max-height: 260px;
   overflow-y: auto;
-  padding: 4px 6px 8px;
+  padding: 4px;
   display: flex;
   flex-direction: column;
   gap: 2px;
+  overscroll-behavior: contain;
 }
 
 .groupHeading {
-  padding: 6px 8px 3px;
+  padding: 6px 8px;
   font-size: 13px;
   font-weight: 600;
   color: var(--dsw-alias-label-caption);
@@ -303,9 +283,9 @@
   align-items: flex-start;
   gap: 8px;
   width: 100%;
-  padding: 7px 8px;
+  padding: 6px 8px;
   border-radius: var(--dsw-radius-md);
-  border: 1px solid transparent;
+  border: 0;
   background: transparent;
   color: var(--dsw-alias-label-primary);
   font-size: 13px;
@@ -319,14 +299,13 @@
   }
 }
 
-.optionSelected {
-  background: var(--dsw-alias-bg-layer-1);
-  border-color: var(--dsw-alias-border-selected);
+.option[aria-selected='true'] {
+  background: var(--dsw-alias-interactive-bg-hover);
 }
 
 .optionCheck {
   width: 14px;
-  height: 18px;
+  height: 20px;
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -367,15 +346,15 @@
   flex: none;
   display: inline-flex;
   align-items: center;
-  height: 18px;
+  line-height: 20px;
   padding: 0 6px;
   border-radius: 999px;
   corner-shape: round;
-  border: 0.5px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-layer-1);
+  border: 0;
+  background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-secondary);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 400;
 }
 
 .stateBox {
@@ -397,7 +376,7 @@
 .stateHint {
   margin: 0;
   font-size: 13px;
-  line-height: 1.45;
+  line-height: 20px;
   color: var(--dsw-alias-label-caption);
 }
 
@@ -436,9 +415,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 8px 10px;
+  padding: 6px 12px;
   border-top: 0.5px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-layer-1);
 }
 
 .createRow {
@@ -559,8 +537,8 @@
   align-items: center;
   gap: 6px;
   width: 100%;
-  height: 30px;
-  padding: 0 8px;
+  min-height: 32px;
+  padding: 6px 0;
   border-radius: var(--dsw-radius-md);
   border: none;
   background: transparent;

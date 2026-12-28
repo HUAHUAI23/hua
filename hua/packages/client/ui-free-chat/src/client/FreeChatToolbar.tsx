@@ -10,10 +10,10 @@ import type {
   PromptPresetInput,
   PromptPresetPatch,
 } from '@hua/prompt-presets/types'
+import { PopoverPortal } from '@hua/ui-kit/client'
 import { errorMessage } from './domain.ts'
 import styles from './free-chat.module.css'
 import { BookIcon, KnowledgePicker, KnowledgePopoverContent } from './KnowledgePicker.tsx'
-import { PopoverPortal } from './PopoverPortal.tsx'
 import { PresetManagerModal } from './PresetManagerModal.tsx'
 import { PresetPicker, PresetPopoverContent, SparkleIcon } from './PresetPicker.tsx'
 import type { FreeChatToolbarActions, FreeChatTranslator } from './types.ts'

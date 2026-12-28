@@ -42,6 +42,21 @@ html body[data-ds-dark-theme] {
 }
 
 html:root body {
+  --dsw-alias-bg-overlay: var(--dsw-alias-bg-layer-1);
+  --dsw-alias-bg-multi-select: var(--dsw-alias-interactive-bg-hover);
+  --dsw-alias-brand-text: var(--dsw-alias-label-primary);
+  --dsw-alias-menu-icon: var(--dsw-alias-label-primary);
+  --dsw-alias-menu-group-header-fill: var(--dsw-alias-bg-overlay);
+  --dsw-alias-toast-bg: var(--dsw-alias-bg-overlay);
+  --dsw-alias-toast-label: var(--dsw-alias-label-primary);
+  --dsw-alias-toast-action: var(--dsw-alias-label-primary);
+  --dsw-alias-tooltip-bg: var(--dsw-alias-bg-overlay);
+  --dsw-alias-tooltip-key-bg: var(--dsw-alias-interactive-bg-hover);
+  --dsw-alias-tooltip-label: var(--dsw-alias-label-primary);
+  --dsw-alias-hovercard-bg: var(--dsw-alias-bg-overlay);
+  --dsw-alias-hovercard-label-primary: var(--dsw-alias-label-primary);
+  --dsw-alias-hovercard-label-secondary: var(--dsw-alias-label-secondary);
+  --dsw-alias-hovercard-label-tertiary: var(--dsw-alias-label-secondary);
   --hua-input-radius: 16px;
   --dsw-alias-settings-card-stroke: var(--dsw-alias-border-l2);
   --dsw-alias-settings-card-fill: var(--dsw-alias-bg-layer-1);
@@ -94,6 +109,51 @@ html:root body {
   --dsw-radius-lg: 12px;
   --dsw-radius-xl: 14px;
   --dsw-radius-panel: 14px;
+}
+
+html:root body [data-menu-material],
+html:root body [data-toast],
+html:root body [role='tooltip'] {
+  border: 0;
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-overlay);
+  --dsw-elevation-stroke-color: var(--dsw-alias-border-l3);
+  box-shadow: var(--dsw-elevation-prominent);
+}
+
+html:root body [data-toast] button {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* MenuSurface places its non-interactive material first, behind the rows. */
+html body [data-menu-material] > [aria-hidden='true']:first-child {
+  background: var(--dsw-alias-bg-overlay);
+  backdrop-filter: none;
+}
+
+html body [data-menu-backing] { border-radius: var(--dsw-radius-lg); }
+
+html body [data-menu-material] :is([role='menuitem'], [role='menuitemradio'], [data-menu-group-heading], [role='status']),
+html body [role='tooltip'] {
+  padding: 6px 8px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+html body [data-menu-material] :is([aria-checked='true'], [role='menuitem']:has(> [data-icon='dsw-icon-check-outline-regular'])) {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+html body [data-model-menu] input[role='searchbox'] {
+  padding-block: 6px;
+  padding-inline-start: 8px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+html[data-input-modality='pointer'] body :is([data-menu-material], [data-hua-popover]) :focus-visible {
+  outline: none;
 }
 
 html body [data-composer-card] {

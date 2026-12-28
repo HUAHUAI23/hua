@@ -8,7 +8,7 @@ import type {
   PromptPresetPatch,
 } from '@hua/prompt-presets/types'
 import { Button, ConfirmDeleteDialog, Dialog, Field, FormDialog, TextArea, TextInput } from '@hua/ui-kit/client'
-import { errorMessage, extractTemplateVariables, validatePresetForm } from './domain.ts'
+import { errorMessage, extractTemplateVariables, presetPreview, validatePresetForm } from './domain.ts'
 import styles from './free-chat.module.css'
 import type { FreeChatLocaleKey } from './locales.ts'
 import type { FreeChatTranslator } from './types.ts'
@@ -154,7 +154,7 @@ function PresetCard({ item, onEdit, onDelete, onDuplicate, t }: {
           {onDuplicate ? <Button onClick={duplicate} variant="ghost">{t('managerDuplicateAction')}</Button> : null}
         </div>
       </div>
-      <p className={styles.presetCardTemplate}>{item.template}</p>
+      <p className={styles.presetCardTemplate}>{presetPreview(item.template)}</p>
     </article>
   )
 }

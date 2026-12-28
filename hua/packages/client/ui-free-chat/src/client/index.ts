@@ -38,7 +38,7 @@ export {
   type PresetPickerProps,
   type PresetPopoverContentProps,
 } from './PresetPicker.tsx'
-export { PopoverPortal, type PopoverPortalProps } from './PopoverPortal.tsx'
+export { PopoverPortal, type PopoverPortalProps } from '@hua/ui-kit/client'
 export {
   buildPresetVariableValues,
   errorMessage,

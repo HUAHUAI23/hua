@@ -104,8 +104,8 @@ describe('free-chat domain helpers', () => {
       主题: '科幻',
       集数: '',
     })
-    expect(formatMessage(en.presetVariablesCount, { count: 2 })).toBe('2 vars')
-    expect(formatMessage(zh.presetVariablesCount, { count: 2 })).toBe('2 个变量')
+    expect(formatMessage(en.presetVariablesCount, { count: 2 })).toBe('Required fields: 2')
+    expect(formatMessage(zh.presetVariablesCount, { count: 2 })).toBe('需填 2 项')
     expect(formatMessage('keep {unknown}', {})).toBe('keep {unknown}')
     expect(errorMessage(new Error('boom'), 'fallback')).toBe('boom')
     expect(errorMessage('raw', 'fallback')).toBe('fallback')

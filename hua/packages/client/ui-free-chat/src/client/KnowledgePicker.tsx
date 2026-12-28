@@ -9,7 +9,8 @@ import {
   validateImportForm,
 } from './domain.ts'
 import styles from './free-chat.module.css'
-import { PopoverPortal } from './PopoverPortal.tsx'
+import { PopoverPortal } from '@hua/ui-kit/client'
+import { PickerOption } from './PickerOption.tsx'
 import type { FreeChatTranslator } from './types.ts'
 
 /** Props for {@link KnowledgePicker}. */
@@ -65,14 +66,6 @@ function ChevronIcon() {
   )
 }
 
-function CheckIcon() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path d="M3.5 8.5 6.5 11.5 12.5 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
 /**
  * Inner panel for selecting/binding a knowledge base, creating a collection, and importing text.
  * @param props - Collection list state, callbacks, and translator.
@@ -122,7 +115,7 @@ export function KnowledgePopoverContent({
 
   const filtered = useMemo(() => filterCollections(collections, search), [collections, search])
 
-  const handleSelect = async (collectionId: CollectionId | null) => {
+  const handleSelect = useCallback(async (collectionId: CollectionId | null) => {
     setActionError(null)
     setNotice(null)
     try {
@@ -131,7 +124,7 @@ export function KnowledgePopoverContent({
     } catch (err) {
       setActionError(errorMessage(err, t('actionFailed')))
     }
-  }
+  }, [onClose, onSelect, t])
 
   const handleCreate = async (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -367,22 +360,15 @@ export function KnowledgePopoverContent({
           ) : null}
 
           <div className={styles.list} role="listbox" aria-label={t('knowledgePopoverTitle')}>
-            <button
-              type="button"
-              role="option"
-              aria-selected={activeCollectionId === null}
-              className={`${styles.option} ${activeCollectionId === null ? styles.optionSelected : ''}`}
+            <PickerOption
+              selected={activeCollectionId === null}
               disabled={busy}
-              onClick={() => { void handleSelect(null) }}
+              value={null}
+              onPick={handleSelect}
             >
-              <span className={styles.optionCheck}>
-                {activeCollectionId === null ? <CheckIcon /> : null}
-              </span>
-              <span className={styles.optionMain}>
-                <span className={styles.optionTitle}>{t('knowledgeNoneOption')}</span>
-                <span className={styles.optionMeta}>{t('knowledgeNoneDescription')}</span>
-              </span>
-            </button>
+              <span className={styles.optionTitle}>{t('knowledgeNoneOption')}</span>
+              <span className={styles.optionMeta}>{t('knowledgeNoneDescription')}</span>
+            </PickerOption>
 
             {collections.length === 0 ? (
               <div className={styles.stateBox}>
@@ -397,22 +383,15 @@ export function KnowledgePopoverContent({
               filtered.map(col => {
                 const selected = col.id === activeCollectionId
                 return (
-                  <button
+                  <PickerOption
                     key={col.id}
-                    type="button"
-                    role="option"
-                    aria-selected={selected}
-                    className={`${styles.option} ${selected ? styles.optionSelected : ''}`}
+                    selected={selected}
                     disabled={busy}
-                    onClick={() => { void handleSelect(col.id) }}
+                    value={col.id}
+                    onPick={handleSelect}
                   >
-                    <span className={styles.optionCheck}>
-                      {selected ? <CheckIcon /> : null}
-                    </span>
-                    <span className={styles.optionMain}>
-                      <span className={styles.optionTitle}>{col.name}</span>
-                    </span>
-                  </button>
+                    <span className={styles.optionTitle}>{col.name}</span>
+                  </PickerOption>
                 )
               })
             )}

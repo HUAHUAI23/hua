@@ -419,15 +419,16 @@
 
 .dialog {
   width: min(420px, 100%);
-  border-radius: var(--dsw-radius-md);
-  background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-primary);
-  border: 0.5px solid var(--dsw-alias-border-l2);
   padding: 16px;
   display: flex;
   flex-direction: column;
   gap: 12px;
-  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.18);
+  border: 0;
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-overlay);
+  --dsw-elevation-stroke-color: var(--dsw-alias-border-l3);
+  box-shadow: var(--dsw-elevation-prominent);
 }
 
 .dialogTitle {
