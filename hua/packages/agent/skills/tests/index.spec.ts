@@ -1,4 +1,5 @@
-import { readFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
@@ -18,7 +19,7 @@ it('refuses a global mount and releases cached guides with the preset', async ()
   expect(await ctx.skills.list()).toEqual([])
   expect(await ctx.skills.get('director-board', { scope: {} })).toBeUndefined()
   const catalog = await ctx.skills.list({ scope })
-  expect(catalog.map(row => row.name)).toEqual(['director-board', 'director-brief', 'director-finish', 'director-look'])
+  expect(catalog.map(row => row.name)).toEqual(['director-board', 'director-brief', 'director-finish', 'director-look', 'hua-plugin'])
   for (const summary of catalog) {
     expect(summary).not.toHaveProperty('content')
     expect(summary.invocation).toEqual({ modelInvocable: true, userInvocable: false })
@@ -226,4 +227,20 @@ it('distinguishes local composition from an explicit editor handoff', async () =
   expect(handoff).toContain('直接把文件夹拖入剪映')
   expect(handoff).toContain('会员素材的使用、开通会员和发布由用户完成')
   expect(handoff).toContain('不读取或修改已有草稿')
+})
+
+it('gives the assistant every example plugin file together with the Hua tools it may call', async () => {
+  const get = await directorGuides()
+  const guide = await get('hua-plugin')
+  const example = new URL('../hua-plugin/example/', import.meta.url)
+  const files = await readdir(example, { recursive: true, withFileTypes: true })
+  for (const file of files.filter(entry => entry.isFile())) {
+    const source = await readFile(join(file.parentPath, file.name), 'utf8')
+    expect(guide?.content).toContain(source.trim())
+  }
+  for (const tool of ['canvas_read', 'canvas_add_nodes', 'generate_image', 'plugin_manager', 'list_models']) {
+    expect(guide?.content).toContain(`\`${tool}\``)
+  }
+  expect(guide?.content).toMatch(/「生成前问我」或「直接生成」/)
+  expect(guide?.content).toContain('restart-required')
 })
