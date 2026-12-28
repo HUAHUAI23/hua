@@ -256,6 +256,7 @@
 | TPL-1 | 模板维护页，并从 / 菜单使用 [#1077](https://github.com/HUAHUAI23/hua/issues/1077) | 4 | KB-2 |
 | CLI-1 | hua 命令行：执行任务、确认生成与结果输出 [#1078](https://github.com/HUAHUAI23/hua/issues/1078) | 3 | WSP-1 |
 | CLI-2 | 命令行与桌面版同时运行、中断后继续与导出 [#1101](https://github.com/HUAHUAI23/hua/issues/1101) | 3 | CLI-1 |
+| CLI-3 | 命令行使用桌面版已保存的密钥 [#1119](https://github.com/HUAHUAI23/hua/issues/1119) | 2.5 | CLI-1 |
 | WEB-1 | 个人浏览器版的正式 profile、密码登录与远程访问 [#1079](https://github.com/HUAHUAI23/hua/issues/1079) | 3 | UIR-23 |
 | WEB-2 | 浏览器版与桌面版功能对齐并纳入端到端检查 [#1080](https://github.com/HUAHUAI23/hua/issues/1080) | 3 | WEB-1 |
 | WEB-3 | 浏览器版与命令行的密钥保存 [#1098](https://github.com/HUAHUAI23/hua/issues/1098) | 2 | WEB-1 |
