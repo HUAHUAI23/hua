@@ -16,6 +16,7 @@
   },
   "dsh": {
     "client": {
+      "external": ["@hua/ui-kit/client"],
       "platform": "web"
     }
   },
@@ -23,6 +24,7 @@
     "@deepseek-ai/cordis": "workspace:~"
   },
   "dependencies": {
+    "@hua/ui-kit": "workspace:~",
     "@hua/canvas": "workspace:~",
     "@hua/ui-layout-host": "workspace:~",
     "@hua/canvas-yjs": "workspace:~",

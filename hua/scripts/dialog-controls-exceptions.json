@@ -61,8 +61,5 @@
   },
   "hua/packages/client/ui-settings-models/src/client/UsageSettingsSection.tsx": {
     "select": 1
-  },
-  "hua/packages/client/ui-tasks/src/client/TaskBar.tsx": {
-    "dialog": 1
   }
 }

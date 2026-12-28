@@ -5,7 +5,7 @@ import {
   IconFlatListOutlineRegular, IconFolderOpenOutlineRegular, IconListPenOutlineRegular, IconLayersOutlineRegular, IconUsersOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { useQuery } from '@tanstack/react-query'
-import { Button, Dialog, Field, Notice, TextArea, TextInput } from '@hua/ui-kit/client'
+import { Button, Dialog, Field, Notice, TextArea, TextInput, ToolbarButton } from '@hua/ui-kit/client'
 import { MAX_CREATIVE_NOTES_LENGTH } from '@hua/playbooks/types'
 import { StepPreview } from './StepPreview.tsx'
 import type { Position, ScriptChange, ScriptView, WorkMaterial } from '@hua/playbooks/types'
@@ -45,6 +45,16 @@ const entries = {
   storyBible: IconLayersOutlineRegular,
 }
 
+function MaterialEntry({ id, open, t }: {
+  id: keyof typeof entries
+  open: (id: keyof typeof entries) => void
+  t: TranslateFn
+}) {
+  const Icon = entries[id]
+  const show = useHandler(() => { open(id) })
+  return <ToolbarButton label={t(id)} onClick={show}><Icon aria-hidden="true" size={16} /></ToolbarButton>
+}
+
 /**
  * @param props - 当前作品和参考资料的读写操作。
  * @returns 顶栏入口与当前选中的资料窗口。
@@ -64,16 +74,11 @@ export function MaterialEntries(props: Omit<MaterialsProps, 'onClose'>) {
   const retry = useHandler(() => { void assets.refetch() })
   const people = assets.data?.filter(item => item.type === 'character') ?? []
   const settings = assets.data?.filter(item => item.type !== 'character') ?? []
-  const entry = (id: keyof typeof entries) => {
-    const Icon = entries[id]
-    return <button type="button" className={styles.materialEntry} aria-label={t(id)} title={t(id)}
-      onClick={() => {
-        setPanel(id)
-        if (id === 'characterStage' || id === 'storyBible') void assets.refetch()
-      }}>
-      <Icon aria-hidden="true" size={16} /><span>{t(id)}</span>
-    </button>
-  }
+  const open = useHandler((id: keyof typeof entries) => {
+    setPanel(id)
+    if (id === 'characterStage' || id === 'storyBible') void assets.refetch()
+  })
+  const entry = (id: keyof typeof entries) => <MaterialEntry id={id} open={open} t={t} />
 
   return <>
     {episodic.length > 0 && view.episodes.length > 0 && entry('episodeStructure')}

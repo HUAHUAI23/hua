@@ -1,7 +1,27 @@
 /** 32px action button with a progress state. */
 import type { ComponentProps } from 'react'
-import { Button as BaseButton } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button as BaseButton, IconCloseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import css from './kit.module.css'
+
+/**
+ * @param props - Localized name and icon. The containing toolbar may hide the text span.
+ * @returns A toolbar button that retains its name and tooltip in icon-only mode.
+ */
+export function ToolbarButton({ label, children, ...props }: ComponentProps<'button'> & { label: string }) {
+  return <button type="button" {...props} className={css.tool} title={label} aria-label={label}>
+    {children}<span>{label}</span>
+  </button>
+}
+
+/**
+ * @param props - Localized name and native button attributes.
+ * @returns A close control for panel headers and dialogs.
+ */
+export function CloseButton({ label, className, ...props }: ComponentProps<'button'> & { label: string }) {
+  return <button type="button" {...props} className={joinClasses(css.panelClose, className)} title={label} aria-label={label}>
+    <IconCloseOutlineRegular aria-hidden="true" size={16} />
+  </button>
+}
 
 /** Props for {@link Button}. */
 export interface ButtonProps extends ComponentProps<'button'> {

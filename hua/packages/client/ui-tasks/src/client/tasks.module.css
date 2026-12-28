@@ -23,7 +23,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 8px 14px;
+  padding: 12px 20px;
   border-bottom: 0.5px solid var(--dsw-alias-border-l2);
 }
 
@@ -36,18 +36,20 @@
 
 .drawerTitle {
   margin: 0;
-  font-size: 13px;
+  font-size: 16px;
   font-weight: 600;
   color: var(--dsw-alias-label-primary);
 }
 
 .tabs {
   display: inline-flex;
+  overflow-x: auto;
   align-items: center;
   gap: 4px;
 }
 
 .tab {
+  flex: none;
   appearance: none;
   border: 1px solid transparent;
   background: transparent;
@@ -87,7 +89,7 @@
 
 .drawerBody {
   overflow-y: auto;
-  padding: 8px 14px 12px;
+  padding: 16px 20px;
   min-height: 112px;
 }
 
@@ -404,48 +406,4 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.dialogBackdrop {
-  position: fixed;
-  inset: 0;
-  background: var(--dsw-alias-bg-mask-3);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 60;
-  padding: 16px;
-}
-
-.dialog {
-  width: min(420px, 100%);
-  color: var(--dsw-alias-label-primary);
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  border: 0;
-  border-radius: var(--dsw-radius-lg);
-  background: var(--dsw-alias-bg-overlay);
-  --dsw-elevation-stroke-color: var(--dsw-alias-border-l3);
-  box-shadow: var(--dsw-elevation-prominent);
-}
-
-.dialogTitle {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.dialogBody {
-  margin: 0;
-  font-size: 13px;
-  color: var(--dsw-alias-label-secondary);
-  line-height: 1.5;
-}
-
-.dialogActions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
 }

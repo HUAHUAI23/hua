@@ -3786,6 +3786,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/ui-kit':
+        specifier: workspace:~
+        version: link:../ui-kit
       '@hua/ui-layout-host':
         specifier: workspace:~
         version: link:../ui-layout-host
@@ -4203,6 +4206,9 @@ importers:
       '@hua/media-store':
         specifier: workspace:~
         version: link:../../media/media-store
+      '@hua/ui-kit':
+        specifier: workspace:~
+        version: link:../ui-kit
       '@hua/ui-layout':
         specifier: workspace:~
         version: link:../ui-layout

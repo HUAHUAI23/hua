@@ -5,6 +5,8 @@ import type { PropsLocale, PropsRenderSlots, PropsRenderFactories, PropsRuntime 
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ReferenceInsert } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
+import { IconFullscreenOutlineRegular, IconPanelLeftOutlineRegular, IconSettingsOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { CloseButton, ToolbarButton } from '@hua/ui-kit/client'
 import type { CanvasMeta } from '@hua/canvas/types'
 import type { CanvasId, NodeId } from '@hua/ids'
 import type { CanvasListValue, CanvasView } from '@hua/canvas-yjs/types'
@@ -733,21 +735,28 @@ export function CanvasPane({ canvas, focus, home, split, onTopicChange, t, rende
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [undo, setUndo] = useState<() => void>()
   const onUndoChange = useCallback((command: (() => void) | undefined) => { setUndo(() => command) }, [])
+  const openSettings = useCallback(() => { setSettingsOpen(true) }, [])
+  const toggleCanvas = useCallback(() => { if (collapsed) reveal(); else save('canvas') }, [collapsed, reveal, save])
+  const closeCanvas = useCallback(() => { save('closed') }, [save])
   return <section className={css.canvasArea} inert={split.mode === 'closed'}>
     <header className={css.canvasHeader}>
       {home && <button type="button" onClick={home}>{t('home')}</button>}
       {renderSlot('hua.canvas.actions', { canvasId: canvas.id })}
       <h1 title={canvas.title}>{canvas.title}</h1>
       <div className={css.layoutGroup} role="group" aria-label={t('layoutControls')} data-layout-controls="true">
-        <button type="button" disabled={!undo} onClick={undo}>{t('undo')}</button>
-        <button type="button" onClick={() => { setSettingsOpen(true) }}>{t('settings')}</button>
-        <button type="button" aria-expanded={!collapsed} ref={split.expandButton}
-          onClick={() => { if (collapsed) reveal(); else save('canvas') }}>{t(collapsed ? 'expand' : 'enlarge')}</button>
-        <button type="button" aria-label={t('close')} title={t('close')} onClick={() => { save('closed') }}>
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
-            <path d="M3.5 3.5l9 9m0-9-9 9" />
+        <ToolbarButton label={t('undo')} disabled={!undo} onClick={undo}>
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M6 2 2 6l4 4M2 6h7a5 5 0 0 1 5 5v2" />
           </svg>
-        </button>
+        </ToolbarButton>
+        <ToolbarButton label={t('settings')} onClick={openSettings}>
+          <IconSettingsOutlineRegular aria-hidden="true" size={16} />
+        </ToolbarButton>
+        <ToolbarButton label={t(collapsed ? 'expand' : 'enlarge')} aria-expanded={!collapsed} ref={split.expandButton}
+          onClick={toggleCanvas}>
+          {collapsed ? <IconPanelLeftOutlineRegular aria-hidden="true" size={16} /> : <IconFullscreenOutlineRegular aria-hidden="true" size={16} />}
+        </ToolbarButton>
+        <CloseButton label={t('close')} onClick={closeCanvas} />
       </div>
     </header>
     <div className={css.canvasPlaceholder} aria-label={canvas.title}>{renderSlot('hua.canvas.surface', { canvasId: canvas.id, conversationVisible: true, onUndoChange, onTopicChange,
