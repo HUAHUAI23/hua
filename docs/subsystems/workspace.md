@@ -421,6 +421,14 @@ Host service backing the generated `ctx.remote.workspace` namespace.
 @Remote('initializeDefault') async initializeDefault(signal: AbortSignal): Promise<WorkspaceValue | undefined>
 
 /**
+ * Create an empty directory for a new Workspace beside the default one. Host callers register the returned path themselves.
+ * @param title - Workspace title that names the directory.
+ * @param signal - caller lifetime; cancels native directory lookup.
+ * @returns the created directory, never one that already existed.
+ */
+createDirectory(title: string, signal: AbortSignal): Promise<string>
+
+/**
  * Rename one Workspace to a unique non-blank title.
  * @param request - Workspace identity and proposed title.
  * @returns the updated Workspace projection.
