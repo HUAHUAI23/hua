@@ -2,14 +2,15 @@
 .home { font-size: 14px; overflow: auto; padding: 0 28px 28px; }
 .homeHeader, .canvasHeader { display: flex; align-items: center; gap: 12px; }
 .homeHeader { flex-wrap: wrap; padding: 24px 0; }
-.homeHeader h1 { flex: 1; margin: 0; font-size: 20px; font-weight: 600; }
-.search { position: relative; display: flex; align-items: center; width: min(100%, 240px); }
+.homeHeader h1 { flex: 1 0 auto; margin: 0; font-size: 20px; font-weight: 600; }
+.homeActions { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.search { position: relative; display: flex; align-items: center; width: 240px; min-width: 0; }
 .search svg { position: absolute; left: 10px; color: var(--dsw-alias-label-secondary); pointer-events: none; }
 .search input[type='search'] { padding-inline-start: 32px; }
 .hint { color: var(--dsw-alias-label-secondary); margin: 0 0 18px; }
 .canvasList {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 256px));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
   gap: 18px;
   padding: 0;
   margin: 0;

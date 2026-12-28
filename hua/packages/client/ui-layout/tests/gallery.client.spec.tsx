@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { newCanvasId, newMediaObjectId } from '@hua/ids'
 import { afterEach, expect, it, vi } from 'vitest'
 import { CanvasGallery } from '../src/client/Gallery.tsx'
@@ -33,8 +33,17 @@ it('sorts by update, previews images or positions, searches names and opens the 
   expect(screen.queryByText('Rain')).toBeNull()
   fireEvent.click(screen.getByText('1 个节点'))
   expect(props.open).toHaveBeenCalledWith(first)
-  fireEvent.click(screen.getByText(zh.newCanvas))
-  expect(props.create).toHaveBeenCalledWith()
+})
+
+it('keeps both blank canvas actions available when search finds no matches', async () => {
+  const { props } = setup()
+  await screen.findAllByText('1 个节点')
+  fireEvent.change(screen.getByLabelText(zh.search), { target: { value: 'Snow' } })
+  expect(screen.getByText(zh.noMatches)).toBeTruthy()
+  for (const region of [screen.getByRole('banner'), screen.getByRole('list')]) {
+    fireEvent.click(within(region).getByRole('button', { name: zh.newCanvas }))
+  }
+  expect(props.create.mock.calls).toEqual([[], []])
 })
 
 it('asks before deleting the displayed entry and refreshes only on success', async () => {
@@ -51,6 +60,7 @@ it('asks before deleting the displayed entry and refreshes only on success', asy
 
 it('offers a blank canvas and three examples when the directory is empty', () => {
   const { props } = setup(true)
+  expect(screen.getAllByRole('button', { name: zh.newCanvas })).toHaveLength(1)
   expect(screen.getAllByText(zh.example)).toHaveLength(3)
   fireEvent.click(screen.getByText(zh.shots))
   expect(props.create).toHaveBeenCalledWith({ title: zh.shots, text: zh.shotsText })

@@ -148,10 +148,15 @@ export function CanvasGallery({ items, t, actions, open, create, reload, loading
   return <>
     <header className={css.homeHeader}>
       <h1>{t('home')}</h1>
-      {items.length > 0 && <label className={css.search}>
-        <IconSearchOutlineRegular size={16} aria-hidden="true" />
-        <TextInput type="search" value={query} onChange={search} aria-label={t('search')} placeholder={t('search')} />
-      </label>}
+      {items.length > 0 && <div className={css.homeActions}>
+        <label className={css.search}>
+          <IconSearchOutlineRegular size={16} aria-hidden="true" />
+          <TextInput type="search" value={query} onChange={search} aria-label={t('search')} placeholder={t('search')} />
+        </label>
+        <Button variant="primary" onClick={blank} disabled={loading}>
+          <IconPlusOutlineRegular size={16} aria-hidden="true" />{t('newCanvas')}
+        </Button>
+      </div>}
     </header>
     {!loading && !visible.length && <p className={css.hint}>{t(items.length ? 'noMatches' : 'empty')}</p>}
     <ul className={css.canvasList}>
