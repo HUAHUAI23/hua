@@ -1,9 +1,10 @@
 /** 唯一助手跨程序、画布、生成和电脑操作的离线验收。 */
+import { execFileSync } from 'node:child_process'
 import { existsSync, globSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { expect, test } from 'playwright/test'
-import { captureThemes, cutShots, expectShotSequence, useChinese } from './helpers/creation.ts'
+import { captureThemes, cutShots, dropVideo, expectShotSequence, useChinese } from './helpers/creation.ts'
 import { withApp } from './fixtures.ts'
 import { collectInvocations, createScriptedLlmServer, resolveGenerationOutcome, type ScriptedLlmReply, type ScriptedToolCall } from './fixtures/three-shot-llm.ts'
 import { loadSampleShotMp4 } from './fixtures/three-shot-media.ts'
@@ -123,22 +124,51 @@ test('助手编写程序渲染旋转立方体，接为参考并经一次确认�
 async function dropShots(app: App) {
   await app.resizeWindow(1440, 900)
   await app.openCanvas()
+  await expect(app.page.getByTestId('canvas-compose')).toBeDisabled()
   for (const shot of [2, 1] as const) {
-    const name = `S0${shot}.mp4`
-    await app.page.locator('.react-flow__pane').evaluate((pane, file) => {
-      const box = pane.getBoundingClientRect()
-      const dataTransfer = new DataTransfer()
-      const bytes = Uint8Array.from(atob(file.base64), c => c.charCodeAt(0))
-      dataTransfer.items.add(new File([bytes], file.name, { type: 'video/mp4' }))
-      pane.dispatchEvent(new DragEvent('drop', {
-        bubbles: true, cancelable: true, dataTransfer,
-        clientX: box.left + box.width * file.x, clientY: box.top + box.height / 3,
-      }))
-    }, { name, base64: (await loadSampleShotMp4(shot)).toString('base64'), x: shot === 2 ? 0.2 : 0.65 })
-    const node = app.page.locator('.react-flow__node-local_upload').filter({ hasText: name })
-    await expect(node.locator('video')).toHaveJSProperty('videoWidth', 128)
+    await dropVideo(app.page, shot)
   }
 }
+
+test('新建独立画布，导入两段视频，成片后重启并另存为', async () => {
+  test.skip(process.platform !== 'linux', '保存对话框使用 Linux zenity 替身')
+  await withApp(async app => {
+    await useChinese(app.page)
+    await dropShots(app)
+    const { page } = app
+    const entry = page.getByTestId('canvas-compose')
+    await expect(entry).toBeEnabled()
+    await captureThemes(page, 'canvas-video')
+    await entry.click()
+    const dialog = page.getByTestId('canvas-compose-dialog')
+    await dialog.getByRole('button', { name: '添加全部视频' }).click()
+    await expect(dialog.getByLabel('入点 (ms)')).toHaveCount(2)
+    await dialog.getByRole('button', { name: '下移' }).first().click()
+    await dialog.getByLabel('入点 (ms)').first().fill('200')
+    await dialog.getByLabel('叠化 (ms)').fill('300')
+    await dialog.getByRole('button', { name: '校验' }).click()
+    await expect(dialog.getByText(/3500 ms/)).toBeVisible()
+    await captureThemes(page, 'canvas-cut')
+    await dialog.getByRole('button', { name: '合成', exact: true }).click()
+    const preview = dialog.locator('video')
+    await expect(preview).toHaveJSProperty('videoWidth', 1920, { timeout: 60000 })
+    const resumed = await app.restart()
+    await app.resizeWindow(1440, 900)
+    await app.reopenCanvas()
+    await resumed.getByTestId('canvas-compose').click()
+    const restored = resumed.getByTestId('canvas-compose-dialog')
+    await expect(restored.getByLabel('入点 (ms)').first()).toHaveValue('200')
+    await expect(restored.getByLabel('叠化 (ms)')).toHaveValue('300')
+    await expect(restored.locator('video')).toHaveJSProperty('videoWidth', 1920)
+    await restored.getByRole('button', { name: '另存为…' }).click()
+    await expect(restored.getByText('已保存', { exact: true })).toBeVisible()
+    await captureThemes(resumed, 'canvas-movie')
+    const duration = execFileSync(join(ffmpegRoot!, 'bin/ffprobe'), [
+      '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', join(app.home, 'movie.mp4'),
+    ], { encoding: 'utf8', env: { ...process.env, LD_LIBRARY_PATH: join(ffmpegRoot!, 'lib') } })
+    expect(Number(duration)).toBeCloseTo(3.5, 1)
+  }, { mediaImport: true, asyncProviders: {}, saveMovie: true })
+})
 
 const exportShots = { name: 'canvas_export_media', input: { directory: 'shots', kinds: ['video'] } }
 

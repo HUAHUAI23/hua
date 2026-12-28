@@ -74,6 +74,8 @@ interface ReplayOptions {
   imageConnection?: boolean
   mediaImport?: boolean
   downloadFile?: string
+  /** Linux 保存对话框返回隔离目录下的成片路径。 */
+  saveMovie?: boolean
   expectHostExit?: boolean
   /** Patch entries appended after the mock profile; a later entry replaces the config of an earlier one. */
   patch?: string
@@ -401,6 +403,9 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
   try {
     const executablePath: string = requireDesktop('electron')
     const projectDir = project(home, executablePath)
+    if (options.saveMovie) {
+      await writeFile(join(home, 'zenity'), '#!/bin/sh\necho "$HUA_HOME/movie.mp4"\n', { mode: 0o700 })
+    }
     const providers = await configureByok(home, options)
     try {
       const userData = join(home, 'electron')
@@ -413,6 +418,7 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
             ...process.env,
             ...(models === 'product' ? { HUA_MODEL_MODE: 'real', HUA_DESKTOP_MODEL_PATCH: '' } : providers.env),
             ...(options.mediaImport && mediaImportEnv()),
+            ...(options.saveMovie && { PATH: `${home}:${process.env.PATH}` }),
             HOME: home,
             HUA_IMAGE_NODE: process.execPath,
             HUA_HOME: home,
