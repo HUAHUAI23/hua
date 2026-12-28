@@ -25,7 +25,7 @@ Enter 发送、Shift+Enter 换行，按 / 打开会话命令菜单。Esc 优先�
 
 单选画布节点时，首条消息与已有会话的输入区都显示「正在说」。发送时附上节点的稳定引用，取消引用不影响选区和草稿，直到选区变化才恢复自动引用。改名只更新显示名，草稿中已有相同节点 ID 的显式引用时不再附加。多选时仍可显式引用。
 
-布局通过 `hua/canvas/reference-nodes` 响应画布节点的「@ 给 Agent」请求，放大时展开对话，通过 `conversation.input.for(binding.ctx).addReferences(...)` 插入引用并聚焦。主会话绑定前，`hua/canvas/draft-target` 根据当前输入框的会话 ID 提供画布 ID，供 @ 菜单查找节点、文档和故事资产。
+布局通过 `hua/canvas/reference-nodes` 响应画布节点的「@ 给 Agent」请求，放大时展开对话，通过 `conversation.input.for(binding.ctx).addReferences(...)` 插入引用并聚焦。`hua/canvas/selected-target` 从会话投影读取已选画布，关闭面板后仍可解析故事资产引用，读取时不会创建画布。主会话绑定前，`hua/canvas/draft-target` 根据当前输入框的会话 ID 提供画布 ID，供 @ 菜单查找节点、文档和故事资产。
 
 画布会话就绪时，`hua.canvas.inspector` 将当前会话 ID 提供给右侧检查面板。参考片卡片通过这个插槽打开同一会话的拆解，关闭面板后保持原对话和画布。
 

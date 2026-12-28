@@ -386,6 +386,10 @@
 .breadcrumb button + span:not(.breadcrumbDivider, .breadcrumbChevron) { padding-inline-start: 8px; border-inline-start: 0.5px solid var(--dsw-alias-border-l3); }
 .entry { top: 12px; right: 12px; max-width: calc(100% - 40px); }
 .notice { top: 50%; left: calc(100% - var(--overlay-width) / 2); width: max-content; max-width: calc(var(--overlay-width) - 24px); box-sizing: border-box; transform: translate(-50%, -50%); padding: 14px; }
+.surface:has(~ [data-asset-drawer]) .notice {
+  --overlay-width: calc(100% - var(--asset-drawer-width));
+  left: calc(var(--overlay-width) / 2);
+}
 .notice[role=status] { pointer-events: none; }
 .notice[role=status] button { pointer-events: auto; }
 .selectionBar {
@@ -513,6 +517,7 @@
   line-height: 1.4;
   vertical-align: baseline;
 }
+button.nodeRefChip { cursor: pointer; }
 .nodeRefMarker { font-weight: 600; opacity: 0.85; }
 .nodeRefLabel { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .surface button { border: 0; color: inherit; background: transparent; padding: 7px 10px; border-radius: var(--dsw-radius-md); }

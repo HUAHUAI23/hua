@@ -47,6 +47,7 @@ M1 一张画布只有一个主会话，`canvases.session_id` 可为空。打开�
 | `hua/canvas/navigate` | 点击结果或跳转节点 | canvasId、nodeId | 当前会话或画布页 |
 | `hua/canvas/locate-conversation` | 定位来源 | 画布与消息标识 | 当前对话 |
 | `hua/canvas/draft-target` | 查找首条消息的 @ 候选 | 草稿会话 ID | 未绑定画布 |
+| `hua/canvas/selected-target` | 解析对话引用和 @ 候选 | 会话 ID | 会话已选画布，关闭面板后仍可读取 |
 | `hua/canvas/reference-nodes` | 引用选区 | 画布与节点列表 | 当前输入框 |
 
 不新增模型可见 Session 事件。
