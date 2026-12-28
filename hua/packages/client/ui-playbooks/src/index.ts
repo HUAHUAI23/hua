@@ -5,9 +5,13 @@ import { createUserMessage, type MessageId, type UserMessage } from '@deepseek-a
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { Remote, TypertRemoteService, type RemoteStream } from '@deepseek-ai/dsh-typert-protocol'
-import { ComposeController } from '@hua/compose'
+import { CanvasIdSchema } from '@hua/contracts'
+import type { ComposeScope } from '@hua/compose/types'
+import type { CanvasId, MediaObjectId } from '@hua/ids'
+import type {} from '@hua/story-assets'
+import { ComposeController, ComposeError } from '@hua/compose'
 import { planCut } from '@hua/compose-planner'
-import type { WritingFocus } from './types.ts'
+import type { Soundtrack, SoundtrackList, WritingFocus } from './types.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
@@ -113,10 +117,76 @@ export class WritingContext extends TypertRemoteService {
 }
 
 /**
+ * @param ctx - 当前画布、故事资产和媒体库。
+ * @param canvasId - 本次编辑的画布。
+ * @returns 按原件去重的配乐。同一原件优先显示上传节点名，其次是视频节点名，最后是素材名。
+ */
+export function listSoundtracks(ctx: Pick<Context, 'canvas' | 'mediaStore' | 'storyAssets'>, canvasId: CanvasId): SoundtrackList {
+  const { projectId } = ctx.canvas.get(canvasId)
+  const scope = projectId ? { kind: 'project', id: projectId } as const : { kind: 'canvas', id: canvasId } as const
+  const items = new Map<MediaObjectId, Soundtrack>()
+  function add(mediaId: MediaObjectId, name: string, source: Soundtrack['source']) {
+    if (items.has(mediaId)) return
+    let media
+    try {
+      media = ctx.mediaStore.get(mediaId)
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error &&
+        (error.code === 'HUA_MEDIA_FILE_MISSING' || error.code === 'HUA_MEDIA_UNAVAILABLE'))) throw error
+    }
+    if (media && !media.mime.startsWith('audio/')) return
+    items.set(mediaId, { mediaId, name, source, durationMs: media?.durationMs ?? 0, mimeType: media?.mime ?? '' })
+  }
+  let x = 0
+  const { nodes } = ctx.canvas.read(canvasId)
+  for (const { data, frame } of nodes) {
+    if (!frame.parentId) x = Math.max(x, frame.position.x + (frame.size?.width ?? 360) + 60)
+    if (data.nodeType === 'local_upload' && data.media?.kind === 'audio') {
+      add(data.media.mediaObjectId, data.title || data.media.name || '', 'canvas')
+    }
+  }
+  for (const { data } of nodes) {
+    if (data.nodeType !== 'video_generation') continue
+    const references = data.mediaSlots.referenceAudios ?? []
+    for (const { source, order } of references) {
+      if (source.type !== 'media_object') continue
+      const name = references.length === 1 ? data.title : data.title + ' · ' + String(order + 1)
+      add(source.mediaObjectId, name, 'canvas')
+    }
+  }
+  for (const asset of ctx.storyAssets.list(scope)) {
+    if (!asset.voiceMediaId) continue
+    const { voices } = ctx.storyAssets.get(asset.id)
+    voices.forEach((id, i) => { add(id, voices.length === 1 ? asset.name : asset.name + ' · ' + String(i + 1), 'asset') })
+  }
+  return { items: [...items.values()], x }
+}
+
+/** 只向桌面本人提供当前画布和所属素材库的音频。 */
+export class ComposeAudio extends TypertRemoteService {
+  static inject = ['remoteAccess', 'typert', 'typertGateway', 'canvas', 'mediaStore', 'storyAssets']
+
+  constructor(ctx: Context) {
+    super(ctx, 'composeAudio')
+  }
+
+  /**
+   * @param scope - 当前画布，所属项目由 Host 确定。
+   * @returns 音频名称、来源、时长和新增位置。
+   */
+  @Remote('list')
+  list(scope: ComposeScope): SoundtrackList {
+    if (this.ctx.invocation?.peer.principal.kind !== 'owner') throw new ComposeError('HUA_COMPOSE_NOT_FOUND')
+    return listSoundtracks(this.ctx, CanvasIdSchema.parse(scope.canvasId))
+  }
+}
+
+/**
  * @param ctx - 工作台插件上下文。
  */
 export function apply(ctx: Context): void {
   ctx.plugin(WritingContext)
+  ctx.plugin(ComposeAudio)
   ctx.inject(['compose', 'composePlanner', 'canvas', 'mediaStore'], host => {
     new ComposeController(host, input => planCut(host, input))
   })

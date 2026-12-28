@@ -11,6 +11,7 @@ import type { ComposeActions } from '../src/client/queries.ts'
 afterEach(cleanup)
 
 const idleTasks = {
+  audio: async () => ({ items: [], x: 0 }), insertAudio: vi.fn(),
   async *watch(_owner: object, signal: AbortSignal) {
     yield []
     await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
@@ -52,9 +53,11 @@ it('从空态载入项目选版并在对应镜头下展示预检错误', async (
 it('编辑使估算失效，校验中禁止提交，已提交快照只能复制后修改', async () => {
   const pending = Promise.withResolvers<ComposeReply>()
   const validate = vi.fn(() => pending.promise)
+  const audio = newMediaObjectId()
   const create = vi.fn<ComposeActions['create']>().mockResolvedValue({ kind: 'submitted', taskId: 'receipt' })
   const actions: ComposeActions = {
     ...idleTasks,
+    audio: async () => ({ items: [{ mediaId: audio, name: '雨声', source: 'asset', durationMs: 9200, mimeType: 'audio/wav' }], x: 0 }),
     plan: async () => ({ kind: 'planned', draft }), create,
     validate,
   }
@@ -69,8 +72,7 @@ it('编辑使估算失效，校验中禁止提交，已提交快照只能复制�
   change(zh.composeFade, '0.8')
   change(zh.composeSize, '1080x1920')
   click('+ 配乐')
-  const audio = newMediaObjectId()
-  change(zh.composeMedia, audio)
+  fireEvent.click(await screen.findByRole('button', { name: '使用 雨声' }))
   click('+ 字幕')
   change(zh.composeText, '第一行\n第二行')
   expect(button(zh.composeCreate).disabled).toBe(true)
@@ -79,8 +81,8 @@ it('编辑使估算失效，校验中禁止提交，已提交快照只能复制�
   await waitFor(() => { expect(validate).toHaveBeenCalledOnce() })
   pending.resolve({ kind: 'validated', durationMs: 7000, requiredBytes: 1024 })
   await screen.findByText(/成片时长 7.0 秒/)
-  fireEvent.click(screen.getByRole('button', { name: /配乐 1 ·/ }))
-  change(zh.composeGain, '0.5')
+  fireEvent.click(screen.getByRole('button', { name: /雨声 ·/ }))
+  change(zh.composeGain, '50')
   expect(button(zh.composeCreate).disabled).toBe(true)
   await screen.findByText(/成片时长 7.0 秒/)
   fireEvent.click(screen.getByRole('button', { name: /第一行/ }))
@@ -95,7 +97,7 @@ it('编辑使估算失效，校验中禁止提交，已提交快照只能复制�
     projectId: scope.projectId,
     draft: {
       ...draft, clips: [{ ...draft.clips[1], inMs: 200, dissolveMs: 800, audio: 'mute' }, draft.clips[0]],
-      tracks: [{ mediaId: audio, inMs: 0, outMs: 1000, atMs: 0, gain: 0.5 }],
+      tracks: [{ mediaId: audio, inMs: 0, outMs: 7000, atMs: 0, gain: 0.5 }],
       captions: [{ startMs: 0, endMs: 1000, text: '第一行\n第二行' }],
       output: { ...draft.output, size: '1080x1920' },
     },
@@ -147,7 +149,7 @@ it('重连补读并忽略旧进度，失败保留上次预览，卸载只断开�
   const cancel = vi.fn<ComposeActions['cancel']>().mockResolvedValue('running')
   const save = vi.fn<ComposeActions['save']>().mockRejectedValueOnce(new Error()).mockResolvedValue('saved')
   const actions: ComposeActions = {
-    plan: vi.fn(), create: vi.fn(), validate: vi.fn(), cancel, save,
+    ...idleTasks, plan: vi.fn(), create: vi.fn(), validate: vi.fn(), cancel, save,
     onReset(listener) { reset = listener; return () => { reset = () => {} } },
     async *watch(id, signal) {
       expect(id).toEqual({ projectId: scope.projectId })
@@ -253,4 +255,74 @@ it('同一项目有多份成片时优先预览并保存当前画布提交的版�
   click(zh.composeSave)
   await screen.findByText(zh.composeSaved)
   expect(save).toHaveBeenCalledWith({ projectId: scope.projectId, taskId: 'mine' })
+})
+
+it('恢复旧配乐，列表、原件和上传失败时保留草稿，可换成较短的素材库声音', async () => {
+  const canvas = { canvasId: newCanvasId() }
+  const missing = newMediaObjectId()
+  const asset = newMediaObjectId()
+  const original = { ...draft, tracks: [{ mediaId: missing, inMs: 125, outMs: 2400, atMs: 300, gain: 0.63 }] }
+  createComposeSessions(localStorage)(canvas).update({ draft: original })
+  const session = createComposeSessions(localStorage)(canvas)
+  const audio = vi.fn<ComposeActions['audio']>().mockRejectedValueOnce(new Error()).mockRejectedValueOnce(new Error())
+    .mockResolvedValue({ items: [
+      { mediaId: missing, source: 'canvas', name: '旧录音', durationMs: 0, mimeType: '' },
+      { mediaId: asset, source: 'asset', name: '小雨', durationMs: 1427, mimeType: 'audio/wav' },
+    ], x: 430 })
+  const insertAudio = vi.fn<ComposeActions['insertAudio']>().mockRejectedValueOnce(new Error()).mockResolvedValue(undefined)
+  const actions: ComposeActions = { ...idleTasks, audio, insertAudio, plan: vi.fn(), create: vi.fn(),
+    validate: async () => ({ kind: 'invalid', issues: [{ section: 'tracks', index: 0, code: 'HUA_COMPOSE_MEDIA_UNAVAILABLE' }] }) }
+  render(<ComposeEditor actions={actions} session={session} scope={canvas} t={key => zh[key]} />)
+  fireEvent.click(screen.getByRole('button', { name: /配乐 1 ·/ }))
+  await screen.findByText(zh.composeBadMusic)
+  expect(screen.getByDisplayValue('63')).toBeTruthy()
+  click(zh.composeReplace)
+  await screen.findByText(zh.composeAudioLoad)
+  click(zh.retry)
+  await screen.findByText(zh.composeFromAssets)
+  expect(button('使用 旧录音').disabled).toBe(true)
+  expect(screen.getByLabelText('小雨').getAttribute('src')).toBe('/hua/media/' + asset)
+  click('使用 小雨')
+  await screen.findByText(zh.composeAudioSave)
+  expect(session.read().draft).toEqual(original)
+  click('使用 小雨')
+  await screen.findByText('小雨', { exact: true })
+  expect(insertAudio).toHaveBeenCalledWith(canvas.canvasId, {
+    name: '小雨', mediaObjectId: asset, durationMs: 1427, mimeType: 'audio/wav', kind: 'audio',
+  }, 430)
+  expect(session.read().draft).toEqual({ ...draft, tracks: [{ mediaId: asset, inMs: 0, outMs: 1427, atMs: 0, gain: 0.63 }] })
+})
+
+it('拒绝不支持的格式、超大文件和伪装音频，取消不插入空轨道', async () => {
+  const session = createComposeSession()
+  session.update({ draft })
+  const insertAudio = vi.fn()
+  const actions = { ...idleTasks, insertAudio, plan: vi.fn(), create: vi.fn(),
+    validate: vi.fn().mockResolvedValue({ kind: 'validated', durationMs: 8000, requiredBytes: 1024 }) }
+  const fetch = vi.fn().mockResolvedValueOnce(new Response(null, { status: 415 }))
+    .mockResolvedValueOnce(Response.json({ code: 'HUA_MEDIA_TOO_LARGE' }, { status: 400 }))
+    .mockResolvedValueOnce(Response.json({ mediaObjectId: newMediaObjectId(), kind: 'video', mimeType: 'video/mp4', durationMs: 1234 }))
+  vi.stubGlobal('fetch', fetch)
+  try {
+    render(<ComposeEditor actions={actions} session={session} scope={scope} t={key => zh[key]} />)
+    click('+ 配乐')
+    await screen.findByText(zh.composeNoAudio)
+    const change = (name: string) => fireEvent.change(screen.getByLabelText(zh.composeUpload), {
+      target: { files: [new File(['bytes'], name)] },
+    })
+    change('draft.txt')
+    await screen.findByText(zh.composeAudioFormat)
+    expect(fetch).not.toHaveBeenCalled()
+    change('unsupported.wav')
+    await screen.findByText(zh.composeAudioFormat)
+    change('long.wav')
+    await screen.findByText(zh.composeAudioLarge)
+    change('video.m4a')
+    await screen.findByText(zh.composeAudioFormat)
+    click(zh.cancel)
+    expect(session.read().draft).toBe(draft)
+    expect(insertAudio).not.toHaveBeenCalled()
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })

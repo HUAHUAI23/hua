@@ -222,13 +222,30 @@ test('新建独立画布，导入两段视频，成片后重启并另存为', as
     await captureThemes(page, 'canvas-cut')
     await dialog.getByRole('button', { name: '+ 字幕' }).click()
     await dialog.getByLabel('字幕内容').fill('第一幕')
-    await dialog.getByRole('button', { name: '+ 配乐' }).click()
-    await dialog.getByLabel('开始位置').fill('0.5')
-    await expect(dialog.getByText('请填写可用的音频媒体 ID')).toBeVisible()
-    await captureThemes(page, 'canvas-tracks')
-    await dialog.getByRole('button', { name: '移除' }).click()
     await dialog.getByRole('button', { name: /第一幕 ·/ }).click()
     await dialog.getByRole('button', { name: '移除' }).click()
+    await dialog.getByRole('button', { name: '+ 配乐' }).click()
+    const wav = join(app.home, '雨夜.wav')
+    execFileSync(join(ffmpegRoot!, 'bin/ffmpeg'), [
+      '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=5', wav,
+    ], { env: { ...process.env, LD_LIBRARY_PATH: join(ffmpegRoot!, 'lib') } })
+    const chooser = page.waitForEvent('filechooser')
+    await dialog.getByRole('button', { name: '上传音频' }).click()
+    await (await chooser).setFiles(wav)
+    await expect(dialog.getByLabel('开始位置')).toHaveValue('0')
+    await expect(dialog.getByLabel('终点', { exact: true })).toHaveValue('3.5')
+    await dialog.getByLabel('音量（%）').fill('65')
+    await dialog.getByRole('button', { name: '更换配乐' }).click()
+    const sound = dialog.getByLabel('雨夜.wav', { exact: true })
+    await expect(dialog.getByText('5.0 秒', { exact: true })).toBeVisible()
+    await sound.evaluate(async (player: HTMLAudioElement) => { await player.play() })
+    await expect.poll(() => sound.evaluate((player: HTMLAudioElement) => player.currentTime)).toBeGreaterThan(0)
+    await sound.evaluate((player: HTMLAudioElement) => { player.pause() })
+    await captureThemes(page, 'soundtrack-picker')
+    await dialog.getByRole('button', { name: '使用 雨夜.wav' }).click()
+    await expect(dialog.getByLabel('音量（%）')).toHaveValue('65')
+    await expect(dialog.getByText(/成片时长 3.5 秒/)).toBeVisible()
+    await captureThemes(page, 'canvas-tracks')
     await app.resizeWindow(1024, 700)
     const submit = dialog.getByRole('button', { name: '合成', exact: true })
     await expect(submit).toBeEnabled()
@@ -252,10 +269,12 @@ test('新建独立画布，导入两段视频，成片后重启并另存为', as
     await restored.getByRole('button', { name: '继续修改' }).click()
     await expect(restored.getByLabel('起点', { exact: true })).toHaveValue('0.2')
     await expect(restored.getByLabel('叠化转场')).toHaveValue('0.3')
-    const duration = execFileSync(join(ffmpegRoot!, 'bin/ffprobe'), [
-      '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', join(app.home, 'movie.mp4'),
+    const probe = execFileSync(join(ffmpegRoot!, 'bin/ffprobe'), [
+      '-v', 'error', '-show_entries', 'format=duration:stream=codec_type', '-of', 'json', join(app.home, 'movie.mp4'),
     ], { encoding: 'utf8', env: { ...process.env, LD_LIBRARY_PATH: join(ffmpegRoot!, 'lib') } })
-    expect(Number(duration)).toBeCloseTo(3.5, 1)
+    const movie = JSON.parse(probe)
+    expect(Number(movie.format.duration)).toBeCloseTo(3.5, 1)
+    expect(movie.streams).toContainEqual({ codec_type: 'audio' })
   }, { mediaImport: true, asyncProviders: {}, saveMovie: true })
 })
 
@@ -274,6 +293,34 @@ async function checkExports(app: App) {
   }
   return folder
 }
+
+test('助手把用户提供的音频导入当前画布并作为配乐合成', async () => {
+  const prompt = '把我给的 rain.wav 作为配乐放在全部画布视频下，音量 60%，合成成片'
+  const agent = scenario(prompt, [
+    { name: 'bash', input: {
+      command: `${ffmpeg} -f lavfi -i sine=frequency=440:duration=3 rain.wav`, description: '在当前会话工作区准备测试音频',
+    } },
+    { name: 'canvas_import_media', input: { files: [{ path: 'rain.wav' }] } },
+    { name: 'read_cut', input: { fromCanvas: true } },
+    calls => {
+      const mediaId = /mediaId (\S+)/.exec(calls[1].text)?.[1]
+      const { draft } = JSON.parse(calls[2].text)
+      return { name: 'compose_final_cut', input: { fromCanvas: true, edl: {
+        ...draft, tracks: [{ mediaId, inMs: 0, outMs: 3000, atMs: 0, gain: 0.6 }],
+      } } }
+    },
+  ], '配乐合成已提交。')
+  await withApp(async app => {
+    await useChinese(app.page)
+    await dropShots(app)
+    await app.chat(prompt)
+    const calls = await agent.completed(app)
+    expect(calls[1].text).toContain('local_upload/audio')
+    expect(calls[3].text).toContain('4000 ms')
+    await app.page.getByTestId('canvas-compose').click()
+    await expect(app.page.getByLabel('最近成片')).toHaveJSProperty('videoWidth', 1920, { timeout: 60000 })
+  }, { mediaImport: true, asyncProviders: {}, llm: agent.llm })
+})
 
 test('助手按清单剪辑画布上的全部视频并将成片导回画布', async () => {
   const prompt = '把画布上的视频都拿出来，按顺序剪成一条'

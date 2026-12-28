@@ -3,9 +3,11 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import { uuidv7 } from '@hua/ids'
 import type { ComposeDraft, ComposeReply, ComposeScope } from '@hua/compose/types'
 import { ClipPreview, ComposeInspector } from './ComposeInspector.tsx'
+import type { Soundtrack } from '../types.ts'
+import { SoundtrackPicker } from './SoundtrackPicker.tsx'
 import { ComposeTasks } from './ComposeTasks.tsx'
 import { ComposeTimeline } from './ComposeTimeline.tsx'
-import { incomplete, issueText, mediaUrl, seconds, type Clip, type Selection } from './composeTime.ts'
+import { incomplete, issueText, layoutClips, mediaUrl, seconds, type Clip, type Selection } from './composeTime.ts'
 import type { ComposeSession } from './composeSession.ts'
 import type { TranslateFn } from './locales.ts'
 import type { ComposeActions } from './queries.ts'
@@ -58,7 +60,19 @@ function Picker({ sources, add, close, t }: Pick<Props, 'sources' | 't'> & {
 export function ComposeEditor({ session, scope, actions, sources, t }: Props) {
   const { draft, result, busy, failed, storageFailed } = useSyncExternalStore(session.subscribe, session.read)
   const [selected, select] = useState(first)
-  const [picking, setPicking] = useState(false)
+  const [picking, setPicking] = useState<'clips' | number>()
+  const [musicNames, setMusicNames] = useState<ReadonlyMap<string, string>>(new Map())
+  const restoringTracks = !!draft?.tracks.length
+  useEffect(() => {
+    if (!restoringTracks) return
+    let stale = false
+    void actions.audio(scope.canvasId).then(({ items }) => {
+      if (!stale) setMusicNames(new Map(items.map(item => [item.mediaId, item.name])))
+    }, () => {
+      // 名称不属于草稿。列表不可用时仍可按轨道编号编辑和预检。
+    })
+    return () => { stale = true }
+  }, [actions, scope.canvasId, restoringTracks])
   const submitted = result?.kind === 'submitted'
   const { projectId, canvasId } = scope
   const owner = useMemo(() => projectId ? { projectId } : { canvasId }, [projectId, canvasId])
@@ -74,10 +88,10 @@ export function ComposeEditor({ session, scope, actions, sources, t }: Props) {
   const edit = useCallback((next?: ComposeDraft) => {
     session.update({ draft: next, result: undefined, failed: false })
   }, [session])
-  const closePicker = useCallback(() => { setPicking(false) }, [])
+  const closePicker = useCallback(() => { setPicking(undefined) }, [])
   const choose = useCallback((item: Selection) => {
     select(item)
-    setPicking(false)
+    setPicking(undefined)
   }, [])
 
   useEffect(() => {
@@ -119,7 +133,7 @@ export function ComposeEditor({ session, scope, actions, sources, t }: Props) {
     if (!sources) return
     select({ section: 'clips', index: draft?.clips.length ?? 0 })
     edit({ ...(draft ?? sources.draft), clips: [...(draft?.clips ?? []), ...clips] })
-    setPicking(false)
+    setPicking(undefined)
   }, [draft, sources, edit])
 
   const move = useCallback((from: number, to?: number) => {
@@ -143,10 +157,26 @@ export function ComposeEditor({ session, scope, actions, sources, t }: Props) {
     }
   }, [draft, selected, move, edit])
 
+  const addMusic = useCallback(() => { setPicking(draft?.tracks.length) }, [draft?.tracks.length])
+  const replaceMusic = useCallback(() => { setPicking(selected.index) }, [selected.index])
+  const setMusic = useCallback((item: Soundtrack) => {
+    if (!draft || typeof picking !== 'number') return
+    const duration = layoutClips(draft.clips).at(-1)?.end
+    if (!duration) return
+    const track = {
+      mediaId: item.mediaId, inMs: 0, outMs: Math.min(item.durationMs, duration),
+      atMs: 0, gain: draft.tracks[picking]?.gain ?? 1,
+    }
+    setMusicNames(names => new Map(names).set(item.mediaId, item.name))
+    choose({ section: 'tracks', index: picking })
+    edit({ ...draft, tracks: draft.tracks.toSpliced(picking, 1, track) })
+  }, [draft, picking, choose, edit])
+
   const clip = draft?.clips[selected.section === 'clips' ? selected.index : 0]
   const issue = issues.find(item => item.section === selected.section && item.index === selected.index)
+  const music = selected.section === 'tracks' && draft?.tracks[selected.index]
   const title = selected.section === 'clips' && clip ? source(clip).title :
-    t(selected.section === 'tracks' ? 'composeTrack' : 'composeCaption') + ' ' + String(selected.index + 1)
+    (music && musicNames.get(music.mediaId)) || t(selected.section === 'tracks' ? 'composeTrack' : 'composeCaption') + ' ' + String(selected.index + 1)
   return <div className={css.editor} aria-busy={busy}>
     <ComposeTasks actions={actions} owner={owner} t={t} taskId={submitted ? result.taskId : undefined} editing={!!clip} />
     {busy && <span role="status">{t('composeBusy')}</span>}
@@ -168,39 +198,45 @@ export function ComposeEditor({ session, scope, actions, sources, t }: Props) {
       <Picker sources={sources} t={t} add={add} />
     </fieldset> : <>
       <fieldset disabled={busy || submitted} className={css.work}>
-        {!submitted && (picking
+        {!submitted && (typeof picking === 'number'
+          ? <SoundtrackPicker scope={scope} actions={actions} t={t} close={closePicker} choose={setMusic} />
+          : picking === 'clips'
           ? <Picker sources={sources} t={t} add={add} close={closePicker} />
           : <div className={css.stage}>
             <ClipPreview key={clip.mediaId + '/' + String(selected.index)} clip={clip} title={source(clip).title} t={t} />
             <div className={css.side}>
-              <ComposeInspector draft={draft} selected={selected} title={title} edit={edit} remove={remove} t={t} />
+              <ComposeInspector draft={draft} selected={selected} title={title} edit={edit} remove={remove} t={t}
+                replaceMusic={replaceMusic} />
               {issue && <div role="alert">{issueText(issue, t)}</div>}
             </div>
           </div>)}
-        <div className={css.row}>
-          {!submitted && sources && !picking && <button type="button" className={styles.secondaryButton}
-            onClick={() => { setPicking(true) }}>{t('composeAdd')}</button>}
-          <span className={css.spacer}>{!submitted && t('composeHint')}</span>
-          <label>{t('composeSize')} <select className={styles.scopeSelect} value={draft.output.size} onChange={event => {
-            const size = event.target.value === '1080x1920' ? '1080x1920' : '1920x1080'
-            edit({ ...draft, output: { ...draft.output, size } })
-          }}>
-            <option value="1920x1080">{t('composeWide')}</option>
-            <option value="1080x1920">{t('composeTall')}</option>
-          </select></label>
-        </div>
-        <ComposeTimeline draft={draft} selected={selected} select={choose}
-          edit={edit} move={move} source={source} issues={issues} disabled={busy || submitted} t={t} />
+        <fieldset className={css.controls} disabled={typeof picking === 'number'}>
+          <div className={css.row}>
+            {!submitted && sources && picking === undefined && <button type="button" className={styles.secondaryButton}
+              onClick={() => { setPicking('clips') }}>{t('composeAdd')}</button>}
+            <span className={css.spacer}>{!submitted && t('composeHint')}</span>
+            <label>{t('composeSize')} <select className={styles.scopeSelect} value={draft.output.size} onChange={event => {
+              const size = event.target.value === '1080x1920' ? '1080x1920' : '1920x1080'
+              edit({ ...draft, output: { ...draft.output, size } })
+            }}>
+              <option value="1920x1080">{t('composeWide')}</option>
+              <option value="1080x1920">{t('composeTall')}</option>
+            </select></label>
+          </div>
+          <ComposeTimeline draft={draft} selected={selected} select={choose}
+            edit={edit} move={move} source={source} issues={issues} disabled={busy || submitted || typeof picking === 'number'} t={t}
+            musicNames={musicNames} addMusic={addMusic} />
+        </fieldset>
       </fieldset>
       <div className={css.row}>
         {submitted ? <button type="button" className={styles.primaryButton}
           onClick={() => { edit(structuredClone(draft)) }}>{t('composeCopy')}</button> : <>
-          <button type="button" className={styles.secondaryButton} disabled={busy}
-            onClick={() => { select(first); setPicking(false); edit() }}>{t('composeReset')}</button>
+          <button type="button" className={styles.secondaryButton} disabled={busy || typeof picking === 'number'}
+            onClick={() => { select(first); setPicking(undefined); edit() }}>{t('composeReset')}</button>
           <div className={css.spacer} />
           {result?.kind === 'validated' && <span role="status">{t('composeEstimate')} {seconds(result.durationMs, t)} · {Math.ceil(result.requiredBytes / 1048576)} MiB</span>}
           {!result && !busy && !failed && <span role="status">{t('composeChecking')}</span>}
-          <button type="button" className={styles.primaryButton} disabled={busy || failed || picking || result?.kind !== 'validated'}
+          <button type="button" className={styles.primaryButton} disabled={busy || failed || picking !== undefined || result?.kind !== 'validated'}
             onClick={() => { void request(() => actions.create({ ...owner, draft }, uuidv7())) }}>{t('composeCreate')}</button>
         </>}
       </div>
