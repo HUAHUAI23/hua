@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, type Page } from 'playwright/test'
 import { withApp } from './fixtures.ts'
-import { openFirstSession, useChinese } from './helpers/creation.ts'
+import { openFirstSession, sendOrdinaryMessage, useChinese } from './helpers/creation.ts'
 import { collectInvocations, createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
 import { THREE_SHOT_VIDEO_MODEL_KEY } from './fixtures/three-shot-video-chain.ts'
 
@@ -22,23 +22,11 @@ const button = (page: Page, name: string) => page.getByRole('button', { name, ex
 async function startSession(page: Page) {
   await useChinese(page)
   const { input } = await openFirstSession(page)
-  await expect(button(page, '选择模型，当前 mock-model')).toHaveAttribute('aria-busy', 'false')
-  await expect(page.getByRole('button', { name: /^访问模式/ })).toBeEnabled()
   await expect(input).toBeFocused()
 }
 
-async function send(page: Page, prompt: string) {
-  const conversation = page.locator('[data-ordinary=true]')
-  const input = conversation.locator('[data-composer-input][contenteditable=true]')
-  await input.fill(prompt)
-  await expect(input).toHaveText(prompt)
-  await conversation.getByRole('button', { name: '发送消息', exact: true }).click()
-  await expect(input).toBeEmpty()
-  await expect(page.locator('[data-message-bubble]').last()).toHaveText(prompt)
-}
-
 async function branch(page: Page, entry: Entry, reply: string) {
-  const answer = page.getByText(reply, { exact: true }).last()
+  const answer = page.locator('[data-chat-turn]').getByText(reply, { exact: true }).last()
   await expect(answer).toBeVisible()
   // 回复可见时，本轮操作栏可能尚未挂载。两个入口都等到该轮可以创建分支。
   const turn = await answer.evaluate(el => el.closest<HTMLElement>('[data-chat-turn]')?.dataset.chatTurn)
@@ -121,8 +109,8 @@ for (const entry of ['回复', '侧栏'] as const) {
     await withApp(async app => {
       const { page } = app
       await startSession(page)
-      await send(page, '给港口短片起个名字')
-      await expect(page.getByText(sourceName, { exact: true }).last()).toBeVisible()
+      await sendOrdinaryMessage(page, '给港口短片起个名字')
+      await expect(page.locator('[data-chat-turn]').getByText(sourceName, { exact: true }).last()).toBeVisible()
       const permissions = page.getByRole('button', { name: /^访问模式/ })
       await permissions.click()
       await expect(page.getByRole('menuitem', { name: '生成前问我' }).locator('svg')).toBeVisible()
@@ -152,7 +140,7 @@ for (const entry of ['回复', '侧栏'] as const) {
   test(entry + '创建分支后原对话和分支先后编辑同一张画布', async () => {
     await withApp(async ({ page }) => {
       await startSession(page)
-      await send(page, first)
+      await sendOrdinaryMessage(page, first)
       await expect(page.getByText('已添加码头', { exact: true }).last()).toBeVisible()
       const nodes = page.locator('[data-canvas-surface] [data-node-id]')
       await button(page, '打开画布').click()
@@ -160,11 +148,11 @@ for (const entry of ['回复', '侧栏'] as const) {
       const pier = await nodes.first().getAttribute('data-node-id')
       await button(page, '关闭画布').click()
       const original = await branch(page, entry, '已添加码头')
-      await send(page, childEdit)
+      await sendOrdinaryMessage(page, childEdit)
       await expect(page.getByText('已添加灯塔', { exact: true }).last()).toBeVisible()
       await sourceLink(page).click()
       await expect(selected(page)).toHaveAttribute('data-row-key', original)
-      await send(page, parentEdit)
+      await sendOrdinaryMessage(page, parentEdit)
       await expect(page.getByText('已添加帆船', { exact: true }).last()).toBeVisible()
       await button(page, '打开画布').click()
       await expect(nodes).toHaveCount(3)
@@ -189,11 +177,11 @@ for (const entry of ['回复', '侧栏'] as const) {
       try {
         await app.resizeWindow(1440, 900)
         await startSession(page)
-        await send(page, draw)
+        await sendOrdinaryMessage(page, draw)
         await app.approveSpend()
         const image = page.locator('[data-card-kind="image"] figure img')
         await expect(image).toBeVisible()
-        await send(page, animate)
+        await sendOrdinaryMessage(page, animate)
         await app.approveSpend()
         const video = page.locator('[data-card-kind="video"]')
         await expect(video).toHaveAttribute('data-task-status', 'running')
@@ -201,7 +189,7 @@ for (const entry of ['回复', '侧栏'] as const) {
         const task = await video.getAttribute('data-task-id')
         if (!task) throw new Error('视频任务无编号')
         // 后台生成提交轮只有工具卡。让下一轮产生可用于创建分支的文字回复。
-        await send(page, '视频开始生成了吗？')
+        await sendOrdinaryMessage(page, '视频开始生成了吗？')
         const original = await branch(page, entry, '视频已提交。')
         await expect(video).toHaveAttribute('data-task-id', task)
         await expect(video.getByText('原对话的任务')).toBeVisible()

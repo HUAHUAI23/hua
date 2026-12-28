@@ -5,7 +5,7 @@ import { loadSampleShotMp4, SAMPLE_SHOT_MP4_PATH } from '../fixtures/three-shot-
 import { expect, test, type Page } from 'playwright/test'
 
 /**
- * 等默认工作区的空白会话出现在侧栏后再打开，否则可能停在工作区选择页。
+ * 等默认工作区的空白会话出现在侧栏后再打开，并等待回放模型和访问模式就绪。
  * @param page - 首次启动后显示画布首页的主窗口。
  * @returns 已选中的会话行和可编辑的普通对话输入框。
  */
@@ -14,9 +14,32 @@ export async function openFirstSession(page: Page) {
   await expect(row).toBeVisible()
   await page.getByRole('button', { name: /^(New session|新建会话)$/u }).last().click()
   await expect(row).toHaveAttribute('aria-selected', 'true')
-  const input = page.locator('[data-ordinary=true] [data-composer-input][contenteditable=true]')
+  const conversation = page.locator('[data-ordinary=true]')
+  const input = conversation.locator('[data-composer-input][contenteditable=true]')
   await expect(input).toBeVisible()
+  await expect(conversation.getByRole('button', { name: /^(Select model, current |选择模型，当前 )mock-model$/u }))
+    .toHaveAttribute('aria-busy', 'false')
+  await expect(conversation.getByRole('button', { name: /^(Access mode|访问模式)/u })).toBeEnabled()
   return { row, input }
+}
+
+/**
+ * 模型刷新期间仍可编辑草稿，发送解锁前按回车不会提交。只提交一次并核对当前对话中的消息。
+ * @param page - 显示普通会话的窗口。
+ * @param prompt - 不含引用的纯文本消息。
+ * @param via - 用例覆盖的发送操作。
+ */
+export async function sendOrdinaryMessage(page: Page, prompt: string, via: 'click' | 'Enter' = 'click') {
+  const conversation = page.locator('[data-ordinary=true]')
+  const input = conversation.locator('[data-composer-input][contenteditable=true]')
+  await input.fill(prompt)
+  await expect(input).toHaveText(prompt)
+  const send = conversation.getByRole('button', { name: /^(Send message|发送消息)$/u })
+  await expect(send).toBeEnabled()
+  if (via === 'Enter') await input.press('Enter')
+  else await send.click()
+  await expect(input).toBeEmpty()
+  await expect(conversation.locator('[data-message-bubble]').last()).toHaveText(prompt)
 }
 
 /** @param page - 新建用户目录后打开的主窗口。 */

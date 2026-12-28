@@ -2,7 +2,7 @@
 import { expect, test } from 'playwright/test'
 import { startHuaMockLlmServer } from '../../apps/desktop/scripts/hua-mock-llm.ts'
 import { withApp } from './fixtures.ts'
-import { openFirstSession } from './helpers/creation.ts'
+import { openFirstSession, sendOrdinaryMessage } from './helpers/creation.ts'
 
 const reply = [
   '可以用三个镜头来表现清晨的海边。',
@@ -25,8 +25,7 @@ test('侧栏保留创作入口，亮暗主题下会话可收起并从图标栏�
     await expect(settings).toHaveCount(0)
     const { row, input } = await openFirstSession(page)
     const prompt = '帮我写一组清晨海边的分镜，三个镜头就好。'
-    await input.fill(prompt)
-    await button('发送消息').click()
+    await sendOrdinaryMessage(page, prompt)
     await expect(page.getByText(/薄雾中/).first()).toBeVisible()
     const title = row.getByText(/可以用三个镜头/)
     const heading = page.getByText('最近会话', { exact: true })
