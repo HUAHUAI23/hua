@@ -3,7 +3,7 @@ import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type {} from '@hua/policy'
-import { CanvasError } from '@hua/canvas'
+import { CanvasError, type CanvasWorkspace } from '@hua/canvas'
 import type {} from '@hua/canvas/selection'
 import type { CanvasId } from '@hua/ids'
 import type { EnsureCanvasMainSessionRequest, EnsureCanvasMainSessionValue, SessionCanvasValue } from './types.ts'
@@ -34,6 +34,11 @@ export class CanvasSessionRemoteController extends TypertRemoteService {
   @Remote('ensureMainSession')
   async ensureMainSession(request: EnsureCanvasMainSessionRequest, signal: AbortSignal): Promise<EnsureCanvasMainSessionValue> {
     signal.throwIfAborted()
+    if ('projectId' in request) {
+      const owner = this.ctx.canvas.workspaces?.().find(item => item.projectId === request.projectId)
+      if (!owner) throw new CanvasError('工作区不存在', 'HUA_CANVAS_NOT_FOUND')
+      return this.ensureSession(SessionId(`writing-${request.projectId}`), signal, owner)
+    }
     const meta = this.ctx.canvas.list().find(canvas => canvas.id === request.canvasId)
     if (meta === undefined) throw new CanvasError('Canvas was not found', 'HUA_CANVAS_NOT_FOUND')
     const candidate = SessionId(`canvas-${meta.id}`)
@@ -41,9 +46,14 @@ export class CanvasSessionRemoteController extends TypertRemoteService {
     const sessionId = meta.sessionId ?? (draft ? candidate : this.ctx.canvas.bindSession(meta.id, candidate))
     if (draft) this.drafts.set(sessionId, meta.id)
     else this.drafts.delete(sessionId)
+    const owner = meta.projectId ? this.ctx.canvas.workspaces?.().find(item => item.projectId === meta.projectId) : undefined
+    return this.ensureSession(sessionId, signal, owner)
+  }
+
+  private async ensureSession(sessionId: SessionId, signal: AbortSignal, owner?: CanvasWorkspace) {
     let pending = this.opening.get(sessionId)
     if (pending === undefined) {
-      pending = this.openSession(sessionId).finally(() => { this.opening.delete(sessionId) })
+      pending = this.openSession(sessionId, owner).finally(() => { this.opening.delete(sessionId) })
       this.opening.set(sessionId, pending)
     }
     await pending
@@ -77,11 +87,13 @@ export class CanvasSessionRemoteController extends TypertRemoteService {
     return result.agent
   }
 
-  private async openSession(sessionId: SessionId): Promise<void> {
+  private async openSession(sessionId: SessionId, owner?: CanvasWorkspace): Promise<void> {
     const resolved = await this.ctx.sessionController.resolveAgent(sessionId)
     if (!('error' in resolved)) return
     if (resolved.error.code !== 'session/not-found') throw resolved.error
-    const created = await this.ctx.sessionController.create({ sessionId })
+    const created = await this.ctx.sessionController.create({
+      sessionId, ...(owner?.workspaceId ? { workspaceId: owner.workspaceId } : owner ? { cwd: owner.path } : {}),
+    })
     if (created.sessionId !== sessionId) {
       throw new CanvasError('Session binding does not match the created Session', 'HUA_CANVAS_STORAGE_FAILED')
     }

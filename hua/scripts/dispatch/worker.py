@@ -143,6 +143,8 @@ def execute(key):
         print(f"#{job['number']} {job['slot']} {job['pool']} {job['kind']} 第 {job['attempt']} 次")
         try:
             proc = subprocess.Popen(command(job), cwd=job["directory"], start_new_session=True,
+                                    # 多个会话同时整仓构建会耗尽共享机内存，限制单次构建的并行数。
+                                    env={"DSH_GATE_CONCURRENCY": "3", **os.environ},
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                     stdin=subprocess.DEVNULL, text=True, errors="replace")
             info.update(worker=os.getpid(), child=proc.pid)

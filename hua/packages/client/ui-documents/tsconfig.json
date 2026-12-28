@@ -17,6 +17,7 @@
     { "path": "../../content/documents" },
     { "path": "../../content/story-assets" },
     { "path": "../../foundation/ids" },
-    { "path": "../ui-kit" }
+    { "path": "../ui-kit" },
+    { "path": "../ui-layout" }
   ]
 }

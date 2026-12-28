@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { JobToolCall } from '@deepseek-ai/dsh-jobs'
-import type { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { type Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import type { CanvasMeta } from '@hua/canvas'
 import type {} from '@hua/canvas/selection'
@@ -89,12 +89,17 @@ export function mountPlaybooksHost(ctx: Context): void {
         const found = host.canvas.list().find(item => item.id === scope.id)
         return found !== undefined && found.projectId === undefined
       }
-      return host.canvas.list({ projectId: scope.id }).length > 0
+      return host.canvas.workspaces?.().some(item => item.projectId === scope.id)
+        || host.canvas.list({ projectId: scope.id }).length > 0
     }
 
     function toolMatchesScope(scope: DocumentScope): boolean {
       const tool = getPlaybookToolInvocation()
       if (!tool || !sameScope(tool.scope, scope)) return false
+      if (!tool.canvasId) {
+        const session = tool.owner?.session ?? lookupLiveSession(tool.author.sessionId)?.session
+        return scope.kind === 'project' && host.canvas.projectForSession?.(tool.author.sessionId, session?.header.cwd) === scope.id
+      }
       const target = host.get('canvasSelection')?.active(tool.author.sessionId)
       const canvasId = target ?? host.canvas.canvasForSession(tool.author.sessionId)
       if (!canvasId || canvasId !== tool.canvasId) return false
@@ -147,6 +152,15 @@ export function mountPlaybooksHost(ctx: Context): void {
       }
       if (activeRemoteCall && !activeRemoteCall.canAccess(scope)) {
         throw new PlaybookError('HUA_PLY_NOT_FOUND')
+      }
+      if (scope.kind === 'project') {
+        const workspace = host.canvas.workspaces?.().find(item => item.projectId === scope.id)
+        const writing = workspace && lookupLiveSession(SessionId(`writing-${scope.id}`))
+        if (writing) return writing
+        for (const id of workspace?.sessionIds ?? []) {
+          const resolved = lookupLiveSession(id)
+          if (resolved) return resolved
+        }
       }
       const canvases = resolveScopeCanvases(scope)
       if (canvases.length === 0) throw new PlaybookError('HUA_PLY_NOT_FOUND')

@@ -7,6 +7,7 @@
   "include": ["src"],
   "references": [
     { "path": "../../../../packages/core/session" },
+    { "path": "../../../../packages/workspace/workspace" },
     { "path": "../../../../vendor/cordis" },
     { "path": "../../../../packages/util/error" },
     { "path": "../../foundation/contracts" },

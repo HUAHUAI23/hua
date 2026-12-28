@@ -1,5 +1,6 @@
 /** TanStack Query keys, hooks, and invalidation helpers for `@hua/ui-assets`. */
 import { QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { CanvasListValue } from '@hua/canvas-yjs/types'
 import type { MediaObjectId } from '@hua/ids'
 import type { CanvasMeta } from '@hua/canvas/types'
 import type {
@@ -62,6 +63,7 @@ export const storyAssetsKeys = {
 /** Remote data and event operations injected into the Story Assets board. */
 export interface StoryAssetsActions {
   /** List available canvases used to pick a canvas asset scope. */
+  directory?(): Promise<CanvasListValue>
   readonly listCanvases: () => Promise<readonly CanvasMeta[]>
   /** Create the first standalone canvas without leaving the assets board. */
   readonly createCanvas?: (title: string) => Promise<CanvasMeta>
@@ -141,7 +143,8 @@ export function invalidateStoryAssetsChange(queryClient: QueryClient, change: St
 export function useCanvasScopesQuery(actions: StoryAssetsActions, enabled: boolean) {
   return useQuery({
     queryKey: storyAssetsKeys.scopes(),
-    queryFn: () => actions.listCanvases(),
+    queryFn: async (): Promise<Pick<CanvasListValue, 'workspaces' | 'currentProjectId' | 'items'>> =>
+      actions.directory ? actions.directory() : { items: await actions.listCanvases() },
     enabled,
   })
 }

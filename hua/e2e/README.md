@@ -14,7 +14,7 @@ source hua/scripts/engineer-env.sh E2 >/dev/null && xvfb-run -a pnpm --filter @h
 创作走查沿用上面的 FFmpeg 目录。只运行两条流程时，在测试命令末尾加 `agent-video.electron.ts playbooks.electron.ts -g '普通对话连续|逐集写作改稿'`。两条用例都从界面开始，使用本地模拟厂商，在 1440×900 和 1024×700 下保存亮色与暗色截图。
 
 - 普通对话从图片卡发起修改和重新生成，重启后从最近会话定位节点。确认助手读到刚刚手改的提示词，撤销助手修改后保留手改内容和三张结果。
-- 文字创作采用改稿，重启后点「交给助手制作」，发送预填要求。助手读取采用稿、创建分镜并插入本集画布。用户逐镜生成视频。新建的独立画布没有项目「成片」入口，用对话请助手按清单顺剪，下载成片并逐帧比对两段样片。
+- 文字创作采用改稿，重启后点「交给助手制作」，发送预填要求。助手在独立的写作会话中读取采用稿、创建分镜，通过 `list_canvases` 和 `open_canvas` 选中工作区内已有的分集画布，再编译分镜。用户逐镜生成视频，回到画布主会话请助手按清单顺剪，下载成片并逐帧比对两段样片。
 
 只运行「画一只猫」M1 演示脚本：
 
@@ -32,13 +32,13 @@ PR 改动 `hua/packages/client/`、`hua/packages/canvas/`、`hua/packages/agent/
 source hua/scripts/engineer-env.sh E6 >/dev/null && xvfb-run -a bash hua/e2e/cloud/run.sh
 ```
 
-脚本按次创建临时 PostgreSQL 集群和 Redis 实例，在回环端口启动 API、网关、worker 和部署冒烟的模拟短信、支付及厂商，退出时清理。测试使用临时签名密钥和对象存储，无需真实密钥。桌面使用产品 profile 登录并购买会员，核对本机验签目录，在设置中选择三类云端来源。首条对话和自动标题各扣 40 额度，图片扣 7 额度，视频扣 5 额度，每步检查余额、冻结额和流水。模拟厂商等桌面重启后才完成视频，测试核对提交次数、任务回执和本机媒体入库。另一次计费预留冻结剩余额度后，对话须提示额度不足，并引导用户查看额度流水或购买额度。释放预留并停掉网关后，对话须提示连接失败，并引导用户检查网络后重新发送消息。两次故障后均检查云端来源保持不变、回环 BYOK 请求数为零。停掉 API 后仍能编辑画布，退出登录后显式使用 BYOK 回放继续编辑。
+脚本按次创建临时 PostgreSQL 集群和 Redis 实例，在回环端口启动 API、网关、worker 和部署冒烟的模拟短信、支付及厂商，退出时清理。测试使用临时签名密钥和对象存储，无需真实密钥。桌面使用产品 profile 登录并购买会员，核对本机验签目录，在设置中选择三类云端来源。首条对话和自动标题各扣 40 额度，图片扣 7 额度，视频扣 5 额度，每步检查余额、冻结额和流水。模拟厂商等桌面重启后才完成视频，测试核对提交次数、任务回执和本机媒体入库。另一次计费预留冻结剩余额度后，对话须提示额度不足，并引导用户查看额度流水或购买额度。释放预留并停掉网关后，对话须提示连接失败，并引导用户检查网络后重新发送消息。两次故障后均检查云端来源保持不变、回环 BYOK 请求数为零。停掉 API 后仍能编辑画布。恢复联网并切换到「我的连接」后退出登录，用相同的产品配置重启。首条消息须通过已保存的 OpenAI 连接调用画布工具，收到工具结果后再回复，画布上新增指定的文本节点。
 
 每个用例的输出目录都有 `desktop.log`，记录主进程、Host 和渲染进程的输出。用例失败或即将超时时，`withApp` 另存 `failure.png`。
 
 Linux 使用工作区的 Electron 二进制和已构建的主进程、Host、Web 产物。首次安装 Electron 时需要预先缓存对应版本的发行包。测试运行时不下载浏览器或创作运行时，也不使用真实模型密钥。截图写入 `hua/e2e/.results/`。
 
-首次启动与重启都会等待渲染进程完成插件激活检查。任一插件未激活时，夹具会报告控制台中的插件名和原因并关闭应用。
+首次启动与重启均等应用文档开始加载后再通过 Playwright 访问主进程，并等待渲染进程完成插件激活检查。任一插件未激活时，夹具会报告控制台中的插件名和原因并关闭应用。
 
 `fork.electron.ts` 用回复和侧栏菜单分别创建分支。普通对话验证原对话跳转、重启和生成审批隔离。画布对话验证文档仍可列出，双方先后添加节点后看到相同的节点 ID。生成对话在厂商返回视频前创建分支，核对原图、视频状态、厂商请求次数，以及 SQLite 中的发起会话、计费和投递记录。设置上面的 `HUA_FFMPEG_ROOT` 后运行 `source hua/scripts/engineer-env.sh E6 >/dev/null && xvfb-run -a pnpm --filter @hua/e2e test fork.electron.ts`，将 E6 换成自己的槽位。
 
@@ -51,7 +51,7 @@ Linux 使用工作区的 Electron 二进制和已构建的主进程、Host、Web
 文字创作的服务、控制器与 Agent 工具全部来自产品 profile，夹具不挂载 `@hua/playbooks`。`playbooks.electron.ts` 先在没有文档和方法的画布上粘贴故事创建作品，逐步确认首阶段的稿件、修改稿件、进入下一阶段，重启后仍在原位置（输出 1440 与 1100 的浅色和深色截图），期间让写库失败，检查稿件放大、窄窗和收起时都能看到失败提示并再试；再由助手发布方法，从界面写作并确认，放弃下一集的候选稿，重启后由助手读取作品和续写下一集，最后从文字创作的「分集资产与分镜」打开「本集资产」分区。缺价用例用 `withApp` 的 `patch` 选项移除 mock 链路由价格，验证未设会话预算时可直接写作并显示 token 用量，对话也能保存风格。设置会话预算后，同一缺价模型在工作台和对话中均提示补价，填写价格并重启后可直接写作。`asyncProviders` 模式的 `prepareEpisode()` 用产品服务在当前画布作用域创建两集作品和第 1 集分镜（`fixtures/playbook-episode.mjs`），返回对应 ID。
 
 M2 无外网回放夹具位于 `hua/e2e/fixtures/`：
-- `three-shot-llm.ts`：「三镜头短片」全流程脚本化 Anthropic Messages SSE 回放服务（`createThreeShotLlmServer`、`createScriptedLlmServer`）；
+- `three-shot-llm.ts` 提供「三镜头短片」脚本化回放服务（`createThreeShotLlmServer`、`createScriptedLlmServer`）。回放通过 `doc_create` 在会话工作区创建分镜文档，引用该工作区内已有的角色和场景。
 - `three-shot-video-chain.ts`：通过 `CanvasService.apply` 准备三镜头 `video_generation` 节点与 `firstFrame` / `continuation` 连线的夹具（`prepareThreeShotVideoChain`）；
 - `async-providers.ts`：BYOK 图片/视频异步厂商回放服务（`startAsyncProviderReplay`，对外暴露合规 HTTPS 逻辑地址并通过 `transport` 映射到本地回环，支持提交回执对账、轮询门控、取消与 MP4 Range 分段下载）；
 - `sample-shot.mp4`、`sample-shot-2.mp4`（第二镜用 FFmpeg 的 negate 滤镜反色，确保抽取的尾帧不同）与 `three-shot-media.ts`：2 秒 128×72 H.264 合成短片样本与多槽位确定性 PNG 夹具，供尾帧抽帧与版本切换验证。`loadLargeShotMp4()` 在第一镜后追加 4 MiB 的 `free` 数据盒，用于检查拖动：几 KB 的样本会被一次读完，看不出响应缺少长度。`asyncProviders` 的 `largeVideo` 选项让视频回放返回它。

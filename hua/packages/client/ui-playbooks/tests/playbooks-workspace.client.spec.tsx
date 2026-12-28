@@ -9,7 +9,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { CreateDocumentInput, DocumentId, DocumentScope } from '@hua/documents'
-import { newCanvasId, newNodeId, uuidv7, type NodeId } from '@hua/ids'
+import { newCanvasId, newNodeId, newProjectId, uuidv7, type NodeId } from '@hua/ids'
 import type {
   CreateFromTextInput,
   CreateScriptInput,
@@ -47,6 +47,34 @@ afterEach(() => {
 })
 
 describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-trip flows', () => {
+  it('filters works by workspace even when neither workspace has a canvas', async () => {
+    const { actions, documents, playbooks } = createFakeWorkbench([])
+    const currentProjectId = newProjectId()
+    const other = { kind: 'project', id: newProjectId() } as const
+    const directory = async () => ({
+      items: [], views: [], currentProjectId,
+      workspaces: [
+        { projectId: currentProjectId, title: 'Harbor', registered: true },
+        { projectId: other.id, title: 'Island', registered: true },
+      ],
+    })
+    const method = playbooks.publish(other, SAMPLE_METHOD_DEF)
+    const doc = documents.create(other, { title: 'Story', content: 'Sea', kind: 'text', author: 'person' })
+    playbooks.create(other, { methodId: method.id, title: 'Voyage', source: { documentId: doc.id, version: 1 },
+      episodes: [{ episode: 1, title: 'One' }] })
+    render(<PlaybooksWorkspace documentCopy={documentCopy} actions={{ ...actions, directory }}
+      queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
+    const filter = await screen.findByRole('button', { name: /Filter by workspace Current workspace/ })
+    expect(screen.queryByText('Voyage')).toBeNull()
+    fireEvent.click(filter)
+    fireEvent.click(await screen.findByRole('menuitem', { name: en.allWorkspaces }))
+    await screen.findByText('Voyage')
+    expect(screen.getByText('Island')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Filter by workspace All workspaces/ }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: en.currentWorkspace }))
+    await waitFor(() => { expect(screen.queryByText('Voyage')).toBeNull() })
+  })
+
   it('卡片直接显示摘要，改名、归档、取消归档和确认删除保留原文', async () => {
     const id = newCanvasId()
     const scope = { kind: 'canvas', id } as const

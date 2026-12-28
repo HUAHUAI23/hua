@@ -3156,6 +3156,9 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:^
         version: link:../../../../packages/core/session
+      '@deepseek-ai/dsh-workspace':
+        specifier: workspace:^
+        version: link:../../../../packages/workspace/workspace
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
@@ -3171,9 +3174,15 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:^
         version: link:../../../../packages/core/session
+      '@deepseek-ai/dsh-session-persistence':
+        specifier: workspace:*
+        version: link:../../../../packages/session/session-persistence
       '@deepseek-ai/dsh-typert-protocol':
         specifier: workspace:^
         version: link:../../../../packages/typert/protocol
+      '@deepseek-ai/dsh-workspace':
+        specifier: workspace:^
+        version: link:../../../../packages/workspace/workspace
       '@hua/canvas':
         specifier: workspace:~
         version: link:../canvas
@@ -3687,6 +3696,9 @@ importers:
       '@hua/ui-canvas':
         specifier: workspace:~
         version: link:../ui-canvas
+      '@hua/ui-layout':
+        specifier: workspace:~
+        version: link:../ui-layout
       '@testing-library/react':
         specifier: ^16.3.3
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.2))(@types/react@19.3.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)

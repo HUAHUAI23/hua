@@ -105,7 +105,7 @@ M1 的 `canvases.session_id` 是可空的单个主会话引用，首次发送消
 
 | 实体 | 存放 | 云空间 |
 |---|---|---|
-| 项目 | hua.db `projects` | ✅ |
+| 工作区与创作内容的对应 | hua.db `canvas_workspaces` 按规范目录分配稳定的 `project_id`，画布、文档、作品和故事资产共用 | 目录映射仅留本机，创作数据按各自条目备份 |
 | 画布元数据 | hua.db `canvases` | ✅ |
 | 画布内容 | hua.db `canvas_updates`、`canvas_snapshots`（Yjs） | ✅ 上传 Yjs 增量更新 |
 | 画布视图状态 | hua.db `canvas_view_state` | ✅（体积很小，恢复后保持原来的视口） |

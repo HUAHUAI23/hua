@@ -20,7 +20,7 @@ function unwrap<T>(result: RemoteResult<T>): T {
 export function createPanelActions(ctx: Context) {
   const remote = ctx.remote.reference
   return {
-    canvases: async () => (await ctx.remote.canvas.list().then(unwrap)).items,
+    canvases: async () => (await ctx.remote.canvas.list(undefined).then(unwrap)).items,
     reset: (listener: () => void) => ctx.on('connection/reset', listener),
     async connect(canvasId: CanvasId, expectedSession: string) {
       const { sessionId } = await ctx.remote.canvasLayout.ensureMainSession({ canvasId }).then(unwrap)

@@ -4,6 +4,9 @@
  * @module @hua/canvas-yjs
  */
 
+import type { Workspace } from '@deepseek-ai/dsh-workspace'
+import type {} from '@deepseek-ai/dsh-session-persistence'
+import { syncWorkspaces } from './workspaces.ts'
 import { CANVAS_MIGRATIONS } from './migrations.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { Service } from '@deepseek-ai/cordis'
@@ -12,7 +15,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import Schema from '@deepseek-ai/schemastery'
 import { type RemoteStream, Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import type { CanvasManagement, AgentCallId, ApplyResult, CanvasChange, CanvasOp, CanvasOrigin, CanvasService, CanvasSnapshot, ChangeOptions, UndoScope } from '@hua/canvas'
+import type { CanvasManagement, AgentCallId, ApplyResult, CanvasChange, CanvasOp, CanvasOrigin, CanvasService, CanvasWorkspace, CanvasSnapshot, ChangeOptions, UndoScope } from '@hua/canvas'
 import type { AgentUndoStatus, CanvasMeta } from '@hua/canvas/types'
 import type { InsertPlanInput, InsertPlanResult, PlanOrigin } from '@hua/canvas'
 import type { CanvasPreview, CanvasTarget, CanvasAddLeaf, CanvasAddNode, CanvasEdit, CanvasDelta, CanvasFrame, CanvasAck, CanvasCreateRequest, CanvasView, CanvasListValue } from './types.ts'
@@ -68,6 +71,8 @@ export { CANVAS_MIGRATIONS }
 
 /** Internal methods shared by the Canvas service and sync implementation. */
 export interface CanvasYjsProvider extends Pick<CanvasService, 'manage' | 'undo' | 'redo' | 'canUndoAgentCall' | 'undoAgentCall' | 'redoAgentCall'> {
+  /** @param registrations - 底座登记的目录。@returns 完成迁移并同步已加载房间后的工作区映射。 */
+  syncWorkspaces(registrations: readonly Workspace[]): readonly CanvasWorkspace[]
   /** Creates canvas metadata and an empty Host-owned room. */
   create(input: { readonly title: string; readonly projectId?: ProjectId }): CanvasMeta
   /** Lists non-deleted canvas metadata. */
@@ -442,9 +447,20 @@ export class CanvasRemoteController extends TypertRemoteService {
     }
   }
 
-  /** List visible canvas metadata for the Home view. */
+  private async currentProject(sessionId: SessionId | undefined, workspaces: readonly CanvasWorkspace[]) {
+    if (sessionId === undefined) return workspaces.find(item => item.workspaceId)?.projectId
+    const projectId = this.ctx.canvas.projectForSession?.(sessionId)
+    if (projectId || !workspaces.length) return projectId
+    // 移除或重新登记目录后，底座的成员列表不再包含原会话。
+    const session = this.ctx.get('sessions')?.get(sessionId) ?? await this.ctx.get('sessionPersistence')?.stat(sessionId)
+    return workspaces.find(item => item.path === session?.header.cwd)?.projectId
+  }
+
+  /** Only a request without a Session may select the default workspace. */
   @Remote('list')
-  list(): CanvasListValue {
+  async list(sessionId?: SessionId): Promise<CanvasListValue> {
+    const workspaces = this.ctx.canvas.workspaces?.() ?? []
+    const currentProjectId = await this.currentProject(sessionId, workspaces)
     const items = this.ctx.canvas.list()
     const rows = this.ctx.huaDb.read(db => db.all('SELECT canvas_id, width, mode FROM canvas_view_state'))
     const byId = new Map(rows.map(row => [row.canvas_id, row]))
@@ -460,7 +476,12 @@ export class CanvasRemoteController extends TypertRemoteService {
       views.push({ canvasId: id, width, mode })
     }
     const { desktopProfileDir } = this.limits
-    return { items, views, ...(desktopProfileDir && { desktopProfileDir }) }
+    return {
+      items, views, ...(desktopProfileDir && { desktopProfileDir }),
+      ...(currentProjectId && { currentProjectId }),
+      ...(workspaces.length && { workspaces: workspaces.map(({ projectId, title, workspaceId }) =>
+        ({ projectId, title, registered: !!workspaceId })) }),
+    }
   }
 
   /** Save the layout without changing the canvas modification date. */
@@ -504,8 +525,12 @@ export class CanvasRemoteController extends TypertRemoteService {
 
   /** Create one canvas from the Home view. */
   @Remote('create')
-  create(input: CanvasCreateRequest): CanvasMeta {
-    return this.ctx.canvas.create(input)
+  async create(input: CanvasCreateRequest): Promise<CanvasMeta> {
+    const { title, sessionId } = input
+    if (sessionId === undefined) return this.ctx.canvas.create({ title })
+    const projectId = await this.currentProject(sessionId, this.ctx.canvas.workspaces?.() ?? [])
+    if (!projectId) throw invalidOperation('请先切换到工作区内的对话。')
+    return this.ctx.canvas.create({ title, projectId })
   }
 }
 
@@ -518,9 +543,30 @@ export class CanvasServiceController extends Service implements CanvasService {
     this.provider = provider
   }
 
+  workspaces(): readonly CanvasWorkspace[] {
+    const registry = this.ctx.get('workspaceRegistry')
+    return registry ? this.provider.syncWorkspaces(registry.list()) : []
+  }
+
+  projectForSession(sessionId: SessionId, cwd?: string): ProjectId | undefined {
+    const items = this.workspaces()
+    if (!items.length) return undefined
+    const bound = items.find(item => item.sessionIds.includes(sessionId) || sessionId === `writing-${item.projectId}`)
+    if (bound) return bound.projectId
+    const main = this.provider.canvasForSession(sessionId)
+    if (main) return this.provider.get(main).projectId
+    const project = items.find(item => item.path === cwd)
+    if (project) return project.projectId
+    if (cwd !== undefined) throw invalidOperation('请先切换到工作区内的对话。')
+    return undefined
+  }
+
   /** Creates an empty persisted canvas. */
   create(input: { readonly title: string; readonly projectId?: ProjectId }): CanvasMeta {
-    return this.provider.create(input)
+    if (input.projectId || !this.ctx.get('workspaceRegistry')) return this.provider.create(input)
+    const projectId = this.workspaces().find(item => item.workspaceId)?.projectId
+    if (!projectId) throw invalidOperation('请先选择工作区。')
+    return this.provider.create({ title: input.title, projectId })
   }
 
   /** Apply a directory change outside node undo history. */
@@ -530,6 +576,7 @@ export class CanvasServiceController extends Service implements CanvasService {
 
   /** Lists non-deleted canvases. */
   list(filter?: { readonly projectId?: ProjectId }): readonly CanvasMeta[] {
+    this.workspaces()
     return this.provider.list(filter)
   }
 
@@ -540,6 +587,7 @@ export class CanvasServiceController extends Service implements CanvasService {
 
   /** Reads persisted metadata for one canvas. */
   get(id: CanvasId): CanvasMeta {
+    this.workspaces()
     return this.provider.get(id)
   }
 
@@ -621,6 +669,10 @@ export class CanvasYjsService extends Service implements CanvasYjsProvider {
   constructor(ctx: Context, provider: CanvasYjsProviderService) {
     super(ctx, 'canvasYjs')
     this.provider = provider
+  }
+
+  syncWorkspaces(registrations: readonly Workspace[]): readonly CanvasWorkspace[] {
+    return this.provider.syncWorkspaces(registrations)
   }
 
   /** Creates canvas metadata and an empty Host-owned room. */
@@ -730,6 +782,17 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     this.#database = database
     this.#config = config
     this.#warn = warn
+  }
+
+  syncWorkspaces(registrations: readonly Workspace[]): readonly CanvasWorkspace[] {
+    const { workspaces, updates } = syncWorkspaces(this.#database, registrations, this.#rooms)
+    for (const { id, update, seq, timestamp } of updates) {
+      const room = this.#rooms.get(id)
+      if (!room) continue
+      Y.applyUpdate(room.doc, update, 'workspace-migration')
+      this.publishUpdate(id, room, seq, timestamp)
+    }
+    return workspaces
   }
 
   /** Creates canvas metadata and an empty Host-owned room. */

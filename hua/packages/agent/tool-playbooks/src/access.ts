@@ -13,7 +13,7 @@ import { PlaybookError, runWithPlaybookToolInvocation, type Quote } from '@hua/p
 export interface PlaybookToolAccess {
   readonly author: Extract<TaskInitiator, { author: 'agent' }>
   readonly scope: DocumentScope
-  readonly canvasId: CanvasId
+  readonly canvasId?: CanvasId
 }
 
 /** 同步工具调用栈附加给 Host 的运行时所有者与调用链标识。 */
@@ -37,6 +37,11 @@ export function binding(ctx: Context, exec: ToolExecution): PlaybookToolAccess {
   exec.signal.throwIfAborted()
   if (!exec.agent) throw new PlaybookError('HUA_PLY_NOT_FOUND')
   const sessionId = exec.agent.session.id
+  const projectId = ctx.canvas.projectForSession?.(sessionId, exec.agent.session.header.cwd)
+  if (projectId && !ctx.canvasSelection.current(ctx.canvas, exec.agent.session)) return {
+    author: { author: 'agent', sessionId, callId: exec.callId },
+    scope: { kind: 'project', id: projectId },
+  }
   const id = ctx.canvasSelection.target(ctx.canvas, exec.agent.session, exec)
   const canvas = ctx.canvas.get(id)
   if (canvas.id !== id) throw new PlaybookError('HUA_PLY_NOT_FOUND')

@@ -126,6 +126,26 @@ it('估价、运行和恢复均拒绝全空白幂等键，保留有效键的首�
   await expect(invoke('findByKey', { idempotencyKey: key.trim() })).resolves.toBeNull()
 })
 
+it('写作会话没有画布时只可订阅本工作区的作品候选稿', async () => {
+  const { ctx, canvas, service, watch, invoke } = await setup()
+  canvas.canvasForSession.mockReturnValue(undefined)
+  ctx.canvas.projectForSession = () => scope.id
+  const runId = chains.newChainRunId()
+  const run: chains.ChainRun = {
+    id: runId, seq: 1, stage: 'running', attempt: 1, jobId: null, scope,
+    chain: 'screenplay', application: 'playbook', progress: { completed: 0, total: 1 }, status: 'running',
+  }
+  service.get.mockReturnValue(run)
+  const stream = await watch(runId)
+  expect((await stream.next()).value).toEqual({ run, outcome: null })
+  await stream.return?.()
+  service.get.mockReturnValueOnce({ ...run, application: 'direct' })
+  await expect(invoke('get', { runId })).rejects.toMatchObject({ code: 'HUA_CHAIN_FORBIDDEN' })
+  ctx.canvas.projectForSession = () => newProjectId()
+  await expect(invoke('outcome', { runId })).rejects.toMatchObject({ code: 'HUA_CHAIN_FORBIDDEN' })
+  expect(service.outcome).not.toHaveBeenCalled()
+})
+
 it('跨域和同项目其他画布均不能代为应用计划', async () => {
   const { invoke, service, watch } = await setup()
   const runId = chains.newChainRunId()

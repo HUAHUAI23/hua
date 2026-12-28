@@ -1,4 +1,5 @@
 /** TanStack Query keys, hooks, and error classification helpers for `@hua/ui-documents`. */
+import type { CanvasListValue } from '@hua/canvas-yjs/types'
 import type { AssetView } from '@hua/story-assets/types'
 import { QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { CanvasId, ProjectId } from '@hua/ids'
@@ -55,6 +56,7 @@ export interface DocumentClientUpdatePayload {
 export interface DocumentsActions {
   listPromptAssets?(this: void, scope: DocumentScope): Promise<readonly Pick<AssetView, 'name' | 'refKey' | 'type'>[]>
   deferLeave?(prompt: (resume: () => void) => void): () => void
+  directory?(): Promise<CanvasListValue>
   listCanvases(): Promise<readonly DocumentCanvasSummary[]>
   listDocuments(scope: DocumentScope, filter?: { readonly kind?: DocumentKind }): Promise<readonly DocumentView[]>
   readDocument(id: DocumentId, options?: ReadDocumentOptions): Promise<DocumentContent>
@@ -203,7 +205,8 @@ export const documentsKeys = {
 export function useCanvasScopesQuery(actions: DocumentsActions) {
   return useQuery({
     queryKey: documentsKeys.canvases(),
-    queryFn: () => actions.listCanvases(),
+    queryFn: async (): Promise<Pick<CanvasListValue, 'workspaces' | 'currentProjectId'> & { items: readonly DocumentCanvasSummary[] }> =>
+      actions.directory ? actions.directory() : { items: await actions.listCanvases() },
   })
 }
 

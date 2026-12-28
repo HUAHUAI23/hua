@@ -121,7 +121,7 @@ function register(ctx: Context): void {
       async execute(args, exec) {
         try {
           checkKeys(args, parameters)
-          if (sideEffect === 'read' && exec.agent && !ctx.canvasSelection.current(ctx.canvas, exec.agent.session)) {
+          if (sideEffect === 'read' && exec.agent && !ctx.canvas.projectForSession?.(exec.agent.session.id, exec.agent.session.header.cwd) && !ctx.canvasSelection.current(ctx.canvas, exec.agent.session)) {
             return { status: 'empty', items: [] }
           }
           const access = binding(ctx, exec)
@@ -129,14 +129,14 @@ function register(ctx: Context): void {
           if (confirm) await authorize(ctx, exec, access, confirm(input))
           const owner = exec.agent ? { owner: exec.agent } : undefined
           const planned = await withAccess(access, () => execute(input, access.scope), undefined, owner)
-          if ('status' in planned) return { ...planned, scope: access.scope, canvasId: access.canvasId }
+          if ('status' in planned) return { ...planned, scope: access.scope, ...(access.canvasId && { canvasId: access.canvasId }) }
           if ('prepare' in planned) {
             await planned.prepare()
             exec.signal.throwIfAborted()
             if (!isDeepStrictEqual(access, binding(ctx, exec))) throw new PlaybookError('HUA_PLY_NOT_FOUND')
           } else await authorize(ctx, exec, access, planned.reason)
           const result = await withAccess(access, () => planned.commit(exec), undefined, owner)
-          return { ...result, scope: access.scope, canvasId: access.canvasId }
+          return { ...result, scope: access.scope, ...(access.canvasId && { canvasId: access.canvasId }) }
         } catch (error) {
           if (exec.signal.aborted) throw error
           if ((tool === 'playbook_continue' || tool === 'playbook_redo_step') && error instanceof PlaybookError) {
@@ -345,7 +345,7 @@ function register(ctx: Context): void {
         return Promise.resolve({
           ...(quote.route && { model: { provider: quote.route.provider, model: quote.route.model },
             ...(quote.route.mode === 'fallback' && { warning: '指定模型在本机不可用，已跟随作品模型。' }) }),
-          ...running(result), scope: access.scope, canvasId: access.canvasId,
+          ...running(result), scope: access.scope, ...(access.canvasId && { canvasId: access.canvasId }),
           ...(quote.ceiling.currency !== 'UNPRICED' && { estimate: { amount: quote.ceiling.amount, currency: quote.ceiling.currency } }),
         })
       } catch (error) {
@@ -359,7 +359,7 @@ function register(ctx: Context): void {
   ctx.huaTools.registerTask('playbook', (id, exec, cancel) => {
     // 只读预设未开放工作台运行控制。
     if (cancel && !ctx.huaTools.get('playbook_run', exec.agent)) return
-    if (!exec.agent || !ctx.canvasSelection.current(ctx.canvas, exec.agent.session)) return
+    if (!exec.agent || !ctx.canvas.projectForSession?.(exec.agent.session.id, exec.agent.session.header.cwd) && !ctx.canvasSelection.current(ctx.canvas, exec.agent.session)) return
     try {
       const access = binding(ctx, exec)
       const runId = brandString<RunId>(id)

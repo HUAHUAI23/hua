@@ -17,6 +17,7 @@ export interface AssetCardActions extends NameActions {
 }
 
 interface AssetChangedCardProps {
+  readonly sessionId?: CardAssetTarget['sessionId']
   readonly meta: AssetChangedPresentation
   readonly callId: string
   readonly t: PropsLocale<'huaCards'>['t']
@@ -35,7 +36,7 @@ export const ASSET_TYPE_KEYS: Readonly<Record<AssetType, CanvasCardsLocaleKey>> 
  * @param props - validated presentation metadata, call ID, locale helper, and Host actions.
  * @returns Versioned story-asset card element.
  */
-export function AssetChangedCard({ meta, callId, t, actions }: AssetChangedCardProps) {
+export function AssetChangedCard({ meta, callId, t, actions, sessionId }: AssetChangedCardProps) {
   const targetRef = meta.action === 'attach_image' ? meta.assetRef : meta.ref
   const requestedMediaId = meta.mediaId
   const [snapshot, setSnapshot] = useState<CardAssetSnapshot | null | undefined>(undefined)
@@ -50,6 +51,7 @@ export function AssetChangedCard({ meta, callId, t, actions }: AssetChangedCardP
     const refresh = () => {
       const current = ++generation.current
       void actions.getAsset({
+        ...(sessionId && { sessionId }),
         ref: targetRef,
         ...(requestedMediaId === undefined ? {} : { mediaId: requestedMediaId }),
       }).then(result => {
@@ -68,13 +70,14 @@ export function AssetChangedCard({ meta, callId, t, actions }: AssetChangedCardP
       generation.current++
       unsubscribe()
     }
-  }, [actions, requestedMediaId, targetRef])
+  }, [actions, requestedMediaId, targetRef, sessionId])
 
   const locate = async () => {
     setLocating(true)
     setUnavailable(false)
     try {
       const ok = await actions.locateAsset({
+        ...(sessionId && { sessionId }),
         ref: targetRef,
         ...(requestedMediaId === undefined ? {} : { mediaId: requestedMediaId }),
       })

@@ -436,11 +436,13 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
           },
         })
         try {
-          // The saved login is read during Host startup, before the first renderer is ready.
-          if (options.models === 'product') await stubSafeStorage(app)
           const page = await app.firstWindow()
           recordLogs(app, page)
           page.setDefaultTimeout(30_000)
+          // Playwright's first Main evaluation reads global performance. Wait until the
+          // protocol handler has initialized Undici, before Host loads the saved login.
+          await page.waitForURL('dsh-app://app/', { waitUntil: 'commit' })
+          if (options.models === 'product') await stubSafeStorage(app)
           await app.evaluate(({ dialog }, expectHostExit) => {
             dialog.showMessageBox = async (first: unknown) => {
               if (expectHostExit && typeof first === 'object' && first !== null && 'type' in first && first.type === 'error') {

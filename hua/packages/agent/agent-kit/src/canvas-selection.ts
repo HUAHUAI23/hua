@@ -36,9 +36,11 @@ function title(text: string): string {
   return text.replace(/\s+/gu, ' ').trim().slice(0, 80).toWellFormed()
 }
 
-function available(canvas: CanvasService, id: Id): CanvasMeta {
+function available(canvas: CanvasService, id: Id, session: Session): CanvasMeta {
   try {
     const meta = canvas.get(id)
+    const project = canvas.projectForSession?.(session.id, session.header.cwd)
+    if (project && project !== meta.projectId) throw new ToolArgsError(['请切换到画布所属工作区的对话。'])
     if (meta.id === id) return meta
   } catch (error) {
     if (!(error instanceof CanvasError && error.code === 'HUA_CANVAS_NOT_FOUND')) throw error
@@ -77,7 +79,10 @@ export async function installCanvasSelection(ctx: Context): Promise<void> {
   }
   ctx.provide('canvasSelection', {
     current(canvas, session) {
-      return projection.stateOf(session).canvasId ?? canvas.canvasForSession(session.id)
+      const id = projection.stateOf(session).canvasId ?? canvas.canvasForSession(session.id)
+      const project = id && canvas.projectForSession?.(session.id, session.header.cwd)
+      if (id && project && 'get' in canvas && canvas.get(id).projectId !== project) return undefined
+      return id
     },
     recordMain(canvas, session) {
       if (projection.stateOf(session).canvasId !== null) return
@@ -85,18 +90,20 @@ export async function installCanvasSelection(ctx: Context): Promise<void> {
       if (id !== undefined) select(session, id, 'open')
     },
     select(canvas, session, id, source) {
-      const meta = available(canvas, id)
+      const meta = available(canvas, id, session)
       select(session, id, source)
       return meta
     },
     target(canvas, session, call) {
       const pinned = call && targets.get(call)
-      if (pinned && pinned.sessionId === session.id) return available(canvas, pinned.canvasId).id
+      if (pinned && pinned.sessionId === session.id) return available(canvas, pinned.canvasId, session).id
       const { canvasId, topic } = projection.stateOf(session)
-      let id = canvasId ? available(canvas, canvasId).id : canvas.canvasForSession(session.id)
+      let id = canvasId ?? canvas.canvasForSession(session.id)
+      if (id) available(canvas, id, session)
       if (!id) {
         // 创建与追加都是同步操作，并发调用在下一次读取时已能看到选择。
-        id = canvas.create({ title: topic || '对话创作' }).id
+        const projectId = canvas.projectForSession?.(session.id, session.header.cwd)
+        id = canvas.create({ title: topic || '对话创作', ...(projectId && { projectId }) }).id
         select(session, id, 'automatic')
       }
       if (call) targets.set(call, { sessionId: session.id, canvasId: id })

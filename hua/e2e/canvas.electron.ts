@@ -319,11 +319,14 @@ test('普通会话打开画布、放大、关闭再展开，保留回答、草�
 test('普通会话关闭画布后，重新打开助手用 open_canvas 选中的画布', async () => {
   const switchPrompt = '切换到已有的分集画布'
   let targetId: string
-  await withApp(async ({ openCanvas, page, prepareSections, resizeWindow }) => {
+  await withApp(async ({ chat, openCanvas, page, prepareSections, resizeWindow }) => {
     await resizeWindow(1440, 900)
     await openCanvas()
     const target = await prepareSections()
     targetId = target.canvasId
+    // 同工作区的新会话会复用空白会话，先让分集画布拥有自己的对话。
+    await chat('保留这张分集画布')
+    await expect(page.getByText('已保留分集画布。', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: /^(New session|新建会话)$/ }).last().click()
     const editor = page.locator('[data-ordinary=true][data-mode]')
     const input = editor.locator('[data-composer-input][contenteditable="true"]')
@@ -346,6 +349,7 @@ test('普通会话关闭画布后，重新打开助手用 open_canvas 选中的�
   }, {
     asyncProviders: {},
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
+      if (blocks.some(block => block.text === '保留这张分集画布')) return '已保留分集画布。'
       if (!blocks.some(block => block.text?.includes(switchPrompt))) return '先画清晨的山谷。'
       if (blocks.some(block => block.type === 'tool_result')) return '已选中分集画布。'
       return { name: 'open_canvas', input: { canvasId: targetId } }
