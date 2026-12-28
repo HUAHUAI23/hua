@@ -728,13 +728,13 @@ button.nodeRefChip { cursor: pointer; }
 }
 .surface .staleActionPrimary,
 .staleActionPrimary {
-  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 80%, transparent);
-  background: var(--dsw-alias-state-warn-primary);
-  color: var(--dsw-alias-label-on-color);
+  border: 1px solid transparent;
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-label-primary-foreground);
 }
 @media (hover: hover) {
   .surface .staleActionPrimary:hover:not(:disabled), .staleActionPrimary:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 86%, var(--dsw-alias-label-primary));
+    background: color-mix(in srgb, var(--dsw-alias-button-primary-fill) 88%, var(--dsw-alias-bg-base));
   }
 }
 .surface .staleActionSecondary,
@@ -1694,6 +1694,7 @@ button.nodeRefChip { cursor: pointer; }
   padding: 4px;
   box-sizing: border-box;
 }
+.nodeShell[data-node-type="local_upload"] .outputStrip { top: calc(100% + 32px); }
 .outputScroll { overflow-x: auto; padding-block: 4px; scrollbar-width: thin; }
 .surface .outputStrip button {
   position: absolute;

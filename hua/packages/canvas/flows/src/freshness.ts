@@ -1,23 +1,41 @@
 /** Live output freshness shared by Host queries and canvas run subscriptions. */
+import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import type { CanvasSnapshot } from '@hua/canvas'
 import type { CanvasId, NodeId } from '@hua/ids'
-import type { FlowRunId, FlowRunView, NodeRunState } from './contract.ts'
+import type { FlowRunId, FlowRunView, NodeRunState, NodeStaleReason } from './contract.ts'
 import { dependencyLookup, type Dependencies } from './dependencies.ts'
 import type { FlowStore } from './store.ts'
 
 interface Tracking {
   seq: number
   baselines: Map<NodeId, Dependencies>
-  stale: Set<NodeId>
+  stale: Map<NodeId, NodeStaleReason>
 }
 
-function compare(snapshot: CanvasSnapshot, baselines: Tracking['baselines']): Set<NodeId> {
+function compare(snapshot: CanvasSnapshot, baselines: Tracking['baselines']): Tracking['stale'] {
   const current = dependencyLookup(snapshot)
-  const stale = new Set<NodeId>()
+  const uploads = new Set(snapshot.nodes.filter(node => node.data.nodeType === 'local_upload').map(node => node.id))
+  const continuations = new Map(snapshot.edges.filter(edge => edge.kind === 'continuation').map(edge => [edge.target, edge.source]))
+  const stale: Tracking['stale'] = new Map()
   for (const { id } of snapshot.nodes) {
     const saved = baselines.get(id)
-    if (saved && JSON.stringify(saved) !== JSON.stringify(current(id))) stale.add(id)
+    if (!saved) continue
+    const inputs = current(id)
+    if (isDeepStrictEqual(saved, inputs)) continue
+    const previous = new Map(saved.map(input => [`${input.source}:${input.kind}`, input.mediaIds]))
+    stale.set(id, 'upstream')
+    for (const { source, kind, mediaIds } of inputs) {
+      const before = previous.get(`${source}:${kind}`)
+      if (!before || isDeepStrictEqual(before, mediaIds)) continue
+      if (uploads.has(source)) {
+        stale.set(id, 'upload')
+        break
+      }
+      if (kind === 'continuation' && continuations.get(id) === source && before.length && mediaIds.length) {
+        stale.set(id, 'continuation')
+      }
+    }
   }
   return stale
 }
@@ -58,7 +76,8 @@ export function trackFreshness(ctx: Context, store: FlowStore) {
   }
 
   function project(node: NodeRunState, state: Tracking): NodeRunState {
-    return { ...node, stale: state.stale.has(node.nodeId) }
+    const staleReason = state.stale.get(node.nodeId)
+    return staleReason ? { ...node, stale: true, staleReason } : { ...node, stale: false }
   }
 
   function status(id: FlowRunId): FlowRunView {
@@ -85,8 +104,8 @@ export function trackFreshness(ctx: Context, store: FlowStore) {
     state.stale = compare(snapshot, state.baselines)
     const changed = new Set<FlowRunId>()
     if (succeeded) changed.add(succeeded)
-    for (const nodeId of new Set([...previous, ...state.stale])) {
-      if (previous.has(nodeId) === state.stale.has(nodeId)) continue
+    for (const nodeId of new Set([...previous.keys(), ...state.stale.keys()])) {
+      if (previous.get(nodeId) === state.stale.get(nodeId)) continue
       const member = store.latest(snapshot.id, nodeId)
       if (member) changed.add(member.runId)
     }

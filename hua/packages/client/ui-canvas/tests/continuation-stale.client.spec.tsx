@@ -85,6 +85,7 @@ const ZH_DICT: Record<string, string> = {
   continuationWaitingUpstream: '等待上游生成尾帧',
   continuationTailFrameUnavailable: '尾帧预览不可用',
   staleBadge: '已过期',
+  uploadUpdated: '素材已更新',
   staleUpstreamUpdated: '上游版本已更新',
   runGroup: '运行整组',
   runSection: '运行本组（{count}）',
@@ -690,6 +691,29 @@ describe('Cloud prices before submission', () => {
 })
 
 describe('NodeRunOverlay stale badge, clearing, and one-click rerun actions', () => {
+  it('keeps the badge, tooltip and explanation in sync when a more distant upload changes', () => {
+    const nodeId = newNodeId()
+    const run = vi.fn()
+    const runDownstream = vi.fn()
+    const flows = { run, runDownstream, cancel: vi.fn() }
+    const overlay = (runtime: CanvasNodeRuntimeState) => (
+      <NodeRunOverlay nodeId={nodeId} nodeType="video_generation" continuedTitle="镜头 1"
+        runtime={runtime} t={t} flows={flows} />
+    )
+    const { rerender } = render(overlay({ status: 'succeeded', stale: true, staleReason: 'upload' }))
+    const badge = screen.getByTestId('node-stale-badge')
+    const reason = screen.getByTestId('node-stale-reason')
+    expect([badge.textContent, badge.title, reason.textContent, reason.title]).toEqual(Array(4).fill('素材已更新'))
+    rerender(overlay({ status: 'succeeded', stale: true, staleReason: 'upstream' }))
+    expect(badge.textContent).toBe('已过期')
+    expect(reason.textContent).toBe('上游版本已更新')
+    rerender(overlay({ status: 'succeeded', stale: false }))
+    expect(screen.queryByTestId('node-stale-badge')).toBeNull()
+    expect(screen.queryByTestId('node-stale-bar')).toBeNull()
+    expect(run).not.toHaveBeenCalled()
+    expect(runDownstream).not.toHaveBeenCalled()
+  })
+
   it('renders stale badge, reason, and triggers single-node or downstream rerun and clears when fresh', async () => {
     const nodeId = newNodeId()
     const run = vi.fn().mockResolvedValue({ id: 'run-single' })
@@ -835,7 +859,7 @@ describe('NodeRunOverlay stale badge, clearing, and one-click rerun actions', ()
       quoteNode,
       cancelRun: async () => {},
       nodeRunStates: async () => [
-        { nodeId: shot2.id, runId: 'run-prev', status: 'succeeded', stale: true, createdAt: 1000, updatedAt: 1000 },
+        { nodeId: shot2.id, runId: 'run-prev', status: 'succeeded', stale: true, staleReason: 'continuation', createdAt: 1000, updatedAt: 1000 },
       ],
       followRuns: async function* (_cid, signal) {
         while (!signal.aborted) {

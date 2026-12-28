@@ -26,6 +26,10 @@ export function captureNodes(nodes: readonly CanvasNode[], ids: readonly string[
 
 function inputs(data: CanvasNode['data']): NodeInit {
   if (data.nodeType === 'flow_group' || data.nodeType === 'node_group') throw invalidOperation('Expected a leaf')
+  if (data.nodeType === 'local_upload') {
+    const { uploadHistory: _history, ...active } = data
+    return active
+  }
   if (!('mediaSlots' in data)) return data
   const { mediaView: _outputs, mediaSlots, ...init } = data
   const slots = Object.entries(mediaSlots).map(([slot, items]) => [

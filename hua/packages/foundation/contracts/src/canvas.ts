@@ -106,6 +106,20 @@ const textNode = z.strictObject({ nodeType: z.literal('text'), title: NodeTitleS
 const uploadNode = z.strictObject({
   nodeType: z.literal('local_upload'), title: NodeTitleSchema, media: LocalUploadMediaSchema.optional(),
 })
+// 首次替换前沿用单个 media。之后 media 始终是选用版本的完整快照，供所有读取方直接使用。
+const storedUpload = uploadNode.extend({
+  uploadHistory: z.strictObject({
+    versions: z.array(LocalUploadMediaSchema).min(2),
+    selected: z.number().int().nonnegative(),
+  }).optional(),
+}).refine(({ media, uploadHistory }) => {
+  if (!uploadHistory) return true
+  const selected = uploadHistory.versions[uploadHistory.selected]
+  return media !== undefined && selected !== undefined
+    && uploadHistory.versions.every(version => version.kind === media.kind)
+    && JSON.stringify(selected) === JSON.stringify(media)
+}, 'Upload history must match the selected media and kind.')
+
 const flowGroup = z.strictObject({ nodeType: z.literal('flow_group'), title: NodeTitleSchema })
 /** PLY 以作品和从 1 开始的集号定位分集。全剧稿没有分集归属。 */
 export const EpisodeIdSchema = z.strictObject({ scriptId: ScriptIdSchema, episode: z.int().positive() })
@@ -134,7 +148,7 @@ const documentRef = z.strictObject({
 export const NodeDataSchema = z.discriminatedUnion('nodeType', [
   z.strictObject({ nodeType: z.literal('image_generation'), ...generation, mediaSlots: imageSlots }),
   z.strictObject({ nodeType: z.literal('video_generation'), ...generation, mediaSlots: videoSlots }),
-  textNode, uploadNode, flowGroup, storedGroup, documentRef,
+  textNode, storedUpload, flowGroup, storedGroup, documentRef,
 ])
 
 /** 节点在画布上的位置与尺寸（单位：画布坐标）。 */
@@ -177,13 +191,17 @@ const generationPatch = {
 /**
  * 修改已有节点的输入。`nodeType` 必须与目标节点一致，CNV 不一致时拒绝。只写入给出的字段，每个字段整体替换；
  * `model: null`、`media: null`、`selectedOutput: null` 表示清除。`id`、`createdBy`、`mediaView.versions` 不能修改。
+ * 上传节点写入 media 追加同类版本，selectedUpload 按从零开始的下标切换，清除 media 同时清空历史。
  * Agent 工具可修改的字段由 TOOL-CNV 在此基础上收窄。
  */
 export const NodePatchSchema = z.discriminatedUnion('nodeType', [
   z.strictObject({ nodeType: z.literal('image_generation'), ...generationPatch, mediaSlots: imageSlots.optional() }),
   z.strictObject({ nodeType: z.literal('video_generation'), ...generationPatch, mediaSlots: videoSlots.optional() }),
   textNode.partial({ title: true, text: true }),
-  uploadNode.partial({ title: true }).extend({ media: LocalUploadMediaSchema.nullable().optional() }),
+  uploadNode.partial({ title: true }).extend({
+    media: LocalUploadMediaSchema.nullable().optional(),
+    selectedUpload: z.number().int().nonnegative().optional(),
+  }).refine(patch => patch.media === undefined || patch.selectedUpload === undefined, 'Cannot append and select an upload together.'),
   flowGroup.partial({ title: true }), nodeGroup.partial({ title: true }),
   documentRef.partial({ title: true, documentId: true }),
 ]).refine(patch => Object.entries(patch).some(([key, value]) => key !== 'nodeType' && value !== undefined), {
