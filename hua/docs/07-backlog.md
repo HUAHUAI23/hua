@@ -266,4 +266,5 @@
 | EXT-4 | 生成模型插件的停用、卸载与密钥隔离 [#1102](https://github.com/HUAHUAI23/hua/issues/1102) | 2 | EXT-2 |
 | EXT-5 | 生成模型插件的模板、说明与助手指引 [#1103](https://github.com/HUAHUAI23/hua/issues/1103) | 3 | EXT-2、EXT-3、EXT-4 |
 | TST-FIX-7 | Intel Mac 打包检查稳定通过 [#1095](https://github.com/HUAHUAI23/hua/issues/1095) | 2 | TST-FIX-6 |
+| TST-FIX-8 | 安装包验收适配画布列表的两个新建按钮 [#1109](https://github.com/HUAHUAI23/hua/issues/1109) | 1.5 | — |
 | TST-FIX-6 | 修复云端切换自备密钥重启后的失败，恢复全量检查 [#1087](https://github.com/HUAHUAI23/hua/issues/1087) | 1 | — |
