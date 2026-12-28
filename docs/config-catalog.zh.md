@@ -174,6 +174,8 @@ export type Config = PresetDefinition
 export interface Config {
   /** Deployment default when the caller omits a preset. Without one, such a caller fails. */
   default?: string
+  /** Retired IDs mapped directly to current declarations. */
+  aliases?: Record<string, string>
   /** User-selected default; edited through Settings. */
   selectedDefault: Volatile<string | undefined>
 }
@@ -1070,11 +1072,15 @@ export interface Config {
 ## `@deepseek-ai/dsh-cua`
 
 - `refs`: `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/experimental/cua/src/index.ts:511`](../packages/experimental/cua/src/index.ts)
+- `source`: [`packages/experimental/cua/src/index.ts:536`](../packages/experimental/cua/src/index.ts)
 
 ```ts config-catalog
-/** Settings owned by the ui-cua profile entry. */
+/** Settings owned by the Computer Use profile entry. */
 export interface Config {
+  /** Offer in-conversation setup and require image input for desktop operations. */
+  desktopSettings: boolean
+  /** Withdraw the tools while retaining access to the permission controls. */
+  enabled: Volatile<boolean>
   /** Hide and reject explicit requests for the system mouse or keyboard. */
   blockSystemInput: Volatile<boolean>
 }
@@ -2174,6 +2180,11 @@ export interface Config {
   permissionMode?: string
   /** Approval behavior applied after preset selection; an explicit CLI flag takes precedence. Omission keeps current policy. */
   approvalPolicy?: ApprovalPolicy
+  /**
+   * Agent preset composed for the run and recorded in a fresh Session. An adopted Session must already run under it.
+   * Omission composes no preset and refuses a Session that records one.
+   */
+  agentPreset?: string
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-headless -->
@@ -3502,6 +3513,8 @@ export interface PlanModeConfig {
 ```ts config-catalog
 /** The pnpm executable, registries, and limits for diagnostics, lookups and connection checks. */
 export interface Config {
+  /** Whether the GUI offers official bundles before the profile installs or enables them. */
+  listOfficialBundlesByDefault?: boolean
   /** The pnpm executable name or path; resolved through `PATH` like the `dsh plugin` command. */
   pnpmCommand?: string
   /** Maximum retained package-operation diagnostic bytes. */

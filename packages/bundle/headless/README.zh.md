@@ -47,6 +47,7 @@ agent 会完成该任务，把提供方的每个非空推理（reasoning）增�
 | `sessionId` | `session-<uuid>` | 要沿用的精确 Session 标识；未知 id 会失败 |
 | `json` | `false` | 把本次运行投影为 stdout 上的按行 JSON 事件 |
 | `permissionMode` | 会话策略 | 提交任务前应用已配置的权限预设，恢复会话时同样生效 |
+| `agentPreset` | 无 | 本次运行使用的 agent preset，并记录到新会话。沿用的会话必须已经使用它 |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-headless)是所有受支持字段及其 JSDoc 的完整真源。
 
@@ -188,7 +189,7 @@ runner 不向请求前缀添加任何内容；它只是驱动组合出的配置�
 - **首个 token 前没有心跳**——默认模式下，提供方发出第一个非空推理增量前，stderr 保持静默；延迟首个 token 的提供方不会更早给出进度信号。
 - **推理进入 stderr 日志**——默认模式下，重定向与监督进程可能保留显著更多且可能敏感的模型输出；需要时应把 stderr 路由到受控位置。
 - **默认 stdout 只承载最终答案**——没有 assistant 消息的运行向 stdout 打印空行并以 1 退出；中间工具输出不会打印，除非显式启用 `--json`。
-- **沿用受 cwd、归属与 preset 限制**——`--session-id` 会拒绝记录在其他工作目录、未记录工作目录、属于子 agent 会话，或其 `agentPreset` 投影记录了 agent preset 的 Session（本 profile 不声明任何 preset），并要求已组合的 Session 查询、持久化与 agent preset 注册表服务；本进程中已存活的身份同样会被拒绝，因为 runner 无法对它取得独占的运行区间。
+- **沿用受 cwd、归属与 preset 限制**——`--session-id` 会拒绝记录在其他工作目录、未记录工作目录、属于子 agent 会话，或其 `agentPreset` 投影与 runner 的 `agentPreset` 配置不一致的 Session（内置 profile 未设置该配置），并要求已组合的 Session 查询、持久化与 agent preset 注册表服务；本进程中已存活的身份同样会被拒绝，因为 runner 无法对它取得独占的运行区间。
 - **事件流是投影而非日志**——`--json` 除终止 `final` 外把每个字符串与对象键限制在 8 KiB，并省略投影未建模的事件，因此它不是 Session 日志的无损副本。
 
 <a id="dev-note"></a>

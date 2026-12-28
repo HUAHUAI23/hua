@@ -57,6 +57,11 @@ export interface Config {
   permissionMode?: string
   /** Approval behavior applied after preset selection; an explicit CLI flag takes precedence. Omission keeps current policy. */
   approvalPolicy?: ApprovalPolicy
+  /**
+   * Agent preset composed for the run and recorded in a fresh Session. An adopted Session must already run under it.
+   * Omission composes no preset and refuses a Session that records one.
+   */
+  agentPreset?: string
 }
 
 export const Config: z<Config> = z.object({
@@ -65,6 +70,7 @@ export const Config: z<Config> = z.object({
   json: z.boolean(),
   permissionMode: z.string(),
   approvalPolicy: z.union([...APPROVAL_POLICIES]),
+  agentPreset: z.string(),
 })
 
 /** Outcome of one owned run interval. */
@@ -182,17 +188,21 @@ interface AdoptableHeader {
 function requirePresets(ctx: Context): Context['agentPresets'] {
   const presets = ctx.get('agentPresets')
   if (presets === undefined) {
-    throw new Error('headless --session-id requires the agentPresets service; the dsh-headless bundle mounts it')
+    throw new Error('headless --session-id or agentPreset requires the agentPresets service; the dsh-headless bundle mounts it')
   }
   return presets
 }
 
-/** Reject a Session the one-shot runner must not adopt. */
-function assertAdoptable(header: AdoptableHeader, preset: string | null, sessionId: SessionId, cwd: string): void {
-  if (preset !== null) {
-    // This bundle composes no preset roster, so resuming the session here would
-    // silently run it under the headless tools and prompts instead of the
-    // composition its log records.
+/** Reject a Session the one-shot runner must not adopt; `composed` is the preset this run mounts, if any. */
+function assertAdoptable(
+  header: AdoptableHeader, preset: string | null, composed: string | undefined, sessionId: SessionId, cwd: string,
+): void {
+  // Resuming under another composition would silently replace the tools and
+  // prompts the Session log records.
+  if (preset === null && composed !== undefined) {
+    throw new Error(`session "${sessionId}" runs without an agent preset, but this run composes "${composed}"`)
+  }
+  if (preset !== null && preset !== composed) {
     throw new Error(
       `session "${sessionId}" runs under agent preset "${preset}", which the one-shot runner does not compose`,
     )
@@ -219,6 +229,7 @@ function assertAdoptable(header: AdoptableHeader, preset: string | null, session
  * @param agentOptions - provider/model pair for this run.
  * @param setup - per-Agent scope setup installing the model selection.
  * @param cwd - working directory resolved in the mounted filesystem.
+ * @param composed - agent preset mounted by `setup`, if any.
  * @returns the resumed Agent.
  */
 async function resolveAgent(
@@ -228,6 +239,7 @@ async function resolveAgent(
   agentOptions: AgentOptions,
   setup: (agentCtx: Context, agent: Agent) => void | Promise<void>,
   cwd: string,
+  composed: string | undefined,
 ): Promise<Agent> {
   // Resuming promises the caller a log a later process can continue. Without a
   // durable log the run would succeed, print the id, and still lose the whole
@@ -250,7 +262,7 @@ async function resolveAgent(
     // The runner cannot claim an exclusive interval over an Agent it did not
     // create, so it refuses the identity; the adoptability rules run first so a
     // real mismatch is named instead of the generic refusal.
-    assertAdoptable(live.session.header, presets.presetForSession(live.session), sessionId, cwd)
+    assertAdoptable(live.session.header, presets.presetForSession(live.session), composed, sessionId, cwd)
     throw new Error(`session "${sessionId}" is live in this process, so the one-shot runner cannot own an exclusive run interval`)
   }
   try {
@@ -259,12 +271,12 @@ async function resolveAgent(
     if (observedPreset === undefined) {
       throw new Error(`session "${sessionId}" was observed without its agent preset projection, so it cannot be adopted`)
     }
-    assertAdoptable(observation.header, observedPreset, sessionId, cwd)
+    assertAdoptable(observation.header, observedPreset, composed, sessionId, cwd)
     const { agent } = await agents.resume({ resumeSessionId: sessionId, agentOptions, setup })
     // The observation is a snapshot: another writer may have appended a preset
     // selection before this process took the write lease. Re-check the Session
     // resume actually attached, now that no other process can append.
-    assertAdoptable(agent.session.header, presets.presetForSession(agent.session), sessionId, cwd)
+    assertAdoptable(agent.session.header, presets.presetForSession(agent.session), composed, sessionId, cwd)
     return agent
   } catch (error: unknown) {
     if (!(error instanceof SessionQueryError) || error.code !== 'SESSION_QUERY_SESSION_NOT_FOUND') throw error
@@ -336,11 +348,11 @@ async function run(ctx: Context, config: Config, io: HeadlessIo): Promise<void> 
 
   const selection = defaultModel.currentSelection()
   const agentOptions: AgentOptions = { ...selection }
-  // This bundle composes no preset roster, so the model-facing rows sit in the
-  // host plane and the agent reads them from the global layer. A deployment
-  // that DOES configure one has to join it here first
-  // (@deepseek-ai/dsh-agent-preset-registry README, "Composing a child agent").
-  const setup = (agentCtx: Context, agent: Agent): void => {
+  // Without a configured preset the model-facing rows sit in the host plane and
+  // the agent reads them from the global layer.
+  const presets = config.agentPreset === undefined ? undefined : requirePresets(ctx)
+  const composed = (await presets?.resolve(config.agentPreset))?.id
+  const setup = async (agentCtx: Context, agent: Agent): Promise<void> => {
     // A resumed Session continues with this run's configured model.
     if (config.sessionId !== undefined) {
       const previous = agent.model.current()
@@ -353,6 +365,7 @@ async function run(ctx: Context, config: Config, io: HeadlessIo): Promise<void> 
       agent.model.select(configured)
     }
     installModelSelection(agentCtx)
+    await presets?.mount(agentCtx, composed)
   }
   const sessionId = brandString<SessionId>(config.sessionId ?? `session-${randomUUID()}`)
   const fs = ctx.get('fs')
@@ -360,17 +373,17 @@ async function run(ctx: Context, config: Config, io: HeadlessIo): Promise<void> 
   const agent = config.sessionId === undefined
     ? (await agents.create({
       sessionId,
-      meta: { cwd },
+      meta: { cwd, ...composed === undefined ? {} : { agentPreset: composed } },
       agentOptions,
       setup,
     })).agent
-    : await resolveAgent(ctx, agents, sessionId, agentOptions, setup, cwd)
+    : await resolveAgent(ctx, agents, sessionId, agentOptions, setup, cwd, composed)
   await agent.whenIdle()
   if (config.sessionId !== undefined) {
     // The resume-time check read a snapshot; an overlay can still append a
     // preset selection between it and the interval this run now owns, so
     // re-read the Session the runner holds before submitting the task.
-    assertAdoptable(agent.session.header, requirePresets(ctx).presetForSession(agent.session), sessionId, cwd)
+    assertAdoptable(agent.session.header, requirePresets(ctx).presetForSession(agent.session), composed, sessionId, cwd)
   }
   if (permissionMode !== undefined && permissions !== undefined) permissions.set(agent.session, permissionMode)
   if (approvalPolicy !== undefined && approval?.overrideOf(agent.session) !== approvalPolicy) {

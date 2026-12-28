@@ -1,6 +1,6 @@
 # CLI-1 hua 命令行
 
-[#1078](https://github.com/HUAHUAI23/hua/issues/1078) · 待 B0 确认。同时运行、进度、中断后继续和导出归 [#1101](https://github.com/HUAHUAI23/hua/issues/1101)，无桌面版机器的密钥保存归 [#1098](https://github.com/HUAHUAI23/hua/issues/1098)。文末列出需要拍板的四项。
+[#1078](https://github.com/HUAHUAI23/hua/issues/1078) · B0 已于 2026-12-28 确认。桌面版已保存密钥的读取归 [#1119](https://github.com/HUAHUAI23/hua/issues/1119)，同时运行、进度、中断后继续和导出归 [#1101](https://github.com/HUAHUAI23/hua/issues/1101)，无桌面版机器的密钥保存归 [#1098](https://github.com/HUAHUAI23/hua/issues/1098)。结论见文末。
 
 ## 命令
 
@@ -38,7 +38,7 @@ headless 现在不加载助手预设，也拒绝继续带预设的会话，直�
 - [画布](../../packages/canvas/canvas-yjs/src/index.ts)把 Y.Doc 和序号留在内存。另一进程写入后，本进程看不到新内容，此后的写入因序号重复而失败。
 - 会话已有逐个会话的系统锁，不同会话互不影响。
 
-CLI-1 采用独占：Host 打开 `hua.db` 前取得数据目录的系统锁，进程退出或崩溃时由系统释放，机制与[会话锁](../../../packages/session/session-persistence-jsonl/src/lease.ts)相同。桌面版已打开时，命令行不读写数据，提示先退出桌面版并以 3 退出。命令行运行时打开桌面版，桌面版显示正在运行的命令行任务并可重试。数据库升级也在持锁后进行。已有数据库需要升级时命令行停止，提示先打开桌面版完成备份和升级。
+CLI-1 采用独占：Host 打开 `hua.db` 前取得数据目录的系统锁，进程退出或崩溃时由系统释放。锁是对 `hua.db.lock` 的 [SQLite 独占事务](../../packages/foundation/db/src/data-lock.ts)，释放时机与[会话锁](../../../packages/session/session-persistence-jsonl/src/lease.ts)相同，各平台共用 `node:sqlite`，不需要另写 Windows 实现。桌面版异常退出后，旧的后台服务最多还要 10 秒才退出，重新打开时等它结束，用户不需要处理。旧版本桌面版没有这把锁，命令行与桌面版需同版本。桌面版已打开时，命令行不读写数据，提示先退出桌面版并以 3 退出。命令行运行时打开桌面版，桌面版显示正在运行的命令行任务并可重试。数据库升级也在持锁后进行。已有数据库需要升级时命令行停止，提示先打开桌面版完成备份和升级。
 
 #1101 建议由已打开的桌面版 Host 执行命令行交来的任务，始终只有一个 Host，不必让画布和任务支持多进程写入。
 
@@ -48,7 +48,7 @@ CLI-1 采用独占：Host 打开 `hua.db` 前取得数据目录的系统锁，�
 
 无法确认时不提交生成，立即结束任务并以 2 退出，说明可加 `--allow-spend`，避免助手反复重试。`--allow-spend` 只回答本次运行的生成确认，不写会话的「直接生成」记录，之后在桌面版打开该会话仍会询问。它不放宽文件、命令等其他权限。
 
-## 凭据
+## 凭据（由 #1119 实现）
 
 `credentials.enc` 由 Electron `safeStorage` 加密，[凭据服务](../../packages/foundation/credentials-keychain/src/index.ts)只能经桌面主进程解密，普通 Node 进程无法读取。可选做法：
 
@@ -65,13 +65,15 @@ A 的代价：同一系统用户的其他程序也能启动凭据进程来解密
 
 ## 改动与验收
 
-新增 `hua/bundle/hua-run`、端到端用例和使用说明。Issue 范围以外还需改动 `packages/bundle/headless`（可选预设、结果输出）、`packages/util/official-bundles`（登记 profile）、`hua/packages/foundation`（目录锁、凭据进程客户端）和 `apps/desktop`（凭据进程、开关、占用提示）。不改核心层和会话格式。
+新增 `hua/bundle/hua-run`、端到端用例和使用说明。Issue 范围以外还需改动 `packages/bundle/headless`（可选预设、结果输出）、`packages/util/official-bundles`（登记 profile）、`hua/packages/foundation`（目录锁）和 `apps/desktop`（占用提示）。凭据进程和桌面版开关在 #1119 中改动。不改核心层和会话格式。
 
 用模拟模型的端到端用例覆盖：拆分文本、生成图片并返回文件路径、命令行与桌面版先后打开同一工作区互见画布、角色和会话、终端确认与拒绝、非交互停止、占用提示、密钥不出现在输出和日志。
 
-## 请 B0 确认
+## B0 结论
 
-1. 命令名 `dsh hua-run`，组合时保留 `web-app` 的 Host 部分。
-2. CLI-1 与桌面版互斥，同时运行留给 #1101。
-3. 凭据采用做法 A，默认关闭，接受所述代价。
-4. 同意上述范围外的改动。若希望拆小，可把凭据进程和桌面开关单独立项，CLI-1 先用模拟凭据完成其余部分，但在它合入前不能使用真实密钥。
+2026-12-28 在 [#1078](https://github.com/HUAHUAI23/hua/issues/1078) 确认：
+
+1. 命令为 `dsh hua-run`，组合时保留 `web-app` 的 Host 部分，关闭界面与网页服务。
+2. 命令行独占数据目录，被占用时提示并以 3 退出。#1101 由已打开的桌面版 Host 执行命令行交来的任务，始终只有一个 Host。
+3. 凭据采用做法 A，默认关闭，由 [#1119](https://github.com/HUAHUAI23/hua/issues/1119) 实现，包括凭据进程和桌面版开关。在它合入之前，命令行遇到需要真实密钥的连接时报错说明。
+4. 同意上述范围外的改动。先提交目录锁与 headless 的可选预设，再提交 `hua-run`。
