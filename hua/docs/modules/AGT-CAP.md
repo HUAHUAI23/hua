@@ -95,6 +95,16 @@
 | `assetActions.listMedia` | 已有工具 | `asset_list` | type=media 查询当前工作区，只有人的资产页可全局浏览 |
 | `assetActions.saveVariant` | 已有工具 | `create_variant`、`update_variant` | A2 · 独立新增状态、改状态标题，返回状态引用 |
 | `assetActions.openImageNode` | 已有工具 | `prepare_asset_node` | A3 · 取或建预填节点，返回节点 ID，不触发 #817 的付费生成 |
+| `knowledgeFiles.list` | 纯显示状态 | — | 页面目录。助手每次请求都会收到知识库清单，也可用底座 `glob` 列出 |
+| `knowledgeFiles.read` | 纯显示状态 | — | 打开正文，助手用底座 `read` 读取同一文件 |
+| `knowledgeFiles.search` | 纯显示状态 | — | 按名称和正文搜索，助手用底座 `glob`、`grep` |
+| `knowledgeFiles.watch` | 纯显示状态 | — | 文件变化通知 |
+| `knowledgeFiles.write` | 本人操作 | — | 本人直接编辑，助手用底座 `write`、`edit` 修改同一文件，双方都检查版本 |
+| `knowledgeFiles.create` | 本人操作 | — | 新建、导入和粘贴，助手用底座 `write` 或终端新建同样的文件 |
+| `knowledgeFiles.move` | 本人操作 | — | 重命名与移动，助手用底座终端工具对同一文件夹执行 |
+| `knowledgeFiles.remove` | 本人操作 | — | 移入 `知识库/.trash/<时间>/<原路径>`，助手可用底座终端工具移到同一位置 |
+| `knowledgeFiles.listDeleted` | 本人操作 | — | 本人查看最近删除，助手可用底座终端工具列出 `知识库/.trash` |
+| `knowledgeFiles.restore` | 本人操作 | — | 本人撤销删除，助手可用底座终端工具从 `知识库/.trash` 移回 |
 | `freeChat.getBinding` | 已有工具 | `read_chat_binding` | 会话当前预设 |
 | `freeChat.setPreset` | 已有工具 | `select_preset` | 选择或清除对话预设，返回绑定 |
 | `promptPresets.list` | 已有工具 | `list_presets` | 对话预设目录与内容 |

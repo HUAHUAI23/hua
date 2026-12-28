@@ -1,0 +1,84 @@
+/** 左侧目录与搜索结果。 */
+import { useCallback, useState } from 'react'
+import {
+  IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconEllipsisOutlineRegular, Menu,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { KnowledgeEntry, KnowledgeMatch } from '@hua/knowledge/types'
+import css from './knowledge.module.css'
+import { baseName, folderOf, ROOT, titleOf, type KnowledgeNode } from './text.ts'
+import type { KnowledgeTranslate } from './types.ts'
+import { useHandler } from './useHandler.ts'
+
+/** 目录项菜单中的操作。 */
+export type EntryAction = 'newFile' | 'newFolder' | 'rename' | 'move' | 'remove'
+
+interface EntryMenuProps {
+  readonly entry: KnowledgeEntry
+  readonly t: KnowledgeTranslate
+  readonly onAction: (action: EntryAction, entry: KnowledgeEntry) => void
+}
+
+/** 资料和文件夹共用的「更多」菜单。 */
+export function EntryMenu({ entry, t, onAction }: EntryMenuProps) {
+  const [open, setOpen] = useState(false)
+  const close = useCallback(() => { setOpen(false) }, [])
+  const actions: readonly EntryAction[] = entry.kind === 'folder' ? ['newFile', 'newFolder', 'rename', 'move', 'remove'] : ['rename', 'move', 'remove']
+  const select = useHandler((id: string) => {
+    close()
+    const action = actions.find(item => item === id)
+    if (action) onAction(action, entry)
+  })
+  const name = entry.kind === 'file' ? titleOf(entry.path) : baseName(entry.path)
+  return <Menu portal autoFocus align="end" open={open} onClose={close} onSelect={select}
+    anchor={<button type="button" className={css.more} aria-haspopup="menu" aria-expanded={open} title={t('more', { name })}
+      aria-label={t('more', { name })} onClick={() => { setOpen(value => !value) }}><IconEllipsisOutlineRegular size={16} aria-hidden="true" /></button>}
+    items={actions.map(id => ({ id, label: t(id), danger: id === 'remove' }))} />
+}
+
+interface TreeProps extends Omit<EntryMenuProps, 'entry'> {
+  readonly nodes: readonly KnowledgeNode[]
+  readonly collapsed: ReadonlySet<string>
+  readonly selected: string | undefined
+  readonly onToggle: (path: string) => void
+  readonly onOpen: (path: string) => void
+}
+
+/** 文件夹可逐级收起，资料点一次即打开。 */
+export function Tree(props: TreeProps) {
+  const { nodes, collapsed, selected, onToggle, onOpen, t, onAction } = props
+  return <ul>
+    {nodes.map(node => {
+      const { path, kind, children } = node
+      const closed = collapsed.has(path)
+      return <li key={path}>
+        <div className={css.row} data-selected={path === selected || undefined}>
+          {kind === 'folder'
+            ? <button type="button" className={css.entry} aria-expanded={!closed} title={baseName(path)} onClick={() => { onToggle(path) }}>
+              {closed ? <IconChevronRightOutlineRegular size={14} aria-hidden="true" /> : <IconChevronDownOutlineRegular size={14} aria-hidden="true" />}
+              <span>{baseName(path)}</span></button>
+            : <button type="button" className={css.entry} aria-current={path === selected || undefined} title={baseName(path)}
+              data-file="" onClick={() => { onOpen(path) }}><span>{titleOf(path)}</span></button>}
+          <EntryMenu entry={node} t={t} onAction={onAction} />
+        </div>
+        {kind === 'folder' && !closed && (children.length ? <Tree {...props} nodes={children} /> : <p className={css.hollow}>{t('emptyFolder')}</p>)}
+      </li>
+    })}
+  </ul>
+}
+
+/** 搜索命中的资料，正文命中时显示所在的一行。 */
+export function Matches({ items, selected, onOpen }: {
+  readonly items: readonly KnowledgeMatch[]
+  readonly selected: string | undefined
+  readonly onOpen: (path: string) => void
+}) {
+  return <ul>
+    {items.map(({ path, snippet }) => <li key={path} className={css.row} data-selected={path === selected || undefined}>
+      <button type="button" className={css.match} aria-current={path === selected || undefined} title={path} onClick={() => { onOpen(path) }}>
+        <span>{titleOf(path)}</span>
+        {folderOf(path) !== ROOT && <small>{folderOf(path).slice(ROOT.length + 1)}</small>}
+        {snippet && <small>{snippet}</small>}
+      </button>
+    </li>)}
+  </ul>
+}

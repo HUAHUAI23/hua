@@ -4,18 +4,7 @@ import { isAbsolute, join } from 'node:path'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { HuaDb } from '@hua/db'
 import { directory } from './catalog.ts'
-
-function safeName(raw: string): string {
-  const name = raw.trim().replace(/[<>:"/\\|?*\p{Cc}]/gu, '_').replace(/^\.+/u, '_')
-  // 为扩展名和重名后缀留出空间，同时满足按字节计数的文件系统。
-  let stem = ''
-  for (const point of name) {
-    if (Buffer.byteLength(stem + point) > 220) break
-    stem += point
-  }
-  stem = stem.replace(/[. ]+$/u, '') || '未命名'
-  return /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/iu.test(stem) ? '_' + stem : stem
-}
+import { safeName } from './names.ts'
 
 function key(name: string) {
   return name.normalize('NFC').toLowerCase()

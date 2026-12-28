@@ -8,6 +8,10 @@
     { "path": "../../../../packages/util/brand" },
     { "path": "../../../../packages/util/error" },
     { "path": "../../../../packages/api/workspace-controller/tsconfig.host.json" },
-    { "path": "../../foundation/db" }
+    { "path": "../../../../packages/fs/fs" },
+    { "path": "../../../../packages/typert/protocol" },
+    { "path": "../../canvas/canvas" },
+    { "path": "../../foundation/db" },
+    { "path": "../../foundation/ids" }
   ]
 }

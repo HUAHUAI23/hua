@@ -1672,6 +1672,16 @@
       "reason": "Imported by scripts or snapshot sources"
     },
     {
+      "name": "@deepseek-ai/node-addon-system",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
       "name": "@deepseek-ai/schemastery",
       "sections": [
         "dependencies",
@@ -2132,6 +2142,16 @@
       "reason": "hua/packages/content/reference-video-local is a Hua workspace package"
     },
     {
+      "name": "@hua/restart-guard",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/foundation/restart-guard is a Hua workspace package"
+    },
+    {
       "name": "@hua/skills",
       "sections": [
         "dependencies",
@@ -2362,6 +2382,16 @@
       "reason": "hua/packages/client/ui-kit is a Hua workspace package"
     },
     {
+      "name": "@hua/ui-knowledge",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/client/ui-knowledge is a Hua workspace package"
+    },
+    {
       "name": "@hua/ui-layout",
       "sections": [
         "dependencies",
@@ -2442,8 +2472,8 @@
       "reason": "hua/packages/generation/usage is a Hua workspace package"
     }
   ],
-  "workspacePackageCount": 521,
-  "reachablePackageCount": 512,
+  "workspacePackageCount": 523,
+  "reachablePackageCount": 514,
   "removablePackageCount": 0,
   "retainedSuspiciousPackageCount": 81,
   "reachablePackages": [
@@ -2612,6 +2642,10 @@
       "path": "hua/packages/client/ui-kit"
     },
     {
+      "name": "@hua/ui-knowledge",
+      "path": "hua/packages/client/ui-knowledge"
+    },
+    {
       "name": "@hua/ui-layout",
       "path": "hua/packages/client/ui-layout"
     },
@@ -2702,6 +2736,10 @@
     {
       "name": "@hua/ids",
       "path": "hua/packages/foundation/ids"
+    },
+    {
+      "name": "@hua/restart-guard",
+      "path": "hua/packages/foundation/restart-guard"
     },
     {
       "name": "@hua/gen-tasks",
@@ -4601,7 +4639,7 @@
     {
       "name": "@deepseek-ai/dsh-cua-macos",
       "path": "packages/experimental/cua-macos",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-cua-bundle → @deepseek-ai/dsh-cua-macos"
+      "reason": "Kept through workspace dependency chain: @hua/hua-base → @deepseek-ai/dsh-cua-macos"
     },
     {
       "name": "@deepseek-ai/dsh-cua-mcp",
@@ -4611,7 +4649,7 @@
     {
       "name": "@deepseek-ai/dsh-cua-windows",
       "path": "packages/experimental/cua-windows",
-      "reason": "Kept through workspace dependency chain: @deepseek-ai/dsh-cua-bundle → @deepseek-ai/dsh-cua-windows"
+      "reason": "Kept through workspace dependency chain: @hua/hua-base → @deepseek-ai/dsh-cua-windows"
     },
     {
       "name": "@deepseek-ai/dsh-deepseek-chat-import",

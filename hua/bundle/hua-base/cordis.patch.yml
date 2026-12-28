@@ -222,6 +222,9 @@
     - id: hua-ui-documents
       name: '@hua/ui-documents'
 
+    - id: hua-ui-knowledge
+      name: '@hua/ui-knowledge'
+
     - id: hua-ui-playbooks
       name: '@hua/ui-playbooks'
 
