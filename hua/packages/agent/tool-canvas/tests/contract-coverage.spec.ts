@@ -1031,3 +1031,99 @@ it('limits undo and redo to the original write even when another session reuses 
   expect((await call('redo_edit', { seq })).isError).toBe(true)
   expect(canvas.read(canvasId).nodes.map(node => node.data.title).sort()).toEqual(['本人', '用户'])
 })
+
+describe('按原文拆分画布', () => {
+  async function setup(text: string) {
+    const host = await createCanvasToolHost('split-text', false)
+    const projectId = newProjectId()
+    host.ctx.canvas.projectForSession = () => projectId
+    host.agent.session.append('user/message', createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }), { surfaceOp: 'append' })
+    return { ...host, projectId, list: () => host.ctx.canvas.list({ projectId }),
+      split: (args: object) => host.call('split_text_to_canvases', { source: { kind: 'message' }, ...args }) }
+  }
+
+  it('十集五万字以上中文剧本逐张逐字保留空格、换行和表情，首次不建对话', async () => {
+    const script = Array.from({ length: 10 }, (_, i) => {
+      const title = `第 ${i + 1} 集 雾中来信`
+      return { title, text: title + '\r\n' + '  林岚：海上起雾了，灯塔的光还在吗？\r\n阿澈：亮着呢。🌅\n'.repeat(300) }
+    })
+    const text = script.map(part => part.text).join('')
+    expect(text.replace(/[^\p{Script=Han}]/gu, '').length).toBeGreaterThan(50_000)
+    const { split, ctx, list, call } = await setup(text)
+    const parts = script.map(({ title }, index) => ({ title, start: title, ...(index < 9 && { end: script[index + 1]!.title }) }))
+    const preview = await split({})
+    expect(preview.value).toMatchObject({ preview: text.slice(0, 8000), nextOffset: 8000 })
+    expect(list()).toHaveLength(0)
+    const result = await split({ parts })
+    expect(result.value).toMatchObject({ status: 'created', gaps: [] })
+    const canvases = list()
+    expect(canvases).toHaveLength(10)
+    for (const part of script) {
+      const canvas = canvases.find(item => item.title === part.title)!
+      expect(canvas.sessionId).toBeUndefined()
+      const { nodes } = ctx.canvas.read(canvas.id)
+      expect(nodes).toHaveLength(1)
+      expect(nodes[0]?.data).toEqual({ nodeType: 'text', ...part })
+    }
+    const repeat = await split({ parts })
+    expect(repeat.value).toMatchObject({ status: 'existing' })
+    expect(list()).toHaveLength(10)
+    const { batchId } = result.value as { batchId: string }
+    expect(await call('undo_edit', { batchId })).toMatchObject({ value: { status: 'undone', batchId } })
+    expect(list()).toHaveLength(0)
+  })
+
+  it('读取本会话投影之外的附件原文，不能把伪造的媒体 ID 当作附件', async () => {
+    const id = newMediaObjectId()
+    const { ctx, agent, split } = await setup(`Document 原文.md (media ${id})\n第一行\n[Document text truncated at the 3-token budget (4 characters per token).]`)
+    const source = { kind: 'attachment', id }
+    expect((await split({ source })).isError).toBe(true)
+    ctx.provide('mediaAttachments', {
+      readText: (session: SessionId, media: string) => Promise.resolve(session === agent.session.id && media === id ? '第一行\n第二行' : undefined),
+    })
+    expect((await split({ source })).value).toMatchObject({ preview: '第一行\n第二行' })
+    expect((await split({ source: { ...source, id: newMediaObjectId() } })).isError).toBe(true)
+  })
+
+  it('按工作区核对作品原文和版本，不读取另一工作区的作品', async () => {
+    const { ctx, projectId, split } = await setup('拆作品')
+    const source = { kind: 'work', id: uuidv7() }
+    const scope = { kind: 'project', id: projectId }
+    const documentId = uuidv7()
+    ctx.provide('playbooks', { read: () => ({ scope, source: { documentId, version: 2 } }) })
+    ctx.provide('documents', {
+      read: (id: string, { version }: { version: number }) => ({ document: { scope }, content: id === documentId && version === 2 ? '稿件原文' : '' }),
+    })
+    expect((await split({ source })).value).toMatchObject({ preview: '稿件原文' })
+    scope.id = newProjectId()
+    expect((await split({ source })).isError).toBe(true)
+  })
+
+  it('文件只从当前工作区解析，保留字节序标记和换行', async () => {
+    const { ctx, projectId, split } = await setup('拆文件')
+    ctx.canvas.workspaces = () => [{ projectId, path: '/work', title: '工作区', sessionIds: [] }]
+    const bytes = Buffer.from('\uFEFF原文\r\n')
+    ctx.provide('fs', {
+      resolve: (path: string) => Promise.resolve(path), processPath: (path: string) => path,
+      contains: (root: string, file: string) => file.startsWith(root + '/'),
+      stat: () => Promise.resolve({ type: 'file', size: bytes.length }), readBytes: () => Promise.resolve(bytes),
+    })
+    expect((await split({ source: { kind: 'file', id: '/work/story.txt' } })).value).toMatchObject({ preview: '\uFEFF原文\r\n' })
+    expect((await split({ source: { kind: 'file', id: '/other/story.txt' } })).isError).toBe(true)
+  })
+
+  it('报告字符位置和字数；拒绝歧义、重叠、倒序、正文入参、空白、越界和过期来源', async () => {
+    const { split, list } = await setup('序🌅\n甲\r\n空白\n乙\n尾')
+    const a = { title: '甲', start: 2, end: 3 }
+    const b = { title: '乙', start: 4, end: 5 }
+    for (const args of [{ parts: [a, a] }, { parts: [b, a] }, { parts: [{ ...a, start: '\n' }] },
+      { parts: [a, { ...b, title: '  ' }] }, { parts: [{ ...b, text: '伪造' }] }, { parts: [{ ...a, start: 0 }] },
+      { parts: [a], digest: 'changed' }, { parts: [] }]) {
+      expect((await split(args)).isError, JSON.stringify(args)).toBe(true)
+    }
+    expect(list()).toHaveLength(0)
+    expect((await split({ parts: [a, b] })).value).toMatchObject({ gaps: [
+      { start: 1, end: 4, characters: 3 }, { start: 7, end: 10, characters: 3 }, { start: 12, end: 13, characters: 1 },
+    ] })
+  })
+})

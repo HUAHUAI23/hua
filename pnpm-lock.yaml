@@ -2355,24 +2355,39 @@ importers:
       '@deepseek-ai/dsh-agent':
         specifier: workspace:~
         version: link:../../../../packages/core/agent
+      '@deepseek-ai/dsh-attachment':
+        specifier: workspace:~
+        version: link:../../../../packages/attachment/attachment
+      '@deepseek-ai/dsh-fs':
+        specifier: workspace:~
+        version: link:../../../../packages/fs/fs
       '@deepseek-ai/dsh-scope':
         specifier: workspace:~
         version: link:../../../../packages/core/scope
       '@hua/agent-kit':
         specifier: workspace:~
         version: link:../agent-kit
+      '@hua/attachments-media':
+        specifier: workspace:~
+        version: link:../../media/attachments-media
       '@hua/canvas':
         specifier: workspace:~
         version: link:../../canvas/canvas
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
+      '@hua/documents':
+        specifier: workspace:~
+        version: link:../../content/documents
       '@hua/generation':
         specifier: workspace:~
         version: link:../../generation/generation
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/playbooks':
+        specifier: workspace:~
+        version: link:../../content/playbooks
       '@hua/story-assets':
         specifier: workspace:~
         version: link:../../content/story-assets

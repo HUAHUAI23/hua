@@ -38,11 +38,11 @@ async function directorGuides() {
   return (name: string) => ctx.skills.get(name, { scope })
 }
 
-it('routes nine tools to versioned instructions and stops at the requested deliverable', async () => {
+it('routes tools to versioned instructions and stops at the requested deliverable', async () => {
   const get = await directorGuides()
   for (const [name, revision, trigger, chains, evidence] of [
-    ['director-brief', 3, '剧本', ['write_script', 'revise_script'], '剧本版本'],
-    ['director-look', 4, '风格', ['set_style', 'extract_assets'], '@ref'],
+    ['director-brief', 4, '剧本', ['write_script', 'revise_script', 'split_text_to_canvases'], '剧本版本'],
+    ['director-look', 5, '风格', ['set_style', 'extract_assets', 'asset_list', 'create_variant'], '@ref'],
     ['director-board', 4, '分镜', ['write_storyboard', 'revise_storyboard', 'compile_shots'], 'PlanGraph'],
     ['director-finish', 5, '看片', ['watch_video', 'review_shots'], '成片媒体引用'],
   ] as const) {
