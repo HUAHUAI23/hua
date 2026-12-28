@@ -48,7 +48,7 @@ async function setup(scope: AssetScope = { kind: 'canvas', id: newCanvasId() }, 
   const listMedia = vi.fn<MediaStoreHost['list']>(() => ({ items: [] }))
   const getMedia = vi.fn<MediaStoreHost['get']>()
   ctx.provide('mediaStore', {
-    list: listMedia, get: getMedia, importFile: vi.fn(), importStream: vi.fn(), importUrl: vi.fn(), open: vi.fn(),
+    list: listMedia, removeFromLibrary: vi.fn(), get: getMedia, importFile: vi.fn(), importStream: vi.fn(), importUrl: vi.fn(), open: vi.fn(),
     ref: vi.fn(), unref: vi.fn(), restore: vi.fn(), urlFor: vi.fn(), registerOwnerKind: vi.fn(), pathFor: vi.fn(),
     registerOwnerScope: vi.fn(), projectAccess: vi.fn(),
   })
@@ -101,7 +101,7 @@ describe('story asset tools', () => {
     const { invoke, listMedia } = await setup({ kind: 'project', id: projectId })
     const mediaId = newMediaObjectId()
     listMedia.mockReturnValueOnce({
-      items: [{ id: mediaId, title: 'Harbor.mp4', mime: 'video/mp4', source: 'upload', kind: 'video',
+      items: [{ id: mediaId, revision: 0, title: 'Harbor.mp4', mime: 'video/mp4', source: 'upload', kind: 'video',
         width: 1920, height: 1080, durationMs: 2200, createdAt: 1, projectIds: [projectId], canvasIds: [] }],
       next: '1:' + mediaId,
     })

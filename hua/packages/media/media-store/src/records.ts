@@ -1,3 +1,4 @@
+import type { LibrarySelection } from './library-types.ts'
 import { listMedia, type MediaFilter, type MediaTasks, type OwnerResolvers } from './library.ts'
 import { MediaObjectIdSchema } from '@hua/contracts'
 import type { HuaDb, SqliteSession } from '@hua/db'
@@ -41,6 +42,23 @@ export class References {
 
   list(filter: MediaFilter, tasks?: MediaTasks) {
     return this.database.read(db => listMedia(db, filter, this.#scopes, tasks))
+  }
+
+  removeFromLibrary(items: readonly LibrarySelection[]): void {
+    this.database.transaction(db => {
+      for (const { id, revision } of items) {
+        ready(db, id)
+        const row = db.get(`SELECT library_rev FROM media_local_state
+          WHERE media_id=? AND availability='available' AND library_hidden=0`, [id])
+        if (row?.library_rev !== revision) throw new MediaError('HUA_MEDIA_REFERENCE_CONFLICT')
+        const uploads = db.all(`SELECT owner_id,role FROM media_refs
+          WHERE media_id=? AND owner_kind='library_upload' AND deleted_at IS NULL`, [id])
+        for (const upload of uploads) {
+          this.unref(id, { kind: 'library_upload', id: String(upload.owner_id), role: String(upload.role) }, db)
+        }
+        db.run('UPDATE media_local_state SET library_hidden=1, updated_at=? WHERE media_id=?', [Date.now(), id])
+      }
+    })
   }
 
   tailFrameSources(frameId: MediaObjectId): readonly MediaObjectId[] {

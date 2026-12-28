@@ -12,12 +12,15 @@
     "src/types.ts"
   ],
   "references": [
+    { "path": "../../../../packages/client/ui-file-actions" },
+    { "path": "../../../../packages/client/ui-input-trigger" },
     { "path": "../../../../packages/client/ui-primitives" },
     { "path": "../../../../packages/client/locale/tsconfig.client.json" },
     { "path": "../../../../packages/client/ui-layout/tsconfig.json" },
     { "path": "../../../../packages/client/ui-renderer/tsconfig.json" },
     { "path": "../../../../packages/client/ui-sidebar" },
     { "path": "../../../../packages/client/ui-slots" },
+    { "path": "../../../../packages/core/session" },
     { "path": "../../../../packages/typert/protocol" },
     { "path": "../../canvas/canvas" },
     { "path": "../../canvas/canvas-yjs" },
@@ -26,6 +29,7 @@
     { "path": "../../media/media-store" },
     { "path": "../ui-kit" },
     { "path": "../ui-layout" },
+    { "path": "../ui-layout-host" },
     { "path": "../ui-media" }
   ]
 }

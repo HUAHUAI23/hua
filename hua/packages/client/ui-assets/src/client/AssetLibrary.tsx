@@ -9,14 +9,17 @@ import { ASSET_IMAGE_UPLOAD_PATH } from '../types.ts'
 import type { StoryAssetsBoardProps } from './StoryAssetsBoard.tsx'
 import { storyAssetsKeys, useCanvasScopesQuery, useStoryAssetDetailQuery } from './queries.ts'
 import { ASSET_MEDIA_ROUTE_PREFIX, assetMediaThumbUrl, assetTypeLocaleKey, filterStoryAssets, resolveVariantImages } from './ref-preview.ts'
+import { LibraryControls, mediaTitle, type LibraryActions } from './LibraryActions.tsx'
 import css from './library.module.css'
 import shared from './assets.module.css'
 
 interface LibraryProps extends Pick<StoryAssetsBoardProps, 'actions' | 'queryClient' | 't'> {
+  readonly library: LibraryActions
   readonly listMedia: (filter: MediaFilter) => Promise<MediaPage>
   readonly openStory: (canvasId: CanvasId, assetId: AssetId) => void
 }
 
+const pageSize = 48
 const tabs = ['libraryAll', 'image', 'video', 'audio', 'movie', 'drawerTitle'] as const
 const sources = ['librarySources', 'generated', 'upload'] as const
 type Tab = typeof tabs[number]
@@ -27,6 +30,23 @@ type Entry = LibraryMedia | { kind: 'story'; id: AssetId; createdAt: number; ass
 function day(time: number) {
   const date = new Date(time)
   return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(part => String(part).padStart(2, '0')).join('-')
+}
+
+/** Only collisions need a date. Empty workspaces and equal timestamps can still tie. */
+function distinctNames<Id>(entries: { id: Id; name: string; updatedAt: number | undefined }[]) {
+  const names = new Map<Id, string>()
+  for (const [name, group] of Map.groupBy(entries, entry => entry.name)) {
+    const byTime = Map.groupBy(group, ({ updatedAt }) => {
+      if (group.length === 1 || updatedAt === undefined) return name
+      const date = new Date(updatedAt)
+      if (Number.isNaN(date.getTime())) return name
+      return name + ' · ' + day(updatedAt) + ' ' + date.toTimeString().slice(0, 8)
+    })
+    for (const [label, matches] of byTime) {
+      matches.forEach(({ id }, index) => names.set(id, matches.length === 1 ? label : label + ' (' + String(index + 1) + ')'))
+    }
+  }
+  return names
 }
 
 function duration(ms: number) {
@@ -61,28 +81,23 @@ function StoryCard({ asset, canvasId, workspace, actions, openStory, t }: Pick<L
   </li>
 }
 
-function MediaCard({ item, actions, t }: { item: LibraryMedia; actions: LibraryProps['actions']; t: Translate }) {
+function MediaCard({ item, selected, select, open, t }: {
+  item: LibraryMedia; selected: boolean; select: (item: LibraryMedia) => void; open: (item: LibraryMedia) => void; t: Translate
+}) {
   const url = ASSET_MEDIA_ROUTE_PREFIX + '/' + item.id
-  const dimensions = item.width && item.height ? String(item.width) + ' × ' + String(item.height) : item.mime
-  const title = item.title || t(item.kind) + ' · ' + dimensions
-  const poster = url + '?v=poster'
+  const title = mediaTitle(item, t)
   const picture = item.kind === 'image'
-  return <li className={css.card} data-testid={'hua-library-' + item.kind}>
+  return <li className={css.card} data-selected={selected} data-testid={'hua-library-' + item.kind}>
     {item.kind === 'audio'
       ? <div className={css.frame}><audio aria-label={title} controls preload="none" src={url} /></div>
-      : <button type="button" className={css.frame} aria-label={title}
-        onClick={() => actions.openMedia?.({ source: 'gallery', items: [{
-          mediaId: item.id, kind: picture ? 'image' : 'video', title, mime: item.mime,
-          ...(!picture && { posterSrc: poster, thumbSrc: poster }),
-        }] })}>
-        <Preview src={picture ? assetMediaThumbUrl(item.id) : poster} fallback={t('libraryUnavailable')} />
+      : <button type="button" className={css.frame} aria-label={title} onClick={() => { open(item) }}>
+        <Preview src={picture ? assetMediaThumbUrl(item.id) : url + '?v=poster'} fallback={t('libraryUnavailable')} />
         {!picture && item.durationMs !== null && <span className={css.duration}>{duration(item.durationMs)}</span>}
       </button>}
-    <strong title={title}>{title}</strong>
-    <div className={css.caption}>
-      <span>{t(item.kind)} · {t(item.source)}</span>
-      <a href={url} download={item.title && item.source === 'upload' ? item.title : item.id + '.' + item.mime.slice(item.mime.indexOf('/') + 1)}>{t('libraryDownload')}</a>
-    </div>
+    <input type="checkbox" checked={selected} aria-label={t('selectMedia', { name: title })} onChange={() => { select(item) }} />
+    <button type="button" className={css.name} title={title} aria-label={item.kind === 'audio' ? title : t('mediaDetails') + ' · ' + title}
+      onClick={() => { open(item) }}><strong>{title}</strong></button>
+    <div className={css.caption}><span>{t(item.kind)} · {t(item.source)}</span></div>
   </li>
 }
 
@@ -103,7 +118,10 @@ export function AssetLibrary(props: LibraryProps) {
   return <QueryClientProvider client={props.queryClient}><LibraryContent {...props} /></QueryClientProvider>
 }
 
-function LibraryContent({ actions, listMedia, openStory, queryClient, t }: LibraryProps) {
+function LibraryContent({ actions, library, listMedia, openStory, queryClient, t }: LibraryProps) {
+  const [detail, setDetail] = useState<LibraryMedia>()
+  const [selection, setSelection] = useState<LibraryMedia[]>([])
+  const [page, setPage] = useState(0)
   const [tab, setTab] = useState<Tab>('libraryAll')
   const [source, setSource] = useState<Source>('librarySources')
   const [project, setProject] = useState('')
@@ -120,17 +138,23 @@ function LibraryContent({ actions, listMedia, openStory, queryClient, t }: Libra
   const projectId = projects.find(item => item.projectId === project)?.projectId
   const choices = canvases.filter(item => !projectId || item.projectId === projectId)
   const selected = choices.find(item => item.id === canvas)
-  const projectName = (title: string) => title === 'default-workspace' ? t('defaultWorkspace') : title
-  const names = new Map(projects.map(item => {
-    const duplicate = projects.some(other => item.projectId !== other.projectId && projectName(item.title) === projectName(other.title))
-    return [item.projectId, projectName(item.title) + (duplicate ? ' · ' + item.projectId.slice(-6) : '')]
-  }))
+  const latest = new Map<ProjectId, number>()
+  for (const item of canvases) {
+    if (item.projectId && item.updatedAt > (latest.get(item.projectId) ?? -Infinity)) latest.set(item.projectId, item.updatedAt)
+  }
+  const names = distinctNames(projects.map(({ projectId: id, title }) => ({
+    id, name: title === 'default-workspace' ? t('defaultWorkspace') : title, updatedAt: latest.get(id),
+  })))
   const currentProject = directory.data?.currentProjectId
-  const canvasOptions = choices.map(item => {
-    const duplicate = choices.some(other => other.id !== item.id && item.title === other.title && item.projectId === other.projectId)
-    const workspace = item.projectId && !projectId ? names.get(item.projectId) : undefined
-    return { value: item.id, label: [item.title, workspace, duplicate && item.id.slice(-6)].filter(Boolean).join(' · ') }
-  })
+  function options(items: typeof canvases, showWorkspace: boolean) {
+    const labels = distinctNames(items.map(({ id, title, projectId, updatedAt }) => {
+      const workspace = showWorkspace && projectId && names.get(projectId)
+      return { id, name: workspace ? title + ' · ' + workspace : title, updatedAt }
+    }))
+    return items.map(({ id, title }) => ({ value: id, label: labels.get(id) ?? title }))
+  }
+  const destinations = options(canvases, true)
+  const canvasOptions = projectId ? options(choices, false) : destinations
   const term = search.normalize('NFKC').toLowerCase().trim()
   const showStory = (tab === 'libraryAll' || tab === 'drawerTitle') && source === 'librarySources'
   const scopes: AssetScope[] = [
@@ -149,11 +173,18 @@ function LibraryContent({ actions, listMedia, openStory, queryClient, t }: Libra
     ...(source !== 'librarySources' && { source }), ...(projectId && { projectId }),
     ...(selected && { canvasId: selected.id }), ...(term && { search: term }),
   }
+  const filterKey = JSON.stringify([tab, filter])
+  const [previousFilter, setPreviousFilter] = useState(filterKey)
+  if (filterKey !== previousFilter) {
+    setPreviousFilter(filterKey)
+    setPage(0)
+    setSelection([])
+  }
   const media = useInfiniteQuery({
     queryKey: [...storyAssetsKeys.all, 'media', filter],
     enabled: tab !== 'drawerTitle' && directory.isSuccess,
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) => listMedia({ ...filter, ...(pageParam && { cursor: pageParam }) }),
+    queryFn: ({ pageParam }) => listMedia({ ...filter, limit: pageSize, ...(pageParam && { cursor: pageParam }) }),
     getNextPageParam: page => page.next,
   })
   const upload = useMutation({
@@ -169,12 +200,30 @@ function LibraryContent({ actions, listMedia, openStory, queryClient, t }: Libra
   entries.sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id))
   const last = media.data?.pages.at(-1)
   const cutoff = tab === 'libraryAll' && last?.next ? last.items.at(-1)?.createdAt : undefined
-  const groups = Map.groupBy(entries.filter(item => !cutoff || item.createdAt >= cutoff), item => day(item.createdAt))
+  const loaded = entries.filter(item => !cutoff || item.createdAt >= cutoff)
+  const index = Math.min(page, Math.max(0, Math.ceil(loaded.length / pageSize) - 1))
+  const groups = Map.groupBy(loaded.slice(index * pageSize, (index + 1) * pageSize), item => day(item.createdAt))
+  const more = tab !== 'drawerTitle' && media.hasNextPage
+  const canAdvance = more || loaded.length > (index + 1) * pageSize
+  const closeDetail = useCallback(() => { setDetail(undefined) }, [])
+  const clear = useCallback(() => { setSelection([]) }, [])
+  const toggle = useCallback((item: LibraryMedia) => {
+    setSelection(items => items.some(entry => entry.id === item.id)
+      ? items.filter(entry => entry.id !== item.id) : [...items, item])
+  }, [])
+  const removed = useCallback(async () => {
+    setSelection([])
+    setDetail(undefined)
+    setPage(0)
+    await queryClient.invalidateQueries({ queryKey: [...storyAssetsKeys.all, 'media'] })
+  }, [queryClient])
   const today = day(Date.now())
   const filtered = !!(term || canvas || project || source !== 'librarySources' || tab !== 'libraryAll')
   const loading = directory.isPending || (showStory && scopes.length > 0 && stories.isPending) || (tab !== 'drawerTitle' && media.isPending)
   const error = directory.isError || (showStory && stories.isError) || (tab !== 'drawerTitle' && media.isError)
   function reset() {
+    setPage(0)
+    setSelection([])
     setSearch('')
     setProject('')
     setCanvas('')
@@ -217,7 +266,13 @@ function LibraryContent({ actions, listMedia, openStory, queryClient, t }: Libra
         ]} onChange={setCanvas} />
       </div>
     </div>
-    <div className={css.scroll} key={JSON.stringify([tab, filter])}>
+    <div>
+      {selection.length > 0 && <LibraryControls library={library} items={selection} detail={false}
+        destinations={destinations} t={t} close={clear} removed={removed} />}
+    </div>
+    {detail && <LibraryControls library={library} items={[detail]} detail destinations={destinations} t={t}
+      close={closeDetail} removed={removed} />}
+    <div className={css.scroll} key={filterKey + String(index)}>
       {!!upload.data?.length && <p role="alert">{t('libraryFailed', { name: upload.data.join(', ') })}</p>}
       {error && <div role="alert">{t('libraryError')} <button type="button" className={shared.secondaryButton}
         onClick={() => { void queryClient.invalidateQueries({ queryKey: storyAssetsKeys.all }) }}>{t('retry')}</button></div>}
@@ -232,7 +287,11 @@ function LibraryContent({ actions, listMedia, openStory, queryClient, t }: Libra
           <h2>{date === today ? t('libraryToday') : date}</h2>
           <ul className={css.grid}>
             {items.map(item => {
-              if (item.kind !== 'story') return <MediaCard key={item.id} item={item} actions={actions} t={t} />
+              if (item.kind !== 'story') {
+                const checked = selection.some(entry => entry.id === item.id)
+                return <MediaCard key={item.id} item={item} t={t} selected={checked}
+                  open={setDetail} select={toggle} />
+              }
               const { scope } = item.asset
               const target = selected ?? choices.find(c => scope.kind === 'canvas' ? c.id === scope.id : c.projectId === scope.id)
               return <StoryCard key={item.id} asset={item.asset} canvasId={target?.id}
@@ -242,8 +301,18 @@ function LibraryContent({ actions, listMedia, openStory, queryClient, t }: Libra
           </ul>
         </section>)}
       </div>}
-      {tab !== 'drawerTitle' && media.hasNextPage && <button type="button" className={shared.secondaryButton}
-        disabled={media.isFetchingNextPage} onClick={() => { void media.fetchNextPage() }}>{t('libraryLoad')}</button>}
+      {(index > 0 || canAdvance) && <div className={css.pager}>
+        <button type="button" className={shared.secondaryButton} disabled={index === 0 || media.isFetchingNextPage}
+          onClick={() => { setPage(index - 1) }}>{t('previousPage')}</button>
+        <span>{t('libraryPage', { page: String(index + 1) })}</span>
+        <button type="button" className={shared.secondaryButton} disabled={!canAdvance || media.isFetchingNextPage}
+          onClick={() => {
+            if (more && loaded.length < (index + 2) * pageSize) {
+              void media.fetchNextPage()
+            }
+            setPage(index + 1)
+          }}>{t('nextPage')}</button>
+      </div>}
     </div>
   </main>
 }

@@ -11,8 +11,16 @@ export interface MediaFilter {
   readonly limit?: number
 }
 
-export interface LibraryMedia {
+/** Version observed when the user selected a local original. */
+export interface LibrarySelection {
   readonly id: MediaObjectId
+  readonly revision: number
+}
+
+export interface LibraryMedia extends LibrarySelection {
+  readonly model?: string
+  readonly prompt?: string
+  readonly sourceCanvasId?: CanvasId
   readonly kind: 'image' | 'video' | 'audio' | 'movie'
   readonly source: 'generated' | 'upload'
   readonly title: string
