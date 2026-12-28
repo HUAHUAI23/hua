@@ -1,6 +1,6 @@
 /** Per-node run-state corner badge, status/progress bar, error retry, and unknown confirmation dialog. */
 
-import { Button, CloseButton } from '@hua/ui-kit/client'
+import { Button, CloseButton, generationPause } from '@hua/ui-kit/client'
 import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { IconShieldOutlineRegular, IconWarningOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { createPortal } from 'react-dom'
@@ -10,7 +10,7 @@ import type { CanvasFlowActions, CanvasNodeRunStatus } from '../types.ts'
 import { localizeGenerationError } from './generation-composer.tsx'
 import type { CanvasNodeRuntimeState, CanvasTranslate, RunStateSyncStatus } from './node-registry.ts'
 import { downstreamNodes, RunEstimate, useRunPrice, type RunPricing } from './run-price.tsx'
-import { isSettledNodeRunStatus } from './node-runtime.ts'
+import { isSettledNodeRunStatus, stoppedLocally } from './node-runtime.ts'
 import css from './surface.module.css'
 
 /** Effective visual run-state projected onto a canvas node overlay. */
@@ -167,9 +167,9 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
   if ((!displayStatus && !isStale) || !runtime) return null
 
   const hint = cloud?.pause ?? (phase === 'succeeded' || phase === 'cancelled' || phase === 'failed' || phase === 'unknown' ? undefined : phase)
-  const modelPaused = runtime.modelDisplay?.unavailable === true
+  const modelPaused = generationPause(runtime)
   const paused = Boolean(cloud?.pause) || modelPaused
-  const guidance = modelPaused ? t('modelPaused') : hint && t(`cloudHint_${hint}`)
+  const guidance = modelPaused ? t(modelPaused) : hint && t(`cloudHint_${hint}`)
   const label = cloud
     ? `${t('sourceCloud')} · ${t(`cloud_${cloud.phase}`)}`
     : displayStatus && `${runtime.byok ? t('sourceOwn') + ' · ' : ''}${modelPaused && active ? t('statusPaused') : badgeLabel(displayStatus, t)}`
@@ -277,7 +277,8 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
     : t('skippedDetail')
 
   const staleSummary = retryError ?? staleText
-  const showStatusBar = displayStatus !== undefined && displayStatus !== 'succeeded' && displayStatus !== 'cancelled'
+  const localOnly = stoppedLocally(runtime)
+  const showStatusBar = displayStatus !== undefined && displayStatus !== 'succeeded' && (displayStatus !== 'cancelled' || localOnly)
 
   const unknownDialog = confirmOpen && displayStatus === 'unknown' ? (
     <div
@@ -367,6 +368,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
             >
               {media && active && !paused && <span aria-hidden="true" className={css.runBadgeSpinner} />}
               {active && (cloud || runtime.byok) && <strong>{label}</strong>}
+              {localOnly && <span>{t('pollingStopped')}</span>}
               {active && guidance && <span>{guidance}</span>}
               {media && displayStatus === 'failed' && <>
                 {refused ? <IconShieldOutlineRegular size={18} aria-hidden="true" /> : <IconWarningOutlineRegular size={18} aria-hidden="true" />}

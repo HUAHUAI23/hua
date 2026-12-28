@@ -1,4 +1,4 @@
-import { kitEn, kitZh } from '@hua/ui-kit/client'
+import { generationEn, generationZh, kitEn, kitZh } from '@hua/ui-kit/client'
 
 export const en = {
   ...kitEn,
@@ -104,7 +104,7 @@ export const en = {
   estimateLabel: 'Est. {amount}',
   actualLabel: 'Actual cost {amount}',
   statusPaused: 'Paused',
-  modelPaused: 'Model unavailable. The task is paused and resumes when you turn the plugin back on. You can also cancel it.',
+  ...generationEn,
   errorModelUnavailable: 'Model unavailable. Its plugin may be turned off or uninstalled. Turn it back on, or choose another model on the canvas.',
   errorBalance: 'Insufficient balance. Check the billing account before trying again.',
   errorKey: 'Invalid API key. Update the key in settings.',
@@ -377,7 +377,7 @@ export const zh: Record<CanvasCardsLocaleKey, string> = {
   estimateLabel: '预估 {amount}',
   actualLabel: '实际费用 {amount}',
   statusPaused: '已暂停',
-  modelPaused: '模型不可用，任务已暂停。重新启用插件后自动继续，也可取消任务',
+  ...generationZh,
   errorModelUnavailable: '模型不可用，插件可能已停用或卸载。请重新启用插件，或在画布中更换模型',
   errorBalance: '余额不足，请检查计费账户后重试',
   errorKey: '密钥无效，请在设置中更新密钥',

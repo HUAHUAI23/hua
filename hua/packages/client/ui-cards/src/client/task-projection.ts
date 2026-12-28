@@ -20,7 +20,8 @@ export interface ProjectedTask {
   readonly fromHost: boolean
   readonly ownerSessionId?: CardTaskSnapshot['ownerSessionId']
   readonly cloudDisplay?: CardTaskSnapshot['cloudDisplay']
-  readonly modelDisplay?: CardTaskSnapshot['modelDisplay']
+  readonly modelDisplay?: NonNullable<CardTaskSnapshot['modelDisplay']>
+  readonly localCancellation?: true
   readonly errorCode?: string
   readonly source?: CardTaskSource
   readonly mediaIds: readonly MediaObjectId[]
@@ -106,6 +107,7 @@ export function mergeTaskSnapshot(current: ProjectedTask, incoming: CardTaskSnap
     ownerSessionId: incoming.ownerSessionId,
     ...(incoming.cloudDisplay && { cloudDisplay: incoming.cloudDisplay }),
     ...(incoming.modelDisplay && { modelDisplay: incoming.modelDisplay }),
+    ...(incoming.localCancellation && { localCancellation: true as const }),
     ...(incoming.errorCode === undefined ? {} : { errorCode: incoming.errorCode }),
     ...(source === undefined ? {} : { source }),
     mediaIds,

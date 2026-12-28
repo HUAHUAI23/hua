@@ -100,12 +100,20 @@ describe('NodeRunOverlay states and interactions', () => {
     const paused = { status: 'running', byok: true, modelDisplay: { revision: 1, unavailable: true } } as const
     const props = { nodeId, nodeType: 'image_generation', t } as const
     const view = render(<NodeRunOverlay {...props} runtime={paused} />)
-    expect(screen.getByTestId('node-run-bar').textContent).toContain(t('modelPaused'))
+    expect(screen.getByTestId('node-run-bar').textContent).toContain(t('modelAccepted'))
     expect(screen.getByTestId('node-run-badge').textContent).toContain(t('statusPaused'))
     expect(screen.queryByTestId('node-run-progress')).toBeNull()
+    view.rerender(<NodeRunOverlay {...props} runtime={{ ...paused, status: 'submitting' }} />)
+    expect(screen.getByTestId('node-run-bar').textContent).toContain(t('modelPendingReceipt'))
     view.rerender(<NodeRunOverlay {...props} runtime={{ ...paused, modelDisplay: { revision: 2, unavailable: false } }} />)
-    expect(screen.getByTestId('node-run-bar').textContent).not.toContain(t('modelPaused'))
+    expect(screen.getByTestId('node-run-bar').textContent).not.toContain(t('modelAccepted'))
     expect(screen.getByTestId('node-run-progress')).toBeTruthy()
+  })
+
+  it('retains the possible charge warning after tracking stops locally', () => {
+    render(<NodeRunOverlay nodeId={nodeId} nodeType="video_generation" t={t}
+      runtime={{ status: 'cancelled', byok: true, errorCode: 'HUA_TASK_CANCELLED', error: 'private' }} />)
+    expect(screen.getByTestId('node-run-bar').textContent).toBe(t('pollingStopped'))
   })
 
   it.each(['cancelled', 'succeeded'] as const)('clears the overlay after %s', status => {

@@ -323,6 +323,18 @@ describe('CardTasksRemote', () => {
     expect(remote.getDocument('not-a-uuid' as typeof documentId)).toBeNull()
   })
 
+  it('projects only the billing warning when local polling stops', () => {
+    const task = createTask({ status: 'cancelled', errorCode: 'HUA_TASK_CANCELLED', errorDetail: 'private' })
+    const fixture = setup(task)
+    const { remote } = fixture
+    const target = { canvasId: task.origin.canvasId, nodeId: task.origin.nodeId, taskId: task.id }
+    const snapshot = remote.get(target)
+    expect(snapshot?.localCancellation).toBe(true)
+    expect(JSON.stringify(snapshot)).not.toContain('private')
+    fixture.setTask({ ...task, source: 'cloud' })
+    expect(remote.get(target)?.localCancellation).toBeUndefined()
+  })
+
   it('cancels an owned generation task and rejects mismatched targets', async () => {
     const task = createTask({ status: 'running', statusVersion: 2 })
     const { remote, cancel } = setup(task)

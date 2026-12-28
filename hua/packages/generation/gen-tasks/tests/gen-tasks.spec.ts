@@ -183,6 +183,7 @@ describe('@hua/gen-tasks', () => {
       const callFinished = vi.fn<NonNullable<GenTaskDependencies['callFinished']>>()
       const start = vi.fn<GenTaskDependencies['submit']>(async () => ({ status: 'running', providerTaskId: 'accepted' }))
       const poll = vi.fn<NonNullable<ModelCaller['poll']>>(async () => ({ status: 'running', providerTaskId: 'accepted' }))
+      const queryByToken = vi.fn<NonNullable<genTasksPlugin.TaskCaller['queryByToken']>>()
       const resolveRoute = vi.fn(deps.resolveRoute)
       const estimate = vi.fn(deps.estimate)
       const releaseConnection = vi.fn()
@@ -201,7 +202,7 @@ describe('@hua/gen-tasks', () => {
             read: (): never => { throw new Error('Unexpected standalone canvas') },
           }),
           selectConnection: () => connection, listConnections: () => [connection],
-          resolveCaller: () => ({ ...deps.resolveCaller(connection.format, key), key, poll }),
+          resolveCaller: () => ({ ...deps.resolveCaller(connection.format, key), key, poll, queryByToken }),
           submit(task, route) {
             if (!installed) throw new GenerationError('Vendor disabled', 'HUA_GEN_MODEL_NOT_FOUND')
             route.beforeStart?.()
@@ -223,7 +224,7 @@ describe('@hua/gen-tasks', () => {
           ...(withMedia && { media: [{ mediaObjectId: media.id, kind: 'image' as const, metadata: { mimeType: 'image/png' } }] }),
         },
       })
-      return { tasks, open, change, create, store, callFinished, start, poll, releaseConnection, resolveRoute, estimate }
+      return { tasks, open, change, create, store, callFinished, start, poll, releaseConnection, resolveRoute, estimate, queryByToken, database: deps.database }
     }
 
     it.each(['route', 'approval', 'media'] as const)('requeues before dispatch during %s without logging a call', async stage => {
@@ -314,6 +315,37 @@ describe('@hua/gen-tasks', () => {
       })
       expect(start).not.toHaveBeenCalled()
       expect(callFinished).not.toHaveBeenCalled()
+    })
+
+    it.each(['missing', 'accepted'] as const)('checks the original submission token after restarting with a disabled vendor and a %s receipt', async receipt => {
+      const { tasks, open, create, change, database, start, poll, queryByToken } = await setup()
+      const { id } = create()
+      await vi.advanceTimersByTimeAsync(0)
+      const token = start.mock.calls[0]![1].submissionToken
+      tasks.dispose()
+      // 模拟发出请求后、写入厂商回执前进程退出。
+      database.transaction(db => {
+        db.run("UPDATE gen_tasks SET status='submitting',provider_task_id=NULL,next_poll_at=NULL WHERE id=?", [id])
+        db.run("UPDATE gen_task_attempts SET state='submitting' WHERE task_id=?", [id])
+      })
+      change(false)
+      const restarted = open()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(restarted.get(id)).toMatchObject({ status: 'submitting', modelDisplay: { unavailable: true } })
+      await expect(restarted.cancel(id)).rejects.toMatchObject({ code: 'HUA_TASK_STATE_CONFLICT' })
+      expect(queryByToken).not.toHaveBeenCalled()
+      if (receipt === 'accepted') queryByToken.mockResolvedValue({ status: 'running', providerTaskId: 'original' })
+      change(true, restarted)
+      change(true, restarted)
+      await vi.advanceTimersByTimeAsync(10)
+      expect(queryByToken).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({ submissionToken: token }))
+      expect(start).toHaveBeenCalledOnce()
+      if (receipt === 'accepted') {
+        expect(poll).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({ providerTaskId: 'original' }))
+      } else {
+        expect(restarted.get(id)).toMatchObject({ status: 'unknown', errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' })
+        expect(poll).not.toHaveBeenCalled()
+      }
     })
 
     it.each(['lost', 'accepted'] as const)('does not resubmit after a pending response is %s', async receipt => {

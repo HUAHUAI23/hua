@@ -1,5 +1,6 @@
 /** Dynamic ModelSpec composer panel with Run and Cancel actions for video and image generation nodes. */
 
+import { generationPause } from '@hua/ui-kit/client'
 import { downstreamNodes, extractErrorCode, RunEstimate, useNodeQuote, useRunPrice } from './run-price.tsx'
 import { useAssetNames } from './asset-names.ts'
 import { IconChevronDownOutlineRegular, IconLoadingOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -8,7 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { GenerationModelOption } from '../types.ts'
 import type { CanvasNode } from '@hua/contracts'
 import type { CanvasComposerProps, CanvasTranslate } from './node-registry.ts'
-import { isSettledNodeRunStatus } from './node-runtime.ts'
+import { isSettledNodeRunStatus, stoppedLocally } from './node-runtime.ts'
 import { videoMediaRules } from '../model-media.ts'
 import { ModelControls, ModelPicker } from './model-toolbar.tsx'
 import type { GenerationNodeParams } from './model-params-form.tsx'
@@ -329,6 +330,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
   if (!data) return null
   const prompt = edit?.shown ?? names.display(data.prompt)
   const { choices } = names.encode(prompt)
+  const modelPaused = generationPause(runtime)
   const busyStatusLabel = isCancelling
     ? 'cancelling'
     : submitting || runtime?.submitting
@@ -347,6 +349,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
   const canRun = !conflict && !paramConflict && !choices.length && !controlsDisabled && !blocked && (!cloud || Boolean(price.quote))
     && runStateReady && !isUnknownUnconfirmed && Boolean(flows) && (readiness?.canRun ?? false)
 
+  const localOnly = stoppedLocally(runtime)
   const runtimeErrorMessage = runtime?.status === 'failed' || runtime?.error || runtime?.errorCode
     ? (runtime.errorCode
       ? localizeGenerationError(runtime.errorCode, t, isVideo)
@@ -560,13 +563,13 @@ export function GenerationComposer(props: CanvasComposerProps) {
 
         {(actionError || runtimeErrorMessage) && (
           <p className={css.inspectorAlert} role="alert" data-testid="inspector-error">
-            {actionError ?? runtimeErrorMessage}
+            {actionError ?? (localOnly ? t('pollingStopped') : runtimeErrorMessage)}
           </p>
         )}
 
         {busy && (
           <p className={css.inspectorStatus} role="status" data-testid="inspector-status">
-            {t(busyStatusLabel)}
+            {t(modelPaused ?? busyStatusLabel)}
           </p>
         )}
 
@@ -590,7 +593,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
             data-action="reference-agent" onClick={props.sendToAgent}>@</button>}
           <div className={css.inspectorActions}>
             {price.label && <span className={css.estimate} role="status">{price.label}</span>}
-            {busy && <button type="button" disabled className={css.run} aria-label={t('running')}>
+            {busy && !modelPaused && <button type="button" disabled className={css.run} aria-label={t('running')}>
               <IconLoadingOutlineRegular size={18} />
             </button>}
             {busy ? (
@@ -598,12 +601,12 @@ export function GenerationComposer(props: CanvasComposerProps) {
                 type="button"
                 className={css.cancelButton}
                 data-testid="node-cancel-button"
-                disabled={!activeRunId || !flows || isCancelling}
+                disabled={!activeRunId || !flows || isCancelling || modelPaused === 'modelPendingReceipt'}
                 onClick={() => {
                   void handleCancel()
                 }}
               >
-                {t('cancel')}
+                {t(modelPaused === 'modelAccepted' ? 'stopTracking' : 'cancel')}
               </button>
             ) : (
               <>

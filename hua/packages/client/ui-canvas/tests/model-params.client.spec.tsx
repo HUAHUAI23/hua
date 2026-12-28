@@ -1059,7 +1059,7 @@ describe('GenerationComposer & video run/cancel', () => {
     const node = (kind === 'video' ? makeVideoNode : makeImageNode)({ model: `${kind}/river/gone`, prompt: '清晨的河面' })
     const run = vi.fn(async () => ({ id: 'run' }))
     const onChangeNode = vi.fn()
-    const props = { id: node.id, t: translate, flows: { run, cancel: async () => {} }, onChangeNode }
+    const props = { id: node.id, t: translate, urlFor: defaultMediaUrlFor, flows: { run, cancel: async () => {} }, onChangeNode }
     const view = render(<GenerationComposer {...props} node={node} models={[next]} />)
     expect(screen.getByTestId('inspector-model-unavailable').textContent).toBe('modelUnavailable')
     expect(screen.queryByTestId('inspector-missing-model')).toBeNull()
@@ -1085,6 +1085,26 @@ describe('GenerationComposer & video run/cancel', () => {
     view.rerender(<Card {...props} id={done.id} node={done} />)
     expect(view.queryByRole('alert')).toBeNull()
     expect(view.container.innerHTML).toContain(mediaId)
+  })
+
+  it.each(['submitting', 'running'] as const)('matches the %s action on the video card and composer during a pause', status => {
+    const node = makeVideoNode({ model: seedance20Model.key, prompt: '云雾散开' })
+    const cancel = vi.fn(async () => {})
+    const props = {
+      id: node.id, node, t: translate, selected: true, urlFor: defaultMediaUrlFor,
+      flows: { cancel, run: async () => ({ id: 'run' }) }, models: [seedance20Model],
+      runtime: { runId: 'run', status, byok: true, modelDisplay: { revision: 1, unavailable: true } },
+    }
+    render(<><VideoGenerationCard {...props} /><GenerationComposer {...props} /></>)
+    const pending = status === 'submitting'
+    expect(screen.getAllByText(pending ? 'modelPendingReceipt' : 'modelAccepted')).toHaveLength(2)
+    for (const id of ['video-card-cancel-button', 'node-cancel-button']) {
+      const action = screen.getByTestId<HTMLButtonElement>(id)
+      expect(action.disabled).toBe(pending)
+      if (!pending) expect(action.textContent).toBe('stopTracking')
+      fireEvent.click(action)
+    }
+    expect(cancel).toHaveBeenCalledTimes(pending ? 0 : 2)
   })
 
   it('enforces shared model/connection/param validation and supports cancellation on VideoGenerationCard', async () => {

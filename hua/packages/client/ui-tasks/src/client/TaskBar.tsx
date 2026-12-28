@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { Button, CloseButton, Dialog } from '@hua/ui-kit/client'
+import { Button, CloseButton, Dialog, generationPause } from '@hua/ui-kit/client'
 import type { GenTaskId } from '@hua/ids'
 import type { CanvasFocus } from '@hua/ui-layout/client'
 import type { TaskQueueEvent, TaskQueueItem } from '../types.ts'
@@ -432,8 +432,10 @@ function TaskRow({ task, t, busy, onCancel, onRetry, onLocate }: TaskRowProps) {
   const cloud = task.cloudDisplay
   const phase = cloud?.phase
   const hint = cloud?.pause ?? (phase === 'succeeded' || phase === 'cancelled' || phase === 'failed' || phase === 'unknown' ? undefined : phase)
-  const cancellable = isTaskCancellable(task.status) && (!cloud || (!cloud.pause && (cloud.phase === 'queued' || cloud.phase === 'running')))
-  const modelPaused = task.modelDisplay?.unavailable === true
+  const modelPaused = generationPause(task)
+  const statusKey = modelPaused ? 'statusPaused' : mapTaskStatusLocaleKey(task.status)
+  const localOnly = task.source === 'byok' && task.status === 'cancelled' && task.errorCode === 'HUA_TASK_CANCELLED' && Boolean(task.errorDetail)
+  const cancellable = modelPaused !== 'modelPendingReceipt' && isTaskCancellable(task.status) && (!cloud || (!cloud.pause && (cloud.phase === 'queued' || cloud.phase === 'running')))
   const retryable = isTaskRetryable(task.status) && !cloud?.pause && cloud?.phase !== 'expired'
   const showError = task.status === 'failed' || (task.status === 'cancelled' && Boolean(task.errorCode))
 
@@ -442,7 +444,7 @@ function TaskRow({ task, t, busy, onCancel, onRetry, onLocate }: TaskRowProps) {
       <div className={css.rowTop}>
         <div className={css.rowMeta}>
           <span className={css.modelName}>{taskModelName(task.model)}</span>
-          <span className={statusBadgeClass(task.status)}>{cloud ? t(`cloud_${cloud.phase}`) : t(modelPaused ? 'statusPaused' : mapTaskStatusLocaleKey(task.status))}</span>
+          <span className={statusBadgeClass(task.status)}>{cloud ? t(`cloud_${cloud.phase}`) : t(localOnly ? 'trackingStopped' : statusKey)}</span>
           <span className={`${css.badge} ${css.badgeNeutral}`}>
             {task.source === 'byok' ? t('sourceByok') : t('sourceCloud')}
           </span>
@@ -471,7 +473,7 @@ function TaskRow({ task, t, busy, onCancel, onRetry, onLocate }: TaskRowProps) {
               disabled={busy}
               onClick={() => { void onCancel(task) }}
             >
-              {busy ? t('actionCancelling') : t('actionCancel')}
+              {busy ? t('actionCancelling') : t(modelPaused === 'modelAccepted' ? 'stopTracking' : 'actionCancel')}
             </button>
           )}
           {retryable && (
@@ -489,7 +491,7 @@ function TaskRow({ task, t, busy, onCancel, onRetry, onLocate }: TaskRowProps) {
       </div>
 
       {hint && <div role="status" className={css.unknownWarning}>{t(`cloudHint_${hint}`)}</div>}
-      {modelPaused && <div role="status" className={css.unknownWarning}>{t('modelPaused')}</div>}
+      {modelPaused && <div role="status" className={css.unknownWarning}>{t(modelPaused)}</div>}
       {progress && !cloud?.pause && !modelPaused && (
         <div className={css.progressWrap}>
           <div
@@ -515,8 +517,8 @@ function TaskRow({ task, t, busy, onCancel, onRetry, onLocate }: TaskRowProps) {
 
       {showError && (!cloud || cloud.phase === 'failed') && (
         <div className={css.errorSummary} data-task-error="true">
-          {t(mapTaskErrorLocaleKey(task.errorCode))}
-          {task.source !== 'cloud' && task.errorDetail ? ` (${task.errorDetail})` : ''}
+          {localOnly ? t('pollingStopped') : t(mapTaskErrorLocaleKey(task.errorCode))}
+          {!localOnly && task.source !== 'cloud' && task.errorDetail ? ` (${task.errorDetail})` : ''}
         </div>
       )}
 

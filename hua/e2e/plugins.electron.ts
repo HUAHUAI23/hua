@@ -292,6 +292,7 @@ test('停用生成厂商插件后保留成片、连接和密钥，暂停任务�
     }
     await setPlugin(page, false)
     await expect(video.getByTestId('node-run-bar')).toContainText(pausedText)
+    await expect(video.getByTestId('node-run-bar')).toContainText('厂商仍可能计费')
     await page.getByRole('button', { name: '放大画布' }).click()
     await page.locator('.react-flow__pane').click({ position: { x: 24, y: 24 } })
     await page.getByRole('button', { name: '适应视图' }).click()
@@ -303,7 +304,8 @@ test('停用生成厂商插件后保留成片、连接和密钥，暂停任务�
     await page.locator('.react-flow__pane').click({ position: { x: 24, y: 24 } })
     await page.getByRole('button', { name: '展开任务队列' }).click()
     await expect(page.locator('[data-task-status=running]')).toContainText(pausedText)
-    await expect(page.locator('[data-task-status=running]')).toContainText('已暂停')
+    await expect(page.locator('[data-task-status=running]')).toContainText('厂商仍可能计费')
+    await expect(page.locator('[data-task-status=running]').getByRole('button', { name: '停止跟踪' })).toBeVisible()
     await captureWindow(app, 'tasks')
     await page.getByRole('button', { name: '关闭任务队列' }).click()
 

@@ -1,3 +1,4 @@
+import { generationPause } from '@hua/ui-kit/client'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { type CanvasNode, type NodeMediaView } from '@hua/contracts'
 import type { MediaObjectId } from '@hua/ids'
@@ -8,7 +9,7 @@ import { downstreamNodes, RunEstimate, useRunPrice } from './run-price.tsx'
 import { generationReadiness } from './generation-readiness.ts'
 import { type ModelParamValidationResult } from './model-params.ts'
 import type { CanvasNodeUiProps, NodeUiDefinition } from './node-registry.ts'
-import { isSettledNodeRunStatus } from './node-runtime.ts'
+import { isSettledNodeRunStatus, stoppedLocally } from './node-runtime.ts'
 import { nodeSizes } from './node-size.ts'
 import css from './surface.module.css'
 
@@ -187,6 +188,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
     && localCancellingRunId === activeRunId
     && !(runtime?.runId === localCancellingRunId && runtimeSettled)
   const isCancelling = cancelling || runtimeCancelling || localCancelling
+  const modelPaused = generationPause(runtime)
   const busyStatus = isCancelling
     ? 'cancelling'
     : submitting || runtime?.submitting
@@ -206,6 +208,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   const invalidParams = Boolean(flows) && Boolean(readiness.selectedModel) && readiness.hasConnection && (!readiness.paramsValid || readiness.mediaIssue)
 
   const errorMessage = actionError
+    ?? (stoppedLocally(runtime) ? t('pollingStopped') : undefined)
     ?? (runtime?.errorCode ? localizeGenerationError(runtime.errorCode, t, true) : runtime?.error)
     ?? t('videoFailed')
 
@@ -475,7 +478,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
       )}
       {!isError && busyStatus && (
         <div className={css.videoStatus} role="status">
-          {t(busyStatus)}
+          {t(modelPaused ?? busyStatus)}
         </div>
       )}
       {flows && (busyStatus || isUnknownUnconfirmed) && (
@@ -485,13 +488,13 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
               type="button"
               className={css.videoCancelButton}
               data-testid="video-card-cancel-button"
-              disabled={!activeRunId || isCancelling}
+              disabled={!activeRunId || isCancelling || modelPaused === 'modelPendingReceipt'}
               onClick={event => {
                 event.stopPropagation()
                 void handleQuickCancel()
               }}
             >
-              {t('cancel')}
+              {t(modelPaused === 'modelAccepted' ? 'stopTracking' : 'cancel')}
             </button>
           ) : (
             <button
