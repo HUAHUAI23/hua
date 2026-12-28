@@ -87,6 +87,7 @@ test('启动时把旧资料迁入已登记的默认工作区', async () => {
 type Resize = (width: number, height: number) => Promise<unknown>
 
 async function shots(page: Page, resize: Resize, name: string) {
+  await page.mouse.move(0, 0)
   for (const [width, height, colorScheme] of [[1440, 900, 'light'], [1440, 900, 'dark'], [1024, 700, 'light']] as const) {
     await resize(width, height)
     await page.emulateMedia({ colorScheme })
