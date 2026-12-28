@@ -13,6 +13,7 @@
   },
   "files": [
     "lib/types",
+    "cli-credentials.patch.yml",
     "cordis.patch.yml"
   ],
   "dsh": {

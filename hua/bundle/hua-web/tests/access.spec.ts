@@ -23,6 +23,7 @@ async function fixture(trustedHosts: string[] = []) {
     await ctx.fiber.dispose()
     rmSync(home, { recursive: true, force: true })
   })
+  ctx.provide('huaCredentialStorage', { status: async () => 'keychain', enableFile: vi.fn(), reset: vi.fn() })
   await ctx.plugin(Connection, { trustedHosts }).await()
   return { home, ctx }
 }
@@ -137,4 +138,77 @@ it('丢失登录记录后须在主机重置，不能从网页二次初始化', a
   expect(() => readPassword(home)).toThrow()
   await savePassword(home, 'another local test phrase', 'reset')
   expect(await matches(readPassword(home)!, password)).toBe(false)
+})
+
+it('只允许已登录的本人同源确认文件主密钥，错误后保留恢复说明', async () => {
+  const { ctx, submit, url } = await start(true)
+  const settings = ctx.huaCredentialStorage
+  const status = vi.spyOn(settings, 'status').mockResolvedValue('consent')
+  const enable = vi.spyOn(settings, 'enableFile')
+  expect(await (await fetch(url)).text()).not.toContain('凭据保护方式')
+  await submit({ action: 'enable-file' })
+  expect(status).not.toHaveBeenCalled()
+  const session = await submit({ action: 'login', password })
+  const cookie = session.headers.get('set-cookie')!.split(';')[0]!
+  const page = await (await fetch(url, { headers: { cookie } })).text()
+  const csrf = /name="csrf" value="([a-f0-9]+)"/u.exec(page)![1]!
+  expect(page).toContain('同意使用文件主密钥')
+  expect(page).toContain('无法抵御同一系统用户、管理员或两份文件同时泄露')
+  const action = 'enable-file'
+  expect((await submit({ action, csrf }, { cookie, origin: 'https://other.example' })).status).toBe(403)
+  expect((await submit({ action }, { cookie })).status).toBe(403)
+  expect(enable).not.toHaveBeenCalled()
+  status.mockResolvedValue('file')
+  const confirmed = await submit({ action, csrf }, { cookie })
+  const html = await confirmed.text()
+  expect(enable).toHaveBeenCalledTimes(1)
+  expect(html).toContain('已启用文件主密钥')
+  expect(html).not.toContain('同意使用文件主密钥')
+  status.mockResolvedValue('recovery')
+  enable.mockRejectedValueOnce(new Error('sensitive details'))
+  const stale = await submit({ action, csrf }, { cookie })
+  expect(stale.status).toBe(409)
+  const message = await stale.text()
+  expect(message).toContain('恢复原主密钥')
+  expect(message).not.toContain('sensitive details')
+})
+
+it('仅在浏览器凭据需要恢复时提供重设，要求本人同源、当前密码和明确确认', async () => {
+  const { ctx, submit, url, home } = await start(true)
+  const storage = ctx.huaCredentialStorage
+  const status = vi.spyOn(storage, 'status').mockResolvedValue('recovery')
+  const reset = vi.spyOn(storage, 'reset')
+  const action = 'reset-credentials'
+  const data = { action, current: password, discard: 'yes' }
+  await submit(data)
+  expect(status).not.toHaveBeenCalled()
+  const login = await submit({ action: 'login', password })
+  const cookie = login.headers.get('set-cookie')!.split(';')[0]!
+  const page = async () => (await fetch(url, { headers: { cookie } })).text()
+  const html = await page()
+  const csrf = /name="csrf" value="([a-f0-9]+)"/u.exec(html)![1]!
+  expect(html).toContain('放弃已保存的密钥，重新设置')
+  expect(html).toContain('画布、会话和素材不变')
+  expect(html).toContain('模型密钥和一起保存的 MCP 服务密钥都需重新填写')
+  expect((await submit(data, { cookie })).status).toBe(403)
+  expect((await submit({ ...data, csrf }, { cookie, origin: 'https://other.example' })).status).toBe(403)
+  expect((await submit({ ...data, csrf, discard: '' }, { cookie })).status).toBe(400)
+  expect((await submit({ ...data, csrf, current: 'incorrect' }, { cookie })).status).toBe(401)
+  expect(reset).not.toHaveBeenCalled()
+  reset.mockRejectedValueOnce(new Error('sensitive details'))
+  const failed = await submit({ ...data, csrf }, { cookie })
+  expect(failed.status).toBe(409)
+  expect(await failed.text()).not.toContain('sensitive details')
+  status.mockResolvedValue('consent')
+  const result = await (await submit({ ...data, csrf }, { cookie })).text()
+  expect(result).toContain('旧凭据已留存')
+  expect(result).toContain('同意使用文件主密钥')
+  expect(result).not.toContain(action)
+  expect(reset).toHaveBeenCalledTimes(2)
+  expect(await matches(readPassword(home)!, password)).toBe(true)
+  status.mockResolvedValue('desktop')
+  const desktop = await page()
+  expect(desktop).toContain('这个数据目录的密钥由桌面版保存，请在本版本使用单独的数据目录')
+  expect(desktop).not.toContain(action)
+  expect(desktop).not.toContain('enable-file')
 })

@@ -1717,6 +1717,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
+      '@hua/credentials-keychain':
+        specifier: workspace:^
+        version: link:../../packages/foundation/credentials-keychain
 
   hua/e2e:
     devDependencies:

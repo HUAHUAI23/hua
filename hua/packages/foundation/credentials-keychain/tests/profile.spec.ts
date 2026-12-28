@@ -2,10 +2,17 @@ import { fileURLToPath } from 'node:url'
 import { composeEntries, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
 import { expect, it } from 'vitest'
 
-function huaEntries() {
+function huaEntries(runtime?: 'web' | 'cli') {
   const layers = ['packages/bundle/base', 'packages/bundle/web-app', 'hua/bundle/hua-base'].map(bundle =>
     loadOverlayPatches('hua-keychain-test', fileURLToPath(new URL(`../../../../../${bundle}/cordis.patch.yml`, import.meta.url))),
   )
+  if (runtime === 'web') {
+    layers.push(loadOverlayPatches('hua-keychain-test', fileURLToPath(new URL('../../../../bundle/hua-web/cordis.patch.yml', import.meta.url))))
+  }
+  if (runtime === 'cli') {
+    layers.push([{ id: 'credentials-keychain', disabled: true }, { insert: [{ id: 'hua-run-credentials', name: '@hua/cli-run/credentials' }] }])
+    layers.push(loadOverlayPatches('hua-keychain-test', fileURLToPath(new URL('../../../../bundle/hua-base/cli-credentials.patch.yml', import.meta.url))))
+  }
   return composeEntries(layers)
 }
 
@@ -25,4 +32,11 @@ it('keeps persistent browser signing secrets out of the Hua keychain at Host sta
   expect(entries.filter(entry => entry.name === '@deepseek-ai/dsh-client-remote-connection')).toEqual([
     expect.objectContaining({ id: 'remote-connection', disabled: true }),
   ])
+})
+
+it.each(['web', 'cli'] as const)('uses the encrypted provider alone in %s', runtime => {
+  const providers = huaEntries(runtime).filter(entry =>
+    ['credentials', 'credentials-keychain', 'hua-run-credentials'].includes(entry.id ?? '') && !entry.disabled,
+  )
+  expect(providers).toMatchObject([{ name: '@hua/credentials-keychain', config: { runtime } }])
 })

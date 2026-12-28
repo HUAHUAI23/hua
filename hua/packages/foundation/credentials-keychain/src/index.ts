@@ -1,12 +1,10 @@
-/** Host credential provider backed by Electron safeStorage and one encrypted file. */
+/** 桌面、浏览器与命令行共用的加密凭据服务。 */
 
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import { HarnessError } from '@deepseek-ai/dsh-error'
-import type {} from '@deepseek-ai/dsh-typert-protocol'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { CredentialProvider, credentialRef, parseCredentialKey } from '@deepseek-ai/dsh-credentials'
 import type {
@@ -21,6 +19,11 @@ import type {
   ResolvedCredential,
 } from '@deepseek-ai/dsh-credentials'
 import Schema from '@deepseek-ai/schemastery'
+import { HuaKeychainError } from './errors.ts'
+import { checkDesktopDirectory, ServerStorage } from './server.ts'
+
+export { HuaKeychainError, type HuaKeychainErrorCode } from './errors.ts'
+export type { StorageStatus } from './server.ts'
 
 const CHANNEL = 'hua-safe-storage'
 const DOCUMENT_VERSION = 1
@@ -28,47 +31,6 @@ const FILE_MODE = 0o600
 const DIRECTORY_MODE = 0o700
 const LOCK_WAIT_MS = 30_000
 const IPC_TIMEOUT_MS = 30_000
-
-const KEYCHAIN_ERROR_MESSAGES = {
-  HUA_KEYCHAIN_STORAGE_UNAVAILABLE: 'System secure storage is unavailable.',
-  HUA_KEYCHAIN_DOCUMENT_INVALID: 'The encrypted credential document is invalid.',
-  HUA_KEYCHAIN_CIPHERTEXT_INVALID: 'The encrypted credential document cannot be decrypted.',
-  HUA_KEYCHAIN_OPERATION_FAILED: 'The credential operation failed.',
-} as const
-
-/** Stable failures raised by `@hua/credentials-keychain`. */
-export type HuaKeychainErrorCode = keyof typeof KEYCHAIN_ERROR_MESSAGES
-
-/**
- * Failure messages exclude plaintext, ciphertext and native exception details. A Remote method that lets this error
- * propagate, such as `connections.upsert` saving a key, delivers its `code` to the Client unchanged.
- */
-export class HuaKeychainError extends HarnessError {
-  override readonly code: HuaKeychainErrorCode
-  /** Lets the Typert Gateway carry `code` across the Remote wire instead of `gateway/internal`. */
-  readonly isDSHRemoteError: true = true
-  /** No details: the Client acts on `code` alone. */
-  readonly details: Readonly<Record<string, never>> = {}
-
-  constructor(code: HuaKeychainErrorCode) {
-    super(KEYCHAIN_ERROR_MESSAGES[code], code)
-    this.name = 'HuaKeychainError'
-    this.code = code
-  }
-}
-
-declare module '@deepseek-ai/dsh-typert-protocol' {
-  interface RemoteErrorDetailsMap {
-    /** Electron secure storage is unavailable, timed out or was denied, for example at a macOS keychain prompt. */
-    HUA_KEYCHAIN_STORAGE_UNAVAILABLE: {}
-    /** The encrypted credential document is invalid. */
-    HUA_KEYCHAIN_DOCUMENT_INVALID: {}
-    /** The encrypted credential document cannot be decrypted. */
-    HUA_KEYCHAIN_CIPHERTEXT_INVALID: {}
-    /** A credential read or write failed. */
-    HUA_KEYCHAIN_OPERATION_FAILED: {}
-  }
-}
 
 /** safeStorage operations supplied by Electron Main's private Host IPC. */
 export interface SafeStorage {
@@ -80,6 +42,8 @@ export interface SafeStorage {
 
 /** Package configuration. */
 export interface Config {
+  /** 桌面使用 Electron IPC，Web 与非交互命令行使用相同的服务器密文。 */
+  runtime?: 'desktop' | 'web' | 'cli'
   /** Encrypted document path, defaulting to `$HUA_HOME/credentials.enc`. */
   path?: string
   /** Hua data directory used when `path` is omitted. */
@@ -87,7 +51,10 @@ export interface Config {
 }
 
 /** Schemastery validator for the Host provider. */
-export const Config = Schema.object({ path: Schema.string(), huaHome: Schema.string() })
+export const Config = Schema.object({
+  path: Schema.string(), huaHome: Schema.string(),
+  runtime: Schema.union(['desktop', 'web', 'cli']).default('desktop'),
+})
 
 interface ResolvedConfig {
   readonly path: string
@@ -213,24 +180,29 @@ export class KeychainCredentialProvider extends CredentialProvider {
 
   private readonly config: ResolvedConfig
   private readonly storage: SafeStorage
+  private readonly cli: boolean
+  private readonly source: string
   private operations: Promise<void> = Promise.resolve()
 
   constructor(ctx: Context, config: Config, storage: SafeStorage = new DesktopSafeStorageClient()) {
     super(ctx)
     this.config = resolveConfig(config)
     this.storage = storage
+    this.cli = config.runtime === 'cli'
+    this.source = storage instanceof ServerStorage ? 'hua-encrypted' : 'keychain'
   }
 
   override async resolve(ref: CredentialRef): Promise<ResolvedCredential | undefined> {
     const value = (await this.readDocument()).refs[ref]
-    return value === undefined ? undefined : { value, source: 'keychain' }
+    if (this.cli && value === undefined) throw new HuaKeychainError('HUA_KEYCHAIN_CLI_UNAVAILABLE')
+    return value === undefined ? undefined : { value, source: this.source }
   }
 
   override async describe(ref: CredentialRef): Promise<CredentialInfo> {
     const value = (await this.readDocument()).refs[ref]
     return value === undefined
       ? { configured: false, writable: true }
-      : { configured: true, source: 'keychain', writable: true, masked: maskCredential(value) }
+      : { configured: true, source: this.source, writable: true, masked: maskCredential(value) }
   }
 
   override async set(ref: CredentialRef, value: string): Promise<void> {
@@ -249,7 +221,9 @@ export class KeychainCredentialProvider extends CredentialProvider {
   }
 
   override async readRecord(key: CredentialKey): Promise<CredentialRecord | undefined> {
-    return (await this.readDocument()).records[key]
+    const record = (await this.readDocument()).records[key]
+    if (this.cli && !record) throw new HuaKeychainError('HUA_KEYCHAIN_CLI_UNAVAILABLE')
+    return record
   }
 
   override async describeRecord(key: CredentialKey): Promise<CredentialRecordInfo> {
@@ -323,9 +297,14 @@ export class KeychainCredentialProvider extends CredentialProvider {
     try {
       ciphertext = await readFile(this.config.path)
     } catch (error) {
-      if (isMissing(error)) return emptyDocument()
+      if (isMissing(error)) {
+        if (this.storage instanceof ServerStorage) await this.storage.checkEmpty()
+        else await checkDesktopDirectory(this.config.path)
+        return emptyDocument()
+      }
       throw new HuaKeychainError('HUA_KEYCHAIN_OPERATION_FAILED')
     }
+    if (!(this.storage instanceof ServerStorage)) await checkDesktopDirectory(this.config.path, ciphertext)
     if (ciphertext.length === 0) throw new HuaKeychainError('HUA_KEYCHAIN_CIPHERTEXT_INVALID')
     let plaintext: string
     try {
@@ -345,8 +324,24 @@ export class KeychainCredentialProvider extends CredentialProvider {
 /** Plugin name used in the Desktop Host profile. */
 export const name = 'hua-credentials-keychain'
 
-/** Register the provider and reject loading outside the private Host IPC process. */
+/**
+ * @param ctx - 注册一个凭据服务。只有浏览器版提供文件密钥确认入口。
+ * @param config - 启动配置指定的运行环境及数据目录。
+ */
 export function apply(ctx: Context, config: Config): void {
+  if (config.runtime === 'web' || config.runtime === 'cli') {
+    const { path } = resolveConfig(config)
+    const storage = new ServerStorage(path, config.runtime)
+    new KeychainCredentialProvider(ctx, config, storage)
+    if (config.runtime === 'web') {
+      ctx.provide('huaCredentialStorage', {
+        status: () => storage.status(),
+        enableFile: () => storage.enableFile(JSON.stringify(emptyDocument()), LOCK_WAIT_MS),
+        reset: () => storage.reset(LOCK_WAIT_MS),
+      })
+    }
+    return
+  }
   diagnostic('provider startup started')
   if (!process.connected || process.send === undefined) throw new HuaKeychainError('HUA_KEYCHAIN_STORAGE_UNAVAILABLE')
   const storage = new DesktopSafeStorageClient()

@@ -3,6 +3,7 @@
 import { useCallback, useState } from 'react'
 import type { ConnectionSettingsView } from '@hua/connections/types'
 import { Button, Dialog, Notice } from '@hua/ui-kit/client'
+import { credentialErrorKey } from './connection-form-domain.ts'
 import type { ModelsSettingsLocaleKey } from './locales.ts'
 
 /** Props accepted by {@link DeleteConnectionDialog}. */
@@ -18,13 +19,13 @@ export interface DeleteConnectionDialogProps {
 /** Confirm permanent deletion of a connection. The cancel button has the initial focus. */
 export function DeleteConnectionDialog({ connection, locked = false, t, onConfirm, onClose }: DeleteConnectionDialogProps) {
   const [deleting, setDeleting] = useState(false)
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState<ModelsSettingsLocaleKey>()
 
   const confirm = useCallback((): void => {
     setDeleting(true)
-    setFailed(false)
-    void onConfirm(connection.id).then(onClose, () => {
-      setFailed(true)
+    setFailed(undefined)
+    void onConfirm(connection.id).then(onClose, (error: unknown) => {
+      setFailed(credentialErrorKey(error) ?? 'errorDeleteGeneric')
       setDeleting(false)
     })
   }, [connection.id, onClose, onConfirm])
@@ -44,7 +45,7 @@ export function DeleteConnectionDialog({ connection, locked = false, t, onConfir
       t={t}
       title={t('deleteDialogTitle').replace('{name}', () => connection.upstream)}
     >
-      {failed ? <Notice tone="error">{t('errorDeleteGeneric')}</Notice> : null}
+      {failed ? <Notice tone="error">{t(failed)}</Notice> : null}
     </Dialog>
   )
 }
