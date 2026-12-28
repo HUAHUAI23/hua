@@ -5,7 +5,7 @@ import { ComposerBlockRegistry } from '../src/client/input/blocks.ts'
 const SESSION = 'blocked-session' as SessionId
 
 describe('ComposerBlockRegistry', () => {
-  it('republishes only when the copy changes', () => {
+  it('republishes only when the reason or editing permission changes', () => {
     const registry = new ComposerBlockRegistry()
     const listener = vi.fn()
     const store = registry.storeFor(SESSION)
@@ -18,6 +18,10 @@ describe('ComposerBlockRegistry', () => {
     // Identical copy: no publication at all.
     registry.set(SESSION, { reason: 'select a model first' })
     expect(listener).toHaveBeenCalledTimes(1)
+
+    registry.set(SESSION, { reason: 'select a model first', allowDraftEditing: true })
+    expect(listener).toHaveBeenCalledTimes(2)
+    expect(store.getSnapshot()?.allowDraftEditing).toBe(true)
 
     registry.set(SESSION, undefined)
     expect(store.getSnapshot()).toBeUndefined()

@@ -444,6 +444,26 @@ describe('ui-model-selection dual entry', () => {
     }
   })
 
+  it('rechecks a recorded route when a provider edits its model list in place', async () => {
+    const b = await bench()
+    try {
+      b.mint('s1')
+      const directory = b.ctx.modelDirectories.directoryFor(sid('s1'))
+      await directory.load()
+      const next = b.hostCurrent()
+      expect(directory.store.getSnapshot()).toMatchObject({ current: next, routable: true })
+      expect(directory.usingDefault).toBe(true)
+      b.setProjected(sid('s1'), { lastUsed: null, next })
+      expect(directory.usingDefault).toBe(false)
+      b.setGroups([])
+      b.ctx.modelDirectories.refreshCatalog()
+      await vi.waitFor(() => { expect(directory.store.getSnapshot().routable).toBe(false) })
+      expect(directory.store.getSnapshot().current).toEqual(next)
+    } finally {
+      await b.ctx.fiber.dispose()
+    }
+  })
+
   it('retains the selected model while refreshing its catalog', async () => {
     const b = await bench()
     b.mint('s1')

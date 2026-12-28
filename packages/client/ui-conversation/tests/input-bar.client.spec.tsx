@@ -27,6 +27,7 @@ import type { ContextPressureProjection } from '@deepseek-ai/dsh-token-meter/cli
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session/types'
+import type { ComposerBlock } from '../src/client/contract/composer-blocks.ts'
 import type { SubmitOutcome } from '../src/client/contract/input.ts'
 import { SessionInputShell } from '../src/client/input/facade.ts'
 import { $replaceDetectSpanWithText, $selectDetectSpan } from '../src/client/input/editor/span-map.ts'
@@ -87,7 +88,7 @@ interface BenchOptions {
   subagent?: Exclude<SessionSnapshot['subagent'], null>
   disabled?: boolean
   inert?: boolean
-  blocked?: { readonly reason: string }
+  blocked?: ComposerBlock
   workspacePickerOpen?: boolean
   onRequestWorkspace?: () => void
   promptError?: SessionSnapshot['promptError']
@@ -1407,6 +1408,19 @@ describe('running and lock semantics', () => {
     fireEvent.click(button)
     expect(sink).toHaveBeenCalledWith('', ['draft-1'], 'queue', expect.any(AbortSignal), expect.any(Function))
     await vi.waitFor(() => { expect(button.getAttribute('aria-label')).toBe('停止生成') })
+  })
+
+  it('allows draft editing while blocking both Enter and the send button', async () => {
+    const { button, sink, textarea, shell } = bench({
+      blocked: { reason: 'Select a model', allowDraftEditing: true },
+    })
+    expect(editableOf(textarea)).toBe(true)
+    writeDraft(shell, 'keep this draft')
+    expect(button.disabled).toBe(true)
+    fireEvent.keyDown(textarea, { key: 'Enter', keyCode: 13 })
+    await act(async () => {})
+    expect(sink).not.toHaveBeenCalled()
+    expect(textarea.textContent).toBe('keep this draft')
   })
 
   it('running blocked composer keeps Stop with a retained draft', () => {

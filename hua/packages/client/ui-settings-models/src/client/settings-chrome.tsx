@@ -6,13 +6,22 @@ import {
   IconDataOutlineMedium, IconPluginPinwheelOutlineMedium, IconGaugeOutlineMedium, IconLayersOutlineMedium,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
+import { Button } from '@hua/ui-kit/client'
 import type { ModelsSettingsLocaleKey } from './locales.ts'
 import styles from './settings-models.module.css'
 
-function RemoteAvailability({ t }: { t: (key: ModelsSettingsLocaleKey) => string }) {
+function RemoteAvailability({ t, openAssistant, openGeneration }: {
+  t: (key: ModelsSettingsLocaleKey) => string
+  openAssistant: () => void
+  openGeneration: () => void
+}) {
   return <section className={styles.root}>
     <h1 className={styles.title}>{t('remoteTitle')}</h1>
     <p className={styles.listIntro}>{t('remoteUnavailable')}</p>
+    <div className={styles.headerActions}>
+      <Button onClick={openAssistant}>{t('setupAssistant')}</Button>
+      <Button onClick={openGeneration}>{t('setupGeneration')}</Button>
+    </div>
   </section>
 }
 
@@ -42,7 +51,12 @@ export function registerSettingsChrome(ctx: Context): void {
   // A profile with the pairing plugin serves its interactive page at the default priority.
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: 'remote-connection', order: 25, priority: 1,
-    label: () => t('remoteTitle'), inject: () => ({ t }),
+    label: () => t('remoteTitle'),
+    inject: () => ({
+      t,
+      openAssistant: () => { ctx.emit('settings/open-section', 'hua-models') },
+      openGeneration: () => { ctx.emit('settings/open-section', 'hua-generation-models') },
+    }),
   }, RemoteAvailability))
   // Only the desktop app can open a local file; its preload exposes this global.
   if ('dshDesktop' in globalThis) return

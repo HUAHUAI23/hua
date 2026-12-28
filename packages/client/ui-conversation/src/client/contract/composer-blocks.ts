@@ -1,10 +1,12 @@
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 
-/** Why one session's composer is inert. */
+/** A session cannot submit messages while a block is active. */
 export interface ComposerBlock {
-  /** Localized placeholder owned by the plugin that raised the block. */
+  /** Localized reason owned by the plugin that raised the block. */
   readonly reason: string
+  /** Allow text edits while submission stays blocked. The owner displays the reason beside the draft. */
+  readonly allowDraftEditing?: boolean
 }
 
 /** The registry face other plugins reach through `ctx.conversation.blocks`. */

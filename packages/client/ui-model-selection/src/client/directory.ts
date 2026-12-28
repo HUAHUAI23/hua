@@ -84,6 +84,11 @@ export class ModelDirectory {
     this.syncInputs()
   }
 
+  /** True only while an ordinary Session still takes its model from the Host default. */
+  get usingDefault(): boolean {
+    return this.address() === undefined && modelSelectionProjection(this.projected.getSnapshot())?.next === null
+  }
+
   /**
    * Ensure the Host generation's shared available catalog is loaded.
    * @returns the fresh directory value.

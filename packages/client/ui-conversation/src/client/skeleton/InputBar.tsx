@@ -156,13 +156,12 @@ export const InputBar = memo(function InputBar({
   const scrollRef = useRef<HTMLDivElement | null>(null)
 
   const continuable = subagent?.address.mode === 'continuable'
-  const disabled = removed || inert || !live || blocked !== undefined
-  const locked = disabled
-  // The model seat is the ONE control a block leaves live: every block this
-  // contract has is cleared by choosing a model, so locking it too would leave
-  // the composer asking for the only thing it prevents. The other reasons to
-  // be disabled do lock it — there is no session to choose a model for.
+  // Model selection can clear a block. Text editing may stay available while
+  // submission remains locked for both the keyboard and the send button.
   const modelSeatLocked = removed || inert || !live
+  const disabled = modelSeatLocked || blocked !== undefined
+  const locked = disabled
+  const textLocked = modelSeatLocked || (blocked !== undefined && !blocked.allowDraftEditing)
   const machineBusy = input?.phase === 'adjudicating' || input?.phase === 'submitting' || input?.phase === 'sending'
   // The message waits for the Host to accept it; Send shows progress instead of the arrow.
   const sending = input?.phase === 'sending'
@@ -171,8 +170,8 @@ export const InputBar = memo(function InputBar({
   // exists; the trigger itself is read-only rather than disabled so pointer
   // and keyboard users can reach the recovery action.
   const workspaceTrigger = inert && !removed && onRequestWorkspace !== undefined
-  const editorDisabled = removed || (locked && !workspaceTrigger)
-  const editable = live && !locked && !machineBusy
+  const editorDisabled = removed || (textLocked && !workspaceTrigger)
+  const editable = live && !textLocked && !machineBusy
   const steeringAvailable = subagent === null || subagent.address.mode === 'continuable'
   const canSteerQueue = !locked && !machineBusy && !commandMenuOpen && empty && running && steeringAvailable
     && input.queue.length > 0
@@ -196,10 +195,10 @@ export const InputBar = memo(function InputBar({
   // Automatic desktop focus restores and reveals the draft selection without
   // scrolling the conversation.
   useEffect(() => {
-    if (locked || editor === null) return
+    if (textLocked || editor === null) return
     if (mobile) return
     focusDraftEditor(editor, revealSelection)
-  }, [locked, sessionId, editor, mobile])
+  }, [textLocked, sessionId, editor, mobile])
 
   // A read-only phase can move focus to the body. Restore the composer's
   // keyboard position without reopening the mobile keyboard or taking focus
@@ -212,7 +211,7 @@ export const InputBar = memo(function InputBar({
     }
     if (!busyPhaseSeen.current) return
     busyPhaseSeen.current = false
-    if (locked || editor === null) return
+    if (textLocked || editor === null) return
     if (document.activeElement !== null && document.activeElement !== document.body) return
     if (mobile) {
       if (cardRef.current !== null) focusWithoutRing(cardRef.current, { preventScroll: true })
@@ -228,7 +227,7 @@ export const InputBar = memo(function InputBar({
   // not focus: send-clear, failed-send restore, and first-character transitions
   // must not steal focus from another control the user moved to.
   useEffect(() => {
-    if (locked || draft === '') return
+    if (textLocked || draft === '') return
     revealSelection()
   }, [draft !== ''])
 
@@ -428,7 +427,7 @@ export const InputBar = memo(function InputBar({
     return translated !== hintKey ? translated : rawHint
   })()
 
-  const placeholderText = placeholder ?? (disabled
+  const placeholderText = placeholder ?? (textLocked
     ? t('placeholder.unavailable')
   // The steer hint deliberately outranks the plan placeholder:
   // while it shows, the whole-queue gesture is genuinely available
