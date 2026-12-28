@@ -98,7 +98,7 @@ it('returns only a provider-generated mask from connection settings', async () =
   const ctx = new Context()
   const entry = connection('009', 'byok', { secretRef: 'HUA_PRIVATE_KEY' })
   ctx.provide('connections', {
-    list: () => [entry],
+    selector: new ConnectionSelector(), list: () => [entry],
   } as never)
   ctx.provide('credentials', {
     describe: vi.fn(async () => ({ configured: true, writable: true, source: 'keychain', masked: '••••abcd' })),
@@ -116,7 +116,7 @@ it('stores a submitted BYOK secret in the keychain and omits it from the remote 
   const saved = new ConnectionSelector()
   const set = vi.fn(async (_ref: string, _value: string) => {})
   ctx.provide('connections', {
-    list: () => saved.list(),
+    selector: saved, list: () => saved.list(),
     upsert(input: connections.ConnectionInput) {
       saved.register(input)
       return saved.list()[0]!
@@ -160,7 +160,7 @@ it('rejects an unsupported LLM update before changing the stored credential', as
   const existing = connection('011', 'byok', { kind: 'llm', format: 'openai-compatible', secretRef: 'HUA_CONNECTION_OLD' })
   const set = vi.fn(async (_ref: string, _value: string) => {})
   const upsert = vi.fn()
-  ctx.provide('connections', { list: () => [existing], upsert } as never)
+  ctx.provide('connections', { selector: new ConnectionSelector(), list: () => [existing], upsert } as never)
   ctx.provide('credentials', { set } as never)
   const controller = new ConnectionsRemoteController(ctx)
   await expect(controller.upsert({
@@ -219,7 +219,7 @@ it('keeps the original endpoint and key when a cross-origin update fails to pers
   const set = vi.fn(async (_ref: string, _value: string) => {})
   const unset = vi.fn(async (_ref: string) => {})
   const upsert = vi.fn(() => { throw new Error('database unavailable') })
-  ctx.provide('connections', { list: () => [existing], upsert } as never)
+  ctx.provide('connections', { selector: new ConnectionSelector(), list: () => [existing], upsert } as never)
   ctx.provide('credentials', { set, unset } as never)
   const controller = new ConnectionsRemoteController(ctx)
   await expect(controller.upsert({

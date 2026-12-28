@@ -35,7 +35,9 @@ BYOK 与 cloud 是互斥来源。一次选择只返回请求来源的候选，�
 
 ## 厂商与模型范围
 
-连接的 `vendor` 指向 `@hua/model-catalog` 登记的厂商。Remote `vendors()` 返回每个厂商各用途的官方地址、API 格式、获取密钥的页面和模型，设置页据此新建连接，不另存一份。
+连接的 `vendor` 指向内置厂商或在当前 Host 通过 `ctx.connections.registerGenerationVendor` 注册的图片、视频厂商。插件在 `ctx.effect` 中返回该方法给出的清理函数。厂商 ID、名称或模型键重复时整批回滚。卸载保留已保存的连接，重新启用后可继续使用。详见 [EXT-2](../../../docs/modules/EXT-2.md)。
+
+Remote `vendors()` 返回每个厂商各用途的官方地址、API 格式、获取密钥的页面和模型，设置页据此新建连接，不另存一份。
 
 - `models` 为空表示该厂商的全部模型，目录新增的模型自动可用。登记表不知道模型的厂商（`compatible`）必须至少列出一个模型。
 - `modelAliases` 按模型 key 记录中转站使用的模型名，只用于图片、视频和音频。提交时由 caller 换成该名称，任务和计价仍用模型 key。
@@ -75,7 +77,7 @@ Host 提供 `piAiProviders` 和 `credentials` 且 LLM 来源选定为 BYOK 时�
 
 ## 手动测试
 
-`await ctx.connections.test(id)` 返回 `{ ok, outcome, latencyMs, message, status? }`，其中 `status` 为收到的 HTTP 状态码。测试只用 GET 请求读取模型列表，不生成内容，也不产生生成费用。图片和视频连接先读取 `<地址>/models`，没有时再读取域名根部的 `/v1/models`。测试不创建任务，不影响轮询或熔断状态，也不验证单个模型是否有推理权限。界面按 `outcome` 选择文案：
+`await ctx.connections.test(id)` 返回 `{ ok, outcome, latencyMs, message, status? }`，其中 `status` 为收到的 HTTP 状态码。插件连接只调用对应厂商的免费 `probe`，缺省返回 `unsupported`，仍可保存。内置测试只用 GET 请求读取模型列表，不生成内容，也不产生生成费用。图片和视频连接先读取 `<地址>/models`，没有时再读取域名根部的 `/v1/models`。测试不创建任务，不影响轮询或熔断状态，也不验证单个模型是否有推理权限。界面按 `outcome` 选择文案：
 
 | `outcome` | 含义 |
 | --- | --- |

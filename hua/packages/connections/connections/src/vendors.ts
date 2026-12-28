@@ -1,6 +1,7 @@
 /** Vendor facts for connections: official addresses, the models a connection serves, and the Remote view of the vendor registry. */
 
 import { CONNECTION_VENDORS, COMPATIBLE_VENDOR_ID, findConnectionVendor, type VendorOffer } from '@hua/model-catalog'
+import type { GenerationVendors } from './generation-vendors.ts'
 import type { ModelInfo } from '@hua/generation'
 import type { ConnectionKind, ConnectionRecord } from './index.ts'
 import { builtInChatProvider } from './llm-pricing.ts'
@@ -34,6 +35,8 @@ export interface ConnectionVendorView {
   readonly id: string
   readonly name: string
   readonly keyUrl?: string
+  readonly icon?: string
+  readonly canTest?: boolean
   readonly offers: readonly VendorOfferView[]
 }
 
@@ -75,10 +78,11 @@ export function connectionVendorId(record: VendorFields): string | undefined {
 /**
  * Tell whether a connection goes to its vendor's own address.
  * @param record - Connection fields that identify the vendor and address.
+ * @param plugins - Current Host's generation vendors.
  * @returns `official` when the host is the vendor's, otherwise `relay`.
  */
-export function connectionChannel(record: VendorFields): ConnectionChannel {
-  const offer = findConnectionVendor(connectionVendorId(record))?.offers[record.kind]
+export function connectionChannel(record: VendorFields, plugins?: GenerationVendors): ConnectionChannel {
+  const offer = (plugins?.get(record.vendor)?.vendor ?? findConnectionVendor(connectionVendorId(record)))?.offers[record.kind]
   const official = offer && hostname(officialBaseUrl(offer))
   return official !== undefined && official === hostname(record.baseUrl) ? 'official' : 'relay'
 }
@@ -117,13 +121,19 @@ export function connectionServes(record: Pick<ConnectionRecord, 'kind' | 'models
   return vendorHasModels(record.kind, record.vendor) && model.startsWith(`${record.kind}/${String(record.vendor)}/`)
 }
 
+function pluginDetails(plugin: ReturnType<GenerationVendors['get']>) {
+  return plugin ? { icon: plugin.vendor.icon, canTest: !!plugin.probe } : {}
+}
+
 /**
  * Build the vendor list for the connection form.
  * @param generationModels - Registered image, video and audio models.
+ * @param plugins - Current Host's generation vendors.
  * @returns Vendors in picker order with addresses and models filled in.
  */
-export function connectionVendorViews(generationModels: readonly ModelInfo[]): readonly ConnectionVendorView[] {
-  return CONNECTION_VENDORS.map(({ id, name, keyUrl, offers }) => ({
+export function connectionVendorViews(generationModels: readonly ModelInfo[], plugins?: GenerationVendors): readonly ConnectionVendorView[] {
+  return (plugins?.list() ?? CONNECTION_VENDORS).map(({ id, name, keyUrl, offers }) => ({
+    ...pluginDetails(plugins?.get(id)),
     id,
     name,
     ...(keyUrl === undefined ? {} : { keyUrl }),

@@ -1,6 +1,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { openTestDatabase } from '@hua/db'
 import { HuaGenerationService } from '@hua/generation'
+import { ModelKeySchema } from '@hua/contracts'
 import { newConnectionId } from '@hua/ids'
 import { GOOGLE_GENAI_MODEL_SPECS, VOLCENGINE_SEEDREAM_SPECS } from '@hua/model-catalog'
 import { expect, it, onTestFinished, vi } from 'vitest'
@@ -21,6 +22,7 @@ async function host() {
   ctx.provide('generation', generation)
   const set = vi.fn(async (_ref: string, _value: string) => {})
   ctx.provide('credentials', {
+    resolve: async () => ({ source: 'keychain', value: 'demo-key' }),
     set, unset: vi.fn(async () => {}),
     describe: vi.fn(async () => ({ configured: true, writable: true, source: 'keychain', masked: '••••cret' })),
   } as never)
@@ -99,4 +101,93 @@ it('names the vendor and channel of connections saved before vendors were stored
   expect(views.map(view => [view.vendor, view.channel]).sort()).toEqual([
     ['compatible', 'relay'], ['openai', 'relay'], ['volcengine', 'official'],
   ])
+})
+
+const format = 'river-image'
+const offer = { format, families: 'River', baseUrl: 'http://localhost:9234/v1' }
+const key = ModelKeySchema.parse('image/river/draw')
+const spec = {
+  key, kind: 'image', displayName: 'GPT image 1', apiFormats: [format],
+  capabilities: { outputKind: 'image' },
+  paramsSchema: z => z.strictObject({ prompt: z.string() }),
+  prepareConfig: ({ params }) => params, parseConfig: config => config,
+  getTaskMode: () => 'sync', getPricingInput: () => ({}), collectInputResources: () => [],
+} satisfies connections.GenerationVendor['models'][number]['spec']
+const caller = { format, key, start: async () => ({ status: 'succeeded' as const }) }
+const vendor: connections.GenerationVendor = {
+  id: 'river', name: 'River', icon: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',
+  keyUrl: 'https://river.test/keys', offers: { image: offer }, models: [{ spec, callers: [caller] }],
+}
+const input = { ...official, vendor: vendor.id, format, baseUrl: offer.baseUrl }
+
+it('shares plugin models across settings and routing, retaining the saved connection when disabled', async () => {
+  const { ctx, controller } = await host()
+  const remove = ctx.connections.registerGenerationVendor(vendor)
+  const candidates = () => ctx.connections.selector.candidates({ kind: 'image', source: 'byok', model: key })
+  expect(controller.vendors().at(-1)).toMatchObject({
+    id: 'river', icon: vendor.icon, keyUrl: vendor.keyUrl, canTest: false,
+    offers: [{ ...offer, models: [{ id: key, name: 'GPT image 1 · River' }] }],
+  })
+  const saved = await controller.upsert(input)
+  expect(saved.channel).toBe('official')
+  expect(candidates()).toHaveLength(1)
+  expect(await controller.test(saved.id)).toMatchObject({ outcome: 'unsupported', message: '此厂商不支持测试' })
+  const task = ctx.generation.validate({ model: key, params: { prompt: 'river' } })
+  expect(ctx.generation.estimate(task).currency).toBe('UNPRICED')
+  expect(ctx.generation.callers.resolve(format, key)).toBe(caller)
+  remove()
+  expect(candidates()).toHaveLength(0)
+  expect(controller.vendors().some(item => item.id === 'river')).toBe(false)
+  expect(ctx.generation.models.has(key)).toBe(false)
+  expect(ctx.connections.list()).toHaveLength(1)
+  const unregister = ctx.connections.registerGenerationVendor(vendor)
+  remove()
+  expect(candidates()).toHaveLength(1)
+  unregister()
+})
+
+it('reserves built-ins, rejects audio and invalid addresses, and rolls back the entire batch', async () => {
+  const { ctx } = await host()
+  const register = (change: Partial<connections.GenerationVendor>) => ctx.connections.registerGenerationVendor({ ...vendor, ...change })
+  expect(() => register({ id: 'openai' })).toThrow('openai')
+  expect(() => register({ name: ' OpenAI ' })).toThrow('OpenAI')
+  expect(() => register({ models: [{ spec: { ...spec, key: seedream }, callers: [caller] }] })).toThrow(seedream)
+  expect(() => register({ offers: { audio: offer } })).toThrow('当前版本尚不支持音频生成')
+  expect(() => register({ offers: { image: { ...offer, baseUrl: 'http://river.test' } } })).toThrow('baseUrl')
+  expect(() => register({ models: [...vendor.models, ...vendor.models] })).toThrow(key)
+  expect(ctx.generation.models.has(seedream)).toBe(true)
+  expect(ctx.generation.models.has(key)).toBe(false)
+  expect(() => ctx.generation.callers.resolve(format, key)).toThrow()
+  register({})()
+})
+
+it('limits the free probe to the saved origin and strips upstream text', async () => {
+  const { ctx, controller } = await host()
+  const send = vi.fn(async (_request: Request) => new Response('private'))
+  vi.stubGlobal('fetch', send)
+  vi.stubEnv('HUA_MODEL_MODE', 'real')
+  onTestFinished(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
+  const remove = ctx.connections.registerGenerationVendor({
+    ...vendor,
+    async probe({ transport, baseUrl }) {
+      await expect(transport.request('https://other.test')).rejects.toThrow()
+      const response = await transport.request(baseUrl + '/models')
+      return { outcome: 'ok', status: response.status, message: await response.text() }
+    },
+  })
+  const saved = await controller.upsert(input)
+  const result = await controller.test(saved.id)
+  expect(result).toMatchObject({ ok: true, outcome: 'ok', status: 200 })
+  expect(JSON.stringify(result)).not.toContain('private')
+  expect(send).toHaveBeenCalledOnce()
+  expect(send.mock.calls[0]?.[0].headers.get('authorization')).toBe('Bearer demo-key')
+  remove()
+  const stop = ctx.connections.registerGenerationVendor({
+    ...vendor, probe: async ({ signal }) => new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => { reject(new Error('cancelled')) }, { once: true })
+    }),
+  })
+  const pending = controller.test(saved.id)
+  stop()
+  expect(await pending).toMatchObject({ outcome: 'cancelled' })
 })

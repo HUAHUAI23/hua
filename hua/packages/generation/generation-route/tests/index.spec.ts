@@ -165,3 +165,12 @@ it('passes the connection model names on and sends a Google key only in the Goog
   expect(request.headers.get('x-goog-api-key')).toBe('mock-key')
   expect(request.headers.has('authorization')).toBe(false)
 })
+
+it.each(['127.0.0.1', 'localhost', '[::1]'])('permits a local BYOK endpoint on %s', async host => {
+  const baseUrl = `http://${host}:9234/v1`
+  const { resolve, send } = setup({ baseUrl })
+  const route = await resolve()
+  await route.transport.request(baseUrl + '/tasks')
+  expect(send).toHaveBeenCalledOnce()
+  await expect(route.transport.request('http://other.test/v1')).rejects.toMatchObject(missing)
+})
