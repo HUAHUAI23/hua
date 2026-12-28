@@ -11,6 +11,10 @@ test('工作区隔离，同域画布共用角色，旧资产重启后归属稳�
     await app.resizeWindow(1360, 840)
     const panel = (name: RegExp) => app.page.getByRole('navigation', { name: /^(Global panels|全局面板)$/u }).getByRole('button', { name }).click()
     const button = (name: RegExp) => app.page.getByRole('button', { name, exact: true })
+    const showAllWorkspaces = async () => {
+      await button(/Filter by workspace|按工作区筛选/u).click()
+      await app.page.getByRole('menuitem', { name: /^(All workspaces|全部工作区)$/u }).click()
+    }
     const shot = (name: string) => app.page.screenshot({ animations: 'disabled', path: test.info().outputPath(name + '.png') })
     const rows = (sql: string) => {
       const db = new DatabaseSync(join(app.home, 'hua.db'), { readOnly: true })
@@ -57,7 +61,7 @@ test('工作区隔离，同域画布共用角色，旧资产重启后归属稳�
     await role('列车长')
     await write('雪原夜车')
     await expect(app.page.getByTestId(/^playbook-script-card-/u)).toHaveCount(1)
-    await app.page.getByRole('combobox', { name: /Filter by workspace|按工作区筛选/u }).selectOption('all')
+    await showAllWorkspaces()
     await expect(app.page.getByTestId(/^playbook-script-card-/u)).toHaveCount(2)
     await expect(app.page.getByTestId(/^playbook-script-card-/u).filter({ hasText: '雪原夜车' })).toContainText('雪原')
     await shot('writing')
@@ -83,7 +87,7 @@ test('工作区隔离，同域画布共用角色，旧资产重启后归属稳�
     for (let attempt = 0; attempt < 2; attempt++) {
       await app.restart()
       await panel(/^(Canvas|画布)$/u)
-      await app.page.getByRole('combobox', { name: /Filter by workspace|按工作区筛选/u }).selectOption('all')
+      await showAllWorkspaces()
       await expect(button(/^(Untitled canvas|未命名画布)/u)).toHaveCount(3)
       expect(rows('SELECT id,scope_id,name,ref_key,description FROM story_assets ORDER BY id')).toEqual(assets)
       expect(rows("SELECT id FROM story_asset_variants WHERE scope_kind='canvas'")).toHaveLength(0)
