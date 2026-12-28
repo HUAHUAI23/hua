@@ -232,7 +232,7 @@ createRoot(document.getElementById('root')).render(React.createElement(App))
 const chromium = loadChromium<BrowserInstance>()
 
 describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', () => {
-  it('renders writing, materials, history and method libraries under real light and dark themes', async () => {
+  it.each(['light', 'dark'])('renders writing, materials, history and method libraries under the %s theme', async theme => {
     const repoRoot = process.cwd()
     const pkgRoot = resolve(repoRoot, 'hua/packages/client/ui-playbooks')
     const server = await createServer({
@@ -252,15 +252,13 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
       throw new Error('Failed to resolve fixture server port')
     }
 
-    const browser = await chromium!.launch({ headless: true })
-    const screenshotDir = process.env.PLAYBOOK_SCREENSHOT_DIR ?? resolve(pkgRoot, 'tests/__screenshots__')
-    if (process.env.CAPTURE_SCREENSHOTS === '1') {
-      mkdirSync(screenshotDir, { recursive: true })
-    }
-
     try {
-      const bgByTheme: Record<string, string> = {}
-      for (const theme of ['light', 'dark'] as const) {
+      const screenshotDir = process.env.PLAYBOOK_SCREENSHOT_DIR ?? resolve(pkgRoot, 'tests/__screenshots__')
+      if (process.env.CAPTURE_SCREENSHOTS === '1') {
+        mkdirSync(screenshotDir, { recursive: true })
+      }
+      const browser = await chromium!.launch({ headless: true })
+      try {
         const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
         const pageErrors: string[] = []
         page.on?.('pageerror', error => { pageErrors.push(String(error)) })
@@ -316,12 +314,8 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
         await page.setViewportSize({ width: 1440, height: 900 })
         await page.hover('article:first-child')
         await page.waitForSelector('article:first-child button:has-text("重命名")')
-        const info = await page.evaluate(() => ({
-          bodyBg: getComputedStyle(document.body).backgroundColor,
-          bodyFg: getComputedStyle(document.body).color,
-        }))
+        const background = await page.evaluate(() => getComputedStyle(document.body).backgroundColor)
         expect(pageErrors, `${theme} page errors`).toEqual([])
-        bgByTheme[theme] = info.bodyBg
 
         if (process.env.CAPTURE_SCREENSHOTS === '1') {
           await page.screenshot({
@@ -474,12 +468,15 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
         await page.click('[role="dialog"][aria-label="这一步要做什么？"] button:text-is("添加步骤")')
         expect(await page.evaluate(() => document.querySelectorAll('[data-stage]:not([hidden]) [data-step]').length)).toBe(7)
         expect(pageErrors).toEqual([])
-        expect(pageErrors).toEqual([])
+        expect(await page.evaluate(() => {
+          document.body.toggleAttribute('data-ds-dark-theme')
+          return getComputedStyle(document.body).backgroundColor
+        })).not.toBe(background)
         await page.close?.()
+      } finally {
+        await browser.close()
       }
-      expect(bgByTheme.light).not.toBe(bgByTheme.dark)
     } finally {
-      await browser.close()
       await server.close()
     }
   }, 60_000)

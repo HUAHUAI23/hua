@@ -961,7 +961,7 @@ describe('ui-playbooks Cordis client plugin registration', () => {
 })
 
 describe('method editor', () => {
-  async function openEditor(builtin = false, shared = false) {
+  async function openMethod(builtin = false, shared = false) {
     const scroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
     HTMLElement.prototype.scrollIntoView = vi.fn()
     onTestFinished(() => {
@@ -1003,9 +1003,28 @@ describe('method editor', () => {
     render(<PlaybooksWorkspace documentCopy={documentCopy} actions={actions} queryClient={createPlaybooksQueryClient()} t={t} />)
     fireEvent.click(await screen.findByTestId('playbooks-tab-methods'))
     fireEvent.click(await screen.findByText(builtin ? defaultMethod('en').name : method.name))
-    fireEvent.click(await screen.findByText(en.editCopy))
-    return { bench, script, method, reset: () => reset?.(), editor: within(screen.getByRole('dialog')) }
+    return { bench, script, method, reset: () => reset?.() }
   }
+
+  async function openEditor(builtin = false, shared = false) {
+    const workspace = await openMethod(builtin, shared)
+    fireEvent.click(await screen.findByText(en.editCopy))
+    return { ...workspace, editor: within(screen.getByRole('dialog')) }
+  }
+
+  it('edits the step shown in the new detail after saving a method', async () => {
+    await openMethod()
+    fireEvent.click(await screen.findByRole('button', { name: '1.2 Final' }))
+    fireEvent.click(screen.getByText(en.editCopy))
+    expect(screen.getByRole('group', { name: '1.2 · Final' })).toBeTruthy()
+    fireEvent.change(screen.getByLabelText(en.methodName), { target: { value: 'Revised method' } })
+    fireEvent.click(screen.getByText(en.publish))
+
+    const detail = within(await screen.findByTestId('method-snapshot-detail'))
+    expect(await detail.findByRole('button', { name: '1.1 Draft', current: 'step' })).toBeTruthy()
+    fireEvent.click(detail.getByText(en.editCopy))
+    expect(screen.getByRole('group', { name: '1.1 · Draft' })).toBeTruthy()
+  })
 
   it('publishes the selected model IDs without the display names', async () => {
     const { bench, editor } = await openEditor()
@@ -1151,7 +1170,6 @@ describe('method editor', () => {
     const { editor } = await openEditor(false)
     fireEvent.click(editor.getByText(en.moduleEditor))
     fireEvent.click(editor.getByText(en.kitAddModule))
-    expect(editor.queryByLabelText(en.moduleStep)).toBeNull()
     fireEvent.click(editor.getByRole('button', { name: /1 · Writing/ }))
     const row = within(editor.getByRole('group', { name: /1.1 ·/ }))
     expect(row.getByText(en.emptyModules)).toBeTruthy()

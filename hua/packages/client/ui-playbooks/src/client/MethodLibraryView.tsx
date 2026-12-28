@@ -143,6 +143,7 @@ export function MethodLibraryView({
   const closeEditor = useCallback(() => { setEditing(undefined) }, [])
   const published = useCallback((result: MethodSnapshot) => {
     setEditing(undefined)
+    setPosition(undefined)
     onSelectMethod(result.id)
   }, [onSelectMethod])
   const refreshError = scopeError ?? (methods.isError && <div role="alert" className={styles.stateBox}>
