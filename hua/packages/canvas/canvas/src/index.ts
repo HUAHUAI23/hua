@@ -149,8 +149,21 @@ export interface ChangeOptions {
   readonly excludeOrigin?: CanvasOrigin['author']
 }
 
+/** Delete requires the exact title that was presented for confirmation. */
+export interface CanvasManagement {
+  readonly canvasId: CanvasId
+  readonly action: 'rename' | 'duplicate' | 'delete'
+  readonly title: string
+}
+
 /** Host-owned Canvas Service used by Client remotes and in-process callers. */
 export interface CanvasService {
+  /**
+   * Rename, duplicate or soft-delete a persisted canvas.
+   * @param input - Target and new title, or confirmed current title for deletion.
+   * @returns The updated metadata, new copy or removed entry.
+   */
+  manage(input: CanvasManagement): CanvasMeta
   /**
    * Creates an empty persisted canvas.
    * @param input - canvas title and optional project identity.

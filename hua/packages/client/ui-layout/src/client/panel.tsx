@@ -7,9 +7,9 @@ import type { ReferenceInsert } from '@deepseek-ai/dsh-client-ui-conversation/cl
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { IconFullscreenOutlineRegular, IconPanelLeftOutlineRegular, IconSettingsOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { CloseButton, ToolbarButton } from '@hua/ui-kit/client'
-import type { CanvasMeta } from '@hua/canvas/types'
+import type { CanvasManagement, CanvasMeta } from '@hua/canvas/types'
 import type { CanvasId, NodeId } from '@hua/ids'
-import type { CanvasListValue, CanvasView } from '@hua/canvas-yjs/types'
+import type { CanvasListValue, CanvasPreview, CanvasView } from '@hua/canvas-yjs/types'
 import type { CanvasLocaleKey } from './locales.ts'
 import { Divider, useCanvasSplit, useComposerHeight } from './split.tsx'
 import css from './panel.module.css'
@@ -150,6 +150,8 @@ export interface CanvasPanelInjected {
   readonly onReferenceNodes?: (listener: (request: CanvasNodeReferenceRequest) => Promise<CanvasNodeReferenceResult>) => () => void
   readonly insertReferences?: (sessionId: SessionId, references: readonly ReferenceInsert[]) => boolean
   readonly onReset: (refresh: () => void) => () => void
+  readonly previewCanvas: (id: CanvasId) => Promise<CanvasPreview>
+  readonly manageCanvas: (input: CanvasManagement) => Promise<CanvasMeta>
   readonly listCanvases: () => Promise<CanvasListValue>
   readonly saveView: (view: CanvasView) => Promise<void>
   readonly createCanvas: (title: string) => Promise<{ readonly id: CanvasId }>

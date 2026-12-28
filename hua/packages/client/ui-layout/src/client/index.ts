@@ -250,6 +250,8 @@ function registerCanvas(ctx: Context): void {
       listeners.add(refresh)
       return () => { listeners.delete(refresh) }
     },
+    previewCanvas: canvasId => ctx.remote.canvas.preview({ canvasId }).then(unwrap),
+    manageCanvas: input => ctx.remote.canvas.manage(input).then(unwrap),
     listCanvases: async () => {
       await pending
       return ctx.remote.canvas.list().then(unwrap)

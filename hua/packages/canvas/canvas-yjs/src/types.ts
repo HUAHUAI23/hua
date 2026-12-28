@@ -1,7 +1,7 @@
 /** Client-safe request and result values for the Canvas Remote namespace. */
 import type { CanvasIncomingEdge, CanvasMeta, CanvasOrigin } from '@hua/canvas/types'
 import type { LocalUploadMedia } from '@hua/contracts'
-import type { CanvasId } from '@hua/ids'
+import type { CanvasId, MediaObjectId } from '@hua/ids'
 
 const media = { w: 390, h: 292 }
 
@@ -19,6 +19,13 @@ export const canvasNodeSizes = {
 /** Input for creating a canvas from Home. */
 export interface CanvasCreateRequest {
   readonly title: string
+}
+
+/** Bounded preview for a visible Home card. */
+export interface CanvasPreview {
+  readonly count: number
+  readonly images: readonly MediaObjectId[]
+  readonly positions: readonly { readonly x: number; readonly y: number }[]
 }
 
 /** Canvas metadata returned from the Home canvas list. */

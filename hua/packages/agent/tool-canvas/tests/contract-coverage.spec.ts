@@ -855,6 +855,26 @@ describe('会话操作画布', () => {
     expect(ctx.canvasSelection.current(ctx.canvas, agent.session)).toBeUndefined()
   })
 
+  it('画布副本独立，删除要求确认和最新名称', async () => {
+    const { ctx, call, canvasId } = await createCanvasToolHost('directory')
+    await call('canvas_add_nodes', { nodes: [{ title: '镜头', text: '海边' }] }, 'shot')
+    expect(await call('manage_canvas', { canvasId, action: 'rename', title: '原件' })).toMatchObject({ value: { title: '原件' } })
+    expect(await call('manage_canvas', { canvasId, action: 'duplicate', title: '副本' })).toMatchObject({ value: { title: '副本', current: false } })
+    const copy = ctx.canvas.list().find(item => item.title === '副本')!
+    expect(copy.sessionId).toBeUndefined()
+    const original = ctx.canvas.read(canvasId).nodes[0]!
+    const copied = ctx.canvas.read(copy.id).nodes[0]!
+    expect(copied.id).not.toBe(original.id)
+    expect(copied.data).toEqual(original.data)
+    const remove = { canvasId, title: '原件', action: 'delete' }
+    expect(await call('manage_canvas', remove)).toMatchObject({ isError: true })
+    expect(await call('manage_canvas', { ...remove, title: '过期', confirmed: true })).toMatchObject({ isError: true })
+    expect(await call('manage_canvas', { ...remove, confirmed: true })).toMatchObject({ value: { current: false } })
+    expect(() => ctx.canvas.read(canvasId)).toThrow()
+    expect(ctx.canvas.list()).toEqual([copy])
+    expect(ctx.canvas.read(copy.id).nodes).toHaveLength(1)
+  })
+
   it('列目录不建图，首次并发操作按对话主题建一张，重启后从日志恢复选择', async () => {
     const { ctx, agent, call, canvasId } = await createCanvasToolHost('unbound-chat', false)
     const { session } = agent
