@@ -17,6 +17,22 @@ import { host, policyConfig, route } from './host.ts'
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
 
+// M1 回放实测值上浮约 10%。首轮共用同一预设，累计输入和工具结果按各用例的调用路径分别限额。
+const firstTokenLimit = 9_500
+const tokenLimits = {
+  direct: { input: 9_500, toolResults: 0, facts: 54 },
+  canvas: { input: 48_350, toolResults: 220, facts: 54 },
+  approved: { input: 9_500, toolResults: 25, facts: 54 },
+  declined: { input: 19_000, toolResults: 18, facts: 54 },
+  overBudget: { input: 19_000, toolResults: 22, facts: 54 },
+  view: { input: 19_100, toolResults: 81, facts: 59 },
+}
+
+function checkTokens(name: string, metric: string, current: number, limit: number) {
+  expect(current, `${name} ${metric} 当前 ${current} token，上限 ${limit}。请先精简工具说明，再考虑调高上限。`)
+    .toBeLessThanOrEqual(limit)
+}
+
 it('replays the M1 corpus against scoped tools with no approval bypass', async () => {
   const { ctx, home, open, create, attachJob } = await host({ sessionBudget: { USD: 0.167, CNY: 0 } })
   const path = join(home, 'pixel.png')
@@ -60,7 +76,11 @@ it('replays the M1 corpus against scoped tools with no approval bypass', async (
     expect(prefixes).toHaveLength(recording.replies.length)
     for (const key of prefixes) keys.add(key)
     expect(facts[0]).toBeGreaterThan(0)
-    expect(facts[0]).toBeLessThanOrEqual(300)
+    const limits = tokenLimits[name]
+    checkTokens(name, 'first', result.firstTokens, firstTokenLimit)
+    checkTokens(name, 'input', result.inputTokens, limits.input)
+    checkTokens(name, 'toolResults', result.resultTokens, limits.toolResults)
+    checkTokens(name, 'facts', facts.reduce((sum, value) => sum + value, 0), limits.facts)
     expect(facts.slice(1).every(value => value === 0)).toBe(true)
     expect(events.filter(event => event.type === 'hua/facts-injected')).toHaveLength(1)
     const asks = events.filter(event => event.type === 'approval/asked')
@@ -113,14 +133,11 @@ it('replays the M1 corpus against scoped tools with no approval bypass', async (
     if (name === 'direct') expect(JSON.stringify(agent.session.deriveMessages())).toContain('小橘')
     metrics.push({
       name, steps: prefixes.length, calls: tools.length, errors: errors.length, asks: asks.length,
-      first: result.firstTokens, input: result.inputTokens, toolResults: result.resultTokens, facts,
       estimatedUSD: task?.estimate.amount ?? 0,
     })
   }
   expect(keys.size).toBe(1)
-  expect({
-    general: { key: [...keys][0], metrics },
-  }).toMatchSnapshot()
+  expect(metrics).toMatchSnapshot()
 }, 20_000)
 
 it('asks once and refuses submission when quota source changes during approval', async () => {
