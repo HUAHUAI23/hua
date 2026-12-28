@@ -1,4 +1,4 @@
-# Hua 桌面端端到端测试
+# Hua 端到端测试
 
 PR 的 `build:check` 分别检查桌面用例和 [M3 离线验收脚本](m3/README.md)。加载工程师环境并构建引用项目后，可在仓库根目录分别运行 `pnpm exec tsc-compat -p hua/e2e/tsconfig.json` 和 `pnpm exec tsc-compat -p hua/e2e/m3/tsconfig.json`，无需启动 Electron。
 
@@ -9,6 +9,13 @@ source hua/scripts/engineer-env.sh E2 >/dev/null && pnpm run build:artifacts
 export HUA_FFMPEG_ROOT="$HOME/.cache/hua-e2e-ffmpeg"
 bash hua/scripts/prepare-e2e-ffmpeg.sh "$HUA_FFMPEG_ROOT"
 source hua/scripts/engineer-env.sh E2 >/dev/null && xvfb-run -a pnpm --filter @hua/e2e test
+```
+
+浏览器用例使用正式 `hua-web` 配置、临时用户目录和密码页，复用上述 FFmpeg 目录及桌面模型回放。PR 在第一个桌面分片单独运行，全量检查也运行一次。完整窗口的亮暗截图位于 `.results/web/`。
+
+```sh
+source hua/scripts/engineer-env.sh E3 >/dev/null && pnpm --filter @hua/e2e exec playwright install chromium
+source hua/scripts/engineer-env.sh E3 >/dev/null && pnpm --filter @hua/e2e test --config playwright.web.config.ts
 ```
 
 创作走查沿用上面的 FFmpeg 目录。只运行两条流程时，在测试命令末尾加 `agent-video.electron.ts playbooks.electron.ts -g '普通对话连续|逐集写作改稿'`。两条用例都从界面开始，使用本地模拟厂商，在 1440×900 和 1024×700 下保存亮色与暗色截图。

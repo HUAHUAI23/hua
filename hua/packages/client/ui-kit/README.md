@@ -4,6 +4,8 @@ Hua 客户端共用的弹窗和表单组件。新弹窗、新表单都用这里�
 
 控件高 32px、圆角 8px，卡片圆角 12px，弹窗圆角 14px，标题、正文和页脚左右留 28px。标题上下留 16px，正文上下留 16px（表单 28px），页脚上下留 12px。标题与页脚固定，仅正文滚动。面板关闭用 `CloseButton`，顶部工具用 `ToolbarButton`，容器窄时可隐藏文字 span，保留图标和提示。正文 14px，辅助文字 13px。底层是基线 `ui-primitives` 的 `Modal`、`Menu` 和 `Button`；颜色只用 `--dsw-alias-*`，明暗主题自动跟随。
 
+文档和稿件共用 `isSaveShortcut`，桌面版用 Ctrl/⌘+S 保存，浏览器版用 Ctrl/⌘+Alt+S。
+
 ## 接入
 
 1. `package.json`：`dependencies` 加 `"@hua/ui-kit": "workspace:~"`，`dsh.client.external` 加 `"@hua/ui-kit/client"`。

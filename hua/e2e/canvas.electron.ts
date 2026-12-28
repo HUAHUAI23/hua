@@ -997,11 +997,11 @@ test('视口导航支持框选、空格平移、小地图和键盘缩放', async
     const guide = page.getByRole('dialog', { name: /Shortcuts and canvas gestures|快捷键与画布操作/ })
     await expect(guide.getByText(/Click the zoom percentage|点击缩放百分比/)).toBeVisible()
     await expect(guide.locator('h3')).toHaveCount(4)
-    await expect(guide.locator('dt')).toHaveCount(23)
+    await expect(guide.locator('dt')).toHaveCount(24)
     await expect(guide.locator('kbd')).toHaveText([
       'Space', modifier, modifier, '+', modifier, '−', '⇧', 'F',
       modifier, '⇧', modifier, '⇧', modifier, 'Z', modifier, '⇧', 'Z',
-      'Backspace', 'Delete', 'Enter', '⇧', 'Enter', '/', 'Esc',
+      modifier, 'D', 'Backspace', 'Delete', 'Enter', '⇧', 'Enter', '/', 'Esc',
     ])
     await page.screenshot({ path: test.info().outputPath('guide.png') })
     await page.keyboard.press('Escape')

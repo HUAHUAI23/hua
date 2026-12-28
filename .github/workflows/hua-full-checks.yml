@@ -70,6 +70,10 @@ jobs:
         env:
           HUA_FFMPEG_ROOT: ${{ runner.temp }}/hua-ffmpeg
         run: source hua/scripts/engineer-env.sh CI >/dev/null && xvfb-run -a pnpm --filter @hua/e2e test --grep-invert 'three-shot-short[.]spec[.]ts'
+      - name: Run Hua Web E2E tests
+        env:
+          HUA_FFMPEG_ROOT: ${{ runner.temp }}/hua-ffmpeg
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm --filter @hua/e2e test --config playwright.web.config.ts
       - name: Run M2 three-shot restart and version switch
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:

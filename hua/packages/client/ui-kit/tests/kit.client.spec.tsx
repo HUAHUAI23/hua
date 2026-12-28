@@ -4,13 +4,28 @@ import { useState } from 'react'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  AdvancedSettings, Button, ConfirmDeleteDialog, Dialog, Field, FormDialog, kitZh, PopoverPortal, RadioCards, SecretInput, Select,
+  AdvancedSettings, Button, ConfirmDeleteDialog, Dialog, Field, FormDialog, isSaveShortcut, kitZh, PopoverPortal, RadioCards, SecretInput, Select,
   Steps, TextArea, TextInput, type KitTranslate,
 } from '../src/client/index.ts'
 
 const t: KitTranslate = key => kitZh[key]
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+it('reserves browser page saving and ignores repeated or composing keystrokes', () => {
+  const matches = (init: KeyboardEventInit) => isSaveShortcut(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, ...init }))
+  expect(matches({})).toBe(false)
+  expect(matches({ altKey: true })).toBe(true)
+  expect(matches({ altKey: true, isComposing: true })).toBe(false)
+  expect(matches({ altKey: true, repeat: true })).toBe(false)
+  expect(matches({ ctrlKey: false, metaKey: true, altKey: true, key: 'ß', code: 'KeyS' })).toBe(true)
+  vi.stubGlobal('dshDesktop', {})
+  expect(matches({})).toBe(true)
+  expect(matches({ altKey: true })).toBe(false)
+})
 
 it('keeps the picker within the viewport on the roomier side of its trigger', () => {
   const anchor = document.createElement('button')

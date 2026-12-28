@@ -8,7 +8,10 @@ import { createComposeSession, createComposeSessions } from '../src/client/compo
 import { zh } from '../src/client/locales.ts'
 import type { ComposeActions } from '../src/client/queries.ts'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 const idleTasks = {
   audio: async () => ({ items: [], x: 0 }), insertAudio: vi.fn(),
@@ -138,6 +141,7 @@ it('独立画布清空入点后重启仍保留两段剪辑和字幕，补齐并�
 })
 
 it('重连补读并忽略旧进度，失败保留上次预览，卸载只断开订阅', async () => {
+  vi.stubGlobal('dshDesktop', {})
   const running: ComposeProgress = {
     taskId: 'current', statusVersion: 3, status: 'running', stage: 'transcode', completed: 1, total: 2,
   }
@@ -237,6 +241,7 @@ it('旧版毫秒草稿保留原精度，裁剪终点按十分之一秒调整且�
 })
 
 it('同一项目有多份成片时优先预览并保存当前画布提交的版本', async () => {
+  vi.stubGlobal('dshDesktop', {})
   const session = createComposeSession()
   session.update({ draft, result: { kind: 'submitted', taskId: 'mine' } })
   const save = vi.fn<ComposeActions['save']>().mockResolvedValue('saved')

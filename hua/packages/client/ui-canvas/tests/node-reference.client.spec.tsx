@@ -525,7 +525,8 @@ it('selects visible cards and sends one removal for the whole selection', async 
   expect(view.container.querySelectorAll('.react-flow__node.selected')).toHaveLength(2)
   await act(async () => { fireEvent.keyDown(surface, { key: 'Backspace' }) })
   expect(edit).toHaveBeenCalledWith(canvasId, { op: 'remove_nodes', nodeIds: ids })
-  await act(async () => { fireEvent.keyDown(surface, { key: 'y', ctrlKey: true }) })
+  expect(fireEvent.keyDown(surface, { key: 'y', ctrlKey: true })).toBe(true)
+  await act(async () => { fireEvent.keyDown(surface, { key: 'z', ctrlKey: true, shiftKey: true }) })
   expect(edit).toHaveBeenLastCalledWith(canvasId, 'redo')
 })
 

@@ -349,7 +349,8 @@ async function waitForClientActivation(page: Page) {
   }
 }
 
-function mediaImportEnv() {
+/** @returns 两端共用的固定版 FFmpeg 资源及校验值。 */
+export function mediaImportEnv() {
   const root = process.env.HUA_FFMPEG_ROOT
   if (!root) throw new Error('Set HUA_FFMPEG_ROOT to the managed E2E bundle (see hua/e2e/README.md)')
   // Linux x64 manifest for prepare-e2e-ffmpeg.sh. The Host verifies both files before use.

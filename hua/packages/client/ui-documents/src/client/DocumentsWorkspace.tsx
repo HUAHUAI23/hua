@@ -1,6 +1,6 @@
 /** Main Documents workspace panel combining document list, Plate editor shell, and conflict resolution. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Button, Dialog } from '@hua/ui-kit/client'
+import { Button, Dialog, isSaveShortcut } from '@hua/ui-kit/client'
 import { assetNames } from '@hua/story-assets/types'
 import { useQuery, QueryClientProvider, type QueryClient } from '@tanstack/react-query'
 import type { DocumentAuthor, DocumentContent, DocumentId, DocumentKind, DocumentScope } from '@hua/documents/types'
@@ -270,11 +270,10 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
     }
   }, [baseVersion, blocked, draftContent, loadedDoc, openConflictFromLatest, saveMutation, t])
 
-  // Keyboard shortcut Ctrl+S / Cmd+S to save the active document.
   useEffect(() => {
     if (!loadedDoc || conflict || leave) return
     const handleKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+      if (isSaveShortcut(event)) {
         event.preventDefault()
         void handleSave()
       }

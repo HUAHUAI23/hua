@@ -644,7 +644,7 @@ describe('稿件', () => {
     await waitFor(() => { expect(editor().value).toBe('稿件 1') })
     fireEvent.change(editor(), { target: { value: '手改稿' } })
     expect(screen.getByText(zh.draftUnsavedHint)).toBeTruthy()
-    fireEvent.keyDown(editor(), { key: 's', ctrlKey: true })
+    fireEvent.keyDown(editor(), { key: 's', ctrlKey: true, altKey: true })
     await screen.findByText(zh.pendingDraft.replace('{version}', '2'))
     const [checkpoint] = playbooks.read(work.id, at.outline).checkpoints
     expect(documents.read(checkpoint!.documentId)).toMatchObject({ content: '手改稿', version: 2 })
@@ -665,7 +665,7 @@ describe('稿件', () => {
     const id = playbooks.read(work.id, at.outline).checkpoints[0]!.documentId
     fireEvent.change(editor(), { target: { value: '我的修改' } })
     documents.save(id, '助手的修改', { expectedVersion: 1, author: 'agent' })
-    fireEvent.keyDown(editor(), { key: 's', ctrlKey: true })
+    fireEvent.keyDown(editor(), { key: 's', ctrlKey: true, altKey: true })
     await screen.findByText(zh.draftConflict)
     expect(documents.read(id).content).toBe('助手的修改')
     expect(editor().value).toBe('我的修改')
@@ -757,7 +757,7 @@ describe('稿件', () => {
     fireEvent.click(steps()[0]!)
     await screen.findByTestId('editor')
     fireEvent.change(editor(), { target: { value: after + '\n手动补记' } })
-    fireEvent.keyDown(editor(), { key: 's', ctrlKey: true })
+    fireEvent.keyDown(editor(), { key: 's', ctrlKey: true, altKey: true })
     await waitFor(() => { expect(documents.read(id).version).toBe(4) })
     fireEvent.click(screen.getByRole('tab', { name: zh.tabVersions }))
     fireEvent.click(await screen.findByRole('button', { name: /v3 · AI/ }))
