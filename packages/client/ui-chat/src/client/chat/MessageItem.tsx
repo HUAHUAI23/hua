@@ -55,6 +55,7 @@ interface RetryCountdown {
 
 function modelUnavailable(code: unknown): boolean {
   return code === 'NO_ADAPTER' || code === 'UNKNOWN_MODEL' || code === 'MODEL_UNSUPPORTED'
+    || code === 'HUA_GEN_CONNECTION_MISSING'
 }
 
 function failureMessage(

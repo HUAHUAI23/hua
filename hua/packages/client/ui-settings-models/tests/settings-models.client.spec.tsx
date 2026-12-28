@@ -781,7 +781,7 @@ describe('plugin apply', () => {
       expect(openSection).toHaveBeenLastCalledWith(HUA_MODELS_SETTINGS_SECTION_ID)
       expect(block).toEqual({ reason: en.noAssistantModel, ...editing })
       const { tests, actions, billing } = settings!()
-      expect(billing).toBeDefined()
+      if (billing === undefined) throw new Error('Expected model billing in the settings section')
       if (profile === 'web-preview') {
         const section = renderSection('assistant', createActions(), { billing, tests })
         await screen.findByRole('heading', { name: sampleConnections[0]!.upstream })

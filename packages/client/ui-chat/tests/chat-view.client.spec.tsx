@@ -2778,7 +2778,7 @@ describe('ChatView', () => {
     expect(within(cancelledDisclosure).getByRole('status').textContent).toContain('重试已取消')
   })
 
-  it.each(['NO_ADAPTER', 'UNKNOWN_MODEL', 'MODEL_UNSUPPORTED'])('offers model settings for %s without showing diagnostics', (code) => {
+  it.each(['NO_ADAPTER', 'UNKNOWN_MODEL', 'MODEL_UNSUPPORTED', 'HUA_GEN_CONNECTION_MISSING'])('offers model settings for %s without showing diagnostics', (code) => {
     const h = makeHarness({ nodes: [
       user(1, 'try'), { ...turnError(2, code), message: 'no adapter registered for provider "deepseek-official"' },
     ] })
