@@ -61,7 +61,7 @@ test('新画布使用普通会话输入框，示例只写入草稿', async () =>
       await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`empty-${mode}.png`) })
     }
     await expect(chat.getByRole('button', { name: /访问模式/ })).toBeEnabled()
-    await expect(button('选择知识库')).toBeEnabled()
+    await expect(button('选择知识库')).toHaveCount(0)
     await expect(button('选择预设提示词')).toBeEnabled()
     await expect(chat.getByRole('button', { name: /选择模型/ })).toBeEnabled()
     const original = await input.elementHandle()
@@ -825,6 +825,36 @@ test('从生图输出拖到空白处新建生视频，首帧连线与节点一�
   })
 })
 
+/** A split resize can move the canvas between Playwright calls. Read all edges in one layout. */
+async function expectCanvasOverlays(controls: Locator, expected: { dock: boolean; minimap: boolean }) {
+  const { canvas, panel, viewport, mapBottom, composerTop } = await controls.evaluate(element => {
+    const surface = element.closest('[data-canvas-surface]')
+    if (!surface) throw new Error('Missing canvas surface')
+    const edges = (node: Element) => {
+      const { left, right, top, bottom } = node.getBoundingClientRect()
+      return { left, right, top, bottom }
+    }
+    const dock = surface.querySelector('[data-canvas-dock]')
+    return {
+      canvas: edges(surface),
+      panel: dock && edges(dock),
+      viewport: edges(element),
+      mapBottom: surface.querySelector('.react-flow__minimap')?.getBoundingClientRect().bottom,
+      composerTop: surface.closest('main[data-mode]')?.querySelector('[data-composer-seat]')?.getBoundingClientRect().top,
+    }
+  })
+  if (expected.dock) {
+    if (!panel) throw new Error('Missing dock')
+    expect(panel.left).toBeGreaterThan(canvas.left)
+    expect(panel.right).toBeLessThan(canvas.right)
+    expect(panel.bottom).toBeLessThan(viewport.top)
+    if (expected.minimap) expect(mapBottom).toBeLessThan(panel.top)
+  } else {
+    expect(composerTop).toBeGreaterThanOrEqual(viewport.bottom)
+  }
+  if (expected.minimap) expect(mapBottom).toBeLessThan(viewport.top)
+}
+
 test('生视频停靠面板避开对话和视口控件，按钮下沿可命中', async () => {
   await withApp(async ({ openCanvas, page, resizeWindow }) => {
     await openCanvas()
@@ -847,13 +877,7 @@ test('生视频停靠面板避开对话和视口控件，按钮下沿可命中',
       }
       if (collapse) await page.getByRole('button', { name: /^(Enlarge canvas|放大画布)$/ }).click()
       await expect(dock).toBeVisible()
-      const canvas = await page.locator('[data-canvas-surface]').boundingBox()
-      const panel = await dock.boundingBox()
-      const viewport = await controls.boundingBox()
-      if (!canvas || !panel || !viewport) throw new Error('Missing canvas controls')
-      expect(panel.y + panel.height).toBeLessThan(viewport.y)
-      expect(panel.x).toBeGreaterThan(canvas.x)
-      expect(panel.x + panel.width).toBeLessThan(canvas.x + canvas.width)
+      await expectCanvasOverlays(controls, { dock: true, minimap: false })
       for (const button of [dock.getByTestId('node-run-button'), dock.locator('[data-action="reference-agent"]')]) {
         expect(await button.evaluate(element => {
           const rect = element.getBoundingClientRect()
@@ -863,9 +887,7 @@ test('生视频停靠面板避开对话和视口控件，按钮下沿可命中',
       await toggle.click()
       const map = page.locator('.react-flow__minimap')
       await expect(map).toBeVisible()
-      const bounds = await map.boundingBox()
-      if (!bounds) throw new Error('Missing minimap')
-      expect(bounds.y + bounds.height).toBeLessThan(panel.y)
+      await expectCanvasOverlays(controls, { dock: true, minimap: true })
       await map.click({ trial: true })
       await page.screenshot({ path: test.info().outputPath(`video-selection-${width}-${height}.png`) })
       await toggle.click()
@@ -892,19 +914,7 @@ test('生图选中和取消选中时小地图与视口控件均可点击', async
         await resizeWindow(width, height)
         await toggle.click()
         await expect(map).toBeVisible()
-        const bounds = await map.boundingBox()
-        const controls = await toggle.locator('..').boundingBox()
-        if (!bounds || !controls) throw new Error('Missing viewport controls')
-        expect(bounds.y + bounds.height).toBeLessThan(controls.y)
-        if (selected) {
-          const panel = await dock.boundingBox()
-          if (!panel) throw new Error('Missing dock')
-          expect(bounds.y + bounds.height).toBeLessThan(panel.y)
-          expect(panel.y + panel.height).toBeLessThan(controls.y)
-        } else {
-          const composer = (await page.locator('[data-composer-seat]').boundingBox())!
-          expect(controls.y + controls.height).toBeLessThanOrEqual(composer.y)
-        }
+        await expectCanvasOverlays(toggle.locator('..'), { dock: selected, minimap: true })
         await map.click({ trial: true })
         await page.screenshot({ path: test.info().outputPath(`map-${width}-${selected}.png`) })
         await toggle.click()

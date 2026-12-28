@@ -17,6 +17,6 @@
 
 ## 自由对话
 
-加载知识库、预设和会话绑定服务后，助手可用 `list_collections`、`create_collection` 和 `import_knowledge` 管理本地资料。导入传入名称、来源类型和已读取的正文，工具不读取文件路径。用 `list_presets`、`create_preset`、`update_preset` 和 `delete_preset` 管理对话模板。
+`list_presets`、`create_preset`、`update_preset` 和 `delete_preset` 管理对话模板。`read_chat_binding` 读取会话预设。`select_preset` 按 values 渲染，id 传 null 清除。之后修改或删除模板不会更改已选文本。
 
-`read_chat_binding` 读取调用会话的选择。`select_collection` 的 collectionId 和 `select_preset` 的 id 分别传 null 清除。套用时按 values 渲染，之后修改或删除模板不会更改已选文本。
+[知识库](../knowledge/README.md)由工作区文件工具维护。助手按需使用 `glob`、`grep`、`read` 查找与读取，按用户要求使用 `write`、`edit` 写入。

@@ -9,7 +9,7 @@ export interface PresetSelection {
   readonly values: Readonly<Record<string, string>>
 }
 
-/** 两个选项独立，null 表示关闭。 */
+/** collectionId 仅供读取历史事件，当前会话始终返回 null。 */
 export interface FreeChatBinding {
   readonly collectionId: CollectionId | null
   readonly preset: { readonly id: PromptPresetId; readonly text: string } | null
@@ -19,8 +19,6 @@ export interface FreeChatBinding {
 export interface FreeChat {
   /** 读取当前选择。 */
   getBinding(sessionId: SessionId): FreeChatBinding
-  /** 切换或解绑检索集合，保留预设。 */
-  setCollection(sessionId: SessionId, collectionId: CollectionId | null): FreeChatBinding
-  /** 套用或取消预设，保留集合。 */
+  /** 套用或取消预设。 */
   setPreset(sessionId: SessionId, selection: PresetSelection | null): FreeChatBinding
 }
