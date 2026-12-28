@@ -8,7 +8,7 @@ import {
 import { Button } from '@hua/ui-kit/client'
 import { filterConnections, purposeLocaleKey } from './connection-form-domain.ts'
 import type { ConnectionTestState } from './connection-health-domain.ts'
-import { connectionRowStatus, healthNoticeKey, keyTail, providerLine } from './connection-list-domain.ts'
+import { type ConnectionRowStatus, connectionRowStatus, healthNoticeKey, keyTail, providerLine } from './connection-list-domain.ts'
 import type { ModelsSettingsLocaleKey } from './locales.ts'
 import styles from './settings-models.module.css'
 
@@ -80,7 +80,12 @@ interface RowProps extends ConnectionRowHandlers {
 
 function ConnectionRow({ connection, vendors, test, share, busy, t, onTest, onManage, onToggle, onDelete }: RowProps) {
   const testing = test?.status === 'testing'
-  const status = connectionRowStatus(connection, test)
+  const vendor = vendors.find(item => item.id === connection.vendor)
+  const unsupported = vendor?.canTest === false || (connection.pluginVendor && !vendor)
+    || (test?.status === 'info' && test.messageKey === 'testUnsupported')
+  const status: ConnectionRowStatus = unsupported
+    ? { labelKey: 'testUnsupported', tone: 'muted' }
+    : connectionRowStatus(connection, test)
   const notice = healthNoticeKey(connection)
   const provider = providerLine(connection, vendors, { official: t('channelOfficial'), relay: t('channelRelayShort') })
   const key = connection.maskedSecret === undefined ? undefined : keyTail(connection.maskedSecret)
@@ -105,7 +110,7 @@ function ConnectionRow({ connection, vendors, test, share, busy, t, onTest, onMa
         <span aria-live="polite" className={styles.rowStatus} data-tone={status.tone} role="status">{t(status.labelKey)}</span>
         {connection.enabled ? (
           <>
-            <Button busy={testing} disabled={busy} onClick={runTest}>{t('actionTest')}</Button>
+            {!unsupported && <Button busy={testing} disabled={busy} onClick={runTest}>{t('actionTest')}</Button>}
             <Button disabled={busy} onClick={manage} variant="ghost">{t('actionManage')}</Button>
           </>
         ) : (

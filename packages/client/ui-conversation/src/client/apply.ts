@@ -390,6 +390,7 @@ export function apply(ctx: Context, config: SyncedConfig<Omit<ConversationConfig
       widthControls: { scope: 'root' },
     },
     inject: (sessionId: SessionId | undefined): ConversationInjected => ({
+      heroCopy: () => ctx.bail('conversation/hero-copy'),
       hooks: {
         composerBlock: sessionId === undefined ? ABSENT_BLOCK : composerBlocks.storeFor(sessionId),
       },

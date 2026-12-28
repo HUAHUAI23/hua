@@ -2,6 +2,8 @@ import { kitEn, kitZh } from '@hua/ui-kit/client'
 
 export const en = {
   ...kitEn,
+  homeHeadline: 'What would you like to create today?',
+  homePlaceholder: 'Share your idea, / for commands, @ to reference files or materials',
   sceneText: 'At dawn, mist fills the valley. A lone hiker crosses the foreground on a wet stone trail. Use a wide frame, cool blue shadows and a narrow strip of warm light on the ridge.',
   shotsText: '1. Wide shot. The tide retreats from an empty beach.\n2. Close-up. A hand picks up a weathered glass bottle.\n3. Reverse shot. A paper boat floats toward the horizon.',
   styleText: 'Use midnight blue for the sky and deep slate for the buildings. Repeat amber window lights in puddles and reserve a single red accent for the last bus.',
@@ -39,6 +41,8 @@ export const en = {
 
 export const zh = {
   ...kitZh,
+  homeHeadline: '今天想创作什么？',
+  homePlaceholder: '说说你的想法，/ 使用命令，@ 引用文件或资料',
   sceneText: '清晨，薄雾沿山谷铺开。近处的石径还带着水汽，远处有一位独行者。用横向远景构图，山体保持冷蓝色，只让山脊露出一道暖光。',
   shotsText: '镜头一 · 远景：潮水退去，沙滩上空无一人。\n镜头二 · 特写：一只手捡起被海水磨白的玻璃瓶。\n镜头三 · 反打：一艘纸船正漂向海平线。',
   styleText: '天空用深蓝，楼群用暗灰。窗里的琥珀色灯光映进路面的积水。全画面只留一处红色，给即将驶出画面的末班车。',

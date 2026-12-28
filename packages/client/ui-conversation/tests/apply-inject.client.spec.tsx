@@ -172,6 +172,17 @@ async function bench(renderQuote = false) {
 }
 
 describe('Conversation inject API', () => {
+  it('reads the current product copy and restores the default after disposal', async () => {
+    const b = await bench()
+    onTestFinished(() => b.runtime.dispose())
+    const { heroCopy } = b.residentApi(ROOT)
+    const copy = { headline: 'New project', placeholder: 'Describe your project' }
+    const dispose = b.runtime.ctx.on('conversation/hero-copy', () => copy)
+    expect(heroCopy?.()).toEqual(copy)
+    dispose()
+    expect(heroCopy?.()).toBeUndefined()
+  })
+
   it.each(['zh', 'en'])('submits empty continuation input in the %s locale', async (locale) => {
     const b = await bench()
     onTestFinished(() => b.runtime.dispose())

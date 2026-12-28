@@ -133,6 +133,7 @@ function mount(
   workspaceRows: WorkspaceView[] = [{ ...workspace('one'), sessionIds: [SID] }],
   retargetWorkspace = vi.fn<WorkspaceSelectedHandler>(async () => {}),
   options: {
+    heroCopy?: () => { headline: string; placeholder: string }
     /** Explicit undefined exercises the shell before a Session is selected. */
     sessionId?: SessionId | undefined
     /** When true, mimic overlay:true chain siblings (hidden fallback + takeover). */
@@ -389,6 +390,7 @@ function mount(
       renderSlotChain,
       renderFactorySlot,
       moveDraft,
+      ...(options.heroCopy && { heroCopy: options.heroCopy }),
       t,
     }
     const useFactorySlot = ((name: string, fallback: (props: never) => ReactNode) => (
@@ -609,6 +611,15 @@ describe('ConversationRoot resident composer', () => {
     const fallback = b.view.container.querySelector('[data-chain-overlay-fallback="conversation.composer"]')
     expect(seat?.contains(takeover)).toBe(true)
     expect(seat?.contains(fallback)).toBe(true)
+  })
+
+  it('keeps the preview badge with a product headline and input hint', () => {
+    const b = mount(sessionSnapshotOf({ blank: true }), undefined, undefined, {
+      heroCopy: () => ({ headline: 'Start a project', placeholder: 'Describe your project' }),
+    })
+    expect(b.view.getByText('Start a project')).toBeTruthy()
+    expect(b.view.getByText('预览版')).toBeTruthy()
+    expect(b.view.getByRole('textbox').getAttribute('data-placeholder')).toBe('Describe your project')
   })
 
   it('hero phase: keeps sidebar controls accessible while hiding conversation chrome', () => {

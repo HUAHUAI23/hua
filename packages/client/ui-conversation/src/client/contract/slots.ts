@@ -507,8 +507,25 @@ export interface ConversationShellInjected {
   openWorkspace: WorkspaceSelectedHandler
 }
 
+interface HeroCopy {
+  readonly headline: string
+  readonly placeholder: string
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Supply the main blank Session's localized headline and input hint, keeping the preview badge.
+     * @mode bail
+     */
+    'conversation/hero-copy'(): HeroCopy | undefined
+  }
+}
+
 /** Business callbacks injected into the shared Conversation content. */
 export interface ConversationInjected {
+  /** Resolve product copy in the active locale at render time. */
+  heroCopy?: () => HeroCopy | undefined
   /**
    * Move this occurrence's draft text and attachments to another Session. Both Sessions must be retained; a draft
    * with a submission in flight stays where it is.

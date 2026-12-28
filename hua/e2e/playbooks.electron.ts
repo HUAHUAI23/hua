@@ -205,6 +205,35 @@ function breakWrites(home: string, write: string): () => void {
   return () => { execute('DROP TRIGGER e2e_broken_write') }
 }
 
+test('作品网格在两种桌面宽度下与顶栏右侧对齐', async () => {
+  test.setTimeout(120_000)
+  await withApp(async app => {
+    const { page } = app
+    await app.resizeWindow(1440, 900)
+    await useChinese(page)
+    await app.openCanvas()
+    await page.getByRole('button', { name: '文字创作', exact: true }).click()
+    for (const title of ['雾港密信', '末班渡船', '回声', '潮汐表', '灯塔守夜人', '旧船票', '黎明之前']) {
+      await page.getByTestId('playbooks-new-script-card').click()
+      const form = page.getByTestId('create-script-modal')
+      await form.getByTestId('create-script-title').fill(title)
+      await form.getByTestId('create-script-story').fill(story)
+      await form.getByRole('button', { name: '新建作品', exact: true }).click()
+      await expect(page.getByTestId('script-detail-title')).toHaveText(title)
+      await page.getByTestId('script-detail-back').click()
+    }
+    await expect(page.getByTestId(/^playbook-script-card-/)).toHaveCount(7)
+    for (const width of [1440, 1920]) {
+      await app.resizeWindow(width, width === 1440 ? 900 : 1080)
+      const right = await page.getByTestId('playbooks-new-script-button').evaluate(button => button.getBoundingClientRect().right)
+      const edge = await page.getByTestId('playbooks-script-grid').evaluate(grid =>
+        Math.max(...Array.from(grid.children, card => card.getBoundingClientRect().right)))
+      expect(Math.abs(right - edge)).toBeLessThanOrEqual(1)
+      await captureThemes(page, `works-${String(width)}`)
+    }
+  })
+})
+
 test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进入下一阶段后重启仍在原位置', async () => {
   test.setTimeout(180_000)
   const model = scriptedModel(() => ({ scriptId: '', revision: 0 }))

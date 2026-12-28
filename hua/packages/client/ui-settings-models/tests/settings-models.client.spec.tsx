@@ -245,6 +245,18 @@ describe('ModelsSettingsSection', () => {
     expect(screen.getByRole('button', { name: new RegExp(en.sectionCatalogTitle, 'u') }).getAttribute('aria-expanded')).toBe('false')
   })
 
+  it('shows a single explanation without a test action for a vendor without a probe', async () => {
+    const connection = { ...sampleConnections[1]!, vendor: 'river', pluginVendor: true as const }
+    renderSection('generation', createActions({
+      listConnections: vi.fn(async () => [connection]),
+      listVendors: vi.fn(async () => [{ id: 'river', name: 'River', offers: [], canTest: false }]),
+    }))
+    const card = within(await row(connection.upstream))
+    expect(card.getByRole('status').textContent).toBe(en.testUnsupported)
+    expect(card.queryByRole('button', { name: en.actionTest })).toBeNull()
+    expect(card.getByRole('button', { name: en.actionManage })).toBeTruthy()
+  })
+
   it('loads only chat sources and prices for the assistant, independently of the generation catalog', async () => {
     const actions = createActions()
     renderSection('assistant', actions)
