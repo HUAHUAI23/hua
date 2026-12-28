@@ -85,6 +85,10 @@ def latest_review(pr, reviewer, *, changes_only=False):
     return None, None
 
 
+def rejections(pr):
+    return sum(bool(re.match(r"/changes\s+\S", c["body"])) for c in pr["comments"])
+
+
 def latest_vote(pr, reviewer, *, changes_only=False):
     """作者补交验收证据后可请求原审查人复审，仍需其重新表态。"""
     vote, comment = latest_review(pr, reviewer, changes_only=changes_only)

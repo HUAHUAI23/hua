@@ -5,6 +5,7 @@ from collections import Counter
 import csv
 import datetime as dt
 import subprocess
+import time
 
 from common import HERE, POOLS, STATE, TASKS, gh, read, run
 from policy import limits
@@ -176,6 +177,25 @@ def overview(now, plan, milestones, issues, pools, packages=None):
     return " · ".join(summary), "\n".join(lines)
 
 
+def efficiency(rows, now):
+    """最近 24 小时的返工与会话用量，用来发现拆得过大或反复退回的任务。"""
+    names = {"work": "实现", "fix": "返工", "review": "审查"}
+    recent = [r for r in rows if r["kind"] in names and float(r["end"]) > now - 86400]
+    if not recent:
+        return ["最近 24 小时没有结束的会话。"]
+    total = sum(int(r["tokens"] or 0) for r in recent) or 1
+    lines = []
+    for kind, name in names.items():
+        used = [int(r["tokens"] or 0) for r in recent if r["kind"] == kind]
+        lines.append(f"- {name} {len(used)} 次 · {sum(used) / 1e6:,.0f}M · 占 {sum(used) / total:.0%}")
+    fixes = Counter(r["number"] for r in recent if r["kind"] == "fix")
+    often = [f"#{number}（{n} 次）" for number, n in fixes.most_common() if n >= 4]
+    large = [f"#{r['number']}（{int(r['tokens']) / 1e6:.0f}M）" for r in recent if int(r["tokens"] or 0) > 20e6]
+    lines.append("- 返工 4 次以上：" + ("、".join(often) or "无"))
+    lines.append("- 单次会话超过 20M：" + ("、".join(large) or "无"))
+    return lines
+
+
 def report(today, body, issues):
     lines = [body, "", f"## 今天合并（{today} UTC）", ""]
     lines += [f"- #{i['number']} {i['title']}" for i in issues
@@ -187,13 +207,13 @@ def report(today, body, issues):
         if i["state"] == "open" and labels.intersection({"blocked", "b0"}):
             pending.append(f"- {'待 B0 处理' if 'b0' in labels else '受阻'} · #{i['number']} {i['title']}")
     lines += pending or ["暂无受阻或需 B0 拍板的事项。"]
-    lines += ["", "## 累计 token 用量", ""]
     path = TASKS / "tasks.csv"
+    rows = []
     if path.exists():
         with path.open() as f:
-            lines += tokens(csv.DictReader(f))
-    else:
-        lines += tokens([])
+            rows = list(csv.DictReader(f))
+    lines += ["", "## 最近 24 小时返工与用量", "", *efficiency(rows, time.time())]
+    lines += ["", "## 累计 token 用量", "", *tokens(rows)]
     return "\n".join(lines) + "\n"
 
 

@@ -86,9 +86,9 @@ def sync():
             prefix, _, value = label.partition("/")
             if prefix in ("pool", "effort") and value:
                 values["池" if prefix == "pool" else "强度"] = value
-        estimate = re.search(r"估时[：:\s]*(\d+(?:\.\d+)?)\s*人日", issue["body"] or "")
+        estimate = re.search(r"估时[：:\s]*(\d+(?:\.\d+)?)\s*(人日|小时)", issue["body"] or "")
         if estimate:
-            values["估时（人日）"] = float(estimate[1])
+            values["估时（人日）"] = float(estimate[1]) / (2 if estimate[2] == "小时" else 1)
         milestone = issue["milestone"] or {}
         if milestone.get("title") in START:
             values["开始"] = item.get("开始") or START[milestone["title"]]

@@ -14,7 +14,8 @@ from common import (EFFORTS, HERE, LOGS, METERED, POOLS, ROOT, STATE, TASKS, gh,
                     run, save, session_cli)
 from desktop_checks import TARGETS, infrastructure
 from policy import (LABELS, decision, label, latest_review, latest_vote, limits,
-                    new_task, next_reviewer, next_stage, priority, ready, remaining_quota, retry, self_review)
+                    new_task, next_reviewer, next_stage, priority, ready, rejections, remaining_quota, retry,
+                    self_review)
 from rebase import behind_main, compare_main, needs_rebase, waiting_for_checks
 from report import BEIJING
 from runtime import SESSION, cleanup, close_later, idle, jobs, monitor, record, slots, start, store
@@ -245,6 +246,10 @@ def stage(job, issue, pr):
         next_stage(job, "fix", slot, rebase_head=job["head"] if rebase else None)
         job["fix_for"] = "changes" if vote == "changes" else "rebase" if rebase else "checks"
         set_label(issue, "in-progress")
+        rounds = rejections(pr)
+        if vote == "changes" and rounds >= 3:
+            alert(f"rework#{job['number']}@{rounds}",
+                  f"#{job['number']} 的 PR #{pr['number']} 第 {rounds} 次被退回，请判断是否改做法或重拆")
     elif vote == "approve":
         job.update(state="waiting", reason="", rebase_head=None)
         set_label(issue, "in-review")

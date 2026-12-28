@@ -5,7 +5,8 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from report import latest_packages, overview, report
+from policy import rejections
+from report import efficiency, latest_packages, overview, report
 
 
 class Overview(unittest.TestCase):
@@ -35,6 +36,21 @@ class Overview(unittest.TestCase):
             daily = report(dt.date(2026, 12, 17), body, [])
         self.assertTrue(daily.startswith(body))
         self.assertIn("累计 token 用量", daily)
+
+    def test_efficiency_flags_repeated_fixes_and_large_sessions(self):
+        def row(number, kind, millions, end=90_000):
+            return dict(number=number, kind=kind, tokens=str(millions * 1_000_000), end=str(end))
+        rows = [row("7", "fix", 1)] * 4 + [row("8", "work", 25), row("8", "review", 1), row("9", "work", 99, end=10)]
+        lines = "\n".join(efficiency(rows, 100_000))
+        self.assertIn("返工 4 次 · 4M", lines)
+        self.assertIn("返工 4 次以上：#7（4 次）", lines)
+        self.assertIn("超过 20M：#8（25M）", lines)
+        self.assertNotIn("#9", lines)
+        self.assertEqual(efficiency([], 0), ["最近 24 小时没有结束的会话。"])
+
+    def test_rejections_count_only_verdicts(self):
+        bodies = ["/changes E1-a 甲", "说明 /changes", "/approve E1-a", "/changes E1-a 乙"]
+        self.assertEqual(rejections(dict(comments=[dict(body=b) for b in bodies])), 2)
 
     def test_open_issues_and_rolling_merge_count(self):
         issues = [dict(state="open", labels=[{"name": name}])
