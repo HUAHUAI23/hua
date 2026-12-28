@@ -1,14 +1,16 @@
-/** 知识库页面的文件操作。正文写入沿用底座文件服务的版本检查和写锁，与助手的文件工具互斥。 */
-import { lstat, mkdir, open, readdir, rename, rmdir, stat } from 'node:fs/promises'
+/** 知识库页面的文件操作。修改时持有底座文件服务的写锁，与助手的文件工具互斥，对其他程序的写入则先核对再发布。 */
+import { createHash } from 'node:crypto'
+import { mkdir, open, readdir, rename, rmdir, stat, unlink } from 'node:fs/promises'
 import { dirname, join, relative, sep } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { FsVersion } from '@deepseek-ai/dsh-fs'
+import type {} from '@deepseek-ai/dsh-fs'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@hua/canvas'
 import { watch } from 'chokidar'
 import { directory, textFile, walk } from './catalog.ts'
+import { codeOf, info, matches, moveFolder, place, same } from './moves.ts'
 import { safeName } from './names.ts'
 import type {
   KnowledgeDeleted, KnowledgeDraft, KnowledgeEntry, KnowledgeFiles, KnowledgeMatch, KnowledgeMatches, KnowledgeSaved,
@@ -24,20 +26,6 @@ export interface KnowledgeLimits {
   readonly maxSearchResults: number
 }
 
-function codeOf(error: unknown): unknown {
-  return error instanceof Error && 'code' in error ? error.code : undefined
-}
-
-async function info(path: string) {
-  try {
-    return await lstat(path)
-  } catch (error) {
-    const code = codeOf(error)
-    if (code === 'ENOENT' || code === 'ENOTDIR') return undefined
-    throw error
-  }
-}
-
 function parent(path: string): string {
   return path.slice(0, path.lastIndexOf('/'))
 }
@@ -51,8 +39,38 @@ function splitName(name: string): [stem: string, extension: string] {
   return [name.slice(0, name.length - extension.length), extension]
 }
 
+/** 第一个用原名，之后在扩展名前追加序号。 */
+function numbered(name: string, n: number, isFile: boolean): string {
+  const [stem, extension] = isFile ? splitName(name) : [name, '']
+  return n === 1 ? name : `${stem} (${String(n)})${extension}`
+}
+
+/** 「最近删除」中的目录名：删除时间和项目所在的层数。没有层数时按第一层处理。 */
+function stampOf(name: string): { readonly deletedAt: number; readonly depth: number } | undefined {
+  const [, deletedAt, depth = '1'] = /^(\d+)(?:-([1-9]\d*))?$/u.exec(name) ?? []
+  return deletedAt === undefined ? undefined : { deletedAt: Number(deletedAt), depth: Number(depth) }
+}
+
+function sameName(a: string, b: string): boolean {
+  return a.normalize('NFC').toLowerCase() === b.normalize('NFC').toLowerCase()
+}
+
+/** 「最近删除」中的一项及其绝对路径。 */
+interface Slot {
+  readonly record: KnowledgeDeleted
+  readonly file: string
+}
+
 function invalidPath(): RemoteError {
   return new RemoteError('knowledge/invalid-path', '路径不在知识库内。', {})
+}
+
+function tooLarge(limit: number): RemoteError {
+  return new RemoteError('knowledge/too-large', '资料超过可打开和保存的大小。', { limit })
+}
+
+function notText(): RemoteError {
+  return new RemoteError('knowledge/not-text', '文件不是 UTF-8 文本。', {})
 }
 
 function missing(): RemoteError {
@@ -126,31 +144,123 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
 
   /** 在文件夹中找一个未占用的名称。 */
   private async free(workspace: string, folder: string, name: string, isFile: boolean): Promise<string> {
-    const [stem, extension] = isFile ? splitName(name) : [name, '']
     for (let n = 1; ; n++) {
-      const path = `${folder}/${n === 1 ? stem : `${stem} (${String(n)})`}${extension}`
+      const path = `${folder}/${numbered(name, n, isFile)}`
       if (!await info(await this.locate(workspace, path))) return path
     }
   }
 
+  /** 版本由正文算出，两者总是对应，且不受磁盘时间精度影响。 */
   private async text(path: string, signal?: AbortSignal): Promise<KnowledgeText> {
     const { fs } = this.ctx
-    if (!(await info(path))?.isFile()) throw missing()
-    const target = await fs.resolve(path, signal && { signal })
-    const found = await fs.stat(target, signal)
-    if (!found) throw missing()
+    const found = await info(path)
+    if (!found?.isFile()) throw missing()
     const limit = this.limits.maxFileBytes
-    if ((found.size ?? 0) > limit) throw new RemoteError('knowledge/too-large', '文件过大，请用外部编辑器打开。', { limit })
-    const bytes = await fs.readBytes(target, signal, limit)
+    if (found.size > limit) throw tooLarge(limit)
+    let bytes: Uint8Array
+    try {
+      bytes = await fs.readBytes(await fs.resolve(path, signal && { signal }), signal, limit)
+    } catch (error) {
+      throw codeOf(error) === 'FS_TOO_LARGE' ? tooLarge(limit) : error
+    }
     let text: string
     try {
       text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
     } catch (_error) {
       // 其他编码按 UTF-8 写回会损坏原文，因此不打开。
-      throw new RemoteError('knowledge/not-text', '文件不是 UTF-8 文本。', {})
+      throw notText()
     }
-    if (text.includes('\0')) throw new RemoteError('knowledge/not-text', '文件不是 UTF-8 文本。', {})
-    return { text, version: brandString<KnowledgeVersion>(found.version) }
+    if (text.includes('\0')) throw notText()
+    return { text, version: brandString<KnowledgeVersion>(createHash('sha256').update(bytes).digest('hex')) }
+  }
+
+  private async current(file: string): Promise<KnowledgeText | null> {
+    try {
+      return await this.text(file)
+    } catch (error) {
+      const code = codeOf(error)
+      if (code === 'knowledge/missing' || code === 'FS_NOT_FOUND') return null
+      throw error
+    }
+  }
+
+  /** 操作期间助手的文件工具不会修改这些文件。 */
+  private async exclusive<T>(files: readonly string[], operation: () => Promise<T>): Promise<T> {
+    const { fs } = this.ctx
+    return fs.exclusive(await Promise.all(files.map(file => fs.resolve(file))), operation)
+  }
+
+  /** 在「最近删除」中排他新建一个目录，其下保留原来的相对路径。目录名记录层数，重启后仍能整项恢复。 */
+  private async slot(workspace: string, path: string): Promise<Slot> {
+    const parts = path.split('/').slice(1)
+    await this.locate(workspace, `${trashFolder}/0/0`, true)
+    await mkdir(join(workspace, trashFolder), { recursive: true })
+    for (let deletedAt = Date.now(); ; deletedAt++) {
+      const root = `${trashFolder}/${String(deletedAt)}-${String(parts.length)}`
+      try {
+        await mkdir(join(workspace, root))
+      } catch (error) {
+        if (codeOf(error) === 'EEXIST') continue
+        throw error
+      }
+      const deleted = [root, ...parts].join('/')
+      const file = join(workspace, deleted)
+      await mkdir(dirname(file), { recursive: true })
+      return { record: { path: deleted, original: path, deletedAt }, file }
+    }
+  }
+
+  /** 从「最近删除」清除一项，并清理留下的空目录。 */
+  private async discard(workspace: string, file: string): Promise<void> {
+    await unlink(file)
+    await this.prune(workspace, file)
+  }
+
+  private async prune(workspace: string, file: string): Promise<void> {
+    const root = join(workspace, directory)
+    for (let folder = dirname(file); folder !== root; folder = dirname(folder)) {
+      try {
+        await rmdir(folder)
+      } catch (_error) {
+        // 目录中还有其他内容，保留。
+        break
+      }
+    }
+  }
+
+  /** 将资料或文件夹移入「最近删除」。取得的是移走那一刻的内容，之后在原位置新建的文件不受影响。 */
+  private async take(workspace: string, path: string, from: string, isFile: boolean): Promise<Slot> {
+    for (;;) {
+      const slot = await this.slot(workspace, path)
+      const { file } = slot
+      let kept = false
+      try {
+        if (!isFile) {
+          if (!await moveFolder(from, file)) continue
+          kept = true
+          return slot
+        }
+        // 先出现在新位置，再从原位置移走，中途退出时也能找到。
+        if (!await place(from, file)) continue
+        const rest = join(dirname(file), '.taken')
+        try {
+          await rename(from, rest)
+        } catch (error) {
+          await unlink(file)
+          throw error
+        }
+        if (!await same(rest, file)) {
+          // 其他程序刚用新文件替换了它，以新内容为准。
+          await unlink(file)
+          await place(rest, file)
+        }
+        await unlink(rest)
+        kept = true
+        return slot
+      } finally {
+        if (!kept) await this.prune(workspace, file)
+      }
+    }
   }
 
   /** @param scope - 工作区。 @param signal - 取消信号。 @returns 文件夹和资料。 */
@@ -175,7 +285,8 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
   async read(scope: KnowledgeScope, path: string, signal: AbortSignal): Promise<KnowledgeText> {
     if (!textFile.test(path)) throw invalidPath()
     try {
-      return await this.text(await this.locate(await this.workspace(scope), path), signal)
+      const file = await this.locate(await this.workspace(scope), path)
+      return await this.exclusive([file], () => this.text(file, signal))
     } catch (error) {
       throw failure(error)
     }
@@ -192,36 +303,83 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
   write(scope: KnowledgeScope, path: string, text: string, version: KnowledgeVersion | null): Promise<KnowledgeSaved> {
     return this.change(async () => {
       if (!textFile.test(path)) throw invalidPath()
+      // 落单的代理字符写入磁盘后会变成替换符，先换好才能核对。
+      const wanted = text.toWellFormed()
+      this.check(wanted)
       const workspace = await this.workspace(scope)
       const file = await this.locate(workspace, path)
       const found = await info(file)
       if (found && !found.isFile()) throw invalidPath()
-      if (!found && version !== null) return { status: 'conflict', current: null }
-      const saved = await this.save(workspace, file, text,
-        version === null ? { kind: 'createIfAbsent' } : { kind: 'replaceIfVersion', version: FsVersion(version) })
-      if (saved) return { status: 'saved', version: saved }
-      const current = await info(file) ? await this.text(file) : null
-      return { status: 'conflict', current }
+      if (version === null) await this.add(workspace, file, wanted)
+      else {
+        const stale = await this.exclusive([file], () => this.replace(workspace, path, file, wanted, version))
+        if (stale) return stale
+      }
+      // 以磁盘上的正文为准，发布后立即被其他程序改写时也能发现。
+      const current = await this.current(file)
+      return current?.text === wanted ? { status: 'saved', version: current.version } : { status: 'conflict', current }
     })
   }
 
-  private async save(
-    workspace: string, file: string, text: string,
-    expected: { kind: 'createIfAbsent' } | { kind: 'replaceIfVersion'; version: FsVersion },
-  ): Promise<KnowledgeVersion | undefined> {
-    const bytes = new TextEncoder().encode(text)
+  private check(text: string): void {
     const limit = this.limits.maxFileBytes
-    if (bytes.length > limit) throw new RemoteError('knowledge/too-large', '正文超过可保存的大小。', { limit })
+    if (Buffer.byteLength(text) > limit) throw tooLarge(limit)
+    if (text.includes('\0')) throw notText()
+  }
+
+  /** 排他新建文件。名称已被占用时返回 false。 */
+  private async add(workspace: string, file: string, text: string): Promise<boolean> {
     try {
-      const { version } = await this.ctx.fs.writeBytes(
-        await this.ctx.fs.resolve(file), bytes, expected, undefined, { mode: 'workspace-write', workspaceRoot: workspace },
+      await this.ctx.fs.writeBytes(
+        await this.ctx.fs.resolve(file), new TextEncoder().encode(text), { kind: 'createIfAbsent' }, undefined,
+        { mode: 'workspace-write', workspaceRoot: workspace },
       )
-      return brandString<KnowledgeVersion>(version)
+      return true
     } catch (error) {
-      const code = codeOf(error)
-      if (code === 'FS_STALE_VERSION' || code === 'FS_NOT_OBSERVED' || code === 'FS_NOT_FOUND') return undefined
+      if (codeOf(error) === 'FS_NOT_OBSERVED') return false
       throw error
     }
+  }
+
+  /**
+   * 替换正文。其他程序不受写锁约束，因此先移走原文件并核对，再把新文件放到空出的位置，不直接覆盖。
+   * 途中退出时，原文件和新正文都留在「最近删除」。
+   */
+  private async replace(
+    workspace: string, path: string, file: string, text: string, version: KnowledgeVersion,
+  ): Promise<KnowledgeSaved | undefined> {
+    const opened = await this.current(file)
+    if (opened?.version !== version) return { status: 'conflict', current: opened }
+    if (opened.text === text) return undefined
+    const next = await this.slot(workspace, path)
+    let old: Slot | undefined
+    let saved = false
+    try {
+      const { mode } = await stat(file)
+      {
+        await using staged = await open(next.file, 'wx', 0o600)
+        await staged.writeFile(text)
+        await staged.chmod(mode & 0o777)
+        await staged.sync()
+      }
+      old = await this.take(workspace, path, file, true)
+      saved = await matches(old.file, opened.text) && await place(next.file, file)
+      // 其他程序可能早已打开原文件，移走后才写入。此时撤回新正文，让用户选择。
+      if (saved && !await matches(old.file, opened.text)) {
+        saved = false
+        const mine = await this.take(workspace, path, file, true)
+        if (await matches(mine.file, text) || await place(mine.file, file)) await this.discard(workspace, mine.file)
+      }
+    } catch (error) {
+      // 原文件刚被删除时按冲突返回。
+      if (codeOf(error) !== 'ENOENT' || await info(file)) throw error
+    } finally {
+      // 没有保存时放回原文件。原处又有了新文件时，尚未显示过的内容留在「最近删除」。
+      if (old && (saved || await place(old.file, file) || await matches(old.file, opened.text))) await this.discard(workspace, old.file)
+      if (await info(next.file)) await this.discard(workspace, next.file)
+      else await this.prune(workspace, next.file)
+    }
+    return undefined
   }
 
   /** @param scope - 工作区。 @param draft - 名称、位置和正文。 @returns 新建项的路径。 */
@@ -234,6 +392,8 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
       const safe = safeName(stem)
       if (!draft.keepBoth && safe !== stem) throw new RemoteError('knowledge/invalid-name', '名称不可用。', {})
       const name = safe + (extension || (isFile ? '.md' : ''))
+      const text = draft.text ?? ''
+      this.check(text)
       // 根目录在首次新建时创建。
       if (!draft.keepBoth && await info(await this.locate(workspace, `${draft.folder}/${name}`))) throw exists()
       for (;;) {
@@ -241,10 +401,13 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
         const target = await this.locate(workspace, path)
         if (!isFile) {
           await mkdir(dirname(target), { recursive: true })
-          await mkdir(target)
-          return path
-        }
-        if (await this.save(workspace, target, draft.text ?? '', { kind: 'createIfAbsent' })) return path
+          try {
+            await mkdir(target)
+            return path
+          } catch (error) {
+            if (codeOf(error) !== 'EEXIST') throw error
+          }
+        } else if (await this.add(workspace, target, text)) return path
         // 检查之后由其他程序占用了名称。
         if (!draft.keepBoth) throw exists()
       }
@@ -271,9 +434,27 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
       }
       const occupied = await info(to)
       // 不区分大小写的磁盘上，只改大小写时会找到文件自身。
-      if (occupied && !(occupied.ino === source.ino && occupied.dev === source.dev)) throw exists()
+      const itself = occupied?.ino === source.ino && occupied.dev === source.dev && sameName(path, target)
+      if (occupied && !itself) throw exists()
       if (!await info(dirname(to))) throw missing()
-      await rename(from, to)
+      await this.exclusive([from, to], async () => {
+        if (itself) {
+          await rename(from, to)
+          return
+        }
+        let moved = false
+        if (source.isDirectory()) moved = await moveFolder(from, to)
+        else {
+          const taken = await this.take(workspace, path, from, true)
+          try {
+            moved = await place(taken.file, to)
+          } finally {
+            // 两处都被占用时，内容留在「最近删除」。
+            if (moved || await place(taken.file, from)) await this.discard(workspace, taken.file)
+          }
+        }
+        if (!moved) throw exists()
+      })
     })
   }
 
@@ -287,39 +468,53 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
       const source = await info(from)
       if (!source) throw missing()
       if (!source.isFile() && !source.isDirectory()) throw invalidPath()
-      // 每次删除使用独立的时间目录，其下保留原来的相对路径。
-      let deletedAt = Date.now()
-      while (await info(join(workspace, trashFolder, String(deletedAt)))) deletedAt++
-      const deleted = `${trashFolder}/${String(deletedAt)}/${path.slice(directory.length + 1)}`
-      const to = await this.locate(workspace, deleted, true)
-      await mkdir(dirname(to), { recursive: true })
-      await rename(from, to)
-      return { path: deleted, original: path, deletedAt }
+      return (await this.exclusive([from], () => this.take(workspace, path, from, source.isFile()))).record
     })
   }
 
   /** @param scope - 工作区。 @returns 可恢复的项目，最近删除的在前。 */
   @Remote
-  async listDeleted(scope: KnowledgeScope): Promise<readonly KnowledgeDeleted[]> {
-    const workspace = await this.workspace(scope)
-    const root = join(workspace, trashFolder)
-    if (!(await info(join(workspace, directory)))?.isDirectory() || !(await info(root))?.isDirectory()) return []
-    const items: KnowledgeDeleted[] = []
-    for (const stamp of (await readdir(root)).filter(name => /^\d+$/u.test(name))) {
-      let original = ''
-      // 只有一个子文件夹的层级是删除前的上级目录，或只含一项的文件夹，恢复结果相同。
-      for (;;) {
-        const path = join(root, stamp, original)
-        if (!(await info(path))?.isDirectory()) break
-        const children = (await readdir(path)).filter(name => !name.startsWith('.'))
-        if (children.length !== 1) break
-        original += (original && '/') + String(children[0])
+  listDeleted(scope: KnowledgeScope): Promise<readonly KnowledgeDeleted[]> {
+    // 保存和移动会短暂经过「最近删除」，等它们结束再列出。
+    return this.change(async () => {
+      const workspace = await this.workspace(scope)
+      const root = join(workspace, trashFolder)
+      const children = async (path: string): Promise<string[]> =>
+        (await info(path))?.isDirectory() ? (await readdir(path)).filter(name => !name.startsWith('.')) : []
+      if (!(await info(join(workspace, directory)))?.isDirectory()) return []
+      const items: KnowledgeDeleted[] = []
+      for (const name of await children(root)) {
+        const stamp = stampOf(name)
+        if (!stamp) continue
+        let level = ['']
+        for (let depth = 0; depth < stamp.depth && level.length; depth++) {
+          const next: string[] = []
+          for (const folder of level) next.push(...(await children(join(root, name, folder))).map(child => `${folder}/${child}`))
+          level = next
+        }
+        for (const path of level) items.push({ path: `${trashFolder}/${name}${path}`, original: directory + path, deletedAt: stamp.deletedAt })
       }
-      if (original) {
-        items.push({ path: `${trashFolder}/${stamp}/${original}`, original: `${directory}/${original}`, deletedAt: Number(stamp) })
+      return items.sort((a, b) => b.deletedAt - a.deletedAt)
+    })
+  }
+
+  /** 逐级准备恢复所需的上级文件夹。名称已被文件占用时追加序号。 */
+  private async folder(workspace: string, path: string): Promise<string> {
+    let current = directory
+    for (const name of path.split('/').slice(1)) {
+      for (let n = 1; ; n++) {
+        const next = `${current}/${numbered(name, n, false)}`
+        try {
+          await mkdir(join(workspace, next))
+        } catch (error) {
+          if (codeOf(error) !== 'EEXIST') throw error
+          if (!(await info(join(workspace, next)))?.isDirectory()) continue
+        }
+        current = next
+        break
       }
     }
-    return items.sort((a, b) => b.deletedAt - a.deletedAt)
+    return current
   }
 
   /** @param scope - 工作区。 @param path - 删除记录中的路径。 @returns 恢复后的路径。 */
@@ -328,24 +523,22 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
     return this.change(async () => {
       const workspace = await this.workspace(scope)
       const from = await this.locate(workspace, path, true)
+      const [, , name = '', ...parts] = path.split('/')
+      if (stampOf(name)?.depth !== parts.length) throw invalidPath()
       const source = await info(from)
       if (!source) throw missing()
-      const original = [directory, ...path.split('/').slice(3)].join('/')
-      const target = await this.free(workspace, parent(original), base(original), source.isFile())
-      const to = await this.locate(workspace, target)
-      await mkdir(dirname(to), { recursive: true })
-      await rename(from, to)
-      // 清理恢复后留下的空目录。
-      const root = join(workspace, trashFolder)
-      for (let folder = dirname(from); folder !== root; folder = dirname(folder)) {
-        try {
-          await rmdir(folder)
-        } catch (_error) {
-          // 目录中还有其他内容，保留。
-          break
-        }
+      if (!source.isFile() && !source.isDirectory()) throw invalidPath()
+      const isFile = source.isFile()
+      const original = [directory, ...parts].join('/')
+      for (;;) {
+        const folder = await this.folder(workspace, parent(original))
+        const target = await this.free(workspace, folder, base(original), isFile)
+        const to = await this.locate(workspace, target)
+        if (!await this.exclusive([to], () => isFile ? place(from, to) : moveFolder(from, to))) continue
+        if (isFile) await this.discard(workspace, from)
+        else await this.prune(workspace, from)
+        return target
       }
-      return target
     })
   }
 
