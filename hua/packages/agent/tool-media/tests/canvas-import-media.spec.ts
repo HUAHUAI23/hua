@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -10,6 +10,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as kit from '@hua/agent-kit'
 import * as canvasYjs from '@hua/canvas-yjs'
+import { planCut } from '@hua/compose-planner'
 import { ModelKeySchema } from '@hua/contracts'
 import * as db from '@hua/db'
 import { resolveNodeMediaInputs } from '@hua/flows'
@@ -286,6 +287,7 @@ it('updates only an explicit upload and resolves the selected video through the 
   const videoPath = join(workspace, 'render.mp4')
   await sharp({ create: { width: 4, height: 4, channels: 3, background: 'red' } }).png().toFile(join(workspace, imagePath))
   await writeFile(videoPath, Buffer.concat([Buffer.from('\x00\x00\x00\x18ftypmp42'), Buffer.alloc(16 * 1024, 7)]))
+  const initialBytes = await readFile(videoPath)
   expect((await update('initial-video', [{ path: videoPath }])).isError).toBe(false)
   const nodeId = ctx.canvas.read(canvasMeta.id).nodes[0]!.id
   const { created: { videoTarget } } = ctx.canvas.apply(canvasMeta.id, [
@@ -318,6 +320,14 @@ it('updates only an explicit upload and resolves the selected video through the 
   expect(ctx.canvas.redoAgentCall(canvasMeta.id, 'replace-video')).toBe('available')
   expect((await update('select-first', [{ nodeId, version: 1 }])).isError).toBe(false)
   expect(await resolveNodeMediaInputs(ctx, snapshot(), videoTarget)).toEqual(resolvedInputs)
+  const cut = planCut(ctx, { canvasId: canvasMeta.id, scope: { kind: 'canvas', id: canvasMeta.id } })
+  expect(cut.edl.clips).toMatchObject(resolvedInputs.map(({ mediaObjectId }) => ({ mediaId: mediaObjectId })))
+  const exported = await executeModelToolFixture(ctx, {
+    name: 'canvas_export_media', agent, callId: ToolCallId('export-selected-video'),
+    arguments: { directory: 'selected', nodeIds: [nodeId] }, signal: new AbortController().signal,
+  })
+  expect(exported.isError).toBe(false)
+  expect(await readFile(join(workspace, 'selected/01-render.mp4'))).toEqual(initialBytes)
   expect(ctx.canvas.undoAgentCall(canvasMeta.id, 'select-first')).toBe('undone')
   expect(snapshot().nodes.find(n => n.id === nodeId)?.data).toEqual(current)
 })
