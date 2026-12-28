@@ -59,6 +59,8 @@ type ModelMode = 'product' | 'replay'
 interface ReplayOptions {
   /** Use the unpatched product model plugins with the isolated cloud. */
   models?: ModelMode
+  /** Exercise startup actions before the first session is selected. */
+  immediateStartup?: boolean
   prepareHome?: (home: string) => Promise<void>
   llm?: (options: { readonly apiKey: string; readonly defaultReply: string }) => Promise<ReplayLlmServer>
   beforeImage?: () => Promise<void>
@@ -463,8 +465,8 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
       const beforeTimeout = setTimeout(() => { void saveFailureScreenshot(current.page) },
         Math.max(0, startedAt + test.info().timeout - 8_000 - Date.now()))
       try {
-        // 过早导航可能取消默认工作区初始化。回放使用全新目录，主会话选中后才可开始操作。
-        if (options.models !== 'product') {
+        // 常规回放等主会话选中，启动竞态用例直接操作。
+        if (options.models !== 'product' && !options.immediateStartup) {
           await expect.poll(() => current.page.evaluate(() => {
             const saved = localStorage.getItem('dsh.sessions.current')
             return saved === null ? null : JSON.parse(saved)
