@@ -56,7 +56,7 @@ test('工作区隔离，同域画布共用角色，旧资产重启后归属稳�
     await app.page.keyboard.press('ControlOrMeta+o')
     const picker = app.page.getByRole('dialog')
     await picker.getByText('雪原', { exact: true }).click()
-    await picker.getByRole('button', { name: /^(Open|打开)$/u }).click()
+    await picker.getByRole('button', { name: /^(Open|打开) 雪原$/u }).click()
     await expect(button(/^(Choose workspace|选择工作区)$/u)).toHaveText('雪原')
     await role('列车长')
     await write('雪原夜车')

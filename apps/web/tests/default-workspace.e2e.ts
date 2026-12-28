@@ -152,7 +152,7 @@ describe.skipIf(MODE === 'record')('web e2e: default Workspace', () => {
     // A Chinese reader gets the same fixed directory name, so the same occupant conflicts.
     await writeFile(join(parent, 'default-workspace'), 'occupied')
     const chosen = join(scaffold.workspaceCwd, 'chosen')
-    await mkdir(chosen)
+    await mkdir(join(chosen, '.git'), { recursive: true })
     const browser = await chromium.launch()
     try {
       const page = await browser.newPage({ locale: 'zh-CN', timezoneId: 'Asia/Shanghai' })
@@ -173,7 +173,10 @@ describe.skipIf(MODE === 'record')('web e2e: default Workspace', () => {
         await picker.getByRole('button', { name: '编辑路径', exact: true }).click()
         await picker.getByRole('textbox', { name: '编辑路径' }).fill(chosen)
         await page.keyboard.press('Enter')
-        await picker.getByRole('button', { name: '打开', exact: true }).click()
+        await picker.getByText('没有可见的子文件夹，可直接打开', { exact: true }).waitFor()
+        await picker.getByRole('button', { name: '显示隐藏文件', exact: true }).click()
+        await picker.getByRole('button', { name: '.git', exact: true }).waitFor()
+        await picker.getByRole('button', { name: '打开 chosen', exact: true }).click()
         await picker.waitFor({ state: 'hidden' })
         await expect.poll(() => scaffold.ctx.workspaceRegistry.list().length).toBe(1)
         await input.waitFor()

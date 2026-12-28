@@ -1,6 +1,4 @@
 /** Exercise the real canvas, story assets, media store and conversation editor together. */
-import { mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
 import { expect, test } from 'playwright/test'
 import { withApp } from './fixtures.ts'
 import { MOCK_PNG_BASE64 } from './fixtures/three-shot-media.ts'
@@ -71,7 +69,7 @@ test('画布抽屉保留草稿，已有图片可拖入画布，发送的引用�
 })
 
 test('普通会话从「打开画布」创建角色，关闭画布后可从已发引用回到角色详情', async () => {
-  await withApp(async ({ page, home }) => {
+  await withApp(async ({ page }) => {
     const button = (name: string) => page.getByRole('button', { name, exact: true })
     await expect(button('New canvas')).toBeEnabled()
     await button('New session').last().click()
@@ -80,10 +78,8 @@ test('普通会话从「打开画布」创建角色，关闭画布后可从已�
     const choose = button('Choose workspace').filter({ hasText: 'Choose workspace' })
     await expect(input.or(choose).first()).toBeVisible()
     if (!await input.isVisible()) {
-      await mkdir(join(home, 'drafts'))
       await choose.click()
-      await page.getByText('drafts', { exact: true }).click()
-      await button('Open').click()
+      await page.getByRole('menuitem', { name: /^(Default workspace|默认工作区)$/u }).click()
     }
     await input.fill('Describe @char_missing')
     await input.press('Enter')

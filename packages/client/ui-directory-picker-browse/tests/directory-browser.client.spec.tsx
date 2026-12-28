@@ -88,7 +88,9 @@ function listingFor(path?: string): DirectoryBrowserListing {
 
 /** Every label spells its dictionary key, so assertions name the copy they find. */
 const LABELS: DirectoryBrowserLabels = {
-  title: 'browser.title', home: 'browser.home', cancel: 'browser.cancel', open: 'browser.open', editPath: 'browser.editPath',
+  title: 'browser.title', home: 'browser.home', cancel: 'browser.cancel', open: name => `browser.open ${name}`,
+  recent: 'browser.recent', close: 'browser.close', empty: 'browser.empty', hiddenOnly: 'browser.hiddenOnly',
+  editPath: 'browser.editPath',
   loading: 'browser.loading', truncated: 'browser.truncated', showHidden: 'browser.showHidden',
 }
 const CREATE_LABELS: DirectoryBrowserCreate['labels'] = {
@@ -149,6 +151,33 @@ describe('DirectoryBrowser', () => {
     expect(screen.queryByText('.config')).toBeNull()
     expect(screen.getByRole('button', { name: 'browser.home' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: '/' })).toBeNull()
+  })
+
+  it.each([HOME, DOCS])('explains a hidden-only listing at %s until hidden folders are shown', async (path) => {
+    mount({ listDirectory: async (requested) => {
+      const level = listingFor(requested)
+      if (level.path !== path) return level
+      return { ...level, entries: [{ name: '.git', path: `${path}/.git`, hidden: true }] }
+    } })
+    if (path === DOCS) fireEvent.click(await screen.findByRole('button', { name: 'Documents' }))
+    expect(await screen.findByText('browser.hiddenOnly')).toBeTruthy()
+    expect(screen.queryByText('.git')).toBeNull()
+    const toggle = screen.getByRole('button', { name: 'browser.showHidden' })
+    fireEvent.click(toggle)
+    expect(screen.getByRole('button', { name: '.git' })).toBeTruthy()
+    expect(screen.queryByText('browser.hiddenOnly')).toBeNull()
+    fireEvent.click(toggle)
+    expect(screen.getByText('browser.hiddenOnly')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'browser.editPath' }))
+    expect(screen.queryByText('browser.hiddenOnly')).toBeNull()
+  })
+
+  it('shows only the truncation notice when the listed prefix contains only hidden folders', async () => {
+    const level = listingFor(HOME)
+    mount({ listDirectory: async () => ({ ...level, entries: level.entries.filter(entry => entry.hidden), truncated: true }) })
+    await screen.findByText('browser.truncated')
+    expect(screen.queryByText('browser.hiddenOnly')).toBeNull()
+    expect(screen.queryByText('browser.empty')).toBeNull()
   })
 
   it('shows hidden entries when the toggle is on and hides them again on close', async () => {
@@ -660,18 +689,18 @@ describe('DirectoryBrowser', () => {
   it('opens the selection, else the listed level; Cancel closes; busy freezes Open', async () => {
     const b = mount()
     await waitFor(() => { expect(screen.getByRole('listitem')).toBeTruthy() })
-    fireEvent.click(screen.getByRole('button', { name: 'browser.open' }))
+    fireEvent.click(screen.getByRole('button', { name: /^browser\.open/ }))
     expect(b.onOpen).toHaveBeenCalledWith(HOME)
     fireEvent.click(rowButton(screen.getByRole('listitem')))
     await waitFor(() => { expect(columns()).toHaveLength(2) })
-    fireEvent.click(screen.getByRole('button', { name: 'browser.open' }))
+    fireEvent.click(screen.getByRole('button', { name: /^browser\.open/ }))
     expect(b.onOpen).toHaveBeenLastCalledWith(DOCS)
     fireEvent.click(screen.getByRole('button', { name: 'browser.cancel' }))
     expect(b.onClose).toHaveBeenCalled()
 
     const busy = mount({ busy: true })
     await waitFor(() => { expect(busy.listDirectory).toHaveBeenCalled() })
-    expect(screen.getAllByRole<HTMLButtonElement>('button', { name: 'browser.open' }).at(-1)!.disabled).toBe(true)
+    expect(screen.getAllByRole<HTMLButtonElement>('button', { name: /^browser\.open/ }).at(-1)!.disabled).toBe(true)
   })
 
   it('edits the path from the crumb bar: Enter navigates, Escape restores, blank is ignored', async () => {
@@ -885,7 +914,7 @@ describe('DirectoryBrowser', () => {
     expect(within(columns()[0]!).getByText('Documents')).toBeTruthy()
     expect(within(columns()[1]!).getByText('harness')).toBeTruthy()
     expect(screen.getByRole('navigation').textContent).toContain('Documents')
-    const open = screen.getByRole<HTMLButtonElement>('button', { name: 'browser.open' })
+    const open = screen.getByRole<HTMLButtonElement>('button', { name: /^browser\.open/ })
     expect(open.disabled).toBe(false)
     fireEvent.click(open)
     expect(b.onOpen).toHaveBeenCalledWith(DOCS)
@@ -1119,7 +1148,7 @@ describe('DirectoryBrowser', () => {
     // The pick cleared the draft (and with it the dot-reveal), but the
     // selection is exempt from the hidden filter: the anchor row survives.
     expect(screen.queryByLabelText('browser.editPath', { selector: 'input' })).toBeNull()
-    await waitFor(() => { expect(columns()).toHaveLength(2) })
+    expect(await screen.findByText('browser.empty')).toBeTruthy()
     expect(within(columns()[0]!).getByText('.config')).toBeTruthy()
   })
 
@@ -1289,23 +1318,23 @@ describe('DirectoryBrowser', () => {
     await waitFor(() => { expect(screen.getByRole('listitem')).toBeTruthy() })
     expect(screen.queryByRole('button', { name: 'browser.newFolder' })).toBeNull()
     // Everything else still works: the level lists and Open adopts the selection.
-    expect(screen.getByRole('button', { name: 'browser.open' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^browser\.open/ })).toBeTruthy()
   })
 
-  it('scopes Escape to the topmost dialog: the nested create closes first, the browser only after', async () => {
+  it('cancels inline creation on Escape before closing the browser', async () => {
     const b = mount()
     await waitFor(() => { expect(screen.getByRole('listitem')).toBeTruthy() })
     fireEvent.click(screen.getByRole('button', { name: 'browser.newFolder' }))
     expect(screen.getByLabelText('browser.folderName')).toBeTruthy()
     fireEvent.keyDown(document, { key: 'Escape' })
-    // The nested dialog consumed Escape; the browser stays up.
+
     expect(screen.queryByLabelText('browser.folderName')).toBeNull()
     expect(b.onClose).not.toHaveBeenCalled()
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(b.onClose).toHaveBeenCalledOnce()
   })
 
-  it('keeps both dialogs open when Escape lands during an in-flight creation', async () => {
+  it('keeps the form open when Escape lands during an in-flight creation', async () => {
     let resolve!: (path: string) => void
     const createDirectory = vi.fn(() => new Promise<string>((settle) => { resolve = settle }))
     const b = mount({ createDirectory })
@@ -1314,8 +1343,6 @@ describe('DirectoryBrowser', () => {
     fireEvent.change(screen.getByLabelText('browser.folderName'), { target: { value: 'pending' } })
     fireEvent.click(screen.getByRole('button', { name: 'browser.create' }))
     fireEvent.keyDown(document, { key: 'Escape' })
-    // The in-flight fence holds the nested dialog, and the browser must not
-    // fall out from under it either.
     expect(screen.getByLabelText('browser.folderName')).toBeTruthy()
     expect(b.onClose).not.toHaveBeenCalled()
     await act(async () => { resolve(`${HOME}/pending`) })
@@ -1385,10 +1412,10 @@ describe('DirectoryBrowser', () => {
     fireEvent.click(screen.getByRole('button', { name: 'browser.editPath' }))
     // targetPath still names the previous listing; committing actions must
     // not act on it while a different path is displayed in the header.
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'browser.open' }).disabled).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /^browser\.open/ }).disabled).toBe(true)
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'browser.newFolder' }).disabled).toBe(true)
     fireEvent.keyDown(screen.getByLabelText('browser.editPath'), { key: 'Escape' })
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'browser.open' }).disabled).toBe(false)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /^browser\.open/ }).disabled).toBe(false)
   })
 
   it('ignores Enter while an IME composition is active in either input', async () => {
@@ -1546,16 +1573,13 @@ describe('DirectoryBrowser', () => {
     expect(b.onClose).not.toHaveBeenCalled()
   })
 
-  it('makes every parent control inert while the nested create dialog is open', async () => {
+  it('makes navigation inert during inline creation', async () => {
     mount()
     await waitFor(() => { expect(screen.getByRole('listitem')).toBeTruthy() })
     fireEvent.click(screen.getByRole('button', { name: 'browser.newFolder' }))
-    // Modal traps no focus: Shift-Tab/AT reach the parent, so closing,
-    // adopting, and retargeting must all disable underneath the child. Both
-    // dialogs carry a cancel: the parent's disables, the child's stays live.
-    const cancels = screen.getAllByRole<HTMLButtonElement>('button', { name: 'browser.cancel' })
-    expect(cancels.map(button => button.disabled).sort()).toEqual([false, true])
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'browser.open' }).disabled).toBe(true)
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect(document.activeElement).toBe(screen.getByLabelText('browser.folderName'))
+    expect(screen.queryByRole('button', { name: /^browser\.open/ })).toBeNull()
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'browser.editPath' }).disabled).toBe(true)
     for (const row of screen.getAllByRole('listitem')) {
       expect(rowButton(row).disabled).toBe(true)
@@ -1591,7 +1615,7 @@ describe('DirectoryBrowser', () => {
     await waitFor(() => { expect(screen.getByRole('listitem')).toBeTruthy() })
     const listCallsBefore = b.listDirectory.mock.calls.length
     // The stale settlement must not relist the old target or reopen the
-    // nested dialog's state inside the fresh flow.
+    // inline form's state inside the fresh flow.
     await act(async () => { settleCreate(`${HOME}/slow`) })
     expect(b.listDirectory.mock.calls.length).toBe(listCallsBefore)
     expect(screen.queryByLabelText('browser.folderName')).toBeNull()
@@ -1609,13 +1633,13 @@ describe('DirectoryBrowser', () => {
     await waitFor(() => { expect(b.createDirectory).toHaveBeenCalledWith(HOME, 'project ') })
   })
 
-  it('creates a folder through the nested dialog and lands with it selected', async () => {
+  it('creates a folder through the inline form and lands with it selected', async () => {
     const b = mount()
     await waitFor(() => { expect(screen.getByRole('listitem')).toBeTruthy() })
     fireEvent.click(rowButton(screen.getByRole('listitem')))
     await waitFor(() => { expect(columns()).toHaveLength(2) })
     fireEvent.click(screen.getByRole('button', { name: 'browser.newFolder' }))
-    // The nested dialog names the create target (the selected folder).
+    // The inline form names the create target (the selected folder).
     expect(screen.getByText('browser.createIn:Documents')).toBeTruthy()
     // The created folder becomes listable (like the real backend after mkdir).
     b.listDirectory.mockImplementation(async (path?: string) => {
@@ -1637,6 +1661,8 @@ describe('DirectoryBrowser', () => {
     fireEvent.change(input, { target: { value: 'fresh' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => { expect(b.createDirectory).toHaveBeenCalledWith(DOCS, 'fresh') })
+    expect(await screen.findByText('browser.empty')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'browser.open fresh' })).toBeTruthy()
     // The create target became the level and the new folder its selection.
     await waitFor(() => {
       expect(within(screen.getByRole('navigation')).getByRole('button', { name: 'Documents' })).toBeTruthy()
@@ -1646,7 +1672,7 @@ describe('DirectoryBrowser', () => {
     })
   })
 
-  it('keeps the nested dialog open on a creation failure and cancels cleanly', async () => {
+  it('keeps the inline form open on a creation failure and cancels cleanly', async () => {
     const b = mount()
     await waitFor(() => { expect(screen.getByRole('listitem')).toBeTruthy() })
     b.createDirectory.mockRejectedValueOnce(
@@ -1664,14 +1690,12 @@ describe('DirectoryBrowser', () => {
     fireEvent.keyDown(screen.getByLabelText('browser.folderName'), { key: 'Escape' })
     await waitFor(() => { expect(screen.queryByLabelText('browser.folderName')).toBeNull() })
 
-    // The nested Cancel button and the nested mask both close only the child dialog.
+    // The Cancel button and the mask both close only the form.
     fireEvent.click(screen.getByRole('button', { name: 'browser.newFolder' }))
-    const nested = screen.getByRole('dialog', { name: 'browser.newFolder' })
-    fireEvent.click(within(nested).getByRole('button', { name: 'browser.cancel' }))
+    fireEvent.click(screen.getByRole('button', { name: 'browser.cancel' }))
     await waitFor(() => { expect(screen.queryByLabelText('browser.folderName')).toBeNull() })
     fireEvent.click(screen.getByRole('button', { name: 'browser.newFolder' }))
-    const masks = document.querySelectorAll('[aria-hidden="true"]')
-    fireEvent.click(masks[masks.length - 1]!)
+    fireEvent.click(screen.getByRole('dialog').previousElementSibling!)
     await waitFor(() => { expect(screen.queryByLabelText('browser.folderName')).toBeNull() })
     expect(screen.getByRole('dialog', { name: 'browser.title' })).toBeTruthy()
   })
@@ -1766,7 +1790,7 @@ describe('DirectoryBrowser', () => {
     expect(screen.getByText('browser.createIn:/srv/data')).toBeTruthy()
   })
 
-  it('refuses to close the nested dialog while the creation is in flight', async () => {
+  it('refuses to close the inline form while the creation is in flight', async () => {
     const b = mount()
     await waitFor(() => { expect(screen.getByRole('listitem')).toBeTruthy() })
     let settleCreate!: (path: string) => void
@@ -1777,8 +1801,7 @@ describe('DirectoryBrowser', () => {
     fireEvent.keyDown(input, { key: 'Enter' })
     // Escape and the mask are both inert while creating.
     fireEvent.keyDown(screen.getByLabelText('browser.folderName'), { key: 'Escape' })
-    const masks = document.querySelectorAll('[aria-hidden="true"]')
-    fireEvent.click(masks[masks.length - 1]!)
+    fireEvent.click(screen.getByRole('dialog').previousElementSibling!)
     expect(screen.getByLabelText('browser.folderName')).toBeTruthy()
     settleCreate(`${HOME}/slow`)
     await waitFor(() => { expect(screen.queryByLabelText('browser.folderName')).toBeNull() })

@@ -3,6 +3,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { PromptModulesSettingsSection, createPriceFocus, zh, type ModelsSettingsLocaleKey, type PromptFocus } from '../src/client/index.ts'
+import { PromptShortcut } from '../src/client/PromptModulesSettingsSection.tsx'
 import { storyboardFixture } from './prompt-fixture.client.ts'
 
 afterEach(cleanup)
@@ -30,6 +31,22 @@ it('edits the built-in storyboard and sends the saved text through a real storyb
   await screen.findByText(text => text.includes(custom))
 
   expect(await runStoryboard()).toContain(custom)
+})
+
+it('replaces the shortcut library with the editor and creation form, returning to one dialog', async () => {
+  const { actions } = await storyboardFixture()
+  const focus = createPriceFocus<PromptFocus>()
+  focus.request({ ability: 'storyboard', locale: 'zh-Hans' })
+  render(<PromptShortcut actions={actions} t={t} locale="zh-Hans" focus={focus} />)
+  await screen.findAllByLabelText(/^模块正文/)
+  expect(screen.getAllByRole('dialog')).toHaveLength(1)
+  fireEvent.click(screen.getByLabelText(zh.kitClose))
+  fireEvent.click((await screen.findAllByRole('button', { name: zh.packCreate }))[0]!)
+  expect(screen.getByRole('dialog').getAttribute('aria-label')).toBe(zh.packCreate)
+  fireEvent.click(screen.getByLabelText(zh.kitClose))
+  expect(screen.getByRole('dialog').getAttribute('aria-label')).toBe(zh.promptsNav)
+  fireEvent.click(screen.getByLabelText(zh.kitClose))
+  expect(screen.queryByRole('dialog')).toBeNull()
 })
 
 it('opens a capability directly, preserves the draft on failure and restores defaults without deleting the copy', async () => {

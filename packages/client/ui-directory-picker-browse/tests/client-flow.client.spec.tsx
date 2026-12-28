@@ -2,6 +2,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { DirectoryListing } from '@deepseek-ai/dsh-api-remotes/client'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
@@ -21,6 +22,16 @@ const FACTORY = 'factory:directory.browser.web'
 const DIALOG_FACTORY = 'factory:directory.browser.dialog'
 
 const HOME = '/home/u'
+const history: Pick<GlobalStandardProps, 'useWorkspaces' | 'useSessions'> = {
+  useWorkspaces: select => select({
+    items: [1, 3, 5, 2, 4].map(day => ({
+      workspaceId: String(day) as never, path: `/projects/${day}`, title: '', sessionIds: [],
+      createdAt: `2026-01-0${day}`, updatedAt: `2026-01-0${day}`,
+    })),
+    archivedSessionIds: [], pinnedSessionIds: [], state: 'idle', phase: 'ready', error: null,
+  }),
+  useSessions: select => select({ ids: [], byId: {}, phase: 'ready', projectionsBySession: {} }),
+}
 const homeListing: DirectoryListing = {
   path: HOME,
   home: HOME,
@@ -155,6 +166,7 @@ describe('directory-picker-browse client half', () => {
     const t = (key: string, params?: Record<string, unknown>): string => (params === undefined ? key : `${key}:${String(params.name)}`)
     render(
       <BrowseDirectoryFlow
+        {...history}
         {...props}
         listDirectory={listDirectory}
         createDirectory={vi.fn(async () => '')}
@@ -164,20 +176,33 @@ describe('directory-picker-browse client half', () => {
     // The dialog opened at home; its confirm (browser.open) adopts the listed level.
     const openButton = screen.getByRole<HTMLButtonElement>('button', { name: 'browser.open' })
     await waitFor(() => { expect(openButton.disabled).toBe(false) })
-    // The namespace's copy reaches the dialog, including the templated line of the create dialog.
+    expect(openButton.textContent).toBe('browser.openTarget:browser.home')
     fireEvent.click(screen.getByRole('button', { name: 'browser.newFolder' }))
     expect(screen.getByText('browser.createIn:browser.home')).toBeTruthy()
     fireEvent.click(screen.getAllByRole('button', { name: 'browser.cancel' }).at(-1)!)
-    fireEvent.click(openButton)
+    fireEvent.click(screen.getByRole('button', { name: 'browser.openTarget:browser.home' }))
     expect(props.onPicked).toHaveBeenCalledWith(HOME)
     fireEvent.click(screen.getByRole('button', { name: 'browser.cancel' }))
     expect(props.onCancel).toHaveBeenCalled()
     expect(props.onError).not.toHaveBeenCalled()
   })
 
+  it('lists recent workspace paths newest first and browses a pick before adoption', async () => {
+    const props = owner()
+    const listDirectory = vi.fn(async (): Promise<DirectoryListing> => homeListing)
+    render(<BrowseDirectoryFlow {...props} {...history} listDirectory={listDirectory} createDirectory={vi.fn()} t={echoT} />)
+    const recent = screen.getByRole('group', { name: 'browser.recent' })
+    const buttons = recent.querySelectorAll('button')
+    expect(Array.from(buttons, button => button.title)).toEqual(['/projects/5', '/projects/4', '/projects/3', '/projects/2'])
+    fireEvent.click(buttons[0]!)
+    await waitFor(() => { expect(listDirectory).toHaveBeenCalledWith('/projects/5', expect.any(AbortSignal)) })
+    expect(props.onPicked).not.toHaveBeenCalled()
+  })
+
   it('renders nothing while the flow is closed', () => {
     const view = render(
       <BrowseDirectoryFlow
+        {...history}
         {...owner({ open: false })}
         listDirectory={vi.fn(async () => homeListing)}
         createDirectory={vi.fn(async () => '')}

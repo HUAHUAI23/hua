@@ -2483,7 +2483,7 @@ export function Surface({
       </CanvasEdgeProvider>
     </CanvasNodeProvider>}
     {closeSettings && <CanvasSettings preferences={preferences} models={resolvedModels ?? []}
-      prompts={renderSlot?.('hua.canvas.prompts', {})} onClose={closeSettings} t={t} />}
+      {...(renderSlot && { renderSlot })} onClose={closeSettings} t={t} />}
     {addMenu && <div ref={menuRef} className={`${css.contextMenu} ${css.addMenu}`} role="menu" aria-label={t('newNode')}
       data-canvas-add-menu="true" onKeyDown={moveAddMenuFocus}
       style={{ left: addMenu.left, top: addMenu.top, transform: addMenu.above ? 'translateY(-100%)' : undefined, width: addMenu.width, maxHeight: addMenu.maxHeight }}>

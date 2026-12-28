@@ -116,9 +116,12 @@ async function browse(name: string): Promise<void> {
   await screen.findByRole('dialog', { name: copy('browser.title') })
 }
 
-/** The dialog's bottom-row button. */
-function dialogButton(name: string): HTMLElement {
-  return screen.getByRole('button', { name })
+/** The target label changes before the child listing enables confirmation. */
+async function confirmDirectory(name: string): Promise<void> {
+  const label = fill(copy('browser.openTarget'), { name })
+  const button = await screen.findByRole<HTMLButtonElement>('button', { name: label })
+  await waitFor(() => { expect(button.disabled).toBe(false) })
+  fireEvent.click(button)
 }
 
 it('shows nothing while the Host has not described the Session, and nothing once it cannot', () => {
@@ -172,8 +175,7 @@ it('commits the confirmed directory to the chosen host and closes the browser', 
   const { select } = renderOption()
   await browse('Build host')
   fireEvent.click(await screen.findByText('alpha'))
-  await waitFor(() => { expect(dialogButton(copy('browser.open'))).toBeTruthy() })
-  fireEvent.click(dialogButton(copy('browser.open')))
+  await confirmDirectory('alpha')
   await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
   expect(select).toHaveBeenCalledWith('build', '/srv/app/alpha')
 })
@@ -184,7 +186,7 @@ it('keeps the previous selection when the browser is cancelled', async () => {
     state: { ...STATE, selection: { host: 'build', cwd: '/srv/app' } },
   })
   await browse('Build host')
-  fireEvent.click(dialogButton(copy('browser.cancel')))
+  fireEvent.click(screen.getByRole('button', { name: copy('browser.cancel') }))
   await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
   expect(select).not.toHaveBeenCalled()
   // The chip still names the committed selection.
@@ -194,7 +196,7 @@ it('keeps the previous selection when the browser is cancelled', async () => {
 it('pins the reason a refused selection stays where it was', async () => {
   const { select } = renderOption(undefined, { select: async () => ({ ok: false, error: refused('build') }) })
   await browse('Build host')
-  fireEvent.click(dialogButton(copy('browser.open')))
+  await confirmDirectory('app')
   expect(await screen.findByRole('status')).toBeTruthy()
   expect(screen.getByRole('status').textContent).toBe(fill(en.refusedUse, { host: 'Build host' }))
   expect(select).toHaveBeenCalledOnce()
@@ -203,12 +205,12 @@ it('pins the reason a refused selection stays where it was', async () => {
 it('pins an unreachable host and an unclassified failure of the selection', async () => {
   renderOption(undefined, { select: async () => ({ ok: false, error: unreachable('build') }) })
   await browse('Build host')
-  fireEvent.click(dialogButton(copy('browser.open')))
+  await confirmDirectory('app')
   await waitFor(() => { expect(screen.getByRole('status').textContent).toBe(fill(en.unreachable, { host: 'Build host' })) })
   cleanup()
   renderOption(undefined, { select: async () => ({ ok: false, error: unclassified() }) })
   await browse('Build host')
-  fireEvent.click(dialogButton(copy('browser.open')))
+  await confirmDirectory('app')
   await waitFor(() => {
     expect(screen.getByRole('status').textContent).toBe(fill(en.switchFailed, { host: 'Build host', message: 'unknown host "build"' }))
   })
