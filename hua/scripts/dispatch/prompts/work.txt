@@ -6,6 +6,7 @@
 5. 不做范围外的事，不进入其他槽位，不合并自己的 PR。
 控制读取量：先用 grep 定位，再按行段读；不要一次输出多个完整文件，单条命令输出尽量在 200 行内。测试、构建输出写入文件，只看失败部分和结尾。已读过的内容不重复读。
 推送前对改动的 TypeScript 文件运行 pnpm exec oxlint --type-aware <文件…>，有错误先改好再推送。
+改动 CSS 时，推送前先运行 pnpm exec vitest run packages/client/ui-theme/tests/ --maxWorkers 2，按报错改好颜色、圆角、边框和悬停写法。
 改动 hua 包的接口、事件或依赖时，以及变基后，运行 pnpm run gen-doc-graphs 并提交生成的 docs 变化。
 新增或改名界面可调用的 Host 方法、助手工具时，在 hua/docs/modules/AGT-CAP.md 登记，并运行 node hua/scripts/verify-agent-capabilities.ts。只增改自己的行，不改文中的合计数字和估算，变基遇到这些数字冲突时直接取 main 的版本。改动客户端插槽时运行 pnpm run gen-client-catalog 并提交结果。
 不要在本机跑全仓检查（全仓 build:check、pnpm run lint、pnpm run test、test:coverage）：共享机内存有限、多个会话并发，全仓结果以 PR 的 CI 为准。CI 排队或运行器不足不算阻塞，不加 b0，推送后正常结束会话。
