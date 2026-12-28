@@ -6104,6 +6104,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'path', description: 'Existing directory path in a fully qualified spelling.' }],
         returns: 'the workspace owning the canonical path, when one exists.',
       },
+      {
+        signature: 'async missingDirectories(path?: string): Promise<WorkspaceId[]>',
+        description: 'Check current folder availability without modifying any registration.',
+        parameters: [{ name: 'path', description: 'Optional directory being added. Only likely matches are returned when supplied.' }],
+        returns: 'Missing registrations, without changing their ownership.',
+      },
+      {
+        signature: 'relocate(id: WorkspaceId, path: string): Promise<Workspace>',
+        description: 'Rebind a missing directory without changing the workspace or its attached Session ids.',
+        parameters: [{ name: 'id', description: 'Registration explicitly selected by the owner.' }, { name: 'path', description: 'Existing replacement directory.' }],
+        returns: 'The updated registration. Occupied paths and different local directories reject.',
+      },
     ],
   },
   {
@@ -7246,6 +7258,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'Coordinate directory validation and publication with a resource operation on the directory, such as a checkout being removed.',
     description: 'Coordinate directory validation and publication with a resource operation on the directory, such as a checkout being removed. A listener that must wait awaits that operation, then calls `next()`; every other listener calls `next()` at once. A rejection fails this access and leaves the recorded directory unchanged; it is not a fallback.',
     parameters: [{ name: 'request', description: 'owner, requested path (null validates the current directory), and the access\'s cancellation.' }, { name: 'next', description: 'perform validation and commit.' }],
+  },
+  {
+    name: 'workspace/before-relocate',
+    mode: 'parallel',
+    signature: '\'workspace/before-relocate\'(path: string): void',
+    summary: 'Give directory-backed services a chance to reserve the old association and reject a conflict.',
+    description: 'Give directory-backed services a chance to reserve the old association and reject a conflict.',
+    parameters: [{ name: 'path', description: 'Canonical target of the pending relocation.' }],
   },
   {
     name: 'workspace/session-activity',
@@ -13573,7 +13593,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Workspace',
-    declaration: 'export interface Workspace {\n    readonly id: WorkspaceId;\n    readonly path: string;\n    readonly title: string;\n    readonly createdAt: string;\n    readonly updatedAt: string;\n    readonly sessionIds: readonly SessionId[];\n    getSessionHeaders(): readonly SessionHeader[];\n    setTitle(title: string): Promise<void>;\n    attachSession(sessionId: SessionId): Promise<void>;\n    insertSessionBefore(sessionId: SessionId, beforeSessionId?: SessionId): Promise<void>;\n    detachSession(sessionId: SessionId): Promise<void>;\n    status(): Promise<\'ok\' | \'missing-dir\'>;\n}',
+    declaration: 'export interface Workspace {\n    readonly id: WorkspaceId;\n    readonly path: string;\n    readonly previousPaths?: readonly string[] | undefined;\n    readonly title: string;\n    readonly createdAt: string;\n    readonly updatedAt: string;\n    readonly sessionIds: readonly SessionId[];\n    getSessionHeaders(): readonly SessionHeader[];\n    setTitle(title: string): Promise<void>;\n    attachSession(sessionId: SessionId): Promise<void>;\n    insertSessionBefore(sessionId: SessionId, beforeSessionId?: SessionId): Promise<void>;\n    detachSession(sessionId: SessionId): Promise<void>;\n    status(): Promise<\'ok\' | \'missing-dir\'>;\n}',
   },
   {
     name: 'WorkspaceArchiveAllSessionsRequest',

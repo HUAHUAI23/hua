@@ -30,6 +30,13 @@ export { workspaceDomainState, workspaceRecord, workspaceDomainSpec } from './sp
 export type { WorkspaceDomainState, WorkspaceRecord } from './spec.ts'
 export { realpathNormalize } from './paths.ts'
 
+/** The filesystem id survives a rename without storing any marker in the user's directory. */
+async function directoryKey(path: string): Promise<string | undefined> {
+  const info = await stat(path, { bigint: true })
+  if (!info.isDirectory()) throw new Error('Workspace path must name a directory')
+  return info.ino === 0n ? undefined : [info.dev, info.ino, info.birthtimeNs].join(':')
+}
+
 /** Identifies one workspace record (see `src/types.ts` for the brand rationale). */
 export type WorkspaceId = WorkspaceIdBrand
 
@@ -143,6 +150,12 @@ declare module '@deepseek-ai/cordis' {
   }
 
   interface Events {
+    /**
+     * Give directory-backed services a chance to reserve the old association and reject a conflict.
+     * @mode parallel
+     * @param path - Canonical target of the pending relocation.
+     */
+    'workspace/before-relocate'(path: string): void
     /**
      * Ask the composed providers what still runs for a session before it is
      * archived. A listener prepends its own {@link SessionActivity} entries to
@@ -272,7 +285,11 @@ export class WorkspaceRegistry extends Service {
 
   private readonly host: WorkspaceEntityHost = {
     table: () => this.requireTable(),
-    candidateMatches: (id, path) => this.sessionPaths.get(id) === path || this.missingSessionPaths.has(id),
+    candidateMatches: (id, record) => {
+      const path = this.sessionPaths.get(id)
+      return path === undefined ? this.missingSessionPaths.has(id)
+        : path === record.path || record.previousPaths?.includes(path) === true
+    },
     readSessionHeader: id => this.readSessionHeader(id),
     sessionHeader: (id) => {
       const header = this.headers.get(id)
@@ -318,6 +335,11 @@ export class WorkspaceRegistry extends Service {
 
     await this.indexLiveSessions()
     this.validateStoredState(this.requireState())
+    await Promise.all([...this.table.entries()].map(([id, record]) => this.indexLimit(async () => {
+      if (record.directoryKey !== undefined) return
+      const key = await directoryKey(record.path).catch(() => undefined)
+      if (key) await this.requireTable().update(id, current => ({ ...current, directoryKey: key }))
+    })))
     this.rebuildEntities()
     this.reportFilteredCandidates()
   }
@@ -668,6 +690,46 @@ export class WorkspaceRegistry extends Service {
     return undefined
   }
 
+  /**
+   * Check current folder availability without modifying any registration.
+   * @param path - Optional directory being added. Only likely matches are returned when supplied.
+   * @returns Missing registrations, without changing their ownership.
+   */
+  async missingDirectories(path?: string): Promise<WorkspaceId[]> {
+    const target = path === undefined ? undefined : await realpathNormalize(path)
+    const key = target === undefined ? undefined : await directoryKey(target)
+    const missing = await Promise.all(this.list().map(workspace => this.indexLimit(async () => {
+      const saved = this.requireTable().get(workspace.id)?.directoryKey
+      if (target !== undefined && !(key && saved === key)
+        && defaultWorkspaceTitle(target) !== defaultWorkspaceTitle(workspace.path)) return undefined
+      return await workspace.status() === 'missing-dir' ? workspace.id : undefined
+    })))
+    return missing.filter(id => id !== undefined)
+  }
+
+  /**
+   * Rebind a missing directory without changing the workspace or its attached Session ids.
+   * @param id - Registration explicitly selected by the owner.
+   * @param path - Existing replacement directory.
+   * @returns The updated registration. Occupied paths and different local directories reject.
+   */
+  relocate(id: WorkspaceId, path: string): Promise<Workspace> {
+    return this.enqueueOperation(async () => {
+      const entity = this.entities.get(id)
+      if (!entity || await entity.status() !== 'missing-dir') throw new Error('Workspace is not missing')
+      const target = await realpathNormalize(path)
+      if (this.list().some(item => item.path === target)) throw new Error('Directory is already registered')
+      const key = await directoryKey(target)
+      const saved = this.requireTable().get(id)?.directoryKey
+      if (saved && saved !== key && (!key || key.split(':')[0] === saved.split(':')[0])) {
+        throw new Error('Selected folder does not match the missing workspace')
+      }
+      await this.ctx.parallel('workspace/before-relocate', target)
+      await entity.relocate(target, key)
+      return entity
+    })
+  }
+
   private async createCanonical(canonical: string, title?: string, initialSessions?: SessionId[]): Promise<WorkspaceEntity> {
     for (const entity of this.entities.values()) {
       if (entity.path === canonical) return entity
@@ -680,6 +742,7 @@ export class WorkspaceRegistry extends Service {
     const now = new Date().toISOString()
     const record: WorkspaceRecord = {
       path: canonical,
+      directoryKey: await directoryKey(canonical),
       title: workspaceName,
       sessionIds: initialSessions ?? [],
       createdAt: now,
@@ -1010,7 +1073,7 @@ export class WorkspaceRegistry extends Service {
     for (const entity of this.entities.values()) {
       const record = this.requireTable().get(entity.id) as WorkspaceRecord
       for (const sessionId of record.sessionIds) {
-        if (this.host.candidateMatches(sessionId, record.path)) continue
+        if (this.host.candidateMatches(sessionId, record)) continue
         const path = this.sessionPaths.get(sessionId)
         const reason = this.invalidSessionPaths.get(sessionId)
           ?? (this.headers.has(sessionId)

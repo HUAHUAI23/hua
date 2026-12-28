@@ -125,6 +125,18 @@ export class SessionController extends TypertRemoteService {
     ctx.typert.resources.register('session', { resolve: resolveSessionResource })
     this.agents = new ApiSessionAgentController(ctx)
     this.agents.initialize()
+    ctx.inject(['workingDirectory'], (scope) => {
+      scope.on('agent/pre-step', async ({ agent, signal }, next) => {
+        const working = scope.workingDirectory
+        if (!working.environment(agent.session)) {
+          const current = working.get(agent.session)
+          const owner = scope.workspaceRegistry.list().find(item =>
+            item.previousPaths?.includes(current) && item.sessionIds.includes(agent.session.id))
+          if (owner && current !== owner.path) await working.set(agent, owner.path, signal)
+        }
+        return next()
+      })
+    })
     this.commands = new SessionCommandController(ctx, this.agents, process.cwd())
     ctx.effect(() => ctx.fileUploads.registerAgentResolver(async (sessionId) => {
       const result = await this.agents.resolveAgent(sessionId)

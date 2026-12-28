@@ -1,7 +1,7 @@
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { z } from 'zod'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, relative } from 'node:path'
 import { scheduler } from 'node:timers/promises'
@@ -400,6 +400,32 @@ describe('WorkspaceRegistry create and lookup', () => {
     expect(storedState(pool).workspaceIds).toEqual([second.id, first.id])
     expect(await registry.resolveByPath(alias)).toBe(first)
     expect(await registry.resolveByPath(await makeDir('unowned'))).toBeUndefined()
+  })
+
+  it('keeps the account through a rename, a move and a restart even if the original path is reused', async () => {
+    const dir = await makeDir('source')
+    const sessions = [header('draft', dir)]
+    const first = await harness()
+    first.setSessions(sessions)
+    const workspace = await first.registry.create(dir)
+    await workspace.attachSession(brandString<SessionId>('draft'))
+    const renamed = join(base, 'renamed')
+    await rename(dir, renamed)
+    expect(await first.registry.missingDirectories(renamed)).toEqual([workspace.id])
+    const wrong = await makeDir('wrong')
+    await expect(first.registry.relocate(workspace.id, wrong)).rejects.toThrow(/does not match/)
+    expect(workspace.path).toBe(dir)
+    await first.registry.relocate(workspace.id, renamed)
+    expect(workspace.sessionIds).toEqual(['draft'])
+    const moved = join(wrong, 'renamed')
+    await rename(renamed, moved)
+    const results = await Promise.allSettled([first.registry.relocate(workspace.id, moved), first.registry.relocate(workspace.id, moved)])
+    expect(results.map(result => result.status)).toEqual(['fulfilled', 'rejected'])
+    await first.ctx.fiber.dispose()
+    await mkdir(dir)
+    const again = await harness({ pool: first.pool, sessions })
+    expect(again.registry.get(workspace.id)).toMatchObject({ path: moved, sessionIds: ['draft'] })
+    expect(await again.registry.missingDirectories()).toEqual([])
   })
 
   it('serializes concurrent same-path creates into one entity', async () => {

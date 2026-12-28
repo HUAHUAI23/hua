@@ -71,11 +71,13 @@ export interface Workspace {
   readonly id: WorkspaceId
 
   /**
-   * Canonical directory path: the `fs.realpath` of the path given at create
-   * time (trailing slashes, `..`, and symlinks all resolved). Never rewritten
-   * afterwards, even when the directory disappears (see {@link status}).
+   * Canonical directory path, changed only by explicit relocation of a missing folder.
+   * Already attached Sessions keep their immutable original header cwd.
    */
   readonly path: string
+
+  /** Original roots of attached Sessions after explicit relocation. */
+  readonly previousPaths?: readonly string[] | undefined
 
   /** Display title. Defaults to the final path segment, or a filesystem root's own spelling; duplicates are allowed. */
   readonly title: string

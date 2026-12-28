@@ -43,10 +43,10 @@ export interface WorkspaceEntityHost {
    * Validate an already-accounted session, preserving ownership when its fully
    * qualified cwd cannot resolve because a path component is missing.
    * @param id - Session already present in this workspace's candidate account.
-   * @param path - Workspace's stored canonical directory.
+   * @param record - Current and former directories of this account.
    * @returns whether the candidate remains a member.
    */
-  candidateMatches(id: SessionId, path: string): boolean
+  candidateMatches(id: SessionId, record: WorkspaceRecord): boolean
 
   /**
    * Read one stored session header for attach validation.
@@ -91,6 +91,10 @@ export class WorkspaceEntity implements Workspace {
     this.record = record
   }
 
+  get previousPaths(): readonly string[] | undefined {
+    return this.record.previousPaths
+  }
+
   get path(): string {
     return this.record.path
   }
@@ -108,7 +112,7 @@ export class WorkspaceEntity implements Workspace {
   }
 
   get sessionIds(): readonly SessionId[] {
-    return this.record.sessionIds.filter(id => this.host.candidateMatches(id, this.record.path))
+    return this.record.sessionIds.filter(id => this.host.candidateMatches(id, this.record))
   }
 
   /** Reads the registry's startup and attach-time header index without persistence I/O. */
@@ -116,15 +120,19 @@ export class WorkspaceEntity implements Workspace {
     return this.sessionIds.map(id => this.host.sessionHeader(id))
   }
 
+  /** Called under the registry write queue after directory and ownership checks. */
+  async relocate(path: string, directoryKey: string | undefined): Promise<void> {
+    await this.mutate(record => ({
+      ...record, path, directoryKey, previousPaths: [...new Set([...(record.previousPaths ?? []), record.path])],
+    }))
+  }
+
   async setTitle(title: string): Promise<void> {
     await this.mutate(record => ({ ...record, title }))
   }
 
   async attachSession(sessionId: SessionId): Promise<void> {
-    // Validation is skipped when the settled snapshot already accounts the
-    // id: the cwd fact was checked when it first attached and both inputs
-    // (stored header cwd, workspace path) are immutable. Membership itself is
-    // decided on the write chain inside `mutate`, never on this snapshot.
+    // Only existing members may retain a cwd from before relocation.
     if (!this.record.sessionIds.includes(sessionId)) {
       const header = await this.host.readSessionHeader(sessionId)
       if (header.cwd === undefined) {
@@ -219,7 +227,7 @@ export class WorkspaceEntity implements Workspace {
       next = await this.host.table().update(this.id, (current) => {
         const changed = fn(current)
         const sessionIds = changed.sessionIds.filter(
-          id => this.host.candidateMatches(id, changed.path),
+          id => this.host.candidateMatches(id, changed),
         )
         if (changed === current && sessionIds.length === current.sessionIds.length) {
           throw unchangedSentinel

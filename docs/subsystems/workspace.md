@@ -742,6 +742,21 @@ unpinSession(sessionId: SessionId): Promise<void>
  * @returns the workspace owning the canonical path, when one exists.
  */
 async resolveByPath(path: string): Promise<Workspace | undefined>
+
+/**
+ * Check current folder availability without modifying any registration.
+ * @param path - Optional directory being added. Only likely matches are returned when supplied.
+ * @returns Missing registrations, without changing their ownership.
+ */
+async missingDirectories(path?: string): Promise<WorkspaceId[]>
+
+/**
+ * Rebind a missing directory without changing the workspace or its attached Session ids.
+ * @param id - Registration explicitly selected by the owner.
+ * @param path - Existing replacement directory.
+ * @returns The updated registration. Occupied paths and different local directories reject.
+ */
+relocate(id: WorkspaceId, path: string): Promise<Workspace>
 ```
 
 Types: [SessionId](core.md)
@@ -751,6 +766,23 @@ Source: [`packages/workspace/workspace/src/index.ts`](../../packages/workspace/w
 <a id="workspace-events"></a>
 
 ### `workspace/*` events
+
+<a id="workspacebefore-relocate--parallel"></a>
+
+#### `workspace/before-relocate` — parallel
+
+Give directory-backed services a chance to reserve the old association and reject a conflict.
+
+```ts cordis-catalog
+/**
+ * Give directory-backed services a chance to reserve the old association and reject a conflict.
+ * @mode parallel
+ * @param path - Canonical target of the pending relocation.
+ */
+'workspace/before-relocate'(path: string): void
+```
+
+Source: [`packages/workspace/workspace/src/index.ts`](../../packages/workspace/workspace/src/index.ts)
 
 <a id="workspacesession-activity--waterfall"></a>
 
