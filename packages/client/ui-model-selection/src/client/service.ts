@@ -58,6 +58,11 @@ export class ModelDirectoryResolver extends Service {
     ctx.remote.$on('credentials/reference-updated', () => { this.catalog.refresh() })
   }
 
+  /** Reload the shared catalog after a provider changes its models without changing its route. */
+  refreshCatalog(): void {
+    this.catalog.refresh()
+  }
+
   /**
    * Resolve the per-session shared directory (lazy; the scope disposer
    * removes and disposes it). Unknown sessions fail loud.

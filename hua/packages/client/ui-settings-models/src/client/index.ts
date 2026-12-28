@@ -14,7 +14,7 @@ import promptPacksRemote from '@hua/prompt-packs/remote'
 import usageRemote from '@hua/usage/remote'
 import { ModelsSettingsSection, type ModelsSettingsActions } from './ModelsSettingsSection.tsx'
 import { createPriceFocus } from './price-focus.ts'
-import { createConnectionTests } from './connection-tests.ts'
+import { createConnectionTests, type ConnectionTests } from './connection-tests.ts'
 import { registerBilling } from './model-billing.tsx'
 import { registerSettingsChrome } from './settings-chrome.tsx'
 import { PromptModulesSettingsSection, PromptShortcut, type PromptModulesSettingsActions } from './PromptModulesSettingsSection.tsx'
@@ -167,8 +167,9 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     }
     ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'hua-ui-settings-models: locales')
     registerSettingsChrome(ctx)
-    ctx.inject(['remote.connections', 'huaCloudStatus'], registerBilling)
-    ctx.inject(['remote.connections', 'remote.generation'], registerModelsSection)
+    const tests = createConnectionTests()
+    ctx.inject(['remote.connections', 'huaCloudStatus'], scope => { registerBilling(scope, tests) })
+    ctx.inject(['remote.connections', 'remote.generation'], scope => { registerModelsSection(scope, tests) })
     ctx.inject(['remote.huaUsage'], registerUsageSection)
     ctx.inject(['remote.promptPacks'], registerPromptModulesSection)
     ctx.inject(['remote.huaExtensions', 'remote.mcpManager'], registerExtensions)
@@ -195,7 +196,7 @@ function registerExtensions(ctx: Context): void {
   }, ExtensionSettings))
 }
 
-function registerModelsSection(ctx: Context): void {
+function registerModelsSection(ctx: Context, tests: ConnectionTests): void {
   const t = ctx.locale.bind(NS) as (key: ModelsSettingsLocaleKey) => string
 
   const actions: ModelsSettingsActions = {
@@ -204,7 +205,11 @@ function registerModelsSection(ctx: Context): void {
     listConnections: () => ctx.remote.connections.list(undefined).then(unwrap),
     customChatModels: input => ctx.remote.connections.customChatModels(input).then(unwrap),
     listVendors: () => ctx.remote.connections.vendors().then(unwrap),
-    upsertConnection: input => ctx.remote.connections.upsert(input).then(unwrap),
+    upsertConnection: async input => {
+      const saved = unwrap(await ctx.remote.connections.upsert(input))
+      if (input.id && input.kind === 'llm') ctx.get('modelDirectories')?.refreshCatalog()
+      return saved
+    },
     removeConnection: id => ctx.remote.connections.removeConnection(id).then(unwrap),
     testConnection: id => ctx.remote.connections.test(id).then(unwrap),
     getCapabilitySource: kind => ctx.remote.connections.sourceFor(kind).then(unwrap),
@@ -222,7 +227,6 @@ function registerModelsSection(ctx: Context): void {
   }
 
   const priceFocus = createPriceFocus()
-  const tests = createConnectionTests()
   ctx.on('hua/models/open-price', modelKey => {
     priceFocus.request(modelKey)
     ctx.emit('settings/open-section', HUA_MODELS_SETTINGS_SECTION_ID)

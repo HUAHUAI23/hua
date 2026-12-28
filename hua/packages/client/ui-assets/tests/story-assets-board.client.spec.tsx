@@ -183,18 +183,27 @@ describe('StoryAssetsBoard states and CRUD flows', () => {
     expect(resolveFirst).toBeTypeOf('function')
   })
 
-  it('renders no-scope empty state when no canvas exists in zh', async () => {
+  it('offers the first canvas again after a failed create and selects it on success', async () => {
     const t = createTranslator('zh')
     const queryClient = createStoryAssetsQueryClient()
     onTestFinished(() => { queryClient.clear() })
-    const { actions } = createFakeActions([])
+    const canvases: CanvasMeta[] = []
+    const { actions } = createFakeActions(canvases)
+    const createCanvas = vi.fn(async (title: string) => {
+      const canvas = { id: newCanvasId(), title, createdAt: 1, updatedAt: 1 }
+      canvases.push(canvas)
+      return canvas
+    }).mockRejectedValueOnce(new Error('disk full'))
+    const view = render(<StoryAssetsBoard actions={{ ...actions, createCanvas }} queryClient={queryClient} t={t} />)
 
-    const view = render(<StoryAssetsBoard actions={actions} queryClient={queryClient} t={t} />)
-
-    await waitFor(() => {
-      expect(view.getByTestId('hua-assets-no-scope').textContent).toContain(zh.noScopeTitle)
-    })
+    const button = await view.findByRole('button', { name: zh.newCanvas })
     expect(view.queryByRole('button', { name: zh.newAsset })).toBeNull()
+    fireEvent.click(button)
+    expect((await view.findByRole('alert')).textContent).toBe(zh.createCanvasError)
+    fireEvent.click(button)
+    await view.findByRole('button', { name: zh.newAsset })
+    expect(view.getByLabelText(zh.scopeLabel).textContent).toBe(zh.firstCanvasTitle)
+    expect(createCanvas).toHaveBeenCalledTimes(2)
   })
 
   it('supports filtering, searching, creating with @ref preview, editing, and soft-deleting', async () => {

@@ -63,6 +63,8 @@ export const storyAssetsKeys = {
 export interface StoryAssetsActions {
   /** List available canvases used to pick a canvas asset scope. */
   readonly listCanvases: () => Promise<readonly CanvasMeta[]>
+  /** Create the first standalone canvas without leaving the assets board. */
+  readonly createCanvas?: (title: string) => Promise<CanvasMeta>
   /** Fetch live asset summaries for a scope. */
   readonly listAssets: (scope: AssetScope, filter?: AssetFilter) => Promise<readonly AssetView[]>
   /** Fetch all reserved ref keys in a scope, including soft-deleted tombstones. */

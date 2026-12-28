@@ -174,6 +174,7 @@ function registerAssets(ctx: Context): void {
   }, 'hua-ui-assets: host changes')
 
   const actions: StoryAssetsActions = {
+    createCanvas: title => ctx.remote.canvas.create({ title }).then(unwrap),
     listCanvases: async () => (await ctx.remote.canvas.list().then(unwrap)).items,
     listAssets: (scope, filter) => ctx.remote.storyAssets.list(scope, filter).then(unwrap),
     listReservedRefs: (scope) => ctx.remote.storyAssets.reservedRefs(scope).then(unwrap),

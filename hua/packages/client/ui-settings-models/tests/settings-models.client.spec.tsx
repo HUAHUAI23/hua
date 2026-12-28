@@ -705,11 +705,29 @@ describe('ModelsSettingsSection', () => {
 })
 
 describe('plugin apply', () => {
-  it('blocks a bound chat until its own source arrives and then shows cloud billing', async () => {
+  it('requires a routable local selection before sending and keeps cloud billing independent', async () => {
     const ctx = new Context()
     const first = Promise.withResolvers<undefined>()
+    const cloud = Promise.withResolvers<undefined>()
     const set = vi.fn()
     let block: { reason: string } | undefined
+    const empty = { status: 'ready', groups: [], failures: [], routable: false }
+    const available = { ...empty, groups: [
+      { id: 'hua-other', models: [{ id: 'other' }] },
+      { id: 'hua-new', models: [{ id: 'gpt' }, { id: 'second' }] },
+    ] }
+    const tests = createConnectionTests()
+    const select = vi.fn().mockResolvedValue({ ok: true })
+    let directory: typeof empty | typeof available = empty
+    let changed: () => void
+    function update(next: typeof directory) {
+      act(() => { directory = next; changed() })
+    }
+    const controller = {
+      usingDefault: true, select,
+      store: { subscribe: (notify: () => void) => { changed = notify; return vi.fn() }, getSnapshot: () => directory },
+    }
+    ctx.provide('modelDirectories', { directoryFor: () => controller } as never)
     ctx.provide('conversation', { blocks: {
       storeFor: () => ({ getSnapshot: () => block }),
       set: (_id: string, next: typeof block) => { block = next; set(next) },
@@ -722,6 +740,8 @@ describe('plugin apply', () => {
       async *[Symbol.asyncIterator]() {
         yield { value: { kind: 'image', source: 'byok' }, accept: vi.fn() }
         await first.promise
+        yield { value: { kind: 'llm', source: 'byok' }, accept: vi.fn() }
+        await cloud.promise
         yield { value: { kind: 'llm', source: 'cloud' }, accept: vi.fn() }
       },
       dispose: vi.fn(),
@@ -735,12 +755,34 @@ describe('plugin apply', () => {
       },
     } as never)
     try {
-      registerBilling(ctx)
+      registerBilling(ctx, tests)
       await waitFor(() => { expect(dock).toBeTruthy() })
       render(dock)
       expect(await screen.findByText(en.sourceLoading)).toBeTruthy()
       expect(set).toHaveBeenLastCalledWith({ reason: en.sourceLoading })
       await act(async () => { first.resolve(undefined) })
+      expect(await screen.findByRole('button', { name: en.setupAssistant })).toBeTruthy()
+      expect(set).toHaveBeenLastCalledWith({ reason: en.noAssistantModel })
+      update(available)
+      expect(screen.getByRole('status').textContent).toBe(en.selectAssistantModel)
+      expect(block).toEqual({ reason: en.selectAssistantModel, allowDraftEditing: true })
+      await act(async () => { await tests.run('new', async () => ({ status: 'error', messageKey: 'testAuth' })) })
+      expect(select).not.toHaveBeenCalled()
+      await act(async () => { await tests.run('new', async () => ({ status: 'success', messageKey: 'testOk' })) })
+      expect(select).toHaveBeenCalledWith({ provider: 'hua-new', model: 'gpt' })
+      update({ ...available, status: 'selecting' })
+      expect(block?.reason).toBe(en.selectAssistantModel)
+      update(available)
+      expect(select).toHaveBeenCalledTimes(1)
+      controller.usingDefault = false
+      update({ ...available, routable: true })
+      expect(block).toBeUndefined()
+      expect(screen.queryByText(en.selectAssistantModel)).toBeNull()
+      update(available)
+      await act(async () => { await tests.run('other', async () => ({ status: 'success', messageKey: 'testOk' })) })
+      expect(select).toHaveBeenCalledTimes(1)
+      expect(block).toEqual({ reason: en.selectAssistantModel, allowDraftEditing: true })
+      await act(async () => { cloud.resolve(undefined) })
       expect(await screen.findByText(en.tokenBilling)).toBeTruthy()
       expect(screen.getByText(/Pro · 123/u)).toBeTruthy()
       expect(set).toHaveBeenLastCalledWith(undefined)
@@ -760,6 +802,8 @@ describe('plugin apply', () => {
     const mount = vi.fn(async () => vi.fn(async () => {}))
     const registerLocale = vi.fn(() => () => {})
     const registerSlot = vi.fn((_entry: { name: string; id: string; inject: () => { actions: unknown } }, _component: unknown) => () => {})
+    const refreshCatalog = vi.fn()
+    ctx.provide('modelDirectories', { refreshCatalog } as never)
     const listModels = vi.fn(async () => ({ ok: true, value: sampleModels }))
     const listConnections = vi.fn(async () => ({ ok: true, value: sampleConnections }))
     const listVendors = vi.fn(async () => ({ ok: true, value: vendors }))
@@ -775,7 +819,7 @@ describe('plugin apply', () => {
       connections: {
         list: listConnections,
         vendors: listVendors,
-        upsert: vi.fn(),
+        upsert: vi.fn(async () => ({ ok: true, value: sampleConnections[0] })),
         removeConnection,
         test: vi.fn(async () => ({ ok: true, value: { ok: true, outcome: 'ok', latencyMs: 50, message: 'ok' } })),
         sourceFor: vi.fn(async () => ({ ok: true, value: 'byok' as const })),
@@ -862,6 +906,11 @@ describe('plugin apply', () => {
     await actions.listModels()
     await actions.listConnections()
     expect(await actions.listVendors()).toBe(vendors)
+    await actions.upsertConnection({
+      id: sampleConnections[0]!.id, kind: 'llm', source: 'byok', upstream: 'OpenAI Gateway',
+      format: 'openai-compatible', models: ['gpt-4o'], weight: 2, enabled: true,
+    })
+    expect(refreshCatalog).toHaveBeenCalledOnce()
     await actions.removeConnection(sampleConnections[0]!.id)
     expect(listModels).toHaveBeenCalledWith(undefined)
     expect(listConnections).toHaveBeenCalledWith(undefined)

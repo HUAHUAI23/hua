@@ -58,6 +58,8 @@ Playwright 辅助函数按领域拆分在 `hua/e2e/helpers/`（`approval.ts`、`
 
 `remotes.electron.ts` 验收跨插件的 Remote 调用：生成节点从故事资产中选取参考图，对话链卡片读取并采纳结果，新画布用导演助手开始对话。前两项界面读取的服务由其他插件挂载。
 
+[首次使用和错误恢复走查](uir-11/README.md)记录完整桌面应用的操作步骤及截图。`first-use.electron.ts` 从无账号和密钥的产品配置开始，通过回环服务验证助手连接失败与恢复，并检查首次验证成功后直接发送原草稿所用的模型、消息原文和回复。手选模型失效后，回车不能提交，草稿仍可编辑。`connections.electron.ts` 检查保存图片连接后返回草稿。`asset-recovery.electron.ts` 验证第一张画布、资产写入失败和原图恢复，需设置 HUA_FFMPEG_ROOT。
+
 `settings.electron.ts` 在 1440×900 亮暗主题下核对设置分组、对话与生成来源隔离，再在窄窗打开扩展并验证返回后草稿仍在。
 
 `account.electron.ts` 在设置的账号页验收未登录价格、浏览器登录后的会员与额度、断网离线、重连和退出，并输出浅色与深色截图。模拟浏览器回调前，先确认验证链接已打开且「取消登录」按钮可用，确保页面已处理发起登录的响应。云端由 `fixtures/account-cloud.ts` 在回环地址提供，profile 补丁注入该地址与测试公钥；无钥匙串的开发机上只替换主进程的 `safeStorage` 与打开浏览器。
