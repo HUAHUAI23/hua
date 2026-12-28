@@ -10,7 +10,7 @@
 逐条核对 Issue 的验收标准，在 PR 写明每条如何验证，没做的写明原因。
 推送前对改动的 TypeScript 文件运行 pnpm exec oxlint --type-aware <文件…>，有错误先改好再推送。
 改动 CSS 时，推送前先运行 pnpm exec vitest run packages/client/ui-theme/tests/ --maxWorkers 2，按报错改好颜色、圆角、边框和悬停写法。
-改动 hua 包的接口、事件或依赖时，以及变基后，运行 pnpm run gen-doc-graphs 并提交生成的 docs 变化。
+改动 hua 包的接口、事件或依赖时，以及变基后，运行 pnpm run gen-doc-graphs 并提交生成的 docs 变化。改动 packages/ 或 hua 包中服务的公开方法、事件或其 JSDoc 时，另运行 pnpm run gen-cordis-catalog 并提交结果，gen-doc-graphs 不会更新它。
 新增或改名界面可调用的 Host 方法、助手工具时，在 hua/docs/modules/AGT-CAP.md 登记，并运行 node hua/scripts/verify-agent-capabilities.ts。只增改自己的行，不改文中的合计数字和估算，变基遇到这些数字冲突时直接取 main 的版本。改动客户端插槽时运行 pnpm run gen-client-catalog 并提交结果。
 不要在本机跑全仓检查（全仓 build:check、pnpm run lint、pnpm run test、test:coverage）：共享机内存有限、多个会话并发，全仓结果以 PR 的 CI 为准。CI 排队或运行器不足不算阻塞，不加 b0，推送后正常结束会话。
 确实需要整仓构建（build:artifacts、build）时排队执行：flock -o -w 900 ~/pro/hua-mina/.hua-dispatch/build.lock pnpm run build:artifacts，不要与其他会话同时构建。能只构建相关包就不做整仓构建。
