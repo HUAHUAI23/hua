@@ -589,6 +589,22 @@ describe('ModelsSettingsSection', () => {
     expect(actions.upsertConnection).not.toHaveBeenCalledWith(expect.objectContaining({ visionModels: ['local-vl'] }))
   })
 
+  it('marks a saved official connection only while its name differs from the saved name', async () => {
+    renderSection('generation', createActions())
+    fireEvent.click(within(await row('OpenAI Images')).getByRole('button', { name: en.actionManage }))
+    const dialog = within(screen.getByRole('dialog', { name: en.dialogEditTitle }))
+    const toggle = dialog.getByRole('button', { name: new RegExp(en.kitAdvanced, 'u') })
+    expect(toggle.textContent).not.toContain(en.kitCustomized)
+    fireEvent.click(toggle)
+    type(dialog.getByLabelText(en.fieldName), 'My images')
+    fireEvent.click(toggle)
+    expect(toggle.textContent).toContain(en.kitCustomized)
+    fireEvent.click(toggle)
+    type(dialog.getByLabelText(en.fieldName), '')
+    fireEvent.click(toggle)
+    expect(toggle.textContent).not.toContain(en.kitCustomized)
+  })
+
   it('opens a saved connection at its details, renames it without the key, and needs the key for a new address', async () => {
     const actions = createActions()
     renderSection('assistant', actions)

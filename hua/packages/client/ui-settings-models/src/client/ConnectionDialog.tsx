@@ -454,7 +454,7 @@ function Details({ customChatModels, draft, errors, vendor, vendors, offer, conn
 
       {allowAll ? null : modelField}
 
-      <AdvancedSettings customized={isCustomized(draft, offer)} invalid={hasAdvancedError(errors, offer)} t={t}>
+      <AdvancedSettings customized={isCustomized(draft, offer, connection?.upstream)} invalid={hasAdvancedError(errors, offer)} t={t}>
         <Field
           error={errorText(errors.name)}
           hint={t(connection ? 'fieldNameSavedHint' : 'fieldNameHint').replace('{name}', () => defaultName)}
