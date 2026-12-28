@@ -26,7 +26,7 @@ interface Draft {
 const empty: Draft = { original: '', text: '', title: '' }
 
 interface MaterialsProps {
-  readonly navigate: (target: Position) => void
+  readonly navigate: (target: Position, revealManuscript: boolean) => void
   readonly view: ScriptView
   readonly actions: PlaybooksActions
   readonly locked: boolean
@@ -173,7 +173,7 @@ function EpisodeRow({ item, stages, view, actions, navigate, t, onClose }: Pick<
         const status = state ?? (progress && episodeState(progress, episode))
         const text = t(status ?? (query.isError ? 'detailError' : 'detailLoading'))
         return <button type="button" key={position.stageId} aria-label={`${name} · ${label} · ${text}`}
-          onClick={() => { navigate(position); onClose() }}>
+          onClick={() => { navigate(position, status !== 'stepReady'); onClose() }}>
           {label}<span data-status={status}>{text}</span>
         </button>
       })}

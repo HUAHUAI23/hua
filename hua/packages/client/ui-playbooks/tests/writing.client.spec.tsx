@@ -936,7 +936,9 @@ describe('位置与资料', () => {
   it('分集结构允许查看缺少前置稿的分集，切换时不启动写作', async () => {
     const { open, actions } = setup({ method: FOLLOWING_METHOD })
     const run = vi.spyOn(actions, 'run')
-    await open()
+    const place = createPlaceStore()
+    place.write({ panel: { ...place.read().panel, closed: true } })
+    await open(place)
     fireEvent.click(button(zh.episodeStructure))
     const dialog = await screen.findByRole('dialog', { name: zh.episodeStructure })
     fireEvent.click(within(dialog).getByRole('button', { name: /标题 2 · 细纲 · 未开始/ }))
@@ -946,7 +948,28 @@ describe('位置与资料', () => {
     const rows = within(await screen.findByRole('dialog')).getAllByRole('listitem')
     expect(rows[1]?.getAttribute('aria-current')).toBe('true')
     expect(rows[0]?.hasAttribute('aria-current')).toBe(false)
+    expect(place.read().panel.closed).toBe(true)
     expect(run).not.toHaveBeenCalled()
+  })
+
+  it('收起稿件后从分集结构跨集打开已完成的稿件', async () => {
+    const { open, adopt } = setup({ method: SAMPLE_METHOD_DEF })
+    await adopt(at.episode(1))
+    await adopt(at.episode(2))
+    await open()
+    const selectEpisode = async (name: RegExp) => {
+      fireEvent.click(button(zh.episodeStructure))
+      const dialog = within(await screen.findByRole('dialog', { name: zh.episodeStructure }))
+      fireEvent.click(await dialog.findByRole('button', { name }))
+      expect(screen.queryByRole('dialog')).toBeNull()
+    }
+    await selectEpisode(/标题 1 · Episode Drafting · 已完成/)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    fireEvent.click(button(zh.manuscriptClose))
+    expect(screen.queryByTestId('editor')).toBeNull()
+    await selectEpisode(/标题 2 · Episode Drafting · 已完成/)
+    await waitFor(() => { expect(screen.getByTestId('writing-episode').dataset.value).toBe('2') })
+    await waitFor(() => { expect(editor().value).toBe('稿件 2') })
   })
 
   it('分集结构按集区分已采纳、待确认和未开始，并沿用自定义阶段名', async () => {
