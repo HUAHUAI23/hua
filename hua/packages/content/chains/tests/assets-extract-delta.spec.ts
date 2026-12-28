@@ -6,7 +6,7 @@ import {
   type AssetInventoryEntry,
 } from '@hua/chains'
 import { newAssetId, newVariantId, type AssetType, type VariantId } from '@hua/story-assets'
-import { describe, expect, it } from 'vitest'
+import { assert, describe, expect, it } from 'vitest'
 
 function makeInventoryEntry(
   type: AssetType,
@@ -147,8 +147,32 @@ describe('assets_extract 身份对账与差异计算', () => {
     })
   })
 
-  it('同类同名但使用临时 ref 的条目自动归一到已有资产，不重复创建', () => {
-    const existing = makeInventoryEntry('character', 'char_lin', '林晚', '旧描述')
+  it('同名角色使用临时 ref 且描述不同时交给用户确认，不更新也不新建，其他条目照常返回', () => {
+    const existing = makeInventoryEntry('character', 'char_lin', '阿林', '年轻送信人，穿蓝布短衫')
+    const entry = { assetType: 'character', name: '阿林', description: '六十岁船夫，左眼失明', evidence: '老船夫阿林撑篙而来。' }
+    const parse = createAssetsExtractParser([existing])
+    const result = parse(JSON.stringify({ assets: [
+      { ...entry, ref: 'boatman' },
+      { ref: 'ferry', assetType: 'scene', name: '渡口', description: '雾中木栈桥', evidence: '渡口起雾。' },
+    ] }))
+    assert(result.ok)
+    expect(result.value.items.map(item => item.input.name)).toEqual(['渡口'])
+    expect(result.value.unresolved).toEqual([
+      '「阿林」与已有的 @char_lin 同名但描述不同，请确认是不是同一个人。已有：年轻送信人，穿蓝布短衫。剧本：六十岁船夫，左眼失明。',
+    ])
+    const both = parse(JSON.stringify({ assets: [
+      { ...entry, ref: 'char_lin', description: '年轻送信人，穿蓝布短衫，背信袋' }, { ...entry, ref: 'boatman' },
+    ] }))
+    assert(both.ok)
+    expect(both.value.items.map(item => item.input.id)).toEqual([existing.id])
+    expect(both.value.unresolved).toEqual(result.value.unresolved)
+    const same = parse(JSON.stringify({ assets: [{ ...entry, ref: 'char_lin' }] }))
+    assert(same.ok)
+    expect(same.value.items.map(item => item.input.id)).toEqual([existing.id])
+  })
+
+  it('同名角色没有描述时，使用临时 ref 的条目自动归一到已有资产，不重复创建', () => {
+    const existing = makeInventoryEntry('character', 'char_lin', '林晚', null)
     const parse = createAssetsExtractParser([existing])
     const result = parse(JSON.stringify({
       assets: [{
@@ -266,7 +290,7 @@ describe('assets_extract 身份对账与差异计算', () => {
     const duplicateExisting = reconcileAssetsExtraction({
       assets: [
         { ref: 'char_lin', assetType: 'character', name: '林晚', description: '一', evidence: '原文1', aliases: [], states: [] },
-        { ref: 'temp_dup', assetType: 'character', name: '林晚', description: '二', evidence: '原文2', aliases: [], states: [] },
+        { ref: 'char_lin', assetType: 'character', name: '林晚', description: '二', evidence: '原文2', aliases: [], states: [] },
       ],
       unresolved: [],
     }, [lin])
