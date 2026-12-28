@@ -17,3 +17,5 @@ Host 的 `pendingTaskCosts(ctx, sessionId)` 读取该会话仍在途的生成估
 每次提交的 LLM 尝试通过 `assistant/message` 或 `assistant/attempt` 记录用量。同一会话事件序号只写入一次，重试产生独立的事件记录。优先采用上游报告的总 token 数。没有总量时，合计已报告的未缓存输入、缓存读写与输出。推理 token 已包含在输出中。失败尝试使用当前请求的路由归属，缺少路由或用量时不写入。没有明确失败或取消的终止原因时，结果记为 `unknown`。
 
 Each actual generation start, poll, and remote cancellation produces one hua/generation/call-finished record with its operation type. Unsent tasks and task settlement produce no provider-call record, and the successful result operation may carry the task's reference cost estimate once. huaUsage.summary filters by optional session id and the half-open [from, to) time range, then groups totals by currency and metric so different units are not added together.
+
+用量页以 `daily: true` 请求本地自然日、来源与模型分组的调用数。任务按最后一次调用归属日期，仅统计已交付的输出文件。无任务的成功记录按图片或视频件数计，不把时长换算为条数。

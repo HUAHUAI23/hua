@@ -8,7 +8,7 @@ export { PopoverPortal, type PopoverPortalProps } from './PopoverPortal.tsx'
 export { Notice, type NoticeProps } from './Notice.tsx'
 export { AdvancedSettings, Steps, type AdvancedSettingsProps, type StepsProps } from './Sections.tsx'
 export {
-  RadioCards, Select, type ChoiceOption, type RadioCardOption, type RadioCardsProps, type SelectProps,
+  RadioCards, Select, SegmentedControl, type ChoiceOption, type RadioCardOption, type RadioCardsProps, type SelectProps,
 } from './Select.tsx'
 export { LibraryCard, PromptModuleList, PromptPreview, type LibraryCardProps, type EditableModule, type ModuleListProps } from './PromptLibrary.tsx'
 export { kitEn, kitZh, type KitLocaleKey, type KitTranslate } from './copy.ts'
