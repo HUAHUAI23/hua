@@ -290,7 +290,7 @@ describe('More menu registrations', () => {
     cleanup()
     const b = await bench('zh', { config: { agentPreset: 'assistant', pluginsPage: true } })
     const menu = within(b.view.getByRole('menu', { name: 'plugins.add.actions' }))
-    fireEvent.click(menu.getByRole('menuitem', { name: '创建你的插件' }))
+    fireEvent.click(menu.getByRole('menuitem', { name: /创建你的插件/u }))
     expect(dismiss).toHaveBeenCalledOnce()
     expect(dismiss.mock.invocationCallOrder[0]).toBeLessThan(b.startSession.mock.invocationCallOrder[0]!)
     expect(b.startSession).toHaveBeenCalledExactlyOnceWith(undefined, {

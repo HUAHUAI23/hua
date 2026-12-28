@@ -3,6 +3,7 @@ import { useCallback } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import { IconPlusOutlineRegular, MenuItemButton } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import css from './CreatePluginMenuItem.module.css'
 
 /** Navigation supplied by the plugin. */
 export interface CreatePluginMenuItemInjected {
@@ -20,5 +21,10 @@ type CreatePluginMenuItemProps = PropsRuntime<'plugins.add.actions'>
  */
 export function CreatePluginMenuItem({ onDismiss, createPlugin, t }: CreatePluginMenuItemProps) {
   const create = useCallback((): void => { onDismiss(); createPlugin() }, [createPlugin, onDismiss])
-  return <MenuItemButton icon={<IconPlusOutlineRegular size={14} />} onSelect={create}>{t('create')}</MenuItemButton>
+  return <MenuItemButton icon={<IconPlusOutlineRegular size={14} />} onSelect={create}>
+    <span className={css.copy}>
+      <span>{t('create')}</span>
+      <span className={css.description}>{t('createDescription')}</span>
+    </span>
+  </MenuItemButton>
 }
