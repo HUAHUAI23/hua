@@ -50,7 +50,8 @@ Hua 是以 harness 为核心的单用户桌面程序，**不做多人协作，�
 | **媒体文件**（内容寻址） | `$HUA_HOME/media/ab/cd/<sha256>.<ext>` | 图片、视频、音频原件 | 体积大，不适合放进数据库；按 sha256 天然去重 |
 | **派生文件** | `$HUA_HOME/media-derived/<sha256>/` | 缩略图、封面、尾帧、抽帧、转码结果 | 可以随时重新生成，删掉不丢数据 |
 | **harness Session 日志** | `$HUA_HOME/sessions/`（harness 默认的 JSONL 持久化） | Agent 对话、工具调用、注入的上下文 | 沿用 harness 自己的格式与工具链（恢复、投影、标题），不搬进 hua.db |
-| **系统钥匙串** | macOS 钥匙串 / Windows 凭据管理器 | BYOK 密钥、云端 refresh token | 密钥不能明文落盘 |
+| **系统钥匙串** | macOS 钥匙串 / Windows 凭据管理器 / Linux Secret Service | 桌面版 BYOK 密钥、云端 refresh token，浏览器版主密钥 | BYOK 密钥不能明文落盘 |
+| **浏览器版凭据** | `$HUA_HOME/credentials.enc`、`credentials.source` | 认证密文与来源记录 | 仅首次确认无服务且本人同意后，主密钥可存入单独的 `~/.config/hua-web/master.key`（0600） |
 | **harness 配置** | `$HUA_HOME/profiles/hua/` | 插件配置、界面偏好 | 沿用 harness |
 | **日志** | `$HUA_HOME/logs/` | 应用日志，滚动保留 14 天 | |
 
@@ -131,7 +132,7 @@ M1 的 `canvases.session_id` 是可空的单个主会话引用，首次发送消
 | 本机媒体状态 | hua.db `media_local_state` | — 每台设备的可用性检查与未引用计时，不进入云空间备份 |
 | Agent 会话 | harness Session（JSONL） | ✅ 默认开启，可在设置中关闭 |
 | 对话附件 | 媒体文件（与媒体同一套存储） | ✅ 随会话 |
-| BYOK 密钥、refresh token | 系统钥匙串 | — **永不上传** |
+| BYOK 密钥、refresh token | 桌面版用系统钥匙串，浏览器版 BYOK 见 [ADR-0006](adr/0006-byok-keychain-no-fallback.md) | — **永不上传** |
 | 权益 JWT、余额、目录的缓存 | hua.db `cloud_cache` | — 缓存 |
 
 ### 5.2 云端
