@@ -261,6 +261,9 @@ function registerCanvas(ctx: Context): void {
       pending = saved.catch(() => { /* The panel reports the failed write and allows retry. */ })
       return saved
     },
+    addExample: async (canvasId, text) => {
+      unwrap(await ctx.remote.canvas.edit({ canvasId }, { op: 'add', title: ctx.locale.bind(NS)('example'), text }))
+    },
     createCanvas: (title) => ctx.remote.canvas.create({ title }).then(unwrap),
     ensureMainSession: canvasId => ctx.remote.canvasLayout.ensureMainSession({ canvasId, draft: true }).then(unwrap),
     trackDraft: (sessionId, canvasId) => ctx.on('hua/canvas/draft-target', id => id === sessionId ? canvasId : undefined),

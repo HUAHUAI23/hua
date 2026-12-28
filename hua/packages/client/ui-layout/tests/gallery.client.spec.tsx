@@ -1,0 +1,57 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { newCanvasId, newMediaObjectId } from '@hua/ids'
+import { afterEach, expect, it, vi } from 'vitest'
+import { CanvasGallery } from '../src/client/Gallery.tsx'
+import { zh, type CanvasLocaleKey } from '../src/client/locales.ts'
+
+afterEach(cleanup)
+
+function setup(empty = false) {
+  const first = { id: newCanvasId(), title: 'Ocean', createdAt: 0, updatedAt: 1 }
+  const last = { ...first, id: newCanvasId(), title: 'Rain', updatedAt: 2 }
+  const image = newMediaObjectId()
+  const previewCanvas = vi.fn(async (id: string) => ({
+    positions: [{ x: 10, y: -10 }], images: id === first.id ? [image] : [], count: 1,
+  }))
+  const actions = { previewCanvas, manageCanvas: vi.fn(async () => last) }
+  const props = {
+    items: empty ? [] : [first, last], actions, create: vi.fn(), open: vi.fn(), reload: vi.fn(),
+    t: (key: CanvasLocaleKey) => zh[key], loading: false,
+  }
+  const view = render(<CanvasGallery {...props} />)
+  return { first, last, image, actions, props, view }
+}
+
+it('sorts by update, previews images or positions, searches names and opens the entire card', async () => {
+  const { first, image, props, view } = setup()
+  expect(await screen.findAllByText('1 个节点')).toHaveLength(2)
+  expect(view.container.querySelector('li strong')?.textContent).toBe('Rain')
+  expect(view.container.querySelector('li svg rect')).toBeTruthy()
+  expect(view.container.querySelector('li img')?.getAttribute('src')).toContain(image)
+  fireEvent.change(screen.getByLabelText(zh.search), { target: { value: 'OCE' } })
+  expect(screen.queryByText('Rain')).toBeNull()
+  fireEvent.click(screen.getByText('1 个节点'))
+  expect(props.open).toHaveBeenCalledWith(first)
+  fireEvent.click(screen.getByText(zh.newCanvas))
+  expect(props.create).toHaveBeenCalledWith()
+})
+
+it('asks before deleting the displayed entry and refreshes only on success', async () => {
+  const { last, actions, props } = setup()
+  await screen.findAllByText('1 个节点')
+  fireEvent.click(screen.getByLabelText('更多 · Rain'))
+  fireEvent.click(await screen.findByRole('menuitem', { name: zh.delete }))
+  expect(actions.manageCanvas).not.toHaveBeenCalled()
+  expect(props.open).not.toHaveBeenCalled()
+  fireEvent.click(await screen.findByRole('button', { name: zh.delete }))
+  await waitFor(() => { expect(props.reload).toHaveBeenCalledOnce() })
+  expect(actions.manageCanvas).toHaveBeenCalledWith({ action: 'delete', canvasId: last.id, title: last.title })
+})
+
+it('offers a blank canvas and three examples when the directory is empty', () => {
+  const { props } = setup(true)
+  expect(screen.getAllByText(zh.example)).toHaveLength(3)
+  fireEvent.click(screen.getByText(zh.shots))
+  expect(props.create).toHaveBeenCalledWith({ title: zh.shots, text: zh.shotsText })
+})
