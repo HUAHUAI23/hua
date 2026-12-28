@@ -1,5 +1,6 @@
 import { assetNames, type AssetView } from '@hua/story-assets/types'
 import { AssetNamesContext } from './asset-names.ts'
+import { CloseButton } from '@hua/ui-kit/client'
 import type { ModelBilling } from '@hua/ui-settings-models/client'
 import { CanvasSettings, generationChoice, useCanvasDefaults } from './canvas-settings.tsx'
 import { paramsForMedia } from '../model-media.ts'
@@ -431,6 +432,7 @@ export function Surface({
   const [hoveredUpload, setHoveredUpload] = useState<NodeId>()
   const [audio, setAudio] = useState<{ title: string; mediaId: MediaObjectId }>()
   const audioDialog = useRef<HTMLDialogElement>(null)
+  const closeAudio = useCallback(() => { audioDialog.current?.close() }, [])
   useEffect(() => { if (audio) audioDialog.current?.showModal() }, [audio])
   const hoverTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const enterUpload = useCallback(() => { clearTimeout(hoverTimer.current) }, [])
@@ -2431,7 +2433,7 @@ export function Surface({
       })
     }} />
     {audio && <dialog ref={audioDialog} className={css.audioViewer} aria-label={audio.title} onClose={() => { setAudio(undefined) }}>
-      <button type="button" onClick={() => audioDialog.current?.close()}>{t('close')}</button>
+      <CloseButton label={t('close')} onClick={closeAudio} />
       <audio aria-label={audio.title} src={urlFor(audio.mediaId)} controls autoPlay />
     </dialog>}
     {names === null && ((needsNames && showDraft) || graph?.nodes.some(({ data }) => typeof data.prompt === 'string' && data.prompt.includes('@'))) && <p className={css.notice} role="alert">{t('assetsFailed')}</p>}

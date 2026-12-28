@@ -247,16 +247,16 @@ describe('TaskBar component states and interactions', () => {
     // Retry unknown task requires confirmation dialog first
     const unknownRow = view.container.querySelector(`[data-task-id="${unknown.taskId}"]`)!
     fireEvent.click(unknownRow.querySelector('[data-action="retry"]')!)
-    expect(view.container.querySelector('[data-hua-tasks-unknown-dialog="true"]')).toBeTruthy()
+    expect(view.queryByRole('dialog', { name: zh.unknownConfirmTitle })).toBeTruthy()
     expect(mock.retryTask).not.toHaveBeenCalledWith(unknown.taskId, expect.anything())
 
     // Cancel dialog does not call retry
-    fireEvent.click(view.container.querySelector('[data-action="unknown-cancel"]')!)
-    expect(view.container.querySelector('[data-hua-tasks-unknown-dialog="true"]')).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: zh.unknownCancelAction }))
+    expect(view.queryByRole('dialog', { name: zh.unknownConfirmTitle })).toBeNull()
 
     // Confirm dialog calls retry with confirmUnknown: true
     fireEvent.click(unknownRow.querySelector('[data-action="retry"]')!)
-    fireEvent.click(view.container.querySelector('[data-action="unknown-confirm"]')!)
+    fireEvent.click(view.getByRole('button', { name: zh.unknownConfirmAction }))
     await waitFor(() => {
       expect(mock.retryTask).toHaveBeenCalledWith(unknown.taskId, { confirmUnknown: true })
     })

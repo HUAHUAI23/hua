@@ -3,8 +3,6 @@
   grid-template-columns: 200px minmax(0, 1fr);
   align-items: start;
   gap: 28px;
-  padding-block: 20px;
-  border-top: 0.5px solid var(--dsw-alias-border-l2);
 }
 .layout nav { display: grid; position: sticky; top: 0; gap: 4px; }
 .layout nav button {

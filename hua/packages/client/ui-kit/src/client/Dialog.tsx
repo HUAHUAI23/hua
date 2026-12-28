@@ -1,8 +1,8 @@
 /** Dialog frame: title and description, scrolling content, and an action row that stays visible. */
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode, SubmitEvent } from 'react'
-import { IconCloseOutlineRegular, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { Button } from './Button.tsx'
+import { Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, CloseButton } from './Button.tsx'
 import type { KitTranslate } from './copy.ts'
 import css from './kit.module.css'
 
@@ -125,9 +125,7 @@ export function Dialog({
           <Button data-kit-keep="" onClick={keepEditing} variant="primary">{t('kitDiscardKeep')}</Button>
         </div>
       ) : footer ? <div className={css.footer}>{footer}</div> : null}
-      <button aria-label={t('kitClose')} className={css.close} disabled={busy} onClick={requestClose} type="button">
-        <IconCloseOutlineRegular aria-hidden="true" size={16} />
-      </button>
+      <CloseButton label={t('kitClose')} className={css.close} disabled={busy} onClick={requestClose} />
     </>
   )
 

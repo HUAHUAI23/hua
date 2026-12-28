@@ -3,6 +3,22 @@ import { expect, type Locator, type Page } from 'playwright/test'
 const ASSETS_SIDEBAR_PATTERN = /^(Assets|资产)$/
 
 /**
+ * Fill the open canvas asset dialog and select the scene category.
+ * @param page - Active Electron renderer page.
+ * @param name - Name for the new scene.
+ * @returns The dialog ready for submission.
+ */
+export async function fillSceneAssetDialog(page: Page, name: string): Promise<Locator> {
+  const dialog = page.getByRole('dialog', { name: /Save to story assets|保存到故事资产/ })
+  await dialog.getByRole('textbox', { name: /^(Name|名称)$/ }).fill(name)
+  const category = dialog.getByRole('button', { name: /^(Category|类别)/ })
+  await category.click()
+  await page.getByRole('menuitem', { name: /^(Scene|场景)$/ }).click()
+  await expect(category).toHaveText(/^(Scene|场景)$/)
+  return dialog
+}
+
+/**
  * Open the Story Assets board from the left sidebar and wait for it to render.
  * @param page - Active Electron renderer page.
  * @returns Locator for the visible Story Assets board.

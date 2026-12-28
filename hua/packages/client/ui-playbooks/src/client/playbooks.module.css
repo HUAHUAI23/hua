@@ -685,16 +685,15 @@
 .modalPanel {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
-  width: min(560px, 100%);
-  max-height: 90vh;
-  border-radius: var(--dsw-radius-lg);
-  border: 0.5px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-base);
-  overflow: hidden;
+  height: 100%;
+  min-height: 0;
 }
 
 .modalHeader {
-  padding: 16px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 20px;
   border-bottom: 0.5px solid var(--dsw-alias-border-l3);
 }
 
@@ -713,12 +712,13 @@
 .modalForm {
   display: grid;
   gap: 14px;
-  overflow-y: auto;
-  padding: 16px 20px;
+  padding: 0;
 }
 
 .modalFooter {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
   gap: 8px;
   padding: 12px 20px;
@@ -851,8 +851,7 @@
   }
 }
 
-.editor[role="dialog"],
-.guide[role="dialog"] {
+.editor[role="dialog"] {
   padding: 0;
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-bg-base);
@@ -866,20 +865,8 @@
   border-radius: 0;
 }
 
-.editor > .modalPanel {
-  grid-template-rows: minmax(0, 1fr) auto;
-  width: 100%;
-  height: 100%;
-  max-height: none;
-  border: 0;
-  border-radius: 0;
-}
-
-.guide[role="dialog"] { width: min(560px, 100%); }
 .guide .modalForm { grid-template-columns: minmax(0, 1fr); }
 .guide .episodeToggle { display: flex; align-items: center; }
-:is(.editor, .guide) .modalPanel { margin: 0; box-sizing: border-box; }
-:is(.editor, .guide) .modalFooter { flex-wrap: wrap; align-items: center; }
 :is(.editor, .guide) fieldset { margin: 0; min-width: 0; border: 0; }
 :is(.editor, .guide) :is(h2, h3) { font-weight: 600; }
 :is(.editor, .guide) small { font-size: 13px; color: var(--dsw-alias-label-secondary); }

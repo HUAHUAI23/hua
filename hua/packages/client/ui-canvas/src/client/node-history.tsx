@@ -1,5 +1,6 @@
 /** Task history is local to the selected node. Only the pinned output and prompt are shared. */
 import { useEffect, useState } from 'react'
+import { CloseButton } from '@hua/ui-kit/client'
 import { IconCheckOutlineRegular, IconCloseOutlineRegular, IconClockOutlineRegular, IconLoadingOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { NodeMediaView, SelectedOutput } from '@hua/contracts'
 import type { CanvasId, MediaObjectId } from '@hua/ids'
@@ -68,7 +69,7 @@ export function NodeHistoryRail({ node, canvasId, t, urlFor, load, runtime, sele
   return <section className={css.history} data-node-history={node.id} aria-label={t('historyTitle')}>
     <header>
       <div><small>{t('versions')}</small><strong>{t('historyTitle')} <span>{rows.length}</span></strong></div>
-      <button type="button" aria-label={t('closeHistory')} onClick={close}><IconCloseOutlineRegular size={15} /></button>
+      <CloseButton label={t('closeHistory')} onClick={close} />
     </header>
     <button type="button" className={css.follow} aria-pressed={following} disabled={pending || disabled} onClick={() => { void choose(null) }}>
       <span>{t(following ? 'effectiveAuto' : 'followLatest')}<small>{t('historyHint')}</small></span>

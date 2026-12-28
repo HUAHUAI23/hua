@@ -1,7 +1,7 @@
 /** 方法库在确认导入前只读取文件，作品始终绑定创建时选中的方法。 */
 import { type ComponentProps, type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Dialog, LibraryCard } from '@hua/ui-kit/client'
+import { Button, Dialog, LibraryCard } from '@hua/ui-kit/client'
 import type { DocumentScope } from '@hua/documents/types'
 import { BUILTIN_METHOD_ID, builtinSnapshot, defaultMethod, exportMethod, type MethodDefinition, type MethodId, type MethodSnapshot, type MethodSummary } from '@hua/playbooks/types'
 import { filterMethods, mapPlaybookErrorKey } from './domain.ts'
@@ -9,6 +9,7 @@ import { formatMessage, type TranslateFn } from './locales.ts'
 import { playbooksKeys, useMethodSnapshotQuery, useMethodsPagesQuery, type PlaybooksActions } from './queries.ts'
 import { MethodCard, StageCover } from './MethodCard.tsx'
 import { MethodEditor } from './MethodEditor.tsx'
+import { useHandler } from './useHandler.ts'
 import { MethodPreview } from './MethodPreview.tsx'
 import styles from './playbooks.module.css'
 
@@ -133,6 +134,10 @@ export function MethodLibraryView({
   const create = useCallback(() => { setEditing('new') }, [])
   const close = useCallback(() => { save.reset(); setPending(undefined) }, [save])
   const closeDetail = useCallback(() => { onSelectMethod(undefined) }, [onSelectMethod])
+  const copySelected = useHandler(() => { if (selected) editCopy(selected) })
+  const createFromSelected = useHandler(() => {
+    if (selected) { onSelectMethod(undefined); onUseMethod(selected) }
+  })
   const closeEditor = useCallback(() => { setEditing(undefined) }, [])
   const published = useCallback((result: MethodSnapshot) => {
     setEditing(undefined)
@@ -184,9 +189,9 @@ export function MethodLibraryView({
     {pending && <Dialog title={pending.kind === 'import' ? t('methodPreview') : submitLabel}
       size={pending.kind === 'import' ? 'lg' : 'sm'} busy={save.isPending} onClose={close} t={t} onSubmit={confirm}
       footer={<>
-        <button type="button" className={styles.secondaryButton} disabled={busy} onClick={close}>{t('cancel')}</button>
-        <button type="submit" className={styles.primaryButton}
-          disabled={busy || (pending.kind === 'rename' && (!name.trim() || name.trim() === pending.method.name))}>{submitLabel}</button>
+        <Button disabled={busy} onClick={close}>{t('cancel')}</Button>
+        <Button type="submit" variant={pending.kind === 'delete' ? 'danger' : 'primary'}
+          disabled={busy || (pending.kind === 'rename' && (!name.trim() || name.trim() === pending.method.name))}>{submitLabel}</Button>
       </>}>
       {pending.kind === 'rename' && <label className={styles.methodPreview}>{t('methodName')}
         <input data-modal-autofocus value={name} required onChange={event => { setName(event.target.value) }} /></label>}
@@ -200,9 +205,8 @@ export function MethodLibraryView({
     {selectedMethodId && <Dialog t={t} title={t('methodDetailTitle')} size="lg" testId="method-snapshot-detail"
       onClose={closeDetail}
       footer={selected && <>
-        <button type="button" className={styles.secondaryButton} onClick={() => { editCopy(selected) }}>{t('editCopy')}</button>
-        <button type="button" className={styles.primaryButton} data-testid="method-use-to-create"
-          onClick={() => { onSelectMethod(undefined); onUseMethod(selected) }}>{t('useMethodToCreate')}</button>
+        <Button onClick={copySelected}>{t('editCopy')}</Button>
+        <Button variant="primary" data-testid="method-use-to-create" onClick={createFromSelected}>{t('useMethodToCreate')}</Button>
       </>}>
       {selected ? <MethodPreview method={selected} t={t} /> : detail.isError ? <div role="alert">
         <p>{t('methodDetailError')}</p>

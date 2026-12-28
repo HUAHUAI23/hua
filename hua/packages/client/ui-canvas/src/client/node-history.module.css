@@ -9,7 +9,7 @@
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr);
   gap: 10px;
-  padding: 16px;
+  padding: 0 20px 16px;
   font-size: 14px;
   border: 0;
   border-radius: var(--dsw-radius-lg);
@@ -18,16 +18,15 @@
   box-shadow: var(--dsw-elevation-prominent);
 }
 .history header, .history button.follow { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.history header { padding-bottom: 4px; }
+.history > header { margin-inline: -20px; padding: 12px 20px; border-bottom: 0.5px solid var(--node-border); }
 .history strong { display: block; font-size: 16px; font-weight: 600; }
 .history header span { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; background: var(--node-fill); font-size: 13px; border-radius: var(--dsw-radius-panel); }
 .history small, .history time { display: block; font-size: 13px; color: var(--muted-ink); }
 .history > header small { letter-spacing: .1em; text-transform: uppercase; font-size: 13px; }
-.history.history button { padding: 0; border: 1px solid var(--node-border); border-radius: var(--dsw-radius-md); background: var(--node-muted); color: var(--ink); }
+.history.history button:where(.follow, .historyList button) { padding: 0; border: 1px solid var(--node-border); border-radius: var(--dsw-radius-md); background: var(--node-muted); color: var(--ink); }
 @media (hover: hover) {
-  .history.history button:hover:not(:disabled) { border-color: var(--node-hover); background: var(--node-fill); }
+  .history.history button:where(.follow, .historyList button):hover:not(:disabled) { border-color: var(--node-hover); background: var(--node-fill); }
 }
-.history > header button { display: grid; place-items: center; width: 28px; height: 28px; }
 .history button.follow { min-height: 44px; padding: 10px 14px; text-align: start; }
 .history button.follow[aria-pressed=true] { background: var(--node-fill); border-color: var(--node-hover); }
 .follow svg { padding: 3px; border-radius: var(--dsw-radius-md); background: var(--node-hover); }

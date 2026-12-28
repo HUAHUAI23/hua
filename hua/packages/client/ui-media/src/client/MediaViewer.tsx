@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { CloseButton } from '@hua/ui-kit/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { ImageViewer } from './ImageViewer.tsx'
 import { VideoPlayer } from './VideoPlayer.tsx'
@@ -167,11 +168,7 @@ export function MediaViewer({
             </span>
           )}
         </div>
-        <div className={css.headerActions}>
-          <button type="button" className={css.button} onClick={onClose}>
-            {t('close')}
-          </button>
-        </div>
+        <CloseButton label={t('close')} onClick={onClose} />
       </header>
 
       <div

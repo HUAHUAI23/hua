@@ -281,6 +281,10 @@ export function ScriptDetailShell({
     place.write({ panel: next })
   }
   const openPanel = useHandler(() => { savePanel({ ...panel, closed: false }) })
+  const openManuscript = useHandler((position: Position, reveal = true) => {
+    navigate(position)
+    if (reveal) openPanel()
+  })
   const closePanel = useHandler(() => {
     setExpanded(false)
     savePanel({ ...panel, closed: true })
@@ -292,8 +296,7 @@ export function ScriptDetailShell({
   const reopened = useHandler((next: ScriptView) => {
     setHistoryOpen(false)
     setSyncedView(next)
-    navigate(next.focus)
-    openPanel()
+    openManuscript(next.focus)
     reload()
   })
   const openSource = useCallback(() => { navigate(null) }, [navigate])
@@ -412,7 +415,7 @@ export function ScriptDetailShell({
                 />
               ) : null}
               {stage?.episodic ? <EpisodeActions actions={actions} onUpdated={updateEpisodes} script={view} t={t} /> : null}
-              <MaterialEntries actions={actions} navigate={navigate} locked={locked} reload={reload}
+              <MaterialEntries actions={actions} navigate={openManuscript} locked={locked} reload={reload}
                 onOpenMethod={openMethod} onOpenSource={openSource} t={t} view={view} />
             </div>
           </>
@@ -457,7 +460,7 @@ export function ScriptDetailShell({
         <section aria-label={t('conversationHeading')} className={styles.conversation} data-testid="playbooks-conversation-pane"
           {...{ [WRITING_CONVERSATION]: '' }}>
           <div className={styles.conversationBody}>
-            <WritingResults value={view && { view, place, t, open: position => { navigate(position); openPanel() } }}>
+            <WritingResults value={view && { view, place, t, open: openManuscript }}>
               {conversation ?? intro}
               {target?.introHost && createPortal(intro, target.introHost)}
             </WritingResults>

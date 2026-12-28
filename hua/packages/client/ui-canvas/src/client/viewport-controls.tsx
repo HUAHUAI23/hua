@@ -1,4 +1,5 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { CloseButton } from '@hua/ui-kit/client'
+import { useCallback, useRef, useState, type ReactNode } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import css from './surface.module.css'
 
@@ -26,6 +27,7 @@ interface Controls {
 /** Viewport actions return keyboard focus to the canvas after use. */
 export function ViewportControls({ children, t, zoom, mapOpen, toggleMap, zoomIn, zoomOut, zoomTo, fit, focusPane }: Controls) {
   const guide = useRef<HTMLDialogElement>(null)
+  const closeDialog = useCallback(() => { guide.current?.close() }, [])
   const [editing, setEditing] = useState(false)
   const percent = Math.round(zoom * 100)
   const cmd = navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl'
@@ -118,7 +120,7 @@ export function ViewportControls({ children, t, zoom, mapOpen, toggleMap, zoomIn
     {action('shortcuts', () => guide.current?.showModal())}
     <dialog ref={guide} className={css.guide} aria-label={t('keyboard_guide_title')}
       aria-description={t('keyboard_guide_subtitle')} onClose={focusPane}>
-      <header><strong>{t('keyboard_guide_title')}</strong><button type="button" aria-label={t('close')} onClick={() => guide.current?.close()}>×</button></header>
+      <header><strong>{t('keyboard_guide_title')}</strong><CloseButton label={t('close')} onClick={closeDialog} /></header>
       <div className={css.guideBody}>
         <div className={css.columns}>
           {columns.map(column => <div key={column[0]?.title}>

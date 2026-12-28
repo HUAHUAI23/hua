@@ -212,6 +212,8 @@ describe.skipIf(!chromium)('TaskBar browser screenshots (empty, loading, error, 
     const server = await createServer({
       root: pkgRoot,
       configFile: false,
+      // The virtual HTML entry hides the drawer and its dialog dependencies from Vite’s initial scan.
+      optimizeDeps: { entries: ['src/client/TaskBar.tsx'], include: ['react-dom/client'] },
       logLevel: 'silent',
       server: { port: 0, strictPort: false, host: '127.0.0.1', fs: { allow: [repoRoot] } },
       plugins: [tsconfigPaths(), fixturePlugin(repoRoot)],
