@@ -710,7 +710,10 @@ describe('plugin apply', () => {
     const cloud = Promise.withResolvers<undefined>()
     const set = vi.fn()
     let block: { reason: string } | undefined
-    const empty = { status: 'ready', groups: [], failures: [], routable: false }
+    const empty = {
+      status: 'ready', groups: [], failures: [], routable: false,
+      current: { provider: 'deepseek-official', model: 'default' },
+    }
     const available = { ...empty, groups: [
       { id: 'hua-other', models: [{ id: 'other' }] },
       { id: 'hua-new', models: [{ id: 'gpt' }, { id: 'second' }] },
@@ -722,10 +725,11 @@ describe('plugin apply', () => {
       act(() => { directory = next; changed() })
     }
     const controller = {
-      usingDefault: true, select,
+      usingDefault: profile === 'desktop', select,
       store: { subscribe: (notify: () => void) => { changed = notify; return vi.fn() }, getSnapshot: () => directory },
     }
     const refreshCatalog = vi.fn(() => { update(available) })
+    ctx.provide('sessions', { subagentAddress: () => undefined } as never)
     ctx.provide('modelDirectories', { directoryFor: () => controller, refreshCatalog } as never)
     ctx.provide('conversation', { blocks: {
       storeFor: () => ({ getSnapshot: () => block }),
@@ -752,13 +756,15 @@ describe('plugin apply', () => {
       }),
     } as never)
     let dock: React.ReactNode
-    let settings: React.ComponentProps<typeof ModelsSettingsSection> | undefined
+    let settings: () => React.ComponentProps<typeof ModelsSettingsSection>
     const openSection = vi.fn()
     ctx.on('settings/open-section', openSection)
     ctx.provide('slots', {
       inject: (_name: string, fn: () => () => void) => fn(),
       register: (entry: { name: string; id: string; inject: (id: string) => object }, Dock: ComponentType) => {
-        if (entry.name === 'settings.section' && entry.id === HUA_MODELS_SETTINGS_SECTION_ID) settings = entry.inject('') as React.ComponentProps<typeof ModelsSettingsSection>
+        if (entry.name === 'settings.section' && entry.id === HUA_MODELS_SETTINGS_SECTION_ID) {
+          settings = () => entry.inject('') as React.ComponentProps<typeof ModelsSettingsSection>
+        }
         if (entry.id === 'hua-chat-billing') dock = <Dock {...entry.inject('bound')} />
         return vi.fn()
       },
@@ -774,11 +780,16 @@ describe('plugin apply', () => {
       fireEvent.click(await screen.findByRole('button', { name: en.setupAssistant }))
       expect(openSection).toHaveBeenLastCalledWith(HUA_MODELS_SETTINGS_SECTION_ID)
       expect(block).toEqual({ reason: en.noAssistantModel, ...editing })
-      const { tests, actions, billing } = settings!
+      const { tests, actions, billing } = settings!()
+      expect(billing).toBeDefined()
       if (profile === 'web-preview') {
-        renderSection('assistant', createActions(), { billing, tests })
+        const section = renderSection('assistant', createActions(), { billing, tests })
         await screen.findByRole('heading', { name: sampleConnections[0]!.upstream })
         expect(screen.queryByText(en.sectionSourcesTitle)).toBeNull()
+        section.unmount()
+        renderSection('assistant', createActions({ getCapabilitySource: async () => 'cloud' }), { billing, tests })
+        expect(await screen.findByRole('button', { name: en.sourceByok })).toBeTruthy()
+        expect(screen.queryByRole('button', { name: en.sourceCloud })).toBeNull()
         await actions.upsertConnection({
           kind: 'llm', source: 'byok', upstream: 'Preview', format: 'openai-compatible',
           models: ['other'], weight: 1, enabled: true,

@@ -160,7 +160,7 @@ export function registerBilling(ctx: Context, tests: ConnectionTests): void {
     })
     return () => { controller.abort(); void stream.dispose() }
   }, 'hua-models: sources')
-  ctx.inject(['conversation', 'modelDirectories'], scope => {
+  ctx.inject(['conversation', 'modelDirectories', 'sessions'], scope => {
     // A successful select can settle before the Session projection publishes the choice.
     const attempted = new WeakMap<ModelDirectory, string>()
     scope.slots.inject('conversation.input.dock', () => scope.slots.register({
@@ -170,7 +170,11 @@ export function registerBilling(ctx: Context, tests: ConnectionTests): void {
         selectInitial(provider: string) {
           const directory = scope.modelDirectories.directoryFor(sessionId)
           const state = directory.store.getSnapshot()
-          if (!directory.usingDefault || state.status !== 'ready' || state.routable !== false || state.pending) return
+          if (state.status !== 'ready' || state.routable !== false || state.pending) return
+          // A failed preview request recorded the disabled profile default as its last used model.
+          const legacyDefault = current.cloud.disabled && state.current?.provider === 'deepseek-official'
+            && scope.sessions.subagentAddress(sessionId) === undefined
+          if (!directory.usingDefault && !legacyDefault) return
           const model = state.groups.find(group => group.id === provider)?.models[0]
           if (!model || attempted.get(directory) === provider) return
           attempted.set(directory, provider)
