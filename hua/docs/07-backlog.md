@@ -252,4 +252,5 @@
 | CLI-1 | 带画布与生成能力的 hua 命令行 [#1078](https://github.com/HUAHUAI23/hua/issues/1078) | 6 | WSP-1 |
 | WEB-1 | 个人部署的浏览器版：安装、密码登录与远程访问 [#1079](https://github.com/HUAHUAI23/hua/issues/1079) | 8 | UIR-23 |
 | WEB-2 | 浏览器版与桌面版功能对齐并纳入端到端检查 [#1080](https://github.com/HUAHUAI23/hua/issues/1080) | 8 | WEB-1 |
-| EXT-1 | 验证并开放助手自己编写和安装插件 [#1081](https://github.com/HUAHUAI23/hua/issues/1081) | 5 | — |
+| EXT-1 | 恢复插件创建入口，修复安装后不即时生效 [#1081](https://github.com/HUAHUAI23/hua/issues/1081) | 6 | — |
+| EXT-2 | 用户可用插件接入新的生成模型 [#1083](https://github.com/HUAHUAI23/hua/issues/1083) | 6 | EXT-1 |
