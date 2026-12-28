@@ -17,7 +17,11 @@ async function upload(sizes: [number, number][], defaultSize?: { w: number; h: n
   vi.stubGlobal('fetch', fetch)
   const positions: { x: number; y: number }[] = []
   const { result } = renderHook(() => useMediaImport('canvas', false, () => ({ x: 195, y: 195 }),
-    async (_, position) => { positions.push(position); return true }, vi.fn(), defaultSize))
+    async (media, position) => {
+      expect(media.uploaded).toBe(true)
+      positions.push(position)
+      return true
+    }, vi.fn(), defaultSize))
   await act(() => result.current.ingest(files))
   expect(result.current.state).toBe('idle')
   return positions

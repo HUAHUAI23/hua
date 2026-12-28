@@ -24,7 +24,7 @@ const VIRTUAL_ENTRY_ID = '/@hua-ui-assets-theme-fixture.tsx'
 const RESOLVED_VIRTUAL_ENTRY_ID = '\0hua-ui-assets-theme-fixture.tsx'
 
 function fixturePlugin(repoRoot: string): Plugin {
-  const boardPath = resolve(repoRoot, 'hua/packages/client/ui-assets/src/client/StoryAssetsBoard.tsx')
+  const boardPath = resolve(repoRoot, 'hua/packages/client/ui-assets/src/client/AssetLibrary.tsx')
   const queriesPath = resolve(repoRoot, 'hua/packages/client/ui-assets/src/client/queries.ts')
   const localesPath = resolve(repoRoot, 'hua/packages/client/ui-assets/src/client/locales.ts')
   const themeCssPath = resolve(repoRoot, 'packages/client/ui-theme/src/styles/design-platform.css')
@@ -36,7 +36,7 @@ import { newCanvasId, uuidv7 } from '@hua/ids'
 import ${JSON.stringify(themeCssPath)}
 import ${JSON.stringify(baseCssPath)}
 import ${JSON.stringify(resolve(repoRoot, 'hua/packages/client/ui-brand/src/client/theme.css'))}
-import { StoryAssetsBoard } from ${JSON.stringify(boardPath)}
+import { AssetLibrary } from ${JSON.stringify(boardPath)}
 import { createStoryAssetsQueryClient } from ${JSON.stringify(queriesPath)}
 import { zh } from ${JSON.stringify(localesPath)}
 
@@ -146,12 +146,11 @@ function App() {
   return React.createElement(
     'div',
     { style: { width: '100vw', height: '100vh' } },
-    React.createElement(StoryAssetsBoard, {
+    React.createElement(AssetLibrary, {
       actions,
       queryClient: createStoryAssetsQueryClient(),
-      scope,
-      canvasId,
-      initialSelectedAssetId: assetId1,
+      listMedia: async () => ({ items: [] }),
+      openStory: () => {},
       t,
     }),
   )
@@ -201,8 +200,8 @@ createRoot(document.getElementById('root')).render(React.createElement(App))
 
 const chromium = loadChromium<BrowserInstance>()
 
-describe.skipIf(!chromium)('StoryAssetsBoard real theme browser acceptance', () => {
-  it('renders assets board and detail panel cleanly under real light and dark themes', async () => {
+describe.skipIf(!chromium)('AssetLibrary real theme browser acceptance', () => {
+  it('renders the global assets page cleanly under real light and dark themes', async () => {
     const repoRoot = process.cwd()
     const pkgRoot = resolve(repoRoot, 'hua/packages/client/ui-assets')
     const server = await createServer({
@@ -235,6 +234,7 @@ describe.skipIf(!chromium)('StoryAssetsBoard real theme browser acceptance', () 
         const pageErrors: string[] = []
         page.on?.('pageerror', error => { pageErrors.push(String(error)) })
         await page.goto(`http://127.0.0.1:${address.port}/?theme=${theme}`, { waitUntil: 'networkidle' })
+        await page.waitForSelector('[data-testid="hua-library"]', { timeout: 10_000 })
         await page.waitForSelector('text=林晚', { timeout: 10_000 })
 
         const info = await page.evaluate(() => ({

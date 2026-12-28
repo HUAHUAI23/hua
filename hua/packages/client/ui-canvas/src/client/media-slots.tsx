@@ -91,7 +91,7 @@ export function useMediaSlots(
     setError(undefined)
     onChangeNode?.({ ...latest, mediaSlots })
   }
-  function add(slot: MediaSlotName, mediaObjectId: MediaObjectId) {
+  function add(slot: MediaSlotName, mediaObjectId: MediaObjectId, origin?: 'upload') {
     if (disabled || isFull(slot)) return
     const latest = current.current.data
     const existing = orderedSlotItems(latest?.mediaSlots[slot])
@@ -100,7 +100,8 @@ export function useMediaSlots(
       return
     }
     save(slot, [...existing, {
-      id: newSlotItemId(), order: existing.length, required: true, source: { type: 'media_object', mediaObjectId },
+      id: newSlotItemId(), order: existing.length, required: true,
+      source: { type: 'media_object', mediaObjectId, ...(origin === 'upload' && { uploaded: true }) },
     }])
   }
   async function upload(slot: MediaSlotName, file: File) {
@@ -120,7 +121,7 @@ export function useMediaSlots(
       const response = await fetch(CANVAS_UPLOAD_PATH, { method: 'POST', body: file, signal: controller.signal })
       const media = LocalUploadMediaSchema.parse(await response.json())
       if (!response.ok || media.kind !== kind) throw new Error('HUA_MEDIA_INVALID')
-      if (!controller.signal.aborted) add(slot, media.mediaObjectId)
+      if (!controller.signal.aborted) add(slot, media.mediaObjectId, 'upload')
     } catch {
       if (!controller.signal.aborted) setError(t('mediaImportFailed'))
     } finally {

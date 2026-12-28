@@ -17,6 +17,7 @@
     { "path": "../../content/story-assets" },
     { "path": "../../foundation/contracts" },
     { "path": "../../foundation/ids" },
+    { "path": "../../generation/gen-tasks" },
     { "path": "../../media/media-store" }
   ]
 }

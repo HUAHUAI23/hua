@@ -1,4 +1,4 @@
-/** Client plugin registering the Hua Story Assets board main panel and sidebar switcher. */
+/** Register the global library and workspace-scoped canvas drawers. */
 import { IconLayersOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {} from '@hua/canvas-yjs/remote'
 import storyAssetsRemote from '@hua/story-assets/remote'
@@ -27,7 +27,8 @@ import {
   type StoryAssetsActions,
 } from './queries.ts'
 import { registerCanvasAssets } from './CanvasAssets.tsx'
-import { StoryAssetsBoard } from './StoryAssetsBoard.tsx'
+import { AssetLibrary } from './AssetLibrary.tsx'
+import type { MediaFilter } from '@hua/media-store/library-types'
 
 export { AssetDetailPanel, type AssetDetailPanelProps }
 export { AssetFormModal, type AssetFormModalProps, type FormTargetStatus } from './AssetFormModal.tsx'
@@ -100,7 +101,7 @@ function unwrap<T>(result: RemoteResult<T>): T {
 }
 
 /**
- * Mount story-assets and asset-actions remotes, then register the Story Assets main panel and sidebar entry.
+ * Mount the story and media remotes, then register the library and canvas drawer.
  * @param ctx - Client Cordis context.
  * @returns Cleanup releasing mounted remote descriptors.
  */
@@ -209,14 +210,15 @@ function registerAssets(ctx: Context): void {
     emitChanged: (change) => { ctx.emit('hua/story-assets/changed', change) },
   }
 
-  registerCanvasAssets(ctx, { actions, queryClient })
+  const openStory = registerCanvasAssets(ctx, { actions, queryClient })
+  const listMedia = (filter: MediaFilter) => ctx.remote.assetActions.listMedia(filter).then(unwrap)
 
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main',
     key: ASSETS_PANEL_ID,
     locale: NS,
-    inject: () => ({ actions, queryClient }),
-  }, StoryAssetsBoard))
+    inject: () => ({ actions, queryClient, openStory, listMedia }),
+  }, AssetLibrary))
 
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
     name: 'sidebar.panellist',

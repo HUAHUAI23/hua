@@ -133,6 +133,7 @@ describe('AssetActionsRemote (Host)', () => {
     const alice = storyAssets.upsert(scope, { type: 'character', name: 'Alice' }, { author: 'person' })
 
     const uploadUrl = `http://127.0.0.1${ASSET_IMAGE_UPLOAD_PATH}?variantId=${encodeURIComponent(alice.defaultVariantId)}&caption=Front+portrait&isPrimary=true`
+    const addImage = vi.spyOn(storyAssets, 'addImage')
     const response = await registeredRoutes[0]!.fetch(new Request(uploadUrl, {
       method: 'POST',
       headers: {
@@ -153,6 +154,7 @@ describe('AssetActionsRemote (Host)', () => {
     expect(importStreamSpy).toHaveBeenCalledTimes(1)
     expect(bound.variantId).toBe(alice.defaultVariantId)
     expect(bound.mediaId).toBe(importedIds[0])
+    expect(addImage).toHaveBeenCalledWith(alice.defaultVariantId, bound.mediaId, expect.anything(), 'upload')
     expect(bound.caption).toBe('Front portrait')
     expect(bound.isPrimary).toBe(true)
 

@@ -1064,7 +1064,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
       if (saved) {
         await waitFor(() => { expect(harness.runNodeSpy).toHaveBeenCalledTimes(1) })
         expect(harness.updateNodeCalls[0]?.mediaSlots).toMatchObject({
-          referenceImages: [{ source: { type: 'media_object', mediaObjectId } }],
+          referenceImages: [{ source: { type: 'media_object', mediaObjectId, uploaded: true } }],
         })
       } else {
         await waitFor(() => { expect(screen.getByRole('alert').textContent).toContain('failed') })

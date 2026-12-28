@@ -6,7 +6,7 @@ import { Store } from '../../../media/media-store/src/store.ts'
 import type { CanvasOp, CanvasSnapshot } from '@hua/canvas'
 import type { PeerId, RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
-import { newCanvasId, newEdgeId, newMediaObjectId, newNodeId, newProjectId, newSlotItemId } from '@hua/ids'
+import { newCanvasId, newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newProjectId, newSlotItemId } from '@hua/ids'
 import { Context } from '@deepseek-ai/cordis'
 import * as Y from 'yjs'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -51,6 +51,91 @@ describe('@hua/canvas-yjs', () => {
     const refs = () => database.read(db => db.all('SELECT owner_id FROM media_refs WHERE media_id=? AND deleted_at IS NULL', [mediaObjectId]))
     return { context, canvas, id, store, node, add, refs, bytes, gc, projectId, mediaObjectId }
   }
+
+  it.each(['inputImages', 'firstFrame', 'lastFrame', 'referenceImages', 'referenceVideos', 'referenceAudios'] as const)(
+    'distinguishes picking a result from uploading the same file into %s', async slot => {
+      const { canvas, id, store, projectId, bytes } = await uploadFixture()
+      const audio = slot === 'referenceAudios'
+      const video = slot === 'referenceVideos'
+      store.ffmpeg = { probe: async () => ({
+        format: { duration: '2', format_name: 'mp4' },
+        streams: [audio ? { codec_type: 'audio' } : { codec_type: 'video', width: 64, height: 32 }],
+      }) }
+      const file = audio || video ? Buffer.from('0000ftypmp42video') : Buffer.concat([bytes, Buffer.of(1)])
+      store.registerOwnerKind('task', 'local')
+      store.registerOwnerScope('task', () => projectId)
+      const result = await store.importStream(ReadableStream.from([file]), {
+        purpose: 'generation_output', owner: { kind: 'task', id: newGenTaskId(), role: 'result' },
+      })
+      const mediaObjectId = result.id
+      const item = { id: newSlotItemId(), order: 0, required: true, source: { type: 'media_object', mediaObjectId } } as const
+      const nodeType = slot === 'inputImages' ? 'image_generation' : 'video_generation'
+      const nodeId = canvas.apply(id, [{ op: 'add_node', tempId: 'target', node: {
+        nodeType, title: 'Draft', mediaSlots: { [slot]: [item] },
+      } }], origin).created.target!
+      const scopes = [{ projectId }, { canvasId: id }, { projectId, canvasId: id }]
+      for (const scope of scopes) {
+        expect(store.list({ ...scope, source: 'upload' }).items).toEqual([])
+        expect(store.list({ ...scope, source: 'generated' }).items).toMatchObject([{ id: mediaObjectId }])
+      }
+      const uploaded = await store.importStream(ReadableStream.from([file]), { purpose: 'upload' })
+      expect(uploaded.id).toBe(mediaObjectId)
+      const direct = { ...item, id: newSlotItemId(), source: { ...item.source, uploaded: true as const } }
+      canvas.apply(id, [{ op: 'update_node', nodeId, patch: { nodeType, mediaSlots: { [slot]: [direct] } } }], origin)
+      for (const scope of scopes) {
+        expect(store.list({ ...scope, source: 'upload' }).items).toMatchObject([{ id: mediaObjectId }])
+        expect(store.list(scope).items).toHaveLength(1)
+      }
+      expect(store.list({ projectId, source: 'generated' }).items).toMatchObject([{ id: mediaObjectId }])
+      canvas.undo(id, origin)
+      expect(store.list({ projectId, source: 'upload' }).items).toEqual([])
+      canvas.redo(id, origin)
+      expect(store.list({ canvasId: id, source: 'upload' }).items).toMatchObject([{ id: mediaObjectId }])
+    },
+  )
+
+  it('separates a dragged story image from a file upload in the same node history', async () => {
+    const { canvas, id, store, projectId, node, bytes } = await uploadFixture()
+    const file = Buffer.concat([bytes, Buffer.of(1)])
+    store.registerOwnerKind('task', 'local')
+    store.registerOwnerScope('task', () => projectId)
+    const { id: mediaObjectId } = await store.importStream(ReadableStream.from([file]), {
+      purpose: 'generation_output', owner: { kind: 'task', id: newGenTaskId(), role: 'result' },
+    })
+    const media = { ...node.media, mediaObjectId, name: 'Lin' }
+    const nodeId = canvas.apply(id, [{ op: 'add_node', tempId: 'drag', node: { ...node, media } }], origin).created.drag!
+    const list = (source: 'upload' | 'generated') => store.list({ projectId, canvasId: id, source }).items
+    expect(list('upload')).toEqual([])
+    expect(list('generated')).toMatchObject([{ id: mediaObjectId, title: 'Lin' }])
+    const uploaded = await store.importStream(ReadableStream.from([file]), { purpose: 'upload' })
+    canvas.apply(id, [{ op: 'update_node', nodeId, patch: {
+      nodeType: 'local_upload', media: { ...media, mediaObjectId: uploaded.id, name: 'file.png', uploaded: true },
+    } }], origin)
+    expect(list('upload')).toMatchObject([{ id: mediaObjectId, title: 'file.png' }])
+    expect(list('generated')).toMatchObject([{ id: mediaObjectId, title: 'Lin' }])
+    canvas.undo(id, origin)
+    expect(list('upload')).toEqual([])
+  })
+
+  it('searches upload versions by their own canvas file names when bytes are shared', async () => {
+    const { canvas, id, store, node, projectId, mediaObjectId, bytes } = await uploadFixture()
+    const other = canvas.create({ title: 'Other', projectId }).id
+    const add = (target: typeof id, name: string) => canvas.apply(target, [{
+      op: 'add_node', node: { ...node, media: { ...node.media, name } }, tempId: 'upload',
+    }], origin).created.upload!
+    const nodeId = add(id, 'north.png')
+    add(other, 'south.png')
+    const next = await store.importStream(ReadableStream.from([Buffer.concat([bytes, Buffer.of(1)])]), { purpose: 'upload' })
+    canvas.apply(id, [{ op: 'update_node', nodeId, patch: {
+      nodeType: 'local_upload', media: { ...node.media, mediaObjectId: next.id, name: 'east.png' },
+    } }], origin)
+    expect(store.list({ canvasId: id, search: 'north' }).items).toMatchObject([{ id: mediaObjectId, title: 'north.png', source: 'upload' }])
+    expect(store.list({ projectId, canvasId: id, search: 'east' }).items).toMatchObject([{ id: next.id, title: 'east.png' }])
+    expect(store.list({ canvasId: other }).items).toMatchObject([{ id: mediaObjectId, title: 'south.png' }])
+    expect(store.list({ projectId, canvasId: id, search: 'south' }).items).toEqual([])
+    canvas.undo(id, origin)
+    expect(store.list({ canvasId: id }).items).toMatchObject([{ id: mediaObjectId, title: 'north.png' }])
+  })
 
   it('keeps versions referenced, copies only the selection and undoes each change independently', async () => {
     const { canvas, id, store, node, add, refs, bytes } = await uploadFixture()

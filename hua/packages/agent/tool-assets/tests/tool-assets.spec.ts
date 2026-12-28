@@ -45,9 +45,10 @@ async function setup(scope: AssetScope = { kind: 'canvas', id: newCanvasId() }, 
     fingerprint: vi.fn(), describeChanges: vi.fn(),
   } satisfies CanvasService
   const storyAssets = createFakeStoryAssets()
+  const listMedia = vi.fn<MediaStoreHost['list']>(() => ({ items: [] }))
   const getMedia = vi.fn<MediaStoreHost['get']>()
   ctx.provide('mediaStore', {
-    get: getMedia, importFile: vi.fn(), importStream: vi.fn(), importUrl: vi.fn(), open: vi.fn(),
+    list: listMedia, get: getMedia, importFile: vi.fn(), importStream: vi.fn(), importUrl: vi.fn(), open: vi.fn(),
     ref: vi.fn(), unref: vi.fn(), restore: vi.fn(), urlFor: vi.fn(), registerOwnerKind: vi.fn(), pathFor: vi.fn(),
     registerOwnerScope: vi.fn(), projectAccess: vi.fn(),
   })
@@ -77,7 +78,7 @@ async function setup(scope: AssetScope = { kind: 'canvas', id: newCanvasId() }, 
   const invoke = (name: string, args: object) => executeModelToolFixture(ctx, {
     name, agent, callId, arguments: args, signal: new AbortController().signal,
   })
-  return { ctx, canvas, storyAssets, getMedia, registration, agent, invoke, scope }
+  return { ctx, canvas, storyAssets, getMedia, listMedia, registration, agent, invoke, scope }
 }
 
 afterEach(() => vi.restoreAllMocks())
@@ -87,6 +88,7 @@ describe('story asset tools', () => {
     const { canvas, invoke } = await setup()
     vi.mocked(canvas.canvasForSession).mockReturnValue(undefined)
     expect(await invoke('asset_list', {})).toMatchObject({ isError: false, value: { assets: [] } })
+    expect(await invoke('asset_list', { type: 'media' })).toMatchObject({ value: { media: [] } })
     expect(await invoke('list_reserved_refs', {})).toMatchObject({ isError: false, value: { refs: [] } })
     const detail = await invoke('asset_read', { ref: '@character_1' })
     expect(detail.isError).toBe(false)
@@ -94,8 +96,27 @@ describe('story asset tools', () => {
     expect(canvas.create).not.toHaveBeenCalled()
   })
 
+  it('returns media IDs and a continuation without exposing story references or workspace IDs', async () => {
+    const projectId = newProjectId()
+    const { invoke, listMedia } = await setup({ kind: 'project', id: projectId })
+    const mediaId = newMediaObjectId()
+    listMedia.mockReturnValueOnce({
+      items: [{ id: mediaId, title: 'Harbor.mp4', mime: 'video/mp4', source: 'upload', kind: 'video',
+        width: 1920, height: 1080, durationMs: 2200, createdAt: 1, projectIds: [projectId], canvasIds: [] }],
+      next: '1:' + mediaId,
+    })
+    const result = await invoke('asset_list', { type: 'media', source: 'upload' })
+    expect(listMedia).toHaveBeenCalledWith({ projectId, source: 'upload', limit: 20 }, undefined)
+    expect(result).toMatchObject({ isError: false, value: {
+      media: [{ mediaId, title: 'Harbor.mp4', kind: 'video', source: 'upload' }], next: '1:' + mediaId,
+    } })
+    expect(result.value).not.toHaveProperty('assets')
+    expect(JSON.stringify(result.value)).not.toContain(projectId)
+    expect(JSON.stringify(result.content)).toContain(mediaId)
+  })
+
   it('resolves the same role name in the session workspace before any canvas exists', async () => {
-    const { ctx, canvas, storyAssets, invoke } = await setup()
+    const { ctx, canvas, storyAssets, invoke, listMedia } = await setup()
     canvas.canvasForSession.mockReturnValue(undefined)
     const seaside = newProjectId()
     const snowfield = newProjectId()
@@ -105,6 +126,11 @@ describe('story asset tools', () => {
     }
     for (const [id, description] of roles) {
       ctx.canvas.projectForSession = () => id
+      expect(await invoke('asset_list', { type: 'media', mediaKind: 'movie', source: 'generated', search: '港口' }))
+        .toMatchObject({ isError: false, value: { media: [] } })
+      expect(listMedia).toHaveBeenLastCalledWith({
+        projectId: id, kind: 'movie', source: 'generated', search: '港口', limit: 20,
+      }, undefined)
       expect(await invoke('asset_read', { ref: '@林岚' })).toMatchObject({ value: { asset: { description } } })
       expect(await invoke('asset_list', {})).toMatchObject({ value: { assets: [{ description }] } })
     }

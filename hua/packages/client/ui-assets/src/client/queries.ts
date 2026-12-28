@@ -125,6 +125,8 @@ export function createStoryAssetsQueryClient(): QueryClient {
  * @param change - Event payload from Host or Client writes.
  */
 export function invalidateStoryAssetsChange(queryClient: QueryClient, change: StoryAssetsChange): void {
+  void queryClient.invalidateQueries({ queryKey: [...storyAssetsKeys.all, 'library'] })
+  void queryClient.invalidateQueries({ queryKey: [...storyAssetsKeys.all, 'media'] })
   void queryClient.invalidateQueries({ queryKey: storyAssetsKeys.scopeLists(change.scope) })
   void queryClient.invalidateQueries({ queryKey: storyAssetsKeys.reservedRefs(change.scope) })
   if (change.kind === 'delete') {

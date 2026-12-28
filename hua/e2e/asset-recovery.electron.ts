@@ -7,7 +7,7 @@ import { withApp } from './fixtures.ts'
 import { MOCK_PNG_BASE64 } from './fixtures/three-shot-media.ts'
 
 test('在空工作区新建资产，写入失败后保留表单，恢复丢失的图片后原地重试', async () => {
-  await withApp(async ({ page, home, resizeWindow }) => {
+  await withApp(async ({ page, home, resizeWindow, openCanvas }) => {
     const button = (name: string) => page.getByRole('button', { name, exact: true })
     const shot = async (name: string) => {
       await page.mouse.move(1, 1)
@@ -21,8 +21,8 @@ test('在空工作区新建资产，写入失败后保留表单，恢复丢失�
     await page.keyboard.press('Escape')
     await button('资产').click()
     const board = page.getByTestId('hua-assets-board')
-    await expect(button('新建资产')).toBeEnabled()
-    await expect(board).not.toContainText('作用域')
+    await expect(button('上传')).toBeEnabled()
+    await expect(page.getByTestId('hua-assets-empty')).toBeVisible()
     await shot('assets')
     await button('设置').click()
     await button('通用').click()
@@ -36,8 +36,9 @@ test('在空工作区新建资产，写入失败后保留表单，恢复丢失�
     await button('浅色').click()
     await page.keyboard.press('Escape')
     await resizeWindow(1440, 900)
-    await expect(board.getByRole('combobox', { name: '工作区' })).toContainText('默认工作区')
-    await button('新建资产').click()
+    await openCanvas()
+    await button('角色与场景').click()
+    await board.getByRole('button', { name: '新建', exact: true }).click()
     const name = page.getByPlaceholder(/输入清晰/u)
     await name.fill('山茶花')
     const db = new DatabaseSync(join(home, 'hua.db'))
@@ -52,8 +53,7 @@ test('在空工作区新建资产，写入失败后保留表单，恢复丢失�
       db.close()
     }
     await button('创建资产').click()
-    await expect(page.getByTestId('hua-assets-list')).toContainText('山茶花')
-    await button('详情').click()
+    await expect(page.getByTestId('hua-asset-detail-panel')).toContainText('山茶花')
     await expect(button('上传图片')).toBeEnabled()
     const chooser = page.waitForEvent('filechooser')
     await button('上传图片').click()
@@ -70,7 +70,7 @@ test('在空工作区新建资产，写入失败后保留表单，恢复丢失�
     const original = join(media, originals[0]!)
     await rename(original, original + '.bak')
     await button('资产').click()
-    await button('详情').click()
+    await page.getByTestId(/^hua-library-story-/u).getByRole('button').click()
     await image.click()
     const viewer = page.getByTestId('hua-media-image-viewport')
     await expect(viewer.getByRole('alert')).toContainText('请恢复到原位置后重试')

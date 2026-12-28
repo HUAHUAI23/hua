@@ -69,7 +69,7 @@ export function useMediaImport(
           continue
         }
         controller.signal.throwIfAborted()
-        const named = { ...media, name: file.name.trim() || media.mediaObjectId }
+        const named = { ...media, uploaded: true as const, name: file.name.trim() || media.mediaObjectId }
         if (replace) {
           await replace(named)
           break

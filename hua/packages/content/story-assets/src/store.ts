@@ -251,6 +251,7 @@ export function createStoryAssets(
   function removeImageIn(session: SqliteSession, image: AssetImage): void {
     session.writeSyncable('story_asset_images', { id: image.id, deleted: true })
     media.unref(image.mediaId, owner('story_asset_image', image.id, 'original'), session)
+    media.unref(image.mediaId, owner('story_asset_image', image.id, 'upload'), session)
   }
 
   function clearPrimary(session: SqliteSession, variantId: VariantId, exceptId?: AssetImageId): void {
@@ -412,7 +413,7 @@ export function createStoryAssets(
         } }
       })
     },
-    addImage(variantId, mediaId, opts = {}) {
+    addImage(variantId, mediaId, opts = {}, origin) {
       return write('addImage', session => {
         const variant = readVariant(liveVariant(session, variantId))
         const asset = readAsset(session, liveAsset(session, variant.assetId))
@@ -422,6 +423,10 @@ export function createStoryAssets(
         const change: StoryAssetsChange = { kind: 'upsert', scope: asset.scope, assetId: asset.id }
         if (existing) {
           const prior = readImage(existing)
+          if (origin === 'upload') {
+            media.ref(mediaId, owner('story_asset_image', prior.id, 'upload'), session)
+            media.unref(mediaId, owner('story_asset_image', prior.id, 'original'), session)
+          }
           if (opts.isPrimary === true && !prior.isPrimary) {
             clearPrimary(session, variantId, prior.id)
             session.writeSyncable('story_asset_images', { id: prior.id, is_primary: 1 })
@@ -442,7 +447,7 @@ export function createStoryAssets(
           id: image.id, ...scopeFields(asset.scope), ref_key: image.refKey, asset_id: asset.id,
           variant_id: variantId, media_id: mediaId, caption: image.caption, is_primary: Number(image.isPrimary),
         })
-        media.ref(mediaId, owner('story_asset_image', image.id, 'original'), session)
+        media.ref(mediaId, owner('story_asset_image', image.id, origin ?? 'original'), session)
         return { value: image, change }
       })
     },

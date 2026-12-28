@@ -795,6 +795,7 @@ describe('GenerationComposer & video run/cancel', () => {
     expect(withFrame).toMatchObject({
       mediaSlots: { firstFrame: [{ order: 0, source: { type: 'media_object', mediaObjectId: id } }] },
     })
+    expect(withFrame).not.toHaveProperty('mediaSlots.firstFrame.0.source.uploaded')
     rerender(composer(withFrame))
     expect(uploads().map(button => button.disabled)).toEqual([true])
     fireEvent.click(screen.getByRole('button', { name: 'remove' }))

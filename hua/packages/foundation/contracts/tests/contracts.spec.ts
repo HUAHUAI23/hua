@@ -51,6 +51,15 @@ describe('canvas nodes', () => {
     },
   }
 
+  it('accepts file markers only on imported media objects', () => {
+    const slots = (uploaded: unknown) => ({ inputImages: [{ ...mediaSlotItem, source: { ...mediaSlotItem.source, uploaded } }] })
+    expect(NodeMediaSlotsSchema.parse(slots(true))).toEqual(slots(true))
+    for (const invalid of [false, null, 'true', 1]) expect(NodeMediaSlotsSchema.safeParse(slots(invalid)).success).toBe(false)
+    expect(NodeMediaSlotsSchema.safeParse({ inputImages: [{
+      ...mediaSlotItem, source: { type: 'node_output', nodeId: newNodeId(), uploaded: true },
+    }] }).success).toBe(false)
+  })
+
   it('requires a consistent active upload and keeps history host-owned', () => {
     const media = { mediaObjectId: mediaId, kind: 'audio', mimeType: 'audio/wav' }
     const data = { nodeType: 'local_upload', title: 'Sound', media }

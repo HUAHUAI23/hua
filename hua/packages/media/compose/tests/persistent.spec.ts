@@ -115,8 +115,32 @@ it('原子提交规范化快照与去重的运行态引用，重放跳过预检�
   expect(refs()).toEqual([])
 })
 
+it('成片复用上传视频时只按输出任务归属列出成片，独立画布不借用项目标题', async () => {
+  const { ctx, database, compose, projectId, video, edl, projects, tasks } = setup()
+  const canvasId = newCanvasId()
+  const scope = `canvas:${canvasId}` as const
+  projects.set(scope, projects.get(projectId)!)
+  const store = ctx.mediaStore
+  database.transaction(db => db.run(`INSERT INTO media_local_state(media_id,availability,created_at,updated_at)
+    VALUES(?,'available',1,1)`, [video]))
+  store.registerOwnerKind('library_upload', 'local')
+  store.registerOwnerScope('library_upload', () => projectId)
+  store.ref(video, { kind: 'library_upload', id: projectId, role: 'input.mp4' })
+  const task = await compose.create(scope, edl, person, uuidv7())
+  expect(store.list({ canvasId }).items).toEqual([])
+  const settle = createComposeResultSettlement(store)
+  const local = tasks.get(scope, task.taskId)
+  database.transaction(db => { settle(db, { ...local, status: 'succeeded', outputMediaId: video }) })
+  expect(store.list({}).items).toMatchObject([{ id: video, kind: 'movie', source: 'generated', title: '' }])
+  expect(store.list({ projectId }).items).toMatchObject([{ id: video, kind: 'video', source: 'upload', title: 'input.mp4' }])
+  expect(store.list({ canvasId, kind: 'movie' }).items).toMatchObject([{ id: video, title: '', canvasIds: [canvasId], projectIds: [] }])
+  expect(store.list({ canvasId, search: 'input' }).items).toEqual([])
+  expect(store.list({ projectId, canvasId }).items).toEqual([])
+  expect(store.list({ kind: 'video' }).items).toMatchObject([{ id: video, source: 'upload' }])
+})
+
 it('成功终态在同一事务记录结果 ID 并登记结果引用', async () => {
-  const { ctx, database, compose, projectId, edl, tasks } = setup()
+  const { ctx, database, compose, projectId, otherProjectId, edl, tasks } = setup()
   const task = await compose.create(projectId, edl, person, uuidv7())
   const local = tasks.get(projectId, task.taskId)
   const outputMediaId = newMediaObjectId()
@@ -125,6 +149,8 @@ it('成功终态在同一事务记录结果 ID 并登记结果引用', async () 
       id: outputMediaId, mime: 'video/mp4', sha256: 'f'.repeat(64), bytes: 1,
       purpose: 'compose_output', source_kind: 'file', status: 'ready',
     })
+    db.run(`INSERT INTO media_local_state(media_id,availability,created_at,updated_at)
+      VALUES(?,'available',1,1)`, [outputMediaId])
   })
   const settle = createComposeResultSettlement(ctx.mediaStore)
   database.transaction(db => {
@@ -134,6 +160,12 @@ it('成功终态在同一事务记录结果 ID 并登记结果引用', async () 
     .toEqual({ output_media_id: outputMediaId })
   expect(database.read(db => db.all('SELECT media_id,owner_kind,owner_id,role FROM media_runtime_refs WHERE owner_id=?', [task.taskId])))
     .toContainEqual({ media_id: outputMediaId, owner_kind: 'compose_job', owner_id: task.taskId, role: 'output' })
+  ctx.mediaStore.registerOwnerKind('library_upload', 'local')
+  ctx.mediaStore.registerOwnerScope('library_upload', () => otherProjectId)
+  ctx.mediaStore.ref(outputMediaId, { kind: 'library_upload', id: otherProjectId, role: 'copy.mp4' })
+  expect(ctx.mediaStore.list({ projectId }).items).toMatchObject([{ id: outputMediaId, kind: 'movie', title: '' }])
+  expect(ctx.mediaStore.list({ projectId: otherProjectId }).items)
+    .toMatchObject([{ id: outputMediaId, kind: 'video', source: 'upload', title: 'copy.mp4' }])
 })
 
 it('第二条运行态引用失败回滚任务、清单和第一条引用，不发事件且允许原键重试', async () => {

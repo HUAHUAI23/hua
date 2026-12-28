@@ -92,6 +92,7 @@
 | `storyAssets.updateImage` | 已有工具 | `update_asset_image` | A3 改说明。`adopt_asset_image` 已能切换主图并返回图片引用 |
 | `storyAssets.removeImage` | 已有工具 | `remove_asset_image` | 解除关联，返回已移除的图片引用 |
 | `storyAssets.watch` | 纯显示状态 | — | 资产目录变动通知 |
+| `assetActions.listMedia` | 已有工具 | `asset_list` | type=media 查询当前工作区，只有人的资产页可全局浏览 |
 | `assetActions.saveVariant` | 已有工具 | `create_variant`、`update_variant` | A2 · 独立新增状态、改状态标题，返回状态引用 |
 | `assetActions.openImageNode` | 已有工具 | `prepare_asset_node` | A3 · 取或建预填节点，返回节点 ID，不触发 #817 的付费生成 |
 | `knowledge.listCollections` | 已有工具 | `list_collections` | 返回库 ID 与名称 |
@@ -233,7 +234,7 @@
 | `delete_variant` | 资产 | 是 | `delete_variant` | 影响预览、确认码或删除结果 |
 | `update_asset_image` | 资产 | 是 | `update_asset_image` | 图片引用和主图标记 |
 | `prepare_asset_node` | 资产 | 是 | `prepare_asset_node` | 画布、节点 ID 和是否新建 |
-| `asset_list` | 资产 | 是 | `list_assets` | 资产引用列表 |
+| `asset_list` | 资产 | 是 | `list_assets` | 工作区资产引用列表，type=media 分页搜索本工作区素材 |
 | `asset_read` | 资产 | 是 | `read_asset` | 资产及指定状态或图片详情 |
 | `create_asset` | 资产 | 是 | `create_asset` | 新资产引用 |
 | `update_asset` | 资产 | 是 | `update_asset` | 修改后的资产引用 |

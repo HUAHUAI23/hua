@@ -146,8 +146,9 @@ export function apply(ctx: Context, config: Config): void {
   })
   ctx.inject(['mediaStore'], scope => {
     scope.effect(() => scope.mediaStore.registerOwnerKind('canvas_node', 'backup'), 'canvas upload references')
-    scope.effect(() => scope.mediaStore.registerOwnerScope('canvas_node', ownerId =>
-      canvasProject(provider, CanvasIdSchema.parse(ownerId.split(':', 1)[0]))), 'canvas upload project scope')
+    scope.effect(() => scope.mediaStore.registerOwnerScope('canvas_node',
+      ownerId => canvasProject(provider, CanvasIdSchema.parse(ownerId.split(':', 1)[0])),
+      (ownerId, mediaId) => provider.uploadDetails(ownerId, mediaId)), 'canvas upload project scope')
     scope.effect(() => {
       provider.mediaStore = scope.mediaStore
       return () => { provider.mediaStore = undefined }
@@ -1000,6 +1001,28 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     return readSnapshot(id, this.getRoom(id))
   }
 
+  /** Resolve the filename of the referenced version even when a different version is selected. */
+  uploadDetails(ownerId: string, mediaId: MediaObjectId) {
+    const [id, nodeId, suffix] = ownerId.split(':')
+    const canvasId = CanvasIdSchema.parse(id)
+    if (!nodeId || (suffix && !/^v\d+$/.test(suffix))) return { canvasId }
+    let room: CanvasRoom
+    try {
+      room = this.getRoom(canvasId)
+    } catch (error) {
+      if (error instanceof CanvasError && error.code === 'HUA_CANVAS_NOT_FOUND') return
+      throw error
+    }
+    const node = room.doc.getMap('nodes').get(nodeId)
+    if (!node) return
+    const { data } = readNode(nodeId, node, room.doc.getMap('nodeFrames').get(nodeId))
+    if (data.nodeType !== 'local_upload' || !data.media) return
+    const versions = data.uploadHistory?.versions ?? [data.media]
+    const upload = versions[suffix ? Number(suffix.slice(1)) - 1 : 0]
+    if (upload?.mediaObjectId !== mediaId) return
+    return { canvasId, ...(upload.name && { title: upload.name }) }
+  }
+
   /** Reads persisted metadata for one canvas. */
   get(id: CanvasId): CanvasMeta {
     try {
@@ -1391,13 +1414,13 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     const prior = nodeMedia(before, !!this.mediaStore)
     const next = nodeMedia(after, !!this.mediaStore)
     for (const key of new Set([...prior.keys(), ...next.keys()])) {
-      const oldId = prior.get(key)
-      const newId = next.get(key)
-      if (oldId === newId) continue
+      const oldRef = prior.get(key)
+      const newRef = next.get(key)
+      if (oldRef?.mediaObjectId === newRef?.mediaObjectId && oldRef?.uploaded === newRef?.uploaded) continue
       if (!this.mediaStore) throw invalidOperation('Canvas upload requires the media store')
-      const owner = { kind: 'canvas_node', id: `${id}:${key}`, role: 'source' }
-      if (oldId) this.mediaStore.unref(oldId, owner, session)
-      if (newId) this.mediaStore.restore(newId, owner, session)
+      const owner = (uploaded?: true) => ({ kind: 'canvas_node', id: `${id}:${key}`, role: uploaded ? 'upload' : 'source' })
+      if (oldRef) this.mediaStore.unref(oldRef.mediaObjectId, owner(oldRef.uploaded), session)
+      if (newRef) this.mediaStore.restore(newRef.mediaObjectId, owner(newRef.uploaded), session)
     }
   }
 
@@ -1783,18 +1806,18 @@ function getStoredNodeType(node: Y.Map<unknown>): unknown {
 
 // A direct attachment can outlive its original asset or upload node. Graph inputs follow their source node.
 function nodeMedia(nodes: readonly CanvasNode[], includeSlots: boolean) {
-  const uploads = new Map<string, MediaObjectId>()
+  const uploads = new Map<string, { mediaObjectId: MediaObjectId; uploaded?: true | undefined }>()
   for (const { id, data } of nodes) {
     if (data.nodeType === 'local_upload' && data.media) {
       const versions = data.uploadHistory?.versions ?? [data.media]
       versions.forEach((version, index) => {
-        uploads.set(index === 0 ? id : `${id}:v${index + 1}`, version.mediaObjectId)
+        uploads.set(index === 0 ? id : `${id}:v${index + 1}`, version)
       })
     }
     if (includeSlots && 'mediaSlots' in data) {
       for (const items of Object.values(data.mediaSlots)) {
         for (const item of items) {
-          if (item.source.type === 'media_object') uploads.set(`${id}:${item.id}`, item.source.mediaObjectId)
+          if (item.source.type === 'media_object') uploads.set(`${id}:${item.id}`, item.source)
         }
       }
     }

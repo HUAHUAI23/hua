@@ -226,7 +226,7 @@ it('imports workspace image, video and audio files as Agent upload nodes, connec
   expect(afterImport.nodes).toHaveLength(3)
   for (const node of afterImport.nodes) {
     expect(node.createdBy).toBe('agent')
-    expect(node.data.nodeType).toBe('local_upload')
+    expect(node.data).toMatchObject({ nodeType: 'local_upload', media: { uploaded: true } })
   }
 
   // Add a video_generation node and connect the imported video node directly as referenceVideos

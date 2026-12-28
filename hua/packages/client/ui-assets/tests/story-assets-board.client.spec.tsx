@@ -856,6 +856,7 @@ describe('@hua/ui-assets Cordis plugin registration', () => {
         hostCtx.storyAssetsRemote.delete(id)
         return { ok: true as const, value: undefined }
       }),
+      get: async (id: AssetId) => ({ ok: true, value: hostCtx.storyAssets.get(id) }),
       watch: vi.fn((signal: AbortSignal) => hostCtx.storyAssetsRemote.watch(signal)),
     }
     const canvasRemoteService = {
@@ -872,7 +873,7 @@ describe('@hua/ui-assets Cordis plugin registration', () => {
     runtime.remote.provideNamespaces({
       storyAssets: storyAssetsRemoteService,
       canvas: canvasRemoteService,
-      assetActions: {},
+      assetActions: { listMedia: async () => ({ ok: true, value: { items: [] } }) },
     })
 
     function MainHost({ renderSlot }: PropsRenderSlots<'main'>) {
@@ -892,7 +893,8 @@ describe('@hua/ui-assets Cordis plugin registration', () => {
 
     const view = runtime.renderRoot()
     await waitFor(() => {
-      expect(view.getByTestId('hua-asset-card-scene_moonlit-pier')).toBeTruthy()
+      expect(view.getByText('Moonlit Pier')).toBeTruthy()
+      expect(view.queryByText(en.newAsset)).toBeNull()
     })
     await waitFor(() => {
       expect(storyAssetsRemoteService.watch).toHaveBeenCalledTimes(1)
@@ -908,8 +910,8 @@ describe('@hua/ui-assets Cordis plugin registration', () => {
     })
 
     await waitFor(() => {
-      expect(view.getByTestId('hua-asset-card-prop_lantern')).toBeTruthy()
-      expect(view.getByTestId('hua-asset-card-prop_lantern').textContent).toContain(en.originAgent)
+      expect(view.getByText('Lantern')).toBeTruthy()
+      expect(view.getAllByTestId(/^hua-library-story-/u)).toHaveLength(2)
     })
   })
 })

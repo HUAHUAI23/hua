@@ -448,9 +448,7 @@ describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', ()
     const scope: AssetScope = { kind: 'canvas', id: canvasId }
     const alice = store.upsert(scope, { type: 'character', name: 'Alice', description: 'Detective' }, { author: 'person' })
     const mediaId = newMediaObjectId()
-    const bound = store.addImage(alice.defaultVariantId, mediaId, { caption: 'Hero portrait', isPrimary: true })
-    const targetNodeId = newNodeId()
-
+    store.addImage(alice.defaultVariantId, mediaId, { caption: 'Hero portrait', isPrimary: true })
     const navigated: CanvasFocus[] = []
     ctx.on('hua/canvas/navigate', target => { navigated.push(target) })
 
@@ -458,18 +456,7 @@ describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', ()
     runtime.remote.provideNamespaces({
       storyAssets: {
         list: vi.fn(async (s: AssetScope, filter?: AssetFilter) => ({ ok: true as const, value: store.list(s, filter) })),
-        reservedRefs: vi.fn(async (s: AssetScope) => ({ ok: true as const, value: store.reservedRefs(s) })),
         get: vi.fn(async (id: AssetId) => ({ ok: true as const, value: store.get(id) })),
-        upsert: vi.fn(async (s: AssetScope, input: AssetInput) => ({ ok: true as const, value: store.upsert(s, input, { author: 'person' }) })),
-        delete: vi.fn(async (id: AssetId) => { store.delete(id); return { ok: true as const, value: undefined } }),
-        deleteVariant: vi.fn(async (id: VariantId) => { store.deleteVariant(id); return { ok: true as const, value: undefined } }),
-        addImage: vi.fn(async (variantId: VariantId, input: { mediaId: typeof mediaId }) => ({
-          ok: true as const, value: store.addImage(variantId, input.mediaId),
-        })),
-        updateImage: vi.fn(async (id: AssetImageId, input: UpdateImageInput) => ({
-          ok: true as const, value: store.updateImage(id, input),
-        })),
-        removeImage: vi.fn(async (id: AssetImageId) => { store.removeImage(id); return { ok: true as const, value: undefined } }),
         watch: vi.fn(async function* () {}),
       },
       canvas: {
@@ -479,30 +466,10 @@ describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', ()
         })),
       },
       assetActions: {
-        saveVariant: vi.fn(async (request: SaveAssetVariantRequest) => {
-          const current = store.get(request.assetId)
-          if (request.mode === 'edit') {
-            const target = request.variantId
-              ? current.variants.find(item => item.id === request.variantId)
-              : undefined
-            if (!target || target.stateKey !== request.variant.stateKey) {
-              return { ok: false as const, error: { code: 'HUA_ASSET_CONFLICT', message: 'HUA_ASSET_CONFLICT' } }
-            }
-          }
-          return {
-            ok: true as const,
-            value: store.upsert(current.scope, {
-              id: current.id,
-              type: current.type,
-              name: current.name,
-              variants: [request.variant],
-            }, { author: 'person' }),
-          }
-        }),
-        openImageNode: vi.fn(async (request: OpenAssetImageNodeRequest) => ({
-          ok: true as const,
-          value: { canvasId: request.canvasId, nodeId: targetNodeId, created: false },
-        })),
+        listMedia: async () => ({ ok: true, value: { items: [{
+          id: mediaId, title: 'Hero portrait', mime: 'image/png', kind: 'image', source: 'upload',
+          width: 100, height: 200, durationMs: null, createdAt: 1, projectIds: [], canvasIds: [canvasId],
+        }] } }),
       },
     })
 
@@ -525,26 +492,11 @@ describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', ()
     await runtime.mount(uiAssets)
 
     const view = runtime.renderRoot()
-    await waitFor(() => {
-      expect(view.getByTestId('hua-asset-detail-btn-char_alice')).toBeTruthy()
-    })
-
-    // Open asset details
-    fireEvent.click(view.getByTestId('hua-asset-detail-btn-char_alice'))
-    const galleryItem = await waitFor(() => view.getByTestId(`hua-gallery-image-${bound.refKey}`))
-
-    // Click gallery thumbnail -> @hua/ui-media overlay opens
-    fireEvent.click(within(galleryItem).getByRole('button', { name: 'Hero portrait' }))
-    await waitFor(() => {
-      expect(view.getByTestId('hua-media-viewer')).toBeTruthy()
-    })
+    fireEvent.click(await view.findByText('Alice'))
+    expect(navigated).toEqual([{ canvasId, assetId: alice.id }])
+    fireEvent.click(await view.findByRole('button', { name: 'Hero portrait' }))
+    await view.findByTestId('hua-media-viewer')
     expect(view.getByTestId('hua-media-viewer').getAttribute('data-source')).toBe('gallery')
-
-    // Click generate / locate on canvas -> emits hua/canvas/navigate
-    fireEvent.click(view.getByTestId('hua-asset-generate-canvas-btn'))
-    await waitFor(() => {
-      expect(navigated).toEqual([{ canvasId, nodeId: targetNodeId }])
-    })
   })
 
   it('preserves concurrent asset rename when submitting a stale variant form', async () => {

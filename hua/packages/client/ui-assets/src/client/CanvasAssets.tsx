@@ -108,6 +108,7 @@ function CanvasAssets({ canvasId, t, actions, queryClient, editors, subscribe }:
  * Register the canvas drawer and remember a navigation until its canvas mounts.
  * @param ctx - Client plugin scope.
  * @param props - Board queries shared with the sidebar.
+ * @returns Opens an asset in the specified canvas drawer.
  */
 export function registerCanvasAssets(ctx: Context, props: Pick<StoryAssetsBoardProps, 'actions' | 'queryClient'>) {
   const editors: Editors = new WeakMap()
@@ -122,6 +123,13 @@ export function registerCanvasAssets(ctx: Context, props: Pick<StoryAssetsBoardP
     }
     return () => { drawers.delete(id) }
   }
+  function open(canvasId: CanvasId, assetId: AssetId) {
+    ++latest
+    const show = drawers.get(canvasId)
+    pending = show ? undefined : { canvasId, assetId }
+    ctx.emit('hua/canvas/navigate', { canvasId, assetId })
+    show?.(assetId)
+  }
   ctx.on('hua/assets/navigate', target => {
     const revision = ++latest
     pending = undefined
@@ -131,12 +139,9 @@ export function registerCanvasAssets(ctx: Context, props: Pick<StoryAssetsBoardP
       const matches = canvases.filter(canvas => isSameAssetScope(resolveCanvasAssetScope(canvas), target.scope))
       const canvas = matches.find(item => active.has(item.id)) ?? matches[0]
       if (!canvas) return
-      const show = drawers.get(canvas.id)
-      pending = show ? undefined : { canvasId: canvas.id, assetId: target.assetId }
-      ctx.emit('hua/canvas/navigate', { canvasId: canvas.id, assetId: target.assetId })
-      show?.(target.assetId)
+      open(canvas.id, target.assetId)
     }, () => {
-      // The card also opens the standalone board, whose canvas query exposes retry.
+      // The card also opens the library, whose canvas query exposes retry.
     })
   })
   ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
@@ -147,4 +152,5 @@ export function registerCanvasAssets(ctx: Context, props: Pick<StoryAssetsBoardP
     name: 'hua.canvas.actions', id: 'hua-story-assets', locale: 'huaAssets', order: -1,
     inject: () => ({ ...props, editors, subscribe }),
   }, input => <CanvasAssets key={input.canvasId} {...input} />))
+  return open
 }

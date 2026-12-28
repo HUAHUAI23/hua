@@ -3339,6 +3339,9 @@ importers:
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
+      '@hua/gen-tasks':
+        specifier: workspace:~
+        version: link:../../generation/gen-tasks
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
