@@ -75,6 +75,8 @@ async function setup(options: { attachFails?: boolean; cwd?: string } = {}) {
     const task = tasks.get(id)
     if (task?.initiator.author === 'agent' && task.initiator.sessionId === owner) return task.projectId
   })
+  const pathFor = vi.fn<() => string>()
+  ctx.provide('mediaStore', { get: () => ({ bytes: 4, status: 'ready', mime: 'video/mp4', durationMs: 8000 }), pathFor })
   ctx.provide('canvas', canvas)
   ctx.provide('composePlanner', { plan })
   ctx.provide('compose', compose)
@@ -92,7 +94,7 @@ async function setup(options: { attachFails?: boolean; cwd?: string } = {}) {
     if (!task) throw new Error('Expected a submitted composition')
     return task.taskId
   }
-  return { ctx, agent, plan, compose, create, attachJob, tasks, projectForSession, query, cancel, invoke, taskId }
+  return { ctx, agent, plan, pathFor, compose, create, attachJob, tasks, projectForSession, query, cancel, invoke, taskId }
 }
 
 describe('compose tools', () => {
@@ -245,7 +247,7 @@ it('reads the selected shots and preflights a draft without submitting or attach
 it('独立画布可从上传视频选片、预检、提交与导出，拒绝画布外的视频', async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'hua-canvas-cut-'))
   onTestFinished(() => rm(cwd, { recursive: true, force: true }))
-  const { ctx, agent, invoke, compose, plan } = await setup({ cwd })
+  const { ctx, agent, invoke, compose, plan, pathFor } = await setup({ cwd })
   const id = newCanvasId()
   const scope = `canvas:${id}` as const
   ctx.canvasSelection.select(ctx.canvas, agent.session, id, 'open')
@@ -259,7 +261,7 @@ it('独立画布可从上传视频选片、预检、提交与导出，拒绝画�
   })
   const source = join(cwd, 'source.mp4')
   await writeFile(source, 'clip')
-  ctx.provide('mediaStore', { get: () => ({ bytes: 4, status: 'ready', mime: 'video/mp4', durationMs: 8000 }), pathFor: () => source })
+  pathFor.mockReturnValue(source)
   expect(await invoke('read_cut')).toMatchObject({ value: { kind: 'planned', draft: { clips: [clip, { mediaId: other }] } } })
   expect(await invoke('check_cut')).toMatchObject({ value: { kind: 'validated', durationMs: 16000 } })
   expect(await invoke('compose_final_cut', { edl: { ...edl, clips: [{ ...clip, mediaId: newMediaObjectId() }] } })).toMatchObject({ isError: true })
@@ -276,10 +278,10 @@ it('exports only owned completed movies inside the workspace and keeps an existi
   const cwd = await mkdtemp(join(tmpdir(), 'hua-export-movie-'))
   onTestFinished(() => rm(cwd, { recursive: true, force: true }))
   const tools = await setup({ cwd })
-  const { ctx, invoke, compose, tasks } = tools
+  const { invoke, compose, tasks } = tools
   const source = join(cwd, 'source.mp4')
   await writeFile(source, 'clip')
-  ctx.provide('mediaStore', { get: () => ({ bytes: 4 }), pathFor: () => source })
+  tools.pathFor.mockReturnValue(source)
   await invoke('compose_final_cut')
   const taskId = tools.taskId()
   const args = { taskId, directory: 'exports' }

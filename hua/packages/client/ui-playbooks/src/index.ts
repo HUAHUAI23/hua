@@ -117,7 +117,7 @@ export class WritingContext extends TypertRemoteService {
  */
 export function apply(ctx: Context): void {
   ctx.plugin(WritingContext)
-  ctx.inject(['compose', 'composePlanner'], host => {
+  ctx.inject(['compose', 'composePlanner', 'canvas', 'mediaStore'], host => {
     new ComposeController(host, input => planCut(host, input))
   })
 }

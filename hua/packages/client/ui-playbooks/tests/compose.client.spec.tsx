@@ -11,7 +11,7 @@ import type { ComposeActions } from '../src/client/queries.ts'
 afterEach(cleanup)
 
 const idleTasks = {
-  async *watch(_id: string, signal: AbortSignal) {
+  async *watch(_owner: object, signal: AbortSignal) {
     yield []
     await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
   },
@@ -115,7 +115,7 @@ it('重连补读并忽略旧进度，失败保留上次预览，卸载只断开�
     plan: vi.fn(), create: vi.fn(), validate: vi.fn(), cancel, save,
     onReset(listener) { reset = listener; return () => { reset = () => {} } },
     async *watch(id, signal) {
-      expect(id).toBe(scope.projectId)
+      expect(id).toEqual({ projectId: scope.projectId })
       signals.push(signal)
       if (signals.length === 1) {
         yield [running, success]

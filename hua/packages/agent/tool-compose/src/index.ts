@@ -111,7 +111,7 @@ function presentation<T extends { stage: string; completed: number; total: numbe
  * @param ctx - 提供画布、合成规划、本地任务和任务服务的 Host 上下文。
  */
 export function apply(ctx: Context): void {
-  ctx.inject(['composePlanner', 'compose', 'localTasks'], registerComposeTools)
+  ctx.inject(['composePlanner', 'compose', 'localTasks', 'mediaStore'], registerComposeTools)
 }
 
 const read = { sideEffect: 'read', kind: 'instant' } as const

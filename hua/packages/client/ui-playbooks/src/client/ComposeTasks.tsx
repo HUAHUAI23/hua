@@ -1,14 +1,13 @@
 /** 任务订阅与清单编辑独立，卸载时只关闭订阅。 */
 import { useEffect, useState } from 'react'
-import type { ComposeProgress } from '@hua/compose/types'
-import type { ProjectId } from '@hua/ids'
+import type { ComposeProgress, ComposeProject } from '@hua/compose/types'
 import type { ComposeActions } from './queries.ts'
 import type { TranslateFn } from './locales.ts'
 import styles from './playbooks.module.css'
 
 interface Props {
   actions: ComposeActions
-  projectId: ProjectId
+  owner: ComposeProject
   t: TranslateFn
 }
 
@@ -21,7 +20,7 @@ const statuses = {
   cancelled: 'composeCancelled', succeeded: 'composeSucceeded',
 } as const
 
-function TaskRow({ task, actions, projectId, t }: Props & { task: ComposeProgress }) {
+function TaskRow({ task, actions, owner, t }: Props & { task: ComposeProgress }) {
   const [pending, setPending] = useState(false)
   const [failed, setFailed] = useState(false)
   const active = task.status === 'running' || task.status === 'queued'
@@ -29,7 +28,7 @@ function TaskRow({ task, actions, projectId, t }: Props & { task: ComposeProgres
     setPending(true)
     setFailed(false)
     try {
-      await actions.cancel({ projectId, taskId: task.taskId })
+      await actions.cancel({ ...owner, taskId: task.taskId })
     } catch {
       setPending(false)
       setFailed(true)
@@ -45,13 +44,13 @@ function TaskRow({ task, actions, projectId, t }: Props & { task: ComposeProgres
   </div>
 }
 
-function Preview({ task, actions, projectId, t }: Props & { task: ComposeProgress }) {
+function Preview({ task, actions, owner, t }: Props & { task: ComposeProgress }) {
   const [missing, setMissing] = useState(false)
   const [saveState, setSaveState] = useState<'saving' | 'saved' | 'failed' | 'cancelled'>('cancelled')
   async function save() {
     setSaveState('saving')
     try {
-      setSaveState(await actions.save({ projectId, taskId: task.taskId }))
+      setSaveState(await actions.save({ ...owner, taskId: task.taskId }))
     } catch {
       setSaveState('failed')
     }
@@ -73,7 +72,7 @@ function Preview({ task, actions, projectId, t }: Props & { task: ComposeProgres
  * @returns 最近任务与最近成功的 MED 原件。
  */
 export function ComposeTasks(props: Props) {
-  const { actions, projectId, t } = props
+  const { actions, owner, t } = props
   const [tasks, setTasks] = useState<readonly ComposeProgress[]>([])
   const [disconnected, setDisconnected] = useState(false)
   const [generation, setGeneration] = useState(0)
@@ -85,7 +84,7 @@ export function ComposeTasks(props: Props) {
     const { signal } = controller
     async function watch() {
       try {
-        for await (const batch of actions.watch(projectId, signal)) {
+        for await (const batch of actions.watch(owner, signal)) {
           if (signal.aborted) return
           setDisconnected(false)
           setTasks(previous => {
@@ -104,7 +103,7 @@ export function ComposeTasks(props: Props) {
     }
     void watch()
     return () => { controller.abort() }
-  }, [actions, projectId, generation])
+  }, [actions, owner, generation])
 
   const preview = tasks.find(task => task.previewUrl)
   return <>

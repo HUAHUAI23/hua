@@ -237,14 +237,17 @@ function registerPlaybooks(ctx: Context): void {
 
   // 画布面板每次呈现画面都会发出此事件，最后一次即当前画布。
   let currentCanvasId: CanvasId | undefined
-  ctx.on('hua/canvas/changed', id => { currentCanvasId = id })
+  ctx.on('hua/canvas/changed', id => {
+    currentCanvasId = id
+    void queryClient.invalidateQueries({ queryKey: playbooksKeys.clips(id) })
+  })
 
   // 画布只交回固定分区的节点 ID，据此判断分区是否由工作台打开。
   let opened: { readonly sectionNodeId: NodeId; readonly target: EpisodeStageTarget } | undefined
 
   const actions: PlaybooksActions = {
     compose: {
-      watch: (projectId, signal) => ctx.remote.compose.watch({ projectId }, signal),
+      watch: (owner, signal) => ctx.remote.compose.watch(owner, signal),
       onReset: listener => {
         resetListeners.add(listener)
         return () => { resetListeners.delete(listener) }
@@ -365,7 +368,7 @@ function registerPlaybooks(ctx: Context): void {
 
   const place = createPlaceStore(typeof localStorage === 'undefined' ? undefined : localStorage)
   const dock = createConversationDock()
-  const composeSessions = createComposeSessions()
+  const composeSessions = createComposeSessions(typeof localStorage === 'undefined' ? undefined : localStorage)
 
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main',

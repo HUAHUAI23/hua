@@ -5,15 +5,15 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { TaskInitiatorSchema } from '@hua/contracts'
 import {
   type LocalTaskExecution, type LocalTaskId, type LocalTaskOutcome, type LocalTaskRequest,
-  type LocalTask, type LocalTaskSettled, type LocalTaskUpdated,
+  type LocalTask, type LocalTaskScope, type LocalTaskSettled, type LocalTaskUpdated,
 } from '@hua/gen-tasks'
-import { isUuidV7, newMediaObjectId, newProjectId, type ProjectId, uuidv7 } from '@hua/ids'
+import { isUuidV7, newMediaObjectId, newProjectId, uuidv7 } from '@hua/ids'
 import { expect, it, vi } from 'vitest'
 
 interface Fixture {
   readonly ctx: Context
-  readonly run: (projectId: ProjectId, taskId: LocalTaskId) => Promise<LocalTask>
-  readonly recover: (projectId: ProjectId, taskId: LocalTaskId) => void
+  readonly run: (projectId: LocalTaskScope, taskId: LocalTaskId) => Promise<LocalTask>
+  readonly recover: (projectId: LocalTaskScope, taskId: LocalTaskId) => void
 }
 
 const progress = { stage: 'transcode', completed: 1, total: 2 } as const

@@ -4,7 +4,7 @@ import { dirname } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { createComposeResultSettlement, providePersistentCompose, type ComposeTaskId, type EditList } from '@hua/compose'
 import { openTestDatabase } from '@hua/db'
-import { createPersistentLocalTasks, LOCAL_TASK_MIGRATIONS, type LocalTaskOutcome } from '@hua/gen-tasks'
+import { createPersistentLocalTasks, LOCAL_TASK_MIGRATIONS, type LocalTaskOutcome, type LocalTaskScope } from '@hua/gen-tasks'
 import { newCanvasId, newMediaObjectId, uuidv7 } from '@hua/ids'
 import { Config, MEDIA_MIGRATIONS } from '@hua/media-store'
 import { describe, expect, it, onTestFinished } from 'vitest'
@@ -25,7 +25,7 @@ function setup(onSettled?: () => void) {
   database.registerBackupTable({ table: 'media_objects', entityType: 'media_object' })
   const primary = project()
   const other = project()
-  const projects = new Map<string, typeof primary>([primary, other].map(item => [item.projectId, item]))
+  const projects = new Map<LocalTaskScope, typeof primary>([primary, other].map(item => [item.projectId, item]))
   database.transaction(db => {
     for (const { video, audio } of projects.values()) {
       for (const [id, mime] of [[video, 'video/mp4'], [audio, 'audio/wav']] as const) {

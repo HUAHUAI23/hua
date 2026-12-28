@@ -21,7 +21,7 @@ function setup(method = STAGED_METHOD) {
     episodes: [{ episode: 1, title: '来信' }, { episode: 2, title: '渡口' }],
   })
   const compose = {
-    watch: async function* (_id: string, signal: AbortSignal) {
+    watch: async function* (_owner: object, signal: AbortSignal) {
       yield []
       await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
     },
@@ -45,7 +45,9 @@ function setup(method = STAGED_METHOD) {
   }
   const panel = mount()
   const open = async (id = 'canvas-compose') => {
-    fireEvent.click(await screen.findByTestId(id))
+    const button = await screen.findByTestId<HTMLButtonElement>(id)
+    await waitFor(() => { expect(button.disabled).toBe(false) })
+    fireEvent.click(button)
     return within(await screen.findByTestId(id + '-dialog'))
   }
   const close = async () => {
@@ -87,7 +89,7 @@ it('关闭弹窗后保留成片草稿、提交回执和只读快照', async () =
   dialog = await open()
   expect(await dialog.findByText(/receipt-A/)).toBeTruthy()
   expect(dialog.getByLabelText(zh.composeIn).matches(':disabled')).toBe(true)
-  expect(compose.plan).toHaveBeenCalledExactlyOnceWith({ projectId: canvas.projectId, canvasId: canvas.id })
+  expect(compose.plan).toHaveBeenLastCalledWith({ projectId: canvas.projectId, canvasId: canvas.id })
 })
 
 it('提交期间关闭弹窗或离开画布，重开后不能重复提交，返回后显示原回执', async () => {
@@ -145,13 +147,28 @@ it('方法不分集时说明没有分集，没有作品时引导先写作', asyn
   expect(await screen.findByText(zh.productionNoWork)).toBeTruthy()
 })
 
-it('独立画布不提供成片入口', async () => {
-  const { actions, panel } = setup()
+it('独立画布没有视频时禁用成片，导入后可选片且草稿按画布恢复', async () => {
+  const { actions, panel, compose } = setup()
+  compose.plan.mockResolvedValueOnce({ kind: 'invalid', issues: [] })
   panel.unmount()
   const canvas = { id: newCanvasId(), title: '独立画布' }
   const client = createPlaybooksQueryClient()
   render(<CanvasCompose actions={{ ...actions, listCanvases: async () => [canvas] }} canvasId={canvas.id}
-    composeSessions={createComposeSessions()} queryClient={client} t={createTranslator('zh')} />)
+    composeSessions={createComposeSessions(localStorage)} queryClient={client} t={createTranslator('zh')} />)
   await waitFor(() => { expect(client.isFetching()).toBe(0) })
-  expect(screen.queryByTestId('canvas-compose')).toBeNull()
+  const button = screen.getByTestId<HTMLButtonElement>('canvas-compose')
+  expect(button.disabled).toBe(true)
+  expect(button.title).toBe(zh.composeNeedsVideo)
+  fireEvent.click(button)
+  expect(screen.queryByTestId('canvas-compose-dialog')).toBeNull()
+  await client.invalidateQueries()
+  await waitFor(() => { expect(button.disabled).toBe(false) })
+  fireEvent.click(button)
+  fireEvent.click(await screen.findByText(zh.composeAll))
+  fireEvent.change(await screen.findByLabelText(zh.composeIn), { target: { value: '450' } })
+  const restored = createComposeSessions(localStorage)
+  const state = restored({ canvasId: canvas.id }).read()
+  expect(state.draft?.clips[0]?.inMs).toBe(450)
+  expect(state.result).toBeUndefined()
+  expect(restored({ canvasId: newCanvasId() }).read().draft).toBeUndefined()
 })
