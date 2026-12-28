@@ -32,13 +32,13 @@ PR 改动 `hua/packages/client/`、`hua/packages/canvas/`、`hua/packages/agent/
 source hua/scripts/engineer-env.sh E6 >/dev/null && xvfb-run -a bash hua/e2e/cloud/run.sh
 ```
 
-脚本按次创建临时 PostgreSQL 集群和 Redis 实例，在回环端口启动 API、网关、worker 和部署冒烟的模拟短信、支付及厂商，退出时清理。测试使用临时签名密钥和对象存储，无需真实密钥。桌面使用产品 profile 登录并购买会员，核对本机验签目录，在设置中选择三类云端来源。首条对话和自动标题各扣 40 额度，图片扣 7 额度，视频扣 5 额度，每步检查余额、冻结额和流水。模拟厂商等桌面重启后才完成视频，测试核对提交次数、任务回执和本机媒体入库。另一次计费预留冻结剩余额度后，对话须提示额度不足，并引导用户查看额度流水或购买额度。释放预留并停掉网关后，对话须提示连接失败，并引导用户检查网络后重新发送消息。两次故障后均检查云端来源保持不变、回环 BYOK 请求数为零。停掉 API 后仍能编辑画布，退出登录后显式使用 BYOK 回放继续编辑。
+脚本按次创建临时 PostgreSQL 集群和 Redis 实例，在回环端口启动 API、网关、worker 和部署冒烟的模拟短信、支付及厂商，退出时清理。测试使用临时签名密钥和对象存储，无需真实密钥。桌面使用产品 profile 登录并购买会员，核对本机验签目录，在设置中选择三类云端来源。首条对话和自动标题各扣 40 额度，图片扣 7 额度，视频扣 5 额度，每步检查余额、冻结额和流水。模拟厂商等桌面重启后才完成视频，测试核对提交次数、任务回执和本机媒体入库。另一次计费预留冻结剩余额度后，对话须提示额度不足，并引导用户查看额度流水或购买额度。释放预留并停掉网关后，对话须提示连接失败，并引导用户检查网络后重新发送消息。两次故障后均检查云端来源保持不变、回环 BYOK 请求数为零。停掉 API 后仍能编辑画布。恢复联网并切换到「我的连接」后退出登录，用相同的产品配置重启。首条消息须通过已保存的 OpenAI 连接调用画布工具，收到工具结果后再回复，画布上新增指定的文本节点。
 
 每个用例的输出目录都有 `desktop.log`，记录主进程、Host 和渲染进程的输出。用例失败或即将超时时，`withApp` 另存 `failure.png`。
 
 Linux 使用工作区的 Electron 二进制和已构建的主进程、Host、Web 产物。首次安装 Electron 时需要预先缓存对应版本的发行包。测试运行时不下载浏览器或创作运行时，也不使用真实模型密钥。截图写入 `hua/e2e/.results/`。
 
-首次启动与重启都会等待渲染进程完成插件激活检查。任一插件未激活时，夹具会报告控制台中的插件名和原因并关闭应用。
+首次启动与重启均等应用文档开始加载后再通过 Playwright 访问主进程，并等待渲染进程完成插件激活检查。任一插件未激活时，夹具会报告控制台中的插件名和原因并关闭应用。
 
 新用例使用 `*.electron.ts` 文件。用 `withApp(async ({ openCanvas, reopenCanvas, chat, waitForNode, approveSpend, rejectSpend, openAssetsBoard, openDocumentsPanel, editDocument, selectNodeVersion, restart }) => { ... })` 启动独立应用。`openCanvas()` 从侧栏进入并新建画布，`reopenCanvas()` 重启后从画布列表重新打开已有画布，`chat(text)` 发送画布首条消息，`waitForNode(title)` 按卡片的无障碍名称查找唯一可见的生成节点，字符串精确匹配，默认标题可用正则匹配中英文，`approveSpend()` / `rejectSpend()` 处理费用审批条，`openAssetsBoard()` 打开故事资产板，`openDocumentsPanel()` / `selectDocument()` / `editDocument()` 打开并编辑保存文档，`listNodeVersions()` / `selectNodeVersion()` 切换生成节点的生效版本，`restart()` 关闭当前 Electron 实例并用同一 `home` 与本地回环 mock 服务重新启动应用。回调还可读取 `page`、临时目录 `home` 和图片请求数组 `requests`。退出时关闭应用与服务器并清理目录。
 
