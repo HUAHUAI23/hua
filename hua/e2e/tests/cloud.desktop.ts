@@ -44,6 +44,7 @@ const videoModel = 'video/volcengine/doubao-seedance-2-0-260128'
 async function sendCloudChat(page: Page, prompt: string) {
   // The previous session can still have the same model and an editable composer during navigation.
   const session = page.locator('[data-phase="hero"]')
+  await expect(session.locator('[data-conversation-session]')).toHaveAttribute('data-conversation-session', /^session-/u)
   await expect(session.getByRole('button', { name: /选择模型/u })).toContainText('Local chat')
   const input = session.locator('[data-composer-input][contenteditable="true"]')
   await input.fill(prompt)
@@ -212,6 +213,10 @@ test('隔离云端逐笔核对对话和生成费用，重启取回视频，余�
     const receipt = tasks(home)[1]!.receipt
     const restored = await restart('product')
     await reopenCanvas()
+    const canvasChat = restored.locator('main[data-mode] aside [data-conversation-session]')
+    await expect(canvasChat).toHaveAttribute('data-conversation-session', /^canvas-/u)
+    const canvasSession = await canvasChat.getAttribute('data-conversation-session')
+    await expect(canvasChat.getByRole('button', { name: '选择模型，当前 Local chat', exact: true })).toBeVisible()
     const finish = await fetch(process.env.HUA_E2E_FAKES + '/media/finish', { method: 'POST' })
     expect(finish.ok).toBe(true)
     await expect.poll(() => tasks(home)).toMatchObject([image, { ...video, receipt, status: 'succeeded', mime: 'video/mp4' }])
@@ -253,11 +258,16 @@ test('隔离云端逐笔核对对话和生成费用，重启取回视频，余�
     await expect(profile.getByText('登录后查看会员与额度')).toBeVisible()
     await restored.keyboard.press('Escape')
     await expect(nodes).toHaveCount(1)
+    await expect(canvasChat).toHaveAttribute('data-conversation-session', canvasSession!)
+    const byok = '选择模型，当前 Chat Latest'
+    await expect(canvasChat.getByRole('button', { name: byok, exact: true })).toBeVisible()
     const reopened = await restart('product')
     await reopenCanvas()
     const saved = reopened.locator('.react-flow__node-text')
     await expect(saved).toHaveCount(1)
-    await expect(reopened.getByRole('button', { name: '选择模型，当前 Chat Latest' })).toBeVisible()
+    const reopenedChat = reopened.locator('main[data-mode] aside [data-conversation-session]')
+    await expect(reopenedChat).toHaveAttribute('data-conversation-session', canvasSession!)
+    await expect(reopenedChat.getByRole('button', { name: byok, exact: true })).toBeVisible()
     await chat('在画布上添加文本节点：清晨的湖泊')
     await expect(reopened.getByText(/已在画布上添加文本节点/u)).toBeVisible()
     await expect(saved).toHaveCount(2)
