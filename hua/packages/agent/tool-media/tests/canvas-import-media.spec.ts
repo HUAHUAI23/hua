@@ -275,6 +275,53 @@ it('imports workspace image, video and audio files as Agent upload nodes, connec
   expect(ctx.canvas.read(canvasMeta.id).nodes.map(node => node.id)).toEqual([videoTarget])
 })
 
+it('updates only an explicit upload and resolves the selected video through the original edge', async () => {
+  const { ctx, agent, workspace } = await createHost()
+  const canvasMeta = ctx.canvas.create({ title: '版本' })
+  ctx.canvas.bindSession(canvasMeta.id, agent.session.id)
+  const update = (callId: string, files: object[]) => executeModelToolFixture(ctx, {
+    name: 'canvas_import_media', agent, callId: ToolCallId(callId), arguments: { files }, signal: new AbortController().signal,
+  })
+  const imagePath = 'still.png'
+  const videoPath = join(workspace, 'render.mp4')
+  await sharp({ create: { width: 4, height: 4, channels: 3, background: 'red' } }).png().toFile(join(workspace, imagePath))
+  await writeFile(videoPath, Buffer.concat([Buffer.from('\x00\x00\x00\x18ftypmp42'), Buffer.alloc(16 * 1024, 7)]))
+  expect((await update('initial-video', [{ path: videoPath }])).isError).toBe(false)
+  const nodeId = ctx.canvas.read(canvasMeta.id).nodes[0]!.id
+  const { created: { videoTarget } } = ctx.canvas.apply(canvasMeta.id, [
+    { op: 'add_node', tempId: 'videoTarget', node: { nodeType: 'video_generation', title: '下游', model: referenceVideoModelSpec.key } },
+  ], { author: 'person', clientId: 'ui' })
+  assert.isDefined(videoTarget)
+  ctx.canvas.apply(canvasMeta.id, [{ op: 'connect', edge: { kind: 'media', source: nodeId, target: videoTarget, targetSlot: 'referenceVideos' } }], { author: 'person', clientId: 'ui' })
+  const snapshot = () => ctx.canvas.read(canvasMeta.id)
+  const before = snapshot()
+  const resolvedInputs = await resolveNodeMediaInputs(ctx, before, videoTarget)
+  expect((await update('wrong-kind', [{ path: imagePath }, { path: imagePath, nodeId }])).isError).toBe(true)
+  expect((await update('wrong-node', [{ path: videoPath, nodeId: videoTarget }])).isError).toBe(true)
+  expect((await update('missing-target', [{ path: videoPath, nodeId: '' }])).isError).toBe(true)
+  expect(snapshot()).toEqual(before)
+  await writeFile(videoPath, Buffer.concat([Buffer.from('\x00\x00\x00\x18ftypmp42'), Buffer.alloc(16 * 1024, 8)]))
+  expect((await update('new-file', [{ path: videoPath }])).isError).toBe(false)
+  expect(snapshot().nodes).toHaveLength(before.nodes.length + 1)
+  expect(ctx.canvas.undoAgentCall(canvasMeta.id, 'new-file')).toBe('undone')
+  expect((await update('replace-video', [{ path: videoPath, nodeId }])).isError).toBe(false)
+  expect(snapshot().edges).toEqual(before.edges)
+  expect(snapshot().nodes).toHaveLength(before.nodes.length)
+  const current = snapshot().nodes.find(n => n.id === nodeId)?.data
+  assert(current?.nodeType === 'local_upload' && current.media)
+  expect(resolvedInputs).not.toContainEqual(expect.objectContaining({ mediaObjectId: current.media.mediaObjectId }))
+  expect(await resolveNodeMediaInputs(ctx, snapshot(), videoTarget)).toEqual([
+    { kind: 'video', role: 'reference', mediaObjectId: current.media.mediaObjectId },
+  ])
+  expect(ctx.canvas.undoAgentCall(canvasMeta.id, 'replace-video')).toBe('undone')
+  expect(snapshot().nodes).toEqual(before.nodes)
+  expect(ctx.canvas.redoAgentCall(canvasMeta.id, 'replace-video')).toBe('available')
+  expect((await update('select-first', [{ nodeId, version: 1 }])).isError).toBe(false)
+  expect(await resolveNodeMediaInputs(ctx, snapshot(), videoTarget)).toEqual(resolvedInputs)
+  expect(ctx.canvas.undoAgentCall(canvasMeta.id, 'select-first')).toBe('undone')
+  expect(snapshot().nodes.find(n => n.id === nodeId)?.data).toEqual(current)
+})
+
 it('rejects out-of-bounds paths, external symlinks, oversized files and unsupported formats with zero partial writes', async () => {
   const { ctx, agent, workspace, outside } = await createHost({ maxImportFileBytes: 2048 })
   const canvasMeta = ctx.canvas.create({ title: '安全边界测试' })
