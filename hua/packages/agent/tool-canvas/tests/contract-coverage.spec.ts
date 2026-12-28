@@ -146,9 +146,10 @@ async function createCanvasToolHost(sessionName = 'canvas-contract-session', bin
 }
 
 describe('contract derivation & full operation/field coverage gate', () => {
-  it('keeps every tool description within three sentences per AGT-TOOLS §3', async () => {
+  it('describes how to run ordinary groups and keeps each tool within three sentences per AGT-TOOLS §3', async () => {
     const { ctx, agent } = await createCanvasToolHost('tool-desc-budget')
     const canvasTools = ctx.tools.getAll(agent).filter(tool => tool.name.startsWith('canvas_'))
+    expect(ctx.tools.get('canvas_group', agent)?.description).toMatch(/node_group.*groupId.*flow_run.*嵌套/)
     expect(canvasTools.map(tool => tool.name).sort()).toEqual([
       'canvas_add_nodes',
       'canvas_connect',

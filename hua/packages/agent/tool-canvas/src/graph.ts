@@ -400,7 +400,7 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
 
     defineHuaTool({
       name: 'canvas_group',
-      description: '按用户要求将当前画布同一父级下的多个节点编为一组。默认 flow_group 可交给 flow_run 批量运行，node_group 仅用于整理布局。返回新建的 groupId，不运行、不收费。',
+      description: '按用户要求将当前画布同一父级下的多个节点编为一组，返回 groupId，编组不运行、不收费。流程组（默认 flow_group）和普通组（node_group）均可将 groupId 直接传给 flow_run。普通组也会运行嵌套的图片和视频生成节点，无需解组。',
       hua: canvasToolMetadata.canvas_group,
       parameters: {
         nodeIds: nodeIdsParam,
