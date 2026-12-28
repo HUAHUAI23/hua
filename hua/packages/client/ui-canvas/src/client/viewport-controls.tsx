@@ -31,7 +31,6 @@ export function ViewportControls({ children, t, zoom, mapOpen, toggleMap, zoomIn
   const [editing, setEditing] = useState(false)
   const percent = Math.round(zoom * 100)
   const cmd = navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl'
-  const desktop = 'dshDesktop' in globalThis
   const columns: Array<Array<{ title: string; rows: Array<{ action: string; keys?: string[]; text?: string }> }>> = [
     [
       {
@@ -40,8 +39,8 @@ export function ViewportControls({ children, t, zoom, mapOpen, toggleMap, zoomIn
           { action: t('keyboard_guide_move_pan_drag'), text: t('keyboard_guide_move_pan_drag_how') },
           { action: t('keyboard_guide_move_pan_space'), keys: ['Space'], text: t('keyboard_guide_move_pan_space_how') },
           { action: t('keyboard_guide_move_zoom_scroll'), keys: [cmd], text: t('keyboard_guide_move_zoom_scroll_how') },
-          { action: t('keyboard_guide_move_zoom_in'), keys: desktop ? [cmd, '+'] : ['+'] },
-          { action: t('keyboard_guide_move_zoom_out'), keys: desktop ? [cmd, '−'] : ['−'] },
+          { action: t('keyboard_guide_move_zoom_in'), keys: [cmd, '+'] },
+          { action: t('keyboard_guide_move_zoom_out'), keys: [cmd, '−'] },
           { action: t('keyboard_guide_move_fit'), keys: ['⇧', 'F'] },
           { action: t('keyboard_guide_move_zoom_exact'), text: t('keyboard_guide_move_zoom_exact_how') },
         ],
@@ -63,7 +62,7 @@ export function ViewportControls({ children, t, zoom, mapOpen, toggleMap, zoomIn
         rows: [
           { action: t('keyboard_guide_edit_undo'), keys: [cmd, 'Z'] },
           { action: t('keyboard_guide_edit_redo'), keys: [cmd, '⇧', 'Z'] },
-          { action: t('duplicateNodes'), keys: [desktop ? cmd : '⇧', 'D'] },
+          { action: t('duplicateNodes'), keys: [cmd, 'D'] },
           { action: t('keyboard_guide_edit_delete'), keys: ['Backspace', '|', 'Delete'] },
           { action: t('keyboard_guide_edit_move'), text: t('keyboard_guide_edit_move_how') },
           { action: t('keyboard_guide_edit_connect'), text: t('keyboard_guide_edit_connect_how') },

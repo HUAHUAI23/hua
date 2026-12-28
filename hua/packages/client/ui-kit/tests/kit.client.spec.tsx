@@ -10,21 +10,22 @@ import {
 
 const t: KitTranslate = key => kitZh[key]
 
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
-})
+afterEach(cleanup)
 
-it('reserves browser page saving and ignores repeated or composing keystrokes', () => {
+it('recognizes Ctrl or Command with S across keyboard layouts, including held keys', () => {
   const matches = (init: KeyboardEventInit) => isSaveShortcut(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, ...init }))
-  expect(matches({})).toBe(false)
-  expect(matches({ altKey: true })).toBe(true)
-  expect(matches({ altKey: true, isComposing: true })).toBe(false)
-  expect(matches({ altKey: true, repeat: true })).toBe(false)
-  expect(matches({ ctrlKey: false, metaKey: true, altKey: true, key: 'ß', code: 'KeyS' })).toBe(true)
-  vi.stubGlobal('dshDesktop', {})
   expect(matches({})).toBe(true)
+  expect(matches({ ctrlKey: false, metaKey: true, key: 'S' })).toBe(true)
+  expect(matches({ key: 'ы', code: 'KeyS' })).toBe(true)
+  expect(matches({ repeat: true })).toBe(true)
+  expect(matches({ ctrlKey: false })).toBe(false)
+  expect(matches({ key: 'd' })).toBe(false)
   expect(matches({ altKey: true })).toBe(false)
+  expect(matches({ shiftKey: true })).toBe(false)
+  expect(matches({ isComposing: true })).toBe(false)
+  const handled = new KeyboardEvent('keydown', { key: 's', metaKey: true, cancelable: true })
+  handled.preventDefault()
+  expect(isSaveShortcut(handled)).toBe(false)
 })
 
 it('keeps the picker within the viewport on the roomier side of its trigger', () => {

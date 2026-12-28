@@ -275,12 +275,12 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
     const handleKeyDown = (event: KeyboardEvent) => {
       if (isSaveShortcut(event)) {
         event.preventDefault()
-        void handleSave()
+        if (!event.repeat && isDirty) void handleSave()
       }
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => { window.removeEventListener('keydown', handleKeyDown) }
-  }, [conflict, handleSave, leave, loadedDoc])
+  }, [conflict, handleSave, isDirty, leave, loadedDoc])
 
   const handleRefreshLatest = useCallback(() => {
     if (!conflict) return

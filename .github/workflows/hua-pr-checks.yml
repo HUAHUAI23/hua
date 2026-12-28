@@ -314,10 +314,11 @@ jobs:
         # --fully-parallel 让分片按用例而不是按文件划分；每个分片内仍只有一个 worker。
         run: source hua/scripts/engineer-env.sh CI >/dev/null && xvfb-run -a pnpm --filter @hua/e2e test --fully-parallel --shard "${{ matrix.shard }}/3"
       - name: Install browser for Hua Web
-        if: matrix.shard == 1
+        id: web-browser
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.native-imports.outcome == 'success' }}
         run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm --filter @hua/e2e exec playwright install --with-deps chromium
       - name: Run Hua Web E2E tests
-        if: matrix.shard == 1
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.native-imports.outcome == 'success' && steps.web-browser.outcome == 'success' }}
         env:
           HUA_FFMPEG_ROOT: ${{ runner.temp }}/hua-ffmpeg
         run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm --filter @hua/e2e test --config playwright.web.config.ts

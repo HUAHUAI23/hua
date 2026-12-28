@@ -2159,9 +2159,9 @@ export function Surface({
       const remove = !modifier && (key === 'backspace' || key === 'delete')
       const selectAll = modifier && key === 'a'
       const fitView = !modifier && event.shiftKey && key === 'f'
-      const zoomIn = modifier === desktop && (key === '+' || key === '=')
-      const zoomOut = modifier === desktop && (key === '-' || key === '_')
-      const duplicate = key === 'd' && (desktop ? modifier && !event.shiftKey : !modifier && event.shiftKey)
+      const zoomIn = (modifier || !desktop) && (key === '+' || key === '=')
+      const zoomOut = (modifier || !desktop) && (key === '-' || key === '_')
+      const duplicate = key === 'd' && (modifier ? !event.shiftKey : !desktop && event.shiftKey)
       const copy = (duplicate || (modifier && !event.shiftKey && key === 'c')) && selectedNodes.length > 0
       if (copy && key === 'c' && window.getSelection()?.type === 'Range') return
       if (!fitView && !zoomIn && !zoomOut && !copy && !remove && !selectAll) return

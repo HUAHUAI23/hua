@@ -164,7 +164,7 @@ export function ManuscriptPanel({
         if (event.key === 'Escape' && expanded && !event.defaultPrevented) onToggleExpanded()
         if (isSaveShortcut(event.nativeEvent)) {
           event.preventDefault()
-          if (!locked) save()
+          if (!event.repeat && !locked) save()
         }
       }}
     >
