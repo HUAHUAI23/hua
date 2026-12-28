@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import type { ComposeProgress, ComposeProject } from '@hua/compose/types'
 import type { ComposeActions } from './queries.ts'
 import type { TranslateFn } from './locales.ts'
+import css from './compose.module.css'
 import styles from './playbooks.module.css'
 
 interface Props {
@@ -34,10 +35,12 @@ function TaskRow({ task, actions, owner, t }: Props & { task: ComposeProgress })
       setFailed(true)
     }
   }
-  return <div className={styles.composeButtons}>
-    <span>{task.taskId.slice(-8)} · {t(statuses[task.status])}</span>
+  return <div className={css.row}>
+    <span>{t(statuses[task.status])}</span>
     {(active || task.errorCode) && <span>{t(stages[task.stage])} {task.completed}/{task.total}</span>}
-    {task.errorCode && <span role="alert">{task.errorCode} {task.itemIndex !== undefined && `#${task.itemIndex + 1}`}</span>}
+    {active && <progress aria-label={t('composeRunning')} max={task.total || 1} value={task.completed} />}
+    {task.errorCode && <span role="alert">{task.itemIndex !== undefined && t('composeClip') + ' ' + String(task.itemIndex + 1) + ' · '}
+      {t(task.errorCode === 'HUA_COMPOSE_NO_SPACE' ? 'composeSpace' : 'composeRetryTask')}</span>}
     {active && <button type="button" disabled={pending} className={styles.secondaryButton}
       onClick={() => { void cancel() }}>{pending ? t('composeCancelling') : t('cancel')}</button>}
     {active && failed && <span role="alert">{t('composeFailed')}</span>}
@@ -55,23 +58,26 @@ function Preview({ task, actions, owner, t }: Props & { task: ComposeProgress })
       setSaveState('failed')
     }
   }
-  return <fieldset>
-    <legend>{t('composePreview')}</legend>
+  return <div className={css.movie}>
     <video controls playsInline preload="metadata" src={task.previewUrl} aria-label={t('composePreview')}
       onError={() => { setMissing(true) }} onCanPlay={() => { setMissing(false) }} />
     {missing && <span role="alert">{t('composeMissing')}</span>}
-    <button type="button" className={styles.secondaryButton} disabled={saveState === 'saving'}
-      onClick={() => { void save() }}>{t(saveState === 'saving' ? 'composeSaving' : 'composeSave')}</button>
-    {saveState === 'failed' && <span role="alert">{t('composeSaveFailed')}</span>}
-    {saveState === 'saved' && <span role="status">{t('composeSaved')}</span>}
-  </fieldset>
+    <div className={css.row}>
+      <strong>{t('composePreview')}</strong>
+      <button type="button" className={styles.secondaryButton} disabled={saveState === 'saving'}
+        onClick={() => { void save() }}>{t(saveState === 'saving' ? 'composeSaving' : 'composeSave')}</button>
+      {saveState === 'failed' && <span role="alert">{t('composeSaveFailed')}</span>}
+      {saveState === 'saved' && <span role="status">{t('composeSaved')}</span>}
+    </div>
+  </div>
 }
 
 /**
  * @param props - 项目范围、远程操作与词典。
  * @returns 最近任务与最近成功的 MED 原件。
  */
-export function ComposeTasks(props: Props) {
+export function ComposeTasks(props: Props & { taskId: string | undefined; editing: boolean }) {
+  const [expanded, setExpanded] = useState(false)
   const { actions, owner, t } = props
   const [tasks, setTasks] = useState<readonly ComposeProgress[]>([])
   const [disconnected, setDisconnected] = useState(false)
@@ -105,16 +111,20 @@ export function ComposeTasks(props: Props) {
     return () => { controller.abort() }
   }, [actions, owner, generation])
 
-  const preview = tasks.find(task => task.previewUrl)
+  const current = tasks.find(task => task.taskId === props.taskId)
+  const preview = current?.previewUrl ? current : tasks.find(task => task.previewUrl)
+  const showPreview = !props.editing || expanded || !!current?.previewUrl
   return <>
     {disconnected && <div role="alert">{t('composeSyncFailed')}
       <button type="button" className={styles.secondaryButton} onClick={retry}>{t('retry')}</button>
     </div>}
-    {tasks.length > 0 && <fieldset>
-      <legend>{t('composeRecent')}</legend>
-      {tasks.filter((task, i) => i === 0 || task.status === 'queued' || task.status === 'running')
+    {tasks.length > 0 && <div className={css.row}>
+      {tasks.filter((task, i) => (current ? task === current : i === 0) || task.status === 'queued' || task.status === 'running')
         .map(task => <TaskRow key={task.taskId} task={task} {...props} />)}
-    </fieldset>}
-    {preview && <Preview key={preview.taskId} task={preview} {...props} />}
+      {preview && props.editing && !current?.previewUrl &&
+        <button type="button" className={styles.inlineButton} aria-expanded={expanded}
+          onClick={() => { setExpanded(!expanded) }}>{t('composePreview')}</button>}
+    </div>}
+    {preview && showPreview && <Preview key={preview.taskId} task={preview} {...props} />}
   </>
 }

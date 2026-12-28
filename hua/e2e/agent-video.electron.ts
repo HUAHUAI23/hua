@@ -5,9 +5,10 @@ import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { expect, test } from 'playwright/test'
 import { captureThemes, cutShots, dropVideo, expectShotSequence, useChinese } from './helpers/creation.ts'
+import { expectDecoded, seekToMiddle } from './helpers/media.ts'
 import { withApp } from './fixtures.ts'
 import { collectInvocations, createScriptedLlmServer, resolveGenerationOutcome, type ScriptedLlmReply, type ScriptedToolCall } from './fixtures/three-shot-llm.ts'
-import { loadSampleShotMp4 } from './fixtures/three-shot-media.ts'
+import { loadSampleShotMp4, SAMPLE_SHOT_MP4_PATH } from './fixtures/three-shot-media.ts'
 import { THREE_SHOT_VIDEO_MODEL_KEY } from './fixtures/three-shot-video-chain.ts'
 
 type App = Parameters<Parameters<typeof withApp>[0]>[0]
@@ -130,6 +131,51 @@ async function dropShots(app: App) {
   }
 }
 
+test('0.1 秒片段与 120 秒视频混排时，鼠标可分别裁剪两端和拖动换序', async () => {
+  const longVideo = execFileSync(join(ffmpegRoot!, 'bin/ffmpeg'), [
+    '-v', 'error', '-stream_loop', '59', '-i', SAMPLE_SHOT_MP4_PATH,
+    '-c', 'copy', '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1',
+  ], { env: { ...process.env, LD_LIBRARY_PATH: join(ffmpegRoot!, 'lib') } })
+  await withApp(async app => {
+    const { page } = app
+    await useChinese(page)
+    await app.openCanvas()
+    await dropVideo(page, 1)
+    await dropVideo(page, 2, longVideo)
+    await page.getByTestId('canvas-compose').click()
+    const dialog = page.getByTestId('canvas-compose-dialog')
+    await expect(dialog.getByRole('checkbox')).toHaveCount(2)
+    await dialog.getByRole('button', { name: '全部加入' }).click()
+    const clips = dialog.getByRole('group', { name: /^片段/ })
+    const first = clips.first()
+    const start = dialog.getByLabel('起点', { exact: true })
+    const end = dialog.getByLabel('终点', { exact: true })
+    await start.fill('0.5')
+    await end.fill('0.6')
+    await expect(dialog.getByText(/成片时长 120\.1 秒/)).toBeVisible()
+    for (const poster of await clips.locator('img').all()) await expectDecoded(poster, 'poster', 128)
+    await captureThemes(page, 'canvas-short-clip')
+
+    for (const [edge, direction] of [['裁剪起点', -1], ['裁剪终点', 1]] as const) {
+      const grip = (await first.getByRole('button', { name: edge }).boundingBox())!
+      const width = (await first.boundingBox())!.width
+      const x = grip.x + grip.width / 2
+      const y = grip.y + grip.height / 2
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x + direction * width, y, { steps: 4 })
+      await page.mouse.up()
+      await expect(start).toHaveValue(direction < 0 ? '0.4' : '0.5')
+      await expect(end).toHaveValue(direction > 0 ? '0.7' : '0.6')
+      await start.fill('0.5')
+      await end.fill('0.6')
+    }
+    await first.locator('button[aria-pressed]').dragTo(clips.last(), { targetPosition: { x: 80, y: 50 } })
+    await expect(first.locator('strong')).toHaveText('S02.mp4')
+    await expect(clips.last().locator('strong')).toHaveText('S01.mp4')
+  }, { mediaImport: true, asyncProviders: {} })
+})
+
 test('新建独立画布，导入两段视频，成片后重启并另存为', async () => {
   test.skip(process.platform !== 'linux', '保存对话框使用 Linux zenity 替身')
   await withApp(async app => {
@@ -141,31 +187,71 @@ test('新建独立画布，导入两段视频，成片后重启并另存为', as
     await captureThemes(page, 'canvas-video')
     await entry.click()
     const dialog = page.getByTestId('canvas-compose-dialog')
-    for (const index of [1, 2]) {
-      await dialog.getByRole('button', { name: '添加片段' }).click()
-      await page.getByRole('menuitem', { name: new RegExp(`^${index} ·`) }).click()
-    }
-    await expect(dialog.getByLabel('入点 (ms)')).toHaveCount(2)
-    await dialog.getByRole('button', { name: '下移' }).first().click()
-    await dialog.getByLabel('入点 (ms)').first().fill('200')
-    await dialog.getByLabel('叠化 (ms)').fill('300')
-    await dialog.getByRole('button', { name: '校验' }).click()
-    await expect(dialog.getByText(/3500 ms/)).toBeVisible()
+    const videos = dialog.getByRole('checkbox')
+    await expect(videos).toHaveCount(2)
+    await videos.first().check()
+    await videos.last().check()
+    for (const poster of await dialog.locator('img').all()) await expectDecoded(poster, 'poster', 128)
+    await captureThemes(page, 'canvas-picker')
+    await dialog.getByRole('button', { name: '添加片段 (2)' }).click()
+    const clips = dialog.getByRole('group', { name: /^片段/ })
+    const first = clips.first().locator('button[aria-pressed]')
+    await expect(dialog.locator('video')).toHaveJSProperty('videoWidth', 128)
+    const original = await first.locator('strong').innerText()
+    await first.dragTo(clips.last())
+    await expect(first.locator('strong')).not.toHaveText(original)
+    await first.press('ArrowRight')
+    await expect(first.locator('strong')).toHaveText(original)
+    await first.click()
+    const start = dialog.getByLabel('起点', { exact: true })
+    const grip = await clips.first().getByRole('button', { name: '裁剪起点' }).boundingBox()
+    const box = await clips.first().boundingBox()
+    const x = grip!.x + grip!.width / 2
+    const y = grip!.y + grip!.height / 2
+    await page.mouse.move(x, y)
+    await expect(clips.first().getByRole('button', { name: '裁剪起点' })).toHaveCSS('cursor', 'ew-resize')
+    await page.mouse.down()
+    await page.mouse.move(x + box!.width / 10, y, { steps: 4 })
+    await page.mouse.up()
+    await expect(start).toHaveValue('0.2')
+    await dialog.getByLabel('终点', { exact: true }).fill('0.1')
+    await expect(clips.first().getByRole('alert')).toContainText('终点')
+    await dialog.getByLabel('终点', { exact: true }).fill('2')
+    await dialog.getByLabel('叠化转场').fill('0.3')
+    await expect(dialog.getByText(/成片时长 3.5 秒/)).toBeVisible()
     await captureThemes(page, 'canvas-cut')
-    await dialog.getByRole('button', { name: '合成', exact: true }).click()
-    const preview = dialog.locator('video')
+    await dialog.getByRole('button', { name: '+ 字幕' }).click()
+    await dialog.getByLabel('字幕内容').fill('第一幕')
+    await dialog.getByRole('button', { name: '+ 配乐' }).click()
+    await dialog.getByLabel('开始位置').fill('0.5')
+    await expect(dialog.getByText('请填写可用的音频媒体 ID')).toBeVisible()
+    await captureThemes(page, 'canvas-tracks')
+    await dialog.getByRole('button', { name: '移除' }).click()
+    await dialog.getByRole('button', { name: /第一幕 ·/ }).click()
+    await dialog.getByRole('button', { name: '移除' }).click()
+    await app.resizeWindow(1024, 700)
+    const submit = dialog.getByRole('button', { name: '合成', exact: true })
+    await expect(submit).toBeEnabled()
+    await expect(submit).toBeInViewport()
+    await captureThemes(page, 'canvas-cut-compact')
+    await submit.click()
+    const preview = dialog.getByLabel('最近成片')
     await expect(preview).toHaveJSProperty('videoWidth', 1920, { timeout: 60000 })
     const resumed = await app.restart()
     await app.resizeWindow(1440, 900)
     await app.reopenCanvas()
     await resumed.getByTestId('canvas-compose').click()
     const restored = resumed.getByTestId('canvas-compose-dialog')
-    await expect(restored.getByLabel('入点 (ms)').first()).toHaveValue('200')
-    await expect(restored.getByLabel('叠化 (ms)')).toHaveValue('300')
-    await expect(restored.locator('video')).toHaveJSProperty('videoWidth', 1920)
+    await expect(restored.getByLabel('最近成片')).toHaveJSProperty('videoWidth', 1920)
+    const report = await seekToMiddle(restored.getByLabel('最近成片'))
+    expect(report.resumedAt).toBeGreaterThan(report.position)
+    await expect(restored.getByText(/只读|已提交/)).toHaveCount(0)
     await restored.getByRole('button', { name: '另存为…' }).click()
     await expect(restored.getByText('已保存', { exact: true })).toBeVisible()
     await captureThemes(resumed, 'canvas-movie')
+    await restored.getByRole('button', { name: '继续修改' }).click()
+    await expect(restored.getByLabel('起点', { exact: true })).toHaveValue('0.2')
+    await expect(restored.getByLabel('叠化转场')).toHaveValue('0.3')
     const duration = execFileSync(join(ffmpegRoot!, 'bin/ffprobe'), [
       '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', join(app.home, 'movie.mp4'),
     ], { encoding: 'utf8', env: { ...process.env, LD_LIBRARY_PATH: join(ffmpegRoot!, 'lib') } })

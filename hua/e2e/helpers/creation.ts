@@ -58,8 +58,9 @@ export function expectShotSequence(file: string) {
 /**
  * @param page - 打开画布的桌面窗口。
  * @param shot - 两段位置与镜号相反的样片之一。
+ * @param video - 指定时长的样片，默认使用对应镜号的两秒视频。
  */
-export async function dropVideo(page: Page, shot: 1 | 2) {
+export async function dropVideo(page: Page, shot: 1 | 2, video?: Buffer) {
   const name = `S0${shot}.mp4`
   await page.locator('.react-flow__pane').evaluate((pane, file) => {
     const box = pane.getBoundingClientRect()
@@ -70,7 +71,7 @@ export async function dropVideo(page: Page, shot: 1 | 2) {
       bubbles: true, cancelable: true, dataTransfer,
       clientX: box.left + box.width * file.x, clientY: box.top + box.height / 3,
     }))
-  }, { name, base64: (await loadSampleShotMp4(shot)).toString('base64'), x: shot === 2 ? 0.2 : 0.65 })
+  }, { name, base64: (video ?? await loadSampleShotMp4(shot)).toString('base64'), x: shot === 2 ? 0.2 : 0.65 })
   const node = page.locator('.react-flow__node-local_upload').filter({ hasText: name })
   await expect(node.locator('video')).toHaveJSProperty('videoWidth', 128)
 }

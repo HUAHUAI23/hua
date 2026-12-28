@@ -30,7 +30,7 @@ function setup(method = STAGED_METHOD) {
       version: 1, tracks: [], captions: [], output: { size: '1920x1080', format: 'mp4', fps: 30 },
       clips: [{ mediaId: newMediaObjectId(), inMs: 0, outMs: 4000, audio: 'keep', dissolveMs: 0 }],
     } }),
-    validate: vi.fn().mockResolvedValue({ kind: 'validated', durationMs: 3770, requiredBytes: 1024 }),
+    validate: vi.fn().mockResolvedValue({ kind: 'validated', durationMs: 3800, requiredBytes: 1024 }),
     create: vi.fn().mockResolvedValue({ kind: 'submitted', taskId: 'receipt-A' }),
   }
   const actions: PlaybooksActions = { ...bench.actions, compose }
@@ -71,35 +71,33 @@ it('按作品和分集打开资产与分镜阶段，失败时提示并可重试'
   expect(openEpisodeStage.mock.calls).toEqual([[{ ...target, kind: 'episode_shots' }], [{ ...target, kind: 'episode_assets' }]])
 })
 
-it('关闭弹窗后保留成片草稿、提交回执和只读快照', async () => {
+it('关闭弹窗后保留成片草稿、提交回执并可继续修改', async () => {
   const { open, close, compose, canvas } = setup()
   let dialog = await open()
   fireEvent.click(await dialog.findByText(zh.composeLoad))
-  fireEvent.change(await dialog.findByLabelText(zh.composeIn), { target: { value: '230' } })
+  fireEvent.change(await dialog.findByLabelText(zh.composeIn), { target: { value: '0.2' } })
   await close()
 
   dialog = await open()
-  expect((await dialog.findByLabelText<HTMLInputElement>(zh.composeIn)).value).toBe('230')
-  fireEvent.click(dialog.getByText(zh.composeCheck))
-  await dialog.findByText(/3770 ms/)
+  expect((await dialog.findByLabelText<HTMLInputElement>(zh.composeIn)).value).toBe('0.2')
+  await dialog.findByText(/成片时长 3.8 秒/)
   fireEvent.click(dialog.getByText(zh.composeCreate))
-  await dialog.findByText(/receipt-A/)
+  await dialog.findByText(zh.composeCopy)
   await close()
 
   dialog = await open()
-  expect(await dialog.findByText(/receipt-A/)).toBeTruthy()
-  expect(dialog.getByLabelText(zh.composeIn).matches(':disabled')).toBe(true)
+  expect(await dialog.findByText(zh.composeCopy)).toBeTruthy()
+  expect(dialog.queryByText(/receipt-|只读/)).toBeNull()
   expect(compose.plan).toHaveBeenLastCalledWith({ projectId: canvas.projectId, canvasId: canvas.id })
 })
 
-it('提交期间关闭弹窗或离开画布，重开后不能重复提交，返回后显示原回执', async () => {
+it('提交期间关闭弹窗或离开画布，重开后不能重复提交，返回后可继续修改', async () => {
   const { open, close, mount, panel, compose } = setup()
   const pending = Promise.withResolvers<{ kind: 'submitted', taskId: string }>()
   compose.create.mockReturnValueOnce(pending.promise)
   let dialog = await open()
   fireEvent.click(await dialog.findByText(zh.composeLoad))
-  fireEvent.click(await dialog.findByText(zh.composeCheck))
-  await dialog.findByText(/3770 ms/)
+  await dialog.findByText(/成片时长 3.8 秒/)
   fireEvent.click(dialog.getByText(zh.composeCreate))
   await close()
 
@@ -107,7 +105,6 @@ it('提交期间关闭弹窗或离开画布，重开后不能重复提交，返�
   dialog = await open()
   expect(await dialog.findByText(zh.composeBusy)).toBeTruthy()
   expect(submit().disabled).toBe(true)
-  expect(dialog.getByRole<HTMLButtonElement>('button', { name: zh.composeCheck }).disabled).toBe(true)
   fireEvent.click(submit())
   await close()
   panel.unmount()
@@ -121,10 +118,10 @@ it('提交期间关闭弹窗或离开画布，重开后不能重复提交，返�
   await pending.promise
 
   dialog = await open()
-  expect(await dialog.findByText(/receipt-B/)).toBeTruthy()
+  expect(await dialog.findByText(zh.composeCopy)).toBeTruthy()
   expect(dialog.queryByText(zh.composeBusy)).toBeNull()
   expect(dialog.queryByText(zh.composeCreate)).toBeNull()
-  expect(dialog.getByLabelText(zh.composeIn).matches(':disabled')).toBe(true)
+  expect(dialog.queryByText(/receipt-|只读/)).toBeNull()
   expect(compose.create).toHaveBeenCalledTimes(1)
 })
 
@@ -165,10 +162,10 @@ it('独立画布没有视频时禁用成片，导入后可选片且草稿按画�
   await waitFor(() => { expect(button.disabled).toBe(false) })
   fireEvent.click(button)
   fireEvent.click(await screen.findByText(zh.composeAll))
-  fireEvent.change(await screen.findByLabelText(zh.composeIn), { target: { value: '450' } })
+  fireEvent.change(await screen.findByLabelText(zh.composeIn), { target: { value: '0.5' } })
   const restored = createComposeSessions(localStorage)
   const state = restored({ canvasId: canvas.id }).read()
-  expect(state.draft?.clips[0]?.inMs).toBe(450)
+  expect(state.draft?.clips[0]?.inMs).toBe(500)
   expect(state.result).toBeUndefined()
   expect(restored({ canvasId: newCanvasId() }).read().draft).toBeUndefined()
 })

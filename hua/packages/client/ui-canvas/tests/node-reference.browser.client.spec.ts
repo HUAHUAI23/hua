@@ -51,8 +51,8 @@ const dict = {
   loading: '正在打开画布…', empty: '添加文本节点以开始创作。',
   offline: '画布连接已断开。', retry: '重新连接', failed: '无法保存更改。',
   input: '新节点文本', zoomIn: '放大', zoomOut: '缩小',
-  agentBadge: 'Agent', planBadge: '计划',
-  sendToAgent: '交给 Agent', mentionThisOnly: '仅 @ 引用此节点',
+  agentBadge: '助手', planBadge: '计划',
+  sendToAgent: '交给助手', mentionThisOnly: '仅 @ 引用此节点',
   nodeContextMenu: '节点操作', selectionActions: '选中节点操作',
   selectedCount: '个已选节点',
   referenceFailed: '无法将节点引用插入对话输入框。',
@@ -188,7 +188,7 @@ function App() {
             background: 'var(--dsw-alias-bg-base)',
           },
         },
-        h('header', { style: { fontWeight: 600, fontSize: 14 } }, '主会话 · Agent 对话'),
+        h('header', { style: { fontWeight: 600, fontSize: 14 } }, '主会话 · 助手对话'),
         h(
           'div',
           { 'data-testid': 'messages', style: { flex: 1, display: 'flex', flexDirection: 'column', gap: 10, overflow: 'auto' } },
@@ -250,7 +250,7 @@ function App() {
               'data-testid': 'composer-input',
               value: draftText,
               onChange: e => setDraftText(e.currentTarget.value),
-              placeholder: '输入指令给 Agent…',
+              placeholder: '输入指令给助手…',
               style: { flex: 1, border: '1px solid var(--dsw-alias-border-l3)', borderRadius: 8, padding: '6px 8px', fontSize: 13 },
             }),
             h(
@@ -357,7 +357,7 @@ describe.skipIf(!chromium)('canvas node @ reference browser flow', () => {
 
       const ids = await page.evaluate(() => Reflect.get(window, '__testIds') as { nodeA: string; nodeB: string })
 
-      // 1. Right-click node A -> open context menu -> click "交给 Agent" -> sidebar auto-expands & composer focused
+      // 1. Right-click node A -> open context menu -> click "交给助手" -> sidebar auto-expands & composer focused
       await page.click(`[data-node-id="${ids.nodeA}"]`, { button: 'right' })
       await page.waitForSelector('[data-canvas-node-menu="true"]', { timeout: 5000 })
       await page.click('[data-canvas-node-menu="true"] [data-action="reference-single"]')
@@ -375,7 +375,7 @@ describe.skipIf(!chromium)('canvas node @ reference browser flow', () => {
       await page.click('[data-testid="composer-send"]')
       await page.waitForSelector('[data-testid="sent-message"] [data-canvas-node-ref]', { timeout: 5000 })
 
-      // 2. Multi-select node A + node B -> selection floating bar shows 2 nodes -> click "交给 Agent"
+      // 2. Multi-select node A + node B -> selection floating bar shows 2 nodes -> click "交给助手"
       await page.click(`[data-node-id="${ids.nodeA}"]`)
       await page.keyboard.down('Shift')
       await page.click(`[data-node-id="${ids.nodeB}"]`)

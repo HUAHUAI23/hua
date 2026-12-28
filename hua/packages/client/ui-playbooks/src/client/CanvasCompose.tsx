@@ -43,7 +43,7 @@ function ComposeAction({ canvasId, actions, compose, composeSessions, t }: Omit<
   return <>
     <button aria-haspopup="dialog" data-testid="canvas-compose" disabled={unavailable}
       title={unavailable ? t('composeNeedsVideo') : undefined} onClick={() => { setOpen(true) }} type="button">{t('composeTitle')}</button>
-    {open && <Dialog onClose={close} size="lg" t={t} testId="canvas-compose-dialog" title={t('composeTitle')}>
+    {open && <Dialog onClose={close} size="page" t={t} testId="canvas-compose-dialog" title={t('composeTitle')}>
       <ComposeEditor actions={compose} sources={sources} scope={scope} session={composeSessions(scope)} t={t} />
     </Dialog>}
   </>

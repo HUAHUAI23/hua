@@ -46,8 +46,8 @@ const dict = {
   loading: '正在打开画布…', empty: '添加文本节点以开始创作。',
   offline: '画布连接已断开。', retry: '重新连接', failed: '无法保存更改。',
   input: '新节点文本', zoomIn: '放大', zoomOut: '缩小',
-  agentBadge: 'Agent', planBadge: '计划',
-  agentCreated: '由 Agent 创建', agentModified: '由 Agent 修改',
+  agentBadge: '助手', planBadge: '计划',
+  agentCreated: '由助手创建', agentModified: '由助手修改',
   planCreated: '由计划创建', planModified: '由计划修改',
   sourceConversation: '对话', sourceToolCall: '工具调用', sourcePlanRun: '计划运行',
   locateConversation: '定位到对话消息',
@@ -287,7 +287,7 @@ describe.skipIf(!chromium)('AgentBadge Chromium visibility regression', () => {
       const defaultGeo = await measurePopoverGeometry()
       expect(defaultGeo).not.toBeNull()
       expect(defaultGeo!.placement).toBe('bottom')
-      expect(defaultGeo!.summary.text).toBe('由 Agent 创建')
+      expect(defaultGeo!.summary.text).toBe('由助手创建')
       expect(defaultGeo!.sessionId.text).toBe('sess-default')
       expect(defaultGeo!.callId.text).toBe('call-default-1')
       expect(defaultGeo!.button.text).toBe('定位到对话消息')

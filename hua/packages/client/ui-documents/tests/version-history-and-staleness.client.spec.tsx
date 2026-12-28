@@ -217,6 +217,15 @@ describe('VersionDiffView rendering and context expansion', () => {
   })
 })
 
+it('uses 助手 for the Chinese document author, update action and both handoff messages', () => {
+  expect(zh).toMatchObject({
+    authorAgent: '助手',
+    stalenessAskAgentAction: '让助手更新',
+    stalenessAgentRequested: '已向助手发送同步更新请求。',
+    stalenessAgentPromptCopied: '已复制更新提示词，可粘贴到对话中让助手更新文档。',
+  })
+})
+
 describe('VersionHistoryDrawer and restore flows in DocumentsWorkspace', () => {
   it('lists versions with author and timestamp, compares selected versions, and restores a historical version', async () => {
     const t = createTranslator('en')
