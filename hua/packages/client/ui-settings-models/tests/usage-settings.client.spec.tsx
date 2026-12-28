@@ -12,9 +12,15 @@ import {
 
 afterEach(() => { cleanup() })
 
-const FIXED_NOW = 1_700_000_000_000
+const FIXED_NOW = new Date(2023, 10, 14, 15, 30).getTime()
 
 const sampleBreakdown: UsageBreakdown = {
+  daily: [
+    { day: '2023-11-14', source: 'cloud', modelKey: 'image/openai/gpt-image-1', calls: 3, images: 3, videos: 0 },
+    { day: '2023-11-14', source: 'byok', modelKey: 'video/volcengine/seedance-1-pro', calls: 2, images: 0, videos: 1 },
+    { day: '2023-11-14', source: 'byok', modelKey: 'openai/gpt-4o', calls: 4, images: 0, videos: 0 },
+    { day: '2023-11-14', source: 'byok', modelKey: 'image/openai/gpt-image-1', calls: 5, images: 4, videos: 0 },
+  ],
   totals: { calls: 14, succeeded: 12, failed: 1, cancelled: 1, unknown: 0 },
   bySource: [
     { source: 'byok', calls: 11, succeeded: 9, failed: 1, cancelled: 1, unknown: 0 },
@@ -99,9 +105,34 @@ describe('UsageSettingsSection', () => {
     expect(screen.getByRole('status')).toBeTruthy()
     expect(screen.getByText(en.usageLoadingTitle)).toBeTruthy()
     expect(actions.getBreakdown).toHaveBeenCalledWith({
-      from: FIXED_NOW - 7 * 24 * 60 * 60 * 1000,
+      from: new Date(2023, 10, 8).getTime(),
       to: FIXED_NOW,
     })
+  })
+
+  it.each([
+    { range: '7d', days: 7, first: '2023-11-08' },
+    { range: '30d', days: 30, first: '2023-10-16' },
+  ] as const)('uses the same $range dates for bars, total and model calls', async ({ range, days, first }) => {
+    const midnight = new Date(first + 'T00:00:00').getTime()
+    const getBreakdown = vi.fn(async ({ from = 0, to = Infinity }: UsageBreakdownQuery) => {
+      const calls = [midnight - 1, midnight, FIXED_NOW - 1].filter(time => time >= from && time < to).length
+      const row = { ...sampleBreakdown.rows[1]!, calls, succeeded: calls }
+      const daily = [first, '2023-11-14'].map(day => ({
+        day, modelKey: row.modelKey, source: row.source, calls: 1, images: 0, videos: 0,
+      }))
+      return { ...emptyBreakdown, rows: [row], daily, totals: { ...emptyBreakdown.totals, calls, succeeded: calls } }
+    })
+    render(<UsageSettingsSection actions={{ getBreakdown }} initialRange={range} t={translateEn} now={() => FIXED_NOW} />)
+
+    const chart = await screen.findByRole('list', { name: en.usageDaily })
+    expect(getBreakdown).toHaveBeenCalledWith({ from: midnight, to: FIXED_NOW })
+    const bars = within(chart).getAllByRole('listitem')
+    expect(bars).toHaveLength(days)
+    expect(bars[0]?.title).toBe(first + ' · 1')
+    expect(bars.at(-1)?.title).toBe('2023-11-14 · 1')
+    expect(within(screen.getByRole('list', { name: en.usageTitle })).getByText('2')).toBeTruthy()
+    expect(within(screen.getByRole('table')).getAllByRole('cell')[3]?.textContent).toBe('2')
   })
 
   it('renders error state and recovers on retry', async () => {
@@ -126,7 +157,9 @@ describe('UsageSettingsSection', () => {
     render(<UsageSettingsSection actions={{ getBreakdown }} t={translateEn} now={() => FIXED_NOW} />)
 
     expect(await screen.findByText(en.usageEmptyTitle)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: en.usageEmptySwitchAll }))
+    expect(screen.getByRole('table')).toBeTruthy()
+    expect(screen.getByText(en.usageDaily)).toBeTruthy()
+    fireEvent.click(screen.getByRole('radio', { name: en.usageRangeAll }))
 
     expect(await screen.findByText(en.usageSectionBreakdownTitle)).toBeTruthy()
     expect(getBreakdown).toHaveBeenLastCalledWith({})
@@ -141,12 +174,14 @@ describe('UsageSettingsSection', () => {
 
     const kpiList = screen.getByRole('list', { name: en.usageTitle })
     expect(within(kpiList).getByText('14')).toBeTruthy()
-    expect(within(kpiList).getByText('12')).toBeTruthy()
+    expect(within(kpiList).getByText('85.7%')).toBeTruthy()
+    expect(within(kpiList).getByText('7 / 1')).toBeTruthy()
+    expect(screen.getByTitle('2023-11-14 · 14')).toBeTruthy()
     expect(within(kpiList).getByText('CNY 3.50')).toBeTruthy()
     expect(within(kpiList).getByText('USD 0.20')).toBeTruthy()
 
     // Switch time range to 24h
-    fireEvent.click(screen.getByRole('tab', { name: en.usageRange24h }))
+    fireEvent.click(screen.getByRole('radio', { name: en.usageRange24h }))
     await waitFor(() => {
       expect(getBreakdown).toHaveBeenLastCalledWith({
         from: FIXED_NOW - 24 * 60 * 60 * 1000,
@@ -155,20 +190,18 @@ describe('UsageSettingsSection', () => {
     })
 
     // Filter by Cloud source
-    fireEvent.click(screen.getByRole('radio', { name: en.sourceCloud }))
+    fireEvent.click(await screen.findByRole('button', { name: /Provider source/ }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: en.sourceCloud }))
     const table = screen.getByRole('table')
     const bodyRows = within(table).getAllByRole('row').slice(1)
     expect(bodyRows).toHaveLength(1)
     expect(within(bodyRows[0]!).getByText('image/openai/gpt-image-1')).toBeTruthy()
-    expect(screen.getByText(en.usageByokEmptyDescription)).toBeTruthy()
-
-    // Filter to a model that has no cloud rows -> filtered empty state -> reset
-    fireEvent.change(screen.getByLabelText(en.usageModelFilterLabel), {
-      target: { value: 'openai/gpt-4o' },
-    })
+    expect(screen.getByText('3 / 0')).toBeTruthy()
+    expect(screen.getByTitle('2023-11-14 · 3')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Model filter/ }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'openai/gpt-4o' }))
     expect(screen.getByText(en.usageFilteredEmptyTitle)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: en.usageResetFilters }))
-    expect(within(screen.getByRole('table')).getAllByRole('row').slice(1)).toHaveLength(4)
+    expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(1)
   })
 
   it('renders localized Chinese copy cleanly', async () => {
@@ -176,7 +209,7 @@ describe('UsageSettingsSection', () => {
     render(<UsageSettingsSection actions={{ getBreakdown }} t={translateZh} now={() => FIXED_NOW} />)
 
     expect(await screen.findByText(zh.usageTitle)).toBeTruthy()
-    expect(screen.getByText(zh.usageSectionByokTitle)).toBeTruthy()
+    expect(await screen.findByText(zh.usageDaily)).toBeTruthy()
     expect(screen.getByText(zh.usageSectionBreakdownTitle)).toBeTruthy()
   })
 })

@@ -46,3 +46,5 @@ CHN 应用计划依赖 `PlanCanvasService`。在 Host 接入插入能力之前�
 `createFakePlanCanvas({ id, projectId })` 提供一张内存画布，省略 `projectId` 可模拟独立画布。通过 `editNode` 模拟移动、改写提示词和注入已成功的输出，通过 `origins` 检查实际提交的计划事务。fake 不依赖 Y.Doc、持久化或任务执行器。
 
 `canvasProject(canvas, id)` 返回画布所属项目，画布已删除、不存在或未绑定项目时返回 undefined。`scopeProject(canvas, kind, id)` 把领域表中的 `(scope_kind, scope_id)` 解析到项目，供各领域向 MED 注册媒体 owner 的项目解析器。
+
+`manage` 以 ID 重命名、复制或软删除画布。删除时传入已确认的当前标题，标题已变则拒绝。

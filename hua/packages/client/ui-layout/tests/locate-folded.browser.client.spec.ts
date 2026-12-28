@@ -144,6 +144,7 @@ const panelActions = {
     }
   },
   async saveView() {},
+  async previewCanvas() { return { count: 0, images: [], positions: [] } },
   async createCanvas() { return { id: canvasId } },
   async ensureMainSession() { return { sessionId } },
   retain(target) {

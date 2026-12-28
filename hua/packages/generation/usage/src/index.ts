@@ -82,6 +82,15 @@ export interface UsageBreakdownRow extends UsageOutcomeCounts {
 
 /** Detailed usage breakdown for the settings usage dashboard. */
 export interface UsageBreakdown {
+  /** Local calendar days and delivered media counts, requested by the usage page. */
+  readonly daily?: readonly {
+    readonly day: string
+    readonly source: UsageSource
+    readonly modelKey: string
+    readonly calls: number
+    readonly images: number
+    readonly videos: number
+  }[]
   readonly totals: UsageOutcomeCounts
   readonly bySource: readonly (UsageOutcomeCounts & { readonly source: UsageSource })[]
   readonly byokCostRef: readonly UsageCostTotal[]
@@ -90,6 +99,7 @@ export interface UsageBreakdown {
 
 /** Remote query filter for {@link UsageController.breakdown}. Time bounds are inclusive start and exclusive end. */
 export interface UsageBreakdownQuery extends UsageQuery {
+  readonly daily?: boolean
   readonly source?: UsageSource
   readonly modelKey?: string
 }
@@ -101,6 +111,7 @@ const UsageQuerySchema = z.strictObject({
 }).refine(query => query.from === undefined || query.to === undefined || query.from <= query.to)
 
 const UsageBreakdownQuerySchema = z.strictObject({
+  daily: z.boolean().optional(),
   sessionId: z.string().min(1).optional(),
   from: z.number().int().nonnegative().optional(),
   to: z.number().int().nonnegative().optional(),
@@ -364,7 +375,34 @@ export class UsageController extends TypertRemoteService {
          ORDER BY calls DESC, model_key ASC, source ASC, metric ASC, currency ASC`,
         values,
       )
+      // A task can have multiple provider calls. Count its delivered files only once, on the last call.
+      const hasOutputs = parsed.daily && db.get("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'gen_task_resources'")
+      const daily = parsed.daily ? db.all(`
+        WITH last_calls AS (
+          SELECT id, task_id, ROW_NUMBER() OVER (PARTITION BY task_id ORDER BY created_at DESC, id DESC) AS rank
+          FROM usage_records WHERE task_id IS NOT NULL
+        ), calls AS (
+          SELECT source, model_key, created_at, metric, quantity, outcome, task_id, id
+          FROM usage_records ${predicate}
+        ), outputs AS (
+          ${hasOutputs ? `SELECT r.task_id, SUM(m.mime LIKE 'image/%') AS images, SUM(m.mime LIKE 'video/%') AS videos
+          FROM gen_task_resources r JOIN media_objects m ON m.id = r.media_id
+          WHERE r.role = 'output' AND r.task_id IN (SELECT task_id FROM calls)
+          GROUP BY r.task_id` : 'SELECT NULL AS task_id, 0 AS images, 0 AS videos WHERE 0'}
+        )
+        SELECT date(created_at / 1000, 'unixepoch', 'localtime') AS day, source, model_key, COUNT(*) AS calls,
+          SUM(CASE WHEN calls.task_id IS NULL AND outcome = 'succeeded' AND metric = 'image'
+            THEN quantity ELSE COALESCE(images, 0) END) AS images,
+          SUM(CASE WHEN calls.task_id IS NULL AND outcome = 'succeeded' AND metric = 'video'
+            THEN quantity ELSE COALESCE(videos, 0) END) AS videos
+        FROM calls LEFT JOIN last_calls ON calls.id = last_calls.id AND last_calls.rank = 1
+        LEFT JOIN outputs ON outputs.task_id = last_calls.task_id
+        GROUP BY day, source, model_key ORDER BY day`, values).map(row => ({
+        day: String(row.day), source: String(row.source) as UsageSource, modelKey: String(row.model_key),
+        calls: Number(row.calls), images: Number(row.images), videos: Number(row.videos),
+      })) : undefined
       return {
+        ...(daily && { daily }),
         totals: toCounts(totalsRow),
         bySource: sourceRows.map(row => ({
           source: String(row.source) as UsageSource,
