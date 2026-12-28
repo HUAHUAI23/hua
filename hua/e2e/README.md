@@ -38,7 +38,7 @@ source hua/scripts/engineer-env.sh E6 >/dev/null && xvfb-run -a bash hua/e2e/clo
 
 Linux 使用工作区的 Electron 二进制和已构建的主进程、Host、Web 产物。首次安装 Electron 时需要预先缓存对应版本的发行包。测试运行时不下载浏览器或创作运行时，也不使用真实模型密钥。截图写入 `hua/e2e/.results/`。
 
-首次启动与重启均等应用文档开始加载后再通过 Playwright 访问主进程，并等待渲染进程完成插件激活检查。任一插件未激活时，夹具会报告控制台中的插件名和原因并关闭应用。
+首次启动与重启均等应用文档开始加载后再通过 Playwright 访问主进程，并等待渲染进程完成插件激活检查。任一插件未激活时，夹具会报告控制台中的插件名和原因并关闭应用。回放模式首次启动还会等默认工作区选中首个会话，再交给用例操作，避免导航打断初始化。产品模式保留首次使用和工作区创建失败的验收路径。
 
 `fork.electron.ts` 用回复和侧栏菜单分别创建分支。普通对话验证原对话跳转、重启和生成审批隔离。画布对话验证文档仍可列出，双方先后添加节点后看到相同的节点 ID。生成对话在厂商返回视频前创建分支，核对原图、视频状态、厂商请求次数，以及 SQLite 中的发起会话、计费和投递记录。设置上面的 `HUA_FFMPEG_ROOT` 后运行 `source hua/scripts/engineer-env.sh E6 >/dev/null && xvfb-run -a pnpm --filter @hua/e2e test fork.electron.ts`，将 E6 换成自己的槽位。
 

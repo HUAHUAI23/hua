@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { MOCK_PNG_BASE64, SAMPLE_SHOT_MP4_PATH } from './fixtures/three-shot-media.ts'
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { recording } from '../packages/generation/generation-openai-images/tests/fixtures/images.ts'
@@ -26,9 +26,16 @@ async function expectInsideCanvas(page: Page, target: Locator) {
 
 /** Create an image generation node through the "New node" menu, which leaves it selected with its composer open. */
 test('启动桌面应用并新建画布', async () => {
-  await withApp(async ({ openCanvas, page }) => {
+  await withApp(async ({ openCanvas, page, home }) => {
     await openCanvas()
     await expect(page.getByText(/Add an image or text node to begin|添加生图或文本节点以开始创作/)).toBeVisible()
+    const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
+    try {
+      const rows = db.prepare('SELECT path FROM canvases LEFT JOIN canvas_workspaces USING (project_id)').all()
+      expect(rows).toEqual([{ path: realpathSync(join(home, 'Documents', 'deepseek-harness', 'default-workspace')) }])
+    } finally {
+      db.close()
+    }
   })
 })
 
@@ -64,10 +71,15 @@ test('新画布使用普通会话输入框，示例只写入草稿', async () =>
     await expect(button('选择知识库')).toBeEnabled()
     await expect(button('选择预设提示词')).toBeEnabled()
     await expect(chat.getByRole('button', { name: /选择模型/ })).toBeEnabled()
-    await chat.locator('input[type=file]').setInputFiles({
+    await expect(chat.locator('input[type=file]')).toBeEnabled()
+    await button('添加文件或调用指令').click()
+    const file = page.getByRole('option', { name: '文件 file', exact: true })
+    await expect(file).toBeVisible()
+    const [picker] = await Promise.all([page.waitForEvent('filechooser'), file.click()])
+    await picker.setFiles({
       name: 'valley.png', mimeType: 'image/png', buffer: Buffer.from(MOCK_PNG_BASE64.scene, 'base64'),
     })
-    const attachment = chat.getByRole('group', { name: '待发送附件' }).getByRole('img')
+    const attachment = chat.getByRole('group', { name: '待发送附件' }).getByRole('img', { name: 'valley.png' })
     await expect(attachment).toBeVisible()
     await input.fill('请用水彩风格')
     await example.click()
