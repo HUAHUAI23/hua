@@ -8,6 +8,8 @@ Host 加载插件时，`ctx.huaDb` 执行 `story_assets` 迁移并注册三张�
 
 `upsert` 按 ID 或作用域、类型与规范化名称创建或更新资产，并合并变体；传入 `createOnly: true` 时仅允许新建，若同作用域已存在同类型同名资产则返回 `HUA_ASSET_CONFLICT`。`delete` 软删除资产及其变体和图片。`deleteVariant` 软删除非默认变体及图片，仍被其他变体继承时返回冲突。`addImage` 添加绑定。Host 直接上传图片时传入第四个参数 `upload`，同一图片已绑定时在事务中将引用角色从 `original` 更新为 `upload`。`updateImage` 更新说明或主图，`removeImage` 软删除绑定。`get` 返回包含有效变体与图片的快照。`resolveRef(scope, assetRef, options)` 按文本中的显式 `@var_` 引用、文本状态匹配、分集变体 ID、默认变体的顺序，返回首个有图片的状态的主图或第一张图片。
 
+`copy(id, scope, { name }, origin)` 把资产连同状态、图片、声音和预览视频复制到另一作用域，副本有自己的 ID 和媒体引用。重名时返回 `HUA_ASSET_CONFLICT`，不合并。
+
 角色的 `changeVoice(id, mediaId, action)` 支持 `bind`、`primary`、`remove`。`get(id).voices` 返回主声音在前的音频 ID，旧字段 `voiceMediaId` 仍返回主声音。其他声音随资产行备份。
 
 角色、场景和道具可用 `changeVideo(id, { mediaId, action })` 绑定（`bind`）或移除（`remove`）预览视频。`get(id).videos` 提供时长、MIME、实际字节数和封面类型。视频随资产备份，软删除同时释放媒体引用，不加入生成清单。

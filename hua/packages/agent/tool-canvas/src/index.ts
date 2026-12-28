@@ -24,6 +24,7 @@ import {
 } from './contract-schema.ts'
 import { directoryTools } from './directory.ts'
 import { splitTool } from './split.ts'
+import { workspaceTools } from './workspaces.ts'
 import { historyTools } from './history.ts'
 import { graphTools } from './graph.ts'
 import { canvasToolMetadata } from './metadata.ts'
@@ -182,6 +183,9 @@ export function apply(ctx: Context): void {
     ...historyTools(ctx.canvas, logger),
   ]
   for (const tool of tools) ctx.huaTools.register(tool)
+  ctx.inject(['workspaceController', 'workspaceRegistry', 'sessionController'], scoped => {
+    for (const tool of workspaceTools(scoped)) scoped.effect(() => ctx.huaTools.register(tool), tool.name)
+  })
 }
 
 interface ParsedAddDraft {

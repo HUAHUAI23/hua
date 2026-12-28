@@ -124,3 +124,64 @@ export async function prepareDefaultWorkspace(
     }
   }
 }
+
+/** Characters rejected in a file name by at least one supported platform. */
+const INVALID_NAME_CHARACTERS = /[\p{Cc}\\/:*?"<>|]+/gu
+const RESERVED_NAME = /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/iu
+
+/**
+ * Convert a Workspace title to one directory name valid on every supported platform.
+ * @param title - display title.
+ * @returns the directory name, or `workspace` when the title has no usable characters.
+ */
+export function workspaceDirectoryName(title: string): string {
+  const name = Array.from(title.normalize('NFC').replace(INVALID_NAME_CHARACTERS, ' ').replace(/\s+/gu, ' '))
+    .slice(0, 60).join('').replace(/^[. ]+|[. ]+$/gu, '')
+  return name === '' || RESERVED_NAME.test(name) ? `workspace${name === '' ? '' : ` ${name}`}` : name
+}
+
+/**
+ * Create an empty directory beside the default Workspace. An existing entry is never adopted; the name gets a numeric suffix.
+ * @param documentsDirectory - configured Documents override, if present.
+ * @param title - Workspace title that names the directory.
+ * @param signal - caller lifetime, independent of the native lookup deadline.
+ * @param timeoutMs - maximum duration of system directory lookup.
+ * @param internals - account and native lookup observations for tests.
+ * @returns the created directory.
+ */
+export async function createNamedDirectory(
+  documentsDirectory: string | undefined,
+  title: string,
+  signal: AbortSignal,
+  timeoutMs: number,
+  internals: DocumentsDirectoryInternals = {},
+): Promise<string> {
+  const name = workspaceDirectoryName(title)
+  const create = async (defaultPath: string): Promise<string> => {
+    const parent = dirname(defaultPath)
+    await mkdir(parent, { recursive: true })
+    for (let suffix = 1; ; suffix += 1) {
+      signal.throwIfAborted()
+      const path = join(parent, suffix === 1 ? name : `${name} ${suffix}`)
+      try {
+        await mkdir(path)
+        return path
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      }
+    }
+  }
+  if (documentsDirectory !== undefined) return create(await defaultWorkspaceDirectory(documentsDirectory, signal))
+  try {
+    const path = await defaultWorkspaceDirectory(undefined, AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]), internals)
+    if (!(await stat(dirname(dirname(path)))).isDirectory()) throw new Error('Workspace parent is not a directory')
+    return await create(path)
+  } catch (error) {
+    signal.throwIfAborted()
+    try {
+      return await create(join(validateDocumentsDirectory(internals.home ?? homedir()), 'deepseek-harness', DEFAULT_WORKSPACE_DIRECTORY))
+    } catch (fallbackError) {
+      throw new AggregateError([error, fallbackError], 'Unable to create a Workspace directory')
+    }
+  }
+}

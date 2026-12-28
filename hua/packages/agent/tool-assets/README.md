@@ -8,6 +8,8 @@ Host 工具通过 `@hua/agent-kit` 注册 `asset_list`、`asset_read`、`create_
 
 调用 `asset_list` 查找会话工作区中的引用，再用 `asset_read` 查看描述、状态引用、图片引用、媒体 ID、主图标记和图片说明。传入状态引用只列该状态的图片，传入图片引用只列该图片及所属状态。创建或更新角色、场景、道具时只使用用户提供或确认的信息。`create_asset` 遇到同名同类资产会拒绝创建。`update_asset` 需要资产引用，保留省略的名称或描述。挂图只接受资产或状态引用，资产引用指向默认状态。添加图片前先通过 `media_view` 检查已经导入的图片，再用 `asset_attach_image` 将媒体 ID 绑定到资产或状态。
 
+用户要用其他工作区的资产时，先用 `read_workspace` 取得 `workspaceId`，传给 `asset_list` 查引用，再用 `copy_asset` 复制到本工作区。其他工具只访问本工作区。`create_asset` 和 `copy_asset` 遇到同名资产都不写入，要求助手先问用户是不是同一个，不同时换名称。
+
 `asset_voice` 用 `bind`、`primary`、`remove` 绑定已导入音频、切换主声音或解除绑定。`asset_read` 和编辑结果按主声音在前列出媒体 ID。
 
 `asset_video` 用 `bind`、`remove` 管理角色、场景或道具的预览视频。`asset_read` 列出媒体 ID、格式、时长和大小，只供预览与对话引用。

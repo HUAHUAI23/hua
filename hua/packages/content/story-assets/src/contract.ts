@@ -179,6 +179,12 @@ export interface RemoteAssetManifest {
   readonly refs: Readonly<Record<string, ResolvedRef>>
 }
 
+/** Overrides for an asset copied into another scope. */
+export interface CopyAssetOptions {
+  /** Name of the copy. Defaults to the source name. */
+  readonly name?: string
+}
+
 /** Local synchronous operations shared by Host tools and UI. */
 export interface StoryAssets {
   /**
@@ -205,6 +211,16 @@ export interface StoryAssets {
    * @returns The saved summary, retaining IDs and reference keys on updates.
    */
   upsert(scope: AssetScope, input: AssetInput, origin: TaskInitiator): AssetView
+  /**
+   * Copy an asset with its states, images, voices and clips in one transaction. The copy has its own IDs and media references.
+   * @param id - live asset in any scope.
+   * @param scope - destination scope.
+   * @param options - optional name for the copy.
+   * @param origin - initiator assigned by the Host.
+   * @returns The new summary in the destination scope.
+   * @throws AssetError with HUA_ASSET_CONFLICT when the destination already has this type and name. Nothing is merged.
+   */
+  copy(id: AssetId, scope: AssetScope, options: CopyAssetOptions, origin: TaskInitiator): AssetView
   /**
    * @param id - asset whose live rows should be removed.
    * @returns Nothing after the asset and its children are soft-deleted.

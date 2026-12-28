@@ -8,7 +8,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { WorkspaceCommands } from './commands.ts'
 import { DirectoryPickerController } from './directory-picker.ts'
 import { WorkspaceFeed, workspaceView } from './feed.ts'
-import { prepareDefaultWorkspace, validateDocumentsDirectory } from './default-directory.ts'
+import { createNamedDirectory, prepareDefaultWorkspace, validateDocumentsDirectory } from './default-directory.ts'
 import type {
   WorkspaceArchiveSessionRequest,
   WorkspaceArchiveValue,
@@ -107,6 +107,16 @@ export class WorkspaceController extends TypertRemoteService {
     const workspace = await this.ctx.workspaceRegistry.initializeDefault(() =>
       prepareDefaultWorkspace(this.config.documentsDirectory, signal, this.config.documentsLookupTimeoutMs))
     return workspace === undefined ? undefined : { workspace: workspaceView(workspace) }
+  }
+
+  /**
+   * Create an empty directory for a new Workspace beside the default one. Host callers register the returned path themselves.
+   * @param title - Workspace title that names the directory.
+   * @param signal - caller lifetime; cancels native directory lookup.
+   * @returns the created directory, never one that already existed.
+   */
+  createDirectory(title: string, signal: AbortSignal): Promise<string> {
+    return createNamedDirectory(this.config.documentsDirectory, title, signal, this.config.documentsLookupTimeoutMs)
   }
 
   /**

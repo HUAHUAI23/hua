@@ -189,6 +189,7 @@ function registerAssets(ctx: Context): void {
     listReservedRefs: (scope) => ctx.remote.storyAssets.reservedRefs(scope).then(unwrap),
     getAsset: (id) => ctx.remote.storyAssets.get(id).then(unwrap),
     upsertAsset: (scope, input) => ctx.remote.storyAssets.upsert(scope, input).then(unwrap),
+    copyAsset: (id, scope, name) => ctx.remote.storyAssets.copy(id, scope, { name }).then(unwrap),
     saveVariant: (request) => ctx.remote.assetActions.saveVariant(request).then(unwrap),
     deleteAsset: (id) => ctx.remote.storyAssets.delete(id).then(unwrap),
     deleteVariant: (id) => ctx.remote.storyAssets.deleteVariant(id).then(unwrap),

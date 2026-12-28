@@ -3,6 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { extractReferences } from '@hua/contracts'
+import { newProjectId } from '@hua/ids'
 import { Config as MediaConfig } from '@hua/media-store'
 import { expect, it, onTestFinished } from 'vitest'
 import { openTestDatabase } from '../../../foundation/db/src/index.ts'
@@ -190,4 +191,24 @@ it('默认工作区初始化失败时新建明确报错且不写入', async () =
   ctx.provide('workspaceController', { initializeDefault: async () => { throw cause } })
   await expect(remote.create({ title: '第一张' })).rejects.toMatchObject({ code: 'canvas/workspace-unavailable', isDSHRemoteError: true, cause: { cause } })
   expect(canvas.list()).toHaveLength(0)
+})
+
+it('在本工作区继续的选择随目录保留，改名和重新登记后仍有效，不影响其他工作区', () => {
+  const { ctx, database } = setup()
+  const a = { id: WorkspaceId('a'), title: '甲', path: '/default-workspace', createdAt: '1', sessionIds: [] }
+  const b = { id: WorkspaceId('b'), title: '乙', path: '/film', createdAt: '2', sessionIds: [] }
+  let registrations = [a, b]
+  ctx.provide('workspaceRegistry', { list: () => registrations })
+  const provider = new CanvasYjsProviderService(database, Config({}))
+  onTestFinished(() => { provider.dispose() })
+  const canvas = new CanvasServiceController(ctx, provider)
+  const kept = () => canvas.workspaces().map(item => [item.title, item.keepHere ?? false])
+  expect(kept()).toEqual([['甲', false], ['乙', false]])
+  canvas.keepWorkspace(canvas.workspaces()[1]!.projectId)
+  expect(kept()).toEqual([['甲', false], ['乙', true]])
+  registrations = [a]
+  expect(kept()).toEqual([['甲', false], ['乙', true]])
+  registrations = [a, { ...b, id: WorkspaceId('c'), title: '丙' }]
+  expect(kept()).toEqual([['甲', false], ['丙', true]])
+  expect(() => { canvas.keepWorkspace(newProjectId()) }).toThrow(expect.objectContaining({ code: 'HUA_CANVAS_OP_INVALID' }))
 })
