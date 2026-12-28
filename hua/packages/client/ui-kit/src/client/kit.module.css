@@ -1,5 +1,24 @@
 /* Doubled class names outrank the base Modal and Button rules regardless of stylesheet order. */
 
+.popover {
+  position: fixed;
+  z-index: 900;
+  box-sizing: border-box;
+  width: min(320px, 100vw - 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 0;
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-overlay);
+  --dsw-elevation-stroke-color: var(--dsw-alias-border-l3);
+  box-shadow: var(--dsw-elevation-prominent);
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.popover :is(input, button, select) { line-height: 20px; }
+
 .dialog.dialog {
   max-height: min(100%, 90dvh);
   gap: 0;

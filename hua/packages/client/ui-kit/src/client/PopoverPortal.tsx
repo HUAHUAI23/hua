@@ -1,8 +1,8 @@
-/** Portal-mounted floating popover anchored to a composer toolbar trigger. */
+/** Portal-mounted floating popover anchored to a trigger. */
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import styles from './free-chat.module.css'
+import styles from './kit.module.css'
 
 /** Props for {@link PopoverPortal}. */
 export interface PopoverPortalProps {
@@ -15,15 +15,16 @@ export interface PopoverPortalProps {
 
 interface Position {
   readonly left: number
-  readonly bottom: number
+  readonly top?: number
+  readonly bottom?: number
+  readonly maxHeight: number
 }
 
-const POPOVER_WIDTH = 320
 const VIEWPORT_MARGIN = 12
 const GAP = 8
 
 /**
- * Render floating composer overlays in `document.body` so docked composer containment does not clip them.
+ * Mount in `document.body` to escape clipping. Scroll within the larger space above or below the trigger.
  * @param props - Anchor element reference, open state, and dismissal callback.
  * @returns Portal popover when open, otherwise `null`.
  */
@@ -35,23 +36,31 @@ export function PopoverPortal({
   children,
 }: PopoverPortalProps) {
   const panelRef = useRef<HTMLDivElement>(null)
-  const [position, setPosition] = useState<Position>({ left: VIEWPORT_MARGIN, bottom: 56 })
+  const [position, setPosition] = useState<Position>({ left: VIEWPORT_MARGIN, maxHeight: 0 })
 
   useLayoutEffect(() => {
     if (!open) return
+    const panel = panelRef.current
+    const anchor = anchorRef.current
+    if (!panel || !anchor) return
     const update = () => {
-      const anchor = anchorRef.current
-      if (!anchor) return
       const rect = anchor.getBoundingClientRect()
-      const maxLeft = Math.max(VIEWPORT_MARGIN, window.innerWidth - POPOVER_WIDTH - VIEWPORT_MARGIN)
-      const left = Math.min(Math.max(VIEWPORT_MARGIN, rect.left), maxLeft)
-      const bottom = Math.max(VIEWPORT_MARGIN, window.innerHeight - rect.top + GAP)
-      setPosition({ left, bottom })
+      const maxLeft = window.innerWidth - panel.offsetWidth - VIEWPORT_MARGIN
+      const left = Math.max(VIEWPORT_MARGIN, Math.min(rect.left, maxLeft))
+      const above = rect.top - GAP - VIEWPORT_MARGIN
+      const below = window.innerHeight - rect.bottom - GAP - VIEWPORT_MARGIN
+      setPosition(above >= below
+        ? { left, bottom: window.innerHeight - rect.top + GAP, maxHeight: above }
+        : { left, top: rect.bottom + GAP, maxHeight: below })
     }
     update()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
+    observer?.observe(anchor)
+    observer?.observe(panel)
     window.addEventListener('resize', update)
     window.addEventListener('scroll', update, true)
     return () => {
+      observer?.disconnect()
       window.removeEventListener('resize', update)
       window.removeEventListener('scroll', update, true)
     }
@@ -89,7 +98,8 @@ export function PopoverPortal({
       role="dialog"
       aria-label={ariaLabel}
       className={styles.popover}
-      style={{ left: `${position.left}px`, bottom: `${position.bottom}px` }}
+      data-hua-popover=""
+      style={position}
     >
       {children}
     </div>,

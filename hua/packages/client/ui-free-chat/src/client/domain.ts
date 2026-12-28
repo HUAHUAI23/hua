@@ -84,6 +84,15 @@ export function groupPresetsByCategory(
 }
 
 /**
+ * Show variable names in previews without changing the editable or rendered template.
+ * @param template - Preset template.
+ * @returns Text with placeholder delimiters removed.
+ */
+export function presetPreview(template: string): string {
+  return template.replace(PLACEHOLDER_RE, '$1')
+}
+
+/**
  * Extract unique `{{variable}}` placeholders in first-appearance order and verify syntax and size.
  * Mirrors `@hua/prompt-presets` template rules on the client for immediate feedback.
  * @param template - Raw template string.
