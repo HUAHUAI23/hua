@@ -642,6 +642,14 @@ describe('first-use Remote', () => {
     expect(await controller.initializeDefault(signal)).toEqual(result)
   })
 
+  it('creates a named directory beside the default Workspace without registering it', async () => {
+    const { controller, ctx, root } = await harness()
+    const path = await controller.createDirectory('夜渡', new AbortController().signal)
+    expect(path).toBe(join(root, 'deepseek-harness', '夜渡'))
+    expect(existsSync(path)).toBe(true)
+    expect(ctx.workspaceRegistry.list()).toEqual([])
+  })
+
   it('skips ineligible first use and propagates preparation failures', async () => {
     const { controller, ctx, root } = await harness()
     await ctx.workspaceRegistry.create(root)

@@ -21,13 +21,13 @@ export function syncWorkspaces(database: HuaDb, registrations: readonly Registra
   const projects = new Map<string, CanvasWorkspace>()
   for (const row of saved) {
     const path = String(row.path)
-    projects.set(path, { path, projectId: ProjectIdSchema.parse(row.project_id), title: String(row.title), sessionIds: [] })
+    projects.set(path, { path, projectId: ProjectIdSchema.parse(row.project_id), title: String(row.title), sessionIds: [], ...(row.keep_here === 1 && { keepHere: true }) })
   }
   const current = registrations.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt))
   const changed: CanvasWorkspace[] = []
   for (const { path, id, title, sessionIds } of current) {
     const prior = projects.get(path)
-    const item = { path, workspaceId: id, projectId: prior?.projectId ?? newProjectId(), title, sessionIds }
+    const item = { ...prior, path, workspaceId: id, projectId: prior?.projectId ?? newProjectId(), title, sessionIds }
     if (prior?.title !== title) changed.push(item)
     projects.set(path, item)
   }

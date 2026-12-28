@@ -264,6 +264,7 @@
 | WEB-3 | 浏览器版与命令行的密钥保存 [#1098](https://github.com/HUAHUAI23/hua/issues/1098) | 2 | WEB-1 |
 | WEB-4 | 浏览器版安装包、开机自启、升级与卸载 [#1099](https://github.com/HUAHUAI23/hua/issues/1099) | 3 | WEB-1、WEB-3 |
 | WEB-5 | 浏览器版端到端检查 [#1100](https://github.com/HUAHUAI23/hua/issues/1100) | 3 | WEB-2 |
+| WEB-6 | 浏览器版登录云端账号，设备码方式 [#1138](https://github.com/HUAHUAI23/hua/issues/1138) | 3 | WEB-2 WEB-3 |
 | EXT-1 | 恢复插件创建入口，补齐插件制作指南 [#1081](https://github.com/HUAHUAI23/hua/issues/1081) | 6 | — |
 | EXT-2 | 插件可注册生成厂商、测试连接并与内置模型同等使用 [#1083](https://github.com/HUAHUAI23/hua/issues/1083) | 3 | EXT-1 |
 | EXT-3 | 修复 hua 中安装、停用插件后不即时生效 [#1093](https://github.com/HUAHUAI23/hua/issues/1093) | 3 | EXT-1 |
@@ -274,4 +275,5 @@
 | TST-FIX-9 | 查明并修复对话分支桌面用例断续失败 [#1115](https://github.com/HUAHUAI23/hua/issues/1115) | 2 | TST-FIX-8、WSP-5 |
 | TST-FIX-10 | 输入量快照改为上限检查，消除反复冲突 [#1116](https://github.com/HUAHUAI23/hua/issues/1116) | 1 | — |
 | TST-FIX-11 | 画布加载提示不遮挡顶栏，安装包验收等加载完成 [#1127](https://github.com/HUAHUAI23/hua/issues/1127) | 1.5 | #1095 |
+| TST-FIX-12 | 修复主线全量检查中云端计费与拆分文本两份用例 [#1135](https://github.com/HUAHUAI23/hua/issues/1135) | 1.5 | #1113 |
 | TST-FIX-6 | 修复云端切换自备密钥重启后的失败，恢复全量检查 [#1087](https://github.com/HUAHUAI23/hua/issues/1087) | 1 | — |

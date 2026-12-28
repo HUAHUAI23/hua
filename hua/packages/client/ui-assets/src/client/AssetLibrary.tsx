@@ -1,4 +1,4 @@
-/** Global library. Story cards route to the original canvas drawer without copying references. */
+/** Global library. Story cards open the original canvas or copy an asset to another workspace. */
 import { useCallback, useRef, useState } from 'react'
 import { QueryClientProvider, useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query'
 import { isUuidV7, uuidv7Timestamp, type CanvasId, type ProjectId } from '@hua/ids'
@@ -6,6 +6,7 @@ import type { LibraryMedia, MediaFilter, MediaPage } from '@hua/media-store/libr
 import type { AssetId, AssetScope, AssetView } from '@hua/story-assets/types'
 import { Select } from '@hua/ui-kit/client'
 import { ASSET_IMAGE_UPLOAD_PATH } from '../types.ts'
+import { CopyAssetDialog } from './CopyAssetDialog.tsx'
 import type { StoryAssetsBoardProps } from './StoryAssetsBoard.tsx'
 import { storyAssetsKeys, useCanvasScopesQuery, useStoryAssetDetailQuery } from './queries.ts'
 import { ASSET_MEDIA_ROUTE_PREFIX, assetMediaThumbUrl, assetTypeLocaleKey, filterStoryAssets, resolveVariantImages } from './ref-preview.ts'
@@ -61,8 +62,10 @@ function Preview({ src, fallback }: { src?: string; fallback: string }) {
     : <span className={css.placeholder}>{fallback}</span>
 }
 
-function StoryCard({ asset, canvasId, workspace, actions, openStory, t }: Pick<LibraryProps, 'actions' | 'openStory' | 't'> & {
+function StoryCard({ asset, canvasId, workspace, actions, openStory, onCopy, notice, t }: Pick<LibraryProps, 'actions' | 'openStory' | 't'> & {
   asset: AssetView; canvasId: CanvasId | undefined; workspace: string
+  onCopy: ((asset: AssetView) => void) | undefined
+  notice: string | undefined
 }) {
   const detail = useStoryAssetDetailQuery(actions, asset.id)
   const data = detail.data
@@ -78,6 +81,10 @@ function StoryCard({ asset, canvasId, workspace, actions, openStory, t }: Pick<L
       <strong title={asset.name}>{asset.name}</strong>
       <span className={css.caption} title={workspace}>{category} · {workspace}{!canvasId && ' · ' + t('libraryNoCanvas')}</span>
     </button>
+    {onCopy && <div className={css.copy}>
+      <button type="button" className={shared.cardActionButton} onClick={() => { onCopy(asset) }}>{t('copyToWorkspace')}</button>
+      {notice && <p className={shared.stateDescription} role="status">{notice}</p>}
+    </div>}
   </li>
 }
 
@@ -127,7 +134,19 @@ function LibraryContent({ actions, library, listMedia, openStory, queryClient, t
   const [project, setProject] = useState('')
   const [canvas, setCanvas] = useState('')
   const [search, setSearch] = useState('')
+  const [pendingCopy, setPendingCopy] = useState<AssetView | null>(null)
+  const [copied, setCopied] = useState<{ id: AssetId; name: string; workspace: string } | null>(null)
+  const startCopy = useCallback((asset: AssetView) => {
+    setCopied(null)
+    setPendingCopy(asset)
+  }, [])
+  const closeCopy = useCallback(() => { setPendingCopy(null) }, [])
+  const finishCopy = useCallback((name: string, workspace: string) => {
+    if (pendingCopy) setCopied({ id: pendingCopy.id, name, workspace })
+    setPendingCopy(null)
+  }, [pendingCopy])
   const changeProject = useCallback((value: string) => {
+    setCopied(null)
     setProject(value)
     setCanvas('')
   }, [])
@@ -155,6 +174,9 @@ function LibraryContent({ actions, library, listMedia, openStory, queryClient, t
   }
   const destinations = options(canvases, true)
   const canvasOptions = projectId ? options(choices, false) : destinations
+  const workspaceOptions = Array.from(names, ([value, label]) => ({ value, label }))
+  const targets = workspaceOptions.filter(option => option.value !== pendingCopy?.scope.id)
+  const defaultTarget = targets.find(option => option.value === currentProject) ?? targets[0]
   const term = search.normalize('NFKC').toLowerCase().trim()
   const showStory = (tab === 'libraryAll' || tab === 'drawerTitle') && source === 'librarySources'
   const scopes: AssetScope[] = [
@@ -258,7 +280,7 @@ function LibraryContent({ actions, library, listMedia, openStory, queryClient, t
           options={sources.map(value => ({ value, label: t(value) }))} onChange={setSource} />
         <Select value={project} aria-label={t('scopeLabel')} options={[
           { value: '', label: t('libraryWorkspaces') },
-          ...projects.map(item => ({ value: item.projectId, label: names.get(item.projectId) ?? item.title })),
+          ...workspaceOptions,
         ]} onChange={changeProject} />
         <Select value={canvas} aria-label={t('libraryCanvas')} options={[
           { value: '', label: t('libraryCanvases') },
@@ -296,6 +318,8 @@ function LibraryContent({ actions, library, listMedia, openStory, queryClient, t
               const target = selected ?? choices.find(c => scope.kind === 'canvas' ? c.id === scope.id : c.projectId === scope.id)
               return <StoryCard key={item.id} asset={item.asset} canvasId={target?.id}
                 workspace={scope.kind === 'project' ? names.get(scope.id) ?? '' : target?.title ?? ''}
+                onCopy={actions.copyAsset && scope.kind === 'project' && names.size > 1 ? startCopy : undefined}
+                notice={copied?.id === item.id ? t('copied', copied) : undefined}
                 actions={actions} openStory={openStory} t={t} />
             })}
           </ul>
@@ -314,5 +338,7 @@ function LibraryContent({ actions, library, listMedia, openStory, queryClient, t
           }}>{t('nextPage')}</button>
       </div>}
     </div>
+    {pendingCopy && defaultTarget && <CopyAssetDialog asset={pendingCopy} actions={actions}
+      initialTargetId={defaultTarget.value} targets={targets} onClose={closeCopy} onCopied={finishCopy} t={t} />}
   </main>
 }

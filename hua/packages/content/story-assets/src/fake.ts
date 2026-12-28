@@ -6,7 +6,7 @@ import { assetKey } from './names.ts'
 import {
   AssetError, newAssetId, newAssetImageId, newVariantId,
   type AssetDetail, type AssetFilter, type AssetId, type AssetImage, type AssetScope,
-  type AssetVariant, type AssetView, type StoryAssets, type VariantInput,
+  type AssetVariant, type AssetView, type StoryAssets, type VariantId, type VariantInput,
 } from './contract.ts'
 import { buildAssetManifest } from './manifest.ts'
 import { selectAssetImage } from './image-selection.ts'
@@ -123,6 +123,29 @@ export function createFakeStoryAssets(): StoryAssets {
       const variants = mergeVariants(view, prior?.variants ?? [], input.variants ?? [], taken)
       for (const variant of variants) taken.add(variant.refKey)
       records.set(view.id, { ...view, videos, voices: replacePrimary(prior?.voices ?? [], input.voiceMediaId), variants, images: prior?.images ?? [] })
+      return structuredClone(view)
+    },
+    copy(id, scope, { name }, origin) {
+      const source = this.get(id)
+      const { type, description, voices, voiceMediaId, videos, videoCount } = source
+      const created = this.upsert(scope, { type, name: name ?? source.name, description, createOnly: true }, origin)
+      const taken = keys(scope)
+      const ids = new Map(source.variants.map(item => [item.id, item.stateKey === 'base' ? created.defaultVariantId : newVariantId()]))
+      const copied = (id: VariantId): VariantId => ids.get(id) ?? created.defaultVariantId
+      const base = this.get(created.id).variants
+      const variants = source.variants.flatMap(item => {
+        if (item.stateKey === 'base') return base
+        return [{
+          id: copied(item.id), assetId: created.id, stateKey: item.stateKey, title: item.title,
+          refKey: allocateKey('var', `${segment(created.refKey)}-${segment(item.stateKey) || 'state'}`, taken),
+          ...(item.inheritsFromVariantId && { inheritsFromVariantId: copied(item.inheritsFromVariantId) }),
+        }]
+      })
+      const images = source.images.map(item => ({
+        ...item, id: newAssetImageId(), assetId: created.id, variantId: copied(item.variantId), refKey: allocateKey('img', '', taken),
+      }))
+      const view = { ...created, voiceMediaId, videoCount }
+      records.set(created.id, { ...view, videos, voices, variants, images })
       return structuredClone(view)
     },
     changeVideo(id, { mediaId, action }) {

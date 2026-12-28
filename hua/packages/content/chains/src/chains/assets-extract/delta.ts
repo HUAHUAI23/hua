@@ -171,6 +171,11 @@ function summarizeUnresolved(values: readonly string[]): readonly string[] {
   return unique.slice(0, MAX_EXTRACTION_UNRESOLVED)
 }
 
+function sameNameQuestion({ name, refKey, description }: AssetInventoryEntry, found: string): string {
+  const brief = (value: string) => Array.from(value.replace(/\s+/gu, ' ').trim()).slice(0, 80).join('')
+  return `「${name}」与已有的 @${refKey} 同名但描述不同，请确认是不是同一个人。已有：${brief(description ?? '')}。剧本：${brief(found)}。`
+}
+
 function normalizeAndOrderStates(
   itemIndex: number,
   states: readonly AssetExtractionState[],
@@ -383,6 +388,7 @@ export function reconcileAssetsExtraction(
 
   const items: AssetCandidate[] = []
   const unchangedAssetIds: AssetId[] = []
+  const ambiguous: string[] = []
 
   for (const [index, entry] of output.assets.entries()) {
     if (options.filterType && entry.assetType !== options.filterType) {
@@ -420,6 +426,13 @@ export function reconcileAssetsExtraction(
         message: '已有资产的新名称与清单中另一同类资产重名。',
         repairMessage: `Renaming "${matchedByRef.refKey}" to "${normalizedName}" collides with existing asset "${matchedByName.refKey}". Keep distinct names or record ambiguity in unresolved.`,
       })
+      continue
+    }
+
+    // 沿用清单引用才表示同一身份。临时引用撞名且描述不同，须由用户判断。
+    if (!matchedByRef && matchedByName?.type === 'character' && matchedByName.description?.trim() && normalizedDescription
+      && matchedByName.description.trim() !== normalizedDescription) {
+      ambiguous.push(sameNameQuestion(matchedByName, normalizedDescription))
       continue
     }
 
@@ -552,7 +565,7 @@ export function reconcileAssetsExtraction(
     value: {
       items,
       unchangedAssetIds,
-      unresolved: summarizeUnresolved(output.unresolved),
+      unresolved: summarizeUnresolved([...ambiguous, ...output.unresolved]),
     },
   }
 }

@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {
   AddImageRequest, AssetDetail, AssetFilter, AssetId, AssetImage, AssetImageId, AssetInput,
-  AssetScope, AssetView, ManifestOptions, RemoteAssetManifest, ResolvedRef, ResolveImageOptions, StoryAssets,
+  AssetScope, AssetView, CopyAssetOptions, ManifestOptions, RemoteAssetManifest, ResolvedRef, ResolveImageOptions, StoryAssets,
   StoryAssetsChange, UpdateImageInput, VariantId, VideoRequest, VoiceRequest,
 } from './contract.ts'
 
@@ -63,6 +63,12 @@ export class StoryAssetsController extends TypertRemoteService {
   @Remote
   upsert(scope: AssetScope, input: AssetInput): AssetView {
     return this.assets.upsert(scope, input, { author: 'person' })
+  }
+
+  /** @param id - asset in any scope. @param scope - destination scope. @param options - optional new name. @returns The independent copy. */
+  @Remote
+  copy(id: AssetId, scope: AssetScope, options: CopyAssetOptions): AssetView {
+    return this.assets.copy(id, scope, options, { author: 'person' })
   }
 
   /** @param id - asset to soft-delete with its variants and images. */

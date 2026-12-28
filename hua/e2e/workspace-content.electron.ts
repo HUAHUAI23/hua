@@ -4,12 +4,13 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'playwright/test'
 import { withApp } from './fixtures.ts'
-import { openFirstSession } from './helpers/creation.ts'
+import { openFirstSession, useChinese } from './helpers/creation.ts'
 
 test('工作区隔离，同域画布共用角色，旧资产重启后归属稳定', async () => {
   test.setTimeout(150_000)
   await withApp(async app => {
-    await app.resizeWindow(1360, 840)
+    await app.resizeWindow(1440, 900)
+    await useChinese(app.page)
     const panel = (name: RegExp) => app.page.getByRole('navigation', { name: /^(Global panels|全局面板)$/u }).getByRole('button', { name }).click()
     const button = (name: RegExp) => app.page.getByRole('button', { name, exact: true })
     const showAllWorkspaces = async () => {
@@ -17,6 +18,15 @@ test('工作区隔离，同域画布共用角色，旧资产重启后归属稳�
       await app.page.getByRole('menuitem', { name: /^(All workspaces|全部工作区)$/u }).click()
     }
     const shot = (name: string) => app.page.screenshot({ animations: 'disabled', path: test.info().outputPath(name + '.png') })
+    const captureCopy = async (name: string) => {
+      await app.page.mouse.move(1, 1)
+      for (const colorScheme of ['dark', 'light'] as const) {
+        await app.page.emulateMedia({ colorScheme })
+        await expect(app.page.locator('body')).toHaveCSS('background-color',
+          colorScheme === 'dark' ? 'rgb(37, 36, 33)' : 'rgb(250, 249, 246)')
+        await shot(name + '-' + colorScheme)
+      }
+    }
     const rows = (sql: string, ...params: string[]) => {
       const db = new DatabaseSync(join(app.home, 'hua.db'), { readOnly: true })
       try { return db.prepare(sql).all(...params) } finally { db.close() }
@@ -53,9 +63,13 @@ test('工作区隔离，同域画布共用角色，旧资产重启后归属稳�
     if (!original) throw new Error('未找到默认工作区的会话')
     await write('海边来信')
     expect(rows('SELECT id FROM canvases')).toHaveLength(0)
+    const library = app.page.getByTestId('hua-library')
+    const roles = library.getByTestId(/^hua-library-story-/u)
+    const copyButton = roles.getByRole('button', { name: /^(Copy to workspace…|复制到工作区…)$/u })
     await role('守塔人')
     await panel(/^(Assets|资产)$/u)
-    await expect(app.page.getByTestId('hua-assets-list')).toContainText('林岚')
+    await expect(roles).toContainText('林岚')
+    await expect(copyButton).toHaveCount(0)
     await app.openCanvas()
     const [first, second] = rows('SELECT id,project_id FROM canvases ORDER BY created_at,id')
     expect(first?.project_id).toBeTruthy()
@@ -76,10 +90,9 @@ test('工作区隔离，同域画布共用角色，旧资产重启后归属稳�
     expect(snow).toBeTruthy()
     expect(rows("SELECT scope_id FROM story_assets WHERE description='列车长'")).toEqual([{ scope_id: snow }])
     await panel(/^(Assets|资产)$/u)
-    const roles = app.page.getByTestId(/^hua-library-story-/u)
     await expect(roles).toHaveCount(2)
-    const library = app.page.getByTestId('hua-library')
-    await library.getByRole('button', { name: /^(Workspace |工作区 )/u }).click()
+    const workspaceFilter = library.getByRole('button', { name: /^(Workspace |工作区 )/u })
+    await workspaceFilter.click()
     await app.page.getByRole('menuitem', { name: '雪原' }).click()
     await expect(roles).toHaveCount(1)
     await library.getByRole('button', { name: /^(Canvas |所属画布 )/u }).click()
@@ -87,7 +100,33 @@ test('工作区隔离，同域画布共用角色，旧资产重启后归属稳�
     await library.getByRole('searchbox').fill('列车长')
     await expect(roles).toHaveCount(1)
     await expect(roles).toContainText('雪原')
-    await roles.getByRole('button').click()
+    await expect(copyButton).toBeVisible()
+    await workspaceFilter.click()
+    await app.page.getByRole('menuitem', { name: /^(All workspaces|全部工作区)$/u }).click()
+    await library.getByRole('searchbox').fill('守塔人')
+    await expect(roles).toHaveCount(1)
+    await expect(roles).not.toContainText('雪原')
+    await captureCopy('copy-asset')
+    await copyButton.click()
+    const copy = app.page.getByTestId('hua-assets-copy-dialog')
+    const target = copy.getByRole('button', { name: /Destination workspace|目标工作区/u })
+    await expect(target).toContainText('雪原')
+    await target.click()
+    await expect(app.page.getByRole('menuitem')).toHaveCount(1)
+    await app.page.getByRole('menuitem', { name: '雪原' }).click()
+    await copy.getByRole('button', { name: /^(Copy|复制)$/u }).click()
+    await expect(copy).toContainText(/already exists|同名资产/u)
+    await expect(copy.getByRole('alert')).toContainText('雪原')
+    await copy.getByRole('textbox').fill('守塔人林岚')
+    await expect(copy.getByRole('alert')).toHaveCount(0)
+    await captureCopy('copy-dialog')
+    await copy.getByRole('button', { name: /^(Copy|复制)$/u }).click()
+    await expect(app.page.getByRole('status').filter({ hasText: '守塔人林岚' })).toContainText('雪原')
+    await workspaceFilter.click()
+    await app.page.getByRole('menuitem', { name: '雪原' }).click()
+    await expect(roles).toContainText('守塔人林岚')
+    await library.getByRole('searchbox').fill('列车长')
+    await roles.getByRole('button', { name: /林岚/u }).click()
     await expect(app.page.getByTestId('hua-asset-detail-panel')).toContainText('列车长')
     await write('雪原夜车')
     expect(rows('SELECT title,scope_id FROM scripts ORDER BY title')).toEqual([
@@ -100,7 +139,8 @@ test('工作区隔离，同域画布共用角色，旧资产重启后归属稳�
     await shot('writing')
     expect(rows('SELECT DISTINCT project_id FROM canvases')).toHaveLength(2)
     const assets = rows('SELECT id,scope_id,name,ref_key,description FROM story_assets ORDER BY id')
-    expect(assets).toHaveLength(2)
+    expect(assets.map(item => item.description)).toEqual(['守塔人', '列车长', '守塔人'])
+    expect(assets[2]?.scope_id).toBe(assets[1]?.scope_id)
     expect(assets[0]?.scope_id).not.toBe(assets[1]?.scope_id)
     expect(assets[0]?.ref_key).toBe(assets[1]?.ref_key)
 

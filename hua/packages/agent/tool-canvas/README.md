@@ -1,6 +1,6 @@
 # @hua/tool-canvas
 
-`@hua/tool-canvas` 将当前会话的画布选择、读取与草稿编辑能力，按原子动作暴露为 15 个面向模型的工具。所有工具均只通过 Host `ctx.canvas`（以及可选的 `ctx.generation.models` 已登记模型目录）读写权威 `Y.Doc`，新增或修改生图、生视频提示词时，通过 `ctx.storyAssets` 按项目或独立画布解析 @名称 并保存稳定键；同名未注明类型时，整次写入取消并返回可选名称。工具不直接访问 SQLite、Yjs 内部结构或客户端镜像，也不触发图片/视频生成或产生花费。
+`@hua/tool-canvas` 将当前会话的画布选择、读取与草稿编辑能力，按原子动作暴露为 15 个面向模型的工具，另有 3 个工作区工具。所有工具均只通过 Host `ctx.canvas`（以及可选的 `ctx.generation.models` 已登记模型目录）读写权威 `Y.Doc`，新增或修改生图、生视频提示词时，通过 `ctx.storyAssets` 按项目或独立画布解析 @名称 并保存稳定键；同名未注明类型时，整次写入取消并返回可选名称。工具不直接访问 SQLite、Yjs 内部结构或客户端镜像，也不触发图片/视频生成或产生花费。
 
 ## 1. 原子工具清单（15 个）
 
@@ -23,6 +23,18 @@
 | `canvas_group` | `draft` | `group` | 将同一父级下的多个节点编为流程组（`flow_group`，默认）或普通组（`node_group`），支持自定义组标题。两种组都能将 `groupId` 直接传给 `flow_run`，普通组包含嵌套的图片和视频生成节点。 |
 | `canvas_ungroup` | `draft` | `ungroup` | 批量解散流程组或普通节点组，保留全部成员节点与连线。 |
 | `canvas_select_output` | `draft` | `update_node`（`selectedOutput`） | 批量为生图或生视频节点选用指定的历史成功版本 `{ taskId, index }`，或传 `null` 恢复跟随最新成功版本。 |
+
+### 工作区工具
+
+Host 同时提供 `workspaceController`、`workspaceRegistry` 和 `sessionController` 时注册。
+
+| 工具 | 副作用 | 说明 |
+|---|---|---|
+| `read_workspace` | `read` | 列出本工作区作品、文档、非空画布和资产的名称，每类最多 20 条，并返回 `keepHere` 与其他工作区的 ID 和名称。助手据此判断是否换了片子。 |
+| `keep_in_workspace` | `draft` | 用户说就在这里做后，按工作区记住，所有对话都不再询问。 |
+| `create_workspace` | `draft` | 用户同意后在默认工作区旁新建空目录并登记。`messages` 只填用户消息的开头，程序把整条消息和附件逐字转交给新工作区中的新对话。`directory` 须与用户在对话中写出的某个路径完整一致，上级目录、截断的名字、网址和普通文字中的斜杠都不算，根目录一律拒绝。路径与前后文字分不清时也会拒绝，并请用户加引号重发。同名工作区和已登记的目录会拒绝。工作区建好但对话没能开始时，回执说明现状，不再重复新建。 |
+
+是否询问写在助手的常驻提示词中，程序不弹窗也不拦截操作。
 
 ## 2. 用户画布操作与 Agent 工具完整对照表
 

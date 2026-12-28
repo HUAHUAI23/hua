@@ -105,7 +105,7 @@ M1 的 `canvases.session_id` 是可空的单个主会话引用，首次发送消
 
 | 实体 | 存放 | 云空间 |
 |---|---|---|
-| 工作区与创作内容的对应 | hua.db `canvas_workspaces` 按规范目录分配稳定的 `project_id`，画布、文档、作品和故事资产共用 | 目录映射仅留本机，创作数据按各自条目备份 |
+| 工作区与创作内容的对应 | hua.db `canvas_workspaces` 按规范目录分配稳定的 `project_id`，画布、文档、作品和故事资产共用。`keep_here` 记录用户同意在此做多部片子 | 目录映射仅留本机，创作数据按各自条目备份 |
 | 画布元数据 | hua.db `canvases` | ✅ |
 | 画布内容 | hua.db `canvas_updates`、`canvas_snapshots`（Yjs） | ✅ 上传 Yjs 增量更新 |
 | 原文拆分与撤销记录 | hua.db `canvas_splits` 按工作区保存来源摘要、发起会话和撤销记录。超过 64 KB 的记录保存在数据库旁的 `hua.db.canvas-splits/`，表内存文件 ID 和 SHA-256 | 仅留本机，画布内容按上条备份 |

@@ -4,7 +4,7 @@ import { existsSync, globSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { expect, test } from 'playwright/test'
-import { captureThemes, cutShots, dropVideo, expectShotSequence, openFirstSession, sendMessage, sendOrdinaryMessage, useChinese } from './helpers/creation.ts'
+import { captureThemes, cutShots, dropVideo, expectShotSequence, openFirstSession, sendOrdinaryMessage, useChinese } from './helpers/creation.ts'
 import { expectDecoded, seekToMiddle } from './helpers/media.ts'
 import { withApp } from './fixtures.ts'
 import { collectInvocations, createScriptedLlmServer, resolveGenerationOutcome, type ScriptedLlmReply, type ScriptedToolCall } from './fixtures/three-shot-llm.ts'
@@ -622,7 +622,13 @@ test('普通对话连续生图，重启后从结果回到画布，助手接着�
     const prompt = resumed.getByRole('textbox', { name: '提示词', exact: true })
     await expect(prompt).toHaveValue('雾港等船的黑猫')
     await prompt.fill(manual)
-    await sendMessage(composer(), follow)
+    const id = await resumed.locator('.react-flow__node-image_generation').getAttribute('data-id')
+    if (!id) throw new Error('生图节点缺少 ID')
+    await expect(resumed.getByRole('button', { name: '取消引用' })).toContainText('正在说：雾港')
+    await sendOrdinaryMessage(resumed, follow, 'Enter', `@雾港 ${follow}`)
+    const message = resumed.locator('[data-message-bubble]').filter({ hasText: follow })
+    await expect(message).toHaveCount(1)
+    await expect(message.locator('[data-canvas-node-ref]')).toHaveAttribute('data-canvas-node-ref', id)
     await expect(resumed.getByText('已加灯。', { exact: true })).toBeVisible()
     expect(read).toContain(manual)
     await expect(prompt).toHaveValue(final)
@@ -630,8 +636,7 @@ test('普通对话连续生图，重启后从结果回到画布，助手接着�
     await resumed.locator('button[data-process-activity][aria-expanded=false]').last().click()
     const undo = resumed.getByRole('button', { name: '撤销这次修改' }).last()
     await expect(undo).toBeEnabled()
-    const id = await resumed.locator('.react-flow__node-image_generation').getAttribute('data-id')
-    const identifier = resumed.locator('section[data-call-id]').filter({ has: resumed.getByRole('button', { name: '撤销这次修改' }) }).last().getByTitle(id!, { exact: true })
+    const identifier = resumed.locator('section[data-call-id]').filter({ has: resumed.getByRole('button', { name: '撤销这次修改' }) }).last().getByTitle(id, { exact: true })
     const footer = resumed.locator('[data-clock=end]').last()
     const usage = footer.locator('button[aria-haspopup=dialog]')
     const clock = footer.locator(':scope > span:last-child > span:last-child')

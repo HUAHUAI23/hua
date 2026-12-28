@@ -179,22 +179,13 @@ const generation = {
   groupNodes: async () => seq,
   ungroupNode: async () => seq,
   runNode: async () => ({ id: 'single-1' }),
-  runGroup: async (_cid, gid) => {
+  runGroup: async () => {
     if (nextRunGroupError) {
       const failure = nextRunGroupError
       nextRunGroupError = null
       throw Object.assign(new Error(failure.message), failure.code ? { code: failure.code } : {})
     }
-    const runId = 'flow-group-run-1'
-    setTimeout(() => {
-      runQueue.push(
-        { nodeId: gid, runId, status: 'running', createdAt: 1000, updatedAt: 1010 },
-        { nodeId: shot1, runId, status: 'succeeded', createdAt: 1000, updatedAt: 1010 },
-        { nodeId: shot2, runId, status: 'running', createdAt: 1000, updatedAt: 1010 },
-      )
-      wakeRuns?.()
-    }, 20)
-    return { id: runId, createdAt: 1000 }
+    return { id: 'flow-group-run-1', createdAt: 1000 }
   },
   cancelRun: async runId => {
     window.__groupTestBridge.cancelRequests.push(runId)
@@ -367,13 +358,24 @@ describe.skipIf(!chromium)('canvas flow_group and node_group browser flow', () =
         flowGroupId: string
         nodeGroupId: string
         shot1: string
+        shot2: string
       })
 
       const group = `[data-group-id="${ids.flowGroupId}"]`
+      const badge = `${group} [data-group-run-status="running"]`
       await page.click(`${group} [data-action="run-group"]`)
+      await page.waitForSelector(`${badge}:has-text("0/2")`, { timeout: 5000 })
+      await page.evaluate(({ flowGroupId, shot1, shot2 }) => {
+        const bridge = Reflect.get(window, '__groupTestBridge') as {
+          pushRunUpdate(update: Record<string, unknown>): void
+        }
+        const run = { runId: 'flow-group-run-1', createdAt: 1000, updatedAt: 1010 }
+        bridge.pushRunUpdate({ ...run, nodeId: flowGroupId, status: 'running' })
+        bridge.pushRunUpdate({ ...run, nodeId: shot1, status: 'succeeded' })
+        bridge.pushRunUpdate({ ...run, nodeId: shot2, status: 'running' })
+      }, ids)
+      await page.waitForSelector(`${badge}:has-text("1/2")`, { timeout: 5000 })
       await page.waitForSelector(`${group} [data-action="cancel-group-run"]`, { timeout: 5000 })
-      // The running badge can appear before the first member finishes.
-      await page.waitForSelector(`${group} [data-group-run-status="running"]:has-text("1/2")`, { timeout: 5000 })
 
       const screenshotPath = resolve('hua/packages/client/ui-canvas/tests/__screenshots__/group-nodes-canvas.png')
       await page.screenshot({ path: screenshotPath })

@@ -563,6 +563,11 @@ export class CanvasServiceController extends Service implements CanvasService {
     return registry ? this.provider.syncWorkspaces(registry.list()) : []
   }
 
+  keepWorkspace(projectId: ProjectId): void {
+    if (!this.workspaces().some(item => item.projectId === projectId)) throw invalidOperation('工作区不存在。')
+    this.ctx.huaDb.transaction(db => { db.run('UPDATE canvas_workspaces SET keep_here=1 WHERE project_id=?', [projectId]) })
+  }
+
   projectForSession(sessionId: SessionId, cwd?: string): ProjectId | undefined {
     const items = this.workspaces()
     if (!items.length) return undefined
