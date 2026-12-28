@@ -255,4 +255,5 @@
 | EXT-1 | 恢复插件创建入口，补齐插件制作指南 [#1081](https://github.com/HUAHUAI23/hua/issues/1081) | 6 | — |
 | EXT-2 | 用户可用插件接入新的生成模型 [#1083](https://github.com/HUAHUAI23/hua/issues/1083) | 6 | EXT-1 |
 | EXT-3 | 修复 hua 中安装、停用插件后不即时生效 [#1093](https://github.com/HUAHUAI23/hua/issues/1093) | 3 | EXT-1 |
+| TST-FIX-7 | Intel Mac 打包检查稳定通过 [#1095](https://github.com/HUAHUAI23/hua/issues/1095) | 2 | TST-FIX-6 |
 | TST-FIX-6 | 修复云端切换自备密钥重启后的失败，恢复全量检查 [#1087](https://github.com/HUAHUAI23/hua/issues/1087) | 1 | — |
