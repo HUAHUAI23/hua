@@ -44,7 +44,7 @@ it('routes nine tools to versioned instructions and stops at the requested deliv
     ['director-brief', 3, '剧本', ['write_script', 'revise_script'], '剧本版本'],
     ['director-look', 4, '风格', ['set_style', 'extract_assets'], '@ref'],
     ['director-board', 4, '分镜', ['write_storyboard', 'revise_storyboard', 'compile_shots'], 'PlanGraph'],
-    ['director-finish', 4, '看片', ['watch_video', 'review_shots'], '成片媒体引用'],
+    ['director-finish', 5, '看片', ['watch_video', 'review_shots'], '成片媒体引用'],
   ] as const) {
     const guide = await get(name)
     expect(guide?.description).toContain(trigger)
@@ -202,6 +202,16 @@ it('withholds delivery until the same composition succeeds with an output media 
   expect(pending).toContain('任务 C7 已受理，尚无成片媒体回执，暂不能交付')
   expect(pending).not.toContain('M7')
   expect(delivered).toContain('状态为 succeeded，成片媒体 ID 为 M7')
+})
+
+it('keeps external revisions on the chosen node and exports the whole canvas to a fresh directory', async () => {
+  const get = await directorGuides()
+  const guide = await get('director-finish')
+  expect(guide?.description).toContain('Blender')
+  expect(guide?.content).toContain('原上传节点的 `nodeId`')
+  expect(guide?.content).toContain('导出/<画布名>')
+  expect(guide?.content).toContain('第 1 集 (2)')
+  expect(guide?.content).toContain('导出整张画布时省略 `nodeIds` 和 `kinds`')
 })
 
 it('distinguishes local composition from an explicit editor handoff', async () => {
