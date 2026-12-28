@@ -81,7 +81,7 @@ function installOtherBundle(dir: string, shared = false): void {
   writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest))
 }
 
-async function fixture(options: { live?: boolean; installed?: boolean; enabled?: boolean; shared?: boolean; shadowed?: boolean } = {}) {
+async function fixture(options: { live?: boolean; installed?: boolean; enabled?: boolean; shared?: boolean; siblingId?: string } = {}) {
   const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'manager-package-reload-')))
   let owner: Context | undefined
   onTestFinished(async () => {
@@ -100,7 +100,7 @@ async function fixture(options: { live?: boolean; installed?: boolean; enabled?:
   }))
   writeFileSync(join(core, 'cordis.patch.yml'), JSON.stringify([{ insert: [
     { id: 'manager', name: 'cordis:manager' },
-    { id: options.shadowed ? 'addon' : 'sibling', name: './sibling.mjs' },
+    { id: options.siblingId ?? 'sibling', name: './sibling.mjs' },
   ] }]))
   writeFileSync(join(core, 'sibling.mjs'), `
 export function apply(ctx) {
@@ -201,8 +201,35 @@ it('publishes a newly installed enabled bundle before its private bare plugin st
   expect(failed).not.toHaveProperty('restartReason')
 })
 
+it.each([
+  { siblingId: 'addon', extraId: 'include' },
+  { siblingId: 'include', extraId: 'extra' },
+])('restores $siblingId on disable and removal when a bundle row shares the root Include id', async ({ siblingId, extraId }) => {
+  const { ctx, dir, trace, manager, bundleDir } = await fixture({ installed: true, enabled: false, siblingId })
+  writeFileSync(join(bundleDir, 'extra.mjs'), 'export function apply(ctx) { ctx.provide("packageReloadExtra", true) }\n')
+  writeFileSync(join(bundleDir, 'cordis.patch.yml'), JSON.stringify([{ insert: [
+    { id: siblingId, name: 'addon-plugin' },
+    { id: extraId, name: './extra.mjs' },
+  ] }]))
+
+  for (const operation of ['disable', 'remove']) {
+    expect(await manager.setBundleEnabled('addon', true)).toMatchObject({ application: 'applied', warnings: [] })
+    expect(ctx.get('packageReloadSibling')).toBeUndefined()
+    expect(ctx.get('addonVersion')).toBe(1)
+    expect(ctx.get('packageReloadExtra')).toBe(true)
+    if (operation === 'disable') {
+      expect(await manager.setBundleEnabled('addon', false)).toMatchObject({ application: 'applied', warnings: [] })
+    } else {
+      await removeAddon(manager, dir, trace)
+    }
+    expect(ctx.get('packageReloadExtra')).toBeUndefined()
+    expect(ctx.get('addonVersion')).toBeUndefined()
+    expect(ctx.get('packageReloadSibling')).toBeDefined()
+  }
+})
+
 it('switches the running module when a bundle shadows an existing row id and restores it on disable and removal', async () => {
-  const { ctx, dir, trace, manager } = await fixture({ shadowed: true })
+  const { ctx, dir, trace, manager } = await fixture({ siblingId: 'addon' })
   mockPnpm(dir, trace, () => { installFiles(dir, 1) })
 
   expect(await manager.installBundle('addon')).toMatchObject({ application: 'applied' })
@@ -497,8 +524,8 @@ it('starts a bundle reinstalled from another link target while a plugin outside 
   expect(trace).toEqual(['pnpm:add', 'publish', 'start:addon:3'])
 })
 
-it.each([false, true])('restores a disable that requires a restart and reports other publication failures (shadowed id: %s)', async (shadowed) => {
-  const { ctx, trace, manager } = await fixture({ installed: true, shadowed })
+it.each(['sibling', 'addon'])('restores a disable that requires a restart and reports other publication failures (sibling id: %s)', async (siblingId) => {
+  const { ctx, trace, manager } = await fixture({ installed: true, siblingId })
   // Another package's link points elsewhere since the last publication, so the next one is rejected.
   const current = ctx.pluginPackages.resolution as ProfileRuntimeResolution
   const next = await current.computeLatestResolution()

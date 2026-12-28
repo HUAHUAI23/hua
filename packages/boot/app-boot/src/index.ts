@@ -371,9 +371,9 @@ async function recompose(
       const tree = entry.subgroup?.tree
       const dropped = [...ctx.loader.entries()].filter(({ parent, options }) =>
         parent.tree === tree && composed.has(options.id) && listed.get(options.id) !== options.name)
-      // A dropped group takes its rows with it.
-      const ids = new Set(dropped.map(row => row.options.id))
-      const topmost = dropped.filter(row => !ids.has(row.parent.ctx.fiber.entry?.options.id as string))
+      // A removed group disposes its children. The root Include can share its id with a row in its tree.
+      const droppedGroups = new Set(dropped.map(row => row.subgroup))
+      const topmost = dropped.filter(row => !droppedGroups.has(row.parent))
       // The Loader marks the options of a row it stops, so the copy taken before is the one restored.
       stopped = topmost.map(row => ({
         group: row.parent, options: structuredClone(row.options),
@@ -475,11 +475,12 @@ interface StoppedRow {
   index: number
 }
 
-/** The Loader keeps the last module listed for each row id, including the rows of groups. */
+/** EntryGroup.update selects the last sibling for each id before mounting any child groups. */
 function rowModules(patches: PatchOptions[]): Map<string, string> {
   const modules = new Map<string, string>()
   const visit = (rows: readonly EntryOptions[]): void => {
-    for (const row of rows) {
+    const siblings = new Map(rows.map(row => [row.id || Symbol('anonymous'), row]))
+    for (const row of siblings.values()) {
       modules.set(row.id, row.name)
       const group = row.group === true || row.name === 'cordis:group' || row.name === '@deepseek-ai/cordis-plugin-group'
       if (group && Array.isArray(row.config)) visit(row.config as EntryOptions[])

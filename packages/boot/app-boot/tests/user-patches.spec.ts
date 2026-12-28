@@ -337,6 +337,64 @@ describe('Loader entry disabled interpolation', () => {
 })
 
 describe('profile reconciliation settlement', () => {
+  it.each([
+    { group: 'cordis:group', nested: false },
+    { group: '@deepseek-ai/cordis-plugin-group', nested: false },
+    { group: 'cordis:group', nested: true },
+  ])('matches cold startup when a later sibling replaces $group (nested: $nested)', async ({ group, nested }) => {
+    const dir = tmp()
+    const path = join(dir, 'cordis.yml')
+    writeFileSync(path, '[]\n')
+    for (const name of ['original', 'addon', 'extra']) {
+      writeFileSync(join(dir, `${name}.mjs`), `export function apply(ctx) { ctx.provide("${name}", true) }\n`)
+    }
+    const original = { id: 'hua-hello', name: './original.mjs' }
+    const rows = [
+      original,
+      { id: 'hua-hello', name: './addon.mjs' },
+      { id: 'g', name: group, config: [{ ...original }] },
+      { id: 'g', name: './extra.mjs' },
+    ]
+    const patches = (config: typeof rows): PatchOptions[] => {
+      const outer = { id: 'outer', name: 'cordis:group', config }
+      return [{ insert: nested ? [outer] : config }]
+    }
+    const base = patches([original])
+    const enabled = patches(rows)
+    const services = (ctx: Context): unknown[] => [ctx.get('original'), ctx.get('addon'), ctx.get('extra')]
+    const cold = await boot(NAME, path, structuredClone(enabled), undefined, import.meta.url)
+    onTestFinished(() => cold.fiber.dispose())
+    expect(services(cold)).toEqual([undefined, true, true])
+    const live = await boot(NAME, path, base, undefined, import.meta.url)
+    onTestFinished(() => live.fiber.dispose())
+    expect(services(live)).toEqual([true, undefined, undefined])
+    expect(await reconcileProfilePatches(live, enabled, NAME)).toEqual([])
+    expect(services(live)).toEqual(services(cold))
+    expect(await reconcileProfilePatches(live, base, NAME)).toEqual([])
+    expect(services(live)).toEqual([true, undefined, undefined])
+  })
+
+  it('loads and removes children of both anonymous sibling groups', async () => {
+    const dir = tmp()
+    const path = join(dir, 'cordis.yml')
+    writeFileSync(path, '[]\n')
+    const base = [{ insert: [{ id: 'base', name: 'cordis:group', config: [] }] }]
+    const ctx = await boot(NAME, path, base)
+    onTestFinished(() => ctx.fiber.dispose())
+    const groups = ['first', 'second'].map((id) => {
+      writeFileSync(join(dir, `${id}.mjs`), `export function apply(ctx) { ctx.provide("${id}", true) }\n`)
+      return { name: 'cordis:group', config: [{ id, name: `./${id}.mjs` }] }
+    })
+    const patch = join(dir, PROFILE_PATCH_FILENAME)
+    writeFileSync(patch, JSON.stringify([...base, { insert: groups }]))
+    expect(await reconcileProfilePatches(ctx, loadOptionalPatches(NAME, patch)!, NAME)).toEqual([])
+    expect(ctx.get('first')).toBe(true)
+    expect(ctx.get('second')).toBe(true)
+    expect(await reconcileProfilePatches(ctx, base, NAME)).toEqual([])
+    expect(ctx.get('first')).toBeUndefined()
+    expect(ctx.get('second')).toBeUndefined()
+  })
+
   it.each(['cordis:group', '@deepseek-ai/cordis-plugin-group'])('reports a failed switch in %s and restores the original on revert', async (group) => {
     const dir = tmp()
     writeFileSync(join(dir, 'cordis.yml'), '[]\n')
