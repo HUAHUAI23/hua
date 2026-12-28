@@ -1,6 +1,7 @@
 /** Resolve the Host account's Documents directory for first-use Workspace creation. */
 
-import { access, constants, mkdir, stat } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { mkdir, open, stat, unlink } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, posix, win32 } from 'node:path'
 import { runNativeCommand, type NativeCommandRunner } from '@deepseek-ai/dsh-native-command'
@@ -82,12 +83,20 @@ async function prepareDirectory(path: string): Promise<string> {
   const base = dirname(dirname(path))
   if (!(await stat(base)).isDirectory()) throw new Error('Workspace parent is not a directory')
   await mkdir(path, { recursive: true })
-  await access(path, constants.W_OK | constants.X_OK)
+  // Windows access checks can succeed even when the directory ACL denies writes.
+  const probe = join(path, `.workspace-${randomUUID()}.tmp`)
+  const file = await open(probe, 'wx', 0o600)
+  try {
+    await using handle = file
+    await handle.writeFile('1')
+  } finally {
+    await unlink(probe)
+  }
   return path
 }
 
 /**
- * Prepare a writable first-use directory. Explicit deployment paths stay authoritative.
+ * Verify file creation, writing and cleanup before adopting an automatic directory. Explicit deployment paths stay authoritative.
  * @param documentsDirectory - configured Documents override, if present.
  * @param signal - caller lifetime, independent of the native lookup deadline.
  * @param timeoutMs - maximum duration of system directory lookup.

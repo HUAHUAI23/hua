@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { access, constants, mkdir, mkdtemp, open, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -50,7 +50,44 @@ describe('system Documents directory', () => {
   })
 })
 
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>()
+  return { ...fs, open: vi.fn(fs.open) }
+})
+
 describe('first-use directory preparation', () => {
+  it('falls back when an existing directory passes access but rejects the write', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'workspace-home-'))
+    try {
+      const documents = join(home, 'Documents')
+      const candidate = join(documents, 'deepseek-harness', 'default-workspace')
+      const fallback = join(home, 'deepseek-harness', 'default-workspace')
+      await mkdir(candidate, { recursive: true })
+      await access(candidate, constants.W_OK | constants.X_OK)
+      const run: NativeCommandRunner = async () => ({ stdout: documents, stderr: '' })
+      const options = { home, run }
+      const signal = new AbortController().signal
+      const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+      const denied = Object.assign(new Error('write denied'), { code: 'EACCES' })
+      vi.mocked(open).mockImplementationOnce(async (...args) => {
+        const file = await fs.open(...args)
+        vi.spyOn(file, 'writeFile').mockRejectedValueOnce(denied)
+        return file
+      })
+      await expect(prepareDefaultWorkspace(undefined, signal, 1000, options)).resolves.toBe(fallback)
+      expect(await readdir(candidate)).toEqual([])
+      expect(await readdir(fallback)).toEqual([])
+
+      vi.mocked(open).mockRejectedValueOnce(denied).mockRejectedValueOnce(denied)
+      await expect(prepareDefaultWorkspace(undefined, signal, 1000, options)).rejects.toMatchObject({
+        errors: [denied, denied],
+      })
+    } finally {
+      vi.mocked(open).mockReset()
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
   it.each(['linux', 'darwin', 'win32'] as const)('uses the home directory after %s lookup failure', async (platform) => {
     const home = await mkdtemp(join(tmpdir(), 'workspace-home-'))
     try {
