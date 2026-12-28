@@ -229,13 +229,13 @@ describe('Hua CI workflows', () => {
       return run('bash', ['-e', '-c', detect], { PR_BASE_SHA: base, RUNNER_TEMP: temp, GITHUB_OUTPUT: '/dev/null' }).split('\n')
     }
     expect(outputs('packages/client/ui-sidebar/src/client/SidebarRoot.module.css'))
-      .toEqual(['cloud-api=false', 'desktop-e2e=false', 'client-css=true'])
+      .toEqual(['cloud-api=false', 'desktop-e2e=true', 'client-css=true'])
     expect(outputs('hua/packages/client/ui-canvas/src/client/画布.css'))
       .toEqual(['cloud-api=false', 'desktop-e2e=true', 'client-css=true'])
     for (const file of [
       'hua/packages/client/ui-canvas/src/client/surface.tsx', 'hua/packages/canvas/canvas/src/index.ts',
       'hua/packages/agent/presets/src/index.ts', 'hua/bundle/src/index.ts', 'hua/e2e/fixtures.ts', 'apps/desktop/src/main.ts',
-      'hua/e2e/画布.electron.ts',
+      'hua/e2e/画布.electron.ts', 'apps/desktop/scripts/smoke-renderer.mjs', 'packages/client/ui-sidebar/src/client/Sidebar.tsx',
     ]) expect(outputs(file), file).toEqual(['cloud-api=false', 'desktop-e2e=true', 'client-css=false'])
     for (const file of ['hua/docs/STATUS.md', 'hua/packages/media/ffmpeg/README.md', 'apps/desktop/scripts/dev.ts']) {
       expect(outputs(file), file).toEqual(['cloud-api=false', 'desktop-e2e=false', 'client-css=false'])

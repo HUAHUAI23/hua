@@ -1,6 +1,8 @@
 /** Check the installed application's Hua canvas home, canvas creation, and client activation. */
 export function smokeRenderer(executablePath: string, options?: {
   home?: string
+  /** Path to the built desktop app when launching unpackaged Electron. */
+  developmentApp?: string
   imageReplayEnv?: Record<string, string>
   screenshotPath?: string
   editorScreenshotPath?: string

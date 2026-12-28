@@ -5,13 +5,30 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
-import { smokeRenderer } from '../scripts/smoke-renderer.mjs'
+import { captureBrandPages, smokeRenderer } from '../scripts/smoke-renderer.mjs'
 
 const { _electron } = createRequire(new URL('../../../hua/e2e/package.json', import.meta.url))('playwright') as {
   _electron: { launch(options: { executablePath: string; env: NodeJS.ProcessEnv & { HUA_HOME: string } }): Promise<object> }
 }
 
 afterEach(() => { vi.restoreAllMocks() })
+
+it.each(['Current version: 1.2.30', '当前版本：1.2.30'])('rejects a different General settings version (%s)', async (displayed) => {
+  const app = { evaluate: async () => '1.2.3' }
+  const button = { click: vi.fn(), waitFor: vi.fn(), first: () => button }
+  const settings = {
+    getByRole: () => button,
+    getByText: () => ({ waitFor: vi.fn(), innerText: async () => displayed }),
+  }
+  const page = {
+    evaluate: async () => 'Hua',
+    screenshot: vi.fn(),
+    waitForFunction: vi.fn(),
+    locator: () => ({ waitFor: vi.fn(), count: async () => 0 }),
+    getByRole: (role: string) => role === 'dialog' ? settings : button,
+  }
+  await expect(captureBrandPages(app, page, '.')).rejects.toThrow('expected installed version 1.2.3')
+})
 
 function windowFixture(
   history: string[],
