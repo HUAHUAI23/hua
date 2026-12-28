@@ -44,8 +44,8 @@ interface Workspace {
   readonly updatedAt: string
 
   /**
-   * Recorded members in manual order. Directory changes and unreadable headers
-   * preserve membership. Explicit detach, transfer or confirmed deletion removes it.
+   * Recorded members in manual order. Directory changes, missing files and unreadable
+   * headers preserve membership until explicit detach, transfer or Session deletion.
    */
   readonly sessionIds: readonly SessionId[]
 
@@ -100,7 +100,7 @@ interface Workspace {
 }
 ```
 
-Ordered `sessionIds` determine ownership. Directory checks apply to history bootstrap and new registrations. Only explicit removal, transfer or confirmed deletion ends membership. After an interrupted transfer the registry keeps the destination if its record was written, otherwise it keeps the original owner.
+Ordered `sessionIds` determine ownership. Directory checks apply to history bootstrap and new registrations. Missing files and unreadable headers hide Sessions from the list but preserve their positions until explicit removal, transfer or Session deletion. After an interrupted transfer the registry keeps the destination if its record was written, otherwise it keeps the original owner.
 
 ## The registry: `ctx.workspaceRegistry`
 

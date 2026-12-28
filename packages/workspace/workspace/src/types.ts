@@ -80,8 +80,8 @@ export interface Workspace {
   readonly updatedAt: string
 
   /**
-   * Recorded members in manual order. Directory changes and unreadable headers
-   * preserve membership. Explicit detach, transfer or confirmed deletion removes it.
+   * Recorded members in manual order. Directory changes, missing files and unreadable
+   * headers preserve membership until explicit detach, transfer or Session deletion.
    */
   readonly sessionIds: readonly SessionId[]
 

@@ -44,8 +44,8 @@ interface Workspace {
   readonly updatedAt: string
 
   /**
-   * Recorded members in manual order. Directory changes and unreadable headers
-   * preserve membership. Explicit detach, transfer or confirmed deletion removes it.
+   * Recorded members in manual order. Directory changes, missing files and unreadable
+   * headers preserve membership until explicit detach, transfer or Session deletion.
    */
   readonly sessionIds: readonly SessionId[]
 
@@ -100,7 +100,7 @@ interface Workspace {
 }
 ```
 
-有序的 `sessionIds` 决定归属。只有首次分组和登记新成员时才校验目录。已登记会话在移出、转入其他工作区或确认删除时才移除。转移以目标记录写入为准，中断后注册表据此恢复唯一归属。
+有序的 `sessionIds` 决定归属。只有首次分组和登记新成员时才校验目录。文件缺失或会话头不可读时，列表暂时隐藏会话，登记位置不变。只有明确移出、转入其他工作区或删除会话才移除成员。转移以目标记录写入为准，中断后注册表据此恢复唯一归属。
 
 ## 注册表：`ctx.workspaceRegistry`
 

@@ -144,9 +144,11 @@ it('先读旧画布再按主会话迁移，失败可重试，已加载的房间�
   expect(canvas.workspaces()[1]?.workspaceId).toBeUndefined()
   registrations = [a, { ...b, title: '新乙', id: WorkspaceId('c') }]
   expect(canvas.workspaces()[1]).toMatchObject({ projectId: beta.id, title: '新乙' })
+  canvas.keepWorkspace(beta.id)
   registrations = [a, { ...b, path: '/moved', id: WorkspaceId('c') }, { ...b, id: WorkspaceId('d') }]
   const moved = canvas.workspaces()
-  expect(moved.find(item => item.path === '/moved')?.projectId).toBe(beta.id)
+  expect(moved.find(item => item.path === '/moved')).toMatchObject({ projectId: beta.id, keepHere: true })
+  expect(moved.find(item => item.path === '/film')?.keepHere).toBeUndefined()
   expect(moved.find(item => item.path === '/film')?.projectId).not.toBe(beta.id)
   expect(canvas.workspaces()).toEqual(moved)
   expect(revision()).toEqual(before)

@@ -95,7 +95,7 @@ This section explains the design decisions behind the feature and points at the 
 ### Design philosophy
 
 - **One record per canonical path.** `fs.realpath` is the single uniqueness canon: paths are stored canonicalized, so a symlink to an owned directory collides, and uniqueness is string equality of canonical paths.
-- **Membership.** Stored `sessionIds` determine membership and order. Bootstrap and new registrations validate directories. Former paths and aliases cannot admit new members. Only explicit detach, transfer or confirmed deletion removes a member. Startup checks unlisted members with `stat` and keeps them on read failure. `getSessionHeaders()` returns available headers in member order.
+- **Membership.** Stored `sessionIds` determine membership and order. Bootstrap and new registrations validate directories. Former paths and aliases cannot admit new members. Only explicit detach, transfer or Session deletion removes a member. Missing files and unreadable headers leave membership intact across restarts and writes. `getSessionHeaders()` lists available headers in member order.
 - **Header-only reads.** Bootstrap and attach validation read `SessionHeader` fields only; event bodies are never loaded.
 - **Two-write mutations with an explicit marker.** Create and delete persist a `pendingMutation` marker before the record/order pair can diverge, so startup completes exactly the interrupted operation and unmarked divergence fails loud as corruption.
 - **Serialized writes.** Registry operations run on one operation chain; entity mutations go through `table.update` on the domain write chain, stamping `updatedAt` and deciding membership at their chain slot.

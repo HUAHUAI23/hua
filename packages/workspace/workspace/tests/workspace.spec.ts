@@ -1,7 +1,7 @@
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { z } from 'zod'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, relative } from 'node:path'
 import { scheduler } from 'node:timers/promises'
@@ -11,6 +11,7 @@ import type { StorageBackend } from '@deepseek-ai/dsh-storage'
 import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import type { DomainChanged } from '@deepseek-ai/dsh-storage-domain'
 import { SESSION_FORMAT_VERSION, type SessionId } from '@deepseek-ai/dsh-session'
+import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import SessionStore from '@deepseek-ai/dsh-session-store'
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import type { SessionPersistenceRevision } from '@deepseek-ai/dsh-session-persistence'
@@ -43,7 +44,6 @@ interface HarnessOptions {
   liveSessions?: SessionHeader[]
   sessionStore?: boolean
   backend?: StorageBackend
-  stat?: (id: SessionId) => Promise<SessionPersistenceSnapshot | undefined>
   config?: Config
 }
 
@@ -61,7 +61,7 @@ async function harness(options: HarnessOptions = {}) {
   const list = vi.fn(async (): Promise<SessionPersistenceSnapshot[]> =>
     listed.map(header => ({ header, revision: brandString<SessionPersistenceRevision>(`rev-${header.id}`) })))
   const open = vi.fn(() => { throw new Error('event bodies must not be opened') })
-  const stat = vi.fn(options.stat ?? (async () => undefined))
+  const stat = vi.fn(async () => undefined)
   ctx.provide('sessionPersistence', { list, open, stat } as never)
 
   if (options.sessionStore === true) {
@@ -1013,29 +1013,58 @@ describe('recorded membership', () => {
     expect(resolutions).toEqual([])
   })
 
-  it('keeps unavailable headers in order and removes only confirmed missing sessions', async () => {
-    const dir = await makeDir('unavailable')
-    const id = brandString<WorkspaceId>('unavailable')
-    const pool = storedPool([[id, record(dir, ['first', 'offline', 'gone', 'found'])]], { initialized: true, workspaceIds: [id] })
-    const found = header('found', dir)
-    const result = await harness({
-      pool,
-      sessions: [header('first', dir)],
-      stat: async (sessionId) => {
-        if (sessionId === 'offline') throw new Error('temporarily unreadable')
-        if (sessionId === 'gone') return undefined
-        return { header: found, revision: brandString<SessionPersistenceRevision>('rev-found') }
-      },
-    })
-    onTestFinished(() => result.ctx.fiber.dispose())
-    const workspace = result.registry.get(id)!
-    await workspace.setTitle('Renamed')
-    expect(workspace.sessionIds).toEqual(['first', 'offline', 'found'])
-    expect(workspace.getSessionHeaders()).toEqual([header('first', dir), found])
-    expect(storedRecord(pool, id).sessionIds).toEqual(workspace.sessionIds)
-    result.setSessions([header('offline'), header('trigger', dir)])
-    await result.registry.pinSession(brandString<SessionId>('trigger'))
-    expect(workspace.getSessionHeaders()).toEqual([header('first', dir), header('offline'), found])
+  it.each(['zstd', 'none'] as const)('keeps missing and truncated JSONL members in order across restarts (%s)', async (compression) => {
+    const dir = await makeDir('project')
+    const root = await makeDir('sessions')
+    const pool = new MemoryMediaPool()
+    const open = async () => {
+      const ctx = await storageContext(pool)
+      onTestFinished(() => ctx.fiber.dispose())
+      await ctx.plugin(JsonlSessionPersistence, compression === 'zstd' ? { root } : { root, compression })
+      return ctx
+    }
+
+    const initial = await open()
+    const ids = ['first', 'gone', 'example', 'last']
+    for (const [index, id] of ids.entries()) {
+      const handle = await initial.sessionPersistence.create(header(id, dir, ids.length - index))
+      try {
+        await handle.flush()
+      } finally {
+        await handle.close()
+      }
+    }
+    await initial.plugin(WorkspaceRegistry)
+    const workspace = initial.workspaceRegistry.list()[0]!
+    expect(workspace.sessionIds).toEqual(ids)
+    const gone = brandString<SessionId>('gone')
+    const example = brandString<SessionId>('example')
+    const removedPath = (await initial.sessionPersistence.stat(gone))!.location!.path
+    const damagedPath = (await initial.sessionPersistence.stat(example))!.location!.path
+    await initial.fiber.dispose()
+
+    const original = await readFile(damagedPath)
+    await rm(removedPath)
+    await writeFile(damagedPath, original.subarray(0, Math.floor(original.length / 2)))
+    const partial = await open()
+    expect(await partial.sessionPersistence.stat(gone)).toBeUndefined()
+    expect(await partial.sessionPersistence.stat(example)).toBeUndefined()
+    await partial.plugin(WorkspaceRegistry)
+    const pending = partial.workspaceRegistry.get(workspace.id)!
+    expect(pending.sessionIds).toEqual(ids)
+    expect(pending.getSessionHeaders().map(item => item.id)).toEqual(['first', 'last'])
+    await pending.setTitle('Renamed')
+    expect(storedRecord(pool, workspace.id).sessionIds).toEqual(ids)
+    await partial.fiber.dispose()
+
+    await writeFile(damagedPath, original)
+    const restored = await open()
+    await restored.plugin(WorkspaceRegistry)
+    const current = restored.workspaceRegistry.get(workspace.id)!
+    expect(current.sessionIds).toEqual(ids)
+    expect(current.getSessionHeaders().map(item => item.id)).toEqual(['first', 'example', 'last'])
+    await current.detachSession(gone)
+    expect(storedRecord(pool, workspace.id).sessionIds).toEqual(['first', 'example', 'last'])
   })
 
   it('moves a session only on explicit registration with a matching workspace', async () => {
@@ -1113,12 +1142,17 @@ describe('recorded membership', () => {
       ],
     })
     const workspace = result.registry.list()[0]!
-    expect(workspace.sessionIds).toEqual(['good', 'mismatch'])
-    expect(result.registry.list()[0]!.sessionIds).toEqual(['good', 'mismatch'])
+    expect(workspace.sessionIds).toEqual(['good', 'mismatch', 'missing'])
+    expect(result.registry.list()[0]!.sessionIds).toEqual(['good', 'mismatch', 'missing'])
+    expect(result.stat).not.toHaveBeenCalled()
     expect(result.list).toHaveBeenCalledTimes(1)
     await workspace.setTitle('Renamed')
-    expect(storedRecord(pool, id).sessionIds).toEqual(['good', 'mismatch'])
+    expect(storedRecord(pool, id).sessionIds).toEqual(['good', 'mismatch', 'missing'])
     expect(workspace.sessionIds).not.toContain('cwd-only')
+    const restored = header('missing')
+    result.setSessions([restored])
+    await result.registry.pinSession(restored.id)
+    expect(workspace.getSessionHeaders().map(item => item.id)).toEqual(['good', 'mismatch', 'missing'])
   })
 
   it('rejects duplicate candidate ownership, duplicate paths, and initialized order drift', async () => {

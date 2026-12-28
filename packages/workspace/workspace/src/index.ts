@@ -303,7 +303,6 @@ export class WorkspaceRegistry extends Service {
     }
 
     this.indexHeaders(this.ctx.get('sessions')?.list().map(session => session.header) ?? [])
-    await this.checkUnlistedMembers()
     this.validateStoredState(this.requireState())
     await Promise.all([...this.table.entries()].map(([id, record]) => this.indexLimit(async () => {
       if (record.directoryKey !== undefined) return
@@ -1005,29 +1004,6 @@ export class WorkspaceRegistry extends Service {
 
   private indexHeaders(headers: readonly SessionHeader[]): void {
     for (const header of headers) this.headers.set(header.id, header)
-  }
-
-  /** A listing omission alone cannot establish deletion. Only a definite stat miss removes a member. */
-  private async checkUnlistedMembers(): Promise<void> {
-    for (const [id, record] of this.requireTable().entries()) {
-      const absent = new Set<SessionId>()
-      const unlisted = record.sessionIds.filter(sessionId => !this.headers.has(sessionId))
-      await Promise.all(unlisted.map(sessionId => this.indexLimit(async () => {
-        try {
-          const snapshot = await this.ctx.sessionPersistence.stat(sessionId)
-          if (snapshot) this.headers.set(sessionId, snapshot.header)
-          else absent.add(sessionId)
-        } catch (error) {
-          this.ctx.logger.warn("Could not read session '%s', keeping its workspace registration: %s", sessionId, error)
-        }
-      })))
-      if (absent.size === 0) continue
-      await this.requireTable().update(id, current => ({
-        ...current,
-        sessionIds: current.sessionIds.filter(sessionId => !absent.has(sessionId)),
-        updatedAt: new Date().toISOString(),
-      }))
-    }
   }
 
   /** Every stored session's header, projected from the persistence snapshot listing. */
