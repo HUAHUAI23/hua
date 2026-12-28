@@ -37,8 +37,6 @@ export type ScriptedLlmReply = string | ScriptedToolCall
 
 /** Optional context overrides for `resolveThreeShotReply` when testing isolated steps. */
 export interface ResolveThreeShotOptions {
-  /** Explicit document scope (`{ kind, id }`) if the test does not replay `canvas_read` first. */
-  readonly documentScope?: { readonly kind: 'canvas' | 'project'; readonly id: string }
   /** Explicit Shot 2 node ID for Step 8 version-awareness verification. */
   readonly shot2NodeId?: string
 }
@@ -379,7 +377,7 @@ function findGenCallsForNode(
 
 /**
  * Deterministic responder for the full M2 "Three-Shot Short" demo script.
- * Advances strictly on successful tool results, actual asset refs/media IDs, real document scope,
+ * Advances strictly on successful tool results, actual asset refs/media IDs,
  * prepared video continuation nodes, and independent `hua-facts` version-change records.
  * @param blocks - Flattened conversation history blocks from Anthropic Messages `messages`.
  * @param options - Optional context overrides for isolated step tests.
@@ -391,7 +389,6 @@ export function resolveThreeShotReply(
 ): ScriptedLlmReply {
   const invocations = collectInvocations(blocks)
   const { charRef, sceneRef } = extractAssetRefs(invocations)
-  const latestCanvasRead = extractLatestCanvasRead(invocations)
 
   // Step 8: verify Shot 2 version switch awareness from independent hua-facts records only.
   const verifyIndex = findPromptIndex(blocks, THREE_SHOT_PROMPTS.verifyShot2Version)
@@ -517,19 +514,10 @@ export function resolveThreeShotReply(
     return '三个镜头的首帧图片已全部生成并回写到画布节点。'
   }
 
-  // Step 4: resolve real document scope & asset refs, then call doc_create and verify success.
+  // Step 4: doc_create resolves the session workspace. Use the asset refs found there.
   const storyboardPromptIndex = findPromptIndex(blocks, THREE_SHOT_PROMPTS.writeStoryboard)
   if (storyboardPromptIndex !== -1) {
     const step4Invocations = invocations.filter(inv => inv.index > storyboardPromptIndex)
-    const documentScope = options.documentScope
-      ?? (latestCanvasRead ? { kind: 'canvas' as const, id: latestCanvasRead.canvasId } : undefined)
-    if (!documentScope) {
-      const step4Reads = step4Invocations.filter(inv => inv.name === 'canvas_read')
-      if (step4Reads.some(inv => inv.failed)) {
-        return '读取画布失败，无法确定分镜文档作用域。'
-      }
-      return { name: 'canvas_read', input: {} }
-    }
     if (!charRef || !sceneRef) {
       const step4AssetLists = step4Invocations.filter(inv => inv.name === 'asset_list')
       if (step4AssetLists.length === 0) {
@@ -546,7 +534,6 @@ export function resolveThreeShotReply(
       return {
         name: 'doc_create',
         input: {
-          scope: documentScope,
           kind: 'storyboard',
           title: '雨夜老港口三镜头分镜',
           content: [

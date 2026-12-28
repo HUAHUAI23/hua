@@ -635,17 +635,16 @@ describe('M2 scripted three-shot LLM server', () => {
     assert.ok(typeof doneReply === 'string' && doneReply.includes('@char_linlan_01') && doneReply.includes('@scene_harbor_01'))
   })
 
-  it('resolves real document scope and asset refs before doc_create in Step 4 and handles failure results', () => {
+  it('creates the storyboard in the session workspace with existing asset refs and reports failures', () => {
     const canvasId = '01950000-0000-7000-8000-000000000100'
     const docId = '01950000-0000-7000-8000-000000000101'
 
-    // Without canvas_read in history, Step 4 calls canvas_read first to discover scope.
     assert.deepEqual(
       resolveThreeShotReply([{ type: 'text', text: THREE_SHOT_PROMPTS.writeStoryboard }]),
-      { name: 'canvas_read', input: {} },
+      { name: 'asset_list', input: {} },
     )
 
-    // With canvas_read + create_asset refs, Step 4 calls doc_create with required scope and actual refs.
+    // A prior canvas_read must not narrow the document scope to a single canvas.
     const readyHistory: ScriptedMessageBlock[] = [
       { type: 'tool_use', id: 'a1', name: 'create_asset' },
       { type: 'tool_result', tool_use_id: 'a1', content: '已保存角色 @char_linlan_01 林岚。' },
@@ -659,7 +658,7 @@ describe('M2 scripted three-shot LLM server', () => {
     assert.equal(typeof docCall, 'object')
     assert.equal((docCall as { name: string }).name, 'doc_create')
     const docInput = (docCall as { input: Record<string, unknown> }).input
-    assert.deepEqual(docInput.scope, { kind: 'canvas', id: canvasId })
+    assert.equal('scope' in docInput, false)
     assert.equal(docInput.kind, 'storyboard')
     assert.ok(typeof docInput.content === 'string' && docInput.content.includes('@char_linlan_01') && docInput.content.includes('@scene_harbor_01'))
 
@@ -667,7 +666,7 @@ describe('M2 scripted three-shot LLM server', () => {
     const failedDocReply = resolveThreeShotReply([
       ...readyHistory,
       { type: 'tool_use', id: 'd1', name: 'doc_create', input: docInput },
-      { type: 'tool_result', tool_use_id: 'd1', is_error: true, content: 'HUA_DOC_INVALID_ARGS: missing scope' },
+      { type: 'tool_result', tool_use_id: 'd1', is_error: true, content: 'HUA_DOC_INVALID_ARGS: invalid reference' },
     ])
     assert.ok(typeof failedDocReply === 'string' && failedDocReply.includes('创建分镜文档失败'))
     assert.equal(typeof failedDocReply === 'string' && failedDocReply.includes('已创建分镜文档'), false)

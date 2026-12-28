@@ -14,7 +14,7 @@ source hua/scripts/engineer-env.sh E2 >/dev/null && xvfb-run -a pnpm --filter @h
 创作走查沿用上面的 FFmpeg 目录。只运行两条流程时，在测试命令末尾加 `agent-video.electron.ts playbooks.electron.ts -g '普通对话连续|逐集写作改稿'`。两条用例都从界面开始，使用本地模拟厂商，在 1440×900 和 1024×700 下保存亮色与暗色截图。
 
 - 普通对话从图片卡发起修改和重新生成，重启后从最近会话定位节点。确认助手读到刚刚手改的提示词，撤销助手修改后保留手改内容和三张结果。
-- 文字创作采用改稿，重启后点「交给助手制作」，发送预填要求。助手读取采用稿、创建分镜并插入本集画布。用户逐镜生成视频。新建的独立画布没有项目「成片」入口，用对话请助手按清单顺剪，下载成片并逐帧比对两段样片。
+- 文字创作采用改稿，重启后点「交给助手制作」，发送预填要求。助手在独立的写作会话中读取采用稿、创建分镜，通过 `list_canvases` 和 `open_canvas` 选中工作区内已有的分集画布，再编译分镜。用户逐镜生成视频，回到画布主会话请助手按清单顺剪，下载成片并逐帧比对两段样片。
 
 只运行「画一只猫」M1 演示脚本：
 
@@ -51,7 +51,7 @@ Linux 使用工作区的 Electron 二进制和已构建的主进程、Host、Web
 文字创作的服务、控制器与 Agent 工具全部来自产品 profile，夹具不挂载 `@hua/playbooks`。`playbooks.electron.ts` 先在没有文档和方法的画布上粘贴故事创建作品，逐步确认首阶段的稿件、修改稿件、进入下一阶段，重启后仍在原位置（输出 1440 与 1100 的浅色和深色截图），期间让写库失败，检查稿件放大、窄窗和收起时都能看到失败提示并再试；再由助手发布方法，从界面写作并确认，放弃下一集的候选稿，重启后由助手读取作品和续写下一集，最后从文字创作的「分集资产与分镜」打开「本集资产」分区。缺价用例用 `withApp` 的 `patch` 选项移除 mock 链路由价格，验证未设会话预算时可直接写作并显示 token 用量，对话也能保存风格。设置会话预算后，同一缺价模型在工作台和对话中均提示补价，填写价格并重启后可直接写作。`asyncProviders` 模式的 `prepareEpisode()` 用产品服务在当前画布作用域创建两集作品和第 1 集分镜（`fixtures/playbook-episode.mjs`），返回对应 ID。
 
 M2 无外网回放夹具位于 `hua/e2e/fixtures/`：
-- `three-shot-llm.ts`：「三镜头短片」全流程脚本化 Anthropic Messages SSE 回放服务（`createThreeShotLlmServer`、`createScriptedLlmServer`）；
+- `three-shot-llm.ts` 提供「三镜头短片」脚本化回放服务（`createThreeShotLlmServer`、`createScriptedLlmServer`）。回放通过 `doc_create` 在会话工作区创建分镜文档，引用该工作区内已有的角色和场景。
 - `three-shot-video-chain.ts`：通过 `CanvasService.apply` 准备三镜头 `video_generation` 节点与 `firstFrame` / `continuation` 连线的夹具（`prepareThreeShotVideoChain`）；
 - `async-providers.ts`：BYOK 图片/视频异步厂商回放服务（`startAsyncProviderReplay`，对外暴露合规 HTTPS 逻辑地址并通过 `transport` 映射到本地回环，支持提交回执对账、轮询门控、取消与 MP4 Range 分段下载）；
 - `sample-shot.mp4`、`sample-shot-2.mp4`（第二镜用 FFmpeg 的 negate 滤镜反色，确保抽取的尾帧不同）与 `three-shot-media.ts`：2 秒 128×72 H.264 合成短片样本与多槽位确定性 PNG 夹具，供尾帧抽帧与版本切换验证。`loadLargeShotMp4()` 在第一镜后追加 4 MiB 的 `free` 数据盒，用于检查拖动：几 KB 的样本会被一次读完，看不出响应缺少长度。`asyncProviders` 的 `largeVideo` 选项让视频回放返回它。
