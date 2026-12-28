@@ -235,8 +235,18 @@
 | UIR-16 | 统一全部浮层的底色、阴影与内部排版 [#1058](https://github.com/HUAHUAI23/hua/issues/1058) | 3 | — |
 | UIR-17 | 统一全部弹窗排版并重做分集结构 [#1059](https://github.com/HUAHUAI23/hua/issues/1059) | 3 | — |
 | UIR-18 | 角色、场景与道具改在画布内管理 [#1061](https://github.com/HUAHUAI23/hua/issues/1061) | 3 | — |
-| UIR-19 | 侧边栏资产改为全局资产库 [#1062](https://github.com/HUAHUAI23/hua/issues/1062) | 5 | UIR-18 |
-| UIR-20 | 分镜与分集资产移出文字创作 [#1063](https://github.com/HUAHUAI23/hua/issues/1063) | 3 | UIR-14 |
+| UIR-19 | 侧边栏资产改为全局资产库 [#1062](https://github.com/HUAHUAI23/hua/issues/1062) | 5 | UIR-18、WSP-1 |
+| UIR-20 | 分镜与分集资产移出文字创作 [#1063](https://github.com/HUAHUAI23/hua/issues/1063) | 3 | UIR-14、WSP-2 |
 | UIR-21 | 弹窗加宽分三档，重做方法详情 [#1064](https://github.com/HUAHUAI23/hua/issues/1064) | 4 | UIR-17 |
 | UIR-22 | 重做画布列表与用量统计 [#1065](https://github.com/HUAHUAI23/hua/issues/1065) | 4 | — |
 | AGT-FORK-1 | 验证并补齐对话分支 [#1066](https://github.com/HUAHUAI23/hua/issues/1066) | 2 | — |
+| WSP-1 | 画布、作品与故事资产归属工作区 [#1069](https://github.com/HUAHUAI23/hua/issues/1069) | 5 | — |
+| WSP-2 | 把长文本按原文拆成多张画布 [#1070](https://github.com/HUAHUAI23/hua/issues/1070) | 4 | WSP-1 |
+| WSP-3 | 外部素材重新导入时更新为原节点的新版本 [#1071](https://github.com/HUAHUAI23/hua/issues/1071) | 3 | — |
+| WSP-4 | 换片子时提醒新建工作区，支持跨工作区复制角色 [#1072](https://github.com/HUAHUAI23/hua/issues/1072) | 3 | WSP-1 |
+| WSP-5 | 用真实 Blender 验证工作区与画布的素材往返 [#1073](https://github.com/HUAHUAI23/hua/issues/1073) | 2 | WSP-3 |
+| UIR-23 | 没有账号插件时仍在发送前检查助手模型 [#1074](https://github.com/HUAHUAI23/hua/issues/1074) | 1 | — |
+| UIR-24 | 统一目录选择框，弹窗只开一层 [#1075](https://github.com/HUAHUAI23/hua/issues/1075) | 2 | UIR-21 |
+| KB-1 | 知识库改为工作区文件，并提供维护页面 [#1076](https://github.com/HUAHUAI23/hua/issues/1076) | 5 | WSP-1 |
+| TPL-1 | 模板维护页，并从 / 菜单使用 [#1077](https://github.com/HUAHUAI23/hua/issues/1077) | 4 | KB-1 |
+| CLI-1 | 带画布与生成能力的 hua 命令行 [#1078](https://github.com/HUAHUAI23/hua/issues/1078) | 6 | WSP-1 |

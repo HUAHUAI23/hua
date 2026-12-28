@@ -445,6 +445,18 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     await this.workspaces.unpinSession(sessionId)
   }
 
+  /** Attach the first blank Session without switching panels or replacing a later selection.
+   * @param workspaceId - Workspace adopted through the startup notice.
+   */
+  async recoverWorkspace(workspaceId: WorkspaceId): Promise<void> {
+    const canSelect = (): boolean => this.mainReference === undefined && !this.lifetime.signal.aborted
+    if (!canSelect()) return
+    const sessionId = await this.connectWorkspace(workspaceId)
+    if (canSelect()) {
+      this.replaceMain(sessionId, this.lifetime.signal, 'preserve')
+    }
+  }
+
   async pickDirectory(): Promise<string | null> {
     const result = await this.directoryPicker.pick()
     if (!result.ok) throw new Error(`directory picker failed: ${result.error.message}`)

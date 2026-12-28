@@ -1,5 +1,4 @@
 /** Desktop product profile against a fresh Cloud API, gateway and worker. */
-import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, type Page } from 'playwright/test'
@@ -196,12 +195,7 @@ test('隔离云端逐笔核对对话和生成费用，重启取回视频，余�
       await expect(source).toHaveAttribute('aria-pressed', 'true')
     }
     await page.keyboard.press('Escape')
-    const workspace = join(home, 'cloud-chat')
-    await mkdir(workspace)
     await page.getByRole('button', { name: '新建会话', exact: true }).first().click()
-    await page.getByRole('button', { name: '选择工作区', exact: true }).click()
-    await page.getByText('cloud-chat', { exact: true }).click()
-    await page.getByRole('button', { name: '打开', exact: true }).click()
     await page.getByRole('button', { name: /选择模型/u }).click()
     await page.getByRole('menuitemradio', { name: /Local chat/u }).click()
     await sendCloudChat(page, '描写清晨的湖泊')

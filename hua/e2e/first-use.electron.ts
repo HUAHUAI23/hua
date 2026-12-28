@@ -1,7 +1,5 @@
 /** 首次使用与出错后的恢复，桌面操作只走用户界面。 */
 import { createServer } from 'node:http'
-import { mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
 import { expect, test, type Page } from 'playwright/test'
 import { withApp } from './fixtures.ts'
 import { closeConnectionResult } from './helpers/product-ui.ts'
@@ -55,18 +53,14 @@ test('没有账号或密钥时从草稿设置两类模型，首次连接后直�
     const address = server.address()
     if (!address || typeof address === 'string') throw new Error('Missing provider port')
     const relayUrl = `http://127.0.0.1:${address.port}/v1`
-    await withApp(async ({ page, home, resizeWindow }) => {
+    await withApp(async ({ page, resizeWindow }) => {
       await resizeWindow(1440, 900)
       await chinese(page)
       const button = (name: string) => page.getByRole('button', { name, exact: true })
       await expect(button('新建画布')).toBeEnabled()
       await expect(page.getByText(/设置 → 助手模型.*设置 → 生成模型/u)).toBeVisible()
       await shot(page, 'home')
-      await mkdir(join(home, 'drafts'))
       await button('新建会话').first().click()
-      await button('选择工作区').click()
-      await page.getByText('drafts', { exact: true }).click()
-      await button('打开').click()
       const draft = page.locator('[data-composer-input][contenteditable=true]')
       await expect(button('发送消息')).toBeDisabled()
       await expect(page.getByText('还没有可用的助手模型，请先配置再发送。')).toBeVisible()

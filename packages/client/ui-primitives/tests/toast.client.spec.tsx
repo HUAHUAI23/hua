@@ -7,6 +7,19 @@ import { Toast } from '../src/client/Toast.tsx'
 afterEach(cleanup)
 
 describe('Toast', () => {
+  it('keeps an owner-dismissed action visible without a fade or timer', () => {
+    vi.useFakeTimers()
+    try {
+      const onDone = vi.fn()
+      const view = render(<Toast text="选择文件夹" holdMs={null} onDone={onDone} />)
+      expect(view.getByRole('alert').style.animation).toBe('none')
+      vi.runAllTimers()
+      expect(onDone).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('announces its text and reports done after the hold-and-fade lifetime', () => {
     vi.useFakeTimers()
     try {
