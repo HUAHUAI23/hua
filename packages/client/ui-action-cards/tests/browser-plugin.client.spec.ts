@@ -7,8 +7,9 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ActionCardId } from '@deepseek-ai/dsh-action-cards/types'
 import { expect, it, onTestFinished, vi } from 'vitest'
+import { syncedConfig } from '@deepseek-ai/dsh-client-test-runtime'
 import { apply, inject } from '../src/client/index.ts'
-import { apply as hostApply } from '../src/index.ts'
+import { apply as hostApply, Config } from '../src/index.ts'
 import { HiddenCardBlock, type TailInjected } from '../src/client/Card.tsx'
 import type { SettingsRowInjected } from '../src/client/SettingsRow.tsx'
 
@@ -41,7 +42,7 @@ it('binds actions to the displayed session, serves registered bodies and removes
   ctx.provide('configForms', settingsForms().service)
   const locale = new LocaleRuntime(ctx)
   ctx.provide('locale', locale)
-  const fiber = await ctx.plugin({ inject, apply })
+  const fiber = await ctx.plugin({ inject, apply }, syncedConfig<Config>({ hiddenActions: ['hidden_action'] }))
   const entry = slots.entries('conversation.chat.turnTail')[0]!
   expect(slots.entries('conversation.chat.markdown.fence').map(item => [item.options.key, item.component]))
     .toEqual([['action-card', HiddenCardBlock]])
@@ -54,6 +55,7 @@ it('binds actions to the displayed session, serves registered bodies and removes
   act.mockResolvedValueOnce({ ok: false })
   expect(await bound.act(brandString<ActionCardId>('card'), 'dismiss')).toBeUndefined()
   expect(bound.bind('actionCards')('dismiss')).toBe('Not now')
+  expect(bound.hooks.hiddenActions.getSnapshot()).toEqual(['hidden_action'])
   const changes = vi.fn()
   const unsubscribe = bound.hooks.bodies.subscribe(changes)
   const kind = await ctx.plugin({ inject: ['actionCards'], apply: (inner: Context) => {
@@ -80,7 +82,7 @@ it('binds actions to the displayed session, serves registered bodies and removes
   expect(slots.entries('conversation.chat.markdown.fence')).toHaveLength(0)
   expect(ctx.get('actionCards')).toBeUndefined()
   vi.spyOn(locale, 'register').mockImplementation(() => { throw new Error('registration failed') })
-  const failed = ctx.plugin({ inject, apply })
+  const failed = ctx.plugin({ inject, apply }, syncedConfig<Config>({ hiddenActions: ['hidden_action'] }))
   await expect(failed.await()).rejects.toThrow('registration failed')
   await failed.dispose()
   expect(ctx.get('actionCards')).toBeUndefined()
@@ -102,7 +104,7 @@ it('adds the card switch to General settings while the Host serves action-cards,
   ctx.provide('locale', new LocaleRuntime(ctx))
   const { form, service: configForms } = settingsForms()
   ctx.provide('configForms', configForms)
-  const fiber = await ctx.plugin({ inject, apply })
+  const fiber = await ctx.plugin({ inject, apply }, syncedConfig<Config>({ hiddenActions: ['hidden_action'] }))
   expect(configForms.get).toHaveBeenCalledWith('action-cards')
   expect(configForms.whileServed).toHaveBeenCalledWith(['action-cards'], expect.any(Function))
   const entry = slots.entries('settings.general.group.display.item')[0]!
@@ -114,4 +116,8 @@ it('adds the card switch to General settings while the Host serves action-cards,
   expect(form.set).toHaveBeenCalledWith('enabled', false)
   await fiber.dispose()
   expect(slots.entries('settings.general.group.display.item')).toHaveLength(0)
+})
+
+it('hides no card action unless a profile configures it', () => {
+  expect(Config({}).hiddenActions.get()).toEqual([])
 })

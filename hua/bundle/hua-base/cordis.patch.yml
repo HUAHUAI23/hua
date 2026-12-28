@@ -53,10 +53,15 @@
   config:
     agentPreset: hua-general
 
-# The optional upstream plugins and connectors stay out of the Plugins page and are not recommended.
+# The optional upstream plugins and connectors stay out of the Plugins page and are not recommended. A block the model
+# still writes, or one in an earlier session, shows no card.
 - id: plugin-recommendations
   config:
     offered: []
+
+- id: client-ui-action-cards
+  config:
+    hiddenActions: [enable_official_plugin]
 
 - id: deepseek-account
   disabled: true

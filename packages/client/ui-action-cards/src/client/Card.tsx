@@ -27,7 +27,11 @@ export interface TailInjected {
    * @returns its translator.
    */
   bind: (locale: string) => Translate
-  hooks: { bodies: HostObservable<ReadonlyMap<string, RegisteredBody>> }
+  hooks: {
+    bodies: HostObservable<ReadonlyMap<string, RegisteredBody>>
+    /** Card actions the profile hides; undefined while the Host sends no value, which hides none. */
+    hiddenActions: HostObservable<readonly string[] | undefined>
+  }
   sessionId: SessionId
 }
 
@@ -92,13 +96,15 @@ export function HiddenCardBlock(): null {
 
 /**
  * Place the card admitted in a turn after that turn's final answer, once the turn has ended with one.
- * @param props - Turn location, projection reader, registered bodies and Session-bound actions.
- * @returns the card, or null while the turn is open or when it ended without answer text.
+ * @param props - Turn location, projection reader, hidden actions, registered bodies and Session-bound actions.
+ * @returns the card, or null while the turn is open, when it ended without answer text, or when the profile hides the card's action.
  */
-export function ActionCardTail({ turn, useProjection, ...props }: TailProps) {
+export function ActionCardTail({ turn, useProjection, useHiddenActions, ...props }: TailProps) {
   const view = useProjection('actionCards')
+  const hiddenActions = useHiddenActions(actions => actions)
   const proposal = proposalOf(view, turn.turn)
-  return proposal === undefined || turn.end === undefined || turn.data.get('turn-tail')?.closing == null
+  return proposal === undefined || hiddenActions?.includes(proposal.action) === true
+    || turn.end === undefined || turn.data.get('turn-tail')?.closing == null
     ? null : <ActionCard {...props} proposal={proposal} decision={decisionOf(view, proposal.cardId)} />
 }
 
@@ -110,7 +116,7 @@ export function ActionCardTail({ turn, useProjection, ...props }: TailProps) {
 export function ActionCard({ proposal, decision, sessionId, act, bind, useBodies, t }: {
   proposal: ActionCardProposal
   decision: ActionCardDecision | undefined
-} & InjectFace<TailInjected> & PropsLocale<'actionCards'>) {
+} & Omit<InjectFace<TailInjected>, 'useHiddenActions'> & PropsLocale<'actionCards'>) {
   const body = useBodies(bodies => bodies.get(proposal.action))
   const send = useCallback((verb: string, payload?: ActionCardFields) => act(proposal.cardId, verb, payload), [act, proposal.cardId])
   const summary = <>

@@ -154,4 +154,5 @@ it('keeps plugin creation available through the Hua assistant without optional u
   expect(row('entry-customization')?.config).toEqual({ agentPreset: 'hua-general', pluginsPage: true })
   expect(row('creation-recommendations')?.config).toEqual({ agentPreset: 'hua-general' })
   expect(row('plugin-recommendations')?.config).toEqual({ offered: [] })
+  expect(row('client-ui-action-cards')?.config).toEqual({ hiddenActions: ['enable_official_plugin'] })
 })
