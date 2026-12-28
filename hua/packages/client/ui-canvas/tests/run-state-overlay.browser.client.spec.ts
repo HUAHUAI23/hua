@@ -143,8 +143,7 @@ if (location.hash) {
   const [lang, theme] = location.hash.slice(1).split('-')
   const { NodeRunOverlay } = await import(${JSON.stringify(resolve(repoRoot, 'hua/packages/client/ui-canvas/src/client/node-run-overlay.tsx'))})
   const { default: css } = await import(${JSON.stringify(resolve(repoRoot, 'hua/packages/client/ui-canvas/src/client/surface.module.css'))})
-  const { GenerateImageCard } = await import(${JSON.stringify(resolve(repoRoot, 'hua/packages/client/ui-cards/src/client/generate-image-card.tsx'))})
-  const { GenerateVideoCard } = await import(${JSON.stringify(resolve(repoRoot, 'hua/packages/client/ui-cards/src/client/generate-video-card.tsx'))})
+  const { GenerationCard } = await import(${JSON.stringify(resolve(repoRoot, 'hua/packages/client/ui-cards/src/client/generation-card.tsx'))})
   const { TaskProjectionStore } = await import(${JSON.stringify(resolve(repoRoot, 'hua/packages/client/ui-cards/src/client/task-projection.ts'))})
   const locales = await import(${JSON.stringify(resolve(repoRoot, 'hua/packages/client/ui-cards/src/client/locales.ts'))})
   await import(${JSON.stringify(resolve(repoRoot, 'packages/client/ui-theme/src/styles/design-platform.css'))})
@@ -162,14 +161,14 @@ if (location.hash) {
     const runtime = { status, cloudDisplay: { phase, pause, revision: 1 },
       errorCode: phase === 'download_failed' ? 'HUA_TASK_DOWNLOAD_FAILED' : undefined }
     const video = index === 2 || index === 3
-    const meta = { canvasId, taskId, nodeId: newNodeId(), status, source: 'cloud', mediaIds: [],
+    const meta = { schema: video ? 'hua.generate-video.v1' : 'hua.generate-image.v1', canvasId, taskId, nodeId: newNodeId(), status, source: 'cloud', mediaIds: [],
       modelName: video ? 'Seedance 1.0' : 'GPT Image 1', estimate: { currency: 'HUA_CREDIT', amount: 80 } }
     const actions = { tasks: new TaskProjectionStore(), onReset: () => () => {}, watchTask: () => () => {},
       getTask: async () => ({ ...runtime, taskId, source: 'cloud', media: [], statusVersion: 2 }) }
     return React.createElement('div', { key: taskId, style: { display: 'grid', gridTemplateColumns: '275px 1fr', gap: 16 } },
       React.createElement('div', { className: css.nodeShell },
         React.createElement(NodeRunOverlay, { runtime, t: canvasText, nodeId: meta.nodeId, nodeType: video ? 'video_generation' : 'image_generation', flows: {} })),
-      React.createElement(video ? GenerateVideoCard : GenerateImageCard, { meta, t, actions, callId: taskId }))
+      React.createElement(GenerationCard, { session: 'sess-run-state', meta, t, actions, callId: taskId }))
   })
   createRoot(document.getElementById('root')).render(React.createElement('div', {
     className: css.surface, style: { display: 'grid', padding: 24, gap: 24, gridTemplateColumns: '1fr 1fr' }
@@ -251,7 +250,7 @@ describe.skipIf(!chromium)('NodeRunOverlay browser layout and screenshots', () =
     const server = await createServer({
       root: pkgRoot,
       configFile: false,
-      logLevel: 'silent',
+      logLevel: 'error',
       server: { host: '127.0.0.1', port: 0, strictPort: false, fs: { allow: [repoRoot] } },
       plugins: [
         browserFixture('run-state-overlay'),
@@ -323,6 +322,10 @@ describe.skipIf(!chromium)('NodeRunOverlay browser layout and screenshots', () =
           await cloud.goto('about:blank')
           await cloud.goto(`http://127.0.0.1:${port}/#${lang}-${theme}`, { waitUntil: 'networkidle' })
           await cloud.waitForSelector('[data-task-id="6"] footer button', { timeout: 5_000 })
+          expect(await cloud.evaluate(() => [
+            document.querySelector('[data-task-id="0"]')?.getAttribute('data-card-kind'),
+            document.querySelector('[data-task-id="2"]')?.getAttribute('data-card-kind'),
+          ])).toEqual(['image', 'video'])
           expect(await cloud.evaluate(() => document.body.innerText)).not.toMatch(/HUA_|https?:|\{amount\}/)
           await cloud.screenshot({ path: resolve(shotDir, `cloud-tasks-${lang}-${theme}.png`) })
         }
