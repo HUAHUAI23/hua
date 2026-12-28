@@ -21,14 +21,15 @@ export interface ComposeSession {
   readonly subscribe: (listener: () => void) => () => void
 }
 
-// 编辑中的清单允许空字幕、空音频 ID 和未完成的裁剪范围，提交约束由 Host 预检。
-const range = { mediaId: z.string(), inMs: z.number(), outMs: z.number() }
+// 空数字框的 valueAsNumber 为 NaN，JSON 将它存为 null。恢复为空框，补齐前由 required 阻止预检。
+const draftNumber = z.number().nullable().transform(value => value ?? Number.NaN)
+const range = { mediaId: z.string(), inMs: draftNumber, outMs: draftNumber }
 const stored = z.object({
   draft: z.object({
     version: z.literal(1),
-    clips: z.array(z.object({ ...range, audio: z.enum(['keep', 'mute']), dissolveMs: z.number() })),
-    tracks: z.array(z.object({ ...range, atMs: z.number(), gain: z.number() })),
-    captions: z.array(z.object({ startMs: z.number(), endMs: z.number(), text: z.string() })),
+    clips: z.array(z.object({ ...range, audio: z.enum(['keep', 'mute']), dissolveMs: draftNumber })),
+    tracks: z.array(z.object({ ...range, atMs: draftNumber, gain: draftNumber })),
+    captions: z.array(z.object({ startMs: draftNumber, endMs: draftNumber, text: z.string() })),
     output: z.object({ size: z.enum(['1920x1080', '1080x1920']), fps: z.literal(30), format: z.literal('mp4') }),
   }),
   taskId: z.string().optional(),

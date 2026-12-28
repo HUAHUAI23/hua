@@ -4,7 +4,7 @@ import type { ComposeProgress, ComposeDraft, ComposeReply } from '@hua/compose/t
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ComposeEditor } from '../src/client/ComposeEditor.tsx'
-import { createComposeSession } from '../src/client/composeSession.ts'
+import { createComposeSession, createComposeSessions } from '../src/client/composeSession.ts'
 import { zh } from '../src/client/locales.ts'
 import type { ComposeActions } from '../src/client/queries.ts'
 
@@ -98,6 +98,41 @@ it('编辑使估算失效，校验中禁止提交，已提交快照只能复制�
       output: { ...draft.output, size: '1080x1920' },
     },
   }, expect.stringMatching(/^[\da-f-]{36}$/))
+})
+
+it('独立画布清空入点后重启仍保留两段剪辑和字幕，补齐并重新校验后才能合成', async ({ onTestFinished }) => {
+  const canvas = { canvasId: newCanvasId() }
+  const validate = vi.fn<ComposeActions['validate']>().mockResolvedValue({
+    kind: 'validated', durationMs: 7550, requiredBytes: 1024,
+  })
+  const actions = { ...idleTasks, plan: vi.fn(), create: vi.fn(), validate }
+  const saved = { ...draft, captions: [{ startMs: 100, endMs: 900, text: '开场' }] }
+  const session = createComposeSessions(localStorage)(canvas)
+  onTestFinished(() => { session.update({ draft: undefined }) })
+  session.update({ draft: saved })
+  const editor = (current: typeof session) =>
+    render(<ComposeEditor actions={actions} session={current} scope={canvas} t={key => zh[key]} />)
+  const firstIn = () => screen.getAllByLabelText<HTMLInputElement>(zh.composeIn)[0]!
+  const view = editor(session)
+  fireEvent.change(firstIn(), { target: { value: '' } })
+  view.unmount()
+
+  const restored = createComposeSessions(localStorage)(canvas)
+  editor(restored)
+  expect(screen.queryByText(zh.composeStorageFailed)).toBeNull()
+  expect(firstIn().value).toBe('')
+  expect(screen.getByDisplayValue('开场')).toBeTruthy()
+  click(zh.composeCheck)
+  expect(validate).not.toHaveBeenCalled()
+  expect(button(zh.composeCreate).disabled).toBe(true)
+  fireEvent.change(firstIn(), { target: { value: '450' } })
+  expect(button(zh.composeCreate).disabled).toBe(true)
+  click(zh.composeCheck)
+  await screen.findByText(/7550 ms/)
+  expect(validate).toHaveBeenCalledWith({
+    ...canvas, draft: { ...saved, clips: [{ ...draft.clips[0], inMs: 450 }, draft.clips[1]] },
+  })
+  expect(button(zh.composeCreate).disabled).toBe(false)
 })
 
 it('重连补读并忽略旧进度，失败保留上次预览，卸载只断开订阅', async () => {

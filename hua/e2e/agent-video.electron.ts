@@ -141,7 +141,10 @@ test('新建独立画布，导入两段视频，成片后重启并另存为', as
     await captureThemes(page, 'canvas-video')
     await entry.click()
     const dialog = page.getByTestId('canvas-compose-dialog')
-    await dialog.getByRole('button', { name: '添加全部视频' }).click()
+    for (const index of [1, 2]) {
+      await dialog.getByRole('button', { name: '添加片段' }).click()
+      await page.getByRole('menuitem', { name: new RegExp(`^${index} ·`) }).click()
+    }
     await expect(dialog.getByLabel('入点 (ms)')).toHaveCount(2)
     await dialog.getByRole('button', { name: '下移' }).first().click()
     await dialog.getByLabel('入点 (ms)').first().fill('200')

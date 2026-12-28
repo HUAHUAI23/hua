@@ -1,7 +1,8 @@
 /** 工作台成片清单。每次编辑使预检失效，提交后只允许另建副本。 */
 import { ComposeTasks } from './ComposeTasks.tsx'
-import { useMemo, useSyncExternalStore } from 'react'
+import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import { uuidv7 } from '@hua/ids'
+import { Select } from '@hua/ui-kit/client'
 import type { ComposeDraft, ComposeIssue, ComposeReply, ComposeScope } from '@hua/compose/types'
 import type { ComposeSession } from './composeSession.ts'
 import type { TranslateFn } from './locales.ts'
@@ -29,19 +30,20 @@ export function ComposeEditor({ session, scope, actions, sources, t }: Props) {
   const owner = useMemo(() => projectId ? { projectId } : { canvasId }, [projectId, canvasId])
   const available = sources?.draft.clips ?? []
   const label = (index: number) => sources?.titles?.[index] || available[index]?.mediaId
-  const picker = sources && !submitted && <label>{t('composeAdd')}
-    <select className={styles.scopeSelect} disabled={busy} value="" onChange={event => {
-      const clip = available[Number(event.target.value)]
-      if (clip) edit({ ...(draft ?? sources.draft), clips: [...(draft?.clips ?? []), clip] })
-    }}>
-      <option disabled value="">{t('composeChoose')}</option>
-      {available.map((clip, index) => <option key={index} value={index}>{index + 1} · {label(index)} · {clip.outMs} ms</option>)}
-    </select>
-  </label>
-
-  function edit(next?: ComposeDraft) {
+  const edit = useCallback((next?: ComposeDraft) => {
     session.update({ draft: next, result: undefined, failed: false })
-  }
+  }, [session])
+  const addClip = useCallback((value: string) => {
+    const clip = sources?.draft.clips[Number(value)]
+    if (sources && clip) edit({ ...(draft ?? sources.draft), clips: [...(draft?.clips ?? []), clip] })
+  }, [sources, draft, edit])
+  const picker = sources && !submitted && <label>{t('composeAdd')}
+    <Select aria-label={t('composeAdd')} disabled={busy} value="" placeholder={t('composeChoose')}
+      options={available.map((clip, index) => ({
+        value: String(index), label: `${index + 1} · ${label(index)} · ${clip.outMs} ms`,
+      }))}
+      onChange={addClip} />
+  </label>
 
   async function request(call: () => Promise<ComposeReply>) {
     if (session.read().busy) return
