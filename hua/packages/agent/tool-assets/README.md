@@ -1,12 +1,12 @@
 # @hua/tool-assets
 
-Host 工具通过 `@hua/agent-kit` 注册 `asset_list`、`asset_read`、`create_asset`、`update_asset`、`delete_asset`、`asset_attach_image`、`adopt_asset_image` 和 `remove_asset_image`，并直接调用 `ctx.storyAssets`。工具从 Agent Session 解析操作画布，将项目画布映射到项目资产作用域，独立画布使用画布作用域。
+Host 工具通过 `@hua/agent-kit` 注册 `asset_list`、`asset_read`、`create_asset`、`update_asset`、`delete_asset`、`asset_attach_image`、`adopt_asset_image` 和 `remove_asset_image`，并直接调用 `ctx.storyAssets`。工具从会话所在工作区取得项目资产范围。没有画布时也可读写角色、场景和道具。
 
 会话没有操作画布时，`asset_list` 和 `list_reserved_refs` 返回空列表，`asset_read` 返回无匹配说明。读取工具是 `read` / `instant`，资产编辑工具是 `draft` / `instant`。写入来源由 Host 根据 Session 与工具调用生成。参数、资产引用和图片引用错误返回稳定错误码及可执行的修正建议。新建、修改和挂图返回 `hua.asset.changed.v1` 元数据，结果正文只包含引用和简短摘要。
 
 ## Model Experience
 
-调用 `asset_list` 查找当前画布或项目中的引用，再用 `asset_read` 查看描述、状态引用、图片引用、媒体 ID、主图标记和图片说明。传入状态引用只列该状态的图片，传入图片引用只列该图片及所属状态。创建或更新角色、场景、道具时只使用用户提供或确认的信息。`create_asset` 遇到同名同类资产会拒绝创建。`update_asset` 需要资产引用，保留省略的名称或描述。挂图只接受资产或状态引用，资产引用指向默认状态。添加图片前先通过 `media_view` 检查已经导入的图片，再用 `asset_attach_image` 将媒体 ID 绑定到资产或状态。
+调用 `asset_list` 查找会话工作区中的引用，再用 `asset_read` 查看描述、状态引用、图片引用、媒体 ID、主图标记和图片说明。传入状态引用只列该状态的图片，传入图片引用只列该图片及所属状态。创建或更新角色、场景、道具时只使用用户提供或确认的信息。`create_asset` 遇到同名同类资产会拒绝创建。`update_asset` 需要资产引用，保留省略的名称或描述。挂图只接受资产或状态引用，资产引用指向默认状态。添加图片前先通过 `media_view` 检查已经导入的图片，再用 `asset_attach_image` 将媒体 ID 绑定到资产或状态。
 
 `asset_voice` 用 `bind`、`primary`、`remove` 绑定已导入音频、切换主声音或解除绑定。`asset_read` 和编辑结果按主声音在前列出媒体 ID。
 

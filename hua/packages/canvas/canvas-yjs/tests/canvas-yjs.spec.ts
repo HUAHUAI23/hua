@@ -370,7 +370,7 @@ describe('@hua/canvas-yjs', () => {
     ))?.name).toBe('canvas_updates')
   })
 
-  it('returns the desktop profile directory with the canvas list even without a bound canvas', () => {
+  it('returns the desktop profile directory with the canvas list even without a bound canvas', async () => {
     const database = createDatabase(databases)
     const context = new Context()
     contexts.push(context)
@@ -378,7 +378,7 @@ describe('@hua/canvas-yjs', () => {
     context.provide('huaDb', database.database)
     const desktopProfileDir = '/home/user/.hua/profiles/hua'
     const remote = new CanvasRemoteController(context, { ...config, desktopProfileDir })
-    expect(remote.list()).toEqual({ items: [], views: [], desktopProfileDir })
+    expect(await remote.list()).toEqual({ items: [], views: [], desktopProfileDir })
   })
 
   it('reopens a copy with independent node and edge identities and no session or undo history', () => {
@@ -409,7 +409,7 @@ describe('@hua/canvas-yjs', () => {
     expect(edges[0]).toMatchObject({ source: nodes[0]?.id, target: nodes[1]?.id })
   })
 
-  it('saves validated layout preferences separately from the canvas', () => {
+  it('saves validated layout preferences separately from the canvas', async () => {
     const database = createDatabase(databases)
     const provider = createProvider(database, providers)
     const context = new Context()
@@ -417,14 +417,14 @@ describe('@hua/canvas-yjs', () => {
     new CanvasServiceController(context, provider)
     context.provide('huaDb', database.database)
     const remote = new CanvasRemoteController(context, config)
-    const { id } = remote.create({ title: 'Layout' })
+    const { id } = await remote.create({ title: 'Layout' })
     const view = { canvasId: id, width: 400, mode: 'floating' } as const
-    expect(remote.list().views).toEqual([])
+    expect((await remote.list()).views).toEqual([])
     remote.saveView(view)
-    expect(remote.list().views).toEqual([view])
+    expect((await remote.list()).views).toEqual([view])
     expect(() => remote.saveView({ ...view, width: 650 })).toThrow()
     remote.saveView({ ...view, mode: 'collapsed' })
-    expect(remote.list().views[0]?.mode).toBe('collapsed')
+    expect((await remote.list()).views[0]?.mode).toBe('collapsed')
   })
 
   it.each(['timeout', 'abort'])('ends an unacknowledged stream on %s and resumes from the last vector', async reason => {

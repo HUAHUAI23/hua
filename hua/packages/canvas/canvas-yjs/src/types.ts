@@ -1,7 +1,8 @@
 /** Client-safe request and result values for the Canvas Remote namespace. */
 import type { CanvasIncomingEdge, CanvasMeta, CanvasOrigin } from '@hua/canvas/types'
 import type { LocalUploadMedia } from '@hua/contracts'
-import type { CanvasId, MediaObjectId } from '@hua/ids'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { CanvasId, MediaObjectId, ProjectId } from '@hua/ids'
 
 const media = { w: 390, h: 292 }
 
@@ -18,6 +19,7 @@ export const canvasNodeSizes = {
 
 /** Input for creating a canvas from Home. */
 export interface CanvasCreateRequest {
+  readonly sessionId?: SessionId
   readonly title: string
 }
 
@@ -30,6 +32,8 @@ export interface CanvasPreview {
 
 /** Canvas metadata returned from the Home canvas list. */
 export interface CanvasListValue {
+  readonly workspaces?: readonly { readonly projectId: ProjectId; readonly title: string; readonly registered: boolean }[]
+  readonly currentProjectId?: ProjectId
   /** Desktop profile used to identify generated workspace files. */
   readonly desktopProfileDir?: string
   readonly views: readonly CanvasView[]

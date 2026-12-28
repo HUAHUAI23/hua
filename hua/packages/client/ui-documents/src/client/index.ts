@@ -1,5 +1,6 @@
 /** Client plugin registering the Hua Documents main panel. */
 import type {} from '@hua/canvas-yjs/remote'
+import type {} from '@hua/ui-layout/client'
 import type {} from '@hua/story-assets/remote'
 import documentsRemote from '@hua/documents/remote'
 import type { Context } from '@deepseek-ai/cordis'
@@ -252,11 +253,12 @@ function registerDocuments(ctx: Context): void {
     deferLeave: prompt => ctx.layout.deferPanelLeave?.(DOCUMENTS_PANEL_ID, prompt) ?? (() => {}),
     listPromptAssets: async scope => {
       const canvas = scope.kind === 'canvas'
-        ? (await ctx.remote.canvas.list().then(unwrap)).items.find(item => item.id === scope.id)
+        ? (await ctx.remote.canvas.list(undefined).then(unwrap)).items.find(item => item.id === scope.id)
         : undefined
       return ctx.remote.storyAssets.list(canvas?.projectId ? { kind: 'project', id: canvas.projectId } : scope, undefined).then(unwrap)
     },
-    listCanvases: async () => (await ctx.remote.canvas.list().then(unwrap)).items,
+    directory: () => ctx.remote.canvas.list(ctx.bail('hua/workspace/current-session')).then(unwrap),
+    listCanvases: async () => (await ctx.remote.canvas.list(undefined).then(unwrap)).items,
     listDocuments: (scope, filter) => ctx.remote.documents.list(scope, filter).then(unwrap),
     readDocument: (id, options) => ctx.remote.documents.read(id, options).then(unwrap),
     createDocument: (scope, input) => ctx.remote.documents.create(scope, input).then(unwrap),

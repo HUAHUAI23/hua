@@ -44,6 +44,7 @@ export interface CardTaskSnapshot {
 
 /** Lookup request identifying a story asset referenced by a tool card. */
 export interface CardAssetTarget {
+  readonly sessionId?: SessionId
   readonly scope?: AssetScope
   readonly assetId?: AssetId
   readonly ref: string

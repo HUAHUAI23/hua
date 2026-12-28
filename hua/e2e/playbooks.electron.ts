@@ -73,9 +73,10 @@ function scriptedModel(target: () => { readonly scriptId: string; readonly revis
       writes.push(text)
       return text
     }
-    const start = blocks.findLastIndex(block => block.type === 'text' && Object.values(prompts).some(prompt => block.text?.includes(prompt)))
+    // 标题生成请求和画布摘要也会引用首条指令，只匹配独立的作者消息。
+    const start = blocks.findLastIndex(block => block.type === 'text' && Object.values(prompts).some(prompt => block.text === prompt))
     if (start < 0) return defaultReply
-    const prompt = (Object.keys(prompts) as (keyof typeof prompts)[]).find(key => blocks[start]!.text!.includes(prompts[key]))!
+    const prompt = (Object.keys(prompts) as (keyof typeof prompts)[]).find(key => blocks[start].text === prompts[key])!
     const result = blocks.slice(start + 1).find(block => block.type === 'tool_result')
     if (!result) return call(prompt)
     tools.set(prompt, { text: resultText(result), failed: result.is_error === true })
@@ -554,7 +555,7 @@ test('文字创作只用会话输入框，开始写作带入草稿，发送修�
         requests.push(text)
         return requests.length === 1 ? scripts[0] : revised
       }
-      const index = blocks.findLastIndex(block => block.text?.includes(revision))
+      const index = blocks.findLastIndex(block => block.text === revision)
       if (index === -1) return model.reply(blocks, options.defaultReply)
       if (blocks.slice(index + 1).some(block => block.type === 'tool_result')) return options.defaultReply
       context = writingContext(blocks.slice(index))
@@ -633,8 +634,8 @@ test('同一会话中排队的改稿意见在切换作品后仍修改发送时�
       if (blocks.some(block => block.text?.includes(instruction))) {
         return model.writes.length === 2 ? '第一场 雾港 夜\n汽笛骤响，快艇冲出浓雾。' : model.reply(blocks, options.defaultReply)
       }
-      const index = blocks.findLastIndex(block => block.text?.includes(revision))
-      if (index < 0) return blocks.some(block => block.text?.includes(busy)) ? release.promise : model.reply(blocks, options.defaultReply)
+      const index = blocks.findLastIndex(block => block.text === revision)
+      if (index < 0) return blocks.some(block => block.text === busy) ? release.promise : model.reply(blocks, options.defaultReply)
       if (blocks.slice(index + 1).some(block => block.type === 'tool_result')) return options.defaultReply
       context = writingContext(blocks.slice(index))
       return context ? revisionReply(context, revision) : '没有收到当前步骤'
@@ -860,7 +861,7 @@ test('逐集写作改稿并采用，重启后交给助手制作分镜，在画�
   const llm = ({ apiKey, defaultReply }: { apiKey: string, defaultReply: string }) => createScriptedLlmServer({ apiKey }, blocks => {
     const text = blocks.map(block => block.text ?? '').join('\n')
     if (text.includes(instruction)) return text.includes(revision) ? revised : scripts[0]
-    const start = blocks.findLastIndex(block => block.text?.includes(cut) || handoff.test(block.text ?? '') || block.text?.includes(revision))
+    const start = blocks.findLastIndex(block => block.text === cut || handoff.test(block.text ?? '') || block.text === revision)
     if (start < 0) return model.reply(blocks, defaultReply)
     const request = blocks[start].text!
     const calls = collectInvocations(blocks.slice(start))
@@ -876,7 +877,14 @@ test('逐集写作改稿并采用，重启后交给助手制作分镜，在画�
       }
       if (!calls[1].text.includes('灯塔熄灭')) return '未读到采用稿。'
       if (calls.length === 2) return { name: 'doc_create', input: { kind: 'storyboard', title: '雾港分镜', content: shots } }
-      if (calls.length === 3) return { name: 'compile_shots', input: {
+      // 写作会话独立于画布主会话。制作时先选中同一工作区里已有的分集画布。
+      if (calls.length === 3) return { name: 'list_canvases', input: {} }
+      if (calls.length === 4) {
+        const canvases = JSON.parse(calls[3].text) as { canvasId: string }[]
+        if (canvases.length !== 1) return '无法确定本集画布。'
+        return { name: 'open_canvas', input: { canvasId: canvases[0].canvasId } }
+      }
+      if (calls.length === 5) return { name: 'compile_shots', input: {
         storyboard: { documentId: /[\da-f-]{36}/.exec(calls[2].text)?.[0], version: 1 }, shotIds: ['sh_dock', 'sh_note'],
         video: { model: THREE_SHOT_VIDEO_MODEL_KEY, params: {} }, episodeId: { scriptId, episode: 1 },
       } }

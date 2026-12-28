@@ -33,7 +33,7 @@
 | CHN | 单次链的估价、模型请求、解析与修复、取消、候选和应用回执。Host 经 `ctx.llm` 执行生成，无 Agent Loop 嵌套 |
 | 导演与下游服务 | 取已采纳的剧本版本做风格、资产、分镜、审阅、镜头编译。交接不自动插入画布、出图、出视频或合成 |
 
-移植依据为 mina 的 [screenwriting 类型入口](../../../reference/mina/packages/contracts/src/modules/screenwriting/index.ts) 中的方法、分集、运行和检查点类型，以及[工作台入口](../../../reference/mina/apps/web/src/routes/script.$scriptId.tsx)。沿用按能力编排、按集承接与人工检查点。M3 使用本地方法和项目或独立画布作用域，无账号前置条件。方法市场、云端分发和多人协作不在本期范围。
+移植依据为 mina 的 [screenwriting 类型入口](../../../reference/mina/packages/contracts/src/modules/screenwriting/index.ts) 中的方法、分集、运行和检查点类型，以及[工作台入口](../../../reference/mina/apps/web/src/routes/script.$scriptId.tsx)。沿用按能力编排、按集承接与人工检查点。作品、方法和文档共用工作区的 project 作用域，无账号前置条件。方法市场、云端分发和多人协作不在本期范围。
 
 ## 2. 包与角色
 
@@ -149,7 +149,7 @@ B6 工具和面板调用同一服务。工具估价调用 `estimate`，经 `tool
 
 ## 7. 给人的 UI
 
-由[创作 UI](../engineering/B5-creation-ui.md) 的主面板切换入口打开作品列表、方法库或上次离开的作品。会话是写作和修改的主要场所，与画布使用同一个主会话。
+由[创作 UI](../engineering/B5-creation-ui.md) 的主面板切换入口打开作品列表、方法库或上次离开的作品。会话是写作和修改的主要场所，独立写作通过工作区的写作会话进行，无须创建画布。已有作品随画布迁入工作区，保留原文、方法、稿件和检查点 ID。
 
 ```text
 ← 雨夜    [全剧构思] [分集大纲] [剧本]  1/3    第 2 集 ▾    资料与设定

@@ -16,6 +16,8 @@ function canUseMedia(ctx: Context, session: Session | undefined, args: unknown):
   const parsed = MediaObjectIdSchema.safeParse(args.mediaId)
   if (!parsed.success) return false
   const mediaId = parsed.data
+  const project = ctx.canvas.projectForSession?.(session.id, session.header.cwd)
+  if (project) return ctx.mediaStore.projectAccess(project, mediaId)
   const id = ctx.canvasSelection.current(ctx.canvas, session)
   if (!id) return false
   const canvas = ctx.canvas.get(id)

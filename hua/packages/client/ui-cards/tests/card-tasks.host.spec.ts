@@ -1,4 +1,5 @@
 import { Context } from '@deepseek-ai/cordis'
+import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { CanvasError } from '@hua/canvas'
 import { ModelKeySchema } from '@hua/contracts'
@@ -188,7 +189,7 @@ describe('CardTasksRemote', () => {
     const secondId = newAssetId()
     const ref = 'char_lin'
     let missing = false
-    ctx.provide('canvas', { list: () => [{ id: newCanvasId(), projectId: first.id }, { id: second.id }] })
+    ctx.provide('canvas', { projectForSession: () => first.id })
     ctx.provide('storyAssets', {
       resolveRef: (scope: AssetScope) => {
         if (scope.id === second.id && missing) return undefined
@@ -198,6 +199,9 @@ describe('CardTasksRemote', () => {
         id, scope: id === firstId ? first : second, refKey: ref, type: 'character', name: 'Lin', images: [],
       }),
     })
+    const sessionId = SessionId('writing-' + first.id)
+    expect(remote.getAsset({ sessionId, ref })?.assetId).toBe(firstId)
+    expect(remote.getAsset({ sessionId, scope: second, ref })).toBeNull()
     expect(remote.getAsset({ scope: second, ref })?.assetId).toBe(secondId)
     expect(remote.getAsset({ scope: second, ref, assetId: firstId })).toBeNull()
     missing = true
@@ -254,7 +258,8 @@ describe('CardTasksRemote', () => {
       },
     })
 
-    expect(remote.getAsset({ ref: '@char_lin' })).toEqual({
+    expect(remote.getAsset({ ref: '@char_lin' })).toBeNull()
+    expect(remote.getAsset({ scope, ref: '@char_lin' })).toEqual({
       assetId,
       scope,
       ref: '@char_lin',
@@ -266,7 +271,7 @@ describe('CardTasksRemote', () => {
         fullUrl: `/hua/media/${primaryMediaId}`,
       },
     })
-    expect(remote.getAsset({ ref: '@char_lin', mediaId: attachedMediaId })).toMatchObject({
+    expect(remote.getAsset({ scope, ref: '@char_lin', mediaId: attachedMediaId })).toMatchObject({
       assetId,
       media: {
         id: attachedMediaId,
@@ -278,7 +283,7 @@ describe('CardTasksRemote', () => {
     expect(urlFor).toHaveBeenCalledWith(attachedMediaId, 'thumb')
 
     deleted = true
-    expect(remote.getAsset({ ref: '@char_lin' })).toBeNull()
+    expect(remote.getAsset({ scope, ref: '@char_lin' })).toBeNull()
     expect(remote.getAsset({ ref: '   ' })).toBeNull()
   })
 

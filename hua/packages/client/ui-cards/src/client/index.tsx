@@ -205,7 +205,7 @@ export function Card(props: Props) {
     return <FlowRunCard key={props.callId} meta={meta} callId={props.callId} t={props.t} actions={props.actions} />
   }
   if (meta.schema === 'hua.asset.changed.v1') {
-    return <AssetChangedCard key={props.callId} meta={meta} callId={props.callId} t={props.t} actions={props.actions} />
+    return <AssetChangedCard sessionId={props.sessionId} key={props.callId} meta={meta} callId={props.callId} t={props.t} actions={props.actions} />
   }
   if (meta.schema === 'hua.document.changed.v1') {
     return (
@@ -372,7 +372,7 @@ function registerCards(ctx: Context): void {
         unwrap(await binding.session.prompt([{ type: 'text', text: prompt }], 'queue'))
       },
       async createAsset(canvasId, type, name, videoMediaId) {
-        const canvas = unwrap(await ctx.remote.canvas.list()).items.find(item => item.id === canvasId)
+        const canvas = unwrap(await ctx.remote.canvas.list(undefined)).items.find(item => item.id === canvasId)
         if (!canvas) throw new Error('HUA_CANVAS_NOT_FOUND')
         const asset = unwrap(await ctx.remote.storyAssets.upsert(
           canvas.projectId ? { kind: 'project', id: canvas.projectId } : { kind: 'canvas', id: canvasId },

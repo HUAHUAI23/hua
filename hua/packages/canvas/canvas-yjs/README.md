@@ -4,6 +4,8 @@ Host provider for authoritative canvas rooms. It restores each room from its lat
 
 桌面端通过配置传入当前 hua 配置目录，画布列表的 `desktopProfileDir` 供引用菜单识别默认工作区。其他启动方式省略此字段。
 
+`canvas.list` 和 `canvas.create` 只在未指定会话时选用默认工作区。指定会话失去登记关系后，Host 用在线会话或已保存会话头的目录查找原工作区。无法确定归属时，列表省略 `currentProjectId`，普通会话的 @ 菜单不查询文档和资产，新建画布也会停止。
+
 生成节点直接选取的媒体按 `<canvasId>:<nodeId>:<slotItemId>` 保留引用，移除、撤销和重做与槽位变更在同一事务中生效。来自连线的条目沿用上游节点的引用。
 
 本地上传节点的首版以 `<canvasId>:<nodeId>` 作为 `canvas_node` 引用的 owner ID。后续版本在末尾加 `:v2`、`:v3` 等，切换版本保留各版引用，复制节点只带当前素材。MED 查询项目访问权时，Host 按画布当前所属项目解析该引用，已删除或未绑定项目的画布不授予访问权。
@@ -55,3 +57,7 @@ CHN 计划通过 `CanvasService.insertPlan` 应用。Host 检查画布或项目�
 复制快照按连接和画布隔离。粘贴与创建副本以一次用户操作重建选中节点和组，保留提示词、模型、参数与直接媒体输入，重新分配 ID，不继承连线、任务和产出；选中托管分区复制时仅捕获其内部成员，不复制分区容器本身。`canvas.edit` 的 `add`、`add_image`、`add_node`、`duplicate_nodes` 与 `paste_nodes` 传入可选 `sectionId` 时，在同一事务中通过 `insert_section_nodes` 将新建顶层节点或组归入目标托管分区并排布。移出组保留绝对坐标，最后一个成员移出时普通组解组、托管分区保留。
 
 `preview` 只返回节点数、最近三张图片的 ID 与最多 60 个布局位置。复制在同一事务中持久化独立快照和媒体引用，保留项目与文档引用，不继承主会话、历史和执行状态。
+
+工作区沿用底座登记的规范目录，迁移 v8 在本机 `canvas_workspaces` 保存目录、上次显示名和稳定的 UUIDv7 `project_id`。注销工作区保留映射。第一次查询归属时，在同一事务内迁移旧画布、素材、作品与文档。事务提交后，已加载的画布房间应用同一份 Yjs 增量，更新序号并通知订阅者。迁移回滚时房间保持原状。详见 [AST](../../../docs/modules/AST.md)。
+
+资产键冲突时，画布文字、提示词和文档版本按编译器共用的 `extractReferences` 返回的原文区间改写。`@char_1` 和 `@char_char_1` 指向同一资产时一起换为新键，其余文字保留原样。

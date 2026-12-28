@@ -11,6 +11,7 @@ import styles from './playbooks.module.css'
 export interface ScriptCardProps {
   readonly actions: PlaybooksActions
   readonly script: ScriptSummary
+  readonly workspaceTitle?: string | undefined
   readonly onOpen: (script: ScriptSummary) => void
   readonly t: TranslateFn
 }
@@ -19,7 +20,7 @@ export interface ScriptCardProps {
  * @param props - Summary and open callback.
  * @returns One card of the script grid.
  */
-export function ScriptCard({ actions, script, onOpen, t }: ScriptCardProps) {
+export function ScriptCard({ actions, script, onOpen, t, workspaceTitle }: ScriptCardProps) {
   return (
     <article className={styles.scriptCard}>
       <button
@@ -32,6 +33,7 @@ export function ScriptCard({ actions, script, onOpen, t }: ScriptCardProps) {
         <PlaybookBookCover completedStages={computeBookCompletedStages(script.progress)} t={t} />
         <span className={styles.scriptCardBody}>
           <span className={styles.scriptCardTitle}>{script.title}</span>
+          {workspaceTitle && <span className={styles.scriptCardExcerpt} title={workspaceTitle}>{workspaceTitle}</span>}
           <span className={styles.scriptCardExcerpt}>{script.excerpt}</span>
           <span className={styles.scriptCardMeta}>
             {script.episodeCount !== null && <span>{formatMessage(t('episodeTotal'), { count: script.episodeCount })}</span>}

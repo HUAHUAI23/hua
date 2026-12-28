@@ -16,7 +16,7 @@ import {
 } from '@hua/contracts'
 import { openTestDatabase } from '@hua/db'
 import * as generation from '@hua/generation'
-import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId, uuidv7 } from '@hua/ids'
+import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId, newProjectId, uuidv7 } from '@hua/ids'
 import { GOOGLE_GENAI_MODEL_SPECS, VOLCENGINE_ARK_MODEL_SPECS } from '@hua/model-catalog'
 import { assert, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { z } from 'zod'
@@ -845,6 +845,18 @@ it('binds generation prompts before applying a batch or patch and rejects ambigu
 })
 
 describe('会话操作画布', () => {
+  it('默认列工作区，全部只列元数据，不能打开别的工作区的画布', async () => {
+    const { ctx, call } = await createCanvasToolHost('workspace-directory', false)
+    const projectId = newProjectId()
+    const other = ctx.canvas.create({ title: '乙', projectId: newProjectId() })
+    ctx.canvas.projectForSession = () => projectId
+    expect(await call('list_canvases', {})).toMatchObject({ value: [] })
+    expect(await call('create_canvas', { title: '甲' })).toMatchObject({ value: { projectId } })
+    expect(await call('list_canvases', {})).toMatchObject({ value: [{ title: '甲', current: true }] })
+    expect((await call('list_canvases', { all: true })).value).toHaveLength(3)
+    expect((await call('open_canvas', { canvasId: other.id })).isError).toBe(true)
+  })
+
   it('无操作画布时读取返回空节点和连线，不建图也不记录选择', async () => {
     const { ctx, agent, call } = await createCanvasToolHost('empty-read', false)
     const before = ctx.canvas.list()

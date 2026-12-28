@@ -15,7 +15,7 @@ export const inject = ['huaTools', 'documents', 'canvasSelection', 'canvas', 'st
 
 const scope = {
   type: 'object', additionalProperties: false,
-  description: '文档所属项目或独立画布及其 UUIDv7。省略时使用当前会话的操作画布或所属项目。',
+  description: '文档所属工作区的项目范围和 UUIDv7。省略时使用会话所在工作区。',
   properties: {
     kind: { type: 'string', required: true, enum: ['project', 'canvas'] },
     id: { type: 'string', required: true },
@@ -58,6 +58,12 @@ function invalid(message: string): never {
 }
 
 function parseScope(ctx: Context, exec: ToolExecution, value: InferArgs<typeof listParameters>['scope']): DocumentScope {
+  const session = exec.agent?.session
+  const projectId = session && ctx.canvas.projectForSession?.(session.id, session.header.cwd)
+  if (projectId) {
+    if (value && (value.kind !== 'project' || value.id !== projectId)) invalid('请使用当前工作区。')
+    return { kind: 'project', id: projectId }
+  }
   if (!value) {
     if (!exec.agent) return invalid('请在对话中调用，或指定文档所属项目或独立画布。')
     const id = ctx.canvasSelection.target(ctx.canvas, exec.agent.session, exec)
@@ -145,6 +151,16 @@ const changeOutput = {
 export function apply(ctx: Context): void {
   ctx.inject(['knowledge', 'promptPresets', 'freeChat'], registerChatTools)
   const documents = ctx.documents
+  function ownedId(value: string, exec: ToolExecution) {
+    const id = parseId(value)
+    const session = exec.agent?.session
+    const project = session && ctx.canvas.projectForSession?.(session.id, session.header.cwd)
+    if (project) {
+      const { scope } = documents.read(id).document
+      if (scope.kind !== 'project' || scope.id !== project) throw new DocumentError('HUA_DOC_NOT_FOUND')
+    }
+    return id
+  }
   function encodeContent(owner: DocumentScope, documentKind: DocumentKind, content: string) {
     if (documentKind !== 'storyboard' || !content.includes('@')) return content
     const projectId = owner.kind === 'canvas' ? ctx.canvas.get(owner.id).projectId : undefined
@@ -156,7 +172,7 @@ export function apply(ctx: Context): void {
 
   ctx.huaTools.register(defineHuaTool({
     name: 'doc_list',
-    description: '查找项目或独立画布中的文档。省略作用域时读取当前画布，无画布返回空列表。返回标题、ID、类型和当前版本，不含正文。只读免费。',
+    description: '查找当前工作区中的文档。返回标题、ID、类型和当前版本，不含正文。只读免费。',
     parameters: listParameters,
     hua: { sideEffect: 'read', kind: 'instant' },
     output: {
@@ -180,7 +196,7 @@ export function apply(ctx: Context): void {
     },
     execute: (args, exec) => call(listParameters, args, () => {
       const { offset, limit } = page(args, maxList)
-      if (!args.scope && exec.agent && !ctx.canvasSelection.current(ctx.canvas, exec.agent.session)) return { documents: [] }
+      if (!args.scope && exec.agent && !ctx.canvas.projectForSession?.(exec.agent.session.id, exec.agent.session.header.cwd) && !ctx.canvasSelection.current(ctx.canvas, exec.agent.session)) return { documents: [] }
       const views = documents.list(parseScope(ctx, exec, args.scope), args.kind ? { kind: args.kind } : undefined)
       return {
         documents: views.slice(offset, offset + limit).map(({ id, title, kind, currentVersion }) => ({ id, title, kind, currentVersion })),
@@ -204,14 +220,14 @@ export function apply(ctx: Context): void {
       },
       render: (_args, value) => huaToolText(JSON.stringify(value)),
     },
-    execute: args => call(readParameters, args, () => {
+    execute: (args, exec) => call(readParameters, args, () => {
       const { range, version } = args
       if (version !== undefined && !positive(version)) invalid('version 必须是从 1 开始的版本号。')
       if (range && (args.offset !== undefined || args.limit !== undefined || range.to - range.from > maxRead)) {
         invalid(`range 最多读取 ${maxRead} 个 UTF-16 单元，请勿与 offset 或 limit 同传。`)
       }
       const { offset, limit } = page(args, maxRead)
-      const result = documents.read(parseId(args.documentId), {
+      const result = documents.read(ownedId(args.documentId, exec), {
         ...(version === undefined ? {} : { version }), ...(range ? { range } : {}),
       })
       const { content } = result
@@ -253,9 +269,9 @@ export function apply(ctx: Context): void {
       },
       render: (_args, value) => huaToolText(JSON.stringify(value)),
     },
-    execute: args => call(historyParameters, args, () => {
+    execute: (args, exec) => call(historyParameters, args, () => {
       const { offset, limit } = page(args, maxList)
-      const history = documents.history(parseId(args.documentId))
+      const history = documents.history(ownedId(args.documentId, exec))
       return {
         versions: history.slice(offset, offset + limit).map(row => ({ ...row, basisRefs: [...row.basisRefs] })),
         ...(offset + limit < history.length ? { nextOffset: offset + limit } : {}),
@@ -284,8 +300,8 @@ export function apply(ctx: Context): void {
       },
       render: (_args, value) => huaToolText(JSON.stringify(value)),
     },
-    execute: args => call({ documentId }, args, () => {
-      const { stale, changes } = documents.staleness(parseId(args.documentId))
+    execute: (args, exec) => call({ documentId }, args, () => {
+      const { stale, changes } = documents.staleness(ownedId(args.documentId, exec))
       return { stale, changes: [...changes] }
     }),
   }))
@@ -296,9 +312,9 @@ export function apply(ctx: Context): void {
     parameters: restoreParameters,
     hua: { sideEffect: 'draft', kind: 'instant', requires: ['document'], produces: ['document'] },
     output: changeOutput,
-    execute: args => call(restoreParameters, args, (): Change => {
+    execute: (args, exec) => call(restoreParameters, args, (): Change => {
       if (!positive(args.version) || !positive(args.expectedVersion)) invalid('历史版本和当前版本必须是正整数。')
-      const result = documents.restoreVersion(parseId(args.documentId), args.version, {
+      const result = documents.restoreVersion(ownedId(args.documentId, exec), args.version, {
         expectedVersion: args.expectedVersion, author: 'agent',
       })
       return { action: 'saved', documentId: result.documentId, version: result.version, basisRefs: [...result.basisRefs] }
@@ -307,7 +323,7 @@ export function apply(ctx: Context): void {
 
   ctx.huaTools.register(defineHuaTool({
     name: 'doc_create',
-    description: '需要新文档时，提供类型、标题和全文，默认使用当前画布或项目，创建第 1 版并返回文档 ID。免费写入草稿。',
+    description: '需要新文档时，提供类型、标题和全文，默认使用会话所在工作区，创建第 1 版并返回文档 ID。免费写入草稿。',
     parameters: createParameters,
     hua: { sideEffect: 'draft', kind: 'instant', produces: ['document'] },
     output: changeOutput,
@@ -327,9 +343,9 @@ export function apply(ctx: Context): void {
     parameters: saveParameters,
     hua: { sideEffect: 'draft', kind: 'instant', requires: ['document'], produces: ['document'] },
     output: changeOutput,
-    execute: args => call(saveParameters, args, (): Change => {
+    execute: (args, exec) => call(saveParameters, args, (): Change => {
       if (!positive(args.expectedVersion)) invalid('请用 doc_read 确认 expectedVersion，版本号从 1 开始。')
-      const id = parseId(args.documentId)
+      const id = ownedId(args.documentId, exec)
       const { document } = documents.read(id)
       const result = documents.save(id, encodeContent(document.scope, document.kind, args.content), {
         expectedVersion: args.expectedVersion, ...authorship(args),

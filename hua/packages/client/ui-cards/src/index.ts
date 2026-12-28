@@ -142,35 +142,27 @@ export class CardTasksRemote extends TypertRemoteService {
     const storyAssets = this.ctx.get('storyAssets')
     const canvas = this.ctx.get('canvas')
     if (!storyAssets || !canvas) return null
-    const seen = new Set<string>()
-    for (const item of canvas.list()) {
-      const scope: AssetScope = item.projectId
-        ? { kind: 'project', id: item.projectId }
-        : { kind: 'canvas', id: item.id }
-      if (target.scope && (scope.kind !== target.scope.kind || scope.id !== target.scope.id)) continue
-      const key = `${scope.kind}:${scope.id}`
-      if (seen.has(key)) continue
-      seen.add(key)
-      const resolved = storyAssets.resolveRef(scope, ref)
-      if (!resolved || (target.assetId !== undefined && resolved.assetId !== target.assetId)) continue
-      try {
-        const detail = storyAssets.get(resolved.assetId)
-        const mediaId = pickAssetMediaId(detail, requestedMediaId)
-        const media = mediaId ? this.projectMedia(mediaId) : undefined
-        return {
-          assetId: detail.id,
-          scope: detail.scope,
-          ref: detail.refKey,
-          name: detail.name,
-          type: detail.type,
-          ...(media ? { media } : {}),
-        }
-      } catch (error) {
-        if (error instanceof AssetError && error.code === 'HUA_ASSET_NOT_FOUND') return null
-        throw error
+    const project = target.sessionId && canvas.projectForSession?.(target.sessionId)
+    const scope: AssetScope | undefined = project ? { kind: 'project', id: project } : target.scope
+    if (!scope || (target.scope && (scope.kind !== target.scope.kind || scope.id !== target.scope.id))) return null
+    const resolved = storyAssets.resolveRef(scope, ref)
+    if (!resolved || (target.assetId !== undefined && resolved.assetId !== target.assetId)) return null
+    try {
+      const detail = storyAssets.get(resolved.assetId)
+      const mediaId = pickAssetMediaId(detail, requestedMediaId)
+      const media = mediaId ? this.projectMedia(mediaId) : undefined
+      return {
+        assetId: detail.id,
+        scope: detail.scope,
+        ref: detail.refKey,
+        name: detail.name,
+        type: detail.type,
+        ...(media ? { media } : {}),
       }
+    } catch (error) {
+      if (error instanceof AssetError && error.code === 'HUA_ASSET_NOT_FOUND') return null
+      throw error
     }
-    return null
   }
 
   /**
