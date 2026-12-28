@@ -1,6 +1,6 @@
 /** 桌面 Host 在解析 profile 之前升级本机数据库。 */
 import * as databaseApi from '@hua/db'
-import { claimDataDirectory, Config, HuaDatabase, resolveConfig, upgradeDatabase, type DataProgram, type ModuleMigrations, type UpgradeReport } from '@hua/db'
+import { claimDataDirectory, Config, HuaDatabase, migrateAll, needsUpgrade, resolveConfig, upgradeDatabase, type DataProgram, type ModuleMigrations, type UpgradeReport } from '@hua/db'
 import { MEDIA_MIGRATIONS, MEDIA_REFERENCE_TABLE } from '@hua/media-store/migrations'
 import { ATTACHMENT_IMAGE_MIGRATIONS } from '@hua/attachments-media/migrations'
 import { STORY_ASSET_MIGRATIONS } from '@hua/story-assets/migrations'
@@ -77,6 +77,22 @@ export function upgradeHuaDatabase(appVersion: string, backupFile?: string): Upg
   try {
     database.registerBackupTable(MEDIA_REFERENCE_TABLE)
     return upgradeDatabase(database, HUA_MIGRATIONS, appVersion)
+  } finally {
+    database.close()
+  }
+}
+
+/**
+ * 命令行启动插件前检查数据库。全新数据库直接建表，已有数据需要升级时不改动，由桌面版备份后升级。
+ * @returns 数据库结构是否与当前版本一致。
+ * @throws HuaDbError 数据库由更新的版本写入、损坏或无法打开。
+ */
+export function huaDatabaseReady(): boolean {
+  const database = HuaDatabase.open(resolveConfig(Config({})))
+  try {
+    if (needsUpgrade(database, HUA_MIGRATIONS)) return false
+    migrateAll(database, HUA_MIGRATIONS)
+    return true
   } finally {
     database.close()
   }

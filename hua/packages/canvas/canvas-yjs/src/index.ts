@@ -91,6 +91,8 @@ export interface CanvasYjsProvider extends Required<Pick<CanvasService, 'splitTe
   bindSession(id: CanvasId, sessionId: SessionId): SessionId
   /** Looks up a live canvas by its main Session. */
   canvasForSession(sessionId: SessionId): CanvasId | undefined
+  /** Lists live canvases changed by a Session's Agent calls, in creation order. */
+  canvasesChangedBy(sessionId: SessionId): readonly CanvasId[]
   /** Returns a stable fingerprint of the current canvas content. */
   fingerprint(id: CanvasId): string
   /** Returns persisted changes after a sequence, excluding an optional origin. */
@@ -635,6 +637,11 @@ export class CanvasServiceController extends Service implements CanvasService {
     return this.provider.canvasForSession(sessionId)
   }
 
+  /** Lists live canvases changed by a Session's Agent calls, in creation order. */
+  canvasesChangedBy(sessionId: SessionId): readonly CanvasId[] {
+    return this.provider.canvasesChangedBy(sessionId)
+  }
+
   undo(id: CanvasId, scope: UndoScope): void {
     this.provider.undo(id, scope)
   }
@@ -750,6 +757,11 @@ export class CanvasYjsService extends Service implements CanvasYjsProvider {
   /** Looks up a live canvas by its main Session. */
   canvasForSession(sessionId: SessionId): CanvasId | undefined {
     return this.provider.canvasForSession(sessionId)
+  }
+
+  /** Lists live canvases changed by a Session's Agent calls, in creation order. */
+  canvasesChangedBy(sessionId: SessionId): readonly CanvasId[] {
+    return this.provider.canvasesChangedBy(sessionId)
   }
 
   undo(id: CanvasId, scope: UndoScope): void {
@@ -1037,6 +1049,16 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
       return row === undefined ? undefined : CanvasIdSchema.parse(row.id)
     } catch (error) {
       throw storageError('Canvas Session binding could not be resolved', error)
+    }
+  }
+
+  canvasesChangedBy(sessionId: SessionId): readonly CanvasId[] {
+    try {
+      return this.#database.read(session => session.all(`SELECT id FROM canvases WHERE deleted_at IS NULL
+        AND id IN (SELECT canvas_id FROM canvas_agent_calls WHERE session_id = ?) ORDER BY created_at, id`, [sessionId]))
+        .map(row => CanvasIdSchema.parse(row.id))
+    } catch (error) {
+      throw storageError('Canvases changed by a Session could not be listed', error)
     }
   }
 
