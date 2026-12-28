@@ -175,6 +175,18 @@ test('不能在终端确认时停止，不提交生成', async () => {
   }, { llm: drawScript })
 })
 
+test('桌面版设为直接生成时不再确认', async () => {
+  await withHome(async cli => {
+    await mkdir(join(cli.home, 'profiles/hua'), { recursive: true })
+    await writeFile(join(cli.home, 'profiles/hua/cordis.patch.yml'), '- id: hua-policy\n  config: { autonomy: full_auto }\n')
+    const result = await huaRun(['画一张灯塔'], cli)
+    expect(result.code, result.stderr).toBe(0)
+    expect(result.stdout).toContain(drawn)
+    expect(result.stderr).not.toContain('需要确认生成')
+    expect(cli.requests).toHaveLength(1)
+  }, { llm: drawScript })
+})
+
 test('在终端确认后生成，拒绝时不提交', async () => {
   await withHome(async cli => {
     const rejected = await huaRun(['画一张灯塔'], { ...cli, answers: ['n'] })

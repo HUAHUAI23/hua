@@ -48,7 +48,7 @@ it('沿用桌面版的配置和关闭状态，不带入用户插件和由命令�
   mkdirSync(join(home, 'profiles/hua'), { recursive: true })
   writeFileSync(join(home, 'profiles/hua/cordis.patch.yml'), `
 - id: hua-policy
-  config: { generationMode: direct }
+  config: { autonomy: full_auto }
 - id: tool-web
   disabled: true
 - id: tool-shell
@@ -65,7 +65,7 @@ it('沿用桌面版的配置和关闭状态，不带入用户插件和由命令�
   const settings = join(home, 'cli/desktop-settings.yml')
   expect(result).toEqual({ patches: [settings, '/extra.yml'] })
   const text = readFileSync(settings, 'utf8')
-  expect(text).toContain('generationMode: direct')
+  expect(text).toContain('autonomy: full_auto')
   expect(text).toMatch(/id: tool-web\s+disabled: true/u)
   expect(text).not.toMatch(/tool-shell|webserver|hua-run|user-plugin/u)
   if (process.platform !== 'win32') expect(statSync(settings).mode & 0o777).toBe(0o600)
@@ -114,7 +114,7 @@ it('已有数据需要升级、来自更新版本或无法打开时不启动', a
 
 it('桌面版设置损坏时停止，不改用默认设置', async () => {
   mkdirSync(join(home, 'profiles/hua'), { recursive: true })
-  writeFileSync(join(home, 'profiles/hua/cordis.patch.yml'), 'generationMode: direct\n')
+  writeFileSync(join(home, 'profiles/hua/cordis.patch.yml'), 'autonomy: full_auto\n')
   await expect(prepareHuaRun(['--workspace', workspace, '画图'], [])).resolves.toEqual({ exitCode: 1 })
   expect(stderr).toContain('无法读取桌面版设置：内容不是插件列表')
 })
