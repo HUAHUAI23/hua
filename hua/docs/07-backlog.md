@@ -274,4 +274,5 @@
 | TST-FIX-9 | 查明并修复对话分支桌面用例断续失败 [#1115](https://github.com/HUAHUAI23/hua/issues/1115) | 2 | TST-FIX-8、WSP-5 |
 | TST-FIX-10 | 输入量快照改为上限检查，消除反复冲突 [#1116](https://github.com/HUAHUAI23/hua/issues/1116) | 1 | — |
 | TST-FIX-11 | 画布加载提示不遮挡顶栏，安装包验收等加载完成 [#1127](https://github.com/HUAHUAI23/hua/issues/1127) | 1.5 | #1095 |
+| TST-FIX-12 | 修复主线全量检查中云端计费与拆分文本两份用例 [#1135](https://github.com/HUAHUAI23/hua/issues/1135) | 1.5 | #1113 |
 | TST-FIX-6 | 修复云端切换自备密钥重启后的失败，恢复全量检查 [#1087](https://github.com/HUAHUAI23/hua/issues/1087) | 1 | — |
