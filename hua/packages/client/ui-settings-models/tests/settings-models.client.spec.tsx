@@ -768,11 +768,12 @@ describe('plugin apply', () => {
       await waitFor(() => { expect(dock).toBeTruthy() })
       render(dock)
       expect(await screen.findByText(en.sourceLoading)).toBeTruthy()
-      expect(set).toHaveBeenLastCalledWith({ reason: en.sourceLoading, allowDraftEditing: true })
+      const editing = profile === 'web-preview' ? { allowDraftEditing: true } : {}
+      expect(set).toHaveBeenLastCalledWith({ reason: en.sourceLoading, ...editing })
       await act(async () => { first.resolve(undefined) })
       fireEvent.click(await screen.findByRole('button', { name: en.setupAssistant }))
       expect(openSection).toHaveBeenLastCalledWith(HUA_MODELS_SETTINGS_SECTION_ID)
-      expect(block).toEqual({ reason: en.noAssistantModel, allowDraftEditing: true })
+      expect(block).toEqual({ reason: en.noAssistantModel, ...editing })
       const { tests, actions, billing } = settings!
       if (profile === 'web-preview') {
         renderSection('assistant', createActions(), { billing, tests })

@@ -4,7 +4,7 @@ import type { PendingSubmission } from '@deepseek-ai/dsh-api-session-controller/
 import type { InjectFace, PropsRenderFactories, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { UserTextFacts } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import {
-  DisclosureRow, IconBranchOutlineRegular, IconWarningOutlineRegular, IconWifiOffOutlineRegular, IconWifiOutlineRegular,
+  Button, DisclosureRow, IconBranchOutlineRegular, IconWarningOutlineRegular, IconWifiOffOutlineRegular, IconWifiOutlineRegular,
   InspectButton, JsonBlock, StateDot,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
@@ -53,11 +53,16 @@ interface RetryCountdown {
   seconds: number
 }
 
+function modelUnavailable(code: unknown): boolean {
+  return code === 'NO_ADAPTER' || code === 'UNKNOWN_MODEL' || code === 'MODEL_UNSUPPORTED'
+}
+
 function failureMessage(
   message: string,
   code: unknown,
   t: ChatViewSlotProps['t'],
 ): string {
+  if (modelUnavailable(code)) return t('message.failure.modelUnavailable')
   if (code === 'ACCOUNT_SIGNED_OUT') return t('message.failure.accountSignedOut')
   if (code === 'INTERRUPTED') return t('message.failure.interrupted')
   if (code === 'ACCOUNT_SIGN_IN_REQUIRED') return t('message.failure.accountSignInRequired')
@@ -162,8 +167,9 @@ function ModelRetryItem({ node, active, inFlight, failed, grouped, inspect, t }:
 }
 
 /** Persistent, turn-positioned feedback for a terminal failure. */
-function TurnErrorItem({ node, t }: {
+function TurnErrorItem({ node, t, openModelSettings }: {
   node: TurnErrorNode
+  openModelSettings: () => void
   t: ChatViewSlotProps['t']
 }) {
   return (
@@ -173,7 +179,9 @@ function TurnErrorItem({ node, t }: {
         <span className={css.turnErrorTitle}>{node.code === 'ACCOUNT_SIGNED_OUT' || node.code === 'INTERRUPTED' ? t('message.taskStopped') : t('message.turnError')}</span>
         <span className={css.turnErrorMessage}>{failureMessage(node.message, node.code, t)}</span>
       </div>
-      {node.code !== undefined && node.code !== 'INTERRUPTED' && <code className={css.turnErrorCode}>{node.code}</code>}
+      {modelUnavailable(node.code)
+        ? <Button size="sm" variant="outline" onClick={openModelSettings}>{t('message.failure.setupModel')}</Button>
+        : node.code !== undefined && node.code !== 'INTERRUPTED' && <code className={css.turnErrorCode}>{node.code}</code>}
     </div>
   )
 }
@@ -457,8 +465,10 @@ export const RetryNodeView = memo(function RetryNodeView({ node, inspectRequest,
 })
 
 /** Terminal turn-error keyed Chat renderer. */
-export const TurnErrorNodeView = memo(function TurnErrorNodeView({ node, t }: ChatNodeViewProps<'turn-error'>) {
-  return <TurnErrorItem node={node.data} t={t} />
+export const TurnErrorNodeView = memo(function TurnErrorNodeView({
+  node, t, openModelSettings,
+}: ChatNodeViewProps<'turn-error'> & InjectFace<{ openModelSettings: () => void }>) {
+  return <TurnErrorItem node={node.data} t={t} openModelSettings={openModelSettings} />
 })
 
 /** Max-tokens turn-end notice keyed Chat renderer. */

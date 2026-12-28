@@ -85,9 +85,10 @@ function ChatBilling({ billing, t, block, resolving, empty, initialProvider, fir
   else if (needsSetup) reason = t('noAssistantModel')
   else if (llm === 'cloud') reason = cloud.blocked
   else if (selectModel) reason = t('selectAssistantModel')
+  const allowDraftEditing = selectModel || (cloud.disabled && (needsSetup || pending))
   useLayoutEffect(() => {
-    if (reason) return block?.(selectModel || needsSetup || pending ? { reason, allowDraftEditing: true } : { reason })
-  }, [block, reason, selectModel, needsSetup, pending])
+    if (reason) return block?.(allowDraftEditing ? { reason, allowDraftEditing: true } : { reason })
+  }, [block, reason, allowDraftEditing])
   if (pending || failed) {
     return <div className={styles.chatBilling} role="status">{reason}</div>
   }
