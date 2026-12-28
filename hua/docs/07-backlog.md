@@ -234,3 +234,9 @@
 | UIR-15 | 配乐可直接上传或从素材中选择 [#1056](https://github.com/HUAHUAI23/hua/issues/1056) | 2 | UIR-14 |
 | UIR-16 | 统一全部浮层的底色、阴影与内部排版 [#1058](https://github.com/HUAHUAI23/hua/issues/1058) | 3 | — |
 | UIR-17 | 统一全部弹窗排版并重做分集结构 [#1059](https://github.com/HUAHUAI23/hua/issues/1059) | 3 | — |
+| UIR-18 | 角色、场景与道具改在画布内管理 [#1061](https://github.com/HUAHUAI23/hua/issues/1061) | 3 | — |
+| UIR-19 | 侧边栏资产改为全局资产库 [#1062](https://github.com/HUAHUAI23/hua/issues/1062) | 5 | UIR-18 |
+| UIR-20 | 分镜与分集资产移出文字创作 [#1063](https://github.com/HUAHUAI23/hua/issues/1063) | 3 | UIR-14 |
+| UIR-21 | 弹窗加宽分三档，重做方法详情 [#1064](https://github.com/HUAHUAI23/hua/issues/1064) | 4 | UIR-17 |
+| UIR-22 | 重做画布列表与用量统计 [#1065](https://github.com/HUAHUAI23/hua/issues/1065) | 4 | — |
+| AGT-FORK-1 | 验证并补齐对话分支 [#1066](https://github.com/HUAHUAI23/hua/issues/1066) | 2 | — |
