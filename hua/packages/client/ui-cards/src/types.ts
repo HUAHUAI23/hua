@@ -37,6 +37,7 @@ export interface CardTaskSnapshot {
   readonly status: GenTaskStatus
   readonly statusVersion: number
   readonly cloudDisplay?: import('@hua/gen-tasks').CloudTaskDisplay
+  readonly modelDisplay?: import('@hua/gen-tasks').ModelTaskDisplay
   readonly errorCode?: string
   readonly source?: CardTaskSource
   readonly media: readonly CardTaskMedia[]

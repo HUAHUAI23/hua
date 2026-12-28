@@ -96,6 +96,17 @@ class AsyncQueue<T> {
 describe('NodeRunOverlay states and interactions', () => {
   const nodeId = newNodeId()
 
+  it('explains a task paused by a removed model instead of showing progress, until it resumes', () => {
+    const paused = { status: 'running', byok: true, modelDisplay: { revision: 1, unavailable: true } } as const
+    const props = { nodeId, nodeType: 'image_generation', t } as const
+    const view = render(<NodeRunOverlay {...props} runtime={paused} />)
+    expect(screen.getByTestId('node-run-bar').textContent).toContain(t('modelPaused'))
+    expect(screen.queryByTestId('node-run-progress')).toBeNull()
+    view.rerender(<NodeRunOverlay {...props} runtime={{ ...paused, modelDisplay: { revision: 2, unavailable: false } }} />)
+    expect(screen.getByTestId('node-run-bar').textContent).not.toContain(t('modelPaused'))
+    expect(screen.getByTestId('node-run-progress')).toBeTruthy()
+  })
+
   it.each(['cancelled', 'succeeded'] as const)('clears the overlay after %s', status => {
     render(<NodeRunOverlay nodeId={nodeId} nodeType="image_generation" runtime={{ status }} t={t} />)
     expect(screen.getByTestId('node-run-badge').textContent).toBe('')

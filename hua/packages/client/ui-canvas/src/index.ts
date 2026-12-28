@@ -236,6 +236,7 @@ function projectNodeRunState(
     createdAt: state.createdAt,
     updatedAt,
     ...(task?.cloudDisplay && { cloudDisplay: task.cloudDisplay }),
+    ...(task?.modelDisplay && { modelDisplay: task.modelDisplay }),
     ...(task?.source === 'byok' && { byok: true }),
     ...(task?.source !== 'cloud' && error !== undefined ? { error } : {}),
     ...(errorCode !== undefined ? { errorCode } : {}),

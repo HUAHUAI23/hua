@@ -323,6 +323,27 @@ describe('GenerateImageCard', () => {
     expect(results.attachImage).toHaveBeenCalledTimes(2)
   })
 
+  it('shows a pause while the model is unavailable, keeps cancel, and ignores a late pause after it resumes', async () => {
+    const { props, actions, taskId, emitSnapshot } = fixture('zh')
+    Object.assign(actions, { cancelTask: vi.fn() })
+    const view = render(<Card {...props as ComponentProps<typeof Card>} />)
+    await act(async () => {})
+    const snapshot = { taskId, source: 'byok', status: 'running', statusVersion: 3, media: [] } as const
+    const paused = { ...snapshot, modelDisplay: { revision: 1, unavailable: true } }
+    act(() => { emitSnapshot(paused) })
+    expect(view.getByText(zh.modelPaused)).toBeTruthy()
+    expect(view.queryByRole('list')).toBeNull()
+    expect(view.getByText(zh.cancelTask)).toBeTruthy()
+    act(() => {
+      emitSnapshot({ ...snapshot, modelDisplay: { revision: 2, unavailable: false } })
+      emitSnapshot(paused)
+    })
+    expect(view.queryByText(zh.modelPaused)).toBeNull()
+    expect(view.getByRole('list')).toBeTruthy()
+    act(() => { emitSnapshot({ ...snapshot, status: 'failed', statusVersion: 4, errorCode: 'HUA_GEN_MODEL_NOT_FOUND' }) })
+    expect(view.getByRole('alert').textContent).toBe(zh.errorModelUnavailable)
+  })
+
   it('orders cloud updates within one status version and requests retrieval only', async () => {
     const { props, actions, taskId, emitSnapshot } = fixture('zh')
     const view = render(<Card {...props as ComponentProps<typeof Card>} />)

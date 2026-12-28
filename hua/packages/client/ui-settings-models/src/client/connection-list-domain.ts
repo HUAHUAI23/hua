@@ -15,6 +15,17 @@ export interface ConnectionRowStatus {
 }
 
 /**
+ * Whether the plugin that registered a connection's vendor is turned off or uninstalled.
+ * The saved connection and key stay, and the only useful action is deleting them.
+ * @param connection - Saved connection view.
+ * @param vendors - Vendor list from `connections.vendors`.
+ * @returns True when no registered vendor can serve the connection.
+ */
+export function pluginUnavailable(connection: ConnectionSettingsView, vendors: readonly ConnectionVendorView[]): boolean {
+  return connection.pluginVendor === true && !vendors.some(item => item.id === connection.vendor)
+}
+
+/**
  * Describe the latest test of one connection. A connection that was not tested is never reported as working.
  * @param connection - Saved connection view.
  * @param test - Latest test in this application run, if any.
@@ -71,7 +82,7 @@ export function sharePercents(weights: readonly number[]): number[] {
 
 /**
  * Share of requests of every enabled connection of the uses that take their own connections.
- * @param connections - Saved connection views.
+ * @param connections - Saved connection views that can take requests.
  * @param sources - Selected source per use.
  * @returns Percentage by connection ID; other connections are absent.
  */

@@ -19,7 +19,7 @@ import { binding, connectionId, model, origin, reopen, validate } from './fixtur
 import { resolveNodeMediaInputs } from '../../../canvas/flows/src/media.ts'
 import { Derivatives } from '../../../media/media-store/src/derive.ts'
 import { Store } from '../../../media/media-store/src/store.ts'
-import { GenTasksService, taskProjectScope, type GenTaskDependencies } from '../src/index.ts'
+import { GenTasksService, taskProjectScope, type GenTask, type GenTaskDependencies } from '../src/index.ts'
 import * as generationRoute from '@hua/generation-route'
 import { GenerationError, HuaGenerationService, RetryableSubmissionRejection, taskQuote } from '@hua/generation'
 import { openAIImageSpec } from '@hua/generation-openai-images'
@@ -274,6 +274,19 @@ describe('@hua/gen-tasks', () => {
       expect(callFinished).toHaveBeenCalledOnce()
     })
 
+    it('reports a pause and its end to subscribers in order without changing the saved status', async () => {
+      const { tasks, create, change } = await setup()
+      const { id } = create()
+      await vi.advanceTimersByTimeAsync(0)
+      const seen: GenTask[] = []
+      tasks.subscribe(id, task => { seen.push(task) })
+      change(false)
+      change(true)
+      expect(seen.map(task => [task.status, task.modelDisplay?.unavailable])).toEqual([['running', true], ['running', false]])
+      expect(new Set(seen.map(task => task.statusVersion)).size).toBe(1)
+      expect(seen[1]!.modelDisplay!.revision).toBeGreaterThan(seen[0]!.modelDisplay!.revision)
+    })
+
     it.each(['expire', 'restart', 'price change'] as const)('keeps an unsent request safe through %s', async action => {
       const { tasks, open, create, change, resolveRoute, estimate, callFinished, start } = await setup()
       const route = Promise.withResolvers<ConnectionRoute>()
@@ -339,11 +352,14 @@ describe('@hua/gen-tasks', () => {
       if (action === 'restart') tasks.dispose()
       const current = action === 'restart' ? open() : tasks
       await vi.advanceTimersByTimeAsync(20)
-      expect(current.get(id)).toMatchObject({ status: 'running', providerTaskId: 'accepted', deadlineAt })
+      expect(current.get(id)).toMatchObject({
+        status: 'running', providerTaskId: 'accepted', deadlineAt, modelDisplay: { unavailable: true },
+      })
       if (action === 'cancel') await current.cancel(id)
       if (action === 'resume') change(true)
       await vi.advanceTimersByTimeAsync(action === 'resume' ? 1 : 70)
       change(true, current)
+      expect(current.get(id)?.modelDisplay?.unavailable).toBe(action === 'resume' ? false : undefined)
       if (action === 'cancel') {
         expect(current.get(id)?.status).toBe('cancelled')
         expect(current.get(id)?.errorDetail).toContain('计费')

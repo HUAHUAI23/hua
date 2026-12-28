@@ -20,6 +20,7 @@ export interface ProjectedTask {
   readonly fromHost: boolean
   readonly ownerSessionId?: CardTaskSnapshot['ownerSessionId']
   readonly cloudDisplay?: CardTaskSnapshot['cloudDisplay']
+  readonly modelDisplay?: CardTaskSnapshot['modelDisplay']
   readonly errorCode?: string
   readonly source?: CardTaskSource
   readonly mediaIds: readonly MediaObjectId[]
@@ -69,6 +70,10 @@ export function initialTaskProjection(meta: GenerationTaskPresentation): Project
   }
 }
 
+function displayRevision({ cloudDisplay, modelDisplay }: Pick<ProjectedTask, 'cloudDisplay' | 'modelDisplay'>): number {
+  return cloudDisplay?.revision ?? modelDisplay?.revision ?? 0
+}
+
 /**
  * Merge a Host task snapshot using monotonic statusVersion ordering.
  * Out-of-order (lower version) and duplicate (same version after Host hydration) snapshots are ignored.
@@ -80,7 +85,7 @@ export function mergeTaskSnapshot(current: ProjectedTask, incoming: CardTaskSnap
   if (incoming.taskId !== current.taskId) return current
   if (incoming.statusVersion < current.statusVersion) return current
   if (incoming.statusVersion === current.statusVersion && current.fromHost
-    && (incoming.cloudDisplay?.revision ?? 0) <= (current.cloudDisplay?.revision ?? 0)) return current
+    && displayRevision(incoming) <= displayRevision(current)) return current
   const mediaIds = incoming.media.length > 0
     ? incoming.media.map(item => item.id)
     : incoming.status === 'succeeded'
@@ -100,6 +105,7 @@ export function mergeTaskSnapshot(current: ProjectedTask, incoming: CardTaskSnap
     fromHost: true,
     ownerSessionId: incoming.ownerSessionId,
     ...(incoming.cloudDisplay && { cloudDisplay: incoming.cloudDisplay }),
+    ...(incoming.modelDisplay && { modelDisplay: incoming.modelDisplay }),
     ...(incoming.errorCode === undefined ? {} : { errorCode: incoming.errorCode }),
     ...(source === undefined ? {} : { source }),
     mediaIds,

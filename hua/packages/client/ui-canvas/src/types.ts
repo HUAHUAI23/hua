@@ -254,6 +254,7 @@ export interface CanvasNodeRunStateUpdate {
   readonly error?: string
   readonly byok?: boolean
   readonly cloudDisplay?: import('@hua/gen-tasks').CloudTaskDisplay
+  readonly modelDisplay?: import('@hua/gen-tasks').ModelTaskDisplay
   readonly errorCode?: string
   readonly groupProgress?: CanvasGroupRunProgress
 }

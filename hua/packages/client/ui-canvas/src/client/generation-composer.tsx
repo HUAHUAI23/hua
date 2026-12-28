@@ -58,7 +58,7 @@ export function localizeGenerationError(error: unknown, t: CanvasTranslate, isVi
   if (code === 'HUA_GEN_INVALID_CONFIG' || code === 'HUA_FLOW_INPUT_UNSUPPORTED' || code === 'HUA_FLOW_INPUT_LIMIT') {
     return t('invalidParams')
   }
-  if (code === 'HUA_GEN_MODEL_NOT_FOUND') return t('missingModel')
+  if (code === 'HUA_GEN_MODEL_NOT_FOUND') return t('modelUnavailable')
   return t(isVideo ? 'videoFailed' : 'taskError')
 }
 
@@ -501,7 +501,10 @@ export function GenerationComposer(props: CanvasComposerProps) {
         {mediaError && (
           <p className={css.inspectorAlert} role="alert">{mediaError}</p>
         )}
-        {availableModels.length > 0 && !selectedModel && (
+        {readiness?.modelUnavailable && (
+          <p className={css.inspectorAlert} role="alert" data-testid="inspector-model-unavailable">{t('modelUnavailable')}</p>
+        )}
+        {availableModels.length > 0 && !data.model && (
           <small className={css.inspectorHint} data-testid="inspector-missing-model">{t('missingModel')}</small>
         )}
         {selectedModel && !paramsValid && (

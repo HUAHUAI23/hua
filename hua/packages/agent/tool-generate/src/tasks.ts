@@ -67,6 +67,7 @@ function generationRow(task: GenTask) {
     taskId: task.id, kind: 'generation', canvasId, nodeId, author: initiator.author,
     status: task.status, model: task.model, createdAt: task.createdAt, updatedAt: task.updatedAt,
     attempt: task.attempt, ...(task.errorCode && { errorCode: task.errorCode }),
+    ...(task.modelDisplay?.unavailable && { modelUnavailable: true }),
   }
 }
 

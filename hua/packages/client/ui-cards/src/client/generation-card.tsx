@@ -63,6 +63,7 @@ const ERROR_KEYS: Readonly<Record<string, CanvasCardsLocaleKey>> = {
   HUA_TASK_ROUTE_UNAVAILABLE: 'errorRouteUnavailable',
   HUA_GEN_INSUFFICIENT_BALANCE: 'errorBalance',
   HUA_GEN_INVALID_KEY: 'errorKey',
+  HUA_GEN_MODEL_NOT_FOUND: 'errorModelUnavailable',
   HUA_GW_AUTH_REQUIRED: 'errorLogin',
   HUA_TASK_SUBMISSION_UNKNOWN: 'errorSubmissionUnknown',
   HUA_TASK_STATE_CONFLICT: 'errorStateConflict',
@@ -317,6 +318,7 @@ export function GenerationCard({ session, meta, callId, t, actions }: Generation
   const cloud = task.cloudDisplay
   const phase = cloud?.phase
   const hint = cloud?.pause ?? (phase === 'succeeded' || phase === 'cancelled' || phase === 'failed' || phase === 'unknown' ? undefined : phase)
+  const modelPaused = task.modelDisplay?.unavailable === true
   const sourceText = task.source === 'cloud' ? t('sourceCloud') : task.source === 'byok' ? t('sourceByok') : ''
   const detailText = sourceText ? `${estimateText} · ${sourceText}` : estimateText
   const errorKey = (task.errorCode && ERROR_KEYS[task.errorCode]) || 'errorGeneric'
@@ -331,11 +333,12 @@ export function GenerationCard({ session, meta, callId, t, actions }: Generation
       <small>{t(inherited ? 'originalSessionTask' : 'agent')}</small>
     </header>
     {hint && <p role="status">{t(`cloudHint_${hint}`)}</p>}
+    {modelPaused && <p role="status">{t('modelPaused')}</p>}
     <div>
       <span>{task.modelName}<small>{detailText}</small></span>
       {(task.status !== 'succeeded' || !task.media.length) && viewCanvas}
     </div>
-    {activeStage >= 0 && task.status !== 'succeeded' && !cloud?.pause && cloud?.phase !== 'cancel_pending' && cloud?.phase !== 'reconciling' && (
+    {activeStage >= 0 && task.status !== 'succeeded' && !modelPaused && !cloud?.pause && cloud?.phase !== 'cancel_pending' && cloud?.phase !== 'reconciling' && (
       <ol className={css.stageTrack} aria-label={title}>
         {VIDEO_STAGES.map((stage, index) => {
           const state = index < activeStage

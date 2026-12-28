@@ -433,6 +433,7 @@ function TaskRow({ task, t, busy, onCancel, onRetry, onLocate }: TaskRowProps) {
   const phase = cloud?.phase
   const hint = cloud?.pause ?? (phase === 'succeeded' || phase === 'cancelled' || phase === 'failed' || phase === 'unknown' ? undefined : phase)
   const cancellable = isTaskCancellable(task.status) && (!cloud || (!cloud.pause && (cloud.phase === 'queued' || cloud.phase === 'running')))
+  const modelPaused = task.modelDisplay?.unavailable === true
   const retryable = isTaskRetryable(task.status) && !cloud?.pause && cloud?.phase !== 'expired'
   const showError = task.status === 'failed' || (task.status === 'cancelled' && Boolean(task.errorCode))
 
@@ -488,7 +489,8 @@ function TaskRow({ task, t, busy, onCancel, onRetry, onLocate }: TaskRowProps) {
       </div>
 
       {hint && <div role="status" className={css.unknownWarning}>{t(`cloudHint_${hint}`)}</div>}
-      {progress && !cloud?.pause && (
+      {modelPaused && <div role="status" className={css.unknownWarning}>{t('modelPaused')}</div>}
+      {progress && !cloud?.pause && !modelPaused && (
         <div className={css.progressWrap}>
           <div
             className={css.progressTrack}

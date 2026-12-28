@@ -422,6 +422,11 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
           {errorMessage}
         </div>
       )}
+      {!isError && !busyStatus && readiness.modelUnavailable && !mediaId && (
+        <div className={css.videoError} role="alert" data-testid="video-card-model-unavailable">
+          {t('modelUnavailable')}
+        </div>
+      )}
       {!isError && !busyStatus && missingConnection && (
         <div className={css.videoError} role="alert" data-testid="video-card-no-connection">
           {t('noConnection')}

@@ -4,7 +4,7 @@ import { AssetNamesContext } from '../src/client/asset-names.ts'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ModelKeySchema, type CanvasNode, type NodeMediaSlots } from '@hua/contracts'
-import { newEdgeId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
+import { newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
 import type { CanvasFlowActions, CanvasFlowRunHandle, GenerationModelOption, ModelParamsUi } from '../src/types.ts'
 import { GenerationComposer, localizeGenerationError } from '../src/client/generation-composer.tsx'
 import { ModelControls } from '../src/client/model-toolbar.tsx'
@@ -17,6 +17,7 @@ import {
   validateModelParams,
 } from '../src/client/model-params.ts'
 import { defaultMediaUrlFor } from '../src/client/node-registry.ts'
+import { createDefaultNodeUiRegistry } from '../src/client/node-renderer.tsx'
 import { createNodeRuntimeStore } from '../src/client/node-runtime.ts'
 import { VideoGenerationCard, videoNodeDefinition } from '../src/client/video-node.tsx'
 
@@ -1050,7 +1051,39 @@ describe('GenerationComposer & video run/cancel', () => {
     })
 
     expect(localizeGenerationError('HUA_GEN_INVALID_CONFIG', translate, true)).toBe('invalidParams')
-    expect(localizeGenerationError('HUA_GEN_MODEL_NOT_FOUND', translate, true)).toBe('missingModel')
+    expect(localizeGenerationError('HUA_GEN_MODEL_NOT_FOUND', translate, true)).toBe('modelUnavailable')
+  })
+
+  it.each(['image', 'video'] as const)('says a removed %s model is unavailable, blocks the run and switches to another model', async kind => {
+    const next = kind === 'video' ? seedance20Model : seedreamImageModel
+    const node = (kind === 'video' ? makeVideoNode : makeImageNode)({ model: `${kind}/river/gone`, prompt: '清晨的河面' })
+    const run = vi.fn(async () => ({ id: 'run' }))
+    const onChangeNode = vi.fn()
+    const props = { id: node.id, t: translate, flows: { run, cancel: async () => {} }, onChangeNode }
+    const view = render(<GenerationComposer {...props} node={node} models={[next]} />)
+    expect(screen.getByTestId('inspector-model-unavailable').textContent).toBe('modelUnavailable')
+    expect(screen.queryByTestId('inspector-missing-model')).toBeNull()
+    expect(screen.getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(true)
+    fireEvent.click(view.container.querySelector(`[data-model-key="${next.key}"]`)!)
+    await waitFor(() => { expect(onChangeNode).toHaveBeenCalledWith(expect.objectContaining({ model: next.key, prompt: '清晨的河面' })) })
+    // 模型目录还没有加载时不提示。
+    view.rerender(<GenerationComposer {...props} node={node} models={[]} />)
+    expect(screen.queryByTestId('inspector-model-unavailable')).toBeNull()
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it.each(['image', 'video'] as const)('marks an empty %s card whose model was removed and leaves finished results alone', kind => {
+    const make = kind === 'video' ? makeVideoNode : makeImageNode
+    const node = make({ model: `${kind}/river/gone`, prompt: '清晨的河面' })
+    const { render: Card } = createDefaultNodeUiRegistry().get(node.data.nodeType)!
+    const props = { selected: false, urlFor: defaultMediaUrlFor, t: translate, models: [seedance20Model] }
+    const view = render(<Card {...props} id={node.id} node={node} />)
+    expect(view.getByRole('alert').textContent).toBe('modelUnavailable')
+    const mediaId = newMediaObjectId()
+    const done = { ...node, data: { ...node.data, mediaView: { versions: [{ taskId: newGenTaskId(), mediaIds: [mediaId] }] } } } as typeof node
+    view.rerender(<Card {...props} id={done.id} node={done} />)
+    expect(view.queryByRole('alert')).toBeNull()
+    expect(view.container.innerHTML).toContain(mediaId)
   })
 
   it('enforces shared model/connection/param validation and supports cancellation on VideoGenerationCard', async () => {

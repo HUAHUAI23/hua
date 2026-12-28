@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ConnectionSettingsView } from '@hua/connections/types'
 import { DEFAULT_CAPABILITY_SOURCES } from '../src/client/connection-health-domain.ts'
 import {
-  cloudKinds, connectionRowStatus, connectionShares, healthNoticeKey, isLastInUse, keyTail, providerLine, sharePercents,
+  cloudKinds, connectionRowStatus, connectionShares, healthNoticeKey, isLastInUse, keyTail, pluginUnavailable, providerLine, sharePercents,
 } from '../src/client/connection-list-domain.ts'
 import { createConnectionTests } from '../src/client/connection-tests.ts'
 import { vendors } from './fixtures.client.ts'
@@ -52,6 +52,14 @@ describe('connection-list-domain', () => {
     expect(isLastInUse(base, [base, cloud], DEFAULT_CAPABILITY_SOURCES)).toBe(true)
     expect(isLastInUse(base, [base, { ...base, id: 'b' }, cloud], DEFAULT_CAPABILITY_SOURCES)).toBe(false)
     expect(isLastInUse(base, [base, cloud], { ...DEFAULT_CAPABILITY_SOURCES, image: 'cloud' })).toBe(false)
+  })
+
+  it('treats only connections of a removed plugin vendor as unavailable', () => {
+    const plugin = { ...base, vendor: 'river', pluginVendor: true as const }
+    const river = { id: 'river', name: 'River', offers: [] }
+    expect(pluginUnavailable(plugin, vendors)).toBe(true)
+    expect(pluginUnavailable(plugin, [...vendors, river])).toBe(false)
+    expect(pluginUnavailable({ ...base, vendor: 'unknown' }, vendors)).toBe(false)
   })
 
   it('names the provider and channel, leaving out what is unknown', () => {

@@ -341,6 +341,7 @@ export class CardTasksRemote extends TypertRemoteService {
       ...(task.errorCode ? { errorCode: task.errorCode } : {}),
       source: task.source,
       ...(task.cloudDisplay && { cloudDisplay: task.cloudDisplay }),
+      ...(task.modelDisplay && { modelDisplay: task.modelDisplay }),
       media,
     }
   }

@@ -592,6 +592,27 @@ async function manualTasks(status: GenTaskStatus = 'failed') {
   return { ...env, task, tasks }
 }
 
+it('tells the agent when a model was removed and refuses to retry without quoting', async () => {
+  const { ctx, task, tasks, invokeTool, approve, retry, nodes } = await manualTasks('running')
+  tasks.set(taskId, { ...task, modelDisplay: { revision: 1, unavailable: true } })
+  const checked = await invokeTool('check_task', { taskId })
+  expect(checked).toMatchObject({ value: { status: 'running', modelUnavailable: true } })
+  expect(JSON.stringify(checked.value)).toContain('重新启用插件')
+  expect(await invokeTool('list_tasks', {})).toMatchObject({ value: { items: [{ taskId, modelUnavailable: true }] } })
+
+  const gone = ModelKeySchema.parse('image/river/gone')
+  tasks.set(taskId, { ...task, status: 'failed', attempt: 0, model: gone, draft: { ...task.draft, model: gone } })
+  nodes[0] = { ...nodes[0]!, data: { ...image, model: gone } }
+  const estimate = vi.spyOn(ctx.generation, 'estimate')
+  for (const result of [await invokeTool('retry_task', { taskId }), await invokeTool('generate_image', { nodeId })]) {
+    expect(result).toMatchObject({ isError: true })
+    expect(JSON.stringify(result)).toContain('list_models')
+  }
+  expect(estimate).not.toHaveBeenCalled()
+  expect(approve).not.toHaveBeenCalled()
+  expect(retry).not.toHaveBeenCalled()
+})
+
 it('pages manual failures and discloses saved prompts only for the selected node', async () => {
   const { invokeTool, task, tasks, canvases, cancel, canvasForSession } = await manualTasks()
   const sibling = newCanvasId()
