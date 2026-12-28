@@ -28,7 +28,8 @@
     "@deepseek-ai/dsh-session": "workspace:~",
     "@deepseek-ai/dsh-tool-testkit": "workspace:~",
     "@deepseek-ai/dsh-token-meter": "workspace:^",
-    "@hua/db": "workspace:~"
+    "@hua/db": "workspace:~",
+    "@hua/knowledge": "workspace:~"
   },
   "dependencies": {
     "@deepseek-ai/dsh-brand": "workspace:~",
@@ -38,7 +39,6 @@
     "@hua/canvas": "workspace:~",
     "@hua/documents": "workspace:~",
     "@hua/free-chat": "workspace:~",
-    "@hua/knowledge": "workspace:~",
     "@hua/prompt-presets": "workspace:~",
     "@hua/ids": "workspace:~",
     "@hua/story-assets": "workspace:~"

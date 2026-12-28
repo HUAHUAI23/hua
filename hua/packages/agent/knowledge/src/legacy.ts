@@ -21,9 +21,9 @@ function key(name: string) {
   return name.normalize('NFC').toLowerCase()
 }
 
-function unique(used: Set<string>, stem: string, extension = '') {
+function unique(used: Set<string>, stem: string, extension = '', conflict?: (name: string) => boolean) {
   let name = stem + extension
-  for (let n = 2; used.has(key(name)); n++) name = `${stem} (${n})${extension}`
+  for (let n = 2; used.has(key(name)) || conflict?.(name); n++) name = `${stem} (${n})${extension}`
   used.add(key(name))
   return name
 }
@@ -36,17 +36,16 @@ function ensureFolder(path: string) {
 function exportEntry(folder: string, used: Set<string>, name: string, body: Uint8Array) {
   const stem = safeName(name.replace(/\.(?:md|markdown|txt)$/iu, ''))
   const extension = /\.txt$/iu.test(name) ? '.txt' : '.md'
-  for (;;) {
-    const file = join(folder, unique(used, stem, extension))
+  const filename = unique(used, stem, extension, candidate => {
+    const file = join(folder, candidate)
     const info = lstatSync(file, { throwIfNoEntry: false })
-    if (info) {
-      // 中断后的重试可以复用已核对的文件。用户后来改过的文件保留原样。
-      if (info.isFile() && info.size === body.length && readFileSync(file).equals(body)) return
-      continue
-    }
-    writeFileSync(file, body, { flag: 'wx', flush: true })
-    if (!readFileSync(file).equals(body)) throw new HarnessError('资料写入不完整，原数据已保留。', 'HUA_KNOWLEDGE_INCOMPLETE')
-    return
+    // 另一条重名资料可能已经导出到这个路径，留给它在重试时核对。
+    return !!info && (!info.isFile() || info.size !== body.length || !readFileSync(file).equals(body))
+  })
+  const file = join(folder, filename)
+  if (!lstatSync(file, { throwIfNoEntry: false })) writeFileSync(file, body, { flag: 'wx', flush: true })
+  if (!lstatSync(file).isFile() || !readFileSync(file).equals(body)) {
+    throw new HarnessError('资料写入不完整，原数据已保留。', 'HUA_KNOWLEDGE_INCOMPLETE')
   }
 }
 

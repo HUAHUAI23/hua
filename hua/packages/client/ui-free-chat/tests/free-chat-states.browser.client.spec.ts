@@ -31,7 +31,6 @@ import { createRoot } from 'react-dom/client'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import {
   FreeChatToolbar,
-  KnowledgePopoverContent,
   PresetPopoverContent,
   formatMessage,
   zh,
@@ -40,12 +39,6 @@ import {
 const t = (key, params) => formatMessage(zh[key], params)
 const noopAsync = async () => {}
 const noop = () => {}
-
-const collections = [
-  { id: brandString('01950000-0000-7000-8000-000000000001'), name: '世界观设定集' },
-  { id: brandString('01950000-0000-7000-8000-000000000002'), name: '人物小传与关系网' },
-  { id: brandString('01950000-0000-7000-8000-000000000003'), name: '分镜参考素材' },
-]
 
 const presets = [
   {
@@ -76,17 +69,13 @@ const presets = [
 
 const toolbarActions = {
   getBinding: async () => ({
-    collectionId: collections[0].id,
+    collectionId: null,
     preset: { id: presets[0].id, text: '围绕“科幻”写一段故事梗概。' },
   }),
-  setCollection: async (_sid, collectionId) => ({ collectionId, preset: null }),
   setPreset: async (_sid, selection) => ({
-    collectionId: collections[0].id,
+    collectionId: null,
     preset: selection ? { id: selection.id, text: 'ok' } : null,
   }),
-  listCollections: async () => collections,
-  createCollection: async name => ({ id: brandString('01950000-0000-7000-8000-000000000099'), name }),
-  importEntry: async () => ({ entryId: brandString('e1'), status: 'created' }),
   listPresets: async () => presets,
   createPreset: async input => ({ id: brandString('u1'), ...input, builtin: false, variables: [] }),
   updatePreset: async (_id, patch) => ({ ...presets[2], ...patch }),
@@ -112,79 +101,6 @@ function Showcase() {
           actions: toolbarActions,
           t,
         }),
-      ),
-    ),
-    React.createElement(
-      'section',
-      { className: 'section' },
-      React.createElement('h2', { className: 'section-title' }, '知识库选择器：就绪 / 空态 / 加载态 / 出错态'),
-      React.createElement(
-        'div',
-        { className: 'grid' },
-        React.createElement(
-          'div',
-          { className: 'card', 'data-testid': 'kb-ready' },
-          React.createElement(KnowledgePopoverContent, {
-            collections,
-            activeCollectionId: collections[0].id,
-            loading: false,
-            error: null,
-            busy: false,
-            onRetry: noop,
-            onSelect: noopAsync,
-            onCreateCollection: async name => ({ id: collections[0].id, name }),
-            onImportEntry: async () => ({ entryId: brandString('e1'), status: 'created' }),
-            t,
-          }),
-        ),
-        React.createElement(
-          'div',
-          { className: 'card', 'data-testid': 'kb-empty' },
-          React.createElement(KnowledgePopoverContent, {
-            collections: [],
-            activeCollectionId: null,
-            loading: false,
-            error: null,
-            busy: false,
-            onRetry: noop,
-            onSelect: noopAsync,
-            onCreateCollection: async name => ({ id: collections[0].id, name }),
-            onImportEntry: async () => ({ entryId: brandString('e1'), status: 'created' }),
-            t,
-          }),
-        ),
-        React.createElement(
-          'div',
-          { className: 'card', 'data-testid': 'kb-loading' },
-          React.createElement(KnowledgePopoverContent, {
-            collections: [],
-            activeCollectionId: null,
-            loading: true,
-            error: null,
-            busy: false,
-            onRetry: noop,
-            onSelect: noopAsync,
-            onCreateCollection: async name => ({ id: collections[0].id, name }),
-            onImportEntry: async () => ({ entryId: brandString('e1'), status: 'created' }),
-            t,
-          }),
-        ),
-        React.createElement(
-          'div',
-          { className: 'card', 'data-testid': 'kb-error' },
-          React.createElement(KnowledgePopoverContent, {
-            collections: [],
-            activeCollectionId: null,
-            loading: false,
-            error: '本地知识库服务暂不可用，请重试。',
-            busy: false,
-            onRetry: noop,
-            onSelect: noopAsync,
-            onCreateCollection: async name => ({ id: collections[0].id, name }),
-            onImportEntry: async () => ({ entryId: brandString('e1'), status: 'created' }),
-            t,
-          }),
-        ),
       ),
     ),
     React.createElement(
@@ -416,7 +332,6 @@ describe.skipIf(!chromium)('FreeChatToolbar light/dark theme browser screenshots
 
         await page.goto(`http://127.0.0.1:${address.port}/?theme=${theme}`, { waitUntil: 'networkidle' })
         await page.waitForSelector('[data-testid="showcase-root"]', { timeout: 10_000 })
-        await page.waitForSelector('[data-testid="kb-ready"]', { timeout: 10_000 })
         await page.waitForSelector('[data-testid="preset-ready"]', { timeout: 10_000 })
 
         expect(pageErrors).toEqual([])

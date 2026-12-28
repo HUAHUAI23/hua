@@ -1,13 +1,11 @@
-/** Pure domain helpers for knowledge collection filtering, preset grouping, and form validation. */
+/** Pure domain helpers for preset grouping, and form validation. */
 
-import type { Collection } from '@hua/knowledge/types'
 import type { PromptPreset, PromptPresetInput } from '@hua/prompt-presets/types'
 import type { FreeChatLocaleKey } from './locales.ts'
 
 const MAX_BYTES = 64 * 1024
 const PLACEHOLDER_RE = /\{\{([^{}]*)\}\}|\{\{|\}\}/gu
 const VARIABLE_RE = /^[\p{L}_][\p{L}\p{N}_]{0,63}$/u
-const FILE_NAME_RE = /^[^/\\:]+\.(?:txt|md|markdown)$/iu
 const encoder = new TextEncoder()
 
 /** Grouped presets under one category heading. */
@@ -20,28 +18,6 @@ export interface PresetCategoryGroup {
 export type TemplateVariableParseResult =
   | { readonly ok: true; readonly variables: readonly string[] }
   | { readonly ok: false; readonly errorKey: FreeChatLocaleKey }
-
-/** Input values for the quick text import form. */
-export interface QuickImportFormValues {
-  readonly kind: 'text' | 'file'
-  readonly name: string
-  readonly text: string
-}
-
-/**
- * Filter knowledge collections by case-insensitive name match.
- * @param collections - Live collections returned by `@hua/knowledge`.
- * @param query - User search text.
- * @returns Matching collections in their original order.
- */
-export function filterCollections(
-  collections: readonly Collection[],
-  query: string,
-): readonly Collection[] {
-  const needle = query.trim().toLowerCase()
-  if (!needle) return collections
-  return collections.filter(item => item.name.toLowerCase().includes(needle))
-}
 
 /**
  * Filter presets by name, category, or template and group them by category.
@@ -111,42 +87,6 @@ export function extractTemplateVariables(template: string): TemplateVariablePars
     seen.add(key)
   }
   return { ok: true, variables: [...seen] }
-}
-
-/**
- * Validate a knowledge collection name.
- * @param input - Raw collection name.
- * @returns Locale error key, or `null` when valid.
- */
-export function validateCollectionName(input: string): FreeChatLocaleKey | null {
-  const trimmed = input.trim()
-  if (!trimmed || trimmed.length > 255 || /[\0\r\n]/u.test(trimmed)) {
-    return 'validationCollectionName'
-  }
-  return null
-}
-
-/**
- * Validate quick text import form fields before calling `knowledge.importEntry`.
- * @param values - Entry kind, title/file name, and body text.
- * @returns Locale error key, or `null` when valid.
- */
-export function validateImportForm(values: QuickImportFormValues): FreeChatLocaleKey | null {
-  const name = values.name.trim()
-  if (!name || name.length > 255 || /[\0\r\n]/u.test(name)) {
-    return 'validationImportName'
-  }
-  if (values.kind === 'file' && !FILE_NAME_RE.test(name)) {
-    return 'validationImportFileName'
-  }
-  const body = values.text.replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n')
-  if (!body.trim() || body.includes('\0')) {
-    return 'validationImportTextRequired'
-  }
-  if (encoder.encode(body).byteLength > MAX_BYTES) {
-    return 'validationImportTextLimit'
-  }
-  return null
 }
 
 /**

@@ -61,7 +61,7 @@ test('新画布使用普通会话输入框，示例只写入草稿', async () =>
       await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`empty-${mode}.png`) })
     }
     await expect(chat.getByRole('button', { name: /访问模式/ })).toBeEnabled()
-    await expect(button('选择知识库')).toBeEnabled()
+    await expect(button('选择知识库')).toHaveCount(0)
     await expect(button('选择预设提示词')).toBeEnabled()
     await expect(chat.getByRole('button', { name: /选择模型/ })).toBeEnabled()
     const original = await input.elementHandle()

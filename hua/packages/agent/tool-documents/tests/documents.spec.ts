@@ -252,26 +252,12 @@ it('文档列表和新建省略范围时使用操作画布所属的项目', asyn
   expect(await invoke('doc_list', {})).toMatchObject({ value: { documents: [{ id: created.id }] } })
 })
 
-it('shares collection identities and import limits and scopes selections to the calling session', async () => {
-  const { ctx, invoke, harness } = await fixture(false)
-  const other = await harness.create(SessionId('other'))
-  expect(await invoke('list_collections', {})).toMatchObject({ value: [] })
-  const name = '场景'
-  const created = await invoke('create_collection', { name })
-  const collection = ctx.knowledge.createCollection(name)
-  expect(created).toMatchObject({ value: collection })
-  expect(await invoke('list_collections', {})).toMatchObject({ value: [collection] })
-  const collectionId = collection.id
-  const entry = { collectionId, kind: 'file', name: '夜景.md', text: '远处的灯' } as const
-  expect(await invoke('import_knowledge', entry)).toMatchObject({ value: { collectionId, status: 'created' } })
-  expect(await invoke('import_knowledge', entry)).toMatchObject({ value: ctx.knowledge.importEntry(entry) })
-  for (const patch of [{ name: '../夜景.md' }, { text: 'a'.repeat(65537) }]) {
-    expect(await invoke('import_knowledge', { ...entry, ...patch })).toMatchObject({ isError: true })
+it('leaves knowledge file access to the standard tools and ignores old collection bindings', async () => {
+  const { ctx, invoke, agent } = await fixture(false)
+  for (const name of ['list_collections', 'create_collection', 'import_knowledge', 'select_collection']) {
+    expect(ctx.huaTools.get(name, agent)).toBeUndefined()
   }
-  expect(await invoke('select_collection', { collectionId })).toMatchObject({ value: { collectionId } })
-  expect(await invoke('read_chat_binding', {})).toMatchObject({ value: ctx.freeChat.getBinding(sessionId) })
-  expect(ctx.freeChat.getBinding(other.session.id).collectionId).toBeNull()
-  expect(await invoke('select_collection', { collectionId: null })).toMatchObject({ value: { collectionId: null } })
+  expect(await invoke('read_chat_binding', {})).toMatchObject({ value: { collectionId: null, preset: null } })
 })
 
 it('keeps the rendered selection after editing and deleting a same-name user preset', async () => {
@@ -284,15 +270,13 @@ it('keeps the rendered selection after editing and deleting a same-name user pre
   expect(created).toMatchObject({ value: second })
   expect(await invoke('list_presets', { category: input.category })).toMatchObject({ value: ctx.promptPresets.list(input.category) })
   const { id } = second
-  const collectionId = ctx.knowledge.createCollection('资料').id
-  ctx.freeChat.setCollection(sessionId, collectionId)
   expect(await invoke('select_preset', { id, values: {} })).toMatchObject({ isError: true })
-  const binding = { collectionId, preset: { id, text: '蓝色夜景' } }
+  const binding = { collectionId: null, preset: { id, text: '蓝色夜景' } }
   expect(await invoke('select_preset', { id, values: { 色调: '蓝色' } })).toMatchObject({ value: binding })
   const updated = await invoke('update_preset', { id, template: '日景' })
   expect(updated).toMatchObject({ value: { ...second, template: '日景', variables: [] } })
   expect(await invoke('delete_preset', { id })).toMatchObject({ value: { id } })
   expect(ctx.promptPresets.get(first.id)).toEqual(first)
   expect(ctx.freeChat.getBinding(sessionId)).toEqual(binding)
-  expect(await invoke('select_preset', { id: null })).toMatchObject({ value: { collectionId, preset: null } })
+  expect(await invoke('select_preset', { id: null })).toMatchObject({ value: { collectionId: null, preset: null } })
 })

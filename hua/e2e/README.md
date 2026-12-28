@@ -70,6 +70,8 @@ Playwright 辅助函数按领域拆分在 `hua/e2e/helpers/`（`approval.ts`、`
 
 `video-input.electron.ts` 验收拖线到生视频节点：两张图依次成为首帧和尾帧，切换到参考后仍保留；视频之间得到接续，一起运行时按顺序提交，上一段换版本后提示过期。每个状态输出宽 1440 与 1100 的浅色和深色截图。
 
+`knowledge.electron.ts` 验收助手新建资料、外部编辑后通过 `@` 引用、按需搜索读取与修改同一工作区文件。
+
 `canvas-files.electron.ts` 验收文件与画布互通：Agent 用 bash 调用 FFmpeg 渲染两段视频，导入画布并接为生视频节点的参考，再按镜号顺序导出副本和清单。
 
 `blender.electron.ts` 用脚本化对话驱动真实 Electron、Blender 和 FFmpeg。未设置 `HUA_BLENDER` 时跳过，测试不下载程序。先按上文准备桌面产物和 `HUA_FFMPEG_ROOT`，在会话可读的临时目录（例如 `~/.cache` 下的新目录，避免宿主机独立的 `/tmp`）解压官方 Blender 4.3.2 Linux x64 包，运行后删除临时目录。

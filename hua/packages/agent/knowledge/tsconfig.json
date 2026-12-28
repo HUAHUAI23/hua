@@ -7,8 +7,7 @@
     { "path": "../../../../vendor/schemastery" },
     { "path": "../../../../packages/util/brand" },
     { "path": "../../../../packages/util/error" },
-    { "path": "../../../../packages/typert/protocol" },
-    { "path": "../../foundation/db" },
-    { "path": "../../foundation/ids" }
+    { "path": "../../../../packages/api/workspace-controller/tsconfig.host.json" },
+    { "path": "../../foundation/db" }
   ]
 }
