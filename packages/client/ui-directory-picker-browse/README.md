@@ -29,7 +29,7 @@ Compose the web-app bundle only. Its roster already carries this Factory; the ad
 
 ### Navigating and creating
 
-Step through folders, edit the path directly, or filter the last pane by prefix; a Host-flagged hidden entry stays hidden until the footer toggle reveals it. Workspace picks show up to four recent paths by session activity or workspace creation time. **New folder** replaces the footer with an inline form and selects the created folder. **Open** names the destination, including when it has no subfolders. Escape cancels creation first. Confirming a directory is the picked path; dismissing the dialog is the cancellation.
+Step through folders, edit the path directly, or filter the last pane by prefix; a Host-flagged hidden entry stays hidden until the footer toggle reveals it. Each fully loaded pane distinguishes an empty folder from one containing only hidden folders. Workspace picks show up to four recent paths by session activity or workspace creation time. **New folder** replaces the footer with an inline form and selects the created folder. **Open** names the destination, including when it has no subfolders. Escape cancels creation first. Confirming a directory is the picked path; dismissing the dialog is the cancellation.
 
 -----
 

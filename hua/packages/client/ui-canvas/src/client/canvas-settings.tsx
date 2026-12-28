@@ -101,7 +101,8 @@ export function CanvasSettings({ preferences, models, t, onClose, renderSlot }: 
     </div>
   </Dialog>, [t, onClose, page])
   if (page === 'promptPackages') {
-    return renderSlot?.('hua.canvas.prompts', { renderLibrary: renderSettings }) ?? renderSettings(null)
+    const fallback = renderSettings(null)
+    return renderSlot?.('hua.canvas.prompts', { renderLibrary: renderSettings }, { fallback }) ?? fallback
   }
   return renderSettings(
     <section className={css.defaults}>

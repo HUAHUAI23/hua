@@ -89,7 +89,8 @@ function listingFor(path?: string): DirectoryBrowserListing {
 /** Every label spells its dictionary key, so assertions name the copy they find. */
 const LABELS: DirectoryBrowserLabels = {
   title: 'browser.title', home: 'browser.home', cancel: 'browser.cancel', open: name => `browser.open ${name}`,
-  recent: 'browser.recent', close: 'browser.close', empty: 'browser.empty', editPath: 'browser.editPath',
+  recent: 'browser.recent', close: 'browser.close', empty: 'browser.empty', hiddenOnly: 'browser.hiddenOnly',
+  editPath: 'browser.editPath',
   loading: 'browser.loading', truncated: 'browser.truncated', showHidden: 'browser.showHidden',
 }
 const CREATE_LABELS: DirectoryBrowserCreate['labels'] = {
@@ -150,6 +151,33 @@ describe('DirectoryBrowser', () => {
     expect(screen.queryByText('.config')).toBeNull()
     expect(screen.getByRole('button', { name: 'browser.home' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: '/' })).toBeNull()
+  })
+
+  it.each([HOME, DOCS])('explains a hidden-only listing at %s until hidden folders are shown', async (path) => {
+    mount({ listDirectory: async (requested) => {
+      const level = listingFor(requested)
+      if (level.path !== path) return level
+      return { ...level, entries: [{ name: '.git', path: `${path}/.git`, hidden: true }] }
+    } })
+    if (path === DOCS) fireEvent.click(await screen.findByRole('button', { name: 'Documents' }))
+    expect(await screen.findByText('browser.hiddenOnly')).toBeTruthy()
+    expect(screen.queryByText('.git')).toBeNull()
+    const toggle = screen.getByRole('button', { name: 'browser.showHidden' })
+    fireEvent.click(toggle)
+    expect(screen.getByRole('button', { name: '.git' })).toBeTruthy()
+    expect(screen.queryByText('browser.hiddenOnly')).toBeNull()
+    fireEvent.click(toggle)
+    expect(screen.getByText('browser.hiddenOnly')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'browser.editPath' }))
+    expect(screen.queryByText('browser.hiddenOnly')).toBeNull()
+  })
+
+  it('shows only the truncation notice when the listed prefix contains only hidden folders', async () => {
+    const level = listingFor(HOME)
+    mount({ listDirectory: async () => ({ ...level, entries: level.entries.filter(entry => entry.hidden), truncated: true }) })
+    await screen.findByText('browser.truncated')
+    expect(screen.queryByText('browser.hiddenOnly')).toBeNull()
+    expect(screen.queryByText('browser.empty')).toBeNull()
   })
 
   it('shows hidden entries when the toggle is on and hides them again on close', async () => {

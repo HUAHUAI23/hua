@@ -5,5 +5,7 @@
 - button "Add workspace"
 - tree "Sessions":
   - treeitem "Ungrouped" [expanded]
-  - treeitem "T4 source (1) now"
+  - treeitem "Open original conversation “T4 source” T4 source (1) now":
+    - button "Open original conversation “T4 source”"
+    - text: T4 source (1) now
   - treeitem "T4 source 1min" [selected]

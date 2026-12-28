@@ -83,6 +83,8 @@ export interface DirectoryBrowserLabels {
   readonly recent: string
   /** Empty directory hint. */
   readonly empty: string
+  /** Hint when the hidden filter removes every row. */
+  readonly hiddenOnly: string
   /** Confirm action naming the selected directory. */
   readonly open: (name: string) => string
   /** Accessible name and tooltip of the path editor. */
@@ -305,7 +307,7 @@ function LevelColumn({ empty, entries, selectedPath, busy, onPick, showHidden, f
   pathEditing: boolean
 }) {
   const visible = visibleEntries(entries, selectedPath, showHidden, filterPrefix)
-  if (!entries.length && empty) return <div className={css.column}><p className={css.empty}>{empty}</p></div>
+  if (!visible.length && empty) return <div className={css.column}><p className={css.empty}>{empty}</p></div>
   return (
     <div className={css.column} role="list">
       {visible.map((entry) => {
@@ -867,14 +869,15 @@ export function DirectoryBrowser({ recent, open, listDirectory, create, onOpen, 
   // a different path is displayed.
   const draftPending = pathDraft !== null
 
+  function emptyHint(level: DirectoryBrowserListing): string | undefined {
+    if (loading || draftPending || level.truncated) return undefined
+    return level.entries.length ? labels.hiddenOnly : labels.empty
+  }
+
   return (
     <Modal
       open={open}
-      // Escape and mask reach every mounted Modal's document listener; while
-      // the nested creation form is up only that topmost dialog may close
-      // (its own guard keeps an in-flight creation open), and an in-flight
-      // adoption pins the flow — dismissing it would leave the owner's
-      // confirmation to land after an apparent cancel.
+      // Dismiss the inline folder draft first. Creation and adoption block dismissal while pending.
       onClose={dismissFlow}
       title={labels.title}
       className={clsx(css.dialog)}
@@ -1044,7 +1047,7 @@ export function DirectoryBrowser({ recent, open, listDirectory, create, onOpen, 
           <div className={css.millerRow} ref={millerRowRef}>
             {parent !== null && (
               <LevelColumn
-                empty={!loading && !draftPending && !parent.truncated ? labels.empty : undefined}
+                empty={emptyHint(parent)}
                 entries={parent.entries}
                 selectedPath={selected?.path ?? null}
                 busy={parentInert}
@@ -1057,7 +1060,7 @@ export function DirectoryBrowser({ recent, open, listDirectory, create, onOpen, 
             {twoPane && <span className={css.divider} />}
             {twoPane && child !== null && (
               <LevelColumn
-                empty={!loading && !draftPending && !child.truncated ? labels.empty : undefined}
+                empty={emptyHint(child)}
                 entries={child.entries}
                 selectedPath={null}
                 busy={parentInert}

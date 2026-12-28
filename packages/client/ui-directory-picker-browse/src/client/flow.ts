@@ -47,6 +47,7 @@ function labelsOf(t: TranslateNS<typeof NS>): DirectoryBrowserLabels {
     close: t('browser.close'),
     recent: t('browser.recent'),
     empty: t('browser.empty'),
+    hiddenOnly: t('browser.hiddenOnly'),
     open: name => name ? t('browser.openTarget', { name }) : t('browser.open'),
     editPath: t('browser.editPath'),
     loading: t('browser.loading'),
