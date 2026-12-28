@@ -21,6 +21,7 @@ async function upload(file: File, signal: AbortSignal): Promise<Soundtrack | Pla
   if (!file.size || !/\.(mp3|m4a|ogg|wav)$/i.test(file.name)) return 'composeAudioFormat'
   const response = await fetch('/api/hua.canvas.upload', { method: 'POST', body: file, signal })
   if (response.status === 413) return 'composeAudioLarge'
+  if (response.status === 415) return 'composeAudioFormat'
   const body: unknown = await response.json()
   if (!response.ok) {
     const code = body && typeof body === 'object' && 'code' in body ? body.code : undefined

@@ -297,8 +297,10 @@ it('拒绝不支持的格式、超大文件和伪装音频，取消不插入空�
   const session = createComposeSession()
   session.update({ draft })
   const insertAudio = vi.fn()
-  const actions = { ...idleTasks, insertAudio, plan: vi.fn(), create: vi.fn(), validate: vi.fn() }
-  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ code: 'HUA_MEDIA_TOO_LARGE' }, { status: 400 }))
+  const actions = { ...idleTasks, insertAudio, plan: vi.fn(), create: vi.fn(),
+    validate: vi.fn().mockResolvedValue({ kind: 'validated', durationMs: 8000, requiredBytes: 1024 }) }
+  const fetch = vi.fn().mockResolvedValueOnce(new Response(null, { status: 415 }))
+    .mockResolvedValueOnce(Response.json({ code: 'HUA_MEDIA_TOO_LARGE' }, { status: 400 }))
     .mockResolvedValueOnce(Response.json({ mediaObjectId: newMediaObjectId(), kind: 'video', mimeType: 'video/mp4', durationMs: 1234 }))
   vi.stubGlobal('fetch', fetch)
   try {
@@ -311,6 +313,8 @@ it('拒绝不支持的格式、超大文件和伪装音频，取消不插入空�
     change('draft.txt')
     await screen.findByText(zh.composeAudioFormat)
     expect(fetch).not.toHaveBeenCalled()
+    change('unsupported.wav')
+    await screen.findByText(zh.composeAudioFormat)
     change('long.wav')
     await screen.findByText(zh.composeAudioLarge)
     change('video.m4a')

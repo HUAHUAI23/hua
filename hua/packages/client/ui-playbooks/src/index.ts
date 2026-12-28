@@ -119,7 +119,7 @@ export class WritingContext extends TypertRemoteService {
 /**
  * @param ctx - 当前画布、故事资产和媒体库。
  * @param canvasId - 本次编辑的画布。
- * @returns 按媒体去重的配乐，优先使用画布节点名。
+ * @returns 按原件去重的配乐。同一原件优先显示上传节点名，其次是视频节点名，最后是素材名。
  */
 export function listSoundtracks(ctx: Pick<Context, 'canvas' | 'mediaStore' | 'storyAssets'>, canvasId: CanvasId): SoundtrackList {
   const { projectId } = ctx.canvas.get(canvasId)
@@ -138,10 +138,20 @@ export function listSoundtracks(ctx: Pick<Context, 'canvas' | 'mediaStore' | 'st
     items.set(mediaId, { mediaId, name, source, durationMs: media?.durationMs ?? 0, mimeType: media?.mime ?? '' })
   }
   let x = 0
-  for (const { data, frame } of ctx.canvas.read(canvasId).nodes) {
+  const { nodes } = ctx.canvas.read(canvasId)
+  for (const { data, frame } of nodes) {
     if (!frame.parentId) x = Math.max(x, frame.position.x + (frame.size?.width ?? 360) + 60)
     if (data.nodeType === 'local_upload' && data.media?.kind === 'audio') {
       add(data.media.mediaObjectId, data.title || data.media.name || '', 'canvas')
+    }
+  }
+  for (const { data } of nodes) {
+    if (data.nodeType !== 'video_generation') continue
+    const references = data.mediaSlots.referenceAudios ?? []
+    for (const { source, order } of references) {
+      if (source.type !== 'media_object') continue
+      const name = references.length === 1 ? data.title : data.title + ' · ' + String(order + 1)
+      add(source.mediaObjectId, name, 'canvas')
     }
   }
   for (const asset of ctx.storyAssets.list(scope)) {

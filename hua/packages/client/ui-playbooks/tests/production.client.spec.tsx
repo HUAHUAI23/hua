@@ -26,6 +26,7 @@ function setup(method = STAGED_METHOD) {
       await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
     },
     onReset: vi.fn(), cancel: vi.fn(), save: vi.fn(),
+    audio: async () => ({ items: [], x: 0 }), insertAudio: vi.fn(),
     plan: vi.fn().mockResolvedValue({ kind: 'planned', draft: {
       version: 1, tracks: [], captions: [], output: { size: '1920x1080', format: 'mp4', fps: 30 },
       clips: [{ mediaId: newMediaObjectId(), inMs: 0, outMs: 4000, audio: 'keep', dissolveMs: 0 }],
