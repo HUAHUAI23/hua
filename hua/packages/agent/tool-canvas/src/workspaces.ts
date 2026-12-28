@@ -1,7 +1,5 @@
 /** 换片子时查看、沿用或新建工作区。目录登记与会话由底座负责。 */
 import { mkdir } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { isAbsolute, join, normalize } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
@@ -16,6 +14,7 @@ import type { CanvasWorkspace } from '@hua/canvas'
 import type {} from '@hua/documents'
 import { runWithPlaybookToolInvocation } from '@hua/playbooks'
 import { CanvasToolError, requireAgent } from './tool-utils.ts'
+import { writtenDirectory } from './written-directory.ts'
 
 /** 每类内容最多列出的条数，足够判断是不是同一部片子。 */
 const LISTED = 20
@@ -34,14 +33,23 @@ function requireWorkspace(ctx: Context, agent: Agent): CanvasWorkspace {
   throw new CanvasToolError('HUA_WORKSPACE_REQUIRED', '当前对话不在工作区内。请用户先打开工作区内的对话。')
 }
 
+/** 先去掉空画布再计数，最近新建的空画布不会挡住更早的内容。 */
+function filledCanvases(ctx: Context, projectId: CanvasWorkspace['projectId']): string[] {
+  const titles: string[] = []
+  for (const { id, title } of ctx.canvas.list({ projectId })) {
+    if (titles.length === LISTED) break
+    if (ctx.canvas.read(id).nodes.length > 0) titles.push(title)
+  }
+  return titles
+}
+
 function content(ctx: Context, owner: Agent, callId: ToolExecution['callId'], { projectId }: CanvasWorkspace) {
   const scope = { kind: 'project', id: projectId } as const
   return {
     works: runWithPlaybookToolInvocation({ author: { author: 'agent', sessionId: owner.session.id, callId }, scope, owner, approved: () => false },
       () => ctx.get('playbooks')?.list(scope, { limit: LISTED }).items.map(item => item.title) ?? []),
     documents: ctx.get('documents')?.list(scope).slice(0, LISTED).map(item => item.title) ?? [],
-    canvases: ctx.canvas.list({ projectId }).slice(0, LISTED)
-      .filter(item => ctx.canvas.read(item.id).nodes.length > 0).map(item => item.title),
+    canvases: filledCanvases(ctx, projectId),
     assets: ctx.storyAssets.list(scope).slice(0, LISTED).map(item => item.name),
   }
 }
@@ -62,14 +70,17 @@ function findMessage(messages: readonly UserMessage[], opening: string): UserMes
   throw new ToolArgsError([`没有找到以「${opening}」开头的用户消息。请照抄那条消息开头的文字，或填写附件文件名。`])
 }
 
-/** 只接受用户亲口说过的目录，避免助手自行扩大可写范围。 */
+const DIRECTORY_REJECTED = {
+  relative: '请让用户提供完整的目录路径。',
+  root: '不能把根目录作为工作区。请用户换一个目录。',
+  unwritten: 'directory 只能填写用户在对话中给出的完整目录，不能是上级目录或路径的一部分。用户没有指定时请省略。如果路径中有空格，或前后紧跟其他文字，请用户给完整路径加上引号重新发送。',
+} as const
+
+/** 只接受用户写出的完整目录，避免助手自行扩大可写范围。 */
 function namedDirectory(messages: readonly UserMessage[], directory: string): string {
-  if (!messages.some(({ content }) => extractTextContent(content).includes(directory))) {
-    throw new ToolArgsError(['directory 只能填写用户在对话中给出的目录。用户没有指定时请省略。'])
-  }
-  const path = /^~[\\/]/u.test(directory) ? join(homedir(), directory.slice(2)) : directory
-  if (!isAbsolute(path)) throw new ToolArgsError(['请让用户提供完整的目录路径。'])
-  return normalize(path)
+  const result = writtenDirectory(messages.map(({ content }) => extractTextContent(content)), directory)
+  if ('rejected' in result) throw new ToolArgsError([DIRECTORY_REJECTED[result.rejected]])
+  return result.path
 }
 
 async function openConversation(ctx: Context, workspace: { readonly id: NonNullable<CanvasWorkspace['workspaceId']>; readonly title: string }, from: Agent, messages: readonly UserMessage[]) {
@@ -140,7 +151,7 @@ export function workspaceTools(ctx: Context) {
           type: 'array', items: { type: 'string' },
           description: '要转交的用户消息，每项照抄该消息开头约 20 个字，只有附件时填文件名。省略时只新建工作区，不开对话。',
         },
-        directory: { type: 'string', description: '用户指定的完整目录。用户没有指定时省略，自动放在默认位置。' },
+        directory: { type: 'string', description: '用户写出的完整目录，照抄原文，不要改成上级目录。用户没有指定时省略，自动放在默认位置。' },
       },
       output: {
         schema: { type: 'object', additionalProperties: false, properties: {

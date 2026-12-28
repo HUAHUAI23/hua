@@ -1,11 +1,12 @@
 /** 录制会话覆盖换片子时问与不问，以及同意后在新工作区开始。 */
-import { mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, stat } from 'node:fs/promises'
+import { basename, join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { LlmAdapter, type GenerateOptions, type LlmResolvedModelInfo, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
+import { WorkspaceId, type Workspace } from '@deepseek-ai/dsh-workspace'
 import { assert, expect, it, vi } from 'vitest'
 import { workspaceRecordings as recorded, type Recording } from '../../../../evals/recordings.ts'
 import { Playback, replay } from '../../../../evals/run.ts'
@@ -26,9 +27,14 @@ class Split extends LlmAdapter {
 async function setup() {
   const base = await host()
   const { ctx, home, open } = base
-  const items: { id: WorkspaceId; title: string; path: string; createdAt: string; sessionIds: SessionId[] }[] = []
-  const register = async (path: string, title: string) => {
-    const item = { id: WorkspaceId(`w${items.length}`), title, path, createdAt: String(items.length), sessionIds: [] }
+  const items: (Workspace & { sessionIds: SessionId[] })[] = []
+  const unused = () => Promise.reject(new Error('本用例不修改已登记的工作区'))
+  const register = async (path: string, title = basename(path)) => {
+    const item: (typeof items)[number] = {
+      id: WorkspaceId(`w${items.length}`), title, path, createdAt: String(items.length), updatedAt: String(items.length),
+      sessionIds: [], getSessionHeaders: () => [], status: () => Promise.resolve('ok'),
+      setTitle: unused, attachSession: unused, insertSessionBefore: unused, detachSession: unused,
+    }
     items.push(item)
     return item
   }
@@ -136,6 +142,18 @@ it.each(['emptyWorkspace', 'sameFilm', 'chat', 'casual'] as const)('%s 不询问
   expect(JSON.stringify(system)).toContain('空工作区、同一部片子的后续内容、随手生成和闲聊都不问')
 })
 
+it('最近新建的空画布不会挡住更早的有内容画布', async () => {
+  const { ctx, enter, play, scope } = await setup()
+  const { id } = ctx.canvas.create({ title: '夜渡分镜', projectId: scope.id })
+  ctx.canvas.apply(id, [{ op: 'add_node', tempId: 'a', node: { nodeType: 'text', title: '第一镜', text: '渡口' } }], { ...person, clientId: 'test' })
+  await sleep(5)
+  for (let index = 0; index < 20; index += 1) ctx.canvas.create({ title: `空${index}`, projectId: scope.id })
+  expect(ctx.canvas.list({ projectId: scope.id }).findIndex(item => item.id === id)).toBe(20)
+  const result = await play(await enter('blank-canvases'), recorded.sameFilm)
+  result.dispose()
+  expect(result.read()).toMatchObject({ empty: false, canvases: ['夜渡分镜'] })
+})
+
 it('找不到要转交的消息、目录不是用户给出的、名称或目录已被占用时不新建，也不留下目录', async () => {
   const { ctx, home, enter, items } = await setup()
   const agent = await enter('reject')
@@ -151,6 +169,11 @@ it('找不到要转交的消息、目录不是用户给出的、名称或目录�
   }
   expect(await attempt({ title: '雪线', messages: ['没说过的话'] })).toMatch(/^error .*没有找到/)
   expect(await attempt({ title: '雪线', directory: join(home, 'elsewhere') })).toMatch(/^error .*用户在对话中给出/)
+  for (const directory of [join(home, 'films'), mine.slice(0, -2)]) {
+    expect(await attempt({ title: '雪线', directory })).toMatch(/^error .*用户在对话中给出/)
+  }
+  expect(await attempt({ title: '雪线', directory: '/' }, '参考 https://example.com，日/夜各一场')).toMatch(/^error .*根目录/)
+  await expect(stat(join(home, 'films'))).rejects.toThrow()
   expect(await attempt({ title: '雪线', directory: 'films' })).toMatch(/^error .*完整的目录/)
   expect(await attempt({ title: ' ' })).toMatch(/^error .*1 至 80/)
   expect(await attempt({ title: '当前' })).toMatch(/^error .*已有名为/)
