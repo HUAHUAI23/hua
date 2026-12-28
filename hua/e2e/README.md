@@ -60,6 +60,8 @@ M2 无外网回放夹具位于 `hua/e2e/fixtures/`：
 
 Playwright 辅助函数按领域拆分在 `hua/e2e/helpers/`（`approval.ts`、`assets.ts`、`documents.ts`、`versions.ts`），既可直接导入，也已挂载到 `withApp` 工作区句柄。`helpers/product-ui.ts` 是设置页连接向导和画布生图的界面操作，桌面安装包验收（`apps/desktop/scripts/smoke-installed-package.mjs`）导入同一组函数；这两处界面改动时只改这里。它只使用定位器操作，并需同时适用中英文界面。
 
+`canvas.electron.ts` 在不同窗口尺寸下检查生图和生视频停靠面板、视口控件与小地图是否相互遮挡。调整窗口后，对话分栏可能继续改变画布宽度。每次比较的坐标都在同一次 `evaluate` 中读取，打开小地图后重新测量。
+
 `remotes.electron.ts` 验收跨插件的 Remote 调用：生成节点从故事资产中选取参考图，对话链卡片读取并采纳结果，新画布用导演助手开始对话。前两项界面读取的服务由其他插件挂载。
 
 [首次使用和错误恢复走查](uir-11/README.md)记录完整桌面应用的操作步骤及截图。`first-use.electron.ts` 从无账号和密钥的产品配置开始，通过回环服务验证助手连接失败与恢复，并检查首次验证成功后直接发送原草稿所用的模型、消息原文和回复。手选模型失效后，回车不能提交，草稿仍可编辑。`connections.electron.ts` 检查保存图片连接后返回草稿。`asset-recovery.electron.ts` 验证第一张画布、资产写入失败和原图恢复，需设置 HUA_FFMPEG_ROOT。
