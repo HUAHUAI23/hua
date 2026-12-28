@@ -9,7 +9,7 @@
 import { createElement } from 'react'
 import type { ReactElement } from 'react'
 import type { DirectoryListing } from '@deepseek-ai/dsh-api-remotes/client'
-import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { GlobalStandardProps, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 // Type-only: the owner contract of the directory-flow holes.
 import type { DirectoryFlowOwnerProps } from '@deepseek-ai/dsh-client-ui-workspace/client'
 import {
@@ -32,6 +32,7 @@ export interface BrowseFlowInjected {
 
 /** The definition reads only its input props (owner conversation) and injected face. */
 export type BrowseDirectoryFlowProps = DirectoryFlowOwnerProps & BrowseFlowInjected
+  & Pick<GlobalStandardProps, 'useWorkspaces' | 'useSessions'>
 
 /**
  * The visible copy of the dialog, from this package's namespace.
@@ -43,7 +44,10 @@ function labelsOf(t: TranslateNS<typeof NS>): DirectoryBrowserLabels {
     title: t('browser.title'),
     home: t('browser.home'),
     cancel: t('browser.cancel'),
-    open: t('browser.open'),
+    close: t('browser.close'),
+    recent: t('browser.recent'),
+    empty: t('browser.empty'),
+    open: name => name ? t('browser.openTarget', { name }) : t('browser.open'),
     editPath: t('browser.editPath'),
     loading: t('browser.loading'),
     truncated: t('browser.truncated'),
@@ -79,7 +83,14 @@ function createOf(directory: DirectoryBrowserCreate['directory'], t: TranslateNS
  * @returns the dialog element (renders nothing while closed).
  */
 export function BrowseDirectoryFlow(props: BrowseDirectoryFlowProps): ReactElement {
+  const workspaces = props.useWorkspaces(state => state.items)
+  const sessions = props.useSessions(state => state.byId)
+  const recent = props.open ? workspaces.map(({ path, sessionIds, createdAt }) => ({
+    path,
+    lastUsed: sessionIds.reduce((latest, id) => Math.max(latest, sessions[id]?.updatedAt ?? 0), Date.parse(createdAt)),
+  })).sort((a, b) => b.lastUsed - a.lastUsed).slice(0, 4).map(item => item.path) : []
   return createElement(DirectoryBrowser, {
+    recent,
     open: props.open,
     busy: props.busy,
     listDirectory: props.listDirectory,

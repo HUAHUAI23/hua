@@ -1,6 +1,6 @@
 /**
  * The in-app directory browser (figma Harness 813-23126 family): a
- * 680×500 dialog (clamped to short/narrow viewports — the Miller row scrolls
+ * 960×560 dialog (clamped to short/narrow viewports — the Miller row scrolls
  * sideways, the columns scroll down) whose header carries the title, the selection-path
  * breadcrumb, and a click-to-edit path zone; below it a Miller view — one
  * full-width level until a row is selected, then two columns splitting the
@@ -11,8 +11,8 @@
  * parent leg falls back to landing the target alone and upgrading in
  * place), so stepping back keeps two panes away from the display root and
  * navigation never flashes an intermediate frame. Selecting in the
- * right column shifts the view one level deeper. "New folder" opens a nested
- * create dialog targeting the selected folder (or the level itself) and
+ * right column shifts the view one level deeper. "New folder" opens an inline
+ * form targeting the selected folder (or the level itself) and
  * selects the created folder. Open adopts the selected folder, falling back
  * to the listed level. Pure consumer of the owner's browse calls — the owner
  * decides what "Open" means and reports the failures of its own confirmation.
@@ -34,11 +34,11 @@
  * the crumbs name where the walk ended, and Open's fallback target follows
  * them.
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { type MouseEvent, useCallback, useEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
 import {
-  Button, IconCheckOutlineRegular, IconChevronRightOutlineRegular, IconEditOutlineRegular, IconFolderCloseRegular, IconFolderOpenRegular,
-  IconPlusOutlineRegular, Modal,
+  Button, IconCheckOutlineRegular, IconCloseOutlineRegular, IconChevronRightOutlineRegular, IconEditOutlineRegular,
+  IconFolderCloseRegular, IconFolderOpenRegular, IconPlusOutlineRegular, Modal,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import css from './DirectoryBrowser.module.css'
 
@@ -75,10 +75,16 @@ export interface DirectoryBrowserLabels {
   readonly title: string
   /** Breadcrumb name of the home directory. */
   readonly home: string
-  /** Dismiss action of the browser and of the create dialog. */
+  /** Dismiss action of the browser and of the creation form. */
   readonly cancel: string
-  /** Confirm action of the browser. */
-  readonly open: string
+  /** Dismiss button in the title bar. */
+  readonly close: string
+  /** Recently used workspace paths. */
+  readonly recent: string
+  /** Empty directory hint. */
+  readonly empty: string
+  /** Confirm action naming the selected directory. */
+  readonly open: (name: string) => string
   /** Accessible name and tooltip of the path editor. */
   readonly editPath: string
   /** Status shown while a slow listing is in flight. */
@@ -89,31 +95,33 @@ export interface DirectoryBrowserLabels {
   readonly showHidden: string
 }
 
-/** Folder creation an owner offers: the call, and the copy of the New folder action and its create dialog. */
+/** Folder creation an owner offers: the call, and the copy of the New folder action and its creation form. */
 export interface DirectoryBrowserCreate {
   /**
    * Create one child directory under an existing parent and resolve its path. A rejection may carry
-   * `{ rpcError: { message: string } }`; the create dialog prefers that Host business message over the ordinary
+   * `{ rpcError: { message: string } }`; the creation form prefers that Host business message over the ordinary
    * Error text.
    */
   readonly directory: (path: string, name: string) => Promise<string>
-  /** Localized copy of the action and the create dialog. */
+  /** Localized copy of the action and the creation form. */
   readonly labels: {
-    /** New folder action, also the create dialog's title. */
+    /** New folder action, also the creation form's title. */
     readonly newFolder: string
     /** Accessible name of the folder-name input. */
     readonly folderName: string
     /** Placeholder of the folder-name input. */
     readonly untitledFolder: string
-    /** Line under the create dialog's title, given the name of the folder that receives the new one. */
+    /** Line under the creation form's title, given the name of the folder that receives the new one. */
     readonly createIn: (name: string) => string
-    /** Confirm action of the create dialog. */
+    /** Confirm action of the creation form. */
     readonly create: string
   }
 }
 
 /** Owner-supplied browser props: browse calls, pick semantics, and copy. */
 export interface DirectoryBrowserProps {
+  /** Recent workspace paths, most recent first. Omitted for other directory sources. */
+  readonly recent?: readonly string[]
   /** Dialog visibility (owner-local; closed unmounts nothing but resets on reopen). */
   open: boolean
   /**
@@ -286,7 +294,8 @@ function visibleEntries(
 }
 
 /** One column of folder rows (the Miller view renders one or two of these). */
-function LevelColumn({ entries, selectedPath, busy, onPick, showHidden, filterPrefix, pathEditing }: {
+function LevelColumn({ empty, entries, selectedPath, busy, onPick, showHidden, filterPrefix, pathEditing }: {
+  empty: string | undefined
   entries: readonly DirectoryBrowserEntry[]
   selectedPath: string | null
   busy: boolean
@@ -296,6 +305,7 @@ function LevelColumn({ entries, selectedPath, busy, onPick, showHidden, filterPr
   pathEditing: boolean
 }) {
   const visible = visibleEntries(entries, selectedPath, showHidden, filterPrefix)
+  if (!entries.length && empty) return <div className={css.column}><p className={css.empty}>{empty}</p></div>
   return (
     <div className={css.column} role="list">
       {visible.map((entry) => {
@@ -338,7 +348,7 @@ function LevelColumn({ entries, selectedPath, busy, onPick, showHidden, filterPr
  * @param props - owner-controlled browser props.
  * @returns the dialog element (null while closed, via Modal).
  */
-export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose, busy, labels }: DirectoryBrowserProps) {
+export function DirectoryBrowser({ recent, open, listDirectory, create, onOpen, onClose, busy, labels }: DirectoryBrowserProps) {
   // Miller state: the listed level, the selected row in it, and the selected
   // folder's own listing (the right column; null while nothing is selected).
   const [parent, setParent] = useState<DirectoryBrowserListing | null>(null)
@@ -679,7 +689,7 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
     ?? (parent === null ? '' : (displayCrumbs(parent, labels.home).at(-1)?.name ?? parent.path))
 
   const confirmCreate = useCallback((): void => {
-    /* v8 ignore next -- reentry fence: the nested dialog only renders with a target and disables while creating. */
+    /* v8 ignore next -- reentry fence: the form only renders with a target and disables while creating. */
     if (targetPath === null || folderDraft === null || creatingFolder || create === undefined) return
     // Trim only rejects an all-whitespace draft; the Host gets the original
     // spelling — the backend accepts any non-blank single segment verbatim,
@@ -721,17 +731,32 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
       setCreateError(failureText(reason))
     })
   }, [create, creatingFolder, folderDraft, launchListing, select, targetPath])
+  const newFolderRef = useRef<HTMLButtonElement>(null)
+  const restoreCreateFocus = useRef(false)
+  useEffect(() => {
+    if (restoreCreateFocus.current && folderDraft === null) {
+      restoreCreateFocus.current = false
+      newFolderRef.current?.focus()
+    }
+  }, [folderDraft])
   const dismissFlow = useCallback((): void => {
-    if (folderDraft === null && !busy) onClose()
-  }, [busy, folderDraft, onClose])
+    if (busy || creatingFolder) return
+    if (folderDraft === null) onClose()
+    else {
+      restoreCreateFocus.current = true
+      setFolderDraft(null)
+    }
+  }, [busy, creatingFolder, folderDraft, onClose])
+  const visitRecent = useCallback((event: MouseEvent<HTMLButtonElement>) => {
+    navigate(event.currentTarget.value)
+  }, [navigate])
+  const toggleHidden = useCallback(() => { setShowHidden(prev => !prev) }, [])
+  const keepInputFocus = useCallback((event: MouseEvent<HTMLButtonElement>) => { event.preventDefault() }, [])
   const startCreateFolder = useCallback((): void => {
     setFolderDraft('')
     setCreateError(null)
   }, [])
-  const dismissCreateFolder = useCallback((): void => {
-    if (!creatingFolder) setFolderDraft(null)
-  }, [creatingFolder])
-  const cancelCreateFolder = useCallback((): void => { setFolderDraft(null) }, [])
+
 
   // The slow-scan gate for the loading indicator: each listing call restarts
   // the timer even when a superseding scan or a navigation's parent leg keeps
@@ -835,9 +860,7 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
 
   if (!open) return null
   const twoPane = selected !== null
-  // The nested create dialog owns the interaction while open: Modal has no
-  // focus trap, so every parent control goes inert (Shift-Tab or AT must not
-  // close, adopt, or retarget underneath the child).
+  // Keep the destination fixed while naming a folder.
   const parentInert = busy || folderDraft !== null
   // An uncommitted path draft makes targetPath stale relative to the header:
   // committing actions must not act on the previous selection/listing while
@@ -848,7 +871,7 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
     <Modal
       open={open}
       // Escape and mask reach every mounted Modal's document listener; while
-      // the nested create dialog is up only that topmost dialog may close
+      // the nested creation form is up only that topmost dialog may close
       // (its own guard keeps an in-flight creation open), and an in-flight
       // adoption pins the flow — dismissing it would leave the owner's
       // confirmation to land after an apparent cancel.
@@ -902,6 +925,21 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
       >
         <div className={css.header}>
           <h2 className={css.title}>{labels.title}</h2>
+          <Button className={css.close} size="sm" aria-label={labels.close} onClick={dismissFlow} disabled={busy || creatingFolder}>
+            <IconCloseOutlineRegular size={16} />
+          </Button>
+        </div>
+        <div className={css.navigation}>
+          {recent && recent.length > 0 && (
+            <div className={css.recent} role="group" aria-label={labels.recent}>
+              <span>{labels.recent}</span>
+              {recent.map(path => (
+                <Button key={path} size="sm" disabled={parentInert} title={path} value={path} onClick={visitRecent}>
+                  <span className={css.pathName}>{path.split(/[\\/]/).at(-1) || path}</span>
+                </Button>
+              ))}
+            </div>
+          )}
           <div className={css.crumbBar}>
             {pathDraft === null
               ? (
@@ -921,12 +959,6 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
                       </span>
                     ))}
                   </span>
-                  {/* The empty zone right of the crumbs is the path-edit
-                    * affordance: the whole remainder of the bar clicks into
-                    * the editor, and the pencil glyph parked at its right
-                    * edge (with the same tooltip) is what says so — an
-                    * invisible target the operator must guess at is the one
-                    * way into typing a path. */}
                   <button
                     type="button"
                     className={css.crumbEditZone}
@@ -957,7 +989,7 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
                       setPathDraft(base.endsWith(sep) ? base : `${base}${sep}`)
                     }}
                   >
-                    <IconEditOutlineRegular size={14} className={css.crumbEditGlyph} />
+                    <IconEditOutlineRegular size={14} />{labels.editPath}
                   </button>
                 </>
               )
@@ -1012,6 +1044,7 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
           <div className={css.millerRow} ref={millerRowRef}>
             {parent !== null && (
               <LevelColumn
+                empty={!loading && !draftPending && !parent.truncated ? labels.empty : undefined}
                 entries={parent.entries}
                 selectedPath={selected?.path ?? null}
                 busy={parentInert}
@@ -1024,6 +1057,7 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
             {twoPane && <span className={css.divider} />}
             {twoPane && child !== null && (
               <LevelColumn
+                empty={!loading && !draftPending && !child.truncated ? labels.empty : undefined}
                 entries={child.entries}
                 selectedPath={null}
                 busy={parentInert}
@@ -1046,64 +1080,15 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
           && <div className={css.status} role="status">{labels.truncated}</div>}
           {error !== null && <div className={css.error} role="alert">{error}</div>}
         </div>
-        <div className={css.footerBar}>
-          {create === undefined ? null : (
-            <Button
-              variant="outline"
-              icon={<IconPlusOutlineRegular size={14} />}
-              disabled={parent === null || loading || parentInert || draftPending}
-              onClick={startCreateFolder}
-            >
-              {create.labels.newFolder}
-            </Button>
-          )}
-          <button
-            type="button"
-            className={clsx(css.showHiddenToggle, showHidden && css.showHiddenToggleActive)}
-            aria-pressed={showHidden}
-            disabled={parentInert}
-            // The toggle composes with the path editor (dot-led prefixes and
-            // this filter interleave): while editing, don't steal focus, so
-            // toggling never blur-cancels a draft mid-thought. Outside editing
-            // it keeps native focus behavior.
-            onMouseDown={draftPending ? (event) => { event.preventDefault() } : undefined}
-            onClick={() => { setShowHidden(prev => !prev) }}
-          >
-            {labels.showHidden}
-            {/* Trailing check (Menu's selected vocabulary): the label never
-              * shifts when the pressed state toggles. */}
-            {showHidden && <IconCheckOutlineRegular size={14} />}
-          </button>
-          <span className={css.footerGap} />
-          <Button variant="outline" className={clsx(css.footerAction)} disabled={parentInert} onClick={onClose}>{labels.cancel}</Button>
-          <Button
-            variant="primary"
-            className={clsx(css.footerAction)}
-            disabled={targetPath === null || loading || parentInert || draftPending}
-            onClick={openTarget}
-          >
-            {labels.open}
-          </Button>
-        </div>
-      </div>
-      {/* Nested create dialog (figma 813:23278): names one folder inside the target. */}
-      {create === undefined ? null : (
-        <Modal
-          open={folderDraft !== null}
-          onClose={dismissCreateFolder}
-          title={create.labels.newFolder}
-          className={clsx(css.createDialog)}
-          headless
-        >
-          <div className={css.createBody}>
-            <h3 className={css.createTitle}>{create.labels.newFolder}</h3>
+        {create && folderDraft !== null ? (
+          <div className={css.createBody} role="group" aria-label={create.labels.newFolder}>
             <p className={css.createIn}>{create.labels.createIn(targetName)}</p>
             <input
               className={css.createInput}
-              value={folderDraft ?? ''}
+              value={folderDraft}
               aria-label={create.labels.folderName}
               placeholder={create.labels.untitledFolder}
-              data-modal-autofocus
+              autoFocus
               disabled={creatingFolder}
               onChange={(event) => { setFolderDraft(event.target.value) }}
               {...compositionGuard}
@@ -1114,24 +1099,58 @@ export function DirectoryBrowser({ open, listDirectory, create, onOpen, onClose,
                 }
                 if (event.key === 'Escape') {
                   event.stopPropagation()
-                  if (!creatingFolder) setFolderDraft(null)
+                  dismissFlow()
                 }
               }}
             />
             {createError !== null && <div className={css.error} role="alert">{createError}</div>}
             <div className={css.createActions}>
-              <Button variant="outline" disabled={creatingFolder} onClick={cancelCreateFolder}>{labels.cancel}</Button>
+              <Button variant="outline" disabled={creatingFolder} onClick={dismissFlow}>{labels.cancel}</Button>
               <Button
                 variant="primary"
-                disabled={creatingFolder || folderDraft === null || folderDraft.trim() === ''}
+                disabled={creatingFolder || folderDraft.trim() === ''}
                 onClick={confirmCreate}
               >
                 {create.labels.create}
               </Button>
             </div>
           </div>
-        </Modal>
-      )}
+        ) : (
+          <div className={css.footerBar}>
+            {create === undefined ? null : (
+              <Button
+                variant="outline"
+                icon={<IconPlusOutlineRegular size={14} />}
+                disabled={parent === null || loading || parentInert || draftPending}
+                ref={newFolderRef}
+                onClick={startCreateFolder}
+              >
+                {create.labels.newFolder}
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              aria-pressed={showHidden}
+              icon={showHidden ? <IconCheckOutlineRegular size={14} /> : undefined}
+              disabled={parentInert}
+              onMouseDown={draftPending ? keepInputFocus : undefined}
+              onClick={toggleHidden}
+            >
+              {labels.showHidden}
+            </Button>
+            <span className={css.footerGap} />
+            <Button variant="outline" className={clsx(css.footerAction)} disabled={parentInert} onClick={onClose}>{labels.cancel}</Button>
+            <Button
+              variant="primary"
+              className={clsx(css.footerAction)}
+              disabled={targetPath === null || loading || parentInert || draftPending}
+              onClick={openTarget}
+            >
+              <span className={css.pathName} title={targetPath ?? undefined}>{labels.open(targetName)}</span>
+            </Button>
+          </div>
+        )}
+      </div>
     </Modal>
   )
 }
