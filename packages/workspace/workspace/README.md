@@ -74,7 +74,7 @@ The first successful registration records its identity durably. Repeated calls r
 
 ### Grouping sessions under a project
 
-A new session joins a project only when its recorded directory resolves to the registered directory. If a saved filesystem identity exists, replacing the folder at the same path leaves the project missing. Locate the original folder before reusing its registration. After relocation, an existing member whose header names a former registered path keeps its place even if another file occupies that path. A missing absolute path, including a dangling symlink, also preserves existing membership. Neither rule admits new sessions.
+A new session must resolve to the current project directory. If a saved filesystem identity exists, replacing the folder at the same path leaves the project missing. Locate the original folder before reusing its registration. A recorded member keeps its place when a file or symlink replaces that directory, including across restarts and title changes. Relocation saves the old root and the original paths of its members, including symlink aliases. Only recorded members can use these former paths until a path becomes the registered directory again.
 
 ### Hiding and restoring sessions, and removing projects
 

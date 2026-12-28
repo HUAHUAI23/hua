@@ -76,7 +76,7 @@ export interface Workspace {
    */
   readonly path: string
 
-  /** Original roots of attached Sessions after explicit relocation. */
+  /** Former registered directories and member header paths retained on relocation. */
   readonly previousPaths?: readonly string[] | undefined
 
   /** Display title. Defaults to the final path segment, or a filesystem root's own spelling; duplicates are allowed. */
@@ -92,9 +92,9 @@ export interface Workspace {
    * Header-validated sessions in manually owned order: a new session is
    * prepended at attach, explicit reordering goes through
    * `insertSessionBefore`, and activity never reorders. The durable candidate
-   * account keeps members whose immutable header cwd names a former
-   * registered path, even when another file occupies it. Other
-   * headers are checked against the canonical directory. A fully qualified cwd
+   * account keeps members whose immutable header cwd names the registered
+   * path even when a file or symlink replaces the folder. Relocation retains
+   * member paths, including aliases, in {@link previousPaths}. A fully qualified cwd
    * whose realpath or directory stat fails with ENOENT preserves an existing
    * candidate, including a dangling symlink; other filesystem failures do not.
    * A subsequent mutation prunes filtered candidates, not missing-directory
@@ -119,9 +119,9 @@ export interface Workspace {
    * Prepend a session to this workspace's candidate account. An already
    * accounted id resolves without writing, aside from the durable
    * filtered-candidate prune every accepted mutation performs. A new id's
-   * live or persisted
-   * header cwd must resolve to an existing directory equal to {@link path};
-   * unknown ids, missing or invalid cwd values, and mismatches reject without
+   * header cwd must resolve to the current directory. Former paths are
+   * reserved for existing members unless registered again as {@link path}.
+   * Unknown ids, missing or invalid cwd values, and mismatches reject without
    * writing.
    * @param sessionId - The session to record.
    * @returns resolution after durability.

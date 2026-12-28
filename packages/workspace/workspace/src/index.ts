@@ -218,6 +218,7 @@ interface BootstrapGroup {
 /** How a header's cwd enters the header index. */
 type SessionCwd =
   | { readonly status: 'directory'; readonly path: string }
+  | { readonly status: 'non-directory'; readonly reason: string }
   | { readonly status: 'invalid'; readonly reason: string; readonly missing: boolean }
 
 /** The index entry of a header without a cwd. */
@@ -231,7 +232,7 @@ async function resolveSessionCwd(cwd: string): Promise<SessionCwd> {
   try {
     const path = await realpathNormalize(cwd)
     if (!(await stat(path)).isDirectory()) {
-      return { status: 'invalid', reason: `cwd '${cwd}' is not a directory`, missing: false }
+      return { status: 'non-directory', reason: `cwd '${cwd}' is not a directory` }
     }
     return { status: 'directory', path }
   } catch (error) {
@@ -271,19 +272,19 @@ export class WorkspaceRegistry extends Service {
   private readonly indexLimit: LimitFunction
   private readonly entities = new Map<WorkspaceId, WorkspaceEntity>()
   private readonly headers = new Map<SessionId, SessionHeader>()
-  private readonly sessionPaths = new Map<SessionId, string>()
-  private readonly missingSessionPaths = new Set<SessionId>()
-  private readonly invalidSessionPaths = new Map<SessionId, string>()
+  private readonly sessionCwds = new Map<SessionId, SessionCwd>()
   private operationTail: Promise<void> = Promise.resolve()
 
   private readonly host: WorkspaceEntityHost = {
     table: () => this.requireTable(),
     candidateMatches: (id, record) => {
-      // A former path can now point at an unrelated file or symlink.
       const original = this.headers.get(id)?.cwd
-      if (original !== undefined && record.previousPaths?.includes(original)) return true
-      const path = this.sessionPaths.get(id)
-      return path === undefined ? this.missingSessionPaths.has(id) : path === record.path
+      const cwd = this.sessionCwds.get(id)
+      if (original === undefined || cwd === undefined) return false
+      if (record.previousPaths?.includes(original)) return true
+      if (cwd.status === 'invalid') return cwd.missing
+      // A file or a new symlink can occupy the registered path before relocation.
+      return original === record.path || (cwd.status === 'directory' && cwd.path === record.path)
     },
     readSessionHeader: id => this.readSessionHeader(id),
     sessionHeader: (id) => {
@@ -294,11 +295,7 @@ export class WorkspaceRegistry extends Service {
       }
       return header
     },
-    rememberSessionPath: (id, path) => {
-      this.sessionPaths.set(id, path)
-      this.missingSessionPaths.delete(id)
-      this.invalidSessionPaths.delete(id)
-    },
+    rememberSessionPath: (id, path) => this.sessionCwds.set(id, { status: 'directory', path }),
   }
 
   /**
@@ -873,8 +870,9 @@ export class WorkspaceRegistry extends Service {
     const state = this.requireState()
     const groupsByPath = new Map<string, SessionHeader[]>()
     for (const header of headers) {
-      const path = this.sessionPaths.get(header.id)
-      if (path === undefined) continue
+      const cwd = this.sessionCwds.get(header.id)
+      if (cwd?.status !== 'directory') continue
+      const { path } = cwd
       const group = groupsByPath.get(path)
       if (group === undefined) groupsByPath.set(path, [header])
       else group.push(header)
@@ -1015,9 +1013,7 @@ export class WorkspaceRegistry extends Service {
 
   private async replaceHeaderIndex(headers: readonly SessionHeader[]): Promise<void> {
     this.headers.clear()
-    this.sessionPaths.clear()
-    this.missingSessionPaths.clear()
-    this.invalidSessionPaths.clear()
+    this.sessionCwds.clear()
     await this.indexHeaders(headers)
   }
 
@@ -1043,15 +1039,7 @@ export class WorkspaceRegistry extends Service {
 
   private indexHeader(header: SessionHeader, cwd: SessionCwd): void {
     this.headers.set(header.id, header)
-    this.sessionPaths.delete(header.id)
-    this.missingSessionPaths.delete(header.id)
-    if (cwd.status === 'directory') {
-      this.sessionPaths.set(header.id, cwd.path)
-      this.invalidSessionPaths.delete(header.id)
-      return
-    }
-    if (cwd.missing) this.missingSessionPaths.add(header.id)
-    this.invalidSessionPaths.set(header.id, cwd.reason)
+    this.sessionCwds.set(header.id, cwd)
   }
 
   /** Every stored session's header, projected from the persistence snapshot listing. */
@@ -1071,11 +1059,10 @@ export class WorkspaceRegistry extends Service {
       const record = this.requireTable().get(entity.id) as WorkspaceRecord
       for (const sessionId of record.sessionIds) {
         if (this.host.candidateMatches(sessionId, record)) continue
-        const path = this.sessionPaths.get(sessionId)
-        const reason = this.invalidSessionPaths.get(sessionId)
-          ?? (this.headers.has(sessionId)
-            ? `canonical cwd '${path}' differs from workspace path '${record.path}'`
-            : 'session header is missing')
+        const cwd = this.sessionCwds.get(sessionId)
+        const reason = cwd?.status === 'directory'
+          ? `canonical cwd '${cwd.path}' differs from workspace path '${record.path}'`
+          : cwd?.reason ?? 'session header is missing'
         this.ctx.logger.warn(
           `workspace '${entity.id}' filtered session '${sessionId}' from membership: ${reason}`,
         )

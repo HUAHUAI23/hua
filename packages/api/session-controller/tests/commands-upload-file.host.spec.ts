@@ -174,6 +174,22 @@ function promptRequest(content: Parameters<SessionCommandController['prompt']>[0
   }
 }
 
+describe('Session prompt directory', () => {
+  it.each(['/original', '/link'])('resumes a member from %s in the relocated directory before sending', async (current) => {
+    const { ctx, controller, agent, followup } = await uploadHarness()
+    const workspace = {
+      path: '/moved', previousPaths: ['/original', '/link'], sessionIds: [agent.session.id],
+      status: async () => 'ok',
+    }
+    const set = vi.fn(async () => {})
+    ctx.provide('workspaceRegistry', { list: () => [workspace] } as never)
+    ctx.provide('workingDirectory', { environment: () => undefined, get: () => current, set } as never)
+    await controller.prompt(promptRequest([{ type: 'text', text: 'continue' }]), USER_SOURCE)
+    expect(set).toHaveBeenCalledWith(agent, '/moved')
+    expect(set).toHaveBeenCalledBefore(followup)
+  })
+})
+
 describe('Session file uploads', () => {
   it('registers an HTTP route bound to the upload service', async () => {
     const { uploadRoute } = await uploadHarness()

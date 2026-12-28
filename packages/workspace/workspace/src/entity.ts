@@ -40,8 +40,8 @@ export interface WorkspaceEntityHost {
   table(): KvTable<WorkspaceId, WorkspaceRecord>
 
   /**
-   * Validate an already-accounted session, preserving ownership when its fully
-   * qualified cwd cannot resolve because a path component is missing.
+   * Validate an already-accounted session against the indexed cwd and the
+   * registered paths, including paths occupied after a move.
    * @param id - Session already present in this workspace's candidate account.
    * @param record - Current and former directories of this account.
    * @returns whether the candidate remains a member.
@@ -122,9 +122,17 @@ export class WorkspaceEntity implements Workspace {
 
   /** Called under the registry write queue after directory and ownership checks. */
   async relocate(path: string, directoryKey: string | undefined): Promise<void> {
-    await this.mutate(record => ({
-      ...record, path, directoryKey, previousPaths: [...new Set([...(record.previousPaths ?? []), record.path])],
-    }))
+    await this.mutate((record) => {
+      const previousPaths = new Set([...(record.previousPaths ?? []), record.path])
+      // Preserve member header spellings while the index still matches the old root.
+      // A symlink may no longer resolve to that root after restart.
+      for (const id of record.sessionIds) {
+        if (!this.host.candidateMatches(id, record)) continue
+        const cwd = this.host.sessionHeader(id).cwd
+        if (cwd !== undefined) previousPaths.add(cwd)
+      }
+      return { ...record, path, directoryKey, previousPaths: [...previousPaths] }
+    })
   }
 
   async setTitle(title: string): Promise<void> {
@@ -140,6 +148,9 @@ export class WorkspaceEntity implements Workspace {
           `cannot attach session '${sessionId}' to workspace '${this.record.path}': `
           + 'its stored header carries no cwd to validate against',
         )
+      }
+      if (header.cwd !== this.record.path && this.record.previousPaths?.includes(header.cwd)) {
+        throw new Error(`cannot attach session '${sessionId}' from former workspace path '${header.cwd}'`)
       }
       let cwd: string
       try {
