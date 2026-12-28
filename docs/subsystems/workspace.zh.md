@@ -23,21 +23,14 @@ type WorkspaceId = Branded<'WorkspaceId'>
 消费方只看到 `Workspace` 接口；实现保持包内私有。
 
 ```ts type-equiv
-/**
- * One workspace: a stable id over an existing directory, a display title, and
- * an ordered candidate account of sessions. Membership validates header cwd
- * against the workspace path, but preserves an existing account when its
- * fully qualified cwd is missing. Consumers only see this interface; the
- * implementation stays private.
- */
+/** A stable workspace registration with an ordered, durable list of member sessions. */
 interface Workspace {
   /** Stable record id (generated uuid). */
   readonly id: WorkspaceId
 
   /**
-   * Canonical directory path: the `fs.realpath` of the path given at create
-   * time (trailing slashes, `..`, and symlinks all resolved). Never rewritten
-   * afterwards, even when the directory disappears (see {@link status}).
+   * Canonical directory path, changed only by explicit relocation of a missing folder.
+   * Already attached Sessions keep their immutable original header cwd.
    */
   readonly path: string
 
@@ -51,21 +44,14 @@ interface Workspace {
   readonly updatedAt: string
 
   /**
-   * Header-validated sessions in manually owned order: a new session is
-   * prepended at attach, explicit reordering goes through
-   * `insertSessionBefore`, and activity never reorders. The durable candidate
-   * account is filtered synchronously: missing headers, invalid cwd values,
-   * and canonical cwd mismatches are never returned. A fully qualified cwd
-   * whose realpath or directory stat fails with ENOENT preserves an existing
-   * candidate, including a dangling symlink; other filesystem failures do not.
-   * A subsequent mutation prunes filtered candidates, not missing-directory
-   * candidates. This does not admit new sessions or recreate directories.
+   * Recorded members in manual order. Directory changes and unreadable headers
+   * preserve membership. Explicit detach, transfer or confirmed deletion removes it.
    */
   readonly sessionIds: readonly SessionId[]
 
   /**
-   * List the stored headers of the current members.
-   * @returns a new array with one header per entry of {@link sessionIds}, in the same order.
+   * List available member headers without persistence I/O.
+   * @returns indexed headers in {@link sessionIds} order, skipping unavailable headers.
    */
   getSessionHeaders(): readonly SessionHeader[]
 
@@ -77,13 +63,10 @@ interface Workspace {
   setTitle(title: string): Promise<void>
 
   /**
-   * Prepend a session to this workspace's candidate account. An already
-   * accounted id resolves without writing, aside from the durable
-   * filtered-candidate prune every accepted mutation performs. A new id's
-   * live or persisted
-   * header cwd must resolve to an existing directory equal to {@link path};
-   * unknown ids, missing or invalid cwd values, and mismatches reject without
-   * writing.
+   * Prepend a new member, transferring it from its previous owner if necessary.
+   * Existing members keep their position. A new member must have a header cwd
+   * resolving to the current directory. Former paths are rejected unless registered
+   * again as {@link path}.
    * @param sessionId - The session to record.
    * @returns resolution after durability.
    */
@@ -94,9 +77,7 @@ interface Workspace {
    * with an anchor the session lands before it, without one it appends to the
    * end. Only the moved id changes position. A session or anchor absent from
    * the account rejects without writing; a move to the current position
-   * resolves without writing, aside from the durable filtered-candidate
-   * prune every accepted mutation performs; decided on the domain write
-   * chain.
+   * resolves without writing.
    * @param sessionId - The accounted session to move.
    * @param beforeSessionId - Accounted anchor to insert before; omitted appends.
    * @returns resolution after durability.
@@ -104,10 +85,7 @@ interface Workspace {
   insertSessionBefore(sessionId: SessionId, beforeSessionId?: SessionId): Promise<void>
 
   /**
-   * Remove a session from this workspace's account. Idempotent: an id not on
-   * the account resolves without writing, aside from the durable
-   * filtered-candidate prune every accepted mutation performs; decided on
-   * the domain write chain like attach. Never touches the session's own stored log.
+   * Remove a member without touching its stored log. An absent id is a no-op.
    * @param sessionId - The session to remove.
    * @returns resolution after durability.
    */
@@ -115,15 +93,14 @@ interface Workspace {
 
   /**
    * Live directory check, uncached: whether {@link path} currently exists and
-   * is a directory. A missing directory never mutates the record — the
-   * directory may only be temporarily moved.
-   * @returns `'ok'` when the directory exists, `'missing-dir'` otherwise.
+   * matches its recorded directory identity when available.
+   * @returns `'ok'` for the registered directory, `'missing-dir'` otherwise.
    */
   status(): Promise<'ok' | 'missing-dir'>
 }
 ```
 
-所有权的真源是记录中有序的 `sessionIds`，绝不从会话 cwd 派生。成员资格将记录的 header cwd 与工作区路径校验；已有候选的完全限定 cwd 在路径解析或目录 stat 时返回 `ENOENT`，仍保留其归属。这会保留目录缺失或符号链接失效时的记账关系，但不会接纳新会话。失败的写入会拒绝（`insertSessionBefore` 的账本错误以 `WorkspaceMoveInvalidError` 拒绝，存储失败以普通错误拒绝）；每次被接受的变更都盖上 `updatedAt` 时间戳，并持久修剪不再通过成员资格检查的候选项。
+有序的 `sessionIds` 决定归属。只有首次分组和登记新成员时才校验目录。已登记会话在移出、转入其他工作区或确认删除时才移除。转移以目标记录写入为准，中断后注册表据此恢复唯一归属。
 
 ## 注册表：`ctx.workspaceRegistry`
 
@@ -609,7 +586,7 @@ Source: [`packages/api/workspace-files/src/index.ts`](../../packages/api/workspa
 
 ### `ctx.workspaceRegistry` — `WorkspaceRegistry`
 
-Durable workspace registry. Startup waits for `sessionPersistence`, builds one canonical-cwd header index, and completes the one-time history bootstrap before the service becomes active. The persistence dependency is mandatory so an unavailable peer can never be mistaken for an empty history and commit the initialized marker.
+Durable workspace registry. Startup waits for `sessionPersistence`, builds a session header index, and completes the one-time history bootstrap before the service becomes active. The persistence dependency is mandatory so an unavailable peer can never be mistaken for an empty history and commit the initialized marker.
 
 ```ts cordis-catalog
 /**
@@ -649,9 +626,7 @@ initializeDefault(resolveDirectory: () => Promise<string>): Promise<Workspace | 
 get(id: WorkspaceId): Workspace | undefined
 
 /**
- * Synchronous workspace projection in durable registry order. Every
- * entity's `sessionIds` getter is already filtered by the startup/live
- * canonical-cwd header index; this method performs no persistence reads.
+ * Synchronous workspace projection in durable registry order without persistence reads.
  * @returns a fresh ordered array of workspace entities.
  */
 list(): Workspace[]

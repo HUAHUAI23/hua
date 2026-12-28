@@ -59,13 +59,7 @@ export interface SessionActivity {
   readonly items?: readonly SessionActivityItem[]
 }
 
-/**
- * One workspace: a stable id over an existing directory, a display title, and
- * an ordered candidate account of sessions. Membership validates header cwd
- * against the workspace path, but preserves an existing account when its
- * fully qualified cwd is missing. Consumers only see this interface; the
- * implementation stays private.
- */
+/** A stable workspace registration with an ordered, durable list of member sessions. */
 export interface Workspace {
   /** Stable record id (generated uuid). */
   readonly id: WorkspaceId
@@ -75,9 +69,6 @@ export interface Workspace {
    * Already attached Sessions keep their immutable original header cwd.
    */
   readonly path: string
-
-  /** Former registered directories and member header paths retained on relocation. */
-  readonly previousPaths?: readonly string[] | undefined
 
   /** Display title. Defaults to the final path segment, or a filesystem root's own spelling; duplicates are allowed. */
   readonly title: string
@@ -89,22 +80,14 @@ export interface Workspace {
   readonly updatedAt: string
 
   /**
-   * Header-validated sessions in manually owned order: a new session is
-   * prepended at attach, explicit reordering goes through
-   * `insertSessionBefore`, and activity never reorders. The durable candidate
-   * account keeps members whose immutable header cwd names the registered
-   * path even when a file or symlink replaces the folder. Relocation retains
-   * member paths, including aliases, in {@link previousPaths}. A fully qualified cwd
-   * whose realpath or directory stat fails with ENOENT preserves an existing
-   * candidate, including a dangling symlink; other filesystem failures do not.
-   * A subsequent mutation prunes filtered candidates, not missing-directory
-   * candidates. This does not admit new sessions or recreate directories.
+   * Recorded members in manual order. Directory changes and unreadable headers
+   * preserve membership. Explicit detach, transfer or confirmed deletion removes it.
    */
   readonly sessionIds: readonly SessionId[]
 
   /**
-   * List the stored headers of the current members.
-   * @returns a new array with one header per entry of {@link sessionIds}, in the same order.
+   * List available member headers without persistence I/O.
+   * @returns indexed headers in {@link sessionIds} order, skipping unavailable headers.
    */
   getSessionHeaders(): readonly SessionHeader[]
 
@@ -116,13 +99,10 @@ export interface Workspace {
   setTitle(title: string): Promise<void>
 
   /**
-   * Prepend a session to this workspace's candidate account. An already
-   * accounted id resolves without writing, aside from the durable
-   * filtered-candidate prune every accepted mutation performs. A new id's
-   * header cwd must resolve to the current directory. Former paths are
-   * reserved for existing members unless registered again as {@link path}.
-   * Unknown ids, missing or invalid cwd values, and mismatches reject without
-   * writing.
+   * Prepend a new member, transferring it from its previous owner if necessary.
+   * Existing members keep their position. A new member must have a header cwd
+   * resolving to the current directory. Former paths are rejected unless registered
+   * again as {@link path}.
    * @param sessionId - The session to record.
    * @returns resolution after durability.
    */
@@ -133,9 +113,7 @@ export interface Workspace {
    * with an anchor the session lands before it, without one it appends to the
    * end. Only the moved id changes position. A session or anchor absent from
    * the account rejects without writing; a move to the current position
-   * resolves without writing, aside from the durable filtered-candidate
-   * prune every accepted mutation performs; decided on the domain write
-   * chain.
+   * resolves without writing.
    * @param sessionId - The accounted session to move.
    * @param beforeSessionId - Accounted anchor to insert before; omitted appends.
    * @returns resolution after durability.
@@ -143,10 +121,7 @@ export interface Workspace {
   insertSessionBefore(sessionId: SessionId, beforeSessionId?: SessionId): Promise<void>
 
   /**
-   * Remove a session from this workspace's account. Idempotent: an id not on
-   * the account resolves without writing, aside from the durable
-   * filtered-candidate prune every accepted mutation performs; decided on
-   * the domain write chain like attach. Never touches the session's own stored log.
+   * Remove a member without touching its stored log. An absent id is a no-op.
    * @param sessionId - The session to remove.
    * @returns resolution after durability.
    */

@@ -62,7 +62,6 @@ interface HarnessOptions {
   readonly workspace?: {
     readonly members: readonly SessionId[]
     readonly archived: readonly SessionId[]
-    readonly previousPaths?: readonly string[]
   }
 }
 
@@ -121,7 +120,7 @@ async function harness(options: HarnessOptions = {}) {
   for (const record of options.stored?.values() ?? []) await storeSession(ctx, record.header, record.events)
   const { members, archived } = options.workspace ?? { members: [], archived: [] }
   const workspace = {
-    id: WORKSPACE, path: cwd, previousPaths: options.workspace?.previousPaths, sessionIds: members,
+    id: WORKSPACE, path: cwd, sessionIds: members,
     status: () => Promise.resolve(existsSync(cwd) ? 'ok' : 'missing-dir'),
     attachSession: () => Promise.resolve(),
   }
@@ -733,7 +732,7 @@ describe('session.create Workspace placement', () => {
     const previous = join(tmpdir(), 'former-workspace')
     const { remote, resumed } = await harness({
       presets: ['standard'],
-      workspace: { members: [member], archived: [], previousPaths: [previous] },
+      workspace: { members: [member], archived: [] },
       stored: new Map([member, other].map(id => [id, { header: storedHeader(id, previous), events: [modelSelection(0)] }])),
     })
     const request = { sessionId: member, workspaceId: WORKSPACE }

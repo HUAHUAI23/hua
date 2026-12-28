@@ -131,7 +131,7 @@ Client callers can pass `prompt`, `whenDraftExists`, and `clearPreviousDraft` in
 
 Each registration declares a **directory-flow child hole** (`single` kind: `conversation.hero.workspace.directoryFlow` / `sidebar.workspaces.directoryFlow`), and the `workspace.picker` Factory declares `workspace.picker.directoryFlow`; the composed picker package's client half fills all three with its picking interaction — the `-native` backend's renderless OS-chooser driver, an in-app browsing dialog under a `-browse` composition. The flat **Add workspace...** action renders only while the surface's hole is occupied; an empty hole means the composition has no picking affordance. The sidebar Add workspace action preserves an existing blank Session and its draft. This package owns the trigger and the adoption: the occupant reports one picked path per open through the hole's owner conversation (`open`/`busy`/`onPicked`/`onCancel`/`onError`), and the owner adopts it through the object layer, selecting the committed Workspace only after its list projection has refreshed.
 
-A relocation target stays selected while the user retries the same folder choice. Cancelling the dialog or folder chooser clears it. A new add request from the menu, sidebar or keyboard always starts without a relocation target.
+The possible move dialog lets users reconnect the existing Workspace, add a separate one or cancel. A relocation target stays selected while the user retries the same folder choice. Cancelling the dialog or folder chooser clears it. A new add request from the menu, sidebar or keyboard always starts without a relocation target.
 
 ### The reusable Workspace picker
 

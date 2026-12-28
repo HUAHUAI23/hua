@@ -2101,7 +2101,7 @@ describe('WorkspaceBrowser', () => {
     const add = () => fireEvent.click(screen.getByRole('button', { name: '添加工作区' }))
     add()
     await act(async () => { flow.onPicked('/wrong/alpha') })
-    fireEvent.click(screen.getByRole('button', { name: '重新指定文件夹' }))
+    fireEvent.click(screen.getByRole('button', { name: '是，重新指定' }))
     await screen.findByRole('alert')
     expect(createWorkspace).toHaveBeenLastCalledWith({ path: '/wrong/alpha', relocate: alpha.workspaceId })
     if (entry === 'sidebar') {

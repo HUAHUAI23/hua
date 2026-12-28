@@ -464,14 +464,10 @@ export class ApiSessionAgentController {
     return fs === undefined ? cwd : fs.processPath(await fs.resolve(cwd))
   }
 
-  /**
-   * Whether a request names the directory a Session header records: by the recorded spelling, or by a
-   * spelling such as a symlink whose canonical form the header records.
-   */
+  /** A registered member follows its workspace. Other requests must name the recorded directory. */
   private async namesDirectory(recorded: string | undefined, request: ApiSessionCreateRequest): Promise<boolean> {
     const { cwd: requested, workspace, sessionId } = request
-    if (recorded !== undefined && sessionId !== undefined && workspace?.previousPaths?.includes(recorded)
-      && workspace.sessionIds.includes(sessionId)) return true
+    if (sessionId !== undefined && workspace?.sessionIds.includes(sessionId)) return true
     return recorded === requested || (recorded !== undefined && recorded === await this.canonical(requested))
   }
 

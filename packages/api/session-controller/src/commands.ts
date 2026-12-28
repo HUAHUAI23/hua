@@ -352,8 +352,7 @@ export class SessionCommandController {
     const working = this.ctx.get('workingDirectory')
     if (working && !working.environment(agent.session)) {
       const current = working.get(agent.session)
-      const owner = this.ctx.workspaceRegistry.list().find(item =>
-        (current === item.path || item.previousPaths?.includes(current)) && item.sessionIds.includes(agent.session.id))
+      const owner = this.ctx.workspaceRegistry.list().find(item => item.sessionIds.includes(agent.session.id))
       if (owner) await this.requireDirectory(owner)
       if (owner && current !== owner.path) {
         await working.set(agent, owner.path)

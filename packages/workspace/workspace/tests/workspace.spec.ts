@@ -43,6 +43,7 @@ interface HarnessOptions {
   liveSessions?: SessionHeader[]
   sessionStore?: boolean
   backend?: StorageBackend
+  stat?: (id: SessionId) => Promise<SessionPersistenceSnapshot | undefined>
   config?: Config
 }
 
@@ -60,7 +61,7 @@ async function harness(options: HarnessOptions = {}) {
   const list = vi.fn(async (): Promise<SessionPersistenceSnapshot[]> =>
     listed.map(header => ({ header, revision: brandString<SessionPersistenceRevision>(`rev-${header.id}`) })))
   const open = vi.fn(() => { throw new Error('event bodies must not be opened') })
-  const stat = vi.fn(() => { throw new Error('per-session stat must not be needed') })
+  const stat = vi.fn(options.stat ?? (async () => undefined))
   ctx.provide('sessionPersistence', { list, open, stat } as never)
 
   if (options.sessionStore === true) {
@@ -450,7 +451,7 @@ describe('WorkspaceRegistry create and lookup', () => {
     const restored = again.registry.get(id)!
     expect(restored.path).toBe(moved)
     expect(restored.getSessionHeaders()).toEqual(sessions)
-    expect(restored.previousPaths).toEqual(expect.arrayContaining([dir, alias]))
+    expect(storedRecord(first.pool, id).previousPaths).toEqual(expect.arrayContaining([dir, alias]))
     await symlink(moved, dir, 'junction')
     await expect(restored.attachSession(other.id)).rejects.toThrow(/former/)
     await restored.setTitle('Edited')
@@ -465,45 +466,71 @@ describe('WorkspaceRegistry create and lookup', () => {
     expect(restored.sessionIds).toEqual(['fresh', 'direct', 'linked'])
   })
 
-  it.each(['file', 'directory', 'symlink'])('keeps recorded membership when the old path becomes a %s', async (kind) => {
-    const dir = await makeDir('original')
-    const moved = join(base, 'moved')
-    const sessions = [header('draft', dir)]
-    const first = await harness()
-    onTestFinished(() => first.ctx.fiber.dispose())
-    first.setSessions(sessions)
-    const workspace = await first.registry.create(dir)
-    await workspace.attachSession(brandString<SessionId>('draft'))
-    await rename(dir, moved)
-    if (kind === 'file') await writeFile(dir, 'occupied')
-    if (kind === 'directory') await mkdir(dir)
-    if (kind === 'symlink') await symlink(await makeDir('unrelated'), dir, 'junction')
-    expect(await workspace.status()).toBe('missing-dir')
-    expect(await first.registry.missingDirectories(moved)).toEqual([workspace.id])
-    if (kind === 'directory') {
-      expect(await first.registry.resolveByPath(dir)).toBeUndefined()
-      await expect(first.registry.create(dir)).rejects.toThrow(/registered/)
-      first.setSessions([...sessions, header('stranger', dir)])
-      await expect(workspace.attachSession(brandString<SessionId>('stranger'))).rejects.toThrow()
-    }
-    await first.ctx.fiber.dispose()
-    const pending = await harness({ pool: first.pool, sessions })
-    onTestFinished(() => pending.ctx.fiber.dispose())
-    const missing = pending.registry.get(workspace.id)!
-    await missing.setTitle('Edited while missing')
-    expect(storedRecord(first.pool, workspace.id).sessionIds).toEqual(['draft'])
-    expect(missing.getSessionHeaders()).toEqual(sessions)
-    await pending.registry.relocate(workspace.id, moved)
-    expect(storedRecord(first.pool, workspace.id).sessionIds).toEqual(['draft'])
-    await pending.ctx.fiber.dispose()
-    const again = await harness({ pool: first.pool, sessions: [...sessions, header('other', dir)] })
-    onTestFinished(() => again.ctx.fiber.dispose())
-    const restored = again.registry.get(workspace.id)!
-    expect(restored).toMatchObject({ path: moved, title: 'Edited while missing', previousPaths: [dir] })
-    expect(restored.getSessionHeaders()).toEqual(sessions)
-    await restored.setTitle('Edited')
-    expect(storedRecord(first.pool, workspace.id).sessionIds).toEqual(['draft'])
-    await expect(restored.attachSession(brandString<SessionId>('other'))).rejects.toThrow()
+  describe.each(['bootstrap', 'attach'])('%s membership', (entry) => {
+    it.each(['missing', 'file', 'directory', 'symlink', 'parent-file', 'loop'])(
+      'keeps direct and linked members through reindex, rename, relocation and restart (%s)',
+      async (kind) => {
+        const dir = await makeDir('parent/original')
+        const alias = join(base, 'link')
+        const moved = join(base, 'moved')
+        await symlink(dir, alias, 'junction')
+        const sessions = [header('direct', dir, 2), header('linked', alias, 1)]
+        const ids = sessions.map(session => session.id)
+        const first = await harness({ sessions: entry === 'bootstrap' ? sessions : [] })
+        onTestFinished(() => first.ctx.fiber.dispose())
+        const workspace = await first.registry.create(dir)
+        if (entry === 'attach') {
+          first.setSessions(sessions)
+          for (const id of ids.toReversed()) await workspace.attachSession(id)
+        }
+        const { id } = workspace
+        expect(workspace.sessionIds).toEqual(ids)
+        await rename(dir, moved)
+        if (kind === 'file') await writeFile(dir, 'occupied')
+        if (kind === 'directory') await mkdir(dir)
+        if (kind === 'symlink') await symlink(await makeDir('unrelated'), dir, 'junction')
+        if (kind === 'loop') await symlink(dir, dir, 'junction')
+        if (kind === 'parent-file') {
+          await rm(join(base, 'parent'), { recursive: true })
+          await writeFile(join(base, 'parent'), 'occupied')
+        }
+        expect(await workspace.status()).toBe('missing-dir')
+        expect(await first.registry.missingDirectories(moved)).toEqual([id])
+        const stranger = header('stranger', dir)
+        const other = header('other', alias)
+        const listed = [...sessions, stranger, other]
+        first.setSessions(listed)
+        await first.registry.pinSession(stranger.id)
+        expect(workspace.sessionIds).toEqual(ids)
+        if (kind === 'directory') {
+          expect(await first.registry.resolveByPath(dir)).toBeUndefined()
+          await expect(first.registry.create(dir)).rejects.toThrow(/registered/)
+        }
+        await expect(workspace.attachSession(stranger.id)).rejects.toThrow()
+        await first.ctx.fiber.dispose()
+
+        const pending = await harness({ pool: first.pool, sessions: listed })
+        onTestFinished(() => pending.ctx.fiber.dispose())
+        const missing = pending.registry.get(id)!
+        expect(missing.getSessionHeaders()).toEqual(sessions)
+        if (entry === 'bootstrap') await missing.setTitle('Edited while missing')
+        expect(storedRecord(first.pool, id).sessionIds).toEqual(ids)
+        await pending.registry.relocate(id, moved)
+        if (entry === 'attach') await missing.setTitle('Edited after moving')
+        expect(storedRecord(first.pool, id).sessionIds).toEqual(ids)
+        await pending.ctx.fiber.dispose()
+
+        const again = await harness({ pool: first.pool, sessions: listed })
+        onTestFinished(() => again.ctx.fiber.dispose())
+        const restored = again.registry.get(id)!
+        expect(restored.path).toBe(moved)
+        expect(restored.getSessionHeaders()).toEqual(sessions)
+        await restored.attachSession(sessions[1]!.id)
+        await expect(restored.attachSession(other.id)).rejects.toThrow(/former/)
+        await expect(restored.attachSession(stranger.id)).rejects.toThrow(/former/)
+        expect(storedRecord(first.pool, id).sessionIds).toEqual(ids)
+      },
+    )
   })
 
   it('serializes concurrent same-path creates into one entity', async () => {
@@ -890,7 +917,7 @@ describe('Workspace session ordering', () => {
 
 })
 
-describe('header-validated membership projection', () => {
+describe('recorded membership', () => {
   it('preserves owned sessions and manual order after directory removal and restart', async () => {
     const dir = await makeDir('removed-owned')
     const sessions = [header('first', dir), header('second', dir)]
@@ -941,22 +968,6 @@ describe('header-validated membership projection', () => {
     expect(fresh.registry.list()).toEqual([])
   })
 
-  it('preserves an owned session when the directory disappears between realpath and stat', async () => {
-    const dir = await makeDir('stat-missing')
-    const id = brandString<WorkspaceId>('stat-missing-workspace')
-    const pool = storedPool([[id, record(dir, ['kept'])]], { initialized: true, workspaceIds: [id] })
-    const normalize = workspacePaths.realpathNormalize
-    const spy = vi.spyOn(workspacePaths, 'realpathNormalize').mockImplementation(async (path) => {
-      const canonical = await normalize(path)
-      if (path === dir) await rm(dir, { recursive: true })
-      return canonical
-    })
-    onTestFinished(() => { spy.mockRestore() })
-    const result = await harness({ pool, sessions: [header('kept', dir)] })
-    onTestFinished(() => result.ctx.fiber.dispose())
-    expect(result.registry.get(id)!.sessionIds).toEqual(['kept'])
-  })
-
   it('validates indexConcurrency as a positive integer that defaults to 4', () => {
     expect(WorkspaceRegistry.Config({}).indexConcurrency).toBe(4)
     expect(WorkspaceRegistry.Config({ indexConcurrency: 1 }).indexConcurrency).toBe(1)
@@ -996,73 +1007,77 @@ describe('header-validated membership projection', () => {
       dirs.map((dir, index) => [dir, [`distinct-${index}-newer`, `distinct-${index}-older`]]).reverse(),
     )
 
-    // A later pass observes the filesystem again instead of reusing the startup resolutions.
+    // Later header refreshes never resolve paths for recorded members.
     resolutions.length = 0
     await expect(result.registry.pinSession(brandString<SessionId>('distinct-unknown'))).rejects.toThrow(/no such session/)
-    expect([...resolutions].sort()).toEqual([...dirs, missing].sort())
+    expect(resolutions).toEqual([])
   })
 
-  it.each(['EACCES', 'ELOOP', 'ENOTDIR'])('does not preserve candidates after a %s path failure', async (code) => {
-    const dir = await makeDir(`path-error-${code}`)
-    const id = brandString<WorkspaceId>(`path-error-${code}`)
-    const pool = storedPool([[id, record(dir, ['invalid'])]], { initialized: true, workspaceIds: [id] })
-    const spy = vi.spyOn(workspacePaths, 'realpathNormalize').mockRejectedValue(Object.assign(new Error(code), { code }))
-    onTestFinished(() => { spy.mockRestore() })
-    const result = await harness({ pool, sessions: [header('invalid', dir)] })
-    onTestFinished(() => result.ctx.fiber.dispose())
-    const workspace = result.registry.get(id)!
-    expect(workspace.sessionIds).toEqual([])
-    await workspace.setTitle('Pruned')
-    expect(storedRecord(pool, id).sessionIds).toEqual([])
-  })
-
-  it('clears the missing-path exemption when a later header index resolves elsewhere or becomes invalid', async () => {
-    const dir = await makeDir('reindexed-missing')
-    const elsewhere = await makeDir('reindexed-elsewhere')
-    const id = brandString<WorkspaceId>('reindexed-workspace')
-    const pool = storedPool([[id, record(dir, ['kept'])]], { initialized: true, workspaceIds: [id] })
-    await rm(dir, { recursive: true })
-    const result = await harness({ pool, sessions: [header('kept', dir)] })
-    onTestFinished(() => result.ctx.fiber.dispose())
-    const workspace = result.registry.get(id)!
-    expect(workspace.sessionIds).toEqual(['kept'])
-    result.setSessions([header('kept', elsewhere), header('trigger-one', elsewhere)])
-    await result.registry.pinSession(brandString<SessionId>('trigger-one'))
-    expect(workspace.sessionIds).toEqual([])
-    result.setSessions([header('kept', dir), header('trigger-two', elsewhere)])
-    await result.registry.pinSession(brandString<SessionId>('trigger-two'))
-    expect(workspace.sessionIds).toEqual(['kept'])
-    result.setSessions([header('kept'), header('trigger-three', elsewhere)])
-    await result.registry.pinSession(brandString<SessionId>('trigger-three'))
-    expect(workspace.sessionIds).toEqual([])
-    await workspace.setTitle('Pruned')
-    expect(storedRecord(pool, id).sessionIds).toEqual([])
-  })
-
-  it('filters absent headers and invalid cwd facts while retaining only missing-directory candidates', async () => {
-    const dir = await makeDir('candidate-validation')
-    const elsewhere = await makeDir('candidate-elsewhere')
-    const missing = join(base, 'candidate-missing')
-    const file = join(base, 'candidate-file')
-    await writeFile(file, 'not a directory')
-    const id = brandString<WorkspaceId>('candidate-validation')
-    const pool = storedPool(
-      [[id, record(dir, ['missing-dir', 'no-header', 'no-cwd', 'relative', 'file', 'elsewhere'])]],
-      { initialized: true, workspaceIds: [id] },
-    )
+  it('keeps unavailable headers in order and removes only confirmed missing sessions', async () => {
+    const dir = await makeDir('unavailable')
+    const id = brandString<WorkspaceId>('unavailable')
+    const pool = storedPool([[id, record(dir, ['first', 'offline', 'gone', 'found'])]], { initialized: true, workspaceIds: [id] })
+    const found = header('found', dir)
     const result = await harness({
       pool,
-      sessions: [
-        header('missing-dir', missing), header('no-cwd'), header('relative', 'relative-missing'),
-        header('file', file), header('elsewhere', elsewhere), header('unowned', missing),
-      ],
+      sessions: [header('first', dir)],
+      stat: async (sessionId) => {
+        if (sessionId === 'offline') throw new Error('temporarily unreadable')
+        if (sessionId === 'gone') return undefined
+        return { header: found, revision: brandString<SessionPersistenceRevision>('rev-found') }
+      },
     })
     onTestFinished(() => result.ctx.fiber.dispose())
     const workspace = result.registry.get(id)!
-    expect(workspace.sessionIds).toEqual(['missing-dir'])
-    expect(workspace.getSessionHeaders()).toEqual([header('missing-dir', missing)])
-    await workspace.setTitle('Validated')
-    expect(storedRecord(pool, id).sessionIds).toEqual(['missing-dir'])
+    await workspace.setTitle('Renamed')
+    expect(workspace.sessionIds).toEqual(['first', 'offline', 'found'])
+    expect(workspace.getSessionHeaders()).toEqual([header('first', dir), found])
+    expect(storedRecord(pool, id).sessionIds).toEqual(workspace.sessionIds)
+    result.setSessions([header('offline'), header('trigger', dir)])
+    await result.registry.pinSession(brandString<SessionId>('trigger'))
+    expect(workspace.getSessionHeaders()).toEqual([header('first', dir), header('offline'), found])
+  })
+
+  it('moves a session only on explicit registration with a matching workspace', async () => {
+    const dir = await makeDir('original')
+    const other = await makeDir('other')
+    const id = brandString<WorkspaceId>('original')
+    const pool = storedPool([[id, record(dir, ['member'])]], { initialized: true, workspaceIds: [id] })
+    const sessions = [header('member', other)]
+    const result = await harness({ pool, sessions })
+    onTestFinished(() => result.ctx.fiber.dispose())
+    const source = result.registry.get(id)!
+    const target = await result.registry.create(other)
+    expect(source.sessionIds).toEqual(['member'])
+    const member = sessions[0]!.id
+    await Promise.all([target.attachSession(member), target.attachSession(member)])
+    expect(source.sessionIds).toEqual([])
+    expect(target.sessionIds).toEqual(['member'])
+    await result.ctx.fiber.dispose()
+    const again = await harness({ pool, sessions })
+    onTestFinished(() => again.ctx.fiber.dispose())
+    expect(again.registry.get(id)!.sessionIds).toEqual([])
+    expect(again.registry.get(target.id)!.sessionIds).toEqual(['member'])
+  })
+
+  it.each([false, true])('recovers a transfer after restart (target written: %s)', async (written) => {
+    const original = await makeDir('transfer-original')
+    const moved = await makeDir('transfer-moved')
+    const source = brandString<WorkspaceId>('source')
+    const target = brandString<WorkspaceId>('target')
+    const member = header('member', moved)
+    const pool = storedPool([
+      [source, record(original, ['first', 'member', 'last'])],
+      [target, record(moved, written ? ['member'] : [])],
+    ], {
+      initialized: true, workspaceIds: [source, target],
+      pendingMutation: { operation: 'transfer', source, target, sessionId: member.id },
+    })
+    const result = await harness({ pool, sessions: [header('first', original), member, header('last', original)] })
+    onTestFinished(() => result.ctx.fiber.dispose())
+    expect(result.registry.get(source)!.sessionIds).toEqual(written ? ['first', 'last'] : ['first', 'member', 'last'])
+    expect(result.registry.get(target)!.sessionIds).toEqual(written ? ['member'] : [])
+    expect(storedState(pool).pendingMutation).toBeUndefined()
   })
 
   it('can detach and reattach a missing-directory candidate after the directory is restored', async () => {
@@ -1081,7 +1096,7 @@ describe('header-validated membership projection', () => {
     expect(await workspace.status()).toBe('ok')
   })
 
-  it('requires both candidate id and matching canonical cwd without re-reading on list()', async () => {
+  it('preserves members with changed cwd and excludes unregistered headers without re-reading on list()', async () => {
     const owned = await makeDir('owned')
     const elsewhere = await makeDir('projection-elsewhere')
     const id = brandString<WorkspaceId>('00000000-0000-4000-8000-000000000001')
@@ -1098,13 +1113,11 @@ describe('header-validated membership projection', () => {
       ],
     })
     const workspace = result.registry.list()[0]!
-    expect(workspace.sessionIds).toEqual(['good'])
-    expect(result.registry.list()[0]!.sessionIds).toEqual(['good'])
+    expect(workspace.sessionIds).toEqual(['good', 'mismatch'])
+    expect(result.registry.list()[0]!.sessionIds).toEqual(['good', 'mismatch'])
     expect(result.list).toHaveBeenCalledTimes(1)
-    expect(storedRecord(pool, id).sessionIds).toEqual(['good', 'mismatch', 'missing'])
-
-    await workspace.setTitle('pruned')
-    expect(storedRecord(pool, id).sessionIds).toEqual(['good'])
+    await workspace.setTitle('Renamed')
+    expect(storedRecord(pool, id).sessionIds).toEqual(['good', 'mismatch'])
     expect(workspace.sessionIds).not.toContain('cwd-only')
   })
 

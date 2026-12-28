@@ -178,7 +178,7 @@ describe('Session prompt directory', () => {
   it.each(['/original', '/link'])('resumes a member from %s in the relocated directory before sending', async (current) => {
     const { ctx, controller, agent, followup } = await uploadHarness()
     const workspace = {
-      path: '/moved', previousPaths: ['/original', '/link'], sessionIds: [agent.session.id],
+      path: '/moved', sessionIds: [agent.session.id],
       status: async () => 'ok',
     }
     const set = vi.fn(async () => {})

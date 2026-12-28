@@ -9,6 +9,7 @@
  * exactly one route — pick a host directory, new or existing — because the
  * occupant's own create-folder affordance already covers creating one.
  */
+import clsx from 'clsx'
 import type { MouseEvent, ReactElement, ReactNode, RefObject } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -316,6 +317,8 @@ export function WorkspacePickFlow({
         onClose={closeLocate}
         closeLabel={t('close')}
         title={t('folder.missing')}
+        description={t('folder.missingDescription')}
+        className={clsx(css.folderDialog)}
         footer={<>
           <Button variant="outline" onClick={closeLocate}>{t('cancel')}</Button>
           <Button variant="primary" disabled={!flowAvailable} onClick={openDirectoryFlow}>{t('folder.locate')}</Button>
@@ -328,6 +331,8 @@ export function WorkspacePickFlow({
         onClose={closeSuggestion}
         closeLabel={t('close')}
         title={t('folder.possible')}
+        description={t('folder.possibleDescription')}
+        className={clsx(css.folderDialog)}
         footer={<>
           <Button variant="outline" onClick={closeSuggestion}>{t('cancel')}</Button>
           <Button variant="outline" onClick={addSeparately}>{t('folder.separate')}</Button>
@@ -340,7 +345,7 @@ export function WorkspacePickFlow({
               <div>{workspaceDisplayTitle(item.title, defaultWorkspaceName)}</div>
               <div className={css.menuStatus}>{item.path}</div>
             </div>
-            <Button variant="primary" value={item.workspaceId} onClick={reconnect}>{t('folder.locate')}</Button>
+            <Button variant="primary" value={item.workspaceId} onClick={reconnect}>{t('folder.reconnect')}</Button>
           </div>)}
       </Modal>}
       <Modal

@@ -1,6 +1,6 @@
 /**
  * Workspace entity registry (`ctx.workspaceRegistry`): durable workspace records,
- * stable registry order, and header-validated session membership over the
+ * stable registry order, and ordered session membership over the
  * domain data form.
  * @module @deepseek-ai/dsh-workspace
  */
@@ -215,33 +215,14 @@ interface BootstrapGroup {
   readonly newestAt: number
 }
 
-/** How a header's cwd enters the header index. */
-type SessionCwd =
-  | { readonly status: 'directory'; readonly path: string }
-  | { readonly status: 'non-directory'; readonly reason: string }
-  | { readonly status: 'invalid'; readonly reason: string; readonly missing: boolean }
-
-/** The index entry of a header without a cwd. */
-const NO_CWD: SessionCwd = { status: 'invalid', reason: 'header has no cwd', missing: false }
-
-/**
- * Canonicalize one Session cwd. Resolution never rejects: a fully qualified
- * cwd that fails with `ENOENT` is `missing`, which keeps an existing account.
- */
-async function resolveSessionCwd(cwd: string): Promise<SessionCwd> {
+/** Only existing directories can create a workspace during history bootstrap. */
+async function bootstrapDirectory(cwd: string): Promise<string | undefined> {
   try {
     const path = await realpathNormalize(cwd)
-    if (!(await stat(path)).isDirectory()) {
-      return { status: 'non-directory', reason: `cwd '${cwd}' is not a directory` }
-    }
-    return { status: 'directory', path }
-  } catch (error) {
-    return {
-      status: 'invalid',
-      reason: `cwd '${cwd}' does not resolve`,
-      missing: fullyQualifiedWorkspacePath(cwd)
-        && error instanceof Error && 'code' in error && error.code === 'ENOENT',
-    }
+    return (await stat(path)).isDirectory() ? path : undefined
+  } catch {
+    // Unresolvable history cannot establish a new registration.
+    return undefined
   }
 }
 
@@ -253,7 +234,7 @@ const compareHeaders = (left: SessionHeader, right: SessionHeader): number =>
 
 /**
  * Durable workspace registry. Startup waits for `sessionPersistence`, builds
- * one canonical-cwd header index, and completes the one-time history
+ * a session header index, and completes the one-time history
  * bootstrap before the service becomes active. The persistence dependency is
  * mandatory so an unavailable peer can never be mistaken for an empty
  * history and commit the initialized marker.
@@ -272,30 +253,26 @@ export class WorkspaceRegistry extends Service {
   private readonly indexLimit: LimitFunction
   private readonly entities = new Map<WorkspaceId, WorkspaceEntity>()
   private readonly headers = new Map<SessionId, SessionHeader>()
-  private readonly sessionCwds = new Map<SessionId, SessionCwd>()
   private operationTail: Promise<void> = Promise.resolve()
 
   private readonly host: WorkspaceEntityHost = {
     table: () => this.requireTable(),
-    candidateMatches: (id, record) => {
-      const original = this.headers.get(id)?.cwd
-      const cwd = this.sessionCwds.get(id)
-      if (original === undefined || cwd === undefined) return false
-      if (record.previousPaths?.includes(original)) return true
-      if (cwd.status === 'invalid') return cwd.missing
-      // A file or a new symlink can occupy the registered path before relocation.
-      return original === record.path || (cwd.status === 'directory' && cwd.path === record.path)
-    },
+    changeMembership: (entity, id, attach) => this.enqueueOperation(async () => {
+      if (this.entities.get(entity.id) !== entity) throw new Error('Workspace is no longer registered')
+      if (!attach) return entity.removeMember(id)
+      if (entity.sessionIds.includes(id)) return
+      await entity.validateAttachment(id)
+      const owner = this.list().find(item => item.sessionIds.includes(id))
+      if (!owner) return entity.addMember(id)
+      await this.setState({
+        ...this.requireState(),
+        pendingMutation: { operation: 'transfer', source: owner.id, target: entity.id, sessionId: id },
+      })
+      await entity.addMember(id)
+      await this.recoverPendingMutation()
+    }),
     readSessionHeader: id => this.readSessionHeader(id),
-    sessionHeader: (id) => {
-      const header = this.headers.get(id)
-      /* v8 ignore next 3 -- every path that admits a candidate indexes its header first. */
-      if (header === undefined) {
-        throw new Error(`workspace member '${id}' has no indexed session header`)
-      }
-      return header
-    },
-    rememberSessionPath: (id, path) => this.sessionCwds.set(id, { status: 'directory', path }),
+    sessionHeader: id => this.headers.get(id),
   }
 
   /**
@@ -319,13 +296,14 @@ export class WorkspaceRegistry extends Service {
     this.validateStoredState(this.state)
     if (!this.state.initialized) {
       const headers = await this.listStoredHeaders()
-      await this.replaceHeaderIndex(headers)
+      this.indexHeaders(headers)
       await this.bootstrap(headers)
     } else if (this.table.size > 0) {
-      await this.replaceHeaderIndex(await this.listStoredHeaders())
+      this.indexHeaders(await this.listStoredHeaders())
     }
 
-    await this.indexLiveSessions()
+    this.indexHeaders(this.ctx.get('sessions')?.list().map(session => session.header) ?? [])
+    await this.checkUnlistedMembers()
     this.validateStoredState(this.requireState())
     await Promise.all([...this.table.entries()].map(([id, record]) => this.indexLimit(async () => {
       if (record.directoryKey !== undefined) return
@@ -333,7 +311,6 @@ export class WorkspaceRegistry extends Service {
       if (key) await this.requireTable().update(id, current => ({ ...current, directoryKey: key }))
     })))
     this.rebuildEntities()
-    this.reportFilteredCandidates()
   }
 
   /**
@@ -393,7 +370,7 @@ export class WorkspaceRegistry extends Service {
       const ids = new Set(live.map(header => header.id))
       if (stored.some(header => !ids.has(header.id))
         || [...stored, ...live].some(header => header.cwd !== canonical && header.cwd !== path)) return undefined
-      for (const header of live) this.indexHeader(header, { status: 'directory', path: canonical })
+      this.indexHeaders(live)
       return this.createCanonical(canonical, defaultWorkspaceTitle(path), [...ids])
     })
   }
@@ -408,9 +385,7 @@ export class WorkspaceRegistry extends Service {
   }
 
   /**
-   * Synchronous workspace projection in durable registry order. Every
-   * entity's `sessionIds` getter is already filtered by the startup/live
-   * canonical-cwd header index; this method performs no persistence reads.
+   * Synchronous workspace projection in durable registry order without persistence reads.
    * @returns a fresh ordered array of workspace entities.
    */
   list(): Workspace[] {
@@ -640,7 +615,7 @@ export class WorkspaceRegistry extends Service {
   private async sessionKnown(id: SessionId): Promise<boolean> {
     if (this.ctx.get('sessions')?.get(id) !== undefined) return true
     if (this.headers.has(id)) return true
-    await this.indexHeaders(await this.listStoredHeaders())
+    this.indexHeaders(await this.listStoredHeaders())
     return this.headers.has(id)
   }
 
@@ -855,6 +830,19 @@ export class WorkspaceRegistry extends Service {
     const state = this.requireState()
     const pending = state.pendingMutation
     if (pending === undefined) return
+    if (pending.operation === 'transfer') {
+      const { source, target, sessionId } = pending
+      const record = this.requireTable().get(source)
+      const destination = this.requireTable().get(target)
+      if (!record || !destination || source === target) throw new Error('Invalid pending workspace transfer')
+      // The target write commits the transfer. Interrupted attempts before it keep the source.
+      if (destination.sessionIds.includes(sessionId)) {
+        const owner = this.entities.get(source) ?? new WorkspaceEntity(this.host, source, record)
+        await owner.removeMember(sessionId)
+      }
+      await this.setState({ ...state, pendingMutation: undefined })
+      return
+    }
     if (state.workspaceIds.includes(pending.workspaceId)) {
       throw new Error(
         `workspace domain is inconsistent: pending ${pending.operation} workspace `
@@ -869,10 +857,14 @@ export class WorkspaceRegistry extends Service {
     const table = this.requireTable()
     const state = this.requireState()
     const groupsByPath = new Map<string, SessionHeader[]>()
+    const paths = new Map<string, string | undefined>()
+    const directories = new Set(headers.flatMap(header => header.cwd ?? []))
+    await Promise.all([...directories].map(cwd => this.indexLimit(async () => {
+      paths.set(cwd, await bootstrapDirectory(cwd))
+    })))
     for (const header of headers) {
-      const cwd = this.sessionCwds.get(header.id)
-      if (cwd?.status !== 'directory') continue
-      const { path } = cwd
+      const path = header.cwd === undefined ? undefined : paths.get(header.cwd)
+      if (path === undefined) continue
       const group = groupsByPath.get(path)
       if (group === undefined) groupsByPath.set(path, [header])
       else group.push(header)
@@ -1011,63 +1003,37 @@ export class WorkspaceRegistry extends Service {
     }
   }
 
-  private async replaceHeaderIndex(headers: readonly SessionHeader[]): Promise<void> {
-    this.headers.clear()
-    this.sessionCwds.clear()
-    await this.indexHeaders(headers)
+  private indexHeaders(headers: readonly SessionHeader[]): void {
+    for (const header of headers) this.headers.set(header.id, header)
   }
 
-  /**
-   * Index headers in order. Each distinct cwd resolves once per call, so the
-   * index observes one filesystem state per directory; nothing is retained
-   * after the call.
-   */
-  private async indexHeaders(headers: readonly SessionHeader[]): Promise<void> {
-    const resolutions = new Map<string, Promise<SessionCwd>>()
-    const resolutionOf = (cwd: string): Promise<SessionCwd> => {
-      let resolution = resolutions.get(cwd)
-      if (resolution === undefined) {
-        resolution = this.indexLimit(() => resolveSessionCwd(cwd))
-        resolutions.set(cwd, resolution)
-      }
-      return resolution
+  /** A listing omission alone cannot establish deletion. Only a definite stat miss removes a member. */
+  private async checkUnlistedMembers(): Promise<void> {
+    for (const [id, record] of this.requireTable().entries()) {
+      const absent = new Set<SessionId>()
+      const unlisted = record.sessionIds.filter(sessionId => !this.headers.has(sessionId))
+      await Promise.all(unlisted.map(sessionId => this.indexLimit(async () => {
+        try {
+          const snapshot = await this.ctx.sessionPersistence.stat(sessionId)
+          if (snapshot) this.headers.set(sessionId, snapshot.header)
+          else absent.add(sessionId)
+        } catch (error) {
+          this.ctx.logger.warn("Could not read session '%s', keeping its workspace registration: %s", sessionId, error)
+        }
+      })))
+      if (absent.size === 0) continue
+      await this.requireTable().update(id, current => ({
+        ...current,
+        sessionIds: current.sessionIds.filter(sessionId => !absent.has(sessionId)),
+        updatedAt: new Date().toISOString(),
+      }))
     }
-    const indexed = await Promise.all(headers.map(async header =>
-      [header, header.cwd === undefined ? NO_CWD : await resolutionOf(header.cwd)] as const))
-    for (const [header, cwd] of indexed) this.indexHeader(header, cwd)
-  }
-
-  private indexHeader(header: SessionHeader, cwd: SessionCwd): void {
-    this.headers.set(header.id, header)
-    this.sessionCwds.set(header.id, cwd)
   }
 
   /** Every stored session's header, projected from the persistence snapshot listing. */
   private async listStoredHeaders(): Promise<SessionHeader[]> {
     const snapshots = await this.ctx.sessionPersistence.list()
     return snapshots.map(snapshot => snapshot.header)
-  }
-
-  private async indexLiveSessions(): Promise<void> {
-    const sessions = this.ctx.get('sessions')
-    if (sessions === undefined) return
-    await this.indexHeaders(sessions.list().map(session => session.header))
-  }
-
-  private reportFilteredCandidates(): void {
-    for (const entity of this.entities.values()) {
-      const record = this.requireTable().get(entity.id) as WorkspaceRecord
-      for (const sessionId of record.sessionIds) {
-        if (this.host.candidateMatches(sessionId, record)) continue
-        const cwd = this.sessionCwds.get(sessionId)
-        const reason = cwd?.status === 'directory'
-          ? `canonical cwd '${cwd.path}' differs from workspace path '${record.path}'`
-          : cwd?.reason ?? 'session header is missing'
-        this.ctx.logger.warn(
-          `workspace '${entity.id}' filtered session '${sessionId}' from membership: ${reason}`,
-        )
-      }
-    }
   }
 
   private async readSessionHeader(id: SessionId): Promise<SessionHeader> {
@@ -1080,7 +1046,7 @@ export class WorkspaceRegistry extends Service {
     if (cached !== undefined) return cached
 
     const headers = await this.listStoredHeaders()
-    await this.indexHeaders(headers)
+    this.indexHeaders(headers)
     const header = this.headers.get(id)
     if (header === undefined) {
       throw new Error(`cannot validate session '${id}': session persistence holds no such session`)

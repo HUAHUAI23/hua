@@ -11,3 +11,4 @@
 | 选择失踪的工作区 | 添加疑似同一文件夹 |
 | --- | --- |
 | ![核对原路径后重新指定](after/locate.png) | ![用户可取消、重新指定或单独添加](after/suggestion.png) |
+| ![暗色下核对原路径](after/locate-dark.png) | ![暗色下确认重新指定或单独添加](after/suggestion-dark.png) |
