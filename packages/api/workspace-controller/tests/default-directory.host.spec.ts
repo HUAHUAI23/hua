@@ -1,6 +1,9 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { NativeCommandRunner } from '@deepseek-ai/dsh-native-command'
-import { defaultWorkspaceDirectory, validateDocumentsDirectory } from '../src/default-directory.ts'
+import { defaultWorkspaceDirectory, prepareDefaultWorkspace, validateDocumentsDirectory } from '../src/default-directory.ts'
 
 describe('system Documents directory', () => {
   it.each([
@@ -44,5 +47,21 @@ describe('system Documents directory', () => {
   it('accepts redirected UNC Documents directories', () => {
     expect(validateDocumentsDirectory('\\\\server\\share\\Documents', 'win32')).toBe('\\\\server\\share\\Documents')
     expect(() => validateDocumentsDirectory('relative', 'linux')).toThrow('fully qualified')
+  })
+})
+
+describe('first-use directory preparation', () => {
+  it.each(['linux', 'darwin', 'win32'] as const)('uses the home directory after %s lookup failure', async (platform) => {
+    const home = await mkdtemp(join(tmpdir(), 'workspace-home-'))
+    try {
+      const run: NativeCommandRunner = async () => { throw new Error('lookup denied') }
+      const options = { platform, home, run }
+      const path = await prepareDefaultWorkspace(undefined, new AbortController().signal, 1000, options)
+      expect(path).toBe(join(home, 'deepseek-harness', 'default-workspace'))
+      await writeFile(join(path, 'draft'), 'hello')
+      await expect(prepareDefaultWorkspace(undefined, AbortSignal.abort(), 1000, options)).rejects.toThrow()
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
   })
 })
