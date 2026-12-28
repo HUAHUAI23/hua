@@ -4,7 +4,7 @@ import { existsSync, globSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { expect, test } from 'playwright/test'
-import { captureThemes, cutShots, dropVideo, expectShotSequence, openFirstSession, sendMessage, sendOrdinaryMessage, useChinese } from './helpers/creation.ts'
+import { captureThemes, cutShots, dropVideo, expectShotSequence, openFirstSession, sendOrdinaryMessage, useChinese } from './helpers/creation.ts'
 import { expectDecoded, seekToMiddle } from './helpers/media.ts'
 import { withApp } from './fixtures.ts'
 import { collectInvocations, createScriptedLlmServer, resolveGenerationOutcome, type ScriptedLlmReply, type ScriptedToolCall } from './fixtures/three-shot-llm.ts'
@@ -622,7 +622,8 @@ test('普通对话连续生图，重启后从结果回到画布，助手接着�
     const prompt = resumed.getByRole('textbox', { name: '提示词', exact: true })
     await expect(prompt).toHaveValue('雾港等船的黑猫')
     await prompt.fill(manual)
-    await sendMessage(composer(), follow)
+    await sendOrdinaryMessage(resumed, follow, 'Enter')
+    await expect(resumed.locator('[data-message-bubble]').filter({ hasText: follow })).toHaveCount(1)
     await expect(resumed.getByText('已加灯。', { exact: true })).toBeVisible()
     expect(read).toContain(manual)
     await expect(prompt).toHaveValue(final)
