@@ -890,6 +890,24 @@ describe('会话操作画布', () => {
     expect(ctx.canvas.list()).toHaveLength(2)
   })
 
+  it('普通分支沿用分支点的画布，后续切换互不覆盖，侧对话不继承', async () => {
+    const { ctx, agent, canvasId } = await createCanvasToolHost('source', false)
+    const { session } = agent
+    const next = ctx.canvas.create({ title: '另一张' }).id
+    ctx.canvasSelection.select(ctx.canvas, session, canvasId, 'open')
+    const at = (await session.readEvents()).at(-1)!.seq
+    ctx.canvasSelection.select(ctx.canvas, session, next, 'open')
+    const source = await ctx.sessionData.create(SessionId('saved'), {}, { seed: await session.readEvents() })
+    onTestFinished(() => source.close())
+    const branch = await source.fork(SessionId('branch'), { at })
+    const { agent: child } = await ctx.agents.createFromData(branch, { mode: 'create' })
+    expect(ctx.canvasSelection.target(ctx.canvas, child.session)).toBe(canvasId)
+    expect(ctx.canvasSelection.current(ctx.canvas, session)).toBe(next)
+    const side = await source.fork(SessionId('side'), { at, meta: { origin: 'side', parentSession: session.id } })
+    const { agent: aside } = await ctx.agents.createFromData(side, { mode: 'create' })
+    expect(ctx.canvasSelection.current(ctx.canvas, aside.session)).toBeUndefined()
+  })
+
   it('同名调用按卡片的写入序号撤销和重做，不借用主会话', async () => {
     const { ctx, call, canvasId, harness } = await createCanvasToolHost()
     const other = await harness.create(SessionId('other-chat'))

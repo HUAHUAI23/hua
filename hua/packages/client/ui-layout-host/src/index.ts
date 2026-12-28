@@ -24,6 +24,7 @@ export class CanvasSessionRemoteController extends TypertRemoteService {
       if (!canvasId) return
       const bound = this.ctx.canvas.bindSession(canvasId, id)
       if (bound !== id) throw new CanvasError('Canvas session changed', 'HUA_CANVAS_STORAGE_FAILED')
+      this.ctx.canvasSelection.select(this.ctx.canvas, agent.session, canvasId, 'open')
       this.drafts.delete(id)
     })
   }

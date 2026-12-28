@@ -51,6 +51,8 @@ it('reuses an unbound composer until a user message or an explicit main-session 
   const canvas = context.canvas
   const first = canvas.create({ title: 'First' }).id
   const second = canvas.create({ title: 'Second' }).id
+  const select = vi.fn()
+  context.provide('canvasSelection', { select })
   const sessions = new Set<SessionId>()
   context.provide('sessionController', {
     resolveAgent: async (id: SessionId) => sessions.has(id) ? { agent: {} } : { error: { code: 'session/not-found' } },
@@ -75,6 +77,8 @@ it('reuses an unbound composer until a user message or an explicit main-session 
   expect(canvas.canvasForSession(a.sessionId)).toBeUndefined()
   inserted('user')
   expect(canvas.canvasForSession(a.sessionId)).toBe(first)
+  inserted('user')
+  expect(select).toHaveBeenCalledExactlyOnceWith(canvas, { id: a.sessionId }, first, 'open')
   expect(canvas.canvasForSession(b.sessionId)).toBeUndefined()
   expect(await open(second, false)).toEqual(b)
   expect(canvas.canvasForSession(b.sessionId)).toBe(second)
