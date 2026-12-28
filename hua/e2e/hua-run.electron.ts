@@ -9,7 +9,7 @@ import { expect, test } from 'playwright/test'
 import { configureByok, withApp } from './fixtures.ts'
 import { collectInvocations, createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
 import { useChinese } from './helpers/creation.ts'
-import { finalOf, huaRun, type HuaRunOptions } from './helpers/hua-run.ts'
+import { enabledPlugins, finalOf, huaRun, type HuaRunOptions } from './helpers/hua-run.ts'
 
 type ByokOptions = NonNullable<Parameters<typeof configureByok>[1]>
 
@@ -113,6 +113,32 @@ test('命令行与桌面版先后使用同一工作区，互相看到画布、�
   expect(tools.desktop.filter(name => !tools.cli.includes(name)).sort()).toEqual([
     'list_orders', 'list_plans', 'list_transactions', 'read_account', 'read_balance', 'read_membership',
   ])
+})
+
+test('命令行不启用界面插件和网页服务，Host 插件与桌面版一致', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'hua-run-'))
+  try {
+    const [cli, desktop] = await Promise.all([enabledPlugins('hua-run', home), enabledPlugins('hua', home)])
+    const isClient = (name: string) => /\/client$|\/(?:dsh-client-)?ui-/u.test(name)
+    expect(desktop.size).toBeGreaterThan(150)
+    expect([...cli].filter(isClient)).toEqual([])
+    expect(cli.has('@deepseek-ai/dsh-host-webserver')).toBe(false)
+    expect([...desktop].filter(name => !cli.has(name) && !isClient(name)).sort()).toEqual([
+      // 云端账号和桌面版保存的密钥，都要经桌面主进程读取。
+      '@hua/account', '@hua/account-platform', '@hua/credentials-keychain', '@deepseek-ai/dsh-mcp-account',
+      // 依赖 DeepSeek 账号，桌面版中也不会启动。
+      '@deepseek-ai/dsh-llm-deepseek-api-key', '@deepseek-ai/dsh-web-deepseek-api', '@deepseek-ai/dsh-web-search-deepseek',
+      // 网页服务，以及只为窗口提供内容的插件。
+      '@deepseek-ai/dsh-api-remotes', '@deepseek-ai/dsh-client-hmr', '@deepseek-ai/dsh-client-locale',
+      '@deepseek-ai/dsh-client-modules', '@deepseek-ai/dsh-client-resources', '@deepseek-ai/dsh-client-script-realm',
+      '@deepseek-ai/dsh-client-script-realm-iframe', '@deepseek-ai/dsh-client-shortcuts', '@deepseek-ai/dsh-cordis-client-runner',
+      '@deepseek-ai/dsh-harness-dev-context', '@deepseek-ai/dsh-hmr', '@deepseek-ai/dsh-host-directory-picker-auto',
+      '@deepseek-ai/dsh-host-open-in-app', '@deepseek-ai/dsh-host-webserver', '@deepseek-ai/dsh-shared-texture',
+      '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-web-app/startup',
+    ].sort())
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
 })
 
 test('允许直接生成时返回图片文件，密钥不出现在输出和会话记录中', async () => {

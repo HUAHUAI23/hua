@@ -34,7 +34,7 @@ it.each(['system-bin', undefined])('dispatches with bundled pnpm when PATH is %s
   })
 })
 
-it.each([true, false])('gives hua-run the packaged FFmpeg identity when its manifest exists: %s', async (present) => {
+it.each([true, false])('runs hua-run against real services with the packaged FFmpeg identity when its manifest exists: %s', async (present) => {
   const resources = await mkdtemp(join(tmpdir(), 'hua-cli-ffmpeg-'))
   try {
     const root = join(resources, 'ffmpeg', `${process.platform}-${process.arch}`)
@@ -44,6 +44,7 @@ it.each([true, false])('gives hua-run the packaged FFmpeg identity when its mani
     }
     const names = ['HUA_FFMPEG_ROOT', 'HUA_FFMPEG_VERSION', 'HUA_FFMPEG_SHA256', 'HUA_FFPROBE_SHA256'] as const
     for (const name of names) vi.stubEnv(name, 'inherited')
+    vi.stubEnv('HUA_MODEL_MODE', present ? undefined : 'mock')
     const { argv } = process
     process.argv = [...argv.slice(0, 2), 'hua-run', 'task']
     try {
@@ -51,6 +52,7 @@ it.each([true, false])('gives hua-run the packaged FFmpeg identity when its mani
     } finally {
       process.argv = argv
     }
+    expect(process.env.HUA_MODEL_MODE).toBe(present ? 'real' : 'mock')
     expect(names.map(name => process.env[name])).toEqual(present ? [root, '7.1', 'a', 'b'] : [root, '', '', ''])
   } finally {
     await rm(resources, { recursive: true, force: true })

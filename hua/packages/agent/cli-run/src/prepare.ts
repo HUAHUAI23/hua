@@ -108,8 +108,8 @@ export async function prepareHuaRun(args: readonly string[], patches: readonly s
   const home = huaHome()
   process.env.HUA_HOME = home
   process.env.DSH_HOME = join(home, 'dsh')
-  // 云端账号依赖桌面主进程，命令行只使用自备密钥的连接。
-  process.env.HUA_CLOUD_ENVIRONMENT ??= 'none'
+  // 云端账号依赖桌面主进程，命令行只使用自备密钥的连接，继承的云端地址不生效。
+  process.env.HUA_CLOUD_ENVIRONMENT = 'none'
 
   try {
     await claimHuaData('cli')

@@ -1,6 +1,7 @@
 /** 用构建好的 `dsh` 运行 `hua-run`，与桌面版用例共用模拟厂商。 */
-import { spawn, type ChildProcess } from 'node:child_process'
+import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { join, resolve } from 'node:path'
+import { promisify } from 'node:util'
 
 const cli = resolve(import.meta.dirname, '../../../apps/cli/lib/bin.js')
 
@@ -61,6 +62,24 @@ export async function huaRun(args: readonly string[], options: HuaRunOptions): P
       done({ code, signal, stdout, stderr })
     })
   })
+}
+
+/**
+ * 读取 profile 组合后的插件行，不启动插件。
+ * @param profile - 内置 profile 名。
+ * @param home - 空的 `HUA_HOME`。
+ * @returns 启用的插件包名。按条件启用的行也算启用。
+ */
+export async function enabledPlugins(profile: string, home: string): Promise<ReadonlySet<string>> {
+  const { stdout } = await promisify(execFile)(process.execPath, [cli, '--profile', profile, '--dump-config'], {
+    env: { ...process.env, HOME: home, HUA_HOME: home, DSH_HOME: join(home, 'dsh') }, maxBuffer: 64 * 1024 * 1024,
+  })
+  const names = new Set<string>()
+  for (const row of stdout.split(/^- /mu).slice(1)) {
+    const name = /^ {0,2}name: ['"]?([^'"\s]+)/mu.exec(row)?.[1]
+    if (name && !/^ {2}disabled: true$/mu.test(row)) names.add(name)
+  }
+  return names
 }
 
 /** `--json` 的最后一行。 */

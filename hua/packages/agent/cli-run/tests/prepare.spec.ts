@@ -21,7 +21,7 @@ beforeEach(() => {
   mkdirSync(workspace)
   vi.stubEnv('HUA_HOME', home)
   vi.stubEnv('DSH_HOME', undefined)
-  vi.stubEnv('HUA_CLOUD_ENVIRONMENT', undefined)
+  vi.stubEnv('HUA_CLOUD_ENVIRONMENT', 'development')
   vi.stubEnv(PREPARED_ENVIRONMENT, undefined)
   vi.mocked(migrations.claimHuaData).mockReset().mockResolvedValue(() => {})
   stdout = stderr = ''
