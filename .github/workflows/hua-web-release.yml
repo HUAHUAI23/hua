@@ -1,0 +1,96 @@
+name: Hua Web release
+on:
+  workflow_dispatch:
+  push:
+    tags: ['hua-web-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            runner: ubuntu-24.04
+          - target: linux-arm64
+            runner: ${{ vars.HUA_WEB_LINUX_ARM64_RUNNER || 'ubuntu-24.04-arm' }}
+          - target: mac-x64
+            runner: ${{ vars.HUA_WEB_MAC_X64_RUNNER || 'macos-15-intel' }}
+          - target: mac-arm64
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    env:
+      DSH_GATE_CONCURRENCY: 1
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - uses: pnpm/action-setup@v6
+        with:
+          cache: true
+      - name: Check native architecture and release version
+        shell: bash
+        run: |
+          test "$(node -p "(process.platform === 'darwin' ? 'mac' : process.platform) + '-' + process.arch")" = "$TARGET"
+          version=0.0.0-test
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then version=${GITHUB_REF_NAME#hua-web-v}; fi
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$ ]]
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - run: pnpm install --frozen-lockfile
+      - name: Build Hua
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run build:artifacts
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y nasm patchelf python3-venv
+      - name: Prepare FFmpeg build tools
+        run: |
+          bash apps/desktop/scripts/install-ffmpeg-build-tools.sh "$RUNNER_TEMP/ffmpeg-tools"
+          echo "$RUNNER_TEMP/ffmpeg-tools/bin" >> "$GITHUB_PATH"
+      - name: Assemble native archive
+        run: |
+          source hua/scripts/engineer-env.sh CI >/dev/null && node --import tsx/esm hua/scripts/web-release/package.mjs \
+            "$VERSION" "$RUNNER_TEMP/release" "$RUNNER_TEMP/downloads"
+      - name: Verify clean install, offline plugin, media and recovery
+        run: |
+          source hua/scripts/engineer-env.sh CI >/dev/null && HUA_WEB_RELEASE="$RUNNER_TEMP/release" node --test hua/scripts/web-release/smoke.test.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hua-web-${{ matrix.target }}
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    if: github.event_name == 'push'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: hua-web-*
+          path: packages
+      - name: Verify all four archives and publish together
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir release
+          cp packages/hua-web-linux-x64/install-hua-web.sh release/
+          for target in linux-x64 linux-arm64 mac-x64 mac-arm64; do
+            package="packages/hua-web-$target"
+            file="hua-web-${GITHUB_REF_NAME#hua-web-v}-$target.tar.gz"
+            cmp "$package/install-hua-web.sh" release/install-hua-web.sh
+            cp "$package/$file" "$package/$file.sha256" release/
+            (cd release && sha256sum --check "$file.sha256")
+          done
+          (cd release && sha256sum -- install-hua-web.sh *.tar.gz > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Hua Web ${GITHUB_REF_NAME#hua-web-v}" --generate-notes release/*

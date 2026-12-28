@@ -1,14 +1,24 @@
-# 个人浏览器版的登录与远程访问
+# 个人浏览器版的安装、维护与远程访问
 
 一个实例只有一位所有者。登录后可以读写服务器上的项目、运行命令和安装插件。请用专用普通用户运行，避免与他人共用主机账号。浏览器登录密码只控制访问。模型密钥另行加密，修改或重置登录密码不会更换主密钥。
 
-## 首次启动
+## 安装与首次启动
 
-在已有 Hua 运行环境的电脑上执行以下命令。开发者从仓库运行时，在 `dsh` 前加 `pnpm`。
+适用于 Linux（glibc）和 macOS 的 x64、arm64。请用最终运行服务的普通用户安装。独立压缩包能直接使用本机项目和钥匙串，省去容器运行时、目录挂载和钥匙串转接。包内已有 Node、dsh、前端、pnpm、FFmpeg、ffprobe 和字幕字体，无需源码或开发工具。
+
+从[发行页](https://github.com/HUAHUAI23/hua/releases)选择 `hua-web-v` 开头的版本，下载该版本的 `install-hua-web.sh`，在下载目录执行以下命令。脚本自动选择系统与架构，用 curl 下载压缩包和校验文件，用 sha256sum 或 shasum 校验后才解压。只从可信发行页取得脚本和校验和。SHA-256 能发现文件损坏，不能证明发布人身份。
 
 ```sh
-dsh --profile hua-web --no-open
+sh install-hua-web.sh
 ```
+
+如果发行页需要登录或服务器离线，在已登录的浏览器中把同一版本的脚本、对应的 `hua-web-<版本>-<平台>.tar.gz` 和同名 `.tar.gz.sha256` 下载到同一目录，改用 `sh install-hua-web.sh .`。平台名为 `linux-x64`、`linux-arm64`、`mac-x64`、`mac-arm64`。脚本将程序放在 `~/.local/opt/hua-web/<版本>`，保留此前的版本。
+
+```sh
+~/.local/bin/hua-web start
+```
+
+程序在前台运行。在另一终端执行 `~/.local/bin/hua-web stop` 可停服。安装插件前先停服，例如执行 `~/.local/bin/hua-web plugin add file:/绝对路径/插件目录`，再启动。请仅安装可信插件。开发者从源码运行时用 `pnpm dsh --profile hua-web --no-open` 代替安装版的启动命令。
 
 打开终端显示的地址，默认是 `http://127.0.0.1:3080/`。第一次设置 12 至 256 个字符的访问密码，以后使用这个密码登录。程序不会打印登录令牌。请勿在网址、启动参数或代理访问日志中记录密码、Cookie 和表单内容。
 
@@ -21,10 +31,10 @@ dsh --profile hua-web --no-open
 忘记密码时，停止服务，在服务器上用原运行用户、原数据目录执行以下命令。按提示在终端输入两次新密码，输入不会回显。然后重新启动服务。
 
 ```sh
-dsh --profile hua-web --reset-password
+~/.local/bin/hua-web reset-password
 ```
 
-默认数据目录为 `~/.hua-web`，其中 `web-auth/password` 保存带盐密码摘要，`dsh/` 保存会话和插件。自定义 `HUA_HOME` 或 `DSH_HOME` 时，启动和重置应使用同一组路径。请勿与桌面版、预览环境或另一运行实例共用这些目录。
+默认数据目录为 `~/.hua-web`，其中 `web-auth/password` 保存带盐密码摘要，`dsh/` 保存会话和插件。安装版固定使用上述目录。源码运行自定义 `HUA_HOME` 或 `DSH_HOME` 时，启动和重置应使用同一组路径。请勿与桌面版、预览环境或另一运行实例共用这些目录。
 
 ## 模型密钥与备份
 
@@ -50,12 +60,25 @@ dsh --profile hua-web --reset-password
 
 旧密文和来源记录保存在 `$HUA_HOME/credentials-backup-*/`。仍存在且指纹相符的文件主密钥单独保存在 `~/.config/hua-web/backup-*/`。系统钥匙串中的旧条目保留。中断时请检查原文件和这些目录，刷新页面。若仍显示恢复提示，请重新确认。遇到链接、权限异常或指纹不符的同名主密钥，先停服核对归属，分别备份，恢复正确路径和权限后再试。不要覆盖其他实例的文件。
 
+## 自启、升级和卸载
+
+首次设密后先停服，执行 `~/.local/bin/hua-web autostart enable`。Linux 使用 systemd 用户服务并通过 loginctl 开启 linger，可能需要管理员授权。macOS 用 sudo 安装系统 LaunchDaemon，服务以安装者的普通账号运行。自启按默认地址监听回环，开机后钥匙串可能需要登录解锁。先用 SSH 转发连接。要用下节中的自定义入口参数，请停用默认自启。
+
+运行 `~/.local/bin/hua-web autostart disable` 可停用自启。Linux 的 linger 也供该用户的其他服务使用，停用或卸载不会替你关闭它。
+
+升级前先等生成和写入结束，按上文做好完整备份，留出新旧程序、数据库与会话副本所需空间。下载新版本安装脚本并执行同一条安装命令。脚本校验下载文件，在空数据目录试启动，确认能访问登录页后才停止当前实例。取得数据锁后，在 `~/.hua-web/backups/web-*/` 保存经校验的数据库快照、配套的 `dsh/` 和备份记录。备份失败则停止升级。数据库迁移成功后才切换程序。完成后用 `~/.local/bin/hua-web start` 启动。已启用自启的用户也可重启系统。
+
+- 如果下载、校验或试启动失败，旧版本仍可用。若备份失败，请检查磁盘空间和目录权限，再启动旧版本或重试。
+- 要退回上一个版本，运行 `~/.local/bin/hua-web rollback`，先核对终端显示的版本和 UTC 备份时间。**恢复会丢失升级后新增或修改的内容。** 确认已另存数据后输入 `RESTORE`。程序停服，恢复数据库、会话和插件，切回旧版本。随后重新启动。若升级或恢复中断并提示待恢复，请按同样步骤处理，切勿手动替换数据库或删除记录。
+- 自动快照只覆盖数据库和 `dsh/`。素材、密码和模型密钥按原样保留。跨机恢复或需要恢复这些文件时，请使用上文的完整备份。
+- 执行 `~/.local/bin/hua-web uninstall` 停服并移除自启项、命令和已安装版本。个人数据、备份和密钥都保留。同一用户重新安装可继续使用，卸载后要回到旧版本需另行保留对应安装包和完整备份。
+
 ## 同机反向代理与 HTTPS
 
 建议使用独立域名的根路径。以下示例使用 `hua.example.org`，请换成自己的域名。将域名指向服务器，按 [Caddy 自动 HTTPS 要求](https://caddyserver.com/docs/automatic-https)配置证书与端口。仅允许代理接收外部流量，保持 Hua 监听本机。
 
 ```sh
-dsh --profile hua-web --no-open --host 127.0.0.1 --port 3080 \
+~/.local/bin/hua-web start --host 127.0.0.1 --port 3080 \
   --public-url https://hua.example.org/ --trusted-host hua.example.org
 ```
 

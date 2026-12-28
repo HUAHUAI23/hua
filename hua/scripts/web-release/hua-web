@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+umask 077
+root="$HOME/.local/opt/hua-web/current"
+exec "$root/bin/node" "$root/manage.mjs" "$@"
