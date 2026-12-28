@@ -222,8 +222,8 @@ jobs:
           git diff --name-only --no-renames -z "$PR_BASE_SHA"...HEAD > "$files"
           if grep -zEq "$paths" "$files"; then changed=true; else changed=false; fi
           echo "cloud-api=$changed" | tee -a "$GITHUB_OUTPUT"
-          # 界面、画布、Agent、产品 bundle、桌面主进程与用例本身（#875）。
-          paths='^(hua/packages/(client|canvas|agent)/|hua/bundle/|hua/e2e/|apps/desktop/src/)'
+          # 包括基线客户端和安装包冒烟脚本，复用 Linux 桌面产物验证界面入口。
+          paths='^(hua/packages/(client|canvas|agent)/|hua/bundle/|hua/e2e/|packages/client/|apps/desktop/src/|apps/desktop/scripts/smoke-)'
           if grep -zEq "$paths" "$files"; then changed=true; else changed=false; fi
           echo "desktop-e2e=$changed" | tee -a "$GITHUB_OUTPUT"
           if grep -zEq '^(hua/)?packages/client/.*\.css$' "$files"; then changed=true; else changed=false; fi
