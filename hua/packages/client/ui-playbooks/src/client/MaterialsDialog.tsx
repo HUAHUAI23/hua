@@ -147,13 +147,15 @@ function EpisodeRow({ item, stages, view, actions, navigate, t, onClose }: Pick<
   }, [visible])
 
   // 一次按集读取即可取得该集所有阶段的步骤。只缓存进度，避免每行保留一份完整方法。
+  const active = view.activeRun?.position
   const targets = stages.map(({ stage, stepId }) => {
+    const label = stageLabel(stage.title, t)
+    if (active?.episode === episode && active.stageId === stage.id) {
+      return { position: active, state: 'episodeInProgress' as const, label }
+    }
     const position = { stageId: stage.id, stepId, episode }
     const progress = view.stages.find(entry => entry.stageId === stage.id)
-    const active = view.activeRun?.position
-    const state: ReturnType<typeof episodeState> = active?.episode === episode && active.stageId === stage.id
-      ? 'episodeInProgress' : progress && episodeState(progress, episode)
-    return { position, state, label: stageLabel(stage.title, t) }
+    return { position, state: progress && episodeState(progress, episode), label }
   })
   const missing = targets.find(target => !target.state)?.position
   const query = useQuery({

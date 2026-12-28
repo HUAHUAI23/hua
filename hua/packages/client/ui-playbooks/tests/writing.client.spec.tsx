@@ -933,16 +933,20 @@ describe('位置与资料', () => {
     expect(await screen.findByTestId(`playbook-script-card-${work.id}`)).toBeTruthy()
   })
 
+  async function selectEpisode(name: RegExp) {
+    fireEvent.click(button(zh.episodeStructure))
+    const dialog = within(await screen.findByRole('dialog', { name: zh.episodeStructure }))
+    fireEvent.click(await dialog.findByRole('button', { name }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  }
+
   it('分集结构允许查看缺少前置稿的分集，切换时不启动写作', async () => {
     const { open, actions } = setup({ method: FOLLOWING_METHOD })
     const run = vi.spyOn(actions, 'run')
     const place = createPlaceStore()
     place.write({ panel: { ...place.read().panel, closed: true } })
     await open(place)
-    fireEvent.click(button(zh.episodeStructure))
-    const dialog = await screen.findByRole('dialog', { name: zh.episodeStructure })
-    fireEvent.click(within(dialog).getByRole('button', { name: /标题 2 · 细纲 · 未开始/ }))
-    expect(screen.queryByRole('dialog')).toBeNull()
+    await selectEpisode(/标题 2 · 细纲 · 未开始/)
     await waitFor(() => { expect(screen.getByTestId('writing-episode').dataset.value).toBe('2') })
     fireEvent.click(button(zh.episodeStructure))
     const rows = within(await screen.findByRole('dialog')).getAllByRole('listitem')
@@ -957,12 +961,6 @@ describe('位置与资料', () => {
     await adopt(at.episode(1))
     await adopt(at.episode(2))
     await open()
-    const selectEpisode = async (name: RegExp) => {
-      fireEvent.click(button(zh.episodeStructure))
-      const dialog = within(await screen.findByRole('dialog', { name: zh.episodeStructure }))
-      fireEvent.click(await dialog.findByRole('button', { name }))
-      expect(screen.queryByRole('dialog')).toBeNull()
-    }
     await selectEpisode(/标题 1 · Episode Drafting · 已完成/)
     await waitFor(() => { expect(editor().value).toBe('稿件 1') })
     fireEvent.click(button(zh.manuscriptClose))
@@ -970,6 +968,28 @@ describe('位置与资料', () => {
     await selectEpisode(/标题 2 · Episode Drafting · 已完成/)
     await waitFor(() => { expect(screen.getByTestId('writing-episode').dataset.value).toBe('2') })
     await waitFor(() => { expect(editor().value).toBe('稿件 2') })
+  })
+
+  it('从分集结构点击进行中，直接展开非末步的待确认稿', async () => {
+    const stage = SAMPLE_METHOD_DEF.stages[0]!
+    const last = stage.steps[0]!
+    const first = { ...last, id: at.outline.stepId, title: '前一步' }
+    const { open, playbooks, work, settle } = setup({ method: {
+      ...SAMPLE_METHOD_DEF,
+      stages: [{
+        ...stage, episodic: { ...stage.episodic!, resumeStep: first.id },
+        steps: [first, { ...last, context: [{ kind: 'step', stageId: stage.id, stepId: first.id }] }],
+      }],
+    } })
+    await open()
+    fireEvent.click(primary())
+    await waitFor(() => { expect(playbooks.read(work.id).activeRun?.position.stepId).toBe(first.id) })
+    await settle(work.id)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    fireEvent.click(button(zh.manuscriptClose))
+    expect(screen.queryByTestId('editor')).toBeNull()
+    await selectEpisode(/标题 1 · Episode Drafting · 进行中/)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
   })
 
   it('分集结构按集区分已采纳、待确认和未开始，并沿用自定义阶段名', async () => {
