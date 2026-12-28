@@ -1,5 +1,33 @@
 import { expect, test } from 'playwright/test'
 import { withApp } from './fixtures.ts'
+
+test('画布顶栏的插槽按钮和布局按钮在并排视图中居中对齐', async () => {
+  await withApp(async ({ page, openCanvas, resizeWindow }) => {
+    await resizeWindow(1440, 900)
+    await openCanvas()
+    const header = page.locator('header:has([data-layout-controls])')
+    await expect(header.getByRole('button', { name: 'Characters and scenes' })).toBeVisible()
+    await expect(header.getByTestId('canvas-compose')).toBeDisabled()
+    await expect(page.locator('.react-flow__pane')).toBeVisible()
+    await page.mouse.move(1, 1)
+    for (const [width, height, colorScheme] of [[1440, 900, 'light'], [1440, 900, 'dark'], [1024, 720, 'light']] as const) {
+      await resizeWindow(width, height)
+      await page.emulateMedia({ colorScheme })
+      await expect(page.locator('body')).toHaveCSS('background-color',
+        colorScheme === 'dark' ? 'rgb(37, 36, 33)' : 'rgb(250, 249, 246)')
+      await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`header-${width}-${colorScheme}.png`) })
+      const buttons = await header.getByRole('button').evaluateAll(elements => elements.map(button => {
+        const style = getComputedStyle(button)
+        const rect = button.getBoundingClientRect()
+        return { name: button.getAttribute('aria-label'), border: style.borderTopWidth, align: style.alignItems, center: rect.top + rect.height / 2 }
+      }))
+      for (const button of buttons) {
+        expect(button, button.name ?? '').toMatchObject({ border: '0px', align: 'center', center: buttons[0]?.center })
+      }
+    }
+  })
+})
+
 test('对话与画布亮暗外观', async () => {
   await withApp(async ({ openCanvas, page, chat, resizeWindow }) => {
     await resizeWindow(1440, 900)

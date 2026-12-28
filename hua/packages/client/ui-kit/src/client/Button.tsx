@@ -7,8 +7,8 @@ import css from './kit.module.css'
  * @param props - Localized name and icon. The containing toolbar may hide the text span.
  * @returns A toolbar button that retains its name and tooltip in icon-only mode.
  */
-export function ToolbarButton({ label, children, ...props }: ComponentProps<'button'> & { label: string }) {
-  return <button type="button" {...props} className={css.tool} title={label} aria-label={label}>
+export function ToolbarButton({ label, children, className, title = label, ...props }: ComponentProps<'button'> & { label: string }) {
+  return <button type="button" {...props} className={joinClasses(css.tool, className)} title={title} aria-label={label}>
     {children}<span>{label}</span>
   </button>
 }

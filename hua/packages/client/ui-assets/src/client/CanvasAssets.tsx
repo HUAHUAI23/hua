@@ -1,11 +1,12 @@
 /** Canvas header action and the composer belonging to the same split view. */
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Context } from '@deepseek-ai/cordis'
 import { IconLayersOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CanvasId } from '@hua/ids'
 import type { AssetId, AssetScope, AssetView } from '@hua/story-assets/types'
+import { ToolbarButton } from '@hua/ui-kit/client'
 import type { CanvasFocus } from '@hua/ui-layout/client'
 import { StoryAssetsBoard, type StoryAssetsBoardProps } from './StoryAssetsBoard.tsx'
 import { isSameAssetScope, resolveCanvasAssetScope } from './queries.ts'
@@ -79,15 +80,16 @@ function CanvasAssets({ canvasId, t, actions, queryClient, editors, subscribe }:
     setOpen(previous => ({ assetId, revision: (previous?.revision ?? 0) + 1 }))
   }), [canvasId, subscribe])
   const host = trigger.current?.closest('section')?.querySelector('[data-canvas-surface]')?.parentElement
+  const toggle = useCallback(() => { setOpen(current => current ? undefined : { revision: 0 }) }, [])
   function close() {
     setOpen(undefined)
     trigger.current?.focus()
   }
   return <>
-    <button ref={trigger} type="button" className={css.trigger} aria-expanded={!!open}
-      onClick={() => { setOpen(open ? undefined : { revision: 0 }) }}>
-      <IconLayersOutlineRegular size={16} />{t('drawerTitle')}
-    </button>
+    <ToolbarButton ref={trigger} label={t('drawerTitle')} className={css.trigger} aria-expanded={!!open}
+      onClick={toggle}>
+      <IconLayersOutlineRegular aria-hidden="true" size={16} />
+    </ToolbarButton>
     {open && host && createPortal(
       <aside className={css.drawer} data-asset-drawer aria-label={t('drawerTitle')} onKeyDown={event => {
         if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('[role="dialog"]')) close()

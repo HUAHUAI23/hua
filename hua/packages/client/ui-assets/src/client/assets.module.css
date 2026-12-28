@@ -993,7 +993,6 @@
   min-width: 0;
 }
 
-.trigger { gap: 6px; white-space: nowrap; }
 .trigger[aria-expanded='true'] { background: var(--dsw-alias-interactive-bg-hover); }
 
 :has(> .drawer) { --asset-drawer-width: min(428px, max(320px, 66%), 100%); }

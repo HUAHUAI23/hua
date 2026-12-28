@@ -5,7 +5,7 @@ import type { PropsLocale, PropsRenderSlots, PropsRenderFactories, PropsRuntime 
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ReferenceInsert } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
-import { IconFullscreenOutlineRegular, IconPanelLeftOutlineRegular, IconSettingsOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { IconChevronLeftOutlineRegular, IconFullscreenOutlineRegular, IconPanelLeftOutlineRegular, IconSettingsOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { CloseButton, Select, ToolbarButton } from '@hua/ui-kit/client'
 import type { CanvasManagement, CanvasMeta } from '@hua/canvas/types'
 import type { CanvasId, NodeId } from '@hua/ids'
@@ -770,7 +770,9 @@ export function CanvasPane({ canvas, focus, home, split, onTopicChange, t, rende
   const closeCanvas = useCallback(() => { save('closed') }, [save])
   return <section className={css.canvasArea} inert={split.mode === 'closed'}>
     <header className={css.canvasHeader}>
-      {home && <button type="button" onClick={home}>{t('home')}</button>}
+      {home && <ToolbarButton label={t('home')} onClick={home}>
+        <IconChevronLeftOutlineRegular aria-hidden="true" size={16} />
+      </ToolbarButton>}
       {renderSlot('hua.canvas.actions', { canvasId: canvas.id })}
       <h1 title={canvas.title}>{canvas.title}</h1>
       <div className={css.layoutGroup} role="group" aria-label={t('layoutControls')} data-layout-controls="true">
