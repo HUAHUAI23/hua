@@ -252,7 +252,25 @@ function LibraryContent({ actions, library, listMedia, openStory, queryClient, t
     setTab('libraryAll')
     setSource('librarySources')
   }
-  return <main className={css.library} data-testid="hua-library">
+  function importFiles(files: File[]) {
+    if (!files.length || !currentProject || upload.isPending) return
+    reset()
+    upload.mutate({ files, projectId: currentProject })
+  }
+  return <main className={css.library} data-testid="hua-library"
+    onDragOver={event => {
+      if (!event.dataTransfer.types.includes('Files')) return
+      event.preventDefault()
+      event.dataTransfer.dropEffect = currentProject && !upload.isPending ? 'copy' : 'none'
+    }}
+    onDrop={event => {
+      if (!event.dataTransfer.types.includes('Files')) return
+      event.preventDefault()
+      event.stopPropagation()
+      const files = Array.from(event.dataTransfer.items, item => item.kind === 'file' ? item.getAsFile() : null)
+        .filter(file => file !== null)
+      importFiles(files.length ? files : Array.from(event.dataTransfer.files))
+    }}>
     <header className={css.heading}>
       <h1>{t('panel')}</h1>
       <input type="search" aria-label={t('librarySearch')} placeholder={t('librarySearch')} maxLength={256}
@@ -260,10 +278,7 @@ function LibraryContent({ actions, library, listMedia, openStory, queryClient, t
       <input hidden type="file" ref={picker} multiple accept="image/*,video/*,audio/*" onChange={event => {
         const files = Array.from(event.currentTarget.files ?? [])
         event.currentTarget.value = ''
-        if (files.length && currentProject && !upload.isPending) {
-          reset()
-          upload.mutate({ files, projectId: currentProject })
-        }
+        importFiles(files)
       }} />
       <button type="button" className={shared.primaryButton} disabled={!currentProject || upload.isPending}
         onClick={() => picker.current?.click()}>{t(upload.isPending ? 'libraryUploading' : 'libraryUpload')}</button>

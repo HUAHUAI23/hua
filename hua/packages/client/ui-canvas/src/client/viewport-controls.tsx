@@ -62,6 +62,7 @@ export function ViewportControls({ children, t, zoom, mapOpen, toggleMap, zoomIn
         rows: [
           { action: t('keyboard_guide_edit_undo'), keys: [cmd, 'Z'] },
           { action: t('keyboard_guide_edit_redo'), keys: [cmd, '⇧', 'Z'] },
+          { action: t('duplicateNodes'), keys: [cmd, 'D'] },
           { action: t('keyboard_guide_edit_delete'), keys: ['Backspace', '|', 'Delete'] },
           { action: t('keyboard_guide_edit_move'), text: t('keyboard_guide_edit_move_how') },
           { action: t('keyboard_guide_edit_connect'), text: t('keyboard_guide_edit_connect_how') },

@@ -171,7 +171,7 @@ export function LibraryControls({ items, detail, library, destinations, t, close
     <Button variant="primary" disabled={!canvasId || busy} title={!canvasId ? t('chooseCanvas') : undefined}
       onClick={add}>{t('addMedia')}</Button>
     {detail && <Button disabled={busy || targetMissing} onClick={reference}>{t('referenceAsset')}</Button>}
-    <Button disabled={busy} onClick={save}>{t('saveMedia')}</Button>
+    <Button disabled={busy} onClick={save}>{t('dshDesktop' in globalThis ? 'saveMedia' : 'libraryDownload')}</Button>
     <Button disabled={busy} variant="danger" onClick={ask}>{t('delete')}</Button>
   </>
   if (!detail) return <>

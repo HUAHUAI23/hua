@@ -1,4 +1,4 @@
-# Hua 桌面端端到端测试
+# Hua 端到端测试
 
 PR 的 `build:check` 分别检查桌面用例和 [M3 离线验收脚本](m3/README.md)。加载工程师环境并构建引用项目后，可在仓库根目录分别运行 `pnpm exec tsc-compat -p hua/e2e/tsconfig.json` 和 `pnpm exec tsc-compat -p hua/e2e/m3/tsconfig.json`，无需启动 Electron。
 
@@ -9,6 +9,13 @@ source hua/scripts/engineer-env.sh E2 >/dev/null && pnpm run build:artifacts
 export HUA_FFMPEG_ROOT="$HOME/.cache/hua-e2e-ffmpeg"
 bash hua/scripts/prepare-e2e-ffmpeg.sh "$HUA_FFMPEG_ROOT"
 source hua/scripts/engineer-env.sh E2 >/dev/null && xvfb-run -a pnpm --filter @hua/e2e test
+```
+
+浏览器用例使用正式 `hua-web` 配置、临时用户目录和密码页，复用上述 FFmpeg 目录及桌面模型回放。PR 在第一个桌面分片单独运行，全量检查也运行一次。完整窗口的亮暗截图位于 `.results/web/`。
+
+```sh
+source hua/scripts/engineer-env.sh E3 >/dev/null && pnpm --filter @hua/e2e exec playwright install chromium
+source hua/scripts/engineer-env.sh E3 >/dev/null && pnpm --filter @hua/e2e test --config playwright.web.config.ts
 ```
 
 创作走查沿用上面的 FFmpeg 目录。只运行两条流程时，在测试命令末尾加 `agent-video.electron.ts playbooks.electron.ts -g '普通对话连续|逐集写作改稿'`。两条用例都从界面开始，使用本地模拟厂商，在 1440×900 和 1024×700 下保存亮色与暗色截图。
@@ -32,7 +39,7 @@ PR 改动 `hua/packages/client/`、`hua/packages/canvas/`、`hua/packages/agent/
 source hua/scripts/engineer-env.sh E6 >/dev/null && xvfb-run -a bash hua/e2e/cloud/run.sh
 ```
 
-脚本按次创建临时 PostgreSQL 集群和 Redis 实例，在回环端口启动 API、网关、worker 和部署冒烟的模拟短信、支付及厂商，退出时清理。测试使用临时签名密钥和对象存储，无需真实密钥。桌面使用产品 profile 登录并购买会员，核对本机验签目录，在设置中选择三类云端来源。首条对话和自动标题各扣 40 额度，图片扣 7 额度，视频扣 5 额度，每步检查余额、冻结额和流水。模拟厂商等桌面重启后才完成视频，测试核对提交次数、任务回执和本机媒体入库。另一次计费预留冻结剩余额度后，对话须提示额度不足，并引导用户查看额度流水或购买额度。释放预留并停掉网关后，对话须提示连接失败，并引导用户检查网络后重新发送消息。两次故障后均检查云端来源保持不变、回环 BYOK 请求数为零。停掉 API 后仍能编辑画布。恢复联网并切换到「我的连接」后退出登录，用相同的产品配置重启。首条消息须通过已保存的 OpenAI 连接调用画布工具，收到工具结果后再回复，画布上新增指定的文本节点。
+脚本按次创建临时 PostgreSQL 集群和 Redis 实例，在回环端口启动 API、网关、worker 和部署冒烟的模拟短信、支付及厂商，退出时清理。测试使用临时签名密钥和对象存储，无需真实密钥。桌面使用产品 profile 登录并购买会员，核对本机验签目录，在设置中选择三类云端来源。首条对话和自动标题各扣 40 额度，图片扣 7 额度，视频扣 5 额度，每步检查余额、冻结额和流水。首次重启后核对画布的云端助手模型仍为 `Local chat`。模拟厂商等桌面重启后才完成视频，测试核对提交次数、任务回执和本机媒体入库。另一次计费预留冻结剩余额度后，对话须提示额度不足，并引导用户查看额度流水或购买额度。释放预留并停掉网关后，对话须提示连接失败，并引导用户检查网络后重新发送消息。两次故障请求均从独立的普通会话发出，检查云端来源保持不变、回环 BYOK 请求数为零。停掉 API 后仍能编辑画布。恢复联网并切换到「我的连接」后退出登录，用相同的产品配置重启。重启前后核对同一画布会话选中 `Chat Latest`。首条消息须通过已保存的 OpenAI 连接调用画布工具，收到工具结果后再回复，画布上新增指定的文本节点。
 
 每个用例的输出目录都有 `desktop.log`，记录主进程、Host 和渲染进程的输出。用例失败或即将超时时，`withApp` 另存 `failure.png`。
 
@@ -40,7 +47,7 @@ Linux 使用工作区的 Electron 二进制和已构建的主进程、Host、Web
 
 首次启动与重启均等应用文档开始加载后再通过 Playwright 访问主进程，并等待渲染进程完成插件激活检查。任一插件未激活时，夹具会报告控制台中的插件名和原因并关闭应用。回放模式首次启动还会等默认工作区选中首个会话，再交给用例操作，避免导航打断初始化。产品模式保留首次使用和工作区创建失败的验收路径。
 
-从全新回放目录进入普通对话时，`openFirstSession` 等默认工作区的空白会话出现在侧栏后再点「新建会话」，并确认该行选中、输入框可编辑、回放模型和访问模式就绪。刷新模型时可以编辑草稿，发送仍可能被锁定。`sendOrdinaryMessage` 等草稿为空后点击输入框，确认焦点和折叠光标都在框内，再整段输入纯文本。核对全文并等「发送消息」可用后，只点击或按回车一次，再核对草稿已清空且当前对话的最后一条用户消息与预期全文一致。单选画布节点后，第四个参数传入带自动引用的气泡全文，输入框仍只填写正文。`sendMessage(input, text)` 填写本轮独有的文本，等按钮可用后点击一次，再核对只有一条匹配的用户消息。测试工作区选择或重启恢复时直接操作相应入口。
+从全新回放目录进入普通对话时，`openFirstSession` 等默认工作区的空白会话出现在侧栏后再点「新建会话」，并确认该行选中、输入框可编辑、回放模型和访问模式就绪。刷新模型时可以编辑草稿，发送仍可能被锁定。`sendOrdinaryMessage` 等草稿为空后点击输入框，确认焦点和折叠光标都在框内，再整段输入纯文本。核对全文并等「发送消息」可用后，只点击或按回车一次，再核对草稿已清空且当前对话的最后一条用户消息与预期全文一致。单选画布节点后，第四个参数传入带自动引用的气泡全文，输入框仍只填写正文。拆分长文本的两条用例都通过 `sendOrdinaryMessage` 提交多行原文。`sendMessage(input, text)` 以同样的光标检查填写本轮独有的文本，等按钮可用后点击一次，再核对只有一条匹配的用户消息。测试工作区选择或重启恢复时直接操作相应入口。
 
 新画布草稿和普通对话生图用例启动时指定中文。草稿用例按系统配色截图，核对文件选择器属于当前画布，切换布局后原输入框与附件仍在。普通对话用发送按钮提交草稿，清空后再核对审批与厂商请求次数。
 
@@ -69,6 +76,8 @@ M2 无外网回放夹具位于 `hua/e2e/fixtures/`：
 - `sample-shot.mp4`、`sample-shot-2.mp4`（第二镜用 FFmpeg 的 negate 滤镜反色，确保抽取的尾帧不同）与 `three-shot-media.ts`：2 秒 128×72 H.264 合成短片样本与多槽位确定性 PNG 夹具，供尾帧抽帧与版本切换验证。`loadLargeShotMp4()` 在第一镜后追加 4 MiB 的 `free` 数据盒，用于检查拖动：几 KB 的样本会被一次读完，看不出响应缺少长度。`asyncProviders` 的 `largeVideo` 选项让视频回放返回它。
 
 Playwright 辅助函数按领域拆分在 `hua/e2e/helpers/`（`approval.ts`、`assets.ts`、`documents.ts`、`versions.ts`），既可直接导入，也已挂载到 `withApp` 工作区句柄。`helpers/product-ui.ts` 是设置页连接向导和画布生图的界面操作，桌面安装包验收（`apps/desktop/scripts/smoke-installed-package.mjs`）导入同一组函数；这两处界面改动时只改这里。它只使用定位器操作，并需同时适用中英文界面。
+
+从画布列表直接新建或切换画布后，用 `waitForEditorLayout(page, title)` 确认目标标题已出现、侧栏已收起且编辑器位置和宽度已稳定。`openCanvas()` 和 `reopenCanvas()` 已包含这项检查。`layout-compare.electron.ts` 还会在打开设置前确认画布已同步，逐张核对新节点的默认参数。
 
 `canvas.electron.ts` 在不同窗口尺寸下检查生图和生视频停靠面板、视口控件与小地图是否相互遮挡。调整窗口后，对话分栏可能继续改变画布宽度。每次比较的坐标都在同一次 `evaluate` 中读取，打开小地图后重新测量。
 

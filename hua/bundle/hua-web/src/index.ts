@@ -5,6 +5,7 @@ import { isLoopbackHost } from '@deepseek-ai/dsh-host-webserver'
 import z from '@deepseek-ai/schemastery'
 import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { availableRelease, releaseSource } from './release.ts'
 import { renderPage } from './page.ts'
 import { matches, passwordHint, readPassword, savePassword, validPassword } from './password.ts'
 
@@ -20,6 +21,9 @@ export const Config = z.object({
   maxFailures: z.natural().min(1).default(5),
   sessionHours: z.natural().min(1).max(24 * 24).default(24),
   maxDevices: z.natural().min(1).default(32),
+  version: z.string(),
+  releaseUrl: z.string(),
+  checkTimeoutMs: z.natural().min(1).max(60_000).default(5000),
 })
 
 interface Session {
@@ -100,6 +104,7 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
   const lifetime = config.sessionHours * 3600
   const prefix = secure ? '__Host-hua-web' : 'hua-web'
   const attributes = 'Path=/; HttpOnly; SameSite=Strict' + (secure ? '; Secure' : '')
+  const release = releaseSource(config)
   let active = true
   let busy = false
   let failures = new Failures()
@@ -147,6 +152,17 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
 
   async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const session = current(request)
+    if (request.method === 'HEAD') {
+      if (!session) { response.writeHead(401).end(); return }
+      if (release) {
+        const latest = await availableRelease(config, release, session.peer.signal).catch(() => null)
+        if (current(request) !== session) { response.writeHead(401).end(); return }
+        if (latest === null) response.setHeader('X-Hua-Web-Update-Failed', '1')
+        else if (latest) response.setHeader('X-Hua-Web-Update', latest)
+      }
+      response.writeHead(204).end()
+      return
+    }
     const anonymousMode = record ? 'login' : 'setup'
     const mode = session ? 'account' : anonymousMode
     const host = header(request, 'host')

@@ -2,7 +2,7 @@
  * Package-private workspace entity: the single {@link Workspace}
  * implementation. Holds a record snapshot that is swapped in place after each
  * durable mutation; every write funnels through the private `mutate` so
- * `updatedAt` stamping and invalid-account pruning happen exactly once.
+ * `updatedAt` stamping happens exactly once.
  * Not re-exported from the package entrypoint — consumers see only the
  * `Workspace` interface.
  * @module @deepseek-ai/dsh-workspace/src/entity
@@ -13,7 +13,7 @@ import type { SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 import type { KvTable } from '@deepseek-ai/dsh-storage-domain'
 import type { WorkspaceRecord } from './spec.ts'
 import type { Workspace, WorkspaceId } from './types.ts'
-import { realpathNormalize } from './paths.ts'
+import { directoryKey, realpathNormalize } from './paths.ts'
 
 /** An insertSessionBefore request named a session or anchor not on the account (storage failures stay plain errors). */
 export class WorkspaceMoveInvalidError extends Error {
@@ -26,12 +26,7 @@ export class WorkspaceMoveInvalidError extends Error {
   }
 }
 
-/**
- * The registry-owned machinery an entity mutates through. Entities never see
- * the registry itself — only the open table, the canonical session-path
- * index backing the `sessionIds` projection, its header index, and
- * attach-time header reads.
- */
+/** The registry owns durable writes, session ownership transfers and the header index. */
 export interface WorkspaceEntityHost {
   /**
    * Resolve the open `workspaces` table.
@@ -40,13 +35,12 @@ export interface WorkspaceEntityHost {
   table(): KvTable<WorkspaceId, WorkspaceRecord>
 
   /**
-   * Validate an already-accounted session, preserving ownership when its fully
-   * qualified cwd cannot resolve because a path component is missing.
-   * @param id - Session already present in this workspace's candidate account.
-   * @param path - Workspace's stored canonical directory.
-   * @returns whether the candidate remains a member.
+   * Serialize member additions and removals with relocations and transfers.
+   * @param entity - Registered workspace receiving the request.
+   * @param id - Session whose membership changes.
+   * @param attach - Whether to register or remove this member.
    */
-  candidateMatches(id: SessionId, path: string): boolean
+  changeMembership(entity: WorkspaceEntity, id: SessionId, attach: boolean): Promise<void>
 
   /**
    * Read one stored session header for attach validation.
@@ -57,18 +51,11 @@ export interface WorkspaceEntityHost {
   readSessionHeader(id: SessionId): Promise<SessionHeader>
 
   /**
-   * Read the indexed header of a session that {@link candidateMatches} accepted.
-   * @param id - Session currently returned by `sessionIds`.
-   * @returns the immutable indexed header.
+   * A temporary read failure leaves the account intact without a cached header.
+   * @param id - Registered member.
+   * @returns The cached header when available.
    */
-  sessionHeader(id: SessionId): SessionHeader
-
-  /**
-   * Publish a successfully validated canonical cwd to the projection index.
-   * @param id - Validated session id.
-   * @param path - Canonical existing directory from the immutable header cwd.
-   */
-  rememberSessionPath(id: SessionId, path: string): void
+  sessionHeader(id: SessionId): SessionHeader | undefined
 }
 
 /** Chain-slot abort sentinel thrown by the update fn when the record needs no change; only `mutate` observes it. */
@@ -79,7 +66,7 @@ export class WorkspaceEntity implements Workspace {
   private record: WorkspaceRecord
 
   /**
-   * @param host - Registry-owned table, session-path index, and header reads.
+   * @param host - Registry-owned table, membership queue and header reads.
    * @param id - The record's stable id.
    * @param record - The validated record snapshot loaded or just written.
    */
@@ -108,58 +95,84 @@ export class WorkspaceEntity implements Workspace {
   }
 
   get sessionIds(): readonly SessionId[] {
-    return this.record.sessionIds.filter(id => this.host.candidateMatches(id, this.record.path))
+    return this.record.sessionIds.slice()
   }
 
   /** Reads the registry's startup and attach-time header index without persistence I/O. */
   getSessionHeaders(): readonly SessionHeader[] {
-    return this.sessionIds.map(id => this.host.sessionHeader(id))
+    return this.record.sessionIds.flatMap(id => this.host.sessionHeader(id) ?? [])
+  }
+
+  /**
+   * Called under the registry write queue after directory and ownership checks.
+   * @param path - Canonical replacement directory.
+   * @param directoryKey - Filesystem identity when available.
+   */
+  async relocate(path: string, directoryKey: string | undefined): Promise<void> {
+    await this.mutate((record) => {
+      const previousPaths = new Set([...(record.previousPaths ?? []), record.path])
+      // Reject new registrations through former aliases even if they point to the new root.
+      for (const { cwd } of this.getSessionHeaders()) {
+        if (cwd !== undefined) previousPaths.add(cwd)
+      }
+      return { ...record, path, directoryKey, previousPaths: [...previousPaths] }
+    })
   }
 
   async setTitle(title: string): Promise<void> {
     await this.mutate(record => ({ ...record, title }))
   }
 
-  async attachSession(sessionId: SessionId): Promise<void> {
-    // Validation is skipped when the settled snapshot already accounts the
-    // id: the cwd fact was checked when it first attached and both inputs
-    // (stored header cwd, workspace path) are immutable. Membership itself is
-    // decided on the write chain inside `mutate`, never on this snapshot.
-    if (!this.record.sessionIds.includes(sessionId)) {
-      const header = await this.host.readSessionHeader(sessionId)
-      if (header.cwd === undefined) {
-        throw new Error(
-          `cannot attach session '${sessionId}' to workspace '${this.record.path}': `
-          + 'its stored header carries no cwd to validate against',
-        )
-      }
-      let cwd: string
-      try {
-        cwd = await realpathNormalize(header.cwd)
-      } catch (error) {
-        throw new Error(
-          `cannot attach session '${sessionId}' to workspace '${this.record.path}': `
-          + `its cwd '${header.cwd}' does not resolve, so it cannot be validated`,
-          { cause: error },
-        )
-      }
-      if (!(await stat(cwd)).isDirectory()) {
-        throw new Error(
-          `cannot attach session '${sessionId}' to workspace '${this.record.path}': `
-          + `its cwd '${header.cwd}' is not a directory`,
-        )
-      }
-      if (cwd !== this.record.path) {
-        throw new Error(
-          `cannot attach session '${sessionId}' to workspace '${this.record.path}': `
-          + `its cwd resolves to '${cwd}'`,
-        )
-      }
-      this.host.rememberSessionPath(sessionId, cwd)
+  attachSession(sessionId: SessionId): Promise<void> {
+    return this.host.changeMembership(this, sessionId, true)
+  }
+
+  /**
+   * Only new members need directory validation. The registry serializes this check with relocation.
+   * @param sessionId - New member whose header must name the current directory.
+   */
+  async validateAttachment(sessionId: SessionId): Promise<void> {
+    const header = await this.host.readSessionHeader(sessionId)
+    if (header.cwd === undefined) {
+      throw new Error(
+        `cannot attach session '${sessionId}' to workspace '${this.record.path}': `
+        + 'its stored header carries no cwd to validate against',
+      )
     }
-    await this.mutate(record => record.sessionIds.includes(sessionId)
-      ? record
-      : { ...record, sessionIds: [sessionId, ...record.sessionIds] })
+    if (header.cwd !== this.record.path && this.record.previousPaths?.includes(header.cwd)) {
+      throw new Error(`cannot attach session '${sessionId}' from former workspace path '${header.cwd}'`)
+    }
+    let cwd: string
+    try {
+      cwd = await realpathNormalize(header.cwd)
+    } catch (error) {
+      throw new Error(
+        `cannot attach session '${sessionId}' to workspace '${this.record.path}': `
+        + `its cwd '${header.cwd}' does not resolve, so it cannot be validated`,
+        { cause: error },
+      )
+    }
+    if (!(await stat(cwd)).isDirectory()) {
+      throw new Error(
+        `cannot attach session '${sessionId}' to workspace '${this.record.path}': `
+        + `its cwd '${header.cwd}' is not a directory`,
+      )
+    }
+    if (cwd !== this.record.path) {
+      throw new Error(
+        `cannot attach session '${sessionId}' to workspace '${this.record.path}': `
+        + `its cwd resolves to '${cwd}'`,
+      )
+    }
+    if (await this.status() !== 'ok') throw new Error('Cannot attach a session to a missing workspace directory')
+  }
+
+  /**
+   * Apply an already validated registration under the registry write queue.
+   * @param sessionId - Validated member to prepend.
+   */
+  async addMember(sessionId: SessionId): Promise<void> {
+    await this.mutate(record => ({ ...record, sessionIds: [sessionId, ...record.sessionIds] }))
   }
 
   async insertSessionBefore(sessionId: SessionId, beforeSessionId?: SessionId): Promise<void> {
@@ -185,7 +198,15 @@ export class WorkspaceEntity implements Workspace {
     })
   }
 
-  async detachSession(sessionId: SessionId): Promise<void> {
+  detachSession(sessionId: SessionId): Promise<void> {
+    return this.host.changeMembership(this, sessionId, false)
+  }
+
+  /**
+   * Remove one registration during explicit detach or transfer recovery.
+   * @param sessionId - Member to remove without deleting its log.
+   */
+  async removeMember(sessionId: SessionId): Promise<void> {
     await this.mutate(record => record.sessionIds.includes(sessionId)
       ? { ...record, sessionIds: record.sessionIds.filter(id => id !== sessionId) }
       : record)
@@ -193,7 +214,9 @@ export class WorkspaceEntity implements Workspace {
 
   async status(): Promise<'ok' | 'missing-dir'> {
     try {
-      return (await stat(this.record.path)).isDirectory() ? 'ok' : 'missing-dir'
+      const { path, directoryKey: saved } = this.record
+      const key = await directoryKey(path)
+      return saved === undefined || key === saved ? 'ok' : 'missing-dir'
     } catch {
       // Any stat failure (ENOENT, dangling parent, permission loss) means the
       // directory is not usable right now; the record itself never mutates.
@@ -201,30 +224,14 @@ export class WorkspaceEntity implements Workspace {
     }
   }
 
-  /**
-   * The single write path: run `fn` on the domain write chain via
-   * `table.update`, stamping `updatedAt` and pruning candidates that no
-   * longer pass the candidate membership check, then swap the
-   * snapshot.
-   *
-   * `fn` sees the value current at its chain slot, so membership decisions
-   * (attach/detach idempotence) are race-free against queued writes; a fn
-   * signalling no change by returning `current` verbatim aborts the slot
-   * through the sentinel when pruning also finds nothing, so a no-op neither
-   * rewrites the medium nor emits a change event.
-   */
+  /** Stamp the current record in its write slot and publish it only after durability. */
   private async mutate(fn: (record: WorkspaceRecord) => WorkspaceRecord): Promise<void> {
     let next: WorkspaceRecord
     try {
       next = await this.host.table().update(this.id, (current) => {
         const changed = fn(current)
-        const sessionIds = changed.sessionIds.filter(
-          id => this.host.candidateMatches(id, changed.path),
-        )
-        if (changed === current && sessionIds.length === current.sessionIds.length) {
-          throw unchangedSentinel
-        }
-        return { ...changed, sessionIds, updatedAt: new Date().toISOString() }
+        if (changed === current) throw unchangedSentinel
+        return { ...changed, updatedAt: new Date().toISOString() }
       })
     } catch (error) {
       if (error === unchangedSentinel) return

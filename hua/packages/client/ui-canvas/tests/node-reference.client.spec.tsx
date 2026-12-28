@@ -485,6 +485,34 @@ it('routes history shortcuts only from the focused canvas, preserving native tex
   expect(edit).toHaveBeenNthCalledWith(2, canvasId, 'redo')
 })
 
+it('claims browser shortcuts only for focused canvas actions and duplicates once per press', async () => {
+  stubFlowViewport()
+  const doc = new Y.Doc()
+  const id = newNodeId()
+  addTextNode(doc, id, 'Selected', 'Body', 0)
+  const canvasId = newCanvasId()
+  const actions = createStaticActions(Y.encodeStateAsUpdate(doc))
+  const edit = vi.spyOn(actions, 'edit')
+  const view = render(<Surface canvasId={canvasId} actions={actions} images={imageService()} t={translate as never} />)
+  const card = (await screen.findByText('Selected')).closest('.react-flow__node')!
+  const surface = view.container.querySelector('[data-canvas-surface]')!
+  const field = surface.appendChild(document.createElement('input'))
+  const duplicate = { key: 'd', metaKey: true }
+  expect(fireEvent.keyDown(surface, duplicate)).toBe(true)
+  fireEvent.keyDown(card, { key: 'a', metaKey: true })
+  for (const shortcut of [duplicate, { key: 'D', shiftKey: true }, { key: '+', metaKey: true }, { key: '-', ctrlKey: true }]) {
+    expect(fireEvent.keyDown(field, shortcut)).toBe(true)
+    expect(fireEvent.keyDown(surface, { ...shortcut, altKey: true })).toBe(true)
+    expect(fireEvent.keyDown(surface, { ...shortcut, isComposing: true })).toBe(true)
+  }
+  expect(fireEvent.keyDown(surface, { ...duplicate, shiftKey: true })).toBe(true)
+  expect(fireEvent.keyDown(surface, { ...duplicate, repeat: true })).toBe(false)
+  expect(edit).not.toHaveBeenCalled()
+  await act(async () => { expect(fireEvent.keyDown(surface, duplicate)).toBe(false) })
+  expect(edit).toHaveBeenCalledOnce()
+  expect(edit).toHaveBeenCalledWith(canvasId, { op: 'duplicate_nodes', nodeIds: [id] })
+})
+
 it('keeps undo and redo in order while earlier edits await acknowledgement', async () => {
   stubFlowViewport()
   const canvasId = newCanvasId()
@@ -525,7 +553,8 @@ it('selects visible cards and sends one removal for the whole selection', async 
   expect(view.container.querySelectorAll('.react-flow__node.selected')).toHaveLength(2)
   await act(async () => { fireEvent.keyDown(surface, { key: 'Backspace' }) })
   expect(edit).toHaveBeenCalledWith(canvasId, { op: 'remove_nodes', nodeIds: ids })
-  await act(async () => { fireEvent.keyDown(surface, { key: 'y', ctrlKey: true }) })
+  expect(fireEvent.keyDown(surface, { key: 'y', ctrlKey: true })).toBe(true)
+  await act(async () => { fireEvent.keyDown(surface, { key: 'z', ctrlKey: true, shiftKey: true }) })
   expect(edit).toHaveBeenLastCalledWith(canvasId, 'redo')
 })
 

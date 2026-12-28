@@ -732,6 +732,7 @@ function Workspace(props: (Props | (SharedProps & { standalone: Standalone })) &
         {home && <button type="button" onClick={home}>{t('home')}</button>}
         <button type="button" ref={split.openButton} disabled={opening} onClick={openCanvas}>{t('open')}</button>
       </header>}
+      {restoring && <p role="status" data-session-loading="true">{t('loading')}</p>}
       <TopicContext.Provider value={{ topic, embedded }}>
         {'standalone' in props ? props.standalone.content : <div className={css.conversationBody}>
           <props.SessionProvider session={activeSession ?? undefined}>
@@ -743,7 +744,6 @@ function Workspace(props: (Props | (SharedProps & { standalone: Standalone })) &
     {mode === 'docked' && <Divider split={split} label={t('resize')} />}
     {canvas && renderFactorySlot('hua.canvas.pane', { canvas, focus, home, split, onTopicChange })}
     {props.openFailed && <Failure message="error" retry={openCanvas} t={t} />}
-    {restoring && <p role="status">{t('loading')}</p>}
     {failure && <Failure t={t} message="sessionError" retry={retrySession} />}
     {activeSession && 'renderSlot' in props && props.renderSlot('hua.canvas.inspector', { sessionId: activeSession.sessionId })}
     {split.saveFailed && <Failure t={t} message="saveError" retry={retrySave} />}

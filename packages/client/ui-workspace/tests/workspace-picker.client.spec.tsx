@@ -89,6 +89,7 @@ function mount(
   items: readonly WorkspaceView[] = [workspace('alpha', 'Alpha')],
   createWorkspace = vi.fn(),
   occupancy = occupancySource(),
+  missingDirectories?: () => Promise<readonly WorkspaceId[]>,
 ) {
   const onPick = vi.fn()
   const onClose = vi.fn()
@@ -112,6 +113,7 @@ function mount(
       onPick={onPick}
       onClose={onClose}
       createWorkspace={createWorkspace}
+      missingDirectories={missingDirectories}
       useDirectoryFlow={occupancy.useDirectoryFlow}
       renderSlot={renderSlot}
       t={t}
@@ -136,6 +138,40 @@ function chooseAdd(): void {
 }
 
 describe('WorkspacePicker', () => {
+  it('keeps a missing folder on its original registration after retrying the picker', async () => {
+    const alpha = workspace('alpha', 'Alpha')
+    const create = vi.fn().mockRejectedValueOnce(Object.assign(new Error(), {
+      name: 'WorkspaceCreateError', rpcError: { code: 'workspace/invalid-path' },
+    })).mockResolvedValueOnce(alpha)
+    const b = mount([alpha], create, occupancySource(), async () => [alpha.workspaceId])
+    fireEvent.click(await screen.findByRole('menuitem', { name: /找不到文件夹/u }))
+    expect(b.onPick).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog').textContent).toContain('文件夹可能被移动或改名。重新指定后，画布、作品和资产都会接回来。')
+    fireEvent.click(screen.getByRole('button', { name: '重新指定文件夹' }))
+    await act(async () => { b.probe.owner!.onPicked('/wrong') })
+    expect(screen.getByRole('alert').textContent).toContain('此文件夹无法关联')
+    fireEvent.click(screen.getByRole('button', { name: '重新选择' }))
+    await act(async () => { b.probe.owner!.onPicked('/moved') })
+    expect(create).toHaveBeenLastCalledWith({ path: '/moved', relocate: alpha.workspaceId })
+    expect(b.onPick).toHaveBeenCalledWith(alpha.workspaceId)
+  })
+
+  it('waits for a decision when adding a likely match and supports a separate registration', async () => {
+    const alpha = workspace('alpha', 'Alpha')
+    const create = vi.fn().mockRejectedValueOnce(Object.assign(new Error(), {
+      name: 'WorkspaceCreateError', rpcError: { code: 'workspace/possible-move', details: { candidates: [alpha.workspaceId] } },
+    })).mockResolvedValueOnce(workspace('new'))
+    const b = mount([alpha], create)
+    chooseAdd()
+    await act(async () => { b.probe.owner!.onPicked('/other/alpha') })
+    expect(b.onPick).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog').textContent).toContain(alpha.path)
+    expect(screen.getByRole('dialog').textContent).toContain('你添加的文件夹可能是下面这个工作区移动后的位置。')
+    fireEvent.click(screen.getByRole('button', { name: '不是，单独添加' }))
+    await waitFor(() => { expect(b.onPick).toHaveBeenCalledWith('new') })
+    expect(create).toHaveBeenLastCalledWith({ path: '/other/alpha', separate: true })
+  })
+
   it('shows the sole workspace without search and clears a query when the list shrinks', () => {
     const alpha = workspace('alpha', 'Alpha')
     const beta = workspace('beta', 'Beta')

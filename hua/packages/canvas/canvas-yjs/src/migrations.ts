@@ -104,4 +104,10 @@ export const CANVAS_MIGRATIONS: readonly ModuleMigration[] = [{
   up(db) {
     db.exec('ALTER TABLE canvas_workspaces ADD COLUMN keep_here INTEGER NOT NULL DEFAULT 0 CHECK(keep_here IN (0,1))')
   },
+}, {
+  version: 12,
+  up(db) {
+    db.exec(`ALTER TABLE canvas_workspaces ADD COLUMN workspace_id TEXT;
+      CREATE UNIQUE INDEX canvas_workspace_registration ON canvas_workspaces(workspace_id);`)
+  },
 }]

@@ -13,5 +13,15 @@ export {
 export { LibraryCard, PromptModuleList, PromptPreview, type LibraryCardProps, type EditableModule, type ModuleListProps } from './PromptLibrary.tsx'
 export { kitEn, kitZh, type KitLocaleKey, type KitTranslate } from './copy.ts'
 
+/**
+ * @param event - 编辑器收到的原生按键。
+ * @returns 是否应拦截 Ctrl/⌘+S。长按时仍阻止浏览器保存网页，编辑器只在首次按下时保存。
+ */
+export function isSaveShortcut(event: KeyboardEvent): boolean {
+  return !event.defaultPrevented && !event.isComposing && !event.shiftKey && !event.altKey
+    && (event.ctrlKey || event.metaKey)
+    && (event.key.toLowerCase() === 's' || event.code === 'KeyS')
+}
+
 /** Client plugin body; other bundles import the components, which need no service. */
 export function apply(): void {}

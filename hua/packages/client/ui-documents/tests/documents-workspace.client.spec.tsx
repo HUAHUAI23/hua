@@ -102,17 +102,33 @@ describe('DocumentsWorkspace render safety', () => {
   async function renderWithTwoDocuments(t = createTranslator('en')) {
     const canvas = { id: newCanvasId(), title: 'Canvas' }
     const scope: DocumentScope = { kind: 'canvas', id: canvas.id }
-    const { store, actions } = createFakeActions([canvas])
+    const { store, actions, saveDocument } = createFakeActions([canvas])
     store.create(scope, { kind: 'text', title: 'First', content: 'first body', author: 'person' })
     store.create(scope, { kind: 'text', title: 'Second', content: 'second body', author: 'person' })
     editorProbe.mounted.length = 0
     render(<DocumentsWorkspace actions={actions} queryClient={createDocumentsQueryClient()} t={t} />)
+    return saveDocument
   }
 
   async function open(title: string) {
     const list = await screen.findByTestId('documents-list')
     fireEvent.click(await within(list).findByRole('button', { name: new RegExp(title) }))
   }
+
+  it('prevents page saving and writes only the changed document once per key press', async () => {
+    const save = await renderWithTwoDocuments()
+    await open('First')
+    const editor = await screen.findByLabelText(en.editorAriaLabel)
+    const shortcut = { key: 's', metaKey: true }
+    expect(fireEvent.keyDown(editor, shortcut)).toBe(false)
+    fireEvent.change(editor, { target: { value: 'updated' } })
+    expect(fireEvent.keyDown(editor, { ...shortcut, altKey: true })).toBe(true)
+    expect(fireEvent.keyDown(editor, { ...shortcut, repeat: true })).toBe(false)
+    expect(fireEvent.keyDown(editor, shortcut)).toBe(false)
+    await waitFor(() => { expect(screen.getByTestId('document-version-badge').textContent).toBe('v2') })
+    expect(save).toHaveBeenCalledOnce()
+    expect(save).toHaveBeenCalledWith(expect.anything(), 'updated', { expectedVersion: 1, author: 'person' })
+  })
 
   /** Silence and capture the diagnostics React and the boundary print for an intended crash. */
   function captureConsoleErrors() {

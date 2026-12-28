@@ -62,9 +62,9 @@ CHN 计划通过 `CanvasService.insertPlan` 应用。Host 检查画布或项目�
 
 `preview` 只返回节点数、最近三张图片的 ID 与最多 60 个布局位置。复制在同一事务中持久化独立快照和媒体引用，保留项目与文档引用，不继承主会话、历史和执行状态。
 
-工作区沿用底座登记的规范目录，迁移 v8 在本机 `canvas_workspaces` 保存目录、上次显示名和稳定的 UUIDv7 `project_id`。注销工作区保留映射。第一次查询归属时，在同一事务内迁移旧画布、素材、作品与文档。事务提交后，已加载的画布房间应用同一份 Yjs 增量，更新序号并通知订阅者。迁移回滚时房间保持原状。详见 [AST](../../../docs/modules/AST.md)。
+工作区沿用底座登记的规范目录，迁移 v8 在本机 `canvas_workspaces` 保存目录、上次显示名和稳定的 UUIDv7 `project_id`。v12 增加底座登记 ID。重新指定前先保存原目录的登记 ID，拒绝占用其他项目的路径。查询时优先按登记 ID 更新路径，重启后也能继续同步。注销工作区保留映射。第一次查询归属时，在同一事务内迁移旧画布、素材、作品与文档。事务提交后，已加载的画布房间应用同一份 Yjs 增量，更新序号并通知订阅者。迁移回滚时房间保持原状。详见 [AST](../../../docs/modules/AST.md)。
 
-迁移 v9 增加 `keep_here`。`keepWorkspace(projectId)` 记录用户同意在该工作区做多部片子，`workspaces()` 以 `keepHere` 返回。改名和重新登记同一目录后保留。
+迁移 v11 增加 `keep_here`。`keepWorkspace(projectId)` 记录用户同意在该工作区做多部片子，`workspaces()` 以 `keepHere` 返回。改名和重新登记同一目录后保留。
 
 资产键冲突时，画布文字、提示词和文档版本按编译器共用的 `extractReferences` 返回的原文区间改写。`@char_1` 和 `@char_char_1` 指向同一资产时一起换为新键，其余文字保留原样。
 

@@ -19,16 +19,27 @@ export function syncWorkspaces(database: HuaDb, registrations: readonly Registra
   const updates: { id: CanvasId; seq: number; update: Uint8Array; timestamp: number }[] = []
   const saved = database.read(db => db.all('SELECT * FROM canvas_workspaces ORDER BY rowid'))
   const projects = new Map<string, CanvasWorkspace>()
+  const registered = new Map<string, string>()
   for (const row of saved) {
     const path = String(row.path)
+    if (typeof row.workspace_id === 'string') registered.set(row.workspace_id, path)
     projects.set(path, { path, projectId: ProjectIdSchema.parse(row.project_id), title: String(row.title), sessionIds: [], ...(row.keep_here === 1 && { keepHere: true }) })
   }
   const current = registrations.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt))
-  const changed: CanvasWorkspace[] = []
+  // 先按登记 ID 恢复移动，再允许新登记复用已腾出的旧路径。
+  for (const { id, path } of current) {
+    const previous = registered.get(id)
+    if (!previous || previous === path) continue
+    const item = projects.get(previous)
+    if (!item || projects.has(path)) throw new Error('工作区目录已关联其他创作数据')
+    projects.delete(previous)
+    projects.set(path, { ...item, path })
+  }
+  const changed: (CanvasWorkspace & { workspaceId: Registration['id'] })[] = []
   for (const { path, id, title, sessionIds } of current) {
     const prior = projects.get(path)
     const item = { ...prior, path, workspaceId: id, projectId: prior?.projectId ?? newProjectId(), title, sessionIds }
-    if (prior?.title !== title) changed.push(item)
+    if (prior?.title !== title || registered.get(id) !== path) changed.push(item)
     projects.set(path, item)
   }
   const items = [...projects.values()]
@@ -37,8 +48,12 @@ export function syncWorkspaces(database: HuaDb, registrations: readonly Registra
   if (changed.length || database.read(db => db.get('SELECT 1 FROM canvases WHERE project_id IS NULL LIMIT 1'))) {
     database.transaction(db => {
       for (const item of changed) {
-        db.run(`INSERT INTO canvas_workspaces(project_id,path,title) VALUES (?,?,?)
-          ON CONFLICT(path) DO UPDATE SET title=excluded.title`, [item.projectId, item.path, item.title])
+        db.run(`UPDATE canvas_workspaces SET path=? WHERE workspace_id=?`, [item.path, item.workspaceId])
+      }
+      for (const item of changed) {
+        db.run(`INSERT INTO canvas_workspaces(project_id,path,title,workspace_id) VALUES (?,?,?,?)
+          ON CONFLICT(project_id) DO UPDATE SET title=excluded.title, workspace_id=excluded.workspace_id`,
+          [item.projectId, item.path, item.title, item.workspaceId])
       }
       const legacy = db.all('SELECT id,session_id FROM canvases WHERE project_id IS NULL ORDER BY created_at,id')
       if (!legacy.length) return

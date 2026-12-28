@@ -92,6 +92,13 @@ export class ClientWorkspaceModel implements WorkspaceFollowSink {
     this.snapshotCache = this.buildSnapshot()
   }
 
+  /** Check current availability without replacing the followed rows.
+   * @returns Missing registrations or the Host failure.
+   */
+  missingDirectories(): Promise<RemoteResult<WorkspaceId[]>> {
+    return this.remote.missingDirectories()
+  }
+
   /**
    * Create or resolve a Workspace and merge the unary result immediately.
    * @param input - existing absolute path to adopt.

@@ -3,8 +3,19 @@
  * @module @deepseek-ai/dsh-workspace/src/paths
  */
 
-import { realpath } from 'node:fs/promises'
+import { realpath, stat } from 'node:fs/promises'
 import { posix, win32 } from 'node:path'
+
+/**
+ * Read the directory identity without writing a marker into the user's folder.
+ * @param path - Directory to inspect.
+ * @returns A rename-stable key, or undefined on filesystems without file ids.
+ */
+export async function directoryKey(path: string): Promise<string | undefined> {
+  const info = await stat(path, { bigint: true })
+  if (!info.isDirectory()) throw new Error('Workspace path must name a directory')
+  return info.ino === 0n ? undefined : [info.dev, info.ino, info.birthtimeNs].join(':')
+}
 
 /**
  * Check whether a path names one fixed Host location without process cwd or

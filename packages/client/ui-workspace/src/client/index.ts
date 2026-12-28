@@ -84,6 +84,12 @@ export interface ArchiveNotice {
 declare module '@deepseek-ai/cordis' {
   interface Events {
     /**
+     * Return true when another view owns this blank and Workspace navigation must skip it.
+     * @param sessionId - blank Session considered for reuse or startup restoration.
+     * @mode bail
+     */
+    'workspace/blank-reserved'(sessionId: SessionId): true | undefined
+    /**
      * Replace the archive notice with a localized follow-up description.
      * @param sessionId - Session whose archive has succeeded.
      * @param next - fallback to the remaining notice providers.
@@ -417,6 +423,7 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
   })
   const pickerInjected = (directoryFlow: HostObservable<boolean>) => (): WorkspacePickerInjected => ({
     createWorkspace: input => workspaces.create(input),
+    missingDirectories: () => workspaces.missingDirectories(),
     hooks: { directoryFlow },
   })
   // Each registration declares its owned children in the same call; slot

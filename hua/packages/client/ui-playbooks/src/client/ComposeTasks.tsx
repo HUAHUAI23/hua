@@ -64,8 +64,10 @@ function Preview({ task, actions, owner, t }: Props & { task: ComposeProgress })
     {missing && <span role="alert">{t('composeMissing')}</span>}
     <div className={css.row}>
       <strong>{t('composePreview')}</strong>
-      <button type="button" className={styles.secondaryButton} disabled={saveState === 'saving'}
-        onClick={() => { void save() }}>{t(saveState === 'saving' ? 'composeSaving' : 'composeSave')}</button>
+      {'dshDesktop' in globalThis
+        ? <button type="button" className={styles.secondaryButton} disabled={saveState === 'saving'}
+            onClick={() => { void save() }}>{t(saveState === 'saving' ? 'composeSaving' : 'composeSave')}</button>
+        : <a className={styles.secondaryButton} href={task.previewUrl} download="video.mp4">{t('composeDownload')}</a>}
       {saveState === 'failed' && <span role="alert">{t('composeSaveFailed')}</span>}
       {saveState === 'saved' && <span role="status">{t('composeSaved')}</span>}
     </div>
