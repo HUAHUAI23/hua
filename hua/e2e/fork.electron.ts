@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, type Page } from 'playwright/test'
 import { withApp } from './fixtures.ts'
-import { useChinese } from './helpers/creation.ts'
+import { openFirstSession, useChinese } from './helpers/creation.ts'
 import { collectInvocations, createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
 import { THREE_SHOT_VIDEO_MODEL_KEY } from './fixtures/three-shot-video-chain.ts'
 
@@ -21,11 +21,10 @@ const button = (page: Page, name: string) => page.getByRole('button', { name, ex
 
 async function startSession(page: Page) {
   await useChinese(page)
-  await button(page, '新建会话').last().click()
-  await expect(selected(page)).toBeVisible()
+  const { input } = await openFirstSession(page)
   await expect(button(page, '选择模型，当前 mock-model')).toHaveAttribute('aria-busy', 'false')
   await expect(page.getByRole('button', { name: /^访问模式/ })).toBeEnabled()
-  await expect(page.locator('[data-ordinary=true] [data-composer-input]')).toBeFocused()
+  await expect(input).toBeFocused()
 }
 
 async function send(page: Page, prompt: string) {

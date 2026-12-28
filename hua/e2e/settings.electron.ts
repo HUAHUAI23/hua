@@ -1,6 +1,7 @@
 /** 设置分区与返回路径在完整桌面应用中的验收。 */
 import { expect, test } from 'playwright/test'
 import { withApp } from './fixtures.ts'
+import { openFirstSession } from './helpers/creation.ts'
 
 test('macOS 设置导航在亮暗主题下延伸到窗口顶部，返回按钮避开系统按钮', async () => {
   await withApp(async ({ page, resizeWindow }) => {
@@ -82,8 +83,7 @@ test('设置按用途分组，切换主题和模型分类后返回原会话', as
     await shot('narrow')
     await button('返回').click()
     await expect(settings).toHaveCount(0)
-    await page.getByRole('button', { name: '新建会话', exact: true }).last().click()
-    const draft = page.locator('[data-composer-input][contenteditable="true"]')
+    const { input: draft } = await openFirstSession(page)
     await draft.fill('保留这份草稿')
     await page.getByRole('button', { name: '设置', exact: true }).click()
     await button('用量').click()

@@ -4,7 +4,7 @@ import { existsSync, globSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { expect, test } from 'playwright/test'
-import { captureThemes, cutShots, dropVideo, expectShotSequence, useChinese } from './helpers/creation.ts'
+import { captureThemes, cutShots, dropVideo, expectShotSequence, openFirstSession, useChinese } from './helpers/creation.ts'
 import { expectDecoded, seekToMiddle } from './helpers/media.ts'
 import { withApp } from './fixtures.ts'
 import { collectInvocations, createScriptedLlmServer, resolveGenerationOutcome, type ScriptedLlmReply, type ScriptedToolCall } from './fixtures/three-shot-llm.ts'
@@ -436,12 +436,11 @@ test('普通新会话生图、修改并生成视频，全程保留对话页面',
   await withApp(async app => {
     const { page, providerReplay } = app
     await app.resizeWindow(1440, 900)
-    const input = page.locator('[data-composer-input][contenteditable="true"]')
     await expect(page.getByRole('treeitem').first()).toBeVisible()
     const settings = page.getByRole('dialog')
     const button = (name: string) => page.getByRole('button', { name, exact: true })
     await useChinese(page)
-    await button('新建会话').last().click()
+    const { input } = await openFirstSession(page)
     const surface = page.locator('[data-canvas-surface="true"]')
     for (const [prompt, count, reply] of [[draw, 1, imageDone], [edit, 2, videoDone]] as const) {
       await input.fill(prompt)
@@ -566,7 +565,7 @@ test('普通对话连续生图，重启后从结果回到画布，助手接着�
     await app.resizeWindow(1440, 900)
     const { page } = app
     await useChinese(page)
-    await page.getByRole('button', { name: '新建会话', exact: true }).last().click()
+    await openFirstSession(page)
     const composer = () => app.page.locator('[data-composer-input][contenteditable=true]')
     const cards = () => app.page.locator('[data-card-kind="image"]')
     const action = (name: string) => cards().last().getByRole('button', { name, exact: true })
