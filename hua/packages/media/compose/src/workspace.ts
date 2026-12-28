@@ -2,7 +2,7 @@
 import { lstat, mkdir, readdir, rm, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { ProjectIdSchema } from '@hua/contracts'
+import { parseLocalTaskScope } from '@hua/gen-tasks'
 import { withFfmpegLease } from '@hua/ffmpeg'
 import type { Context } from '@deepseek-ai/cordis'
 import type { LocalTaskExecution } from '@hua/gen-tasks'
@@ -86,7 +86,7 @@ export async function recoverWorkspaces(ctx: Context, root: string, config: Comp
     const taskId = id.data
     const row = ctx.huaDb.read(db => db.get('SELECT project_id FROM compose_jobs WHERE task_id=?', [taskId]))
     if (!row) continue
-    const { generation, status } = ctx.localTasks.get(ProjectIdSchema.parse(row.project_id), taskId)
+    const { generation, status } = ctx.localTasks.get(parseLocalTaskScope(row.project_id), taskId)
     if (status === 'queued' || generation < 1) continue
     const attempt = { taskId, generation }
     try {

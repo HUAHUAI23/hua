@@ -5,7 +5,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { createComposeResultSettlement, providePersistentCompose, type ComposeTaskId, type EditList } from '@hua/compose'
 import { openTestDatabase } from '@hua/db'
 import { createPersistentLocalTasks, LOCAL_TASK_MIGRATIONS, type LocalTaskOutcome } from '@hua/gen-tasks'
-import { newMediaObjectId, uuidv7 } from '@hua/ids'
+import { newCanvasId, newMediaObjectId, uuidv7 } from '@hua/ids'
 import { Config, MEDIA_MIGRATIONS } from '@hua/media-store'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { Store } from '../../media-store/src/store.ts'
@@ -25,7 +25,7 @@ function setup(onSettled?: () => void) {
   database.registerBackupTable({ table: 'media_objects', entityType: 'media_object' })
   const primary = project()
   const other = project()
-  const projects = new Map([primary, other].map(item => [item.projectId, item]))
+  const projects = new Map<string, typeof primary>([primary, other].map(item => [item.projectId, item]))
   database.transaction(db => {
     for (const { video, audio } of projects.values()) {
       for (const [id, mime] of [[video, 'video/mp4'], [audio, 'audio/wav']] as const) {
@@ -217,4 +217,20 @@ it('合成任务持有输入期间，MED 只把素材访问权授予任务所属
   start(taskId)
   await finish(taskId, 'succeeded')
   expect(ctx.mediaStore.projectAccess(projectId, video)).toBe(false)
+})
+
+it('项目与独立画布分别保存同一提交键的任务，跨画布不可读写', async () => {
+  const { compose, projects, projectId, edl } = setup()
+  const scope = `canvas:${newCanvasId()}` as const
+  const other = `canvas:${newCanvasId()}` as const
+  projects.set(scope, projects.get(projectId)!)
+  const key = uuidv7()
+  const first = await compose.create(projectId, edl, person, key)
+  const next = await compose.create(scope, edl, person, key)
+  expect(first.taskId).not.toBe(next.taskId)
+  expect(compose.list(scope, 10)).toEqual([next])
+  expect(compose.list(projectId, 10)).toEqual([first])
+  expect(compose.list(other, 10)).toEqual([])
+  await expect(compose.cancel(other, next.taskId)).rejects.toMatchObject({ code: 'HUA_COMPOSE_NOT_FOUND' })
+  expect((await compose.cancel(scope, next.taskId)).status).toBe('cancelled')
 })

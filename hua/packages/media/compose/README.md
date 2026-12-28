@@ -45,3 +45,5 @@ Host 将同一份 `ComposeRenderOptions` 传给 `providePersistentCompose` 和 `
 ComposeController.watch 在订阅时读取项目最近 20 条任务，按 TSK 已提交的更新、结算与恢复事件刷新。取消请求交给 TSK，断开订阅仅释放监听。
 
 成片导出从选定目标后的写入到临时文件清理结束阻止更新重启。
+
+本地队列与合成表共用归属键。项目沿用原 UUID，独立画布使用 `canvas:<画布 UUID>`，不向 MED 注册为项目。独立画布预检与开工时都按 Host 快照检查上传、生成版本及输入槽的媒体引用。提交键、任务查询、取消、恢复和会话回执使用同一归属键。

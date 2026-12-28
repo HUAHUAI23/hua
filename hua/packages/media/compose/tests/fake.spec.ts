@@ -10,7 +10,7 @@ const person = { author: 'person' } as const
 function setup() {
   const primary = project()
   const other = project()
-  const projects = new Map([primary, other].map(item => [item.projectId, item]))
+  const projects = new Map<string, typeof primary>([primary, other].map(item => [item.projectId, item]))
   const fake = createFakeCompose({
     media(projectId, id) {
       const assets = projects.get(projectId)

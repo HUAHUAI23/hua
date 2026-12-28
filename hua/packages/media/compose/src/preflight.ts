@@ -1,10 +1,11 @@
 /** CMP-2c 的 Host 预检、配方空间估算和能力检查。 */
+import type { LocalTaskScope } from '@hua/gen-tasks'
 import type { Ffmpeg } from '@hua/ffmpeg'
 import { checkComposeCapabilities } from '@hua/ffmpeg'
 import { z } from 'zod'
 import { ComposeError, type ComposeErrorCode } from './contract.ts'
 import { EditListSchema, timelineDurationMs, type EditList } from './edl.ts'
-import type { MediaObjectId, ProjectId } from '@hua/ids'
+import type { MediaObjectId } from '@hua/ids'
 
 /** Host 可调的合成预检限额与配方码率。 */
 export const ComposeConfigSchema = z.strictObject({
@@ -44,12 +45,12 @@ export interface ComposeSpaceEstimate {
 
 /** 预检所需的 Host 能力和资源读取器。 */
 export interface ComposePreflightOptions {
-  readonly media: (projectId: ProjectId, mediaId: MediaObjectId) => ComposeMediaInfo | undefined
+  readonly media: (projectId: LocalTaskScope, mediaId: MediaObjectId) => ComposeMediaInfo | undefined
   readonly config?: Partial<ComposeConfig>
   readonly ffmpeg?: Ffmpeg
   readonly availableBytes?: AvailableBytes
   /** 测试或 Host 可提供自定义配方估算。 */
-  readonly estimateBytes?: (projectId: ProjectId, edl: EditList, durationMs: number) => number
+  readonly estimateBytes?: (projectId: LocalTaskScope, edl: EditList, durationMs: number) => number
   readonly signal?: AbortSignal
 }
 
@@ -102,11 +103,11 @@ async function readAvailableBytes(value: AvailableBytes | undefined): Promise<nu
 /**
  * 校验 EDL、项目素材、Host 限额、编码能力和峰值空间。
  * @param options - Host 的素材、配置和能力读取器。
- * @param projectId - 当前项目。
+ * @param projectId - 当前项目或独立画布。
  * @param edl - 外部或持久化的 EDL v1。
  * @returns 成片时长与峰值空间估算。
  */
-export async function preflightCompose(options: ComposePreflightOptions, projectId: ProjectId, edl: EditList): Promise<{ durationMs: number; requiredBytes: number; space: ComposeSpaceEstimate }> {
+export async function preflightCompose(options: ComposePreflightOptions, projectId: LocalTaskScope, edl: EditList): Promise<{ durationMs: number; requiredBytes: number; space: ComposeSpaceEstimate }> {
   const parsed = EditListSchema.safeParse(edl)
   if (!parsed.success) {
     const index = parsed.error.issues.find(issue => typeof issue.path[1] === 'number')?.path[1]

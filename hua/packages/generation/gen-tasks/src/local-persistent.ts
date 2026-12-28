@@ -5,11 +5,11 @@ import type { JobId, JobOutcome, JobSpec } from '@deepseek-ai/dsh-jobs'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { TaskInitiator } from '@hua/contracts'
-import { MediaObjectIdSchema, ProjectIdSchema, TaskInitiatorSchema } from '@hua/contracts'
+import { MediaObjectIdSchema, TaskInitiatorSchema } from '@hua/contracts'
 import { HuaDbError, type HuaDb, type SqliteSession } from '@hua/db'
-import { isUuidV7, uuidv7, type ProjectId } from '@hua/ids'
+import { isUuidV7, uuidv7 } from '@hua/ids'
 import {
-  LocalTaskError,
+  parseLocalTaskScope, type LocalTaskScope, LocalTaskError,
   type LocalTask,
   type LocalTaskExecution,
   type LocalTaskExecutor,
@@ -33,11 +33,11 @@ export interface PersistentLocalTaskOptions {
 /** Persistent local task service with test-visible claim and recovery controls. */
 export interface PersistentLocalTasks extends LocalTasks {
   /** Claim one queued task and advance its execution generation. */
-  claim(projectId: ProjectId, taskId: LocalTaskId): LocalTask
+  claim(projectId: LocalTaskScope, taskId: LocalTaskId): LocalTask
   /** Run a claimed task until its terminal transaction commits. */
-  run(projectId: ProjectId, taskId: LocalTaskId): Promise<LocalTask>
+  run(projectId: LocalTaskScope, taskId: LocalTaskId): Promise<LocalTask>
   /** Reconcile a task whose previous execution may have been interrupted. */
-  recover(projectId: ProjectId, taskId: LocalTaskId): void
+  recover(projectId: LocalTaskScope, taskId: LocalTaskId): void
   /** Release process-local execution and Job handles. */
   dispose(): void
 }
@@ -110,7 +110,7 @@ function taskFromRow(row: Record<string, unknown>): LocalTask {
   const taskIdValue = text(row.task_id)
   if (!isUuidV7(taskIdValue)) throw new LocalTaskError('HUA_TASK_INVALID_INPUT')
   const taskId = brandString<LocalTaskId>(taskIdValue)
-  const projectId = ProjectIdSchema.parse(text(row.project_id))
+  const projectId = parseLocalTaskScope(text(row.project_id))
   const initiator = TaskInitiatorSchema.parse(parseJson(row.initiator_json))
   const progress = parseProgress(parseJson(row.progress_json))
   const status = text(row.status)
@@ -155,7 +155,7 @@ function runSync(callback: () => unknown): void {
   }
 }
 
-function lookup(db: SqliteSession, projectId: ProjectId, taskId: LocalTaskId): LocalTask {
+function lookup(db: SqliteSession, projectId: LocalTaskScope, taskId: LocalTaskId): LocalTask {
   const row = db.get('SELECT * FROM local_tasks WHERE task_id=? AND project_id=?', [taskId, projectId])
   if (!row) throw new LocalTaskError('HUA_TASK_NOT_FOUND')
   return taskFromRow(row)
@@ -218,7 +218,7 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
     })
   }
 
-  function claim(projectId: ProjectId, taskId: LocalTaskId): LocalTask {
+  function claim(projectId: LocalTaskScope, taskId: LocalTaskId): LocalTask {
     if (disposed) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
     const { task, executor } = options.database.transaction(db => {
       const current = lookup(db, projectId, taskId)
@@ -237,7 +237,7 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
     return structuredClone(task)
   }
 
-  function progress(projectId: ProjectId, taskId: LocalTaskId, generation: number, controller: AbortController, value: LocalTaskProgress): void {
+  function progress(projectId: LocalTaskScope, taskId: LocalTaskId, generation: number, controller: AbortController, value: LocalTaskProgress): void {
     const current = active.get(taskId)
     if (!current || current.generation !== generation || current.controller !== controller || controller.signal.aborted) {
       throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
@@ -276,7 +276,7 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
     return candidate
   }
 
-  function settle(projectId: ProjectId, taskId: LocalTaskId, generation: number, controller: AbortController, result: LocalTaskOutcome): LocalTask {
+  function settle(projectId: LocalTaskScope, taskId: LocalTaskId, generation: number, controller: AbortController, result: LocalTaskOutcome): LocalTask {
     const current = active.get(taskId)
     if (!current || current.generation !== generation || current.controller !== controller) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
     active.delete(taskId)
@@ -290,7 +290,7 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
     return structuredClone(final)
   }
 
-  async function run(projectId: ProjectId, taskId: LocalTaskId): Promise<LocalTask> {
+  async function run(projectId: LocalTaskScope, taskId: LocalTaskId): Promise<LocalTask> {
     const claimed = claim(projectId, taskId)
     const current = active.get(taskId)
     if (!current) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
@@ -324,7 +324,7 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
     options.events.emit('hua/task/local-recovered', { ...eventFields(task), status: task.status, generation: task.generation })
   }
 
-  function recover(projectId: ProjectId, taskId: LocalTaskId): void {
+  function recover(projectId: LocalTaskScope, taskId: LocalTaskId): void {
     const previous = active.get(taskId)
     const { task, settled } = options.database.transaction(db => {
       const current = lookup(db, projectId, taskId)
@@ -338,7 +338,7 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
     emitRecovered(task)
   }
 
-  function cancel(projectId: ProjectId, taskId: LocalTaskId): LocalTask {
+  function cancel(projectId: LocalTaskScope, taskId: LocalTaskId): LocalTask {
     const { task: result, transitioned } = options.database.transaction(db => {
       const task = lookup(db, projectId, taskId)
       if (!isActive(task) || task.cancelRequested) return { task, transitioned: false }
@@ -358,7 +358,7 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
     return structuredClone(result)
   }
 
-  function attachJob(projectId: ProjectId, taskId: LocalTaskId, owner: SessionId): JobId {
+  function attachJob(projectId: LocalTaskScope, taskId: LocalTaskId, owner: SessionId): JobId {
     if (disposed) throw new LocalTaskError('HUA_TASK_STATE_CONFLICT')
     const task = options.database.read(db => lookup(db, projectId, taskId))
     if (task.initiator.author !== 'agent' || task.initiator.sessionId !== owner) throw new LocalTaskError('HUA_TASK_OWNER_MISMATCH')
@@ -483,7 +483,7 @@ export function createPersistentLocalTasks(options: PersistentLocalTaskOptions):
         const row = db.get('SELECT project_id, initiator_json FROM local_tasks WHERE task_id=?', [taskId])
         if (!row) return
         const initiator = TaskInitiatorSchema.parse(parseJson(row.initiator_json))
-        if (initiator.author === 'agent' && initiator.sessionId === sessionId) return ProjectIdSchema.parse(row.project_id)
+        if (initiator.author === 'agent' && initiator.sessionId === sessionId) return parseLocalTaskScope(row.project_id)
       })
     },
     get(projectId, taskId) { return options.database.read(db => structuredClone(lookup(db, projectId, taskId))) },

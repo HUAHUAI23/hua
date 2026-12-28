@@ -2,6 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { CanvasIdSchema, ProjectIdSchema } from '@hua/contracts'
+import type { LocalTaskScope } from '@hua/gen-tasks'
 import type { CanvasId, ProjectId } from '@hua/ids'
 import { z } from 'zod'
 import { exportMovie } from './export.ts'
@@ -81,7 +82,7 @@ export class ComposeController extends TypertRemoteService {
   }
 
   /**
-   * @param target - 当前项目。
+   * @param target - 当前项目或独立画布。
    * @returns 请求后的状态，运行中需等待终态事件。
    */
   @Remote
@@ -91,7 +92,7 @@ export class ComposeController extends TypertRemoteService {
   }
 
   /**
-   * @param target - 当前项目。
+   * @param target - 当前项目或独立画布。
    * @param signal - 取消订阅或断开连接时释放监听。
    * @returns 每次订阅先补读，再按已提交事件合并刷新最近任务。
    */
@@ -102,7 +103,7 @@ export class ComposeController extends TypertRemoteService {
     let dirty = true
     let wake: (() => void) | undefined
     const notify = () => { wake?.() }
-    const refresh = (event: { projectId: ProjectId; kind: string }) => {
+    const refresh = (event: { projectId: LocalTaskScope; kind: string }) => {
       if (event.projectId !== id || event.kind !== 'compose') return
       dirty = true
       notify()
