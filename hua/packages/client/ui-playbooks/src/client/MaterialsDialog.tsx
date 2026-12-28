@@ -120,13 +120,18 @@ function stageLabel(title: string, t: TranslateFn) {
   return title
 }
 
-function episodeState(progress: StageProgress, episode: number): 'stepDone' | 'stepReady' | 'episodeInProgress' | undefined {
-  if (progress.completed === progress.total) return 'stepDone'
-  if (progress.locked) return 'stepReady'
-  const steps = progress.steps.filter(step => step.position.episode === episode)
+type EpisodeTarget = { state: 'stepDone' | 'stepReady' | 'episodeInProgress'; position: Position }
+
+function episodeTarget(progress: StageProgress, last: Position): EpisodeTarget | undefined {
+  if (progress.completed === progress.total) return { state: 'stepDone', position: last }
+  if (progress.locked) return { state: 'stepReady', position: last }
+  const steps = progress.steps.filter(step => step.position.episode === last.episode)
   if (!steps.length) return undefined
-  if (steps.every(step => step.state === 'done')) return 'stepDone'
-  return steps.some(step => step.state !== 'waiting' && step.state !== 'ready') ? 'episodeInProgress' : 'stepReady'
+  if (steps.every(step => step.state === 'done')) return { state: 'stepDone', position: last }
+  const draft = steps.findLast(step => step.state !== 'waiting' && step.state !== 'ready')
+  if (!draft) return { state: 'stepReady', position: last }
+  const next = steps.find(step => step.state !== 'done' && step.state !== 'waiting')
+  return { state: 'episodeInProgress', position: next?.position ?? draft.position }
 }
 
 function EpisodeRow({ item, stages, view, actions, navigate, t, onClose }: Pick<MaterialsProps, 'view' | 'actions' | 'navigate' | 't' | 'onClose'> & {
@@ -150,14 +155,14 @@ function EpisodeRow({ item, stages, view, actions, navigate, t, onClose }: Pick<
   const active = view.activeRun?.position
   const targets = stages.map(({ stage, stepId }) => {
     const label = stageLabel(stage.title, t)
+    const last = { stageId: stage.id, stepId, episode }
     if (active?.episode === episode && active.stageId === stage.id) {
-      return { position: active, state: 'episodeInProgress' as const, label }
+      return { last, label, target: { position: active, state: 'episodeInProgress' as const } }
     }
-    const position = { stageId: stage.id, stepId, episode }
     const progress = view.stages.find(entry => entry.stageId === stage.id)
-    return { position, state: progress && episodeState(progress, episode), label }
+    return { last, label, target: progress && episodeTarget(progress, last) }
   })
-  const missing = targets.find(target => !target.state)?.position
+  const missing = targets.find(item => !item.target)?.last
   const query = useQuery({
     queryKey: [...playbooksKeys.script(view.id, 'episodeProgress'), view.revision, episode],
     enabled: visible && !!missing,
@@ -170,12 +175,13 @@ function EpisodeRow({ item, stages, view, actions, navigate, t, onClose }: Pick<
       {current && <span>{t('episodeCurrent')}</span>}
     </div>
     <div className={styles.episodeActions}>
-      {targets.map(({ position, label, state }) => {
-        const progress = query.data?.find(entry => entry.stageId === position.stageId)
-        const status = state ?? (progress && episodeState(progress, episode))
+      {targets.map(({ last, label, target }) => {
+        const progress = query.data?.find(entry => entry.stageId === last.stageId)
+        const resolved = target ?? (progress && episodeTarget(progress, last))
+        const status = resolved?.state
         const text = t(status ?? (query.isError ? 'detailError' : 'detailLoading'))
-        return <button type="button" key={position.stageId} aria-label={`${name} · ${label} · ${text}`}
-          onClick={() => { navigate(position, status !== 'stepReady'); onClose() }}>
+        return <button type="button" key={last.stageId} aria-label={`${name} · ${label} · ${text}`}
+          onClick={() => { navigate(resolved?.position ?? last, status !== 'stepReady'); onClose() }}>
           {label}<span data-status={status}>{text}</span>
         </button>
       })}

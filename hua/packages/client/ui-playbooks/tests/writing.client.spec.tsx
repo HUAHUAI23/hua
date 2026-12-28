@@ -970,25 +970,63 @@ describe('位置与资料', () => {
     await waitFor(() => { expect(editor().value).toBe('稿件 2') })
   })
 
-  it('从分集结构点击进行中，直接展开非末步的待确认稿', async () => {
+  function setupThreeStepEpisode() {
     const stage = SAMPLE_METHOD_DEF.stages[0]!
     const last = stage.steps[0]!
     const first = { ...last, id: at.outline.stepId, title: '前一步' }
-    const { open, playbooks, work, settle } = setup({ method: {
+    const middle = { ...last, id: at.cast.stepId, title: '中间步' }
+    return setup({ method: {
       ...SAMPLE_METHOD_DEF,
       stages: [{
         ...stage, episodic: { ...stage.episodic!, resumeStep: first.id },
-        steps: [first, { ...last, context: [{ kind: 'step', stageId: stage.id, stepId: first.id }] }],
+        steps: [
+          first,
+          { ...middle, context: [{ kind: 'step', stageId: stage.id, stepId: first.id }] },
+          { ...last, context: [{ kind: 'step', stageId: stage.id, stepId: middle.id }] },
+        ],
       }],
     } })
+  }
+
+  it('从分集结构点击进行中，直接展开非末步的待确认稿', async () => {
+    const { open, playbooks, work, settle } = setupThreeStepEpisode()
     await open()
     fireEvent.click(primary())
-    await waitFor(() => { expect(playbooks.read(work.id).activeRun?.position.stepId).toBe(first.id) })
+    await waitFor(() => { expect(playbooks.read(work.id).activeRun?.position.stepId).toBe(at.outline.stepId) })
     await settle(work.id)
     await waitFor(() => { expect(editor().value).toBe('稿件 1') })
     fireEvent.click(button(zh.manuscriptClose))
     expect(screen.queryByTestId('editor')).toBeNull()
     await selectEpisode(/标题 1 · Episode Drafting · 进行中/)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+  })
+
+  it.each([1, 2])('放弃中间步候选稿后，从第 %i 集点击第 1 集的进行中，直接选中中间步且不启动写作', async episode => {
+    const { open, playbooks, work, settle, actions } = setupThreeStepEpisode()
+    await open()
+    fireEvent.click(primary())
+    await waitFor(() => { expect(playbooks.read(work.id).activeRun).toBeTruthy() })
+    await settle(work.id)
+    fireEvent.click(await screen.findByRole('button', { name: '确认并继续：中间步' }))
+    await waitFor(() => { expect(playbooks.read(work.id).activeRun?.position.stepId).toBe(at.cast.stepId) })
+    await settle(work.id)
+    await waitFor(() => { expect(editor().value).toBe('稿件 2') })
+    fireEvent.click(button(zh.discardCandidate))
+    await waitFor(() => { expect(steps().map(item => item.dataset.status)).toEqual(['done', 'ready', 'waiting']) })
+    expect(playbooks.read(work.id).activeRun).toBeNull()
+    expect(steps()[2]!.disabled).toBe(true)
+    const run = vi.spyOn(actions, 'run')
+    if (episode === 2) {
+      await selectEpisode(/标题 2 · Episode Drafting · 未开始/)
+      await waitFor(() => { expect(steps()[2]!.getAttribute('aria-current')).toBe('step') })
+      expect(screen.getByTestId('writing-episode').dataset.value).toBe('2')
+    }
+    await selectEpisode(/标题 1 · Episode Drafting · 进行中/)
+    await waitFor(() => { expect(steps()[1]!.getAttribute('aria-current')).toBe('step') })
+    await waitFor(() => { expect(primary()).toMatchObject({ textContent: '开始写作：中间步', disabled: false }) })
+    expect(screen.getByTestId('writing-episode').dataset.value).toBe('1')
+    expect(run).not.toHaveBeenCalled()
+    fireEvent.click(steps()[0]!)
     await waitFor(() => { expect(editor().value).toBe('稿件 1') })
   })
 
