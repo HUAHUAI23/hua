@@ -157,9 +157,8 @@ describe('group-layout pure helpers', () => {
     // Mixed parents are rejected.
     expect(canGroupSelection([cardA, cardBInOuter], 'flow_group', getNode)).toBe(false)
 
-    // flow_group inside node_group is allowed; node_group inside node_group is rejected.
     expect(canGroupSelection([cardAInOuter, cardBInOuter], 'flow_group', getNode)).toBe(true)
-    expect(canGroupSelection([cardAInOuter, cardBInOuter], 'node_group', getNode)).toBe(false)
+    expect(canGroupSelection([cardAInOuter, cardBInOuter], 'node_group', getNode)).toBe(true)
 
     // node_group may wrap a top-level flow_group, but flow_group may not wrap another flow_group or node_group.
     expect(canGroupSelection([cardFlowTop, cardA], 'node_group', getNode)).toBe(true)
@@ -185,7 +184,7 @@ describe('group-layout pure helpers', () => {
 
     const expanded = projectGroupedGraph(cards, edges, new Set())
     expect(expanded.nodes.map(node => node.id)).toEqual([outerId, flowId, childA, childB])
-    expect(expanded.nodes[0]?.zIndex).toBe(-20)
+    expect(expanded.nodes[0]?.zIndex).toBe(-30)
     expect(expanded.nodes[1]?.zIndex).toBe(-10)
     expect(expanded.nodes[2]?.zIndex).toBe(1)
 
@@ -1076,8 +1075,8 @@ it('expands selected visual groups without submitting a selected flow member twi
   const extra = makeCanvasNode(newNodeId(), 'video_generation', 'Preview', outer.id)
   const note = makeCanvasNode(newNodeId(), 'text', 'Note')
   const nodes = [outer, flow, shot, extra, note]
-  expect(selectionRunTargets(nodes, new Set([outer.id, note.id]))).toEqual([{ nodeId: shot.id }, { nodeId: extra.id }])
-  expect(selectionRunTargets(nodes, new Set(nodes.map(node => node.id)))).toEqual([{ groupId: flow.id }, { nodeId: extra.id }])
+  expect(selectionRunTargets(nodes, new Set([outer.id, note.id]))).toEqual([{ groupId: outer.id }])
+  expect(selectionRunTargets(nodes, new Set(nodes.map(node => node.id)))).toEqual([{ groupId: outer.id }])
   expect(selectionRunTargets(nodes, new Set([note.id]))).toEqual([])
 })
 

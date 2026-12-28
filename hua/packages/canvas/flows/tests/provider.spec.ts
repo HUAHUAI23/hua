@@ -47,7 +47,9 @@ async function setup(mediaView: NodeMediaView = { versions: [] }, kind: 'image' 
   }])
   ctx.provide('connections', { resolveSource: () => 'byok' })
   const capabilities = { outputKind: kind, maxInputImages: 4, supportsFirstFrame: true, supportsReferenceImages: true }
-  ctx.provide('generation', { spec: () => ({ kind, capabilities }) })
+  ctx.provide('generation', { spec: (key: string) => key === 'mock-video'
+    ? { kind: 'video', capabilities: { outputKind: 'video' } }
+    : { kind, capabilities } })
   const derive = vi.fn<(...args: Parameters<typeof ctx.mediaDerive.derive>) => Promise<{ bytes: Buffer }>>()
   ctx.provide('mediaDerive', { derive })
   const tasks = new Map<GenTaskId, GenTask>()
@@ -407,7 +409,7 @@ async function setupSection(scope: SceneScope) {
   const fixture = await setup({ versions: [] }, 'image', { groupConcurrency: 4 })
   const { ctx, canvasId, create, settle } = fixture
   const add = (title: string, nodeType: 'image_generation' | 'video_generation' = 'image_generation') => ({
-    op: 'add_node' as const, tempId: title, node: { nodeType, title, prompt: title, model },
+    op: 'add_node' as const, tempId: title, node: { nodeType, title, prompt: title, model: nodeType === 'video_generation' ? ModelKeySchema.parse('mock-video') : model },
   })
   const grouped = scope !== 'standalone'
   const pair = scope === 'two-member flow'
@@ -443,9 +445,9 @@ async function setupSection(scope: SceneScope) {
 }
 
 it.each(['standalone', 'single-member flow', 'two-member flow', 'manual group'] as const)(
-  'runs an asset section as one plan and waits for fresh upstream images on first run and rerun (%s)', async scope => {
+  'runs a legacy group including its videos as one plan and waits for fresh upstream images on first run and rerun (%s)', async scope => {
     const { ctx, finish, submitted, inputs, runSection } = await setupSection(scope)
-    const roots = [...(scope === 'two-member flow' ? ['Detail'] : []), 'Lead', 'Prop']
+    const roots = [...(scope === 'two-member flow' ? ['Detail'] : []), 'Lead', 'Prop', 'Clip'].toSorted()
     let count = 0
     // The second pass starts with an existing Lead image that the scene must not consume.
     for (let pass = 0; pass < 2; pass++) {
@@ -461,7 +463,6 @@ it.each(['standalone', 'single-member flow', 'two-member flow', 'manual group'] 
       count += roots.length + 1
       expect(submitted()).toHaveLength(count)
     }
-    expect(submitted()).not.toContain('Clip')
   },
 )
 
@@ -472,6 +473,7 @@ it('skips a scene in another group when its upstream asset fails, without stoppi
   expect(ctx.flows.nodeState(canvasId, id('Scene'))).toMatchObject({ runId: run.id, status: 'skipped', errorCode: 'HUA_FLOW_UPSTREAM_FAILED' })
   finish('Prop')
   finish('Detail')
+  finish('Clip')
   expect(submitted()).not.toContain('Scene')
   expect(ctx.flows.nodeState(canvasId, id('Prop'))).toMatchObject({ status: 'succeeded' })
   expect(ctx.flows.status(run.id).status).toBe('failed')

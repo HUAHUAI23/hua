@@ -85,7 +85,7 @@ export function start(ctx: Context, approved: Quote, exec: ToolExecution, downst
     if (accepted) return { run: accepted, jobId }
   } catch (error) {
     if (error instanceof FlowError && ['HUA_FLOW_TARGET_INVALID', 'HUA_FLOW_CYCLE_DETECTED'].includes(error.code)) {
-      throw new HarnessError('请用 canvas_read 检查流程组和环路。', error.code)
+      throw new HarnessError('请用 canvas_read 检查运行目标、组内生成节点和依赖环路。', error.code)
     }
     ctx.logger('hua-tool-flows').warn('无法确认流程提交状态', { canvasId, callId })
   }

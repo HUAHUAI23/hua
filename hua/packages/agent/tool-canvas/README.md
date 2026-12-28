@@ -14,14 +14,14 @@
 | `undo_edit` | `draft` | `undoAgentCall` | 用原始写入序号撤销当前会话的调用。 |
 | `redo_edit` | `draft` | `redoAgentCall` | 用同一原始序号恢复已撤销的调用。 |
 | `canvas_read` | `read` | —（`canvas.read`） | 没有操作画布时返回空节点和连线，省略画布 ID。分页读取当前画布节点与关联连线摘要，或按 `nodeIds` + `depth: "full"` 读取完整节点字段与关联连线。 |
-| `canvas_add_nodes` | `draft` | `add_node`（含可选 `ensure_section`、`insert_section_nodes`） | 批量新建 `text`、`image_generation`、`video_generation`、`local_upload`、`document_ref` 节点，可选指定初始 `frame` 或归入剧集托管分区 `section`。分区的 `scriptId` 和 `episode` 原样取自 `playbook_handoff` 的 `episodeId`。 |
+| `canvas_add_nodes` | `draft` | `add_node` | 批量新建 `text`、`image_generation`、`video_generation`、`local_upload`、`document_ref` 节点，可选指定初始 `frame`。 |
 | `canvas_update_node` | `draft` | `update_node`（跨槽位移动上游连线时同事务组合 `disconnect` + `connect`） | 修改单个已有节点的可编辑内容字段（标题、正文、提示词、模型、参数、媒体输入槽位、本地媒体或文档引用）。 |
 | `canvas_move_nodes` | `draft` | `move`（移动分组时含全部后代；清空普通组最后成员并 `detach` 时同事务 `ungroup`） | 批量修改任意类型节点的位置 `position`、非分组节点的尺寸 `size`，或将分组内节点移出分组（`detach: true`）。 |
 | `canvas_remove_nodes` | `draft` | `remove_node` | 批量删除普通节点及其关联连线（解组已独立拆分为 `canvas_ungroup`）。 |
 | `canvas_connect` | `draft` | `connect` | 批量建立节点连线（`media` 素材槽位、`continuation` 视频尾帧续接、`reference` 文本/文档引用），返回新建 `edgeId`。 |
 | `canvas_disconnect` | `draft` | `disconnect` | 按 `edgeIds` 批量断开已有连线，并同步清理目标节点的槽位引用条目。 |
-| `canvas_group` | `draft` | `group` | 将同一父级下的多个节点编为流程组（`flow_group`，默认，可交给 `flow_run`）或普通节点组（`node_group`），支持自定义组标题。 |
-| `canvas_ungroup` | `draft` | `ungroup` | 批量解散流程组或普通节点组，保留全部成员节点与连线（剧集托管分区不可解组）。 |
+| `canvas_group` | `draft` | `group` | 将同一父级下的多个节点编为流程组（`flow_group`，默认）或普通组（`node_group`），支持自定义组标题。两种组都能将 `groupId` 直接传给 `flow_run`，普通组包含嵌套的图片和视频生成节点。 |
+| `canvas_ungroup` | `draft` | `ungroup` | 批量解散流程组或普通节点组，保留全部成员节点与连线。 |
 | `canvas_select_output` | `draft` | `update_node`（`selectedOutput`） | 批量为生图或生视频节点选用指定的历史成功版本 `{ taskId, index }`，或传 `null` 恢复跟随最新成功版本。 |
 
 ## 2. 用户画布操作与 Agent 工具完整对照表
@@ -32,7 +32,6 @@
 |---|---|---|
 | 浏览节点概览、查看节点完整参数与连线 | `canvas_read` | `summary` 返回节点列表与关联连线（含 `edgeId`、`targetSlot`）；`full` 返回指定节点的完整 `data` 与 `frame`。 |
 | 新建文本、生图、生视频、本地媒体、文档引用节点 | `canvas_add_nodes` | 参数由 `@hua/contracts` 的 `NodeInitSchema` 与 `NodeFrameSchema` 动态推导；`mediaSlots` 只接受 `media_object`，上游节点在新建后用 `canvas_connect` 接入；已选模型时按 `ctx.generation.models` 登记的 `ModelSpec` 校验参数并返回修正指引。 |
-| 将新建节点归入某一集资产或镜头托管分区 | `canvas_add_nodes`（`section`） | 同一事务内自动执行 `ensure_section` + `add_node` + `insert_section_nodes`，一次撤销整体回退。 |
 | 编辑文本正文与标题 | `canvas_update_node` | Host 在 `Y.Text` 中原位写入，不覆盖其他节点或未传入字段。 |
 | 修改生图、生视频节点的标题、提示词、模型与参数 | `canvas_update_node` | 参数由 `NodePatchSchema` 动态推导；修改模型或参数时按目标节点登记的 `ModelSpec.paramsSchema` 校验；只改标题、提示词等其他字段时不校验已有配置。 |
 | 连接上游素材并设置用途（首帧、尾帧、参考、尾帧续接、引用） | `canvas_connect` | 与界面 #795 素材用途一致：生图用 `inputImages`；生视频首尾帧模式用 `firstFrame` / `lastFrame`，参考模式用 `referenceImages` / `referenceVideos` / `referenceAudios`；视频尾帧续接用 `kind: "continuation"`；文本/文档用 `kind: "reference"`。 |
@@ -40,14 +39,14 @@
 | 切换已有素材用途（如首帧 ↔ 尾帧 ↔ 参考图）或管理直接挂载的 `media_object` 槽位 | `canvas_disconnect` + `canvas_connect`，或 `canvas_update_node`（`mediaSlots`） | 既可先断开旧边再按新 `targetSlot` 连接，也可直接在 `canvas_update_node` 中提交目标 `mediaSlots`（工具在同一 `apply` 事务内自动对齐上游连线与槽位双射不变量；保留已连线素材时可省略条目 `id`）。 |
 | 替换本地上传节点的媒体对象或修改文档引用目标 | `canvas_update_node` | 通过 `local_upload.media` 或 `document_ref.documentId` 更新（需 `mediaStore` 已入库的 `mediaObjectId` 或已有 `documentId`）。 |
 | 拖动任意节点位置、拉伸调整节点大小、移出分组 | `canvas_move_nodes` | 支持全部节点类型的批量位移与 `detach: true` 移出分组。移动分组时，全部后代在同一次事务内平移相同距离；`moves` 中另行指定位置的后代按指定值放置，其成员跟随它。分组坐标以 `canvas_read` full 返回的显示位置为准。改尺寸只适用于非分组节点（传 `size: null` 恢复默认尺寸）；分组大小由成员决定，传 `size` 会被拒绝。 |
-| 将选中节点编为流程组或普通整理组、修改组标题 | `canvas_group`、`canvas_update_node` | `canvas_group` 创建 `flow_group` / `node_group`；组标题可通过 `canvas_group(title)` 或 `canvas_update_node` 修改。 |
-| 解散流程组或普通节点组（保留组内节点） | `canvas_ungroup` | 从 `canvas_remove_nodes` 独立拆出；剧集托管分区不可解组。 |
+| 将选中节点编为流程组或普通组、修改组标题 | `canvas_group`、`canvas_update_node` | `canvas_group` 创建 `flow_group` / `node_group`；组标题可通过 `canvas_group(title)` 或 `canvas_update_node` 修改。 |
+| 解散流程组或普通节点组（保留组内节点） | `canvas_ungroup` | 从 `canvas_remove_nodes` 独立拆出。 |
 | 切换分组模式（流程组 ↔ 普通节点组） | `canvas_ungroup` + `canvas_group` | 与界面 `changeGroupMode` 底层一致：解组后按目标 `kind` 重新编组。 |
 | 删除普通节点及其关联连线 | `canvas_remove_nodes` | 仅删除非分组节点；对分组调用会提示改用 `canvas_ungroup`。 |
 | 在历史生成结果中选用指定版本或恢复跟随最新版本 | `canvas_select_output` | 校验目标节点的 `mediaView.versions`，不存在时列出可选 `{ taskId, index }` 范围。 |
-| 运行单节点、流程组、重跑下游或取消生成任务 | `generate_image`、`generate_video`、`flow_run`、`cancel_task` | 由 `@hua/tool-generate` 与 `@hua/tool-flows` 负责，纳入估价与花费审批；`tool-canvas` 绝不触发生成。 |
+| 运行单节点、流程组或普通组、重跑下游或取消生成任务 | `generate_image`、`generate_video`、`flow_run`、`cancel_task` | 由 `@hua/tool-generate` 与 `@hua/tool-flows` 负责，纳入估价与花费审批；`tool-canvas` 绝不触发生成。 |
 | 键盘光标区间增量输入（`replace_text_range`） | **不开放** | 预留的基于客户端 `baseSeq` 与 UTF-16 光标偏移的实时输入协议（当前 `stageOperations` 未开放执行）；Agent 通过 `canvas_update_node` 直接更新文本或提示词。 |
-| 直接写入裸 `frame.parentId` | **不开放** | 分组与托管分区归属必须通过 `canvas_group`、`canvas_ungroup`、`canvas_move_nodes(detach: true)` 或 `canvas_add_nodes(section)` 维护，防止绕过分组嵌套约束。 |
+| 直接写入裸 `frame.parentId` | **不开放** | 分组归属必须通过 `canvas_group`、`canvas_ungroup` 或 `canvas_move_nodes(detach: true)` 维护，防止绕过分组嵌套约束。 |
 | 剪贴板复制 / 粘贴 / 创建副本（`copy_nodes` / `paste_nodes` / `duplicate_nodes`） | **不开放独立剪贴板** | 剪贴板是客户端连接态交互；Agent 可用 `canvas_read(depth: "full")` 读取源节点后调用 `canvas_add_nodes` 无状态批量创建副本。 |
 | 从本地磁盘选择文件上传（HTTP `CANVAS_UPLOAD_PATH`） | **不在本包开放** | 由 `@hua/tool-media` 的 `canvas_import_media` 导入会话允许目录内的文件；`tool-canvas` 仅引用媒体库中已入库的 `mediaObjectId`，不直接读取宿主磁盘路径。 |
 | 撤销 / 重做 | `undo_edit`、`redo_edit` | 按当前画布的 `seq` 核对写入来源、会话和可选的 `callId`。历史已清理或操作被覆盖时拒绝执行，不能访问用户的撤销栈。 |
@@ -63,7 +62,7 @@
   - 用户要求单点或局部新建、修改若干生图/生视频/文本/媒体/文档节点；
   - 调整已有镜头的提示词、切换模型与参数、选用某个历史输出版本；
   - 连接、断开或调整素材用途（首帧、尾帧、参考图/视频/音频、视频尾帧续接）；
-  - 调整节点布局尺寸、编组为 `flow_group` 或拆开分组。
+  - 调整节点布局尺寸、编为流程组或普通组，或拆开分组。
 
 ## 4. 契约推导、并发与回放
 
@@ -82,4 +81,4 @@ source hua/scripts/engineer-env.sh E1 >/dev/null && pnpm exec vitest run --maxWo
 
 `manage_canvas` 使用目录中的 ID 重命名、创建副本或删除。删除须取得用户确认并传入当前标题和 `confirmed: true`。
 
-`split_text_to_canvases` 从会话消息、已接收的文字附件、工作区文件或文字创作的原文与已采用文稿读取正文。附件按本会话中的唯一文件名、附件 ID 或媒体 ID 查找，可传 messageSeq 限定消息。桌面附件须有会话接收记录。省略 parts 可分页，翻页或确认时保留 messageSeq、digest。每段传标题、从 1 起的行号或唯一短片段，包含 start 所在位置，不含 end，省略 end 到文末。遗漏按 Unicode 字符计数，区间左闭右开。重复来源先列出最近一批仍存在的画布，用户确认后用返回的 batchId 更新或另建。更新按原顺序匹配，段数须相同。返回 copyOnly 时只能另建。用 `undo_edit` 单传 batchId 整批撤销，保留其它有效选择。已撤销的画布视为未选中，再写入前请用 `open_canvas` 或 `create_canvas` 选择目标。
+`split_text_to_canvases` 从会话消息、已接收的文字附件、工作区文件或文字创作的原文与已采用文稿读取正文。交接定稿传入作品 id、documentId 和 version，交付版本变化时停止。附件按本会话中的唯一文件名、附件 ID 或媒体 ID 查找，可传 messageSeq 限定消息。桌面附件须有会话接收记录。省略 parts 可分页，翻页或确认时保留 messageSeq、digest。每段传标题、从 1 起的行号或唯一短片段，包含 start 所在位置，不含 end，省略 end 到文末。遗漏按 Unicode 字符计数，区间左闭右开。重复来源先列出最近一批仍存在的画布，用户确认后用返回的 batchId 更新或另建。更新按原顺序匹配，段数须相同。返回 copyOnly 时只能另建。用 `undo_edit` 单传 batchId 整批撤销，保留其它有效选择。已撤销的画布视为未选中，再写入前请用 `open_canvas` 或 `create_canvas` 选择目标。

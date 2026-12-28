@@ -12,7 +12,7 @@ Host 提供 `ctx.playbooks` 后，插件在 Agent 会话中注册工作台工具
 
 用 `playbook_read` 的 `prompt` 视图传方法 ID 和步骤位置，按 offset 续读本步指导与运行时材料清单。修改内置方法时用 `playbook_publish` 提交完整个人版本并传 `purpose: "activate"`。仍有步骤引用的模块须先从步骤移除。
 
-`playbook_read` 的 `methods`、`scripts` 列表按 `next.before` 续页。指定 `id` 后，`method`、`episodes`、`materials`、`history` 和 `changes` 按 `next.offset` 续页，每页默认 2 条，最多 20 条。`history` 和 `changes` 续页时请传回原读取位置，每页回执均以顶层 `position` 记录本次焦点，变化条目中的位置只标识依据来源。`script` 返回当前或指定位置的动作、检查点和阻塞摘要。交接只返回有效 DOC 版本，过期时保留阻塞路径。分集交接成功时返回 `episodeId`，包含 `scriptId` 和永久集键 `episode`，用于画布分区。全剧交接时该字段为 `null`。`position.episode` 只用于工作台定位。卡片使用工具结果中的 `hua.playbook.v1`，不读取原文、方法指令或最新稿。展示元数据保留 Host 核验的作用域与来源画布 ID，供点击后定位，模型摘要省略这两个字段。
+`playbook_read` 的 `methods`、`scripts` 列表按 `next.before` 续页。指定 `id` 后，`method`、`episodes`、`materials`、`history` 和 `changes` 按 `next.offset` 续页，每页默认 2 条，最多 20 条。`history` 和 `changes` 续页时请传回原读取位置，每页回执均以顶层 `position` 记录本次焦点，变化条目中的位置只标识依据来源。`script` 返回当前或指定位置的动作、检查点和阻塞摘要。交接只返回有效 DOC 版本，过期时保留阻塞路径。分集交接成功时返回 `episodeId`，包含 `scriptId` 和永久集键 `episode`，用于标识作品中的分集。全剧交接时该字段为 `null`。`position.episode` 只用于工作台定位。卡片使用工具结果中的 `hua.playbook.v1`，不读取原文、方法指令或最新稿。展示元数据保留 Host 核验的作用域与来源画布 ID，供点击后定位，模型摘要省略这两个字段。
 
 在文字创作会话中，助手按用户意图决定是否写作。修改意见默认针对当前作品的阶段、步骤和集号，沿用工作区提供的修订和待审运行 ID，普通问题不触发写作。
 

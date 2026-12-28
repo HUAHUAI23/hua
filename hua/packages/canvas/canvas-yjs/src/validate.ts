@@ -27,12 +27,11 @@ export function validateCanvas(nodes: readonly CanvasNode[], edges: readonly Can
   const continuations = new Set<NodeId>()
   const downstream = new Map<NodeId, NodeId[]>()
   const members = new Set<NodeId>()
-  for (const { data, frame } of nodes) {
+  for (const { id, data, frame } of nodes) {
     if (!frame.parentId) continue
     const parent = byId.get(frame.parentId)?.data
     if (parent?.nodeType !== 'node_group' && parent?.nodeType !== 'flow_group') invalid('Canvas parent must be a group')
-    // Only root sections may contain ordinary visual groups.
-    if ((data.nodeType === 'node_group' && (data.config || parent.nodeType !== 'node_group' || !parent.config))
+    if ((data.nodeType === 'node_group' && (data.config || parent.nodeType !== 'node_group' || byId.get(frame.parentId)?.frame.parentId || id === frame.parentId))
       || (data.nodeType === 'flow_group' && parent.nodeType !== 'node_group')) {
       invalid('Invalid canvas group nesting')
     }
@@ -70,7 +69,7 @@ export function validateCanvas(nodes: readonly CanvasNode[], edges: readonly Can
   }
 
   for (const { id, data } of nodes) {
-    if ((data.nodeType === 'node_group' && !data.config || data.nodeType === 'flow_group') && !members.has(id)) {
+    if (data.nodeType === 'flow_group' && !members.has(id)) {
       invalid('Canvas group cannot be empty')
     }
     if (!('mediaSlots' in data)) continue

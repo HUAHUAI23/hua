@@ -86,14 +86,12 @@ it('校验当前画布、幂等键和输入快照，拒绝沿用旧版本或把�
   expect(start).not.toHaveBeenCalled()
 })
 
-it('应用计划时按请求中的分集归属交给画布，没有归属则不建分区', async () => {
+it('分镜直接落画布，旧请求的分集信息不再创建分区', async () => {
   const { ctx, request, origin, sessionId, insertPlan } = await host()
   const intent = { ...request.intent, shotIds: [ShotIdSchema.parse('sh_aaaa')] }
   const episodeId = { scriptId: ScriptIdSchema.parse(uuidv7()), episode: 3 }
-  const sectionNodeId = newNodeId()
   insertPlan.mockImplementation((canvasId: CanvasId, input: InsertPlanInput) => ({
     canvasId, seq: 1, orphanNodeIds: [],
-    ...(input.section && { sectionNodeId }),
     items: input.graph.items.map(item => ({
       identity: item.identity, inputFingerprint: item.inputFingerprint,
       nodes: item.nodes.map(node => ({ key: node.key, nodeId: newNodeId(), action: 'created' as const })),
@@ -104,11 +102,9 @@ it('应用计划时按请求中的分集归属交给画布，没有归属则不�
     return ctx.chains.apply(run.id, { kind: 'all' }, origin)
   }
 
-  expect(apply('episode', { ...intent, episodeId })).toMatchObject({ kind: 'plan', result: { sectionNodeId } })
-  expect(insertPlan).toHaveBeenLastCalledWith(intent.canvasId, expect.objectContaining({
-    section: { target: { kind: 'episode_shots', episodeId }, title: '第 3 集 · 本集分镜视频' },
-  }), expect.objectContaining({ author: 'plan' }))
 
+  expect(apply('episode', { ...intent, episodeId })).toMatchObject({ kind: 'plan' })
+  expect(insertPlan.mock.lastCall?.[1]).not.toHaveProperty('section')
   apply('plain', intent)
   expect(insertPlan.mock.lastCall?.[1]).not.toHaveProperty('section')
   expect(() => ctx.chains.run({

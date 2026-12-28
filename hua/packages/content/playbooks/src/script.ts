@@ -357,6 +357,8 @@ export class ScriptState {
       })),
       stages: progression(this.slots, valid, changes, slot.position.episode), focus: slot.position,
       following: followingStep(this.slots, slot, valid, next => !blocked.has(next) && !edited(next)),
+      finalDrafts: this.slots.filter(item => valid.has(item) && item.position.stageId === this.method.delivery.stageId
+        && item.position.stepId === this.method.delivery.stepId).map(item => ({ ...basis(latest(item)), episode: item.position.episode })),
       checkpoints: slot.history, activeRun: this.active?.view ?? null, waiting,
       changes: differences, actions,
     })
