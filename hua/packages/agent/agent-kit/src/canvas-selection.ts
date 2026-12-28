@@ -80,9 +80,16 @@ export async function installCanvasSelection(ctx: Context): Promise<void> {
   ctx.provide('canvasSelection', {
     current(canvas, session) {
       const id = projection.stateOf(session).canvasId ?? canvas.canvasForSession(session.id)
-      const project = id && canvas.projectForSession?.(session.id, session.header.cwd)
-      if (id && project && 'get' in canvas && canvas.get(id).projectId !== project) return undefined
-      return id
+      if (!id || !canvas.get) return id
+      const project = canvas.projectForSession?.(session.id, session.header.cwd)
+      try {
+        const meta = canvas.get(id)
+        return project && meta.projectId !== project ? undefined : id
+      } catch (error) {
+        // 只读视图不回退到其它画布。写入仍须通过 target 核对会话选中的 ID。
+        if (error instanceof CanvasError && error.code === 'HUA_CANVAS_NOT_FOUND') return undefined
+        throw error
+      }
     },
     recordMain(canvas, session) {
       if (projection.stateOf(session).canvasId !== null) return

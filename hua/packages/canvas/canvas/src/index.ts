@@ -179,7 +179,9 @@ export interface CanvasSplit {
 export interface CanvasSplitResult {
   status: 'existing' | 'created' | 'updated' | 'undone'
   batchId: string
-  canvases: { canvasId: CanvasId; nodeId: NodeId; title: string }[]
+  /** 仅在已有画布不能整批更新时返回 true。原文节点已删除的画布省略 nodeId。 */
+  copyOnly?: boolean
+  canvases: { canvasId: CanvasId; nodeId?: NodeId; title: string }[]
 }
 
 /** Host-owned Canvas Service used by Client remotes and in-process callers. */

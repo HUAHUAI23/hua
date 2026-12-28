@@ -564,3 +564,23 @@ it.each(['en', 'zh'] as const)('拆分结果按顺序打开不同画布的同名
   expect(actions.locate).toHaveBeenLastCalledWith(canvasId, id, true)
   expect(view.queryByRole('status')).toBeNull()
 })
+
+it.each(['en', 'zh'] as const)('重复拆分只提供可用操作，缺失节点不显示定位按钮 %s', language => {
+  const { props, canvasId, id } = fixture(language)
+  const messages = language === 'zh' ? zh : en
+  const meta = {
+    schema: 'hua.canvas.split.v1', version: 1, status: 'existing', gaps: [],
+    canvases: [{ canvasId, nodeId: id, title: '雾港' }],
+  }
+  const input = { ...props, toolName: 'split_text_to_canvases', block: { meta } }
+  const view = render(<Card {...input as ComponentProps<typeof Card>} />)
+  expect(view.getByText(messages.splitChoose)).toBeTruthy()
+  const changed = { ...input, block: { meta: { ...meta, copyOnly: true,
+    canvases: [...meta.canvases, { canvasId: newCanvasId(), title: '回信' }],
+  } } }
+  view.rerender(<Card {...changed as ComponentProps<typeof Card>} />)
+  expect(view.queryByText(messages.splitChoose)).toBeNull()
+  expect(view.getByText(messages.splitCopyOnly)).toBeTruthy()
+  expect(view.getByText(messages.splitMissing)).toBeTruthy()
+  expect(view.getAllByRole('button')).toHaveLength(1)
+})

@@ -1,5 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
@@ -1073,6 +1074,49 @@ describe('按原文拆分画布', () => {
     expect(list()).toHaveLength(0)
   })
 
+  it('选中拆分画布后撤销，列表和读取回到空选择，恢复会话也不会转写其它画布', async () => {
+    const { ctx, agent, split, call, projectId } = await setup('原文')
+    const other = ctx.canvas.create({ projectId, title: '保留' })
+    const parts = [{ title: '剧本', start: 1 }]
+    const result = await split({ parts })
+    const { batchId, canvases } = result.value as { batchId: string; canvases: { canvasId: string }[] }
+    expect(await call('open_canvas', { canvasId: canvases[0]!.canvasId })).toMatchObject({ value: { current: true } })
+    expect(await call('undo_edit', { batchId })).toMatchObject({ value: { status: 'undone' } })
+    expect(await call('list_canvases', {})).toMatchObject({ value: [{ canvasId: other.id, current: false }] })
+    expect(await call('canvas_read', {})).toMatchObject({ value: { totalNodes: 0 } })
+    const write = await call('canvas_add_nodes', { nodes: [{ title: '图', text: '内容' }] })
+    assert(write.isError)
+    expect(write.error.message).toContain('open_canvas')
+    const fresh = new Context()
+    onTestFinished(() => fresh.fiber.dispose())
+    await mountAgentLoopTestDependencies(fresh)
+    await fresh.plugin(kit)
+    await mountAgentLoopTestHarness(fresh)
+    const data = await fresh.sessionData.create(agent.session.id, {}, { seed: structuredClone(await agent.session.readEvents()) })
+    const { agent: restored } = await fresh.agents.createFromData(data, { mode: 'restore' })
+    expect(fresh.canvasSelection.current(ctx.canvas, restored.session)).toBeUndefined()
+    expect(() => fresh.canvasSelection.target(ctx.canvas, restored.session)).toThrow('open_canvas')
+    expect(ctx.canvas.read(other.id).nodes).toHaveLength(0)
+    expect(await call('open_canvas', { canvasId: other.id })).toMatchObject({ value: { current: true } })
+    const again = await split({ parts })
+    expect(await call('undo_edit', { batchId: (again.value as { batchId: string }).batchId })).toMatchObject({ value: { status: 'undone' } })
+    expect(await call('list_canvases', {})).toMatchObject({ value: [{ canvasId: other.id, current: true }] })
+    expect(await call('canvas_read', {})).toMatchObject({ value: { canvasId: other.id } })
+  })
+
+  it('原文节点丢失后只可另建，结果不再提供失效节点', async () => {
+    const { split, call } = await setup('原文')
+    const parts = [{ title: '剧本', start: 1 }]
+    const result = await split({ parts })
+    const { canvases } = result.value as { canvases: { canvasId: string; nodeId: string }[] }
+    const { canvasId, nodeId } = canvases[0]!
+    await call('open_canvas', { canvasId })
+    expect((await call('canvas_remove_nodes', { nodeIds: [nodeId] })).isError).toBeFalsy()
+    const repeat = await split({ parts })
+    expect(repeat.value).toMatchObject({ status: 'existing', copyOnly: true })
+    expect((repeat.value as { canvases: object[] }).canvases).toEqual([{ title: '剧本', canvasId }])
+  })
+
   it('读取本会话投影之外的附件原文，不能把伪造的媒体 ID 当作附件', async () => {
     const id = newMediaObjectId()
     const { ctx, agent, split } = await setup(`Document 原文.md (media ${id})\n第一行\n[Document text truncated at the 3-token budget (4 characters per token).]`)
@@ -1082,7 +1126,35 @@ describe('按原文拆分画布', () => {
       readText: (session: SessionId, media: string) => Promise.resolve(session === agent.session.id && media === id ? '第一行\n第二行' : undefined),
     })
     expect((await split({ source })).value).toMatchObject({ preview: '第一行\n第二行' })
+    expect((await split({ source: { ...source, id: '原文.md' } })).value).toMatchObject({ preview: '第一行\n第二行' })
     expect((await split({ source: { ...source, id: newMediaObjectId() } })).isError).toBe(true)
+  })
+
+  it('两种附件在会话内按唯一文件名查找，同名时用 ID 或消息序号消歧', async () => {
+    const id = newMediaObjectId()
+    const { ctx, agent, split } = await setup(`Document 剧本.txt (media ${id})\n投影`)
+    const source = { kind: 'attachment', id: '剧本.txt' }
+    expect((await split({ source })).isError).toBe(true)
+    ctx.provide('mediaAttachments', { readText: () => Promise.resolve('桌面原文') })
+    const first = await split({ source })
+    expect(first.value).toMatchObject({ preview: '桌面原文' })
+    const attachmentId = AttachmentId('sha256:' + 'a'.repeat(64))
+    ctx.provide('attachments', { async *readFileStream() { yield Buffer.from('文件原文') } })
+    agent.session.append('user/message', createUserMessage({ source: { kind: 'user' }, content: [
+      { type: 'file', attachment: { attachmentId, bytes: 12, name: '剧本.txt' } },
+    ] }), { surfaceOp: 'append' })
+    const ambiguous = await split({ source })
+    assert(ambiguous.isError)
+    expect(ambiguous.error.message).toContain('同名')
+    const { messageSeq } = first.value as { messageSeq: number }
+    expect((await split({ source: { ...source, messageSeq } })).value).toMatchObject({ preview: '桌面原文' })
+    expect((await split({ source: { ...source, id } })).value).toMatchObject({ preview: '桌面原文' })
+    expect((await split({ source: { ...source, id: attachmentId } })).value).toMatchObject({ preview: '文件原文' })
+    agent.session.append('user/message', createUserMessage({ source: { kind: 'user' }, content: [
+      { type: 'text', text: `Document 剧本.txt (media ${newMediaObjectId()})\n另一份` },
+      { type: 'text', text: `Document 剧本.txt (media ${id})\n投影` },
+    ] }), { surfaceOp: 'append' })
+    expect((await split({ source })).isError).toBe(true)
   })
 
   it('按工作区核对作品原文和版本，不读取另一工作区的作品', async () => {

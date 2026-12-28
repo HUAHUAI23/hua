@@ -22,7 +22,8 @@ const count = z.int().nonnegative()
 const splitCard = z.object({
   schema: z.literal('hua.canvas.split.v1'), version: z.literal(1),
   status: z.enum(['created', 'updated', 'existing']),
-  canvases: z.array(z.object({ canvasId: CanvasIdSchema, nodeId: NodeIdSchema, title: z.string().trim().min(1) })),
+  copyOnly: z.boolean().optional(),
+  canvases: z.array(z.object({ canvasId: CanvasIdSchema, nodeId: NodeIdSchema.optional(), title: z.string().trim().min(1) })),
   gaps: z.array(z.object({ start: z.int().positive(), end: z.int().positive(), characters: z.int().positive() })
     .refine(gap => gap.end - gap.start === gap.characters)),
 })

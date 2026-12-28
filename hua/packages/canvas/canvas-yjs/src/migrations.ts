@@ -1,4 +1,5 @@
 import type { ModuleMigration } from '@hua/db'
+import { SplitFiles } from './split-storage.ts'
 
 /** Forward-only schema owned by the canvas module. */
 export const CANVAS_MIGRATIONS: readonly ModuleMigration[] = [{
@@ -78,5 +79,24 @@ export const CANVAS_MIGRATIONS: readonly ModuleMigration[] = [{
     ) STRICT;
     CREATE INDEX canvas_splits_source ON canvas_splits(project_id, source_key);
     CREATE INDEX canvas_splits_previous ON canvas_splits(previous_id, undone);`)
+  },
+}, {
+  version: 10,
+  up(db) {
+    db.exec(`ALTER TABLE canvas_splits ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE canvas_splits ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;`)
+    const now = Date.now()
+    db.run('UPDATE canvas_splits SET created_at=?, updated_at=?', [now, now])
+    const files = new SplitFiles()
+    try {
+      for (const row of db.all('SELECT id FROM canvas_splits WHERE length(CAST(entries AS BLOB)) > 65536')) {
+        const id = String(row.id)
+        const json = db.get('SELECT entries FROM canvas_splits WHERE id=?', [id])?.entries
+        db.run('UPDATE canvas_splits SET entries=? WHERE id=?', [files.store(db, String(json)), id])
+      }
+    } catch (error) {
+      files.rollback()
+      throw error
+    }
   },
 }]

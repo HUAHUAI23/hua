@@ -27,7 +27,7 @@ test('拆分长文本，打开第 2 集并沿用第 1 集的角色', async () =>
     await page.getByRole('button', { name: '新建会话', exact: true }).last().click()
     const input = page.locator('[data-ordinary=true] [data-composer-input][contenteditable=true]')
     await input.fill(request)
-    await input.press('Enter')
+    await page.getByRole('button', { name: '发送消息', exact: true }).click()
     await expect(page.getByText(done, { exact: true })).toBeVisible()
     const card = page.locator('[data-card-kind=split]')
     await expect(card.getByRole('button')).toHaveCount(2)
@@ -87,6 +87,44 @@ test('拆分长文本，打开第 2 集并沿用第 1 集的角色', async () =>
       if (calls.length === 1) return { name: 'open_canvas', input: { canvasId } }
       if (calls.length === 2) return { name: 'create_asset', input: { type: 'character', name: '林岚', description: '穿黄色雨衣的守塔人' } }
       return done
+    }),
+  })
+})
+
+test('重复拆分时列出仍在的画布，原文节点已删除则仅提示另建', async () => {
+  const request = '拆成两张画布，删除第一张的原文节点后再试拆分。\n雾港\n回信'
+  const parts = [{ title: '雾港', start: 2, end: 3 }, { title: '回信', start: 3 }]
+  const done = '原画布保留，是否另建？'
+  await withApp(async ({ page, resizeWindow }) => {
+    await resizeWindow(1024, 700)
+    await useChinese(page)
+    await page.getByRole('button', { name: '新建会话', exact: true }).last().click()
+    const input = page.locator('[data-ordinary=true] [data-composer-input][contenteditable=true]')
+    await input.fill(request)
+    await page.getByRole('button', { name: '发送消息', exact: true }).click()
+    await expect(page.getByText(done, { exact: true })).toBeVisible()
+    const card = page.locator('[data-card-kind=split]').filter({ hasText: '已有画布' })
+    await expect(card.getByText('原文节点已删除')).toBeVisible()
+    await expect(card.getByText('无法整批更新，要另建一组画布吗？')).toBeVisible()
+    await expect(card.getByRole('button')).toHaveCount(1)
+    await expect(card.getByRole('button', { name: '打开回信' })).toBeVisible()
+    await card.scrollIntoViewIfNeeded()
+    await captureThemes(page, 'split-copy-only')
+  }, {
+    asyncProviders: {},
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
+      if (!blocks.some(block => block.text?.includes('删除第一张的原文节点'))) return options.defaultReply
+      const calls = collectInvocations(blocks)
+      const failed = calls.find(call => call.failed)
+      if (failed) return failed.text
+      if (!calls.length || calls.length === 3) return { name: 'split_text_to_canvases', input: { source: { kind: 'message' }, parts } }
+      const first = calls[0]?.text ?? ''
+      const canvasId = /"canvasId":"([^"]+)"/u.exec(first)?.[1]
+      const nodeId = /"nodeId":"([^"]+)"/u.exec(first)?.[1]
+      if (!canvasId || !nodeId) return '未找到第一张画布的原文。'
+      if (calls.length === 1) return { name: 'open_canvas', input: { canvasId } }
+      if (calls.length === 2) return { name: 'canvas_remove_nodes', input: { nodeIds: [nodeId] } }
+      return calls[3]?.text.includes('"copyOnly":true') ? done : '更新选项有误。'
     }),
   })
 })

@@ -5,7 +5,7 @@ import type { CanvasMeta, CanvasService } from './index.ts'
 
 /** 会话的操作目标独立于 CanvasMeta.sessionId，仅 Host 能变更。 */
 export interface CanvasSelection {
-  /** 显式选择优先于主画布。此读取不创建画布。 */
+  /** 显式选择优先于主画布。已删除的选择视为空，不创建画布或切换目标。 */
   current(canvas: Pick<CanvasService, 'canvasForSession'> & Partial<Pick<CanvasService, 'get' | 'projectForSession'>>, session: Session): CanvasId | undefined
   /** 仅在会话还没有选择记录时，写入主画布供普通分支继承。 */
   recordMain(canvas: Pick<CanvasService, 'canvasForSession'>, session: Session): void

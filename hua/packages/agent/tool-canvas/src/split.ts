@@ -57,15 +57,15 @@ function sliceParts(text: string, cuts: Cut[]) {
 export function splitTool(ctx: Context) {
   return defineHuaTool({
     name: 'split_text_to_canvases',
-    description: '把长文本按指定位置逐字拆到本工作区，每段一张画布、一个文本节点，返回画布、可用 undo_edit 撤销的 batchId 和未覆盖的字符区间（从 1 起，左闭右开）。先读原文确定切分点，省略 parts 可分页定位。遇到 existing 先列出已有画布并询问用户更新还是另建，取得答复后再传 decision。',
+    description: '把长文本按指定位置逐字拆到本工作区，每段一张画布、一个文本节点，返回画布、可用 undo_edit 撤销的 batchId 和未覆盖的字符区间（从 1 起，左闭右开）。先读原文确定切分点，省略 parts 可分页定位。遇到 existing 先列出现有画布，询问更新还是另建，copyOnly 为 true 时只能另建，用户同意后再传 decision。',
     hua: { sideEffect: 'draft', kind: 'instant', produces: ['canvas', 'canvas-node'] },
     parameters: {
       source: {
         type: 'object', required: true, additionalProperties: false,
         properties: {
           kind: { ...string, enum: ['message', 'attachment', 'file', 'work'] },
-          id: { type: 'string', description: '依次为无需 ID、会话文字附件的 media ID 或文件名、工作区文件路径、文字创作 scriptId。' },
-          messageSeq: { type: 'integer', description: '用户消息序号，默认最近一条。确认或翻页时沿用返回值。' },
+          id: { type: 'string', description: '依次为无需 ID、本会话文字附件的附件 ID、媒体 ID 或唯一文件名、工作区文件路径、文字创作 scriptId。' },
+          messageSeq: { type: 'integer', description: '用户消息序号，默认取最近一条消息，附件按本会话查找。确认或翻页时沿用返回值。' },
           documentId: { type: 'string', description: '作品默认读取原文，也可指定已采用稿件的 documentId。' },
         },
       },
@@ -85,14 +85,14 @@ export function splitTool(ctx: Context) {
         type: 'object', additionalProperties: false,
         properties: {
           digest: string, messageSeq: { type: 'integer' }, preview: { type: 'string' }, nextOffset: { type: 'integer' },
-          batchId: { type: 'string' }, status: { type: 'string' },
+          batchId: { type: 'string' }, status: { type: 'string' }, copyOnly: { type: 'boolean' },
           gaps: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { start: integer, end: integer, characters: integer } } },
-          canvases: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { canvasId: string, nodeId: string, title: string } } },
+          canvases: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { canvasId: string, nodeId: { type: 'string' }, title: string } } },
         },
       },
       render: (_args, value: Result) => huaToolText(JSON.stringify(value)),
       presentationMeta: (_args, value: Result) => value.canvases && value.status && value.gaps
-        ? { schema: 'hua.canvas.split.v1', version: 1, status: value.status, canvases: value.canvases, gaps: value.gaps }
+        ? { schema: 'hua.canvas.split.v1', version: 1, status: value.status, canvases: value.canvases, gaps: value.gaps, ...(value.copyOnly && { copyOnly: true }) }
         : null,
     },
     async execute(args, exec): Promise<Result> {

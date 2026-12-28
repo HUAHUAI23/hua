@@ -25,6 +25,8 @@ interface Source {
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
 const decode = (bytes: Uint8Array) => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
 
+const documentHeader = /^Document (.+) \(media ([^)]+)\)\n/u
+
 async function read(ctx: Context, exec: ToolExecution, projectId: ProjectId, source: Source) {
   const owner = requireAgent(exec.agent)
   const { session } = owner
@@ -61,34 +63,43 @@ async function read(ctx: Context, exec: ToolExecution, projectId: ProjectId, sou
     })
   }
   const events = await session.readEvents()
+  const matches = new Map<string, () => Promise<{ text: string; messageSeq: number }>>()
   for (const event of events.toReversed()) {
     if (event.type !== 'user/message' || event.data.source.kind !== 'user' || (messageSeq !== undefined && event.seq !== messageSeq)) continue
     const blocks = event.data.content
     if (kind === 'message') {
-      const texts = blocks.filter(block => block.type === 'text' && !/^Document .* \(media [^)]+\)\n/u.test(block.text))
+      const texts = blocks.filter(block => block.type === 'text' && !documentHeader.test(block.text))
       if (texts.length !== 1 || texts[0]?.type !== 'text') invalid('请单独粘贴一段原文，或用附件 ID 定位。')
       return { text: texts[0].text, messageSeq: event.seq }
     }
-    const matches = blocks.filter(block => block.type === 'file' && (block.attachment.name === id || block.attachment.attachmentId === id))
-    if (matches.length > 1) invalid('存在同名附件，请使用附件 ID。')
-    const file = matches[0]
-    if (file?.type === 'file') {
-      const chunks: Uint8Array[] = []
-      for await (const chunk of ctx.attachments.readFileStream(file.attachment, signal)) chunks.push(chunk)
-      return { text: decode(Buffer.concat(chunks)), messageSeq: event.seq }
-    }
-    const media = MediaObjectIdSchema.safeParse(id)
-    if (!media.success) continue
     for (const block of blocks) {
-      if (block.type !== 'text') continue
-      const header = /^Document .* \(media ([^)]+)\)\n/u.exec(block.text)
-      if (header?.[1] !== media.data) continue
-      const original = await ctx.get('mediaAttachments')?.readText(session.id, media.data, signal)
-      const projected = block.text.slice(header[0].length)
-      if (original === undefined && projected.includes('[Document text truncated at ')) invalid('旧附件不完整，请重新上传原文件。')
-      return { text: original ?? projected, messageSeq: event.seq }
+      if (block.type === 'file') {
+        const { attachment } = block
+        const load = async () => {
+          const chunks: Uint8Array[] = []
+          for await (const chunk of ctx.attachments.readFileStream(attachment, signal)) chunks.push(chunk)
+          return { text: decode(Buffer.concat(chunks)), messageSeq: event.seq }
+        }
+        if (attachment.attachmentId === id) return load()
+        if (attachment.name === id && !matches.has(attachment.attachmentId)) matches.set(attachment.attachmentId, load)
+      } else if (block.type === 'text') {
+        const header = documentHeader.exec(block.text)
+        if (!header || (header[1] !== id && header[2] !== id)) continue
+        const media = MediaObjectIdSchema.safeParse(header[2])
+        if (!media.success) continue
+        const load = async () => {
+          const text = await ctx.get('mediaAttachments')?.readText(session.id, media.data, signal)
+          if (text === undefined) invalid('本会话没有接收这份文字附件的记录，请重新上传原文件。')
+          return { text, messageSeq: event.seq }
+        }
+        if (media.data === id) return load()
+        if (!matches.has(media.data)) matches.set(media.data, load)
+      }
     }
   }
+  if (matches.size > 1) invalid('存在同名附件，请使用附件 ID 或媒体 ID。')
+  const match = matches.values().next().value
+  if (match) return match()
   return invalid('找不到对应的用户消息或文字附件，请核对本会话中的消息序号或附件 ID。')
 }
 

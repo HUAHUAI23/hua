@@ -270,12 +270,12 @@ function CanvasCard({ meta, title, t, actions, callId }: CardProps) {
     <header><strong>{t(meta.status === 'existing' ? 'splitExisting' : meta.status === 'updated' ? 'splitUpdated' : 'splitCreated')} · {meta.canvases.length}</strong>{agent}</header>
     {meta.canvases.map(({ canvasId, nodeId, title }, index) => <div key={canvasId}>
       <span>{index + 1}. {title}</span>
-      <button type="button" disabled={pending !== null} aria-label={t('splitOpen').replace('{title}', title)}
+      {nodeId ? <button type="button" disabled={pending !== null} aria-label={t('splitOpen').replace('{title}', title)}
         onClick={() => { void locate(canvasId, nodeId) }}>
         {t(pending === nodeId ? 'locating' : 'splitOpenAction')}
-      </button>
+      </button> : <small>{t('splitMissing')}</small>}
     </div>)}
-    {meta.status === 'existing' ? <small>{t('splitChoose')}</small> : meta.gaps.map(gap =>
+    {meta.status === 'existing' ? <small>{t(meta.copyOnly ? 'splitCopyOnly' : 'splitChoose')}</small> : meta.gaps.map(gap =>
       <small key={gap.start}>{t('splitGap').replace('{start}', String(gap.start)).replace('{end}', String(gap.end - 1)).replace('{count}', String(gap.characters))}</small>)}
     {failure}
   </section>

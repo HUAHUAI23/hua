@@ -6,6 +6,7 @@
 
 import type { Workspace } from '@deepseek-ai/dsh-workspace'
 import type {} from '@deepseek-ai/dsh-session-persistence'
+import { SplitFiles } from './split-storage.ts'
 import { split, undoSplit } from './splits.ts'
 import type { CanvasSplit, CanvasSplitResult } from '@hua/canvas'
 import { syncWorkspaces } from './workspaces.ts'
@@ -831,6 +832,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
   private batch(input: CanvasSplit | string, origin: SplitOrigin): CanvasSplitResult {
     const publish: Array<() => void> = []
     const timestamp = Date.now()
+    const files = new SplitFiles()
     let result: CanvasSplitResult
     try {
       result = this.#database.transaction(db => {
@@ -881,9 +883,14 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
             }
           },
         }
-        return typeof input === 'string' ? undoSplit(db, writer, input, origin) : split(db, writer, input, origin)
+        return typeof input === 'string' ? undoSplit(db, writer, input, origin) : split(db, writer, input, origin, files)
       })
     } catch (error) {
+      try {
+        files.rollback()
+      } catch (cleanupError) {
+        this.#warn(cleanupError)
+      }
       if (error instanceof CanvasError) throw error
       throw storageError('画布拆分未能保存，请核对来源和批次', error)
     }
