@@ -6,17 +6,10 @@ test('助手在画布添加镜头后，可在对话旁编辑提示词', async ()
   const release = Promise.withResolvers<void>()
   let latest = ''
   let message = ''
+  const requestText = '把灯塔前的船换成帆船'
   await withApp(async ({ openCanvas, page, chat, resizeWindow }) => {
     await resizeWindow(1440, 900)
     const button = (name: string) => page.getByRole('button', { name, exact: true })
-    const settings = page.getByRole('dialog')
-    await button('Settings').click()
-    await settings.getByRole('button', { name: 'General', exact: true }).click()
-    await settings.getByRole('button', { name: 'English', exact: true }).click()
-    await page.getByRole('menuitem', { name: '中文' }).click()
-    await expect(settings.getByRole('button', { name: '通用', exact: true })).toBeVisible()
-    await page.keyboard.press('Escape')
-    await expect(settings).toHaveCount(0)
     await openCanvas()
     await chat('请添加一张雾港清晨的分镜图')
     const node = page.locator('.react-flow__node-image_generation')
@@ -29,23 +22,21 @@ test('助手在画布添加镜头后，可在对话旁编辑提示词', async ()
     const prompt = page.getByRole('textbox', { name: '提示词', exact: true })
     await expect(prompt).toHaveValue('薄雾笼罩清晨的港口，远处有一座白色灯塔')
     const input = page.locator('[data-composer-input][contenteditable=true]')
-    await input.fill('把灯塔前的船换成帆船')
+    await input.fill(requestText)
     await topic.click()
-    await expect(input).toHaveText('把灯塔前的船换成帆船')
+    await expect(input).toHaveText(requestText)
     await expect(topic).toHaveCount(0)
     await expect(prompt).toBeVisible()
     await page.locator('.react-flow__pane').click({ position: { x: 32, y: 100 } })
     await node.click()
     await expect(topic).toBeVisible()
     await expect(node.locator('[data-agent-highlighted]')).toHaveCount(0)
+    // 写入主题设置会刷新模型目录，期间 Enter 无法发送已引用镜头的草稿。
     for (const mode of ['light', 'dark'] as const) {
-      if (mode === 'dark') {
-        await button('设置').click()
-        await settings.getByRole('button', { name: '通用', exact: true }).click()
-        await settings.getByRole('button', { name: '深色', exact: true }).click()
-        await page.keyboard.press('Escape')
-        await expect(settings).toHaveCount(0)
-      }
+      await page.emulateMedia({ colorScheme: mode })
+      await expect(page.locator('html')).toHaveCSS('color-scheme', mode)
+      await expect(input).toHaveText(requestText)
+      await expect(topic).toContainText('正在说：镜头 2')
       await page.mouse.move(1, 1)
       await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`split-${mode}.png`) })
     }
@@ -54,7 +45,9 @@ test('助手在画布添加镜头后，可在对话旁编辑提示词', async ()
     const transform = () => viewport.evaluate(element => element.style.transform)
     const before = await transform()
     try {
+      await expect(button('发送消息')).toBeEnabled()
       await input.press('Enter')
+      await expect(page.locator('[data-message-bubble]').filter({ hasText: requestText })).toHaveCount(1)
       await expect.poll(() => latest).not.toBe('')
       expect(message).toContain(`@[镜头 2](node:${id})`)
       expect(latest).toContain('渔船正驶过白色灯塔')
@@ -76,8 +69,9 @@ test('助手在画布添加镜头后，可在对话旁编辑提示词', async ()
     await node.click()
     await expect(prompt).toHaveValue('渔船正驶过白色灯塔，海面平静')
   }, {
+    patch: '- id: locale\n  config:\n    preference: zh\n',
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, async blocks => {
-      const request = blocks.findLastIndex(block => block.type === 'text' && block.text?.includes('把灯塔前的船换成帆船'))
+      const request = blocks.findLastIndex(block => block.type === 'text' && block.text?.includes(requestText))
       if (request >= 0) {
         message = blocks[request]?.text ?? ''
         const nodeId = /\(node:([^)]+)\)/.exec(message)?.[1]
