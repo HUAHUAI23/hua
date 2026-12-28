@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'playwright/test'
 import { withApp } from './fixtures.ts'
 import { collectInvocations, createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
-import { captureThemes, openFirstSession, useChinese } from './helpers/creation.ts'
+import { captureThemes, openFirstSession, sendOrdinaryMessage, useChinese } from './helpers/creation.ts'
 
 test('拆分长文本，打开第 2 集并沿用第 1 集的角色', async () => {
   test.setTimeout(150_000)
@@ -24,9 +24,8 @@ test('拆分长文本，打开第 2 集并沿用第 1 集的角色', async () =>
     const canvases = () => rows('SELECT title,session_id FROM canvases WHERE deleted_at IS NULL ORDER BY title')
     await app.resizeWindow(1440, 900)
     await useChinese(page)
-    const { input } = await openFirstSession(page)
-    await input.fill(request)
-    await page.getByRole('button', { name: '发送消息', exact: true }).click()
+    await openFirstSession(page)
+    await sendOrdinaryMessage(page, request)
     await expect(page.getByText(done, { exact: true })).toBeVisible()
     const card = page.locator('[data-card-kind=split]')
     await expect(card.getByRole('button')).toHaveCount(2)
@@ -97,9 +96,8 @@ test('重复拆分时列出仍在的画布，原文节点已删除则仅提示�
   await withApp(async ({ page, resizeWindow }) => {
     await resizeWindow(1024, 700)
     await useChinese(page)
-    const { input } = await openFirstSession(page)
-    await input.fill(request)
-    await page.getByRole('button', { name: '发送消息', exact: true }).click()
+    await openFirstSession(page)
+    await sendOrdinaryMessage(page, request)
     await expect(page.getByText(done, { exact: true })).toBeVisible()
     const card = page.locator('[data-card-kind=split]').filter({ hasText: '已有画布' })
     await expect(card.getByText('原文节点已删除')).toBeVisible()

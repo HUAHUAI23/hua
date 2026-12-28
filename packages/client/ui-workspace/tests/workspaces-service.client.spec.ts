@@ -923,6 +923,24 @@ describe('UiWorkspaceService', () => {
     expect(b.sessions.retain).not.toHaveBeenCalled()
   })
 
+  it('skips blanks reserved by another view on startup and on a new Workspace connection', async () => {
+    persistSelection({ sessionId: sid('reserved') })
+    const reserved = summary('reserved', { blank: true, cwd: '/w/a' })
+    const ordinary = summary('ordinary', { blank: true, cwd: '/w/a' })
+    const b = bench({
+      workspaces: workspaceState([workspace('a', [reserved.id, ordinary.id])]),
+    })
+    const off = b.ctx.on('workspace/blank-reserved', id => id === reserved.id ? true : undefined)
+    b.sessions.list.set(sessionState([reserved, ordinary]))
+    await vi.waitFor(() => {
+      expect(b.sessions.retain).toHaveBeenCalledExactlyOnceWith(ordinary.id, { source: 'mainView', facets: { conversation: true } })
+    })
+    b.sessions.list.set(sessionState([reserved]))
+    await expect(b.uiWorkspace.connectWorkspace(wid('a'))).resolves.toBe(sid('created-a'))
+    off()
+    await expect(b.uiWorkspace.connectWorkspace(wid('a'))).resolves.toBe(reserved.id)
+  })
+
   it('returns New Session to the Workspace blank that holds its unsent draft', async () => {
     const b = bench({
       sessions: sessionState([summary('blank', { blank: true, cwd: '/w/a' })], 'pending'),
