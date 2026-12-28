@@ -4,12 +4,11 @@ import { useCallback, useMemo, useState } from 'react'
 import { QueryClientProvider, useMutation, type QueryClient } from '@tanstack/react-query'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CanvasMeta } from '@hua/canvas/types'
-import type { CanvasId, ProjectId } from '@hua/ids'
+import type { CanvasId } from '@hua/ids'
 import type { AssetId, AssetInput, AssetScope, AssetType, AssetView } from '@hua/story-assets/types'
 import { AssetCover } from './AssetCover.tsx'
 import { AssetDetailPanel } from './AssetDetailPanel.tsx'
 import { AssetFormModal, type FormTargetStatus } from './AssetFormModal.tsx'
-import { CopyAssetDialog } from './CopyAssetDialog.tsx'
 import { DeleteAssetDialog } from './DeleteAssetDialog.tsx'
 import {
   isSameAssetScope,
@@ -111,8 +110,6 @@ function StoryAssetsBoardContent({
   const [search, setSearch] = useState('')
   const [formState, setFormState] = useState<OpenFormState | null>(null)
   const [pendingDelete, setPendingDelete] = useState<AssetView | null>(null)
-  const [pendingCopy, setPendingCopy] = useState<{ asset: AssetView; targetId: ProjectId } | null>(null)
-  const [copied, setCopied] = useState<{ name: string; workspace: string } | null>(null)
 
   const scopesQuery = useCanvasScopesQuery(actions, explicitScope === undefined)
   const createCanvas = useMutation({
@@ -124,19 +121,7 @@ function StoryAssetsBoardContent({
   })
   const canvases = scopesQuery.data?.items ?? []
   const projects = scopesQuery.data?.workspaces
-  const currentProjectId = scopesQuery.data?.currentProjectId
-  const selectedProject = drawer ? undefined : projects?.find(item => item.projectId === (selectedCanvasId ?? currentProjectId)) ?? projects?.[0]
-  const workspaceOptions = useMemo(() => {
-    const counts = new Map<string, number>()
-    const options = (projects ?? []).map(({ projectId, title }) => {
-      const label = title === 'default-workspace' ? t('defaultWorkspace') : title
-      counts.set(label, (counts.get(label) ?? 0) + 1)
-      return { value: projectId, label }
-    })
-    return options.map((option, index) => counts.get(option.label) === 1
-      ? option
-      : { ...option, label: `${option.label} (${index + 1})` })
-  }, [projects, t])
+  const selectedProject = drawer ? undefined : projects?.find(item => item.projectId === (selectedCanvasId ?? scopesQuery.data?.currentProjectId))
 
   const selectedCanvas: CanvasMeta | null = useMemo(() => {
     if (explicitScope !== undefined) return null
@@ -163,9 +148,6 @@ function StoryAssetsBoardContent({
 
   const assetsQuery = useStoryAssetsQuery(actions, activeScope)
   const reservedRefsQuery = useReservedAssetRefsQuery(actions, activeScope)
-  const sourceId = pendingCopy?.asset.scope.id ?? selectedProject?.projectId
-  const targets = workspaceOptions.filter(option => option.value !== sourceId)
-  const defaultTarget = targets.find(option => option.value === currentProjectId) ?? targets[0]
   const upsertMutation = useUpsertStoryAssetMutation(actions)
   const deleteMutation = useDeleteStoryAssetMutation(actions)
 
@@ -274,12 +256,6 @@ function StoryAssetsBoardContent({
     setPendingDelete(asset)
   }
 
-  const closeCopy = useCallback((): void => { setPendingCopy(null) }, [])
-  const finishCopy = useCallback((name: string, workspace: string): void => {
-    setPendingCopy(null)
-    setCopied({ name, workspace })
-  }, [])
-
   const closeForm = useCallback((): void => { setFormState(null) }, [])
   const handleFormSubmit = useCallback((input: AssetInput): void => {
     if (!formState || formTargetStatus !== 'valid') return
@@ -349,11 +325,10 @@ function StoryAssetsBoardContent({
                 onChange={event => {
                   setSelectedCanvasId(event.currentTarget.value)
                   setSelectedAssetId(null)
-                  setCopied(null)
                 }}
                 value={selectedProject?.projectId ?? selectedCanvas?.id ?? ''}
               >
-                {projects ? workspaceOptions.map(item => <option key={item.value} value={item.value}>{item.label}</option>) : canvases.map(canvas => (
+                {projects ? projects.map(item => <option key={item.projectId} value={item.projectId}>{item.title === 'default-workspace' ? t('defaultWorkspace') : item.title}</option>) : canvases.map(canvas => (
                   <option key={canvas.id} value={canvas.id}>
                     {canvas.projectId
                       ? t('scopeCanvasProject', { title: canvas.title })
@@ -424,7 +399,6 @@ function StoryAssetsBoardContent({
 
       <div className={css.workspace} data-detail-open={selectedAsset ? 'true' : 'false'}>
         <section className={css.content} hidden={!!drawer && !!selectedAsset}>
-          {copied !== null && <p className={css.stateDescription} role="status">{t('copied', copied)}</p>}
           {insertFailed && <p className={css.errorText} role="alert">{t('insertError')}</p>}
           {explicitScope === undefined && scopesQuery.isPending ? (
             <div className={css.stateBox} data-testid="hua-assets-loading" role="status">
@@ -581,18 +555,6 @@ function StoryAssetsBoardContent({
                               {t('openDetail')}
                             </button>
                           ) : null}
-                          {actions.copyAsset && selectedProject && defaultTarget ? (
-                            <button
-                              className={css.cardActionButton}
-                              onClick={() => {
-                                setCopied(null)
-                                setPendingCopy({ asset, targetId: defaultTarget.value })
-                              }}
-                              type="button"
-                            >
-                              {t('copyToWorkspace')}
-                            </button>
-                          ) : null}
                           <button
                             className={css.cardActionButton}
                             onClick={() => { openEdit(asset) }}
@@ -645,18 +607,6 @@ function StoryAssetsBoardContent({
           submitting={upsertMutation.isPending}
           t={t}
           targetStatus={formTargetStatus}
-        />
-      ) : null}
-
-      {pendingCopy ? (
-        <CopyAssetDialog
-          asset={pendingCopy.asset}
-          actions={actions}
-          initialTargetId={pendingCopy.targetId}
-          targets={targets}
-          onClose={closeCopy}
-          onCopied={finishCopy}
-          t={t}
         />
       ) : null}
 

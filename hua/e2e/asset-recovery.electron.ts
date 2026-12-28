@@ -70,7 +70,7 @@ test('在空工作区新建资产，写入失败后保留表单，恢复丢失�
     const original = join(media, originals[0]!)
     await rename(original, original + '.bak')
     await button('资产').click()
-    await page.getByTestId(/^hua-library-story-/u).getByRole('button').click()
+    await page.getByTestId(/^hua-library-story-/u).getByRole('button', { name: /山茶花/u }).click()
     await image.click()
     const viewer = page.getByTestId('hua-media-image-viewport')
     await expect(viewer.getByRole('alert')).toContainText('请恢复到原位置后重试')

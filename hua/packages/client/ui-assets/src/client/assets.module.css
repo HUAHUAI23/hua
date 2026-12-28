@@ -463,7 +463,6 @@
 
 .cardFooter {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
@@ -473,8 +472,6 @@
 
 .cardActionButton {
   display: inline-flex;
-  flex-shrink: 0;
-  white-space: nowrap;
   align-items: center;
   justify-content: center;
   height: 28px;
