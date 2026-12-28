@@ -37,7 +37,12 @@ async function fixture(present = true) {
     return ctx
   }
   const web = await mount('web')
-  return { folder, home, key, path, marker, save, load, available, mount, store: web.huaCredentialStorage, web: web.credentials }
+  function desktop(storage: plugin.SafeStorage) {
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    return new plugin.KeychainCredentialProvider(ctx, { huaHome: home }, storage)
+  }
+  return { folder, home, key, path, marker, save, load, available, mount, desktop, store: web.huaCredentialStorage, web: web.credentials }
 }
 
 describe.skipIf(process.platform === 'win32')('macOS 与 Linux 的浏览器凭据', () => {
@@ -85,12 +90,14 @@ describe.skipIf(process.platform === 'win32')('macOS 与 Linux 的浏览器凭�
   it('探测失败不能授权文件，首次授权拒绝后只重试钥匙串', async () => {
     const { web, store, save, available } = await fixture()
     available.mockRejectedValue(new Error('bus failed'))
-    expect(await store.status()).toBe('recovery')
+    expect(await store.status()).toBe('unavailable')
+    await expect(store.reset()).rejects.toMatchObject(recovery)
     await expect(store.enableFile()).rejects.toMatchObject(recovery)
     available.mockResolvedValue(true)
     save.mockRejectedValueOnce(new Error(secret))
     await expect(web.set(ref, secret)).rejects.toMatchObject(recovery)
     available.mockResolvedValue(false)
+    await expect(store.reset()).rejects.toMatchObject(recovery)
     await expect(store.enableFile()).rejects.toMatchObject(recovery)
     available.mockResolvedValue(true)
     await web.set(ref, secret)
@@ -168,19 +175,140 @@ describe.skipIf(process.platform === 'win32')('macOS 与 Linux 的浏览器凭�
     },
   )
 
-  it('不覆盖重名主密钥，不将旧桌面密文当成新实例', async () => {
-    const { store, web, key, home, path, save } = await fixture(false)
+  it('不覆盖或移走无法确认归属的重名主密钥', async () => {
+    const { store, key } = await fixture(false)
     await mkdir(dirname(key), { recursive: true, mode: 0o700 })
     await writeFile(key, 'existing')
-    expect(await store.status()).toBe('recovery')
+    expect(await store.status()).toBe('unavailable')
     await expect(store.enableFile()).rejects.toMatchObject(recovery)
+    await expect(store.reset()).rejects.toMatchObject(recovery)
     expect(await readFile(key, 'utf8')).toBe('existing')
-    await unlink(key)
-    await mkdir(home, { recursive: true })
-    await writeFile(path, 'desktop')
-    await expect(web.set(ref, secret)).rejects.toMatchObject(recovery)
+  })
+
+  it('浏览器与命令行遇到桌面密文时停止读写，不能通过确认或重设移走密文', async () => {
+    const { store, web, desktop: createDesktop, mount, path, marker, save } = await fixture(false)
+    const storage = {
+      encryptString: async (text: string) => Buffer.from('desktop:' + text),
+      decryptString: async (bytes: Buffer) => bytes.toString().slice('desktop:'.length),
+    }
+    const desktop = createDesktop(storage)
+    await desktop.set(ref, 'desktop')
+    const before = await readFile(path)
+    const info = await stat(path)
+    const { credentials } = await mount('cli')
+    expect(await store.status()).toBe('desktop')
+    for (const provider of [web, credentials]) {
+      await expect(provider.resolve(ref)).rejects.toMatchObject({ code: 'HUA_KEYCHAIN_DESKTOP_DIRECTORY' })
+      await expect(provider.set(ref, secret)).rejects.toThrow('由桌面版保存，请在本版本使用单独的数据目录')
+    }
+    await expect(store.reset()).rejects.toMatchObject(recovery)
     await expect(store.enableFile()).rejects.toMatchObject(recovery)
-    expect(await readFile(path, 'utf8')).toBe('desktop')
+    expect(await readFile(path)).toEqual(before)
+    expect((await stat(path)).mtimeMs).toBe(info.mtimeMs)
+    expect(await desktop.resolve(ref)).toMatchObject({ value: 'desktop' })
+    await writeFile(marker, '')
+    await expect(store.reset()).rejects.toMatchObject(recovery)
+    expect(await readFile(path)).toEqual(before)
     expect(save).not.toHaveBeenCalled()
+  })
+
+  it.each(['完整', '来源丢失', '密文丢失'])('桌面版遇到浏览器凭据（%s）时不调用 IPC、不改写文件', async state => {
+    const { store, web, desktop: createDesktop, home, path, marker } = await fixture(false)
+    await store.enableFile()
+    await web.set(ref, secret)
+    if (state === '来源丢失') await unlink(marker)
+    if (state === '密文丢失') await unlink(path)
+    const files = async () => Promise.all((await readdir(home)).map(async name => {
+      const file = join(home, name)
+      return [name, (await stat(file)).mtimeMs, await readFile(file)]
+    }))
+    const before = await files()
+    const storage = { encryptString: vi.fn(), decryptString: vi.fn() }
+    const desktop = createDesktop(storage)
+    await expect(desktop.resolve(ref)).rejects.toMatchObject({ code: 'HUA_KEYCHAIN_WEB_DIRECTORY' })
+    await expect(desktop.set(ref, 'new')).rejects.toThrow('由浏览器版保存，请在本版本使用单独的数据目录')
+    expect(storage.encryptString).not.toHaveBeenCalled()
+    expect(storage.decryptString).not.toHaveBeenCalled()
+    expect(await files()).toEqual(before)
+  })
+
+  it('旧版浏览器密文仍通过原始来源认证，下一次保存时补上文件头', async () => {
+    const { store, web, path } = await fixture(false)
+    await store.enableFile()
+    await web.set(ref, secret)
+    const header = Buffer.from('HUA-WEB-1\n')
+    const bytes = await readFile(path)
+    expect(bytes.subarray(0, header.length)).toEqual(header)
+    await writeFile(path, bytes.subarray(header.length))
+    expect(await web.resolve(ref)).toMatchObject({ value: secret })
+    await web.set(ref, 'new')
+    expect((await readFile(path)).subarray(0, header.length)).toEqual(header)
+  })
+
+  it.each(['钥匙串', '文件', '权限异常'])('%s无法恢复时只留存旧凭据，一次确认后必须重新初始化', async kind => {
+    const { home, path, marker, key, load, web, store, mount, available } = await fixture(kind === '钥匙串')
+    if (kind !== '钥匙串') await store.enableFile()
+    await web.set(ref, secret)
+    const ciphertext = await readFile(path)
+    const source = await readFile(marker)
+    const original = kind === '权限异常' ? await readFile(key) : undefined
+    await expect(store.reset()).rejects.toMatchObject(recovery)
+    const data = join(home, 'hua.db')
+    await writeFile(data, '画布、会话和素材')
+    available.mockResolvedValue(false)
+    if (kind === '钥匙串') load.mockResolvedValue('')
+    if (kind === '文件') await unlink(key)
+    if (kind === '权限异常') await chmod(key, 0o640)
+    const other = await mount('web')
+    const results = await Promise.allSettled([store.reset(), other.huaCredentialStorage.reset()])
+    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+    const backups = (await readdir(home)).filter(name => name.startsWith('credentials-backup-'))
+    expect(backups).toHaveLength(1)
+    const backup = join(home, backups[0]!)
+    expect((await stat(backup)).mode & 0o777).toBe(0o700)
+    if (original) {
+      const [folder] = await readdir(dirname(key))
+      expect(folder).toMatch(/^backup-/u)
+      expect(await readFile(join(dirname(key), folder!, 'master.key'))).toEqual(original)
+    }
+    expect(await readFile(join(backup, 'credentials.enc'))).toEqual(ciphertext)
+    expect(await readFile(join(backup, 'credentials.source'))).toEqual(source)
+    expect(await readFile(data, 'utf8')).toBe('画布、会话和素材')
+    const restarted = await mount('web')
+    expect(await restarted.huaCredentialStorage.status()).toBe('consent')
+    expect(await restarted.credentials.resolve(ref)).toBeUndefined()
+    await expect(restarted.credentials.set(ref, 'new')).rejects.toMatchObject({ code: 'HUA_KEYCHAIN_SETUP_REQUIRED' })
+    await restarted.huaCredentialStorage.enableFile()
+    await restarted.credentials.set(ref, 'new')
+    await expect(store.reset()).rejects.toMatchObject(recovery)
+    expect(await web.resolve(ref)).toMatchObject({ value: 'new' })
+  })
+
+  it('同名文件指纹不符时重设不得改动，恢复原文件后旧页面也不能重设', async () => {
+    const { store, web, key, path } = await fixture(false)
+    await store.enableFile()
+    await web.set(ref, secret)
+    const original = await readFile(key)
+    const before = await readFile(path)
+    await writeFile(key, Buffer.alloc(32))
+    await expect(store.reset()).rejects.toMatchObject(recovery)
+    expect(await readFile(key)).toEqual(Buffer.alloc(32))
+    expect(await readFile(path)).toEqual(before)
+    await writeFile(key, original)
+    await expect(store.reset()).rejects.toMatchObject(recovery)
+    expect(await web.resolve(ref)).toMatchObject({ value: secret })
+  })
+
+  it('重设在移走密文后中断时，重启仍需确认，不能直接写入或换源', async () => {
+    const { store, web, key, path, mount } = await fixture(false)
+    await store.enableFile()
+    await web.set(ref, secret)
+    await unlink(key)
+    await unlink(path)
+    const restarted = await mount('web')
+    await expect(restarted.credentials.set(ref, 'new')).rejects.toMatchObject(recovery)
+    await expect(restarted.huaCredentialStorage.enableFile()).rejects.toMatchObject(recovery)
+    await restarted.huaCredentialStorage.reset()
+    expect(await store.status()).toBe('consent')
   })
 })

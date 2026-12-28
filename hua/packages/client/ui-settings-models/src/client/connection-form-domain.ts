@@ -213,6 +213,8 @@ export function filterConnections(
 export function credentialErrorKey(error: unknown): ModelsSettingsLocaleKey | undefined {
   if (!error || typeof error !== 'object' || !('code' in error)) return
   switch (error.code) {
+    case 'HUA_KEYCHAIN_DESKTOP_DIRECTORY': return 'errorDesktopDirectory'
+    case 'HUA_KEYCHAIN_WEB_DIRECTORY': return 'errorWebDirectory'
     case 'HUA_KEYCHAIN_SETUP_REQUIRED': return 'errorCredentialSetup'
     case 'HUA_KEYCHAIN_DOCUMENT_INVALID':
     case 'HUA_KEYCHAIN_CIPHERTEXT_INVALID':

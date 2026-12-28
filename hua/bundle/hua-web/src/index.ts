@@ -188,9 +188,11 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
       await revokeOthers(session)
       return page(200, '其他设备已退出')
     }
-    if (action !== (session ? 'change' : mode) || (action === 'setup' && record)) return redirect(response, '/auth')
+    const reset = session && action === 'reset-credentials'
+    if (!reset && (action !== (session ? 'change' : mode) || (action === 'setup' && record))) return redirect(response, '/auth')
+    if (reset && (!record || form.get('discard') !== 'yes')) return page(400, '请确认放弃已保存的密钥')
     const password = form.get('password') ?? ''
-    if (action !== 'login') {
+    if (!reset && action !== 'login') {
       if (!validPassword(password)) return page(400, passwordHint)
       if (form.get('confirm') !== password) return page(400, '两次输入的密码不一致')
     }
@@ -213,6 +215,14 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
         return page(401, '密码错误，请重新输入')
       }
       if (!active || session !== current(request)) return redirect(response, '/auth')
+      if (reset) {
+        try {
+          await ctx.huaCredentialStorage.reset()
+        } catch {
+          return page(409, '未完成重设。请检查下方的保护状态和服务器上的原文件与备份，确认权限后再试')
+        }
+        return page(200, '旧凭据已留存。请重新设置凭据保护，在设置中重新填写密钥')
+      }
       if (action !== 'login') record = await savePassword(home, password, record)
       failures = new Failures()
       sources.clear()

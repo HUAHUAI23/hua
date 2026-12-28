@@ -1,5 +1,7 @@
 /** 服务器系统钥匙串。只以标准输入传入随机主密钥，原生命令的输出和错误不进入日志。 */
 import { execFile } from 'node:child_process'
+import { lstatSync } from 'node:fs'
+import { join } from 'node:path'
 import { HuaKeychainError } from './errors.ts'
 
 /** 系统主密钥读写。只有确定没有服务时才允许返回 false。 */
@@ -20,6 +22,16 @@ function command(file: string, args: string[], input = ''): Promise<string> {
     child.stdin?.on('error', fail)
     child.stdin?.end(input)
   })
+}
+
+function hasSessionBus(): boolean {
+  if (process.env.DBUS_SESSION_BUS_ADDRESS) return true
+  const runtime = process.env.XDG_RUNTIME_DIR
+  // 悬空链接也要查询。只有路径不存在才可跳过，权限等错误必须停止初始化。
+  if (runtime && lstatSync(join(runtime, 'bus'), { throwIfNoEntry: false })) return true
+  const uid = process.getuid?.()
+  if (uid === undefined) throw new HuaKeychainError('HUA_KEYCHAIN_RECOVERY_REQUIRED')
+  return !!lstatSync(`/run/user/${uid}/bus`, { throwIfNoEntry: false })
 }
 
 async function secretService(run: typeof command, method: 'ListNames' | 'ListActivatableNames'): Promise<boolean> {
@@ -44,6 +56,7 @@ export function createSystemKeychain(platform: NodeJS.Platform, run: typeof comm
     async available() {
       if (platform === 'darwin') return true
       if (platform !== 'linux') throw new HuaKeychainError('HUA_KEYCHAIN_RECOVERY_REQUIRED')
+      if (!hasSessionBus()) return false
       return await secretService(run, 'ListActivatableNames') || await secretService(run, 'ListNames')
     },
     async save(id, key) {

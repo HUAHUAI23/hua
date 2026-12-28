@@ -255,11 +255,15 @@ describe('ModelsSettingsSection', () => {
     expect(screen.getByRole('button', { name: new RegExp(en.priceSectionTitle, 'u') }).getAttribute('aria-expanded')).toBe('false')
   })
 
-  it('shows recovery guidance when the original credential store cannot be opened', async () => {
+  it.each([
+    ['HUA_KEYCHAIN_RECOVERY_REQUIRED', en.errorCredentialRecovery],
+    ['HUA_KEYCHAIN_WEB_DIRECTORY', en.errorWebDirectory],
+    ['HUA_KEYCHAIN_DESKTOP_DIRECTORY', en.errorDesktopDirectory],
+  ])('shows recovery guidance when the original credential store cannot be opened (%s)', async (code, message) => {
     renderSection('assistant', createActions({
-      listConnections: vi.fn().mockRejectedValue({ code: 'HUA_KEYCHAIN_RECOVERY_REQUIRED' }),
+      listConnections: vi.fn().mockRejectedValue({ code }),
     }))
-    expect((await screen.findByRole('alert')).textContent).toContain(en.errorCredentialRecovery)
+    expect((await screen.findByRole('alert')).textContent).toContain(message)
   })
 
   it('renders error state on load failure and recovers on retry', async () => {

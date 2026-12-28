@@ -3,6 +3,8 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
 import type {} from '@deepseek-ai/dsh-typert-protocol'
 
 const KEYCHAIN_ERROR_MESSAGES = {
+  HUA_KEYCHAIN_DESKTOP_DIRECTORY: '这个数据目录的密钥由桌面版保存，请在本版本使用单独的数据目录。',
+  HUA_KEYCHAIN_WEB_DIRECTORY: '这个数据目录的密钥由浏览器版保存，请在本版本使用单独的数据目录。',
   HUA_KEYCHAIN_SETUP_REQUIRED: '尚未设置凭据保护。请登录浏览器版，在 /auth 查看主密钥设置后保存密钥。',
   HUA_KEYCHAIN_RECOVERY_REQUIRED: '凭据读写已停止。请恢复原钥匙串并授权，或恢复原主密钥文件和权限，再检查密文及来源记录。',
   HUA_KEYCHAIN_CLI_UNAVAILABLE: '命令行缺少可用凭据。请先在浏览器版配置密钥，并使用相同的数据目录和系统用户。',
@@ -35,6 +37,10 @@ export class HuaKeychainError extends HarnessError {
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
+    /** 浏览器和命令行不能操作桌面版的密文。 */
+    HUA_KEYCHAIN_DESKTOP_DIRECTORY: {}
+    /** 桌面版不能操作浏览器版的凭据目录。 */
+    HUA_KEYCHAIN_WEB_DIRECTORY: {}
     /** 浏览器版尚未授权创建文件主密钥。 */
     HUA_KEYCHAIN_SETUP_REQUIRED: {}
     /** 已有密文、主密钥或来源不可用，必须恢复后才能继续。 */

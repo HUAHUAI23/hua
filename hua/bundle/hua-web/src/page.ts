@@ -22,6 +22,8 @@ const protection: Record<StorageStatus, string> = {
   keychain: '凭据加密保存在服务器上，主密钥由系统钥匙串保管。首次保存时请在服务器上允许访问。',
   consent: '服务器没有系统钥匙串服务。可以先安装钥匙串服务再刷新，或同意使用文件主密钥。' + fileProtection,
   file: '已启用文件主密钥。' + fileProtection,
+  desktop: '这个数据目录的密钥由桌面版保存，请在本版本使用单独的数据目录。',
+  unavailable: '无法确认凭据保护方式。请检查服务器的用户总线、钥匙串授权、访问工具和同名主密钥文件，恢复后重试。',
   recovery: '无法验证凭据保护。请检查服务器的钥匙串服务并解锁授权，或恢复原主密钥和权限（目录 0700、文件 0600）。请保留原密文与来源记录，恢复后刷新。',
 }
 
@@ -37,6 +39,8 @@ const styles = `
   input, button { box-sizing: border-box; width: 100%; font: inherit; padding: .55rem .75rem }
   input, button { border-radius: .5rem; border: 1px solid color-mix(in srgb, CanvasText 32%, Canvas) }
   input { margin-top: .25rem; background: Canvas; color: CanvasText }
+  input[type=checkbox] { width: auto; margin: 0 .5rem 0 0 }
+  summary { cursor: pointer; font-weight: 500 }
   button { background: Canvas; color: CanvasText }
   main > form:first-of-type button { background: CanvasText; color: Canvas }
   button:hover { box-shadow: 0 0 0 2px color-mix(in srgb, CanvasText 30%, Canvas) }
@@ -84,5 +88,10 @@ ${form(fields)}
 ${account ? form(button('revoke', '退出其他设备') + button('logout', '退出当前设备')) : ''}
 ${account && storage ? `<h2>凭据保护</h2><p>${protection[storage]}</p>` : ''}
 ${account && storage === 'consent' ? form(button('enable-file', '同意使用文件主密钥')) : ''}
+${account && storage === 'recovery' ? `<details><summary>放弃已保存的密钥，重新设置</summary>
+<p>仅在找不回主密钥时使用。旧凭据会改名留存。模型密钥和一起保存的 MCP 服务密钥都需重新填写。画布、会话和素材不变。</p>
+${form(field('current', '重新输入登录密码', true)
+  + '<label><input type="checkbox" name="discard" value="yes" required>我确认放弃已保存的密钥</label>'
+  + button('reset-credentials', '确认重新设置'))}</details>` : ''}
 </main></body></html>`)
 }

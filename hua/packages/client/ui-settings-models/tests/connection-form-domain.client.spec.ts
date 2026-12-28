@@ -109,6 +109,8 @@ describe('connection-form-domain', () => {
       expect(mapUpsertErrorKey(Object.assign(new Error('keychain'), { code }))).toBe('errorSubmitKeychainUnavailable')
     }
     expect(mapUpsertErrorKey({ code: 'HUA_KEYCHAIN_SETUP_REQUIRED' })).toBe('errorCredentialSetup')
+    expect(mapUpsertErrorKey({ code: 'HUA_KEYCHAIN_DESKTOP_DIRECTORY' })).toBe('errorDesktopDirectory')
+    expect(mapUpsertErrorKey({ code: 'HUA_KEYCHAIN_WEB_DIRECTORY' })).toBe('errorWebDirectory')
     expect(mapUpsertErrorKey({ code: 'HUA_KEYCHAIN_RECOVERY_REQUIRED' })).toBe('errorCredentialRecovery')
     expect(mapUpsertErrorKey(new Error('network timeout'))).toBe('errorSubmitGeneric')
   })

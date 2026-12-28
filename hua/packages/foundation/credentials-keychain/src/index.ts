@@ -20,7 +20,7 @@ import type {
 } from '@deepseek-ai/dsh-credentials'
 import Schema from '@deepseek-ai/schemastery'
 import { HuaKeychainError } from './errors.ts'
-import { ServerStorage } from './server.ts'
+import { checkDesktopDirectory, ServerStorage } from './server.ts'
 
 export { HuaKeychainError, type HuaKeychainErrorCode } from './errors.ts'
 export type { StorageStatus } from './server.ts'
@@ -299,10 +299,12 @@ export class KeychainCredentialProvider extends CredentialProvider {
     } catch (error) {
       if (isMissing(error)) {
         if (this.storage instanceof ServerStorage) await this.storage.checkEmpty()
+        else await checkDesktopDirectory(this.config.path)
         return emptyDocument()
       }
       throw new HuaKeychainError('HUA_KEYCHAIN_OPERATION_FAILED')
     }
+    if (!(this.storage instanceof ServerStorage)) await checkDesktopDirectory(this.config.path, ciphertext)
     if (ciphertext.length === 0) throw new HuaKeychainError('HUA_KEYCHAIN_CIPHERTEXT_INVALID')
     let plaintext: string
     try {
@@ -335,6 +337,7 @@ export function apply(ctx: Context, config: Config): void {
       ctx.provide('huaCredentialStorage', {
         status: () => storage.status(),
         enableFile: () => storage.enableFile(JSON.stringify(emptyDocument()), LOCK_WAIT_MS),
+        reset: () => storage.reset(LOCK_WAIT_MS),
       })
     }
     return
