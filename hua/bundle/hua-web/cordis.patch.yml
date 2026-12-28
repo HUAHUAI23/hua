@@ -38,3 +38,5 @@
         publicUrl: !!js ctx.webStartup.publicUrl
         trustedHosts: !!js ctx.webStartup.trustedHosts
         tls: !!js Boolean(ctx.webStartup.tls)
+        version: !!js process.env.HUA_WEB_VERSION
+        releaseUrl: !!js process.env.HUA_WEB_RELEASE_URL

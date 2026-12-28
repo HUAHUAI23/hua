@@ -1716,6 +1716,9 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
+      semver:
+        specifier: ^7.8.5
+        version: 7.8.5
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
@@ -1723,6 +1726,9 @@ importers:
       '@hua/credentials-keychain':
         specifier: workspace:^
         version: link:../../packages/foundation/credentials-keychain
+      '@types/semver':
+        specifier: ^7.8.0
+        version: 7.8.0
 
   hua/e2e:
     devDependencies:

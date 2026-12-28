@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -13,7 +14,7 @@ import { captureThemes, dropVideo, useChinese } from '../helpers/creation.ts'
 import { editDocument } from '../helpers/documents.ts'
 import { generateImage } from '../helpers/product-ui.ts'
 
-async function withWeb(page: Page, run: (requests: unknown[]) => Promise<void>) {
+async function withWeb(page: Page, run: (requests: unknown[]) => Promise<void>, releaseUrl = '') {
   const home = await mkdtemp(join(tmpdir(), 'hua-e2e-web-'))
   try {
     const providers = await configureByok(home)
@@ -24,6 +25,7 @@ async function withWeb(page: Page, run: (requests: unknown[]) => Promise<void>) 
       ], {
         cwd: resolve(import.meta.dirname, '../../..'),
         env: { ...process.env, ...providers.env, ...mediaImportEnv(), HOME: home,
+          HUA_WEB_VERSION: '1.2.3', HUA_WEB_RELEASE_URL: releaseUrl,
           HUA_HOME: home, DSH_HOME: join(home, 'dsh'), HUA_CLOUD_ENVIRONMENT: 'none' },
         stdio: ['ignore', 'pipe', 'pipe'],
       })
@@ -156,4 +158,45 @@ test('个人浏览器版支持文字创作、原件下载、画布编辑、生�
     expect((await readFile(await video.path())).toString('ascii', 4, 8)).toBe('ftyp')
     expect(requests).toHaveLength(1)
   })
+})
+
+test('部署机说明、密码管理和升级提示只在浏览器版出现', async ({ page, request }) => {
+  let checks = 0
+  let offline = false
+  const releases = createServer((_req, res) => {
+    checks++
+    if (offline) { res.writeHead(503).end(); return }
+    res.end(JSON.stringify({ version: '1.10.0' }))
+  })
+  releases.listen(0, '127.0.0.1')
+  try {
+    await once(releases, 'listening')
+    const address = releases.address()
+    if (!address || typeof address === 'string') throw new Error('更新源未能启动')
+    await withWeb(page, async () => {
+      expect((await request.head(new URL('/auth', page.url()).href)).status()).toBe(401)
+      expect(checks).toBe(0)
+      await useChinese(page)
+      await page.getByRole('button', { name: '设置', exact: true }).click()
+      const settings = page.getByRole('dialog')
+      await expect(settings.getByRole('button', { name: '电脑操作' })).toHaveCount(0)
+      await settings.getByRole('button', { name: '远程连接', exact: true }).click()
+      await expect(settings.getByText(/作用于部署 hua 的电脑/)).toBeVisible()
+      await expect(settings.getByText(/发现新版本 1.10.0/)).toBeVisible()
+      await expect(settings.getByText('sh install-hua-web.sh')).toBeVisible()
+      await captureThemes(page, 'web-settings')
+      const devicePage = page.waitForEvent('popup')
+      await settings.getByRole('link', { name: '管理密码与设备' }).click()
+      const devices = await devicePage
+      await expect(devices.getByRole('heading', { name: '密码与设备' })).toBeVisible()
+      await devices.close()
+      await expect(settings).toBeVisible()
+      offline = true
+      await settings.getByRole('button', { name: '通用', exact: true }).click()
+      await settings.getByRole('button', { name: '远程连接', exact: true }).click()
+      await expect(settings.getByRole('alert')).toContainText('暂时无法检查更新')
+      await expect(settings.getByText('sh install-hua-web.sh')).toHaveCount(0)
+      await expect(settings.getByRole('link', { name: '管理密码与设备' })).toBeVisible()
+    }, 'http://127.0.0.1:' + String(address.port))
+  } finally { releases.close() }
 })

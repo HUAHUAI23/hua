@@ -19,7 +19,7 @@
 | 电脑操作 | 原生桌面控制需要受支持的系统和授权，Linux 隐藏入口 | 助手的命令和文件操作作用于部署机，浏览器不提供原生桌面控制 | `agent-video.electron.ts` 的手工交接场景、浏览器设置 |
 | 通知 | 任务完成后显示页内消息 | 同左，后台系统通知还要求站点已获许可 | `ui-tasks` 通知测试、浏览器生图 |
 | 账号 | 云端设备授权后显示会员、额度和模型来源 | 访问密码只保护本实例。云端登录要求接收桌面专用回跳，浏览器尚不能登录、查询会员或使用云端模型 | `account.electron.ts`、[待拆分事项](https://github.com/HUAHUAI23/hua/issues/1080) |
-| 更新 | 安装包由桌面更新器处理 | 由部署机管理安装和升级 | [安装与升级任务](https://github.com/HUAHUAI23/hua/issues/1099) |
+| 更新 | 安装包由桌面更新器处理 | 远程连接页提示可用版本和部署机升级命令 | 回环更新清单，实际安装另见[安装与升级任务](https://github.com/HUAHUAI23/hua/issues/1099) |
 
 远程使用媒体功能请按[访问说明](../../docs/runbooks/web-access.md)让 Hua 监听回环地址，再通过 SSH 或同机 HTTPS 反向代理访问。媒体原件路由拒绝直接监听非回环地址的部署。
 
@@ -33,3 +33,4 @@
 | 画布快捷键 | [查看](shortcuts-light.png) | [查看](shortcuts-dark.png) |
 | 生图完成与任务通知 | [查看](generation-light.png) | [查看](generation-dark.png) |
 | 最近成片与下载 | [查看](movie-light.png) | [查看](movie-dark.png) |
+| 远程连接与升级提示 | [查看](web-settings-light.png) | [查看](web-settings-dark.png) |

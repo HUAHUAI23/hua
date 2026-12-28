@@ -15,12 +15,14 @@
     "@deepseek-ai/cordis": "workspace:~"
   },
   "devDependencies": {
+    "@types/semver": "^7.8.0",
     "@deepseek-ai/cordis": "workspace:~",
     "@hua/credentials-keychain": "workspace:^"
   },
   "dependencies": {
     "@deepseek-ai/dsh-client-connection": "workspace:*",
     "@deepseek-ai/dsh-host-webserver": "workspace:*",
-    "@deepseek-ai/schemastery": "workspace:~"
+    "@deepseek-ai/schemastery": "workspace:~",
+    "semver": "^7.8.5"
   }
 }

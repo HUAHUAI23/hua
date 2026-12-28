@@ -83,6 +83,7 @@ export function renderPage(response: ServerResponse, mode: keyof typeof headings
 <body><main><div class="brand">Hua</div><h1>${headings[mode]}</h1>
 ${insecure ? `<p role="alert">${warning}</p>` : ''}
 ${account ? '<a href="/">返回 Hua</a>' : '<p>登录状态仅保存在服务器内存中，服务重启后请重新登录。登录后访问 /auth 可查看凭据保护、修改密码或退出其他设备。</p>'}
+<p>助手的文件读写、命令和电脑操作作用于部署 hua 的电脑。请确认你有权操作这台电脑。</p>
 ${message ? `<p role="alert">${message}</p>` : ''}
 ${form(fields)}
 ${account ? form(button('revoke', '退出其他设备') + button('logout', '退出当前设备')) : ''}
