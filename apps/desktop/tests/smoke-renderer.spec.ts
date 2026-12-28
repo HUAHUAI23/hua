@@ -148,14 +148,14 @@ function launchWithWelcome(page: object, welcomeWindow: object, close: () => Pro
             isDestroyed: () => false,
             isVisible: () => true,
             getTitle: () => 'Welcome',
-            webContents: { getURL: () => 'file:///app.asar/renderer/welcome.html' },
+            webContents: { isDestroyed: () => false, getURL: () => 'file:///app.asar/renderer/welcome.html' },
           }]),
           {
             id: 1,
             isDestroyed: () => false,
             isVisible: () => state.mainVisible,
             getTitle: () => 'Hua',
-            webContents: { getURL: () => 'dsh-app://app/' },
+            webContents: { isDestroyed: () => false, getURL: () => 'dsh-app://app/' },
           },
         ],
       },
@@ -350,7 +350,7 @@ it('runs the workspace action after the canvas editor opens and fails the scenar
   expect(close).toHaveBeenCalledTimes(2)
 })
 
-it('prefers the main dsh-app window over welcome.html in capturePage fallback and saves diagnostics on failure', async () => {
+it('skips destroyed web contents during visibility checks, main window capture and failure diagnostics', async () => {
   const { page, close } = windowFixture(['boot info'], { loadError: true })
   const root = mkdtempSync(join(tmpdir(), 'hua-smoke-renderer-evidence-'))
   onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
@@ -363,6 +363,7 @@ it('prefers the main dsh-app window over welcome.html in capturePage fallback an
   const stderr = new EventEmitter()
   const mainPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
   const welcomePng = Buffer.from([0x00, 0x01, 0x02, 0x03])
+  const destroyedURL = vi.fn(() => { throw new TypeError('Object has been destroyed') })
   const electronApp = {
     firstWindow: async () => {
       stdout.emit('data', 'host-stdout-line\n')
@@ -376,11 +377,18 @@ it('prefers the main dsh-app window over welcome.html in capturePage fallback an
     }) => unknown) => fn({
       BrowserWindow: {
         getAllWindows: () => [{
+          id: 3,
+          isDestroyed: () => false,
+          isVisible: () => true,
+          getTitle: () => 'Closing',
+          webContents: { isDestroyed: () => true, getURL: destroyedURL },
+        }, {
           id: 2,
           isDestroyed: () => false,
           isVisible: () => showWelcomeFallback,
           getTitle: () => 'Welcome',
           webContents: {
+            isDestroyed: () => false,
             getURL: () => 'file:///app.asar/renderer/welcome.html',
             capturePage: async () => ({ toPNG: () => welcomePng }),
           },
@@ -390,6 +398,7 @@ it('prefers the main dsh-app window over welcome.html in capturePage fallback an
           isVisible: () => true,
           getTitle: () => 'Hua',
           webContents: {
+            isDestroyed: () => false,
             getURL: () => 'dsh-app://app/',
             capturePage: async () => ({ toPNG: () => mainPng }),
           },
@@ -412,10 +421,14 @@ it('prefers the main dsh-app window over welcome.html in capturePage fallback an
     status: string
     mainPageUrl: string
     screenshot: string
+    windows: { id: number; url: string | null }[]
   }
   expect(state.status).toBe('failed')
   expect(state.mainPageUrl).toBe('dsh-app://app/')
   expect(state.screenshot).toBe('electron-capturePage')
+  expect(state.windows).toContainEqual(expect.objectContaining({ id: 3, url: null }))
+  expect(state.windows).toContainEqual(expect.objectContaining({ id: 1, url: 'dsh-app://app/' }))
+  expect(destroyedURL).not.toHaveBeenCalled()
   expect(close).toHaveBeenCalledOnce()
 })
 
