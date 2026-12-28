@@ -378,6 +378,8 @@ function Details({ customChatModels, draft, errors, vendor, vendors, offer, conn
     change({ aliases: { ...draft.aliases, [model]: name } })
   }, [change, draft.aliases])
 
+  const desktop = 'dshDesktop' in globalThis
+  const secretHint = desktop ? 'fieldSecretHint' : 'fieldSecretWebHint'
   const modelField = (
     <Field error={errorText(errors.models)} hint={t(allowAll ? 'fieldModelsHint' : 'fieldModelsRequiredHint')} label={t('fieldModels')}>
       <ModelPicker
@@ -431,7 +433,8 @@ function Details({ customChatModels, draft, errors, vendor, vendors, offer, conn
         <Field
           error={errorText(errors.secret)}
           hint={<span className={styles.connectionNote}>
-            <span>{t(connection ? 'fieldSecretSavedHint' : 'fieldSecretHint')}</span>
+            <span>{t(connection ? 'fieldSecretSavedHint' : secretHint)}</span>
+            {desktop ? null : <a className={styles.connectionLink} href="/auth" rel="noopener noreferrer" target="_blank">{t('credentialProtection')}</a>}
             {draft.channel === 'official' && vendor?.keyUrl
               ? <a className={styles.connectionLink} href={vendor.keyUrl} rel="noreferrer" target="_blank">{t('getKey')}</a>
               : null}

@@ -255,6 +255,13 @@ describe('ModelsSettingsSection', () => {
     expect(screen.getByRole('button', { name: new RegExp(en.priceSectionTitle, 'u') }).getAttribute('aria-expanded')).toBe('false')
   })
 
+  it('shows recovery guidance when the original credential store cannot be opened', async () => {
+    renderSection('assistant', createActions({
+      listConnections: vi.fn().mockRejectedValue({ code: 'HUA_KEYCHAIN_RECOVERY_REQUIRED' }),
+    }))
+    expect((await screen.findByRole('alert')).textContent).toContain(en.errorCredentialRecovery)
+  })
+
   it('renders error state on load failure and recovers on retry', async () => {
     const listModels = vi.fn()
       .mockRejectedValueOnce(new Error('host offline'))
@@ -493,6 +500,9 @@ describe('ModelsSettingsSection', () => {
     let finish: (error: Error) => void = () => {}
     const upsertConnection = vi.fn<ModelsSettingsActions['upsertConnection']>(() => new Promise((_resolve, reject) => { finish = reject }))
     const dialog = await openNew(createActions({ upsertConnection }))
+    const protection = dialog.getByRole('link', { name: en.credentialProtection })
+    expect(protection.getAttribute('href')).toBe('/auth')
+    expect(protection.getAttribute('target')).toBe('_blank')
     type(dialog.getByLabelText(en.fieldSecret), 'sk-keychain')
     vi.useFakeTimers()
     try {

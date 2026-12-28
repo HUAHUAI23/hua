@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import type { McpManagedServerView } from '@deepseek-ai/dsh-api-remotes/client'
 import { Select } from '@hua/ui-kit/client'
 import type { InstalledSkill, McpInstall } from '@hua/preset-general/types'
+import { credentialErrorKey } from './connection-form-domain.ts'
 import type { ModelsSettingsLocaleKey } from './locales.ts'
 import styles from './settings-models.module.css'
 
@@ -52,7 +53,7 @@ export function ExtensionSettings({ actions, t }: Props) {
   const [live, setLive] = useState<readonly McpManagedServerView[]>()
   const [revision, refresh] = useState(0)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(false)
+  const [error, setError] = useState<ModelsSettingsLocaleKey>()
   const [panel, setPanel] = useState<Panel>()
   const [transport, setTransport] = useState<McpInstall['transport']>('stdio')
   const [confirm, setConfirm] = useState<string>()
@@ -60,7 +61,7 @@ export function ExtensionSettings({ actions, t }: Props) {
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
-    const fail = () => { if (!signal.aborted) setError(true) }
+    const fail = () => { if (!signal.aborted) setError('extError') }
     async function follow<T>(stream: AsyncIterable<T>, update: (item: T) => void) {
       for await (const item of stream) {
         if (signal.aborted) return
@@ -75,14 +76,14 @@ export function ExtensionSettings({ actions, t }: Props) {
 
   async function perform(run: () => Promise<void>) {
     setBusy(true)
-    setError(false)
+    setError(undefined)
     try {
       await run()
       setPanel(undefined)
       setConfirm(undefined)
       refresh(n => n + 1)
-    } catch (_error) {
-      setError(true)
+    } catch (failure) {
+      setError(credentialErrorKey(failure) ?? 'extError')
     } finally {
       setBusy(false)
     }
@@ -150,11 +151,11 @@ export function ExtensionSettings({ actions, t }: Props) {
   return <section className={styles.root} aria-label={t('extensions')} aria-busy={busy}>
     <header className={styles.header}>
       <h1 className={styles.title}>{t('extensions')}</h1>
-      <button className={styles.secondaryButton} disabled={busy} onClick={() => { setError(false); refresh(n => n + 1) }}>{t('refresh')}</button>
+      <button className={styles.secondaryButton} disabled={busy} onClick={() => { setError(undefined); refresh(n => n + 1) }}>{t('refresh')}</button>
     </header>
     <p className={styles.subtitle}>{t('extHelp')}</p>
     <p className={styles.subtitle}>{t('extTrust')}</p>
-    {error && <div role="alert" className={styles.errorBox}>{t('extError')}</div>}
+    {error && <div role="alert" className={styles.errorBox}>{t(error)}</div>}
     <div className={styles.section}>
       <h2 className={styles.sectionTitle}>{t('extSkills')}</h2>
       <p className={styles.subtitle}>{t('extShared')}</p>

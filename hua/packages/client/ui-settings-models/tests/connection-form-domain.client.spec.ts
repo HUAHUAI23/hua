@@ -108,6 +108,8 @@ describe('connection-form-domain', () => {
     for (const code of ['HUA_KEYCHAIN_STORAGE_UNAVAILABLE', 'HUA_KEYCHAIN_OPERATION_FAILED']) {
       expect(mapUpsertErrorKey(Object.assign(new Error('keychain'), { code }))).toBe('errorSubmitKeychainUnavailable')
     }
+    expect(mapUpsertErrorKey({ code: 'HUA_KEYCHAIN_SETUP_REQUIRED' })).toBe('errorCredentialSetup')
+    expect(mapUpsertErrorKey({ code: 'HUA_KEYCHAIN_RECOVERY_REQUIRED' })).toBe('errorCredentialRecovery')
     expect(mapUpsertErrorKey(new Error('network timeout'))).toBe('errorSubmitGeneric')
   })
 })

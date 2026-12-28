@@ -13,6 +13,8 @@
 
 ## 2. Host 方法登记
 
+浏览器版的 `/auth` 表单只在服务器端调用 `huaCredentialStorage.status`（纯显示状态）和 `huaCredentialStorage.enableFile`（本人操作，授权存放主密钥）。两者都不暴露为客户端 Remote 方法或助手工具。
+
 已有工具列出当前名称，缺工具列出目标名称与第 5 节任务号或已有 Issue。例外必须写明理由。混合接口按可交给助手的部分登记，本人步骤保留在界面。表中的任务号不是新开的 Issue。
 
 | Host 方法 | 分类 | 工具 | 覆盖依据、例外理由或待补产出 |

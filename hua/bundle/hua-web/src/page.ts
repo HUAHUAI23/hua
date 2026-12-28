@@ -1,4 +1,5 @@
 /** 登录在加载应用和客户端插件之前完成。表单只渲染本地文案和随机的防伪码。 */
+import type { StorageStatus } from '@hua/credentials-keychain'
 import type { ServerResponse } from 'node:http'
 import { passwordHint } from './password.ts'
 
@@ -14,6 +15,14 @@ function field(name: string, label: string, current = false): string {
 
 function button(action: string, label: string): string {
   return `<button name="action" value="${action}">${label}</button>`
+}
+
+const fileProtection = '主密钥单独存放在服务器的 ~/.config/hua-web/master.key，权限为 0600。只保护单独泄露的密文，无法抵御同一系统用户、管理员或两份文件同时泄露。'
+const protection: Record<StorageStatus, string> = {
+  keychain: '凭据加密保存在服务器上，主密钥由系统钥匙串保管。首次保存时请在服务器上允许访问。',
+  consent: '服务器没有系统钥匙串服务。可以先安装钥匙串服务再刷新，或同意使用文件主密钥。' + fileProtection,
+  file: '已启用文件主密钥。' + fileProtection,
+  recovery: '无法验证凭据保护。请检查服务器的钥匙串服务并解锁授权，或恢复原主密钥和权限（目录 0700、文件 0600）。请保留原密文与来源记录，恢复后刷新。',
 }
 
 const styles = `
@@ -43,8 +52,9 @@ const styles = `
  * @param insecure - 是否为非回环明文访问。
  * @param status - 当前操作的 HTTP 状态。
  * @param message - 固定提示文案。
+ * @param storage - 仅向已登录的所有者显示的凭据保护方式。
  */
-export function renderPage(response: ServerResponse, mode: keyof typeof headings, csrf: string, insecure: boolean, status = 200, message = ''): void {
+export function renderPage(response: ServerResponse, mode: keyof typeof headings, csrf: string, insecure: boolean, status = 200, message = '', storage?: StorageStatus): void {
   const form = (body: string) => `<form method="post" action="/auth"><input type="hidden" name="csrf" value="${csrf}">${body}</form>`
   const login = mode === 'login'
   const account = mode === 'account'
@@ -68,9 +78,11 @@ export function renderPage(response: ServerResponse, mode: keyof typeof headings
 <title>${headings[mode]} · Hua</title><style>${styles}</style></head>
 <body><main><div class="brand">Hua</div><h1>${headings[mode]}</h1>
 ${insecure ? `<p role="alert">${warning}</p>` : ''}
-${account ? '<a href="/">返回 Hua</a>' : '<p>登录状态仅保存在服务器内存中，服务重启后请重新登录。登录后访问 /auth 可修改密码或退出其他设备。</p>'}
+${account ? '<a href="/">返回 Hua</a>' : '<p>登录状态仅保存在服务器内存中，服务重启后请重新登录。登录后访问 /auth 可查看凭据保护、修改密码或退出其他设备。</p>'}
 ${message ? `<p role="alert">${message}</p>` : ''}
 ${form(fields)}
 ${account ? form(button('revoke', '退出其他设备') + button('logout', '退出当前设备')) : ''}
+${account && storage ? `<h2>凭据保护</h2><p>${protection[storage]}</p>` : ''}
+${account && storage === 'consent' ? form(button('enable-file', '同意使用文件主密钥')) : ''}
 </main></body></html>`)
 }

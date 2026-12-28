@@ -23,6 +23,7 @@ async function fixture(trustedHosts: string[] = []) {
     await ctx.fiber.dispose()
     rmSync(home, { recursive: true, force: true })
   })
+  ctx.provide('huaCredentialStorage', { status: async () => 'keychain', enableFile: vi.fn() })
   await ctx.plugin(Connection, { trustedHosts }).await()
   return { home, ctx }
 }
@@ -137,4 +138,37 @@ it('丢失登录记录后须在主机重置，不能从网页二次初始化', a
   expect(() => readPassword(home)).toThrow()
   await savePassword(home, 'another local test phrase', 'reset')
   expect(await matches(readPassword(home)!, password)).toBe(false)
+})
+
+it('只允许已登录的本人同源确认文件主密钥，错误后保留恢复说明', async () => {
+  const { ctx, submit, url } = await start(true)
+  const settings = ctx.huaCredentialStorage
+  const status = vi.spyOn(settings, 'status').mockResolvedValue('consent')
+  const enable = vi.spyOn(settings, 'enableFile')
+  expect(await (await fetch(url)).text()).not.toContain('凭据保护方式')
+  await submit({ action: 'enable-file' })
+  expect(status).not.toHaveBeenCalled()
+  const session = await submit({ action: 'login', password })
+  const cookie = session.headers.get('set-cookie')!.split(';')[0]!
+  const page = await (await fetch(url, { headers: { cookie } })).text()
+  const csrf = /name="csrf" value="([a-f0-9]+)"/u.exec(page)![1]!
+  expect(page).toContain('同意使用文件主密钥')
+  expect(page).toContain('无法抵御同一系统用户、管理员或两份文件同时泄露')
+  const action = 'enable-file'
+  expect((await submit({ action, csrf }, { cookie, origin: 'https://other.example' })).status).toBe(403)
+  expect((await submit({ action }, { cookie })).status).toBe(403)
+  expect(enable).not.toHaveBeenCalled()
+  status.mockResolvedValue('file')
+  const confirmed = await submit({ action, csrf }, { cookie })
+  const html = await confirmed.text()
+  expect(enable).toHaveBeenCalledTimes(1)
+  expect(html).toContain('已启用文件主密钥')
+  expect(html).not.toContain('同意使用文件主密钥')
+  status.mockResolvedValue('recovery')
+  enable.mockRejectedValueOnce(new Error('sensitive details'))
+  const stale = await submit({ action, csrf }, { cookie })
+  expect(stale.status).toBe(409)
+  const message = await stale.text()
+  expect(message).toContain('恢复原主密钥')
+  expect(message).not.toContain('sensitive details')
 })

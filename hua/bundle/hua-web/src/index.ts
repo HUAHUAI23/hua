@@ -9,7 +9,7 @@ import { renderPage } from './page.ts'
 import { matches, passwordHint, readPassword, savePassword, validPassword } from './password.ts'
 
 /** 先注册身份验证，再向监听器提供已检查的地址。 */
-export const inject = ['connection', 'connection.authentication']
+export const inject = ['connection', 'connection.authentication', 'huaCredentialStorage']
 
 /** 启动参数来自 webStartup，登录策略只影响本实例。 */
 export const Config = z.object({
@@ -155,7 +155,11 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
     const csrfName = prefix + '-csrf'
     const submitted = cookie(request, csrfName)
     const csrf = session?.csrf ?? (/^[a-f0-9]{64}$/u.test(submitted) ? submitted : token())
-    const page = (status: number, message = '') => renderPage(response, mode, csrf, !secure && !loopback, status, message)
+    const page = async (status: number, message = '') => {
+      const storage = session ? await ctx.huaCredentialStorage.status() : undefined
+      if (session && (!active || session !== current(request))) return redirect(response, '/auth')
+      renderPage(response, mode, csrf, !secure && !loopback, status, message, storage)
+    }
     if (!record && !loopback) return page(403, '请先从本机设置密码')
     if (request.method === 'GET') {
       if (!session) response.setHeader('Set-Cookie', `${csrfName}=${csrf}; ${attributes}`)
@@ -167,6 +171,14 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
     if (!form || form.get('csrf') !== csrf) return page(403, '页面已失效，请刷新重试')
     if (!active || session !== current(request)) return redirect(response, '/auth')
     const action = form.get('action')
+    if (session && action === 'enable-file') {
+      try {
+        await ctx.huaCredentialStorage.enableFile()
+      } catch {
+        return page(409, '未能确认文件主密钥设置。请检查下方的凭据保护方式和服务器权限')
+      }
+      return page(200, '已启用文件主密钥，请将它与密文分开备份')
+    }
     if (session && action === 'logout') {
       await revoke(session)
       response.setHeader('Set-Cookie', `${prefix}=; Max-Age=0; ${attributes}`)

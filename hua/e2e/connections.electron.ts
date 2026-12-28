@@ -40,6 +40,8 @@ test('没有连接时新增火山方舟图片连接，只填密钥，画布即�
 
     const key = dialog.getByLabel('API 密钥', { exact: true })
     await expect(key).toBeFocused()
+    await expect(dialog.getByText('密钥由系统钥匙串保护。')).toBeVisible()
+    await expect(dialog.locator('a[href="/auth"]')).toHaveCount(0)
     await expect(dialog.getByLabel('地址', { exact: true })).toHaveCount(0)
     await expect(dialog.getByRole('link', { name: '去哪里获取密钥' })).toHaveAttribute('href', /console\.volcengine\.com/)
     await page.keyboard.type(apiKey)
