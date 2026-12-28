@@ -1,12 +1,12 @@
 /** 唯一助手跨程序、画布、生成和电脑操作的离线验收。 */
-import { execFileSync } from 'node:child_process'
 import { existsSync, globSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { expect, test } from 'playwright/test'
+import { captureThemes, cutShots, expectShotSequence, useChinese } from './helpers/creation.ts'
 import { withApp } from './fixtures.ts'
 import { collectInvocations, createScriptedLlmServer, resolveGenerationOutcome, type ScriptedLlmReply, type ScriptedToolCall } from './fixtures/three-shot-llm.ts'
-import { loadSampleShotMp4, SAMPLE_SHOT_MP4_PATH } from './fixtures/three-shot-media.ts'
+import { loadSampleShotMp4 } from './fixtures/three-shot-media.ts'
 import { THREE_SHOT_VIDEO_MODEL_KEY } from './fixtures/three-shot-video-chain.ts'
 
 type App = Parameters<Parameters<typeof withApp>[0]>[0]
@@ -158,25 +158,14 @@ async function checkExports(app: App) {
 
 test('助手按清单剪辑画布上的全部视频并将成片导回画布', async () => {
   const prompt = '把画布上的视频都拿出来，按顺序剪成一条'
-  const agent = scenario(prompt, [
-    exportShots,
-    { name: 'bash', input: {
-      command: `cd shots && node -e 'for (const item of require("./manifest.json").items) console.log("file", item.fileName)' > list.txt && ${ffmpeg} -f concat -safe 1 -i list.txt -vf 'setpts=N/(12*TB)' -r 12 -c:v libvpx-vp9 -lossless 1 ../cut.webm`,
-      description: '按清单顺序无损拼接镜头',
-    } },
-    { name: 'canvas_import_media', input: { files: [{ path: 'cut.webm', title: '顺剪成片' }] } },
-  ], '成片已放回画布。')
+  const agent = scenario(prompt, cutShots(), '成片已放回画布。')
   await withApp(async app => {
     await dropShots(app)
     await app.chat(prompt)
     const calls = await agent.completed(app)
     const folder = await checkExports(app)
     const cut = join(folder, '..', 'cut.webm')
-    const decode = (path: string) => execFileSync(join(ffmpegRoot!, 'bin/ffmpeg'), [
-      '-v', 'error', '-i', path, '-f', 'rawvideo', '-pix_fmt', 'gray', '-',
-    ], { env: { ...process.env, LD_LIBRARY_PATH: join(ffmpegRoot!, 'lib') } })
-    const frames = [SAMPLE_SHOT_MP4_PATH, join(import.meta.dirname, 'fixtures/sample-shot-2.mp4')].map(decode)
-    expect(decode(cut).equals(Buffer.concat(frames))).toBe(true)
+    expectShotSequence(cut)
     expect(calls[2].text).toContain('4000 ms')
     await expect(app.page.locator('.react-flow__node').filter({ hasText: '顺剪成片' }).locator('video')).toHaveJSProperty('videoWidth', 128)
     await checkHistory(app, calls[2].id!, '.react-flow__node-local_upload', 3)
@@ -285,11 +274,7 @@ test('普通新会话生图、修改并生成视频，全程保留对话页面',
     await expect(page.getByRole('treeitem').first()).toBeVisible()
     const settings = page.getByRole('dialog')
     const button = (name: string) => page.getByRole('button', { name, exact: true })
-    await button('Settings').click()
-    await settings.getByRole('button', { name: 'General', exact: true }).click()
-    await settings.getByRole('button', { name: 'English', exact: true }).click()
-    await page.getByRole('menuitem', { name: '中文' }).click()
-    await page.keyboard.press('Escape')
+    await useChinese(page)
     await button('新建会话').last().click()
     const surface = page.locator('[data-canvas-surface="true"]')
     for (const [prompt, count, reply] of [[draw, 1, imageDone], [edit, 2, videoDone]] as const) {
@@ -375,4 +360,110 @@ test('普通新会话生图、修改并生成视频，全程保留对话页面',
     expect(providerReplay!.imageRequests).toHaveLength(2)
     await app.rejectSpend()
   }, { mediaImport: true, asyncProviders: { videoPollsBeforeSuccess: 1 }, llm })
+})
+
+test('普通对话连续生图，重启后从结果回到画布，助手接着手改提示词并可单独撤销', async () => {
+  const draw = '画一只在雾港等船的橘猫'
+  const edit = '改成黑猫'
+  const manual = '雾港栈桥上的黑猫，脚边有一封信'
+  const follow = '保留信，加一盏灯'
+  const final = `${manual}和一盏灯`
+  let read = ''
+  const llm = ({ apiKey }: { apiKey: string }) => createScriptedLlmServer({ apiKey }, blocks => {
+    if (!blocks.some(block => block.text === draw)) return '雾港的猫'
+    const history = collectInvocations(blocks)
+    const failure = history.find(call => call.failed)
+    if (failure) return failure.text
+    const image = history.find(call => call.name === 'canvas_add_nodes')
+    if (!image) return { name: 'canvas_add_nodes', input: { nodes: [{
+      nodeType: 'image_generation', title: '雾港', prompt: draw, model: 'image/openai/gpt-image-1',
+    }] } }
+    const id = nodeId(image.text)
+    const update = (prompt: string) => ({ name: 'canvas_update_node', input: { nodeId: id, patch: { prompt } } })
+    const start = blocks.findLastIndex(block => block.text?.includes(follow))
+    if (start >= 0) {
+      const calls = history.filter(call => call.index > start)
+      if (!calls.length) return { name: 'canvas_read', input: { depth: 'full', nodeIds: [id] } }
+      read = calls[0].text
+      return calls.length === 1 ? update(final) : '已加灯。'
+    }
+    const editing = blocks.some(block => block.text?.includes(edit))
+    const again = blocks.some(block => block.text?.includes('再生成一次，保留原结果'))
+    if (editing && !history.some(call => call.name === 'canvas_update_node')) return update('雾港等船的黑猫')
+    const images = history.filter(call => call.name === 'generate_image')
+    if (images.length < (again ? 3 : editing ? 2 : 1)) return { name: 'generate_image', input: { nodeId: id } }
+    const outcome = resolveGenerationOutcome(images.at(-1)!, blocks, history, blocks.length)
+    if (outcome.state === 'needs_status') return { name: 'check_task', input: { taskId: outcome.taskId } }
+    return outcome.state === 'succeeded' ? `第 ${images.length} 张已画好。` : '等待生成。'
+  })
+  await withApp(async app => {
+    await app.resizeWindow(1440, 900)
+    const { page } = app
+    await useChinese(page)
+    await page.getByRole('button', { name: '新建会话', exact: true }).last().click()
+    const composer = () => app.page.locator('[data-composer-input][contenteditable=true]')
+    const cards = () => app.page.locator('[data-card-kind="image"]')
+    const action = (name: string) => cards().last().getByRole('button', { name, exact: true })
+    const generated = async (count: number) => {
+      await app.approveSpend()
+      await expect(page.getByText(`第 ${count} 张已画好。`, { exact: true }).first()).toBeVisible()
+      await expect(cards().locator('figure img')).toHaveCount(count)
+      await expect(page.locator('[data-canvas-surface=true]')).toHaveCount(0)
+    }
+    await composer().fill(draw)
+    await composer().press('Enter')
+    await generated(1)
+    await action('修改').click()
+    await expect(composer()).toContainText('图片 1')
+    await page.keyboard.insertText(edit)
+    await page.keyboard.press('Enter')
+    await generated(2)
+    await action('重新生成').click()
+    await generated(3)
+    expect(app.providerReplay!.imageRequests.map(request => request.prompt)).toEqual([draw, '雾港等船的黑猫', '雾港等船的黑猫'])
+    await page.screenshot({ path: test.info().outputPath('regenerated.png') })
+
+    const resumed = await app.restart()
+    await resumed.locator('[data-row-key^="session:"]').first().click()
+    await expect(cards().locator('figure img')).toHaveCount(3)
+    await action('在画布中查看').click()
+    const prompt = resumed.getByRole('textbox', { name: '提示词', exact: true })
+    await expect(prompt).toHaveValue('雾港等船的黑猫')
+    await prompt.fill(manual)
+    await composer().fill(follow)
+    await composer().press('Enter')
+    await expect(resumed.getByText('已加灯。', { exact: true })).toBeVisible()
+    expect(read).toContain(manual)
+    await expect(prompt).toHaveValue(final)
+    await resumed.locator('button[data-turn-process][aria-expanded=false]').last().click()
+    await resumed.locator('button[data-process-activity][aria-expanded=false]').last().click()
+    const undo = resumed.getByRole('button', { name: '撤销这次修改' }).last()
+    await expect(undo).toBeEnabled()
+    const id = await resumed.locator('.react-flow__node-image_generation').getAttribute('data-id')
+    const identifier = resumed.locator('section[data-call-id]').filter({ has: resumed.getByRole('button', { name: '撤销这次修改' }) }).last().getByTitle(id!, { exact: true })
+    const footer = resumed.locator('[data-clock=end]').last()
+    const usage = footer.locator('button[aria-haspopup=dialog]')
+    const clock = footer.locator(':scope > span:last-child > span:last-child')
+    for (const [width, height] of [[1440, 900], [1024, 700]]) {
+      await app.resizeWindow(width, height)
+      await captureThemes(resumed, `resume-${width}`)
+      await expect(identifier).toBeVisible()
+      await expect.poll(() => identifier.evaluate(element => {
+        const range = document.createRange()
+        range.selectNodeContents(element.firstChild!)
+        return new Set([...range.getClientRects()].map(rect => rect.top)).size
+      })).toBe(1)
+      await expect(usage).toBeVisible()
+      await expect(clock).toBeVisible()
+      await expect.poll(async () => {
+        const button = await usage.boundingBox()
+        const time = await clock.boundingBox()
+        return button && time && button.x + button.width <= time.x
+      }).toBe(true)
+    }
+    await undo.click()
+    await expect(prompt).toHaveValue(manual)
+    await expect(cards().locator('figure img')).toHaveCount(3)
+    await resumed.screenshot({ path: test.info().outputPath('undone.png') })
+  }, { mediaImport: true, asyncProviders: {}, llm })
 })
