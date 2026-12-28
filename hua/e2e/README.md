@@ -77,6 +77,8 @@ M2 无外网回放夹具位于 `hua/e2e/fixtures/`：
 
 Playwright 辅助函数按领域拆分在 `hua/e2e/helpers/`（`approval.ts`、`assets.ts`、`documents.ts`、`versions.ts`），既可直接导入，也已挂载到 `withApp` 工作区句柄。`helpers/product-ui.ts` 是设置页连接向导和画布生图的界面操作，桌面安装包验收（`apps/desktop/scripts/smoke-installed-package.mjs`）导入同一组函数；这两处界面改动时只改这里。它只使用定位器操作，并需同时适用中英文界面。
 
+从画布列表直接新建或切换画布后，用 `waitForEditorLayout(page, title)` 确认目标标题已出现、侧栏已收起且编辑器位置和宽度已稳定。`openCanvas()` 和 `reopenCanvas()` 已包含这项检查。`layout-compare.electron.ts` 还会在打开设置前确认画布已同步，逐张核对新节点的默认参数。
+
 `canvas.electron.ts` 在不同窗口尺寸下检查生图和生视频停靠面板、视口控件与小地图是否相互遮挡。调整窗口后，对话分栏可能继续改变画布宽度。每次比较的坐标都在同一次 `evaluate` 中读取，打开小地图后重新测量。
 
 `asset-library.electron.ts` 在侧栏同时提供「资产」和「取消固定」时检查能否打开资产库。用例使用本机 FFmpeg 验证全局资产的上传去重、筛选、重启、图像与音视频预览、单项与批量另存原件、批量添加到画布及撤销重做、跨工作区关联提示、三类媒体随原草稿发送到 mock 以及全局删除后的画布保留。见 [完整应用截图](uir-26/README.md)。
