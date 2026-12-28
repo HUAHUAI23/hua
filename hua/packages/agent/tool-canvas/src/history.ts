@@ -58,9 +58,29 @@ export function historyTools(canvas: CanvasService, logger: CanvasToolLogger) {
   return [
     defineHuaTool({
       name: 'undo_edit',
-      description: '按原始序号撤销本会话助手在当前画布的一次编辑，不影响其他作者。返回原始调用 ID 和新序号。',
-      parameters, hua, output,
-      execute: (args, exec) => change('undo', args, exec),
+      description: '按 seq 撤销本会话助手在当前画布的一次编辑，或仅用 batchId 一次撤销整批原文拆分。返回原始调用与新序号或撤销的批次 ID。',
+      parameters: {
+        ...parameters, seq: { type: 'integer', description: parameters.seq.description },
+        batchId: { type: 'string', description: 'split_text_to_canvases 返回的批次 ID，不能与 seq 或 callId 同传。' },
+      },
+      hua: { sideEffect: 'draft', kind: 'instant', produces: ['canvas-change'] },
+      output: {
+        ...output,
+        schema: { oneOf: [output.schema, { type: 'object', additionalProperties: false, properties: {
+          batchId: { type: 'string', required: true }, status: { type: 'string', required: true },
+        } }] },
+      },
+      async execute(args, exec) {
+        if (args.batchId === undefined && args.seq !== undefined) return change('undo', { ...args, seq: args.seq }, exec)
+        if (!args.batchId || Object.keys(args).length !== 1 || !canvas.undoSplit) throw new ToolArgsError(['请提供编辑序号 seq 或单独提供拆分批次 batchId。'])
+        const { session } = requireAgent(exec.agent)
+        try {
+          const { batchId, status } = canvas.undoSplit(args.batchId, { author: 'agent', sessionId: session.id, callId: exec.rootCallId })
+          return { batchId, status }
+        } catch (error) {
+          throw canvasFailure(error, logger, exec.name)
+        }
+      },
     }),
     defineHuaTool({
       name: 'redo_edit',

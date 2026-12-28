@@ -8,7 +8,7 @@ import { recording } from '../packages/generation/generation-openai-images/tests
 import { expect, test, type Locator, type Page } from 'playwright/test'
 import { generatedThumbnail, withApp, type PreparedEpisode } from './fixtures.ts'
 import { fillSceneAssetDialog } from './helpers/assets.ts'
-import { dropVideo } from './helpers/creation.ts'
+import { dropVideo, openFirstSession } from './helpers/creation.ts'
 import { expectDecoded } from './helpers/media.ts'
 import { addImageNode, generateImage, generationNode } from './helpers/product-ui.ts'
 import { createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
@@ -224,8 +224,7 @@ test('普通会话打开画布、放大、关闭再展开，保留回答、草�
   let replying = false
   await withApp(async ({ page, resizeWindow }) => {
     await resizeWindow(1440, 900)
-    await page.getByRole('button', { name: /^(New session|新建会话)$/ }).last().click()
-    const input = page.locator('[data-composer-input][contenteditable="true"]')
+    const { input } = await openFirstSession(page)
     await input.fill('我想画一张清晨的山谷。')
     await input.press('Enter')
     await expect(page.getByText(/山谷的光线渐渐明亮。$/)).toBeVisible()

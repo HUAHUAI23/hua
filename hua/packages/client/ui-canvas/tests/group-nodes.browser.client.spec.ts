@@ -369,22 +369,17 @@ describe.skipIf(!chromium)('canvas flow_group and node_group browser flow', () =
         shot1: string
       })
 
-      // Trigger group run on flow_group and wait for aggregate status 1/2 + cancel button.
-      await page.click(`[data-group-id="${ids.flowGroupId}"] [data-action="run-group"]`)
-      await page.waitForSelector(`[data-group-id="${ids.flowGroupId}"] [data-group-run-status="running"]`, { timeout: 5000 })
-      await page.waitForSelector(`[data-group-id="${ids.flowGroupId}"] [data-action="cancel-group-run"]`, { timeout: 5000 })
-
-      const statusText = await page.evaluate((gid: string) => {
-        return document.querySelector(`[data-group-id="${gid}"] [data-group-run-status="running"]`)?.textContent ?? ''
-      }, ids.flowGroupId)
-      expect(statusText).toContain('1/2')
+      const group = `[data-group-id="${ids.flowGroupId}"]`
+      await page.click(`${group} [data-action="run-group"]`)
+      await page.waitForSelector(`${group} [data-action="cancel-group-run"]`, { timeout: 5000 })
+      // The running badge can appear before the first member finishes.
+      await page.waitForSelector(`${group} [data-group-run-status="running"]:has-text("1/2")`, { timeout: 5000 })
 
       const screenshotPath = resolve('hua/packages/client/ui-canvas/tests/__screenshots__/group-nodes-canvas.png')
       await page.screenshot({ path: screenshotPath })
       expect(existsSync(screenshotPath)).toBe(true)
 
       // Cancellation clears the badge and allows a new run once the last member stops.
-      const group = `[data-group-id="${ids.flowGroupId}"]`
       await page.click(`${group} [data-action="cancel-group-run"]`)
       await page.waitForSelector(`${group}[data-group-status="cancelled"]`, { timeout: 5000 })
       await page.waitForSelector(`[data-node-toolbar="${ids.flowGroupId}"] button[aria-label="运行整组"]:enabled`, { timeout: 5000 })

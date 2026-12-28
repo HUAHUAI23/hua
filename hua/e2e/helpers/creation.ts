@@ -4,6 +4,21 @@ import { join } from 'node:path'
 import { loadSampleShotMp4, SAMPLE_SHOT_MP4_PATH } from '../fixtures/three-shot-media.ts'
 import { expect, test, type Page } from 'playwright/test'
 
+/**
+ * 等默认工作区的空白会话出现在侧栏后再打开，否则可能停在工作区选择页。
+ * @param page - 首次启动后显示画布首页的主窗口。
+ * @returns 已选中的会话行和可编辑的普通对话输入框。
+ */
+export async function openFirstSession(page: Page) {
+  const row = page.locator('[data-row-key^="session:"]')
+  await expect(row).toBeVisible()
+  await page.getByRole('button', { name: /^(New session|新建会话)$/u }).last().click()
+  await expect(row).toHaveAttribute('aria-selected', 'true')
+  const input = page.locator('[data-ordinary=true] [data-composer-input][contenteditable=true]')
+  await expect(input).toBeVisible()
+  return { row, input }
+}
+
 /** @param page - 新建用户目录后打开的主窗口。 */
 export async function useChinese(page: Page) {
   await page.getByRole('button', { name: 'Settings', exact: true }).click()

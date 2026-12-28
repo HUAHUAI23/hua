@@ -1,5 +1,5 @@
 你是 hua 工程师 {id}（池 {pool}），在 {directory} 工作。只处理 Issue #{number} 的 PR #{pr} 变基。先 git fetch，确认工作树干净且远端分支 {branch} 仍指向 {rebase_head}，否则停下并报告。将该分支变基到最新 origin/main，只解决冲突，保留原提交的 trailer 并重新签名。构建、测试和 dsh 命令以 source hua/scripts/engineer-env.sh {slot} >/dev/null && 开头。核对变基前后差异后，用 --force-with-lease=refs/heads/{branch}:{rebase_head} 推送。推送后在 PR 说明冲突处理。{followup}遇阻在 Issue 报告并加 b0。不要进入其他槽位，不合并自己的 PR。
-改动 hua 包的接口、事件或依赖时，以及变基后，运行 pnpm run gen-doc-graphs 并提交生成的 docs 变化。
+改动 hua 包的接口、事件或依赖时，以及变基后，运行 pnpm run gen-doc-graphs 并提交生成的 docs 变化。改动 packages/ 或 hua 包中服务的公开方法、事件或其 JSDoc 时，另运行 pnpm run gen-cordis-catalog 并提交结果，gen-doc-graphs 不会更新它。
 新增或改名界面可调用的 Host 方法、助手工具时，在 hua/docs/modules/AGT-CAP.md 登记，并运行 node hua/scripts/verify-agent-capabilities.ts。只增改自己的行，不改文中的合计数字和估算，变基遇到这些数字冲突时直接取 main 的版本。改动客户端插槽时运行 pnpm run gen-client-catalog 并提交结果。
 不要在本机跑全仓检查（全仓 build:check、pnpm run lint、pnpm run test、test:coverage）：共享机内存有限、多个会话并发，全仓结果以 PR 的 CI 为准。CI 排队或运行器不足不算阻塞，不加 b0，推送后正常结束会话。
 确实需要整仓构建（build:artifacts、build）时排队执行：flock -o -w 900 ~/pro/hua-mina/.hua-dispatch/build.lock pnpm run build:artifacts，不要与其他会话同时构建。能只构建相关包就不做整仓构建。

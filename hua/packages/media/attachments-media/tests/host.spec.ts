@@ -335,6 +335,9 @@ async function desktopRoundTrip(real: boolean) {
     const mediaId = MediaObjectIdSchema.parse(row.id)
     expect(cold.mediaAttachments.hasVideo(sessionId, mediaId)).toBe(file.type.startsWith('video/'))
     expect(cold.mediaAttachments.hasVideo(SessionId('other'), mediaId)).toBe(false)
+    const signal = new AbortController().signal
+    expect(await cold.mediaAttachments.readText(sessionId, mediaId, signal)).toBe(file.type.startsWith('text/') ? await file.text() : undefined)
+    expect(await cold.mediaAttachments.readText(SessionId('other'), mediaId, signal)).toBeUndefined()
     expect(snapshot).toContain(row.id)
     snapshot = snapshot.replaceAll(row.id, `{{media:${file.name}}}`)
   }

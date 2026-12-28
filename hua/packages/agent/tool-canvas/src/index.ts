@@ -25,6 +25,7 @@ import {
   type GenerationModelLookup,
 } from './contract-schema.ts'
 import { directoryTools } from './directory.ts'
+import { splitTool } from './split.ts'
 import { historyTools } from './history.ts'
 import { graphTools } from './graph.ts'
 import { canvasToolMetadata } from './metadata.ts'
@@ -188,6 +189,7 @@ export function apply(ctx: Context): void {
   }
   const tools: readonly HuaToolDefinition[] = [
     ...directoryTools(ctx),
+    splitTool(ctx),
     createCanvasReadTool(ctx.canvas, logger),
     createCanvasAddNodesTool(ctx.canvas, logger, getGeneration, lookup),
     createCanvasUpdateNodeTool(ctx.canvas, logger, getGeneration, lookup),

@@ -72,7 +72,12 @@
     "src"
   ],
   "dependencies": {
+    "@deepseek-ai/dsh-attachment": "workspace:~",
+    "@deepseek-ai/dsh-fs": "workspace:~",
     "@deepseek-ai/dsh-scope": "workspace:~",
+    "@hua/attachments-media": "workspace:~",
+    "@hua/documents": "workspace:~",
+    "@hua/playbooks": "workspace:~",
     "@hua/agent-kit": "workspace:~",
     "@hua/canvas": "workspace:~",
     "@hua/contracts": "workspace:~",

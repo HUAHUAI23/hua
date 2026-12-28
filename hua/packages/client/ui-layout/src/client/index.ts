@@ -44,9 +44,9 @@ declare module '@deepseek-ai/cordis' {
     /**
      * Open the canvas panel at an existing node.
      * @mode emit
-     * @param target - Host-checked canvas and node.
+     * @param target - Host-checked canvas and node. mainConversation opens the canvas with its own conversation.
      */
-    'hua/canvas/navigate'(target: CanvasFocus): void
+    'hua/canvas/navigate'(target: CanvasFocus & { mainConversation?: boolean }): void
     /**
      * Refresh undo availability after a confirmed canvas update.
      * @mode emit
@@ -202,6 +202,11 @@ function registerCanvas(ctx: Context): void {
   let locateConversation: ((target: ConversationLocateTarget) => Promise<ConversationLocateResult>) | undefined
   let referenceNodes: ((request: CanvasNodeReferenceRequest) => Promise<CanvasNodeReferenceResult>) | undefined
   ctx.on('hua/canvas/navigate', target => {
+    if (target.mainConversation && ctx.layout.panelInfo.getSnapshot().activePanelId !== PANEL_ID) {
+      queued = target
+      ctx.layout.selectPanel(PANEL_ID)
+      return
+    }
     if (navigate) {
       navigate(target)
       if (ctx.layout.panelInfo.getSnapshot().activePanelId === null) return

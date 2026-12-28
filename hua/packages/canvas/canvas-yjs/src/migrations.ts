@@ -1,4 +1,5 @@
 import type { ModuleMigration } from '@hua/db'
+import { SplitFiles } from './split-storage.ts'
 
 /** Forward-only schema owned by the canvas module. */
 export const CANVAS_MIGRATIONS: readonly ModuleMigration[] = [{
@@ -67,5 +68,35 @@ export const CANVAS_MIGRATIONS: readonly ModuleMigration[] = [{
     db.exec(`CREATE TABLE canvas_workspaces (
       project_id TEXT PRIMARY KEY, path TEXT UNIQUE NOT NULL, title TEXT NOT NULL
     ) STRICT;`)
+  },
+}, {
+  version: 9,
+  up(db) {
+    db.exec(`CREATE TABLE canvas_splits (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL, source_key TEXT NOT NULL, digest TEXT NOT NULL,
+      session_id TEXT NOT NULL, call_id TEXT NOT NULL, previous_id TEXT, entries TEXT NOT NULL,
+      undone INTEGER NOT NULL DEFAULT 0, UNIQUE(session_id, call_id)
+    ) STRICT;
+    CREATE INDEX canvas_splits_source ON canvas_splits(project_id, source_key);
+    CREATE INDEX canvas_splits_previous ON canvas_splits(previous_id, undone);`)
+  },
+}, {
+  version: 10,
+  up(db) {
+    db.exec(`ALTER TABLE canvas_splits ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE canvas_splits ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;`)
+    const now = Date.now()
+    db.run('UPDATE canvas_splits SET created_at=?, updated_at=?', [now, now])
+    const files = new SplitFiles()
+    try {
+      for (const row of db.all('SELECT id FROM canvas_splits WHERE length(CAST(entries AS BLOB)) > 65536')) {
+        const id = String(row.id)
+        const json = db.get('SELECT entries FROM canvas_splits WHERE id=?', [id])?.entries
+        db.run('UPDATE canvas_splits SET entries=? WHERE id=?', [files.store(db, String(json)), id])
+      }
+    } catch (error) {
+      files.rollback()
+      throw error
+    }
   },
 }]

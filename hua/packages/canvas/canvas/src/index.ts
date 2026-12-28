@@ -166,8 +166,30 @@ export interface CanvasWorkspace {
   readonly sessionIds: readonly SessionId[]
 }
 
+/** 一次拆分只接收 Host 从原文截取的片段。再次提交须带用户选定的批次。 */
+export interface CanvasSplit {
+  readonly projectId: ProjectId
+  readonly sourceKey: string
+  readonly digest: string
+  readonly parts: readonly { title: string; text: string }[]
+  readonly decision?: { batchId: string; action: 'update' | 'copy' }
+}
+
+/** 按原文顺序返回。existing 只列出已有画布，不写入。 */
+export interface CanvasSplitResult {
+  status: 'existing' | 'created' | 'updated' | 'undone'
+  batchId: string
+  /** 仅在已有画布不能整批更新时返回 true。原文节点已删除的画布省略 nodeId。 */
+  copyOnly?: boolean
+  canvases: { canvasId: CanvasId; nodeId?: NodeId; title: string }[]
+}
+
 /** Host-owned Canvas Service used by Client remotes and in-process callers. */
 export interface CanvasService {
+  /** @param input - 工作区、来源摘要与原文片段。@param origin - 发起调用。@returns 可整体撤销的拆分批次。 */
+  splitText?(input: CanvasSplit, origin: Extract<CanvasOrigin, { author: 'agent' }>): CanvasSplitResult
+  /** @param batchId - 原始批次。@param origin - 当前会话的撤销调用。@returns 已撤销的批次。 */
+  undoSplit?(batchId: string, origin: Extract<CanvasOrigin, { author: 'agent' }>): CanvasSplitResult
   /** @returns 当前登记的工作区和保留的历史归属，默认工作区在前。 */
   workspaces?(): readonly CanvasWorkspace[]
   /**
