@@ -4,6 +4,7 @@ export { Button, type ButtonProps } from './Button.tsx'
 export { Dialog, type DialogProps } from './Dialog.tsx'
 export { ConfirmDeleteDialog, FormDialog, type ConfirmDeleteDialogProps, type FormDialogProps } from './FormDialog.tsx'
 export { Field, SecretInput, TextArea, TextInput, useField, type FieldProps, type SecretInputProps } from './Field.tsx'
+export { PopoverPortal, type PopoverPortalProps } from './PopoverPortal.tsx'
 export { Notice, type NoticeProps } from './Notice.tsx'
 export { AdvancedSettings, Steps, type AdvancedSettingsProps, type StepsProps } from './Sections.tsx'
 export {

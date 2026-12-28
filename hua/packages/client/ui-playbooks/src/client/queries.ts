@@ -1,5 +1,5 @@
 /** TanStack Query keys, hooks, and Host action contract for `@hua/ui-playbooks`. */
-import type { WritingFocus } from '../types.ts'
+import type { SoundtrackList, WritingFocus } from '../types.ts'
 import type { AssetView } from '@hua/story-assets/types'
 import type { ChainRunId, ChainSnapshot, RemoteChainOutcome } from '@hua/chains/types'
 import { QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -7,6 +7,7 @@ import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/c
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { BasisStaleness, BasisRef, DocumentContent, DocumentId, DocumentVersionMeta, DocumentScope, DocumentView } from '@hua/documents/types'
 import type { ComposeProject, ComposeProgress, ComposeTarget, ComposeSaveResult, ComposeInput, ComposeReply, ComposeScope } from '@hua/compose/types'
+import type { LocalUploadMedia } from '@hua/contracts'
 import type { CanvasId, ProjectId } from '@hua/ids'
 import type {
   WritingModel, WorkExport, WorkExportOptions,
@@ -55,6 +56,8 @@ export interface PlaybookNavigateTarget {
 
 /** 成片工作台按当前项目执行的 Host 操作。 */
 export interface ComposeActions {
+  audio(canvasId: CanvasId): Promise<SoundtrackList>
+  insertAudio(canvasId: CanvasId, media: LocalUploadMedia & { name: string }, x: number): Promise<void>
   watch(owner: ComposeProject, signal: AbortSignal): AsyncIterable<readonly ComposeProgress[]>
   onReset(listener: () => void): () => void
   cancel(target: ComposeTarget): Promise<string>

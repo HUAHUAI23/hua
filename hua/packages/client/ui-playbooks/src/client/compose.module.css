@@ -39,7 +39,7 @@
 
 .spacer, .row strong { flex: 1; min-width: 0; }
 .spacer { color: var(--dsw-alias-label-secondary); }
-.empty, .work, .picker, .movie { display: flex; flex-direction: column; gap: 12px; }
+.empty, .work, .picker, .movie, .controls { display: flex; flex-direction: column; gap: 12px; }
 .work, .empty { flex: 1; }
 .picker { min-width: 0; flex: 1; }
 .grid {
@@ -222,3 +222,24 @@
   .player { min-height: 220px; }
   .grid { min-height: 300px; }
 }
+
+.audioList {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 132px;
+  height: 0;
+  overflow: auto;
+  gap: 12px;
+  padding: 4px;
+}
+
+.audioList > .row {
+  padding: 12px;
+  background: var(--dsw-alias-bg-base);
+  border-radius: var(--dsw-radius-sm);
+}
+
+.audioList audio { width: min(300px, 45%); height: 36px; }
+.audioList strong { min-width: 100px; font-weight: 500; }
+.audioHint, .audioList span:not([role]) { color: var(--dsw-alias-label-secondary); }

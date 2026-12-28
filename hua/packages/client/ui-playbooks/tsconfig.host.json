@@ -14,6 +14,7 @@
     { "path": "../../../../packages/typert/protocol" },
     { "path": "../../media/compose" },
     { "path": "../../content/compose-planner" },
+    { "path": "../../content/story-assets" },
     { "path": "../../content/playbooks" }
   ]
 }

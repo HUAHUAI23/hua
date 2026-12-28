@@ -73,6 +73,7 @@ async function mountReplay(
     chains: {},
     ...(withWorkbench ? {
       compose: {},
+      composeAudio: {},
       writingContext: { follow: async function* (_session: SessionId, _focus: object, signal: AbortSignal) {
         yield true
         if (!signal.aborted) await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })

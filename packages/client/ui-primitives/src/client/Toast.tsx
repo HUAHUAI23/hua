@@ -76,6 +76,7 @@ export function Toast({ text, icon, tone, anchor, holdMs = HOLD_MS, actions, onD
   return createPortal(
     <div
       className={css.toast}
+      data-toast=""
       role="alert"
       style={{
         ...left === null ? {} : { left },

@@ -47,7 +47,7 @@
   "hua/packages/client/ui-free-chat/src/client/KnowledgePicker.tsx": {
     "select": 1
   },
-  "hua/packages/client/ui-free-chat/src/client/PopoverPortal.tsx": {
+  "hua/packages/client/ui-kit/src/client/PopoverPortal.tsx": {
     "dialog": 1
   },
   "hua/packages/client/ui-media/src/client/MediaViewer.tsx": {

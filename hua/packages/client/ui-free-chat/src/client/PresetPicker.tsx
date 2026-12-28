@@ -3,9 +3,10 @@
 import { useCallback, useId, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import type { PresetSelection } from '@hua/free-chat/types'
 import type { PromptPreset, PromptPresetId } from '@hua/prompt-presets/types'
-import { buildPresetVariableValues, errorMessage, groupPresetsByCategory } from './domain.ts'
+import { PopoverPortal } from '@hua/ui-kit/client'
+import { buildPresetVariableValues, errorMessage, groupPresetsByCategory, presetPreview } from './domain.ts'
 import styles from './free-chat.module.css'
-import { PopoverPortal } from './PopoverPortal.tsx'
+import { PickerOption } from './PickerOption.tsx'
 import type { FreeChatTranslator } from './types.ts'
 
 /** Props for {@link PresetPicker}. */
@@ -59,14 +60,6 @@ function ChevronIcon() {
   )
 }
 
-function CheckIcon() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path d="M3.5 8.5 6.5 11.5 12.5 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
 /**
  * Inner panel for searching, applying (with optional variable fill-in), or clearing prompt presets.
  * @param props - Preset catalog state, selection callbacks, and translator.
@@ -93,7 +86,7 @@ export function PresetPopoverContent({
 
   const groups = useMemo(() => groupPresetsByCategory(presets, search), [presets, search])
 
-  const applySelection = async (selection: PresetSelection | null) => {
+  const applySelection = useCallback(async (selection: PresetSelection | null) => {
     setApplying(true)
     setActionError(null)
     try {
@@ -106,9 +99,9 @@ export function PresetPopoverContent({
     } finally {
       setApplying(false)
     }
-  }
+  }, [onApplyPreset, onClose, t])
 
-  const handlePickPreset = (item: PromptPreset) => {
+  const handlePickPreset = useCallback((item: PromptPreset) => {
     setActionError(null)
     if (item.variables.length === 0) {
       void applySelection({ id: item.id, values: {} })
@@ -116,7 +109,7 @@ export function PresetPopoverContent({
     }
     setPendingPreset(item)
     setVariableDraft(buildPresetVariableValues(item.variables, {}))
-  }
+  }, [applySelection])
 
   const handleSubmitVariables = (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -144,7 +137,7 @@ export function PresetPopoverContent({
         </div>
 
         <form className={styles.formBody} onSubmit={handleSubmitVariables}>
-          <p className={styles.templatePreview}>{pendingPreset.template}</p>
+          <p className={styles.templatePreview}>{presetPreview(pendingPreset.template)}</p>
 
           {pendingPreset.variables.map(varName => {
             const fieldId = `${idPrefix}-var-${varName}`
@@ -222,22 +215,15 @@ export function PresetPopoverContent({
           ) : null}
 
           <div className={styles.list} role="listbox" aria-label={t('presetPopoverTitle')}>
-            <button
-              type="button"
-              role="option"
-              aria-selected={activePresetId === null}
-              className={`${styles.option} ${activePresetId === null ? styles.optionSelected : ''}`}
+            <PickerOption
+              selected={activePresetId === null}
               disabled={busy || applying}
-              onClick={() => { void applySelection(null) }}
+              value={null}
+              onPick={applySelection}
             >
-              <span className={styles.optionCheck}>
-                {activePresetId === null ? <CheckIcon /> : null}
-              </span>
-              <span className={styles.optionMain}>
-                <span className={styles.optionTitle}>{t('presetNoneOption')}</span>
-                <span className={styles.optionMeta}>{t('presetNoneDescription')}</span>
-              </span>
-            </button>
+              <span className={styles.optionTitle}>{t('presetNoneOption')}</span>
+              <span className={styles.optionMeta}>{t('presetNoneDescription')}</span>
+            </PickerOption>
 
             {presets.length === 0 ? (
               <div className={styles.stateBox}>
@@ -255,33 +241,24 @@ export function PresetPopoverContent({
                   {group.presets.map(item => {
                     const selected = item.id === activePresetId
                     return (
-                      <button
+                      <PickerOption
                         key={item.id}
-                        type="button"
-                        role="option"
-                        aria-selected={selected}
-                        className={`${styles.option} ${selected ? styles.optionSelected : ''}`}
+                        selected={selected}
                         disabled={busy || applying}
-                        onClick={() => { handlePickPreset(item) }}
+                        value={item}
+                        onPick={handlePickPreset}
                       >
-                        <span className={styles.optionCheck}>
-                          {selected ? <CheckIcon /> : null}
-                        </span>
-                        <span className={styles.optionMain}>
-                          <span className={styles.optionTitleRow}>
-                            <span className={styles.optionTitle}>{item.name}</span>
+                        <span className={styles.optionTitleRow}>
+                          <span className={styles.optionTitle}>{item.name}</span>
+                          {!item.builtin ? <span className={styles.badge}>{t('presetCustomBadge')}</span> : null}
+                          {item.variables.length > 0 ? (
                             <span className={styles.badge}>
-                              {item.builtin ? t('presetBuiltinBadge') : t('presetCustomBadge')}
+                              {t('presetVariablesCount', { count: item.variables.length })}
                             </span>
-                            {item.variables.length > 0 ? (
-                              <span className={styles.badge}>
-                                {t('presetVariablesCount', { count: item.variables.length })}
-                              </span>
-                            ) : null}
-                          </span>
-                          <span className={styles.optionMeta}>{item.template}</span>
+                          ) : null}
                         </span>
-                      </button>
+                        <span className={styles.optionMeta}>{presetPreview(item.template)}</span>
+                      </PickerOption>
                     )
                   })}
                 </div>

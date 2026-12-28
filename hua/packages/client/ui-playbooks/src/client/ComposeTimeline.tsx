@@ -13,6 +13,8 @@ interface Props {
   edit: (draft: ComposeDraft) => void
   move: (from: number, to: number) => void
   source: (clip: Clip) => { title: string; duration: number }
+  addMusic: () => void
+  musicNames: ReadonlyMap<string, string>
   issues: readonly ComposeIssue[]
   disabled: boolean
   t: TranslateFn
@@ -25,7 +27,7 @@ interface Gesture {
 }
 
 /** @returns 可横向滚动的片段条和两条带时间范围的附加轨道。 */
-export function ComposeTimeline({ draft, selected, select, edit, move, source, issues, disabled, t }: Props) {
+export function ComposeTimeline({ draft, selected, select, edit, move, source, addMusic, musicNames, issues, disabled, t }: Props) {
   const viewport = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const area = viewport.current
@@ -40,7 +42,7 @@ export function ComposeTimeline({ draft, selected, select, edit, move, source, i
   const gesture = useRef<Gesture | null>(null)
   const dragged = useRef<number | null>(null)
   const [target, setTarget] = useState<number>()
-  const { clips, tracks, captions } = draft
+  const { clips, captions } = draft
   const placed = layoutClips(clips)
   const total = placed.at(-1)?.end ?? 0
   if (!total) return null
@@ -101,7 +103,7 @@ export function ComposeTimeline({ draft, selected, select, edit, move, source, i
     const bars = draft[section].map((row, index) => {
       const start = 'atMs' in row ? row.atMs : row.startMs
       const end = 'atMs' in row ? start + row.outMs - row.inMs : row.endMs
-      const label = ('text' in row && row.text) || name + ' ' + String(index + 1)
+      const label = ('text' in row ? row.text : musicNames.get(row.mediaId)) || name + ' ' + String(index + 1)
       const text = label + ' · ' + seconds(start, t) + ' – ' + seconds(end, t)
       const free = ends.findIndex(last => last <= start)
       const level = free < 0 ? ends.length : free
@@ -116,14 +118,10 @@ export function ComposeTimeline({ draft, selected, select, edit, move, source, i
     return <div className={css.lane} style={{ height: Math.max(1, ends.length) * 34 }}>{bars}</div>
   }
 
-  const add = (section: 'tracks' | 'captions') => {
-    select({ section, index: draft[section].length })
-    if (section === 'tracks') {
-      edit({ ...draft, tracks: [...tracks, { mediaId: '', inMs: 0, outMs: 1000, atMs: 0, gain: 1 }] })
-    } else {
-      const startMs = captions.at(-1)?.endMs ?? 0
-      edit({ ...draft, captions: [...captions, { startMs, endMs: startMs + 1000, text: '' }] })
-    }
+  const addCaption = () => {
+    select({ section: 'captions', index: captions.length })
+    const startMs = captions.at(-1)?.endMs ?? 0
+    edit({ ...draft, captions: [...captions, { startMs, endMs: startMs + 1000, text: '' }] })
   }
   return <div className={css.viewport} ref={viewport}>
     <div className={css.timeline} style={{ minWidth: minWidth + 86 }}>
@@ -183,9 +181,9 @@ export function ComposeTimeline({ draft, selected, select, edit, move, source, i
           </div>
         })}
       </div>
-      <button type="button" className={styles.inlineButton} onClick={() => { add('tracks') }}>+ {t('composeTrack')}</button>
+      <button type="button" className={styles.inlineButton} onClick={addMusic}>+ {t('composeTrack')}</button>
       {lane('tracks', t('composeTrack'))}
-      <button type="button" className={styles.inlineButton} onClick={() => { add('captions') }}>+ {t('composeCaption')}</button>
+      <button type="button" className={styles.inlineButton} onClick={addCaption}>+ {t('composeCaption')}</button>
       {lane('captions', t('composeCaption'))}
     </div>
   </div>

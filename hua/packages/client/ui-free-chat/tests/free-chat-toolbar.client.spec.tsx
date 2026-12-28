@@ -196,7 +196,12 @@ describe('FreeChatToolbar', () => {
 
     // Parameterized preset opens variable fill-in view
     fireEvent.click(screen.getByRole('button', { name: formatMessage(zh.presetActiveAria, { name: '快节奏剪辑指令' }) }))
-    fireEvent.click(screen.getByRole('option', { name: /故事梗概/ }))
+    const option = screen.getByRole('option', { name: /故事梗概/ })
+    expect(option.textContent).toContain('需填 1 项')
+    expect(option.textContent).toContain('围绕“主题”')
+    expect(option.textContent).not.toContain('内置')
+    fireEvent.click(option)
+    expect(screen.getByRole('dialog').textContent).not.toContain('{{主题}}')
 
     const themeInput = await screen.findByLabelText('主题')
     fireEvent.change(themeInput, { target: { value: '星际迷航' } })

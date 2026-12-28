@@ -4,13 +4,31 @@ import { useState } from 'react'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  AdvancedSettings, Button, ConfirmDeleteDialog, Dialog, Field, FormDialog, kitZh, RadioCards, SecretInput, Select,
+  AdvancedSettings, Button, ConfirmDeleteDialog, Dialog, Field, FormDialog, kitZh, PopoverPortal, RadioCards, SecretInput, Select,
   Steps, TextArea, TextInput, type KitTranslate,
 } from '../src/client/index.ts'
 
 const t: KitTranslate = key => kitZh[key]
 
 afterEach(cleanup)
+
+it('keeps the picker within the viewport on the roomier side of its trigger', () => {
+  const anchor = document.createElement('button')
+  const rect = vi.spyOn(anchor, 'getBoundingClientRect').mockReturnValue(new DOMRect(4, 10, 32, 30))
+  const close = vi.fn()
+  render(<PopoverPortal open anchorRef={{ current: anchor }} ariaLabel="选择" onClose={close}>内容</PopoverPortal>)
+  const panel = screen.getByRole('dialog')
+  expect(panel.style.left).toBe('12px')
+  expect(panel.style.top).toBe('48px')
+  expect(panel.style.maxHeight).toBe(`${window.innerHeight - 60}px`)
+  rect.mockReturnValue(new DOMRect(80, window.innerHeight - 50, 32, 30))
+  fireEvent.resize(window)
+  expect(panel.style.top).toBe('')
+  expect(panel.style.bottom).toBe('58px')
+  expect(panel.style.maxHeight).toBe(`${window.innerHeight - 70}px`)
+  fireEvent.pointerDown(document.body)
+  expect(close).toHaveBeenCalledOnce()
+})
 
 const mask = (): HTMLElement => {
   const element = screen.getByRole('dialog').previousElementSibling

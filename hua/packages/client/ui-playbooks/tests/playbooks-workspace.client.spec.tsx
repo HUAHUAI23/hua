@@ -836,6 +836,7 @@ describe('ui-playbooks Cordis client plugin registration', () => {
       writingContext: { follow: vi.fn(async function* () { yield true }) },
       storyAssets: { get: vi.fn(), manifest: vi.fn(), upsert: vi.fn() },
       chains: { watch: vi.fn(), outcome: vi.fn() },
+      composeAudio: { list: vi.fn() },
       compose: { plan: vi.fn(), validate: vi.fn(), create: vi.fn() },
       playbooks: {
         list: vi.fn(async (s?: DocumentScope, page?: Page) => ({ ok: true as const, value: bench.playbooks.list(s ?? scope, page) })),

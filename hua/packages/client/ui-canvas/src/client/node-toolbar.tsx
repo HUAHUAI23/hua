@@ -64,11 +64,7 @@ function GroupModeMenu({ flow, reason, t, change }: {
         event.stopPropagation()
         const panel = menu.current
         if (!panel) return
-        const box = event.currentTarget.getBoundingClientRect()
         panel.showPopover()
-        panel.style.left = `${Math.max(12, Math.min(box.left + (box.width - panel.offsetWidth) / 2, window.innerWidth - panel.offsetWidth - 12))}px`
-        const top = box.top - panel.offsetHeight - 10
-        panel.style.top = `${Math.max(12, top >= 12 ? top : Math.min(box.bottom + 10, window.innerHeight - panel.offsetHeight - 12))}px`
         panel.querySelector<HTMLButtonElement>('button[aria-checked=true]')?.focus()
       }}>
       {icon(flow)}{label}<IconChevronDownOutlineRegular size={13} />
