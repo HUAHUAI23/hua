@@ -218,10 +218,12 @@ it('distinguishes local composition from an explicit editor handoff', async () =
   expect(handoff).toContain('不读取或修改已有草稿')
 })
 
-it('gives the assistant every example plugin file together with the Hua tools it may call', async () => {
+it.each(['example', 'generation-vendor'])('gives the assistant every file for %s and its usage instructions', async folder => {
   const get = await directorGuides()
   const guide = await get('hua-plugin')
-  const example = new URL('../hua-plugin/example/', import.meta.url)
+  expect(guide?.metadata?.version).toBe('hua-plugin/v2')
+  expect(guide?.content).toContain('registerGenerationVendor')
+  const example = new URL(`../hua-plugin/${folder}/`, import.meta.url)
   const files = await readdir(example, { recursive: true, withFileTypes: true })
   for (const file of files.filter(entry => entry.isFile())) {
     const source = await readFile(join(file.parentPath, file.name), 'utf8')

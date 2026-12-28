@@ -62,11 +62,12 @@ Application listeners are outside this package matrix. Desktop Host subscribes t
 | `hua/chains/progress` | `emit` | [`hua/packages/content/chains/src/jobs.ts:68`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains` |
 | `hua/chains/settled` | `emit` | [`hua/packages/content/chains/src/jobs.ts:74`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains`, `playbooks`, `tool-chains` |
 | `hua/cloud/billing-changed` | `emit` | [`hua/packages/account/entitlement/src/index.ts:135`](../hua/packages/account/entitlement/src/index.ts) | `entitlement` (`emit`), `generation-cloud` (`emit`), `llm-cloud` (`emit`) | `entitlement` |
-| `hua/connections/source-changed` | `emit` | [`hua/packages/connections/connections/src/index.ts:583`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections`, `llm-cloud` |
+| `hua/connections/source-changed` | `emit` | [`hua/packages/connections/connections/src/index.ts:617`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections`, `llm-cloud` |
+| `hua/connections/vendor-changed` | `emit` | [`hua/packages/connections/connections/src/index.ts:605`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections`, `gen-tasks` |
 | `hua/documents/updated` | `emit` | [`hua/packages/content/documents/src/index.ts:44`](../hua/packages/content/documents/src/index.ts) | `documents` (`emit`) | - |
 | `hua/entitlement/changed` | `emit` | [`hua/packages/account/entitlement/src/index.ts:129`](../hua/packages/account/entitlement/src/index.ts) | `entitlement` (`emit`) | - |
-| `hua/generation/call-finished` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1716`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `usage` |
-| `hua/generation/connection-health` | `emit` | [`hua/packages/connections/connections/src/index.ts:577`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections` |
+| `hua/generation/call-finished` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1802`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `usage` |
+| `hua/generation/connection-health` | `emit` | [`hua/packages/connections/connections/src/index.ts:611`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections` |
 | `hua/media/availability-changed` | `emit` | [`hua/packages/media/media-store/src/index.ts:67`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
 | `hua/media/derived` | `emit` | [`hua/packages/media/media-store/src/index.ts:54`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
 | `hua/media/imported` | `emit` | [`hua/packages/media/media-store/src/index.ts:60`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
@@ -79,13 +80,13 @@ Application listeners are outside this package matrix. Desktop Host subscribes t
 | `hua/reference/changed` | `emit` | [`hua/packages/content/reference-video/src/contract.ts:231`](../hua/packages/content/reference-video/src/contract.ts) | `reference-video-local` (`emit`) | `reference-video-local` |
 | `hua/reference/progress` | `emit` | [`hua/packages/content/reference-video/src/contract.ts:236`](../hua/packages/content/reference-video/src/contract.ts) | `reference-video-local` (`emit`) | `reference-video-local` |
 | `hua/story-assets/changed` | `emit` | [`hua/packages/content/story-assets/src/contract.ts:280`](../hua/packages/content/story-assets/src/contract.ts) | `story-assets` (`emit`) | `story-assets` |
-| `hua/task/describe-result` | `bail` | [`hua/packages/generation/gen-tasks/src/index.ts:1686`](../hua/packages/generation/gen-tasks/src/index.ts) | `agent-wake` (`bail`) | `tool-assets` |
+| `hua/task/describe-result` | `bail` | [`hua/packages/generation/gen-tasks/src/index.ts:1772`](../hua/packages/generation/gen-tasks/src/index.ts) | `agent-wake` (`bail`) | `tool-assets` |
 | `hua/task/local-recovered` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:201`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | `compose` |
 | `hua/task/local-settled` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:195`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | `agent-wake`, `compose` |
 | `hua/task/local-updated` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:189`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | `compose` |
-| `hua/task/recovered` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1696`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | - |
-| `hua/task/settled` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1710`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `agent-wake`, `flows`, `tool-assets`, `ui-canvas`, `ui-cards`, `ui-tasks` |
-| `hua/task/updated` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1703`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `flows`, `policy`, `ui-canvas`, `ui-cards`, `ui-tasks` |
+| `hua/task/recovered` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1782`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | - |
+| `hua/task/settled` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1796`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `agent-wake`, `flows`, `tool-assets`, `ui-canvas`, `ui-cards`, `ui-tasks` |
+| `hua/task/updated` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1789`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `flows`, `policy`, `ui-canvas`, `ui-cards`, `ui-tasks` |
 | `im/activity` | `emit` | [`packages/experimental/im/src/api.ts:271`](../packages/experimental/im/src/api.ts) | [`im`](../packages/experimental/im) (`emit`) | [`im`](../packages/experimental/im) |
 | `im/before-send` | `waterfall` | [`packages/experimental/im/src/api.ts:240`](../packages/experimental/im/src/api.ts) | [`im`](../packages/experimental/im) (`waterfall`) | - |
 | `im/button` | `emit` | [`packages/experimental/im/src/api.ts:246`](../packages/experimental/im/src/api.ts) | [`im`](../packages/experimental/im) (`emit`) | - |

@@ -255,13 +255,12 @@ export function addressHost(address: string): string {
   return URL.parse(address.trim())?.hostname ?? ''
 }
 
-function addressError(address: string, kind: ConnectionKind): ModelsSettingsLocaleKey | undefined {
+function addressError(address: string): ModelsSettingsLocaleKey | undefined {
   const url = URL.parse(address)
   if (!url || !['http:', 'https:'].includes(url.protocol) || /[?#\s]/u.test(address) || url.username || url.password) {
     return 'errorBaseUrlInvalid'
   }
   if (url.protocol === 'https:') return undefined
-  if (kind !== 'llm') return 'errorBaseUrlHttps'
   return LOOPBACK_HOSTS.has(url.hostname) ? undefined : 'errorBaseUrlHttpsOrLocal'
 }
 
@@ -289,7 +288,7 @@ export function validateDraft(draft: ConnectionDraft, context: ConnectionDraftCo
     return connection.credentialConfigured || !connection.enabled ? undefined : 'errorSecretRequired'
   })()
   const baseUrlError = address
-    ? addressError(address, draft.kind)
+    ? addressError(address)
     : draft.channel === 'relay' && !connection ? 'errorBaseUrlRequired' : undefined
   const modelsError: ModelsSettingsLocaleKey | undefined = draft.models.length === 0 && !knowsModels(offer) ? 'errorModelsRequired'
     : draft.models.length > 1_000 ? 'errorModelsTooMany' : undefined

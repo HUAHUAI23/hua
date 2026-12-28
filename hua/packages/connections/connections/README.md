@@ -31,11 +31,15 @@ BYOK 与 cloud 是互斥来源。一次选择只返回请求来源的候选，�
 
 仅当健康状态改变时，插件才发出 `hua/generation/connection-health` 事件。载荷只含连接 ID `connectionId`、新状态 `state` 和失败时的错误码 `errorCode`。当四类能力的 BYOK/cloud 来源保存成功且值实际改变时，插件发出 `hua/connections/source-changed` 事件（重复设置同一来源无副作用、不发事件）。
 
-设置页用 Remote 流 `followSources` 订阅来源：先收到四类能力的当前来源，之后按保存顺序收到每次变化。
+设置页和画布共用 Remote 流 `followSources`，先收到四类能力的当前来源，之后按顺序收到来源变更。收到 `kind: 'vendors'` 时刷新生成厂商和模型目录。
 
 ## 厂商与模型范围
 
-连接的 `vendor` 指向 `@hua/model-catalog` 登记的厂商。Remote `vendors()` 返回每个厂商各用途的官方地址、API 格式、获取密钥的页面和模型，设置页据此新建连接，不另存一份。
+连接的 `vendor` 指向内置厂商或在当前 Host 通过 `ctx.connections.registerGenerationVendor` 注册的图片、视频厂商。插件在 `ctx.effect` 中返回该方法给出的清理函数。厂商 ID、名称或模型键重复时整批回滚。卸载保留已保存的连接，重新启用后可继续使用。详见 [EXT-2](../../../docs/modules/EXT-2.md)。
+
+图片和视频连接只允许 HTTPS 或本机回环 HTTP，Host 在写入凭据前校验。保存插件连接须先启用对应厂商，空列表和显式模型列表遵循相同的厂商与格式约束。读取旧连接时按非内置厂商 ID 补齐插件标记。缺少厂商 ID 或格式不匹配的连接不能承接插件模型。
+
+Remote `vendors()` 返回每个厂商各用途的官方地址、API 格式、获取密钥的页面和模型，设置页据此新建连接，不另存一份。
 
 - `models` 为空表示该厂商的全部模型，目录新增的模型自动可用。登记表不知道模型的厂商（`compatible`）必须至少列出一个模型。
 - `modelAliases` 按模型 key 记录中转站使用的模型名，只用于图片、视频和音频。提交时由 caller 换成该名称，任务和计价仍用模型 key。
@@ -75,7 +79,7 @@ Host 提供 `piAiProviders` 和 `credentials` 且 LLM 来源选定为 BYOK 时�
 
 ## 手动测试
 
-`await ctx.connections.test(id)` 返回 `{ ok, outcome, latencyMs, message, status? }`，其中 `status` 为收到的 HTTP 状态码。测试只用 GET 请求读取模型列表，不生成内容，也不产生生成费用。图片和视频连接先读取 `<地址>/models`，没有时再读取域名根部的 `/v1/models`。测试不创建任务，不影响轮询或熔断状态，也不验证单个模型是否有推理权限。界面按 `outcome` 选择文案：
+`await ctx.connections.test(id)` 返回 `{ ok, outcome, latencyMs, message, status? }`，其中 `status` 为收到的 HTTP 状态码。插件连接只调用对应厂商的免费 `probe`，缺省返回 `unsupported`，仍可保存。内置测试只用 GET 请求读取模型列表，不生成内容，也不产生生成费用。图片和视频连接先读取 `<地址>/models`，没有时再读取域名根部的 `/v1/models`。测试不创建任务，不影响轮询或熔断状态，也不验证单个模型是否有推理权限。界面按 `outcome` 选择文案：
 
 | `outcome` | 含义 |
 | --- | --- |

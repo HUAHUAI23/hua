@@ -17,7 +17,8 @@ export function formatGenerationCost(
   t: Translate,
 ): string {
   const { currency } = estimate
-  if (currency === 'UNPRICED' || (actual === undefined && currency === CLOUD_CREDIT_CURRENCY && estimate.amount === 0)) {
+  if (currency === 'UNPRICED') return t('priceUnknown')
+  if (actual === undefined && currency === CLOUD_CREDIT_CURRENCY && estimate.amount === 0) {
     return t('approvalEstimateUnknown')
   }
   const amount = actual ?? estimate.amount

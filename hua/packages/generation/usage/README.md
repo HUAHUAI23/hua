@@ -1,5 +1,7 @@
 # @hua/usage
 
+生成模型用 `UNPRICED` 表示未知价格。账本记录实际调用和数量，将币种和金额留空。同一提交尝试按回执 ID 去重，零元报价仍按原币种记零。
+
 后台模块通过 `ctx.huaUsage.registerReservations` 登记按会话读取预留的函数。Host 的 `runReservations` 同时返回对应调用已入账的分笔金额，策略按同一币种扣除这部分。
 
 客户端可从 `@hua/usage/types` 导入 `huaUsage.summary` 和 `huaUsage.breakdown` 的查询与返回类型（`UsageQuery`、`UsageSummary`、`UsageBreakdownQuery`、`UsageBreakdown` 等）。
