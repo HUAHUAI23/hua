@@ -230,6 +230,11 @@ export function TaskBar({ actions, t, initialExpanded = false }: TaskBarProps) {
     actions.locateNode({ canvasId, nodeId })
   }, [actions])
 
+  const dismissNotice = useCallback(() => { setNotice(null) }, [])
+  const locateNotice = useCallback(() => {
+    if (notice) handleLocate(notice.canvasId, notice.nodeId)
+  }, [handleLocate, notice])
+
   const tabs: readonly { readonly id: TaskQueueFilterTab; readonly label: string; readonly count: number }[] = [
     { id: 'all', label: t('filterAll'), count: summary.total },
     { id: 'active', label: t('filterActive'), count: summary.active },
@@ -396,22 +401,8 @@ export function TaskBar({ actions, t, initialExpanded = false }: TaskBarProps) {
             <span className={css.toastText}>
               {t(noticeTitleKey(notice.status))}: {notice.model}
             </span>
-            <button
-              type="button"
-              className={css.button}
-              data-action="toast-locate"
-              onClick={() => { handleLocate(notice.canvasId, notice.nodeId) }}
-            >
-              {t('actionLocate')}
-            </button>
-            <button
-              type="button"
-              className={css.button}
-              data-action="toast-dismiss"
-              onClick={() => { setNotice(null) }}
-            >
-              {t('actionDismiss')}
-            </button>
+            <Button data-action="toast-locate" onClick={locateNotice}>{t('actionLocate')}</Button>
+            <Button variant="ghost" data-action="toast-dismiss" onClick={dismissNotice}>{t('actionDismiss')}</Button>
           </div>
         )}
       </div>
