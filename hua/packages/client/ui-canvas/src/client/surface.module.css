@@ -1674,6 +1674,7 @@
 .guide kbd { background: var(--dsw-alias-interactive-bg-hover); border-radius: 4px; padding: 0 5px; font-size: 13px; }
 .guide p { margin: 32px 0 0; padding-top: 16px; border-top: 0.5px solid var(--dsw-alias-border-l3); color: var(--dsw-alias-label-caption); font-size: 13px; line-height: 1.625; }
 .nodeToolbar {
+  anchor-scope: --group-mode;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -1790,8 +1791,25 @@
 
 .surface .nodeToolbar button[data-labeled=true] { width: auto; max-width: 176px; padding-inline: 12px; font-size: 13px; font-weight: 600; }
 .nodeToolbar button[data-labeled=true] span { overflow: hidden; text-overflow: ellipsis; }
-.surface .nodeToolbar button[data-mode] { width: auto; padding-inline: 8px; font-size: 13px; font-weight: 600; }
-.groupModes { margin: 0; inset: auto; width: min(320px, 100vw - 24px); max-height: calc(100dvh - 24px); padding: 4px; box-sizing: border-box; color: var(--ink); }
+.surface .nodeToolbar button[data-mode] { anchor-name: --group-mode; width: auto; padding-inline: 8px; font-size: 13px; font-weight: 600; }
+.groupModes {
+  --menu-width: min(320px, 100vw - 24px);
+  position: fixed;
+  position-anchor: --group-mode;
+  inset: auto;
+  position-area: top span-all;
+  position-try-fallbacks: flip-block;
+  position-try-order: most-height;
+  left: clamp(12px, anchor(center) - var(--menu-width) / 2, 100vw - var(--menu-width) - 12px);
+  width: var(--menu-width);
+  margin: 12px 0;
+  max-height: calc(100% - 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  box-sizing: border-box;
+  color: var(--ink);
+}
 .groupModes strong, .groupModes > small { display: block; padding: 6px 8px; font-size: 13px; line-height: 20px; font-weight: 600; }
 .surface .groupModes button { border: 0; border-radius: var(--dsw-radius-md); display: grid; grid-template-columns: 16px 1fr 16px; align-items: start; gap: 8px; padding: 6px 8px; width: 100%; white-space: normal; text-align: start; font-size: 13px; line-height: 20px; }
 .surface .groupModes button[aria-checked=true] { background: var(--dsw-alias-interactive-bg-hover); }

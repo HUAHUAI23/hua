@@ -4,7 +4,7 @@ import { loadChromium } from '../../ui-kit/tests/chromium.client.ts'
 import { resolve } from 'node:path'
 import { createServer, type Plugin } from 'vite'
 import tsconfigPaths from 'vite-tsconfig-paths'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import { browserFixture } from './browser-fixture.client.ts'
 
 interface BrowserMouse {
@@ -45,6 +45,8 @@ const h = React.createElement
 const dict = {
   preview: '节点预览', add: '添加文本', title: '文本', fit: '适应视图', newNode: '新建节点', synced: '已同步',
   nodeActions: '节点操作', fitContents: '适应内容', runMode: '运行方式', flowMode: '按连线运行', manualMode: '单独运行',
+  flowHint: '只运行本组内的节点，按连线从起点执行到终点，先完成组内依赖的步骤。',
+  manualHint: '点击哪个节点就运行哪个，其他节点不会自动跟着运行。请先准备好参考图。',
   loading: '正在打开画布…', empty: '添加文本节点以开始创作。',
   offline: '画布连接已断开。', retry: '重新连接', failed: '无法保存更改。',
   input: '新节点文本', zoomIn: '放大', zoomOut: '缩小',
@@ -290,7 +292,7 @@ root.render(h(Surface, {
 const chromium = loadChromium<BrowserInstance>()
 
 describe.skipIf(!chromium)('canvas flow_group and node_group browser flow', () => {
-  it('renders flow_group and node_group containers, triggers group run/cancel and collapse, and captures mock screenshot', async () => {
+  async function launchCanvas() {
     const repoRoot = process.cwd()
     const pkgRoot = resolve(repoRoot, 'hua/packages/client/ui-canvas')
     const server = await createServer({
@@ -300,12 +302,58 @@ describe.skipIf(!chromium)('canvas flow_group and node_group browser flow', () =
       plugins: [browserFixture('group-nodes'), tsconfigPaths({ projects: [resolve(repoRoot, 'tsconfig.base.json')] }), fixturePlugin(repoRoot)],
       server: { host: '127.0.0.1', port: 0, strictPort: false, fs: { allow: [repoRoot] } },
     })
+    onTestFinished(() => server.close())
     await server.listen()
     const address = server.httpServer?.address()
     const port = typeof address === 'object' && address ? address.port : 0
     const url = `http://127.0.0.1:${port}/`
 
     const browser = await chromium!.launch({ headless: true })
+    return { browser, url }
+  }
+
+  it.each([
+    { top: 170, side: 'below' },
+    { top: 187, side: 'above' },
+  ])('scrolls the run mode menu $side the trigger when neither side fits it', async ({ top, side }) => {
+    const { browser, url } = await launchCanvas()
+    try {
+      const page = await browser.newPage({ viewport: { width: 860, height: 385 } })
+      await page.goto(url, { waitUntil: 'networkidle' })
+      await page.click('[data-group-kind="flow_group"] [data-group-header] strong')
+      await page.waitForSelector('[data-node-toolbar] button[data-mode]', { timeout: 5000 })
+      await page.evaluate((y: number) => {
+        const trigger = document.querySelector<HTMLElement>('[data-node-toolbar] button[data-mode]')!
+        const toolbar = trigger.closest<HTMLElement>('[data-node-toolbar]')!
+        toolbar.style.transform = `translateY(${y - trigger.getBoundingClientRect().top}px)`
+      }, top)
+      await page.click('[data-node-toolbar] button[data-mode]')
+      const result = await page.evaluate(() => {
+        const trigger = document.querySelector<HTMLElement>('[data-node-toolbar] button[data-mode]')!
+        const menu = document.querySelector<HTMLElement>('[role="menu"]:popover-open')!
+        const button = trigger.getBoundingClientRect()
+        const panel = menu.getBoundingClientRect()
+        const hit = document.elementFromPoint(button.left + button.width / 2, button.top + button.height / 2)
+        menu.scrollTop = menu.scrollHeight
+        return {
+          buttonTop: button.top, buttonBottom: button.bottom, menuTop: panel.top, menuBottom: panel.bottom,
+          clickable: trigger.contains(hit), scrolled: menu.scrollTop,
+        }
+      })
+      expect(result.buttonTop).toBeCloseTo(top)
+      expect(result.menuTop).toBeGreaterThanOrEqual(12)
+      expect(result.menuBottom).toBeLessThanOrEqual(385 - 12)
+      const gap = side === 'below' ? result.menuTop - result.buttonBottom : result.buttonTop - result.menuBottom
+      expect(gap).toBeGreaterThanOrEqual(12)
+      expect(result.clickable).toBe(true)
+      expect(result.scrolled).toBeGreaterThan(0)
+    } finally {
+      await browser.close()
+    }
+  }, 30000)
+
+  it('renders flow_group and node_group containers, triggers group run/cancel and collapse, and captures mock screenshot', async () => {
+    const { browser, url } = await launchCanvas()
     try {
       const page = await browser.newPage({ viewport: { width: 1240, height: 680 } })
       const errors: string[] = []
@@ -331,7 +379,7 @@ describe.skipIf(!chromium)('canvas flow_group and node_group browser flow', () =
       }, ids.flowGroupId)
       expect(statusText).toContain('1/2')
 
-      const screenshotPath = resolve(repoRoot, 'hua/packages/client/ui-canvas/tests/__screenshots__/group-nodes-canvas.png')
+      const screenshotPath = resolve('hua/packages/client/ui-canvas/tests/__screenshots__/group-nodes-canvas.png')
       await page.screenshot({ path: screenshotPath })
       expect(existsSync(screenshotPath)).toBe(true)
 
@@ -356,26 +404,11 @@ describe.skipIf(!chromium)('canvas flow_group and node_group browser flow', () =
       expect(errors).toEqual([])
     } finally {
       await browser.close()
-      await server.close()
     }
   }, 30000)
 
   it('keeps expanded and collapsed group warnings and run errors unobstructed while preserving child click and drag', async () => {
-    const repoRoot = process.cwd()
-    const pkgRoot = resolve(repoRoot, 'hua/packages/client/ui-canvas')
-    const server = await createServer({
-      root: pkgRoot,
-      configFile: false,
-      logLevel: 'silent',
-      plugins: [browserFixture('group-nodes'), tsconfigPaths({ projects: [resolve(repoRoot, 'tsconfig.base.json')] }), fixturePlugin(repoRoot)],
-      server: { host: '127.0.0.1', port: 0, strictPort: false, fs: { allow: [repoRoot] } },
-    })
-    await server.listen()
-    const address = server.httpServer?.address()
-    const port = typeof address === 'object' && address ? address.port : 0
-    const url = `http://127.0.0.1:${port}/`
-
-    const browser = await chromium!.launch({ headless: true })
+    const { browser, url } = await launchCanvas()
     try {
       const page = await browser.newPage({ viewport: { width: 1240, height: 680 } })
       const errors: string[] = []
@@ -554,26 +587,11 @@ describe.skipIf(!chromium)('canvas flow_group and node_group browser flow', () =
       expect(errors).toEqual([])
     } finally {
       await browser.close()
-      await server.close()
     }
   }, 30000)
 
   it('shrinks collapsed group frame and hit area for both group kinds and adapts height as warnings appear and clear', async () => {
-    const repoRoot = process.cwd()
-    const pkgRoot = resolve(repoRoot, 'hua/packages/client/ui-canvas')
-    const server = await createServer({
-      root: pkgRoot,
-      configFile: false,
-      logLevel: 'silent',
-      plugins: [browserFixture('group-nodes'), tsconfigPaths({ projects: [resolve(repoRoot, 'tsconfig.base.json')] }), fixturePlugin(repoRoot)],
-      server: { host: '127.0.0.1', port: 0, strictPort: false, fs: { allow: [repoRoot] } },
-    })
-    await server.listen()
-    const address = server.httpServer?.address()
-    const port = typeof address === 'object' && address ? address.port : 0
-    const url = `http://127.0.0.1:${port}/`
-
-    const browser = await chromium!.launch({ headless: true })
+    const { browser, url } = await launchCanvas()
     try {
       const page = await browser.newPage({ viewport: { width: 1240, height: 680 } })
       const errors: string[] = []
@@ -720,7 +738,6 @@ describe.skipIf(!chromium)('canvas flow_group and node_group browser flow', () =
       expect(errors).toEqual([])
     } finally {
       await browser.close()
-      await server.close()
     }
   }, 30000)
 })
