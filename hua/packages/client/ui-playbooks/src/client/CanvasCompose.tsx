@@ -1,12 +1,14 @@
 /** 画布标题栏的成片清单。 */
 import { useCallback, useState } from 'react'
 import { QueryClientProvider, useQuery, type QueryClient } from '@tanstack/react-query'
+import { IconPlayOutlineRegular, IconRefreshOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { CanvasId } from '@hua/ids'
-import { Dialog } from '@hua/ui-kit/client'
+import { Dialog, ToolbarButton } from '@hua/ui-kit/client'
 import { ComposeEditor } from './ComposeEditor.tsx'
 import type { ComposeSessions } from './composeSession.ts'
 import type { TranslateFn } from './locales.ts'
 import { playbooksKeys, useCanvasScopesQuery, type ComposeActions, type PlaybooksActions } from './queries.ts'
+import { useHandler } from './useHandler.ts'
 
 interface Props {
   readonly canvasId: CanvasId
@@ -28,21 +30,28 @@ function ComposeAction({ canvasId, actions, compose, composeSessions, t }: Omit<
     enabled: !!canvas,
     queryFn: () => compose.plan({ ...scope, fromCanvas: true }),
   })
+  const retryCanvases = useHandler(() => { void canvases.refetch() })
+  const retryVideos = useHandler(() => { void videos.refetch() })
+  const show = useCallback(() => { setOpen(true) }, [])
   if (canvases.isError && !canvases.data) {
-    return <button type="button" title={t('scopeError')} disabled={canvases.isFetching}
-      onClick={() => { void canvases.refetch() }}>{t('retry')} · {t('scopeError')}</button>
+    return <ToolbarButton label={`${t('retry')} · ${t('scopeError')}`} disabled={canvases.isFetching}
+      onClick={retryCanvases}>
+      <IconRefreshOutlineRegular aria-hidden="true" size={16} />
+    </ToolbarButton>
   }
   if (!canvas) return null
   if (videos.isError && !videos.data) {
-    return <button type="button" disabled={videos.isFetching} onClick={() => { void videos.refetch() }}>
-      {t('retry')} · {t('composeTitle')}
-    </button>
+    return <ToolbarButton label={`${t('retry')} · ${t('composeTitle')}`} disabled={videos.isFetching} onClick={retryVideos}>
+      <IconRefreshOutlineRegular aria-hidden="true" size={16} />
+    </ToolbarButton>
   }
   const sources = videos.data?.kind === 'planned' ? videos.data : undefined
   const unavailable = !sources?.draft.clips.length
   return <>
-    <button aria-haspopup="dialog" data-testid="canvas-compose" disabled={unavailable}
-      title={unavailable ? t('composeNeedsVideo') : undefined} onClick={() => { setOpen(true) }} type="button">{t('composeTitle')}</button>
+    <ToolbarButton label={t('composeTitle')} aria-haspopup="dialog" data-testid="canvas-compose" disabled={unavailable}
+      title={unavailable ? t('composeNeedsVideo') : undefined} onClick={show}>
+      <IconPlayOutlineRegular aria-hidden="true" size={16} />
+    </ToolbarButton>
     {open && <Dialog onClose={close} size="page" t={t} testId="canvas-compose-dialog" title={t('composeTitle')}>
       <ComposeEditor actions={compose} sources={sources} scope={scope} session={composeSessions(scope)} t={t} />
     </Dialog>}
