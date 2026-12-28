@@ -1,3 +1,4 @@
+import { listMedia, type MediaFilter, type MediaTasks } from './library.ts'
 import { MediaObjectIdSchema } from '@hua/contracts'
 import type { HuaDb, SqliteSession } from '@hua/db'
 import { uuidv7, type MediaObjectId, type ProjectId } from '@hua/ids'
@@ -35,6 +36,10 @@ export class References {
     return () => {
       if (this.#scopes.get(kind) === resolve) this.#scopes.delete(kind)
     }
+  }
+
+  list(filter: MediaFilter, tasks?: MediaTasks) {
+    return this.database.read(db => listMedia(db, filter, this.#scopes, tasks))
   }
 
   tailFrameSources(frameId: MediaObjectId): readonly MediaObjectId[] {

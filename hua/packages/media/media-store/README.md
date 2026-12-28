@@ -29,3 +29,5 @@ Host 在回环地址提供同源 `GET` 和 `HEAD /hua/media/<UUIDv7>`。用 `url
 视频通过同一 `ctx.mediaDerive.derive` 服务请求 [poster、tail_frame 和 frames](../media-derive/README.md)。单图返回 bytes，多图返回 frames。视频抽帧默认最多 32 帧、视频最长 600000 毫秒，单项 PNG 总量最多 64 MiB，分别由 maxFrames、maxFrameDurationMs、maxFrameBytes 配置。媒体库迁移 v3 仅在本地索引保存抽帧时间序列，用于重启校验和重新生成。
 
 媒体入库期间按并发导入数阻止更新重启，完成或失败后解除。
+
+`mediaStore.list(filter, tasks)` 只读分页列出本机可用的图片、视频、音频和成片，排除派生文件。按创建时间与 ID 倒序，每页默认 48 条，最多 100 条。继续查询时保持筛选条件并传回 `next` 作为 `cursor`。同一原件只列一次，持久引用和任务结果决定归属，输入占用不授予访问。生成与成片结果优先于首次导入用途。全局上传用 `library_upload` 持久引用保存工作区和文件名。工作区查询仅返回该范围内的标题与画布。

@@ -233,7 +233,7 @@
 | `delete_variant` | 资产 | 是 | `delete_variant` | 影响预览、确认码或删除结果 |
 | `update_asset_image` | 资产 | 是 | `update_asset_image` | 图片引用和主图标记 |
 | `prepare_asset_node` | 资产 | 是 | `prepare_asset_node` | 画布、节点 ID 和是否新建 |
-| `asset_list` | 资产 | 是 | `list_assets` | 资产引用列表 |
+| `asset_list` | 资产 | 是 | `list_assets` | 工作区资产引用列表，type=media 分页搜索本工作区素材 |
 | `asset_read` | 资产 | 是 | `read_asset` | 资产及指定状态或图片详情 |
 | `create_asset` | 资产 | 是 | `create_asset` | 新资产引用 |
 | `update_asset` | 资产 | 是 | `update_asset` | 修改后的资产引用 |

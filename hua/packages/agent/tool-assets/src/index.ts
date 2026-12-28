@@ -110,15 +110,24 @@ export function apply(ctx: Context): void {
 
   register(defineHuaTool({
     name: 'asset_list',
-    description: 'List story assets in the session workspace. Write prompts and storyboards with the listed @names. Use asset_read on an asset reference to find its states and images.',
+    description: 'List story assets in the session workspace. Set type=media to find local media IDs in this workspace instead. Write prompts and storyboards with the listed @names. Use asset_read on an asset reference to find its states and images.',
     hua: { sideEffect: 'read', kind: 'instant', requires: ['canvas', 'story-assets'], produces: ['asset-list'] },
     parameters: {
-      type: { type: 'string', enum: ['character', 'scene', 'prop'], description: 'Optional asset category filter.' },
+      type: { type: 'string', enum: ['character', 'scene', 'prop', 'media'], description: 'Optional asset category filter.' },
+      mediaKind: { type: 'string', enum: ['image', 'video', 'audio', 'movie'], description: 'For type=media. Movie means a composed final cut.' },
+      source: { type: 'string', enum: ['generated', 'upload'], description: 'For type=media.' },
+      search: { type: 'string', description: 'For type=media. Match a filename, prompt, MIME type or media ID.' },
+      cursor: { type: 'string', description: 'For type=media. Continue with the next cursor returned by the same query.' },
     },
     output: {
       schema: {
         type: 'object', additionalProperties: false,
         properties: {
+          media: { type: 'array', items: { type: 'object', additionalProperties: false, properties: {
+            mediaId: { type: 'string', required: true }, kind: { type: 'string', required: true },
+            title: { type: 'string', required: true }, source: { type: 'string', required: true },
+          } } },
+          next: { type: 'string' },
           assets: { type: 'array', items: { type: 'object', additionalProperties: false, properties: {
             ref: { type: 'string', required: true }, type: { type: 'string', required: true },
             name: { type: 'string', required: true }, description: { type: 'string' },
@@ -131,6 +140,18 @@ export function apply(ctx: Context): void {
     execute(args, exec) {
       try {
         const agent = agentFor(exec)
+        if (args.type === 'media') {
+          const scope = hasScope(ctx, agent) && scopeFor(ctx, agent)
+          const page = scope ? ctx.mediaStore.list({
+            ...(scope.kind === 'project' ? { projectId: scope.id } : { canvasId: scope.id }),
+            ...(args.mediaKind && { kind: args.mediaKind }), ...(args.source && { source: args.source }),
+            ...(args.search && { search: args.search }), ...(args.cursor && { cursor: args.cursor }), limit: 20,
+          }, ctx.get('genTasks')) : undefined
+          const media = (page?.items ?? []).map(({ id, kind, source, title }) => ({ mediaId: id, kind, source, title }))
+          const summary = media.map(item => [item.kind, item.source, item.mediaId, item.title].join(' ')).join('\n')
+          return Promise.resolve({ media, ...(page?.next && { next: page.next }),
+            summary: (summary || '当前工作区没有匹配的素材。') + (page?.next ? '\nnext=' + page.next : '') })
+        }
         const all = hasScope(ctx, agent) ? ctx.storyAssets.list(scopeFor(ctx, agent)) : []
         const names = assetNames(all)
         const assets = all.filter(item => !args.type || item.type === args.type).map(item => ({

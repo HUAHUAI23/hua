@@ -1,3 +1,4 @@
+import type { MediaFilter, MediaPage, MediaTasks } from './library.ts'
 import type { ImageRuntime } from '@hua/media-derive'
 import type { ReadableStream } from 'node:stream/web'
 import { HarnessError } from '@deepseek-ai/dsh-error'
@@ -104,6 +105,8 @@ export interface MediaStore {
   projectAccess(projectId: ProjectId, mediaId: MediaObjectId): boolean
 }
 export interface MediaStoreHost extends MediaStore {
+  /** List available originals, optionally restricted to active references in one project or canvas. */
+  list(filter: MediaFilter, tasks?: MediaTasks): MediaPage
   readonly imageRuntime?: ImageRuntime
   pathFor(id: MediaObjectId): string
   /**

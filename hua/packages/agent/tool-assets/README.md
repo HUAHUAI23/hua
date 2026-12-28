@@ -31,3 +31,5 @@ Host 工具通过 `@hua/agent-kit` 注册 `asset_list`、`asset_read`、`create_
 `list_reserved_refs` 列出当前作用域占用及删除后保留的引用键。`delete_variant` 只接受非默认状态引用，先报告该状态及图片涉及的分镜、节点和图片绑定数。分镜正文与首帧分别沿用编译器按资产引用、状态标题或状态键选图的规则。用户确认后传回 `confirmation`，影响变化时须重新确认。仍被继承的状态不能删除。`update_asset_image` 用图片引用和 `caption` 修改说明，空字符串清除说明，保留主图选择。
 
 `create_variant` 用资产引用、唯一的 `stateKey` 和 `title` 新增状态，`update_variant` 用非默认状态引用修改标题。`prepare_asset_node` 接受资产或状态引用，在绑定画布复用或创建预填图片节点，不提交生成。状态写入和新建节点均记录助手会话与根调用 ID，可按该次调用撤销新建节点。
+
+`asset_list` 指定 `type=media` 时只查会话工作区已引用的媒体，可用 `mediaKind`、`source`、`search` 筛选，下一页传 `cursor`。每页最多 20 个媒体 ID。会话没有工作区或画布时返回空列表。

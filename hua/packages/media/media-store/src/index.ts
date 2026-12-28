@@ -1,3 +1,4 @@
+import { ProjectIdSchema } from '@hua/contracts'
 import type {} from '@hua/restart-guard'
 import { ImageRuntime } from '@hua/media-derive'
 import type { Context } from '@deepseek-ai/cordis'
@@ -13,6 +14,7 @@ import { recover, type Availability } from './recovery.ts'
 import type { Config, MediaObject, MediaStoreHost } from './types.ts'
 
 export * from './types.ts'
+export type { LibraryMedia, MediaFilter, MediaPage, MediaTasks } from './library.ts'
 export type { DeriveRequest, DerivedEvent, DerivationId, MediaDerive, MediaDerivative } from './derive.ts'
 export { MEDIA_MIGRATIONS }
 export const name = 'hua-media-store'
@@ -88,6 +90,8 @@ export async function apply(ctx: Context, config: Config) {
     purged(id, hash) { ctx.emit('hua/media/purged', id, hash) },
     failed(id) { logger.warn('Media cleanup failed, will retry when idle', { id }) },
   })
+  ctx.effect(() => store.registerOwnerKind('library_upload', 'backup'), 'library originals')
+  ctx.effect(() => store.registerOwnerScope('library_upload', id => ProjectIdSchema.safeParse(id).data), 'library workspace')
   await gc.recover()
   await recover(ctx.huaDb, home, config.tempFileRetentionMs, (id, state) => {
     ctx.emit('hua/media/availability-changed', id, state)

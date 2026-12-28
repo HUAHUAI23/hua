@@ -1,6 +1,6 @@
 import { ReadableStream } from 'node:stream/web'
 import sharp from 'sharp'
-import { newProjectId, type ProjectId } from '@hua/ids'
+import { newCanvasId, newGenTaskId, newProjectId, type ProjectId } from '@hua/ids'
 import { createTestEnvironment } from '@hua/test-support'
 import { expect, it, onTestFinished } from 'vitest'
 import { Config, MEDIA_MIGRATIONS } from '../src/index.ts'
@@ -75,4 +75,45 @@ it('distinguishes retention and output references for the same task', async () =
   expect(store.projectAccess(a, id)).toBe(false)
   store.ref(id, { ...owner, role: 'result' })
   expect(store.projectAccess(a, id)).toBe(true)
+})
+
+it('lists each original once and keeps task prompts and file names inside the selected workspace', async () => {
+  const { store, id, a, b } = await fixture()
+  const canvasId = newCanvasId()
+  const task = newGenTaskId()
+  const tasks = { get: () => ({ origin: { canvasId }, model: 'test', draft: { params: { prompt: '雨夜老港口' } } }) }
+  store.registerOwnerScope('task', () => a)
+  store.registerOwnerKind('library_upload', 'backup')
+  store.registerOwnerScope('library_upload', () => b)
+  store.ref(id, { kind: 'task', id: task, role: 'input' })
+  expect(store.list({ projectId: a }, tasks).items).toEqual([])
+  store.ref(id, { kind: 'task', id: task, role: 'result' })
+  store.ref(id, { kind: 'library_upload', id: b, role: 'Harbor.png' })
+  expect(store.list({}, tasks).items).toHaveLength(1)
+  expect(store.list({ projectId: a, kind: 'image', source: 'generated', canvasId, search: '港口' }, tasks).items)
+    .toMatchObject([{ id, title: '雨夜老港口', projectIds: [a] }])
+  expect(store.list({ projectId: b, search: '港口' }, tasks).items).toEqual([])
+  expect(store.list({ projectId: b, search: 'HARBOR', source: 'upload' }, tasks).items)
+    .toMatchObject([{ id, title: 'Harbor.png', canvasIds: [] }])
+  expect(store.list({ projectId: a, search: 'Harbor' }, tasks).items).toEqual([])
+})
+
+it('paginates by time and ID, excluding derived bytes and rejecting invalid cursors and limits', async () => {
+  const { store, id } = await fixture()
+  const add = async (width: number, purpose: 'upload' | 'derived') => {
+    const png = await sharp({ create: { width, height: 4, channels: 3, background: 'blue' } }).png().toBuffer()
+    return store.importStream(ReadableStream.from([png]), { purpose })
+  }
+  const second = await add(5, 'upload')
+  await add(6, 'derived')
+  store.database.transaction(db => db.run('UPDATE media_objects SET created_at=1234'))
+  const first = store.list({ limit: 1 })
+  expect(first.items).toHaveLength(1)
+  expect(first.next).toBeDefined()
+  const last = store.list({ limit: 1, cursor: first.next! })
+  expect(last.next).toBeUndefined()
+  expect([...first.items, ...last.items].map(item => item.id)).toEqual([id, second.id].sort().reverse())
+  expect(() => store.list({ limit: 0 })).toThrow()
+  expect(() => store.list({ cursor: 'invalid' })).toThrow()
+  expect(store.list({ kind: 'movie' }).items).toEqual([])
 })
