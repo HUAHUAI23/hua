@@ -44,8 +44,12 @@ export function ComposeTimeline({ draft, selected, select, edit, move, source, i
   const placed = layoutClips(clips)
   const total = placed.at(-1)?.end ?? 0
   if (!total) return null
-  const minWidth = Math.min(16000, Math.max(...placed.map(({ span }) => 148 * total / span)))
-  const interval = [100, 200, 500, 1000, 2000, 5000, 10000, 30000, 60000].find(step => total / step <= Math.max(8, minWidth / 96))
+  // 各轨道保持同一比例。长时间轴可压缩标题，但最短片段仍要容纳两端手柄和中间的拖动区。
+  const ratio = total / Math.min(...placed.map(({ span }) => span))
+  const preferredWidth = Math.min(16000, 148 * ratio)
+  const minWidth = Math.max(96 * ratio, preferredWidth)
+  const tickLimit = Math.max(8, preferredWidth / 96)
+  const interval = [100, 200, 500, 1000, 2000, 5000, 10000, 30000, 60000].find(step => total / step <= tickLimit)
     ?? Math.ceil(total / 8)
   const range = (start: number, span: number) => ({
     left: `${Math.max(0, start || 0) / total * 100}%`,

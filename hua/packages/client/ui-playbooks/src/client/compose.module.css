@@ -181,7 +181,10 @@
   cursor: ew-resize;
   background: var(--dsw-alias-bg-layer-1);
 }
-.segment[data-active="false"]:not(:hover):not(:focus-within) .trim { opacity: 0; }
+.segment[data-active="false"]:not(:hover):not(:focus-within) .trim {
+  opacity: 0;
+  pointer-events: none;
+}
 .trim[data-edge="inMs"] { left: 0; }
 .trim[data-edge="outMs"] { right: 0; }
 .trim::after {

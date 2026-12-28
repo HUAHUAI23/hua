@@ -8,7 +8,7 @@ import { captureThemes, cutShots, dropVideo, expectShotSequence, useChinese } fr
 import { expectDecoded, seekToMiddle } from './helpers/media.ts'
 import { withApp } from './fixtures.ts'
 import { collectInvocations, createScriptedLlmServer, resolveGenerationOutcome, type ScriptedLlmReply, type ScriptedToolCall } from './fixtures/three-shot-llm.ts'
-import { loadSampleShotMp4 } from './fixtures/three-shot-media.ts'
+import { loadSampleShotMp4, SAMPLE_SHOT_MP4_PATH } from './fixtures/three-shot-media.ts'
 import { THREE_SHOT_VIDEO_MODEL_KEY } from './fixtures/three-shot-video-chain.ts'
 
 type App = Parameters<Parameters<typeof withApp>[0]>[0]
@@ -130,6 +130,51 @@ async function dropShots(app: App) {
     await dropVideo(app.page, shot)
   }
 }
+
+test('0.1 秒片段与 120 秒视频混排时，鼠标可分别裁剪两端和拖动换序', async () => {
+  const longVideo = execFileSync(join(ffmpegRoot!, 'bin/ffmpeg'), [
+    '-v', 'error', '-stream_loop', '59', '-i', SAMPLE_SHOT_MP4_PATH,
+    '-c', 'copy', '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1',
+  ], { env: { ...process.env, LD_LIBRARY_PATH: join(ffmpegRoot!, 'lib') } })
+  await withApp(async app => {
+    const { page } = app
+    await useChinese(page)
+    await app.openCanvas()
+    await dropVideo(page, 1)
+    await dropVideo(page, 2, longVideo)
+    await page.getByTestId('canvas-compose').click()
+    const dialog = page.getByTestId('canvas-compose-dialog')
+    await expect(dialog.getByRole('checkbox')).toHaveCount(2)
+    await dialog.getByRole('button', { name: '全部加入' }).click()
+    const clips = dialog.getByRole('group', { name: /^片段/ })
+    const first = clips.first()
+    const start = dialog.getByLabel('起点', { exact: true })
+    const end = dialog.getByLabel('终点', { exact: true })
+    await start.fill('0.5')
+    await end.fill('0.6')
+    await expect(dialog.getByText(/成片时长 120\.1 秒/)).toBeVisible()
+    for (const poster of await clips.locator('img').all()) await expectDecoded(poster, 'poster', 128)
+    await captureThemes(page, 'canvas-short-clip')
+
+    for (const [edge, direction] of [['裁剪起点', -1], ['裁剪终点', 1]] as const) {
+      const grip = (await first.getByRole('button', { name: edge }).boundingBox())!
+      const width = (await first.boundingBox())!.width
+      const x = grip.x + grip.width / 2
+      const y = grip.y + grip.height / 2
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x + direction * width, y, { steps: 4 })
+      await page.mouse.up()
+      await expect(start).toHaveValue(direction < 0 ? '0.4' : '0.5')
+      await expect(end).toHaveValue(direction > 0 ? '0.7' : '0.6')
+      await start.fill('0.5')
+      await end.fill('0.6')
+    }
+    await first.locator('button[aria-pressed]').dragTo(clips.last(), { targetPosition: { x: 80, y: 50 } })
+    await expect(first.locator('strong')).toHaveText('S02.mp4')
+    await expect(clips.last().locator('strong')).toHaveText('S01.mp4')
+  }, { mediaImport: true, asyncProviders: {} })
+})
 
 test('新建独立画布，导入两段视频，成片后重启并另存为', async () => {
   test.skip(process.platform !== 'linux', '保存对话框使用 Linux zenity 替身')
