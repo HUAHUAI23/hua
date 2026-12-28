@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { recording } from '../packages/generation/generation-openai-images/tests/fixtures/images.ts'
 import { expect, test, type Locator, type Page } from 'playwright/test'
 import { generatedThumbnail, withApp, type PreparedEpisode } from './fixtures.ts'
+import { fillSceneAssetDialog } from './helpers/assets.ts'
 import { dropVideo } from './helpers/creation.ts'
 import { expectDecoded } from './helpers/media.ts'
 import { addImageNode, generateImage, generationNode } from './helpers/product-ui.ts'
@@ -1385,9 +1386,7 @@ test('节点右键保存当前图片到故事资产，避免重复保存', async
     await expect(save).toBeEnabled()
     await page.screenshot({ path: test.info().outputPath('asset-menu.png') })
     await save.click()
-    const dialog = page.getByRole('dialog', { name: /Save to story assets|保存到故事资产/ })
-    await dialog.locator('input').fill('星空')
-    await dialog.locator('select').selectOption('scene')
+    const dialog = await fillSceneAssetDialog(page, '星空')
     await page.screenshot({ path: test.info().outputPath('asset-dialog.png') })
     await dialog.locator('[type="submit"]').click()
     await expect(dialog).toHaveCount(0)
