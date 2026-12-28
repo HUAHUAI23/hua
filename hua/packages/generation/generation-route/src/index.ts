@@ -10,7 +10,7 @@ import {
   type CloudMediaTaskRequestBody,
   type CloudOperation,
 } from '@hua/account'
-import { HUA_CLOUD_CONNECTION_FORMAT, type ConnectionRecord, type ConnectionsService } from '@hua/connections'
+import { byokTransport, HUA_CLOUD_CONNECTION_FORMAT, type ConnectionRecord, type ConnectionsService } from '@hua/connections'
 import { GenerationError, type ConnectionRoute } from '@hua/generation'
 import type { GenTaskId } from '@hua/ids'
 import { createHttpTransport, type HttpTransport } from '@hua/provider-callers'
@@ -282,8 +282,7 @@ export function createGenerationRouteResolver(
       if (snapshot.kind === 'llm' || !snapshot.enabled || !snapshot.secretRef) throw unavailable()
       checkBinding(connections, snapshot)
       const base = new URL(snapshot.baseUrl)
-      if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash) throw unavailable()
-      const prefix = base.pathname.replace(/\/+$/, '')
+      if (!isAllowedGatewayUrl(base)) throw unavailable()
       const key = await readKey(credentials, snapshot.secretRef, operation)
       operation.throwIfAborted()
       checkBinding(connections, snapshot)
@@ -291,23 +290,7 @@ export function createGenerationRouteResolver(
         connectionId: snapshot.id, source: snapshot.source, format: snapshot.format, baseUrl: snapshot.baseUrl,
         ...(snapshot.modelAliases === undefined ? {} : { modelAliases: snapshot.modelAliases }),
         taskId, submissionToken, signal: operation,
-        transport: {
-          async request(input, init) {
-            operation.throwIfAborted()
-            const request = new Request(input, { ...init, redirect: 'error' })
-            const target = new URL(request.url)
-            if (target.origin !== base.origin || (target.pathname !== prefix && !target.pathname.startsWith(`${prefix}/`))) {
-              throw unavailable()
-            }
-            const requestSignal = AbortSignal.any([operation, request.signal])
-            requestSignal.throwIfAborted()
-            checkBinding(connections, snapshot)
-            // Google accepts an API key only in its own header.
-            if (snapshot.format === 'google-genai') request.headers.set('x-goog-api-key', key)
-            else request.headers.set('Authorization', `Bearer ${key}`)
-            return transport.request(request, { signal: requestSignal })
-          },
-        },
+        transport: byokTransport(snapshot, key, operation, transport, () => { checkBinding(connections, snapshot) }),
       }
     },
   }

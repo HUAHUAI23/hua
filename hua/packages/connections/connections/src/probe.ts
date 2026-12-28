@@ -1,6 +1,8 @@
 /** Free connection test: authenticated model-list requests with a deadline shared by keychain and HTTP. */
 
 import { credentialRef, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
+import { byokTransport } from './byok.ts'
+import type { GenerationVendors } from './generation-vendors.ts'
 import type { ConnectionRecord } from './index.ts'
 import { endpoint, protocol } from './llm.ts'
 
@@ -113,20 +115,34 @@ function listingRequest(record: ConnectionRecord, base: string, key: string): Li
 /** Media formats whose services list models with the same Bearer request as OpenAI. */
 const LISTING_MEDIA_FORMATS = ['openai-images', 'volcengine-ark']
 
+const probeMessages: Record<ConnectionTestOutcome, string> = {
+  ok: '连接成功', unverified: '地址可访问，未验证密钥', unsupported: '此厂商不支持测试',
+  auth: '请检查密钥', keychain: '无法读取密钥', quota: '余额不足', rate_limited: '请求过于频繁',
+  endpoint: '请检查连接地址', unreachable: '无法连接上游', unavailable: '上游服务不可用',
+  cancelled: '测试已取消', skipped: '已跳过测试',
+}
+
 async function listModels(
   record: ConnectionRecord,
   credentials: Pick<CredentialProvider, 'resolve'> | undefined,
   signal: AbortSignal,
+  vendors?: GenerationVendors,
 ): Promise<Diagnostic> {
   if (record.source !== 'byok') return failure('unsupported', '暂不支持测试云端连接')
-  const api = record.kind !== 'llm' && LISTING_MEDIA_FORMATS.includes(record.format)
+  const plugin = vendors?.get(record.vendor)
+  const offer = plugin?.vendor.offers[record.kind]
+  if ((record.pluginVendor || plugin) && (!plugin?.probe || !offer
+    || (record.format !== offer.format && record.format !== offer.relayFormat))) {
+    return failure('unsupported', probeMessages.unsupported)
+  }
+  const api = plugin ? 'plugin' : record.kind !== 'llm' && LISTING_MEDIA_FORMATS.includes(record.format)
     ? 'openai-completions' : protocol(record.format)
   if (!api) return failure('unsupported', '该协议不支持列出模型')
   if (process.env.HUA_MODEL_MODE !== 'real') return failure('skipped', '模拟模式下不会访问上游，请切换到真实模式后重试')
   let base: string
   try {
     base = endpoint(record.baseUrl, api)
-    if (record.format === 'openai-images' && new URL(base).pathname === '/') base += '/v1'
+    if (!plugin && record.format === 'openai-images' && new URL(base).pathname === '/') base += '/v1'
   } catch {
     return failure('endpoint', '请检查连接地址，使用 HTTPS 或本机回环地址')
   }
@@ -141,6 +157,16 @@ async function listModels(
   }
 
   signal.throwIfAborted()
+  if (plugin?.probe && record.kind !== 'llm') {
+    const transport = byokTransport(record, key, signal, { request: fetch }, () => { signal.throwIfAborted() })
+    const { outcome, status } = await plugin.probe({ kind: record.kind, format: record.format, baseUrl: base, signal, transport })
+    if (typeof outcome !== 'string' || !Object.hasOwn(probeMessages, outcome)
+      || (status !== undefined && (!Number.isInteger(status) || status < 100 || status > 599))) {
+      return failure('unavailable', probeMessages.unavailable)
+    }
+    return { ok: outcome === 'ok' || outcome === 'unverified', outcome, message: probeMessages[outcome],
+      ...(status !== undefined && { status }) }
+  }
   const { google, headers, urls } = listingRequest(record, base, key)
   let last: Diagnostic = failure('endpoint', '上游未返回有效的模型列表，请检查地址与协议')
   let notFound = 0
@@ -169,6 +195,7 @@ export async function testConnection(
   credentials: Pick<CredentialProvider, 'resolve'> | undefined,
   controller: AbortController,
   timeoutMs: number,
+  vendors?: GenerationVendors,
 ): Promise<ConnectionTestResult> {
   const start = performance.now()
   if (!record) return { ...failure('cancelled', '找不到该连接'), latencyMs: 0 }
@@ -183,7 +210,7 @@ export async function testConnection(
   try {
     const result = await Promise.race([
       cancelled.promise,
-      listModels(record, credentials, signal).catch(() => failure('unreachable', '无法连接上游，请检查网络和地址')),
+      listModels(record, credentials, signal, vendors).catch(() => failure('unreachable', '无法连接上游，请检查网络和地址')),
     ])
     return { ...result, latencyMs: Math.round(performance.now() - start) }
   } finally {

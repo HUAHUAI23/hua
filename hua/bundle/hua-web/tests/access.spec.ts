@@ -1,0 +1,140 @@
+/** 浏览器密码校验、来源检查和按设备撤销，使用真实的 WebServer 与 Connection。 */
+import { mkdtempSync, rmSync, statSync, unlinkSync } from 'node:fs'
+import { request } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Context } from '@deepseek-ai/cordis'
+import * as Connection from '@deepseek-ai/dsh-client-connection'
+import WebServer from '@deepseek-ai/dsh-host-webserver'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
+import * as Access from '../src/index.ts'
+import { matches, readPassword, savePassword } from '../src/password.ts'
+
+const password = 'a local test phrase'
+const host = '127.0.0.1'
+
+afterEach(() => vi.unstubAllEnvs())
+
+async function fixture(trustedHosts: string[] = []) {
+  const home = mkdtempSync(join(tmpdir(), 'hua-web-auth-'))
+  vi.stubEnv('HUA_HOME', home)
+  const ctx = new Context()
+  onTestFinished(async () => {
+    await ctx.fiber.dispose()
+    rmSync(home, { recursive: true, force: true })
+  })
+  await ctx.plugin(Connection, { trustedHosts }).await()
+  return { home, ctx }
+}
+
+async function start(initialized = false, publicUrl?: string) {
+  const { home, ctx } = await fixture()
+  if (initialized) await savePassword(home, password, undefined)
+  await ctx.plugin(Access, { host, maxFailures: 2, ...publicUrl && { publicUrl } }).await()
+  await ctx.plugin(WebServer, { host, port: 0 }).await()
+  const origin = ctx.webServer.getOrigin()
+  const url = origin + '/auth'
+  const page = await fetch(url)
+  const cookie = page.headers.get('set-cookie')!.split(';')[0]!
+  const csrf = /name="csrf" value="([a-f0-9]+)"/u.exec(await page.text())![1]!
+  const submit = (data: Record<string, string>, headers: Record<string, string> = {}) =>
+    fetch(url, {
+      method: 'POST', redirect: 'manual',
+      headers: { origin, cookie, ...headers },
+      body: new URLSearchParams({ csrf, ...data }),
+    })
+  return { home, ctx, origin, url, submit, cookie }
+}
+
+it.each([{ host: '192.0.2.1' }, { trustedHosts: ['hua.example.org'] }, { publicUrl: 'https://hua.example.org/' }])(
+  '未设密时拒绝远程配置 %j，不提供监听许可', async options => {
+    const { ctx } = await fixture()
+    expect(() => Access.apply(ctx, Access.Config({ host, ...options }))).toThrow('先在本机')
+    expect(ctx.get('huaWebAccess')).toBeUndefined()
+  },
+)
+
+it('设密前验证来源和表单防伪码，只接受一次并发初始化', async () => {
+  const { home, submit, url } = await start()
+  expect((await fetch(url, { headers: { origin: 'https://invalid.example' } })).status).toBe(403)
+  const setup = { action: 'setup', password, confirm: password }
+  expect((await submit(setup, { origin: '' })).status).toBe(403)
+  expect((await submit({ ...setup, csrf: '' })).status).toBe(403)
+  expect((await submit({ ...setup, confirm: '' })).status).toBe(400)
+  expect(readPassword(home)).toBeUndefined()
+  const attempts = await Promise.all([submit(setup), submit(setup)])
+  expect(attempts.filter(item => item.headers.has('set-cookie'))).toHaveLength(1)
+  const record = readPassword(home)!
+  expect(record).not.toContain(password)
+  expect(await matches(record, password)).toBe(true)
+  if (process.platform !== 'win32') expect(statSync(join(home, 'web-auth/password')).mode & 0o777).toBe(0o600)
+})
+
+it('连续输错后整台服务器暂缓认证，返回重试间隔', async () => {
+  const { submit } = await start(true)
+  for (let i = 0; i < 2; i++) expect((await submit({ action: 'login', password: 'wrong' })).status).toBe(401)
+  const retry = await submit({ action: 'login', password })
+  expect(retry.status).toBe(429)
+  expect(Number(retry.headers.get('retry-after'))).toBeGreaterThan(0)
+})
+
+it('设备之间独立，退出其他设备会立即撤销已有 Peer 并保留本机访问', async () => {
+  const { ctx, submit, url, origin } = await start(true)
+  const login = async () => {
+    const response = await submit({ action: 'login', password })
+    const cookie = response.headers.get('set-cookie')!.split(';')[0]!
+    const admission = ctx.connection.admit({ headers: { host: new URL(origin).host, cookie } })
+    if ('rejection' in admission) throw new Error('登录未签发会话')
+    const page = await fetch(url, { headers: { cookie } })
+    const csrf = /name="csrf" value="([a-f0-9]+)"/u.exec(await page.text())![1]!
+    return { peer: admission.peer, cookie, csrf }
+  }
+  const first = await login()
+  const second = await login()
+  expect(first.peer).not.toBe(second.peer)
+  expect((await submit({ action: 'revoke', csrf: first.csrf }, { cookie: first.cookie })).status).toBe(200)
+  expect(first.peer.signal.aborted).toBe(false)
+  expect(second.peer.signal.aborted).toBe(true)
+  expect((await fetch(url, { headers: { cookie: second.cookie } }).then(page => page.text()))).toContain('登录 Hua')
+  expect((await submit({ action: 'logout', csrf: first.csrf }, { cookie: first.cookie })).status).toBe(303)
+  expect(first.peer.signal.aborted).toBe(true)
+})
+
+it('HTTPS 反代的 Cookie 使用 Secure，明文连接不采信转发头', async () => {
+  const proxy = await start(true, 'https://hua.example.org/')
+  const login = { action: 'login', password }
+  const https = await proxy.submit(login, { origin: proxy.origin.replace('http:', 'https:') })
+  expect(https.headers.get('set-cookie')).toMatch(/__Host-hua-web=.+; HttpOnly; SameSite=Strict; Secure/u)
+  const plain = await start(true)
+  const http = await plain.submit(login, { 'x-forwarded-proto': 'https' })
+  expect(http.headers.get('set-cookie')).not.toContain('Secure')
+})
+
+it('远程明文在登录页警告，未列入信任的 Host 无法打开表单', async () => {
+  const trustedHosts = ['hua.example.org']
+  const { home, ctx: remote } = await fixture(trustedHosts)
+  await savePassword(home, password, undefined)
+  await remote.plugin(Access, { host, trustedHosts }).await()
+  await remote.plugin(WebServer, { host, port: 0 }).await()
+  const open = (authority: string) => new Promise<{ status: number | undefined; html: string }>((resolve, reject) => {
+    const req = request(remote.webServer.getOrigin() + '/auth', { headers: { host: authority } }, response => {
+      let html = ''
+      response.setEncoding('utf8')
+      response.on('data', (chunk: string) => { html += chunk })
+      response.on('end', () => resolve({ status: response.statusCode, html }))
+    })
+    req.on('error', reject)
+    req.end()
+  })
+  expect(await open('hua.example.org')).toMatchObject({ status: 200, html: expect.stringContaining('此连接未加密') })
+  expect(await open('other.example.org')).toMatchObject({ status: 403 })
+})
+
+it('丢失登录记录后须在主机重置，不能从网页二次初始化', async () => {
+  const { home } = await fixture()
+  await savePassword(home, password, undefined)
+  unlinkSync(join(home, 'web-auth/password'))
+  expect(() => readPassword(home)).toThrow()
+  await savePassword(home, 'another local test phrase', 'reset')
+  expect(await matches(readPassword(home)!, password)).toBe(false)
+})

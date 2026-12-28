@@ -303,14 +303,13 @@ export interface ProfileRecomposition {
 }
 
 /**
- * Recompose the profile from its complete patch list, together with its runtime resolution. The rows the generation no
- * longer lists are removed first and their disposal finishes while their packages are still mapped; the latest
- * generation of an installed, recomputable resolution is published; the compatibility preflight reads the published
- * packages; the generation is applied to the root Include; entries that ran, and enabled entries whose import failed,
- * start afterwards when the update left them without a running fiber; and activation is judged. A failure before the generation applies,
- * including a publication the resolution rejects, which reports `package-moved`, puts the removed rows back at their
- * places, starting them again, and starts the entries that ran again. An entry waiting for a service is reported as a
- * warning unless it is required. Patches are copied with `structuredClone`, so they hold no functions.
+ * Recompose the profile from its complete patch list, together with its runtime resolution. Rows removed or bound to
+ * a different module finish disposal while their packages are still mapped. Compatibility checks use the newly
+ * published resolution before the root Include applies the patches. Before judging activation, restart previously
+ * running entries and retry enabled imports that failed if the update left them without a running fiber.
+ * Failure before applying the patches restores the removed rows at their original positions and restarts the
+ * previously running entries. A rejected publication reports `package-moved`. Waiting for a service produces a warning
+ * unless the entry is required. Patches are copied with `structuredClone`, so they hold no functions.
  * @param ctx Booted root context.
  * @param patches Complete ordered patch list.
  * @param binName Diagnostic prefix.
@@ -364,17 +363,17 @@ async function recompose(
     const current = withResolution ? ctx.get('pluginPackages')?.resolution : undefined
     // A plain-data resolution has no inputs to recompute from.
     const successor = current instanceof ProfileRuntimeResolution ? await current.computeLatestResolution() : undefined
-    if (successor !== undefined) {
-      // Rows the generation no longer lists stop, and their disposal finishes, while their packages are still mapped.
-      const listed = rowIds(structuredClone(patches))
-      const composed = rowIds(structuredClone(previous))
+    if (previous.length > 0) {
+      // Updating an existing Loader entry changes its options but keeps its plugin. A new module needs a fresh entry.
+      const listed = rowModules(structuredClone(patches))
+      const composed = rowModules(structuredClone(previous))
       // Only rows of the root Include's tree; a nested Include file has its own ids.
       const tree = entry.subgroup?.tree
-      const dropped = [...ctx.loader.entries()]
-        .filter(row => row.parent.tree === tree && composed.has(row.options.id) && !listed.has(row.options.id))
-      // A dropped group takes its rows with it.
-      const ids = new Set(dropped.map(row => row.options.id))
-      const topmost = dropped.filter(row => !ids.has(row.parent.ctx.fiber.entry?.options.id as string))
+      const dropped = [...ctx.loader.entries()].filter(({ parent, options }) =>
+        parent.tree === tree && composed.has(options.id) && listed.get(options.id) !== options.name)
+      // A removed group disposes its children. The root Include can share its id with a row in its tree.
+      const droppedGroups = new Set(dropped.map(row => row.subgroup))
+      const topmost = dropped.filter(row => !droppedGroups.has(row.parent))
       // The Loader marks the options of a row it stops, so the copy taken before is the one restored.
       stopped = topmost.map(row => ({
         group: row.parent, options: structuredClone(row.options),
@@ -390,6 +389,8 @@ async function recompose(
         await Promise.allSettled(fibers.map(fiber => fiber.await()))
         await ctx.loader.await()
       }
+    }
+    if (successor !== undefined) {
       try {
         publish(ctx, successor)
       } catch (error) {
@@ -474,19 +475,20 @@ interface StoppedRow {
   index: number
 }
 
-/** The ids of the rows a patch list inserts, including the rows of groups. */
-function rowIds(patches: readonly PatchOptions[]): Set<string> {
-  const ids = new Set<string>()
+/** EntryGroup.update selects the last sibling for each id before mounting any child groups. */
+function rowModules(patches: PatchOptions[]): Map<string, string> {
+  const modules = new Map<string, string>()
   const visit = (rows: readonly EntryOptions[]): void => {
-    for (const row of rows) {
-      ids.add(row.id)
-      // A group keeps its rows in its configuration.
-      if ((row.group === true || row.name === 'cordis:group') && Array.isArray(row.config)) visit(row.config as EntryOptions[])
+    const siblings = new Map(rows.map(row => [row.id || Symbol('anonymous'), row]))
+    for (const row of siblings.values()) {
+      modules.set(row.id, row.name)
+      const group = row.group === true || row.name === 'cordis:group' || row.name === '@deepseek-ai/cordis-plugin-group'
+      if (group && Array.isArray(row.config)) visit(row.config as EntryOptions[])
     }
   }
   // Patch warnings are logged when the generation itself is prepared.
-  visit(applyEntryPatches([], patches as PatchOptions[], () => {}).data)
-  return ids
+  visit(applyEntryPatches([], patches, () => {}).data)
+  return modules
 }
 
 /** Publish a generation unless it maps exactly what is published, which would only drop the package caches. */

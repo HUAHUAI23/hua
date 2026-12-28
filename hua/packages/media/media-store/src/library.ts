@@ -29,7 +29,7 @@ const query = z.strictObject({
 const rowSchema = z.object({
   id: MediaObjectIdSchema, createdAt: z.int().nonnegative(), mime: z.string(),
   width: z.int().nullable(), height: z.int().nullable(), durationMs: z.int().nullable(),
-  purpose: z.string(),
+  purpose: z.string(), revision: z.int().nonnegative(),
 })
 const normalize = (value: string) => value.normalize('NFKC').trim().toLowerCase()
 
@@ -47,6 +47,8 @@ interface Reference {
   projectId?: ProjectId
   canvasId?: CanvasId
   title?: string
+  model?: string
+  prompt?: string
 }
 
 function mediaKind(mime: string) {
@@ -73,7 +75,9 @@ function reference(row: Row, owner: string, id: string, role: string, scope: Own
     if (task) {
       if (task.origin.canvasId) ref.canvasId = task.origin.canvasId
       const prompt = task.draft.params?.prompt
-      ref.title = typeof prompt === 'string' && prompt.trim() ? prompt.trim().slice(0, 160) : task.model
+      ref.model = task.model
+      if (typeof prompt === 'string' && prompt.trim()) ref.prompt = prompt
+      ref.title = ref.prompt?.trim().slice(0, 160) ?? task.model
     }
   } else if (owner === 'compose_job') {
     ref.kind = 'movie'
@@ -129,6 +133,7 @@ function describe(db: SqliteSession, row: Row, filter: Filter,
     && (!filter.source || filter.source === ref.source)
     && (matchesObject || (ref.title && normalize(ref.title).includes(term))))
   const selected = matches.find(ref => ref.kind === 'movie')
+    ?? matches.find(ref => ref.model)
     ?? matches.find(ref => ref.source === 'generated' && ref.title)
     ?? matches.find(ref => ref.source === 'generated')
     ?? matches.find(ref => ref.title) ?? matches[0]
@@ -140,7 +145,13 @@ function describe(db: SqliteSession, row: Row, filter: Filter,
     if (ref.canvasId) canvasIds.add(ref.canvasId)
   }
   const { purpose: _purpose, ...info } = row
-  return { ...info, kind: selected.kind, source: selected.source, title: selected.title ?? '', projectIds: [...projectIds], canvasIds: [...canvasIds] }
+  return {
+    ...info, kind: selected.kind, source: selected.source, title: selected.title ?? '',
+    ...(selected.canvasId && { sourceCanvasId: selected.canvasId }),
+    ...(selected.model && { model: selected.model }),
+    ...(selected.prompt && { prompt: selected.prompt }),
+    projectIds: [...projectIds], canvasIds: [...canvasIds],
+  }
 }
 
 /** Keyset pagination counts matches after resolving references, including shared originals only once. */
@@ -151,9 +162,9 @@ export function listMedia(db: SqliteSession, input: MediaFilter, scopes: Readonl
   const items: LibraryMedia[] = []
   let next = ''
   for (;;) {
-    const rows = db.all(`SELECT m.id, m.created_at AS createdAt, m.mime, m.width, m.height, m.duration_ms AS durationMs, m.purpose
+    const rows = db.all(`SELECT m.id, m.created_at AS createdAt, m.mime, m.width, m.height, m.duration_ms AS durationMs, m.purpose, s.library_rev AS revision
       FROM media_objects m JOIN media_local_state s ON s.media_id=m.id
-      WHERE m.status='ready' AND m.deleted_at IS NULL AND s.availability='available'
+      WHERE m.status='ready' AND m.deleted_at IS NULL AND s.availability='available' AND s.library_hidden=0
       AND (m.mime LIKE 'image/%' OR m.mime LIKE 'video/%' OR m.mime LIKE 'audio/%')
       AND (m.created_at,m.id)<(?,?) ORDER BY m.created_at DESC,m.id DESC LIMIT 128`, [time, key])
     for (const raw of rows) {

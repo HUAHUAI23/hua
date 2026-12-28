@@ -238,6 +238,7 @@ export function ConnectionDialog({
             options={vendorsFor(vendors, draft.kind).map(item => ({
               value: item.id,
               label: item.name,
+              ...(item.icon && { icon: <img alt="" height={24} src={item.icon} width={24} /> }),
               description: draftOffer(vendors, { kind: draft.kind, vendor: item.id })?.families ?? '',
             }))}
             value={draft.vendor}

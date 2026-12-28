@@ -6570,6 +6570,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'event', description: 'Capability kind and newly persisted source (`byok` or `cloud`).' }],
   },
   {
+    name: 'hua/connections/vendor-changed',
+    mode: 'emit',
+    signature: '\'hua/connections/vendor-changed\'(event: { keys: readonly string[]; available: boolean }): void',
+    summary: 'A generation plugin registered or removed all its models.',
+    description: 'A generation plugin registered or removed all its models.',
+    parameters: [{ name: 'event', description: 'Changed model keys and whether they are now available.' }],
+  },
+  {
     name: 'hua/documents/updated',
     mode: 'emit',
     signature: '\'hua/documents/updated\'(version: import(\'./contract.ts\').DocumentVersion): void',

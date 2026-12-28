@@ -6,6 +6,9 @@
 
 /* v8 ignore file -- built-bin acceptance exercises this self-executing dispatch. */
 
+import { mkdirSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { getDshRuntimeVersion, loadLayeredEnv, StartupError } from '@deepseek-ai/dsh-app-boot'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { parseDshArgs } from './args.ts'
@@ -28,6 +31,17 @@ export async function runCli(options: RunCliOptions = {}): Promise<void> {
   const version = getDshRuntimeVersion()
   const { manageDesktopProfile, packageManager = bundledPnpm() } = options
   const invocation = parseDshArgs(process.argv.slice(2), version, manageDesktopProfile)
+
+  if (invocation.mode !== 'exit' && invocation.profile === 'hua-web') {
+    process.env.HUA_HOME ||= join(homedir(), '.hua-web')
+    process.env.DSH_HOME ||= join(process.env.HUA_HOME, 'dsh')
+    mkdirSync(process.env.HUA_HOME, { mode: 0o700, recursive: true })
+    if (invocation.mode === 'profile' && invocation.args[0] === '--reset-password') {
+      const { resetPassword } = await import('@hua/hua-web/reset')
+      process.exitCode = await resetPassword(process.env.HUA_HOME, invocation.args.slice(1))
+      return
+    }
+  }
 
   switch (invocation.mode) {
     case 'exit':

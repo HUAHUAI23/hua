@@ -1,5 +1,6 @@
 /** Register the global library and workspace-scoped canvas drawers. */
 import { IconLayersOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type {} from '@deepseek-ai/dsh-client-ui-file-actions/client'
 import type {} from '@hua/canvas-yjs/remote'
 import storyAssetsRemote from '@hua/story-assets/remote'
 import assetActionsRemote from '@hua/ui-assets/remote'
@@ -11,6 +12,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@hua/story-assets/types'
 import type {} from '@hua/ui-layout/client'
+import type {} from '@hua/ui-layout-host/remote'
 import type {} from '@hua/ui-media/client'
 import {
   ASSET_IMAGE_UPLOAD_PATH,
@@ -27,6 +29,7 @@ import {
   type StoryAssetsActions,
 } from './queries.ts'
 import { registerCanvasAssets } from './CanvasAssets.tsx'
+import type { LibraryActions } from './LibraryActions.tsx'
 import { AssetLibrary } from './AssetLibrary.tsx'
 import type { MediaFilter } from '@hua/media-store/library-types'
 
@@ -93,7 +96,7 @@ export const ASSETS_PANEL_ID = 'hua-assets' as MainPanelId
 const NS = 'huaAssets'
 
 /** Required Client services for main panel registration, i18n, and remote queries. */
-export const inject = ['slots', 'locale', 'remote', 'layout', 'remote.canvas']
+export const inject = ['slots', 'locale', 'remote', 'layout', 'remote.canvas', 'remote.canvasLayout']
 
 function unwrap<T>(result: RemoteResult<T>): T {
   if (!result.ok) throw new Error(result.error.message)
@@ -210,14 +213,58 @@ function registerAssets(ctx: Context): void {
     emitChanged: (change) => { ctx.emit('hua/story-assets/changed', change) },
   }
 
-  const openStory = registerCanvasAssets(ctx, { actions, queryClient })
+  const { openStory, lastCanvas, reference } = registerCanvasAssets(ctx, { actions, queryClient })
   const listMedia = (filter: MediaFilter) => ctx.remote.assetActions.listMedia(filter).then(unwrap)
+
+  const library: LibraryActions = {
+    currentCanvas() {
+      const session = ctx.bail('hua/workspace/current-session')
+      return (session && ctx.bail('hua/canvas/selected-target', session)) ?? lastCanvas()
+    },
+    uses: ids => ctx.remote.assetActions.mediaUses(ids).then(unwrap),
+    remove: (items, uses) => ctx.remote.assetActions.removeMedia(items, uses).then(unwrap),
+    view: (canvasId, nodeId) => {
+      if (nodeId) ctx.emit('hua/canvas/navigate', { canvasId, nodeId })
+      else ctx.emit('hua/canvas/navigate', { canvasId })
+    },
+    async add(canvasId, items) {
+      const { nodeId } = unwrap(await ctx.remote.assetActions.addMedia({ canvasId, items }))
+      ctx.emit('hua/canvas/navigate', { canvasId, nodeId })
+    },
+    async reference(item, canvasId) {
+      const current = ctx.bail('hua/workspace/current-session')
+      const sessionId = canvasId
+        ? unwrap(await ctx.remote.canvasLayout.ensureMainSession({ canvasId, draft: true })).sessionId
+        : current
+      if (!sessionId) return 'unavailable'
+      const allowed = unwrap(await ctx.remote.assetActions.canReferenceMedia({
+        mediaId: item.id, sessionId, ...(canvasId && { canvasId }),
+      }))
+      if (!allowed) return 'needsLink'
+      reference(item, sessionId, canvasId)
+      return 'inserted'
+    },
+    async save(item, name) {
+      const url = new URL('/hua/media/' + item.id, location.href).href
+      const files = ctx.get('fileActions')
+      if (!files) throw new Error('HUA_FILE_ACTIONS_UNAVAILABLE')
+      const result = await files.save({
+        url, name, mediaType: item.mime,
+        async read(signal) {
+          const response = await fetch('/hua/media/' + item.id, { signal })
+          if (!response.ok) throw new Error('HUA_MEDIA_UNAVAILABLE')
+          return response.blob()
+        },
+      }, files.canSaveAs ? 'saveAs' : 'download')
+      return result.status !== 'cancelled'
+    },
+  }
 
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main',
     key: ASSETS_PANEL_ID,
     locale: NS,
-    inject: () => ({ actions, queryClient, openStory, listMedia }),
+    inject: () => ({ actions, queryClient, openStory, listMedia, library }),
   }, AssetLibrary))
 
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({

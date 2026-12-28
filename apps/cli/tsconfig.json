@@ -8,6 +8,7 @@
     "src"
   ],
   "references": [
+    { "path": "../../hua/bundle/hua-web" },
     {
       "path": "../../vendor/cordis"
     },

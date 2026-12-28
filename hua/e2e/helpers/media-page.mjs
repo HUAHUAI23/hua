@@ -30,3 +30,16 @@ export async function playFromMiddle(element) {
   video.pause()
   return { duration, seekableEnd, position, resumedAt: video.currentTime }
 }
+
+/** Assign each successive Electron download its own destination. */
+export function routeDownloads({ session }, destinations) {
+  function next() {
+    const destination = destinations.shift()
+    if (!destination) return
+    session.defaultSession.once('will-download', (_event, item) => {
+      item.setSavePath(destination)
+      next()
+    })
+  }
+  next()
+}

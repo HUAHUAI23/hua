@@ -21,7 +21,11 @@ const fields = {
 const key = { provider: required, model: required }
 const rate = { type: 'number', required: true } as const
 const schema = { type: 'json' } as const
-const settings = '设置 → 助手模型 → 我的连接'
+function settings(kind: unknown): string {
+  if (kind === 'llm') return '设置 → 助手模型 → 我的连接'
+  if (kind === 'image' || kind === 'video' || kind === 'audio') return '设置 → 生成模型 → 我的连接'
+  return '设置 → 助手模型或生成模型 → 我的连接'
+}
 
 function connection({ maskedSecret: _mask, ...view }: ConnectionSettingsView) {
   return view
@@ -30,7 +34,7 @@ function connection({ maskedSecret: _mask, ...view }: ConnectionSettingsView) {
 function saved(view: ConnectionSettingsView) {
   return {
     ...connection(view),
-    ...(!view.credentialConfigured && { next: `请用户在「${settings}」填写密钥，不要在对话中提供。` }),
+    ...(!view.credentialConfigured && { next: `请用户在「${settings(view.kind)}」填写密钥，不要在对话中提供。` }),
   }
 }
 
@@ -53,7 +57,7 @@ export function registerConnectionTools(ctx: Context): void {
         }
         const remote: unknown = ctx.get('connectionsRemote')
         if (!(remote instanceof ConnectionsRemoteController)) {
-          throw new HarnessError('助手模型设置服务不可用。', 'HUA_CONNECTIONS_UNAVAILABLE')
+          throw new HarnessError('模型设置服务不可用。', 'HUA_CONNECTIONS_UNAVAILABLE')
         }
         try {
           const result = await run(remote, args)
@@ -67,7 +71,9 @@ export function registerConnectionTools(ctx: Context): void {
           if (code === 'HUA_GEN_CONNECTION_MISSING') {
             throw new HarnessError('连接不存在，请用 list_connections 刷新列表。', code)
           }
-          throw new HarnessError(`请在「${settings}」核对配置。云端连接只读，更换服务来源须由用户在此重新填写密钥。`, code)
+          const current = 'id' in args ? ctx.connections.list().find(item => item.id === args.id) : undefined
+          const path = settings('kind' in args ? args.kind : current?.kind)
+          throw new HarnessError(`请在「${path}」核对配置。云端连接只读，更换服务来源须由用户在此重新填写密钥。`, code)
         }
       },
     }))

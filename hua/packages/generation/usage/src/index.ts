@@ -185,8 +185,8 @@ export function recordUsage(ctx: Context, input: UsageRecordInput): void {
 function hasGenerationCharge(db: SqliteSession, chargeRef: string): boolean {
   const prefix = /^(generation:[0-9a-f-]+:\d+:)charge$/i.exec(chargeRef)?.[1]
   return !!prefix && !!db.get(
-    'SELECT 1 FROM usage_records WHERE call_ref GLOB ? AND cost_ref IS NOT NULL',
-    [prefix + '*'],
+    'SELECT 1 FROM usage_records WHERE call_ref=? OR (call_ref GLOB ? AND cost_ref IS NOT NULL)',
+    [chargeRef, prefix + '*'],
   )
 }
 
@@ -198,13 +198,14 @@ export function recordUsageInTransaction(db: SqliteSession, input: UsageRecordIn
     return
   }
   const createdAt = input.createdAt ?? Date.now()
+  const unpriced = input.currency === 'UNPRICED'
   db.run(`
     INSERT INTO usage_records (id, call_ref, operation, session_id, task_id, connection_id, source, model_key, currency, metric, quantity, cost_ref, latency_ms, outcome, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(call_ref) DO NOTHING`, [
     uuidv7(), input.callRef, input.operation ?? null, input.sessionId ?? null, input.taskId ?? null,
-    input.connectionId ?? null, input.source, input.modelKey, input.currency ?? null,
-    input.metric, input.quantity, input.costRef ?? null, input.latencyMs, input.outcome, createdAt,
+    input.connectionId ?? null, input.source, input.modelKey, unpriced ? null : input.currency ?? null,
+    input.metric, input.quantity, unpriced ? null : input.costRef ?? null, input.latencyMs, input.outcome, createdAt,
   ])
   if (charge && hasGenerationCharge(db, input.callRef)) acknowledgeCharge(db, input.callRef)
 }

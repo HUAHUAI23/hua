@@ -615,7 +615,8 @@ export function GenerationComposer(props: CanvasComposerProps) {
                   </button>
                 )}
                 {!cloud && preview === null && <small>{t('nodeUnpriced')}</small>}
-                {!cloud && preview && <small>{t('nodeEstimate')} {preview.amount} {preview.currency === 'HUA_CREDIT' ? t('nodeCredits') : preview.currency}</small>}
+                {!cloud && preview?.currency === 'UNPRICED' && <small>{t('nodePriceUnknown')}</small>}
+                {!cloud && preview && preview.currency !== 'UNPRICED' && <small>{t('nodeEstimate')} {preview.amount} {preview.currency === 'HUA_CREDIT' ? t('nodeCredits') : preview.currency}</small>}
                 <button
                   type="submit"
                   className={css.run}

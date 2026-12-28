@@ -11,6 +11,7 @@
  * @module @deepseek-ai/dsh-host-directory-picker-auto
  */
 
+import z from '@deepseek-ai/schemastery'
 import type { Context } from '@deepseek-ai/cordis'
 // Empty type imports carry the `connection`, `loader`, and `webServer` Context
 // merges for the reads below.
@@ -29,6 +30,9 @@ export { resolveDirectoryPickerBackend } from './resolve.ts'
 
 /** Cordis plugin name. */
 export const name = 'directory-picker-auto'
+
+/** Browser-only deployments must not prompt on the server's display. */
+export const Config = z.object({ browseOnly: z.boolean().default(false) })
 /**
  * Required services: HTTP deployment settings (`webServer`), the Connection
  * trust policy (`connection`), and the entry tree the backend mounts into
@@ -55,9 +59,10 @@ export const BACKEND_PACKAGES: Record<DirectoryPickerBackendKind, string> = {
  * Browser-side surface registration is not tied to this fiber: both surfaces
  * are always registered Factory providers.
  * @param ctx - cordis context carrying the injected services.
+ * @param config - whether to require an in-page chooser even on an attended host.
  */
-export async function apply(ctx: Context): Promise<void> {
-  const backend = resolveDirectoryPickerBackend({
+export async function apply(ctx: Context, config?: { browseOnly: boolean }): Promise<void> {
+  const backend = config?.browseOnly ? 'browse' : resolveDirectoryPickerBackend({
     bindHost: ctx.webServer.host,
     allowsRemoteAuthorities: ctx.connection.allowsRemoteAuthorities,
     platform: process.platform,

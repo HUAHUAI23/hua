@@ -93,6 +93,10 @@
 | `storyAssets.removeImage` | 已有工具 | `remove_asset_image` | 解除关联，返回已移除的图片引用 |
 | `storyAssets.watch` | 纯显示状态 | — | 资产目录变动通知 |
 | `assetActions.listMedia` | 已有工具 | `asset_list` | type=media 查询当前工作区，只有人的资产页可全局浏览 |
+| `assetActions.canReferenceMedia` | 已有工具 | `media_view` | 对话插入素材前核对目标工作区的读取权限，不新增授权。 |
+| `assetActions.mediaUses` | 已有工具 | `asset_list`、`canvas_read` | 工作区内按媒体 ID 核对节点输入和历史版本。跨工作区汇总只在全局资产页供本人查看。 |
+| `assetActions.addMedia` | 已有工具 | `canvas_add_nodes` | 按媒体 ID 批量创建 local_upload 节点，跨工作区复用由本人指定目标。 |
+| `assetActions.removeMedia` | 本人操作 | — | 全局移除涉及所有工作区的上传引用，按 ui-refresh §5 限本人确认，助手只有当前工作区权限。 |
 | `assetActions.saveVariant` | 已有工具 | `create_variant`、`update_variant` | A2 · 独立新增状态、改状态标题，返回状态引用 |
 | `assetActions.openImageNode` | 已有工具 | `prepare_asset_node` | A3 · 取或建预填节点，返回节点 ID，不触发 #817 的付费生成 |
 | `knowledgeFiles.list` | 底座工具 | `glob` | 列出文件夹和资料，助手每次请求还会收到知识库清单 |
@@ -189,7 +193,7 @@
 | `connections.getModelPrice` | 已有工具 | `read_model_price` | M5 · 返回指定厂商与模型的价格、单位、币种 |
 | `connections.saveModelPrice` | 已有工具 | `save_model_price` | M6 · 写入本地单价，返回记录 |
 | `connections.removeModelPrice` | 已有工具 | `remove_model_price` | M6 · 删除本地单价，返回生效来源 |
-| `connections.followSources` | 纯显示状态 | — | 各能力的计费来源变更流 |
+| `connections.followSources` | 纯显示状态 | — | 各能力的计费来源与生成厂商目录变更流 |
 | `connections.followHealth` | 纯显示状态 | — | 连接健康变更流，当前值见 M2 |
 | `huaUsage.breakdown` | 已有工具 | `read_usage` | U1 · 按时间和模型汇总用量与费用 |
 | `huaAccount.state` | 已有工具 | `read_account` | U2 · 登录和离线状态，不返回身份与登录凭据 |
