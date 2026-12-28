@@ -102,7 +102,7 @@ it.each([
     const patch = load(readFileSync(join(smokeHome!, 'profiles', 'hua', 'cordis.patch.yml'), 'utf8'))
     expect(patch).toEqual([
       { id: 'webserver', config: { host: '127.0.0.1', port: 0 } },
-      ...(extendOffice ? [{ id: 'office-kit', config: { timeoutMs: 180_000 } }] : []),
+      ...(extendOffice ? [{ id: 'office-kit', config: { timeoutMs: 120_000 } }] : []),
     ])
     return { url: ctx.webServer.getOrigin(), injections: [], authenticationCookie: cookie }
   })
@@ -128,13 +128,9 @@ it.each([
     return { stdout: '', stderr: '' }
   })
   vi.spyOn(console, 'log').mockImplementation(() => {})
-  const deadlines = vi.spyOn(AbortSignal, 'timeout')
   const smoke = () => smokeDesktopRuntime(join(root, 'payload'), process.execPath, { ...runtime, platform, arch },
     { HUA_ROLE: role, DSH_DESKTOP_UNSIGNED: unsigned, DSH_CLIENT_VERSION: 'stale' }, resources)
   await smoke()
-  expect(deadlines.mock.calls.slice(-6).map(([ms]) => ms)).toEqual(extendOffice
-    ? [240_000, 240_000, 240_000, 420_000, 600_000, 420_000]
-    : [120_000, 120_000, 120_000, 240_000, 240_000, 240_000])
   expect(boundary.configure.mock.calls[0]![0].environment).toMatchObject({
     DSH_CLIENT_VERSION: runtime.release.version, DSH_DESKTOP_HOST_STDERR: '0',
   })

@@ -250,16 +250,13 @@ export function apply(ctx) {
     manifest.dependencies = { ...manifest.dependencies, [pluginName]: `file:${plugin}` }
     manifest.dsh.profile.bundles.push(pluginName)
     writeFileSync(join(profile, 'package.json'), JSON.stringify(manifest))
-    // XLSX conversion on Intel macOS runners can exceed LibreOffice Kit's 120 s deadline.
+    // Intel macOS runners can exceed Office Kit's 60 s limit. Use LibreOffice Kit's native
+    // 120 s budget only in the disposable unsigned CI profile.
     const intelMacCI = runtime.platform === 'darwin' && runtime.arch === 'x64'
       && environment.HUA_ROLE === 'CI' && environment.DSH_DESKTOP_UNSIGNED === '1'
-    const intelOfficeTimeoutMs = 180_000
-    // Each request runs its Office operations serially. Allow another minute for HTTP and file I/O.
-    const officeDeadline = (operations: number, defaultMs: number) =>
-      AbortSignal.timeout(intelMacCI ? operations * intelOfficeTimeoutMs + 60_000 : defaultMs)
     writeFileSync(join(profile, 'cordis.patch.yml'), dump([
       { id: 'webserver', config: { host: '127.0.0.1', port: 0 } },
-      ...(intelMacCI ? [{ id: 'office-kit', config: { timeoutMs: intelOfficeTimeoutMs } }] : []),
+      ...(intelMacCI ? [{ id: 'office-kit', config: { timeoutMs: 120_000 } }] : []),
     ]))
     const ready = await Promise.race([host.start().catch(reportStartupFailure), new Promise<never>((_, reject) => {
       timer = setTimeout(() => { reject(new Error('desktop runtime: Host readiness exceeded 120 seconds')) }, 120_000)
@@ -306,7 +303,7 @@ export function apply(ctx) {
     console.log('desktop runtime: packaged Office skills listed and loaded')
     for (const { extension } of inputs) {
       const converted = await fetch(new URL(`/desktop-smoke-office/${extension}`, ready.url), {
-        headers: { cookie }, signal: officeDeadline(1, 120_000),
+        headers: { cookie }, signal: AbortSignal.timeout(intelMacCI ? 180_000 : 120_000),
       })
       if (!converted.ok) throw new Error(`desktop runtime: ${extension} conversion failed: ${await converted.text()}`)
       const pdf = Buffer.from(await converted.arrayBuffer())
@@ -317,7 +314,7 @@ export function apply(ctx) {
     }
     for (const { extension } of inputs) {
       const operations = await fetch(new URL(`/desktop-smoke-office-operations/${extension}`, ready.url), {
-        headers: { cookie }, signal: officeDeadline(extension === 'xlsx' ? 3 : 2, 240_000),
+        headers: { cookie }, signal: AbortSignal.timeout(240_000),
       })
       if (!operations.ok) throw new Error(`desktop runtime: ${extension} Office operations failed: ${await operations.text()}`)
       const result = await operations.json() as { images: string[]; converted: string; recalculated: string | null }
