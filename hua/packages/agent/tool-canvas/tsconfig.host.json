@@ -5,7 +5,7 @@
     "outDir": "lib/types",
     "tsBuildInfoFile": "lib/tsconfig.host.tsbuildinfo"
   },
-  "files": ["src/index.ts", "src/types.ts", "src/metadata.ts", "src/contract-schema.ts", "src/read.ts", "src/directory.ts", "src/split.ts", "src/source.ts", "src/graph.ts", "src/history.ts", "src/update.ts", "src/tool-utils.ts"],
+  "files": ["src/index.ts", "src/types.ts", "src/metadata.ts", "src/contract-schema.ts", "src/read.ts", "src/directory.ts", "src/split.ts", "src/source.ts", "src/workspaces.ts", "src/written-directory.ts", "src/graph.ts", "src/history.ts", "src/update.ts", "src/tool-utils.ts"],
   "references": [
     { "path": "../../../../packages/attachment/attachment" },
     { "path": "../../../../packages/fs/fs" },
@@ -24,6 +24,11 @@
     { "path": "../../canvas/canvas" },
     { "path": "../../foundation/contracts" },
     { "path": "../../foundation/ids" },
-    { "path": "../../generation/generation" }
+    { "path": "../../generation/generation" },
+    { "path": "../../../../packages/llm/llm" },
+    { "path": "../../../../packages/subagent/subagent" },
+    { "path": "../../../../packages/workspace/workspace" },
+    { "path": "../../../../packages/api/session-controller/tsconfig.host.json" },
+    { "path": "../../../../packages/api/workspace-controller/tsconfig.host.json" }
   ]
 }

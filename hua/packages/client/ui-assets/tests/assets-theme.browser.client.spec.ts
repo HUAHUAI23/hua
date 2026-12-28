@@ -33,7 +33,7 @@ function fixturePlugin(repoRoot: string): Plugin {
   const entrySource = `
 import React from 'react'
 import { createRoot } from 'react-dom/client'
-import { newCanvasId, uuidv7 } from '@hua/ids'
+import { newCanvasId, newProjectId, uuidv7 } from '@hua/ids'
 import ${JSON.stringify(themeCssPath)}
 import ${JSON.stringify(baseCssPath)}
 import ${JSON.stringify(resolve(repoRoot, 'hua/packages/client/ui-brand/src/client/theme.css'))}
@@ -60,11 +60,12 @@ const t = (key, values) => {
 }
 
 const canvasId = newCanvasId()
-const scope = { kind: 'canvas', id: canvasId }
-const assetId1 = uuidv7()
-const assetId2 = uuidv7()
-const assetId3 = uuidv7()
+const scope = { kind: 'project', id: newProjectId() }
+const destination = newProjectId()
 const now = Date.UTC(2026, 11, 22, 12, 0, 0)
+const assetId1 = uuidv7(now)
+const assetId2 = uuidv7(now - 1)
+const assetId3 = uuidv7(now - 2)
 
 const assets = [
   {
@@ -112,8 +113,14 @@ const assets = [
 ]
 
 const actions = {
-  listCanvases: async () => [{ id: canvasId, title: '主画布 · 第一集', createdAt: now, updatedAt: now }],
+  directory: async () => ({
+    items: [{ id: canvasId, projectId: scope.id, title: '主画布 · 第一集', createdAt: now, updatedAt: now }],
+    currentProjectId: destination,
+    workspaces: [{ projectId: scope.id, title: '海边来信' }, { projectId: destination, title: '雪原' }],
+  }),
+  copyAsset: async () => { throw new Error('unused') },
   listAssets: async (_scope, filter) => {
+    if (_scope.id !== scope.id) return []
     if (filter?.type) return assets.filter(item => item.type === filter.type)
     return assets
   },
@@ -248,6 +255,7 @@ describe.skipIf(!chromium)('AssetLibrary real theme browser acceptance', () => {
         await page.goto(`http://127.0.0.1:${address.port}/?theme=${theme}`, { waitUntil: 'networkidle' })
         await page.waitForSelector('[data-testid="hua-library"]', { timeout: 10_000 })
         await page.waitForSelector('text=林晚', { timeout: 10_000 })
+        await page.waitForSelector('text=复制到工作区…', { timeout: 10_000 })
 
         const info = await page.evaluate(() => ({
           bodyBg: getComputedStyle(document.body).backgroundColor,

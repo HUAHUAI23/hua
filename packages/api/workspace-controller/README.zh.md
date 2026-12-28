@@ -33,6 +33,8 @@ Client 入口提供 `ClientWorkspaceModel` 和 `createWorkspaceStateStream()`。
 
 `workspace.initializeDefault()` 返回持久化的默认工作区；Client service 通过 `workspaces.initializeDefault(signal?)` 提供该操作。它不接受请求参数：固定目录名 `default-workspace` 由 Host 拥有，注册表也以同一路径片段作为初始标题，因此任何语言下同一安装环境都只有一个磁盘路径和一个存储标题。Host 将目录放在其账户的 `<Documents>/deepseek-harness` 下，远程 Web Host 也遵循此规则。操作系统的文件名限制同样适用。在 Linux、macOS 和 Windows 上，系统文档目录查询失败、目录缺失或无法准备可写工作区时，Host 改用主目录下的 `deepseek-harness/default-workspace`。登记自动选择的目录前，Host 会独占创建一个随机命名的临时文件，写入一个字节，关闭并删除它。显式配置的 `documentsDirectory` 仍按指定位置创建。
 
+仅供 Host 使用的 `createDirectory(title, signal)` 在默认工作区旁创建以 `title` 命名的空目录并返回路径。它从不接管已有条目：名称被占用时追加数字后缀。任一受支持平台不允许的字符会替换为空格。它不是 Remote 命令，也不登记工作区；调用方将路径传给 `workspaceRegistry.create()`。
+
 [Workspace 注册表](../../workspace/workspace/README.zh.md#first-use-workspace)负责资格判断、目录创建和持久化初始化。已有默认工作区直接返回，不再查询 Documents，也不会被重命名或迁移。不满足首次使用条件时返回 `undefined`，启动流程可将目录选择留给用户。查询和创建失败遵循标准 Remote 错误处理。初始化不创建 Session，也不发送消息。
 
 `./default-workspace` 为浏览器消费方导出 `DEFAULT_WORKSPACE_DIRECTORY` 与 `workspaceDisplayTitle(title, localizedDefault)`：仍保留自动标题的工作区按读者语言显示默认名称，其他标题一律原样显示。被用户重命名为 `default-workspace` 的工作区，或从选择器采用的同名文件夹，也会按默认工作区显示；除显示之外没有其他行为依赖该判断。

@@ -57,6 +57,7 @@
     "@deepseek-ai/dsh-token-meter": "workspace:~",
     "@deepseek-ai/dsh-tool-skill": "workspace:~",
     "@deepseek-ai/dsh-tool-todo": "workspace:~",
+    "@deepseek-ai/dsh-workspace": "workspace:~",
     "@hua/agent-wake": "workspace:~",
     "@hua/canvas": "workspace:~",
     "@hua/canvas-yjs": "workspace:~",

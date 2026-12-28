@@ -26,10 +26,11 @@ export async function openFirstSession(page: Page) {
 /**
  * 模型刷新期间仍可编辑草稿，发送解锁前按回车不会提交。只提交一次并核对当前对话中的消息。
  * @param page - 显示普通会话且草稿应为空的窗口。
- * @param prompt - 不含引用的纯文本消息。
+ * @param prompt - 输入框中的纯文本草稿。
  * @param via - 用例覆盖的发送操作。
+ * @param expectedBubble - 发送后的气泡全文，默认与草稿相同。单选画布节点时包含自动附上的引用。
  */
-export async function sendOrdinaryMessage(page: Page, prompt: string, via: 'click' | 'Enter' = 'click') {
+export async function sendOrdinaryMessage(page: Page, prompt: string, via: 'click' | 'Enter' = 'click', expectedBubble = prompt) {
   const conversation = page.locator('[data-ordinary=true]')
   const input = conversation.locator('[data-composer-input][contenteditable=true]')
   // 切换会话时编辑器可能先获得焦点，再恢复光标。等光标落在新草稿里再整段输入。
@@ -46,7 +47,7 @@ export async function sendOrdinaryMessage(page: Page, prompt: string, via: 'clic
   if (via === 'Enter') await input.press('Enter')
   else await send.click()
   await expect(input).toBeEmpty()
-  await expect(conversation.locator('[data-message-bubble]').last()).toHaveText(prompt)
+  await expect(conversation.locator('[data-message-bubble]').last()).toHaveText(expectedBubble)
 }
 
 /**

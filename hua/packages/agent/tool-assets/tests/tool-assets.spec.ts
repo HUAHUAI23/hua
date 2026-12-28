@@ -151,6 +151,40 @@ describe('story asset tools', () => {
     expect(ctx.tools.get('asset_list', agent)).toBeUndefined()
   })
 
+  it('copies an asset from another workspace and never merges a same-name asset', async () => {
+    const scope: AssetScope = { kind: 'project', id: newProjectId() }
+    const { ctx, agent, storyAssets, invoke } = await setup(scope)
+    const person = { author: 'person' } as const
+    const other = { kind: 'project', id: newProjectId() } as const
+    ctx.canvas.workspaces = () => [scope, other].map(({ id }) => ({ projectId: id, title: '片子', path: `/${id}`, sessionIds: [] }))
+    const source = storyAssets.upsert(other, { type: 'character', name: '阿林', description: '船夫' }, person)
+    storyAssets.addImage(source.defaultVariantId, newMediaObjectId())
+    storyAssets.changeVoice(source.id, newMediaObjectId(), 'bind')
+
+    expect(await invoke('asset_list', {})).toMatchObject({ value: { assets: [] } })
+    expect(await invoke('asset_list', { workspaceId: other.id })).toMatchObject({ value: { assets: [{ ref: '@阿林', description: '船夫' }] } })
+    const args = { workspaceId: other.id, ref: '@阿林' }
+    expect(await invoke('copy_asset', args)).toMatchObject({ isError: false, value: { name: '阿林', summary: '已复制角色 @阿林。' } })
+    const [copy] = storyAssets.list(scope)
+    expect(copy).toMatchObject({ description: '船夫', origin: { author: 'agent', sessionId: agent.id } })
+    const detail = storyAssets.get(copy!.id)
+    expect([detail.images.length, detail.voices.length]).toEqual([1, 1])
+
+    const conflict = await invoke('copy_asset', args)
+    expect(conflict).toMatchObject({ isError: true, error: { info: { code: 'HUA_ASSET_CONFLICT' } } })
+    expect(JSON.stringify(conflict.content)).toContain('先问用户是否仍要复制')
+    expect(await invoke('copy_asset', { ...args, name: '船夫阿林' })).toMatchObject({ isError: false, value: { name: '船夫阿林' } })
+    const twin = await invoke('create_asset', { type: 'character', name: '阿林', description: '送信人' })
+    expect(JSON.stringify(twin.content)).toContain('先问用户是不是同一个')
+    expect(storyAssets.get(copy!.id).description).toBe('船夫')
+
+    expect(await invoke('copy_asset', { ...args, workspaceId: scope.id })).toMatchObject({ isError: true, error: { info: { code: 'HUA_ASSET_INVALID_INPUT' } } })
+    for (const [tool, input] of [['copy_asset', { ...args, workspaceId: newProjectId() }], ['asset_list', { workspaceId: 'x' }]] as const) {
+      expect(await invoke(tool, input)).toMatchObject({ isError: true, error: { info: { code: 'HUA_ASSET_WORKSPACE_NOT_FOUND' } } })
+    }
+    expect(storyAssets.list(other)).toHaveLength(1)
+  })
+
   it('separates create-only writes from partial updates and explicit image selection', async () => {
     const { ctx, agent, storyAssets, scope, invoke } = await setup()
     expect(ctx.huaTools.get('asset_upsert', agent)).toBeUndefined()

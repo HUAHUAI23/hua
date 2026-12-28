@@ -85,6 +85,7 @@
 | `storyAssets.list` | 已有工具 | `asset_list` | 分类筛选，返回引用 |
 | `storyAssets.get` | 已有工具 | `asset_read` | 资产、状态与图片详情 |
 | `storyAssets.upsert` | 已有工具 | `create_asset`、`update_asset` | 新建和按引用修改基本字段 |
+| `storyAssets.copy` | 已有工具 | `copy_asset` | 从其他工作区复制资产，连同状态、图片和声音，重名时不合并 |
 | `storyAssets.reservedRefs` | 已有工具 | `list_reserved_refs` | A1 · 已占用与保留的引用名 |
 | `storyAssets.delete` | 已有工具 | `delete_asset` | #817 先说明引用影响，返回删除结果 |
 | `storyAssets.deleteVariant` | 已有工具 | `delete_variant` | A2 · 状态删除结果与受影响引用 |
@@ -215,6 +216,9 @@
 | `create_canvas` | 画布 | 是 | `create_canvas` | 新建并选为操作目标的画布 |
 | `manage_canvas` | 画布 | 是 | `manage_canvas` | 重命名、创建副本或经用户确认后删除画布 |
 | `open_canvas` | 画布 | 是 | `open_canvas` | 当前会话选中的已有画布，不影响用户页面 |
+| `read_workspace` | 工作区 | 是 | `read_workspace` | 本工作区已有内容的名称、是否不再询问，其他工作区的 ID 和名称 |
+| `keep_in_workspace` | 工作区 | 是 | `keep_in_workspace` | 记住用户同意在本工作区做多部片子 |
+| `create_workspace` | 工作区 | 是 | `create_workspace` | 新工作区的目录，传入用户消息时返回其中新对话的 ID |
 | `canvas_read` | 画布 | 是 | `read_canvas` | 画布摘要或详情，深度是同一读取的投影 |
 | `canvas_add_nodes` | 画布 | 是 | `create_nodes` | 同一事务批量建节点，返回节点 ID |
 | `canvas_update_node` | 画布 | 是 | `update_node` | 内容变更字段，按节点类型校验 |
@@ -239,6 +243,7 @@
 | `asset_list` | 资产 | 是 | `list_assets` | 工作区资产引用列表，type=media 分页搜索本工作区素材 |
 | `asset_read` | 资产 | 是 | `read_asset` | 资产及指定状态或图片详情 |
 | `create_asset` | 资产 | 是 | `create_asset` | 新资产引用 |
+| `copy_asset` | 资产 | 是 | `copy_asset` | 本工作区中独立副本的引用 |
 | `update_asset` | 资产 | 是 | `update_asset` | 修改后的资产引用 |
 | `delete_asset` | 资产 | 是 | `delete_asset` | 引用预览与确认码，或删除结果 |
 | `adopt_asset_image` | 资产 | 是 | `adopt_asset_image` | 选用的主图引用 |

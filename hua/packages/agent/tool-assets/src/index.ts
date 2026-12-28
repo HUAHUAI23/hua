@@ -6,7 +6,7 @@ import { ToolArgsError, type ToolExecution, type ToolExecutionInput } from '@dee
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import { MediaObjectIdSchema } from '@hua/contracts'
 import { MediaError } from '@hua/media-store'
-import type { AssetId, AssetInput, AssetScope, ResolvedRef } from '@hua/story-assets'
+import type { AssetId, AssetInput, AssetScope, AssetView, ResolvedRef } from '@hua/story-assets'
 import { assetNames } from '@hua/story-assets/types'
 import { AssetActions, AssetError } from '@hua/story-assets'
 
@@ -17,7 +17,7 @@ export const name = 'hua-tool-assets'
 export const inject = ['huaTools', 'canvasSelection', 'canvas', 'storyAssets', 'mediaStore', 'documents']
 
 type AssetOperation = 'list_reserved_refs' | 'create_variant' | 'update_variant' | 'delete_variant' | 'prepare_asset_node' | 'update_asset_image'
-  | 'asset_list' | 'asset_read' | 'create_asset' | 'update_asset' | 'delete_asset' | 'adopt_asset_image' | 'remove_asset_image' | 'asset_attach_image' | 'asset_voice' | 'asset_video'
+  | 'asset_list' | 'asset_read' | 'create_asset' | 'copy_asset' | 'update_asset' | 'delete_asset' | 'adopt_asset_image' | 'remove_asset_image' | 'asset_attach_image' | 'asset_voice' | 'asset_video'
 
 class AssetToolError extends HarnessError {
   constructor(override readonly code: string, message: string, options?: ErrorOptions) {
@@ -70,6 +70,10 @@ function serviceFailure(error: unknown, operation: AssetOperation): AssetToolErr
       ? 'Use asset_list to check the current assets and their references.'
       : error.code === 'HUA_ASSET_VARIANT_NOT_FOUND'
         ? 'Use asset_read to refresh the asset states and choose a live variant.'
+        : error.code === 'HUA_ASSET_CONFLICT' && operation === 'create_asset'
+          ? '已有同类型的同名资产，没有新建。用 asset_read 对比描述，明显不同时先问用户是不是同一个。确认前不要改写原资产，确认不同后换一个能区分的名称新建。'
+        : error.code === 'HUA_ASSET_CONFLICT' && operation === 'copy_asset'
+          ? '本工作区已有同类型的同名资产，没有复制。先问用户是否仍要复制，确认后用 name 换一个能区分的名称。'
         : error.code === 'HUA_ASSET_INVALID_INPUT'
           ? 'Check the asset type, name, variant and media ID, then retry.'
           : error.code === 'HUA_ASSET_CONFLICT'
@@ -78,6 +82,13 @@ function serviceFailure(error: unknown, operation: AssetOperation): AssetToolErr
     return new AssetToolError(error.code, guidance, { cause: error })
   }
   return new AssetToolError('HUA_ASSET_UNAVAILABLE', `Could not complete ${operation}. Check the asset service and retry.`, { cause: error })
+}
+
+/** 只有列出和复制可以访问其他工作区。 */
+function otherScope(ctx: Context, workspaceId: string): AssetScope {
+  const found = ctx.canvas.workspaces?.().find(item => item.projectId === workspaceId)
+  if (found) return { kind: 'project', id: found.projectId }
+  throw new AssetToolError('HUA_ASSET_WORKSPACE_NOT_FOUND', '没有这个工作区。请使用 read_workspace 返回的 workspaceId。')
 }
 
 function resolve(ctx: Context, scope: AssetScope, ref: string): ResolvedRef {
@@ -118,6 +129,7 @@ export function apply(ctx: Context): void {
       source: { type: 'string', enum: ['generated', 'upload'], description: 'For type=media.' },
       search: { type: 'string', description: 'For type=media. Match a filename, prompt, MIME type or media ID.' },
       cursor: { type: 'string', description: 'For type=media. Continue with the next cursor returned by the same query.' },
+      workspaceId: { type: 'string', description: 'Another workspace from read_workspace. Use only when the user asks to copy an asset from it with copy_asset.' },
     },
     output: {
       schema: {
@@ -152,7 +164,9 @@ export function apply(ctx: Context): void {
           return Promise.resolve({ media, ...(page?.next && { next: page.next }),
             summary: (summary || '当前工作区没有匹配的素材。') + (page?.next ? '\nnext=' + page.next : '') })
         }
-        const all = hasScope(ctx, agent) ? ctx.storyAssets.list(scopeFor(ctx, agent)) : []
+        const scope = args.workspaceId !== undefined ? otherScope(ctx, args.workspaceId)
+          : hasScope(ctx, agent) ? scopeFor(ctx, agent) : undefined
+        const all = scope ? ctx.storyAssets.list(scope) : []
         const names = assetNames(all)
         const assets = all.filter(item => !args.type || item.type === args.type).map(item => ({
           ref: names.display(`@${item.refKey}`), type: item.type, name: item.name,
@@ -160,7 +174,7 @@ export function apply(ctx: Context): void {
         }))
         const summaryText = assets.length
           ? `${assets.length} 个故事资产：${assets.map(item => item.ref).join('；')}`
-          : '当前工作区没有匹配的故事资产。'
+          : args.workspaceId !== undefined ? '该工作区没有匹配的故事资产。' : '当前工作区没有匹配的故事资产。'
         return Promise.resolve({ assets, summary: summaryText })
       } catch (error) {
         throw serviceFailure(error, 'asset_list')
@@ -244,10 +258,12 @@ export function apply(ctx: Context): void {
     return { author: 'agent', sessionId: agentFor(exec).session.id, callId: exec.rootCallId ?? exec.callId } as const
   }
   function save(scope: AssetScope, input: AssetInput, exec: ToolExecution) {
-    const saved = ctx.storyAssets.upsert(scope, input, agentOrigin(exec))
+    return describe(scope, ctx.storyAssets.upsert(scope, input, agentOrigin(exec)), '保存')
+  }
+  function describe(scope: AssetScope, saved: AssetView, action: '保存' | '复制') {
     const label = assetNames(ctx.storyAssets.list(scope)).display(`@${saved.refKey}`)
     const kind = { character: '角色', scene: '场景', prop: '道具' }[saved.type]
-    return { ref: saved.refKey, name: saved.name, type: saved.type, summary: `已保存${kind} ${label}。` }
+    return { ref: saved.refKey, name: saved.name, type: saved.type, summary: `已${action}${kind} ${label}。` }
   }
   const draft = { sideEffect: 'draft', kind: 'instant', requires: ['canvas', 'story-assets'], produces: ['story-asset'] } as const
   const ref = { type: 'string', required: true, description: '当前工作区的资产引用。' } as const
@@ -281,8 +297,31 @@ export function apply(ctx: Context): void {
   }))
 
   register(defineHuaTool({
+    name: 'copy_asset',
+    description: '用户要求使用其他工作区的角色、场景或道具时，连同状态、图片和声音复制到本工作区。复制后两边互不影响。',
+    hua: draft,
+    parameters: {
+      workspaceId: { type: 'string', required: true, description: 'read_workspace 返回的来源工作区。' },
+      ref: { type: 'string', required: true, description: '用 asset_list 传 workspaceId 查到的资产引用。' },
+      name: { type: 'string', description: '副本的新名称，省略时沿用原名。' },
+    },
+    output,
+    execute(args, exec) {
+      try {
+        const scope = scopeFor(ctx, agentFor(exec))
+        const source = otherScope(ctx, args.workspaceId)
+        if (source.id === scope.id) throw new AssetToolError('HUA_ASSET_INVALID_INPUT', '这个资产已在本工作区，可以直接使用。')
+        const id = assetId(ctx, source, args.ref)
+        return Promise.resolve(describe(scope, ctx.storyAssets.copy(id, scope, { ...(args.name !== undefined && { name: args.name }) }, agentOrigin(exec)), '复制'))
+      } catch (error) {
+        throw serviceFailure(error, 'copy_asset')
+      }
+    },
+  }))
+
+  register(defineHuaTool({
     name: 'update_asset',
-    description: '按资产引用修改名称或描述，返回保存后的资产引用。未提供的字段保持原值，空描述表示清除。',
+    description: '按资产引用修改名称或描述，返回保存后的资产引用。未提供的字段保持原值，空描述表示清除。新资料与原描述明显不同时，先问用户是不是同一个。',
     hua: draft,
     parameters: { ref, name: { type: 'string' }, description: { type: 'string' } },
     output,

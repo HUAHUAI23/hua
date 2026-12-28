@@ -25,7 +25,7 @@ it('keeps the versioned identity and plugin list stable across locales', () => {
   expect(en.name).toBe('Hua assistant')
   expect(en.description).not.toBe(zh.description)
   expect(personaVersion).toBe('hua-general/v4')
-  expect(createHash('sha256').update(persona).digest('hex')).toBe('7617329b088c137bdcca2db9fe7cd4ec0d5373f54dadda89ca197c885b0f0eff')
+  expect(createHash('sha256').update(persona).digest('hex')).toBe('fb063d6cca9b4b3615b8e5bbd221df1dfe8f7cc1ec33957519242a5cebf50ceb')
   expect(persona).not.toMatch(/\{\{|\d{4}|canvas_|generate_image|media_view|nodeId|schema|任务状态/)
   expect(zh.plugins[0]).toEqual({ id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: persona } })
   expect(en.plugins).toStrictEqual(zh.plugins)
@@ -254,7 +254,7 @@ it('isolates tools and services across sessions and intersects Agent restriction
     'adopt_asset_image', 'asset_attach_image', 'asset_list', 'asset_read', 'asset_video', 'asset_voice', 'cancel_task', 'canvas_add_nodes',
     'canvas_connect', 'canvas_disconnect', 'canvas_export_media', 'canvas_group', 'canvas_import_media', 'canvas_move_nodes', 'canvas_read', 'canvas_remove_nodes',
     'canvas_select_output', 'canvas_ungroup', 'canvas_update_node', 'check_doc_sources', 'check_task',
-    'create_asset', 'create_canvas', 'create_connection', 'create_variant', 'delete_asset', 'delete_variant', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'flow_run', 'generate_image', 'generate_video',
+    'copy_asset', 'create_asset', 'create_canvas', 'create_connection', 'create_variant', 'delete_asset', 'delete_variant', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'flow_run', 'generate_image', 'generate_video',
     'list_canvases', 'list_connections', 'list_doc_versions', 'list_model_prices', 'list_models', 'list_node_attempts', 'list_reserved_refs', 'list_tasks', 'list_vendors', 'manage_canvas', 'media_view', 'open_canvas', 'prepare_asset_node', 'read_model_price', 'read_model_source', 'read_usage',
     'redo_edit', 'reference_analyze', 'reference_read', 'reference_update', 'remove_asset_image', 'remove_connection', 'remove_model_price', 'restore_doc_version', 'retry_download', 'retry_save', 'retry_task', 'run_downstream', 'save_model_price', 'select_model_source',
     'skill', 'split_text_to_canvases', 'test_connection', 'todo_write', 'undo_edit', 'update_asset', 'update_asset_image', 'update_connection', 'update_variant',

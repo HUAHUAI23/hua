@@ -1,9 +1,9 @@
 /** Exercise the real canvas, story assets, media store and conversation editor together. */
 import { expect, test } from 'playwright/test'
 import { withApp } from './fixtures.ts'
+import { sendOrdinaryMessage } from './helpers/creation.ts'
 import { MOCK_PNG_BASE64 } from './fixtures/three-shot-media.ts'
 import { createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
-import { sendMessage } from './helpers/creation.ts'
 
 test('画布抽屉保留草稿，已有图片可拖入画布，发送的引用可返回详情', async () => {
   let submissions = 0
@@ -83,7 +83,8 @@ test('普通会话从「打开画布」创建角色，关闭画布后可从已�
       await page.getByRole('menuitem', { name: /^(Default workspace|默认工作区)$/u }).click()
     }
     const prompt = 'Describe @char_missing'
-    await sendMessage(input, prompt)
+    await sendOrdinaryMessage(page, prompt, 'Enter')
+    await expect(page.locator('[data-message-bubble]').filter({ hasText: prompt })).toHaveCount(1)
     await expect(editor.getByText('Hua mock reply', { exact: true })).toBeVisible()
     await expect(editor.getByText(prompt, { exact: true })).toBeVisible()
     await expect(editor.locator('[data-story-ref]')).toHaveCount(0)

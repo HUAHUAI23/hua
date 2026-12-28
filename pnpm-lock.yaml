@@ -2170,6 +2170,9 @@ importers:
       '@deepseek-ai/dsh-tool-todo':
         specifier: workspace:~
         version: link:../../../../packages/todo/tool-todo
+      '@deepseek-ai/dsh-workspace':
+        specifier: workspace:~
+        version: link:../../../../packages/workspace/workspace
       '@hua/agent-wake':
         specifier: workspace:~
         version: link:../agent-wake
@@ -2383,6 +2386,9 @@ importers:
       '@deepseek-ai/dsh-fs':
         specifier: workspace:~
         version: link:../../../../packages/fs/fs
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:~
+        version: link:../../../../packages/llm/llm
       '@deepseek-ai/dsh-scope':
         specifier: workspace:~
         version: link:../../../../packages/core/scope
@@ -2423,6 +2429,12 @@ importers:
       '@deepseek-ai/dsh-agent-loop-testkit':
         specifier: workspace:~
         version: link:../../../../packages/test-support/agent-loop-testkit
+      '@deepseek-ai/dsh-api-session-controller':
+        specifier: workspace:~
+        version: link:../../../../packages/api/session-controller
+      '@deepseek-ai/dsh-api-workspace-controller':
+        specifier: workspace:~
+        version: link:../../../../packages/api/workspace-controller
       '@deepseek-ai/dsh-client-locale':
         specifier: workspace:~
         version: link:../../../../packages/client/locale
@@ -2453,6 +2465,9 @@ importers:
       '@deepseek-ai/dsh-storage-json':
         specifier: workspace:~
         version: link:../../../../packages/storage/storage-json
+      '@deepseek-ai/dsh-subagent':
+        specifier: workspace:~
+        version: link:../../../../packages/subagent/subagent
       '@deepseek-ai/dsh-tool-testkit':
         specifier: workspace:~
         version: link:../../../../packages/test-support/tool-testkit

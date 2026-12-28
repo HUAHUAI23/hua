@@ -166,6 +166,8 @@ export interface CanvasWorkspace {
   readonly title: string
   readonly path: string
   readonly sessionIds: readonly SessionId[]
+  /** 用户已同意在这里做多部片子，换片子时不再询问。 */
+  readonly keepHere?: boolean
 }
 
 /** 一次拆分只接收 Host 从原文截取的片段。再次提交须带用户选定的批次。 */
@@ -200,6 +202,8 @@ export interface CanvasService {
    * @returns 默认目录准备完成或不适用时结束。
    */
   prepareWorkspace?(signal: AbortSignal): Promise<void>
+  /** @param projectId - 用户同意继续放入其他片子的工作区。 */
+  keepWorkspace?(projectId: ProjectId): void
   /** @param sessionId - 当前会话。@param cwd - 会话头记录的目录。@returns 会话所属的创作范围。 */
   projectForSession?(sessionId: SessionId, cwd?: string): ProjectId | undefined
   /**
