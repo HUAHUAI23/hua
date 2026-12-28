@@ -337,6 +337,26 @@ describe('Loader entry disabled interpolation', () => {
 })
 
 describe('profile reconciliation settlement', () => {
+  it.each(['cordis:group', '@deepseek-ai/cordis-plugin-group'])('reports a failed switch in %s and restores the original on revert', async (group) => {
+    const dir = tmp()
+    writeFileSync(join(dir, 'cordis.yml'), '[]\n')
+    writeFileSync(join(dir, 'original.mjs'), 'export function apply(ctx) { ctx.provide("original", {}) }\n')
+    const patches = (name: string) => [{ insert: [
+      { id: 'group', name: group, config: [{ id: 'child', name }] },
+    ] }]
+    const original = patches('./original.mjs')
+    const ctx = await boot(NAME, join(dir, 'cordis.yml'), original, undefined, import.meta.url)
+    onTestFinished(() => ctx.fiber.dispose())
+    const service: unknown = ctx.get('original')
+    expect(service).toBeDefined()
+    await expect(reconcileProfilePatches(ctx, patches('./missing.mjs'), NAME))
+      .rejects.toThrow('child (./missing.mjs): failed to import')
+    expect(ctx.get('original')).toBeUndefined()
+    expect(await reconcileProfilePatches(ctx, original, NAME)).toEqual([])
+    expect(ctx.get('original')).toBeDefined()
+    expect(ctx.get('original')).not.toBe(service)
+  })
+
   it('retains unchanged import diagnostics across profile reconciliation', async () => {
     const dir = tmp()
     writeFileSync(join(dir, 'cordis.yml'), '[]\n')
