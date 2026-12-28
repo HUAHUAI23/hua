@@ -436,7 +436,8 @@ export function CanvasHome(props: Props) {
   const create = useCallback((example?: { title: string; text: string }) => { void createCanvas(example) }, [createCanvas])
 
   if (activeCanvas === null) return <main className={css.home}>
-    <CanvasGallery items={canvases} t={t} actions={actions} loading={loading} open={open} reload={refresh} create={create} />
+    <CanvasGallery items={canvases} t={t} actions={actions} ready={!loading && failure !== 'error'}
+      open={open} reload={refresh} create={create} />
     {loading ? <p role="status">{t('loading')}</p> : failure ? <Failure t={t} message={failure} retry={refresh} /> : null}
   </main>
 

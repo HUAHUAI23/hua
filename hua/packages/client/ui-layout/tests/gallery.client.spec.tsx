@@ -17,7 +17,7 @@ function setup(empty = false) {
   const actions = { previewCanvas, manageCanvas: vi.fn(async () => last) }
   const props = {
     items: empty ? [] : [first, last], actions, create: vi.fn(), open: vi.fn(), reload: vi.fn(),
-    t: (key: CanvasLocaleKey) => zh[key], loading: false,
+    t: (key: CanvasLocaleKey) => zh[key], ready: true,
   }
   const view = render(<CanvasGallery {...props} />)
   return { first, last, image, actions, props, view }
@@ -61,6 +61,7 @@ it('asks before deleting the displayed entry and refreshes only on success', asy
 it('offers a blank canvas and three examples when the directory is empty', () => {
   const { props } = setup(true)
   expect(screen.getAllByRole('button', { name: zh.newCanvas })).toHaveLength(1)
+  expect(screen.getByText(zh.empty)).toBeTruthy()
   expect(screen.getAllByText(zh.example)).toHaveLength(3)
   fireEvent.click(screen.getByText(zh.shots))
   expect(props.create).toHaveBeenCalledWith({ title: zh.shots, text: zh.shotsText })

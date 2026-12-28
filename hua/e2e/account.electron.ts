@@ -122,7 +122,7 @@ test('模型设置显式切换来源，对话和画布显示云端额度与报�
       await expect(composer.getByText('预计 24 额度')).toHaveCount(0)
       await expect(composer.getByTestId('node-run-button')).toBeEnabled()
       await page.getByRole('button', { name: '你的画布', exact: true }).click()
-      await page.getByRole('button', { name: '新建画布' }).click()
+      await page.locator('header').getByRole('button', { name: '新建画布', exact: true }).click()
       const draft = chat.locator('[data-composer-input]')
       await expect(draft).toBeVisible()
       await expect(chat.getByText(/按实际 token 用量计费/u)).toBeVisible()

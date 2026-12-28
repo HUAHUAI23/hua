@@ -14,7 +14,7 @@ interface GalleryProps {
   readonly items: readonly CanvasMeta[]
   readonly actions: Pick<CanvasPanelInjected, 'previewCanvas' | 'manageCanvas'>
   readonly t: Translate
-  readonly loading: boolean
+  readonly ready: boolean
   readonly open: (item: CanvasMeta) => void
   readonly create: (example?: { title: string; text: string }) => void
   readonly reload: () => void
@@ -135,7 +135,7 @@ function CanvasCard({ item, actions, t, open, reload }: Pick<GalleryProps, 'acti
  * @param props - Current list and navigation actions.
  * @returns A searchable, responsive card grid.
  */
-export function CanvasGallery({ items, t, actions, open, create, reload, loading }: GalleryProps) {
+export function CanvasGallery({ items, t, actions, open, create, reload, ready }: GalleryProps) {
   const [query, setQuery] = useState('')
   const search = useCallback((event: ChangeEvent<HTMLInputElement>) => { setQuery(event.currentTarget.value) }, [])
   const start = useCallback((event: MouseEvent<HTMLButtonElement>) => {
@@ -153,20 +153,20 @@ export function CanvasGallery({ items, t, actions, open, create, reload, loading
           <IconSearchOutlineRegular size={16} aria-hidden="true" />
           <TextInput type="search" value={query} onChange={search} aria-label={t('search')} placeholder={t('search')} />
         </label>
-        <Button variant="primary" onClick={blank} disabled={loading}>
+        <Button variant="primary" onClick={blank} disabled={!ready}>
           <IconPlusOutlineRegular size={16} aria-hidden="true" />{t('newCanvas')}
         </Button>
       </div>}
     </header>
-    {!loading && !visible.length && <p className={css.hint}>{t(items.length ? 'noMatches' : 'empty')}</p>}
+    {ready && !visible.length && <p className={css.hint}>{t(items.length ? 'noMatches' : 'empty')}</p>}
     <ul className={css.canvasList}>
       {visible.map(item => <CanvasCard key={item.id} item={item} actions={actions} t={t} open={open} reload={reload} />)}
       <li className={css.tile}>
-        <Button variant="ghost" className={css.newCanvas} onClick={blank} disabled={loading}>
+        <Button variant="ghost" className={css.newCanvas} onClick={blank} disabled={!ready}>
           <IconPlusOutlineRegular size={24} />{t('newCanvas')}
         </Button>
       </li>
-      {!items.length && !loading && examples.map(({ key, positions }) =>
+      {!items.length && ready && examples.map(({ key, positions }) =>
         <li key={key} className={css.tile}>
           <Button className={css.canvasCard} variant="ghost" value={key} onClick={start}>
             <span className={css.preview}><Layout positions={positions} /></span>

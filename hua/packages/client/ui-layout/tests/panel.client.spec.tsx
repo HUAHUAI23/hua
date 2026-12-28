@@ -160,7 +160,10 @@ it.each(['hua-general', 'hua-director'])('retries opening the composer and reope
   runtime.slots.register({ name: 'hua.canvas.surface' }, ({ focus }) => <span>{focus?.nodeId}</span>)
   const view = runtime.renderRoot()
   await view.findByRole('alert')
-  expect(view.queryByText(/Create a canvas to begin|新建画布以开始创作/)).toBeNull()
+  for (const locale of [en, zh]) {
+    expect(view.queryByText(locale.empty)).toBeNull()
+    expect(view.queryAllByText(locale.example)).toHaveLength(0)
+  }
   fireEvent.click(view.getByRole('button', { name: /Retry|重试/ }))
   fireEvent.click(await view.findByText('Storyboard'))
   const nodeId = newNodeId()
