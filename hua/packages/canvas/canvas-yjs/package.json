@@ -31,6 +31,7 @@
   },
   "dependencies": {
     "@deepseek-ai/dsh-session": "workspace:^",
+    "@deepseek-ai/dsh-session-persistence": "workspace:*",
     "@deepseek-ai/dsh-workspace": "workspace:^",
     "@hua/canvas": "workspace:~",
     "@hua/contracts": "workspace:~",

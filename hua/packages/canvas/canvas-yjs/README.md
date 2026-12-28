@@ -4,6 +4,8 @@ Host provider for authoritative canvas rooms. It restores each room from its lat
 
 桌面端通过配置传入当前 hua 配置目录，画布列表的 `desktopProfileDir` 供引用菜单识别默认工作区。其他启动方式省略此字段。
 
+`canvas.list` 和 `canvas.create` 只在未指定会话时选用默认工作区。指定会话失去登记关系后，Host 用在线会话或已保存会话头的目录查找原工作区。无法确定归属时，列表省略 `currentProjectId`，普通会话的 @ 菜单不查询文档和资产，新建画布也会停止。
+
 生成节点直接选取的媒体按 `<canvasId>:<nodeId>:<slotItemId>` 保留引用，移除、撤销和重做与槽位变更在同一事务中生效。来自连线的条目沿用上游节点的引用。
 
 本地上传节点的首版以 `<canvasId>:<nodeId>` 作为 `canvas_node` 引用的 owner ID。后续版本在末尾加 `:v2`、`:v3` 等，切换版本保留各版引用，复制节点只带当前素材。MED 查询项目访问权时，Host 按画布当前所属项目解析该引用，已删除或未绑定项目的画布不授予访问权。

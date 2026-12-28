@@ -5,6 +5,7 @@
  */
 
 import type {} from '@deepseek-ai/dsh-workspace'
+import type {} from '@deepseek-ai/dsh-session-persistence'
 import { syncWorkspaces } from './workspaces.ts'
 import { CANVAS_MIGRATIONS } from './migrations.ts'
 import type { Context } from '@deepseek-ai/cordis'
@@ -444,12 +445,20 @@ export class CanvasRemoteController extends TypertRemoteService {
     }
   }
 
-  /** List visible canvas metadata for the Home view. */
+  private async currentProject(sessionId: SessionId | undefined, workspaces: readonly CanvasWorkspace[]) {
+    if (sessionId === undefined) return workspaces.find(item => item.workspaceId)?.projectId
+    const projectId = this.ctx.canvas.projectForSession?.(sessionId)
+    if (projectId || !workspaces.length) return projectId
+    // 移除或重新登记目录后，底座的成员列表不再包含原会话。
+    const session = this.ctx.get('sessions')?.get(sessionId) ?? await this.ctx.get('sessionPersistence')?.stat(sessionId)
+    return workspaces.find(item => item.path === session?.header.cwd)?.projectId
+  }
+
+  /** Only a request without a Session may select the default workspace. */
   @Remote('list')
-  list(sessionId?: SessionId): CanvasListValue {
+  async list(sessionId?: SessionId): Promise<CanvasListValue> {
     const workspaces = this.ctx.canvas.workspaces?.() ?? []
-    const currentProjectId = (sessionId && this.ctx.canvas.projectForSession?.(sessionId))
-      || workspaces.find(item => item.workspaceId)?.projectId
+    const currentProjectId = await this.currentProject(sessionId, workspaces)
     const items = this.ctx.canvas.list()
     const rows = this.ctx.huaDb.read(db => db.all('SELECT canvas_id, width, mode FROM canvas_view_state'))
     const byId = new Map(rows.map(row => [row.canvas_id, row]))
@@ -514,10 +523,12 @@ export class CanvasRemoteController extends TypertRemoteService {
 
   /** Create one canvas from the Home view. */
   @Remote('create')
-  create(input: CanvasCreateRequest): CanvasMeta {
+  async create(input: CanvasCreateRequest): Promise<CanvasMeta> {
     const { title, sessionId } = input
-    const projectId = sessionId && this.ctx.canvas.projectForSession?.(sessionId)
-    return this.ctx.canvas.create({ title, ...(projectId && { projectId }) })
+    if (sessionId === undefined) return this.ctx.canvas.create({ title })
+    const projectId = await this.currentProject(sessionId, this.ctx.canvas.workspaces?.() ?? [])
+    if (!projectId) throw invalidOperation('请先切换到工作区内的对话。')
+    return this.ctx.canvas.create({ title, projectId })
   }
 }
 

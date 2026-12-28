@@ -9,10 +9,10 @@ import { Store } from '../../../media/media-store/src/store.ts'
 import { createStoryAssets } from '../../../content/story-assets/src/store.ts'
 import { STORY_ASSET_MIGRATIONS } from '../../../content/story-assets/src/migrations.ts'
 import { createDocumentsService, DOCUMENT_MIGRATIONS } from '../../../content/documents/src/index.ts'
-import { CANVAS_MIGRATIONS, CanvasServiceController, CanvasYjsProviderService } from '../src/index.ts'
+import { CANVAS_MIGRATIONS, CanvasRemoteController, CanvasServiceController, CanvasYjsProviderService, Config } from '../src/index.ts'
 import { syncWorkspaces } from '../src/workspaces.ts'
 
-it('按主会话迁移，保留同名角色、引用和文档版本；工作区改名、移除和重新添加不改变归属', () => {
+function setup() {
   const ctx = new Context()
   const { database, path, cleanup } = openTestDatabase()
   onTestFinished(cleanup)
@@ -25,6 +25,48 @@ it('按主会话迁移，保留同名角色、引用和文档版本；工作区�
     database.registerBackupTable({ table: entityType + 's', entityType })
   }
   const assets = createStoryAssets(database, new Store(database, dirname(path), MediaConfig({})))
+  return { ctx, database, assets }
+}
+
+it('普通会话在移除和重新登记目录后仍只列出本工作区的同名角色，未知会话没有候选', async () => {
+  const { ctx, database, assets } = setup()
+  const sessionId = SessionId('ordinary')
+  const a = { id: WorkspaceId('a'), title: '甲', path: '/default-workspace', createdAt: '1', sessionIds: [] }
+  const b = { id: WorkspaceId('b'), title: '乙', path: '/film', createdAt: '2', sessionIds: [sessionId] }
+  let registrations = [a, b]
+  ctx.provide('workspaceRegistry', { list: () => registrations })
+  const header = { cwd: b.path }
+  const closeSession = ctx.provide('sessions', { get: (id: SessionId) => id === sessionId ? { header } : undefined })
+  const provider = new CanvasYjsProviderService(database, Config({}))
+  onTestFinished(() => { provider.dispose() })
+  const canvas = new CanvasServiceController(ctx, provider)
+  const remote = new CanvasRemoteController(ctx, Config({}))
+  const [alpha, beta] = canvas.workspaces().map(({ projectId, title }) =>
+    assets.upsert({ kind: 'project', id: projectId }, { type: 'character', name: '小雪', description: title }, { author: 'person' }))
+  const candidates = async (id?: SessionId) => {
+    const { currentProjectId } = await remote.list(id)
+    if (!currentProjectId) return []
+    return assets.list({ kind: 'project', id: currentProjectId }).map(asset => asset.id)
+  }
+  expect(await candidates()).toEqual([alpha!.id])
+  expect(await candidates(sessionId)).toEqual([beta!.id])
+  registrations = [a]
+  expect(await candidates(sessionId)).toEqual([beta!.id])
+  registrations = [a, { ...b, id: WorkspaceId('c'), sessionIds: [] }]
+  expect(await candidates(sessionId)).toEqual([beta!.id])
+  closeSession()
+  ctx.provide('sessionPersistence', { stat: async (id: SessionId) => id === sessionId ? { header } : undefined })
+  expect(await candidates(sessionId)).toEqual([beta!.id])
+  const unknown = SessionId('unknown')
+  expect(await candidates(unknown)).toEqual([])
+  await expect(remote.create({ title: '未知', sessionId: unknown })).rejects.toMatchObject({ code: 'HUA_CANVAS_OP_INVALID' })
+  expect(canvas.list()).toEqual([])
+  const created = await remote.create({ title: '分镜', sessionId })
+  expect(created.projectId).toBe(canvas.projectForSession(sessionId, b.path))
+})
+
+it('按主会话迁移，保留同名角色、引用和文档版本；工作区改名、移除和重新添加不改变归属', () => {
+  const { ctx, database, assets } = setup()
   const docs = createDocumentsService(ctx)
   const open = () => new CanvasYjsProviderService(database, { snapshotUpdateThreshold: 50, snapshotIdleMs: 1000, maxFrameBytes: 1048576, ackTimeoutMs: 1000 })
   const provider = open()
