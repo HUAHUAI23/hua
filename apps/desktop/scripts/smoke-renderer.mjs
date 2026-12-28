@@ -272,9 +272,6 @@ export async function captureBrandPages(app, page, directory) {
     assertNoCanvasOrBrandErrors(text, stage)
   }
   const version = await app.evaluate(({ app }) => app.getVersion())
-  const badge = page.locator('[data-hua-version]')
-  await badge.waitFor({ state: 'visible', timeout })
-  if (await badge.innerText() !== version) throw new Error('desktop acceptance: sidebar version differs from the installed app')
   await page.waitForFunction(() => {
     const image = document.querySelector('img[src="./favicon.svg"]')
     return image instanceof HTMLImageElement && image.naturalWidth > 0 && image.getBoundingClientRect().width > 0
@@ -290,7 +287,16 @@ export async function captureBrandPages(app, page, directory) {
   const settings = page.getByRole('dialog', { name: new RegExp(SETTINGS_LABEL, 'u') })
   await settings.getByRole('button', { name: /^(Assistant models|助手模型)$/u }).waitFor({ state: 'visible', timeout })
   await settings.getByRole('button', { name: /^(Generation models|生成模型)$/u }).waitFor({ state: 'visible', timeout })
-  await settings.getByRole('button', { name: /^(Computer use|电脑操作)$/u }).waitFor({ state: 'visible', timeout })
+  if (process.platform === 'darwin' || process.platform === 'win32') {
+    await settings.getByRole('button', { name: /^(Computer use|电脑操作)$/u }).waitFor({ state: 'visible', timeout })
+  }
+  await settings.getByRole('button', { name: /^(General|通用设置)$/u }).click({ timeout })
+  const current = settings.getByText(/^(Current version: |当前版本：)/u)
+  await current.waitFor({ state: 'visible', timeout })
+  const displayed = await current.innerText()
+  if (displayed !== `Current version: ${version}` && displayed !== `当前版本：${version}`) {
+    throw new Error(`desktop acceptance: General settings show "${displayed}", expected installed version ${version}`)
+  }
   await capture('settings')
   await page.keyboard.press('Escape')
   await settings.waitFor({ state: 'hidden', timeout })
@@ -299,7 +305,7 @@ export async function captureBrandPages(app, page, directory) {
 
 /**
  * @param {string} executablePath Installed Electron executable.
- * @param {{ home?: string, imageReplayEnv?: Record<string, string>, screenshotPath?: string, editorScreenshotPath?: string, brandScreenshotDirectory?: string, diagnosticDirectory?: string, timeoutMs?: number, workspaceAction?: (page: any) => Promise<void> }} [options] Isolated application data, screenshot destinations, diagnostics directory, and an action run in the workspace after the canvas editor opens.
+ * @param {{ home?: string, developmentApp?: string, imageReplayEnv?: Record<string, string>, screenshotPath?: string, editorScreenshotPath?: string, brandScreenshotDirectory?: string, diagnosticDirectory?: string, timeoutMs?: number, workspaceAction?: (page: any) => Promise<void> }} [options] Isolated application data, screenshot destinations, diagnostics directory, and an action run in the workspace after the canvas editor opens.
  * @returns {Promise<{ hostOutput: string }>} Main and Host output after canvas home loads, a new canvas opens in the editor with a settled navigation rail showing Settings, `workspaceAction` completes, and all client plugins activate; rejects if startup failure replaces it.
  */
 export async function smokeRenderer(executablePath, options = {}) {
@@ -331,7 +337,9 @@ export async function smokeRenderer(executablePath, options = {}) {
     const userData = join(home, 'electron')
     app = await withTimeout(_electron.launch({
       executablePath,
-      args: ['--disable-gpu', '--disable-background-networking', '--user-data-dir=' + userData],
+      args: ['--disable-gpu', '--disable-background-networking', '--user-data-dir=' + userData,
+        ...(options.developmentApp === undefined ? [] : [options.developmentApp])],
+      cwd: options.developmentApp,
       env: {
         ...env,
         ...options.imageReplayEnv,

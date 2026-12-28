@@ -88,8 +88,9 @@ const desktop = join(root, 'apps/desktop')
 const requireDesktop = createRequire(join(desktop, 'package.json'))
 
 /** Build the workspace-backed Desktop project inside the disposable home. */
-function project(home: string, electron: string) {
-  return prepareDevelopmentProject({
+export function desktopProject(home: string) {
+  const executablePath: string = requireDesktop('electron')
+  const projectDir = prepareDevelopmentProject({
     projectDir: join(home, 'project'),
     cliDir: join(root, 'apps/cli'),
     hostDir: join(root, 'apps/desktop-host'),
@@ -100,11 +101,12 @@ function project(home: string, electron: string) {
       version: requireDesktop('./package.json').version,
       pnpmVersion: requireDesktop('./node_modules/pnpm/package.json').version,
       hostProtocolVersion: DESKTOP_HOST_PROTOCOL_VERSION,
-      nodeVersion: execFileSync(electron, ['-p', 'process.versions.node'], {
+      nodeVersion: execFileSync(executablePath, ['-p', 'process.versions.node'], {
         encoding: 'utf8', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
       }).trim(),
     },
   })
+  return { desktop, executablePath, projectDir }
 }
 
 /**
@@ -401,8 +403,7 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
   const startedAt = Date.now()
   const home = await mkdtemp(join(tmpdir(), 'hua-e2e-'))
   try {
-    const executablePath: string = requireDesktop('electron')
-    const projectDir = project(home, executablePath)
+    const { executablePath, projectDir } = desktopProject(home)
     if (options.saveMovie) {
       await writeFile(join(home, 'zenity'), '#!/bin/sh\necho "$HUA_HOME/movie.mp4"\n', { mode: 0o700 })
     }
