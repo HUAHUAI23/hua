@@ -35,7 +35,7 @@ export interface FieldProps {
   /** Field name. */
   readonly label: string
   /** Short help under the control. */
-  readonly hint?: string | undefined
+  readonly hint?: ReactNode
   /** Problem shown under the control; marks the control invalid. */
   readonly error?: string | undefined
   /** Button that resolves the error, shown with it. */

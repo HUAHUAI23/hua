@@ -2,7 +2,7 @@
 
 Hua 客户端共用的弹窗和表单组件。新弹窗、新表单都用这里的组件，不再手写遮罩、`role="dialog"` 或原生 `<select>`；`hua/scripts/verify-dialog-controls.ts` 会在 CI 中拒绝新增。
 
-控件高 32px、圆角 8px，卡片圆角 12px，弹窗圆角 14px，标题、正文和页脚左右留 20px。标题和正文上下留 16px，页脚上下留 12px。标题与页脚固定，仅正文滚动。面板关闭用 `CloseButton`，顶部工具用 `ToolbarButton`，容器窄时可隐藏文字 span，保留图标和提示。正文 14px，辅助文字 13px。底层是基线 `ui-primitives` 的 `Modal`、`Menu` 和 `Button`；颜色只用 `--dsw-alias-*`，明暗主题自动跟随。
+控件高 32px、圆角 8px，卡片圆角 12px，弹窗圆角 14px，标题、正文和页脚左右留 28px。标题上下留 16px，正文上下留 16px（表单 28px），页脚上下留 12px。标题与页脚固定，仅正文滚动。面板关闭用 `CloseButton`，顶部工具用 `ToolbarButton`，容器窄时可隐藏文字 span，保留图标和提示。正文 14px，辅助文字 13px。底层是基线 `ui-primitives` 的 `Modal`、`Menu` 和 `Button`；颜色只用 `--dsw-alias-*`，明暗主题自动跟随。
 
 ## 接入
 
@@ -61,7 +61,7 @@ const submit = useCallback(() => {
 
 | 组件 | 用途 |
 | --- | --- |
-| `Dialog` | 弹窗框架：标题、说明、滚动内容、底部操作栏。`size` 为 `sm`（384px）、`md`（600px）、`lg`（880px）；高度不超过窗口，底部始终可见 |
+| `Dialog` | 弹窗框架：标题、说明、滚动内容、底部操作栏。`size` 按用途选择确认 `sm`（440px）、表单 `md`（默认，640px）、浏览与编辑 `lg`（960px）。随窗口缩窄，两侧各留至少 24px，底部操作始终可见 |
 | `FormDialog` | 带「取消」和提交按钮的弹窗；`secondary` 可把「取消」换成「上一步」 |
 | `ConfirmDeleteDialog` | 删除前确认，初始焦点在「取消」 |
 | `Field` | 标签、提示、错误；只包一个控件。`errorAction` 在错误旁放一个解决问题的按钮 |

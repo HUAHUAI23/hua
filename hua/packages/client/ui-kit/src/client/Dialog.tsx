@@ -15,7 +15,7 @@ export interface DialogProps {
   readonly title: string
   /** Optional sentence under the heading. */
   readonly description?: string | undefined
-  /** Width: `sm` 384px, `md` 600px, `lg` 880px, or `page` for a full-window editor. */
+  /** Width: `sm` 440px, `md` 640px, `lg` 960px, or `page` for a full-window editor. */
   readonly size?: 'sm' | 'md' | 'lg' | 'page'
   /** Whether an action is running; every way to close the dialog is then ignored. */
   readonly busy?: boolean

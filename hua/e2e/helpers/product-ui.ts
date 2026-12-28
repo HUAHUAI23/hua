@@ -51,7 +51,10 @@ export async function addImageConnection(page: Page, connection: NewImageConnect
     await dialog.getByLabel(/^(Address|地址)$/).fill(connection.relayUrl)
   }
   await dialog.getByLabel(/^(API key|API 密钥)$/).fill(connection.apiKey)
-  if (connection.name !== undefined) await dialog.getByLabel(/^(Name|连接名称)$/).fill(connection.name)
+  if (connection.name !== undefined) {
+    await dialog.getByRole('button', { name: /^(Advanced settings|高级设置)/ }).click()
+    await dialog.getByLabel(/^(Name|连接名称)$/).fill(connection.name)
+  }
   await dialog.getByRole('button', { name: /^(Save connection|保存连接)$/ }).click()
   const result = dialog.getByTestId('connection-test-result')
   const failed = dialog.getByRole('alert')

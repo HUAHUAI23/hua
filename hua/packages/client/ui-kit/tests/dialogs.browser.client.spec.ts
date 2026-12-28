@@ -128,14 +128,14 @@ const fixture: Plugin = {
 }
 
 /** Read the geometry of the top dialog and whether its content scrolls. */
-function measure(): { top: number; bottom: number; right: number; footerBottom: number; footerTop: number; scrolls: boolean; pageScrolls: boolean } {
+function measure(): { top: number; bottom: number; left: number; right: number; footerBottom: number; footerTop: number; scrolls: boolean; pageScrolls: boolean } {
   const dialog = [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].at(-1)!
   const buttons = [...dialog.querySelectorAll<HTMLElement>('button')]
   // The close button is last in DOM order; the action row sits right before it.
   const action = buttons.at(-2)!.getBoundingClientRect()
   const box = dialog.getBoundingClientRect()
   return {
-    top: box.top, bottom: box.bottom, right: box.right, footerTop: action.top, footerBottom: action.bottom,
+    top: box.top, bottom: box.bottom, left: box.left, right: box.right, footerTop: action.top, footerBottom: action.bottom,
     scrolls: [...dialog.querySelectorAll<HTMLElement>('*')].some(item => (
       getComputedStyle(item).overflowY === 'auto' && item.tagName !== 'TEXTAREA' && item.scrollHeight > item.clientHeight + 1)),
     pageScrolls: document.documentElement.scrollWidth > window.innerWidth,
@@ -231,13 +231,15 @@ describe.skipIf(!chromium)('migrated dialogs in a browser', () => {
   it('keeps every dialog inside the window with its actions visible', async () => {
     for (const scene of SCENES) {
       const page = await open(scene, 1440, 900)
-      for (const [width, height] of [[1440, 900], [1100, 700], [1100, 320]] as const) {
+      for (const [width, height] of [[1440, 900], [1024, 700], [640, 700], [1100, 320]] as const) {
         await page.setViewportSize({ width, height })
         const box = await page.evaluate(measure)
         const at = `${scene} ${width}x${height} ${JSON.stringify(box)}`
         expect(box.top, at).toBeGreaterThanOrEqual(0)
         expect(box.bottom, at).toBeLessThanOrEqual(height)
-        expect(box.right, at).toBeLessThanOrEqual(width)
+        expect(box.left, at).toBeGreaterThanOrEqual(24)
+        expect(box.right, at).toBeLessThanOrEqual(width - 24)
+        expect(box.right - box.left, at).toBe(Math.min(width - 48, scene === 'staleness' ? 960 : 640))
         expect(box.footerTop, at).toBeGreaterThan(box.top)
         expect(box.footerBottom, at).toBeLessThanOrEqual(box.bottom)
         expect(box.pageScrolls, at).toBe(false)

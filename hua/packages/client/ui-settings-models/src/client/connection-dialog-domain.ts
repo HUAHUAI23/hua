@@ -204,7 +204,8 @@ export function modelChoices(offer: VendorOfferView | undefined, models: readonl
  * @returns Whether the collapsed section should be marked.
  */
 export function isCustomized(draft: ConnectionDraft, offer: VendorOfferView | undefined): boolean {
-  return (draft.models.length > 0 && knowsModels(offer))
+  return draft.name.trim() !== ''
+    || (draft.models.length > 0 && knowsModels(offer))
     || draft.visionModels.length > 0
     || Object.values(draft.aliases).some(name => name.trim() !== '')
     || draft.weight.trim() !== '1'
@@ -343,5 +344,5 @@ export function validateDraft(draft: ConnectionDraft, context: ConnectionDraftCo
  * @returns Whether the section must open.
  */
 export function hasAdvancedError(errors: ConnectionDraftErrors, offer: VendorOfferView | undefined): boolean {
-  return Boolean(errors.weight ?? errors.format ?? errors.aliases ?? (knowsModels(offer) ? errors.models : undefined))
+  return Boolean(errors.name ?? errors.weight ?? errors.format ?? errors.aliases ?? (knowsModels(offer) ? errors.models : undefined))
 }
