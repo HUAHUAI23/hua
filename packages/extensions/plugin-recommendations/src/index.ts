@@ -4,6 +4,7 @@
  */
 import { z } from 'zod'
 import { Service, type Context } from '@deepseek-ai/cordis'
+import Schema from '@deepseek-ai/schemastery'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { getDshRuntimeVersion } from '@deepseek-ai/dsh-app-boot'
@@ -14,7 +15,7 @@ import type {} from '@deepseek-ai/dsh-plugin-manager'
 import type { BundleInfo, ChangeResult } from '@deepseek-ai/dsh-plugin-manager/types'
 import type {} from '@deepseek-ai/dsh-skill'
 import { CONNECTORS_TAB_BUNDLE } from './connectors.ts'
-import { eligible, registerOfficialPluginsSkill, targetOf } from './skill.ts'
+import { eligible, registerOfficialPluginsSkill, targetOf, type OfferedPlugins } from './skill.ts'
 import type { PluginData, PluginDetails, PluginPhase, RecommendationDetails } from './types.ts'
 export type * from './types.ts'
 
@@ -26,6 +27,17 @@ export const inject = ['pluginManager', 'agents', 'skills', 'actionCards']
 declare module '@deepseek-ai/cordis' {
   interface Context { pluginRecommendations: PluginRecommendations }
 }
+
+/** Recommendation settings. */
+export interface Config {
+  /** Plugins cards may offer: `all` official plugins and connectors, or only these package names; an empty list offers none. */
+  offered: OfferedPlugins
+}
+
+/** Validates the plugin's row configuration. */
+export const Config: Schema<Partial<Config>, Config> = Schema.object({
+  offered: Schema.union([Schema.const('all' as const), Schema.array(Schema.string())]).default('all'),
+})
 
 /** Card action this plugin registers. */
 const ACTION = 'enable_official_plugin'
@@ -88,13 +100,13 @@ export class PluginRecommendations extends TypertRemoteService {
   private closing = false
   private readonly owner: Context['fiber']
 
-  constructor(ctx: Context) {
+  constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'pluginRecommendations')
     this.owner = ctx.fiber
   }
 
   protected [Service.init](): void {
-    registerOfficialPluginsSkill(this.ctx)
+    registerOfficialPluginsSkill(this.ctx, this.config.offered)
     this.ctx.actionCards.register({
       action: ACTION, details: detailsSchema,
       verbs: { enable: { global: true }, approve: { global: true } },
@@ -131,7 +143,7 @@ export class PluginRecommendations extends TypertRemoteService {
     const proposal = ownEntry(this.ctx.actionCards.view(agent.session).proposals, cardId)
     const details = proposal?.action === ACTION ? detailsSchema.safeParse(proposal.details) : undefined
     if (details?.success !== true) return { status: 'refused', reason: 'unknown' }
-    const target = targetOf(await this.ctx.pluginManager.listBundles(), details.data.name)
+    const target = targetOf(await this.ctx.pluginManager.listBundles(), details.data.name, this.config.offered)
     if (target === undefined) return { status: 'refused', reason: 'unavailable' }
     if (target.kind === 'install') return { status: 'installable', title: target.connector.meta.title, description: target.connector.meta.description }
     const { bundle, connector } = target
@@ -182,7 +194,7 @@ export class PluginRecommendations extends TypertRemoteService {
     if (verb === 'approve' && approvedBuilds === undefined) return refused('unavailable')
     if (previous !== undefined && previous.phase !== 'failed' && previous.phase !== 'unconfirmed') return settled(previous)
     const bundles = await this.ctx.pluginManager.listBundles()
-    const target = targetOf(bundles, proposal.details.name)
+    const target = targetOf(bundles, proposal.details.name, this.config.offered)
     if (target === undefined) return refused('unavailable')
     let refusal = this.changeRefusal(agent)
     if (refusal === undefined && target.connector !== undefined) {
@@ -256,7 +268,8 @@ export class PluginRecommendations extends TypertRemoteService {
  * Register the official-plugins skill, the `enable_official_plugin` card kind and the catalog-text Remote;
  * disposing the plugin stops local follow-up of pending enabling and installation and removes all three.
  * @param ctx - Owning plugin context.
+ * @param config - Plugins cards may offer.
  */
-export async function apply(ctx: Context): Promise<void> {
-  await ctx.plugin(PluginRecommendations)
+export async function apply(ctx: Context, config: Config): Promise<void> {
+  await ctx.plugin(PluginRecommendations, config)
 }

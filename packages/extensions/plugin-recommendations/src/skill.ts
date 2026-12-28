@@ -14,6 +14,13 @@ const DESCRIPTION_OPENING = 'Check DSH’s plugins when the user asks how to do 
  */
 const DESCRIPTION_CLOSING = '. Not a request to develop DSH, even in its repo: load before reading files. Not for other tasks or quoted wishes.'
 
+/** Plugins a profile lets cards offer: every official plugin and connector, or only the listed package names. */
+export type OfferedPlugins = 'all' | string[]
+
+function isOffered(offered: OfferedPlugins, name: string): boolean {
+  return offered === 'all' || offered.includes(name)
+}
+
 /** Whether a card may change a listed bundle: its files are readable, its selection is writable, and it reports no error. */
 function usable(bundle: BundleInfo): boolean {
   return bundle.availability !== 'missing' && bundle.readOnlyReason === undefined && bundle.error === undefined
@@ -41,10 +48,12 @@ type Target =
  * Classify a card's plugin against one plugin manager listing; the catalog and the card share this classification.
  * @param bundles - one listing from the plugin manager.
  * @param name - the plugin's package name.
+ * @param offered - plugins the profile lets cards offer.
  * @returns `enable` for an eligible plugin or an installed, usable official connector, `install` for an official
  * connector the profile does not hold, or undefined for anything else, which neither the catalog nor a card offers.
  */
-export function targetOf(bundles: readonly BundleInfo[], name: string): Target | undefined {
+export function targetOf(bundles: readonly BundleInfo[], name: string, offered: OfferedPlugins): Target | undefined {
+  if (!isOffered(offered, name)) return undefined
   const bundle = bundles.find(item => item.name === name)
   const connector = OFFICIAL_CONNECTOR_CATALOG.find(item => item.packageName === name)
   if (connector === undefined) return bundle !== undefined && eligible(bundle) ? { kind: 'enable', bundle } : undefined
@@ -62,8 +71,8 @@ function offerable(target: Target | undefined): boolean {
  * order, only the apps whose connector a card could offer now, so a task that needs the app of an enabled or unusable
  * connector does not load the skill; without such a connector the entry names no app.
  */
-function skillDescription(bundles: readonly BundleInfo[]): string {
-  const apps = OFFICIAL_CONNECTOR_CATALOG.filter(({ packageName }) => offerable(targetOf(bundles, packageName)))
+function skillDescription(bundles: readonly BundleInfo[], offered: OfferedPlugins): string {
+  const apps = OFFICIAL_CONNECTOR_CATALOG.filter(({ packageName }) => offerable(targetOf(bundles, packageName, offered)))
     .map(connector => connector.meta.title.en)
   const last = apps.pop()
   const needs = last === undefined ? '' : `; or a task needs ${apps.length === 0 ? last : `${apps.join(', ')} or ${last}`}`
@@ -75,13 +84,16 @@ function skillDescription(bundles: readonly BundleInfo[]): string {
  * The first catalog lookup composes the skill's entry from the plugin manager's listing, and every later lookup, from
  * any working directory or scope, reuses it until a Plugin Manager change; a listing that fails leaves the skill out of
  * that lookup's catalog, and the next lookup reads it again.
+ * A profile that lets cards offer nothing gets no skill.
  * @param ctx - Owning plugin context with skill, plugin and card registries.
+ * @param offered - plugins the profile lets cards offer.
  */
-export function registerOfficialPluginsSkill(ctx: Context): void {
+export function registerOfficialPluginsSkill(ctx: Context, offered: OfferedPlugins): void {
+  if (offered.length === 0) return
   const candidate: SkillCandidate = {
     name: 'official-plugins',
     // Every lookup lists the entry its own listing composes; this one is that of a profile without any connector.
-    description: skillDescription([]),
+    description: skillDescription([], offered),
     invocation: { modelInvocable: true, userInvocable: false },
     provider: 'dsh-official-plugins', source: 'bundled', rank: BUNDLED_SKILL_RANK, locator: null,
   }
@@ -90,12 +102,14 @@ export function registerOfficialPluginsSkill(ctx: Context): void {
     const bundles = await ctx.pluginManager.listBundles()
     // The connectors follow the eligible plugins in English; one a card cannot enable is left out, as an ineligible plugin is.
     const connectors = OFFICIAL_CONNECTOR_CATALOG.flatMap(({ packageName: name, meta: { title, description } }) => {
-      const target = targetOf(bundles, name)
+      const target = targetOf(bundles, name, offered)
       if (target === undefined) return []
       const installed = target.kind === 'enable'
       return [{ name, title: title.en, description: description.en, enabled: installed && target.bundle.enabled, installed }]
     })
-    const catalog = JSON.stringify([...bundles.filter(eligible).map(bundleCatalogEntry), ...connectors])
+    const catalog = JSON.stringify([
+      ...bundles.filter(bundle => eligible(bundle) && isOffered(offered, bundle.name)).map(bundleCatalogEntry), ...connectors,
+    ])
     signal?.throwIfAborted()
     // The definition carries the entry the catalog listed for this lookup.
     const { rank: _rank, locator: _locator, ...entry } = listed
@@ -106,7 +120,7 @@ export function registerOfficialPluginsSkill(ctx: Context): void {
     // One composed entry serves every lookup until a Plugin Manager change, since it does not depend on the cwd or scope.
     let composed: Promise<string> | undefined
     const compose = (): Promise<string> => {
-      const read = ctx.pluginManager.listBundles().then(skillDescription)
+      const read = ctx.pluginManager.listBundles().then(bundles => skillDescription(bundles, offered))
       // A rejected listing is not kept, so the next lookup reads again; a newer entry a change started stays.
       void read.catch(() => { if (composed === read) composed = undefined })
       return read

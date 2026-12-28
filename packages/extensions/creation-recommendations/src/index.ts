@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import type { Context } from '@deepseek-ai/cordis'
+import Schema from '@deepseek-ai/schemastery'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-tools'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -25,6 +26,15 @@ export const name = 'creation-recommendations'
 
 /** Services the page kind uses; `actionCards` owns card state and user actions. */
 export const inject = ['tools', 'pluginManager', 'agents', 'subagents', 'profileContext', 'skills', 'actionCards']
+
+/** Page creation settings. */
+export interface Config {
+  /** Agent preset composed for the background Creator; the profile must register it. */
+  agentPreset: string
+}
+
+/** Validates the plugin's row configuration. */
+export const Config: Schema<Partial<Config>, Config> = Schema.object({ agentPreset: Schema.string().default('cordis') })
 
 /** Card action this plugin registers. */
 const ACTION = 'create_personalized_page'
@@ -85,7 +95,7 @@ class PersonalizedPages {
   private closing = false
   private readonly owner: Context['fiber']
 
-  constructor(private readonly ctx: Context) {
+  constructor(private readonly ctx: Context, private readonly config: Config) {
     this.owner = ctx.fiber
   }
 
@@ -266,7 +276,7 @@ class PersonalizedPages {
       const { initialContent } = proposal.details
       const activation = await this.ctx.subagents.startActivation({
         provider: 'spawn', label: proposal.title, delivery: 'caller', signal, childId,
-        parent: agent, agentPreset: 'cordis', cwd: sourceDirectory,
+        parent: agent, agentPreset: this.config.agentPreset, cwd: sourceDirectory,
         prompt: [{ type: 'text', text: JSON.stringify({
           task: 'Create one new independently removable DSH interface plugin. Implement the accepted behavior and data scope in brief; research APIs and choose the technical details needed to make it work. Do not add independent operations, data sources, automation or wider access beyond that scope. If unresolved business meaning prevents faithful implementation, report ready:false rather than inventing it. Load the dsh-doc skill and read references/plugin-development.md from its reported base directory. Generate and build the package only; the caller validates and installs it. Do not install, enable, remove, or edit any existing plugin or profile configuration.',
           title: proposal.title, brief: proposal.brief,
@@ -377,7 +387,8 @@ class PersonalizedPages {
  * Register the page planning skill and the `create_personalized_page` card kind; disposing the plugin stops owned
  * Creator work and removes both.
  * @param ctx - Owning plugin context.
+ * @param config - Preset of the background Creator.
  */
-export async function apply(ctx: Context): Promise<void> {
-  await new PersonalizedPages(ctx).start()
+export async function apply(ctx: Context, config: Config): Promise<void> {
+  await new PersonalizedPages(ctx, config).start()
 }

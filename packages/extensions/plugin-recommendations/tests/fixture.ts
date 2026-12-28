@@ -49,7 +49,7 @@ export function logProposal(ctx: Context, agent: Agent, id = 'card-plugin-1', ar
   return brandString<ActionCardId>(id)
 }
 
-export async function fixture() {
+export async function fixture(config: Partial<PluginRecommendations.Config> = {}) {
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
   await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
@@ -65,7 +65,7 @@ export async function fixture() {
       { application: 'applied', changed: true, stage: 'enable', target: spec, enabled: true })),
   }
   ctx.provide('pluginManager', manager)
-  const fiber = await ctx.plugin(PluginRecommendations)
+  const fiber = await ctx.plugin(PluginRecommendations, config)
   const handle = await ctx.agents.create({ sessionId: brandString<SessionId>('recommendations') })
   const agent = handle.agent
   const events: SessionEvent[] = []

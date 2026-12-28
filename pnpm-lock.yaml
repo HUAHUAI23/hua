@@ -1562,9 +1562,6 @@ importers:
       '@hua/generation-volcengine-ark':
         specifier: workspace:~
         version: link:../../packages/generation/generation-volcengine-ark
-      '@hua/restart-guard':
-        specifier: workspace:*
-        version: link:../../packages/foundation/restart-guard
       '@hua/hello':
         specifier: workspace:*
         version: link:../../packages/foundation/hello
@@ -1598,6 +1595,9 @@ importers:
       '@hua/reference-video-local':
         specifier: workspace:~
         version: link:../../packages/content/reference-video-local
+      '@hua/restart-guard':
+        specifier: workspace:*
+        version: link:../../packages/foundation/restart-guard
       '@hua/skills':
         specifier: workspace:~
         version: link:../../packages/agent/skills
@@ -3500,15 +3500,15 @@ importers:
       '@deepseek-ai/dsh-client-ui-input-trigger':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-input-trigger
-      '@deepseek-ai/dsh-client-ui-reference':
-        specifier: workspace:^
-        version: link:../../../../packages/client/ui-reference
       '@deepseek-ai/dsh-client-ui-layout':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-layout
       '@deepseek-ai/dsh-client-ui-primitives':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-primitives
+      '@deepseek-ai/dsh-client-ui-reference':
+        specifier: workspace:^
+        version: link:../../../../packages/client/ui-reference
       '@deepseek-ai/dsh-client-ui-renderer':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-renderer
@@ -9563,10 +9563,17 @@ importers:
         version: 19.3.1(react@19.3.1)
 
   packages/client/ui-entry-customization:
+    dependencies:
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-client-config':
+        specifier: workspace:*
+        version: link:../config
       '@deepseek-ai/dsh-client-locale':
         specifier: workspace:*
         version: link:../locale
@@ -19225,6 +19232,9 @@ importers:
       '@deepseek-ai/dsh-official-bundles':
         specifier: workspace:*
         version: link:../../util/official-bundles
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
       resolve.exports:
         specifier: ^2.0.3
         version: 2.0.3
@@ -19298,6 +19308,9 @@ importers:
       '@deepseek-ai/dsh-util-values':
         specifier: workspace:*
         version: link:../../util/values
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
       zod:
         specifier: 4.6.6
         version: 4.6.6

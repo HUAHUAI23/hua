@@ -2,7 +2,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createVolatile, updateVolatile } from '@deepseek-ai/cosmokit'
 import type { Config as ActionCardsConfig } from '@deepseek-ai/dsh-action-cards'
 import type { BundleInfo } from '@deepseek-ai/dsh-plugin-manager/types'
-import { fixture } from './fixture.ts'
+import { bundle, fixture } from './fixture.ts'
 
 const SKILL = 'official-plugins'
 const FEISHU = '@deepseek-ai/dsh-feishu'
@@ -99,6 +99,19 @@ describe('the official-plugins catalog entry', () => {
     await stale
     expect(await entry(f, '/projects/third')).toBe(WITHOUT_FEISHU)
     expect(f.manager.listBundles).toHaveBeenCalledTimes(2)
+  })
+
+  it('offers only the plugins the profile allows, and no skill when it allows none', async () => {
+    const none = await fixture({ offered: [] })
+    expect((await none.ctx.skills.list()).map(skill => skill.name)).not.toContain(SKILL)
+    const other = { ...bundle, name: 'other-plugin' }
+    const some = await fixture({ offered: [bundle.name] })
+    some.manager.listBundles.mockResolvedValue([bundle, other])
+    const skill = await some.ctx.skills.get(SKILL)
+    expect(skill?.description).not.toContain('Feishu')
+    expect(skill?.content).toContain(JSON.stringify(bundle.name))
+    expect(skill?.content).not.toContain(JSON.stringify(other.name))
+    expect(skill?.content).not.toContain(FEISHU)
   })
 
   it('loads the definition with the entry its lookup listed', async () => {

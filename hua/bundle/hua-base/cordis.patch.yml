@@ -26,8 +26,8 @@
   config:
     recentSessionsFirst: true
 
-# Hua owns the logo, account and Models settings. Do not offer upstream onboarding,
-# data sharing, plugin creation or recommendations in the creative workspace.
+# Hua owns the logo, account and Models settings. Do not offer upstream onboarding
+# or data sharing in the creative workspace.
 - id: ui-brand-official
   disabled: true
 
@@ -43,17 +43,20 @@
 - id: ui-agent-preset
   disabled: true
 
+# Hua registers one assistant, which also creates plugins; ui-agent-preset, which adds creation to the Plugins page, is off.
 - id: entry-customization
-  disabled: true
+  config:
+    agentPreset: hua-general
+    pluginsPage: true
 
-- id: client-ui-creation-recommendations
-  disabled: true
+- id: creation-recommendations
+  config:
+    agentPreset: hua-general
 
-- id: client-ui-plugin-recommendations
-  disabled: true
-
-- id: client-ui-action-cards
-  disabled: true
+# The optional upstream plugins and connectors stay out of the Plugins page and are not recommended.
+- id: plugin-recommendations
+  config:
+    offered: []
 
 - id: deepseek-account
   disabled: true
