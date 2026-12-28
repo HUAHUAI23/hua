@@ -200,44 +200,41 @@ export function apply(ctx) {
       }
     } }))
   for (const input of ${JSON.stringify(inputs)}) {
-    ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/desktop-smoke-office/' + input.extension,
+    const bytes = Buffer.from(input.bytes, 'base64')
+    const extension = input.extension
+    const probe = (operation, run) => ctx.effect(() => ctx.webServer.register({
+      kind: 'exact', path: '/desktop-smoke-office/' + extension + '/' + operation,
       async handler(_request, response) {
         try {
-          const bytes = Buffer.from(input.bytes, 'base64')
-          const result = await ctx.officeKit.convert({ extension: input.extension, priority: 'foreground',
-            source: { key: 'desktop-smoke-' + input.extension, version: 'fixture', bytes: bytes.length,
-              async read() { return { bytes, version: 'fixture' } } } })
-          response.end(Buffer.from(result.pdf))
+          const source = { key: 'desktop-smoke-' + operation + '-' + extension, version: 'fixture', bytes: bytes.length,
+            async read() { return { bytes, version: 'fixture' } } }
+          response.end(await run(source))
         } catch (error) {
           response.statusCode = 500
           response.end(inspect(error, { depth: 5 }))
         }
-      } }))
-    ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/desktop-smoke-office-operations/' + input.extension,
-      async handler(_request, response) {
-        try {
-          const bytes = Buffer.from(input.bytes, 'base64')
-          const source = (operation) => ({ key: 'desktop-smoke-' + operation + '-' + input.extension, version: 'fixture', bytes: bytes.length,
-            async read() { return { bytes, version: 'fixture' } } })
-          const rendered = await ctx.officeKit.renderImages({ extension: input.extension, source: source('images'),
-            maxImages: 4, maxPixels: 16777216, maxDimension: 8192, maxBytes: 64 * 1024 * 1024 })
-          const format = { docx: 'odt', xlsx: 'ods', pptx: 'odp' }[input.extension]
-          const converted = await ctx.officeKit.convertTo({ extension: input.extension, format,
-            source: source('convert'), output: { owner: 'desktop-smoke', name: 'converted.' + format } })
-          const recalculated = input.extension === 'xlsx'
-            ? await ctx.officeKit.recalculate({ extension: 'xlsx', format: 'xlsx', source: source('recalculate'),
-              output: { owner: 'desktop-smoke', name: 'recalculated.xlsx' } })
-            : undefined
-          response.end(JSON.stringify({
-            images: rendered.images.map(image => Buffer.from(image.png.subarray(0, 8)).toString('hex')),
-            converted: (await readFile(converted.path)).subarray(0, 4).toString('hex'),
-            recalculated: recalculated === undefined ? null : (await readFile(recalculated.path)).subarray(0, 4).toString('hex'),
-          }))
-        } catch (error) {
-          response.statusCode = 500
-          response.end(inspect(error, { depth: 5 }))
-        }
-      } }))
+      },
+    }))
+    probe('pdf', async source => {
+      const result = await ctx.officeKit.convert({ extension, priority: 'foreground', source })
+      return Buffer.from(result.pdf)
+    })
+    probe('images', async source => {
+      const rendered = await ctx.officeKit.renderImages({ extension, source,
+        maxImages: 4, maxPixels: 16777216, maxDimension: 8192, maxBytes: 64 * 1024 * 1024 })
+      return JSON.stringify(rendered.images.map(image => Buffer.from(image.png.subarray(0, 8)).toString('hex')))
+    })
+    probe('convert', async source => {
+      const format = { docx: 'odt', xlsx: 'ods', pptx: 'odp' }[extension]
+      const converted = await ctx.officeKit.convertTo({ extension, format, source,
+        output: { owner: 'desktop-smoke', name: 'converted.' + format } })
+      return (await readFile(converted.path)).subarray(0, 4).toString('hex')
+    })
+    if (extension === 'xlsx') probe('recalculate', async source => {
+      const recalculated = await ctx.officeKit.recalculate({ extension, format: 'xlsx', source,
+        output: { owner: 'desktop-smoke', name: 'recalculated.xlsx' } })
+      return (await readFile(recalculated.path)).subarray(0, 4).toString('hex')
+    })
   }
 }
 `)
@@ -250,13 +247,13 @@ export function apply(ctx) {
     manifest.dependencies = { ...manifest.dependencies, [pluginName]: `file:${plugin}` }
     manifest.dsh.profile.bundles.push(pluginName)
     writeFileSync(join(profile, 'package.json'), JSON.stringify(manifest))
-    // Intel macOS runners can exceed Office Kit's 60 s limit. Use LibreOffice Kit's native
-    // 120 s budget only in the disposable unsigned CI profile.
+    // A single XLSX export exceeded 180 s on the Intel runner. Keep the override in the disposable CI profile.
     const intelMacCI = runtime.platform === 'darwin' && runtime.arch === 'x64'
       && environment.HUA_ROLE === 'CI' && environment.DSH_DESKTOP_UNSIGNED === '1'
+    const intelOfficeTimeoutMs = 240_000
     writeFileSync(join(profile, 'cordis.patch.yml'), dump([
       { id: 'webserver', config: { host: '127.0.0.1', port: 0 } },
-      ...(intelMacCI ? [{ id: 'office-kit', config: { timeoutMs: 120_000 } }] : []),
+      ...(intelMacCI ? [{ id: 'office-kit', config: { timeoutMs: intelOfficeTimeoutMs } }] : []),
     ]))
     const ready = await Promise.race([host.start().catch(reportStartupFailure), new Promise<never>((_, reject) => {
       timer = setTimeout(() => { reject(new Error('desktop runtime: Host readiness exceeded 120 seconds')) }, 120_000)
@@ -301,28 +298,32 @@ export function apply(ctx) {
     const loadedSkills = await skills.json() as { name: string; bytes: number }[]
     assertOfficeSkillsLoadable(loadedSkills)
     console.log('desktop runtime: packaged Office skills listed and loaded')
-    for (const { extension } of inputs) {
-      const converted = await fetch(new URL(`/desktop-smoke-office/${extension}`, ready.url), {
-        headers: { cookie }, signal: AbortSignal.timeout(intelMacCI ? 180_000 : 120_000),
-      })
-      if (!converted.ok) throw new Error(`desktop runtime: ${extension} conversion failed: ${await converted.text()}`)
-      const pdf = Buffer.from(await converted.arrayBuffer())
-      if (!/^%PDF-\d\.\d/u.test(pdf.subarray(0, 8).toString())
-        || !pdf.subarray(-1024).toString().trimEnd().endsWith('%%EOF')) {
-        throw new Error(`desktop runtime: invalid ${extension} PDF output`)
+    // One operation per request keeps the HTTP timer outside the engine deadline, including for XLSX.
+    const requestTimeoutMs = intelMacCI ? intelOfficeTimeoutMs + 30_000 : 120_000
+    const probe = async (extension: string, operation: string, valid: (body: Buffer) => boolean) => {
+      const label = `desktop runtime: ${extension} ${operation}`
+      console.log(`${label} starting (HTTP deadline ${requestTimeoutMs} ms)`)
+      const started = performance.now()
+      const url = new URL(`/desktop-smoke-office/${extension}/${operation}`, ready.url)
+      const result = await fetch(url, { headers: { cookie }, signal: AbortSignal.timeout(requestTimeoutMs) })
+      if (!result.ok) throw new Error(`${label} failed: ${await result.text()}`)
+      if (!valid(Buffer.from(await result.arrayBuffer()))) {
+        throw new Error(`desktop runtime: invalid ${extension} ${operation} output`)
       }
+      console.log(`${label} passed in ${Math.round(performance.now() - started)} ms`)
     }
     for (const { extension } of inputs) {
-      const operations = await fetch(new URL(`/desktop-smoke-office-operations/${extension}`, ready.url), {
-        headers: { cookie }, signal: AbortSignal.timeout(240_000),
+      await probe(extension, 'pdf', pdf => /^%PDF-\d\.\d/u.test(pdf.subarray(0, 8).toString())
+        && pdf.subarray(-1024).toString().trimEnd().endsWith('%%EOF'))
+    }
+    const zip = (body: Buffer) => body.toString() === '504b0304'
+    for (const { extension } of inputs) {
+      await probe(extension, 'images', (body) => {
+        const images: unknown = JSON.parse(body.toString())
+        return Array.isArray(images) && images.length > 0 && images.every(signature => signature === '89504e470d0a1a0a')
       })
-      if (!operations.ok) throw new Error(`desktop runtime: ${extension} Office operations failed: ${await operations.text()}`)
-      const result = await operations.json() as { images: string[]; converted: string; recalculated: string | null }
-      // PNG images, then ZIP containers for OpenDocument and XLSX outputs.
-      if (result.images.length === 0 || result.images.some(signature => signature !== '89504e470d0a1a0a')
-        || result.converted !== '504b0304' || (extension === 'xlsx' ? result.recalculated !== '504b0304' : result.recalculated !== null)) {
-        throw new Error(`desktop runtime: invalid ${extension} Office operation output: ${JSON.stringify(result)}`)
-      }
+      await probe(extension, 'convert', zip)
+      if (extension === 'xlsx') await probe(extension, 'recalculate', zip)
     }
     console.log('desktop runtime: DOCX, XLSX, PPTX to PDF, image rendering, conversion, and recalculation passed')
   } finally {
