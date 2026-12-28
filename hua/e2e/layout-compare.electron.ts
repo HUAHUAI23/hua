@@ -123,3 +123,40 @@ test('画布默认值用于本画布的新节点，恢复提示词后保留个�
     }
   }, { asyncProviders: {} })
 })
+
+test('画布设置滚到窗口上沿时分辨率面板向下展开', async () => {
+  await withApp(async ({ openCanvas, page }) => {
+    await openCanvas()
+    await page.setViewportSize({ width: 860, height: 385 })
+    await page.getByRole('button', { name: 'Canvas settings', exact: true }).click()
+    const video = page.locator('[data-capability="video"]')
+    const picker = video.locator('[data-picker="frame"]')
+    const trigger = picker.locator(':scope > button')
+    // Leave room to scroll the last group to the same height as an earlier group.
+    await video.evaluate(section => { section.style.marginBlockEnd = '100vh' })
+    async function openAt(scrollMargin: number) {
+      await trigger.evaluate((button, margin) => {
+        button.style.scrollMarginTop = margin + 'px'
+        button.scrollIntoView({ block: 'start' })
+      }, scrollMargin)
+      await trigger.click()
+      const panel = picker.locator('[popover]')
+      await expect(panel).toBeVisible()
+      await expect(panel.getByRole('button', { name: '720p' })).toBeInViewport({ ratio: 1 })
+      return { button: (await trigger.boundingBox())!, bounds: (await panel.boundingBox())! }
+    }
+
+    const upper = await openAt(29)
+    expect(upper.button.y).toBeLessThan(100)
+    expect(upper.bounds.y).toBeGreaterThanOrEqual(upper.button.y + upper.button.height + 12)
+    expect(upper.bounds.y + upper.bounds.height).toBeLessThanOrEqual(385 - 12)
+    await page.screenshot({ path: test.info().outputPath('frame-top.png') })
+    await trigger.click()
+    await expect(picker.locator('[popover]')).toBeHidden()
+
+    const lower = await openAt(230)
+    expect(lower.bounds.y).toBeGreaterThanOrEqual(12)
+    expect(lower.bounds.y + lower.bounds.height).toBeLessThanOrEqual(lower.button.y - 12)
+    await page.screenshot({ path: test.info().outputPath('frame-bottom.png') })
+  }, { asyncProviders: {} })
+})

@@ -45,14 +45,17 @@
   position: fixed;
   position-anchor: --model-picker;
   inset: auto;
-  bottom: calc(anchor(top) + 12px);
+  position-area: top span-all;
+  position-try-fallbacks: flip-block;
+  position-try-order: most-height;
   left: clamp(12px, anchor(left), 100vw - var(--panel-width) - 12px);
   box-sizing: border-box;
   width: var(--panel-width);
-  max-height: min(65dvh, 480px, max(120px, 100dvh - 260px));
+  /* The chosen area ends at the trigger. Reserve both the gap and the viewport inset. */
+  max-height: min(65dvh, 480px, 100% - 24px);
   overflow: auto;
   overscroll-behavior: contain;
-  margin: 0;
+  margin: 12px 0;
   padding: 4px;
   color: var(--ink);
   border: 0;
