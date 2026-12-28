@@ -130,18 +130,11 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
         /** Only a single selected node can be the implicit subject of a message. */
         onTopicChange?: (topic: CanvasTopic | undefined) => void
         focus?: CanvasFocus
-        sectionFocus?: { readonly sectionNodeId: import('@hua/ids').NodeId; readonly pinned?: boolean | undefined }
       }
     }
     'hua.canvas.conversation': { kind: 'single'; scope: 'session-maybe' }
     /** 画布标题栏中由其他插件提供的入口。 */
     'hua.canvas.actions': { kind: 'list'; scope: 'root'; owner: { canvasId: CanvasId } }
-    /** 固定分区由打开它的宿主负责退出，宿主在此提供阶段切换与返回入口。 */
-    'hua.canvas.stage': {
-      kind: 'single'
-      scope: 'root'
-      owner: { canvasId: CanvasId; sectionNodeId: import('@hua/ids').NodeId }
-    }
   }
 }
 

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { Context } from '@deepseek-ai/cordis'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
-import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import type { PromptFocus, PromptModulesSettingsActions } from '@hua/ui-settings-models/client'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { ComponentProps } from 'react'
@@ -115,17 +115,7 @@ it('queries without writing on replay and submits only the recorded call on expl
   expect(view.queryByText(en.alreadyUndone)).toBeNull()
 })
 
-it('分集节点的卡片可直接打开收纳它们的分区', async () => {
-  const { actions, canvasId, props } = fixture('zh')
-  const sectionNodeId = newNodeId()
-  props.block.meta = { ...props.block.meta, ...{ sectionNodeId } }
-  const view = render(<Card {...props as ComponentProps<typeof Card>} />)
-  const row = view.getByText(zh.episodeSection).parentElement!
-  await act(async () => { fireEvent.click(within(row).getByRole('button', { name: zh.locate })) })
-  expect(actions.locate).toHaveBeenCalledExactlyOnceWith(canvasId, sectionNodeId)
-})
-
-it('计划回执先给出分区入口，再列出逐镜节点', async () => {
+it('旧计划回执仍可直接定位逐镜节点', async () => {
   const { canvasId, props } = fixture('zh')
   const [runId, sectionNodeId, nodeId] = [newCanvasId(), newNodeId(), newNodeId()]
   const locate = vi.fn(async () => true)
@@ -152,9 +142,9 @@ it('计划回执先给出分区入口，再列出逐镜节点', async () => {
   const view = render(<ChainCard {...card as never as ComponentProps<typeof ChainCard>} />)
   fireEvent.click(view.getByRole('button', { name: zh.chainLive }))
   const entries = await view.findAllByRole('button', { name: new RegExp(`^${zh.locate}`) })
-  expect(entries.map(entry => entry.textContent.trim())).toEqual([`${zh.locate} ${zh.episodeSection}`, `${zh.locate} sh_aaaa`])
+  expect(entries.map(entry => entry.textContent.trim())).toEqual([`${zh.locate} sh_aaaa`])
   await act(async () => { fireEvent.click(entries[0]!) })
-  expect(locate).toHaveBeenCalledExactlyOnceWith(canvasId, sectionNodeId)
+  expect(locate).toHaveBeenCalledExactlyOnceWith(canvasId, nodeId)
 })
 
 it('refreshes after a change and shows unavailable destinations without losing the card', async () => {

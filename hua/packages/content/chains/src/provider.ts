@@ -3,7 +3,6 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
-import { episodeSectionTitle } from '@hua/canvas'
 import type {} from '@hua/canvas/selection'
 import {
   formatChatModelKey,
@@ -145,11 +144,8 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
         resolveBinding: (_request, _item, key, node) => node.bindings.find(b => b.refKeys.includes(key))?.mediaObjectId,
         insertPlan(canvasId, graph, planRunId) {
           if (!ctx.canvas.insertPlan || !basis?.canvasFingerprint) throw new ChainError('HUA_CHAIN_PLAN_BLOCKED')
-          const episodeId = request.chain === 'shots_compile' ? request.intent.episodeId : undefined
-          const target = episodeId && { kind: 'episode_shots' as const, episodeId }
           return ctx.canvas.insertPlan(canvasId, {
             canvasId, scope: request.scope, graph, expectedFingerprint: basis.canvasFingerprint,
-            ...(target && { section: { target, title: episodeSectionTitle(target, request.locale) } }),
           }, { author: 'plan', planRunId })
         },
       },

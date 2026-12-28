@@ -25,14 +25,21 @@ export async function openFirstSession(page: Page) {
 
 /**
  * 模型刷新期间仍可编辑草稿，发送解锁前按回车不会提交。只提交一次并核对当前对话中的消息。
- * @param page - 显示普通会话的窗口。
+ * @param page - 显示普通会话且草稿应为空的窗口。
  * @param prompt - 不含引用的纯文本消息。
  * @param via - 用例覆盖的发送操作。
  */
 export async function sendOrdinaryMessage(page: Page, prompt: string, via: 'click' | 'Enter' = 'click') {
   const conversation = page.locator('[data-ordinary=true]')
   const input = conversation.locator('[data-composer-input][contenteditable=true]')
-  await input.fill(prompt)
+  // 切换会话时编辑器可能先获得焦点，再恢复光标。等光标落在新草稿里再整段输入。
+  await expect(input).toBeEmpty()
+  await input.click()
+  await expect.poll(() => input.evaluate(element => {
+    const selection = window.getSelection()
+    return element === document.activeElement && selection?.isCollapsed && element.contains(selection.anchorNode)
+  })).toBe(true)
+  await page.keyboard.insertText(prompt)
   await expect(input).toHaveText(prompt)
   const send = conversation.getByRole('button', { name: /^(Send message|发送消息)$/u })
   await expect(send).toBeEnabled()

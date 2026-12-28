@@ -102,17 +102,6 @@ it('withholds compilation until the selected candidate has a verified binding', 
   expect(handoff).toContain('到分镜为止')
 })
 
-it('routes episode output into its managed section without guessing the attribution', async () => {
-  const get = await directorGuides()
-  const look = (await get('director-look'))?.content.split('\n').find(line => line.includes('分集素材'))
-  expect(look).toContain('`canvas_add_nodes` 的 `section` 传 `episode_assets`')
-  expect(look).toContain('`episodeId` 中的 `scriptId` 和 `episode` 原样填入分区')
-  expect(look).toContain('不猜集号')
-  const preview = (await get('director-board'))?.content.split('## 选镜与预览')[1]
-  expect(preview).toContain('原样传入 `playbook_handoff` 返回的 `episodeId`')
-  expect(preview).toContain('不属于分集就省略，不猜集号')
-})
-
 it('hands off a versioned storyboard with unique shots and a checked duration before compilation', async () => {
   const get = await directorGuides()
   const content = (await get('director-board'))?.content ?? ''

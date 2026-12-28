@@ -161,7 +161,7 @@ export interface ChangeVideoInputRequest {
   readonly change: VideoInputChange
 }
 
-/** Omitting memberIds runs the entire flow group or managed section. */
+/** Omitting memberIds runs the entire group. */
 export interface CanvasGroupRunTarget {
   readonly groupId: NodeId
   readonly memberIds?: readonly NodeId[]

@@ -26,7 +26,7 @@ import { MediaError } from '@hua/media-store'
 import { z } from 'zod'
 import { collectDownstreamRunnablePlan, limitDownstreamPlan } from './continuation.ts'
 import { reconcileModelParams, validateModelParams } from './model-params.ts'
-import { canConvertCanvasGroupMode, isSectionNode } from './sections.ts'
+import { canConvertCanvasGroupMode } from './sections.ts'
 import { videoInputOperations } from './video-input.ts'
 import type {
   ReplaceUploadRequest,
@@ -756,7 +756,7 @@ export class CanvasImages extends TypertRemoteService {
     return { id: firstRun.id, createdAt: firstRun.createdAt }
   }
 
-  /** Schedule a flow group, its selected members, or a managed section in one dependency plan. */
+  /** Schedule a group or its selected members in one dependency plan. */
   @Remote('runGroup')
   runGroup(request: RunCanvasGroupRequest): CanvasFlowRunHandle {
     const canvasId = CanvasIdSchema.parse(request.canvasId)
@@ -986,7 +986,7 @@ export class CanvasImages extends TypertRemoteService {
     return genTasks.get(state.genTaskId)
   }
 
-  /** Return the latest flow run state for each node, flow_group and managed section currently in the canvas. */
+  /** Return the latest flow run state for each node and group currently in the canvas. */
   @Remote('nodeRunStates')
   nodeRunStates(target: CanvasRunTarget): CanvasNodeRunStateUpdate[] {
     return this.currentRunStates(CanvasIdSchema.parse(target.canvasId), 'snapshot')
@@ -997,7 +997,7 @@ export class CanvasImages extends TypertRemoteService {
     if (!flows) return []
     const updates: CanvasNodeRunStateUpdate[] = []
     const nodes = this.ctx.canvas.read(canvasId).nodes
-    const runGroupIds = new Set(nodes.filter(node => node.data.nodeType === 'flow_group' || isSectionNode(node)).map(node => node.id))
+    const runGroupIds = new Set(nodes.filter(node => node.data.nodeType === 'flow_group' || node.data.nodeType === 'node_group').map(node => node.id))
     const parentOf = new Map(nodes.map(node => [node.id, node.frame.parentId]))
     const latestGroupRuns = new Map<string, FlowRunView>()
     for (const node of nodes) {

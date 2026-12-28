@@ -18,7 +18,7 @@ export interface CanvasNodesAddedPresentation {
   readonly canvasId: CanvasId
   readonly seq: number
   readonly nodes: readonly AddedCanvasNode[]
-  /** Managed episode section that received every node. */
+  /** Legacy placement recorded by earlier tool versions. */
   readonly sectionNodeId?: NodeId
 }
 

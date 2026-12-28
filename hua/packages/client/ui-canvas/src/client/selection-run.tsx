@@ -1,10 +1,9 @@
 /** Batch submission from the canvas dock. A selected flow group owns the runs of its members. */
 import { useCallback, useMemo, useState, useSyncExternalStore } from 'react'
 import { IconPlayOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { collectSectionMemberIds, collectSectionRunIds } from '@hua/canvas'
+import { collectGroupMemberIds, collectGroupRunIds } from '@hua/canvas'
 import type { CanvasEdge, CanvasNode } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
-import { isSectionNode } from '../sections.ts'
 import type { CanvasFlowActions, CanvasGroupRunTarget } from '../types.ts'
 import { localizeGenerationError } from './generation-composer.tsx'
 import type { CanvasNodeRuntimeState, CanvasTranslate } from './node-registry.ts'
@@ -24,7 +23,7 @@ function reachable(ids: readonly NodeId[], adjacency: ReadonlyMap<NodeId, NodeId
 
 /**
  * Keep selected generators and intermediates on paths between them, excluding unrelated branches.
- * A selected managed section is one Host plan that owns every generator inside it.
+ * A selected group is one Host plan that owns every generator inside it.
  */
 export function selectionRunTargets(
   nodes: readonly CanvasNode[], selected: ReadonlySet<NodeId>, edges: readonly CanvasEdge[] = [],
@@ -34,9 +33,10 @@ export function selectionRunTargets(
   const grouped = new Map<NodeId, NodeId[]>()
   const covered = new Set<NodeId>()
   for (const node of nodes) {
-    if (!selected.has(node.id) || !isSectionNode(node)) continue
-    for (const id of collectSectionMemberIds(nodes, node.id)) covered.add(id)
-    if (collectSectionRunIds(nodes, node.id).length) targets.set(node.id, { groupId: node.id })
+    if (!selected.has(node.id) || node.data.nodeType !== 'node_group') continue
+    if (node.frame.parentId && selected.has(node.frame.parentId)) continue
+    for (const id of collectGroupMemberIds(nodes, node.id)) covered.add(id)
+    if (collectGroupRunIds(nodes, node.id).length) targets.set(node.id, { groupId: node.id })
   }
   for (const node of nodes) {
     if (covered.has(node.id)) continue
@@ -99,8 +99,8 @@ export function SelectionRun({ t, nodes, edges, selected, flows, disabled, subsc
     const watched = targets.flatMap(target => {
       if ('nodeId' in target) return [target.nodeId]
       const { groupId, memberIds } = target
-      const members = memberIds ?? (isSectionNode(nodes.find(node => node.id === groupId))
-        ? collectSectionRunIds(nodes, groupId)
+      const members = memberIds ?? (nodes.find(node => node.id === groupId)?.data.nodeType === 'node_group'
+        ? collectGroupRunIds(nodes, groupId)
         : nodes.filter(node => node.frame.parentId === groupId && 'mediaView' in node.data).map(node => node.id))
       for (const id of members) groups.set(id, groupId)
       return [groupId, ...members]

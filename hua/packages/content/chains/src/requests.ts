@@ -123,7 +123,7 @@ export interface ChainIntents {
     /** 按稳定镜号锁定人工描述。首帧为 null 时明确移除首帧。 */
     readonly edits?: readonly { readonly shotId: ShotId; readonly body?: string; readonly firstFrame?: string | null }[]
     readonly uploads?: readonly MediaObjectId[]
-    /** 剧本分集归属。插入画布时，新建节点落入该集的分镜视频分区。 */
+    /** 兼容旧请求中记录的分集归属，插入画布时忽略。 */
     readonly episodeId?: EpisodeId
   }
   readonly review: ShotSelection & {

@@ -1,5 +1,5 @@
 /** Host operation staging. Only the final projection reaches the Yjs writer. */
-import { CanvasError, collectSectionMemberIds, findSection, type CanvasOp, type CanvasOrigin, type CanvasSnapshot } from '@hua/canvas'
+import { CanvasError, collectGroupMemberIds, findSection, type CanvasOp, type CanvasOrigin, type CanvasSnapshot } from '@hua/canvas'
 import {
   CanvasSectionSchema, EdgeInitSchema, NodeFrameSchema, NodeIdSchema, NodeInitSchema, NodePatchSchema, NodeTitleSchema,
   type CanvasEdge, type CanvasNode, type NodeData, type NodeFrame, type NodeInit, type NodePatch,
@@ -236,7 +236,7 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
         }
         if (matches.length) {
           const linked = new Set([...edges.values()].flatMap(edge => [edge.source, edge.target]))
-          const candidates = matches.map(({ id }) => ({ id, count: collectSectionMemberIds(current, id).length }))
+          const candidates = matches.map(({ id }) => ({ id, count: collectGroupMemberIds(current, id).length }))
           const keep = candidates.reduce((best, item) => item.count > best.count ? item : best)
           for (const { id, count } of candidates) {
             if (id !== keep.id && count === 1 && !linked.has(id)) remove(id)
@@ -265,6 +265,14 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
         }
         const members = memberIds.map(edit)
         const first = members[0]
+        if (!first && op.op === 'group' && op.kind === 'node_group' && op.emptyPosition) {
+          const id = newNodeId()
+          register(op.tempId, id)
+          nodes.set(id, { id, createdBy: origin.author, data: { nodeType: 'node_group', title: NodeTitleSchema.parse(op.title) },
+            frame: NodeFrameSchema.parse({ position: op.emptyPosition }) })
+          changed.add(id)
+          break
+        }
         if (!first) throw invalidOperation('Group requires members')
         if (op.op === 'insert_section_nodes') {
           const sectionId = 'sectionId' in op ? op.sectionId : created.get(op.sectionTempId)
@@ -303,7 +311,6 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
         if (group.data.nodeType !== 'node_group' && group.data.nodeType !== 'flow_group') {
           throw invalidOperation('Ungroup requires a group node')
         }
-        if (group.data.nodeType === 'node_group' && group.data.config) throw invalidOperation('Cannot dissolve a managed section')
         for (const node of nodes.values()) {
           if (node.frame.parentId !== group.id) continue
           const { frame } = edit(node.id)

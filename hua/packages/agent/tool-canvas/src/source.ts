@@ -20,6 +20,7 @@ interface Source {
   id?: string
   messageSeq?: number
   documentId?: string
+  version?: number
 }
 
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -31,8 +32,9 @@ async function read(ctx: Context, exec: ToolExecution, projectId: ProjectId, sou
   const owner = requireAgent(exec.agent)
   const { session } = owner
   const { signal } = exec
-  const { kind, id, documentId, messageSeq } = source
+  const { kind, id, documentId, version, messageSeq } = source
   if ((kind === 'message' ? id !== undefined : !id?.trim()) || (documentId !== undefined && kind !== 'work')
+    || (version !== undefined && (!documentId || version < 1))
     || (messageSeq !== undefined && kind !== 'message' && kind !== 'attachment')) invalid('请按来源类型提供对应的 ID 或消息序号。')
   if (kind === 'file' && id) {
     const fs = owner.ctx.get('fs')
@@ -52,12 +54,17 @@ async function read(ctx: Context, exec: ToolExecution, projectId: ProjectId, sou
       owner, author: { author: 'agent', sessionId: session.id, callId: exec.rootCallId },
       scope: { kind: 'project', id: projectId }, approved: () => false,
     }, () => {
-      const work = ctx.playbooks.read(scriptId)
+      const playbooks = ctx.get('playbooks')
+      const documents = ctx.get('documents')
+      if (!playbooks || !documents) invalid('文字创作或文档服务不可用，请重新打开工作区。')
+      const work = playbooks.read(scriptId)
       if (work.scope.kind !== 'project' || work.scope.id !== projectId) invalid('请选择当前工作区的作品。')
       const ref = documentId === undefined || documentId === work.source.documentId ? work.source
-        : work.checkpoints.findLast(item => item.documentId === documentId)
+        : work.finalDrafts.find(item => item.documentId === documentId)
+          ?? (version === undefined ? work.checkpoints.findLast(item => item.documentId === documentId) : undefined)
+      if (version !== undefined && ref?.version !== version) invalid('定稿已经变更，请重新核对作品的交付版本。')
       if (!ref) invalid('请使用该作品的原文或已采用稿件的文档 ID。')
-      const { content, document } = ctx.documents.read(ref.documentId, { version: ref.version })
+      const { content, document } = documents.read(ref.documentId, { version: ref.version })
       if (document.scope.kind !== 'project' || document.scope.id !== projectId) invalid('请核对作品所属工作区。')
       return { text: content, key: 'work:' + scriptId + '/' + ref.documentId }
     })

@@ -1,5 +1,5 @@
 /** 在审批前固定生成节点集合。引用边不触发下游运行。 */
-import { collectSectionRunIds, type CanvasSnapshot } from '@hua/canvas'
+import { collectGroupRunIds, type CanvasSnapshot } from '@hua/canvas'
 import { NodeIdSchema, type CanvasNode } from '@hua/contracts'
 import { FlowError, type FlowRunRequest } from '@hua/flows'
 import type { NodeId } from '@hua/ids'
@@ -48,7 +48,7 @@ export function planRun(snapshot: CanvasSnapshot, args: RunArgs, downstream: boo
     const group = snapshot.nodes.find(node => node.id === groupId)
     const available = group?.data.nodeType === 'flow_group'
       ? [...nodes.values()].filter(node => node.frame.parentId === groupId).map(node => node.id)
-      : collectSectionRunIds(snapshot.nodes, groupId)
+      : collectGroupRunIds(snapshot.nodes, groupId)
     const requested = args.memberIds?.map(parse)
     const selected = new Set(requested ?? available)
     members = new Set(available.filter(id => selected.has(id)))

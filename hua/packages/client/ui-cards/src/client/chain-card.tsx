@@ -196,12 +196,8 @@ function Review({ meta, session, actions, t }: Omit<Props, 'locale'> & { meta: E
       onClick={() => { void perform(() => actions.openDocument(r.documentId, r.version)) }}>{t('openInEditor')} v{r.version}</button>
       : r.kind === 'asset' ? <button type="button" key={i} disabled={busy}
         onClick={() => { void perform(() => actions.locateAsset({ scope: run.scope, ref: r.refKey, assetId: r.assetId })) }}>{names.labels.get(r.refKey) ?? t('openAssetBoard')}</button>
-        : r.kind === 'plan' ? [
-          ...(r.result.sectionNodeId ? [r.result.sectionNodeId] : []).map(sectionId => <button type="button" key={sectionId} disabled={busy}
-            onClick={() => { void perform(() => actions.locate(r.result.canvasId, sectionId)) }}>{t('locate')} {t('episodeSection')}</button>),
-          ...r.result.items.map(item => item.nodes.map(node => <button type="button" key={node.nodeId} disabled={busy}
-            onClick={() => { void perform(() => actions.locate(r.result.canvasId, node.nodeId)) }}>{t('locate')} {item.identity.shotId} {'skipReason' in node && node.skipReason}</button>)),
-        ]
+        : r.kind === 'plan' ? r.result.items.map(item => item.nodes.map(node => <button type="button" key={node.nodeId} disabled={busy}
+            onClick={() => { void perform(() => actions.locate(r.result.canvasId, node.nodeId)) }}>{t('locate')} {item.identity.shotId} {'skipReason' in node && node.skipReason}</button>))
           : <small key={i}>{r.id} v{r.rev}</small>)}
     {direct && candidate.chain !== 'assets_extract' && <footer>
       <button type="button" disabled={pending || receipts.length > 0 || blocked}

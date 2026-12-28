@@ -302,7 +302,6 @@ function CanvasCard({ meta, title, t, actions, callId }: CardProps) {
         const key = UPDATED_FIELD_KEYS[field]
         return key ? t(key) : field
       }).join(' · '))}
-    {added && meta.sectionNodeId && row(meta.sectionNodeId, t('episodeSection'), t('sectionHint'))}
     {failure}
     <CallHistory canvasId={meta.canvasId} seq={meta.seq} callId={callId} t={t} actions={actions} />
   </section>
