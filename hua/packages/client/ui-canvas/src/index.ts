@@ -424,15 +424,20 @@ export class CanvasImages extends TypertRemoteService {
   replaceUpload(request: ReplaceUploadRequest): number {
     const canvasId = CanvasIdSchema.parse(request.canvasId)
     const nodeId = NodeIdSchema.parse(request.nodeId)
+    const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
+    if ('selectedUpload' in request) {
+      return this.ctx.canvas.apply(canvasId, [{ op: 'update_node', nodeId, patch: {
+        nodeType: 'local_upload', selectedUpload: request.selectedUpload,
+      } }], origin).seq
+    }
     const media = LocalUploadMediaSchema.parse(request.media)
     const snapshot = this.ctx.canvas.read(canvasId)
     const current = snapshot.nodes.find(node => node.id === nodeId)?.data
     if (current?.nodeType !== 'local_upload'
-      || (snapshot.edges.some(edge => edge.source === nodeId) && current.media && current.media.kind !== media.kind)
+      || (current.media && current.media.kind !== media.kind)
       || !this.ctx.mediaStore.get(media.mediaObjectId)?.mime.startsWith(media.kind + '/')) {
       throw new CanvasError('Invalid replacement media', 'HUA_CANVAS_OP_INVALID')
     }
-    const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
     return this.ctx.canvas.apply(canvasId, [{ op: 'update_node', nodeId, patch: {
       nodeType: 'local_upload', media, ...(media.name && { title: media.name.slice(0, 200) }),
     } }], origin).seq

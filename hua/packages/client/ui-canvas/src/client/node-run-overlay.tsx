@@ -25,6 +25,7 @@ export interface NodeRunOverlayProps extends RunPricing {
   readonly t: CanvasTranslate
   readonly flows?: CanvasFlowActions | undefined
   readonly runStateSync?: RunStateSyncStatus | undefined
+  readonly hasUploadInput?: boolean | undefined
   readonly hasDownstream?: boolean | undefined
   /** Title of the continued video when it is the only upstream that can have changed. */
   readonly continuedTitle?: string | undefined
@@ -111,6 +112,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
   flows,
   runStateSync = 'ready',
   hasDownstream = false,
+  hasUploadInput,
   continuedTitle,
   nodes, edges, ...pricing
 }: NodeRunOverlayProps) {
@@ -347,7 +349,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
             title={staleText}
           >
             <span className={css.staleBadgeDot} aria-hidden="true" />
-            <span>{t('staleBadge')}</span>
+            <span>{t(hasUploadInput ? 'uploadUpdated' : 'staleBadge')}</span>
           </span>
         )}
       </div>

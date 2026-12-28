@@ -4,7 +4,7 @@ import type { CanvasEdge, CanvasNode, ModelKey, SelectedOutput } from '@hua/cont
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 import { IconPlayOutlineRegular, IconUploadOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { VersionGallery } from './version-gallery.tsx'
+import { UploadGallery, VersionGallery } from './version-gallery.tsx'
 import { AgentBadge } from './agent-badge.tsx'
 import { effectiveNodeOutputCount, resolveNodeHandles } from './connection-policy.ts'
 import {
@@ -64,6 +64,7 @@ export interface CanvasNodeContextValue extends RunPricing {
   onOpenMedia?: ((request: MediaViewerOpenRequest) => boolean) | undefined
   models?: readonly GenerationModelOption[] | undefined
   flows?: CanvasFlowActions | undefined
+  selectUpload?: ((id: NodeId, index: number) => Promise<void>) | undefined
   selectOutput?: ((id: NodeId, selected: SelectedOutput | null) => Promise<void>) | undefined
   runStateSync?: RunStateSyncStatus | undefined
   onRetryRunStateSync?: (() => void) | undefined
@@ -336,6 +337,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
       .map(sourceId => {
         const sourceNode = ctx.getNode ? ctx.getNode(sourceId) : ctx.mirror.getNode(sourceId)
         const base = `${sourceId}:${effectiveNodeOutputCount(sourceNode)}`
+        if (sourceNode?.data.nodeType === 'local_upload') return `${base}:${sourceNode.data.media?.mediaObjectId ?? ''}`
         if (sourceId !== continuationSourceId || !sourceNode) return base
         const mediaId = sourceNode.data.nodeType === 'video_generation'
           ? resolveVideoMediaId(sourceNode.data.mediaView) ?? ''
@@ -462,6 +464,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
       flows={ctx.flows}
       runStateSync={ctx.runStateSync}
       hasDownstream={hasDownstream}
+      hasUploadInput={isStale && slotSourceIds.some(id => ctx.mirror.getNode(id)?.data.nodeType === 'local_upload')}
       billing={ctx.billing}
       quoteNode={ctx.quoteNode}
       nodes={allNodes}
@@ -548,6 +551,9 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
           subscribeMemberRuntime: ctx.subscribeRuntime,
         } : {})}
       />
+      {node.data.nodeType === 'local_upload' && node.data.media && <UploadGallery nodeId={node.id} nodeTitle={node.data.title}
+        versions={node.data.uploadHistory?.versions ?? [node.data.media]} selected={node.data.uploadHistory?.selected ?? 0}
+        t={ctx.t} urlFor={ctx.urlFor} onSelect={ctx.selectUpload} />}
       {'mediaView' in node.data && <VersionGallery nodeId={node.id} nodeTitle={node.data.title}
         kind={node.data.nodeType === 'video_generation' ? 'video' : 'image'} mediaView={node.data.mediaView}
         t={ctx.t} urlFor={ctx.urlFor} onSelectOutput={selectOutput ? selectVersion : undefined} />}

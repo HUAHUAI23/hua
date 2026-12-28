@@ -8,7 +8,7 @@ import { newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
 import { GenerationComposer } from '../src/client/generation-composer.tsx'
 import { Mirror } from '../src/client/mirror.ts'
 import { defaultMediaUrlFor, type CanvasTranslate } from '../src/client/node-registry.ts'
-import { VersionGallery } from '../src/client/version-gallery.tsx'
+import { UploadGallery, VersionGallery } from '../src/client/version-gallery.tsx'
 import {
   buildNodeVersionGallery,
   buildVersionViewerRequest,
@@ -271,6 +271,18 @@ describe('VersionGallery & GenerationComposer', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Switch to v1' }))
     await waitFor(() => { expect(screen.getByRole('button', { pressed: true }).getAttribute('aria-label')).toBe('Switch to v1') })
     expect(selectCalls).toEqual([{ taskId: t1, index: 0 }])
+  })
+
+  it('keeps repeated audio uploads selectable by version without thumbnail requests', async () => {
+    const nodeId = newNodeId()
+    const audio = { mediaObjectId: newMediaObjectId(), kind: 'audio', mimeType: 'audio/wav' } as const
+    const select = vi.fn()
+    const { container } = render(<UploadGallery nodeId={nodeId} nodeTitle="Sound" versions={[audio, audio]}
+      selected={1} urlFor={defaultMediaUrlFor} t={t} onSelect={select} />)
+    expect(container.querySelector('img')).toBeNull()
+    expect(screen.getByRole('button', { pressed: true }).textContent).toBe('v2')
+    fireEvent.click(screen.getByTestId('version-select-upload:0'))
+    await waitFor(() => { expect(select).toHaveBeenCalledWith(nodeId, 0) })
   })
 
   it('keeps a single result and the composer free of version controls', () => {

@@ -1707,6 +1707,7 @@ button.nodeRefChip { cursor: pointer; }
   padding: 4px;
   box-sizing: border-box;
 }
+.nodeShell[data-node-type="local_upload"] .outputStrip { top: calc(100% + 32px); }
 .outputScroll { overflow-x: auto; padding-block: 4px; scrollbar-width: thin; }
 .surface .outputStrip button {
   position: absolute;
