@@ -33,7 +33,7 @@ it('第二镜手改只注入一次，预算拒绝保留计划，更新指南后�
   dispose()
   expect(run.tools).toEqual(adapter.recording.tools)
   expect(run.errors).toEqual(adapter.recording.errors)
-  expect(JSON.stringify(run.results[2])).toContain('Session budget exceeded')
+  expect(JSON.stringify(run.results[2])).toContain('本次预计费用将超过会话预算')
   expect(create).not.toHaveBeenCalled()
   expect(start).not.toHaveBeenCalled()
   expect(ctx.canvas.read(id)).toEqual(plan)

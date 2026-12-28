@@ -481,6 +481,13 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
       const beforeTimeout = setTimeout(() => { void saveFailureScreenshot(current.page) },
         Math.max(0, startedAt + test.info().timeout - 8_000 - Date.now()))
       try {
+        // 过早导航可能取消默认工作区初始化。回放使用全新目录，主会话选中后才可开始操作。
+        if (options.models !== 'product') {
+          await expect.poll(() => current.page.evaluate(() => {
+            const saved = localStorage.getItem('dsh.sessions.current')
+            return saved === null ? null : JSON.parse(saved)
+          }), { message: '等待默认工作区的首个会话' }).toMatchObject({ sessionId: expect.stringMatching(/\S/u) })
+        }
         await run(workspace(current.page, home, providers.requests, providers.providerReplay, async models => {
           await current.app.close()
           current = await launch(models)

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { MOCK_PNG_BASE64, SAMPLE_SHOT_MP4_PATH } from './fixtures/three-shot-media.ts'
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { recording } from '../packages/generation/generation-openai-images/tests/fixtures/images.ts'
@@ -26,9 +26,16 @@ async function expectInsideCanvas(page: Page, target: Locator) {
 
 /** Create an image generation node through the "New node" menu, which leaves it selected with its composer open. */
 test('启动桌面应用并新建画布', async () => {
-  await withApp(async ({ openCanvas, page }) => {
+  await withApp(async ({ openCanvas, page, home }) => {
     await openCanvas()
     await expect(page.getByText(/Add an image or text node to begin|添加生图或文本节点以开始创作/)).toBeVisible()
+    const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
+    try {
+      const rows = db.prepare('SELECT path FROM canvases LEFT JOIN canvas_workspaces USING (project_id)').all()
+      expect(rows).toEqual([{ path: realpathSync(join(home, 'Documents', 'deepseek-harness', 'default-workspace')) }])
+    } finally {
+      db.close()
+    }
   })
 })
 
@@ -36,27 +43,20 @@ test('新画布使用普通会话输入框，示例只写入草稿', async () =>
   await withApp(async ({ openCanvas, page, resizeWindow }) => {
     await resizeWindow(1440, 900)
     const button = (name: string) => page.getByRole('button', { name, exact: true })
-    const settings = page.getByRole('dialog')
-    await button('Settings').click()
-    await settings.getByRole('button', { name: 'General', exact: true }).click()
-    await settings.getByRole('button', { name: 'English', exact: true }).click()
-    await page.getByRole('menuitem', { name: '中文' }).click()
-    await page.keyboard.press('Escape')
     await openCanvas()
-    const chat = page.locator('main[data-mode] aside')
-    const input = chat.locator('[data-composer-input][contenteditable=true]')
+    const chat = page.locator('main[data-mode] aside [data-conversation-session]')
+    await expect(chat).toHaveAttribute('data-conversation-session', /^canvas-.+/)
+    const sessionId = await chat.getAttribute('data-conversation-session')
+    const card = chat.locator('[data-composer-card]')
+    const input = card.locator('[data-composer-input][contenteditable=true]')
     await expect(input).toHaveCount(1)
-    const example = button('画一张晨雾中的山谷')
+    const example = chat.getByRole('button', { name: '画一张晨雾中的山谷', exact: true })
     await expect(example).toBeVisible()
     await expect(page.locator('.react-flow__pane')).toBeVisible()
+    // 写入语言或主题设置会异步刷新模型目录，期间附件入口会被禁用。启动时指定中文，截图跟随系统配色。
     for (const mode of ['light', 'dark'] as const) {
-      if (mode === 'dark') {
-        await button('设置').click()
-        await settings.getByRole('button', { name: '通用', exact: true }).click()
-        await settings.getByRole('button', { name: '深色', exact: true }).click()
-        await page.keyboard.press('Escape')
-        await expect(settings).toHaveCount(0)
-      }
+      await page.emulateMedia({ colorScheme: mode })
+      await expect(page.locator('html')).toHaveCSS('color-scheme', mode)
       await page.mouse.move(1, 1)
       await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`empty-${mode}.png`) })
     }
@@ -64,22 +64,34 @@ test('新画布使用普通会话输入框，示例只写入草稿', async () =>
     await expect(button('选择知识库')).toBeEnabled()
     await expect(button('选择预设提示词')).toBeEnabled()
     await expect(chat.getByRole('button', { name: /选择模型/ })).toBeEnabled()
-    await chat.locator('input[type=file]').setInputFiles({
+    const original = await input.elementHandle()
+    const fileInput = card.locator('input[type=file]')
+    await expect(fileInput).toBeEnabled()
+    await card.getByRole('button', { name: '添加文件或调用指令', exact: true }).click()
+    const file = card.getByRole('option', { name: '文件 file', exact: true })
+    await expect(file).toBeVisible()
+    const [picker] = await Promise.all([page.waitForEvent('filechooser'), file.click()])
+    expect(await fileInput.evaluate((node, chosen) => node === chosen, picker.element())).toBe(true)
+    await expect(fileInput).toBeEnabled()
+    await picker.setFiles({
       name: 'valley.png', mimeType: 'image/png', buffer: Buffer.from(MOCK_PNG_BASE64.scene, 'base64'),
     })
-    const attachment = chat.getByRole('group', { name: '待发送附件' }).getByRole('img')
+    const attachment = card.getByRole('group', { name: '待发送附件' }).getByRole('img', { name: 'valley.png', exact: true })
     await expect(attachment).toBeVisible()
     await input.fill('请用水彩风格')
     await example.click()
     await expect(input).toBeFocused()
     await expect(input).toHaveText(/请用水彩风格\s*画一张晨雾中的山谷/)
+    await expect(attachment).toBeVisible()
     await button('放大画布').click()
     await expect(attachment).toBeVisible()
     await button('展开对话').click()
     await expect(attachment).toBeVisible()
+    expect(await chat.getAttribute('data-conversation-session')).toBe(sessionId)
+    expect(await original?.evaluate(node => node.isConnected)).toBe(true)
     await expect(page.locator('[data-row-key^="session:"]')).toHaveCount(0)
     await expect(chat.getByRole('button', { name: '发送消息' })).toBeEnabled()
-  })
+  }, { patch: '- id: locale\n  config:\n    preference: zh\n' })
 })
 
 test('画布首条消息由本地模型回放', async () => {
