@@ -9,11 +9,13 @@ import type { AssetId, AssetInput, AssetScope, AssetType, AssetView } from '@hua
 import { AssetCover } from './AssetCover.tsx'
 import { AssetDetailPanel } from './AssetDetailPanel.tsx'
 import { AssetFormModal, type FormTargetStatus } from './AssetFormModal.tsx'
+import { CopyAssetDialog } from './CopyAssetDialog.tsx'
 import { DeleteAssetDialog } from './DeleteAssetDialog.tsx'
 import {
   isSameAssetScope,
   resolveCanvasAssetScope,
   useCanvasScopesQuery,
+  useCopyStoryAssetMutation,
   useDeleteStoryAssetMutation,
   useReservedAssetRefsQuery,
   useStoryAssetsQuery,
@@ -110,6 +112,8 @@ function StoryAssetsBoardContent({
   const [search, setSearch] = useState('')
   const [formState, setFormState] = useState<OpenFormState | null>(null)
   const [pendingDelete, setPendingDelete] = useState<AssetView | null>(null)
+  const [pendingCopy, setPendingCopy] = useState<AssetView | null>(null)
+  const [copied, setCopied] = useState<string | null>(null)
 
   const scopesQuery = useCanvasScopesQuery(actions, explicitScope === undefined)
   const createCanvas = useMutation({
@@ -148,6 +152,10 @@ function StoryAssetsBoardContent({
 
   const assetsQuery = useStoryAssetsQuery(actions, activeScope)
   const reservedRefsQuery = useReservedAssetRefsQuery(actions, activeScope)
+  const currentProjectId = scopesQuery.data?.currentProjectId
+  const canCopy = actions.copyAsset !== undefined && selectedProject !== undefined
+    && currentProjectId !== undefined && selectedProject.projectId !== currentProjectId
+  const copyMutation = useCopyStoryAssetMutation(actions)
   const upsertMutation = useUpsertStoryAssetMutation(actions)
   const deleteMutation = useDeleteStoryAssetMutation(actions)
 
@@ -256,6 +264,17 @@ function StoryAssetsBoardContent({
     setPendingDelete(asset)
   }
 
+  const closeCopy = useCallback((): void => { setPendingCopy(null) }, [])
+  const confirmCopy = useCallback((name: string): void => {
+    if (!pendingCopy || !currentProjectId) return
+    copyMutation.mutate({ id: pendingCopy.id, scope: { kind: 'project', id: currentProjectId }, name }, {
+      onSuccess: saved => {
+        setPendingCopy(null)
+        setCopied(saved.name)
+      },
+    })
+  }, [copyMutation, currentProjectId, pendingCopy])
+
   const closeForm = useCallback((): void => { setFormState(null) }, [])
   const handleFormSubmit = useCallback((input: AssetInput): void => {
     if (!formState || formTargetStatus !== 'valid') return
@@ -325,6 +344,7 @@ function StoryAssetsBoardContent({
                 onChange={event => {
                   setSelectedCanvasId(event.currentTarget.value)
                   setSelectedAssetId(null)
+                  setCopied(null)
                 }}
                 value={selectedProject?.projectId ?? selectedCanvas?.id ?? ''}
               >
@@ -399,6 +419,7 @@ function StoryAssetsBoardContent({
 
       <div className={css.workspace} data-detail-open={selectedAsset ? 'true' : 'false'}>
         <section className={css.content} hidden={!!drawer && !!selectedAsset}>
+          {copied !== null && <p className={css.stateDescription} role="status">{t('copied', { name: copied })}</p>}
           {insertFailed && <p className={css.errorText} role="alert">{t('insertError')}</p>}
           {explicitScope === undefined && scopesQuery.isPending ? (
             <div className={css.stateBox} data-testid="hua-assets-loading" role="status">
@@ -555,6 +576,19 @@ function StoryAssetsBoardContent({
                               {t('openDetail')}
                             </button>
                           ) : null}
+                          {canCopy ? (
+                            <button
+                              className={css.cardActionButton}
+                              onClick={() => {
+                                copyMutation.reset()
+                                setCopied(null)
+                                setPendingCopy(asset)
+                              }}
+                              type="button"
+                            >
+                              {t('copyToWorkspace')}
+                            </button>
+                          ) : null}
                           <button
                             className={css.cardActionButton}
                             onClick={() => { openEdit(asset) }}
@@ -607,6 +641,17 @@ function StoryAssetsBoardContent({
           submitting={upsertMutation.isPending}
           t={t}
           targetStatus={formTargetStatus}
+        />
+      ) : null}
+
+      {pendingCopy ? (
+        <CopyAssetDialog
+          asset={pendingCopy}
+          copying={copyMutation.isPending}
+          error={copyMutation.error}
+          onClose={closeCopy}
+          onConfirm={confirmCopy}
+          t={t}
         />
       ) : null}
 

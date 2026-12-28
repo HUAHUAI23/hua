@@ -299,4 +299,51 @@ export function storyAssetsContract(setup: () => Fixture | Promise<Fixture>): vo
     expect(updated.id).toBe(alice.id)
     expect(updated.description).toBe('Updated')
   })
+
+  it('copies states, images and voices into another scope and keeps both sides independent', async () => {
+    const { assets, canvas, project, voice, images: [first, second, third] } = await setup()
+    const source = assets.upsert(canvas, { ...character, description: '渔夫', voiceMediaId: voice }, origin)
+    assets.changeVoice(source.id, third, 'bind')
+    const old = () => assets.get(source.id)
+    assets.upsert(canvas, { ...character, variants: [{ stateKey: 'wet', title: '淋湿' }] }, origin)
+    const wet = old().variants.find(item => item.stateKey === 'wet')!
+    assets.upsert(canvas, { ...character, variants: [{ stateKey: 'torn', title: '破损', inheritsFromVariantId: wet.id }] }, origin)
+    assets.addImage(source.defaultVariantId, first, { caption: '正面' })
+    assets.addImage(wet.id, second)
+    const before = old()
+
+    const agent = { author: 'agent', sessionId: 'copy', callId: 'call' } as const
+    const copy = assets.copy(source.id, project, {}, agent as Parameters<StoryAssets['copy']>[3])
+    expect(copy).toMatchObject({ name: 'Li', description: '渔夫', scope: project, voiceMediaId: voice, origin: { author: 'agent' } })
+    const detail = assets.get(copy.id)
+    expect(detail.voices).toEqual([voice, third])
+    expect(detail.variants.map(({ stateKey, title }) => [stateKey, title])).toEqual([['base', '默认'], ['wet', '淋湿'], ['torn', '破损']])
+    const copiedWet = detail.variants.find(item => item.stateKey === 'wet')!
+    expect(detail.variants.find(item => item.stateKey === 'torn')?.inheritsFromVariantId).toBe(copiedWet.id)
+    expect(detail.images.map(({ variantId, mediaId, caption, isPrimary }) => [variantId, mediaId, caption, isPrimary]))
+      .toEqual([[copy.defaultVariantId, first, '正面', true], [copiedWet.id, second, null, true]])
+    const sourceIds = new Set<string>([before.id, ...before.variants.map(item => item.id), ...before.images.map(item => item.id)])
+    expect([detail.id, ...detail.variants.map(item => item.id), ...detail.images.map(item => item.id)].filter(id => sourceIds.has(id))).toEqual([])
+    expect(old()).toEqual(before)
+
+    assets.upsert(project, { id: copy.id, type: 'character', name: '阿力', description: '船夫' }, origin)
+    assets.removeImage(detail.images[0]!.id)
+    expect(old()).toEqual(before)
+    const kept = assets.get(copy.id)
+    assets.delete(source.id)
+    expect(assets.get(copy.id)).toEqual(kept)
+  })
+
+  it('refuses to merge a copy into a same-name asset and accepts a new name', async () => {
+    const { assets, canvas, project } = await setup()
+    const source = assets.upsert(canvas, { ...character, description: '渔夫' }, origin)
+    const existing = assets.upsert(project, { ...character, description: '船夫' }, origin)
+    expect(() => assets.copy(source.id, project, {}, origin)).toThrow(expect.objectContaining({ code: 'HUA_ASSET_CONFLICT' }))
+    expect(() => assets.copy(source.id, project, { name: ' ' }, origin)).toThrow(expect.objectContaining({ code: 'HUA_ASSET_INVALID_INPUT' }))
+    expect(() => assets.copy(newAssetId(), project, {}, origin)).toThrow(expect.objectContaining({ code: 'HUA_ASSET_NOT_FOUND' }))
+    expect(assets.list(project)).toEqual([existing])
+    const copy = assets.copy(source.id, project, { name: 'Li 2' }, origin)
+    expect(copy).toMatchObject({ name: 'Li 2', description: '渔夫' })
+    expect(assets.get(existing.id).description).toBe('船夫')
+  })
 }

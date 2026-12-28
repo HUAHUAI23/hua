@@ -117,6 +117,29 @@ it('rolls back media references and image rows when media reference creation fai
   expect(database.read(session => session.all('SELECT * FROM test_media_refs'))).toEqual([])
 })
 
+it('copies clips and media ownership atomically, and keeps the copy after the source is deleted', () => {
+  const setup = fixture()
+  const { assets, canvas, project, clip, voice, images: [image], database } = setup
+  const source = assets.upsert(canvas, { type: 'character', name: 'Li', voiceMediaId: voice, videoMediaId: clip, createOnly: true }, { author: 'person' })
+  assets.addImage(source.defaultVariantId, image)
+  const refs = () => database.read(db => db.all('SELECT media_id, owner_kind, owner_id FROM test_media_refs'))
+  const before = refs()
+  setup.failNextRef()
+  expect(() => assets.copy(source.id, project, {}, { author: 'person' })).toThrow(expect.objectContaining({ code: 'HUA_ASSET_MEDIA_INVALID' }))
+  expect(assets.list(project)).toEqual([])
+  expect(refs()).toEqual(before)
+  const copy = assets.copy(source.id, project, {}, { author: 'person' })
+  expect(copy.videoCount).toBe(1)
+  assets.delete(source.id)
+  const [binding] = assets.get(copy.id).images
+  expect(refs()).toEqual(expect.arrayContaining([
+    { media_id: clip, owner_kind: 'story_asset_video', owner_id: copy.id },
+    { media_id: voice, owner_kind: 'story_asset_voice', owner_id: copy.id },
+    { media_id: image, owner_kind: 'story_asset_image', owner_id: binding?.id },
+  ]))
+  expect(refs()).toHaveLength(3)
+})
+
 it.each(['character', 'scene', 'prop'] as const)('backs up video bindings and tombstones for %s', type => {
   const setup = fixture()
   const { assets, project, database, clip, voice } = setup

@@ -9,7 +9,7 @@ import { openFirstSession } from './helpers/creation.ts'
 test('工作区隔离，同域画布共用角色，旧资产重启后归属稳定', async () => {
   test.setTimeout(150_000)
   await withApp(async app => {
-    await app.resizeWindow(1360, 840)
+    await app.resizeWindow(1440, 900)
     const panel = (name: RegExp) => app.page.getByRole('navigation', { name: /^(Global panels|全局面板)$/u }).getByRole('button', { name }).click()
     const button = (name: RegExp) => app.page.getByRole('button', { name, exact: true })
     const showAllWorkspaces = async () => {
@@ -89,6 +89,26 @@ test('工作区隔离，同域画布共用角色，旧资产重启后归属稳�
     await expect(roles).toContainText('雪原')
     await roles.getByRole('button').click()
     await expect(app.page.getByTestId('hua-asset-detail-panel')).toContainText('列车长')
+    const picked = app.page.getByLabel(/^(Workspace|工作区)$/u)
+    await picked.selectOption({ index: 0 })
+    await expect(app.page.getByTestId('hua-assets-list')).toContainText('守塔人')
+    for (const colorScheme of ['dark', 'light'] as const) {
+      await app.page.emulateMedia({ colorScheme })
+      await shot(`copy-asset-${colorScheme}`)
+    }
+    await button(/^(Copy to this workspace|复制到本工作区)$/u).click()
+    const copy = app.page.getByTestId('hua-assets-copy-dialog')
+    await copy.getByRole('button', { name: /^(Copy|复制)$/u }).click()
+    await expect(copy).toContainText(/already exists|同名资产/u)
+    await copy.getByRole('textbox').fill('守塔人林岚')
+    for (const colorScheme of ['dark', 'light'] as const) {
+      await app.page.emulateMedia({ colorScheme })
+      await shot(`copy-dialog-${colorScheme}`)
+    }
+    await copy.getByRole('button', { name: /^(Copy|复制)$/u }).click()
+    await expect(app.page.getByRole('status').filter({ hasText: '守塔人林岚' })).toBeVisible()
+    await picked.selectOption({ label: '雪原' })
+    await expect(app.page.getByTestId('hua-assets-list')).toContainText('守塔人林岚')
     await write('雪原夜车')
     expect(rows('SELECT title,scope_id FROM scripts ORDER BY title')).toEqual([
       { title: '海边来信', scope_id: first?.project_id },
@@ -100,7 +120,8 @@ test('工作区隔离，同域画布共用角色，旧资产重启后归属稳�
     await shot('writing')
     expect(rows('SELECT DISTINCT project_id FROM canvases')).toHaveLength(2)
     const assets = rows('SELECT id,scope_id,name,ref_key,description FROM story_assets ORDER BY id')
-    expect(assets).toHaveLength(2)
+    expect(assets.map(item => item.description)).toEqual(['守塔人', '列车长', '守塔人'])
+    expect(assets[2]?.scope_id).toBe(assets[1]?.scope_id)
     expect(assets[0]?.scope_id).not.toBe(assets[1]?.scope_id)
     expect(assets[0]?.ref_key).toBe(assets[1]?.ref_key)
 

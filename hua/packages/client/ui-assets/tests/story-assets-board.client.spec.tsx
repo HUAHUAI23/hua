@@ -231,6 +231,36 @@ describe('ref-preview and filtering helpers', () => {
 })
 
 describe('StoryAssetsBoard states and CRUD flows', () => {
+  it('copies an asset from another workspace and asks for a new name when it is taken', async () => {
+    const [current, other] = [newProjectId(), newProjectId()]
+    const { store, actions } = createFakeActions([])
+    const person = { author: 'person' } as const
+    store.upsert({ kind: 'project', id: other }, { type: 'character', name: '阿林', description: '船夫' }, person)
+    const mine = store.upsert({ kind: 'project', id: current }, { type: 'character', name: '阿林', description: '送信人' }, person)
+    const view = render(<StoryAssetsBoard queryClient={createStoryAssetsQueryClient()} t={createTranslator('zh')} actions={{
+      ...actions,
+      directory: async () => ({ items: [], views: [], currentProjectId: current, workspaces: [
+        { projectId: current, title: '夜渡', registered: true }, { projectId: other, title: '旧片', registered: false },
+      ] }),
+      copyAsset: async (id, scope, name) => store.copy(id, scope, { name }, person),
+    }} />)
+    await view.findByText('送信人')
+    expect(view.queryByRole('button', { name: '复制到本工作区' })).toBeNull()
+    fireEvent.change(view.getByLabelText('工作区'), { target: { value: other } })
+    fireEvent.click(await view.findByRole('button', { name: '复制到本工作区' }))
+    const dialog = await view.findByTestId('hua-assets-copy-dialog')
+    const submit = within(dialog).getByRole('button', { name: '复制' })
+    fireEvent.click(submit)
+    expect(await within(dialog).findByText('已有同类型的同名资产。')).toBeTruthy()
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: '船夫阿林' } })
+    fireEvent.click(submit)
+    expect(await view.findByText('已将「船夫阿林」复制到本工作区。')).toBeTruthy()
+    expect(view.queryByTestId('hua-assets-copy-dialog')).toBeNull()
+    fireEvent.change(view.getByLabelText('工作区'), { target: { value: current } })
+    expect(await view.findByText('船夫阿林')).toBeTruthy()
+    expect(store.get(mine.id).description).toBe('送信人')
+  })
+
   it('renders loading, error with retry, and empty state in English', async () => {
     const t = createTranslator('en')
     const scope: AssetScope = { kind: 'canvas', id: newCanvasId() }
