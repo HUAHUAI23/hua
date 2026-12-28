@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Build the LGPL shared FFmpeg payload for the host architecture from extracted, checksum-verified sources.
-# prepare-ffmpeg.ts downloads the sources named in ffmpeg-lock.json, runs this on macOS and caches the output.
+# prepare-ffmpeg.ts downloads the sources named in ffmpeg-lock.json, runs this on macOS or Linux and caches the output.
 # The third-party libraries are linked statically into FFmpeg's own shared libraries, so only libav* and libsw* ship.
 # Usage: build-ffmpeg.sh <sources> <work> <output>
 #   <sources>  one directory per component: ffmpeg openh264 dav1d freetype fribidi harfbuzz libass
 #   <work>     disposable build directory
 #   <output>   new directory receiving bin/, lib/ and configure.txt
-# macOS callers set MACOSX_DEPLOYMENT_TARGET. Linux runs exist to check this recipe without a Mac.
+# macOS callers set MACOSX_DEPLOYMENT_TARGET. Linux packaging uses patchelf for relocatable library lookup.
 set -euo pipefail
 
 sources=$1
@@ -71,6 +71,11 @@ for library in avcodec avdevice avfilter avformat avutil swresample swscale; do
   if [ "$(uname)" = Darwin ]; then file=lib$library.${version%%.*}.dylib; else file=lib$library.so.${version%%.*}; fi
   cp -L "$prefix/lib/$file" "$output/lib/$file"
 done
-if [ "$(uname)" = Darwin ]; then codesign --force --sign - "$output"/bin/* "$output"/lib/*; fi
+if [ "$(uname)" = Darwin ]; then
+  codesign --force --sign - "$output"/bin/* "$output"/lib/*
+else
+  patchelf --set-rpath '$ORIGIN/../lib' "$output"/bin/*
+  patchelf --set-rpath '$ORIGIN' "$output"/lib/*
+fi
 # Runs the relocated copy, so a library that cannot be found beside the programs fails the build here.
-LD_LIBRARY_PATH=$output/lib "$output/bin/ffmpeg" -hide_banner -buildconf > "$output/configure.txt"
+"$output/bin/ffmpeg" -hide_banner -buildconf > "$output/configure.txt"
