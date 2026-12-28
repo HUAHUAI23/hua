@@ -26,6 +26,7 @@ import { RemoteError, SlotTestRuntime, usePinnedBrowserLanguages } from '@deepse
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { MenuItemButton } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { apply, inject } from '@deepseek-ai/dsh-client-ui-workspace/client'
+import type { WorkspaceViewStoreHandle } from '../src/client/contract/slots.ts'
 import { SECTION_HOOK_CONTEXT, SECTION_INJECT } from './section-scroller.client.ts'
 
 // The service reads its initial locale from the browser; these specs assert
@@ -77,14 +78,34 @@ async function declareFrame(runtime: SlotTestRuntime): Promise<void> {
 }
 
 /** One Workspace holding the fixture Session. */
-async function seedWorkspace(runtime: SlotTestRuntime): Promise<void> {
+async function seedWorkspace(runtime: SlotTestRuntime, sessionIds = [SID]): Promise<void> {
   await runtime.workspaces.update((draft) => {
     draft.items = [{
       workspaceId: 'w1' as WorkspaceId, title: 'alpha', path: '/w/alpha',
-      sessionIds: [SID], createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+      sessionIds, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
     }] as never
   })
 }
+
+it('opens the source from a branch row using its latest title', async () => {
+  const runtime = await createRuntime()
+  const child = 's2' as SessionId
+  await runtime.sessions.add({ id: SID, summary: { title: '原对话', displayTitle: '原对话' } })
+  await runtime.sessions.add({ id: child, summary: { title: '分支', displayTitle: '分支' } })
+  await runtime.sessions.retainFor(runtime.ctx, child, { source: 'mainView', facets: { conversation: true } }).ready
+  await seedWorkspace(runtime, [SID, child])
+  await declareFrame(runtime)
+  await runtime.mount({ inject: [...inject], apply }, syncedConfig({ recentViewLimit: 10 }))
+  const open = vi.spyOn(runtime.ctx.uiWorkspace, 'openSession').mockImplementation(() => {})
+  const store = runtime.slots.entries('sidebar.workspaces')[0]!.store as WorkspaceViewStoreHandle
+  store.create().actions.rememberFork(child, SID)
+  const view = runtime.renderRoot()
+  await view.findByRole('button', { name: '来自“原对话”，点击返回原对话' })
+  await runtime.sessions.updateSummary(SID, { displayTitle: '新标题', title: '新标题' })
+  fireEvent.click(await view.findByRole('button', { name: '来自“新标题”，点击返回原对话' }))
+  expect(open).toHaveBeenCalledExactlyOnceWith(SID)
+  await runtime.dispose()
+})
 
 describe('session rename through the assembled browser', () => {
   it('renders independently registered Session actions in declared order', async () => {
