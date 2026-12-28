@@ -250,3 +250,6 @@
 | KB-1 | 知识库改为工作区文件，并提供维护页面 [#1076](https://github.com/HUAHUAI23/hua/issues/1076) | 5 | WSP-1 |
 | TPL-1 | 模板维护页，并从 / 菜单使用 [#1077](https://github.com/HUAHUAI23/hua/issues/1077) | 4 | KB-1 |
 | CLI-1 | 带画布与生成能力的 hua 命令行 [#1078](https://github.com/HUAHUAI23/hua/issues/1078) | 6 | WSP-1 |
+| WEB-1 | 个人部署的浏览器版：安装、密码登录与远程访问 [#1079](https://github.com/HUAHUAI23/hua/issues/1079) | 8 | UIR-23 |
+| WEB-2 | 浏览器版与桌面版功能对齐并纳入端到端检查 [#1080](https://github.com/HUAHUAI23/hua/issues/1080) | 8 | WEB-1 |
+| EXT-1 | 恢复插件创建入口，修复安装后不即时生效 [#1081](https://github.com/HUAHUAI23/hua/issues/1081) | 6 | — |
