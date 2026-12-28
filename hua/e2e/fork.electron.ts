@@ -148,7 +148,22 @@ for (const entry of ['回复', '侧栏'] as const) {
       const pier = await nodes.first().getAttribute('data-node-id')
       await button(page, '关闭画布').click()
       const original = await branch(page, entry, '已添加码头')
+      // 发送后的气泡无法反映输入瞬间的焦点和选区。
+      const editor = page.locator('[data-ordinary=true] [data-composer-input][contenteditable=true]')
+      const events = await editor.evaluateHandle(input => {
+        const observed: string[] = []
+        input.addEventListener('click', () => observed.push('click'), { once: true })
+        input.addEventListener('beforeinput', () => {
+          const selection = window.getSelection()
+          if (input.matches(':focus') && selection?.isCollapsed && input.contains(selection.anchorNode)) {
+            observed.push('beforeinput')
+          }
+        }, { once: true })
+        return observed
+      })
       await sendOrdinaryMessage(page, childEdit)
+      expect(await events.jsonValue()).toEqual(['click', 'beforeinput'])
+      await events.dispose()
       await expect(page.getByText('已添加灯塔', { exact: true }).last()).toBeVisible()
       await sourceLink(page).click()
       await expect(selected(page)).toHaveAttribute('data-row-key', original)
