@@ -81,7 +81,7 @@ export interface KnowledgeFiles {
   /** 移动或重命名，不覆盖已有文件。 */
   move(scope: KnowledgeScope, path: string, target: string): Promise<void>
   /** 移入知识库内的 .trash 文件夹，返回可恢复的记录。 */
-  remove(scope: KnowledgeScope, path: string): Promise<KnowledgeDeleted>
+  trash(scope: KnowledgeScope, path: string): Promise<KnowledgeDeleted>
   /** 列出可恢复的资料和文件夹，最近删除的在前。 */
   listDeleted(scope: KnowledgeScope): Promise<readonly KnowledgeDeleted[]>
   /** 恢复到原位置，原位置已被占用时追加序号，返回实际路径。 */

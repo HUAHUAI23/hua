@@ -102,7 +102,7 @@
 | `knowledgeFiles.write` | 本人操作 | — | 本人直接编辑，助手用底座 `write`、`edit` 修改同一文件，双方都检查版本 |
 | `knowledgeFiles.create` | 本人操作 | — | 新建、导入和粘贴，助手用底座 `write` 或终端新建同样的文件 |
 | `knowledgeFiles.move` | 本人操作 | — | 重命名与移动，助手用底座终端工具对同一文件夹执行 |
-| `knowledgeFiles.remove` | 本人操作 | — | 移入 `知识库/.trash/<时间>/<原路径>`，助手可用底座终端工具移到同一位置 |
+| `knowledgeFiles.trash` | 本人操作 | — | 移入 `知识库/.trash/<时间>/<原路径>`，助手可用底座终端工具移到同一位置 |
 | `knowledgeFiles.listDeleted` | 本人操作 | — | 本人查看最近删除，助手可用底座终端工具列出 `知识库/.trash` |
 | `knowledgeFiles.restore` | 本人操作 | — | 本人撤销删除，助手可用底座终端工具从 `知识库/.trash` 移回 |
 | `freeChat.getBinding` | 已有工具 | `read_chat_binding` | 会话当前预设 |

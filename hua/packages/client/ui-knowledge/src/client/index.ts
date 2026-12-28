@@ -54,7 +54,7 @@ function register(ctx: Context): void {
     write: (scope, path, text, version) => files.write(scope, path, text, version).then(unwrap),
     create: (scope, draft) => files.create(scope, draft).then(unwrap),
     move: (scope, path, target) => files.move(scope, path, target).then(unwrap),
-    remove: (scope, path) => files.remove(scope, path).then(unwrap),
+    remove: (scope, path) => files.trash(scope, path).then(unwrap),
     listDeleted: scope => files.listDeleted(scope).then(unwrap),
     restore: (scope, path) => files.restore(scope, path).then(unwrap),
     search: (scope, query, signal) => files.search(scope, query, signal).then(unwrap),

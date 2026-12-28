@@ -15,7 +15,7 @@ import type {
   KnowledgeText, KnowledgeTree, KnowledgeVersion, KnowledgeScope,
 } from './types.ts'
 
-const trash = directory + '/.trash'
+const trashFolder = directory + '/.trash'
 
 /** 页面读写资料的上限，由插件配置提供。 */
 export interface KnowledgeLimits {
@@ -279,7 +279,7 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
 
   /** @param scope - 工作区。 @param path - 要删除的资料或文件夹。 @returns 恢复所需的记录。 */
   @Remote
-  remove(scope: KnowledgeScope, path: string): Promise<KnowledgeDeleted> {
+  trash(scope: KnowledgeScope, path: string): Promise<KnowledgeDeleted> {
     return this.change(async () => {
       const workspace = await this.workspace(scope)
       const from = await this.locate(workspace, path)
@@ -289,8 +289,8 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
       if (!source.isFile() && !source.isDirectory()) throw invalidPath()
       // 每次删除使用独立的时间目录，其下保留原来的相对路径。
       let deletedAt = Date.now()
-      while (await info(join(workspace, trash, String(deletedAt)))) deletedAt++
-      const deleted = `${trash}/${String(deletedAt)}/${path.slice(directory.length + 1)}`
+      while (await info(join(workspace, trashFolder, String(deletedAt)))) deletedAt++
+      const deleted = `${trashFolder}/${String(deletedAt)}/${path.slice(directory.length + 1)}`
       const to = await this.locate(workspace, deleted, true)
       await mkdir(dirname(to), { recursive: true })
       await rename(from, to)
@@ -302,7 +302,7 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
   @Remote
   async listDeleted(scope: KnowledgeScope): Promise<readonly KnowledgeDeleted[]> {
     const workspace = await this.workspace(scope)
-    const root = join(workspace, trash)
+    const root = join(workspace, trashFolder)
     if (!(await info(join(workspace, directory)))?.isDirectory() || !(await info(root))?.isDirectory()) return []
     const items: KnowledgeDeleted[] = []
     for (const stamp of (await readdir(root)).filter(name => /^\d+$/u.test(name))) {
@@ -316,7 +316,7 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
         original += (original && '/') + String(children[0])
       }
       if (original) {
-        items.push({ path: `${trash}/${stamp}/${original}`, original: `${directory}/${original}`, deletedAt: Number(stamp) })
+        items.push({ path: `${trashFolder}/${stamp}/${original}`, original: `${directory}/${original}`, deletedAt: Number(stamp) })
       }
     }
     return items.sort((a, b) => b.deletedAt - a.deletedAt)
@@ -336,7 +336,7 @@ export class KnowledgeFilesController extends TypertRemoteService implements Kno
       await mkdir(dirname(to), { recursive: true })
       await rename(from, to)
       // 清理恢复后留下的空目录。
-      const root = join(workspace, trash)
+      const root = join(workspace, trashFolder)
       for (let folder = dirname(from); folder !== root; folder = dirname(folder)) {
         try {
           await rmdir(folder)

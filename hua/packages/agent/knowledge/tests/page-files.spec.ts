@@ -96,7 +96,7 @@ it('moves and renames without replacing, and rejects paths outside the folder', 
   symlinkSync(workspace, at('知识库/链接'), 'junction')
   for (const path of ['外.md', '知识库/../外.md', '知识库/链接/外.md', '知识库//船.md', '/etc/a.md']) {
     await expect(files.read(scope, path, signal)).rejects.toMatchObject({ code: 'knowledge/invalid-path' })
-    await expect(files.remove(scope, path)).rejects.toMatchObject({ code: 'knowledge/invalid-path' })
+    await expect(files.trash(scope, path)).rejects.toMatchObject({ code: 'knowledge/invalid-path' })
     await expect(files.write(scope, path, '', null)).rejects.toMatchObject({ code: 'knowledge/invalid-path' })
   }
   expect(readFileSync(join(workspace, '外.md'), 'utf8')).toBe('外')
@@ -106,8 +106,8 @@ it('recovers deleted files and folders, keeping whatever took their place', asyn
   const { files, scope, at } = await setup()
   await files.create(scope, { kind: 'folder', folder: '知识库', name: '港口' })
   for (const name of ['灯塔', '船']) await files.create(scope, { kind: 'file', folder: '知识库/港口', name, text: name })
-  const file = await files.remove(scope, '知识库/港口/灯塔.md')
-  const folder = await files.remove(scope, '知识库/港口')
+  const file = await files.trash(scope, '知识库/港口/灯塔.md')
+  const folder = await files.trash(scope, '知识库/港口')
   expect((await files.list(scope, signal)).entries).toEqual([])
   expect(await files.listDeleted(scope)).toEqual([
     { ...folder, path: folder.path + '/船.md', original: '知识库/港口/船.md' }, file,
