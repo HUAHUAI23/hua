@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util'
 import { randomUUID } from 'node:crypto'
 import type { PluginOperationRunId } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
 import { formatFatalDiagnostic } from './fatal-diagnostic.ts'
-import { assertHuaProfileReady, formatProfileStartupDiagnostic, HuaDataStartupError, HuaProfileStartupError, loadDesktopProfile } from './hua-profile.ts'
+import { assertHuaProfileReady, claimDesktopData, formatProfileStartupDiagnostic, HuaDataStartupError, HuaProfileStartupError, loadDesktopProfile } from './hua-profile.ts'
 import { loadLayeredEnv, reportSkippedBundles } from '@deepseek-ai/dsh-app-boot'
 import { runProfile } from '@deepseek-ai/dsh/profile-boot'
 import type {} from '@deepseek-ai/dsh-client-connection'
@@ -20,6 +20,9 @@ import { installPlatformSessionPublisher } from './platform-session.ts'
 import { installOperationDiagnostics } from './operation-diagnostics.ts'
 import { DesktopAuthenticationEnd, receiveDesktopSecret } from './authentication.ts'
 import * as DesktopAuthentication from '@deepseek-ai/dsh-host-authentication-desktop'
+
+/** Exit deadline after the desktop shell disappears; shorter than the wait of a reopened application. */
+const ORPHAN_EXIT_MS = 10_000
 
 async function main(): Promise<void> {
   const runId = randomUUID() as PluginOperationRunId
@@ -54,6 +57,7 @@ async function main(): Promise<void> {
   process.env.DSH_PRIMARY_RUNTIME = process.argv[4] || join(runtimeDir, '..', 'runtime', 'primary-runtime')
   const installAnchor = join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh', 'package.json')
   if (process.env.DSH_DESKTOP_HOST_STDERR === '1') process.stderr.write('dsh desktop host: profile load started\n')
+  await claimDesktopData(projectDir)
   const profile = await loadDesktopProfile(projectDir, installAnchor, values['restore-backup'])
   if (process.env.DSH_DESKTOP_HOST_STDERR === '1') {
     process.stderr.write(formatProfileStartupDiagnostic(profile, installAnchor))
@@ -168,10 +172,15 @@ async function main(): Promise<void> {
       }
     })().catch((error: unknown) => { console.error(error) })
   })
-  const onAuthenticationEnd = (): void => { void stop() }
+  // A crashed shell cannot escalate termination, and this process keeps the data directory locked until it exits.
+  const onShellDisconnect = (): void => {
+    setTimeout(() => { process.exit(1) }, ORPHAN_EXIT_MS).unref()
+    void stop()
+  }
+  const onAuthenticationEnd = (): void => { if (process.connected) void stop(); else onShellDisconnect() }
   authentication.signal.addEventListener('abort', onAuthenticationEnd, { once: true })
   if (authentication.signal.aborted) onAuthenticationEnd()
-  process.once('disconnect', () => { void stop() })
+  process.once('disconnect', onShellDisconnect)
   const { ctx } = await application
   if (process.env.DSH_DESKTOP_HOST_STDERR === '1') process.stderr.write('dsh desktop host: profile startup completed\n')
   if (process.env.DSH_DESKTOP_HOST_STDERR === '1' && profile.name === 'hua') {

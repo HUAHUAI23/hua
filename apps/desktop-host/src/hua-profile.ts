@@ -64,6 +64,35 @@ export class HuaDataStartupError extends Error {
   }
 }
 
+async function importMigrations() {
+  return import('@hua/hua-base/migrations').catch((cause: unknown) => {
+    throw new HuaProfileStartupError(HUA_BUNDLE, String(cause), { cause })
+  })
+}
+
+/** Covers the bounded exit of a Host whose desktop shell crashed, so reopening the application succeeds. */
+const PREVIOUS_HOST_EXIT_MS = 20_000
+
+/**
+ * Take exclusive use of the Hua data directory until this process exits. Call before {@link loadDesktopProfile},
+ * which may restore or upgrade the database.
+ * @param projectDir - Profile directory whose basename identifies the profile; other profiles own no Hua data.
+ * @param waitMs - Maximum wait for a previous Host to exit. A command-line task is reported immediately.
+ * @throws HuaProfileStartupError if the migration entry cannot load, or HuaDataStartupError while another process
+ * uses the directory.
+ */
+export async function claimDesktopData(projectDir: string, waitMs = PREVIOUS_HOST_EXIT_MS): Promise<void> {
+  if (basename(projectDir) !== 'hua') return
+  const { claimHuaData, HuaDataInUseError } = await importMigrations()
+  try {
+    await claimHuaData('desktop', waitMs)
+  } catch (cause) {
+    throw new HuaDataStartupError(cause instanceof HuaDataInUseError
+      ? { failureKind: 'hua-data', code: cause.code, ...(cause.holder === undefined ? {} : { program: cause.holder.program }) }
+      : { failureKind: 'hua-data', code: 'HUA_DB_OPEN_FAILED' }, cause)
+  }
+}
+
 /**
  * Upgrade the Hua database before reading any profile patches or starting plugins.
  * @throws HuaProfileStartupError if the migration entry cannot load, or HuaDataStartupError if the upgrade fails.
@@ -74,9 +103,7 @@ export class HuaDataStartupError extends Error {
  */
 export async function loadDesktopProfile(projectDir: string, installAnchor: string, backupFile?: string) {
   if (basename(projectDir) === 'hua') {
-    const { upgradeHuaDatabase, HuaDbError } = await import('@hua/hua-base/migrations').catch((cause: unknown) => {
-      throw new HuaProfileStartupError(HUA_BUNDLE, String(cause), { cause })
-    })
+    const { upgradeHuaDatabase, HuaDbError } = await importMigrations()
     try {
       const version = process.env.DSH_CLIENT_VERSION
       if (!version) throw new Error('Missing Desktop client version')

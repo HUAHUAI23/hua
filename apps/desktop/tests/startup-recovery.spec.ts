@@ -29,6 +29,14 @@ it.each(['zh-CN', 'en'])('offers only the applicable actions and keeps cancellat
   expect(dialog('HUA_DB_MODULE_TOO_NEW')).toMatchObject({
     detail: m.recoveryNewer, buttons: [m.updateCheckTitle, m.mandatoryViewDownload, m.recoveryPrevious, m.exitApplication], cancelId: 3,
   })
+  // Updating or restoring cannot release the data, so repeated failures add no other action.
+  for (const repeated of [false, true]) {
+    expect(dialog('HUA_DB_IN_USE', repeated)).toMatchObject({
+      detail: m.recoveryInUse, buttons: [m.recoveryRetry, m.exitApplication], cancelId: 1,
+    })
+  }
+  expect(recoveryDialog(m, { failureKind: 'hua-data', code: 'HUA_DB_IN_USE', program: 'cli' }, original, false).options.detail)
+    .toBe(m.recoveryInUseByTask)
   expect(dialog()).toMatchObject({ ...original,
     buttons: [m.restartApplication, m.updateCheckTitle, m.disableThirdPartyPlugins, m.recoveryExport, m.exitApplication] })
   for (const code of [undefined, 'HUA_DB_CORRUPT', 'HUA_DB_MIGRATION_FAILED', 'HUA_DB_MODULE_TOO_NEW']) {

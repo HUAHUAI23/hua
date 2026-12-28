@@ -2,12 +2,16 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { closeSync, copyFileSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue, type StatementResultingChanges } from 'node:sqlite'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { Context } from '@deepseek-ai/cordis'
 import { Service } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { DummyDriver, Kysely, SqliteAdapter, SqliteIntrospector, SqliteQueryCompiler, type CompiledQuery, type QueryCreator } from 'kysely'
+import { tryDataLock, type DataHolder, type DataProgram } from './data-lock.ts'
+
+export { DATA_PROGRAMS, type DataHolder, type DataProgram } from './data-lock.ts'
 
 /** Stable failures raised by `@hua/db`. */
 export const HUA_DB_ERROR_CODES = [
@@ -25,6 +29,7 @@ export const HUA_DB_ERROR_CODES = [
   'HUA_DB_ROW_NOT_FOUND',
   'HUA_DB_READ_ONLY',
   'HUA_DB_ROLLBACK_FAILED',
+  'HUA_DB_IN_USE',
 ] as const
 
 /** Stable database failure code. */
@@ -52,6 +57,18 @@ export class HuaDbError extends HarnessError {
     super(message, code, options)
     this.name = 'HuaDbError'
     this.code = code
+  }
+}
+
+/** 另一个进程正在使用同一数据目录，本进程没有打开数据库。 */
+export class HuaDataInUseError extends HuaDbError {
+  /**
+   * @param path - 被占用的数据库路径。
+   * @param holder - 占用者登记的信息，读不到时为空。
+   */
+  constructor(path: string, readonly holder: DataHolder | undefined) {
+    super(`Hua data is in use by ${holder === undefined ? 'another process' : `${holder.program} (pid ${String(holder.pid)})`}: ${path}`, 'HUA_DB_IN_USE')
+    this.name = 'HuaDataInUseError'
   }
 }
 
@@ -206,10 +223,44 @@ export function resolveConfig(config: Config, env: NodeJS.ProcessEnv = process.e
   }
 }
 
-/** Opens the database and registers the provider with Cordis. */
+const LOCK_RETRY_MS = 200
+
+/**
+ * 在打开或升级数据库之前独占数据目录，持有到调用释放函数或进程退出。
+ * 同一进程内可以重复取得，随后启动的 `hua-db` 插件共用这把锁。
+ * @param path - `resolveConfig` 得到的数据库路径。
+ * @param program - 当前程序，供被拒绝的一方显示。
+ * @param waitMs - 占用者不是命令行时最多等待的毫秒数，用于等上一个桌面 Host 退出。命令行任务可能运行很久，始终立即报告。
+ * @returns 可重复调用的释放函数。
+ * @throws HuaDataInUseError 仍被其他进程占用。
+ */
+export async function claimDataDirectory(path: string, program: DataProgram, waitMs = 0): Promise<() => void> {
+  const deadline = Date.now() + waitMs
+  for (;;) {
+    const lock = tryDataLock(path, program)
+    if (lock.release !== undefined) return lock.release
+    if (lock.holder?.program === 'cli' || Date.now() >= deadline) throw new HuaDataInUseError(path, lock.holder)
+    await sleep(LOCK_RETRY_MS)
+  }
+}
+
+/**
+ * Opens the database and registers the provider with Cordis.
+ * @throws HuaDataInUseError before touching the database while another process uses the data directory.
+ */
 export function apply(ctx: Context, config: Config): void {
   const resolved = resolveConfig(config)
-  const database = HuaDatabase.open(resolved)
+  // 桌面版和命令行在启动插件之前已经取得锁并登记自己，单独取得时只会是浏览器界面。
+  const lock = tryDataLock(resolved.path, 'web')
+  if (lock.release === undefined) throw new HuaDataInUseError(resolved.path, lock.holder)
+  const { release } = lock
+  let database: HuaDatabase
+  try {
+    database = HuaDatabase.open(resolved)
+  } catch (error) {
+    release()
+    throw error
+  }
   const logger = ctx.logger('hua-db')
   new HuaDbService(ctx, database)
   ctx.effect(() => {
@@ -228,7 +279,11 @@ export function apply(ctx: Context, config: Config): void {
     timer.unref()
     return () => {
       clearInterval(timer)
-      database.close()
+      try {
+        database.close()
+      } finally {
+        release()
+      }
     }
   }, 'hua-db.backups')
 }

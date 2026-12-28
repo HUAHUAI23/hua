@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { inspect } from 'node:util'
 import { loadProfileDirectory } from '@deepseek-ai/dsh-app-boot'
 import { afterEach, assert, beforeEach, expect, it, vi } from 'vitest'
-import { HuaProfileStartupError, loadDesktopProfile } from '../src/hua-profile.ts'
+import { claimDesktopData, HuaDataStartupError, HuaProfileStartupError, loadDesktopProfile } from '../src/hua-profile.ts'
 
 vi.mock('@deepseek-ai/dsh-app-boot', () => ({ loadProfileDirectory: vi.fn() }))
 
@@ -115,4 +115,31 @@ it('records the installed version only on explicit confirmation', async () => {
   } finally {
     db.close()
   }
+})
+
+it.each([
+  { holder: { program: 'cli', pid: 1 } as const, failure: { failureKind: 'hua-data', code: 'HUA_DB_IN_USE', program: 'cli' } },
+  { holder: undefined, failure: { failureKind: 'hua-data', code: 'HUA_DB_IN_USE' } },
+])('names the program using the data directory to the shell', async ({ holder, failure }) => {
+  const { HuaDataInUseError } = await import('@hua/hua-base/migrations')
+  const claimHuaData = vi.fn().mockRejectedValue(new HuaDataInUseError(file, holder))
+  vi.doMock('@hua/hua-base/migrations', () => ({ HuaDataInUseError, claimHuaData }))
+  try {
+    const error = await claimDesktopData(join(home, 'hua')).catch((reason: unknown) => reason)
+    assert.instanceOf(error, HuaDataStartupError)
+    expect(error.failure).toEqual(failure)
+    expect(claimHuaData).toHaveBeenCalledExactlyOnceWith('desktop', 20_000)
+    await claimDesktopData(join(home, 'desktop'))
+    expect(claimHuaData).toHaveBeenCalledOnce()
+  } finally {
+    vi.doUnmock('@hua/hua-base/migrations')
+  }
+})
+
+it('reports a data directory it cannot lock as a database open failure', async () => {
+  vi.stubEnv('HUA_HOME', join(file, 'below-a-file'))
+  writeFileSync(file, '')
+  await expect(claimDesktopData(join(home, 'hua'))).rejects.toMatchObject({
+    failure: { failureKind: 'hua-data', code: 'HUA_DB_OPEN_FAILED' },
+  })
 })
