@@ -133,6 +133,7 @@
   },
   "devDependencies": {
     "@hua/hua-base": "workspace:*",
+    "@hua/hua-web": "workspace:*",
     "@deepseek-ai/dsh-brand": "workspace:*",
     "@deepseek-ai/dsh-skill-badge": "workspace:*",
     "@deepseek-ai/dsh-webhook-github": "workspace:*",

@@ -212,9 +212,9 @@ function ApprovalDetails({ action, target, model, spec, estimate, sessionSpent, 
       )}
       <div className={css.approvalField}>
         <dt>{t('approvalFieldEstimate')}</dt>
-        <dd className={css.approvalCost}>{estimateText}</dd>
+        <dd className={css.approvalCost}>{estimate?.currency === 'UNPRICED' ? t('priceUnknown') : estimateText}</dd>
       </div>
-      {sessionSpent !== undefined && (
+      {sessionSpent !== undefined && sessionSpent.currency !== 'UNPRICED' && (
         <div className={css.approvalField}>
           <dt>{t('approvalFieldSessionSpent')}</dt>
           <dd className={css.approvalCost}>{formatCredits(sessionSpent, t) ?? formatApprovalEstimate(sessionSpent)}</dd>

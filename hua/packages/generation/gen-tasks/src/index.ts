@@ -151,6 +151,7 @@ export interface GenTaskDependencies {
   /** Online identity only. Absent in profiles without an authenticated cloud gateway. */
   readonly currentCloudBinding?: () => CloudTaskBinding | null
   readonly resolveRoute: GenerationRouteResolver['resolve']
+  /** 插件路由在调用厂商前同步触发 beforeStart。 */
   readonly submit: (task: ValidatedGeneration, route: ConnectionRoute) => Promise<ProviderStart>
   readonly resolveCaller: (format: string, model: ValidatedGeneration['model']) => TaskCaller
   /** 用注册的模型类型生成后台任务名称，模型下架不影响已提交任务的监控。 */
@@ -319,6 +320,7 @@ export class GenTasksService implements GenTasks {
   #displayRevision = Date.now()
   #offline = false
   readonly #paused = new Set<GenTaskId>()
+  readonly #waitingForVendor = new Map<GenTaskId, { model: string; deadline: ReturnType<typeof setTimeout> }>()
   readonly #pollSlots: PollSlots
   readonly #config: Config
 
@@ -430,21 +432,66 @@ export class GenTasksService implements GenTasks {
     return checkCloudTaskBinding(this.dependencies.currentCloudBinding?.() ?? null, true, pinned) ? undefined : pinned
   }
 
+  #requeueUnsent(task: GenTask, attempt: Attempt): void {
+    const now = this.#now()
+    this.dependencies.database.transaction(db => {
+      updateTaskState(this.dependencies.mediaStore, db, task, 'queued', now, { submissionToken: null }, attempt.token)
+      db.run(`UPDATE gen_task_attempts SET state='failed',settled_at=?,error_code='HUA_GEN_CONNECTION_MISSING'
+        WHERE task_id=? AND attempt=? AND submission_token=?`, [now, task.id, task.attempt, attempt.token])
+    })
+    if (attempt.selection) this.dependencies.releaseConnection(attempt.selection)
+  }
+
   #pauseIfUnbound(task: GenTask): boolean {
     if (task.source !== 'cloud' || this.#matchingBinding(task.id)) return false
     const attempt = this.#active.get(task.id)
-    if (task.status === 'submitting' && attempt?.submission === 'unsent') {
-      // No provider call started. A later sign-in may safely recheck approval from the queue.
-      const now = this.#now()
-      this.dependencies.database.transaction(db => {
-        updateTaskState(this.dependencies.mediaStore, db, task, 'queued', now, { submissionToken: null }, attempt.token)
-        db.run(`UPDATE gen_task_attempts SET state='failed',settled_at=?,error_code='HUA_GEN_CONNECTION_MISSING'
-          WHERE task_id=? AND attempt=? AND submission_token=?`, [now, task.id, task.attempt, attempt.token])
-      })
-    }
+    if (task.status === 'submitting' && attempt?.submission === 'unsent') this.#requeueUnsent(task, attempt)
     this.#stop(task.id)
     this.#paused.add(task.id)
     if (attempt?.submission === 'unsent') this.#notify(this.requireTask(task.id), task.status)
+    return true
+  }
+
+  /** 未发送的任务重新排队，发送中的等待回执，已受理的按原任务号恢复轮询。
+   * @param event 本次注册或移除的模型。
+   */
+  vendorChanged(event: { keys: readonly string[]; available: boolean }): void {
+    if (this.#disposed) return
+    if (!event.available) {
+      for (const [id, attempt] of this.#active) {
+        if (attempt.connection.source !== 'byok' || !event.keys.includes(attempt.validated.model)) continue
+        const task = this.requireTask(id)
+        if (task.status === 'submitting' && attempt.submission === 'unsent') this.#requeueUnsent(task, attempt)
+        else if (task.status !== 'running') continue
+        this.#pauseForVendor(task)
+        if (task.status === 'submitting') this.#notify(this.requireTask(id), task.status)
+      }
+      return
+    }
+    for (const [id, waiting] of this.#waitingForVendor) {
+      if (!event.keys.includes(waiting.model)) continue
+      clearTimeout(waiting.deadline)
+      this.#waitingForVendor.delete(id)
+      const row = this.dependencies.database.read(db => db.get(
+        "SELECT status_version,submission_token FROM gen_tasks WHERE id=? AND status IN ('running','queued','submitting')", [id]))
+      if (row) void this.#recover(id, integer(row.status_version), row.submission_token)
+        .catch((error: unknown) => { this.#backgroundFailure(id, error) })
+    }
+  }
+
+  #pauseForVendor(task: GenTask): void {
+    this.#stop(task.id)
+    this.#waitingForVendor.set(task.id, { model: task.model, deadline: this.#deadline(task) })
+  }
+
+  #waitForVendor(task: GenTask, error: unknown): boolean {
+    if (!(error instanceof GenerationError) || error.code !== 'HUA_GEN_MODEL_NOT_FOUND' || task.source !== 'byok') return false
+    const [kind, vendor] = task.model.split('/')
+    if (kind !== 'image' && kind !== 'video') return false
+    if (!this.dependencies.listConnections(kind).some(record => record.pluginVendor && record.vendor === vendor
+      && record.enabled && (!record.models.length || record.models.includes(task.model))
+      && (task.connectionId === undefined || record.id === task.connectionId))) return false
+    this.#pauseForVendor(task)
     return true
   }
 
@@ -574,6 +621,12 @@ export class GenTasksService implements GenTasks {
     if (task.status === 'queued' || (task.status === 'submitting' && attempt && attempt.submission === 'unsent')) {
       if (attempt?.selection) this.dependencies.releaseConnection(attempt.selection)
       this.#transition(task, 'cancelled', { errorCode: 'HUA_TASK_CANCELLED' })
+      return
+    }
+    if (this.#waitingForVendor.has(id) && task.status === 'running') {
+      this.#transition(task, 'cancelled', {
+        errorCode: 'HUA_TASK_CANCELLED', errorDetail: '已停止本地轮询。厂商插件已停用，远端任务可能仍会计费。',
+      })
       return
     }
     if (task.source === 'cloud' && (task.status === 'submitting' || task.status === 'running')) {
@@ -724,9 +777,13 @@ export class GenTasksService implements GenTasks {
     for (const job of this.#jobs.values()) job.release()
     for (const controller of this.#downloads.values()) controller.abort()
     this.#downloads.clear()
+    for (const id of this.#waitingForVendor.keys()) this.#stop(id)
     for (const [id, attempt] of this.#active) {
       const task = this.requireTask(id)
-      if (task.source !== 'cloud' && task.status === 'submitting' && attempt.submission === 'sent') {
+      if (task.status === 'submitting' && attempt.connection.pluginVendor && attempt.submission === 'unsent') {
+        this.#requeueUnsent(task, attempt)
+        this.#stop(id)
+      } else if (task.source !== 'cloud' && task.status === 'submitting' && attempt.submission === 'sent') {
         this.#transition(task, 'unknown', { errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' })
       } else this.#stop(id)
     }
@@ -805,6 +862,7 @@ export class GenTasksService implements GenTasks {
       validated = this.dependencies.validate(task.draft)
       connection = this.#boundConnection(task, validated)
     } catch (error) {
+      if (task.deadlineAt > this.#now() && this.#waitForVendor(task, error)) return
       if (status === 'submitting') this.#transition(task, 'unknown', { errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' })
       else this.#transition(task, 'failed', {
         errorCode: error instanceof GenerationError || error instanceof GenTaskError ? error.code : 'HUA_TASK_ROUTE_UNAVAILABLE',
@@ -902,6 +960,7 @@ export class GenTasksService implements GenTasks {
         : this.dependencies.selectConnection({ kind: validated.kind, model: validated.model, source: task.source })
       if (connection.source !== task.source) throw new GenTaskError('HUA_TASK_ROUTE_UNAVAILABLE')
     } catch (error) {
+      if (this.#waitForVendor(task, error)) return
       this.#transition(task, 'failed', {
         errorCode: error instanceof GenerationError ? error.code : 'HUA_TASK_ROUTE_UNAVAILABLE',
         ...(error instanceof InputMediaError && { errorDetail: error.message }),
@@ -957,16 +1016,28 @@ export class GenTasksService implements GenTasks {
         if (this.#cancelIfBlocked(submitting, attempt.selection)) return
         const cloudInputs = route.source === 'cloud' && validated.media.length
           ? this.#cloudInputs(submitting, attempt, approved.quote) : undefined
-        if (!cloudInputs) attempt.submission = 'sent'
+        if (this.#now() >= submitting.deadlineAt) {
+          this.#expire(id)
+          return
+        }
+        const beforeStart = () => {
+          signal.throwIfAborted()
+          attempt.submission = 'sent'
+        }
+        if (route.source === 'cloud' && !cloudInputs) beforeStart()
         startedAt = this.#now()
         try {
-          start = await this.dependencies.submit(validated, {
+          const submission = this.dependencies.submit(validated, {
             ...route, ...(resolveMedia && { resolveMedia }), ...(cloudInputs && { cloudInputs }),
+            ...(route.source === 'byok' && { beforeStart }),
           })
+          // 自定义提交实现返回在途请求后，即使没有触发回调也不再允许重发。
+          if (route.source === 'byok') attempt.submission = 'sent'
+          start = await submission
         } catch (error) {
-          // A local cancellation or approval refusal before dispatch has no provider outcome.
-          if (attempt.submission === 'unsent' && this.#active.get(id) !== attempt) return
-          this.#recordCall(submitting, 'start', startedAt, providerCallFailureOutcome(error, signal, attempt.submission))
+          if (attempt.submission !== 'unsent') {
+            this.#recordCall(submitting, 'start', startedAt, providerCallFailureOutcome(error, signal, attempt.submission))
+          }
           throw error
         }
       } catch (error) {
@@ -1097,14 +1168,18 @@ export class GenTasksService implements GenTasks {
     return { task: this.requireTask(task.id), token }
   }
 
+  #deadline(task: GenTask): ReturnType<typeof setTimeout> {
+    return setTimeout(() => {
+      try { this.#expire(task.id) } catch (error) { this.#backgroundFailure(task.id, error) }
+    }, Math.max(0, task.deadlineAt - this.#now()))
+  }
+
   #activate(task: GenTask, token: string, connection: ConnectionRecord, validated: ValidatedGeneration, submission: Attempt['submission'], selection?: ConnectionRecord): Attempt {
     const { id } = task
     const attempt: Attempt = {
       token, connection: { ...connection }, ...(selection && { selection }), validated,
       controller: new AbortController(), submission,
-      deadline: setTimeout(() => {
-        try { this.#expire(id) } catch (error) { this.#backgroundFailure(id, error) }
-      }, Math.max(0, task.deadlineAt - this.#now())),
+      deadline: this.#deadline(task),
     }
     this.#active.set(id, attempt)
     return attempt
@@ -1234,6 +1309,11 @@ export class GenTasksService implements GenTasks {
 
   async #poll(task: GenTask, attempt: Attempt, providerTaskId: string, next: number): Promise<void> {
     const { id } = task
+    if (this.#active.get(id) !== attempt) return
+    if (attempt.connection.pluginVendor && this.dependencies.modelKind && !this.dependencies.modelKind(task.model)) {
+      this.#pauseForVendor(task)
+      return
+    }
     const { signal } = attempt.controller
     for (let step = 1; this.#active.get(id) === attempt; step++) {
       await wait(next - this.#now(), signal)
@@ -1354,20 +1434,26 @@ export class GenTasksService implements GenTasks {
 
   #expire(id: GenTaskId): void {
     const attempt = this.#active.get(id)
-    if (!attempt) return
+    if (!attempt && !this.#waitingForVendor.has(id)) return
     const task = this.requireTask(id)
-    if (task.status !== 'running' && task.status !== 'submitting') {
+    if (task.status !== 'running' && task.status !== 'submitting' && task.status !== 'queued') {
       this.#stop(id)
       return
     }
     if (this.#pauseIfUnbound(task)) return
-    const unknown = task.status === 'submitting' && attempt.submission !== 'unsent'
+    const unknown = task.status === 'submitting' && attempt?.submission !== 'unsent'
+    if (attempt?.submission === 'unsent' && attempt.selection) this.dependencies.releaseConnection(attempt.selection)
     this.#transition(task, unknown ? 'unknown' : 'failed', {
       errorCode: unknown ? 'HUA_TASK_SUBMISSION_UNKNOWN' : 'HUA_TASK_DEADLINE_EXCEEDED',
     })
   }
 
   #stop(id: GenTaskId): void {
+    const waiting = this.#waitingForVendor.get(id)
+    if (waiting) {
+      clearTimeout(waiting.deadline)
+      this.#waitingForVendor.delete(id)
+    }
     this.#downloads.get(id)?.abort()
     this.#downloads.delete(id)
     const attempt = this.#active.get(id)
@@ -1772,6 +1858,7 @@ export function apply(ctx: Context, config: Config): void {
   })
   ctx.effect(() => () => { service.dispose() }, 'hua-gen-tasks.lifecycle')
   ctx.provide('genTasks', service)
+  ctx.on('hua/connections/vendor-changed', event => { service.vendorChanged(event) })
   ctx.inject(['huaAccount'], scope => {
     const watcher = new AbortController()
     scope.effect(() => () => { watcher.abort() }, 'hua-gen-tasks.account')

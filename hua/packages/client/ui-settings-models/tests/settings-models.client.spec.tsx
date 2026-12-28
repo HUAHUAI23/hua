@@ -291,6 +291,37 @@ describe('ModelsSettingsSection', () => {
     expect(priceFocus.getSnapshot()).toBeUndefined()
   })
 
+  it.each([['en', translateEn], ['zh', translateZh]] as const)('localizes unpriced models and refreshes the open %s catalog', async (_, t) => {
+    let view = { vendorRevision: 0, sources: {}, failed: false, cloud: { summary: '', blocked: undefined, revision: 0 } }
+    const listeners = new Set<() => void>()
+    const actions = createActions({
+      listModels: async () => view.vendorRevision === 1 ? sampleModels : sampleModels.map(model => ({
+        ...model, pricing: { ...model.pricing, currency: 'UNPRICED' },
+      })),
+    })
+    const { unmount } = renderSection('generation', actions, {
+      t, billing: {
+        get: () => view,
+        subscribe(notify) { listeners.add(notify); return () => { listeners.delete(notify) } },
+        openModels: vi.fn(), openAccount: vi.fn(), DraftNotice: () => null,
+      },
+    })
+    await row('OpenAI Images')
+    openFold(t('sectionCatalogTitle'))
+    for (const model of sampleModels) {
+      const item = await row(model.displayName)
+      expect(item.textContent).toContain(t('priceSourceUnknown'))
+      expect(item.textContent).not.toContain('UNPRICED')
+    }
+    view = { ...view, vendorRevision: 1 }
+    await act(async () => { for (const notify of listeners) notify() })
+    expect((await row('GPT Image 1')).textContent).toContain('USD')
+    expect((await row('Seedance 1 Pro')).textContent).toContain('CNY')
+    expect(actions.listVendors).toHaveBeenCalledTimes(2)
+    unmount()
+    expect(listeners.size).toBe(0)
+  })
+
   it('filters the model list by use and name once it is opened', async () => {
     renderSection('generation', createActions())
     await row('OpenAI Images')
@@ -779,6 +810,7 @@ describe('plugin apply', () => {
         async *[Symbol.asyncIterator]() {
           yield { value: { kind: 'image', source: 'byok' }, accept: vi.fn() }
           await first.promise
+          yield { value: { kind: 'vendors' }, accept: vi.fn() }
           yield { value: { kind: 'llm', source: 'byok' }, accept: vi.fn() }
           await cloud.promise
           yield { value: { kind: 'llm', source: 'cloud' }, accept: vi.fn() }
@@ -813,6 +845,8 @@ describe('plugin apply', () => {
       expect(block).toEqual({ reason: en.noAssistantModel, ...editing })
       const { tests, actions, billing } = settings!()
       if (billing === undefined) throw new Error('Expected model billing in the settings section')
+      expect(billing.get().vendorRevision).toBe(1)
+      expect(billing.get().sources).toEqual({ image: 'byok', llm: 'byok' })
       if (profile === 'web-preview') {
         const section = renderSection('assistant', createActions(), { billing, tests })
         await screen.findByRole('heading', { name: sampleConnections[0]!.upstream })

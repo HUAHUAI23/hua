@@ -94,7 +94,12 @@ afterEach(async () => {
  */
 async function loadComposition(
   bindHost: string,
-  options: { launchEnvironment?: LaunchEnvironmentSnapshot; remoteAuthorities?: boolean; tolerateLoadFailure?: boolean } = {},
+  options: {
+    browseOnly?: boolean
+    launchEnvironment?: LaunchEnvironmentSnapshot
+    remoteAuthorities?: boolean
+    tolerateLoadFailure?: boolean
+  } = {},
 ): Promise<{ ctx: Context; configPath: string }> {
   root = await mkdtemp(join(tmpdir(), 'dsh-directory-picker-auto-'))
   const configPath = join(root, 'cordis.yml')
@@ -104,6 +109,7 @@ async function loadComposition(
     `    host: '${bindHost}'`,
     '    port: 0',
     `- name: '${AUTO}'`,
+    ...options.browseOnly ? ['  config:', '    browseOnly: true'] : [],
     '',
   ].join('\n'))
 
@@ -246,11 +252,12 @@ describe('real Loader composition', () => {
 
   it.each([
     { signal: 'a trust policy that admits a remote authority', remoteAuthorities: true },
+    { signal: 'an explicit in-page chooser', browseOnly: true },
     { signal: 'an SSH launch', ssh: '10.0.0.2 55 10.0.0.9 22' },
-  ])('mounts the browse backend under $signal even on an attended loopback host', { timeout: 60_000 }, async ({ remoteAuthorities, ssh }) => {
+  ])('mounts the browse backend under $signal even on an attended loopback host', { timeout: 60_000 }, async ({ browseOnly, remoteAuthorities, ssh }) => {
     stubAttendedHost()
     if (ssh !== undefined) vi.stubEnv('SSH_CONNECTION', ssh)
-    const { ctx } = await loadComposition('127.0.0.1', { remoteAuthorities: remoteAuthorities ?? false })
+    const { ctx } = await loadComposition('127.0.0.1', { browseOnly: browseOnly ?? false, remoteAuthorities: remoteAuthorities ?? false })
 
     expect(entryNames(ctx)).toContain(BROWSE)
     expect(entryNames(ctx)).not.toContain(NATIVE)

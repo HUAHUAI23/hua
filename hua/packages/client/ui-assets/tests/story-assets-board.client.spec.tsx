@@ -8,11 +8,13 @@ import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-libra
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { CanvasMeta } from '@hua/canvas/types'
 import { openTestDatabase } from '@hua/db'
-import { newCanvasId, newProjectId } from '@hua/ids'
+import { newCanvasId, newMediaObjectId, newNodeId, newProjectId } from '@hua/ids'
 import type { MediaStore } from '@hua/media-store'
 import * as storyAssetsPlugin from '@hua/story-assets'
 import { createFakeStoryAssets, type AssetFilter, type AssetId, type AssetInput, type AssetScope, type AssetView, type StoryAssetsChange } from '@hua/story-assets'
 import * as uiAssets from '../src/client/index.ts'
+import { AssetLibrary } from '../src/client/AssetLibrary.tsx'
+import type { LibraryActions } from '../src/client/LibraryActions.tsx'
 import {
   ASSETS_PANEL_ID,
   countAssetsByType,
@@ -85,6 +87,98 @@ async function createRealHostStoryAssets() {
   await hostCtx.plugin(storyAssetsPlugin)
   return hostCtx
 }
+
+describe('global library canvas labels', () => {
+  it.each(['en', 'zh'] as const)('distinguishes names in destinations and deletion without exposing IDs (%s)', async language => {
+    const queryClient = createStoryAssetsQueryClient()
+    onTestFinished(() => { queryClient.clear() })
+    const t = createTranslator(language)
+    const home = newProjectId()
+    const east = newProjectId()
+    const west = newProjectId()
+    const workspaces = [home, east, west].map(projectId => ({
+      title: projectId === home ? 'default-workspace' : 'Studio', projectId, registered: true,
+    }))
+    const first = newCanvasId()
+    const items = [home, home, east, west].map((projectId, index) => ({
+      id: index === 0 ? first : newCanvasId(), title: 'Harbor', projectId,
+      createdAt: 1, updatedAt: new Date(2026, 9, 5, 12, 30, 10 + index).getTime(),
+    }))
+    const mediaId = newMediaObjectId()
+    const uses = [first, ...items.map(item => item.id)].map(canvasId => ({
+      mediaId, canvasId, canvasTitle: 'Harbor', nodeId: newNodeId(), nodeTitle: 'Shot',
+    }))
+    const remove = vi.fn<LibraryActions['remove']>().mockResolvedValue(true)
+    const missingSource = newCanvasId()
+    const { actions } = createFakeActions(items)
+    const view = render(<AssetLibrary
+      actions={{ ...actions, directory: async () => ({ items, workspaces, views: [] }) }}
+      queryClient={queryClient} t={t} openStory={vi.fn()}
+      listMedia={async () => ({ items: [{
+        id: mediaId, title: 'Pier.png', kind: 'image', mime: 'image/png', source: 'upload', revision: 0, createdAt: 1,
+        width: 1, height: 1, durationMs: null, projectIds: [], canvasIds: [], sourceCanvasId: missingSource,
+      }] })}
+      library={{
+        currentCanvas: () => first, reference: vi.fn(), uses: async () => uses, remove,
+        add: vi.fn(), save: vi.fn(), view: vi.fn(),
+      }}
+    />)
+    fireEvent.click(await view.findByRole('button', { name: 'Pier.png' }))
+    const details = within(await view.findByRole('dialog', { name: t('mediaDetails') }))
+    fireEvent.click(await details.findByRole('button', { name: new RegExp('^' + t('destination')) }))
+    const options = await view.findAllByRole('menuitem')
+    const expected = [t('defaultWorkspace'), t('defaultWorkspace'), 'Studio', 'Studio']
+      .map((name, index) => 'Harbor · ' + name + ' · 2026-10-05 12:30:' + String(10 + index))
+    expect(options.map(option => option.textContent)).toEqual(expected)
+    fireEvent.click(view.getByRole('menuitem', { name: /Studio · .*12:30:12/u }))
+    expect(details.getByText(t('sourceCanvas')).nextElementSibling?.textContent).toBe(t('noMetadata'))
+    fireEvent.click(details.getByRole('button', { name: t('delete') }))
+    const dialog = await view.findByRole('dialog', { name: t('removeMedia', { count: '1' }) })
+    await within(dialog).findByText(t('mediaUsed'))
+    for (const label of expected) expect(within(dialog).getByText(label)).toBeTruthy()
+    expect(dialog.textContent).not.toContain('Shot')
+    fireEvent.click(within(dialog).getByRole('button', { name: t('delete') }))
+    await waitFor(() => { expect(remove).toHaveBeenCalledExactlyOnceWith([{ id: mediaId, revision: 0 }], uses) })
+  })
+})
+
+describe('global library chat references', () => {
+  it.each([true, false])('opens an original before the canvas directory refreshes (canvas selected: %s)', async selected => {
+    const queryClient = createStoryAssetsQueryClient()
+    onTestFinished(() => { queryClient.clear() })
+    queryClient.setQueryData(storyAssetsKeys.scopes(), { items: [] })
+    const directory = Promise.withResolvers<CanvasMeta[]>()
+    const canvas = { id: newCanvasId(), title: 'Harbor', createdAt: 1, updatedAt: 1 }
+    const target = selected ? canvas.id : undefined
+    const reference = vi.fn<LibraryActions['reference']>().mockResolvedValue('inserted')
+    const { actions } = createFakeActions([])
+    const media = { id: newMediaObjectId(), title: 'Harbor.png' }
+    const view = render(<AssetLibrary
+      actions={{ ...actions, listCanvases: () => directory.promise }}
+      queryClient={queryClient} t={createTranslator()} openStory={vi.fn()}
+      listMedia={async () => ({ items: [{
+        ...media, kind: 'image', mime: 'image/png', source: 'upload', revision: 0, createdAt: 1,
+        width: 1, height: 1, durationMs: null, projectIds: [], canvasIds: [],
+      }] })}
+      library={{
+        currentCanvas: () => target, reference, uses: async () => [],
+        add: vi.fn(), remove: vi.fn(), save: vi.fn(), view: vi.fn(),
+      }}
+    />)
+    fireEvent.click(await view.findByRole('button', { name: media.title }))
+    const button = await view.findByRole('button', { name: 'Reference in chat' })
+    if (selected) {
+      expect(button.hasAttribute('disabled')).toBe(true)
+      fireEvent.click(button)
+      expect(reference).not.toHaveBeenCalled()
+      directory.resolve([{ ...canvas, id: newCanvasId() }, canvas])
+      await waitFor(() => { expect(button.hasAttribute('disabled')).toBe(false) })
+    }
+    fireEvent.click(button)
+    expect(reference).toHaveBeenCalledExactlyOnceWith(media, target)
+    if (!selected) directory.resolve([])
+  })
+})
 
 describe('ref-preview and filtering helpers', () => {
   it('computes stable @ref keys matching Host rules including collision suffixes and CJK fallback', () => {
@@ -873,6 +967,7 @@ describe('@hua/ui-assets Cordis plugin registration', () => {
     runtime.remote.provideNamespaces({
       storyAssets: storyAssetsRemoteService,
       canvas: canvasRemoteService,
+      canvasLayout: {},
       assetActions: { listMedia: async () => ({ ok: true, value: { items: [] } }) },
     })
 

@@ -114,7 +114,6 @@ describe('product identifiers', () => {
     'packages/client/ui-agent-preset/tests/section-store.client.spec.ts',
     'packages/client/ui-conversation/src/client/input/submission-analytics.ts',
     'packages/client/ui-conversation/tests/service-orchestration.client.spec.ts',
-    'packages/client/ui-entry-customization/src/client/index.ts',
     'packages/client/ui-entry-customization/tests/menu.client.spec.tsx',
     'packages/client/ui-workspace/tests/workspaces-service.client.spec.ts',
     'packages/extensions/cordis-host-runner/tests/inspect-registry.spec.ts',

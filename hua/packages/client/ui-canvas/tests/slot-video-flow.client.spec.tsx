@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { Context } from '@deepseek-ai/cordis'
 import { ModelKeySchema } from '@hua/contracts'
@@ -1454,8 +1454,15 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
     }
   })
 
-  it('disables both entries with localized noConnection when connection is unavailable and re-enables after recovery recheck', async () => {
+  it.each(['manual', 'vendor'] as const)('re-enables the inspector and card after a %s model refresh', async refresh => {
     let hasConnection = false
+    const listeners = new Set<() => void>()
+    let view = { vendorRevision: 0, sources: { video: 'byok' as const }, failed: false, cloud: { summary: '', blocked: undefined, revision: 0 } }
+    const billing = {
+      get: () => view,
+      subscribe(notify: () => void) { listeners.add(notify); return () => { listeners.delete(notify) } },
+      openModels: vi.fn(), openAccount: vi.fn(), DraftNotice: () => null,
+    }
     const canvasId = newCanvasId()
     const nodeId = newNodeId()
     const doc = createYVideoDoc(nodeId, {
@@ -1473,6 +1480,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
       const rendered = render(
         <harness.SlotComponent
           {...harness.injectedProps}
+          billing={refresh === 'vendor' ? billing : undefined}
           canvasId={canvasId}
           focus={{ nodeId }}
           t={translate}
@@ -1488,7 +1496,11 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
 
       // Recover the connection and trigger recheck; both entries clear the warning and re-enable Run.
       hasConnection = true
-      fireEvent.click(within(inspector).getByTestId('inspector-recheck-connection'))
+      if (refresh === 'manual') fireEvent.click(within(inspector).getByTestId('inspector-recheck-connection'))
+      else act(() => {
+        view = { ...view, vendorRevision: 1 }
+        for (const notify of listeners) notify()
+      })
 
       await waitFor(() => {
         expect(within(inspector).queryByTestId('inspector-no-connection')).toBeNull()

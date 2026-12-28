@@ -1,0 +1,43 @@
+/** 凭据只注入当前连接允许的请求。下载结果使用媒体库独立的无凭据请求。 */
+import { GenerationError } from '@hua/generation'
+import type { HttpTransport } from '@hua/provider-callers'
+import type { ConnectionRecord } from './index.ts'
+
+/** @param value 厂商默认地址或用户输入的服务地址。
+ * @returns 是否允许向此地址发送凭据。
+ */
+export function allowedByokUrl(value: string): boolean {
+  const url = URL.parse(value)
+  return !!url && !url.username && !url.password && !/[?#\s]/u.test(value)
+    && (url.protocol === 'https:' || (url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)))
+}
+
+/**
+ * @param record - 经过校验的连接快照。
+ * @param key - 本次操作使用的密钥。
+ * @param signal - 操作取消或连接失效的信号。
+ * @param transport - Host HTTP 客户端。
+ * @param checkBinding - 发出请求前复核连接，过期时抛错。
+ * @returns 只可访问连接地址及其下级路径的传输层。
+ */
+export function byokTransport(record: ConnectionRecord, key: string, signal: AbortSignal,
+  transport: HttpTransport, checkBinding: () => void): HttpTransport {
+  const base = new URL(record.baseUrl)
+  const prefix = base.pathname.replace(/\/+$/, '')
+  return {
+    async request(input, init) {
+      signal.throwIfAborted()
+      const request = new Request(input, { ...init, redirect: 'error' })
+      const target = new URL(request.url)
+      if (target.origin !== base.origin || (target.pathname !== prefix && !target.pathname.startsWith(`${prefix}/`))) {
+        throw new GenerationError('请求超出连接地址范围', 'HUA_GEN_CONNECTION_MISSING')
+      }
+      const operation = AbortSignal.any([signal, request.signal])
+      operation.throwIfAborted()
+      checkBinding()
+      if (record.format === 'google-genai') request.headers.set('x-goog-api-key', key)
+      else request.headers.set('Authorization', `Bearer ${key}`)
+      return transport.request(request, { signal: operation })
+    },
+  }
+}

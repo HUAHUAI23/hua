@@ -356,6 +356,8 @@ export type CloudMediaInputs = {
 
 /** Host-only route for one submission. Authentication stays inside the transport. */
 export interface ConnectionRoute {
+  /** Host 通知提交方模型和调用器均已就绪，即将进入 BYOK 调用器。 */
+  readonly beforeStart?: () => void
   readonly cloudInputs?: CloudMediaInputs
   /** Host-only input lookup scoped to one approved attempt. */
   readonly resolveMedia?: NonNullable<ProviderCallContext['resolveMedia']>
@@ -663,6 +665,7 @@ export class HuaGenerationService implements GenerationService {
       ...(route.cloudAccountId === undefined ? {} : { cloudAccountId: route.cloudAccountId }),
       ...(route.cloudEnvironment === undefined ? {} : { cloudEnvironment: route.cloudEnvironment }),
     }
+    if (route.source === 'byok') route.beforeStart?.()
     try {
       return Promise.resolve(caller.start(parsed, context)).catch(normalizeCallerError)
     } catch (error) {

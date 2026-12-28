@@ -1,0 +1,42 @@
+# WEB-1 使用现有凭据服务，密码认证不经过令牌交换或配对。
+- id: credentials-keychain
+  disabled: true
+
+- id: credentials
+  disabled: false
+
+- id: hua-account-platform
+  disabled: true
+
+- id: hua-account
+  disabled: true
+
+- id: hua-ui-account
+  disabled: true
+
+- id: web-search-deepseek
+  disabled: true
+
+- id: web-deepseek-api
+  disabled: true
+
+- id: llm-deepseek
+  disabled: true
+
+- id: directory-picker
+  config:
+    browseOnly: true
+
+# 校验通过后才允许必需的 webserver 插件绑定端口。
+- id: webserver
+  inject: [webStartup, huaWebAccess]
+
+- insert:
+    - id: hua-web-access
+      name: '@hua/hua-web'
+      inject: [webStartup]
+      config:
+        host: !!js ctx.webStartup.host ?? '127.0.0.1'
+        publicUrl: !!js ctx.webStartup.publicUrl
+        trustedHosts: !!js ctx.webStartup.trustedHosts
+        tls: !!js Boolean(ctx.webStartup.tls)

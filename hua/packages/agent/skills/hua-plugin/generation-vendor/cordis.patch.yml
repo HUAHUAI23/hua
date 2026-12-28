@@ -1,0 +1,3 @@
+- insert:
+    - id: river-generation
+      name: '@local/river-generation'

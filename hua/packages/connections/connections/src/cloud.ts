@@ -11,7 +11,7 @@ import {
   type LlmModelPriceView,
 } from './llm-pricing.ts'
 import type { ConnectionTestResult } from './probe.ts'
-import { GenerationError } from '@hua/generation'
+import { GenerationError, HuaGenerationService } from '@hua/generation'
 import { ConnectionIdSchema } from '@hua/contracts'
 import type { ConnectionId } from '@hua/ids'
 import {
@@ -160,6 +160,7 @@ export class CloudConnectionRegistry {
 /** `FakeConnectionsService` 的可选配置与事件钩子。 */
 export interface FakeConnectionsOptions {
   readonly selectorConfig?: Config
+  readonly generation?: HuaGenerationService
   readonly onSourceChanged?: (event: ConnectionSourceChangedEvent) => void
   readonly testResult?: (record: ConnectionRecord | undefined) => Promise<ConnectionTestResult>
 }
@@ -167,6 +168,7 @@ export interface FakeConnectionsOptions {
 /** 无数据库与钥匙串依赖的内存连接服务 fake，严格保持四类来源独立与不跨源回退。 */
 export class FakeConnectionsService implements ConnectionsService {
   readonly selector: ConnectionSelector
+  readonly generation: HuaGenerationService
   private readonly sources = new Map<ConnectionKind, 'byok' | 'cloud'>([
     ['llm', 'byok'],
     ['image', 'byok'],
@@ -179,10 +181,15 @@ export class FakeConnectionsService implements ConnectionsService {
   private readonly testHandler: FakeConnectionsOptions['testResult']
 
   constructor(options: FakeConnectionsOptions = {}) {
+    this.generation = options.generation ?? new HuaGenerationService()
     this.selector = new ConnectionSelector(options.selectorConfig)
     this.cloud = new CloudConnectionRegistry(this.selector)
     this.onSourceChanged = options.onSourceChanged
     this.testHandler = options.testResult
+  }
+
+  registerGenerationVendor(input: Parameters<ConnectionsService['registerGenerationVendor']>[0]): () => void {
+    return this.selector.vendors.register(input, this.generation)
   }
 
   registerCloudConnection(options: TrustedCloudConnectionOptions): CloudConnectionRegistration {

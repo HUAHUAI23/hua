@@ -75,16 +75,15 @@ it('keeps keychain failures out of the error chain', async () => {
   await expect(result).rejects.not.toThrow('mock-key')
 })
 
-it.each([{ source: 'cloud' }, { baseUrl: 'http://provider.test' },
-  { secretRef: 'invalid/ref' }] as const)('rejects unusable snapshots before lookup (%j)', async changes => {
+it.each([{ source: 'cloud' }, { secretRef: 'invalid/ref' }] as const)('rejects unusable snapshots before lookup (%j)', async changes => {
   const { lookup, resolve } = setup(changes)
   await expect(resolve()).rejects.toMatchObject(missing)
   expect(lookup).not.toHaveBeenCalled()
 })
 
-it('rejects a snapshot whose matching connection contains a query string before looking up the key', async () => {
+it.each(['http://provider.test', 'https://provider.test/?query'])('rejects an unsafe saved address before looking up the key (%s)', async address => {
   const { registry, lookup, send, taskId, task, lifetime } = setup()
-  const snapshot = { ...registry.select({ kind: 'image', source: 'byok', model: 'image/test/demo' }), baseUrl: 'https://provider.test/?query' }
+  const snapshot = { ...registry.select({ kind: 'image', source: 'byok', model: 'image/test/demo' }), baseUrl: address }
   const resolver = createGenerationRouteResolver({ list: () => [snapshot] }, { resolve: lookup }, { request: send }, lifetime.signal)
   await expect(resolver.resolve(snapshot, taskId, 'attempt-1', task.signal)).rejects.toMatchObject(missing)
   expect(lookup).not.toHaveBeenCalled()
@@ -164,4 +163,13 @@ it('passes the connection model names on and sends a Google key only in the Goog
   expect.assert(request instanceof Request)
   expect(request.headers.get('x-goog-api-key')).toBe('mock-key')
   expect(request.headers.has('authorization')).toBe(false)
+})
+
+it.each(['127.0.0.1', 'localhost', '[::1]'])('permits a local BYOK endpoint on %s', async host => {
+  const baseUrl = `http://${host}:9234/v1`
+  const { resolve, send } = setup({ baseUrl })
+  const route = await resolve()
+  await route.transport.request(baseUrl + '/tasks')
+  expect(send).toHaveBeenCalledOnce()
+  await expect(route.transport.request('http://other.test/v1')).rejects.toMatchObject(missing)
 })
