@@ -1,5 +1,6 @@
 /** 资料的编码、换行和名称处理。 */
 import type { KnowledgeEntry } from '@hua/knowledge/types'
+import { diffArrays } from 'diff'
 
 /** 知识库文件夹在工作区中的名称，也是目录树的根路径。 */
 export const ROOT = '知识库'
@@ -75,8 +76,11 @@ export function toEditor(raw: string): string {
   return raw.replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n')
 }
 
+/** 单次保存改动的行数超过此值时不再逐行对照。 */
+const MAX_LINE_CHANGES = 2000
+
 /**
- * 将编辑结果写回原来的 BOM 与换行。未改动的行保留各自的换行，新增的行使用出现最多的一种。
+ * 将编辑结果写回原来的 BOM 与换行。未改动的行保留各自的换行，新增和改动的行使用出现最多的一种。
  * @param raw - 编辑所依据的磁盘正文。
  * @param value - 输入框中的正文。
  * @returns 要保存的正文。
@@ -89,22 +93,19 @@ export function toFile(raw: string, value: string): string {
   for (const ending of endings) kinds.set(ending, (kinds.get(ending) ?? 0) + 1)
   if (!kinds.has('\r\n') && !kinds.has('\r')) return bom + value
   const main = [...kinds].toSorted((a, b) => b[1] - a[1])[0]?.[0] ?? '\n'
-  const before = toEditor(raw).split('\n')
+  if (kinds.size === 1) return bom + value.replaceAll('\n', main)
   const after = value.split('\n')
-  const shared = Math.min(before.length, after.length)
-  let head = 0
-  while (head < shared && before[head] === after[head]) head++
-  let tail = 0
-  while (tail < shared - head && before.at(-1 - tail) === after.at(-1 - tail)) tail++
-  let text = bom
-  for (const [index, line] of after.entries()) {
-    text += line
-    if (index === after.length - 1) break
-    const fromEnd = after.length - index
-    const source = index < head ? index : fromEnd <= tail ? before.length - fromEnd : -1
-    text += endings[source] ?? main
+  const sources: (number | undefined)[] = []
+  let source = 0
+  const changes = diffArrays(toEditor(raw).split('\n'), after, { maxEditLength: MAX_LINE_CHANGES }) ?? []
+  for (const { added, removed, count } of changes) {
+    if (!removed) for (let index = 0; index < count; index++) sources.push(added ? undefined : source + index)
+    if (!added) source += count
   }
-  return text
+  return bom + after.map((line, index) => {
+    if (index === after.length - 1) return line
+    return line + (endings[sources[index] ?? -1] ?? main)
+  }).join('')
 }
 
 /**

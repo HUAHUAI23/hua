@@ -3856,6 +3856,9 @@ importers:
       '@hua/ui-kit':
         specifier: workspace:~
         version: link:../ui-kit
+      diff:
+        specifier: ^9.0.0
+        version: 9.0.0
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~

@@ -28,7 +28,8 @@
     "@hua/canvas-yjs": "workspace:~",
     "@hua/ids": "workspace:~",
     "@hua/knowledge": "workspace:~",
-    "@hua/ui-kit": "workspace:~"
+    "@hua/ui-kit": "workspace:~",
+    "diff": "^9.0.0"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",

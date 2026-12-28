@@ -35,6 +35,13 @@ export class Draft {
   private timer: ReturnType<typeof setTimeout> | undefined
   private saving: Promise<boolean> | undefined
   private turn = 0
+  /** 已开始的读取和保存次数，用于识别过期的读取结果。 */
+  private reads = 0
+  private saves = 0
+  /** 已采用的读取结果的序号。 */
+  private applied = 0
+  /** 首次读取期间收到的变化通知数。 */
+  private missed = 0
   private readonly listeners = new Set<() => void>()
 
   constructor(private readonly files: DraftFiles) {}
@@ -74,6 +81,7 @@ export class Draft {
     const turn = ++this.turn
     clearTimeout(this.timer)
     this.base = undefined
+    const { missed } = this
     this.state = idle
     if (path === undefined) {
       this.set({})
@@ -86,6 +94,7 @@ export class Draft {
     } catch (error) {
       if (turn === this.turn) this.set(this.files.isMissing(error) ? { phase: 'missing' } : { phase: 'failed', error })
     }
+    if (turn === this.turn && missed !== this.missed) await this.refresh()
   }
 
   /** @param value - 输入框中的全文。 */
@@ -124,14 +133,11 @@ export class Draft {
     const { path, value } = this.state
     const { turn } = this
     if (path === undefined) return true
+    this.saves++
     const text = this.raw()
     this.set({ save: 'saving' })
     try {
-      let result = await this.files.write(path, text, version)
-      // 只有修改时间变化、正文与编辑前相同时，不算两边都改过。
-      if (result.status === 'conflict' && result.current && result.current.text === this.base?.text) {
-        result = await this.files.write(path, text, result.current.version)
-      }
+      const result = await this.files.write(path, text, version)
       if (turn !== this.turn) return true
       if (result.status === 'saved') this.base = { text, version: result.version }
       else if (result.current?.text === text) this.base = result.current
@@ -150,23 +156,36 @@ export class Draft {
 
   /** 收到变化通知后核对磁盘内容。没有本地修改时直接更新。 */
   async refresh(): Promise<void> {
-    if (this.saving) await this.saving
     const { turn } = this
-    const { path, phase } = this.state
-    if (path === undefined || phase === 'loading') return
-    let current: KnowledgeText | null
-    try {
-      current = await this.files.read(path)
-    } catch (error) {
-      if (turn !== this.turn || path !== this.state.path || this.saving) return
-      if (!this.files.isMissing(error)) {
-        if (this.state.save === 'saved') this.set({ phase: 'failed', error })
+    for (;;) {
+      while (this.saving) await this.saving
+      const { path, phase } = this.state
+      if (turn !== this.turn || path === undefined) return
+      if (phase === 'loading') {
+        this.missed++
         return
       }
-      current = null
+      const read = ++this.reads
+      const { saves } = this
+      let current: KnowledgeText | null = null
+      let failure: { readonly error: unknown } | undefined
+      try {
+        current = await this.files.read(path)
+      } catch (error) {
+        if (!this.files.isMissing(error)) failure = { error }
+      }
+      // 更晚开始的读取已先返回，本次结果可能更旧。
+      if (turn !== this.turn || read < this.applied) return
+      // 读取期间保存过或改过名，无法判断先后，重新读取。
+      if (saves !== this.saves || path !== this.state.path) continue
+      this.applied = read
+      if (!failure) this.receive(current)
+      else if (this.state.save === 'saved') this.set({ phase: 'failed', error: failure.error })
+      return
     }
-    // 读取期间开始的保存自带版本检查，由它处理冲突。
-    if (turn !== this.turn || path !== this.state.path || this.saving) return
+  }
+
+  private receive(current: KnowledgeText | null): void {
     if (this.state.phase !== 'ready') {
       if (current) this.adopt(current)
       else this.set({ phase: 'missing' })
@@ -206,7 +225,9 @@ export class Draft {
       copy = await this.files.createCopy(copyPath, this.raw())
       if (turn !== this.turn) return copy
     }
-    if (conflict.current) this.adopt(conflict.current)
+    // 另存期间磁盘内容可能又有变化，采用最新的一份。冲突已消失时，磁盘内容就是编辑所依据的正文。
+    const { current } = this.state.conflict ?? { current: this.base ?? null }
+    if (current) this.adopt(current)
     else await this.open()
     return copy
   }
