@@ -2,7 +2,7 @@
 import { basename } from 'node:path'
 import type { Workspace } from '@deepseek-ai/dsh-workspace/types'
 import type { CanvasWorkspace } from '@hua/canvas'
-import { CanvasIdSchema, ProjectIdSchema } from '@hua/contracts'
+import { CanvasIdSchema, extractReferences, ProjectIdSchema } from '@hua/contracts'
 import type { HuaDb, SqliteSession } from '@hua/db'
 import { newProjectId, type CanvasId, type ProjectId } from '@hua/ids'
 import * as Y from 'yjs'
@@ -114,8 +114,15 @@ function moveContent(db: SqliteSession, canvas: string, project: ProjectId, tabl
 }
 
 function rewrite(text: string, keys: ReadonlyMap<string, string>): string {
-  return text.replace(/@((?:char|scene|prop|var|img)_[a-z0-9-]+)/gu, (_match, key: string) =>
-    '@' + (keys.get(key) ?? key))
+  let result = ''
+  let cursor = 0
+  for (const { start, end, refKey } of extractReferences(text)) {
+    const replacement = keys.get(refKey)
+    if (!replacement) continue
+    result += text.slice(cursor, start) + '@' + replacement
+    cursor = end
+  }
+  return result + text.slice(cursor)
 }
 
 // 从持久化状态生成增量，事务提交前不触碰已加载的房间。

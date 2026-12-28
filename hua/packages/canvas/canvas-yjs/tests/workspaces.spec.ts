@@ -2,6 +2,7 @@ import { dirname } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
+import { extractReferences } from '@hua/contracts'
 import { Config as MediaConfig } from '@hua/media-store'
 import { expect, it, onTestFinished } from 'vitest'
 import { openTestDatabase } from '../../../foundation/db/src/index.ts'
@@ -76,13 +77,17 @@ it('先读旧画布再按主会话迁移，失败可重试，已加载的房间�
   database.transaction(db => db.run('UPDATE canvases SET created_at=1 WHERE id=?', [first]))
   const session = SessionId('third')
   legacy.bindSession(third, session)
+  const resolveIds = (scope: Parameters<typeof assets.resolveRef>[0], text: string) =>
+    extractReferences(text).map(({ refKey }) => assets.resolveRef(scope, refKey)?.assetId)
   const rows = [first, second, third].map(id => {
     const scope = { kind: 'canvas', id } as const
     const asset = assets.upsert(scope, { type: 'character', name: '小雪', description: id }, { author: 'person' })
-    const text = '@' + asset.refKey
+    const text = `🎬 @${asset.refKey} 与 @char_${asset.refKey}，保留 @@${asset.refKey}。`
+    const ids = resolveIds(scope, text)
+    expect(ids).toEqual([asset.id, asset.id])
     const doc = docs.create(scope, { title: '分镜', content: text, kind: 'storyboard', author: 'person' })
     legacy.apply(id, [{ op: 'add_node', node: { nodeType: 'text', title: '文字', text } }], { author: 'person', clientId: 'test' })
-    return { asset, doc, id }
+    return { doc, id, ids, text }
   })
   provider.dispose()
   const a = { id: WorkspaceId('a'), title: '甲', path: '/default-workspace', createdAt: '1', sessionIds: [] }
@@ -115,12 +120,16 @@ it('先读旧画布再按主会话迁移，失败可重试，已加载的房间�
   expect(reopened.list({ projectId: beta.id }).map(item => item.id)).toEqual([third])
   expect(assets.list(alpha).map(item => item.name).sort()).toEqual(['小雪', '小雪 (2)'])
   expect(assets.list(beta).map(item => item.name)).toEqual(['小雪'])
-  for (const { asset, doc, id } of rows) {
+  for (const { doc, id, ids, text } of rows) {
     const scope = id === third ? beta : alpha
     const ref = docs.read(doc.id, { version: 1 }).content
     expect(docs.read(doc.id).document.scope).toEqual(scope)
-    expect(assets.resolveRef(scope, ref)?.assetId).toBe(asset.id)
-    expect(reopened.read(id).nodes[0]?.data).toMatchObject({ text: ref })
+    expect(resolveIds(scope, ref)).toEqual(ids)
+    expect(ref).toBe(id === second ? '🎬 @char_1-2 与 @char_1-2，保留 @@char_1。' : text)
+    const data = reopened.read(id).nodes[0]!.data
+    if (data.nodeType !== 'text') throw new Error('缺少旧画布的文字节点')
+    expect(data.text).toBe(ref)
+    expect(resolveIds(scope, data.text)).toEqual(ids)
   }
   const migrated = canvas.read(second)
   expect(migrated.seq).toBe(2)
