@@ -5,6 +5,7 @@ import { expect, test } from 'playwright/test'
 import { withApp } from './fixtures.ts'
 import { createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
 import { approveSpend } from './helpers/approval.ts'
+import { sendMessage } from './helpers/creation.ts'
 
 const example = join(import.meta.dirname, '../packages/agent/skills/hua-plugin/example')
 const plugin = '@local/hua-quick-shot'
@@ -44,8 +45,7 @@ function driver({ page }: App, model: ReturnType<typeof scriptedModel>) {
     async send(text: string, beforeResult?: () => Promise<void>) {
       const turn = String(++turns)
       const answer = () => model.requests.find(request => request.turn === turn && (text === 'CHECK' || request.result !== undefined))
-      await input.fill(`${text} #${turn}`)
-      await input.press('Enter')
+      await sendMessage(input, `${text} #${turn}`)
       await beforeResult?.()
       await expect.poll(answer).toBeDefined()
       return answer()!
@@ -196,16 +196,14 @@ test('回答中的官方插件推荐不显示卡片，助手建议的界面由�
     const marker = page.locator('[data-hua-quick-shot]')
     const { input, newSession } = driver(app, scriptedModel())
     await newSession()
-    await input.fill('找一下上周的方案')
-    await input.press('Enter')
+    await sendMessage(input, '找一下上周的方案')
     // 卡片在本轮结束时随耗时一起出现。hua 不提供官方插件，既没有推荐卡，也没有只含「暂不需要」的兜底卡。
     await expect(page.getByText(/^Completed in/)).toBeVisible()
     await expect(page.getByText('可以搜索旧会话。', { exact: true })).toBeVisible()
     await page.screenshot({ path: test.info().outputPath('official-hidden.png') })
     await expect(page.locator('[data-action-card]')).toHaveCount(0, { timeout: 1_000 })
     await expect(page.getByText('查找上周讨论的方案')).toHaveCount(0)
-    await input.fill('帮我做一个拍摄清单')
-    await input.press('Enter')
+    await sendMessage(input, '帮我做一个拍摄清单')
     await expect(card).toContainText('拍摄清单')
     await expect(marker).toHaveCount(0)
     await card.getByRole('button', { name: 'Create', exact: true }).click()

@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { loadSampleShotMp4, SAMPLE_SHOT_MP4_PATH } from '../fixtures/three-shot-media.ts'
-import { expect, test, type Page } from 'playwright/test'
+import { expect, test, type Locator, type Page } from 'playwright/test'
 
 /**
  * 等默认工作区的空白会话出现在侧栏后再打开，并等待回放模型和访问模式就绪。
@@ -40,6 +40,18 @@ export async function sendOrdinaryMessage(page: Page, prompt: string, via: 'clic
   else await send.click()
   await expect(input).toBeEmpty()
   await expect(conversation.locator('[data-message-bubble]').last()).toHaveText(prompt)
+}
+
+/**
+ * 刷新模型时仍可编辑草稿。等发送按钮可用再提交，确认对应的用户消息只出现一次。
+ * @param input - 当前对话的输入框。
+ * @param text - 本次对话中唯一的纯文字消息。
+ */
+export async function sendMessage(input: Locator, text: string) {
+  const page = input.page()
+  await input.fill(text)
+  await page.getByRole('button', { name: /^(Send message|发送消息)$/u }).click()
+  await expect(page.locator('[data-message-bubble]').filter({ hasText: text })).toHaveCount(1)
 }
 
 /** @param page - 新建用户目录后打开的主窗口。 */

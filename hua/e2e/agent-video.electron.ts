@@ -4,7 +4,7 @@ import { existsSync, globSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { expect, test } from 'playwright/test'
-import { captureThemes, cutShots, dropVideo, expectShotSequence, openFirstSession, sendOrdinaryMessage, useChinese } from './helpers/creation.ts'
+import { captureThemes, cutShots, dropVideo, expectShotSequence, openFirstSession, sendMessage, sendOrdinaryMessage, useChinese } from './helpers/creation.ts'
 import { expectDecoded, seekToMiddle } from './helpers/media.ts'
 import { withApp } from './fixtures.ts'
 import { collectInvocations, createScriptedLlmServer, resolveGenerationOutcome, type ScriptedLlmReply, type ScriptedToolCall } from './fixtures/three-shot-llm.ts'
@@ -256,7 +256,7 @@ test('新建独立画布，导入两段视频，成片后重启并另存为', as
     await expect(preview).toHaveJSProperty('videoWidth', 1920, { timeout: 60000 })
     const resumed = await app.restart()
     await app.resizeWindow(1440, 900)
-    await resumed.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '资产' }).click()
+    await resumed.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '资产', exact: true }).click()
     const library = resumed.getByTestId('hua-library')
     await library.getByRole('button', { name: '成片', exact: true }).click()
     const finalCut = library.getByTestId('hua-library-movie')
@@ -591,7 +591,8 @@ test('普通对话连续生图，重启后从结果回到画布，助手接着�
     await action('修改').click()
     await expect(composer()).toContainText('图片 1')
     await page.keyboard.insertText(edit)
-    await page.keyboard.press('Enter')
+    await page.getByRole('button', { name: '发送消息', exact: true }).click()
+    await expect(page.locator('[data-message-bubble]').last()).toContainText(edit)
     await generated(2)
     await action('重新生成').click()
     await generated(3)
@@ -605,8 +606,7 @@ test('普通对话连续生图，重启后从结果回到画布，助手接着�
     const prompt = resumed.getByRole('textbox', { name: '提示词', exact: true })
     await expect(prompt).toHaveValue('雾港等船的黑猫')
     await prompt.fill(manual)
-    await composer().fill(follow)
-    await composer().press('Enter')
+    await sendMessage(composer(), follow)
     await expect(resumed.getByText('已加灯。', { exact: true })).toBeVisible()
     expect(read).toContain(manual)
     await expect(prompt).toHaveValue(final)
