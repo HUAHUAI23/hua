@@ -593,13 +593,64 @@
   color: var(--dsw-alias-label-secondary);
 }
 
-.materialGroup {
-  border-top: 0.5px solid var(--dsw-alias-border-l3);
-  margin-top: 12px;
+.episodeList {
+  display: grid;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.episodeRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(65%);
+  gap: 12px;
+  align-items: center;
+  padding-block: 12px;
   overflow-wrap: anywhere;
 }
 
-.materialGroup > div { padding: 8px 12px; }
+.episodeRow:first-child { padding-top: 0; }
+.episodeRow:last-child { padding-bottom: 0; }
+.episodeRow + .episodeRow { border-top: 0.5px solid var(--dsw-alias-border-l3); }
+
+.episodeName, .episodeActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.episodeName strong { font-weight: 600; }
+.episodeName span, .episodeActions span { font-size: 13px; color: var(--dsw-alias-label-secondary); }
+.episodeName span, .episodeActions [data-status='episodeInProgress'] { color: var(--dsw-alias-state-business-primary); }
+.episodeActions [data-status='stepDone'] { color: var(--dsw-alias-state-success-primary); }
+.episodeActions { justify-content: flex-end; }
+
+.episodeActions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 36px;
+  min-width: 120px;
+  max-width: 100%;
+  padding: 6px 12px;
+  background: var(--dsw-alias-bg-base);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.episodeActions span { flex: none; }
+.episodeActions button:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); }
+@media (hover: hover) {
+  .episodeActions button:hover { background: var(--dsw-alias-interactive-bg-hover); }
+}
+
+.materialGroup { overflow-wrap: anywhere; }
+.materialGroup > div + div { margin-top: 16px; }
 .materialGroup p { margin: 4px 0; white-space: pre-wrap; }
 
 .materials {

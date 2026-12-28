@@ -8,10 +8,10 @@ import { useQuery } from '@tanstack/react-query'
 import { Button, Dialog, Field, Notice, TextArea, TextInput, ToolbarButton } from '@hua/ui-kit/client'
 import { MAX_CREATIVE_NOTES_LENGTH } from '@hua/playbooks/types'
 import { StepPreview } from './StepPreview.tsx'
-import type { Position, ScriptChange, ScriptView, WorkMaterial } from '@hua/playbooks/types'
+import type { EpisodeSpec, Position, ScriptChange, ScriptView, StageDefinition, StageProgress, WorkMaterial } from '@hua/playbooks/types'
 import { mapPlaybookErrorKey, MAX_SCRIPT_TITLE_LENGTH } from './domain.ts'
 import { episodeLabel, formatMessage, type TranslateFn } from './locales.ts'
-import type { PlaybooksActions } from './queries.ts'
+import { playbooksKeys, type PlaybooksActions } from './queries.ts'
 import { useHandler } from './useHandler.ts'
 import styles from './workspace.module.css'
 
@@ -63,7 +63,10 @@ export function MaterialEntries(props: Omit<MaterialsProps, 'onClose'>) {
   const { view, actions, navigate, t } = props
   const [panel, setPanel] = useState<keyof typeof entries>()
   const onClose = useHandler(() => { setPanel(undefined) })
-  const episodic = view.method.stages.filter(stage => stage.episodic)
+  const episodic = view.method.stages.flatMap(stage => {
+    const step = stage.episodic && stage.steps.findLast(item => item.scope === 'episode')
+    return step ? [{ stage, stepId: step.id }] : []
+  })
   const assets = useQuery({
     queryKey: ['hua', 'playbooks', 'materials', view.scope],
     refetchInterval: 10_000,
@@ -90,31 +93,92 @@ export function MaterialEntries(props: Omit<MaterialsProps, 'onClose'>) {
     {panel === 'creativeNotes' ? <CreativeNotesDialog key={view.id} {...props} onClose={onClose} />
       : panel === 'materials' ? <MaterialsDialog {...props} onClose={onClose} /> : panel ? (
       <Dialog title={t(panel)} onClose={onClose} t={t}>
-        <div className={styles.materialGroup}>
-          {panel === 'episodeStructure' ? view.episodes.map(item => <div key={item.episode}>
-            <strong>{episodeLabel(t, item)}</strong>
-            <div className={styles.toolbar}>
-              {episodic.map(stage => {
-                const step = stage.steps.findLast(entry => entry.scope === 'episode')
-                if (!step) return null
-                const stageLocked = view.stages.find(progress => progress.stageId === stage.id)?.locked
-                return <button key={stage.id} type="button" className={styles.tab} disabled={stageLocked} onClick={() => {
-                  navigate({ stageId: stage.id, stepId: step.id, episode: item.episode })
-                  onClose()
-                }}>{stage.title}</button>
-              })}
-            </div>
-          </div>) : (panel === 'characterStage' ? people : settings).map(item => (
+        {panel === 'episodeStructure' ? (
+          <ol className={styles.episodeList}>
+            {view.episodes.map(item => <EpisodeRow key={item.episode} item={item} stages={episodic}
+              {...{ view, actions, navigate, t, onClose }} />)}
+          </ol>
+        ) : <div className={styles.materialGroup}>
+          {(panel === 'characterStage' ? people : settings).map(item => (
             <div key={item.refKey}>
               <strong>{item.name}</strong>
               {item.type !== 'character' && <small> · {t(item.type === 'scene' ? 'storyScene' : 'storyProp')}</small>}
               {item.description && <p>{item.description}</p>}
             </div>
           ))}
-        </div>
+        </div>}
       </Dialog>
     ) : null}
   </>
+}
+
+type EpisodeStage = { stage: StageDefinition; stepId: Position['stepId'] }
+
+function stageLabel(title: string, t: TranslateFn) {
+  if (title === '分集细纲' || title === 'Episode outlines') return t('episodeOutline')
+  if (title === '分集正文' || title === 'Episode scripts') return t('episodeScript')
+  return title
+}
+
+function episodeState(progress: StageProgress, episode: number): 'stepDone' | 'stepReady' | 'episodeInProgress' | undefined {
+  if (progress.completed === progress.total) return 'stepDone'
+  if (progress.locked) return 'stepReady'
+  const steps = progress.steps.filter(step => step.position.episode === episode)
+  if (!steps.length) return undefined
+  if (steps.every(step => step.state === 'done')) return 'stepDone'
+  return steps.some(step => step.state !== 'waiting' && step.state !== 'ready') ? 'episodeInProgress' : 'stepReady'
+}
+
+function EpisodeRow({ item, stages, view, actions, navigate, t, onClose }: Pick<MaterialsProps, 'view' | 'actions' | 'navigate' | 't' | 'onClose'> & {
+  item: EpisodeSpec
+  stages: readonly EpisodeStage[]
+}) {
+  const { episode } = item
+  const current = view.focus.episode === episode
+  const row = useRef<HTMLLIElement>(null)
+  const [visible, setVisible] = useState(typeof IntersectionObserver === 'undefined')
+  useEffect(() => {
+    if (!row.current || visible) return
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) setVisible(true)
+    })
+    observer.observe(row.current)
+    return () => { observer.disconnect() }
+  }, [visible])
+
+  // 一次按集读取即可取得该集所有阶段的步骤。只缓存进度，避免每行保留一份完整方法。
+  const targets = stages.map(({ stage, stepId }) => {
+    const position = { stageId: stage.id, stepId, episode }
+    const progress = view.stages.find(entry => entry.stageId === stage.id)
+    const active = view.activeRun?.position
+    const state: ReturnType<typeof episodeState> = active?.episode === episode && active.stageId === stage.id
+      ? 'episodeInProgress' : progress && episodeState(progress, episode)
+    return { position, state, label: stageLabel(stage.title, t) }
+  })
+  const missing = targets.find(target => !target.state)?.position
+  const query = useQuery({
+    queryKey: [...playbooksKeys.script(view.id, 'episodeProgress'), view.revision, episode],
+    enabled: visible && !!missing,
+    queryFn: async () => (await actions.readScript(view.id, missing)).stages,
+  })
+  const name = episodeLabel(t, item)
+  return <li className={styles.episodeRow} aria-current={current ? 'true' : undefined} ref={row}>
+    <div className={styles.episodeName}>
+      <strong>{name}</strong>
+      {current && <span>{t('episodeCurrent')}</span>}
+    </div>
+    <div className={styles.episodeActions}>
+      {targets.map(({ position, label, state }) => {
+        const progress = query.data?.find(entry => entry.stageId === position.stageId)
+        const status = state ?? (progress && episodeState(progress, episode))
+        const text = t(status ?? (query.isError ? 'detailError' : 'detailLoading'))
+        return <button type="button" key={position.stageId} aria-label={`${name} · ${label} · ${text}`}
+          onClick={() => { navigate(position); onClose() }}>
+          {label}<span data-status={status}>{text}</span>
+        </button>
+      })}
+    </div>
+  </li>
 }
 
 function MaterialsDialog({ view, actions, locked, reload, onOpenSource, onOpenMethod, onClose, t }: MaterialsProps) {

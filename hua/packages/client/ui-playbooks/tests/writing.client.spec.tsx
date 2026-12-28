@@ -933,6 +933,36 @@ describe('位置与资料', () => {
     expect(await screen.findByTestId(`playbook-script-card-${work.id}`)).toBeTruthy()
   })
 
+  it('分集结构允许查看缺少前置稿的分集，切换时不启动写作', async () => {
+    const { open, actions } = setup({ method: FOLLOWING_METHOD })
+    const run = vi.spyOn(actions, 'run')
+    await open()
+    fireEvent.click(button(zh.episodeStructure))
+    const dialog = await screen.findByRole('dialog', { name: zh.episodeStructure })
+    fireEvent.click(within(dialog).getByRole('button', { name: /标题 2 · 细纲 · 未开始/ }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await waitFor(() => { expect(screen.getByTestId('writing-episode').dataset.value).toBe('2') })
+    fireEvent.click(button(zh.episodeStructure))
+    const rows = within(await screen.findByRole('dialog')).getAllByRole('listitem')
+    expect(rows[1]?.getAttribute('aria-current')).toBe('true')
+    expect(rows[0]?.hasAttribute('aria-current')).toBe(false)
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it('分集结构按集区分已采纳、待确认和未开始，并沿用自定义阶段名', async () => {
+    const { open, adopt, settle, work, playbooks } = setup({ method: SAMPLE_METHOD_DEF, episodes: 3 })
+    await adopt(at.episode(1))
+    await open()
+    fireEvent.click(primary())
+    await waitFor(() => { expect(playbooks.read(work.id).activeRun).toBeTruthy() })
+    await settle(work.id)
+    fireEvent.click(button(zh.episodeStructure))
+    const dialog = within(await screen.findByRole('dialog', { name: zh.episodeStructure }))
+    expect(await dialog.findByRole('button', { name: /标题 1 · Episode Drafting · 已完成/ })).toBeTruthy()
+    expect(await dialog.findByRole('button', { name: /标题 2 · Episode Drafting · 进行中/ })).toBeTruthy()
+    expect(await dialog.findByRole('button', { name: /标题 3 · Episode Drafting · 未开始/ })).toBeTruthy()
+  })
+
   it('旧版方法按作品分集和故事资产展示资料，沿用原有写作记录', async () => {
     const { open, actions, adopt, work, playbooks, scope } = setup()
     await adopt(at.outline)
