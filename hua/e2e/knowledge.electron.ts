@@ -1,9 +1,9 @@
 /** 真实桌面工作区、文件工具和 @ 文件引用共用同一份资料。 */
 import { existsSync } from 'node:fs'
-import { readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test } from 'playwright/test'
+import { expect, test, type Page } from 'playwright/test'
 import { withApp } from './fixtures.ts'
 import { createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
 
@@ -81,5 +81,132 @@ test('启动时把旧资料迁入已登记的默认工作区', async () => {
     } finally {
       migrated.close()
     }
+  })
+})
+
+type Resize = (width: number, height: number) => Promise<unknown>
+
+async function shots(page: Page, resize: Resize, name: string) {
+  await page.mouse.move(0, 0)
+  for (const [width, height, colorScheme] of [[1440, 900, 'light'], [1440, 900, 'dark'], [1024, 700, 'light']] as const) {
+    await resize(width, height)
+    await page.emulateMedia({ colorScheme })
+    await expect.poll(() => page.evaluate(() => getComputedStyle(document.body).colorScheme + String(innerWidth))).toContain(String(width))
+    await page.screenshot({ path: test.info().outputPath(`${name}-${String(width)}-${colorScheme}.png`), animations: 'disabled' })
+  }
+  await page.emulateMedia({ colorScheme: 'light' })
+}
+
+test('知识库页面直接编辑工作区文件，外部改动自动更新，冲突由用户选择', async () => {
+  test.setTimeout(180_000)
+  await withApp(async app => {
+    const root = join(app.home, 'Documents', 'deepseek-harness', 'default-workspace', '知识库')
+    const at = (path: string) => join(root, path)
+    const read = (path: string) => readFile(at(path), 'utf8')
+    const page = () => app.page.getByTestId('hua-knowledge')
+    const button = (name: RegExp) => page().getByRole('button', { name })
+    const dialog = (name: RegExp) => app.page.getByRole('dialog', { name })
+    const item = (name: RegExp) => app.page.getByRole('menuitem', { name })
+    const open = () => app.page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ }).getByRole('button', { name: /^(Knowledge|知识库)$/ }).click()
+    const body = () => page().getByRole('textbox', { name: /(^Content of|的正文$)/ })
+    await app.openCanvas()
+    await open()
+    await expect(app.page.getByTestId('knowledge-empty')).toBeVisible()
+    expect(existsSync(root)).toBe(false)
+    await shots(app.page, app.resizeWindow, 'knowledge-empty')
+
+    await button(/^(Paste text|粘贴文字)$/).click()
+    const paste = dialog(/^(Paste text|粘贴文字)$/)
+    await paste.getByLabel(/^(Name|名称)$/).fill('灯塔')
+    await paste.getByLabel(/^(Text|正文)$/).fill('港口的灯塔建于 1908 年。\n\n夜里每 12 秒闪一次，起雾时鸣笛。\n守塔人姓林，只在换班时下山。')
+    await paste.getByRole('button', { name: /^(Create|创建)$/ }).click()
+    await expect(body()).toHaveValue(/^港口的灯塔/)
+    expect(await read('灯塔.md')).toContain('守塔人姓林')
+
+    // 其他程序新建的文件夹和资料自动出现。
+    await mkdir(at('人物'), { recursive: true })
+    await writeFile(at('人物/林守一.md'), '# 林守一\r\n\r\n四十七岁，守塔二十年。\r\n')
+    await writeFile(at('世界观.txt'), '近海小镇，常年有雾。')
+    await expect(button(/^林守一$/)).toBeVisible()
+    await shots(app.page, app.resizeWindow, 'knowledge-content')
+
+    await button(/^林守一$/).click()
+    await body().press('Control+End')
+    await body().pressSequentially('他怕海。')
+    await expect.poll(() => read('人物/林守一.md')).toBe('# 林守一\r\n\r\n四十七岁，守塔二十年。\r\n他怕海。')
+
+    await writeFile(at('人物/林守一.md'), '外部编辑器改写')
+    await expect(body()).toHaveValue('外部编辑器改写')
+    // 先断开写入窗口：本地输入后立刻由外部改写，自动保存不得覆盖。
+    await body().fill('页面里的修改')
+    await writeFile(at('人物/林守一.md'), '外部再次改写')
+    await button(/^(Choose a version|选择版本)$/).click()
+    const conflict = dialog(/^(Both versions changed|两边都有修改)$/)
+    await expect(conflict).toContainText('页面里的修改')
+    await expect(conflict).toContainText('外部再次改写')
+    expect(await read('人物/林守一.md')).toBe('外部再次改写')
+    await shots(app.page, app.resizeWindow, 'knowledge-conflict')
+    await conflict.getByRole('button', { name: /^(Keep both|两份都保留)$/ }).click()
+    await expect(body()).toHaveValue('外部再次改写')
+    await expect(button(/^林守一(（我的修改）| \(my edits\))$/)).toBeVisible()
+
+    const chooser = app.page.waitForEvent('filechooser')
+    await button(/^(New|新建)$/).click()
+    await item(/^(Import files|导入文件)$/).click()
+    await (await chooser).setFiles([
+      { name: '小说.txt', mimeType: 'text/plain', buffer: Buffer.from([0xb5, 0xc6, 0xcb, 0xfe]) },
+      { name: '图.png', mimeType: 'image/png', buffer: Buffer.from([0x89, 0x50, 0, 0]) },
+    ])
+    await expect(page().getByRole('status').filter({ hasText: '图.png' })).toBeVisible()
+    expect(await read('人物/小说.txt')).toBe('灯塔')
+
+    const more = (name: string) => button(new RegExp(`^(More actions for ${name}|${name} 的更多操作)$`)).first()
+    await more('人物').click()
+    await item(/^(Rename|重命名)$/).click()
+    const renaming = dialog(/^(Rename|重命名)$/)
+    await renaming.getByLabel(/^(Name|名称)$/).fill('角色')
+    await renaming.getByRole('button', { name: /^(Save|保存)$/ }).click()
+    await expect(renaming).toBeHidden()
+    await expect(body()).toHaveValue('灯塔')
+    expect(existsSync(at('角色/林守一.md'))).toBe(true)
+
+    await more('角色').click()
+    await item(/^(Delete|删除)$/).click()
+    await expect(button(/^角色$/)).toHaveCount(0)
+    expect(existsSync(at('角色'))).toBe(false)
+    await button(/^(Undo|撤销)$/).click()
+    await expect(button(/^林守一$/)).toBeVisible()
+    expect(await read('角色/林守一.md')).toBe('外部再次改写')
+
+    await page().getByRole('searchbox').fill('1908')
+    await expect(page().getByText(/建于 1908 年/)).toBeVisible()
+    await page().getByRole('searchbox').fill('')
+
+    // 离开页面前保存刚输入的内容。
+    await button(/^灯塔$/).click()
+    await body().fill('离开前的修改')
+    await app.reopenCanvas()
+    expect(await read('灯塔.md')).toBe('离开前的修改')
+    await rename(at('灯塔.md'), at('雾笛.md'))
+    await rm(at('世界观.txt'))
+    // 整个文件夹连同隐藏文件，重启后仍能从「最近删除」恢复。
+    await open()
+    await writeFile(at('角色/.配置'), '隐藏')
+    await more('角色').click()
+    await item(/^(Delete|删除)$/).click()
+    await expect(button(/^角色$/)).toHaveCount(0)
+    await app.restart()
+    await open()
+    await button(/^(Recently deleted|最近删除)$/).click()
+    const deleted = dialog(/^(Recently deleted|最近删除)$/)
+    await deleted.getByRole('button', { name: /^(Restore|恢复) 角色$/ }).click()
+    await expect(deleted.getByRole('listitem')).toHaveCount(0)
+    await app.page.keyboard.press('Escape')
+    await expect(button(/^角色$/)).toBeVisible()
+    expect(await read('角色/.配置')).toBe('隐藏')
+    expect(await read('角色/林守一.md')).toBe('外部再次改写')
+    await button(/^雾笛$/).click()
+    await expect(body()).toHaveValue('离开前的修改')
+    await expect(button(/^世界观$/)).toHaveCount(0)
   })
 })

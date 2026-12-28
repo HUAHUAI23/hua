@@ -1,20 +1,25 @@
-/** Host 负责列出资料和导出旧集合。读取与修改正文沿用底座文件工具。 */
+/** Host 负责列出资料、为知识库页面读写文件和导出旧集合。助手读写正文沿用底座文件工具。 */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-workspace-controller'
 import Schema from '@deepseek-ai/schemastery'
 import type {} from '@hua/db'
 import { listFiles, type Catalog } from './catalog.ts'
+import { KnowledgeFilesController } from './files.ts'
 import { exportLegacy } from './legacy.ts'
 import { migrations } from './migrations.ts'
 
 export type { Catalog } from './catalog.ts'
-export type { CollectionId, EntryId } from './types.ts'
+export { KnowledgeFilesController } from './files.ts'
+export type * from './types.ts'
 
 export const name = 'hua-knowledge'
 export const inject = ['huaDb']
 export const Config = Schema.object({
   maxFiles: Schema.natural().min(1).max(512).default(100),
   maxScanEntries: Schema.natural().min(1).default(10_000),
+  /** 页面可打开、保存和按正文搜索的单个文件字节上限。 */
+  maxFileBytes: Schema.natural().min(1).default(4 * 1024 * 1024),
+  maxSearchResults: Schema.natural().min(1).default(200),
 })
 export type Config = ReturnType<typeof Config>
 
@@ -24,6 +29,7 @@ declare module '@deepseek-ai/cordis' {
       /** 仅列出当前本地工作区的资料。 */
       catalog(workspace: string, signal: AbortSignal): Promise<Catalog>
     }
+    knowledgeFiles: KnowledgeFilesController
   }
 }
 
@@ -44,6 +50,7 @@ export function apply(ctx: Context, config: Config): void {
       }
     },
   })
+  ctx.plugin(KnowledgeFilesController, config)
   if (!ctx.huaDb.read(db => db.get('SELECT 1 FROM knowledge_collections LIMIT 1'))) return
   ctx.inject(['workspaceController'], async scope => {
     const controller = new AbortController()

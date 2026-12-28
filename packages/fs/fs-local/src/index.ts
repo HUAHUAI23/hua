@@ -215,6 +215,10 @@ export class LocalFileSystem extends FileSystem {
     }
     return this.withLocks([source.targetKey, destination.targetKey], () => this.files.moveFile(source, destination, options, signal))
   }
+
+  override exclusive<T>(targets: readonly FsTarget[], operation: () => Promise<T>): Promise<T> {
+    return this.withLocks(targets.map(target => target.targetKey), operation)
+  }
 }
 
 export default LocalFileSystem

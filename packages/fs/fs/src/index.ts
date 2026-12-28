@@ -417,6 +417,19 @@ export abstract class FileSystem extends Service {
     signal?: AbortSignal,
     sandboxPolicy?: SandboxExecutionPolicy,
   ): Promise<FsMoveOutcome>
+
+  /**
+   * Run a caller-owned change to these targets while no mutation of this provider touches them, for a publication that
+   * the guarded operations cannot express. Backends without per-target locks keep this default rejection.
+   * @param targets - every target the change reads, replaces or removes.
+   * @param operation - the change; it must not mutate the same targets through this provider, which would wait for itself.
+   * @returns the operation's result.
+   */
+  exclusive<T>(targets: readonly FsTarget[], operation: () => Promise<T>): Promise<T> {
+    void targets
+    void operation
+    return Promise.reject(new FsError('This filesystem provider cannot lock targets.', 'FS_IO_ERROR'))
+  }
 }
 
 export default FileSystem

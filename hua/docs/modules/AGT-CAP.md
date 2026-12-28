@@ -4,7 +4,7 @@
 
 ## 1. 盘点口径
 
-在 `hua/packages/client/*/src` 中按 `ctx.remote.服务.方法` 去重，含别名、订阅和索引调用。每个方法登记为已有工具、缺工具、本人操作或纯显示状态。按同一用户目标判断覆盖，部分可做的按缺口登记。一个方法可以承载多个能力，一个能力也可能对应多个界面入口。挂载描述符的 `$mount`、管理流的 `$stream` 不调用业务方法，流内的 Host 调用仍登记。HTTP、底座自带工具和客户端本地事件不计入分母。
+在 `hua/packages/client/*/src` 中按 `ctx.remote.服务.方法` 去重，含别名、订阅和索引调用。每个方法登记为已有工具、底座工具、缺工具、本人操作或纯显示状态。底座工具指助手用底座自带的文件或终端工具就能完成同一操作。按同一用户目标判断覆盖，部分可做的按缺口登记。一个方法可以承载多个能力，一个能力也可能对应多个界面入口。挂载描述符的 `$mount`、管理流的 `$stream` 不调用业务方法，流内的 Host 调用仍登记。HTTP、底座自带工具和客户端本地事件不计入分母。
 
 - 文档可枚举历史、读指定版本、检查上游变化并按当前版本号恢复。资产可查保留引用、管理状态、修改图片说明和切换主图。准备节点不提交生成。
 - [画布工具](../../packages/agent/tool-canvas/README.md)已能断线、解组和切换历史输出。流程可运行单节点、整组、组内子集或从起点到可选下游终点。助手可查找、新建和选取画布，会话选择与页面导航互相独立。
@@ -102,6 +102,16 @@
 | `assetActions.removeMedia` | 本人操作 | — | 全局移除涉及所有工作区的上传引用，按 ui-refresh §5 限本人确认，助手只有当前工作区权限。 |
 | `assetActions.saveVariant` | 已有工具 | `create_variant`、`update_variant` | A2 · 独立新增状态、改状态标题，返回状态引用 |
 | `assetActions.openImageNode` | 已有工具 | `prepare_asset_node` | A3 · 取或建预填节点，返回节点 ID，不触发 #817 的付费生成 |
+| `knowledgeFiles.list` | 底座工具 | `glob` | 列出文件夹和资料，助手每次请求还会收到知识库清单 |
+| `knowledgeFiles.read` | 底座工具 | `read` | 读取同一文件 |
+| `knowledgeFiles.search` | 底座工具 | `glob`、`grep` | 按名称和正文搜索 |
+| `knowledgeFiles.watch` | 纯显示状态 | — | 文件变化通知 |
+| `knowledgeFiles.write` | 底座工具 | `write`、`edit` | 修改同一文件，与页面使用同一把写锁，双方都检查版本 |
+| `knowledgeFiles.create` | 底座工具 | `write`、`bash` | 新建资料用 `write`，新建文件夹用 `bash` |
+| `knowledgeFiles.move` | 底座工具 | `bash` | 对同一文件夹重命名与移动 |
+| `knowledgeFiles.trash` | 底座工具 | `bash` | 移到 `知识库/.trash/<毫秒时间>-<层数>-<随机后缀>/<原路径>`，格式见[知识库说明](../../packages/agent/knowledge/README.md) |
+| `knowledgeFiles.listDeleted` | 底座工具 | `bash` | 列出 `知识库/.trash` |
+| `knowledgeFiles.restore` | 底座工具 | `bash` | 从 `知识库/.trash` 移回 |
 | `freeChat.getBinding` | 已有工具 | `read_chat_binding` | 会话当前预设 |
 | `freeChat.setPreset` | 已有工具 | `select_preset` | 选择或清除对话预设，返回绑定 |
 | `promptPresets.list` | 已有工具 | `list_presets` | 对话预设目录与内容 |
@@ -417,7 +427,7 @@
 
 ## 6. 增量检查
 
-在仓库根目录加载本槽位的工程师环境后运行 `pnpm exec tsx hua/scripts/verify-agent-capabilities.ts`。PR 的 Hua verification scripts 步骤自动运行。界面首次引用一个 Host 方法时，同一 PR 在第 2 节写入现有工具或具体例外理由。补齐缺口时改为已有工具，移除入口时删行。缺工具按方法名与基线取子集，不能用消掉一个缺口换取另一个。工具名变更要同步两张表。
+在仓库根目录加载本槽位的工程师环境后运行 `pnpm exec tsx hua/scripts/verify-agent-capabilities.ts`。PR 的 Hua verification scripts 步骤自动运行。界面首次引用一个 Host 方法时，同一 PR 在第 2 节写入现有工具、底座工具或具体例外理由。底座工具按 `packages/*/tool-*/src` 中的工具名核对。补齐缺口时改为已有工具，移除入口时删行。缺工具按方法名与基线取子集，不能用消掉一个缺口换取另一个。工具名变更要同步两张表。
 
 PR 对比合并提交的第一父提交，本地对比与 `origin/main` 的共同祖先。首次引入清单时以当前提交初始化。按字符串字面量、局部别名和有限字符串联合解析方法，无法解析的动态调用会报错。工具识别覆盖带 `hua` 字段的字面量命名定义与工作台的 `instant` 注册。新增注册方式要同时扩展扫描与测试。运行 `pnpm exec tsx hua/scripts/verify-agent-capabilities.test.ts` 可复现漏登、无效例外和缺口回增等检查。
 
