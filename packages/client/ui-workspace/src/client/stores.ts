@@ -26,6 +26,8 @@ type WorkspaceViewState = {
   groupExpansion: Record<string, boolean>
   /** Saved manual order per Workspace group plus the browser-local flat-list account. */
   sessionOrderByAccount: Record<string, string[]>
+  /** Child to source for branches created here, including before the Workspace list loads. */
+  forkSources?: Record<SessionId, SessionId>
   /** Archived-row visibility; omitted in pre-filter v5 snapshots and read as 'default'. */
   archivedFilter?: ArchivedFilter
 }
@@ -65,6 +67,7 @@ type WorkspaceViewActions = {
     accountKeys: readonly string[],
     source: SessionOrderSource,
   ) => void
+  rememberFork: (draft: WorkspaceViewState, childId: SessionId, sourceId: SessionId) => void
   placeForkOrder: (
     draft: WorkspaceViewState,
     childId: string,
@@ -131,6 +134,10 @@ export function createWorkspaceViewStore(initialGroup: SessionGroupBy = 'workspa
           const order = reconcileManualOrder(members, d.sessionOrderByAccount[key], source.summaries, source.rowState)
           return [key, selected.has(key) ? [sessionId, ...order.filter(id => id !== sessionId)] : order]
         }))
+      },
+      rememberFork: (d, childId, sourceId) => {
+        d.forkSources ??= {}
+        d.forkSources[childId] = sourceId
       },
       placeForkOrder: (d, childId, sourceId, accountKeys, source) => {
         if (d.orderBy !== 'manual') return

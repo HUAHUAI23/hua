@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { ReactFlow, type NodeProps } from '@xyflow/react'
 import { isSettledGenTaskStatus, ModelKeySchema, type NodeData } from '@hua/contracts'
 import { newGenTaskId, type CanvasId, type MediaObjectId, type NodeId } from '@hua/ids'
+import { CloseButton } from '@hua/ui-kit/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { MediaViewerItem, MediaViewerOpenRequest } from '@hua/ui-media/client'
 import { PreviewHost, type Images, type NodeActions, type PreviewNode } from './preview-host.ts'
@@ -70,6 +71,7 @@ function Inspector({
   const opener = useRef<HTMLButtonElement>(null)
   const viewer = useRef<HTMLDialogElement>(null)
   const viewerClose = useRef<HTMLButtonElement>(null)
+  const dismiss = useCallback(() => { setView(false) }, [])
   useEffect(() => () => { abort.current?.abort() }, [])
   useEffect(() => {
     if (!view) return
@@ -140,9 +142,7 @@ function Inspector({
     {view && media && <dialog ref={viewer} className={css.viewer} aria-modal="true" aria-label={value.title}
       onCancel={event => { event.preventDefault(); setView(false) }} onKeyDown={handleViewerKeyDown}
       onClick={event => { if (event.target === event.currentTarget) setView(false) }}>
-      <button ref={viewerClose} className={css.viewerClose} type="button" aria-label={t('close')} onClick={() => { setView(false) }}>
-        {t('close')}
-      </button>
+      <CloseButton ref={viewerClose} className={css.viewerClose} label={t('close')} onClick={dismiss} />
       <img src={media.fullUrl} alt={value.title} />
     </dialog>}
     {value.nodeType === 'text' && <label>{t('body')}<textarea value={value.text} onChange={e => { save({ ...value, text: e.target.value }) }} /></label>}
@@ -262,7 +262,7 @@ export function Preview({
   const current = nodes.find(n => n.id === selected)
   if (!host) return <section className={css.preview}><header>
     {unavailable ? <p role="alert">{t('noModel')}</p> : <p role="status">{t('loading')}</p>}
-    <button onClick={close}>{t('close')}</button>
+    <CloseButton label={t('close')} onClick={close} />
   </header></section>
   return <section className={css.preview}>
     <header><strong>{t('temporary')}</strong>
@@ -272,7 +272,7 @@ export function Preview({
       <button onClick={() => { select(host.add('local_upload', t('upload'))) }}>{t('upload')}</button>
       </>}
       {unavailable && <p role="alert">{t('noModel')}</p>}
-      <button onClick={close}>{t('close')}</button>
+      <CloseButton label={t('close')} onClick={close} />
     </header>
     <div className={css.stage}><ReactFlow<PreviewNode> nodes={nodes.map(n => ({ ...n, selected: n.id === selected }))} nodeTypes={types}
       onNodeClick={choose} nodesDraggable={false} nodesConnectable={false} deleteKeyCode={null} /></div>

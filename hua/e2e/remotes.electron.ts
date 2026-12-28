@@ -5,6 +5,7 @@ import { expect, test, type Page } from 'playwright/test'
 import { withApp } from './fixtures.ts'
 import { createScriptedLlmServer, type ScriptedLlmReply, type ScriptedMessageBlock } from './fixtures/three-shot-llm.ts'
 import { MOCK_PNG_BASE64 } from './fixtures/three-shot-media.ts'
+import { fillSceneAssetDialog } from './helpers/assets.ts'
 
 async function screenshots(page: Page, name: string) {
   for (const colorScheme of ['light', 'dark'] as const) {
@@ -37,9 +38,7 @@ test('生成节点的参考图可从故事资产中选取', async () => {
     const upload = page.locator('.react-flow__node-local_upload')
     await upload.click({ button: 'right' })
     await page.locator('[data-action="save-asset"]').click()
-    const form = page.getByRole('dialog', { name: /Save to story assets|保存到故事资产/ })
-    await form.locator('input').fill('灯塔')
-    await form.locator('select').selectOption('scene')
+    const form = await fillSceneAssetDialog(page, '灯塔')
     await form.locator('[type="submit"]').click()
     await expect(form).toHaveCount(0)
     await upload.click({ button: 'right' })

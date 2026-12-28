@@ -4,7 +4,7 @@ import {
   IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular, IconChevronUpOutlineRegular, IconCopyOutlineRegular,
   IconLayersOutlineRegular, IconLinkOutlineRegular, IconPlusOutlineRegular, IconTrashOutlineRegular, Modal,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { Field, Select } from '@hua/ui-kit/client'
+import { Button, CloseButton, Field, Select } from '@hua/ui-kit/client'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { DocumentScope } from '@hua/documents/types'
 import { BUILTIN_METHOD_ID, type ContextRef, type MethodDefinition, type MethodModule, type MethodSnapshot, type StageDefinition, type StepDefinition, type StepRef } from '@hua/playbooks/types'
@@ -289,6 +289,10 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
         } else focusInvalid()
       } else if (target) publish.mutate({ ...draft, delivery: { stageId: target.stageId, stepId: target.stepId } })
     }}>
+      <header className={styles.modalHeader}>
+        <h2 className={styles.modalTitle}>{t('editorTitle')}</h2>
+        <CloseButton label={t('kitClose')} onClick={cancel} disabled={publish.isPending} />
+      </header>
       <fieldset disabled={publish.isPending} className={styles.editorBody} data-checked={checked}>
         <nav className={styles.stageNav} aria-label={t('stageList')}>
           <div className={styles.methodHeading}>
@@ -353,8 +357,8 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
         <p className={styles.modalSubtitle}>{t(snapshot?.id === BUILTIN_METHOD_ID ? 'builtinHint' : 'snapshotHint')}</p>
         {checked && <span role="alert" className={styles.errorAlert}>{t(invalidModule ? 'moduleInvalid' : 'fixFields')}</span>}
         {publish.isError && <span role="alert" className={styles.errorAlert}>{t(mapPlaybookErrorKey(publish.error))}</span>}
-        <button className={styles.secondaryButton} disabled={publish.isPending} type="button" onClick={cancel}>{t('cancel')}</button>
-        <button className={styles.primaryButton} disabled={publish.isPending} type="submit">{t(publish.isPending ? 'publishing' : 'publish')}</button>
+        <Button disabled={publish.isPending} onClick={cancel}>{t('cancel')}</Button>
+        <Button variant="primary" disabled={publish.isPending} type="submit">{t(publish.isPending ? 'publishing' : 'publish')}</Button>
       </footer>
     </form>
     {creating && <CreationGuide method={draft} stage={creating === 'new' ? undefined : creating}

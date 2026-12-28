@@ -1,7 +1,7 @@
 /** 阶段与步骤共用的创建向导。在确认前不改动方法。 */
 import { useCallback, useState } from 'react'
-import { Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { Field, Select } from '@hua/ui-kit/client'
+import { useHandler } from './useHandler.ts'
+import { Button, Dialog, Field, Select } from '@hua/ui-kit/client'
 import { References } from './StepMaterials.tsx'
 import type { ContextRef, MethodDefinition, StageDefinition } from '@hua/playbooks/types'
 import { authoredStep, presets, purposes, stageStarts, timeline, withManuscript, type Purpose } from './authoring.ts'
@@ -41,19 +41,25 @@ export function CreationGuide({ method, stage, material, t, onClose, onAdd }: Pr
   const original = needsDraft ? manuscripts.find(item => item.stepId === source) : undefined
   const context = withManuscript(selection ?? timeline(stages, stage, choices), original)
   const ready = purpose && title.trim() && guidance.trim() && (!needsDraft || original)
-  return <Modal open headless title={heading} className={styles.guide ?? ''} onClose={onClose}>
-    <form className={styles.modalPanel} onSubmit={event => {
-      event.preventDefault()
-      if (configureStage) { setConfigureStage(false); return }
-      if (!purpose || !ready) return
-      const titleOfOriginal = stages.find(item => item.id === original?.stageId)?.steps.find(step => step.id === original?.stepId)?.title
-      const manuscript = original && titleOfOriginal ? { ...original, title: titleOfOriginal } : undefined
-      const step = authoredStep({ language, purpose, title, guidance, complete, episodic, manuscript, context })
-      if (!step) return
-      const target = stage ?? { ...newStage(), steps: [], title: stageTitle.trim(), instruction: goal.trim() }
-      onAdd(withSteps(target, [...target.steps, step]))
-    }}>
-      <header className={styles.modalHeader}><h2 className={styles.modalTitle}>{heading}</h2></header>
+  const back = useHandler(() => { setConfigureStage(true) })
+  const submit = useHandler(() => {
+    if (configureStage) { setConfigureStage(false); return }
+    if (!purpose || !ready) return
+    const titleOfOriginal = stages.find(item => item.id === original?.stageId)?.steps.find(step => step.id === original?.stepId)?.title
+    const manuscript = original && titleOfOriginal ? { ...original, title: titleOfOriginal } : undefined
+    const step = authoredStep({ language, purpose, title, guidance, complete, episodic, manuscript, context })
+    if (!step) return
+    const target = stage ?? { ...newStage(), steps: [], title: stageTitle.trim(), instruction: goal.trim() }
+    onAdd(withSteps(target, [...target.steps, step]))
+  })
+  return <Dialog title={heading} t={t} onClose={onClose} onSubmit={submit} footer={<>
+    {!stage && !configureStage && <Button onClick={back}>{t('backToStage')}</Button>}
+    <Button onClick={onClose}>{t('cancel')}</Button>
+    <Button type="submit" disabled={configureStage ? !stageTitle.trim() : !ready} variant="primary">
+      {t(configureStage ? 'firstStep' : stage ? 'addStep' : 'addStage')}
+    </Button>
+  </>}>
+    <div className={styles.guide}>
       <fieldset className={styles.modalForm}>
         {configureStage ? <>
           <div className={styles.choices}>{stageStarts.map(key =>
@@ -88,14 +94,6 @@ export function CreationGuide({ method, stage, material, t, onClose, onAdd }: Pr
           </>}
         </>}
       </fieldset>
-      <footer className={styles.modalFooter}>
-        {!stage && !configureStage && <button type="button" className={styles.secondaryButton}
-          onClick={() => { setConfigureStage(true) }}>{t('backToStage')}</button>}
-        <button type="button" className={styles.secondaryButton} onClick={onClose}>{t('cancel')}</button>
-        <button type="submit" disabled={configureStage ? !stageTitle.trim() : !ready} className={styles.primaryButton}>
-          {t(configureStage ? 'firstStep' : stage ? 'addStep' : 'addStage')}
-        </button>
-      </footer>
-    </form>
-  </Modal>
+    </div>
+  </Dialog>
 }

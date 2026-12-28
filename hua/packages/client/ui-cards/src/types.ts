@@ -1,3 +1,4 @@
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { GenTaskStatus } from '@hua/contracts'
 import type { DocumentId, DocumentKind, DocumentScope } from '@hua/documents'
 import type { FlowErrorCode, FlowRunId, FlowRunStatus, NodeRunStatus } from '@hua/flows'
@@ -29,6 +30,8 @@ export interface CardTaskMedia {
 
 /** Safe persistent task projection delivered to the Client card. */
 export interface CardTaskSnapshot {
+  /** Agent Session that submitted the task. Person-initiated tasks have no Session owner. */
+  readonly ownerSessionId?: SessionId
   readonly actualAmount?: number
   readonly taskId: GenTaskId
   readonly status: GenTaskStatus

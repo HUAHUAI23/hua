@@ -21,10 +21,12 @@ export class CanvasSessionRemoteController extends TypertRemoteService {
       if (message.source.kind !== 'user') return
       const id = agent.session.id
       const canvasId = this.drafts.get(id)
-      if (!canvasId) return
-      const bound = this.ctx.canvas.bindSession(canvasId, id)
-      if (bound !== id) throw new CanvasError('Canvas session changed', 'HUA_CANVAS_STORAGE_FAILED')
-      this.drafts.delete(id)
+      if (canvasId) {
+        const bound = this.ctx.canvas.bindSession(canvasId, id)
+        if (bound !== id) throw new CanvasError('Canvas session changed', 'HUA_CANVAS_STORAGE_FAILED')
+        this.drafts.delete(id)
+      }
+      this.ctx.canvasSelection.recordMain(this.ctx.canvas, agent.session)
     })
   }
 
