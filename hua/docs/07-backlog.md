@@ -235,7 +235,7 @@
 | UIR-16 | 统一全部浮层的底色、阴影与内部排版 [#1058](https://github.com/HUAHUAI23/hua/issues/1058) | 3 | — |
 | UIR-17 | 统一全部弹窗排版并重做分集结构 [#1059](https://github.com/HUAHUAI23/hua/issues/1059) | 3 | — |
 | UIR-18 | 角色、场景与道具改在画布内管理 [#1061](https://github.com/HUAHUAI23/hua/issues/1061) | 3 | — |
-| UIR-19 | 侧边栏资产改为全局资产库 [#1062](https://github.com/HUAHUAI23/hua/issues/1062) | 5 | UIR-18、WSP-1 |
+| UIR-19 | 侧边栏资产改为全局资产库 [#1062](https://github.com/HUAHUAI23/hua/issues/1062) | 3 | UIR-18、WSP-1 |
 | UIR-20 | 分镜与分集资产移出文字创作 [#1063](https://github.com/HUAHUAI23/hua/issues/1063) | 3 | UIR-14、WSP-2 |
 | UIR-21 | 弹窗加宽分三档，重做方法详情 [#1064](https://github.com/HUAHUAI23/hua/issues/1064) | 4 | UIR-17 |
 | UIR-22 | 重做画布列表与用量统计 [#1065](https://github.com/HUAHUAI23/hua/issues/1065) | 4 | — |
@@ -243,18 +243,27 @@
 | WSP-1 | 画布、作品与故事资产归属工作区 [#1069](https://github.com/HUAHUAI23/hua/issues/1069) | 5 | — |
 | WSP-2 | 把长文本按原文拆成多张画布 [#1070](https://github.com/HUAHUAI23/hua/issues/1070) | 4 | WSP-1 |
 | WSP-3 | 外部素材重新导入时更新为原节点的新版本 [#1071](https://github.com/HUAHUAI23/hua/issues/1071) | 3 | — |
-| WSP-4 | 换片子时提醒新建工作区，支持跨工作区复制角色 [#1072](https://github.com/HUAHUAI23/hua/issues/1072) | 3 | WSP-1 |
+| WSP-4 | 换片子时提醒新建工作区，支持跨工作区复制角色 [#1072](https://github.com/HUAHUAI23/hua/issues/1072) | 2 | WSP-1 |
 | WSP-5 | 用真实 Blender 验证工作区与画布的素材往返 [#1073](https://github.com/HUAHUAI23/hua/issues/1073) | 2 | WSP-3 |
+| WSP-6 | 工作区文件夹移动后可重新指定 [#1106](https://github.com/HUAHUAI23/hua/issues/1106) | 2 | WSP-1 |
 | UIR-23 | 没有账号插件时仍在发送前检查助手模型 [#1074](https://github.com/HUAHUAI23/hua/issues/1074) | 1 | — |
 | UIR-24 | 统一目录选择框，弹窗只开一层 [#1075](https://github.com/HUAHUAI23/hua/issues/1075) | 2 | UIR-21 |
 | UIR-25 | 统一画布顶栏按钮样式 [#1097](https://github.com/HUAHUAI23/hua/issues/1097) | 1 | — |
-| KB-1 | 知识库改为工作区文件，并提供维护页面 [#1076](https://github.com/HUAHUAI23/hua/issues/1076) | 5 | WSP-1 |
-| TPL-1 | 模板维护页，并从 / 菜单使用 [#1077](https://github.com/HUAHUAI23/hua/issues/1077) | 4 | KB-1 |
-| CLI-1 | 带画布与生成能力的 hua 命令行 [#1078](https://github.com/HUAHUAI23/hua/issues/1078) | 6 | WSP-1 |
-| WEB-1 | 个人部署的浏览器版：安装、密码登录与远程访问 [#1079](https://github.com/HUAHUAI23/hua/issues/1079) | 8 | UIR-23 |
-| WEB-2 | 浏览器版与桌面版功能对齐并纳入端到端检查 [#1080](https://github.com/HUAHUAI23/hua/issues/1080) | 8 | WEB-1 |
+| UIR-26 | 全局资产的详情、批量操作与删除保护 [#1105](https://github.com/HUAHUAI23/hua/issues/1105) | 3 | UIR-19 |
+| KB-1 | 知识库改为工作区文件，助手按需读取，迁移旧资料 [#1076](https://github.com/HUAHUAI23/hua/issues/1076) | 3 | WSP-1 |
+| KB-2 | 知识库维护页面 [#1104](https://github.com/HUAHUAI23/hua/issues/1104) | 3 | KB-1 |
+| TPL-1 | 模板维护页，并从 / 菜单使用 [#1077](https://github.com/HUAHUAI23/hua/issues/1077) | 4 | KB-2 |
+| CLI-1 | hua 命令行：执行任务、确认生成与结果输出 [#1078](https://github.com/HUAHUAI23/hua/issues/1078) | 3 | WSP-1 |
+| CLI-2 | 命令行与桌面版同时运行、中断后继续与导出 [#1101](https://github.com/HUAHUAI23/hua/issues/1101) | 3 | CLI-1 |
+| WEB-1 | 个人浏览器版的正式 profile、密码登录与远程访问 [#1079](https://github.com/HUAHUAI23/hua/issues/1079) | 3 | UIR-23 |
+| WEB-2 | 浏览器版与桌面版功能对齐并纳入端到端检查 [#1080](https://github.com/HUAHUAI23/hua/issues/1080) | 3 | WEB-1 |
+| WEB-3 | 浏览器版与命令行的密钥保存 [#1098](https://github.com/HUAHUAI23/hua/issues/1098) | 2 | WEB-1 |
+| WEB-4 | 浏览器版安装包、开机自启、升级与卸载 [#1099](https://github.com/HUAHUAI23/hua/issues/1099) | 3 | WEB-1、WEB-3 |
+| WEB-5 | 浏览器版端到端检查 [#1100](https://github.com/HUAHUAI23/hua/issues/1100) | 3 | WEB-2 |
 | EXT-1 | 恢复插件创建入口，补齐插件制作指南 [#1081](https://github.com/HUAHUAI23/hua/issues/1081) | 6 | — |
-| EXT-2 | 用户可用插件接入新的生成模型 [#1083](https://github.com/HUAHUAI23/hua/issues/1083) | 6 | EXT-1 |
+| EXT-2 | 插件可注册生成厂商、测试连接并与内置模型同等使用 [#1083](https://github.com/HUAHUAI23/hua/issues/1083) | 3 | EXT-1 |
 | EXT-3 | 修复 hua 中安装、停用插件后不即时生效 [#1093](https://github.com/HUAHUAI23/hua/issues/1093) | 3 | EXT-1 |
+| EXT-4 | 生成模型插件的停用、卸载与密钥隔离 [#1102](https://github.com/HUAHUAI23/hua/issues/1102) | 2 | EXT-2 |
+| EXT-5 | 生成模型插件的模板、说明与助手指引 [#1103](https://github.com/HUAHUAI23/hua/issues/1103) | 3 | EXT-2、EXT-3、EXT-4 |
 | TST-FIX-7 | Intel Mac 打包检查稳定通过 [#1095](https://github.com/HUAHUAI23/hua/issues/1095) | 2 | TST-FIX-6 |
 | TST-FIX-6 | 修复云端切换自备密钥重启后的失败，恢复全量检查 [#1087](https://github.com/HUAHUAI23/hua/issues/1087) | 1 | — |
