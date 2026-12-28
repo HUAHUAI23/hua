@@ -49,7 +49,7 @@ function addCounts(acc: UsageOutcomeCounts, row: UsageOutcomeCounts): UsageOutco
 }
 
 /**
- * Convert a UI time-range preset into a half-open `[from, to)` Host query.
+ * The last 24 hours roll with the clock. Day presets include today and start at local midnight.
  * @param range - Selected preset range.
  * @param nowMs - Reference timestamp in milliseconds (defaults to current time).
  * @returns Host breakdown query bounds.
@@ -57,8 +57,10 @@ function addCounts(acc: UsageOutcomeCounts, row: UsageOutcomeCounts): UsageOutco
 export function resolveTimeRangeQuery(range: UsageTimeRange, nowMs: number = Date.now()): UsageBreakdownQuery {
   if (range === 'all') return {}
   const to = Math.max(0, Math.floor(nowMs))
-  const span = range === '24h' ? 24 * HOUR_MS : range === '7d' ? 7 * DAY_MS : 30 * DAY_MS
-  return { from: Math.max(0, to - span), to }
+  if (range === '24h') return { from: Math.max(0, to - DAY_MS), to }
+  const start = new Date(to)
+  start.setDate(start.getDate() - (range === '7d' ? 6 : 29))
+  return { from: Math.max(0, start.setHours(0, 0, 0, 0)), to }
 }
 
 /**

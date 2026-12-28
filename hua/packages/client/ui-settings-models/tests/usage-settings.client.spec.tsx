@@ -12,7 +12,7 @@ import {
 
 afterEach(() => { cleanup() })
 
-const FIXED_NOW = 1_700_000_000_000
+const FIXED_NOW = new Date(2023, 10, 14, 15, 30).getTime()
 
 const sampleBreakdown: UsageBreakdown = {
   daily: [
@@ -105,9 +105,34 @@ describe('UsageSettingsSection', () => {
     expect(screen.getByRole('status')).toBeTruthy()
     expect(screen.getByText(en.usageLoadingTitle)).toBeTruthy()
     expect(actions.getBreakdown).toHaveBeenCalledWith({
-      from: FIXED_NOW - 7 * 24 * 60 * 60 * 1000,
+      from: new Date(2023, 10, 8).getTime(),
       to: FIXED_NOW,
     })
+  })
+
+  it.each([
+    { range: '7d', days: 7, first: '2023-11-08' },
+    { range: '30d', days: 30, first: '2023-10-16' },
+  ] as const)('uses the same $range dates for bars, total and model calls', async ({ range, days, first }) => {
+    const midnight = new Date(first + 'T00:00:00').getTime()
+    const getBreakdown = vi.fn(async ({ from = 0, to = Infinity }: UsageBreakdownQuery) => {
+      const calls = [midnight - 1, midnight, FIXED_NOW - 1].filter(time => time >= from && time < to).length
+      const row = { ...sampleBreakdown.rows[1]!, calls, succeeded: calls }
+      const daily = [first, '2023-11-14'].map(day => ({
+        day, modelKey: row.modelKey, source: row.source, calls: 1, images: 0, videos: 0,
+      }))
+      return { ...emptyBreakdown, rows: [row], daily, totals: { ...emptyBreakdown.totals, calls, succeeded: calls } }
+    })
+    render(<UsageSettingsSection actions={{ getBreakdown }} initialRange={range} t={translateEn} now={() => FIXED_NOW} />)
+
+    const chart = await screen.findByRole('list', { name: en.usageDaily })
+    expect(getBreakdown).toHaveBeenCalledWith({ from: midnight, to: FIXED_NOW })
+    const bars = within(chart).getAllByRole('listitem')
+    expect(bars).toHaveLength(days)
+    expect(bars[0]?.title).toBe(first + ' · 1')
+    expect(bars.at(-1)?.title).toBe('2023-11-14 · 1')
+    expect(within(screen.getByRole('list', { name: en.usageTitle })).getByText('2')).toBeTruthy()
+    expect(within(screen.getByRole('table')).getAllByRole('cell')[3]?.textContent).toBe('2')
   })
 
   it('renders error state and recovers on retry', async () => {
