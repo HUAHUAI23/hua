@@ -10,18 +10,19 @@ const example = join(import.meta.dirname, '../packages/agent/skills/hua-plugin/e
 const plugin = '@local/hua-quick-shot'
 const composer = '[data-composer-input][contenteditable=true]'
 
-/** 模型只执行最近一条消息中写明的工具调用，并记录每次请求带的工具与结果。 */
+/** 模型只执行最近一条消息中写明的工具调用，并记录每次请求对应的消息编号、工具与结果。 */
 function scriptedModel() {
-  const requests: { tools: readonly string[]; result?: string }[] = []
+  const requests: { turn?: string; tools: readonly string[]; result?: string }[] = []
   return {
     requests,
     llm: ({ apiKey }: { apiKey: string }) => createScriptedLlmServer({ apiKey }, (blocks, tools) => {
       if (!tools.length) return '插件'
-      const from = blocks.findLastIndex(block => block.type === 'text' && /^(CALL \w+ |CHECK)/.test(block.text ?? ''))
+      const command = /^(?:CHECK|CALL (\w+) (\{.*\})) #(\d+)/
+      const from = blocks.findLastIndex(block => block.type === 'text' && command.test(block.text ?? ''))
       const result = blocks.slice(from + 1).find(block => block.type === 'tool_result')
-      requests.push({ tools, ...(result && { result: JSON.stringify(result.content) }) })
-      const call = /^CALL (\w+) (\{.*\})/.exec(blocks[from]?.text ?? '')
-      return call && !result ? { name: call[1]!, input: JSON.parse(call[2]!) } : '本轮结束'
+      const [, tool, args, turn] = command.exec(blocks[from]?.text ?? '') ?? []
+      requests.push({ tools, ...(turn && { turn }), ...(result && { result: JSON.stringify(result.content) }) })
+      return tool && args && !result ? { name: tool, input: JSON.parse(args) } : '本轮结束'
     }),
   }
 }
@@ -30,24 +31,26 @@ type App = Parameters<Parameters<typeof withApp>[0]>[0]
 
 function driver({ page }: App, model: ReturnType<typeof scriptedModel>) {
   const input = page.locator(composer)
+  let turns = 0
   return {
     input,
     async newSession() {
       await page.getByRole('button', { name: 'New session', exact: true }).last().click()
       await expect(page.getByText('Into the Unknown', { exact: true })).toBeVisible()
     },
-    /** 发送一条消息，返回模型本轮最后一次请求。 */
-    async send(text: string, requests: number, beforeResult?: () => Promise<void>) {
-      const before = model.requests.length
-      await input.fill(text)
+    /** 发送一条消息，返回回答它的请求；工具调用返回带结果的那次。生成完成后的唤醒会另外增加请求，不能按次数等待。 */
+    async send(text: string, beforeResult?: () => Promise<void>) {
+      const turn = String(++turns)
+      const answer = () => model.requests.find(request => request.turn === turn && (text === 'CHECK' || request.result !== undefined))
+      await input.fill(`${text} #${turn}`)
       await input.press('Enter')
       await beforeResult?.()
-      await expect.poll(() => model.requests.length).toBe(before + requests)
-      return model.requests.at(-1)!
+      await expect.poll(answer).toBeDefined()
+      return answer()!
     },
     async manage(action: string, args: object) {
       await this.newSession()
-      const { result } = await this.send(`CALL plugin_manager ${JSON.stringify({ action, ...args })}`, 2, () => approveSpend(page))
+      const { result } = await this.send(`CALL plugin_manager ${JSON.stringify({ action, ...args })}`, () => approveSpend(page))
       return result
     },
   }
@@ -65,7 +68,7 @@ test('助手安装插件后立即可用，停用、启用和卸载不需要重�
       // 已打开的页面和新会话都要更新。
       await expect(marker).toHaveCount(available ? 1 : 0)
       await chat.newSession()
-      expect((await chat.send('CHECK', 1)).tools.includes('quick_shot')).toBe(available)
+      expect((await chat.send('CHECK')).tools.includes('quick_shot')).toBe(available)
       await expect(marker).toHaveCount(available ? 1 : 0)
     }
     const apply = async (action: string, args: object) => {
@@ -127,7 +130,13 @@ test('启动失败的插件在「插件」页说明原因，可以停用和卸�
     expect(result).toContain('缺少素材目录')
     await page.getByRole('button', { name: 'Plugins', exact: true }).click()
     await page.getByRole('button', { name: 'View @local/broken', exact: true }).click()
-    await expect(page.getByText('Reason: 缺少素材目录')).toBeVisible()
+    const reason = page.getByText('Reason: 缺少素材目录')
+    await expect(reason).toBeVisible()
+    // 原因写在组件名称下面，与名称左对齐。
+    const row = page.locator('[data-plugin-row]').filter({ has: reason })
+    const [title, text] = await Promise.all([row.getByText('@local/broken', { exact: true }).boundingBox(), reason.boundingBox()])
+    expect(text!.x).toBeCloseTo(title!.x, 0)
+    expect(text!.y).toBeGreaterThan(title!.y + title!.height)
     await page.screenshot({ path: test.info().outputPath('broken-reason.png') })
     const enabled = page.getByRole('switch', { name: 'Enable @local/broken', exact: true })
     await enabled.click()
@@ -151,7 +160,7 @@ test('插件在当前对话的画布上增加节点，生成前按设置询问�
     await openCanvas()
     const shot = 'CALL quick_shot {"prompt":"雨夜港口","model":"image/openai/gpt-image-1","generate":true}'
     const nodes = page.locator('.react-flow__node-image_generation')
-    const asked = await chat.send(shot, 2, async () => {
+    const asked = await chat.send(shot, async () => {
       await expect(page.getByText('Spend approval required')).toBeVisible()
       await page.screenshot({ path: test.info().outputPath('ask.png') })
       expect(app.requests).toHaveLength(0)
@@ -162,7 +171,7 @@ test('插件在当前对话的画布上增加节点，生成前按设置询问�
     await expect(nodes.locator('img')).toBeVisible()
     await page.getByRole('button', { name: /^Access mode/ }).click()
     await page.getByRole('menuitem', { name: 'Generate directly', exact: true }).click()
-    const direct = await chat.send(shot, 2)
+    const direct = await chat.send(shot)
     expect(direct.result).toMatch(/画布原有 1 个节点.*并提交生成/)
     await expect(nodes).toHaveCount(2)
     await expect(nodes.locator('img')).toHaveCount(2)
