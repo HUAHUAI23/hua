@@ -169,6 +169,8 @@ jobs:
         if: matrix.shard == 1 && needs.changes.outputs.client-css == 'true'
         run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm exec vitest run packages/client/ui-theme/tests/ --maxWorkers 2
       - name: Test changed files
+        env:
+          CLIENT_BROWSER: ${{ needs.changes.outputs.client-browser }}
         run: |
           source hua/scripts/engineer-env.sh CI >/dev/null && {
           # Vitest 4 has no CLI flag for forceRerunTriggers. Keep the override local to PRs.
@@ -192,7 +194,13 @@ jobs:
           config.test.forceRerunTriggers = ['**/{vitest,vite}.config.*', 'tsconfig*.json']
           export default config
           EOF
-          pnpm exec vitest run --config "$config" --changed "$PR_BASE_SHA" --maxWorkers 2 --shard "${{ matrix.shard }}/3" --passWithNoTests
+          # 虚拟页面入口中的跨包导入不在 --changed 的依赖图中。沿用分片和 Chromium 安装逻辑。
+          exclude=()
+          if [[ "$CLIENT_BROWSER" == true ]]; then
+            pnpm exec vitest run --config "$config" .browser.client.spec.ts --maxWorkers 2 --shard "${{ matrix.shard }}/3"
+            exclude=(--exclude '**/*.browser.client.spec.ts')
+          fi
+          pnpm exec vitest run --config "$config" --changed "$PR_BASE_SHA" "${exclude[@]}" --maxWorkers 2 --shard "${{ matrix.shard }}/3" --passWithNoTests
           }
 
   changes:
@@ -202,6 +210,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      client-browser: ${{ steps.detect.outputs.client-browser }}
       client-css: ${{ steps.detect.outputs.client-css }}
       cloud-api: ${{ steps.detect.outputs.cloud-api }}
       desktop-e2e: ${{ steps.detect.outputs.desktop-e2e }}
@@ -210,7 +219,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Detect cloud API, desktop UI and client CSS changes
+      - name: Detect cloud API, desktop UI and client package changes
         id: detect
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -228,6 +237,8 @@ jobs:
           echo "desktop-e2e=$changed" | tee -a "$GITHUB_OUTPUT"
           if grep -zEq '^(hua/)?packages/client/.*\.css$' "$files"; then changed=true; else changed=false; fi
           echo "client-css=$changed" | tee -a "$GITHUB_OUTPUT"
+          if grep -zEq '^(hua/)?packages/client/' "$files"; then changed=true; else changed=false; fi
+          echo "client-browser=$changed" | tee -a "$GITHUB_OUTPUT"
 
   cloud-api:
     needs: changes
