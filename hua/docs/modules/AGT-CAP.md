@@ -102,7 +102,7 @@
 | `knowledgeFiles.write` | 底座工具 | `write`、`edit` | 修改同一文件，与页面使用同一把写锁，双方都检查版本 |
 | `knowledgeFiles.create` | 底座工具 | `write`、`bash` | 新建资料用 `write`，新建文件夹用 `bash` |
 | `knowledgeFiles.move` | 底座工具 | `bash` | 对同一文件夹重命名与移动 |
-| `knowledgeFiles.trash` | 底座工具 | `bash` | 移到 `知识库/.trash/<毫秒时间>-<层数>/<原路径>`，格式见[知识库说明](../../packages/agent/knowledge/README.md) |
+| `knowledgeFiles.trash` | 底座工具 | `bash` | 移到 `知识库/.trash/<毫秒时间>-<层数>-<随机后缀>/<原路径>`，格式见[知识库说明](../../packages/agent/knowledge/README.md) |
 | `knowledgeFiles.listDeleted` | 底座工具 | `bash` | 列出 `知识库/.trash` |
 | `knowledgeFiles.restore` | 底座工具 | `bash` | 从 `知识库/.trash` 移回 |
 | `freeChat.getBinding` | 已有工具 | `read_chat_binding` | 会话当前预设 |

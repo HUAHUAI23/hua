@@ -1,6 +1,6 @@
 /** 不覆盖已有内容的移动。node 的 rename 会替换同名文件，因此文件用硬链接发布，文件夹先排他新建占位。 */
 import { constants } from 'node:fs'
-import { copyFile, link, lstat, mkdir, readFile, rename, rmdir } from 'node:fs/promises'
+import { chmod, copyFile, link, lstat, mkdir, open, readFile, rename, rmdir, unlink, writeFile } from 'node:fs/promises'
 
 /**
  * @param error - 捕获的错误。
@@ -31,21 +31,22 @@ const linkUnsupported = new Set<unknown>(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENO
  * 让文件同时出现在新位置，原位置保留。
  * @param from - 已有文件。
  * @param to - 新位置，上级文件夹须已存在。
- * @returns 新位置已被占用时为 false，占用者不受影响。
+ * @returns linked 表示两处是同一份文件，copied 表示之后写入原文件的内容不会出现在新位置。
+ * 新位置已被占用时为 undefined，占用者不受影响。
  */
-export async function place(from: string, to: string): Promise<boolean> {
+export async function place(from: string, to: string): Promise<'linked' | 'copied' | undefined> {
   try {
     await link(from, to)
-    return true
+    return 'linked'
   } catch (error) {
-    if (codeOf(error) === 'EEXIST') return false
+    if (codeOf(error) === 'EEXIST') return undefined
     if (!linkUnsupported.has(codeOf(error))) throw error
   }
   try {
     await copyFile(from, to, constants.COPYFILE_EXCL)
-    return true
+    return 'copied'
   } catch (error) {
-    if (codeOf(error) === 'EEXIST') return false
+    if (codeOf(error) === 'EEXIST') return undefined
     throw error
   }
 }
@@ -96,11 +97,32 @@ export async function matches(path: string, text: string): Promise<boolean> {
 }
 
 /**
- * @param a - 文件的绝对路径。
- * @param b - 另一个文件的绝对路径。
- * @returns 两处是同一份文件或内容相同时为 true。
+ * 内容已有副本时删除文件。其他程序可能早已打开它，因此删除后再经句柄读一次，期间有写入就写回原路径。
+ * @param path - 只有本次操作知道的路径，其他程序不会在此新建或替换文件。
+ * @param kept - 已在别处保留的内容。
+ * @returns 文件内容与副本不同时为 false，文件仍在原路径。
  */
-export async function same(a: string, b: string): Promise<boolean> {
-  const [left, right] = await Promise.all([lstat(a), lstat(b)])
-  return (left.ino === right.ino && left.dev === right.dev) || (await readFile(a)).equals(await readFile(b))
+export async function drop(path: string, kept: string | Uint8Array): Promise<boolean> {
+  const copy = Buffer.from(kept)
+  let last: Buffer
+  let mode: number
+  {
+    await using file = await open(path)
+    if (!(await file.readFile()).equals(copy)) return false
+    await unlink(path)
+    const { size, mode: bits } = await file.stat()
+    mode = bits & 0o777
+    last = Buffer.alloc(size)
+    let length = 0
+    while (length < size) {
+      const { bytesRead } = await file.read(last, length, size - length, length)
+      if (!bytesRead) break
+      length += bytesRead
+    }
+    last = last.subarray(0, length)
+  }
+  if (last.equals(copy)) return true
+  await writeFile(path, last, { flag: 'wx', mode })
+  await chmod(path, mode)
+  return false
 }
