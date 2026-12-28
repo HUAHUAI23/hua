@@ -1,5 +1,6 @@
-/** Client plugin registering the free-chat prompt preset control. */
+/** Client plugin registering the template menu and inline fields. */
 
+import { createElement } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -8,47 +9,15 @@ import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import freeChatRemote from '@hua/free-chat/remote'
 import promptPresetsRemote from '@hua/prompt-presets/remote'
-import { FreeChatToolbar } from './FreeChatToolbar.tsx'
-import { en, formatMessage, zh, type FreeChatLocaleKey } from './locales.ts'
-import type { FreeChatToolbarActions, FreeChatTranslator } from './types.ts'
-
-export {
-  FreeChatToolbar,
-  resolveToolbarDensity,
-  TOOLBAR_FULL_FALLBACK_WIDTH,
-  TOOLBAR_ICON_ROW_MAX_WIDTH,
-  type FreeChatToolbarDensity,
-  type FreeChatToolbarProps,
-} from './FreeChatToolbar.tsx'
-export {
-  PresetManagerModal,
-  type PresetManagerModalProps,
-} from './PresetManagerModal.tsx'
-export {
-  PresetPicker,
-  PresetPopoverContent,
-  type PresetPickerProps,
-  type PresetPopoverContentProps,
-} from './PresetPicker.tsx'
-export { PopoverPortal, type PopoverPortalProps } from '@hua/ui-kit/client'
-export {
-  buildPresetVariableValues,
-  errorMessage,
-  extractTemplateVariables,
-  groupPresetsByCategory,
-  validatePresetForm,
-  type PresetCategoryGroup,
-  type TemplateVariableParseResult,
-} from './domain.ts'
-export { en, formatMessage, zh, type FreeChatLocaleKey } from './locales.ts'
-export type { FreeChatToolbarActions, FreeChatTranslator } from './types.ts'
+import type {} from '@deepseek-ai/dsh-client-ui-input-trigger/client'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { templateSource, type StartTemplate } from './domain.ts'
+import { TemplateDock } from './TemplateDock.tsx'
+import { en, zh, type FreeChatLocaleKey } from './locales.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { 'hua.freeChat': FreeChatLocaleKey }
 }
-
-/** Slot entry id registered in `conversation.input.left`. */
-export const HUA_FREE_CHAT_TOOLBAR_SLOT_ID = 'hua-free-chat-toolbar'
 
 const NS = 'hua.freeChat'
 
@@ -65,7 +34,7 @@ function unwrap<T>(result: RemoteResult<T>): T {
 }
 
 /**
- * Mount the free-chat and prompt-preset remotes and register the composer toolbar controls.
+ * Mount the free-chat and prompt-preset remotes and register the template menu and inline fields.
  * @param ctx - Client Cordis context.
  * @returns Cleanup releasing mounted remote descriptors.
  */
@@ -90,22 +59,26 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
 
 function register(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'hua-ui-free-chat: locales')
-  const rawT = ctx.locale.bind(NS) as (key: FreeChatLocaleKey) => string
-  const t: FreeChatTranslator = (key, params) => formatMessage(rawT(key), params)
-
-  const actions: FreeChatToolbarActions = {
-    getBinding: sessionId => ctx.remote.freeChat.getBinding(sessionId).then(unwrap),
-    setPreset: (sessionId, selection) => ctx.remote.freeChat.setPreset(sessionId, selection).then(unwrap),
-    listPresets: () => ctx.remote.promptPresets.list(undefined).then(unwrap),
-    createPreset: input => ctx.remote.promptPresets.create(input).then(unwrap),
-    updatePreset: (id, patch) => ctx.remote.promptPresets.update(id, patch).then(unwrap),
-    deletePreset: id => ctx.remote.promptPresets.delete(id).then(unwrap),
+  const t = ctx.locale.bind(NS)
+  const editors = new Map<string, StartTemplate>()
+  const source = templateSource(() => ctx.remote.promptPresets.list(undefined).then(unwrap), () => t('templates'), editors)
+  ctx.inject(['inputTriggers'], scope => {
+    scope.effect(() => scope.inputTriggers.registerSource(source), 'hua-ui-free-chat: templates')
+  })
+  const props = {
+    editors, t,
+    binding: async (id: SessionId) => unwrap(await ctx.remote.freeChat.getBinding(id)).preset?.text,
+    clear: async (id: SessionId) => { unwrap(await ctx.remote.freeChat.setPreset(id, null)) },
+    focus: (id: SessionId) => {
+      const session = ctx.get('sessions')?.binding(id)
+      if (session) ctx.get('conversation')?.input.for(session.ctx).focus()
+    },
   }
-
-  ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
-    name: 'conversation.input.left',
-    id: HUA_FREE_CHAT_TOOLBAR_SLOT_ID,
-    order: 10,
-    inject: () => ({ actions, t }),
-  }, FreeChatToolbar))
+  ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+    name: 'conversation.input.dock', id: 'hua-template-fields', order: 10,
+    inject: () => props,
+  }, input => createElement(TemplateDock, {
+    ...props, key: input.session.sessionId, id: input.session.sessionId, inputActions: input.inputActions,
+    disabled: input.useInput(state => state.phase !== 'plain'),
+  })))
 }

@@ -3849,6 +3849,9 @@ importers:
       '@deepseek-ai/dsh-client-ui-conversation':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-conversation
+      '@deepseek-ai/dsh-client-ui-input-trigger':
+        specifier: workspace:^
+        version: link:../../../../packages/client/ui-input-trigger
       '@deepseek-ai/dsh-client-ui-renderer':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-renderer
@@ -3902,6 +3905,9 @@ importers:
       '@hua/knowledge':
         specifier: workspace:~
         version: link:../../agent/knowledge
+      '@hua/prompt-presets':
+        specifier: workspace:~
+        version: link:../../agent/prompt-presets
       '@hua/ui-kit':
         specifier: workspace:~
         version: link:../ui-kit

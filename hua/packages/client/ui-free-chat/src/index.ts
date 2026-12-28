@@ -1,2 +1,2 @@
-/** Host stub for the Hua free-chat toolbar client plugin. */
+/** Host stub for the Hua template menu client plugin. */
 export function apply(): void {}

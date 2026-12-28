@@ -718,15 +718,7 @@ function Workspace(props: (Props | (SharedProps & { standalone: Standalone })) &
       reveal()
       return
     }
-    if (standalone || event.key !== '/' || event.altKey || event.ctrlKey || event.metaKey) return
-    const target = event.target
-    if (!(target instanceof HTMLElement) || !target.matches('[data-composer-input][contenteditable="true"]')) return
-    // Conversation's launcher opens at the current selection without inserting a trigger into the draft.
-    const launcher = target.closest('[data-composer-card]')?.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]:enabled')
-    if (!launcher) return
-    event.preventDefault()
-    if (launcher.getAttribute('aria-expanded') !== 'true') launcher.click()
-  }, [collapsed, reveal, standalone])
+  }, [collapsed, reveal])
   const openCanvas = useCallback(() => {
     const reopen = () => { save('docked') }
     if (open) open(canvas && { id: canvas.id, reopen })

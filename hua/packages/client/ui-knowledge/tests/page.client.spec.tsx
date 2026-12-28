@@ -30,6 +30,7 @@ function mount(initial: Record<string, string> = {}, override: Partial<Knowledge
   let notify = () => {}
   let leave: ((resume: () => void) => void) | undefined
   const actions: KnowledgeActions = {
+    templates: { list: async () => [], create: vi.fn(), update: vi.fn(), delete: vi.fn() },
     workspaces: async () => ({
       currentProjectId: projectId,
       workspaces: [{ projectId, title: 'default-workspace', registered: true }, { projectId: other, title: '短片', registered: true }],
@@ -181,7 +182,7 @@ it('keeps unsaved edits when saving fails until the user discards them', async (
   expect(resume).toHaveBeenCalledOnce()
 })
 
-it('searches content, saves before switching workspaces and points templates to presets', async () => {
+it('searches content, saves before switching workspaces and opens shared templates', async () => {
   const { files } = mount({ '知识库/灯塔.md': '夜里亮着', '知识库/船.md': '帆' })
   await screen.findByText('船')
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: '亮着' } })
@@ -194,5 +195,5 @@ it('searches content, saves before switching workspaces and points templates to 
   await screen.findByText('还没有资料')
   expect(files.get('知识库/灯塔.md')?.text).toBe('改')
   fireEvent.click(screen.getByRole('radio', { name: '模板' }))
-  await screen.findByText('这里还不能编辑模板')
+  await screen.findByRole('button', { name: '新建模板' })
 })
