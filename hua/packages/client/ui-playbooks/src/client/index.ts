@@ -207,7 +207,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
   try {
     disposeWriting = await ctx.remote.$mount(writingRemote)
     disposeCompose = await ctx.remote.$mount(composeRemote)
-    ctx.inject(['remote.playbooks', 'remote.writingContext', 'remote.compose', 'remote.chains', 'remote.storyAssets'], registerPlaybooks)
+    ctx.inject(['remote.playbooks', 'remote.writingContext', 'remote.composeAudio', 'remote.compose', 'remote.chains', 'remote.storyAssets'], registerPlaybooks)
     return dispose
   } catch (error) {
     await dispose()
@@ -247,6 +247,13 @@ function registerPlaybooks(ctx: Context): void {
 
   const actions: PlaybooksActions = {
     compose: {
+      audio: canvasId => ctx.remote.composeAudio.list({ canvasId }).then(unwrap),
+      async insertAudio(canvasId, media, x) {
+        unwrap(await ctx.remote.canvas.edit({ canvasId }, {
+          op: 'add_node', x, y: 0,
+          node: { nodeType: 'local_upload', title: media.name.slice(0, 200), media },
+        }))
+      },
       watch: (owner, signal) => ctx.remote.compose.watch(owner, signal),
       onReset: listener => {
         resetListeners.add(listener)

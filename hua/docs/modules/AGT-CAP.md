@@ -154,6 +154,7 @@
 | `reference.save` | 本人操作 | — | 按 #809 保留本人对原片分镜的校正，助手读取校正结果后另写新分镜 |
 | `reference.cancel` | 已有工具 | `cancel_task` | 按运行 ID 取消，也可按作业 ID 用 `job_kill` 取消 |
 | `reference.watch` | 纯显示状态 | — | 目录和进度变动通知 |
+| `composeAudio.list` | 已有工具 | `canvas_read`、`asset_list`、`asset_read` | 画布音频与当前素材库声音，文件导入用 `canvas_import_media`，配乐通过 `compose_final_cut` 的 tracks 提交 |
 | `compose.plan` | 已有工具 | `read_cut` | 可独立查看当前镜头选版清单或逐镜诊断 |
 | `compose.validate` | 已有工具 | `check_cut` | 不提交任务即返回时长、空间估算或错误行 |
 | `compose.create` | 已有工具 | `compose_final_cut` | 提交固定选版清单，返回任务 ID |

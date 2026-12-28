@@ -38,12 +38,13 @@ interface Props {
   selected: Selection
   title: string
   edit: (draft: ComposeDraft) => void
+  replaceMusic: () => void
   remove: () => void
   t: TranslateFn
 }
 
 /** @returns 与预览并排的属性面板。 */
-export function ComposeInspector({ draft, selected: { section, index }, title, edit, remove, t }: Props) {
+export function ComposeInspector({ draft, selected: { section, index }, title, edit, remove, replaceMusic, t }: Props) {
   function time(label: string, ms: number, change: (ms: number) => void) {
     return <label>{label}
       <span className={css.time}>
@@ -81,14 +82,15 @@ export function ComposeInspector({ draft, selected: { section, index }, title, e
           onChange={event => { patchClip({ audio: event.target.checked ? 'mute' : 'keep' }) }} />{t('composeMute')}</label>
       </>}
       {music && <>
-        <label className={css.full}>{t('composeMedia')}<input className={styles.textInput} value={music.mediaId}
-          onChange={event => { patchMusic({ mediaId: event.target.value }) }} /></label>
+        <button type="button" className={[styles.secondaryButton, css.full].join(' ')} onClick={replaceMusic}>
+          {t('composeReplace')}
+        </button>
         {time(t('composeIn'), music.inMs, inMs => { patchMusic({ inMs }) })}
         {time(t('composeOut'), music.outMs, outMs => { patchMusic({ outMs }) })}
         {time(t('composeAt'), music.atMs, atMs => { patchMusic({ atMs }) })}
-        <label>{t('composeGain')}<input className={styles.textInput} type="number" min={0} max={2} step={0.1}
-          value={Number.isFinite(music.gain) ? music.gain : ''}
-          onChange={event => { patchMusic({ gain: event.currentTarget.valueAsNumber }) }} /></label>
+        <label>{t('composeGain')}<input className={styles.textInput} type="number" min={0} max={200} step={1}
+          value={Number.isFinite(music.gain) ? Number((music.gain * 100).toFixed(2)) : ''}
+          onChange={event => { patchMusic({ gain: event.currentTarget.valueAsNumber / 100 }) }} /></label>
       </>}
       {caption && <>
         {time(t('composeIn'), caption.startMs, startMs => { patchCaption({ startMs }) })}
