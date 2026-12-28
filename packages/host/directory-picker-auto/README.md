@@ -31,9 +31,9 @@ Compose this one row when the same web-app composition must serve hosts that dif
 
 `native` requires every signal that the operator can see the host display and the native backend can serve it: no remote-authority trust (`allowsRemoteAuthorities` is false), a loopback-only bind (read from the injected `webServer`), no SSH launch (the shared [launch-environment](../../util/launch-environment/README.md) predicate checks only inherited non-empty `SSH_CONNECTION`/`SSH_TTY`), and a servable display session — assumed on darwin and win32; on linux, `DISPLAY`/`WAYLAND_DISPLAY` plus a zenity or kdialog binary on `PATH`; never on any other platform. Anything ambiguous resolves to `browse`, which works everywhere. Sampling happens exactly once per activation of the Host face.
 
-### No runtime override
+### Require an in-page chooser
 
-The interaction is a launch decision sampled from host facts; there is no Config field or other runtime switch for it. A test or deployment that needs a particular interaction arranges the host facts that select it. Composing a concrete backend row directly is still supported for Host-only consumers of `ctx.directoryPicker`; it brings no browser face, because the picking surfaces are registered only by the static web-app roster. Composing the adaptive row together with a backend row fails loud (duplicate `directoryPicker` service).
+The default decision uses host facts at launch. Set `config.browseOnly` on the `directory-picker` row to `true` to use the in-page chooser even with a local display. This leaves the trusted hosts unchanged. Composing a concrete backend row directly is still supported for Host-only consumers of `ctx.directoryPicker`; it brings no browser face, because the picking surfaces are registered only by the static web-app roster. Composing the adaptive row together with a backend row fails loud (duplicate `directoryPicker` service).
 
 ### What the browser does with the decision
 

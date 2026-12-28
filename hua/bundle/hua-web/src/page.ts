@@ -1,0 +1,76 @@
+/** 登录在加载应用和客户端插件之前完成。表单只渲染本地文案和随机的防伪码。 */
+import type { ServerResponse } from 'node:http'
+import { passwordHint } from './password.ts'
+
+const headings = {
+  setup: '设置访问密码',
+  login: '登录 Hua',
+  account: '密码与设备',
+}
+
+function field(name: string, label: string, current = false): string {
+  return `<label>${label}<input type="password" name="${name}" autocomplete="${current ? 'current-password' : 'new-password'}" required></label>`
+}
+
+function button(action: string, label: string): string {
+  return `<button name="action" value="${action}">${label}</button>`
+}
+
+const styles = `
+  :root { color-scheme: light dark; font: 1rem/1.6 system-ui, sans-serif }
+  body { margin: 0; display: grid; place-items: center; min-height: 100dvh }
+  main { width: min(23rem, 86vw); padding-block: 2rem }
+  .brand { font-size: 1rem; font-weight: 500; letter-spacing: .06em }
+  .brand, p { color: color-mix(in srgb, CanvasText 76%, Canvas) }
+  h1 { font-size: 1.6rem; font-weight: 500; margin: .2em 0 }
+  p { font-size: .9rem; margin: .6rem 0 1.2rem }
+  label, a { display: block; margin-top: .8rem }
+  input, button { box-sizing: border-box; width: 100%; font: inherit; padding: .55rem .75rem }
+  input, button { border-radius: .5rem; border: 1px solid color-mix(in srgb, CanvasText 32%, Canvas) }
+  input { margin-top: .25rem; background: Canvas; color: CanvasText }
+  button { background: Canvas; color: CanvasText }
+  main > form:first-of-type button { background: CanvasText; color: Canvas }
+  button:hover { box-shadow: 0 0 0 2px color-mix(in srgb, CanvasText 30%, Canvas) }
+  a { color: CanvasText }
+  button { cursor: pointer; margin-top: 1rem }
+  [role=alert] { font-weight: 500; padding: .6rem; outline: 1px solid currentColor }
+`
+
+/**
+ * @param response - 当前请求的响应。
+ * @param mode - 首次设密、登录或管理已登录设备。
+ * @param csrf - 只含十六进制字符的防伪码。
+ * @param insecure - 是否为非回环明文访问。
+ * @param status - 当前操作的 HTTP 状态。
+ * @param message - 固定提示文案。
+ */
+export function renderPage(response: ServerResponse, mode: keyof typeof headings, csrf: string, insecure: boolean, status = 200, message = ''): void {
+  const form = (body: string) => `<form method="post" action="/auth"><input type="hidden" name="csrf" value="${csrf}">${body}</form>`
+  const login = mode === 'login'
+  const account = mode === 'account'
+  const submit = account ? button('change', '修改密码并退出其他设备') : button('setup', '设置密码并进入')
+  const fields = login ? field('password', '密码', true) + button('login', '登录') : [
+    `<p>${passwordHint}</p>`,
+    account ? field('current', '当前密码', true) : '',
+    field('password', '新密码'),
+    field('confirm', '再次输入新密码'),
+    submit,
+  ].join('')
+  const warning = '此连接未加密，密码和登录凭据可能被窃取。请改用 HTTPS 或 SSH 转发'
+  response.writeHead(status, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    'Referrer-Policy': 'same-origin',
+    'X-Content-Type-Options': 'nosniff',
+  })
+  response.end(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${headings[mode]} · Hua</title><style>${styles}</style></head>
+<body><main><div class="brand">Hua</div><h1>${headings[mode]}</h1>
+${insecure ? `<p role="alert">${warning}</p>` : ''}
+${account ? '<a href="/">返回 Hua</a>' : '<p>登录状态仅保存在服务器内存中，服务重启后请重新登录。登录后访问 /auth 可修改密码或退出其他设备。</p>'}
+${message ? `<p role="alert">${message}</p>` : ''}
+${form(fields)}
+${account ? form(button('revoke', '退出其他设备') + button('logout', '退出当前设备')) : ''}
+</main></body></html>`)
+}

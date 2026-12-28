@@ -303,6 +303,7 @@
     "apps/desktop-host/tests/**/*.ts",
     "benchmarks/**/*.ts",
     "packages/*/*/tests/**/*.ts",
+    "hua/bundle/*/tests/**/*.ts",
     "hua/packages/*/*/tests/**/*.ts",
     "hua/evals/**/*.ts",
     "hua/scripts/renderer-brand.ts",

@@ -559,6 +559,8 @@
       "@hua/entitlement/migrations": ["./hua/packages/account/entitlement/src/migrations.ts"],
       "@hua/flows/migrations": ["./hua/packages/canvas/flows/src/migrations.ts"],
       "@hua/gen-tasks/migrations": ["./hua/packages/generation/gen-tasks/src/schema.ts"],
+      "@hua/hua-web": ["./hua/bundle/hua-web/src/index.ts"],
+      "@hua/hua-web/reset": ["./hua/bundle/hua-web/src/reset.ts"],
       "@hua/hua-base/migrations": ["./hua/bundle/hua-base/src/migrations.ts"],
       "@hua/knowledge/migrations": ["./hua/packages/agent/knowledge/src/migrations.ts"],
       "@hua/media-store/library-types": ["./hua/packages/media/media-store/src/library-types.ts"],
