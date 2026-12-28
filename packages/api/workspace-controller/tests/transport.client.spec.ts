@@ -363,6 +363,7 @@ describe('WorkspaceController', () => {
 
     expect(controller.list).toBe(model)
     expect(client.ctx.workspaces.list).toBe(model)
+    await expect(controller.missingDirectories()).resolves.toEqual([])
     await expect(controller.initializeDefault(new AbortController().signal)).resolves.toMatchObject({ workspaceId: 'default' })
     await expect(controller.create({ path: '/work/created' })).resolves.toMatchObject({ workspaceId: 'created' })
     await expect(controller.rename(wid('one'), 'renamed')).resolves.toMatchObject({ title: 'renamed' })
@@ -396,6 +397,8 @@ describe('WorkspaceController', () => {
     const missingWorkspace = new RemoteError('workspace/not-found', 'gone', { workspaceId: wid('missing') })
     const missingSession = new RemoteError('session/not-found', 'missing session', { sessionId: sid('session') })
 
+    mock.remote.workspace.missingDirectories.mockResolvedValueOnce(err(missingWorkspace))
+    await expect(controller.missingDirectories()).rejects.toMatchObject({ code: 'workspace/not-found' })
     mock.remote.workspace.initializeDefault.mockResolvedValueOnce(err(new RemoteError('gateway/internal', 'directory denied', {})))
     await expect(controller.initializeDefault()).rejects.toBeInstanceOf(WorkspaceCreateError)
 

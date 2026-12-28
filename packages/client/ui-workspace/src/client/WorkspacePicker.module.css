@@ -39,3 +39,36 @@
   flex: none;
   max-width: 75%;
 }
+
+.folderDialog.folderDialog {
+  width: min(440px, 100%);
+}
+
+.folderDialog h2 {
+  font-weight: 600;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.folderDialog p {
+  color: var(--dsw-alias-label-secondary);
+  line-height: 24px;
+}
+
+.folderPath {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.candidate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.candidate > button {
+  flex: none;
+}

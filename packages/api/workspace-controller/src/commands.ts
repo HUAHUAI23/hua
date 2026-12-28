@@ -51,9 +51,17 @@ export class WorkspaceCommands {
   create(request: WorkspaceCreateRequest): Promise<WorkspaceCreateValue> {
     return this.enqueue(async () => {
       try {
+        if (request.relocate !== undefined) {
+          const workspace = await this.ctx.workspaceRegistry.relocate(request.relocate, request.path)
+          return { workspace: workspaceView(workspace), created: false }
+        }
         const existing = await this.ctx.workspaceRegistry.resolveByPath(request.path)
         if (existing !== undefined) {
           return { workspace: workspaceView(existing), created: false }
+        }
+        if (!request.separate) {
+          const candidates = await this.ctx.workspaceRegistry.missingDirectories(request.path)
+          if (candidates.length) throw new RemoteError('workspace/possible-move', 'Check missing workspaces before adding this folder', { candidates })
         }
         const workspace = await this.ctx.workspaceRegistry.create(request.path)
         return { workspace: workspaceView(workspace), created: true }

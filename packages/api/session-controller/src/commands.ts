@@ -1,5 +1,6 @@
 /** Session commands whose activation policy is explicit at each Remote method. */
 
+import type {} from '@deepseek-ai/dsh-working-directory'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { continuationProjectionDefinition, type ContinuationState } from './continuation.ts'
 
@@ -129,12 +130,14 @@ export class SessionCommandController {
         })
       }
     }
+    if (workspace) await this.requireDirectory(workspace)
     const cwd = workspace?.path ?? request.cwd ?? this.defaultCwd
     let created: ApiSessionCreated
     try {
       created = await this.agents.createSession({
         ...(request.sessionId === undefined ? {} : { sessionId: request.sessionId }),
         cwd,
+        ...(workspace && { workspace }),
         ...(request.agentPreset === undefined ? {} : { agentPreset: request.agentPreset }),
         reusable: sessionId => !this.ctx.workspaceRegistry.archivedSessionIds.includes(sessionId)
           && (workspace === undefined || workspace.sessionIds.includes(sessionId)),
@@ -292,6 +295,7 @@ export class SessionCommandController {
         {},
       )
     }
+    if (workspace) await this.requireDirectory(workspace)
     const childId = brandString<SessionId>(`session-${randomUUID()}`)
     const composition = await this.agents.composeAgent(this.agents.presetForObservation(source))
     try {
@@ -300,6 +304,7 @@ export class SessionCommandController {
       const child = await source.data.fork(childId, {
         at: boundary,
         meta: {
+          ...(workspace && { cwd: workspace.path }),
           // A side conversation records its source so the source can list its side conversations.
           ...(request.origin === 'side' ? { origin: request.origin, parentSession: request.sessionId } : {}),
           ...(composition.agentPreset === undefined
@@ -343,6 +348,17 @@ export class SessionCommandController {
   async prompt(request: SessionPromptRequest, source: MessageSource): Promise<SessionPromptValue> {
     const agent = await this.resolveAgent(request.sessionId)
     if (this.hasPromptRequest(agent.session, request.requestId)) return { accepted: true }
+    // Queue the directory notice with this prompt, before the Agent claims its first batch.
+    const working = this.ctx.get('workingDirectory')
+    if (working && !working.environment(agent.session)) {
+      const current = working.get(agent.session)
+      const owner = this.ctx.workspaceRegistry.list().find(item => item.sessionIds.includes(agent.session.id))
+      if (owner) await this.requireDirectory(owner)
+      if (owner && current !== owner.path) {
+        await working.set(agent, owner.path)
+        if (this.hasPromptRequest(agent.session, request.requestId)) return { accepted: true }
+      }
+    }
     if (request.content.length === 0) {
       try {
         return await agent.runMaintenance(() => {
@@ -597,6 +613,12 @@ export class SessionCommandController {
     const found = await this.agents.resolveAgent(sessionId)
     if ('error' in found) throw found.error
     return found.agent
+  }
+
+  private async requireDirectory(workspace: Workspace): Promise<void> {
+    if (await workspace.status() === 'missing-dir') {
+      throw new RemoteError('gateway/bad-request', `Locate the missing workspace folder "${workspace.path}" before continuing`, {})
+    }
   }
 
   private rejectCreation(error: unknown): never {

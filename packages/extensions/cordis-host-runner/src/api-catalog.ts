@@ -5897,6 +5897,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Host service backing the generated `ctx.remote.workspace` namespace.',
     methods: [
       {
+        signature: '@Remote(\'missingDirectories\') missingDirectories(): Promise<WorkspaceId[]>',
+        description: 'Check folder availability when the workspace chooser opens.',
+        parameters: [],
+        returns: 'Registrations whose directory is currently unavailable.',
+      },
+      {
         signature: '@Remote(\'create\') create(request: WorkspaceCreateRequest): Promise<WorkspaceCreateValue>',
         description: 'Create or idempotently resolve one Workspace over an existing directory.',
         parameters: [{ name: 'request', description: 'directory path to register.' }],
@@ -6030,7 +6036,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   {
     key: 'workspaceRegistry',
     summary: 'Durable workspace registry.',
-    description: 'Durable workspace registry. Startup waits for `sessionPersistence`, builds one canonical-cwd header index, and completes the one-time history bootstrap before the service becomes active. The persistence dependency is mandatory so an unavailable peer can never be mistaken for an empty history and commit the initialized marker.',
+    description: 'Durable workspace registry. Startup waits for `sessionPersistence`, builds a session header index, and completes the one-time history bootstrap before the service becomes active. The persistence dependency is mandatory so an unavailable peer can never be mistaken for an empty history and commit the initialized marker.',
     methods: [
       {
         signature: 'async create(path: string, title?: string): Promise<Workspace>',
@@ -6052,7 +6058,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'list(): Workspace[]',
-        description: 'Synchronous workspace projection in durable registry order. Every entity\'s `sessionIds` getter is already filtered by the startup/live canonical-cwd header index; this method performs no persistence reads.',
+        description: 'Synchronous workspace projection in durable registry order without persistence reads.',
         parameters: [],
         returns: 'a fresh ordered array of workspace entities.',
       },
@@ -6100,9 +6106,21 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async resolveByPath(path: string): Promise<Workspace | undefined>',
-        description: 'Resolve by canonical directory path without creating or mutating a workspace. A missing path rejects during `realpath`; an existing unowned directory returns `undefined`.',
+        description: 'Resolve by canonical directory path without creating or mutating a workspace. A missing path rejects during `realpath`; an existing unowned directory or a replacement at the same path returns `undefined`.',
         parameters: [{ name: 'path', description: 'Existing directory path in a fully qualified spelling.' }],
         returns: 'the workspace owning the canonical path, when one exists.',
+      },
+      {
+        signature: 'async missingDirectories(path?: string): Promise<WorkspaceId[]>',
+        description: 'Check current folder availability without modifying any registration.',
+        parameters: [{ name: 'path', description: 'Optional directory being added. Only likely matches are returned when supplied.' }],
+        returns: 'Missing registrations, without changing their ownership.',
+      },
+      {
+        signature: 'relocate(id: WorkspaceId, path: string): Promise<Workspace>',
+        description: 'Rebind a missing directory without changing the workspace or its attached Session ids.',
+        parameters: [{ name: 'id', description: 'Registration explicitly selected by the owner.' }, { name: 'path', description: 'Existing replacement directory.' }],
+        returns: 'The updated registration. Occupied paths and different local directories reject.',
       },
     ],
   },
@@ -7246,6 +7264,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'Coordinate directory validation and publication with a resource operation on the directory, such as a checkout being removed.',
     description: 'Coordinate directory validation and publication with a resource operation on the directory, such as a checkout being removed. A listener that must wait awaits that operation, then calls `next()`; every other listener calls `next()` at once. A rejection fails this access and leaves the recorded directory unchanged; it is not a fallback.',
     parameters: [{ name: 'request', description: 'owner, requested path (null validates the current directory), and the access\'s cancellation.' }, { name: 'next', description: 'perform validation and commit.' }],
+  },
+  {
+    name: 'workspace/before-relocate',
+    mode: 'parallel',
+    signature: '\'workspace/before-relocate\'(path: string): void',
+    summary: 'Give directory-backed services a chance to reserve the old association and reject a conflict.',
+    description: 'Give directory-backed services a chance to reserve the old association and reject a conflict.',
+    parameters: [{ name: 'path', description: 'Canonical target of the pending relocation.' }],
   },
   {
     name: 'workspace/session-activity',
@@ -13613,7 +13639,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkspaceCreateRequest',
-    declaration: 'export interface WorkspaceCreateRequest {\n    readonly path: string;\n}',
+    declaration: 'export interface WorkspaceCreateRequest {\n    readonly path: string;\n    readonly relocate?: WorkspaceId;\n    readonly separate?: boolean;\n}',
   },
   {
     name: 'WorkspaceCreateValue',

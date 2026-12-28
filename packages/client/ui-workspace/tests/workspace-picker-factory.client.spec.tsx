@@ -112,7 +112,7 @@ describe('workspace.picker Factory', () => {
     const runtime = await bench()
     try {
       await runtime.mount(probeFlowPlugin)
-      openMenu()
+      await act(async () => { openMenu() })
       expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual(['Alpha', ADD])
       fireEvent.click(screen.getByRole('menuitem', { name: 'Alpha' }))
       expect(screen.getByRole('status').textContent).toBe(ALPHA)
