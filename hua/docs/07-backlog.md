@@ -246,3 +246,4 @@
 | WSP-4 | 换片子时提醒新建工作区，支持跨工作区复制角色 [#1072](https://github.com/HUAHUAI23/hua/issues/1072) | 3 | WSP-1 |
 | WSP-5 | 用真实 Blender 验证工作区与画布的素材往返 [#1073](https://github.com/HUAHUAI23/hua/issues/1073) | 2 | WSP-3 |
 | UIR-23 | 没有账号插件时仍在发送前检查助手模型 [#1074](https://github.com/HUAHUAI23/hua/issues/1074) | 1 | — |
+| UIR-24 | 预设管理改为单层两栏，统一目录选择框 [#1075](https://github.com/HUAHUAI23/hua/issues/1075) | 4 | UIR-21 |
