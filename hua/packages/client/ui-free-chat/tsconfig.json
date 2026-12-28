@@ -17,7 +17,6 @@
     { "path": "../../../../packages/core/session" },
     { "path": "../../../../packages/typert/protocol" },
     { "path": "../../agent/free-chat" },
-    { "path": "../../agent/knowledge" },
     { "path": "../../agent/prompt-presets" },
     { "path": "../ui-kit" }
   ]

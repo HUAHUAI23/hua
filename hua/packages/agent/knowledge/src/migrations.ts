@@ -1,4 +1,4 @@
-/** SQLite tables for the two independently backed-up entities. */
+/** 旧知识库表只用于一次性本地导出。 */
 import type { ModuleMigration } from '@hua/db'
 
 /** Only live rows reserve names and content hashes. */
@@ -32,5 +32,11 @@ export const migrations: readonly ModuleMigration[] = [{
       CREATE UNIQUE INDEX knowledge_entry_source ON knowledge_entries(collection_id, kind, name) WHERE deleted_at IS NULL;
       CREATE UNIQUE INDEX knowledge_entry_hash ON knowledge_entries(collection_id, sha256) WHERE deleted_at IS NULL;
     `)
+  },
+}, {
+  version: 2,
+  up(db) {
+    // 先持久化目录分配，中断后能找回已经写出的文件。
+    db.exec('ALTER TABLE knowledge_collections ADD COLUMN export_name TEXT')
   },
 }]

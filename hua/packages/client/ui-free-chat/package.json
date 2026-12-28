@@ -32,7 +32,6 @@
     "@deepseek-ai/dsh-session": "workspace:^",
     "@deepseek-ai/dsh-typert-protocol": "workspace:^",
     "@hua/free-chat": "workspace:~",
-    "@hua/knowledge": "workspace:~",
     "@hua/prompt-presets": "workspace:~",
     "@hua/ui-kit": "workspace:~"
   },

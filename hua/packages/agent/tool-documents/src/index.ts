@@ -149,7 +149,7 @@ const changeOutput = {
  * @param ctx - 决定工具可见范围并提供文档服务的上下文。
  */
 export function apply(ctx: Context): void {
-  ctx.inject(['knowledge', 'promptPresets', 'freeChat'], registerChatTools)
+  ctx.inject(['promptPresets', 'freeChat'], registerChatTools)
   const documents = ctx.documents
   function ownedId(value: string, exec: ToolExecution) {
     const id = parseId(value)
