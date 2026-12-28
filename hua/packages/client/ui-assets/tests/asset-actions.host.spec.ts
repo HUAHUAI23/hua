@@ -50,13 +50,16 @@ function createHostFixture() {
       status: 'ready',
     } as MediaObject
   })
+  const removeFromLibrary = vi.fn()
   const mediaStore = {
+    removeFromLibrary,
     importStream: importStreamSpy,
   } as Pick<MediaStoreHost, 'importStream'> as MediaStoreHost
 
   const canvasId = newCanvasId()
   const nodes: CanvasNode[] = []
   const canvas = {
+    list: () => [{ id: canvasId, title: '海边', createdAt: 1, updatedAt: 1 }],
     read: vi.fn((id: CanvasId) => {
       if (id !== canvasId) throw new Error('HUA_CANVAS_NOT_FOUND')
       const snapshot: CanvasSnapshot = { id: canvasId, seq: nodes.length, nodes: [...nodes], edges: [] }
@@ -117,10 +120,36 @@ function createHostFixture() {
   ctx.provide('connection', connection as never)
 
   const service = new AssetActionsRemote(ctx)
-  return { ctx, service, storyAssets, importStreamSpy, canvas, canvasId, nodes, importedIds, registeredRoutes }
+  return { ctx, service, removeFromLibrary, storyAssets, importStreamSpy, canvas, canvasId, nodes, importedIds, registeredRoutes }
 }
 
 describe('AssetActionsRemote (Host)', () => {
+  it('requires a new confirmation when canvas input or version usage changes', () => {
+    const { service, removeFromLibrary, canvasId, nodes } = createHostFixture()
+    const id = newMediaObjectId()
+    const selection = [{ id, revision: 0 }]
+    const previous = service.mediaUses([id])
+    expect(previous).toEqual([])
+    const nodeId = newNodeId()
+    nodes.push({
+      id: nodeId, createdBy: 'person', frame: { position: { x: 10, y: 20 } },
+      data: {
+        nodeType: 'local_upload', title: '开场',
+        media: { mediaObjectId: id, kind: 'image', mimeType: 'image/png' },
+      },
+    })
+    expect(service.removeMedia(selection, previous)).toBe(false)
+    expect(removeFromLibrary).not.toHaveBeenCalled()
+    const current = service.mediaUses([id])
+    expect(current).toEqual([{ mediaId: id, canvasId, canvasTitle: '海边', nodeId, nodeTitle: '开场' }])
+    expect(service.removeMedia(selection, current)).toBe(true)
+    expect(removeFromLibrary).toHaveBeenCalledWith(selection)
+    expect(() => service.removeMedia([{ id, revision: -1 }], current)).toThrow()
+    expect(() => service.mediaUses([id, id])).toThrow()
+    expect(() => service.mediaUses([])).toThrow()
+    expect(removeFromLibrary).toHaveBeenCalledTimes(1)
+  })
+
   it('registers a streaming binary upload route and imports + binds valid raw PNG bytes', async () => {
     const { storyAssets, importStreamSpy, canvasId, importedIds, registeredRoutes } = createHostFixture()
     await Promise.resolve()

@@ -3357,6 +3357,9 @@ importers:
       '@hua/ui-layout':
         specifier: workspace:~
         version: link:../ui-layout
+      '@hua/ui-layout-host':
+        specifier: workspace:~
+        version: link:../ui-layout-host
       '@hua/ui-media':
         specifier: workspace:~
         version: link:../ui-media
@@ -3376,6 +3379,9 @@ importers:
       '@deepseek-ai/dsh-client-test-runtime':
         specifier: workspace:^
         version: link:../../../../packages/test-support/client-runtime
+      '@deepseek-ai/dsh-client-ui-file-actions':
+        specifier: workspace:^
+        version: link:../../../../packages/client/ui-file-actions
       '@deepseek-ai/dsh-client-ui-layout':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-layout

@@ -3,6 +3,15 @@ import { kitEn, kitZh } from '@hua/ui-kit/client'
 /** English dictionary for the Hua story assets board (sentence case). */
 export const en = {
   ...kitEn,
+  selectMedia: 'Select {name}', selection: '{count} selected', clearSelection: 'Clear selection',
+  mediaDetails: 'Asset details', sourceCanvas: 'Source canvas', mediaTime: 'Added', mediaModel: 'Model',
+  mediaPrompt: 'Prompt', noMetadata: 'Not recorded', viewCanvas: 'View on canvas', addMedia: 'Add to current canvas',
+  saveMedia: 'Save as…', destination: 'Current canvas', chooseCanvas: 'Choose a canvas',
+  removeMedia: 'Delete {count} from assets?', removeHint: 'Removes these items from the global library and releases library uploads across workspaces. Copies used by canvases, tasks and story assets are kept.',
+  mediaUsed: 'Used on these canvases', changedUses: 'Canvas usage changed. Check the updated list before deleting.',
+  checkingUses: 'Checking canvas usage…', usesFailed: 'Could not check canvas usage.', mediaActionFailed: 'Could not finish. Refresh the library and try again.',
+  saveFailed: 'Could not save {name}. Check the destination and try again.',
+  previousPage: 'Previous page', nextPage: 'Next page', libraryPage: 'Page {page}',
   librarySearch: 'Search assets', libraryUpload: 'Upload', libraryAll: 'All',
   image: 'Images', video: 'Videos', audio: 'Audio', movie: 'Final cuts',
   librarySource: 'Source', librarySources: 'All sources', generated: 'Generated', upload: 'Uploaded',
@@ -162,6 +171,15 @@ export type AssetsLocaleKey = keyof typeof en
 /** Chinese dictionary for the Hua story assets board. */
 export const zh: Record<AssetsLocaleKey, string> = {
   ...kitZh,
+  selectMedia: '选择「{name}」', selection: '已选 {count} 项', clearSelection: '取消选择',
+  mediaDetails: '素材详情', sourceCanvas: '来源画布', mediaTime: '入库时间', mediaModel: '模型',
+  mediaPrompt: '提示词', noMetadata: '未记录', viewCanvas: '在画布中查看', addMedia: '添加到当前画布',
+  saveMedia: '另存为…', destination: '当前画布', chooseCanvas: '选择画布',
+  removeMedia: '从资产中删除 {count} 项？', removeHint: '将从全局资产中移除，并解除各工作区的资产库上传记录。画布、任务和故事资产仍在使用的原件会保留。',
+  mediaUsed: '以下画布正在使用', changedUses: '画布引用已变化，请核对最新列表后再删除',
+  checkingUses: '正在检查画布引用…', usesFailed: '无法检查画布引用', mediaActionFailed: '操作未完成，请刷新资产后重试',
+  saveFailed: '无法保存「{name}」，请检查保存位置后重试',
+  previousPage: '上一页', nextPage: '下一页', libraryPage: '第 {page} 页',
   librarySearch: '搜索资产', libraryUpload: '上传', libraryAll: '全部',
   image: '图片', video: '视频', audio: '音频', movie: '成片',
   librarySource: '来源', librarySources: '全部来源', generated: '生成', upload: '上传',

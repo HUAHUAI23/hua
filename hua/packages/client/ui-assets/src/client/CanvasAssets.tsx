@@ -1,5 +1,5 @@
 /** Canvas header action and the composer belonging to the same split view. */
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Context } from '@deepseek-ai/cordis'
 import { IconLayersOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -10,6 +10,7 @@ import { ToolbarButton } from '@hua/ui-kit/client'
 import type { CanvasFocus } from '@hua/ui-layout/client'
 import { StoryAssetsBoard, type StoryAssetsBoardProps } from './StoryAssetsBoard.tsx'
 import { isSameAssetScope, resolveCanvasAssetScope } from './queries.ts'
+import type { LibraryNode } from '../types.ts'
 import css from './assets.module.css'
 
 interface Destination {
@@ -29,9 +30,9 @@ declare module '@deepseek-ai/cordis' {
     /**
      * Reveal the canvas without selecting or creating a node for an asset.
      * @mode emit
-     * @param target - Canvas and either a node or an asset.
+     * @param target - Canvas with an optional node or story asset to focus.
      */
-    'hua/canvas/navigate'(target: CanvasFocus | { canvasId: CanvasId; assetId: AssetId; nodeId?: never; pinned?: never }): void
+    'hua/canvas/navigate'(target: CanvasFocus | { canvasId: CanvasId; assetId?: AssetId; nodeId?: never; pinned?: never }): void
   }
 }
 
@@ -39,7 +40,24 @@ type Insert = (item: AssetView | string) => boolean
 type Editors = WeakMap<Element, Insert>
 type EditorProps = Pick<PropsRuntime<'conversation.input.dock'>, 'session' | 'inputActions' | 'useInput'>
 
-function AssetComposer({ ctx, editors, session, inputActions, useInput }: EditorProps & { ctx: Context; editors: Editors }) {
+type PendingReference = { sessionId: string; item: LibraryNode }
+type References = { pending?: PendingReference }
+
+function AssetComposer({ ctx, editors, session, inputActions, useInput, references }: EditorProps & {
+  ctx: Context; editors: Editors; references: References
+}) {
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    const pending = references.pending
+    if (pending?.sessionId !== session.sessionId) return
+    delete references.pending
+    const binding = ctx.get('sessions')?.binding(session.sessionId)
+    const editor = binding && ctx.get('conversation')?.input.for(binding.ctx)
+    const ref = 'mediaId: ' + pending.item.id
+    if (!editor?.addReferences([{ source: 'libraryMedia', label: pending.item.title, ref, clipboardText: ref }])) {
+      setFailed(true)
+    } else editor.focus()
+  }, [ctx, references, session.sessionId])
   const anchor = useRef<HTMLSpanElement>(null)
   const input = useInput(state => state)
   const latest = useRef(input)
@@ -64,7 +82,7 @@ function AssetComposer({ ctx, editors, session, inputActions, useInput }: Editor
     })
     return () => { editors.delete(workspace) }
   }, [ctx, editors, session.sessionId, inputActions])
-  return <span ref={anchor} hidden />
+  return <span ref={anchor} hidden={!failed} role="alert">{failed && ctx.locale.bind('huaAssets')('insertError')}</span>
 }
 
 interface DrawerProps extends StoryAssetsBoardProps {
@@ -112,10 +130,18 @@ function CanvasAssets({ canvasId, t, actions, queryClient, editors, subscribe }:
  */
 export function registerCanvasAssets(ctx: Context, props: Pick<StoryAssetsBoardProps, 'actions' | 'queryClient'>) {
   const editors: Editors = new WeakMap()
+  const references: References = {}
+  function reference(item: LibraryNode, sessionId: string, canvasId: CanvasId | undefined) {
+    references.pending = { sessionId, item }
+    if (canvasId) ctx.emit('hua/canvas/navigate', { canvasId })
+    else ctx.layout.selectPanel(null)
+  }
   const drawers = new Map<CanvasId, (assetId: AssetId) => void>()
   let pending: { canvasId: CanvasId; assetId: AssetId } | undefined
   let latest = 0
+  let lastCanvas: CanvasId | undefined
   const subscribe: DrawerProps['subscribe'] = (id, show) => {
+    lastCanvas = id
     drawers.set(id, show)
     if (pending?.canvasId === id) {
       show(pending.assetId)
@@ -146,11 +172,11 @@ export function registerCanvasAssets(ctx: Context, props: Pick<StoryAssetsBoardP
   })
   ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
     name: 'conversation.input.dock', id: 'hua-asset-composer', locale: 'huaAssets',
-    inject: () => ({ ctx, editors }),
+    inject: () => ({ ctx, editors, references }),
   }, AssetComposer))
   ctx.slots.inject('hua.canvas.actions', () => ctx.slots.register({
     name: 'hua.canvas.actions', id: 'hua-story-assets', locale: 'huaAssets', order: -1,
     inject: () => ({ ...props, editors, subscribe }),
   }, input => <CanvasAssets key={input.canvasId} {...input} />))
-  return open
+  return { openStory: open, reference, lastCanvas: () => lastCanvas }
 }

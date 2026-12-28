@@ -64,6 +64,8 @@ Playwright 辅助函数按领域拆分在 `hua/e2e/helpers/`（`approval.ts`、`
 
 `canvas.electron.ts` 在不同窗口尺寸下检查生图和生视频停靠面板、视口控件与小地图是否相互遮挡。调整窗口后，对话分栏可能继续改变画布宽度。每次比较的坐标都在同一次 `evaluate` 中读取，打开小地图后重新测量。
 
+`asset-library.electron.ts` 使用本机 FFmpeg 验证全局资产的上传去重、筛选、重启、图像与音视频预览、单项与批量另存原件、批量添加到画布、引用到已有草稿以及全局删除后的画布保留。见 [完整应用截图](uir-26/README.md)。
+
 `remotes.electron.ts` 验收跨插件的 Remote 调用：生成节点从故事资产中选取参考图，对话链卡片读取并采纳结果，新画布用导演助手开始对话。前两项界面读取的服务由其他插件挂载。
 
 [首次使用和错误恢复走查](uir-11/README.md)记录完整桌面应用的操作步骤及截图。`first-use.electron.ts` 从无账号和密钥的产品配置开始，通过回环服务验证助手连接失败与恢复，并检查首次验证成功后直接发送原草稿所用的模型、消息原文和回复。手选模型失效后，回车不能提交，草稿仍可编辑。`connections.electron.ts` 检查保存图片连接后返回草稿。`asset-recovery.electron.ts` 验证第一张画布、资产写入失败和原图恢复，需设置 HUA_FFMPEG_ROOT。

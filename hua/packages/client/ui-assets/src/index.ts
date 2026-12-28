@@ -4,6 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@hua/canvas'
+import { addLibraryNodes, libraryUses, validateSelection } from './library.ts'
 import { ProjectIdSchema } from '@hua/contracts'
 import type {} from '@hua/gen-tasks'
 import { MediaError } from '@hua/media-store'
@@ -17,6 +18,11 @@ import {
 import {
   ASSET_IMAGE_UPLOAD_PATH,
   MAX_ASSET_IMAGE_UPLOAD_BYTES,
+  type LibraryIds,
+  type LibraryUses,
+  type LibraryRemoval,
+  type LibraryPlacement,
+  type LibraryFocus,
   type OpenAssetImageNodeRequest,
   type OpenAssetImageNodeResult,
   type SaveAssetVariantRequest,
@@ -109,6 +115,42 @@ export class AssetActionsRemote extends TypertRemoteService {
         'hua-ui-assets: binary image upload route',
       )
     })
+  }
+
+  /**
+   * @param ids Originals selected in the global library.
+   * @returns Live canvas uses across workspaces, independent of the list filters.
+   */
+  @Remote('mediaUses')
+  mediaUses(ids: LibraryIds): LibraryUses {
+    return libraryUses(this.ctx.canvas, ids)
+  }
+
+  /**
+   * @param request Explicit destination and selected originals in insertion order.
+   * @returns First new node to focus after the atomic edit.
+   */
+  @Remote('addMedia')
+  addMedia(request: LibraryPlacement): LibraryFocus {
+    return { nodeId: addLibraryNodes(this.ctx, request.canvasId, request.items) }
+  }
+
+  /**
+   * @param items Selected original IDs and import revisions.
+   * @param confirmed Uses shown in the confirmation dialog.
+   * @returns False without deleting if the uses changed.
+   */
+  @Remote('removeMedia')
+  removeMedia(items: LibraryRemoval, confirmed: LibraryUses): boolean {
+    validateSelection(items)
+    const current = this.mediaUses(items.map(item => item.id))
+    if (current.length !== confirmed.length || current.some((use, i) => {
+      const previous = confirmed[i]
+      return !previous || previous.mediaId !== use.mediaId || previous.canvasId !== use.canvasId
+        || previous.nodeId !== use.nodeId || previous.canvasTitle !== use.canvasTitle || previous.nodeTitle !== use.nodeTitle
+    })) return false
+    this.ctx.mediaStore.removeFromLibrary(items)
+    return true
   }
 
   /** Read local originals without changing the scope of story references. */

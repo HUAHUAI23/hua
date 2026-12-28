@@ -68,6 +68,8 @@ interface ReplayOptions {
   imageConnection?: boolean
   mediaImport?: boolean
   downloadFile?: string
+  /** Ordered save destinations for a batch of native downloads. */
+  downloadFiles?: readonly string[]
   /** Linux 保存对话框返回隔离目录下的成片路径。 */
   saveMovie?: boolean
   expectHostExit?: boolean
@@ -435,9 +437,18 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
             }
           }, options.expectHostExit === true)
           if (options.mediaImport) {
-            await app.evaluate(({ session }, destination) => {
-              session.defaultSession.once('will-download', (_event, item) => { item.setSavePath(destination) })
-            }, join(home, options.downloadFile ?? 'download.png'))
+            const files = options.downloadFiles ?? [options.downloadFile ?? 'download.png']
+            await app.evaluate(({ session }, destinations) => {
+              function next() {
+                const destination = destinations.shift()
+                if (!destination) return
+                session.defaultSession.once('will-download', (_event, item) => {
+                  item.setSavePath(destination)
+                  next()
+                })
+              }
+              next()
+            }, files.map(file => join(home, file)))
           }
           if (models === 'product') {
             const welcome = () => app.windows().find(window => window.url().endsWith('/welcome.html'))

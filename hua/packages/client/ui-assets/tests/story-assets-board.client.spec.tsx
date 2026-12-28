@@ -873,6 +873,7 @@ describe('@hua/ui-assets Cordis plugin registration', () => {
     runtime.remote.provideNamespaces({
       storyAssets: storyAssetsRemoteService,
       canvas: canvasRemoteService,
+      canvasLayout: {},
       assetActions: { listMedia: async () => ({ ok: true, value: { items: [] } }) },
     })
 
