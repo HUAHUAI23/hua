@@ -157,12 +157,14 @@ describe('FileSystem provider seam', () => {
       .rejects.toMatchObject({ code: 'FS_IO_ERROR' })
   })
 
-  it('rejects a byte write when a provider cannot store bytes', async () => {
+  it('rejects a byte write or a target lock that a provider does not support', async () => {
     const ctx = new Context()
     await ctx.plugin(FakeFileSystem)
     const fs = ctx.fs as FakeFileSystem
     await expect(fs.writeBytes(await fs.resolve('a.bin'), new Uint8Array([1, 2])))
       .rejects.toThrow('This filesystem provider cannot write bytes.')
+    await expect(fs.exclusive([await fs.resolve('a.bin')], () => Promise.resolve()))
+      .rejects.toThrow('This filesystem provider cannot lock targets.')
   })
 
   it('listDir returns child entry targets without reading file content', async () => {

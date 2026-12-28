@@ -736,6 +736,22 @@ describe('writeText', () => {
     expect(lockCount(fs)).toBe(0)
   })
 
+  it('holds mutations of a target until an exclusive change to it settles', async () => {
+    await writeFile(join(dir, 'a.txt'), 'base')
+    const target = await fs.resolve('a.txt')
+    let edit: Promise<unknown> | undefined
+    await fs.exclusive([target, target], async () => {
+      edit = fs.editText(target, { oldString: 'base', newString: 'edited', replaceAll: false })
+      await new Promise(resolve => setTimeout(resolve, 20))
+      expect(await readFile(join(dir, 'a.txt'), 'utf8')).toBe('base')
+      await writeFile(join(dir, 'a.txt'), 'base, changed')
+    })
+    await edit
+    expect(await readFile(join(dir, 'a.txt'), 'utf8')).toBe('edited, changed')
+    await expect(fs.exclusive([target], () => Promise.reject(new Error('failed')))).rejects.toThrow('failed')
+    expect(lockCount(fs)).toBe(0)
+  })
+
   it('two concurrent guarded writes: one updates, the other is rejected as stale', async () => {
     await writeFile(join(dir, 'a.txt'), 'base')
     const target = await fs.resolve('a.txt')
