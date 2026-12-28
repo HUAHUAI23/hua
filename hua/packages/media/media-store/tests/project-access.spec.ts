@@ -1,6 +1,6 @@
 import { ReadableStream } from 'node:stream/web'
 import sharp from 'sharp'
-import { newCanvasId, newGenTaskId, newProjectId, type ProjectId } from '@hua/ids'
+import { newCanvasId, newGenTaskId, newMediaObjectId, newProjectId, type ProjectId } from '@hua/ids'
 import { createTestEnvironment } from '@hua/test-support'
 import { expect, it, onTestFinished } from 'vitest'
 import { Config, MEDIA_MIGRATIONS } from '../src/index.ts'
@@ -26,7 +26,7 @@ async function fixture(purpose: 'upload' | 'generation_output' | 'derived' = 'up
       controller.close()
     },
   }), { purpose })
-  return { store, id, a, b, projects, bytes }
+  return { store, id, a, b, projects, bytes, database }
 }
 
 it('grants each project that references shared media and denies a project without a reference', async () => {
@@ -179,7 +179,7 @@ it('matches prompts and names only on references satisfying both canvas and work
   for (const result of results) store.ref(id, { kind: 'task', id: result.id, role: 'result' })
   for (const { canvasId, prompt, project } of results) {
     for (const scope of [{ canvasId }, { canvasId, projectId: project }]) {
-      expect(store.list(scope, tasks).items).toMatchObject([{ id, title: prompt, projectIds: [project], canvasIds: [canvasId] }])
+      expect(store.list(scope, tasks).items).toMatchObject([{ id, title: prompt, prompt, model: 'test', sourceCanvasId: canvasId, projectIds: [project], canvasIds: [canvasId] }])
       for (const search of ['secret', ...results.filter(r => r.canvasId !== canvasId).map(r => r.prompt)]) {
         expect(store.list({ ...scope, search }, tasks).items).toEqual([])
       }
@@ -206,4 +206,55 @@ it('paginates by time and ID, excluding derived bytes and rejecting invalid curs
   expect(() => store.list({ limit: 0 })).toThrow()
   expect(() => store.list({ cursor: 'invalid' })).toThrow()
   expect(store.list({ kind: 'movie' }).items).toEqual([])
+})
+
+it('removes library owners together, preserves canvas bytes and rejects stale confirmations after reimport', async () => {
+  const { store, id, a, b, bytes, projects } = await fixture()
+  store.registerOwnerScope('canvas', owner => projects.get(owner))
+  store.registerOwnerKind('library_upload', 'backup')
+  store.registerOwnerScope('library_upload', owner => owner === a ? a : b)
+  const owner = { kind: 'library_upload', id: b, role: 'frame.png' }
+  store.ref(id, owner)
+  store.ref(id, { ...owner, id: a })
+  store.ref(id, { kind: 'canvas', id: 'canvas-a', role: 'upload' })
+  const first = store.list({}).items[0]!
+  expect(() => { store.removeFromLibrary([first, first]) }).toThrow()
+  expect(store.list({ projectId: b }).items).toHaveLength(1)
+  store.removeFromLibrary([first])
+  expect(store.list({}).items).toEqual([])
+  expect(store.projectAccess(a, id)).toBe(true)
+  expect(store.projectAccess(b, id)).toBe(false)
+  expect(store.get(id)?.id).toBe(id)
+  await store.importStream(ReadableStream.from([bytes]), { purpose: 'upload', owner })
+  const second = store.list({}).items[0]!
+  expect(second.revision).toBeGreaterThan(first.revision)
+  expect(() => { store.removeFromLibrary([first]) }).toThrow()
+  expect(store.list({ projectId: b }).items).toHaveLength(1)
+})
+
+it('pages through 1000 originals with identical timestamps without omissions or duplicates', async () => {
+  const { store, database } = await fixture()
+  database.transaction(db => {
+    for (let i = 1; i < 1000; i++) {
+      const id = newMediaObjectId()
+      db.writeSyncable('media_objects', {
+        id, sha256: i.toString(16).padStart(64, '0'), bytes: 128, mime: 'image/png',
+        purpose: 'upload', source_kind: 'stream', status: 'ready',
+      })
+      db.run(`INSERT INTO media_local_state(media_id,availability,created_at,updated_at) VALUES(?,'available',0,0)`, [id])
+    }
+    db.run('UPDATE media_objects SET created_at=1')
+  })
+  const ids = new Set<string>()
+  let page = store.list({})
+  for (;;) {
+    expect(page.items.length).toBeLessThanOrEqual(48)
+    for (const item of page.items) {
+      expect(ids.has(item.id)).toBe(false)
+      ids.add(item.id)
+    }
+    if (!page.next) break
+    page = store.list({ cursor: page.next })
+  }
+  expect(ids.size).toBe(1000)
 })

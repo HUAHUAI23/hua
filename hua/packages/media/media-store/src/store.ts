@@ -139,6 +139,7 @@ export class Store extends References implements MediaStoreHost {
       db.run(`INSERT INTO media_local_state(media_id,availability,last_verified_at,unreferenced_since,created_at,updated_at)
         VALUES(?,'available',?,?,?,?) ON CONFLICT(media_id) DO UPDATE SET availability='available',
         unreferenced_since=CASE WHEN unreferenced_since IS NOT NULL THEN excluded.unreferenced_since END,
+        library_hidden=0, library_rev=library_rev+1,
         last_verified_at=excluded.last_verified_at, updated_at=excluded.updated_at`, [id,now,now,now,now])
       if (options.owner) this.ref(id, options.owner, db)
       const object = ready(db, id)
