@@ -26,7 +26,7 @@ export * from './error.ts'
 export { canvasGroupPadding, groupDisplayPositions } from './group-layout.ts'
 export { collectSectionMemberIds, collectSectionRunIds, ensureSection, episodeSectionTitle, findSection } from './sections.ts'
 export { createFakePlanCanvas, type FakePlanCanvas } from './fake.ts'
-export { canvasProject, prepareCanvasWorkspace, scopeProject } from './project.ts'
+export { canvasProject, scopeProject } from './project.ts'
 
 /** Origin assigned by the authenticated Host caller. */
 export type CanvasOrigin =
@@ -170,6 +170,12 @@ export interface CanvasWorkspace {
 export interface CanvasService {
   /** @returns 当前登记的工作区和保留的历史归属，默认工作区在前。 */
   workspaces?(): readonly CanvasWorkspace[]
+  /**
+   * 等待首次工作区登记。失败或取消时调用方不得写入画布。
+   * @param signal - 创建请求的取消信号。
+   * @returns 默认目录准备完成或不适用时结束。
+   */
+  prepareWorkspace?(signal: AbortSignal): Promise<void>
   /** @param sessionId - 当前会话。@param cwd - 会话头记录的目录。@returns 会话所属的创作范围。 */
   projectForSession?(sessionId: SessionId, cwd?: string): ProjectId | undefined
   /**

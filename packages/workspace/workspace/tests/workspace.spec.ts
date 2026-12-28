@@ -1642,7 +1642,22 @@ describe('first-use Workspace preparation', () => {
     expect(workspace?.title).toBe('Workspace')
   })
 
-  it.each(['persisted', 'live'] as const)('refuses registration when a %s Session appears during directory preparation', async (kind) => {
+  it.each(['other directory', 'stored only', 'existing'] as const)('keeps first-use restrictions for a Session (%s)', async (kind) => {
+    const h = await firstUse()
+    const cwd = join(h.directoryRoot, 'nested', 'Workspace')
+    const arrived = header('arrival', kind === 'other directory' ? h.directoryRoot : cwd)
+    if (kind === 'existing') h.setSessions([arrived])
+    const workspace = await h.registry.initializeDefault(async () => {
+      h.setSessions([arrived])
+      if (kind !== 'stored only') vi.spyOn(h.ctx.sessions, 'list').mockReturnValue([{ header: arrived }] as never)
+      return cwd
+    })
+    expect(workspace).toBeUndefined()
+    expect(h.registry.list()).toEqual([])
+    expect(storedState(h.pool).defaultWorkspaceId).toBeUndefined()
+  })
+
+  it.each(['persisted', 'live'] as const)('refuses registration when a cwd-less %s Session appears during directory preparation', async (kind) => {
     const h = await firstUse()
     const arrived = header('arrived-during-preparation')
     if (kind === 'persisted') {

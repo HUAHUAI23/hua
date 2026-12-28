@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { ToolArgsError } from '@deepseek-ai/dsh-tools'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
-import { prepareCanvasWorkspace, type CanvasMeta } from '@hua/canvas'
+import type { CanvasMeta } from '@hua/canvas'
 import { CanvasIdSchema } from '@hua/contracts'
 import { canvasFailure, requireAgent } from './tool-utils.ts'
 
@@ -46,7 +46,7 @@ export function directoryTools(ctx: Context) {
         const { session } = requireAgent(exec.agent)
         if (!title.trim() || title.trim().length > 200) throw new ToolArgsError(['画布标题须为 1 至 200 个字符。'])
         try {
-          await prepareCanvasWorkspace(ctx, exec.signal)
+          await ctx.canvas.prepareWorkspace?.(exec.signal)
           const projectId = ctx.canvas.projectForSession?.(session.id, session.header.cwd)
           const { id } = ctx.canvas.create({ title: title.trim(), ...(projectId && { projectId }) })
           return describe(ctx.canvasSelection.select(ctx.canvas, session, id, 'create'))

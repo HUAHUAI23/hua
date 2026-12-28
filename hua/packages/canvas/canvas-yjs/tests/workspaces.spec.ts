@@ -188,6 +188,6 @@ it('默认工作区初始化失败时新建明确报错且不写入', async () =
   const cause = new Error('read-only directory')
   ctx.provide('workspaceRegistry', { list: () => [] })
   ctx.provide('workspaceController', { initializeDefault: async () => { throw cause } })
-  await expect(remote.create({ title: '第一张' })).rejects.toMatchObject({ code: 'HUA_CANVAS_OP_INVALID', cause })
+  await expect(remote.create({ title: '第一张' })).rejects.toMatchObject({ code: 'canvas/workspace-unavailable', isDSHRemoteError: true, cause: { cause } })
   expect(canvas.list()).toHaveLength(0)
 })

@@ -27,9 +27,6 @@
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-error": "workspace:^"
   },
-  "devDependencies": {
-    "@deepseek-ai/dsh-api-workspace-controller": "workspace:*"
-  },
   "dependencies": {
     "@deepseek-ai/dsh-session": "workspace:^",
     "@deepseek-ai/dsh-workspace": "workspace:^",

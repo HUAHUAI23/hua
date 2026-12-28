@@ -6,7 +6,6 @@
   },
   "include": ["src"],
   "references": [
-    { "path": "../../../../packages/api/workspace-controller/tsconfig.host.json" },
     { "path": "../../../../packages/core/session" },
     { "path": "../../../../packages/workspace/workspace" },
     { "path": "../../../../vendor/cordis" },

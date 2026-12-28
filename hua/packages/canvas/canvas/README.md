@@ -18,7 +18,7 @@ Host 支持文本、上传、图像、视频、文档引用节点与两类分组
 
 ## 会话与撤销
 
-界面与助手新建画布前调用 `prepareCanvasWorkspace`。首次启动时，Host 通过工作区注册队列等待默认目录登记，再按会话归属创建。初始化失败或调用取消时不写入画布。
+界面与助手新建画布前调用 `CanvasService.prepareWorkspace`。首次启动时，Host 通过工作区注册队列等待默认目录登记，再按会话归属创建。初始化失败或调用取消时不写入画布。
 
 Host callers resolve the active canvas with `canvasForSession`. A binding can precede Session creation. Text nodes without a frame start to the right of existing content. The `created` result maps only caller-supplied temporary IDs to resolved node IDs.
 
