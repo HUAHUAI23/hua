@@ -150,7 +150,8 @@ export async function saveMedia(
   }
 }
 
-async function readAll(ctx: Context, ref: MediaAttachmentRef, signal?: AbortSignal): Promise<Buffer> {
+/** @returns 已核准的附件原始字节，保留换行与字节序标记。 */
+export async function readAll(ctx: Context, ref: Pick<MediaAttachmentRef, 'mediaId' | 'bytes'>, signal?: AbortSignal): Promise<Buffer> {
   if (ref.bytes === 0) return Buffer.alloc(0)
   const { stream } = await ctx.mediaStore.open(ref.mediaId, undefined, signal)
   const chunks: Uint8Array[] = []

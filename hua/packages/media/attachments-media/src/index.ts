@@ -19,14 +19,14 @@ import { results } from './decoder.ts'
 import { Config, imageAdmission } from './admission.ts'
 import { publish, read, registerImages } from './images.ts'
 import { MediaError } from '@hua/media-store'
-import { MEDIA_TYPES, saveMedia, toModelInput, type MediaAttachmentRef, type SaveMediaAttachment } from './media.ts'
+import { MEDIA_TYPES, readAll, saveMedia, toModelInput, type MediaAttachmentRef, type SaveMediaAttachment } from './media.ts'
 
 export { Config }
 export type { MediaAttachmentRef, SaveMediaAttachment }
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
-    mediaAttachments: Pick<MediaAttachmentStore, 'saveMedia' | 'toModelInput' | 'hasVideo'>
+    mediaAttachments: Pick<MediaAttachmentStore, 'saveMedia' | 'toModelInput' | 'hasVideo' | 'readText'>
   }
 }
 
@@ -66,8 +66,9 @@ export class MediaAttachmentStore extends AttachmentStore {
           file: { attachmentId: AttachmentId(`sha256:${object.sha256}`), name: ref.name, bytes: ref.bytes },
           project: images => ctx.mediaAttachments.toModelInput(ref, images ? ['text', 'image'] : ['text']),
           accepted: sessionId => {
-            if (ref.mediaType.startsWith('video/')) {
-              ctx.mediaStore.ref(ref.mediaId, { kind: 'chat_attachment', id: sessionId, role: 'video' })
+            const role = ref.mediaType.startsWith('video/') ? 'video' : ref.mediaType.startsWith('text/') ? 'text' : undefined
+            if (role) {
+              ctx.mediaStore.ref(ref.mediaId, { kind: 'chat_attachment', id: sessionId, role })
             }
           },
         }
@@ -83,6 +84,22 @@ export class MediaAttachmentStore extends AttachmentStore {
   hasVideo(sessionId: Parameters<StagedPromptMedia['accepted']>[0], mediaId: MediaAttachmentRef['mediaId']): boolean {
     return !!this.ctx.huaDb.read(db => db.get(`SELECT 1 FROM media_refs
       WHERE media_id=? AND owner_kind='chat_attachment' AND owner_id=? AND role='video' AND deleted_at IS NULL`, [mediaId, sessionId]))
+  }
+
+  /**
+   * @param sessionId - 已接收文本的对话。
+   * @param mediaId - 文字附件 ID。
+   * @param signal - 调用中断信号。
+   * @returns 未按模型预算截断的原文，未授权时不读取媒体。
+   */
+  async readText(sessionId: Parameters<StagedPromptMedia['accepted']>[0], mediaId: MediaAttachmentRef['mediaId'], signal: AbortSignal): Promise<string | undefined> {
+    const accepted = this.ctx.huaDb.read(db => db.get(`SELECT 1 FROM media_refs
+      WHERE media_id=? AND owner_kind='chat_attachment' AND owner_id=? AND role='text' AND deleted_at IS NULL`, [mediaId, sessionId]))
+    if (!accepted) return undefined
+    const object = this.ctx.mediaStore.get(mediaId)
+    if (!object) throw new MediaError('HUA_MEDIA_UNAVAILABLE')
+    const bytes = await readAll(this.ctx, { mediaId, bytes: object.bytes }, signal)
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
   }
 
   async validateImage(input: SaveImageAttachment): Promise<void> {

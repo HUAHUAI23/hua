@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, type Page } from 'playwright/test'
 import { withApp } from './fixtures.ts'
-import { useChinese } from './helpers/creation.ts'
+import { openFirstSession, useChinese } from './helpers/creation.ts'
 import { collectInvocations, createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
 import { THREE_SHOT_VIDEO_MODEL_KEY } from './fixtures/three-shot-video-chain.ts'
 
@@ -19,10 +19,21 @@ const selected = (page: Page) => page.locator('[data-row-key^="session:"][aria-s
 const sourceLink = (page: Page) => page.getByRole('button', { name: /来自“.*”，点击返回原对话/ })
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 
+async function startSession(page: Page) {
+  await useChinese(page)
+  const { input } = await openFirstSession(page)
+  await expect(button(page, '选择模型，当前 mock-model')).toHaveAttribute('aria-busy', 'false')
+  await expect(page.getByRole('button', { name: /^访问模式/ })).toBeEnabled()
+  await expect(input).toBeFocused()
+}
+
 async function send(page: Page, prompt: string) {
-  const input = page.locator('[data-composer-input][contenteditable=true]')
+  const conversation = page.locator('[data-ordinary=true]')
+  const input = conversation.locator('[data-composer-input][contenteditable=true]')
   await input.fill(prompt)
-  await input.press('Enter')
+  await expect(input).toHaveText(prompt)
+  await conversation.getByRole('button', { name: '发送消息', exact: true }).click()
+  await expect(input).toBeEmpty()
 }
 
 async function branch(page: Page, entry: Entry, reply: string) {
@@ -103,15 +114,16 @@ for (const entry of ['回复', '侧栏'] as const) {
   test(entry + '创建分支保留普通对话，重启后能返回原对话', async () => {
     await withApp(async app => {
       const { page } = app
-      await useChinese(page)
-      await button(page, '新建会话').last().click()
+      await startSession(page)
+      await send(page, '给港口短片起个名字')
+      await expect(page.getByText(sourceName, { exact: true }).last()).toBeVisible()
       const permissions = page.getByRole('button', { name: /^访问模式/ })
       await permissions.click()
+      await expect(page.getByRole('menuitem', { name: '生成前问我' }).locator('svg')).toBeVisible()
       await page.getByRole('menuitem', { name: '直接生成' }).click()
       await permissions.click()
       await expect(page.getByRole('menuitem', { name: '直接生成' }).locator('svg')).toBeVisible()
       await page.keyboard.press('Escape')
-      await send(page, '给港口短片起个名字')
       const original = await branch(page, entry, sourceName)
       await expect(page.getByText('给港口短片起个名字', { exact: true }).first()).toBeVisible()
       await permissions.click()
@@ -133,8 +145,7 @@ for (const entry of ['回复', '侧栏'] as const) {
 
   test(entry + '创建分支后原对话和分支先后编辑同一张画布', async () => {
     await withApp(async ({ page }) => {
-      await useChinese(page)
-      await button(page, '新建会话').last().click()
+      await startSession(page)
       await send(page, first)
       await expect(page.getByText('已添加码头', { exact: true }).last()).toBeVisible()
       const nodes = page.locator('[data-canvas-surface] [data-node-id]')
@@ -171,8 +182,7 @@ for (const entry of ['回复', '侧栏'] as const) {
       const { page, providerReplay } = app
       try {
         await app.resizeWindow(1440, 900)
-        await useChinese(page)
-        await button(page, '新建会话').last().click()
+        await startSession(page)
         await send(page, draw)
         await app.approveSpend()
         const image = page.locator('[data-card-kind="image"] figure img')

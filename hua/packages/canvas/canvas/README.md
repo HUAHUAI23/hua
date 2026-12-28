@@ -48,3 +48,5 @@ CHN 应用计划依赖 `PlanCanvasService`。在 Host 接入插入能力之前�
 `canvasProject(canvas, id)` 返回画布所属项目，画布已删除、不存在或未绑定项目时返回 undefined。`scopeProject(canvas, kind, id)` 把领域表中的 `(scope_kind, scope_id)` 解析到项目，供各领域向 MED 注册媒体 owner 的项目解析器。
 
 `manage` 以 ID 重命名、复制或软删除画布。删除时传入已确认的当前标题，标题已变则拒绝。
+
+`splitText` 按工作区一次写入原文片段，重复来源返回最近仍有画布的批次和现存画布。确认时重新核对批次。部分画布被删、原文或标题改变、段数不同都只允许另建（`copyOnly`）。原文节点缺失时省略 `nodeId`。`undoSplit` 只接受发起会话可撤销的批次，不依赖当前选中的画布。

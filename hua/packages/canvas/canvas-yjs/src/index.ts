@@ -6,6 +6,9 @@
 
 import type { Workspace } from '@deepseek-ai/dsh-workspace'
 import type {} from '@deepseek-ai/dsh-session-persistence'
+import { SplitFiles } from './split-storage.ts'
+import { split, undoSplit } from './splits.ts'
+import type { CanvasSplit, CanvasSplitResult } from '@hua/canvas'
 import { syncWorkspaces } from './workspaces.ts'
 import { CANVAS_MIGRATIONS } from './migrations.ts'
 import type { Context } from '@deepseek-ai/cordis'
@@ -34,6 +37,8 @@ import { invalidOperation, stageOperations } from './operations.ts'
 import { captureStep, previewHistory, previewPlanHistory, recordWrites, type HistoryStep } from './history.ts'
 import { validateCanvas } from './validate.ts'
 import { placePlan, planChangesForWrites, planResult, projectPlan, validatePlanInput, type PlanChange, type PlanProjectionRecord } from './plan.ts'
+
+type SplitOrigin = Extract<CanvasOrigin, { author: 'agent' }>
 
 /** Provider settings for update-log compaction. */
 export interface Config {
@@ -70,7 +75,7 @@ export const inject = ['huaDb']
 export { CANVAS_MIGRATIONS }
 
 /** Internal methods shared by the Canvas service and sync implementation. */
-export interface CanvasYjsProvider extends Pick<CanvasService, 'manage' | 'undo' | 'redo' | 'canUndoAgentCall' | 'undoAgentCall' | 'redoAgentCall'> {
+export interface CanvasYjsProvider extends Required<Pick<CanvasService, 'splitText' | 'undoSplit'>>, Pick<CanvasService, 'manage' | 'undo' | 'redo' | 'canUndoAgentCall' | 'undoAgentCall' | 'redoAgentCall'> {
   /** @param registrations - 底座登记的目录。@returns 完成迁移并同步已加载房间后的工作区映射。 */
   syncWorkspaces(registrations: readonly Workspace[]): readonly CanvasWorkspace[]
   /** Creates canvas metadata and an empty Host-owned room. */
@@ -569,6 +574,14 @@ export class CanvasServiceController extends Service implements CanvasService {
     return this.provider.create({ title: input.title, projectId })
   }
 
+  splitText(input: CanvasSplit, origin: SplitOrigin): CanvasSplitResult {
+    return this.provider.splitText(input, origin)
+  }
+
+  undoSplit(batchId: string, origin: SplitOrigin): CanvasSplitResult {
+    return this.provider.undoSplit(batchId, origin)
+  }
+
   /** Apply a directory change outside node undo history. */
   manage(input: CanvasManagement): CanvasMeta {
     return this.provider.manage(input)
@@ -678,6 +691,14 @@ export class CanvasYjsService extends Service implements CanvasYjsProvider {
   /** Creates canvas metadata and an empty Host-owned room. */
   create(input: { readonly title: string; readonly projectId?: ProjectId }): CanvasMeta {
     return this.provider.create(input)
+  }
+
+  splitText(input: CanvasSplit, origin: SplitOrigin): CanvasSplitResult {
+    return this.provider.splitText(input, origin)
+  }
+
+  undoSplit(batchId: string, origin: SplitOrigin): CanvasSplitResult {
+    return this.provider.undoSplit(batchId, origin)
   }
 
   /** Apply a directory change outside node undo history. */
@@ -800,6 +821,89 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     return this.createEntry(input)
   }
 
+  splitText(input: CanvasSplit, origin: SplitOrigin): CanvasSplitResult {
+    return this.batch(input, origin)
+  }
+
+  undoSplit(batchId: string, origin: SplitOrigin): CanvasSplitResult {
+    return this.batch(batchId, origin)
+  }
+
+  private batch(input: CanvasSplit | string, origin: SplitOrigin): CanvasSplitResult {
+    const publish: Array<() => void> = []
+    const timestamp = Date.now()
+    const files = new SplitFiles()
+    let result: CanvasSplitResult
+    try {
+      result = this.#database.transaction(db => {
+        const writer = {
+          get: (id: CanvasId) => this.get(id),
+          read: (id: CanvasId) => this.read(id),
+          remove: (id: CanvasId) => {
+            db.run('UPDATE canvases SET deleted_at=?, updated_at=? WHERE id=?', [timestamp, timestamp, id])
+            publish.push(() => { this.closeRoom(id) })
+          },
+          write: (id: CanvasId, part: CanvasSplit['parts'][number], nodeId?: NodeId) => {
+            const title = checkedTitle(part.title)
+            const data = { nodeType: 'text', title, text: part.text } as const
+            const room = nodeId && this.getRoom(id)
+            const before = room ? readSnapshot(id, room) : { id, seq: 0, nodes: [], edges: [] }
+            const { writes, created } = stageOperations(before, [nodeId
+              ? { op: 'update_node', nodeId, patch: data }
+              : { op: 'add_node', tempId: 'text', node: data }], origin)
+            if (room) db.run('UPDATE canvases SET title=? WHERE id=?', [title, id])
+            else {
+              if (typeof input === 'string') throw invalidOperation('撤销缺少原文节点')
+              db.run('INSERT INTO canvases (id,title,project_id,created_at,updated_at) VALUES (?,?,?,?,?)',
+                [id, title, input.projectId, timestamp, timestamp])
+            }
+            const doc = room ? cloneDocument(room.doc) : createDocument()
+            try {
+              const vector = Y.encodeStateVector(doc)
+              const seq = before.seq + 1
+              const changes = deriveChanges(before, writes, seq, origin)
+              doc.transact(() => {
+                applyWrites(doc, writes)
+                recordNodeAttributions(doc, changes, seq, origin)
+              }, origin)
+              const target = nodeId ?? created.text
+              const node = readDocument(doc).nodes.find(item => item.id === target)
+              if (!node) throw invalidOperation('未能定位拆分节点')
+              const update = Y.encodeStateAsUpdate(doc, vector)
+              appendUpdate(db, id, seq, timestamp, update, origin, changes)
+              if (room) publish.push(() => {
+                supersedeOverlappingCalls(room, origin, changes)
+                Y.applyUpdate(room.doc, update, origin)
+                recordWrites(room.writeVersions, changes)
+                this.publishUpdate(id, room, seq, timestamp)
+              })
+              return { nodeId: node.id, frame: JSON.stringify(node.frame) }
+            } finally {
+              doc.destroy()
+            }
+          },
+        }
+        return typeof input === 'string' ? undoSplit(db, writer, input, origin) : split(db, writer, input, origin, files)
+      })
+    } catch (error) {
+      try {
+        files.rollback()
+      } catch (cleanupError) {
+        this.#warn(cleanupError)
+      }
+      if (error instanceof CanvasError) throw error
+      throw storageError('画布拆分未能保存，请核对来源和批次', error)
+    }
+    for (const apply of publish) apply()
+    return result
+  }
+
+  private closeRoom(id: CanvasId): void {
+    this.#rooms.get(id)?.doc.destroy()
+    this.#rooms.delete(id)
+    for (const wake of this.#readers.get(id) ?? []) wake()
+  }
+
   /** A copy has independent node identities, history and session binding. */
   manage({ action, canvasId, title }: CanvasManagement): CanvasMeta {
     const meta = this.get(canvasId)
@@ -811,9 +915,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
         db.run('UPDATE canvases SET deleted_at = ?, updated_at = ? WHERE id = ?', [updatedAt, updatedAt, canvasId])
         this.syncMedia(db, canvasId, readSnapshot(canvasId, room).nodes, [])
       })
-      this.#rooms.delete(canvasId)
-      room.doc.destroy()
-      for (const wake of this.#readers.get(canvasId) ?? []) wake()
+      this.closeRoom(canvasId)
       return meta
     }
     if (action === 'duplicate') {
@@ -1250,15 +1352,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
 
   private persistUpdate(id: CanvasId, seq: number, timestamp: number, update: Uint8Array, origin: CanvasOrigin, changes: readonly CanvasChange[], planChanges: readonly PlanChange[], before: readonly CanvasNode[], after: readonly CanvasNode[]): void {
     this.#database.transaction(session => {
-      session.run('INSERT INTO canvas_updates (canvas_id, seq, "update", origin_json, changes_json, created_at) VALUES (?, ?, ?, ?, ?, ?)', [
-        id, seq, update, JSON.stringify(origin), JSON.stringify(changes), timestamp,
-      ])
-      session.run('UPDATE canvases SET updated_at = ? WHERE id = ?', [timestamp, id])
-      if (origin.author === 'agent') {
-        session.run('INSERT OR IGNORE INTO canvas_agent_calls (canvas_id, session_id, call_id) VALUES (?, ?, ?)', [
-          id, origin.sessionId, origin.callId,
-        ])
-      }
+      appendUpdate(session, id, seq, timestamp, update, origin, changes)
       persistPlanChanges(session, id, planChanges)
       this.syncMedia(session, id, before, after)
     })
@@ -1421,6 +1515,18 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     const room = createRoom(doc, seq, Date.now(), plan)
     this.#rooms.set(id, room)
     return room
+  }
+}
+
+function appendUpdate(session: SqliteSession, id: CanvasId, seq: number, timestamp: number, update: Uint8Array, origin: CanvasOrigin, changes: readonly CanvasChange[]): void {
+  session.run('INSERT INTO canvas_updates (canvas_id, seq, "update", origin_json, changes_json, created_at) VALUES (?, ?, ?, ?, ?, ?)', [
+    id, seq, update, JSON.stringify(origin), JSON.stringify(changes), timestamp,
+  ])
+  session.run('UPDATE canvases SET updated_at = ? WHERE id = ?', [timestamp, id])
+  if (origin.author === 'agent') {
+    session.run('INSERT OR IGNORE INTO canvas_agent_calls (canvas_id, session_id, call_id) VALUES (?, ?, ?)', [
+      id, origin.sessionId, origin.callId,
+    ])
   }
 }
 

@@ -208,6 +208,7 @@
 | 当前工具 | 领域 | 原子性 | 目标工具 | 产出与处理 |
 | --- | --- | --- | --- | --- |
 | `list_canvases` | 画布 | 是 | `list_canvases` | 可用画布、项目和当前项 |
+| `split_text_to_canvases` | 画布 | 是 | `split_text_to_canvases` | 在工作区按原文分段创建画布，返回画布、节点、遗漏区间与可撤销批次 |
 | `create_canvas` | 画布 | 是 | `create_canvas` | 新建并选为操作目标的画布 |
 | `manage_canvas` | 画布 | 是 | `manage_canvas` | 重命名、创建副本或经用户确认后删除画布 |
 | `open_canvas` | 画布 | 是 | `open_canvas` | 当前会话选中的已有画布，不影响用户页面 |
@@ -221,7 +222,7 @@
 | `canvas_group` | 画布 | 是 | `group_nodes` | 同级成员组成的新组 ID |
 | `canvas_ungroup` | 画布 | 是 | `ungroup_nodes` | 已解散组 ID |
 | `canvas_select_output` | 画布 | 是 | `select_output` | 选版后的节点 ID，含恢复跟随最新 |
-| `undo_edit` | 画布 | 是 | `undo_edit` | 仅撤销本会话在当前画布的原始写入，返回调用 ID 和新序号 |
+| `undo_edit` | 画布 | 是 | `undo_edit` | 撤销本会话的画布编辑或原文拆分，返回调用 ID 和新序号或批次 ID |
 | `redo_edit` | 画布 | 是 | `redo_edit` | 按原始序号重做本会话的调用，返回新序号 |
 | `canvas_import_media` | 文件 | 是 | `import_media` | 上传节点和媒体 ID（#803） |
 | `canvas_export_media` | 文件 | 是 | `export_media` | 工作区副本与清单（#803） |
