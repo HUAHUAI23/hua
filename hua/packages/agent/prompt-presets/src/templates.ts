@@ -5,7 +5,7 @@ import type { PromptPreset, PromptPresetId, PromptPresetInput } from './types.ts
 
 /** 提示词错误只包含修正建议，不包含提示词正文。 */
 export class PromptPresetError extends HarnessError {
-  constructor(reason: 'INVALID' | 'NOT_FOUND' | 'READ_ONLY' | 'CORRUPT', message: string) {
+  constructor(reason: 'INVALID' | 'NOT_FOUND' | 'READ_ONLY' | 'CONFLICT' | 'CORRUPT', message: string) {
     super(message, `HUA_PROMPT_PRESET_${reason}`)
     this.name = 'PromptPresetError'
   }
