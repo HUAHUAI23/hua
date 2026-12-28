@@ -46,6 +46,8 @@ Linux 使用工作区的 Electron 二进制和已构建的主进程、Host、Web
 
 新用例使用 `*.electron.ts` 文件。用 `withApp(async ({ openCanvas, reopenCanvas, chat, waitForNode, approveSpend, rejectSpend, openAssetsBoard, openDocumentsPanel, editDocument, selectNodeVersion, restart }) => { ... })` 启动独立应用。`openCanvas()` 从侧栏进入并新建画布，`reopenCanvas()` 重启后从画布列表重新打开已有画布，`chat(text)` 发送画布首条消息，`waitForNode(title)` 按卡片的无障碍名称查找唯一可见的生成节点，字符串精确匹配，默认标题可用正则匹配中英文，`approveSpend()` / `rejectSpend()` 处理费用审批条，`openAssetsBoard()` 打开故事资产板，`openDocumentsPanel()` / `selectDocument()` / `editDocument()` 打开并编辑保存文档，`listNodeVersions()` / `selectNodeVersion()` 切换生成节点的生效版本，`restart()` 关闭当前 Electron 实例并用同一 `home` 与本地回环 mock 服务重新启动应用。回调还可读取 `page`、临时目录 `home` 和图片请求数组 `requests`。退出时关闭应用与服务器并清理目录。
 
+`plugins.electron.ts` 安装助手指南中的示例插件（`hua/packages/agent/skills/hua-plugin/example`），检查安装、停用、启用和卸载不重启即对页面与新会话生效，并覆盖两个创建入口、后台创建的撤销与恢复、坏插件的原因提示，以及插件生图时的询问与直接生成。
+
 `playbooks.electron.ts` 的「文案方法」用例从空白开始创建不分集的方法，在作品里采纳初稿和改写稿，并检查第二步模型请求包含第一步的正文。
 
 单输入框用例检查紧凑侧栏下的作品会话。分集结构、故事资料和创作备注三个按钮在 1440 px 窗口显示文字，在 1100 px 窗口只显示图标并保留可访问名称。未发送的要求随「开始写作」进入写作请求，脚本模型从会话收到的当前步骤和候选 ID 调用 `playbook_run`，在同一集替换候选并保留原稿。排队用例在输入框恢复可编辑后发送修改意见，让上一轮回复等到作者切换作品后再返回，核对修改意见仍带有原作品的位置、修订、候选 ID 和手改正文，并确认另一部作品的候选稿不变。
