@@ -66,6 +66,7 @@ type ModelMode = 'product' | 'replay'
 interface ReplayOptions {
   /** Use the unpatched product model plugins with the isolated cloud. */
   models?: ModelMode
+  prepareHome?: (home: string) => Promise<void>
   llm?: (options: { readonly apiKey: string; readonly defaultReply: string }) => Promise<ReplayLlmServer>
   beforeImage?: () => Promise<void>
   beforePoll?: () => Promise<void>
@@ -403,6 +404,7 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
   const startedAt = Date.now()
   const home = await mkdtemp(join(tmpdir(), 'hua-e2e-'))
   try {
+    await options.prepareHome?.(home)
     const { executablePath, projectDir } = desktopProject(home)
     if (options.saveMovie) {
       await writeFile(join(home, 'zenity'), '#!/bin/sh\necho "$HUA_HOME/movie.mp4"\n', { mode: 0o700 })
@@ -421,6 +423,7 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
             ...(options.mediaImport && mediaImportEnv()),
             ...(options.saveMovie && { PATH: `${home}:${process.env.PATH}` }),
             HOME: home,
+            XDG_CONFIG_HOME: join(home, '.config'),
             HUA_IMAGE_NODE: process.execPath,
             HUA_HOME: home,
             DSH_HOME: join(home, 'dsh'),

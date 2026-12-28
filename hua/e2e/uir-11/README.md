@@ -7,7 +7,7 @@
 | 操作 | 原先看到的情况 | 修复后应有的结果 |
 | --- | --- | --- |
 | 首次启动，跳过密钥填写，打开画布首页 | [只有新建画布的提示](before-home.png)，不知道两类密钥填在哪里 | [首页明确列出两个设置路径](home.png)，对话和写作使用助手模型，图片与视频使用生成模型。[深色](home-dark.png) |
-| 未配置助手模型时新建会话，选择工作区，尝试输入并发送 | [模型菜单只有空提示](model-menu.png)，[发送后直接显示英文错误和内部代码](send.png) | [在输入框旁打开助手模型设置](no-model.png)。使用自己的连接且模型目录确认为空时，输入框提示配置并暂停编辑和发送。配置后返回原会话继续输入 |
+| 未配置助手模型时新建会话，尝试输入并发送 | [模型菜单只有空提示](model-menu.png)，[发送后直接显示英文错误和内部代码](send.png) | [在输入框旁打开助手模型设置](no-model.png)。使用自己的连接且模型目录确认为空时，输入框提示配置并暂停编辑和发送。配置后返回原会话继续输入 |
 | 首次验证 OpenAI GPT 中转连接后返回原会话 | [未选可用模型也能发送](before-selection.png)（`ff35d9323`），草稿离开输入框，厂商未收到请求。随后版本（`e70fa944e`）要求用户手动选模型 | [原草稿旁显示 Chat Latest](draft.png)，点击发送后[收到回复](sent.png) |
 | 在尚未创建画布时点「资产」 | [只提示先新建画布](before-assets.png)，文案用了「作用域」。[深色](before-assets-dark.png) · [窄窗](before-assets-narrow.png) | [点击新建画布](assets.png)后留在资产页，自动选中第一张画布，可继续新建资产。[深色](assets-dark.png) · [窄窗](assets-narrow.png) |
 | 在设置里点「远程连接」 | [只有未启用配对的说明](before-remote.png) | [说明本机仍可连接模型服务](remote.png)，两个按钮分别打开对应的模型页。[深色](remote-dark.png) · [窄窗](remote-narrow.png) |
@@ -23,9 +23,11 @@
 - 逐页检查[通用](general-dark.png)、[助手](preferences-light.png)、[用量](usage.png)。检查[未登录价格](account-signed-out-prices-light.png)与[会员额度](account-member-dark.png)，停止本地账号服务后刷新，[离线时保留缓存](account-offline-light.png)，恢复后重试并退出登录。
 - 在窄窗分别打开[添加技能](skill.png)、[添加 MCP 服务](mcp.png)、[添加插件](plugin.png)和[新建自动化任务](automation.png)，检查能进入表单。没有安装扩展或创建定时任务。
 
-## 需要后续处理
+## 默认工作区恢复（UIR-13）
 
-在 Linux 隔离目录以产品配置首次启动，跳过密钥填写。[默认工作区创建失败的提示](workspace.png)让用户点「选择工作区」，当时显示的是画布首页，该按钮在「新会话」里。实测进入新会话并选择可写目录即可继续。建议 B0 另排任务排查默认目录初始化，失败时提供可直接打开目录选择器的入口。
+Linux 隔离主目录没有配置 XDG 文档目录，`xdg-user-dir DOCUMENTS` 返回主目录，原先的解析器拒绝该值，[旧提示](workspace.png)指向了画布首页没有的按钮。现在系统文档目录不可用时自动尝试主目录。两个位置都无法使用时，[提示直接提供选择文件夹按钮](workspace-recovery.png)。
+
+[首次启动用例](../default-workspace.electron.ts)每次使用全新的 Linux 主目录和产品配置，检查正常、未配置文档目录、文档目录只读三种情况。最后一个用例用同名文件阻止创建工作区，在画布页输入会话搜索词，模拟系统选择框先取消再选中目录，核对当前页面、搜索词和新会话的工作区。
 
 ## 复现方式
 

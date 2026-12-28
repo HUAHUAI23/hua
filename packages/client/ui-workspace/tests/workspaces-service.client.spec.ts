@@ -376,6 +376,16 @@ describe('UiWorkspaceService', () => {
     expect(b.notify).toHaveBeenCalledExactlyOnceWith({ kind: 'defaultWorkspaceFailed' })
   })
 
+  it('connects the chosen folder without revealing the conversation or replacing a selection', async () => {
+    const b = bench({ workspaces: workspaceState(), sessions: sessionState() })
+    await setImmediate()
+    b.workspaces.list.set(workspaceState([workspace('chosen'), workspace('other')]))
+    await b.uiWorkspace.recoverWorkspace(wid('chosen'))
+    await b.uiWorkspace.recoverWorkspace(wid('other'))
+    expect(b.sessions.create).toHaveBeenCalledExactlyOnceWith({ workspaceId: wid('chosen') })
+    expect(b.selectPanel).not.toHaveBeenCalled()
+  })
+
   it.each(['session', 'panel', 'disposal'] as const)('cancels startup directory preparation after %s navigation', async (kind) => {
     const pending = Promise.withResolvers<WorkspaceView>()
     const b = bench({ workspaces: workspaceState(), sessions: sessionState(), configureWorkspaces: (workspaces) => {
