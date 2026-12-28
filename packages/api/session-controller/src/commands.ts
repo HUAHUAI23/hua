@@ -1,5 +1,6 @@
 /** Session commands whose activation policy is explicit at each Remote method. */
 
+import type {} from '@deepseek-ai/dsh-working-directory'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { continuationProjectionDefinition, type ContinuationState } from './continuation.ts'
 
@@ -343,6 +344,17 @@ export class SessionCommandController {
   async prompt(request: SessionPromptRequest, source: MessageSource): Promise<SessionPromptValue> {
     const agent = await this.resolveAgent(request.sessionId)
     if (this.hasPromptRequest(agent.session, request.requestId)) return { accepted: true }
+    // Queue the directory notice with this prompt, before the Agent claims its first batch.
+    const working = this.ctx.get('workingDirectory')
+    if (working && !working.environment(agent.session)) {
+      const current = working.get(agent.session)
+      const owner = this.ctx.workspaceRegistry.list().find(item =>
+        item.previousPaths?.includes(current) && item.sessionIds.includes(agent.session.id))
+      if (owner && current !== owner.path) {
+        await working.set(agent, owner.path)
+        if (this.hasPromptRequest(agent.session, request.requestId)) return { accepted: true }
+      }
+    }
     if (request.content.length === 0) {
       try {
         return await agent.runMaintenance(() => {

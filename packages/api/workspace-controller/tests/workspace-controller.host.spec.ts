@@ -1,6 +1,6 @@
 /* oxlint-disable typescript/no-unsafe-assignment -- Vitest asymmetric matchers are typed as any. */
 
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -141,6 +141,27 @@ describe('WorkspaceController commands', () => {
       created: false,
       workspace: { workspaceId, title: 'renamed' },
     })
+  })
+
+  it('asks before reconnecting a renamed directory and rejects occupied or unrelated targets', async () => {
+    const { controller, root } = await harness()
+    const source = stageDir(root, 'film')
+    const { workspace } = await controller.create({ path: source })
+    const relocate = workspace.workspaceId
+    const occupied = stageDir(root, 'occupied')
+    await controller.create({ path: occupied })
+    const path = join(root, 'renamed')
+    renameSync(source, path)
+    await expect(controller.create({ path })).rejects.toMatchObject({
+      code: 'workspace/possible-move', details: { candidates: [relocate] },
+    })
+    await expect(controller.create({ path: occupied, relocate })).rejects.toMatchObject({ code: 'workspace/invalid-path' })
+    await expect(controller.create({ path: stageDir(root, 'wrong'), relocate })).rejects.toMatchObject({ code: 'workspace/invalid-path' })
+    expect(await controller.missingDirectories()).toEqual([relocate])
+    await expect(controller.create({ path, relocate })).resolves.toMatchObject({
+      created: false, workspace: { workspaceId: relocate, path, title: 'film' },
+    })
+    expect(await controller.missingDirectories()).toEqual([])
   })
 
   it('maps invalid paths, blank names, conflicts, and unknown ids to stable failures', async () => {

@@ -33,6 +33,8 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
     /** The requested directory cannot back a Workspace. */
     'workspace/invalid-path': { readonly path: string }
+    /** User must choose whether to reconnect the missing registration or create a separate one. */
+    'workspace/possible-move': { readonly candidates: readonly WorkspaceId[] }
     /** Another Workspace already uses the requested name. */
     'workspace/name-conflict': { readonly name: string }
     /**
@@ -76,6 +78,10 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
 /** Existing directory requested for Workspace adoption. */
 export interface WorkspaceCreateRequest {
   readonly path: string
+  /** Reconnect one missing Workspace only after explicit user confirmation. */
+  readonly relocate?: WorkspaceId
+  /** User declined the suggested association. */
+  readonly separate?: boolean
 }
 
 /** Created or previously registered Workspace. */

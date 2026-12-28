@@ -85,6 +85,15 @@ export class WorkspaceController extends TypertRemoteService {
   }
 
   /**
+   * Check folder availability when the workspace chooser opens.
+   * @returns Registrations whose directory is currently unavailable.
+   */
+  @Remote('missingDirectories')
+  missingDirectories(): Promise<WorkspaceId[]> {
+    return this.ctx.workspaceRegistry.missingDirectories()
+  }
+
+  /**
    * Create or idempotently resolve one Workspace over an existing directory.
    * @param request - directory path to register.
    * @returns the Workspace and whether this call created it.

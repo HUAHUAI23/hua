@@ -1,7 +1,7 @@
 /** Test-owned workspaces face: the renderer standard-kit observable plus recorded actions. */
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type {
-  IWorkspaces, WorkspaceId, WorkspaceSnapshot, WorkspaceView,
+  IWorkspaces, WorkspaceCreateRequest, WorkspaceId, WorkspaceSnapshot, WorkspaceView,
 } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -62,13 +62,22 @@ export class TestWorkspaces implements IWorkspaces {
     this.stubs.set(method, impl as (...args: unknown[]) => unknown)
   }
 
+  /** Check the fixture's folder availability.
+   * @returns Stubbed missing registrations, empty by default.
+   */
+  async missingDirectories(): Promise<readonly WorkspaceId[]> {
+    this.calls.push({ method: 'missingDirectories', args: [] })
+    const stub = this.stubs.get('missingDirectories')
+    return stub ? await (stub() as Promise<readonly WorkspaceId[]>) : []
+  }
+
   /**
    * Create a Workspace (recorded). The default echoes a view derived from
    * the input; stub for failure or list-coupled flows.
    * @param input - the Host create payload.
    * @returns the created Workspace view.
    */
-  async create(input: { path: string }): Promise<WorkspaceView> {
+  async create(input: WorkspaceCreateRequest): Promise<WorkspaceView> {
     this.calls.push({ method: 'create', args: [input] })
     const stub = this.stubs.get('create')
     if (stub !== undefined) return await (stub(input) as Promise<WorkspaceView>)

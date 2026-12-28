@@ -5897,6 +5897,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Host service backing the generated `ctx.remote.workspace` namespace.',
     methods: [
       {
+        signature: '@Remote(\'missingDirectories\') missingDirectories(): Promise<WorkspaceId[]>',
+        description: 'Check folder availability when the workspace chooser opens.',
+        parameters: [],
+        returns: 'Registrations whose directory is currently unavailable.',
+      },
+      {
         signature: '@Remote(\'create\') create(request: WorkspaceCreateRequest): Promise<WorkspaceCreateValue>',
         description: 'Create or idempotently resolve one Workspace over an existing directory.',
         parameters: [{ name: 'request', description: 'directory path to register.' }],
@@ -13633,7 +13639,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkspaceCreateRequest',
-    declaration: 'export interface WorkspaceCreateRequest {\n    readonly path: string;\n}',
+    declaration: 'export interface WorkspaceCreateRequest {\n    readonly path: string;\n    readonly relocate?: WorkspaceId;\n    readonly separate?: boolean;\n}',
   },
   {
     name: 'WorkspaceCreateValue',

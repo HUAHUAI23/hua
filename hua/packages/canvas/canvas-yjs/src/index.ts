@@ -144,9 +144,11 @@ export function apply(ctx: Context, config: Config): void {
   const provider = new CanvasYjsProviderService(ctx.huaDb, config, error => {
     ctx.logger('canvas-yjs').warn('Canvas recovery stopped on invalid persisted data', { error })
   })
-  ctx.on('workspace/before-relocate', path => {
-    const projects = provider.syncWorkspaces(ctx.workspaceRegistry.list())
-    if (projects.some(item => item.path === path)) throw invalidOperation('该目录已关联其他工作区的创作数据。')
+  ctx.inject(['workspaceRegistry'], scope => {
+    scope.on('workspace/before-relocate', path => {
+      const projects = provider.syncWorkspaces(scope.workspaceRegistry.list())
+      if (projects.some(item => item.path === path)) throw invalidOperation('该目录已关联其他工作区的创作数据。')
+    })
   })
   ctx.inject(['mediaStore'], scope => {
     scope.effect(() => scope.mediaStore.registerOwnerKind('canvas_node', 'backup'), 'canvas upload references')
