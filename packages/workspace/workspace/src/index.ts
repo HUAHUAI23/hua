@@ -348,7 +348,9 @@ export class WorkspaceRegistry extends Service {
 
   /**
    * Initialize the default Workspace only while both the registry and Session
-   * history are empty. Repeated requests reuse its durable identity; deleting
+   * history are empty at admission. Live Sessions started during directory
+   * preparation join only if all arrivals belong to the default directory.
+   * Repeated requests reuse its durable identity; deleting
    * that registration permanently disables automatic creation.
    * @param resolveDirectory - resolve the absolute directory; called only for
    * eligible creation, inside the registry mutation queue. Missing directories
@@ -372,8 +374,13 @@ export class WorkspaceRegistry extends Service {
       await mkdir(path, { recursive: true })
       const canonical = await realpathNormalize(path)
       // A Session can start outside the registry queue while directory preparation awaits I/O.
-      if ((await this.listStoredHeaders()).length > 0 || sessions.list().length > 0) return undefined
-      return this.createCanonical(canonical, defaultWorkspaceTitle(path), true)
+      const stored = await this.listStoredHeaders()
+      const live = sessions.list().map(session => session.header)
+      const ids = new Set(live.map(header => header.id))
+      if (stored.some(header => !ids.has(header.id))
+        || [...stored, ...live].some(header => header.cwd !== canonical && header.cwd !== path)) return undefined
+      for (const header of live) this.indexHeader(header, { status: 'directory', path: canonical })
+      return this.createCanonical(canonical, defaultWorkspaceTitle(path), [...ids])
     })
   }
 
@@ -661,7 +668,7 @@ export class WorkspaceRegistry extends Service {
     return undefined
   }
 
-  private async createCanonical(canonical: string, title?: string, firstUse = false): Promise<WorkspaceEntity> {
+  private async createCanonical(canonical: string, title?: string, initialSessions?: SessionId[]): Promise<WorkspaceEntity> {
     for (const entity of this.entities.values()) {
       if (entity.path === canonical) return entity
     }
@@ -674,7 +681,7 @@ export class WorkspaceRegistry extends Service {
     const record: WorkspaceRecord = {
       path: canonical,
       title: workspaceName,
-      sessionIds: [],
+      sessionIds: initialSessions ?? [],
       createdAt: now,
       updatedAt: now,
     }
@@ -710,7 +717,7 @@ export class WorkspaceRegistry extends Service {
         ...state,
         pendingMutation: undefined,
         initialized: true,
-        ...(firstUse ? { defaultWorkspaceId: id } : {}),
+        ...(initialSessions ? { defaultWorkspaceId: id } : {}),
         workspaceIds: [id, ...state.workspaceIds],
       })
     } catch (error) {

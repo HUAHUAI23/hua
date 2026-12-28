@@ -1,6 +1,7 @@
 /** Fresh product profile with isolated Linux account directories. */
-import { statSync } from 'node:fs'
-import { chmod, mkdir, writeFile } from 'node:fs/promises'
+import { DatabaseSync } from 'node:sqlite'
+import { realpathSync, statSync } from 'node:fs'
+import { chmod, mkdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, test } from 'playwright/test'
 import { withApp } from './fixtures.ts'
@@ -58,6 +59,28 @@ test('默认位置均不可用时直接选择系统文件夹，取消后可重�
     await expect(page.getByRole('button', { name: /^(New canvas|新建画布)$/u })).toBeVisible()
     await page.getByRole('button', { name: /^(New session|新建会话)$/u }).first().click()
     await expect(page.getByRole('button', { name: /^(Choose workspace|选择工作区)$/u })).toHaveText('drafts')
+  }, {
+    models: 'product',
+    prepareHome: async home => { await writeFile(join(home, 'deepseek-harness'), 'occupied') },
+  })
+})
+
+test('默认目录恢复可写后重试只新建一张画布', async () => {
+  await withApp(async ({ page, home }) => {
+    await page.getByRole('navigation', { name: /^(Global panels|全局面板)$/u }).getByRole('button', { name: /^(Canvas|画布)$/u }).click()
+    await page.getByRole('list').getByRole('button', { name: /^(New canvas|新建画布)$/u }).click()
+    const failure = page.getByRole('alert').filter({ hasText: /default workspace is writable|默认工作区可写/u })
+    await expect(failure).toBeVisible()
+    await unlink(join(home, 'deepseek-harness'))
+    await failure.getByRole('button', { name: /^(Retry|重试)$/u }).click()
+    await expect(page.getByRole('heading', { name: /Untitled canvas 1|未命名画布 1/u })).toBeVisible()
+    const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
+    try {
+      const rows = db.prepare('SELECT path FROM canvases LEFT JOIN canvas_workspaces USING (project_id)').all()
+      expect(rows).toEqual([{ path: realpathSync(join(home, 'deepseek-harness', 'default-workspace')) }])
+    } finally {
+      db.close()
+    }
   }, {
     models: 'product',
     prepareHome: async home => { await writeFile(join(home, 'deepseek-harness'), 'occupied') },

@@ -42,12 +42,18 @@ export function directoryTools(ctx: Context) {
       parameters: { title: text },
       hua: { sideEffect: 'draft', kind: 'instant', produces: ['canvas'] },
       output,
-      execute({ title }, exec) {
+      async execute({ title }, exec) {
         const { session } = requireAgent(exec.agent)
         if (!title.trim() || title.trim().length > 200) throw new ToolArgsError(['画布标题须为 1 至 200 个字符。'])
-        const projectId = ctx.canvas.projectForSession?.(session.id, session.header.cwd)
-        const { id } = ctx.canvas.create({ title: title.trim(), ...(projectId && { projectId }) })
-        return Promise.resolve(describe(ctx.canvasSelection.select(ctx.canvas, session, id, 'create')))
+        try {
+          await ctx.canvas.prepareWorkspace?.(exec.signal)
+          const projectId = ctx.canvas.projectForSession?.(session.id, session.header.cwd)
+          const { id } = ctx.canvas.create({ title: title.trim(), ...(projectId && { projectId }) })
+          return describe(ctx.canvasSelection.select(ctx.canvas, session, id, 'create'))
+        } catch (error) {
+          exec.signal.throwIfAborted()
+          throw canvasFailure(error)
+        }
       },
     }),
     defineHuaTool({

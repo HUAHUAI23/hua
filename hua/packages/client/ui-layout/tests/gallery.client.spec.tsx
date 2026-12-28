@@ -17,7 +17,7 @@ function setup(empty = false) {
   const actions = { previewCanvas, manageCanvas: vi.fn(async () => last) }
   const props = {
     items: empty ? [] : [first, last], actions, create: vi.fn(), open: vi.fn(), reload: vi.fn(),
-    t: (key: CanvasLocaleKey) => zh[key], ready: true,
+    t: (key: CanvasLocaleKey) => zh[key], ready: true, creating: false,
   }
   const view = render(<CanvasGallery {...props} />)
   return { first, last, image, actions, props, view }

@@ -6,6 +6,7 @@
   },
   "include": ["src"],
   "references": [
+    { "path": "../../../../packages/api/workspace-controller/tsconfig.host.json" },
     { "path": "../../../../packages/core/session" },
     { "path": "../../../../packages/session/session-persistence" },
     { "path": "../../../../packages/workspace/workspace" },

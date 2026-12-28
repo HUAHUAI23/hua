@@ -1,3 +1,10 @@
+import { dirname, join } from 'node:path'
+import { realpath } from 'node:fs/promises'
+import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
+import Storage from '@deepseek-ai/dsh-storage'
+import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
+import * as StorageJson from '@deepseek-ai/dsh-storage-json'
+import WorkspaceRegistry from '@deepseek-ai/dsh-workspace'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { AttachmentId } from '@deepseek-ai/dsh-attachment'
@@ -86,9 +93,9 @@ function assertContractCoverage(
   }
 }
 
-async function createCanvasToolHost(sessionName = 'canvas-contract-session', bind = true) {
+async function mountCanvasHost() {
   const ctx = new Context()
-  const { database, cleanup } = openTestDatabase()
+  const { database, cleanup, path } = openTestDatabase()
   onTestFinished(async () => {
     try {
       await ctx.fiber.dispose()
@@ -112,6 +119,11 @@ async function createCanvasToolHost(sessionName = 'canvas-contract-session', bin
     ctx.generation.models.register(spec)
   }
   const harness = await mountAgentLoopTestHarness(ctx)
+  return { ctx, harness, root: dirname(path) }
+}
+
+async function createCanvasToolHost(sessionName = 'canvas-contract-session', bind = true) {
+  const { ctx, harness } = await mountCanvasHost()
   const agent = await harness.create(SessionId(sessionName))
   await agent.ctx.plugin(toolCanvas)
   const canvasMeta = ctx.canvas.create({ title: '契约覆盖画布' })
@@ -846,6 +858,47 @@ it('binds generation prompts before applying a batch or patch and rejects ambigu
 })
 
 describe('会话操作画布', () => {
+  it('create_canvas 等工作区登记后按当前会话归属创建并选中一张画布', async () => {
+    const { ctx, harness, root } = await mountCanvasHost()
+    await ctx.plugin(Storage)
+    await ctx.plugin(StorageJson, { root: join(root, 'storage') })
+    await ctx.plugin(StorageDomain, { backend: 'json' })
+    await ctx.plugin(JsonlSessionPersistence, { root: join(root, 'sessions') })
+    await ctx.plugin(WorkspaceRegistry)
+    const cwd = await realpath(root)
+    const ready = Promise.withResolvers<string>()
+    const started = Promise.withResolvers<undefined>()
+    const initializeDefault = () => ctx.workspaceRegistry.initializeDefault(() => {
+      started.resolve(undefined)
+      return ready.promise
+    })
+    const startup = initializeDefault()
+    await started.promise
+    const queued = Promise.withResolvers<undefined>()
+    ctx.provide('workspaceController', { initializeDefault: () => {
+      queued.resolve(undefined)
+      return initializeDefault()
+    } })
+    const agent = await harness.create(SessionId('workspace-starting'), {}, { cwd })
+    await agent.ctx.plugin(toolCanvas)
+    const creation = executeModelToolFixture(ctx, {
+      agent, name: 'create_canvas', callId: ToolCallId('create'), arguments: { title: '启动时创建' },
+      signal: new AbortController().signal,
+    })
+    await Promise.race([queued.promise, creation])
+    expect(ctx.canvas.list()).toHaveLength(0)
+    ready.resolve(cwd)
+    const [workspace, result] = await Promise.all([startup, creation])
+    expect(workspace?.sessionIds).toEqual([agent.session.id])
+    expect(ctx.workspaceRegistry.list()).toEqual([workspace])
+    const projectId = ctx.canvas.projectForSession?.(agent.session.id)
+    expect(projectId).toBeDefined()
+    expect(result).toMatchObject({ value: { title: '启动时创建', current: true, projectId } })
+    const selected = ctx.canvasSelection.current(ctx.canvas, agent.session)
+    expect(selected).toBeDefined()
+    expect(ctx.canvas.list()).toMatchObject([{ id: selected, title: '启动时创建', projectId }])
+  })
+
   it('默认列工作区，全部只列元数据，不能打开别的工作区的画布', async () => {
     const { ctx, call } = await createCanvasToolHost('workspace-directory', false)
     const projectId = newProjectId()
