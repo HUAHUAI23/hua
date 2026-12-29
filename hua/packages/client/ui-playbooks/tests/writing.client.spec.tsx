@@ -1361,7 +1361,7 @@ describe('交给助手制作', () => {
     for (const position of [at.outline, at.cast, at.episode(1)]) await adopt(position)
     const place = createPlaceStore()
     const dock = createConversationDock()
-    const append = vi.fn(() => true)
+    const append = vi.fn((_text: string) => true)
     const element = document.createElement('div')
     document.body.append(element)
     act(() => { dock.set({ element, append }) })
