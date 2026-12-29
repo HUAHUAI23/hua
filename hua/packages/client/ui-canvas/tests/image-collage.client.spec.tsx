@@ -70,9 +70,9 @@ it('ignores stale measurements and submits the captured versions once even on a 
 })
 
 it('watches source versions after selecting a saved collage and reuses the original order and settings', async () => {
-  const nodes: CanvasNode[] = [1, 2, 3].map(() => ({
+  const nodes: CanvasNode[] = ['same.v2.JPEG', 'same.v2.webp', '拼图.png'].map(name => ({
     id: newNodeId(), frame: { position: { x: 0, y: 0 } }, createdBy: 'person',
-    data: { nodeType: 'local_upload', title: 'same', media: { kind: 'image', mimeType: 'image/png', mediaObjectId: newMediaObjectId() } },
+    data: { nodeType: 'local_upload', title: 'same', media: { name, kind: 'image', mimeType: 'image/png', mediaObjectId: newMediaObjectId() } },
   }))
   const selected = nodes.slice(2).map(item => item.id)
   const nodeIds = nodes.slice(0, 2).reverse().map(item => item.id)
@@ -100,5 +100,6 @@ it('watches source versions after selecting a saved collage and reuses the origi
   act(result.current.open)
   expect(result.current.target?.settings).toEqual(settings)
   expect(result.current.target?.sources.map(item => item.nodeId)).toEqual(nodeIds)
+  expect(result.current.target?.sources.map(item => item.title)).toEqual(['same.v2', 'same.v2'])
   expect(result.current.target?.sources[1]?.mediaId).toBe(mediaId)
 })

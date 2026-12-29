@@ -11,6 +11,7 @@ import { MediaGc } from '../../../media/media-store/src/gc.ts'
 import { Store } from '../../../media/media-store/src/store.ts'
 import { captureNodes, pasteNodes } from '../src/clipboard.ts'
 import * as canvasYjs from '../src/index.ts'
+import { nodeSize } from '../src/types.ts'
 
 function makeSolidPng(width: number, height: number, rgb: readonly [number, number, number]): Buffer {
   const chunk = (type: string, data: Buffer) => {
@@ -435,6 +436,70 @@ it('首次上传标注就在原节点追加版本，切换后保留标注', asyn
 })
 
 describe('CanvasService.collageImages', () => {
+  it('avoids cards added during rendering and keeps the first collage when undoing a repeat or rebuild', async () => {
+    const { ctx, imported, env } = await createCanvasCropFixture()
+    const { id } = ctx.canvas.create({ title: '拼图' })
+    const person = { author: 'person', clientId: 'editor' } as const
+    const agent = { author: 'agent', sessionId: 'session', callId: 'collage' } as const
+    const media = { kind: 'image', mediaObjectId: imported.id, mimeType: imported.mime, width: 160, height: 90 } as const
+    const { created } = ctx.canvas.apply(id, ['星潮.v2.PNG', '星潮.v2.png'].map((name, i) => ({
+      op: 'add_node', tempId: String(i), frame: { position: { x: i * 500, y: 30 } },
+      node: { nodeType: 'local_upload', title: '来源', media: { ...media, name } },
+    })), person)
+    const [first, second] = [created[0], created[1]]
+    assert(first && second)
+    const input = { canvasId: id, nodeIds: [first, second], layout: 'horizontal', gap: 16, showNames: true, background: 'transparent' } as const
+    expect(await ctx.canvas.collageImages?.({ ...input, preview: true }, person)).toMatchObject({
+      status: 'preview', plan: { tiles: [{ caption: '星潮.v2' }, { caption: '星潮.v2' }] },
+    })
+    const rendering = ctx.canvas.collageImages?.(input, agent)
+    ctx.canvas.apply(id, [{
+      op: 'add_node', tempId: 'busy', frame: { position: { x: 950, y: 30 }, size: { width: 540, height: 410 } },
+      node: { nodeType: 'text', title: '已有卡片', text: '占位' },
+    }], person)
+    const original = ctx.canvas.read(id).nodes
+    const result = await rendering
+    assert(result?.status === 'created')
+    const old = ctx.canvas.read(id).nodes.find(node => node.id === result.nodeId)
+    assert(old)
+    expect(ctx.canvas.read(id).nodes.filter(node => node.id !== result.nodeId)).toEqual(original)
+    const size = nodeSize(old.data)
+    const position = old.frame.position
+    const avoidsBlocker = ({ x, y }: typeof position) =>
+      x + size.w <= 950 || x >= 1490 || y + size.h <= 30 || y >= 440
+    const expectSeparate = (nodeId: typeof old.id) => {
+      const next = ctx.canvas.read(id).nodes.find(node => node.id === nodeId)
+      assert(next)
+      const { x, y } = next.frame.position
+      expect(avoidsBlocker({ x, y })).toBe(true)
+      expect(Math.abs(position.x - x) >= size.w || Math.abs(position.y - y) >= size.h).toBe(true)
+    }
+    expect(avoidsBlocker(position)).toBe(true)
+    const repeat = await ctx.canvas.collageImages?.(input, { ...agent, callId: 'repeat' })
+    assert(repeat?.status === 'created')
+    expect(repeat.mediaId).toBe(result.mediaId)
+    expectSeparate(repeat.nodeId)
+    expect(ctx.canvas.undoAgentCall(id, 'repeat', repeat.seq)).toBe('undone')
+    expect(ctx.canvas.read(id).nodes).toEqual([...original, old])
+
+    const path = join(env.home, 'new.png')
+    await writeFile(path, makeSolidPng(160, 90, [220, 120, 40]))
+    const replacement = await ctx.mediaStore.importFile(path, { purpose: 'upload' })
+    ctx.canvas.apply(id, [{
+      op: 'update_node', nodeId: first,
+      patch: { nodeType: 'local_upload', media: { ...media, mediaObjectId: replacement.id, name: '新图.webp' } },
+    }], person)
+    const before = ctx.canvas.read(id).nodes
+    const rebuilt = await ctx.canvas.collageImages?.(input, person)
+    assert(rebuilt?.status === 'created')
+    expect(rebuilt.mediaId).not.toBe(result.mediaId)
+    const after = ctx.canvas.read(id).nodes
+    expect(after.filter(node => node.id !== rebuilt.nodeId)).toEqual(before)
+    expectSeparate(rebuilt.nodeId)
+    ctx.canvas.undo(id, person)
+    expect(ctx.canvas.read(id).nodes).toEqual(before)
+  })
+
   it('previews without writing and keeps the ordered originals through undo, redo and restart', async () => {
     const { ctx, canvasMeta: { id }, env, nodeId, imported, personOrigin, projectId } = await createGenerationFixture()
     const { created } = ctx.canvas.apply(id, [{
@@ -465,7 +530,7 @@ describe('CanvasService.collageImages', () => {
     const reopened = new canvasYjs.CanvasYjsProviderService(env.database, canvasConfig)
     try {
       expect(reopened.read(id).nodes.find(node => node.id === result.nodeId)).toMatchObject({
-        frame: { position: { x: 1350 } }, data: { media: { mediaObjectId: result.mediaId, width: 328, height: 90 } },
+        frame: { position: { x: 1402 } }, data: { media: { mediaObjectId: result.mediaId, width: 328, height: 90 } },
       })
     } finally {
       reopened.dispose()

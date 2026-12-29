@@ -1,6 +1,7 @@
 /** Capture active image versions for a collage and keep dependency changes visible. */
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent } from 'react'
 import { Button, Dialog, Notice } from '@hua/ui-kit/client'
+import { collageImageName } from '@hua/canvas/types'
 import type { CanvasNode } from '@hua/contracts'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import type { CanvasCollageInput, CanvasCollageResult, CollageHistory, CollageSettings } from '../types.ts'
@@ -19,8 +20,9 @@ const defaults: CollageSettings = { layout: 'grid', gap: 16, background: 'transp
 function images(ids: readonly NodeId[], get: GetNode): Source[] {
   return ids.flatMap(nodeId => {
     const node = get(nodeId)
-    const media = node && nodeMedia(node)
-    return media?.kind === 'image' && media.mediaId ? [{ nodeId, mediaId: media.mediaId, title: media.title }] : []
+    if (!node) return []
+    const media = nodeMedia(node)
+    return media?.kind === 'image' && media.mediaId ? [{ nodeId, mediaId: media.mediaId, title: collageImageName(node.data) }] : []
   })
 }
 
@@ -74,6 +76,7 @@ interface Props {
 
 /** Edit reading order and layout while rendering only thumbnail images on the client. */
 export function ImageCollageDialog({ canvasId, target, compose, close, urlFor, t }: Props) {
+  const checkerId = useId()
   const [sources, setSources] = useState(target.sources)
   const [layout, setLayout] = useState(target.settings.layout)
   const [gapText, setGap] = useState(String(target.settings.gap))
@@ -152,7 +155,14 @@ export function ImageCollageDialog({ canvasId, target, compose, close, urlFor, t
     <div className={css.layout}>
       <div className={css.preview}>
         {plan && <svg role="img" aria-label={t('collagePreview')} viewBox={`0 0 ${plan.width} ${plan.height}`}>
-          <rect width="100%" height="100%" fill={background} />
+          {transparent && <defs>
+            <pattern id={checkerId} patternUnits="userSpaceOnUse" width="2" height="2"
+              patternTransform={`scale(${Math.max(plan.width, plan.height) / 60})`}>
+              <rect width="2" height="2" fill="var(--dsw-alias-bg-layer-2)" />
+              <path d="M0 0h1v1H0zM1 1h1v1H1z" fill="var(--dsw-alias-border-l3)" />
+            </pattern>
+          </defs>}
+          <rect width="100%" height="100%" fill={transparent ? `url(#${checkerId})` : color} />
           {plan.tiles.map(({ left, top, width, height, caption }, index) => {
             const source = sources[index]
             return source && <g key={source.nodeId}>

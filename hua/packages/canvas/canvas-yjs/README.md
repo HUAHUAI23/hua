@@ -72,4 +72,4 @@ CHN 计划通过 `CanvasService.insertPlan` 应用。Host 检查画布或项目�
 
 标注图及其原图、图元一起写入一个版本。上传节点首次标注也会建立版本历史，保留原图。
 
-拼图由 `collageCanvasImages` 通过 `mediaDerive.collage` 处理，合成后再次检查节点和选用版本，用最新位置在同一事务中写入一个新节点。
+拼图由 `collageCanvasImages` 通过 `mediaDerive.collage` 处理，合成后再次检查节点和选用版本，按当前卡片和展开分组的范围避让，在来源旁写入一个新节点。重新拼图保留旧节点的位置，撤销一次只移除新拼图。
