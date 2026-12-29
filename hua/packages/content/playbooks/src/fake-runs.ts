@@ -5,6 +5,7 @@ import {
   ChainError, type ChainRun, type Chains, type DocumentReceipt, type PlaybookChains,
 } from '@hua/chains'
 import type { TaskInitiator } from '@hua/contracts'
+import type { DocumentScope } from '@hua/documents'
 import { uuidv7 } from '@hua/ids'
 import type { PlaybookChanged, PlaybookRunEvent } from './contract.ts'
 import { PlaybookError } from './errors.ts'
@@ -25,7 +26,8 @@ export interface RunOptions {
   readonly playbookChains: PlaybookChains
   readonly approved: (quote: Quote) => boolean
   readonly approvedAutoWrite?: (quote: AutoWriteQuote) => boolean
-  readonly checkAutoWriteBudget?: (quote: Quote, origin: TaskInitiator) => void
+  /** 每步派发前按作品范围和发起人检查单步预算，省略时跳过此项检查。 */
+  readonly checkAutoWriteBudget?: (scope: DocumentScope, quote: Quote, origin: TaskInitiator) => void
   readonly origin: () => TaskInitiator
   readonly owner?: Parameters<PlaybookChains['run']>[2]
 }
@@ -408,7 +410,7 @@ export function createRuns(
       authorize(script)
       script.checkQuote(slot, quote)
       checkAutoDispatch(script, auto.remaining, quote)
-      options.checkAutoWriteBudget?.(quote, origin)
+      options.checkAutoWriteBudget?.(script.method.scope, quote, origin)
       auto.remaining = auto.remaining.slice(1)
       chain = playbookChains.run(id, { ...request, idempotencyKey: entry.key }, options.owner)
     } catch (cause) {

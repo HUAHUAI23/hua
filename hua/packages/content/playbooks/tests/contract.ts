@@ -42,7 +42,7 @@ function unused(): never {
  * @param create - 用指定的 DOC、CHN 入口、权限和事件监听器创建空工作台。
  */
 export function playbooksContract(create: (options: FakePlaybooksOptions) => Playbooks): void {
-  function setup() {
+  function setup(options: Pick<FakePlaybooksOptions, 'checkAutoWriteBudget'> = {}) {
     const policy = { allowed: true, approved: true, priced: true, chainApproved: true }
     const canAccess = (s: DocumentScope) => policy.allowed || s.kind !== scope.kind
     const onCommit = vi.fn<() => void>()
@@ -71,6 +71,7 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     const run = vi.fn(privileged.run.bind(privileged))
     const apply = vi.fn(privileged.apply.bind(privileged))
     const service = create({
+      ...options,
       documents, chains, playbookChains: { run, apply }, canAccess, approved: () => policy.approved, origin: () => person,
       onChanged, onRun, onCheckpoint,
     })
@@ -837,6 +838,27 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     await settleNext()
     await vi.waitFor(() => { expect(service.read(work.id).autoWrite).toBeUndefined() })
     expect(documents.read(service.handoff(work.id, 4).documentId).content).toContain('#4')
+  })
+
+  it('连写按作品范围、单步报价和发起人逐集核对预算，余额不足时暂停派发', async () => {
+    const checkAutoWriteBudget = vi.fn<NonNullable<FakePlaybooksOptions['checkAutoWriteBudget']>>()
+      .mockImplementationOnce(() => undefined)
+      .mockImplementationOnce(() => { throw new PlaybookError('HUA_PLY_BUDGET_EXCEEDED') })
+    const { service, work, chains, run } = setup({ checkAutoWriteBudget })
+    const request = { scriptId: work.id, expectedRevision: work.revision, stageId, toEpisode: 2 }
+    const quote = service.estimateAutoWrite(request)
+    service.startAutoWrite(request, quote.id, requestId())
+    const first = service.read(work.id).activeRun!
+    await vi.waitFor(() => { expect(chains.outcome(first.chainRunId!)).toBeDefined() })
+    service.reconcile(first.id)
+    await vi.waitFor(() => {
+      expect(service.read(work.id).autoWrite).toMatchObject({ state: 'paused', pauseReason: 'budget_exceeded', completedSteps: 1 })
+    })
+    expect(checkAutoWriteBudget.mock.calls).toMatchObject([
+      [scope, { step: quote.firstStep.step, ceiling: quote.firstStep.ceiling }, person],
+      [scope, { step: { scriptId: work.id, episode: 2 }, ceiling: cost }, person],
+    ])
+    expect(run).toHaveBeenCalledTimes(1)
   })
 
   it.each(['adopt', 'reject'] as const)('分集连写末集待审后 %s，按永久集键核对进度与终态', async action => {
