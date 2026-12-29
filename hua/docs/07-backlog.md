@@ -293,3 +293,4 @@
 | PERF-1 | 内容增多后冷启动不变慢 [#1158](https://github.com/HUAHUAI23/hua/issues/1158) | 2.5 | REL-4 |
 | PERF-2 | 资产库首屏缩略图与长会话打开 [#1159](https://github.com/HUAHUAI23/hua/issues/1159) | 3 | REL-4 |
 | REL-6 | 使用手册补齐浏览器版、命令行与插件 [#1161](https://github.com/HUAHUAI23/hua/issues/1161) | 1 | CLI-2、CLI-3、WEB-7、EXT-5 |
+| UX-GRP | 空分组、拖入分组与加入分组 [#1163](https://github.com/HUAHUAI23/hua/issues/1163) | 2.5 | REL-2 |
