@@ -278,6 +278,23 @@ Source: [`packages/storage/storage-domain/src/events.ts`](../../packages/storage
 
 ### `hua/*` events
 
+<a id="huacanvasmembership-busy--bail"></a>
+
+#### `hua/canvas/membership-busy` — bail
+
+Checks whether changing group membership would affect a running workflow.
+
+```ts cordis-catalog
+/**
+ * Checks whether changing group membership would affect a running workflow.
+ * @mode bail
+ * @param change - Canvas, groups and members affected by the edit.
+ */
+'hua/canvas/membership-busy'(change: CanvasMembershipCheck): true | undefined
+```
+
+Source: [`hua/packages/canvas/canvas/src/index.ts`](../../hua/packages/canvas/canvas/src/index.ts)
+
 <a id="huacanvasrun-state--emit"></a>
 
 #### `hua/canvas/run-state` — emit

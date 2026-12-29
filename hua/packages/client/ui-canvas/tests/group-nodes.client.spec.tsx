@@ -8,7 +8,10 @@ import * as Y from 'yjs'
 import {
   applyGroupDragChanges,
   canGroupSelection,
+  groupDropTarget,
+  groupSelectionTarget,
   projectGroupedGraph,
+  visibleGroupBounds,
 } from '../src/client/group-layout.ts'
 import {
   FlowGroupNodeCard,
@@ -67,6 +70,21 @@ function makeCard(
     },
   }
 }
+
+it('reports only the visible group frame when folding hides a distant nested group', () => {
+  const outer = newNodeId()
+  const inner = newNodeId()
+  const nodes = [
+    makeCard(outer, 'node_group', 0, 0),
+    makeCard(inner, 'flow_group', 1200, 0, outer),
+    makeCard(newNodeId(), 'text', 1200, 0, inner),
+  ]
+  const metrics = new Map([[outer, { collapsedHeight: 77 }]])
+  const folded = projectGroupedGraph(nodes, [], new Set([outer]), metrics)
+  expect(visibleGroupBounds(folded.nodes)).toEqual([{ x: 0, y: 0, width: 280, height: 77 }])
+  const expanded = projectGroupedGraph(nodes, [], new Set([inner]))
+  expect(visibleGroupBounds(expanded.nodes)).toContainEqual({ x: 1200, y: 0, width: 320, height: 84 })
+})
 
 function makeCanvasNode(
   id: NodeId,
@@ -129,6 +147,23 @@ function encodeBase64(bytes: Uint8Array): string {
 }
 
 describe('group-layout pure helpers', () => {
+  it('chooses the smallest expanded sibling under the center and keeps existing members out of the join request', () => {
+    const large = makeCard(newNodeId(), 'node_group', 0, 0, undefined, 800, 400)
+    const small = makeCard(newNodeId(), 'flow_group', 100, 0)
+    const child = makeCard(newNodeId(), 'text', 100, 0, small.data.nodeId)
+    const leaf = makeCard(newNodeId(), 'text', -10, 10)
+    const cards = [large, small, child, leaf]
+    expect(groupDropTarget(leaf, cards, new Set())).toBe(small.id)
+    expect(groupDropTarget(leaf, cards, new Set([small.id]))).toBe(large.id)
+    expect(groupDropTarget(small, cards, new Set())).toBe(large.id)
+    expect(groupDropTarget(child, cards, new Set())).toBeUndefined()
+    expect(groupDropTarget(leaf, [{ ...small, hidden: true }], new Set())).toBeUndefined()
+    expect(groupSelectionTarget([small, child, leaf])).toEqual({ groupId: small.id, nodeIds: [leaf.id] })
+    expect(groupSelectionTarget([large, child])).toBeUndefined()
+    expect(groupSelectionTarget([small, child])).toBeUndefined()
+    expect(groupSelectionTarget(cards)).toBeUndefined()
+  })
+
   it('enforces Host nesting rules in canGroupSelection', () => {
     const outerId = newNodeId()
     const flowId = newNodeId()

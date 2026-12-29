@@ -12,8 +12,7 @@ async function panePoint(page: Page, x: number, y: number) {
 }
 
 async function clearSelection(page: Page) {
-  const point = await panePoint(page, 0.02, 0.92)
-  await page.mouse.click(point.x, point.y)
+  await page.locator('[data-canvas-surface]').press('Escape')
   await expect(page.locator('.react-flow__node.selected')).toHaveCount(0)
 }
 
@@ -70,9 +69,10 @@ test('图片拖到生视频节点依次成为首帧和尾帧，切换到参考�
   await withApp(async ({ openCanvas, page, resizeWindow }) => {
     await resizeWindow(1440, 900)
     await openCanvas()
-    // Leave space below the card for the toolbar while its top edge is too close to the header.
+    // Leave room below the card for the toolbar and the video composer together.
     await page.getByRole('button', { name: /^(Zoom out|缩小)$/ }).click()
-    const video = await addVideo(page, 0.76, 0.18)
+    await expect(page.getByRole('button', { name: /Zoom percentage|缩放百分比/ })).toHaveText('83%')
+    const video = await addVideo(page, 0.76, 0.19)
     const toolbar = page.locator('[data-node-toolbar]')
     await expect.poll(async () => {
       const box = await video.boundingBox()
@@ -83,6 +83,7 @@ test('图片拖到生视频节点依次成为首帧和尾帧，切换到参考�
     const start = await dropImage(page, 'start.png', MOCK_PNG_BASE64.scene, 0.25, 0.18)
     const end = await dropImage(page, 'end.png', MOCK_PNG_BASE64.shot1, 0.25, 0.6)
     await clearSelection(page)
+    await page.getByRole('button', { name: /^(Fit view|适应视图)$/ }).click()
     await expect(video.locator('[data-side="target"]')).toHaveCount(1)
     for (const node of [video, start, end]) await expect(node.locator('[data-side="source"]')).toHaveCount(1)
 
@@ -214,6 +215,7 @@ test('视频拖到新的视频节点成为接续，一起运行时等待上一�
     const second = await addVideo(page, 0.75, 0.3)
     await prompt.fill('船头灯光照亮栈桥')
     await clearSelection(page)
+    await page.getByRole('button', { name: /^(Fit view|适应视图)$/ }).click()
 
     await dragOnto(page, first, second)
     const continuation = page.locator('g[data-edge-kind="continuation"]')

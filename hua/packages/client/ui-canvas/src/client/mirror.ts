@@ -27,6 +27,7 @@ export interface CardData extends Record<string, unknown> {
   readonly parentId?: NodeId
   readonly createdBy?: 'person' | 'agent' | 'plan'
   readonly attribution?: AgentAttribution
+  readonly section?: boolean
   readonly highlighted?: boolean
 }
 
@@ -217,6 +218,7 @@ export class Mirror {
       const fallback = nodeSize(data, this.#resolveDefaultSize?.(data.nodeType))
       const cardData: CardData = {
         nodeId: parsed.id,
+        ...(data.nodeType === 'node_group' && data.config && { section: true }),
         nodeType: data.nodeType,
         title: data.title,
         ...(data.nodeType === 'text' ? { text: data.text } : {}),

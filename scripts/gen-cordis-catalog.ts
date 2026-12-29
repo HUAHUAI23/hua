@@ -1266,6 +1266,7 @@ export const FOUNDATION_TYPE_NAMES: ReadonlySet<string> = new Set([
 /** Project types deliberately documented outside the subsystems catalog. */
 export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   Availability: 'hua/packages/media/media-store/README.md',
+  CanvasMembershipCheck: 'hua/packages/canvas/canvas/README.md',
   CanvasScopeMove: 'hua/packages/content/story-assets/README.md',
   ChainAppliedEvent: 'hua/packages/content/chains/README.md',
   ChainProgressEvent: 'hua/packages/content/chains/README.md',

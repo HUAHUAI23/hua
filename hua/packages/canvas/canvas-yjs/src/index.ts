@@ -34,7 +34,7 @@ import { newCanvasId, newEdgeId, newNodeId } from '@hua/ids'
 import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
 import * as Y from 'yjs'
 import { captureNodes, pasteNodes } from './clipboard.ts'
-import { invalidOperation, stageOperations } from './operations.ts'
+import { invalidOperation, membershipChanges, stageOperations } from './operations.ts'
 import { captureStep, previewHistory, previewPlanHistory, recordWrites, type HistoryStep } from './history.ts'
 import { validateCanvas } from './validate.ts'
 import { placePlan, planChangesForWrites, planResult, projectPlan, validatePlanInput, type PlanChange, type PlanProjectionRecord } from './plan.ts'
@@ -145,6 +145,10 @@ export function apply(ctx: Context, config: Config): void {
 
   const provider = new CanvasYjsProviderService(ctx.huaDb, config, error => {
     ctx.logger('canvas-yjs').warn('Canvas recovery stopped on invalid persisted data', { error })
+  }, (canvasId, nodeIds) => {
+    if (ctx.bail('hua/canvas/membership-busy', { canvasId, nodeIds })) {
+      throw invalidOperation('Wait for the current run before changing group membership')
+    }
   })
   ctx.inject(['workspaceRegistry'], scope => {
     scope.on('workspace/before-relocate', path => {
@@ -174,6 +178,10 @@ export function apply(ctx: Context, config: Config): void {
       disposeMigrations()
     }
   }, 'canvas-yjs.lifecycle')
+}
+
+function isGroupInit(node: CanvasAddNode): node is Exclude<CanvasAddNode, CanvasAddLeaf> {
+  return node.nodeType === 'node_group' || node.nodeType === 'flow_group'
 }
 
 function addLeafInit(leaf: CanvasAddLeaf): NodeInit {
@@ -208,7 +216,7 @@ async function acknowledged(acknowledgements: AsyncIterator<CanvasAck>, seq: num
   }
 }
 
-// Expand selected groups on the authoritative graph and dissolve groups left empty.
+// Expand selected groups on the authoritative graph.
 function removalOps(nodes: readonly CanvasNode[], ids: readonly string[]): CanvasOp[] {
   const selected = new Set(ids.map(id => NodeIdSchema.parse(id)))
   const children = new Map<NodeId, CanvasNode[]>()
@@ -220,18 +228,12 @@ function removalOps(nodes: readonly CanvasNode[], ids: readonly string[]): Canva
     children.set(parent, members)
   }
   const ops: CanvasOp[] = []
-  function visit(node: CanvasNode, inherited: boolean): boolean {
+  function visit(node: CanvasNode, inherited: boolean): void {
     const remove = selected.delete(node.id) || inherited
-    if (node.data.nodeType === 'document_ref') return false
-    const members = children.get(node.id)
-    if (members) {
-      const empty = members.map(member => visit(member, remove)).every(Boolean)
-      if (remove || empty) ops.push({ op: 'ungroup', groupId: node.id })
-      return remove || empty
-    }
-    if (remove) ops.push(node.data.nodeType === 'node_group'
+    if (node.data.nodeType === 'document_ref') return
+    for (const member of children.get(node.id) ?? []) visit(member, remove)
+    if (remove) ops.push(node.data.nodeType === 'node_group' || node.data.nodeType === 'flow_group'
       ? { op: 'ungroup', groupId: node.id } : { op: 'remove_node', nodeId: node.id })
-    return remove
   }
   for (const node of nodes) if (!node.frame.parentId) visit(node, false)
   if (selected.size) throw new CanvasError('Canvas node was not found', 'HUA_CANVAS_NODE_NOT_FOUND')
@@ -279,24 +281,17 @@ export class CanvasRemoteController extends TypertRemoteService {
         ? { nodeType: 'image_generation', title: edit.title, ...(edit.model !== undefined && { model: edit.model }) }
         : edit.node
       const frame = { position: { x: edit.x, y: edit.y } }
-      const ops: CanvasOp[] = 'member' in node
-        ? [
-          { op: 'add_node', tempId: 'member', node: addLeafInit(node.member), frame },
-          { op: 'group', tempId: 'group', kind: node.nodeType, nodeIds: [], memberTempIds: ['member'] },
-        ]
+      const group = isGroupInit(node)
+      const ops: CanvasOp[] = group
+        ? [{ op: 'group', tempId: 'node', kind: node.nodeType, title: node.title, nodeIds: [], emptyPosition: frame.position }]
         : [{ op: 'add_node', tempId: 'node', node: addLeafInit(node), frame }]
       if (edit.op === 'add_node' && edit.incoming) {
-        if ('member' in node) throw invalidOperation('Cannot connect to a group')
+        if (group) throw invalidOperation('Cannot connect to a group')
         ops.push({ op: 'connect', incoming: edit.incoming, targetTempId: 'node' })
       }
       const result = this.ctx.canvas.apply(id, ops, origin)
-      const member = result.created.member ? NodeIdSchema.parse(result.created.member) : undefined
-      const nodeId = member
-        ? NodeIdSchema.parse(result.created.group)
-        : NodeIdSchema.parse(result.created.node)
-      const undo: CanvasOp[] = member
-        ? [{ op: 'remove_node', nodeId: member }, { op: 'ungroup', groupId: nodeId }]
-        : [{ op: 'remove_node', nodeId }]
+      const nodeId = NodeIdSchema.parse(result.created.node)
+      const undo: CanvasOp[] = group ? [{ op: 'ungroup', groupId: nodeId }] : [{ op: 'remove_node', nodeId }]
       const receipt = { seq: result.seq, nodeId, undo }
       const additions = this.lastImage.get(peer.signal) ?? new Map<CanvasId, typeof receipt>()
       additions.set(id, receipt)
@@ -318,7 +313,7 @@ export class CanvasRemoteController extends TypertRemoteService {
         this.clipboard.set(peer.signal, { canvasId: id, nodes: copied })
         return snapshot.seq
       }
-      const { ops, first } = pasteNodes(copied, snapshot.nodes)
+      const { ops, first } = pasteNodes(copied, snapshot.nodes, edit.viewport, edit.groupBounds)
       const result = this.ctx.canvas.apply(id, ops, origin)
       return { seq: result.seq, nodeId: NodeIdSchema.parse(result.created[first]) }
     }
@@ -329,16 +324,25 @@ export class CanvasRemoteController extends TypertRemoteService {
       return this.ctx.canvas.apply(id, [{ op: 'update_node', nodeId: group.id,
         patch: { nodeType: group.data.nodeType, title: edit.title } }], origin).seq
     }
-    if (edit.op === 'detach') {
+    if (edit.op === 'attach_to_group') {
+      return this.ctx.canvas.apply(id, [{
+        op: 'attach_to_group', groupId: NodeIdSchema.parse(edit.groupId),
+        nodeIds: edit.nodeIds.map(key => NodeIdSchema.parse(key)), ...(edit.position !== undefined && { position: edit.position }),
+      }], origin).seq
+    }
+    if (edit.op === 'resize_group') {
       const nodes = this.ctx.canvas.read(id).nodes
-      const member = nodes.find(node => node.id === edit.nodeId)
+      const group = nodes.find(node => node.id === edit.groupId)
+      if (!group || (group.data.nodeType !== 'node_group' && group.data.nodeType !== 'flow_group')
+        || nodes.some(node => node.frame.parentId === group.id)) throw invalidOperation('Select an empty group')
+      const frame = { ...group.frame, position: { x: edit.x, y: edit.y }, size: { width: edit.width, height: edit.height } }
+      return this.ctx.canvas.apply(id, [{ op: 'move', frames: { [group.id]: frame } }], origin).seq
+    }
+    if (edit.op === 'detach') {
+      const member = this.ctx.canvas.read(id).nodes.find(node => node.id === edit.nodeId)
       if (!member?.frame.parentId) throw invalidOperation('Select a grouped node')
-      const { parentId, ...frame } = member.frame
-      const hasSibling = nodes.some(node => node.id !== member.id && node.frame.parentId === parentId)
-      const op: CanvasOp = hasSibling
-        ? { op: 'move', detach: true, frames: { [member.id]: frame } }
-        : { op: 'ungroup', groupId: parentId }
-      return this.ctx.canvas.apply(id, [op], origin).seq
+      const { parentId: _parentId, ...frame } = member.frame
+      return this.ctx.canvas.apply(id, [{ op: 'move', detach: true, frames: { [member.id]: frame } }], origin).seq
     }
     if (edit.op === 'remove_nodes') {
       const ops = removalOps(this.ctx.canvas.read(id).nodes, edit.nodeIds)
@@ -832,7 +836,10 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
   readonly #rooms = new Map<CanvasId, CanvasRoom>()
   readonly #warn: (error: unknown) => void
 
-  constructor(database: HuaDb, config: Config, warn: (error: unknown) => void = () => {}) {
+  constructor(
+    database: HuaDb, config: Config, warn: (error: unknown) => void = () => {},
+    private readonly checkMembership?: (canvasId: CanvasId, nodeIds: ReadonlySet<NodeId>) => void,
+  ) {
     this.#database = database
     this.#config = config
     this.#warn = warn
@@ -1215,6 +1222,11 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     return action === 'undo' ? 'undone' : 'available'
   }
 
+  private validateMembership(id: CanvasId, before: readonly CanvasNode[], after: readonly CanvasNode[]): void {
+    const affected = membershipChanges(before, after)
+    if (affected.size) this.checkMembership?.(id, affected)
+  }
+
   private commitHistory(id: CanvasId, room: CanvasRoom, origin: UndoScope, manager: Y.UndoManager, action: 'undo' | 'redo'): boolean {
     const stack = action === 'undo' ? manager.undoStack : manager.redoStack
     const inverse = action === 'undo' ? manager.redoStack : manager.undoStack
@@ -1223,10 +1235,11 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     const steps = items.map(item => this.#steps.get(item)).filter(step => step !== undefined)
     if (steps.length !== items.length) return false
     const before = readDocument(room.doc)
-    const versions = previewHistory(before, room.writeVersions, steps, action)
-    if (!versions) return false
+    const preview = previewHistory(before, room.writeVersions, steps, action)
+    if (!preview) return false
     const planChanges = previewPlanHistory(room.plan, steps, action)
     if (!planChanges) return false
+    this.validateMembership(id, before.nodes, preview.nodes)
     const beforeVector = Y.encodeStateVector(room.doc)
     const seq = room.seq + 1
     const timestamp = Date.now()
@@ -1249,7 +1262,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
       throw storageError(`Canvas ${action} could not be persisted`, error)
     }
     applyPlanChanges(room, planChanges)
-    room.writeVersions = versions
+    room.writeVersions = preview.versions
     supersedeOverlappingCalls(room, origin, steps.flatMap(step => step.changes))
     this.publishUpdate(id, room, seq, timestamp)
     return true
@@ -1329,11 +1342,13 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     const beforeVector = Y.encodeStateVector(nextDoc)
     // State-vector diffs can include earlier deletions even when this transaction is a no-op.
     const transaction = { emittedUpdate: false }
+    const before = readSnapshot(id, room)
     let after: CanvasSnapshot
     nextDoc.once('update', () => { transaction.emittedUpdate = true })
     try {
       nextDoc.transact(() => { applyWrites(nextDoc, writes) }, canonicalOrigin)
       after = readSnapshot(id, { ...room, doc: nextDoc })
+      this.validateMembership(id, before.nodes, after.nodes)
     } catch (error) {
       nextDoc.destroy()
       if (error instanceof CanvasError) throw error
@@ -1345,7 +1360,6 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
       return room.seq
     }
     const seq = room.seq + 1
-    const before = readSnapshot(id, room)
     const changes = deriveChanges(before, writes, seq, canonicalOrigin)
     const planChanges = projection ?? planChangesForWrites(room.plan, changes, before, after)
     nextDoc.transact(() => { recordNodeAttributions(nextDoc, changes, seq, canonicalOrigin) }, canonicalOrigin)

@@ -26,7 +26,6 @@ export function validateCanvas(nodes: readonly CanvasNode[], edges: readonly Can
   const edgeBySlot = new Map<string, Extract<CanvasEdge, { kind: 'media' }>>()
   const continuations = new Set<NodeId>()
   const downstream = new Map<NodeId, NodeId[]>()
-  const members = new Set<NodeId>()
   for (const { id, data, frame } of nodes) {
     if (!frame.parentId) continue
     const parent = byId.get(frame.parentId)?.data
@@ -35,7 +34,6 @@ export function validateCanvas(nodes: readonly CanvasNode[], edges: readonly Can
       || (data.nodeType === 'flow_group' && parent.nodeType !== 'node_group')) {
       invalid('Invalid canvas group nesting')
     }
-    members.add(frame.parentId)
   }
 
   for (const edge of edges) {
@@ -69,9 +67,6 @@ export function validateCanvas(nodes: readonly CanvasNode[], edges: readonly Can
   }
 
   for (const { id, data } of nodes) {
-    if (data.nodeType === 'flow_group' && !members.has(id)) {
-      invalid('Canvas group cannot be empty')
-    }
     if (!('mediaSlots' in data)) continue
     for (const [slotName, items] of Object.entries(data.mediaSlots)) {
       for (const item of items) {

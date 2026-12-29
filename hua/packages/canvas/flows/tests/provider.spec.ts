@@ -377,6 +377,59 @@ it('runs A before B and uses the committed output when B starts', async () => {
   expect(ctx.flows.status(run.id).status).toBe('succeeded')
 })
 
+const assistant = { author: 'agent', sessionId: SessionId('group-history'), callId: 'attach' } as const
+
+it.each([origin, assistant])('rejects structural edits by $author during a run without changing the graph', async editor => {
+  const { ctx, canvasId, groupId, id, runGroup, succeed, create } = await setupGroup(['A'], [])
+  const run = runGroup()
+  const before = ctx.canvas.read(canvasId)
+  expect(() => ctx.canvas.apply(canvasId, [{ op: 'ungroup', groupId }], editor)).toThrow(/current run/)
+  expect(() => ctx.canvas.apply(canvasId, [{ op: 'remove_node', nodeId: id('A') }], editor)).toThrow(/current run/)
+  expect(() => ctx.canvas.apply(canvasId, [{ op: 'group', nodeIds: [groupId], kind: 'node_group' }], editor)).toThrow(/current run/)
+  expect(ctx.canvas.read(canvasId)).toEqual(before)
+  expect(ctx.flows.status(run.id).status).toBe('running')
+  expect(create).toHaveBeenCalledTimes(1)
+  succeed('A')
+  ctx.canvas.apply(canvasId, [{ op: 'ungroup', groupId }], editor)
+})
+
+it.each([origin, assistant])('preserves $author undo and redo when a running group blocks replay', async editor => {
+  const { ctx, canvasId, groupId, runGroup, succeed } = await setupGroup(['A'], [])
+  const { created } = ctx.canvas.apply(canvasId, [{ op: 'add_node', tempId: 'b', node: { nodeType: 'text', title: 'B' } }], origin)
+  const { seq } = ctx.canvas.apply(canvasId, [{ op: 'attach_to_group', groupId, nodeIds: [created.b!] }], editor)
+  function undo() {
+    if (editor.author === 'person') ctx.canvas.undo(canvasId, editor)
+    else ctx.canvas.undoAgentCall(canvasId, editor.callId, seq)
+  }
+  function redo() {
+    if (editor.author === 'person') ctx.canvas.redo(canvasId, editor)
+    else ctx.canvas.redoAgentCall(canvasId, editor.callId, seq)
+  }
+  const parent = () => ctx.canvas.read(canvasId).nodes.find(node => node.id === created.b)?.frame.parentId
+  for (const replay of [undo, redo]) {
+    const run = runGroup()
+    const before = ctx.canvas.read(canvasId)
+    expect(replay).toThrow(/current run/)
+    expect(ctx.canvas.read(canvasId)).toEqual(before)
+    expect(ctx.flows.status(run.id).status).toBe('running')
+    succeed('A')
+    replay()
+    expect(parent()).toBe(replay === undo ? undefined : groupId)
+  }
+})
+
+it('keeps group membership fixed during a run and allows changes after settlement', async () => {
+  const { ctx, canvasId, groupId, id, runGroup, succeed } = await setupGroup(['A'], [])
+  const { created } = ctx.canvas.apply(canvasId, [{ op: 'add_node', tempId: 'text', node: { nodeType: 'text', title: 'Text' } }], origin)
+  const attach = () => ctx.canvas.apply(canvasId, [{ op: 'attach_to_group', groupId, nodeIds: [created.text!] }], origin)
+  runGroup()
+  expect(attach).toThrow(/current run/)
+  expect(() => ctx.canvas.apply(canvasId, [{ op: 'move', detach: true, frames: { [id('A')]: { position: { x: 0, y: 0 } } } }], origin)).toThrow(/current run/)
+  succeed('A')
+  attach()
+  expect(ctx.canvas.read(canvasId).nodes.find(node => node.id === created.text)?.frame.parentId).toBe(groupId)
+})
+
 it.each(['succeeded', 'failed'])('runs only selected members and gates both consumers on A (%s)', async outcome => {
   const { ctx, canvasId, create, groupId, id, task, settle, succeed, submitted } = await setupGroup(
     ['A', 'B', 'C', 'D'], [['A', 'B'], ['A', 'C'], ['A', 'D']],

@@ -95,9 +95,9 @@ export function previewPlanHistory(records: ReadonlyMap<string, PlanProjectionRe
  * @param versions - Current write sequences.
  * @param steps - Stack items in replay order.
  * @param action - Direction of replay.
- * @returns Projected write sequences, or null for an overwritten field or absent target. Invalid graphs raise the usual graph error.
+ * @returns Projected nodes and write sequences, or null for an overwritten field or absent target. Invalid graphs raise the usual graph error.
  */
-export function previewHistory(graph: Graph, versions: ReadonlyMap<string, number>, steps: readonly HistoryStep[], action: 'undo' | 'redo'): Map<string, number> | null {
+export function previewHistory(graph: Graph, versions: ReadonlyMap<string, number>, steps: readonly HistoryStep[], action: 'undo' | 'redo') {
   const projected = new Map(versions)
   const nodes = new Map(graph.nodes.map(node => [node.id, node]))
   const edges = new Map<string, CanvasEdge>(graph.edges.map(edge => [edge.id, edge]))
@@ -137,6 +137,7 @@ export function previewHistory(graph: Graph, versions: ReadonlyMap<string, numbe
       }
     }
   }
-  validateCanvas([...nodes.values()], [...edges.values()])
-  return projected
+  const result = [...nodes.values()]
+  validateCanvas(result, [...edges.values()])
+  return { nodes: result, versions: projected }
 }

@@ -13,8 +13,14 @@ interface BrowserMouse {
   up(options?: { button: 'middle' }): Promise<void>
 }
 
+interface GroupEditBridge {
+  edits: { op: string; groupBounds?: { x: number; y: number; width: number; height: number }[] }[]
+}
+
 interface BrowserPage {
   mouse: BrowserMouse
+  keyboard: { press(key: string): Promise<void> }
+  waitForFunction(fn: (op: string) => boolean, op: string): Promise<unknown>
   on?(event: 'pageerror' | 'console', listener: (arg: unknown) => void): void
   goto(url: string, options?: { waitUntil?: string }): Promise<unknown>
   waitForSelector(selector: string, options?: { timeout?: number }): Promise<unknown>
@@ -148,6 +154,7 @@ let wakeRuns
 let nextRunGroupError = null
 
 window.__groupTestBridge = {
+  edits: [],
   cancelRequests: [],
   pushRunUpdate: update => {
     runQueue.push(update)
@@ -169,7 +176,10 @@ const actions = {
     })()
     return Object.assign(iterable, { send: () => {}, dispose: () => {} })
   },
-  edit: async () => ({ ok: true, value: seq + 1 }),
+  edit: async (_canvasId, edit) => {
+    window.__groupTestBridge.edits.push(edit)
+    return { ok: true, value: seq + 1 }
+  },
   onReset: () => () => {},
 }
 
@@ -397,6 +407,25 @@ describe.skipIf(!chromium)('canvas flow_group and node_group browser flow', () =
       // Collapse node_group and verify its collapsed attribute flips.
       await page.click(`[data-group-id="${ids.nodeGroupId}"] [data-action="toggle-collapse"]`)
       await page.waitForSelector(`[data-group-id="${ids.nodeGroupId}"][data-group-collapsed="true"]`, { timeout: 5000 })
+
+      await page.click(`${group} [data-group-header] strong`)
+      const waitForEdit = (op: string) => page.waitForFunction(name => {
+        const bridge = Reflect.get(window, '__groupTestBridge') as GroupEditBridge
+        return bridge.edits.some(edit => edit.op === name)
+      }, op)
+      await page.keyboard.press('Control+d')
+      await waitForEdit('duplicate_nodes')
+      await page.keyboard.press('Control+c')
+      await page.evaluate(() => {
+        document.querySelector('[data-canvas-surface]')!.dispatchEvent(new ClipboardEvent('paste', {
+          clipboardData: new DataTransfer(), bubbles: true, cancelable: true,
+        }))
+      })
+      await waitForEdit('paste_nodes')
+      const edits = await page.evaluate(() => (Reflect.get(window, '__groupTestBridge') as GroupEditBridge).edits)
+      for (const op of ['duplicate_nodes', 'paste_nodes']) {
+        expect(edits.find(edit => edit.op === op)?.groupBounds).toContainEqual(expect.objectContaining({ x: 780, y: 20, width: 280 }))
+      }
 
       expect(errors).toEqual([])
     } finally {

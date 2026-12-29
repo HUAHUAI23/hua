@@ -27,6 +27,17 @@ it('connects, disconnects, groups, ungroups, moves and removes nodes on the boun
   expect((await invoke('canvas_group', { nodeIds: [] }, 'empty')).isError).toBe(true)
   expect(ctx.canvas.read(id)).toEqual(before)
 
+  const position = { x: 40, y: 90 }
+  const size = { width: 700, height: 400 }
+  expect((await invoke('canvas_group', { nodeIds: [], position }, 'empty-flow')).isError).toBe(false)
+  const groupId = ctx.canvas.read(id).nodes.find(node => node.data.nodeType === 'flow_group')!.id
+  expect((await invoke('canvas_move_nodes', { moves: [{ nodeId: groupId, size }] }, 'resize')).isError).toBe(false)
+  expect(await invoke('canvas_group', { nodeIds: [a, b], groupId }, 'attach')).toMatchObject({ isError: false, value: { groupId } })
+  expect(ctx.canvas.read(id).nodes.filter(node => node.frame.parentId === groupId)).toHaveLength(2)
+  expect((await invoke('canvas_move_nodes', { moves: [{ nodeId: a }, { nodeId: b }], detach: true }, 'detach')).isError).toBe(false)
+  expect(ctx.canvas.read(id).nodes.find(node => node.id === groupId)?.frame).toEqual({ position, size })
+  expect((await invoke('canvas_ungroup', { groupIds: [groupId] }, 'delete-empty')).isError).toBe(false)
+
   const connected = await invoke('canvas_connect', { edges: [edge] })
   expect(connected.isError).toBe(false)
   const committedEdge = ctx.canvas.read(id).edges[0]
@@ -47,10 +58,10 @@ it('connects, disconnects, groups, ungroups, moves and removes nodes on the boun
   expect(grouped).toMatchObject({ isError: false, value: { groupId: group.id, seq: snapshot.seq } })
   expect(snapshot.nodes.filter(node => node.frame.parentId === group.id).map(node => node.id).sort()).toEqual([a, b].sort())
 
-  // Group dissolution is separated into canvas_ungroup; canvas_remove_nodes rejects group nodes and empty-group member wipes.
   expect((await invoke('canvas_remove_nodes', { nodeIds: [group.id] }, 'reject-group-remove')).isError).toBe(true)
-  expect((await invoke('canvas_remove_nodes', { nodeIds: [a, b] }, 'empty-group')).isError).toBe(true)
-  expect(ctx.canvas.read(id)).toEqual(snapshot)
+  expect((await invoke('canvas_remove_nodes', { nodeIds: [a, b] }, 'empty-group')).isError).toBe(false)
+  expect(ctx.canvas.read(id).nodes).toEqual([group])
+  expect(ctx.canvas.undoAgentCall(id, 'empty-group')).toBe('undone')
 
   expect((await invoke('canvas_ungroup', { groupIds: [group.id] })).isError).toBe(false)
   expect(ctx.canvas.read(id).nodes.some(node => node.id === group.id)).toBe(false)

@@ -6570,6 +6570,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'reloads', description: 'Replaced plugins and their module locations.' }],
   },
   {
+    name: 'hua/canvas/membership-busy',
+    mode: 'bail',
+    signature: '\'hua/canvas/membership-busy\'(change: CanvasMembershipCheck): true | undefined',
+    summary: 'Checks whether changing group membership would affect a running workflow.',
+    description: 'Checks whether changing group membership would affect a running workflow.',
+    parameters: [{ name: 'change', description: 'Canvas, groups and members affected by the edit.' }],
+  },
+  {
     name: 'hua/canvas/run-state',
     mode: 'emit',
     signature: '\'hua/canvas/run-state\'(view: FlowRunView): void',

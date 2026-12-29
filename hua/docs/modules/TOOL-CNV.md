@@ -73,7 +73,9 @@
 
 `presentationMeta` 使用 `hua.canvas.node-updated.v1`，保存 `canvasId`、Node ID、变更字段列表、显示标题与变化 seq。UI 可以据此定位节点与展示改动字段，不从模型正文重新解析 patch。
 
-`canvas_move_nodes` 移动分组时，按目标位置与显示位置之差，在同一次 `apply` 中平移全部后代。`moves` 中另行指定位置的后代按指定值放置。分组大小由成员决定，传 `size` 返回 `HUA_CANVAS_INVALID_ARGS`。
+`canvas_move_nodes` 移动分组时，按目标位置与显示位置之差，在同一次 `apply` 中平移全部后代。`moves` 中另行指定位置的后代按指定值放置。有成员时分组大小由成员决定，传 `size` 返回 `HUA_CANVAS_INVALID_ARGS`。空组可以调整大小。移出或删除最后一个成员保留空组。
+
+`canvas_group` 传空 `nodeIds` 与 `position` 创建空组，传已有 `groupId` 与非空 `nodeIds` 将同级节点加入原组。
 
 ## 7. 错误与并发
 
