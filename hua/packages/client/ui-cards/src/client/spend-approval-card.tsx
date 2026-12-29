@@ -5,11 +5,9 @@ import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import {
   formatApprovalEstimate,
-  parseSpendApprovalReason,
   type ApprovalTargets,
   type HuaApprovalChatData,
   type HuaApprovalStatus,
-  type ParsedSpendApprovalReason,
   type SpendApprovalEstimate,
   type SpendApprovalSpec,
   type SpendQuotaSource,
@@ -34,7 +32,6 @@ export interface PendingApprovalLike {
 /** Matched payload passed from the `conversation.composer` chain selector. */
 export interface MatchedSpendApproval {
   readonly approval: PendingApprovalLike
-  readonly parsedReason: ParsedSpendApprovalReason | null
 }
 
 /** Interactive status shown by {@link SpendApprovalCard}. */
@@ -51,7 +48,6 @@ export interface SpendApprovalCardProps extends TargetProps {
   readonly requestKey: string
   readonly callId?: string
   readonly action: string
-  readonly target?: string
   readonly model?: string
   readonly spec?: SpendApprovalSpec
   readonly estimate?: SpendApprovalEstimate
@@ -131,7 +127,7 @@ export type HuaApprovalRecordLookup = (sessionId: string, callId: string) => Hua
  * Unrelated approvals for the same tool name or already-settled calls delegate back to the default panel.
  * @param pendingInteraction - Active pending interaction from `conversation.composer`.
  * @param lookupDurableApproval - Optional lookup for the session's projected `hua-approval` record.
- * @returns Matched approval handle and parsed spend reason, or null to delegate.
+ * @returns Matched approval handle, or null to delegate.
  */
 export function matchHuaSpendApproval(
   pendingInteraction: ComposerChainProps['pendingInteraction'],
@@ -140,11 +136,14 @@ export function matchHuaSpendApproval(
   if (!isPendingApprovalLike(pendingInteraction)) return null
   const callId = pendingInteraction.callId?.trim()
   if (!callId) return null
-  const parsedReason = parseSpendApprovalReason(pendingInteraction.reason)
-  if (!parsedReason || parsedReason.action !== pendingInteraction.toolName) return null
+  // The transport shares tool and call IDs with other approvals. Only check the
+  // fixed policy markers here. All user content comes from the session record.
+  const { toolName, reason } = pendingInteraction
+  if (!reason?.startsWith(`${toolName}，`) || !reason.includes('，估算 ')
+    || !(reason.endsWith('，额度来源：byok。') || reason.endsWith('，额度来源：cloud。'))) return null
   const durable = lookupDurableApproval?.(pendingInteraction.sessionId, callId)
-  if (durable && durable.status !== 'pending') return null
-  return { approval: pendingInteraction, parsedReason }
+  if (durable && (durable.status !== 'pending' || durable.action !== toolName)) return null
+  return { approval: pendingInteraction }
 }
 
 function resolveActionLabel(action: string, t: PropsLocale<'huaCards'>['t']): string {
@@ -301,7 +300,6 @@ function SpendApprovalFlow({
   requestKey,
   callId,
   action,
-  target,
   targets,
   locate,
   model,
@@ -332,9 +330,10 @@ function SpendApprovalFlow({
     : localStatus ?? 'pending'
   const interactive = effectiveStatus === 'pending'
   const disabled = !interactive || submitting !== null
+  const ready = targets !== undefined
 
   const submit = useCallback((kind: ApprovalActionKind, send: () => Promise<void>): void => {
-    if (waitingRef.current || !interactive) return
+    if (waitingRef.current || !interactive || (kind !== 'reject' && !ready)) return
     if (!canAnswer()) {
       setLocalStatus('unavailable')
       return
@@ -362,7 +361,7 @@ function SpendApprovalFlow({
       }
       setErrorMessage(t(kind === 'allow-session' ? 'approvalSessionGrantFailed' : 'approvalSubmitFailed'))
     })
-  }, [canAnswer, interactive, t])
+  }, [canAnswer, interactive, ready, t])
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
     if (disabled || event.defaultPrevented || event.repeat) return
@@ -388,7 +387,7 @@ function SpendApprovalFlow({
       data-approval-key={requestKey}
       data-approval-status={effectiveStatus}
       {...(callId ? { 'data-call-id': callId } : {})}
-      aria-busy={submitting !== null}
+      aria-busy={submitting !== null || (interactive && !ready)}
       onKeyDown={handleKeyDown}
     >
       <header className={css.approvalHeader}>
@@ -402,7 +401,6 @@ function SpendApprovalFlow({
       </header>
       <ApprovalDetails
         action={action}
-        target={target}
         targets={targets}
         locate={locate}
         model={model}
@@ -412,6 +410,7 @@ function SpendApprovalFlow({
         quotaSource={quotaSource}
         t={t}
       />
+      {interactive && !ready && <p role="status" className={css.approvalNote}>{t('approvalTargetsPending')}</p>}
       {errorMessage !== null && <p role="alert" className={css.approvalError}>{errorMessage}</p>}
       {effectiveStatus === 'timed-out' && (
         <p role="status" className={css.approvalNote}>{t('approvalNoteTimedOut')}</p>
@@ -432,7 +431,7 @@ function SpendApprovalFlow({
           <button
             type="button"
             className={css.approvalSessionBtn}
-            disabled={disabled}
+            disabled={disabled || !ready}
             onClick={() => { submit('allow-session', onAllowSession) }}
           >
             {submitting === 'allow-session' ? t('approvalSubmitting') : t('approvalAllowSession')}
@@ -441,7 +440,7 @@ function SpendApprovalFlow({
         <button
           type="button"
           className={css.approvalOnceBtn}
-          disabled={disabled}
+          disabled={disabled || !ready}
           onClick={() => { submit('allow-once', onAllowOnce) }}
         >
           {submitting === 'allow-once' ? t('approvalSubmitting') : t('approvalAllowOnce')}
@@ -482,13 +481,13 @@ function mapDurableStatus(status: HuaApprovalStatus): InteractiveApprovalStatus 
  * @returns Interactive spend approval card.
  */
 export function SpendApprovalComposer({ matched, useChat, t, locate }: SpendApprovalComposerProps) {
-  const { approval, parsedReason } = matched
+  const { approval } = matched
   const durable = useChat((snapshot): HuaApprovalChatData | undefined => {
     if (approval.callId === undefined) return undefined
     for (const node of snapshot.nodes.values()) {
       if (node.kind === 'hua-approval') {
         const approvalNode = node as ChatNode<'hua-approval'>
-        if (approvalNode.data.callId === approval.callId) {
+        if (approvalNode.data.callId === approval.callId && approvalNode.data.action === approval.toolName) {
           return approvalNode.data
         }
       }
@@ -496,13 +495,7 @@ export function SpendApprovalComposer({ matched, useChat, t, locate }: SpendAppr
     return undefined
   })
 
-  const action = durable?.action ?? parsedReason?.action ?? approval.toolName
-  const target = parsedReason?.target ?? durable?.target
-  const model = durable?.model ?? parsedReason?.model
-  const spec = durable?.spec ?? parsedReason?.spec
-  const estimate = durable?.estimate ?? parsedReason?.estimate
-  const sessionSpent = durable?.sessionSpent ?? parsedReason?.sessionSpent
-  const quotaSource = durable?.quotaSource ?? parsedReason?.quotaSource
+  const { model, spec, estimate, sessionSpent, quotaSource } = durable ?? {}
   const derivedStatus = durable ? mapDurableStatus(durable.status) : 'pending'
 
   const canAnswer = useCallback(() => approval.answerable, [approval])
@@ -514,10 +507,9 @@ export function SpendApprovalComposer({ matched, useChat, t, locate }: SpendAppr
     <SpendApprovalCard
       requestKey={approval.key}
       {...(approval.callId ? { callId: approval.callId } : {})}
-      action={action}
+      action={approval.toolName}
       targets={durable?.targets}
       locate={locate}
-      {...(target ? { target } : {})}
       {...(model ? { model } : {})}
       {...(spec ? { spec } : {})}
       {...(estimate ? { estimate } : {})}

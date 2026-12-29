@@ -18,7 +18,7 @@ import {
   SelectedOutputSchema,
   type NodePatch,
 } from '@hua/contracts'
-import { FlowError, resolveNodeQuoteDraft, resolveNodeTaskInput, validatePlanReferences, type FlowErrorCode, type FlowRunId, type FlowRunView, type NodeRunState } from '@hua/flows'
+import { FlowError, resolveNodeQuoteInput, resolveNodeTaskInput, validatePlanReferences, type FlowErrorCode, type FlowRunId, type FlowRunView, type NodeRunState } from '@hua/flows'
 import { GenTaskError, type GenTask } from '@hua/gen-tasks'
 import { GenerationError } from '@hua/generation'
 import type { CanvasId, GenTaskId, NodeId } from '@hua/ids'
@@ -596,7 +596,7 @@ export class CanvasImages extends TypertRemoteService {
     if (!data || !('mediaView' in data) || !data.model) throw new FlowError('HUA_FLOW_TARGET_INVALID')
     const kind = data.nodeType === 'image_generation' ? 'image' : 'video'
     const predecessors = z.array(NodeIdSchema).optional().parse(request.predecessors)
-    const draft = resolveNodeQuoteDraft(this.ctx, snapshot, id, predecessors ?? [])
+    const { draft } = resolveNodeQuoteInput(this.ctx, snapshot, id, predecessors ?? [])
     if (this.ctx.connections.sourceFor(kind) !== 'cloud') {
       throw new GenerationError('Cloud source is no longer selected', 'HUA_GEN_CONNECTION_MISSING')
     }

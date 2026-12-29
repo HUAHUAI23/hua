@@ -160,7 +160,15 @@ describe('Assembled liveshare viewer page', () => {
     }, { timeout: 15_000 })
     expect(document.body.textContent).toContain('问题 51：fixture 历史消息')
     expect(document.body.textContent).toContain('Tool call')
-    expect(document.body.textContent).toContain('echo · turn 52')
+    const tools = document.querySelectorAll('[data-tool="echo"] [data-disclosure-row]')
+    expect(tools.length).toBeGreaterThan(0)
+    for (const row of tools) {
+      expect(row.textContent).toContain('Tool call')
+      expect(row.textContent).not.toContain('echo')
+      fireEvent.click(row)
+    }
+    expect(document.body.textContent).toContain('ECHO: TURN 52')
+    for (const row of tools) fireEvent.click(row)
     expect(document.querySelector('[data-sample="bash"]')).not.toBeNull()
 
     // An attachment the transcript carries is readable too: the page reads the durable bytes through

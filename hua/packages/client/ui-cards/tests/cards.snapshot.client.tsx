@@ -511,6 +511,8 @@ it('keeps the unsent session draft when a director spend request is rejected', a
     reason: 'generate_image，目标 Shot 2，模型 GPT Image 1，估算 0.25 USD，额度来源：byok。',
   }, async () => 'unavailable')
   const reject = await view.findByRole('button', { name: 'Reject' })
+  expect(view.getByRole('button', { name: 'Allow once' }).hasAttribute('disabled')).toBe(true)
+  expect(view.getByRole('button', { name: 'Allow in this session' }).hasAttribute('disabled')).toBe(true)
   await act(async () => { fireEvent.click(reject); expect(await result).toBe('rejected') })
   expect(input.state.getSnapshot().draft).toBe(draft)
   expect(write).not.toHaveBeenCalled()
@@ -540,7 +542,7 @@ it('keeps the cloud approval actionable when its recorded quote has expired', as
 
 it('takes over only Hua spend approval and delegates subsequent non-spend approvals for the same callId to default panel', async () => {
   stubDomApis()
-  const { runtime, view, approvalListener } = await mountReplay('approval.session.v4.jsonl', 'approval-live', {
+  const { runtime, view, approvalListener } = await mountReplay('approval-cloud.session.v4.jsonl', 'approval-live', {
     canvas: { canUndoAgentCall: vi.fn(), undoAgentCall: vi.fn(), apply: vi.fn() },
     cardTasks: {
       get: vi.fn(async () => ({ ok: true, value: null })),
@@ -555,12 +557,12 @@ it('takes over only Hua spend approval and delegates subsequent non-spend approv
   const spendPromise = approvalListener!.call(
     sessionScope,
     {
-      toolName: 'generate_image',
-      callId: 'live-call-1',
-      reason: 'generate_image，目标 Shot 5 · Alley，模型 GPT Image 1，估算 0.25 USD，本会话已用 0.4 USD，额度来源：byok。',
+      toolName: 'generate_video',
+      callId: 'appr-cloud',
+      reason: 'generate_video，目标 Shot 2 · Corridor，模型 Seedance 1.0，估算 80 HUA_CREDIT，本会话已用 40 HUA_CREDIT，额度来源：cloud。',
       displayReason: {
-        en: 'Approve generate_image',
-        zh: '批准 generate_image',
+        en: 'Approve generate_video',
+        zh: '批准 generate_video',
       },
     },
     async () => 'unavailable',
@@ -569,10 +571,10 @@ it('takes over only Hua spend approval and delegates subsequent non-spend approv
   const allowSessionBtn = await view.findByRole('button', { name: 'Allow in this session' })
   const interactiveCard = view.container.querySelector('section[data-approval-card="interactive"]')
   expect(interactiveCard?.textContent).toContain('Spend approval required')
-  expect(interactiveCard?.textContent).toContain('Shot 5 · Alley')
-  expect(interactiveCard?.textContent).toContain('USD 0.25 (BYOK reference)')
+  expect(interactiveCard?.textContent).toContain('Shot 2 · Corridor')
+  expect(interactiveCard?.textContent).toContain('80 credits')
   expect(interactiveCard?.textContent).toContain('Session spent')
-  expect(interactiveCard?.textContent).toContain('USD 0.40')
+  expect(interactiveCard?.textContent).toContain('40 credits')
 
   await act(async () => {
     fireEvent.click(allowSessionBtn)
@@ -584,8 +586,8 @@ it('takes over only Hua spend approval and delegates subsequent non-spend approv
   const downstreamPromise = approvalListener!.call(
     sessionScope,
     {
-      toolName: 'generate_image',
-      callId: 'live-call-1',
+      toolName: 'generate_video',
+      callId: 'appr-cloud',
       reason: 'Allow writing generated asset outside workspace?',
       signal: downstreamController.signal,
     },
@@ -604,8 +606,9 @@ it('cold-replays a session-scoped approval as approved-session without writes', 
   const baseLog = readFileSync(join(import.meta.dirname, 'approval.session.v4.jsonl'), 'utf8')
   const baseEvents = parseSessionLog(baseLog).filter(event => (event.type as string) !== 'hua/approval')
   const nodeId = '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b001'
+  const mediaId = '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b003'
   const targets = { canvasId: '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b002', title: 'Episode 6',
-    nodes: [{ nodeId, name: 'Shot 6 · Harbor', video: false }] }
+    nodes: [{ nodeId, name: 'Shot 6 · Harbor', video: false, thumbnail: { mediaId, video: false } }] }
   const sessionEvents = [
     ...baseEvents.slice(0, 7),
     {
@@ -691,6 +694,7 @@ it('cold-replays a session-scoped approval as approved-session without writes', 
   expect(historyCard?.textContent).toContain('Episode 6')
   expect(historyCard?.textContent).toContain('Shot 6 · Harbor')
   expect(historyCard?.textContent).not.toContain(nodeId)
+  expect(historyCard?.querySelector('img')?.src).toContain(`/hua/media/${mediaId}?v=thumb`)
   expect(historyCard?.querySelectorAll('button')).toHaveLength(1)
   expect(historyCard?.querySelector('button')?.textContent).toContain('Locate')
   expect(write).not.toHaveBeenCalled()

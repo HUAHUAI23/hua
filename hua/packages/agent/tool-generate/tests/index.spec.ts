@@ -130,13 +130,13 @@ it('numbers matching names and snapshots the selected thumbnail without retainin
   nodes.push({ ...nodes[0]!, id: second, data: { ...image, mediaView: {
     selected: { taskId, index: 1 }, versions: [{ taskId, mediaIds: [newMediaObjectId(), mediaId] }],
   } } })
-  const targets = kit.approvalTargets(ctx.canvas, ctx.canvas.read(canvasId), [second])
+  const targets = kit.approvalTargets(ctx.canvas, ctx.canvas.read(canvasId), [{ id: second, draft: { model: image.model } }])
   nodes.pop()
   expect(targets).toEqual({
     canvasId, title: '画布', ordinal: 2,
     nodes: [{ name: '生图', ordinal: 2, nodeId: second, video: false, thumbnail: { mediaId, video: false } }],
   })
-  expect(() => kit.approvalTargets(ctx.canvas, ctx.canvas.read(canvasId), [second])).toThrow('目标节点已删除')
+  expect(() => kit.approvalTargets(ctx.canvas, ctx.canvas.read(canvasId), [{ id: second, draft: { model: image.model } }])).toThrow('目标节点已删除')
 })
 
 describe.each(['image', 'video'] as const)('example vendor %s', kind => {
@@ -355,7 +355,15 @@ async function continuation() {
 
 describe('Agent video generation tasks', () => {
   it('binds a continuation before attaching the job and returns while generation is queued', async () => {
-    const { ctx, invokeTool, create, attachJob, derive, videoId, controller } = await continuation()
+    const { ctx, agent, approve, invokeTool, create, attachJob, derive, videoId, controller } = await continuation()
+    approve.mockImplementation(async exec => {
+      const tool = ctx.huaTools.get('generate_video', agent)
+      assert(tool?.sideEffect === 'spend')
+      expect(await tool.approvalDetails(exec.arguments, exec)).toMatchObject({
+        targets: { nodes: [{ nodeId, thumbnail: { mediaId, video: false } }] },
+      })
+      return true
+    })
     const bound = vi.fn()
     ctx.on('hua/canvas/run-state', view => {
       if (view.nodes.some(node => node.genTaskId === taskId)) bound()
@@ -759,6 +767,37 @@ it('writes only the missing version for the latest failed run without starting a
   expect(retry).not.toHaveBeenCalled()
   expect(approve).not.toHaveBeenCalled()
   expect(create).not.toHaveBeenCalled()
+})
+
+it.each([true, false])('uses only the failed video draft for a retry preview with original frame = %s', async hasFrame => {
+  const { ctx, agent, task, tasks, nodes, approve, invokeTool, retry } = await manualTasks()
+  ctx.connections.upsert({
+    id: newConnectionId(), kind: 'video', source: 'byok', upstream: 'volcengine-ark', format: 'volcengine-ark',
+    baseUrl: 'https://byok.invalid', secretRef: 'test-ref', models: [video.model],
+    weight: 1, enabled: true, health: 'healthy', healthScore: 1,
+  })
+  const draft = {
+    model: video.model, params: { ...video.params, prompt: video.prompt },
+    media: hasFrame ? [{ kind: 'image', role: 'first_frame', mediaObjectId: mediaId } as const] : [],
+  }
+  const validated = ctx.generation.validate(draft)
+  tasks.set(taskId, { ...task, draft, model: video.model, config: validated.config,
+    estimate: ctx.generation.estimate(validated), providerFailureConfirmed: true })
+  nodes[0] = { ...nodes[0]!, data: { ...video, mediaSlots: { firstFrame: [{
+    id: newSlotItemId(), order: 0, required: true, source: { type: 'media_object', mediaObjectId: newMediaObjectId() },
+  }] } } }
+  let targets: kit.ApprovalTargets | undefined
+  approve.mockImplementation(async exec => {
+    const tool = ctx.huaTools.get('retry_task', agent)
+    assert(tool?.sideEffect === 'spend')
+    targets = (await tool.approvalDetails(exec.arguments, exec)).targets
+    return false
+  })
+  await invokeTool('retry_task', { taskId })
+  expect(approve).toHaveBeenCalledOnce()
+  expect(targets?.nodes[0]).toEqual({ nodeId, name: video.title, video: true,
+    ...(hasFrame && { thumbnail: { mediaId, video: false } }) })
+  expect(retry).not.toHaveBeenCalled()
 })
 
 it('prices the persisted manual draft and retries a provider-confirmed failure only after approval', async () => {

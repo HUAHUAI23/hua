@@ -9,7 +9,6 @@ import {
   deriveApprovalStatus,
   formatApprovalEstimate,
   parseHuaApprovalEventData,
-  parseSpendApprovalReason,
   type HuaApprovalChatData,
 } from '../src/client/approval-definition.ts'
 import { en, zh } from '../src/client/locales.ts'
@@ -22,6 +21,10 @@ import {
 } from '../src/client/spend-approval-card.tsx'
 
 afterEach(cleanup)
+
+function shot(name: string) {
+  return { canvasId: newCanvasId(), title: 'Episode', nodes: [{ nodeId: newNodeId(), name, video: false }] }
+}
 
 function createLocale(language: 'en' | 'zh' = 'en') {
   const ctx = new Context()
@@ -105,49 +108,7 @@ describe('approval-definition parsers', () => {
     })).toBeNull()
   })
 
-  it('parses @hua/policy spend approval reasons and ignores unrelated reasons', () => {
-    expect(parseSpendApprovalReason(
-      'generate_image，目标 节点-分镜1，模型 GPT Image 1，估算 0.25 USD，本会话已用 0.4 USD，额度来源：byok。',
-    )).toEqual({
-      action: 'generate_image',
-      target: '节点-分镜1',
-      model: 'GPT Image 1',
-      estimate: { amount: 0.25, currency: 'USD' },
-      sessionSpent: { amount: 0.4, currency: 'USD' },
-      quotaSource: 'byok',
-    })
-
-    expect(parseSpendApprovalReason(
-      'generate_image，目标 节点-分镜1，模型 GPT Image 1，估算 0.25 USD，额度来源：byok。',
-    )).toEqual({
-      action: 'generate_image',
-      target: '节点-分镜1',
-      model: 'GPT Image 1',
-      estimate: { amount: 0.25, currency: 'USD' },
-      quotaSource: 'byok',
-    })
-
-    expect(parseSpendApprovalReason(
-      'flow_run_group，目标 分组-序幕，估算 1.5 CNY，额度来源：cloud。',
-    )).toEqual({
-      action: 'flow_run_group',
-      target: '分组-序幕',
-      estimate: { amount: 1.5, currency: 'CNY' },
-      quotaSource: 'cloud',
-    })
-
-    expect(parseSpendApprovalReason('Run shell command rm -rf')).toBeNull()
-  })
-
-  it('reads the specification and cloud quote expiry from reasons and durable records', () => {
-    const reason = (spec: string) =>
-      `flow_run，目标 分镜，模型 GPT Image 1、Seedream，规格 ${spec}，估算 50 HUA_CREDIT，本会话已用 0 HUA_CREDIT，额度来源：cloud。`
-    expect(parseSpendApprovalReason(reason('size=1024x1024、quality=medium、low'))).toEqual({
-      action: 'flow_run', target: '分镜', model: 'GPT Image 1、Seedream', spec: { size: '1024x1024', quality: 'medium、low' },
-      estimate: { amount: 50, currency: 'HUA_CREDIT' }, sessionSpent: { amount: 0, currency: 'HUA_CREDIT' }, quotaSource: 'cloud',
-    })
-    expect(parseSpendApprovalReason(reason('720p'))).toBeNull()
-
+  it('reads the specification and cloud quote expiry from durable records', () => {
     const record = {
       callId: 'call-cloud', stage: 'request', action: 'generate_video', spec: { resolution: '720p' },
       estimate: { amount: 25, currency: 'HUA_CREDIT' }, quote: { priceVersion: '3', expiresAt: 60_000 },
@@ -197,7 +158,6 @@ describe('approval-definition parsers', () => {
     }
     const matched = matchHuaSpendApproval(spendPending as never)
     expect(matched?.approval).toBe(spendPending)
-    expect(matched?.parsedReason?.model).toBe('GPT Image 1')
 
     const shellPending: PendingApprovalLike = {
       kind: 'approval',
@@ -252,7 +212,7 @@ describe('SpendApprovalCard', () => {
     ] }
     const submit = vi.fn(async () => {})
     const locate = vi.fn(async () => false)
-    const view = render(<SpendApprovalCard requestKey="group" action="flow_run" target={first}
+    const view = render(<SpendApprovalCard requestKey="group" action="flow_run"
       canAnswer={() => true} onAllowOnce={submit} onReject={submit} t={t} targets={targets} locate={locate} />)
     expect(view.getByText('Episode (2)')).toBeTruthy()
     expect(view.getByText('Shot (1)')).toBeTruthy()
@@ -290,7 +250,7 @@ describe('SpendApprovalCard', () => {
         requestKey="approval:10"
         callId="call-pending"
         action="generate_image"
-        target="Shot 1 · Sunrise"
+        targets={shot('Shot 1 · Sunrise')}
         model="GPT Image 1"
         estimate={{ amount: 0.25, currency: 'USD' }}
         sessionSpent={{ amount: 0.4, currency: 'USD' }}
@@ -325,6 +285,7 @@ describe('SpendApprovalCard', () => {
     const view = render(
       <SpendApprovalCard
         requestKey="approval:cloud"
+        targets={shot('Shot 1')}
         action="generate_video"
         model="Seedance 2.0"
         spec={{ resolution: '720p', fps: '24' }}
@@ -340,6 +301,7 @@ describe('SpendApprovalCard', () => {
     const fields = Object.fromEntries([...view.container.querySelectorAll('dt')].map(term => [term.textContent, term.nextSibling?.textContent]))
     expect(fields).toEqual({
       [dict.approvalFieldAction]: dict.approvalActionGenerateVideo,
+      Episode: 'Shot 1',
       [dict.approvalFieldModel]: 'Seedance 2.0',
       [dict.approvalFieldSpec]: `${dict.specResolution} 720p · fps 24`,
       [dict.approvalFieldEstimate]: lang === 'en' ? '25 credits' : '25 额度',
@@ -384,7 +346,7 @@ describe('SpendApprovalCard', () => {
         requestKey="approval:11"
         callId="call-once"
         action="generate_video"
-        target="分镜组 A"
+        targets={shot('分镜组 A')}
         model="Seedance 1.0"
         estimate={{ amount: 1.2, currency: 'USD' }}
         quotaSource="cloud"
@@ -418,7 +380,7 @@ describe('SpendApprovalCard', () => {
         requestKey="approval:12"
         callId="call-session"
         action="generate_image"
-        target="节点 3"
+        targets={shot('节点 3')}
         model="GPT Image 1"
         estimate={{ amount: 0.25, currency: 'USD' }}
         quotaSource="byok"
@@ -447,7 +409,7 @@ describe('SpendApprovalCard', () => {
         requestKey="approval:13"
         callId="call-reject"
         action="flow_run_group"
-        target="Group · Act 1"
+        targets={shot('Group · Act 1')}
         model="GPT Image 1"
         estimate={{ amount: 0.5, currency: 'USD' }}
         quotaSource="byok"
@@ -472,7 +434,7 @@ describe('SpendApprovalCard', () => {
         requestKey="approval:14-timeout"
         callId="call-timeout"
         action="generate_image"
-        target="节点 4"
+        targets={shot('节点 4')}
         model="Seedream 3.0"
         estimate={{ amount: 0.12, currency: 'USD' }}
         quotaSource="cloud"
@@ -499,7 +461,7 @@ describe('SpendApprovalCard', () => {
         requestKey="approval:14"
         callId="call-unavailable"
         action="generate_image"
-        target="节点 4"
+        targets={shot('节点 4')}
         model="Seedream 3.0"
         estimate={{ amount: 0.12, currency: 'USD' }}
         quotaSource="cloud"
@@ -611,9 +573,18 @@ function createTestPendingApproval(
 
 describe('SpendApprovalComposer', () => {
   const spendReason = 'generate_image，目标 Shot 1，模型 GPT Image 1，估算 0.25 USD，额度来源：byok。'
-  const emptyUseChat = ((selector: (snapshot: { nodes: Map<string, unknown> }) => unknown) => (
-    selector({ nodes: new Map() })
-  )) as never
+  function record(pending: PendingApprovalLike): HuaApprovalChatData {
+    return {
+      action: pending.toolName, callId: pending.callId!, targets: shot('Shot 1'),
+      estimate: { amount: 0.25, currency: 'USD' }, quotaSource: 'byok', budgetDecision: 'require_approval', status: 'pending',
+    }
+  }
+
+  function chat(data?: HuaApprovalChatData) {
+    const nodes = new Map<string, unknown>()
+    if (data) nodes.set(data.callId, { kind: 'hua-approval', data })
+    return ((selector: (snapshot: { nodes: Map<string, unknown> }) => unknown) => selector({ nodes })) as never
+  }
   const composerProps = (
     pending: PendingApprovalLike,
     matched: NonNullable<ReturnType<typeof matchHuaSpendApproval>>,
@@ -623,9 +594,52 @@ describe('SpendApprovalComposer', () => {
     sessionId: SessionId(pending.sessionId),
     pendingInteraction: pending as never,
     matched,
-    useChat: emptyUseChat,
+    useChat: chat(record(pending)),
     t,
   })
+
+  it.each(['generate_image', 'generate_video', 'flow_run', 'run_downstream', 'retry_task', 'generate_asset_images'])(
+    'waits for the matching target before accepting %s by button or Enter', async action => {
+      const id = newNodeId()
+      const name = action === 'generate_asset_images' ? '林岚\n雨夜，规格 故事' : id
+      const reason = `${action}，目标 ${name}（数量 1），模型 片场，估算 1 USD，本会话已用 0 USD，额度来源：byok。`
+      const pending = createTestPendingApproval('approval:wait', 'session', 'call', action, reason, new AbortController().signal)
+      const data = record(pending)
+      const { targets, ...withoutTargets } = data
+      const matched = matchHuaSpendApproval(pending as never)!
+      const props = composerProps(pending, matched, createLocale('zh'))
+      const view = render(<SpendApprovalComposer {...props} useChat={chat()} />)
+      const card = view.container.querySelector('section')!
+      const once = view.getByRole('button', { name: zh.approvalAllowOnce })
+      const session = view.getByRole('button', { name: zh.approvalAllowSession })
+      const reject = view.getByRole('button', { name: zh.approvalReject })
+      for (const current of [undefined, { ...data, callId: 'elsewhere' }, { ...data, action: 'other' }, withoutTargets]) {
+        view.rerender(<SpendApprovalComposer {...props} useChat={chat(current)} />)
+        expect(card.textContent).toContain(zh.approvalTargetsPending)
+        expect(card.textContent).not.toContain(action)
+        expect(card.textContent).not.toContain(id)
+        expect(reject.hasAttribute('disabled')).toBe(false)
+        for (const button of [once, session]) {
+          expect(button.hasAttribute('disabled')).toBe(true)
+          fireEvent.click(button)
+        }
+        fireEvent.keyDown(card, { key: 'Enter' })
+        expect(pending.answerable).toBe(true)
+      }
+      if (action === 'generate_asset_images') {
+        targets!.nodes = [{ name, video: false }]
+        expect(matchHuaSpendApproval(pending as never, () => data)?.approval).toBe(pending)
+      }
+      view.rerender(<SpendApprovalComposer {...props} useChat={chat(data)} />)
+      expect(card.textContent).toContain(targets!.nodes[0]!.name)
+      expect(card.textContent).not.toContain(id)
+      expect(card.textContent).not.toContain('片场')
+      expect(once.hasAttribute('disabled')).toBe(false)
+      expect(session.hasAttribute('disabled')).toBe(false)
+      await act(async () => { fireEvent.keyDown(card, { key: 'Enter' }) })
+      await expect(pending.result).resolves.toBe('allowed-once')
+    },
+  )
 
   it.each([
     [zh.approvalAllowOnce, 'allowed-once', 'approved-once'],

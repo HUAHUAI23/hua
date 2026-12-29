@@ -86,7 +86,7 @@ async function quote(ctx: Context, args: { nodeId: string }, exec: ToolExecution
     const { draft, source } = input.request
     const validated = ctx.generation.validate(draft)
     const priced = await price(ctx, input.request.source, validated, exec, approved)
-    return { sessionId, callId: exec.callId, canvasId, nodeId, targets: approvalTargets(ctx.canvas, snapshot, [nodeId]),
+    return { sessionId, callId: exec.callId, canvasId, nodeId, targets: approvalTargets(ctx.canvas, snapshot, [{ id: nodeId, draft }]),
       digest: inputDigest(draft, validated, source), ...priced }
   } catch (error) {
     if (exec.signal.aborted) throw error
@@ -166,7 +166,7 @@ async function quoteVideo(ctx: Context, args: { nodeId: string }, exec: ToolExec
     if (validated.kind !== 'video' || validated.mode !== 'async') {
       throw new NodeInputError('HUA_GEN_UNSUPPORTED', '请选择支持异步生成的视频模型。')
     }
-    return { sessionId, canvasId, nodeId, input, config: validated.config, targets: approvalTargets(ctx.canvas, snapshot, [nodeId]),
+    return { sessionId, canvasId, nodeId, input, config: validated.config, targets: approvalTargets(ctx.canvas, snapshot, [{ id: nodeId, draft }]),
       ...await price(ctx, input.request.source, validated, exec, approved) }
   } catch (error) {
     exec.signal.throwIfAborted()
@@ -436,7 +436,7 @@ async function retryQuote(ctx: Context, id: string, exec: ToolExecution) {
   const digest = inputDigest(task.draft, validated, task.source)
   const quoted = await price(ctx, task.source, validated, exec)
   const { canvasId, nodeId } = task.origin
-  const targets = approvalTargets(ctx.canvas, ctx.canvas.read(canvasId), [nodeId])
+  const targets = approvalTargets(ctx.canvas, ctx.canvas.read(canvasId), [{ id: nodeId, draft: task.draft, retry: true }])
   return { taskId: task.id, statusVersion: task.statusVersion, digest, targets, ...quoted }
 }
 

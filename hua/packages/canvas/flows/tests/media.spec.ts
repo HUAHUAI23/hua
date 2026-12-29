@@ -5,7 +5,7 @@ import {
 } from '@hua/contracts'
 import type { ModelCapabilities } from '@hua/generation'
 import { newCanvasId, newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId, type NodeId } from '@hua/ids'
-import { resolveNodeMediaInputs, resolveNodeQuoteDraft } from '../src/index.ts'
+import { resolveNodeMediaInputs, resolveNodeQuoteInput } from '../src/index.ts'
 
 const model = ModelKeySchema.parse('mock')
 const base = { title: 'Shot', model, prompt: '', params: {}, mediaView: { versions: [] }, mediaSlots: {} }
@@ -117,9 +117,9 @@ describe('resolveNodeMediaInputs', () => {
     ctx.provide('generation', { spec: () => ({ kind: 'image', capabilities: images }) })
     ctx.provide('connections', { resolveSource: () => 'cloud' })
     const ids = sources.map(source => source.id)
-    expect(() => resolveNodeQuoteDraft(ctx, snapshot, target.id, ids.slice(0, 1)))
+    expect(() => resolveNodeQuoteInput(ctx, snapshot, target.id, ids.slice(0, 1)))
       .toThrow(expect.objectContaining({ code: 'HUA_FLOW_NO_OUTPUT' }))
-    expect(resolveNodeQuoteDraft(ctx, snapshot, target.id, ids)).toMatchObject({ model, media: [] })
+    expect(resolveNodeQuoteInput(ctx, snapshot, target.id, ids)).toMatchObject({ source: 'cloud', draft: { model, media: [] } })
     expect(() => resolveNodeMediaInputs(ctx, snapshot, target.id))
       .toThrow(expect.objectContaining({ code: 'HUA_FLOW_NO_OUTPUT' }))
   })

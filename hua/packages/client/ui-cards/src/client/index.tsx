@@ -615,7 +615,7 @@ function registerCards(ctx: Context): void {
         }
       }
     } catch (_error) {
-      // Session may not be bound to Conversation assembly yet; fall back to spend reason matching.
+      // Session may not be bound to Conversation assembly yet; the composer waits for the targets before enabling approval.
     }
     return undefined
   }
