@@ -150,9 +150,55 @@ it('revokes a late exchange after cancellation and reports unconfirmed server lo
   expect(store.writeRefreshToken).not.toHaveBeenCalled()
   await account.startSignIn()
   await vi.waitFor(() => { expect(account.current()).not.toBeNull() })
-  logout.mockRejectedValueOnce(new Error('offline'))
+  logout.mockRejectedValue(new Error('offline'))
   expect(await account.signOut()).toMatchObject({ phase: 'signed-out', error: 'revoke' })
   expect(await store.readRefreshToken()).toBeNull()
+})
+
+it.each(['exchange', 'save'])('handles cancellation during %s without retaining a grant', async stage => {
+  const { launch, poll, logout, store } = setup()
+  const { account } = launch()
+  const save = store.writeRefreshToken.getMockImplementation()!
+  for (const outcome of ['recovered', 'unconfirmed', 'permanent']) {
+    const gate = Promise.withResolvers<undefined>()
+    poll.mockClear()
+    store.writeRefreshToken.mockClear()
+    if (stage === 'exchange') poll.mockImplementationOnce(async () => { await gate.promise; return Response.json(token('1')) })
+    else store.writeRefreshToken.mockImplementationOnce(async payload => { await gate.promise; await save(payload) })
+    logout.mockReset()
+    const failed = () => Response.json({ retryable: outcome !== 'permanent' }, { status: 503 })
+    logout.mockResolvedValueOnce(failed())
+    if (outcome !== 'recovered') logout.mockImplementation(async () => failed())
+    const view = await account.startSignIn()
+    await vi.waitFor(() => { expect(stage === 'exchange' ? poll : store.writeRefreshToken).toHaveBeenCalledOnce() })
+    account.cancelSignIn(view.login!.id)
+    gate.resolve(undefined)
+    await vi.waitFor(() => {
+      expect(logout).toHaveBeenCalledTimes(outcome === 'permanent' ? 1 : 2)
+      expect(account.state()).toMatchObject({ phase: 'signed-out', error: outcome === 'recovered' ? null : 'revoke' })
+    })
+    if (stage === 'exchange') expect(store.writeRefreshToken).not.toHaveBeenCalled()
+    expect(await store.readRefreshToken()).toBeNull()
+  }
+})
+
+it('keeps an unconfirmed cancellation visible when sign-out joins the pending revocation', async () => {
+  const { launch, poll, logout, store } = setup()
+  const exchange = Promise.withResolvers<Response>()
+  const revocation = Promise.withResolvers<Response>()
+  poll.mockReturnValueOnce(exchange.promise)
+  logout.mockReturnValueOnce(revocation.promise).mockResolvedValueOnce(new Response(null, { status: 503 }))
+  const { account } = launch()
+  const view = await account.startSignIn()
+  await vi.waitFor(() => { expect(poll).toHaveBeenCalledOnce() })
+  account.cancelSignIn(view.login!.id)
+  exchange.resolve(Response.json(token('1')))
+  await vi.waitFor(() => { expect(logout).toHaveBeenCalledOnce() })
+  const signingOut = account.signOut()
+  revocation.resolve(new Response(null, { status: 503 }))
+  expect(await signingOut).toMatchObject({ phase: 'signed-out', error: 'revoke' })
+  expect(logout).toHaveBeenCalledTimes(2)
+  expect(store.writeRefreshToken).not.toHaveBeenCalled()
 })
 
 it('rejects query-bearing web links and revokes grants if secure storage refuses a write', async () => {

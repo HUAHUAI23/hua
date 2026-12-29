@@ -10,7 +10,7 @@ The generated `./remote` subpath is consumed by `@hua/ui-account`; `./types` exp
 
 Desktop session restoration checks for the encrypted refresh-token file before querying system secure storage. With no saved token, startup settles to `signed-out` without opening or probing the OS keychain; unavailable storage while reading or writing a saved token is reported in the account snapshot.
 
-[浏览器版登录](../../../docs/design/web-6.md)由 Host 发起并轮询。申请短码前检查密钥保护方式。断网或云端返回可重试的 5xx 时，Host 在短码有效期内延长轮询间隔。取消后停止轮询，已发出的兑换仍等待响应，以便撤销迟到的会话。账号页只显示短码和同源验证链接。未配置 `HUA_ACCOUNT_API_BASE_URL` 时不提供登录。
+[浏览器版登录](../../../docs/design/web-6.md)由 Host 发起并轮询。申请短码前检查密钥保护方式。断网或云端返回可重试的 5xx 时，Host 在短码有效期内延长轮询间隔。取消后停止轮询，已发出的兑换仍等待响应，以便撤销迟到的会话。浏览器版撤销遇到断网或可重试的响应时重试一次，服务端要求等待超过请求超时时间时直接停止。取消或退出后仍无法确认撤销时，账号页提示用户检查设备列表。账号页只显示短码和同源验证链接。未配置 `HUA_ACCOUNT_API_BASE_URL` 时不提供登录。
 
 浏览器登录与会话恢复互斥。`startSignIn()` 等待正在进行的恢复结束。登录尝试结束前，`retry()` 直接返回当前快照，避免旧账号的刷新或 `/me` 响应覆盖新凭据和绑定。
 
