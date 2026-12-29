@@ -1,27 +1,36 @@
 import { lstatSync, renameSync } from 'node:fs'
-import { mkdir, readdir, rm, lstat } from 'node:fs/promises'
+import { mkdir, opendir, rm, lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { HuaDb } from '@hua/db'
-import { MediaObjectIdSchema } from '@hua/contracts'
-import { lookup, byHash } from './records.ts'
+import { setImmediate } from 'node:timers/promises'
+import { byHash } from './records.ts'
 import { transferFile } from './transfer.ts'
-import { checkLocation, errno, original, verify } from './files.ts'
-import type { MediaObjectId } from '@hua/ids'
+import { checkLocation, errno } from './files.ts'
+import type { OriginalChecks } from './checks.ts'
 
-export type Availability = 'missing' | 'available' | 'corrupt'
+/** Reject indirect directories before accepting imports. */
+export async function prepare(home: string) {
+  await Promise.all(['media', 'tmp/media-imports'].map(async name => {
+    const path = join(home, name)
+    await mkdir(path, { recursive: true })
+    checkLocation(home, path)
+  }))
+}
 
-/** Reconcile before accepting new imports. Never infer an owner from a file name. */
-export async function recover(db: HuaDb, home: string, retention: number, changed: (id: MediaObjectId, state: Availability) => void,
-  orphaned?: (sha256: string) => void) {
+/** Use the cutoff captured before opening the store so cleanup cannot take a live import. */
+export async function recover(db: HuaDb, home: string, cutoff: number, checks: OriginalChecks,
+  batchSize: number, signal: AbortSignal, orphaned?: (sha256: string) => void) {
+  await checks.scan(batchSize)
+  signal.throwIfAborted()
   const temp = join(home, 'tmp', 'media-imports')
   const media = join(home, 'media')
-  const cutoff = Date.now() - retention
-  await mkdir(temp, { recursive: true })
-  await mkdir(media, { recursive: true })
   checkLocation(home, temp)
   checkLocation(home, media)
-  for (const entry of await readdir(temp, { withFileTypes: true })) {
+  let visited = 0
+  for await (const entry of await opendir(temp)) {
+    if (++visited % batchSize === 0) await setImmediate()
+    if (signal.aborted) return
     if (!entry.isFile() || (!/^(orphan-)?[a-f0-9-]{36}$/.test(entry.name) && !transferFile.test(entry.name))) continue
     const path = join(temp, entry.name)
     try {
@@ -30,11 +39,13 @@ export async function recover(db: HuaDb, home: string, retention: number, change
       if (!errno(error, 'ENOENT')) throw error
     }
   }
-  for (const entry of await readdir(media, { recursive: true, withFileTypes: true })) {
+  for await (const entry of await opendir(media, { recursive: true })) {
+    if (++visited % batchSize === 0) await setImmediate()
+    if (signal.aborted) return
     if (!entry.isFile() || !/^[0-9a-f]{64}\.[a-z0-9]+$/.test(entry.name)) continue
     const path = join(entry.parentPath, entry.name)
     const hash = entry.name.slice(0, 64)
-    if (db.read(session => byHash(session, hash))) continue
+    if (db.read(session => session.get("SELECT 1 FROM media_objects WHERE sha256=? AND status!='purged'", [hash]))) continue
     try {
       // Recheck after acquiring the writer lock in case another Host just imported the file.
       const isolated = db.transaction(session => {
@@ -50,23 +61,5 @@ export async function recover(db: HuaDb, home: string, retention: number, change
     } catch (error) {
       if (!errno(error, 'ENOENT')) throw error
     }
-  }
-  const rows = db.read(session => session.all(`SELECT id,availability FROM media_objects LEFT JOIN media_local_state
-    ON id=media_id WHERE status='ready'`))
-  for (const row of rows) {
-    const id = MediaObjectIdSchema.parse(row.id)
-    const object = db.read(session => lookup(session, id))
-    if (!object) continue
-    let state: Availability = 'available'
-    try {
-      await verify(original(home, object), object, new AbortController().signal)
-    } catch (error) {
-      state = errno(error, 'ENOENT') ? 'missing' : 'corrupt'
-    }
-    const now = Date.now()
-    db.transaction(session => session.run(`INSERT INTO media_local_state(media_id,availability,last_verified_at,created_at,updated_at)
-      VALUES(?,?,?,?,?) ON CONFLICT(media_id) DO UPDATE SET availability=excluded.availability,
-      last_verified_at=excluded.last_verified_at,updated_at=excluded.updated_at`, [id,state,now,now,now]))
-    if (state !== row.availability) changed(id, state)
   }
 }
