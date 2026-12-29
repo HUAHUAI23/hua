@@ -733,10 +733,11 @@ it('keeps fresh publications and isolates expired orphans for one more retention
 
 it('serves visible thumbnails before recent imports, deduplicating repeated originals', async () => {
   const { store, database, bytes } = await fixture()
-  const media = await Promise.all(['red', 'green', 'blue'].map(async background => {
+  const image = async (background: string) => {
     const data = await sharp({ create: { width: 8, height: 8, channels: 3, background } }).png().toBuffer()
     return store.importStream(stream(data), upload)
-  }))
+  }
+  const [visible, recent, older] = await Promise.all([image('red'), image('green'), image('blue')])
   store.ffmpeg = frameSource(bytes)
   const video = await store.importStream(stream(Buffer.from('0000ftypmp42')), { purpose: 'generation_output' })
   const notifications: string[] = []
@@ -744,7 +745,6 @@ it('serves visible thumbnails before recent imports, deduplicating repeated orig
     if (event.kind === 'thumb' && event.status === 'ready') notifications.push(event.mediaId)
   })
   onTestFinished(() => service.dispose())
-  const [visible, recent, older] = media
   const pending = [visible, recent, older, video, recent].map(item => service.prewarm(item))
   await service.derive(visible.id, { kind: 'thumb' })
   await Promise.all(pending)
