@@ -348,6 +348,7 @@ describe('Hua product profile service and Remote provider closure', () => {
       writeFileSync(join(fixture, patchRel), omitted)
       expect(validateHuaProfileServiceProviders(fixture)).toEqual([
         `${patchRel}: @hua/tool-playbooks waits on Hua Host service "ctx.playbooks", which no mounted plugin provides`,
+        `${patchRel}: @hua/ui-assets/client waits on Hua Remote "remote.playbooks", which no mounted plugin provides`,
         `${patchRel}: @hua/ui-playbooks/client waits on Hua Remote "remote.playbooks", which no mounted plugin provides`,
       ])
     } finally {
