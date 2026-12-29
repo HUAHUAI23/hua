@@ -19,7 +19,7 @@ const idleTasks = {
     yield []
     await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
   },
-  onReset: vi.fn(), cancel: vi.fn(), save: vi.fn(),
+  onReset: vi.fn(), cancel: vi.fn(), save: vi.fn(), exportMaterials: vi.fn(),
 }
 const scope = { projectId: newProjectId(), canvasId: newCanvasId() }
 const draft: ComposeDraft = {
@@ -366,4 +366,46 @@ it('选片器与时间线对同名镜头显示一致序号，重启后不改动�
   const restored = createComposeSessions(localStorage)(canvas)
   render(<ComposeEditor actions={actions} session={restored} scope={canvas} sources={sources} t={key => zh[key]} />)
   expect(timelineTitles()).toEqual(['生成视频 2', '生成视频 1'])
+})
+
+it('桌面成片页可从草稿与已完成任务导出剪辑素材，并在未接入剪映扩展时提示素材包与手册步骤', async () => {
+  vi.stubGlobal('dshDesktop', {})
+  const exportMaterials = vi.fn<ComposeActions['exportMaterials']>()
+    .mockRejectedValueOnce(new Error('disk error'))
+    .mockResolvedValue({ kind: 'saved', totalItems: 3, hasSubtitles: true, jianyingConnected: false })
+  const validate = vi.fn<ComposeActions['validate']>().mockResolvedValue({
+    kind: 'validated', durationMs: 8000, requiredBytes: 1024,
+  })
+  const session = createComposeSession()
+  session.update({ draft })
+  const actions: ComposeActions = {
+    ...idleTasks,
+    exportMaterials,
+    plan: vi.fn(),
+    create: vi.fn(),
+    validate,
+    async *watch(_id, signal) {
+      yield [{ taskId: 'done-1', statusVersion: 2, status: 'succeeded', stage: 'import', completed: 1, total: 1, previewUrl: '/hua/media/final' }]
+      await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+    },
+  }
+  const view = render(<ComposeEditor actions={actions} session={session} scope={scope}
+    sources={{ kind: 'planned', draft, jianyingConnected: false }} t={key => zh[key]} />)
+  await screen.findByText(/成片时长 8\.0 秒/)
+  click(zh.composeExportMaterials)
+  await screen.findByText(zh.composeMaterialsFailed)
+  click(zh.composeExportMaterials)
+  await screen.findByText(zh.composeMaterialsSaved)
+  expect(screen.getByText(zh.composeMaterialsHint)).toBeTruthy()
+  expect(exportMaterials).toHaveBeenLastCalledWith({ projectId: scope.projectId, canvasId: scope.canvasId, draft })
+
+  view.unmount()
+  const emptySession = createComposeSession()
+  render(<ComposeEditor actions={actions} session={emptySession} scope={scope}
+    sources={{ kind: 'planned', draft, jianyingConnected: false }} t={key => zh[key]} />)
+  await screen.findByLabelText(zh.composePreview, { selector: 'video' })
+  expect(screen.getByText(zh.composeMaterialsHint)).toBeTruthy()
+  click(zh.composeExportMaterials)
+  await screen.findByText(zh.composeMaterialsSaved)
+  expect(exportMaterials).toHaveBeenLastCalledWith({ projectId: scope.projectId, canvasId: scope.canvasId, taskId: 'done-1' })
 })

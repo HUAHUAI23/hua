@@ -188,14 +188,19 @@ export function disambiguateShotTitles(titles: readonly (string | undefined)[]):
 export function resolveCanvasMediaLabels(
   ctx: Pick<Context, 'canvas'>,
   canvasId: CanvasId,
-): { readonly canvasTitle: string; readonly labels: Map<MediaObjectId, CanvasComposeMediaLabel> } {
+): { readonly canvasTitle: string; readonly labels: Map<MediaObjectId, readonly CanvasComposeMediaLabel[]> } {
   const meta = ctx.canvas.get(canvasId)
   const orderedNodes = orderCanvasComposeNodes(ctx.canvas.read(canvasId))
-  const labels = new Map<MediaObjectId, CanvasComposeMediaLabel>()
+  const labels = new Map<MediaObjectId, CanvasComposeMediaLabel[]>()
+  const seenNodeMedia = new Set<string>()
   const record = (mediaId: MediaObjectId, title: string | undefined, nodeId?: NodeId) => {
-    if (labels.has(mediaId)) return
+    const dedupeKey = `${mediaId}:${nodeId ?? ''}`
+    if (seenNodeMedia.has(dedupeKey)) return
+    seenNodeMedia.add(dedupeKey)
     const clean = title?.trim()
-    labels.set(mediaId, { ...(clean ? { title: clean } : {}), ...(nodeId ? { nodeId } : {}) })
+    const list = labels.get(mediaId) ?? []
+    list.push({ ...(clean ? { title: clean } : {}), ...(nodeId ? { nodeId } : {}) })
+    labels.set(mediaId, list)
   }
   for (const { id: nodeId, data } of orderedNodes) {
     if (data.nodeType === 'video_generation') {

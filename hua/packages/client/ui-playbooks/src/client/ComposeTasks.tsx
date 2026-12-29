@@ -1,6 +1,7 @@
 /** 任务订阅与清单编辑独立，卸载时只关闭订阅。 */
 import { useEffect, useState } from 'react'
 import type { ComposeProgress, ComposeProject } from '@hua/compose/types'
+import type { CanvasId } from '@hua/ids'
 import type { ComposeActions } from './queries.ts'
 import type { TranslateFn } from './locales.ts'
 import css from './compose.module.css'
@@ -47,9 +48,17 @@ function TaskRow({ task, actions, owner, t }: Props & { task: ComposeProgress })
   </div>
 }
 
-function Preview({ task, actions, owner, t }: Props & { task: ComposeProgress }) {
+function Preview({ task, actions, owner, canvasId, jianyingConnected, allowMaterialsExport, t }: Props & {
+  task: ComposeProgress
+  canvasId: CanvasId
+  jianyingConnected: boolean
+  allowMaterialsExport: boolean
+}) {
   const [missing, setMissing] = useState(false)
   const [saveState, setSaveState] = useState<'saving' | 'saved' | 'failed' | 'cancelled'>('cancelled')
+  const [materialsState, setMaterialsState] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle')
+  const [connected, setConnected] = useState(jianyingConnected)
+  useEffect(() => { setConnected(jianyingConnected) }, [jianyingConnected])
   async function save() {
     setSaveState('saving')
     try {
@@ -58,19 +67,43 @@ function Preview({ task, actions, owner, t }: Props & { task: ComposeProgress })
       setSaveState('failed')
     }
   }
+  async function exportMaterials() {
+    setMaterialsState('saving')
+    try {
+      const outcome = await actions.exportMaterials({ ...owner, canvasId, taskId: task.taskId })
+      if (outcome.kind === 'saved') {
+        setConnected(outcome.jianyingConnected)
+        setMaterialsState('saved')
+      } else if (outcome.kind === 'cancelled') {
+        setMaterialsState('idle')
+      } else {
+        setMaterialsState('failed')
+      }
+    } catch {
+      setMaterialsState('failed')
+    }
+  }
+  const desktop = 'dshDesktop' in globalThis
   return <div className={css.movie}>
     <video controls playsInline preload="metadata" src={task.previewUrl} aria-label={t('composePreview')}
       onError={() => { setMissing(true) }} onCanPlay={() => { setMissing(false) }} />
     {missing && <span role="alert">{t('composeMissing')}</span>}
     <div className={css.row}>
       <strong>{t('composePreview')}</strong>
-      {'dshDesktop' in globalThis
+      {desktop && allowMaterialsExport && <button type="button" className={styles.secondaryButton}
+        disabled={materialsState === 'saving'} onClick={() => { void exportMaterials() }}>
+        {t(materialsState === 'saving' ? 'composeExportingMaterials' : 'composeExportMaterials')}
+      </button>}
+      {desktop
         ? <button type="button" className={styles.secondaryButton} disabled={saveState === 'saving'}
             onClick={() => { void save() }}>{t(saveState === 'saving' ? 'composeSaving' : 'composeSave')}</button>
         : <a className={styles.secondaryButton} href={task.previewUrl} download="video.mp4">{t('composeDownload')}</a>}
+      {materialsState === 'failed' && <span role="alert">{t('composeMaterialsFailed')}</span>}
+      {materialsState === 'saved' && <span role="status">{t('composeMaterialsSaved')}</span>}
       {saveState === 'failed' && <span role="alert">{t('composeSaveFailed')}</span>}
       {saveState === 'saved' && <span role="status">{t('composeSaved')}</span>}
     </div>
+    {!connected && <p className={css.note}>{t('composeMaterialsHint')}</p>}
   </div>
 }
 
@@ -78,7 +111,13 @@ function Preview({ task, actions, owner, t }: Props & { task: ComposeProgress })
  * @param props - 项目范围、远程操作与词典。
  * @returns 最近任务与最近成功的 MED 原件。
  */
-export function ComposeTasks(props: Props & { taskId: string | undefined; editing: boolean }) {
+export function ComposeTasks(props: Props & {
+  canvasId: CanvasId
+  taskId: string | undefined
+  editing: boolean
+  submitted: boolean
+  jianyingConnected: boolean
+}) {
   const [expanded, setExpanded] = useState(false)
   const { actions, owner, t } = props
   const [tasks, setTasks] = useState<readonly ComposeProgress[]>([])
@@ -127,6 +166,7 @@ export function ComposeTasks(props: Props & { taskId: string | undefined; editin
         <button type="button" className={styles.inlineButton} aria-expanded={expanded}
           onClick={() => { setExpanded(!expanded) }}>{t('composePreview')}</button>}
     </div>}
-    {preview && showPreview && <Preview key={preview.taskId} task={preview} {...props} />}
+    {preview && showPreview && <Preview key={preview.taskId} task={preview}
+      allowMaterialsExport={!props.editing || props.submitted} {...props} />}
   </>
 }

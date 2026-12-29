@@ -9,7 +9,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as agentKit from '@hua/agent-kit'
 import type { CanvasService } from '@hua/canvas'
-import { ComposeError, createFakeCompose, type EditList } from '@hua/compose'
+import { ComposeError, createFakeCompose, exportComposeMaterials, type EditList } from '@hua/compose'
 import { ComposePlannerError, type ComposePlanner } from '@hua/compose-planner'
 import { LocalTaskError, type LocalTask, type LocalTasks } from '@hua/gen-tasks'
 import { ProjectIdSchema, ShotIdSchema } from '@hua/contracts'
@@ -56,7 +56,10 @@ async function setup(options: { attachFails?: boolean; cwd?: string } = {}) {
     shots: [{ itemIndex: 0, shotIndex: 1, shotId, nodeId: newNodeId(), mediaId: clip.mediaId,
       selected: true, sourceDurationMs: 8_000, sourceFps: 30, cut: clip }],
   }))
-  const compose = createFakeCompose({ media: () => ({ kind: 'video', durationMs: 8_000 }) })
+  const audioMediaId = newMediaObjectId()
+  const compose = createFakeCompose({
+    media: (_, id) => id === audioMediaId ? { kind: 'audio', durationMs: 8_000 } : { kind: 'video', durationMs: 8_000 },
+  })
   const create = vi.spyOn(compose, 'create')
   const query = vi.spyOn(compose, 'get')
   const cancel = vi.spyOn(compose, 'cancel')
@@ -76,7 +79,16 @@ async function setup(options: { attachFails?: boolean; cwd?: string } = {}) {
     if (task?.initiator.author === 'agent' && task.initiator.sessionId === owner) return task.projectId
   })
   const pathFor = vi.fn<() => string>()
-  ctx.provide('mediaStore', { get: () => ({ bytes: 4, status: 'ready', mime: 'video/mp4', durationMs: 8000 }), pathFor })
+  ctx.provide('mediaStore', {
+    get: (id: typeof audioMediaId) => ({
+      id,
+      bytes: 4,
+      status: 'ready',
+      mime: id === audioMediaId ? 'audio/wav' : 'video/mp4',
+      durationMs: 8000,
+    }),
+    pathFor,
+  })
   ctx.provide('canvas', canvas)
   ctx.provide('composePlanner', { plan })
   ctx.provide('compose', compose)
@@ -94,7 +106,7 @@ async function setup(options: { attachFails?: boolean; cwd?: string } = {}) {
     if (!task) throw new Error('Expected a submitted composition')
     return task.taskId
   }
-  return { ctx, agent, plan, pathFor, compose, create, attachJob, tasks, projectForSession, query, cancel, invoke, taskId }
+  return { ctx, agent, audioMediaId, plan, pathFor, compose, create, attachJob, tasks, projectForSession, query, cancel, invoke, taskId }
 }
 
 describe('compose tools', () => {
@@ -298,4 +310,78 @@ it('exports only owned completed movies inside the workspace and keeps an existi
   tasks.set(taskId, localTask(taskId, SessionId('foreign')))
   expect(await invoke('export_movie', { taskId, directory: 'other' })).toMatchObject({ isError: true })
   expect((await readdir(cwd)).sort()).toEqual(['exports', 'source.mp4'])
+})
+
+it('助手 export_cut_materials 与手动成片导出服务产出一致的编号视频、配乐、字幕与清单，并附未接入剪映说明', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'hua-export-cut-materials-'))
+  onTestFinished(() => rm(cwd, { recursive: true, force: true }))
+  const tools = await setup({ cwd })
+  const { ctx, invoke, audioMediaId } = tools
+  const source = join(cwd, 'source.mp4')
+  await writeFile(source, 'clip')
+  tools.pathFor.mockReturnValue(source)
+  const nodeA = newNodeId()
+  vi.spyOn(ctx.canvas, 'read').mockReturnValue({
+    id: canvasId,
+    seq: 1,
+    edges: [],
+    nodes: [{
+      id: nodeA,
+      createdBy: 'person',
+      frame: { position: { x: 0, y: 0 } },
+      data: {
+        nodeType: 'local_upload',
+        title: '雾港首镜',
+        media: { mediaObjectId: clip.mediaId, kind: 'video', mimeType: 'video/mp4' },
+      },
+    }, {
+      id: newNodeId(),
+      createdBy: 'person',
+      frame: { position: { x: 200, y: 0 } },
+      data: {
+        nodeType: 'local_upload',
+        title: '海浪配乐',
+        media: { mediaObjectId: audioMediaId, kind: 'audio', mimeType: 'audio/wav' },
+      },
+    }],
+  })
+  const fullEdl: EditList = {
+    ...edl,
+    tracks: [{ mediaId: audioMediaId, inMs: 0, outMs: 4000, atMs: 0, gain: 0.8 }],
+    captions: [{ startMs: 0, endMs: 2000, text: '煤油灯下展开旧信' }],
+  }
+  await invoke('compose_final_cut', { edl: fullEdl })
+  const taskId = tools.taskId()
+
+  const agentExport = await invoke('export_cut_materials', { taskId, directory: 'agent-bundle' })
+  expect(agentExport.isError).toBe(false)
+  expect(JSON.stringify(agentExport)).toContain('未接入剪映扩展')
+  expect(JSON.stringify(agentExport)).toContain('插件与技能 → 技能与 MCP')
+
+  const manualDir = join(cwd, 'manual-bundle')
+  await exportComposeMaterials(ctx, {
+    projectId,
+    edl: ctx.compose.edl(projectId, taskId),
+    targetDir: manualDir,
+    signal: new AbortController().signal,
+    taskId,
+    canvasId,
+    canvasTitle: 'Canvas',
+    labels: new Map([
+      [clip.mediaId, [{ title: '雾港首镜', nodeId: nodeA }]],
+      [audioMediaId, [{ title: '海浪配乐', nodeId: newNodeId() }]],
+    ]),
+  })
+
+  const agentDir = join(cwd, 'agent-bundle')
+  expect((await readdir(agentDir)).sort()).toEqual(['01-雾港首镜.mp4', '02-海浪配乐.wav', 'manifest.json', 'subtitles.srt'])
+  expect((await readdir(manualDir)).sort()).toEqual((await readdir(agentDir)).sort())
+  for (const file of ['01-雾港首镜.mp4', '02-海浪配乐.wav', 'subtitles.srt']) {
+    expect(await readFile(join(agentDir, file), 'utf8')).toBe(await readFile(join(manualDir, file), 'utf8'))
+  }
+  // 再次导出到同一非空目录时拒绝覆盖已有文件。
+  expect(await invoke('export_cut_materials', { taskId, directory: 'agent-bundle' })).toMatchObject({
+    isError: true,
+    error: { info: { code: 'HUA_MEDIA_EXPORT_EXISTS' } },
+  })
 })

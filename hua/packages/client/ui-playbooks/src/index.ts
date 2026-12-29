@@ -10,7 +10,7 @@ import type { ComposeScope } from '@hua/compose/types'
 import type { CanvasId, MediaObjectId } from '@hua/ids'
 import type {} from '@hua/story-assets'
 import { ComposeController, ComposeError } from '@hua/compose'
-import { planCut } from '@hua/compose-planner'
+import { planCut, resolveCanvasMediaLabels } from '@hua/compose-planner'
 import type { Soundtrack, SoundtrackList, WritingFocus } from './types.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -194,6 +194,22 @@ export function apply(ctx: Context): void {
   ctx.plugin(WritingContext)
   ctx.plugin(ComposeAudio)
   ctx.inject(['compose', 'composePlanner', 'canvas', 'mediaStore'], host => {
-    new ComposeController(host, input => planCut(host, input))
+    new ComposeController(host, input => planCut(host, input), id => {
+      const { projectId } = host.canvas.get(id)
+      const resolved = resolveCanvasMediaLabels(host, id)
+      const scope = projectId ? { kind: 'project', id: projectId } as const : { kind: 'canvas', id } as const
+      const labels = new Map(resolved.labels)
+      const storyAssets = host.get('storyAssets')
+      for (const asset of storyAssets?.list(scope) ?? []) {
+        if (!asset.voiceMediaId) continue
+        const { voices } = storyAssets.get(asset.id)
+        voices.forEach((voiceId, index) => {
+          if (labels.has(voiceId)) return
+          const title = voices.length === 1 ? asset.name : `${asset.name} · ${String(index + 1)}`
+          labels.set(voiceId, [{ title }])
+        })
+      }
+      return { canvasTitle: resolved.canvasTitle, labels }
+    })
   })
 }

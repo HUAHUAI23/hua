@@ -108,6 +108,9 @@ export function createFakeCompose(options: FakeComposeOptions): FakeCompose {
     get(projectId, taskId) {
       return structuredClone(lookup(projectId, taskId).view)
     },
+    edl(projectId, taskId) {
+      return structuredClone(lookup(projectId, taskId).edl)
+    },
     list(projectId, limit) {
       // fake 的创建毫秒就是 UUIDv7 的时间前缀，同毫秒继续按完整 ID 倒序。
       const views = projectTasks(projectId).map(task => task.view)

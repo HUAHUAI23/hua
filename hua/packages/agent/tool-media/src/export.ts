@@ -142,6 +142,23 @@ const outputSchema = {
   },
 } as const
 
+function hasConnectedJianyingExtension(ctx: Context): boolean {
+  const lookup = ctx as { get(name: string): object | undefined }
+  const manager = lookup.get('mcpManager')
+  if (manager && 'list' in manager && typeof manager.list === 'function') {
+    const list = (manager as { list(): readonly { name: string; status: { state: string } }[] }).list()
+    if (list.some(item => item.status.state === 'connected' && /(?:jianying|capcut|剪映)/iu.test(item.name))) {
+      return true
+    }
+  }
+  const tools = lookup.get('tools')
+  if (tools && 'list' in tools && typeof tools.list === 'function') {
+    const list = (tools as { list(): readonly { name: string }[] }).list()
+    return list.some(tool => /^mcp__.*(?:jianying|capcut)/iu.test(tool.name))
+  }
+  return false
+}
+
 function isMediaBearingNode(node: CanvasNode): node is MediaBearingNode {
   return node.data.nodeType === 'video_generation'
     || node.data.nodeType === 'image_generation'
@@ -521,8 +538,11 @@ export function createCanvasExportMediaTool(
           if (item.durationMs !== null) specs.push(`${item.durationMs} ms`)
           return `${item.fileName} <- ${item.nodeId} (${item.title}, ${specs.join(', ')})`
         })
+        const notice = hasConnectedJianyingExtension(ctx)
+          ? ''
+          : '\n未接入剪映扩展，当前交付的是素材包（不含剪映草稿）。如需接入剪映 MCP 生成新草稿，请按使用手册「插件与技能 → 技能与 MCP」（设置 → 技能与 MCP）配置。'
         return huaToolText(
-          `已按${result.order === 'storyboard' ? '分镜' : '画布'}顺序导出 ${result.totalItems} 个媒体副本及 ${result.manifestFile}${result.subtitleFile ? '、' + result.subtitleFile : ''} 到 ${result.directory}：\n${lines.join('\n')}`,
+          `已按${result.order === 'storyboard' ? '分镜' : '画布'}顺序导出 ${result.totalItems} 个媒体副本及 ${result.manifestFile}${result.subtitleFile ? '、' + result.subtitleFile : ''} 到 ${result.directory}：\n${lines.join('\n')}${notice}`,
         )
       },
       presentationMeta(_args, result) {

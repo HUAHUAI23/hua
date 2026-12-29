@@ -36,7 +36,7 @@ export interface ComposeIssue {
 
 /** 工作台按操作读取规划清单、预检估算或入队回执。 */
 export type ComposeReply =
-  | { kind: 'planned'; draft: ComposeDraft; titles?: readonly string[] }
+  | { kind: 'planned'; draft: ComposeDraft; titles?: readonly string[]; jianyingConnected?: boolean }
   | { kind: 'validated'; durationMs: number; requiredBytes: number }
   | { kind: 'submitted'; taskId: string }
   | { kind: 'invalid'; issues: readonly ComposeIssue[] }
@@ -62,3 +62,14 @@ export interface ComposeTarget extends ComposeProject { taskId: string }
 
 /** 系统保存对话框的结果。 */
 export type ComposeSaveResult = 'saved' | 'cancelled'
+
+/** 按已提交合成任务或当前已校验草稿导出剪辑素材包的请求。 */
+export type ComposeMaterialsRequest =
+  | (ComposeTarget & { canvasId?: CanvasId })
+  | (ComposeInput & { canvasId?: CanvasId })
+
+/** 手动导出剪辑素材包的保存结果。 */
+export type ComposeMaterialsResult =
+  | { kind: 'cancelled' }
+  | { kind: 'saved'; totalItems: number; hasSubtitles: boolean; jianyingConnected: boolean }
+  | { kind: 'invalid'; issues: readonly ComposeIssue[] }

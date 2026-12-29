@@ -4,10 +4,25 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
 import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import type {} from '@hua/canvas'
-import { ComposeError, ComposeTaskIdSchema, EditListSchema, type ComposeView, type EditList } from '@hua/compose'
-import { ComposePlannerError, planCut as resolveCut } from '@hua/compose-planner'
+import {
+  COMPOSE_MANIFEST_FILE_NAME,
+  COMPOSE_SUBTITLE_FILE_NAME,
+  ComposeError,
+  ComposeTaskIdSchema,
+  EditListSchema,
+  exportComposeMaterials,
+  JIANYING_EXTENSION_GUIDE_PATH,
+  type ComposeView,
+  type EditList,
+} from '@hua/compose'
+import { ComposePlannerError, planCut as resolveCut, resolveCanvasMediaLabels } from '@hua/compose-planner'
 import { ShotIdSchema } from '@hua/contracts'
-import { exportMovieFile } from '@hua/tool-media'
+import {
+  CanvasMediaToolError,
+  ensureExportDirectory,
+  exportMovieFile,
+  resolveSessionSandbox,
+} from '@hua/tool-media'
 import { LocalTaskError, localTaskOwner, type LocalTaskScope } from '@hua/gen-tasks'
 
 export const name = 'hua-tool-compose'
@@ -147,6 +162,62 @@ function planCut(ctx: Context, target: ReturnType<typeof binding>, fromCanvas = 
 
 const fromCanvas = { type: 'boolean', description: '直接使用画布上传和生成的有效视频，可用 edl 选取和排序。独立画布默认开启。' } as const
 
+const nullableInt = { oneOf: [{ type: 'integer' }, { type: 'null' }], required: true } as const
+const nullableNum = { oneOf: [{ type: 'number' }, { type: 'null' }], required: true } as const
+
+const cutMaterialItemSchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    index: integer,
+    fileName: requiredString,
+    kind: { ...requiredString, enum: ['video', 'audio'] },
+    role: { ...requiredString, enum: ['clip', 'track'] },
+    itemIndex: integer,
+    nodeId: { type: 'string' },
+    title: requiredString,
+    mimeType: requiredString,
+    bytes: integer,
+    durationMs: nullableInt,
+    dimensions: {
+      required: true,
+      oneOf: [
+        { type: 'object', additionalProperties: false, properties: { width: integer, height: integer } },
+        { type: 'null' },
+      ],
+    },
+    width: nullableInt,
+    height: nullableInt,
+    fps: nullableNum,
+    inMs: integer,
+    outMs: integer,
+    audio: { type: 'string', enum: ['keep', 'mute'] },
+    dissolveMs: { type: 'integer' },
+    atMs: { type: 'integer' },
+    gain: { type: 'number' },
+  },
+} as const
+
+const cutMaterialsOutputSchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    canvasId: requiredString,
+    taskId: { type: 'string' },
+    directory: requiredString,
+    manifestFile: { ...requiredString, const: COMPOSE_MANIFEST_FILE_NAME },
+    subtitleFile: { type: 'string', const: COMPOSE_SUBTITLE_FILE_NAME },
+    durationMs: integer,
+    totalItems: integer,
+    totalBytes: integer,
+    jianyingExtensionConnected: { type: 'boolean', required: true },
+    deliveryKind: { ...requiredString, const: 'materials_bundle' },
+    manualGuide: { ...requiredString, const: JIANYING_EXTENSION_GUIDE_PATH },
+    notice: { type: 'string' },
+    items: { type: 'array', required: true, items: cutMaterialItemSchema },
+  },
+} as const
+
 function registerComposeTools(ctx: Context): void {
   ctx.huaTools.register(defineHuaTool({
     name: 'read_cut', description: '读取当前画布的剪辑清单 draft、选版和可用镜号，或返回逐镜问题。', parameters: { fromCanvas },
@@ -190,6 +261,117 @@ function registerComposeTools(ctx: Context): void {
         throw new HarnessError('该任务没有可导出的成片，请用 check_task 查看进度。', 'HUA_COMPOSE_NOT_FOUND')
       }
       return { taskId, path: await exportMovieFile(ctx, exec, directory, task.outputMediaId, owned.taskId) }
+    },
+  }))
+  ctx.huaTools.register(defineHuaTool({
+    name: 'export_cut_materials',
+    description: '将合成任务或指定 EDL 的剪辑素材包导出到会话允许目录，写出按顺序编号的视频、配乐、字幕（subtitles.srt）与清单（manifest.json），与手动成片页「导出剪辑素材」共用同一服务。不覆盖已有文件；未接入剪映扩展时只交付素材包并附使用手册接入说明。',
+    parameters: {
+      directory: requiredString,
+      taskId: { type: 'string', description: '可选合成任务 ID；提供时按该任务已提交的固定清单导出。' },
+      edl,
+      fromCanvas,
+    },
+    hua: { sideEffect: 'draft', kind: 'instant' },
+    presentCall({ directory }) {
+      return {
+        card: 'generic',
+        kind: 'edit',
+        title: `导出剪辑素材到 ${directory}`,
+        locations: [{ path: directory }],
+      }
+    },
+    output: {
+      schema: cutMaterialsOutputSchema,
+      render(_, value) {
+        const lines = value.items.map(item => `${item.fileName} (${item.role === 'clip' ? '视频' : '配乐'}: ${item.title}, ${String(item.inMs)}–${String(item.outMs)} ms)`)
+        const files = [value.manifestFile, ...(value.subtitleFile ? [value.subtitleFile] : [])].join('、')
+        const notice = value.notice ? `\n${value.notice}` : ''
+        return huaToolText(`已导出 ${String(value.totalItems)} 个剪辑素材及 ${files} 到 ${value.directory}：\n${lines.join('\n')}${notice}`)
+      },
+    },
+    async execute(args, exec) {
+      if (Object.keys(args).some(key => !['directory', 'taskId', 'edl', 'fromCanvas'].includes(key))) {
+        throw new ToolArgsError(['仅支持 directory、taskId、edl 与 fromCanvas 参数。'])
+      }
+      if (args.taskId !== undefined && args.edl !== undefined) {
+        throw new ToolArgsError(['请只指定 taskId 或 edl 之一。'])
+      }
+      const target = binding(ctx, exec)
+      let projectId: LocalTaskScope = target.projectId
+      let resolvedTaskId = undefined
+      let list: EditList
+      if (args.taskId !== undefined) {
+        const owned = taskForSession(ctx, args.taskId, exec)
+        if (!owned) throw new HarnessError('当前会话或画布中找不到该合成任务。', 'HUA_COMPOSE_NOT_FOUND')
+        projectId = owned.projectId
+        resolvedTaskId = owned.taskId
+        list = ctx.compose.edl(projectId, resolvedTaskId)
+      } else if (args.edl !== undefined) {
+        const parsed = EditListSchema.safeParse(args.edl)
+        if (!parsed.success) {
+          const issue = parsed.error.issues[0]
+          throw new ToolArgsError([`请修正 EDL 的 ${issue?.path.join('.')}（索引从 0 开始）：${issue?.message}`])
+        }
+        list = parsed.data
+      } else {
+        try {
+          const direct = Boolean(args.fromCanvas) || localTaskOwner(projectId).kind === 'canvas'
+          list = resolveCut(ctx, {
+            ...(direct && { fromCanvas: true }),
+            scope: localTaskOwner(projectId),
+            canvasId: target.canvasId,
+          }).edl
+        } catch (error) {
+          if (error instanceof ComposePlannerError) {
+            throw new HarnessError(failure(error.code, 'plan', error.itemIndex), error.code)
+          }
+          throw error
+        }
+      }
+
+      const sandbox = await resolveSessionSandbox(ctx, exec.agent, 'write', exec.signal)
+      const exportDir = await ensureExportDirectory(args.directory, sandbox, exec.signal)
+      let resolvedLabels: ReturnType<typeof resolveCanvasMediaLabels> | undefined
+      try {
+        resolvedLabels = resolveCanvasMediaLabels(ctx, target.canvasId)
+      } catch {
+        // 切换画布后导出旧会话任务时，若当前画布无匹配元数据则回退到片段默认编号。
+        resolvedLabels = undefined
+      }
+
+      try {
+        const exported = await exportComposeMaterials(ctx, {
+          projectId,
+          edl: list,
+          targetDir: exportDir.canonicalDir,
+          signal: exec.signal,
+          ...(resolvedTaskId !== undefined && { taskId: resolvedTaskId }),
+          canvasId: target.canvasId,
+          ...(resolvedLabels !== undefined && {
+            canvasTitle: resolvedLabels.canvasTitle,
+            labels: resolvedLabels.labels,
+          }),
+        })
+        const { targetDir: _internalDir, ...summaryFields } = exported
+        return {
+          canvasId: target.canvasId,
+          ...(resolvedTaskId !== undefined && { taskId: resolvedTaskId }),
+          directory: exportDir.displayDir,
+          ...summaryFields,
+        }
+      } catch (error) {
+        exec.signal.throwIfAborted()
+        if (error instanceof CanvasMediaToolError) throw error
+        if (error instanceof ComposeError) {
+          const causeCode = error.cause && typeof error.cause === 'object' && 'code' in error.cause ? error.cause.code : undefined
+          if (causeCode === 'EEXIST') {
+            throw new CanvasMediaToolError('HUA_MEDIA_EXPORT_EXISTS', '目标文件夹中已存在同名导出文件，导出不会覆盖已有文件。请换用新目录后重试。', { cause: error })
+          }
+          throw new HarnessError(failure(error.code, error.stage ?? 'check', error.itemIndex), error.code)
+        }
+        throw error
+      }
     },
   }))
   ctx.huaTools.register(defineHuaTool({

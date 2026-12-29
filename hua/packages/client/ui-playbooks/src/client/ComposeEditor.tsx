@@ -98,6 +98,11 @@ export function ComposeEditor({ session, scope, actions, sources, t }: Props) {
   const { projectId, canvasId } = scope
   const owner = useMemo(() => projectId ? { projectId } : { canvasId }, [projectId, canvasId])
   const issues = result?.kind === 'invalid' ? result.issues : []
+  const [draftMaterialsState, setDraftMaterialsState] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle')
+  const [jianyingConnected, setJianyingConnected] = useState(() => Boolean(sources?.jianyingConnected))
+  useEffect(() => {
+    if (sources?.jianyingConnected !== undefined) setJianyingConnected(sources.jianyingConnected)
+  }, [sources?.jianyingConnected])
   const sourceTitles = useMemo(
     () => disambiguateClipTitles(sources?.draft.clips.length ?? 0, sources?.titles, t('composeClip')),
     [sources?.draft.clips.length, sources?.titles, t],
@@ -119,6 +124,7 @@ export function ComposeEditor({ session, scope, actions, sources, t }: Props) {
     }
   }, [draft, sourceTitles, sources, t])
   const edit = useCallback((next?: ComposeDraft) => {
+    setDraftMaterialsState('idle')
     session.update({ draft: next, result: undefined, failed: false })
   }, [session])
   const closePicker = useCallback(() => { setPicking(undefined) }, [])
@@ -159,6 +165,25 @@ export function ComposeEditor({ session, scope, actions, sources, t }: Props) {
       session.update({ failed: true, result: undefined })
     } finally {
       session.update({ busy: false })
+    }
+  }
+
+  async function exportDraftMaterials() {
+    if (!draft || draftMaterialsState === 'saving') return
+    setDraftMaterialsState('saving')
+    try {
+      const outcome = await actions.exportMaterials({ ...owner, canvasId, draft })
+      if (outcome.kind === 'saved') {
+        setJianyingConnected(outcome.jianyingConnected)
+        setDraftMaterialsState('saved')
+      } else if (outcome.kind === 'cancelled') {
+        setDraftMaterialsState('idle')
+      } else {
+        session.update({ result: { kind: 'invalid', issues: outcome.issues } })
+        setDraftMaterialsState('failed')
+      }
+    } catch {
+      setDraftMaterialsState('failed')
     }
   }
 
@@ -211,7 +236,9 @@ export function ComposeEditor({ session, scope, actions, sources, t }: Props) {
   const title = selected.section === 'clips' && clip ? source(clip).title :
     (music && musicNames.get(music.mediaId)) || t(selected.section === 'tracks' ? 'composeTrack' : 'composeCaption') + ' ' + String(selected.index + 1)
   return <div className={css.editor} aria-busy={busy}>
-    <ComposeTasks actions={actions} owner={owner} t={t} taskId={submitted ? result.taskId : undefined} editing={!!clip} />
+    <ComposeTasks actions={actions} owner={owner} canvasId={canvasId} t={t}
+      taskId={submitted ? result.taskId : undefined} editing={!!clip} submitted={submitted}
+      jianyingConnected={jianyingConnected} />
     {busy && <span role="status">{t('composeBusy')}</span>}
     {storageFailed && <p role="alert">{t('composeStorageFailed')}</p>}
     {failed && <div role="alert">{t('composeFailed')}
@@ -269,10 +296,19 @@ export function ComposeEditor({ session, scope, actions, sources, t }: Props) {
           <div className={css.spacer} />
           {result?.kind === 'validated' && <span role="status">{t('composeEstimate')} {seconds(result.durationMs, t)} · {Math.ceil(result.requiredBytes / 1048576)} MiB</span>}
           {!result && !busy && !failed && <span role="status">{t('composeChecking')}</span>}
+          {draftMaterialsState === 'failed' && <span role="alert">{t('composeMaterialsFailed')}</span>}
+          {draftMaterialsState === 'saved' && <span role="status">{t('composeMaterialsSaved')}</span>}
+          {'dshDesktop' in globalThis && <button type="button" className={styles.secondaryButton}
+            disabled={busy || failed || picking !== undefined || result?.kind !== 'validated' || draftMaterialsState === 'saving'}
+            title={!jianyingConnected ? t('composeMaterialsHint') : undefined}
+            onClick={() => { void exportDraftMaterials() }}>
+            {t(draftMaterialsState === 'saving' ? 'composeExportingMaterials' : 'composeExportMaterials')}
+          </button>}
           <button type="button" className={styles.primaryButton} disabled={busy || failed || picking !== undefined || result?.kind !== 'validated'}
             onClick={() => { void request(() => actions.create({ ...owner, draft }, uuidv7())) }}>{t('composeCreate')}</button>
         </>}
       </div>
+      {!submitted && draftMaterialsState === 'saved' && !jianyingConnected && <p className={css.note}>{t('composeMaterialsHint')}</p>}
     </>}
   </div>
 }

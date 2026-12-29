@@ -51,6 +51,8 @@ export function composeContract(setup: () => Fixture | Promise<Fixture>): void {
     expect(a.taskId).not.toBe(b.taskId)
     expect(() => compose.get(otherProjectId, a.taskId)).toThrow(ComposeError)
     expect(() => compose.get(otherProjectId, a.taskId)).toThrow(expect.objectContaining(notFound))
+    expect(() => compose.edl(otherProjectId, a.taskId)).toThrow(expect.objectContaining(notFound))
+    expect(compose.edl(projectId, a.taskId)).toEqual(edl)
     await expect(compose.cancel(otherProjectId, a.taskId)).rejects.toMatchObject(notFound)
     expect(compose.list(projectId, 20)).toEqual([a])
     expect(compose.list(otherProjectId, 20)).toEqual([b])

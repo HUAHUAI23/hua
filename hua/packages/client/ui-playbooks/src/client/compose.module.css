@@ -242,4 +242,5 @@
 
 .audioList audio { width: min(300px, 45%); height: 36px; }
 .audioList strong { min-width: 100px; font-weight: 500; }
-.audioHint, .audioList span:not([role]) { color: var(--dsw-alias-label-secondary); }
+.audioHint, .audioList span:not([role]), .note { color: var(--dsw-alias-label-secondary); }
+.note { margin: 0; line-height: 1.5; }

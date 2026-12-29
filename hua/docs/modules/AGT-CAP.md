@@ -182,6 +182,7 @@
 | `compose.cancel` | 已有工具 | `cancel_task` | 取消当前项目内手动或本会话发起的合成 |
 | `compose.watch` | 纯显示状态 | — | 项目合成状态推送，项目任务发现见 T1 |
 | `compose.save` | 已有工具 | `export_movie` | 复制合成结果到允许目录，返回相对路径，系统文件选择仍由本人完成 |
+| `compose.exportMaterials` | 已有工具 | `export_cut_materials` | 导出已提交合成任务或当前清单的编号视频、配乐、字幕与清单素材包，系统目录选择由本人完成 |
 | `generation.models` | 已有工具 | `list_models` | M1 · 生成设置中的可用模型 |
 | `huaExtensions.listSkills` | 纯显示状态 | — | #859 · 技能安装位置与启停状态，可调用技能由底座目录提供 |
 | `huaExtensions.installSkill` | 本人操作 | — | #859 · 用户授权安装本机第三方技能 |
@@ -314,6 +315,7 @@
 | `read_cut` | 成片 | 是 | `read_cut` | 当前镜号、选版和剪辑清单或逐镜问题 |
 | `check_cut` | 成片 | 是 | `check_cut` | 预检时长、所需字节或错误行，不创建任务 |
 | `export_movie` | 成片 | 是 | `export_movie` | 任务 ID 和允许目录下新建的 MP4 相对路径 |
+| `export_cut_materials` | 成片 | 是 | `export_cut_materials` | 允许目录下按顺序编号的视频、配乐、字幕、清单与剪映扩展接入提示 |
 | `compose_final_cut` | 成片 | 是 | `compose_movie` | 成片任务 ID，选版检查内置 |
 | `write_script` | 剧本 | 是 | `write_script` | 新剧本文档、正文与版本 |
 | `revise_script` | 剧本 | 是 | `revise_script` | 原剧本的新版本与正文 |
