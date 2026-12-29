@@ -38,10 +38,10 @@
 .open strong, .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .open strong { font-size: 14px; line-height: 20px; font-weight: 600; }
 .meta { color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 18px; }
-.more { position: absolute; inset: 8px 8px auto auto; }
+.more { position: absolute; z-index: 1; inset: 8px 8px auto auto; }
 .more button[aria-haspopup] { padding: 0; width: 32px; background: var(--dsw-alias-bg-layer-1); }
 @media (hover: hover) {
   .card:hover .open:enabled .cover { filter: brightness(0.95); }
-  .card:not(:hover):not(:focus-within) .more:not(:has([aria-expanded='true'])) { opacity: 0; pointer-events: none; }
+  .card:not(:hover):not(:focus-within) .more:not(:has([aria-expanded='true'])) { opacity: 0; }
   .more button[aria-haspopup]:hover { background: var(--dsw-alias-bg-base); }
 }

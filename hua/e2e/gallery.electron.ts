@@ -28,12 +28,12 @@ test('画布首页并列显示新建、最近的视频和空画板', async () =>
     await expect(cards.last().locator('svg[viewBox="0 0 320 200"]')).toBeVisible()
     await captureThemes(page, 'gallery')
     await expect(list.getByTitle(/未命名画布 2/u)).toHaveCount(1)
-    const more = video.getByRole('button', { name: /更多/u })
-    await video.hover()
-    await more.click()
-    for (const name of ['重命名', '创建副本', '删除']) await expect(page.getByRole('menuitem', { name })).toBeVisible()
-    await page.keyboard.press('Escape')
-    await expect(page.getByRole('menu')).toBeHidden()
+    for (const card of [cards.last(), video]) {
+      await card.getByRole('button', { name: /更多/u }).click()
+      for (const name of ['重命名', '创建副本', '删除']) await expect(page.getByRole('menuitem', { name })).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(page.getByRole('menu')).toBeHidden()
+    }
     await resizeWindow(1024, 700)
     await expect(list).toBeInViewport()
     expect(await list.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
