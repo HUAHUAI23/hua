@@ -4,7 +4,7 @@ import { CANVAS_UPLOAD_PATH } from './types.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { Remote, TypertRemoteService, type RemoteStream } from '@deepseek-ai/dsh-typert-protocol'
-import { CanvasError, type CanvasAnnotateImageInput, type CanvasCropImageInput, type CanvasCropImageResult, type CanvasOrigin } from '@hua/canvas'
+import { COLLAGE_LAYOUTS, CanvasError, type CanvasAnnotateImageInput, type CanvasCollageInput, type CanvasCollageResult, type CanvasCropImageInput, type CanvasCropImageResult, type CanvasOrigin } from '@hua/canvas'
 import type {} from '@hua/canvas-yjs'
 import { listVisionChatModels } from '@hua/connections'
 import {
@@ -29,6 +29,7 @@ import { reconcileModelParams, validateModelParams } from './model-params.ts'
 import { canConvertCanvasGroupMode } from './sections.ts'
 import { videoInputOperations } from './video-input.ts'
 import type {
+  CollageHistory,
   ReplaceUploadRequest,
   ChangeVideoInputRequest,
   ChangeGroupModeRequest,
@@ -444,6 +445,32 @@ export class CanvasImages extends TypertRemoteService {
     return this.ctx.canvas.apply(canvasId, [{ op: 'update_node', nodeId, patch: {
       nodeType: 'local_upload', media, ...(media.name && { title: media.name.slice(0, 200) }),
     } }], origin).seq
+  }
+
+  /** Resolve only the lineage of the active upload on this canvas. */
+  @Remote('collageSources')
+  collageSources(request: RunCanvasNodeRequest): CollageHistory | null {
+    const nodeId = NodeIdSchema.parse(request.nodeId)
+    const node = this.ctx.canvas.read(CanvasIdSchema.parse(request.canvasId)).nodes.find(item => item.id === nodeId)
+    if (node?.data.nodeType !== 'local_upload' || node.data.media?.kind !== 'image') return null
+    const record = this.ctx.get('mediaDerive')?.imageLineage(node.data.media.mediaObjectId, nodeId)
+    if (record?.kind !== 'collage') return null
+    const { sourceNodeIds, ...options } = z.object({
+      sourceNodeIds: z.array(NodeIdSchema).min(2), layout: z.enum(COLLAGE_LAYOUTS),
+      gap: z.int().min(0).max(512), background: z.string().regex(/^(?:transparent|#[a-fA-F0-9]{6})$/u),
+      showNames: z.boolean(),
+    }).parse(record.params)
+    return { ...options, nodeIds: sourceNodeIds, sourceMediaIds: record.sourceMediaIds }
+  }
+
+  /** Preview without writing or create one undoable collage for this peer. */
+  @Remote('collageImages')
+  async collageImages(request: CanvasCollageInput): Promise<CanvasCollageResult> {
+    if (!this.ctx.canvas.collageImages) {
+      throw new CanvasError('Canvas collage service is unavailable', 'HUA_CANVAS_OP_INVALID')
+    }
+    const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
+    return this.ctx.canvas.collageImages(request, origin, this.ctx.invocation?.signal)
   }
 
   /** Non-destructively crop a canvas image node under the current peer's undo origin. */

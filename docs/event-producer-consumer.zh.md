@@ -62,7 +62,7 @@
 | `headless/settle` | `serial` | [`packages/bundle/headless/src/index.ts:92`](../packages/bundle/headless/src/index.ts) | [`headless`](../packages/bundle/headless) (`serial`) | `cli-run` |
 | `hmr/change` | `emit` | [`packages/boot/hmr/src/index.ts:35`](../packages/boot/hmr/src/index.ts) | [`hmr`](../packages/boot/hmr) (`emit`) | - |
 | `hmr/reload` | `emit` | [`packages/boot/hmr/src/index.ts:40`](../packages/boot/hmr/src/index.ts) | [`hmr`](../packages/boot/hmr) (`emit`) | - |
-| `hua/canvas/membership-busy` | `bail` | [`hua/packages/canvas/canvas/src/index.ts:400`](../hua/packages/canvas/canvas/src/index.ts) | `canvas-yjs` (`bail`) | `flows` |
+| `hua/canvas/membership-busy` | `bail` | [`hua/packages/canvas/canvas/src/index.ts:410`](../hua/packages/canvas/canvas/src/index.ts) | `canvas-yjs` (`bail`) | `flows` |
 | `hua/canvas/run-state` | `emit` | [`hua/packages/canvas/flows/src/contract.ts:194`](../hua/packages/canvas/flows/src/contract.ts) | `flows` (`emit`) | `flows`, `policy`, `tool-flows`, `ui-canvas`, `ui-cards` |
 | `hua/chains/applied` | `emit` | [`hua/packages/content/chains/src/applications.ts:188`](../hua/packages/content/chains/src/applications.ts) | `chains` (`emit`) | `chains`, `playbooks` |
 | `hua/chains/progress` | `emit` | [`hua/packages/content/chains/src/jobs.ts:68`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains` |
@@ -74,12 +74,12 @@
 | `hua/entitlement/changed` | `emit` | [`hua/packages/account/entitlement/src/index.ts:129`](../hua/packages/account/entitlement/src/index.ts) | `entitlement` (`emit`) | - |
 | `hua/generation/call-finished` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1854`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `usage` |
 | `hua/generation/connection-health` | `emit` | [`hua/packages/connections/connections/src/index.ts:628`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections` |
-| `hua/media/availability-changed` | `emit` | [`hua/packages/media/media-store/src/index.ts:80`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
-| `hua/media/derived` | `emit` | [`hua/packages/media/media-store/src/index.ts:67`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
-| `hua/media/imported` | `emit` | [`hua/packages/media/media-store/src/index.ts:73`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | `media-store` |
-| `hua/media/purged` | `emit` | [`hua/packages/media/media-store/src/index.ts:55`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
-| `hua/media/restored` | `emit` | [`hua/packages/media/media-store/src/index.ts:61`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
-| `hua/media/trashed` | `emit` | [`hua/packages/media/media-store/src/index.ts:48`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
+| `hua/media/availability-changed` | `emit` | [`hua/packages/media/media-store/src/index.ts:82`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
+| `hua/media/derived` | `emit` | [`hua/packages/media/media-store/src/index.ts:69`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
+| `hua/media/imported` | `emit` | [`hua/packages/media/media-store/src/index.ts:75`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | `media-store` |
+| `hua/media/purged` | `emit` | [`hua/packages/media/media-store/src/index.ts:57`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
+| `hua/media/restored` | `emit` | [`hua/packages/media/media-store/src/index.ts:63`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
+| `hua/media/trashed` | `emit` | [`hua/packages/media/media-store/src/index.ts:50`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
 | `hua/playbooks/changed` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:202`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
 | `hua/playbooks/checkpoint` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:212`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
 | `hua/playbooks/run` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:207`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |

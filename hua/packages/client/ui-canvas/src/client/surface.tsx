@@ -13,6 +13,7 @@ import type { Images } from './preview-host.ts'
 import { AssetIcon, NodeAssetDialog, nodeMedia, type AssetActions } from './node-asset.tsx'
 import { imageAnnotation, type ImageAnnotation } from '@hua/contracts'
 import { ImageAnnotationDialog } from './image-annotation-dialog.tsx'
+import { ImageCollageDialog, useCollage } from './image-collage.tsx'
 import { ImageCropDialog, type ImageCropTarget } from './image-crop-dialog.tsx'
 import { buildNodeVersionGallery, buildVersionViewerRequest } from './version-gallery-model.ts'
 import { NodeHistoryRail } from './node-history.tsx'
@@ -63,6 +64,9 @@ import { collectDownstreamRunnablePlan } from './continuation.ts'
 import type { CanvasDocumentBridge } from './document-ref-node.tsx'
 import type {
   CanvasAnnotateImageInput,
+  CanvasCollageInput,
+  CanvasCollageResult,
+  CollageHistory,
   CanvasCropImageInput,
   CanvasCropImageResult,
   CanvasFlowActions,
@@ -139,6 +143,8 @@ export interface CanvasGenerationBridge {
   nodeHistory?: (canvasId: CanvasId, nodeId: NodeId) => Promise<NodeHistoryItem[]>
   selectUpload?: (canvasId: CanvasId, nodeId: NodeId, index: number) => Promise<void>
   replaceUpload?: (canvasId: CanvasId, nodeId: NodeId, media: LocalUploadMedia) => Promise<number>
+  collageImages?: (request: CanvasCollageInput) => Promise<CanvasCollageResult>
+  collageSources?: (request: { canvasId: CanvasId; nodeId: NodeId }) => Promise<CollageHistory | null>
   cropImage?: (request: CanvasCropImageInput) => Promise<CanvasCropImageResult>
   annotateImage?: (request: CanvasAnnotateImageInput) => Promise<CanvasCropImageResult & { visionModels: string[] }>
   changeGroupMode?(canvasId: CanvasId, groupId: NodeId, kind: CanvasGroupKind): Promise<GroupModeResult>
@@ -1911,6 +1917,13 @@ export function Surface({
     onAssetLinks?.(undefined)
   }, [assetHighlights, canvasId, onAssetLinks])
   const disabled = blocked || mediaImport.state === 'uploading'
+  const collage = useCollage(canvasId, selectionIds, effectiveGetNode, effectiveSubscribeNode,
+    generation?.collageSources, Boolean(generation?.collageImages && !disabled))
+  const openCollage = () => {
+    // The dialog restores its opener. Canvas undo shortcuts exclude toolbar buttons.
+    focusPane()
+    collage.open()
+  }
   const chooseUploadForNode = useCallback((targetId: NodeId) => {
     if (disabled || !generation?.replaceUpload || !replacement.current) return
     const target = effectiveGetNode(targetId)
@@ -2440,8 +2453,13 @@ export function Surface({
         <span className={css.selectionSummary}>
           {selectedNodes.length === 1
             ? selectedNodes[0]?.data.title
-            : <><strong>{selectedNodes.length} {t('selectedCount')}</strong><small>{t('batchActions')}</small></>}
+            : <><strong>{selectedNodes.length} {t('selectedCount')}</strong><small>{collage.available && collage.skipped ? t('collageSkipped', { count: collage.skipped }) : t('batchActions')}</small></>}
         </span>
+        {multiple && collage.available && <button type="button" data-action="collage" onClick={openCollage}>
+          {t('collage')}
+        </button>}
+        {!multiple && collage.changed && <button type="button" className={css.selectionSecondaryAction}
+          data-action="collage-again" onClick={openCollage}>{t('collageChanged')}</button>}
         {multiple && effectiveFlows && mirror && <SelectionRun key={selectionIds.join(',')} t={t} selected={selectionIds} billing={billing} quoteNode={quoteNode}
           nodes={mirror.listNodes()} edges={mirror.listEdges()} disabled={disabled || runStateSync !== 'ready'} flows={effectiveFlows}
           subscribe={effectiveSubscribeRuntime} runtime={effectiveGetRuntime} />}
@@ -2550,6 +2568,8 @@ export function Surface({
     {annotationTarget && generation?.annotateImage && <ImageAnnotationDialog canvasId={canvasId}
       target={annotationTarget} urlFor={urlFor} t={t} onSave={generation.annotateImage}
       onReference={actions.referenceNodes} onClose={closeAnnotation} />}
+    {collage.target && generation?.collageImages && <ImageCollageDialog canvasId={canvasId} target={collage.target}
+      t={t} compose={generation.collageImages} close={collage.close} urlFor={urlFor} />}
     {cropTarget && generation?.cropImage && <ImageCropDialog canvasId={canvasId} target={cropTarget}
       nodes={mirror?.listNodes() ?? []} edges={mirror?.listEdges() ?? []} models={resolvedModels ?? []}
       defaultVideoModelKey={videoModel?.key} urlFor={urlFor} t={t} onCrop={generation.cropImage} onClose={closeCropTarget} />}

@@ -49,6 +49,8 @@
 | `canvasImages.replaceUpload` | 已有工具 | `canvas_update_node` | 修改已入库媒体引用 |
 | `canvasImages.cropImage` | 已有工具 | `canvas_update_node` | 按比例或选框与主体位置裁切节点图片，追加派生新版本或旁置新节点，支持单步撤销 |
 | `canvasImages.annotateImage` | 已有工具 | `canvas_update_node` | 基于原图替换完整标注，保存可继续修改的新版本 |
+| `canvasImages.collageImages` | 已有工具 | `canvas_update_node` | 以 nodeId 开头，按 collage.additionalNodeIds 顺序拼图，可设排列、间距、底色和名称 |
+| `canvasImages.collageSources` | 已有工具 | `canvas_update_node` | 界面用来源记录提示重新拼图，助手按指定节点调用同一合成服务 |
 | `canvasImages.groupNodes` | 已有工具 | `canvas_group` | 返回组 ID |
 | `canvasImages.ungroupNode` | 已有工具 | `canvas_ungroup` | 保留成员 |
 | `canvasImages.changeGroupMode` | 已有工具 | `canvas_ungroup`、`canvas_group` | 拆旧组再按目标类型编组，组 ID 会变 |
