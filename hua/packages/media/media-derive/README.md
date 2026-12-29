@@ -19,3 +19,5 @@ Host 通过 @hua/ffmpeg 执行解码。调用方提供已核对的媒体目录�
 这段规范化逻辑移植自 `reference/mina/apps/api/src/modules/media-compose/compose-engine.ts` 的 `normalizeArguments` 与对应测试，已按 hua 的 Host `@hua/ffmpeg` 服务、受控参数数组和本地派生缓存改写。
 
 标注按原尺寸合成透明图层，使用定向后的相对坐标，文字通过 Pango 和随包中文字体渲染。输出统一为 PNG。
+
+拼图由 `planCollage` 按照片方向和原始像素计算横排、竖排或网格，`runCollage` 在图片工作进程合成透明或纯色底的无损 PNG。

@@ -4,13 +4,18 @@ import { dirname, join } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
 import { ImageMarksSchema, MediaObjectIdSchema, type ImageMark } from '@hua/contracts'
 import type { SqliteSession } from '@hua/db'
-import { uuidv7, type MediaObjectId } from '@hua/ids'
+import { uuidv7, type MediaObjectId, type NodeId } from '@hua/ids'
 import { z } from 'zod'
 import type { Store } from './store.ts'
 import {
   CropImageSpecSchema,
   ImageEditKindSchema,
   runImageEdit,
+  processImage,
+  planCollage,
+  runCollage,
+  type CollageOptions,
+  type CollagePlan,
   VIDEO_REV,
   type CropAnchor,
   type CropAspectPreset,
@@ -90,7 +95,26 @@ export interface ImageEditResult {
   readonly rect: CropRect
 }
 
+/** Ordered source identities and names. Omitting the target makes a metadata-only preview. */
+export interface CollageRequest extends CollageOptions {
+  sources: readonly { mediaId: MediaObjectId; name: string }[]
+  target?: { nodeId: NodeId; sourceNodeIds: readonly NodeId[] }
+}
+
+export type CollageResult =
+  | { status: 'count'; maxImages: number }
+  | { status: 'size'; width: number; height: number; maxEdge: number; maxPixels: number }
+  | { status: 'preview'; plan: CollagePlan }
+  | { status: 'created'; media: MediaObject; width: number; height: number }
+
 export interface MediaDerive {
+  /**
+   * Measure a collage or publish its lossless PNG with ordered lineage.
+   * @param request - Ordered images, layout and optional result node.
+   * @param signal - Caller cancellation.
+   * @returns Preview geometry, exceeded limit or committed media.
+   */
+  collage(request: CollageRequest, signal?: AbortSignal): Promise<CollageResult>
   /** Read the measurements recorded during import without launching another process. */
   probe(id: MediaObjectId, signal?: AbortSignal): Promise<MediaMetadata>
   derive<R extends DeriveRequest>(id: MediaObjectId, request: R, signal?: AbortSignal):
@@ -113,9 +137,10 @@ export interface MediaDerive {
   /**
    * Look up the latest recorded derivation lineage for an edited image.
    * @param outputMediaId - Derived media object ID.
+   * @param nodeId - Restrict to edits that produced this node, even when identical files share a media ID.
    * @returns Latest lineage entry or `undefined` when the image was not produced by an image edit.
    */
-  imageLineage(outputMediaId: MediaObjectId): ImageEditLineage | undefined
+  imageLineage(outputMediaId: MediaObjectId, nodeId?: NodeId): ImageEditLineage | undefined
   /**
    * List all recorded image derivations that consumed a given source image, ordered newest first.
    * @param sourceMediaId - Source media object ID.
@@ -381,13 +406,15 @@ export class Derivatives implements MediaDerive {
     }
   }
 
-  imageLineage(outputMediaId: MediaObjectId): ImageEditLineage | undefined {
+  imageLineage(outputMediaId: MediaObjectId, nodeId?: NodeId): ImageEditLineage | undefined {
     const targetId = MediaObjectIdSchema.parse(outputMediaId)
     return this.store.database.read(tx => {
       const row = tx.get(
         `SELECT id, output_media_id AS outputMediaId, kind, params_json AS paramsJson, created_at AS createdAt
-         FROM media_image_edits WHERE output_media_id=? ORDER BY created_at DESC, id DESC LIMIT 1`,
-        [targetId],
+         FROM media_image_edits WHERE output_media_id=?
+           AND (? IS NULL OR json_extract(params_json, '$.nodeId')=?)
+         ORDER BY created_at DESC, id DESC LIMIT 1`,
+        [targetId, nodeId ?? null, nodeId ?? null],
       )
       return row ? this.hydrateLineage(tx, row) : undefined
     })
@@ -405,6 +432,55 @@ export class Derivatives implements MediaDerive {
         [sourceId],
       )
       return rows.map(row => this.hydrateLineage(tx, row))
+    })
+  }
+
+  async collage(request: CollageRequest, signal?: AbortSignal): Promise<CollageResult> {
+    const { maxCollageImages: maxImages, maxCollageEdge: maxEdge, maxCollagePixels: maxPixels } = this.store.config
+    const { sources, target, layout, gap, background, showNames } = request
+    if (sources.length > maxImages) return { status: 'count', maxImages }
+    if (sources.length < 2 || !Number.isSafeInteger(gap) || gap < 0 || gap > 512
+      || !/^(?:transparent|#[a-f0-9]{6})$/iu.test(background)) throw failed()
+    return this.withSlot<CollageResult>(signal, async slotSignal => {
+      const inputs: string[] = []
+      const images = []
+      for (const { mediaId, name } of sources) {
+        const source = await this.probe(mediaId, slotSignal)
+        if (!source.mime.startsWith('image/')) throw new MediaError('HUA_MEDIA_UNSUPPORTED_TYPE')
+        const path = this.store.pathFor(mediaId)
+        const info = await processImage(this.store.imageRuntime, path, 'metadata', slotSignal).catch(() => { throw failed() })
+        const height = info.pageHeight ?? info.height
+        images.push(info.orientation && info.orientation >= 5
+          ? { width: height, height: info.width, name } : { width: info.width, height, name })
+        inputs.push(path)
+      }
+      const plan = planCollage(images, request)
+      const { width, height } = plan
+      if (width > maxEdge || height > maxEdge || width * height > maxPixels) {
+        return { status: 'size', width, height, maxEdge, maxPixels }
+      }
+      if (!target) return { status: 'preview', plan }
+      const stagingDir = join(this.store.home, 'tmp', 'media-imports')
+      await mkdir(stagingDir, { recursive: true })
+      checkLocation(this.store.home, stagingDir)
+      const output = join(stagingDir, randomUUID())
+      try {
+        await runCollage(this.store.imageRuntime, {
+          inputs, output, plan, background, timeoutSeconds: Math.ceil(this.store.config.deriveTimeoutMs / 1000),
+        }, slotSignal).catch(() => { throw failed() })
+        const media = await this.store.importFile(output, {
+          purpose: 'derived', move: true, signal: slotSignal,
+          onCommit: (object, tx) => {
+            this.recordImageEdit({
+              outputMediaId: object.id, sourceMediaIds: sources.map(item => item.mediaId),
+              kind: 'collage', params: { ...target, layout, gap, background, showNames },
+            }, tx)
+          },
+        })
+        return { status: 'created', media, width, height }
+      } finally {
+        await rm(output, { force: true })
+      }
     })
   }
 

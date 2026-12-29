@@ -19,6 +19,8 @@ export * from './types.ts'
 export type { LibraryMedia, MediaFilter, MediaPage, MediaTasks } from './library.ts'
 export type {
   DeriveRequest,
+  CollageRequest,
+  CollageResult,
   DerivedEvent,
   DerivationId,
   ImageEditId,

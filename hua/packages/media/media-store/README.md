@@ -43,3 +43,5 @@ Host 在回环地址提供同源 `GET` 和 `HEAD /hua/media/<UUIDv7>`。用 `url
 版本 5 新增 `media_image_edits` 与 `media_image_edit_sources` 表，供 `ctx.mediaDerive.editImage`、`recordImageEdit`、`imageLineage`、`derivedFrom` 持久记录非破坏性图片派生（`crop`、`annotate`、`collage`）的结果媒体 ID、有序来源媒体 ID 列表及操作参数。图片编辑不覆写原图，在 `tmp/media-imports` 暂存输出并经 `importFile(..., { purpose: 'derived', move: true })` 与来源记录同事务入库，云端与备份按普通媒体处理。
 
 标注派生记录原图与完整标注参数，和裁切共用导入事务。
+
+`mediaDerive.collage` 未指定目标节点时只读取图片头并返回预览布局。指定目标后，按节点、媒体顺序记录拼图来源，`imageLineage` 可按结果节点区分相同文件。默认最多 24 张、单边 16384 像素、总计 3200 万像素，分别由 maxCollageImages、maxCollageEdge 和 maxCollagePixels 设置。
