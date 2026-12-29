@@ -1424,55 +1424,6 @@ export function Surface({
     }
   }, [canvasId, generation, pendingEdits])
   const selectUpload = generation?.selectUpload
-  const chooseUploadForNode = useCallback((targetId: NodeId) => {
-    if (disabled || !generation?.replaceUpload || !replacement.current) return
-    const target = effectiveGetNode(targetId)
-    const kind = target?.data.nodeType === 'local_upload' ? target.data.media?.kind : undefined
-    replacement.current.dataset.node = targetId
-    replacement.current.accept = kind ? `${kind}/*` : 'image/*,video/*,audio/*'
-    replacement.current.click()
-  }, [disabled, effectiveGetNode, generation?.replaceUpload])
-  const nodeContext = useMemo(
-    () => (mirror ? {
-      mirror,
-      registry,
-      billing, quoteNode,
-      urlFor,
-      t,
-      models: resolvedModels,
-      getNode: effectiveGetNode,
-      listNodes: () => pendingEdits.mergeNodes(mirror.listNodes()),
-      subscribeNode: effectiveSubscribeNode,
-      getRuntime: effectiveGetRuntime,
-      subscribeRuntime: effectiveSubscribeRuntime,
-      flows: effectiveFlows,
-      selectUpload: selectUpload && ((nodeId: NodeId, index: number) => {
-        focusPane()
-        return selectUpload(canvasId, nodeId, index)
-      }),
-      selectOutput: effectiveFlows?.selectOutput || resolvedOnChangeNode ? selectOutput : undefined,
-      disabled,
-      onChangeNode: resolvedOnChangeNode,
-      onChooseUpload: generation?.replaceUpload ? chooseUploadForNode : undefined,
-      runStateSync,
-      onRetryRunStateSync: generation?.nodeRunStates ? handleRetryRunStateSync : undefined,
-      onRefreshModels: generation && !models ? handleRefreshModels : undefined,
-      validateParams: bridgeValidateParams,
-      editing: editingStore,
-      isHighlighted: highlightStore.isHighlighted,
-      subscribeHighlight: highlightStore.subscribe,
-      collapsedGroupIds,
-      onToggleGroupCollapse: toggleGroupCollapse,
-      onGroupLayoutChange: handleGroupLayoutChange,
-      onLocateNode: locateNode,
-      ...(hasUngroupAction ? { onUngroup: (groupId: NodeId) => { void handleUngroup(groupId) } } : {}),
-      ...(locateConversation ? { onLocateConversation: locateConversation } : {}),
-      ...(actions.openMedia ? { onOpenMedia: actions.openMedia } : {}),
-      ...(documents ? { documents } : {}),
-      canvasId,
-    } : null),
-    [mirror, registry, billing, quoteNode, urlFor, t, resolvedModels, pendingEdits, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, resolvedOnChangeNode, selectOutput, selectUpload, chooseUploadForNode, disabled, focusPane, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, editingStore, collapsedGroupIds, toggleGroupCollapse, handleGroupLayoutChange, locateNode, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia, documents, canvasId],
-  )
   const selectedNodes = useMemo(
     () => (projectedGraph?.nodes ?? []).filter(node => node.selected && !node.hidden),
     [projectedGraph],
@@ -1670,18 +1621,6 @@ export function Surface({
     && isGroupNodeType(contextMenu.node.data.nodeType),
   )
   const multiple = selectedNodes.length > 1
-  const canAlign = useMemo(
-    () => multiple && canAlignSelection(selectedNodes, projectedGraph.nodes),
-    [multiple, projectedGraph.nodes, selectedNodes],
-  )
-  const closeAlignMenu = useCallback(() => { setAlignMenuOpen(false) }, [])
-  const handleAlignMenuSelect = useCallback((mode: string) => {
-    setAlignMenuOpen(false)
-    if (disabled) return
-    const positions = alignSelectionPositions(selectedNodes, projectedGraph.nodes, mode as NodeAlignMode)
-    if (positions.length > 0) void edit({ op: 'move', positions })
-    focusPane()
-  }, [disabled, edit, focusPane, projectedGraph.nodes, selectedNodes])
   const selectionIds = useMemo(() => selectedNodes.map(card => card.data.nodeId), [selectedNodes])
   const detachSelection = async () => {
     for (const node of selectedNodes) {
@@ -1867,6 +1806,67 @@ export function Surface({
     }),
   focusPane, registry.get('local_upload')?.defaultSize)
   const disabled = blocked || mediaImport.state === 'uploading'
+  const chooseUploadForNode = useCallback((targetId: NodeId) => {
+    if (disabled || !generation?.replaceUpload || !replacement.current) return
+    const target = effectiveGetNode(targetId)
+    const kind = target?.data.nodeType === 'local_upload' ? target.data.media?.kind : undefined
+    replacement.current.dataset.node = targetId
+    replacement.current.accept = kind ? `${kind}/*` : 'image/*,video/*,audio/*'
+    replacement.current.click()
+  }, [disabled, effectiveGetNode, generation?.replaceUpload])
+  const nodeContext = useMemo(
+    () => (mirror ? {
+      mirror,
+      registry,
+      billing, quoteNode,
+      urlFor,
+      t,
+      models: resolvedModels,
+      getNode: effectiveGetNode,
+      listNodes: () => pendingEdits.mergeNodes(mirror.listNodes()),
+      subscribeNode: effectiveSubscribeNode,
+      getRuntime: effectiveGetRuntime,
+      subscribeRuntime: effectiveSubscribeRuntime,
+      flows: effectiveFlows,
+      selectUpload: selectUpload && ((nodeId: NodeId, index: number) => {
+        focusPane()
+        return selectUpload(canvasId, nodeId, index)
+      }),
+      selectOutput: effectiveFlows?.selectOutput || resolvedOnChangeNode ? selectOutput : undefined,
+      disabled,
+      onChangeNode: resolvedOnChangeNode,
+      onChooseUpload: generation?.replaceUpload ? chooseUploadForNode : undefined,
+      runStateSync,
+      onRetryRunStateSync: generation?.nodeRunStates ? handleRetryRunStateSync : undefined,
+      onRefreshModels: generation && !models ? handleRefreshModels : undefined,
+      validateParams: bridgeValidateParams,
+      editing: editingStore,
+      isHighlighted: highlightStore.isHighlighted,
+      subscribeHighlight: highlightStore.subscribe,
+      collapsedGroupIds,
+      onToggleGroupCollapse: toggleGroupCollapse,
+      onGroupLayoutChange: handleGroupLayoutChange,
+      onLocateNode: locateNode,
+      ...(hasUngroupAction ? { onUngroup: (groupId: NodeId) => { void handleUngroup(groupId) } } : {}),
+      ...(locateConversation ? { onLocateConversation: locateConversation } : {}),
+      ...(actions.openMedia ? { onOpenMedia: actions.openMedia } : {}),
+      ...(documents ? { documents } : {}),
+      canvasId,
+    } : null),
+    [mirror, registry, billing, quoteNode, urlFor, t, resolvedModels, pendingEdits, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, resolvedOnChangeNode, selectOutput, selectUpload, chooseUploadForNode, disabled, focusPane, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, editingStore, collapsedGroupIds, toggleGroupCollapse, handleGroupLayoutChange, locateNode, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia, documents, canvasId],
+  )
+  const canAlign = useMemo(
+    () => multiple && canAlignSelection(selectedNodes, projectedGraph?.nodes ?? []),
+    [multiple, projectedGraph?.nodes, selectedNodes],
+  )
+  const closeAlignMenu = useCallback(() => { setAlignMenuOpen(false) }, [])
+  const handleAlignMenuSelect = useCallback((mode: string) => {
+    setAlignMenuOpen(false)
+    if (disabled) return
+    const positions = alignSelectionPositions(selectedNodes, projectedGraph.nodes, mode as NodeAlignMode)
+    if (positions.length > 0) void edit({ op: 'move', positions })
+    focusPane()
+  }, [disabled, edit, focusPane, projectedGraph, selectedNodes])
 
   const history = useCallback((operation: 'undo' | 'redo') => {
     focusPane()
@@ -2120,8 +2120,11 @@ export function Surface({
   const syncStatus = offline ? 'disconnected' : failed ? 'unsaved' : saving || pendingWrites > 0 || !ready ? 'syncing' : 'synced'
   const focused = focus && selectedNodes.length === 1 && selectedNodes[0]?.id === focus.nodeId ? selectedNodes[0] : undefined
   const mapBounds = mapOpen && overview ? getNodesBounds(visibleProjectedNodes) : undefined
+  function hasOpenModal() {
+    return document.querySelector('dialog[open], [aria-modal="true"]') !== null
+  }
   function ownsShortcut(target: EventTarget | null) {
-    return target instanceof Element && area.current?.contains(target) &&
+    return target instanceof Element && area.current?.contains(target) && !hasOpenModal() &&
       !target.closest('input, textarea, select, button, [contenteditable], [role="textbox"], [role="dialog"], [data-canvas-dock], .react-flow__handle, .react-flow__panel')
   }
   return <div className={css.surface} data-canvas-surface="true" ref={area} tabIndex={-1} {...mediaImport.handlers}
@@ -2172,7 +2175,7 @@ export function Surface({
         return
       }
       if (saving) return
-      if (key === 'escape' && historyOpen && !contextMenu && !addMenu) {
+      if (key === 'escape' && historyOpen && !contextMenu && !addMenu && !hasOpenModal()) {
         event.preventDefault()
         closeHistory()
         return

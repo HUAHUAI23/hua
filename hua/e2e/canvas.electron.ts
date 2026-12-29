@@ -1915,3 +1915,127 @@ test('已有分区显示为普通分组，可以重命名、运行、复制、�
     }
   }, { asyncProviders: {} })
 })
+
+test('文本节点支持画布内编辑与撤销，提示词支持插入资产与展开编辑，多选支持对齐，上传单击选中双击全屏', async () => {
+  await withApp(async ({ openCanvas, page, resizeWindow }) => {
+    await resizeWindow(1440, 900)
+    await openCanvas()
+    const pane = page.locator('.react-flow__pane')
+    await expect(pane).toBeVisible()
+    await expect(page.locator('.react-flow__attribution')).toHaveCount(0)
+    const box = (await pane.boundingBox())!
+
+    // Upload an image, verify single-click on image selects node and double-click opens viewer, then save as story asset.
+    await page.mouse.click(box.x + box.width * 0.72, box.y + box.height * 0.28, { button: 'right' })
+    const addMenu = page.locator('[data-canvas-add-menu]')
+    const chooser = page.waitForEvent('filechooser')
+    await addMenu.locator('[data-node-kind="local_upload"]').click()
+    await (await chooser).setFiles({
+      name: 'alley.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(MOCK_PNG_BASE64.scene, 'base64'),
+    })
+    const uploadNode = page.locator('.react-flow__node-local_upload')
+    await expect(uploadNode).toBeVisible()
+    await page.mouse.click(box.x + 24, box.y + box.height * 0.82)
+    await expect(page.locator('.react-flow__node.selected')).toHaveCount(0)
+    await uploadNode.locator('img').click()
+    await expect(uploadNode).toHaveClass(/\bselected\b/)
+    await expect(page.getByTestId('hua-media-viewer')).toHaveCount(0)
+    await uploadNode.locator('img').dblclick()
+    const viewer = page.getByTestId('hua-media-viewer')
+    await expect(viewer).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(viewer).toBeHidden()
+
+    await uploadNode.click({ button: 'right' })
+    await expect(page.locator('[data-canvas-node-menu]')).toBeVisible()
+    // Dismissing node menu with Escape restores canvas shortcut focus immediately.
+    await page.keyboard.press('Escape')
+    await expect(page.locator('[data-canvas-node-menu]')).toHaveCount(0)
+    await page.keyboard.press('ControlOrMeta+a')
+    await expect(uploadNode).toHaveClass(/\bselected\b/)
+
+    await uploadNode.click({ button: 'right' })
+    await page.locator('[data-action="save-asset"]').click()
+    const assetDialog = await fillSceneAssetDialog(page, '雨巷街景')
+    await assetDialog.locator('[type="submit"]').click()
+    await expect(assetDialog).toHaveCount(0)
+
+    // Create a text node and edit its body inline, then verify undo/redo.
+    await page.mouse.click(box.x + 24, box.y + box.height * 0.82)
+    await page.mouse.dblclick(box.x + box.width * 0.72, box.y + box.height * 0.64)
+    await addMenu.locator('[data-node-kind="text"]').click()
+    const textInput = page.locator('.react-flow__node-text textarea')
+    await expect(textInput).toBeVisible()
+    await textInput.fill('路灯暖光与积水倒影')
+    await expect(page.locator('[data-sync="synced"]')).toHaveCount(1)
+    await page.mouse.click(box.x + 24, box.y + box.height * 0.82)
+    await expect(textInput).toHaveValue('路灯暖光与积水倒影')
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect(textInput).toHaveValue('')
+    await page.keyboard.press('ControlOrMeta+Shift+z')
+    await expect(textInput).toHaveValue('路灯暖光与积水倒影')
+
+    // Create an image generation node, insert @雨巷街景 via prompt action, expand prompt dialog, and run.
+    await page.mouse.dblclick(box.x + box.width * 0.28, box.y + box.height * 0.42)
+    await addMenu.locator('[data-node-kind="image_generation"]').click()
+    const imgNode = page.locator('.react-flow__node-image_generation')
+    const composer = page.getByTestId('generation-composer')
+    const promptArea = composer.locator('textarea').first()
+    await promptArea.fill('黄昏霓虹灯')
+    await composer.locator('[data-action="insert-asset-ref"]').click()
+    await page.getByRole('menuitem', { name: /@雨巷街景/ }).click()
+    await expect(promptArea).toHaveValue(/黄昏霓虹灯 @雨巷街景/)
+
+    await composer.locator('[data-action="expand-prompt"]').click()
+    const promptDialog = page.getByRole('dialog')
+    await promptDialog.locator('textarea').fill('@雨巷街景 电影感冷暖对比定场镜头')
+    await promptDialog.getByRole('button', { name: /^(Close|关闭)$/ }).last().click()
+    await expect(promptArea).toHaveValue('@雨巷街景 电影感冷暖对比定场镜头')
+
+    await page.getByTestId('node-run-button').click()
+    await expect(imgNode.locator('img').first()).toBeVisible()
+    await imgNode.locator('img').first().dblclick()
+    await expect(viewer).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(viewer).toBeHidden()
+
+    // Open task history and ensure its bottom clears the viewport controls.
+    await imgNode.click()
+    await page.locator('[data-node-toolbar]').getByRole('button').first().click()
+    const history = page.locator('[data-node-history]')
+    await expect(history).toBeVisible()
+    const historyBox = (await history.boundingBox())!
+    const controlsBox = (await page.getByRole('button', { name: /shortcuts|快捷键/i }).boundingBox())!
+    expect(historyBox.y + historyBox.height).toBeLessThanOrEqual(controlsBox.y)
+    await history.locator('header button').click()
+
+    // Select all 3 nodes and align their top edges in one undoable batch.
+    await page.getByRole('button', { name: /^(Fit view|适应视图)$/ }).click()
+    await page.waitForTimeout(300)
+    await page.keyboard.press('ControlOrMeta+a')
+    const alignBtn = page.locator('[data-canvas-selection-bar] [data-action="align-nodes"]')
+    await expect(alignBtn).toBeVisible()
+    const beforeTops = await page.locator('.react-flow__node').evaluateAll(els => els.map(el => Math.round(el.getBoundingClientRect().top)))
+    expect(new Set(beforeTops).size).toBeGreaterThan(1)
+    await alignBtn.click()
+    await page.getByRole('menuitem', { name: /^(Align top|顶对齐)$/ }).click()
+    await expect.poll(async () => {
+      const tops = await page.locator('.react-flow__node').evaluateAll(els => els.map(el => Math.round(el.getBoundingClientRect().top)))
+      return Math.max(...tops) - Math.min(...tops)
+    }).toBeLessThanOrEqual(2)
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect.poll(async () => {
+      const tops = await page.locator('.react-flow__node').evaluateAll(els => els.map(el => Math.round(el.getBoundingClientRect().top)))
+      return new Set(tops).size
+    }).toBeGreaterThan(1)
+
+    // Keyboard shortcuts dialog lists Select all, Copy, and Paste.
+    await page.getByRole('button', { name: /shortcuts|快捷键/i }).click()
+    const guide = page.locator('dialog[open]')
+    await expect(guide).toContainText(/Select all nodes|全选节点/)
+    await expect(guide).toContainText(/Paste nodes or media|粘贴节点或素材/)
+    await page.keyboard.press('Escape')
+  }, { asyncProviders: {}, mediaImport: true })
+})
