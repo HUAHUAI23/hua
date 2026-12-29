@@ -11,8 +11,12 @@ import { resolveKitModule } from '../src/locate.ts'
 
 vi.mock('../src/locate.ts', () => ({ resolveKitModule: vi.fn() }))
 
-it.skipIf(process.platform === 'win32').each([true, false])(
-  'reaps stalled helper groups and changes profiles before one retry (recovery=%s)', async (recover) => {
+it.skipIf(process.platform === 'win32').each([
+  { scenario: 'silent work', launches: 1, succeeds: true },
+  { scenario: 'recovery', launches: 2, succeeds: true },
+  { scenario: 'repeated stalls', launches: 2, succeeds: false },
+])(
+  'reaps groups and removes distinct profiles after $scenario', async ({ launches, succeeds }) => {
     const root = await mkdtemp(join(tmpdir(), 'office-stall-'))
     const ctx = new Context()
     try {
@@ -34,8 +38,14 @@ done
 cat >/dev/null
 log="$program/attempts"
 echo "$$ $HOME" >> "$log"
+if [ "${launches}" = 1 ]; then
+  "${process.execPath}" -e 'const end = Date.now() + 2600; while (Date.now() < end) {}' || exit 1
+  cp "$program/source.xlsx" "$out"
+  echo '{"ok":true}'
+  exit 0
+fi
 echo "attempt $(wc -l < "$log" | tr -d ' ')" >&2
-if [ "${recover}" = true ] && [ -f "$program/started" ]; then
+if [ "${succeeds}" = true ] && [ -f "$program/started" ]; then
   cp "$program/source.xlsx" "$out"
   echo '{"ok":true}'
   exit 0
@@ -57,17 +67,18 @@ wait
         source: { key: brandString<OfficeSourceKey>('test'), bytes: bytes.length, version: '1',
           async read() { return { bytes, version: '1' } } },
       })
-      if (recover) expect(await readFile((await result).path)).toEqual(bytes)
+      if (succeeds) expect(await readFile((await result).path)).toEqual(bytes)
       else {
         const error: unknown = await result.catch((cause: unknown) => cause)
         expect(error).toMatchObject({ code: 'timeout' })
         expect(error).toHaveProperty('cause.errors.length', 2)
         const report = inspect(error, { depth: 8 })
         for (const attempt of [1, 2]) expect(report).toContain(`attempt ${attempt}`)
+        expect(report).toMatch(/groupCpu=\d+:\S+->\d+:\d+/u)
         expect(report).toMatch(/alive=true closed=false elapsedMs=\d+/u)
       }
       const attempts = (await readFile(join(program, 'attempts'), 'utf8')).trim().split('\n')
-      expect(attempts).toHaveLength(2)
+      expect(attempts).toHaveLength(launches)
       const profiles = new Set<string>()
       for (const entry of attempts) {
         const pid = Number(entry.split(' ')[0])
@@ -76,7 +87,7 @@ wait
         await expect(access(profile)).rejects.toMatchObject({ code: 'ENOENT' })
         await vi.waitFor(() => { expect(() => process.kill(-pid, 0)).toThrow(/ESRCH/u) })
       }
-      expect(profiles.size).toBe(2)
+      expect(profiles.size).toBe(launches)
     } finally {
       await ctx.fiber.dispose()
       await rm(root, { recursive: true, force: true })
