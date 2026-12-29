@@ -573,7 +573,8 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       }
       if (!granted) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
 
-      const autoOrigin = quote.checkpoint === 'auto_if_ready' ? options.origin() : null
+      const initiator = options.origin()
+      const autoOrigin = quote.checkpoint === 'auto_if_ready' ? initiator : null
       const reservation = storage(() => database.transaction(db => {
         const work = script(db, step.scriptId)
         const prior = findRunByRequest(db, step.scriptId, requestId)
@@ -693,6 +694,8 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
           fromStates: ['queued'],
           state: nextState,
           chainRunId: chain.id,
+          ...(initiator.author === 'agent' && chain.status === 'running' && chain.jobId
+            && { pendingAgentSession: initiator.sessionId }),
           errorCode: nextErrorCode,
           now: Date.now(),
         })

@@ -2226,8 +2226,10 @@ test('展开正文和视频提示词，选字、复制、撤销并在重启后�
     await capture('text')
     await page.keyboard.press('Escape')
 
-    await add.click()
-    await page.locator('[data-node-kind="video_generation"]').click()
+    // 分开放置两张卡片，重启后无需依赖选中节点的层级。
+    const pane = (await page.locator('.react-flow__pane').boundingBox())!
+    await page.mouse.dblclick(pane.x + pane.width * 0.18, pane.y + pane.height * 0.32)
+    await page.getByRole('menuitem', { name: /生成视频/ }).click()
     const composer = page.getByTestId('generation-composer')
     await composer.locator('[data-action="expand-prompt"]').click()
     const prompt = '跟拍林晚收起伞，镜头移向映着路灯的石板路。'

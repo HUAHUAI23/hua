@@ -45,6 +45,7 @@ const runner = createPlaybookRunner({
     },
   },
   approved: () => true,
+  origin: () => ({ author: 'person' }),
 })
 
 const quote = runner.estimate(step)
