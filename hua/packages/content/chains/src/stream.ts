@@ -44,14 +44,19 @@ export type ChainModelBinding = ({
   readonly session: Session
   readonly source?: ChainCallUsage['source']
   readonly recordUsage: (usage: ChainCallUsage) => void
-  readonly preview?: (event: {
-    readonly runId: ChainRunId
-    readonly unit: number
-    readonly attempt: number
-    readonly delta: string
-    readonly text: string
-  }) => void
+  readonly preview?: (event: ChainPreviewEvent) => void
 }
+
+/** 单个工作项的模型调用过程，只在内存中转发。挑选写作模块的调用不通知，attempt 大于 1 表示正在修正。 */
+export type ChainPreviewEvent = {
+  readonly runId: ChainRunId
+  readonly unit: number
+  readonly attempt: number
+} & (
+  /** 请求已发出，或模型已正常结束、正文交给检查。 */
+  | { readonly kind: 'request' | 'received' }
+  | { readonly kind: 'text' | 'thinking'; readonly delta: string }
+)
 
 interface Response {
   readonly input: ChainInputSnapshot
@@ -180,20 +185,22 @@ export class ChainModelStream {
     this.#metrics.calls++
     this.#metrics.unknownCalls++
     let known: ReturnType<typeof counters> | undefined
-    let preview = ''
+    const { preview } = this.binding
+    const notify = (event: { kind: 'request' | 'received' } | { kind: 'text' | 'thinking'; delta: string }) => {
+      if (unit < quote.units.length) preview?.({ runId: this.runId, unit, attempt, ...event })
+    }
     let finished = false
     let outcome: ChainCallUsage['outcome'] = 'unknown'
     try {
       const stream = ctx.llm.stream({ ...request, signal })
       this.progress(this.usage, this.#attempt)
       signal.throwIfAborted()
+      notify({ kind: 'request' })
       for await (const chunk of stream) {
         signal.throwIfAborted()
         assembler.push(chunk)
-        if (chunk.type === 'text-delta' && unit < quote.units.length && this.binding.preview) {
-          preview += chunk.text
-          this.binding.preview({ runId: this.runId, unit, attempt, delta: chunk.text, text: preview })
-        }
+        if (chunk.type === 'text-delta') notify({ kind: 'text', delta: chunk.text })
+        else if (chunk.type === 'reasoning-delta') notify({ kind: 'thinking', delta: chunk.text })
         if (chunk.type === 'usage') {
           // 同一流的用量是截至当前的快照，后一次替代前一次。
           const next = counters(chunk.usage)
@@ -228,6 +235,7 @@ export class ChainModelStream {
       switch (assembler.finish.kind) {
         case 'stop':
           outcome = 'succeeded'
+          notify({ kind: 'received' })
           return assembler.blocks().map(block => block.type === 'text' ? block.text : '').join('')
         case 'aborted':
           outcome = 'cancelled'

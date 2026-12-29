@@ -47,7 +47,7 @@ async function host(custom?: chains.ChainExecutor, step?: chains.ChainIntents['s
   })
   const grant = { digest: quote.digest, ...quote.estimate }
   const approval = vi.fn<chains.ChainSpendPolicy['approval']>(() => grant)
-  const preview = vi.fn()
+  const preview = vi.fn<NonNullable<chains.ChainModelBinding['preview']>>()
   const recordUsage = vi.fn()
   const stream = vi.spyOn(ctx.llm, 'stream').mockImplementation(() => answer('终稿'))
   const execute: chains.ChainExecutor = async (_, job) => {
@@ -121,11 +121,18 @@ it('预览不可应用，初次和修复各计一次，最终正文只取已结�
   await received.promise
   expect(jobs.outcome(id)).toBeUndefined()
   expect(() => store.beginApplication(id, { kind: 'all' }, { author: 'person' })).toThrow('HUA_CHAIN_INVALID_INPUT')
-  expect(preview).toHaveBeenCalledExactlyOnceWith({ runId: id, unit: 0, attempt: 1, delta: '草稿', text: '草稿' })
+  const first = { runId: id, unit: 0, attempt: 1 }
+  expect(preview.mock.calls).toEqual([[{ ...first, kind: 'request' }], [{ ...first, kind: 'text', delta: '草稿' }]])
   gate.resolve(undefined)
   await done
-  expect(preview).toHaveBeenLastCalledWith({ runId: id, unit: 0, attempt: 2, delta: '览', text: '预览' })
-  expect(JSON.stringify(preview.mock.calls)).not.toContain('不展示')
+  expect(preview.mock.calls.slice(-5)).toEqual([
+    [{ ...first, attempt: 2, kind: 'request' }],
+    // 思考单独标记，不混入正文。
+    [{ ...first, attempt: 2, kind: 'thinking', delta: '不展示' }],
+    [{ ...first, attempt: 2, kind: 'text', delta: '预' }],
+    [{ ...first, attempt: 2, kind: 'text', delta: '览' }],
+    [{ ...first, attempt: 2, kind: 'received' }],
+  ])
   const logged = await chains.readChainInputSnapshots(session)
   expect(logged.map(item => [item.runId, item.attempt])).toEqual([[id, 1], [id, 2]])
   expect(JSON.stringify(logged[1]?.request.messages)).toMatch(/缺标题.*第一行请补标题/)
@@ -190,14 +197,14 @@ it('取消时保留已派发但用量未知的尝试，迟到的增量和结果�
     yield* answer('已过期')
   })
   const received = Promise.withResolvers<undefined>()
-  preview.mockImplementation(() => { received.resolve(undefined) })
+  preview.mockImplementation(({ kind }) => { if (kind === 'text') received.resolve(undefined) })
   const { id } = run()
   await received.promise
   jobs.cancel(id)
   pending.resolve(undefined)
   await written.promise
   expect(stream.mock.calls[0]?.[0].signal?.aborted).toBe(true)
-  expect(preview).toHaveBeenCalledOnce()
+  expect(preview.mock.calls.map(([event]) => event.kind)).toEqual(['request', 'text'])
   expect(recordUsage).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'cancelled' }))
   expect(jobs.outcome(id)).toMatchObject({
     status: 'cancelled', usage: { metrics: { calls: 1, unknownCalls: 1 } },
@@ -269,7 +276,8 @@ it.each(['裸 JSON', '带围栏的 JSON'])('路由返回 %s 时按白名单加�
   await done
   expect(jobs.outcome(id)).toMatchObject({ status: 'succeeded', usage: { metrics: { calls: 3 } } })
   expect(recordUsage).toHaveBeenCalledTimes(3)
-  expect(preview).toHaveBeenCalledTimes(4)
+  // 挑选写作模块的调用不通知。
+  expect(preview.mock.calls.filter(([event]) => event.kind === 'request')).toHaveLength(2)
   const logged = await chains.readChainInputSnapshots(session)
   expect(logged).toHaveLength(3)
   for (const [i, snapshot] of logged.entries()) {

@@ -79,6 +79,16 @@ export interface WritingRevision {
   readonly previousRequests: readonly string[]
 }
 
+/** 停下的写作已写好的开头。本次只写后续部分，结果由两段拼成。 */
+export interface WrittenOpening {
+  /** 止于最后一个完整行，保留换行。 */
+  readonly text: string
+  /** 停下时没写完的一行，由本次从行首重新写完。 */
+  readonly cutLine?: string
+  /** 写出这段开头时的要求。 */
+  readonly requests: readonly string[]
+}
+
 /** 各链所需的业务输入。审批、归属和作者由 Host 独立确定。 */
 export interface ChainIntents {
   readonly screenplay: {
@@ -98,6 +108,7 @@ export interface ChainIntents {
       /** 顺序与 continuity 一致。 */
       readonly references?: readonly WritingReference[]
       readonly current?: WritingRevision
+      readonly written?: WrittenOpening
     }
     readonly target: DocumentTarget
     readonly source?: DocumentSource

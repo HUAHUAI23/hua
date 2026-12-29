@@ -316,12 +316,13 @@ export function mountPlaybooksHost(ctx: Context): void {
         cancel: id => host.chains.cancel(id),
       },
       playbookChains: {
-        run(playbookRunId, request, _owner, stepModel) {
+        run(playbookRunId, request, _owner, stepModel, preview) {
           const { session, owner, toolCall } = resolveSessionBinding(request.scope)
           const initiator = resolveOrigin()
           return exitPlaybookRemoteContext(() => host.playbookChains.run(playbookRunId, request, {
             session,
             initiator,
+            preview,
             ...(stepModel && { stepModel }),
             ...(owner ? { owner } : {}),
             ...(toolCall ? { toolCall } : {}),

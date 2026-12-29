@@ -30,11 +30,11 @@ export {
   applyStyleBindPatch, type AppliedStylePatch, type StyleField, type StyleProfileFields,
 } from './chains/style/patch.ts'
 export { applyStoredCandidate, recoverStoredApplications, type ChainApplicationHost } from './apply.ts'
-export type { ChainModelBinding, ChainCallUsage, ChainModelStream } from './stream.ts'
+export type { ChainModelBinding, ChainPreviewEvent, ChainCallUsage, ChainModelStream } from './stream.ts'
 export * from './controller.ts'
 export { screenplayProtocols } from './writing/screenplay/prompt.ts'
 export {
-  MAX_SCREENPLAY_CHARS, screenplayBasisRefs, parseScreenplayOutput, executeScreenplayChain, screenplayChain,
+  MAX_SCREENPLAY_CHARS, screenplayBasisRefs, parseScreenplayOutput, splitWrittenText, executeScreenplayChain, screenplayChain,
 } from './writing/screenplay/chain.ts'
 export { assetsExtractChain, executeAssetsExtractChain } from './chains/assets-extract/chain.ts'
 export { assetsExtractProtocols } from './chains/assets-extract/prompt.ts'

@@ -229,6 +229,7 @@ export function resolveContext(input: ChainRequest, services: Readers) {
           if (intent.draft || (step.references && step.references.length !== continuity.length)) {
             throw new ChainError('HUA_CHAIN_INVALID_INPUT')
           }
+          const previousRequests = [...step.current?.previousRequests ?? [], ...step.written?.requests ?? []]
           // 规则按这些字段名引用数据，改名时同步修改 writing/screenplay/rules.ts。
           return {
             work: step.work,
@@ -239,8 +240,12 @@ export function resolveContext(input: ChainRequest, services: Readers) {
             ...(step.current && {
               currentText: step.current.text,
               ...(step.current.authorEdits.length && { authorEdits: step.current.authorEdits }),
-              ...(step.current.previousRequests.length && { previousRequests: step.current.previousRequests }),
             }),
+            ...(step.written && {
+              writtenText: step.written.text,
+              ...(step.written.cutLine && { unfinishedLine: step.written.cutLine }),
+            }),
+            ...(previousRequests.length && { previousRequests }),
             ...requests,
           }
         }

@@ -8,6 +8,7 @@ import type { CostEstimate } from '@hua/generation'
 import type { PlaybookRunId } from './contract.ts'
 import type { ChainRequest, ChainRunId } from './requests.ts'
 import type { ChainRun, DocumentReceipt } from './results.ts'
+import type { ChainPreviewEvent } from './stream.ts'
 
 /** 模型报价与审批后派发共用同一份输入。 */
 export interface ChainSpend {
@@ -39,6 +40,8 @@ export interface PlaybookChainBinding {
   readonly owner?: Agent
   readonly toolCall?: JobToolCall
   readonly stepModel?: { readonly provider: string; readonly model: string }
+  /** 接收正文、思考和检查进度，不得抛错或等待。 */
+  readonly preview?: (event: ChainPreviewEvent) => void
 }
 
 /** 仅供 Host 的 PLY provider 调用，不注册 Remote 方法。 */

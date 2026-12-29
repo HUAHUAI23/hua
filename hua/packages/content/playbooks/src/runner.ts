@@ -2,7 +2,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import {
-  ChainError, type ChainOutcome, type ChainRun, type Chains, type ChainSettledEvent, type DocumentReceipt, type PlaybookChains,
+  ChainError, splitWrittenText, type ChainOutcome, type ChainPreviewEvent, type ChainRun, type Chains, type ChainSettledEvent, type DocumentReceipt, type PlaybookChains, type WrittenOpening,
 } from '@hua/chains'
 import type { DocumentScope } from '@hua/documents'
 import type { TaskInitiator } from '@hua/contracts'
@@ -11,10 +11,11 @@ import { createPlaybookCatalogCore, type PlaybookCatalogOptions } from './catalo
 import type { PlaybookRunEvent, Playbooks } from './contract.ts'
 import { PlaybookError, type PlaybookErrorCode } from './errors.ts'
 import { sameBasis } from './history.ts'
+import { LiveWritings } from './live-writing.ts'
 import { locate } from './positions.ts'
 import { canonicalDigest, isActiveRunState, mapRunError, quoteStep, runIdempotencyKey, samePosition } from './step-request.ts'
 import {
-  adoptedRevisions, candidateVersions, findActiveRun, findRunById, findRunByRequest, insertQueuedRun, recoveryIds, toRunView, updateRunState,
+  adoptedRevisions, candidateVersions, findActiveRun, findRunById, findRunByRequest, insertQueuedRun, recoveryIds, savePartialText, toRunView, unfinishedRun, updateRunState,
   type RunRuntimeMeta, type StoredScriptRun,
 } from './stored-runs.ts'
 import type { Quote, QuoteId, RunId, RunState, RunView, Step, StepDefinition } from './types.ts'
@@ -30,7 +31,9 @@ export interface PlaybookRunnerOptions extends PlaybookCatalogOptions {
   }
   /** 绑定 PLY 运行的派发与唯一应用入口。 */
   readonly playbookChains: Pick<PlaybookChains, 'apply'> & {
-    run(...args: [...Parameters<PlaybookChains['run']>, model?: StepDefinition['model']]): ChainRun
+    run(...args: [
+      ...Parameters<PlaybookChains['run']>, model: StepDefinition['model'], preview: (event: ChainPreviewEvent) => void,
+    ]): ChainRun
   }
   /** 按方法快照解析实际路由，并将同一选择绑定到报价服务。 */
   readonly resolveRoute?: (scope: DocumentScope, model: StepDefinition['model']) => NonNullable<Quote['route']>
@@ -44,6 +47,10 @@ export interface PlaybookRunnerOptions extends PlaybookCatalogOptions {
   readonly recoverOnStart?: boolean
   /** 已提交运行状态变更后的观察器。 */
   readonly onRun?: (event: PlaybookRunEvent) => void
+}
+
+function isStopped(state: RunState): boolean {
+  return state === 'failed' || state === 'cancelled' || state === 'interrupted'
 }
 
 /** 持久化的目录、检查点与单步估价/启动服务接口。 */
@@ -60,9 +67,17 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
   const runMeta = new Map<RunId, RunRuntimeMeta>()
   const dispatching = new Set<RunId>()
   const applying = new Set<RunId>()
+  const live = new LiveWritings((id, text) => {
+    try {
+      storage(() => { database.transaction(db => { savePartialText(db, id, text) }) })
+    } catch (cause) {
+      options.logger?.warn('Playbook partial text save failed', { runId: id, code: mapRunError(cause).code })
+    }
+  })
 
   function runView(run: StoredScriptRun, meta = runMeta.get(run.id)): RunView {
-    const view = toRunView(run, meta)
+    const progress = live.progress(run)
+    const view = { ...toRunView(run, meta), ...(progress && { progress }) }
     // SQLite 保留写入未决标记。只有本次采纳尚未返回时才向调用方显示 applying。
     if (run.state === 'applying' && !applying.has(run.id)) {
       return { ...view, state: 'unknown', errorCode: 'HUA_PLY_OUTCOME_UNKNOWN' }
@@ -102,6 +117,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
   })
 
   function emitRun(stored: StoredScriptRun): void {
+    if (stored.state !== 'queued' && stored.state !== 'running') live.close(stored)
     const event: PlaybookRunEvent = {
       scriptId: stored.scriptId,
       runId: stored.id,
@@ -119,6 +135,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
   }
 
   function authorRequestHash(step: Step) {
+    if (step.continueFrom) return canonicalDigest([step.candidate ?? null, step.authorRequest ?? null, step.continueFrom])
     if (step.candidate) return canonicalDigest([step.candidate, step.authorRequest ?? null])
     return step.authorRequest === undefined ? null : canonicalDigest(step.authorRequest)
   }
@@ -132,16 +149,27 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     return true
   }
 
+  /** 接着写时保留的开头，以及写出它的各轮要求。 */
+  function readOpening(stopped: StoredScriptRun | undefined, step: Step): WrittenOpening {
+    if (!stopped || stopped.scriptId !== step.scriptId || !samePosition(stopped.position, step)
+      || !isStopped(stopped.state)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+    const opening = splitWrittenText(stopped.partialText ?? '')
+    if (!opening) throw new PlaybookError('HUA_PLY_MISSING_INPUT', { positions: [stopped.position] })
+    const request = stopped.authorRequest?.trim()
+    return { ...opening, requests: [...stopped.notes?.previousRequests ?? [], ...(request ? [request] : [])] }
+  }
+
   function prepareStep(step: Step) {
-    const work = storage(() => database.read(db => {
+    const { work, stopped } = storage(() => database.read(db => {
       const loaded = script(db, step.scriptId)
       loaded.adopted = adoptedRevisions(db, loaded.id)
-      return loaded
+      return { work: loaded, stopped: step.continueFrom && findRunById(db, step.continueFrom) }
     }))
+    const opening = step.continueFrom && readOpening(stopped, step)
     const route = options.resolveRoute?.(work.method.scope, locate(work.slots, step).definition.model)
-    if (route?.mode !== 'step') return quoteStep(work, step, options.chains, route)
+    if (route?.mode !== 'step') return quoteStep(work, step, options.chains, route, opening)
     const model = { provider: route.provider, model: route.model }
-    return quoteStep(work, step, { estimate: request => options.chains.estimate(request, undefined, model), outcome: id => options.chains.outcome(id) }, route)
+    return quoteStep(work, step, { estimate: request => options.chains.estimate(request, undefined, model), outcome: id => options.chains.outcome(id) }, route, opening)
   }
 
   function markState(
@@ -149,7 +177,9 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     patch: Parameters<typeof updateRunState>[2],
   ): StoredScriptRun {
     return storage(() => database.transaction(db => {
-      const result = updateRunState(db, id, patch)
+      const run = findRunById(db, id)
+      const partialText = patch.state === 'awaiting_checkpoint' ? null : run && live.text(run)
+      const result = updateRunState(db, id, { ...patch, ...(partialText !== undefined && { partialText }) })
       if (result.restoreRunId && ['failed', 'cancelled', 'interrupted'].includes(result.state)) {
         updateRunState(db, result.restoreRunId, {
           fromStates: ['rejected'], state: 'awaiting_checkpoint', archivedCandidate: false, now: patch.now,
@@ -453,8 +483,20 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     ...catalog,
     read(id, focus) {
       const view = catalog.read(id, focus)
-      const versions = storage(() => database.read(db => candidateVersions(db, id, view.focus)))
-      return versions.length ? { ...view, candidateVersions: versions } : view
+      const { versions, unfinished } = storage(() => database.read(db => ({
+        versions: candidateVersions(db, id, view.focus), unfinished: unfinishedRun(db, id, view.focus),
+      })))
+      return {
+        ...view,
+        ...(versions.length && { candidateVersions: versions }),
+        ...(unfinished && { unfinished: {
+          ...unfinished, continuable: isStopped(unfinished.state) && splitWrittenText(unfinished.text) !== undefined,
+        } }),
+      }
+    },
+    watchWriting(id, signal) {
+      storage(() => database.read(db => scriptMeta(db, id)))
+      return live.watch(id, signal)
     },
     reconcile: id => reconcile(id),
     cancel: id => reconcile(id, 'cancel'),
@@ -555,6 +597,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
 
       const { stored: queued, scope } = reservation
       rememberMeta(queued.id, { step: quote.step })
+      live.open(queued, request.intent.step?.written?.text ?? '')
       let chain: ChainRun
       dispatching.add(queued.id)
       try {
@@ -575,7 +618,8 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
           queued.id,
           { ...request, idempotencyKey: runIdempotencyKey(queued.id) },
           options.owner,
-          ...(quote.route?.mode === 'step' ? [{ provider: quote.route.provider, model: quote.route.model }] as const : []),
+          quote.route?.mode === 'step' ? { provider: quote.route.provider, model: quote.route.model } : undefined,
+          event => { live.push(queued, event) },
         )
       } catch (cause) {
         const error = mapRunError(cause)

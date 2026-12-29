@@ -116,7 +116,7 @@ it('按请求顺序只生成选中镜头，保留手改并按文档顺序回放�
   expect(host.services.generation.spec).toHaveBeenCalledTimes(2)
   expect(result.run.progress).toEqual({ completed: 2, total: 2 })
   expect(result.outcome?.usage.metrics.calls).toBe(3)
-  expect(host.preview.mock.calls.map(([event]) => [event.unit, event.attempt])).toEqual([[0, 1], [0, 2], [1, 1]])
+  expect(host.preview.mock.calls.filter(([event]) => event.kind === 'text').map(([event]) => [event.unit, event.attempt])).toEqual([[0, 1], [0, 2], [1, 1]])
   expect(host.insertPlan).not.toHaveBeenCalled()
   await host.close()
   const restored = await host.reopen()

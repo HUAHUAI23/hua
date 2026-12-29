@@ -5,7 +5,7 @@ import { ChainError } from '../../errors.ts'
 import { parseJsonValue } from '../../json-output.ts'
 import { chainUserMessage, type ChainInputSnapshot } from '../../replay.ts'
 import type { ChainRequest } from '../../requests.ts'
-import { notesRule, writingRules } from './rules.ts'
+import { continuationRule, notesRule, writingRules } from './rules.ts'
 
 /** @param input - 当前链的请求。
  * @param registered - 普通链使用的协议。
@@ -18,9 +18,9 @@ export function writingProtocols(input: ChainRequest, registered: PromptProtocol
       ? { ...registered, system: [registered.system, notesRule[input.locale]].join('\n') }
       : registered
   }
-  const { title, isLast = false } = input.intent.step
+  const { title, isLast = false, written } = input.intent.step
   const { system, output, language, constraint } = writingRules(input.locale, { title, isLast })
-  return { system, output: [output, language, constraint].join('\n\n') }
+  return { system, output: [output, language, constraint, ...(written ? [continuationRule[input.locale]] : [])].join('\n\n') }
 }
 
 const answer = z.object({ decisions: z.array(z.object({ key: z.string(), activate: z.boolean() })) })

@@ -1,7 +1,7 @@
 /** 作品按 DOC 当前版本推导进度，保留每个位置的历次采纳依据。 */
 import { excerpt } from './excerpt.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { ChainRequest } from '@hua/chains'
+import type { ChainRequest, WrittenOpening } from '@hua/chains'
 import { DocumentError, type BasisRef, type Documents, type DocumentScope } from '@hua/documents'
 import { uuidv7 } from '@hua/ids'
 import { type BasisCache, inspectHistory, sameBasis } from './history.ts'
@@ -525,7 +525,7 @@ export class ScriptState {
    * @param candidate - 修改时使用待审稿，重写时传 null 跳过已采纳稿。
    * @returns 单步链意图与工作台独立保留的追溯信息。
    */
-  prepare(slot: Slot, authorRequest?: string, candidate?: Revision | null) {
+  prepare(slot: Slot, authorRequest?: string, candidate?: Revision | null, opening?: WrittenOpening) {
     const status = this.inspect()
     if (status.blocked.has(slot)) throw new PlaybookError('HUA_PLY_MISSING_INPUT', { positions: [slot.position] })
     const materials = this.materials(slot, status)
@@ -551,7 +551,7 @@ export class ScriptState {
       instruction: definition.instruction,
       ...(this.creativeNotes && { creativeNotes: this.creativeNotes }),
       ...(authorRequest !== undefined && { authorRequest }),
-      ...((this.method.formatVersion === 2 || current) && {
+      ...((this.method.formatVersion === 2 || current || opening) && {
         step: {
           ...guidance, episode: position.episode,
           work: {
@@ -560,6 +560,9 @@ export class ScriptState {
           },
           references: references.map(ref => this.reference(ref)),
           ...(current && { current }),
+          ...(opening && { written: {
+            ...opening, requests: opening.requests.filter(item => !current?.previousRequests.includes(item)),
+          } }),
         },
       }),
       target: saved

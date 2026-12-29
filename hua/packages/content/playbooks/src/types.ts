@@ -55,6 +55,8 @@ export type Step = Edit & Position & {
   readonly authorRequest?: string
   /** 替换指定待审稿。带要求时按原稿修改，不带要求时从头写。 */
   readonly candidate?: { readonly runId: RunId; readonly text?: string }
+  /** 保留这次停下的写作已写出的正文，从断点按本轮要求接着写。 */
+  readonly continueFrom?: RunId
 }
 
 /** 步骤只读取显式选择的材料，逐集依赖取同集的已采纳稿。 */
@@ -269,6 +271,48 @@ export interface Quote {
 export type RunState = 'queued' | 'running' | 'awaiting_checkpoint' | 'applying' | 'adopted' | 'rejected'
   | 'failed' | 'cancelled' | 'interrupted' | 'unknown'
 
+/** 写作此刻在做什么。waiting 为请求已发出、尚无输出，repairing 为按检查结果修正。 */
+export type WritingPhase = 'reading' | 'waiting' | 'thinking' | 'writing' | 'checking' | 'repairing'
+
+/** 正在写的运行的即时进度，不落库。 */
+export interface RunProgress {
+  readonly phase: WritingPhase
+  readonly characters: number
+}
+
+/** 保留前 offset 个字符，其后换为 append。 */
+export interface TextPatch {
+  readonly offset: number
+  readonly append: string
+}
+
+/** 写作过程的一帧。时长由 Host 计算，客户端时钟不准时仍正确。 */
+export type WritingFrame =
+  /** 当前没有在写，结果以作品视图为准。 */
+  | { readonly kind: 'idle' }
+  | {
+    readonly kind: 'writing'
+    readonly runId: RunId
+    readonly position: Position
+    readonly phase: WritingPhase
+    readonly elapsedMs: number
+    /** 距上次收到模型输出的时长。 */
+    readonly idleMs: number
+    /** 仅在一次运行的首帧提供。 */
+    readonly materials?: readonly Material[]
+    readonly text: TextPatch
+    readonly thinking: TextPatch
+  }
+
+/** 停止、失败或未通过检查时已写出的正文，不是候选稿。 */
+export interface UnfinishedWriting {
+  readonly runId: RunId
+  readonly state: Extract<RunState, 'failed' | 'cancelled' | 'interrupted' | 'unknown'>
+  readonly text: string
+  /** 可以保留这段正文接着写。 */
+  readonly continuable: boolean
+}
+
 /** 候选正文由有权访问的调用方从 CHN 查询。 */
 export interface RunView {
   readonly id: RunId
@@ -282,6 +326,8 @@ export interface RunView {
   readonly usage?: CostEstimate
   readonly errorCode?: PlaybookErrorCode
   readonly chainErrorCode?: ChainErrorCode
+  /** 仅在写作期间提供。 */
+  readonly progress?: RunProgress
 }
 
 /** 采纳关联本机回执，备份恢复后可无 runId。手改只确认已存在的 DOC 版本。 */
@@ -400,6 +446,8 @@ export interface ScriptView extends ScriptSummary {
   /** 当前位置被替换的候选，按生成时间倒序。正文由对应的链保留。 */
   readonly candidateVersions?: readonly { readonly runId: RunId; readonly chainRunId: ChainRun['id']; readonly revision: number }[]
   readonly activeRun: RunView | null
+  /** 当前位置最近一次写作没有完成时保留的正文。 */
+  readonly unfinished?: UnfinishedWriting
   readonly waiting: readonly Position[]
   readonly changes: readonly BasisChange[]
   readonly actions: readonly PlaybookAction[]

@@ -59,6 +59,7 @@ const rowSchema = z.strictObject({
   author_request: z.string().nullable(),
   candidate_json: z.string().nullable(),
   archived_candidate: z.literal([0, 1]),
+  partial_text: z.string().nullable(),
   auto_origin_json: z.string().nullable(),
   expected_revision: z.int().positive(),
   position_json: z.string(),
@@ -71,6 +72,11 @@ const rowSchema = z.strictObject({
   error_code: errorCodeSchema.nullable(),
 })
 
+const unfinishedSchema = z.object({
+  id: runIdSchema, updated_at: z.int(), partial_text: z.string().min(1),
+  state: z.enum(['failed', 'cancelled', 'interrupted', 'unknown']),
+})
+
 /** 本机 script_runs 表中已解码的单步运行记录。 */
 export interface StoredScriptRun {
   readonly id: RunId
@@ -81,6 +87,8 @@ export interface StoredScriptRun {
   readonly restoreRunId: RunId | null
   readonly notes: CandidateNotes | undefined
   readonly archivedCandidate: boolean
+  /** 没有写完时已写出的正文。 */
+  readonly partialText: string | null
   readonly authorRequestHash: string | null
   readonly autoOrigin: TaskInitiator | null
   readonly expectedRevision: number
@@ -122,6 +130,7 @@ export function parseStoredRun(raw: SqliteRow): StoredScriptRun {
     authorRequest: row.author_request,
     ...parseCandidate(row.candidate_json),
     archivedCandidate: row.archived_candidate === 1,
+    partialText: row.partial_text,
     authorRequestHash: row.author_request_hash,
     autoOrigin: row.auto_origin_json === null ? null : TaskInitiatorSchema.parse(JSON.parse(row.auto_origin_json)),
     expectedRevision: row.expected_revision,
@@ -267,6 +276,7 @@ export function insertQueuedRun(
 /** 更新 `script_runs` 状态及可选回执字段时的参数。 */
 export interface RunStatePatch {
   readonly archivedCandidate?: boolean
+  readonly partialText?: string | null
   readonly fromStates?: readonly RunState[]
   readonly state: RunState
   readonly chainRunId?: ChainRunId | null
@@ -288,6 +298,10 @@ export function updateRunState(db: SqliteSession, id: RunId, patch: RunStatePatc
   if (patch.archivedCandidate !== undefined) {
     sets.push('archived_candidate=?')
     params.push(Number(patch.archivedCandidate))
+  }
+  if (patch.partialText !== undefined) {
+    sets.push('partial_text=?')
+    params.push(patch.partialText)
   }
   if (patch.chainRunId !== undefined) {
     sets.push('chain_run_id=?')
@@ -313,6 +327,37 @@ export function updateRunState(db: SqliteSession, id: RunId, patch: RunStatePatc
   const updated = findRunById(db, id)
   if (!updated) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
   return updated
+}
+
+/**
+ * 写作期间合并保存已写正文，运行已结束时不写入。
+ * @param db - 当前写事务。
+ * @param id - 运行标识。
+ * @param text - 截至此刻的全文。
+ */
+export function savePartialText(db: SqliteSession, id: RunId, text: string): void {
+  db.run("UPDATE script_runs SET partial_text=? WHERE id=? AND state IN ('queued','running')", [text, id])
+}
+
+/**
+ * @param db - 当前读事务。
+ * @param scriptId - 已授权的作品。
+ * @param position - 当前步骤与集号。
+ * @returns 该位置最近一次写作停下时保留的运行。之后又写好或采用了稿件时为 undefined。
+ */
+export function unfinishedRun(db: SqliteSession, scriptId: ScriptId, position: Position) {
+  const row = db.get(`SELECT id, state, partial_text, updated_at FROM script_runs
+    WHERE script_id=? AND json_extract(position_json,'$.stageId')=?
+    AND json_extract(position_json,'$.stepId')=? AND json_extract(position_json,'$.episode') IS ?
+    ORDER BY created_at DESC, id DESC LIMIT 1`, [scriptId, position.stageId, position.stepId, position.episode])
+  const found = unfinishedSchema.safeParse(row)
+  if (!found.success) return undefined
+  const { id: runId, state, partial_text: text, updated_at } = found.data
+  // 改写停下后会恢复原候选稿，采用它即不再需要未完成的改写。
+  const adopted = db.get(`SELECT 1 FROM script_runs WHERE script_id=? AND state='adopted' AND updated_at>=?
+    AND json_extract(position_json,'$.stageId')=? AND json_extract(position_json,'$.stepId')=?
+    AND json_extract(position_json,'$.episode') IS ?`, [scriptId, updated_at, position.stageId, position.stepId, position.episode])
+  return adopted ? undefined : { runId, state, text }
 }
 
 /** @param db - 当前读事务。
