@@ -1894,6 +1894,9 @@ importers:
       '@hua/gen-tasks':
         specifier: workspace:~
         version: link:../../generation/gen-tasks
+      '@hua/playbooks':
+        specifier: workspace:~
+        version: link:../../content/playbooks
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
@@ -4876,9 +4879,15 @@ importers:
       '@deepseek-ai/dsh-client-connection':
         specifier: workspace:^
         version: link:../../../../packages/client/connection
+      '@deepseek-ai/dsh-jobs-local':
+        specifier: workspace:^
+        version: link:../../../../packages/jobs/jobs-local
       '@deepseek-ai/dsh-llm':
         specifier: workspace:~
         version: link:../../../../packages/llm/llm
+      '@deepseek-ai/dsh-tool-jobs':
+        specifier: workspace:^
+        version: link:../../../../packages/jobs/tool-jobs
       '@deepseek-ai/dsh-typert-registry':
         specifier: workspace:^
         version: link:../../../../packages/typert/registry

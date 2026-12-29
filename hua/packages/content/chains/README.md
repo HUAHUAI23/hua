@@ -103,6 +103,8 @@ Host 提供 `canvas` 和 `chains` 后，插件挂载 `chains` 命名空间。仅
 
 ## screenplay 链
 
+工作台报价和派发时核对会话主画布、工具选中的画布或会话工作目录所属的工作区。链记录在 `basis.canvasId` 保存非主画布，在仅靠工作目录匹配时记录 `writingByCwd`。读取、后台结算、采纳和重启核对均复查派发时的目标和作用域，不随对话切换画布。主画布解绑、选中画布删除或原工作区不可用时停止对应核对。
+
 `screenplayChain`（位于 `src/writing/screenplay/`，内置协议见 `screenplayProtocols`）从创作意图与可选原文、上一稿、承接稿生成纯 Markdown 剧本候选，可经 `ChainRegistry` 与 `@hua/prompt-packs` 的 `writing.screenplay` 模块完成三层提示词组装。
 
 续写时 `writtenText` 含停下时的全部正文，包括最后一行。模型只交付后续文字。预览和候选共用 `joinWrittenText`，仅当回复开头逐字包含整段原文时去重。

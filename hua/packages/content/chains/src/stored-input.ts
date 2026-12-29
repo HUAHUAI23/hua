@@ -27,6 +27,8 @@ export interface ChainInput {
     readonly contextHash: string
     /** 项目作用域不含画布 ID，工具运行另存当时的操作画布。 */
     readonly canvasId?: CanvasId
+    /** 派发时仅凭会话工作目录核验的工作区，项目 ID 已在 request.scope 中。 */
+    readonly writingByCwd?: true
     readonly canvasFingerprint?: string
     readonly draft?: true
     readonly extraction?: ExtractionBasis
@@ -133,6 +135,7 @@ const inputSchema = z.strictObject({
   }),
   basis: z.strictObject({
     canvasId: CanvasIdSchema.optional(),
+    writingByCwd: z.literal(true).optional(),
     contextHash: digest, canvasFingerprint: z.string().optional(), draft: z.literal(true).optional(),
     extraction: z.strictObject({ sourceHash: digest, fingerprints: z.record(uuid, digest) }).optional(),
   }).optional(),

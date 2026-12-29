@@ -7,6 +7,7 @@ import { createUserMessage, type MessageSource } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import Schema from '@deepseek-ai/schemastery'
 import type { TaskNotice as Notice } from '@hua/gen-tasks'
+import { restoreWriting } from './writing.ts'
 
 type DeliveredNotice = Notice & { readonly result?: Readonly<Record<string, string>> }
 
@@ -89,6 +90,7 @@ function describe(ctx: Context, agentCtx: Context, session: SessionId, notice: N
  * @param config - 经校验的投递配置。
  */
 export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
+  restoreWriting(ctx, config.liveOnly)
   const receipts = ctx.genTasks.deliveryReceipts(config.leaseMs)
   let stopped = false
   let timer: ReturnType<typeof setTimeout> | undefined

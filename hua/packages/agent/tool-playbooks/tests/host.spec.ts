@@ -73,7 +73,7 @@ async function createRealToolHost(sessionBudgetCny: number | 'unlimited' = 0.45)
     spec.run({ id, append() {}, updateProgress() {} })
     return id
   })
-  ctx.provide('jobs', { start: startJob })
+  ctx.provide('jobs', { start: startJob, events: { subscribe: vi.fn() } })
 
   await mountAgentLoopTestHarness(ctx)
   ctx.on('session/flush', () => {})

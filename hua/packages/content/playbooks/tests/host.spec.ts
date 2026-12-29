@@ -8,17 +8,20 @@ import TypertGateway from '@deepseek-ai/dsh-api-gateway'
 import RemoteAccess from '@deepseek-ai/dsh-api-remote-access'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { Peer } from '@deepseek-ai/dsh-client-connection'
+import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import * as ToolJobs from '@deepseek-ai/dsh-tool-jobs'
 import type { PeerScope, Principal } from '@deepseek-ai/dsh-typert-protocol'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import Approval from '@deepseek-ai/dsh-user-approval'
 import * as kit from '@hua/agent-kit'
-import type { CanvasMeta, CanvasService } from '@hua/canvas'
+import type { CanvasMeta, CanvasService, CanvasWorkspace } from '@hua/canvas'
 import * as chains from '@hua/chains'
 import type { ModelKey } from '@hua/contracts'
 import { Config, HuaDatabase } from '@hua/db'
 import * as documents from '@hua/documents'
-import { newCanvasId, uuidv7, type CanvasId, type ProjectId } from '@hua/ids'
+import { newCanvasId, newProjectId, uuidv7, type CanvasId, type ProjectId } from '@hua/ids'
 import * as playbooks from '@hua/playbooks'
 import {
   type MethodDefinition,
@@ -37,6 +40,8 @@ import { createFakeStoryAssets } from '@hua/story-assets'
 import { createFakeStyleProfiles } from '@hua/style-profiles'
 import * as usage from '@hua/usage'
 import { expect, it, onTestFinished, vi } from 'vitest'
+import { MockAdapter, textResponse } from '../../../../../packages/core/agent-loop/tests/mock-adapter.ts'
+import { restoreWriting } from '../../../agent/agent-wake/src/writing.ts'
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface PrincipalMap {
@@ -116,6 +121,7 @@ async function openHostInstance(state: {
   readonly home: string
   readonly dbPath: string
   readonly canvases: Map<CanvasId, CanvasMeta>
+  readonly workspaces: CanvasWorkspace[]
   readonly quotaSource: { current: 'byok' | 'cloud' }
   readonly llmReply: { current: string }
 }) {
@@ -137,7 +143,11 @@ async function openHostInstance(state: {
   await mountAgentLoopTestDependencies(ctx)
   provideWorkingDirectoryFixture(ctx, state.home)
   ctx.provide('huaDb', database)
-  ctx.provide('canvas', createCanvasStub(state.canvases))
+  ctx.provide('canvas', {
+    ...createCanvasStub(state.canvases),
+    workspaces: () => state.workspaces,
+    projectForSession: (_id: SessionId, cwd?: string) => state.workspaces.find(item => item.path === cwd)?.projectId,
+  })
   ctx.provide('connections', {
     sourceFor: () => state.quotaSource.current,
   })
@@ -153,22 +163,13 @@ async function openHostInstance(state: {
       pricing: { currency: 'CNY' },
     }),
   })
-  const startJob = vi.fn<Context['jobs']['start']>(spec => {
-    const id = brandString<ReturnType<Context['jobs']['start']>>(`job-${uuidv7()}`)
-    spec.run({ id, append() {}, updateProgress() {} })
-    return id
-  })
-  ctx.provide('jobs', { start: startJob })
-
   await mountAgentLoopTestHarness(ctx)
   ctx.on('session/flush', () => {})
-  const stream = vi.spyOn(ctx.llm, 'stream').mockImplementation(async function* () {
-    const text = state.llmReply.current
-    yield { type: 'text-delta', index: 0, text }
-    yield { type: 'block-end', index: 0, block: { type: 'text', text } }
-    yield { type: 'usage', usage: { inputTokens: 80, outputTokens: 40 } }
-    yield { type: 'finish', reason: { kind: 'stop' } }
-  })
+  const adapter = new MockAdapter(Array.from({ length: 6 }, () => textResponse(state.llmReply.current)))
+  ctx.llm.registerAdapter([ROUTE.provider], adapter)
+  const stream = vi.spyOn(adapter, 'stream')
+  await ctx.plugin(LocalJobRegistry)
+  await ctx.plugin(ToolJobs)
 
   await ctx.plugin(TypertRegistry)
   await ctx.plugin(RemoteAccess)
@@ -188,7 +189,7 @@ async function openHostInstance(state: {
 
   const openSession = async (id: string, model = ROUTE.model) => {
     const { agent } = await ctx.agents.create({
-      sessionId: SessionId(id),
+      sessionId: SessionId(id), meta: { cwd: state.home },
       agentOptions: { provider: ROUTE.provider, model },
     })
     return agent
@@ -198,7 +199,13 @@ async function openHostInstance(state: {
   const invoke = <T>(peer: PeerScope, method: string, args: Record<string, unknown> = {}) =>
     ctx.typertGateway.invoke({ namespace: 'playbooks', method, args, peer }) as Promise<T>
 
-  return { ctx, database, stream, startJob, openSession, makePeer, invoke, close }
+  async function waitForWriting(run: RunView, owner: SessionId) {
+    const id = run.jobId
+    if (!id) throw new Error('写作未派发')
+    await vi.waitFor(() => { expect(ctx.jobs.get(id, owner).status).toBe('completed') })
+  }
+
+  return { ctx, database, waitForWriting, adapter, stream, openSession, makePeer, invoke, close }
 }
 
 async function createPlaybooksHostFixture() {
@@ -210,12 +217,13 @@ async function createPlaybooksHostFixture() {
   const canvases = new Map<CanvasId, CanvasMeta>()
   const quotaSource: { current: 'byok' | 'cloud' } = { current: 'byok' }
   const llmReply = { current: '# 第一场 雨夜渡口\n\n阿海提灯走上栈桥。' }
-  const state = { home, dbPath, canvases, quotaSource, llmReply }
+  const workspaces: CanvasWorkspace[] = []
+  const state = { home, dbPath, canvases, quotaSource, llmReply, workspaces }
   const first = await openHostInstance(state)
   return { state, first, reopen: () => openHostInstance(state) }
 }
 
-async function openWritingStep(sessionBudget: number, model?: string) {
+async function openWritingStep(sessionBudget: number, model?: string, episodes = 1) {
   const { state, first } = await createPlaybooksHostFixture()
   await first.ctx.plugin(Approval)
   await first.ctx.plugin(kit)
@@ -248,7 +256,7 @@ async function openWritingStep(sessionBudget: number, model?: string) {
     },
   })
   const work = await first.invoke<ScriptView>(ownerA, 'update', {
-    edit: { scriptId: workDraft.id, expectedRevision: 1 }, change: { kind: 'setEpisodeCount', count: 1, confirmed: false },
+    edit: { scriptId: workDraft.id, expectedRevision: 1 }, change: { kind: 'setEpisodeCount', count: episodes, confirmed: false },
   })
   const step: Step = {
     scriptId: work.id,
@@ -258,6 +266,107 @@ async function openWritingStep(sessionBudget: number, model?: string) {
 
   return { state, first, agent, ownerA, scope, work, step }
 }
+
+it('工作台逐集写作与采纳只产生三次写稿请求，不向会话投递完成消息', async () => {
+  const { first, ownerA, agent, work } = await openWritingStep(1, undefined, 3)
+  let current = work
+  for (let episode = 1; episode <= 3; episode++) {
+    const step = { scriptId: current.id, expectedRevision: current.revision, ...current.focus }
+    const quote = await first.invoke<Quote>(ownerA, 'estimate', { step })
+    const run = await first.invoke<RunView>(ownerA, 'run', { step, quoteId: quote.id, requestId: uuidv7() })
+    await first.waitForWriting(run, agent.id)
+    await agent.whenIdle()
+    expect(first.adapter.requests).toHaveLength(episode)
+    current = await first.invoke<ScriptView>(ownerA, 'decide', {
+      edit: { scriptId: current.id, expectedRevision: current.revision }, runId: run.id, action: 'adopt',
+    })
+  }
+  expect(current.checkpoints).toHaveLength(3)
+  expect(agent.inbox.nextStep).toHaveLength(0)
+  expect(agent.inbox.nextTurn).toHaveLength(0)
+})
+
+it('助手发起的写作在稿件完成后只唤醒原会话一次，即使没有根工具调用标识', async () => {
+  const { first, agent, scope, step } = await openWritingStep(1)
+  const run = playbooks.runWithPlaybookToolInvocation({
+    author: { author: 'agent', sessionId: agent.id, callId: ToolCallId('write') },
+    owner: agent, scope, canvasId: scope.id, approved: () => true,
+  }, () => {
+    const quote = first.ctx.playbooks.estimate(step)
+    return first.ctx.playbooks.run(step, quote.id, brandString<RequestId>(uuidv7()))
+  })
+  await first.waitForWriting(run, agent.id)
+  await agent.whenIdle()
+  expect(playbooks.pendingWritingNotices(first.database)).toEqual([])
+  expect(first.adapter.requests).toHaveLength(2)
+  expect(first.adapter.requests[1]?.messages.some(message => message.source?.kind === 'tool-jobs')).toBe(true)
+})
+
+it.each(['automatic', 'open', 'create', 'cwd'] as const)('普通会话经 %s 写作，脱离工具调用后仍以原作用域自动采纳', async mode => {
+  const { state, first } = await createPlaybooksHostFixture()
+  const { ctx } = first
+  await ctx.plugin(kit)
+  const agent = await first.openSession('ordinary')
+  const call = {}
+  const projectId = newProjectId()
+  if (mode === 'cwd') {
+    state.workspaces.push({ projectId, path: state.home, title: '渡口', sessionIds: [] })
+  } else if (mode !== 'automatic') {
+    const canvas = ctx.canvas.create({ title: '渡口' })
+    ctx.canvasSelection.select(ctx.canvas, agent.session, canvas.id, mode)
+  }
+  const run = ctx.canvasSelection.run(call, () => {
+    const scope = mode === 'cwd' ? { kind: 'project', id: projectId } as const
+      : { kind: 'canvas', id: ctx.canvasSelection.target(ctx.canvas, agent.session, call) } as const
+    return playbooks.runWithPlaybookToolInvocation({
+      author: { author: 'agent', sessionId: agent.id, callId: ToolCallId('write') },
+      owner: agent, scope, ...(scope.kind === 'canvas' && { canvasId: scope.id }), approved: () => true,
+    }, () => {
+      const method = ctx.playbooks.publish(scope, {
+        ...METHOD_DEF, formatVersion: 2, stages: [{ id: stageId, title: '初稿', steps: [{
+          id: stepId, title: '剧本', instruction: '写全剧', scope: 'series', checkpoint: 'auto_if_ready', context: [{ kind: 'source' }],
+        }] }],
+      })
+      const doc = ctx.documents.create(scope, { kind: 'text', title: '原文', content: '雨夜', author: 'person' })
+      const work = ctx.playbooks.create(scope, { title: '渡口', methodId: method.id, source: { documentId: doc.id, version: 1 } })
+      const step = { scriptId: work.id, expectedRevision: work.revision, ...work.focus }
+      const quote = ctx.playbooks.estimate(step)
+      return ctx.playbooks.run(step, quote.id, brandString<RequestId>(uuidv7()))
+    })
+  })
+  vi.spyOn(ctx.canvasSelection, 'active').mockReturnValue(undefined)
+  await first.waitForWriting(run, agent.id)
+  await agent.whenIdle()
+  expect(ctx.playbooks.read(run.scriptId).checkpoints).toMatchObject([{ runId: run.id, kind: 'adopt' }])
+  expect(first.adapter.requests).toHaveLength(2)
+  state.workspaces.length = 0
+  state.canvases.clear()
+  expect(() => ctx.chains.get(run.chainRunId!)).toThrow()
+})
+
+it.each(['job-limit', 'throw', 'cancel'] as const)('派发同步结束（%s）不保留待补发会话', async mode => {
+  const { first, agent, scope, step } = await openWritingStep(1)
+  const { ctx } = first
+  if (mode === 'job-limit') {
+    vi.spyOn(ctx.jobs, 'start').mockImplementationOnce(() => { throw new Error('JOB_LIMIT_REACHED') })
+  } else if (mode === 'throw') {
+    vi.spyOn(ctx.playbookChains, 'run').mockImplementationOnce(() => { throw new chains.ChainError('HUA_CHAIN_FORBIDDEN') })
+  } else {
+    ctx.on('hua/chains/progress', event => { ctx.chains.cancel(event.runId) })
+  }
+  const dispatch = () => playbooks.runWithPlaybookToolInvocation({
+    author: { author: 'agent', sessionId: agent.id, callId: ToolCallId('write') },
+    owner: agent, scope, canvasId: scope.id, approved: () => true,
+  }, () => {
+    const quote = ctx.playbooks.estimate(step)
+    return ctx.playbooks.run(step, quote.id, brandString<RequestId>(uuidv7()))
+  })
+  if (mode === 'throw') expect(dispatch).toThrow()
+  else expect(dispatch().state).toBe(mode === 'cancel' ? 'cancelled' : 'interrupted')
+  expect(first.database.read(db => db.all('SELECT pending_agent_session FROM script_runs'))).toEqual([{ pending_agent_session: null }])
+  expect(playbooks.pendingWritingNotices(first.database)).toEqual([])
+  expect(first.adapter.requests).toHaveLength(0)
+})
 
 it.each(['writer', 'missing'])('按步骤模型 %s 报价并记账，缺失时跟随作品', async model => {
   const { first, ownerA, step, agent } = await openWritingStep(1, model)
@@ -318,7 +427,7 @@ it.each([false, true])('工作台有报价但会话预算为零时不派发写�
   await expect(first.invoke(ownerA, 'run', {
     step, quoteId: quote.id, requestId: brandString<RequestId>(uuidv7()),
   })).rejects.toMatchObject({ code: 'HUA_PLY_BUDGET_EXCEEDED' })
-  expect(first.startJob).not.toHaveBeenCalled()
+  expect(first.ctx.jobs.list(agent.id)).toHaveLength(0)
   expect(first.stream).not.toHaveBeenCalled()
 })
 
@@ -342,7 +451,8 @@ it('工作台按运行时的已用金额和在途预留核对绑定会话的剩�
     release()
   }
   const retry = await first.invoke<Quote>(ownerA, 'estimate', { step })
-  await first.invoke(ownerA, 'run', { step, quoteId: retry.id, requestId: brandString<RequestId>(uuidv7()) })
+  const retried = await first.invoke<RunView>(ownerA, 'run', { step, quoteId: retry.id, requestId: brandString<RequestId>(uuidv7()) })
+  await first.waitForWriting(retried, agent.id)
   await vi.waitFor(() => { expect(first.stream).toHaveBeenCalledOnce() })
 })
 
@@ -456,7 +566,7 @@ it('按认证 Peer、实时画布域和单次报价台账执行 Remote 估价、
     .toContain('阿海提灯走上栈桥')
 })
 
-it('冷启动在 CHN 完成运行与回执恢复后由单实例 runner 自动补齐中断与已提交检查点', async () => {
+it.each(['person', 'agent', 'open'])('冷启动核对 %s 发起的中断写作与已提交检查点，仅助手保留待投递记录', async author => {
   const { state, first, reopen } = await createPlaybooksHostFixture()
   const canvas = first.ctx.canvas.create({ title: '恢复画布' })
   const agent = await first.openSession('recover-session')
@@ -498,7 +608,19 @@ it('冷启动在 CHN 完成运行与回执恢复后由单实例 runner 自动补
   const stepA: Step = { scriptId: workA.id, expectedRevision: 2, ...workA.focus }
   const quoteA = await first.invoke<Quote>(peer, 'estimate', { step: stepA })
   const reqA = brandString<RequestId>(uuidv7())
-  const runA = await first.invoke<RunView>(peer, 'run', { step: stepA, quoteId: quoteA.id, requestId: reqA })
+  await first.ctx.plugin(kit)
+  const writer = author === 'open' ? await first.openSession('ordinary') : agent
+  const call = {}
+  if (author === 'open') {
+    first.ctx.canvasSelection.select(first.ctx.canvas, writer.session, canvas.id, 'open')
+    first.ctx.canvasSelection.target(first.ctx.canvas, writer.session, call)
+  }
+  const runA = author === 'person'
+    ? await first.invoke<RunView>(peer, 'run', { step: stepA, quoteId: quoteA.id, requestId: reqA })
+    : first.ctx.canvasSelection.run(call, () => playbooks.runWithPlaybookToolInvocation({
+      author: { author: 'agent', sessionId: writer.id, callId: ToolCallId('write') },
+      owner: writer, scope, canvasId: canvas.id, approved: () => true,
+    }, () => first.ctx.playbooks.run(stepA, quoteA.id, reqA)))
   await enteredStream.promise
 
   // 作品 B：候选已生成，采纳写完 DOC 与 chain_applications 证据后、标记 applied 与检查点前崩溃。
@@ -539,8 +661,11 @@ it('冷启动在 CHN 完成运行与回执恢复后由单实例 runner 自动补
   })
 
   // 备份崩溃瞬间的 SQLite 文件（此时 chain_runs 与 script_runs 仍处于 running / applying），再关闭旧实例并从崩溃快照冷启动。
+  expect(first.stream).toHaveBeenCalledTimes(2)
   const crashedSnapshot = first.database.backup()
   holdStream.resolve(undefined)
+  await first.waitForWriting(runA, writer.id)
+  await writer.whenIdle()
   await first.close()
   await rm(`${state.dbPath}-wal`, { force: true })
   await rm(`${state.dbPath}-shm`, { force: true })
@@ -563,5 +688,19 @@ it('冷启动在 CHN 完成运行与回执恢复后由单实例 runner 自动补
   expect(afterB.checkpoints).toHaveLength(1)
   expect(afterB.checkpoints[0]).toMatchObject({ runId: runB.id, kind: 'adopt', seq: 1, version: 1 })
   expect(restarted.ctx.documents.list(scope, { kind: 'script' })).toHaveLength(1)
+  expect(playbooks.pendingWritingNotices(restarted.database)).toEqual(author === 'person' ? [] : [{
+    id: runA.id, sessionId: writer.id, chainRunId: runA.chainRunId, state: 'interrupted',
+  }])
   expect(restarted.stream).not.toHaveBeenCalled()
-})
+  const restored = await restarted.openSession(writer.id)
+  restarted.ctx.provide('sessionController', { resolveAgent: () => ({ agent: restored }) })
+  await restarted.ctx.plugin({
+    name: 'writing-recovery',
+    inject: ['agents', 'sessionController', 'sessions'],
+    apply(ctx: Context) { restoreWriting(ctx, false) },
+  })
+  await vi.waitFor(() => { expect(playbooks.pendingWritingNotices(restarted.database)).toEqual([]) })
+  await restored.whenIdle()
+  expect(restarted.adapter.requests).toHaveLength(author === 'person' ? 0 : 1)
+  if (author !== 'person') expect(JSON.stringify(restarted.adapter.requests[0]?.messages)).toContain(runA.id)
+}, 15_000)
