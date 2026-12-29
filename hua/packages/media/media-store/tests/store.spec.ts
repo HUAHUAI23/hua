@@ -12,7 +12,15 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import { Config, MEDIA_MIGRATIONS } from '../src/index.ts'
 import { Store } from '../src/store.ts'
 import { Derivatives } from '../src/derive.ts'
-import { recover } from '../src/recovery.ts'
+import { OriginalChecks } from '../src/checks.ts'
+import { prepare, recover as scanMedia } from '../src/recovery.ts'
+
+async function recover(database: Store['database'], home: string, retention: number,
+  changed: ConstructorParameters<typeof OriginalChecks>[2], orphaned?: (sha256: string) => void) {
+  await prepare(home)
+  await scanMedia(database, home, Date.now() - retention, new OriginalChecks(database, home, changed),
+    Config({}).gcBatchSize, new AbortController().signal, orphaned)
+}
 
 const http = vi.hoisted(() => vi.fn())
 vi.mock('node:http', async importOriginal => ({ ...await importOriginal<typeof import('node:http')>(), request: http }))

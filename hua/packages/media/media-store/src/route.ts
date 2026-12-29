@@ -2,8 +2,11 @@ import { isLoopbackHost, type WebResourceRoute } from '@deepseek-ai/dsh-host-web
 import { MediaObjectIdSchema } from '@hua/contracts'
 import { VIDEO_REV } from '@hua/media-derive'
 import type { MediaDerive } from './derive.ts'
-import { MediaError, THUMB_REV, type ByteRange, type MediaStore, type MediaVariant } from './types.ts'
+import { MediaError, THUMB_REV, type ByteRange, type MediaVariant } from './types.ts'
 
+import type { Store } from './store.ts'
+
+type RouteStore = Pick<Store, 'checks' | 'get' | 'open'>
 const prefix = '/hua/media'
 /** Derivatives addressable through `v`, with the recipe revision that `rev` may pin. */
 const variants = new Map<string | null, { kind: Exclude<MediaVariant, 'original'>; rev: string; mime: string }>([
@@ -32,7 +35,7 @@ function matches(value: string | null, etag: string) {
 }
 
 /** The URL selects an immutable ID and a known recipe. No path component reaches the filesystem. */
-async function serve(request: Request, store: MediaStore, derivatives: MediaDerive) {
+async function serve(request: Request, store: RouteStore, derivatives: MediaDerive) {
   const url = new URL(request.url)
   if (!url.pathname.startsWith(prefix + '/')) return missing()
   const parsed = MediaObjectIdSchema.safeParse(url.pathname.slice(prefix.length + 1))
@@ -43,6 +46,7 @@ async function serve(request: Request, store: MediaStore, derivatives: MediaDeri
   const rev = query.get('rev')
   if (query.size && !variant) return missing()
   if (variant && ((rev !== null && rev !== variant.rev) || query.size !== (rev === null ? 1 : 2))) return missing()
+  await store.checks?.check(id)
   const object = store.get(id)
   if (!object) return missing()
   const etag = '"sha256-' + object.sha256 + (variant ? `-${variant.kind}-v${variant.rev}` : '') + '"'
@@ -83,7 +87,7 @@ async function serve(request: Request, store: MediaStore, derivatives: MediaDeri
 }
 
 /** Host admission checks trusted sources and credentials before dispatching GET or HEAD. */
-export function mediaRoute(host: string, store: MediaStore, derivatives: MediaDerive): WebResourceRoute {
+export function mediaRoute(host: string, store: RouteStore, derivatives: MediaDerive): WebResourceRoute {
   return {
     kind: 'prefix', path: prefix,
     auth: isLoopbackHost(host) ? 'required' : 'deny',
