@@ -54,21 +54,23 @@
 | 8. 对齐 | 无内置多选对齐按钮 | 原主干多选批量栏无对齐入口（仅 Agent 有 `canvas_move_nodes`）；**REL-2 已在多选批量栏新增「对齐所选节点」菜单**（左/水平居中/右、顶/垂直居中/底、横向/纵向均匀排开，分组连带子孙节点刚体平移，一次 `Ctrl/⌘+Z` 撤销） | **REL-2 已补齐** | [`compare-07`](../e2e/rel-2/compare-07-box-select-multi.png) |
 | 9. 分组 | 支持框选成组、解组、切换运行方式、运行整组、折叠，以及新建独立空组、手动拉伸组框、拖入已有分组、多选「加入分组」 | 支持框选成流程组/视觉组、解组、重命名、折叠/展开、运行本组、适应内容、切换运行方式；但暂不支持独立空组、外部节点拖入既有分组与多选「加入分组」 | 基础操作一致；跨包分组模型增强已单开「走查发现」[#1163](https://github.com/HUAHUAI23/hua/issues/1163) | [`compare-07`](../e2e/rel-2/compare-07-box-select-multi.png)、[`compare-08`](../e2e/rel-2/compare-08-group-toolbar.png) |
 | 10. 快捷键 | 平移、缩放、`Shift+F` 适应窗口、`Backspace/Delete` 删除、`Ctrl/⌘+Z` / `Shift+Z` 撤销重做、`?` 快捷键弹窗 | 除覆盖 mina 全部快捷键外，额外支持 `Ctrl/⌘+A` 全选、`Ctrl/⌘+C/V` 节点复制粘贴、`Ctrl/⌘+D` 创建副本、`Esc` 关闭弹窗/面板/取消选择、`Ctrl/⌘+Enter` 提交生成 | **REL-2 已补齐**快捷键弹窗说明，并修复模态弹窗打开时画布抢占快捷键的问题 | [`compare-12`](../e2e/rel-2/compare-12-shortcuts-minimap.png) |
-| 11. 提示词输入和引用 | 停靠面板输入提示词，输入 `@` 过滤资产引用，右下角提供「展开提示词编辑器」弹窗与 AI 改写小浮层；文本节点可直接在卡片内输入备注 | 停靠面板支持输入提示词与 `@资产名` 自动转稳定键；**REL-2 新增**提示词标题栏「插入资产」下拉菜单、「展开编辑提示词」大弹窗（含快捷 `@资产` 标签）及**文本节点画布卡片内直接编辑**；AI 协同统一走左侧对话栏（遵循 `ui-refresh.md` 单一助手入口，不另设局部 AI 浮层） | **REL-2 已补齐**插入资产菜单、展开编辑器与文本节点内联编辑 | [`compare-03`](../e2e/rel-2/compare-03-node-selected-toolbar.png)、[`compare-09`](../e2e/rel-2/compare-09-text-and-upload.png) |
-| 12. 模型与参数选择 | 底部模型选择器、画幅/分辨率/数量/时长基础项与高级参数弹层，首尾帧与参考素材模式切换 | 按输入槽动态过滤兼容模型，完整展示基础参数与高级参数弹层、首尾帧互换与图片用途改写菜单，切换模型自动调用 `reconcileModelParams` 保留兼容项，并显示实时报价与计费来源 | **已对齐且更完整** | [`compare-03`](../e2e/rel-2/compare-03-node-selected-toolbar.png)、[`compare-04`](../e2e/rel-2/compare-04-video-composer-params.png) |
-| 13. 版本切换 | 节点下方缩略图切换输出版本，右侧「任务历史」抽屉查看历次任务并可切换回跟随最新 | 节点下方缩略图条切换可见版本（保留正在编辑的提示词草稿），「任务历史」抽屉切换历史版本同步恢复对应提示词并支持「使用最新结果」解除固定；下游节点自动提示「素材已更新」 | **REL-2 已修复**任务历史抽屉底部遮挡视口控件的问题 | [`compare-05`](../e2e/rel-2/compare-05-history-versions.png) |
+| 11. 提示词输入和引用 | 停靠面板输入提示词，输入 `@` 过滤资产引用，右下角提供「展开提示词编辑器」弹窗与 AI 改写小浮层；文本节点可直接在卡片内输入备注 | 停靠面板支持输入提示词与 `@资产名` 自动转稳定键；**REL-2 新增**提示词标题栏「插入资产」下拉菜单、「展开编辑提示词」大弹窗（含快捷 `@资产` 标签）及**文本节点画布卡片内直接编辑**。主输入框、弹窗和文本节点显示外部新版本，选择前输入和插入资产只改本地草稿。AI 协同统一走左侧对话栏（遵循 `ui-refresh.md` 单一助手入口，不另设局部 AI 浮层） | **REL-2 已补齐**插入资产菜单、展开编辑器与文本节点内联编辑 | [`compare-03`](../e2e/rel-2/compare-03-node-selected-toolbar.png)、[`compare-09`](../e2e/rel-2/compare-09-text-and-upload.png) |
+| 12. 模型与参数选择 | 底部模型选择器、画幅/分辨率/数量/时长基础项与高级参数弹层，首尾帧与参考素材模式切换 | 按输入槽动态过滤兼容模型，完整展示基础参数与高级参数弹层、首尾帧互换与图片用途改写菜单，切换模型自动调用 `reconcileModelParams` 保留兼容项，并显示实时报价与计费来源 | **REL-2 已修复**基础参数横向截断，模型、参数和报价按可用宽度换行。见[英文小窗实测](../e2e/rel-2/README.md#小窗口复核) | [`compare-03`](../e2e/rel-2/compare-03-node-selected-toolbar.png)、[`compare-04`](../e2e/rel-2/compare-04-video-composer-params.png) |
+| 13. 版本切换 | 节点下方缩略图切换输出版本，右侧「任务历史」抽屉查看历次任务并可切换回跟随最新 | 节点下方缩略图条切换可见版本（保留正在编辑的提示词草稿），「任务历史」抽屉切换历史版本同步恢复对应提示词并支持「使用最新结果」解除固定；下游节点自动提示「素材已更新」 | **REL-2 已修复**抽屉遮挡视口控件与中文界面显示英文时间。截屏前确认两张预览均已解码 | [`compare-05`](../e2e/rel-2/compare-05-history-versions.png) |
 | 14. 运行与取消 | 支持单节点运行、整组运行与自此向下重跑；**运行中无取消按钮** | 支持单节点生成、重跑下游（含裁剪后计划预检与合计询价）、多选批量运行、整组运行；生成面板、视频卡片与流程组标题栏均提供**取消运行**按钮，且崩溃恢复后对结果未知任务阻止盲目重跑以免重复扣费 | **优于 mina** | [`compare-04`](../e2e/rel-2/compare-04-video-composer-params.png)、[`compare-08`](../e2e/rel-2/compare-08-group-toolbar.png) |
 | 15. 图片工具（裁切、标注、拼图） | 实测 `WC/` 与全屏查看器均**无**裁切、标注、拼图工具 | 当前主干画布与 `MediaViewer` 同样**无**裁切、标注、拼图工具（需导出外部处理再重传） | 涉及非破坏性派生媒体、查看器与 Agent 对等工具，已单开「走查发现」[#1162](https://github.com/HUAHUAI23/hua/issues/1162) | [`compare-09`](../e2e/rel-2/compare-09-text-and-upload.png)、[`compare-10`](../e2e/rel-2/compare-10-viewer-image.png) |
 | 16. 视频查看 | 点击视频节点中央播放键在卡片内挂载小窗 `<video controls>` 播放，点击顶部工具条「全屏」打开全屏播放器 | 点击视频节点中央播放键、双击上传视频或点击顶部工具条「全屏」均打开 `MediaViewer` 弹窗播放器（支持 HTTP Range 流式播放、进度条拖拽、时长展示、静音与音量滑杆、`Esc` 关闭） | **有意交互取舍**：统一在弹窗播放器观看，避免画布缩小后卡片内原生控件过小难点按 | [`compare-11`](../e2e/rel-2/compare-11-viewer-video.png) |
 
-### REL-2 本次直接修复项汇总（均在 `@hua/ui-canvas` 内闭环并补测试）
+### REL-2 本次直接修复项汇总
 
 1. **文本节点画布内直接编辑**：扩展 `UpdateCanvasNodeRequest` / `toNodePatch` / `updateNode` 支持 `text` 节点，`TextNodeCard` 在可编辑画布内渲染 `nodrag nopan nowheel` `<textarea>`，接入 `pendingEdits` 与按连接 `origin` 撤销/重做。
 2. **上传节点与生成图片节点的单击/双击手势统一**：已有媒体的 `UploadCard` 单击不再抢跳全屏查看器（恢复单击选中与直接拖拽节点），改为双击图片/视频打开全屏 `MediaViewer`；`ImageCard` 同步支持双击图片打开全屏 `MediaViewer`；空 `UploadCard` 支持单击直接调起文件选择。
 3. **提示词「插入资产」与「展开编辑」**：`GenerationComposer` 通过 `PromptAssetsContext` 注入当前工作区故事资产列表，在提示词标题栏提供「插入资产」菜单（在光标处或末尾插入 `@资产名` 并自动编码稳定引用键）与「展开编辑提示词」大弹窗。
 4. **多选节点对齐与均匀分布**：新增纯函数模块 `node-alignment.ts` 并在多选批量操作栏接入「对齐所选节点」菜单（左对齐、水平居中、右对齐、顶对齐、垂直居中、底对齐、横向均匀排开、纵向均匀排开），通过既有 `canvas.edit({ op: 'move', positions })` 批量提交，分组移动时子孙成员同步平移，单步可撤销。
 5. **快捷键弹窗补齐与焦点隔离修复**：`ViewportControls` 快捷键弹窗补齐 `Ctrl/⌘+A`、`Ctrl/⌘+C`、`Ctrl/⌘+V`、`Esc` 与「双击或右键空白处」；修复 `Esc` 关闭右键/新建菜单后未归还画布焦点的问题；修复全屏 `MediaViewer` 或 `<dialog open>` 等模态层打开时背景画布抢占 `Esc` 及编辑快捷键的问题。
-6. **任务历史抽屉避让与水印清理**：收紧 `NodeHistoryRail` 最大高度以避让右下角 `ViewportControls`；为 `<ReactFlow>` 启用 `proOptions={{ hideAttribution: true }}` 移除右下角 `React Flow` 外链水印。
+6. **任务历史抽屉避让与水印清理**：收紧 `NodeHistoryRail` 最大高度以避让右下角 `ViewportControls`；为 `<ReactFlow>` 启用 `proOptions={{ hideAttribution: true }}` 移除右下角 `React Flow` 外链水印。按界面语言格式化任务时间。
+7. **窄窗布局**：停靠面板按整个参数控件换行，侧栏英文入口用 `Automations`，管理页标题仍为 `Automation tasks`。
+8. **外部编辑冲突**：展开弹窗和文本节点保留草稿，用户选择前不回写。弹窗内可直接查看并选择新版本，插入资产与键盘输入共用写入判断。
 
 ### 跨包与架构项后续跟踪（已单开「走查发现」Issue，待 B0 排期）
 

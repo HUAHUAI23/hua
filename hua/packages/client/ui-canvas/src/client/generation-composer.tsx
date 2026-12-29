@@ -297,12 +297,13 @@ export function GenerationComposer(props: CanvasComposerProps) {
   const [focused, setFocused] = useState(false)
   const [paramConflict, setParamConflict] = useState(false)
   const [conflict, setConflict] = useState(false)
+  const editingPrompt = focused || promptDialogOpen || assetMenuOpen
   const changed = edit && edit.before !== data?.prompt && edit.stored !== data?.prompt
-  if (edit && (edit.id !== id || (edit.names !== names && !focused && !conflict))) {
+  if (edit && (edit.id !== id || (edit.names !== names && !editingPrompt && !conflict))) {
     setEdit(undefined)
     setConflict(false)
   } else if (changed && !conflict) {
-    if (focused) setConflict(true)
+    if (editingPrompt) setConflict(true)
     else setEdit(undefined)
   } else if (edit && !changed && edit.before !== data?.prompt) {
     setEdit({ ...edit, before: edit.stored })
@@ -338,6 +339,22 @@ export function GenerationComposer(props: CanvasComposerProps) {
   }, [estimate, id, readyToPrice, schemaValidationKey, data?.prompt])
 
   const currentPrompt = data ? (edit?.shown ?? names.display(data.prompt)) : ''
+  const changePrompt = useCallback((shown: string) => {
+    if (!data) return
+    setActionError(undefined)
+    const stored = names.encode(shown).text
+    if (conflict && edit) {
+      setEdit({ ...edit, stored, shown })
+      return
+    }
+    setEdit({ id, names, before: data.prompt, stored, shown })
+    onChangeNode?.({ ...data, prompt: stored })
+  }, [conflict, data, edit, id, names, onChangeNode])
+
+  const handleDialogPromptChange = useCallback((event: ChangeEvent<HTMLTextAreaElement>) => {
+    changePrompt(event.target.value)
+  }, [changePrompt])
+
   const handleSelectAssetRef = useCallback((refKey: string) => {
     setAssetMenuOpen(false)
     if (!data || !onChangeNode || !promptAssets || busy || props.disabled) return
@@ -358,24 +375,12 @@ export function GenerationComposer(props: CanvasComposerProps) {
     const shown = `${beforeText}${inserted}${afterText}`
     const nextCaret = beforeText.length + inserted.length
     promptSelectionRef.current = { start: nextCaret, end: nextCaret }
-    setActionError(undefined)
-    const stored = names.encode(shown).text
-    setEdit({ id, names, before: data.prompt, stored, shown })
-    onChangeNode({ ...data, prompt: stored })
+    changePrompt(shown)
     requestAnimationFrame(() => {
       promptTextareaRef.current?.focus({ preventScroll: true })
       promptTextareaRef.current?.setSelectionRange(nextCaret, nextCaret)
     })
-  }, [busy, currentPrompt, data, id, names, onChangeNode, promptAssets, props.disabled])
-
-  const handleDialogPromptChange = useCallback((event: ChangeEvent<HTMLTextAreaElement>) => {
-    if (!data || !onChangeNode) return
-    setActionError(undefined)
-    const shown = event.target.value
-    const stored = names.encode(shown).text
-    setEdit({ id, names, before: data.prompt, stored, shown })
-    onChangeNode({ ...data, prompt: stored })
-  }, [data, id, names, onChangeNode])
+  }, [busy, changePrompt, currentPrompt, data, names, onChangeNode, promptAssets, props.disabled])
 
   if (!data) return null
   const prompt = currentPrompt
@@ -490,6 +495,20 @@ export function GenerationComposer(props: CanvasComposerProps) {
     }
   }
 
+  const promptConflict = conflict && edit ? <div className={css.promptConflict} role="status">
+    <span>{t('newerPrompt')}</span>
+    <q title={names.display(data.prompt)}>{names.display(data.prompt)}</q>
+    <button type="button" disabled={busy || props.disabled || !onChangeNode} onClick={() => {
+      setConflict(false)
+      setEdit({ ...edit, before: data.prompt })
+      onChangeNode?.({ ...data, prompt: edit.stored })
+    }}>{t('keepPrompt')}</button>
+    <button type="button" onClick={() => {
+      setConflict(false)
+      setEdit(undefined)
+    }}>{t('viewPrompt')}</button>
+  </div> : null
+
   return (
     <section className={css.composer} aria-label={data.title} data-testid="generation-composer" data-node-type={data.nodeType}>
 
@@ -505,19 +524,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
           void handleRun()
         }}
       >
-        {conflict && edit ? <div className={css.promptConflict} role="status">
-          <span>{t('newerPrompt')}</span>
-          <q title={names.display(data.prompt)}>{names.display(data.prompt)}</q>
-          <button type="button" disabled={busy || props.disabled || !onChangeNode} onClick={() => {
-            setConflict(false)
-            setEdit({ ...edit, before: data.prompt })
-            onChangeNode?.({ ...data, prompt: edit.stored })
-          }}>{t('keepPrompt')}</button>
-          <button type="button" onClick={() => {
-            setConflict(false)
-            setEdit(undefined)
-          }}>{t('viewPrompt')}</button>
-        </div> :
+        {promptConflict && !promptDialogOpen ? promptConflict :
         <div className={css.promptHeading}>
           <strong>{t('prompt')}</strong>
           <span title={data.title}>{data.title}</span>
@@ -567,7 +574,10 @@ export function GenerationComposer(props: CanvasComposerProps) {
                 aria-label={t('expandPrompt')}
                 title={t('expandPrompt')}
                 disabled={busy || props.disabled}
-                onClick={() => { setPromptDialogOpen(true) }}
+                onClick={() => {
+                  setEdit(current => current ?? { id, names, before: data.prompt, stored: data.prompt, shown: prompt })
+                  setPromptDialogOpen(true)
+                }}
               >
                 <IconFullscreenOutlineRegular size={14} aria-hidden="true" />
               </button>
@@ -602,19 +612,11 @@ export function GenerationComposer(props: CanvasComposerProps) {
               }
             }}
             onChange={event => {
-              setActionError(undefined)
-              const shown = event.target.value
               promptSelectionRef.current = {
                 start: event.currentTarget.selectionStart,
                 end: event.currentTarget.selectionEnd,
               }
-              const stored = names.encode(shown).text
-              if (conflict && edit) {
-                setEdit({ ...edit, stored, shown })
-                return
-              }
-              setEdit({ id, names, before: data.prompt, stored, shown })
-              onChangeNode?.({ ...data, prompt: stored })
+              changePrompt(event.target.value)
             }} />
         </div>
         {choices.length > 0 && <p role="alert" className={css.inspectorAlert}>{t('ambiguousAsset')} {choices.join(' / ')}</p>}
@@ -778,6 +780,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
             </Button>
           }
         >
+          {promptConflict}
           {promptAssets && promptAssets.length > 0 && (
             <div className={css.promptDialogAssets} role="group" aria-label={t('insertAssetRef')}>
               {promptAssets.map(asset => {
@@ -791,9 +794,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
                     onClick={() => {
                       const lead = prompt.length > 0 && !/\s$/u.test(prompt) ? ' ' : ''
                       const shown = `${prompt}${lead}${token} `
-                      const stored = names.encode(shown).text
-                      setEdit({ id, names, before: data.prompt, stored, shown })
-                      onChangeNode({ ...data, prompt: stored })
+                      changePrompt(shown)
                     }}
                   >
                     {token}

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ModelKeySchema, type CanvasNode } from '@hua/contracts'
 import { newNodeId } from '@hua/ids'
@@ -16,9 +16,9 @@ afterEach(() => {
 const translate = (key: string): string => key
 
 describe('prompt reference actions and keyboard guide', () => {
-  it('inserts story asset @references into the prompt and syncs expanded prompt edits', () => {
+  function renderComposer() {
     const id = newNodeId()
-    const node: CanvasNode = {
+    const node = {
       id,
       createdBy: 'person',
       frame: { position: { x: 0, y: 0 }, size: { width: 300, height: 268 } },
@@ -31,7 +31,7 @@ describe('prompt reference actions and keyboard guide', () => {
         mediaSlots: {},
         mediaView: { versions: [] },
       },
-    }
+    } satisfies CanvasNode
     const assets: PromptAssetItem[] = [
       { id: 'a1' as PromptAssetItem['id'], name: '林晚', type: 'character', refKey: 'char_linwan' },
       { id: 'a2' as PromptAssetItem['id'], name: '雨巷街景', type: 'scene', refKey: 'scene_rain' },
@@ -39,12 +39,12 @@ describe('prompt reference actions and keyboard guide', () => {
     const vocabulary = assetNames(assets)
     const onChangeNode = vi.fn()
 
-    render(
+    const composer = (prompt: string) => (
       <AssetNamesContext.Provider value={vocabulary}>
         <PromptAssetsContext.Provider value={assets}>
           <GenerationComposer
             id={id}
-            node={node}
+            node={{ ...node, data: { ...node.data, prompt } }}
             urlFor={defaultMediaUrlFor}
             t={translate}
             models={[{
@@ -56,9 +56,15 @@ describe('prompt reference actions and keyboard guide', () => {
             onChangeNode={onChangeNode}
           />
         </PromptAssetsContext.Provider>
-      </AssetNamesContext.Provider>,
+      </AssetNamesContext.Provider>
     )
 
+    const view = render(composer(node.data.prompt))
+    return { onChangeNode, update: (prompt: string) => { view.rerender(composer(prompt)) } }
+  }
+
+  it('inserts story asset @references into the prompt and syncs expanded prompt edits', () => {
+    const { onChangeNode } = renderComposer()
     const insertBtn = screen.getByRole('button', { name: 'insertAssetRef' })
     fireEvent.click(insertBtn)
     const option = screen.getByRole('menuitem', { name: /@林晚/ })
@@ -76,6 +82,33 @@ describe('prompt reference actions and keyboard guide', () => {
     expect(onChangeNode).toHaveBeenLastCalledWith(expect.objectContaining({
       prompt: '@char_linwan 在 @scene_rain 抬头看霓虹灯',
     }))
+  })
+
+  it.each(['keepPrompt', 'viewPrompt'])('protects expanded edits and asset insertion until %s', choice => {
+    const { onChangeNode, update } = renderComposer()
+    fireEvent.click(screen.getByRole('button', { name: 'expandPrompt' }))
+    const dialog = within(screen.getByRole('dialog'))
+    const field = dialog.getByRole<HTMLTextAreaElement>('textbox')
+    fireEvent.change(field, { target: { value: 'mine' } })
+    update('mine')
+    update('AGENT')
+    expect(field.value).toBe('mine')
+    expect(dialog.getByText('AGENT')).toBeTruthy()
+    fireEvent.change(field, { target: { value: 'draft' } })
+    fireEvent.click(dialog.getByRole('button', { name: '@林晚' }))
+    update('latest')
+    expect(dialog.getByText('latest')).toBeTruthy()
+    expect(field.value).toBe('draft @林晚 ')
+    expect(onChangeNode).toHaveBeenCalledTimes(1)
+    fireEvent.click(dialog.getByRole('button', { name: choice }))
+    expect(dialog.queryByText('newerPrompt')).toBeNull()
+    if (choice === 'keepPrompt') {
+      expect(onChangeNode).toHaveBeenCalledTimes(2)
+      expect(onChangeNode).toHaveBeenLastCalledWith(expect.objectContaining({ prompt: 'draft @char_linwan ' }))
+    } else {
+      expect(field.value).toBe('latest')
+      expect(onChangeNode).toHaveBeenCalledTimes(1)
+    }
   })
 
   it('lists select-all, copy, paste, and escape shortcuts in the keyboard guide', () => {

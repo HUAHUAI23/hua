@@ -372,6 +372,41 @@ describe('VideoGenerationCard', () => {
     expect(videoNodeDefinition.handles(node).map(item => item.id)).toEqual(['input', 'output'])
   })
 
+  it.each(['keepPrompt', 'viewPrompt'])('keeps a text draft across external edits and blur until %s', choice => {
+    const id = newNodeId()
+    const onChangeNode = vi.fn()
+    const card = (text: string, title = '备注') => (
+      <TextNodeCard id={id} selected t={translate} urlFor={defaultMediaUrlFor} onChangeNode={onChangeNode}
+        node={{
+          id, createdBy: 'person',
+          frame: { position: { x: 0, y: 0 }, size: { width: 224, height: 160 } },
+          data: { nodeType: 'text', title, text },
+        }} />
+    )
+    const view = render(card(''))
+    const field = screen.getByRole<HTMLTextAreaElement>('textbox')
+    fireEvent.focus(field)
+    fireEvent.change(field, { target: { value: 'mine' } })
+    view.rerender(card('mine'))
+    view.rerender(card('AGENT'))
+    expect(field.value).toBe('mine')
+    expect(screen.getByText('AGENT')).toBeTruthy()
+    fireEvent.change(field, { target: { value: '' } })
+    fireEvent.blur(field)
+    view.rerender(card('latest', '新标题'))
+    expect(screen.getByText('latest')).toBeTruthy()
+    expect(field.value).toBe('')
+    expect(onChangeNode).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: choice }))
+    expect(screen.queryByRole('status')).toBeNull()
+    if (choice === 'keepPrompt') {
+      expect(onChangeNode).toHaveBeenLastCalledWith(id, { nodeType: 'text', title: '新标题', text: '' })
+    } else {
+      expect(field.value).toBe('latest')
+      expect(onChangeNode).toHaveBeenCalledTimes(1)
+    }
+  })
+
   it('edits text nodes inline when onChangeNode is supplied', () => {
     const id = newNodeId()
     const node: CanvasNode = {

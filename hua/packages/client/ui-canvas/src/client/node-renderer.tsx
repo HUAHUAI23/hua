@@ -117,8 +117,13 @@ export const TextNodeCard = memo(function TextNodeCard({
   hasAttributionBadge,
   onChangeNode,
 }: CanvasNodeUiProps) {
+  const [draft, setDraft] = useState<{ before: string; value: string; conflict: boolean }>()
   if (node.data.nodeType !== 'text') return null
   const data = node.data
+  if (draft && !draft.conflict && draft.before !== data.text) {
+    // The pending edit store echoes our own text before the host acknowledges the write.
+    setDraft({ ...draft, before: data.text, conflict: data.text !== draft.value })
+  }
   const isAgent = node.createdBy === 'agent'
   return (
     <article className={`${css.card} ${css.textCard}`} data-node-type="text" data-selected={selected ? 'true' : 'false'} data-agent={isAgent ? 'true' : 'false'}>
@@ -134,13 +139,31 @@ export const TextNodeCard = memo(function TextNodeCard({
           disabled={disabled}
           placeholder={t('addTextHint')}
           rows={4}
-          value={data.text}
+          value={draft?.value ?? data.text}
+          onFocus={() => { setDraft(current => current ?? { before: data.text, value: data.text, conflict: false }) }}
+          onBlur={() => { setDraft(current => current?.conflict ? current : undefined) }}
           onChange={event => {
-            onChangeNode(id, { ...data, text: event.target.value })
+            const value = event.target.value
+            if (draft?.conflict) {
+              setDraft({ ...draft, value })
+              return
+            }
+            setDraft({ before: data.text, value, conflict: false })
+            onChangeNode(id, { ...data, text: value })
           }}
         />
       ) : (
         <p className="nowheel">{data.text || t('addTextHint')}</p>
+      )}
+      {draft?.conflict && onChangeNode && (
+        <div className={`${css.textConflict} nodrag nopan nowheel`} role="status">
+          <span>{t('newerParam')} <q title={data.text}>{data.text}</q></span>
+          <button type="button" disabled={disabled} onClick={() => {
+            setDraft(undefined)
+            onChangeNode(id, { ...data, text: draft.value })
+          }}>{t('keepPrompt')}</button>
+          <button type="button" onClick={() => { setDraft(undefined) }}>{t('viewPrompt')}</button>
+        </div>
       )}
     </article>
   )

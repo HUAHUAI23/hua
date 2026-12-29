@@ -99,6 +99,10 @@
   transition: background 200ms ease, border-color 150ms ease;
 }
 .textCard p { color: var(--muted-ink); }
+.textCard textarea { min-height: 0; min-width: 0; }
+.textConflict { display: grid; grid-template-columns: auto auto; gap: 4px; min-width: 0; font-size: 12px; }
+.textConflict span { grid-column: 1 / -1; overflow: auto; max-height: 36px; line-height: 18px; }
+.textConflict button { padding: 4px; border-radius: var(--dsw-radius-md); background: var(--node-muted); color: var(--ink); cursor: pointer; }
 .textCard textarea::placeholder { color: var(--muted-ink); }
 .textCard textarea:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
@@ -1868,8 +1872,9 @@ button.nodeRefChip { cursor: pointer; }
   }
 }
 .promptDialogAssets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-.promptConflict > :not(q) { flex: none; }
-.promptConflict q { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.promptConflict { flex-wrap: wrap; }
+.promptConflict > :is(span, button) { flex: none; }
+.promptConflict q { flex: 1 1 120px; max-height: 72px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .promptConflict button { background: var(--dsw-alias-bg-layer-1); color: var(--ink); border: 0.5px solid var(--dsw-alias-border-l3); height: 30px; padding-inline: 8px; font-size: 13px; border-radius: var(--dsw-radius-md); cursor: pointer; }
 .composer .run[type=submit] { width: auto; padding-inline: 14px; border-radius: var(--dsw-radius-md); font-size: 13px; }
 .composeBody {
@@ -2040,21 +2045,22 @@ button.nodeRefChip { cursor: pointer; }
   bottom: 0;
   background: var(--dsw-alias-bg-base);
   display: flex;
+  flex-wrap: wrap;
   min-width: 0;
   align-items: center;
   gap: 4px;
   padding: 0 6px;
   font-size: 14px;
 }
-.composeToolbar:has(> .promptConflict) { flex-wrap: wrap; }
+/* Keep each parameter with its label when the model, quote and run actions share a line. */
+.composeToolbar [data-param-section=basic] { display: contents; }
+.composer .composeToolbar [data-picker=models] { max-width: 100%; }
+.composeToolbar [data-picker=models] > button span { white-space: normal; overflow-wrap: anywhere; }
 .composeToolbar > .promptConflict { order: -1; flex: 0 0 100%; min-width: 0; flex-wrap: wrap; }
 .composeToolbar > .promptConflict button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composeToolbar .inspectorActions { flex: 0 1 auto; min-width: 0; row-gap: 8px; justify-content: flex-end; }
 .inspectorActions > small,
 .inspectorActions > .estimate { margin-inline-end: 8px; overflow-wrap: anywhere; }
-@container (max-width: 540px) {
-  .composeToolbar { flex-wrap: wrap; }
-}
 @media (max-height: 760px) {
   .composeBody textarea { min-height: 54px; }
   .composer form { gap: 4px; }
@@ -2070,7 +2076,6 @@ button.nodeRefChip { cursor: pointer; }
   .canvasDock { width: calc(100% - 24px); padding: 6px; max-height: min(58dvh, 540px, var(--dock-limit)); }
 }
 @container (max-width: 430px) {
-  .promptConflict { flex-wrap: wrap; }
   .promptConflict q { min-width: 45%; }
   .slotTabs { flex-wrap: nowrap; }
   .composeBody { grid-template-columns: minmax(0, 1fr); }

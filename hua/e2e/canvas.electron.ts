@@ -857,6 +857,78 @@ async function expectCanvasOverlays(controls: Locator, expected: { dock: boolean
   if (expected.minimap) expect(mapBottom).toBeLessThan(viewport.top)
 }
 
+async function expectWholeParameters(dock: Locator) {
+  const parameters = dock.locator('[data-param-section="basic"]')
+  await expect(parameters.locator(':scope > *').first()).toBeVisible()
+  await expect.poll(() => parameters.evaluate(section => {
+    if (section.scrollWidth > section.clientWidth) return false
+    const toolbar = section.parentElement!.getBoundingClientRect()
+    return Array.from(section.children).every(control => {
+      const rect = control.getBoundingClientRect()
+      const center = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+      return rect.left >= toolbar.left && rect.right <= toolbar.right && control.contains(center)
+    })
+  })).toBe(true)
+}
+
+for (const language of ['zh', 'en'] as const) {
+  test(`图片与视频基础参数随可用宽度换行（${language}）`, async () => {
+    await withApp(async ({ page, openCanvas, resizeWindow }) => {
+      await resizeWindow(1440, 900)
+      await openCanvas()
+      const dock = page.getByTestId('generation-composer')
+      for (const kind of ['image', 'video']) {
+        await page.getByRole('button', { name: /New node|新建节点/ }).click()
+        await page.locator(`[data-node-kind="${kind}_generation"]`).click()
+        await expect(dock).toHaveAttribute('data-node-type', kind + '_generation')
+        if (kind === 'video') {
+          await dock.locator('[data-video-mode="references"]').click()
+          await dock.locator('[data-slot="referenceImages"]').click()
+        }
+        const prompt = dock.getByLabel(/^(Prompt|提示词)$/)
+        const estimate = dock.getByText(/^(Est\.|预计) /)
+        for (const hasImage of [false, true]) {
+          if (hasImage) {
+            const slot = dock.locator(kind === 'image' ? '[data-media-slot="inputImages"]' : '[data-media-slot="referenceImages"]')
+            await slot.locator('input[type=file]').setInputFiles({
+              name: 'sea.png', mimeType: 'image/png', buffer: Buffer.from(MOCK_PNG_BASE64.scene, 'base64'),
+            })
+            await expect(slot.locator('img')).toBeVisible()
+          }
+          for (const quoted of [false, true]) {
+            await prompt.fill(quoted ? (language === 'zh' ? '清晨的海岸与灯塔' : 'A lighthouse at dawn') : '')
+            if (quoted) await expect(estimate).toBeVisible()
+            else await expect(estimate).toHaveCount(0)
+            for (const [width, height] of [[1440, 900], [1024, 720]] as const) {
+              await resizeWindow(width, height)
+              await expectWholeParameters(dock)
+              if (hasImage && quoted) {
+                await page.mouse.move(100, 300)
+                const name = `${language}-${kind}-${width}`
+                await page.screenshot({ animations: 'disabled', path: test.info().outputPath(name + '.png') })
+                if (language === 'zh' && kind === 'image' && width === 1440) {
+                  await page.emulateMedia({ colorScheme: 'dark' })
+                  await expectWholeParameters(dock)
+                  await page.screenshot({ animations: 'disabled', path: test.info().outputPath(name + '-dark.png') })
+                  await page.emulateMedia({ colorScheme: 'light' })
+                }
+              }
+            }
+          }
+        }
+      }
+      if (language === 'en') {
+        await page.locator('[data-sidebar-toggle]').click()
+        const label = page.getByText('Automations', { exact: true })
+        await expect(label).toBeVisible()
+        await expect.poll(() => label.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+        await expectWholeParameters(dock)
+        await page.screenshot({ animations: 'disabled', path: test.info().outputPath('sidebar-en.png') })
+      }
+    }, { mediaImport: true, asyncProviders: {}, patch: `- id: locale\n  config:\n    preference: ${language}\n` })
+  })
+}
+
 test('生视频停靠面板避开对话和视口控件，按钮下沿可命中', async () => {
   await withApp(async ({ openCanvas, page, resizeWindow }) => {
     await openCanvas()
@@ -1480,10 +1552,19 @@ test('生成工具条打开全屏与任务历史，切换版本恢复提示词�
     await toolbar.getByRole('button', { name: /history|历史/i }).click()
     const tasks = history.locator('[data-history-task]')
     await expect(tasks).toHaveCount(2)
+    const previews = tasks.locator('img')
+    await expect(previews).toHaveCount(2)
+    await previews.evaluateAll(images => Promise.all(images.map(image => (image as HTMLImageElement).decode())))
+    const times = tasks.locator('time')
+    await expect(times).toHaveCount(2)
+    expect(await times.evaluateAll(elements => elements.every(element =>
+      element.textContent === new Date((element as HTMLTimeElement).dateTime).toLocaleString('zh'),
+    ))).toBe(true)
+    await page.mouse.move(100, 300)
+    await page.screenshot({ animations: 'disabled', path: test.info().outputPath('history-loaded.png') })
     await tasks.last().getByRole('button').first().click()
     await expect(tasks.last()).toHaveAttribute('data-pinned', 'true')
     await expect(prompt).toHaveValue('画一只猫')
-    await history.locator('img').evaluateAll(images => Promise.all(images.map(image => (image as HTMLImageElement).decode())))
     for (const colorScheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme })
       await page.mouse.move(100, 300)
@@ -1495,7 +1576,7 @@ test('生成工具条打开全屏与任务历史，切换版本恢复提示词�
     await expect(tasks.last()).toHaveAttribute('data-pinned', 'false')
     await history.locator(':scope > header button').click()
     await expect(prompt).toBeVisible()
-  })
+  }, { asyncProviders: {}, patch: '- id: locale\n  config:\n    preference: zh\n' })
 })
 
 test('先引用再切换组运行方式会提示重新引用，撤销恢复草稿和已发消息中的原组', async () => {
@@ -1718,6 +1799,8 @@ test('模型工具条切换生图和视频模型时保留兼容字段并修正�
       await model.click()
       await dock.locator('[data-model-key]').getByText(name, { exact: true }).click()
       await expect(model).toHaveText(name)
+      await expect.poll(() => model.locator('span').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+      await expectWholeParameters(dock)
     }
     await add.click()
     await page.locator('[data-node-kind="image_generation"]').click()
