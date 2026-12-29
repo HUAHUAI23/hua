@@ -121,6 +121,7 @@ test('命令行不启用界面插件和网页服务，Host 插件与桌面版一
     const [cli, desktop] = await Promise.all([enabledPlugins('hua-run', home), enabledPlugins('hua', home)])
     const isClient = (name: string) => /\/client$|\/(?:dsh-client-)?ui-/u.test(name)
     expect(desktop.size).toBeGreaterThan(150)
+    expect(desktop.has('@hua/ui-knowledge')).toBe(true)
     expect([...cli].filter(isClient)).toEqual([])
     expect(cli.has('@deepseek-ai/dsh-host-webserver')).toBe(false)
     expect([...desktop].filter(name => !cli.has(name) && !isClient(name)).sort()).toEqual([

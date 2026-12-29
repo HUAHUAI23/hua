@@ -231,8 +231,13 @@ test('视频拖到新的视频节点成为接续，一起运行时等待上一�
     await expect(continuation).toHaveCount(1)
 
     await clearSelection(page)
-    await page.keyboard.press('ControlOrMeta+a')
-    await page.locator('[data-canvas-selection-bar] [data-action="group-flow"]').click()
+    // The edge can return before the Host acknowledges undo. While saving, Ctrl+A selects page text.
+    const surface = page.locator('[data-canvas-surface]')
+    await expect(surface.locator('[data-sync]')).toHaveAttribute('data-sync', 'synced')
+    await surface.press('ControlOrMeta+a')
+    const selection = surface.locator('[data-canvas-selection-bar]')
+    await expect(selection).toHaveAttribute('data-selected-count', '2')
+    await selection.locator('[data-action="group-flow"]').click()
     const group = page.locator('.react-flow__node-flow_group')
     await expect(group).toHaveCount(1)
     await expect(continuation).toHaveCount(1)

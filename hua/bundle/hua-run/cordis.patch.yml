@@ -352,6 +352,9 @@
 - id: hua-ui-documents
   disabled: true
 
+- id: hua-ui-knowledge
+  disabled: true
+
 - id: hua-ui-playbooks
   disabled: true
 
