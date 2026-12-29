@@ -234,7 +234,20 @@ test('部署机说明、密码管理和升级提示只在浏览器版出现', as
   } finally { releases.close() }
 })
 
-test('浏览器通过云端短码确认，重启后恢复会员额度并可退出', async ({ page }) => {
+test.describe('云端账号', () => {
+  test.use({ locale: 'zh-CN', timezoneId: 'Asia/Shanghai' })
+  test('浏览器通过云端短码确认，重启后恢复会员额度并可退出', async ({ page }) => {
+    await verifyWebSignIn(page)
+  })
+})
+
+async function captureAuthorization(page: Page, name: string) {
+  await expect(page.locator('.brand')).toHaveText('hua')
+  await expect(page.locator('.brand svg path')).toHaveCount(4)
+  await captureThemes(page, name)
+}
+
+async function verifyWebSignIn(page: Page) {
   test.skip(process.env.HUA_WEB_CLOUD_E2E !== '1', '需要 Bun 和 cloud/api 依赖，使用隔离的本机认证服务')
   page.setDefaultTimeout(25_000)
   const commerce = await startAccountCloud({
@@ -282,23 +295,40 @@ test('浏览器通过云端短码确认，重启后恢复会员额度并可退�
       if (!restarted) {
         await account.getByRole('button', { name: '登录', exact: true }).click()
         const code = await account.getByText(/^[A-Z2-9]{4}-[A-Z2-9]{4}$/u).innerText()
+        await expect(account.getByText('短码 10 分钟内有效')).toBeVisible()
+        const open = account.getByRole('link', { name: '打开验证页面' })
+        const cancel = account.getByRole('button', { name: '取消登录' })
+        await expect(cancel).toBeEnabled()
+        await expect(open).toHaveCSS('background-color', 'rgb(31, 30, 27)')
+        await expect(cancel).toHaveCSS('background-color', 'rgb(250, 249, 246)')
+        await expect(open).toHaveCSS('box-sizing', 'border-box')
         await captureThemes(page, 'device-login')
+        await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin })
+        await account.getByRole('button', { name: '复制', exact: true }).click()
+        await expect(account.getByText('已复制', { exact: true })).toBeVisible()
+        expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(code)
         const opened = page.waitForEvent('popup')
-        await account.getByRole('link', { name: '打开验证页面' }).click()
+        await open.click()
         const verify = await opened
         await expect(verify).toHaveURL(cloud.origin + '/auth/device')
+        await captureAuthorization(verify, 'cloud-code')
         await verify.locator('[name=user_code]').fill(code)
         await verify.getByRole('button').click()
+        await expect(verify.locator('[name=username]')).toBeVisible()
+        await captureAuthorization(verify, 'cloud-login')
         await verify.locator('[name=username]').fill('test@example.com')
         await verify.locator('[name=password]').fill('correct-password')
         await verify.getByRole('button').click()
-        await expect(verify.locator('main')).toContainText('林青')
-        await expect(verify.locator('main')).toContainText('Hua Web ·')
+        await expect(verify.locator('dt')).toHaveText(['云端账号：', '设备：', '申请时间：'])
+        await expect(verify.locator('dd')).toHaveText([
+          '林青', /^Hua 网页版 · (Linux|macOS|Windows) · [\da-f]{6}$/u, /GMT\+8 \d\d:\d\d:\d\d · (刚刚|\d+分钟前)/u,
+        ])
         await expect(verify.locator('main')).toContainText(code)
-        await expect(verify.locator('main')).toContainText(/\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC/u)
-        await expect(verify.locator('main')).toContainText(/membership and credits|会员和额度/u)
+        await expect(verify.locator('main')).toContainText('会员和额度')
+        await captureAuthorization(verify, 'cloud-confirm')
         await verify.locator('button:not([formaction])').click()
-        await expect(verify.locator('h1')).toHaveText(/Device authorized|设备已授权/u)
+        await expect(verify.locator('h1')).toHaveText('设备已授权')
+        await captureAuthorization(verify, 'cloud-result')
         await verify.close()
       }
       await expect(account.getByText('林青', { exact: true })).toBeVisible()
@@ -340,4 +370,4 @@ test('浏览器通过云端短码确认，重启后恢复会员额度并可退�
       await commerce.stop()
     }
   }
-})
+}

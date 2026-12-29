@@ -1,4 +1,6 @@
+import { existsSync } from 'node:fs'
 import { expect, it } from 'bun:test'
+import { chromium } from 'playwright'
 import { pkceS256 } from '../src/auth/crypto.ts'
 import { PostgresAuthRepository } from '../src/auth/postgres-repository.ts'
 import type { AuthRepository } from '../src/auth/repository.ts'
@@ -42,7 +44,9 @@ function setup(repository: AuthRepository = new RouteRepository()) {
     const login = await form('login', fields, binding)
     expect(login.status).toBe(200)
     const html = await login.text()
-    expect(html).toContain('Hua Web · linux · 000003')
+    expect(login.headers.get('Content-Security-Policy')).toMatch(/; script-src 'sha256-[\w+/=]+'$/)
+    expect(html).toContain('<dt>设备：</dt><dd>Hua 网页版 · Linux · 000003</dd>')
+    expect(html).toContain('北京时间')
     expect(html).toContain(now.toISOString().slice(0, 10))
     expect(html).toContain('可使用你的会员和额度')
     expect(html).not.toContain(device_code)
@@ -53,6 +57,40 @@ function setup(repository: AuthRepository = new RouteRepository()) {
   }
   return { start, auth, tick, post, form, app, request }
 }
+
+it.skipIf(!existsSync(chromium.executablePath()))('shows the local request time and elapsed minutes for a returning browser on a narrow screen', async () => {
+  const repository = new RouteRepository()
+  const account = 'Long'.repeat(18) + '<script>bad()</script>'
+  repository.profiles.get(userId)!.displayName = account
+  const { start, request, app, tick } = setup(repository)
+  const { cookie } = await start()
+  const { user_code } = accountSchemas.CreateDeviceAuthorizationResponse.parse(await (await request()).json())
+  tick(65_000)
+  const response = await app.request('/auth/device', {
+    method: 'POST', headers: { Origin: origin, Cookie: cookie, 'Accept-Language': 'en-US' },
+    body: new URLSearchParams({ user_code }),
+  })
+  expect(response.status).toBe(200)
+  const policy = response.headers.get('Content-Security-Policy')!
+  expect(policy).toMatch(/; script-src 'sha256-[\w+/=]+'$/)
+  const html = await response.text()
+  expect(html).toContain('Beijing time')
+  const browser = await chromium.launch()
+  try {
+    const page = await browser.newPage({ timezoneId: 'America/Los_Angeles', viewport: { width: 320, height: 640 } })
+    await page.route(origin + '/auth/device', route => route.fulfill({
+      contentType: 'text/html', headers: { 'Content-Security-Policy': policy }, body: html,
+    }))
+    await page.goto(origin + '/auth/device')
+    expect(await page.locator('dt').allTextContents()).toEqual(['Cloud account:', 'Device:', 'Requested:'])
+    expect(await page.locator('dd').allTextContents()).toEqual([
+      account, 'Hua Web · Linux · 000003', expect.stringMatching(/Dec 28, 2026.*04:00:00 PM PST · 1 minute ago/),
+    ])
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  } finally {
+    await browser.close()
+  }
+}, 15000)
 
 it('isolates browser proof, PKCE, desktop callbacks and single-use polling credentials', async () => {
   const { start, tick, app, form, post } = setup()

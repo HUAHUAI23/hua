@@ -1,6 +1,7 @@
 /** Account status, membership, quota, billing and browser-login controls for Hua Settings. */
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { AccountSnapshot } from '@hua/account/types'
 import type { CatalogStatus, EntitlementView, MembershipAndPlans, TransactionPage, UsageQuery } from '@hua/entitlement/types'
 import { Billing } from './billing.tsx'
@@ -78,6 +79,24 @@ function useOffers(
   }
 }
 
+function LoginCode({ code, t }: { code: string; t: AccountTranslate }) {
+  const [copy, setCopy] = useState<'idle' | 'pending' | 'copied' | 'failed'>('idle')
+  async function copyCode() {
+    setCopy('pending')
+    setCopy(await writeClipboard(code) ? 'copied' : 'failed')
+  }
+  return <div className={styles.codeRow}>
+    <strong className={styles.code}>{code}</strong>
+    <button type="button" className={styles.button} disabled={copy === 'pending'} onClick={() => { void copyCode() }}>
+      {t('copy')}
+    </button>
+    <span className={styles.muted} role="status">
+      {copy === 'copied' && t('copied')}
+      {copy === 'failed' && t('copyManually')}
+    </span>
+  </div>
+}
+
 /** Render account details, membership, quota and the active sign-in action. */
 export function AccountSection({ actions, t, locale }: AccountSectionInjected) {
   const state = useSyncExternalStore(actions.subscribe, actions.getSnapshot, actions.getSnapshot)
@@ -146,9 +165,10 @@ export function AccountSection({ actions, t, locale }: AccountSectionInjected) {
 
     {phase === 'authorizing' && login ? <div className={styles.card}>
       <p>{t(state.web ? 'webCode' : 'code')}</p>
-      <p className={styles.code}><strong>{login.userCode}</strong></p>
-      <p><a href={login.verifyUrl} target="_blank" rel="noreferrer">{t('verify')}</a></p>
+      <LoginCode key={login.id} code={login.userCode} t={t} />
+      <p className={styles.muted}>{t('codeValidity')}</p>
       <div className={styles.actions}>
+        <a className={styles.primaryButton} href={login.verifyUrl} target="_blank" rel="noreferrer">{t('verify')}</a>
         <button type="button" className={styles.button} disabled={pending} onClick={() => {
           void run(() => actions.cancelSignIn(login.id))
         }}>{t('cancel')}</button>

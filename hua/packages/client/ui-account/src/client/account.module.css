@@ -259,7 +259,15 @@
   text-align: center;
 }
 
+.codeRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .code {
+  user-select: all;
   font-size: 20px;
   letter-spacing: 0.1em;
 }
@@ -286,7 +294,16 @@
   color: var(--dsw-alias-label-primary-foreground);
 }
 
+.actions a.primaryButton {
+  box-sizing: border-box;
+  text-decoration: none;
+}
+
 @media (hover: hover) {
+  .actions a.primaryButton:hover {
+    background: var(--dsw-alias-button-primary-hover);
+  }
+
   .button:hover:enabled {
     background: var(--dsw-alias-interactive-bg-hover);
   }

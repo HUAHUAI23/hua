@@ -11,7 +11,7 @@ import type { Model, Usage } from '../src/contracts/ledger.ts'
 import type { CloudDatabase } from '../src/db/client.ts'
 import { accounts, users } from '../src/db/schema.ts'
 import { enqueueEvent } from '../src/ops/events.ts'
-import { clientHeaders, signIn } from './auth-contract.ts'
+import { clientHeaders, device, laptop, signIn } from './auth-contract.ts'
 import { createAuthApp, RouteRepository } from './auth-fixture.ts'
 import { createAccount, insertPaidTopUp, seedDefaultRules } from './billing-fixture.ts'
 import { image } from './ledger-contract.ts'
@@ -38,13 +38,14 @@ async function setup(db: CloudDatabase) {
   const app = createApiApp({
     auth, rateLimiter, billing: new BillingQueries(db), publicBaseUrl: 'https://cloud.example.test', secureCookies: true,
   })
-  const ownerToken = (await signIn(app)).access_token
+  const ownerClient = await client(device)
   current = other.userId
-  const otherToken = (await signIn(app)).access_token
+  const otherClient = await client(laptop)
 
-  function client(token: string) {
+  async function client(target: typeof device) {
+    const { access_token } = await signIn(app, target)
     const get = (path: string) => app.request('/v1/billing/' + path, {
-      headers: { ...clientHeaders, Authorization: 'Bearer ' + token },
+      headers: { ...clientHeaders, 'X-Hua-Device-Id': target.device_id, Authorization: 'Bearer ' + access_token },
     })
     return {
       get,
@@ -54,8 +55,8 @@ async function setup(db: CloudDatabase) {
   }
   return {
     app,
-    owner: { ...client(ownerToken), id: owner.accountId },
-    other: { ...client(otherToken), id: other.accountId },
+    owner: { ...ownerClient, id: owner.accountId },
+    other: { ...otherClient, id: other.accountId },
   }
 }
 

@@ -23,7 +23,8 @@ import {
   deviceIdSchema,
 } from './auth/contracts.ts'
 import { hashOpaqueToken } from './auth/crypto.ts'
-import { enterDevicePage, pollResultPage, confirmationPage, deniedDevicePage, invalidDevicePage, loginPage, sendScriptPolicy, smsPage } from './auth/html.ts'
+import { enterDevicePage, pollResultPage, confirmationPage, deniedDevicePage, invalidDevicePage, loginPage, sendScriptPolicy, smsPage, timeScriptPolicy } from './auth/html.ts'
+import type { AuthorizationAttempt } from './auth/repository.ts'
 import type { AuthService } from './auth/service.ts'
 import type { BillingQueries } from './billing/queries.ts'
 import { billingSchemas, transactionQuery } from './contracts/billing.ts'
@@ -378,6 +379,12 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     return dependencies.auth.pendingDevice(userCode, getCookie(context, 'hua_poll'))
   }
 
+  async function confirmPoll(context: Context, attempt: AuthorizationAttempt, userId: string) {
+    const details = await dependencies.auth.pollConfirmation(attempt, userId)
+    context.header('Content-Security-Policy', policy + '; ' + timeScriptPolicy)
+    return context.html(confirmationPage(attempt.userCode, context.req.header('Accept-Language'), details))
+  }
+
   app.get('/auth/device', context => context.html(enterDevicePage(context.req.header('Accept-Language'))))
 
   app.post('/auth/device', async context => {
@@ -401,8 +408,7 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     const token = getCookie(context, 'hua_browser_auth')
     const session = token ? await dependencies.auth.readBrowserSession(token) : null
     if (!session) return context.html(await renderLogin(context, attempt.userCode, undefined, true))
-    const details = await dependencies.auth.pollConfirmation(attempt, session.userId)
-    return context.html(confirmationPage(attempt.userCode, language, details))
+    return confirmPoll(context, attempt, session.userId)
   })
 
   app.get('/auth/authorize', async (context) => {
@@ -470,10 +476,7 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
 
   async function confirmDevice(context: Context, userCode: string, userId: string) {
     const attempt = await pending(context, userCode)
-    if (attempt.flow === 'poll') {
-      const details = await dependencies.auth.pollConfirmation(attempt, userId)
-      return context.html(confirmationPage(userCode, context.req.header('Accept-Language'), details))
-    }
+    if (attempt.flow === 'poll') return confirmPoll(context, attempt, userId)
     return context.redirect(`/auth/authorize?user_code=${encodeURIComponent(userCode)}`, 303)
   }
 

@@ -185,7 +185,8 @@ export class AuthService {
     const profile = await this.#repository.findProfile(userId)
     if (!profile) throw new AuthError('HUA_AUTH_ACCOUNT_UNAVAILABLE', 503, 'The account is unavailable', true)
     return {
-      account: profile.displayName, name: webName(attempt), time: attempt.createdAt.toISOString(),
+      account: profile.displayName, platform: attempt.platform, deviceSuffix: attempt.deviceId.slice(-6),
+      time: attempt.createdAt.toISOString(), ageMs: this.#now().getTime() - attempt.createdAt.getTime(),
       consent: this.#proof(attempt.id, userId),
     }
   }

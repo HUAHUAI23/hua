@@ -10,7 +10,7 @@ import { en, zh } from '../src/client/locales.ts'
 
 Element.prototype.scrollIntoView = vi.fn() // jsdom 不实现滚动
 beforeEach(() => { vi.stubEnv('TZ', 'UTC') })
-afterEach(() => { cleanup(); vi.unstubAllEnvs() })
+afterEach(() => { cleanup(); vi.unstubAllEnvs(); vi.unstubAllGlobals() })
 
 const signedOut: AccountSnapshot = { phase: 'signed-out', user: null, accountId: null, tier: null, login: null, error: null }
 const signedIn: AccountSnapshot = {
@@ -148,6 +148,29 @@ describe.each([['en', en], ['zh', zh]] as const)('account page snapshots in %s',
       test.updateAccount({ ...signedOut, web: true, error })
       expect(screen.getByText(copy[error])).toBeTruthy()
     }
+  })
+
+  it('copies only the displayed code and clears feedback when a new login replaces it', async () => {
+    const writeText = vi.fn(async (_text: string) => {})
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    const login = { id: 'one', userCode: 'ABCD-EFGH', verifyUrl: 'https://cloud.example/auth/device', expiresAt: Date.now() + 600_000 }
+    const account: AccountSnapshot = { ...signedOut, web: true, phase: 'authorizing', login }
+    const test = setup({ account, locale })
+    expect(screen.getByText(copy.codeValidity)).toBeTruthy()
+    const verify = screen.getByRole('link', { name: copy.verify })
+    expect(verify.getAttribute('href')).toBe(login.verifyUrl)
+    expect(verify.getAttribute('rel')).toBe('noreferrer')
+    fireEvent.click(screen.getByRole('button', { name: copy.copy }))
+    await screen.findByText(copy.copied)
+    expect(writeText).toHaveBeenCalledWith(login.userCode)
+    test.updateAccount({ ...account, login: { ...login, id: 'two', userCode: 'JKLM-NPQR' } })
+    expect(screen.queryByText(copy.copied)).toBeNull()
+    writeText.mockRejectedValueOnce(new Error('Denied'))
+    fireEvent.click(screen.getByRole('button', { name: copy.copy }))
+    await screen.findByText(copy.copyManually)
+    expect(screen.getByText('JKLM-NPQR')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: copy.cancel }))
+    expect(test.actions.cancelSignIn).toHaveBeenCalledWith('two')
   })
 
   it('signed out with public prices', async () => {
