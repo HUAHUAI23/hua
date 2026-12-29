@@ -27,8 +27,8 @@ import { packedManifest, tarballFiles } from '../../../scripts/release/tarball.t
 import { desktopTargetPlatform, resolveDesktopBuildTarget, resolveDesktopTargetBuildPaths } from './desktop-build-paths.mjs'
 
 const DSH_PACKAGE = '@deepseek-ai/dsh'
-const HUA_BUNDLE_PACKAGE = '@hua/hua-base'
-const ROOT_PACKAGES = [DSH_PACKAGE, DESKTOP_HOST_PACKAGE, HUA_BUNDLE_PACKAGE] as const
+const HUA_BUNDLE_PACKAGES = ['@hua/hua-base', '@hua/hua-run'] as const
+const ROOT_PACKAGES = [DSH_PACKAGE, DESKTOP_HOST_PACKAGE, ...HUA_BUNDLE_PACKAGES] as const
 const APP_ROOT = resolve(import.meta.dirname, '..')
 const REPOSITORY_ROOT = resolve(APP_ROOT, '..', '..')
 

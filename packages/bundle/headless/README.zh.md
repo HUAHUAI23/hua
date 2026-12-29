@@ -136,6 +136,18 @@ patch 叠加在 `dsh-base` 之上：继承投影缓存与共享 PTC 运行时，
 
 最终 `turn/end` 完成时退出码为 0；任何其他结果——aborted、error，或所属区间内没有轮次——退出码为 1。结束原因为 `error` 时还会向 stderr 写入 `dsh: <code>: <message>`。若实时 Agent 失败后没有提交更晚的 `turn/end`，则视为直接驱动器失败，包括汇总轮次的开始或结束无法持久化；更早的已完成轮次不能使该次运行成功。直接驱动器失败（例如 Agent 创建失败或不可用的 `--session-id`）向 stderr 写入 `dsh: <message>` 并退出 1，且在 `--json` 模式下额外发出一个 `error` 事件，不发出 `final` 事件。
 
+### 运行事件
+
+叠加在本包之上的组合包可以通过三个串行事件参与运行。runner 按顺序等待监听器，监听器拒绝时按直接驱动器失败处理。
+
+| 事件 | 时机与作用 |
+|---|---|
+| `headless/prepare` | Agent 已组合且空闲，任务尚未提交 |
+| `headless/settle` | Agent 及其子级均空闲。仍在等待结果的监听器在发生变化后返回 `true`，runner 随后重新检查；没有监听器返回 `true` 时运行结束 |
+| `headless/report` | 会话已 flush，答案尚未写出。监听器可添加 stdout 的 `lines`、JSON `final` 事件的附加 `fields`，或改用其他 `exitCode` |
+
+没有监听器时，运行与输出不变。事件自身的字段优先于同名 `fields`，`--json` 不输出 `lines`。
+
 ### 源码地图
 
 | 文件 | 职责 |

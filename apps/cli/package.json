@@ -134,6 +134,8 @@
   "devDependencies": {
     "@hua/hua-base": "workspace:*",
     "@hua/hua-web": "workspace:*",
+    "@hua/cli-run": "workspace:*",
+    "@hua/hua-run": "workspace:*",
     "@deepseek-ai/dsh-brand": "workspace:*",
     "@deepseek-ai/dsh-skill-badge": "workspace:*",
     "@deepseek-ai/dsh-webhook-github": "workspace:*",

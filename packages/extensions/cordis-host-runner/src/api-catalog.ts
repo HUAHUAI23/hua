@@ -6530,6 +6530,30 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'payload', description: '.change - fresh current projection or clear tombstone.' }],
   },
   {
+    name: 'headless/prepare',
+    mode: 'serial',
+    signature: '\'headless/prepare\'(agent: Agent): Promise<void> | void',
+    summary: 'The run\'s Agent is composed and idle, and the task has not been submitted.',
+    description: 'The run\'s Agent is composed and idle, and the task has not been submitted. A rejection fails the run.',
+    parameters: [{ name: 'agent', description: 'Agent that owns the run.' }],
+  },
+  {
+    name: 'headless/report',
+    mode: 'serial',
+    signature: '\'headless/report\'(agent: Agent, report: HeadlessReport): Promise<void> | void',
+    summary: 'The run ended and its Session is flushed; the answer has not been written.',
+    description: 'The run ended and its Session is flushed; the answer has not been written.',
+    parameters: [{ name: 'agent', description: 'Agent that owns the run.' }, { name: 'report', description: 'additions to the output, and the exit code.' }],
+  },
+  {
+    name: 'headless/settle',
+    mode: 'serial',
+    signature: '\'headless/settle\'(agent: Agent): Promise<true | undefined> | true | undefined',
+    summary: 'The run\'s Agent and its subagents are idle.',
+    description: 'The run\'s Agent and its subagents are idle. A listener that still expects results for this run waits for a change and returns `true`; the runner then checks for new work and asks again. The run ends when no listener does.',
+    parameters: [{ name: 'agent', description: 'Agent that owns the run.' }],
+  },
+  {
     name: 'hmr/change',
     mode: 'emit',
     signature: '\'hmr/change\'(url: string): void',
@@ -9268,6 +9292,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'HarnessError',
     declaration: 'export class HarnessError extends Error {\n    readonly code: string;\n    constructor(message: string, code: string, options?: ErrorOptions);\n}',
+  },
+  {
+    name: 'HeadlessReport',
+    declaration: 'export interface HeadlessReport {\n    readonly lines: string[];\n    readonly fields: Record<string, unknown>;\n    exitCode: number;\n}',
   },
   {
     name: 'HookBudget',

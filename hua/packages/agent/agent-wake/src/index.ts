@@ -22,6 +22,8 @@ export const inject = ['genTasks', 'localTasks', 'jobs', 'agents', 'sessionContr
 
 /** 投递租约和写入方占用时的重查间隔，单位为毫秒。 */
 export const Config = Schema.object({
+  /** 只投递给本进程已打开的会话，不恢复其他会话。其余收据保持原状，由下一个 Host 投递。 */
+  liveOnly: Schema.boolean().default(false),
   leaseMs: Schema.natural().min(1).max(2_147_483_647).default(60_000),
   retryMs: Schema.natural().min(1).max(2_147_483_647).default(30_000),
 })
@@ -166,6 +168,7 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
     const { sessions, next } = receipts.scan(Date.now())
     schedule(next)
     for (const id of sessions) {
+      if (config.liveOnly && !ctx.agents.get(id)) continue
       queued.add(id)
       if (workers.has(id)) continue
       const work = Promise.resolve().then(async () => {

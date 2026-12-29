@@ -273,6 +273,7 @@ export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
  */
 export const EVENT_SCOPE_PAGE: Record<string, string> = {
   'app-boot': 'boot.md',
+  headless: 'boot.md',
   hmr: 'boot.md',
   'plugin-manager': 'boot.md',
   'plugin-market': 'boot.md',
@@ -1278,6 +1279,7 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   GenTaskId: 'hua/packages/foundation/ids/README.md',
   GenTaskStatus: 'hua/packages/foundation/contracts/README.md',
   GenerationCallFinishedEvent: 'hua/packages/generation/gen-tasks/README.md',
+  HeadlessReport: 'packages/bundle/headless/README.md',
   LocalTaskRecovered: 'hua/packages/generation/gen-tasks/README.md',
   LocalTaskSettled: 'hua/packages/generation/gen-tasks/README.md',
   LocalTaskUpdated: 'hua/packages/generation/gen-tasks/README.md',

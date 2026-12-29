@@ -246,6 +246,12 @@ export interface CanvasService {
    */
   canvasForSession(sessionId: SessionId): CanvasId | undefined
   /**
+   * Lists the canvases that a Session's Agent tool calls changed.
+   * @param sessionId - Session identity recorded with each change.
+   * @returns IDs of canvases that still exist, in creation order.
+   */
+  canvasesChangedBy?(sessionId: SessionId): readonly CanvasId[]
+  /**
    * Validates and applies an atomic operation batch.
    * @param id - canvas identity.
    * @param ops - operations applied together.

@@ -228,6 +228,8 @@ const delayMs = Schema.natural().min(1).max(2_147_483_647)
 
 /** Host scheduling limits. All delays are milliseconds. */
 export const Config = Schema.object({
+  /** 是否接管上次退出前的未完成任务。关闭时只调度本次新建或明确重试的任务。 */
+  recoverOnStartup: Schema.boolean().default(true),
   /** Concurrent poll requests across all connections, excluding backoff and download time. */
   globalConcurrency: Schema.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(4),
   /** Concurrent poll requests on one bound connection. */
@@ -344,6 +346,7 @@ export class GenTasksService implements GenTasks {
         }
         return []
       }
+      if (!this.#config.recoverOnStartup) return []
       for (const row of rows) {
         const draft = GenerationTaskDraftSchema.parse(parseJson(row.draft_json))
         inputRefs(dependencies.mediaStore, db, GenTaskIdSchema.parse(row.id), draft, 'ref')
