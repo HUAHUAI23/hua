@@ -94,6 +94,7 @@ export function createFakePlaybooks(options: FakePlaybooksOptions): Playbooks {
     work => { authorize(work.method.scope) },
     event => { notify(options.onRun, event) },
     committed,
+    event => { notify(options.onChanged, event) },
   )
   function scoped(scope: DocumentScope, id: MethodId, allowBuiltin = false) {
     if (!allowBuiltin && builtins.has(id)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
@@ -179,17 +180,21 @@ export function createFakePlaybooks(options: FakePlaybooksOptions): Playbooks {
       const work = script(edit.scriptId)
       work.check(edit.expectedRevision)
       if (change.kind === 'replaceMaterial') work.replaceMaterial(change, options.documents, author)
-      else work.update(change, (title, content) =>
-        options.documents.create(work.method.scope, { title, content, author, kind: 'text' }).id)
+      else {
+        work.update(change, (title, content) =>
+          options.documents.create(work.method.scope, { title, content, author, kind: 'text' }).id)
+        runs.syncPausedOnResize(work, change)
+      }
       notify(options.onChanged, {
         scope: work.method.scope, methodId: work.method.id, scriptId: work.id,
         ...(change.kind !== 'replaceMaterial' && { revision: work.revision }),
       })
-      return work.view()
+      return runs.read(work)
     },
     remove(edit) {
       const work = script(edit.scriptId)
       work.check(edit.expectedRevision)
+      runs.cancelAuto(work)
       scripts.delete(work.id)
       notify(options.onChanged, { scope: work.method.scope, methodId: work.method.id, scriptId: work.id, revision: work.revision + 1 })
     },
@@ -199,7 +204,11 @@ export function createFakePlaybooks(options: FakePlaybooksOptions): Playbooks {
     },
     read: (id, focus) => runs.read(script(id), focus),
     estimate: step => runs.estimate(script(step.scriptId), step),
+    estimateAutoWrite: request => runs.estimateAuto(script(request.scriptId), request),
     run: (step, quoteId, requestId) => runs.start(script(step.scriptId), step, quoteId, requestId),
+    startAutoWrite: (request, quoteId, requestId) => runs.startAuto(script(request.scriptId), request, quoteId, requestId),
+    stopAutoWrite: id => runs.read(runs.stopAuto(script(id))),
+    reconcileAutoWrite: (id, cancel) => runs.reconcileAuto(id, cancel),
     cancel: id => runs.reconcile(id, true),
     watchWriting: (id, signal) => new LiveWritings(() => {}).watch(script(id).id, signal),
     reconcile: id => runs.reconcile(id),
@@ -215,13 +224,14 @@ export function createFakePlaybooks(options: FakePlaybooksOptions): Playbooks {
         expectedVersion: preview.target.version, author,
       })
       committed(work, work.append(slot, version, source.inputs, undefined, target))
-      return work.view(preview.resume)
+      return runs.read(work, preview.resume)
     },
     amend(step, draft) {
       const work = script(step.scriptId)
+      if (work.autoWrite?.state === 'running') throw new PlaybookError('HUA_PLY_BUSY', { scriptId: work.id })
       const cp = work.amend(step, draft)
       if (cp) committed(work, cp)
-      return work.view(step)
+      return runs.read(work, step)
     },
     exportWork: (id, options) => script(id).exportWork(options),
     handoff: (id, episode) => script(id).handoff(episode),

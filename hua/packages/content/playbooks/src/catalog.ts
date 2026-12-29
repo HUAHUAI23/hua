@@ -15,9 +15,10 @@ import type { BasisCache } from './history.ts'
 import { validateMethod } from './positions.ts'
 import { basis, excerpt, ScriptState, validateCreation, validateEpisodes, validateText } from './script.ts'
 import { CheckpointReader, saveCheckpoint } from './stored-checkpoints.ts'
+import { findActiveAutoWrite, updateAutoWrite } from './stored-auto-writes.ts'
 import { fingerprint, storedDefinition, storedMethod, storedScope } from './stored-method.ts'
 import type {
-  CreateScriptInput, Edit, EpisodeSpec, RunId, StepId, MethodDefinition, MethodId, MethodSnapshot, MethodSummary, Page, PageOf, ScriptId, ScriptSummary,
+  CreateScriptInput, Edit, EpisodeSpec, RunId, ScriptChange, StepId, MethodDefinition, MethodId, MethodSnapshot, MethodSummary, Page, PageOf, ScriptId, ScriptSummary,
 } from './types.ts'
 
 /** Host 绑定已登记迁移的数据库、同一实例的 DOC 和访问策略。 */
@@ -219,8 +220,70 @@ export function createPlaybookCatalogCore(
     if (preview?.version === version && preview.work.id === id) return preview.work
     const work = load(db, row, new Map())
     // 采纳调用返回后，运行可能从 applying 转为 unknown 而没有新的 SQLite 提交。
-    if (!work.active) preview = { version, work }
+    if (!work.active && !work.autoWrite) preview = { version, work }
     return work
+  }
+
+  function assertNoRunningAutoWrite(db: SqliteSession, scriptId: ScriptId): void {
+    const auto = db.get("SELECT current_run_id FROM script_auto_writes WHERE script_id=? AND state='running'", [scriptId])
+    if (auto) {
+      throw new PlaybookError('HUA_PLY_BUSY', {
+        scriptId,
+        ...(typeof auto.current_run_id === 'string' && { runId: brandString<RunId>(auto.current_run_id) }),
+      })
+    }
+  }
+
+  function syncPausedAutoWriteOnResize(
+    db: SqliteSession,
+    work: ScriptState,
+    change: ScriptChange,
+  ): void {
+    if (change.kind !== 'setEpisodeCount' && change.kind !== 'deleteEpisode') return
+    const paused = findActiveAutoWrite(db, work.id)
+    if (!paused || paused.state !== 'paused') return
+    const total = work.input.episodes.length
+    if (total === 0) {
+      updateAutoWrite(db, paused.id, { fromStates: ['paused'], state: 'cancelled', now: Date.now() })
+      return
+    }
+    const nextTo = change.kind === 'deleteEpisode'
+      ? (change.episode <= paused.toEpisode ? Math.max(1, paused.toEpisode - 1) : Math.min(paused.toEpisode, total))
+      : Math.min(paused.toEpisode, total)
+    const nextFrom = change.kind === 'deleteEpisode' && change.episode < paused.fromEpisode
+      ? Math.max(1, paused.fromEpisode - 1)
+      : Math.min(paused.fromEpisode, nextTo)
+    const writtenKeys = paused.writtenEpisodeKeys.filter(key => work.episodeKeys.includes(key))
+    const { valid } = work.inspectState()
+    const nextSlot = work.slots.find(slot =>
+      slot.position.stageId === paused.stageId
+      && (slot.position.episode === null || slot.position.episode <= nextTo)
+      && !valid.has(slot))
+    if (!nextSlot) {
+      updateAutoWrite(db, paused.id, {
+        fromStates: ['paused'],
+        state: 'completed',
+        writtenEpisodeKeys: writtenKeys,
+        now: Date.now(),
+      })
+      return
+    }
+    const position = work.slots.some(slot =>
+      slot.position.stageId === paused.position.stageId
+      && slot.position.stepId === paused.position.stepId
+      && slot.position.episode === paused.position.episode
+      && (slot.position.episode === null || slot.position.episode <= nextTo))
+      ? paused.position
+      : nextSlot.position
+    updateAutoWrite(db, paused.id, {
+      fromStates: ['paused'],
+      fromEpisode: nextFrom,
+      toEpisode: nextTo,
+      position,
+      writtenEpisodeKeys: writtenKeys,
+      ...(paused.missing && paused.missing.episode !== null && paused.missing.episode > total && { missing: null }),
+      now: Date.now(),
+    })
   }
 
   function editable(db: SqliteSession, edit: Edit): ScriptState {
@@ -229,6 +292,7 @@ export function createPlaybookCatalogCore(
     const run = db.get(`SELECT id FROM script_runs WHERE script_id=?
       AND state IN ('queued', 'running', 'awaiting_checkpoint', 'applying', 'unknown')`, [work.id])
     if (run) throw new PlaybookError('HUA_PLY_BUSY', { scriptId: work.id, runId: brandString<RunId>(text(run.id)) })
+    assertNoRunningAutoWrite(db, work.id)
     return work
   }
 
@@ -389,6 +453,7 @@ export function createPlaybookCatalogCore(
           episode_keys: work.lastEpisodeKey === work.episodeKeys.length
             ? null : JSON.stringify({ keys: work.episodeKeys, last: work.lastEpisodeKey }),
         })
+        syncPausedAutoWriteOnResize(db, work, change)
         return work
       }))
       if (created) notifyDocumentUpdated(ctx, created.version)
@@ -398,6 +463,8 @@ export function createPlaybookCatalogCore(
     remove(edit) {
       const work = storage(() => database.transaction(db => {
         const work = editable(db, edit)
+        const paused = findActiveAutoWrite(db, work.id)
+        if (paused) updateAutoWrite(db, paused.id, { fromStates: ['paused'], state: 'cancelled', now: Date.now() })
         db.writeSyncable('scripts', { id: work.id, deleted: true })
         return work
       }))
@@ -444,6 +511,7 @@ export function createPlaybookCatalogCore(
         const active = db.get(`SELECT id FROM script_runs WHERE script_id=?
           AND state IN ('queued', 'running', 'awaiting_checkpoint', 'applying', 'unknown')`, [work.id])
         if (active) throw new PlaybookError('HUA_PLY_BUSY', { scriptId: work.id, runId: brandString<RunId>(text(active.id)) })
+        assertNoRunningAutoWrite(db, work.id)
         const cp = work.amend(step, draft)
         if (cp) {
           saveCheckpoint(db, work, cp)

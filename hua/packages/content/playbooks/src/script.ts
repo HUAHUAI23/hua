@@ -13,6 +13,7 @@ import { samePosition, stableReferenceOrder } from './step-request.ts'
 import { detectEpisodeCount } from './episode-count.ts'
 import { MAX_CREATIVE_NOTES_LENGTH, MAX_EPISODES } from './types.ts'
 import type {
+  AutoWriteView,
   WorkExport, WorkExportOptions,
   BasisChange, Checkpoint, CheckpointId, CreateScriptInput, Material, MethodSnapshot, PlaybookAction,
   CreateFromTextInput, EpisodeSpec, ScriptChange, Position, Quote, ReopenTarget, RunId, RunView, ScriptId, ScriptSummary, ScriptView, Step,
@@ -90,6 +91,7 @@ export class ScriptState {
   /** 已采纳运行的作者要求与手改，仅在准备写作时加载。 */
   adopted = new Map<CheckpointId, AdoptedRevision>()
   active: { view: RunView; quote: Pick<Quote, 'materials' | 'target'>; notes?: CandidateNotes; request?: string } | null = null
+  autoWrite: AutoWriteView | null = null
 
   constructor(
     readonly method: MethodSnapshot,
@@ -111,10 +113,22 @@ export class ScriptState {
       throw new PlaybookError('HUA_PLY_REVISION_CONFLICT', { scriptId: this.id, revision: this.revision })
     }
     if (this.active) throw new PlaybookError('HUA_PLY_BUSY', { scriptId: this.id, runId: this.active.view.id })
+    if (this.autoWrite?.state === 'running') {
+      throw new PlaybookError('HUA_PLY_BUSY', {
+        scriptId: this.id,
+        ...(this.autoWrite.currentRunId && { runId: this.autoWrite.currentRunId }),
+      })
+    }
   }
 
   /** @param step - 估价与占位时必须仍指向同一待审稿。 */
   checkStep(step: Step): void {
+    if (this.autoWrite?.state === 'running') {
+      throw new PlaybookError('HUA_PLY_BUSY', {
+        scriptId: this.id,
+        ...(this.autoWrite.currentRunId && { runId: this.autoWrite.currentRunId }),
+      })
+    }
     if (!step.candidate) {
       this.check(step.expectedRevision)
       return
@@ -283,6 +297,11 @@ export class ScriptState {
       new Set(this.supplements.map(s => s.documentId)))
   }
 
+  /** @returns 当前所有步骤与文档的有效性、变化和阻塞集合。 */
+  inspectState() {
+    return this.inspect()
+  }
+
   /**
    * @param options - 按方法的交付位置或阶段末步选稿。
    * @returns 按阶段、集号排列的文稿，未采用的候选不会替代定稿。
@@ -374,6 +393,7 @@ export class ScriptState {
       ...this.summary(valid), method: this.method, source: this.input.source, episodes: this.input.episodes, episodeKeys: this.episodeKeys,
       ...(this.creativeNotes && { creativeNotes: this.creativeNotes }),
       activeRun: this.active?.view ?? null,
+      ...(this.autoWrite && { autoWrite: this.autoWrite }),
     }
     if (!this.slots.length && gate?.episodic) {
       const first = gate.steps[0]
@@ -388,7 +408,11 @@ export class ScriptState {
         })),
       })
     }
-    const selected = focus ?? this.active?.view.position
+    const currentAuto = this.autoWrite
+    const autoPosition = currentAuto && this.slots.some(s => samePosition(s.position, currentAuto.position))
+      ? currentAuto.position
+      : undefined
+    const selected = focus ?? this.active?.view.position ?? autoPosition
     const slot = selected ? locate(this.slots, selected) : nextSlot(this.slots, valid)
       ?? (gate ? this.slots.at(-1) : this.slots.find(s => s.position.stepId === this.method.delivery.stepId))
     if (!slot) throw new PlaybookError('HUA_PLY_INVALID_METHOD')
@@ -398,13 +422,14 @@ export class ScriptState {
     }
     const waiting = slot.required.filter(s => !valid.has(s)).map(s => s.position)
     const actions: PlaybookAction[] = []
-    if (valid.has(slot) && slot.position.stepId === this.method.delivery.stepId) actions.push('handoff')
+    const autoWriting = this.autoWrite?.state === 'running'
+    if (!autoWriting && valid.has(slot) && slot.position.stepId === this.method.delivery.stepId) actions.push('handoff')
     let differences = changes.get(slot) ?? []
     if (this.active && locate(this.slots, this.active.view.position) === slot) {
       const { view: { state }, quote } = this.active
       if (state === 'running') actions.push('cancel')
       if (state === 'running' || state === 'unknown') actions.push('reconcile')
-      if (state === 'awaiting_checkpoint') {
+      if (!autoWriting && state === 'awaiting_checkpoint') {
         // 重写时，待审候选和上次采纳稿可能使用不同版本的原文。
         if (!blocked.has(slot)) {
           differences = this.quoteChanges(slot, quote, versions)
@@ -412,7 +437,7 @@ export class ScriptState {
         }
         actions.push('reject')
       }
-    } else if (!this.active && !waiting.length && !blocked.has(slot)) {
+    } else if (!this.active && !autoWriting && !waiting.length && !blocked.has(slot)) {
       actions.push(edited(slot) ? 'amend' : 'estimate')
     }
     return structuredClone({

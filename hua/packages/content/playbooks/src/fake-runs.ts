@@ -6,20 +6,26 @@ import {
 } from '@hua/chains'
 import type { TaskInitiator } from '@hua/contracts'
 import { uuidv7 } from '@hua/ids'
-import type { PlaybookRunEvent } from './contract.ts'
+import type { PlaybookChanged, PlaybookRunEvent } from './contract.ts'
 import { PlaybookError } from './errors.ts'
 import type { CandidateNotes } from './author-edits.ts'
+import { planAutoWrite } from './auto-write-plan.ts'
 import type { Slot } from './positions.ts'
 import { sameBasis } from './history.ts'
 import type { ScriptState } from './script.ts'
 import { checkRunIds, isActiveRunState, mapRunError, quoteStep, runIdempotencyKey, samePosition } from './step-request.ts'
-import type { Checkpoint, Edit, Quote, QuoteId, RequestId, RunId, RunState, RunView, Step } from './types.ts'
+import type {
+  AutoWriteId, AutoWritePauseReason, AutoWriteQuote, AutoWriteRequest, AutoWriteView,
+  Checkpoint, Edit, Position, Quote, QuoteId, RequestId, RunId, RunState, RunView, ScriptChange, ScriptId, Step,
+} from './types.ts'
 
 /** 查链入口没有直接应用能力。授权和发起人由 Host 提供。 */
 export interface RunOptions {
   readonly chains: Pick<Chains, 'estimate' | 'get' | 'outcome' | 'findByKey' | 'cancel'>
   readonly playbookChains: PlaybookChains
   readonly approved: (quote: Quote) => boolean
+  readonly approvedAutoWrite?: (quote: AutoWriteQuote) => boolean
+  readonly checkAutoWriteBudget?: (quote: Quote, origin: TaskInitiator) => void
   readonly origin: () => TaskInitiator
   readonly owner?: Parameters<PlaybookChains['run']>[2]
 }
@@ -51,11 +57,77 @@ export function createRuns(
   authorize: (script: ScriptState) => void,
   notify: (event: PlaybookRunEvent) => void,
   committed: (script: ScriptState, cp: Checkpoint) => void,
+  notifyChanged?: (event: PlaybookChanged) => void,
 ) {
   const { chains, playbookChains } = options
   const runs = new Map<RunId, Entry>()
   const requests = new Map<string, Entry>()
   const quotes = new Map<QuoteId, Quote>()
+  const autoQuotes = new Map<QuoteId, AutoWriteQuote>()
+
+  interface AutoEntry {
+    readonly id: AutoWriteId
+    readonly script: ScriptState
+    readonly requestId: RequestId
+    readonly quoteId: QuoteId
+    readonly request: AutoWriteRequest
+    readonly origin: TaskInitiator
+    fromEpisode: number
+    toEpisode: number
+    state: 'running' | 'paused' | 'completed' | 'cancelled'
+    position: Position
+    completedSteps: number
+    totalSteps: number
+    writtenEpisodeKeys: number[]
+    currentRunId?: RunId
+    pauseReason?: AutoWritePauseReason
+    missing?: Position
+    errorCode?: PlaybookError['code']
+    chainErrorCode?: RunView['chainErrorCode']
+  }
+
+  const autoWrites = new Map<AutoWriteId, AutoEntry>()
+  const autoRequests = new Map<string, AutoEntry>()
+  const activeAutos = new Map<ScriptId, AutoEntry>()
+
+  function toAutoView(auto: AutoEntry): AutoWriteView & { readonly terminal?: 'completed' | 'cancelled' } {
+    const writtenEpisodes = auto.writtenEpisodeKeys
+      .map(key => auto.script.episodeKeys.indexOf(key) + 1)
+      .filter(ep => ep > 0)
+      .sort((a, b) => a - b)
+    return structuredClone({
+      id: auto.id,
+      scriptId: auto.script.id,
+      stageId: auto.request.stageId,
+      fromEpisode: auto.fromEpisode,
+      toEpisode: auto.toEpisode,
+      state: auto.state === 'running' ? 'running' : 'paused',
+      ...(auto.state === 'completed' || auto.state === 'cancelled' ? { terminal: auto.state } : {}),
+      position: auto.position,
+      completedSteps: auto.completedSteps,
+      totalSteps: auto.totalSteps,
+      writtenEpisodes,
+      ...(auto.currentRunId ? { currentRunId: auto.currentRunId } : {}),
+      ...(auto.pauseReason ? { pauseReason: auto.pauseReason } : {}),
+      ...(auto.missing ? { missing: auto.missing } : {}),
+      ...(auto.errorCode ? { errorCode: auto.errorCode } : {}),
+      ...(auto.chainErrorCode ? { chainErrorCode: auto.chainErrorCode } : {}),
+    })
+  }
+
+  function syncScriptAuto(script: ScriptState): void {
+    const current = activeAutos.get(script.id)
+    if (!current || (current.state !== 'running' && current.state !== 'paused')) {
+      script.autoWrite = null
+      return
+    }
+    const { terminal: _terminal, ...view } = toAutoView(current)
+    script.autoWrite = view
+  }
+
+  function emitAutoChanged(script: ScriptState): void {
+    notifyChanged?.({ scope: script.method.scope, methodId: script.method.id, scriptId: script.id })
+  }
 
   function lookup(runId: RunId): Entry {
     const entry = runs.get(runId)
@@ -183,24 +255,49 @@ export function createRuns(
     }
     if (!outcome) {
       if (chain.status === 'running' && !entry.applying) return transition(entry, 'running', ids)
-      return uncertain(entry, ids)
+      const unk = uncertain(entry, ids)
+      afterStepSettled(entry, cancel)
+      return unk
     }
     const { usage, status } = outcome
-    if (status === 'cancelled') return transition(entry, status, { ...ids, usage })
+    if (status === 'cancelled') {
+      const cancelled = transition(entry, status, { ...ids, usage })
+      if (script.autoWrite?.state === 'running') cancelAuto(script)
+      else afterStepSettled(entry, cancel)
+      return cancelled
+    }
     if (status !== 'succeeded') {
       const errorCode = status === 'unknown' ? 'HUA_PLY_OUTCOME_UNKNOWN' : 'HUA_PLY_CHAIN_FAILED'
-      return transition(entry, status, { ...ids, usage, errorCode, chainErrorCode: outcome.errorCode })
+      const ended = transition(entry, status, { ...ids, usage, errorCode, chainErrorCode: outcome.errorCode })
+      afterStepSettled(entry, cancel)
+      return ended
     }
     if (outcome.candidate.chain !== 'screenplay' || !outcome.candidate.content.trim() || !sameBasis(outcome.candidate.basisRefs, quote.materials)) {
-      return transition(entry, 'failed', { ...ids, usage, errorCode: 'HUA_PLY_CHAIN_FAILED', chainErrorCode: 'HUA_CHAIN_OUTPUT_INVALID' })
+      const failed = transition(entry, 'failed', { ...ids, usage, errorCode: 'HUA_PLY_CHAIN_FAILED', chainErrorCode: 'HUA_CHAIN_OUTPUT_INVALID' })
+      afterStepSettled(entry, cancel)
+      return failed
     }
     const receipt = outcome.receipts.find(item => item.kind === 'document')
-    if (receipt) return record(entry, receipt, ids)
+    if (receipt) {
+      const recorded = record(entry, receipt, ids)
+      afterStepSettled(entry, cancel)
+      return recorded
+    }
     if (entry.applying) return uncertain(entry, ids)
     if (!cancel && view.state === 'running' && entry.autoOrigin && !outcome.diagnostics.length) {
-      return adopt(entry, chain.id, entry.autoOrigin, { ...ids, usage })
+      try {
+        const adopted = adopt(entry, chain.id, entry.autoOrigin, { ...ids, usage })
+        afterStepSettled(entry, false)
+        return adopted
+      } catch (cause) {
+        afterStepSettled(entry, false)
+        throw cause
+      }
     }
-    return transition(entry, 'awaiting_checkpoint', { ...ids, usage })
+    const awaiting = transition(entry, 'awaiting_checkpoint', { ...ids, usage })
+    if (cancel && script.autoWrite?.state === 'running') cancelAuto(script)
+    else afterStepSettled(entry, cancel)
+    return awaiting
   }
 
   function decide(edit: Edit, runId: RunId, action: 'adopt' | 'reject' | { readonly restore: RunId }) {
@@ -257,8 +354,307 @@ export function createRuns(
     return result
   }
 
+  function cancelAuto(script: ScriptState): void {
+    const auto = activeAutos.get(script.id)
+    if (!auto) return
+    auto.state = 'cancelled'
+    delete auto.currentRunId
+    activeAutos.delete(script.id)
+    syncScriptAuto(script)
+    emitAutoChanged(script)
+  }
+
+  function pauseAuto(
+    auto: AutoEntry,
+    reason: AutoWritePauseReason,
+    position: Position,
+    extra: { missing?: Position; errorCode?: PlaybookError['code']; chainErrorCode?: RunView['chainErrorCode']; currentRunId?: RunId } = {},
+  ): void {
+    auto.state = 'paused'
+    auto.pauseReason = reason
+    auto.position = position
+    if (extra.missing) auto.missing = extra.missing
+    else delete auto.missing
+    if (extra.errorCode) auto.errorCode = extra.errorCode
+    else delete auto.errorCode
+    if (extra.chainErrorCode) auto.chainErrorCode = extra.chainErrorCode
+    else delete auto.chainErrorCode
+    if (extra.currentRunId) auto.currentRunId = extra.currentRunId
+    else delete auto.currentRunId
+    syncScriptAuto(auto.script)
+    emitAutoChanged(auto.script)
+  }
+
+  function dispatchAutoStep(auto: AutoEntry, prepared: ReturnType<typeof quoteStep>): void {
+    const { script, origin } = auto
+    const { quote, request, slot, notes } = prepared
+    const id = brandString<RunId>(uuidv7())
+    const reqId = brandString<RequestId>(`auto:${auto.id}:${String(auto.completedSteps + 1)}:${id}`)
+    const view: RunView = { id, scriptId: script.id, position: slot.position, quoteId: quote.id, requestId: reqId, state: 'queued' }
+    const entry: Entry = {
+      script, slot, quote, autoOrigin: origin, archived: false, notes, key: runIdempotencyKey(id), view, applying: false,
+    }
+    runs.set(id, entry)
+    requests.set(JSON.stringify([script.id, reqId]), entry)
+    auto.currentRunId = id
+    auto.position = slot.position
+    syncScriptAuto(script)
+    transition(entry, 'queued')
+    let chain: ChainRun
+    try {
+      authorize(script)
+      script.checkQuote(slot, quote)
+      chain = playbookChains.run(id, { ...request, idempotencyKey: entry.key }, options.owner)
+    } catch (cause) {
+      const error = mapRunError(cause)
+      if (error.code === 'HUA_PLY_OUTCOME_UNKNOWN') {
+        uncertain(entry, { cause })
+        pauseAuto(auto, 'outcome_unknown', slot.position, { errorCode: 'HUA_PLY_OUTCOME_UNKNOWN', currentRunId: id })
+        return
+      }
+      transition(entry, 'failed', { errorCode: error.code })
+      pauseAuto(auto, error.code === 'HUA_PLY_BUDGET_EXCEEDED' || error.code === 'HUA_PLY_BUDGET_UNAVAILABLE'
+        ? 'budget_exceeded'
+        : error.code === 'HUA_PLY_MISSING_INPUT' || error.code === 'HUA_PLY_STALE_INPUT'
+          ? 'missing_input'
+          : 'failed', slot.position, {
+        errorCode: error.code,
+        ...(cause instanceof ChainError && { chainErrorCode: cause.code }),
+      })
+      return
+    }
+    transition(entry, 'running', { chainRunId: chain.id, jobId: chain.jobId })
+    if (chain.status === 'succeeded') reconcile(id)
+  }
+
+  function afterStepSettled(entry: Entry, cancelled: boolean): void {
+    const auto = activeAutos.get(entry.script.id)
+    if (!auto || auto.state !== 'running' || auto.currentRunId !== entry.view.id) return
+    const { script } = auto
+    const state = entry.view.state
+    if (cancelled || state === 'cancelled') {
+      cancelAuto(script)
+      return
+    }
+    if (state === 'unknown') {
+      pauseAuto(auto, 'outcome_unknown', entry.view.position, {
+        errorCode: 'HUA_PLY_OUTCOME_UNKNOWN',
+        currentRunId: entry.view.id,
+      })
+      return
+    }
+    if (state === 'awaiting_checkpoint') {
+      const reason: AutoWritePauseReason = entry.view.errorCode === 'HUA_PLY_MISSING_INPUT'
+        || entry.view.errorCode === 'HUA_PLY_STALE_INPUT'
+        ? 'missing_input'
+        : 'checkpoint'
+      pauseAuto(auto, reason, entry.view.position, {
+        ...(entry.view.errorCode && { errorCode: entry.view.errorCode }),
+        currentRunId: entry.view.id,
+      })
+      return
+    }
+    if (state === 'failed' || state === 'interrupted') {
+      pauseAuto(auto, state === 'interrupted' ? 'interrupted' : 'failed', entry.view.position, {
+        ...(entry.view.errorCode && { errorCode: entry.view.errorCode }),
+        ...(entry.view.chainErrorCode && { chainErrorCode: entry.view.chainErrorCode }),
+      })
+      return
+    }
+    if (state !== 'adopted') return
+
+    auto.completedSteps += 1
+    delete auto.currentRunId
+    const { valid, blocked, versions } = script.inspectState()
+    const ep = entry.slot.position.episode
+    if (ep !== null) {
+      const epKey = script.episodeKeys[ep - 1]
+      const epDone = script.slots
+        .filter(s => s.position.stageId === auto.request.stageId && s.position.episode === ep)
+        .every(s => valid.has(s))
+      if (epDone && epKey !== undefined && !auto.writtenEpisodeKeys.includes(epKey)) {
+        auto.writtenEpisodeKeys.push(epKey)
+      }
+    }
+
+    const next = script.slots.find(slot =>
+      slot.position.stageId === auto.request.stageId
+      && (slot.position.episode === null || slot.position.episode <= auto.toEpisode)
+      && !valid.has(slot))
+    if (!next) {
+      auto.state = 'completed'
+      activeAutos.delete(script.id)
+      syncScriptAuto(script)
+      emitAutoChanged(script)
+      return
+    }
+    const saved = next.history.at(-1)
+    if (saved && versions.get(saved.documentId) !== saved.version) {
+      pauseAuto(auto, 'checkpoint', next.position)
+      return
+    }
+    const waiting = next.required.filter(req => !valid.has(req))
+    if (waiting.length > 0 || blocked.has(next)) {
+      pauseAuto(auto, 'missing_input', next.position, { ...(waiting[0] && { missing: waiting[0].position }) })
+      return
+    }
+
+    script.autoWrite = null
+    let prepared: ReturnType<typeof quoteStep>
+    try {
+      prepared = quoteStep(script, { scriptId: script.id, expectedRevision: script.revision, ...next.position }, chains)
+      options.checkAutoWriteBudget?.(prepared.quote, auto.origin)
+    } catch (cause) {
+      const error = mapRunError(cause)
+      const reason: AutoWritePauseReason = error.code === 'HUA_PLY_BUDGET_EXCEEDED' || error.code === 'HUA_PLY_BUDGET_UNAVAILABLE'
+        ? 'budget_exceeded'
+        : error.code === 'HUA_PLY_MISSING_INPUT' || error.code === 'HUA_PLY_STALE_INPUT'
+          ? 'missing_input'
+          : 'failed'
+      pauseAuto(auto, reason, next.position, {
+        errorCode: error.code,
+        ...(error.details.positions?.[0] && { missing: error.details.positions[0] }),
+      })
+      return
+    }
+    syncScriptAuto(script)
+    dispatchAutoStep(auto, prepared)
+  }
+
+  function estimateAuto(script: ScriptState, request: AutoWriteRequest): AutoWriteQuote {
+    const planned = planAutoWrite(script, request, chains)
+    autoQuotes.set(planned.quote.id, planned.quote)
+    return structuredClone(planned.quote)
+  }
+
+  function startAuto(script: ScriptState, request: AutoWriteRequest, quoteId: QuoteId, requestId: RequestId): AutoWriteView {
+    if (typeof requestId !== 'string' || !requestId.trim()) {
+      throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT', { scriptId: script.id })
+    }
+    const reqKey = JSON.stringify([script.id, requestId])
+    const prior = autoRequests.get(reqKey)
+    if (prior) {
+      if (prior.quoteId !== quoteId || !isDeepStrictEqual(prior.request, request)) {
+        throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT', { scriptId: script.id })
+      }
+      const { terminal: _terminal, ...view } = toAutoView(prior)
+      return view
+    }
+    const approvedQuote = autoQuotes.get(quoteId)
+    if (!approvedQuote || !isDeepStrictEqual(approvedQuote.request, request)) {
+      throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
+    }
+    const planned = planAutoWrite(script, request, chains)
+    if (planned.quote.id !== quoteId) {
+      const priceChanged = !isDeepStrictEqual(approvedQuote.ceiling, planned.quote.ceiling)
+      throw new PlaybookError(priceChanged ? 'HUA_PLY_APPROVAL_REQUIRED' : 'HUA_PLY_STALE_INPUT')
+    }
+    const granted = options.approvedAutoWrite
+      ? options.approvedAutoWrite(structuredClone(planned.quote))
+      : options.approved(structuredClone(planned.quote.firstStep))
+    if (!granted) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
+    const origin = options.origin()
+    const existing = activeAutos.get(script.id)
+    if (existing?.state === 'running') throw new PlaybookError('HUA_PLY_BUSY', { scriptId: script.id })
+    const resuming = existing?.state === 'paused' && existing.request.stageId === request.stageId
+      && request.toEpisode >= existing.fromEpisode
+    if (existing) {
+      existing.state = 'cancelled'
+      activeAutos.delete(script.id)
+    }
+    const id = brandString<AutoWriteId>(uuidv7())
+    const entry: AutoEntry = {
+      id,
+      script,
+      requestId,
+      quoteId,
+      request: planned.quote.request,
+      origin,
+      fromEpisode: resuming ? existing.fromEpisode : planned.quote.fromEpisode,
+      toEpisode: request.toEpisode,
+      state: 'running',
+      position: planned.firstPrepared.slot.position,
+      completedSteps: resuming ? existing.completedSteps : 0,
+      totalSteps: (resuming ? existing.completedSteps : 0) + planned.quote.stepCount,
+      writtenEpisodeKeys: resuming ? [...existing.writtenEpisodeKeys] : [],
+    }
+    autoWrites.set(id, entry)
+    autoRequests.set(reqKey, entry)
+    activeAutos.set(script.id, entry)
+    syncScriptAuto(script)
+    emitAutoChanged(script)
+    dispatchAutoStep(entry, planned.firstPrepared)
+    const { terminal: _terminal, ...view } = toAutoView(entry)
+    return view
+  }
+
+  function stopAuto(script: ScriptState): ScriptState {
+    authorize(script)
+    const auto = activeAutos.get(script.id)
+    if (auto) {
+      const runningId = auto.currentRunId
+      cancelAuto(script)
+      if (runningId && runs.get(runningId)?.view.state === 'running') {
+        reconcile(runningId, true)
+      }
+    }
+    return script
+  }
+
+  function reconcileAuto(id: AutoWriteId, cancel = false): AutoWriteView & { readonly terminal?: 'completed' | 'cancelled' } {
+    const auto = autoWrites.get(id)
+    if (!auto) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+    authorize(auto.script)
+    const currentRun = auto.currentRunId ? runs.get(auto.currentRunId) : undefined
+    if (cancel && (auto.state === 'running' || auto.state === 'paused')) {
+      stopAuto(auto.script)
+    } else if (currentRun && isActiveRunState(currentRun.view.state)) {
+      reconcile(currentRun.view.id, false)
+    }
+    return toAutoView(auto)
+  }
+
+  function syncPausedOnResize(script: ScriptState, change: ScriptChange): void {
+    if (change.kind !== 'setEpisodeCount' && change.kind !== 'deleteEpisode') return
+    const paused = activeAutos.get(script.id)
+    if (!paused || paused.state !== 'paused') return
+    const total = script.input.episodes.length
+    if (total === 0) {
+      paused.state = 'cancelled'
+      activeAutos.delete(script.id)
+      syncScriptAuto(script)
+      return
+    }
+    const nextTo = change.kind === 'deleteEpisode'
+      ? (change.episode <= paused.toEpisode ? Math.max(1, paused.toEpisode - 1) : Math.min(paused.toEpisode, total))
+      : Math.min(paused.toEpisode, total)
+    const nextFrom = change.kind === 'deleteEpisode' && change.episode < paused.fromEpisode
+      ? Math.max(1, paused.fromEpisode - 1)
+      : Math.min(paused.fromEpisode, nextTo)
+    paused.writtenEpisodeKeys = paused.writtenEpisodeKeys.filter(key => script.episodeKeys.includes(key))
+    const { valid } = script.inspectState()
+    const nextSlot = script.slots.find(slot =>
+      slot.position.stageId === paused.request.stageId
+      && (slot.position.episode === null || slot.position.episode <= nextTo)
+      && !valid.has(slot))
+    if (!nextSlot) {
+      paused.state = 'completed'
+      activeAutos.delete(script.id)
+      syncScriptAuto(script)
+      return
+    }
+    paused.fromEpisode = nextFrom
+    paused.toEpisode = nextTo
+    if (!script.slots.some(s => samePosition(s.position, paused.position) && (s.position.episode === null || s.position.episode <= nextTo))) {
+      paused.position = nextSlot.position
+    }
+    if (paused.missing?.episode !== null && paused.missing && paused.missing.episode > total) delete paused.missing
+    syncScriptAuto(script)
+  }
+
   return {
     read(script: ScriptState, focus?: RunView['position']) {
+      syncScriptAuto(script)
       const view = script.view(focus)
       const versions = [...runs.values()].reverse().flatMap(entry =>
         entry.archived && entry.script === script && entry.view.chainRunId && samePosition(entry.view.position, view.focus)
@@ -266,6 +662,12 @@ export function createRuns(
       return versions.length ? { ...view, candidateVersions: versions } : view
     },
     estimate: (script: ScriptState, step: Step) => structuredClone(estimate(script, step).quote),
+    estimateAuto,
+    startAuto,
+    stopAuto,
+    reconcileAuto,
+    syncPausedOnResize,
+    cancelAuto,
     start, reconcile, decide,
   }
 }

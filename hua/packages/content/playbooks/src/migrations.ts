@@ -230,4 +230,41 @@ export const PLAYBOOK_MIGRATIONS: readonly ModuleMigration[] = [{
     }
     db.exec('CREATE INDEX IF NOT EXISTS script_runs_pending_agent ON script_runs(pending_agent_session) WHERE pending_agent_session IS NOT NULL')
   },
+}, {
+  version: 14,
+  up(db) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS script_auto_writes (
+        ${record},
+        script_id TEXT NOT NULL REFERENCES scripts(id),
+        request_id TEXT NOT NULL CHECK (length(trim(request_id)) > 0),
+        request_hash TEXT NOT NULL CHECK (length(request_hash) > 0),
+        stage_id TEXT NOT NULL CHECK (length(trim(stage_id)) > 0),
+        from_episode INTEGER NOT NULL CHECK (from_episode > 0),
+        to_episode INTEGER NOT NULL CHECK (to_episode >= from_episode),
+        state TEXT NOT NULL CHECK (state IN ('running', 'paused', 'completed', 'cancelled')),
+        position_json TEXT NOT NULL CHECK (
+          json_valid(position_json)
+          AND json_type(position_json, '$.stageId') IS 'text'
+          AND json_type(position_json, '$.stepId') IS 'text'
+          AND (json_type(position_json, '$.episode') IS 'null' OR
+            (json_type(position_json, '$.episode') IS 'integer' AND json_extract(position_json, '$.episode') > 0))
+        ),
+        completed_steps INTEGER NOT NULL CHECK (completed_steps >= 0),
+        total_steps INTEGER NOT NULL CHECK (total_steps > 0),
+        written_keys_json TEXT NOT NULL CHECK (json_valid(written_keys_json) AND json_type(written_keys_json) IS 'array'),
+        origin_json TEXT NOT NULL CHECK (json_valid(origin_json)),
+        current_run_id TEXT REFERENCES script_runs(id),
+        pause_reason TEXT CHECK (pause_reason IS NULL OR pause_reason IN (
+          'checkpoint', 'missing_input', 'budget_exceeded', 'failed', 'interrupted', 'outcome_unknown'
+        )),
+        missing_json TEXT CHECK (missing_json IS NULL OR json_valid(missing_json)),
+        error_code TEXT,
+        chain_error_code TEXT,
+        UNIQUE (script_id, request_id)
+      ) STRICT;
+      CREATE UNIQUE INDEX IF NOT EXISTS script_auto_writes_active ON script_auto_writes(script_id)
+        WHERE state IN ('running', 'paused');
+    `)
+  },
 }]

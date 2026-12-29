@@ -8,17 +8,25 @@ import type { DocumentScope } from '@hua/documents'
 import type { TaskInitiator } from '@hua/contracts'
 import { uuidv7 } from '@hua/ids'
 import { createPlaybookCatalogCore, type PlaybookCatalogOptions } from './catalog.ts'
+import { planAutoWrite } from './auto-write-plan.ts'
 import type { PlaybookRunEvent, Playbooks } from './contract.ts'
 import { PlaybookError, type PlaybookErrorCode } from './errors.ts'
 import { sameBasis } from './history.ts'
 import { LiveWritings } from './live-writing.ts'
 import { locate } from './positions.ts'
-import { canonicalDigest, checkRunIds, isActiveRunState, mapRunError, quoteStep, runIdempotencyKey, samePosition } from './step-request.ts'
+import { canonicalDigest, checkRunIds, isActiveRunState, mapRunError, quoteStep, runIdempotencyKey, samePosition, type PreparedStepQuote } from './step-request.ts'
+import {
+  findActiveAutoWrite, findAutoWriteById, findAutoWriteByRequest, insertAutoWrite, runningAutoWriteIds, toAutoWriteView, updateAutoWrite,
+  type StoredAutoWrite,
+} from './stored-auto-writes.ts'
 import {
   adoptedRevisions, candidateVersions, findActiveRun, findRunById, findRunByRequest, insertQueuedRun, recoveryIds, runLocation, savePartialText, toRunView, unfinishedRun, updateRunState,
   type RunRuntimeMeta, type StoredScriptRun,
 } from './stored-runs.ts'
-import type { Quote, QuoteId, RunId, RunState, RunView, Step, StepDefinition } from './types.ts'
+import type {
+  AutoWriteId, AutoWritePauseReason, AutoWriteQuote, AutoWriteView,
+  Position, Quote, QuoteId, RequestId, RunId, RunState, RunView, ScriptId, Step, StepDefinition,
+} from './types.ts'
 
 const MAX_CACHED_QUOTES = 512
 const MAX_CACHED_META = 1024
@@ -32,13 +40,24 @@ export interface PlaybookRunnerOptions extends PlaybookCatalogOptions {
   /** 绑定 PLY 运行的派发与唯一应用入口。 */
   readonly playbookChains: Pick<PlaybookChains, 'apply'> & {
     run(...args: [
-      ...Parameters<PlaybookChains['run']>, model: StepDefinition['model'], preview: (event: ChainPreviewEvent) => void,
+      ...Parameters<PlaybookChains['run']>, model: StepDefinition['model'], preview: (event: ChainPreviewEvent) => void, origin?: TaskInitiator,
     ]): ChainRun
   }
   /** 按方法快照解析实际路由，并将同一选择绑定到报价服务。 */
   readonly resolveRoute?: (scope: DocumentScope, model: StepDefinition['model']) => NonNullable<Quote['route']>
   /** Host 对当前冻结报价的审批结果。 */
   readonly approved: (quote: Quote) => boolean
+  /** Host 对当前分集连写冻结报价的审批结果，省略时回退检查首步报价。 */
+  readonly approvedAutoWrite?: (quote: AutoWriteQuote) => boolean
+  /** 连写推进下一步前刷新动态模型能力。 */
+  readonly beforeAutoWriteStep?: (scope: DocumentScope, step: Step, origin: TaskInitiator) => Promise<void> | void
+  /** 连写推进下一步前核对会话剩余预算。 */
+  readonly checkAutoWriteBudget?: (scope: DocumentScope, quote: Quote, origin: TaskInitiator) => void
+  /** 连写进入暂停、完成或取消状态后的观察器。 */
+  readonly onAutoWriteSettled?: (
+    view: AutoWriteView & { readonly terminal?: 'completed' | 'cancelled' },
+    origin: TaskInitiator,
+  ) => void
   /** Host 从当前调用者解析的发起人。 */
   readonly origin: () => TaskInitiator
   /** CHN job 的 Host 所有者。 */
@@ -64,9 +83,14 @@ export type PlaybookRunner = Playbooks
 export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRunner {
   const { database } = options
   const quotes = new Map<QuoteId, Quote>()
+  const autoQuotes = new Map<QuoteId, AutoWriteQuote>()
   const runMeta = new Map<RunId, RunRuntimeMeta>()
   const dispatching = new Set<RunId>()
   const applying = new Set<RunId>()
+  const drivingAutoWrites = new Set<ScriptId>()
+  const pendingAutoDrives = new Set<ScriptId>()
+  const lifecycle = new AbortController()
+  const isDisposed = () => lifecycle.signal.aborted
   const live = new LiveWritings((id, text) => {
     try {
       storage(() => { database.transaction(db => { savePartialText(db, id, text) }) })
@@ -75,7 +99,10 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     }
   })
 
-  options.ctx.effect(() => () => { live.dispose() }, 'playbook live writing')
+  options.ctx.effect(() => () => {
+    lifecycle.abort()
+    live.dispose()
+  }, 'playbook live writing')
 
   function runView(run: StoredScriptRun, meta = runMeta.get(run.id)): RunView {
     const progress = live.progress(run)
@@ -97,6 +124,16 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     }
   }
 
+  function rememberAutoQuote(quote: AutoWriteQuote): void {
+    autoQuotes.delete(quote.id)
+    autoQuotes.set(quote.id, quote)
+    while (autoQuotes.size > MAX_CACHED_QUOTES) {
+      const oldest = autoQuotes.keys().next().value
+      if (oldest === undefined) break
+      autoQuotes.delete(oldest)
+    }
+  }
+
   function rememberMeta(id: RunId, meta: RunRuntimeMeta): void {
     runMeta.delete(id)
     runMeta.set(id, meta)
@@ -107,14 +144,20 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     }
   }
 
-  const { catalog, storage, script, scriptMeta } = createPlaybookCatalogCore(options, (db, work) => {
+  const { catalog, storage, notify, script, scriptMeta } = createPlaybookCatalogCore(options, (db, work) => {
     const active = findActiveRun(db, work.id)
-    if (!active) return
-    work.active = {
-      view: runView(active),
-      ...(active.authorRequest && { request: active.authorRequest }),
-      ...(active.notes && { notes: active.notes }),
-      quote: { materials: active.materials, target: active.target },
+    if (active) {
+      work.active = {
+        view: runView(active),
+        ...(active.authorRequest && { request: active.authorRequest }),
+        ...(active.notes && { notes: active.notes }),
+        quote: { materials: active.materials, target: active.target },
+      }
+    }
+    const auto = findActiveAutoWrite(db, work.id)
+    if (auto) {
+      const { terminal: _terminal, ...view } = toAutoWriteView(auto, work.episodeKeys)
+      work.autoWrite = view
     }
   })
 
@@ -160,9 +203,10 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     return { ...opening, requests: [...stopped.notes?.previousRequests ?? [], ...(request ? [request] : [])] }
   }
 
-  function prepareStep(step: Step) {
+  function prepareStep(step: Step, allowRunningAutoWrite = false) {
     const { work, opening } = storage(() => database.read(db => {
       const loaded = script(db, step.scriptId)
+      if (allowRunningAutoWrite) loaded.autoWrite = null
       loaded.adopted = adoptedRevisions(db, loaded.id)
       if (step.continueFrom === undefined) return { work: loaded, opening: undefined }
       const location = runLocation(loaded.episodeKeys, step)
@@ -267,6 +311,16 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
   type Trigger = 'manual' | 'cancel' | 'startup' | Pick<ChainSettledEvent, 'scope' | 'runId'>
 
   function reconcile(runId: RunId, trigger: Trigger = 'manual'): RunView {
+    const result = reconcileCore(runId, trigger)
+    if (trigger === 'cancel') {
+      cancelRunningAutoWriteOnScript(result.scriptId)
+    } else if (trigger !== 'startup' && !isActiveRunState(result.state) || result.state === 'awaiting_checkpoint' || result.state === 'unknown') {
+      if (trigger !== 'startup') scheduleAutoWrite(result.scriptId)
+    }
+    return result
+  }
+
+  function reconcileCore(runId: RunId, trigger: Trigger = 'manual'): RunView {
     const cancel = trigger === 'cancel'
     const { run, scope } = authorizedRun(runId)
     if (!isActiveRunState(run.state)) return runView(run)
@@ -312,7 +366,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
         return runView(current.state === 'running' ? uncertain(current, chain.id) : current)
       }
       // CHN 可能已在同步终态通知中推进了本地运行。
-      return reconcile(runId)
+      return reconcileCore(runId)
     }
     let outcome: ChainOutcome | undefined
     try {
@@ -460,6 +514,519 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     })
   }
 
+  function emitAutoWriteChanged(scriptId: ScriptId): void {
+    try {
+      const meta = storage(() => database.read(db => {
+        const loaded = script(db, scriptId)
+        return { scope: loaded.method.scope, methodId: loaded.method.id }
+      }))
+      notify({ ...meta, scriptId })
+    } catch (cause) {
+      options.logger?.warn('Auto-write change notification failed', { scriptId, code: mapRunError(cause).code })
+    }
+  }
+
+  function notifyAutoWriteSettled(stored: StoredAutoWrite, episodeKeys: readonly number[]): void {
+    try {
+      options.onAutoWriteSettled?.(toAutoWriteView(stored, episodeKeys), stored.origin)
+    } catch (error) {
+      options.logger?.warn('Auto-write settled listener failed', { error })
+    }
+  }
+
+  function cancelRunningAutoWriteOnScript(scriptId: ScriptId): void {
+    const settled = storage(() => database.transaction(db => {
+      const auto = findActiveAutoWrite(db, scriptId)
+      if (!auto || auto.state !== 'running') return undefined
+      const work = script(db, scriptId)
+      const updated = updateAutoWrite(db, auto.id, {
+        fromStates: ['running'],
+        state: 'cancelled',
+        currentRunId: null,
+        now: Date.now(),
+      })
+      return { updated, keys: work.episodeKeys }
+    }))
+    if (!settled) return
+    emitAutoWriteChanged(scriptId)
+    notifyAutoWriteSettled(settled.updated, settled.keys)
+  }
+
+  function toPosition(value: Position): Position {
+    return { stageId: value.stageId, stepId: value.stepId, episode: value.episode }
+  }
+
+  function dispatchPreparedRun(
+    queued: StoredScriptRun,
+    scope: DocumentScope,
+    prepared: PreparedStepQuote,
+    initiator: TaskInitiator,
+    isAutoWrite = false,
+  ): RunView {
+    const { quote, request } = prepared
+    const step = quote.step
+    rememberMeta(queued.id, { step })
+    live.open(queued, request.intent.step?.written?.text ?? '')
+    let chain: ChainRun
+    dispatching.add(queued.id)
+    try {
+      emitRun(queued)
+      storage(() => {
+        database.transaction(db => {
+          const work = script(db, step.scriptId)
+          if (work.active?.view.id !== queued.id || work.active.view.state !== 'queued') {
+            throw new PlaybookError('HUA_PLY_BUSY', { scriptId: step.scriptId, runId: queued.id })
+          }
+          work.checkQuote(locate(work.slots, step), quote)
+          const result = db.run(`UPDATE script_runs SET dispatch_started=1
+            WHERE id=? AND state='queued' AND dispatch_started=0`, [queued.id])
+          if (result.changes !== 1) throw new PlaybookError('HUA_PLY_BUSY', { runId: queued.id })
+        })
+      })
+      chain = options.playbookChains.run(
+        queued.id,
+        { ...request, idempotencyKey: runIdempotencyKey(queued.id) },
+        options.owner,
+        quote.route?.mode === 'step' ? { provider: quote.route.provider, model: quote.route.model } : undefined,
+        event => { live.push(queued, event) },
+        isAutoWrite ? initiator : undefined,
+      )
+    } catch (cause) {
+      const error = mapRunError(cause)
+      const chainErrorCode = cause instanceof ChainError ? cause.code : undefined
+      if (error.code === 'HUA_PLY_OUTCOME_UNKNOWN') {
+        let unknown: StoredScriptRun
+        try {
+          unknown = markState(queued.id, {
+            fromStates: ['queued'],
+            state: 'unknown',
+            errorCode: 'HUA_PLY_OUTCOME_UNKNOWN',
+            now: Date.now(),
+          })
+        } catch (storageCause) {
+          throw new PlaybookError('HUA_PLY_OUTCOME_UNKNOWN', { scriptId: step.scriptId, runId: queued.id }, { cause: storageCause })
+        }
+        rememberMeta(queued.id, { step, ...(chainErrorCode ? { chainErrorCode } : {}) })
+        emitRun(unknown)
+        return runView(unknown)
+      }
+      const failed = markState(queued.id, {
+        fromStates: ['queued'],
+        state: 'failed',
+        errorCode: error.code,
+        now: Date.now(),
+      })
+      rememberMeta(queued.id, { step, ...(chainErrorCode ? { chainErrorCode } : {}) })
+      emitRun(failed)
+      throw error
+    } finally {
+      dispatching.delete(queued.id)
+    }
+
+    const validChain = chain.application === 'playbook'
+      && chain.chain === 'screenplay'
+      && chain.scope.kind === scope.kind
+      && chain.scope.id === scope.id
+
+    if (!validChain) {
+      const unknown = markState(queued.id, {
+        fromStates: ['queued'],
+        state: 'unknown',
+        errorCode: 'HUA_PLY_OUTCOME_UNKNOWN',
+        now: Date.now(),
+      })
+      emitRun(unknown)
+      return runView(unknown)
+    }
+
+    const nextState: RunState = chain.status === 'running' || chain.status === 'succeeded'
+      ? 'running'
+      : chain.status
+    const nextErrorCode: PlaybookErrorCode | null = nextState === 'unknown'
+      ? 'HUA_PLY_OUTCOME_UNKNOWN'
+      : nextState === 'failed' || nextState === 'interrupted'
+        ? 'HUA_PLY_CHAIN_FAILED'
+        : null
+
+    let persisted: StoredScriptRun
+    try {
+      persisted = markState(queued.id, {
+        fromStates: ['queued'],
+        state: nextState,
+        chainRunId: chain.id,
+        ...(initiator.author === 'agent' && chain.status === 'running' && chain.jobId
+          && { pendingAgentSession: initiator.sessionId }),
+        errorCode: nextErrorCode,
+        now: Date.now(),
+      })
+    } catch (cause) {
+      throw new PlaybookError('HUA_PLY_OUTCOME_UNKNOWN', { scriptId: step.scriptId, runId: queued.id }, { cause })
+    }
+    rememberMeta(queued.id, { step, jobId: chain.jobId })
+    emitRun(persisted)
+    // 快速完成时终态通知可能早于链 ID 的登记。
+    return chain.status === 'succeeded' ? reconcileCore(queued.id) : runView(persisted)
+  }
+
+  function pauseStoredAutoWrite(
+    scriptId: ScriptId,
+    autoId: AutoWriteId,
+    reason: AutoWritePauseReason,
+    position: Position,
+    extra: {
+      readonly currentRunId?: RunId | null
+      readonly missing?: Position | null
+      readonly errorCode?: PlaybookErrorCode | null
+      readonly chainErrorCode?: RunView['chainErrorCode'] | null
+      readonly completedSteps?: number
+      readonly writtenEpisodeKeys?: readonly number[]
+    } = {},
+  ): void {
+    const settled = storage(() => database.transaction(db => {
+      const current = findAutoWriteById(db, autoId)
+      if (!current || current.state !== 'running') return undefined
+      const work = script(db, scriptId)
+      const updated = updateAutoWrite(db, autoId, {
+        fromStates: ['running'],
+        state: 'paused',
+        pauseReason: reason,
+        position: toPosition(position),
+        currentRunId: extra.currentRunId ?? null,
+        missing: extra.missing ? toPosition(extra.missing) : null,
+        errorCode: extra.errorCode ?? null,
+        chainErrorCode: extra.chainErrorCode ?? null,
+        ...(extra.completedSteps !== undefined && { completedSteps: extra.completedSteps }),
+        ...(extra.writtenEpisodeKeys !== undefined && { writtenEpisodeKeys: extra.writtenEpisodeKeys }),
+        now: Date.now(),
+      })
+      return { updated, keys: work.episodeKeys }
+    }))
+    if (!settled) return
+    emitAutoWriteChanged(scriptId)
+    notifyAutoWriteSettled(settled.updated, settled.keys)
+  }
+
+  function scheduleAutoWrite(scriptId: ScriptId): void {
+    if (isDisposed()) return
+    queueMicrotask(() => { void driveAutoWrite(scriptId) })
+  }
+
+  async function driveAutoWrite(scriptId: ScriptId): Promise<void> {
+    if (isDisposed()) return
+    if (drivingAutoWrites.has(scriptId)) {
+      pendingAutoDrives.add(scriptId)
+      return
+    }
+    drivingAutoWrites.add(scriptId)
+    try {
+      while (!isDisposed()) {
+        pendingAutoDrives.delete(scriptId)
+        const inspection = storage(() => database.transaction(db => {
+          const auto = findActiveAutoWrite(db, scriptId)
+          if (!auto || auto.state !== 'running') return { kind: 'idle' as const }
+          const work = script(db, scriptId)
+          const active = findActiveRun(db, scriptId)
+          if (active) {
+            if (active.state === 'queued' || active.state === 'running' || active.state === 'applying') {
+              return { kind: 'waiting' as const }
+            }
+            const reason: AutoWritePauseReason = active.state === 'unknown'
+              ? 'outcome_unknown'
+              : active.errorCode === 'HUA_PLY_MISSING_INPUT' || active.errorCode === 'HUA_PLY_STALE_INPUT'
+                ? 'missing_input'
+                : 'checkpoint'
+            const updated = updateAutoWrite(db, auto.id, {
+              fromStates: ['running'],
+              state: 'paused',
+              pauseReason: reason,
+              position: active.position,
+              currentRunId: active.id,
+              errorCode: active.errorCode,
+              chainErrorCode: runMeta.get(active.id)?.chainErrorCode ?? null,
+              now: Date.now(),
+            })
+            return { kind: 'settled' as const, updated, keys: work.episodeKeys }
+          }
+
+          let current = auto
+          if (current.currentRunId) {
+            const last = findRunById(db, current.currentRunId)
+            if (last?.state === 'cancelled') {
+              const updated = updateAutoWrite(db, current.id, {
+                fromStates: ['running'],
+                state: 'cancelled',
+                currentRunId: null,
+                now: Date.now(),
+              })
+              return { kind: 'settled' as const, updated, keys: work.episodeKeys }
+            }
+            if (last && (last.state === 'failed' || last.state === 'interrupted')) {
+              const updated = updateAutoWrite(db, current.id, {
+                fromStates: ['running'],
+                state: 'paused',
+                pauseReason: last.state === 'interrupted' ? 'interrupted' : 'failed',
+                position: last.position,
+                currentRunId: null,
+                errorCode: last.errorCode ?? 'HUA_PLY_CHAIN_FAILED',
+                chainErrorCode: runMeta.get(last.id)?.chainErrorCode ?? null,
+                now: Date.now(),
+              })
+              return { kind: 'settled' as const, updated, keys: work.episodeKeys }
+            }
+            if (last?.state === 'adopted') {
+              const { valid } = work.inspectState()
+              const ep = last.position.episode
+              const epKey = ep === null ? undefined : work.episodeKeys[ep - 1]
+              const epDone = ep !== null && work.slots
+                .filter(s => s.position.stageId === current.stageId && s.position.episode === ep)
+                .every(s => valid.has(s))
+              const nextWritten = epDone && epKey !== undefined && !current.writtenEpisodeKeys.includes(epKey)
+                ? [...current.writtenEpisodeKeys, epKey]
+                : current.writtenEpisodeKeys
+              current = updateAutoWrite(db, current.id, {
+                fromStates: ['running'],
+                completedSteps: current.completedSteps + 1,
+                writtenEpisodeKeys: nextWritten,
+                currentRunId: null,
+                now: Date.now(),
+              })
+            }
+          }
+
+          const { valid, blocked, versions } = work.inspectState()
+          const next = work.slots.find(slot =>
+            slot.position.stageId === current.stageId
+            && (slot.position.episode === null || slot.position.episode <= current.toEpisode)
+            && !valid.has(slot))
+          if (!next) {
+            const updated = updateAutoWrite(db, current.id, {
+              fromStates: ['running'],
+              state: 'completed',
+              currentRunId: null,
+              now: Date.now(),
+            })
+            return { kind: 'settled' as const, updated, keys: work.episodeKeys }
+          }
+
+          const saved = next.history.at(-1)
+          if (saved && versions.get(saved.documentId) !== saved.version) {
+            const updated = updateAutoWrite(db, current.id, {
+              fromStates: ['running'],
+              state: 'paused',
+              pauseReason: 'checkpoint',
+              position: next.position,
+              currentRunId: null,
+              now: Date.now(),
+            })
+            return { kind: 'settled' as const, updated, keys: work.episodeKeys }
+          }
+
+          const waiting = next.required.filter(req => !valid.has(req))
+          if (waiting.length > 0 || blocked.has(next)) {
+            const updated = updateAutoWrite(db, current.id, {
+              fromStates: ['running'],
+              state: 'paused',
+              pauseReason: 'missing_input',
+              position: next.position,
+              missing: waiting[0]?.position ?? null,
+              currentRunId: null,
+              errorCode: 'HUA_PLY_MISSING_INPUT',
+              now: Date.now(),
+            })
+            return { kind: 'settled' as const, updated, keys: work.episodeKeys }
+          }
+
+          return {
+            kind: 'next' as const,
+            auto: current,
+            scope: work.method.scope,
+            step: { scriptId: work.id, expectedRevision: work.revision, ...next.position } satisfies Step,
+          }
+        }))
+
+        if (inspection.kind === 'idle' || inspection.kind === 'waiting') break
+        if (inspection.kind === 'settled') {
+          emitAutoWriteChanged(scriptId)
+          notifyAutoWriteSettled(inspection.updated, inspection.keys)
+          break
+        }
+
+        const { auto, scope, step } = inspection
+        let prepared: PreparedStepQuote
+        try {
+          await options.beforeAutoWriteStep?.(scope, step, auto.origin)
+          if (isDisposed()) break
+          prepared = prepareStep(step, true)
+          options.checkAutoWriteBudget?.(scope, prepared.quote, auto.origin)
+        } catch (cause) {
+          if (isDisposed()) break
+          const error = mapRunError(cause)
+          const reason: AutoWritePauseReason = error.code === 'HUA_PLY_BUDGET_EXCEEDED' || error.code === 'HUA_PLY_BUDGET_UNAVAILABLE'
+            ? 'budget_exceeded'
+            : error.code === 'HUA_PLY_MISSING_INPUT' || error.code === 'HUA_PLY_STALE_INPUT'
+              ? 'missing_input'
+              : 'failed'
+          pauseStoredAutoWrite(scriptId, auto.id, reason, step, {
+            errorCode: error.code,
+            missing: error.details.positions?.[0] ?? null,
+            chainErrorCode: cause instanceof ChainError ? cause.code : null,
+          })
+          break
+        }
+
+        if (isDisposed()) break
+        const reserved = storage(() => database.transaction(db => {
+          const currentAuto = findAutoWriteById(db, auto.id)
+          if (!currentAuto || currentAuto.state !== 'running') return undefined
+          const work = script(db, scriptId)
+          work.autoWrite = null
+          work.checkStep(step)
+          const currentSlot = locate(work.slots, step)
+          work.checkQuote(currentSlot, prepared.quote)
+          const runId = brandString<RunId>(uuidv7())
+          const reqId = brandString<RequestId>(`auto:${auto.id}:${String(currentAuto.completedSteps + 1)}:${runId}`)
+          const now = Date.now()
+          const stored = insertQueuedRun(db, {
+            notes: prepared.notes,
+            episodeKey: runLocation(work.episodeKeys, step).episodeKey,
+            opening: null,
+            autoOrigin: currentAuto.origin,
+            authorRequestHash: null,
+            id: runId,
+            scriptId: work.id,
+            requestId: reqId,
+            quote: prepared.quote,
+            expectedRevision: step.expectedRevision,
+            now,
+          })
+          updateAutoWrite(db, currentAuto.id, {
+            fromStates: ['running'],
+            currentRunId: stored.id,
+            position: toPosition(step),
+            now,
+          })
+          return stored
+        }))
+
+        if (!reserved) break
+        emitAutoWriteChanged(scriptId)
+        try {
+          const dispatched = dispatchPreparedRun(reserved, scope, prepared, auto.origin, true)
+          if (isActiveRunState(dispatched.state) && dispatched.state !== 'awaiting_checkpoint' && dispatched.state !== 'unknown') {
+            break
+          }
+        } catch (cause) {
+          const error = mapRunError(cause)
+          const reason: AutoWritePauseReason = error.code === 'HUA_PLY_BUDGET_EXCEEDED' || error.code === 'HUA_PLY_BUDGET_UNAVAILABLE'
+            ? 'budget_exceeded'
+            : error.code === 'HUA_PLY_MISSING_INPUT' || error.code === 'HUA_PLY_STALE_INPUT'
+              ? 'missing_input'
+              : 'failed'
+          pauseStoredAutoWrite(scriptId, auto.id, reason, step, {
+            errorCode: error.code,
+            chainErrorCode: cause instanceof ChainError ? cause.code : null,
+          })
+          break
+        }
+      }
+    } catch (cause) {
+      options.logger?.warn('Auto-write driver stopped unexpectedly', { scriptId, code: mapRunError(cause).code })
+    } finally {
+      drivingAutoWrites.delete(scriptId)
+      if (!isDisposed() && pendingAutoDrives.delete(scriptId)) {
+        scheduleAutoWrite(scriptId)
+      }
+    }
+  }
+
+  function recoverStartupAutoWrites(): void {
+    const ids = storage(() => database.read(db => runningAutoWriteIds(db)))
+    for (const id of ids) {
+      try {
+        storage(() => {
+          database.transaction(db => {
+            const auto = findAutoWriteById(db, id)
+            if (!auto || auto.state !== 'running') return
+            const work = script(db, auto.scriptId)
+            const active = findActiveRun(db, auto.scriptId)
+            const last = auto.currentRunId ? findRunById(db, auto.currentRunId) : undefined
+            let completedSteps = auto.completedSteps
+            let writtenKeys = auto.writtenEpisodeKeys
+            if (last?.state === 'adopted') {
+              completedSteps += 1
+              const { valid } = work.inspectState()
+              const ep = last.position.episode
+              const epKey = ep === null ? undefined : work.episodeKeys[ep - 1]
+              const epDone = ep !== null && work.slots
+                .filter(s => s.position.stageId === auto.stageId && s.position.episode === ep)
+                .every(s => valid.has(s))
+              if (epDone && epKey !== undefined && !writtenKeys.includes(epKey)) {
+                writtenKeys = [...writtenKeys, epKey]
+              }
+            }
+            const { valid } = work.inspectState()
+            const next = work.slots.find(slot =>
+              slot.position.stageId === auto.stageId
+              && (slot.position.episode === null || slot.position.episode <= auto.toEpisode)
+              && !valid.has(slot))
+            if (!next && !active) {
+              updateAutoWrite(db, auto.id, {
+                fromStates: ['running'],
+                state: 'completed',
+                completedSteps,
+                writtenEpisodeKeys: writtenKeys,
+                currentRunId: null,
+                now: Date.now(),
+              })
+              return
+            }
+            let reason: AutoWritePauseReason = 'interrupted'
+            let position: Position = next?.position ?? auto.position
+            let errorCode: PlaybookErrorCode | null = null
+            if (active?.state === 'unknown') {
+              reason = 'outcome_unknown'
+              position = active.position
+              errorCode = 'HUA_PLY_OUTCOME_UNKNOWN'
+            } else if (active?.state === 'awaiting_checkpoint') {
+              reason = active.errorCode === 'HUA_PLY_MISSING_INPUT' || active.errorCode === 'HUA_PLY_STALE_INPUT'
+                ? 'missing_input'
+                : 'checkpoint'
+              position = active.position
+              errorCode = active.errorCode
+            } else if (last?.state === 'failed') {
+              reason = 'failed'
+              position = last.position
+              errorCode = last.errorCode ?? 'HUA_PLY_CHAIN_FAILED'
+            } else if (last && last.state !== 'adopted') {
+              reason = 'interrupted'
+              position = last.position
+              errorCode = last.errorCode
+            }
+            updateAutoWrite(db, auto.id, {
+              fromStates: ['running'],
+              state: 'paused',
+              pauseReason: reason,
+              position,
+              completedSteps,
+              writtenEpisodeKeys: writtenKeys,
+              currentRunId: active ? active.id : null,
+              errorCode,
+              chainErrorCode: (active && runMeta.get(active.id)?.chainErrorCode)
+                ?? (last && runMeta.get(last.id)?.chainErrorCode)
+                ?? null,
+              now: Date.now(),
+            })
+          })
+        })
+      } catch (cause) {
+        const error = mapRunError(cause)
+        if (error.code !== 'HUA_PLY_NOT_FOUND') {
+          options.logger?.warn('Auto-write startup recovery failed', { autoWriteId: id, code: error.code })
+        }
+      }
+    }
+  }
+
   function recover(event?: Pick<ChainSettledEvent, 'scope' | 'runId'>): void {
     let ids: RunId[]
     try {
@@ -479,6 +1046,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
         }
       }
     }
+    if (!event) recoverStartupAutoWrites()
   }
 
   options.ctx.on('hua/chains/settled', recover)
@@ -513,6 +1081,220 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       const prepared = prepareStep(step)
       rememberQuote(prepared.quote)
       return structuredClone(prepared.quote)
+    },
+    estimateAutoWrite(request) {
+      const planned = storage(() => database.read(db => {
+        const loaded = script(db, request.scriptId)
+        loaded.adopted = adoptedRevisions(db, loaded.id)
+        return planAutoWrite(loaded, request, options.chains, options.resolveRoute)
+      }))
+      rememberAutoQuote(planned.quote)
+      return structuredClone(planned.quote)
+    },
+    startAutoWrite(request, quoteId, requestId) {
+      function findExistingAuto() {
+        return storage(() => database.read(db => {
+          scriptMeta(db, request.scriptId)
+          if (typeof requestId !== 'string' || !requestId.trim()) {
+            throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT', { scriptId: request.scriptId })
+          }
+          const prior = findAutoWriteByRequest(db, request.scriptId, requestId)
+          if (!prior) return undefined
+          const loaded = script(db, request.scriptId)
+          return { prior, keys: loaded.episodeKeys }
+        }))
+      }
+
+      const existing = findExistingAuto()
+      if (existing) {
+        if (existing.prior.quoteId !== quoteId
+          || existing.prior.stageId !== request.stageId
+          || existing.prior.toEpisode !== request.toEpisode) {
+          throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT', { scriptId: request.scriptId })
+        }
+        const { terminal: _terminal, ...view } = toAutoWriteView(existing.prior, existing.keys)
+        return view
+      }
+
+      const approvedQuote = autoQuotes.get(quoteId)
+      if (!approvedQuote || !isDeepStrictEqual(approvedQuote.request, request)) {
+        throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
+      }
+
+      const planned = storage(() => database.read(db => {
+        const loaded = script(db, request.scriptId)
+        loaded.adopted = adoptedRevisions(db, loaded.id)
+        return planAutoWrite(loaded, request, options.chains, options.resolveRoute)
+      }))
+
+      if (planned.quote.id !== quoteId) {
+        const inputDrifted = !isDeepStrictEqual(approvedQuote.firstStep.materials, planned.quote.firstStep.materials)
+          || !isDeepStrictEqual(approvedQuote.firstStep.target, planned.quote.firstStep.target)
+        if (inputDrifted) {
+          throw new PlaybookError('HUA_PLY_STALE_INPUT', { positions: [planned.firstPrepared.slot.position] })
+        }
+        throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
+      }
+
+      let granted = false
+      try {
+        granted = options.approvedAutoWrite
+          ? options.approvedAutoWrite(structuredClone(planned.quote))
+          : options.approved(structuredClone(planned.quote.firstStep))
+      } catch (cause) {
+        if (cause instanceof PlaybookError) throw cause
+        throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED', {}, { cause })
+      }
+      if (!granted) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
+
+      const initiator = options.origin()
+      const firstStep = planned.firstPrepared.quote.step
+      const reservation = storage(() => database.transaction(db => {
+        const work = script(db, request.scriptId)
+        const prior = findAutoWriteByRequest(db, request.scriptId, requestId)
+        if (prior) {
+          if (prior.quoteId !== quoteId || prior.stageId !== request.stageId || prior.toEpisode !== request.toEpisode) {
+            throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT', { scriptId: request.scriptId })
+          }
+          return { created: false as const, auto: prior, keys: work.episodeKeys }
+        }
+        work.check(request.expectedRevision)
+        const activeAuto = findActiveAutoWrite(db, work.id)
+        if (activeAuto?.state === 'running') {
+          throw new PlaybookError('HUA_PLY_BUSY', {
+            scriptId: work.id,
+            ...(activeAuto.currentRunId && { runId: activeAuto.currentRunId }),
+          })
+        }
+        const resuming = activeAuto?.state === 'paused'
+          && activeAuto.stageId === request.stageId
+          && request.toEpisode >= activeAuto.fromEpisode
+        const now = Date.now()
+        if (activeAuto) {
+          updateAutoWrite(db, activeAuto.id, { fromStates: ['paused'], state: 'cancelled', now })
+        }
+        const currentSlot = locate(work.slots, firstStep)
+        work.checkQuote(currentSlot, planned.firstPrepared.quote)
+        const autoId = brandString<AutoWriteId>(uuidv7())
+        const runId = brandString<RunId>(uuidv7())
+        const stepReqId = brandString<RequestId>(`auto:${autoId}:1:${runId}`)
+        const queued = insertQueuedRun(db, {
+          notes: planned.firstPrepared.notes,
+          episodeKey: runLocation(work.episodeKeys, firstStep).episodeKey,
+          opening: null,
+          autoOrigin: initiator,
+          authorRequestHash: null,
+          id: runId,
+          scriptId: work.id,
+          requestId: stepReqId,
+          quote: planned.firstPrepared.quote,
+          expectedRevision: firstStep.expectedRevision,
+          now,
+        })
+        const carriedSteps = resuming ? activeAuto.completedSteps : 0
+        const auto = insertAutoWrite(db, {
+          id: autoId,
+          scriptId: work.id,
+          requestId,
+          quoteId,
+          stageId: request.stageId,
+          fromEpisode: resuming ? activeAuto.fromEpisode : planned.quote.fromEpisode,
+          toEpisode: request.toEpisode,
+          position: toPosition(firstStep),
+          completedSteps: carriedSteps,
+          totalSteps: carriedSteps + planned.quote.stepCount,
+          writtenEpisodeKeys: resuming ? activeAuto.writtenEpisodeKeys : [],
+          origin: initiator,
+          currentRunId: queued.id,
+          now,
+        })
+        return {
+          created: true as const,
+          auto,
+          queued,
+          scope: work.method.scope,
+          keys: work.episodeKeys,
+        }
+      }))
+
+      if (!reservation.created) {
+        const { terminal: _terminal, ...view } = toAutoWriteView(reservation.auto, reservation.keys)
+        return view
+      }
+
+      emitAutoWriteChanged(request.scriptId)
+      try {
+        const dispatched = dispatchPreparedRun(reservation.queued, reservation.scope, planned.firstPrepared, initiator, true)
+        if (!isActiveRunState(dispatched.state) || dispatched.state === 'awaiting_checkpoint' || dispatched.state === 'unknown') {
+          scheduleAutoWrite(request.scriptId)
+        }
+      } catch (cause) {
+        const error = mapRunError(cause)
+        pauseStoredAutoWrite(request.scriptId, reservation.auto.id, 'failed', firstStep, {
+          errorCode: error.code,
+          chainErrorCode: cause instanceof ChainError ? cause.code : null,
+        })
+        throw error
+      }
+
+      const latest = storage(() => database.read(db => {
+        const loaded = script(db, request.scriptId)
+        const found = findAutoWriteById(db, reservation.auto.id) ?? reservation.auto
+        return toAutoWriteView(found, loaded.episodeKeys)
+      }))
+      const { terminal: _terminal, ...view } = latest
+      return view
+    },
+    stopAutoWrite(scriptId) {
+      const target = storage(() => database.transaction(db => {
+        const work = script(db, scriptId)
+        const auto = findActiveAutoWrite(db, scriptId)
+        if (!auto) return undefined
+        const updated = updateAutoWrite(db, auto.id, {
+          fromStates: ['running', 'paused'],
+          state: 'cancelled',
+          currentRunId: null,
+          now: Date.now(),
+        })
+        return {
+          updated,
+          keys: work.episodeKeys,
+          runningRunId: auto.state === 'running' ? auto.currentRunId ?? findActiveRun(db, scriptId)?.id ?? null : null,
+        }
+      }))
+      if (target) {
+        const runningRunId = target.runningRunId
+        if (runningRunId) {
+          const run = storage(() => database.read(db => findRunById(db, runningRunId)))
+          if (run?.state === 'running') {
+            try {
+              reconcileCore(run.id, 'cancel')
+            } catch (cause) {
+              options.logger?.warn('Auto-write step cancellation failed', { runId: run.id, code: mapRunError(cause).code })
+            }
+          }
+        }
+        emitAutoWriteChanged(scriptId)
+        notifyAutoWriteSettled(target.updated, target.keys)
+      }
+      return this.read(scriptId)
+    },
+    reconcileAutoWrite(id, cancel = false) {
+      const { stored, keys } = storage(() => database.read(db => {
+        const found = findAutoWriteById(db, id)
+        if (!found) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+        const work = script(db, found.scriptId)
+        return { stored: found, keys: work.episodeKeys }
+      }))
+      const currentRunId = stored.currentRunId
+      if (cancel && (stored.state === 'running' || stored.state === 'paused')) {
+        this.stopAutoWrite(stored.scriptId)
+      } else if (currentRunId) {
+        const current = storage(() => database.read(db => findRunById(db, currentRunId)))
+        if (current && isActiveRunState(current.state)) reconcile(current.id)
+      }
+      const refreshed = storage(() => database.read(db => findAutoWriteById(db, id))) ?? stored
+      return toAutoWriteView(refreshed, keys)
     },
     run(step, quoteId, requestId) {
       checkRunIds(step)
@@ -605,107 +1387,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
         return runView(reservation.stored)
       }
 
-      const { stored: queued, scope } = reservation
-      rememberMeta(queued.id, { step: quote.step })
-      live.open(queued, request.intent.step?.written?.text ?? '')
-      let chain: ChainRun
-      dispatching.add(queued.id)
-      try {
-        emitRun(queued)
-        storage(() => {
-          database.transaction(db => {
-            const work = script(db, step.scriptId)
-            if (work.active?.view.id !== queued.id || work.active.view.state !== 'queued') {
-              throw new PlaybookError('HUA_PLY_BUSY', { scriptId: step.scriptId, runId: queued.id })
-            }
-            work.checkQuote(locate(work.slots, step), quote)
-            const result = db.run(`UPDATE script_runs SET dispatch_started=1
-              WHERE id=? AND state='queued' AND dispatch_started=0`, [queued.id])
-            if (result.changes !== 1) throw new PlaybookError('HUA_PLY_BUSY', { runId: queued.id })
-          })
-        })
-        chain = options.playbookChains.run(
-          queued.id,
-          { ...request, idempotencyKey: runIdempotencyKey(queued.id) },
-          options.owner,
-          quote.route?.mode === 'step' ? { provider: quote.route.provider, model: quote.route.model } : undefined,
-          event => { live.push(queued, event) },
-        )
-      } catch (cause) {
-        const error = mapRunError(cause)
-        const chainErrorCode = cause instanceof ChainError ? cause.code : undefined
-        if (error.code === 'HUA_PLY_OUTCOME_UNKNOWN') {
-          let unknown: StoredScriptRun
-          try {
-            unknown = markState(queued.id, {
-              fromStates: ['queued'],
-              state: 'unknown',
-              errorCode: 'HUA_PLY_OUTCOME_UNKNOWN',
-              now: Date.now(),
-            })
-          } catch (storageCause) {
-            throw new PlaybookError('HUA_PLY_OUTCOME_UNKNOWN', { scriptId: step.scriptId, runId: queued.id }, { cause: storageCause })
-          }
-          rememberMeta(queued.id, { step: quote.step, ...(chainErrorCode ? { chainErrorCode } : {}) })
-          emitRun(unknown)
-          return runView(unknown)
-        }
-        const failed = markState(queued.id, {
-          fromStates: ['queued'],
-          state: 'failed',
-          errorCode: error.code,
-          now: Date.now(),
-        })
-        rememberMeta(queued.id, { step: quote.step, ...(chainErrorCode ? { chainErrorCode } : {}) })
-        emitRun(failed)
-        throw error
-      } finally {
-        dispatching.delete(queued.id)
-      }
-
-      const validChain = chain.application === 'playbook'
-        && chain.chain === 'screenplay'
-        && chain.scope.kind === scope.kind
-        && chain.scope.id === scope.id
-
-      if (!validChain) {
-        const unknown = markState(queued.id, {
-          fromStates: ['queued'],
-          state: 'unknown',
-          errorCode: 'HUA_PLY_OUTCOME_UNKNOWN',
-          now: Date.now(),
-        })
-        emitRun(unknown)
-        return runView(unknown)
-      }
-
-      const nextState: RunState = chain.status === 'running' || chain.status === 'succeeded'
-        ? 'running'
-        : chain.status
-      const nextErrorCode: PlaybookErrorCode | null = nextState === 'unknown'
-        ? 'HUA_PLY_OUTCOME_UNKNOWN'
-        : nextState === 'failed' || nextState === 'interrupted'
-          ? 'HUA_PLY_CHAIN_FAILED'
-          : null
-
-      let persisted: StoredScriptRun
-      try {
-        persisted = markState(queued.id, {
-          fromStates: ['queued'],
-          state: nextState,
-          chainRunId: chain.id,
-          ...(initiator.author === 'agent' && chain.status === 'running' && chain.jobId
-            && { pendingAgentSession: initiator.sessionId }),
-          errorCode: nextErrorCode,
-          now: Date.now(),
-        })
-      } catch (cause) {
-        throw new PlaybookError('HUA_PLY_OUTCOME_UNKNOWN', { scriptId: step.scriptId, runId: queued.id }, { cause })
-      }
-      rememberMeta(queued.id, { step: quote.step, jobId: chain.jobId })
-      emitRun(persisted)
-      // 快速完成时终态通知可能早于链 ID 的登记。
-      return chain.status === 'succeeded' ? reconcile(queued.id) : runView(persisted)
+      return dispatchPreparedRun(reservation.stored, reservation.scope, prepared, initiator)
     },
   }
 }

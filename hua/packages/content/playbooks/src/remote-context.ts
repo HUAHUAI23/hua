@@ -5,7 +5,7 @@ import type { JobToolCall } from '@deepseek-ai/dsh-jobs'
 import type { TaskInitiator } from '@hua/contracts'
 import type { DocumentScope } from '@hua/documents'
 import type { CanvasId } from '@hua/ids'
-import type { Quote } from './types.ts'
+import type { AutoWriteQuote, Quote } from './types.ts'
 
 /** 经由桌面端 Remote 发起的操作固定归属为人工发起人。 */
 export const PERSON_INITIATOR: Extract<TaskInitiator, { readonly author: 'person' }> = Object.freeze({
@@ -20,6 +20,8 @@ export interface ResolvedPlaybookAccess {
   readonly canAccess: (scope: DocumentScope) => boolean
   /** 可选：核验单步报价是否已在 Host 侧获得用户审批。 */
   readonly approved?: (quote: Quote) => boolean
+  /** 可选：核验分集连写报价是否已在 Host 侧获得用户审批与预算放行。 */
+  readonly approvedAutoWrite?: (quote: AutoWriteQuote) => boolean
 }
 
 /** 绑定到单次 Remote 调用生命周期的 Host 权威上下文。 */
@@ -44,6 +46,8 @@ export interface PlaybookToolInvocationContext {
   readonly toolCall?: JobToolCall
   /** 核验给定冻结报价是否已通过本次工具调用的花费审批与预算检查。 */
   readonly approved: (quote: Quote) => boolean
+  /** 可选：核验分集连写冻结报价是否已通过本次工具调用的花费审批与预算检查。 */
+  readonly approvedAutoWrite?: (quote: AutoWriteQuote) => boolean
 }
 
 const remoteContextStorage = new AsyncLocalStorage<PlaybookRemoteContext>()
