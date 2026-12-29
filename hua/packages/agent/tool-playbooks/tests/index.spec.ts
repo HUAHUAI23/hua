@@ -146,7 +146,8 @@ it('工作台写作无需审批，超预算和伪造许可不派发', async () =
   expect(ctx.huaTools.list(agent).map(t => [t.name, t.hua.kind, t.hua.sideEffect]).sort()).toEqual([
     ['cancel_task', 'instant', 'draft'], ['check_task', 'instant', 'read'],
     ['playbook_activate', 'instant', 'draft'], ['playbook_amend', 'instant', 'draft'],
-    ['playbook_archive', 'instant', 'draft'], ['playbook_continue', 'instant', 'draft'], ['playbook_copy', 'instant', 'draft'],
+    ['playbook_archive', 'instant', 'draft'], ['playbook_auto_write', 'job', 'spend'],
+    ['playbook_continue', 'instant', 'draft'], ['playbook_copy', 'instant', 'draft'],
     ['playbook_create', 'instant', 'draft'], ['playbook_create_from_text', 'instant', 'draft'],
     ['playbook_decide', 'instant', 'draft'], ['playbook_delete', 'instant', 'draft'],
     ['playbook_delete_method', 'instant', 'draft'], ['playbook_episode_add', 'instant', 'draft'],
@@ -582,4 +583,64 @@ it('助手按待审稿修改且不弹写作确认，能查历史并取回', asyn
     .toMatchObject({ value: { status: 'restored', runId: first } })
   expect(service.read(scriptId).activeRun?.id).toBe(first)
   expect(execute).toHaveBeenCalledTimes(2)
+})
+
+it('分集连写沿用会话「询问 / 直接生成」权限与预算，支持进度查询与取消', async () => {
+  const { ctx, agent, service, invoke, create, price } = await host()
+  const { scriptId, step } = await create()
+  const approval = vi.spyOn(ctx.approval, 'request')
+
+  // 默认询问：拒批不启动连写。
+  approval.mockResolvedValueOnce('rejected')
+  expect(await invoke('auto_write', {
+    scriptId,
+    expectedRevision: step.expectedRevision,
+    stageId: step.position.stageId,
+    toEpisode: 2,
+    requestId: 'aw-rejected',
+  })).toMatchObject({ isError: true })
+  expect(approval).toHaveBeenCalledTimes(1)
+  expect(approval.mock.calls[0]?.[0].reason).toContain('第 1–2 集')
+  expect(service.read(scriptId).autoWrite).toBeUndefined()
+
+  // 超出会话预算时直接拦截。
+  price.amount = 30
+  expect(await invoke('auto_write', {
+    scriptId,
+    expectedRevision: step.expectedRevision,
+    stageId: step.position.stageId,
+    toEpisode: 2,
+    requestId: 'aw-over-budget',
+  })).toMatchObject({ isError: true, error: { info: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } } })
+
+  // 切换为直接生成后无需额外询问即可启动连写，并可通过 check_task / cancel_task 控制。
+  price.amount = 2
+  ctx.huaPolicy.setDirect(agent.session, true)
+  approval.mockClear()
+  const started = await invoke('auto_write', {
+    scriptId,
+    expectedRevision: step.expectedRevision,
+    stageId: step.position.stageId,
+    toEpisode: 2,
+    requestId: 'aw-direct',
+  })
+  expect(started).toMatchObject({
+    isError: false,
+    concludesTurn: true,
+    value: { status: 'running', fromEpisode: 1, toEpisode: 2, totalSteps: 2 },
+  })
+  expect(approval).not.toHaveBeenCalled()
+  const { autoWriteId } = started.value as { autoWriteId: string }
+  expect(await invoke('read', { view: 'script', id: scriptId })).toMatchObject({
+    value: { autoWrite: { autoWriteId, status: 'running', toEpisode: 2 } },
+  })
+  expect(await invoke('check_task', { taskId: autoWriteId })).toMatchObject({
+    isError: false,
+    value: { autoWriteId, progress: { total: 2 } },
+  })
+  expect(await invoke('cancel_task', { taskId: autoWriteId })).toMatchObject({
+    isError: false,
+    value: { autoWriteId, status: 'cancelled' },
+  })
+  expect(service.read(scriptId).autoWrite).toBeUndefined()
 })
