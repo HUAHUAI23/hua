@@ -7,6 +7,7 @@ export const clientPlatformSchema = z.enum(['macos', 'windows', 'linux'])
 export const deviceIdSchema = z.string().regex(UUID_V7_PATTERN)
 
 export const createDeviceAuthorizationSchema = z.object({
+  flow: z.literal('poll').optional(),
   pkce_challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
 }).strict()
 
@@ -24,6 +25,10 @@ export const exchangeAuthorizationCodeSchema = z.object({
   device_info: deviceInfoSchema,
 }).strict()
 
+export const pollDeviceSchema = exchangeAuthorizationCodeSchema.omit({ code: true }).extend({
+  device_code: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+})
+
 export const refreshTokenSchema = z.object({
   refresh_token: z.string().min(32).max(256),
 }).strict()
@@ -34,7 +39,12 @@ export const loginFormSchema = z.object({
   user_code: z.string().regex(userCodePattern),
 }).strict()
 
+export const enterDeviceSchema = z.strictObject({
+  user_code: z.string().trim().regex(/^[a-hj-np-z2-9]{4}-?[a-hj-np-z2-9]{4}$/i),
+})
+
 export const authorizeFormSchema = z.object({
+  consent: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   user_code: z.string().regex(userCodePattern),
 }).strict()
 

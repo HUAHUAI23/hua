@@ -11,9 +11,10 @@ export async function isActiveAccount(db: Pick<CloudDatabase, 'select'>, account
   return Boolean(row)
 }
 
-function pendingAuthorization(userCode: string, now: Date) {
+function pendingAuthorization(userCode: string, now: Date, flow: string) {
   return and(
     eq(deviceAuthorizations.userCode, userCode),
+    eq(deviceAuthorizations.flow, flow),
     eq(deviceAuthorizations.status, 'pending'),
     gt(deviceAuthorizations.expiresAt, now),
   )
@@ -30,6 +31,8 @@ export class PostgresAuthRepository implements AuthRepository {
   async createAuthorization(input: NewAuthorization): Promise<boolean> {
     const rows = await this.#db.insert(deviceAuthorizations).values({
       id: input.id,
+      flow: input.flow,
+      createdAt: input.createdAt,
       deviceCodeHash: input.deviceCodeHash,
       userCode: input.userCode,
       pkceChallenge: input.pkceChallenge,
@@ -42,29 +45,31 @@ export class PostgresAuthRepository implements AuthRepository {
   }
 
   async findAuthorizationByUserCode(userCode: string) {
-    const [row] = await this.#db.select({
-      id: deviceAuthorizations.id,
-      deviceId: deviceAuthorizations.deviceId,
-      status: deviceAuthorizations.status,
-      expiresAt: deviceAuthorizations.expiresAt,
-    }).from(deviceAuthorizations).where(eq(deviceAuthorizations.userCode, userCode)).limit(1)
+    const [row] = await this.#db.select().from(deviceAuthorizations).where(eq(deviceAuthorizations.userCode, userCode)).limit(1)
     return row ?? null
   }
 
-  async expireAuthorization(userCode: string, now: Date): Promise<boolean> {
+  async findPollAuthorization(deviceCodeHash: string) {
+    const [row] = await this.#db.select().from(deviceAuthorizations).where(and(
+      eq(deviceAuthorizations.flow, 'poll'), eq(deviceAuthorizations.deviceCodeHash, deviceCodeHash),
+    )).limit(1)
+    return row ?? null
+  }
+
+  async expireAuthorization(userCode: string, now: Date, flow: NewAuthorization['flow']): Promise<boolean> {
     const rows = await this.#db.update(deviceAuthorizations).set({
-      status: 'expired', expiresAt: now,
-    }).where(pendingAuthorization(userCode, now)).returning({ id: deviceAuthorizations.id })
+      status: flow === 'poll' ? 'denied' : 'expired', expiresAt: flow === 'poll' ? undefined : now,
+    }).where(pendingAuthorization(userCode, now, flow)).returning({ id: deviceAuthorizations.id })
     return rows.length === 1
   }
 
-  async approveAuthorization(userCode: string, userId: string, codeHash: string, codeExpiresAt: Date, now: Date): Promise<boolean> {
+  async approveAuthorization(userCode: string, userId: string, codeHash: string | null, codeExpiresAt: Date, now: Date): Promise<boolean> {
     const rows = await this.#db.update(deviceAuthorizations).set({
       status: 'approved',
       userId,
       authorizationCodeHash: codeHash,
       authorizationCodeExpiresAt: codeExpiresAt,
-    }).where(pendingAuthorization(userCode, now)).returning({ id: deviceAuthorizations.id })
+    }).where(pendingAuthorization(userCode, now, codeHash === null ? 'poll' : 'callback')).returning({ id: deviceAuthorizations.id })
     return rows.length === 1
   }
 
@@ -87,11 +92,14 @@ export class PostgresAuthRepository implements AuthRepository {
 
   async consumeAuthorizationCodeAndCreateSession(input: NewAuthorizedSession): Promise<boolean> {
     return this.#db.transaction(async (tx) => {
+      // Lock in the same order as revocation before consuming a previously approved grant.
+      await tx.select({ id: devices.id }).from(devices).where(eq(devices.id, input.device.device_id)).for('update')
       const [authorization] = await tx.update(deviceAuthorizations).set({
         status: 'consumed',
         authorizationCodeUsedAt: input.codeNow,
       }).where(and(
-        eq(deviceAuthorizations.authorizationCodeHash, input.codeHash),
+        eq(deviceAuthorizations.flow, input.flow),
+        eq(input.flow === 'poll' ? deviceAuthorizations.deviceCodeHash : deviceAuthorizations.authorizationCodeHash, input.codeHash),
         eq(deviceAuthorizations.deviceId, input.device.device_id),
         eq(deviceAuthorizations.userId, input.userId),
         eq(deviceAuthorizations.status, 'approved'),
@@ -157,6 +165,10 @@ export class PostgresAuthRepository implements AuthRepository {
       const owned = and(eq(devices.id, deviceId), eq(devices.userId, userId))
       const [device] = await tx.select({ revokedAt: devices.revokedAt }).from(devices).where(owned).for('update')
       if (!device) return false
+      await tx.update(deviceAuthorizations).set({ status: 'expired' }).where(and(
+        eq(deviceAuthorizations.deviceId, deviceId), eq(deviceAuthorizations.userId, userId),
+        eq(deviceAuthorizations.status, 'approved'),
+      ))
       if (device.revokedAt) return true
       await tx.update(devices).set({ revokedAt: now }).where(owned)
       await tx.update(authSessions).set({ revokedAt: now, updatedAt: now }).where(and(

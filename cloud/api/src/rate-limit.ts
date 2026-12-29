@@ -1,6 +1,7 @@
 import { AuthError } from './auth/errors.ts'
 
 const RATE_LIMIT_SCRIPT = `
+if ARGV[2] == 'check' then return { tonumber(redis.call('GET', KEYS[1]) or '0') + 1, redis.call('TTL', KEYS[1]) } end
 local count = redis.call('INCR', KEYS[1])
 if count == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
 return { count, redis.call('TTL', KEYS[1]) }
@@ -13,8 +14,8 @@ export interface RateLimitResult {
 
 /** Redis-backed fixed-window limiter used for authorization and password attempts. */
 export interface RateLimiter {
-  /** Increments a key atomically and returns the remaining window on denial. */
-  consume(key: string, limit: number, windowSeconds: number): Promise<RateLimitResult>
+  /** Checks the next attempt without counting it in check mode, otherwise increments atomically. */
+  consume(key: string, limit: number, windowSeconds: number, mode?: 'check'): Promise<RateLimitResult>
 }
 
 type RedisEvalClient = {
@@ -29,11 +30,11 @@ export class RedisRateLimiter implements RateLimiter {
     this.#client = client
   }
 
-  async consume(key: string, limit: number, windowSeconds: number): Promise<RateLimitResult> {
+  async consume(key: string, limit: number, windowSeconds: number, mode?: 'check'): Promise<RateLimitResult> {
     try {
       const result = await this.#client.eval(RATE_LIMIT_SCRIPT, {
         keys: [key],
-        arguments: [String(windowSeconds)],
+        arguments: [String(windowSeconds), mode ?? 'increment'],
       })
       if (!Array.isArray(result) || result.length !== 2) throw new Error('Unexpected Redis rate limit result')
       const count = Number(result[0])

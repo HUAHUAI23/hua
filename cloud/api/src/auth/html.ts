@@ -4,6 +4,13 @@ import type { AuthError } from './errors.ts'
 const copy = {
   en: {
     lang: 'en',
+    web: 'Sign in to Hua Web',
+    enter: 'Enter the code shown in your own Hua settings.',
+    webLead: 'Sign in to review this Hua Web request.',
+    risk: 'This server will have access to your membership and credits. Check the code and time. Decline if you did not start this sign-in yourself or someone else sent you the code.',
+    details: 'Account · Device · Requested at (UTC)',
+    done: 'Device authorized',
+    back: 'Return to Hua Web.',
     title: 'Authorize Hua desktop',
     lead: 'Sign in to your Hua account to authorize this desktop.',
     code: 'Device code',
@@ -38,6 +45,13 @@ const copy = {
   },
   zh: {
     lang: 'zh-CN',
+    web: '登录 Hua 网页版',
+    enter: '请输入你本人在 Hua 设置中看到的短码。',
+    webLead: '登录云端账号后，请核对发起申请的设备。',
+    risk: '授权后，这台部署机可使用你的会员和额度。请核对短码和时间。若非本人刚刚发起，或短码来自他人，请拒绝。',
+    details: '云端账号 · 设备名称 · 申请时间（UTC）',
+    done: '设备已授权',
+    back: '请返回 Hua 网页版。',
     title: '授权 Hua 桌面端',
     lead: '登录 Hua 账号以授权这台桌面设备。',
     code: '设备代码',
@@ -87,6 +101,7 @@ function smsError(locale: Locale, error: AuthError, verifying: boolean) {
 }
 
 interface LoginOptions {
+  poll?: boolean
   sms: boolean
   failure?: 'password' | 'unavailable' | AuthError | undefined
   captchaId?: string
@@ -111,7 +126,7 @@ window.addEventListener('pageshow', event => {
 export const sendScriptPolicy = `script-src 'sha256-${createHash('sha256').update(sendScript).digest('base64')}'`
 
 /** Offer SMS only when a provider is configured. Keep the password form usable after either method fails. */
-export function loginPage(userCode: string, acceptLanguage: string | undefined, { sms, failure, captchaId, captchaPng }: LoginOptions): string {
+export function loginPage(userCode: string, acceptLanguage: string | undefined, { poll, sms, failure, captchaId, captchaPng }: LoginOptions): string {
   const locale = language(acceptLanguage)
   const password = `<form method="post" action="/auth/login">
       <input type="hidden" name="user_code" value="${userCode}">
@@ -133,11 +148,11 @@ export function loginPage(userCode: string, acceptLanguage: string | undefined, 
     </form>
     <script>${sendScript}</script>
     <details${failure === 'password' ? ' open' : ''}><summary>${locale.passwordLogin}</summary>${password}</details>` : fallback
-  return document(locale, locale.title, `<p>${locale.lead}</p>${deviceCode(locale, userCode)}${message}${methods}`)
+  return document(locale, poll ? locale.web : locale.title, `<p>${poll ? locale.webLead : locale.lead}</p>${deviceCode(locale, userCode)}${message}${methods}`)
 }
 
 /** The challenge id and device code are validated identifiers. Never echo the phone or submitted codes. */
-export function smsPage(userCode: string, acceptLanguage: string | undefined, challengeId: string, purpose: 'login' | 'register', error?: AuthError): string {
+export function smsPage(userCode: string, acceptLanguage: string | undefined, challengeId: string, purpose: 'login' | 'register', error?: AuthError, poll = false): string {
   const locale = language(acceptLanguage)
   const registration = purpose === 'register'
     ? `<label><input type="checkbox" name="confirm_registration" value="true" required> ${locale.registration}</label>`
@@ -152,15 +167,40 @@ export function smsPage(userCode: string, acceptLanguage: string | undefined, ch
       ${registration}
       <button type="submit">${locale.signIn}</button>
     </form>
-    <p><a href="/auth/authorize?user_code=${userCode}">${locale.restart}</a></p>`)
+    <p><a href="${poll ? '/auth/device' : '/auth/authorize?user_code=' + userCode}">${locale.restart}</a></p>`)
+}
+
+export function enterDevicePage(languageHeader: string | undefined, error?: 'invalid' | number) {
+  const locale = language(languageHeader)
+  const message = typeof error === 'number' ? locale.limited(error) : error ? locale.invalid : ''
+  return document(locale, locale.web, `<p>${locale.enter}</p>
+    ${message ? `<p class="error" role="alert">${message}</p>` : ''}
+    <form method="post" action="/auth/device">
+      <label>${locale.code}<input name="user_code" autocomplete="off" maxlength="9" required></label>
+      <button type="submit">${locale.signIn}</button>
+    </form>`)
+}
+
+export function pollResultPage(languageHeader: string | undefined, approved: boolean) {
+  const locale = language(languageHeader)
+  return document(locale, approved ? locale.done : locale.denied, `<p>${locale.back}</p>`)
+}
+
+function escapeText(value: string) {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 }
 
 /** Renders the explicit device-consent step after account authentication. */
-export function confirmationPage(userCode: string, acceptLanguage: string | undefined): string {
+export function confirmationPage(userCode: string, acceptLanguage: string | undefined,
+  web?: { account: string; name: string; time: string; consent: string }): string {
   const locale = language(acceptLanguage)
-  return document(locale, locale.confirm, `<p>${locale.return}</p>${deviceCode(locale, userCode)}
+  const details = web
+    ? `<p>${locale.details}</p><p><bdi>${escapeText(web.account)}</bdi><br>${escapeText(web.name)}<br>${web.time.replace('T', ' ').slice(0, 19)} UTC</p><p>${locale.risk}</p>`
+    : `<p>${locale.return}</p>`
+  return document(locale, locale.confirm, `${details}${deviceCode(locale, userCode)}
     <form class="actions" method="post" action="/auth/authorize">
       <input type="hidden" name="user_code" value="${userCode}">
+      ${web ? `<input type="hidden" name="consent" value="${web.consent}">` : ''}
       <button type="submit">${locale.approve}</button>
       <button type="submit" formaction="/auth/deny">${locale.deny}</button>
     </form>`)

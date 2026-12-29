@@ -13,6 +13,8 @@ import { accountSchemas, clientHeaders, pagination } from './contracts/account.t
 import { AuthError } from './auth/errors.ts'
 import {
   authorizeFormSchema,
+  enterDeviceSchema,
+  pollDeviceSchema,
   createDeviceAuthorizationSchema,
   exchangeAuthorizationCodeSchema,
   loginFormSchema,
@@ -21,7 +23,7 @@ import {
   deviceIdSchema,
 } from './auth/contracts.ts'
 import { hashOpaqueToken } from './auth/crypto.ts'
-import { confirmationPage, deniedDevicePage, invalidDevicePage, loginPage, sendScriptPolicy, smsPage } from './auth/html.ts'
+import { enterDevicePage, pollResultPage, confirmationPage, deniedDevicePage, invalidDevicePage, loginPage, sendScriptPolicy, smsPage } from './auth/html.ts'
 import type { AuthService } from './auth/service.ts'
 import type { BillingQueries } from './billing/queries.ts'
 import { billingSchemas, transactionQuery } from './contracts/billing.ts'
@@ -78,7 +80,7 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     // Native form posts need a same-origin Origin header. A no-referrer page sends "null".
     const browser = context.req.path.startsWith('/auth/')
     context.header('Referrer-Policy', browser ? 'same-origin' : 'no-referrer')
-    if (browser) context.header('Cache-Control', 'no-store')
+    if (browser || context.req.path.startsWith('/v1/auth/')) context.header('Cache-Control', 'no-store')
     context.header('Content-Security-Policy', policy)
     await next()
   })
@@ -113,11 +115,26 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     await takeRateLimit(dependencies.rateLimiter, `device:${client.deviceId}`, 12, 60)
     const parsed = createDeviceAuthorizationSchema.safeParse(await jsonBody(context))
     if (!parsed.success) throw badRequest()
+    if (parsed.data.flow) {
+      await takeRateLimit(dependencies.rateLimiter, 'poll-device:' + client.deviceId, 3, 60)
+      await takeRateLimit(dependencies.rateLimiter, 'poll-ip:' + hashOpaqueToken(clientIp(context)), 10, 60)
+    }
     const result = await dependencies.auth.createDeviceAuthorization({
+      flow: parsed.data.flow,
       pkceChallenge: parsed.data.pkce_challenge,
       client,
     })
     return context.json(result, 201)
+  })
+
+  app.post('/v1/auth/device/token', async context => {
+    const client = getClientMetadata(context)
+    const parsed = pollDeviceSchema.safeParse(await jsonBody(context))
+    if (!parsed.success) throw badRequest()
+    const { device_code, pkce_verifier, device_info } = parsed.data
+    await takeRateLimit(dependencies.rateLimiter, 'poll-token:' + hashOpaqueToken(device_code), 1, 5)
+    const tokens = await dependencies.auth.pollDevice({ deviceCode: device_code, verifier: pkce_verifier, device: device_info, client })
+    return tokens ? context.json(tokens) : context.json({ interval: 5 }, 202)
   })
 
   app.post('/v1/auth/token', async (context) => {
@@ -335,13 +352,13 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     return ip
   }
 
-  async function renderLogin(context: Context, userCode: string, failure?: 'password' | AuthError) {
+  async function renderLogin(context: Context, userCode: string, failure?: 'password' | AuthError, poll = false) {
     const language = context.req.header('Accept-Language')
-    if (!dependencies.sms) return loginPage(userCode, language, { sms: false, failure })
+    if (!dependencies.sms) return loginPage(userCode, language, { poll, sms: false, failure })
     const loginPolicy = policy + '; ' + sendScriptPolicy
     if (!dependencies.smsCaptchaPng) {
       context.header('Content-Security-Policy', loginPolicy)
-      return loginPage(userCode, language, { sms: true, failure })
+      return loginPage(userCode, language, { poll, sms: true, failure })
     }
     const captchaId = crypto.randomUUID()
     let image: Uint8Array
@@ -351,17 +368,48 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
       image = await dependencies.smsCaptchaPng(ip, captchaId)
     } catch (error) {
       if (!(error instanceof Error)) throw error
-      return loginPage(userCode, language, { sms: false, failure: failure ?? 'unavailable' })
+      return loginPage(userCode, language, { poll, sms: false, failure: failure ?? 'unavailable' })
     }
     context.header('Content-Security-Policy', loginPolicy + '; img-src data:')
-    return loginPage(userCode, language, { sms: true, failure, captchaId, captchaPng: Buffer.from(image).toString('base64') })
+    return loginPage(userCode, language, { poll, sms: true, failure, captchaId, captchaPng: Buffer.from(image).toString('base64') })
   }
+
+  function pending(context: Context, userCode: string) {
+    return dependencies.auth.pendingDevice(userCode, getCookie(context, 'hua_poll'))
+  }
+
+  app.get('/auth/device', context => context.html(enterDevicePage(context.req.header('Accept-Language'))))
+
+  app.post('/auth/device', async context => {
+    assertSameOrigin(context.req.header('Origin'), expectedOrigin)
+    const language = context.req.header('Accept-Language')
+    const key = 'poll-entry:' + hashOpaqueToken(clientIp(context))
+    const limit = await dependencies.rateLimiter.consume(key, 20, 600, 'check')
+    const form = enterDeviceSchema.safeParse(await context.req.parseBody())
+    const code = form.success ? normalizeUserCode(form.data.user_code).replace(/^(.{4})-?(.{4})$/, '$1-$2') : null
+    const bound = limit.allowed && code ? await dependencies.auth.bindPoll(code) : null
+    if (!bound) {
+      const failure = limit.allowed ? await dependencies.rateLimiter.consume(key, 20, 600) : limit
+      if (failure.allowed) return context.html(enterDevicePage(language, 'invalid'), 410)
+      context.header('Retry-After', String(failure.retryAfterSeconds))
+      return context.html(enterDevicePage(language, failure.retryAfterSeconds), 429)
+    }
+    setCookie(context, 'hua_poll', bound.proof, {
+      httpOnly: true, sameSite: 'Strict', secure: dependencies.secureCookies, path: '/auth', maxAge: 600,
+    })
+    const { attempt } = bound
+    const token = getCookie(context, 'hua_browser_auth')
+    const session = token ? await dependencies.auth.readBrowserSession(token) : null
+    if (!session) return context.html(await renderLogin(context, attempt.userCode, undefined, true))
+    const details = await dependencies.auth.pollConfirmation(attempt, session.userId)
+    return context.html(confirmationPage(attempt.userCode, language, details))
+  })
 
   app.get('/auth/authorize', async (context) => {
     const rawCode = context.req.query('user_code') ?? ''
     const userCode = normalizeUserCode(rawCode)
     try {
-      await dependencies.auth.assertPendingDevice(userCode)
+      await dependencies.auth.pendingDevice(userCode)
     } catch (error) {
       if (error instanceof AuthError) return context.html(invalidDevicePage(context.req.header('Accept-Language')), error.status)
       throw error
@@ -405,13 +453,14 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
       if (!form.success) throw badRequest()
       const { user_code, captcha_id, ...request } = form.data
       const language = context.req.header('Accept-Language')
+      let poll = false
       try {
-        await dependencies.auth.assertPendingDevice(user_code)
+        poll = (await pending(context, user_code)).flow === 'poll'
         if (captcha_id) request.captcha = captcha_id + '.' + request.captcha
         const challenge = await sms.send(request, ip)
-        return context.html(smsPage(user_code, language, challenge.challenge_id, request.purpose))
+        return context.html(smsPage(user_code, language, challenge.challenge_id, request.purpose, undefined, poll))
       } catch (error) {
-        return formFailure(context, error, failure => renderLogin(context, user_code, failure))
+        return formFailure(context, error, failure => renderLogin(context, user_code, failure, poll))
       }
     }
     const input = accountSchemas.SendSmsCode.safeParse(await jsonBody(context))
@@ -419,15 +468,22 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     return context.json(await sms.send(input.data, ip))
   })
 
-  function confirmDevice(context: Context, userCode: string) {
+  async function confirmDevice(context: Context, userCode: string, userId: string) {
+    const attempt = await pending(context, userCode)
+    if (attempt.flow === 'poll') {
+      const details = await dependencies.auth.pollConfirmation(attempt, userId)
+      return context.html(confirmationPage(userCode, context.req.header('Accept-Language'), details))
+    }
     return context.redirect(`/auth/authorize?user_code=${encodeURIComponent(userCode)}`, 303)
   }
 
   app.post('/auth/sms/verify', async context => {
     const { sms, ip } = smsRequest(context)
+    let poll = false
     const verify = async (input: z.infer<typeof accountSchemas.VerifySms>) => {
       const { user_code, ...verification } = input
-      const deviceId = await dependencies.auth.assertPendingDevice(user_code)
+      const { deviceId, flow } = await pending(context, user_code)
+      poll = flow === 'poll'
       await takeRateLimit(dependencies.rateLimiter, 'sms:device:' + deviceId, 20, 600)
       const session = await sms.verify(verification, ip)
       await setBrowserSession(context, session)
@@ -438,10 +494,10 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
       if (!form.success) throw badRequest()
       const { user_code, purpose, challenge_id, code, confirm_registration } = form.data
       try {
-        await verify({ user_code, challenge_id, code, confirm_registration: purpose === 'register' && confirm_registration === 'true' })
-        return confirmDevice(context, user_code)
+        const session = await verify({ user_code, challenge_id, code, confirm_registration: purpose === 'register' && confirm_registration === 'true' })
+        return confirmDevice(context, user_code, session.userId)
       } catch (error) {
-        return formFailure(context, error, failure => smsPage(user_code, context.req.header('Accept-Language'), challenge_id, purpose, failure))
+        return formFailure(context, error, failure => smsPage(user_code, context.req.header('Accept-Language'), challenge_id, purpose, failure, poll))
       }
     }
     const input = accountSchemas.VerifySms.safeParse(await jsonBody(context))
@@ -455,16 +511,16 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     const parsed = loginFormSchema.safeParse(await context.req.parseBody())
     if (!parsed.success) throw badRequest()
     const userCode = normalizeUserCode(parsed.data.user_code)
-    await dependencies.auth.assertPendingDevice(userCode)
+    const attempt = await pending(context, userCode)
     const usernameKey = hashOpaqueToken(parsed.data.username.trim().toLowerCase())
     await takeRateLimit(dependencies.rateLimiter, `login:${usernameKey}`, 5, 900)
     try {
       const browserSession = await dependencies.auth.authenticateUser(parsed.data.username, parsed.data.password)
       await setBrowserSession(context, browserSession)
-      return confirmDevice(context, userCode)
+      return confirmDevice(context, userCode, browserSession.userId)
     } catch (error) {
       if (error instanceof AuthError && error.code === 'HUA_AUTH_CREDENTIALS_INVALID') {
-        return context.html(await renderLogin(context, userCode, 'password'), 401)
+        return context.html(await renderLogin(context, userCode, 'password', attempt.flow === 'poll'), 401)
       }
       throw error
     }
@@ -478,18 +534,27 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     if (!sessionToken) throw new AuthError('HUA_AUTH_CREDENTIALS_INVALID', 401, 'Sign in before authorizing a device')
     const session = await dependencies.auth.readBrowserSession(sessionToken)
     if (!session) throw new AuthError('HUA_AUTH_CREDENTIALS_INVALID', 401, 'Sign in before authorizing a device')
-    return { userCode: normalizeUserCode(parsed.data.user_code), userId: session.userId }
+    const userCode = normalizeUserCode(parsed.data.user_code)
+    return { userCode, userId: session.userId, attempt: await pending(context, userCode), consent: parsed.data.consent }
   }
 
   app.post('/auth/deny', async context => {
-    const { userCode } = await deviceConsent(context)
+    const { userCode, userId, attempt, consent } = await deviceConsent(context)
     const language = context.req.header('Accept-Language')
+    if (attempt.flow === 'poll') {
+      await dependencies.auth.decidePoll(attempt, userId, consent, false)
+      return context.html(pollResultPage(language, false))
+    }
     if (!await dependencies.auth.denyDevice(userCode)) return context.html(invalidDevicePage(language), 410)
     return context.html(deniedDevicePage(language))
   })
 
   app.post('/auth/authorize', async (context) => {
-    const { userCode, userId } = await deviceConsent(context)
+    const { userCode, userId, attempt, consent } = await deviceConsent(context)
+    if (attempt.flow === 'poll') {
+      await dependencies.auth.decidePoll(attempt, userId, consent, true)
+      return context.html(pollResultPage(context.req.header('Accept-Language'), true))
+    }
     const callbackCode = await dependencies.auth.approveDevice(userCode, userId)
     const callbackUrl = new URL('hua://auth/callback')
     callbackUrl.searchParams.set('code', callbackCode)

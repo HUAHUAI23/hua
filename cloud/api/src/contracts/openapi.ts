@@ -63,6 +63,7 @@ function browserPost(operationId: string, summary: string, body: Name, result?: 
     requestBody: { required: true, content: content(body, type) },
     responses: {
       ...(result ? { 200: { ...response(result), ...(result === 'BrowserIdentity' && { headers: cookie }) } } : { 303: redirect }),
+      ...(!result && { 200: html('Polling device confirmation or result') }),
       400: errors[400],
       401: body === 'LoginForm' ? html('Login failed') : errors[401],
       403: response('ApiError'),
@@ -95,6 +96,32 @@ function admin(
 
 const configId = parameter('id', 'path', z.string().min(1))
 const routes = {
+  '/v1/auth/device/token': {
+    post: {
+      operationId: 'pollDevice', summary: 'Exchange an approved polling device code once',
+      parameters: client,
+      requestBody: { required: true, content: content('PollDeviceRequest') },
+      responses: {
+        200: response('TokenSet'), 202: response('PollPending'), 400: errors[400], 401: errors[401],
+        403: response('ApiError'), 410: response('ApiError'), 429: { $ref: '#/components/responses/RateLimited' },
+      },
+    },
+  },
+  '/auth/device': {
+    get: { operationId: 'enterDevice', summary: 'Enter the short code shown in Hua Web', responses: { 200: html('Device code form') } },
+    post: {
+      operationId: 'bindDevice', summary: 'Bind the short code to an HttpOnly hua_poll cookie',
+      parameters: [parameter('Origin', 'header', z.url())],
+      requestBody: { required: true, content: content('EnterDeviceForm', 'application/x-www-form-urlencoded') },
+      responses: { 200: html('Login or confirmation'), 403: response('ApiError'), 410: html('Invalid code'), 429: html('Too many attempts') },
+    },
+  },
+  '/auth/deny': {
+    post: {
+      ...browserPost('denyDevice', 'Decline device access', 'AuthorizeForm'), security: [{ browserSession: [] }],
+      responses: { 200: html('Access declined'), 400: errors[400], 401: errors[401], 403: response('ApiError'), 410: response('ApiError') },
+    },
+  },
   '/auth/login': { post: browserPost('login', 'Sign in with a password', 'LoginForm') },
   '/auth/authorize': {
     get: {
@@ -102,7 +129,7 @@ const routes = {
       parameters: [parameter('user_code', 'query', accountSchemas.AuthorizeForm.shape.user_code)],
       responses: { 200: html('Login or device confirmation page'), 410: html('Expired device') },
     },
-    post: { ...browserPost('approveDevice', 'Approve desktop access', 'AuthorizeForm'), security: [{ browserSession: [] }] },
+    post: { ...browserPost('approveDevice', 'Approve desktop or web device access', 'AuthorizeForm'), security: [{ browserSession: [] }] },
   },
   '/auth/sms/code': { post: browserPost('sendSmsCode', 'Request an SMS code', 'SendSmsCode', 'SmsChallenge') },
   '/auth/sms/verify': { post: browserPost('verifySms', 'Verify an SMS code and establish a browser session', 'VerifySms', 'BrowserIdentity') },

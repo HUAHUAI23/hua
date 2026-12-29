@@ -13,7 +13,7 @@ export class RouteRepository implements AuthRepository {
   readonly attempts = new Map<string, NewAuthorization & {
     status: string
     userId?: string
-    codeHash?: string
+    codeHash?: string | null
     codeExpiresAt?: Date
     usedAt?: Date
   }>()
@@ -26,20 +26,27 @@ export class RouteRepository implements AuthRepository {
 
   async findAuthorizationByUserCode(userCode: string) {
     const row = [...this.attempts.values()].find((attempt) => attempt.userCode === userCode)
-    return row ? { id: row.id, deviceId: row.deviceId, status: row.status, expiresAt: row.expiresAt } : null
+    return row ? { ...row, userId: row.userId ?? null } : null
   }
 
-  async expireAuthorization(userCode: string, now: Date): Promise<boolean> {
+  async findPollAuthorization(deviceCodeHash: string) {
+    const row = [...this.attempts.values()].find(attempt => attempt.flow === 'poll' && attempt.deviceCodeHash === deviceCodeHash)
+    return row ? { ...row, userId: row.userId ?? null } : null
+  }
+
+  async expireAuthorization(userCode: string, now: Date, flow: NewAuthorization['flow']): Promise<boolean> {
     const row = [...this.attempts.values()].find(attempt => attempt.userCode === userCode)
     if (!row || row.status !== 'pending' || row.expiresAt <= now) return false
-    row.status = 'expired'
-    row.expiresAt = now
+    if (row.flow !== flow) return false
+    row.status = flow === 'poll' ? 'denied' : 'expired'
+    if (flow !== 'poll') row.expiresAt = now
     return true
   }
 
-  async approveAuthorization(userCode: string, authorizedUserId: string, codeHash: string, codeExpiresAt: Date, now: Date): Promise<boolean> {
+  async approveAuthorization(userCode: string, authorizedUserId: string, codeHash: string | null, codeExpiresAt: Date, now: Date): Promise<boolean> {
     const row = [...this.attempts.values()].find((attempt) => attempt.userCode === userCode)
     if (!row || row.status !== 'pending' || row.expiresAt <= now) return false
+    if ((codeHash === null) !== (row.flow === 'poll')) return false
     Object.assign(row, { status: 'approved', userId: authorizedUserId, codeHash, codeExpiresAt })
     return true
   }
@@ -60,7 +67,8 @@ export class RouteRepository implements AuthRepository {
 
   async consumeAuthorizationCodeAndCreateSession(input: NewAuthorizedSession): Promise<boolean> {
     const { codeHash, codeNow: now } = input
-    const row = [...this.attempts.values()].find((attempt) => attempt.codeHash === codeHash)
+    const row = [...this.attempts.values()].find(attempt => attempt.flow === input.flow
+      && (input.flow === 'poll' ? attempt.deviceCodeHash : attempt.codeHash) === codeHash)
     if (!row?.userId || !row.codeExpiresAt || row.deviceId !== input.device.device_id || row.status !== 'approved' || row.usedAt || row.codeExpiresAt <= now) return false
     row.status = 'consumed'
     row.usedAt = now
@@ -86,6 +94,9 @@ export class RouteRepository implements AuthRepository {
   async revokeDevice(owner: string, id: string, now: Date) {
     const device = this.devices.get(owner + id)
     if (!device) return false
+    for (const row of this.attempts.values()) {
+      if (row.deviceId === id && row.userId === owner && row.status === 'approved') row.status = 'expired'
+    }
     device.revokedAt ??= now
     for (const session of this.sessions.values()) {
       if (session.userId === owner && session.deviceId === id) session.revokedAt ??= now
@@ -94,7 +105,9 @@ export class RouteRepository implements AuthRepository {
   }
 
   async createSession(input: NewSession): Promise<void> {
-    await this.revokeDevice(input.userId, input.device.device_id, input.now)
+    for (const previous of this.sessions.values()) {
+      if (previous.deviceId === input.device.device_id) previous.revokedAt ??= input.now
+    }
     this.devices.set(input.userId + input.device.device_id, input)
     this.sessions.set(input.refreshTokenHash, {
       id: input.id,
@@ -159,9 +172,14 @@ export function createAuthApp(
   }, () => new Date(now))
   const windows = new Map<string, { count: number; until: number }>()
   const rateLimiter: RateLimiter = {
-    async consume(key, limit, seconds) {
+    async consume(key, limit, seconds, mode) {
       const time = now.getTime()
       let entry = windows.get(key)
+      if (mode === 'check') {
+        return entry && entry.until > time
+          ? { allowed: entry.count < limit, retryAfterSeconds: Math.ceil((entry.until - time) / 1000) }
+          : { allowed: true, retryAfterSeconds: 0 }
+      }
       if (!entry || entry.until <= time) {
         entry = { count: 0, until: time + seconds * 1000 }
         windows.set(key, entry)
