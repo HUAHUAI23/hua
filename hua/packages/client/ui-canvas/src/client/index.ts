@@ -1313,6 +1313,16 @@ function register(ctx: Context) {
       params: cloneJsonParams(params),
     }).then(unwrap),
     updateNode: (canvasId, nodeId, data, previousData) => {
+      if (data.nodeType === 'text') {
+        const prev = previousData?.nodeType === 'text' ? previousData : undefined
+        return ctx.remote.canvasImages.updateNode({
+          canvasId,
+          nodeId,
+          nodeType: 'text',
+          ...(!prev || data.title !== prev.title ? { title: data.title } : {}),
+          ...(!prev || data.text !== prev.text ? { text: data.text } : {}),
+        }).then(unwrap)
+      }
       if (data.nodeType !== 'video_generation' && data.nodeType !== 'image_generation') {
         return Promise.reject(new Error(`Unsupported node edit type: ${data.nodeType}`))
       }

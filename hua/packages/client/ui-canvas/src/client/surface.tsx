@@ -1422,6 +1422,14 @@ export function Surface({
     }
   }, [canvasId, generation, pendingEdits])
   const selectUpload = generation?.selectUpload
+  const chooseUploadForNode = useCallback((targetId: NodeId) => {
+    if (disabled || !generation?.replaceUpload || !replacement.current) return
+    const target = effectiveGetNode(targetId)
+    const kind = target?.data.nodeType === 'local_upload' ? target.data.media?.kind : undefined
+    replacement.current.dataset.node = targetId
+    replacement.current.accept = kind ? `${kind}/*` : 'image/*,video/*,audio/*'
+    replacement.current.click()
+  }, [disabled, effectiveGetNode, generation?.replaceUpload])
   const nodeContext = useMemo(
     () => (mirror ? {
       mirror,
@@ -1441,6 +1449,9 @@ export function Surface({
         return selectUpload(canvasId, nodeId, index)
       }),
       selectOutput: effectiveFlows?.selectOutput || resolvedOnChangeNode ? selectOutput : undefined,
+      disabled,
+      onChangeNode: resolvedOnChangeNode,
+      onChooseUpload: generation?.replaceUpload ? chooseUploadForNode : undefined,
       runStateSync,
       onRetryRunStateSync: generation?.nodeRunStates ? handleRetryRunStateSync : undefined,
       onRefreshModels: generation && !models ? handleRefreshModels : undefined,
@@ -1458,7 +1469,7 @@ export function Surface({
       ...(documents ? { documents } : {}),
       canvasId,
     } : null),
-    [mirror, registry, billing, quoteNode, urlFor, t, resolvedModels, pendingEdits, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, resolvedOnChangeNode, selectOutput, selectUpload, focusPane, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, editingStore, collapsedGroupIds, toggleGroupCollapse, handleGroupLayoutChange, locateNode, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia, documents, canvasId],
+    [mirror, registry, billing, quoteNode, urlFor, t, resolvedModels, pendingEdits, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, resolvedOnChangeNode, selectOutput, selectUpload, chooseUploadForNode, disabled, focusPane, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, editingStore, collapsedGroupIds, toggleGroupCollapse, handleGroupLayoutChange, locateNode, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia, documents, canvasId],
   )
   const selectedNodes = useMemo(
     () => (projectedGraph?.nodes ?? []).filter(node => node.selected && !node.hidden),
@@ -1891,10 +1902,7 @@ export function Surface({
         ...(kind === 'video' && { posterSrc: urlFor(mediaId, 'poster') }) }], index: 0 })
     },
     replace: () => {
-      if (!toolbarNode || !replacement.current) return
-      replacement.current.dataset.node = toolbarNode.id
-      replacement.current.accept = toolbarMedia?.kind ? toolbarMedia.kind + '/*' : 'image/*,video/*,audio/*'
-      replacement.current.click()
+      if (toolbarNode) chooseUploadForNode(toolbarNode.id)
     },
     save: () => {
       if (toolbarMedia?.mediaId && toolbarMedia.kind) setAssetTarget({ kind: toolbarMedia.kind, mediaId: toolbarMedia.mediaId, title: toolbarMedia.title })

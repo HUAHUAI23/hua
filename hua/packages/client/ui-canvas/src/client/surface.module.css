@@ -80,20 +80,34 @@
   background: var(--node-muted);
   color: var(--muted-ink);
 }
-.textCard p {
+.textCard p,
+.textCard textarea {
   margin: 0;
+  width: 100%;
+  min-height: 80px;
+  box-sizing: border-box;
+  resize: none;
   overflow: auto;
   padding: 10px;
   border: 1px solid var(--node-border);
   border-radius: var(--dsw-radius-md);
-  color: var(--muted-ink);
+  color: var(--ink);
   background: var(--node-muted);
+  font: inherit;
   font-size: 14px;
   line-height: 20px;
-  transition: background 200ms ease;
+  transition: background 200ms ease, border-color 150ms ease;
+}
+.textCard p { color: var(--muted-ink); }
+.textCard textarea::placeholder { color: var(--muted-ink); }
+.textCard textarea:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -1px;
+  background: var(--dsw-alias-bg-base);
 }
 @media (hover: hover) {
-  .textCard p:hover { background: var(--dsw-alias-interactive-bg-hover); }
+  .textCard p:hover,
+  .textCard textarea:hover:not(:disabled):not(:focus-visible) { background: var(--dsw-alias-interactive-bg-hover); }
 }
 .nodeShell { position: relative; width: 100%; height: 100%; }
 .mediaCard {
@@ -129,6 +143,7 @@
 .uploadPreview img, .uploadPreview video { object-fit: contain; }
 .videoPlaceholder, .uploadEmpty, .uploadPreview { display: grid; place-items: center; width: 100%; height: 100%; font-weight: 600; }
 .uploadEmpty { align-content: center; gap: 8px; text-align: center; padding: 0 20px; box-sizing: border-box; line-height: 20px; }
+button.uploadEmpty { border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; border-radius: inherit; }
 .uploadEmpty strong { font-size: 14px; font-weight: 600; }
 .play {
   position: absolute;
