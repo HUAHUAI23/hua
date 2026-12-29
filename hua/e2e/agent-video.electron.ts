@@ -140,13 +140,15 @@ test('0.1 秒片段与 120 秒视频混排时，鼠标可分别裁剪两端和�
     const { page } = app
     await useChinese(page)
     await app.openCanvas()
-    await dropVideo(page, 1)
-    await dropVideo(page, 2, longVideo)
+    await dropVideo(page, 1, longVideo)
+    await dropVideo(page, 2)
     await page.getByTestId('canvas-compose').click()
     const dialog = page.getByTestId('canvas-compose-dialog')
     await expect(dialog.getByRole('checkbox')).toHaveCount(2)
     await dialog.getByRole('button', { name: '全部加入' }).click()
     const clips = dialog.getByRole('group', { name: /^片段/ })
+    // S02 放在左边，虽然最后导入，也应先于右边的长片段。
+    await expect(clips.locator('strong')).toHaveText(['S02.mp4', 'S01.mp4'])
     const first = clips.first()
     const start = dialog.getByLabel('起点', { exact: true })
     const end = dialog.getByLabel('终点', { exact: true })
@@ -171,8 +173,7 @@ test('0.1 秒片段与 120 秒视频混排时，鼠标可分别裁剪两端和�
       await end.fill('0.6')
     }
     await first.locator('button[aria-pressed]').dragTo(clips.last(), { targetPosition: { x: 80, y: 50 } })
-    await expect(first.locator('strong')).toHaveText('S02.mp4')
-    await expect(clips.last().locator('strong')).toHaveText('S01.mp4')
+    await expect(clips.locator('strong')).toHaveText(['S01.mp4', 'S02.mp4'])
   }, { mediaImport: true, asyncProviders: {} })
 })
 
