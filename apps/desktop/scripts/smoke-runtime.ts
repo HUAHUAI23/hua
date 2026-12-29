@@ -211,7 +211,7 @@ export function apply(ctx) {
           response.end(await run(source))
         } catch (error) {
           response.statusCode = 500
-          response.end(inspect(error, { depth: 5 }))
+          response.end(inspect(error, { depth: 8 }))
         }
       },
     }))
@@ -306,7 +306,7 @@ export function apply(ctx) {
       const started = performance.now()
       const url = new URL(`/desktop-smoke-office/${extension}/${operation}`, ready.url)
       const result = await fetch(url, { headers: { cookie }, signal: AbortSignal.timeout(requestTimeoutMs) })
-      if (!result.ok) throw new Error(`${label} failed: ${await result.text()}`)
+      if (!result.ok) throw new Error(`${label} failed: ${await result.text()} (elapsed ${Math.round(performance.now() - started)} ms)`)
       if (!valid(Buffer.from(await result.arrayBuffer()))) {
         throw new Error(`desktop runtime: invalid ${extension} ${operation} output`)
       }

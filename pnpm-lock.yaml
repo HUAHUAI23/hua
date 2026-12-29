@@ -13,6 +13,7 @@ overrides:
   '@deepseek-ai/schemastery': link:vendor/schemastery
 
 patchedDependencies:
+  '@deepseek-ai/libreoffice-kit@0.2.4': 312fee905f2d0759ffafc436cb4e345bbd7a27f402940985a235803e76f05337
   '@earendil-works/pi-ai@1.8.0': ea28b0076c337ea67a1d01770a0b0721856143f595eb6ce3db9ea5699bb899da
   '@electron/osx-sign@1.3.3': 280e7b2816caf01423097d24e79107a66afeb563a348630ce9928ae8499a5861
   '@fortune-sheet/core@1.0.4': 8791a230763dbf853fd65d627c68c31de37209992851377855e16cf08ea70532
@@ -8317,7 +8318,7 @@ importers:
         version: link:../../typert/registry
       '@deepseek-ai/libreoffice-kit':
         specifier: 0.2.4
-        version: 0.2.4
+        version: 0.2.4(patch_hash=312fee905f2d0759ffafc436cb4e345bbd7a27f402940985a235803e76f05337)
 
   packages/client/config:
     devDependencies:
@@ -14559,7 +14560,7 @@ importers:
         version: link:../../typert/protocol
       '@deepseek-ai/libreoffice-kit':
         specifier: 0.2.4
-        version: 0.2.4
+        version: 0.2.4(patch_hash=312fee905f2d0759ffafc436cb4e345bbd7a27f402940985a235803e76f05337)
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -17243,7 +17244,7 @@ importers:
         version: link:../../shared-texture/shared-texture
       '@deepseek-ai/libreoffice-kit':
         specifier: 0.2.4
-        version: 0.2.4
+        version: 0.2.4(patch_hash=312fee905f2d0759ffafc436cb4e345bbd7a27f402940985a235803e76f05337)
       node-api-headers:
         specifier: 1.9.0
         version: 1.9.0
@@ -35576,7 +35577,7 @@ snapshots:
   '@deepseek-ai/libreoffice-kit-win32-x64@0.2.4':
     optional: true
 
-  '@deepseek-ai/libreoffice-kit@0.2.4':
+  '@deepseek-ai/libreoffice-kit@0.2.4(patch_hash=312fee905f2d0759ffafc436cb4e345bbd7a27f402940985a235803e76f05337)':
     dependencies:
       fflate: 0.8.2
       fontkit: 2.0.4

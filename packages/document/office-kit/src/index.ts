@@ -18,6 +18,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { resolveKitModule } from './locate.ts'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { OfficeKitError } from './errors.ts'
+import { NativeAttempt } from './native-attempt.ts'
 import type { OfficeKitGeneration, OfficeSourceKey } from './identity.ts'
 import type {
   OfficeConversionRequest, OfficeFileResult, OfficeImageInputExtension, OfficeImagesRequest, OfficeImagesResult,
@@ -562,23 +563,49 @@ export class OfficeKit extends TypertRemoteService {
       const inputPath = join(directory, `source.${request.extension}`)
       await writeFile(inputPath, bytes, { flag: 'wx', mode: 0o600, signal })
       signal.throwIfAborted()
-      const output = await this.runEngine(converter, inputPath, directory, request.operation, signal)
-      signal.throwIfAborted()
-      return output
+      const end = performance.now() + this.config.timeoutMs
+      let first: OfficeKitError | undefined
+      for (;;) {
+        signal.throwIfAborted()
+        const attempt = new NativeAttempt(signal, Math.max(1, Math.ceil(end - performance.now())), Math.ceil(this.config.timeoutMs / 2))
+        try {
+          const output = await this.runEngine(converter, inputPath, directory, operation, attempt)
+          attempt.signal.throwIfAborted()
+          return output
+        } catch (cause) {
+          signal.throwIfAborted()
+          if (first) {
+            const error = this.conversionFailure(cause)
+            throw new OfficeKitError(error.code, error.message, {
+              cause: new AggregateError([first, error], 'Both LibreOffice attempts failed.'),
+            })
+          }
+          if (!attempt.stalled || cause !== attempt.signal.reason || !(cause instanceof OfficeKitError)) throw cause
+          if (performance.now() >= end) throw cause
+          first = cause
+          this.ctx.logger.warn(cause)
+        } finally {
+          attempt.dispose()
+        }
+      }
     } catch (cause) {
       signal.throwIfAborted()
-      if (cause instanceof OfficeKitError) throw cause
-      if (cause instanceof TypeError || cause instanceof RangeError) throw new OfficeKitError('invalid-request', cause.message, { cause })
-      const code = typeof cause === 'object' && cause !== null && 'code' in cause ? cause.code : undefined
-      switch (code) {
-        case 'input-too-large': case 'output-too-large': case 'invalid-document': case 'unsupported-format':
-        case 'invalid-output': case 'timeout': case 'unavailable':
-          throw new OfficeKitError(code, cause instanceof Error ? cause.message : 'LibreOffice conversion failed.', { cause })
-        default: throw new OfficeKitError('failed', 'LibreOffice conversion failed.', { cause })
-      }
+      throw this.conversionFailure(cause)
     } finally {
       try { if (directory !== undefined) await rm(directory, { recursive: true, force: true }) }
       finally { slot.busy = false }
+    }
+  }
+
+  private conversionFailure(cause: unknown): OfficeKitError {
+    if (cause instanceof OfficeKitError) return cause
+    if (cause instanceof TypeError || cause instanceof RangeError) return new OfficeKitError('invalid-request', cause.message, { cause })
+    const code = typeof cause === 'object' && cause !== null && 'code' in cause ? cause.code : undefined
+    switch (code) {
+      case 'input-too-large': case 'output-too-large': case 'invalid-document': case 'unsupported-format':
+      case 'invalid-output': case 'timeout': case 'unavailable':
+        return new OfficeKitError(code, cause instanceof Error ? cause.message : 'LibreOffice conversion failed.', { cause })
+      default: return new OfficeKitError('failed', 'LibreOffice conversion failed.', { cause })
     }
   }
 
@@ -601,23 +628,25 @@ export class OfficeKit extends TypertRemoteService {
 
   /** Run one engine operation in a private scratch directory and read its complete, bounded output. */
   private async runEngine(
-    converter: Converter, inputPath: string, directory: string, operation: OfficeOperation, signal: AbortSignal,
+    converter: Converter, inputPath: string, directory: string, operation: OfficeOperation, attempt: NativeAttempt,
   ): Promise<OfficeOperationOutput> {
+    const { signal } = attempt
+    const input = { inputPath, onNativeSpawn: attempt.onNativeSpawn }
     switch (operation.kind) {
       case 'pdf': {
         const outputPath = join(directory, 'converted.pdf')
-        const result = await converter.render({ inputPath, outputPath }, signal)
+        const result = await converter.render({ ...input, outputPath }, signal)
         return { kind: 'pdf', pdf: await this.readFile(outputPath, 'pdf', signal), missingFonts: result.missingFonts }
       }
       case 'convert': case 'recalculate': {
         const outputPath = join(directory, `output.${operation.format}`)
         const result = operation.kind === 'convert'
-          ? await converter.convert({ inputPath, outputPath, ...(operation.sheet === undefined ? {} : { sheet: operation.sheet }) }, signal)
-          : await converter.recalculate({ inputPath, outputPath }, signal)
+          ? await converter.convert({ ...input, outputPath, ...(operation.sheet === undefined ? {} : { sheet: operation.sheet }) }, signal)
+          : await converter.recalculate({ ...input, outputPath }, signal)
         return { kind: 'file', data: await this.readFile(outputPath, operation.format, signal),
           ...(result.pageCount === undefined ? {} : { pageCount: result.pageCount }), missingFonts: result.missingFonts }
       }
-      case 'images': return this.renderPng(converter, inputPath, directory, operation, signal)
+      case 'images': return this.renderPng(converter, inputPath, directory, operation, attempt)
       /* v8 ignore next -- OfficeOperation is a closed union */
       default: throw new Error(`Unexpected Office operation: ${JSON.stringify(operation satisfies never)}`)
     }
@@ -634,11 +663,12 @@ export class OfficeKit extends TypertRemoteService {
 
   private async renderPng(
     converter: Converter, inputPath: string, directory: string, operation: Extract<OfficeOperation, { kind: 'images' }>,
-    signal: AbortSignal,
+    { signal, onNativeSpawn }: NativeAttempt,
   ): Promise<OfficeOperationOutput> {
     const outputDir = join(directory, 'images')
+    const input = { inputPath, outputDir, onNativeSpawn }
     const result = await converter.renderImages({
-      inputPath, outputDir,
+      ...input,
       ...(operation.pages === undefined ? {} : { pages: operation.pages }),
       ...(operation.sheet === undefined ? {} : { sheet: operation.sheet }),
       ...(operation.range === undefined ? {} : { range: operation.range }),
