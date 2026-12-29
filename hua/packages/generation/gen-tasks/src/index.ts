@@ -220,6 +220,12 @@ export interface GenTasks {
   }): GenTask
   get(id: GenTaskId): GenTask | undefined
   list(filter?: GenTaskFilter): readonly GenTask[]
+  /**
+   * 读取会话的生成记录。关闭启动恢复的 Host 只接管这些会话在启动时遗留的自备密钥任务，每次尝试至多接管一次。
+   * @param sessions - 本次要查看或继续的会话，包括关联的子会话。
+   * @returns 按创建顺序排列的任务快照，重试以本次发起人为准。
+   */
+  resumeSessions(sessions: readonly SessionId[]): readonly GenTask[]
   retry(id: GenTaskId, options?: RetryOptions): GenTask
   /**
    * Prevent new submissions without interrupting receipt reconciliation.
@@ -237,7 +243,7 @@ const delayMs = Schema.natural().min(1).max(2_147_483_647)
 
 /** Host scheduling limits. All delays are milliseconds. */
 export const Config = Schema.object({
-  /** 是否接管上次退出前的未完成任务。关闭时只调度本次新建或明确重试的任务。 */
+  /** 是否接管上次退出前的全部未完成任务。关闭后可显式继续指定会话。 */
   recoverOnStartup: Schema.boolean().default(true),
   /** Concurrent poll requests across all connections, excluding backoff and download time. */
   globalConcurrency: Schema.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(4),
@@ -328,6 +334,7 @@ export class GenTasksService implements GenTasks {
   readonly #token: (source: ConnectionSource) => string
   readonly #downloads = new Map<GenTaskId, AbortController>()
   readonly #active = new Map<GenTaskId, Attempt>()
+  readonly #deferred = new Map<GenTaskId, number>()
   #displayRevision = Date.now()
   #offline = false
   readonly #paused = new Set<GenTaskId>()
@@ -356,7 +363,10 @@ export class GenTasksService implements GenTasks {
         }
         return []
       }
-      if (!this.#config.recoverOnStartup) return []
+      if (!this.#config.recoverOnStartup) {
+        for (const row of rows) this.#deferred.set(GenTaskIdSchema.parse(row.id), integer(row.status_version))
+        return []
+      }
       for (const row of rows) {
         const draft = GenerationTaskDraftSchema.parse(parseJson(row.draft_json))
         inputRefs(dependencies.mediaStore, db, GenTaskIdSchema.parse(row.id), draft, 'ref')
@@ -364,14 +374,33 @@ export class GenTasksService implements GenTasks {
       return rows
     })
     for (const { id, status } of restored) this.#notify(this.requireTask(id), status)
-    for (const row of pending) {
-      const id = GenTaskIdSchema.parse(row.id)
-      const version = integer(row.status_version)
-      queueMicrotask(() => {
-        if (this.#disposed) return
-        void this.#recover(id, version, row.submission_token).catch((error: unknown) => { this.#backgroundFailure(id, error) })
-      })
+    for (const row of pending) this.#scheduleRecovery(GenTaskIdSchema.parse(row.id), integer(row.status_version), row.submission_token)
+  }
+
+  #scheduleRecovery(id: GenTaskId, version: number, token: unknown): void {
+    queueMicrotask(() => {
+      if (this.#disposed) return
+      void this.#recover(id, version, token).catch((error: unknown) => { this.#backgroundFailure(id, error) })
+    })
+  }
+
+  resumeSessions(sessions: readonly SessionId[]): readonly GenTask[] {
+    if (this.#disposed) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+    const entries = this.dependencies.database.transaction(db => db.all(
+      `SELECT id,submission_token FROM gen_tasks
+       WHERE json_extract(coalesce(retry_approval_json,origin_json),'$.initiator.sessionId') IN (SELECT value FROM json_each(?))
+       ORDER BY created_at,rowid`, [JSON.stringify(sessions)],
+    ).map(row => {
+      const task = readTask(db, text(row.id), this.#active, this.dependencies, this.#displayRevision, this.#offline)
+      if (!task) throw new GenTaskError('HUA_TASK_NOT_FOUND')
+      const resume = task.source === 'byok' && this.#deferred.get(task.id) === task.statusVersion
+      if (resume) inputRefs(this.dependencies.mediaStore, db, task.id, task.draft, 'ref')
+      return { task, resume, token: row.submission_token }
+    }))
+    for (const { task, resume, token } of entries) {
+      if (resume && this.#deferred.delete(task.id)) this.#scheduleRecovery(task.id, task.statusVersion, token)
     }
+    return entries.map(entry => entry.task)
   }
 
   deliveryReceipts(leaseMs: number): DeliveryReceipts {
