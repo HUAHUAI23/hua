@@ -222,6 +222,9 @@ test('部署机说明、密码管理和升级提示只在浏览器版出现', as
       await settings.getByRole('link', { name: '管理密码与设备' }).click()
       const devices = await devicePage
       await expect(devices.getByRole('heading', { name: '密码与设备' })).toBeVisible()
+      await expect(devices.getByText(/作用于部署 hua 的电脑/)).toBeVisible()
+      await devices.getByRole('link', { name: '返回 hua', exact: true }).click()
+      await expect(devices).toHaveURL(new URL('/', page.url()).href)
       await devices.close()
       await expect(settings).toBeVisible()
       offline = true

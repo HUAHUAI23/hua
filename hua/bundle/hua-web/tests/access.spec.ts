@@ -96,7 +96,7 @@ it('设备之间独立，退出其他设备会立即撤销已有 Peer 并保留�
   expect((await submit({ action: 'revoke', csrf: first.csrf }, { cookie: first.cookie })).status).toBe(200)
   expect(first.peer.signal.aborted).toBe(false)
   expect(second.peer.signal.aborted).toBe(true)
-  expect((await fetch(url, { headers: { cookie: second.cookie } }).then(page => page.text()))).toContain('登录 Hua')
+  expect((await fetch(url, { headers: { cookie: second.cookie } }).then(page => page.text()))).toContain('登录 hua')
   expect((await submit({ action: 'logout', csrf: first.csrf }, { cookie: first.cookie })).status).toBe(303)
   expect(first.peer.signal.aborted).toBe(true)
 })
@@ -145,13 +145,14 @@ it('只允许已登录的本人同源确认文件主密钥，错误后保留恢�
   const settings = ctx.huaCredentialStorage
   const status = vi.spyOn(settings, 'status').mockResolvedValue('consent')
   const enable = vi.spyOn(settings, 'enableFile')
-  expect(await (await fetch(url)).text()).not.toContain('凭据保护方式')
+  expect(await (await fetch(url)).text()).not.toContain('<h2>模型密钥的保存方式')
   await submit({ action: 'enable-file' })
   expect(status).not.toHaveBeenCalled()
   const session = await submit({ action: 'login', password })
   const cookie = session.headers.get('set-cookie')!.split(';')[0]!
   const page = await (await fetch(url, { headers: { cookie } })).text()
   const csrf = /name="csrf" value="([a-f0-9]+)"/u.exec(page)![1]!
+  expect(page).toContain('<details><summary>详细说明</summary><p>主密钥单独保存在服务器')
   expect(page).toContain('同意使用文件主密钥')
   expect(page).toContain('无法抵御同一系统用户、管理员或两份文件同时泄露')
   const action = 'enable-file'
