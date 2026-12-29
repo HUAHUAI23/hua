@@ -1764,6 +1764,37 @@ describe('WorkspaceBrowser', () => {
     expect(scrollIntoView).not.toHaveBeenCalled()
   })
 
+  it('extends a long flat list on scroll or keyboard focus and reveals distant search hits', ({ onTestFinished }) => {
+    let approach!: (visible: boolean) => void
+    let observed!: HTMLElement
+    const disconnect = vi.fn()
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
+        approach = (visible) => { callback([{ isIntersecting: visible }]) }
+      }
+      observe(element: HTMLElement) { observed = element }
+      disconnect = disconnect
+    })
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    const items = Array.from({ length: 80 }, (_, i) => summary(`item-${i}`, 100 - i))
+    const b = mount({ useSessions: hook(sessionState(items)) })
+    act(() => { b.store.actions.setGroupBy('flat') })
+    const count = () => screen.getAllByRole('treeitem').length
+    const initial = count()
+    expect(initial).toBeLessThan(items.length)
+    act(() => { approach(false) })
+    expect(count()).toBe(initial)
+    act(() => { approach(true) })
+    expect(count()).toBeGreaterThan(initial)
+    expect(disconnect).toHaveBeenCalled()
+    const next = count()
+    fireEvent.focus(observed)
+    expect(count()).toBeGreaterThan(next)
+    fireEvent.change(screen.getByPlaceholderText('搜索会话名称'), { target: { value: 'item-79' } })
+    fireEvent.click(screen.getByRole('treeitem'))
+    expect(scrollIntoView.mock.instances.at(-1)).toBe(screen.getByText('item-79').closest('[role="treeitem"]'))
+  })
+
   it('returns search navigation to the flat list and scrolls to the selected row', () => {
     const open = vi.fn()
     const b = mount({
