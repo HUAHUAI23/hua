@@ -11,6 +11,7 @@ import { expect, test, type Locator, type Page } from 'playwright/test'
 import { generatedThumbnail, withApp } from './fixtures.ts'
 import { fillSceneAssetDialog } from './helpers/assets.ts'
 import { dropVideo, openFirstSession, sendOrdinaryMessage } from './helpers/creation.ts'
+import { annotateUpload, reopenAnnotation } from './helpers/image-annotation.ts'
 import { cropUpload } from './helpers/image-crop.ts'
 import { expectDecoded } from './helpers/media.ts'
 import { addImageNode, generateImage, generationNode, openSettings } from './helpers/product-ui.ts'
@@ -1592,6 +1593,18 @@ test('从画布存为角色声音，在对话中引用并在素材库试听', as
     })
     await page.screenshot({ path: test.info().outputPath('voice-preview.png') })
   }, { mediaImport: true })
+})
+
+test('上传图片标注后可撤销，重启可继续标注，交给助手不自动发送', async () => {
+  await withApp(async app => {
+    await app.resizeWindow(1440, 900)
+    await app.openCanvas()
+    await annotateUpload(app.page)
+    await app.restart()
+    await app.reopenCanvas()
+    await reopenAnnotation(app.page)
+    expect(app.requests).toHaveLength(0)
+  }, { mediaImport: true, patch: '- id: locale\n  config:\n    preference: zh\n' })
 })
 
 test('上传图片裁切后保留原图，单步撤销重做与重启恢复旁置节点', async () => {

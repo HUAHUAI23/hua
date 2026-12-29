@@ -64,6 +64,7 @@ export interface CanvasNodeContextValue extends RunPricing {
   subscribeHighlight?: ((id: string, listener: () => void) => () => void) | undefined
   onLocateConversation?: ((target: Omit<ConversationLocateTarget, 'canvasId'>) => Promise<ConversationLocateResult> | ConversationLocateResult) | undefined
   onOpenMedia?: ((request: MediaViewerOpenRequest) => boolean) | undefined
+  onAnnotateNode?: ((id: NodeId, mediaId: MediaObjectId, title: string) => void) | undefined
   onCropNode?: ((id: NodeId, mediaId: MediaObjectId, title: string) => void) | undefined
   models?: readonly GenerationModelOption[] | undefined
   flows?: CanvasFlowActions | undefined
@@ -209,7 +210,7 @@ export const textNodeDefinition: NodeUiDefinition = {
  * @param props - Canvas node UI props.
  * @returns Rendered upload card or null for other node types.
  */
-export function UploadCard({ id, node, selected, disabled, urlFor, onChooseUpload, onOpenMedia, onCropNode, t }: CanvasNodeUiProps) {
+export function UploadCard({ id, node, selected, disabled, urlFor, onChooseUpload, onOpenMedia, onCropNode, onAnnotateNode, t }: CanvasNodeUiProps) {
   const [failed, setFailed] = useState<MediaObjectId>()
   if (node.data.nodeType !== 'local_upload') return null
   const { media, title } = node.data
@@ -223,6 +224,9 @@ export function UploadCard({ id, node, selected, disabled, urlFor, onChooseUploa
         mediaId: media.mediaObjectId,
         kind: media.kind === 'video' ? 'video' : 'image',
         title,
+        ...(media.kind === 'image' && onAnnotateNode && !disabled
+          ? { onAnnotate: () => { onAnnotateNode(id, media.mediaObjectId, title) } }
+          : {}),
         ...(media.kind === 'image' && onCropNode && !disabled
           ? { onCrop: () => { onCropNode(id, media.mediaObjectId, title) } }
           : {}),
@@ -296,7 +300,7 @@ const uploadNodeDefinition: NodeUiDefinition = {
  * @param props - Canvas node UI props.
  * @returns Rendered image generation card or null for other node types.
  */
-export function ImageCard({ node, selected, disabled, t, urlFor, onOpenMedia, onCropNode, models = [], nodes, edges }: CanvasNodeUiProps) {
+export function ImageCard({ node, selected, disabled, t, urlFor, onOpenMedia, onCropNode, onAnnotateNode, models = [], nodes, edges }: CanvasNodeUiProps) {
   const [failed, setFailed] = useState<MediaObjectId>()
   const data = node.data
   if (data.nodeType !== 'image_generation') return null
@@ -317,6 +321,7 @@ export function ImageCard({ node, selected, disabled, t, urlFor, onOpenMedia, on
                 mediaId,
                 kind: 'image',
                 title: data.title,
+                ...(onAnnotateNode && !disabled ? { onAnnotate: () => { onAnnotateNode(node.id, mediaId, data.title) } } : {}),
                 ...(onCropNode && !disabled ? { onCrop: () => { onCropNode(node.id, mediaId, data.title) } } : {}),
               }],
               index: 0,
@@ -680,6 +685,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
         onChangeNode={ctx.onChangeNode}
         onChooseUpload={ctx.onChooseUpload}
         {...(ctx.onOpenMedia ? { onOpenMedia: ctx.onOpenMedia } : {})}
+        {...(ctx.onAnnotateNode ? { onAnnotateNode: ctx.onAnnotateNode } : {})}
         {...(ctx.onCropNode ? { onCropNode: ctx.onCropNode } : {})}
         flows={ctx.flows}
         documents={ctx.documents}

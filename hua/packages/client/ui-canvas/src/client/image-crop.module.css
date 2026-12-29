@@ -31,6 +31,7 @@
   cursor: pointer;
 }
 
+.presetButton[aria-pressed='true'],
 .presetButton[aria-checked='true'] {
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-interactive-bg-hover);
@@ -192,4 +193,89 @@
   margin-inline-end: auto;
   font-size: 13px;
   color: var(--dsw-alias-label-secondary);
+}
+
+.markEditor {
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.markImage {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.overlay[data-select='true'] {
+  cursor: default;
+}
+
+.overlay[data-select='true'] g {
+  cursor: move;
+}
+
+.anchor {
+  stroke: var(--dsw-alias-label-on-color);
+  pointer-events: none;
+}
+
+.swatch {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 3px;
+  border: 1px solid transparent;
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  cursor: pointer;
+}
+
+.swatch span {
+  width: 20px;
+  height: 20px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 50%;
+  corner-shape: round;
+}
+
+.swatch[aria-pressed='true'] {
+  border-color: var(--dsw-alias-label-primary);
+}
+
+@media (hover: hover) {
+  .swatch:hover:enabled {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.markText {
+  width: min(300px, 100%);
+  padding: 6px 10px;
+  font: inherit;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.handoff {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  cursor: pointer;
 }

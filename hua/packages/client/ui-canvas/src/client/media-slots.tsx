@@ -2,7 +2,7 @@
 import { CloseButton } from '@hua/ui-kit/client'
 import { useCallback, useEffect, useRef, useState, type HTMLAttributes, type ReactNode } from 'react'
 import { IconCloseOutlineRegular, IconFolderOpenOutlineRegular, IconPlusOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { LocalUploadMediaSchema, type CanvasNode, type MediaSlotItem, type MediaSlotName } from '@hua/contracts'
+import { uploadInput, LocalUploadMediaSchema, type CanvasNode, type MediaSlotItem, type MediaSlotName } from '@hua/contracts'
 import { newSlotItemId, type MediaObjectId } from '@hua/ids'
 import { CANVAS_UPLOAD_PATH, type ModelMediaCapabilities } from '../types.ts'
 import { orderedSlotItems, supportedVideoModes, videoInputMode, type VideoFrameSlot, type VideoInputChange, type VideoInputMode } from '../video-input.ts'
@@ -32,8 +32,11 @@ function outsideSlot(element: Element, x: number, y: number) {
 }
 
 function output(node?: CanvasNode) {
-  if (node?.data.nodeType === 'local_upload') return node.data.media?.mediaObjectId
-  if (node && 'mediaView' in node.data) return resolveEffectiveMediaId(node.data.mediaView)
+  if (node?.data.nodeType === 'local_upload') return uploadInput(node.data)
+  if (node && 'mediaView' in node.data) {
+    const view = node.data.mediaView
+    return (!view.selected && view.versions.at(-1)?.annotation?.original) || resolveEffectiveMediaId(view)
+  }
 }
 
 /** Keep inputs from a previous model visible so the user can remove them. */

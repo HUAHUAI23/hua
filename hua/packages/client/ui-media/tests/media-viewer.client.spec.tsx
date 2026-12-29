@@ -443,12 +443,13 @@ describe('MediaViewer, MediaThumbnail, and shell.overlay plugin', () => {
     const imageId = newMediaObjectId()
     const events: string[] = []
     const onClose = vi.fn(() => { events.push('close') })
+    const onAnnotate = vi.fn(() => { events.push('annotate') })
     const onCrop = vi.fn(() => { events.push('crop') })
 
     const view = render(
       <MediaViewer
         items={[
-          { mediaId: imageId, kind: 'image', title: '镜头 1', onCrop },
+          { mediaId: imageId, kind: 'image', title: '镜头 1', onCrop, onAnnotate },
           { mediaId: newMediaObjectId(), kind: 'image', title: '对话卡片图' },
         ]}
         index={0}
@@ -462,6 +463,8 @@ describe('MediaViewer, MediaThumbnail, and shell.overlay plugin', () => {
     const cropBtn = view.getByTestId('hua-media-crop') as HTMLButtonElement
     expect(cropBtn.textContent).toBe('裁切')
     expect(cropBtn.disabled).toBe(true)
+    const annotate = view.getByRole('button', { name: '标注' }) as HTMLButtonElement
+    expect(annotate.disabled).toBe(true)
 
     const img = view.getByAltText('镜头 1') as HTMLImageElement
     Object.defineProperty(img, 'naturalWidth', { configurable: true, value: 800 })
@@ -471,12 +474,14 @@ describe('MediaViewer, MediaThumbnail, and shell.overlay plugin', () => {
 
     fireEvent.click(cropBtn)
     expect(events).toEqual(['close', 'crop'])
+    fireEvent.click(annotate)
+    expect(events.slice(2)).toEqual(['close', 'annotate'])
 
     // Items without onCrop (such as conversation card previews) omit the Crop button.
     view.rerender(
       <MediaViewer
         items={[
-          { mediaId: imageId, kind: 'image', title: '镜头 1', onCrop },
+          { mediaId: imageId, kind: 'image', title: '镜头 1', onCrop, onAnnotate },
           { mediaId: newMediaObjectId(), kind: 'image', title: '对话卡片图' },
         ]}
         index={1}
@@ -487,5 +492,6 @@ describe('MediaViewer, MediaThumbnail, and shell.overlay plugin', () => {
       />,
     )
     expect(view.queryByTestId('hua-media-crop')).toBeNull()
+    expect(view.queryByTestId('hua-media-annotate')).toBeNull()
   })
 })

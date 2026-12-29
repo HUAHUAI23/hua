@@ -137,6 +137,7 @@ export interface CanvasNodeReferenceRequest {
   readonly sessionId?: SessionId
   readonly canvasId: CanvasId
   readonly nodes: readonly CanvasNodeReferenceItem[]
+  readonly annotation?: { prompt: string; visionModels: readonly string[]; warning: string }
 }
 
 /** Result of inserting canvas node references into the main conversation composer. */
@@ -149,7 +150,7 @@ export interface CanvasPanelInjected {
   readonly onNavigate: (listener: (focus: CanvasFocus) => void) => () => void
   readonly onLocateConversation?: (listener: (target: ConversationLocateTarget) => Promise<ConversationLocateResult>) => () => void
   readonly onReferenceNodes?: (listener: (request: CanvasNodeReferenceRequest) => Promise<CanvasNodeReferenceResult>) => () => void
-  readonly insertReferences?: (sessionId: SessionId, references: readonly ReferenceInsert[]) => boolean
+  readonly insertReferences?: (sessionId: SessionId, references: readonly ReferenceInsert[], annotation?: CanvasNodeReferenceRequest['annotation']) => boolean
   readonly onReset: (refresh: () => void) => () => void
   readonly previewCanvas: (id: CanvasId) => Promise<CanvasPreview>
   readonly manageCanvas: (input: CanvasManagement) => Promise<CanvasMeta>
@@ -711,7 +712,7 @@ function Workspace(props: (Props | (SharedProps & { standalone: Standalone })) &
       if (!isMounted()) return { ok: false, reason: 'session-failed' }
       const target = session ?? activeSessionRef.current?.sessionId
       if (!target) return { ok: false, reason: 'session-failed' }
-      if (!actions.insertReferences?.(target, inserts)) return { ok: false, reason: 'insert-unavailable' }
+      if (!actions.insertReferences?.(target, inserts, ...(request.annotation ? [request.annotation] : []))) return { ok: false, reason: 'insert-unavailable' }
       return { ok: true, count: inserts.length, expanded }
     })
   }, [actions, canvas, session, reveal])

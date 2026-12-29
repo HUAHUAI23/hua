@@ -11,6 +11,8 @@ import { SelectionRun } from './selection-run.tsx'
 import { IconPlusOutlineRegular, IconRightUpOutlineRegular, IconTrashOutlineRegular, IconSpeakerOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Images } from './preview-host.ts'
 import { AssetIcon, NodeAssetDialog, nodeMedia, type AssetActions } from './node-asset.tsx'
+import { imageAnnotation, type ImageAnnotation } from '@hua/contracts'
+import { ImageAnnotationDialog } from './image-annotation-dialog.tsx'
 import { ImageCropDialog, type ImageCropTarget } from './image-crop-dialog.tsx'
 import { buildNodeVersionGallery, buildVersionViewerRequest } from './version-gallery-model.ts'
 import { NodeHistoryRail } from './node-history.tsx'
@@ -492,6 +494,7 @@ export function Surface({
   const [zoom, setZoom] = useState(1)
   const [rename, setRename] = useState<{ nodeId: NodeId; expectedTitle: string; title: string }>()
   const [assetTarget, setAssetTarget] = useState<{ kind: 'audio' | 'image' | 'video'; mediaId: MediaObjectId; title: string }>()
+  const [annotationTarget, setAnnotationTarget] = useState<ImageCropTarget & { annotation?: ImageAnnotation | undefined }>()
   const [cropTarget, setCropTarget] = useState<ImageCropTarget>()
   const [savedMedia, setSavedMedia] = useState<ReadonlySet<MediaObjectId>>(new Set())
   const [contextMenu, setContextMenu] = useState<{ readonly node: Card; readonly x: number; readonly y: number } | null>(null)
@@ -1458,6 +1461,10 @@ export function Surface({
     void flow.current?.fitView({ nodes: [{ id }], padding: 0.3, maxZoom: 1, duration: REVEAL_DURATION_MS })
   }, [selectNodes])
   const selectOutput = useCallback(async (id: NodeId, selected: SelectedOutput | null) => {
+    const source = effectiveGetNode(id)?.data
+    if (selected && source?.nodeType === 'image_generation'
+      && source.mediaView.versions.find(v => v.taskId === selected.taskId)?.annotation
+      && !window.confirm(t('markWarning'))) return
     if (effectiveFlows?.selectOutput) {
       await pendingEdits.flush(id)
       await effectiveFlows.selectOutput({ nodeId: id, selected })
@@ -1468,7 +1475,7 @@ export function Surface({
     const mediaView = selected ? { ...data.mediaView, selected } : { versions: data.mediaView.versions }
     resolvedOnChangeNode(id, { ...data, mediaView })
     await pendingEdits.flush(id)
-  }, [effectiveFlows, effectiveGetNode, pendingEdits, resolvedOnChangeNode])
+  }, [effectiveFlows, effectiveGetNode, pendingEdits, resolvedOnChangeNode, t])
   const quoteNode = useMemo(() => {
     const quote = generation?.quoteNode?.bind(generation)
     if (!quote) return undefined
@@ -1659,6 +1666,11 @@ export function Surface({
     setAssetTarget(undefined)
     focusPane()
   }, [assetTarget, focusPane])
+  const closeAnnotation = useCallback(() => { setAnnotationTarget(undefined) }, [])
+  const openAnnotation = useCallback((nodeId: NodeId, mediaId: MediaObjectId, title: string) => {
+    const data = effectiveGetNode(nodeId)?.data
+    if (data) setAnnotationTarget({ nodeId, mediaId, title, annotation: imageAnnotation(data, mediaId) })
+  }, [effectiveGetNode])
   const openCropTarget = useCallback((nodeId: NodeId, mediaId: MediaObjectId, title: string) => {
     setCropTarget({ nodeId, mediaId, title })
   }, [])
@@ -1922,6 +1934,9 @@ export function Surface({
       flows: effectiveFlows,
       selectUpload: selectUpload && ((nodeId: NodeId, index: number) => {
         focusPane()
+        const data = effectiveGetNode(nodeId)?.data
+        if (data?.nodeType === 'local_upload' && data.uploadHistory?.annotations?.some(item => item.index === index)
+          && !window.confirm(t('markWarning'))) return Promise.resolve()
         return selectUpload(canvasId, nodeId, index)
       }),
       selectOutput: effectiveFlows?.selectOutput || resolvedOnChangeNode ? selectOutput : undefined,
@@ -1943,11 +1958,12 @@ export function Surface({
       ...(hasUngroupAction ? { onUngroup: (groupId: NodeId) => { void handleUngroup(groupId) } } : {}),
       ...(locateConversation ? { onLocateConversation: locateConversation } : {}),
       ...(actions.openMedia ? { onOpenMedia: actions.openMedia } : {}),
+      ...(generation?.annotateImage && !disabled ? { onAnnotateNode: openAnnotation } : {}),
       ...(generation?.cropImage && !disabled ? { onCropNode: openCropTarget } : {}),
       ...(documents ? { documents } : {}),
       canvasId,
     } : null),
-    [mirror, registry, billing, quoteNode, urlFor, t, resolvedModels, pendingEdits, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, resolvedOnChangeNode, selectOutput, selectUpload, chooseUploadForNode, disabled, focusPane, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, assetHighlights, editingStore, collapsedGroupIds, toggleGroupCollapse, handleGroupLayoutChange, locateNode, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia, openCropTarget, documents, canvasId],
+    [mirror, registry, billing, quoteNode, urlFor, t, resolvedModels, pendingEdits, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, resolvedOnChangeNode, selectOutput, selectUpload, chooseUploadForNode, disabled, focusPane, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, assetHighlights, editingStore, collapsedGroupIds, toggleGroupCollapse, handleGroupLayoutChange, locateNode, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia, openAnnotation, openCropTarget, documents, canvasId],
   )
   const canAlign = useMemo(
     () => multiple && canAlignSelection(selectedNodes, projectedGraph?.nodes ?? []),
@@ -2007,25 +2023,33 @@ export function Surface({
     fullscreen: () => {
       if (!toolbarMedia?.mediaId || !toolbarMedia.kind) return
       const { mediaId, kind, title } = toolbarMedia
-      const allowCrop = Boolean(!disabled && generation?.cropImage && toolbarNode && kind === 'image')
+      const editActions = (id: NodeId, image: MediaObjectId, name: string) => disabled ? {} : {
+        ...(generation?.cropImage && { onCrop: () => { openCropTarget(id, image, name) } }),
+        ...(generation?.annotateImage && { onAnnotate: () => { openAnnotation(id, image, name) } }),
+      }
       const targetNodeId = toolbarNode?.id
       if (kind === 'audio') setAudio({ title, mediaId })
       else if (toolbarNode && 'mediaView' in toolbarNode.data && (toolbarNode.data.mediaView.versions.length > 1 || (toolbarNode.data.mediaView.versions[0]?.mediaIds.length ?? 0) > 1)) {
         const { items, effectiveKey } = buildNodeVersionGallery(toolbarNode.data.mediaView, kind)
         const request = buildVersionViewerRequest(items, items.findIndex(item => item.key === effectiveKey), title, urlFor)
-        actions.openMedia?.(allowCrop && targetNodeId ? {
+        actions.openMedia?.(targetNodeId ? {
           ...request,
           items: request.items.map(viewerItem => {
             const itemMediaId = viewerItem.mediaId
             return viewerItem.kind === 'image' && itemMediaId
-              ? { ...viewerItem, onCrop: () => { openCropTarget(targetNodeId, itemMediaId, viewerItem.title ?? title) } }
+              ? { ...viewerItem, ...editActions(targetNodeId, itemMediaId, viewerItem.title ?? title) }
               : viewerItem
           }),
         } : request)
       } else actions.openMedia?.({ source: 'canvas', items: [{ mediaId, title, kind,
         ...(kind === 'video' && { posterSrc: urlFor(mediaId, 'poster') }),
-        ...(allowCrop && targetNodeId && { onCrop: () => { openCropTarget(targetNodeId, mediaId, title) } }) }], index: 0 })
+        ...(kind === 'image' && targetNodeId && editActions(targetNodeId, mediaId, title)) }], index: 0 })
     },
+    annotate: (() => {
+      const id = toolbarMedia?.kind === 'image' ? toolbarMedia.mediaId : undefined
+      if (!generation?.annotateImage || !toolbarNode || !toolbarMedia || !id) return undefined
+      return () => { openAnnotation(toolbarNode.id, id, toolbarMedia.title) }
+    })(),
     crop: (() => {
       const cropMediaId = toolbarMedia?.kind === 'image' ? toolbarMedia.mediaId : undefined
       if (!generation?.cropImage || !toolbarNode || !toolbarMedia || !cropMediaId) return undefined
@@ -2523,6 +2547,9 @@ export function Surface({
     </FormDialog>}
     {assetTarget && generation?.assets && <NodeAssetDialog {...assetTarget} canvasId={canvasId} actions={generation.assets}
       t={t} urlFor={urlFor} close={closeAsset} />}
+    {annotationTarget && generation?.annotateImage && <ImageAnnotationDialog canvasId={canvasId}
+      target={annotationTarget} urlFor={urlFor} t={t} onSave={generation.annotateImage}
+      onReference={actions.referenceNodes} onClose={closeAnnotation} />}
     {cropTarget && generation?.cropImage && <ImageCropDialog canvasId={canvasId} target={cropTarget}
       nodes={mirror?.listNodes() ?? []} edges={mirror?.listEdges() ?? []} models={resolvedModels ?? []}
       defaultVideoModelKey={videoModel?.key} urlFor={urlFor} t={t} onCrop={generation.cropImage} onClose={closeCropTarget} />}

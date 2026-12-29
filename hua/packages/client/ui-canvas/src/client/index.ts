@@ -4,6 +4,7 @@ import type { ClientSessionContext } from '@deepseek-ai/dsh-client-ui-input-trig
 import type {} from '@deepseek-ai/dsh-client-ui-reference/client'
 import { StoryReference, storyReferenceRule } from './story-reference.tsx'
 import type { AssetView } from '@hua/story-assets/types'
+import { MediaObjectIdSchema } from '@hua/contracts'
 import { Mirror } from './mirror.ts'
 import { arrangeReferences, listMentionDocuments } from './mention-menu.ts'
 import { Service, type Context } from '@deepseek-ai/cordis'
@@ -415,6 +416,17 @@ const en = {
   insertAssetRef: 'Insert @asset', noStoryAssets: 'No story assets in this workspace yet', expandPrompt: 'Expand prompt editor',
   expandText: 'Expand text editor', expandMore: 'Read more', characterCount: '{count} characters',
   copyAll: 'Copy all', copiedText: 'Copied', copyFailed: 'Copy failed. Select the text and copy it manually.',
+  annotateImage: 'Annotate', markSelect: 'Select', markPen: 'Pen', markEllipse: 'Ellipse', markBox: 'Box', markArrow: 'Arrow',
+  markText: 'Text', markRed: 'Red', markYellow: 'Yellow', markGreen: 'Green', markBlue: 'Blue', markWhite: 'White', markBlack: 'Black',
+  markThin: 'Thin', markMedium: 'Medium', markBold: 'Thick', markUndo: 'Undo', markRedo: 'Redo', markDelete: 'Delete',
+  markHint: 'Enter to add or select · Arrows to move · Esc to cancel', markContent: 'Annotation text', markCanvas: 'Annotation area',
+  markHandoff: 'Ask the assistant to edit', markSave: 'Save version', markRetry: 'Retry handoff',
+  markFailed: 'Could not save. Check the original image and try again', markReferenceFailed: 'Version saved. Open the conversation and retry the handoff',
+  markLimit: 'Too many strokes or points. Remove a mark or use a shorter stroke',
+  markBase: 'Original', markGuide: 'Annotated guide',
+  markPrompt: 'Please make the annotated changes. Inspect both images with media_view. Use only the original as the generation input. The annotated image is guidance only. Exclude all annotation lines and text from the result.',
+  markNoVision: 'The current model cannot view images. Text instructions are included. Switch to a vision model for visual details.',
+  markWarning: 'This image contains annotations. Use it with the marks in downstream tasks?',
   cropImage: 'Crop', cropRatio: 'Aspect ratio', cropRatioFree: 'Free', cropRatioOriginal: 'Original',
   cropReset: 'Reset', cropOriginalDimensions: 'Original {width} × {height} px',
   cropSelectionLabel: 'Crop selection ({width} × {height} px)', cropLoadingImage: 'Loading image…',
@@ -725,6 +737,17 @@ const zh: Record<keyof typeof en, string> = {
   alignNodes: '对齐所选节点', alignLeft: '左对齐', alignCenterX: '水平居中', alignRight: '右对齐',
   alignTop: '顶对齐', alignCenterY: '垂直居中', alignBottom: '底对齐',
   distributeX: '横向均匀排开', distributeY: '纵向均匀排开',
+  annotateImage: '标注', markSelect: '选择', markPen: '画笔', markEllipse: '圆圈', markBox: '方框', markArrow: '箭头',
+  markText: '文字', markRed: '红色', markYellow: '黄色', markGreen: '绿色', markBlue: '蓝色', markWhite: '白色', markBlack: '黑色',
+  markThin: '细', markMedium: '中', markBold: '粗', markUndo: '撤销', markRedo: '重做', markDelete: '删除',
+  markHint: '回车添加或选择 · 方向键移动 · Esc 取消', markContent: '输入标注文字', markCanvas: '图片标注区',
+  markHandoff: '交给助手修改', markSave: '保存为新版本', markRetry: '重新交给助手',
+  markFailed: '保存失败，请确认原图可用后重试', markReferenceFailed: '版本已保存，未能写入输入框，请打开对话后重试',
+  markLimit: '标注过多，请删除部分标注或缩短笔画',
+  markBase: '原图', markGuide: '标注图',
+  markPrompt: '请按图上的标注修改。请用 media_view 查看两张图，仅将原图作为生图底图，标注图仅作修改说明。成品不要保留标注线条和文字。',
+  markNoVision: '当前助手模型不支持看图，已保留文字要求。如需识别图形标注，请切换到支持看图的模型',
+  markWarning: '这张图带有标注。要让下游任务使用带标注的图片吗？',
   cropImage: '裁切', cropRatio: '裁切比例', cropRatioFree: '自由', cropRatioOriginal: '原比例',
   cropReset: '重置', cropOriginalDimensions: '原图 {width} × {height} px',
   cropSelectionLabel: '裁切选框（{width} × {height} px）', cropLoadingImage: '正在加载原图…',
@@ -1247,6 +1270,17 @@ function register(ctx: Context) {
       })),
       'ui-canvas: @ canvas node reference source',
     )
+    scope.effect(() => scope.inputTriggers.registerSource({
+      name: 'canvasImage', trigger: '@', order: -15, showGroupTitle: false,
+      candidates: () => Promise.resolve([]),
+      onPick: () => undefined,
+      openReference(_session, { ref }) {
+        const id = MediaObjectIdSchema.safeParse(/\(media:([^)]*)\)$/u.exec(ref)?.[1])
+        if (!id.success) return false
+        return actions.openMedia?.({ source: 'canvas', items: [{ mediaId: id.data, title: ref.slice(2, ref.indexOf(']')), kind: 'image' }], index: 0 }) ?? false
+      },
+      codec: { clipboardText: ref => ref, serialize: ref => Promise.resolve(ref) },
+    }), 'ui-canvas: annotated image references')
     scope.effect(() => scope.inputTriggers.registerSource({
       name: 'canvasDocument',
       trigger: '@',

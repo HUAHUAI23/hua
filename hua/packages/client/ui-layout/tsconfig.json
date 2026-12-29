@@ -11,6 +11,7 @@
     { "path": "../../../../packages/client/ui-conversation/tsconfig.client.json" },
     { "path": "../../../../packages/client/ui-permission-presets" },
     { "path": "../../../../packages/client/ui-layout/tsconfig.json" },
+    { "path": "../../../../packages/client/ui-model-selection" },
     { "path": "../../../../packages/client/ui-renderer/tsconfig.json" },
     { "path": "../../../../packages/client/ui-session/tsconfig.json" },
     { "path": "../../canvas/canvas" },
