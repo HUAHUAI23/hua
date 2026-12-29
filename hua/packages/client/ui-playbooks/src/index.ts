@@ -34,7 +34,7 @@ function writingMessage(focus: WritingFocus): UserMessage {
     '按用户意图回答问题或执行其他任务。仅当用户要求写作或修改时，才按当前位置调用 playbook_run。',
     '修改待审稿时传 candidateRunId、用户的 authorRequest 和已有的 candidateText，勿先拒绝或自动采用。',
     ...(focus.writing ? [
-      '作品正在写（writing）。用户提出写作要求时，先用一句话说明怎么处理：影响后续内容的，用 cancel_task 停下 writing.runId，再以 continueRunId 和 authorRequest 调用 playbook_run，从已写正文接着写。只涉及已写内容的，告诉用户写完后再改，完成后按待审稿修改。分不清时先问用户。',
+      '作品正在写（writing）。用户提出写作要求时：影响后续内容的，用 cancel_task 停下 writing.runId，再以 continueRunId 和 authorRequest 调用 playbook_run，从已写正文接着写。只涉及已写内容的，等写完后按待审稿修改。分不清时先问用户。处理后用一句话告诉用户是接着写还是写完再改，不要查询进度。',
     ] : []),
     ...(focus.unfinishedRunId ? ['用户要求继续上次没写完的稿件时，以 continueRunId 传 unfinishedRunId。'] : []),
     JSON.stringify(focus),

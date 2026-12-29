@@ -68,6 +68,7 @@ interface Playbooks {
   run(step: Step, quoteId: QuoteId, requestId: RequestId): RunView
   cancel(runId: RunId): RunView
   reconcile(runId: RunId): RunView
+  watchWriting(id: ScriptId, signal: AbortSignal): AsyncIterable<WritingFrame>
   decide(edit: Edit, runId: RunId, action: 'adopt' | 'reject'): ScriptView
   amend(step: Step, draft: BasisRef): ScriptView
   handoff(id: ScriptId, episode: number | null): BasisRef

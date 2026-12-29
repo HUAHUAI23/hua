@@ -18,7 +18,9 @@ function actionCopy(action: PrimaryAction, view: ScriptView, t: TranslateFn): { 
   const stageAt = (id: Position['stageId']) => view.method.stages.find(stage => stage.id === id)?.title ?? id
   switch (action.kind) {
     case 'gate': return { label: t('gateSubmit'), hint: t('gateHint') }
-    case 'write': return action.again
+    case 'write': return view.unfinished?.continuable && !action.again
+      ? { label: formatMessage(t('barRestart'), { step: stepAt(view.focus) }), hint: t('barRestartHint') }
+      : action.again
       ? { label: formatMessage(t('barRewrite'), { step: stepAt(view.focus) }), hint: t('barRewriteHint') }
       : { label: formatMessage(t('barWrite'), { step: stepAt(view.focus) }), hint: t('barWriteHint') }
     case 'writing': return { label: '', hint: t('barWritingHint') }

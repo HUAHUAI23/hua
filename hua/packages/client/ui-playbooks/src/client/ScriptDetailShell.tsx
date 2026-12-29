@@ -308,7 +308,8 @@ export function ScriptDetailShell({
   }, [actions, sessionId, focused, stage, step?.title, candidateRunId, candidateText, failed, scope])
   const connected = sessionId !== undefined
   const hasManuscript = manuscript.saved !== undefined || writing.candidate !== undefined || focused?.unfinished !== undefined
-    || (isWriting(activeRun) && samePosition(activeRun.position, activeFocus))
+    || (activeRun !== undefined && samePosition(activeRun.position, activeFocus)
+      && (isWriting(activeRun) || (activeRun.state === 'awaiting_checkpoint' && !writing.disconnected)))
   // 读取下一个位置期间保持分栏，避免会话宽度来回跳动。
   const [split, setSplit] = useState(false)
   if (focused && split !== hasManuscript) setSplit(hasManuscript)

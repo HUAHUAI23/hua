@@ -287,7 +287,7 @@ export function ManuscriptPanel({
             readOnly={manuscript.editorLocked}
             readOnlyHint={t('manuscriptLocked')}
           />
-        ) : <p className={styles.empty} role="status">{t(manuscript.loading ? 'detailLoading' : 'manuscriptEmpty')}</p>}
+        ) : <p className={styles.empty} role="status">{t(run?.state === 'awaiting_checkpoint' ? 'writingUnavailable' : manuscript.loading ? 'detailLoading' : 'manuscriptEmpty')}</p>}
       </div>}
 
       {selected ? (

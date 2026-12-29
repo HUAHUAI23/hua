@@ -9,6 +9,7 @@ import { locationLabel } from './BasisPath.tsx'
 import { isWriting, useLiveWriting, useNow, type LiveWritingSource } from './liveWriting.ts'
 import { formatMessage, STEP_LABELS, STOPPED, type PlaybooksLocaleKey, type TranslateFn } from './locales.ts'
 import { samePosition, type StepItem, type StepStatus } from './progress.ts'
+import { useFollowScroll } from './useFollowScroll.ts'
 import { useHandler } from './useHandler.ts'
 import type { Writing } from './useWriting.ts'
 import styles from './workspace.module.css'
@@ -80,11 +81,16 @@ function WritingProgress({ view, run, source, showCharacters, disabled, onOpen, 
           <p>{formatMessage(t('processMaterials'), { materials: materials?.join(t('listSeparator')) || t('processNoMaterials') })}</p>
           {live.phase === 'repairing' ? <p>{t('processRepairing')}</p> : null}
           <p>{t(live.thinking ? 'processThinking' : 'processNoThinking')}</p>
-          {live.thinking ? <pre className={styles.excerpt}>{live.thinking}</pre> : null}
+          {live.thinking ? <Thinking text={live.thinking} /> : null}
         </div>
       ) : null}
     </>
   )
+}
+
+function Thinking({ text }: { readonly text: string }) {
+  const { container, onScroll } = useFollowScroll<HTMLPreElement>(text)
+  return <pre className={styles.excerpt} onScroll={onScroll} ref={container} tabIndex={0}>{text}</pre>
 }
 
 /**
@@ -114,9 +120,13 @@ export function WritingCard({ view, step, steps, writing, source, disabled, manu
   const working = isWriting(run)
   const reviewing = step.status === 'review'
   const unfinished = working ? undefined : view.unfinished
-  const started = steps.length > 1 ? steps.filter(item => STARTED.has(item.status)) : []
-  const plain = !working && !unfinished && (step.status === 'ready' || step.status === 'done')
-  if (plain && !started.length && !ended) return null
+  // 已有正式稿的步骤，未写完的改写只附带说明。
+  const drafted = step.status === 'done' || step.status === 'edited' || step.status === 'redo'
+  const plain = !working && (step.status === 'done' || (step.status === 'ready' && !unfinished))
+  const drafts = steps.length > 1 ? steps.filter(item => STARTED.has(item.status)) : []
+  // 标题已写明正在处理的步骤，只有这一步时不再列一遍。
+  const started = plain || drafts.some(item => !item.current) ? drafts : []
+  if (plain && !started.length && !ended && !unfinished) return null
   const stageStep = !stage || stage.title === step.title ? step.title : formatMessage(t('cardStep'), { stage: stage.title, step: step.title })
 
   return (
@@ -127,7 +137,7 @@ export function WritingCard({ view, step, steps, writing, source, disabled, manu
       ) : plain && !started.length ? null : (
         <div className={styles.cardRow}>
           <strong className={styles.cardTitle}>{reviewing ? formatMessage(t('cardReview'), { step: step.title })
-            : unfinished ? formatMessage(t('cardUnfinished'), { step: step.title })
+            : unfinished && !drafted ? formatMessage(t('cardUnfinished'), { step: step.title })
             : plain && stage ? formatMessage(t('cardStage'), {
               stage: stage.title, done: steps.filter(item => item.status === 'done').length, total: steps.length,
             }) : stageStep}</strong>
@@ -143,7 +153,9 @@ export function WritingCard({ view, step, steps, writing, source, disabled, manu
       {ended && !working ? <EndedElsewhere ended={ended} onOpen={onOpen} t={t} view={view} /> : null}
 
       {unfinished ? (
-        <p className={styles.muted}>{t(unfinished.state === 'unknown' ? 'cardUnknown' : STOPPED[unfinished.state])} {t('unfinishedKept')}</p>
+        <p className={styles.muted}>{drafted || reviewing ? t('unfinishedExists') : formatMessage(t('unfinishedKept'), {
+          reason: t(unfinished.state === 'unknown' ? 'cardUnknown' : STOPPED[unfinished.state]),
+        })}</p>
       ) : null}
       {working ? null : (
         <>

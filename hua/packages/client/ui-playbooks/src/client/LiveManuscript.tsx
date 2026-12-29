@@ -1,15 +1,12 @@
-/** 正在写的稿件：正文逐段出现，读者向上翻看时停在原处。移植 mina DocumentPanel 的跟随滚动与字数。 */
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+/** 正在写的稿件：正文逐段出现，读者向上翻看时停在原处。移植 mina DocumentPanel 的只读展示与字数。 */
+import { useMemo } from 'react'
 import { IconChevronDownOutlineRegular, MarkdownText, useClipboardCopy, type MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { Button } from '@hua/ui-kit/client'
 import type { RunId, UnfinishedWriting } from '@hua/playbooks/types'
 import { useLiveWriting, type LiveWritingSource } from './liveWriting.ts'
 import { formatMessage, type TranslateFn } from './locales.ts'
-import { useHandler } from './useHandler.ts'
+import { useFollowScroll } from './useFollowScroll.ts'
 import styles from './workspace.module.css'
-
-/** 距末尾不足此像素时继续跟随。 */
-const FOLLOW_DISTANCE = 48
 
 function useMarkdownLabels(t: TranslateFn): MarkdownLabels {
   return useMemo(() => ({
@@ -30,29 +27,11 @@ export function LiveManuscript({ source, runId, title, fontSize, t }: {
 }) {
   const text = useLiveWriting(source, runId)?.text ?? ''
   const labels = useMarkdownLabels(t)
-  const body = useRef<HTMLDivElement>(null)
-  const top = useRef(0)
-  const [following, setFollowing] = useState(true)
-  useLayoutEffect(() => {
-    const element = body.current
-    if (!element || !following) return
-    element.scrollTop = element.scrollHeight
-    top.current = element.scrollTop
-  }, [text, following, fontSize])
-  const scrolled = useHandler(() => {
-    const element = body.current
-    if (!element) return
-    const { scrollTop, scrollHeight, clientHeight } = element
-    const remaining = scrollHeight - clientHeight - scrollTop
-    // 向上翻动即停止跟随。正文重写变短时也会上移，此时仍在末尾。
-    setFollowing(scrollTop < top.current ? following && remaining < 2 : following || remaining < FOLLOW_DISTANCE)
-    top.current = scrollTop
-  })
-  const latest = useHandler(() => { setFollowing(true) })
+  const { container, following, onScroll, latest } = useFollowScroll<HTMLDivElement>(text)
   return (
     <>
       <div className={styles.live}>
-        <div aria-label={title} className={styles.liveBody} data-testid="live-manuscript" onScroll={scrolled} ref={body} role="tabpanel"
+        <div aria-label={title} className={styles.liveBody} data-testid="live-manuscript" onScroll={onScroll} ref={container} role="tabpanel"
           style={{ fontSize }} tabIndex={0}>
           {text ? <div className={styles.liveText} data-writing=""><MarkdownText labels={labels} streaming text={text} /></div>
             : <p className={styles.empty}>{t('liveEmpty')}</p>}
@@ -64,7 +43,7 @@ export function LiveManuscript({ source, runId, title, fontSize, t }: {
         )}
       </div>
       <footer className={styles.manuscriptFooter}>
-        <span className={styles.muted} data-testid="live-characters">{formatMessage(t('characters'), { count: text.length })}</span>
+        {text ? <span className={styles.muted} data-testid="live-characters">{formatMessage(t('characters'), { count: text.length })}</span> : null}
       </footer>
     </>
   )

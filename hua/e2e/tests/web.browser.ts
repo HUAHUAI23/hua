@@ -152,6 +152,55 @@ test('对话等待模型时断线，重连后只收到一次回复且能继续�
   } })
 })
 
+test('写作时断线，重连后接着显示全部正文且只请求一次', async ({ page }) => {
+  const reconnect = await interceptConnection(page)
+  const story = '第一集林岚抵达雾港接下密信。第二集渡船失联。'
+  const resume = Promise.withResolvers<void>()
+  const finish = Promise.withResolvers<void>()
+  let requests = 0
+  async function* chunks() {
+    yield '断线前写出的开头。\n\n'
+    await resume.promise
+    yield '断线期间写出的段落。\n\n'
+    await finish.promise
+    yield '重连后写完的结尾。'
+  }
+  await withWeb(page, async () => {
+    try {
+      await useChinese(page)
+      await page.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '文字创作', exact: true }).click()
+      await page.getByTestId('playbooks-new-script-card').click()
+      const form = page.getByTestId('create-script-modal')
+      await form.getByTestId('create-script-title').fill('雾港密信')
+      await form.getByTestId('create-script-story').fill(story)
+      await form.getByRole('button', { name: '新建作品', exact: true }).click()
+      const detail = page.getByTestId('playbook-script-detail')
+      await detail.getByRole('button', { name: /^开始写作：/ }).click()
+      const live = detail.getByTestId('live-manuscript')
+      await expect(live).toContainText('断线前写出的开头')
+      await reconnect()
+      resume.resolve()
+      await expect(live).toContainText('断线期间写出的段落')
+      await expect(live).toContainText('断线前写出的开头')
+      await captureThemes(page, 'writing-reconnected')
+      finish.resolve()
+      await expect(detail.getByTestId('manuscript-panel').getByText('候选稿', { exact: true })).toBeVisible()
+      await expect(detail.getByTestId('manuscript-panel')).toContainText('重连后写完的结尾')
+      await expect(detail.getByRole('button', { name: /^确认并继续：/ })).toBeEnabled()
+      expect(requests).toBe(1)
+    } finally {
+      resume.resolve()
+      finish.resolve()
+    }
+  }, { replay: {
+    llm: ({ apiKey }) => createScriptedLlmServer({ apiKey }, blocks => {
+      if (!blocks.some(block => block.text?.includes(story))) return '雾港密信'
+      requests += 1
+      return { chunks: chunks() }
+    }),
+  } })
+})
+
 test('异步生图轮询时断线，重连后任务和画布对话继续且只提交一次', async ({ page }) => {
   const reconnect = await interceptConnection(page)
   const release = Promise.withResolvers<void>()

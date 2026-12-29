@@ -653,11 +653,21 @@ describe('写作过程', () => {
     expect((await screen.findByTestId('live-manuscript')).textContent).toBe('第一段。第二段')
   })
 
-  it('放大稿件时进度卡移到稿件上方，仍只有一个停止按钮', async () => {
+  it.each(['放大稿件', '窗口变窄'])('%s遮住会话时进度卡移到稿件上方，仍只有一个停止按钮', async how => {
+    const resized = new Set<(width: number) => void>()
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly callback: (entries: { contentRect: { width: number } }[]) => void) {}
+      private readonly resize = (width: number) => { this.callback([{ contentRect: { width } }]) }
+      observe(element: Element) { if (element.matches('[data-testid="playbook-script-detail"]')) resized.add(this.resize) }
+      unobserve() {}
+      disconnect() { resized.delete(this.resize) }
+    })
+    onTestFinished(() => { vi.unstubAllGlobals() })
     await writing()
     const pane = screen.getByTestId('playbooks-conversation-pane')
     expect(pane.contains(screen.getByTestId('writing-card'))).toBe(true)
-    fireEvent.click(button(zh.manuscriptExpand))
+    if (how === '放大稿件') fireEvent.click(button(zh.manuscriptExpand))
+    else act(() => { for (const resize of resized) resize(600) })
     expect(screen.getByTestId('manuscript-panel').contains(screen.getByTestId('writing-card'))).toBe(true)
     expect(screen.getAllByRole('button', { name: zh.writingCancel })).toHaveLength(1)
   })
@@ -709,6 +719,8 @@ describe('写作过程', () => {
     fireEvent.click(panel.getByRole('button', { name: zh.copyText }))
     await waitFor(() => { expect(copy).toHaveBeenCalledWith('林岚下船。') })
     expect(card().getByText('「故事梗概」没有写完')).toBeTruthy()
+    expect(card().getByText('已停止写作。已写出的内容保留在稿件里。')).toBeTruthy()
+    expect(primary().textContent).toBe('从头写：故事梗概')
     expect(follow.mock.calls.at(-1)![1]).toMatchObject({ unfinishedRunId: runId })
 
     fireEvent.change(composer(), { target: { value: '节奏快一点' } })
@@ -729,6 +741,8 @@ describe('写作过程', () => {
     fireEvent.click(steps()[0]!)
     await waitFor(() => { expect(editor().value).toBe('稿件 1') })
     expect(card().queryByRole('button', { name: zh.continueWritten })).toBeNull()
+    expect(card().getByText(zh.cardStage.replace('{stage}', '故事梳理').replace('{done}', '1').replace('{total}', '2'))).toBeTruthy()
+    expect(card().getByText(zh.unfinishedExists)).toBeTruthy()
     fireEvent.click(button(zh.unfinishedView))
     expect(screen.getByTestId('unfinished-manuscript').textContent).toBe('改到一半')
     fireEvent.click(button(zh.unfinishedLeave))

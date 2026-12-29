@@ -540,6 +540,8 @@ it('报告正在写的进度，按运行保留的正文接着写，并可分页�
   const estimate = vi.spyOn(service, 'estimate')
   const result = await invoke('run', { ...step, requestId: 'continue', authorRequest: '节奏快一点', continueRunId: runId })
   expect(result).toMatchObject({ value: { scriptId } })
+  // 本轮继续，由助手说明怎么处理插话。
+  expect(result).not.toHaveProperty('concludesTurn')
   expect(estimate).toHaveBeenLastCalledWith(expect.objectContaining({ continueFrom: runId, authorRequest: '节奏快一点' }))
 
   const reconcile = service.reconcile.bind(service)
@@ -551,7 +553,7 @@ it('助手按待审稿修改且不弹写作确认，能查历史并取回', asyn
   const { ctx, service, invoke, create, execute } = await host()
   const { scriptId, step } = await create()
   const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
-  await invoke('run', { ...step, requestId: 'first', authorRequest: '写雨夜' })
+  expect(await invoke('run', { ...step, requestId: 'first', authorRequest: '写雨夜' })).toHaveProperty('concludesTurn', true)
   const first = service.read(scriptId).activeRun!.id
   await vi.waitFor(() => { expect(service.reconcile(first).state).toBe('awaiting_checkpoint') })
   const revision = { ...step, requestId: 'revise', authorRequest: '缩短开头', candidateRunId: first, candidateText: '她停下脚步。' }

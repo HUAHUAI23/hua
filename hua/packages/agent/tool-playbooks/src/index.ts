@@ -357,7 +357,8 @@ function register(ctx: Context): void {
           ...(exec.agent ? { owner: exec.agent } : {}),
           ...(exec.rootCallId ? { toolCall: { callId: exec.callId, rootCallId: exec.rootCallId } } : {}),
         })
-        if (result.state === 'running' || result.state === 'queued') exec.concludeTurn()
+        // 接着写是对作者插话的回应，保留本轮由助手说明怎么处理。其余写作由进度卡显示，结束本轮以免助手反复查询。
+        if (args.continueRunId === undefined && (result.state === 'running' || result.state === 'queued')) exec.concludeTurn()
         return Promise.resolve({
           ...(quote.route && { model: { provider: quote.route.provider, model: quote.route.model },
             ...(quote.route.mode === 'fallback' && { warning: '指定模型在本机不可用，已跟随作品模型。' }) }),
