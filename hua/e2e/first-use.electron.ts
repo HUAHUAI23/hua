@@ -2,7 +2,7 @@
 import { createServer } from 'node:http'
 import { expect, test, type Page } from 'playwright/test'
 import { withApp } from './fixtures.ts'
-import { closeConnectionResult } from './helpers/product-ui.ts'
+import { addAssistantConnection, closeConnectionResult } from './helpers/product-ui.ts'
 
 async function chinese(page: Page) {
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
@@ -73,14 +73,7 @@ test('没有账号或密钥时从草稿设置两类模型，首次连接后直�
       await shot(page, 'remote')
       await remote.getByRole('button', { name: '设置对话和写作模型' }).click()
       await expect(page.getByText(/^还没有连接。添加自己的密钥后即可用于助手/u)).toBeVisible()
-      await button('新增连接').click()
-      const dialog = page.getByRole('dialog', { name: '新增连接' })
-      await dialog.getByRole('radio', { name: /^OpenAI GPT/u }).click()
-      await button('继续').click()
-      await dialog.getByRole('radio', { name: /^中转站/u }).click()
-      await dialog.getByLabel('地址', { exact: true }).fill(relayUrl)
-      await dialog.getByLabel('API 密钥', { exact: true }).fill('local-test-only')
-      await button('保存连接').click()
+      const dialog = await addAssistantConnection(page, { kind: 'gpt', relayUrl, apiKey: 'local-test-only' })
       await expect(dialog.getByTestId('connection-test-result')).toHaveText('密钥无效，请检查后重新填写。')
       await shot(page, 'invalid')
       await closeConnectionResult(dialog)

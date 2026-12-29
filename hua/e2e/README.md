@@ -95,7 +95,7 @@ M2 无外网回放夹具位于 `hua/e2e/fixtures/`：
 - `async-providers.ts`：BYOK 图片/视频异步厂商回放服务（`startAsyncProviderReplay`，对外暴露合规 HTTPS 逻辑地址并通过 `transport` 映射到本地回环，支持提交回执对账、轮询门控、取消与 MP4 Range 分段下载）；
 - `sample-shot.mp4`、`sample-shot-2.mp4`（第二镜用 FFmpeg 的 negate 滤镜反色，确保抽取的尾帧不同）与 `three-shot-media.ts`：2 秒 128×72 H.264 合成短片样本与多槽位确定性 PNG 夹具，供尾帧抽帧与版本切换验证。`loadLargeShotMp4()` 在第一镜后追加 4 MiB 的 `free` 数据盒，用于检查拖动：几 KB 的样本会被一次读完，看不出响应缺少长度。`asyncProviders` 的 `largeVideo` 选项让视频回放返回它。
 
-Playwright 辅助函数按领域拆分在 `hua/e2e/helpers/`（`approval.ts`、`assets.ts`、`documents.ts`、`versions.ts`），既可直接导入，也已挂载到 `withApp` 工作区句柄。桌面安装包验收与桌面、浏览器用例共用 `helpers/product-ui.ts` 的设置和生图操作。从画布进入账号或生成模型设置时，调用 `openSettings(page)` 或 `openModelsSettings(page)`，两者都会在侧栏收起时先展开。辅助函数只使用定位器操作，支持中英文界面。
+Playwright 辅助函数按领域拆分在 `hua/e2e/helpers/`（`approval.ts`、`assets.ts`、`documents.ts`、`versions.ts`），既可直接导入，也已挂载到 `withApp` 工作区句柄。桌面安装包验收与桌面、浏览器用例共用 `helpers/product-ui.ts` 的设置、连接向导和生图操作。助手连接用 `addAssistantConnection`，OpenAI compatible 手动添加模型，OpenAI GPT 中转使用清单模型。图片连接用 `addImageConnection`。从画布进入账号或生成模型设置时，调用 `openSettings(page)` 或 `openModelsSettings(page)`，两者都会在侧栏收起时先展开。辅助函数只使用定位器操作，支持中英文界面。
 
 从画布列表直接新建或切换画布后，用 `waitForEditorLayout(page, title)` 确认目标标题已出现、侧栏已收起且编辑器位置和宽度已稳定。`openCanvas()` 和 `reopenCanvas()` 已包含这项检查。`layout-compare.electron.ts` 还会在打开设置前确认画布已同步，逐张核对新节点的默认参数。
 

@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { configureByok, generatedThumbnail } from '../../../hua/e2e/fixtures.ts'
 import {
-  closeConnectionResult, connectionCard, generateImage, openSettings,
+  addAssistantConnection, closeConnectionResult, connectionCard, generateImage, openSettings,
 } from '../../../hua/e2e/helpers/product-ui.ts'
 import { brand } from '../src/brand.ts'
 import { readPackagedCloud } from '../src/cloud-environment.ts'
@@ -256,20 +256,10 @@ async function setCliAccess(settings, enabled) {
   await settings.getByRole('switch', { name, checked: enabled, disabled: false }).waitFor({ timeout: 60_000 })
 }
 
-async function saveAssistant(page, settings, apiKey, cli) {
-  await settings.getByRole('button', { name: /^(Add connection|新增连接)$/u }).first().click()
-  const dialog = page.getByRole('dialog', { name: /^(Add connection|新增连接)$/u })
-  await dialog.getByRole('radio', { name: /^OpenAI compatible/u }).click()
-  await dialog.getByRole('button', { name: /^(Continue|继续)$/u }).click()
-  await dialog.getByLabel(/^(Address|地址)$/u).fill(cli.baseUrl)
-  await dialog.getByLabel(/^(API key|API 密钥)$/u).fill(apiKey)
-  await dialog.getByRole('button', { name: /^(Models|可用模型)/u }).click()
-  await page.getByRole('searchbox').fill(cli.model)
-  await page.getByRole('menuitem').filter({ hasText: cli.model }).click()
-  await dialog.getByRole('button', { name: /^(Advanced settings|高级设置)/u }).click()
-  await dialog.getByLabel(/^(Name|连接名称)$/u).fill(ACCEPTANCE_UPSTREAM)
-  await dialog.getByRole('button', { name: /^(Save connection|保存连接)$/u }).click()
-  await dialog.getByTestId('connection-test-result').waitFor({ timeout: 60_000 })
+async function saveAssistant(page, apiKey, cli) {
+  const dialog = await addAssistantConnection(page, {
+    kind: 'compatible', baseUrl: cli.baseUrl, model: cli.model, apiKey, name: ACCEPTANCE_UPSTREAM,
+  })
   await closeConnectionResult(dialog)
 }
 
@@ -339,7 +329,7 @@ async function verifyFirstSavedKey({ executable, archive }, home) {
     let checkFiles
     const saved = await desktop('saved-key', async (page) => {
       const settings = await assistantSettings(page)
-      await saveAssistant(page, settings, apiKey, cli)
+      await saveAssistant(page, apiKey, cli)
       await assertConnectionKeyConfigured(page, apiKey)
       await setCliAccess(settings, true)
       if (!statSync(grant).size) throw new Error('desktop acceptance: empty CLI grant')
