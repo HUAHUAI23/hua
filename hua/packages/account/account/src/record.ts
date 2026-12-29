@@ -1,4 +1,4 @@
-/** Plaintext passed only through the private Desktop secure-storage channel. */
+/** Identity stored alongside the refresh token in the Host credential store. */
 export interface SavedIdentity {
   readonly userId: string
   readonly accountId: string

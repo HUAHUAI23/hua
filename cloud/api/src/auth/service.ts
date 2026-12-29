@@ -1,9 +1,10 @@
+import { createHmac, timingSafeEqual } from 'node:crypto'
 import { SignJWT, jwtVerify } from 'jose'
 import { uuidv7 } from '@hua/ids'
 import { AuthError } from './errors.ts'
 import { createOpaqueToken, createUserCode, hashOpaqueToken, matchesPkceChallenge } from './crypto.ts'
 import { deviceIdSchema, type ClientPlatform, type DeviceInfo } from './contracts.ts'
-import type { AccountProfile, AuthRepository, PasswordHasher } from './repository.ts'
+import type { AccountProfile, AuthRepository, AuthorizationAttempt, PasswordHasher } from './repository.ts'
 
 const AUTHORIZATION_LIFETIME_MS = 600_000
 const CALLBACK_CODE_LIFETIME_MS = 120_000
@@ -24,6 +25,7 @@ export interface ClientMetadata {
 }
 
 export interface DeviceAuthorizationResponse {
+  readonly interval?: number
   readonly device_code: string
   readonly user_code: string
   readonly verify_url: string
@@ -43,6 +45,14 @@ export interface BrowserLoginSession {
 }
 
 /** Implements browser authorization, PKCE exchange, token rotation, and account lookup. */
+function webName(device: AuthorizationAttempt) {
+  return 'Hua Web · ' + device.platform + ' · ' + device.deviceId.slice(-6)
+}
+
+function sameProof(expected: string, actual: string | undefined) {
+  return actual !== undefined && /^[a-f0-9]{64}$/.test(actual) && timingSafeEqual(Buffer.from(expected), Buffer.from(actual))
+}
+
 export class AuthService {
   readonly #repository: AuthRepository
   readonly #passwordHasher: PasswordHasher
@@ -62,7 +72,7 @@ export class AuthService {
   }
 
   /** Starts a device authorization attempt bound to the local device and PKCE challenge. */
-  async createDeviceAuthorization(input: { pkceChallenge: string; client: ClientMetadata }): Promise<DeviceAuthorizationResponse> {
+  async createDeviceAuthorization(input: { pkceChallenge: string; client: ClientMetadata; flow?: 'poll' | undefined }): Promise<DeviceAuthorizationResponse> {
     const now = this.#now()
     const expiresAt = new Date(now.getTime() + AUTHORIZATION_LIFETIME_MS)
     for (let attempt = 0; attempt < 8; attempt += 1) {
@@ -70,6 +80,8 @@ export class AuthService {
       const userCode = createUserCode()
       const created = await this.#repository.createAuthorization({
         id: uuidv7(now.getTime()),
+        flow: input.flow ?? 'callback',
+        createdAt: now,
         deviceCodeHash: hashOpaqueToken(deviceCode),
         userCode,
         pkceChallenge: input.pkceChallenge,
@@ -79,8 +91,8 @@ export class AuthService {
         expiresAt,
       })
       if (created) {
-        const verifyUrl = new URL('/auth/authorize', this.#config.publicBaseUrl)
-        return { device_code: deviceCode, user_code: userCode, verify_url: verifyUrl.toString(), expires_in: 600 }
+        const verifyUrl = new URL(input.flow ? '/auth/device' : '/auth/authorize', this.#config.publicBaseUrl)
+        return { device_code: deviceCode, user_code: userCode, verify_url: verifyUrl.toString(), expires_in: 600, ...(input.flow && { interval: 5 }) }
       }
     }
     throw new AuthError('HUA_AUTH_ACCOUNT_UNAVAILABLE', 503, 'Could not create a device authorization code', true)
@@ -125,14 +137,14 @@ export class AuthService {
 
   /** A refusal ends the pending attempt even if another tab still shows the consent form. */
   denyDevice(userCode: string): Promise<boolean> {
-    return this.#repository.expireAuthorization(userCode, this.#now())
+    return this.#repository.expireAuthorization(userCode, this.#now(), 'callback')
   }
 
   /** Creates a one-time callback code after the browser user confirms the device. */
   async approveDevice(userCode: string, userId: string): Promise<string> {
     const attempt = await this.#repository.findAuthorizationByUserCode(userCode)
     const now = this.#now()
-    if (!attempt || attempt.status !== 'pending' || attempt.expiresAt <= now) {
+    if (attempt?.flow !== 'callback' || attempt.status !== 'pending' || attempt.expiresAt <= now) {
       throw new AuthError('HUA_AUTH_DEVICE_EXPIRED', 410, 'This device authorization has expired')
     }
     const callbackCode = createOpaqueToken()
@@ -147,13 +159,69 @@ export class AuthService {
     return callbackCode
   }
 
-  /** Returns the device bound to a pending browser authorization for per-device limits. */
-  async assertPendingDevice(userCode: string): Promise<string> {
+  /** Only the rate-limited code entry page can issue a binding for this browser. */
+  async bindPoll(userCode: string) {
     const attempt = await this.#repository.findAuthorizationByUserCode(userCode)
-    if (!attempt || attempt.status !== 'pending' || attempt.expiresAt <= this.#now()) {
+    if (attempt?.flow !== 'poll' || attempt.status !== 'pending' || attempt.expiresAt <= this.#now()) return null
+    return { attempt, proof: this.#proof(attempt.id) }
+  }
+
+  #proof(attemptId: string, userId = '') {
+    return createHmac('sha256', this.#config.jwtSecret).update('hua-poll:' + attemptId + ':' + userId).digest('hex')
+  }
+
+  /** Require code entry before any login method, including SMS, can act on a web request. */
+  async pendingDevice(userCode: string, proof?: string) {
+    const attempt = await this.#repository.findAuthorizationByUserCode(userCode)
+    if (!attempt || attempt.status !== 'pending' || attempt.expiresAt <= this.#now()
+      || (attempt.flow !== 'callback' && !sameProof(this.#proof(attempt.id), proof))) {
       throw new AuthError('HUA_AUTH_DEVICE_EXPIRED', 410, 'This device authorization has expired')
     }
-    return attempt.deviceId
+    return attempt
+  }
+
+  /** Bind the consent form to the displayed identity even if another tab changes the session. */
+  async pollConfirmation(attempt: AuthorizationAttempt, userId: string) {
+    const profile = await this.#repository.findProfile(userId)
+    if (!profile) throw new AuthError('HUA_AUTH_ACCOUNT_UNAVAILABLE', 503, 'The account is unavailable', true)
+    return {
+      account: profile.displayName, platform: attempt.platform, deviceSuffix: attempt.deviceId.slice(-6),
+      time: attempt.createdAt.toISOString(), ageMs: this.#now().getTime() - attempt.createdAt.getTime(),
+      consent: this.#proof(attempt.id, userId),
+    }
+  }
+
+  /** Poll approval has no callback secret. The original device secret remains necessary. */
+  async decidePoll(attempt: AuthorizationAttempt, userId: string, consent: string | undefined, approve: boolean) {
+    if (attempt.flow !== 'poll' || !sameProof(this.#proof(attempt.id, userId), consent)) {
+      throw new AuthError('HUA_AUTH_DEVICE_INVALID', 403, 'Confirm the current account and device again')
+    }
+    const now = this.#now()
+    const changed = approve
+      ? await this.#repository.approveAuthorization(attempt.userCode, userId, null, attempt.expiresAt, now)
+      : await this.#repository.expireAuthorization(attempt.userCode, now, 'poll')
+    if (!changed) throw new AuthError('HUA_AUTH_DEVICE_EXPIRED', 410, 'This device authorization has expired')
+  }
+
+  /** Returns null while waiting. Invalid proofs cannot inspect approval status. */
+  async pollDevice(input: { deviceCode: string; verifier: string; device: DeviceInfo; client: ClientMetadata }) {
+    const hash = hashOpaqueToken(input.deviceCode)
+    const row = await this.#repository.findPollAuthorization(hash)
+    const { client, device } = input
+    if (!row || row.deviceId !== client.deviceId || row.platform !== client.platform || row.clientVersion !== client.clientVersion
+      || device.device_id !== client.deviceId || device.platform !== client.platform || device.client_version !== client.clientVersion
+      || !matchesPkceChallenge(input.verifier, row.pkceChallenge)) {
+      throw new AuthError('HUA_AUTH_DEVICE_INVALID', 401, 'Invalid device authorization')
+    }
+    const now = this.#now()
+    if (row.expiresAt > now) {
+      if (row.status === 'pending') return null
+      if (row.status === 'denied') throw new AuthError('HUA_AUTH_DEVICE_DENIED', 403, 'Device authorization declined')
+      if (row.status === 'approved' && row.userId) {
+        return this.#exchange('poll', hash, row.userId, { ...device, name: webName(row) }, now)
+      }
+    }
+    throw new AuthError('HUA_AUTH_DEVICE_EXPIRED', 410, 'Device authorization expired or used')
   }
 
   /** Exchanges a single-use browser code after checking the verifier and initiating device id. */
@@ -178,21 +246,26 @@ export class AuthService {
     if (!matchesPkceChallenge(input.verifier, record.pkceChallenge)) {
       throw new AuthError('HUA_AUTH_PKCE_INVALID', 401, 'The PKCE verifier does not match this authorization')
     }
+    if (record.deviceId !== input.device.device_id) throw new AuthError('HUA_AUTH_DEVICE_INVALID', 401, 'Device mismatch')
+    return this.#exchange('callback', codeHash, record.userId, input.device, now)
+  }
+
+  async #exchange(flow: 'callback' | 'poll', codeHash: string, userId: string, device: DeviceInfo, now: Date) {
     const sessionId = uuidv7(now.getTime())
     const refreshToken = createOpaqueToken()
-    const profile = await this.#repository.findProfile(record.userId)
+    const profile = await this.#repository.findProfile(userId)
     if (!profile) throw new AuthError('HUA_AUTH_ACCOUNT_UNAVAILABLE', 503, 'The account is unavailable', true)
-    const tokens = await this.#tokenSet(profile, record.deviceId, sessionId, refreshToken, now)
+    const tokens = await this.#tokenSet(profile, device.device_id, sessionId, refreshToken, now)
     const created = await this.#repository.consumeAuthorizationCodeAndCreateSession({
       codeHash,
       codeNow: now,
       id: sessionId,
-      userId: record.userId,
-      device: input.device,
+      userId, device, flow,
       refreshTokenHash: hashOpaqueToken(refreshToken),
       expiresAt: new Date(now.getTime() + REFRESH_TOKEN_LIFETIME_MS),
       now,
     })
+    if (!created && flow === 'poll') throw new AuthError('HUA_AUTH_DEVICE_EXPIRED', 410, 'Device authorization expired or used')
     if (!created) throw new AuthError('HUA_AUTH_CODE_USED', 401, 'The authorization code has already been exchanged')
     return tokens
   }

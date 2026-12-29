@@ -20,6 +20,7 @@
     "@deepseek-ai/cordis": "workspace:~"
   },
   "dependencies": {
+    "@deepseek-ai/dsh-credentials": "workspace:*",
     "@hua/account": "workspace:~"
   },
   "devDependencies": {

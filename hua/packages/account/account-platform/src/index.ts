@@ -1,4 +1,7 @@
-/** Desktop Host bridge to Electron Main's account-only secure-storage channel. */
+/** Account credentials stay on the deployment Host or in Electron Main. */
+import { createHash } from 'node:crypto'
+import { credentialKey } from '@deepseek-ai/dsh-credentials'
+import Schema from '@deepseek-ai/schemastery'
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { AccountPlatform } from '@hua/account'
@@ -95,8 +98,34 @@ export class DesktopAccountPlatform implements AccountPlatform {
   }
 }
 
-/** Publish the bridge only while running under the Desktop Host parent process. */
-export function apply(ctx: Context): void {
+/** The profile selects the credential provider and authorization flow together. */
+export const Config = Schema.object({ runtime: Schema.union(['desktop', 'web'] as const).default('desktop') })
+
+/** Publish either an encrypted server grant store or the Electron IPC bridge. */
+export function apply(ctx: Context, config: { runtime: 'desktop' | 'web' }): void {
+  if (config.runtime === 'web') {
+    ctx.inject(['credentials'], host => {
+      host.provide('huaAccountPlatform', {
+        forDevice(origin: string, deviceId: string) {
+          const id = createHash('sha256').update(JSON.stringify([origin, deviceId])).digest('hex')
+          const key = credentialKey('hua-account', 'web-' + id)
+          return {
+            async readRefreshToken() {
+              const grant = await host.credentials.readRecord(key)
+              if (grant === undefined) return null
+              if (grant.kind !== 'grant' || typeof grant.payload !== 'string') throw new TypeError('Invalid account grant')
+              return grant.payload
+            },
+            async writeRefreshToken(payload: string) {
+              await host.credentials.modifyRecord(key, () => Promise.resolve({ kind: 'grant', payload }))
+            },
+            async deleteRefreshToken() { await host.credentials.deleteRecord(key) },
+          }
+        },
+      })
+    })
+    return
+  }
   if (!process.connected) throw new Error('Desktop account platform requires the Desktop Host IPC parent')
   const platform = new DesktopAccountPlatform()
   ctx.effect(() => {
@@ -105,7 +134,7 @@ export function apply(ctx: Context): void {
   }, 'desktop account platform')
 }
 
-/** Plugin name used by the Desktop profile. */
+/** Platform provider shared by the desktop and web profiles. */
 export const name = 'hua-account-platform'
 
 function isReply(value: unknown): value is MainReply {

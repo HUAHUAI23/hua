@@ -4,13 +4,28 @@
     runtime: web
 
 - id: hua-account-platform
-  disabled: true
+  config:
+    runtime: web
 
+# 浏览器发行包不能把部署机上的开发回环地址当成正式云端。
 - id: hua-account
-  disabled: true
+  config:
+    cloudEnvironment: !!js "process.env.HUA_ACCOUNT_API_BASE_URL?.trim() ? (process.env.HUA_CLOUD_ENVIRONMENT ?? 'production') : 'none'"
+    apiBaseUrl: !!js "process.env.HUA_ACCOUNT_API_BASE_URL?.trim() || ''"
+    gatewayBaseUrl: !!js "process.env.HUA_AI_GATEWAY_BASE_URL?.trim() || process.env.HUA_ACCOUNT_API_BASE_URL?.trim() || ''"
 
-- id: hua-ui-account
-  disabled: true
+- id: hua-entitlement
+  config:
+    publicKeys: !!js "JSON.parse(process.env.HUA_ENTITLEMENT_PUBLIC_KEYS ?? '{}')"
+    catalogPublicKeys: !!js "JSON.parse(process.env.HUA_CATALOG_PUBLIC_KEYS ?? '{}')"
+    catalogArtifactOrigins: !!js "process.env.HUA_CLOUD_ENVIRONMENT === 'development' && process.env.HUA_ACCOUNT_API_BASE_URL?.trim() ? JSON.parse(process.env.HUA_CATALOG_ARTIFACT_ORIGINS || '[]') : []"
+    catalogApiBaseUrl: !!js "process.env.HUA_CLOUD_ENVIRONMENT === 'none' ? '' : (process.env.HUA_ACCOUNT_API_BASE_URL?.trim() || '')"
+
+- id: hua-llm-cloud
+  disabled: !!js "process.env.HUA_MODEL_MODE === 'mock' || process.env.HUA_CLOUD_ENVIRONMENT === 'none' || !process.env.HUA_ACCOUNT_API_BASE_URL?.trim()"
+
+- id: hua-generation-cloud
+  disabled: !!js "process.env.HUA_MODEL_MODE === 'mock' || process.env.HUA_CLOUD_ENVIRONMENT === 'none' || !process.env.HUA_ACCOUNT_API_BASE_URL?.trim()"
 
 - id: web-search-deepseek
   disabled: true

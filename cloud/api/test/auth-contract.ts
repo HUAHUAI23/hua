@@ -16,6 +16,7 @@ export const device: DeviceInfo = {
   client_version: '0.2.3-alpha.4',
   name: 'Hua test desktop',
 }
+export const laptop: DeviceInfo = { ...device, device_id: '019b0000-0000-7000-8000-000000000004', name: 'Laptop' }
 export const clientHeaders = {
   'X-Hua-Device-Id': deviceId,
   'X-Client-Platform': 'linux',
@@ -242,7 +243,6 @@ export async function confirmAndExchange(app: Pick<Hono, 'request'>, userCode: s
 }
 
 export async function deviceContract(app: Pick<Hono, 'request'>) {
-  const laptop = { ...device, device_id: '019b0000-0000-7000-8000-000000000004', name: 'Laptop' }
   const first = await signIn(app)
   const second = await signIn(app, laptop)
   const headers = { ...clientHeaders, Authorization: 'Bearer ' + first.access_token }

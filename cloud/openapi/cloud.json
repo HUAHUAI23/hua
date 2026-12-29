@@ -8,8 +8,8 @@
     "/v1/auth/device": {
       "post": {
         "operationId": "createDeviceAuthorization",
-        "summary": "Start desktop authorization",
-        "description": "Creates a browser authorization attempt bound to a PKCE S256 challenge.",
+        "summary": "Start desktop or polling device authorization",
+        "description": "Creates a browser authorization attempt bound to a PKCE S256 challenge. Polling clients must open verify_url without query parameters.",
         "parameters": [
           {
             "$ref": "#/components/parameters/ClientPlatform"
@@ -211,6 +211,239 @@
         }
       }
     },
+    "/v1/auth/device/token": {
+      "post": {
+        "operationId": "pollDevice",
+        "summary": "Exchange an approved polling device code once",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientPlatform"
+          },
+          {
+            "$ref": "#/components/parameters/ClientVersion"
+          },
+          {
+            "$ref": "#/components/parameters/ClientDeviceId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PollDeviceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "TokenSet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenSet"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "PollPending",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PollPending"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/auth/device": {
+      "get": {
+        "operationId": "enterDevice",
+        "summary": "Enter the short code shown in Hua Web",
+        "responses": {
+          "200": {
+            "description": "Device code form",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "bindDevice",
+        "summary": "Bind the short code to an HttpOnly hua_poll cookie",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/EnterDeviceForm"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Login or confirmation",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Invalid code",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/deny": {
+      "post": {
+        "operationId": "denyDevice",
+        "summary": "Decline device access",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthorizeForm"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Access declined",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "browserSession": []
+          }
+        ]
+      }
+    },
     "/auth/login": {
       "post": {
         "operationId": "login",
@@ -237,6 +470,16 @@
           }
         },
         "responses": {
+          "200": {
+            "description": "Polling device confirmation or result",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "303": {
             "description": "Continue to device confirmation",
             "headers": {
@@ -332,7 +575,7 @@
       },
       "post": {
         "operationId": "approveDevice",
-        "summary": "Approve desktop access",
+        "summary": "Approve desktop or web device access",
         "parameters": [
           {
             "name": "Origin",
@@ -355,6 +598,16 @@
           }
         },
         "responses": {
+          "200": {
+            "description": "Polling device confirmation or result",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "303": {
             "description": "Return to hua://auth/callback",
             "headers": {
@@ -2199,6 +2452,10 @@
       "CreateDeviceAuthorizationRequest": {
         "type": "object",
         "properties": {
+          "flow": {
+            "type": "string",
+            "const": "poll"
+          },
           "pkce_challenge": {
             "type": "string",
             "pattern": "^[A-Za-z0-9_-]{43}$"
@@ -2225,6 +2482,11 @@
             "format": "uri"
           },
           "expires_in": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "interval": {
             "type": "integer",
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991
@@ -2283,6 +2545,98 @@
           "client_version"
         ],
         "additionalProperties": false
+      },
+      "EnterDeviceForm": {
+        "type": "object",
+        "properties": {
+          "user_code": {
+            "type": "string",
+            "pattern": "^[a-hj-np-z2-9]{4}-?[a-hj-np-z2-9]{4}$"
+          }
+        },
+        "required": [
+          "user_code"
+        ],
+        "additionalProperties": false
+      },
+      "PollDeviceRequest": {
+        "type": "object",
+        "properties": {
+          "pkce_verifier": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._~-]{43,128}$"
+          },
+          "device_info": {
+            "type": "object",
+            "properties": {
+              "device_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "platform": {
+                "type": "string",
+                "enum": [
+                  "macos",
+                  "windows",
+                  "linux"
+                ]
+              },
+              "arch": {
+                "type": "string",
+                "enum": [
+                  "arm64",
+                  "x64"
+                ]
+              },
+              "client_version": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "name": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 100
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "device_id",
+              "platform",
+              "arch",
+              "client_version"
+            ],
+            "additionalProperties": false
+          },
+          "device_code": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$"
+          }
+        },
+        "required": [
+          "pkce_verifier",
+          "device_info",
+          "device_code"
+        ],
+        "additionalProperties": false
+      },
+      "PollPending": {
+        "type": "object",
+        "properties": {
+          "interval": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "interval"
+        ]
       },
       "ExchangeAuthorizationCodeRequest": {
         "type": "object",
@@ -2592,6 +2946,10 @@
       "AuthorizeForm": {
         "type": "object",
         "properties": {
+          "consent": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
           "user_code": {
             "type": "string",
             "pattern": "^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$"

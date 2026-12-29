@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import {
   authorizeFormSchema, clientPlatformSchema, createDeviceAuthorizationSchema, deviceIdSchema,
-  deviceInfoSchema, exchangeAuthorizationCodeSchema, loginFormSchema, refreshTokenSchema,
+  deviceInfoSchema, enterDeviceSchema, pollDeviceSchema, exchangeAuthorizationCodeSchema, loginFormSchema, refreshTokenSchema,
 } from '../auth/contracts.ts'
 
 const nonempty = z.string().min(1)
@@ -32,9 +32,12 @@ const smsVerification = z.strictObject({
 export const accountSchemas = {
   CreateDeviceAuthorizationRequest: createDeviceAuthorizationSchema,
   CreateDeviceAuthorizationResponse: z.object({
-    device_code: z.string().min(32), user_code: userCode, verify_url: z.url(), expires_in: seconds,
+    device_code: z.string().min(32), user_code: userCode, verify_url: z.url(), expires_in: seconds, interval: seconds.optional(),
   }),
   DeviceInfo: deviceInfoSchema,
+  EnterDeviceForm: enterDeviceSchema,
+  PollDeviceRequest: pollDeviceSchema,
+  PollPending: z.object({ interval: seconds }),
   ExchangeAuthorizationCodeRequest: exchangeAuthorizationCodeSchema,
   RefreshTokenRequest: refreshTokenSchema,
   TokenSet: z.object({

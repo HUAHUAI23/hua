@@ -48,14 +48,15 @@ export const ACCESS_TOKEN_SECONDS = 10
 
 /**
  * 启动替身服务。账号是专业版会员，带一个生效中的容量包。
+ * @param identity - 连接本地认证服务时使用同一对用户和账号 ID。
  * @returns 服务地址、公钥和启停控制。
  */
-export async function startAccountCloud(): Promise<AccountCloud> {
+export async function startAccountCloud(identity?: { userId: string; accountId: string }): Promise<AccountCloud> {
   const { publicKey, privateKey } = generateKeyPairSync('ed25519')
   const x = publicKey.export({ format: 'jwk' }).x
   if (x === undefined) throw new Error('Expected an Ed25519 public key')
-  const userId = randomUUID()
-  const accountId = randomUUID()
+  const userId = identity?.userId ?? randomUUID()
+  const accountId = identity?.accountId ?? randomUUID()
   const iso = (offset: number): string => new Date(Date.now() + offset).toISOString()
   const quotas = { monthly_credits: '100000', concurrency: 4, space_quota_bytes: String(300 * GIB) }
 

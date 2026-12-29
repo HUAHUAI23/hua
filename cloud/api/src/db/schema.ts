@@ -54,6 +54,7 @@ export const devices = identity.table('devices', {
 
 export const deviceAuthorizations = identity.table('device_authorizations', {
   id: uuid('id').primaryKey(),
+  flow: varchar('flow', { length: 8 }).notNull().default('callback'),
   deviceCodeHash: varchar('device_code_hash', { length: 64 }).notNull().unique(),
   userCode: varchar('user_code', { length: 9 }).notNull().unique(),
   pkceChallenge: varchar('pkce_challenge', { length: 43 }).notNull(),

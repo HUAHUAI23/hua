@@ -108,7 +108,7 @@ describe('CLD-0 authentication service', () => {
     const { auth, advance } = createHarness()
     const authorization = await auth.createDeviceAuthorization({ pkceChallenge: pkceS256(verifier), client })
     advance(600_000)
-    await expect(auth.assertPendingDevice(authorization.user_code)).rejects.toMatchObject({ code: 'HUA_AUTH_DEVICE_EXPIRED' })
+    await expect(auth.pendingDevice(authorization.user_code)).rejects.toMatchObject({ code: 'HUA_AUTH_DEVICE_EXPIRED' })
     await expect(auth.approveDevice(authorization.user_code, userId)).rejects.toMatchObject({ code: 'HUA_AUTH_DEVICE_EXPIRED' })
   })
 

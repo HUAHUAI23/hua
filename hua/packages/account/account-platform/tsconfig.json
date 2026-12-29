@@ -4,6 +4,8 @@
   "include": ["src"],
   "references": [
     { "path": "../../../../vendor/cordis" },
+    { "path": "../../../../vendor/schemastery" },
+    { "path": "../../../../packages/credentials/credentials" },
     { "path": "../account" }
   ]
 }

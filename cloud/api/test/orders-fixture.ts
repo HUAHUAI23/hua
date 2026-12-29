@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { uuidv7 } from '@hua/ids'
 import { createApiApp } from '../src/app.ts'
+import type { DeviceInfo } from '../src/auth/contracts.ts'
 import type { CloudDatabase } from '../src/db/client.ts'
 import { accounts, users } from '../src/db/schema.ts'
 import { putProduct, saleProducts } from '../src/growth/products.ts'
@@ -85,9 +86,9 @@ export async function setupOrders(db: CloudDatabase, settlementOptions?: Settlem
     auth, rateLimiter, orders, payments, publicBaseUrl: 'https://cloud.example.test', secureCookies: true, clientIp: () => '192.0.2.1',
     listPlans: (after, limit) => saleProducts(db, { after, limit }),
   })
-  async function signInOther() {
+  async function signInOther(target: DeviceInfo) {
     current = second.userId
-    return (await signIn(app)).access_token
+    return (await signIn(app, target)).access_token
   }
   return {
     app, methods, orders, payments, credentials, provider, server, wechat, secrets, channel, publish, signInOther,
