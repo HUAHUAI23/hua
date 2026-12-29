@@ -359,6 +359,7 @@ function registerComposeTools(ctx: Context): void {
           ...(resolvedTaskId !== undefined && { taskId: resolvedTaskId }),
           directory: exportDir.displayDir,
           ...summaryFields,
+          items: [...exported.items],
         }
       } catch (error) {
         exec.signal.throwIfAborted()

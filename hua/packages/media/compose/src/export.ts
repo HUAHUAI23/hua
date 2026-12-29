@@ -110,7 +110,7 @@ interface McpManagerLike {
 }
 
 interface ToolRegistryLike {
-  list?(): readonly { readonly name: string }[]
+  getAll(): readonly { readonly name: string }[]
 }
 
 interface ServiceLookup {
@@ -118,11 +118,11 @@ interface ServiceLookup {
 }
 
 function isMcpManager(value: object | undefined): value is McpManagerLike {
-  return Boolean(value && 'list' in value && typeof (value as { readonly list?: unknown }).list === 'function')
+  return !!value && 'list' in value && typeof value.list === 'function'
 }
 
-function isToolRegistry(value: object | undefined): value is Required<ToolRegistryLike> {
-  return Boolean(value && 'list' in value && typeof (value as { readonly list?: unknown }).list === 'function')
+function isToolRegistry(value: object | undefined): value is ToolRegistryLike {
+  return !!value && 'getAll' in value && typeof value.getAll === 'function'
 }
 
 /**
@@ -142,7 +142,7 @@ export function hasJianyingExtension(ctx?: Context): boolean {
     return true
   }
   const tools = lookup.get('tools')
-  return isToolRegistry(tools) && tools.list().some(
+  return isToolRegistry(tools) && tools.getAll().some(
     tool => typeof tool.name === 'string' && /^mcp__.*(?:jianying|capcut)/iu.test(tool.name),
   )
 }

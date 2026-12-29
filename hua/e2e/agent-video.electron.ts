@@ -253,6 +253,7 @@ test('新建独立画布，导入两段视频，成片后重启并另存为', as
     await app.resizeWindow(1024, 700)
     await expect(modal).toHaveCSS('width', '960px')
     await expect(modal).toHaveCSS('height', '636px')
+    await expect(dialog.getByRole('button', { name: '导出剪辑素材' })).toBeInViewport()
     const submit = dialog.getByRole('button', { name: '合成', exact: true })
     await expect(submit).toBeEnabled()
     await expect(submit).toBeInViewport()
@@ -281,6 +282,15 @@ test('新建独立画布，导入两段视频，成片后重启并另存为', as
     const report = await seekToMiddle(restored.getByLabel('最近成片'))
     expect(report.resumedAt).toBeGreaterThan(report.position)
     await expect(restored.getByText(/只读|已提交/)).toHaveCount(0)
+    await restored.getByRole('button', { name: '导出剪辑素材' }).click()
+    await expect(restored.getByText('已导出剪辑素材包')).toBeVisible()
+    await expect(restored.getByText(/未接入剪映扩展.*使用手册/)).toBeVisible()
+    const materials = join(app.home, 'materials')
+    expect(JSON.parse(await readFile(join(materials, 'manifest.json'), 'utf8'))).toMatchObject({
+      taskId: expect.any(String),
+      items: [{ role: 'clip', inMs: 200, dissolveMs: 300 }, { role: 'clip' }, { role: 'track', gain: 0.65 }],
+    })
+    expect(existsSync(join(materials, 'subtitles.srt'))).toBe(false)
     await restored.getByRole('button', { name: '另存为…' }).click()
     await expect(restored.getByText('已保存', { exact: true })).toBeVisible()
     await captureThemes(resumed, 'canvas-movie')

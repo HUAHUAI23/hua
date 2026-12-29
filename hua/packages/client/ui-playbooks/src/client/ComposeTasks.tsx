@@ -103,7 +103,7 @@ function Preview({ task, actions, owner, canvasId, jianyingConnected, allowMater
       {saveState === 'failed' && <span role="alert">{t('composeSaveFailed')}</span>}
       {saveState === 'saved' && <span role="status">{t('composeSaved')}</span>}
     </div>
-    {!connected && <p className={css.note}>{t('composeMaterialsHint')}</p>}
+    {desktop && allowMaterialsExport && !connected && <p className={css.note}>{t('composeMaterialsHint')}</p>}
   </div>
 }
 

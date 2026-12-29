@@ -151,12 +151,7 @@ function hasConnectedJianyingExtension(ctx: Context): boolean {
       return true
     }
   }
-  const tools = lookup.get('tools')
-  if (tools && 'list' in tools && typeof tools.list === 'function') {
-    const list = (tools as { list(): readonly { name: string }[] }).list()
-    return list.some(tool => /^mcp__.*(?:jianying|capcut)/iu.test(tool.name))
-  }
-  return false
+  return ctx.get('tools')?.getAll().some(tool => /^mcp__.*(?:jianying|capcut)/iu.test(tool.name)) ?? false
 }
 
 function isMediaBearingNode(node: CanvasNode): node is MediaBearingNode {

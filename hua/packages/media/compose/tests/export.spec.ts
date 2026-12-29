@@ -114,6 +114,20 @@ it('导出剪辑素材包写出编号视频、配乐、SRT 与清单，非空目
   expect(manifest.subtitleFile).toBe('subtitles.srt')
   expect(manifest.items.map(item => item.nodeId)).toEqual([node1, node2, undefined])
 
+  const sharedDir = join(dir, '并发导出')
+  const publish = () => exportComposeMaterials(ctx, { projectId, edl, targetDir: sharedDir, labels, signal })
+  const publications = await Promise.allSettled([publish(), publish()])
+  expect(publications.map(result => result.status).sort()).toEqual(['fulfilled', 'rejected'])
+  expect((await readdir(sharedDir)).sort()).toEqual((await readdir(outDir)).sort())
+  expect(await readFile(join(sharedDir, '01-生成视频-1.mp4'), 'utf8')).toBe('video-one')
+
+  const interruptedDir = join(dir, '截短原件')
+  await writeFile(join(dir, 'v2.mp4'), 'short')
+  await expect(exportComposeMaterials(ctx, { projectId, edl, targetDir: interruptedDir, labels, signal }))
+    .rejects.toThrow('HUA_COMPOSE_EXPORT_FAILED')
+  expect(await readdir(interruptedDir)).toEqual([])
+  await writeFile(join(dir, 'v2.mp4'), 'video-two')
+
   // 直接导出到已有导出文件的目录拒绝覆盖；手动目录选择器选到非空目录时自动建不重名子目录。
   await expect(exportComposeMaterials(ctx, { projectId, edl, targetDir: outDir, signal })).rejects.toThrow('HUA_COMPOSE_EXPORT_FAILED')
   const dialogSaved = await exportComposeMaterialsWithDialog(
@@ -137,5 +151,15 @@ it('导出剪辑素材包写出编号视频、配乐、SRT 与清单，非空目
   ;(ctx as { provide(name: string, value: object): void }).provide('mcpManager', {
     list: () => [{ name: 'jianying-drafts', status: { state: 'connected' } }],
   })
+  expect(hasJianyingExtension(ctx)).toBe(true)
+})
+
+it('扩展服务使用别名时可从已注册的剪映工具识别接入状态', async () => {
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  const names = ['mcp__editing__list_projects']
+  ctx.provide('tools', { getAll: () => names.map(name => ({ name })) })
+  expect(hasJianyingExtension(ctx)).toBe(false)
+  names.push('mcp__editing__capcut_create_draft')
   expect(hasJianyingExtension(ctx)).toBe(true)
 })

@@ -258,7 +258,7 @@ it.each([false, true])('等工作区摘要发布，合并导出原路径与清�
   mkdirSync(root, { recursive: true })
   mkdirSync(cwd)
   mkdirSync(join(directory, '导出'))
-  const names = ['画面.png', 'manifest.json', 'subtitles.srt', '成片.mp4']
+  const names = ['画面.png', 'manifest.json', 'subtitles.srt', '成片.mp4', '01-镜头.mp4', '02-配乐.wav']
   for (const name of names) {
     writeFileSync(join(root, name), '')
     writeFileSync(join(directory, '导出', name), '')
@@ -276,6 +276,9 @@ it.each([false, true])('等工作区摘要发布，合并导出原路径与清�
     directory: '导出', items: [{ fileName: '画面.png' }], manifestFile: 'manifest.json', subtitleFile: 'subtitles.srt',
   }, { directory: root })
   result('export_movie', { path: '导出/成片.mp4' }, { directory: '外部/导出' })
+  result('export_cut_materials', {
+    items: [{ fileName: '01-镜头.mp4' }, { fileName: '02-配乐.wav' }], manifestFile: 'manifest.json', subtitleFile: 'subtitles.srt',
+  }, { directory: root })
   const expected = [join(cwd, '剧本.md'), join(directory, '正文.txt'), ...names.map(name => join(root, name))]
   const { fields, lines } = await report()
   if (json) expect(fields.files).toEqual(expected)
