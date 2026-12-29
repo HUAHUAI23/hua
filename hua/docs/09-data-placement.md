@@ -72,7 +72,8 @@ Hua 是以 harness 为核心的单用户桌面程序，**不做多人协作，�
 | **节点的产出与版本** | 每个节点的版本列表（引用 `media_object_id`）、用户选定的版本 | 同上（在 Y.Doc 中） | Yjs，只存媒体引用，不存文件 |
 | **画布元数据** | 标题、所属项目、封面、关联的 Agent 会话、更新时间 | hua.db：`canvases` | 关系表 |
 | **运行态** | 节点运行中、排队、失败原因、关联的生成任务 | hua.db：`flow_runs`、`flow_node_states`、`gen_tasks` | 关系表；**不放进 Y.Doc** |
-| **媒体** | 生成的图片、视频，用户上传的素材 | 媒体文件 + hua.db：`media_objects`、`media_refs` | 文件 + 关系表 |
+| **媒体** | 生成的图片、视频，用户上传的素材和裁切结果 | 媒体文件 + hua.db：`media_objects`、`media_refs` | 文件 + 关系表 |
+| **图片编辑记录** | 输出媒体、操作与参数、按顺序排列的来源媒体 | hua.db：`media_image_edits`、`media_image_edit_sources` | 本机关系表 |
 | **视图状态** | 视口位置、缩放、折叠状态 | hua.db：`canvas_view_state` | 关系表；不进撤销历史 |
 | **临时交互状态** | 选中、拖拽中、悬停 | 不持久化 | 只在渲染进程内存中 |
 

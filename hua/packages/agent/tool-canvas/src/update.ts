@@ -78,7 +78,7 @@ const cropParameterSpec = {
     },
     asNewNode: {
       type: 'boolean',
-      description: '设为 true 时在源节点右侧新建图片节点，默认追加为当前节点新版本。',
+      description: '设为 true 或上传节点没有版本记录时，在源节点右侧新建图片节点。其余情况追加为当前节点新版本。',
     },
   },
 } as const
@@ -130,7 +130,7 @@ export function createCanvasUpdateNodeTool(
 ): HuaToolDefinition {
   return defineHuaTool({
     name: 'canvas_update_node',
-    description: '修改当前画布一个已有节点的可编辑内容（标题、正文、提示词、模型、参数、输入素材槽位、媒体或文档引用），或按比例与主体位置裁切节点图片为新版本。位置尺寸用 canvas_move_nodes，选用版本用 canvas_select_output。返回更新字段或新媒体尺寸，不触发生成、不收费。',
+    description: '修改当前画布一个已有节点的可编辑内容（标题、正文、提示词、模型、参数、输入素材槽位、媒体或文档引用），或按比例与主体位置裁切节点图片。无版本记录的上传图片会在右侧新建节点。位置尺寸用 canvas_move_nodes，选用版本用 canvas_select_output。返回更新字段或新媒体尺寸，不触发生成、不收费。',
     hua: canvasToolMetadata.canvas_update_node,
     parameters: {
       nodeId: { type: 'string', required: true, description: '目标节点 ID（从 canvas_read 或 canvas_add_nodes 获取）。' },
@@ -144,11 +144,10 @@ export function createCanvasUpdateNodeTool(
         throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide only nodeId with patch or crop. Use canvas_move_nodes for layout and canvas_select_output for version selection.')
       }
       const nodeId = parseNodeId(args.nodeId)
-      if ((args.patch === undefined) === (args.crop === undefined)) {
-        throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide either patch or crop in one canvas_update_node call.')
-      }
-
       if (args.crop !== undefined) {
+        if (args.patch !== undefined) {
+          throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide either patch or crop in one canvas_update_node call.')
+        }
         const parsedCrop = cropArgSchema.safeParse(args.crop)
         if (!parsedCrop.success) {
           throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', `Invalid crop parameters: ${formatContractIssues(parsedCrop.error)}`)
@@ -185,6 +184,9 @@ export function createCanvasUpdateNodeTool(
         }
       }
 
+      if (args.patch === undefined) {
+        throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide either patch or crop in one canvas_update_node call.')
+      }
       const rawPatch: Record<string, unknown> = args.patch
       if ('selectedOutput' in rawPatch) {
         throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', '请改用 canvas_select_output 选用或清除节点输出版本。')

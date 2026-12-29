@@ -422,7 +422,7 @@ describe('canvas_update_node', () => {
     const sourceMediaId = newMediaObjectId()
     const croppedMediaId = newMediaObjectId()
     const apply = vi.fn((_id: CanvasId, _ops: readonly CanvasOp[], _origin: Parameters<CanvasService['apply']>[2]): ApplyResult => ({ seq: 1, created: {} }))
-    const cropImage = vi.fn(() => Promise.resolve({
+    const cropImage = vi.fn<NonNullable<CanvasService['cropImage']>>(() => Promise.resolve({
       canvasId,
       seq: 15,
       nodeId,

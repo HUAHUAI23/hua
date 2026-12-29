@@ -2523,7 +2523,7 @@ export function Surface({
       t={t} urlFor={urlFor} close={closeAsset} />}
     {cropTarget && generation?.cropImage && <ImageCropDialog canvasId={canvasId} target={cropTarget}
       nodes={mirror?.listNodes() ?? []} edges={mirror?.listEdges() ?? []} models={resolvedModels ?? []}
-      defaultVideoModelKey={videoModel} urlFor={urlFor} t={t} onCrop={generation.cropImage} onClose={closeCropTarget} />}
+      defaultVideoModelKey={videoModel?.key} urlFor={urlFor} t={t} onCrop={generation.cropImage} onClose={closeCropTarget} />}
     {contextMenu && (
       <div
         ref={menuRef}

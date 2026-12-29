@@ -177,8 +177,9 @@ export async function cropCanvasNodeImage(
     throw new CanvasError('Canvas node was not found', 'HUA_CANVAS_NODE_NOT_FOUND')
   }
 
+  resolveNodeImageMediaId(latestNode, sourceMediaId)
   const createAdjacentNode = input.asNewNode
-    || (latestNode.data.nodeType === 'local_upload' && (!latestNode.data.media || latestNode.data.media.kind !== 'image'))
+    || (latestNode.data.nodeType === 'local_upload' && !latestNode.data.uploadHistory)
 
   if (createAdjacentNode) {
     const uploadMedia = buildCroppedUploadMedia(latestNode, edited.media.id, edited.media.mime, width, height)

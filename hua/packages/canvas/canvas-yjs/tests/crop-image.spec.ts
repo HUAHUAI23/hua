@@ -196,6 +196,29 @@ describe('CanvasService.cropImage', () => {
     }], origin)
     const uploadNodeId = created.up
     assert.isDefined(uploadNodeId)
+    const first = await ctx.canvas.cropImage?.({
+      canvasId: canvasMeta.id,
+      nodeId: uploadNodeId,
+      aspect: '1:1',
+    }, origin)
+    assert.isDefined(first)
+    expect(first.createdNode).toBe(true)
+    const nodes = ctx.canvas.read(canvasMeta.id).nodes
+    const siblingImage = nodes.find(item => item.id === first.nodeId)
+    assert(siblingImage?.data.nodeType === 'local_upload' && siblingImage.data.media)
+    expect(siblingImage.data.media.mediaObjectId).toBe(first.mediaId)
+    const original = nodes.find(item => item.id === uploadNodeId)
+    assert(original?.data.nodeType === 'local_upload')
+    expect(original.data.media?.mediaObjectId).toBe(imported.id)
+    expect(original.data.uploadHistory).toBeUndefined()
+    ctx.canvas.undo(canvasMeta.id, origin)
+    expect(ctx.canvas.read(canvasMeta.id).nodes).toHaveLength(1)
+
+    ctx.canvas.apply(canvasMeta.id, [{
+      op: 'update_node',
+      nodeId: uploadNodeId,
+      patch: { nodeType: 'local_upload', media: siblingImage.data.media },
+    }], origin)
     const cropped = await ctx.canvas.cropImage?.({
       canvasId: canvasMeta.id,
       nodeId: uploadNodeId,
@@ -204,14 +227,15 @@ describe('CanvasService.cropImage', () => {
     }, origin)
     assert.isDefined(cropped)
 
-    expect(cropped.versionNumber).toBe(2)
+    expect(cropped.nodeId).toBe(uploadNodeId)
+    expect(cropped.versionNumber).toBe(3)
     expect(cropped.width).toBe(90)
     expect(cropped.height).toBe(90)
     const updatedUpload = ctx.canvas.read(canvasMeta.id).nodes.find(item => item.id === uploadNodeId)
     assert(updatedUpload?.data.nodeType === 'local_upload')
     expect(updatedUpload.data.media?.mediaObjectId).toBe(cropped.mediaId)
-    expect(updatedUpload.data.uploadHistory?.versions).toHaveLength(2)
-    expect(updatedUpload.data.uploadHistory?.selected).toBe(1)
+    expect(updatedUpload.data.uploadHistory?.versions).toHaveLength(3)
+    expect(updatedUpload.data.uploadHistory?.selected).toBe(2)
 
     // Switch back to original upload v1 via standard update_node selectedUpload: 0.
     ctx.canvas.apply(canvasMeta.id, [{

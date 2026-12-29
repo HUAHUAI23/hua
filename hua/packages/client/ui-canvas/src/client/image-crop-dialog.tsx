@@ -304,7 +304,6 @@ export function ImageCropDialog({
               </span>
             )}
             <Button
-              size="sm"
               disabled={!dirty || saving || loadState !== 'ready'}
               onClick={resetSelection}
             >
@@ -406,7 +405,7 @@ export function ImageCropDialog({
 
         {warnings.map(warning => (
           <div key={warning.modelKey} data-testid="crop-video-min-warning">
-            <Notice tone="warning">
+            <Notice>
               {t('cropBelowVideoMin', {
                 width: rect?.width ?? 0,
                 height: rect?.height ?? 0,
@@ -419,7 +418,7 @@ export function ImageCropDialog({
         ))}
 
         {saveError && (
-          <Notice tone="danger">{t('cropSaveFailed')}</Notice>
+          <Notice tone="error">{t('cropSaveFailed')}</Notice>
         )}
       </div>
     </Dialog>

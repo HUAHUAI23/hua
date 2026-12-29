@@ -55,7 +55,11 @@ it('derives cropped media without mutating the original and persists single- and
   expect(edited.media.height).toBe(80)
   expect(edited.rect).toEqual({ x: 40, y: 0, width: 80, height: 80 })
 
-  // Original bytes on disk remain untouched.
+  expect(database.read(db => db.all(
+    "SELECT entity_type FROM cloud_outbox WHERE entity_id=? OR entity_id IN (SELECT id FROM media_refs WHERE media_id=?) ORDER BY entity_type",
+    [edited.media.id, edited.media.id],
+  ))).toEqual([{ entity_type: 'media_object' }, { entity_type: 'media_ref' }])
+
   expect(await readFile(store.pathFor(original.id))).toEqual(sourceBytes)
   expect(await readdir(join(home, 'tmp', 'media-imports'))).toEqual([])
 
