@@ -3,10 +3,11 @@ import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { FakeConnectionsService } from '@hua/connections'
 import { FlowError } from '@hua/flows'
 import { openAIImageSpec } from '@hua/generation-openai-images'
-import { newConnectionId, newMediaObjectId, newProjectId } from '@hua/ids'
+import { newConnectionId, newProjectId } from '@hua/ids'
 import { volcengineSeedance20Spec, volcengineSeedreamProSpec } from '@hua/model-catalog'
 import { assert, expect, it, onTestFinished, vi } from 'vitest'
 import { Playback, replay } from '../../../../evals/run.ts'
+import { generatedOutput } from '../../presets/tests/generated-media.ts'
 import { host, route, useCloudQuotes } from '../../presets/tests/host.ts'
 import { planRun } from '../src/plan.ts'
 
@@ -330,8 +331,11 @@ it('approves members with distinct spec price versions together and blocks when 
   const upstreamTask = create.mock.results[0]?.type === 'return' ? create.mock.results[0].value : undefined
   assert.isDefined(upstreamTask)
   const refresh = vi.spyOn(ctx.generation, 'quote')
+  vi.spyOn(ctx.ffmpeg, 'probe').mockResolvedValueOnce({
+    format: { duration: '5', format_name: 'mp4' }, streams: [{ codec_type: 'video', width: 1920, height: 1080 }],
+  })
   ctx.emit('hua/task/settled', {
-    ...upstreamTask, status: 'succeeded', resources: [{ ordinal: 0, mediaId: newMediaObjectId(), role: 'output', slot: 'main' }],
+    ...upstreamTask, status: 'succeeded', resources: [await generatedOutput(ctx, 'video')],
   })
   await vi.waitFor(() => { expect(ctx.flows.status(runId).status).toBe('failed') })
   expect(refresh).toHaveBeenCalledOnce()
@@ -433,7 +437,7 @@ it.each(['spec', 'price version', 'unchanged'] as const)(
     const firstTask = create.mock.results[0]?.type === 'return' ? create.mock.results[0].value : undefined
     assert.isDefined(firstTask)
     ctx.emit('hua/task/settled', {
-      ...firstTask, status: 'succeeded', resources: [{ ordinal: 0, mediaId: newMediaObjectId(), role: 'output', slot: 'main' }],
+      ...firstTask, status: 'succeeded', resources: [await generatedOutput(ctx, 'image')],
     })
     if (scenario === 'unchanged') {
       await vi.waitFor(() => { expect(create).toHaveBeenCalledTimes(2) })
@@ -459,7 +463,7 @@ it.each(['spec', 'price version', 'unchanged'] as const)(
 )
 
 it('offers ordinary groups directly to the model and submits their nested generators once', async () => {
-  const { ctx, agent, id, groupId, a, b, invoke, run, create, jobs } = await setup()
+  const { ctx, agent, id, projectId, groupId, a, b, invoke, run, create, jobs } = await setup()
   const tool = ctx.tools.get('flow_run', agent)
   expect(tool?.description).toMatch(/普通组.*嵌套/)
   expect(tool?.parameters).toHaveProperty('properties.groupId.description', expect.stringContaining('node_group'))
@@ -472,14 +476,20 @@ it('offers ordinary groups directly to the model and submits their nested genera
   expect(approve).toHaveBeenCalledOnce()
   expect(run).toHaveBeenCalledOnce()
   expect(create.mock.calls.map(([request]) => request.origin.nodeId).sort()).toEqual([a, b].sort())
+  const output = await generatedOutput(ctx, 'image')
+  expect(ctx.mediaStore.projectAccess(projectId, output.mediaId)).toBe(false)
   for (const submission of create.mock.results) {
     assert(submission.type === 'return')
     ctx.emit('hua/task/settled', {
       ...submission.value, status: 'succeeded',
-      resources: [{ ordinal: 0, mediaId: newMediaObjectId(), role: 'output', slot: 'main' }],
+      resources: [output],
     })
   }
   await expect(jobs[0]?.done).resolves.toMatchObject({ status: 'completed' })
+  ctx.canvas.apply(id, [{ op: 'remove_node', nodeId: a }], person)
+  expect(ctx.mediaStore.projectAccess(projectId, output.mediaId)).toBe(true)
+  ctx.canvas.apply(id, [{ op: 'remove_node', nodeId: b }], person)
+  expect(ctx.mediaStore.projectAccess(projectId, output.mediaId)).toBe(false)
 })
 
 it('points to group members and dependencies when the target becomes invalid at submission', async () => {
@@ -584,7 +594,7 @@ it.each([
   if (scenario === 'unreadable receipt') {
     vi.spyOn(ctx.flows, 'status').mockImplementationOnce(() => { throw new FlowError('HUA_FLOW_STORAGE_FAILED') })
   }
-  const resources = [{ ordinal: 0, mediaId: newMediaObjectId(), role: 'output', slot: 'main' }] as const
+  const resources = [await generatedOutput(ctx, 'image')]
   ctx.emit('hua/task/settled', {
     ...task, status: scenario === 'failure' ? 'failed' : scenario === 'cancel' ? 'cancelled' : 'succeeded', resources: [...resources],
   })
