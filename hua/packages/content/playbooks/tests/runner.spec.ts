@@ -415,6 +415,27 @@ describe('持久单步写作运行与候选决策', () => {
       expect(runner.read(work.id)).not.toHaveProperty('unfinished')
     })
 
+    it.each([
+      ['模型中途失败', 'HUA_CHAIN_MODEL_UNAVAILABLE'],
+      ['多次修正仍未通过检查', 'HUA_CHAIN_OUTPUT_INVALID'],
+    ] as const)('%s时保留已写出的正文，不成为候选稿或正式稿', async (_case, code) => {
+      const { runner, work, previews, execute, makeRunner } = setup({ method: v2 })
+      const failure = Promise.withResolvers<ChainCompletion>()
+      execute.mockImplementationOnce(() => failure.promise)
+      const step = stepOf(work)
+      const run = runner.run(step, runner.estimate(step).id, reqId())
+      previews[0]!(text('# 第一场\n林舟靠岸。\n'))
+      failure.reject(new ChainError(code))
+      await vi.waitFor(() => { expect(runner.reconcile(run.id).state).toBe('failed') })
+      for (const current of [runner, makeRunner(undefined, true)]) {
+        const view = current.read(work.id)
+        expect(view.unfinished).toEqual({ runId: run.id, state: 'failed', text: '# 第一场\n林舟靠岸。\n', continuable: true })
+        expect(view.activeRun).toBeNull()
+        expect(view).not.toHaveProperty('candidateVersions')
+        expect(view.checkpoints).toEqual(work.checkpoints)
+      }
+    })
+
     it('异常退出后仍有最近一次合并保存的正文', () => {
       vi.useFakeTimers()
       onTestFinished(() => { vi.useRealTimers() })
