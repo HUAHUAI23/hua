@@ -1,6 +1,6 @@
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { defineHuaTool, type HuaToolDefinition } from '@hua/agent-kit'
-import { CANVAS_CROP_ASPECTS, CANVAS_CROP_POSITIONS, type CanvasOp, type CanvasSnapshot } from '@hua/canvas'
+import { COLLAGE_LAYOUTS, CANVAS_CROP_ASPECTS, CANVAS_CROP_POSITIONS, type CanvasOp, type CanvasSnapshot } from '@hua/canvas'
 import { annotationColors, ImageMarksSchema, NodeIdSchema, NodePatchSchema } from '@hua/contracts'
 import type { CanvasEdge, CanvasNode, MediaSlotItem, MediaSlotName, NodePatch } from '@hua/contracts'
 import type { EdgeId, NodeId } from '@hua/ids'
@@ -22,18 +22,21 @@ const patchParameterSpec = deriveMergedObjectSpecFromZod(NodePatchSchema, {
   omitKeys: ['selectedOutput'],
   optionalKeys: ['nodeType'],
   optionalNestedKeys: ['id', 'order', 'required'],
-  description: '要替换的可编辑字段（仅传入需修改的字段；选用历史输出版本用 canvas_select_output，移动或改尺寸用 canvas_move_nodes）。',
+  description: '只传要改的字段。选版本用 canvas_select_output，移动或缩放用 canvas_move_nodes。',
   descriptions: {
-    nodeType: '目标节点类型；省略时按当前画布节点自动匹配。',
-    title: '新节点标题。',
-    text: '文本节点正文。',
-    prompt: '生图或生视频提示词。',
-    model: '已登记的生成模型 key，传 null 清除模型。',
-    params: '模型参数对象（按该字段整体替换，需保留的参数一并传入）。',
-    mediaSlots: '输入素材槽位（生图用 inputImages；生视频用 firstFrame 首帧、lastFrame 尾帧、referenceImages/Videos/Audios 参考素材）。',
-    media: '本地媒体节点引用的媒体元数据，传 null 清除。',
-    documentId: '文档引用节点关联的文档 ID。',
+    model: '已登记的模型 key，null 清除。',
+    params: '整体替换，须包含要保留的参数。',
+    mediaSlots: '生图用 inputImages，视频用 firstFrame、lastFrame、referenceImages/Videos/Audios。',
+    media: '本地媒体引用，null 清除。',
   },
+})
+
+const collageArgs = z.strictObject({
+  additionalNodeIds: z.array(NodeIdSchema).min(1),
+  layout: z.enum(COLLAGE_LAYOUTS),
+  gap: z.int().min(0).max(512).default(16),
+  background: z.string().regex(/^(?:transparent|#[a-fA-F0-9]{6})$/u).default('transparent'),
+  showNames: z.boolean().default(false),
 })
 
 const cropArgSchema = z.strictObject({
@@ -53,22 +56,13 @@ const cropArgSchema = z.strictObject({
 const cropParameterSpec = {
   type: 'object',
   additionalProperties: false,
-  description: '非破坏性裁切该图片节点（生图或图片上传）的当前图片并设为新版本；与 patch、annotate 三选一。',
+  description: '裁切需传 aspect 或图内像素框 rect，free 时必传 rect。position 默认居中。默认追加版本，asNewNode 为真或上传图无历史时在右侧新建节点。',
   properties: {
-    aspect: {
-      type: 'string',
-      enum: CANVAS_CROP_ASPECTS,
-      description: '目标比例（original、1:1、16:9、9:16、4:3、3:4；仅在给出 rect 时可为 free）。',
-    },
-    position: {
-      type: 'string',
-      enum: CANVAS_CROP_POSITIONS,
-      description: '可选主体保留位置（center 居中、top 偏上、bottom 偏下、left 偏左、right 偏右及四角），默认 center。',
-    },
+    aspect: { type: 'string', enum: CANVAS_CROP_ASPECTS },
+    position: { type: 'string', enum: CANVAS_CROP_POSITIONS },
     rect: {
       type: 'object',
       additionalProperties: false,
-      description: '可选精确像素选框（不放大，须在原图尺寸内）。',
       properties: {
         x: { type: 'integer', required: true },
         y: { type: 'integer', required: true },
@@ -76,16 +70,13 @@ const cropParameterSpec = {
         height: { type: 'integer', required: true },
       },
     },
-    asNewNode: {
-      type: 'boolean',
-      description: '设为 true 或上传节点没有版本记录时，在源节点右侧新建图片节点。其余情况追加为当前节点新版本。',
-    },
+    asNewNode: { type: 'boolean' },
   },
 } as const
 
 const annotationParameterSpec = {
   type: 'array',
-  description: '替换当前图片的整组标注，原图保留。坐标从左上起按宽高归一化到 0～1。画笔传路径，圆圈和方框传对角，箭头传起终点，文字传左上角和 text。粗细 size 取 1、2、3。',
+  description: '整组替换标注，坐标按宽高归一化到 0～1，size 取 1～3。画笔传路径，椭圆和方框传对角，箭头传起终点，文字传左上角和 text。',
   items: {
     type: 'object', additionalProperties: false,
     properties: {
@@ -122,7 +113,9 @@ const output = {
   render: (_args: unknown, value: CanvasUpdateNodeResult) => [{
     type: 'text' as const,
     text: value.mediaId !== undefined && value.width !== undefined && value.height !== undefined
-      ? `${value.fields.includes('annotate') ? 'Annotated' : 'Cropped'} node ${value.nodeId} to ${value.width}×${value.height}${value.versionNumber === undefined ? '' : ` (v${value.versionNumber})`}, mediaId ${value.mediaId} at canvas sequence ${value.seq}.`
+      ? value.fields.includes('collage')
+        ? `Created collage node ${value.nodeId} (${value.width}×${value.height}), mediaId ${value.mediaId} at canvas sequence ${value.seq}.`
+        : `${value.fields.includes('annotate') ? 'Annotated' : 'Cropped'} node ${value.nodeId} to ${value.width}×${value.height}${value.versionNumber === undefined ? '' : ` (v${value.versionNumber})`}, mediaId ${value.mediaId} at canvas sequence ${value.seq}.`
       : `Updated node ${value.nodeId} fields ${value.fields.join(', ')} at canvas sequence ${value.seq}.`,
   }],
   presentationMeta: (_args: unknown, value: CanvasUpdateNodeResult): JsonValue => ({
@@ -148,23 +141,56 @@ export function createCanvasUpdateNodeTool(
 ): HuaToolDefinition {
   return defineHuaTool({
     name: 'canvas_update_node',
-    description: '修改当前画布的单个节点（标题、正文、提示词、模型、参数、输入素材槽位、媒体或文档引用），或标注图片，或按比例与主体位置裁切图片（无版本记录的上传图片会在右侧新建节点）。位置尺寸用 canvas_move_nodes，选用版本用 canvas_select_output。返回更新字段或新媒体尺寸，不触发生成、不收费。',
+    description: '免费编辑当前画布节点，patch、crop、annotate、collage 四选一。图片坐标从左上起，标注后下游默认用原图。编辑不触发生成，生成按权限设置请求批准。',
     hua: canvasToolMetadata.canvas_update_node,
     parameters: {
-      nodeId: { type: 'string', required: true, description: '目标节点 ID（从 canvas_read 或 canvas_add_nodes 获取）。' },
+      nodeId: { type: 'string', required: true },
       patch: patchParameterSpec,
       crop: cropParameterSpec,
       annotate: annotationParameterSpec,
+      collage: {
+        type: 'object', additionalProperties: false,
+        description: '拼图新建节点，nodeId 为首图，其余按顺序传至少一张，节点不重复。间距 0～512 像素，默认 16。底色用 #RRGGBB，默认 transparent，默认不显示名称。',
+        properties: {
+          additionalNodeIds: { type: 'array', required: true, items: { type: 'string' } },
+          layout: { type: 'string', required: true, enum: COLLAGE_LAYOUTS },
+          gap: { type: 'integer' },
+          background: { type: 'string' },
+          showNames: { type: 'boolean' },
+        },
+      },
     },
     output,
     async execute(args, exec): Promise<CanvasUpdateNodeResult> {
       const agent = requireAgent(exec.agent)
-      if (Object.keys(args).some(key => key !== 'nodeId' && key !== 'patch' && key !== 'crop' && key !== 'annotate')) {
-        throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide only nodeId with patch, crop or annotate. Use canvas_move_nodes for layout and canvas_select_output for version selection.')
+      if (Object.keys(args).some(key => key !== 'nodeId' && key !== 'patch' && key !== 'crop' && key !== 'annotate' && key !== 'collage')) {
+        throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide only nodeId with patch, crop, annotate or collage. Use canvas_move_nodes for layout and canvas_select_output for version selection.')
       }
       const nodeId = parseNodeId(args.nodeId)
-      if ([args.patch, args.crop, args.annotate].filter(value => value !== undefined).length !== 1) {
-        throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide exactly one of patch, crop or annotate.')
+      if ([args.patch, args.crop, args.annotate, args.collage].filter(value => value !== undefined).length !== 1) {
+        throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide exactly one of patch, crop, annotate or collage.')
+      }
+      if (args.collage !== undefined) {
+        const parsed = collageArgs.safeParse(args.collage)
+        if (!parsed.success) {
+          throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Use collage alone with distinct image nodes, layout, gap (0–512) and transparent or #RRGGBB background.')
+        }
+        const { additionalNodeIds, ...options } = parsed.data
+        const canvasId = canvasForAgent(canvas, agent, logger, 'canvas_update_node')
+        if (!canvas.collageImages) throw new CanvasToolError('HUA_CANVAS_UNAVAILABLE', 'Collage service unavailable.')
+        const result = await canvas.collageImages({
+          canvasId, nodeIds: [nodeId, ...additionalNodeIds], ...options,
+        }, { author: 'agent', sessionId: agent.session.id, callId: exec.rootCallId }, exec.signal)
+          .catch((error: unknown) => { throw canvasFailure(error, logger, 'canvas_update_node') })
+        if (result.status === 'count') {
+          throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', `Select at most ${result.maxImages} images.`)
+        }
+        if (result.status === 'size') {
+          throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', `Collage ${result.width}×${result.height} exceeds ${result.maxEdge} px per side or ${result.maxPixels} total pixels. Change layout or use fewer images.`)
+        }
+        if (result.status !== 'created') throw new CanvasToolError('HUA_CANVAS_UNAVAILABLE', 'No collage created.')
+        const { seq, nodeId: createdId, mediaId, width, height } = result
+        return { canvasId, seq, nodeId: createdId, fields: ['collage'], mediaId, width, height }
       }
       if (args.patch === undefined) {
         const canvasId = canvasForAgent(canvas, agent, logger, 'canvas_update_node')

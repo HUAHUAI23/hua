@@ -59,11 +59,16 @@ async function withHost(env: TestEnvironment, run: (ctx: Context, adapter: MockA
   }
 }
 
+// Host 恢复会话、写入 JSONL 和更新 SQLite 收据共用同一等待上限。
+function waitForHost(check: () => void) {
+  return vi.waitFor(check, { timeout: 10_000 })
+}
+
 async function waitForIdle(ctx: Context, adapter: MockAdapter) {
-  await vi.waitFor(() => {
+  await waitForHost(() => {
     expect(adapter.requests).toHaveLength(1)
     expect(ctx.agents.get(session)?.status).toBe('idle')
-  }, { timeout: 10_000 })
+  })
 }
 
 it('restores an offline session, deduplicates queued notices and reconciles unconfirmed writes across restarts', async () => {
@@ -110,7 +115,7 @@ it('restores an offline session, deduplicates queued notices and reconciles unco
       })
       await ctx.plugin(wake)
       await waitForIdle(ctx, adapter)
-      await vi.waitFor(() => {
+      await waitForHost(() => {
         expect(ctx.huaDb.read(db => db.get("SELECT count(*) AS n FROM gen_task_deliveries WHERE state='unknown'")?.n)).toBe(3)
       })
       const messages = adapter.requests[0]!.messages
@@ -121,9 +126,9 @@ it('restores an offline session, deduplicates queued notices and reconciles unco
 
     await withHost(env, async (ctx, adapter) => {
       await ctx.plugin(wake)
-      await vi.waitFor(() => {
+      await waitForHost(() => {
         expect(ctx.huaDb.read(db => db.get("SELECT count(*) AS n FROM gen_task_deliveries WHERE state='delivered'")?.n)).toBe(3)
-      }, { timeout: 10_000 })
+      })
       const events = await ctx.agents.get(session)!.session.readEvents()
       const notices = events.flatMap(event => event.type === 'agent/inbox/spliced'
         ? event.data.inserted.flatMap(message => message.source.kind === 'hua-task-notice' ? message.source.notices : [])
@@ -166,9 +171,9 @@ it.each(['next-step', 'next-turn', 'removed'] as const)('recovers a lone %s noti
     await cp(join(env.home, 'crash'), join(env.home, 'sessions'), { recursive: true })
     await withHost(env, async (ctx, adapter) => {
       await ctx.plugin(wake)
-      await vi.waitFor(() => {
+      await waitForHost(() => {
         expect(ctx.huaDb.read(db => db.get('SELECT state FROM gen_task_deliveries')?.state)).toBe('delivered')
-      }, { timeout: 10_000 })
+      })
       const agent = ctx.agents.get(session)!
       await agent.whenIdle()
       const count = target === 'removed' ? 0 : 1
@@ -199,10 +204,25 @@ it.each(['before', 'after'])('delivers one settlement for a job attached %s plug
         })
         const job = ctx.genTasks.attachJob(id, session)
         if (timing === 'before') await ctx.plugin(wake)
-        await ctx.genTasks.cancel(id)
-        await vi.waitFor(() => {
+        const state = () => ctx.huaDb.read(db => db.get('SELECT state FROM gen_task_deliveries')?.state)
+        const confirm = Promise.withResolvers<undefined>()
+        const flush = ctx.sessions.flush.bind(ctx.sessions)
+        const flushing = vi.spyOn(ctx.sessions, 'flush').mockImplementationOnce(async current => {
+          const confirmed = await flush(current)
+          await confirm.promise
+          return confirmed
+        })
+        try {
+          await ctx.genTasks.cancel(id)
+          await waitForHost(() => { expect(flushing).toHaveBeenCalledWith(handle.agent.session) })
+          expect(state()).toBe('delivering')
+        } finally {
+          confirm.resolve(undefined)
+          flushing.mockRestore()
+        }
+        await waitForHost(() => {
           expect(ctx.jobs.get(job, session).status).toBe('killed')
-          expect(ctx.huaDb.read(db => db.get('SELECT state FROM gen_task_deliveries')?.state)).toBe('delivered')
+          expect(state()).toBe('delivered')
         })
         await handle.agent.whenIdle()
         expect(adapter.requests).toHaveLength(1)
@@ -215,7 +235,7 @@ it.each(['before', 'after'])('delivers one settlement for a job attached %s plug
           kind: 'bash', owner: session, label: 'ordinary',
           run: () => ({ done: Promise.resolve({ status: 'completed' }), cancel: () => {} }),
         })
-        await vi.waitFor(() => { expect(ctx.jobs.get(ordinary, session).status).toBe('completed') })
+        await waitForHost(() => { expect(ctx.jobs.get(ordinary, session).status).toBe('completed') })
         await handle.agent.whenIdle()
         expect(adapter.requests).toHaveLength(2)
         expect((await sources()).map(source => source.kind)).toEqual(['hua-task-notice', 'tool-jobs'])
@@ -265,7 +285,7 @@ it('显式中止合成 Job 后等到执行器释放资源，原会话只收到�
         expect(localState(ctx)).toBeUndefined()
         expect(ctx.localTasks.get(projectId, taskId)).toMatchObject({ status: 'running', cancelRequested: true })
         release.resolve({ status: 'succeeded', outputMediaId: newMediaObjectId() })
-        await vi.waitFor(() => { expect(localState(ctx)).toBe('delivered') })
+        await waitForHost(() => { expect(localState(ctx)).toBe('delivered') })
         await waitForIdle(ctx, adapter)
         expect(ctx.jobs.get(job, session).status).toBe('killed')
         const sources = (await handle.agent.session.readEvents())
@@ -299,7 +319,7 @@ it('合成成功后离线积压，重启接管过期租约，刷盘未确认再�
       await handle.dispose()
       ctx.effect(() => ctx.localTasks.registerExecutor('compose', { run: execute }))
       ctx.localTasks.enqueue(input, () => {})
-      await vi.waitFor(() => { expect(localState(ctx)).toBe('pending') })
+      await waitForHost(() => { expect(localState(ctx)).toBe('pending') })
       const lease = ctx.genTasks.deliveryReceipts(10).claim(session, 0)
       expect(lease?.notices).toHaveLength(1)
       expect(localState(ctx)).toBe('delivering')
@@ -314,7 +334,7 @@ it('合成成功后离线积压，重启接管过期租约，刷盘未确认再�
       })
       await ctx.plugin(wake)
       await waitForIdle(ctx, adapter)
-      await vi.waitFor(() => { expect(localState(ctx)).toBe('unknown') })
+      await waitForHost(() => { expect(localState(ctx)).toBe('unknown') })
       const messages = JSON.stringify(adapter.requests[0]!.messages)
       expect(messages).toContain(outputMediaId)
       expect(messages).not.toContain(input.inputDigest)
@@ -323,7 +343,7 @@ it('合成成功后离线积压，重启接管过期租约，刷盘未确认再�
     await withHost(env, async (ctx, adapter) => {
       ctx.effect(() => ctx.localTasks.registerExecutor('compose', { run: execute }))
       await ctx.plugin(wake)
-      await vi.waitFor(() => { expect(localState(ctx)).toBe('delivered') }, { timeout: 10_000 })
+      await waitForHost(() => { expect(localState(ctx)).toBe('delivered') })
       const events = await ctx.agents.get(session)!.session.readEvents()
       const notices = events.flatMap(event => event.type === 'agent/inbox/spliced'
         ? event.data.inserted.flatMap(message => message.source.kind === 'hua-task-notice' ? message.source.notices : [])
@@ -405,7 +425,7 @@ it('重启只投递助手的中断写作，通知已刷盘但未确认时再次�
     await withHost(env, async (ctx, adapter) => {
       await mount(ctx)
       await ctx.plugin(wake)
-      await vi.waitFor(() => { expect(playbooks.pendingWritingNotices(ctx.huaDb).map(item => item.id)).toEqual([unavailable]) })
+      await waitForHost(() => { expect(playbooks.pendingWritingNotices(ctx.huaDb).map(item => item.id)).toEqual([unavailable]) })
       await ctx.agents.get(session)!.whenIdle()
       expect(adapter.requests).toHaveLength(0)
     })

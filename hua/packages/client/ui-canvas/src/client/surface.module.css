@@ -2100,7 +2100,7 @@ textarea.editorText {
 @media (hover: hover) {
   .surface .selectionBar[data-multi=true] button:hover { color: var(--ink); background: var(--node-fill); }
 }
-.surface .selectionBar[data-multi=true] button[data-action="attach-to-group"] {
+.surface .selectionBar[data-multi=true] button:is([data-action="attach-to-group"], [data-action="collage"]) {
   width: auto;
   padding-inline: 10px;
   font-weight: 500;

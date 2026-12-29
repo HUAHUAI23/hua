@@ -8,6 +8,7 @@ interface ThumbnailOptions { edge: number; quality: number; seconds: number }
 type Operation = 'metadata' | 'frame' | ThumbnailOptions
 const metadata = z.object({
   format: z.string(), width: z.int().positive(), height: z.int().positive(),
+  orientation: z.int().optional(),
   pageHeight: z.int().positive().optional(), delay: z.array(z.int().nonnegative()).optional(),
 })
 

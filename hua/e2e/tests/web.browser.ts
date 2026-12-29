@@ -19,6 +19,7 @@ import { approveSpend } from '../helpers/approval.ts'
 import { captureThemes, dropVideo, openFirstSession, sendMessage, sendOrdinaryMessage, useChinese } from '../helpers/creation.ts'
 import { editDocument } from '../helpers/documents.ts'
 import { annotateUpload, checkAnnotationWarning } from '../helpers/image-annotation.ts'
+import { collageUploads } from '../helpers/image-collage.ts'
 import { cropUpload } from '../helpers/image-crop.ts'
 import { uploadAndSeekVideo } from '../helpers/media.ts'
 import { connectAndGenerate, modelPluginAssistant, resumeAndRemove } from '../helpers/model-plugin.ts'
@@ -329,6 +330,16 @@ test('浏览器上传图片标注后可撤销和重做，交给助手不自动�
     await page.getByRole('list').getByRole('button', { name: '新建画布' }).click()
     await annotateUpload(page, false)
     await checkAnnotationWarning(page)
+    expect(requests).toHaveLength(0)
+  })
+})
+
+test('浏览器多图拼图支持换序、撤销和来源更新', async ({ page }) => {
+  await withWeb(page, async requests => {
+    await useChinese(page)
+    await page.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '画布', exact: true }).click()
+    await page.getByRole('list').getByRole('button', { name: '新建画布' }).click()
+    await collageUploads(page)
     expect(requests).toHaveLength(0)
   })
 })

@@ -1,8 +1,9 @@
 /** Per-connection canvas clipboard. Captures inputs without run history or graph dependencies. */
-import { canvasGroupPadding, type CanvasOp } from '@hua/canvas'
+import type { CanvasOp } from '@hua/canvas'
 import { NodeIdSchema, type CanvasNode, type NodeInit } from '@hua/contracts'
 import { newSlotItemId, type NodeId } from '@hua/ids'
-import { nodeSize, placeNode, type CanvasViewport } from './types.ts'
+import { rootBounds, union } from './bounds.ts'
+import { placeNode, type CanvasViewport } from './types.ts'
 import { invalidOperation } from './operations.ts'
 
 /**
@@ -41,43 +42,6 @@ function inputs(data: CanvasNode['data']): NodeInit {
     slot, items.filter(item => item.source.type === 'media_object').map(item => ({ ...item, id: newSlotItemId() })),
   ] as const)
   return { ...init, mediaSlots: Object.fromEntries(slots.filter(([, items]) => items.length)) }
-}
-
-function rootBounds(nodes: readonly CanvasNode[]) {
-  const children = new Map<NodeId, CanvasNode[]>()
-  const included = new Set(nodes.map(node => node.id))
-  for (const node of nodes) {
-    const parent = node.frame.parentId
-    if (!parent) continue
-    const list = children.get(parent) ?? []
-    list.push(node)
-    children.set(parent, list)
-  }
-  function measure(node: CanvasNode): CanvasViewport {
-    const members = children.get(node.id)
-    if (!members) {
-      const { w, h } = nodeSize(node.data)
-      return { ...node.frame.position, ...(node.frame.size ?? { width: w, height: h }) }
-    }
-    const bounds = union(members.map(measure))
-    const { x, top } = canvasGroupPadding
-    return {
-      x: bounds.x - x, y: bounds.y - top,
-      width: Math.max(320, bounds.width + 2 * x), height: Math.max(180, bounds.height + top + x),
-    }
-  }
-  return nodes.filter(node => !node.frame.parentId || !included.has(node.frame.parentId)).map(measure)
-}
-
-function union(bounds: CanvasViewport[]): CanvasViewport {
-  let x = Infinity, y = Infinity, right = -Infinity, bottom = -Infinity
-  for (const rect of bounds) {
-    x = Math.min(x, rect.x)
-    y = Math.min(y, rect.y)
-    right = Math.max(right, rect.x + rect.width)
-    bottom = Math.max(bottom, rect.y + rect.height)
-  }
-  return { x, y, width: right - x, height: bottom - y }
 }
 
 /**

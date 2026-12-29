@@ -10,6 +10,8 @@ import {
   executeImageEdit,
   ImageRuntime,
   runImageEdit,
+  planCollage,
+  runCollage,
   validateCropRect,
 } from '../src/index.ts'
 
@@ -136,4 +138,42 @@ describe('image crop geometry and non-destructive image editing', () => {
     expect(out.data[3]).toBe(0)
     expect(out.data[(25 * 20 + 5) * 4 + 3]).toBe(255)
   })
+})
+
+it('composites a ragged grid with escaped captions and intact corner pixels in the desktop worker', { timeout: 20_000 }, async () => {
+  const dir = await tempDir()
+  const ctx = new Context()
+  onTestFinished(() => ctx.fiber.dispose())
+  await ctx.plugin(LocalSubprocessRuntime).await()
+  const runtime = new ImageRuntime(ctx.subprocess)
+  onTestFinished(() => runtime.dispose())
+  const images = [
+    { name: 'A<&>', width: 240, height: 80 },
+    { name: 'A<&>', width: 60, height: 100 },
+    { name: 'X'.repeat(200), width: 160, height: 90 },
+  ]
+  const inputs = await Promise.all(images.map(async ({ width, height }, index) => {
+    const path = join(dir, `${index}.png`)
+    await sharp({ create: { width, height, channels: 3, background: 'red' } }).png().toFile(path)
+    return path
+  }))
+  const background = '#112233'
+  const plan = planCollage(images, { layout: 'grid', gap: 12, background, showNames: true })
+  expect(plan).toMatchObject({
+    width: 372, height: 282, tiles: [
+      { left: 0, top: 10 }, { left: 282, top: 0 }, { left: 40, top: 152 },
+    ],
+  })
+  const output = join(dir, 'grid.png')
+  await runCollage(runtime, { plan, background, inputs, output, timeoutSeconds: 10 }, AbortSignal.timeout(15_000))
+  const { data, info } = await sharp(output).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+  expect(info).toMatchObject({ width: plan.width, height: plan.height })
+  for (const tile of plan.tiles) {
+    for (const [x, y] of [[tile.left, tile.top], [tile.left + tile.width - 1, tile.top + tile.height - 1]] as const) {
+      const offset = (y * info.width + x) * 4
+      expect([...data.subarray(offset, offset + 4)]).toEqual([255, 0, 0, 255])
+    }
+  }
+  expect([...data.subarray(-4)]).toEqual([17, 34, 51, 255])
+  expect(data.subarray(100 * info.width * 4, 130 * info.width * 4).some((byte, i) => i % 4 === 0 && byte !== 17)).toBe(true)
 })

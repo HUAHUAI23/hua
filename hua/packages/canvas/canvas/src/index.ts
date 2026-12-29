@@ -23,6 +23,8 @@ import type {
 
 export type { InsertPlanResult } from '@hua/contracts'
 
+import type { CanvasCollageInput, CanvasCollageResult } from './collage.ts'
+export * from './collage.ts'
 export * from './error.ts'
 export { canvasGroupPadding, groupDisplayPositions } from './group-layout.ts'
 export { collectGroupMemberIds, collectGroupRunIds, ensureSection, findSection } from './sections.ts'
@@ -325,6 +327,14 @@ export interface CanvasService {
    * @returns the committed sequence and IDs assigned to new entities.
    */
   apply(id: CanvasId, ops: readonly CanvasOp[], origin: CanvasOrigin): ApplyResult
+  /**
+   * Preview or create a new upload node from ordered image nodes in one undo step.
+   * @param input - Active source nodes, layout and optional version guard.
+   * @param origin - Authenticated editor.
+   * @param signal - Cancels preflight or rendering before the canvas write.
+   * @returns Measured layout, configured limit or committed node.
+   */
+  collageImages?(input: CanvasCollageInput, origin: CanvasOrigin, signal?: AbortSignal): Promise<CanvasCollageResult>
   /**
    * Non-destructively crop the active image of an image generation or image upload node,
    * appending and selecting a new version (or creating an adjacent image node) in one undoable transaction.

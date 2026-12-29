@@ -72,18 +72,18 @@ it.each([
   expect(await view.findByText(expected)).toBeTruthy()
 })
 
-it.each(['en', 'zh'] as const)('opens a cropped image from its %s update card without repeating the edit', async language => {
+it.each([['en', 'crop'], ['zh', 'crop'], ['en', 'collage'], ['zh', 'collage']] as const)('opens the %s %s result without repeating the edit', async (language, field) => {
   const { actions, props, canvasId, id } = fixture(language)
   const mediaId = newMediaObjectId()
   const openMedia = vi.fn(() => true)
   const meta = {
     schema: 'hua.canvas.node-updated.v1', version: 1, canvasId, seq: 1, nodeId: id,
-    fields: ['crop'], mediaId, width: 960, height: 720, versionNumber: 2,
+    fields: [field], mediaId, width: 960, height: 720, versionNumber: 2,
   }
   const input = { ...props, actions: { ...actions, openMedia }, toolName: 'canvas_update_node', block: { meta } }
   const view = render(<Card {...input as ComponentProps<typeof Card>} />)
   const copy = language === 'en' ? en : zh
-  expect(await view.findByText(copy.crop)).toBeTruthy()
+  expect(await view.findByText(copy[field])).toBeTruthy()
   const preview = view.getByRole('button', { name: copy.openViewer })
   expect(preview.querySelector('img')?.getAttribute('src')).toBe(`/hua/media/${mediaId}?v=thumb&rev=1`)
   fireEvent.click(preview)

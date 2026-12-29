@@ -1,4 +1,7 @@
 import type {
+  CanvasCollageInput,
+  CanvasCollageResult,
+  CollageSettings,
   CanvasCropAspect,
   CanvasAnnotateImageInput,
   CanvasCropImageInput,
@@ -304,6 +307,12 @@ export interface ImageTask {
   mediaIds: MediaObjectId[]
 }
 
+/** Ordered sources and settings persisted for a collage node. */
+export interface CollageHistory extends CollageSettings {
+  nodeIds: readonly NodeId[]
+  sourceMediaIds: readonly MediaObjectId[]
+}
+
 /** Target identifier for polling an M1 image preview task. */
 export interface ImageTarget {
   canvasId: CanvasId
@@ -341,6 +350,9 @@ export interface GroupModeResult {
 }
 
 export type {
+  CanvasCollageInput,
+  CanvasCollageResult,
+  CollageSettings,
   CanvasCropAspect,
   CanvasAnnotateImageInput,
   CanvasCropImageInput,

@@ -338,8 +338,10 @@ describe('story asset tools', () => {
     const { ctx, storyAssets, scope, invoke, getMedia } = await setup()
     const original = mediaObject()
     const annotated = mediaObject()
+    const collage = vi.fn<MediaDerive['collage']>()
     ctx.provide('mediaDerive', {
-      probe: vi.fn(), derive: vi.fn(), get: vi.fn(), editImage: vi.fn(), recordImageEdit: vi.fn(), derivedFrom: vi.fn(),
+      probe: vi.fn(), derive: vi.fn(), get: vi.fn(), collage,
+      editImage: vi.fn(), recordImageEdit: vi.fn(), derivedFrom: vi.fn(),
       imageLineage(outputMediaId) {
         if (outputMediaId !== annotated.id) return undefined
         return {
@@ -388,6 +390,7 @@ describe('story asset tools', () => {
         })),
       },
     })
+    expect(collage).not.toHaveBeenCalled()
   })
 
   it.each([

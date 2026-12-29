@@ -12,6 +12,7 @@ import { generatedThumbnail, withApp } from './fixtures.ts'
 import { fillSceneAssetDialog } from './helpers/assets.ts'
 import { dropVideo, openFirstSession, sendOrdinaryMessage } from './helpers/creation.ts'
 import { annotateUpload, reopenAnnotation } from './helpers/image-annotation.ts'
+import { collageUploads } from './helpers/image-collage.ts'
 import { cropUpload } from './helpers/image-crop.ts'
 import { expectDecoded } from './helpers/media.ts'
 import { addImageNode, generateImage, generationNode, openSettings } from './helpers/product-ui.ts'
@@ -1603,6 +1604,18 @@ test('上传图片标注后可撤销，重启可继续标注，交给助手不�
     await app.restart()
     await app.reopenCanvas()
     await reopenAnnotation(app.page)
+    expect(app.requests).toHaveLength(0)
+  }, { mediaImport: true, patch: '- id: locale\n  config:\n    preference: zh\n' })
+})
+
+test('多图拼图保留来源、支持换序和重启后恢复', async () => {
+  await withApp(async app => {
+    await app.resizeWindow(1440, 900)
+    await app.openCanvas()
+    await collageUploads(app.page)
+    await app.restart()
+    await app.reopenCanvas()
+    await expect(app.page.locator('.react-flow__node-local_upload')).toHaveCount(5)
     expect(app.requests).toHaveLength(0)
   }, { mediaImport: true, patch: '- id: locale\n  config:\n    preference: zh\n' })
 })
