@@ -6,6 +6,7 @@ import { Store } from '../../../media/media-store/src/store.ts'
 import type { CanvasOp, CanvasSnapshot } from '@hua/canvas'
 import type { PeerId, RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
+import * as ids from '@hua/ids'
 import { newCanvasId, newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newProjectId, newSlotItemId } from '@hua/ids'
 import { Context } from '@deepseek-ai/cordis'
 import * as Y from 'yjs'
@@ -670,6 +671,30 @@ describe('@hua/canvas-yjs', () => {
     expect(context.canvas.undoAgentCall(id, callOrigin.callId)).toBe('undone')
     expect(context.canvas.read(id).nodes).toEqual([])
     expect(context.canvas.canUndoAgentCall(id, callOrigin.callId)).toBe('already-undone')
+  })
+
+  it('keeps creation order when canvases share a millisecond and IDs sort in reverse', () => {
+    const provider = createProvider(createDatabase(databases), providers)
+    const context = new Context()
+    contexts.push(context)
+    const service = new CanvasServiceController(context, provider)
+    const sessionId = SessionId('session-tie')
+    const [low, high] = [newCanvasId(), newCanvasId()].sort()
+    const generate = vi.spyOn(ids, 'newCanvasId').mockReturnValueOnce(high!).mockReturnValueOnce(low!)
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now())
+    onTestFinished(() => {
+      clock.mockRestore()
+      generate.mockRestore()
+    })
+    const first = provider.create({ title: 'First' })
+    const second = provider.create({ title: 'Second' })
+    expect(first.createdAt).toBe(second.createdAt)
+    for (const { id } of [second, first]) {
+      service.apply(id, [{ op: 'add_node', node: { nodeType: 'text', title: 'Note' } }], {
+        author: 'agent', sessionId, callId: id,
+      })
+    }
+    expect(provider.canvasesChangedBy(sessionId)).toEqual([high, low])
   })
 
   it('lists live canvases changed by one Session in creation order', () => {
