@@ -347,6 +347,48 @@ describe('UiWorkspaceService', () => {
     expect(b.notify).not.toHaveBeenCalled()
   })
 
+  it.each(['ready', 'failed', 'manual', 'sent'] as const)(
+    'keeps New Session pending until default directory preparation settles (%s)', async (outcome) => {
+      const pending = Promise.withResolvers<WorkspaceView>()
+      const b = bench({ workspaces: workspaceState(), sessions: sessionState(), configureWorkspaces: (workspaces) => {
+        workspaces.initializeDefault.mockReturnValueOnce(pending.promise)
+      } })
+      b.uiWorkspace.startSession()
+      b.uiWorkspace.startSession()
+      expect(b.workspaces.initializeDefault.mock.calls[0]![0]?.aborted).toBe(false)
+      expect(b.sessions.create).not.toHaveBeenCalled()
+
+      if (outcome === 'manual') {
+        b.workspaces.list.set(workspaceState([workspace('chosen')]))
+        b.uiWorkspace.startSession(wid('chosen'))
+      } else if (outcome === 'sent') {
+        b.sessions.list.set(sessionState([summary('conversation', { blank: false })]))
+        b.uiWorkspace.openSession(sid('conversation'))
+      }
+      if (outcome === 'failed') {
+        pending.reject(new Error('denied'))
+      } else {
+        const item = workspace('default')
+        b.workspaces.list.set(workspaceState([...b.workspaces.list.getSnapshot().items, item]))
+        pending.resolve(item)
+      }
+      await setImmediate()
+      expect(b.workspaces.initializeDefault).toHaveBeenCalledOnce()
+      expect(b.selectPanel).toHaveBeenCalledExactlyOnceWith(null)
+      if (outcome === 'failed') {
+        expect(b.notify).toHaveBeenCalledExactlyOnceWith({ kind: 'defaultWorkspaceFailed' })
+        expect(b.sessions.create).not.toHaveBeenCalled()
+        return
+      }
+      const target = outcome === 'manual' ? 'chosen' : 'default'
+      if (outcome === 'sent') expect(b.sessions.create).not.toHaveBeenCalled()
+      else expect(b.sessions.create).toHaveBeenCalledExactlyOnceWith({ workspaceId: wid(target) })
+      expect(b.sessions.retain.mock.calls.map(args => args[0])).toEqual([
+        sid(outcome === 'sent' ? 'conversation' : 'created-' + target),
+      ])
+    },
+  )
+
   it('leaves an ineligible empty installation without a Session or failure notice', async () => {
     const b = bench({ workspaces: workspaceState(), sessions: sessionState() })
     await setImmediate()

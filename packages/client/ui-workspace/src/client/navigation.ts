@@ -185,6 +185,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
   private mainReference: SessionReference | undefined
   private readonly recentViews: RecentSessionViews
   private restorationNavigation: AbortSignal | undefined
+  private pendingDefault?: { signal: AbortSignal; request?: Pick<StartSessionOptions, 'agentPreset'> }
 
   /**
    * @param ctx - Client root Context.
@@ -392,6 +393,11 @@ class UiWorkspaceService extends Service implements UiWorkspace {
         this.notify({ kind: 'createFailed', message: this.ctx.locale.bind('workspace')('draft.workspaceRequired') })
         return
       }
+      // Revealing the empty picker would cancel the first-use directory lookup.
+      if (this.pendingDefault && !this.pendingDefault.signal.aborted && current === undefined) {
+        this.pendingDefault.request = agentPreset === undefined ? {} : { agentPreset }
+        return
+      }
       this.clearMain()
       return
     }
@@ -542,9 +548,16 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     }
     let target = workspace?.workspaceId ?? recentWorkspace(workspaces.items, sessions.byId)
     if (target === undefined && workspaces.items.length === 0 && sessions.ids.length === 0) {
+      this.pendingDefault = { signal: navigation }
       const prepared = await this.initializeDefaultWorkspace(navigation)
-      if (navigation.aborted) return
+      const { request } = this.pendingDefault
+      delete this.pendingDefault
+      if (navigation.aborted || this.mainReference !== undefined) return
       target = prepared?.workspaceId
+      if (request !== undefined) {
+        this.startSession(target, request)
+        return
+      }
     }
     if (sessionId === undefined && target !== undefined) sessionId = await this.connectWorkspace(target)
     if (sessionId !== undefined && !navigation.aborted) {
