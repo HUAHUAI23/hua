@@ -16,11 +16,11 @@
 | `canvas_read` | `read` | —（`canvas.read`） | 没有操作画布时返回空节点和连线，省略画布 ID。分页读取当前画布节点与关联连线摘要，或按 `nodeIds` + `depth: "full"` 读取完整节点字段与关联连线。 |
 | `canvas_add_nodes` | `draft` | `add_node` | 批量新建 `text`、`image_generation`、`video_generation`、`local_upload`、`document_ref` 节点，可选指定初始 `frame`。 |
 | `canvas_update_node` | `draft` | `update_node`（跨槽位移动上游连线时同事务组合 `disconnect` + `connect`） | 修改单个已有节点的可编辑内容字段（标题、正文、提示词、模型、参数、媒体输入槽位、本地媒体或文档引用）。 |
-| `canvas_move_nodes` | `draft` | `move`（移动分组时含全部后代；清空普通组最后成员并 `detach` 时同事务 `ungroup`） | 批量修改任意类型节点的位置 `position`、非分组节点的尺寸 `size`，或将分组内节点移出分组（`detach: true`）。 |
+| `canvas_move_nodes` | `draft` | `move`（移动分组时含全部后代；移出最后一个成员时保留空组） | 批量修改任意类型节点的位置 `position`、空组或非分组节点的尺寸 `size`，或将分组内节点移出分组（`detach: true`）。 |
 | `canvas_remove_nodes` | `draft` | `remove_node` | 批量删除普通节点及其关联连线（解组已独立拆分为 `canvas_ungroup`）。 |
 | `canvas_connect` | `draft` | `connect` | 批量建立节点连线（`media` 素材槽位、`continuation` 视频尾帧续接、`reference` 文本/文档引用），返回新建 `edgeId`。 |
 | `canvas_disconnect` | `draft` | `disconnect` | 按 `edgeIds` 批量断开已有连线，并同步清理目标节点的槽位引用条目。 |
-| `canvas_group` | `draft` | `group` | 将同一父级下的多个节点编为流程组（`flow_group`，默认）或普通组（`node_group`），支持自定义组标题。两种组都能将 `groupId` 直接传给 `flow_run`，普通组包含嵌套的图片和视频生成节点。 |
+| `canvas_group` | `draft` | `group`、`attach_to_group` | 传空列表和 `position` 创建空组，传 `groupId` 加入已有组。将同一父级下的多个节点编为流程组（`flow_group`，默认）或普通组（`node_group`），支持自定义组标题。两种组都能将 `groupId` 直接传给 `flow_run`，普通组包含嵌套的图片和视频生成节点。 |
 | `canvas_ungroup` | `draft` | `ungroup` | 批量解散流程组或普通节点组，保留全部成员节点与连线。 |
 | `canvas_select_output` | `draft` | `update_node`（`selectedOutput`） | 批量为生图或生视频节点选用指定的历史成功版本 `{ taskId, index }`，或传 `null` 恢复跟随最新成功版本。 |
 
@@ -50,7 +50,7 @@ Host 同时提供 `workspaceController`、`workspaceRegistry` 和 `sessionContro
 | 断开节点连线 | `canvas_disconnect` | 按 `edgeIds` 批量断开并移除绑定的媒体槽位条目。 |
 | 切换已有素材用途（如首帧 ↔ 尾帧 ↔ 参考图）或管理直接挂载的 `media_object` 槽位 | `canvas_disconnect` + `canvas_connect`，或 `canvas_update_node`（`mediaSlots`） | 既可先断开旧边再按新 `targetSlot` 连接，也可直接在 `canvas_update_node` 中提交目标 `mediaSlots`（工具在同一 `apply` 事务内自动对齐上游连线与槽位双射不变量；保留已连线素材时可省略条目 `id`）。 |
 | 替换本地上传节点的媒体对象或修改文档引用目标 | `canvas_update_node` | 通过 `local_upload.media` 或 `document_ref.documentId` 更新（需 `mediaStore` 已入库的 `mediaObjectId` 或已有 `documentId`）。 |
-| 拖动任意节点位置、拉伸调整节点大小、移出分组 | `canvas_move_nodes` | 支持全部节点类型的批量位移与 `detach: true` 移出分组。移动分组时，全部后代在同一次事务内平移相同距离；`moves` 中另行指定位置的后代按指定值放置，其成员跟随它。分组坐标以 `canvas_read` full 返回的显示位置为准。改尺寸只适用于非分组节点（传 `size: null` 恢复默认尺寸）；分组大小由成员决定，传 `size` 会被拒绝。 |
+| 拖动任意节点位置、拉伸调整节点大小、移出分组 | `canvas_move_nodes` | 支持全部节点类型的批量位移与 `detach: true` 移出分组。移动分组时，全部后代在同一次事务内平移相同距离；`moves` 中另行指定位置的后代按指定值放置，其成员跟随它。分组坐标以 `canvas_read` full 返回的显示位置为准。改尺寸适用于空组和非分组节点（传 `size: null` 恢复默认尺寸）；非空分组大小由成员决定，传 `size` 会被拒绝。 |
 | 将选中节点编为流程组或普通组、修改组标题 | `canvas_group`、`canvas_update_node` | `canvas_group` 创建 `flow_group` / `node_group`；组标题可通过 `canvas_group(title)` 或 `canvas_update_node` 修改。 |
 | 解散流程组或普通节点组（保留组内节点） | `canvas_ungroup` | 从 `canvas_remove_nodes` 独立拆出。 |
 | 切换分组模式（流程组 ↔ 普通节点组） | `canvas_ungroup` + `canvas_group` | 与界面 `changeGroupMode` 底层一致：解组后按目标 `kind` 重新编组。 |

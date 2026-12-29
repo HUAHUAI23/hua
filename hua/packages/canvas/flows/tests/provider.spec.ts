@@ -377,6 +377,18 @@ it('runs A before B and uses the committed output when B starts', async () => {
   expect(ctx.flows.status(run.id).status).toBe('succeeded')
 })
 
+it('keeps group membership fixed during a run and allows changes after settlement', async () => {
+  const { ctx, canvasId, groupId, id, runGroup, succeed } = await setupGroup(['A'], [])
+  const { created } = ctx.canvas.apply(canvasId, [{ op: 'add_node', tempId: 'text', node: { nodeType: 'text', title: 'Text' } }], origin)
+  const attach = () => ctx.canvas.apply(canvasId, [{ op: 'attach_to_group', groupId, nodeIds: [created.text!] }], origin)
+  runGroup()
+  expect(attach).toThrow(/current run/)
+  expect(() => ctx.canvas.apply(canvasId, [{ op: 'move', detach: true, frames: { [id('A')]: { position: { x: 0, y: 0 } } } }], origin)).toThrow(/current run/)
+  succeed('A')
+  attach()
+  expect(ctx.canvas.read(canvasId).nodes.find(node => node.id === created.text)?.frame.parentId).toBe(groupId)
+})
+
 it.each(['succeeded', 'failed'])('runs only selected members and gates both consumers on A (%s)', async outcome => {
   const { ctx, canvasId, create, groupId, id, task, settle, succeed, submitted } = await setupGroup(
     ['A', 'B', 'C', 'D'], [['A', 'B'], ['A', 'C'], ['A', 'D']],

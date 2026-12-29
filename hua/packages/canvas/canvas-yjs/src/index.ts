@@ -676,7 +676,10 @@ export class CanvasServiceController extends Service implements CanvasService {
 
   /** Stages the whole batch against one snapshot before committing its validated projection. */
   apply(id: CanvasId, ops: readonly CanvasOp[], origin: CanvasOrigin): ApplyResult {
-    const { writes, created } = stageOperations(this.provider.read(id), ops, origin)
+    const { writes, membership, created } = stageOperations(this.provider.read(id), ops, origin)
+    if (membership.size && this.ctx.bail('hua/canvas/membership-busy', id, membership)) {
+      throw invalidOperation('Wait for the current run before changing group membership')
+    }
     return { seq: this.provider.transact(id, origin, writes), created }
   }
 

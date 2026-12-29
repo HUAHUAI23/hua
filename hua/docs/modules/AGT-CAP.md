@@ -235,11 +235,11 @@
 | `canvas_read` | 画布 | 是 | `read_canvas` | 画布摘要或详情，深度是同一读取的投影 |
 | `canvas_add_nodes` | 画布 | 是 | `create_nodes` | 同一事务批量建节点，返回节点 ID |
 | `canvas_update_node` | 画布 | 是 | `update_node` | 内容变更字段，按节点类型校验 |
-| `canvas_move_nodes` | 画布 | 否 | `move_nodes`、`resize_nodes`、`detach_nodes` | 位移、改尺寸和移出组可独立请求，各返回节点 ID |
+| `canvas_move_nodes` | 画布 | 否 | `move_nodes`、`resize_nodes`、`detach_nodes` | 位移、改尺寸（含空组）和移出组可独立请求，移出最后一个成员保留空组 |
 | `canvas_remove_nodes` | 画布 | 是 | `delete_nodes` | 删除的节点 ID |
 | `canvas_connect` | 画布 | 是 | `connect_nodes` | 新边 ID |
 | `canvas_disconnect` | 画布 | 是 | `disconnect_nodes` | 断开的边 ID |
-| `canvas_group` | 画布 | 是 | `group_nodes` | 同级成员组成的新组 ID |
+| `canvas_group` | 画布 | 是 | `group_nodes` | 创建同级分组或空组，也可传 groupId 加入已有分组并保留原 ID |
 | `canvas_ungroup` | 画布 | 是 | `ungroup_nodes` | 已解散组 ID |
 | `canvas_select_output` | 画布 | 是 | `select_output` | 选版后的节点 ID，含恢复跟随最新 |
 | `undo_edit` | 画布 | 是 | `undo_edit` | 撤销本会话的画布编辑或原文拆分，返回调用 ID 和新序号或批次 ID |

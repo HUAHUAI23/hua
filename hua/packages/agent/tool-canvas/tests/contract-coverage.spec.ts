@@ -50,6 +50,7 @@ const EXPECTED_OPEN_CANVAS_OPS: Readonly<Record<OpenCanvasOp, true>> = {
   connect: true,
   disconnect: true,
   group: true,
+  attach_to_group: true,
   ungroup: true,
   move: true,
 }
@@ -325,6 +326,8 @@ describe('contract derivation & full operation/field coverage gate', () => {
     if (flowGrouped.isError) throw new Error(flowGrouped.error.message)
     const flowGroupId = (flowGrouped.value as { groupId: string }).groupId
 
+    expect((await call('canvas_move_nodes', { moves: [{ nodeId: txtId }], detach: true })).isError).toBe(false)
+    expect((await call('canvas_group', { groupId: flowGroupId, nodeIds: [txtId] })).isError).toBe(false)
     expect((await call('canvas_update_node', {
       nodeId: flowGroupId,
       patch: { nodeType: 'flow_group', title: '已命名流程组' },

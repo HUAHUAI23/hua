@@ -57,7 +57,7 @@ const moveItemSpec: DerivedObjectSchemaSpec = {
       ? {
         size: {
           oneOf: [frameFieldsSpec.properties.size, { type: 'null' }],
-          description: '新正数尺寸 { width, height }；省略保留原尺寸，传 null 恢复默认尺寸。分组大小由成员决定，不可传。',
+          description: '新正数尺寸 { width, height }；省略保留原尺寸，传 null 恢复默认尺寸。空组可改尺寸，有成员的分组由成员决定大小。',
         },
       }
       : {}),
@@ -147,7 +147,7 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
           const byId = new Map(snapshot.nodes.map(node => [node.id, node]))
           const groupPositions = groupDisplayPositions(snapshot.nodes)
           const frames: Record<string, NodeFrame> = {}
-          const detachingParents = new Map<NodeId, Set<NodeId>>()
+          const populated = new Set(snapshot.nodes.map(node => node.frame.parentId))
 
           const targets = new Map(ids.map((nodeId, index) => {
             const position = NodeFrameSchema.shape.position.safeParse(args.moves[index]?.position)
@@ -181,7 +181,7 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
             if (entry.position === undefined && entry.size === undefined && !detach) {
               throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', `节点 ${nodeId} 请至少提供 position、size 或 detach: true。`)
             }
-            if (entry.size !== undefined && groupPositions.has(nodeId)) {
+            if (entry.size !== undefined && populated.has(nodeId)) {
               throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', `节点 ${nodeId} 是分组，大小由组内节点的位置和尺寸决定，不能传 size。请调整组内节点，或只传 position 移动整组。`)
             }
             const nextSize = entry.size === null
@@ -199,9 +199,6 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
               if (!current.frame.parentId) {
                 throw new CanvasToolError('HUA_CANVAS_OP_INVALID', `节点 ${nodeId} 不在任何分组内，不能设置 detach: true。`)
               }
-              const bucket = detachingParents.get(current.frame.parentId) ?? new Set<NodeId>()
-              bucket.add(nodeId)
-              detachingParents.set(current.frame.parentId, bucket)
             }
             frames[nodeId] = parsedFrame.data
           }
@@ -216,29 +213,9 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
 
           if (!detach) return [{ op: 'move', frames: { ...followers, ...frames } }]
 
-          const dissolvedGroups = new Set<NodeId>()
-          for (const [parentId, movingMembers] of detachingParents) {
-            const hasRemainingSibling = snapshot.nodes.some(
-              candidate => candidate.frame.parentId === parentId && !movingMembers.has(candidate.id),
-            )
-            if (!hasRemainingSibling) dissolvedGroups.add(parentId)
-          }
-
-          const detachFrames: Record<string, NodeFrame> = {}
-          const postUngroupFrames: Record<string, NodeFrame> = {}
-          for (const nodeId of ids) {
-            const frame = frames[nodeId]
-            if (!frame) continue
-            const parentId = byId.get(nodeId)?.frame.parentId
-            if (parentId && dissolvedGroups.has(parentId)) postUngroupFrames[nodeId] = frame
-            else detachFrames[nodeId] = frame
-          }
-
           const ops: CanvasOp[] = []
           if (Object.keys(followers).length > 0) ops.push({ op: 'move', frames: followers })
-          if (Object.keys(detachFrames).length > 0) ops.push({ op: 'move', detach: true, frames: detachFrames })
-          for (const groupId of dissolvedGroups) ops.push({ op: 'ungroup', groupId })
-          if (Object.keys(postUngroupFrames).length > 0) ops.push({ op: 'move', frames: postUngroupFrames })
+          ops.push({ op: 'move', detach: true, frames })
           return ops
         })
         return Promise.resolve({ canvasId: result.canvasId, seq: result.seq, nodeIds: ids })
@@ -400,10 +377,12 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
 
     defineHuaTool({
       name: 'canvas_group',
-      description: '按用户要求将当前画布同一父级下的多个节点编为一组，返回 groupId，编组不运行、不收费。流程组（默认 flow_group）和普通组（node_group）均可将 groupId 直接传给 flow_run。普通组也会运行嵌套的图片和视频生成节点，无需解组。',
+      description: '将同级节点编组，传 groupId 加入已有组，或传空列表和 position 创建空组，返回组 ID，不运行、不收费。流程组（默认 flow_group）和普通组（node_group）均可将 groupId 直接传给 flow_run。普通组也会运行嵌套的图片和视频生成节点，无需解组。',
       hua: canvasToolMetadata.canvas_group,
       parameters: {
-        nodeIds: nodeIdsParam,
+        nodeIds: { ...nodeIdsParam, description: '同级节点 ID，创建空组时传 []。' },
+        groupId: { type: 'string', description: '加入已有组并保留其 ID，不能同时传 kind、title 或 position。' },
+        position: { ...deriveValueSpecFromZod(NodeFrameSchema.shape.position), description: '新建空组的左上角坐标。' },
         kind: { type: 'string', enum: ['flow_group', 'node_group'], description: '默认 flow_group。' },
         title: { type: 'string', description: '可选组标题（1–200 字符）。' },
       },
@@ -412,10 +391,23 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
         render: (_, value) => huaToolText(`已编组，groupId 为 ${value.groupId}（seq: ${value.seq}）。`),
       },
       execute(args, exec) {
-        if (Object.keys(args).some(key => key !== 'nodeIds' && key !== 'kind' && key !== 'title')) {
-          throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', '仅可提供 nodeIds、可选 kind 与可选 title。')
+        if (Object.keys(args).some(key => !['nodeIds', 'kind', 'title', 'groupId', 'position'].includes(key))) {
+          throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', '仅可提供 nodeIds、kind、title、groupId 或 position。')
         }
-        const nodeIds = parseUniqueNodeIds(args.nodeIds)
+        if (args.groupId !== undefined) {
+          const parsed = NodeIdSchema.safeParse(args.groupId)
+          if (!parsed.success || args.kind !== undefined || args.title !== undefined || args.position !== undefined) {
+            throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', '加入已有组时只传 groupId 和 nodeIds。')
+          }
+          const groupId = parsed.data
+          const result = write(exec, [{ op: 'attach_to_group', groupId, nodeIds: parseUniqueNodeIds(args.nodeIds) }])
+          return Promise.resolve({ canvasId: result.canvasId, seq: result.seq, groupId })
+        }
+        const position = NodeFrameSchema.shape.position.optional().safeParse(args.position)
+        if (!position.success || (position.data && args.nodeIds.length)) {
+          throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', '只有新建空组时可传 position，请提供 x 和 y。')
+        }
+        const nodeIds = position.data ? [] : parseUniqueNodeIds(args.nodeIds)
         let title: string | undefined
         if (args.title !== undefined) {
           const parsedTitle = NodeTitleSchema.safeParse(args.title)
@@ -429,6 +421,7 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
           nodeIds,
           kind: args.kind ?? 'flow_group',
           tempId: 'group',
+          ...(position.data && { emptyPosition: position.data }),
           ...(title !== undefined ? { title } : {}),
         }])
         const directId = result.created.group

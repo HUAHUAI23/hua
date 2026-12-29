@@ -89,8 +89,9 @@ export type CanvasOp =
     readonly kind: 'flow_group' | 'node_group'
     /** Members created earlier in the same batch by `add_node` or `group` with these `tempId` values. */
     readonly memberTempIds?: readonly string[]
-    /** Position for a pasted empty visual group, which has no member to anchor it. */
+    /** Required anchor when creating a group without members. */
     readonly emptyPosition?: NodeFrame['position']
+    readonly emptySize?: NodeFrame['size']
     /** Allows a new flow group to be included in a visual group in this batch. */
     readonly tempId?: string
     readonly title?: string
@@ -102,6 +103,13 @@ export type CanvasOp =
     readonly nodeIds: readonly NodeId[]
     readonly memberTempIds?: readonly string[]
   } & ({ readonly sectionId: NodeId } | { readonly sectionTempId: string }))
+  | {
+    readonly op: 'attach_to_group'
+    readonly groupId: NodeId
+    readonly nodeIds: readonly NodeId[]
+    /** Absolute drop position for a single member. Its descendants move with it. */
+    readonly position?: NodeFrame['position']
+  }
   | { readonly op: 'ungroup'; readonly groupId: NodeId }
   | { readonly op: 'move'; readonly detach?: boolean; readonly frames: Readonly<Record<string, NodeFrame>> }
   | { readonly op: 'replace_text_range'; readonly range: ReplaceTextRange }
@@ -303,6 +311,15 @@ export interface CanvasService {
 export type PlanCanvasService = Required<Pick<CanvasService, 'insertPlan' | 'read' | 'fingerprint'>>
 
 declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Checks whether changing group membership would affect a running workflow.
+     * @mode bail
+     * @param canvasId - Canvas being edited.
+     * @param nodeIds - Groups and members affected by the edit.
+     */
+    'hua/canvas/membership-busy'(canvasId: CanvasId, nodeIds: ReadonlySet<NodeId>): true | undefined
+  }
   interface Context {
     /** Host-authoritative canvas data and operations. */
     canvas: CanvasService

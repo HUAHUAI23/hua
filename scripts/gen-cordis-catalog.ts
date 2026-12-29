@@ -1266,6 +1266,7 @@ export const FOUNDATION_TYPE_NAMES: ReadonlySet<string> = new Set([
 /** Project types deliberately documented outside the subsystems catalog. */
 export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   Availability: 'hua/packages/media/media-store/README.md',
+  CanvasId: 'hua/packages/foundation/ids/README.md',
   CanvasScopeMove: 'hua/packages/content/story-assets/README.md',
   ChainAppliedEvent: 'hua/packages/content/chains/README.md',
   ChainProgressEvent: 'hua/packages/content/chains/README.md',
@@ -1284,6 +1285,7 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   LocalTaskRecovered: 'hua/packages/generation/gen-tasks/README.md',
   LocalTaskSettled: 'hua/packages/generation/gen-tasks/README.md',
   LocalTaskUpdated: 'hua/packages/generation/gen-tasks/README.md',
+  NodeId: 'hua/packages/foundation/ids/README.md',
   MediaObject: 'hua/packages/media/media-store/README.md',
   MediaObjectId: 'hua/packages/foundation/ids/README.md',
   PlaybookChanged: 'hua/packages/content/playbooks/README.md',

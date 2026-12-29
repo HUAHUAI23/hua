@@ -1,5 +1,5 @@
 /** Host operation staging. Only the final projection reaches the Yjs writer. */
-import { CanvasError, collectGroupMemberIds, findSection, type CanvasOp, type CanvasOrigin, type CanvasSnapshot } from '@hua/canvas'
+import { CanvasError, collectGroupMemberIds, findSection, groupDisplayPositions, type CanvasOp, type CanvasOrigin, type CanvasSnapshot } from '@hua/canvas'
 import {
   CanvasSectionSchema, EdgeInitSchema, NodeFrameSchema, NodeIdSchema, NodeInitSchema, NodePatchSchema, NodeTitleSchema,
   type CanvasEdge, type CanvasNode, type NodeData, type NodeFrame, type NodeInit, type NodePatch,
@@ -99,6 +99,7 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
   const nodes = new Map(snapshot.nodes.map(node => [node.id, node]))
   const edges = new Map(snapshot.edges.map(edge => [edge.id, edge]))
   const created = new Map<string, NodeId>()
+  const membership = new Set<NodeId>()
   const changed = new Set<NodeId>()
   const writes: CanvasWrite[] = []
 
@@ -177,6 +178,8 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
           if (frame.data.parentId && frame.data.parentId !== parentId) throw invalidOperation('Move cannot change groups')
           if (op.detach) {
             if (!parentId || frame.data.parentId) throw invalidOperation('Detach requires a grouped node and an absolute frame')
+            membership.add(parentId)
+            for (const member of collectGroupMemberIds([...nodes.values()], node.id)) membership.add(member)
             const outer = nodes.get(parentId)?.frame.parentId
             node.frame = outer ? { ...frame.data, parentId: outer } : frame.data
           } else node.frame = parentId ? { ...frame.data, parentId } : frame.data
@@ -265,11 +268,13 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
         }
         const members = memberIds.map(edit)
         const first = members[0]
-        if (!first && op.op === 'group' && op.kind === 'node_group' && op.emptyPosition) {
+        if (!first && op.op === 'group' && op.emptyPosition) {
           const id = newNodeId()
           register(op.tempId, id)
-          nodes.set(id, { id, createdBy: origin.author, data: { nodeType: 'node_group', title: NodeTitleSchema.parse(op.title) },
-            frame: NodeFrameSchema.parse({ position: op.emptyPosition }) })
+          const frame = NodeFrameSchema.safeParse({ position: op.emptyPosition, size: op.emptySize })
+          if (!frame.success) throw invalidOperation('Invalid empty group frame')
+          const title = NodeTitleSchema.parse(op.title ?? (op.kind === 'flow_group' ? '流程组' : '节点组'))
+          nodes.set(id, { id, createdBy: origin.author, data: { nodeType: op.kind, title }, frame: frame.data })
           changed.add(id)
           break
         }
@@ -306,6 +311,42 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
         changed.add(id)
         break
       }
+      case 'attach_to_group': {
+        const group = nodes.get(op.groupId)
+        if (!group || (group.data.nodeType !== 'flow_group' && group.data.nodeType !== 'node_group')) {
+          throw invalidOperation('Select a target group')
+        }
+        if (!op.nodeIds.length || new Set(op.nodeIds).size !== op.nodeIds.length) throw invalidOperation('Select distinct members')
+        const current = [...nodes.values()]
+        const affected = new Set([...op.nodeIds, group.id])
+        for (const node of current) {
+          let ancestor: CanvasNode | undefined = node
+          // At most two visual groups and one flow group can contain a leaf.
+          for (let depth = 0; ancestor && depth <= 3; depth++) {
+            if (affected.has(ancestor.id)) {
+              membership.add(node.id)
+              break
+            }
+            ancestor = ancestor.frame.parentId && nodes.get(ancestor.frame.parentId)
+          }
+        }
+        if (group.frame.parentId) membership.add(group.frame.parentId)
+        for (const id of op.nodeIds) {
+          const node = edit(id)
+          if (id === group.id || node.frame.parentId !== group.frame.parentId) throw invalidOperation('Select siblings of the group')
+          if (op.position !== undefined) {
+            const position = NodeFrameSchema.shape.position.safeParse(op.position)
+            if (!position.success || op.nodeIds.length !== 1) throw invalidOperation('Invalid group drop position')
+            const start = groupDisplayPositions(current).get(id) ?? node.frame.position
+            for (const member of collectGroupMemberIds(current, id)) {
+              const { frame } = edit(member)
+              frame.position = { x: frame.position.x + position.data.x - start.x, y: frame.position.y + position.data.y - start.y }
+            }
+          }
+          node.frame.parentId = group.id
+        }
+        break
+      }
       case 'ungroup': {
         const group = edit(op.groupId)
         if (group.data.nodeType !== 'node_group' && group.data.nodeType !== 'flow_group') {
@@ -326,5 +367,5 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
   }
 
   for (const id of changed) writes.push({ kind: 'write_node', node: edit(id) })
-  return { writes, created: Object.fromEntries(created) }
+  return { writes, membership, created: Object.fromEntries(created) }
 }

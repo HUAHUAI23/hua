@@ -70,7 +70,7 @@ Client 应用快照后以 `afterSeq = seq` 开流。Host 在房间中原子登�
 
 `local_upload` 节点按画布 ID 和节点 ID 持有原件的持久引用（`canvas_node`，角色 `source`）。新增、替换、移除、撤销和重做时，Host 在画布更新事务内同步引用。最后一个引用释放后，原件才进入 MED 的回收等待期。撤销删除可恢复仍在回收站保留期内的原件。
 
-M1 支持 `image_generation`、`text`、`local_upload` 节点及 add/update/remove/connect/disconnect/move/replaceTextRange ops。分组、接续和 PlanGraph 在后续阶段实现。
+M1 支持 `image_generation`、`text`、`local_upload` 节点及 add/update/remove/connect/disconnect/move/replaceTextRange ops。分组支持用 `emptyPosition` 创建空组，空组使用自身位置与尺寸，有成员时按包围盒显示。移出或删除最后一个成员保留分组，显式解组才移除容器。`attach_to_group` 将同级节点加入已有分组，可为单个节点指定画布落点。Host 核验运行状态和嵌套关系，移动与入组按同一个 origin 一次撤销。
 
 `replaceTextRange` 携带节点、字段、确认镜像的 `baseSeq`、UTF-16 半开区间 `[from, to)` 与插入文本。Host 按 seq 使用字段增量将区间映射到当前 `Y.Text`，再原位删除和插入。区间之前的编辑平移坐标，区间之后的编辑保留原坐标。与待替换区间相交的编辑、在同一点竞争的插入、字段被删除或替换、缺少用于映射的历史，均返回 `HUA_CANVAS_TEXT_CONFLICT`。初始和映射后的区间均须有效且不得切开代理对。字段增量按实际已提交事务记录，包含撤销和重做。历史保留量由 Host Config 配置。
 
