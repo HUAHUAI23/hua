@@ -223,9 +223,10 @@ export interface GenTasks {
   /**
    * 读取会话的生成记录。关闭启动恢复的 Host 只接管这些会话在启动时遗留的自备密钥任务，每次尝试至多接管一次。
    * @param sessions - 本次要查看或继续的会话，包括关联的子会话。
+   * @param mode - observe 只查看，recover 在有凭据时接管未完成的自备密钥任务。
    * @returns 按创建顺序排列的任务快照，重试以本次发起人为准。
    */
-  resumeSessions(sessions: readonly SessionId[]): readonly GenTask[]
+  resumeSessions(sessions: readonly SessionId[], mode: 'observe' | 'recover'): readonly GenTask[]
   retry(id: GenTaskId, options?: RetryOptions): GenTask
   /**
    * Prevent new submissions without interrupting receipt reconciliation.
@@ -384,16 +385,16 @@ export class GenTasksService implements GenTasks {
     })
   }
 
-  resumeSessions(sessions: readonly SessionId[]): readonly GenTask[] {
+  resumeSessions(sessions: readonly SessionId[], mode: 'observe' | 'recover'): readonly GenTask[] {
     if (this.#disposed) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
     const entries = this.dependencies.database.transaction(db => db.all(
       `SELECT id,submission_token FROM gen_tasks
        WHERE json_extract(coalesce(retry_approval_json,origin_json),'$.initiator.sessionId') IN (SELECT value FROM json_each(?))
        ORDER BY created_at,rowid`, [JSON.stringify(sessions)],
     ).map(row => {
-      const task = readTask(db, text(row.id), this.#active, this.dependencies, this.#displayRevision, this.#offline)
+      const task = readTask(db, text(row.id), this.#active, this.dependencies, this.#displayRevision, this.#offline, this.#modelDisplay)
       if (!task) throw new GenTaskError('HUA_TASK_NOT_FOUND')
-      const resume = task.source === 'byok' && this.#deferred.get(task.id) === task.statusVersion
+      const resume = mode === 'recover' && task.source === 'byok' && this.#deferred.get(task.id) === task.statusVersion
       if (resume) inputRefs(this.dependencies.mediaStore, db, task.id, task.draft, 'ref')
       return { task, resume, token: row.submission_token }
     }))

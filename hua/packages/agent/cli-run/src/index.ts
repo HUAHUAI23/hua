@@ -1,5 +1,6 @@
 /** 让一次性任务按 hua 的方式运行：归入工作区，确认生成，等生成任务结束，列出画布和文件。 */
-import { resolve } from 'node:path'
+import { existsSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
@@ -23,7 +24,7 @@ import type { HuaRunOptions } from './command.ts'
 import { recall, remember, runHome } from './history.ts'
 import { exportResults, progress } from './output.ts'
 import { createConfirm, internals, type Confirm } from './confirm.ts'
-import { HuaRunCredentialsError } from './credentials.ts'
+import { HuaRunCredentialsError, UnavailableCredentials } from './credentials.ts'
 import { RunFiles } from './files.ts'
 import type {} from './startup.ts'
 
@@ -89,6 +90,7 @@ function delay(ms: number): Promise<void> {
 export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
   const options = ctx.huaRun
   const run = observeRun(ctx, config, options, {
+    desktop: false,
     stdout: text => { process.stdout.write(text) },
     stderr: text => { internals.stderr.write(text) },
     interactive: () => internals.interactive(),
@@ -113,7 +115,10 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
   })
 }
 
-interface RunIo {
+/** 仅在本次命令有效的输出和授权。 */
+export interface RunIo {
+  readonly desktop: boolean
+  readonly signal?: AbortSignal
   stdout(text: string): void
   stderr(text: string): void
   interactive(): boolean
@@ -143,6 +148,7 @@ export function observeRun(ctx: Context, config: ReturnType<typeof Config>, opti
   const waiting = new Set<() => void>()
   let knownCanvases: ReadonlySet<CanvasId> = new Set()
   let owner: Agent | undefined
+  let released = false
   let unconfirmed: string | undefined
   let history = Promise.resolve()
 
@@ -172,6 +178,14 @@ export function observeRun(ctx: Context, config: ReturnType<typeof Config>, opti
     waiting.clear()
   }
 
+  if (io.signal) {
+    const signal = io.signal
+    ctx.effect(() => {
+      signal.addEventListener('abort', wake)
+      return () => { signal.removeEventListener('abort', wake) }
+    })
+  }
+
   function recordTask(task: GenTask): void {
     const { canvasId, nodeId } = task.origin
     const initiator = task.retryInitiator ?? task.origin.initiator
@@ -181,7 +195,7 @@ export function observeRun(ctx: Context, config: ReturnType<typeof Config>, opti
       if (json) io.stdout(line)
       else io.stderr(line)
     }
-    const missingKey = task.source === 'byok' && task.errorCode === 'HUA_GEN_CONNECTION_MISSING'
+    const missingKey = !io.desktop && task.source === 'byok' && task.errorCode === 'HUA_GEN_CONNECTION_MISSING'
     const settled = isSettledGenTaskStatus(task.status)
     if (settled) downloads.delete(task.id)
     // 同一个任务也能被再次入队，按本次尝试更新同节点的先后顺序。
@@ -266,7 +280,8 @@ export function observeRun(ctx: Context, config: ReturnType<typeof Config>, opti
   })
 
   ctx.on('approval/request', async (request, next): Promise<ApprovalOutcome> => {
-    if (!owner || !ownsSession(request.agent.id)) return next()
+    if (!owner || released || !ownsSession(request.agent.id)) return next()
+    if (io.signal?.aborted) return 'cancelled'
     const spend = request.callId === undefined ? undefined : spends.get(request.callId)
     if (spend?.budgetDecision === 'deny_budget') {
       note(request.reason ?? '本次生成超出会话预算，没有提交。')
@@ -274,7 +289,7 @@ export function observeRun(ctx: Context, config: ReturnType<typeof Config>, opti
     }
     const { agent, toolName, signal } = request
     if (ctx.huaTools.get(toolName, agent)?.sideEffect !== 'spend') {
-      if (!io.interactive()) return next()
+      if (!io.interactive()) return io.desktop ? 'unavailable' : next()
       return confirm(['助手请求权限', `  操作：${toolName}`, ...request.reason ? [`  原因：${request.reason}`] : []], '是否允许？', signal)
     }
     if (allowSpend) return 'allowed-once'
@@ -288,7 +303,7 @@ export function observeRun(ctx: Context, config: ReturnType<typeof Config>, opti
     // 留给助手继续只会反复请求同一次确认。
     queueMicrotask(() => { owner?.cancel({ kind: 'user' }) })
     return 'unavailable'
-  })
+  }, { prepend: true })
 
   async function prepare(agent: Agent): Promise<void> {
     const { provider } = ctx.agentDefaultModel.currentSelection()
@@ -301,14 +316,15 @@ export function observeRun(ctx: Context, config: ReturnType<typeof Config>, opti
     if (cwd === undefined) throw new Error('会话没有记录工作区目录')
     const workspace = await ctx.workspaceRegistry.create(cwd)
     await workspace.attachSession(agent.session.id)
-    knownCanvases = new Set(ctx.canvas.list().map(canvas => canvas.id))
+    if (!io.desktop) knownCanvases = new Set(ctx.canvas.list().map(canvas => canvas.id))
     await remember(home, cwd, [...sessions], true)
   }
 
   async function settle(agent: Agent): Promise<true | undefined> {
-    if (unconfirmed !== undefined) return undefined
+    if (unconfirmed !== undefined || released) return undefined
     // 子任务结束后不再有对应的 Job，但它提交的生成仍在进行。
     if (scanJobs() || [...tasks.values()].some(task => !task.settled)) {
+      io.signal?.throwIfAborted()
       await new Promise<void>(resume => { waiting.add(resume) })
       return true
     }
@@ -331,7 +347,7 @@ export function observeRun(ctx: Context, config: ReturnType<typeof Config>, opti
     if (owner) scanJobs()
     await history
     const ids = new Set<CanvasId>()
-    if (owner) for (const canvas of ctx.canvas.list()) if (!knownCanvases.has(canvas.id)) ids.add(canvas.id)
+    if (owner && !io.desktop) for (const canvas of ctx.canvas.list()) if (!knownCanvases.has(canvas.id)) ids.add(canvas.id)
     for (const task of tasks.values()) if (task.canvasId) ids.add(task.canvasId)
     for (const id of sessions) for (const canvas of ctx.canvas.canvasesChangedBy?.(id) ?? []) ids.add(canvas)
     const canvases = ctx.canvas.list().filter(canvas => ids.has(canvas.id))
@@ -370,14 +386,19 @@ export function observeRun(ctx: Context, config: ReturnType<typeof Config>, opti
     if (!sessionId) throw new HarnessError('缺少命令行会话。', 'HUA_RUN_NO_SESSION')
     for (const id of ids) sessions.add(id)
     if (json) io.stdout(JSON.stringify({ type: 'session', sessionId }) + '\n')
-    for (const task of ctx.genTasks.resumeSessions(ids)) {
-      if (task.source === 'cloud' && !isSettledGenTaskStatus(task.status)) {
-        throw new HarnessError('请打开桌面版并登录原账号以继续云端任务。', 'HUA_RUN_CLOUD_TASK')
+    const locked = !io.desktop && ctx.get('credentials') instanceof UnavailableCredentials && existsSync(join(home, 'credentials.enc'))
+    for (const task of ctx.genTasks.resumeSessions(ids, io.desktop || locked ? 'observe' : 'recover')) {
+      if (!isSettledGenTaskStatus(task.status)) {
+        if (task.source === 'cloud' && (!io.desktop || task.cloudDisplay?.pause)) {
+          throw new HarnessError('请在桌面版联网并登录原账号以继续云端任务。', 'HUA_RUN_CLOUD_TASK')
+        }
+        if (locked) throw new HuaRunCredentialsError()
       }
       recordTask(task)
     }
     if (!tasks.size) throw new HarnessError('此会话没有可恢复的生成任务，请检查会话 ID。', 'HUA_RUN_NO_TASKS')
     while ([...tasks.values()].some(task => !task.settled)) {
+      io.signal?.throwIfAborted()
       await new Promise<void>(resolve => { waiting.add(resolve) })
     }
     const result: HeadlessReport = { lines: [], fields: {}, exitCode: 0 }
@@ -389,5 +410,12 @@ export function observeRun(ctx: Context, config: ReturnType<typeof Config>, opti
     return result.exitCode
   }
 
-  return { prepare, settle, report, resume }
+  return {
+    prepare, settle, report, resume,
+    ownsSession: (id: SessionId) => !released && ownsSession(id),
+    release() {
+      released = true
+      wake()
+    },
+  }
 }

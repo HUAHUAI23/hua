@@ -70,7 +70,7 @@ test('命令行与桌面版先后使用同一工作区，互相看到画布、�
 
     const occupied = await huaRun(['--json', '拆分剧本'], cli)
     expect(occupied.code).toBe(3)
-    expect(occupied.stderr).toContain('hua 桌面版正在使用这份数据')
+    expect(occupied.stderr).toContain('不能加载 --patch')
     expect(JSON.parse(occupied.stdout)).toMatchObject({ type: 'error' })
 
     await app.restart(undefined, async () => {
@@ -113,6 +113,102 @@ test('命令行与桌面版先后使用同一工作区，互相看到画布、�
   expect(tools.desktop.filter(name => !tools.cli.includes(name)).sort()).toEqual([
     'list_orders', 'list_plans', 'list_transactions', 'read_account', 'read_balance', 'read_membership',
   ])
+})
+
+test('桌面版持有工作区时命令行在同一个 Host 新建画布并继续会话', async () => {
+  test.setTimeout(180_000)
+  const ready = Promise.withResolvers<void>()
+  const edited = Promise.withResolvers<void>()
+  await withApp(async app => {
+    await useChinese(app.page)
+    await app.openCanvas()
+    const workspace = String(rows(app.home, 'SELECT path FROM canvas_workspaces')[0]!.path)
+    const cli = { home: app.home, workspace, env: app.env, desktop: true }
+    const result = await huaRun(['--json', '新建雾港'], cli)
+    expect(result.code, result.stderr + result.stdout).toBe(0)
+    const final = finalOf(result)
+    expect(final).toMatchObject({ workspace, text: '已经建好。', reason: { kind: 'completed' } })
+    expect(final.canvases.map(canvas => canvas.title)).toContain('命令行雾港')
+    await app.page.getByRole('button', { name: '你的画布', exact: true }).click()
+    await app.page.getByRole('list').getByTitle('命令行雾港').click()
+    await app.waitForNode('灯塔')
+
+    // 让窗口和命令行在同一张已打开的画布上先后写入，窗口无须重启或重新加载。
+    const pending = huaRun(['--json', '--continue', '继续之前的话题'], cli)
+    try {
+      const early = await Promise.race([ready.promise, pending])
+      expect(early, early?.stderr).toBeUndefined()
+      await app.page.getByRole('button', { name: '新建节点', exact: true }).click()
+      await app.page.locator('[data-node-kind="text"]').click()
+      await expect(app.page.locator('.react-flow__node-text')).toBeVisible()
+    } finally {
+      edited.resolve()
+    }
+    const next = await pending
+    expect(next.code, next.stderr).toBe(0)
+    expect(finalOf(next)).toMatchObject({ sessionId: final.sessionId, text: '上次创建了雾港。' })
+    await app.waitForNode('码头')
+    await expect(app.page.locator('.react-flow__node-text')).toBeVisible()
+    expect(rows(app.home, 'PRAGMA integrity_check')).toEqual([{ integrity_check: 'ok' }])
+  }, {
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, async blocks => {
+      const text = blocks.map(block => block.text).join(' ')
+      if (!text.includes('新建雾港')) return options.defaultReply
+      const calls = collectInvocations(blocks)
+      if (text.includes('继续之前的话题')) {
+        if (calls.length > 2) return '上次创建了雾港。'
+        ready.resolve()
+        await edited.promise
+        return { name: 'canvas_add_nodes', input: { nodes: [{ ...addLighthouse.input.nodes[0], title: '码头' }] } }
+      }
+      if (!calls.length) return { name: 'create_canvas', input: { title: '命令行雾港' } }
+      if (calls.length === 1) return addLighthouse
+      return calls.find(call => call.failed)?.text ?? '已经建好。'
+    }),
+  })
+})
+
+test('命令行断开后桌面版继续轮询，重新接入只取回原结果', async () => {
+  test.setTimeout(180_000)
+  const polled = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  await withApp(async app => {
+    await useChinese(app.page)
+    await app.openCanvas()
+    const workspace = String(rows(app.home, 'SELECT path FROM canvas_workspaces')[0]!.path)
+    const cli = { home: app.home, workspace, env: app.env, desktop: true }
+    const denied = await huaRun(['--json', '画一张灯塔'], cli)
+    expect(denied.code, denied.stderr).toBe(2)
+    expect(app.requests).toHaveLength(0)
+    let stop = () => {}
+    const sent = huaRun(['--json', '--allow-spend', '画一张灯塔'], {
+      ...cli, onStart: child => { stop = () => { child.kill('SIGINT') } },
+    })
+    try {
+      const early = await Promise.race([polled.promise, sent])
+      expect(early, early?.stderr).toBeUndefined()
+      const busy = await huaRun(['--json', '--continue', '重复画'], cli)
+      expect(busy.code, busy.stderr).toBe(3)
+      expect(busy.stderr).toContain('正在执行另一条')
+      expect(rows(app.home, 'SELECT status,attempt FROM gen_tasks')).toMatchObject([{ status: 'running', attempt: 1 }])
+    } finally {
+      stop()
+      release.resolve()
+    }
+    const stopped = await sent
+    expect(stopped.code, stopped.stderr).toBe(130)
+    const resumed = await huaRun(['--resume', '--json', '--export', '桌面结果'], cli)
+    expect(resumed.code, resumed.stderr).toBe(0)
+    const final = finalOf(resumed)
+    expect(final.tasks).toMatchObject([{ status: 'succeeded' }])
+    expect(final.exported).toHaveLength(1)
+    expect(await readFile(final.exported![0]!)).toEqual(await readFile(final.files[0]!))
+    expect(app.requests).toHaveLength(1)
+    expect(rows(app.home, 'SELECT status,attempt FROM gen_tasks')).toMatchObject([{ status: 'succeeded', attempt: 1 }])
+  }, {
+    llm: drawScript, asyncImage: true,
+    beforePoll: async () => { polled.resolve(); await release.promise },
+  })
 })
 
 test('命令行不启用界面插件和网页服务，Host 插件与桌面版一致', async () => {
@@ -268,6 +364,7 @@ test('按工作区继续上次会话，缺失时不创建空会话', async () =>
 })
 
 test('等待生成时按 Ctrl+C 退出，在另一会话结束后恢复原任务并导出，不重复提交', async () => {
+  test.setTimeout(180_000)
   const polled = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()
   await withHome(async cli => {
@@ -294,6 +391,15 @@ test('等待生成时按 Ctrl+C 退出，在另一会话结束后恢复原任务
     expect(rows(cli.home, "SELECT state FROM gen_task_deliveries WHERE state != 'pending'")).toEqual([])
 
     const args = ['--json', '--resume', '--session-id', sessionId, '--export', '成果']
+    const locked = join(cli.home, 'credentials.enc')
+    await writeFile(locked, '桌面版密文', { flag: 'wx' })
+    const unavailable = await huaRun(args, cli)
+    expect(unavailable.code, unavailable.stderr).toBe(1)
+    expect(unavailable.stderr).toContain('桌面版保存的密钥')
+    expect(task()).toMatchObject([{ status: 'running', attempt: 1 }])
+    expect(await readFile(locked, 'utf8')).toBe('桌面版密文')
+    await rm(locked)
+
     const resumed = await huaRun(args, cli)
     expect(resumed.code, resumed.stderr).toBe(0)
     expect(resumed.stdout).toContain('"status":"succeeded"')

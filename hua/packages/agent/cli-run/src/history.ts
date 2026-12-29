@@ -1,6 +1,6 @@
 /** 只保存命令行接续所需的工作区与会话标识。任务状态始终由 genTasks 提供。 */
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { HarnessError } from '@deepseek-ai/dsh-error'
@@ -30,7 +30,10 @@ function historyPath(home: string, workspace: string, id?: string): string {
 export async function remember(home: string, workspace: string, sessions: readonly SessionId[], latest: boolean): Promise<void> {
   const id = sessions[0]
   if (!id) throw new HarnessError('缺少命令行会话记录。', 'HUA_RUN_NO_SESSION')
-  await writeFileAtomic(historyPath(home, workspace, id), JSON.stringify({ workspace, sessions }), { mode: 0o600 })
+  const file = historyPath(home, workspace, id)
+  const previous = existsSync(file) ? recall(home, workspace, id) : []
+  const all = [...new Set([...previous, ...sessions])]
+  await writeFileAtomic(file, JSON.stringify({ workspace, sessions: all }), { mode: 0o600 })
   if (latest) await writeFileAtomic(historyPath(home, workspace), JSON.stringify(id), { mode: 0o600 })
 }
 
