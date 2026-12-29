@@ -34,6 +34,11 @@ export interface MediaDerive {
   get(id: DerivationId): RecordRow | undefined
 }
 
+interface BackgroundJob {
+  mediaId: MediaObjectId
+  request: DeriveRequest
+}
+
 interface Job {
   controller: AbortController
   result: Promise<MediaDerivative>
@@ -47,6 +52,9 @@ export class Derivatives implements MediaDerive {
   private readonly jobs = new Map<string, Job>()
   private readonly queue: (() => void)[] = []
   private active = 0
+  private readonly backlog: BackgroundJob[] = []
+  private readonly thumbnails = new Map<MediaObjectId, BackgroundJob>()
+  private background: Promise<void> | undefined
   private readonly stop = new AbortController()
 
   constructor(private readonly store: Store, private readonly notify: (event: DerivedEvent) => void) {}
@@ -66,6 +74,24 @@ export class Derivatives implements MediaDerive {
   get(id: DerivationId) {
     const row = this.store.database.read(db => db.get(select + ' WHERE id=? AND ' + current, [id, ...versions]))
     return row && record.parse(row)
+  }
+
+  /** Imported originals are durable before optional preview work starts. */
+  async prewarm({ id, mime }: Pick<MediaObject, 'id' | 'mime'>) {
+    if (this.stop.signal.aborted || !(mime.startsWith('image/') || mime.startsWith('video/'))) return
+    const now = Date.now()
+    this.store.database.transaction(db => db.run(`INSERT INTO media_derivations
+      (id,media_id,kind,params_hash,generator_version,status,created_at,updated_at)
+      VALUES(?,?,'thumb',?,?,'pending',?,?) ON CONFLICT(media_id,kind,params_hash,generator_version)
+      DO UPDATE SET status='pending', error_code=NULL, updated_at=excluded.updated_at
+      WHERE status IN ('failed','pending')`, [uuidv7(), id, paramsHash, THUMB_REV, now, now]))
+    this.enqueue({ mediaId: id, request: { kind: 'thumb' } })
+    await this.drain()
+  }
+
+  private enqueue(job: BackgroundJob) {
+    if (job.request.kind === 'thumb') this.thumbnails.set(job.mediaId, job)
+    this.backlog.push(job)
   }
 
   async recover() {
@@ -103,21 +129,50 @@ export class Derivatives implements MediaDerive {
           this.markFailed(id, mediaId, kind, failed())
           continue
         }
-        try {
-          await this.derive(mediaId, request)
-        } catch (error) {
-          // Missing originals stay unavailable. Failed jobs retain their retryable status.
-          if (!(error instanceof MediaError)) throw error
-        }
+        this.enqueue({ mediaId, request })
       }
+      if (this.backlog.length) await this.drain()
       if (rows.length < config.gcBatchSize) return
       await setImmediate()
     }
   }
 
+  private drain() {
+    return this.background ??= this.runBackground()
+  }
+
+  /** Only one speculative job. Foreground reads bypass the backlog and join an active producer. */
+  private async runBackground() {
+    try {
+      while (this.backlog.length && !this.stop.signal.aborted) {
+        await setImmediate()
+        if (this.jobs.size) {
+          await Promise.allSettled(Array.from(this.jobs.values(), job => job.result))
+          continue
+        }
+        const next = this.backlog.pop()
+        if (!next) break
+        if (next.request.kind === 'thumb') {
+          if (this.thumbnails.get(next.mediaId) !== next) continue
+          this.thumbnails.delete(next.mediaId)
+        }
+        try {
+          await this.derive(next.mediaId, next.request)
+        } catch (error) {
+          // Missing originals stay unavailable. Failed jobs retain their retryable status.
+          if (!(error instanceof MediaError)) throw error
+        }
+      }
+    } finally {
+      this.background = undefined
+    }
+  }
+
   async dispose() {
     this.stop.abort()
-    await Promise.allSettled(Array.from(this.jobs.values(), job => job.result))
+    this.backlog.length = 0
+    this.thumbnails.clear()
+    await Promise.allSettled([this.background, ...Array.from(this.jobs.values(), job => job.result)])
   }
 
   derive<R extends DeriveRequest>(id: MediaObjectId, request: R, signal?: AbortSignal):
@@ -156,7 +211,9 @@ export class Derivatives implements MediaDerive {
     signal?.addEventListener('abort', cancel, { once: true })
     try {
       job.result.then(waiter.resolve, waiter.reject)
-      return await waiter.promise
+      const result = await waiter.promise
+      if (recipe.kind === 'thumb') this.thumbnails.delete(id)
+      return result
     } finally {
       signal?.removeEventListener('abort', cancel)
       if (--job.consumers === 0) job.controller.abort()
@@ -217,6 +274,7 @@ export class Derivatives implements MediaDerive {
       result = await recipe.generate(signal)
     } catch (error) {
       const reason = error instanceof MediaError ? error : failed()
+      // Shutdown leaves the running row for recovery on next start.
       if (!this.stop.signal.aborted) this.markFailed(id, mediaId, kind, reason)
       throw reason
     }

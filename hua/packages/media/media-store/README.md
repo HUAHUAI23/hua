@@ -10,7 +10,7 @@ Hua Host 通过 `ctx.mediaStore` 导入本地文件、Web 字节流或供应商 
 
 `open(id, { start, end }, signal)` 读取闭区间，返回 object、range 和 stream。消费者须读完或取消流。urlFor 返回同源相对路径，缩略图带有生成器版本参数。pathFor 仅供 Host 内部进程使用。读取原件时拒绝指向库外的符号链接和目录联接。
 
-桌面 Host 通过 `ctx.subprocess` 在独立子进程中运行 sharp，处理元数据、缩略图和视频帧校验。开发启动器和桌面测试通过 `HUA_IMAGE_NODE` 传入普通 Node 的路径。Linux 未指定时使用 PATH 中的 node，macOS 和 Windows 安装包使用独立的 Electron Node 模式进程。子进程以 Host 可执行文件所在的磁盘目录为工作目录，通过模块 URL 加载解码代码，避免将 app.asar 内的虚拟目录传给操作系统。对话附件与媒体库共享媒体库服务实例持有的队列，每个 Host 一次只启动一个图片解码子进程，前一个进程退出后再按请求顺序启动下一个。排队和运行都沿用导入或派生任务的取消信号和期限，排队期间取消的请求不会启动进程。Host 卸载时停止接收请求，取消附件限流器与共享队列中的等待项，中止正在运行的解码并等待子进程退出。解码失败或子进程崩溃会使本次操作失败，Host 不在进程内重试。普通 Node 下的非桌面调用仍在当前进程解码。
+桌面 Host 通过 `ctx.subprocess` 在独立子进程中运行 sharp，处理元数据、缩略图和视频帧校验。开发启动器和桌面测试通过 `HUA_IMAGE_NODE` 传入普通 Node 的路径。Linux 未指定时使用 PATH 中的 node，macOS 和 Windows 安装包使用独立的 Electron Node 模式进程。子进程以 Host 可执行文件所在的磁盘目录为工作目录，通过模块 URL 加载解码代码，避免将 app.asar 内的虚拟目录传给操作系统。对话附件与媒体库共享媒体库服务实例持有的队列，每个 Host 最多运行一个图片解码子进程。媒体请求按顺序复用同一个进程，每次只收发一条有大小上限的响应。常驻子进程关闭 sharp 的操作缓存，每次响应前释放输入文件，便于导入后立即清理临时文件或彻底删除原件。附件使用独立协议，先关闭媒体进程再启动一次性附件进程。排队和运行都沿用导入或派生任务的取消信号和期限，排队期间取消的请求不会启动进程。Host 卸载时停止接收请求，取消附件限流器与共享队列中的等待项，中止正在运行的解码并等待子进程退出。解码失败、响应越界、运行中取消或子进程崩溃时，本次操作失败，队列等待原进程退出后再为后续请求启动新进程。普通 Node 下的非桌面调用仍在当前进程解码。
 
 导入时先检查文件头。PNG、JPEG、GIF 和 WebP 的元数据由 sharp 读取。支持的音视频容器仅凭文件头无法确定所有轨道信息，使用 [@hua/ffmpeg](../ffmpeg/README.md) 的 `ctx.ffmpeg.probe(path, signal)` 探测，未安装或资源校验失败时返回 HUA_MEDIA_UNAVAILABLE。PDF 通过 `%PDF-` 文件头识别并只记录字节和类型元数据。纯文本与 Markdown 由调用方提供 MIME 提示，导入时校验完整 UTF-8 内容、拒绝 NUL 字节和已识别的二进制文件头。`ImportOptions.maxDurationMs` 可在发布文件和写入索引前拒绝超时音视频。
 
@@ -24,9 +24,9 @@ Hua Host 通过 `ctx.mediaStore` 导入本地文件、Web 字节流或供应商 
 
 首次访问尚未核对的原件时只校验该件。打开流、媒体路由和派生请求共享异步校验。同步的 get、pathFor 和恢复引用操作先检查文件大小并分块计算摘要，后台扫描再写入可用状态，以免嵌套调用方的事务。重新导入会使进行中的旧校验结果失效。
 
-同一来源和生成参数共享任务，最后一位调用方取消时停止生成。deriveConcurrency 与 deriveTimeoutMs 控制并行数和单项超时。缓存写入 media-derived，临时文件校验完成后原子发布，索引只写本机 SQLite。原件扫描后分批恢复中断任务并校验已完成的缓存，缺失或损坏时重新生成。退出时取消扫描，未完成的任务下次启动继续，已在前台执行的同一派生任务由两方共享。修改缩略图规则或封面选帧规则时同步递增 THUMB_REV。
+图片和视频导入或生成结果入库后，Host 登记本地待处理缩略图，按最近入库优先在后台逐件处理。前台读取直接进入派生队列，后台等当前请求完成后再取下一项。同一来源和生成参数共享任务，最后一位调用方取消时停止生成。deriveConcurrency 与 deriveTimeoutMs 控制并行数和单项超时。缓存写入 media-derived，临时文件校验完成后原子发布，索引只写本机 SQLite。原件扫描后分批恢复中断任务并校验已完成的缓存，缺失或损坏时重新生成。退出时取消扫描，未完成的任务下次启动继续，已在前台执行的同一派生任务由两方共享。修改缩略图规则或封面选帧规则时同步递增 THUMB_REV。
 
-Host 在回环地址提供同源 `GET` 和 `HEAD /hua/media/<UUIDv7>`。用 `urlFor(id)` 取原件，用 `urlFor(id, 'thumb')`、`'poster'` 或 `'tail_frame'` 取派生图。`thumb` 适用于图片和视频，返回 WebP；`poster` 与 `tail_frame` 只适用于视频，返回原分辨率 PNG。首次请求时生成，并发请求共用一次派生。Desktop 由主进程注入 Cookie，非回环监听器拒绝访问。只接受单段 bytes Range，支持 If-Range 与 If-None-Match。原件和带 rev 的派生图允许私有长期缓存，不带 rev 时每次重验证，ETag 匹配即返回 304，不读取文件。FFmpeg 不可用时返回 503，视频无法解码等派生失败时返回 500，两者的 JSON 正文含错误码 `code` 且不缓存；原件的读取与播放不受影响。媒体不存在、字节缺失或类型不支持该派生时返回 404。不能把文件名、路径或凭据传进 URL。
+Host 在回环地址提供同源 `GET` 和 `HEAD /hua/media/<UUIDv7>`。用 `urlFor(id)` 取原件，用 `urlFor(id, 'thumb')`、`'poster'` 或 `'tail_frame'` 取派生图。`thumb` 适用于图片和视频，返回 WebP；`poster` 与 `tail_frame` 只适用于视频，返回原分辨率 PNG。缓存未就绪时按需生成，并发请求共用一次派生。Desktop 由主进程注入 Cookie，非回环监听器拒绝访问。只接受单段 bytes Range，支持 If-Range 与 If-None-Match。原件和带 rev 的派生图允许私有长期缓存，不带 rev 时每次重验证，ETag 匹配即返回 304，不读取文件。FFmpeg 不可用时返回 503，视频无法解码等派生失败时返回 500，两者的 JSON 正文含错误码 `code` 且不缓存；原件的读取与播放不受影响。媒体不存在、字节缺失或类型不支持该派生时返回 404。不能把文件名、路径或凭据传进 URL。
 
 视频通过同一 `ctx.mediaDerive.derive` 服务请求 [poster、tail_frame 和 frames](../media-derive/README.md)。单图返回 bytes，多图返回 frames。视频抽帧默认最多 32 帧、视频最长 600000 毫秒，单项 PNG 总量最多 64 MiB，分别由 maxFrames、maxFrameDurationMs、maxFrameBytes 配置。媒体库迁移 v3 仅在本地索引保存抽帧时间序列，用于重启校验和重新生成。
 

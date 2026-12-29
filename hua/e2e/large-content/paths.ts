@@ -1,4 +1,5 @@
 /** 各计时终点均要求用户可见的内容，并留出一次绘制机会。 */
+import { expandSidebar } from '../helpers/sidebar.ts'
 import type { Page } from 'playwright/test'
 import { motion } from './motion.ts'
 
@@ -83,6 +84,7 @@ export async function visit(page: Page, long: string) {
   const canvas = await measure(page, () => page.getByTitle('海港画布-0', { exact: true }).click(),
     () => !!document.querySelector('canvas[data-nodes="1000"]')?.getBoundingClientRect().width)
   const drag = await motion(page, 'canvas')
+  await expandSidebar(page)
   const assets = await measure(page, panel(/^(Assets|资产)$/u), firstScreen)
   const scroll = await motion(page, 'assets')
   const session = await measure(page, () => page.locator(`[data-row-key="session:${long}"]`).click(),

@@ -23,6 +23,11 @@
   border-bottom: 0.5px solid var(--dsw-alias-border-l3);
 }
 
+:global([data-platform='darwin']) .header {
+  padding-top: var(--dsh-frame-top-clearance);
+  min-height: calc(48px + var(--dsh-frame-top-clearance));
+}
+
 .title {
   flex: 0 1 auto;
   min-width: 48px;

@@ -1,3 +1,4 @@
+import { expandSidebar } from './sidebar.ts'
 import { expect, type Locator, type Page } from 'playwright/test'
 
 const SAVE_BUTTON_PATTERN = /^(Save|保存)$/
@@ -21,6 +22,7 @@ export interface EditDocumentOptions {
  * @returns Locator for the document list container.
  */
 export async function openDocumentsPanel(page: Page): Promise<Locator> {
+  await expandSidebar(page)
   await page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ }).getByRole('button', { name: /^(Writing|文字创作)$/ }).click()
   const workspace = page.getByTestId('playbooks-workspace')
   await expect(workspace).toBeVisible()

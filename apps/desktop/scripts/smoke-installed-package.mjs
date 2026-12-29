@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { configureByok, generatedThumbnail } from '../../../hua/e2e/fixtures.ts'
 import {
-  addImageConnection, closeConnectionResult, connectionCard, generateImage, openModelsSettings,
+  addImageConnection, closeConnectionResult, connectionCard, generateImage, openModelsSettings, openSettings,
 } from '../../../hua/e2e/helpers/product-ui.ts'
 import { brand } from '../src/brand.ts'
 import { readPackagedCloud } from '../src/cloud-environment.ts'
@@ -189,7 +189,6 @@ function assertNoKeychainAccess(output, scenario) {
 }
 
 const ACCEPTANCE_UPSTREAM = 'Hua acceptance'
-const SETTINGS_TRIGGER = /^(Settings|设置)$/u
 
 const ACCOUNT_SECTION = /^(Account|账号)$/u
 const ACCOUNT_REGION = /^(hua account|hua 账号)$/u
@@ -216,8 +215,7 @@ async function verifyInstalledCloud(archive) {
  * @param {string} environment Packaged environment name.
  */
 async function verifyAccountPage(page, environment) {
-  await page.getByRole('button', { name: SETTINGS_TRIGGER }).first().click({ timeout: 15_000 })
-  const dialog = page.getByRole('dialog').first()
+  const dialog = await openSettings(page)
   await dialog.getByRole('button', { name: ACCOUNT_SECTION }).click({ timeout: 15_000 })
   const account = dialog.getByRole('region', { name: ACCOUNT_REGION })
   const signIn = account.getByRole('button', { name: SIGN_IN })

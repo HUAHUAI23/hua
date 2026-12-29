@@ -1,4 +1,5 @@
 /** 真实桌面工作区、文件工具和 @ 文件引用共用同一份资料。 */
+import { expandSidebar } from './helpers/sidebar.ts'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -107,7 +108,10 @@ test('知识库页面直接编辑工作区文件，外部改动自动更新，�
     const button = (name: RegExp) => page().getByRole('button', { name })
     const dialog = (name: RegExp) => app.page.getByRole('dialog', { name })
     const item = (name: RegExp) => app.page.getByRole('menuitem', { name })
-    const open = () => app.page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ }).getByRole('button', { name: /^(Knowledge|知识库)$/ }).click()
+    const open = async () => {
+      await expandSidebar(app.page)
+      await app.page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ }).getByRole('button', { name: /^(Knowledge|知识库)$/ }).click()
+    }
     const body = () => page().getByRole('textbox', { name: /(^Content of|的正文$)/ })
     await app.openCanvas()
     await open()

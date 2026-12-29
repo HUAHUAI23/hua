@@ -1,3 +1,4 @@
+import { expandSidebar } from './helpers/sidebar.ts'
 import type { PreparedThreeShotVideoChain } from './fixtures/three-shot-video-chain.ts'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -216,7 +217,7 @@ ${useAsyncProviders ? `- id: hua-generation-volcengine-ark
 }
 
 /**
- * Wait for the target canvas, the collapsed navigation rail and a stable editor position.
+ * Wait for the target canvas, the hidden navigation and a stable editor position.
  * @param page - Main window.
  * @param title - Expected canvas heading.
  * @returns A promise that resolves once the editor stops moving.
@@ -278,11 +279,13 @@ function workspace(
       return await response.json() as PreparedEpisodeSections
     },
     async openCanvas() {
+      await expandSidebar(handle.page)
       await handle.page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ }).getByRole('button', { name: /^(Canvas|画布)$/ }).click()
       await handle.page.getByRole('list').getByRole('button', { name: /^(New canvas|新建画布)$/ }).click()
       await waitForEditorLayout(handle.page, /Untitled canvas|未命名画布/)
     },
     async reopenCanvas(title: RegExp = /Untitled canvas 1|未命名画布 1/) {
+      await expandSidebar(handle.page)
       await handle.page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ }).getByRole('button', { name: /^(Canvas|画布)$/ }).click()
       await handle.page.getByRole('list').getByTitle(title).click()
       await waitForEditorLayout(handle.page, title)

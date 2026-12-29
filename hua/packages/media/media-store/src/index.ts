@@ -138,6 +138,8 @@ export async function apply(ctx: Context, config: Config) {
       await Promise.all([work, checks.dispose(), derivatives.dispose()])
     }
   }, 'media recovery and derivatives')
+  const warn = () => { logger.warn('Background media derivation failed, will retry on demand') }
+  ctx.on('hua/media/imported', object => { void derivatives.prewarm(object).catch(warn) })
   ctx.effect(() => gc.start(), 'media garbage collection')
   ctx.provide('mediaStore', store)
   ctx.provide('mediaDerive', derivatives)

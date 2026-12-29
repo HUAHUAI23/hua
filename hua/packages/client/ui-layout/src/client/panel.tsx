@@ -468,6 +468,7 @@ export function CanvasHome(props: Props) {
   </main>
 
   return <>
+    <div className={css.editorStrip} data-window-drag aria-hidden="true" />
     {notice}
     <Workspace key={activeCanvas.id} {...props} focus={focus} initial={views.find(view => view.canvasId === activeCanvas.id)} canvas={activeCanvas} home={goHome} />
   </>
@@ -733,7 +734,7 @@ function Workspace(props: (Props | (SharedProps & { standalone: Standalone })) &
   return <Container ref={split.workspace} className={css.workspace} data-collapsed={collapsed} data-mode={mode} data-ordinary={!!standalone}
     style={split.style} onKeyDown={onKeyDown}>
     <aside className={css.conversation} ref={conversationRef} aria-label={t('conversation')}>
-      {closed && (home || (session && !standalone.hero)) && <header className={css.chatHeader}>
+      {closed && (home || (session && !standalone.hero)) && <header className={css.chatHeader} data-window-drag>
         {home && <button type="button" onClick={home}>{t('home')}</button>}
         <button type="button" ref={split.openButton} disabled={opening} onClick={openCanvas}>{t('open')}</button>
       </header>}
@@ -776,7 +777,7 @@ export function CanvasPane({ canvas, focus, home, split, onTopicChange, t, rende
   const toggleCanvas = useCallback(() => { if (collapsed) reveal(); else save('canvas') }, [collapsed, reveal, save])
   const closeCanvas = useCallback(() => { save('closed') }, [save])
   return <section className={css.canvasArea} inert={split.mode === 'closed'}>
-    <header className={css.canvasHeader}>
+    <header className={css.canvasHeader} data-window-drag>
       {home && <ToolbarButton label={t('home')} onClick={home}>
         <IconChevronLeftOutlineRegular aria-hidden="true" size={16} />
       </ToolbarButton>}
