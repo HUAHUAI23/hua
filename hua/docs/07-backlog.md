@@ -309,6 +309,7 @@
 | TST-FIX-9 | 同毫秒创建的画布顺序不稳定 [#1188](https://github.com/HUAHUAI23/hua/issues/1188) | 0.5 | — |
 | TST-FIX-10 | LibreOffice 转换偶发卡住导致 Intel Mac 打包失败 [#1198](https://github.com/HUAHUAI23/hua/issues/1198) | 2 | — |
 | TST-FIX-11 | 首次启动偶尔选不上默认工作区 [#1201](https://github.com/HUAHUAI23/hua/issues/1201) | 1.5 | — |
+| TST-FIX-12 | Firefox 中按 Esc 关不掉设置窗口 [#1203](https://github.com/HUAHUAI23/hua/issues/1203) | 1 | — |
 | IMG-1 | 图片裁切 [#1162](https://github.com/HUAHUAI23/hua/issues/1162) | 3 | REL-2、UF-2 |
 | IMG-2 | 图片标注 [#1180](https://github.com/HUAHUAI23/hua/issues/1180) | 3.5 | IMG-1 |
 | IMG-3 | 多图拼图 [#1181](https://github.com/HUAHUAI23/hua/issues/1181) | 2.5 | IMG-1 |
