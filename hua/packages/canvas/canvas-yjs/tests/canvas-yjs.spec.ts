@@ -177,7 +177,7 @@ describe('@hua/canvas-yjs', () => {
     const { context, canvas, id, store, node, add, refs, bytes, gc, projectId, mediaObjectId } = await uploadFixture()
     const first = add()
     const directory = new CanvasRemoteController(context, config)
-    expect(directory.preview({ canvasId: id }).images).toEqual([mediaObjectId])
+    expect(directory.preview({ canvasId: id }).covers).toEqual([mediaObjectId])
     const copy = directory.manage({ action: 'duplicate', canvasId: id, title: 'Copy' })
     expect(refs()).toHaveLength(2)
     directory.manage({ action: 'delete', canvasId: copy.id, title: copy.title })
@@ -476,6 +476,28 @@ describe('@hua/canvas-yjs', () => {
     expect(context.canvas.read(id)).toMatchObject({ nodes: [], edges: [] })
   })
 
+  it('orders distinct image and video results by media ID and limits thumbnail fallbacks', () => {
+    const provider = createProvider(createDatabase(databases), providers)
+    const context = new Context()
+    contexts.push(context)
+    new CanvasServiceController(context, provider)
+    const remote = new CanvasRemoteController(context, config)
+    const { id } = provider.create({ title: 'Gallery' })
+    const ids = Array.from({ length: 4 }, () => newMediaObjectId()).sort()
+    const result = (...mediaIds: typeof ids) => ({ taskId: newGenTaskId(), mediaIds })
+    provider.transact(id, origin, [
+      { kind: 'write_node', node: { ...createTextNodeProjection(), data: {
+        nodeType: 'video_generation', title: 'Film', prompt: '', params: {}, mediaSlots: {}, mediaView: { versions: [result(ids[3]!)] },
+      } } },
+      { kind: 'write_node', node: { ...createTextNodeProjection(), data: {
+        nodeType: 'image_generation', title: 'Still', prompt: '', params: {}, mediaSlots: {}, mediaView: { versions: [
+          result(ids[0]!, ids[2]!), result(ids[1]!, ids[2]!),
+        ] },
+      } } },
+    ])
+    expect(remote.preview({ canvasId: id })).toEqual({ count: 2, covers: ids.reverse().slice(0, 3) })
+  })
+
   it('creates every add-menu node kind at the requested point as one person undo step', () => {
     const { context, id, remote } = menuCanvas()
     const target = { canvasId: id }
@@ -584,7 +606,7 @@ describe('@hua/canvas-yjs', () => {
     ])
     const copy = remote.manage({ canvasId: id, action: 'duplicate', title: ' Copy ' })
     expect(copy).toMatchObject({ title: 'Copy', projectId })
-    expect(remote.preview({ canvasId: copy.id })).toEqual({ count: 2, images: [], positions: [first.frame.position, second.frame.position] })
+    expect(remote.preview({ canvasId: copy.id })).toEqual({ count: 2, covers: [] })
     remote.manage({ canvasId: id, action: 'delete', title: 'Original' })
     const reopened = createProvider(database, providers)
     expect(() => reopened.read(id)).toThrow()

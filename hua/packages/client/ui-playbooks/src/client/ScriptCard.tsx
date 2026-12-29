@@ -1,11 +1,12 @@
-/** 作品卡片：书本封面、标题、一句简介、集数和更新时间。版式参考 mina `ScriptListPage` 的 `ScriptCard`。 */
+/** 作品卡片：书本封面、标题、集数和更新时间。版式参考 mina `ScriptListPage` 的 `ScriptCard`。 */
+import { useCallback } from 'react'
 import type { ScriptSummary } from '@hua/playbooks/types'
-import { computeBookCompletedStages, formatUpdatedAt } from './domain.ts'
+import { ProjectCard, ProjectTime } from '@hua/ui-kit/client'
+import { computeBookCompletedStages } from './domain.ts'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import { PlaybookBookCover } from './PlaybookBookCover.tsx'
 import { WorkActions } from './WorkActions.tsx'
 import type { PlaybooksActions } from './queries.ts'
-import styles from './playbooks.module.css'
 
 /** Props for `ScriptCard`. */
 export interface ScriptCardProps {
@@ -21,29 +22,15 @@ export interface ScriptCardProps {
  * @returns One card of the script grid.
  */
 export function ScriptCard({ actions, script, onOpen, t, workspaceTitle }: ScriptCardProps) {
-  return (
-    <article className={styles.scriptCard}>
-      <button
-        aria-label={formatMessage(t('openScriptLabel'), { title: script.title })}
-        className={styles.scriptCardButton}
-        data-testid={`playbook-script-card-${script.id}`}
-        onClick={() => { onOpen(script) }}
-        type="button"
-      >
-        <PlaybookBookCover completedStages={computeBookCompletedStages(script.progress)} t={t} />
-        <span className={styles.scriptCardBody}>
-          <span className={styles.scriptCardTitle}>{script.title}</span>
-          {workspaceTitle && <span className={styles.scriptCardExcerpt} title={workspaceTitle}>{workspaceTitle}</span>}
-          <span className={styles.scriptCardExcerpt}>{script.excerpt}</span>
-          <span className={styles.scriptCardMeta}>
-            {script.episodeCount !== null && <span>{formatMessage(t('episodeTotal'), { count: script.episodeCount })}</span>}
-            <time dateTime={new Date(script.updatedAt).toISOString()}>
-              {formatUpdatedAt(script.updatedAt, Date.now(), t('localeTag'))}
-            </time>
-          </span>
-        </span>
-      </button>
-      <WorkActions actions={actions} script={script} t={t} />
-    </article>
-  )
+  const open = useCallback(() => { onOpen(script) }, [onOpen, script])
+  return <ProjectCard name={script.title} title={[script.title, script.excerpt].filter(Boolean).join(' · ')}
+    aria-label={formatMessage(t('openScriptLabel'), { title: script.title })}
+    data-testid={`playbook-script-card-${script.id}`} onClick={open}
+    cover={<PlaybookBookCover completedStages={computeBookCompletedStages(script.progress)} t={t} />}
+    meta={<>
+      {workspaceTitle && <><span title={workspaceTitle}>{workspaceTitle}</span> · </>}
+      {script.episodeCount !== null && <>{formatMessage(t('episodeTotal'), { count: script.episodeCount })} · </>}
+      <ProjectTime updatedAt={script.updatedAt} t={t} />
+    </>}
+    actions={<WorkActions actions={actions} script={script} t={t} />} />
 }

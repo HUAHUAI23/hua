@@ -52,7 +52,7 @@ function ComposeAction({ canvasId, actions, compose, composeSessions, t }: Omit<
       title={unavailable ? t('composeNeedsVideo') : undefined} onClick={show}>
       <IconPlayOutlineRegular aria-hidden="true" size={16} />
     </ToolbarButton>
-    {open && <Dialog onClose={close} size="page" t={t} testId="canvas-compose-dialog" title={t('composeTitle')}>
+    {open && <Dialog onClose={close} size="compose" t={t} testId="canvas-compose-dialog" title={t('composeTitle')}>
       <ComposeEditor actions={compose} sources={sources} scope={scope} session={composeSessions(scope)} t={t} />
     </Dialog>}
   </>

@@ -31,6 +31,19 @@ it('keeps settings open and dismissible when the prompt slot has no registration
   expect(onClose).toHaveBeenCalledTimes(1)
 })
 
+it('offers one route to model settings for missing connections and closes the canvas dialog first', () => {
+  const steps: string[] = []
+  const { result } = renderHook(useCanvasDefaults, { initialProps: newCanvasId() })
+  const props = { preferences: result.current, onClose: () => { steps.push('close') }, openModels: () => { steps.push('open') } }
+  const view = render(<CanvasSettings {...props} models={[{ ...video, hasConnection: false }]} t={key => key} />)
+  fireEvent.click(screen.getByRole('button', { name: 'configureModels' }))
+  expect(steps).toEqual(['close', 'open'])
+  view.rerender(<CanvasSettings {...props} models={[video]} t={key => key} />)
+  expect(screen.getByRole('status').textContent).toContain('defaultImage')
+  view.rerender(<CanvasSettings {...props} models={[video, { ...other, kind: 'image' }]} t={key => key} />)
+  expect(screen.queryByRole('button', { name: 'configureModels' })).toBeNull()
+})
+
 it('restores independent choices on canvas switches and removes only the reset kind', () => {
   const id = newCanvasId()
   const { result, rerender } = renderHook(useCanvasDefaults, { initialProps: id })

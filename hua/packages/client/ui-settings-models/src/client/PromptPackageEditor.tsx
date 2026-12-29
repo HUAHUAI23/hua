@@ -46,7 +46,7 @@ export function PromptPackageEditor({ actions, pack, activeRev, initialChain, lo
   if (current.builtin) hint = t('packBuiltInHint')
   else if (current.active) hint = t('packActive')
   else if (pack.builtin) hint = t('packCopyHint')
-  return <Dialog size="page" t={t} title={current.builtin ? t('packDefault') : current.name}
+  return <Dialog size="lg" t={t} title={current.builtin ? t('packDefault') : current.name}
     busy={phase === 'saving' || phase === 'activating'} dirty={phase !== 'saved'} onClose={onClose}
     description={hint}>
     <div className={css.editor}>

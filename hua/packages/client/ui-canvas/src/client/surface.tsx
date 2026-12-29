@@ -2349,7 +2349,7 @@ export function Surface({
         </ReactFlow>
       </CanvasEdgeProvider>
     </CanvasNodeProvider>}
-    {closeSettings && <CanvasSettings preferences={preferences} models={resolvedModels ?? []}
+    {closeSettings && <CanvasSettings openModels={billing?.openModels} preferences={preferences} models={resolvedModels ?? []}
       {...(renderSlot && { renderSlot })} onClose={closeSettings} t={t} />}
     {addMenu && <div ref={menuRef} className={`${css.contextMenu} ${css.addMenu}`} role="menu" aria-label={t('newNode')}
       data-canvas-add-menu="true" onKeyDown={moveAddMenuFocus}

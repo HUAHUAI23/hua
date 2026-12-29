@@ -265,46 +265,8 @@
   gap: 12px;
 }
 
-.scriptGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
-  gap: 18px;
-}
-
 .scriptsSection > .segmented {
   justify-self: start;
-}
-
-.cardActions {
-  display: flex;
-  position: absolute;
-  inset: 6px 6px auto auto;
-  gap: 2px;
-  padding: 3px;
-  border-radius: var(--dsw-radius-md);
-  background: var(--dsw-alias-bg-layer-1);
-  border: 0.5px solid var(--dsw-alias-border-l3);
-  opacity: 0;
-  pointer-events: none;
-}
-
-.scriptCard:focus-within .cardActions {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-@media (hover: hover) {
-  .scriptCard:hover .cardActions {
-    opacity: 1;
-    pointer-events: auto;
-  }
-}
-
-@media (hover: none) {
-  .cardActions {
-    opacity: 1;
-    pointer-events: auto;
-  }
 }
 
 .episodeRow {
@@ -319,96 +281,14 @@
   overflow-wrap: anywhere;
 }
 
-.scriptCard {
-  position: relative;
-  overflow: hidden;
-  border-radius: var(--dsw-radius-md);
-  border: 0.5px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-layer-1);
-}
-
-@media (hover: hover) {
-  .scriptCard:hover, .newScriptCard:hover {
-    border-color: var(--dsw-alias-border-l4);
-  }
-}
-
-.scriptCardButton {
-  display: block;
-  width: 100%;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.scriptCardBody,
-.newScriptCardBody {
-  display: grid;
-  gap: 8px;
-  padding: 12px;
-  border-top: 0.5px solid var(--dsw-alias-border-l3);
-}
-
-.scriptCardTitle {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.scriptCardExcerpt {
-  min-height: 18px;
-  overflow: hidden;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 13px;
-  line-height: 18px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.scriptCardMeta {
-  min-height: 18px;
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--dsw-alias-label-caption);
-}
-
-.newScriptCard {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  padding: 0;
-  overflow: hidden;
-  border-radius: var(--dsw-radius-md);
-  border: 1px dashed var(--dsw-alias-border-l2);
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.newScriptCardHint {
-  font-size: 13px;
-  color: var(--dsw-alias-label-caption);
-}
-
 .bookCover {
   position: relative;
-  height: 144px;
   overflow: hidden;
-  background: var(--dsw-alias-bg-layer-1);
 }
 
 .bookSpread {
   position: absolute;
-  top: 20px;
+  top: calc(50% - 52px);
   left: 50%;
   display: flex;
   width: 156px;

@@ -486,19 +486,20 @@ export async function smokeRenderer(executablePath, options = {}) {
               }
               await page.getByRole('button', { name: /^(Writing|文字创作)$/u }).waitFor({ state: 'visible', timeout: 60_000 })
               const createName = /^(New canvas|新建画布)$/u
-              const headerButton = page.locator('main > header').getByRole('button', { name: createName })
+              const canvasHome = page.locator('main')
+              const headerButton = canvasHome.locator('header').getByRole('button', { name: createName })
               const visible = { state: 'visible', timeout: 60_000 }
               // The list tile exists even while loading. Only a populated gallery has a header button.
               const homeStatus = await Promise.race([
                 headerButton.waitFor(visible).then(() => 'populated'),
-                page.locator('main > p', { hasText: CANVAS_EMPTY_PATTERN }).waitFor(visible).then(() => 'empty'),
+                canvasHome.locator('p', { hasText: CANVAS_EMPTY_PATTERN }).waitFor(visible).then(() => 'empty'),
                 page.getByText(CANVAS_LOAD_ERROR_PATTERN).first().waitFor(visible).then(() => 'load-error'),
               ])
               if (homeStatus === 'load-error') {
                 throw new Error('desktop runtime: canvas home displayed load error (Host canvas service unavailable)')
               }
               const newCanvasButton = homeStatus === 'empty'
-                ? page.locator('main > ul').getByRole('button', { name: createName })
+                ? canvasHome.getByRole('list').getByRole('button', { name: createName })
                 : headerButton
               await newCanvasButton.waitFor(visible)
               const homeText = await page.locator('body').innerText()
