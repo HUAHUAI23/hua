@@ -96,6 +96,51 @@ it.each([
   expect(view.queryByRole('alert')).toBeNull()
 })
 
+it('blocks creation until restoration and reloads the mounted gallery when the main Session changes', async () => {
+  const runtime = await SlotTestRuntime.create()
+  onTestFinished(() => runtime.dispose())
+  const locale = new LocaleRuntime(runtime.ctx)
+  runtime.ctx.effect(() => locale.register('huaCanvas', { en, zh }), 'canvas test locale')
+  locale.setLocale('zh')
+  const first = newProjectId()
+  const used = newProjectId()
+  let current: typeof first | undefined
+  let refresh = () => {}
+  const items = [
+    { id: newCanvasId(), projectId: first, title: '默认画布', createdAt: 0, updatedAt: 0 },
+    { id: newCanvasId(), projectId: used, title: '北岸画布', createdAt: 0, updatedAt: 0 },
+  ]
+  const actions: CanvasPanelInjected = {
+    onNavigate: () => vi.fn(), onReset: notify => { refresh = notify; return vi.fn() },
+    restoring: () => current === undefined,
+    addExample: vi.fn(), previewCanvas: async () => ({ count: 0, covers: [] }), manageCanvas: vi.fn(),
+    createCanvas: vi.fn(async () => ({ id: items[1]!.id })), ensureMainSession: vi.fn(), retain: vi.fn(), saveView: vi.fn(),
+    listCanvases: vi.fn(async () => ({
+      views: [], items, currentProjectId: current ?? first,
+      workspaces: [
+        { projectId: first, title: 'default-workspace', registered: true },
+        { projectId: used, title: '北岸', registered: true },
+      ],
+    })),
+  }
+  const view = render(<CanvasHome actions={actions} t={locale.bind('huaCanvas')} renderSlot={() => null}
+    renderFactorySlot={() => null} SessionProvider={() => null} />)
+  onTestFinished(() => { view.unmount() })
+  const create = view.getByRole('button', { name: zh.newCanvas })
+  fireEvent.click(create)
+  expect(actions.listCanvases).not.toHaveBeenCalled()
+  expect(actions.createCanvas).not.toHaveBeenCalled()
+  current = used
+  await act(async () => { refresh() })
+  expect(view.getByText('北岸画布')).toBeTruthy()
+  expect(view.queryByText('默认画布')).toBeNull()
+  expect(create.hasAttribute('disabled')).toBe(false)
+  current = first
+  await act(async () => { refresh() })
+  expect(view.getByText('默认画布')).toBeTruthy()
+  expect(view.queryByText('北岸画布')).toBeNull()
+})
+
 it('shows canvases from other workspaces only while all workspaces is selected', async () => {
   const runtime = await SlotTestRuntime.create()
   onTestFinished(() => runtime.dispose())

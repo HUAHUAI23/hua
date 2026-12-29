@@ -252,6 +252,10 @@ function registerPlaybooks(ctx: Context): void {
   ctx.effect(() => () => { queryClient.clear() }, 'hua-ui-playbooks: query client')
 
   const resetListeners = new Set<() => void>()
+  ctx.on('hua/workspace/session-changed', () => {
+    const directory = { queryKey: [...playbooksKeys.canvases(), 'directory'] }
+    void queryClient.cancelQueries(directory).then(() => queryClient.invalidateQueries(directory))
+  })
   ctx.on('connection/reset', () => {
     void queryClient.invalidateQueries({ queryKey: playbooksKeys.all })
     for (const listener of resetListeners) listener()

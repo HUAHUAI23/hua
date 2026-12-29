@@ -237,6 +237,10 @@ function registerDocuments(ctx: Context): void {
   ctx.on('hua/story-assets/changed', () => {
     void queryClient.invalidateQueries({ queryKey: [...documentsKeys.all, 'prompt-assets'] })
   })
+  ctx.on('hua/workspace/session-changed', () => {
+    const directory = { queryKey: documentsKeys.canvases() }
+    void queryClient.cancelQueries(directory).then(() => queryClient.invalidateQueries(directory))
+  })
   ctx.on('connection/reset', () => {
     void queryClient.invalidateQueries({ queryKey: documentsKeys.all })
   })

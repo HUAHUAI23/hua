@@ -27,6 +27,12 @@ import { pinOrderAccounts, pinOrderSource } from './pin-order.ts'
 import { RecentSessionViews } from './recent-views.ts'
 import type { WorkspaceViewStoreActions } from './stores.ts'
 
+interface RestoredBlank {
+  readonly workspaceId: WorkspaceId
+  readonly sessionId: SessionId
+  readonly agentPreset?: string
+}
+
 type StartupAction = { panel: MainPanelId } | { session: StartSessionOptions | undefined }
 
 interface MainSelection {
@@ -42,6 +48,8 @@ export interface StartSessionOptions extends DraftInitializationOptions {
 
 /** Workspace archive and directory operations consumed by Client UI domains. */
 export interface UiWorkspace {
+  /** Retained main Session, undefined during startup and null after settling without a selection. */
+  readonly mainSession: ObservableSnapshot<SessionId | null | undefined>
   /**
    * Select a Session and show its Conversation as one UI navigation action.
    * @param target - known Session identity or durable direct-parent subagent address to display.
@@ -94,7 +102,7 @@ export interface UiWorkspace {
    */
   startSession(workspaceId?: WorkspaceId, options?: StartSessionOptions): void
   /**
-   * Open a sidebar panel once startup has established its Workspace context.
+   * Open a sidebar panel after the first startup attempt, including a failed attempt.
    * @param id - Registered main panel.
    */
   selectSidebarPanel(id: MainPanelId): void
@@ -192,9 +200,10 @@ class UiWorkspaceService extends Service implements UiWorkspace {
   private mainReference: SessionReference | undefined
   private readonly recentViews: RecentSessionViews
   private initial: 'waiting' | 'connecting' | 'done' = 'waiting'
-  private startupAction?: StartupAction
-  private restorationNavigation: AbortSignal | undefined
-  private pendingDefault?: { signal: AbortSignal; request?: Pick<StartSessionOptions, 'agentPreset'> }
+  private readonly startup = new AbortController()
+  private recovery?: AbortController
+  private startupAction?: { action: StartupAction; signal: AbortSignal }
+  readonly mainSession = createSnapshotStore<SessionId | null | undefined>(undefined)
 
   /**
    * @param ctx - Client root Context.
@@ -222,7 +231,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       const stopRecentViews = this.recentViews.start()
       return () => {
         stop()
-        this.lifetime.abort()
+        this.cancelStartup()
         const reference = this.mainReference
         this.mainReference = undefined
         reference?.release()
@@ -303,22 +312,30 @@ class UiWorkspaceService extends Service implements UiWorkspace {
    * Session's projections are reloaded before the preset is read; a Session
    * that still awaits a format migration reloads only those cached hints.
    */
-  private async restoreBlank(workspaceId: WorkspaceId, sessionId: SessionId): Promise<SessionId> {
+  private async restoreBlank(workspaceId: WorkspaceId, sessionId: SessionId): Promise<RestoredBlank> {
     await this.sessions.refreshProjections(sessionId)
+    this.startup.signal.throwIfAborted()
     const recorded = this.sessions.list.getSnapshot().byId[sessionId]?.projectionValues?.agentPreset
     const request = { workspaceId, sessionId }
-    if (typeof recorded !== 'string') return this.createNamed(request)
+    if (typeof recorded !== 'string') return { workspaceId, sessionId: await this.createNamed(request) }
     try {
-      return await this.createNamed({ ...request, agentPreset: recorded })
+      const id = await this.createNamed({ ...request, agentPreset: recorded })
+      return { workspaceId, sessionId: id, agentPreset: recorded }
     } catch (error: unknown) {
+      this.startup.signal.throwIfAborted()
       const code = sessionCreateErrorOf(error)?.rpcError.code
       if (code !== 'agent-preset/not-found' && code !== 'agent-preset/invalid') throw error
-      return this.createNamed(request)
+      return { workspaceId, sessionId: await this.createNamed(request) }
     }
   }
 
   openSession(target: SessionTarget): void {
-    this.replaceMain(target, this.lifetime.signal, 'reveal')
+    this.cancelStartup()
+    try {
+      this.replaceMain(target, this.lifetime.signal, 'reveal')
+    } finally {
+      this.settleSelection()
+    }
   }
 
   openWorkspace(
@@ -326,18 +343,30 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     beforeOpen?: (sessionId: SessionId) => void,
     options: Pick<StartSessionOptions, 'agentPreset'> = {},
   ): Promise<void> {
-    return this.openWorkspaceSession(workspaceId, beforeOpen, options)
+    this.cancelStartup()
+    return this.revealBlank(workspaceId, beforeOpen, options).finally(() => { this.settleSelection() })
   }
 
-  private async openWorkspaceSession(
+  private async revealBlank(
     workspaceId: WorkspaceId,
     beforeOpen: ((sessionId: SessionId) => void) | undefined,
     reuse: Pick<StartSessionOptions, 'agentPreset'>,
+    restored?: RestoredBlank,
   ): Promise<void> {
     const navigation = AbortSignal.any([this.ctx.layout.beginNavigation(), this.lifetime.signal])
+    if (restored && restored.agentPreset === reuse.agentPreset) {
+      beforeOpen?.(restored.sessionId)
+      if (!navigation.aborted) this.ctx.layout.selectPanel(null)
+      return
+    }
     let sessionId: SessionId
     try {
-      sessionId = await this.connectBlank(workspaceId, reuse)
+      // A freshly created blank may have neither cwd nor Workspace membership in the Client yet.
+      if (restored && (restored.agentPreset === undefined || reuse.agentPreset === undefined)) {
+        sessionId = await this.createNamed({ workspaceId, sessionId: restored.sessionId, ...reuse })
+      } else {
+        sessionId = await this.connectBlank(workspaceId, reuse)
+      }
     } catch (error: unknown) {
       // Reported here, not in connectWorkspace: startup restoration calls that
       // directly and stays console-only.
@@ -382,11 +411,10 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     )
   }
 
-  /** The latest sidebar action shares startup's navigation until a main Session exists. */
+  /** Only the latest user navigation may reveal a panel after startup. */
   private deferUntilSelected(action: StartupAction): boolean {
-    if (this.mainReference || this.initial === 'done' || this.restorationNavigation?.aborted) return false
-    this.startupAction = action
-    this.restorationNavigation ??= AbortSignal.any([this.ctx.layout.beginNavigation(), this.lifetime.signal])
+    if (this.initial === 'done' || this.mainSession.getSnapshot() !== undefined) return false
+    this.startupAction = { action, signal: this.ctx.layout.beginNavigation() }
     this.reconcileNavigation()
     return true
   }
@@ -396,7 +424,11 @@ class UiWorkspaceService extends Service implements UiWorkspace {
   }
 
   startSession(workspaceId?: WorkspaceId, options?: StartSessionOptions): void {
-    if (workspaceId === undefined && this.deferUntilSelected({ session: options })) return
+    if (workspaceId === undefined && this.deferUntilSelected({ session: options && { ...options } })) return
+    this.startInWorkspace(workspaceId, options)
+  }
+
+  private startInWorkspace(workspaceId?: WorkspaceId, options?: StartSessionOptions, restored?: RestoredBlank): void {
     const { agentPreset, ...draft } = options ?? {}
     const draftOptions = options === undefined ? undefined : draft
     const initializeDraft = draftOptions !== undefined && (draftOptions.prompt !== undefined
@@ -416,24 +448,18 @@ class UiWorkspaceService extends Service implements UiWorkspace {
         this.notify({ kind: 'createFailed', message: this.ctx.locale.bind('workspace')('draft.workspaceRequired') })
         return
       }
-      if (this.pendingDefault && current === undefined && !this.lifetime.signal.aborted) {
-        const request = agentPreset === undefined ? {} : { agentPreset }
-        if (this.pendingDefault.signal.aborted) {
-          const navigation = AbortSignal.any([this.ctx.layout.beginNavigation(), this.lifetime.signal])
-          void this.prepareDefault(navigation, request)
-        } else {
-          this.pendingDefault.request = request
-        }
-        return
-      }
       this.clearMain()
       return
     }
-    const opening = this.openWorkspace(target, initializeDraft ? (id) => {
+    const prepare = initializeDraft ? (id: SessionId) => {
       const binding = this.sessions.binding(id)
       if (binding === undefined) this.draftPreparationFailed()
       this.prepareDraft(binding, draftOptions)
-    } : undefined, agentPreset === undefined ? {} : { agentPreset })
+    } : undefined
+    const preset = agentPreset === undefined ? {} : { agentPreset }
+    const opening = restored
+      ? this.revealBlank(target, prepare, preset, restored)
+      : this.openWorkspace(target, prepare, preset)
     void opening.catch(
       (reason: unknown) => { console.warn('new session failed:', reason) },
     )
@@ -485,11 +511,18 @@ class UiWorkspaceService extends Service implements UiWorkspace {
    * @param workspaceId - Workspace adopted through the startup notice.
    */
   async recoverWorkspace(workspaceId: WorkspaceId): Promise<void> {
-    const canSelect = (): boolean => this.mainReference === undefined && !this.lifetime.signal.aborted
-    if (!canSelect()) return
-    const sessionId = await this.connectWorkspace(workspaceId)
-    if (canSelect()) {
-      this.replaceMain(sessionId, this.lifetime.signal, 'preserve')
+    if (this.mainReference || this.lifetime.signal.aborted) return
+    this.cancelStartup()
+    const recovery = new AbortController()
+    this.recovery = recovery
+    try {
+      const sessionId = await this.connectWorkspace(workspaceId)
+      if (!recovery.signal.aborted) this.replaceMain(sessionId, recovery.signal, 'preserve')
+    } finally {
+      if (!recovery.signal.aborted) {
+        delete this.recovery
+        this.settleSelection()
+      }
     }
   }
 
@@ -519,34 +552,47 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     return access.whenResourceAccess('workspace', workspaceId, action, callback)
   }
 
+  private settleSelection(): void {
+    if (!this.mainReference && !this.lifetime.signal.aborted) this.mainSession.set(null)
+  }
+
+  private cancelStartup(): void {
+    this.initial = 'done'
+    this.startup.abort()
+    this.recovery?.abort()
+    delete this.recovery
+    delete this.startupAction
+  }
+
+  private takeStartupAction(): StartupAction | undefined {
+    const pending = this.startupAction
+    delete this.startupAction
+    return pending?.signal.aborted ? undefined : pending?.action
+  }
+
   private reconcileNavigation(): void {
-    if (this.lifetime.signal.aborted) return
-    if (this.clearArchivedCurrent()) return
-    if (this.initial !== 'waiting' || this.restorationNavigation?.aborted === true) return
+    if (this.lifetime.signal.aborted || this.clearArchivedCurrent() || this.initial !== 'waiting') return
     const workspace = this.workspaces.list.getSnapshot()
     const sessions = this.sessions.list.getSnapshot()
     if (workspace.phase !== 'ready' || sessions.phase !== 'ready') return
-    if (this.mainReference !== undefined) {
-      delete this.startupAction
-      this.initial = 'done'
-      return
-    }
     this.initial = 'connecting'
     void this.restoreSelection(workspace, sessions).then(
-      (blankWorkspace) => {
+      (blank) => {
+        if (this.startup.signal.aborted) return
         this.initial = 'done'
-        const action = this.startupAction
-        delete this.startupAction
-        if (!action || this.lifetime.signal.aborted || this.restorationNavigation?.aborted) return
+        this.settleSelection()
+        const action = this.takeStartupAction()
+        if (!action) return
         if ('panel' in action) this.ctx.layout.selectPanel(action.panel)
-        else if (blankWorkspace !== undefined && action.session === undefined) this.ctx.layout.selectPanel(null)
-        else this.startSession(blankWorkspace, action.session)
+        else this.startInWorkspace(blank?.workspaceId, action.session, blank)
       },
       (reason: unknown) => {
-        if (this.lifetime.signal.aborted) return
+        if (this.startup.signal.aborted) return
         this.initial = 'waiting'
-        if (this.startupAction && !this.restorationNavigation?.aborted) {
-          delete this.startupAction
+        this.mainSession.set(null)
+        const action = this.takeStartupAction()
+        if (action) {
+          if ('panel' in action) this.ctx.layout.selectPanel(action.panel)
           this.notify({ kind: 'createFailed', message: creationFailureMessage(reason) })
         }
         console.warn('initial Session restoration failed:', reason)
@@ -566,11 +612,12 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     }
   }
 
-  /** @returns The Workspace of the acquired blank, even if its membership update is still in flight. */
-  private async restoreSelection(workspaces: WorkspaceSnapshot, sessions: SessionListState): Promise<WorkspaceId | undefined> {
+  /** @returns The acquired blank and its effective preset, independent of catalog publication. */
+  private async restoreSelection(workspaces: WorkspaceSnapshot, sessions: SessionListState): Promise<RestoredBlank | undefined> {
+    const { signal } = this.startup
     const saved = this.selection.getSnapshot()
     if (saved.subagentAddress !== undefined) {
-      this.replaceMain(saved.subagentAddress, this.lifetime.signal, 'preserve')
+      this.replaceMain(saved.subagentAddress, signal, 'preserve')
       return undefined
     }
     const summary = saved.sessionId === undefined ? undefined : sessions.byId[saved.sessionId]
@@ -578,46 +625,28 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       : workspaces.items.find(item => item.sessionIds.includes(summary.id))
     const reserved = summary?.blank && this.ctx.bail('workspace/blank-reserved', summary.id)
     if (summary !== undefined && !reserved && (!summary.blank || workspace === undefined)) {
-      this.replaceMain(summary.id, this.lifetime.signal, 'preserve')
+      this.replaceMain(summary.id, signal, 'preserve')
       return undefined
     }
-    const navigation = this.restorationNavigation ??= AbortSignal.any([this.ctx.layout.beginNavigation(), this.lifetime.signal])
-    let sessionId: SessionId | undefined
+    let blank: RestoredBlank | undefined
     if (summary !== undefined && !reserved && workspace !== undefined && summary.cwd === workspace.path
       && !workspaces.archivedSessionIds.includes(summary.id)) {
-      sessionId = await this.restoreBlank(workspace.workspaceId, summary.id)
+      blank = await this.restoreBlank(workspace.workspaceId, summary.id)
+    } else {
+      let target = workspace?.workspaceId ?? recentWorkspace(workspaces.items, sessions.byId)
+      if (target === undefined && workspaces.items.length === 0 && sessions.ids.length === 0) {
+        try {
+          target = (await this.workspaces.initializeDefault(signal))?.workspaceId
+        } catch (_error: unknown) {
+          if (!signal.aborted) this.notify({ kind: 'defaultWorkspaceFailed' })
+        }
+      }
+      if (signal.aborted || target === undefined) return undefined
+      blank = { workspaceId: target, sessionId: await this.connectWorkspace(target) }
     }
-    let target = workspace?.workspaceId ?? recentWorkspace(workspaces.items, sessions.byId)
-    if (target === undefined && workspaces.items.length === 0 && sessions.ids.length === 0) {
-      target = await this.prepareDefault(navigation)
-      if (navigation.aborted) return undefined
-    }
-    if (sessionId === undefined && target !== undefined) sessionId = await this.connectWorkspace(target)
-    if (sessionId !== undefined && !navigation.aborted) {
-      this.replaceMain(sessionId, navigation, 'preserve')
-      return target
-    }
-    return undefined
-  }
-
-  private async prepareDefault(
-    signal: AbortSignal, request?: Pick<StartSessionOptions, 'agentPreset'>,
-  ): Promise<WorkspaceId | undefined> {
-    this.pendingDefault = request === undefined ? { signal } : { signal, request }
-    let prepared: WorkspaceView | undefined
-    try {
-      prepared = await this.workspaces.initializeDefault(signal)
-    } catch (_error: unknown) {
-      if (!signal.aborted) this.notify({ kind: 'defaultWorkspaceFailed' })
-    }
-    // A cancelled lookup stays retryable until New Session replaces it.
     if (signal.aborted) return undefined
-    const pending = this.pendingDefault
-    delete this.pendingDefault
-    if (this.mainReference !== undefined) return undefined
-    if (pending.request === undefined) return prepared?.workspaceId
-    this.startSession(prepared?.workspaceId, pending.request)
-    return undefined
+    this.replaceMain(blank.sessionId, signal, 'preserve')
+    return blank
   }
 
   /** @returns true when an archived current selection was cleared. */
@@ -630,9 +659,11 @@ class UiWorkspaceService extends Service implements UiWorkspace {
   }
 
   private clearMain(): void {
+    this.cancelStartup()
     const previous = this.mainReference
     this.mainReference = undefined
     this.selection.set({})
+    this.mainSession.set(null)
     this.recentViews.show(undefined)
     previous?.release()
     this.ctx.layout.selectPanel(null)
@@ -669,6 +700,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     // Both main references are held here, so the previous Session moves to the recent views without a gap.
     this.recentViews.show(reference.sessionId)
     previous?.release()
+    this.mainSession.set(reference.sessionId)
     if (panel === 'reveal') this.ctx.layout.selectPanel(null)
   }
 

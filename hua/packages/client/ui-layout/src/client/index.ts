@@ -77,7 +77,12 @@ declare module '@deepseek-ai/cordis' {
      * @mode bail
      * @returns 主视图保留的会话 ID，未选择时为空。
      */
-    'hua/workspace/current-session'(): import('@deepseek-ai/dsh-session/types').SessionId | undefined
+    'hua/workspace/current-session'(): SessionId | undefined
+    /**
+     * 主会话已确定或切换，保持挂载的面板需刷新工作区目录。
+     * @mode emit
+     */
+    'hua/workspace/session-changed'(): void
     /**
      * 等待 Host 已创建的会话进入客户端列表，面板离开时取消订阅。
      * @mode bail
@@ -180,7 +185,7 @@ declare module '@deepseek-ai/dsh-api-session-controller/client' {
 }
 
 /** Services used by the main panel and its embedded conversation. */
-export const inject = ['slots', 'locale', 'remote', 'layout', 'sessions']
+export const inject = ['slots', 'locale', 'remote', 'layout', 'sessions', 'uiWorkspace']
 
 function unwrap<T>(result: RemoteResult<T>): T {
   if (!result.ok) throw result.error
@@ -192,6 +197,9 @@ const NS = 'huaCanvas'
 
 /** Install canvas navigation and the keyed Canvas Home/main panel. */
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
+  const main = ctx.uiWorkspace.mainSession
+  ctx.on('hua/workspace/current-session', () => main.getSnapshot() ?? undefined)
+  ctx.effect(() => main.subscribe(() => { ctx.emit('hua/workspace/session-changed') }), 'hua-ui-layout: main session')
   // These IDs belong to ensureMainSession even before the first message binds a canvas.
   ctx.on('workspace/blank-reserved', id => id.startsWith('canvas-') || id.startsWith('writing-') ? true : undefined)
   const dispose = await ctx.remote.$mount(canvasRemote)
@@ -227,9 +235,11 @@ function registerCanvas(ctx: Context): void {
     }
   })
   const listeners = new Set<() => void>()
-  ctx.on('connection/reset', () => {
+  const refreshDirectory = () => {
     for (const refresh of listeners) refresh()
-  })
+  }
+  ctx.on('connection/reset', refreshDirectory)
+  ctx.on('hua/workspace/session-changed', refreshDirectory)
   // HTTP 创建响应与 WebSocket 的 api-session/added 可以按任意顺序到达。
   async function waitForSession(sessionId: SessionId, signal: AbortSignal) {
     signal.throwIfAborted()
@@ -249,9 +259,7 @@ function registerCanvas(ctx: Context): void {
     }
   }
   ctx.on('hua/workspace/wait-for-session', waitForSession)
-  const currentSession = () => Object.values(ctx.sessions.list.getSnapshot().byId)
-    .find(item => (item.retainedBy.mainView ?? 0) > 0)?.id
-  ctx.on('hua/workspace/current-session', currentSession)
+  const currentSession = () => ctx.uiWorkspace.mainSession.getSnapshot() ?? undefined
   let queued: CanvasFocus | undefined
   let navigate: ((target: CanvasFocus) => void) | undefined
   let locateConversation: ((target: ConversationLocateTarget) => Promise<ConversationLocateResult>) | undefined
@@ -326,6 +334,7 @@ function registerCanvas(ctx: Context): void {
       }
       return true
     },
+    restoring: () => ctx.uiWorkspace.mainSession.getSnapshot() === undefined,
     onReset: refresh => {
       listeners.add(refresh)
       return () => { listeners.delete(refresh) }
@@ -373,7 +382,7 @@ function registerCanvas(ctx: Context): void {
       locale: NS,
       inject: () => ({ actions }),
     }, CanvasHome)
-    if (ctx.layout.panelInfo.getSnapshot().activePanelId === null) ctx.layout.selectPanel(PANEL_ID)
+    if (ctx.layout.panelInfo.getSnapshot().activePanelId === null) ctx.layout.selectPanel(PANEL_ID, { initial: true })
     return release
   })
   ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({

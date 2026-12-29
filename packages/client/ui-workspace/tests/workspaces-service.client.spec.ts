@@ -407,45 +407,23 @@ describe('UiWorkspaceService', () => {
     expect(b.sessions.create).not.toHaveBeenCalled()
   })
 
-  it.each(['panel', 'new then panel', 'already cancelled', 'failure', 'leave again'] as const)(
-    'restarts default workspace preparation on New Session after a panel switch (%s)', async (order) => {
-      const first = Promise.withResolvers<WorkspaceView>()
-      const retry = Promise.withResolvers<WorkspaceView>()
-      const b = bench({ workspaces: workspaceState(), sessions: sessionState(), configureWorkspaces: (workspaces) => {
-        workspaces.initializeDefault.mockReturnValueOnce(first.promise).mockReturnValueOnce(retry.promise)
-      } })
-      if (order === 'new then panel') b.uiWorkspace.startSession()
-      b.layout.selectPanel('other-panel' as MainPanelId)
-      if (order === 'already cancelled') {
-        first.reject(new Error('cancelled'))
-        await setImmediate()
-      }
-      b.uiWorkspace.startSession()
-      expect(b.workspaces.initializeDefault).toHaveBeenCalledTimes(2)
-      first.resolve(workspace('stale'))
-      await setImmediate()
-      expect(b.sessions.create).not.toHaveBeenCalled()
-      b.uiWorkspace.startSession()
-      expect(b.workspaces.initializeDefault).toHaveBeenCalledTimes(2)
-      if (order === 'leave again') b.layout.selectPanel('other-panel' as MainPanelId)
-      if (order === 'failure') retry.reject(new Error('denied'))
-      else {
-        const item = workspace('default')
-        b.workspaces.list.set(workspaceState([item]))
-        retry.resolve(item)
-      }
-      await setImmediate()
-      if (order === 'failure') expect(b.notify).toHaveBeenCalledExactlyOnceWith({ kind: 'defaultWorkspaceFailed' })
-      else expect(b.notify).not.toHaveBeenCalled()
-      if (order === 'failure' || order === 'leave again') {
-        expect(b.sessions.create).not.toHaveBeenCalled()
-        return
-      }
-      expect(b.sessions.create).toHaveBeenCalledExactlyOnceWith({ workspaceId: wid('default') })
-      expect(b.sessions.retain.mock.calls.map(args => args[0])).toEqual([sid('created-default')])
-      expect(b.selectPanel).toHaveBeenLastCalledWith(null)
-    },
-  )
+  it.each([false, true])('keeps one default preparation across panel navigation (new session last: %s)', async (again) => {
+    const pending = Promise.withResolvers<WorkspaceView>()
+    const b = bench({ workspaces: workspaceState(), sessions: sessionState(), configureWorkspaces: (workspaces) => {
+      workspaces.initializeDefault.mockReturnValueOnce(pending.promise)
+    } })
+    b.uiWorkspace.startSession()
+    b.layout.selectPanel('other-panel' as MainPanelId)
+    if (again) b.uiWorkspace.startSession()
+    const item = workspace('default')
+    b.workspaces.list.set(workspaceState([item]))
+    pending.resolve(item)
+    await setImmediate()
+    expect(b.workspaces.initializeDefault).toHaveBeenCalledOnce()
+    expect(b.sessions.create).toHaveBeenCalledExactlyOnceWith({ workspaceId: wid('default') })
+    expect(b.uiWorkspace.mainSession.getSnapshot()).toBe(sid('created-default'))
+    expect(b.selectPanel.mock.calls).toEqual(again ? [['other-panel'], [null]] : [['other-panel']])
+  })
 
   it('publishes a startup directory failure once without creating a Session', async () => {
     const b = bench({ workspaces: workspaceState(), sessions: sessionState(), configureWorkspaces: (workspaces) => {
@@ -469,13 +447,12 @@ describe('UiWorkspaceService', () => {
     expect(b.selectPanel).not.toHaveBeenCalled()
   })
 
-  it.each(['session', 'panel', 'disposal'] as const)('cancels startup directory preparation after %s navigation', async (kind) => {
+  it.each(['session', 'disposal'] as const)('cancels startup directory preparation after %s navigation', async (kind) => {
     const pending = Promise.withResolvers<WorkspaceView>()
     const b = bench({ workspaces: workspaceState(), sessions: sessionState(), configureWorkspaces: (workspaces) => {
       workspaces.initializeDefault.mockReturnValueOnce(pending.promise)
     } })
     if (kind === 'session') b.uiWorkspace.openSession(sid('manual'))
-    else if (kind === 'panel') b.layout.selectPanel('other-panel' as MainPanelId)
     else await b.ctx.fiber.dispose()
     expect(b.workspaces.initializeDefault.mock.calls[0]![0]?.aborted).toBe(true)
     pending.resolve(workspace('default'))
@@ -485,13 +462,12 @@ describe('UiWorkspaceService', () => {
     expect(b.notify).not.toHaveBeenCalled()
   })
 
-  it.each(['session', 'panel', 'disposal'] as const)('suppresses a startup directory failure after %s navigation', async (kind) => {
+  it.each(['session', 'disposal'] as const)('suppresses a startup directory failure after %s navigation', async (kind) => {
     const pending = Promise.withResolvers<WorkspaceView>()
     const b = bench({ workspaces: workspaceState(), sessions: sessionState(), configureWorkspaces: (workspaces) => {
       workspaces.initializeDefault.mockReturnValueOnce(pending.promise)
     } })
     if (kind === 'session') b.uiWorkspace.openSession(sid('manual'))
-    else if (kind === 'panel') b.layout.selectPanel('other-panel' as MainPanelId)
     else await b.ctx.fiber.dispose()
     pending.reject(new Error('late failure'))
     await setImmediate()
@@ -1361,7 +1337,7 @@ describe('UiWorkspaceService', () => {
   it.each(['restore', 'new', 'panel', 'during'] as const)(
     'keeps the saved Workspace while reclaiming its blank after late membership (%s)', async (action) => {
       const saved = summary('saved', { blank: true, cwd: '/w/used', updatedAt: Date.parse('2026-02-01') })
-      const newest = workspace('newest', [], '2026-03-01T00:00:00.000Z')
+      const newest = workspace('default-workspace', [], '2026-03-01T00:00:00.000Z')
       const acquired = Promise.withResolvers<SessionId>()
       const backing = persistSelection({ sessionId: saved.id })
       const b = bench({ configureSessions: (sessions) => { sessions.create.mockReturnValue(acquired.promise) } })
@@ -1375,11 +1351,14 @@ describe('UiWorkspaceService', () => {
       expect(b.sessions.create).toHaveBeenCalledExactlyOnceWith({ workspaceId: wid('used'), sessionId: saved.id })
       if (action === 'new' || action === 'during') b.uiWorkspace.startSession()
       if (action === 'panel') b.uiWorkspace.selectSidebarPanel('canvas' as MainPanelId)
-      expect(b.selectPanel).not.toHaveBeenCalled()
+      expect(b.uiWorkspace.mainSession.getSnapshot()).toBeUndefined()
+      b.layout.selectPanel('canvas' as MainPanelId, { initial: true })
+      b.selectPanel.mockClear()
       acquired.resolve(saved.id)
       await setImmediate()
       expect(b.sessions.create).toHaveBeenCalledOnce()
       expect(b.sessions.retain.mock.calls.map(([id]) => id)).toEqual([saved.id])
+      expect(b.uiWorkspace.mainSession.getSnapshot()).toBe(saved.id)
       if (action === 'restore') expect(b.selectPanel).not.toHaveBeenCalled()
       else expect(b.selectPanel).toHaveBeenCalledExactlyOnceWith(action === 'panel' ? 'canvas' : null)
     },
@@ -1397,10 +1376,76 @@ describe('UiWorkspaceService', () => {
     b.sessions.list.set(sessionState([summary('other'), summary('blank', { blank: true })]))
     acquired.resolve(sid('blank'))
     await setImmediate()
-    expect(b.sessions.create).toHaveBeenLastCalledWith({ workspaceId: wid('used'), agentPreset: 'writer' })
+    expect(b.sessions.create.mock.calls).toEqual([
+      [{ workspaceId: wid('used') }],
+      [{ workspaceId: wid('used'), sessionId: sid('blank'), agentPreset: 'writer' }],
+    ])
+    expect(b.requestDraftInitialization).toHaveBeenCalledExactlyOnceWith(
+      b.sessions.binding(sid('blank')), { prompt: 'unsent' },
+    )
+  })
+
+  it('initializes the acquired blank before its cwd or membership is published', async () => {
+    const b = bench({ workspaces: workspaceState([workspace('used')]), sessions: sessionState() })
+    b.uiWorkspace.startSession(undefined, { prompt: 'unsent' })
+    await setImmediate()
+    expect(b.sessions.create).toHaveBeenCalledExactlyOnceWith({ workspaceId: wid('used') })
     expect(b.requestDraftInitialization).toHaveBeenCalledExactlyOnceWith(
       b.sessions.binding(sid('created-used')), { prompt: 'unsent' },
     )
+    expect(b.selectPanel).toHaveBeenCalledExactlyOnceWith(null)
+  })
+
+  it.each(['default', 'cordis', 'writer'])('reuses only compatible restored drafts for %s', async (preset) => {
+    const saved = summary('saved', { blank: true, cwd: '/w/used', projectionValues: { agentPreset: 'cordis' } })
+    persistSelection({ sessionId: saved.id })
+    const b = bench({ workspaces: workspaceState([workspace('default-workspace'), workspace('used', [saved.id])]),
+      sessions: sessionState([saved]) })
+    b.uiWorkspace.startSession(undefined, preset === 'default' ? undefined : { agentPreset: preset, prompt: 'draft' })
+    await setImmediate()
+    const workspaceId = wid('used')
+    expect(b.sessions.create.mock.calls[0]).toEqual([{ workspaceId, sessionId: saved.id, agentPreset: 'cordis' }])
+    if (preset === 'default') {
+      expect(b.sessions.create.mock.calls[1]).toEqual([{ workspaceId, sessionId: saved.id }])
+      expect(b.requestDraftInitialization).not.toHaveBeenCalled()
+    } else {
+      if (preset === 'cordis') expect(b.sessions.create).toHaveBeenCalledOnce()
+      else expect(b.sessions.create.mock.calls[1]).toEqual([{ workspaceId, agentPreset: 'writer' }])
+      expect(b.requestDraftInitialization).toHaveBeenCalledExactlyOnceWith(
+        b.sessions.binding(preset === 'cordis' ? saved.id : sid('created-used')), { prompt: 'draft' },
+      )
+    }
+    expect(b.selectPanel).toHaveBeenCalledExactlyOnceWith(null)
+  })
+
+  it('lets folder recovery supersede startup without replacing a later explicit selection', async () => {
+    const first = Promise.withResolvers<SessionId>()
+    const second = Promise.withResolvers<SessionId>()
+    const b = bench({
+      workspaces: workspaceState([workspace('a'), workspace('b'), workspace('c')]),
+      sessions: sessionState(),
+      configureSessions: (sessions) => { sessions.create.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise) },
+    })
+    const recovery = b.uiWorkspace.recoverWorkspace(wid('b'))
+    const opening = b.uiWorkspace.openWorkspace(wid('c'))
+    first.resolve(sid('a'))
+    second.resolve(sid('b'))
+    await Promise.all([recovery, opening])
+    expect(b.sessions.retain.mock.calls.map(([id]) => id)).toEqual([sid('created-c')])
+    expect(b.uiWorkspace.mainSession.getSnapshot()).toBe(sid('created-c'))
+  })
+
+  it('preserves a pending navigation while restoring behind it', async () => {
+    const b = bench()
+    b.uiWorkspace.startSession(undefined, { prompt: 'superseded' })
+    const next = b.layout.beginNavigation()
+    b.workspaces.list.set(workspaceState([workspace('used')]))
+    b.sessions.list.set(sessionState())
+    await setImmediate()
+    expect(next.aborted).toBe(false)
+    expect(b.uiWorkspace.mainSession.getSnapshot()).toBe(sid('created-used'))
+    expect(b.requestDraftInitialization).not.toHaveBeenCalled()
+    expect(b.selectPanel).not.toHaveBeenCalled()
   })
 
   it('lets explicit selection cancel an early panel and ignores the stale acquisition', async () => {
@@ -1418,14 +1463,19 @@ describe('UiWorkspaceService', () => {
     expect(b.selectPanel).toHaveBeenLastCalledWith('other')
   })
 
-  it('reports failed startup to a waiting user and retries on the next sidebar request', async () => {
+  it('opens the waiting panel on failure and lets later panel selections through immediately', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const b = bench({ configureSessions: (sessions) => { sessions.create.mockRejectedValueOnce(new Error('denied')) } })
     b.uiWorkspace.selectSidebarPanel('canvas' as MainPanelId)
     b.workspaces.list.set(workspaceState([workspace('a')]))
     b.sessions.list.set(sessionState())
     await setImmediate()
-    expect(b.selectPanel).not.toHaveBeenCalled()
+    expect(b.selectPanel).toHaveBeenCalledExactlyOnceWith('canvas')
+    expect(b.uiWorkspace.mainSession.getSnapshot()).toBeNull()
+    b.uiWorkspace.selectSidebarPanel('plugins' as MainPanelId)
+    expect(b.selectPanel).toHaveBeenLastCalledWith('plugins')
+    expect(b.sessions.create).toHaveBeenCalledOnce()
+    b.selectPanel.mockClear()
     expect(b.notify).toHaveBeenCalledExactlyOnceWith({ kind: 'createFailed', message: 'denied' })
     b.uiWorkspace.startSession()
     await setImmediate()
@@ -1721,14 +1771,15 @@ describe('UiWorkspaceService', () => {
           ? acquired.promise.then((id) => { acquisitionDone(); return id }) : created.promise)
       },
     })
+    await setImmediate()
     const opening = target === 'workspace' ? b.uiWorkspace.openWorkspace(wid('b')) : undefined
     if (target === 'panel') b.layout.selectPanel('other-panel' as MainPanelId)
     acquired.resolve(sid('saved'))
     await vi.waitFor(() => { expect(acquisitionDone).toHaveBeenCalledOnce() })
-    expect(b.sessions.retain).not.toHaveBeenCalled()
     created.resolve(sid('created-b'))
     await opening
-    expect(b.sessions.retain.mock.calls.map(([id]) => id)).toEqual(target === 'workspace' ? [sid('created-b')] : [])
+    expect(b.sessions.retain.mock.calls.map(([id]) => id)).toEqual(target === 'workspace' ? [sid('created-b')] : [sid('saved')])
+    expect(b.selectPanel).toHaveBeenCalledExactlyOnceWith(target === 'panel' ? 'other-panel' : null)
   })
 
   it('coalesces overlapping blank acquisitions before starting history', async () => {
@@ -1855,7 +1906,7 @@ describe('UiWorkspaceService', () => {
     const navigation = b.layout.beginNavigation()
     created.resolve(sid('restored'))
     await b.uiWorkspace.connectWorkspace(wid('a'))
-    expect(b.sessions.retained).toHaveLength(0)
+    expect(b.uiWorkspace.mainSession.getSnapshot()).toBe(sid('restored'))
     expect(b.selectPanel.mock.calls).toEqual([[panel]])
     expect(navigation.aborted).toBe(false)
   })

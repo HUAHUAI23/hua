@@ -31,9 +31,10 @@ export interface ILayout {
   /**
    * Select a global central panel without changing the current Session.
    * @param panelId - registered main key, or null to show the Conversation.
+   * @param options - An initial panel fills an untouched selection without cancelling pending navigation.
    * @throws if the selected main key is not registered; preserves the current selection.
    */
-  selectPanel(panelId: MainPanelId | null): void
+  selectPanel(panelId: MainPanelId | null, options?: { readonly initial: true }): void
   /**
    * Defer leaving a mounted panel until its editor allows the transition.
    * @param id - Panel owning the editor.
@@ -68,6 +69,7 @@ export interface ILayout {
 /** Cross-plugin panel-action face (ctx.layout). */
 export class LayoutController implements ILayout {
   private readonly prompts = new Map<MainPanelId, (resume: () => void) => void>()
+  private selected = false
   private navigation = new AbortController()
 
   /**
@@ -89,11 +91,16 @@ export class LayoutController implements ILayout {
   }
 
   /** Select a global panel or return to the Conversation. */
-  selectPanel(panelId: MainPanelId | null): void {
+  selectPanel(panelId: MainPanelId | null, options?: { readonly initial: true }): void {
     if (panelId !== null && !this.hasMainPanel(panelId)) {
       throw new Error(`layout.selectPanel: main panel "${panelId}" is not registered`)
     }
     const current = this.panelInfo.getSnapshot().activePanelId
+    if (options?.initial) {
+      if (!this.selected && current === null) this.panels.selectPanel(panelId)
+      return
+    }
+    this.selected = true
     const prompt = current !== null && current !== panelId && this.prompts.get(current)
     if (prompt) {
       const signal = this.beginNavigation()

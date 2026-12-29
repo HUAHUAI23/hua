@@ -32,11 +32,27 @@ export function KnowledgePage({ actions, t }: KnowledgePageProps) {
   const [tab, setTab] = useState<'sources' | 'templates'>('sources')
   const [choice, setChoice] = useState<ProjectId>()
   const guard = useRef<Guard>(go => { go() })
+  const generation = useRef(0)
   const load = useCallback(() => {
+    const request = ++generation.current
     setFailed(false)
-    actions.workspaces().then(setDirectory, () => { setFailed(true) })
+    void actions.workspaces().then(value => {
+      if (request !== generation.current) return
+      guard.current(() => {
+        if (request === generation.current) setDirectory(value)
+      })
+    }, () => {
+      if (request !== generation.current) return
+      guard.current(() => {
+        if (request === generation.current) setFailed(true)
+      })
+    })
   }, [actions])
-  useEffect(load, [load])
+  useEffect(() => {
+    load()
+    const stop = actions.onWorkspaceChange?.(load)
+    return () => { generation.current++; stop?.() }
+  }, [actions, load])
   const projects = (directory?.workspaces ?? []).filter(item => item.registered || item.projectId === directory?.currentProjectId)
   const selected = projects.find(item => item.projectId === (choice ?? directory?.currentProjectId))?.projectId ?? projects[0]?.projectId
   const label = (title: string) => title === 'default-workspace' ? t('defaultWorkspace') : title
