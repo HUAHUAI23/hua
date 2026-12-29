@@ -539,6 +539,18 @@ describe('desktop main startup', () => {
     expect(harness.hosts).toHaveLength(0)
   })
 
+  it.each([true, false])('starts neither Host nor windows for credential requests without private IPC (available=%s)', async (available) => {
+    vi.stubEnv('DSH_DESKTOP_UNSIGNED', '0')
+    vi.stubGlobal('process', { ...process, argv: ['desktop', '--hua-cli-credentials'], connected: false })
+    const claim = vi.spyOn(harness.app, 'requestSingleInstanceLock').mockReturnValue(available)
+    harness.app.exit.mockClear()
+    await import('../src/main.ts')
+    expect(claim).toHaveBeenCalledOnce()
+    expect(harness.app.exit).toHaveBeenCalledExactlyOnceWith(available ? 1 : 3)
+    expect(harness.windows).toHaveLength(0)
+    expect(harness.hosts).toHaveLength(0)
+  })
+
   it('ignores the windowless probe flag in release builds', async () => {
     vi.stubEnv('DSH_DESKTOP_UNSIGNED', '0')
     vi.stubEnv('HUA_WINDOWLESS_PROBE', '1')

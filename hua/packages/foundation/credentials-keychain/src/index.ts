@@ -19,6 +19,7 @@ import type {
   ResolvedCredential,
 } from '@deepseek-ai/dsh-credentials'
 import Schema from '@deepseek-ai/schemastery'
+import { DesktopCliStorage } from './desktop-cli.ts'
 import { HuaKeychainError } from './errors.ts'
 import { checkDesktopDirectory, ServerStorage } from './server.ts'
 
@@ -42,8 +43,8 @@ export interface SafeStorage {
 
 /** Package configuration. */
 export interface Config {
-  /** 桌面使用 Electron IPC，Web 与非交互命令行使用相同的服务器密文。 */
-  runtime?: 'desktop' | 'web' | 'cli'
+  /** 桌面和随包命令行使用 Electron IPC，Web 与无桌面版的命令行共用服务器密文。 */
+  runtime?: 'desktop' | 'desktop-cli' | 'web' | 'cli'
   /** Encrypted document path, defaulting to `$HUA_HOME/credentials.enc`. */
   path?: string
   /** Hua data directory used when `path` is omitted. */
@@ -53,7 +54,7 @@ export interface Config {
 /** Schemastery validator for the Host provider. */
 export const Config = Schema.object({
   path: Schema.string(), huaHome: Schema.string(),
-  runtime: Schema.union(['desktop', 'web', 'cli']).default('desktop'),
+  runtime: Schema.union(['desktop', 'desktop-cli', 'web', 'cli']).default('desktop'),
 })
 
 interface ResolvedConfig {
@@ -181,6 +182,7 @@ export class KeychainCredentialProvider extends CredentialProvider {
   private readonly config: ResolvedConfig
   private readonly storage: SafeStorage
   private readonly cli: boolean
+  private readonly desktopCli: boolean
   private readonly source: string
   private operations: Promise<void> = Promise.resolve()
 
@@ -189,6 +191,7 @@ export class KeychainCredentialProvider extends CredentialProvider {
     this.config = resolveConfig(config)
     this.storage = storage
     this.cli = config.runtime === 'cli'
+    this.desktopCli = config.runtime === 'desktop-cli'
     this.source = storage instanceof ServerStorage ? 'hua-encrypted' : 'keychain'
   }
 
@@ -201,8 +204,8 @@ export class KeychainCredentialProvider extends CredentialProvider {
   override async describe(ref: CredentialRef): Promise<CredentialInfo> {
     const value = (await this.readDocument()).refs[ref]
     return value === undefined
-      ? { configured: false, writable: true }
-      : { configured: true, source: this.source, writable: true, masked: maskCredential(value) }
+      ? { configured: false, writable: !this.desktopCli }
+      : { configured: true, source: this.source, writable: !this.desktopCli, masked: maskCredential(value) }
   }
 
   override async set(ref: CredentialRef, value: string): Promise<void> {
@@ -228,7 +231,7 @@ export class KeychainCredentialProvider extends CredentialProvider {
 
   override async describeRecord(key: CredentialKey): Promise<CredentialRecordInfo> {
     const record = (await this.readDocument()).records[key]
-    return record === undefined ? { configured: false, writable: true } : { configured: true, kind: record.kind, writable: true }
+    return record === undefined ? { configured: false, writable: !this.desktopCli } : { configured: true, kind: record.kind, writable: !this.desktopCli }
   }
 
   override async listRecords(): Promise<readonly CredentialRecordEntry[]> {
@@ -268,6 +271,7 @@ export class KeychainCredentialProvider extends CredentialProvider {
   }
 
   private async mutate(change: (current: KeychainDocument) => KeychainDocument | Promise<KeychainDocument>): Promise<boolean> {
+    if (this.desktopCli) throw new HuaKeychainError('HUA_KEYCHAIN_DESKTOP_CLI_UNAVAILABLE')
     let changed = false
     const operation = this.operations.then(async () => {
       await mkdir(dirname(this.config.path), { recursive: true, mode: DIRECTORY_MODE })
@@ -329,6 +333,14 @@ export const name = 'hua-credentials-keychain'
  * @param config - 启动配置指定的运行环境及数据目录。
  */
 export function apply(ctx: Context, config: Config): void {
+  if (config.runtime === 'desktop-cli') {
+    const home = process.env.HUA_HOME
+    if (!home || process.env.HUA_RUN_PREPARED_PID !== String(process.pid)) throw new HuaKeychainError('HUA_KEYCHAIN_DESKTOP_CLI_UNAVAILABLE')
+    const storage = new DesktopCliStorage(home, child => new DesktopSafeStorageClient(child))
+    new KeychainCredentialProvider(ctx, { runtime: 'desktop-cli', huaHome: home }, storage)
+    ctx.effect(() => () => storage.dispose(), 'hua-credentials-keychain.desktop-cli')
+    return
+  }
   if (config.runtime === 'web' || config.runtime === 'cli') {
     const { path } = resolveConfig(config)
     const storage = new ServerStorage(path, config.runtime)

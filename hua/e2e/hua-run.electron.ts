@@ -220,9 +220,10 @@ test('命令行不启用界面插件和网页服务，Host 插件与桌面版一
     expect(desktop.has('@hua/ui-knowledge')).toBe(true)
     expect([...cli].filter(isClient)).toEqual([])
     expect(cli.has('@deepseek-ai/dsh-host-webserver')).toBe(false)
+    expect(cli.has('@hua/credentials-keychain')).toBe(true)
     expect([...desktop].filter(name => !cli.has(name) && !isClient(name)).sort()).toEqual([
-      // 云端账号和桌面版保存的密钥，都要经桌面主进程读取。
-      '@hua/account', '@hua/account-platform', '@hua/credentials-keychain', '@deepseek-ai/dsh-mcp-account',
+      // 命令行可以使用随包的凭据进程，但不启用桌面云端账号。
+      '@hua/account', '@hua/account-platform', '@deepseek-ai/dsh-mcp-account',
       // 依赖 DeepSeek 账号，桌面版中也不会启动。
       '@deepseek-ai/dsh-llm-deepseek-api-key', '@deepseek-ai/dsh-web-deepseek-api', '@deepseek-ai/dsh-web-search-deepseek',
       // 网页服务，以及只为窗口提供内容的插件。

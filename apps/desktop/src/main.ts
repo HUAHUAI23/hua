@@ -83,6 +83,7 @@ import { DesktopTray } from './tray.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
 import { DesktopAccountPlatformChannel } from './account-platform-channel.ts'
 import { createCuaChannel, cuaPlatform } from './cua-channel.ts'
+import { serveCredentialRequest } from './credential-process.ts'
 import { createSafeStorageChannel } from './safe-storage-channel.ts'
 import { desktopStartupFailureScript } from './startup-failure-page.ts'
 
@@ -2016,8 +2017,13 @@ app.on('open-url', (event, url) => {
 
 // Only unsigned acceptance builds let Playwright inspect safeStorage without starting a second Host.
 const windowlessProbe = process.env.DSH_DESKTOP_UNSIGNED === '1' && process.env.HUA_WINDOWLESS_PROBE === '1'
-if (windowlessProbe && !app.requestSingleInstanceLock()) app.exit(3)
-const ownsDesktopInstance = !windowlessProbe && claimDesktopSingleInstance(app, (commandLine) => {
+const credentialProcess = process.argv.includes('--hua-cli-credentials')
+const windowless = credentialProcess || windowlessProbe
+if (windowless) {
+  if (!app.requestSingleInstanceLock()) app.exit(3)
+  else if (credentialProcess) serveCredentialRequest(app, safeStorage, resolveHuaHome())
+}
+const ownsDesktopInstance = !windowless && claimDesktopSingleInstance(app, (commandLine) => {
   for (const argument of commandLine ?? []) {
     if (argument.startsWith(`${brand.protocol}://auth/callback`)) receiveAccountCallbackUrl(argument)
   }

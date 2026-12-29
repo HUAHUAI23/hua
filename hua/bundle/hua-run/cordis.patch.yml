@@ -6,6 +6,7 @@
 - insert:
     - id: hua-run-credentials
       name: '@hua/cli-run/credentials'
+      disabled: !!js "!!process.versions.electron && process.env.ELECTRON_RUN_AS_NODE === '1'"
 
     - id: hua-run-startup
       name: '@hua/cli-run/startup'
@@ -30,7 +31,7 @@
 - id: authorization
   disabled: false
 
-# 密钥和云端账号都要经桌面主进程读取，命令行里没有它。
+# 命令行不恢复桌面版任务，也不使用云端账号。
 - id: hua-gen-tasks
   config:
     recoverOnStartup: false
@@ -39,8 +40,11 @@
   config:
     recoverOnStartup: false
 
+# 只有桌面版随包命令可用同一应用解密。普通 Node 沿用不可读提示，浏览器版需显式选择自己的凭据补丁。
 - id: credentials-keychain
-  disabled: true
+  disabled: !!js "!process.versions.electron || process.env.ELECTRON_RUN_AS_NODE !== '1'"
+  config:
+    runtime: desktop-cli
 
 - id: hua-account-platform
   disabled: true

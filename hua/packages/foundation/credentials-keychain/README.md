@@ -8,6 +8,10 @@
 
 `resolve`、`set`、`unset` 与记录操作实现 `ctx.credentials` 服务。`describe` 只返回掩码预览。只有操作需要读取值时，Host 才会请求主进程解密。
 
+## 随桌面版安装的命令行
+
+`dsh hua-run` 在加载插件前独占数据目录。随包 Electron 的 Node 模式选择 `runtime: desktop-cli`，只读当前 `HUA_HOME` 的桌面凭据。每次读取都需要当前目录的加密授权文件 `cli-credentials.grant`。同一命令内的读取排队执行，每次启动同一安装包的无窗口主进程，取得 Electron 单实例锁后只接受一条私有 IPC 解密请求。子进程确认授权、目录和密文匹配，退出后命令行再次核对授权。授权缺失、被撤回、系统拒绝解密或进程异常退出时停止，不另建主密钥。
+
 ## 浏览器与命令行
 
 `runtime: web` 使用[浏览器版凭据存储](../../../docs/adr/0006-byok-keychain-no-fallback.md)。Linux 发现 Secret Service 后还要确认系统的 secret-tool 可执行。首次保存时创建系统主密钥。首次授权中断且没有密文时，恢复服务后可重试钥匙串，不能改用文件。登录管理页通过仅限 Host 的 `huaCredentialStorage.status()` 查看方式，确认后才可调用 `enableFile()`。文件模式的保护范围和恢复步骤见[运行手册](../../../docs/runbooks/web-access.md)。不读取旧 YAML 或同名环境变量。错误码 `HUA_KEYCHAIN_SETUP_REQUIRED` 提示用户进入管理页，`HUA_KEYCHAIN_RECOVERY_REQUIRED` 提示恢复原来源。
