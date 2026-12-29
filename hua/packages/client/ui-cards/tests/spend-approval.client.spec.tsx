@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { newCanvasId, newMediaObjectId, newNodeId } from '@hua/ids'
 import { Context } from '@deepseek-ai/cordis'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -239,6 +240,48 @@ describe('approval-definition parsers', () => {
 })
 
 describe('SpendApprovalCard', () => {
+  it.each(['zh', 'en'] as const)('locates individual %s batch targets without approving or revealing keys', async (language) => {
+    const t = createLocale(language)
+    const canvasId = newCanvasId()
+    const first = newNodeId()
+    const second = newNodeId()
+    const thumbnail = { mediaId: newMediaObjectId(), video: true }
+    const targets = { canvasId, title: 'Episode', ordinal: 2, nodes: [
+      { nodeId: first, name: 'Shot', ordinal: 1, video: false },
+      { nodeId: second, name: 'Shot', ordinal: 2, video: true, thumbnail },
+    ] }
+    const submit = vi.fn(async () => {})
+    const locate = vi.fn(async () => false)
+    const view = render(<SpendApprovalCard requestKey="group" action="flow_run" target={first}
+      canAnswer={() => true} onAllowOnce={submit} onReject={submit} t={t} targets={targets} locate={locate} />)
+    expect(view.getByText('Episode (2)')).toBeTruthy()
+    expect(view.getByText('Shot (1)')).toBeTruthy()
+    expect(view.container.textContent).not.toContain(first)
+    expect(view.container.textContent).not.toContain('flow_run')
+    const image = view.container.querySelector('img')!
+    expect(image.src).toContain(`${thumbnail.mediaId}?v=poster`)
+    fireEvent.error(image)
+    expect(view.container.querySelector('img')).toBeNull()
+    await act(async () => { fireEvent.click(view.getByText('Shot (2)')) })
+    expect(locate).toHaveBeenCalledExactlyOnceWith(canvasId, second)
+    expect(view.getByText(t('unavailable'))).toBeTruthy()
+    expect(submit).not.toHaveBeenCalled()
+  })
+
+  it('keeps invalid targets and internal identifiers out of the card', () => {
+    const id = newNodeId()
+    const event = parseHuaApprovalEventData({
+      callId: id, action: 'retry_task', stage: 'request', target: id, targets: { title: ' ', nodes: [] },
+      estimate: { amount: 1, currency: 'USD' }, quotaSource: 'byok', budgetDecision: 'require_approval',
+    })
+    expect(event?.targets).toBeUndefined()
+    if (!event) throw new Error('Missing approval')
+    const view = render(<SpendApprovalHistoryView data={{ ...event, status: 'pending' }} t={createLocale('zh')} />)
+    expect(view.getByText('重试生成')).toBeTruthy()
+    expect(view.container.textContent).not.toContain(id)
+    expect(view.container.querySelector('[title]')).toBeNull()
+  })
+
   it.each(['en', 'zh'] as const)('renders %s pending card with action, target, model, estimate, quota source, and 3 actions', (lang) => {
     const t = createLocale(lang)
     const dict = lang === 'en' ? en : zh

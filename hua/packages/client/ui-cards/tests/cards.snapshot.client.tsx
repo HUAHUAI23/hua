@@ -603,6 +603,9 @@ it('cold-replays a session-scoped approval as approved-session without writes', 
   stubDomApis()
   const baseLog = readFileSync(join(import.meta.dirname, 'approval.session.v4.jsonl'), 'utf8')
   const baseEvents = parseSessionLog(baseLog).filter(event => (event.type as string) !== 'hua/approval')
+  const nodeId = '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b001'
+  const targets = { canvasId: '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b002', title: 'Episode 6',
+    nodes: [{ nodeId, name: 'Shot 6 · Harbor', video: false }] }
   const sessionEvents = [
     ...baseEvents.slice(0, 7),
     {
@@ -613,7 +616,7 @@ it('cold-replays a session-scoped approval as approved-session without writes', 
         callId: 'cold-session-grant-1',
         stage: 'request',
         action: 'generate_image',
-        target: 'Shot 6 · Harbor',
+        target: nodeId, targets,
         model: 'GPT Image 1',
         estimate: { amount: 0.25, currency: 'USD' },
         quotaSource: 'byok',
@@ -628,7 +631,7 @@ it('cold-replays a session-scoped approval as approved-session without writes', 
         callId: 'cold-session-grant-1',
         stage: 'result',
         action: 'generate_image',
-        target: 'Shot 6 · Harbor',
+        target: nodeId, targets,
         model: 'GPT Image 1',
         estimate: { amount: 0.25, currency: 'USD' },
         quotaSource: 'byok',
@@ -685,7 +688,11 @@ it('cold-replays a session-scoped approval as approved-session without writes', 
   expect(historyCard?.getAttribute('data-approval-status')).toBe('approved-session')
   expect(historyCard?.textContent).toContain('Approved (session)')
   expect(historyCard?.textContent).toContain('Approved for this tool in the current session.')
-  expect(historyCard?.querySelectorAll('button')).toHaveLength(0)
+  expect(historyCard?.textContent).toContain('Episode 6')
+  expect(historyCard?.textContent).toContain('Shot 6 · Harbor')
+  expect(historyCard?.textContent).not.toContain(nodeId)
+  expect(historyCard?.querySelectorAll('button')).toHaveLength(1)
+  expect(historyCard?.querySelector('button')?.textContent).toContain('Locate')
   expect(write).not.toHaveBeenCalled()
 })
 

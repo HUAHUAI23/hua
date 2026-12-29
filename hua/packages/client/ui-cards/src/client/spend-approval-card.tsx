@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 're
 import {
   formatApprovalEstimate,
   parseSpendApprovalReason,
+  type ApprovalTargets,
   type HuaApprovalChatData,
   type HuaApprovalStatus,
   type ParsedSpendApprovalReason,
@@ -46,7 +47,7 @@ export type InteractiveApprovalStatus =
   | 'unavailable'
 
 /** Props for the standalone interactive spend approval card. */
-export interface SpendApprovalCardProps {
+export interface SpendApprovalCardProps extends TargetProps {
   readonly requestKey: string
   readonly callId?: string
   readonly action: string
@@ -169,7 +170,60 @@ function statusTone(status: HuaApprovalStatus | InteractiveApprovalStatus): stri
   }
 }
 
-interface ApprovalMetaProps {
+interface TargetProps {
+  readonly targets?: ApprovalTargets | undefined
+  readonly locate?: ((canvasId: ApprovalTargets['canvasId'], nodeId: NonNullable<ApprovalTargets['nodes'][number]['nodeId']>) => Promise<boolean>) | undefined
+}
+
+function displayName(name: string, ordinal?: number) {
+  return ordinal ? `${name} (${ordinal})` : name
+}
+
+function TargetThumbnail({ node }: { node: ApprovalTargets['nodes'][number] }) {
+  const [failed, setFailed] = useState(false)
+  const media = node.thumbnail
+  if (media && !failed) {
+    return <img className={css.targetThumb} alt="" loading="lazy" onError={() => { setFailed(true) }}
+      src={`/hua/media/${media.mediaId}?v=${media.video ? 'poster' : 'thumb&rev=1'}`} />
+  }
+  return <svg className={css.targetThumb} aria-hidden="true" viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="1.5">
+    <rect x="6" y="8" width="20" height="16" rx="3" />
+    {node.video ? <path d="M14 12l6 4-6 4z" /> : <><circle cx="12" cy="13" r="1.5" /><path d="M7 22l6-5 3 2 5-5 5 5" /></>}
+  </svg>
+}
+
+function TargetList({ targets, locate, t }: TargetProps & { targets: ApprovalTargets; t: ApprovalMetaProps['t'] }) {
+  const [pending, setPending] = useState(false)
+  const [failed, setFailed] = useState(false)
+  async function navigate(nodeId: NonNullable<ApprovalTargets['nodes'][number]['nodeId']>) {
+    if (!locate || pending) return
+    setPending(true)
+    try {
+      setFailed(!await locate(targets.canvasId, nodeId))
+    } catch {
+      setFailed(true)
+    } finally {
+      setPending(false)
+    }
+  }
+  return <div className={css.targetList}>
+    <dt>{displayName(targets.title, targets.ordinal)}</dt>
+    {targets.nodes.map(node => {
+      const { nodeId } = node
+      const name = displayName(node.name, node.ordinal)
+      const content = <><TargetThumbnail node={node} /><span>{name}</span></>
+      return <dd key={nodeId ?? name}>
+        {nodeId && locate
+          ? <button type="button" className={css.targetLink} disabled={pending}
+            onClick={() => { void navigate(nodeId) }}>{content}<small>{t('locate')}</small></button>
+          : <span className={css.targetLink}>{content}</span>}
+      </dd>
+    })}
+    {failed && <dd role="status">{t('unavailable')}</dd>}
+  </div>
+}
+
+interface ApprovalMetaProps extends TargetProps {
   readonly action: string
   readonly target?: string | undefined
   readonly model?: string | undefined
@@ -180,7 +234,7 @@ interface ApprovalMetaProps {
   readonly t: PropsLocale<'huaCards'>['t']
 }
 
-function ApprovalDetails({ action, target, model, spec, estimate, sessionSpent, quotaSource, t }: ApprovalMetaProps) {
+function ApprovalDetails({ action, target, targets, locate, model, spec, estimate, sessionSpent, quotaSource, t }: ApprovalMetaProps) {
   const sourceLabel = quotaSource === 'cloud' ? t('sourceCloud') : quotaSource === 'byok' ? t('sourceByok') : undefined
   const estimateText = estimate
     ? formatCredits(estimate, t) ?? (quotaSource === 'cloud'
@@ -196,7 +250,7 @@ function ApprovalDetails({ action, target, model, spec, estimate, sessionSpent, 
         <dt>{t('approvalFieldAction')}</dt>
         <dd>{resolveActionLabel(action, t)}</dd>
       </div>
-      {target !== undefined && (
+      {targets ? <TargetList targets={targets} locate={locate} t={t} /> : target && !/[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}/iu.test(target) && (
         <div className={css.approvalField}>
           <dt>{t('approvalFieldTarget')}</dt>
           <dd>{target}</dd>
@@ -240,7 +294,7 @@ function ApprovalDetails({ action, target, model, spec, estimate, sessionSpent, 
  * @returns Interactive spend approval card reset per requestKey.
  */
 export function SpendApprovalCard(props: SpendApprovalCardProps) {
-  return <SpendApprovalFlow key={props.requestKey} {...props} />
+  return <div className={css.approvalDock}><SpendApprovalFlow key={props.requestKey} {...props} /></div>
 }
 
 function SpendApprovalFlow({
@@ -248,6 +302,8 @@ function SpendApprovalFlow({
   callId,
   action,
   target,
+  targets,
+  locate,
   model,
   spec,
   estimate,
@@ -342,11 +398,13 @@ function SpendApprovalFlow({
             {t(INTERACTIVE_STATUS_KEYS[effectiveStatus])}
           </span>
         </div>
-        <small title={callId}>{t('agent')}</small>
+        <small>{t('agent')}</small>
       </header>
       <ApprovalDetails
         action={action}
         target={target}
+        targets={targets}
+        locate={locate}
         model={model}
         spec={spec}
         estimate={estimate}
@@ -370,14 +428,6 @@ function SpendApprovalFlow({
         >
           {submitting === 'reject' ? t('approvalSubmitting') : t('approvalReject')}
         </button>
-        <button
-          type="button"
-          className={css.approvalOnceBtn}
-          disabled={disabled}
-          onClick={() => { submit('allow-once', onAllowOnce) }}
-        >
-          {submitting === 'allow-once' ? t('approvalSubmitting') : t('approvalAllowOnce')}
-        </button>
         {onAllowSession !== undefined && (
           <button
             type="button"
@@ -388,6 +438,14 @@ function SpendApprovalFlow({
             {submitting === 'allow-session' ? t('approvalSubmitting') : t('approvalAllowSession')}
           </button>
         )}
+        <button
+          type="button"
+          className={css.approvalOnceBtn}
+          disabled={disabled}
+          onClick={() => { submit('allow-once', onAllowOnce) }}
+        >
+          {submitting === 'allow-once' ? t('approvalSubmitting') : t('approvalAllowOnce')}
+        </button>
       </footer>
     </section>
   )
@@ -396,7 +454,7 @@ function SpendApprovalFlow({
 type SpendApprovalComposerProps =
   PropsRuntime<'conversation.composer'>
   & PropsLocale<'huaCards'>
-  & { matched: MatchedSpendApproval }
+  & { matched: MatchedSpendApproval } & TargetProps
 
 function mapDurableStatus(status: HuaApprovalStatus): InteractiveApprovalStatus {
   switch (status) {
@@ -423,7 +481,7 @@ function mapDurableStatus(status: HuaApprovalStatus): InteractiveApprovalStatus 
  * @param props - Matched pending approval, Chat state selector, and locale binding.
  * @returns Interactive spend approval card.
  */
-export function SpendApprovalComposer({ matched, useChat, t }: SpendApprovalComposerProps) {
+export function SpendApprovalComposer({ matched, useChat, t, locate }: SpendApprovalComposerProps) {
   const { approval, parsedReason } = matched
   const durable = useChat((snapshot): HuaApprovalChatData | undefined => {
     if (approval.callId === undefined) return undefined
@@ -457,6 +515,8 @@ export function SpendApprovalComposer({ matched, useChat, t }: SpendApprovalComp
       requestKey={approval.key}
       {...(approval.callId ? { callId: approval.callId } : {})}
       action={action}
+      targets={durable?.targets}
+      locate={locate}
       {...(target ? { target } : {})}
       {...(model ? { model } : {})}
       {...(spec ? { spec } : {})}
@@ -474,7 +534,7 @@ export function SpendApprovalComposer({ matched, useChat, t }: SpendApprovalComp
 }
 
 type ApprovalHistoryNodeProps =
-  PropsRuntime<'conversation.chat.node', 'hua-approval'>
+  PropsRuntime<'conversation.chat.node', 'hua-approval'> & TargetProps
   & PropsLocale<'huaCards'>
 
 /**
@@ -482,19 +542,20 @@ type ApprovalHistoryNodeProps =
  * @param props - Projected `hua-approval` Chat node and locale binding.
  * @returns Read-only spend approval card.
  */
-export function HuaApprovalHistoryCard({ node, t }: ApprovalHistoryNodeProps) {
-  return <SpendApprovalHistoryView data={node.data} t={t} />
+export function HuaApprovalHistoryCard({ node, t, locate }: ApprovalHistoryNodeProps) {
+  return <SpendApprovalHistoryView data={node.data} locate={locate} t={t} />
 }
 
 /**
  * Pure presentational view for a read-only spend approval record.
  * @param props - Projected approval data and locale binding.
- * @returns Read-only approval conclusion card without interactive controls.
+ * @returns Read-only approval conclusion card without approval controls.
  */
 export function SpendApprovalHistoryView({
   data,
   t,
-}: {
+  locate,
+}: TargetProps & {
   readonly data: HuaApprovalChatData
   readonly t: PropsLocale<'huaCards'>['t']
 }) {
@@ -512,11 +573,13 @@ export function SpendApprovalHistoryView({
             {t(HISTORY_STATUS_KEYS[data.status])}
           </span>
         </div>
-        <small title={data.callId}>{t('agent')}</small>
+        <small>{t('agent')}</small>
       </header>
       <ApprovalDetails
         action={data.action}
         target={data.target}
+        targets={data.targets}
+        locate={locate}
         model={data.model}
         spec={data.spec}
         estimate={data.estimate}

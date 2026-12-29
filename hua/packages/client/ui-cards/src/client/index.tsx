@@ -547,6 +547,7 @@ function registerCards(ctx: Context): void {
       }
     },
   }
+  const locate = (canvasId: CanvasId, nodeId: NodeId) => actions.locate(canvasId, nodeId)
   ctx.effect(() => ctx.locale.register('huaCards', { en, zh }), 'hua canvas card dictionaries')
   for (const key of new Set([
     'split_text_to_canvases',
@@ -599,6 +600,7 @@ function registerCards(ctx: Context): void {
     name: 'conversation.chat.node',
     key: 'hua-approval',
     locale: 'huaCards',
+    inject: () => ({ locate }),
   }, HuaApprovalHistoryCard))
   const lookupDurableApproval = (sessionId: string, callId: string) => {
     const conversation = ctx.get('uiConversation')
@@ -622,6 +624,7 @@ function registerCards(ctx: Context): void {
     priority: 0,
     select: ({ pendingInteraction }: ComposerChainProps) => matchHuaSpendApproval(pendingInteraction, lookupDurableApproval),
     locale: 'huaCards',
+    inject: () => ({ locate }),
   }, SpendApprovalComposer))
 }
 

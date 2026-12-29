@@ -1,10 +1,24 @@
 /** Projection of durable `hua/approval` Session events into read-only Chat nodes. */
+import { CanvasIdSchema, MediaObjectIdSchema, NodeIdSchema } from '@hua/contracts'
+import { z } from 'zod'
 import type { ChatConversationViewNode } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {
   ConversationLocation,
   ConversationNodeContext,
   ConversationNodeDefinition,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
+
+const ordinal = z.number().int().positive().optional()
+const targetsSchema = z.object({
+  canvasId: CanvasIdSchema, title: z.string().trim().min(1), ordinal,
+  nodes: z.array(z.object({
+    nodeId: NodeIdSchema.optional(), name: z.string().trim().min(1), ordinal, video: z.boolean(),
+    thumbnail: z.object({ mediaId: MediaObjectIdSchema, video: z.boolean() }).optional(),
+  })).min(1),
+})
+
+/** Quote-time labels and media references. Planned asset nodes have no ID before approval. */
+export type ApprovalTargets = z.infer<typeof targetsSchema>
 
 /** Billing source recorded on spend approval requests and audit events. */
 export type SpendQuotaSource = 'byok' | 'cloud'
@@ -32,6 +46,7 @@ export type SpendApprovalSpec = Readonly<Record<string, string>>
 
 /** Validated payload of a durable `hua/approval` Session event. */
 export interface HuaApprovalEventData {
+  readonly targets?: ApprovalTargets
   readonly callId: string
   readonly stage: 'request' | 'result'
   readonly action: string
@@ -74,6 +89,7 @@ export type HuaApprovalStatus =
 
 /** Final keyed Chat payload for one durable spend approval record. */
 export interface HuaApprovalChatData {
+  readonly targets?: ApprovalTargets
   readonly callId: string
   readonly action: string
   readonly target?: string
@@ -98,6 +114,7 @@ declare module '@deepseek-ai/dsh-client-ui-chat/client' {
 }
 
 interface HuaApprovalState {
+  readonly targets?: ApprovalTargets
   readonly callId: string
   readonly stage: 'request' | 'result'
   readonly action: string
@@ -219,12 +236,14 @@ export function parseHuaApprovalEventData(raw: unknown): HuaApprovalEventData | 
   ) {
     return null
   }
+  const targets = targetsSchema.safeParse(raw.targets)
   const target = readNonEmptyString(raw.target)
   const model = readNonEmptyString(raw.model)
   return {
     callId,
     stage,
     action,
+    ...(targets.success ? { targets: targets.data } : {}),
     ...(target ? { target } : {}),
     ...(model ? { model } : {}),
     ...(spec ? { spec } : {}),
@@ -338,6 +357,7 @@ function projectApproval(
   return {
     callId: state.callId,
     action: state.action,
+    ...(state.targets && { targets: state.targets }),
     ...(state.target ? { target: state.target } : {}),
     ...(state.model ? { model: state.model } : {}),
     ...(state.spec ? { spec: state.spec } : {}),
