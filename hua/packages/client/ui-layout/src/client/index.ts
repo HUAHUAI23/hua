@@ -14,7 +14,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-permission-presets/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
+import type { AssetVariantId, CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import {
   CanvasHome,
   SessionCanvas,
@@ -52,6 +52,7 @@ export interface CanvasAssetLinks {
   readonly canvasId: CanvasId
   readonly target: NodeId | undefined
   readonly usage: ReadonlyMap<string, readonly CanvasAssetUse[]>
+  readonly imageProducer: (variant: AssetVariantId, images: readonly { variantId: AssetVariantId; mediaId: MediaObjectId }[]) => NodeId | undefined
   readonly highlight: (ids: readonly NodeId[]) => void
   readonly attach: (target: NodeId, mediaObjectId: MediaObjectId, name: string) => void
 }

@@ -444,6 +444,13 @@ button.uploadEmpty { border: 0; background: transparent; color: inherit; font: i
 @container (width >= 680px) {
   .surface:has(~ [data-asset-drawer]) { inset-inline-end: var(--asset-drawer-width); }
 }
+@container (width < 680px) {
+  .surface:has(~ [data-asset-drawer]) .notice[role=alert] {
+    z-index: 13;
+    overflow-wrap: anywhere;
+  }
+  .notice button { flex-shrink: 0; }
+}
 .notice[role=status] { pointer-events: none; }
 .notice[role=status] button { pointer-events: auto; }
 .selectionBar {

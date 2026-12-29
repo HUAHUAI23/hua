@@ -224,12 +224,6 @@ function StoryAssetsBoardContent({
     () => (selectedAssetId ? assets.find(item => item.id === selectedAssetId) ?? null : null),
     [assets, selectedAssetId],
   )
-  const activeTakenRefKeys = useMemo(() => {
-    const keys = new Set<string>(reservedRefsQuery.data ?? [])
-    for (const asset of assets) keys.add(asset.refKey)
-    return keys
-  }, [assets, reservedRefsQuery.data])
-
   const formAssets = formAssetsQuery.data ?? []
   const openCreate = (): void => {
     if (activeScope === null || scopeDataState !== 'ready') return
@@ -260,10 +254,10 @@ function StoryAssetsBoardContent({
     openEdit(existing, formState?.target)
   }, [formState?.target, openEdit])
 
-  const openDelete = (asset: AssetView): void => {
+  const openDelete = useCallback((asset: AssetView): void => {
     deleteMutation.reset()
     setPendingDelete(asset)
-  }
+  }, [deleteMutation])
 
   const closeForm = useCallback((): void => { setFormState(null) }, [])
   const handleFormSubmit = useCallback((input: AssetInput): void => {
@@ -295,15 +289,10 @@ function StoryAssetsBoardContent({
 
   return (
     <Container className={css.board} data-testid="hua-assets-board">
-      {drawer ? <header className={css.drawerHeader}>
-        {selectedAsset ? <>
-          <button type="button" className={css.secondaryButton} onClick={closeDetail}>{t('drawerBack')}</button>
-          <button type="button" className={css.dangerGhostButton} onClick={() => { openDelete(selectedAsset) }}>{t('delete')}</button>
-        </> : <>
-          <h2>{t('drawerTitle')}</h2>
-          {assets.length > 0 && <button type="button" className={css.primaryButton} disabled={!canCreate}
-            onClick={openCreate}>{t('drawerNew')}</button>}
-        </>}
+      {drawer ? !selectedAsset && <header className={css.drawerHeader}>
+        <h2>{t('drawerTitle')}</h2>
+        {assets.length > 0 && <button type="button" className={css.primaryButton} disabled={!canCreate}
+          onClick={openCreate}>{t('drawerNew')}</button>}
         <CloseButton label={t('drawerClose')} onClick={drawer.close} />
       </header> : <header className={css.header}>
         <div className={css.titleBlock}>
@@ -605,13 +594,14 @@ function StoryAssetsBoardContent({
             actions={actions}
             activeCanvasId={activeCanvasId}
             asset={selectedAsset}
-            label={labels.get(selectedAsset.refKey) ?? selectedAsset.name}
+            key={selectedAsset.id}
+            assets={assets}
             links={drawer?.assetLinks}
-            embedded={!!drawer}
+            closeDrawer={drawer?.close}
+            onDeleteAsset={openDelete}
             onClose={closeDetail}
             onEditAsset={openEdit}
             t={t}
-            takenRefKeys={activeTakenRefKeys}
           />
         ) : null}
       </div>

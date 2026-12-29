@@ -3,6 +3,7 @@
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import {
   UUID_V7_PATTERN,
+  type AssetVariantId,
   type CanvasId,
   type ConnectionId,
   type DeviceId,
@@ -22,6 +23,8 @@ const uuidv7 = z.string().regex(UUID_V7_PATTERN, 'Expected a lowercase UUIDv7')
 export const CanvasIdSchema = uuidv7.transform(value => brandString<CanvasId>(value))
 /** DOC 的文档 id，供文档引用和镜头身份共用。 */
 export const DocumentIdSchema = uuidv7.transform(value => brandString<Branded<'HuaDocumentId'>>(value))
+/** 资产造型 id。 */
+export const AssetVariantIdSchema = uuidv7.transform(value => brandString<AssetVariantId>(value))
 /** PLY 的作品标识。画布分区、计划和工作台共用此类型。 */
 export type ScriptId = Branded<'HuaScriptId'>
 /** 作品 id。 */

@@ -53,6 +53,24 @@ export function storyAssetsContract(setup: () => Fixture | Promise<Fixture>): vo
     expect(names().display('@@scene_1 @scene_10')).toBe('@@scene_1 @scene_10')
   })
 
+  it('round trips named looks through prompt saves, duplicate titles and renamed assets', async () => {
+    const { assets, canvas } = await setup()
+    const asset = assets.upsert(canvas, { ...character, name: '林岚', variants: [
+      { stateKey: 'rain', title: '雨衣' }, { stateKey: 'night', title: '雨衣' },
+    ] }, origin)
+    const [, rain, night] = assets.get(asset.id).variants
+    if (!rain || !night) throw new Error('Expected two looks')
+    const names = () => assetNames(assets.list(canvas))
+    const stored = `@${rain.refKey} 在码头 @${night.refKey}`
+    expect(names().display(stored)).toBe('@林岚 · 雨衣 在码头 @林岚 · 雨衣（2）')
+    expect(names().encode(names().display(stored)).text).toBe(stored)
+    expect(assets.resolveRef(canvas, '@林岚 · 雨衣')).toEqual({ kind: 'variant', assetId: asset.id, variantId: rain.id })
+    assets.upsert(canvas, { ...asset, name: '林' }, origin)
+    assets.upsert(canvas, { type: 'prop', name: '林' }, origin)
+    expect(names().display(stored)).toContain('@林（角色） · 雨衣')
+    expect(names().encode(names().display(stored)).text).toBe(stored)
+  })
+
   it('keeps independent scopes even when the same names and keys are used', async () => {
     const { assets, canvas, project } = await setup()
     expect(assets.list(canvas)).toEqual([])

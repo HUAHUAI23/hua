@@ -608,29 +608,30 @@
   gap: 8px;
 }
 
-.detailHeaderButtons {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.detailHeaderTop > .field { flex: 1; min-width: 0; }
+
+.detailName, .detailDescription {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: text;
 }
 
+.detailIcon > span { display: none; }
+.detailHeading { flex: 1; min-width: 0; margin: 0; line-height: 1; }
+
 .detailName {
-  margin: 0;
+  width: 100%;
   font-size: 16px;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.35;
   color: var(--dsw-alias-label-primary);
 }
 
-.detailRefRow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
 .detailDescription {
-  margin: 0;
+  white-space: pre-wrap;
   font-size: 13px;
   line-height: 1.5;
   color: var(--dsw-alias-label-secondary);
@@ -739,6 +740,7 @@
 }
 
 .variantItem {
+  position: relative;
   display: grid;
   gap: 8px;
   padding: 10px 12px;
@@ -869,6 +871,7 @@
 }
 
 .galleryCard {
+  position: relative;
   display: grid;
   gap: 8px;
   padding: 8px;
@@ -934,12 +937,6 @@
   border: 0.5px solid var(--dsw-alias-border-l3);
 }
 
-.galleryCardMeta {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-}
-
 .galleryCaption {
   margin: 0;
   font-size: 13px;
@@ -949,12 +946,29 @@
   white-space: nowrap;
 }
 
-.galleryCardActions {
+.lookActions, .galleryCardActions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 6px;
+}
+
+@media (hover: hover) {
+  .galleryCardActions, .lookActions {
+    position: absolute;
+    inset-inline-end: 4px;
+    bottom: 4px;
+    background: var(--dsw-alias-bg-overlay);
+    border-radius: var(--dsw-radius-md);
+    opacity: 0;
+    pointer-events: none;
+  }
+  .galleryCard:hover .galleryCardActions, .galleryCard:focus-within .galleryCardActions,
+  .variantItem:hover .lookActions, .variantItem:focus-within .lookActions {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 .inheritedGallery {
@@ -1041,14 +1055,20 @@
 .drawer .stateBox { border: 0; padding: 12px; margin: 0; height: 100%; }
 .drawer .stateDescription { max-width: 28ch; }
 .drawer .stateBox button { height: auto; min-height: 32px; padding-block: 6px; white-space: normal; }
-.drawer .detailPanel { border: 0; overflow: auto; display: block; }
+.drawer .detailPanel { border: 0; }
 .drawer .detailHeader { background: transparent; }
 .drawer .variantItem[data-selected='true'] {
   border-color: var(--dsw-alias-border-l3);
   background: var(--dsw-alias-interactive-bg-hover);
   box-shadow: none;
 }
-.drawer .detailBody { overflow: visible; }
+.drawer .detailBody { grid-template-columns: minmax(0, 1fr); }
+.drawer .detailSection { gap: 8px; min-width: 0; }
+.drawer .variantItemTitle { overflow-wrap: anywhere; font-weight: 500; }
+.drawer .galleryCard { padding: 0; border: 0; gap: 4px; }
+.drawer .galleryThumbButton { aspect-ratio: 1; }
+.drawer .galleryVirtualRow > :only-child { grid-column: 1 / -1; }
+.drawer .galleryVirtualRow > :only-child .galleryThumbButton { aspect-ratio: 16 / 9; }
 .drawer .detailHeader, .drawer .detailBody { padding-inline: 14px; }
 
 .coverGrid {

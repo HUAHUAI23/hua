@@ -2,7 +2,7 @@
 import type { AssetVideo } from '@hua/contracts'
 import type { MediaObjectId } from '@hua/ids'
 import { editVoices, replacePrimary } from './voices.ts'
-import { assetKey } from './names.ts'
+import { assetKey, variantRefs } from './names.ts'
 import {
   AssetError, newAssetId, newAssetImageId, newVariantId,
   type AssetDetail, type AssetFilter, type AssetId, type AssetImage, type AssetScope,
@@ -60,8 +60,8 @@ function fakeVideo(mediaId: MediaObjectId): AssetVideo {
   return { mediaId, mime: 'video/mp4', poster: 'poster', durationMs: 1000, bytes: 1024 }
 }
 
-function summary({ videos: _videos, voices: _voices, variants: _variants, images: _images, ...view }: AssetDetail): AssetView {
-  return structuredClone(view)
+function summary({ videos: _videos, voices: _voices, variants, images: _images, ...view }: AssetDetail): AssetView {
+  return structuredClone({ ...view, variantRefs: variantRefs(variants) })
 }
 
 /**
@@ -93,7 +93,7 @@ export function createFakeStoryAssets(): StoryAssets {
     get(id) {
       const record = records.get(id)
       if (!record) throw new AssetError('HUA_ASSET_NOT_FOUND')
-      return structuredClone(record)
+      return structuredClone({ ...record, variantRefs: variantRefs(record.variants) })
     },
     upsert(scope, input, origin) {
       const name = input.name.normalize('NFKC').trim()
@@ -123,7 +123,7 @@ export function createFakeStoryAssets(): StoryAssets {
       const variants = mergeVariants(view, prior?.variants ?? [], input.variants ?? [], taken)
       for (const variant of variants) taken.add(variant.refKey)
       records.set(view.id, { ...view, videos, voices: replacePrimary(prior?.voices ?? [], input.voiceMediaId), variants, images: prior?.images ?? [] })
-      return structuredClone(view)
+      return structuredClone({ ...view, variantRefs: variantRefs(variants) })
     },
     copy(id, scope, { name }, origin) {
       const source = this.get(id)
@@ -146,7 +146,7 @@ export function createFakeStoryAssets(): StoryAssets {
       }))
       const view = { ...created, voiceMediaId, videoCount }
       records.set(created.id, { ...view, videos, voices, variants, images })
-      return structuredClone(view)
+      return structuredClone({ ...view, variantRefs: variantRefs(variants) })
     },
     changeVideo(id, { mediaId, action }) {
       const asset = records.get(id)

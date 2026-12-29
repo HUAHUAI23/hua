@@ -508,8 +508,8 @@ it('edits only the caption and reuses the Host prefilled node without a generati
   const prepare = () => invoke('prepare_asset_node', { ref: young.refKey })
   expect((await prepare()).value).toEqual({ canvasId, nodeId, created: true })
   const prompt = `@${young.refKey} 蓝衣`
-  expect(canvas.apply.mock.calls[0]?.[1]).toMatchObject([{ op: 'add_node', node: { nodeType: 'image_generation', prompt } }])
-  canvas.read.mockReturnValue({ nodes: [{ id: nodeId, data: { nodeType: 'image_generation', prompt } }] })
+  expect(canvas.apply.mock.calls[0]?.[1]).toMatchObject([{ op: 'add_node', node: { nodeType: 'image_generation', assetVariantId: young.id, prompt } }])
+  canvas.read.mockReturnValue({ nodes: [{ id: nodeId, data: { nodeType: 'image_generation', assetVariantId: young.id, prompt, mediaView: { versions: [] } } }] })
   expect((await prepare()).value).toEqual({ canvasId, nodeId, created: false })
   expect(canvas.apply).toHaveBeenCalledTimes(1)
 })
@@ -553,6 +553,22 @@ it('在选中的其他会话画布读取保留引用并准备节点', async () =
   expect((await invoke('prepare_asset_node', { ref: asset.refKey })).value).toMatchObject({ canvasId: id, created: true })
   expect(ctx.canvas.read(id).nodes).toHaveLength(1)
   expect(ctx.canvas.read(scope.id).nodes).toEqual([])
+})
+
+it('places prepared nodes beyond moved and resized shots with room for connectors', async () => {
+  const { ctx, storyAssets, scope, invoke } = await setup(undefined, true)
+  if (scope.kind !== 'canvas') throw new Error('Expected bound canvas')
+  const asset = storyAssets.upsert(scope, { type: 'character', name: '林岚' }, { author: 'person' })
+  for (const width of [280, 790]) {
+    ctx.canvas.apply(scope.id, [{
+      op: 'add_node', node: { nodeType: 'image_generation', title: '镜头', prompt: `@${asset.refKey} 在码头争吵` },
+      frame: { position: { x: 420, y: 100 }, size: { width, height: 240 } },
+    }], { author: 'person', clientId: 'artist' })
+    expect((await invoke('prepare_asset_node', { ref: asset.refKey })).value).toMatchObject({ created: true })
+    const created = ctx.canvas.read(scope.id).nodes.find(node => node.createdBy === 'agent')
+    expect(created?.frame.position.x).toBeGreaterThanOrEqual(420 + width + 60)
+    expect(ctx.canvas.undoAgentCall(scope.id, callId)).toBe('undone')
+  }
 })
 
 it('records the agent call for undo and reuses the node without writing', async () => {

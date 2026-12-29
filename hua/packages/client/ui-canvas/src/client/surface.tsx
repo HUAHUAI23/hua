@@ -1,4 +1,4 @@
-import { assetNames, type AssetView } from '@hua/story-assets/types'
+import { assetNames, imageProducers, type AssetView } from '@hua/story-assets/types'
 import { CanvasEdits } from './editor-draft.ts'
 import { ExpandEditor } from './expanded-editor.tsx'
 import { AssetNamesContext, PromptAssetsContext } from './asset-names.ts'
@@ -1832,12 +1832,16 @@ export function Surface({
   const target = selectedNode?.data.nodeType === 'image_generation' || selectedNode?.data.nodeType === 'video_generation'
     ? selectedNode.id : undefined
   const revision = mirror?.seq
-  const usage = useMemo(() => onAssetLinks && mirror ? assetUsage(pendingEdits.mergeNodes(mirror.listNodes())) : undefined,
+  const usage = useMemo(() => {
+    if (!onAssetLinks || !mirror) return undefined
+    const nodes = pendingEdits.mergeNodes(mirror.listNodes())
+    return { usage: assetUsage(nodes), imageProducer: imageProducers(nodes) }
+  },
     [onAssetLinks, mirror, pendingEdits, revision, pendingWrites])
   useLayoutEffect(() => {
     if (!usage || !onAssetLinks) return
     onAssetLinks({
-      canvasId, target, usage, highlight: ids => { assetHighlights.replace(ids) },
+      canvasId, target, ...usage, highlight: ids => { assetHighlights.replace(ids) },
       attach: (id, mediaObjectId, name) => { void dropImage.current({ mediaObjectId, name }, undefined, id) },
     })
   }, [canvasId, onAssetLinks, usage, target, assetHighlights])

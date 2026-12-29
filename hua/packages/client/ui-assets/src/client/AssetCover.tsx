@@ -61,11 +61,13 @@ export function AssetCover({ actions, asset, links, canvasId, open, reference, t
     {isError ? <button type="button" className={css.reference} onClick={() => { void refetch() }}>{t('retry')}</button>
       : data && !available && canvasId && <button type="button" className={css.reference}
         disabled={!actions.openImageNode || generate.isPending}
-        onClick={() => { generate.mutate({ canvasId, assetId: asset.id }) }}>{t('generateReference')}</button>}
+        onClick={() => { generate.mutate({ canvasId, assetId: asset.id }) }}>
+          {t(links?.imageProducer(data.defaultVariantId, data.images) ? 'viewImageNode' : 'generateReference')}
+        </button>}
     {generate.isError && <span role="alert">{t('openImageNodeError')}</span>}
-    {target
-      ? <button type="button" className={css.reference} disabled={!available}
-        onClick={() => { if (available) links.attach(target, cover.mediaId, asset.name) }}>{t('useReference')}</button>
-      : <button type="button" className={css.reference} onClick={() => { reference(asset) }}>{t('referenceAsset')}</button>}
+    {available && (target
+      ? <button type="button" className={css.reference}
+        onClick={() => { links.attach(target, cover.mediaId, asset.name) }}>{t('useReference')}</button>
+      : <button type="button" className={css.reference} onClick={() => { reference(asset) }}>{t('referenceAsset')}</button>)}
   </li>
 }

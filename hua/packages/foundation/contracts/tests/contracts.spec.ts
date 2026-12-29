@@ -157,6 +157,14 @@ describe('node inputs', () => {
     expect(NodeInitSchema.safeParse({ nodeType: 'text', title: 'X', id: newNodeId() }).success).toBe(false)
   })
 
+  it('accepts a reference image target only on image creation', () => {
+    const input = { nodeType: 'image_generation', title: '雨衣', assetVariantId: uuidv7() }
+    expect(NodeInitSchema.parse(input)).toEqual(input)
+    expect(NodeInitSchema.safeParse({ ...input, assetVariantId: '' }).success).toBe(false)
+    expect(NodeInitSchema.safeParse({ ...input, nodeType: 'video_generation' }).success).toBe(false)
+    expect(NodePatchSchema.safeParse(input).success).toBe(false)
+  })
+
   it('accepts only fields of the declared node type in a patch', () => {
     expect(NodePatchSchema.parse({ nodeType: 'text', text: 'updated' })).toEqual({ nodeType: 'text', text: 'updated' })
     expect(NodePatchSchema.safeParse({ nodeType: 'text', prompt: 'wrong field' }).success).toBe(false)
