@@ -250,7 +250,7 @@ jobs:
   desktop-e2e:
     needs: [ci-build, changes]
     if: needs.changes.outputs.desktop-e2e == 'true'
-    name: Desktop E2E (${{ matrix.shard }}/3)
+    name: Desktop E2E (${{ matrix.shard }}/4)
     concurrency:
       group: ${{ github.event_name == 'pull_request' && format('ci-{0}-desktop-e2e-{1}', github.event.pull_request.number, matrix.shard) || format('ci-skipped-desktop-e2e-{0}-{1}', github.run_id, matrix.shard) }}
       cancel-in-progress: true
@@ -258,11 +258,11 @@ jobs:
       contents: read
     # 与 hua-full-checks 相同，不用 ubuntu-latest：26.04 的系统 glib 会让 Desktop Host 调用 sharp 时段错误（#531）。
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -312,7 +312,7 @@ jobs:
         env:
           HUA_FFMPEG_ROOT: ${{ runner.temp }}/hua-ffmpeg
         # --fully-parallel 让分片按用例而不是按文件划分；每个分片内仍只有一个 worker。
-        run: source hua/scripts/engineer-env.sh CI >/dev/null && xvfb-run -a pnpm --filter @hua/e2e test --fully-parallel --shard "${{ matrix.shard }}/3"
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && xvfb-run -a pnpm --filter @hua/e2e test --fully-parallel --shard "${{ matrix.shard }}/4"
       - name: Install browser for Hua Web
         id: web-browser
         if: ${{ !cancelled() && matrix.shard == 1 && steps.native-imports.outcome == 'success' }}
