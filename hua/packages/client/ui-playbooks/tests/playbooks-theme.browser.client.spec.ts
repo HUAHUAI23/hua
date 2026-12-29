@@ -324,8 +324,10 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
         }
         await page.click('[data-testid="script-detail-back"]')
         await page.setViewportSize({ width: 1440, height: 900 })
-        await page.hover('article:first-child')
-        await page.waitForSelector('article:first-child button:has-text("重命名")')
+        const firstCard = '[data-testid^="playbook-script-card-"] >> nth=0'
+        const more = '[data-testid="playbooks-script-grid"] button[aria-haspopup="menu"] >> nth=0'
+        await page.hover(firstCard)
+        await page.waitForSelector(more)
         const background = await page.evaluate(() => getComputedStyle(document.body).backgroundColor)
         expect(pageErrors, `${theme} page errors`).toEqual([])
 
@@ -351,8 +353,9 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
         }
         await page.click('[data-testid="script-detail-back"]')
         await page.setViewportSize({ width: 1440, height: 900 })
-        await page.hover('article:first-child')
-        await page.click('article:first-child button:has-text("删除")')
+        await page.hover(firstCard)
+        await page.click(more)
+        await page.click('[role="menuitem"]:has-text("删除")')
         await page.waitForSelector('[data-testid="confirm-delete"]')
         if (process.env.CAPTURE_SCREENSHOTS === '1') {
           await page.screenshot({ animations: 'disabled', path: resolve(screenshotDir, `delete-${theme}.png`) })

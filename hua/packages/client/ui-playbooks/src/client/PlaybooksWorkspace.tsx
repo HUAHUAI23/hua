@@ -16,7 +16,7 @@ import {
   resolveCanvasPlaybookScope,
 } from './domain.ts'
 import type { TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
-import { Select } from '@hua/ui-kit/client'
+import { ProjectCard, ProjectGrid, Select } from '@hua/ui-kit/client'
 import type { ConversationDock } from './conversationDock.tsx'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import { MethodLibraryView } from './MethodLibraryView.tsx'
@@ -293,6 +293,8 @@ function PlaybooksWorkspaceInner({
     setCreateOpen(true)
   }, [changeDraft])
 
+  const createFromSearch = useCallback(() => { openCreateModal(searchQuery.trim()) }, [openCreateModal, searchQuery])
+
   const openScriptSummary = useCallback((script: ScriptSummary) => {
     setRestored(undefined)
     setWorkspace({ ...(!projects && activeCanvas && { canvasId: activeCanvas.id }), scope: script.scope })
@@ -454,7 +456,7 @@ function PlaybooksWorkspaceInner({
                 <button
                   className={styles.primaryButton}
                   data-testid="playbooks-new-script-button"
-                  onClick={() => { openCreateModal(searchQuery.trim()) }}
+                  onClick={createFromSearch}
                   type="button"
                 >
                   + {t('newScript')}
@@ -559,7 +561,7 @@ function PlaybooksWorkspaceInner({
                     </button>
                     <button
                       className={styles.primaryButton}
-                      onClick={() => { openCreateModal(searchQuery.trim()) }}
+                      onClick={createFromSearch}
                       type="button"
                     >
                       {formatMessage(t('createNamedScript'), { name: searchQuery.trim() })}
@@ -567,28 +569,17 @@ function PlaybooksWorkspaceInner({
                   </div>
                 </div>
               ) : (
-                <div className={styles.scriptGrid} data-testid="playbooks-script-grid">
+                <ProjectGrid count={visibleScripts.length} testId="playbooks-script-grid" t={t}>
+                  {!archived && activeScope && <ProjectCard
+                    name={searching ? formatMessage(t('createNamedScript'), { name: searchQuery.trim() }) : t('newScript')}
+                    data-testid="playbooks-new-script-card"
+                    onClick={createFromSearch}
+                    cover={<PlaybookBookCover draft t={t} />}
+                    meta={t('newCardHint')} />}
                   {visibleScripts.map(script => (
                     <ScriptCard workspaceTitle={all ? workspaceTitle(script.scope.id) : undefined} actions={actions} key={script.id} onOpen={openScriptSummary} script={script} t={t} />
                   ))}
-
-                  {!archived && activeScope && <button
-                    className={styles.newScriptCard}
-                    data-testid="playbooks-new-script-card"
-                    onClick={() => { openCreateModal(searchQuery.trim()) }}
-                    type="button"
-                  >
-                    <PlaybookBookCover draft t={t} />
-                    <span className={styles.newScriptCardBody}>
-                      <span className={styles.scriptCardTitle}>
-                        {searching
-                          ? formatMessage(t('createNamedScript'), { name: searchQuery.trim() })
-                          : t('newScript')}
-                      </span>
-                      <span className={styles.newScriptCardHint}>{t('newCardHint')}</span>
-                    </span>
-                  </button>}
-                </div>
+                </ProjectGrid>
               )}
 
               {scriptsQuery.hasNextPage ? (

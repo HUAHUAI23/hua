@@ -26,8 +26,8 @@ export interface CanvasCreateRequest {
 /** Bounded preview for a visible Home card. */
 export interface CanvasPreview {
   readonly count: number
-  readonly images: readonly MediaObjectId[]
-  readonly positions: readonly { readonly x: number; readonly y: number }[]
+  /** Up to three image or video IDs, newest first, for thumbnail fallback. */
+  readonly covers: readonly MediaObjectId[]
 }
 
 /** Canvas metadata returned from the Home canvas list. */

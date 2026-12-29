@@ -12,7 +12,7 @@ function setup(empty = false) {
   const last = { ...first, id: newCanvasId(), title: 'Rain', updatedAt: 2 }
   const image = newMediaObjectId()
   const previewCanvas = vi.fn(async (id: string) => ({
-    positions: [{ x: 10, y: -10 }], images: id === first.id ? [image] : [], count: 1,
+    covers: id === first.id ? [image, newMediaObjectId()] : [], count: 1,
   }))
   const actions = { previewCanvas, manageCanvas: vi.fn(async () => last) }
   const props = {
@@ -23,13 +23,20 @@ function setup(empty = false) {
   return { first, last, image, actions, props, view }
 }
 
-it('sorts by update, previews images or positions, searches names and opens the entire card', async () => {
+it('sorts by update, previews the latest cover or a board, searches names and opens the entire card', async () => {
   const { first, image, props, view } = setup()
   expect(await screen.findAllByText('1 个节点')).toHaveLength(2)
-  expect(view.container.querySelector('li strong')?.textContent).toBe('Rain')
+  expect(Array.from(view.container.querySelectorAll('li strong'), element => element.textContent)).toEqual([zh.newCanvas, 'Rain', 'Ocean'])
+  expect(screen.getByText('最近更新 · 2')).toBeTruthy()
   expect(view.container.querySelector('li svg rect')).toBeTruthy()
   expect(view.container.querySelector('li img')?.getAttribute('src')).toContain(image)
+  expect(view.container.querySelectorAll('li img')).toHaveLength(1)
+  fireEvent.error(view.container.querySelector('li img')!)
+  expect(view.container.querySelector('li img')?.getAttribute('src')).not.toContain(image)
+  fireEvent.error(view.container.querySelector('li img')!)
+  expect(screen.getByTitle('Ocean').querySelector('svg')).toBeTruthy()
   fireEvent.change(screen.getByLabelText(zh.search), { target: { value: 'OCE' } })
+  expect(screen.getByText('最近更新 · 1')).toBeTruthy()
   expect(screen.queryByText('Rain')).toBeNull()
   fireEvent.click(screen.getByText('1 个节点'))
   expect(props.open).toHaveBeenCalledWith(first)

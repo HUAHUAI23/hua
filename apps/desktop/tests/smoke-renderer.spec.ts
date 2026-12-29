@@ -75,21 +75,30 @@ function windowFixture(
       },
     }
   }
+  const canvasHome = {
+    locator(selector: string, filter?: { hasText: RegExp }) {
+      if (selector === 'header') return canvasButtons(true)
+      if (selector !== 'p' || !filter?.hasText.test('Create a canvas to begin.') || !filter.hasText.test('新建画布以开始创作。')) {
+        throw new Error(`Unexpected canvas home selector: ${selector}`)
+      }
+      return { waitFor: async () => {
+        if (loadError || existingCanvas) await new Promise(() => {})
+      } }
+    },
+    getByRole: vi.fn((role: string) => {
+      if (role !== 'list') throw new Error(`Unexpected canvas home role: ${role}`)
+      return canvasButtons(false)
+    }),
+  }
   const page = Object.assign(events, {
     url: vi.fn(() => 'dsh-app://app/'),
     isClosed: vi.fn(() => false),
     consoleMessages: async () => history.map(text => ({ text: () => text })),
     waitForURL: vi.fn(async () => {}),
-    locator: vi.fn((selector: string, filter?: { hasText: RegExp }) => {
+    locator: vi.fn((selector: string) => {
       const editorWait = editorWaits.get(selector)
       if (editorWait) return { waitFor: editorWait }
-      if (selector === 'main > p') {
-        return { waitFor: async () => {
-          if (loadError || existingCanvas || !filter?.hasText.test('Create a canvas to begin.')) await new Promise(() => {})
-        } }
-      }
-      if (selector === 'main > header') return canvasButtons(true)
-      if (selector === 'main > ul') return canvasButtons(false)
+      if (selector === 'main') return canvasHome
       if (selector === 'body') return { innerText: async () => bodyText, waitFor: vi.fn() }
       if (selector === '[data-hua-startup-failure]') {
         return { waitFor: vi.fn(async () => { if (!startupFailure) await new Promise(() => {}) }) }
@@ -135,7 +144,7 @@ function windowFixture(
   })
   const close = vi.fn(async () => {})
   const launch = vi.spyOn(_electron, 'launch').mockResolvedValue({ firstWindow: async () => page, close })
-  return { launch, page, close, editorWaits, waitFor, newCanvasClick, headerClick }
+  return { launch, page, close, editorWaits, waitFor, newCanvasClick, headerClick, canvasHome }
 }
 
 interface WelcomeState { readonly welcomeClosed: boolean; readonly mainVisible: boolean }
@@ -174,7 +183,7 @@ function launchWithWelcome(page: object, welcomeWindow: object, close: () => Pro
 }
 
 it('waits for canvas home, creates a canvas into the editor, and removes its temporary profile', async () => {
-  const { launch, page, close, waitFor, newCanvasClick } = windowFixture(['unrelated warning'])
+  const { launch, page, close, waitFor, newCanvasClick, headerClick, canvasHome } = windowFixture(['unrelated warning'])
   vi.stubEnv('NODE_PATH', '/repository/node_modules/.pnpm/node_modules')
   onTestFinished(() => { vi.unstubAllEnvs() })
   await smokeRenderer('Hua.exe')
@@ -184,8 +193,9 @@ it('waits for canvas home, creates a canvas into the editor, and removes its tem
   expect(options.env).not.toHaveProperty('NODE_PATH')
   expect(page.locator).toHaveBeenCalledWith('#root > :not([data-dsh-boot]):not([data-hua-startup-failure])')
   expect(page.getByRole).toHaveBeenCalledWith('heading', { name: /^(Your canvases|你的画布)$/u })
-  expect(page.locator).toHaveBeenCalledWith('main > ul')
+  expect(canvasHome.getByRole).toHaveBeenCalledWith('list')
   expect(newCanvasClick).toHaveBeenCalledOnce()
+  expect(headerClick).not.toHaveBeenCalled()
   expect(page.getByRole).toHaveBeenCalledWith('heading', { name: /^(Untitled canvas|未命名画布)\s+\d+$/u })
   expect(waitFor).toHaveBeenCalledWith(expect.objectContaining({ state: 'attached' }))
   expect(close).toHaveBeenCalledOnce()
