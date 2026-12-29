@@ -170,7 +170,6 @@ async function authorThreeEpisodeWork(page: Page, methodName: string, workTitle:
   const form = page.getByTestId('create-script-modal')
   await form.getByTestId('create-script-title').fill(workTitle)
   await form.getByTestId('create-script-story').fill(storySummary)
-  await form.getByTestId('create-script-episode-count').fill('3')
   await form.getByRole('button', { name: /^(Create work|新建作品)$/u }).click()
   await expect(page.getByTestId('script-detail-title')).toHaveText(workTitle)
 
@@ -178,6 +177,9 @@ async function authorThreeEpisodeWork(page: Page, methodName: string, workTitle:
   const primary = (pattern: RegExp) => detail.getByTestId('writing-primary').and(page.getByRole('button', { name: pattern }))
   const manuscript = detail.getByTestId('manuscript-panel')
 
+  await detail.getByRole('textbox', { name: /^(Total episodes|总集数)$/u }).fill('3')
+  await primary(/^(Confirm and continue|确认并进入分集)$/u).click()
+  await expect(page.getByTestId('writing-episode')).toHaveAttribute('data-value', '1')
   await primary(/^(Start writing: |开始写作：)剧本$/u).click()
   await expect(manuscript).toContainText('第一集 雾港来信')
   await primary(/^(Confirm and write: |确认并继续：)/u).click()
@@ -630,7 +632,8 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
       // 打开第 1 集画布并提取角色和场景
       await app.page.getByRole('button', { name: '打开第 1 集' }).click()
       await waitForEditorLayout(app.page, /^第 1 集$/u)
-      await expect(app.page.locator('.react-flow__node-text p.nowheel')).toHaveJSProperty('textContent', EPISODE_SCRIPTS[0])
+      const episodeText = app.page.locator('.react-flow__node-text').getByRole('textbox')
+      await expect(episodeText).toHaveValue(EPISODE_SCRIPTS[0])
       await expect(app.page.locator('.react-flow__node-node_group')).toHaveCount(0)
 
       await app.openAssetsBoard()
@@ -647,7 +650,7 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
 
       // 打开第 2 集画布：沿用已有角色 → 分镜 → 生图
       await openNamedCanvas(app.page, /^第 2 集$/u)
-      await expect(app.page.locator('.react-flow__node-text p.nowheel')).toHaveJSProperty('textContent', EPISODE_SCRIPTS[1])
+      await expect(episodeText).toHaveValue(EPISODE_SCRIPTS[1])
       await app.chat(promptStoryboard)
 
       await app.waitForApprovalPrompt()
@@ -830,7 +833,7 @@ test('同一创作主线全部由人手动操作画布与成片，不经助手�
       }
       await captureWalkthroughStep(app.page, 'manual-02-three-canvases-gallery', { dark: true })
 
-      // 4) 打开「第 1 集」手动新建角色与场景并上传参考图（同时记录手动文本节点无编辑框现状截图）
+      // 4) 打开「第 1 集」手动新建角色与场景并上传参考图
       await openNamedCanvas(app.page, /^第 1 集$/u)
       await app.page.locator('.react-flow__node-text').click({ position: { x: 24, y: 20 } })
       await captureWalkthroughStep(app.page, 'manual-03-ep1-text-node-selected')
@@ -911,7 +914,8 @@ test('同一创作主线全部由人手动操作画布与成片，不经助手�
       const picker = app.page.getByRole('dialog', { name: '资产', exact: true })
       await picker.getByRole('button', { name: '林岚', exact: true }).click()
       await expect(references.locator('img')).toBeVisible()
-      await dock.getByRole('textbox', { name: '提示词', exact: true }).fill('@林岚 在 @雾港灯塔 煤油灯下展开旧信')
+      const promptInput = dock.getByRole('textbox', { name: '提示词', exact: true })
+      await promptInput.fill('@林岚 在 @雾港灯塔 煤油灯下展开旧信')
       await captureWalkthroughStep(app.page, 'manual-05b-character-reference')
       await dock.getByTestId('node-run-button').click()
       await expect(imageNode.locator('[data-run-status="succeeded"]').first()).toBeVisible()
@@ -929,7 +933,7 @@ test('同一创作主线全部由人手动操作画布与成片，不经助手�
       await expect(videoNodes).toHaveCount(1)
       const v1Id = await videoNodes.nth(0).getAttribute('data-id')
       const video1 = app.page.locator(`.react-flow__node[data-id="${v1Id}"]`)
-      await dock.getByLabel('提示词').fill('林岚在灯塔窗前展开旧信')
+      await promptInput.fill('林岚在灯塔窗前展开旧信')
       await clearCanvasSelection(app.page)
 
       const v2Point = await panePoint(app.page, 0.82, 0.42)
@@ -938,7 +942,7 @@ test('同一创作主线全部由人手动操作画布与成片，不经助手�
       await expect(videoNodes).toHaveCount(2)
       const v2Id = await videoNodes.nth(1).getAttribute('data-id')
       const video2 = app.page.locator(`.react-flow__node[data-id="${v2Id}"]`)
-      await dock.getByLabel('提示词').fill('镜头顺着林岚视线推向浓雾中的船灯')
+      await promptInput.fill('镜头顺着林岚视线推向浓雾中的船灯')
       await clearCanvasSelection(app.page)
       await app.page.getByRole('button', { name: '适应视图', exact: true }).click()
 
