@@ -18,6 +18,7 @@ import { startAccountCloud } from '../fixtures/account-cloud.ts'
 import { approveSpend } from '../helpers/approval.ts'
 import { captureThemes, dropVideo, openFirstSession, sendMessage, sendOrdinaryMessage, useChinese } from '../helpers/creation.ts'
 import { editDocument } from '../helpers/documents.ts'
+import { cropUpload } from '../helpers/image-crop.ts'
 import { uploadAndSeekVideo } from '../helpers/media.ts'
 import { connectAndGenerate, modelPluginAssistant, resumeAndRemove } from '../helpers/model-plugin.ts'
 import { generateImage } from '../helpers/product-ui.ts'
@@ -267,6 +268,16 @@ test('全局资产上传大视频，首次预览可拖动并分段读取原件�
     expect(tail.status()).toBe(206)
     expect(tail.headers()['content-range']).toBe(`bytes ${start}-${size - 1}/${size}`)
     expect(await tail.body()).toEqual(marker)
+  })
+})
+
+test('浏览器上传图片裁切后保留原图，支持单步撤销和重做', async ({ page }) => {
+  await withWeb(page, async requests => {
+    await useChinese(page)
+    await page.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '画布', exact: true }).click()
+    await page.getByRole('list').getByRole('button', { name: '新建画布' }).click()
+    await cropUpload(page)
+    expect(requests).toHaveLength(0)
   })
 })
 

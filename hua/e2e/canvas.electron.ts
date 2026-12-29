@@ -11,6 +11,7 @@ import { expect, test, type Locator, type Page } from 'playwright/test'
 import { generatedThumbnail, withApp } from './fixtures.ts'
 import { fillSceneAssetDialog } from './helpers/assets.ts'
 import { dropVideo, openFirstSession, sendOrdinaryMessage } from './helpers/creation.ts'
+import { cropUpload } from './helpers/image-crop.ts'
 import { expectDecoded } from './helpers/media.ts'
 import { addImageNode, generateImage, generationNode, openSettings } from './helpers/product-ui.ts'
 import { createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
@@ -1579,6 +1580,18 @@ test('从画布存为角色声音，在对话中引用并在素材库试听', as
   }, { mediaImport: true })
 })
 
+test('上传图片裁切后保留原图，单步撤销重做与重启恢复旁置节点', async () => {
+  await withApp(async app => {
+    await app.resizeWindow(1440, 900)
+    await app.openCanvas()
+    await cropUpload(app.page)
+    await app.restart()
+    await app.reopenCanvas()
+    await expect(app.page.locator('.react-flow__node-local_upload article img')).toHaveCount(2)
+    expect(app.requests).toHaveLength(0)
+  }, { mediaImport: true, patch: '- id: locale\n  config:\n    preference: zh\n' })
+})
+
 test('节点右键保存当前图片到故事资产，避免重复保存', async () => {
   await withApp(async ({ openCanvas, page, home, resizeWindow }) => {
     await resizeWindow(1440, 900)
@@ -1606,14 +1619,14 @@ test('节点右键保存当前图片到故事资产，避免重复保存', async
     await node.hover()
     const originalId = await node.getAttribute('data-id')
     const originalUrl = await node.locator('img').getAttribute('src')
-    await expect(toolbar.getByRole('button').nth(1)).toBeDisabled()
+    await expect(toolbar.getByRole('button', { name: /Saved to story assets|已保存到故事资产/ })).toBeDisabled()
     const replace = page.waitForEvent('filechooser')
     await toolbar.getByRole('button', { name: /Replace media|替换素材/ }).click()
     await (await replace).setFiles({ name: 'new.png', mimeType: 'image/png', buffer: Buffer.from(MOCK_PNG_BASE64.shot2, 'base64') })
     await expect(node).toContainText('new.png')
     expect(await node.getAttribute('data-id')).toBe(originalId)
     await node.hover()
-    await expect(toolbar.getByRole('button').nth(1)).toBeEnabled()
+    await expect(toolbar.getByRole('button', { name: /Save to story assets|保存到故事资产/ })).toBeEnabled()
     await page.keyboard.press('ControlOrMeta+z')
     await expect(node).toContainText('scene.png')
     expect(await node.locator('img').getAttribute('src')).toBe(originalUrl)
@@ -1651,6 +1664,7 @@ test('生成工具条打开全屏与任务历史，切换版本恢复提示词�
     await toolbar.getByRole('button', { name: /fullscreen|全屏查看/i }).click()
     const viewer = page.getByTestId('hua-media-viewer')
     await expect(viewer).toBeVisible()
+    await expect(viewer.getByTestId('hua-media-crop')).toBeVisible()
     await viewer.locator('img').first().evaluate(image => (image as HTMLImageElement).decode())
     await page.screenshot({ path: test.info().outputPath('fullscreen.png') })
     await page.keyboard.press('Escape')
