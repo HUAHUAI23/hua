@@ -1,7 +1,7 @@
 /** 随桌面版安装的 dsh 在持有数据目录锁时启动同一可执行文件，每次请求使用独立的父子进程 IPC。 */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { HuaKeychainError } from './errors.ts'
 import type { SafeStorage } from './index.ts'
 
@@ -56,7 +56,13 @@ export class DesktopCliStorage implements SafeStorage {
     this.#assertActive()
     if (!grant.length) throw unavailable()
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => inherited.has(key.toUpperCase())))
-    const child = spawn(process.execPath, ['--hua-cli-credentials'], {
+    const args = ['--hua-cli-credentials']
+    const userData = process.env.DSH_DESKTOP_USER_DATA_DIR
+    if (userData !== undefined) {
+      if (!isAbsolute(userData)) throw unavailable()
+      args.push(`--user-data-dir=${userData}`)
+    }
+    const child = spawn(process.execPath, args, {
       cwd: this.home, env: { ...env, HUA_HOME: this.home }, windowsHide: true,
       stdio: ['ignore', 'ignore', 'ignore', 'ipc'], timeout: 30_000, killSignal: 'SIGKILL',
     })

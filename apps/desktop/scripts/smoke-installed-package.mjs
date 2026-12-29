@@ -3,15 +3,15 @@
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { readAsar } from 'app-builder-lib/out/asar/asar.js'
 import { tmpdir } from 'node:os'
-import { join, relative } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { configureByok, generatedThumbnail } from '../../../hua/e2e/fixtures.ts'
 import {
-  addImageConnection, closeConnectionResult, connectionCard, generateImage, openModelsSettings, openSettings,
+  closeConnectionResult, connectionCard, generateImage, openSettings,
 } from '../../../hua/e2e/helpers/product-ui.ts'
 import { brand } from '../src/brand.ts'
 import { readPackagedCloud } from '../src/cloud-environment.ts'
@@ -21,7 +21,8 @@ import { requiredRuntimePackageFiles } from './pack-hua-runtime.ts'
 import { generateThroughRelay, startRelayVendor } from './smoke-relay.mjs'
 import { packagedMacOSCua } from './prepare-macos-cua.ts'
 import { verifyWindowsCuaHelper } from './verify-windows-cua-helper.ts'
-import { profileKeyDigest, smokeRenderer } from './smoke-renderer.mjs'
+import { startCredentialAcceptance } from './smoke-cli-credentials.ts'
+import { captureCredentialFiles, smokeRenderer } from './smoke-renderer.mjs'
 import { VIDEO_ACCEPTANCE_PATCH, verifyVideoWorkspace } from './smoke-video.mjs'
 
 const SCENARIO_TIMEOUT_MS = 240_000
@@ -243,16 +244,34 @@ function assertHostCloud(output, environment) {
   }
 }
 
-/**
- * Add a BYOK image connection whose API key the Host writes to the system keychain.
- * @param {any} page Playwright page of the main workspace.
- * @param {string} apiKey Disposable key.
- */
-async function saveConnectionKey(page, apiKey) {
-  await openModelsSettings(page)
-  const dialog = await addImageConnection(page, { vendor: /^Volcengine/u, apiKey, name: ACCEPTANCE_UPSTREAM })
+async function assistantSettings(page) {
+  await page.getByRole('button', { name: SETTINGS_TRIGGER }).first().click()
+  const settings = page.getByRole('dialog', { name: SETTINGS_TRIGGER })
+  await settings.getByRole('button', { name: /^(Assistant models|助手模型)$/u }).click()
+  return settings
+}
+
+async function setCliAccess(settings, enabled) {
+  const name = /^(Allow the command line to use saved keys|允许命令行使用已保存的密钥)$/u
+  await settings.getByRole('switch', { name, checked: !enabled, disabled: false }).click()
+  await settings.getByRole('switch', { name, checked: enabled, disabled: false }).waitFor({ timeout: 60_000 })
+}
+
+async function saveAssistant(page, settings, apiKey, cli) {
+  await settings.getByRole('button', { name: /^(Add connection|新增连接)$/u }).first().click()
+  const dialog = page.getByRole('dialog', { name: /^(Add connection|新增连接)$/u })
+  await dialog.getByRole('radio', { name: /^OpenAI compatible/u }).click()
+  await dialog.getByRole('button', { name: /^(Continue|继续)$/u }).click()
+  await dialog.getByLabel(/^(Address|地址)$/u).fill(cli.baseUrl)
+  await dialog.getByLabel(/^(API key|API 密钥)$/u).fill(apiKey)
+  await dialog.getByRole('button', { name: /^(Models|可用模型)/u }).click()
+  await page.getByRole('searchbox').fill(cli.model)
+  await page.getByRole('menuitem').filter({ hasText: cli.model }).click()
+  await dialog.getByRole('button', { name: /^(Advanced settings|高级设置)/u }).click()
+  await dialog.getByLabel(/^(Name|连接名称)$/u).fill(ACCEPTANCE_UPSTREAM)
+  await dialog.getByRole('button', { name: /^(Save connection|保存连接)$/u }).click()
+  await dialog.getByTestId('connection-test-result').waitFor({ timeout: 60_000 })
   await closeConnectionResult(dialog)
-  await assertConnectionKeyConfigured(page, apiKey)
 }
 
 /**
@@ -307,55 +326,51 @@ function shareUserKeychains(home) {
   console.log(`desktop acceptance: disposable HOME uses the runner keychains (default ${after})`)
 }
 
-/**
- * Save a disposable API key through AI services and read it after normal desktop exit and again after relaunch.
- * Hua has no single configurable language-model key at first launch, so the welcome window only offers to open the
- * workspace; AI services is where a user saves the first key.
- * @param {string} executable Installed Electron executable.
- * @param {string} home Disposable HUA_HOME.
- */
-async function verifyFirstSavedKey(executable, home) {
+async function verifyFirstSavedKey({ executable, archive }, home) {
   const apiKey = `sk-hua-acceptance-${randomBytes(16).toString('hex')}`
-  // Saving tests the connection, which in real mode would send this disposable key to the vendor.
-  const simulation = { HUA_MODEL_MODE: 'mock' }
-  const saved = await smokeRenderer(executable, {
-    home,
-    imageReplayEnv: simulation,
-    screenshotPath: join(screenshotRoot, 'canvas-home-saved-key.png'),
-    diagnosticDirectory: join(screenshotRoot, 'diagnostics', 'saved-key'),
+  const cli = await startCredentialAcceptance(dirname(archive), home, apiKey)
+  const grant = join(home, 'cli-credentials.grant')
+  const desktop = (scenario, workspaceAction) => smokeRenderer(executable, {
+    home, requireNormalExit: true, workspaceAction,
+    screenshotPath: join(screenshotRoot, `canvas-home-${scenario}.png`),
+    diagnosticDirectory: join(screenshotRoot, 'diagnostics', scenario),
     timeoutMs: SCENARIO_TIMEOUT_MS,
-    workspaceAction: page => saveConnectionKey(page, apiKey),
-    savedKeyDigest: createHash('sha256').update(apiKey).digest('hex'),
   })
-  if (!saved.hostOutput.includes('hua keychain: safe-storage encrypt request completed')) {
-    throw new Error('desktop acceptance: saving the API key did not complete a keychain encryption')
-  }
-  const document = join(home, 'credentials.enc')
-  if (!existsSync(document)) throw new Error(`desktop acceptance: saving the API key wrote no encrypted credential file at ${document}`)
-  const ciphertext = readFileSync(document)
-  if (ciphertext.length === 0 || ciphertext.includes(apiKey)) {
-    throw new Error('desktop acceptance: the credential file is empty or contains the plaintext API key')
-  }
-  console.log(`desktop acceptance: ${values.target} refused busy profile and verified exclusive windowless access after desktop exit in ${String(ciphertext.length)} encrypted bytes`)
-
-  const profileKey = await profileKeyDigest(home)
-  const reopened = await smokeRenderer(executable, {
-    home,
-    imageReplayEnv: simulation,
-    screenshotPath: join(screenshotRoot, 'canvas-home-reopened-saved-key.png'),
-    diagnosticDirectory: join(screenshotRoot, 'diagnostics', 'reopened-saved-key'),
-    timeoutMs: SCENARIO_TIMEOUT_MS,
-    workspaceAction: async (page) => {
-      await openModelsSettings(page)
+  try {
+    let checkFiles
+    const saved = await desktop('saved-key', async (page) => {
+      const settings = await assistantSettings(page)
+      await saveAssistant(page, settings, apiKey, cli)
       await assertConnectionKeyConfigured(page, apiKey)
-    },
-  })
-  if (!reopened.hostOutput.includes('hua keychain: safe-storage decrypt request completed')) {
-    throw new Error('desktop acceptance: relaunch did not read the saved API key back from the keychain')
+      await setCliAccess(settings, true)
+      if (!statSync(grant).size) throw new Error('desktop acceptance: empty CLI grant')
+      checkFiles = await captureCredentialFiles(home, apiKey)
+      await cli.check('busy')
+    })
+    if (!saved.hostOutput.includes('hua keychain: safe-storage encrypt request completed')) {
+      throw new Error('desktop acceptance: saving the API key did not complete a keychain encryption')
+    }
+    await checkFiles()
+    await cli.check('authorized')
+    await checkFiles()
+    console.log(`desktop acceptance: ${values.target} installed dsh hua-run refused busy profile and authenticated one task after desktop exit`)
+
+    const reopened = await desktop('reopened-saved-key', async (page) => {
+      const settings = await assistantSettings(page)
+      await assertConnectionKeyConfigured(page, apiKey)
+      await setCliAccess(settings, false)
+      if (existsSync(grant)) throw new Error('desktop acceptance: revocation left the CLI grant in place')
+    })
+    if (!reopened.hostOutput.includes('hua keychain: safe-storage decrypt request completed')) {
+      throw new Error('desktop acceptance: relaunch did not read the saved API key back from the keychain')
+    }
+    await checkFiles()
+    await cli.check('revoked')
+    await checkFiles()
+    console.log(`desktop acceptance: ${values.target} revoked CLI access with guidance and no request, ciphertext and profile key unchanged`)
+  } finally {
+    await cli.close()
   }
-  if (profileKey !== await profileKeyDigest(home)) throw new Error('desktop acceptance: relaunch changed Local State key')
-  if (!ciphertext.equals(readFileSync(document))) throw new Error('desktop acceptance: relaunch changed credentials.enc')
-  console.log(`desktop acceptance: ${values.target} relaunched and read the saved API key without changing the profile key or ciphertext`)
 }
 
 const RESOLVED_HUA_BASE = /^dsh desktop host: resolvedBundles=.*?@hua\/hua-base=>([^,\]\r\n]+)/mu
@@ -515,7 +530,7 @@ try {
   const keyHome = join(temporary, 'saved-key-home')
   mkdirSync(keyHome)
   if (values.target.startsWith('mac-')) shareUserKeychains(keyHome)
-  await verifyFirstSavedKey(application.executable, keyHome)
+  await verifyFirstSavedKey(application, keyHome)
 
   await verifyRealModeRelay(application.executable)
   await verifyGeneratedImage(application.executable)

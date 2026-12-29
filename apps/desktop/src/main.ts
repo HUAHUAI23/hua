@@ -2024,15 +2024,12 @@ app.on('open-url', (event, url) => {
   if (url === `${brand.protocol}://open` || url === `${brand.protocol}://open/`) focusPrimaryWindow()
 })
 
-// Only unsigned acceptance builds let Playwright inspect safeStorage without starting a second Host.
-const windowlessProbe = process.env.DSH_DESKTOP_UNSIGNED === '1' && process.env.HUA_WINDOWLESS_PROBE === '1'
 const credentialProcess = process.argv.includes('--hua-cli-credentials')
-const windowless = credentialProcess || windowlessProbe
-if (windowless) {
+if (credentialProcess) {
   if (!app.requestSingleInstanceLock()) app.exit(3)
-  else if (credentialProcess) serveCredentialRequest(app, safeStorage, resolveHuaHome())
+  else serveCredentialRequest(app, safeStorage, resolveHuaHome())
 }
-const ownsDesktopInstance = !windowless && claimDesktopSingleInstance(app, (commandLine) => {
+const ownsDesktopInstance = !credentialProcess && claimDesktopSingleInstance(app, (commandLine) => {
   for (const argument of commandLine ?? []) {
     if (argument.startsWith(`${brand.protocol}://auth/callback`)) receiveAccountCallbackUrl(argument)
   }

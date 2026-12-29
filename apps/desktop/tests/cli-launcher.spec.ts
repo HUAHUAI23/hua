@@ -5,7 +5,10 @@ import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeF
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { expect, it, onTestFinished } from 'vitest'
+import { brand } from '../src/brand.ts'
+import { startCredentialAcceptance } from '../scripts/smoke-cli-credentials.ts'
 import { prepareDesktopCli } from '../scripts/prepare-cli.ts'
 
 function fixture() {
@@ -24,7 +27,7 @@ function fixture() {
   const resources = join(application, ...platform === 'darwin' ? ['Contents', 'Resources'] : ['resources'])
   const cli = join(resources, 'runtime', 'cli')
   prepareDesktopCli(cli, platform)
-  const electron = join(application, ...platform === 'darwin' ? ['Contents', 'MacOS', 'DeepSeek Harness'] : ['DeepSeek Harness.exe'])
+  const electron = join(application, ...platform === 'darwin' ? ['Contents', 'MacOS', brand.productName] : [`${brand.productName}.exe`])
   mkdirSync(dirname(electron), { recursive: true })
   if (platform === 'win32') copyFileSync(process.execPath, electron)
   else symlinkSync(process.execPath, electron)
@@ -59,7 +62,7 @@ function fixture() {
     child.stderr.setEncoding('utf8').on('data', (text: string) => { stderr += text })
     return { child, closed, stdout: () => stdout, stderr: () => stderr }
   }
-  return { root, command, start }
+  return { root, command, start, resources, entry }
 }
 
 it('preserves common arguments, cwd, environment, binary input, stderr and exit status', async () => {
@@ -84,4 +87,50 @@ it.skipIf(process.platform === 'win32')('resolves chained command symlinks witho
   run.child.stdin.end()
   expect(await run.closed, run.stderr()).toBe(23)
   expect(JSON.parse(run.stdout())).toMatchObject({ args, cwd: f.root, nodeMode: '1' })
+})
+
+it('counts only model requests from the installed command and rejects incorrect keys, leaks and denied requests', async () => {
+  const { root, resources, entry } = fixture()
+  const db = new DatabaseSync(join(root, 'hua.db'))
+  try {
+    db.exec('CREATE TABLE hua_connections (id TEXT, record_json TEXT)')
+    db.prepare('INSERT INTO hua_connections VALUES (?, ?)').run('local', JSON.stringify({ kind: 'llm' }))
+  } finally {
+    db.close()
+  }
+  const key = 'disposable-test-credential'
+  const cli = await startCredentialAcceptance(resources, root, key)
+  try {
+    await fetch(`${cli.baseUrl}/models`).then(response => response.text())
+    writeFileSync(entry, `
+      import { readFileSync } from 'node:fs'
+      const settings = JSON.parse(readFileSync('assistant.yml'))
+      if (settings[0].config.provider !== 'hua-local' || process.argv[2] !== 'hua-run') process.exit(9)
+      console.error('hua 桌面版正在使用这份数据')
+      process.exitCode = 3
+    `)
+    await cli.check('busy')
+    const submit = (value: string, denied = false) => {
+      writeFileSync(entry, `
+        const response = await fetch('${cli.baseUrl}/chat/completions', {
+          method: 'POST', headers: { authorization: 'Bearer ${value}' },
+        })
+        console.log(await response.text())
+        console.error('允许命令行使用已保存的密钥')
+        process.exitCode = ${denied ? 1 : 0}
+      `)
+    }
+    submit(key)
+    await cli.check('authorized')
+    submit('wrong')
+    await expect(cli.check('authorized')).rejects.toThrow('expected one authenticated task')
+    submit(key, true)
+    await expect(cli.check('revoked')).rejects.toThrow('expected revoked refusal')
+    writeFileSync(entry, `console.error('${key}'); process.exitCode = 1`)
+    await expect(cli.check('revoked')).rejects.toThrow('disclosed the saved key')
+    writeFileSync(entry, "console.error('允许命令行使用已保存的密钥'); process.exitCode = 1")
+    await cli.check('revoked')
+  } finally {
+    await cli.close()
+  }
 })

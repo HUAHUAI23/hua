@@ -52,13 +52,22 @@ it('refuses unprepared, unauthorized and write requests without starting Electro
   await writeFile(grant, 'permit')
   await expect(ctx.credentials.set(key, secret)).rejects.toMatchObject(denied)
   await expect(ctx.credentials.unset(key)).rejects.toMatchObject(denied)
+  for (const invalid of ['', 'relative/path']) {
+    vi.stubEnv('DSH_DESKTOP_USER_DATA_DIR', invalid)
+    await expect(ctx.credentials.resolve(key)).rejects.toMatchObject(denied)
+  }
+  vi.stubEnv('DSH_DESKTOP_USER_DATA_DIR', undefined)
   vi.stubEnv('HUA_RUN_PREPARED_PID', 'other')
   await expect(ctx.credentials.resolve(key)).rejects.toMatchObject(denied)
   expect(spawn).not.toHaveBeenCalled()
   expect(await readFile(file, 'utf8')).toBe('sealed')
 })
 
-it.each([0, 1])('serializes one-shot IPC and requires exit status zero (status %i)', async status => {
+it.each([
+  { status: 0, isolated: false }, { status: 0, isolated: true }, { status: 1, isolated: false },
+])('serializes one-shot IPC and requires exit status zero ($status, isolated=$isolated)', async ({ status, isolated }) => {
+  const userData = isolated ? join(tmpdir(), 'isolated electron') : undefined
+  vi.stubEnv('DSH_DESKTOP_USER_DATA_DIR', userData)
   const { ctx, grant } = await setup()
   await writeFile(grant, 'permit')
   const actual = await vi.importActual<typeof import('node:child_process')>('node:child_process')
@@ -83,7 +92,9 @@ it.each([0, 1])('serializes one-shot IPC and requires exit status zero (status %
   expect(peak).toBe(1)
   expect(spawn).toHaveBeenCalledTimes(2)
   expect(JSON.stringify(vi.mocked(spawn).mock.calls)).not.toContain(secret)
-  expect(spawn).toHaveBeenCalledWith(process.execPath, ['--hua-cli-credentials'], expect.objectContaining({
+  const args = ['--hua-cli-credentials']
+  if (userData) args.push(`--user-data-dir=${userData}`)
+  expect(spawn).toHaveBeenCalledWith(process.execPath, args, expect.objectContaining({
     stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
   }))
   expect(vi.mocked(spawn).mock.calls[0]?.[2]?.env).not.toHaveProperty('ELECTRON_RUN_AS_NODE')

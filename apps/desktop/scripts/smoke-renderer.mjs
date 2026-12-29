@@ -1,5 +1,4 @@
 /** Check client activation, canvas home loading, and canvas creation in the installed Electron application. */
-import subprocess from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -30,7 +29,7 @@ const SETTINGS_LABEL = '^(Settings|设置)$'
  * @param {string} home Isolated desktop home.
  * @returns {Promise<string | undefined>} Digest of the encrypted profile key, when present.
  */
-export async function profileKeyDigest(home) {
+async function profileKeyDigest(home) {
   let bytes
   try {
     bytes = await readFile(join(home, 'electron', 'Local State'), 'utf8')
@@ -49,6 +48,28 @@ export async function profileKeyDigest(home) {
   return createHash('sha256').update(key).digest('hex')
 }
 
+/**
+ * Record the ciphertext before the busy check. Windows may first persist its profile key on normal exit.
+ * @param {string} home Disposable desktop home.
+ * @param {string} apiKey Disposable key saved through Settings.
+ * @returns {Promise<() => Promise<void>>} Check after the first desktop exit and after every subsequent owner.
+ */
+export async function captureCredentialFiles(home, apiKey) {
+  const document = join(home, 'credentials.enc')
+  const ciphertext = await readFile(document)
+  if (!ciphertext.length || ciphertext.includes(apiKey)) {
+    throw new Error('desktop acceptance: the credential file is empty or contains the plaintext API key')
+  }
+  let profileKey = await profileKeyDigest(home)
+  return async () => {
+    if (!ciphertext.equals(await readFile(document))) throw new Error('desktop acceptance: changed credentials.enc')
+    const saved = await profileKeyDigest(home)
+    if (process.platform === 'win32' && !saved) throw new Error('desktop acceptance: missing Windows key after desktop exit')
+    if (profileKey !== undefined && profileKey !== saved) throw new Error('desktop acceptance: changed Local State key')
+    profileKey = saved
+  }
+}
+
 /** Require a clean shutdown before another process may use this profile. */
 async function closeCredentialInstance(app) {
   const child = app.process()
@@ -58,55 +79,6 @@ async function closeCredentialInstance(app) {
   await closeElectronApp(app)
   await withTimeout(exited, CLOSE_TIMEOUT_MS, 'desktop acceptance: credential scenario process did not exit')
   if (child.exitCode !== 0 || child.signalCode !== null) throw new Error('desktop acceptance: credential scenario requires normal exit')
-}
-
-/** Require an explicit busy exit before the owner closes. */
-function verifyBusyProfile({ executablePath, args, env }) {
-  const result = subprocess.spawnSync(executablePath, args, {
-    env: { ...env, HUA_WINDOWLESS_PROBE: '1' },
-    stdio: 'ignore', windowsHide: true, timeout: 30_000, killSignal: 'SIGKILL',
-  })
-  if (result.error) throw result.error
-  if (result.signal !== null || result.status !== 3) {
-    throw new Error('desktop acceptance: windowless process did not refuse the busy profile')
-  }
-}
-
-/**
- * Launch the same installed app after the desktop exits. Only a digest goes in and a boolean comes back.
- * @param {Parameters<typeof _electron.launch>[0]} launchOptions Desktop launch parameters.
- * @param {string} digest SHA-256 of the disposable key saved through Settings.
- */
-async function verifyWindowlessKey(launchOptions, digest) {
-  const probe = await _electron.launch({
-    ...launchOptions,
-    env: { ...launchOptions.env, HUA_WINDOWLESS_PROBE: '1' },
-    timeout: 60_000,
-  })
-  try {
-    const matched = await withTimeout(probe.evaluate(async ({ app, BrowserWindow, safeStorage }, expected) => {
-      await app.whenReady()
-      if (BrowserWindow.getAllWindows().length !== 0) throw new Error('credential probe opened a window')
-      if (!await safeStorage.isAsyncEncryptionAvailable()) throw new Error('secure storage unavailable in credential probe')
-      const { readFile } = process.getBuiltinModule('node:fs/promises')
-      const { join } = process.getBuiltinModule('node:path')
-      const { createHash } = process.getBuiltinModule('node:crypto')
-      const bytes = await readFile(join(process.env.HUA_HOME, 'credentials.enc'))
-      let document
-      try {
-        const { result } = await safeStorage.decryptStringAsync(bytes)
-        document = JSON.parse(result)
-      } catch (_unreadableDocument) {
-        throw new Error('credential probe could not read the encrypted document')
-      }
-      const keys = [...Object.values(document.refs), ...Object.values(document.records).map(record => record.key)]
-      return BrowserWindow.getAllWindows().length === 0 && keys.some(key =>
-        typeof key === 'string' && createHash('sha256').update(key).digest('hex') === expected)
-    }, digest), 30_000, 'desktop acceptance: windowless keychain read timed out')
-    if (!matched) throw new Error('desktop acceptance: windowless process did not find the saved key')
-  } finally {
-    await closeCredentialInstance(probe)
-  }
 }
 
 /**
@@ -388,7 +360,7 @@ export async function captureBrandPages(app, page, directory) {
 
 /**
  * @param {string} executablePath Installed Electron executable.
- * @param {{ home?: string, developmentApp?: string, imageReplayEnv?: Record<string, string>, screenshotPath?: string, editorScreenshotPath?: string, brandScreenshotDirectory?: string, savedKeyDigest?: string, diagnosticDirectory?: string, timeoutMs?: number, workspaceAction?: (page: any) => Promise<void> }} [options] Isolated application data, screenshot destinations, diagnostics directory, and an action run in the workspace after the canvas editor opens.
+ * @param {{ home?: string, developmentApp?: string, imageReplayEnv?: Record<string, string>, screenshotPath?: string, editorScreenshotPath?: string, brandScreenshotDirectory?: string, requireNormalExit?: boolean, diagnosticDirectory?: string, timeoutMs?: number, workspaceAction?: (page: any) => Promise<void> }} [options] Isolated application data, screenshot destinations, diagnostics directory, and an action run in the workspace after the canvas editor opens.
  * @returns {Promise<{ hostOutput: string }>} Main and Host output after canvas home loads, a new canvas opens in the editor with visible canvas controls, conversation input and visible sidebar opener and New session button, `workspaceAction` completes, and all client plugins activate; rejects if startup failure replaces it.
  */
 export async function smokeRenderer(executablePath, options = {}) {
@@ -411,7 +383,6 @@ export async function smokeRenderer(executablePath, options = {}) {
   try {
     const env = scrubWindowsSigningEnvironment(process.env)
     delete env.ELECTRON_RUN_AS_NODE
-    delete env.HUA_WINDOWLESS_PROBE
     delete env.HUA_MODEL_MODE
     delete env.HUA_IMAGE_NODE
     // pnpm exec points NODE_PATH at the repository's packages, which would let the installed Host resolve
@@ -444,7 +415,6 @@ export async function smokeRenderer(executablePath, options = {}) {
       })
     }
     let scenarioError
-    let liveKey
     try {
       await withTimeout((async () => {
         page = await findWorkspacePage(app, await app.firstWindow({ timeout: 60_000 }))
@@ -580,11 +550,6 @@ export async function smokeRenderer(executablePath, options = {}) {
                 editorScreenshotCaptured = true
               }
               if (options.workspaceAction !== undefined) await options.workspaceAction(page)
-              if (options.savedKeyDigest !== undefined) {
-                liveKey = await profileKeyDigest(home)
-                verifyBusyProfile(launchOptions)
-                await page.locator('body').waitFor({ state: 'visible', timeout: SCREENSHOT_TIMEOUT_MS })
-              }
               await inspectHistory()
             })(),
           ])
@@ -608,19 +573,8 @@ export async function smokeRenderer(executablePath, options = {}) {
           screenshotCaptured: scenarioError === undefined || (screenshotCaptured && (options.editorScreenshotPath === undefined || editorScreenshotCaptured)),
         })
       }
-      if (options.savedKeyDigest !== undefined) await closeCredentialInstance(app)
+      if (options.requireNormalExit) await closeCredentialInstance(app)
       else await closeElectronApp(app)
-    }
-    if (options.savedKeyDigest !== undefined) {
-      const savedKey = await profileKeyDigest(home)
-      if (process.platform === 'win32' && savedKey === undefined) throw new Error('desktop acceptance: missing Windows key after desktop exit')
-      if (liveKey !== undefined && liveKey !== savedKey) throw new Error('desktop acceptance: Local State key changed before desktop exit')
-      if (process.platform === 'win32') console.log(`desktop acceptance: Windows profile key present before exit: ${String(liveKey !== undefined)}`)
-      const path = join(home, 'credentials.enc')
-      const ciphertext = await readFile(path)
-      await verifyWindowlessKey(launchOptions, options.savedKeyDigest)
-      if (savedKey !== await profileKeyDigest(home)) throw new Error('desktop acceptance: windowless process changed Local State key')
-      if (!ciphertext.equals(await readFile(path))) throw new Error('desktop acceptance: windowless process changed credentials.enc')
     }
     return { hostOutput }
   } finally {
