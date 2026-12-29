@@ -160,12 +160,12 @@ export function createAuthFixture(now = new Date('2026-12-14T00:00:00.000Z')) {
 
 export function createAuthApp(
   repository: AuthRepository, now: Date, sms?: ApiDependencies['sms'], smsCaptchaPng?: ApiDependencies['smsCaptchaPng'],
-  listPlans?: ApiDependencies['listPlans'],
+  listPlans?: ApiDependencies['listPlans'], publicBaseUrl = 'https://cloud.example.test',
 ) {
   const auth = new AuthService(repository, {
     verify: async (password, hash) => password === 'correct-password' && hash === 'test-password-hash',
   }, {
-    publicBaseUrl: 'https://cloud.example.test',
+    publicBaseUrl,
     issuer: 'https://cloud.example.test',
     audience: 'hua-desktop',
     jwtSecret: crypto.getRandomValues(new Uint8Array(32)),
@@ -191,7 +191,7 @@ export function createAuthApp(
   return {
     auth, rateLimiter,
     app: createApiApp({
-      auth, rateLimiter, publicBaseUrl: 'https://cloud.example.test', secureCookies: true,
+      auth, rateLimiter, publicBaseUrl, secureCookies: publicBaseUrl.startsWith('https:'),
       ...(smsCaptchaPng && { smsCaptchaPng }),
       clientIp: () => '192.0.2.1',
       ...(sms && { sms }),

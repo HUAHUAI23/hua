@@ -10,23 +10,42 @@ import { createInterface } from 'node:readline'
 import { expect, test, type Page } from 'playwright/test'
 import { configureByok, mediaImportEnv } from '../fixtures.ts'
 import { MOCK_PNG_BASE64 } from '../fixtures/three-shot-media.ts'
+import { startAccountCloud } from '../fixtures/account-cloud.ts'
 import { captureThemes, dropVideo, useChinese } from '../helpers/creation.ts'
 import { editDocument } from '../helpers/documents.ts'
 import { generateImage } from '../helpers/product-ui.ts'
 
-async function withWeb(page: Page, run: (requests: unknown[]) => Promise<void>, releaseUrl = '') {
+const sensitiveField = /refresh_?token|access_?token|device_?code|pkce_?verifier/iu
+
+interface WebCloud {
+  origin: string
+  catalogKey: string
+  publicKey: { kid: string; x: string }
+}
+
+async function withWeb(page: Page, run: (requests: unknown[], restarted: boolean, home: string) => Promise<void>, releaseUrl = '', cloud?: WebCloud) {
   const home = await mkdtemp(join(tmpdir(), 'hua-e2e-web-'))
+  const password = randomBytes(18).toString('hex')
   try {
-    const providers = await configureByok(home)
+    const providers = cloud ? undefined : await configureByok(home)
     try {
+      await launch(false)
+      if (cloud) await launch(true)
+    } finally { await providers?.close() }
+
+    async function launch(restarted: boolean) {
       const host = spawn(process.execPath, [
         '--import', 'tsx/esm', 'apps/cli/src/bin.ts', '--profile', 'hua-web',
-        '--patch', providers.env.HUA_DESKTOP_MODEL_PATCH, '--no-open', '--port', '0',
+        ...(providers ? ['--patch', providers.env.HUA_DESKTOP_MODEL_PATCH] : []), '--no-open', '--port', '0',
       ], {
         cwd: resolve(import.meta.dirname, '../../..'),
-        env: { ...process.env, ...providers.env, ...mediaImportEnv(), HOME: home,
+        env: { ...process.env, ...providers?.env, ...mediaImportEnv(), HOME: home,
           HUA_WEB_VERSION: '1.2.3', HUA_WEB_RELEASE_URL: releaseUrl,
-          HUA_HOME: home, DSH_HOME: join(home, 'dsh'), HUA_CLOUD_ENVIRONMENT: 'none' },
+          HUA_HOME: home, DSH_HOME: join(home, 'dsh'), HUA_CLOUD_ENVIRONMENT: 'development',
+          HUA_ACCOUNT_API_BASE_URL: cloud?.origin ?? '', HUA_AI_GATEWAY_BASE_URL: cloud?.origin ?? '',
+          HUA_MODEL_MODE: cloud ? 'real' : 'mock',
+          HUA_CATALOG_PUBLIC_KEYS: cloud ? JSON.stringify({ [cloud.origin]: [{ kid: 'catalog', x: cloud.catalogKey }] }) : '{}',
+          HUA_ENTITLEMENT_PUBLIC_KEYS: cloud ? JSON.stringify({ [cloud.origin]: [cloud.publicKey] }) : '{}' },
         stdio: ['ignore', 'pipe', 'pipe'],
       })
       const closed = once(host, 'close')
@@ -40,22 +59,28 @@ async function withWeb(page: Page, run: (requests: unknown[]) => Promise<void>, 
           clearTimeout(startup)
           const origin = new URL(line.slice(5)).origin
           await page.goto(origin)
-          const password = randomBytes(18).toString('hex')
-          await page.getByLabel('新密码', { exact: true }).fill(password)
-          await page.getByLabel('再次输入新密码').fill(password)
-          await page.getByRole('button', { name: '设置密码并进入' }).click()
+          if (restarted) {
+            await page.getByLabel('密码', { exact: true }).fill(password)
+            await page.getByRole('button', { name: '登录' }).click()
+          } else {
+            await page.getByLabel('新密码', { exact: true }).fill(password)
+            await page.getByLabel('再次输入新密码').fill(password)
+            await page.getByRole('button', { name: '设置密码并进入' }).click()
+          }
           await expect(page).toHaveURL(origin + '/')
-          await run(providers.requests)
+          await run(providers?.requests ?? [], restarted, home)
+          expect(sensitiveField.test(startupError)).toBe(false)
+          await page.goto('about:blank')
           return
         }
-        throw new Error('浏览器版在公布访问地址前退出\n' + startupError.replaceAll(providers.env.HUA_MOCK_API_KEY, '[redacted]'))
+        throw new Error('浏览器版在公布访问地址前退出\n' + (providers ? startupError.replaceAll(providers.env.HUA_MOCK_API_KEY, '[redacted]') : startupError))
       } finally {
         clearTimeout(startup)
         host.kill()
         const force = setTimeout(() => host.kill('SIGKILL'), 5000)
         try { await closed } finally { clearTimeout(force) }
       }
-    } finally { await providers.close() }
+    }
   } finally { await rm(home, { recursive: true, force: true, maxRetries: 5 }) }
 }
 
@@ -184,6 +209,9 @@ test('部署机说明、密码管理和升级提示只在浏览器版出现', as
       await useChinese(page)
       await page.getByRole('button', { name: '设置', exact: true }).click()
       const settings = page.getByRole('dialog')
+      await settings.getByRole('button', { name: '账号', exact: true }).click()
+      await expect(settings.getByText('云端账号暂未开放，可使用自己的模型密钥')).toBeVisible()
+      await expect(settings.getByRole('button', { name: '登录', exact: true })).toHaveCount(0)
       await expect(settings.getByRole('button', { name: '电脑操作' })).toHaveCount(0)
       await settings.getByRole('button', { name: '远程连接', exact: true }).click()
       await expect(settings.getByText(/作用于部署 hua 的电脑/)).toBeVisible()
@@ -204,4 +232,112 @@ test('部署机说明、密码管理和升级提示只在浏览器版出现', as
       await expect(settings.getByRole('link', { name: '管理密码与设备' })).toBeVisible()
     }, 'http://127.0.0.1:' + String(address.port))
   } finally { releases.close() }
+})
+
+test('浏览器通过云端短码确认，重启后恢复会员额度并可退出', async ({ page }) => {
+  test.skip(process.env.HUA_WEB_CLOUD_E2E !== '1', '需要 Bun 和 cloud/api 依赖，使用隔离的本机认证服务')
+  page.setDefaultTimeout(25_000)
+  const commerce = await startAccountCloud({
+    userId: '019b0000-0000-7000-8000-000000000001', accountId: '019b0000-0000-7000-8000-000000000002',
+  })
+  const server = spawn('bun', ['cloud/api/test/web-device-server.ts', commerce.origin], {
+    cwd: resolve(import.meta.dirname, '../../..'), stdio: ['ignore', 'pipe', 'inherit'],
+  })
+  const closed = new Promise<void>(resolve => server.once('close', () => resolve()))
+  let startupFailure: Error | undefined
+  server.on('error', error => { startupFailure = error })
+  const startup = setTimeout(() => server.kill('SIGKILL'), 20_000)
+  try {
+    const output = createInterface({ input: server.stdout })
+    const { value } = await output[Symbol.asyncIterator]().next()
+    const endpoint = typeof value === 'string' && /^(http:\/\/127\.0\.0\.1:\d+) ([\w-]{43})$/u.exec(value)
+    if (!endpoint) throw new Error('隔离云端未能启动', { cause: startupFailure })
+    clearTimeout(startup)
+    const cloud = { origin: endpoint[1]!, catalogKey: endpoint[2]!, publicKey: commerce.publicKey }
+    let leaked = false
+    const inspect = (frame: { payload: string | Buffer }) => {
+      if (sensitiveField.test(frame.payload.toString())) leaked = true
+    }
+    page.on('websocket', connection => {
+      connection.on('framereceived', inspect)
+      connection.on('framesent', inspect)
+    })
+    await withWeb(page, async (_requests, restarted, home) => {
+      if (!restarted) {
+        await page.goto(new URL('/auth', page.url()).href)
+        const consent = page.getByRole('button', { name: '同意使用文件主密钥' })
+        if (await consent.count()) {
+          await consent.click()
+          await expect(page.getByRole('alert')).toContainText('已启用文件主密钥')
+        }
+        await page.getByRole('link', { name: '返回 Hua' }).click()
+      }
+      const openSettings = page.getByRole('button', { name: /^(Settings|设置)$/u })
+      await expect(openSettings).toBeVisible()
+      if (await page.getByRole('button', { name: 'Settings', exact: true }).count()) await useChinese(page)
+      await openSettings.click()
+      const settings = page.getByRole('dialog')
+      await settings.getByRole('button', { name: '账号', exact: true }).click()
+      const account = settings.getByRole('region', { name: 'Hua 账号' })
+      if (!restarted) {
+        await account.getByRole('button', { name: '登录', exact: true }).click()
+        const code = await account.getByText(/^[A-Z2-9]{4}-[A-Z2-9]{4}$/u).innerText()
+        await captureThemes(page, 'device-login')
+        const opened = page.waitForEvent('popup')
+        await account.getByRole('link', { name: '打开验证页面' }).click()
+        const verify = await opened
+        await expect(verify).toHaveURL(cloud.origin + '/auth/device')
+        await verify.locator('[name=user_code]').fill(code)
+        await verify.getByRole('button').click()
+        await verify.locator('[name=username]').fill('test@example.com')
+        await verify.locator('[name=password]').fill('correct-password')
+        await verify.getByRole('button').click()
+        await expect(verify.locator('main')).toContainText('林青')
+        await expect(verify.locator('main')).toContainText('Hua Web ·')
+        await expect(verify.locator('main')).toContainText(code)
+        await expect(verify.locator('main')).toContainText(/\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC/u)
+        await expect(verify.locator('main')).toContainText(/membership and credits|会员和额度/u)
+        await verify.locator('button:not([formaction])').click()
+        await expect(verify.locator('h1')).toHaveText(/Device authorized|设备已授权/u)
+        await verify.close()
+      }
+      await expect(account.getByText('林青', { exact: true })).toBeVisible()
+      await expect(account.getByText('78,800')).toBeVisible()
+      await expect(account.getByText('专业版', { exact: true })).toBeVisible()
+      await expect(account.getByRole('alert')).toHaveCount(0)
+      expect(await readFile(join(home, 'credentials.enc'), 'utf8')).not.toMatch(/refreshToken|access_token|林青/u)
+      if (!restarted) {
+        await captureThemes(page, 'cloud-account')
+        await settings.getByRole('button', { name: '助手模型' }).click()
+        const llm = settings.locator('[data-capability="llm"]').getByRole('button', { name: '云端 AI', exact: true })
+        await expect(llm).toBeEnabled()
+        await llm.click()
+        await expect(llm).toHaveAttribute('aria-pressed', 'true')
+        await expect(settings.getByText(/专业版 · 可用 78,800 额度/u)).toBeVisible()
+      } else {
+        await page.keyboard.press('Escape')
+        await page.getByRole('button', { name: '新建会话', exact: true }).first().click()
+        const chat = page.locator('[data-phase="hero"]')
+        await chat.getByRole('button', { name: /选择模型/u }).click()
+        await page.getByRole('menuitemradio', { name: /Web test/u }).click()
+        await chat.locator('[data-composer-input][contenteditable="true"]').fill('测试云端连接')
+        await chat.getByRole('button', { name: '发送消息', exact: true }).click()
+        await expect(page.locator('[data-conversation-content]').getByText('云端回放已收到消息')).toBeVisible()
+        await openSettings.click()
+        await settings.getByRole('button', { name: '账号', exact: true }).click()
+        await account.getByRole('button', { name: '退出登录' }).click()
+        await expect(account.getByText('登录后查看会员与额度')).toBeVisible()
+        await expect(account.getByText('78,800')).toHaveCount(0)
+      }
+    }, '', cloud)
+    expect(leaked).toBe(false)
+  } finally {
+    clearTimeout(startup)
+    server.kill()
+    const force = setTimeout(() => server.kill('SIGKILL'), 5000)
+    try { await closed } finally {
+      clearTimeout(force)
+      await commerce.stop()
+    }
+  }
 })
