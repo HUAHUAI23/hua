@@ -1,7 +1,7 @@
 import { expect, type Page } from 'playwright/test'
 
 const ALLOW_ONCE_PATTERN = /^(Allow once|允许一次|本次同意)$/
-const ALWAYS_ALLOW_PATTERN = /^(Always allow|始终允许|本会话内同意)$/
+const ALWAYS_ALLOW_PATTERN = /^(Always allow|始终允许|本会话内同意|本会话内不再问)$/
 const REJECT_PATTERN = /^(Reject|拒绝)$/
 
 /** Options for approving a pending spend or privileged tool call. */
