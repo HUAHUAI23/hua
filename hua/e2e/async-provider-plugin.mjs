@@ -75,8 +75,8 @@ export function apply(ctx) {
   const videoBaseUrl = `${logicalOrigin}/api/v3`
   const videoReceiptPrefix = `${videoBaseUrl}/contents/generations/tasks/receipt/`
 
-  const baseImageCaller = createOpenAICaller(({ transport, submissionToken }) => ({
-    url: imageUrl,
+  const baseImageCaller = createOpenAICaller(({ transport, submissionToken }, edit) => ({
+    url: edit ? new URL(`${imageBaseUrl}/images/edits`) : imageUrl,
     transport: {
       request(requestUrl, init) {
         const headers = new Headers(init.headers)
@@ -102,7 +102,14 @@ export function apply(ctx) {
   const imageCaller = {
     ...baseImageCaller,
     async start(task, context) {
-      const result = await baseImageCaller.start(task, context)
+      const result = await baseImageCaller.start(task, {
+        ...context,
+        async resolveMedia(input, signal) {
+          const { object, stream } = await ctx.mediaStore.open(input.mediaObjectId, undefined, signal)
+          const bytes = await new Response(stream).arrayBuffer()
+          return `data:${object.mime};base64,${Buffer.from(bytes).toString('base64')}`
+        },
+      })
       if (process.env.HUA_MOCK_IMAGE_ASYNC === '1') {
         return { status: 'running', providerTaskId: context.submissionToken, retryAfterMs: 100 }
       }
@@ -275,7 +282,7 @@ export function apply(ctx) {
       return fetch(`${endpoint}${parsed.pathname}${parsed.search}`, {
         method: request.method,
         headers: request.headers,
-        ...(request.method === 'GET' || request.method === 'DELETE' ? {} : { body: await request.text() }),
+        ...(request.method === 'GET' || request.method === 'DELETE' ? {} : { body: await request.arrayBuffer() }),
         redirect: 'error',
         signal: init.signal,
       })

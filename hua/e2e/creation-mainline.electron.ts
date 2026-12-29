@@ -1,7 +1,7 @@
-/** 按新工作区模型走通助手协作与纯手动两条完整创作主线，覆盖中途重启恢复与界面文案干净度检查。 */
+/** 按新工作区模型走查助手协作与手动画布，核对任务恢复、导出文件与用户可见文案。 */
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { copyFile, mkdir, readdir, readFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, test, type Locator, type Page } from 'playwright/test'
 import { waitForEditorLayout, withApp } from './fixtures.ts'
@@ -24,19 +24,19 @@ const EPISODE_SCRIPTS = [
 ] as const
 
 const INTERNAL_LEAK_PATTERN =
-  /\b(deepseek|split_text_to_canvases|canvas_add_nodes|canvas_export_media|compose_final_cut|playbook_run|compile_shots|documentId|canvasId|projectId|mediaObjectId|scriptId|candidateRunId|PlanGraph|Y\.Doc|char_[a-z0-9_]+|scene_[a-z0-9_]+|prop_[a-z0-9_]+|sh_[a-z0-9_]+|cgt-e2e-\d+)\b|[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}/iu
+  /\b(deepseek|generate_image|generate_video|split_text_to_canvases|canvas_add_nodes|canvas_export_media|compose_final_cut|playbook_run|compile_shots|documentId|canvasId|projectId|mediaObjectId|scriptId|candidateRunId|PlanGraph|Y\.Doc|char_[a-z0-9_]+|scene_[a-z0-9_]+|prop_[a-z0-9_]+|sh_[a-z0-9_]+|cgt-e2e-\d+)\b|[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}/iu
 
-const CANVAS_EPISODE_ENTRY_PATTERN = /分集管理|新建分集|添加分集|本集资产|分镜视频分区/u
+const CANVAS_EPISODE_ENTRY_PATTERN = /管理分集|分集管理|新建分集|添加分集|本集资产|分镜视频分区/u
 
 async function expectCleanUserCopy(page: Page, stepLabel: string): Promise<void> {
-  const visibleText = await page.evaluate(() => {
-    let text = document.body.innerText
-    // 生成审批卡的目标节点 UUID 与对话运行中工具英文标识已作为独立「走查发现」登记，其余界面严格禁止泄漏。
-    for (const card of document.querySelectorAll<HTMLElement>('[data-approval-card]')) {
-      if (card.innerText) text = text.replace(card.innerText, '')
-    }
-    return text.replace(/正在调用工具\s*·\s*[a-z0-9_]+/giu, '')
-  })
+  let visibleText = await page.locator('body').innerText()
+  if (stepLabel === '08-ep2-spend-approval') {
+    // #1166、#1167 只豁免本次审批的目标编号和生图进度行，仍检查其余字段。
+    const card = await page.locator('[data-approval-card="interactive"]').innerText()
+    const target = /[\da-f-]{36}（数量 1）/iu.exec(card)?.[0]
+    if (target) visibleText = visibleText.replace(target, '')
+    visibleText = visibleText.replace(/正在调用工具\s*·\s*generate_image\b/u, '')
+  }
   expect(visibleText, `步骤「${stepLabel}」出现了内部名词或英文编号`).not.toMatch(INTERNAL_LEAK_PATTERN)
   if (await page.locator('[data-canvas-surface="true"]').isVisible()) {
     expect(visibleText, `画布步骤「${stepLabel}」出现了分集管理入口`).not.toMatch(CANVAS_EPISODE_ENTRY_PATTERN)
@@ -56,8 +56,6 @@ async function captureWalkthroughStep(
     )
   })
   const schemes = options.dark ? (['light', 'dark'] as const) : (['light'] as const)
-  const mirrorDir = process.env.HUA_WALKTHROUGH_SCREENSHOT_DIR
-  if (mirrorDir) await mkdir(mirrorDir, { recursive: true })
   for (const colorScheme of schemes) {
     await page.emulateMedia({ colorScheme })
     await expect(page.locator('body')).toHaveCSS(
@@ -67,7 +65,6 @@ async function captureWalkthroughStep(
     const fileName = `${name}-${colorScheme}.png`
     const outPath = test.info().outputPath(fileName)
     await page.screenshot({ animations: 'disabled', path: outPath })
-    if (mirrorDir) await copyFile(outPath, join(mirrorDir, fileName))
   }
   await page.emulateMedia({ colorScheme: 'light' })
 }
@@ -82,7 +79,7 @@ function createSineWave(outputPath: string, durationSeconds = 4): void {
   )
 }
 
-function probeMediaFile(filePath: string): { readonly duration: number; readonly codecTypes: readonly string[] } {
+function expectMovie(filePath: string): void {
   const root = process.env.HUA_FFMPEG_ROOT
   if (!root) throw new Error('缺少 HUA_FFMPEG_ROOT')
   const raw = execFileSync(
@@ -94,10 +91,15 @@ function probeMediaFile(filePath: string): { readonly duration: number; readonly
     readonly format: { readonly duration: string }
     readonly streams: readonly { readonly codec_type: string }[]
   }
-  return {
-    duration: Number(parsed.format.duration),
-    codecTypes: parsed.streams.map(stream => stream.codec_type),
-  }
+  expect(Number(parsed.format.duration)).toBeCloseTo(4, 1)
+  expect(parsed.streams.map(stream => stream.codec_type)).toEqual(expect.arrayContaining(['video', 'audio']))
+  // 两段样片为蓝色和反色，取各自中点的中央色块，避开字幕和播放器边缘。
+  const colors = execFileSync(join(root, 'bin/ffmpeg'), [
+    '-v', 'error', '-i', filePath, '-vf', 'fps=1/2,crop=64:64,scale=1:1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-',
+  ], { env: { ...process.env, LD_LIBRARY_PATH: join(root, 'lib') } })
+  expect(colors).toHaveLength(6)
+  expect(colors[2]).toBeGreaterThan(colors[0]!)
+  expect(colors[5]).toBeLessThan(colors[3]!)
 }
 
 async function switchWorkspaceByPicker(page: Page, folderName: string): Promise<void> {
@@ -441,16 +443,23 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
       }
       if (calls.length === 2) {
         const audioMediaId = /mediaId (\S+)/u.exec(calls[0]?.text ?? '')?.[1]
-        const { draft } = JSON.parse(calls[1]?.text ?? '{}') as {
+        const { draft, shots } = JSON.parse(calls[1]?.text ?? '{}') as {
+          readonly shots: readonly { nodeId: string; mediaId: string }[]
           readonly draft: { readonly clips: readonly Record<string, unknown>[]; readonly output: Record<string, unknown> }
         }
         if (!audioMediaId || !draft?.clips?.length) return '缺少配乐或视频片段。'
+        const clips = [video1NodeId, video2NodeId].map(id => {
+          const mediaId = shots.find(shot => shot.nodeId === id)?.mediaId
+          return draft.clips.find(clip => clip.mediaId === mediaId)
+        })
+        if (clips.includes(undefined)) return '镜头与剪辑清单不匹配。'
         return {
           name: 'compose_final_cut',
           input: {
             fromCanvas: true,
             edl: {
               ...draft,
+              clips,
               tracks: [{ mediaId: audioMediaId, inMs: 0, outMs: 4000, atMs: 0, gain: 0.65 }],
               captions,
             },
@@ -459,10 +468,10 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
       }
       const taskMatch = /^(\S+)\s+\[/u.exec(calls[2]?.text ?? '')?.[1]
       if (taskMatch) composeTaskId = taskMatch
-      return '成片已加入海浪配乐和双语时间轴字幕并完成合成。'
+      return '成片已加入海浪配乐和两句字幕并完成合成。'
     }
 
-    // 6) 导出成片与剪映草稿素材包
+    // 6) 导出成片与剪映素材包
     if (turnRequest.includes(promptExport)) {
       if (!composeTaskId) return '找不到已完成的成片任务。'
       if (calls.length === 0) {
@@ -472,13 +481,13 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
         return {
           name: 'canvas_export_media',
           input: {
-            directory: '导出/第 2 集-剪映草稿',
+            directory: '导出/第 2 集-剪映素材',
             kinds: ['video'],
             captions,
           },
         }
       }
-      return '成片与剪映草稿素材（按顺序编号的镜头、清单和字幕文件）均已导出到工作区的「导出」文件夹。'
+      return '已导出成片、编号镜头、清单和字幕到「导出」。未连接剪映，尚未创建剪映草稿。'
     }
 
     // 7) 开始新片子时提醒新建工作区
@@ -544,7 +553,7 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
       await expect(writingInput).toContainText('第 1 集（第 1 版）')
       await expect(writingInput).toContainText('第 2 集（第 1 版）')
       await expect(writingInput).toContainText('第 3 集（第 1 版）')
-      await captureWalkthroughStep(app.page, '05-handoff-prefilled')
+      await captureWalkthroughStep(app.page, '05-handoff-prefilled', { dark: true })
 
       await writingInput.press('Enter')
       await expect(app.page.getByText('已按集拆成三张画布：第 1 集、第 2 集、第 3 集。', { exact: true })).toBeVisible()
@@ -577,7 +586,7 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
       await app.chat(promptStoryboard)
 
       await app.waitForApprovalPrompt()
-      await captureWalkthroughStep(app.page, '08-ep2-spend-approval')
+      await captureWalkthroughStep(app.page, '08-ep2-spend-approval', { dark: true })
       await app.approveSpend({ scope: 'always' })
 
       const firstFrameNode = await app.waitForNode('第一镜首帧')
@@ -622,35 +631,35 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
       // 成片（配乐、字幕）
       createSineWave(join(wsDir, '海浪配乐.wav'), 4)
       await app.chat(promptCompose)
-      await expect(app.page.getByText('成片已加入海浪配乐和双语时间轴字幕并完成合成。', { exact: true })).toBeVisible({ timeout: 90_000 })
+      await expect(app.page.getByText('成片已加入海浪配乐和两句字幕并完成合成。', { exact: true })).toBeVisible({ timeout: 90_000 })
 
       await app.page.getByTestId('canvas-compose').click()
       const composeDialog = app.page.getByTestId('canvas-compose-dialog')
-      await expect(composeDialog.getByLabel('最近成片')).toHaveJSProperty('videoWidth', 1920, { timeout: 60_000 })
+      const preview = composeDialog.getByLabel('最近成片')
+      await expect(preview).toHaveJSProperty('videoWidth', 1920, { timeout: 60_000 })
+      await expect.poll(() => preview.evaluate(el => (el as HTMLVideoElement).readyState)).toBeGreaterThanOrEqual(2)
       await captureWalkthroughStep(app.page, '12-ep2-compose-preview', { dark: true })
       await app.page.keyboard.press('Escape')
       await expect(composeDialog).toHaveCount(0)
 
-      // 导出成片和剪映草稿
+      // 导出成片和剪映素材
       await app.chat(promptExport)
       await expect(
-        app.page.getByText('成片与剪映草稿素材（按顺序编号的镜头、清单和字幕文件）均已导出到工作区的「导出」文件夹。', { exact: true }),
+        app.page.getByText('已导出成片、编号镜头、清单和字幕到「导出」。未连接剪映，尚未创建剪映草稿。', { exact: true }),
       ).toBeVisible()
 
       const movieDir = join(wsDir, '导出/成片')
       const exportedMovies = (await readdir(movieDir)).filter(file => file.endsWith('.mp4'))
       expect(exportedMovies).toHaveLength(1)
-      const movieInfo = probeMediaFile(join(movieDir, exportedMovies[0]!))
-      expect(movieInfo.duration).toBeCloseTo(4, 1)
-      expect(movieInfo.codecTypes).toEqual(expect.arrayContaining(['video', 'audio']))
+      expectMovie(join(movieDir, exportedMovies[0]!))
 
-      const jianyingDir = join(wsDir, '导出/第 2 集-剪映草稿')
+      const jianyingDir = join(wsDir, '导出/第 2 集-剪映素材')
       const manifest = JSON.parse(await readFile(join(jianyingDir, 'manifest.json'), 'utf8')) as {
         readonly subtitleFile?: string
-        readonly items: readonly { readonly fileName: string }[]
+        readonly items: readonly { readonly fileName: string; readonly nodeId: string }[]
       }
       expect(manifest.subtitleFile).toBe('subtitles.srt')
-      expect(manifest.items).toHaveLength(2)
+      expect(manifest.items.map(item => item.nodeId)).toEqual([video1NodeId, video2NodeId])
       for (const item of manifest.items) {
         expect(existsSync(join(jianyingDir, item.fileName))).toBe(true)
       }
@@ -712,18 +721,20 @@ test('同一创作主线全部由人手动操作画布与成片，不经助手�
       await useChinese(app.page)
       await openFirstSession(app.page)
 
-      // 1) 手动新建并切换到工作区「雪原夜车」
-      const wsDir = join(app.home, '雪原夜车')
+      // 1) 手动新建并切换到工作区「雾港来信」
+      const wsDir = join(app.home, '雾港来信')
       await mkdir(wsDir, { recursive: true })
-      await switchWorkspaceByPicker(app.page, '雪原夜车')
-      await expect(app.page.getByRole('button', { name: '选择工作区', exact: true })).toHaveText('雪原夜车')
+      await switchWorkspaceByPicker(app.page, '雾港来信')
+      await expect(app.page.getByRole('button', { name: '选择工作区', exact: true })).toHaveText('雾港来信')
+
+      await captureWalkthroughStep(app.page, 'manual-00-new-workspace')
 
       // 2) 在文字创作写出带三集的剧本（只用工作台按钮，不发助手对话）
       await authorThreeEpisodeWork(
         app.page,
         '手动三集剧本',
-        '雪原夜车',
-        '第一集列车长在雾港站台接信；第二集车厢灯下读信望见远方灯火；第三集列车靠站。',
+        '雾港来信',
+        '林岚在雾港接信、灯下读信，最后提灯迎接归来的木船。',
       )
       await captureWalkthroughStep(app.page, 'manual-01-writing-three-episodes')
 
@@ -797,10 +808,12 @@ test('同一创作主线全部由人手动操作画布与成片，不经助手�
       await docModal.getByLabel(/初始正文/).fill('镜头一：@林岚 在 @雾港灯塔 展开信纸。\n镜头二：@林岚 望向浓雾中的船灯。')
       await docModal.getByRole('button', { name: '创建', exact: true }).click()
       await expect(docModal).toHaveCount(0)
+      const storyboard = await app.selectDocument('第 2 集手动分镜')
+      await expect(storyboard).toContainText('望向浓雾中的船灯')
       await captureWalkthroughStep(app.page, 'manual-05-ep2-manual-storyboard')
 
       await openNamedCanvas(app.page, /^第 2 集$/u)
-      // 在第 2 集打开资产抽屉确认同工作区角色可直接复用并拖入画布
+      // 在第 2 集打开资产抽屉确认同一工作区里的角色仍在
       const ep2Board = await app.openAssetsBoard()
       const linLanCard = ep2Board.getByRole('button', { name: /林岚.*角色/u })
       await expect(linLanCard).toBeVisible()
@@ -821,11 +834,20 @@ test('同一创作主线全部由人手动操作画布与成片，不经助手�
       const imageNode = app.page.locator('.react-flow__node-image_generation').first()
       await expect(imageNode).toBeVisible()
       const dock = app.page.getByTestId('generation-composer')
+      const references = dock.locator('[data-media-slot="inputImages"]')
+      await references.getByRole('button', { name: '资产', exact: true }).click()
+      const picker = app.page.getByRole('dialog', { name: '资产', exact: true })
+      await picker.getByRole('button', { name: '林岚', exact: true }).click()
+      await expect(references.locator('img')).toBeVisible()
       await dock.getByRole('textbox', { name: '提示词', exact: true }).fill('@林岚 在 @雾港灯塔 煤油灯下展开旧信')
+      await captureWalkthroughStep(app.page, 'manual-05b-character-reference')
       await dock.getByTestId('node-run-button').click()
+      await expect(imageNode.locator('[data-run-status="succeeded"]').first()).toBeVisible()
       await expect.poll(() =>
         imageNode.locator('img').first().evaluate(el => (el as HTMLImageElement).naturalWidth),
       ).toBeGreaterThan(0)
+      expect(app.providerReplay?.imageRequests).toHaveLength(1)
+      expect(app.providerReplay?.imageRequests[0]?.body.images).toEqual([MOCK_PNG_BASE64.character])
       await clearCanvasSelection(app.page)
 
       const v1Point = await panePoint(app.page, 0.5, 0.65)
@@ -868,6 +890,7 @@ test('同一创作主线全部由人手动操作画布与成片，不经助手�
       await expect.poll(() => manualVideo2Polling).toBe(true)
       await expect(video2.locator('[data-run-status="running"]').first()).toBeVisible()
 
+      await captureWalkthroughStep(app.page, 'manual-06b-running-before-restart')
       await app.restart()
       await app.resizeWindow(1440, 900)
       manualVideo2Gate.resolve()
@@ -879,6 +902,10 @@ test('同一创作主线全部由人手动操作画布与成片，不经助手�
       await expect(restoredVideo2.locator('[data-run-status="succeeded"]').first()).toBeVisible()
       await expect(restoredVideo2.getByTestId('video-continuation-preview')).toHaveAttribute('data-continuation-state', 'ready')
       await app.page.getByRole('button', { name: '适应视图', exact: true }).click()
+      expect(app.providerReplay?.videoRequests).toHaveLength(2)
+      expect(app.providerReplay?.videoRequests[1]?.body.content).toContainEqual(
+        expect.objectContaining({ type: 'image_url', role: 'first_frame' }),
+      )
       await captureWalkthroughStep(app.page, 'manual-07-ep2-restarted-videos-ready', { dark: true })
 
       // 6) 手动打开「成片」弹窗：选片、配乐、字幕、合成并「另存为…」导出成片 MP4
@@ -886,11 +913,16 @@ test('同一创作主线全部由人手动操作画布与成片，不经助手�
       const composeDialog = app.page.getByTestId('canvas-compose-dialog')
       const clipBoxes = composeDialog.getByRole('checkbox')
       await expect(clipBoxes).toHaveCount(2)
-      await clipBoxes.first().check()
-      await clipBoxes.last().check()
-      for (const poster of await composeDialog.locator('img').all()) {
+      // 两镜可能同名，按画布中的海报依次选取，不依赖素材列表的排列顺序。
+      for (const node of [restoredVideo1, restoredVideo2]) {
+        const poster = node.locator('img[src*="?v=poster"]').first()
         await expectDecoded(poster, 'poster', 128)
+        const src = await poster.getAttribute('src')
+        const choice = composeDialog.locator('label').filter({ has: app.page.locator(`img[src="${src}"]`) })
+        await expectDecoded(choice.locator('img'), 'poster', 128)
+        await choice.getByRole('checkbox').check()
       }
+      await captureWalkthroughStep(app.page, 'manual-07b-clip-picker')
       await composeDialog.getByRole('button', { name: '添加片段 (2)', exact: true }).click()
 
       await composeDialog.getByRole('button', { name: '+ 字幕', exact: true }).click()
@@ -903,30 +935,32 @@ test('同一创作主线全部由人手动操作画布与成片，不经助手�
       await composeDialog.getByRole('button', { name: '上传音频', exact: true }).click()
       await (await audioChooser).setFiles(wavPath)
       await composeDialog.getByLabel('音量（%）').fill('70')
+      await expect(composeDialog.getByRole('button', { name: '合成', exact: true })).toBeEnabled()
       await captureWalkthroughStep(app.page, 'manual-08-compose-tracks-subtitles', { dark: true })
 
       await composeDialog.getByRole('button', { name: '合成', exact: true }).click()
-      await expect(composeDialog.getByLabel('最近成片')).toHaveJSProperty('videoWidth', 1920, { timeout: 60_000 })
+      const preview = composeDialog.getByLabel('最近成片')
+      await expect(preview).toHaveJSProperty('videoWidth', 1920, { timeout: 60_000 })
+      await expect.poll(() => preview.evaluate(el => (el as HTMLVideoElement).readyState)).toBeGreaterThanOrEqual(2)
       await composeDialog.getByRole('button', { name: '另存为…', exact: true }).click()
       await expect(composeDialog.getByText('已保存', { exact: true })).toBeVisible()
       await captureWalkthroughStep(app.page, 'manual-09-compose-saved')
       await app.page.keyboard.press('Escape')
       await expect(composeDialog).toHaveCount(0)
 
-      const savedMovie = probeMediaFile(join(app.home, 'movie.mp4'))
-      expect(savedMovie.duration).toBeCloseTo(4, 1)
-      expect(savedMovie.codecTypes).toEqual(expect.arrayContaining(['video', 'audio']))
+      expectMovie(join(app.home, 'movie.mp4'))
 
-      // 7) 手动开启新片子：切换新建工作区「海边木屋」，确认新工作区无旧片画布与角色
+      // 7) 手动切换工作区，核对新片画布列表。
       const nextWsDir = join(app.home, '海边木屋')
       await mkdir(nextWsDir, { recursive: true })
       await switchWorkspaceByPicker(app.page, '海边木屋')
       await expect(app.page.getByRole('button', { name: '选择工作区', exact: true })).toHaveText('海边木屋')
       await openCanvasGallery(app.page)
-      await expect(app.page.getByRole('list').getByTitle(/第 1 集|第 2 集/)).toHaveCount(0)
+      await expect(app.page.getByRole('list').getByTitle(/^第 [123] 集$/u)).toHaveCount(0)
       await captureWalkthroughStep(app.page, 'manual-10-new-workspace-isolated')
 
-      // 全程没有发送过任何助手对话请求
+      expect(writeCount).toBe(3)
+      // 只允许写作工作台的请求及其完成通知。
       expect(assistantChatCalls).toBe(0)
     } finally {
       manualVideo2Gate.resolve()
@@ -940,6 +974,11 @@ test('同一创作主线全部由人手动操作画布与成片，不经助手�
         const draft = EPISODE_SCRIPTS[writeCount] ?? EPISODE_SCRIPTS[2]
         writeCount += 1
         return draft
+      }
+      // 每集工作台任务结束会唤醒写作会话，不是作者向画布助手发送的消息。
+      const latest = blocks.findLast(block => block.type === 'text' && !block.text?.startsWith('<system-reminder>'))
+      if (latest?.text?.startsWith('background job hua-chain-') && latest.text.includes('(hua-chain: screenplay ')) {
+        return options.defaultReply
       }
       assistantChatCalls += 1
       return options.defaultReply
