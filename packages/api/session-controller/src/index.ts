@@ -1,7 +1,7 @@
 /** Session Remote owner: cold reads, explicit Agent commands, and live control state. */
 
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { Context, Service } from '@deepseek-ai/cordis'
+import { Context, Service, type Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { errorChain, type MessageSource } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-client-file-upload'
@@ -26,8 +26,10 @@ import { ApiSessionList } from './list.ts'
 import { SessionSkillCatalog } from './skill-catalog.ts'
 import { SessionMediaReferences } from './media-references.ts'
 import { ArchivedSessionGate } from './archived-session-gate.ts'
-import type {
-  SessionAttachmentRequest,
+import {
+  INITIAL_PAGE_MESSAGES,
+  MAX_PAGE_MESSAGES,
+  type SessionAttachmentRequest,
   SessionAttachmentValue,
   SessionCancelRequest,
   SessionCancelValue,
@@ -67,16 +69,28 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
+/** Raw Session Controller deployment policy before schema resolution. */
+interface ConfigInput {
+  readonly nativeOpen?: never
+  readonly listWorkSliceMs?: number
+  readonly initialPageMessages?: number
+}
+
 /** Session Controller deployment policy. */
 export interface Config {
   /** Moved to the `workspace-files` plugin; a value here fails configuration loading. */
   readonly nativeOpen?: never
   /** Positive integral milliseconds of list work before yielding between complete rows. */
   readonly listWorkSliceMs?: number
+  /** Minimum user and assistant messages requested when a Client first opens Session history (1–500). */
+  readonly initialPageMessages?: number | Volatile<number>
 }
 
 /** Deployment policy after schema defaults have been applied. */
-type ResolvedConfig = Config & { readonly listWorkSliceMs: number }
+type ResolvedConfig = Omit<Config, 'listWorkSliceMs' | 'initialPageMessages'> & {
+  readonly listWorkSliceMs: number
+  readonly initialPageMessages: Volatile<number>
+}
 
 /** Host service backing the generated `ctx.remote.session` namespace. */
 export class SessionController extends TypertRemoteService {
@@ -95,9 +109,10 @@ export class SessionController extends TypertRemoteService {
     'workspaceRegistry',
   ]
 
-  static Config: z<Config, ResolvedConfig> = z.object({
+  static Config: z<ConfigInput, ResolvedConfig> = z.object({
     nativeOpen: z.never().description('Moved to the workspace-files plugin configuration.'),
     listWorkSliceMs: z.natural().min(1).default(16),
+    initialPageMessages: z.natural().min(1).max(MAX_PAGE_MESSAGES).default(INITIAL_PAGE_MESSAGES).volatile(),
   })
 
   private historyController!: HistoryController
@@ -117,7 +132,11 @@ export class SessionController extends TypertRemoteService {
    */
   constructor(ctx: Context, config: Config) {
     super(ctx, 'sessionController', { namespace: 'session' })
-    this.listWorkSliceMs = SessionController.Config(config).listWorkSliceMs
+    const { initialPageMessages, ...rest } = config
+    const raw: ConfigInput = initialPageMessages === undefined
+      ? rest
+      : { ...rest, initialPageMessages: typeof initialPageMessages === 'object' ? initialPageMessages.get() : initialPageMessages }
+    this.listWorkSliceMs = SessionController.Config(raw).listWorkSliceMs
   }
 
   protected async [Service.init](): Promise<void> {

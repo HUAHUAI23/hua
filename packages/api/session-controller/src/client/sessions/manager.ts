@@ -23,7 +23,7 @@ import { flattenLineage } from './lineage.ts'
 import type {} from '@deepseek-ai/dsh-session-title/client'
 import { Notifier } from './notifier.ts'
 import { ProjectionValueStore } from './projection-store.ts'
-import { Session } from './session.ts'
+import { Session, resolveInitialPageMessages, type InitialPageMessagesInput } from './session.ts'
 import type { SessionRemotes } from './remotes.ts'
 import type { SessionTarget } from '../contract/sessions.ts'
 
@@ -85,6 +85,12 @@ type SessionListMutation =
   /** Local first-send flip: the sender clears blank without waiting for a host frame. */
   | { kind: 'engaged'; sessionId: SessionId }
 
+/** Optional deployment policy applied to newly created Client Sessions. */
+export interface SessionManagerOptions {
+  /** Minimum user and assistant messages requested on initial history open. */
+  readonly initialPageMessages?: InitialPageMessagesInput | undefined
+}
+
 /** Instance cluster + frame entry + the session list. */
 export class SessionManager {
   private readonly sessions = new Map<SessionId, Session>()
@@ -127,8 +133,15 @@ export class SessionManager {
     this.listSnapshotCache = this.buildListSnapshot()
   })
 
-  /** @param remote - generated Remote namespaces used by catalog and history readers. */
-  constructor(private readonly remote: SessionRemotes) {
+  /**
+   * @param remote - generated Remote namespaces used by catalog and history readers.
+   * @param options - optional deployment policy for managed Sessions.
+   */
+  constructor(
+    private readonly remote: SessionRemotes,
+    private readonly options: SessionManagerOptions = {},
+  ) {
+    resolveInitialPageMessages(options.initialPageMessages)
     this.listSnapshotCache = this.buildListSnapshot()
   }
 
@@ -273,6 +286,7 @@ export class SessionManager {
     const address = this.addresses.get(sessionId)
     return new Session(sessionId, this.remote, {
       ...(address === undefined ? {} : { address }),
+      ...(this.options.initialPageMessages === undefined ? {} : { initialPageMessages: this.options.initialPageMessages }),
       // The sender's local first-send flip mirrors into the list row so the
       // session surfaces (lists filter on blank) before any host frame lands.
       onEngaged: (engaged) => {

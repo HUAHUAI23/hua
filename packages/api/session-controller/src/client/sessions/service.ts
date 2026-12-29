@@ -20,7 +20,12 @@ import { createScope, scopeIdentityOf, scopeOf as scopeTagOf } from '../scope.ts
 import { EMPTY_RETAIN_INFO, heldFacets, shiftRetention } from './facets.ts'
 import { SessionManager } from './manager.ts'
 import type { SessionRemotes } from './remotes.ts'
-import type { SessionListPhase, SessionSearchResultItem, SessionProjectionSnapshot } from './manager.ts'
+import type {
+  SessionListPhase,
+  SessionManagerOptions,
+  SessionProjectionSnapshot,
+  SessionSearchResultItem,
+} from './manager.ts'
 import type { Session } from './session.ts'
 import type { SessionListEntry } from './lineage.ts'
 
@@ -273,12 +278,14 @@ export class ClientSessions implements ISessions {
   /**
    * @param ctx - client root context (scope fibers mount under it).
    * @param remote - generated Remote namespaces shared with every Session.
+   * @param options - optional deployment policy for managed Sessions.
    */
   constructor(
     private readonly rootCtx: Context,
     remote: SessionRemotes,
+    options: SessionManagerOptions = {},
   ) {
-    this.manager = new SessionManager(remote)
+    this.manager = new SessionManager(remote, options)
     this.list = createSnapshotStore<SessionListState>({
       ids: [], byId: {}, phase: 'pending', projectionsBySession: {},
     })

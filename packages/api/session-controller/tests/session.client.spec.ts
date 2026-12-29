@@ -14,7 +14,13 @@ import { RemoteStreamCarrierError } from '@deepseek-ai/dsh-api-gateway/client'
 import { RemoteError, type RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { ok, type RemoteMock } from '@deepseek-ai/dsh-remote-mock'
 import { createClientTest, type TestClient, webApp } from '@deepseek-ai/dsh-client-test-runtime/src/assembly/index.ts'
-import { Session } from '../src/client/sessions/session.ts'
+import {
+  INITIAL_PAGE_MESSAGES,
+  MAX_PAGE_MESSAGES,
+  PAGE_MESSAGES,
+  Session,
+  resolveInitialPageMessages,
+} from '../src/client/sessions/session.ts'
 import { SessionEventStream } from '../src/client/transport.ts'
 import type { SessionFollowRequest, SessionEventsPage, SessionPageRequest } from '../src/types.ts'
 import { entries, ev, historyValue, plainTurn } from './event-script.client.ts'
@@ -358,12 +364,56 @@ describe('paging', () => {
     await session.open()
     await session.loadOlder()
     const snapshot = session.getSnapshot()
-    expect(mock.log.requests(FOLLOW)).toMatchObject([{ maxMessages: 500, turnWindow: { minMessages: 50, minTurns: 2 } }])
+    expect(mock.log.requests(FOLLOW)).toMatchObject([
+      { maxMessages: MAX_PAGE_MESSAGES, turnWindow: { minMessages: INITIAL_PAGE_MESSAGES, minTurns: 2 } },
+    ])
     expect(mock.log.requests(PAGE)).toEqual([
-      { address: ADDRESS, throughSeq: 11, beforeSeq: 6, maxMessages: 500, turnWindow: { minMessages: 50, minTurns: 2 } },
+      {
+        address: ADDRESS,
+        throughSeq: 11,
+        beforeSeq: 6,
+        maxMessages: MAX_PAGE_MESSAGES,
+        turnWindow: { minMessages: PAGE_MESSAGES, minTurns: 2 },
+      },
     ])
     expect(snapshot.hasMore).toBe(false)
     expect(eventSeqs(session)).toEqual([...older, ...newer].map(event => event.seq))
+  })
+
+  it('applies a configured initialPageMessages floor on open and resync without changing loadOlder paging', async ({ mock, start }) => {
+    const older = plainTurn(SessionSeq(0), 0, '旧问', '旧答')
+    const newer = plainTurn(SessionSeq(6), 1, '新问', '新答')
+    let configured: number | undefined = 18
+    const session = await sessionBench(mock, start, SID, {
+      initialPageMessages: { get: () => configured },
+    })
+    mock.stream(FOLLOW, followScript(history(newer, true)))
+    mock.remote.session.page.mockImplementation(pageRule(history(older)))
+    await session.open()
+    await session.loadOlder()
+
+    configured = 24
+    mock.stream(FOLLOW, followScript(history(newer, true)))
+    await session.resync()
+
+    expect(mock.log.requests(FOLLOW)).toMatchObject([
+      { maxMessages: MAX_PAGE_MESSAGES, turnWindow: { minMessages: 18, minTurns: 2 } },
+      { maxMessages: MAX_PAGE_MESSAGES, turnWindow: { minMessages: 24, minTurns: 2 } },
+    ])
+    expect(mock.log.requests(PAGE)).toEqual([
+      {
+        address: ADDRESS,
+        throughSeq: 11,
+        beforeSeq: 6,
+        maxMessages: MAX_PAGE_MESSAGES,
+        turnWindow: { minMessages: PAGE_MESSAGES, minTurns: 2 },
+      },
+    ])
+    for (const invalid of [0, -1, 1.5, MAX_PAGE_MESSAGES + 1, Number.NaN]) {
+      expect(() => resolveInitialPageMessages(invalid)).toThrow(RangeError)
+    }
+    expect(resolveInitialPageMessages()).toBe(INITIAL_PAGE_MESSAGES)
+    expect(resolveInitialPageMessages({ get: () => undefined })).toBe(INITIAL_PAGE_MESSAGES)
   })
 
   it('stages one page without hiding live events and consumes it once', async ({ mock, start }) => {
@@ -851,7 +901,7 @@ describe('prompt and cancel errors', () => {
     expect(steered).toEqual({ ok: true, value: { accepted: true } })
     expect(cancelled).toEqual({ ok: true, value: { accepted: true } })
     expect(mock.log.requests(FOLLOW)).toEqual([
-      { address: { kind: 'subagent', ...CHILD }, activate: true, assistantStream: true, maxMessages: 500, turnWindow: { minMessages: 50, minTurns: 2 } },
+      { address: { kind: 'subagent', ...CHILD }, activate: true, assistantStream: true, maxMessages: MAX_PAGE_MESSAGES, turnWindow: { minMessages: INITIAL_PAGE_MESSAGES, minTurns: 2 } },
     ])
     expect(mock.log.requests(PAGE)).toEqual([])
     // The prompt mode crosses the wire as the request's delivery.
@@ -959,7 +1009,7 @@ describe('prompt and cancel errors', () => {
     expect(mock.log.requests('subagents/prompt')).toMatchObject([{ childSessionId: SID }])
     expect(mock.log.calls('subagents/interruptByUser').map(call => call.args)).toEqual([[SID]])
     expect(mock.log.requests(FOLLOW)).toEqual([
-      { address: { kind: 'subagent', ...CHILD, mode: 'one-shot' }, activate: true, assistantStream: true, maxMessages: 500, turnWindow: { minMessages: 50, minTurns: 2 } },
+      { address: { kind: 'subagent', ...CHILD, mode: 'one-shot' }, activate: true, assistantStream: true, maxMessages: MAX_PAGE_MESSAGES, turnWindow: { minMessages: INITIAL_PAGE_MESSAGES, minTurns: 2 } },
     ])
     expect(mock.log.requests(PAGE)).toEqual([])
     expect(mock.log.requests('session/cancel')).toEqual([])
