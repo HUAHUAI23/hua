@@ -152,7 +152,7 @@
 | `playbooks.update` | 已有工具 | `playbook_set_creative_notes`、`playbook_rename`、`playbook_archive`、`playbook_unarchive`、`playbook_episode_count`、`playbook_episode_add`、`playbook_episode_rename`、`playbook_episode_delete`、`playbook_material_add`、`playbook_material_replace`、`playbook_material_rename`、`playbook_material_remove`、`playbook_material_select` | 校验修订后管理作品、分集、文字和附件资料，按步骤选择参考 |
 | `playbooks.removeScript` | 已有工具 | `playbook_delete` | 经作者确认删除作品，保留文档与画布内容 |
 | `playbooks.estimate` | 已有工具 | `playbook_run` | 写作前内部估算，#818 |
-| `playbooks.run` | 已有工具 | `playbook_run` | 启动单步写作，传 candidateRunId 与要求修改待审稿，可带手改正文。无要求则从头写 |
+| `playbooks.run` | 已有工具 | `playbook_run` | 启动单步写作，传 candidateRunId 与要求修改待审稿，可带手改正文。无要求则从头写。传 continueRunId 保留停下时已写的正文接着写 |
 | `playbooks.cancel` | 已有工具 | `cancel_task` | 请求取消 |
 | `playbooks.reconcile` | 已有工具 | `check_task` | 回执核对 |
 | `playbooks.decide` | 已有工具 | `playbook_decide` | 采纳、拒绝或取回历史候选 |
@@ -161,8 +161,9 @@
 | `playbooks.amend` | 已有工具 | `playbook_amend` | 确认手改稿 |
 | `playbooks.exportWork` | 已有工具 | `playbook_export_work` | 已采用的作品正文和缺稿提示 |
 | `playbooks.handoff` | 已有工具 | `playbook_handoff` | 确切采纳版本 |
-| `writingContext.follow` | 纯显示状态 | — | 工作区打开时向当前会话提供步骤和候选稿位置，修改使用 `playbook_run` |
+| `writingContext.follow` | 纯显示状态 | — | 工作区打开时向当前会话提供步骤、候选稿和正在写的位置，修改使用 `playbook_run`，写作途中改要求先用 `cancel_task` 停下 |
 | `playbooks.watch` | 纯显示状态 | — | 工作台状态推送 |
+| `playbooks.watchWriting` | 纯显示状态 | — | 正在写的正文、思考和进度推送。助手用 `check_task` 查看阶段和字数，用 `playbook_read` 的 unfinished 读取没写完的正文 |
 | `reference.list` | 已有工具 | `reference_read` | 不传 ID 列绑定 |
 | `reference.read` | 已有工具 | `reference_read` | 当前分镜或指定候选 |
 | `reference.readEditor` | 已有工具 | `reference_read` | 分页读取分镜字段，编辑态由界面维护 |

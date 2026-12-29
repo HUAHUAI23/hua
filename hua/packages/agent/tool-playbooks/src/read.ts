@@ -14,13 +14,16 @@ export const builtinLanguage = {
 
 export const read = {
   language: builtinLanguage,
-  view: { ...text, enum: ['models', 'methods', 'scripts', 'method', 'prompt', 'script', 'history', 'candidates', 'episodes', 'changes', 'materials'] },
+  view: { ...text, enum: ['models', 'methods', 'scripts', 'method', 'prompt', 'script', 'history', 'candidates', 'unfinished', 'episodes', 'changes', 'materials'] },
   id: { type: 'string', description: '列表以外必填，method 和 prompt 传方法 ID，其余传作品 ID。' },
   position,
   limit: { type: 'integer', description: '每页 1–20 条，默认 2。' },
   before: { type: 'object', additionalProperties: false, properties: { updatedAt: integer, id: text }, description: '列表续读用 next.before。' },
   offset: { type: 'integer', description: '详情续读用 next.offset，从 0 开始。' },
 } as const
+
+/** 正文每页的字符数。 */
+const TEXT_PAGE = 4000
 
 function invalid(): never {
   throw new PlaybookError('HUA_PLY_INVALID_POSITION')
@@ -83,6 +86,7 @@ export function running(run: RunView) {
   return {
     scriptId: run.scriptId, position: { ...run.position }, runId: run.id, status: run.state,
     ...(run.jobId && { jobId: run.jobId }), ...(run.chainRunId && { chainRunId: run.chainRunId }),
+    ...(run.progress && { phase: run.progress.phase, characters: run.progress.characters }),
     ...(run.errorCode && { errorCode: run.errorCode }), ...(run.chainErrorCode && { causeCode: run.chainErrorCode }),
     ...(run.usage && { usage: run.usage.metrics.unpriced
       ? { ...run.usage.metrics } : { amount: run.usage.amount, currency: run.usage.currency } }),
@@ -101,6 +105,9 @@ function summary(work: ScriptView) {
     ...(work.creativeNotes && { creativeNotes: work.creativeNotes }),
     ...(latest && receipt(latest)),
     ...(here ? running(active) : active && { activeRunId: active.id }),
+    ...(work.unfinished && { unfinished: {
+      runId: work.unfinished.runId, status: work.unfinished.state, characters: work.unfinished.text.length, continuable: work.unfinished.continuable,
+    } }),
     ...(work.waiting.length && { waiting: work.waiting.slice(0, 2).map(p => ({ ...p })) }),
     ...(work.changes.length && { status: 'stale', changes: work.changes.slice(0, 1).map(change => ({
       ...change, position: change.position && { ...change.position },
@@ -157,7 +164,7 @@ export function lookup(service: Playbooks, scope: DocumentScope, args: InferArgs
     const step = stage.steps.find(item => item.id === position.stepId) ?? invalid()
     const content = previewStep(method, stage, step)
     if (offset >= content.length) invalid()
-    const end = offset + 4000
+    const end = offset + TEXT_PAGE
     return { status: view, methodId: method.id, text: content.slice(offset, end),
       ...(end < content.length && { next: { offset: end, position, ...(args.language && { language: args.language }) } }) }
   }
@@ -177,6 +184,11 @@ export function lookup(service: Playbooks, scope: DocumentScope, args: InferArgs
   const key = {
     status: view, scriptId: work.id, revision: work.revision,
     ...(view !== 'episodes' && { position: { ...work.focus } }),
+  }
+  if (view === 'unfinished') {
+    const { runId, text: content } = work.unfinished ?? invalid()
+    const end = offset + TEXT_PAGE
+    return { ...key, runId, text: content.slice(offset, end), ...(end < content.length && { next: { offset: end } }) }
   }
   if (view === 'candidates') return { ...key, ...page((work.candidateVersions ?? []).map(item => ({ ...item })), offset, limit) }
   if (view === 'materials') return { ...key, ...page((work.supplements ?? []).map(item => ({ ...item })), offset, limit) }

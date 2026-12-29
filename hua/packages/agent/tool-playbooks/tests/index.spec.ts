@@ -4,8 +4,9 @@ import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import SandboxPolicy, { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 import { estimateMessage } from '@deepseek-ai/dsh-token-meter/estimate'
 import { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
-import { newProjectId } from '@hua/ids'
-import { defaultMethod, exportMethod } from '@hua/playbooks'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { newProjectId, uuidv7 } from '@hua/ids'
+import { defaultMethod, exportMethod, type RunId } from '@hua/playbooks'
 import { getPlaybookToolAccess } from '../src/index.ts'
 import { expect, it, vi } from 'vitest'
 import { host, method } from './fixture.ts'
@@ -514,6 +515,36 @@ it('助手管理作品资料和当前步骤选择，回执带版本但不带正�
   expect((await invoke('material_remove', { ...edit, expectedRevision: 5, documentId })).value).toMatchObject({ revision: 6 })
   expect(service.read(scriptId).supplements).toEqual([])
   expect(documents.read(documentId).content).toBe('新码头')
+})
+
+it('报告正在写的进度，按运行保留的正文接着写，并可分页读取', async () => {
+  const { ctx, service, invoke, create } = await host()
+  const { scriptId, step } = await create()
+  vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  const runId = uuidv7()
+  const read = service.read.bind(service)
+  const text = '林舟靠岸。\n'.repeat(1000)
+  vi.spyOn(service, 'read').mockImplementation((id, at) => ({
+    ...read(id, at), unfinished: { runId: brandString<RunId>(runId), state: 'cancelled', text, continuable: true },
+  }))
+  expect(await invoke('read', { view: 'script', id: scriptId })).toMatchObject({
+    value: { unfinished: { runId, status: 'cancelled', characters: text.length, continuable: true } },
+  })
+  expect(await invoke('read', { view: 'unfinished', id: scriptId })).toMatchObject({
+    value: { runId, text: text.slice(0, 4000), next: { offset: 4000 } },
+  })
+  const rest = await invoke('read', { view: 'unfinished', id: scriptId, offset: 4000 })
+  expect(rest).toMatchObject({ value: { text: text.slice(4000) } })
+  expect(rest).not.toHaveProperty('value.next')
+
+  const estimate = vi.spyOn(service, 'estimate')
+  const result = await invoke('run', { ...step, requestId: 'continue', authorRequest: '节奏快一点', continueRunId: runId })
+  expect(result).toMatchObject({ value: { scriptId } })
+  expect(estimate).toHaveBeenLastCalledWith(expect.objectContaining({ continueFrom: runId, authorRequest: '节奏快一点' }))
+
+  const reconcile = service.reconcile.bind(service)
+  vi.spyOn(service, 'reconcile').mockImplementation(id => ({ ...reconcile(id), state: 'running', progress: { phase: 'writing', characters: 1204 } }))
+  expect(await invoke('check_task', { taskId: read(scriptId).activeRun!.id })).toMatchObject({ meta: { status: 'running', phase: 'writing', characters: 1204 } })
 })
 
 it('助手按待审稿修改且不弹写作确认，能查历史并取回', async () => {
