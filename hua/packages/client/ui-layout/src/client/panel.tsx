@@ -1,3 +1,4 @@
+import type { CanvasAssetLinks } from './index.ts'
 import { createContext, useContext, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { KeyboardEvent, ReactNode } from 'react'
@@ -767,6 +768,8 @@ export function CanvasPane({ canvas, focus, home, split, onTopicChange, t, rende
   const { save, reveal } = split
   const collapsed = split.mode === 'canvas'
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [assetsOpen, setAssetsOpen] = useState(false)
+  const [assetLinks, setAssetLinks] = useState<CanvasAssetLinks>()
   const [undo, setUndo] = useState<() => void>()
   const onUndoChange = useCallback((command: (() => void) | undefined) => { setUndo(() => command) }, [])
   const openSettings = useCallback(() => { setSettingsOpen(true) }, [])
@@ -777,7 +780,8 @@ export function CanvasPane({ canvas, focus, home, split, onTopicChange, t, rende
       {home && <ToolbarButton label={t('home')} onClick={home}>
         <IconChevronLeftOutlineRegular aria-hidden="true" size={16} />
       </ToolbarButton>}
-      {renderSlot('hua.canvas.actions', { canvasId: canvas.id })}
+      {renderSlot('hua.canvas.actions', { canvasId: canvas.id, onAssetPanelChange: setAssetsOpen,
+        ...(assetLinks?.canvasId === canvas.id && { assetLinks }) })}
       <h1 title={canvas.title}>{canvas.title}</h1>
       <div className={css.layoutGroup} role="group" aria-label={t('layoutControls')} data-layout-controls="true">
         <ToolbarButton label={t('undo')} disabled={!undo} onClick={undo}>
@@ -796,6 +800,7 @@ export function CanvasPane({ canvas, focus, home, split, onTopicChange, t, rende
       </div>
     </header>
     <div className={css.canvasPlaceholder} aria-label={canvas.title}>{renderSlot('hua.canvas.surface', { canvasId: canvas.id, conversationVisible: true, onUndoChange, onTopicChange,
+      ...(assetsOpen && { onAssetLinks: setAssetLinks }),
       ...(settingsOpen && { closeSettings: () => { setSettingsOpen(false) } }), ...(focus && { focus }) })}</div>
   </section>
 }

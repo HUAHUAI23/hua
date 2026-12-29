@@ -2,7 +2,7 @@
 
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import { z } from 'zod'
-import { DocumentIdSchema, EdgeIdSchema, GenTaskIdSchema, MediaObjectIdSchema, NodeIdSchema, ScriptIdSchema, SlotItemIdSchema } from './ids.ts'
+import { AssetVariantIdSchema, DocumentIdSchema, EdgeIdSchema, GenTaskIdSchema, MediaObjectIdSchema, NodeIdSchema, ScriptIdSchema, SlotItemIdSchema } from './ids.ts'
 
 /** GEN 模型目录中的模型 key，由 GEN 校验是否存在。 */
 export type ModelKey = Branded<'HuaModelKey'>
@@ -99,6 +99,9 @@ export const LocalUploadMediaSchema = z.strictObject({
 const imageSlots = NodeMediaSlotsSchema.refine(slots => Object.keys(slots).every(key => key === 'inputImages'))
 const videoSlots = NodeMediaSlotsSchema.refine(slots => slots.inputImages === undefined)
 
+// Only the asset preparation action sets this target. Prompt edits do not change it.
+const assetVariantId = AssetVariantIdSchema.optional()
+
 const generation = {
   title: NodeTitleSchema,
   prompt: z.string(),
@@ -150,7 +153,7 @@ const documentRef = z.strictObject({
 
 /** 节点内容（读取形式）。 */
 export const NodeDataSchema = z.discriminatedUnion('nodeType', [
-  z.strictObject({ nodeType: z.literal('image_generation'), ...generation, mediaSlots: imageSlots }),
+  z.strictObject({ nodeType: z.literal('image_generation'), assetVariantId, ...generation, mediaSlots: imageSlots }),
   z.strictObject({ nodeType: z.literal('video_generation'), ...generation, mediaSlots: videoSlots }),
   textNode, storedUpload, flowGroup, storedGroup, documentRef,
 ])
@@ -179,7 +182,7 @@ const generationInit = {
 
 /** 新建节点的输入。分组通过 group 操作创建。 */
 export const NodeInitSchema = z.discriminatedUnion('nodeType', [
-  z.strictObject({ nodeType: z.literal('image_generation'), ...generationInit, mediaSlots: imageSlots.optional() }),
+  z.strictObject({ nodeType: z.literal('image_generation'), assetVariantId, ...generationInit, mediaSlots: imageSlots.optional() }),
   z.strictObject({ nodeType: z.literal('video_generation'), ...generationInit, mediaSlots: videoSlots.optional() }),
   textNode.partial({ text: true }), uploadNode, documentRef,
 ])

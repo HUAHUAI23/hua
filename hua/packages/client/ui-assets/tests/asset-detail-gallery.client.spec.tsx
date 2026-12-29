@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 /** Client unit tests for variant management, image gallery, @hua/ui-media viewer linkage, and canvas image-node jump. */
+import { assetNames } from '@hua/story-assets/types'
 import { Context } from '@deepseek-ai/cordis'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
@@ -181,7 +182,7 @@ describe('variant and gallery pure helpers', () => {
 })
 
 describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', () => {
-  it('manages variants (add, edit, inheritance preview, delete, copy @var_*)', async () => {
+  it('manages variants (add, edit, inheritance preview, delete, copy by name)', async () => {
     const t = createTranslator('en')
     const canvasId = newCanvasId()
     const scope: AssetScope = { kind: 'canvas', id: canvasId }
@@ -217,11 +218,9 @@ describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', ()
       expect(within(detailPanel).getByTestId('hua-variant-item-base')).toBeTruthy()
     })
 
-    // Copy @var_* reference for base variant
-    const baseVariant = store.get(alice.id).variants.find(item => item.stateKey === 'base')!
     fireEvent.click(within(detailPanel).getByTestId('hua-variant-copy-base'))
     await waitFor(() => {
-      expect(writeText).toHaveBeenCalledWith(`@${baseVariant.refKey}`)
+      expect(writeText).toHaveBeenCalledWith('@Alice')
     })
     expect(within(detailPanel).getByTestId('hua-variant-copy-base').textContent).toBe(en.copiedRef)
 
@@ -229,43 +228,49 @@ describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', ()
     fireEvent.click(within(detailPanel).getByTestId('hua-variant-add-btn'))
     const form = within(detailPanel).getByTestId('hua-variant-form')
 
-    // Reject reserved "base" stateKey
-    fireEvent.change(within(form).getByLabelText(en.variantStateKey), { target: { value: 'base' } })
-    expect(within(form).getByText(en.variantStateKeyBaseReserved)).toBeTruthy()
-
-    // Enter valid stateKey and title, verify live @var_* preview
-    fireEvent.change(within(form).getByLabelText(en.variantStateKey), { target: { value: 'ep02' } })
-    expect(within(form).getByTestId('hua-variant-ref-preview').textContent).toContain('@var_char-alice-ep02')
+    expect(within(form).getByRole<HTMLButtonElement>('button', { name: en.variantCreate }).disabled).toBe(true)
+    expect(form.textContent).not.toMatch(/@var_|State key/)
     fireEvent.change(within(form).getByLabelText(en.variantTitle), { target: { value: 'Episode 2 Rain Coat' } })
     fireEvent.click(within(form).getByRole('button', { name: en.variantCreate }))
 
     await waitFor(() => {
-      expect(within(detailPanel).getByTestId('hua-variant-item-ep02')).toBeTruthy()
+      expect(within(detailPanel).getByText('Episode 2 Rain Coat')).toBeTruthy()
     })
 
-    // Select ep02 variant and verify inheritance chain preview
-    fireEvent.click(within(within(detailPanel).getByTestId('hua-variant-item-ep02')).getByText('Episode 2 Rain Coat'))
+    const rain = store.get(alice.id).variants[1]!
+    const key = rain.stateKey
+    fireEvent.click(within(detailPanel).getByTestId('hua-variant-copy-' + key))
+    await waitFor(() => { expect(writeText).toHaveBeenLastCalledWith('@Alice · Episode 2 Rain Coat') })
+    const vocabulary = assetNames(store.list(scope))
+    const pasted = writeText.mock.calls.at(-1)![0]
+    const saved = vocabulary.encode(pasted).text
+    expect(saved).toBe('@' + rain.refKey)
+    expect(vocabulary.display(saved)).toBe(pasted)
+    expect(vocabulary.encode(vocabulary.display(saved)).text).toBe(saved)
+
+    fireEvent.click(within(within(detailPanel).getByTestId('hua-variant-item-' + key)).getByText('Episode 2 Rain Coat'))
     await waitFor(() => {
       const preview = within(detailPanel).getByTestId('hua-variant-inheritance-preview')
       expect(preview.textContent).toContain('Episode 2 Rain Coat')
-      expect(preview.textContent).toContain(baseVariant.refKey)
+      expect(preview.textContent).toContain(en.variantDefaultBadge)
+      expect(detailPanel.textContent).not.toMatch(/@(?:var|img)_/)
     })
 
     // Edit ep02 variant title
-    fireEvent.click(within(detailPanel).getByTestId('hua-variant-edit-ep02'))
+    fireEvent.click(within(detailPanel).getByTestId('hua-variant-edit-' + key))
     const editForm = within(detailPanel).getByTestId('hua-variant-form')
-    expect(within(editForm).getByLabelText<HTMLInputElement>(en.variantStateKey).disabled).toBe(true)
+    expect(within(editForm).getAllByRole('textbox')).toHaveLength(1)
     fireEvent.change(within(editForm).getByLabelText(en.variantTitle), { target: { value: 'Episode 2 Storm Coat' } })
     fireEvent.click(within(editForm).getByRole('button', { name: en.variantSave }))
 
     await waitFor(() => {
-      expect(within(detailPanel).getByTestId('hua-variant-item-ep02').textContent).toContain('Episode 2 Storm Coat')
+      expect(within(detailPanel).getByTestId('hua-variant-item-' + key).textContent).toContain('Episode 2 Storm Coat')
     })
 
     // Delete ep02 variant
-    fireEvent.click(within(detailPanel).getByTestId('hua-variant-delete-ep02'))
+    fireEvent.click(within(detailPanel).getByTestId('hua-variant-delete-' + key))
     await waitFor(() => {
-      expect(within(detailPanel).queryByTestId('hua-variant-item-ep02')).toBeNull()
+      expect(within(detailPanel).queryByTestId('hua-variant-item-' + key)).toBeNull()
     })
   })
 
@@ -428,7 +433,9 @@ describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', ()
     fireEvent.click(within(view.getByTestId('hua-variant-item-ep02')).getByText('雨夜造型'))
     await waitFor(() => {
       expect(view.getByTestId('hua-asset-gallery-inherited')).toBeTruthy()
-      expect(view.getByTestId(`hua-gallery-inherited-${baseImage.refKey}`)).toBeTruthy()
+      const card = view.getByTestId(`hua-gallery-inherited-${baseImage.refKey}`)
+      expect(card.textContent).not.toContain('@img_')
+      expect(within(card).getByRole('button').getAttribute('aria-label')).not.toContain('@img_')
     })
   })
 
@@ -456,6 +463,7 @@ describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', ()
     const nodeId = newNodeId()
     runtime.remote.provideNamespaces({
       canvasLayout: {},
+      documents: {}, playbooks: {},
       storyAssets: {
         list: vi.fn(async (s: AssetScope, filter?: AssetFilter) => ({ ok: true as const, value: store.list(s, filter) })),
         get: vi.fn(async (id: AssetId) => ({ ok: true as const, value: store.get(id) })),
@@ -542,12 +550,11 @@ describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', ()
     const agentOrigin = TaskInitiatorSchema.parse({ author: 'agent', sessionId: 'sess-1', callId: 'call-1' })
     store.upsert(scope, { id: alice.id, type: 'character', name: 'Alice Renamed' }, agentOrigin)
 
-    fireEvent.change(within(form).getByLabelText(en.variantStateKey), { target: { value: 'ep03' } })
     fireEvent.change(within(form).getByLabelText(en.variantTitle), { target: { value: 'Episode 3 Suit' } })
     fireEvent.click(within(form).getByRole('button', { name: en.variantCreate }))
 
     await waitFor(() => {
-      expect(within(detailPanel).getByTestId('hua-variant-item-ep03')).toBeTruthy()
+      expect(within(detailPanel).getByText('Episode 3 Suit')).toBeTruthy()
     })
     expect(store.get(alice.id).name).toBe('Alice Renamed')
     expect(within(detailPanel).getByRole('heading', { name: 'Alice Renamed' })).toBeTruthy()

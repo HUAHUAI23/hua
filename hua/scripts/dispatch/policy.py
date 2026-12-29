@@ -109,8 +109,9 @@ def decision(pr, reviewer):
 
 
 def timeout_reason(job, now, last_log, last_commit):
-    if now - last_log >= 1200:
-        return "日志 20 分钟无增长"
+    # 等整仓构建锁最长 15 分钟，加上构建本身，部分 CLI 期间不写日志。
+    if now - last_log >= 2400:
+        return "日志 40 分钟无增长"
     if now - max(last_commit, job["start"]) >= 3600:
         return "1 小时无新提交，请说明卡点"
     if job["days"] and now - job["start"] > job["days"] * 2 * 7200:

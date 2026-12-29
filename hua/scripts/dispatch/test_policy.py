@@ -42,7 +42,8 @@ class Policy(unittest.TestCase):
 
     def test_manual_and_hang(self):
         self.job["start"] = 100
-        self.assertTrue(timeout_reason(self.job, 1300, 100, 200))
+        self.assertFalse(timeout_reason(self.job, 2499, 100, 200))
+        self.assertTrue(timeout_reason(self.job, 2500, 100, 200))
         self.assertTrue(timeout_reason(self.job, 3900, 3800, 150))
         self.assertTrue(timeout_reason(self.job, 7400, 7300, 7300))
         retry(self.job, self.health, "manual", 1, "")

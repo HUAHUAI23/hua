@@ -1,11 +1,13 @@
 import { assetNames } from '@hua/story-assets/types'
 /** Main Story Assets board panel: category filter, search, list, create/edit, soft-delete, and asset detail panel. */
 import { useCallback, useMemo, useState } from 'react'
-import { QueryClientProvider, useMutation, type QueryClient } from '@tanstack/react-query'
+import { QueryClientProvider, useMutation, useQuery, type QueryClient } from '@tanstack/react-query'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { CanvasAssetLinks } from '@hua/ui-layout/client'
 import type { CanvasMeta } from '@hua/canvas/types'
 import type { CanvasId } from '@hua/ids'
 import type { AssetId, AssetInput, AssetScope, AssetType, AssetView } from '@hua/story-assets/types'
+import { CloseButton } from '@hua/ui-kit/client'
 import { AssetCover } from './AssetCover.tsx'
 import { AssetDetailPanel } from './AssetDetailPanel.tsx'
 import { AssetFormModal, type FormTargetStatus } from './AssetFormModal.tsx'
@@ -37,7 +39,7 @@ export interface StoryAssetsBoardProps {
   /** Shared TanStack QueryClient owned by the plugin or test. */
   readonly queryClient: QueryClient
   /** Restrict the board to the mounted canvas and use its conversation. */
-  readonly drawer?: { close: () => void; insert: (item: AssetView | string) => boolean }
+  readonly drawer?: { assetLinks?: CanvasAssetLinks | undefined; close: () => void; insert: (item: AssetView | string) => boolean }
   /** Optional explicit scope. Defaults to the current workspace. */
   readonly scope?: AssetScope
   /** Optional explicit canvas ID for canvas image-node jump when `scope` is a project scope. */
@@ -211,16 +213,17 @@ function StoryAssetsBoardContent({
     () => filterStoryAssets(assets, typeFilter, search),
     [assets, search, typeFilter],
   )
+  const showGuide = !!drawer && (assets.length === 0 || (typeFilter !== 'all' && !counts[typeFilter]))
+  const script = useQuery({
+    queryKey: ['hua', 'story-assets', 'script', selectedCanvas?.id, selectedCanvas?.projectId],
+    enabled: showGuide && !!selectedCanvas && !!actions.hasScript,
+    queryFn: () => selectedCanvas && actions.hasScript ? actions.hasScript(selectedCanvas) : false,
+    staleTime: 0,
+  })
   const selectedAsset = useMemo(
     () => (selectedAssetId ? assets.find(item => item.id === selectedAssetId) ?? null : null),
     [assets, selectedAssetId],
   )
-  const activeTakenRefKeys = useMemo(() => {
-    const keys = new Set<string>(reservedRefsQuery.data ?? [])
-    for (const asset of assets) keys.add(asset.refKey)
-    return keys
-  }, [assets, reservedRefsQuery.data])
-
   const formAssets = formAssetsQuery.data ?? []
   const openCreate = (): void => {
     if (activeScope === null || scopeDataState !== 'ready') return
@@ -251,10 +254,10 @@ function StoryAssetsBoardContent({
     openEdit(existing, formState?.target)
   }, [formState?.target, openEdit])
 
-  const openDelete = (asset: AssetView): void => {
+  const openDelete = useCallback((asset: AssetView): void => {
     deleteMutation.reset()
     setPendingDelete(asset)
-  }
+  }, [deleteMutation])
 
   const closeForm = useCallback((): void => { setFormState(null) }, [])
   const handleFormSubmit = useCallback((input: AssetInput): void => {
@@ -286,16 +289,11 @@ function StoryAssetsBoardContent({
 
   return (
     <Container className={css.board} data-testid="hua-assets-board">
-      {drawer ? <header className={css.drawerHeader}>
-        {selectedAsset ? <>
-          <button type="button" className={css.secondaryButton} onClick={closeDetail}>{t('drawerBack')}</button>
-          <button type="button" className={css.dangerGhostButton} onClick={() => { openDelete(selectedAsset) }}>{t('delete')}</button>
-        </> : <>
-          <h2>{t('drawerTitle')}</h2>
-          {assets.length > 0 && <button type="button" className={css.primaryButton} disabled={!canCreate}
-            onClick={openCreate}>{t('drawerNew')}</button>}
-        </>}
-        <button type="button" aria-label={t('drawerClose')} className={css.closeButton} onClick={drawer.close}>×</button>
+      {drawer ? !selectedAsset && <header className={css.drawerHeader}>
+        <h2>{t('drawerTitle')}</h2>
+        {assets.length > 0 && <button type="button" className={css.primaryButton} disabled={!canCreate}
+          onClick={openCreate}>{t('drawerNew')}</button>}
+        <CloseButton label={t('drawerClose')} onClick={drawer.close} />
       </header> : <header className={css.header}>
         <div className={css.titleBlock}>
           <div className={css.titleRow}>
@@ -347,33 +345,7 @@ function StoryAssetsBoardContent({
         </div>
       </header>}
 
-      {activeScope && !(drawer && selectedAsset) ? <div className={css.toolbar}>
-        <div aria-label={t('fieldType')} className={css.filterGroup} role="tablist">
-          <button
-            aria-selected={typeFilter === 'all'}
-            className={css.filterTab}
-            onClick={() => { setTypeFilter('all') }}
-            role="tab"
-            type="button"
-          >
-            <span>{t('filterAll')}</span>
-            <span className={css.filterCount}>{assets.length}</span>
-          </button>
-          {ASSET_TYPES.map(type => (
-            <button
-              aria-selected={typeFilter === type}
-              className={css.filterTab}
-              key={type}
-              onClick={() => { setTypeFilter(type) }}
-              role="tab"
-              type="button"
-            >
-              <span>{t(assetTypeLocaleKey(type))}</span>
-              <span className={css.filterCount}>{counts[type]}</span>
-            </button>
-          ))}
-        </div>
-
+      {activeScope && (!drawer || (!selectedAsset && assets.length > 0)) ? <div className={css.toolbar}>
         <div className={css.searchWrap}>
           <input
             aria-label={t('searchLabel')}
@@ -394,6 +366,31 @@ function StoryAssetsBoardContent({
               ×
             </button>
           ) : null}
+        </div>
+        <div aria-label={t('fieldType')} className={css.filterGroup} role="tablist">
+          <button
+            aria-selected={typeFilter === 'all'}
+            className={css.filterTab}
+            onClick={() => { setTypeFilter('all') }}
+            role="tab"
+            type="button"
+          >
+            <span>{t('filterAll')}</span>
+            {!drawer && <span className={css.filterCount}>{assets.length}</span>}
+          </button>
+          {ASSET_TYPES.map(type => (
+            <button
+              aria-selected={typeFilter === type}
+              className={css.filterTab}
+              key={type}
+              onClick={() => { setTypeFilter(type) }}
+              role="tab"
+              type="button"
+            >
+              <span>{t(assetTypeLocaleKey(type))}</span>
+              {!drawer && <span className={css.filterCount}>{counts[type]}</span>}
+            </button>
+          ))}
         </div>
       </div> : null}
 
@@ -463,15 +460,28 @@ function StoryAssetsBoardContent({
                 </div>
               ) : null}
 
-              {assets.length === 0 ? (
+              {showGuide ? (
+                <div className={css.stateBox} data-testid={assets.length ? 'hua-assets-empty-filtered' : 'hua-assets-empty'}>
+                  <h2 className={css.stateTitle}>{t(typeFilter === 'all' ? 'emptyTitle' : ({
+                    character: 'emptyCharacter', scene: 'emptyScene', prop: 'emptyProp',
+                  } as const)[typeFilter])}</h2>
+                  <p className={css.stateDescription}>{t('drawerEmpty')}</p>
+                  {(script.data ? ['extract', 'manualCreate'] as const : ['manualCreate', 'extract'] as const).map((action, index) =>
+                    <button key={action} type="button" className={index ? css.secondaryButton : css.primaryButton}
+                      disabled={action === 'manualCreate' && !canCreate}
+                      onClick={action === 'manualCreate' ? openCreate : () => { insert(t('extractRequest')) }}>
+                      {t(action)}
+                    </button>)}
+                  {script.isError && <p role="alert">{t('scriptCheckFailed')} <button type="button" className={css.secondaryButton}
+                    onClick={() => { void script.refetch() }}>{t('retry')}</button></p>}
+                </div>
+              ) : assets.length === 0 ? (
                 <div className={css.stateBox} data-testid="hua-assets-empty">
                   <h2 className={css.stateTitle}>{t('emptyTitle')}</h2>
-                  <p className={css.stateDescription}>{t(drawer ? 'drawerEmpty' : 'emptyDescription')}</p>
+                  <p className={css.stateDescription}>{t('emptyDescription')}</p>
                   <button className={css.primaryButton} disabled={!canCreate} onClick={openCreate} type="button">
-                    {t(drawer ? 'drawerNew' : 'newAsset')}
+                    {t('newAsset')}
                   </button>
-                  {drawer && <button type="button" className={css.secondaryButton}
-                    onClick={() => { insert(t('extractRequest')) }}>{t('extract')}</button>}
                 </div>
               ) : filteredAssets.length === 0 ? (
                 <div className={css.stateBox} data-testid="hua-assets-empty-filtered">
@@ -493,7 +503,7 @@ function StoryAssetsBoardContent({
               ) : drawer ? (
                 <ul className={css.coverGrid} data-testid="hua-assets-list">
                   {filteredAssets.map(asset => <AssetCover key={asset.id} asset={asset} actions={actions} t={t}
-                    open={setSelectedAssetId} reference={insert} />)}
+                    links={selectedAsset ? undefined : drawer.assetLinks} canvasId={activeCanvasId} open={setSelectedAssetId} reference={insert} />)}
                 </ul>
               ) : (
                 <ul className={css.grid} data-testid="hua-assets-list">
@@ -584,11 +594,14 @@ function StoryAssetsBoardContent({
             actions={actions}
             activeCanvasId={activeCanvasId}
             asset={selectedAsset}
-            label={labels.get(selectedAsset.refKey) ?? selectedAsset.name}
+            key={selectedAsset.id}
+            assets={assets}
+            links={drawer?.assetLinks}
+            closeDrawer={drawer?.close}
+            onDeleteAsset={openDelete}
             onClose={closeDetail}
             onEditAsset={openEdit}
             t={t}
-            takenRefKeys={activeTakenRefKeys}
           />
         ) : null}
       </div>
@@ -596,6 +609,7 @@ function StoryAssetsBoardContent({
       {formState?.open ? (
         <AssetFormModal
           asset={formState.asset}
+          {...(drawer && typeFilter !== 'all' && { initialType: typeFilter })}
           error={upsertMutation.error}
           existingAssets={formAssets}
           key={formState.asset?.id ?? `create:${formState.target.scope.kind}:${formState.target.scope.id}`}

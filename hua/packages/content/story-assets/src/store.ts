@@ -1,6 +1,6 @@
 /** SQLite story assets and transactional media references. */
 import { editVoices, replacePrimary } from './voices.ts'
-import { assetKey } from './names.ts'
+import { assetKey, variantRefs } from './names.ts'
 import type { HuaDb, SqliteSession } from '@hua/db'
 import { MediaError, type MediaStore, type MediaOwnerRef } from '@hua/media-store'
 import { AssetVideosSchema, type AssetVideo, AssetVoicesSchema, TaskInitiatorSchema, type TaskInitiator } from '@hua/contracts'
@@ -66,12 +66,13 @@ function readVideos(record: Row): readonly AssetVideo[] {
   }
 }
 
-function readAsset(session: SqliteSession, record: Row, videos = readVideos(record)): AssetView {
+function readAsset(session: SqliteSession, record: Row, videos = readVideos(record)) {
   const id = record.id
   if (typeof id !== 'string') throw new AssetError('HUA_ASSET_STORAGE_FAILED')
-  const base = row(session,
-    "SELECT id FROM story_asset_variants WHERE asset_id=? AND state_key='base' AND deleted_at IS NULL",
-    [id])
+  const variants = rows<Row>(session,
+    'SELECT * FROM story_asset_variants WHERE asset_id=? AND deleted_at IS NULL ORDER BY created_at,rowid', [id])
+    .map(readVariant)
+  const base = variants.find(item => item.stateKey === 'base')
   if (!base) throw new AssetError('HUA_ASSET_STORAGE_FAILED')
   let origin: TaskInitiator
   try {
@@ -88,7 +89,8 @@ function readAsset(session: SqliteSession, record: Row, videos = readVideos(reco
     description: record.description as string | null,
     videoCount: videos.length,
     voiceMediaId: record.voice_media_id as MediaObjectId | null,
-    defaultVariantId: base.id as VariantId,
+    defaultVariantId: base.id,
+    variants,
     origin,
   }
 }
@@ -147,13 +149,10 @@ function readVoices(record: Row) {
 function assetDetail(session: SqliteSession, assetRow: Row): AssetDetail {
   const videos = readVideos(assetRow)
   const asset = readAsset(session, assetRow, videos)
-  const variants = rows<Row>(session,
-    'SELECT * FROM story_asset_variants WHERE asset_id=? AND deleted_at IS NULL ORDER BY created_at,rowid', [asset.id])
-    .map(readVariant)
   const images = rows<Row>(session,
     'SELECT * FROM story_asset_images WHERE asset_id=? AND deleted_at IS NULL ORDER BY created_at,rowid', [asset.id])
     .map(readImage)
-  return { ...asset, videos, voices: readVoices(assetRow), variants, images }
+  return { ...asset, variantRefs: variantRefs(asset.variants), videos, voices: readVoices(assetRow), images }
 }
 
 function scopedAssetRows(session: SqliteSession, scope: AssetScope, type?: AssetType): Row[] {
@@ -333,8 +332,8 @@ export function createStoryAssets(
       })
       variants.push(base)
     }
-    mergeVariants(session, scope, next, variants, input.variants ?? [])
-    return next
+    const saved = mergeVariants(session, scope, next, variants, input.variants ?? [])
+    return { ...next, variantRefs: variantRefs(saved) }
   }
 
   function insertImage(session: SqliteSession, scope: AssetScope, input: Omit<AssetImage, 'id' | 'refKey'>, origin?: 'upload'): AssetImage {
@@ -377,7 +376,7 @@ export function createStoryAssets(
       id: copy.id, videos_json: JSON.stringify(videos),
       voice_media_id: voiceMediaId, other_voices_json: JSON.stringify(voices.slice(1)),
     })
-    return { ...copy, voiceMediaId, videoCount: videos.length }
+    return { ...copy, voiceMediaId, videoCount: videos.length, variantRefs: variantRefs(variants) }
   }
 
   function get(id: AssetId): AssetDetail {
@@ -386,7 +385,10 @@ export function createStoryAssets(
 
   return {
     list(scope, filter) {
-      return database.read(session => scopedAssetRows(session, scope, filter?.type).map(item => readAsset(session, item)))
+      return database.read(session => scopedAssetRows(session, scope, filter?.type).map(item => {
+        const { variants, ...view } = readAsset(session, item)
+        return { ...view, variantRefs: variantRefs(variants) }
+      }))
     },
     reservedRefs(scope) {
       return database.read(session => [...liveRefs(session, scope)])

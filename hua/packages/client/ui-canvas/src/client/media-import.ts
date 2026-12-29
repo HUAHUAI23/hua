@@ -1,4 +1,5 @@
 import { LocalUploadMediaSchema, type LocalUploadMedia } from '@hua/contracts'
+import type { MediaObjectId } from '@hua/ids'
 import { useEffect, useRef, useState, type HTMLAttributes } from 'react'
 import { CANVAS_UPLOAD_PATH } from '../types.ts'
 import { nodeSize } from './node-size.ts'
@@ -10,6 +11,7 @@ const columns = 3
 const columnGap = 240
 const rowGap = 64
 
+type ReferenceErrorKey = 'mediaWriteFailed' | 'duplicateReference' | 'referenceBusy' | 'unsupportedReferenceImages' | 'framesWithReferences' | 'connectionSlotLimit'
 type Point = { x: number; y: number }
 
 function ownsFiles(target: EventTarget | null) {
@@ -24,11 +26,14 @@ export function useMediaImport(
   create: (media: LocalUploadMedia, topLeft: Point) => Promise<boolean>,
   focus: () => void,
   defaultSize?: { w: number; h: number },
+  attach?: (target: string, media: MediaObjectId) => ReferenceErrorKey | undefined,
 ) {
   const picker = useRef<HTMLInputElement>(null)
   const anchor = useRef<Point | undefined>(undefined)
   const active = useRef<AbortController | undefined>(undefined)
-  type Failure = 'mediaImportFailed' | 'mediaUnavailable' | 'mediaFfmpegUnavailable' | 'mediaWriteFailed'
+  const latest = useRef({ attach, disabled })
+  latest.current = { attach, disabled }
+  type Failure = ReferenceErrorKey | 'mediaImportFailed' | 'mediaUnavailable' | 'mediaFfmpegUnavailable'
   const [state, setState] = useState<'idle' | 'uploading' | Failure>('idle')
   useEffect(() => {
     setState('idle')
@@ -100,18 +105,24 @@ export function useMediaImport(
     setState(failure ?? 'idle')
   }
 
-  async function dropStoryImage(payload: string, point: Point | undefined) {
-    if (disabled || active.current || !point) return
+  async function dropStoryImage(payload: string | { mediaObjectId: MediaObjectId; name: string }, point?: Point, target?: string) {
+    if (latest.current.disabled || active.current || (!point && !target)) return
     const controller = new AbortController()
     active.current = controller
     focus()
     setState('uploading')
     try {
-      const image = storyImage.parse(JSON.parse(payload))
+      const image = typeof payload === 'string' ? storyImage.parse(JSON.parse(payload)) : payload
       const response = await fetch('/hua/media/' + image.mediaObjectId, { method: 'HEAD', signal: controller.signal })
       const mimeType = response.headers.get('content-type')
       if (!response.ok || !mimeType?.startsWith('image/')) throw new Error('HUA_ASSET_MEDIA_INVALID')
       controller.signal.throwIfAborted()
+      if (target) {
+        const current = latest.current
+        setState(current.disabled || !current.attach ? 'mediaWriteFailed' : current.attach(target, image.mediaObjectId) ?? 'idle')
+        return
+      }
+      if (!point) return
       const media = { ...image, kind: 'image' as const, mimeType }
       const { w, h } = nodeSize({ nodeType: 'local_upload', media }, defaultSize)
       const created = await create(media, { x: point.x - w / 2, y: point.y - h / 2 })
@@ -144,13 +155,15 @@ export function useMediaImport(
       event.stopPropagation()
       const point = pointAt(event.clientX, event.clientY)
       if (event.dataTransfer.types.includes(storyImageType)) {
-        void dropStoryImage(event.dataTransfer.getData(storyImageType), point)
+        const node = event.target instanceof Element
+          ? event.target.closest<HTMLElement>('.react-flow__node-image_generation, .react-flow__node-video_generation') : null
+        void dropStoryImage(event.dataTransfer.getData(storyImageType), point, node?.dataset.id)
       } else {
         void ingest(Array.from(event.dataTransfer.files), point)
       }
     },
   }
-  return { handlers, picker, state, ingest, dismiss: () => { setState('idle') }, choose(point: Point, audioOnly: boolean) {
+  return { handlers, picker, state, ingest, dropStoryImage, dismiss: () => { setState('idle') }, choose(point: Point, audioOnly: boolean) {
     if (!picker.current) return
     picker.current.multiple = !audioOnly
     picker.current.accept = audioOnly ? 'audio/*,.wav,.mp3,.m4a,.ogg' : 'image/*,video/*,audio/*'
