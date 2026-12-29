@@ -2,7 +2,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { JobId, JobToolCall } from '@deepseek-ai/dsh-jobs'
+import type { JobId, JobOutcome, JobToolCall } from '@deepseek-ai/dsh-jobs'
 import { type Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import type { CanvasMeta } from '@hua/canvas'
@@ -24,7 +24,13 @@ import {
 import { acknowledgeWritingNotice } from './stored-runs.ts'
 import { mapRunError } from './step-request.ts'
 import { createPlaybookRunner } from './runner.ts'
-import type { Quote, QuoteId, StepDefinition } from './types.ts'
+import type { AutoWriteId, AutoWriteQuote, AutoWriteView, Quote, QuoteId, StepDefinition } from './types.ts'
+
+declare module '@deepseek-ai/dsh-jobs' {
+  interface JobKindMap {
+    'hua-playbook-auto-write': 'hua-playbook-auto-write'
+  }
+}
 
 const MAX_QUOTES_PER_PEER = 64
 
@@ -41,8 +47,15 @@ interface RecordedPeerQuote extends RouteStamp {
   readonly scope: DocumentScope
 }
 
+interface RecordedPeerAutoWriteQuote {
+  readonly quote: AutoWriteQuote
+  readonly scope: DocumentScope
+  readonly stamps: readonly RouteStamp[]
+}
+
 interface PeerQuoteLedger {
   readonly quotes: Map<QuoteId, RecordedPeerQuote>
+  readonly autoQuotes: Map<QuoteId, RecordedPeerAutoWriteQuote>
   readonly detachAbort: () => void
 }
 
@@ -74,14 +87,18 @@ export function mountPlaybooksHost(ctx: Context): void {
   ctx.inject(['canvas', 'documents', 'chains', 'playbookChains', 'jobs'], host => {
     const peerLedgers = new Map<string, PeerQuoteLedger>()
     const activePeers = new Map<string, PeerScope>()
+    const autoWriteWaiters = new Map<AutoWriteId, (view: AutoWriteView & { readonly terminal?: 'completed' | 'cancelled' }) => void>()
     let activeRemoteCall: PlaybookRemoteContext | undefined
+    let activeBackgroundOrigin: TaskInitiator | undefined
     const controller = new AbortController()
 
     host.effect(() => () => {
       controller.abort()
+      autoWriteWaiters.clear()
       for (const ledger of peerLedgers.values()) {
         ledger.detachAbort()
         ledger.quotes.clear()
+        ledger.autoQuotes.clear()
       }
       peerLedgers.clear()
       activePeers.clear()
@@ -152,7 +169,7 @@ export function mountPlaybooksHost(ctx: Context): void {
       return host.canvas.list({ projectId: scope.id })
     }
 
-    function resolveSessionBinding(scope: DocumentScope): ResolvedSessionBinding {
+    function resolveSessionBinding(scope: DocumentScope, explicitOrigin = activeBackgroundOrigin): ResolvedSessionBinding {
       const tool = getPlaybookToolInvocation()
       if (tool) {
         if (!toolMatchesScope(scope)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
@@ -164,6 +181,11 @@ export function mountPlaybooksHost(ctx: Context): void {
           ...(owner ? { owner } : {}),
           ...(tool.toolCall ? { toolCall: tool.toolCall } : {}),
         }
+      }
+      if (explicitOrigin?.author === 'agent') {
+        const resolved = lookupLiveSession(explicitOrigin.sessionId)
+        if (resolved) return resolved
+        throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
       }
       if (activeRemoteCall && !activeRemoteCall.canAccess(scope)) {
         throw new PlaybookError('HUA_PLY_NOT_FOUND')
@@ -232,14 +254,17 @@ export function mountPlaybooksHost(ctx: Context): void {
       const existing = peerLedgers.get(peer.id)
       if (existing) return existing
       const quotes = new Map<QuoteId, RecordedPeerQuote>()
+      const autoQuotes = new Map<QuoteId, RecordedPeerAutoWriteQuote>()
       const onAbort = (): void => {
         quotes.clear()
+        autoQuotes.clear()
         peerLedgers.delete(peer.id)
         activePeers.delete(peer.id)
       }
       peer.signal.addEventListener('abort', onAbort, { once: true })
       const ledger: PeerQuoteLedger = {
         quotes,
+        autoQuotes,
         detachAbort: () => { peer.signal.removeEventListener('abort', onAbort) },
       }
       peerLedgers.set(peer.id, ledger)
@@ -294,6 +319,96 @@ export function mountPlaybooksHost(ctx: Context): void {
       return true
     }
 
+    function stageRouteStamps(scope: DocumentScope, quote: AutoWriteQuote): { session: Session; stamps: RouteStamp[] } | undefined {
+      let binding: ResolvedSessionBinding
+      try {
+        binding = resolveSessionBinding(scope)
+      } catch (_error) {
+        // 会话未绑定时无法固定路由快照。
+        return undefined
+      }
+      let view
+      try {
+        view = runner.read(quote.request.scriptId)
+      } catch (_error) {
+        // 作品已不可读时不记录报价。
+        return undefined
+      }
+      const stage = view.method.stages.find(item => item.id === quote.request.stageId)
+      if (!stage) return undefined
+      const quotaSource = host.get('connections')?.sourceFor('llm') ?? 'byok'
+      const seen = new Set<string>()
+      const stamps: RouteStamp[] = []
+      for (const step of stage.steps) {
+        let route: NonNullable<Quote['route']>
+        try {
+          route = resolveRoute(scope, step.model)
+        } catch (_error) {
+          // 模型目录未准备完成时不记录报价。
+          return undefined
+        }
+        const key = `${route.provider}/${route.model}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        const livePrice = resolveLiveChatModelPrice(host, route.provider, route.model)
+        stamps.push({
+          sessionId: binding.session.id,
+          provider: route.provider,
+          model: route.model,
+          quotaSource,
+          priceStamp: JSON.stringify(livePrice ?? null),
+        })
+      }
+      return { session: binding.session, stamps }
+    }
+
+    function recordPeerAutoWriteQuote(peer: PeerScope, scope: DocumentScope, quote: AutoWriteQuote): void {
+      if (!isLiveOwnerPeer(peer)) return
+      const resolved = stageRouteStamps(scope, quote)
+      if (!resolved) return
+      const ledger = ensurePeerLedger(peer)
+      ledger.autoQuotes.delete(quote.id)
+      ledger.autoQuotes.set(quote.id, {
+        quote: structuredClone(quote),
+        scope,
+        stamps: resolved.stamps,
+      })
+      while (ledger.autoQuotes.size > MAX_QUOTES_PER_PEER) {
+        const oldest = ledger.autoQuotes.keys().next().value
+        if (oldest === undefined) break
+        ledger.autoQuotes.delete(oldest)
+      }
+    }
+
+    function evaluateAutoWriteBudget(session: Session, quote: AutoWriteQuote, requestKey?: string): void {
+      const policy = host.get('huaPolicy')
+      if (!policy?.hasSessionBudget()) return
+      if (quote.ceiling.currency === 'UNPRICED' || quote.ceiling.metrics.unpriced) throw new PlaybookError('HUA_PLY_BUDGET_UNAVAILABLE')
+      const items = quote.ceilings?.length ? quote.ceilings : [quote.ceiling]
+      for (const ceiling of items) {
+        let decision: SpendDecision
+        try {
+          decision = policy.evaluate(session, 'playbook_auto_write', ceiling, requestKey)
+        } catch (cause) {
+          throw new PlaybookError('HUA_PLY_BUDGET_UNAVAILABLE', {}, { cause })
+        }
+        if (decision.kind === 'deny_budget') throw new PlaybookError('HUA_PLY_BUDGET_EXCEEDED')
+      }
+    }
+
+    function approvePeerAutoWriteQuote(peer: PeerScope, quote: AutoWriteQuote): boolean {
+      if (!isLiveOwnerPeer(peer)) return false
+      const ledger = peerLedgers.get(peer.id)
+      const recorded = ledger?.autoQuotes.get(quote.id)
+      if (!recorded || !isDeepStrictEqual(recorded.quote, quote)) return false
+      if (!scopeExists(recorded.scope)) return false
+      const resolved = stageRouteStamps(recorded.scope, quote)
+      if (!resolved || !isDeepStrictEqual(resolved.stamps, recorded.stamps)) return false
+      ledger?.autoQuotes.delete(quote.id)
+      evaluateAutoWriteBudget(resolved.session, quote)
+      return true
+    }
+
     function resolveOrigin(): TaskInitiator {
       const tool = getPlaybookToolInvocation()
       if (tool) {
@@ -301,7 +416,18 @@ export function mountPlaybooksHost(ctx: Context): void {
         return tool.author
       }
       if (activeRemoteCall) return activeRemoteCall.author
+      if (activeBackgroundOrigin) return activeBackgroundOrigin
       throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
+    }
+
+    function withBackgroundOrigin<T>(origin: TaskInitiator, fn: () => T): T {
+      const previous = activeBackgroundOrigin
+      activeBackgroundOrigin = origin
+      try {
+        return fn()
+      } finally {
+        activeBackgroundOrigin = previous
+      }
     }
 
     const runner = createPlaybookRunner({
@@ -317,6 +443,47 @@ export function mountPlaybooksHost(ctx: Context): void {
         if (activeRemoteCall) return activeRemoteCall.approved?.(quote) === true
         return false
       },
+      approvedAutoWrite(quote) {
+        const tool = getPlaybookToolInvocation()
+        if (tool) {
+          if (!toolMatchesScope(tool.scope) || !tool.approvedAutoWrite?.(quote)) return false
+          const { session } = resolveSessionBinding(tool.scope)
+          evaluateAutoWriteBudget(session, quote, `${session.id}:${tool.author.callId}`)
+          return true
+        }
+        if (activeRemoteCall) return activeRemoteCall.approvedAutoWrite?.(quote) === true
+        return false
+      },
+      withAutoOrigin: withBackgroundOrigin,
+      autoWriteStamp(scope, route) {
+        const { session } = resolveSessionBinding(scope)
+        const source = host.get('connections')?.sourceFor('llm') ?? 'byok'
+        const price = route && resolveLiveChatModelPrice(host, route.provider, route.model)
+        return JSON.stringify([session.id, source, price])
+      },
+      async beforeAutoWriteStep(scope, step, origin) {
+        await withBackgroundOrigin(origin, () => prepareModelsForStep(scope, step.scriptId, step.stageId, step.stepId))
+      },
+      checkAutoWriteBudget(scope, quote, origin) {
+        const policy = host.get('huaPolicy')
+        if (!policy?.hasSessionBudget()) return
+        const { session } = resolveSessionBinding(scope, origin)
+        let decision: SpendDecision
+        try {
+          const key = origin.author === 'agent' ? `${origin.sessionId}:${origin.callId}` : undefined
+          decision = policy.evaluate(session, 'playbook_auto_write', quote.ceiling, key)
+        } catch (cause) {
+          throw new PlaybookError('HUA_PLY_BUDGET_UNAVAILABLE', {}, { cause })
+        }
+        if (decision.kind === 'deny_budget') throw new PlaybookError('HUA_PLY_BUDGET_EXCEEDED')
+      },
+      onAutoWriteSettled(view) {
+        const waiter = autoWriteWaiters.get(view.id)
+        if (waiter) {
+          autoWriteWaiters.delete(view.id)
+          waiter(view)
+        }
+      },
       origin: resolveOrigin,
       resolveRoute,
       chains: {
@@ -331,33 +498,80 @@ export function mountPlaybooksHost(ctx: Context): void {
         cancel: id => host.chains.cancel(id),
       },
       playbookChains: {
-        run(playbookRunId, request, _owner, stepModel, preview) {
-          const { session, owner, toolCall } = resolveSessionBinding(request.scope)
-          const initiator = resolveOrigin()
-          const chain = exitPlaybookRemoteContext(() => host.playbookChains.run(playbookRunId, request, {
-            session,
-            initiator,
-            preview,
-            ...(stepModel && { stepModel }),
-            ...(owner ? { owner } : {}),
-            ...(toolCall ? { toolCall } : {}),
-          }))
-          if (chain.status !== 'running' || !chain.jobId) return chain
-          if (initiator.author === 'person') void collectWritingJob(chain.jobId, session.id)
-          else {
-            const detach = host.jobs.events.subscribe({ owner: session.id }, event => {
-              if (event.type !== 'settled' || event.job.id !== chain.jobId) return
-              detach()
-              if (event.cause !== 'teardown') acknowledgeWritingNotice(host.huaDb, playbookRunId, session.id)
-            })
-          }
-          return chain
+        run(playbookRunId, request, _owner, stepModel, preview, explicitOrigin) {
+          return withBackgroundOrigin(explicitOrigin ?? resolveOrigin(), () => {
+            const { session, owner, toolCall } = resolveSessionBinding(request.scope)
+            const initiator = explicitOrigin ?? resolveOrigin()
+            const isAutoWriteStep = explicitOrigin !== undefined
+            const chain = exitPlaybookRemoteContext(() => host.playbookChains.run(playbookRunId, request, {
+              session,
+              initiator,
+              preview,
+              ...(stepModel && { stepModel }),
+              ...(owner ? { owner } : {}),
+              ...(!isAutoWriteStep && toolCall ? { toolCall } : {}),
+            }))
+            if (chain.status !== 'running' || !chain.jobId) return chain
+            if (initiator.author === 'person' || isAutoWriteStep) {
+              void collectWritingJob(chain.jobId, session.id)
+            }
+            if (initiator.author === 'agent') {
+              const detach = host.jobs.events.subscribe({ owner: session.id }, event => {
+                if (event.type !== 'settled' || event.job.id !== chain.jobId) return
+                detach()
+                if (event.cause !== 'teardown') acknowledgeWritingNotice(host.huaDb, playbookRunId, session.id)
+              })
+            }
+            return chain
+          })
         },
         apply(playbookRunId, chainRunId, initiator) {
           return host.playbookChains.apply(playbookRunId, chainRunId, initiator)
         },
       },
     })
+
+    async function prepareModelsForStep(
+      scope: DocumentScope,
+      scriptId: Quote['step']['scriptId'],
+      stageId: Quote['step']['stageId'],
+      stepId?: Quote['step']['stepId'],
+    ): Promise<void> {
+      if (!canAccess(scope)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+      const { session, owner } = resolveSessionBinding(scope)
+      try {
+        const view = runner.read(scriptId)
+        if (!sameScope(scope, view.scope)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+        const stage = view.method.stages.find(item => item.id === stageId)
+        const targets = stepId
+          ? stage?.steps.filter(item => item.id === stepId) ?? []
+          : stage?.steps ?? []
+        const seenProviders = new Set<string>()
+        for (const item of targets) {
+          const requested = item.model
+          if (requested && !seenProviders.has(requested.provider)) {
+            seenProviders.add(requested.provider)
+            const version = generation
+            const llm = host.get('llm')
+            const models = llm?.listProviders().some(p => p.id === requested.provider)
+              ? await llm.listModels(requested.provider) : []
+            if (generation !== version) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
+            catalogs.set(requested.provider, new Set(models.map(m => m.id)))
+          }
+        }
+        const preparedRoutes = new Set<string>()
+        for (const item of targets.length ? targets : [undefined]) {
+          const requested = item?.model
+          const route = resolveRoute(scope, requested)
+          const routeKey = `${route.mode}:${route.provider}/${route.model}`
+          if (preparedRoutes.has(routeKey)) continue
+          preparedRoutes.add(routeKey)
+          await host.playbookChains.prepareModel(session, owner, route.mode === 'step' ? requested : undefined)
+        }
+      } catch (cause) {
+        throw mapRunError(cause)
+      }
+    }
 
     const service: Playbooks = {
       ...runner,
@@ -374,26 +588,10 @@ export function mountPlaybooksHost(ctx: Context): void {
         return groups.flatMap(group => group.status === 'fulfilled' ? group.value : [])
       },
       async prepareModel(scope, step) {
-        if (!canAccess(scope)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
-        const { session, owner } = resolveSessionBinding(scope)
-        try {
-          const view = runner.read(step.scriptId)
-          if (!sameScope(scope, view.scope)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
-          const requested = view.method.stages.find(stage => stage.id === step.stageId)
-            ?.steps.find(item => item.id === step.stepId)?.model
-          if (requested) {
-            const version = generation
-            const llm = host.get('llm')
-            const models = llm?.listProviders().some(item => item.id === requested.provider)
-              ? await llm.listModels(requested.provider) : []
-            if (generation !== version) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
-            catalogs.set(requested.provider, new Set(models.map(item => item.id)))
-          }
-          const route = resolveRoute(scope, requested)
-          await host.playbookChains.prepareModel(session, owner, route.mode === 'step' ? requested : undefined)
-        } catch (cause) {
-          throw mapRunError(cause)
-        }
+        await prepareModelsForStep(scope, step.scriptId, step.stageId, step.stepId)
+      },
+      async prepareAutoWrite(scope, request) {
+        await prepareModelsForStep(scope, request.scriptId, request.stageId)
       },
       estimate(step) {
         const quote = runner.estimate(step)
@@ -406,6 +604,86 @@ export function mountPlaybooksHost(ctx: Context): void {
         }
         return quote
       },
+      estimateAutoWrite(request) {
+        const quote = runner.estimateAutoWrite(request)
+        if (activeRemoteCall) {
+          const peer = activePeers.get(activeRemoteCall.peerId)
+          if (peer) {
+            const view = runner.read(request.scriptId)
+            recordPeerAutoWriteQuote(peer, view.scope, quote)
+          }
+        }
+        return quote
+      },
+      startAutoWrite(request, quoteId, requestId) {
+        const tool = getPlaybookToolInvocation()
+        const view = runner.startAutoWrite(request, quoteId, requestId)
+        if (tool && view.state === 'running' && !autoWriteWaiters.has(view.id)) {
+          const { session, toolCall } = resolveSessionBinding(tool.scope)
+          exitPlaybookRemoteContext(() => {
+            host.jobs.start({
+              kind: 'hua-playbook-auto-write',
+              owner: session.id,
+              label: `playbook_auto_write ${view.id}`,
+              ...(toolCall && { toolCall }),
+              run() {
+                const { promise: done, resolve } = Promise.withResolvers<JobOutcome>()
+                let closed = false
+                const finish = (outcome: JobOutcome) => {
+                  if (closed) return
+                  closed = true
+                  controller.signal.removeEventListener('abort', onAbort)
+                  autoWriteWaiters.delete(view.id)
+                  resolve(outcome)
+                }
+                const onAbort = () => { finish({ status: 'failed', detail: 'teardown' }) }
+                controller.signal.addEventListener('abort', onAbort, { once: true })
+                autoWriteWaiters.set(view.id, settled => {
+                  if (settled.terminal === 'cancelled') {
+                    finish({ status: 'killed', detail: `${view.id} cancelled` })
+                    return
+                  }
+                  if (settled.terminal === 'completed') {
+                    finish({
+                      status: 'completed',
+                      detail: `第 ${String(settled.fromEpisode)}–${String(settled.toEpisode)} 集已完成（${String(settled.completedSteps)}/${String(settled.totalSteps)} 步）`,
+                    })
+                    return
+                  }
+                  finish({
+                    status: settled.pauseReason === 'failed' || settled.pauseReason === 'outcome_unknown' ? 'failed' : 'completed',
+                    detail: `停在第 ${String(settled.position.episode ?? settled.fromEpisode)} 集（${settled.pauseReason ?? 'paused'}，${String(settled.completedSteps)}/${String(settled.totalSteps)} 步），请核对状态，勿自动重试`,
+                  })
+                })
+                const current = runner.reconcileAutoWrite?.(view.id)
+                if (current && (current.terminal !== undefined || current.state !== 'running')) {
+                  const waiter = autoWriteWaiters.get(view.id)
+                  if (waiter) {
+                    autoWriteWaiters.delete(view.id)
+                    waiter(current)
+                  }
+                }
+                return {
+                  done,
+                  cancel(reason) {
+                    if (reason === 'owner disposed' || reason === 'jobs service disposed') {
+                      finish({ status: 'failed', detail: 'teardown' })
+                      return
+                    }
+                    try {
+                      runner.stopAutoWrite(request.scriptId, view.id)
+                    } catch (_error) {
+                      // 停止失败时保持等待或以未知状态失败收尾。
+                      finish({ status: 'failed', detail: `${view.id} 未确认停止，请核对状态` })
+                    }
+                  },
+                }
+              },
+            })
+          })
+        }
+        return view
+      },
     }
 
     function resolveContext(peer: PeerScope): ResolvedPlaybookAccess | undefined {
@@ -415,6 +693,7 @@ export function mountPlaybooksHost(ctx: Context): void {
       return {
         canAccess: scope => isLiveOwnerPeer(peer) && scopeExists(scope),
         approved: quote => approvePeerQuote(peer, quote),
+        approvedAutoWrite: quote => approvePeerAutoWriteQuote(peer, quote),
       }
     }
 

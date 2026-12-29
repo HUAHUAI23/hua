@@ -1874,3 +1874,157 @@ it('无法读取的附件提示错误，保留填写的资料名称', async () =
   expect((await dialog.findByRole('alert')).textContent).toBe(zh.errorAttachment)
   expect(dialog.getByDisplayValue('海图')).toBeTruthy()
 })
+
+describe('分集自动连写界面', () => {
+  it('集范围选择器展示范围与预计费用，启动后跨集推进并支持中途停止保留已采用各集', async () => {
+    const { open, work, playbooks, execute, actions } = setup({ method: SAMPLE_METHOD_DEF, episodes: 4 })
+    const slow = Promise.withResolvers<undefined>()
+    vi.spyOn(actions, 'estimateAutoWrite').mockImplementationOnce(async request => {
+      await slow.promise
+      return playbooks.estimateAutoWrite(request)
+    })
+    const gateEp3 = Promise.withResolvers<undefined>()
+    let call = 0
+    execute.mockImplementation(async request => {
+      if (request.chain !== 'screenplay') throw new Error('unused')
+      const { source, continuity = [] } = request.intent
+      call += 1
+      if (call === 3) await gateEp3.promise
+      return {
+        status: 'succeeded',
+        usage: { currency: 'CNY', amount: 1, metrics: { calls: 1 } },
+        diagnostics: [],
+        candidate: {
+          chain: 'screenplay',
+          content: `连写第 ${String(call)} 集正文`,
+          basisRefs: [...(source ? [source] : []), ...continuity],
+        },
+      }
+    })
+
+    await open()
+    fireEvent.click(screen.getByTestId('writing-episode'))
+    const popover = within(await screen.findByTestId('episode-scope-popover'))
+    expect(popover.getByTestId('auto-write-range').textContent).toBe('第 1–2 集')
+    const start = popover.getByTestId<HTMLButtonElement>('auto-write-start')
+    expect(start.disabled).toBe(true)
+    fireEvent.click(start)
+    expect(execute).not.toHaveBeenCalled()
+    slow.resolve(undefined)
+    await waitFor(() => {
+      expect(popover.getByTestId('auto-write-estimate').textContent).toContain('2 集 · 2 步 · 预计不超过 ¥2.00')
+    })
+
+    fireEvent.click(popover.getByTestId('auto-write-increase'))
+    expect(start.disabled).toBe(true)
+    expect(popover.getByTestId('auto-write-range').textContent).toBe('第 1–3 集')
+    await waitFor(() => {
+      expect(popover.getByTestId('auto-write-estimate').textContent).toContain('3 集 · 3 步 · 预计不超过 ¥3.00')
+    })
+
+    fireEvent.click(popover.getByTestId('auto-write-start'))
+    await waitFor(() => {
+      expect(playbooks.read(work.id).autoWrite).toMatchObject({
+        state: 'running',
+        fromEpisode: 1,
+        toEpisode: 3,
+      })
+      expect(playbooks.read(work.id).activeRun?.position.episode).toBe(3)
+    })
+    await waitFor(() => {
+      expect(screen.getByTestId('auto-write-notice').textContent).toContain('正在连写第 1–3 集')
+    })
+
+    fireEvent.click(screen.getByTestId('auto-write-notice-stop'))
+    gateEp3.resolve(undefined)
+    await waitFor(() => {
+      expect(playbooks.read(work.id).autoWrite).toBeUndefined()
+    })
+    expect(playbooks.handoff(work.id, 1)).toBeDefined()
+    expect(playbooks.handoff(work.id, 2)).toBeDefined()
+  })
+
+  it('连写遇到候选诊断或缺失前置阶段时停在对应集，确认或失败后可继续与重试', async () => {
+    const { open, work, playbooks, execute, settle, price } = setup({ method: SAMPLE_METHOD_DEF, episodes: 3 })
+    let call = 0
+    execute.mockImplementation(async request => {
+      if (request.chain !== 'screenplay') throw new Error('unused')
+      const { source, continuity = [] } = request.intent
+      call += 1
+      if (call === 2) {
+        return {
+          status: 'succeeded',
+          usage: { currency: 'CNY', amount: 1, metrics: { calls: 1 } },
+          diagnostics: [{ code: 'NEEDS_REVIEW', message: '第 2 集需作者确认节奏' }],
+          candidate: {
+            chain: 'screenplay',
+            content: '第 2 集待审稿',
+            basisRefs: [...(source ? [source] : []), ...continuity],
+          },
+        }
+      }
+      if (call === 3) {
+        return {
+          status: 'failed',
+          errorCode: 'HUA_CHAIN_MODEL_UNAVAILABLE',
+          usage: { currency: 'CNY', amount: 0, metrics: { calls: 1 } },
+          diagnostics: [],
+        }
+      }
+      return {
+        status: 'succeeded',
+        usage: { currency: 'CNY', amount: 1, metrics: { calls: 1 } },
+        diagnostics: [],
+        candidate: {
+          chain: 'screenplay',
+          content: `连写稿 ${String(call)}`,
+          basisRefs: [...(source ? [source] : []), ...continuity],
+        },
+      }
+    })
+
+    await open()
+    fireEvent.click(screen.getByTestId('writing-episode'))
+    fireEvent.click((await screen.findByTestId('auto-write-increase')))
+    await waitFor(() => { expect(screen.getByTestId<HTMLButtonElement>('auto-write-start').disabled).toBe(false) })
+    fireEvent.click(screen.getByTestId('auto-write-start'))
+
+    await waitFor(() => {
+      expect(playbooks.read(work.id).autoWrite).toMatchObject({
+        state: 'paused',
+        pauseReason: 'checkpoint',
+      })
+    })
+    await settle(work.id, 'awaiting_checkpoint')
+    await waitFor(() => {
+      expect(screen.getByTestId('auto-write-notice').textContent).toContain('第 2 集已停下')
+      expect(screen.getByTestId<HTMLButtonElement>('auto-write-resume').disabled).toBe(true)
+    })
+
+    price.amount = 1.75
+    // 放弃待审稿释放运行后，继续连写将重跑第 2 集并在第 3 次调用失败时停下提供重试。
+    fireEvent.click(button(zh.discardCandidate))
+    await waitFor(() => {
+      expect(screen.getByTestId<HTMLButtonElement>('auto-write-resume').disabled).toBe(false)
+      expect(screen.getByTestId('auto-write-remaining').textContent).toContain('第 2–3 集 · 2 集 · 2 步 · 预计不超过 ¥3.50')
+    })
+    fireEvent.click(screen.getByTestId('auto-write-resume'))
+    await waitFor(() => {
+      expect(playbooks.read(work.id).autoWrite).toMatchObject({
+        state: 'paused',
+        pauseReason: 'failed',
+      })
+    })
+    await waitFor(() => {
+      expect(screen.getByTestId('auto-write-resume').textContent).toBe(zh.retry)
+      expect(screen.getByTestId<HTMLButtonElement>('auto-write-resume').disabled).toBe(false)
+    })
+    fireEvent.click(screen.getByTestId('auto-write-resume'))
+    await waitFor(() => {
+      expect(playbooks.read(work.id).autoWrite).toBeUndefined()
+    })
+    expect(playbooks.handoff(work.id, 1)).toBeDefined()
+    expect(playbooks.handoff(work.id, 2)).toBeDefined()
+    expect(playbooks.handoff(work.id, 3)).toBeDefined()
+  })
+})

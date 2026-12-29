@@ -9,9 +9,9 @@ import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import type {} from '@hua/connections'
 import type { BasisRef, DocumentScope } from '@hua/documents'
-import { admitMaterialAttachment, BUILTIN_METHOD_ID, MAX_EPISODES, defaultMethod, exportMethod, previewMethodImport, PlaybookError, type CheckpointId, type ReopenManuscript, type ReopenTarget, type MethodId, type PlaybookErrorCode, type RequestId, type ScriptChange, type RunId, type ScriptId } from '@hua/playbooks'
+import { autoWriteAmount, admitMaterialAttachment, BUILTIN_METHOD_ID, MAX_EPISODES, defaultMethod, exportMethod, previewMethodImport, PlaybookError, type AutoWriteId, type AutoWriteRequest, type CheckpointId, type ReopenManuscript, type ReopenTarget, type MethodId, type PlaybookErrorCode, type RequestId, type ScriptChange, type RunId, type ScriptId, type StageId } from '@hua/playbooks'
 import { checkKeys, create, definition, basis, document, episode, focus, integer, position, publish, text } from './input.ts'
-import { builtinLanguage, libraryMethod, lookup, preview, read, receipt, running, scoped } from './read.ts'
+import { autoWriting, builtinLanguage, libraryMethod, lookup, preview, read, receipt, running, scoped } from './read.ts'
 import { listRevisions, prepareRevision, reverse, revisions, rewrite } from './draft.ts'
 import { exportWork, planExport } from './export-work.ts'
 import { binding, withAccess, type PlaybookToolAccess } from './access.ts'
@@ -89,9 +89,48 @@ const runInput = {
   requestId: { ...text, description: '非空幂等键。重做换新键，结果不明先核对。' },
 } as const
 
+const autoWriteInput = {
+  ...edit,
+  stageId: { ...text, description: '已确认集数的分集阶段 ID。' },
+  toEpisode: { ...integer, description: '连写终点集号（1 至总集数），包含该集。' },
+  requestId: { ...text, description: '非空幂等键。暂停后继续或重试时换新键。' },
+} as const
+
 function checkRunIds(args: InferArgs<typeof runInput>): void {
   if ((args.continueRunId !== undefined && !args.continueRunId.trim())
     || (args.candidateRunId !== undefined && !args.candidateRunId.trim())) throw new PlaybookError('HUA_PLY_MISSING_INPUT')
+}
+
+function estimateAutoWrite(ctx: Context, args: InferArgs<typeof autoWriteInput>, exec: ToolExecution) {
+  checkKeys(args, autoWriteInput)
+  if (!args.requestId.trim()) throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT')
+  if (!args.stageId.trim() || args.toEpisode < 1 || args.toEpisode > MAX_EPISODES) {
+    throw new PlaybookError('HUA_PLY_INVALID_POSITION')
+  }
+  const access = binding(ctx, exec)
+  const request: AutoWriteRequest = {
+    scriptId: brandString<ScriptId>(args.scriptId),
+    expectedRevision: args.expectedRevision,
+    stageId: brandString<StageId>(args.stageId),
+    toEpisode: args.toEpisode,
+  }
+  const owner = exec.agent ? { owner: exec.agent } : undefined
+  const { work, quote } = withAccess(access, () => {
+    const loaded = scoped(access.scope, ctx.playbooks.read(request.scriptId))
+    return { work: loaded, quote: ctx.playbooks.estimateAutoWrite(request) }
+  }, undefined, owner)
+  const stage = work.method.stages.find(item => item.id === request.stageId)
+  const quotaSource = ctx.get('connections')?.sourceFor('llm') ?? 'byok'
+  const route = quote.firstStep.route
+  return {
+    access,
+    quote,
+    quotaSource,
+    workTitle: work.title,
+    stageTitle: stage?.title ?? request.stageId,
+    ...(route && { route: { provider: route.provider, model: route.model, mode: route.mode } }),
+    requestId: brandString<RequestId>(args.requestId),
+  }
 }
 
 function estimate(ctx: Context, args: InferArgs<typeof runInput>, exec: ToolExecution) {
@@ -380,12 +419,127 @@ function register(ctx: Context): void {
   })
   ctx.effect(() => ctx.huaTools.register(run), run.name)
 
+  const autoQuotes = new WeakMap<ToolExecution, ReturnType<typeof estimateAutoWrite>>()
+  const autoWrite = defineHuaTool({
+    name: 'playbook_auto_write',
+    description: '仅在用户明确要求分集连写或继续已暂停的连写时启动后台连写，从该分集阶段首个未完成位置一直写到 toEpisode 并自动采纳通过检查的步骤。汇总预计费用并沿用会话的「询问 / 直接生成」权限与预算。用 check_task（传 autoWriteId）或 playbook_read 查看进度，用 cancel_task（传 autoWriteId 或当前 runId）随时停止。暂停后勿自动重试。',
+    parameters: autoWriteInput,
+    output: output('playbook_auto_write'),
+    hua: {
+      kind: 'job',
+      sideEffect: 'spend',
+      requires: ['canvas', 'playbooks'],
+      async estimate(args, exec) {
+        const previous = autoQuotes.get(exec)
+        let snapshot: ReturnType<typeof estimateAutoWrite>
+        try {
+          const access = binding(ctx, exec)
+          await withAccess(access, () => ctx.playbooks.prepareAutoWrite?.(access.scope, {
+            scriptId: brandString<ScriptId>(args.scriptId),
+            expectedRevision: args.expectedRevision,
+            stageId: brandString<StageId>(args.stageId),
+            toEpisode: args.toEpisode,
+          }), undefined, exec.agent ? { owner: exec.agent } : undefined)
+          exec.signal.throwIfAborted()
+          snapshot = estimateAutoWrite(ctx, args, exec)
+        } catch (error) {
+          if (error instanceof PlaybookError && error.details.priceMissing) failure(error)
+          throw error
+        }
+        if (previous && !isDeepStrictEqual(previous.quote, snapshot.quote)) {
+          throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
+        }
+        const { ceiling, ceilings = [] } = snapshot.quote
+        // 通用花费门控处理首个币种，其他币种在询问前逐项核对。Host 在派发前再次检查全部金额。
+        const policy = ctx.get('huaPolicy')
+        for (const cost of ceilings.slice(1)) {
+          if (!exec.agent || !policy) throw new PlaybookError('HUA_PLY_BUDGET_UNAVAILABLE')
+          if (policy.evaluate(exec.agent.session, exec.name, cost).kind === 'deny_budget') {
+            throw new PlaybookError('HUA_PLY_BUDGET_EXCEEDED')
+          }
+        }
+        autoQuotes.set(exec, snapshot)
+        return structuredClone(ceiling)
+      },
+      approvalDetails(_args, exec) {
+        const current = autoQuotes.get(exec)
+        if (!current) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
+        const costs = current.quote.ceilings?.map(item => {
+          const { cost, small } = autoWriteAmount(item)
+          return small ? `不足 ${cost}` : `预计不超过 ${cost}`
+        }) ?? []
+        if (current.quote.ceiling.metrics.unpriced) costs.push('未设单价')
+        return Promise.resolve({
+          ...(current.access.canvasId && { canvasId: current.access.canvasId }),
+          target: `《${current.workTitle}》${current.stageTitle} 第 ${String(current.quote.fromEpisode)}–${String(current.quote.toEpisode)} 集（${String(current.quote.stepCount)} 步），${costs.join(' + ') || '未设单价'}`,
+          ...(current.route && { model: `${current.route.provider}/${current.route.model}` }),
+          quotaSource: current.quotaSource,
+        })
+      },
+    },
+    execute(args, exec) {
+      const granted = autoQuotes.get(exec)
+      autoQuotes.delete(exec)
+      try {
+        if (!granted || !isDeepStrictEqual(granted, estimateAutoWrite(ctx, args, exec))) {
+          throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
+        }
+        const { access, quote, requestId, route } = granted
+        exec.signal.throwIfAborted()
+        const result = withAccess(access, () => ctx.playbooks.startAutoWrite(quote.request, quote.id, requestId), quote, {
+          ...(exec.agent ? { owner: exec.agent } : {}),
+          ...(exec.rootCallId ? { toolCall: { callId: exec.callId, rootCallId: exec.rootCallId } } : {}),
+        })
+        if (result.state === 'running') exec.concludeTurn()
+        return Promise.resolve({
+          ...(route && {
+            model: { provider: route.provider, model: route.model },
+            ...(route.mode === 'fallback' && { warning: '指定模型在本机不可用，已跟随作品模型。' }),
+          }),
+          ...autoWriting(result),
+          estimates: (quote.ceilings ?? []).map(({ amount, currency }) => ({ amount, currency })),
+          scope: access.scope,
+          ...(access.canvasId && { canvasId: access.canvasId }),
+          ...(quote.ceiling.currency !== 'UNPRICED' && { estimate: { amount: quote.ceiling.amount, currency: quote.ceiling.currency } }),
+        })
+      } catch (error) {
+        if (exec.signal.aborted) throw error
+        failure(error)
+      }
+    },
+  })
+  ctx.effect(() => ctx.huaTools.register(autoWrite), autoWrite.name)
+
   ctx.huaTools.registerTask('playbook', (id, exec, cancel) => {
     // 只读预设未开放工作台运行控制。
-    if (cancel && !ctx.huaTools.get('playbook_run', exec.agent)) return
+    if (cancel && !ctx.huaTools.get('playbook_run', exec.agent) && !ctx.huaTools.get('playbook_auto_write', exec.agent)) return
     if (!exec.agent || !ctx.canvas.projectForSession?.(exec.agent.session.id, exec.agent.session.header.cwd) && !ctx.canvasSelection.current(ctx.canvas, exec.agent.session)) return
     try {
       const access = binding(ctx, exec)
+      const reconcileAutoWrite = ctx.playbooks.reconcileAutoWrite?.bind(ctx.playbooks)
+      if (reconcileAutoWrite) {
+        try {
+          const auto = withAccess(
+            access,
+            () => reconcileAutoWrite(brandString<AutoWriteId>(id), cancel),
+            undefined,
+            { owner: exec.agent },
+          )
+          scoped(access.scope, ctx.playbooks.read(auto.scriptId))
+          const status = auto.terminal ?? auto.state
+          return {
+            ...autoWriting(auto),
+            status,
+            taskId: auto.id,
+            kind: 'playbook',
+            progress: { completed: auto.completedSteps, total: auto.totalSteps },
+            cost: { unknownSpend: true },
+            resultIds: [],
+          }
+        } catch (autoError) {
+          if (!(autoError instanceof PlaybookError) || autoError.code !== 'HUA_PLY_NOT_FOUND') throw autoError
+        }
+      }
       const runId = brandString<RunId>(id)
       const run = withAccess(access, () => cancel ? ctx.playbooks.cancel(runId) : ctx.playbooks.reconcile(runId),
         undefined, { owner: exec.agent })

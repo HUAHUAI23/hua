@@ -15,6 +15,7 @@ import {
   type ResolvedPlaybookAccess,
 } from './remote-context.ts'
 import type {
+  AutoWriteId, AutoWriteQuote, AutoWriteRequest, AutoWriteView,
   WritingModel, WorkExport, WorkExportOptions,
   CreateFromTextInput, CreateScriptInput, ScriptChange, Edit, MethodDefinition, PublishMethodInput, MethodId, MethodSnapshot, MethodPage, Page, PageOf,
   PlaybookChanged, PlaybookChangedFrame, PlaybookCheckpointEvent, PlaybookCheckpointFrame, PlaybookResetFrame,
@@ -117,7 +118,7 @@ function validateWatchRequest(request: PlaybookWatchRequest): void {
  * 适配文字创作 Remote 查询、命令与重连订阅。
  * Host 按连接解析发起人与作用域，拒绝越权访问，并仅推送不含正文的失效帧。
  */
-export class PlaybooksController extends TypertRemoteService implements Omit<Playbooks, 'estimate' | 'prepareModel' | 'update'> {
+export class PlaybooksController extends TypertRemoteService implements Omit<Playbooks, 'estimate' | 'estimateAutoWrite' | 'prepareModel' | 'prepareAutoWrite' | 'reconcileAutoWrite' | 'update'> {
   /** 本次 Host 控制器生命周期的唯一流代际，重启后变化。 */
   readonly epoch: string
 
@@ -390,6 +391,57 @@ export class PlaybooksController extends TypertRemoteService implements Omit<Pla
     return this.execute(remoteCtx, 'HUA_PLY_OUTCOME_UNKNOWN', () => {
       this.assertScriptAccessible(remoteCtx, step.scriptId)
       return this.service.run(step, quoteId, requestId)
+    })
+  }
+
+  /**
+   * 估算指定分集阶段从当前未完成处连写至目标集的范围与总费用上限。
+   * @param request - 作品修订、分集阶段与目标终点集号。
+   * @returns 锁定范围、步骤数与总费用上限的连写报价。
+   */
+  @Remote
+  async estimateAutoWrite(request: AutoWriteRequest): Promise<AutoWriteQuote> {
+    const remoteCtx = this.resolveRemoteContext()
+    if (this.service.prepareAutoWrite) {
+      await this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => {
+        const { scope } = this.assertScriptAccessible(remoteCtx, request.scriptId)
+        return this.service.prepareAutoWrite?.(scope, request)
+      })
+    }
+    return this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => {
+      this.assertScriptAccessible(remoteCtx, request.scriptId)
+      return this.service.estimateAutoWrite(request)
+    })
+  }
+
+  /**
+   * 复核 Host 审批与作用域后启动分集自动连写。
+   * @param request - 报价覆盖的作品修订、分集阶段与终点集号。
+   * @param quoteId - 连写报价标识。
+   * @param requestId - 幂等请求标识。
+   * @returns 已登记的连写运行状态。
+   */
+  @Remote
+  startAutoWrite(request: AutoWriteRequest, quoteId: QuoteId, requestId: RequestId): AutoWriteView {
+    const remoteCtx = this.resolveRemoteContext()
+    return this.execute(remoteCtx, 'HUA_PLY_OUTCOME_UNKNOWN', () => {
+      this.assertScriptAccessible(remoteCtx, request.scriptId)
+      return this.service.startAutoWrite(request, quoteId, requestId)
+    })
+  }
+
+  /**
+   * 请求停止指定作品当前的分集连写并取消在途单步运行。
+   * @param id - 作品标识。
+   * @param autoWriteId - 发出停止请求时看到的连写标识。
+   * @returns 停止连写后的最新作品视图。
+   */
+  @Remote
+  stopAutoWrite(id: ScriptId, autoWriteId: AutoWriteId): ScriptView {
+    const remoteCtx = this.resolveRemoteContext()
+    return this.execute(remoteCtx, 'HUA_PLY_OUTCOME_UNKNOWN', () => {
+      this.assertScriptAccessible(remoteCtx, id)
+      return this.service.stopAutoWrite(id, autoWriteId)
     })
   }
 
@@ -710,6 +762,7 @@ export class PlaybooksController extends TypertRemoteService implements Omit<Pla
         ...(resolved.scope ? { scope: resolved.scope } : {}),
         canAccess: resolved.canAccess,
         ...(resolved.approved ? { approved: resolved.approved } : {}),
+        ...(resolved.approvedAutoWrite ? { approvedAutoWrite: resolved.approvedAutoWrite } : {}),
         author: PERSON_INITIATOR,
         peerId: peer.id,
       }

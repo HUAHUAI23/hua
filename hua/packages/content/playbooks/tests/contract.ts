@@ -42,7 +42,7 @@ function unused(): never {
  * @param create - 用指定的 DOC、CHN 入口、权限和事件监听器创建空工作台。
  */
 export function playbooksContract(create: (options: FakePlaybooksOptions) => Playbooks): void {
-  function setup() {
+  function setup(options: Pick<FakePlaybooksOptions, 'checkAutoWriteBudget'> = {}) {
     const policy = { allowed: true, approved: true, priced: true, chainApproved: true }
     const canAccess = (s: DocumentScope) => policy.allowed || s.kind !== scope.kind
     const onCommit = vi.fn<() => void>()
@@ -71,6 +71,7 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     const run = vi.fn(privileged.run.bind(privileged))
     const apply = vi.fn(privileged.apply.bind(privileged))
     const service = create({
+      ...options,
       documents, chains, playbookChains: { run, apply }, canAccess, approved: () => policy.approved, origin: () => person,
       onChanged, onRun, onCheckpoint,
     })
@@ -522,6 +523,7 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     expect(pending.stages).toEqual([{
       stageId, completed: 0, total: 2, batch: { index: 1, from: 1, to: 2 }, locked: false, redo: false, resume: work.focus,
       steps: [{ position: next, state: 'waiting' }],
+      episodes: ['ready', 'waiting'],
     }])
     const rejected = service.decide(step, first.id, 'reject')
     expect(service.decide(step, first.id, 'reject')).toEqual(rejected)
@@ -716,5 +718,301 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     expect(() => service.handoff(work.id, 2)).toThrow(error('HUA_PLY_STALE_INPUT'))
     expect(service.read(work.id, next).changes).toContainEqual({ ...first, position: work.focus, currentVersion: 2 })
     expect(onCheckpoint).toHaveBeenCalledTimes(3)
+  })
+
+  it('分集连写支持跨批次推进、承接上游缺稿暂停与恢复，并拒绝并发修改', async () => {
+    const outlineStage = brandString<StageId>('outline')
+    const beatStep = brandString<StepId>('beat')
+    const polishStep = brandString<StepId>('polish')
+    const scriptStage = brandString<StageId>('script')
+    const sceneStep = brandString<StepId>('scene')
+    const { service, chains, execute, documents, source } = setup()
+    execute.mockImplementation(async request => {
+      if (request.chain !== 'screenplay') return unused()
+      const { source: src, continuity = [] } = request.intent
+      const basisRefs = [...(src ? [src] : []), ...continuity]
+      const ep = request.intent.step?.episode
+      return {
+        status: 'succeeded',
+        usage: cost,
+        diagnostics: [],
+        candidate: { chain: 'screenplay', content: `稿 #${String(ep)}`, basisRefs },
+      }
+    })
+    const customMethod = service.publish(scope, {
+      name: '分集连写方法',
+      language: 'zh-Hans',
+      formatVersion: 2,
+      delivery: { stageId: scriptStage, stepId: sceneStep },
+      stages: [
+        {
+          id: outlineStage,
+          title: '分集细纲',
+          episodic: { batchSize: 2, resumeStep: beatStep, continuity: 1 },
+          steps: [
+            { id: beatStep, title: '节拍', instruction: '写节拍', scope: 'episode', checkpoint: 'required', context: [{ kind: 'source' }, { kind: 'continuity', stageId: outlineStage, count: 1 }] },
+            { id: polishStep, title: '细纲', instruction: '写细纲', scope: 'episode', checkpoint: 'required', context: [{ kind: 'step', stageId: outlineStage, stepId: beatStep }] },
+          ],
+        },
+        {
+          id: scriptStage,
+          title: '分集正文',
+          episodic: { batchSize: 1, resumeStep: sceneStep, continuity: 1, follows: outlineStage },
+          steps: [
+            { id: sceneStep, title: '正文', instruction: '写正文', scope: 'episode', checkpoint: 'required', context: [{ kind: 'follows_delivery', stageId: outlineStage }, { kind: 'continuity', stageId: scriptStage, count: 1 }] },
+          ],
+        },
+      ],
+    })
+    const created = service.create(scope, { methodId: customMethod.id, title: '连写测试', source })
+    const work = service.update({ scriptId: created.id, expectedRevision: created.revision }, {
+      kind: 'setEpisodeCount', count: 4, confirmed: false,
+    })
+
+    const settleNext = async () => {
+      await vi.waitFor(() => {
+        const active = service.read(work.id).activeRun
+        expect(active?.chainRunId).toBeDefined()
+        expect(chains.outcome(active!.chainRunId!)).toBeDefined()
+      })
+      const active = service.read(work.id).activeRun!
+      service.reconcile(active.id)
+      await new Promise<void>(resolve => { queueMicrotask(resolve) })
+    }
+
+    const reqA = { scriptId: work.id, expectedRevision: work.revision, stageId: outlineStage, toEpisode: 3 }
+    expect(() => service.estimateAutoWrite({ ...reqA, toEpisode: 5 })).toThrow(error('HUA_PLY_INVALID_POSITION'))
+    const quoteA = service.estimateAutoWrite(reqA)
+    expect(quoteA).toMatchObject({
+      fromEpisode: 1,
+      toEpisode: 3,
+      episodeCount: 3,
+      stepCount: 6,
+      ceiling: { currency: 'CNY', amount: 12 },
+    })
+    const keyA = requestId()
+    const startedA = service.startAutoWrite(reqA, quoteA.id, keyA)
+    expect(startedA).toMatchObject({ state: 'running', fromEpisode: 1, toEpisode: 3, completedSteps: 0, totalSteps: 6 })
+    expect(service.startAutoWrite(reqA, quoteA.id, keyA).id).toBe(startedA.id)
+    expect(() => service.startAutoWrite({ ...reqA, toEpisode: 2 }, quoteA.id, keyA)).toThrow(error('HUA_PLY_REQUEST_CONFLICT'))
+    expect(() => service.update({ scriptId: work.id, expectedRevision: work.revision }, { kind: 'rename', title: '并发改名' }))
+      .toThrow(error('HUA_PLY_BUSY'))
+
+    for (let i = 0; i < 6; i++) await settleNext()
+    await vi.waitFor(() => {
+      expect(service.read(work.id).autoWrite).toBeUndefined()
+    })
+    const afterOutline3 = service.read(work.id)
+    expect(afterOutline3.stages[0]?.episodes).toEqual(['done', 'done', 'done', 'ready'])
+
+    // 分集正文承接分集细纲：连写到第 4 集时会在写完前 3 集后停在缺细纲的第 4 集。
+    const reqB = { scriptId: work.id, expectedRevision: afterOutline3.revision, stageId: scriptStage, toEpisode: 4 }
+    const quoteB = service.estimateAutoWrite(reqB)
+    service.startAutoWrite(reqB, quoteB.id, requestId())
+    for (let i = 0; i < 3; i++) await settleNext()
+    await vi.waitFor(() => {
+      expect(service.read(work.id).autoWrite).toMatchObject({
+        state: 'paused',
+        pauseReason: 'missing_input',
+        fromEpisode: 1,
+        toEpisode: 4,
+        writtenEpisodes: [1, 2, 3],
+        position: { stageId: scriptStage, stepId: sceneStep, episode: 4 },
+        missing: { stageId: outlineStage, stepId: polishStep, episode: 4 },
+      })
+    })
+
+    // 补齐上游第 4 集细纲后继续连写完成第 4 集正文。
+    const cur = service.read(work.id)
+    const reqA4 = { scriptId: work.id, expectedRevision: cur.revision, stageId: outlineStage, toEpisode: 4 }
+    const quoteA4 = service.estimateAutoWrite(reqA4)
+    service.startAutoWrite(reqA4, quoteA4.id, requestId())
+    await settleNext()
+    await settleNext()
+    await vi.waitFor(() => { expect(service.read(work.id).autoWrite).toBeUndefined() })
+
+    const readyB4 = service.read(work.id)
+    const reqB4 = { scriptId: work.id, expectedRevision: readyB4.revision, stageId: scriptStage, toEpisode: 4 }
+    const quoteB4 = service.estimateAutoWrite(reqB4)
+    service.startAutoWrite(reqB4, quoteB4.id, requestId())
+    await settleNext()
+    await vi.waitFor(() => { expect(service.read(work.id).autoWrite).toBeUndefined() })
+    expect(documents.read(service.handoff(work.id, 4).documentId).content).toContain('#4')
+  })
+
+  it('连写按作品范围、单步报价和发起人逐集核对预算，余额不足时暂停派发', async () => {
+    const checkAutoWriteBudget = vi.fn<NonNullable<FakePlaybooksOptions['checkAutoWriteBudget']>>()
+      .mockImplementationOnce(() => undefined)
+      .mockImplementationOnce(() => { throw new PlaybookError('HUA_PLY_BUDGET_EXCEEDED') })
+    const { service, work, chains, run } = setup({ checkAutoWriteBudget })
+    const request = { scriptId: work.id, expectedRevision: work.revision, stageId, toEpisode: 2 }
+    const quote = service.estimateAutoWrite(request)
+    service.startAutoWrite(request, quote.id, requestId())
+    const first = service.read(work.id).activeRun!
+    await vi.waitFor(() => { expect(chains.outcome(first.chainRunId!)).toBeDefined() })
+    service.reconcile(first.id)
+    await vi.waitFor(() => {
+      expect(service.read(work.id).autoWrite).toMatchObject({ state: 'paused', pauseReason: 'budget_exceeded', completedSteps: 1 })
+    })
+    expect(checkAutoWriteBudget.mock.calls).toMatchObject([
+      [scope, { step: quote.firstStep.step, ceiling: quote.firstStep.ceiling }, person],
+      [scope, { step: { scriptId: work.id, episode: 2 }, ceiling: cost }, person],
+    ])
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['adopt', 'reject'] as const)('分集连写末集待审后 %s，按永久集键核对进度与终态', async action => {
+    const { service, work, execute, chains } = setup()
+    const request = { scriptId: work.id, expectedRevision: work.revision, stageId, toEpisode: 2 }
+    const auto = service.startAutoWrite(request, service.estimateAutoWrite(request).id, requestId())
+    const first = service.read(work.id).activeRun!
+    await vi.waitFor(() => { expect(chains.outcome(first.chainRunId!)).toBeDefined() })
+    execute.mockImplementationOnce(async request => {
+      if (request.chain !== 'screenplay') return unused()
+      const { source, continuity = [] } = request.intent
+      return {
+        status: 'succeeded', usage: cost, diagnostics: [{ code: 'NEEDS_REVIEW', message: '需要核对' }],
+        candidate: { chain: 'screenplay', content: '待审', basisRefs: [...(source ? [source] : []), ...continuity] },
+      }
+    })
+    service.reconcile(first.id)
+    await vi.waitFor(() => {
+      const second = service.read(work.id).activeRun
+      expect(second?.position.episode).toBe(2)
+      expect(service.reconcile(second!.id).state).toBe('awaiting_checkpoint')
+    })
+    await vi.waitFor(() => { expect(service.read(work.id).autoWrite?.state).toBe('paused') })
+    const paused = service.read(work.id)
+    const decided = service.decide(edit(paused), paused.activeRun!.id, action)
+    if (action === 'adopt') {
+      expect(decided.autoWrite).toBeUndefined()
+      expect(service.reconcileAutoWrite?.(auto.id)).toMatchObject({
+        terminal: 'completed', completedSteps: 2, writtenEpisodes: [1, 2],
+      })
+      return
+    }
+    const removed = service.update(edit(decided), { kind: 'deleteEpisode', episode: 1, confirmed: true })
+    expect(removed.autoWrite).toMatchObject({
+      position: { episode: 1 }, fromEpisode: 1, toEpisode: 1, completedSteps: 0, totalSteps: 1, writtenEpisodes: [],
+    })
+    const appended = service.update(edit(removed), { kind: 'setEpisodeCount', count: 3, confirmed: false })
+    expect(appended.autoWrite).toEqual(removed.autoWrite)
+    expect(service.stopAutoWrite(work.id, auto.id).autoWrite).toBeUndefined()
+    expect(service.reconcileAutoWrite?.(auto.id).terminal).toBe('cancelled')
+  })
+
+  it('分集连写遇到失败、诊断待审、手改未确认或缩减集数时停在对应位置且不覆盖手改稿', async () => {
+    const { service, chains, execute, documents, work } = setup()
+    const expanded = service.update({ scriptId: work.id, expectedRevision: work.revision }, {
+      kind: 'setEpisodeCount', count: 4, confirmed: false,
+    })
+
+    const settleActive = async () => {
+      await vi.waitFor(() => {
+        const active = service.read(work.id).activeRun
+        expect(active?.chainRunId).toBeDefined()
+        expect(chains.outcome(active!.chainRunId!)).toBeDefined()
+      })
+      const active = service.read(work.id).activeRun!
+      service.reconcile(active.id)
+      await new Promise<void>(resolve => { queueMicrotask(resolve) })
+    }
+
+    // 第 1 集成功采用，第 2 集失败暂停，重试继续时保留原起点与已写集。
+    execute.mockImplementationOnce(async request => {
+      if (request.chain !== 'screenplay') return unused()
+      const { source: src, continuity = [] } = request.intent
+      return { status: 'succeeded', usage: cost, diagnostics: [], candidate: { chain: 'screenplay', content: '第 1 集初稿', basisRefs: [...(src ? [src] : []), ...continuity] } }
+    }).mockImplementationOnce(async () => ({
+      status: 'failed', errorCode: 'HUA_CHAIN_MODEL_UNAVAILABLE', usage: cost, diagnostics: [],
+    }))
+
+    const req1 = { scriptId: work.id, expectedRevision: expanded.revision, stageId, toEpisode: 4 }
+    const quote1 = service.estimateAutoWrite(req1)
+    service.startAutoWrite(req1, quote1.id, requestId())
+    await settleActive()
+    await settleActive()
+    await vi.waitFor(() => {
+      expect(service.read(work.id).autoWrite).toMatchObject({
+        state: 'paused',
+        pauseReason: 'failed',
+        fromEpisode: 1,
+        toEpisode: 4,
+        writtenEpisodes: [1],
+        position: { stageId, stepId, episode: 2 },
+      })
+    })
+
+    // 第 2 集带诊断完成时停在待确认，不自动采用。
+    execute.mockImplementationOnce(async request => {
+      if (request.chain !== 'screenplay') return unused()
+      const { source: src, continuity = [] } = request.intent
+      return {
+        status: 'succeeded',
+        usage: cost,
+        diagnostics: [{ code: 'NEEDS_REVIEW', message: '请核对人物名' }],
+        candidate: { chain: 'screenplay', content: '第 2 集初稿', basisRefs: [...(src ? [src] : []), ...continuity] },
+      }
+    })
+    const paused1 = service.read(work.id)
+    const req2 = { scriptId: work.id, expectedRevision: paused1.revision, stageId, toEpisode: 4 }
+    const quote2 = service.estimateAutoWrite(req2)
+    service.startAutoWrite(req2, quote2.id, requestId())
+    await settleActive()
+    await vi.waitFor(() => {
+      const current = service.read(work.id)
+      expect(current.activeRun?.state).toBe('awaiting_checkpoint')
+      expect(current.autoWrite).toMatchObject({
+        state: 'paused',
+        pauseReason: 'checkpoint',
+        fromEpisode: 1,
+        toEpisode: 4,
+        position: { stageId, stepId, episode: 2 },
+      })
+    })
+
+    const pending2 = service.read(work.id)
+    const adopted2 = service.decide({ scriptId: work.id, expectedRevision: pending2.revision }, pending2.activeRun!.id, 'adopt')
+    expect(adopted2.autoWrite).toMatchObject({
+      state: 'paused', position: { episode: 3 }, completedSteps: 2, writtenEpisodes: [1, 2],
+    })
+    expect(adopted2.autoWrite?.currentRunId).toBeUndefined()
+    const shrunk = service.update({ scriptId: work.id, expectedRevision: adopted2.revision }, {
+      kind: 'setEpisodeCount', count: 3, confirmed: true,
+    })
+    expect(shrunk.autoWrite).toMatchObject({ state: 'paused', toEpisode: 3, completedSteps: 2, totalSteps: 3 })
+    const appended = service.update(edit(shrunk), { kind: 'setEpisodeCount', count: 4, confirmed: false })
+    expect(appended.autoWrite).toEqual(shrunk.autoWrite)
+
+    // 继续写第 3 集，途中主动停止：已采用的第 1、2 集保留，连写状态清空。
+    const hold = Promise.withResolvers<undefined>()
+    execute.mockImplementationOnce(async request => {
+      await hold.promise
+      if (request.chain !== 'screenplay') return unused()
+      const { source: src, continuity = [] } = request.intent
+      return { status: 'succeeded', usage: cost, diagnostics: [], candidate: { chain: 'screenplay', content: '第 3 集初稿', basisRefs: [...(src ? [src] : []), ...continuity] } }
+    })
+    const req3 = { scriptId: work.id, expectedRevision: appended.revision, stageId, toEpisode: 3 }
+    const quote3 = service.estimateAutoWrite(req3)
+    service.startAutoWrite(req3, quote3.id, requestId())
+    await vi.waitFor(() => { expect(service.read(work.id).activeRun?.state).toBe('running') })
+    const runningAuto = service.read(work.id).autoWrite!
+    expect(service.stopAutoWrite(work.id, pending2.autoWrite!.id).autoWrite?.id).toBe(runningAuto.id)
+    expect(service.cancel(pending2.activeRun!.id).state).toBe('adopted')
+    expect(service.read(work.id).autoWrite?.id).toBe(runningAuto.id)
+    const stopped = service.stopAutoWrite(work.id, runningAuto.id)
+    hold.resolve(undefined)
+    expect(stopped.autoWrite).toBeUndefined()
+    expect(stopped.activeRun).toBeNull()
+    expect(service.handoff(work.id, 1)).toBeDefined()
+    expect(service.handoff(work.id, 2)).toBeDefined()
+
+    // 若待写步骤已有未确认的手改稿，连写拒绝覆盖手改稿。
+    const ep2Doc = service.handoff(work.id, 2)
+    documents.save(ep2Doc.documentId, '作者亲手改写的第 2 集', { ...person, expectedVersion: ep2Doc.version })
+    expect(() => service.estimateAutoWrite({
+      scriptId: work.id, expectedRevision: service.read(work.id).revision, stageId, toEpisode: 3,
+    })).toThrow(error('HUA_PLY_STALE_INPUT'))
+    expect(documents.read(ep2Doc.documentId).content).toBe('作者亲手改写的第 2 集')
   })
 }

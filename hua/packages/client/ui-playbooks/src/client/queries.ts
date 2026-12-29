@@ -21,6 +21,9 @@ import type {
 import type { LocalUploadMedia } from '@hua/contracts'
 import type { CanvasId, ProjectId } from '@hua/ids'
 import type {
+  AutoWriteQuote,
+  AutoWriteRequest,
+  AutoWriteView,
   WritingModel, WorkExport, WorkExportOptions,
   CreateScriptInput, CreateFromTextInput, ScriptChange,
   Edit,
@@ -111,6 +114,9 @@ export interface PlaybooksActions {
   draftHistory(id: DocumentId): Promise<readonly DocumentVersionMeta[]>
   restoreDraft(id: DocumentId, version: number, expectedVersion: number): Promise<void>
   estimate(step: Step): Promise<Quote>
+  estimateAutoWrite(request: AutoWriteRequest): Promise<AutoWriteQuote>
+  startAutoWrite(request: AutoWriteRequest, quoteId: Quote['id'], requestId: RequestId): Promise<AutoWriteView>
+  stopAutoWrite(scriptId: ScriptId, autoWriteId: AutoWriteView['id']): Promise<ScriptView>
   /** 打开缺价模型的价格设置。 */
   openModelPrice: (modelKey: string) => void
   run(step: Step, quoteId: Quote['id'], requestId: RequestId): Promise<RunView>
@@ -333,4 +339,29 @@ export function useCreateScriptMutation(actions: PlaybooksActions) {
       void queryClient.invalidateQueries({ queryKey: scriptLists })
     },
   })
+}
+
+/**
+ * @param actions - 工作台报价入口。
+ * @param request - 当前可见的连写范围。
+ * @param enabled - 当前能否请求报价。
+ * @param auto - 暂停的任务，同一修订上的重试也需刷新报价。
+ * @returns 只在当前范围估价完成后提供可执行的报价。
+ */
+export function useAutoWriteQuote(
+  actions: Pick<PlaybooksActions, 'estimateAutoWrite'>, request: AutoWriteRequest, enabled: boolean, auto?: AutoWriteView,
+) {
+  const query = useQuery({
+    queryKey: ['hua-playbooks', 'autoWriteQuote', request, auto?.id, auto?.state],
+    queryFn: () => actions.estimateAutoWrite(request),
+    enabled,
+    retry: false,
+    staleTime: 0,
+  })
+  const data = query.data
+  const quote = enabled && query.isSuccess && !query.isFetching && data
+    && data.request.scriptId === request.scriptId && data.request.stageId === request.stageId
+    && data.request.expectedRevision === request.expectedRevision && data.request.toEpisode === request.toEpisode
+    && data.toEpisode === request.toEpisode ? data : undefined
+  return { quote, error: query.error, isLoading: query.isFetching, refetch: query.refetch }
 }

@@ -230,11 +230,30 @@ export function progression(
     const resume = first ?? group.at(-1) ?? invalid()
     const shown = episode ?? resume.position.episode ?? 1
     const states = group.map(slot => ({ position: slot.position, state: stepState(slot, valid, changes) }))
+    const perEpisode = new Map<number, StepState[]>()
+    for (const item of states) {
+      if (item.position.episode === null) continue
+      const bucket = perEpisode.get(item.position.episode)
+      if (bucket) bucket.push(item.state)
+      else perEpisode.set(item.position.episode, [item.state])
+    }
+    const episodes = perEpisode.size > 0
+      ? [...perEpisode.entries()]
+          .sort((left, right) => left[0] - right[0])
+          .map(([, list]): StepState => {
+            if (list.every(state => state === 'done')) return 'done'
+            if (list.includes('edited')) return 'edited'
+            if (list.includes('redo')) return 'redo'
+            const firstPending = list.find(state => state !== 'done')
+            return firstPending === 'waiting' ? 'waiting' : 'ready'
+          })
+      : undefined
     stages.push({
       stageId, completed, total: group.length, batch: first?.batch ?? null, resume: resume.position,
       locked: states.every(({ state }) => state === 'waiting'),
       redo: states.some(({ state }) => state === 'redo'),
       steps: states.filter(({ position }) => position.episode === null || position.episode === shown),
+      ...(episodes && { episodes }),
     })
   }
   return stages

@@ -35,7 +35,7 @@ function unused(): never {
   throw new Error('unexpected chain target')
 }
 
-export async function host(projectId?: ProjectId, sessionBudget: 'unlimited' | { USD: number; CNY: number } = { USD: 5, CNY: 50 }) {
+export async function host(projectId?: ProjectId, sessionBudget: 'unlimited' | number | { USD: number; CNY: number } = { USD: 5, CNY: 50 }) {
   const home = await mkdtemp(join(tmpdir(), 'hua-tool-playbooks-'))
   const ctx = new Context()
   vi.stubEnv('HUA_HOME', home)
@@ -74,8 +74,9 @@ export async function host(projectId?: ProjectId, sessionBudget: 'unlimited' | {
   const registry = new ChainRegistry(chainDefinitions.map(({ key }) => ({
     key, execute, protocols: { en: { system: key, output: 'out' }, 'zh-Hans': { system: key, output: '输出' } },
   })))
+  const priceFor = vi.fn(() => price)
   const { chains, playbooks } = createFakeChains({
-    registry, canAccess: () => true, quote: () => price, approved: () => true,
+    registry, canAccess: () => true, quote: priceFor, approved: () => true,
     targets: {
       documents, storyAssets: { get: unused, manifest: unused, upsert: unused },
       styleProfiles: { read: unused, save: unused }, insertPlan: unused,
@@ -109,5 +110,5 @@ export async function host(projectId?: ProjectId, sessionBudget: 'unlimited' | {
     const work = service.update({ scriptId, expectedRevision: 1 }, { kind: 'setEpisodeCount', count: 2, confirmed: false })
     return { result, methodId, scriptId, step: { scriptId, expectedRevision: work.revision, position } }
   }
-  return { home, ctx, agent, service, scope, canvasId, invoke, create, price, execute, documents, doc }
+  return { home, ctx, agent, service, scope, canvasId, invoke, create, price, priceFor, execute, documents, doc }
 }

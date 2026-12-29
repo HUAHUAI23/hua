@@ -1,6 +1,7 @@
 /** Host 向工作台、工具和事实摘要提供的同步服务。 */
 import type { BasisRef, DocumentScope } from '@hua/documents'
 import type {
+  AutoWriteId, AutoWriteQuote, AutoWriteRequest, AutoWriteView,
   WritingModel, WorkExport, WorkExportOptions,
   CreateFromTextInput, CreateScriptInput, ScriptChange, Edit, PublishMethodInput, MethodId, MethodSnapshot, MethodPage, Page, PageOf,
   PlaybookChanged, PlaybookCheckpointEvent, PlaybookRunEvent, Position, Quote, QuoteId, RequestId, RunId,
@@ -153,6 +154,32 @@ export interface Playbooks {
    * @returns 已采用稿件及导出前需确认的问题。
    */
   exportWork(id: ScriptId, options: WorkExportOptions): WorkExport
+  /** 动态模型路由在同步估算分集连写之前读取范围内各步骤的模型能力。 */
+  prepareAutoWrite?(scope: DocumentScope, request: AutoWriteRequest): Promise<void>
+  /**
+   * @param request - 分集阶段、终点集号及预期作品修订。
+   * @returns 锁定连写范围、步骤数与总费用上限的报价，不会启动 job。
+   */
+  estimateAutoWrite(request: AutoWriteRequest): AutoWriteQuote
+  /**
+   * @param request - 报价覆盖的分集阶段、终点集号和作品修订。
+   * @param quoteId - 已经 Host 授权的连写报价。
+   * @param requestId - 同作品同键同参返回原连写，异参冲突。
+   * @returns 已启动的分集连写状态。
+   */
+  startAutoWrite(request: AutoWriteRequest, quoteId: QuoteId, requestId: RequestId): AutoWriteView
+  /**
+   * @param id - 需停止连写的作品标识。
+   * @param autoWriteId - 发出停止请求时看到的连写标识。
+   * @returns 停止连写并取消在途单步运行后的作品视图，已采用各集保留。
+   */
+  stopAutoWrite(id: ScriptId, autoWriteId: AutoWriteId): ScriptView
+  /**
+   * @param id - 已登记的分集连写标识。
+   * @param cancel - 为真时停止该连写并取消在途运行。
+   * @returns 核对或停止后的连写快照及终态标记。
+   */
+  reconcileAutoWrite?(id: AutoWriteId, cancel?: boolean): AutoWriteView & { readonly terminal?: 'completed' | 'cancelled' }
   /**
    * @param id - 作品标识。
    * @param episode - 分集编号或全剧的 null。

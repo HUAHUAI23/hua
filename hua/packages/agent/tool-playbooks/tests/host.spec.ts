@@ -329,3 +329,85 @@ it('会话选中已有画布后可以写作，原有主会话与本会话主画�
   expect(ctx.canvas.get(original.canvasId).sessionId).toBe(original.agent.session.id)
   expect(ctx.canvas.canvasForSession(writer.agent.session.id)).toBe(writer.canvasId)
 })
+
+it('真实 Host 下 playbook_auto_write 连续推进多集并在后续预算不足时停在对应集', async () => {
+  // 预算 0.25 CNY：连写 2 集汇总估价约 0.232768 CNY 可放行；第 1 集入账后再模拟额外用量即可验证中途预算耗尽停在第 2 集。
+  const { ctx, stream, openBoundAgent } = await createRealToolHost(0.25)
+  const writer = await openBoundAgent('auto-writer')
+  const sourceDoc = ctx.documents.create(writer.scope, {
+    kind: 'text',
+    title: '原文',
+    content: '海雾弥漫，灯塔闪烁。',
+    author: 'person',
+  })
+  await writer.invoke('publish', method)
+  const methodId = ctx.playbooks.listMethods(writer.scope).items[0]!.id
+  await writer.invoke('create', {
+    methodId,
+    title: '灯塔',
+    source: { documentId: sourceDoc.id, version: 1 },
+  })
+  const scriptId = ctx.playbooks.list(writer.scope).items[0]!.id
+  vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  await writer.invoke('episode_count', { scriptId, expectedRevision: 1, count: 2 })
+
+  ctx.huaPolicy.setDirect(writer.agent.session, true)
+  const started = await writer.invoke('auto_write', {
+    scriptId,
+    expectedRevision: 2,
+    stageId: 'drafts',
+    toEpisode: 2,
+    requestId: 'real-auto-1',
+  })
+  expect(started).toMatchObject({ isError: false, value: { status: 'running', fromEpisode: 1, toEpisode: 2 } })
+  await vi.waitFor(() => {
+    expect(ctx.playbooks.read(scriptId).autoWrite).toBeUndefined()
+  })
+  expect(stream).toHaveBeenCalledTimes(2)
+  expect(ctx.playbooks.handoff(scriptId, 1)).toBeDefined()
+  expect(ctx.playbooks.handoff(scriptId, 2)).toBeDefined()
+
+  // 追加到 4 集并在中途由其他会话消耗预算，连写停在预算不足的集上。
+  await writer.invoke('episode_count', { scriptId, expectedRevision: 4, count: 4 })
+  let calls = 0
+  stream.mockImplementation(async function* () {
+    calls += 1
+    if (calls === 1) {
+      usage.recordUsage(ctx, {
+        sessionId: writer.agent.session.id,
+        callRef: `extra-spend-${uuidv7()}`,
+        source: 'byok',
+        modelKey: 'hua-mock/mock-model',
+        metric: 'token',
+        quantity: 1000,
+        currency: 'CNY',
+        costRef: 0.4,
+        latencyMs: 10,
+        outcome: 'succeeded',
+      })
+    }
+    const text = `# 第 ${String(calls + 2)} 集\n\n灯塔再亮。`
+    yield { type: 'text-delta', index: 0, text }
+    yield { type: 'block-end', index: 0, block: { type: 'text', text } }
+    yield { type: 'usage', usage: { inputTokens: 100, outputTokens: 50 } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  })
+  const secondAuto = await writer.invoke('auto_write', {
+    scriptId,
+    expectedRevision: 5,
+    stageId: 'drafts',
+    toEpisode: 4,
+    requestId: 'real-auto-2',
+  })
+  expect(secondAuto.isError).toBe(false)
+  await vi.waitFor(() => {
+    expect(ctx.playbooks.read(scriptId).autoWrite).toMatchObject({
+      state: 'paused',
+      pauseReason: 'budget_exceeded',
+      errorCode: 'HUA_PLY_BUDGET_EXCEEDED',
+      writtenEpisodes: [3],
+      position: { episode: 4 },
+    })
+  })
+  expect(calls).toBe(1)
+})

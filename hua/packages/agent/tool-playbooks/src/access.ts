@@ -8,7 +8,7 @@ import type {} from '@hua/canvas'
 import type { TaskInitiator } from '@hua/contracts'
 import type { DocumentScope } from '@hua/documents'
 import type { CanvasId } from '@hua/ids'
-import { PlaybookError, runWithPlaybookToolInvocation, type Quote } from '@hua/playbooks'
+import { PlaybookError, runWithPlaybookToolInvocation, type AutoWriteQuote, type Quote } from '@hua/playbooks'
 
 export interface PlaybookToolAccess {
   readonly author: Extract<TaskInitiator, { author: 'agent' }>
@@ -22,7 +22,10 @@ export interface PlaybookToolAccessOptions {
   readonly toolCall?: JobToolCall
 }
 
-let current: (PlaybookToolAccess & { approved: (quote: Quote) => boolean }) | undefined
+let current: (PlaybookToolAccess & {
+  approved: (quote: Quote) => boolean
+  approvedAutoWrite?: (quote: AutoWriteQuote) => boolean
+}) | undefined
 
 /** @returns Host 用于 canAccess、origin 和 approved 的当前调用凭据，异步任务不继承。 */
 export function getPlaybookToolAccess() {
@@ -60,15 +63,21 @@ export function binding(ctx: Context, exec: ToolExecution): PlaybookToolAccess {
 export function withAccess<T>(
   access: PlaybookToolAccess,
   call: () => T,
-  grant?: Quote,
+  grant?: Quote | AutoWriteQuote,
   options?: PlaybookToolAccessOptions,
 ): T {
   const previous = current
+  const isAutoGrant = (value: Quote | AutoWriteQuote | undefined): value is AutoWriteQuote =>
+    value !== undefined && 'firstStep' in value
   const active = {
     ...access,
     approved: (quote: Quote): boolean =>
       current === active
       && grant !== undefined
+      && isDeepStrictEqual(isAutoGrant(grant) ? grant.firstStep : grant, quote),
+    approvedAutoWrite: (quote: AutoWriteQuote): boolean =>
+      current === active
+      && isAutoGrant(grant)
       && isDeepStrictEqual(grant, quote),
   }
   current = active

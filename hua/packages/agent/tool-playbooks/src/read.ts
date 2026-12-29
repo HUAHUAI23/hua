@@ -3,7 +3,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { InferArgs } from '@deepseek-ai/dsh-tools'
 import type { DocumentScope } from '@hua/documents'
 import {
-  BUILTIN_METHOD_ID, builtinSnapshot, previewStep, PlaybookError, type Checkpoint, type MethodId, type ScriptId, type MethodSnapshot, type Playbooks, type RunView, type ScriptView,
+  BUILTIN_METHOD_ID, builtinSnapshot, previewStep, PlaybookError, type AutoWriteView, type Checkpoint, type MethodId, type ScriptId, type MethodSnapshot, type Playbooks, type RunView, type ScriptView,
 } from '@hua/playbooks'
 import { focus, integer, position, text } from './input.ts'
 
@@ -93,6 +93,30 @@ export function running(run: RunView) {
   }
 }
 
+/**
+ * @param auto - 本次读取或启动的分集连写状态。
+ * @returns 供模型摘要与任务核对使用的紧凑连写快照。
+ */
+export function autoWriting(auto: AutoWriteView) {
+  return {
+    autoWriteId: auto.id,
+    scriptId: auto.scriptId,
+    stageId: auto.stageId,
+    fromEpisode: auto.fromEpisode,
+    toEpisode: auto.toEpisode,
+    status: auto.state,
+    position: { ...auto.position },
+    completedSteps: auto.completedSteps,
+    totalSteps: auto.totalSteps,
+    writtenEpisodes: [...auto.writtenEpisodes],
+    ...(auto.currentRunId && { runId: auto.currentRunId }),
+    ...(auto.pauseReason && { pauseReason: auto.pauseReason }),
+    ...(auto.missing && { missing: { ...auto.missing } }),
+    ...(auto.errorCode && { errorCode: auto.errorCode }),
+    ...(auto.chainErrorCode && { causeCode: auto.chainErrorCode }),
+  }
+}
+
 function summary(work: ScriptView) {
   const latest = work.checkpoints.at(-1)
   const active = work.activeRun
@@ -105,6 +129,7 @@ function summary(work: ScriptView) {
     ...(work.creativeNotes && { creativeNotes: work.creativeNotes }),
     ...(latest && receipt(latest)),
     ...(here ? running(active) : active && { activeRunId: active.id }),
+    ...(work.autoWrite && { autoWrite: autoWriting(work.autoWrite) }),
     ...(work.unfinished && { unfinished: {
       runId: work.unfinished.runId, status: work.unfinished.state, characters: work.unfinished.text.length, continuable: work.unfinished.continuable,
       ...(here && active.state === 'awaiting_checkpoint' && { candidateRunId: active.id }),

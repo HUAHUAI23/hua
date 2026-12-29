@@ -67,6 +67,7 @@ it('reopens the migrated database with the accepted version, local receipt and o
   const { database, path, plugin, method, script, checkpoint, run, write } = await fixture()
   const runId = run('applying')
   expect(() => { write('script_runs', { id: runId, deleted: true }) }).toThrow(localOnly)
+  expect(() => { write('script_auto_writes', { id: uuidv7(), deleted: true }) }).toThrow(localOnly)
   database.transaction(db => {
     db.writeSyncable('script_checkpoints', checkpoint)
     db.writeSyncable('scripts', { id: script.id, revision: 2 })
@@ -81,7 +82,7 @@ it('reopens the migrated database with the accepted version, local receipt and o
     for (const migration of playbooks.PLAYBOOK_MIGRATIONS.slice(3)) migration.up(db)
   })
   reopened.read(db => {
-    expect(db.all("SELECT version FROM hua_migrations WHERE module = 'playbooks'")).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }, { version: 8 }, { version: 9 }, { version: 10 }, { version: 11 }, { version: 12 }, { version: 13 }])
+    expect(db.all("SELECT version FROM hua_migrations WHERE module = 'playbooks'")).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }, { version: 8 }, { version: 9 }, { version: 10 }, { version: 11 }, { version: 12 }, { version: 13 }, { version: 14 }])
     const common = { deleted_at: null, origin_device_id: reopened.deviceId }
     expect(db.get('SELECT * FROM script_methods')).toMatchObject({ ...method, ...common, rev: 1 })
     expect(db.get('SELECT * FROM scripts')).toMatchObject({ ...script, ...common, revision: 2, rev: 2, supplements_json: '[]', creative_notes: '' })

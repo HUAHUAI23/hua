@@ -51,6 +51,20 @@ import {
   type CreateScriptDraft,
   type CreateScriptValidationResult,
 } from './domain.ts'
+import {
+  autoWriteReach,
+  buildEpisodeScope,
+  deriveStageEpisodeScope,
+  episodeProgressState,
+  episodeScopeMeter,
+  formatAutoWriteCost,
+  type EpisodeProgressState,
+  type EpisodeScope,
+  type EpisodeScopeEntry,
+  type EpisodeScopeStatus,
+  type StageEpisodeScope,
+} from './episodeScope.ts'
+import { EpisodeScopePicker, type EpisodeScopePickerProps } from './EpisodeScopePicker.tsx'
 import { en, formatMessage, zh, type PlaybooksLocaleKey, type TranslateFn } from './locales.ts'
 import { MethodLibraryView, type MethodLibraryViewProps } from './MethodLibraryView.tsx'
 import { MethodPicker, type MethodPickerProps } from './MethodPicker.tsx'
@@ -79,15 +93,22 @@ import {
 import { ScriptDetailShell, type ScriptDetailShellProps } from './ScriptDetailShell.tsx'
 
 export {
+  autoWriteReach,
+  buildEpisodeScope,
   buildMethodPickerItems,
   computeBookCompletedStages,
   createPlaybooksQueryClient,
   CreateScriptModal,
+  deriveStageEpisodeScope,
   emptyScriptDraft,
   en,
+  episodeProgressState,
+  episodeScopeMeter,
+  EpisodeScopePicker,
   extractPlaybookErrorCode,
   filterMethods,
   filterScripts,
+  formatAutoWriteCost,
   formatMessage,
   isSamePlaybookScope,
   isSourceDocumentEligible,
@@ -118,6 +139,11 @@ export {
   type ScriptDraft,
   type CreateScriptValidationResult,
   type CreateScriptVariables,
+  type EpisodeProgressState,
+  type EpisodeScope,
+  type EpisodeScopeEntry,
+  type EpisodeScopePickerProps,
+  type EpisodeScopeStatus,
   type MethodLibraryViewProps,
   type MethodPickerProps,
   type PlaybookBookCoverProps,
@@ -129,6 +155,7 @@ export {
   type PlaybooksWorkspaceProps,
   type ScriptCardProps,
   type ScriptDetailShellProps,
+  type StageEpisodeScope,
   type TranslateFn,
 }
 
@@ -311,6 +338,9 @@ function registerPlaybooks(ctx: Context): void {
       ctx.emit('hua/documents/client-updated', { documentId: id, version: restored.version })
     },
     estimate: step => ctx.remote.playbooks.estimate(step).then(unwrap),
+    estimateAutoWrite: request => ctx.remote.playbooks.estimateAutoWrite(request).then(unwrap),
+    startAutoWrite: (request, quoteId, requestId) => ctx.remote.playbooks.startAutoWrite(request, quoteId, requestId).then(unwrap),
+    stopAutoWrite: (id, autoId) => ctx.remote.playbooks.stopAutoWrite(id, autoId).then(unwrap),
     openModelPrice: modelKey => { ctx.emit('hua/models/open-price', modelKey) },
     run: (step, quoteId, requestId) => ctx.remote.playbooks.run(step, quoteId, requestId).then(unwrap),
     cancel: id => ctx.remote.playbooks.cancel(id).then(unwrap),

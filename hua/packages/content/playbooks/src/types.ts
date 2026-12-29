@@ -31,6 +31,8 @@ export type QuoteId = Branded<'HuaPlaybookQuoteId'>
 export type RequestId = Branded<'HuaPlaybookRequestId'>
 /** 检查点标识，独立于稿件的 DOC 版本号。 */
 export type CheckpointId = Branded<'HuaCheckpointId'>
+/** 一次分集连写的本机运行标识。 */
+export type AutoWriteId = Branded<'HuaPlaybookAutoWriteId'>
 
 /** 方法中的固定步骤。 */
 export interface StepRef {
@@ -417,6 +419,79 @@ export interface StageProgress extends Progress {
   readonly resume: Position
   /** 所选分集的各步骤。所选位置不分集时取 resume 所在的集。 */
   readonly steps: readonly StepProgress[]
+  /** 分集阶段按当前集号顺序排列的每集聚合状态，全剧阶段省略。 */
+  readonly episodes?: readonly StepState[]
+}
+
+/** 分集连写暂停在某个步骤的原因。 */
+export type AutoWritePauseReason =
+  | 'checkpoint'
+  | 'missing_input'
+  | 'budget_exceeded'
+  | 'failed'
+  | 'interrupted'
+  | 'outcome_unknown'
+
+/** 发起或继续指定分集阶段连写的请求。 */
+export interface AutoWriteRequest extends Edit {
+  readonly stageId: StageId
+  readonly toEpisode: number
+}
+
+const currencySymbols = new Map([['CNY', '¥'], ['USD', '$'], ['EUR', '€']])
+
+/**
+ * @param estimate - 单一币种的非负上限。
+ * @returns 向上取整到分的金额，以及是否需要使用「不足」文案。
+ */
+export function autoWriteAmount({ currency, amount }: CostEstimate) {
+  const symbol = currencySymbols.get(currency) ?? currency + ' '
+  const small = amount > 0 && amount < 0.01
+  const cost = symbol + (small ? '0.01' : amount.toLocaleString('en-US', {
+    minimumFractionDigits: 2, maximumFractionDigits: 2, roundingMode: 'ceil',
+  }))
+  return { cost, small }
+}
+
+/** 连写开始前锁定的集数范围、步骤次数与汇总费用上限。 */
+export interface AutoWriteQuote {
+  readonly id: QuoteId
+  readonly request: AutoWriteRequest
+  readonly fromEpisode: number
+  readonly toEpisode: number
+  /** 范围内包含待写步骤的集数。 */
+  readonly episodeCount: number
+  /** 范围内预计依次执行的单步生成次数。 */
+  readonly stepCount: number
+  /** 首个待执行步骤的冻结报价。 */
+  readonly firstStep: Quote
+  /** 首个计价币种的汇总上限和全范围指标。全部缺价时 currency 为 UNPRICED。多币种须逐项核对 ceilings。 */
+  readonly ceiling: CostEstimate
+  /** 按计价币种分别汇总的上限，供多模型跨币种预算核对。 */
+  readonly ceilings?: readonly CostEstimate[]
+  readonly requestDigest: string
+}
+
+/** 作品当前正在进行或已暂停的分集连写状态。 */
+export interface AutoWriteView {
+  readonly id: AutoWriteId
+  readonly scriptId: ScriptId
+  readonly stageId: StageId
+  readonly fromEpisode: number
+  readonly toEpisode: number
+  readonly state: 'running' | 'paused'
+  /** 当前正在写或停下的步骤位置。 */
+  readonly position: Position
+  readonly completedSteps: number
+  readonly totalSteps: number
+  /** 本次连写已完成整集采用且仍在目录中的显示集号。 */
+  readonly writtenEpisodes: readonly number[]
+  readonly currentRunId?: RunId
+  readonly pauseReason?: AutoWritePauseReason
+  /** 缺前置稿时指向最早缺少的位置。 */
+  readonly missing?: Position
+  readonly errorCode?: PlaybookErrorCode
+  readonly chainErrorCode?: ChainErrorCode
 }
 
 /** 所选位置采纳后，同一阶段内的下一个位置。 */
@@ -450,6 +525,8 @@ export interface ScriptView extends ScriptSummary {
   /** 当前位置被替换的候选，按生成时间倒序。正文由对应的链保留。 */
   readonly candidateVersions?: readonly { readonly runId: RunId; readonly chainRunId: ChainRun['id']; readonly revision: number }[]
   readonly activeRun: RunView | null
+  /** 当前正在进行或已暂停的分集连写，完成或停止后省略。 */
+  readonly autoWrite?: AutoWriteView
   /** 当前位置最近一次写作没有完成时保留的正文。 */
   readonly unfinished?: UnfinishedWriting
   readonly waiting: readonly Position[]

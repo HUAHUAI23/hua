@@ -9,15 +9,17 @@ import { insertDocument, notifyDocumentUpdated, restoreDocumentVersion, type Doc
 import { DocumentIdSchema } from '@hua/contracts'
 import { uuidv7 } from '@hua/ids'
 import type { PlaybookChanged, PlaybookCheckpointEvent, Playbooks } from './contract.ts'
+import { pausedProgress } from './auto-write-plan.ts'
 import { planReopen } from './reopen.ts'
 import { PlaybookError } from './errors.ts'
 import type { BasisCache } from './history.ts'
 import { validateMethod } from './positions.ts'
 import { basis, excerpt, ScriptState, validateCreation, validateEpisodes, validateText } from './script.ts'
 import { CheckpointReader, saveCheckpoint } from './stored-checkpoints.ts'
+import { findActiveAutoWrite, updateAutoWrite } from './stored-auto-writes.ts'
 import { fingerprint, storedDefinition, storedMethod, storedScope } from './stored-method.ts'
 import type {
-  CreateScriptInput, Edit, EpisodeSpec, RunId, StepId, MethodDefinition, MethodId, MethodSnapshot, MethodSummary, Page, PageOf, ScriptId, ScriptSummary,
+  CreateScriptInput, Edit, EpisodeSpec, RunId, ScriptChange, StepId, MethodDefinition, MethodId, MethodSnapshot, MethodSummary, Page, PageOf, ScriptId, ScriptSummary,
 } from './types.ts'
 
 /** Host 绑定已登记迁移的数据库、同一实例的 DOC 和访问策略。 */
@@ -219,8 +221,35 @@ export function createPlaybookCatalogCore(
     if (preview?.version === version && preview.work.id === id) return preview.work
     const work = load(db, row, new Map())
     // 采纳调用返回后，运行可能从 applying 转为 unknown 而没有新的 SQLite 提交。
-    if (!work.active) preview = { version, work }
+    if (!work.active && !work.autoWrite) preview = { version, work }
     return work
+  }
+
+  function assertNoRunningAutoWrite(db: SqliteSession, scriptId: ScriptId): void {
+    const auto = db.get("SELECT current_run_id FROM script_auto_writes WHERE script_id=? AND state='running'", [scriptId])
+    if (auto) {
+      throw new PlaybookError('HUA_PLY_BUSY', {
+        scriptId,
+        ...(typeof auto.current_run_id === 'string' && { runId: brandString<RunId>(auto.current_run_id) }),
+      })
+    }
+  }
+
+  function syncPaused(db: SqliteSession, work: ScriptState, change?: ScriptChange): void {
+    const paused = findActiveAutoWrite(db, work.id)
+    if (paused?.state !== 'paused') return
+    const end = change?.kind === 'deleteEpisode' && change.episode <= paused.toEpisode
+      ? paused.toEpisode - 1 : paused.toEpisode
+    const progress = pausedProgress(work, paused.stageId, paused.progressKeys, end)
+    if (!progress || !progress.totalSteps) {
+      updateAutoWrite(db, paused.id, { fromStates: ['paused'], state: 'cancelled', currentRunId: null, now: Date.now() })
+      return
+    }
+    updateAutoWrite(db, paused.id, {
+      fromStates: ['paused'], ...progress, currentRunId: null,
+      pauseReason: progress.missing ? 'missing_input' : null,
+      errorCode: null, chainErrorCode: null, now: Date.now(),
+    })
   }
 
   function editable(db: SqliteSession, edit: Edit): ScriptState {
@@ -229,6 +258,7 @@ export function createPlaybookCatalogCore(
     const run = db.get(`SELECT id FROM script_runs WHERE script_id=?
       AND state IN ('queued', 'running', 'awaiting_checkpoint', 'applying', 'unknown')`, [work.id])
     if (run) throw new PlaybookError('HUA_PLY_BUSY', { scriptId: work.id, runId: brandString<RunId>(text(run.id)) })
+    assertNoRunningAutoWrite(db, work.id)
     return work
   }
 
@@ -389,6 +419,7 @@ export function createPlaybookCatalogCore(
           episode_keys: work.lastEpisodeKey === work.episodeKeys.length
             ? null : JSON.stringify({ keys: work.episodeKeys, last: work.lastEpisodeKey }),
         })
+        if (change.kind === 'deleteEpisode' || change.kind === 'setEpisodeCount') syncPaused(db, work, change)
         return work
       }))
       if (created) notifyDocumentUpdated(ctx, created.version)
@@ -398,6 +429,8 @@ export function createPlaybookCatalogCore(
     remove(edit) {
       const work = storage(() => database.transaction(db => {
         const work = editable(db, edit)
+        const paused = findActiveAutoWrite(db, work.id)
+        if (paused) updateAutoWrite(db, paused.id, { fromStates: ['paused'], state: 'cancelled', now: Date.now() })
         db.writeSyncable('scripts', { id: work.id, deleted: true })
         return work
       }))
@@ -430,6 +463,7 @@ export function createPlaybookCatalogCore(
         })
         const cp = work.append(slot, version, source.inputs, undefined, target)
         saveCheckpoint(db, work, cp)
+        syncPaused(db, work)
         const event = { scriptId: work.id, revision: work.revision, position: slot.position }
         return { cp, version, event: { ...event, scope: work.method.scope, methodId: work.method.id }, resume: preview.resume }
       }))
@@ -444,12 +478,14 @@ export function createPlaybookCatalogCore(
         const active = db.get(`SELECT id FROM script_runs WHERE script_id=?
           AND state IN ('queued', 'running', 'awaiting_checkpoint', 'applying', 'unknown')`, [work.id])
         if (active) throw new PlaybookError('HUA_PLY_BUSY', { scriptId: work.id, runId: brandString<RunId>(text(active.id)) })
+        assertNoRunningAutoWrite(db, work.id)
         const cp = work.amend(step, draft)
         if (cp) {
           saveCheckpoint(db, work, cp)
+          syncPaused(db, work)
           work.updatedAt = number(db.get('SELECT updated_at FROM scripts WHERE id=?', [work.id])?.updated_at)
         }
-        return { cp, view: work.view(step) }
+        return { cp, view: cp && work.autoWrite ? script(db, work.id).view(step) : work.view(step) }
       }))
       if (cp) {
         const { id: scriptId, methodId, revision, scope } = view
@@ -471,6 +507,7 @@ export function createPlaybookCatalogCore(
           throw new PlaybookError('HUA_PLY_BUSY', { scriptId: work.id, runId: work.active.view.id })
         }
         const cp = saveAdoption(db, work, runId, receipt)
+        syncPaused(db, work)
         return { work, cp, replayed: false }
       }))
       if (replayed) return
@@ -482,7 +519,7 @@ export function createPlaybookCatalogCore(
     },
   }
 
-  return { catalog, storage, authorize, notify, script, scriptMeta }
+  return { catalog, storage, authorize, notify, script, scriptMeta, syncPaused }
 }
 
 /** @param options - 每次调用时复核权限，提交后才通知监听器。 */
