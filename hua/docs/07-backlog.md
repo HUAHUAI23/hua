@@ -305,6 +305,8 @@
 | UF-6 | 自行添加对话模型名 [#1182](https://github.com/HUAHUAI23/hua/issues/1182) | 3 | UF-3 |
 | UF-7 | 写作过程实时可见 [#1184](https://github.com/HUAHUAI23/hua/issues/1184) | 4 | UF-5 |
 | UF-8 | 稿件选段修改 [#1186](https://github.com/HUAHUAI23/hua/issues/1186) | 4 | UF-7 |
+| UF-9 | 分集自动连写到指定集 [#1187](https://github.com/HUAHUAI23/hua/issues/1187) | 3.5 | UF-5、UF-7 |
+| TST-FIX-9 | 同毫秒创建的画布顺序不稳定 [#1188](https://github.com/HUAHUAI23/hua/issues/1188) | 0.5 | — |
 | IMG-1 | 图片裁切 [#1162](https://github.com/HUAHUAI23/hua/issues/1162) | 3 | REL-2、UF-2 |
 | IMG-2 | 图片标注 [#1180](https://github.com/HUAHUAI23/hua/issues/1180) | 3.5 | IMG-1 |
 | IMG-3 | 多图拼图 [#1181](https://github.com/HUAHUAI23/hua/issues/1181) | 2.5 | IMG-1 |
