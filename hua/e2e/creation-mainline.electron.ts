@@ -177,6 +177,8 @@ async function authorThreeEpisodeWork(page: Page, methodName: string, workTitle:
   const primary = (pattern: RegExp) => detail.getByTestId('writing-primary').and(page.getByRole('button', { name: pattern }))
   const manuscript = detail.getByTestId('manuscript-panel')
 
+  // 打开作品后会话输入框会自动取得焦点，等它完成再填集数。
+  await expect(detail.getByTestId('playbooks-conversation-pane').getByRole('textbox')).toBeFocused()
   await detail.getByRole('textbox', { name: /^(Total episodes|总集数)$/u }).fill('3')
   await primary(/^(Confirm and continue|确认并进入分集)$/u).click()
   await expect(page.getByTestId('writing-episode')).toHaveAttribute('data-value', '1')
