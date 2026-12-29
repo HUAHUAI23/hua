@@ -58,6 +58,8 @@ interface ReplayLlmServer {
 type ModelMode = 'product' | 'replay'
 
 interface ReplayOptions {
+  /** Observe Desktop startup markers without polling the renderer. */
+  onMainOutput?: (text: string) => void
   /** Use the unpatched product model plugins with the isolated cloud. */
   models?: ModelMode
   /** Exercise startup actions before the first session is selected. */
@@ -370,12 +372,13 @@ export function mediaImportEnv() {
  * Append the output of Electron main, Host and renderer to `desktop.log` in the test's output directory.
  * Lines are written as they arrive, so the log also survives a test timeout.
  */
-function recordLogs(app: ElectronApplication, page: Page) {
+function recordLogs(app: ElectronApplication, page: Page, onMainOutput: ReplayOptions['onMainOutput']) {
   const { outputDir } = test.info()
   mkdirSync(outputDir, { recursive: true })
   const write = (source: string, text: string) => {
-    appendFileSync(join(outputDir, 'desktop.log'),
-      `[${source}] ${text.trimEnd().replaceAll(/(token=)[^\s&"']+/g, '$1[redacted]')}\n`)
+    const line = text.trimEnd().replaceAll(/(token=)[^\s&"']+/g, '$1[redacted]')
+    if (source === 'main') onMainOutput?.(line)
+    appendFileSync(join(outputDir, 'desktop.log'), `[${source}] ${line}\n`)
   }
   const child = app.process()
   child.stdout?.on('data', (chunk: Buffer) => { write('main', chunk.toString()) })
@@ -429,7 +432,7 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
         })
         try {
           const page = await app.firstWindow()
-          recordLogs(app, page)
+          recordLogs(app, page, options.onMainOutput)
           page.setDefaultTimeout(30_000)
           // Playwright's first Main evaluation reads global performance. Wait until the
           // protocol handler has initialized Undici, before Host loads the saved login.
