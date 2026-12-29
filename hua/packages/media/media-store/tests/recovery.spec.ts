@@ -3,6 +3,7 @@ import { createTestEnvironment } from '@hua/test-support'
 import { ReadableStream } from 'node:stream/web'
 import { unlink, writeFile } from 'node:fs/promises'
 import { expect, it, onTestFinished, vi } from 'vitest'
+import * as files from '../src/files.ts'
 import * as Media from '../src/index.ts'
 
 async function fixture() {
@@ -88,4 +89,45 @@ it('does not scan after disposal and does not overwrite a repaired original on t
   await vi.advanceTimersByTimeAsync(100)
   await vi.waitFor(() => { expect(changed).toHaveBeenCalledExactlyOnceWith(b.id, 'missing') })
   expect(ctx.mediaStore.pathFor(a.id)).toBe(a.path)
+})
+
+it('aborts an active scan without reporting corruption and checks the original again on restart', async () => {
+  const { ctx, start, changed } = await fixture()
+  const checking = Promise.withResolvers<string>()
+  const verify = vi.spyOn(files, 'verify').mockImplementationOnce((path, _expected, signal) => {
+    checking.resolve(path)
+    return new Promise<void>((_resolve, reject) => {
+      signal.addEventListener('abort', () => { reject(new Error('interrupted')) }, { once: true })
+    })
+  })
+  onTestFinished(() => { verify.mockRestore() })
+  const plugin = await start()
+  await vi.advanceTimersByTimeAsync(100)
+  const path = await checking.promise
+  await plugin.dispose()
+  expect(changed).not.toHaveBeenCalled()
+  await unlink(path)
+  await start()
+  await vi.advanceTimersByTimeAsync(100)
+  await vi.waitFor(() => { expect(changed).toHaveBeenCalledExactlyOnceWith(expect.any(String), 'missing') })
+  expect(ctx.huaDb.read(tx => tx.all("SELECT media_id FROM media_local_state WHERE availability='corrupt'"))).toEqual([])
+})
+
+it('keeps a new publication when an older read finishes with a failure', async () => {
+  const { ctx, start, a, changed, importText } = await fixture()
+  const read = Promise.withResolvers<never>()
+  const verify = vi.spyOn(files, 'verify').mockImplementationOnce(() => read.promise)
+  onTestFinished(() => { verify.mockRestore() })
+  await start()
+  const opening = ctx.mediaStore.open(a.id)
+  expect(verify).toHaveBeenCalledOnce()
+  try {
+    expect(await importText('first')).toEqual(a)
+  } finally {
+    read.reject(new Error('original replaced'))
+  }
+  const result = await opening
+  await result.stream.cancel()
+  expect(result.object.id).toBe(a.id)
+  expect(changed).not.toHaveBeenCalled()
 })
