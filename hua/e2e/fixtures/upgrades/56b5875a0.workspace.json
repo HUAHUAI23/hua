@@ -1,0 +1,28 @@
+{
+  "unit": {
+    "name": "workspace",
+    "version": 2
+  },
+  "global": {
+    "initialized": true,
+    "workspaceIds": [
+      "45ca2c24-2f44-4397-8903-6c6975d26444"
+    ],
+    "archivedSessionIds": [],
+    "pinnedSessionIds": [],
+    "defaultWorkspaceId": "45ca2c24-2f44-4397-8903-6c6975d26444"
+  },
+  "tables": {
+    "workspaces": {
+      "45ca2c24-2f44-4397-8903-6c6975d26444": {
+        "path": "/default-workspace",
+        "title": "default-workspace",
+        "sessionIds": [
+          "6fb557c4-4648-4a9a-b37a-dbd51762a082"
+        ],
+        "createdAt": "2026-12-29T02:27:06.340Z",
+        "updatedAt": "2026-12-29T02:27:06.432Z"
+      }
+    }
+  }
+}
