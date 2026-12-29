@@ -52,8 +52,7 @@ async function runInstalled(resources: string, home: string, cwd: string) {
   child.stdout.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk })
   child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk })
   const [code, signal] = await once(child, 'close')
-  if (signal || typeof code !== 'number') throw new Error('desktop acceptance: installed CLI did not exit normally')
-  return { code, stdout, stderr }
+  return { code, signal, stdout, stderr }
 }
 
 /**
@@ -101,19 +100,23 @@ export async function startCredentialAcceptance(resources: string, home: string,
       if (stage === 'authorized') await selectAssistant(home)
       const before = requests
       const matches = accepted
-      const { code, stdout, stderr } = await runInstalled(resources, home, workspace)
+      const { code, signal, stdout, stderr } = await runInstalled(resources, home, workspace)
       if (stdout.includes(apiKey) || stderr.includes(apiKey)) throw new Error('desktop acceptance: CLI disclosed the saved key')
+      // NODE_DEBUG also prints spawn arguments and the child environment. Only report CLI diagnostics.
+      const diagnostics = stderr.split(/\r?\n/u).filter(line => line.startsWith('hua-run: ')).join(' | ')
+      const failure = (message: string) => new Error(`desktop acceptance: ${message}; stderr: ${diagnostics || '(no hua-run diagnostic)'}`)
+      if (signal || typeof code !== 'number') throw failure('installed CLI did not exit normally')
       const startedReader = stderr.includes('--hua-cli-credentials')
       if (startedReader !== (stage === 'authorized')) {
-        throw new Error(`desktop acceptance: unexpected credential process state during ${stage} (started ${startedReader}, exit ${code}, requests ${requests - before})`)
+        throw failure(`unexpected credential process state during ${stage} (started ${startedReader}, exit ${code}, requests ${requests - before})`)
       }
       if (stage !== 'revoked') {
         if (code !== 0 || !stdout.includes(reply) || accepted !== matches + 1 || requests !== before + 1) {
-          throw new Error(`desktop acceptance: expected one authenticated task during ${stage} (exit ${code}, requests ${requests - before}, accepted ${accepted - matches})`)
+          throw failure(`expected one authenticated task during ${stage} (exit ${code}, requests ${requests - before}, accepted ${accepted - matches})`)
         }
       } else {
         if (code !== 1 || !stderr.includes('允许命令行使用已保存的密钥') || requests !== before) {
-          throw new Error(`desktop acceptance: expected ${stage} refusal with guidance (exit ${code}, requests ${requests - before})`)
+          throw failure(`expected ${stage} refusal with guidance (exit ${code}, requests ${requests - before})`)
         }
       }
     },
