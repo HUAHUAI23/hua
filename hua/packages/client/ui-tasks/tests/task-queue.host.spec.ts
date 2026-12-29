@@ -78,6 +78,12 @@ function setup(initial: readonly GenTask[] = []) {
     variant === 'thumb' ? `/hua/media/${id}?v=thumb` : `/hua/media/${id}`
   ))
 
+  const names = new Map([
+    ['video/volcengine/doubao-seedance-2-0-260128', 'Seedance 2.0'],
+    ['openai/gpt-image-1', 'GPT Image 1'],
+    ['image/plugin/raw', 'raw'],
+  ])
+  ctx.provide('generation', { models: { has: (key: string) => names.has(key), get: (key: string) => ({ displayName: names.get(key) }) } })
   ctx.provide('genTasks', { list, get, cancel, retry })
   ctx.provide('mediaStore', { urlFor })
   ctx.provide('remoteAccess', {})
@@ -89,6 +95,17 @@ function setup(initial: readonly GenTask[] = []) {
 }
 
 describe('TaskQueueRemote (Host)', () => {
+  it.each([
+    ['video/volcengine/doubao-seedance-2-0-260128', 'Seedance 2.0'],
+    ['openai/gpt-image-1', 'GPT Image 1'],
+    ['image/plugin/raw', null], ['removed/model-123', null], ['', null],
+  ])('projects the registered name without exposing the key %s', (model, expected) => {
+    const { remote } = setup([createTask({ model })])
+    const [item] = remote.list()
+    expect(item?.modelName).toBe(expected)
+    expect(item).not.toHaveProperty('model')
+  })
+
   it('lists tasks newest-first, projects output media URLs, and omits sensitive fields', () => {
     const mediaSecond = newMediaObjectId()
     const mediaFirst = newMediaObjectId()
@@ -177,7 +194,7 @@ describe('TaskQueueRemote (Host)', () => {
     const second = await secondPromise
     expect(second.value).toMatchObject({
       kind: 'settled',
-      task: { taskId: task.id, status: 'succeeded', statusVersion: 3 },
+      task: { taskId: task.id, modelName: 'GPT Image 1', status: 'succeeded', statusVersion: 3 },
     })
 
     controller.abort()
@@ -188,6 +205,7 @@ describe('TaskQueueRemote (Host)', () => {
   it('installs TaskQueueRemote via apply()', async () => {
     const ctx = new Context()
     onTestFinished(async () => { await ctx.fiber.dispose() })
+    ctx.provide('generation', {})
     ctx.provide('genTasks', { list: () => [], get: () => undefined, cancel: async () => {}, retry: () => createTask() })
     ctx.provide('mediaStore', { urlFor: (id: string) => `/hua/media/${id}` })
     ctx.provide('remoteAccess', {})

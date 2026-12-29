@@ -16,7 +16,7 @@ export interface TaskQueueMedia {
 /** Safe persistent generation task projection delivered to the Client task queue. */
 export interface TaskQueueItem {
   readonly taskId: GenTaskId
-  readonly model: string
+  readonly modelName: string | null
   readonly status: GenTaskStatus
   readonly statusVersion: number
   readonly attempt: number

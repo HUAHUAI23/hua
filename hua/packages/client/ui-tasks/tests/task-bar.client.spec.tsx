@@ -27,7 +27,7 @@ afterEach(() => {
 function makeItem(overrides: Partial<TaskQueueItem> = {}): TaskQueueItem {
   return {
     taskId: overrides.taskId ?? newGenTaskId(),
-    model: 'openai/gpt-image-1',
+    modelName: 'GPT Image 1',
     status: 'running',
     statusVersion: 1,
     attempt: 1,
@@ -201,7 +201,7 @@ describe('TaskBar component states and interactions', () => {
   })
 
   it('renders error state on list failure and recovers when retry loading succeeds', async () => {
-    const task = makeItem({ model: 'google/veo-3', status: 'running' })
+    const task = makeItem({ modelName: 'Veo 3', status: 'running' })
     const mock = createMockActions([task])
     mock.listTasks.mockRejectedValueOnce(new Error('SQLite busy'))
     const t = createLocale('en')
@@ -222,20 +222,20 @@ describe('TaskBar component states and interactions', () => {
 
   it('summarizes running/queued counts, expands drawer, cancels, retries, and locates nodes', async () => {
     const mediaId = newMediaObjectId()
-    const running = makeItem({ model: 'volcengine/seedance-1.0-pro', status: 'running', progress: 64 })
-    const queued = makeItem({ model: 'openai/gpt-image-1', status: 'queued' })
+    const running = makeItem({ modelName: 'Seedance 1.0 Pro', status: 'running', progress: 64 })
+    const queued = makeItem({ modelName: 'GPT Image 1', status: 'queued' })
     const failed = makeItem({
-      model: 'openai/gpt-image-1',
+      modelName: 'GPT Image 1',
       status: 'failed',
       errorCode: 'HUA_TASK_DOWNLOAD_FAILED',
     })
     const unknown = makeItem({
-      model: 'volcengine/seedream-3.0',
+      modelName: 'Seedream 3.0',
       status: 'unknown',
       errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN',
     })
     const succeeded = makeItem({
-      model: 'openai/gpt-image-1',
+      modelName: 'GPT Image 1',
       status: 'succeeded',
       media: [{ id: mediaId, thumbUrl: `/hua/media/${mediaId}?v=thumb`, fullUrl: `/hua/media/${mediaId}` }],
     })
@@ -294,11 +294,25 @@ describe('TaskBar component states and interactions', () => {
     })
   })
 
+  it.each(['failed', 'unknown'] as const)('uses the localized fallback in the list and both notices for %s', async status => {
+    const active = makeItem({ modelName: null, status: 'running', statusVersion: 1 })
+    const mock = createMockActions([active])
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    onTestFinished(() => { hidden.mockRestore() })
+    const view = render(<TaskBar actions={mock.actions} t={createLocale('en')} />)
+    fireEvent.click(await view.findByRole('button', { name: en.toggleExpand }))
+    expect(await view.findByText(en.unnamedModel)).toBeTruthy()
+    act(() => { mock.emitTask({ kind: 'settled', task: { ...active, status, statusVersion: 2 } }) })
+    expect(view.container.querySelector('[data-hua-tasks-toast]')?.textContent).toContain(en.unnamedModel)
+    expect(mock.notifySystem).toHaveBeenCalledWith(status === 'failed' ? en.toastFailedTitle : en.toastUnknownTitle, en.unnamedModel)
+  })
+
   it('shows completion toast on settled events and fires system notification when window is hidden', async () => {
-    const active = makeItem({ model: 'video/volcengine/seedance-1.0-pro', status: 'running', statusVersion: 1 })
+    const active = makeItem({ modelName: 'Seedance 2.0', status: 'running', statusVersion: 1 })
     const mock = createMockActions([active])
     const t = createLocale('zh')
-    Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    onTestFinished(() => { hidden.mockRestore() })
 
     const view = render(<TaskBar actions={mock.actions} t={t} />)
     await waitFor(() => {
@@ -313,9 +327,9 @@ describe('TaskBar component states and interactions', () => {
     const toast = view.container.querySelector('[data-hua-tasks-toast="true"]')
     expect(toast).toBeTruthy()
     expect(toast?.getAttribute('data-notice-status')).toBe('succeeded')
-    expect(toast?.textContent).not.toContain(active.model)
-    expect(toast?.textContent).toContain('Seedance 1.0 pro')
-    expect(mock.notifySystem).toHaveBeenCalledWith(zh.toastSucceededTitle, 'Seedance 1.0 pro')
+    expect(toast?.textContent).not.toMatch(/doubao|260128/i)
+    expect(toast?.textContent).toContain('Seedance 2.0')
+    expect(mock.notifySystem).toHaveBeenCalledWith(zh.toastSucceededTitle, 'Seedance 2.0')
 
     fireEvent.click(view.container.querySelector('[data-action="toast-locate"]')!)
     expect(mock.locateNode).toHaveBeenCalledWith({ canvasId: active.canvasId, nodeId: active.nodeId })
@@ -325,7 +339,7 @@ describe('TaskBar component states and interactions', () => {
   })
 
   it('hides the bottom bar while idle and shows it when active tasks arrive or complete', async () => {
-    const succeeded = makeItem({ model: 'openai/gpt-image-1', status: 'succeeded', statusVersion: 2 })
+    const succeeded = makeItem({ modelName: 'GPT Image 1', status: 'succeeded', statusVersion: 2 })
     const mock = createMockActions([succeeded])
     const t = createLocale('zh')
 
@@ -335,7 +349,7 @@ describe('TaskBar component states and interactions', () => {
     })
     expect(view.container.querySelector('[data-hua-tasks-bar="true"]')).toBeNull()
 
-    const active = makeItem({ model: 'video/volcengine/seedance-1.0-pro', status: 'running', statusVersion: 1 })
+    const active = makeItem({ modelName: 'Seedance 2.0', status: 'running', statusVersion: 1 })
     act(() => {
       mock.emitTask({ kind: 'updated', task: active })
     })
