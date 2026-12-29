@@ -8,7 +8,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createFixtureFaces } from './viewer-fixture.client.ts'
 import type { FixtureWorld } from './viewer-fixture.client.ts'
-import { installViewerInputFixture, promptEcho } from './viewer-input-fixture.client.ts'
+import { installViewerInputFixture, promptEcho, waitForViewerHistory } from './viewer-input-fixture.client.ts'
 import type { ViewerInputFixture } from './viewer-input-fixture.client.ts'
 import { installViewerRelay } from './viewer-relay.client.ts'
 
@@ -106,9 +106,7 @@ describe('Assembled liveshare viewer page branching a share', () => {
     })
 
     // The shared Session opens by itself and streams the fixture history, read-only.
-    await waitFor(() => {
-      expect(document.querySelector('[data-sample="bash"]')).not.toBeNull()
-    }, { timeout: 30_000 })
+    await waitForViewerHistory()
     expect(document.querySelector('[contenteditable="true"]')).toBeNull()
     expect(document.body.textContent).toContain('Read only: you can drive this Session, but you read files inside the share’s scope only and modify nothing.')
     // The read-only page offers no way to change the shared Session's own settings.

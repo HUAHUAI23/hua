@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createFixtureFaces } from './viewer-fixture.client.ts'
 import type { FixtureWorld } from './viewer-fixture.client.ts'
-import { installViewerInputFixture } from './viewer-input-fixture.client.ts'
+import { installViewerInputFixture, waitForViewerHistory } from './viewer-input-fixture.client.ts'
 import type { ViewerInputFixture } from './viewer-input-fixture.client.ts'
 import { installViewerRelay } from './viewer-relay.client.ts'
 
@@ -77,9 +77,7 @@ describe('Assembled liveshare viewer page', () => {
     expect(brand?.textContent).toContain('LiveShare')
     // The shared Session opens by itself: the viewer carries the normal navigation but presents
     // only the one authorized Session.
-    await waitFor(() => {
-      expect(document.querySelector('[data-sample="bash"]')).not.toBeNull()
-    }, { timeout: 15_000 })
+    await waitForViewerHistory(15_000)
     // Read-only navigation stays: the sidebar's own Session tree is on screen and lists the shared
     // Session, so a viewer browses the share exactly like an owner browses their sessions.
     const tree = await screen.findByRole('tree', { name: 'Sessions' })
@@ -137,15 +135,6 @@ describe('Assembled liveshare viewer page', () => {
     // Chat surface never registers one for the shared Session.
     expect(document.querySelector('[data-actions-reveal]')).not.toBeNull()
     expect(screen.queryByRole('button', { name: 'Branch into a new conversation' })).toBeNull()
-    // The assembled conversation renders the fixture history through the real presentation plugins:
-    // a user turn, an assistant turn whose Markdown became a highlighted code block, and a tool card.
-    expect(document.body.textContent).toContain('问题 51：fixture 历史消息')
-    expect(document.body.textContent).toContain('Tool call')
-    const codeBlock = document.querySelector('pre.shiki')
-    expect(codeBlock).not.toBeNull()
-    expect(codeBlock?.querySelector('code')).not.toBeNull()
-    expect(document.body.textContent).toContain('echo · turn 52')
-    expect(document.querySelectorAll('[data-sample="bash"]').length).toBeGreaterThan(0)
     // A delivered file the transcript declares stays readable — its name and the sidebar preview —
     // and the menu that would open the file on the owner's machine stays closed.
     const deliveredRow = document.querySelector<HTMLElement>('[data-presented-files-row]')
@@ -162,10 +151,17 @@ describe('Assembled liveshare viewer page', () => {
     // Read-only navigation reaches earlier history: the shipped control loads the previous page from
     // the Host over the same allowlisted read the rest of the transcript uses.
     expect(document.body.textContent).not.toContain('问题 50')
+    expect(document.body.textContent).not.toContain('问题 51：fixture 历史消息')
+    expect(document.querySelector('[data-sample="bash"]')).toBeNull()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Load earlier' })) })
     await waitFor(() => {
       expect(document.body.textContent).toContain('问题 50')
+      expect(document.querySelector('pre.shiki code')).not.toBeNull()
     }, { timeout: 15_000 })
+    expect(document.body.textContent).toContain('问题 51：fixture 历史消息')
+    expect(document.body.textContent).toContain('Tool call')
+    expect(document.body.textContent).toContain('echo · turn 52')
+    expect(document.querySelector('[data-sample="bash"]')).not.toBeNull()
 
     // An attachment the transcript carries is readable too: the page reads the durable bytes through
     // the allowlisted attachment read and displays them the same way the owner's page does.

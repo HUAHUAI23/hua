@@ -1,6 +1,6 @@
 /** Client Session object layer, Agent scopes, and Remote lifecycle wiring. */
 
-import type { Context } from '@deepseek-ai/cordis'
+import type { Context, Volatile } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent/types'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 import type {} from '@deepseek-ai/dsh-client-file-upload/client'
@@ -31,10 +31,16 @@ export type { SessionBinding, SessionListState, SessionSummary } from './session
 export type {
   SessionListPhase,
   SessionListSnapshot,
+  SessionManagerOptions,
   SessionSearchResultItem,
   SessionProjectionSnapshot,
 } from './sessions/manager.ts'
-export type { Session } from './sessions/session.ts'
+export {
+  INITIAL_PAGE_MESSAGES,
+  MAX_PAGE_MESSAGES,
+  resolveInitialPageMessages,
+} from './sessions/session.ts'
+export type { InitialPageMessagesInput, Session } from './sessions/session.ts'
 export type {
   ProjectionsBaseline,
   ProjectionValueStore,
@@ -114,14 +120,21 @@ export const inject = [
   'remote.subagents',
 ]
 
+/** Browser-synced Session Controller deployment policy. */
+export interface ClientSessionControllerConfig {
+  /** Minimum user and assistant messages requested when a Session first opens history. */
+  readonly initialPageMessages?: Volatile<number | undefined>
+}
+
 /**
  * Install Client Session state and its reconnecting control stream.
  * @param ctx - Client Cordis context.
+ * @param config - browser-synced Session Controller configuration.
  */
-export function apply(ctx: Context): void {
+export function apply(ctx: Context, config?: ClientSessionControllerConfig): void {
   const remotes = ctx.remote as unknown as SessionRemotes
   const connection = ctx.get('connection') as ConnectionHandle
-  const sessions = new ClientSessions(ctx, remotes)
+  const sessions = new ClientSessions(ctx, remotes, config)
   ctx.remote.$on('api-session/added', (summary) => { sessions.handleSessionAdded(summary) })
   ctx.remote.$on('api-session/removed', (sessionId) => { sessions.handleSessionRemoved(sessionId) })
   ctx.remote.$on('api-session/status', (sessionId, running) => {

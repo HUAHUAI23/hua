@@ -3,7 +3,18 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { expect } from 'vitest'
 import { mountViewerPage, type AssembledViewerPage, type ViewerPageTarget } from './viewer-page.client.ts'
+
+/**
+ * Wait for the last tool row in fx-alpha, which is present even on a short first page.
+ * @param timeout - Maximum time in milliseconds to wait for the shared transcript.
+ */
+export async function waitForViewerHistory(timeout = 30_000): Promise<void> {
+  await waitFor(() => {
+    expect(document.querySelector('[data-tool="todo_write"]')).not.toBeNull()
+  }, { timeout })
+}
 
 /** Owned browser state for one assembled viewer test. */
 export interface ViewerInputFixture {

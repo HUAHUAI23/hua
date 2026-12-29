@@ -7,7 +7,7 @@
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createFixtureFaces } from './viewer-fixture.client.ts'
-import { installViewerInputFixture } from './viewer-input-fixture.client.ts'
+import { installViewerInputFixture, waitForViewerHistory } from './viewer-input-fixture.client.ts'
 import { installViewerRelay } from './viewer-relay.client.ts'
 
 /** The generated contribution is a build artifact; the mount boundary is what this face test covers. */
@@ -70,9 +70,7 @@ describe('Assembled liveshare viewer page stopping its own branch', () => {
     })
 
     // The shared Session is running, and this page offers nothing that could end the owner's run.
-    await waitFor(() => {
-      expect(document.querySelector('[data-sample="bash"]')).not.toBeNull()
-    }, { timeout: 30_000 })
+    await waitForViewerHistory()
     expect(screen.queryByRole('button', { name: '停止生成' })).toBeNull()
     expect(screen.queryByRole('button', { name: '发送消息' })).toBeNull()
 
