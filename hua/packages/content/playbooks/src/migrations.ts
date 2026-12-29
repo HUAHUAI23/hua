@@ -215,4 +215,11 @@ export const PLAYBOOK_MIGRATIONS: readonly ModuleMigration[] = [{
       db.exec("ALTER TABLE scripts ADD COLUMN creative_notes TEXT NOT NULL DEFAULT ''")
     }
   },
+}, {
+  version: 12,
+  up(db) {
+    if (!db.all('PRAGMA table_info(script_runs)').some(column => column.name === 'partial_text')) {
+      db.exec('ALTER TABLE script_runs ADD COLUMN partial_text TEXT')
+    }
+  },
 }]

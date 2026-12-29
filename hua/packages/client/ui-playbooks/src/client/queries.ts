@@ -34,6 +34,7 @@ import type {
   ReopenTarget,
   ScriptView,
   Step,
+  WritingFrame,
 } from '@hua/playbooks/types'
 
 /** Minimal canvas metadata needed for workspace scope selection and conversation retention. */
@@ -115,6 +116,8 @@ export interface PlaybooksActions {
   followWriting?(this: void, session: SessionId, focus: WritingFocus, signal: AbortSignal): AsyncIterable<boolean>
   showPlaceholder?(session: SessionId, text: string): () => void
   watchScript?(request: PlaybookWatchRequest, signal: AbortSignal): AsyncIterable<PlaybookWatchFrame>
+  /** 正在写的正文、思考和进度。首帧为当前全文，断开后重新订阅即可恢复。 */
+  watchWriting?(id: ScriptId, signal: AbortSignal): AsyncIterable<WritingFrame>
   ensureWritingSession?(projectId: ProjectId, signal: AbortSignal): Promise<{ readonly sessionId: SessionId }>
   ensureMainSession?(canvasId: CanvasId, signal: AbortSignal): Promise<{ readonly sessionId: SessionId }>
   retainSession?(sessionId: SessionId): SessionReference

@@ -19,7 +19,7 @@ import type {
   CreateFromTextInput, CreateScriptInput, ScriptChange, Edit, MethodDefinition, PublishMethodInput, MethodId, MethodSnapshot, MethodPage, Page, PageOf,
   PlaybookChanged, PlaybookChangedFrame, PlaybookCheckpointEvent, PlaybookCheckpointFrame, PlaybookResetFrame,
   PlaybookResetReason, PlaybookRevisionCursor, PlaybookRunEvent, PlaybookRunFrame, PlaybookWatchFrame,
-  PlaybookWatchRequest, ReopenPreview, ReopenTarget, Position, Quote, QuoteId, RequestId, RunId, RunView, ScriptId, ScriptSummary, ScriptView, Step,
+  PlaybookWatchRequest, ReopenPreview, ReopenTarget, Position, Quote, QuoteId, RequestId, RunId, RunView, ScriptId, ScriptSummary, ScriptView, Step, WritingFrame,
 } from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -675,6 +675,24 @@ export class PlaybooksController extends TypertRemoteService implements Omit<Pla
         await stream.close()
       }
     })()
+  }
+
+  /**
+   * 订阅作品正在写的正文与进度。
+   * @param id - 作品标识。
+   * @param signal - 断开或取消订阅时中止的信号。
+   * @returns 首帧为当前全文，断线后重新订阅即可恢复显示。
+   */
+  @Remote({ mode: 'stream' })
+  async *watchWriting(id: ScriptId, signal: AbortSignal): AsyncIterable<WritingFrame> {
+    const remoteCtx = this.resolveRemoteContext()
+    const { scope } = this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => this.assertScriptAccessible(remoteCtx, id))
+    const frames = this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () =>
+      this.service.watchWriting(id, AbortSignal.any([signal, this.lifetime.signal])))
+    for await (const frame of frames) {
+      if (!remoteCtx.canAccess(scope)) return
+      yield frame
+    }
   }
 
   private get service(): Playbooks {

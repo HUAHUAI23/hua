@@ -20,6 +20,7 @@ import {
   type ScriptId,
   type StageId,
   type StepId,
+  type WritingFrame,
 } from '@hua/playbooks'
 import type { TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
 import { act, fireEvent, screen } from '@testing-library/react'
@@ -161,6 +162,35 @@ export function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) 
     await announce(playbooks.reconcile(id))
   }
 
+  let writing: WritingFrame = { kind: 'idle' }
+  let connected = true
+  const wakeAll = () => act(async () => {
+    version += 1
+    for (const wake of [...waiting]) wake()
+  })
+  /** 把活动运行此刻的过程发给界面，首帧总是当前全文。 */
+  const announceWriting = async (scriptId: ScriptId, live: Partial<{
+    text: string, thinking: string, phase: Extract<WritingFrame, { kind: 'writing' }>['phase'], elapsedMs: number, idleMs: number
+  }> = {}) => {
+    const { source, activeRun } = playbooks.read(scriptId)
+    const run = activeRun!
+    writing = {
+      kind: 'writing', runId: run.id, position: run.position, materials: [{ ...source, position: null }],
+      phase: live.phase ?? 'writing', elapsedMs: live.elapsedMs ?? 0, idleMs: live.idleMs ?? 0,
+      text: { offset: 0, append: live.text ?? '' }, thinking: { offset: 0, append: live.thinking ?? '' },
+    }
+    await wakeAll()
+  }
+  const watchWriting = vi.fn<NonNullable<PlaybooksActions['watchWriting']>>(async function* (_, signal) {
+    for (;;) {
+      if (!connected) throw new Error('offline')
+      const seen = version
+      yield writing
+      await changed(seen, signal)
+      if (signal.aborted) return
+    }
+  })
+
   const openCanvas = vi.fn<PlaybooksActions['openCanvas']>()
   const openDocuments = vi.fn<NonNullable<PlaybooksActions['openDocuments']>>()
   const retainSession = vi.fn((sessionId: SessionId) => createFakeSessionRef(sessionId).ref)
@@ -226,6 +256,7 @@ export function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) 
         if (frame) yield frame
       }
     },
+    watchWriting,
     previewReopen: async target => playbooks.previewReopen(target),
     reopen: async (target, fingerprint) => playbooks.reopen(target, fingerprint, 'person'),
     amend: async (step, draft) => playbooks.amend(step, draft),
@@ -250,6 +281,12 @@ export function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) 
       version += 1
       frame = { kind: 'changed', epoch: 'test', sequence: version, event }
       await act(async () => { for (const wake of [...waiting]) wake() })
+    },
+    announceWriting,
+    watchWriting,
+    setConnected: async (value: boolean) => {
+      connected = value
+      await wakeAll()
     },
     publishMethod,
     actions,

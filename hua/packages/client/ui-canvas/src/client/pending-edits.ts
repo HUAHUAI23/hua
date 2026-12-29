@@ -28,14 +28,48 @@ interface ReplaceNodeDataPatch {
   readonly data: CanvasNode['data']
 }
 
-type NodeDataPatch = GenerationNodeDataPatch | ReplaceNodeDataPatch
+interface TextPatch {
+  readonly kind: 'text'
+  readonly title?: string
+  readonly text?: string
+}
+
+type NodeDataPatch = GenerationNodeDataPatch | TextPatch | ReplaceNodeDataPatch
+
+/** Both the encoded prompt and the exact text typed by the user can be significant. */
+export interface ConflictDraft {
+  readonly stored: string
+  readonly shown?: string
+}
+
+function editableField(data: CanvasNode['data'] | undefined) {
+  if (data?.nodeType === 'text') return data.text
+  return isGenerationNodeData(data) ? data.prompt : undefined
+}
+
+function editedField(patch: NodeDataPatch | undefined) {
+  if (patch?.kind === 'text') return patch.text
+  return patch?.kind === 'generation' ? patch.prompt : undefined
+}
+
+// Retain unrelated edits (including a model or title changed in the same write).
+function withoutField(patch: NodeDataPatch | undefined): NodeDataPatch | undefined {
+  if (!patch || patch.kind === 'replace') return patch
+  if (patch.kind === 'text') return patch.title === undefined ? undefined : { kind: 'text', title: patch.title }
+  const { prompt: _prompt, ...rest } = patch
+  return rest.title !== undefined || rest.model || rest.mediaSlots || rest.params || rest.selectedOutput ? rest : undefined
+}
 
 interface PendingWrite {
   readonly revision: number
-  readonly patch: NodeDataPatch
+  patch: NodeDataPatch | undefined
 }
 
 interface PendingEntry {
+  readMirror: () => CanvasNode['data'] | undefined
+  mirrorField: string | undefined
+  sending: string | undefined
+  echoes: Map<number, string>
   fallbackData: CanvasNode['data']
   lastVisibleData: CanvasNode['data']
   unreconciledPatch: NodeDataPatch | undefined
@@ -174,6 +208,13 @@ function diffNodeData(
   prevData: CanvasNode['data'] | undefined,
   nextData: CanvasNode['data'],
 ): NodeDataPatch {
+  if (prevData?.nodeType === 'text' && nextData.nodeType === 'text') {
+    return {
+      kind: 'text',
+      ...(prevData.title !== nextData.title ? { title: nextData.title } : {}),
+      ...(prevData.text !== nextData.text ? { text: nextData.text } : {}),
+    }
+  }
   if (!isGenerationNodeData(nextData) || !isGenerationNodeData(prevData) || prevData.nodeType !== nextData.nodeType) {
     return { kind: 'replace', data: nextData }
   }
@@ -207,6 +248,8 @@ function mergeNodeDataPatches(
   if (earlier.kind === 'replace') {
     return { kind: 'replace', data: applyNodeDataPatch(earlier.data, later, earlier.data) }
   }
+  if (later.kind === 'text') return earlier.kind === 'text' ? { ...earlier, ...later } : later
+  if (earlier.kind === 'text') return later
   if (earlier.nodeType !== later.nodeType) return later
   const mediaSlots = later.mediaSlots ?? earlier.mediaSlots
   const params = mergeParamsPatches(earlier.params, later.params)
@@ -245,6 +288,10 @@ function applyNodeDataPatch(
 ): CanvasNode['data'] {
   if (!patch) return baseData ?? fallbackData
   if (patch.kind === 'replace') return patch.data
+  if (patch.kind === 'text') {
+    if (baseData?.nodeType !== 'text') return fallbackData
+    return { ...baseData, title: patch.title ?? baseData.title, text: patch.text ?? baseData.text }
+  }
   if (!isGenerationNodeData(baseData) || baseData.nodeType !== patch.nodeType) return fallbackData
   if (
     patch.title === undefined
@@ -290,6 +337,9 @@ function collectActivePatch(entry: PendingEntry): NodeDataPatch | undefined {
 
 /** Per-node pending edit store shared by Surface's selected inspector and canvas cards. */
 export interface PendingNodeEditStore {
+  conflict(nodeId: NodeId): ConflictDraft | undefined
+  setConflict(nodeId: NodeId, draft: ConflictDraft | undefined): void
+  assertResolved(nodeId: NodeId): void
   get(nodeId: NodeId): CanvasNode['data'] | undefined
   mergeNode(node: CanvasNode | undefined): CanvasNode | undefined
   /** Stable plan snapshot shared by node views until the mirror or a local edit changes. */
@@ -306,7 +356,7 @@ export interface PendingNodeEditStore {
   ): Promise<void>
   reconcileSeq(mirrorSeq: number): void
   flush(nodeId: NodeId): Promise<void>
-  clear(): void
+  clear(): ReadonlyMap<NodeId, ConflictDraft>
 }
 
 /**
@@ -360,9 +410,11 @@ export async function flushClipboardEdits(
 /**
  * Create a per-node pending edit store that keeps uncommitted inspector edits visible
  * until the matching server sequence arrives on the Yjs mirror, while serializing Host writes.
+ * @param drafts Unresolved drafts from the last mount of this canvas.
  * @returns PendingNodeEditStore instance.
  */
-export function createPendingNodeEditStore(): PendingNodeEditStore {
+export function createPendingNodeEditStore(drafts?: ReadonlyMap<NodeId, ConflictDraft>): PendingNodeEditStore {
+  const conflicts = new Map(drafts)
   const entries = new Map<NodeId, PendingEntry>()
   const listeners = new Map<string, Set<() => void>>()
   const mergedCache = new Map<string, MergedNodeCache>()
@@ -376,7 +428,40 @@ export function createPendingNodeEditStore(): PendingNodeEditStore {
     for (const listener of set) listener()
   }
 
+  // A delta may arrive before its receipt, or several receipts before their deltas.
+  // Only compare the edited field, never the optimistic overlay or unrelated parameters.
+  const observe = (nodeId: NodeId, entry: PendingEntry, seq: number) => {
+    if (entries.get(nodeId) !== entry) return
+    const data = entry.readMirror()
+    const field = editableField(data)
+    const previous = entry.mirrorField
+    entry.mirrorField = field
+    const echo = entry.echoes.get(seq)
+    for (const key of entry.echoes.keys()) {
+      if (key <= seq) entry.echoes.delete(key)
+    }
+    if (!data || field === undefined || field === previous || field === entry.sending || field === echo) return
+    const stored = editedField(collectActivePatch(entry))
+    if (stored === undefined || stored === field) return
+    conflicts.set(nodeId, { stored })
+    entry.unreconciledPatch = withoutField(entry.unreconciledPatch)
+    entry.failedPatch = withoutField(entry.failedPatch)
+    for (const write of entry.queuedWrites) write.patch = withoutField(write.patch)
+    entry.lastVisibleData = applyNodeDataPatch(data, collectActivePatch(entry), data)
+    entry.overlayVersion += 1
+    notify(nodeId)
+  }
+
   return {
+    conflict: nodeId => conflicts.get(nodeId),
+    setConflict(nodeId, draft) {
+      if (draft) conflicts.set(nodeId, draft)
+      else conflicts.delete(nodeId)
+      notify(nodeId)
+    },
+    assertResolved(nodeId) {
+      if (conflicts.has(nodeId)) throw new PendingEditSaveError()
+    },
     get(nodeId) {
       return entries.get(nodeId)?.lastVisibleData
     },
@@ -421,10 +506,15 @@ export function createPendingNodeEditStore(): PendingNodeEditStore {
     submit(nodeId, nextData, persist, getConfirmedData, getMirrorSeq, onError, onSuccess) {
       const existing = entries.get(nodeId)
       const prevVisible = existing ? existing.lastVisibleData : getConfirmedData()
-      const deltaPatch = diffNodeData(prevVisible, nextData)
+      const patch = diffNodeData(prevVisible, nextData)
+      const deltaPatch = conflicts.has(nodeId) ? withoutField(patch) : patch
       const revision = (existing?.revision ?? 0) + 1
       const queuedWrite: PendingWrite = { revision, patch: deltaPatch }
       const entry: PendingEntry = existing ?? {
+        readMirror: getConfirmedData,
+        mirrorField: editableField(prevVisible),
+        sending: undefined,
+        echoes: new Map(),
         fallbackData: nextData,
         lastVisibleData: nextData,
         unreconciledPatch: undefined,
@@ -451,16 +541,26 @@ export function createPendingNodeEditStore(): PendingNodeEditStore {
       notify(nodeId)
 
       const runWrite = entry.queue.then(async () => {
+        observe(nodeId, entry, getMirrorSeq())
         const baselineData =
           entry.lastConfirmedData !== undefined
           && entry.lastConfirmedSeq !== undefined
           && getMirrorSeq() < entry.lastConfirmedSeq
             ? entry.lastConfirmedData
             : getConfirmedData()
-        const effectivePatch = mergeNodeDataPatches(entry.failedPatch, queuedWrite.patch)
-        const dataToPersist = applyNodeDataPatch(baselineData, effectivePatch, nextData)
+        queuedWrite.patch = mergeNodeDataPatches(entry.failedPatch, queuedWrite.patch)
+        entry.failedPatch = undefined
+        const dataToPersist = applyNodeDataPatch(baselineData, queuedWrite.patch, nextData)
+        entry.sending = editedField(queuedWrite.patch)
         try {
-          const confirmedSeq = await persist(dataToPersist, baselineData)
+          const confirmedSeq = queuedWrite.patch
+            ? await persist(dataToPersist, baselineData)
+            : entry.lastConfirmedSeq ?? getMirrorSeq()
+          observe(nodeId, entry, getMirrorSeq())
+          if (entry.sending !== undefined && getMirrorSeq() < confirmedSeq) {
+            entry.echoes.set(confirmedSeq, entry.sending)
+          }
+          entry.sending = undefined
           const index = entry.queuedWrites.indexOf(queuedWrite)
           if (index >= 0) entry.queuedWrites.splice(index, 1)
           entry.failedPatch = undefined
@@ -469,7 +569,7 @@ export function createPendingNodeEditStore(): PendingNodeEditStore {
           if (getMirrorSeq() >= confirmedSeq) {
             entry.unreconciledPatch = undefined
           } else {
-            entry.unreconciledPatch = mergeNodeDataPatches(entry.unreconciledPatch, effectivePatch)
+            entry.unreconciledPatch = mergeNodeDataPatches(entry.unreconciledPatch, queuedWrite.patch)
           }
           entry.overlayVersion += 1
           if (entry.revision === revision) {
@@ -487,6 +587,7 @@ export function createPendingNodeEditStore(): PendingNodeEditStore {
             entry.confirmedSeq = confirmedSeq
           }
         } catch (error) {
+          entry.sending = undefined
           const index = entry.queuedWrites.indexOf(queuedWrite)
           if (index >= 0) entry.queuedWrites.splice(index, 1)
           if (entry.revision === revision) {
@@ -513,7 +614,7 @@ export function createPendingNodeEditStore(): PendingNodeEditStore {
               notify(nodeId)
             }
           } else {
-            entry.failedPatch = effectivePatch
+            entry.failedPatch = queuedWrite.patch
             entry.overlayVersion += 1
           }
           onError()
@@ -527,6 +628,7 @@ export function createPendingNodeEditStore(): PendingNodeEditStore {
       const cleared: NodeId[] = []
       const updated: NodeId[] = []
       for (const [nodeId, entry] of entries) {
+        observe(nodeId, entry, mirrorSeq)
         if (entry.inFlight === 0 && entry.confirmedSeq !== undefined && mirrorSeq >= entry.confirmedSeq) {
           cleared.push(nodeId)
         } else if (
@@ -550,10 +652,12 @@ export function createPendingNodeEditStore(): PendingNodeEditStore {
 
     async flush(nodeId) {
       while (true) {
+        this.assertResolved(nodeId)
         const entry = entries.get(nodeId)
         if (!entry || entry.inFlight === 0) return
         const pendingQueue = entry.queue
         await pendingQueue
+        this.assertResolved(nodeId)
         const latest = entries.get(nodeId)
         if (latest && latest !== entry) continue
         if (latest && latest.inFlight > 0 && latest.queue !== pendingQueue) continue
@@ -565,10 +669,12 @@ export function createPendingNodeEditStore(): PendingNodeEditStore {
     },
 
     clear() {
-      if (!entries.size) return
-      const cleared = Array.from(entries.keys())
+      const drafts = new Map(conflicts)
+      const cleared = new Set([...entries.keys(), ...conflicts.keys()])
+      conflicts.clear()
       entries.clear()
       for (const nodeId of cleared) notify(nodeId)
+      return drafts
     },
   }
 }

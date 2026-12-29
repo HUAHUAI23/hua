@@ -5,7 +5,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import {
   chainDefinitions, ChainError, ChainRegistry, createFakeChains, newChainRunId, screenplayChain,
-  screenplayProtocols, type ChainCompletion, type ChainRequest, type ChainRun,
+  screenplayProtocols, type ChainCompletion, type ChainPreviewEvent, type ChainRequest, type ChainRun,
 } from '@hua/chains'
 import { Config, HuaDatabase, openTestDatabase } from '@hua/db'
 import { createDocumentsService, DOCUMENT_MIGRATIONS, DocumentError, type DocumentScope } from '@hua/documents'
@@ -182,6 +182,8 @@ function setup(options: { method?: MethodDefinition; episodes?: readonly { episo
   const approvedSpy = vi.fn<(quote: Quote) => boolean>(() => policy.approved)
   const onRun = vi.fn<(event: PlaybookRunEvent) => void>()
 
+  /** 每次派发收到的写作过程回调，由用例模拟模型逐段输出。 */
+  const previews: ((event: ChainPreviewEvent) => void)[] = []
   const makeRunner = (connection = database, recoverOnStart = false) => createPlaybookRunner({
     recoverOnStart,
     ctx,
@@ -189,7 +191,13 @@ function setup(options: { method?: MethodDefinition; episodes?: readonly { episo
     documents,
     canAccess,
     chains,
-    playbookChains: { run: runSpy, apply: applySpy },
+    playbookChains: {
+      run: (id, request, owner, _model, preview) => {
+        previews.push(preview)
+        return runSpy(id, request, owner)
+      },
+      apply: applySpy,
+    },
     approved: approvedSpy,
     origin: () => person,
     onRun,
@@ -247,7 +255,7 @@ function setup(options: { method?: MethodDefinition; episodes?: readonly { episo
 
   return {
     database, path, ctx, documents, scope, otherScope, policy, chains, privileged,
-    estimateSpy, runSpy, applySpy, approvedSpy, execute, onRun, makeRunner, runner, method, sourceDoc, work, seedCheckpoint,
+    estimateSpy, runSpy, applySpy, approvedSpy, execute, onRun, previews, makeRunner, runner, method, sourceDoc, work, seedCheckpoint,
   }
 }
 
@@ -326,6 +334,199 @@ describe('持久单步写作运行与候选决策', () => {
     reopened.run(rewrite, reopened.estimate(rewrite).id, reqId())
     expect(runSpy.mock.calls[3]![1].intent).not.toHaveProperty('step.current')
     expect(applySpy).not.toHaveBeenCalled()
+  })
+
+  describe('没有写完的正文', () => {
+    const pending = () => new Promise<ChainCompletion>(() => {})
+    const text = (delta: string): ChainPreviewEvent => ({ kind: 'text', delta, runId: newChainRunId(), unit: 0, attempt: 1 })
+    const v2 = { ...simpleMethod, formatVersion: 2 } as const
+
+    it('停止后保留并可在重启后接着写，写好后不再显示', async () => {
+      const { runner, work, makeRunner, previews, execute } = setup({ method: v2 })
+      const step = stepOf(work)
+      execute.mockImplementationOnce(pending)
+      const first = runner.run({ ...step, authorRequest: '写雨夜' }, runner.estimate({ ...step, authorRequest: '写雨夜' }).id, reqId())
+      previews[0]!(text('# 第一场\n林舟靠岸。\n他抬'))
+      expect(runner.read(work.id).activeRun?.progress).toEqual({ phase: 'writing', characters: 14, continuable: true })
+      expect(runner.read(work.id)).not.toHaveProperty('unfinished')
+
+      expect(runner.cancel(first.id).state).toBe('cancelled')
+      previews[0]!(text('迟到'))
+      const unfinished = { runId: first.id, state: 'cancelled', text: '# 第一场\n林舟靠岸。\n他抬', continuable: true }
+      const reopened = makeRunner(undefined, true)
+      expect(reopened.read(work.id).unfinished).toEqual(unfinished)
+      expect(reopened.read(work.id, { ...work.focus, episode: 2 })).not.toHaveProperty('unfinished')
+      expect(reopened.read(work.id).activeRun).toBeNull()
+
+      // 再次停在没有新内容时，已写的开头和各轮要求仍在。
+      execute.mockImplementationOnce(pending)
+      const faster = { ...step, continueFrom: first.id, authorRequest: '节奏快一点' }
+      const second = reopened.run(faster, reopened.estimate(faster).id, reqId())
+      const written = { text: '# 第一场\n林舟靠岸。\n他抬', requests: ['写雨夜'] }
+      expect(execute.mock.lastCall?.[0].intent).toMatchObject({ authorRequest: '节奏快一点', step: { written } })
+      makeRunner().cancel(second.id)
+      expect(reopened.read(work.id).unfinished).toMatchObject({ runId: second.id, text: written.text })
+
+      const last = { ...step, continueFrom: second.id }
+      const third = reopened.run(last, reopened.estimate(last).id, reqId())
+      expect(execute.mock.lastCall?.[0].intent).toMatchObject({
+        step: { written: { text: written.text, requests: ['写雨夜', '节奏快一点'] } },
+      })
+      await vi.waitFor(() => { expect(reopened.reconcile(third.id).state).toBe('awaiting_checkpoint') })
+      expect(reopened.read(work.id)).not.toHaveProperty('unfinished')
+    })
+
+    it('改写停下时恢复原候选稿，两份内容都在，采用原稿后不再显示未完成的改写', async () => {
+      const { runner, work, previews, execute } = setup({ method: v2 })
+      const step = stepOf(work)
+      const first = runner.run(step, runner.estimate(step).id, reqId())
+      await vi.waitFor(() => { expect(runner.reconcile(first.id).state).toBe('awaiting_checkpoint') })
+      execute.mockImplementationOnce(pending)
+      const revise = { ...step, candidate: { runId: first.id }, authorRequest: '缩短开头' }
+      const second = runner.run(revise, runner.estimate(revise).id, reqId())
+      expect(runner.reconcile(second.id).progress).toMatchObject({ candidateRunId: first.id, continuable: false })
+      previews[1]!(text('# 缩短的开头'))
+      expect(runner.reconcile(second.id).progress).toMatchObject({ candidateRunId: first.id, continuable: true })
+      runner.cancel(second.id)
+      const stopped = runner.read(work.id)
+      expect(stopped.activeRun).toMatchObject({ id: first.id, state: 'awaiting_checkpoint' })
+      expect(stopped.unfinished).toMatchObject({ runId: second.id, text: '# 缩短的开头' })
+
+      const resume = { ...step, candidate: { runId: first.id }, continueFrom: second.id, authorRequest: '再短一点' }
+      expect(runner.estimate(resume).step).toEqual(resume)
+      expect(runner.decide(step, first.id, 'adopt').checkpoints).toHaveLength(1)
+      expect(runner.read(work.id, work.focus)).not.toHaveProperty('unfinished')
+      expect(() => runner.estimate({ ...stepOf(runner.read(work.id), work.focus), continueFrom: second.id }))
+        .toThrow(plyError('HUA_PLY_NOT_FOUND'))
+    })
+
+    const independent: MethodDefinition = {
+      ...v2, delivery: { stageId: outlineStage, stepId: beatStep }, stages: [multiStageMethod.stages[0]!],
+    }
+
+    it('删前集后按永久集键找回后集，已删集的运行不能续写', () => {
+      const { runner, work, previews, execute, makeRunner } = setup({ method: independent })
+      execute.mockImplementation(pending)
+      const stop = (episode: number, body: string) => {
+        const step = { ...stepOf(work), episode }
+        const run = runner.run(step, runner.estimate(step).id, reqId())
+        previews.at(-1)!(text(body))
+        runner.cancel(run.id)
+        return run.id
+      }
+      const removed = stop(1, '第一集的信')
+      const kept = stop(2, '第二集的船')
+      runner.update(stepOf(work), { kind: 'deleteEpisode', episode: 1, confirmed: true })
+      const reopened = makeRunner()
+      const moved = reopened.read(work.id, work.focus)
+      expect(moved.episodeKeys).toEqual([2])
+      expect(moved.unfinished).toMatchObject({ runId: kept, text: '第二集的船', continuable: true })
+      expect(() => reopened.estimate({ ...stepOf(moved), continueFrom: removed })).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+      const next = { ...stepOf(moved), continueFrom: kept }
+      const run = reopened.run(next, reopened.estimate(next).id, reqId())
+      expect(execute.mock.lastCall?.[0].intent).toMatchObject({ step: { written: { text: '第二集的船' } } })
+      reopened.cancel(run.id)
+      expect(reopened.read(work.id).unfinished).toMatchObject({ runId: run.id, text: '第二集的船' })
+    })
+
+    it('采用恢复的候选稿后，即使删前集也不再提供未完成的改写', async () => {
+      const { runner, work, previews, execute } = setup({ method: independent })
+      const at = { ...work.focus, episode: 2 }
+      const step = stepOf(work, at)
+      const first = runner.run(step, runner.estimate(step).id, reqId())
+      await vi.waitFor(() => { expect(runner.reconcile(first.id).state).toBe('awaiting_checkpoint') })
+      execute.mockImplementationOnce(pending)
+      const rewrite = { ...step, candidate: { runId: first.id } }
+      const second = runner.run(rewrite, runner.estimate(rewrite).id, reqId())
+      previews[1]!(text('保留中的改写'))
+      runner.cancel(second.id)
+      expect(runner.read(work.id, at).unfinished?.runId).toBe(second.id)
+      const adopted = runner.decide(step, first.id, 'adopt')
+      runner.update(stepOf(adopted), { kind: 'deleteEpisode', episode: 1, confirmed: true })
+      const moved = runner.read(work.id, work.focus)
+      expect(moved.episodeKeys).toEqual([2])
+      expect(moved).not.toHaveProperty('unfinished')
+      expect(() => runner.estimate({ ...stepOf(moved), continueFrom: second.id })).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+    })
+
+    it('删尾集再新增同名的集，不显示或续写删掉的正文', () => {
+      const { runner, work, previews, execute } = setup({ method: independent })
+      execute.mockImplementationOnce(pending)
+      const step = { ...stepOf(work), episode: 2 }
+      const run = runner.run(step, runner.estimate(step).id, reqId())
+      previews[0]!(text('旧稿'))
+      runner.cancel(run.id)
+      const deleted = runner.update(stepOf(work), { kind: 'deleteEpisode', episode: 2, confirmed: true })
+      const added = runner.update(stepOf(deleted), { kind: 'addEpisode', title: work.episodes[1]!.title })
+      const newEpisode = runner.read(work.id, { ...work.focus, episode: 2 })
+      expect(added.episodeKeys).toEqual([1, 3])
+      expect(newEpisode).not.toHaveProperty('unfinished')
+      expect(() => runner.estimate({ ...stepOf(newEpisode), continueFrom: run.id })).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+    })
+
+    it('只能从同一位置停下的运行接着写，开头过不了检查时不提供', () => {
+      const { runner, work, previews, execute } = setup({ method: v2 })
+      const step = stepOf(work)
+      execute.mockImplementation(pending)
+      const start = (written: string) => {
+        const run = runner.run(step, runner.estimate(step).id, reqId())
+        previews.at(-1)!(text(written))
+        runner.cancel(run.id)
+        return run.id
+      }
+      const whole = start('# 第一场\n')
+      expect(() => runner.estimate({ ...step, episode: 2, continueFrom: whole })).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+      const broken = start('@char_lin 出场\n')
+      expect(runner.read(work.id).unfinished).toMatchObject({ text: '@char_lin 出场\n', continuable: false })
+      expect(() => runner.estimate({ ...step, continueFrom: broken })).toThrow(plyError('HUA_PLY_MISSING_INPUT'))
+      start('')
+      expect(runner.read(work.id)).not.toHaveProperty('unfinished')
+    })
+
+    it.each([
+      ['模型中途失败', 'HUA_CHAIN_MODEL_UNAVAILABLE'],
+      ['多次修正仍未通过检查', 'HUA_CHAIN_OUTPUT_INVALID'],
+    ] as const)('%s时保留已写出的正文，不成为候选稿或正式稿', async (_case, code) => {
+      const { runner, work, previews, execute, makeRunner } = setup({ method: v2 })
+      const failure = Promise.withResolvers<ChainCompletion>()
+      execute.mockImplementationOnce(() => failure.promise)
+      const step = stepOf(work)
+      const run = runner.run(step, runner.estimate(step).id, reqId())
+      previews[0]!(text('# 第一场\n林舟靠岸。\n'))
+      previews[0]!({ kind: 'received', runId: newChainRunId(), unit: 0, attempt: 1 })
+      previews[0]!({ kind: 'request', runId: newChainRunId(), unit: 0, attempt: 2 })
+      previews[0]!({ ...text('修正后他把船靠岸。'), attempt: 2 })
+      failure.reject(new ChainError(code))
+      await vi.waitFor(() => { expect(runner.reconcile(run.id).state).toBe('failed') })
+      for (const current of [runner, makeRunner(undefined, true)]) {
+        const view = current.read(work.id)
+        expect(view.unfinished).toEqual({ runId: run.id, state: 'failed', text: '修正后他把船靠岸。', continuable: true })
+        expect(view.activeRun).toBeNull()
+        expect(view).not.toHaveProperty('candidateVersions')
+        expect(view.checkpoints).toEqual(work.checkpoints)
+      }
+    })
+
+    it('异常退出后仍有最近一次合并保存的正文', () => {
+      vi.useFakeTimers()
+      onTestFinished(() => { vi.useRealTimers() })
+      const { runner, work, previews, execute, makeRunner, database } = setup({ method: v2 })
+      execute.mockImplementationOnce(pending)
+      const step = stepOf(work)
+      const run = runner.run(step, runner.estimate(step).id, reqId())
+      const saved = () => database.read(db => db.get('SELECT partial_text FROM script_runs WHERE id=?', [run.id]))?.partial_text
+      previews[0]!(text('第一行\n'))
+      expect(saved()).toBeNull()
+      vi.advanceTimersByTime(5000)
+      expect(saved()).toBe('第一行\n')
+      previews[0]!(text('第二行\n'))
+      vi.advanceTimersByTime(5000)
+      expect(saved()).toBe('第一行\n第二行\n')
+      // 新进程没有内存中的正文，核对出中断后读取已保存的部分。
+      const reopened = makeRunner()
+      reopened.cancel(run.id)
+      expect(reopened.read(work.id).unfinished).toMatchObject({ text: '第一行\n第二行\n', continuable: true })
+    })
   })
 
   it('取消或派发失败恢复原候选，不增加采纳版本', async () => {
@@ -463,7 +664,7 @@ describe('持久单步写作运行与候选决策', () => {
       chain_run_id: started.chainRunId,
       error_code: null,
     })
-    expect(JSON.parse(String(row?.position_json))).toEqual({ stageId: scriptStage, stepId: draftStep, episode: 4 })
+    expect(JSON.parse(String(row?.position_json))).toEqual({ stageId: scriptStage, stepId: draftStep, episode: 4, episodeKey: 4 })
     expect(JSON.parse(String(row?.target_json))).toEqual({ kind: 'create', title: '潮汐 4 初稿' })
     expect(onRun.mock.calls.map(([event]) => event.state)).toEqual(['queued', 'running'])
     expect(JSON.stringify(onRun.mock.calls)).not.toContain('机密提示词内容')

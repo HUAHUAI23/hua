@@ -1,10 +1,14 @@
-/** Asset detail panel: variant management (add/edit/delete/inheritance/copy @var_*), image gallery (thumbnails/upload/primary/remove), media viewer trigger, and canvas image-node jump. */
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type ReactNode, type SubmitEvent } from 'react'
+/** Asset metadata, reference images, looks and canvas uses. */
+import { IconChevronLeftOutlineRegular, IconEllipsisOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { assetNames } from '@hua/story-assets/types'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type SubmitEvent } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { CloseButton } from '@hua/ui-kit/client'
+import { assetUses } from './asset-uses.ts'
+import type { CanvasAssetLinks } from '@hua/ui-layout/client'
+import { CloseButton, ToolbarButton } from '@hua/ui-kit/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { CanvasId, MediaObjectId } from '@hua/ids'
+import { uuidv7, type CanvasId, type MediaObjectId } from '@hua/ids'
 import type {
   AssetDetail,
   AssetImage,
@@ -20,23 +24,19 @@ import {
   useOpenAssetImageNodeMutation,
   useRemoveAssetImageMutation,
   useSaveVariantMutation,
+  useUpsertStoryAssetMutation,
   useStoryAssetDetailQuery,
   useUpdateAssetImageMutation,
-  useUploadAssetImageMutation,
   type StoryAssetsActions,
 } from './queries.ts'
 import {
   ASSET_MEDIA_ROUTE_PREFIX,
   assetMediaThumbUrl,
-  assetTypeLocaleKey,
-  isAllowedAssetImageMime,
-  isAllowedAssetImageSize,
   mapAssetErrorKey,
   orderAssetVariants,
-  previewVariantRefKey,
   resolveVariantImages,
 } from './ref-preview.ts'
-import { MAX_ASSET_IMAGE_UPLOAD_BYTES } from '../types.ts'
+import { AssetImageUpload } from './AssetImageUpload.tsx'
 import css from './assets.module.css'
 
 type Translate = PropsLocale<'huaAssets'>['t']
@@ -47,9 +47,10 @@ export interface AssetDetailPanelProps {
   readonly asset: AssetView
   /** Active canvas ID used when locating or creating an image-generation node, if available. */
   readonly activeCanvasId: CanvasId | null
-  readonly label?: string
-  /** Reserved ref keys in the active scope for accurate `@var_*` previews. */
-  readonly takenRefKeys: ReadonlySet<string>
+  readonly links?: CanvasAssetLinks | undefined
+  readonly assets: readonly AssetView[]
+  readonly closeDrawer: (() => void) | undefined
+  readonly onDeleteAsset: (asset: AssetView) => void
   /** Remote actions injected by the plugin or test harness. */
   readonly actions: StoryAssetsActions
   /** Localized message lookup. */
@@ -186,7 +187,7 @@ function buildViewerItems(
   return images.map(image => ({
     mediaId: image.mediaId,
     kind: 'image',
-    title: image.caption?.trim() || `${detail.name} · ${variantTitle} (@${image.refKey})`,
+    title: image.caption?.trim() || `${detail.name} · ${variantTitle}`,
   }))
 }
 
@@ -199,8 +200,10 @@ function buildViewerItems(
 export function AssetDetailPanel({
   asset,
   activeCanvasId,
-  label,
-  takenRefKeys,
+  assets,
+  links,
+  closeDrawer,
+  onDeleteAsset,
   actions,
   t,
   onEditAsset,
@@ -223,31 +226,28 @@ export function AssetDetailPanel({
   })
   const saveVariantMutation = useSaveVariantMutation(actions)
   const deleteVariantMutation = useDeleteVariantMutation(actions)
-  const uploadMutation = useUploadAssetImageMutation(actions)
   const updateImageMutation = useUpdateAssetImageMutation(actions)
   const removeImageMutation = useRemoveAssetImageMutation(actions)
   const openNodeMutation = useOpenAssetImageNodeMutation(actions)
 
   const [selectedVariantId, setSelectedVariantId] = useState<VariantId>(asset.defaultVariantId)
   const [variantForm, setVariantForm] = useState<VariantFormMode | null>(null)
-  const [stateKeyInput, setStateKeyInput] = useState('')
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [editing, setEditing] = useState<'name' | 'description'>()
+  const saveAsset = useUpsertStoryAssetMutation(actions)
   const [titleInput, setTitleInput] = useState('')
   const [parentVariantId, setParentVariantId] = useState<VariantId | ''>(asset.defaultVariantId)
   const [copyFeedback, setCopyFeedback] = useState<CopyFeedback | null>(null)
-  const [uploadValidationError, setUploadValidationError] = useState<string | null>(null)
   const [failedThumbIds, setFailedThumbIds] = useState<ReadonlySet<AssetImageId>>(() => new Set())
   const [canvasNotice, setCanvasNotice] = useState<CanvasJumpNotice | null>(null)
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const stateKeyFieldId = useId()
   const titleFieldId = useId()
   const parentFieldId = useId()
 
   useEffect(() => {
     setSelectedVariantId(asset.defaultVariantId)
     setVariantForm(null)
-    setUploadValidationError(null)
     setFailedThumbIds(new Set())
     setCanvasNotice(null)
   }, [asset.id, asset.defaultVariantId])
@@ -257,6 +257,11 @@ export function AssetDetailPanel({
   }, [])
 
   const detail = detailQuery.data
+  const uses = assetUses(links, detail)
+  const { labels } = useMemo(() => assetNames(assets.map(item => item.id === detail?.id ? detail : item)), [assets, detail])
+  const displayRef = labels.get(asset.refKey) ?? asset.name
+  const lookTitle = useCallback((variant: AssetVariant) =>
+    variant.stateKey === 'base' ? t('variantDefaultBadge') : variant.title, [t])
 
   const orderedVariants = useMemo(
     () => (detail ? orderAssetVariants(detail.variants, detail.defaultVariantId) : []),
@@ -303,9 +308,9 @@ export function AssetDetailPanel({
 
   const ownViewerItems = useMemo<readonly MediaViewerItem[]>(
     () => (detail && activeVariant && imageResolution
-      ? buildViewerItems(detail, activeVariant.title, imageResolution.own)
+      ? buildViewerItems(detail, lookTitle(activeVariant), imageResolution.own)
       : []),
-    [activeVariant, detail, imageResolution],
+    [activeVariant, detail, imageResolution, lookTitle],
   )
 
   const inheritedViewerItems = useMemo<readonly MediaViewerItem[]>(
@@ -313,10 +318,10 @@ export function AssetDetailPanel({
       ? imageResolution.inherited.map(({ image, fromVariant }) => ({
           mediaId: image.mediaId,
           kind: 'image' as const,
-          title: image.caption?.trim() || `${detail.name} · ${fromVariant.title} (@${image.refKey})`,
+          title: image.caption?.trim() || `${detail.name} · ${lookTitle(fromVariant)}`,
         }))
       : []),
-    [detail, imageResolution],
+    [detail, imageResolution, lookTitle],
   )
 
   const handleCopyRef = useCallback(async (bareRefKey: string): Promise<void> => {
@@ -329,7 +334,6 @@ export function AssetDetailPanel({
   const openCreateVariant = useCallback((): void => {
     saveVariantMutation.reset()
     setVariantForm({ kind: 'create' })
-    setStateKeyInput('')
     setTitleInput('')
     setParentVariantId(activeVariant?.id ?? asset.defaultVariantId)
   }, [activeVariant?.id, asset.defaultVariantId, saveVariantMutation])
@@ -337,7 +341,6 @@ export function AssetDetailPanel({
   const openEditVariant = useCallback((variant: AssetVariant): void => {
     saveVariantMutation.reset()
     setVariantForm({ kind: 'edit', variant })
-    setStateKeyInput(variant.stateKey)
     setTitleInput(variant.title)
     setParentVariantId(variant.inheritsFromVariantId ?? '')
   }, [saveVariantMutation])
@@ -346,24 +349,11 @@ export function AssetDetailPanel({
     setVariantForm(null)
   }, [])
 
-  const normalizedStateKey = stateKeyInput.normalize('NFKC').trim()
-  const isBaseReserved = variantForm?.kind === 'create' && normalizedStateKey === 'base'
-  const isDuplicateStateKey = useMemo(() => {
-    if (variantForm?.kind !== 'create' || !normalizedStateKey || !detail) return false
-    return detail.variants.some(item => item.stateKey === normalizedStateKey)
-  }, [detail, normalizedStateKey, variantForm?.kind])
-
-  const variantRefPreview = useMemo(() => {
-    if (!detail || variantForm?.kind !== 'create') return null
-    if (isBaseReserved || isDuplicateStateKey) return null
-    return previewVariantRefKey(detail.refKey, stateKeyInput, takenRefKeys)
-  }, [detail, isBaseReserved, isDuplicateStateKey, stateKeyInput, takenRefKeys, variantForm?.kind])
-
-  const canSubmitVariant = variantForm !== null
-    && normalizedStateKey.length > 0
-    && titleInput.trim().length > 0
-    && !isBaseReserved
-    && !isDuplicateStateKey
+  const normalizedTitle = titleInput.normalize('NFKC').trim()
+  const duplicateTitle = orderedVariants.some(item =>
+    (variantForm?.kind !== 'edit' || item.id !== variantForm.variant.id)
+    && item.title.normalize('NFKC').trim().toLowerCase() === normalizedTitle.toLowerCase())
+  const canSubmitVariant = variantForm !== null && normalizedTitle.length > 0 && !duplicateTitle
     && !saveVariantMutation.isPending
 
   const handleVariantSubmit = useCallback((event: SubmitEvent<HTMLFormElement>): void => {
@@ -371,13 +361,13 @@ export function AssetDetailPanel({
     if (!detail || !variantForm || !canSubmitVariant) return
     const variantInput: VariantInput = variantForm.kind === 'create'
       ? {
-          stateKey: normalizedStateKey,
-          title: titleInput.trim(),
+          stateKey: uuidv7(),
+          title: normalizedTitle,
           ...(parentVariantId ? { inheritsFromVariantId: parentVariantId } : {}),
         }
       : {
           stateKey: variantForm.variant.stateKey,
-          title: titleInput.trim(),
+          title: normalizedTitle,
         }
     saveVariantMutation.mutate({
       assetId: detail.id,
@@ -389,7 +379,7 @@ export function AssetDetailPanel({
         setVariantForm(null)
       },
     })
-  }, [canSubmitVariant, detail, normalizedStateKey, parentVariantId, saveVariantMutation, titleInput, variantForm])
+  }, [canSubmitVariant, detail, normalizedTitle, parentVariantId, saveVariantMutation, variantForm])
 
   const handleDeleteVariant = useCallback((variant: AssetVariant): void => {
     if (!detail) return
@@ -406,40 +396,6 @@ export function AssetDetailPanel({
       },
     })
   }, [deleteVariantMutation, detail, selectedVariantId])
-
-  const handleFileChange = useCallback((event: ChangeEvent<HTMLInputElement>): void => {
-    const file = event.currentTarget.files?.[0]
-    event.currentTarget.value = ''
-    if (!file || !detail || !activeVariant) return
-    setUploadValidationError(null)
-    uploadMutation.reset()
-
-    if (!isAllowedAssetImageMime(file.type)) {
-      setUploadValidationError(t('galleryInvalidFile'))
-      return
-    }
-    if (file.size > MAX_ASSET_IMAGE_UPLOAD_BYTES) {
-      setUploadValidationError(t('galleryFileTooLarge'))
-      return
-    }
-    if (!isAllowedAssetImageSize(file.size)) {
-      setUploadValidationError(t('galleryInvalidFile'))
-      return
-    }
-    if (!actions.uploadImage) {
-      setUploadValidationError(t('galleryUploadUnavailable'))
-      return
-    }
-    uploadMutation.mutate({
-      scope: detail.scope,
-      assetId: detail.id,
-      request: {
-        variantId: activeVariant.id,
-        file,
-        mimeType: file.type,
-      },
-    })
-  }, [actions.uploadImage, activeVariant, detail, t, uploadMutation])
 
   const handleSetPrimary = useCallback((image: AssetImage): void => {
     if (!detail) return
@@ -512,7 +468,7 @@ export function AssetDetailPanel({
         role="listitem"
       >
         <button
-          aria-label={image.caption?.trim() || `${t('galleryOpenViewer')} (@${image.refKey})`}
+          aria-label={image.caption?.trim() || `${t('galleryOpenViewer')} ${index + 1}`}
           className={css.galleryThumbButton}
           onClick={() => {
             handleOpenViewer(ownViewerItems, index)
@@ -521,7 +477,7 @@ export function AssetDetailPanel({
         >
           {!thumbFailed ? (
             <img
-              alt={image.caption?.trim() || `${detail.name} ${activeVariant.title}`}
+              alt={image.caption?.trim() || `${detail.name} ${lookTitle(activeVariant)}`}
               className={css.galleryThumbImage}
               loading="lazy"
               onError={() => { markThumbFailed(image.id) }}
@@ -535,12 +491,7 @@ export function AssetDetailPanel({
           ) : null}
         </button>
 
-        <div className={css.galleryCardMeta}>
-          <code className={css.refBadge}>@{image.refKey}</code>
-          {image.caption ? (
-            <p className={css.galleryCaption} title={image.caption}>{image.caption}</p>
-          ) : null}
-        </div>
+        {image.caption && <p className={css.galleryCaption} title={image.caption}>{image.caption}</p>}
 
         <div className={css.galleryCardActions}>
           {!image.isPrimary ? (
@@ -575,6 +526,7 @@ export function AssetDetailPanel({
     handleRemoveImage,
     handleSetPrimary,
     markThumbFailed,
+    lookTitle,
     ownViewerItems,
     removeImageMutation.isPending,
     t,
@@ -594,7 +546,7 @@ export function AssetDetailPanel({
           role="listitem"
         >
           <button
-            aria-label={image.caption?.trim() || `${t('galleryOpenViewer')} (@${image.refKey})`}
+            aria-label={image.caption?.trim() || `${t('galleryOpenViewer')} ${index + 1}`}
             className={css.galleryThumbButton}
             onClick={() => {
               handleOpenViewer(inheritedViewerItems, index)
@@ -603,7 +555,7 @@ export function AssetDetailPanel({
           >
             {!thumbFailed ? (
               <img
-                alt={image.caption?.trim() || `${detail.name} ${fromVariant.title}`}
+                alt={image.caption?.trim() || `${detail.name} ${lookTitle(fromVariant)}`}
                 className={css.galleryThumbImage}
                 loading="lazy"
                 onError={() => { markThumbFailed(image.id) }}
@@ -613,20 +565,61 @@ export function AssetDetailPanel({
               <span className={css.galleryThumbFallback}>{t('galleryThumbError')}</span>
             )}
             <span className={css.inheritedPill}>
-              {t('galleryInheritedBadge', { title: fromVariant.title })}
+              {t('galleryInheritedBadge', { title: lookTitle(fromVariant) })}
             </span>
           </button>
-          <div className={css.galleryCardMeta}>
-            <code className={css.refBadge}>@{image.refKey}</code>
-          </div>
         </div>
       )
     },
-    [detail, failedThumbIds, handleOpenViewer, inheritedViewerItems, markThumbFailed, t],
+    [detail, failedThumbIds, handleOpenViewer, inheritedViewerItems, markThumbFailed, lookTitle, t],
   )
 
   const displayAsset = detail ?? asset
-  const displayRef = label ?? displayAsset.name
+  const producer = detail && activeVariant && links?.imageProducer(activeVariant.id, detail.images)
+  const closeMenu = useCallback(() => { setMenuOpen(false) }, [])
+  const toggleMenu = useCallback(() => { setMenuOpen(open => !open) }, [])
+  const selectAction = useCallback((id: string) => {
+    setMenuOpen(false)
+    if (id === 'edit') onEditAsset(displayAsset)
+    if (id === 'copy') void handleCopyRef(displayRef)
+    if (id === 'delete') onDeleteAsset(displayAsset)
+  }, [displayAsset, displayRef, handleCopyRef, onDeleteAsset, onEditAsset])
+
+  function editField(field: 'name' | 'description') {
+    saveAsset.reset()
+    setEditing(field)
+  }
+  function fieldEditor(field: 'name' | 'description') {
+    const input = {
+      name: field, defaultValue: displayAsset[field] ?? '', autoFocus: true,
+      'aria-label': t(field === 'name' ? 'fieldName' : 'fieldDescription'),
+      className: css.textInput, disabled: saveAsset.isPending,
+    }
+    return <form className={css.field} onKeyDown={event => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        if (!saveAsset.isPending) setEditing(undefined)
+      }
+    }} onSubmit={event => {
+      event.preventDefault()
+      const raw = new FormData(event.currentTarget).get(field)
+      if (typeof raw !== 'string') return
+      const value = raw.trim()
+      if (saveAsset.isPending || (field === 'name' && !value)) return
+      saveAsset.mutate({ scope: displayAsset.scope, input: {
+        id: asset.id, type: asset.type, name: field === 'name' ? value : displayAsset.name,
+        ...(field === 'description' && { description: value || null }),
+      } }, { onSuccess: () => { setEditing(undefined) } })
+    }}>
+      {field === 'name' ? <input {...input} required pattern=".*\S.*" /> : <textarea {...input} rows={3} />}
+      {saveAsset.error && <span role="alert" className={css.errorText}>{t(mapAssetErrorKey(saveAsset.error))}</span>}
+      <div className={css.dialogFooter}>
+        <button className={css.secondaryButton} type="button" disabled={saveAsset.isPending}
+          onClick={() => { setEditing(undefined) }}>{t('cancel')}</button>
+        <button className={css.primaryButton} type="submit" disabled={saveAsset.isPending}>{t('save')}</button>
+      </div>
+    </form>
+  }
 
   return (
     <aside
@@ -636,75 +629,28 @@ export function AssetDetailPanel({
     >
       <div className={css.detailHeader}>
         <div className={css.detailHeaderTop}>
-          <div className={css.badgeRow}>
-            <span className={css.typeBadge}>{t(assetTypeLocaleKey(displayAsset.type))}</span>
-            {displayAsset.origin.author === 'agent' ? (
-              <span className={css.originBadge}>{t('originAgent')}</span>
-            ) : null}
-          </div>
-          <div className={css.detailHeaderButtons}>
-            <button
-              className={css.cardActionButton}
-              onClick={() => { onEditAsset(displayAsset) }}
-              type="button"
-            >
-              {t('edit')}
-            </button>
-            <CloseButton label={t('closeDetail')} onClick={onClose} />
-          </div>
+          {closeDrawer && <ToolbarButton className={css.detailIcon} label={t('drawerBack')} onClick={onClose}>
+            <IconChevronLeftOutlineRegular size={16} />
+          </ToolbarButton>}
+          {editing === 'name' ? fieldEditor('name') :
+            <h2 className={css.detailHeading}>
+              <button type="button" className={css.detailName} title={displayAsset.name} disabled={!!editing}
+                onClick={() => { editField('name') }}>{displayAsset.name}</button>
+            </h2>}
+          <Menu portal autoFocus open={menuOpen} onClose={closeMenu}
+            anchor={<ToolbarButton className={css.detailIcon} label={t('more')} aria-haspopup="menu" aria-expanded={menuOpen}
+              onClick={toggleMenu}><IconEllipsisOutlineRegular size={16} /></ToolbarButton>}
+            items={[
+              { id: 'edit', label: t('edit'), disabled: !!editing },
+              { id: 'copy', label: t('copyRef') },
+              { id: 'delete', label: t('delete'), disabled: !!editing },
+            ]}
+            onSelect={selectAction} />
+          <CloseButton label={t(closeDrawer ? 'drawerClose' : 'closeDetail')} onClick={closeDrawer ?? onClose} />
         </div>
-
-        <h2 className={css.detailName}>{displayAsset.name}</h2>
-
-        <div className={css.detailRefRow}>
-          <code className={css.refBadge}>@{displayRef}</code>
-          <button
-            className={css.copyButton}
-            onClick={() => { void handleCopyRef(displayRef) }}
-            type="button"
-          >
-            {copyFeedback?.key === displayRef
-              ? t(copyFeedback.status === 'copied' ? 'copiedRef' : 'copyFailed')
-              : t('copyRef')}
-          </button>
-        </div>
-
-        {displayAsset.description ? (
-          <p className={css.detailDescription}>{displayAsset.description}</p>
-        ) : (
-          <p className={css.cardDescriptionEmpty}>{t('noDescription')}</p>
-        )}
-
-        <div className={css.canvasActionBar}>
-          <button
-            className={css.primaryButton}
-            data-testid="hua-asset-generate-canvas-btn"
-            disabled={!detail || !actions.openImageNode || openNodeMutation.isPending}
-            onClick={handleGenerateOrLocateOnCanvas}
-            type="button"
-          >
-            {openNodeMutation.isPending ? t('generatingOnCanvas') : t('generateOnCanvas')}
-          </button>
-          {canvasNotice ? (
-            <p
-              className={canvasNotice.status === 'error' || canvasNotice.status === 'no-canvas'
-                ? css.errorText
-                : css.noticeText}
-              data-testid="hua-asset-canvas-notice"
-              role={canvasNotice.status === 'error' || canvasNotice.status === 'no-canvas' ? 'alert' : 'status'}
-            >
-              {t(
-                canvasNotice.status === 'created'
-                  ? 'openImageNodeCreated'
-                  : canvasNotice.status === 'located'
-                    ? 'openImageNodeLocated'
-                    : canvasNotice.status === 'no-canvas'
-                      ? 'openImageNodeNoCanvas'
-                      : 'openImageNodeError',
-              )}
-            </p>
-          ) : null}
-        </div>
+        {copyFeedback?.key === displayRef && <span role="status" className={css.fieldHint}>
+          {t(copyFeedback.status === 'copied' ? 'copiedRef' : 'copyFailed')}
+        </span>}
       </div>
 
       <div className={css.detailBody}>
@@ -725,38 +671,88 @@ export function AssetDetailPanel({
           </div>
         ) : (
           <>
-            {detail.videos.length > 0 && <section className={css.detailSection} data-testid="asset-videos">
-              <h3 className={css.sectionTitle}>{t('videosTitle')}</h3>
-              {detail.videos.map(clip => {
-                const src = ASSET_MEDIA_ROUTE_PREFIX + '/' + clip.mediaId
-                return <div key={clip.mediaId} className={css.recording}>
-                  <video controls preload="metadata" src={src} poster={src + '?v=' + clip.poster} />
-                  <div className={css.variantItemActions}>
-                    <span className={css.typeBadge}>{clip.mime.slice(6).toUpperCase()}</span>
-                    <span>{t('clipDuration', { seconds: (clip.durationMs / 1000).toFixed(2) })}</span>
-                    <button type="button" className={css.secondaryButton} disabled={videoMutation.isPending}
-                      onClick={() => { videoMutation.mutate(clip.mediaId) }}>{t('removeVideo')}</button>
+            {/* Image gallery section */}
+            {activeVariant && imageResolution ? (
+              <section className={css.detailSection} data-testid="hua-asset-gallery-section">
+                <div className={css.sectionHeader}>
+                  <div className={css.sectionTitleGroup}>
+                    <h3 className={css.sectionTitle}>{t('galleryTitle')}</h3>
+                    <span className={css.fieldHint}>{t('galleryUploadHint')}</span>
                   </div>
+                  <AssetImageUpload key={detail.id} actions={actions} detail={detail} variantId={activeVariant.id} t={t} />
                 </div>
-              })}
-              {videoMutation.isError && <p role="alert" className={css.errorText}>{t('videoError')}</p>}
-            </section>}
-            {detail.voices.length > 0 && <section className={css.detailSection} data-testid="asset-voices">
-              <h3 className={css.sectionTitle}>{t('voicesTitle')}</h3>
-              {detail.voices.map((mediaId, index) => (
-                <div key={mediaId} className={css.recording}>
-                  <audio controls preload="none" src={ASSET_MEDIA_ROUTE_PREFIX + '/' + mediaId} />
-                  <div className={css.variantItemActions}>
-                    {index === 0 ? <span className={css.typeBadge}>{t('primaryVoice')}</span> :
-                      <button type="button" className={css.secondaryButton} disabled={voiceMutation.isPending}
-                        onClick={() => { voiceMutation.mutate({ mediaId, action: 'primary' }) }}>{t('makePrimaryVoice')}</button>}
-                    <button type="button" className={css.secondaryButton} disabled={voiceMutation.isPending}
-                      onClick={() => { voiceMutation.mutate({ mediaId, action: 'remove' }) }}>{t('removeVoice')}</button>
+
+                {removeImageMutation.error ? (
+                  <p className={css.errorText} role="alert">
+                    {t(mapAssetErrorKey(removeImageMutation.error))}
+                  </p>
+                ) : null}
+
+                {imageResolution.own.length > 0 ? (
+                  <VirtualizedGalleryGrid
+                    estimatedRowHeight={OWN_GALLERY_ROW_HEIGHT}
+                    items={imageResolution.own}
+                    key={`own-${activeVariant.id}`}
+                    renderItem={renderOwnGalleryItem}
+                    testId="hua-asset-gallery-grid"
+                  />
+                ) : (
+                  <p className={css.fieldHint} data-testid="hua-asset-gallery-empty">
+                    {imageResolution.inherited.length > 0
+                      ? t('galleryInheritedEmptyHint')
+                      : t('galleryEmpty')}
+                  </p>
+                )}
+
+                {imageResolution.inherited.length > 0 ? (
+                  <div className={css.inheritedGallery} data-testid="hua-asset-gallery-inherited">
+                    <h4 className={css.inheritedTitle}>{t('galleryInheritedTitle')}</h4>
+                    <VirtualizedGalleryGrid
+                      estimatedRowHeight={INHERITED_GALLERY_ROW_HEIGHT}
+                      items={imageResolution.inherited}
+                      key={`inherited-${activeVariant.id}`}
+                      renderItem={renderInheritedGalleryItem}
+                    />
                   </div>
-                </div>
-              ))}
-              {voiceMutation.isError && <p role="alert" className={css.errorText}>{t('voiceError')}</p>}
-            </section>}
+                ) : null}
+              </section>
+            ) : null}
+            <div className={css.canvasActionBar}>
+              <button
+                className={css.primaryButton}
+                data-testid="hua-asset-generate-canvas-btn"
+                disabled={!actions.openImageNode || openNodeMutation.isPending}
+                onClick={handleGenerateOrLocateOnCanvas}
+                type="button"
+              >
+                {openNodeMutation.isPending ? t('generatingOnCanvas') : t(producer ? 'viewImageNode' : 'generateReference')}
+              </button>
+              {canvasNotice ? (
+                <p
+                  className={canvasNotice.status === 'error' || canvasNotice.status === 'no-canvas'
+                    ? css.errorText
+                    : css.noticeText}
+                  data-testid="hua-asset-canvas-notice"
+                  role={canvasNotice.status === 'error' || canvasNotice.status === 'no-canvas' ? 'alert' : 'status'}
+                >
+                  {t(
+                    canvasNotice.status === 'created'
+                      ? 'openImageNodeCreated'
+                      : canvasNotice.status === 'located'
+                        ? 'openImageNodeLocated'
+                        : canvasNotice.status === 'no-canvas'
+                          ? 'openImageNodeNoCanvas'
+                          : 'openImageNodeError',
+                  )}
+                </p>
+              ) : null}
+            </div>
+            <section className={css.detailSection}>
+              <h3 className={css.sectionTitle}>{t('fieldDescription')}</h3>
+              {editing === 'description' ? fieldEditor('description') :
+                <button type="button" className={css.detailDescription} disabled={!!editing}
+                  onClick={() => { editField('description') }}>{displayAsset.description || t('noDescription')}</button>}
+            </section>
             {/* Variants section */}
             <section className={css.detailSection} data-testid="hua-asset-variants-section">
               <div className={css.sectionHeader}>
@@ -778,44 +774,6 @@ export function AssetDetailPanel({
                   onSubmit={handleVariantSubmit}
                 >
                   <div className={css.field}>
-                    <label className={css.fieldLabel} htmlFor={stateKeyFieldId}>
-                      {t('variantStateKey')}
-                    </label>
-                    <input
-                      className={css.textInput}
-                      disabled={variantForm.kind === 'edit' || saveVariantMutation.isPending}
-                      id={stateKeyFieldId}
-                      onChange={event => { setStateKeyInput(event.currentTarget.value) }}
-                      placeholder={t('variantStateKeyPlaceholder')}
-                      required
-                      type="text"
-                      value={stateKeyInput}
-                    />
-                    {variantForm.kind === 'edit' ? (
-                      <p className={css.fieldHint}>{t('variantStateKeyLocked')}</p>
-                    ) : isBaseReserved ? (
-                      <p className={css.errorText} role="alert">{t('variantStateKeyBaseReserved')}</p>
-                    ) : isDuplicateStateKey ? (
-                      <p className={css.errorText} role="alert">
-                        {t('variantDuplicateStateKey', { stateKey: normalizedStateKey })}
-                      </p>
-                    ) : null}
-                  </div>
-
-                  {variantForm.kind === 'create' ? (
-                    <div className={css.field}>
-                      <span className={css.fieldLabel}>{t('variantRefPreview')}</span>
-                      <div className={css.refPreviewBox} data-testid="hua-variant-ref-preview">
-                        {variantRefPreview ? (
-                          <code className={css.refPreviewValue}>@{variantRefPreview}</code>
-                        ) : (
-                          <span className={css.refPreviewPlaceholder}>{t('variantRefPlaceholder')}</span>
-                        )}
-                      </div>
-                    </div>
-                  ) : null}
-
-                  <div className={css.field}>
                     <label className={css.fieldLabel} htmlFor={titleFieldId}>
                       {t('variantTitle')}
                     </label>
@@ -829,6 +787,7 @@ export function AssetDetailPanel({
                       type="text"
                       value={titleInput}
                     />
+                    {duplicateTitle && <p className={css.errorText} role="alert">{t('variantCreateConflict')}</p>}
                   </div>
 
                   <div className={css.field}>
@@ -848,7 +807,7 @@ export function AssetDetailPanel({
                       <option value="">{t('variantInheritsNone')}</option>
                       {orderedVariants.map(candidate => (
                         <option key={candidate.id} value={candidate.id}>
-                          {candidate.title} (@{candidate.refKey})
+                          {lookTitle(candidate)}
                         </option>
                       ))}
                     </select>
@@ -898,6 +857,7 @@ export function AssetDetailPanel({
               <ul className={css.variantList} data-testid="hua-variant-list">
                 {orderedVariants.map(variant => {
                   const isDefault = variant.id === detail.defaultVariantId || variant.stateKey === 'base'
+                  const ref = isDefault ? displayRef : labels.get(variant.refKey) ?? `${displayRef} · ${variant.title}`
                   const isSelected = activeVariant?.id === variant.id
                   const parentVariant = variant.inheritsFromVariantId
                     ? variantById.get(variant.inheritsFromVariantId)
@@ -915,39 +875,31 @@ export function AssetDetailPanel({
                       <button
                         aria-pressed={isSelected}
                         className={css.variantSelectButton}
-                        onClick={() => { setSelectedVariantId(variant.id) }}
+                        onClick={() => { setSelectedVariantId(variant.id); setCanvasNotice(null) }}
                         type="button"
                       >
                         <div className={css.variantItemHeader}>
-                          <span className={css.variantItemTitle}>{variant.title}</span>
-                          {isDefault ? (
-                            <span className={css.typeBadge}>{t('variantDefaultBadge')}</span>
-                          ) : (
-                            <span className={css.originBadge}>{variant.stateKey}</span>
-                          )}
+                          <span className={css.variantItemTitle}>{lookTitle(variant)}</span>
                           <span className={css.variantCountBadge}>
                             {t('variantImageCount', { count })}
                           </span>
                         </div>
                         {parentVariant ? (
                           <span className={css.variantInheritsText}>
-                            {t('variantInheritsLabel', { title: parentVariant.title })}
+                            {t('variantInheritsLabel', { title: lookTitle(parentVariant) })}
                           </span>
                         ) : null}
                       </button>
 
-                      <div className={css.variantItemActions}>
-                        <code className={css.refBadge} title={`@${variant.refKey}`}>
-                          @{variant.refKey}
-                        </code>
+                      <div className={css.lookActions}>
                         <button
-                          aria-label={t('variantCopyRef', { refKey: variant.refKey })}
+                          aria-label={t('variantCopyRef', { refKey: ref })}
                           className={css.copyButton}
                           data-testid={`hua-variant-copy-${variant.stateKey}`}
-                          onClick={() => { void handleCopyRef(variant.refKey) }}
+                          onClick={() => { void handleCopyRef(ref) }}
                           type="button"
                         >
-                          {copyFeedback?.key === variant.refKey
+                          {copyFeedback?.key === ref
                             ? t(copyFeedback.status === 'copied' ? 'copiedRef' : 'copyFailed')
                             : t('copyRef')}
                         </button>
@@ -987,7 +939,7 @@ export function AssetDetailPanel({
                       <span className={css.inheritanceStep} key={step.id}>
                         {index > 0 ? <span aria-hidden="true" className={css.inheritanceArrow}>→</span> : null}
                         <span className={css.inheritancePill}>
-                          {step.title} (<code>@{step.refKey}</code>)
+                          {lookTitle(step)}
                         </span>
                       </span>
                     ))}
@@ -996,80 +948,46 @@ export function AssetDetailPanel({
               ) : null}
             </section>
 
-            {/* Image gallery section */}
-            {activeVariant && imageResolution ? (
-              <section className={css.detailSection} data-testid="hua-asset-gallery-section">
-                <div className={css.sectionHeader}>
-                  <div className={css.sectionTitleGroup}>
-                    <h3 className={css.sectionTitle}>{t('galleryTitle')}</h3>
-                    <span className={css.fieldHint}>{t('galleryUploadHint')}</span>
-                  </div>
-                  <div className={css.uploadControls}>
-                    <input
-                      accept="image/png,image/jpeg,image/webp,image/gif"
-                      className={css.hiddenFileInput}
-                      data-testid="hua-gallery-file-input"
-                      onChange={handleFileChange}
-                      ref={fileInputRef}
-                      type="file"
-                    />
-                    <button
-                      className={css.secondaryButton}
-                      data-testid="hua-gallery-upload-btn"
-                      disabled={uploadMutation.isPending || !actions.uploadImage}
-                      onClick={() => { fileInputRef.current?.click() }}
-                      type="button"
-                    >
-                      {uploadMutation.isPending ? t('galleryUploading') : t('galleryUpload')}
-                    </button>
+            {links && <section className={css.detailSection} data-testid="hua-asset-uses">
+              <h3 className={css.sectionTitle}>{t('usedByShots')}</h3>
+              {uses.length === 0 && <p className={css.fieldHint}>{t('unused')}</p>}
+              {uses.map((node, index) => <button key={node.id} type="button" className={css.shot}
+                onClick={() => { actions.navigateCanvas?.({ canvasId: links.canvasId, nodeId: node.id }) }}>
+                {index + 1}. {node.title}
+              </button>)}
+            </section>}
+            {detail.videos.length > 0 && <section className={css.detailSection} data-testid="asset-videos">
+              <h3 className={css.sectionTitle}>{t('videosTitle')}</h3>
+              {detail.videos.map(clip => {
+                const src = ASSET_MEDIA_ROUTE_PREFIX + '/' + clip.mediaId
+                return <div key={clip.mediaId} className={css.recording}>
+                  <video controls preload="metadata" src={src} poster={src + '?v=' + clip.poster} />
+                  <div className={css.variantItemActions}>
+                    <span className={css.typeBadge}>{clip.mime.slice(6).toUpperCase()}</span>
+                    <span>{t('clipDuration', { seconds: (clip.durationMs / 1000).toFixed(2) })}</span>
+                    <button type="button" className={css.secondaryButton} disabled={videoMutation.isPending}
+                      onClick={() => { videoMutation.mutate(clip.mediaId) }}>{t('removeVideo')}</button>
                   </div>
                 </div>
-
-                {uploadValidationError ? (
-                  <p className={css.errorText} data-testid="hua-gallery-upload-error" role="alert">
-                    {uploadValidationError}
-                  </p>
-                ) : uploadMutation.error ? (
-                  <p className={css.errorText} data-testid="hua-gallery-upload-error" role="alert">
-                    {t(mapAssetErrorKey(uploadMutation.error))}
-                  </p>
-                ) : null}
-
-                {removeImageMutation.error ? (
-                  <p className={css.errorText} role="alert">
-                    {t(mapAssetErrorKey(removeImageMutation.error))}
-                  </p>
-                ) : null}
-
-                {imageResolution.own.length > 0 ? (
-                  <VirtualizedGalleryGrid
-                    estimatedRowHeight={OWN_GALLERY_ROW_HEIGHT}
-                    items={imageResolution.own}
-                    key={`own-${activeVariant.id}`}
-                    renderItem={renderOwnGalleryItem}
-                    testId="hua-asset-gallery-grid"
-                  />
-                ) : (
-                  <p className={css.fieldHint} data-testid="hua-asset-gallery-empty">
-                    {imageResolution.inherited.length > 0
-                      ? t('galleryInheritedEmptyHint')
-                      : t('galleryEmpty')}
-                  </p>
-                )}
-
-                {imageResolution.inherited.length > 0 ? (
-                  <div className={css.inheritedGallery} data-testid="hua-asset-gallery-inherited">
-                    <h4 className={css.inheritedTitle}>{t('galleryInheritedTitle')}</h4>
-                    <VirtualizedGalleryGrid
-                      estimatedRowHeight={INHERITED_GALLERY_ROW_HEIGHT}
-                      items={imageResolution.inherited}
-                      key={`inherited-${activeVariant.id}`}
-                      renderItem={renderInheritedGalleryItem}
-                    />
+              })}
+              {videoMutation.isError && <p role="alert" className={css.errorText}>{t('videoError')}</p>}
+            </section>}
+            {detail.voices.length > 0 && <section className={css.detailSection} data-testid="asset-voices">
+              <h3 className={css.sectionTitle}>{t('voicesTitle')}</h3>
+              {detail.voices.map((mediaId, index) => (
+                <div key={mediaId} className={css.recording}>
+                  <audio controls preload="none" src={ASSET_MEDIA_ROUTE_PREFIX + '/' + mediaId} />
+                  <div className={css.variantItemActions}>
+                    {index === 0 ? <span className={css.typeBadge}>{t('primaryVoice')}</span> :
+                      <button type="button" className={css.secondaryButton} disabled={voiceMutation.isPending}
+                        onClick={() => { voiceMutation.mutate({ mediaId, action: 'primary' }) }}>{t('makePrimaryVoice')}</button>}
+                    <button type="button" className={css.secondaryButton} disabled={voiceMutation.isPending}
+                      onClick={() => { voiceMutation.mutate({ mediaId, action: 'remove' }) }}>{t('removeVoice')}</button>
                   </div>
-                ) : null}
-              </section>
-            ) : null}
+                </div>
+              ))}
+              {voiceMutation.isError && <p role="alert" className={css.errorText}>{t('voiceError')}</p>}
+            </section>}
           </>
         )}
       </div>

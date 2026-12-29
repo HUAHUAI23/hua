@@ -1,23 +1,20 @@
 /** 底部工具条上方的提示：写作或保存没有成功的原因和处理方式。不放在会话或稿件面板中，放大、收起或窄窗时都能看到。移植 mina StageRunNotices 的位置。 */
 import { Button } from '@hua/ui-kit/client'
-import { formatMessage, type PlaybooksLocaleKey, type TranslateFn } from './locales.ts'
+import { formatMessage, STOPPED, type TranslateFn } from './locales.ts'
 import { useHandler } from './useHandler.ts'
 import type { ManuscriptState } from './useManuscript.ts'
-import type { StoppedRun, Writing } from './useWriting.ts'
+import type { Writing } from './useWriting.ts'
 import styles from './workspace.module.css'
 
-const STOPPED = {
-  failed: 'stoppedFailed', interrupted: 'stoppedInterrupted', cancelled: 'stoppedCancelled',
-} as const satisfies Record<StoppedRun['state'], PlaybooksLocaleKey>
-
 /**
- * @param props - 焦点步骤的写作与稿件状态。locked 时不能处理稿件冲突。
+ * @param props - 焦点步骤的写作与稿件状态。locked 时不能处理稿件冲突，explained 表示进度卡已说明停下的原因。
  * @returns 需要作者知道或处理的情况，没有时不占位置。
  */
-export function StageRunNotices({ writing, manuscript, locked, onOpenPrice, t }: {
+export function StageRunNotices({ writing, manuscript, locked, explained, onOpenPrice, t }: {
   readonly writing: Writing
   readonly manuscript: ManuscriptState
   readonly locked: boolean
+  readonly explained: boolean
   readonly onOpenPrice: (model: string) => void
   readonly t: TranslateFn
 }) {
@@ -27,7 +24,7 @@ export function StageRunNotices({ writing, manuscript, locked, onOpenPrice, t }:
   const keepMine = useHandler(() => { void manuscript.save(true) })
   return (
     <>
-      {stopped ? <p className={styles.notice} role="status" title={stopped.code}>{t(STOPPED[stopped.state])}</p> : null}
+      {stopped && !explained ? <p className={styles.notice} role="status" title={stopped.code}>{t(STOPPED[stopped.state])}</p> : null}
       {writing.disconnected ? (
         <div className={styles.notice} role="alert">
           <span>{t('writingDisconnected')}</span>

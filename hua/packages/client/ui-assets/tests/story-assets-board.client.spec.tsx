@@ -1107,6 +1107,7 @@ describe('@hua/ui-assets Cordis plugin registration', () => {
     const mountRemote = vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
     runtime.remote.provideNamespaces({
       storyAssets: storyAssetsRemoteService,
+      documents: {}, playbooks: {},
       canvas: canvasRemoteService,
       canvasLayout: {},
       assetActions: { listMedia: async () => ({ ok: true, value: { items: [] } }) },
@@ -1152,6 +1153,33 @@ describe('@hua/ui-assets Cordis plugin registration', () => {
   })
 })
 
+it('shows the same reference action on an empty card and its detail, even when a shot uses the asset', async () => {
+  const canvas = { id: newCanvasId(), title: 'Episode', createdAt: 1, updatedAt: 1 }
+  const { actions, store } = createFakeActions([canvas])
+  const asset = store.upsert({ kind: 'canvas', id: canvas.id }, { type: 'character', name: 'Iris' }, AGENT_ORIGIN)
+  const shot = { id: newNodeId(), title: 'Shot' }
+  const producer = newNodeId()
+  const queryClient = createStoryAssetsQueryClient()
+  onTestFinished(() => { queryClient.clear() })
+  const commands = { ...actions, getAsset: async (id: AssetId) => store.get(id) }
+  const board = (prepared: boolean) => <StoryAssetsBoard actions={commands} canvasId={canvas.id}
+    drawer={{ close: vi.fn(), insert: vi.fn(), assetLinks: {
+      canvasId: canvas.id, target: shot.id, usage: new Map([[asset.refKey, [shot]]]),
+      highlight: vi.fn(), attach: vi.fn(),
+      imageProducer: id => prepared && id === asset.defaultVariantId ? producer : undefined,
+    } }} queryClient={queryClient} t={createTranslator()} />
+  const view = render(board(false))
+  expect(await view.findByText(en.generateReference)).toBeTruthy()
+  expect(view.queryByText(en.useReference)).toBeNull()
+  view.rerender(board(true))
+  expect(await view.findByText(en.viewImageNode)).toBeTruthy()
+  fireEvent.click(view.getByText('Iris'))
+  const detail = within(await view.findByTestId('hua-asset-detail-panel'))
+  expect(await detail.findByText(en.viewImageNode)).toBeTruthy()
+  view.rerender(board(false))
+  expect(await detail.findByText(en.generateReference)).toBeTruthy()
+})
+
 it('pins the drawer to the requested project canvas, including when the canvas disappears', async () => {
   const id = newCanvasId()
   const projectId = newProjectId()
@@ -1161,6 +1189,7 @@ it('pins the drawer to the requested project canvas, including when the canvas d
   const asset = store.upsert({ kind: 'project', id: projectId }, { type: 'character', name: 'Iris' }, AGENT_ORIGIN)
   const queryClient = createStoryAssetsQueryClient()
   onTestFinished(() => { queryClient.clear() })
+  store.addImage(asset.defaultVariantId, newMediaObjectId())
   const insert = vi.fn(() => true)
   const view = render(<StoryAssetsBoard actions={{ ...actions, getAsset: async assetId => store.get(assetId) }}
     canvasId={id} drawer={{ close: vi.fn(), insert }} queryClient={queryClient} t={createTranslator()} />)
@@ -1176,4 +1205,26 @@ it('pins the drawer to the requested project canvas, including when the canvas d
   await act(async () => { queryClient.setQueryData(storyAssetsKeys.scopes(), [other]) })
   expect(await view.findByText(en.targetScopeMissing)).toBeTruthy()
   expect(actions.listAssets).not.toHaveBeenCalledWith({ kind: 'canvas', id: other.id })
+})
+
+it.each([true, false])('prioritizes extraction only with a script (%s) and creates in the empty category', async hasScript => {
+  const canvas = { id: newCanvasId(), title: 'Episode', projectId: newProjectId(), createdAt: 1, updatedAt: 1 }
+  const { actions, store } = createFakeActions([canvas])
+  const queryClient = createStoryAssetsQueryClient()
+  onTestFinished(() => { queryClient.clear() })
+  const check = vi.fn(async () => hasScript)
+  const view = render(<StoryAssetsBoard actions={{ ...actions, hasScript: check, getAsset: async id => store.get(id) }}
+    canvasId={canvas.id} drawer={{ close: vi.fn(), insert: vi.fn() }} queryClient={queryClient} t={createTranslator('zh')} />)
+  const guide = within(await view.findByTestId('hua-assets-empty'))
+  await waitFor(() => { expect(guide.getAllByRole('button')[0]?.textContent).toBe(hasScript ? zh.extract : zh.manualCreate) })
+  expect(check).toHaveBeenCalledWith(canvas)
+  expect(view.queryByRole('searchbox')).toBeNull()
+  expect(view.queryByRole('tablist')).toBeNull()
+  const scope = { kind: 'project', id: canvas.projectId } as const
+  store.upsert(scope, { type: 'scene', name: '渡口' }, AGENT_ORIGIN)
+  await act(async () => { await queryClient.invalidateQueries({ queryKey: storyAssetsKeys.scopeLists(scope) }) })
+  fireEvent.click(await view.findByRole('tab', { name: zh.typeProp }))
+  expect(await view.findByText('还没有道具')).toBeTruthy()
+  fireEvent.click(view.getByText(zh.manualCreate))
+  expect(within(await view.findByRole('dialog')).getByText(zh.typeProp)).toBeTruthy()
 })

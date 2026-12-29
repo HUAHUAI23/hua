@@ -263,12 +263,12 @@ describe('Hua CI workflows', () => {
       if: "needs.changes.outputs.desktop-e2e == 'true'",
       // Ubuntu 26.04 system glib crashes sharp inside the Electron-run Desktop Host (#531).
       'runs-on': 'ubuntu-24.04',
-      strategy: { 'fail-fast': false, matrix: { shard: [1, 2, 3] } },
+      strategy: { 'fail-fast': false, matrix: { shard: [1, 2, 3, 4] } },
     })
     const desktopSteps = steps(ci, 'desktop-e2e')
     const text = desktopSteps.map(step => step.run).filter((run): run is string => typeof run === 'string').join(' ')
     expect(text).toContain('tar --extract --gzip --file "$RUNNER_TEMP/hua-ci-build/hua-ci-build.tar.gz"')
-    expect(text).toContain('pnpm --filter @hua/e2e test --fully-parallel --shard "${{ matrix.shard }}/3"')
+    expect(text).toContain('pnpm --filter @hua/e2e test --fully-parallel --shard "${{ matrix.shard }}/4"')
     expect(text).toContain('pnpm run test:snapshot --maxWorkers 2 hua/packages/')
     const browser = desktopSteps.findIndex(step => step.name === 'Install browser for Hua Web')
     expect(desktopSteps[browser]).toMatchObject({

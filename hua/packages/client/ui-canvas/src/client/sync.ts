@@ -1,6 +1,7 @@
 import type { RemoteResult, RemoteStreamHandle } from '@deepseek-ai/dsh-typert-protocol'
 import type { CanvasAck, CanvasDelta, CanvasEdit, CanvasFrame } from '@hua/canvas-yjs/types'
-import type { CanvasId } from '@hua/ids'
+import type { CanvasId, NodeId } from '@hua/ids'
+import type { ConflictDraft } from './pending-edits.ts'
 import type {
   CanvasNodeReferenceItem,
   CanvasNodeReferenceRequest,
@@ -20,6 +21,8 @@ export type {
 }
 
 export interface Actions {
+  /** Unresolved drafts survive workspace remounts for this client session. */
+  readonly drafts?: Map<CanvasId, ReadonlyMap<NodeId, ConflictDraft>>
   changed(id: CanvasId): void
   onAgentEdits?(listener: (ids: Iterable<string>) => void): () => void
   snapshot(id: CanvasId, vector: string): Promise<RemoteResult<CanvasDelta>>

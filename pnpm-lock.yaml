@@ -3530,6 +3530,9 @@ importers:
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
+      '@hua/documents':
+        specifier: workspace:~
+        version: link:../../content/documents
       '@hua/gen-tasks':
         specifier: workspace:~
         version: link:../../generation/gen-tasks
@@ -3539,6 +3542,9 @@ importers:
       '@hua/media-store':
         specifier: workspace:~
         version: link:../../media/media-store
+      '@hua/playbooks':
+        specifier: workspace:~
+        version: link:../../content/playbooks
       '@hua/story-assets':
         specifier: workspace:~
         version: link:../../content/story-assets

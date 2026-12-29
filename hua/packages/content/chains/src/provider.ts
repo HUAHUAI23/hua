@@ -340,7 +340,7 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
         services: { ...readers, promptPacks, chains },
       }).estimate
     },
-    run(playbookRunId, request, { session, initiator, owner, toolCall, stepModel }) {
+    run(playbookRunId, request, { session, initiator, owner, toolCall, stepModel, preview }) {
       authorizeWriting(ctx, request, session.id)
       const prior = store.findByKey(request.scope, request.idempotencyKey)
       if (prior) {
@@ -385,6 +385,7 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
           session,
           source,
           recordUsage: usage => { recordUsage(ctx, usage) },
+          ...(preview && { preview }),
           ...(quote.price ? {
             quote,
             policy: {

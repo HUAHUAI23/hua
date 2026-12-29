@@ -326,6 +326,7 @@ function registerPlaybooks(ctx: Context): void {
       select: owner => owner.sessionId === session ? text : null,
     }, ({ matched }) => createElement('span', null, matched)),
     watchScript: (request, signal) => ctx.remote.playbooks.watch(request, signal),
+    watchWriting: (id, signal) => ctx.remote.playbooks.watchWriting(id, signal),
     ensureWritingSession: (projectId, signal) => ensureSession({ projectId }, signal),
     ensureMainSession: (canvasId, signal) => ensureSession({ canvasId }, signal),
     retainSession: (sessionId: SessionId) => {

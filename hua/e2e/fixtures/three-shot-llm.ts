@@ -35,6 +35,12 @@ export interface ScriptedToolCall {
 /** Return type for a scripted LLM responder: plain assistant text or a single tool call. */
 export type ScriptedLlmReply = string | ScriptedToolCall
 
+/** Assistant text released piece by piece, for tests that observe a reply while it is written. */
+export interface ScriptedTextStream {
+  readonly thinking?: string
+  readonly chunks: AsyncIterable<string>
+}
+
 /** Optional context overrides for `resolveThreeShotReply` when testing isolated steps. */
 export interface ResolveThreeShotOptions {
   /** Explicit Shot 2 node ID for Step 8 version-awareness verification. */
@@ -677,7 +683,8 @@ export function resolveThreeShotReply(
  */
 export async function createScriptedLlmServer(
   options: ScriptedLlmServerOptions,
-  responder: (blocks: readonly ScriptedMessageBlock[], tools: readonly string[]) => ScriptedLlmReply | Promise<ScriptedLlmReply>,
+  responder: (blocks: readonly ScriptedMessageBlock[], tools: readonly string[]) =>
+    ScriptedLlmReply | ScriptedTextStream | Promise<ScriptedLlmReply | ScriptedTextStream>,
 ): Promise<ScriptedLlmServer> {
   let sequence = 0
   const server = createServer((request, response) => {
@@ -716,22 +723,35 @@ export async function createScriptedLlmServer(
           usage: { input_tokens: 10, output_tokens: 0 },
         },
       })
-      const isText = typeof answer === 'string'
-      emit('content_block_start', {
-        index: 0,
-        content_block: isText
-          ? { type: 'text', text: '' }
-          : { type: 'tool_use', id: `toolu_${id}`, name: answer.name, input: {} },
-      })
-      emit('content_block_delta', {
-        index: 0,
-        delta: isText
-          ? { type: 'text_delta', text: answer }
-          : { type: 'input_json_delta', partial_json: JSON.stringify(answer.input) },
-      })
-      emit('content_block_stop', { index: 0 })
+      const call = typeof answer === 'object' && 'name' in answer ? answer : undefined
+      let index = 0
+      const block = (content: Record<string, unknown>) => { emit('content_block_start', { index, content_block: content }) }
+      const delta = (fields: Record<string, unknown>) => { emit('content_block_delta', { index, delta: fields }) }
+      const stop = () => { emit('content_block_stop', { index: index++ }) }
+      if (call) {
+        block({ type: 'tool_use', id: `toolu_${id}`, name: call.name, input: {} })
+        delta({ type: 'input_json_delta', partial_json: JSON.stringify(call.input) })
+        stop()
+      } else if (typeof answer === 'string') {
+        block({ type: 'text', text: '' })
+        delta({ type: 'text_delta', text: answer })
+        stop()
+      } else if ('chunks' in answer) {
+        if (answer.thinking !== undefined) {
+          block({ type: 'thinking', thinking: '', signature: '' })
+          delta({ type: 'thinking_delta', thinking: answer.thinking })
+          delta({ type: 'signature_delta', signature: 'e2e' })
+          stop()
+        }
+        block({ type: 'text', text: '' })
+        for await (const text of answer.chunks) {
+          if (response.destroyed) return
+          delta({ type: 'text_delta', text })
+        }
+        stop()
+      }
       emit('message_delta', {
-        delta: { stop_reason: isText ? 'end_turn' : 'tool_use', stop_sequence: null },
+        delta: { stop_reason: call ? 'tool_use' : 'end_turn', stop_sequence: null },
         usage: { output_tokens: 10 },
       })
       emit('message_stop')

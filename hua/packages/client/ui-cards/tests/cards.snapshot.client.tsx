@@ -1033,12 +1033,11 @@ it('cold-replays writing notices once while keeping other jobs and mixed replies
   await chatView.findByTestId('candidate-excerpt')
   const results = chatView.getAllByRole('region', { name: 'Writing result' })
   expect(results.map(el => el.textContent)).toEqual([
-    'Ep 1 · WriteDraft readyOpen draft', 'Ep 1 · WriteWriting failed', 'Ep 1 · WriteWriting cancelled',
-    'Ep 1 · WriteWriting interrupted', 'Ep 1 · WriteDraft ready',
+    'Ep 1 · WriteWriting failedView', 'Ep 1 · WriteWriting interruptedView',
   ])
   expect(chatView.queryAllByText(/^Reply /).map(el => el.textContent)).toEqual(['Reply 5', 'Reply 6'])
   expect(pane.querySelectorAll('[data-turn-trigger]')).toHaveLength(2)
   expect(view.getByText('Reply 1')).toBeTruthy()
-  fireEvent.click(within(results[0]!).getByRole('button', { name: 'Open draft' }))
+  fireEvent.click(within(await chatView.findByTestId('writing-card')).getByRole('button', { name: 'Open draft' }))
   expect(await view.findByTestId('manuscript-panel')).toBeTruthy()
 })

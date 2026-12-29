@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { Position, ReactFlowProvider, type NodeProps } from '@xyflow/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 import { ModelKeySchema, type CanvasNode } from '@hua/contracts'
 import { newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
+import { CanvasEdits } from '../src/client/editor-draft.ts'
+import { createPendingNodeEditStore } from '../src/client/pending-edits.ts'
 import { Mirror, type Card } from '../src/client/mirror.ts'
 import {
   NodeUiRegistry,
@@ -375,13 +377,16 @@ describe('VideoGenerationCard', () => {
   it.each(['keepPrompt', 'viewPrompt'])('keeps a text draft across external edits and blur until %s', choice => {
     const id = newNodeId()
     const onChangeNode = vi.fn()
+    const edits = createPendingNodeEditStore()
     const card = (text: string, title = '备注') => (
-      <TextNodeCard id={id} selected t={translate} urlFor={defaultMediaUrlFor} onChangeNode={onChangeNode}
-        node={{
-          id, createdBy: 'person',
-          frame: { position: { x: 0, y: 0 }, size: { width: 224, height: 160 } },
-          data: { nodeType: 'text', title, text },
-        }} />
+      <CanvasEdits.Provider value={edits}>
+        <TextNodeCard id={id} selected t={translate} urlFor={defaultMediaUrlFor} onChangeNode={onChangeNode}
+          node={{
+            id, createdBy: 'person',
+            frame: { position: { x: 0, y: 0 }, size: { width: 224, height: 160 } },
+            data: { nodeType: 'text', title, text },
+          }} />
+      </CanvasEdits.Provider>
     )
     const view = render(card(''))
     const field = screen.getByRole<HTMLTextAreaElement>('textbox')
@@ -393,17 +398,48 @@ describe('VideoGenerationCard', () => {
     expect(screen.getByText('AGENT')).toBeTruthy()
     fireEvent.change(field, { target: { value: '' } })
     fireEvent.blur(field)
+    // A virtualized card leaves the viewport while the agent continues writing.
+    view.rerender(<></>)
     view.rerender(card('latest', '新标题'))
     expect(screen.getByText('latest')).toBeTruthy()
-    expect(field.value).toBe('')
+    const restored = screen.getByRole<HTMLTextAreaElement>('textbox')
+    expect(restored.value).toBe('')
     expect(onChangeNode).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByRole('button', { name: choice }))
     expect(screen.queryByRole('status')).toBeNull()
     if (choice === 'keepPrompt') {
       expect(onChangeNode).toHaveBeenLastCalledWith(id, { nodeType: 'text', title: '新标题', text: '' })
     } else {
-      expect(field.value).toBe('latest')
+      expect(restored.value).toBe('latest')
       expect(onChangeNode).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it.each(['keepPrompt', 'viewPrompt'])('keeps the expanded text draft through a competing change until %s', choice => {
+    const id = newNodeId()
+    const onChangeNode = vi.fn()
+    const card = (text: string) => <TextNodeCard id={id} selected t={translate} urlFor={defaultMediaUrlFor} onChangeNode={onChangeNode}
+      node={{ id, createdBy: 'person', frame: { position: { x: 0, y: 0 }, size: { width: 224, height: 160 } },
+        data: { nodeType: 'text', title: '备注', text } }} />
+    const view = render(card('原文'))
+    fireEvent.doubleClick(screen.getByText('备注'))
+    const dialog = within(screen.getByRole('dialog'))
+    const field = dialog.getByRole<HTMLTextAreaElement>('textbox')
+    fireEvent.change(field, { target: { value: '草稿' } })
+    view.rerender(card('草稿'))
+    view.rerender(card('助手修改'))
+    fireEvent.change(field, { target: { value: '继续输入' } })
+    view.rerender(card('最新版本'))
+    expect(dialog.getByText('最新版本')).toBeTruthy()
+    expect(onChangeNode).toHaveBeenCalledTimes(1)
+    expect(field.value).toBe('继续输入')
+    fireEvent.click(dialog.getByRole('button', { name: choice }))
+    expect(onChangeNode).toHaveBeenCalledTimes(choice === 'keepPrompt' ? 2 : 1)
+    expect(field.value).toBe(choice === 'keepPrompt' ? '继续输入' : '最新版本')
+    if (choice === 'keepPrompt') {
+      expect(onChangeNode).toHaveBeenLastCalledWith(id, expect.objectContaining({ text: '继续输入' }))
+    } else {
+      expect(dialog.getByRole<HTMLButtonElement>('button', { name: 'keyboard_guide_edit_undo' }).disabled).toBe(true)
     }
   })
 

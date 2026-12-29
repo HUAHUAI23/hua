@@ -23,6 +23,7 @@ const requestIdSchema = z.string().refine(value => value.trim().length > 0).tran
 const quoteIdSchema = z.string().min(1).transform(id => brandString<QuoteId>(id))
 const positive = z.int().positive()
 const positionSchema = z.strictObject({ stageId: stageIdSchema, stepId: stepIdSchema, episode: positive.nullable() })
+const runPositionSchema = positionSchema.extend({ episodeKey: positive.nullable() })
 const basisSchema = z.strictObject({ documentId: DocumentIdSchema, version: positive })
 const materialsSchema = z.array(z.union([
   basisSchema.extend({ position: z.null() }),
@@ -59,6 +60,7 @@ const rowSchema = z.strictObject({
   author_request: z.string().nullable(),
   candidate_json: z.string().nullable(),
   archived_candidate: z.literal([0, 1]),
+  partial_text: z.string().nullable(),
   auto_origin_json: z.string().nullable(),
   expected_revision: z.int().positive(),
   position_json: z.string(),
@@ -71,6 +73,11 @@ const rowSchema = z.strictObject({
   error_code: errorCodeSchema.nullable(),
 })
 
+const unfinishedSchema = z.object({
+  id: runIdSchema, updated_at: z.int(), partial_text: z.string().min(1),
+  state: z.enum(['failed', 'cancelled', 'interrupted', 'unknown']),
+})
+
 /** 本机 script_runs 表中已解码的单步运行记录。 */
 export interface StoredScriptRun {
   readonly id: RunId
@@ -81,10 +88,13 @@ export interface StoredScriptRun {
   readonly restoreRunId: RunId | null
   readonly notes: CandidateNotes | undefined
   readonly archivedCandidate: boolean
+  /** 没有写完时已写出的正文。 */
+  readonly partialText: string | null
   readonly authorRequestHash: string | null
   readonly autoOrigin: TaskInitiator | null
   readonly expectedRevision: number
   readonly position: Position
+  readonly episodeKey: number | null
   readonly materials: readonly Material[]
   readonly target: DocumentTarget
   readonly state: RunState
@@ -111,7 +121,7 @@ export interface RunRuntimeMeta {
  */
 export function parseStoredRun(raw: SqliteRow): StoredScriptRun {
   const row = rowSchema.parse(raw)
-  const position = positionSchema.parse(JSON.parse(row.position_json))
+  const { episodeKey, ...position } = runPositionSchema.parse(JSON.parse(row.position_json))
   const materials = materialsSchema.parse(JSON.parse(row.inputs_json))
   const target = targetSchema.parse(JSON.parse(row.target_json))
   return {
@@ -122,10 +132,11 @@ export function parseStoredRun(raw: SqliteRow): StoredScriptRun {
     authorRequest: row.author_request,
     ...parseCandidate(row.candidate_json),
     archivedCandidate: row.archived_candidate === 1,
+    partialText: row.partial_text,
     authorRequestHash: row.author_request_hash,
     autoOrigin: row.auto_origin_json === null ? null : TaskInitiatorSchema.parse(JSON.parse(row.auto_origin_json)),
     expectedRevision: row.expected_revision,
-    position,
+    position, episodeKey,
     materials,
     target,
     state: row.state,
@@ -236,6 +247,8 @@ export function insertQueuedRun(
     readonly requestId: RequestId
     readonly notes: CandidateNotes | undefined
     readonly quote: Quote
+    readonly episodeKey: number | null
+    readonly opening: string | null
     readonly authorRequestHash: string | null
     readonly autoOrigin: TaskInitiator | null
     readonly expectedRevision: number
@@ -246,18 +259,18 @@ export function insertQueuedRun(
   const positionJson = JSON.stringify({
     stageId: quote.step.stageId,
     stepId: quote.step.stepId,
-    episode: quote.step.episode,
+    episode: quote.step.episode, episodeKey: entry.episodeKey,
   })
   const candidate = entry.notes && { ...entry.notes, runId: quote.step.candidate?.runId ?? null }
   const inputsJson = JSON.stringify(materialsSchema.parse(quote.materials))
   const targetJson = JSON.stringify(targetSchema.parse(quote.target))
   db.run(`INSERT INTO script_runs (
     id, created_at, updated_at, script_id, request_id, request_hash, expected_revision,
-    position_json, inputs_json, target_json, author_request_hash, author_request, auto_origin_json, candidate_json, state, dispatch_started
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0)`, [
+    position_json, inputs_json, target_json, author_request_hash, author_request, auto_origin_json, candidate_json, partial_text, state, dispatch_started
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0)`, [
     id, now, now, scriptId, requestId, quote.requestDigest, expectedRevision,
     positionJson, inputsJson, targetJson, entry.authorRequestHash, quote.step.authorRequest ?? null, entry.autoOrigin && JSON.stringify(entry.autoOrigin),
-    candidate ? JSON.stringify(candidate) : null,
+    candidate ? JSON.stringify(candidate) : null, entry.opening,
   ])
   const inserted = findRunById(db, id)
   if (!inserted) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
@@ -267,6 +280,7 @@ export function insertQueuedRun(
 /** 更新 `script_runs` 状态及可选回执字段时的参数。 */
 export interface RunStatePatch {
   readonly archivedCandidate?: boolean
+  readonly partialText?: string | null
   readonly fromStates?: readonly RunState[]
   readonly state: RunState
   readonly chainRunId?: ChainRunId | null
@@ -288,6 +302,10 @@ export function updateRunState(db: SqliteSession, id: RunId, patch: RunStatePatc
   if (patch.archivedCandidate !== undefined) {
     sets.push('archived_candidate=?')
     params.push(Number(patch.archivedCandidate))
+  }
+  if (patch.partialText !== undefined) {
+    sets.push('partial_text=?')
+    params.push(patch.partialText)
   }
   if (patch.chainRunId !== undefined) {
     sets.push('chain_run_id=?')
@@ -315,15 +333,63 @@ export function updateRunState(db: SqliteSession, id: RunId, patch: RunStatePatc
   return updated
 }
 
+/**
+ * 写作期间合并保存已写正文，运行已结束时不写入。
+ * @param db - 当前写事务。
+ * @param id - 运行标识。
+ * @param text - 截至此刻的全文。
+ */
+export function savePartialText(db: SqliteSession, id: RunId, text: string): void {
+  db.run("UPDATE script_runs SET partial_text=? WHERE id=? AND state IN ('queued','running')", [text, id])
+}
+
+interface RunLocation {
+  readonly stageId: StageId
+  readonly stepId: StepId
+  readonly episodeKey: number | null
+}
+
+/**
+ * @param keys - 按显示集号排列的永久集键。
+ * @param position - 当前显示位置。
+ * @returns 用于查找同集运行的永久位置。
+ */
+export function runLocation(keys: readonly number[], { stageId, stepId, episode }: Position): RunLocation {
+  const episodeKey = episode === null ? null : keys[episode - 1]
+  if (episodeKey === undefined) throw new PlaybookError('HUA_PLY_INVALID_POSITION')
+  return { stageId, stepId, episodeKey }
+}
+
+/**
+ * @param db - 当前读事务。
+ * @param scriptId - 已授权的作品。
+ * @param position - 当前步骤与永久集键。
+ * @returns 该位置最近一次写作停下时保留的运行。之后又写好或采用了稿件时为 undefined。
+ */
+export function unfinishedRun(db: SqliteSession, scriptId: ScriptId, position: RunLocation) {
+  const row = db.get(`SELECT id, state, partial_text, updated_at FROM script_runs
+    WHERE script_id=? AND json_extract(position_json,'$.stageId')=?
+    AND json_extract(position_json,'$.stepId')=? AND json_extract(position_json,'$.episodeKey') IS ?
+    ORDER BY created_at DESC, id DESC LIMIT 1`, [scriptId, position.stageId, position.stepId, position.episodeKey])
+  const found = unfinishedSchema.safeParse(row)
+  if (!found.success) return undefined
+  const { id: runId, state, partial_text: text, updated_at } = found.data
+  // 改写停下后会恢复原候选稿，采用它即不再需要未完成的改写。
+  const adopted = db.get(`SELECT 1 FROM script_runs WHERE script_id=? AND state='adopted' AND updated_at>=?
+    AND json_extract(position_json,'$.stageId')=? AND json_extract(position_json,'$.stepId')=?
+    AND json_extract(position_json,'$.episodeKey') IS ?`, [scriptId, updated_at, position.stageId, position.stepId, position.episodeKey])
+  return adopted ? undefined : { runId, state, text }
+}
+
 /** @param db - 当前读事务。
  * @param scriptId - 已授权的作品。
- * @param position - 当前步骤与集号。
+ * @param position - 当前步骤与永久集键。
  * @returns 被替换的候选索引，不读历史正文。
  */
-export function candidateVersions(db: SqliteSession, scriptId: ScriptId, position: Position) {
+export function candidateVersions(db: SqliteSession, scriptId: ScriptId, position: RunLocation) {
   return db.all(`SELECT id, chain_run_id, expected_revision FROM script_runs
     WHERE script_id=? AND archived_candidate=1 AND json_extract(position_json,'$.stageId')=?
-    AND json_extract(position_json,'$.stepId')=? AND json_extract(position_json,'$.episode') IS ?
-    ORDER BY created_at DESC, id DESC`, [scriptId, position.stageId, position.stepId, position.episode])
+    AND json_extract(position_json,'$.stepId')=? AND json_extract(position_json,'$.episodeKey') IS ?
+    ORDER BY created_at DESC, id DESC`, [scriptId, position.stageId, position.stepId, position.episodeKey])
     .map(row => ({ runId: runIdSchema.parse(row.id), chainRunId: chainRunIdSchema.parse(row.chain_run_id), revision: positive.parse(row.expected_revision) }))
 }

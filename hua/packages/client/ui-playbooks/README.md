@@ -9,7 +9,7 @@
 ## 职责
 
 - 通过 `ctx.slots` 注册 `main` 面板（`PLAYBOOKS_PANEL_ID = 'hua-playbooks'`）与 `sidebar.panellist` 入口，打开作品后嵌入画布主会话（`hua.playbooks.conversation`）。
-- 作品会话通过 `conversation.chat.presentation` 将 `tool-jobs` 的 screenplay 终态通知显示为写作结果卡。只有写作通知单独唤起且没有调用工具的轮次才收起助手回复。人与其他任务的消息、原会话记录和模型输入保持不变。本机按链运行 ID 记住作品、步骤和永久集键。旧通知缺少位置时只显示状态，不跳转到当前稿件。
+- 作品会话通过 `conversation.chat.presentation` 处理 `tool-jobs` 的 screenplay 终态通知。写好和作者停止的写作由进度卡显示，会话只留下失败、中断和结果不明的记录。只有写作通知单独唤起且没有调用工具的轮次才收起助手回复。人与其他任务的消息、原会话记录和模型输入保持不变。本机按链运行 ID 记住作品、步骤和永久集键。旧通知缺少位置时只显示状态，不跳转到当前稿件。
 - 在 `conversation.input.dock` 登记写作卡的位置，在 `hua.canvas.actions` 登记画布标题栏的「成片」入口。
 - 提供作品列表（书本卡片、末尾的「新建作品」卡片、搜索、分页、失败重试）、方法库浏览、新建作品弹窗和文字创作工作区。
 - 方法编辑页按阶段列出参考。「选择前序内容」选中原文、之前各阶段的可用末稿和本阶段的前序步骤。续写或改写时清空选择会保留指定原稿。每步可切换「等我确认」或「自动继续」，并选择跟随作品或指定已配置的模型。本机缺少所选模型时保留方法中的原选择并显示提示。
@@ -59,7 +59,9 @@
 - `reference/mina/apps/web/src/features/screenwriting/components/StageActionBar.tsx`：左侧说明、右侧唯一主操作，以及按运行状态划分的操作。
 - `reference/mina/apps/web/src/features/screenwriting/components/SessionPanel.tsx`：单输入框交互、按步骤提示写作要求或修改意见，保留写作进度。
 - `reference/mina/apps/web/src/features/screenwriting/components/StageRunNotices.tsx`：把运行提示放在会话与稿件分栏之外。
-- `reference/mina/apps/web/src/features/screenwriting/components/DocumentPanel.tsx`：稿件标题栏、放大与收起。
+- `reference/mina/apps/web/src/features/screenwriting/components/DocumentPanel.tsx`：稿件标题栏、放大与收起，写作时跟随末尾和字数。
+- `reference/mina/apps/web/src/features/screenwriting/components/ScriptWorkProcess.tsx`：写作阶段、用时和可展开的过程。
+- `reference/mina/apps/web/src/features/screenwriting/store/live-text.ts`：逐段正文的外部订阅。
 - `reference/mina/apps/web/src/features/series-studio/components/StageSplit.tsx`：可拖动分栏。hua 增加方向键调整。
 
 ## 文字创作工作区
@@ -71,9 +73,15 @@
 - 底部任何时候只有一个主操作，由 `progress.ts` 的 `primaryAction` 按作品视图推导。
 - 写作、采用和保存失败的原因与处理按钮由 `StageRunNotices.tsx` 显示在主操作上方，不放在会话或稿件面板中。放大、收起稿件或窄窗只显示一栏时都能看到并处理。
 
-工作区只用会话输入框。占位文字随步骤和审阅状态更新，附件、会话模型和权限仍用会话工具栏。可用的步骤模型显示在输入框上方，写作时优先使用。点击「开始写作」把未发出的文本作为本轮要求，启动成功且草稿没有新编辑时清空。附件随会话发送。「重写」从头写，保留输入。未开始或已采用时隐藏写作卡。写作卡显示进度、放弃和重写操作，稿件面板收起时显示摘要与打开入口。确认只在底部工具条。
+工作区只用会话输入框。占位文字随步骤和审阅状态更新，附件、会话模型和权限仍用会话工具栏。可用的步骤模型显示在输入框上方，写作时优先使用。点击「开始写作」把未发出的文本作为本轮要求，启动成功且草稿没有新编辑时清空。附件随会话发送。「重写」从头写，保留输入。确认只在底部工具条。
 
-`writingContext.follow` 提供当前写作位置。Host 在用户消息首次入队时按消息 ID 保存作品、修订、阶段、步骤和集号。当前步骤待审时还保存运行 ID 和本机手改的候选正文。切换作品或离开工作区会取消订阅，已排队的消息仍沿用发送时的位置。处理时，参考数据紧跟对应消息写入会话日志。普通问题照常回答，改稿由助手调用 `playbook_run`。
+一个阶段只有一张进度卡 `WritingCard.tsx`，本阶段还没有稿件时隐藏。写作时显示步骤、阶段、用时和停止按钮，可展开查看读取的材料与模型思考，20 秒没有模型输出时说明仍在等待。其余时候显示放弃、重写、接着写等操作，并列出本阶段各步稿件。停止按钮只有一个，放大稿件或窄窗遮住会话时，进度卡移到稿件上方。
+
+`liveWriting.ts` 订阅 `playbooks.watchWriting`，按位置拼接正文与思考，只有显示它们的组件随之更新。订阅断开后逐次延长间隔重试，首帧恢复当前全文。`LiveManuscript.tsx` 在稿件面板逐段显示正文和字数，读者向上翻时停止跟随。运行结束后保留最后的正文，直到取得候选稿。每次写作开始时展开稿件并切到正文一次，之后保留作者选择的页签或收起状态。作者去看别处的稿件后，不随后续写作切走。
+
+`view.unfinished` 存在时显示停下前写出的内容，标明未完成并可复制。已有正式稿时先显示正式稿，可切换查看。「接着写」以 `continueFrom` 发起新的运行，并带上输入框中的要求。
+
+`writingContext.follow` 提供当前写作位置。Host 在用户消息首次入队时按消息 ID 保存作品、修订、阶段、步骤和集号。当前步骤待审时还保存运行 ID 和本机手改的候选正文。作品正在写时保存运行 ID、位置和停下后恢复的候选稿 ID。助手先核对能否从当前位置续写，不能续写时告诉作者写完再改。当前步骤停在半途时保存可接着写的运行 ID。切换作品或离开工作区会取消订阅，已排队的消息仍沿用发送时的位置。处理时，参考数据紧跟对应消息写入会话日志。普通问题照常回答，改稿由助手调用 `playbook_run`。
 
 点击主操作会先取报价再立即运行，不显示费用，也不需要批准。未设预算时，缺价模型可直接写作，稿件的「依据」页显示输入和输出 token 用量。已设预算而模型缺价时指明模型并提供设置入口，剩余额度不足时说明原因，不启动写作。重写从头写，发送意见在当前候选稿上逐轮修改。生成失败或取消可继续审阅原稿。「放弃候选稿」只释放本次运行，保留已采用的稿件，不重新写。确认后接着写同一阶段的下一步；`view.following` 指出下一步缺前置稿时，确认后转到该前置稿，由作者发起。阶段末步确认后停下，由作者进入下一阶段。采用失败显示在原步骤，采用后的启动失败显示在下一步。助手在会话中开始写另一步时，工作区跟随过去。
 

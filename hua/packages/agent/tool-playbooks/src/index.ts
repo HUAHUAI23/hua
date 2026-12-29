@@ -85,11 +85,18 @@ const runInput = {
   ...step, authorRequest: { type: 'string', description: '本轮写作要求。' },
   candidateRunId: { type: 'string', description: '替换待审稿时传当前运行 ID。带要求时在原稿上修改，不带要求时从头重写。' },
   candidateText: { type: 'string', description: '仅在作者手改后随修改意见传入完整候选正文。' },
+  continueRunId: { type: 'string', description: '停下的运行 ID，保留它已写出的正文，按 authorRequest 从断点接着写。插话时先用 check_task 确认 continuable 为 true 才可停下续写，结果有 candidateRunId 时一并传入。' },
   requestId: { ...text, description: '非空幂等键。重做换新键，结果不明先核对。' },
 } as const
 
+function checkRunIds(args: InferArgs<typeof runInput>): void {
+  if ((args.continueRunId !== undefined && !args.continueRunId.trim())
+    || (args.candidateRunId !== undefined && !args.candidateRunId.trim())) throw new PlaybookError('HUA_PLY_MISSING_INPUT')
+}
+
 function estimate(ctx: Context, args: InferArgs<typeof runInput>, exec: ToolExecution) {
   checkKeys(args, runInput)
+  checkRunIds(args)
   if (args.candidateText !== undefined && !args.candidateRunId) throw new PlaybookError('HUA_PLY_MISSING_INPUT')
   if (!args.requestId.trim()) throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT')
   const access = binding(ctx, exec)
@@ -102,6 +109,7 @@ function estimate(ctx: Context, args: InferArgs<typeof runInput>, exec: ToolExec
       ...(args.candidateRunId !== undefined && { candidate: {
         runId: brandString<RunId>(args.candidateRunId), ...(args.candidateText !== undefined && { text: args.candidateText }),
       } }),
+      ...(args.continueRunId !== undefined && { continueFrom: brandString<RunId>(args.continueRunId) }),
       ...(args.authorRequest !== undefined && { authorRequest: args.authorRequest }),
     })
   }, undefined, exec.agent ? { owner: exec.agent } : undefined)
@@ -327,6 +335,7 @@ function register(ctx: Context): void {
     hua: {
       kind: 'job', sideEffect: 'model', requires: ['canvas', 'playbooks'],
       async prepare(args, exec) {
+        checkRunIds(args)
         let snapshot: ReturnType<typeof estimate>
         try {
           const access = binding(ctx, exec)
@@ -355,7 +364,8 @@ function register(ctx: Context): void {
           ...(exec.agent ? { owner: exec.agent } : {}),
           ...(exec.rootCallId ? { toolCall: { callId: exec.callId, rootCallId: exec.rootCallId } } : {}),
         })
-        if (result.state === 'running' || result.state === 'queued') exec.concludeTurn()
+        // 接着写是对作者插话的回应，保留本轮由助手说明怎么处理。其余写作由进度卡显示，结束本轮以免助手反复查询。
+        if (args.continueRunId === undefined && (result.state === 'running' || result.state === 'queued')) exec.concludeTurn()
         return Promise.resolve({
           ...(quote.route && { model: { provider: quote.route.provider, model: quote.route.model },
             ...(quote.route.mode === 'fallback' && { warning: '指定模型在本机不可用，已跟随作品模型。' }) }),

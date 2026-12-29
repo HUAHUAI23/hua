@@ -5,7 +5,7 @@ import { ChainError } from '../../errors.ts'
 import type { ChainOutputParseResult } from '../../json-output.ts'
 import type { ChainExecutor, ChainModule } from '../../registry.ts'
 import { runChainOutput, toChainFailureCompletion } from '../../repair.ts'
-import type { ChainIntents, DocumentSource } from '../../requests.ts'
+import type { ChainIntents, DocumentSource, WrittenOpening } from '../../requests.ts'
 import { screenplayProtocols } from './prompt.ts'
 
 /** 单份剧本候选的最大字符数，沿用 mina 文档正文保护上限。 */
@@ -13,6 +13,7 @@ export const MAX_SCREENPLAY_CHARS = 500_000
 
 const EDGE_NOISE = /^[\s\u200B\u200C\u200D\u2060\uFEFF]+|[\s\u200B\u200C\u200D\u2060\uFEFF]+$/g
 const SINGLE_MARKDOWN_FENCE = /^```(?:markdown|md|text|txt)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i
+const LEADING_FENCE = /^\s*```(?:markdown|md|text|txt)?[ \t]*\r?\n/i
 const WRAPPER_TAG = /<\/?(?:mina|hua)-(?:outline|script|batch-summary)\b/i
 const MAX_REPORTED_REFS = 10
 
@@ -143,6 +144,31 @@ export function parseScreenplayOutput(raw: string): ChainOutputParseResult<strin
   return { ok: true, value: text }
 }
 
+/** 外层 Markdown 围栏属于输出协议，停止时可能还没收到结束行。 */
+function screenplayBody(raw: string): string {
+  if (!LEADING_FENCE.test(raw)) return raw
+  return raw.replace(LEADING_FENCE, '').replace(/\r?\n```\s*$/, '')
+}
+
+/**
+ * @param text - 停下时的可见原文。
+ * @returns 包含末行的全部正文。原文本身过不了检查时不可续写。
+ */
+export function splitWrittenText(text: string): Pick<WrittenOpening, 'text'> | undefined {
+  const body = screenplayBody(text)
+  return parseScreenplayOutput(body).ok ? { text: body } : undefined
+}
+
+/**
+ * @param opening - 续写前保留的全部正文，从头写时为空串。
+ * @param reply - 本次尝试到目前为止的模型输出。
+ * @returns 实时稿和候选共用的正文。只去掉完整重复的开头。
+ */
+export function joinWrittenText(opening: string, reply: string): string {
+  const body = screenplayBody(reply)
+  return body.startsWith(opening) ? body : opening + body
+}
+
 /**
  * 执行一次 `screenplay` 链：通过 `runChainOutput` 流式生成并校验剧本正文，按请求来源组装 `basisRefs`。
  * @param input - 已冻结并审批的链请求，必须是 `screenplay` 链。
@@ -153,13 +179,17 @@ export const executeScreenplayChain: ChainExecutor = async (input, execution) =>
   if (input.chain !== 'screenplay') throw new ChainError('HUA_CHAIN_INVALID_INPUT')
   const { model, signal } = execution
   if (!model) throw new ChainError('HUA_CHAIN_MODEL_UNAVAILABLE')
+  const written = input.intent.step?.written
 
   const output = await runChainOutput({
     unit: 0,
     model,
     signal,
     locale: input.locale,
-    parse: parseScreenplayOutput,
+    parse: raw => {
+      const parsed = parseScreenplayOutput(raw)
+      return parsed.ok && written ? parseScreenplayOutput(joinWrittenText(written.text, raw)) : parsed
+    },
   })
   if (!output.ok) return toChainFailureCompletion(output, model.usage)
 
