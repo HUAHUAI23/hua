@@ -10,7 +10,7 @@ import { model, origin } from '../../../generation/gen-tasks/tests/fixture.ts'
 import * as wake from '../src/index.ts'
 import { migrate, session, settle } from './fixture.ts'
 
-async function fixture(status: 'running' | 'idle') {
+async function fixture(status: 'running' | 'idle', config: { liveOnly?: boolean; live?: () => boolean } = {}) {
   const env = await createTestEnvironment()
   const ctx = new Context()
   onTestFinished(async () => {
@@ -26,7 +26,7 @@ async function fixture(status: 'running' | 'idle') {
   const flush = vi.fn(async () => true)
   const resolveAgent = vi.fn(async () => ({ agent }))
   ctx.provide('jobs', { events: { subscribe: vi.fn() } })
-  ctx.provide('agents', { list: () => [], get: () => agent, withoutInitiator: (run: () => Promise<void>) => run() })
+  ctx.provide('agents', { list: () => [], get: () => config.live?.() === false ? undefined : agent, withoutInitiator: (run: () => Promise<void>) => run() })
   ctx.provide('sessions', { flush })
   ctx.provide('sessionController', { resolveAgent })
   const mediaId = newMediaObjectId()
@@ -38,7 +38,7 @@ async function fixture(status: 'running' | 'idle') {
   const local = createPersistentLocalTasks({ database: env.database, events: ctx, startJob: () => { throw new Error('unexpected Job') } })
   ctx.provide('localTasks', local)
   ctx.effect(() => () => { local.dispose() }, 'test.local-tasks')
-  await ctx.plugin(wake)
+  await ctx.plugin(wake, wake.Config({ liveOnly: config.liveOnly ?? false }))
   function publish(status: 'unknown' | 'succeeded') {
     const notice = settle(env.database, status)
     const task: GenTask = {
@@ -98,6 +98,20 @@ it.each(['false', 'throw'])('keeps an unconfirmed flush (%s) unknown', async out
   publish('unknown')
   await vi.waitFor(() => { expect(states()).toEqual(['unknown']) })
   expect(agent.followup).toHaveBeenCalledOnce()
+})
+
+it('liveOnly 只投递给已打开的会话，其余收据留给下一个 Host', async () => {
+  let live = false
+  const { resolveAgent, publish, states } = await fixture('idle', { liveOnly: true, live: () => live })
+  publish('succeeded')
+  // 通知在微任务和定时扫描中处理，等一个宏任务确认没有投递。
+  await new Promise(resolve => { setTimeout(resolve, 50) })
+  expect(resolveAgent).not.toHaveBeenCalled()
+  expect(states()).toEqual(['pending'])
+  live = true
+  publish('unknown')
+  await vi.waitFor(() => { expect(states()).toEqual(['delivered', 'delivered']) })
+  expect(resolveAgent).toHaveBeenCalledExactlyOnceWith(session)
 })
 
 it('同一会话合并生成与合成终态，过滤成片的内部信息', async () => {

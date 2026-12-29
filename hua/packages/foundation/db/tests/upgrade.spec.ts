@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { HuaDatabase, HuaDbError, migrateAll, upgradeDatabase, type ModuleMigrations } from '../src/index.js'
+import { HuaDatabase, HuaDbError, migrateAll, needsUpgrade, upgradeDatabase, type ModuleMigrations } from '../src/index.js'
 
 const DAY = 24 * 60 * 60 * 1_000
 const RETENTION = { count: 2, maxAgeMs: 30 * DAY }
@@ -75,6 +75,19 @@ describe('database upgrade', () => {
   afterEach(async () => {
     database.close()
     await rm(directory, { recursive: true, force: true })
+  })
+
+  describe('needsUpgrade', () => {
+    it('counts only existing data with unapplied migrations and rejects a newer database', () => {
+      expect(needsUpgrade(database, previous)).toBe(false)
+      migrateAll(database, previous)
+      const before = dump(database)
+      expect(needsUpgrade(database, previous)).toBe(false)
+      expect(needsUpgrade(database, next())).toBe(true)
+      expect(dump(database)).toEqual(before)
+      migrateAll(database, next())
+      expect(capture(() => needsUpgrade(database, previous))).toMatchObject({ code: 'HUA_DB_MODULE_TOO_NEW' })
+    })
   })
 
   describe('migrateAll', () => {

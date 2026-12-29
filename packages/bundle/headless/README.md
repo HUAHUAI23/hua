@@ -136,6 +136,18 @@ The patch rides over `dsh-base`: it inherits the projection cache and shared PTC
 
 A completed final `turn/end` exits 0; any other outcome — aborted, error, or no turn in the owned interval — exits 1. An `error` reason also writes `dsh: <code>: <message>` to stderr. A live Agent failure without a later committed `turn/end` is a direct driver failure, including a summary whose start or end cannot be persisted; an earlier completed turn cannot make that run succeed. A direct driver failure (for example, Agent creation or an unusable `--session-id`) writes `dsh: <message>` to stderr and exits 1, and in `--json` mode also emits an `error` event without a `final` event.
 
+### Run events
+
+A bundle layered over this one can take part in the run through three serial events. The runner awaits their listeners in order; a rejection is a direct driver failure.
+
+| Event | Timing and effect |
+|---|---|
+| `headless/prepare` | The Agent is composed and idle, and the task is not submitted yet |
+| `headless/settle` | The Agent and its subagents are idle. A listener that still expects results waits for a change and returns `true`; the runner then checks again. The run ends when no listener returns `true` |
+| `headless/report` | The Session is flushed and the answer is not written yet. Listeners add stdout `lines`, extra `fields` of the JSON `final` event, or a different `exitCode` |
+
+Without listeners, the run and its output are unchanged. The event's own fields override same-named `fields`, and `--json` omits `lines`.
+
 ### Source map
 
 | File | Role |

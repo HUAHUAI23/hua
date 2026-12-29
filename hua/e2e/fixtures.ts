@@ -231,12 +231,15 @@ function workspace(
   home: string,
   requests: unknown[],
   providerReplay: AsyncProviderReplayServer | undefined,
-  restart: (models?: ModelMode) => Promise<Page>,
+  restart: (models?: ModelMode, whileClosed?: () => Promise<void>) => Promise<Page>,
+  env: Readonly<Record<string, string>>,
   resize: (width: number, height: number) => Promise<void>,
   electron: () => ElectronApplication,
 ) {
   const handle = {
     page, home, requests, providerReplay,
+    /** Environment that points another Host at the same mock providers. */
+    env,
     /** The running Electron application, for evaluating in the main process. */
     electron,
     async prepareVideoChain(canvasId?: string, shot1ImageNodeId?: string): Promise<PreparedThreeShotVideoChain> {
@@ -315,8 +318,9 @@ function workspace(
     selectNodeVersion(node: Locator, target: NodeVersionTarget) {
       return selectNodeVersion(node, target)
     },
-    async restart(models?: ModelMode) {
-      handle.page = await restart(models)
+    /** `whileClosed` runs after the application exits and before it starts again. */
+    async restart(models?: ModelMode, whileClosed?: () => Promise<void>) {
+      handle.page = await restart(models, whileClosed)
       return handle.page
     },
     /** Resize the main window's content area, for screenshots at a fixed width. */
@@ -475,11 +479,12 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
             return saved === null ? null : JSON.parse(saved)
           }), { message: '等待默认工作区的首个会话' }).toMatchObject({ sessionId: expect.stringMatching(/\S/u) })
         }
-        await run(workspace(current.page, home, providers.requests, providers.providerReplay, async models => {
+        await run(workspace(current.page, home, providers.requests, providers.providerReplay, async (models, whileClosed) => {
           await current.app.close()
+          await whileClosed?.()
           current = await launch(models)
           return current.page
-        }, async (width, height) => {
+        }, providers.env, async (width, height) => {
           await current.app.evaluate(({ BrowserWindow }, size) => {
             BrowserWindow.getAllWindows()[0]?.setContentSize(size.width, size.height)
           }, { width, height })

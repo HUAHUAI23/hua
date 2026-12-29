@@ -1772,6 +1772,16 @@
       "reason": "hua/packages/content/chains is a Hua workspace package"
     },
     {
+      "name": "@hua/cli-run",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/agent/cli-run is a Hua workspace package"
+    },
+    {
       "name": "@hua/compiler",
       "sections": [
         "dependencies",
@@ -2000,6 +2010,16 @@
         "devDependencies"
       ],
       "reason": "hua/bundle/hua-base is a Hua workspace package"
+    },
+    {
+      "name": "@hua/hua-run",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/bundle/hua-run is a Hua workspace package"
     },
     {
       "name": "@hua/ids",
@@ -2472,8 +2492,8 @@
       "reason": "hua/packages/generation/usage is a Hua workspace package"
     }
   ],
-  "workspacePackageCount": 523,
-  "reachablePackageCount": 514,
+  "workspacePackageCount": 525,
+  "reachablePackageCount": 516,
   "removablePackageCount": 0,
   "retainedSuspiciousPackageCount": 81,
   "reachablePackages": [
@@ -2502,6 +2522,10 @@
       "path": "hua/bundle/hua-base"
     },
     {
+      "name": "@hua/hua-run",
+      "path": "hua/bundle/hua-run"
+    },
+    {
       "name": "@hua/e2e",
       "path": "hua/e2e"
     },
@@ -2524,6 +2548,10 @@
     {
       "name": "@hua/agent-wake",
       "path": "hua/packages/agent/agent-wake"
+    },
+    {
+      "name": "@hua/cli-run",
+      "path": "hua/packages/agent/cli-run"
     },
     {
       "name": "@hua/facts",

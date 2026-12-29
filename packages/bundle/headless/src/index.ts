@@ -64,6 +64,42 @@ export interface Config {
   agentPreset?: string
 }
 
+/** What a finished run writes besides its answer; `headless/report` listeners add to it in place. */
+export interface HeadlessReport {
+  /** Lines written to stdout below the answer, after a blank line. The JSON stream omits them. */
+  readonly lines: string[]
+  /** Extra fields of the JSON `final` event. The event's own fields take precedence. */
+  readonly fields: Record<string, unknown>
+  /** Process exit code: 0 for a completed run, otherwise 1 unless a listener reports a more specific cause. */
+  exitCode: number
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * The run's Agent is composed and idle, and the task has not been submitted. A rejection fails the run.
+     * @param agent - Agent that owns the run.
+     * @mode serial
+     */
+    'headless/prepare'(agent: Agent): Promise<void> | void
+    /**
+     * The run's Agent and its subagents are idle. A listener that still expects results for this run waits for a change
+     * and returns `true`; the runner then checks for new work and asks again. The run ends when no listener does.
+     * @param agent - Agent that owns the run.
+     * @returns `true` after waiting, otherwise nothing.
+     * @mode serial
+     */
+    'headless/settle'(agent: Agent): Promise<true | undefined> | true | undefined
+    /**
+     * The run ended and its Session is flushed; the answer has not been written.
+     * @param agent - Agent that owns the run.
+     * @param report - additions to the output, and the exit code.
+     * @mode serial
+     */
+    'headless/report'(agent: Agent, report: HeadlessReport): Promise<void> | void
+  }
+}
+
 export const Config: z<Config> = z.object({
   task: z.string(),
   sessionId: z.string(),
@@ -397,6 +433,7 @@ async function run(ctx: Context, config: Config, io: HeadlessIo): Promise<void> 
   if (approvalPolicy !== undefined && approval?.overrideOf(agent.session) !== approvalPolicy) {
     setApprovalPolicy(agent.session, approvalPolicy)
   }
+  await ctx.serial('headless/prepare', agent)
   const firstSeq = agent.session.seq
   const outcome: RunOutcome = { started: false, text: '', reason: undefined }
   const projection = config.json === true ? projectJsonRun(ctx, agent, io.stdout, { cwd }) : undefined
@@ -433,6 +470,7 @@ async function run(ctx: Context, config: Config, io: HeadlessIo): Promise<void> 
         const idleSeq = agent.session.seq
         // Child settlement can wake the parent before the child wait observes it.
         if (!await subagents?.waitForTreeWork(agent)
+          && !await ctx.serial('headless/settle', agent)
           && agent.status === 'idle' && agent.session.seq === idleSeq) break
       }
     } finally {
@@ -441,12 +479,16 @@ async function run(ctx: Context, config: Config, io: HeadlessIo): Promise<void> 
     await sessions.flush(agent.session)
     if (failure !== undefined) throw failure.error
     if (foldFailure !== undefined) throw foldFailure.error
-    if (projection === undefined) io.stdout.write(outcome.text + '\n')
-    else projection.finish(outcome.text, outcome.reason)
+    const report: HeadlessReport = { lines: [], fields: {}, exitCode: outcome.reason?.kind === 'completed' ? 0 : 1 }
+    await ctx.serial('headless/report', agent, report)
+    if (projection === undefined) {
+      io.stdout.write([outcome.text, report.lines.join('\n')].filter(part => part !== '').join('\n\n') + '\n')
+    }
+    else projection.finish(outcome.text, outcome.reason, report.fields)
     if (outcome.reason?.kind === 'error') {
       io.stderr.write(`dsh: ${outcome.reason.error.code}: ${outcome.reason.error.message}\n`)
     }
-    io.exit(outcome.reason?.kind === 'completed' ? 0 : 1)
+    io.exit(report.exitCode)
   } finally {
     stopErrors()
     stopTerminals()

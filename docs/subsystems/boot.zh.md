@@ -678,6 +678,70 @@ Profile patches were reconciled into the running Loader tree: every entry update
 
 Source: [`packages/boot/app-boot/src/index.ts`](../../packages/boot/app-boot/src/index.ts)
 
+<a id="headless-events"></a>
+
+### `headless/*` events
+
+<a id="headlessprepare--serial"></a>
+
+#### `headless/prepare` — serial
+
+The run's Agent is composed and idle, and the task has not been submitted. A rejection fails the run.
+
+```ts cordis-catalog
+/**
+ * The run's Agent is composed and idle, and the task has not been submitted. A rejection fails the run.
+ * @param agent - Agent that owns the run.
+ * @mode serial
+ */
+'headless/prepare'(agent: Agent): Promise<void> | void
+```
+
+Types: [Agent](core.zh.md)
+
+Source: [`packages/bundle/headless/src/index.ts`](../../packages/bundle/headless/src/index.ts)
+
+<a id="headlessreport--serial"></a>
+
+#### `headless/report` — serial
+
+The run ended and its Session is flushed; the answer has not been written.
+
+```ts cordis-catalog
+/**
+ * The run ended and its Session is flushed; the answer has not been written.
+ * @param agent - Agent that owns the run.
+ * @param report - additions to the output, and the exit code.
+ * @mode serial
+ */
+'headless/report'(agent: Agent, report: HeadlessReport): Promise<void> | void
+```
+
+Types: [Agent](core.zh.md)
+
+Source: [`packages/bundle/headless/src/index.ts`](../../packages/bundle/headless/src/index.ts)
+
+<a id="headlesssettle--serial"></a>
+
+#### `headless/settle` — serial
+
+The run's Agent and its subagents are idle. A listener that still expects results for this run waits for a change and returns `true`; the runner then checks for new work and asks again. The run ends when no listener does.
+
+```ts cordis-catalog
+/**
+ * The run's Agent and its subagents are idle. A listener that still expects results for this run waits for a change
+ * and returns `true`; the runner then checks for new work and asks again. The run ends when no listener does.
+ * @param agent - Agent that owns the run.
+ * @returns `true` after waiting, otherwise nothing.
+ * @mode serial
+ */
+'headless/settle'(agent: Agent): Promise<true | undefined> | true | undefined
+```
+
+Types: [Agent](core.zh.md)
+
+Source: [`packages/bundle/headless/src/index.ts`](../../packages/bundle/headless/src/index.ts)
+
 <a id="hmr-events"></a>
 
 ### `hmr/*` events

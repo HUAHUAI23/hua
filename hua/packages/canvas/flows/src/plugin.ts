@@ -12,9 +12,10 @@ export const name = 'hua-flows'
 /** The schema is independent of the canvas and task providers. */
 export const inject = ['huaDb']
 
-/** Maximum concurrent generation tasks within each group run. */
+/** Group concurrency and startup recovery of unfinished runs. */
 export const Config = z.strictObject({
   groupConcurrency: z.int().positive().default(4),
+  recoverOnStartup: z.boolean().default(true),
 }).prefault({})
 
 /** Validated Host flow settings. */
@@ -26,7 +27,7 @@ export type Config = z.input<typeof Config>
  * @param config - Optional group execution settings.
  */
 export function apply(ctx: Context, config?: Config): void {
-  const { groupConcurrency } = Config.parse(config)
+  const { groupConcurrency, recoverOnStartup } = Config.parse(config)
   ctx.effect(() => ctx.huaDb.registerMigrations('flows', FLOW_MIGRATIONS), 'flows migrations')
   registerRestartProbe(ctx, 'flow', () => ctx.huaDb.read(db => ({
     count: z.int().parse(db.get("SELECT COUNT(*) AS count FROM flow_runs WHERE status='running'")?.count),
@@ -34,7 +35,7 @@ export function apply(ctx: Context, config?: Config): void {
   ctx.plugin({
     name: 'hua-flows-executor',
     inject: ['huaDb', 'canvas', 'canvasYjs', 'generation', 'connections', 'genTasks', 'mediaDerive', 'mediaStore'],
-    apply(child: Context) { installFlows(child, groupConcurrency) },
+    apply(child: Context) { installFlows(child, groupConcurrency, recoverOnStartup) },
   })
   ctx.plugin(FlowsRemoteController)
 }

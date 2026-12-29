@@ -15,9 +15,10 @@
 - [`dsh plugin`](#dsh-plugin)
 - [`dsh acp`](#dsh-acp)
 - [`dsh headless`](#dsh-headless)
+- [`dsh hua`](#dsh-hua)
+- [`dsh hua-run`](#dsh-hua-run)
 - [`dsh sdk`](#dsh-sdk)
 - [`dsh sdk-minimal`](#dsh-sdk-minimal)
-- [`dsh web`](#dsh-web)
 
 <a id="dsh"></a>
 ## `dsh`
@@ -136,46 +137,10 @@ Examples:
 
 ```
 
-<a id="dsh-sdk"></a>
-## `dsh sdk`
+<a id="dsh-hua"></a>
+## `dsh hua`
 
-调用方式: `dsh sdk --help`, `dsh --profile sdk --help`
-
-```text
-Usage: dsh --profile sdk [options]
-
-Serve DeepSeek Harness SDK clients over stdio JSON-RPC.
-
-Options:
-  -h, --help  show this help
-
-Example:
-  dsh --profile sdk     serve one SDK runtime until its client disconnects
-
-```
-
-<a id="dsh-sdk-minimal"></a>
-## `dsh sdk-minimal`
-
-调用方式: `dsh sdk-minimal --help`, `dsh --profile sdk-minimal --help`
-
-```text
-Usage: dsh --profile sdk-minimal [options]
-
-Serve DeepSeek Harness SDK clients over stdio JSON-RPC.
-
-Options:
-  -h, --help  show this help
-
-Example:
-  dsh --profile sdk-minimal     serve one SDK runtime until its client disconnects
-
-```
-
-<a id="dsh-web"></a>
-## `dsh web`
-
-调用方式: `dsh web --help`, `dsh --profile web --help`
+调用方式: `dsh hua --help`, `dsh --profile hua --help`, `dsh web --help`, `dsh --profile web --help`
 
 ```text
 Usage: dsh --profile web [options]
@@ -209,5 +174,71 @@ Examples:
                                              advertise a prefix-stripping HTTPS proxy entry and admit its authority
   dsh --profile web --tls-cert ./server-chain.pem --tls-key ./server-key.pem
                                              serve HTTPS with an existing certificate and key
+
+```
+
+<a id="dsh-hua-run"></a>
+## `dsh hua-run`
+
+调用方式: `dsh hua-run --help`, `dsh --profile hua-run --help`
+
+```text
+Usage: dsh hua-run [options] [任务...]
+
+让 hua 助手完成一项任务后退出。答复、画布和文件路径写到标准输出，过程和提示写到标准错误。
+
+Arguments:
+  任务                      任务文字，多个词用空格连接，- 表示从标准输入读取
+
+Options:
+  --workspace <目录>        工作区目录，默认为当前目录
+  --allow-spend           允许本次任务直接生成图片、视频和音频，不逐次确认
+  --json                  标准输出改为逐行 JSON，最后一行含会话、画布、文件路径和结果
+  --permission-mode <预设>  本次任务使用的权限预设
+  --approval-policy <方式>  文件、命令等权限请求的处理方式 (choices: "ask", "never")
+  -h, --help              显示这份说明
+
+示例：
+  dsh hua-run "把 剧本.md 按集拆成画布"
+  dsh hua-run --workspace ~/作品/雾港 --allow-spend "为第 1 集的每个角色生成一张定妆照"
+  dsh hua-run --json "列出这个工作区的画布" > result.jsonl
+  dsh hua-run - < 任务.txt
+
+退出码：0 完成，1 失败，2 需要确认生成但无法确认，3 hua 的数据正被占用。
+```
+
+<a id="dsh-sdk"></a>
+## `dsh sdk`
+
+调用方式: `dsh sdk --help`, `dsh --profile sdk --help`
+
+```text
+Usage: dsh --profile sdk [options]
+
+Serve DeepSeek Harness SDK clients over stdio JSON-RPC.
+
+Options:
+  -h, --help  show this help
+
+Example:
+  dsh --profile sdk     serve one SDK runtime until its client disconnects
+
+```
+
+<a id="dsh-sdk-minimal"></a>
+## `dsh sdk-minimal`
+
+调用方式: `dsh sdk-minimal --help`, `dsh --profile sdk-minimal --help`
+
+```text
+Usage: dsh --profile sdk-minimal [options]
+
+Serve DeepSeek Harness SDK clients over stdio JSON-RPC.
+
+Options:
+  -h, --help  show this help
+
+Example:
+  dsh --profile sdk-minimal     serve one SDK runtime until its client disconnects
 
 ```

@@ -21,7 +21,7 @@ export interface DeliveryLease {
 }
 
 /** 投递方可用的收据操作，租约仅覆盖本次领取的状态版本。 */
-export type DeliveryReceipts = Pick<Receipts, 'scan' | 'claim' | 'renew' | 'finish'>
+export type DeliveryReceipts = Pick<Receipts, 'scan' | 'undelivered' | 'claim' | 'renew' | 'finish'>
 
 /** 扫描和领取使用同一到期条件，未到期的租约留给原持有人。 */
 export class Receipts {
@@ -42,6 +42,12 @@ export class Receipts {
       }
     }
     return { sessions, next }
+  }
+
+  /** 会话是否还有未确认送达的结果，包含正由其他持有人投递的。 */
+  undelivered(session: SessionId): boolean {
+    return this.database.read(db => tables.some(table =>
+      db.get(`SELECT 1 FROM ${table} WHERE session_id=? AND state != 'delivered' LIMIT 1`, [session]) !== undefined))
   }
 
   /** 在单个写事务内领取会话积压的全部可用版本。 */

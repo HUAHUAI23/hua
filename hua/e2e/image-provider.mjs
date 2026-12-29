@@ -73,9 +73,11 @@ export function apply(ctx) {
   }), 'replay BYOK connection')
   const lifetime = new AbortController()
   ctx.effect(() => () => lifetime.abort(), 'stop image replay')
-  ctx.provide('generationRouteResolver', createGenerationRouteResolver(ctx.connections, {
+  const credentials = process.env.HUA_MOCK_IMAGE_DESKTOP_CREDENTIALS === '1' ? ctx.get('credentials') : {
     resolve: async () => ({ source: 'keychain', value }),
-  }, {
+  }
+  if (!credentials) throw new Error('Expected Host credentials for the image replay')
+  ctx.provide('generationRouteResolver', createGenerationRouteResolver(ctx.connections, credentials, {
     async request(request, init) {
       if (request.url !== url.href && !request.url.startsWith(receiptPrefix) && !request.url.startsWith(pollPrefix)) {
         throw new Error('Unexpected image URL')

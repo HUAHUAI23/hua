@@ -34,6 +34,9 @@
       "path": "../../packages/bundle/headless"
     },
     {
+      "path": "../../hua/packages/agent/cli-run"
+    },
+    {
       "path": "../../packages/bundle/web-app"
     },
     {

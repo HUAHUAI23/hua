@@ -672,6 +672,25 @@ describe('@hua/canvas-yjs', () => {
     expect(context.canvas.canUndoAgentCall(id, callOrigin.callId)).toBe('already-undone')
   })
 
+  it('lists live canvases changed by one Session in creation order', () => {
+    const database = createDatabase(databases)
+    const provider = createProvider(database, providers)
+    const context = new Context()
+    contexts.push(context)
+    new CanvasServiceController(context, provider)
+    const session = SessionId('session-run')
+    const add = { op: 'add_node', node: { nodeType: 'text', title: 'Note' } } as const
+    const [first, second, removed, other, untouched] = ['1', '2', '3', '4', '5'].map(title => context.canvas.create({ title }).id)
+    for (const [index, id] of [second!, first!, first!, removed!].entries()) {
+      context.canvas.apply(id, [add], { author: 'agent', sessionId: session, callId: `call-${index}` })
+    }
+    context.canvas.apply(other!, [add], { author: 'agent', sessionId: SessionId('session-other'), callId: 'call-0' })
+    context.canvas.apply(untouched!, [add], { author: 'person', clientId: 'window' })
+    context.canvas.manage({ canvasId: removed!, action: 'delete', title: '3' })
+    expect(context.canvas.canvasesChangedBy?.(session)).toEqual([first, second])
+    expect(context.canvas.canvasesChangedBy?.(SessionId('session-none'))).toEqual([])
+  })
+
   it('matches agent receipts across sessions and rejects identity or scope supplied by a client', () => {
     const database = createDatabase(databases)
     const provider = createProvider(database, providers)

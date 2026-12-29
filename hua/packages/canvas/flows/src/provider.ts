@@ -306,8 +306,9 @@ function reservedRequest(
 /**
  * @param ctx - Host providers used to execute and persist runs.
  * @param groupConcurrency - Maximum in-flight members per group run.
+ * @param recoverOnStartup - Resume existing reservations only on a Host that can submit them.
  */
-export function installFlows(ctx: Context, groupConcurrency: number): void {
+export function installFlows(ctx: Context, groupConcurrency: number, recoverOnStartup: boolean): void {
   const store = new FlowStore(ctx.huaDb)
   const restored = store.settleRestoredReservations()
   const pumping = new Set<FlowRunId>()
@@ -569,6 +570,7 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
   })
 
   for (const id of restored) publish(id)
+  if (!recoverOnStartup) return
   for (const run of store.active()) {
     for (const member of run.nodes) {
       if (member.status !== 'running') continue

@@ -1,0 +1,33 @@
+{
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": { "rootDir": "src", "outDir": "lib/types" },
+  "include": ["src"],
+  "references": [
+    { "path": "../../../../vendor/cordis" },
+    { "path": "../../../../vendor/include" },
+    { "path": "../../../../vendor/schemastery" },
+    { "path": "../../../../packages/core/agent" },
+    { "path": "../../../../packages/core/agent-default-model" },
+    { "path": "../../../../packages/core/session" },
+    { "path": "../../../../packages/llm/llm" },
+    { "path": "../../../../packages/core/tools" },
+    { "path": "../../../../packages/util/atomic-write" },
+    { "path": "../../../../packages/util/error" },
+    { "path": "../../../../packages/credentials/credentials" },
+    { "path": "../../../../packages/boot/cmdline" },
+    { "path": "../../../../packages/bundle/headless" },
+    { "path": "../../../../packages/jobs/jobs" },
+    { "path": "../../../../packages/interaction/user-approval" },
+    { "path": "../../../../packages/session/working-directory" },
+    { "path": "../../../../packages/workspace/workspace" },
+    { "path": "../../../../packages/deliverables/workspace-changes" },
+    { "path": "../../agent/agent-kit" },
+    { "path": "../../agent/policy" },
+    { "path": "../../canvas/canvas" },
+    { "path": "../../foundation/contracts" },
+    { "path": "../../foundation/ids" },
+    { "path": "../../generation/gen-tasks" },
+    { "path": "../../media/media-store" },
+    { "path": "../../../bundle/hua-base" }
+  ]
+}

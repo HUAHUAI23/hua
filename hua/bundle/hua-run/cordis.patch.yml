@@ -1,0 +1,368 @@
+# dsh hua-run：在命令行完成一项任务。沿用桌面版的 Host 插件和数据，不启动网页服务，不加载界面插件。
+
+- id: headless-startup
+  disabled: true
+
+- insert:
+    - id: hua-run-credentials
+      name: '@hua/cli-run/credentials'
+
+    - id: hua-run-startup
+      name: '@hua/cli-run/startup'
+
+    - id: hua-run
+      name: '@hua/cli-run'
+
+- id: headless-runner
+  config:
+    task: !!js ctx.headlessStartup.task
+    json: !!js ctx.headlessStartup.json
+    agentPreset: hua-general
+
+# 助手说明由 hua-general 预设提供，不沿用 headless 的编程助手身份。
+- id: system-prompt
+  config:
+    personaPrefix: ''
+
+- id: authorization
+  disabled: false
+
+# 密钥和云端账号都要经桌面主进程读取，命令行里没有它。
+- id: hua-gen-tasks
+  config:
+    recoverOnStartup: false
+
+- id: hua-flows
+  config:
+    recoverOnStartup: false
+
+- id: credentials-keychain
+  disabled: true
+
+- id: hua-account-platform
+  disabled: true
+
+- id: hua-account
+  disabled: true
+
+- id: mcp-account
+  disabled: true
+
+# hua 关闭了 DeepSeek 账号，桌面版同样用不到依赖它的插件。
+- id: web-search-deepseek
+  disabled: true
+
+- id: web-deepseek-api
+  disabled: true
+
+- id: llm-deepseek
+  disabled: true
+
+# 只供 Host 插件在进程内登记，不接受外部连接。
+- id: connection
+  inject: []
+  config:
+    trustedHosts: []
+
+# 它把确认和提问交给界面并一直等待答复。关闭后确认由终端处理，提问直接回复无人回答。
+- id: api-remotes
+  disabled: true
+
+# 网页服务，以及只为浏览器提供内容的插件。
+- id: web-startup
+  disabled: true
+
+- id: webserver
+  disabled: true
+
+- id: web-runtime
+  disabled: true
+
+- id: harness-dev-context
+  disabled: true
+
+- id: client-hmr
+  disabled: true
+
+- id: modules
+  disabled: true
+
+- id: script-realm
+  disabled: true
+
+- id: script-realm-iframe
+  disabled: true
+
+- id: cordis-client-runner
+  disabled: true
+
+- id: open-in-app
+  disabled: true
+
+- id: directory-picker
+  disabled: true
+
+- id: shared-texture
+  disabled: true
+
+- id: locale
+  disabled: true
+
+- id: shortcuts
+  disabled: true
+
+- id: resources
+  disabled: true
+
+# 界面插件。
+- id: ui-file-actions
+  disabled: true
+
+- id: ui-context-menu
+  disabled: true
+
+- id: ui-open-in-app
+  disabled: true
+
+- id: ui-settings-account
+  disabled: true
+
+- id: ui-account-notifications
+  disabled: true
+
+- id: ui-theme
+  disabled: true
+
+- id: ui-shortcuts
+  disabled: true
+
+- id: ui-layout
+  disabled: true
+
+- id: ui-responsive
+  disabled: true
+
+- id: ui-react
+  disabled: true
+
+- id: ui-slots
+  disabled: true
+
+- id: ui-primitives
+  disabled: true
+
+- id: ui-dockkit
+  disabled: true
+
+- id: ui-renderer
+  disabled: true
+
+- id: ui-session
+  disabled: true
+
+- id: ui-session-status
+  disabled: true
+
+- id: ui-sidebar
+  disabled: true
+
+- id: ui-sidebar-right
+  disabled: true
+
+- id: ui-sidebar-documentpreview
+  disabled: true
+
+- id: ui-sidebar-browser
+  disabled: true
+
+- id: ui-sidebar-terminal
+  disabled: true
+
+- id: ui-sidebar-files
+  disabled: true
+
+- id: ui-settings
+  disabled: true
+
+- id: ui-settings-general
+  disabled: true
+
+- id: ui-settings-models
+  disabled: true
+
+- id: ui-plugin-manager
+  disabled: true
+
+- id: ui-connector-account
+  disabled: true
+
+- id: ui-conversation
+  disabled: true
+
+- id: ui-approval
+  disabled: true
+
+- id: ui-chat
+  disabled: true
+
+- id: ui-brand-official
+  disabled: true
+
+- id: ui-attachment
+  disabled: true
+
+- id: ui-file-drag
+  disabled: true
+
+- id: ui-tool
+  disabled: true
+
+- id: ui-cordis
+  disabled: true
+
+- id: ui-deliverables
+  disabled: true
+
+- id: client-ui-action-cards
+  disabled: true
+
+- id: client-ui-creation-recommendations
+  disabled: true
+
+- id: client-ui-plugin-recommendations
+  disabled: true
+
+- id: ui-workspace
+  disabled: true
+
+- id: ui-directory-picker-browse
+  disabled: true
+
+- id: ui-directory-picker-native
+  disabled: true
+
+- id: ui-workflow-run
+  disabled: true
+
+- id: ui-input-trigger
+  disabled: true
+
+- id: ui-commands
+  disabled: true
+
+- id: ui-skill
+  disabled: true
+
+- id: ui-agent-team
+  disabled: true
+
+- id: ui-subagent
+  disabled: true
+
+- id: ui-reference
+  disabled: true
+
+- id: ui-secret-mask
+  disabled: true
+
+- id: ui-jobs
+  disabled: true
+
+- id: ui-schedule
+  disabled: true
+
+- id: ui-session-panel
+  disabled: true
+
+- id: ui-goal
+  disabled: true
+
+- id: ui-message-feedback
+  disabled: true
+
+- id: ui-model-selection
+  disabled: true
+
+- id: ui-permission
+  disabled: true
+
+- id: ui-agent-preset
+  disabled: true
+
+- id: entry-customization
+  disabled: true
+
+- id: ui-settings-session-log
+  disabled: true
+
+- id: ui-settings-shell
+  disabled: true
+
+- id: ui-settings-agent-loop
+  disabled: true
+
+- id: ui-settings-subagent
+  disabled: true
+
+- id: ui-settings-web-search
+  disabled: true
+
+- id: ui-plan
+  disabled: true
+
+- id: ui-user-questions
+  disabled: true
+
+- id: ui-trajectory
+  disabled: true
+
+- id: hua-ui-account
+  disabled: true
+
+- id: hua-ui-settings-models
+  disabled: true
+
+- id: hua-ui-hello
+  disabled: true
+
+- id: hua-ui-layout-host
+  disabled: true
+
+- id: hua-ui-layout
+  disabled: true
+
+- id: hua-ui-canvas
+  disabled: true
+
+- id: hua-ui-cards
+  disabled: true
+
+- id: hua-ui-kit
+  disabled: true
+
+- id: hua-ui-media
+  disabled: true
+
+- id: hua-ui-reference
+  disabled: true
+
+- id: hua-ui-assets
+  disabled: true
+
+- id: hua-ui-documents
+  disabled: true
+
+- id: hua-ui-knowledge
+  disabled: true
+
+- id: hua-ui-playbooks
+  disabled: true
+
+- id: hua-ui-free-chat
+  disabled: true
+
+- id: hua-ui-tasks
+  disabled: true
+
+- id: hua-ui-brand
+  disabled: true

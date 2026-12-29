@@ -1,6 +1,6 @@
 # CLI-1 hua 命令行
 
-[#1078](https://github.com/HUAHUAI23/hua/issues/1078) · B0 已于 2026-12-28 确认。桌面版已保存密钥的读取归 [#1119](https://github.com/HUAHUAI23/hua/issues/1119)，同时运行、进度、中断后继续和导出归 [#1101](https://github.com/HUAHUAI23/hua/issues/1101)，无桌面版机器的密钥保存归 [#1098](https://github.com/HUAHUAI23/hua/issues/1098)。结论见文末。
+[#1078](https://github.com/HUAHUAI23/hua/issues/1078) · B0 已于 2026-12-28 确认。桌面版已保存密钥的读取归 [#1119](https://github.com/HUAHUAI23/hua/issues/1119)，同时运行、进度、中断后继续和导出归 [#1101](https://github.com/HUAHUAI23/hua/issues/1101)，无桌面版机器的密钥保存归 [#1098](https://github.com/HUAHUAI23/hua/issues/1098)。使用方法见[使用说明](../runbooks/hua-run.md)，结论见文末。
 
 ## 命令
 
@@ -17,16 +17,18 @@
 
 ## 组合
 
-依次叠加 `dsh-base`、`dsh-web-app`、`dsh-headless`、`hua-base` 和新增的 `hua/bundle/hua-run`。`hua-run` 关闭网页服务、界面插件和依赖它们的 Host 插件，`connection` 只在进程内使用。已用空数据目录、不连模型，以 `--patch` 叠加的方式实测两种组合：
+依次叠加 `dsh-base`、`dsh-web-app`、`dsh-headless`、`hua-base` 和 [`hua/bundle/hua-run`](../../bundle/hua-run/cordis.patch.yml)。`hua-run` 只有配置，关闭网页服务、界面插件和依赖它们的 Host 插件，`connection` 只在进程内使用。插件代码在 [`@hua/cli-run`](../../packages/agent/cli-run/src/index.ts)，因为 profile 不能加载组合包自身的代码。`api-remotes` 也必须关闭，它会把确认和提问转给界面并一直等待。定稿前用空数据目录、不连模型，以 `--patch` 叠加的方式实测两种组合：
 
 - 不含 `web-app`：11 个插件不能启用。助手预设缺少 `preset-standard` 模板，`hua-base` 另有 24 项改动找不到目标。
 - 含 `web-app` 并关闭界面，临时改用底座的文件凭据、关闭云端账号：插件全部启用，改动都能找到目标，运行到「未配置模型」为止。
 
-headless 现在不加载助手预设，也拒绝继续带预设的会话，直接使用会缺少全部 hua 工具。拟给它增加可选的 `agentPreset` 配置，`hua-run` 设为 `hua-general`，不设时行为不变。它也不登记工作区，由 `hua-run` 按桌面版的方式登记，画布和角色才会归到同一工作区。
+headless 增加了可选的 `agentPreset` 配置，`hua-run` 设为 `hua-general`，否则会缺少全部 hua 工具。它还在提交任务前、空闲时和结束时各发出一个[运行事件](../../../packages/bundle/headless/README.zh.md)，`hua-run` 借此登记工作区、等待生成和输出结果。两者不使用时 headless 行为不变。
 
-清单测试从两份 profile 的实际配置取助手工具并比对。预计只缺电脑操作和随包 Python 环境，两者依赖桌面进程。用户在桌面版自行安装的插件属于 `desktop` profile，命令行不加载。测试同时断言没有启用界面插件和监听端口。
+桌面版的模型、连接和「询问 / 直接生成」设置保存在它自己的 profile 中。命令行启动前取其中的插件配置和关闭状态，写成 `HUA_HOME/cli/desktop-settings.yml` 叠加上来，不带入用户在桌面版自行安装的插件。
 
-生成是后台任务，headless 在助手空闲时就退出。`hua-run` 等本会话发起的任务结束、助手处理完结果后才退出。
+端到端用例比对模型实际收到的工具，命令行只缺 6 个云端账号类工具。另一条用例比对两份 profile 启用的插件，逐项列出没有启用的 Host 插件和原因，并断言没有启用界面插件和网页服务。
+
+`hua-run` 等本会话及子会话发起的生成、下载重试、合成、流程、写作和参考分析结束，助手处理完结果后才退出。命令行无法使用桌面凭据，关闭生成任务与流程的启动恢复，旧任务留给桌面版继续处理。安装版的 `dsh` 为它设置真实模型模式和随包 FFmpeg，与桌面版相同。
 
 ## 并发
 

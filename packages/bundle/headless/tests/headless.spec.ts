@@ -1004,6 +1004,59 @@ describe('headless runner', () => {
     return mount
   }
 
+  it('prepares the run before the task, settles until no listener waits, and appends the report', async () => {
+    const calls: string[] = []
+    const test = await bench({ afterPrompt(session, message) {
+      calls.push('task')
+      appendTurn(session, 1, message, 'submitted', true)
+    } })
+    let pending = 2
+    test.ctx.on('headless/prepare', () => { calls.push('prepare') })
+    test.ctx.on('headless/settle', async (agent) => {
+      calls.push(`settle ${pending}`)
+      if (pending-- !== 1) return pending < 0 ? undefined : true
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'result' }], source: { kind: 'user' } }))
+      return true
+    })
+    test.ctx.on('headless/report', (_agent, report) => {
+      expect(report).toEqual({ lines: [], fields: {}, exitCode: 0 })
+      report.lines.push('file: a.png', 'file: b.png')
+      report.exitCode = 7
+    })
+    expect(await test.run()).toMatchObject({ code: 7, out: 'submitted\n\nfile: a.png\nfile: b.png\n', order: ['flush', 'exit'] })
+    expect(calls).toEqual(['prepare', 'task', 'settle 2', 'settle 1', 'task', 'settle 0'])
+    await test.ctx.fiber.dispose()
+  })
+
+  it('writes the report without a blank first line when the run gave no answer', async () => {
+    const test = await bench({ afterPrompt(session, message) { appendTurn(session, 1, message, undefined, false) } })
+    test.ctx.on('headless/report', (_agent, report) => { report.lines.push('nothing submitted') })
+    expect(await test.run()).toMatchObject({ code: 1, out: 'nothing submitted\n' })
+    await test.ctx.fiber.dispose()
+  })
+
+  it('adds report fields to the final event without replacing the event fields', async () => {
+    const test = await bench({ afterPrompt(session, message) { appendTurn(session, 1, message, 'done', true) } }, { json: true })
+    test.ctx.on('headless/report', (_agent, report) => {
+      report.lines.push('not shown')
+      Object.assign(report.fields, { files: ['a.png'], type: 'other', text: 'other' })
+    })
+    const { out, code } = await test.run()
+    expect(code).toBe(0)
+    expect(JSON.parse(out.trim().split('\n').at(-1)!)).toMatchObject({ type: 'final', text: 'done', files: ['a.png'] })
+    expect(out).not.toContain('not shown')
+    await test.ctx.fiber.dispose()
+  })
+
+  it('fails without submitting the task when preparation rejects', async () => {
+    const afterPrompt = vi.fn()
+    const test = await bench({ afterPrompt })
+    test.ctx.on('headless/prepare', () => Promise.reject(new Error('no model')))
+    expect(await test.run()).toMatchObject({ code: 1, out: '', err: 'dsh: no model\n' })
+    expect(afterPrompt).not.toHaveBeenCalled()
+    await test.ctx.fiber.dispose()
+  })
+
   it('composes the configured agent preset before the task and records it in a fresh Session', async () => {
     let session: Session | undefined
     const test = await bench({ afterPrompt(live, message, agent) {

@@ -600,14 +600,22 @@ export function migrateAll(database: HuaDatabase, modules: readonly ModuleMigrat
  */
 export function upgradeDatabase(database: HuaDatabase, modules: readonly ModuleMigrations[], appVersion: string): UpgradeReport {
   assertAppVersion(appVersion)
-  const { pending, hasHistory } = database.read((session) => ({
-    pending: planMigrations(session, modules).length > 0,
-    hasHistory: session.get('SELECT 1 AS found FROM hua_migrations LIMIT 1') !== undefined,
-  }))
-  if (!pending) return { applied: [] }
-  if (!hasHistory) return migrateAll(database, modules)
+  if (!needsUpgrade(database, modules)) return migrateAll(database, modules)
   const backupFile = database.backupBeforeUpdate(appVersion)
   return { ...migrateAll(database, modules), backupFile }
+}
+
+/**
+ * Whether existing data must be backed up and migrated before plugins start. A new database without migration
+ * history only needs its tables created, so it does not count.
+ * @param database - open host database without an active transaction.
+ * @param modules - complete migration list of every module, each module once.
+ * @returns true while an existing database has unapplied migrations.
+ * @throws HuaDbError when a newer release wrote the database.
+ */
+export function needsUpgrade(database: HuaDatabase, modules: readonly ModuleMigrations[]): boolean {
+  return database.read(session => planMigrations(session, modules).length > 0
+    && session.get('SELECT 1 AS found FROM hua_migrations LIMIT 1') !== undefined)
 }
 
 const TASK_RESTORE_KEYS = {

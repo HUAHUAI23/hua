@@ -37,8 +37,8 @@ export interface JsonProjectionOptions {
 
 /** The live handle of one `--json` projection. */
 export interface JsonProjection {
-  /** Write the answer and durable turn reason; omission reports no terminal turn. */
-  finish(text: string, reason?: SessionEvent<'turn/end'>['data']['reason']): void
+  /** Write the answer, durable turn reason, and extra fields; an omitted reason reports no terminal turn. */
+  finish(text: string, reason?: SessionEvent<'turn/end'>['data']['reason'], fields?: Readonly<Record<string, unknown>>): void
   /** Stop observing the Session. */
   dispose(): void
 }
@@ -321,10 +321,10 @@ export function projectJsonRun(
   const stopSession = ctx.on('session/event', onSessionEvent)
 
   return {
-    finish(text: string, reason?: SessionEvent<'turn/end'>['data']['reason']): void {
+    finish(text, reason, fields): void {
       // The answer is the lossless terminal contract, so it is not truncated.
       if (disposed) return
-      sink.write(`${JSON.stringify({ type: 'final', sessionId: agent.id, reason: reason ?? null, text })}\n`)
+      sink.write(`${JSON.stringify({ ...fields, type: 'final', sessionId: agent.id, reason: reason ?? null, text })}\n`)
     },
     dispose(): void {
       disposed = true

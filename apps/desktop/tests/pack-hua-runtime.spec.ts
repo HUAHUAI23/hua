@@ -24,15 +24,17 @@ function workspace(packages: Record<string, Record<string, unknown>>): string {
 
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
 
-it('packs the bundle and transitive Hua runtime dependencies while excluding unrelated plugins', () => {
+it('packs both bundles and transitive Hua runtime dependencies while excluding unrelated plugins', () => {
   const root = workspace({
     'hua/bundle/hua-base': { name: '@hua/hua-base', version: '0.1.0', dependencies: { '@hua/ui-layout': 'workspace:^' } },
+    'hua/bundle/hua-run': { name: '@hua/hua-run', version: '0.1.0', dependencies: { '@hua/cli-run': 'workspace:^' } },
+    'hua/packages/agent/cli-run': { name: '@hua/cli-run', version: '0.1.0' },
     'hua/packages/ui/layout': { name: '@hua/ui-layout', version: '0.1.0', dependencies: { '@hua/canvas': 'workspace:^', react: '^19.0.0' } },
     'hua/packages/canvas/core': { name: '@hua/canvas', version: '0.1.0' },
     'hua/packages/unused/plugin': { name: '@hua/unused', version: '0.1.0' },
   })
   expect(selectHuaRuntimePackages(root).map(member => member.name)).toEqual([
-    '@hua/canvas', '@hua/hua-base', '@hua/ui-layout',
+    '@hua/canvas', '@hua/cli-run', '@hua/hua-base', '@hua/hua-run', '@hua/ui-layout',
   ])
 })
 
