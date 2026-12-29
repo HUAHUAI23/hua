@@ -1,3 +1,4 @@
+import { beginConnection, moveToHandle } from './helpers/canvas.ts'
 import { expandSidebar } from './helpers/sidebar.ts'
 import { readFile } from 'node:fs/promises'
 import { MOCK_PNG_BASE64, SAMPLE_SHOT_MP4_PATH } from './fixtures/three-shot-media.ts'
@@ -750,19 +751,7 @@ for (const kind of ['image_generation', 'video_generation']) {
       const inputs = page.locator('[data-side="target"]')
       await expect(inputs).toHaveCount(1)
       await expect(page.locator('[data-side="source"]')).toHaveCount(1)
-      // The plus and the connection radius scale with the viewport. Mouse coordinates use screen pixels.
-      const moveToHandle = async (handle: Locator, offset: number) => {
-        const point = await handle.evaluate((element, distance) => {
-          const viewport = element.closest('.react-flow__viewport')
-          if (!viewport) throw new Error('Missing canvas viewport')
-          const zoom = new DOMMatrixReadOnly(getComputedStyle(viewport).transform).a
-          const box = element.getBoundingClientRect()
-          return { x: box.x + box.width / 2 + distance * zoom, y: box.y + box.height / 2 }
-        }, offset)
-        await page.mouse.move(point.x, point.y, { steps: 6 })
-      }
-      await moveToHandle(page.locator('[data-handle-id="output"]'), 18)
-      await page.mouse.down()
+      await beginConnection(page.locator('[data-handle-id="output"]'))
       for (const offset of [-18, -30]) {
         await moveToHandle(inputs, offset)
         await expect(inputs).toHaveClass(/connectingto/)
@@ -803,8 +792,7 @@ test('从生图输出拖到空白处新建生视频，首帧连线与节点一�
     const drag = async () => {
       expect(await page.evaluate(({ x, y }) =>
         document.elementFromPoint(x, y)?.classList.contains('react-flow__pane'), { x: dropX, y })).toBe(true)
-      await source.hover()
-      await page.mouse.down()
+      await beginConnection(source)
       await page.mouse.move(dropX, y, { steps: 16 })
       const drop = await canvasPoint(source, { x: dropX, y })
       await page.mouse.up()
@@ -930,7 +918,7 @@ for (const language of ['zh', 'en'] as const) {
         }
       }
       if (language === 'en') {
-        await page.locator('[data-sidebar-toggle]').click()
+        await expandSidebar(page)
         const label = page.getByText('Automations', { exact: true })
         await expect(label).toBeVisible()
         await expect.poll(() => label.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)

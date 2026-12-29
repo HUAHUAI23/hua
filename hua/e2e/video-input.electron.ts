@@ -1,5 +1,6 @@
 /** Connecting images and shots to video nodes: the use is decided on drop and can be changed in the node form. */
 import { expect, test, type Locator, type Page } from 'playwright/test'
+import { beginConnection } from './helpers/canvas.ts'
 import { withApp } from './fixtures.ts'
 import { MOCK_PNG_BASE64 } from './fixtures/three-shot-media.ts'
 
@@ -42,8 +43,7 @@ async function dropImage(page: Page, name: string, base64: string, x: number, y:
 /** Drag from the output of one node and release on the body of another, away from its handles. */
 async function dragOnto(page: Page, source: Locator, target: Locator) {
   await source.hover()
-  await source.locator('[data-handle-id="output"]').hover()
-  await page.mouse.down()
+  await beginConnection(source.locator('[data-handle-id="output"]'))
   const box = await target.boundingBox()
   if (!box) throw new Error('Drop target is not visible')
   await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.3, { steps: 12 })
@@ -70,7 +70,9 @@ test('图片拖到生视频节点依次成为首帧和尾帧，切换到参考�
   await withApp(async ({ openCanvas, page, resizeWindow }) => {
     await resizeWindow(1440, 900)
     await openCanvas()
-    const video = await addVideo(page, 0.76, 0.23)
+    // Leave space below the card for the toolbar while its top edge is too close to the header.
+    await page.getByRole('button', { name: /^(Zoom out|缩小)$/ }).click()
+    const video = await addVideo(page, 0.76, 0.18)
     const toolbar = page.locator('[data-node-toolbar]')
     await expect.poll(async () => {
       const box = await video.boundingBox()
