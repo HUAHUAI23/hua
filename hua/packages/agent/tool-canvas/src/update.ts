@@ -22,17 +22,12 @@ const patchParameterSpec = deriveMergedObjectSpecFromZod(NodePatchSchema, {
   omitKeys: ['selectedOutput'],
   optionalKeys: ['nodeType'],
   optionalNestedKeys: ['id', 'order', 'required'],
-  description: '要替换的可编辑字段（仅传入需修改的字段；选用历史输出版本用 canvas_select_output，移动或改尺寸用 canvas_move_nodes）。',
+  description: '只传要改的字段。选版本用 canvas_select_output，移动或缩放用 canvas_move_nodes。',
   descriptions: {
-    nodeType: '目标节点类型；省略时按当前画布节点自动匹配。',
-    title: '新节点标题。',
-    text: '文本节点正文。',
-    prompt: '生图或生视频提示词。',
-    model: '已登记的生成模型 key，传 null 清除模型。',
-    params: '模型参数对象（按该字段整体替换，需保留的参数一并传入）。',
-    mediaSlots: '输入素材槽位（生图用 inputImages；生视频用 firstFrame 首帧、lastFrame 尾帧、referenceImages/Videos/Audios 参考素材）。',
-    media: '本地媒体节点引用的媒体元数据，传 null 清除。',
-    documentId: '文档引用节点关联的文档 ID。',
+    model: '已登记的模型 key，null 清除。',
+    params: '整体替换，须包含要保留的参数。',
+    mediaSlots: '生图用 inputImages，视频用 firstFrame、lastFrame、referenceImages/Videos/Audios。',
+    media: '本地媒体引用，null 清除。',
   },
 })
 
@@ -61,22 +56,13 @@ const cropArgSchema = z.strictObject({
 const cropParameterSpec = {
   type: 'object',
   additionalProperties: false,
-  description: '非破坏性裁切该图片节点（生图或图片上传）的当前图片并设为新版本；不能同时传 patch、annotate 或 collage。',
+  description: '裁切需传 aspect 或图内像素框 rect，free 时必传 rect。position 默认居中。默认追加版本，asNewNode 为真或上传图无历史时在右侧新建节点。',
   properties: {
-    aspect: {
-      type: 'string',
-      enum: CANVAS_CROP_ASPECTS,
-      description: '目标比例（original、1:1、16:9、9:16、4:3、3:4；仅在给出 rect 时可为 free）。',
-    },
-    position: {
-      type: 'string',
-      enum: CANVAS_CROP_POSITIONS,
-      description: '可选主体保留位置（center 居中、top 偏上、bottom 偏下、left 偏左、right 偏右及四角），默认 center。',
-    },
+    aspect: { type: 'string', enum: CANVAS_CROP_ASPECTS },
+    position: { type: 'string', enum: CANVAS_CROP_POSITIONS },
     rect: {
       type: 'object',
       additionalProperties: false,
-      description: '可选精确像素选框（不放大，须在原图尺寸内）。',
       properties: {
         x: { type: 'integer', required: true },
         y: { type: 'integer', required: true },
@@ -84,16 +70,13 @@ const cropParameterSpec = {
         height: { type: 'integer', required: true },
       },
     },
-    asNewNode: {
-      type: 'boolean',
-      description: '设为 true 或上传节点没有版本记录时，在源节点右侧新建图片节点。其余情况追加为当前节点新版本。',
-    },
+    asNewNode: { type: 'boolean' },
   },
 } as const
 
 const annotationParameterSpec = {
   type: 'array',
-  description: '替换当前图片的整组标注，原图保留。坐标从左上起按宽高归一化到 0～1。画笔传路径，圆圈和方框传对角，箭头传起终点，文字传左上角和 text。粗细 size 取 1、2、3。',
+  description: '整组替换标注，坐标按宽高归一化到 0～1，size 取 1～3。画笔传路径，椭圆和方框传对角，箭头传起终点，文字传左上角和 text。',
   items: {
     type: 'object', additionalProperties: false,
     properties: {
@@ -158,22 +141,22 @@ export function createCanvasUpdateNodeTool(
 ): HuaToolDefinition {
   return defineHuaTool({
     name: 'canvas_update_node',
-    description: '修改当前画布的单个节点（标题、正文、提示词、模型、参数、输入素材槽位、媒体或文档引用），或标注图片，或按比例与主体位置裁切图片（无版本记录的上传图片会在右侧新建节点），也可用 collage 将多张图片按顺序拼到新节点。位置尺寸用 canvas_move_nodes，选用版本用 canvas_select_output。返回更新字段或新媒体尺寸，不触发生成、不收费。',
+    description: '免费编辑当前画布节点，patch、crop、annotate、collage 四选一。图片坐标从左上起，标注后下游默认用原图。编辑不触发生成，生成按权限设置请求批准。',
     hua: canvasToolMetadata.canvas_update_node,
     parameters: {
-      nodeId: { type: 'string', required: true, description: '目标节点 ID（从 canvas_read 或 canvas_add_nodes 获取）。' },
+      nodeId: { type: 'string', required: true },
       patch: patchParameterSpec,
       crop: cropParameterSpec,
       annotate: annotationParameterSpec,
       collage: {
         type: 'object', additionalProperties: false,
-        description: '第一张用 nodeId，其余图片按阅读顺序写入 additionalNodeIds。不能同时传 patch、annotate 或 crop。',
+        description: '拼图新建节点，nodeId 为首图，其余按顺序传至少一张，节点不重复。间距 0～512 像素，默认 16。底色用 #RRGGBB，默认 transparent，默认不显示名称。',
         properties: {
           additionalNodeIds: { type: 'array', required: true, items: { type: 'string' } },
-          layout: { type: 'string', required: true, enum: COLLAGE_LAYOUTS, description: 'horizontal 横排、vertical 竖排、grid 网格。' },
-          gap: { type: 'integer', description: '图片间距，0–512 像素，默认 16。' },
-          background: { type: 'string', description: '底色 #RRGGBB，默认 transparent 透明。' },
-          showNames: { type: 'boolean', description: '在每张图片下方显示名称，默认关闭。' },
+          layout: { type: 'string', required: true, enum: COLLAGE_LAYOUTS },
+          gap: { type: 'integer' },
+          background: { type: 'string' },
+          showNames: { type: 'boolean' },
         },
       },
     },
