@@ -17,8 +17,8 @@ export interface DialogProps {
   readonly heading?: ReactNode
   /** Optional sentence under the heading. */
   readonly description?: string | undefined
-  /** Defaults to 640px for forms, 960px for content, or 440px for a confirmation without a body. Use `page` for full-window editors. */
-  readonly size?: 'sm' | 'md' | 'lg' | 'page'
+  /** Defaults to 640px for forms, 960px for content, or 440px for a confirmation without a body. Reserve `compose` for the video editor. */
+  readonly size?: 'sm' | 'md' | 'lg' | 'compose'
   /** Whether an action is running; every way to close the dialog is then ignored. */
   readonly busy?: boolean
   /** Whether closing would lose input; the mask, Escape, and the close button then ask first. */

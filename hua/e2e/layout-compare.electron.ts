@@ -66,6 +66,11 @@ test('对话与画布亮暗外观', async () => {
       await button('展开对话').click()
       await button('画布设置').click()
       await expect(page.getByRole('dialog', { name: '画布设置' })).toBeVisible()
+      await expect(settings).toHaveCSS('width', '960px')
+      const box = (await settings.boundingBox())!
+      expect(box.height).toBeLessThanOrEqual(810)
+      expect(box.y * 2 + box.height).toBeCloseTo(900, 0)
+      await expect(settings).not.toHaveCSS('border-radius', '0px')
       await expect(settings.locator('[data-capability="image"]')).toBeVisible()
       await expect(settings.locator('[data-capability="video"]')).toBeVisible()
       await page.mouse.move(1, 1)
@@ -79,6 +84,20 @@ test('对话与画布亮暗外观', async () => {
       await expect(input).toHaveText('把街角的路灯也写进去')
     }
   }, { asyncProviders: {} })
+})
+
+test('没有模型连接时从画布设置直达生成模型', async () => {
+  await withApp(async ({ openCanvas, page, resizeWindow }) => {
+    await resizeWindow(1440, 900)
+    await openCanvas()
+    await page.getByRole('button', { name: 'Canvas settings', exact: true }).click()
+    const settings = page.getByRole('dialog', { name: 'Canvas settings' })
+    await settings.getByRole('button', { name: 'Set up models' }).click()
+    await expect(settings).toBeHidden()
+    await expect(page.getByRole('dialog')).toHaveCount(1)
+    await expect(page.locator('[data-capability="image"]')).toBeVisible()
+    await expect(page.locator('[data-capability="video"]')).toBeVisible()
+  }, { models: 'product', imageConnection: false })
 })
 
 test('画布默认值用于本画布的新节点，恢复提示词后保留个人副本', async () => {
@@ -104,6 +123,7 @@ test('画布默认值用于本画布的新节点，恢复提示词后保留个�
     await panel.getByRole('button', { name: 'Prompt packages' }).click()
     await panel.getByRole('button', { name: 'Edit', exact: true }).click()
     const editor = page.getByRole('dialog', { name: 'Built-in prompts' })
+    await expect(editor).toHaveCSS('width', '960px')
     const body = editor.locator('textarea').first()
     await body.fill('Keep the light soft.')
     const copy = page.getByRole('dialog', { name: 'My version' })
@@ -184,7 +204,7 @@ test('画布设置滚到窗口上沿时分辨率面板向下展开', async () =>
       return { button: (await trigger.boundingBox())!, bounds: (await panel.boundingBox())! }
     }
 
-    const upper = await openAt(29)
+    const upper = await openAt(4)
     expect(upper.button.y).toBeLessThan(100)
     expect(upper.bounds.y).toBeGreaterThanOrEqual(upper.button.y + upper.button.height + 12)
     expect(upper.bounds.y + upper.bounds.height).toBeLessThanOrEqual(385 - 12)
