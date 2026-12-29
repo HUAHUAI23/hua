@@ -192,7 +192,7 @@ const ACCEPTANCE_UPSTREAM = 'Hua acceptance'
 const SETTINGS_TRIGGER = /^(Settings|设置)$/u
 
 const ACCOUNT_SECTION = /^(Account|账号)$/u
-const ACCOUNT_REGION = /^(Hua account|Hua 账号)$/u
+const ACCOUNT_REGION = /^(hua account|hua 账号)$/u
 const NOT_CONNECTED = /This version is not connected to the cloud|当前版本未接入云端/u
 const SIGN_IN = /^(Sign in|登录)$/u
 

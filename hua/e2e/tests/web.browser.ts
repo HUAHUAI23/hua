@@ -67,7 +67,7 @@ async function withWeb(page: Page, run: (requests: unknown[], restarted: boolean
       const output = createInterface({ input: host.stdout })
       try {
         for await (const line of output) {
-          if (!line.startsWith('Hua: ')) continue
+          if (!line.startsWith('hua: ')) continue
           clearTimeout(startup)
           const origin = new URL(line.slice(5)).origin
           await page.goto(origin)
@@ -426,22 +426,32 @@ async function verifyWebSignIn(page: Page) {
       connection.on('framesent', inspect)
     })
     await withWeb(page, async (_requests, restarted, home) => {
+      const openSettings = page.getByRole('button', { name: /^(Settings|设置)$/u })
+      const settings = page.getByRole('dialog')
+      const openAccount = async () => {
+        await expect(openSettings).toBeVisible()
+        if (await page.getByRole('button', { name: 'Settings', exact: true }).count()) await useChinese(page)
+        await openSettings.click()
+        await settings.getByRole('button', { name: '账号', exact: true }).click()
+        return settings.getByRole('region', { name: 'hua 账号' })
+      }
       if (!restarted) {
         await page.goto(new URL('/auth', page.url()).href)
         const consent = page.getByRole('button', { name: '同意使用文件主密钥' })
         if (await consent.count()) {
+          await page.getByRole('link', { name: '返回 hua' }).click()
+          const unconfigured = await openAccount()
+          await unconfigured.getByRole('button', { name: '登录', exact: true }).click()
+          await expect(unconfigured.getByRole('alert')).toContainText('模型密钥的保存方式')
+          await expect(unconfigured.getByRole('link', { name: '打开验证页面' })).toHaveCount(0)
+          await captureThemes(page, 'credential-setup')
+          await page.goto(new URL('/auth', page.url()).href)
           await consent.click()
           await expect(page.getByRole('alert')).toContainText('已启用文件主密钥')
         }
-        await page.getByRole('link', { name: '返回 Hua' }).click()
+        await page.getByRole('link', { name: '返回 hua' }).click()
       }
-      const openSettings = page.getByRole('button', { name: /^(Settings|设置)$/u })
-      await expect(openSettings).toBeVisible()
-      if (await page.getByRole('button', { name: 'Settings', exact: true }).count()) await useChinese(page)
-      await openSettings.click()
-      const settings = page.getByRole('dialog')
-      await settings.getByRole('button', { name: '账号', exact: true }).click()
-      const account = settings.getByRole('region', { name: 'Hua 账号' })
+      const account = await openAccount()
       if (!restarted) {
         await account.getByRole('button', { name: '登录', exact: true }).click()
         const code = await account.getByText(/^[A-Z2-9]{4}-[A-Z2-9]{4}$/u).innerText()
@@ -471,7 +481,7 @@ async function verifyWebSignIn(page: Page) {
         await verify.getByRole('button').click()
         await expect(verify.locator('dt')).toHaveText(['云端账号：', '设备：', '申请时间：'])
         await expect(verify.locator('dd')).toHaveText([
-          '林青', /^Hua 网页版 · (Linux|macOS|Windows) · [\da-f]{6}$/u, /GMT\+8 \d\d:\d\d:\d\d · (刚刚|\d+分钟前)/u,
+          '林青', /^hua 网页版 · (Linux|macOS|Windows) · [\da-f]{6}$/u, /GMT\+8 \d\d:\d\d:\d\d · (刚刚|\d+分钟前)/u,
         ])
         await expect(verify.locator('main')).toContainText(code)
         await expect(verify.locator('main')).toContainText('会员和额度')

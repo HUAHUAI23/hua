@@ -44,7 +44,7 @@ test('干净环境校验安装、离线插件、升级、恢复和保留数据�
     const timer = setTimeout(() => running.kill('SIGKILL'), 90_000)
     try {
       for await (const line of createInterface({ input: running.stdout })) {
-        if (line.startsWith('Hua: ')) {
+        if (line.startsWith('hua: ')) {
           const page = await fetch(new URL('/auth', line.slice(5)), { signal: AbortSignal.timeout(5000) })
           assert.match(await page.text(), /设置访问密码/)
           return
@@ -61,7 +61,7 @@ test('干净环境校验安装、离线插件、升级、恢复和保留数据�
     writeFileSync(join(home, archive + '.sha256'), readFileSync(join(release, archive + '.sha256')))
     assert.throws(() => execFileSync('sh', [installer, home], options), /SHA-256/)
     assert.equal(existsSync(current), false)
-    install()
+    assert.match(install(), /已安装 hua Web /)
     const version = readlinkSync(current)
     const media = join(home, 'sample.wav')
     const ff = join(current, 'ffmpeg/bin')

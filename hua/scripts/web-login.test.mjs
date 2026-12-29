@@ -23,8 +23,8 @@ async function withHost(home, run) {
   for (const stream of [host.stdout, host.stderr]) stream.on('data', chunk => { output += chunk.toString() })
   try {
     for await (const line of createInterface({ input: host.stdout })) {
-      if (!line.startsWith('Hua: ')) continue
-      const url = new URL(line.slice('Hua: '.length))
+      if (!line.startsWith('hua: ')) continue
+      const url = new URL(line.slice('hua: '.length))
       assert.equal(url.hostname, '127.0.0.1')
       assert.equal(url.search, '')
       await run(url.origin)

@@ -148,7 +148,7 @@ export class SmsService {
       if (purpose === 'register') {
         const userId = uuidv7()
         const [created] = await tx.insert(users).values({
-          id: userId, phoneHash, phoneEncrypted, displayName: 'Hua', createdAt: now,
+          id: userId, phoneHash, phoneEncrypted, displayName: 'hua', createdAt: now,
         }).onConflictDoNothing({ target: users.phoneHash }).returning({ id: users.id })
         if (!created) return new AuthError('HUA_AUTH_BAD_REQUEST', 400, 'This number is already registered')
         await tx.insert(accounts).values({ id: uuidv7(), ownerUserId: userId, createdAt: now, updatedAt: now })
