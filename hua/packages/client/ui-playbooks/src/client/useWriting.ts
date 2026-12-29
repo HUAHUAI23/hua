@@ -244,7 +244,14 @@ export function useWriting({ actions, place, sessionId, view, reload, navigate }
         await start(view, view.focus, request, runId)
       })
     },
-    stop: () => { if (view && run) void submit(view.focus, async () => { setLast(await actions.cancel(run.id)) }) },
+    stop: () => {
+      if (!view) return
+      if (view.autoWrite?.state === 'running') {
+        void submit(view.focus, async () => { await actions.stopAutoWrite(view.id) })
+        return
+      }
+      if (run) void submit(view.focus, async () => { setLast(await actions.cancel(run.id)) })
+    },
     check: () => { if (view && run) void submit(view.focus, async () => { setLast(await actions.reconcile(run.id)) }) },
     reject: () => {
       if (!view || !run) return

@@ -39,6 +39,7 @@ function writingMessage(focus: WritingFocus): UserMessage {
       '确认已停止后，以 writing.position、continueRunId（writing.runId）和 authorRequest 调用 playbook_run。改写停下会恢复待审稿，须同时传核对结果或 writing 中的 candidateRunId。若已写完则按待审稿修改，结果不明时不要重试。用一句话告诉用户处理方式。',
     ] : []),
     ...(focus.unfinishedRunId ? ['用户要求继续上次没写完的稿件时，以 continueRunId 传 unfinishedRunId，有 candidateRunId 时一并传入。'] : []),
+    '用户要求连续写多集或连写到指定集时，按分集阶段与终点集调用 playbook_auto_write；连写进行中要求停下连写时，对 autoWrite.autoWriteId 调用 cancel_task。',
     JSON.stringify(focus),
   ].join('\n')
   return createUserMessage({

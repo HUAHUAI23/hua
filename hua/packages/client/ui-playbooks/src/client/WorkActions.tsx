@@ -172,14 +172,15 @@ export function EpisodeActions(props: EpisodesProps) {
   const remove = useCallback((event: MouseEvent<HTMLButtonElement>) => {
     start({ kind: 'deleteEpisode', episode: Number(event.currentTarget.value), confirmed: true })
   }, [start])
+  const running = Boolean(script.activeRun || script.autoWrite?.state === 'running')
   return (
     <>
-      <Button disabled={!!script.activeRun} onClick={show}>{t('manageEpisodes')}</Button>
+      <Button disabled={running} onClick={show}>{t('manageEpisodes')}</Button>
       {dialog ?? (open && (
         <Dialog size="lg" title={t('manageEpisodes')} t={t} testId="manage-episodes" onClose={close}
-          footer={<Button disabled={busy || script.episodes.length >= MAX_EPISODES} onClick={add}>{t('addEpisode')}</Button>}>
+          footer={<Button disabled={busy || running || script.episodes.length >= MAX_EPISODES} onClick={add}>{t('addEpisode')}</Button>}>
           <EpisodeCountForm key={script.revision} initial={script.episodes.length} busy={busy}
-            disabled={!!script.activeRun} gate={false} t={t} submit={resize} />
+            disabled={running} gate={false} t={t} submit={resize} />
           {error && <Notice tone="error">{error}</Notice>}
           {script.episodes.map(({ episode, title }) => (
             <div key={episode} className={styles.episodeRow}>

@@ -157,6 +157,9 @@
 | `playbooks.removeScript` | 已有工具 | `playbook_delete` | 经作者确认删除作品，保留文档与画布内容 |
 | `playbooks.estimate` | 已有工具 | `playbook_run` | 写作前内部估算，#818 |
 | `playbooks.run` | 已有工具 | `playbook_run` | 启动单步写作，传 candidateRunId 与要求修改待审稿，可带手改正文。无要求则从头写。传 continueRunId 保留停下时已写的正文接着写 |
+| `playbooks.estimateAutoWrite` | 已有工具 | `playbook_auto_write` | 分集连写前汇总范围、步数与预计费用上限 |
+| `playbooks.startAutoWrite` | 已有工具 | `playbook_auto_write` | 启动或从停顿处继续分集自动连写到指定终点集 |
+| `playbooks.stopAutoWrite` | 已有工具 | `cancel_task` | 停止分集连写并取消在途单步运行，保留已采用各集 |
 | `playbooks.cancel` | 已有工具 | `cancel_task` | 请求取消 |
 | `playbooks.reconcile` | 已有工具 | `check_task` | 回执核对 |
 | `playbooks.decide` | 已有工具 | `playbook_decide` | 采纳、拒绝或取回历史候选 |
@@ -370,6 +373,7 @@
 | `playbook_material_select` | 工作台 | 是 | `playbook_material_select` | 指定步骤参考资料后的作品修订 |
 | `playbook_handoff` | 工作台 | 是 | `read_handoff` | 采纳版本与阻塞路径 |
 | `playbook_run` | 工作台 | 否 | `write_script`、`revise_script` | 按当前阶段写作、修改待审稿或从头重写，返回运行 ID |
+| `playbook_auto_write` | 工作台 | 否 | `playbook_auto_write` | 按分集阶段与终点集连续推进并自动采纳无诊断候选，返回连写任务 ID 与范围 |
 | `playbook_decide` | 工作台 | 否 | `accept_draft`、`reject_draft` | 作者明确指示后采纳、拒绝或从候选历史取回 |
 | `playbook_revisions` | 工作台 | 是 | `playbook_revisions` | 稿件版本、作者、时间与逐处修改摘要 |
 | `playbook_rewrite_selection` | 工作台 | 是 | `playbook_rewrite_selection` | 预览并确认选区改写后返回新稿版本 |

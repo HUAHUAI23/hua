@@ -21,6 +21,9 @@ import type {
 import type { LocalUploadMedia } from '@hua/contracts'
 import type { CanvasId, ProjectId } from '@hua/ids'
 import type {
+  AutoWriteQuote,
+  AutoWriteRequest,
+  AutoWriteView,
   WritingModel, WorkExport, WorkExportOptions,
   CreateScriptInput, CreateFromTextInput, ScriptChange,
   Edit,
@@ -111,6 +114,9 @@ export interface PlaybooksActions {
   draftHistory(id: DocumentId): Promise<readonly DocumentVersionMeta[]>
   restoreDraft(id: DocumentId, version: number, expectedVersion: number): Promise<void>
   estimate(step: Step): Promise<Quote>
+  estimateAutoWrite(request: AutoWriteRequest): Promise<AutoWriteQuote>
+  startAutoWrite(request: AutoWriteRequest, quoteId: Quote['id'], requestId: RequestId): Promise<AutoWriteView>
+  stopAutoWrite(scriptId: ScriptId): Promise<ScriptView>
   /** 打开缺价模型的价格设置。 */
   openModelPrice: (modelKey: string) => void
   run(step: Step, quoteId: Quote['id'], requestId: RequestId): Promise<RunView>

@@ -129,6 +129,10 @@ export function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) 
       resolveBinding: unused,
     },
   })
+  let version = 0
+  let frame: PlaybookWatchFrame | undefined
+  const waiting = new Set<() => void>()
+
   const playbooks = createFakePlaybooks({
     documents,
     canAccess: () => true,
@@ -136,11 +140,12 @@ export function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) 
     playbookChains: privileged,
     approved: () => true,
     origin: () => ({ author: 'person' }),
+    onChanged: event => {
+      version += 1
+      frame = { kind: 'changed', epoch: 'test', sequence: version, event }
+      for (const wake of [...waiting]) wake()
+    },
   })
-
-  let version = 0
-  let frame: PlaybookWatchFrame | undefined
-  const waiting = new Set<() => void>()
   const changed = async (seen: number, signal: AbortSignal) => {
     while (version === seen && !signal.aborted) {
       await new Promise<void>(resolve => {
@@ -231,6 +236,25 @@ export function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) 
       documents.restoreVersion(id, version, { expectedVersion, author: 'person' })
     },
     estimate: async step => playbooks.estimate(step),
+    estimateAutoWrite: async request => playbooks.estimateAutoWrite(request),
+    startAutoWrite: async (request, quoteId, requestId) => {
+      const started = playbooks.startAutoWrite(request, quoteId, requestId)
+      const pump = () => {
+        const current = playbooks.read(request.scriptId)
+        if (current.autoWrite?.state !== 'running') return
+        const run = current.activeRun
+        if (run?.chainRunId && chains.outcome(run.chainRunId)) {
+          playbooks.reconcile(run.id)
+          version += 1
+          frame = { kind: 'changed', epoch: 'test', sequence: version, event: { scope: current.scope, scriptId: request.scriptId } }
+          for (const wake of [...waiting]) wake()
+        }
+        if (playbooks.read(request.scriptId).autoWrite?.state === 'running') setTimeout(pump, 5)
+      }
+      setTimeout(pump, 0)
+      return started
+    },
+    stopAutoWrite: async id => playbooks.stopAutoWrite(id),
     openModelPrice: vi.fn(),
     run: async (step, id, request) => playbooks.run(step, id, request),
     cancel: async id => playbooks.cancel(id),

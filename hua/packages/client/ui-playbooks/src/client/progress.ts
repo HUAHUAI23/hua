@@ -82,6 +82,7 @@ export function primaryAction(view: ScriptView, context: PrimaryContext): Primar
     if (!actions.includes('adopt')) return { kind: 'write', again: true }
     return context.candidate ? { kind: 'confirm', following } : { kind: 'candidate' }
   }
+  if (view.autoWrite?.state === 'running') return { kind: 'writing' }
   if (actions.includes('amend')) return { kind: context.draftStale ? 'sync' : 'amend' }
   if (view.suggestedEpisodeCount !== undefined) return { kind: 'gate', count: view.suggestedEpisodeCount }
   const state = stepItems(view).find(item => item.current)?.status

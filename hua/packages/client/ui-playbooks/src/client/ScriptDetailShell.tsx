@@ -7,12 +7,13 @@ import type { DocumentScope } from '@hua/documents/types'
 import type { TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
 import { HandoffDialog } from './HandoffDialog.tsx'
 import { WorkExportButton } from './WorkExportButton.tsx'
-import { Button, Select } from '@hua/ui-kit/client'
+import { Button } from '@hua/ui-kit/client'
 import { PlaybookScriptSync } from '@hua/playbooks/sync'
 import type { MethodId, Position, ScriptId, ScriptView } from '@hua/playbooks/types'
 import { useConversationTarget, WRITING_CONVERSATION, type ConversationDock } from './conversationDock.tsx'
 import { extractPlaybookErrorCode, isSamePlaybookScope, mapPlaybookErrorKey } from './domain.ts'
-import { episodeLabel, formatMessage, type TranslateFn } from './locales.ts'
+import { EpisodeScopePicker } from './EpisodeScopePicker.tsx'
+import { formatMessage, type TranslateFn } from './locales.ts'
 import { ManuscriptPanel, type ManuscriptTab } from './ManuscriptPanel.tsx'
 import { CheckpointDialog } from './CheckpointDialog.tsx'
 import { MaterialEntries } from './MaterialsDialog.tsx'
@@ -238,8 +239,9 @@ export function ScriptDetailShell({
 
   const failed = syncError !== undefined
   const focused = pending ? undefined : view
+  const autoRunning = view?.autoWrite?.state === 'running'
   const writing = useWriting({ actions, place, sessionId, view: focused, reload, navigate })
-  const manuscript = useManuscript({ actions, place, view: focused, reload, paused: pending || failed || writing.busy
+  const manuscript = useManuscript({ actions, place, view: focused, reload, paused: pending || failed || writing.busy || autoRunning
     || (!!focused?.activeRun && samePosition(focused.activeRun.position, focused.focus)) })
 
   // 助手在会话中开始写另一步时跟随过去，未保存的修改留在原步骤。
@@ -301,6 +303,17 @@ export function ScriptDetailShell({
           runId: focused.activeRun.id, position: focused.activeRun.position,
           ...(focused.activeRun.progress?.candidateRunId && { candidateRunId: focused.activeRun.progress.candidateRunId }),
         } } : focused.unfinished?.continuable && { unfinishedRunId: focused.unfinished.runId }),
+        ...(focused.autoWrite && {
+          autoWrite: {
+            autoWriteId: focused.autoWrite.id,
+            stageId: focused.autoWrite.stageId,
+            fromEpisode: focused.autoWrite.fromEpisode,
+            toEpisode: focused.autoWrite.toEpisode,
+            state: focused.autoWrite.state,
+            ...(focused.autoWrite.pauseReason && { pauseReason: focused.autoWrite.pauseReason }),
+            position: focused.autoWrite.position,
+          },
+        }),
       }, signal)
       for await (const ready of frames) {
         if (!signal.aborted) setContextError(!ready)
@@ -317,7 +330,8 @@ export function ScriptDetailShell({
   // 读取下一个位置期间保持分栏，避免会话宽度来回跳动。
   const [split, setSplit] = useState(false)
   if (focused && split !== hasManuscript) setSplit(hasManuscript)
-  const locked = pending || failed || writing.busy || manuscript.busy || activeRun !== undefined
+  const locked = pending || failed || writing.busy || manuscript.busy || activeRun !== undefined || autoRunning
+  const followAutoWrite = useHandler(() => { away.current = false })
   const action = focused && primaryAction(
     manuscript.dirty && !activeRun && step?.status === 'done'
       ? { ...focused, actions: [...focused.actions, 'amend'] } : focused,
@@ -347,11 +361,11 @@ export function ScriptDetailShell({
   const openDocument = useHandler(() => {
     if (manuscript.saved) actions.openDocuments?.(scope, manuscript.saved.documentId)
   })
-  const selectEpisode = useHandler((value: string) => {
+  const selectEpisode = useHandler((episode: number) => {
     if (!stage) return
     const current = stage.steps.find(item => item.id === activeFocus?.stepId)
     const next = current?.scope === 'episode' ? current : stage.steps.find(item => item.scope === 'episode')
-    if (next) navigate({ stageId: stage.id, stepId: next.id, episode: Number(value) })
+    if (next) navigate({ stageId: stage.id, stepId: next.id, episode })
   })
   const enterEpisodes = useHandler((next: ScriptView) => {
     setSyncedView(next)
@@ -453,18 +467,16 @@ export function ScriptDetailShell({
             {view.stages.length > 0 && <StageNav focus={activeFocus} onSelect={navigate} t={t} view={view} />}
             <div className={styles.headerTools}>
               {stage?.episodic && view.episodes.length > 0 ? (
-                <Select
-                  aria-label={t('detailEpisodeLabel')}
-                  className={styles.episode ?? ''}
-                  onChange={selectEpisode}
-                  options={view.episodes.map(item => ({
-                    value: String(item.episode),
-                    label: isWriting(activeRun) && activeRun.position.episode === item.episode && item.episode !== activeFocus.episode
-                      ? formatMessage(t('episodeWriting'), { episode: episodeLabel(t, item) }) : episodeLabel(t, item),
-                  }))}
-                  placeholder={t('detailSeriesEpisode')}
-                  testId="writing-episode"
-                  value={activeFocus.episode === null ? '' : String(activeFocus.episode)}
+                <EpisodeScopePicker
+                  actions={actions}
+                  connected={connected}
+                  onAutoWriteStarted={followAutoWrite}
+                  onReload={reload}
+                  onSelectEpisode={selectEpisode}
+                  stageId={stage.id}
+                  t={t}
+                  view={view}
+                  viewedEpisode={activeFocus.episode}
                 />
               ) : null}
               {stage?.episodic && view.episodes.length > 0 ? <EpisodeActions actions={actions} onUpdated={updateEpisodes} script={view} t={t} /> : null}
@@ -532,7 +544,22 @@ export function ScriptDetailShell({
       ) : null}
       {contextError && <div className={styles.notice} role="alert">{t('writingContextError')}</div>}
       {missingModel && <div className={styles.notice} role="status">{stepModel.model} · {t('missingModel')}</div>}
-      {focused ? <StageRunNotices explained={focused.unfinished !== undefined} locked={locked} manuscript={manuscript} onOpenPrice={actions.openModelPrice} t={t} writing={writing} /> : null}
+      {focused ? (
+        <StageRunNotices
+          actions={actions}
+          connected={connected}
+          explained={focused.unfinished !== undefined}
+          locked={locked}
+          manuscript={manuscript}
+          onAutoWriteStarted={followAutoWrite}
+          onNavigate={openManuscript}
+          onOpenPrice={actions.openModelPrice}
+          onReload={reload}
+          t={t}
+          view={focused}
+          writing={writing}
+        />
+      ) : null}
       {focused && action ? (
         <StageActionBar
           action={action}
