@@ -21,11 +21,13 @@ let directory: string
 let shown: string
 beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), 'hua-run-index-'))
+  vi.stubEnv('HUA_HOME', directory)
   shown = ''
   internals.interactive = () => false
   internals.stderr = { write: text => { shown += text } }
 })
 afterEach(() => {
+  vi.unstubAllEnvs()
   Object.assign(internals, original)
   rmSync(directory, { recursive: true, force: true })
 })
