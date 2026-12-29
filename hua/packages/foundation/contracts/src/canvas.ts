@@ -1,6 +1,7 @@
 /** 画布节点、布局、媒体槽位与边的 JSON 契约。运行态不进入画布。 */
 
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
+import { ImageAnnotationSchema } from './annotations.ts'
 import { z } from 'zod'
 import { AssetVariantIdSchema, DocumentIdSchema, EdgeIdSchema, GenTaskIdSchema, MediaObjectIdSchema, NodeIdSchema, ScriptIdSchema, SlotItemIdSchema } from './ids.ts'
 
@@ -54,6 +55,7 @@ export const NodeMediaSlotsSchema = z.partialRecord(MediaSlotNameSchema, z.array
 export const NodeOutputVersionSchema = z.strictObject({
   taskId: GenTaskIdSchema,
   mediaIds: z.array(MediaObjectIdSchema).min(1),
+  annotation: ImageAnnotationSchema.optional(),
 })
 
 /** 节点上被选中显示、并作为下游输入的输出。 */
@@ -73,6 +75,12 @@ export const NodeMediaViewSchema = z.strictObject({
   const taskIds = new Set(view.versions.map(version => version.taskId))
   if (taskIds.size !== view.versions.length) {
     ctx.addIssue({ code: 'custom', message: 'Output task IDs must be unique.', path: ['versions'] })
+  }
+  const originals = new Set(view.versions.filter(item => !item.annotation).flatMap(item => item.mediaIds))
+  for (const version of view.versions) {
+    if (version.annotation && (version.mediaIds.length !== 1 || !originals.has(version.annotation.original))) {
+      ctx.addIssue({ code: 'custom', message: 'Missing original image for annotation.', path: ['versions'] })
+    }
   }
   if (view.selected === undefined) return
   const version = view.versions.find(item => item.taskId === view.selected?.taskId)
@@ -117,6 +125,8 @@ const uploadNode = z.strictObject({
 const storedUpload = uploadNode.extend({
   uploadHistory: z.strictObject({
     versions: z.array(LocalUploadMediaSchema).min(2),
+    annotations: z.array(ImageAnnotationSchema.extend({ index: z.int().positive() })).optional(),
+    useAnnotated: z.literal(true).optional(),
     selected: z.number().int().nonnegative(),
   }).optional(),
 }).refine(({ media, uploadHistory }) => {
@@ -124,6 +134,8 @@ const storedUpload = uploadNode.extend({
   const selected = uploadHistory.versions[uploadHistory.selected]
   return media !== undefined && selected !== undefined
     && uploadHistory.versions.every(version => version.kind === media.kind)
+    && (!uploadHistory.annotations || (media.kind === 'image' && uploadHistory.annotations.every(item =>
+      item.index < uploadHistory.versions.length && uploadHistory.versions.some(v => v.mediaObjectId === item.original))))
     && JSON.stringify(selected) === JSON.stringify(media)
 }, 'Upload history must match the selected media and kind.')
 
@@ -266,3 +278,27 @@ export type NodePatch = z.infer<typeof NodePatchSchema>
 export type CanvasEdge = z.infer<typeof CanvasEdgeSchema>
 /** 新建边输入。 */
 export type EdgeInit = z.infer<typeof EdgeInitSchema>
+
+/**
+ * @param data - 上传或生成节点。
+ * @param id - 查看器中实际打开的版本。
+ * @returns 对应版本的原图与可编辑标注。
+ */
+export function imageAnnotation(data: NodeData, id: LocalUploadMedia['mediaObjectId']) {
+  if (data.nodeType === 'image_generation') {
+    return data.mediaView.versions.findLast(version => version.mediaIds.includes(id))?.annotation
+  }
+  if (data.nodeType !== 'local_upload') return undefined
+  const history = data.uploadHistory
+  return history?.annotations?.findLast(item => history.versions[item.index]?.mediaObjectId === id)
+}
+
+/**
+ * @param data - 可能已有版本历史的上传节点。
+ * @returns 默认传递原图。明确选用标注版本后才传递合成图。
+ */
+export function uploadInput(data: Extract<NodeData, { nodeType: 'local_upload' }>) {
+  const history = data.uploadHistory
+  const annotation = history?.annotations?.find(item => item.index === history.selected)
+  return annotation && !history?.useAnnotated ? annotation.original : data.media?.mediaObjectId
+}

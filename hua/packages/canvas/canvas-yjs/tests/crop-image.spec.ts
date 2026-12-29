@@ -9,6 +9,7 @@ import { createTestEnvironment } from '@hua/test-support'
 import { assert, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { MediaGc } from '../../../media/media-store/src/gc.ts'
 import { Store } from '../../../media/media-store/src/store.ts'
+import { captureNodes, pasteNodes } from '../src/clipboard.ts'
 import * as canvasYjs from '../src/index.ts'
 
 function makeSolidPng(width: number, height: number, rgb: readonly [number, number, number]): Buffer {
@@ -366,4 +367,69 @@ describe('CanvasService.cropImage', () => {
       aspect: '1:1',
     }, origin)).rejects.toMatchObject({ code: 'HUA_CANVAS_OP_INVALID' })
   })
+})
+
+const marks = [{
+  kind: 'box' as const, size: 2, color: '#ef3038' as const,
+  points: [{ x: 0.1, y: 0.1 }, { x: 0.5, y: 0.7 }],
+}]
+
+it('重新标注从原图合成，单步撤销恢复上一版，并拒绝无效与跨节点的来源', async () => {
+  const { ctx, canvasMeta, nodeId, personOrigin, imported } = await createGenerationFixture()
+  const input = { canvasId: canvasMeta.id, nodeId, marks }
+  const saved = await ctx.canvas.annotateImage?.(input, personOrigin)
+  assert.isDefined(saved)
+  const nodes = ctx.canvas.read(canvasMeta.id).nodes
+  const { ops, first } = pasteNodes(captureNodes(nodes, [nodeId]), nodes)
+  const copyId = ctx.canvas.apply(canvasMeta.id, ops, personOrigin).created[first]
+  expect(ctx.canvas.read(canvasMeta.id).nodes.find(node => node.id === copyId)?.data).toMatchObject({
+    nodeType: 'image_generation', prompt: '原提示词', mediaView: { versions: [] },
+  })
+  ctx.canvas.undo(canvasMeta.id, personOrigin)
+  const edited = await ctx.canvas.annotateImage?.({ ...input, sourceMediaId: saved.mediaId, marks: [{ ...marks[0]!, size: 3 }] }, personOrigin)
+  assert.isDefined(edited)
+  expect(edited).toMatchObject({ versionNumber: 3, width: 160, height: 90, sourceMediaId: imported.id })
+  expect(ctx.mediaDerive.imageLineage(edited.mediaId)?.sourceMediaIds).toEqual([imported.id])
+  ctx.canvas.undo(canvasMeta.id, personOrigin)
+  const data = ctx.canvas.read(canvasMeta.id).nodes[0]?.data
+  assert(data?.nodeType === 'image_generation')
+  expect(data.mediaView.versions.at(-1)).toMatchObject({
+    annotation: { original: imported.id, marks }, mediaIds: [saved.mediaId],
+  })
+  for (const extra of [{ marks: [] }, { sourceMediaId: edited.mediaId }]) {
+    await expect(ctx.canvas.annotateImage?.({ ...input, ...extra }, personOrigin)).rejects.toMatchObject({ code: 'HUA_CANVAS_OP_INVALID' })
+  }
+})
+
+it('首次上传标注就在原节点追加版本，切换后保留标注', async () => {
+  const { ctx, imported } = await createCanvasCropFixture()
+  const { id: canvasId } = ctx.canvas.create({ title: '上传标注' })
+  const origin = { author: 'person', clientId: 'upload' } as const
+  const { created } = ctx.canvas.apply(canvasId, [{
+    op: 'add_node', tempId: 'up', node: { nodeType: 'local_upload', title: '参考图',
+      media: { mediaObjectId: imported.id, kind: 'image', mimeType: 'image/png' } },
+  }], origin)
+  const nodeId = created.up
+  assert.isDefined(nodeId)
+  const saved = await ctx.canvas.annotateImage?.({ canvasId, nodeId, marks }, origin)
+  assert.isDefined(saved)
+  expect(saved).toMatchObject({ nodeId, versionNumber: 2 })
+  expect(ctx.canvas.read(canvasId).nodes).toHaveLength(1)
+  function copySelection() {
+    const { nodes } = ctx.canvas.read(canvasId)
+    const { ops, first } = pasteNodes(captureNodes(nodes, [nodeId!]), nodes)
+    const copy = ctx.canvas.apply(canvasId, ops, origin).created[first]
+    expect(ctx.canvas.read(canvasId).nodes.find(node => node.id === copy)?.data).toEqual({
+      nodeType: 'local_upload', title: '参考图', media: { mediaObjectId: imported.id, kind: 'image', mimeType: 'image/png' },
+    })
+  }
+  copySelection()
+  for (const selectedUpload of [0, 1]) {
+    ctx.canvas.apply(canvasId, [{ op: 'update_node', nodeId, patch: { nodeType: 'local_upload', selectedUpload } }], origin)
+  }
+  expect(ctx.canvas.read(canvasId).nodes[0]?.data).toMatchObject({
+    media: { mediaObjectId: saved.mediaId },
+    uploadHistory: { useAnnotated: true, annotations: [{ original: imported.id, index: 1, marks }] },
+  })
+  copySelection()
 })

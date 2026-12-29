@@ -111,6 +111,8 @@ export interface AssetImage {
   readonly mediaId: MediaObjectId
   readonly refKey: string
   readonly caption: string | null
+  /** Remote details identify annotated output even after the source node is removed. */
+  readonly annotated?: true
   readonly isPrimary: boolean
 }
 

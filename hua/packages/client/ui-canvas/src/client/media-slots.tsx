@@ -2,18 +2,17 @@
 import { CloseButton } from '@hua/ui-kit/client'
 import { useCallback, useEffect, useRef, useState, type HTMLAttributes, type ReactNode } from 'react'
 import { IconCloseOutlineRegular, IconFolderOpenOutlineRegular, IconPlusOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { LocalUploadMediaSchema, type CanvasNode, type MediaSlotItem, type MediaSlotName } from '@hua/contracts'
+import { imageAnnotation, uploadInput, LocalUploadMediaSchema, type CanvasNode, type MediaSlotItem, type MediaSlotName } from '@hua/contracts'
 import { newSlotItemId, type MediaObjectId } from '@hua/ids'
 import { CANVAS_UPLOAD_PATH, type ModelMediaCapabilities } from '../types.ts'
 import { orderedSlotItems, supportedVideoModes, videoInputMode, type VideoFrameSlot, type VideoInputChange, type VideoInputMode } from '../video-input.ts'
 import { mediaSlotsForNodeType, remainingMediaInputs, resolveModelCapabilities, sourceMediaKindOf, type SlotMediaKind } from './connection-policy.ts'
 import { resolveContinuationPreview, videoSourceName } from './continuation.ts'
-import type { CanvasComposerProps } from './node-registry.ts'
+import type { CanvasComposerProps, MediaChoice } from './node-registry.ts'
 import { resolveEffectiveMediaId } from './version-gallery-model.ts'
 import css from './surface.module.css'
 
 type MediaData = Extract<CanvasNode['data'], { nodeType: 'image_generation' | 'video_generation' }>
-type Choice = { id: MediaObjectId; title: string }
 
 const FRAME_SLOTS: readonly VideoFrameSlot[] = ['firstFrame', 'lastFrame']
 const isFrameSlot = (slot: MediaSlotName): slot is VideoFrameSlot => slot === 'firstFrame' || slot === 'lastFrame'
@@ -32,8 +31,11 @@ function outsideSlot(element: Element, x: number, y: number) {
 }
 
 function output(node?: CanvasNode) {
-  if (node?.data.nodeType === 'local_upload') return node.data.media?.mediaObjectId
-  if (node && 'mediaView' in node.data) return resolveEffectiveMediaId(node.data.mediaView)
+  if (node?.data.nodeType === 'local_upload') return uploadInput(node.data)
+  if (node && 'mediaView' in node.data) {
+    const view = node.data.mediaView
+    return (!view.selected && view.versions.at(-1)?.annotation?.original) || resolveEffectiveMediaId(view)
+  }
 }
 
 /** Keep inputs from a previous model visible so the user can remove them. */
@@ -47,9 +49,10 @@ export function useMediaSlots(
   const uploading = props.setMediaUploading ? !!props.runtime?.uploadingMedia : localUpload
   const [error, setError] = useState<string>()
   const [picking, setPicking] = useState<MediaSlotName>()
-  const [choices, setChoices] = useState<Choice[]>()
+  const [choices, setChoices] = useState<MediaChoice[]>()
   const [loading, setLoading] = useState(false)
   const pickers = useRef<Partial<Record<MediaSlotName, HTMLInputElement | null>>>({})
+  const pickerRequest = useRef(0)
   const dialog = useRef<HTMLDialogElement>(null)
   const closeDialog = useCallback(() => { dialog.current?.close() }, [])
   const active = useRef<AbortController | undefined>(undefined)
@@ -134,25 +137,32 @@ export function useMediaSlots(
   }
   async function pick(slot: MediaSlotName) {
     setError(undefined)
+    const request = ++pickerRequest.current
+    setLoading(false)
     setPicking(slot)
     const kind = kindOf(slot)
-    const available: Choice[] = []
+    const available = new Map<MediaObjectId, MediaChoice>()
     for (const node of nodes) {
       if (node.id === props.id || sourceMediaKindOf(node) !== kind) continue
       const id = output(node)
-      if (id) available.push({ id, title: node.data.title })
+      if (!id || available.get(id)?.annotated) continue
+      available.set(id, { id, title: node.data.title, annotated: !!imageAnnotation(node.data, id) })
     }
-    setChoices(available)
+    setChoices([...available.values()])
     dialog.current?.showModal()
     if (kind !== 'image' || !props.assets) return
     setLoading(true)
     try {
       const assets = await props.assets()
-      setChoices([...new Map([...available, ...assets].map(item => [item.id, item])).values()])
+      if (request !== pickerRequest.current) return
+      for (const asset of assets) {
+        if (!available.get(asset.id)?.annotated) available.set(asset.id, asset)
+      }
+      setChoices([...available.values()])
     } catch {
-      setError(t('assetsFailed'))
+      if (request === pickerRequest.current) setError(t('assetsFailed'))
     } finally {
-      setLoading(false)
+      if (request === pickerRequest.current) setLoading(false)
     }
   }
   function changeUse(change: VideoInputChange) {
@@ -366,7 +376,8 @@ export function useMediaSlots(
       {!loading && !choices?.length && !error && <p>{t('noAssets')}</p>}
       {error && <p role="alert">{error}</p>}
       <div>{choices?.map(choice => <button type="button" key={choice.id} onClick={() => {
-        if (picking) add(picking, choice.id)
+        if (!picking || (choice.annotated && !window.confirm(t('markWarning')))) return
+        add(picking, choice.id)
         dialog.current?.close()
       }}>
         {picking && kindOf(picking) !== 'audio' && <img src={urlFor(choice.id, kindOf(picking) === 'video' ? 'poster' : 'thumb')} alt="" />}

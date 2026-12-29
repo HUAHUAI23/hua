@@ -116,6 +116,27 @@ it('cannot grant project access by attaching a foreign image to a local asset', 
   expect(ctx.storyAssets.get(asset.id).images).toMatchObject([{ mediaId }])
 })
 
+it('独立画布的助手可读取标注草稿的原图和标注图，移除节点后两者均失效', async () => {
+  const { ctx, agent, person, upload, invoke, save, mediaId } = await mediaSetup()
+  const { id: canvasId } = ctx.canvas.create({ title: '标注草稿' })
+  ctx.canvas.bindSession(canvasId, agent.session.id)
+  upload(canvasId)
+  const nodeId = ctx.canvas.read(canvasId).nodes[0]!.id
+  const result = await ctx.canvas.annotateImage?.({ canvasId, nodeId, marks: [{
+    kind: 'box', size: 2, color: '#ef3038', points: [{ x: 0, y: 0 }, { x: 1, y: 1 }],
+  }] }, person)
+  assert.isDefined(result)
+  expect(result.sourceMediaId).toBe(mediaId)
+  expect(result.mediaId).not.toBe(mediaId)
+  const draft = [result.sourceMediaId, result.mediaId]
+  for (const id of draft) expect((await invoke('view-' + id, 'media_view', { mediaId: id })).isError).toBe(false)
+  ctx.canvas.apply(canvasId, [{ op: 'update_node', nodeId, patch: { nodeType: 'local_upload', selectedUpload: 0 } }], person)
+  expect((await invoke('history', 'media_view', { mediaId: result.mediaId })).isError).toBe(false)
+  ctx.canvas.apply(canvasId, [{ op: 'remove_node', nodeId }], person)
+  for (const id of draft) expect(await invoke('revoked-' + id, 'media_view', { mediaId: id })).toMatchObject(mediaDenied)
+  expect(save).toHaveBeenCalledTimes(3)
+})
+
 it('requires a binding and accepts an explicit upload on the bound standalone canvas', async () => {
   const { ctx, agent, person, upload, save, view, attach } = await mediaSetup()
   expect(await view('unbound')).toMatchObject(mediaDenied)

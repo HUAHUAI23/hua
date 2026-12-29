@@ -170,6 +170,21 @@ describe('contract derivation & full operation/field coverage gate', () => {
     }
   })
 
+  it('validates annotation marks and saves them through the shared Host service', async () => {
+    const { ctx, canvasId, call } = await createCanvasToolHost('annotation-contract')
+    const nodeId = newNodeId()
+    const annotate = [{ kind: 'text', text: '改成蓝色', size: 1, color: '#ef3038', points: [{ x: 0.4, y: 0.2 }] }]
+    const annotateImage = vi.spyOn(ctx.canvas, 'annotateImage').mockResolvedValue({
+      canvasId, seq: 1, nodeId, sourceNodeId: nodeId, sourceMediaId: newMediaObjectId(), mediaId: newMediaObjectId(),
+      width: 120, height: 90, rect: { x: 0, y: 0, width: 120, height: 90 }, versionNumber: 2,
+    })
+    expect((await call('canvas_update_node', { nodeId, annotate })).isError).toBe(false)
+    expect(annotateImage.mock.calls[0]?.[0]).toEqual({ canvasId, nodeId, marks: annotate })
+    expect((await call('canvas_update_node', { nodeId, annotate: [] })).isError).toBe(true)
+    expect((await call('canvas_update_node', { nodeId, annotate, crop: { aspect: '1:1' } })).isError).toBe(true)
+    expect(annotateImage).toHaveBeenCalledOnce()
+  })
+
   it('forwards every crop option to the bound canvas and leaves source media selection to the Host', async () => {
     const { ctx, canvasId, call } = await createCanvasToolHost('crop-contract')
     const nodeId = newNodeId()

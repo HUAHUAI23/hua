@@ -10,7 +10,7 @@ import { createStoryAssets } from './store.ts'
 export const name = 'hua-story-assets'
 
 /** The schema owns only story asset tables. */
-export const inject = ['huaDb', 'mediaStore']
+export const inject = ['huaDb', 'mediaStore', 'mediaDerive']
 
 /**
  * Registers migrations and atomic outbox writes for the lifetime of this plugin.

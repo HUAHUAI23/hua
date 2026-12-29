@@ -212,6 +212,20 @@ export function ImageViewer({ item, t, onClose }: ImageViewerProps) {
             {t('crop')}
           </button>
         )}
+        {item.onAnnotate && (
+          <button
+            type="button"
+            className={css.button}
+            data-testid="hua-media-annotate"
+            disabled={status !== 'ready'}
+            onClick={() => {
+              onClose?.()
+              item.onAnnotate?.()
+            }}
+          >
+            {t('annotate')}
+          </button>
+        )}
       </div>
     </footer>
   </>

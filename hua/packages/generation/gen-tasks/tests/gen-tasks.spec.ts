@@ -11,7 +11,7 @@ import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import type { JobHooks, JobId } from '@deepseek-ai/dsh-jobs'
 import { AccountError, createFakeCloudAccess } from '@hua/account'
 import { FakeConnectionsService } from '@hua/connections'
-import { isUuidV7, uuidv7, newConnectionId, newEdgeId, newGenTaskId, newNodeId, newProjectId } from '@hua/ids'
+import { isUuidV7, uuidv7, newConnectionId, newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newProjectId, newSlotItemId } from '@hua/ids'
 import { CanvasError, type CanvasSnapshot } from '@hua/canvas'
 import { ConnectionIdSchema, ModelKeySchema, TaskOriginSchema } from '@hua/contracts'
 import { MEDIA_MIGRATIONS, Config as MediaConfig } from '@hua/media-store'
@@ -35,7 +35,7 @@ import {
 import type { ConnectionRoute, CostEstimate, ValidatedGeneration } from '@hua/generation'
 import { replaySeedreamResponse, seedreamRecordings } from '../../../provider-callers/provider-callers/tests/fixtures/volcengine-ark-seedream.ts'
 import { createFakeCloudMediaSetup } from '../../generation-cloud/src/index.ts'
-import { prepareMedia } from '../src/media.ts'
+import { cloudInputPreparer, prepareMedia } from '../src/media.ts'
 import { GEN_TASK_MIGRATIONS } from '../src/schema.ts'
 import * as genTasksPlugin from '../src/index.ts'
 
@@ -2720,6 +2720,57 @@ describe('@hua/gen-tasks', () => {
     get.mockReturnValueOnce({ ...media, bytes: 10_000_000 })
     await expect(prepareMedia(store, canvas, { origin, draft }, validated, signal)).rejects.toThrow(/压缩/)
     expect(open).not.toHaveBeenCalled()
+  })
+
+  it.each(['image', 'video'] as const)('从独立画布连线到 %s 提交前按当前版本引用读取原图', async kind => {
+    const { store, media: original, service } = await fixture()
+    const generation = new HuaGenerationService()
+    onTestFinished(() => { generation.dispose() })
+    const spec = kind === 'image' ? volcengineSeedreamProSpec : volcengineSeedance20Spec
+    generation.models.register(spec)
+    const source = newNodeId()
+    const frame = { position: { x: 0, y: 0 } }
+    const marked = { kind: 'image' as const, mimeType: 'image/png', mediaObjectId: newMediaObjectId() }
+    const item = { id: newSlotItemId(), order: 0, required: true, source: { type: 'node_output' as const, nodeId: source } }
+    const snapshot: CanvasSnapshot = {
+      id: origin.canvasId, seq: 1, edges: [],
+      nodes: [
+        { id: source, frame, createdBy: 'person', data: {
+          nodeType: 'local_upload', title: '上传', media: marked,
+          uploadHistory: { versions: [{ ...marked, mediaObjectId: original.id }, marked], selected: 1, annotations: [{
+            index: 1, original: original.id, marks: [{ kind: 'text', size: 1, color: '#171717', text: '修改', points: [{ x: 0, y: 0 }] }],
+          }] },
+        } },
+        { id: origin.nodeId, frame, createdBy: 'person', data: {
+          nodeType: kind === 'image' ? 'image_generation' : 'video_generation',
+          title: '下游', prompt: '海浪', model: spec.key, params: {}, mediaView: { versions: [] },
+          mediaSlots: kind === 'image' ? { inputImages: [item] } : { firstFrame: [item] },
+        } },
+      ],
+    }
+    const media = await resolveNodeMediaInputs({ generation, mediaStore: store, mediaDerive: new Derivatives(store, () => {}) }, snapshot, origin.nodeId)
+    expect(media).toEqual([{ kind: 'image', role: kind === 'image' ? 'reference' : 'first_frame', mediaObjectId: original.id }])
+    const draft = { model: spec.key, params: { prompt: '海浪' }, media }
+    const validated = generation.validate(draft)
+    const { id } = service.create({ draft, origin, source: 'byok', idempotencyKey: 'annotated' })
+    const task = service.get(id)!
+    service.dispose()
+    let live = snapshot
+    const canvas = {
+      get: () => ({ id: origin.canvasId, title: 'c', createdAt: 1, updatedAt: 1 }),
+      read: () => live,
+    }
+    const signal = new AbortController().signal
+    const prepare = () => prepareMedia(store, canvas, task, validated, signal)
+    const cloud = cloudInputPreparer(store, canvas, task, validated)
+    const input = media[0]!
+    expect(await (await prepare())(input)).toMatch(/^data:image\/png;base64,/)
+    const upload = await cloud(input, 0, signal)
+    if (!(upload.body instanceof Uint8Array)) await upload.body.cancel()
+    expect(upload.sha256).toBe(original.sha256)
+    live = { ...snapshot, nodes: snapshot.nodes.slice(1) }
+    await expect(prepare()).rejects.toThrow(/无权/)
+    await expect(cloud(input, 0, signal)).rejects.toThrow(/无权/)
   })
 
   it('reopens originals on recovery and retry, and denies access after project ownership changes', async () => {

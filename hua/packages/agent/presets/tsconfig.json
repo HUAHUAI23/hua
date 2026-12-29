@@ -25,6 +25,7 @@
     { "path": "../../canvas/canvas" },
     { "path": "../../content/story-assets" },
     { "path": "../../foundation/contracts" },
+    { "path": "../../generation/gen-tasks" },
     { "path": "../../media/media-store" }
   ]
 }

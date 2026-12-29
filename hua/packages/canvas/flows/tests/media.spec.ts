@@ -135,3 +135,23 @@ describe('resolveNodeMediaInputs', () => {
     ]) expect(resolve).toThrow(expect.objectContaining({ code: 'HUA_FLOW_INPUT_UNSUPPORTED' }))
   })
 })
+
+it.each([false, true])('标注图用作视频首帧或参考图需明确选用，已选用 %s', async selected => {
+  const original = newMediaObjectId()
+  const marked = newMediaObjectId()
+  const annotation = { original, marks: [{ kind: 'text' as const, size: 1, text: '修改', color: '#171717' as const, points: [{ x: 0, y: 0 }] }] }
+  const taskId = newGenTaskId()
+  const generated = node({ ...base, nodeType: 'image_generation', mediaView: {
+    versions: [{ taskId: newGenTaskId(), mediaIds: [original] }, { taskId, mediaIds: [marked], annotation }],
+    ...(selected && { selected: { taskId, index: 0 } }),
+  } })
+  const media = { kind: 'image' as const, mimeType: 'image/png', mediaObjectId: marked }
+  const upload = node({ nodeType: 'local_upload', title: '参考', media, uploadHistory: {
+    versions: [{ ...media, mediaObjectId: original }, media], selected: 1,
+    annotations: [{ index: 1, ...annotation }], ...(selected && { useAnnotated: true as const }),
+  } })
+  for (const source of [generated, upload]) {
+    expect((await fixture({ firstFrame: [from(source.id)] }, [source], video).resolve())[0]?.mediaObjectId).toBe(selected ? marked : original)
+    expect((await fixture({ inputImages: [from(source.id)] }, [source], images).resolve())[0]?.mediaObjectId).toBe(selected ? marked : original)
+  }
+})

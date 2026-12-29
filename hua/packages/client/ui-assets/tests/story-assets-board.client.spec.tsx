@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { CanvasMeta } from '@hua/canvas/types'
 import { openTestDatabase } from '@hua/db'
 import { newCanvasId, newMediaObjectId, newNodeId, newProjectId } from '@hua/ids'
-import type { MediaStore } from '@hua/media-store'
+import type { MediaDerive, MediaStore } from '@hua/media-store'
 import * as storyAssetsPlugin from '@hua/story-assets'
 import { createFakeStoryAssets, type AssetFilter, type AssetId, type AssetInput, type AssetScope, type AssetView, type StoryAssetsChange } from '@hua/story-assets'
 import * as uiAssets from '../src/client/index.ts'
@@ -79,6 +79,7 @@ async function createRealHostStoryAssets() {
   const hostCtx = new Context()
   onTestFinished(async () => { await hostCtx.fiber.dispose() })
   hostCtx.provide('huaDb', database)
+  hostCtx.provide('mediaDerive', { imageLineage: () => undefined } as Pick<MediaDerive, 'imageLineage'> as MediaDerive)
   hostCtx.provide('mediaStore', {
     registerOwnerKind: () => () => undefined,
     ref() {},

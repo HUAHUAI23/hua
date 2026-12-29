@@ -27,8 +27,13 @@ export function captureNodes(nodes: readonly CanvasNode[], ids: readonly string[
 function inputs(data: CanvasNode['data']): NodeInit {
   if (data.nodeType === 'flow_group' || data.nodeType === 'node_group') throw invalidOperation('Expected a leaf')
   if (data.nodeType === 'local_upload') {
-    const { uploadHistory: _history, ...active } = data
-    return active
+    const { uploadHistory, ...active } = data
+    const annotation = uploadHistory?.annotations?.find(item => item.index === uploadHistory.selected)
+    if (!annotation) return active
+    // Copies have no version history or explicit opt-in to use the annotated output.
+    const media = uploadHistory?.versions.find(version => version.mediaObjectId === annotation.original)
+    if (!media) throw invalidOperation('Missing original image for annotation')
+    return { ...active, media }
   }
   if (!('mediaSlots' in data)) return data
   const { mediaView: _outputs, mediaSlots, ...init } = data

@@ -70,7 +70,8 @@ function update(data: NodeData, patch: NodePatch): void {
       if (data.media) {
         if (data.media.kind !== patch.media.kind) throw invalidOperation('Replacement must have the same media kind')
         const versions = [...(data.uploadHistory?.versions ?? [data.media]), patch.media]
-        data.uploadHistory = { versions, selected: versions.length - 1 }
+        const annotations = data.uploadHistory?.annotations
+        data.uploadHistory = { versions, selected: versions.length - 1, ...(annotations && { annotations }) }
       }
       data.media = patch.media
     } else if (patch.selectedUpload !== undefined) {
@@ -78,6 +79,8 @@ function update(data: NodeData, patch: NodePatch): void {
       const selected = history?.versions[patch.selectedUpload]
       if (!history || !selected) throw invalidOperation('Upload version was not found')
       history.selected = patch.selectedUpload
+      if (history.annotations?.some(item => item.index === history.selected)) history.useAnnotated = true
+      else delete history.useAnnotated
       data.media = selected
     }
   } else if (data.nodeType === 'text' && patch.nodeType === 'text' && patch.text !== undefined) {

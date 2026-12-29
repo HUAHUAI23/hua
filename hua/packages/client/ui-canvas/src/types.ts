@@ -1,5 +1,6 @@
 import type {
   CanvasCropAspect,
+  CanvasAnnotateImageInput,
   CanvasCropImageInput,
   CanvasCropImageResult,
   CanvasCropPosition,
@@ -341,6 +342,7 @@ export interface GroupModeResult {
 
 export type {
   CanvasCropAspect,
+  CanvasAnnotateImageInput,
   CanvasCropImageInput,
   CanvasCropImageResult,
   CanvasCropPosition,

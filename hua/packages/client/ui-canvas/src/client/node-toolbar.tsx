@@ -118,6 +118,7 @@ interface ToolbarProps extends Pick<CanvasNodeUiProps, 't' | 'urlFor'> {
   runSlot: (element: HTMLSpanElement | null) => void
   detach: () => void
   fullscreen: () => void
+  annotate?: (() => void) | undefined
   crop?: (() => void) | undefined
   historyOpen: boolean
   history: () => void
@@ -169,7 +170,7 @@ function useToolbarPosition(id: NodeId, historyOpen: boolean) {
   return { toolbar, zoom }
 }
 
-export function CanvasNodeToolbar({ node, t, urlFor, disabled, runSlot, detach, fullscreen, crop, historyOpen, history,
+export function CanvasNodeToolbar({ node, t, urlFor, disabled, runSlot, detach, fullscreen, crop, annotate, historyOpen, history,
   replace, save, saved, canSave, enter, leave }: ToolbarProps) {
   const { toolbar, zoom } = useToolbarPosition(node.id, historyOpen)
   const { data } = node
@@ -191,6 +192,9 @@ export function CanvasNodeToolbar({ node, t, urlFor, disabled, runSlot, detach, 
         </Action>
         {canCrop && crop && <Action label={t('cropImage')} disabled={disabled} click={crop}>
           <Glyph path="M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14" />
+        </Action>}
+        {annotate && media.kind === 'image' && media.mediaId && <Action label={t('annotateImage')} disabled={disabled} click={annotate}>
+          <Glyph path="M4 20l4-1L21 6l-3-3L5 16l-1 4ZM15 6l3 3M13 20h7" />
         </Action>}
         <Action label={t(saved ? 'savedAsset' : 'saveAsset')} disabled={!canSave || saved || disabled} click={save}>
           <AssetIcon saved={saved} />

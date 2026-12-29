@@ -60,7 +60,7 @@ Application listeners are outside this package matrix. Desktop Host subscribes t
 | `headless/settle` | `serial` | [`packages/bundle/headless/src/index.ts:92`](../packages/bundle/headless/src/index.ts) | [`headless`](../packages/bundle/headless) (`serial`) | `cli-run` |
 | `hmr/change` | `emit` | [`packages/boot/hmr/src/index.ts:35`](../packages/boot/hmr/src/index.ts) | [`hmr`](../packages/boot/hmr) (`emit`) | - |
 | `hmr/reload` | `emit` | [`packages/boot/hmr/src/index.ts:40`](../packages/boot/hmr/src/index.ts) | [`hmr`](../packages/boot/hmr) (`emit`) | - |
-| `hua/canvas/membership-busy` | `bail` | [`hua/packages/canvas/canvas/src/index.ts:384`](../hua/packages/canvas/canvas/src/index.ts) | `canvas-yjs` (`bail`) | `flows` |
+| `hua/canvas/membership-busy` | `bail` | [`hua/packages/canvas/canvas/src/index.ts:400`](../hua/packages/canvas/canvas/src/index.ts) | `canvas-yjs` (`bail`) | `flows` |
 | `hua/canvas/run-state` | `emit` | [`hua/packages/canvas/flows/src/contract.ts:194`](../hua/packages/canvas/flows/src/contract.ts) | `flows` (`emit`) | `flows`, `policy`, `tool-flows`, `ui-canvas`, `ui-cards` |
 | `hua/chains/applied` | `emit` | [`hua/packages/content/chains/src/applications.ts:188`](../hua/packages/content/chains/src/applications.ts) | `chains` (`emit`) | `chains`, `playbooks` |
 | `hua/chains/progress` | `emit` | [`hua/packages/content/chains/src/jobs.ts:68`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains` |
@@ -83,7 +83,7 @@ Application listeners are outside this package matrix. Desktop Host subscribes t
 | `hua/playbooks/run` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:180`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
 | `hua/reference/changed` | `emit` | [`hua/packages/content/reference-video/src/contract.ts:231`](../hua/packages/content/reference-video/src/contract.ts) | `reference-video-local` (`emit`) | `reference-video-local` |
 | `hua/reference/progress` | `emit` | [`hua/packages/content/reference-video/src/contract.ts:236`](../hua/packages/content/reference-video/src/contract.ts) | `reference-video-local` (`emit`) | `reference-video-local` |
-| `hua/story-assets/changed` | `emit` | [`hua/packages/content/story-assets/src/contract.ts:298`](../hua/packages/content/story-assets/src/contract.ts) | `story-assets` (`emit`) | `story-assets` |
+| `hua/story-assets/changed` | `emit` | [`hua/packages/content/story-assets/src/contract.ts:300`](../hua/packages/content/story-assets/src/contract.ts) | `story-assets` (`emit`) | `story-assets` |
 | `hua/task/describe-result` | `bail` | [`hua/packages/generation/gen-tasks/src/index.ts:1824`](../hua/packages/generation/gen-tasks/src/index.ts) | `agent-wake` (`bail`) | `tool-assets` |
 | `hua/task/local-recovered` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:201`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | `compose` |
 | `hua/task/local-settled` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:195`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | `agent-wake`, `cli-run`, `compose` |

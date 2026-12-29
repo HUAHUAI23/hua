@@ -42,7 +42,8 @@ export interface MediaViewerItem {
   readonly bytes?: number
   /** Optional duration in milliseconds (for video items). */
   readonly durationMs?: number
-  /** Optional canvas image crop callback; when present, the viewer toolbar offers a Crop action. */
+  /** Canvas image actions. The viewer closes before opening either editor. */
+  readonly onAnnotate?: (() => void) | undefined
   readonly onCrop?: (() => void) | undefined
 }
 

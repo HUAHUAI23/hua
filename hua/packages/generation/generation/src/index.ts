@@ -1,5 +1,6 @@
 /** Host generation service definitions, model validation, and caller routing. */
 
+import { uploadInput } from '@hua/contracts'
 import { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { HarnessError } from '@deepseek-ai/dsh-error'
@@ -731,11 +732,11 @@ function referenceImage(source: MediaSlotSource, nodes: ReadonlyMap<NodeId, Canv
     if (upstream.media && upstream.media.kind !== 'image') {
       throw new GenerationError('An image input requires an image', 'HUA_GEN_UNSUPPORTED')
     }
-    return upstream.media?.mediaObjectId
+    return uploadInput(upstream)
   }
   if (upstream?.nodeType !== 'image_generation') return undefined
   const { selected, versions } = upstream.mediaView
-  if (!selected) return undefined
+  if (!selected) return versions.at(-1)?.annotation?.original
   return versions.find(version => version.taskId === selected.taskId)?.mediaIds[selected.index]
 }
 

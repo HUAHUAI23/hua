@@ -39,7 +39,7 @@ import { installIconSprite } from ${JSON.stringify(resolve(repoRoot, 'packages/c
 installIconSprite({ effect: run => { run() }, on() {} }, undefined)
 const dict = {
   prompt: '提示词', model: '模型', run: '运行', cancel: '取消', newNode: '新建节点',
-  versions: '版本', selectVersion: '切换到', downloadMedia: '下载', planBadge: '计划',
+  annotateImage: '标注', cropImage: '裁切', versions: '版本', selectVersion: '切换到', downloadMedia: '下载', planBadge: '计划',
   upload: '上传', assetPicker: '资产', imageEmpty: '未选择输出', synced: '已同步',
   image: '生成图片', addLocalUpload: '本地上传', succeeded: '已完成', viewHistory: '任务历史',
 }
@@ -128,7 +128,7 @@ const flows = {
 }
 const runtime = { status: 'succeeded', runId: 'run-1' }
 createRoot(document.getElementById('root')).render(React.createElement(Surface, {
-  canvasId: newCanvasId(), actions, images: { models: async () => [] }, models: [model], flows,
+  canvasId: newCanvasId(), actions, images: { models: async () => [] }, models: [model], flows, generation: { annotateImage() {}, cropImage() {} },
   onChangeNode() {}, getRuntime: id => id === nodeId ? runtime : undefined,
   urlFor: id => thumbs[id], t: key => dict[key] ?? key,
 }))
@@ -243,6 +243,7 @@ describe.skipIf(!chromium)('VersionGallery browser verification', () => {
           await page.click(card)
           await page.waitForSelector('[data-testid="generation-composer"]')
           await page.waitForSelector('[data-node-toolbar] a[download]')
+          await page.waitForSelector('[data-node-toolbar] button[aria-label="标注"]')
           const original = await page.evaluate(() => document.querySelector('a[download]')?.getAttribute('href'))
           await page.click('button[aria-label="切换到 v1"]')
           await page.waitForSelector('button[aria-label="切换到 v1"][aria-pressed=true]')

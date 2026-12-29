@@ -25,7 +25,9 @@ function accessible(
  */
 export function canvasReferencesMedia(canvas: Pick<CanvasService, 'read'>, canvasId: CanvasId, id: MediaObjectId): boolean {
   return canvas.read(canvasId).nodes.some(({ data }) => {
-    if (data.nodeType === 'local_upload') return data.media?.mediaObjectId === id
+    if (data.nodeType === 'local_upload') {
+      return data.media?.mediaObjectId === id || data.uploadHistory?.versions.some(version => version.mediaObjectId === id)
+    }
     if (data.nodeType !== 'image_generation' && data.nodeType !== 'video_generation') return false
     return data.mediaView.versions.some(version => version.mediaIds.includes(id))
       || Object.values(data.mediaSlots).some(items => items.some(({ source }) =>

@@ -1,4 +1,5 @@
 /** Non-destructive local image editing and crop geometry shared by Host services. */
+import type { ImageMark } from '@hua/contracts'
 import { z } from 'zod'
 import type { ImageRuntime } from './image.ts'
 import { assertLocalPath } from './local-path.ts'
@@ -60,13 +61,13 @@ export const CropImageSpecSchema = z.strictObject({
 export type CropImageSpec = Readonly<z.output<typeof CropImageSpecSchema>>
 
 /** File-level image edit job executed in Node or the isolated image subprocess. */
-export interface ImageEditFileJob {
-  readonly kind: 'crop'
+export type ImageEditFileJob = ({
+  readonly kind: 'annotate'
+  readonly marks: ImageMark[]
+  readonly fontfile?: string
+} | CropImageSpec) & {
   readonly inputPath: string
   readonly outputPath: string
-  readonly rect?: CropRect | undefined
-  readonly aspect?: CropAspectPreset | undefined
-  readonly anchor?: CropAnchor | undefined
   readonly timeoutSeconds: number
 }
 
@@ -163,15 +164,15 @@ const editedResultSchema = z.strictObject({
   rect: CropRectSchema,
 })
 
-const editJobSchema = z.strictObject({
-  kind: z.literal('crop'),
+const files = {
   inputPath: z.string().min(1),
   outputPath: z.string().min(1),
-  rect: CropRectSchema.optional(),
-  aspect: CropAspectPresetSchema.optional(),
-  anchor: CropAnchorSchema.optional(),
   timeoutSeconds: z.int().positive(),
-})
+}
+const editJobSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ ...files, ...CropImageSpecSchema.shape }),
+  z.strictObject({ ...files, kind: z.literal('annotate'), marks: z.unknown(), fontfile: z.string().optional() }),
+])
 
 /**
  * Execute an image edit directly with `sharp` in ordinary Node or inside the isolated child worker.
@@ -184,7 +185,7 @@ export async function executeImageEdit(rawJob: ImageEditFileJob): Promise<Edited
   const job = editJobSchema.parse(rawJob)
   assertLocalPath(job.inputPath, 'Input path')
   assertLocalPath(job.outputPath, 'Output path')
-  const spec = CropImageSpecSchema.parse({
+  const spec = job.kind === 'annotate' ? job : CropImageSpecSchema.parse({
     kind: job.kind,
     ...(job.rect !== undefined ? { rect: job.rect } : {}),
     ...(job.aspect !== undefined ? { aspect: job.aspect } : {}),
@@ -205,7 +206,9 @@ export async function executeImageEdit(rawJob: ImageEditFileJob): Promise<Edited
   const swapped = info.orientation !== undefined && info.orientation >= 5 && info.orientation <= 8
   const sourceWidth = swapped ? rawHeight : rawWidth
   const sourceHeight = swapped ? rawWidth : rawHeight
-  const rect = spec.rect !== undefined
+  const rect = spec.kind === 'annotate'
+    ? { x: 0, y: 0, width: sourceWidth, height: sourceHeight }
+    : spec.rect !== undefined
     ? validateCropRect({ width: sourceWidth, height: sourceHeight }, spec.rect)
     : computeAspectCropRect(
       { width: sourceWidth, height: sourceHeight },
@@ -218,7 +221,12 @@ export async function executeImageEdit(rawJob: ImageEditFileJob): Promise<Edited
     .extract({ left: rect.x, top: rect.y, width: rect.width, height: rect.height })
     .timeout({ seconds: job.timeoutSeconds })
 
-  const keepJpeg = format === 'jpeg' && !info.hasAlpha
+  if (spec.kind === 'annotate') {
+    if (spec.fontfile) assertLocalPath(spec.fontfile, 'Font path')
+    const { annotationLayers } = await import('./annotate.ts')
+    base.composite(await annotationLayers(spec.marks, sourceWidth, sourceHeight, spec.fontfile))
+  }
+  const keepJpeg = spec.kind === 'crop' && format === 'jpeg' && !info.hasAlpha
   const mime = keepJpeg ? 'image/jpeg' as const : 'image/png' as const
   const encoded = keepJpeg
     ? base.jpeg({ quality: 95, chromaSubsampling: '4:4:4' })

@@ -93,3 +93,29 @@ it('derives cropped media without mutating the original and persists single- and
   expect(reopenedDerive.imageLineage(edited.media.id)).toEqual(collageLineage)
   expect(reopenedDerive.derivedFrom(original.id).map(item => item.kind)).toEqual(['collage', 'crop'])
 })
+
+it('按照片方向在透明原图上合成标注，中文和 XML 字符按纯文字处理，保留可编辑参数', async () => {
+  const { home, store, derive } = await createMediaFixture()
+  const path = join(home, 'rotated.png')
+  await sharp({ create: { width: 400, height: 600, channels: 4, background: 'transparent' } })
+    .withMetadata({ orientation: 6 }).png().toFile(path)
+  const original = await store.importFile(path, { purpose: 'upload' })
+  const style = { size: 2, color: '#ef3038' as const }
+  const points = [{ x: 0.1, y: 0.1 }, { x: 0.8, y: 0.4 }]
+  const marks = [
+    ...(['pen', 'ellipse', 'box', 'arrow'] as const).map(kind => ({ kind, points, ...style })),
+    { kind: 'text' as const, points: [{ x: 0.1, y: 0.6 }], text: '换成蓝天<&>', ...style },
+  ]
+  const request = { kind: 'annotate' as const, sourceMediaId: original.id, marks }
+  const { media, lineage } = await derive.editImage(request)
+  expect(media).toMatchObject({ width: 600, height: 400, mime: 'image/png' })
+  expect(lineage).toMatchObject({ kind: 'annotate', sourceMediaIds: [original.id], params: { marks } })
+  const pixels = await sharp(store.pathFor(media.id)).ensureAlpha().raw().toBuffer()
+  expect(pixels[3]).toBe(0)
+  expect(pixels[(40 * 600 + 200) * 4 + 3]).toBe(255)
+  expect(pixels.subarray(240 * 600 * 4).some(value => value > 0)).toBe(true)
+  for (const invalid of [[], [{ ...marks[0]!, points: [] }], [{ ...marks[4]!, text: ' ' }],
+    [{ ...marks[0]!, points: [{ x: 2, y: 0 }, ...points] }]]) {
+    await expect(derive.editImage({ ...request, marks: invalid })).rejects.toMatchObject({ code: 'HUA_MEDIA_DERIVE_FAILED' })
+  }
+})

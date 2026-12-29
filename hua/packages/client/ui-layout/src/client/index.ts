@@ -1,3 +1,4 @@
+import type {} from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import { IconHubOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import layoutRemote from '@hua/ui-layout-host/remote'
 import canvasRemote from '@hua/canvas-yjs/remote'
@@ -296,12 +297,23 @@ function registerCanvas(ctx: Context): void {
       referenceNodes = listener
       return () => { if (referenceNodes === listener) referenceNodes = undefined }
     },
-    insertReferences: (sessionId, references) => {
+    insertReferences: (sessionId, references, annotation) => {
       const conversation = ctx.get('conversation')
       const binding = ctx.sessions.binding(sessionId)
       if (!conversation || !binding) return false
       const input = conversation.input.for(binding.ctx)
       if (ctx.sessions.binding(sessionId) !== binding || !input.canInsertReferences()) return false
+      if (annotation) {
+        const { draft, draftRev, phase } = input.state.getSnapshot()
+        if (phase !== 'plain') return false
+        const model = ctx.get('modelDirectories')?.directoryFor(sessionId).store.getSnapshot().current
+        const vision = model && annotation.visionModels.includes(model.provider + '/' + model.model)
+        if (!draft.includes(annotation.prompt) && !binding.ctx.bail(binding.ctx, 'slash/input-insert-text', {
+          text: annotation.prompt + (draft ? '\n' : ' '),
+          span: { start: 0, end: 0, draftRev },
+        })) return false
+        if (!vision) input.notify('info', annotation.warning)
+      }
       if (!input.addReferences(references)) return false
       input.focus()
       queueMicrotask(() => {

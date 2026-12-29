@@ -10,7 +10,7 @@ import type { CanvasNode } from '@hua/contracts'
 import type { CanvasService } from '@hua/canvas'
 import * as kit from '@hua/agent-kit'
 import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId, newProjectId, newSlotItemId } from '@hua/ids'
-import { MediaError, type MediaObject, type MediaStoreHost } from '@hua/media-store'
+import { MediaError, type ImageEditId, type MediaDerive, type MediaObject, type MediaStoreHost } from '@hua/media-store'
 import { AssetError, createFakeStoryAssets, StoryAssetsController, type AssetScope } from '@hua/story-assets'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { CANVAS_MIGRATIONS, CanvasServiceController, CanvasYjsProviderService } from '@hua/canvas-yjs'
@@ -336,6 +336,18 @@ describe('story asset tools', () => {
 
   it.each(['base', 'rain'])('matches Remote edits and primary selection for the %s state', async stateKey => {
     const { ctx, storyAssets, scope, invoke, getMedia } = await setup()
+    const original = mediaObject()
+    const annotated = mediaObject()
+    ctx.provide('mediaDerive', {
+      probe: vi.fn(), derive: vi.fn(), get: vi.fn(), editImage: vi.fn(), recordImageEdit: vi.fn(), derivedFrom: vi.fn(),
+      imageLineage(outputMediaId) {
+        if (outputMediaId !== annotated.id) return undefined
+        return {
+          id: '019b76da-a800-7000-8000-000000000001' as ImageEditId,
+          outputMediaId, sourceMediaIds: [original.id], kind: 'annotate', params: {}, createdAt: 1,
+        }
+      },
+    } satisfies MediaDerive)
     const remote = new StoryAssetsController(ctx, createFakeStoryAssets())
     const input = { type: 'scene', name: '旧车站', description: '老式站台' } as const
     const seed = { ...input, name: '车站', variants: [{ stateKey: 'rain', title: '雨天' }] }
@@ -352,8 +364,7 @@ describe('story asset tools', () => {
     const state = remote.get(uiResult.id).variants.find(variant => variant.stateKey === stateKey)
     if (!state) throw new Error('Missing Remote state')
     const ref = stateKey === 'base' ? toolSeed.refKey : state.refKey
-    for (const [caption, isPrimary] of [['站台全景', false], ['站台近景', true]] as const) {
-      const media = mediaObject()
+    for (const [media, caption, isPrimary] of [[annotated, '站台标注', false], [original, '站台原图', true]] as const) {
       getMedia.mockReturnValueOnce(media)
       const request = { mediaId: media.id, caption, isPrimary }
       const uiImage = remote.addImage(state.id, request)
@@ -365,6 +376,7 @@ describe('story asset tools', () => {
 
     const ui = remote.get(uiResult.id)
     expect(ui.images.map(image => image.isPrimary)).toEqual([false, true])
+    expect(ui.images.map(image => image.annotated)).toEqual([true, undefined])
     const read = await invoke('asset_read', { ref: toolSeed.refKey })
     expect(read.value).toMatchObject({
       asset: {

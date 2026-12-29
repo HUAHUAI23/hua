@@ -1,4 +1,5 @@
 /** Media inputs are resolved against a single, already validated canvas snapshot. */
+import { uploadInput } from '@hua/contracts'
 import { ReadableStream } from 'node:stream/web'
 import type { Context } from '@deepseek-ai/cordis'
 import type { CanvasSnapshot } from '@hua/canvas'
@@ -28,7 +29,10 @@ export function checkSelection(view: NodeMediaView, selected: SelectedOutput | n
 export function effectiveOutput(view: NodeMediaView | undefined): MediaObjectId[] | undefined {
   if (!view) return undefined
   const { versions, selected } = view
-  if (!selected) return versions.at(-1)?.mediaIds.slice()
+  if (!selected) {
+    const latest = versions.at(-1)
+    return latest?.annotation ? [latest.annotation.original] : latest?.mediaIds.slice()
+  }
   const mediaId = selectedItem(view, selected)
   return mediaId === undefined ? undefined : [mediaId]
 }
@@ -47,7 +51,7 @@ function upstream(data: NodeData | undefined, kind: MediaInput['kind']): MediaOb
   if (data?.nodeType === 'local_upload') {
     if (!data.media) return undefined
     if (data.media.kind !== kind) throw new FlowError('HUA_FLOW_INPUT_UNSUPPORTED')
-    return [data.media.mediaObjectId]
+    return [uploadInput(data) ?? data.media.mediaObjectId]
   }
   if (!data || !('mediaView' in data)) throw new FlowError('HUA_FLOW_TARGET_INVALID')
   if (kind !== (data.nodeType === 'image_generation' ? 'image' : 'video')) {

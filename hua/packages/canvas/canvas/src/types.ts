@@ -6,6 +6,7 @@ export type {
   AgentUndoStatus,
   CanvasChange,
   CanvasCropAspect,
+  CanvasAnnotateImageInput,
   CanvasCropImageInput,
   CanvasCropImageResult,
   CanvasCropPosition,

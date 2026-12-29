@@ -18,6 +18,7 @@ import { startAccountCloud } from '../fixtures/account-cloud.ts'
 import { approveSpend } from '../helpers/approval.ts'
 import { captureThemes, dropVideo, openFirstSession, sendMessage, sendOrdinaryMessage, useChinese } from '../helpers/creation.ts'
 import { editDocument } from '../helpers/documents.ts'
+import { annotateUpload, checkAnnotationWarning } from '../helpers/image-annotation.ts'
 import { cropUpload } from '../helpers/image-crop.ts'
 import { uploadAndSeekVideo } from '../helpers/media.ts'
 import { connectAndGenerate, modelPluginAssistant, resumeAndRemove } from '../helpers/model-plugin.ts'
@@ -318,6 +319,17 @@ test('全局资产上传大视频，首次预览可拖动并分段读取原件�
     expect(tail.status()).toBe(206)
     expect(tail.headers()['content-range']).toBe(`bytes ${start}-${size - 1}/${size}`)
     expect(await tail.body()).toEqual(marker)
+  })
+})
+
+test('浏览器上传图片标注后可撤销和重做，交给助手不自动发送', async ({ page }) => {
+  await withWeb(page, async requests => {
+    await useChinese(page)
+    await page.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '画布', exact: true }).click()
+    await page.getByRole('list').getByRole('button', { name: '新建画布' }).click()
+    await annotateUpload(page, false)
+    await checkAnnotationWarning(page)
+    expect(requests).toHaveLength(0)
   })
 })
 
