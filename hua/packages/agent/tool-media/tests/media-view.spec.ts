@@ -72,7 +72,6 @@ async function setup(model = route.model) {
   const get = vi.spyOn(ctx.mediaStore, 'get')
   const open = vi.spyOn(ctx.mediaStore, 'open')
   const save = vi.spyOn(ctx.attachments, 'saveImages')
-  const derive = vi.spyOn(ctx.mediaDerive, 'derive')
   const invoke = (args: object, signal = new AbortController().signal) => executeModelToolFixture(ctx, {
     name: 'media_view', callId, arguments: args, agent, signal,
   })
@@ -86,7 +85,7 @@ async function setup(model = route.model) {
     agent.followup(createUserMessage({ content: [{ type: 'text', text: 'View the media.' }], source: { kind: 'user' } }))
     await idle
   }
-  return { ctx, view, registration, home, get, open, save, derive, invoke }
+  return { ctx, view, registration, home, get, open, save, invoke }
 }
 
 it('persists the image before tool/result and projects the reopened attachment into a pi-ai tool result', async () => {
@@ -188,6 +187,7 @@ async function importVideo(ctx: Context, home: string) {
     async run(args) {
       const output = args.at(-1)
       assert.isDefined(output)
+      if (output === '-') return 'frame:0    pts:0       pts_time:0\nlavfi.signalstats.YAVG=255\n'
       const background = args[args.indexOf('-ss') + 1] === '0.000' ? 'red' : 'blue'
       await sharp({ create: { width: 64, height: 32, channels: 3, background } }).png().toFile(output)
       return ''
@@ -197,9 +197,18 @@ async function importVideo(ctx: Context, home: string) {
   return ctx.mediaStore.importFile(file, { purpose: 'compose_output' })
 }
 
+async function setupVideo(real = false) {
+  const fixture = await setup()
+  const { ctx, home } = fixture
+  const { id: mediaId, sha256 } = real ? await importRealVideo(ctx, home) : await importVideo(ctx, home)
+  // Join the import's thumbnail and poster work before observing or faulting tool requests.
+  await ctx.mediaDerive.derive(mediaId, { kind: 'thumb' })
+  const derive = vi.spyOn(ctx.mediaDerive, 'derive')
+  return { ...fixture, mediaId, sha256, derive }
+}
+
 it('rejects missing, empty, fractional and out-of-range times before decoding', async () => {
-  const { ctx, home, invoke, derive, save } = await setup()
-  const { id: mediaId } = await importVideo(ctx, home)
+  const { ctx, mediaId, invoke, derive, save } = await setupVideo()
   for (const frameTimesMs of [undefined, [], [-1], [0.5], [0, 2000], [2001]]) {
     expect(await invoke({ mediaId, frameTimesMs })).toMatchObject({
       isError: true, error: { info: { code: 'HUA_MEDIA_INVALID_ARGS' } },
@@ -214,10 +223,12 @@ it('rejects missing, empty, fractional and out-of-range times before decoding', 
 })
 
 it('rejects frame selection on a still image before reading its bytes', async () => {
-  const { ctx, home, invoke, open, derive, save } = await setup()
+  const { ctx, home, invoke, open, save } = await setup()
   const file = join(home, 'still.png')
   await sharp({ create: { width: 23, height: 17, channels: 3, background: 'red' } }).png().toFile(file)
   const { id: mediaId } = await ctx.mediaStore.importFile(file, { purpose: 'upload' })
+  await ctx.mediaDerive.derive(mediaId, { kind: 'thumb' })
+  const derive = vi.spyOn(ctx.mediaDerive, 'derive')
   expect(await invoke({ mediaId, frameTimesMs: [0] })).toMatchObject({
     isError: true, error: { info: { code: 'HUA_MEDIA_INVALID_ARGS' } },
   })
@@ -227,8 +238,7 @@ it('rejects frame selection on a still image before reading its bytes', async ()
 })
 
 it('honors a Host denial for an existing video before accessing MED', async () => {
-  const { ctx, home, invoke, get, derive, save } = await setup()
-  const { id: mediaId } = await importVideo(ctx, home)
+  const { ctx, mediaId, invoke, get, derive, save } = await setupVideo()
   get.mockClear()
   ctx.on('tools/pre-execute', async () => ({ kind: 'deny' as const, reason: 'Video access denied' }))
   expect(await invoke({ mediaId, frameTimesMs: [0] })).toMatchObject({
@@ -240,8 +250,7 @@ it('honors a Host denial for an existing video before accessing MED', async () =
 })
 
 it('does not publish images or expose paths when MED refuses frame access', async () => {
-  const { ctx, home, invoke, derive, save } = await setup()
-  const { id: mediaId } = await importVideo(ctx, home)
+  const { mediaId, invoke, derive, save } = await setupVideo()
   derive.mockRejectedValueOnce(new Error('EACCES: /private/video.mp4'))
   const result = await invoke({ mediaId, frameTimesMs: [0, 1000] })
   expect(result).toMatchObject({ isError: true, error: { info: { code: 'HUA_MEDIA_UNAVAILABLE' } } })
@@ -250,9 +259,7 @@ it('does not publish images or expose paths when MED refuses frame access', asyn
 })
 
 async function roundTripVideo(real: boolean) {
-  const { ctx, view, home, derive, open, save } = await setup()
-  const video = real ? await importRealVideo(ctx, home) : await importVideo(ctx, home)
-  const mediaId = video.id
+  const { ctx, view, home, mediaId, sha256, derive, open, save } = await setupVideo(real)
   const frameTimesMs = [1999, 0, 1999]
   await view({ mediaId, frameTimesMs })
   expect(open).not.toHaveBeenCalled()
@@ -269,7 +276,7 @@ async function roundTripVideo(real: boolean) {
   expect(refs[0]).toEqual(refs[2])
   expect(refs[0]).not.toEqual(refs[1])
   await ctx.fiber.dispose()
-  await rm(join(home, 'media-derived', video.sha256), { recursive: true })
+  await rm(join(home, 'media-derived', sha256), { recursive: true })
 
   const { ctx: cold } = await host(home)
   const { agent } = await cold.agents.resume({ resumeSessionId: sessionId })
@@ -320,8 +327,7 @@ it.runIf(existsSync('/usr/bin/ffmpeg') && existsSync('/usr/bin/ffprobe'))(
 )
 
 it('returns no partial batch if decoding the second frame fails', async () => {
-  const { ctx, home, invoke, save } = await setup()
-  const { id: mediaId } = await importVideo(ctx, home)
+  const { ctx, mediaId, invoke, save } = await setupVideo()
   const run = ctx.ffmpeg.run.bind(ctx.ffmpeg)
   vi.spyOn(ctx.ffmpeg, 'run').mockImplementationOnce(run).mockRejectedValueOnce(new Error('private decoder detail'))
   const result = await invoke({ mediaId, frameTimesMs: [0, 1000] })
@@ -331,8 +337,7 @@ it('returns no partial batch if decoding the second frame fails', async () => {
 })
 
 it('cancels the MED subscription during decoding without publishing attachments', async () => {
-  const { ctx, home, invoke, derive, save } = await setup()
-  const { id: mediaId } = await importVideo(ctx, home)
+  const { ctx, mediaId, invoke, derive, save } = await setupVideo()
   const controller = new AbortController()
   vi.spyOn(ctx.ffmpeg, 'run').mockImplementationOnce(async () => {
     controller.abort()

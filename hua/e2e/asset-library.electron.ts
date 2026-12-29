@@ -4,8 +4,8 @@ import { mkdir, readFile } from 'node:fs/promises'
 import { expect, test, type Page } from 'playwright/test'
 import { withApp } from './fixtures.ts'
 import { createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
-import { MOCK_PNG_BASE64, SAMPLE_SHOT_MP4_PATH } from './fixtures/three-shot-media.ts'
-import { uploadAndSeekVideo } from './helpers/media.ts'
+import { MOCK_PNG_BASE64, SAMPLE_SHOT_METADATA, SAMPLE_SHOT_MP4_PATH } from './fixtures/three-shot-media.ts'
+import { expectDecoded, uploadAndSeekVideo } from './helpers/media.ts'
 
 function openLibrary(page: Page) {
   return page.getByRole('navigation', { name: 'Global panels' }).getByRole('button', { name: 'Assets', exact: true }).click()
@@ -39,10 +39,11 @@ test('全局资产上传、搜索、按来源和类型筛选，重启后预览�
     await expect(library.locator('audio')).toHaveCount(1)
     await library.getByRole('searchbox').fill('harbor')
     await expect(library.getByRole('listitem')).toHaveCount(2)
+    await expectDecoded(library.getByTestId('hua-library-image').locator('img'), 'thumb', 1)
     await button('Videos').click()
     const video = library.getByTestId('hua-library-video')
     await expect(video).toContainText(/\d+:\d\d/u)
-    await expect.poll(() => video.locator('img').evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+    await expectDecoded(video.locator('img'), 'thumb', SAMPLE_SHOT_METADATA.width)
     await library.getByRole('button', { name: /^Source /u }).click()
     await app.page.getByRole('menuitem', { name: 'Generated' }).click()
     await expect(app.page.getByTestId('hua-assets-empty')).toBeVisible()

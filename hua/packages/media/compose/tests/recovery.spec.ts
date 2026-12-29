@@ -39,7 +39,8 @@ async function setup(service?: Ffmpeg, orphan?: string) {
   const ffmpeg: Ffmpeg = service ?? {
     resolve: () => ({ ffmpeg: '', ffprobe: '', version: 'test' }),
     async run(args) {
-      await writeFile(args.at(-1)!, '0000ftypmp42-rendered')
+      const output = args.at(-1)!
+      if (output !== '-') await writeFile(output, '0000ftypmp42-rendered')
       return ''
     },
     async probe() {
