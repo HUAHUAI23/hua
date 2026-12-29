@@ -290,3 +290,5 @@
 | REL-3 | 正式版中文使用手册 [#1150](https://github.com/HUAHUAI23/hua/issues/1150) | 2 | — |
 | REL-4 | 大量内容下的启动、画布与资产库性能 [#1151](https://github.com/HUAHUAI23/hua/issues/1151) | 3 | — |
 | REL-5 | 旧测试包数据升级到正式版 [#1152](https://github.com/HUAHUAI23/hua/issues/1152)，已取消（产品负责人 12-29） | — | — |
+| PERF-1 | 内容增多后冷启动不变慢 [#1158](https://github.com/HUAHUAI23/hua/issues/1158) | 2.5 | REL-4 |
+| PERF-2 | 资产库首屏缩略图与长会话打开 [#1159](https://github.com/HUAHUAI23/hua/issues/1159) | 3 | REL-4 |
