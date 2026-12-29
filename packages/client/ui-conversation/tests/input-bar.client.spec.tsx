@@ -1809,7 +1809,7 @@ describe('running and lock semantics', () => {
     // The bar reads the page's useMobile answer; the editor's submission binding still classifies the device itself.
     const device = vi.spyOn(uiPrimitives, 'isMobileDevice').mockImplementation(detection.isMobileDevice)
     onTestFinished(() => { device.mockRestore() })
-    const outside = document.createElement('input')
+    const outside = document.createElement('button')
     document.body.append(outside)
     onTestFinished(() => { outside.remove() })
     outside.focus()
@@ -1862,6 +1862,19 @@ describe('running and lock semantics', () => {
     expect(shell.snapshot.phase).toBe('claimed')
     expect(shell.snapshot.draft).toBe('/goal ')
     expect(document.activeElement).toBe(textarea)
+  })
+
+  it.each(['input', 'textarea', 'select', 'div'])('preserves focus in a %s when the composer arrives or unlocks', (tag) => {
+    const field = document.createElement(tag)
+    if (tag === 'div') field.setAttribute('contenteditable', 'true')
+    document.body.append(field)
+    onTestFinished(() => { field.remove() })
+    field.focus()
+    const { view, props } = bench()
+    expect(document.activeElement).toBe(field)
+    view.rerender(<InputBar {...props} disabled />)
+    view.rerender(<InputBar {...props} />)
+    expect(document.activeElement).toBe(field)
   })
 
   it('a persisted draft adopted after mount does not steal focus from another control', () => {

@@ -198,6 +198,8 @@ export const InputBar = memo(function InputBar({
     if (textLocked || editor === null) return
     if (mobile) return
     if (isBehindModal(cardRef.current)) return
+    const active = document.activeElement
+    if (active !== editor.getRootElement() && active?.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"], [role="textbox"]')) return
     focusDraftEditor(editor, revealSelection)
   }, [textLocked, sessionId, editor, mobile])
 
