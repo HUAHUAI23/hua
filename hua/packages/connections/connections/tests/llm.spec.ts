@@ -207,3 +207,22 @@ it('sends an image through an opted-in custom chat route and restores text input
   expect(vision()).toEqual([])
   expect((await ctx.llm.listModels(provider)).find(model => model.id === 'first')?.inputModalities).toEqual(['text'])
 })
+
+it('keeps the live vendor catalog and explicit model names on one route after restart', async () => {
+  const { ctx, plugin } = await host()
+  await ctx.plugin(PiAi, { providers: {} })
+  const input = {
+    ...llm(), vendor: 'deepseek', includeCatalog: true, chatModelNames: { first: 'Personal' },
+    models: ['first', 'deepseek-v4-pro'], visionModels: ['first'],
+  }
+  ctx.connections.upsert(input)
+  await plugin.dispose()
+  await ctx.plugin(connections)
+  const provider = `hua-${input.id}`
+  const models = await ctx.llm.listModels(provider)
+  expect(models.filter(model => model.id === 'deepseek-v4-pro')).toHaveLength(1)
+  expect(models.length).toBeGreaterThan(input.models.length)
+  expect(models.find(model => model.id === 'first')).toMatchObject({ name: 'Personal' })
+  expect(connections.listVisionChatModels(ctx)).toContain(`${provider}/first`)
+  expect(ctx.connections.list('llm')[0]).toMatchObject({ includeCatalog: true, models: input.models })
+})

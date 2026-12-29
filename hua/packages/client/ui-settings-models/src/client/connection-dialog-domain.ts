@@ -42,6 +42,9 @@ export interface ConnectionDraft {
   readonly customFormat: string
   /** Allowed models; empty for every model of the vendor. */
   readonly models: readonly string[]
+  readonly includeCatalog: boolean
+  readonly chatModelNames: Readonly<Record<string, string>>
+  readonly addition?: { id: string, name: string, vision: boolean } | undefined
   readonly visionModels: readonly string[]
   readonly aliases: Readonly<Record<string, string>>
   readonly weight: string
@@ -114,6 +117,8 @@ export function createDraft(
     format: AUTO_FORMAT,
     customFormat: '',
     models: [],
+    includeCatalog: kind === 'llm' && knowsModels(draftOffer(vendors, { kind, vendor })),
+    chatModelNames: {},
     visionModels: [],
     aliases: {},
     weight: '1',
@@ -141,6 +146,8 @@ export function editDraft(vendors: readonly ConnectionVendorView[], connection: 
     format: connection.format === automatic ? AUTO_FORMAT : listed ? connection.format : CUSTOM_FORMAT,
     customFormat: connection.format === automatic || listed ? '' : connection.format,
     models: connection.models,
+    includeCatalog: connection.kind === 'llm' && (connection.includeCatalog === true || connection.models.length === 0),
+    chatModelNames: connection.chatModelNames ?? {},
     visionModels: connection.visionModels ?? [],
     aliases: connection.modelAliases ?? {},
     weight: String(connection.weight),
@@ -207,8 +214,7 @@ export function modelChoices(offer: VendorOfferView | undefined, models: readonl
 export function isCustomized(draft: ConnectionDraft, offer: VendorOfferView | undefined, savedName?: string): boolean {
   const name = draft.name.trim()
   return (name !== '' && name !== savedName)
-    || (draft.models.length > 0 && knowsModels(offer))
-    || draft.visionModels.length > 0
+    || (draft.kind !== 'llm' && draft.models.length > 0 && knowsModels(offer))
     || Object.values(draft.aliases).some(name => name.trim() !== '')
     || draft.weight.trim() !== '1'
     || draft.format !== AUTO_FORMAT
@@ -290,7 +296,7 @@ export function validateDraft(draft: ConnectionDraft, context: ConnectionDraftCo
   const baseUrlError = address
     ? addressError(address)
     : draft.channel === 'relay' && !connection ? 'errorBaseUrlRequired' : undefined
-  const modelsError: ModelsSettingsLocaleKey | undefined = draft.models.length === 0 && !knowsModels(offer) ? 'errorModelsRequired'
+  const modelsError: ModelsSettingsLocaleKey | undefined = draft.models.length === 0 && (!knowsModels(offer) || (draft.kind === 'llm' && !draft.includeCatalog)) ? 'errorModelsRequired'
     : draft.models.length > 1_000 ? 'errorModelsTooMany' : undefined
 
   const aliasErrors: Record<string, ModelsSettingsLocaleKey> = {}
@@ -329,6 +335,8 @@ export function validateDraft(draft: ConnectionDraft, context: ConnectionDraftCo
       ...(baseUrl === undefined ? {} : { baseUrl }),
       ...(draft.vendor ? { vendor: draft.vendor } : {}),
       models: draft.models,
+      ...(draft.includeCatalog && draft.models.length > 0 && { includeCatalog: true }),
+      ...(Object.keys(draft.chatModelNames).length > 0 && { chatModelNames: draft.chatModelNames }),
       ...(draft.visionModels.length > 0 && { visionModels: draft.visionModels }),
       ...(Object.keys(aliases).length > 0 ? { modelAliases: aliases } : {}),
       weight,
@@ -345,5 +353,5 @@ export function validateDraft(draft: ConnectionDraft, context: ConnectionDraftCo
  * @returns Whether the section must open.
  */
 export function hasAdvancedError(errors: ConnectionDraftErrors, offer: VendorOfferView | undefined): boolean {
-  return Boolean(errors.name ?? errors.weight ?? errors.format ?? errors.aliases ?? (knowsModels(offer) ? errors.models : undefined))
+  return Boolean(errors.name ?? errors.weight ?? errors.format ?? errors.aliases ?? (offer?.kind !== 'llm' && knowsModels(offer) ? errors.models : undefined))
 }

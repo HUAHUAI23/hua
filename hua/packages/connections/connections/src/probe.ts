@@ -4,6 +4,7 @@ import { credentialRef, type CredentialProvider } from '@deepseek-ai/dsh-credent
 import { byokTransport, savedKey } from './byok.ts'
 import type { GenerationVendors } from './generation-vendors.ts'
 import type { ConnectionRecord } from './index.ts'
+import { validChatId } from './types.ts'
 import { endpoint, protocol } from './llm.ts'
 
 /**
@@ -93,17 +94,17 @@ interface ListingRequest {
   readonly urls: readonly string[]
 }
 
-function listingRequest(record: ConnectionRecord, base: string, key: string): ListingRequest {
+function listingRequest(record: Pick<ConnectionRecord, 'format' | 'kind'>, base: string, key: string, limit = 1): ListingRequest {
   const headers = new Headers({ accept: 'application/json' })
   const api = protocol(record.format)
   if (api === 'anthropic-messages') {
     headers.set('anthropic-version', '2023-06-01')
     headers.set('x-api-key', key)
-    return { google: false, headers, urls: [`${base}/v1/models?limit=1`] }
+    return { google: false, headers, urls: [`${base}/v1/models?limit=${limit}`] }
   }
   if (api === 'google-generative-ai') {
     headers.set('x-goog-api-key', key)
-    return { google: true, headers, urls: [`${base}/models?pageSize=1`] }
+    return { google: true, headers, urls: [`${base}/models?pageSize=${limit}`] }
   }
   headers.set('authorization', `Bearer ${key}`)
   const urls = [`${base}/models`]
@@ -217,4 +218,115 @@ export async function testConnection(
     clearTimeout(timer)
     controller.abort()
   }
+}
+
+/** A draft stays in memory for one request. Only model identifiers and safe diagnostics leave the Host. */
+export interface ChatProbeInput {
+  readonly id?: string
+  readonly format: string
+  readonly baseUrl?: string
+  readonly secret?: string
+  /** Omit for discovery. Only an explicit model test sends a billable request. */
+  readonly model?: string
+}
+
+/** Results of a manual chat probe. */
+export interface ChatProbeResult {
+  readonly outcome: ConnectionTestOutcome | 'model' | 'empty'
+  readonly models?: readonly string[]
+}
+
+function parseReply(text: string): Record<string, unknown> | undefined {
+  try {
+    const value: unknown = JSON.parse(text)
+    if (value && typeof value === 'object' && !Array.isArray(value)) return Object.fromEntries(Object.entries(value))
+  } catch (_invalidJson) {
+    // A login page or incomplete response is not evidence of a successful model call.
+  }
+  return undefined
+}
+
+function advertisedModels(body: Record<string, unknown>, google: boolean, key: string): ChatProbeResult {
+  const entries = google ? body.models : body.data
+  const ids = new Set<string>()
+  if (!Array.isArray(entries)) return { outcome: 'unsupported' }
+  for (const value of entries) {
+    const item: unknown = value
+    if (!item || typeof item !== 'object') continue
+    const id: unknown = google && 'name' in item ? item.name : 'id' in item ? item.id : undefined
+    if (typeof id !== 'string' || id.includes(key)) continue
+    const model = google ? id.replace(/^models\//u, '') : id
+    if (validChatId(model)) ids.add(model)
+  }
+  return ids.size ? { outcome: 'ok', models: [...ids] } : { outcome: 'empty' }
+}
+
+function chatRequest(api: string, base: string, model: string) {
+  const messages = [{ role: 'user', content: 'Hi' }]
+  switch (api) {
+    case 'anthropic-messages':
+      return { url: `${base}/v1/messages`, data: { model, messages, max_tokens: 1 }, field: 'content' }
+    case 'google-generative-ai':
+      return {
+        url: `${base}/models/${model.split('/').map(encodeURIComponent).join('/')}:generateContent`,
+        data: { contents: [{ parts: [{ text: 'Hi' }] }], generationConfig: { maxOutputTokens: 1 } }, field: 'candidates',
+      }
+    case 'openai-responses':
+      return { url: `${base}/responses`, data: { model, input: 'Hi', max_output_tokens: 16 }, field: 'output' }
+    default:
+      return { url: `${base}/chat/completions`, data: { model, messages, max_tokens: 1 }, field: 'choices' }
+  }
+}
+
+/** Check a draft without saving it, retrying, following redirects, or returning upstream error text. */
+export async function probeChat(
+  input: ChatProbeInput, saved: ConnectionRecord | undefined, credentials: Pick<CredentialProvider, 'resolve'>,
+  signal: AbortSignal,
+): Promise<ChatProbeResult> {
+  const api = protocol(input.format)
+  if (!api) return { outcome: 'unsupported' }
+  if (process.env.HUA_MODEL_MODE !== 'real') return { outcome: 'skipped' }
+  const address = input.baseUrl ?? saved?.baseUrl
+  if (!address) return { outcome: 'endpoint' }
+  let base: string
+  try {
+    base = endpoint(address, api)
+  } catch {
+    return { outcome: 'endpoint' }
+  }
+  let key = input.secret
+  if (key === undefined && saved?.secretRef && new URL(saved.baseUrl).origin === new URL(base).origin) {
+    try {
+      key = savedKey(await credentials.resolve(credentialRef(saved.secretRef)))
+    } catch {
+      return { outcome: 'keychain' }
+    }
+  }
+  if (!key || !/^[!-~]+$/u.test(key)) return { outcome: 'auth' }
+  const { urls, headers, google } = listingRequest({ format: input.format, kind: 'llm' }, base, key, 1000)
+  if (input.model !== undefined && !validChatId(input.model)) return { outcome: 'model' }
+  const test = input.model === undefined ? undefined : chatRequest(api, base, input.model)
+  if (test) headers.set('content-type', 'application/json')
+  signal.throwIfAborted()
+  const url = test?.url ?? urls[0]
+  if (!url) return { outcome: 'unsupported' }
+  const response = await fetch(url, {
+    headers, signal, redirect: 'error',
+    ...(test && { method: 'POST', body: JSON.stringify(test.data) }),
+  })
+  const text = await readText(response) ?? ''
+  const status = response.status
+  if (!response.ok) {
+    const { outcome } = rejected(status, text)
+    if (!test && [404, 405, 501].includes(status)) return { outcome: 'unsupported' }
+    if (test && (status === 404 || (outcome === 'endpoint' && /model[_ -]?(?:not[_ -]?found|invalid)|invalid[_ -]?model|model.*(?:not exist|not supported|unknown)|模型.*不存在/iu.test(text)))) {
+      return { outcome: 'model' }
+    }
+    return { outcome }
+  }
+  const body = parseReply(text)
+  if (!body) return { outcome: 'endpoint' }
+  if (!test) return advertisedModels(body, google, key)
+  const output = body[test.field]
+  return { outcome: Array.isArray(output) && output.length > 0 ? 'ok' : 'unavailable' }
 }

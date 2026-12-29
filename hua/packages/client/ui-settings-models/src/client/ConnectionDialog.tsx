@@ -1,7 +1,7 @@
 /** Dialog that adds a connection in three steps, edits a saved one, and shows the result of the test after saving. */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
-import type { ConnectionKind, ConnectionSettingsView, ConnectionVendorView, VendorModelView } from '@hua/connections/types'
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type RefObject } from 'react'
+import type { ChatProbeInput, ChatProbeResult, ConnectionKind, ConnectionSettingsView, ConnectionVendorView, VendorModelView } from '@hua/connections/types'
 import { IconChevronRightOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
   AdvancedSettings, Button, Dialog, Field, Notice, RadioCards, SecretInput, Select, Steps, TextInput,
@@ -14,6 +14,7 @@ import {
 import { mapUpsertErrorKey, type ConnectionUpsertPayload } from './connection-form-domain.ts'
 import type { CapabilitySourceMap, ConnectionTestState } from './connection-health-domain.ts'
 import type { ModelsSettingsLocaleKey } from './locales.ts'
+import { ChatModels } from './ChatModels.tsx'
 import { ModelPicker } from './ModelPicker.tsx'
 import styles from './settings-models.module.css'
 
@@ -26,6 +27,8 @@ type Stage = 'form' | 'saving' | 'testing' | 'result'
 
 /** Props for {@link ConnectionDialog}. */
 export interface ConnectionDialogProps {
+  readonly probeChat: (input: ChatProbeInput) => Promise<ChatProbeResult>
+  readonly initialModel?: string | undefined
   readonly customChatModels: (
     input: Pick<ConnectionUpsertPayload, 'id' | 'vendor' | 'upstream' | 'baseUrl' | 'models'>,
   ) => Promise<readonly string[]>
@@ -78,10 +81,13 @@ function automaticName(draft: ConnectionDraft, vendor: ConnectionVendorView | un
  * @returns The open dialog.
  */
 export function ConnectionDialog({
-  customChatModels, connection, defaultKind, vendors, connections, sources, t, onSave, onTest, onUseOwn, onClose,
+  probeChat, initialModel, customChatModels, connection, defaultKind, vendors, connections, sources, t, onSave, onTest, onUseOwn, onClose,
 }: ConnectionDialogProps) {
   const [opened] = useState(() => connection ? editDraft(vendors, connection) : createDraft(vendors, defaultKind))
-  const [draft, setDraft] = useState(opened)
+  // The details step unmounts on Back and on the test result. Only saved choices start as explicit.
+  const manualModels = useRef(new Map<string, boolean>(opened.models.map(id => [id, true])))
+  const [draft, setDraft] = useState<ConnectionDraft>(() => initialModel
+    ? { ...opened, addition: { id: initialModel, name: '', vision: false } } : opened)
   const [saved, setSaved] = useState(opened)
   const [savedId, setSavedId] = useState<string | undefined>()
   const firstStep = defaultKind === 'llm' ? 1 : 0
@@ -180,13 +186,17 @@ export function ConnectionDialog({
       else onClose()
     } else if (stage === 'form') {
       if (step < DETAILS_STEP) setStep(step + 1)
-      else void save()
+      else if (!draft.addition) void save()
     }
-  }, [failed, onClose, save, stage, step])
+  }, [draft.addition, failed, onClose, save, stage, step])
 
-  const chooseKind = useCallback((kind: ConnectionKind): void => { setDraft(createDraft(vendors, kind)) }, [vendors])
+  const chooseKind = useCallback((kind: ConnectionKind): void => {
+    manualModels.current.clear()
+    setDraft(createDraft(vendors, kind))
+  }, [vendors])
   const chooseVendor = useCallback((id: string): void => {
-    setDraft(current => createDraft(vendors, current.kind, id))
+    manualModels.current.clear()
+    setDraft(current => ({ ...createDraft(vendors, current.kind, id), addition: current.addition }))
   }, [vendors])
   const back = useCallback((): void => {
     setErrors({})
@@ -212,7 +222,7 @@ export function ConnectionDialog({
       footer={(
         <>
           {secondary}
-          <Button busy={stage === 'saving' || stage === 'testing'} ref={submitButton} type="submit" variant="primary">{submitLabel}</Button>
+          <Button busy={stage === 'saving' || stage === 'testing'} disabled={step === DETAILS_STEP && !!draft.addition} ref={submitButton} type="submit" variant="primary">{submitLabel}</Button>
         </>
       )}
       onClose={onClose}
@@ -250,6 +260,8 @@ export function ConnectionDialog({
               <span>{kindName(draft.kind, t)}</span>
             </p>
             <Details
+              manualModels={manualModels}
+              probeChat={probeChat}
               customChatModels={customChatModels}
               change={change}
               connection={connection}
@@ -336,7 +348,9 @@ function VisionOptions({ baseUrl, change, customChatModels, draft, id, upstream,
   )
 }
 
-function Details({ customChatModels, draft, errors, vendor, vendors, offer, connection, defaultName, t, change }: {
+function Details({ manualModels, probeChat, customChatModels, draft, errors, vendor, vendors, offer, connection, defaultName, t, change }: {
+  readonly manualModels: RefObject<Map<string, boolean>>
+  readonly probeChat: ConnectionDialogProps['probeChat']
   readonly customChatModels: ConnectionDialogProps['customChatModels']
   readonly draft: ConnectionDraft
   readonly errors: ConnectionDraftErrors
@@ -353,7 +367,6 @@ function Details({ customChatModels, draft, errors, vendor, vendors, offer, conn
   const withVendor = (key: ModelsSettingsLocaleKey): string => t(key).replace('{vendor}', () => vendorName)
   const officialHost = offer?.baseUrl ? addressHost(offer.baseUrl) : ''
   const allowAll = knowsModels(offer)
-  const relayModels = draft.kind === 'llm' && draft.channel === 'relay'
   const channels = [
     { value: 'official' as const, label: t('channelOfficial'), description: withVendor('channelOfficialDescription') },
     { value: 'relay' as const, label: t('channelRelay'), description: withVendor('channelRelayDescription') },
@@ -384,7 +397,7 @@ function Details({ customChatModels, draft, errors, vendor, vendors, offer, conn
     <Field error={errorText(errors.models)} hint={t(allowAll ? 'fieldModelsHint' : 'fieldModelsRequiredHint')} label={t('fieldModels')}>
       <ModelPicker
         allowAll={allowAll}
-        allowCustom={!allowAll || relayModels}
+        allowCustom={!allowAll}
         choices={modelChoices(offer, draft.models)}
         onChange={set.models}
         t={t}
@@ -456,18 +469,9 @@ function Details({ customChatModels, draft, errors, vendor, vendors, offer, conn
         ) : null}
       </div>
 
-      {allowAll ? null : modelField}
-
-      <AdvancedSettings customized={isCustomized(draft, offer, connection?.upstream)} invalid={hasAdvancedError(errors, offer)} t={t}>
-        <Field
-          error={errorText(errors.name)}
-          hint={t(connection ? 'fieldNameSavedHint' : 'fieldNameHint').replace('{name}', () => defaultName)}
-          label={t('fieldName')}
-        >
-          <TextInput autoComplete="off" onChange={set.name} placeholder={defaultName} value={draft.name} />
-        </Field>
-        {allowAll ? modelField : null}
-        {draft.kind === 'llm' && draft.models.length > 0 ? (
+      {draft.kind === 'llm' ? <>
+        <ChatModels draft={draft} manual={manualModels} connection={connection} offer={offer} change={change} error={errors.models} probeChat={probeChat} t={t} />
+        {draft.models.length > 0 ? (
           <VisionOptions
             baseUrl={draft.channel === 'relay' ? draft.baseUrl.trim() : connection ? undefined : offer?.baseUrl}
             change={change}
@@ -478,6 +482,17 @@ function Details({ customChatModels, draft, errors, vendor, vendors, offer, conn
             t={t}
           />
         ) : null}
+      </> : !allowAll && modelField}
+
+      <AdvancedSettings customized={isCustomized(draft, offer, connection?.upstream)} invalid={hasAdvancedError(errors, offer)} t={t}>
+        <Field
+          error={errorText(errors.name)}
+          hint={t(connection ? 'fieldNameSavedHint' : 'fieldNameHint').replace('{name}', () => defaultName)}
+          label={t('fieldName')}
+        >
+          <TextInput autoComplete="off" onChange={set.name} placeholder={defaultName} value={draft.name} />
+        </Field>
+        {draft.kind !== 'llm' && allowAll ? modelField : null}
         {renamed.length > 0 ? (
           <div aria-label={t('fieldAliases')} className={styles.connectionAliases} role="group">
             <span className={styles.connectionFixedLabel}>{t('fieldAliases')}</span>

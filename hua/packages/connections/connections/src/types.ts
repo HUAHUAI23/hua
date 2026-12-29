@@ -1,6 +1,8 @@
 /** Public Remote API types for connections and chat model pricing. */
 export type {
   ChatModelLimitDefaults,
+  ChatProbeInput,
+  ChatProbeResult,
   ChatModelPriceEntry,
   ConnectionChannel,
   ConnectionHealth,
@@ -24,3 +26,9 @@ export type {
   VendorModelView,
   VendorOfferView,
 } from './index.ts'
+
+/** Model identifiers can include a provider prefix and version, but never URL traversal or query syntax. */
+export function validChatId(id: string): boolean {
+  return id.length <= 200 && /^[^\s?#%\\\p{Cc}]+$/u.test(id)
+    && id.split('/').every(part => part !== '.' && part !== '..' && part !== '')
+}

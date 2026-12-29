@@ -14,6 +14,8 @@ const models = { type: 'array', items: text, description: '模型 ID 列表，�
 const fields = {
   kind, upstream: { ...text, description: '连接显示名' }, format: text, vendor: text,
   baseUrl: { ...text, description: '不含凭据的服务地址，修改时省略即保留原地址。' },
+  includeCatalog: { type: 'boolean', description: '对话模型列表之外是否同时启用厂商全部模型。向原来为空的列表追加模型时设为 true。' },
+  chatModelNames: { type: 'object', additionalProperties: true, properties: {}, description: '自定义对话模型 ID 到显示名称的映射。' },
   models, visionModels: { type: 'array', items: text },
   modelAliases: { type: 'object', additionalProperties: true, properties: {}, description: '生成模型 ID 到上游模型名的映射。' },
   weight: { type: 'integer' }, enabled: { type: 'boolean' },
@@ -83,8 +85,14 @@ export function registerConnectionTools(ctx: Context): void {
     async (remote, args) => (await remote.list(args.kind)).map(connection))
   instant('list_vendors', '列出可添加的厂商、支持的用途、协议、官方地址和模型。', 'read', {},
     remote => remote.vendors())
-  instant('test_connection', '按连接 ID 测试连通性，返回结果码、耗时和 HTTP 状态。', 'read', { id: required },
-    async (remote, { id }) => {
+  instant('test_connection', '按连接 ID 免费测试连通性。对话连接可传 listModels 获取可用模型名。单模型付费测试须用户本人点击。', 'read',
+    { id: required, listModels: { type: 'boolean' } },
+    async (remote, { id, listModels }) => {
+      if (listModels) {
+        const saved = ctx.connections.list('llm').find(item => item.source === 'byok' && item.id === id)
+        if (!saved) throw new HarnessError('找不到自带密钥的对话连接。', 'HUA_GEN_CONNECTION_MISSING')
+        return remote.probeChat({ id, format: saved.format })
+      }
       const { ok, outcome, latencyMs, status } = await remote.test(id)
       return { id, ok, outcome, latencyMs, status }
     })
@@ -96,9 +104,9 @@ export function registerConnectionTools(ctx: Context): void {
     { id: required, ...fields }, async (remote, args) => {
       const current = ctx.connections.list().find(item => item.id === args.id)
       if (!current) throw new HarnessError('连接不存在。', 'HUA_GEN_CONNECTION_MISSING')
-      const { kind, source, upstream, format, vendor, models, visionModels, modelAliases, weight, enabled } = current
+      const { kind, source, upstream, format, vendor, models, includeCatalog, chatModelNames, visionModels, modelAliases, weight, enabled } = current
       return saved(await remote.upsert(ConnectionSettingsInputSchema.parse({
-        kind, source, upstream, format, vendor, models, visionModels, modelAliases, weight, enabled, ...args,
+        kind, source, upstream, format, vendor, models, includeCatalog, chatModelNames, visionModels, modelAliases, weight, enabled, ...args,
       })))
     })
   instant('remove_connection', '按 ID 移除自带密钥连接及其保存的密钥，返回移除的 ID。', 'draft', { id: required },
