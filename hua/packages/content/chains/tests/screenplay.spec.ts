@@ -498,6 +498,42 @@ describe('screenplay chain offline replay & DOC versioning', () => {
     expect(String(row?.outcome_json ?? '')).not.toContain('secret-token')
   })
 
+  it('接着写只请求后续部分，结果保留已写好的开头，开头无法使用时不提供', async () => {
+    expect(chains.splitWrittenText('# 第一场\n林舟靠岸。\n他抬')).toEqual({ text: '# 第一场\n林舟靠岸。\n他抬' })
+    expect(chains.splitWrittenText('```markdown\n# 第一场\n')).toEqual({ text: '# 第一场\n' })
+    expect(chains.splitWrittenText('只有半行')).toEqual({ text: '只有半行' })
+    for (const text of ['', '@char_lin 出场\n']) expect(chains.splitWrittenText(text)).toBeUndefined()
+
+    const host = await createReplayHost()
+    const written = { text: '# 第一场\n林舟靠岸。\n他抬', requests: ['写雨夜'] }
+    const write = (key: string, opening = written) => host.runScreenplay({
+      scope: host.scope, locale: 'zh-Hans', idempotencyKey: key, chain: 'screenplay',
+      intent: {
+        instruction: '写渡口开场', authorRequest: '节奏快一点', target: { kind: 'create', title: '渡口开场' },
+        step: { title: '开场', episode: null, result: '开场', modules: [], mayActivate: [], written: opening },
+      },
+    })
+    host.stream.mockImplementationOnce(() => reply('@char_lin 抬头。')).mockImplementationOnce(() => reply('头。\n灯灭了。'))
+    const { outcome } = await write('continue')
+    expect(outcome).toMatchObject({ candidate: { content: '# 第一场\n林舟靠岸。\n他抬头。\n灯灭了。' } })
+    const [snapshot] = await chains.readChainInputSnapshots(host.session)
+    const [message] = snapshot!.request.messages
+    expect(JSON.stringify(message)).toContain('节奏快一点')
+    for (const field of ['writtenText', 'previousRequests']) expect(JSON.stringify(message)).toContain(field)
+    expect(snapshot!.request.system).toContain('`writtenText` 是本步成果已写好的开头')
+
+    const common = '夜色下的渡口。'.repeat(8)
+    const original = common + '她把密信交给了船夫。'
+    const changed = common + '她收起了信。'
+    host.stream.mockImplementationOnce(() => reply(changed))
+    expect((await write('changed', { ...written, text: original })).outcome)
+      .toMatchObject({ candidate: { content: original + changed } })
+
+    // 模型没有遵守要求而返回整份成果时，开头不重复。
+    host.stream.mockImplementationOnce(() => reply('# 第一场\n林舟靠岸。\n他抬头。'))
+    expect((await write('whole')).outcome).toMatchObject({ candidate: { content: '# 第一场\n林舟靠岸。\n他抬头。' } })
+  })
+
   it('过期目标版本、过期上游依据、非 script 目标类型与跨域目标在应用时全部拒绝并保留原候选', async () => {
     const host = await createReplayHost()
     const sourceDoc = host.documents.create(host.scope, {

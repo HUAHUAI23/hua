@@ -4,7 +4,7 @@ import type {
   WritingModel, WorkExport, WorkExportOptions,
   CreateFromTextInput, CreateScriptInput, ScriptChange, Edit, PublishMethodInput, MethodId, MethodSnapshot, MethodPage, Page, PageOf,
   PlaybookChanged, PlaybookCheckpointEvent, PlaybookRunEvent, Position, Quote, QuoteId, RequestId, RunId,
-  ReopenPreview, ReopenTarget, RunView, ScriptId, ScriptSummary, ScriptView, Step,
+  ReopenPreview, ReopenTarget, RunView, ScriptId, ScriptSummary, ScriptView, Step, WritingFrame,
 } from './types.ts'
 
 export type { PlaybookChanged, PlaybookCheckpointEvent, PlaybookRunEvent }
@@ -104,6 +104,13 @@ export interface Playbooks {
    * @returns 已登记的单步运行。仅新运行可能计费。
    */
   run(step: Step, quoteId: QuoteId, requestId: RequestId): RunView
+  /**
+   * 正文、思考和进度只在 Host 内存中，不写入会话日志。停下时已写出的正文由 `ScriptView.unfinished` 提供。
+   * @param id - 作品标识。
+   * @param signal - 取消订阅。
+   * @returns 首帧为当前全文，之后只含新增部分。先后各次写作共用一个订阅，不在写时为 idle。
+   */
+  watchWriting(id: ScriptId, signal: AbortSignal): AsyncIterable<WritingFrame>
   /**
    * @param runId - 需停止的工作台运行。
    * @returns 请求停止后的状态，保留 CHN 已有终态。

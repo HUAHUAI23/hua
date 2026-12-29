@@ -255,7 +255,7 @@ it('适配全部 Remote 查询与命令，由 Host 解析作者、绑定作用�
 
   expect(remoteMethods(harness.ctx.playbooksRemote).map(m => m.exportName ?? m.method).sort()).toEqual([
     'amend', 'cancel', 'copyMethod', 'create', 'createFromText', 'decide', 'deleteMethod', 'estimate', 'exportWork', 'handoff', 'list',
-    'listMethods', 'listModels', 'method', 'previewMethodImport', 'previewReopen', 'publish', 'read', 'reconcile', 'removeScript', 'renameMethod', 'reopen', 'run', 'setDefaultMethod', 'update', 'watch',
+    'listMethods', 'listModels', 'method', 'previewMethodImport', 'previewReopen', 'publish', 'read', 'reconcile', 'removeScript', 'renameMethod', 'reopen', 'run', 'setDefaultMethod', 'update', 'watch', 'watchWriting',
   ])
 
   // 客户端尝试伪造 author/origin/approved 时被 Gateway 参数校验直接拒绝。
@@ -1262,7 +1262,7 @@ it('SQLite 采纳提交后订阅收到作品、检查点和运行，回滚与重
     db.run(`INSERT INTO script_runs (id, created_at, updated_at, script_id, request_id, request_hash,
       position_json, inputs_json, target_json, state, chain_run_id)
       VALUES (?, 1, 1, ?, ?, 'digest', ?, ?, ?, 'applying', ?)`, [
-      runId, scriptId, nextRequestId(), JSON.stringify(work.focus), JSON.stringify([{ ...work.source, position: null }]),
+      runId, scriptId, nextRequestId(), JSON.stringify({ ...work.focus, episodeKey: work.focus.episode }), JSON.stringify([{ ...work.source, position: null }]),
       JSON.stringify({ kind: 'create', title: '初稿' }), chainRunId,
     ])
     db.exec(`CREATE TRIGGER fail_adoption BEFORE UPDATE ON script_runs

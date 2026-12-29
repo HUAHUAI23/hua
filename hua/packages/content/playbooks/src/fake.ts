@@ -4,6 +4,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { Documents, DocumentScope } from '@hua/documents'
 import { uuidv7 } from '@hua/ids'
 import type { PlaybookChanged, PlaybookCheckpointEvent, PlaybookRunEvent, Playbooks } from './contract.ts'
+import { LiveWritings } from './live-writing.ts'
 import { planReopen } from './reopen.ts'
 import { PlaybookError } from './errors.ts'
 import { validateMethod } from './positions.ts'
@@ -200,6 +201,7 @@ export function createFakePlaybooks(options: FakePlaybooksOptions): Playbooks {
     estimate: step => runs.estimate(script(step.scriptId), step),
     run: (step, quoteId, requestId) => runs.start(script(step.scriptId), step, quoteId, requestId),
     cancel: id => runs.reconcile(id, true),
+    watchWriting: (id, signal) => new LiveWritings(() => {}).watch(script(id).id, signal),
     reconcile: id => runs.reconcile(id),
     decide: runs.decide,
     previewReopen(target) {

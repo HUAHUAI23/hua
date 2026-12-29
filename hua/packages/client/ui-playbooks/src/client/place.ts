@@ -28,6 +28,8 @@ export interface Place {
   readonly open?: OpenPlace | undefined
   readonly panel: { readonly width: number, readonly closed: boolean }
   readonly fontSize?: number | undefined
+  /** 已自动展开过稿件的运行，写作途中收起后不再展开。 */
+  readonly openedRun?: string | undefined
   /** 链运行对应的步骤，episode 保存永久集键。 */
   readonly writingSteps?: Readonly<Record<string, Position & { readonly scriptId: ScriptId }>>
   /** 每部作品保留当前待审稿的本机手改，按运行标识隔离。 */
@@ -81,6 +83,7 @@ function parse(raw: string | null): Place {
     panel: isRecord(panel) && typeof panel.width === 'number' && typeof panel.closed === 'boolean'
       ? { width: clampPanelWidth(panel.width), closed: panel.closed } : EMPTY.panel,
     fontSize: typeof value.fontSize === 'number' ? value.fontSize : undefined,
+    openedRun: typeof value.openedRun === 'string' ? value.openedRun : undefined,
     ...(isWritingSteps(value.writingSteps) ? { writingSteps: value.writingSteps } : {}),
     ...(isCandidateDrafts(value.candidateDrafts) && { candidateDrafts: value.candidateDrafts }),
     drafts: isDrafts(drafts) ? drafts : EMPTY.drafts,

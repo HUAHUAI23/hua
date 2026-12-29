@@ -1,7 +1,7 @@
 /** 将方法步骤与承接材料映射为 screenplay 单链请求，并冻结可核验的报价摘要。 */
 import { createHash } from 'node:crypto'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { ChainError, type ChainRequest, type Chains } from '@hua/chains'
+import { ChainError, type ChainRequest, type Chains, type WrittenOpening } from '@hua/chains'
 import { DocumentError } from '@hua/documents'
 import type { CostEstimate } from '@hua/generation'
 import { PlaybookError, type PlaybookErrorCode } from './errors.ts'
@@ -20,6 +20,13 @@ export const ACTIVE_RUN_STATES = ['queued', 'running', 'awaiting_checkpoint', 'a
  */
 export function isActiveRunState(state: RunState): boolean {
   return state === 'queued' || state === 'running' || state === 'awaiting_checkpoint' || state === 'applying' || state === 'unknown'
+}
+
+/** @param step - 明确指定的运行 ID 不可为空，否则不得退回从头写作。 */
+export function checkRunIds(step: Step): void {
+  if ((step.continueFrom !== undefined && !step.continueFrom.trim()) || (step.candidate && !step.candidate.runId.trim())) {
+    throw new PlaybookError('HUA_PLY_MISSING_INPUT')
+  }
 }
 
 /**
@@ -151,6 +158,7 @@ export interface PreparedStepQuote {
  * @param step - 调用方声明的作品修订与坐标。
  * @param chains - 提供估价能力的 CHN 服务。
  * @param route - 本次估价绑定的实际模型和选择方式。
+ * @param opening - 接着写时保留的开头，由调用方按 `step.continueFrom` 读取。
  * @returns 不可变的冻结报价及对应请求。
  */
 export function quoteStep(
@@ -158,6 +166,7 @@ export function quoteStep(
   step: Step,
   chains: Pick<Chains, 'estimate' | 'outcome'>,
   route?: Quote['route'],
+  opening?: WrittenOpening,
 ): PreparedStepQuote {
   script.checkStep(step)
   const slot = locate(script.slots, step)
@@ -176,7 +185,7 @@ export function quoteStep(
         candidate = reviseCandidate(original, step.candidate.text ?? original, active.notes, active.request)
       }
     }
-    prepared = script.prepare(slot, step.authorRequest, candidate)
+    prepared = script.prepare(slot, step.authorRequest, candidate, opening)
   } catch (cause) {
     throw mapRunError(cause)
   }
@@ -204,6 +213,7 @@ export function quoteStep(
     episode: slot.position.episode,
     ...(step.authorRequest !== undefined && { authorRequest: step.authorRequest }),
     ...(step.candidate && { candidate: step.candidate }),
+    ...(step.continueFrom !== undefined && { continueFrom: step.continueFrom }),
   }
   const checkpoint = step.candidate ? 'required' : slot.definition.checkpoint ?? 'required'
   const requestDigest = canonicalDigest([edit, request, materials, ceiling, checkpoint, ...(route ? [route] : [])])
@@ -218,11 +228,13 @@ export function quoteStep(
     target: intent.target,
     ceiling,
   }))
-  const current = intent.step?.current
+  const { current, written } = intent.step ?? {}
   return {
     quote,
     // 无意见重写保留空记录，采纳后不再沿用被替换稿的要求和手改。
-    notes: current || step.candidate ? { previousRequests: current?.previousRequests ?? [], authorEdits: current?.authorEdits ?? [] } : undefined,
+    notes: current || written || step.candidate ? {
+      previousRequests: [...current?.previousRequests ?? [], ...written?.requests ?? []], authorEdits: current?.authorEdits ?? [],
+    } : undefined,
     request: deepFreeze(structuredClone(request)),
     slot,
   }

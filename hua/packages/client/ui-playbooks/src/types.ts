@@ -12,6 +12,10 @@ export interface WritingFocus {
   readonly step: string
   readonly candidateRunId?: RunId
   readonly candidateText?: string
+  /** 作品正在写的位置，可能不是打开的位置。 */
+  readonly writing?: { readonly runId: RunId; readonly position: Position; readonly candidateRunId?: RunId }
+  /** 当前位置停在半途、可以接着写的运行。 */
+  readonly unfinishedRunId?: RunId
 }
 
 /** 当前画布和素材库中可试听的原件。原件不可用时保留名称并禁用选择。 */

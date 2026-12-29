@@ -12,7 +12,7 @@ import type { CandidateNotes } from './author-edits.ts'
 import type { Slot } from './positions.ts'
 import { sameBasis } from './history.ts'
 import type { ScriptState } from './script.ts'
-import { isActiveRunState, mapRunError, quoteStep, runIdempotencyKey, samePosition } from './step-request.ts'
+import { checkRunIds, isActiveRunState, mapRunError, quoteStep, runIdempotencyKey, samePosition } from './step-request.ts'
 import type { Checkpoint, Edit, Quote, QuoteId, RequestId, RunId, RunState, RunView, Step } from './types.ts'
 
 /** 查链入口没有直接应用能力。授权和发起人由 Host 提供。 */
@@ -100,12 +100,14 @@ export function createRuns(
   }
 
   function estimate(script: ScriptState, step: Step) {
+    checkRunIds(step)
     const prepared = quoteStep(script, step, chains)
     quotes.set(prepared.quote.id, prepared.quote)
     return prepared
   }
 
   function start(script: ScriptState, step: Step, quoteId: QuoteId, requestId: RequestId): RunView {
+    checkRunIds(step)
     const requestKey = JSON.stringify([script.id, requestId])
     const prior = requests.get(requestKey)
     if (prior) {

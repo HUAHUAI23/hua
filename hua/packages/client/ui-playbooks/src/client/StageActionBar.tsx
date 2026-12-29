@@ -18,10 +18,12 @@ function actionCopy(action: PrimaryAction, view: ScriptView, t: TranslateFn): { 
   const stageAt = (id: Position['stageId']) => view.method.stages.find(stage => stage.id === id)?.title ?? id
   switch (action.kind) {
     case 'gate': return { label: t('gateSubmit'), hint: t('gateHint') }
-    case 'write': return action.again
+    case 'write': return view.unfinished?.continuable && !action.again
+      ? { label: formatMessage(t('barRestart'), { step: stepAt(view.focus) }), hint: t('barRestartHint') }
+      : action.again
       ? { label: formatMessage(t('barRewrite'), { step: stepAt(view.focus) }), hint: t('barRewriteHint') }
       : { label: formatMessage(t('barWrite'), { step: stepAt(view.focus) }), hint: t('barWriteHint') }
-    case 'writing': return { label: t('barWriting'), hint: t('barWritingHint') }
+    case 'writing': return { label: '', hint: t('barWritingHint') }
     case 'check': return { label: t('writingReconcile'), hint: t('barCheckHint') }
     case 'candidate': return { label: t('barConfirm'), hint: t('barCandidateHint') }
     case 'confirm': return action.following?.missing
@@ -63,7 +65,6 @@ export function StageActionBar({ action, view, gate, exportButton, notice, busy,
   readonly t: TranslateFn
 }) {
   const { label, hint } = actionCopy(action, view, t)
-  const working = action.kind === 'writing'
   return (
     <footer aria-label={t('barLabel')} className={styles.actionBar} data-action={action.kind} role="toolbar">
       {onHistory ? <Button onClick={onHistory} variant="ghost">
@@ -76,9 +77,9 @@ export function StageActionBar({ action, view, gate, exportButton, notice, busy,
       {canRewrite ? <Button disabled={disabled || busy} onClick={onRewrite} variant="ghost">{t('rewrite')}</Button> : null}
       {canHandoff && action.kind !== 'handoff'
         ? <Button disabled={disabled || busy} onClick={onHandoff} variant="ghost">{t('barHandoff')}</Button> : null}
-      {action.kind === 'gate' ? gate : action.kind === 'none' ? null : (
+      {action.kind === 'gate' ? gate : action.kind === 'none' || action.kind === 'writing' ? null : (
         <Button
-          busy={busy || working}
+          busy={busy}
           data-testid="writing-primary"
           disabled={disabled || action.kind === 'candidate'}
           onClick={onPrimary}
