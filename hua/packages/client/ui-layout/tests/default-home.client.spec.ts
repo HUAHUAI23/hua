@@ -7,6 +7,7 @@ function createContext(initialPanel: string | null, events?: Context) {
   let activePanelId = initialPanel
   const selectPanel = vi.fn((panelId: string | null) => { activePanelId = panelId })
   const context = {
+    uiWorkspace: { mainSession: { getSnapshot: () => null, subscribe: vi.fn() } },
     sessions: { list: {} },
     remote: { $mount: vi.fn(async () => vi.fn(async () => {})) },
     inject: (_services: readonly string[], register: (ctx: Context) => void) => { register(context as never) },
@@ -32,7 +33,7 @@ it('opens the canvas panel when no main panel is selected', async () => {
   await apply(context as never)
 
   expect(context.provide).toHaveBeenCalledWith('permissionMenuGroup', expect.any(Function))
-  expect(selectPanel).toHaveBeenCalledWith('hua-canvas')
+  expect(selectPanel).toHaveBeenCalledWith('hua-canvas', { initial: true })
 })
 
 it('preserves an explicitly selected main panel', async () => {

@@ -71,6 +71,18 @@ describe('LayoutController', () => {
     expect(panels.closeRightbar).not.toHaveBeenCalled()
   })
 
+  it('allows a late initial panel without cancelling navigation or reopening over Conversation', () => {
+    const panels = fakePanels()
+    const service = new LayoutController(panels, () => true, createSnapshotStore({ activePanelId: null }))
+    const navigation = service.beginNavigation()
+    service.selectPanel('home' as MainPanelId, { initial: true })
+    expect(navigation.aborted).toBe(false)
+    service.selectPanel(null)
+    service.selectPanel('home' as MainPanelId, { initial: true })
+    expect(panels.selectPanel).toHaveBeenCalledTimes(2)
+    expect(panels.selectPanel).toHaveBeenLastCalledWith(null)
+  })
+
   it('keeps separately constructed controllers bound to their own instances', () => {
     const first = fakePanels()
     const second = fakePanels()

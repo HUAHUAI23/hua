@@ -17,6 +17,7 @@ export interface KnowledgeActions {
     update(id: PromptPresetId, input: PromptPresetInput, expected: PromptPresetInput): Promise<PromptPreset>
     delete(id: PromptPresetId, expected: PromptPresetInput): Promise<void>
   }
+  readonly onWorkspaceChange?: (changed: () => void) => () => void
   readonly workspaces: () => Promise<Pick<CanvasListValue, 'currentProjectId' | 'workspaces'>>
   readonly list: (scope: KnowledgeScope) => Promise<KnowledgeTree>
   readonly read: (scope: KnowledgeScope, path: string) => Promise<KnowledgeText>

@@ -251,9 +251,18 @@ function registerPlaybooks(ctx: Context): void {
   const queryClient = createPlaybooksQueryClient()
   ctx.effect(() => () => { queryClient.clear() }, 'hua-ui-playbooks: query client')
 
+  function refreshQueries(queryKey: readonly string[]) {
+    // 首次查询还没有缓存数据时，直接失效会复用事件发生前的请求。
+    const filters = { queryKey }
+    void queryClient.cancelQueries(filters).then(() => queryClient.invalidateQueries(filters))
+  }
+
   const resetListeners = new Set<() => void>()
+  ctx.on('hua/workspace/session-changed', () => {
+    refreshQueries([...playbooksKeys.canvases(), 'directory'])
+  })
   ctx.on('connection/reset', () => {
-    void queryClient.invalidateQueries({ queryKey: playbooksKeys.all })
+    refreshQueries(playbooksKeys.all)
     for (const listener of resetListeners) listener()
   })
 
@@ -269,7 +278,7 @@ function registerPlaybooks(ctx: Context): void {
   let currentCanvasId: CanvasId | undefined
   ctx.on('hua/canvas/changed', id => {
     currentCanvasId = id
-    void queryClient.invalidateQueries({ queryKey: playbooksKeys.clips(id) })
+    refreshQueries(playbooksKeys.clips(id))
   })
 
 

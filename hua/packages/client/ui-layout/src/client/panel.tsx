@@ -151,6 +151,8 @@ export interface CanvasPanelInjected {
   readonly onLocateConversation?: (listener: (target: ConversationLocateTarget) => Promise<ConversationLocateResult>) => () => void
   readonly onReferenceNodes?: (listener: (request: CanvasNodeReferenceRequest) => Promise<CanvasNodeReferenceResult>) => () => void
   readonly insertReferences?: (sessionId: SessionId, references: readonly ReferenceInsert[], annotation?: CanvasNodeReferenceRequest['annotation']) => boolean
+  /** Startup has not yet determined whether the main view has a Workspace. */
+  readonly restoring?: () => boolean
   readonly onReset: (refresh: () => void) => () => void
   readonly previewCanvas: (id: CanvasId) => Promise<CanvasPreview>
   readonly manageCanvas: (input: CanvasManagement) => Promise<CanvasMeta>
@@ -387,6 +389,7 @@ export function CanvasHome(props: Props) {
   const reload = useCallback(async (): Promise<void> => {
     const current = ++generation.current
     setLoading(true)
+    if (actions.restoring?.()) return
     setFailure(null)
     try {
       const result = await actions.listCanvases()
@@ -403,8 +406,9 @@ export function CanvasHome(props: Props) {
   const refresh = useCallback(() => { void reload() }, [reload])
   const goHome = useCallback(() => { setActiveId(null); void reload() }, [reload])
   useEffect(() => {
+    const stop = actions.onReset(refresh)
     refresh()
-    return actions.onReset(refresh)
+    return stop
   }, [actions, refresh])
 
   useEffect(() => actions.onNavigate(target => {

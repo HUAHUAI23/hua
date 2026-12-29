@@ -55,6 +55,7 @@ function register(ctx: Context): void {
       update: (id, input, expected) => ctx.remote.promptPresets.update(id, input, expected).then(unwrap),
       delete: (id, expected) => ctx.remote.promptPresets.delete(id, expected).then(unwrap),
     },
+    onWorkspaceChange: changed => ctx.on('hua/workspace/session-changed', changed),
     workspaces: () => ctx.remote.canvas.list(ctx.bail('hua/workspace/current-session')).then(unwrap),
     list: scope => files.list(scope).then(unwrap),
     read: (scope, path) => files.read(scope, path).then(unwrap),

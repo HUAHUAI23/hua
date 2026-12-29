@@ -155,6 +155,10 @@ function registerAssets(ctx: Context): void {
   ctx.on('hua/story-assets/changed', change => {
     invalidateStoryAssetsChange(queryClient, change)
   })
+  ctx.on('hua/workspace/session-changed', () => {
+    const directory = { queryKey: storyAssetsKeys.scopes() }
+    void queryClient.cancelQueries(directory).then(() => queryClient.invalidateQueries(directory))
+  })
   ctx.on('connection/reset', () => {
     void queryClient.invalidateQueries({ queryKey: storyAssetsKeys.all })
   })

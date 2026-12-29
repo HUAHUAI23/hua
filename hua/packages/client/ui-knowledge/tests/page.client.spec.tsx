@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /** 页面操作：空状态、新建、导入、整理、删除撤销、搜索、冲突和离开前保存。 */
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { newProjectId } from '@hua/ids'
 import type { KnowledgeText, KnowledgeVersion } from '@hua/knowledge/types'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -102,6 +102,33 @@ function menu(name: string, action: string) {
   fireEvent.click(screen.getAllByRole('button', { name: `${name} 的更多操作` })[0]!)
   fireEvent.click(screen.getByRole('menuitem', { name: action }))
 }
+
+it('follows the main workspace, ignoring a late directory and saving edits before switching', async () => {
+  const first = newProjectId()
+  const other = newProjectId()
+  const workspaces = [
+    { projectId: first, title: 'default-workspace', registered: true },
+    { projectId: other, title: '北岸', registered: true },
+  ]
+  const initial = Promise.withResolvers<Awaited<ReturnType<KnowledgeActions['workspaces']>>>()
+  let refresh = () => {}
+  const { files } = mount({ '知识库/灯塔.md': '初稿' }, {
+    workspaces: vi.fn<KnowledgeActions['workspaces']>()
+      .mockReturnValueOnce(initial.promise)
+      .mockResolvedValueOnce({ workspaces, currentProjectId: other })
+      .mockResolvedValueOnce({ workspaces, currentProjectId: first }),
+    onWorkspaceChange: listener => { refresh = listener; return vi.fn() },
+  })
+  await act(async () => { refresh() })
+  await screen.findByText('灯塔')
+  await act(async () => { initial.resolve({ workspaces, currentProjectId: first }) })
+  expect(screen.getByRole('button', { name: '工作区 北岸' })).toBeTruthy()
+  fireEvent.click(screen.getByText('灯塔'))
+  fireEvent.change(await editor(), { target: { value: '改' } })
+  await act(async () => { refresh() })
+  await screen.findByRole('button', { name: '工作区 默认工作区' })
+  expect(files.get('知识库/灯塔.md')?.text).toBe('改')
+})
 
 it('starts empty, pastes text into a new source and opens it', async () => {
   const { files } = mount()

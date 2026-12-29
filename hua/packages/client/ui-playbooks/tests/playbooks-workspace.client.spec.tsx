@@ -8,7 +8,7 @@ import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { CreateDocumentInput, DocumentId, DocumentScope } from '@hua/documents'
-import { newCanvasId, newProjectId, uuidv7 } from '@hua/ids'
+import { newCanvasId, newMediaObjectId, newProjectId, uuidv7 } from '@hua/ids'
 import type {
   CreateFromTextInput,
   CreateScriptInput,
@@ -830,7 +830,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
 })
 
 describe('ui-playbooks Cordis client plugin registration', () => {
-  it('mounts playbooks remote, registers main panel + sidebar entry + conversation slot, and handles canvas round-trip', async () => {
+  async function mountPlugin() {
     const runtime = await SlotTestRuntime.create()
     onTestFinished(async () => { await runtime.dispose() })
     const { ctx } = runtime
@@ -866,12 +866,13 @@ describe('ui-playbooks Cordis client plugin registration', () => {
     } as never)
 
     const mountRemote = vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
+    const plan = vi.fn().mockResolvedValue({ ok: true, value: { kind: 'invalid', issues: [] } })
     runtime.remote.provideNamespaces({
       writingContext: { follow: vi.fn(async function* () { yield true }) },
       storyAssets: { get: vi.fn(), manifest: vi.fn(), upsert: vi.fn() },
       chains: { watch: vi.fn(), outcome: vi.fn() },
       composeAudio: { list: vi.fn() },
-      compose: { plan: vi.fn(), validate: vi.fn(), create: vi.fn() },
+      compose: { plan, validate: vi.fn(), create: vi.fn(), watch: async function* () { yield [] } },
       playbooks: {
         list: vi.fn(async (s?: DocumentScope, page?: Page) => ({ ok: true as const, value: bench.playbooks.list(s ?? scope, page) })),
         read: vi.fn(async (id: ScriptId, focus?: Position) => ({ ok: true as const, value: bench.playbooks.read(id, focus) })),
@@ -919,6 +920,37 @@ describe('ui-playbooks Cordis client plugin registration', () => {
     }, MainHost)
 
     await runtime.mount(uiPlaybooks)
+    return { runtime, ctx, canvasId, plan, mountRemote, selectedPanels, scope, sessionId, waitForSession, listed }
+  }
+
+  it.each(['hua/canvas/changed', 'connection/reset'] as const)('refreshes clips when %s arrives during the initial plan', async event => {
+    const { runtime, ctx, canvasId, plan } = await mountPlugin()
+    const clips = [newMediaObjectId(), newMediaObjectId()].map(mediaId => ({
+      mediaId, inMs: 0, outMs: 2000, audio: 'keep', dissolveMs: 0,
+    }))
+    const reply = (count: number) => ({ ok: true, value: { kind: 'planned', draft: {
+      version: 1, clips: clips.slice(0, count), tracks: [], captions: [], output: { size: '1920x1080', format: 'mp4', fps: 30 },
+    } } })
+    const first = Promise.withResolvers<ReturnType<typeof reply>>()
+    plan.mockReturnValueOnce(first.promise).mockResolvedValue(reply(2))
+    const view = runtime.renderRoot()
+    await waitFor(() => { expect(plan).toHaveBeenCalledTimes(1) })
+    await act(async () => { ctx.emit('hua/canvas/changed', newCanvasId()) })
+    expect(plan).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      if (event === 'connection/reset') ctx.emit(event)
+      else ctx.emit(event, canvasId)
+    })
+    await act(async () => { first.resolve(reply(1)) })
+    const button = await view.findByTestId('canvas-compose')
+    await waitFor(() => { expect(button.hasAttribute('disabled')).toBe(false) })
+    fireEvent.click(button)
+    const dialog = within(await view.findByTestId('canvas-compose-dialog'))
+    expect(dialog.getAllByRole('checkbox')).toHaveLength(2)
+  })
+
+  it('mounts playbooks remote, registers main panel + sidebar entry + conversation slot, and handles canvas round-trip', async () => {
+    const { runtime, ctx, mountRemote, selectedPanels, scope, sessionId, waitForSession, listed } = await mountPlugin()
 
     // Mount playbooks and compose (never re-mounting canvasRemote or documentsRemote)
     expect(mountRemote).toHaveBeenCalledTimes(3)

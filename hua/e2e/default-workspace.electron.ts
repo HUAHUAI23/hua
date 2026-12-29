@@ -86,3 +86,32 @@ test('默认目录恢复可写后重试只新建一张画布', async () => {
     prepareHome: async home => { await writeFile(join(home, 'deepseek-harness'), 'occupied') },
   })
 })
+
+test('重启后画布首页和立即新建的画布都使用上次选择的非默认工作区', async () => {
+  await withApp(async app => {
+    const { page, home } = app
+    const folder = join(home, '北岸')
+    await mkdir(folder)
+    await page.keyboard.press('ControlOrMeta+o')
+    const dialog = page.getByRole('dialog')
+    await dialog.getByText('北岸', { exact: true }).click()
+    await dialog.getByRole('button', { name: 'Open 北岸' }).click()
+    await expect(page.getByRole('button', { name: 'Choose workspace' })).toHaveText('北岸')
+    await app.openCanvas()
+
+    const restored = await app.restart()
+    const gallery = restored.getByRole('list')
+    await expect(gallery.getByTitle('Untitled canvas 1', { exact: true })).toBeVisible()
+    await restored.screenshot({ path: test.info().outputPath('restored-home.png') })
+    const next = await app.restart()
+    await next.getByRole('list').getByRole('button', { name: 'New canvas' }).click()
+    await expect(next.getByRole('heading', { name: 'Untitled canvas 2' })).toBeVisible()
+    const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
+    try {
+      const rows = db.prepare('SELECT path FROM canvases LEFT JOIN canvas_workspaces USING (project_id)').all()
+      expect(rows).toEqual([{ path: realpathSync(folder) }, { path: realpathSync(folder) }])
+    } finally {
+      db.close()
+    }
+  })
+})
