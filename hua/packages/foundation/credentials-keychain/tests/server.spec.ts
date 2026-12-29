@@ -97,11 +97,25 @@ describe.skipIf(process.platform === 'win32')('macOS 与 Linux 的浏览器凭�
     save.mockRejectedValueOnce(new Error(secret))
     await expect(web.set(ref, secret)).rejects.toMatchObject(recovery)
     available.mockResolvedValue(false)
+    expect(await store.status()).toBe('unavailable')
     await expect(store.reset()).rejects.toMatchObject(recovery)
     await expect(store.enableFile()).rejects.toMatchObject(recovery)
     available.mockResolvedValue(true)
+    expect(await store.status()).toBe('keychain')
     await web.set(ref, secret)
     expect(await store.status()).toBe('keychain')
+  })
+
+  it.each(['v1:keychain:pending', 'invalid'])('有密文时不能凭 %s 重新初始化', async source => {
+    const { store, marker, path, web, save } = await fixture()
+    await web.set(ref, secret)
+    const before = await readFile(path)
+    await writeFile(marker, source)
+    expect(await store.status()).toBe('unavailable')
+    await expect(store.enableFile()).rejects.toMatchObject(recovery)
+    await expect(web.set(ref, 'replacement')).rejects.toMatchObject(recovery)
+    expect(await readFile(path)).toEqual(before)
+    expect(save).toHaveBeenCalledOnce()
   })
 
   it('无服务时需明确确认，确认前重新探测，命令行永远不初始化', async () => {
@@ -129,6 +143,7 @@ describe.skipIf(process.platform === 'win32')('macOS 与 Linux 的浏览器凭�
     expect((await stat(key)).mode & 0o777).toBe(0o600)
     expect((await stat(dirname(key))).mode & 0o777).toBe(0o700)
     available.mockResolvedValue(true)
+    expect(await store.status()).toBe('file')
     await web.set(ref, secret)
     const record = credentialKey('vendor', 'example')
     await web.modifyRecord(record, async () => ({ kind: 'api-key', key: secret }))

@@ -283,7 +283,7 @@ test('未接入云端的版本在账号页说明状态，不提供登录与价�
     await page.getByRole('button', { name: /^(Settings|设置)$/ }).click()
     const settings = page.getByRole('dialog', { name: /^(Settings|设置)$/ })
     await settings.getByRole('button', { name: /^(Account|账号)$/ }).click()
-    const account = settings.getByRole('region', { name: /^(Hua account|Hua 账号)$/ })
+    const account = settings.getByRole('region', { name: /^(hua account|hua 账号)$/ })
     await expect(account.getByText(/This version is not connected to the cloud|当前版本未接入云端/)).toBeVisible()
     await expect(account.getByRole('button')).toHaveCount(0)
     await screenshots(page, 'not-connected')

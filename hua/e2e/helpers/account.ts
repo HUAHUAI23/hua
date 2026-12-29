@@ -16,5 +16,5 @@ export async function openAccount(page: Page, app: ElectronApplication, resizeWi
   await settings.getByRole('button', { name: /^English$/ }).click()
   await page.getByRole('menuitem', { name: '中文' }).click()
   await settings.getByRole('button', { name: /^(Account|账号)$/ }).click()
-  return settings.getByRole('region', { name: /^(Hua account|Hua 账号)$/ })
+  return settings.getByRole('region', { name: /^(hua account|hua 账号)$/ })
 }

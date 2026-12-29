@@ -1,6 +1,6 @@
 Hua is unavailable
 The application could not start or stopped unexpectedly.
-Another instance of Hua is running. Quit it, then restart Hua.
+Another instance of hua is running. Quit it, then restart hua.
 The local log could not be saved.
 Exit
 Restart

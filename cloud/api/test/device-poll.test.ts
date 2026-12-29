@@ -45,7 +45,7 @@ function setup(repository: AuthRepository = new RouteRepository()) {
     expect(login.status).toBe(200)
     const html = await login.text()
     expect(login.headers.get('Content-Security-Policy')).toMatch(/; script-src 'sha256-[\w+/=]+'$/)
-    expect(html).toContain('<dt>设备：</dt><dd>Hua 网页版 · Linux · 000003</dd>')
+    expect(html).toContain('<dt>设备：</dt><dd>hua 网页版 · Linux · 000003</dd>')
     expect(html).toContain('北京时间')
     expect(html).toContain(now.toISOString().slice(0, 10))
     expect(html).toContain('可使用你的会员和额度')
@@ -84,7 +84,7 @@ it.skipIf(!existsSync(chromium.executablePath()))('shows the local request time 
     await page.goto(origin + '/auth/device')
     expect(await page.locator('dt').allTextContents()).toEqual(['Cloud account:', 'Device:', 'Requested:'])
     expect(await page.locator('dd').allTextContents()).toEqual([
-      account, 'Hua Web · Linux · 000003', expect.stringMatching(/Dec 28, 2026.*04:00:00 PM PST · 1 minute ago/),
+      account, 'hua Web · Linux · 000003', expect.stringMatching(/Dec 28, 2026.*04:00:00 PM PST · 1 minute ago/),
     ])
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   } finally {

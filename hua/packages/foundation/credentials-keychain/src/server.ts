@@ -159,6 +159,10 @@ export class ServerStorage {
     let recorded = false
     try {
       const source = await this.source()
+      if (source === PENDING) {
+        if (await exists(this.path)) return 'unavailable'
+        return await this.keychain.available() ? 'keychain' : 'unavailable'
+      }
       if (source === undefined) {
         if (await exists(this.path)) return webDocument(await readFile(this.path)) ? 'recovery' : 'desktop'
         if (await this.keychain.available()) return 'keychain'

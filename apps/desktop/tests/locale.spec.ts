@@ -3,6 +3,14 @@ import { describe, expect, it } from 'vitest'
 import { en, formatDesktopMessage, resolveDesktopLocale, resolveDesktopStartupLocale, ja, zh, es, fr, de, ru, pt } from '../src/locale.ts'
 
 describe('desktop locale dictionaries', () => {
+  it.each(SHIPPED_LOCALE_IDS)('uses lowercase hua for %s startup errors', (id) => {
+    const { messages } = resolveDesktopLocale(id)
+    for (const message of [messages.startupHuaBundleUnavailable, messages.startupAddressInUse]) {
+      expect(message).toContain('hua')
+      expect(message).not.toContain('Hua')
+    }
+  })
+
   it('uses the same concise Chinese configuration error in the toast and details', () => {
     for (const message of [zh.updateConfigurationRead, zh.updateConfigurationFormat, zh.updateConfigurationChannel]) {
       expect(message).toBe('配置文件异常，更新已暂停')
