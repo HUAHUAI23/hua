@@ -6,7 +6,7 @@ import * as tasks from '@hua/gen-tasks'
 import { openAIImageSpec } from '@hua/generation-openai-images'
 import { assert, expect, it, vi } from 'vitest'
 import { binding, routeResolver } from '../../../generation/gen-tasks/tests/fixture.ts'
-import { host } from './host.ts'
+import { host, taskConnections } from './host.ts'
 
 it.each([25, 24])('submits a flat-rate flow once at %i credits without adding display parameters to its quote', async amount => {
   const accountId = 'account-1'
@@ -20,10 +20,7 @@ it.each([25, 24])('submits a flat-rate flow once at %i credits without adding di
         current: () => ({ accountId, environment }), state: () => ({ phase: 'signed-in' }),
         watch: () => ReadableStream.from([{ phase: 'signed-in' }]),
       })
-      ctx.provide('connections', {
-        resolveSource: () => connection.source, select: () => connection, list: () => [connection],
-        selector: { reportSuccess: vi.fn(), reportFailure: vi.fn(), release: vi.fn() },
-      })
+      ctx.provide('connections', taskConnections([connection]))
       ctx.provide('generationRouteResolver', {
         resolve: (...args: Parameters<typeof routeResolver.resolve>) => ({
           ...routeResolver.resolve(...args), source: connection.source, format: connection.format,
