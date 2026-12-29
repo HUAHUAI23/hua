@@ -8,7 +8,7 @@ import type { DocumentKind } from '@hua/documents'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@hua/canvas-yjs/remote'
 import type {} from '@hua/ui-layout/client'
-import { mediaOriginalUrl, mediaThumbUrl } from '@hua/ui-media/client'
+import type {} from '@hua/ui-media/client'
 import cardTasksRemote from '@hua/ui-cards/remote'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -313,8 +313,6 @@ function CanvasCard({ meta, title, t, actions, callId }: CardProps) {
           actions.openMedia?.({
             items: [{
               mediaId: croppedMediaId,
-              src: mediaOriginalUrl(croppedMediaId),
-              thumbSrc: mediaThumbUrl(croppedMediaId),
               kind: 'image',
               ...(title ? { title } : {}),
             }],
@@ -323,7 +321,7 @@ function CanvasCard({ meta, title, t, actions, callId }: CardProps) {
           })
         }}
       >
-        <img className={css.assetThumb} src={mediaThumbUrl(croppedMediaId)} alt={title || t('crop')} />
+        <img className={css.assetThumb} src={`/hua/media/${encodeURIComponent(croppedMediaId)}?v=thumb&rev=1`} alt={title || t('crop')} />
       </button>
     )}
     {failure}

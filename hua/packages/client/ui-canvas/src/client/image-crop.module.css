@@ -128,7 +128,7 @@
 }
 
 .cropFrame:focus-visible {
-  border-color: var(--dsw-alias-state-focus-ring);
+  border-color: var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
 }
 
 .gridRow,
