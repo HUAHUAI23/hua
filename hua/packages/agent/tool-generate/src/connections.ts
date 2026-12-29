@@ -14,6 +14,8 @@ const models = { type: 'array', items: text, description: '模型 ID 列表，�
 const fields = {
   kind, upstream: { ...text, description: '连接显示名' }, format: text, vendor: text,
   baseUrl: { ...text, description: '不含凭据的服务地址，修改时省略即保留原地址。' },
+  includeCatalog: { type: 'boolean', description: '对话模型列表之外是否同时启用厂商全部模型。向原来为空的列表追加模型时设为 true。' },
+  chatModelNames: { type: 'object', additionalProperties: true, properties: {}, description: '自定义对话模型 ID 到显示名称的映射。' },
   models, visionModels: { type: 'array', items: text },
   modelAliases: { type: 'object', additionalProperties: true, properties: {}, description: '生成模型 ID 到上游模型名的映射。' },
   weight: { type: 'integer' }, enabled: { type: 'boolean' },
@@ -96,9 +98,9 @@ export function registerConnectionTools(ctx: Context): void {
     { id: required, ...fields }, async (remote, args) => {
       const current = ctx.connections.list().find(item => item.id === args.id)
       if (!current) throw new HarnessError('连接不存在。', 'HUA_GEN_CONNECTION_MISSING')
-      const { kind, source, upstream, format, vendor, models, visionModels, modelAliases, weight, enabled } = current
+      const { kind, source, upstream, format, vendor, models, includeCatalog, chatModelNames, visionModels, modelAliases, weight, enabled } = current
       return saved(await remote.upsert(ConnectionSettingsInputSchema.parse({
-        kind, source, upstream, format, vendor, models, visionModels, modelAliases, weight, enabled, ...args,
+        kind, source, upstream, format, vendor, models, includeCatalog, chatModelNames, visionModels, modelAliases, weight, enabled, ...args,
       })))
     })
   instant('remove_connection', '按 ID 移除自带密钥连接及其保存的密钥，返回移除的 ID。', 'draft', { id: required },

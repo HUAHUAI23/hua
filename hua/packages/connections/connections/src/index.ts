@@ -170,6 +170,10 @@ export interface ConnectionRecord {
   readonly pluginVendor?: true
   /** Models it may serve. Empty means every model of {@link vendor}. */
   readonly models: readonly string[]
+  /** Keep following the vendor catalog alongside explicitly selected chat models. */
+  readonly includeCatalog?: boolean
+  /** Display labels keyed by wire id. */
+  readonly chatModelNames?: Readonly<Record<string, string>>
   /** Custom chat models explicitly enabled for image input on this connection. */
   readonly visionModels?: readonly string[]
   /** The upstream's own names for image and video models, by model key. */
@@ -203,6 +207,8 @@ export const ConnectionRecordSchema = z.strictObject({
   vendor: VendorSchema.optional(),
   pluginVendor: z.literal(true).optional(),
   models: ModelIdsSchema,
+  includeCatalog: z.boolean().optional(),
+  chatModelNames: z.record(z.string().min(1).max(200), z.string().trim().min(1).max(200)).optional(),
   visionModels: ModelIdsSchema.optional(),
   modelAliases: ModelAliasesSchema.optional(),
   weight: z.number().int().positive().max(1_000),
@@ -230,6 +236,8 @@ export const ConnectionSettingsInputSchema = z.strictObject({
   baseUrl: ConnectionBaseUrlSchema.optional(),
   vendor: VendorSchema.optional(),
   models: ModelIdsSchema,
+  includeCatalog: z.boolean().optional(),
+  chatModelNames: z.record(z.string().min(1).max(200), z.string().trim().min(1).max(200)).optional(),
   visionModels: ModelIdsSchema.optional(),
   modelAliases: ModelAliasesSchema.optional(),
   weight: z.number().int().positive().max(1_000).default(1),
@@ -331,7 +339,7 @@ export class ConnectionSelector {
   }
 
   #resetRotation(connection: ConnectionRecord): void {
-    if (connection.models.length === 0) {
+    if (connection.models.length === 0 || connection.includeCatalog) {
       // Every model of the vendor may have a pool.
       const prefix = JSON.stringify([connection.source, connection.kind]).slice(0, -1)
       for (const key of this.#rotations.keys()) {
@@ -534,6 +542,8 @@ function cloneConnection(connection: ConnectionRecord): ConnectionRecord {
     ...(connection.vendor === undefined ? {} : { vendor: connection.vendor }),
     ...(connection.pluginVendor && { pluginVendor: true }),
     models: [...connection.models],
+    ...(connection.includeCatalog && { includeCatalog: true }),
+    ...(connection.chatModelNames && { chatModelNames: { ...connection.chatModelNames } }),
     ...(connection.visionModels && { visionModels: [...connection.visionModels] }),
     ...(connection.modelAliases === undefined ? {} : { modelAliases: { ...connection.modelAliases } }),
     weight: connection.weight,
@@ -553,15 +563,19 @@ function pluginConnection(record: Pick<ConnectionRecord, 'kind' | 'source'> & { 
 }
 
 function normalizeConnection(input: z.output<typeof ConnectionRecordSchema>): ConnectionRecord {
-  const { secretRef, vendor, pluginVendor, modelAliases, visionModels, ...base } = input
+  const { secretRef, vendor, pluginVendor, modelAliases, visionModels, includeCatalog, chatModelNames, ...base } = input
   const route = { ...base, ...(vendor === undefined ? {} : { vendor }) }
   const selected = new Set(visionModels)
-  const custom = base.kind === 'llm' && base.source === 'byok' && selected.size > 0
+  const names = Object.entries(chatModelNames ?? {}).filter(([id]) => base.models.includes(id))
+  const chat = base.kind === 'llm' && base.source === 'byok'
+  const custom = chat && selected.size > 0
     ? base.models.filter(model => selected.has(model) && !findBuiltInChatModelForConnection(route, model))
     : []
   return {
     ...route,
     ...((pluginVendor || pluginConnection(route)) && { pluginVendor: true as const }),
+    ...(chat && includeCatalog && vendorHasModels('llm', vendor) && { includeCatalog: true }),
+    ...(chat && names.length > 0 && { chatModelNames: Object.fromEntries(names) }),
     ...(custom.length > 0 && { visionModels: custom }),
     ...(secretRef === undefined ? {} : { secretRef }),
     ...(modelAliases === undefined ? {} : { modelAliases }),
@@ -706,6 +720,8 @@ export class ConnectionsRemoteController extends TypertRemoteService {
       ...(secretRef === undefined ? {} : { secretRef }),
       ...(parsed.vendor === undefined ? {} : { vendor: parsed.vendor }),
       models: parsed.models,
+      ...(parsed.includeCatalog && { includeCatalog: true }),
+      ...(parsed.chatModelNames && { chatModelNames: parsed.chatModelNames }),
       ...(parsed.visionModels && { visionModels: parsed.visionModels }),
       ...(parsed.modelAliases === undefined ? {} : { modelAliases: parsed.modelAliases }),
       weight: parsed.weight,

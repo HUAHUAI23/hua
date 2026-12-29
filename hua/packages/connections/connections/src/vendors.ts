@@ -104,9 +104,10 @@ export function vendorHasModels(kind: ConnectionKind, vendor: string | undefined
  * @param record - Chat connection; an empty model list means every model of its vendor.
  * @returns Distinct model ids.
  */
-export function chatConnectionModels(record: Pick<ConnectionRecord, 'models' | 'vendor'>): readonly string[] {
-  if (record.models.length > 0) return [...new Set(record.models)]
-  return chatModels(findConnectionVendor(record.vendor)?.offers.llm).map(model => model.id)
+export function chatConnectionModels(record: Pick<ConnectionRecord, 'models' | 'vendor' | 'includeCatalog'>): readonly string[] {
+  if (record.models.length > 0 && !record.includeCatalog) return [...new Set(record.models)]
+  const catalog = chatModels(findConnectionVendor(record.vendor)?.offers.llm).map(model => model.id)
+  return [...new Set([...catalog, ...record.models])]
 }
 
 /**
@@ -115,8 +116,8 @@ export function chatConnectionModels(record: Pick<ConnectionRecord, 'models' | '
  * @param model - Chat model id, or generation model key.
  * @returns Whether requests for the model may use this connection.
  */
-export function connectionServes(record: Pick<ConnectionRecord, 'kind' | 'models' | 'vendor'>, model: string): boolean {
-  if (record.models.length > 0) return record.models.includes(model)
+export function connectionServes(record: Pick<ConnectionRecord, 'kind' | 'models' | 'vendor' | 'includeCatalog'>, model: string): boolean {
+  if (record.models.length > 0 && !record.includeCatalog) return record.models.includes(model)
   if (record.kind === 'llm') return chatConnectionModels(record).includes(model)
   return vendorHasModels(record.kind, record.vendor) && model.startsWith(`${record.kind}/${String(record.vendor)}/`)
 }
