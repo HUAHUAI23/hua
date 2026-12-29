@@ -5,11 +5,13 @@
  */
 import { RemoteStreamCarrierError } from '@deepseek-ai/dsh-api-gateway/client'
 import { ok, type RemoteMock } from '@deepseek-ai/dsh-remote-mock'
+import { syncedConfig } from '@deepseek-ai/dsh-client-test-runtime'
 import { createClientTest, type TestClient, webApp } from '@deepseek-ai/dsh-client-test-runtime/src/assembly/index.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { isTypertOwnedValue } from '@deepseek-ai/dsh-typert-protocol'
 import { afterEach, describe, expect, vi, type MockInstance } from 'vitest'
+import * as sessionControllerClient from '../src/client/index.ts'
 import { ClientSessions } from '../src/client/sessions/service.ts'
 import type { SessionListValue } from '../src/types.ts'
 
@@ -197,5 +199,38 @@ describe('Session Controller Client apply', () => {
     hostBack.resolve(undefined)
     await vi.waitFor(() => { expect(baselines(accept)).toBe(2) })
     expect(client.connection.generation.getSnapshot()).toMatchObject({ id: 2 })
+  })
+
+  it('forwards synced initialPageMessages configuration into retained Session history openings', async ({ mock, start }) => {
+    const client = await start()
+    await client.unload(SELF)
+
+    const sessionId = sid('configured-window')
+    mock.remote.session.list.mockResolvedValue(ok({ items: [{
+      sessionId, updatedAt: 1, running: false, blank: false, agentAvailable: true,
+    }] }))
+    mock.stream('session/follow', (_args, stream) => {
+      stream.push({
+        type: 'snapshot',
+        header: { version: 4, id: sessionId, createdAt: 1, isSeeded: false },
+        records: [],
+        hasMore: false,
+        cursor: -1,
+        projections: { asOfSeq: -1, values: {} },
+        assistantStream: { revision: 0 },
+      })
+    })
+    sessionControllerClient.apply(
+      client.ctx,
+      syncedConfig<sessionControllerClient.ClientSessionControllerConfig>({ initialPageMessages: 24 }),
+    )
+    const sessions = client.ctx.sessions
+    await vi.waitFor(() => { expect(sessions.list.getSnapshot().byId[sessionId]).toBeDefined() })
+    using retained = sessions.retain(sessionId, { source: 'controllerOperation' })
+    await retained.ready
+
+    expect(mock.log.requests('session/follow')).toMatchObject([
+      { maxMessages: 500, turnWindow: { minMessages: 24, minTurns: 2 } },
+    ])
   })
 })

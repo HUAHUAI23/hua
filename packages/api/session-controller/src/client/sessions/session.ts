@@ -1,6 +1,6 @@
 // Sessions remain resident after creation so their open Remote sources keep running off-screen.
 
-import type { Context } from '@deepseek-ai/cordis'
+import type { Context, Volatile } from '@deepseek-ai/cordis'
 import type { InboxState, InboxTarget } from '@deepseek-ai/dsh-agent/types'
 import { base64ToBytes, randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type { FileAttachmentRef, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
@@ -11,8 +11,10 @@ import { SessionLogOffset, SessionSeq, type SessionId } from '@deepseek-ai/dsh-s
 import { isDurableEntry, tailPageStart } from './buffered-pages.ts'
 import { SessionEventStream } from '../transport.ts'
 import type { SessionJournalChange } from '../transport.ts'
-import type {
-  PromptContentPart,
+import {
+  INITIAL_PAGE_MESSAGES,
+  MAX_PAGE_MESSAGES,
+  type PromptContentPart,
   QueueAction,
   SessionAddress,
   SessionAssistantStreamBaseline,
@@ -49,10 +51,32 @@ function projectionsBaseline(value: SessionProjectionBaseline): ProjectionsBasel
   }
 }
 
+export { INITIAL_PAGE_MESSAGES, MAX_PAGE_MESSAGES }
+
 /** Minimum message count for ordinary history windows. */
 export const PAGE_MESSAGES = 50
 
-const HISTORY_PAGE_OPTIONS = { maxMessages: 500, turnWindow: { minMessages: PAGE_MESSAGES, minTurns: 2 } }
+const HISTORY_PAGE_OPTIONS = { maxMessages: MAX_PAGE_MESSAGES, turnWindow: { minMessages: PAGE_MESSAGES, minTurns: 2 } }
+
+/** Configurable initial-open message floor, either fixed or read live from synced configuration. */
+export type InitialPageMessagesInput = number | Volatile<number | undefined>
+
+/**
+ * Validate or default the initial history opening's minimum message count.
+ * @param input - configured floor or live volatile reference; omitted or undefined selects {@link INITIAL_PAGE_MESSAGES}.
+ * @returns validated message floor in `[1, MAX_PAGE_MESSAGES]`.
+ * @throws {RangeError} when a supplied value is not an integer in `[1, MAX_PAGE_MESSAGES]`.
+ */
+export function resolveInitialPageMessages(input?: InitialPageMessagesInput): number {
+  const value = typeof input === 'object' ? input.get() : input
+  if (value === undefined) return INITIAL_PAGE_MESSAGES
+  if (!Number.isSafeInteger(value) || value < 1 || value > MAX_PAGE_MESSAGES) {
+    throw new RangeError(
+      `initialPageMessages must be an integer between 1 and ${String(MAX_PAGE_MESSAGES)}, got ${String(value)}`,
+    )
+  }
+  return value
+}
 
 /** Minimum messages per page while a turn jump loops backwards. */
 export const JUMP_PAGE_MESSAGES = 200
@@ -94,6 +118,8 @@ export interface SessionOptions {
    * private store (bare object-layer construction).
    */
   projections?: ProjectionValueStore
+  /** Minimum user and assistant messages requested on initial history open; omitted uses {@link INITIAL_PAGE_MESSAGES}. */
+  initialPageMessages?: InitialPageMessagesInput
 }
 
 /**
@@ -202,6 +228,7 @@ export class Session implements SessionFace {
     private readonly remote: SessionRemotes,
     private readonly options: SessionOptions = {},
   ) {
+    resolveInitialPageMessages(options.initialPageMessages)
     this.projections = options.projections ?? new ProjectionValueStore()
     this.address = options.address
     this.notifier = new Notifier(() => {
@@ -761,7 +788,11 @@ export class Session implements SessionFace {
     })
     this.events = events
     try {
-      await events.open(HISTORY_PAGE_OPTIONS)
+      const minMessages = resolveInitialPageMessages(this.options.initialPageMessages)
+      await events.open({
+        ...HISTORY_PAGE_OPTIONS,
+        turnWindow: { ...HISTORY_PAGE_OPTIONS.turnWindow, minMessages },
+      })
       if (generation !== this.openGeneration || this.events !== events) return
       this.openState = 'open'
     } catch (error) {

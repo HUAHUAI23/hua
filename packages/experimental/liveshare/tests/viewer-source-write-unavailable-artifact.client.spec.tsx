@@ -7,7 +7,7 @@
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createFixtureFaces } from './viewer-fixture.client.ts'
-import { installViewerInputFixture } from './viewer-input-fixture.client.ts'
+import { installViewerInputFixture, waitForViewerHistory } from './viewer-input-fixture.client.ts'
 import { installViewerRelay } from './viewer-relay.client.ts'
 
 /** The generated contribution is a build artifact; the mount boundary is what this face test covers. */
@@ -73,9 +73,7 @@ describe('Assembled liveshare viewer page stopping a run the Host cannot confine
 
     // The shared Session is running and this page may write it, so the run it shows is the one its
     // Stop is for.
-    await waitFor(() => {
-      expect(document.querySelector('[data-sample="bash"]')).not.toBeNull()
-    }, { timeout: 30_000 })
+    await waitForViewerHistory()
     const stop = await screen.findByRole('button', { name: '停止生成' }, { timeout: 15_000 })
     await act(async () => { fireEvent.click(stop) })
 

@@ -3,10 +3,10 @@
  * The assembled viewer page refusing a branch: the reason a reader sees, and the view that stays put.
  */
 
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen } from '@testing-library/react'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createFixtureFaces } from './viewer-fixture.client.ts'
-import { installViewerInputFixture } from './viewer-input-fixture.client.ts'
+import { installViewerInputFixture, waitForViewerHistory } from './viewer-input-fixture.client.ts'
 import { installViewerRelay } from './viewer-relay.client.ts'
 
 /** The generated contribution is a build artifact; the mount boundary is what this face test covers. */
@@ -68,9 +68,7 @@ describe('Assembled liveshare viewer page refusing a branch', () => {
       await inputFixture.mount(container, { shareId: 'share-1', sessionId: 'fx-alpha' })
     })
 
-    await waitFor(() => {
-      expect(document.querySelector('[data-sample="bash"]')).not.toBeNull()
-    }, { timeout: 30_000 })
+    await waitForViewerHistory()
     const branches = await screen.findAllByRole(
       'button', { name: '创建分支' }, { timeout: 15_000 },
     )
