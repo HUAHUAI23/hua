@@ -115,8 +115,8 @@ export interface PlaybooksActions {
   followWriting?(this: void, session: SessionId, focus: WritingFocus, signal: AbortSignal): AsyncIterable<boolean>
   showPlaceholder?(session: SessionId, text: string): () => void
   watchScript?(request: PlaybookWatchRequest, signal: AbortSignal): AsyncIterable<PlaybookWatchFrame>
-  ensureWritingSession?(projectId: ProjectId): Promise<{ readonly sessionId: SessionId }>
-  ensureMainSession?(canvasId: CanvasId): Promise<{ readonly sessionId: SessionId }>
+  ensureWritingSession?(projectId: ProjectId, signal: AbortSignal): Promise<{ readonly sessionId: SessionId }>
+  ensureMainSession?(canvasId: CanvasId, signal: AbortSignal): Promise<{ readonly sessionId: SessionId }>
   retainSession?(sessionId: SessionId): SessionReference
   openCanvas(canvasId?: CanvasId): void
   openDocuments?(scope?: DocumentScope, documentId?: DocumentId): void

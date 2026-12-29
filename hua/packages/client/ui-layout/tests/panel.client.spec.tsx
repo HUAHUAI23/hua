@@ -88,7 +88,7 @@ it.each([
   await act(async () => { fireEvent.click(view.getByRole('button', { name: labels.retry })) })
   expect(createCanvas.mock.calls).toEqual([[title], [title]])
   expect(items).toHaveLength(1)
-  expect(actions.ensureMainSession).toHaveBeenCalledWith(items[0]!.id)
+  expect(actions.ensureMainSession).toHaveBeenCalledWith(items[0]!.id, expect.any(AbortSignal))
   if (example) {
     expect(actions.addExample).toHaveBeenCalledOnce()
     expect(actions.addExample).toHaveBeenCalledWith(items[0]!.id, labels.sceneText)

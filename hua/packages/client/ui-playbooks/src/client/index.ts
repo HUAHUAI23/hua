@@ -10,6 +10,7 @@ import type {} from '@hua/story-assets/remote'
 import type {} from '@hua/ui-documents/client'
 import type {} from '@hua/ui-layout/client'
 import type {} from '@hua/ui-layout-host/remote'
+import type { EnsureCanvasMainSessionRequest } from '@hua/ui-layout-host/types'
 import writingRemote from '@hua/ui-playbooks/remote'
 import composeRemote from '@hua/compose/remote'
 import playbooksRemote from '@hua/playbooks/remote'
@@ -216,6 +217,14 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
 function registerPlaybooks(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'hua-ui-playbooks: locales')
 
+  async function ensureSession(request: EnsureCanvasMainSessionRequest, signal: AbortSignal) {
+    const result = unwrap(await ctx.remote.canvasLayout.ensureMainSession(request))
+    const listed = ctx.bail('hua/workspace/wait-for-session', result.sessionId, signal)
+    if (!listed) throw new Error('HUA_PLY_STORAGE_FAILED')
+    await listed
+    return result
+  }
+
   const queryClient = createPlaybooksQueryClient()
   ctx.effect(() => () => { queryClient.clear() }, 'hua-ui-playbooks: query client')
 
@@ -323,8 +332,8 @@ function registerPlaybooks(ctx: Context): void {
       select: owner => owner.sessionId === session ? text : null,
     }, ({ matched }) => createElement('span', null, matched)),
     watchScript: (request, signal) => ctx.remote.playbooks.watch(request, signal),
-    ensureWritingSession: projectId => ctx.remote.canvasLayout.ensureMainSession({ projectId }).then(unwrap),
-    ensureMainSession: (canvasId) => ctx.remote.canvasLayout.ensureMainSession({ canvasId }).then(unwrap),
+    ensureWritingSession: (projectId, signal) => ensureSession({ projectId }, signal),
+    ensureMainSession: (canvasId, signal) => ensureSession({ canvasId }, signal),
     retainSession: (sessionId: SessionId) => {
       const sessions = ctx.get('sessions')
       if (!sessions || !isClientSessions(sessions)) {

@@ -27,6 +27,7 @@ export function ReferencePanel({ actions, target, t, close }: Props) {
   useEffect(() => {
     let closed = false
     const isClosed = () => closed
+    const opening = new AbortController()
     let active: Connection | undefined
     setConnection(undefined)
     setFailure(false)
@@ -34,11 +35,11 @@ export function ReferencePanel({ actions, target, t, close }: Props) {
       if (closed) return
       const item = items.find(row => row.sessionId === target.session)
       if (!item) { setFailure(true); return }
-      active = await actions.connect(item.id, target.session)
+      active = await actions.connect(item.id, target.session, opening.signal)
       if (isClosed()) active.release()
       else setConnection(active)
     }).catch(() => { if (!closed) setFailure(true) })
-    return () => { closed = true; active?.release() }
+    return () => { closed = true; opening.abort(); active?.release() }
   }, [actions, epoch, target])
 
   const leave = useCallback(() => {

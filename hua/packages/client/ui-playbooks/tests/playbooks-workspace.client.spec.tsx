@@ -836,7 +836,9 @@ describe('ui-playbooks Cordis client plugin registration', () => {
     const canvasId = newCanvasId()
     const scope: DocumentScope = { kind: 'canvas', id: canvasId }
     const sessionId = SessionId('sess-plugin-1')
-    await runtime.sessions.add({ id: sessionId })
+    const listed = Promise.withResolvers<undefined>()
+    const waitForSession = vi.fn(() => listed.promise)
+    ctx.on('hua/workspace/wait-for-session', waitForSession)
     const bench = createFakeWorkbench([{ id: canvasId, title: 'Plugin Canvas', sessionId }])
     const method = bench.playbooks.publish(scope, SAMPLE_METHOD_DEF)
     const source = bench.documents.create(scope, { title: 'Plugin Source', kind: 'text', content: 'Body', author: 'person' })
@@ -876,7 +878,7 @@ describe('ui-playbooks Cordis client plugin registration', () => {
       canvas: {
         list: vi.fn(async () => ({
           ok: true as const,
-          value: { items: [{ id: canvasId, title: 'Plugin Canvas', sessionId }], views: [] },
+          value: { items: [{ id: canvasId, title: 'Plugin Canvas' }], views: [] },
         })),
         edit: vi.fn(),
       },
@@ -941,6 +943,10 @@ describe('ui-playbooks Cordis client plugin registration', () => {
     fireEvent.click(submit)
     await waitFor(() => { expect(view.getByTestId('script-detail-title').textContent).toBe('Pasted') })
     expect(updated).toHaveBeenCalledTimes(1)
+    await waitFor(() => { expect(waitForSession).toHaveBeenCalledWith(sessionId, expect.any(AbortSignal)) })
+    expect(runtime.sessions.retainInfo(sessionId).getSnapshot().referenceCount).toBe(0)
+    await runtime.sessions.add({ id: sessionId })
+    listed.resolve(undefined)
     await waitFor(() => { expect(runtime.sessions.retainInfo(sessionId).getSnapshot().referenceCount).toBeGreaterThan(0) })
     fireEvent.click(view.getByTestId('script-detail-back'))
 

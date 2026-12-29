@@ -156,7 +156,7 @@ export interface CanvasPanelInjected {
   readonly saveView: (view: CanvasView) => Promise<void>
   readonly addExample: (id: CanvasId, text: string) => Promise<void>
   readonly createCanvas: (title: string) => Promise<{ readonly id: CanvasId }>
-  readonly ensureMainSession: (canvasId: CanvasId) => Promise<{ readonly sessionId: SessionId }>
+  readonly ensureMainSession: (canvasId: CanvasId, signal: AbortSignal) => Promise<{ readonly sessionId: SessionId }>
   readonly trackDraft?: (sessionId: SessionId, canvasId: CanvasId) => () => void
   readonly openSessionCanvas?: (sessionId: SessionId) => Promise<CanvasId>
   readonly retain: (sessionId: SessionId) => SessionReference
@@ -584,11 +584,12 @@ function Workspace(props: (Props | (SharedProps & { standalone: Standalone })) &
   }, [])
   useEffect(() => {
     mounted.current = true
+    const opening = new AbortController()
     let disposed = false
     let releaseDraft: (() => void) | undefined
     if (embedded && canvas) {
       setRestoring(true)
-      openingSession.current = actions.ensureMainSession(canvas.id).then(async ({ sessionId }) => {
+      openingSession.current = actions.ensureMainSession(canvas.id, opening.signal).then(async ({ sessionId }) => {
         if (disposed || retainRef.current) return
         if (!canvas.sessionId) releaseDraft = actions.trackDraft?.(sessionId, canvas.id)
         const reference = actions.retain(sessionId)
@@ -605,6 +606,7 @@ function Workspace(props: (Props | (SharedProps & { standalone: Standalone })) &
     }
     return () => {
       disposed = true
+      opening.abort()
       mounted.current = false
       openingSession.current = null
       releaseDraft?.()
@@ -615,7 +617,8 @@ function Workspace(props: (Props | (SharedProps & { standalone: Standalone })) &
 
   useEffect(() => {
     if (!actions.onLocateConversation || !canvas) return
-    return actions.onLocateConversation(async target => {
+    const locating = new AbortController()
+    const unsubscribe = actions.onLocateConversation(async target => {
       if (target.canvasId !== canvas.id) return { ok: false, reason: 'not-found' }
       if (modeRef.current === 'canvas') reveal()
       let targetSessionId: SessionId | undefined
@@ -626,8 +629,8 @@ function Workspace(props: (Props | (SharedProps & { standalone: Standalone })) &
         targetSessionId = SessionId(target.sessionId)
       } else if (!activeSessionRef.current && canvas.sessionId !== undefined) {
         try {
-          const ensured = await actions.ensureMainSession(canvas.id)
-          if (!isMounted()) return { ok: false, reason: 'session-failed' }
+          const ensured = await actions.ensureMainSession(canvas.id, locating.signal)
+          if (locating.signal.aborted || !isMounted()) return { ok: false, reason: 'session-failed' }
           targetSessionId = ensured.sessionId
         } catch {
           return { ok: false, reason: 'session-failed' }
@@ -685,6 +688,7 @@ function Workspace(props: (Props | (SharedProps & { standalone: Standalone })) &
       setTimeout(() => { visibleElement.removeAttribute('data-conversation-located') }, 2000)
       return { ok: true }
     })
+    return () => { locating.abort(); unsubscribe() }
   }, [actions, canvas, session, reveal])
 
   useEffect(() => {
