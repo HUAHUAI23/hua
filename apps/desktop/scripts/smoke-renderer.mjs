@@ -49,7 +49,7 @@ async function profileKeyDigest(home) {
 }
 
 /**
- * Record the ciphertext before the busy check. Windows may first persist its profile key on normal exit.
+ * Record the ciphertext before the first desktop exit. Windows may first persist its profile key on normal exit.
  * @param {string} home Disposable desktop home.
  * @param {string} apiKey Disposable key saved through Settings.
  * @returns {Promise<() => Promise<void>>} Check after the first desktop exit and after every subsequent owner.

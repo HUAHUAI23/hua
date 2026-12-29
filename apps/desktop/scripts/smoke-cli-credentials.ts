@@ -12,13 +12,15 @@ const reply = 'hua-credential-accepted'
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 
 /** Select the connection the UI saved. Its address and credential reference stay in the desktop database. */
-async function selectAssistant(home: string, workspace: string) {
+async function selectAssistant(home: string) {
   const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
   try {
     const rows = db.prepare("SELECT id FROM hua_connections WHERE json_extract(record_json, '$.kind') = 'llm'").all()
     const id = rows[0]?.id
     if (rows.length !== 1 || typeof id !== 'string' || !id) throw new Error('desktop acceptance: expected one saved assistant')
-    await writeFile(join(workspace, 'assistant.yml'), JSON.stringify([
+    // Both the next desktop Host and standalone hua-run read this disposable profile.
+    // A running Host refuses command-line patches before attempting the handoff.
+    await writeFile(join(home, 'profiles', 'hua', 'cordis.patch.yml'), JSON.stringify([
       { id: 'agent-default-model', config: { provider: `hua-${id}`, model } },
       // Keep automatic session naming from making a second model request.
       { id: 'session-title-llm', disabled: true },
@@ -30,10 +32,12 @@ async function selectAssistant(home: string, workspace: string) {
 
 async function runInstalled(resources: string, home: string, cwd: string) {
   const bin = join(resources, 'runtime', 'cli', 'bin')
-  const args = ['hua-run', '--patch', 'assistant.yml', '--json', 'ping']
+  const args = ['hua-run', '--json', 'ping']
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
     !/KEY|SECRET|TOKEN|PASSWORD|^(HUA_|DSH_|ELECTRON_|NODE_|NARB_)/iu.test(name)))
   Object.assign(env, {
+    // Inspect spawn arguments in memory only. The authorized run checks that tracing works.
+    NODE_DEBUG: 'child_process',
     HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home, HUA_HOME: home,
     DSH_DESKTOP_USER_DATA_DIR: join(home, 'electron'), NARB_NATIVE_CACHE_DIR: join(home, 'native'),
   })
@@ -94,18 +98,21 @@ export async function startCredentialAcceptance(resources: string, home: string,
     baseUrl: `http://127.0.0.1:${address.port}/v1`, model,
     close: () => server[Symbol.asyncDispose](),
     async check(stage: 'busy' | 'authorized' | 'revoked') {
-      if (stage === 'busy') await selectAssistant(home, workspace)
+      if (stage === 'authorized') await selectAssistant(home)
       const before = requests
       const matches = accepted
       const { code, stdout, stderr } = await runInstalled(resources, home, workspace)
       if (stdout.includes(apiKey) || stderr.includes(apiKey)) throw new Error('desktop acceptance: CLI disclosed the saved key')
-      if (stage === 'authorized') {
+      const startedReader = stderr.includes('--hua-cli-credentials')
+      if (startedReader !== (stage === 'authorized')) {
+        throw new Error(`desktop acceptance: unexpected credential process state during ${stage} (started ${startedReader}, exit ${code}, requests ${requests - before})`)
+      }
+      if (stage !== 'revoked') {
         if (code !== 0 || !stdout.includes(reply) || accepted !== matches + 1 || requests !== before + 1) {
-          throw new Error(`desktop acceptance: expected one authenticated task (exit ${code}, requests ${requests - before}, accepted ${accepted - matches})`)
+          throw new Error(`desktop acceptance: expected one authenticated task during ${stage} (exit ${code}, requests ${requests - before}, accepted ${accepted - matches})`)
         }
       } else {
-        const message = stage === 'busy' ? 'hua 桌面版正在使用这份数据' : '允许命令行使用已保存的密钥'
-        if (code !== (stage === 'busy' ? 3 : 1) || !stderr.includes(message) || requests !== before) {
+        if (code !== 1 || !stderr.includes('允许命令行使用已保存的密钥') || requests !== before) {
           throw new Error(`desktop acceptance: expected ${stage} refusal with guidance (exit ${code}, requests ${requests - before})`)
         }
       }

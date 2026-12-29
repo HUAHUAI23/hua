@@ -56,10 +56,7 @@ export default defineConfig([
   {
     entry: ['lib/types/main.js'],
     plugins: [packagedImportsPlugin(mainProcessImports)],
-    define: {
-      ...clientVersionDefine,
-      'process.env.DSH_DESKTOP_UNSIGNED': JSON.stringify(process.env.DSH_DESKTOP_UNSIGNED === '1' ? '1' : '0'),
-    },
+    define: clientVersionDefine,
     onSuccess: async () => {
       await build({
         configFile: false,

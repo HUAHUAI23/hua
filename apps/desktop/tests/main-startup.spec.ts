@@ -527,7 +527,6 @@ afterEach(async () => {
 
 describe('desktop main startup', () => {
   it.each([true, false])('starts neither Host nor windows for credential requests without private IPC (available=%s)', async (available) => {
-    vi.stubEnv('DSH_DESKTOP_UNSIGNED', '0')
     vi.stubGlobal('process', { ...process, argv: ['desktop', '--hua-cli-credentials'], connected: false })
     const claim = vi.spyOn(harness.app, 'requestSingleInstanceLock').mockReturnValue(available)
     harness.app.exit.mockClear()

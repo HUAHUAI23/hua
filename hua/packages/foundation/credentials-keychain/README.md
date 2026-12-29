@@ -10,7 +10,9 @@
 
 ## 随桌面版安装的命令行
 
-`dsh hua-run` 在加载插件前独占数据目录。随包 Electron 的 Node 模式选择 `runtime: desktop-cli`，只读当前 `HUA_HOME` 的桌面凭据。每次读取都需要当前目录的加密授权文件 `cli-credentials.grant`。同一命令内的读取排队执行，每次启动同一安装包的无窗口主进程，取得 Electron 单实例锁后只接受一条私有 IPC 解密请求。使用隔离的 Electron 用户数据目录时，命令行的 `DSH_DESKTOP_USER_DATA_DIR` 需指定桌面版 `--user-data-dir` 使用的同一绝对路径，未指定时沿用 Electron 默认目录。子进程确认授权、目录和密文匹配，退出后命令行再次核对授权。授权缺失、被撤回、系统拒绝解密或进程异常退出时停止，不另建主密钥。
+桌面版已打开时，`dsh hua-run` 将任务交给桌面 Host，密钥留在 Host，命令行不启动凭据进程，授权开关不影响任务交接。
+
+桌面版未打开时，`dsh hua-run` 在加载插件前独占数据目录。随包 Electron 的 Node 模式选择 `runtime: desktop-cli`，只读当前 `HUA_HOME` 的桌面凭据。每次读取都需要当前目录的加密授权文件 `cli-credentials.grant`。同一命令内的读取排队执行，每次启动同一安装包的无窗口主进程，取得 Electron 单实例锁后只接受一条私有 IPC 解密请求。使用隔离的 Electron 用户数据目录时，命令行的 `DSH_DESKTOP_USER_DATA_DIR` 需指定桌面版 `--user-data-dir` 使用的同一绝对路径，未指定时沿用 Electron 默认目录。子进程确认授权、目录和密文匹配，退出后命令行再次核对授权。授权缺失、被撤回、系统拒绝解密或进程异常退出时停止，不另建主密钥。
 
 ## 浏览器与命令行
 

@@ -89,7 +89,7 @@ it.skipIf(process.platform === 'win32')('resolves chained command symlinks witho
   expect(JSON.parse(run.stdout())).toMatchObject({ args, cwd: f.root, nodeMode: '1' })
 })
 
-it('counts only model requests from the installed command and rejects incorrect keys, leaks and denied requests', async () => {
+it('uses the desktop Host without a grant and starts a credential process only for authorized standalone tasks', async () => {
   const { root, resources, entry } = fixture()
   const db = new DatabaseSync(join(root, 'hua.db'))
   try {
@@ -102,29 +102,44 @@ it('counts only model requests from the installed command and rejects incorrect 
   const cli = await startCredentialAcceptance(resources, root, key)
   try {
     await fetch(`${cli.baseUrl}/models`).then(response => response.text())
-    writeFileSync(entry, `
-      import { readFileSync } from 'node:fs'
-      const settings = JSON.parse(readFileSync('assistant.yml'))
-      if (settings[0].config.provider !== 'hua-local' || process.argv[2] !== 'hua-run') process.exit(9)
-      console.error('hua 桌面版正在使用这份数据')
-      process.exitCode = 3
-    `)
-    await cli.check('busy')
-    const submit = (value: string, denied = false) => {
+    mkdirSync(join(root, 'profiles', 'hua'), { recursive: true })
+    const submit = (value: string, { reader = false, count = 1, denied = false } = {}) => {
       writeFileSync(entry, `
-        const response = await fetch('${cli.baseUrl}/chat/completions', {
-          method: 'POST', headers: { authorization: 'Bearer ${value}' },
-        })
-        console.log(await response.text())
-        console.error('允许命令行使用已保存的密钥')
-        process.exitCode = ${denied ? 1 : 0}
+        import { readFileSync } from 'node:fs'
+        import { spawn } from 'node:child_process'
+        import { once } from 'node:events'
+        import { join } from 'node:path'
+        const settings = JSON.parse(readFileSync(join(process.env.HUA_HOME, 'profiles', 'hua', 'cordis.patch.yml')))
+        if (settings[0].config.provider !== 'hua-local' || process.argv.slice(2).join(' ') !== 'hua-run --json ping') process.exit(9)
+        if (${reader}) {
+          const child = spawn(process.execPath, ['-e', '', '--', '--hua-cli-credentials'], { stdio: 'ignore' })
+          await once(child, 'close')
+        }
+        for (let index = 0; index < ${count}; index++) {
+          const response = await fetch('${cli.baseUrl}/chat/completions', {
+            method: 'POST', headers: { authorization: 'Bearer ${value}' },
+          })
+          console.log(await response.text())
+        }
+        if (${denied}) {
+          console.error('允许命令行使用已保存的密钥')
+          process.exitCode = 1
+        }
       `)
     }
-    submit(key)
+    submit(key, { reader: true })
     await cli.check('authorized')
+    await expect(cli.check('busy')).rejects.toThrow('unexpected credential process')
+    submit(key)
+    await cli.check('busy')
+    await expect(cli.check('authorized')).rejects.toThrow('unexpected credential process')
+    submit(key, { count: 2 })
+    await expect(cli.check('busy')).rejects.toThrow('requests 2')
+    writeFileSync(entry, "console.error('桌面版运行时不能加载 --patch'); process.exitCode = 3")
+    await expect(cli.check('busy')).rejects.toThrow('exit 3, requests 0')
     submit('wrong')
-    await expect(cli.check('authorized')).rejects.toThrow('expected one authenticated task')
-    submit(key, true)
+    await expect(cli.check('busy')).rejects.toThrow('expected one authenticated task')
+    submit(key, { denied: true })
     await expect(cli.check('revoked')).rejects.toThrow('expected revoked refusal')
     writeFileSync(entry, `console.error('${key}'); process.exitCode = 1`)
     await expect(cli.check('revoked')).rejects.toThrow('disclosed the saved key')

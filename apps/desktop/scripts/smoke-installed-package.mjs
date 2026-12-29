@@ -345,7 +345,6 @@ async function verifyFirstSavedKey({ executable, archive }, home) {
       await setCliAccess(settings, true)
       if (!statSync(grant).size) throw new Error('desktop acceptance: empty CLI grant')
       checkFiles = await captureCredentialFiles(home, apiKey)
-      await cli.check('busy')
     })
     if (!saved.hostOutput.includes('hua keychain: safe-storage encrypt request completed')) {
       throw new Error('desktop acceptance: saving the API key did not complete a keychain encryption')
@@ -353,13 +352,16 @@ async function verifyFirstSavedKey({ executable, archive }, home) {
     await checkFiles()
     await cli.check('authorized')
     await checkFiles()
-    console.log(`desktop acceptance: ${values.target} installed dsh hua-run refused busy profile and authenticated one task after desktop exit`)
+    console.log(`desktop acceptance: ${values.target} installed dsh hua-run authenticated one task via the credential process after desktop exit`)
 
     const reopened = await desktop('reopened-saved-key', async (page) => {
       const settings = await assistantSettings(page)
       await assertConnectionKeyConfigured(page, apiKey)
       await setCliAccess(settings, false)
       if (existsSync(grant)) throw new Error('desktop acceptance: revocation left the CLI grant in place')
+      await cli.check('busy')
+      await checkFiles()
+      console.log(`desktop acceptance: ${values.target} desktop Host authenticated one task with CLI access off and no credential process`)
     })
     if (!reopened.hostOutput.includes('hua keychain: safe-storage decrypt request completed')) {
       throw new Error('desktop acceptance: relaunch did not read the saved API key back from the keychain')
