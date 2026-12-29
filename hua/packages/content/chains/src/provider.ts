@@ -51,15 +51,40 @@ function authorize(ctx: Context, request: ChainRequest, sessionId: SessionId | u
 }
 
 // 文字创作可以只有工作区会话。分镜编译等画布链仍须核验实际目标。
-function authorizeWriting(ctx: Context, request: ChainRequest, sessionId: SessionId) {
-  const project = ctx.canvas.projectForSession?.(sessionId)
-  if (!project) {
-    authorize(ctx, request, sessionId)
-    return
+function authorizeWriting(ctx: Context, request: ChainRequest, sessionId: SessionId, cwd?: string) {
+  const bound = ctx.canvas.projectForSession?.(sessionId)
+  const project = bound ?? (cwd === undefined ? undefined : ctx.canvas.projectForSession?.(sessionId, cwd))
+  if (project) {
+    if (request.chain !== 'screenplay' || request.scope.kind !== 'project' || request.scope.id !== project) {
+      throw new ChainError('HUA_CHAIN_FORBIDDEN')
+    }
+    const selected = ctx.get('canvasSelection')?.active(sessionId)
+    if (selected) checkCanvas(ctx, request, selected)
+    return {
+      ...(!bound && { writingByCwd: true as const }),
+      ...(selected && selected !== ctx.canvas.canvasForSession(sessionId) && { canvasId: selected }),
+    }
   }
-  if (request.chain !== 'screenplay' || request.scope.kind !== 'project' || request.scope.id !== project) {
-    throw new ChainError('HUA_CHAIN_FORBIDDEN')
+  const canvasId = authorize(ctx, request, sessionId)
+  return ctx.canvas.canvasForSession(sessionId) === canvasId ? {} : { canvasId }
+}
+
+// 后台结算和冷启动只复核当时的授权目标，不使用其他工具调用当前选中的画布。
+function authorizeStoredWriting(ctx: Context, { request, basis, sessionId }: StoredChainRun) {
+  if (basis?.canvasId) checkCanvas(ctx, request, basis.canvasId)
+  const { scope } = request
+  if (scope.kind === 'project') {
+    const project = ctx.canvas.projectForSession?.(sessionId)
+    if (project === scope.id) return
+    if (project) throw new ChainError('HUA_CHAIN_FORBIDDEN')
+    if (basis?.writingByCwd) {
+      if (ctx.canvas.workspaces?.().some(item => item.projectId === scope.id)) return
+      throw new ChainError('HUA_CHAIN_FORBIDDEN')
+    }
   }
+  if (basis?.canvasId) return
+  const main = ctx.canvas.canvasForSession(sessionId)
+  if (!main || checkCanvas(ctx, request, main).sessionId !== sessionId) throw new ChainError('HUA_CHAIN_FORBIDDEN')
 }
 
 function authorizeCard(ctx: Context, entry: StoredChainRun, sessionId: SessionId) {
@@ -108,7 +133,7 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
 
   function access(id: ChainRunId) {
     const entry = store.get(id)
-    if (entry.playbookRunId) authorizeWriting(ctx, entry.request, entry.sessionId)
+    if (entry.playbookRunId) authorizeStoredWriting(ctx, entry)
     else authorize(ctx, entry.request, entry.sessionId)
     return entry
   }
@@ -121,7 +146,8 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
         if (!owner && caller.author === 'person' && entry.initiator.author === 'agent') {
           authorizeCard(ctx, entry, sessionId)
         } else if (owner) {
-          authorizeWriting(ctx, input, caller.author === 'agent' ? caller.sessionId : sessionId)
+          if (caller.author === 'agent' && caller.sessionId !== sessionId) authorizeWriting(ctx, input, caller.sessionId)
+          else authorizeStoredWriting(ctx, entry)
         } else {
           authorize(ctx, input, caller.author === 'agent' ? caller.sessionId : sessionId)
         }
@@ -328,7 +354,7 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
       }
     },
     estimate(request, session, owner, stepModel) {
-      authorizeWriting(ctx, request, session.id)
+      authorizeWriting(ctx, request, session.id, session.header.cwd)
       const { limits, pricing, model, promptPacks } = selectScreenplayRoute(session, owner, stepModel)
       return prepareScreenplayQuote({ request, initiator: { author: 'person' } }, {
         ...pricing,
@@ -341,7 +367,7 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
       }).estimate
     },
     run(playbookRunId, request, { session, initiator, owner, toolCall, stepModel, preview }) {
-      authorizeWriting(ctx, request, session.id)
+      const target = authorizeWriting(ctx, request, session.id, session.header.cwd)
       const prior = store.findByKey(request.scope, request.idempotencyKey)
       if (prior) {
         if (prior.playbookRunId !== playbookRunId || requestHash(prior) !== requestHash({ ...prior, request, playbookRunId })) {
@@ -358,7 +384,7 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
       const { provider, modelId, limits, pricing, model, promptPacks, current } = selectScreenplayRoute(session, owner, stepModel)
       const source = connections.sourceFor('llm')
       const { context } = resolveContext(request, { ...readers, chains })
-      const basis = { contextHash: fingerprint(context) }
+      const basis = { contextHash: fingerprint(context), ...target }
       const quote = prepareScreenplayQuote({ request, initiator, playbookRunId, basis }, {
         ...pricing,
         session,

@@ -13,6 +13,7 @@
     { "path": "../../../../packages/jobs/jobs" },
     { "path": "../../../../packages/llm/llm" },
     { "path": "../../../../packages/core/session" },
+    { "path": "../../content/playbooks" },
     { "path": "../../generation/gen-tasks" }
   ]
 }
