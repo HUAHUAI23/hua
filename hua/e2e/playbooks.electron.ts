@@ -816,6 +816,7 @@ test('助手在画布对话中发起的写作同样可看过程，逐集写作�
   await withApp(async app => {
     const { page } = app
     const { createScript, chooseEpisode, primary, candidate } = workbench(app, model)
+    await useChinese(page)
     await createScript()
     const db = new DatabaseSync(join(app.home, 'hua.db'), { readOnly: true })
     try {
