@@ -51,6 +51,25 @@ export async function annotateUpload(page: Page, existingDraft = true) {
   await draw('圆圈', 0.27, 0.27, 0.46, 0.58)
   await page.keyboard.press('Escape')
   await button('继续编辑').click()
+  const content = dialog.getByLabel('输入标注文字')
+  for (const blank of ['', '   ', '清空已有文字']) {
+    await button('文字').click()
+    await canvas.click({ position: { x: bounds.width * 0.5, y: bounds.height * 0.5 } })
+    await expect(content).toBeFocused()
+    if (blank) await content.fill(blank)
+    if (blank.trim()) await content.clear()
+    await draw('方框', 0.1, 0.1, 0.3, 0.3)
+    await expect(dialog.locator('[data-mark]')).toHaveCount(2)
+    await expect(dialog.locator('text')).toHaveCount(0)
+    await expect(button('保存为新版本')).toBeEnabled()
+    await button('撤销').click()
+    if (blank.trim()) {
+      await button('撤销').click()
+      await expect(dialog.locator('text')).toHaveText(blank)
+      await button('撤销').click()
+    }
+    await expect(dialog.locator('[data-mark]')).toHaveCount(1)
+  }
   await draw('箭头', 0.64, 0.19, 0.46, 0.35)
   await button('黄色').click()
   await draw('方框', 0.7, 0.55, 0.87, 0.76)

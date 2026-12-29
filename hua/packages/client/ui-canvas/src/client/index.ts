@@ -1378,7 +1378,7 @@ function register(ctx: Context) {
       const assets = await listPromptAssets(canvasId)
       const details = await Promise.all(assets.map(asset => ctx.remote.storyAssets.get(asset.id).then(unwrap)))
       return details.flatMap(asset => asset.images.map(image => ({
-        title: image.caption || asset.name, id: image.mediaId,
+        title: image.caption || asset.name, id: image.mediaId, annotated: !!image.annotated,
       })))
     },
     models: () => ctx.remote.canvasImages.generationModels().then(unwrap),

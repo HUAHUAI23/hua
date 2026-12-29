@@ -9,6 +9,7 @@ import { createTestEnvironment } from '@hua/test-support'
 import { assert, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { MediaGc } from '../../../media/media-store/src/gc.ts'
 import { Store } from '../../../media/media-store/src/store.ts'
+import { captureNodes, pasteNodes } from '../src/clipboard.ts'
 import * as canvasYjs from '../src/index.ts'
 
 function makeSolidPng(width: number, height: number, rgb: readonly [number, number, number]): Buffer {
@@ -378,6 +379,13 @@ it('重新标注从原图合成，单步撤销恢复上一版，并拒绝无效�
   const input = { canvasId: canvasMeta.id, nodeId, marks }
   const saved = await ctx.canvas.annotateImage?.(input, personOrigin)
   assert.isDefined(saved)
+  const nodes = ctx.canvas.read(canvasMeta.id).nodes
+  const { ops, first } = pasteNodes(captureNodes(nodes, [nodeId]), nodes)
+  const copyId = ctx.canvas.apply(canvasMeta.id, ops, personOrigin).created[first]
+  expect(ctx.canvas.read(canvasMeta.id).nodes.find(node => node.id === copyId)?.data).toMatchObject({
+    nodeType: 'image_generation', prompt: '原提示词', mediaView: { versions: [] },
+  })
+  ctx.canvas.undo(canvasMeta.id, personOrigin)
   const edited = await ctx.canvas.annotateImage?.({ ...input, sourceMediaId: saved.mediaId, marks: [{ ...marks[0]!, size: 3 }] }, personOrigin)
   assert.isDefined(edited)
   expect(edited).toMatchObject({ versionNumber: 3, width: 160, height: 90, sourceMediaId: imported.id })
@@ -407,6 +415,15 @@ it('首次上传标注就在原节点追加版本，切换后保留标注', asyn
   assert.isDefined(saved)
   expect(saved).toMatchObject({ nodeId, versionNumber: 2 })
   expect(ctx.canvas.read(canvasId).nodes).toHaveLength(1)
+  function copySelection() {
+    const { nodes } = ctx.canvas.read(canvasId)
+    const { ops, first } = pasteNodes(captureNodes(nodes, [nodeId!]), nodes)
+    const copy = ctx.canvas.apply(canvasId, ops, origin).created[first]
+    expect(ctx.canvas.read(canvasId).nodes.find(node => node.id === copy)?.data).toEqual({
+      nodeType: 'local_upload', title: '参考图', media: { mediaObjectId: imported.id, kind: 'image', mimeType: 'image/png' },
+    })
+  }
+  copySelection()
   for (const selectedUpload of [0, 1]) {
     ctx.canvas.apply(canvasId, [{ op: 'update_node', nodeId, patch: { nodeType: 'local_upload', selectedUpload } }], origin)
   }
@@ -414,4 +431,5 @@ it('首次上传标注就在原节点追加版本，切换后保留标注', asyn
     media: { mediaObjectId: saved.mediaId },
     uploadHistory: { useAnnotated: true, annotations: [{ original: imported.id, index: 1, marks }] },
   })
+  copySelection()
 })

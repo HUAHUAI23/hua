@@ -44,6 +44,8 @@ export function ImageAnnotationDialog({ target, canvasId, urlFor, onSave, onClos
   const [past, setPast] = useState<ImageMark[][]>([])
   const [future, setFuture] = useState<ImageMark[][]>([])
   const [marks, setMarks] = useState(initial)
+  // Empty text belongs to the input only. Neither gestures nor undo should ever see an invalid mark.
+  const [placeholder, setPlaceholder] = useState<{ index: number; item: ImageMark }>()
   const [selected, setSelected] = useState(-1)
   const [tool, setTool] = useState<Tool>(initial.length ? 'select' : 'pen')
   const [color, setColor] = useState<ImageMark['color']>(annotationColors[0])
@@ -56,7 +58,7 @@ export function ImageAnnotationDialog({ target, canvasId, urlFor, onSave, onClos
   const text = useRef<HTMLInputElement>(null)
   const drawing = useRef<{ id: number; start: Point; before: ImageMark[]; index: number; moving: boolean } | undefined>(undefined)
   const busy = useRef(false)
-  const active = marks[selected]
+  const active = placeholder?.item ?? marks[selected]
   const { width, height } = bounds
   const original = target.annotation?.original ?? target.mediaId
   const valid = ImageMarksSchema.safeParse(marks).success
@@ -77,12 +79,14 @@ export function ImageAnnotationDialog({ target, canvasId, urlFor, onSave, onClos
     setPast(redo ? [...past, marks] : past.slice(0, -1))
     setFuture(redo ? future.slice(0, -1) : [...future, marks])
     setMarks(next)
+    setPlaceholder(undefined)
     setSelected(-1)
   }, [past, future, marks])
   const undo = useCallback(() => { history(false) }, [history])
   const redo = useCallback(() => { history(true) }, [history])
 
   function select(index: number) {
+    setPlaceholder(undefined)
     const item = marks[index]
     if (item) {
       setColor(item.color)
@@ -92,16 +96,38 @@ export function ImageAnnotationDialog({ target, canvasId, urlFor, onSave, onClos
   }
 
   function update(patch: Partial<ImageMark>) {
-    if (active) commit(marks.with(selected, { ...active, ...patch }))
+    if (placeholder) setPlaceholder({ ...placeholder, item: { ...placeholder.item, ...patch } })
+    else if (active) commit(marks.with(selected, { ...active, ...patch }))
+  }
+
+  function editText(value: string) {
+    if (!active) return
+    const item = { ...active, text: value }
+    const index = placeholder?.index ?? selected
+    if (!value.trim()) {
+      if (!placeholder) commit(marks.toSpliced(index, 1))
+      setSelected(-1)
+      setPlaceholder({ index, item })
+    } else if (placeholder) {
+      commit(marks.toSpliced(index, 0, item))
+      setPlaceholder(undefined)
+      setSelected(index)
+    } else {
+      update({ text: value })
+    }
   }
 
   const remove = useCallback(() => {
+    if (placeholder) {
+      setPlaceholder(undefined)
+      return
+    }
     if (!active) return
     setPast([...past.slice(-99), marks])
     setFuture([])
     setMarks(marks.filter((_, i) => i !== selected))
     setSelected(-1)
-  }, [active, past, marks, selected])
+  }, [active, past, marks, selected, placeholder])
 
   function add(start: Point, end: Point) {
     if (tool === 'select') return marks
@@ -110,9 +136,19 @@ export function ImageAnnotationDialog({ target, canvasId, urlFor, onSave, onClos
   }
 
   function insert(next: ImageMark[]) {
+    if (next.length > 128) {
+      setError('markLimit')
+      return
+    }
+    const item = next.at(-1)
+    if (item?.kind === 'text') {
+      setSelected(-1)
+      setPlaceholder({ index: marks.length, item })
+      requestAnimationFrame(() => { text.current?.focus() })
+      return
+    }
     commit(next)
     setSelected(next.length - 1)
-    if (tool === 'text') requestAnimationFrame(() => { text.current?.focus() })
   }
 
   function startDrag(event: PointerEvent<SVGSVGElement>) {
@@ -244,12 +280,12 @@ export function ImageAnnotationDialog({ target, canvasId, urlFor, onSave, onClos
               if (drawing.current) setMarks(drawing.current.before)
               drawing.current = undefined
             }}>
-            {marks.map((item, index) => {
+            {(placeholder ? [...marks, placeholder.item] : marks).map((item, index) => {
               const { path, x, y, fontSize, stroke } = annotationGeometry(item, width, height)
               return <g key={index} data-mark={index} fill="none" strokeLinecap="round" strokeLinejoin="round">
                 {item.kind === 'text'
                   ? <text x={x} y={y} dominantBaseline="text-before-edge" fontSize={fontSize} fontFamily="Noto Sans CJK SC, sans-serif"
-                      fill={item.color}>{item.text || t('markText')}</text>
+                      fill={item.color}>{item.text?.trim() ? item.text : t('markText')}</text>
                   : <>
                     <path d={path} stroke={item.color} strokeWidth={stroke} />
                     <path d={path} stroke="transparent" strokeWidth={stroke * 3} />
@@ -276,7 +312,8 @@ export function ImageAnnotationDialog({ target, canvasId, urlFor, onSave, onClos
         </div>
         {active?.kind === 'text'
           ? <input ref={text} className={css.markText} value={active.text} maxLength={200} aria-label={t('markContent')}
-              placeholder={t('markContent')} onChange={e => { update({ text: e.target.value }) }} />
+              placeholder={t('markContent')} onChange={e => { editText(e.target.value) }}
+              onBlur={() => { setPlaceholder(undefined) }} />
           : <span className={css.sourceDimensions}>{width > 0 ? t('cropOriginalDimensions', { width, height }) : t('cropLoadingImage')}</span>}
       </div>
     </fieldset>

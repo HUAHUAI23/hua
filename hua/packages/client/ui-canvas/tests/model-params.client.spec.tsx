@@ -773,6 +773,47 @@ describe('GenerationComposer & video run/cancel', () => {
     expect(onChange).toHaveBeenLastCalledWith({ layerDecomposition: true, size: 'auto', background: 'auto' })
   })
 
+  it.each(['image_generation', 'local_upload'] as const)('确认后才将 %s 的标注图加入首帧，重名资产按 ID 区分', async nodeType => {
+    const node = makeVideoNode({ model: seedance20Model.key })
+    const original = newMediaObjectId()
+    const marked = newMediaObjectId()
+    const taskId = newGenTaskId()
+    const annotation = { original, marks: [{
+      kind: 'text' as const, size: 1, color: '#171717' as const, text: '示例', points: [{ x: 0, y: 0 }],
+    }] }
+    const media = { kind: 'image' as const, mimeType: 'image/png', mediaObjectId: marked }
+    const source: CanvasNode = { ...makeImageNode(), data: nodeType === 'local_upload' ? {
+      nodeType, title: 'Coast', media, uploadHistory: {
+        versions: [{ ...media, mediaObjectId: original }, media], selected: 1, useAnnotated: true, annotations: [{ ...annotation, index: 1 }],
+      },
+    } : {
+      nodeType, title: 'Coast', prompt: '', params: {}, mediaSlots: {}, mediaView: {
+        versions: [{ taskId: newGenTaskId(), mediaIds: [original] }, { taskId, mediaIds: [marked], annotation }],
+        selected: { taskId, index: 0 },
+      },
+    } }
+    const onChangeNode = vi.fn()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    const { container } = render(<GenerationComposer id={node.id} node={node} nodes={[source]}
+      t={translate} urlFor={defaultMediaUrlFor} onChangeNode={onChangeNode}
+      models={[{ ...seedance20Model, capabilities: { outputKind: 'video', supportsFirstFrame: true, maxInputImages: 1 } }]}
+      assets={async () => [{ title: 'Coast', id: marked }, { title: 'Coast', id: original }]} />)
+    const dialog = container.querySelector('dialog')!
+    dialog.showModal = () => { dialog.open = true }
+    dialog.close = () => { dialog.open = false }
+    fireEvent.click(screen.getAllByRole('button', { name: 'assetPicker' })[0]!)
+    await waitFor(() => { expect(within(dialog).getAllByRole('button', { name: 'Coast' })).toHaveLength(2) })
+    const choice = within(dialog).getAllByRole('button', { name: 'Coast' })[0]!
+    fireEvent.click(choice)
+    expect(confirm).toHaveBeenCalledWith('markWarning')
+    expect(onChangeNode).not.toHaveBeenCalled()
+    expect(dialog.open).toBe(true)
+    fireEvent.click(choice)
+    expect(onChangeNode).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      mediaSlots: { firstFrame: [expect.objectContaining({ source: { type: 'media_object', mediaObjectId: marked } })] },
+    }))
+  })
+
   it('counts a picked first frame against the shared image limit and releases it on removal', async () => {
     const node = makeVideoNode({ model: seedance20Model.key, prompt: 'Lighthouse' })
     const id = newMediaObjectId()

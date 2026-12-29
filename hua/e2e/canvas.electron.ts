@@ -1652,6 +1652,8 @@ test('节点右键保存当前图片到故事资产，避免重复保存', async
     await (await replace).setFiles({ name: 'new.png', mimeType: 'image/png', buffer: Buffer.from(MOCK_PNG_BASE64.shot2, 'base64') })
     await expect(node).toContainText('new.png')
     expect(await node.getAttribute('data-id')).toBe(originalId)
+    // The file chooser may return with the pointer already over the replacement.
+    await page.mouse.move(0, 0)
     await node.hover()
     await expect(toolbar.getByRole('button', { name: /Save to story assets|保存到故事资产/ })).toBeEnabled()
     await page.keyboard.press('ControlOrMeta+z')

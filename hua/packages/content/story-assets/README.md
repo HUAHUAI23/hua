@@ -37,6 +37,8 @@ Host 提交写事务后发布 `hua/story-assets/changed`。订阅方根据 `Stor
 
 `@hua/story-assets/remote` 提供 `storyAssets` 命名空间，`StoryAssetsController` 使用与 Host 相同的服务。列表、详情、变体删除、图片编辑与删除沿用 Host 参数。`reservedRefs(scope)` 返回作用域内所有已保留引用键（含软删除墓碑），供客户端无冲突预览 `@ref`；`watch(signal)` 流式转发 Host 的 `hua/story-assets/changed` 通知，供客户端自动失效缓存。`upsert(scope, input)` 由 Host 指定 `{ author: 'person' }`，`addImage(variantId, input)` 的 `input` 包含 `mediaId` 和可选的 `caption`、`isPrimary`。为便于 JSON 传输，`manifest` 用裸键对象表示索引，`resolveRef` 未命中时返回 `null`。
 
+`storyAssets.get` 的远程结果根据媒体编辑记录为标注图片返回 `annotated: true`，删除来源节点后仍可识别。
+
 提示词和素材列表以 `@名称` 显示资产，跨类型重名时附加类型，如 `@旧港口（场景）`。用 `assetNames` 在编辑时转换，持久化保留稳定键。
 
 `AssetActions` 供资产面板和助手共用。保存造型时读取最新资产信息。准备参考图节点时优先匹配目标造型 ID，其次查找产出该造型已绑定图片的节点。提示词和输入槽中的引用只算使用。没有匹配时由画布按已有节点的实际尺寸在右侧留出间隔。调用方提供写入来源，复用时不写画布。

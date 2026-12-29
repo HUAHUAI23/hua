@@ -5,6 +5,7 @@ import type { Session } from '@deepseek-ai/dsh-session'
 import type {} from '@hua/agent-kit'
 import type {} from '@hua/canvas'
 import { MediaObjectIdSchema } from '@hua/contracts'
+import { canvasReferencesMedia } from '@hua/gen-tasks'
 import type {} from '@hua/media-store'
 import type {} from '@hua/story-assets'
 
@@ -25,13 +26,7 @@ function canUseMedia(ctx: Context, session: Session | undefined, args: unknown):
   if (canvas.projectId) return ctx.mediaStore.projectAccess(canvas.projectId, mediaId)
 
   // 独立画布没有项目归属，只接受本画布仍在使用的素材。
-  for (const { data } of ctx.canvas.read(id).nodes) {
-    if (data.nodeType === 'local_upload' && data.media?.mediaObjectId === mediaId) return true
-    if (data.nodeType !== 'image_generation' && data.nodeType !== 'video_generation') continue
-    if (data.mediaView.versions.some(version => version.mediaIds.includes(mediaId))) return true
-    if (Object.values(data.mediaSlots).some(items => items.some(({ source }) =>
-      source.type === 'media_object' && source.mediaObjectId === mediaId))) return true
-  }
+  if (canvasReferencesMedia(ctx.canvas, id, mediaId)) return true
   return ctx.storyAssets.list({ kind: 'canvas', id }).some(asset => {
     const detail = ctx.storyAssets.get(asset.id)
     return detail.voices.includes(mediaId) || detail.videos.some(video => video.mediaId === mediaId)

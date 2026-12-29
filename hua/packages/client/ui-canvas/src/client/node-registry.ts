@@ -103,6 +103,8 @@ export interface CanvasNodeUiProps extends Pick<CanvasComposerProps, 'billing' |
   onLocateNode?: ((id: NodeId) => void) | undefined
 }
 
+export type MediaChoice = { id: MediaObjectId; title: string; annotated?: boolean }
+
 /** Props passed to an optional bottom composer when the node is selected. */
 export interface CanvasComposerProps {
   billing?: Context['huaModelBilling'] | undefined
@@ -116,7 +118,7 @@ export interface CanvasComposerProps {
   /** Mode picked in the form while the node has no frame yet. */
   preferredVideoMode?: VideoInputMode | undefined
   onPreferVideoMode?: ((mode: VideoInputMode) => void) | undefined
-  assets?: (() => Promise<readonly { title: string; id: MediaObjectId }[]>) | undefined
+  assets?: (() => Promise<readonly MediaChoice[]>) | undefined
   sendToAgent?: (() => void) | undefined
   disabled?: boolean | undefined
   hasDownstream?: boolean

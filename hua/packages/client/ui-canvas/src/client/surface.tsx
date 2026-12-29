@@ -98,6 +98,7 @@ import {
   defaultMediaUrlFor,
   type CanvasMediaVariant,
   type CanvasNodeRuntimeState,
+  type MediaChoice,
   type NodeUiRegistry,
   type RunStateSyncStatus,
 } from './node-registry.ts'
@@ -117,7 +118,7 @@ const emptyNames = assetNames([])
 export interface CanvasGenerationBridge {
   listPromptAssets?(canvasId: CanvasId): Promise<readonly AssetView[]>
   onAssetsChanged?(refresh: () => void): () => void
-  listAssetImages?(canvasId: CanvasId): Promise<readonly { title: string; id: MediaObjectId }[]>
+  listAssetImages?(canvasId: CanvasId): Promise<readonly MediaChoice[]>
   models(): Promise<readonly GenerationModelOption[]>
   quoteNode?(canvasId: CanvasId, nodeId: NodeId, signal: AbortSignal, predecessors?: readonly NodeId[]): Promise<{ amount: number; expiresAt: number }>
   reconcileParams?(

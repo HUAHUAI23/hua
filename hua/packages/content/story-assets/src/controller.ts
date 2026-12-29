@@ -56,7 +56,10 @@ export class StoryAssetsController extends TypertRemoteService {
   /** @param id - asset ID. @returns All live variants and images. */
   @Remote
   get(id: AssetId): AssetDetail {
-    return this.assets.get(id)
+    const asset = this.assets.get(id)
+    const images = asset.images.map(image => this.hostCtx.mediaDerive.imageLineage(image.mediaId)?.kind === 'annotate'
+      ? { ...image, annotated: true as const } : image)
+    return { ...asset, images }
   }
 
   /** @param scope - destination scope. @param input - edits from the UI. @returns Saved summary. */

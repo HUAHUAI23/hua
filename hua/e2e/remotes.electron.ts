@@ -25,7 +25,10 @@ function rows(home: string, sql: string) {
   }
 }
 
-test('生成节点的参考图可从故事资产中选取', async () => {
+test('生成节点的参考图可从故事资产中选取', async () => { await pickAsset(false) })
+test('生成节点选用标注资产前需确认，取消不添加', async () => { await pickAsset(true) })
+
+async function pickAsset(annotated: boolean) {
   await withApp(async ({ openCanvas, page, home, resizeWindow }) => {
     await resizeWindow(1440, 900)
     await openCanvas()
@@ -36,6 +39,15 @@ test('生成节点的参考图可从故事资产中选取', async () => {
     await page.locator('[data-node-kind="local_upload"]').click()
     await (await chooser).setFiles({ name: 'scene.png', mimeType: 'image/png', buffer: Buffer.from(MOCK_PNG_BASE64.scene, 'base64') })
     const upload = page.locator('.react-flow__node-local_upload')
+    if (annotated) {
+      await upload.hover()
+      await page.locator('[data-node-toolbar]').getByRole('button', { name: /^(Annotate|标注)$/ }).click()
+      const dialog = page.getByTestId('canvas-annotation-dialog')
+      await dialog.locator('[data-tool="box"]').click()
+      await dialog.locator('svg[tabindex]').press('Enter')
+      await dialog.getByRole('button', { name: /^(Save version|保存为新版本)$/ }).click()
+      await expect(dialog).toBeHidden()
+    }
     await upload.click({ button: 'right' })
     await page.locator('[data-action="save-asset"]').click()
     const form = await fillSceneAssetDialog(page, '灯塔')
@@ -56,14 +68,37 @@ test('生成节点的参考图可从故事资产中选取', async () => {
     await expect(choice).toBeVisible()
     await expect(picker.getByRole('alert')).toHaveCount(0)
     await expect.poll(() => choice.locator('img').evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
-    await screenshots(page, 'asset-picker')
-    await choice.click()
+    if (annotated) {
+      for (const confirmed of [false, true]) {
+        // Electron handles native dialogs outside Playwright's browser dialog controls.
+        const message = await choice.evaluate((button, accept) => {
+          if (!(button instanceof HTMLButtonElement)) throw new Error('Expected an asset button')
+          const original = window.confirm
+          let warning: string | undefined
+          window.confirm = text => { warning = text; return accept }
+          try {
+            button.click()
+            return warning
+          } finally {
+            window.confirm = original
+          }
+        }, confirmed)
+        expect(message).toMatch(/contains annotations|带有标注/)
+        if (!confirmed) {
+          await expect(picker).toBeVisible()
+          await expect(dock.locator('[data-media-slot="referenceImages"] img')).toHaveCount(0)
+        }
+      }
+    } else {
+      await screenshots(page, 'asset-picker')
+      await choice.click()
+    }
     await expect(picker).toBeHidden()
 
     const [asset] = rows(home, 'SELECT media_id FROM story_asset_images') as { media_id: string }[]
     await expect(dock.locator('[data-media-slot="referenceImages"] img')).toHaveAttribute('src', new RegExp(asset!.media_id))
   }, { mediaImport: true, asyncProviders: {} })
-})
+}
 
 test('风格工具直接保存，卡片显示已采纳的结果', async () => {
   test.setTimeout(120_000)
