@@ -845,6 +845,15 @@ const writingTarget = {
   position: { stageId: 'drafts', stepId: 'write', episode: 1 },
 }
 
+const episodicMethod = {
+  name: 'Episodic',
+  stages: [{
+    id: 'drafts', title: 'Drafts',
+    episodic: { batchSize: 2, resumeStep: 'write', continuity: 0 },
+    steps: [{ id: 'write', scope: 'episode', title: 'Write' }],
+  }],
+}
+
 it('replays writing approval, candidate, stale inputs and rejection without resolving the latest draft', async () => {
   stubDomApis()
   const read = vi.fn(() => { throw new Error('Current manuscript unavailable') })
@@ -881,15 +890,14 @@ it.each(['Outdated inputs', 'Checkpoints', 'Input changes'])('opens the recorded
   const second = { id: canvasId, title: 'Canvas B', projectId: scope.id, sessionId: SessionId('canvas-b') }
   const list = vi.fn(async () => ({ ok: true, value: { items: [] } }))
   const watch = vi.fn(async function* () {})
+  const estimateAutoWrite = vi.fn(async () => { throw new Error('Estimate unavailable') })
   const read = vi.fn(async (id: string, focus: typeof position = { ...position, episode: 2 }) => ({
     ok: true,
     value: {
       id, scope, focus, title: 'Two episodes', revision: 2, source: { version: 1 },
       episodes: [{ episode: 1, title: 'Arrival' }, { episode: 2, title: 'Return' }],
       episodeKeys: [1, 2],
-      method: { name: 'Episodic', stages: [{
-        id: 'drafts', title: 'Drafts', episodic: true, steps: [{ id: 'write', scope: 'episode', title: 'Write' }],
-      }] },
+      method: episodicMethod,
       stages: [{
         stageId: 'drafts', completed: 0, total: 2, batch: { index: 1, from: 1, to: 2 }, locked: false, redo: false, resume: position,
         steps: [{ position: focus, state: 'ready' }],
@@ -900,7 +908,7 @@ it.each(['Outdated inputs', 'Checkpoints', 'Input changes'])('opens the recorded
   }))
   const { runtime, view } = await mountReplay('playbook.session.v4.jsonl', second.sessionId, {
     canvas: { list: async () => ({ ok: true, value: { items: [first, second], views: [] } }) },
-    canvasLayout: {}, documents: {}, cardTasks: {}, playbooks: { list, watch, read },
+    canvasLayout: {}, documents: {}, cardTasks: {}, playbooks: { list, watch, read, estimateAutoWrite },
   }, true)
   onTestFinished(() => runtime.dispose())
   expect((await view.findByTestId('playbooks-canvas-menu')).textContent).toContain(first.title)
@@ -925,8 +933,13 @@ it.each(['Outdated inputs', 'Checkpoints', 'Input changes'])('opens the recorded
   await waitFor(() => { expect(refs(second.sessionId)).toBe(before + 1) })
   expect(refs(first.sessionId)).toBe(0)
 
+  expect(estimateAutoWrite).not.toHaveBeenCalled()
   fireEvent.click(episode)
-  fireEvent.click(await view.findByRole('menuitem', { name: 'Ep 2 · Return' }))
+  const picker = within(await view.findByTestId('episode-scope-popover'))
+  await picker.findByRole('alert')
+  expect(estimateAutoWrite).toHaveBeenCalledWith({ scriptId, expectedRevision: 2, stageId: 'drafts', toEpisode: 2 })
+  expect(picker.getByTestId<HTMLButtonElement>('auto-write-start').disabled).toBe(true)
+  fireEvent.click(picker.getByRole('menuitem', { name: 'Ep 2 · Return' }))
   await waitFor(() => { expect(view.getByLabelText('Episode Ep 2 · Return').dataset.value).toBe('2') })
   fireEvent.click(card.querySelector('button')!)
   await waitFor(() => { expect(view.getByLabelText('Episode Ep 1 · Arrival').dataset.value).toBe('1') })
@@ -1019,9 +1032,7 @@ it('cold-replays writing notices once while keeping other jobs and mixed replies
     ok: true, value: {
       id: scriptId, scope, focus: position, title: 'Return', revision: 2, source: { version: 1 },
       episodes: [{ episode: 1, title: 'Arrival' }], episodeKeys: [1],
-      method: { name: 'Episodic', stages: [{
-        id: 'drafts', title: 'Drafts', episodic: true, steps: [{ id: 'write', scope: 'episode', title: 'Write' }],
-      }] },
+      method: episodicMethod,
       stages: [{ stageId: 'drafts', completed: 0, total: 1, batch: { index: 1, from: 1, to: 1 },
         locked: false, redo: false, resume: position, steps: [{ position, state: 'ready' }] }],
       activeRun: { id: 'run', position, scriptId, chainRunId: chainId(1), state: 'awaiting_checkpoint' },
@@ -1051,4 +1062,5 @@ it('cold-replays writing notices once while keeping other jobs and mixed replies
   expect(view.getByText('Reply 1')).toBeTruthy()
   fireEvent.click(within(await chatView.findByTestId('writing-card')).getByRole('button', { name: 'Open draft' }))
   expect(await view.findByTestId('manuscript-panel')).toBeTruthy()
+  expect((await view.findByLabelText('Episode Ep 1 · Arrival')).dataset.value).toBe('1')
 })
