@@ -2016,6 +2016,7 @@ app.on('open-url', (event, url) => {
 
 // Only unsigned acceptance builds let Playwright inspect safeStorage without starting a second Host.
 const windowlessProbe = process.env.DSH_DESKTOP_UNSIGNED === '1' && process.env.HUA_WINDOWLESS_PROBE === '1'
+if (windowlessProbe && !app.requestSingleInstanceLock()) app.exit(3)
 const ownsDesktopInstance = !windowlessProbe && claimDesktopSingleInstance(app, (commandLine) => {
   for (const argument of commandLine ?? []) {
     if (argument.startsWith(`${brand.protocol}://auth/callback`)) receiveAccountCallbackUrl(argument)

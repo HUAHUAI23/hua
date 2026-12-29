@@ -1,4 +1,6 @@
 /** Check client activation, canvas home loading, and canvas creation in the installed Electron application. */
+import subprocess from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -24,7 +26,54 @@ const NEW_SESSION_LABEL = '^(New session|新建会话)$'
 const SETTINGS_LABEL = '^(Settings|设置)$'
 
 /**
- * Launch the same installed app against the live desktop profile. Only a digest goes in and a boolean comes back.
+ * Check the profile key without retaining its value or comparing unrelated Chromium preferences.
+ * @param {string} home Isolated desktop home.
+ * @returns {Promise<string | undefined>} Digest of the encrypted profile key, when present.
+ */
+export async function profileKeyDigest(home) {
+  let bytes
+  try {
+    bytes = await readFile(join(home, 'electron', 'Local State'), 'utf8')
+  } catch (error) {
+    if (error.code === 'ENOENT') return undefined
+    throw error
+  }
+  let key
+  try {
+    key = JSON.parse(bytes).os_crypt?.encrypted_key
+  } catch (_invalidState) {
+    throw new Error('desktop acceptance: unreadable Local State')
+  }
+  if (key === undefined) return undefined
+  if (typeof key !== 'string' || key.length === 0) throw new Error('desktop acceptance: invalid Local State key')
+  return createHash('sha256').update(key).digest('hex')
+}
+
+/** Require a clean shutdown before another process may use this profile. */
+async function closeCredentialInstance(app) {
+  const child = app.process()
+  const exited = child.exitCode !== null || child.signalCode !== null
+    ? Promise.resolve()
+    : new Promise(resolve => { child.once('exit', resolve) })
+  await closeElectronApp(app)
+  await withTimeout(exited, CLOSE_TIMEOUT_MS, 'desktop acceptance: credential scenario process did not exit')
+  if (child.exitCode !== 0 || child.signalCode !== null) throw new Error('desktop acceptance: credential scenario requires normal exit')
+}
+
+/** Require an explicit busy exit before the owner closes. */
+function verifyBusyProfile({ executablePath, args, env }) {
+  const result = subprocess.spawnSync(executablePath, args, {
+    env: { ...env, HUA_WINDOWLESS_PROBE: '1' },
+    stdio: 'ignore', windowsHide: true, timeout: 30_000, killSignal: 'SIGKILL',
+  })
+  if (result.error) throw result.error
+  if (result.signal !== null || result.status !== 3) {
+    throw new Error('desktop acceptance: windowless process did not refuse the busy profile')
+  }
+}
+
+/**
+ * Launch the same installed app after the desktop exits. Only a digest goes in and a boolean comes back.
  * @param {Parameters<typeof _electron.launch>[0]} launchOptions Desktop launch parameters.
  * @param {string} digest SHA-256 of the disposable key saved through Settings.
  */
@@ -56,12 +105,7 @@ async function verifyWindowlessKey(launchOptions, digest) {
     }, digest), 30_000, 'desktop acceptance: windowless keychain read timed out')
     if (!matched) throw new Error('desktop acceptance: windowless process did not find the saved key')
   } finally {
-    const child = probe.process()
-    const exited = child.exitCode !== null || child.signalCode !== null
-      ? Promise.resolve()
-      : new Promise(resolve => { child.once('exit', resolve) })
-    await closeElectronApp(probe)
-    await withTimeout(exited, CLOSE_TIMEOUT_MS, 'desktop acceptance: windowless process did not exit')
+    await closeCredentialInstance(probe)
   }
 }
 
@@ -400,6 +444,7 @@ export async function smokeRenderer(executablePath, options = {}) {
       })
     }
     let scenarioError
+    let liveKey
     try {
       await withTimeout((async () => {
         page = await findWorkspacePage(app, await app.firstWindow({ timeout: 60_000 }))
@@ -536,7 +581,8 @@ export async function smokeRenderer(executablePath, options = {}) {
               }
               if (options.workspaceAction !== undefined) await options.workspaceAction(page)
               if (options.savedKeyDigest !== undefined) {
-                await verifyWindowlessKey(launchOptions, options.savedKeyDigest)
+                liveKey = await profileKeyDigest(home)
+                verifyBusyProfile(launchOptions)
                 await page.locator('body').waitFor({ state: 'visible', timeout: SCREENSHOT_TIMEOUT_MS })
               }
               await inspectHistory()
@@ -562,7 +608,19 @@ export async function smokeRenderer(executablePath, options = {}) {
           screenshotCaptured: scenarioError === undefined || (screenshotCaptured && (options.editorScreenshotPath === undefined || editorScreenshotCaptured)),
         })
       }
-      await closeElectronApp(app)
+      if (options.savedKeyDigest !== undefined) await closeCredentialInstance(app)
+      else await closeElectronApp(app)
+    }
+    if (options.savedKeyDigest !== undefined) {
+      const savedKey = await profileKeyDigest(home)
+      if (process.platform === 'win32' && savedKey === undefined) throw new Error('desktop acceptance: missing Windows key after desktop exit')
+      if (liveKey !== undefined && liveKey !== savedKey) throw new Error('desktop acceptance: Local State key changed before desktop exit')
+      if (process.platform === 'win32') console.log(`desktop acceptance: Windows profile key present before exit: ${String(liveKey !== undefined)}`)
+      const path = join(home, 'credentials.enc')
+      const ciphertext = await readFile(path)
+      await verifyWindowlessKey(launchOptions, options.savedKeyDigest)
+      if (savedKey !== await profileKeyDigest(home)) throw new Error('desktop acceptance: windowless process changed Local State key')
+      if (!ciphertext.equals(await readFile(path))) throw new Error('desktop acceptance: windowless process changed credentials.enc')
     }
     return { hostOutput }
   } finally {

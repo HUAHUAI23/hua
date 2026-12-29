@@ -1,7 +1,8 @@
 /** Packaged window boot audit, canvas home/editor verification, and diagnostics capture. */
+import subprocess from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -375,52 +376,81 @@ it('runs the workspace action after the canvas editor opens and fails the scenar
   expect(close).toHaveBeenCalledTimes(2)
 })
 
-it.each(['match', 'mismatch', 'locked', 'window'] as const)('checks the saved key while the desktop remains open (%s)', async (scenario) => {
-  const { page, close, launch } = windowFixture([])
-  const home = mkdtempSync(join(tmpdir(), 'desktop-probe-'))
-  onTestFinished(() => { rmSync(home, { recursive: true, force: true }) })
-  vi.stubEnv('HUA_HOME', home)
-  onTestFinished(() => { vi.unstubAllEnvs() })
-  const secret = 'disposable-connection-key'
-  const digest = createHash('sha256').update(secret).digest('hex')
-  const child = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null })
-  const stop = vi.fn(async () => { child.emit('exit') })
-  const electron = {
-    app: { whenReady: async () => {} },
-    BrowserWindow: { getAllWindows: () => scenario === 'window' ? [{}] : [] },
-    safeStorage: {
-      isAsyncEncryptionAvailable: async () => true,
-      decryptStringAsync: async (bytes: Buffer) => {
-        expect(bytes.toString()).toBe('ciphertext')
-        if (scenario === 'locked') throw new Error(secret)
-        const key = scenario === 'mismatch' ? 'different-key' : secret
-        return { result: JSON.stringify({ refs: { TEST: key }, records: {} }) }
-      },
-    },
-  }
-  launch.mockResolvedValueOnce({ firstWindow: async () => page, close }).mockResolvedValueOnce({
-    process: () => child,
-    close: stop,
-    evaluate: (read: (runtime: typeof electron, expected: string) => Promise<boolean>, expected: string) => {
+it.each(['match', 'mismatch', 'locked', 'window', 'key change', 'ciphertext change', 'busy accepted', 'killed owner'] as const)(
+  'reads only after exclusive ownership and preserves the desktop profile (%s)', async (scenario) => {
+    const { page, close, launch } = windowFixture([])
+    const home = mkdtempSync(join(tmpdir(), 'desktop-probe-'))
+    onTestFinished(() => { rmSync(home, { recursive: true, force: true }) })
+    vi.stubEnv('HUA_HOME', home)
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    const secret = 'disposable-connection-key'
+    const digest = createHash('sha256').update(secret).digest('hex')
+    const userData = join(home, 'electron')
+    mkdirSync(userData)
+    const storeKey = (key: string) => { writeFileSync(join(userData, 'Local State'), JSON.stringify({ os_crypt: { encrypted_key: key } })) }
+    const busy = vi.spyOn(subprocess, 'spawnSync').mockImplementation(() => {
       expect(close).not.toHaveBeenCalled()
-      expect(expected).toBe(digest)
-      return read(electron, expected)
-    },
+      return { pid: 1, status: scenario === 'busy accepted' ? 0 : 3, signal: null, output: [], stdout: '', stderr: '' }
+    })
+    const owner = Object.assign(new EventEmitter(), { exitCode: null as number | null, signalCode: null })
+    close.mockImplementation(async () => {
+      storeKey('saved')
+      owner.exitCode = scenario === 'killed owner' ? 1 : 0
+      owner.emit('exit')
+    })
+    const child = Object.assign(new EventEmitter(), { exitCode: null as number | null, signalCode: null })
+    const stop = vi.fn(async () => {
+      if (scenario === 'key change') storeKey('changed')
+      if (scenario === 'ciphertext change') writeFileSync(join(home, 'credentials.enc'), 'replaced')
+      child.exitCode = 0
+      child.emit('exit')
+    })
+    const electron = {
+      app: { whenReady: async () => {} },
+      BrowserWindow: { getAllWindows: () => scenario === 'window' ? [{}] : [] },
+      safeStorage: {
+        isAsyncEncryptionAvailable: async () => true,
+        decryptStringAsync: async (bytes: Buffer) => {
+          expect(bytes.toString()).toBe('ciphertext')
+          if (scenario === 'locked') throw new Error(secret)
+          const key = scenario === 'mismatch' ? 'different-key' : secret
+          return { result: JSON.stringify({ refs: { TEST: key }, records: {} }) }
+        },
+      },
+    }
+    launch.mockResolvedValueOnce({ firstWindow: async () => page, process: () => owner, close }).mockResolvedValueOnce({
+      process: () => child,
+      close: stop,
+      evaluate: (read: (runtime: typeof electron, expected: string) => Promise<boolean>, expected: string) => {
+        expect(close).toHaveBeenCalledOnce()
+        expect(expected).toBe(digest)
+        return read(electron, expected)
+      },
+    })
+    const run = smokeRenderer('Hua', {
+      home, savedKeyDigest: digest,
+      workspaceAction: async () => { writeFileSync(join(home, 'credentials.enc'), 'ciphertext') },
+    })
+    if (scenario === 'busy accepted' || scenario === 'killed owner') {
+      await expect(run).rejects.toThrow(scenario === 'busy accepted' ? 'did not refuse' : 'requires normal exit')
+      expect(launch).toHaveBeenCalledOnce()
+      expect(close).toHaveBeenCalledOnce()
+      return
+    }
+    if (scenario === 'match') await run
+    else if (scenario === 'key change') await expect(run).rejects.toThrow('changed Local State key')
+    else if (scenario === 'ciphertext change') await expect(run).rejects.toThrow('changed credentials.enc')
+    else if (scenario === 'locked') await expect(run).rejects.toThrow(/^credential probe could not read the encrypted document$/u)
+    else if (scenario === 'window') await expect(run).rejects.toThrow('opened a window')
+    else await expect(run).rejects.toThrow('did not find the saved key')
+    const [desktop, probe] = launch.mock.calls.map(([options]) => options)
+    expect(probe).toEqual({ ...desktop, env: { ...desktop!.env, HUA_WINDOWLESS_PROBE: '1' }, timeout: 60_000 })
+    expect(JSON.stringify(probe)).not.toContain(secret)
+    expect(stop).toHaveBeenCalledOnce()
+    expect(busy).toHaveBeenCalledBefore(close)
+    expect(JSON.stringify(busy.mock.calls)).not.toContain(secret)
+    expect(close).toHaveBeenCalledBefore(stop)
   })
-  const run = smokeRenderer('Hua', {
-    home, savedKeyDigest: digest,
-    workspaceAction: async () => { writeFileSync(join(home, 'credentials.enc'), 'ciphertext') },
-  })
-  if (scenario === 'match') await run
-  else if (scenario === 'locked') await expect(run).rejects.toThrow(/^credential probe could not read the encrypted document$/u)
-  else if (scenario === 'window') await expect(run).rejects.toThrow('opened a window')
-  else await expect(run).rejects.toThrow('did not find the saved key')
-  const [desktop, probe] = launch.mock.calls.map(([options]) => options)
-  expect(probe).toEqual({ ...desktop, env: { ...desktop!.env, HUA_WINDOWLESS_PROBE: '1' }, timeout: 60_000 })
-  expect(JSON.stringify(probe)).not.toContain(secret)
-  expect(stop).toHaveBeenCalledOnce()
-  expect(stop).toHaveBeenCalledBefore(close)
-})
 
 it('skips destroyed web contents during visibility checks, main window capture and failure diagnostics', async () => {
   const { page, close } = windowFixture(['boot info'], { loadError: true })

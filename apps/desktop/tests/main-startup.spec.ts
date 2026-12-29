@@ -202,7 +202,7 @@ const harness = await vi.hoisted(async () => {
     setAppLogsPath: vi.fn(),
     getPath: vi.fn<(name: string) => string>(),
     setAboutPanelOptions: vi.fn<(options: Electron.AboutPanelOptionsOptions) => void>(),
-    requestSingleInstanceLock: () => true,
+    requestSingleInstanceLock: (): boolean => true,
     setAsDefaultProtocolClient: vi.fn(),
     exit: vi.fn(),
     relaunch: vi.fn(),
@@ -526,12 +526,15 @@ afterEach(async () => {
 })
 
 describe('desktop main startup', () => {
-  it('leaves the running desktop and its profile to the owner during an unsigned windowless probe', async () => {
+  it.each([true, false])('requires exclusive profile ownership before the unsigned windowless probe (available=%s)', async (available) => {
     vi.stubEnv('DSH_DESKTOP_UNSIGNED', '1')
     vi.stubEnv('HUA_WINDOWLESS_PROBE', '1')
-    const claim = vi.spyOn(harness.app, 'requestSingleInstanceLock')
+    const claim = vi.spyOn(harness.app, 'requestSingleInstanceLock').mockReturnValue(available)
+    harness.app.exit.mockClear()
     await import('../src/main.ts')
-    expect(claim).not.toHaveBeenCalled()
+    expect(claim).toHaveBeenCalledOnce()
+    if (available) expect(harness.app.exit).not.toHaveBeenCalled()
+    else expect(harness.app.exit).toHaveBeenCalledExactlyOnceWith(3)
     expect(harness.windows).toHaveLength(0)
     expect(harness.hosts).toHaveLength(0)
   })

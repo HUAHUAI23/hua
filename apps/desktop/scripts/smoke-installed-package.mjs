@@ -21,7 +21,7 @@ import { requiredRuntimePackageFiles } from './pack-hua-runtime.ts'
 import { generateThroughRelay, startRelayVendor } from './smoke-relay.mjs'
 import { packagedMacOSCua } from './prepare-macos-cua.ts'
 import { verifyWindowsCuaHelper } from './verify-windows-cua-helper.ts'
-import { smokeRenderer } from './smoke-renderer.mjs'
+import { profileKeyDigest, smokeRenderer } from './smoke-renderer.mjs'
 import { VIDEO_ACCEPTANCE_PATCH, verifyVideoWorkspace } from './smoke-video.mjs'
 
 const SCENARIO_TIMEOUT_MS = 240_000
@@ -308,7 +308,7 @@ function shareUserKeychains(home) {
 }
 
 /**
- * Save a disposable API key through AI services and read it from a concurrent windowless process and after relaunch.
+ * Save a disposable API key through AI services and read it after normal desktop exit and again after relaunch.
  * Hua has no single configurable language-model key at first launch, so the welcome window only offers to open the
  * workspace; AI services is where a user saves the first key.
  * @param {string} executable Installed Electron executable.
@@ -336,8 +336,9 @@ async function verifyFirstSavedKey(executable, home) {
   if (ciphertext.length === 0 || ciphertext.includes(apiKey)) {
     throw new Error('desktop acceptance: the credential file is empty or contains the plaintext API key')
   }
-  console.log(`desktop acceptance: ${values.target} verified concurrent windowless access to the saved API key in ${String(ciphertext.length)} encrypted bytes`)
+  console.log(`desktop acceptance: ${values.target} refused busy profile and verified exclusive windowless access after desktop exit in ${String(ciphertext.length)} encrypted bytes`)
 
+  const profileKey = await profileKeyDigest(home)
   const reopened = await smokeRenderer(executable, {
     home,
     imageReplayEnv: simulation,
@@ -352,7 +353,9 @@ async function verifyFirstSavedKey(executable, home) {
   if (!reopened.hostOutput.includes('hua keychain: safe-storage decrypt request completed')) {
     throw new Error('desktop acceptance: relaunch did not read the saved API key back from the keychain')
   }
-  console.log(`desktop acceptance: ${values.target} relaunched and read the saved API key back from the keychain`)
+  if (profileKey !== await profileKeyDigest(home)) throw new Error('desktop acceptance: relaunch changed Local State key')
+  if (!ciphertext.equals(readFileSync(document))) throw new Error('desktop acceptance: relaunch changed credentials.enc')
+  console.log(`desktop acceptance: ${values.target} relaunched and read the saved API key without changing the profile key or ciphertext`)
 }
 
 const RESOLVED_HUA_BASE = /^dsh desktop host: resolvedBundles=.*?@hua\/hua-base=>([^,\]\r\n]+)/mu
