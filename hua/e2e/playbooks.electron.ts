@@ -1,4 +1,5 @@
 /** 文字创作的产品装配验收。服务、Remote 与 Agent 工具来自产品 profile，只有模型回复来自本地回放。 */
+import { expandSidebar } from './helpers/sidebar.ts'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
@@ -97,8 +98,10 @@ function workbench(app: App, model: ReturnType<typeof scriptedModel>) {
     }
     await app.page.emulateMedia({ colorScheme: 'light' })
   }
-  const panel = (name: RegExp) => app.page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ })
-    .getByRole('button', { name }).click()
+  const panel = async (name: RegExp) => {
+    await expandSidebar(app.page)
+    await app.page.getByRole('navigation', { name: /^(Global panels|全局面板)$/u }).getByRole('button', { name }).click()
+  }
   const open = () => panel(/^(Writing|文字创作)$/)
   const button = (name: RegExp) => app.page.getByTestId('playbook-script-detail').getByRole('button', { name })
   /** 工作区任何时候只有一个主操作。 */
@@ -223,6 +226,7 @@ test('作品网格在两种桌面宽度下与顶栏右侧对齐', async () => {
     await app.resizeWindow(1440, 900)
     await useChinese(page)
     await app.openCanvas()
+    await expandSidebar(page)
     await page.getByRole('button', { name: '文字创作', exact: true }).click()
     for (const title of ['雾港密信', '末班渡船', '回声', '潮汐表', '灯塔守夜人', '旧船票', '黎明之前']) {
       await page.getByTestId('playbooks-new-script-card').click()

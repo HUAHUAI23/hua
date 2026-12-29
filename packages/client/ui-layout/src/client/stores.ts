@@ -24,16 +24,9 @@ type LayoutState = {
 type LayoutInfo = {
   sidebar: number
   compactSidebar: boolean
-  /**
-   * Width to reopen when a temporary collapse is released, or null when none is
-   * held. Any sidebar choice by the user clears it, so a release never overrides it.
-   */
-  collapsedSidebar: number | null
-  /**
-   * Number of unreleased `collapseSidebar()` requests. While positive, a closed sidebar keeps its icon rail on every
-   * platform and frame width instead of hiding in a drawer or behind desktop window chrome.
-   */
-  railHolds: number
+  /** Ignore width preferences until the last release or the user's first sidebar change. */
+  temporarilyCollapsed: boolean
+  collapseHolds: number
   /** Last positive frame measurement; window width bootstraps the first render. */
   viewportWidth: number
   narrowExpanded: boolean
@@ -86,7 +79,7 @@ type LayoutActions = {
  * and keeps that px preference across resizes and close. Drag writes clamp to
  * the current frame's range. Narrow sidebar toggles change only the expansion
  * override; opening the right panel clears that override.
- * @param compactSidebar - use the compact sidebar width and desktop rail.
+ * @param compactSidebar - use the compact sidebar width and fully hidden collapsed column.
  * @returns the store handle (spec + type + identity + factory in one).
  */
 export function createLayoutStore(compactSidebar = false): EngineStoreHandle<LayoutState, LayoutActions> {
@@ -97,8 +90,8 @@ export function createLayoutStore(compactSidebar = false): EngineStoreHandle<Lay
       layoutInfo: {
         sidebar: defaultWidth,
         compactSidebar,
-        collapsedSidebar: null,
-        railHolds: 0,
+        temporarilyCollapsed: false,
+        collapseHolds: 0,
         viewportWidth: window.innerWidth,
         narrowExpanded: false,
         rightbar: null,
@@ -120,33 +113,29 @@ export function createLayoutStore(compactSidebar = false): EngineStoreHandle<Lay
       },
       setSidebar: (d, px: number) => {
         d.layoutInfo.rightbarInstant = false
-        d.layoutInfo.collapsedSidebar = null
+        d.layoutInfo.temporarilyCollapsed = false
         d.layoutInfo.sidebar = clampWidth(px, compactSidebar ? SIDEBAR_COMPACT : SIDEBAR_MIN, SIDEBAR_MAX)
       },
       // Narrow toggles flip only the override: the width preference survives
       // untouched, so re-widening restores the pre-squeeze layout.
       toggleSidebar: (d) => {
         d.layoutInfo.rightbarInstant = false
-        d.layoutInfo.collapsedSidebar = null
-        if (d.layoutInfo.viewportWidth < SIDEBAR_AUTO_COLLAPSE) d.layoutInfo.narrowExpanded = !d.layoutInfo.narrowExpanded
-        else d.layoutInfo.sidebar = d.layoutInfo.sidebar === 0 ? defaultWidth : 0
+        const layout = d.layoutInfo
+        if (layout.viewportWidth < SIDEBAR_AUTO_COLLAPSE) layout.narrowExpanded = layout.temporarilyCollapsed || !layout.narrowExpanded
+        else layout.sidebar = layout.temporarilyCollapsed || layout.sidebar === 0 ? defaultWidth : 0
+        layout.temporarilyCollapsed = false
       },
-      // A temporary collapse holds the rail and remembers the open width; narrow frames only drop the expansion override.
       collapseSidebar: (d) => {
         d.layoutInfo.rightbarInstant = false
-        d.layoutInfo.railHolds += 1
-        d.layoutInfo.narrowExpanded = false
-        if (d.layoutInfo.viewportWidth < SIDEBAR_AUTO_COLLAPSE || d.layoutInfo.sidebar === 0) return
-        d.layoutInfo.collapsedSidebar = d.layoutInfo.sidebar
-        d.layoutInfo.sidebar = 0
+        d.layoutInfo.collapseHolds += 1
+        d.layoutInfo.temporarilyCollapsed = true
       },
       restoreSidebar: (d) => {
-        d.layoutInfo.railHolds = Math.max(0, d.layoutInfo.railHolds - 1)
-        const width = d.layoutInfo.collapsedSidebar
-        d.layoutInfo.collapsedSidebar = null
-        if (width === null) return
+        if (d.layoutInfo.collapseHolds === 0) return
+        d.layoutInfo.collapseHolds -= 1
+        if (d.layoutInfo.collapseHolds > 0 || !d.layoutInfo.temporarilyCollapsed) return
+        d.layoutInfo.temporarilyCollapsed = false
         d.layoutInfo.rightbarInstant = false
-        d.layoutInfo.sidebar = width
       },
       // Crossing the breakpoint in either direction drops the override: the
       // narrow default is auto-collapsed, the wide state is the preference.

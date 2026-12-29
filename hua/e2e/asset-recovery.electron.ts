@@ -1,4 +1,5 @@
 /** 在独立的桌面数据目录中模拟保存失败和原图丢失。 */
+import { expandSidebar } from './helpers/sidebar.ts'
 import { readdir, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -62,6 +63,7 @@ test('在空工作区新建资产，写入失败后保留表单，恢复丢失�
     })
     const image = page.getByRole('button', { name: /在媒体查看器中打开图片/u })
     await expect(image.locator('img')).toHaveJSProperty('complete', true)
+    await expandSidebar(page)
     await button('自动化任务').click()
     await expect(board).toBeHidden()
     const media = join(home, 'media')

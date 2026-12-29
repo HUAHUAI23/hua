@@ -1,4 +1,5 @@
 /** 桌面上的工作区切换、纯文字创作与旧数据恢复。 */
+import { expandSidebar } from './helpers/sidebar.ts'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -11,7 +12,10 @@ test('工作区隔离，同域画布共用角色，旧资产重启后归属稳�
   await withApp(async app => {
     await app.resizeWindow(1440, 900)
     await useChinese(app.page)
-    const panel = (name: RegExp) => app.page.getByRole('navigation', { name: /^(Global panels|全局面板)$/u }).getByRole('button', { name }).click()
+    const panel = async (name: RegExp) => {
+      await expandSidebar(app.page)
+      await app.page.getByRole('navigation', { name: /^(Global panels|全局面板)$/u }).getByRole('button', { name }).click()
+    }
     const button = (name: RegExp) => app.page.getByRole('button', { name, exact: true })
     const showAllWorkspaces = async () => {
       await button(/Filter by workspace|按工作区筛选/u).click()

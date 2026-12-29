@@ -5,7 +5,7 @@ import z from '@deepseek-ai/schemastery'
 
 /** Initial navigation geometry projected to the browser. */
 export interface Config {
-  /** Start with the narrow navigation column and retain a desktop icon rail. */
+  /** Start with the narrow navigation column and hide it completely when collapsed. */
   compactSidebar: Volatile<boolean>
 }
 

@@ -109,7 +109,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
     'shell.overlay': { kind: 'list'; scope: 'root' }
     /**
      * Window-chrome seat at the frame's top-left, over every main panel.
-     * Mounted for narrow drawers and collapsed macOS desktop sidebars. macOS
+     * Mounted for drawers and hidden columns without Windows captions. macOS
      * traffic lights sit before it outside native fullscreen; browser controls
      * start at the frame edge.
      * OCCUPIED by ui-sidebar's reopen/New Session controls.
@@ -120,7 +120,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
      * content reaches the top-left corner pads by it so nothing lands under
      * the lights or the controls.
      */
-    'shell.leading': { kind: 'single'; scope: 'root' }
+    'shell.leading': { kind: 'single'; scope: 'root'; owner: LeadingOwnerProps }
   }
 }
 
@@ -129,9 +129,15 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 // from the framework-derived shares. Conversation business state and actions arrive through
 // framework-standard hooks and each registrant's inject face, not owner props.
 
+/** Presentation of the controls for a hidden sidebar. */
+export interface LeadingOwnerProps {
+  /** Compact navigation keeps New Session beside the opener on the web. */
+  compactSidebar?: boolean
+}
+
 /** Sidebar owner share: live column state from the frame's concession solve. */
 export interface SidebarOwnerProps {
-  /** True when closed; a drawer is hidden, while other browser columns retain a rail. */
+  /** True when closed. Compact navigation and drawers hide the column entirely. */
   collapsed: boolean
   /** Rendered sidebar width in px; a hidden drawer retains its expanded width. */
   width: number

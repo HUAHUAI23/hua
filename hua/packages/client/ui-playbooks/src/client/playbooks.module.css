@@ -38,6 +38,10 @@
   background: var(--dsw-alias-bg-base);
 }
 
+:global([data-platform='darwin']) .header {
+  padding-top: var(--dsh-frame-top-clearance);
+}
+
 .titleRow {
   display: flex;
   flex-wrap: wrap;

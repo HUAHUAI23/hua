@@ -47,7 +47,7 @@ export function KnowledgePage({ actions, t }: KnowledgePageProps) {
   const changeTab = useCallback((value: 'sources' | 'templates') => { guard.current(() => { setTab(value) }) }, [])
   const changeProject = useCallback((value: ProjectId) => { guard.current(() => { setChoice(value) }) }, [])
   return <main className={css.page} data-testid="hua-knowledge">
-    <header className={css.heading}>
+    <header className={css.heading} data-window-drag>
       <h1>{t('panel')}</h1>
       <SegmentedControl aria-label={t('tabs')} value={tab} onChange={changeTab}
         options={[{ value: 'sources', label: t('sources') }, { value: 'templates', label: t('templates') }]} />

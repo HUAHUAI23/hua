@@ -1,3 +1,4 @@
+import { expandSidebar } from './helpers/sidebar.ts'
 import { expect, test, type Page } from 'playwright/test'
 import { withApp } from './fixtures.ts'
 
@@ -43,7 +44,8 @@ test('模板与命令分组，逐项填空后保留可编辑的完整草稿', as
     await expect(composer).toBeFocused()
     await shots(page, resizeWindow, 'after-draft')
 
-    await page.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '知识库' }).click()
+    await expandSidebar(page)
+    await page.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '知识库', exact: true }).click()
     await page.getByRole('radio', { name: '模板' }).click()
     const panel = page.getByTestId('hua-knowledge')
     const button = (name: string) => panel.getByRole('button', { name, exact: true })
@@ -118,7 +120,8 @@ test('模板与命令分组，逐项填空后保留可编辑的完整草稿', as
 test('剪切填空并复制整段后，重开模板保留原格式，同名填空只填一次', async () => {
   await withApp(async ({ page, openCanvas }) => {
     await openCanvas()
-    await page.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '知识库' }).click()
+    await expandSidebar(page)
+    await page.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '知识库', exact: true }).click()
     await page.getByRole('radio', { name: '模板', exact: true }).click()
     const panel = page.getByTestId('hua-knowledge')
     const button = (name: string) => panel.getByRole('button', { name, exact: true })

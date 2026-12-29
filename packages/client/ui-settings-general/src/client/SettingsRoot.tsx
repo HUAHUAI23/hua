@@ -68,6 +68,7 @@ function SettingsPanel({ rows, pageSections, t, renderSlot, renderFactorySlot, a
     <div className={css.overlay} role="presentation">
       {!pageSections && <div className={css.mask} aria-hidden="true" onClick={onClose} />}
       <div ref={panel} tabIndex={-1} data-shortcut-modal="settings" className={clsx(css.panel, pageSections && css.page)} role="dialog" aria-modal="true" aria-labelledby={titleId}>
+        {pageSections && <div className={css.pageStrip} data-window-drag aria-hidden="true" />}
         {/* The four seats stay direct children of the panel and take their
             places from its grid: title and header share the first row, the
             navigation and the active section the second. */}
