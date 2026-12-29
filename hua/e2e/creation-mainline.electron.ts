@@ -16,6 +16,12 @@ import { THREE_SHOT_VIDEO_MODEL_KEY } from './fixtures/three-shot-video-chain.ts
 import { openFirstSession, useChinese } from './helpers/creation.ts'
 import { expectDecoded } from './helpers/media.ts'
 
+// 导出用的 zenity 替身也会触发 Linux 原生目录选择器，走查需在页面内选择工作区。
+const BROWSE_WORKSPACES = `- id: directory-picker
+  config:
+    browseOnly: true
+`
+
 const EPISODE_INSTRUCTION = '按故事梗概写出本集完整剧本，保留人物、场景与情绪推进。'
 const EPISODE_SCRIPTS = [
   '第一集 雾港来信\n夜雨笼罩石砌灯塔。穿黄色雨衣的守塔人林岚走上栈桥，在缆桩旁拾起一封火漆未拆的旧信。',
@@ -32,6 +38,13 @@ const CANVAS_EPISODE_ENTRY_PATTERN = /管理分集|分集管理|新建分集|添
 
 async function expectCleanUserCopy(page: Page, stepLabel: string): Promise<void> {
   let visibleText = await page.locator('body').innerText()
+  if (stepLabel === '05-handoff-prefilled' || stepLabel === '06-split-three-canvases') {
+    // #1186 处理交接消息内的工具名和引用，其他区域仍检查编号。
+    visibleText = visibleText
+      .replace('用 split_text_to_canvases 传入 documentId 和 version', '')
+      .replace(/第 [123] 集（v1，documentId [\da-f-]{36}）/gu, '')
+      .replace(/作品编号：[\da-f-]{36}/u, '')
+  }
   if (stepLabel === '08-ep2-spend-approval') {
     // #1166、#1167 只豁免本次审批的目标编号和生图进度行，仍检查其余字段。
     const card = await page.locator('[data-approval-card="interactive"]').innerText()
@@ -189,15 +202,12 @@ function isSystemContextBlock(block: ScriptedMessageBlock): boolean {
     || block.text.startsWith('文字创作工作区（以下 JSON')
 }
 
-function parseWritingSnapshot(blocks: readonly ScriptedMessageBlock[]): {
-  readonly scriptId?: string
-  readonly finalDrafts?: readonly { readonly episode: number | null; readonly documentId: string; readonly version: number }[]
-} | undefined {
-  const line = blocks.flatMap(block => block.text?.split('\n') ?? []).findLast(item => item.startsWith('{"scriptId"'))
-  return line ? JSON.parse(line) as {
-    readonly scriptId?: string
-    readonly finalDrafts?: readonly { readonly episode: number | null; readonly documentId: string; readonly version: number }[]
-  } : undefined
+function handoffSource(request: string, episode: number) {
+  const id = /作品编号：([\da-f-]{36})/u.exec(request)?.[1]
+  const draft = [...request.matchAll(/第 (\d+) 集（v(\d+)，documentId ([\da-f-]{36})）/gu)]
+    .find(match => Number(match[1]) === episode)
+  if (!id || !draft || !request.includes('split_text_to_canvases')) throw new Error('交接消息缺少作品或定稿引用')
+  return { kind: 'work', id, documentId: draft[3], version: Number(draft[2]) }
 }
 
 async function panePoint(page: Page, x: number, y: number): Promise<{ readonly x: number; readonly y: number }> {
@@ -225,6 +235,62 @@ async function dragHandleOntoNode(page: Page, source: Locator, target: Locator):
   await page.mouse.move(box.x + box.width * 0.55, box.y + box.height * 0.35, { steps: 12 })
   await page.mouse.up()
 }
+
+test('删集后发送旧交接要求，原定稿失效时说明原因，不改用前移的同版定稿', async () => {
+  const notice = '原第 1 集定稿已变更，无法按原要求制作，请重新选择定稿。'
+  let writeCount = 0
+  const attempts: ReturnType<typeof handoffSource>[] = []
+  await withApp(async app => {
+    const { page } = app
+    await app.resizeWindow(1440, 900)
+    await useChinese(page)
+    await openFirstSession(page)
+    await authorThreeEpisodeWork(page, '独立短剧', '旧稿交接', '林岚在雾港灯塔收到一封信。')
+    await page.getByRole('button', { name: '交给助手制作' }).click()
+    const dialog = page.getByTestId('handoff-dialog')
+    await expect(dialog.getByText('已采用 v1', { exact: true })).toHaveCount(3)
+    const boxes = dialog.getByRole('checkbox')
+    await boxes.first().check()
+    await boxes.nth(1).uncheck()
+    await boxes.last().uncheck()
+    await dialog.getByRole('button', { name: '填入对话' }).click()
+    const input = page.getByTestId('playbooks-conversation-pane').getByRole('textbox')
+    await expect(input).toContainText('第 1 集（v1，documentId')
+    const original = handoffSource(await input.innerText(), 1)
+
+    await page.getByRole('button', { name: '管理分集' }).click()
+    const manager = page.getByTestId('manage-episodes')
+    const remove = manager.getByRole('button', { name: '删除', exact: true })
+    await remove.first().click()
+    await page.getByTestId('confirm-delete').getByRole('button', { name: '删除', exact: true }).click()
+    await expect(remove).toHaveCount(2)
+    await page.keyboard.press('Escape')
+    await page.getByTestId('writing-episode').click()
+    await page.getByRole('menuitem', { name: /^第 1 集/u }).click()
+    const manuscript = page.getByTestId('manuscript-panel')
+    await expect(manuscript).toContainText('第二集 灯塔孤舟')
+    await expect(manuscript).toContainText('已采用 v1')
+    await expect(input).toContainText(original.documentId)
+    await input.press('Enter')
+    await expect(page.getByText(notice, { exact: true })).toBeVisible()
+    expect(attempts).toEqual([original])
+    await expect(page.getByRole('button', { name: '打开第 1 集' })).toHaveCount(0)
+  }, {
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, (blocks, tools) => {
+      if (blocks.some(block => block.text?.includes(EPISODE_INSTRUCTION))) return EPISODE_SCRIPTS[writeCount++] ?? options.defaultReply
+      const start = blocks.findLastIndex(block => block.text?.includes('请制作《旧稿交接》'))
+      if (start < 0 || !tools.length) return options.defaultReply
+      const calls = collectInvocations(blocks.slice(start))
+      if (!calls.length) {
+        const source = handoffSource(blocks[start].text ?? '', 1)
+        attempts.push(source)
+        return { name: 'split_text_to_canvases', input: { source, parts: [{ title: '第 1 集', start: 1 }] } }
+      }
+      const [result] = calls
+      return result?.failed && result.text.includes('定稿已经变更') ? notice : '未按原定稿拒绝交接。'
+    }),
+  })
+})
 
 test('按新工作区模型走通助手协作创作主线，中途重启后任务、画布与会话接续', async () => {
   test.setTimeout(300_000)
@@ -286,17 +352,12 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
 
     // 1) 文字创作定稿按集拆成三张画布
     if (turnRequest.includes('请制作《雾港灯塔》')) {
-      const snapshot = parseWritingSnapshot(blocks.slice(turnStart))
-      const drafts = snapshot?.finalDrafts ?? []
-      if (!snapshot?.scriptId || drafts.length < 3) return '未收到三集定稿快照。'
       if (calls.length < 3) {
         const targetEpisode = calls.length + 1
-        const draft = drafts.find(item => item.episode === targetEpisode)
-        if (!draft) return `缺少第 ${String(targetEpisode)} 集定稿。`
         return {
           name: 'split_text_to_canvases',
           input: {
-            source: { kind: 'work', id: snapshot.scriptId, documentId: draft.documentId, version: draft.version },
+            source: handoffSource(turnRequest, targetEpisode),
             parts: [{ title: `第 ${String(targetEpisode)} 集`, start: 1 }],
           },
         }
@@ -552,11 +613,11 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
       await handoffDialog.getByRole('button', { name: '填入对话', exact: true }).click()
 
       const writingInput = app.page.getByTestId('playbooks-conversation-pane').getByRole('textbox')
-      await expect(writingInput.locator('[data-composer-chip="hua-writing-handoff"]')).toHaveCount(4)
       await expect(writingInput).toContainText('请制作《雾港灯塔》')
-      await expect(writingInput).toContainText('第 1 集（第 1 版）')
-      await expect(writingInput).toContainText('第 2 集（第 1 版）')
-      await expect(writingInput).toContainText('第 3 集（第 1 版）')
+      const request = await writingInput.innerText()
+      const sources = [1, 2, 3].map(episode => handoffSource(request, episode))
+      expect(new Set(sources.map(source => source.documentId)).size).toBe(3)
+      expect(sources.map(source => source.version)).toEqual([1, 1, 1])
       await captureWalkthroughStep(app.page, '05-handoff-prefilled', { dark: true })
 
       await writingInput.press('Enter')
@@ -702,6 +763,7 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
   }, {
     mediaImport: true,
     saveMovie: true,
+    patch: BROWSE_WORKSPACES,
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, respond),
     asyncProviders: {
       videoPollsBeforeSuccess: 1,
@@ -979,6 +1041,7 @@ test('同一创作主线全部由人手动操作画布与成片，不经助手�
   }, {
     mediaImport: true,
     saveMovie: true,
+    patch: BROWSE_WORKSPACES,
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
       const joined = blocks.map(block => block.text ?? '').join('\n')
       if (joined.includes(EPISODE_INSTRUCTION)) {

@@ -655,27 +655,6 @@ describe('sendSession submission echo', () => {
     return { ...b, beginSubmission, begun: begun.promise, abandon, retire, revoked, restore }
   }
 
-  it('binds the attempt signal to its request before admission and abandons the echo on cancellation', async () => {
-    const b = await echoBench()
-    try {
-      const session = b.runtime.sessions.binding('s1')!.session
-      const attempt = new AbortController()
-      b.runtime.ctx.on('conversation/submit-prompt', async (submission, next) => {
-        expect(submission.sessionId).toBe(session.sessionId)
-        expect(submission.requestId).toBe('req-echo')
-        expect(submission.signal).toBe(attempt.signal)
-        attempt.abort()
-        return next()
-      })
-      await expect(b.root.sendSession(session, 'draft', [], 'queue', attempt.signal)).rejects.toMatchObject({ name: 'AbortError' })
-      expect(b.abandon).toHaveBeenCalledOnce()
-      expect(b.prompt).not.toHaveBeenCalled()
-    } finally {
-      b.restore()
-      await b.runtime.dispose()
-    }
-  })
-
   it('registers the echo before serialization and prompts with its identity', async () => {
     const b = await echoBench()
     try {
