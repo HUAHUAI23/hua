@@ -1,6 +1,6 @@
 /** Dialog that adds a connection in three steps, edits a saved one, and shows the result of the test after saving. */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type RefObject } from 'react'
 import type { ChatProbeInput, ChatProbeResult, ConnectionKind, ConnectionSettingsView, ConnectionVendorView, VendorModelView } from '@hua/connections/types'
 import { IconChevronRightOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
@@ -84,6 +84,8 @@ export function ConnectionDialog({
   probeChat, initialModel, customChatModels, connection, defaultKind, vendors, connections, sources, t, onSave, onTest, onUseOwn, onClose,
 }: ConnectionDialogProps) {
   const [opened] = useState(() => connection ? editDraft(vendors, connection) : createDraft(vendors, defaultKind))
+  // The details step unmounts on Back and on the test result. Only saved choices start as explicit.
+  const manualModels = useRef(new Map<string, boolean>(opened.models.map(id => [id, true])))
   const [draft, setDraft] = useState<ConnectionDraft>(() => initialModel
     ? { ...opened, addition: { id: initialModel, name: '', vision: false } } : opened)
   const [saved, setSaved] = useState(opened)
@@ -188,8 +190,12 @@ export function ConnectionDialog({
     }
   }, [draft.addition, failed, onClose, save, stage, step])
 
-  const chooseKind = useCallback((kind: ConnectionKind): void => { setDraft(createDraft(vendors, kind)) }, [vendors])
+  const chooseKind = useCallback((kind: ConnectionKind): void => {
+    manualModels.current.clear()
+    setDraft(createDraft(vendors, kind))
+  }, [vendors])
   const chooseVendor = useCallback((id: string): void => {
+    manualModels.current.clear()
     setDraft(current => ({ ...createDraft(vendors, current.kind, id), addition: current.addition }))
   }, [vendors])
   const back = useCallback((): void => {
@@ -254,6 +260,7 @@ export function ConnectionDialog({
               <span>{kindName(draft.kind, t)}</span>
             </p>
             <Details
+              manualModels={manualModels}
               probeChat={probeChat}
               customChatModels={customChatModels}
               change={change}
@@ -341,7 +348,8 @@ function VisionOptions({ baseUrl, change, customChatModels, draft, id, upstream,
   )
 }
 
-function Details({ probeChat, customChatModels, draft, errors, vendor, vendors, offer, connection, defaultName, t, change }: {
+function Details({ manualModels, probeChat, customChatModels, draft, errors, vendor, vendors, offer, connection, defaultName, t, change }: {
+  readonly manualModels: RefObject<Map<string, boolean>>
   readonly probeChat: ConnectionDialogProps['probeChat']
   readonly customChatModels: ConnectionDialogProps['customChatModels']
   readonly draft: ConnectionDraft
@@ -462,7 +470,7 @@ function Details({ probeChat, customChatModels, draft, errors, vendor, vendors, 
       </div>
 
       {draft.kind === 'llm' ? <>
-        <ChatModels draft={draft} connection={connection} offer={offer} change={change} error={errors.models} probeChat={probeChat} t={t} />
+        <ChatModels draft={draft} manual={manualModels} connection={connection} offer={offer} change={change} error={errors.models} probeChat={probeChat} t={t} />
         {draft.models.length > 0 ? (
           <VisionOptions
             baseUrl={draft.channel === 'relay' ? draft.baseUrl.trim() : connection ? undefined : offer?.baseUrl}

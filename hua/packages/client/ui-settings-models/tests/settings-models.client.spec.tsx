@@ -663,6 +663,72 @@ describe('ModelsSettingsSection', () => {
     }))
   })
 
+  async function openChatRelay(actions: ModelsSettingsActions) {
+    renderSection('assistant', actions)
+    await row('OpenAI Gateway')
+    fireEvent.click(screen.getByRole('button', { name: en.addConnection }))
+    const dialog = within(screen.getByRole('dialog'))
+    const click = (name: string) => { fireEvent.click(dialog.getByRole('button', { name })) }
+    fireEvent.click(dialog.getByRole('radio', { name: /^OpenAI\s*GPT/u }))
+    click(en.dialogContinue)
+    fireEvent.click(dialog.getByRole('radio', { name: /^Relay/u }))
+    type(dialog.getByLabelText(en.fieldBaseUrl), 'https://relay.example.test/v1')
+    type(dialog.getByLabelText(en.fieldSecret), 'sk-relay')
+    return { dialog, click }
+  }
+
+  it.each(['failed connection test', 'previous step'])('refreshes relay defaults but keeps manual choices after returning from the %s', async path => {
+    const probeChat = vi.fn<ModelsSettingsActions['probeChat']>()
+      .mockResolvedValueOnce({ outcome: 'ok', models: ['old-relay-model', 'excluded'] })
+      .mockResolvedValueOnce({ outcome: 'ok', models: ['new-relay-model', 'excluded'] })
+    const actions = createActions({
+      probeChat,
+      testConnection: async () => ({ ok: false, outcome: 'unreachable', latencyMs: 5, message: '' }),
+    })
+    const { dialog, click } = await openChatRelay(actions)
+    click(en.listChatModels)
+    await dialog.findByRole('checkbox', { name: 'old-relay-model', checked: true })
+    fireEvent.click(dialog.getByRole('checkbox', { name: 'excluded', checked: true }))
+    fireEvent.click(dialog.getByRole('checkbox', { name: /^GPT-4o/u, checked: false }))
+    click(en.addChatModel)
+    type(dialog.getByLabelText(en.modelIdLabel), 'manual-chat')
+    click(en.confirmModel)
+
+    if (path === 'failed connection test') {
+      click(en.dialogSave)
+      expect((await dialog.findByTestId('connection-test-result')).textContent).toBe(en.testUnreachable)
+      click(en.dialogReturn)
+    } else {
+      click(en.dialogBack)
+      click(en.dialogContinue)
+    }
+    type(dialog.getByLabelText(en.fieldBaseUrl), 'https://other.example.test/v1')
+    click(en.listChatModels)
+    await dialog.findByRole('checkbox', { name: 'new-relay-model', checked: true })
+    expect(dialog.queryByRole('checkbox', { name: 'old-relay-model', checked: true })).toBeNull()
+    expect(dialog.getByRole('checkbox', { name: 'excluded', checked: false })).toBeTruthy()
+    click(en.dialogSave)
+    await dialog.findByTestId('connection-test-result')
+    expect(actions.upsertConnection).toHaveBeenLastCalledWith(expect.objectContaining({
+      models: ['new-relay-model', 'gpt-4o', 'manual-chat'],
+    }))
+    expect(probeChat).toHaveBeenCalledTimes(2)
+  })
+
+  it('clears manual choices when switching to another vendor in the same dialog', async () => {
+    const { dialog, click } = await openChatRelay(createActions({
+      probeChat: async () => ({ outcome: 'ok', models: ['gpt-4o'] }),
+    }))
+    fireEvent.click(dialog.getByRole('checkbox', { name: /^GPT-4o/u, checked: true }))
+    click(en.dialogBack)
+    fireEvent.click(dialog.getByRole('radio', { name: /^OpenAI compatible/u }))
+    click(en.dialogContinue)
+    type(dialog.getByLabelText(en.fieldBaseUrl), 'https://other.example.test/v1')
+    type(dialog.getByLabelText(en.fieldSecret), 'other')
+    click(en.listChatModels)
+    await dialog.findByRole('checkbox', { name: 'gpt-4o', checked: true })
+  })
+
   it('preserves a fixed official selection when a listing is fetched and a second model is enabled', async () => {
     const saved = { ...sampleConnections[0]!, vendor: 'openai', channel: 'official' as const, models: ['gpt-4o'] }
     const actions = createActions({

@@ -1,5 +1,5 @@
 /** Chat model selection and explicit network checks for an unsaved connection. */
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type MouseEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type MouseEvent, type RefObject } from 'react'
 import { validChatId, type ChatProbeInput, type ChatProbeResult, type ConnectionSettingsView, type VendorOfferView } from '@hua/connections/types'
 import { Button, Field, TextInput } from '@hua/ui-kit/client'
 import { draftFormat, type ConnectionDraft } from './connection-dialog-domain.ts'
@@ -9,6 +9,7 @@ import styles from './settings-models.module.css'
 
 interface Props {
   draft: ConnectionDraft
+  manual: RefObject<Map<string, boolean>>
   offer: VendorOfferView | undefined
   connection: ConnectionSettingsView | undefined
   error: ModelsSettingsLocaleKey | undefined
@@ -28,15 +29,13 @@ function feedback(result: ChatProbeResult, t: Props['t'], model?: string): strin
 }
 
 /** Render catalog choices alongside fetched and manually added models. */
-export function ChatModels({ draft, offer, connection, error, change, probeChat, t }: Props) {
+export function ChatModels({ draft, manual, offer, connection, error, change, probeChat, t }: Props) {
   const { addition, models, includeCatalog, chatModelNames } = draft
   const [query, setQuery] = useState('')
   const [fetched, setFetched] = useState<readonly string[]>([])
   const [busy, setBusy] = useState<string>()
   const [notice, setNotice] = useState<string>()
   const [invalid, setInvalid] = useState<ModelsSettingsLocaleKey>()
-  // Keep explicit choices separate from defaults so a second list can replace the first.
-  const manual = useRef(new Map<string, boolean>(models.map(id => [id, true])))
   const active = useRef(false)
   const revision = useRef(0)
   const format = draftFormat(offer, draft)
@@ -81,7 +80,7 @@ export function ChatModels({ draft, offer, connection, error, change, probeChat,
     })
     setQuery('')
     setInvalid(undefined)
-  }, [addition, catalog, change, chatModelNames, draft.visionModels, models])
+  }, [addition, catalog, change, chatModelNames, draft.visionModels, manual, models])
 
   const runProbe = useCallback(async (model?: string) => {
     if (active.current) return
@@ -118,7 +117,7 @@ export function ChatModels({ draft, offer, connection, error, change, probeChat,
       setQuery('')
     }
     setNotice([model, feedback(result, t, model)].filter(Boolean).join(' · '))
-  }, [address, change, connection, draft.channel, draft.secret, format, probeChat, t])
+  }, [address, change, connection, draft.channel, draft.secret, format, manual, probeChat, t])
 
   const probe = useCallback((event: MouseEvent<HTMLButtonElement>) => {
     void runProbe(event.currentTarget.dataset.model)

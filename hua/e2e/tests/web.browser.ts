@@ -742,6 +742,8 @@ test('自定义对话模型与厂商清单共存，获取列表、单次测试�
       await captureThemes(page, 'failure')
       await listed.uncheck()
       await catalogModel.check()
+      await button('上一步').click()
+      await button('继续').click()
       await button('获取可用模型').click()
       await expect(dialog.getByText(/已获取 2 个模型/u)).toBeVisible()
       await expect(listed).not.toBeChecked()
