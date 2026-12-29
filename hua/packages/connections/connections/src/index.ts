@@ -44,7 +44,7 @@ import {
 } from './llm-pricing.ts'
 import { GenerationVendors, type GenerationVendor } from './generation-vendors.ts'
 import { allowedByokUrl } from './byok.ts'
-export { byokTransport } from './byok.ts'
+export { byokTransport, savedKey } from './byok.ts'
 export type { GenerationVendor, GenerationProbe } from './generation-vendors.ts'
 import { testConnection, type ConnectionTestResult } from './probe.ts'
 import {

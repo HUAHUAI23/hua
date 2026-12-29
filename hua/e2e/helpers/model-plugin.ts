@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { expect, type Page } from 'playwright/test'
 import { RIVER_KEY, type startRiverVendor } from '../fixtures/river-vendor.ts'
 import { createScriptedLlmServer, type ScriptedLlmReply, type ScriptedMessageBlock } from '../fixtures/three-shot-llm.ts'
-import { approveSpend } from './approval.ts'
+import { approveSpend, waitForApprovalPrompt } from './approval.ts'
 import { captureThemes, sendMessage } from './creation.ts'
 import { closeConnectionResult, connectionCard, openModelsSettings } from './product-ui.ts'
 
@@ -91,78 +91,110 @@ export function modelPluginAssistant(vendor: Vendor) {
   }
 }
 
-interface ModelPluginRun {
-  readonly page: Page
-  readonly vendor: Vendor
-  readonly received: readonly string[]
-  readonly openCanvas: () => Promise<void>
-  /** 重启 Host 并重新打开刚才的画布。 */
-  readonly restart: () => Promise<Page>
+/** 两个阶段共用的画布与对话操作。 */
+function controls(page: Page) {
+  const node = (kind: 'image' | 'video') => page.locator(`.react-flow__node-${kind}_generation`)
+  const composer = page.getByTestId('generation-composer')
+  return {
+    node, composer,
+    /** 未播放的成片显示封面。 */
+    async expectVideo() {
+      const poster = node('video').getByRole('img', { name: '生成视频' })
+      await expect(poster).toBeVisible()
+      await expect.poll(() => poster.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+    },
+    /** 发送一条消息，同意一次操作，等到脚本中的回答。`shot` 保存等待同意时的窗口。 */
+    async say(text: string, reply: string, shot?: string) {
+      // 选中的节点会作为引用插入消息，先取消选择。
+      await page.locator('.react-flow__pane').click({ position: { x: 24, y: 24 } })
+      await sendMessage(page.locator('main[data-mode] aside [data-composer-input][contenteditable=true]'), text)
+      await waitForApprovalPrompt(page)
+      if (shot) await captureThemes(page, shot)
+      await approveSpend(page)
+      await expect(page.getByText(reply).last()).toBeVisible()
+    },
+  }
 }
 
-/** @param run - 已切换为中文、尚未打开画布的应用。 */
-export async function runModelPlugin({ page, vendor, received, openCanvas, restart }: ModelPluginRun) {
-  let current = page
-  const say = async (text: string, reply: string, approvals = 1) => {
-    await current.locator('.react-flow__pane').click({ position: { x: 24, y: 24 } })
-    await sendMessage(current.locator('main[data-mode] aside [data-composer-input][contenteditable=true]'), text)
-    for (let i = 0; i < approvals; i++) await approveSpend(current)
-    await expect(current.getByText(reply).last()).toBeVisible()
-  }
-  const node = (kind: 'image' | 'video') => current.locator(`.react-flow__node-${kind}_generation`)
-  const composer = () => current.getByTestId('generation-composer')
-  const checkModel = async (available: boolean) => {
-    await node('image').click()
-    await expect(composer().getByTestId('inspector-model-unavailable')).toHaveCount(available ? 0 : 1)
-    await expect(node('image').locator('img')).toBeVisible()
-    await expect(node('video').locator('video')).toBeVisible()
-  }
+/**
+ * 从接口文档到两种用途都已提交。返回时厂商已受理视频，尚未完成。
+ * @param page - 已切换为中文、打开空白画布的窗口。
+ * @param vendor - 用例启动的模拟厂商。
+ */
+export async function connectAndGenerate(page: Page, vendor: Vendor) {
+  const { node, composer, say } = controls(page)
+  await say(apiDocument(vendor.baseUrl), '密钥不要发到对话里', 'ext-5-install')
+  await captureThemes(page, 'ext-5-installed')
 
-  await openCanvas()
-  await say(apiDocument(vendor.baseUrl), '密钥不要发到对话里')
-  await captureThemes(current, 'ext-5-installed')
-
-  const settings = await openModelsSettings(current)
-  for (const use of [/^图片/, /^视频/]) {
+  const settings = await openModelsSettings(page)
+  for (const use of ['图片', '视频']) {
     await settings.getByRole('button', { name: '新增连接' }).first().click()
-    const dialog = current.getByRole('dialog', { name: '新增连接' })
-    await dialog.getByRole('radio', { name: use }).click()
+    const dialog = page.getByRole('dialog', { name: '新增连接' })
+    await dialog.getByRole('radio', { name: new RegExp(`^${use}`, 'u') }).click()
     await dialog.getByRole('button', { name: '继续' }).click()
     await dialog.getByRole('radio', { name: /^River/ }).click()
-    if (String(use).includes('图片')) await captureThemes(current, 'ext-5-vendor')
+    if (use === '图片') await captureThemes(page, 'ext-5-vendor')
     await dialog.getByRole('button', { name: '继续' }).click()
     await dialog.getByLabel('API 密钥', { exact: true }).fill(RIVER_KEY)
     await dialog.getByRole('button', { name: '保存连接' }).click()
     await expect(dialog.getByTestId('connection-test-result')).toContainText('可用，地址和密钥都已通过检查')
-    if (String(use).includes('图片')) await captureThemes(current, 'ext-5-tested')
+    if (use === '图片') await captureThemes(page, 'ext-5-tested')
     await closeConnectionResult(dialog)
   }
-  await expect(connectionCard(current, /^River/)).toHaveCount(2)
+  await expect(connectionCard(page, /^River/)).toHaveCount(2)
+  // 测试连接不提交生成。
   expect(vendor.submissions).toHaveLength(0)
-  await current.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
   await expect(settings).toHaveCount(0)
 
-  await say(ASK.image, '试生成已提交')
+  await say(ASK.image, '试生成已提交', 'ext-5-spend')
   await expect(node('image').locator('img')).toBeVisible()
-  await captureThemes(current, 'ext-5-image')
+  await page.getByRole('button', { name: '适应视图' }).click()
+  const preview = page.locator('[data-card-kind="image"] img').last()
+  await expect.poll(() => preview.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+  await captureThemes(page, 'ext-5-image')
 
-  await current.getByRole('button', { name: '新建节点' }).click()
-  await current.getByRole('menuitem', { name: '生成视频' }).click()
+  // 新节点出现在视口中央，先把图片移开。
+  const box = (await node('image').boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 2 - 420, box.y + box.height / 2, { steps: 10 })
+  await page.mouse.up()
+  await page.getByRole('button', { name: '新建节点' }).click()
+  await page.getByRole('menuitem', { name: '生成视频' }).click()
   await node('video').click()
-  await composer().getByRole('button', { name: '模型', exact: true }).click()
-  await composer().locator('[data-model-key="video/river/motion"]').click()
-  await composer().getByRole('textbox', { name: '提示词' }).fill('镜头缓缓推向雪山，云雾散开')
-  await composer().getByTestId('node-run-button').click()
+  await composer.getByRole('button', { name: '模型', exact: true }).click()
+  await composer.locator('[data-model-key="video/river/motion"]').click()
+  await composer.getByRole('textbox', { name: '提示词' }).fill('镜头缓缓推向雪山，云雾散开')
+  // 画布在保存连接前已打开，可能还显示旧的连接状态。
+  const recheck = composer.getByTestId('inspector-recheck-connection')
+  await recheck.or(composer.locator('[data-testid="node-run-button"]:enabled')).first().waitFor()
+  if (await recheck.isVisible()) await recheck.click()
+  await composer.getByTestId('node-run-button').click()
   await expect.poll(() => vendor.polled.length).toBeGreaterThan(0)
   await expect(node('video').getByTestId('node-run-bar')).toContainText('生成中')
+}
 
-  // 厂商已受理、尚未完成时重启。之后用原任务号取回，不再次提交。
-  current = await restart()
+/**
+ * 重启后用原任务号取回视频，再停用、启用和卸载。
+ * @param page - 重启后重新打开同一画布的窗口。
+ * @param vendor - 受理过视频的模拟厂商。
+ * @param received - 助手收到过的全部内容，用来确认没有密钥。
+ */
+export async function resumeAndRemove(page: Page, vendor: Vendor, received: readonly string[]) {
+  const { node, composer, say, expectVideo } = controls(page)
+  const checkModel = async (available: boolean) => {
+    await node('image').click()
+    await expect(composer).toBeVisible()
+    await expect(composer.getByTestId('inspector-model-unavailable')).toHaveCount(available ? 0 : 1)
+    await expect(node('image').locator('img')).toBeVisible()
+    await expectVideo()
+  }
   await expect(node('video').getByTestId('node-run-bar')).toContainText('生成中')
   vendor.finishVideo()
-  await expect(node('video').locator('video')).toBeVisible()
-  await current.getByRole('button', { name: '适应视图' }).click()
-  await captureThemes(current, 'ext-5-video')
+  await expectVideo()
+  await page.getByRole('button', { name: '适应视图' }).click()
+  await captureThemes(page, 'ext-5-video')
   expect(vendor.submissions.map(({ path, body }) => [path, body.model, body.ratio]))
     .toEqual([['/v1/images', 'still', '16:9'], ['/v1/videos', 'motion', '16:9']])
   expect(vendor.submissions.every(({ token }) => token)).toBe(true)
@@ -174,9 +206,9 @@ export async function runModelPlugin({ page, vendor, received, openCanvas, resta
   await checkModel(true)
   await say(ASK.remove, '已卸载。')
   await checkModel(false)
-  await captureThemes(current, 'ext-5-removed')
-  await openModelsSettings(current)
-  const cards = connectionCard(current, /^River/)
+  await captureThemes(page, 'ext-5-removed')
+  await openModelsSettings(page)
+  const cards = connectionCard(page, /^River/)
   await expect(cards).toHaveCount(2)
   await expect(cards.first()).toContainText('••••test')
   await expect(cards.first()).toContainText('模型不可用')
