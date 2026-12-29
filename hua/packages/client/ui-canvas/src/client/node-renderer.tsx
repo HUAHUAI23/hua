@@ -79,6 +79,9 @@ export interface CanvasNodeContextValue extends RunPricing {
   onLocateNode?: ((id: NodeId) => void) | undefined
   documents?: CanvasDocumentBridge | undefined
   canvasId?: CanvasId | undefined
+  disabled?: boolean | undefined
+  onChangeNode?: ((id: NodeId, nextData: CanvasNode['data']) => void) | undefined
+  onChooseUpload?: ((id: NodeId) => void) | undefined
 }
 
 const CanvasNodeContext = createContext<CanvasNodeContextValue | null>(null)
@@ -105,17 +108,63 @@ function collectMediaSlotSourceIds(node: CanvasNode | undefined): readonly strin
 }
 
 /** Built-in memoized card for text canvas nodes. */
-export const TextNodeCard = memo(function TextNodeCard({ node, selected, t, hasAttributionBadge }: CanvasNodeUiProps) {
+export const TextNodeCard = memo(function TextNodeCard({
+  id,
+  node,
+  selected,
+  t,
+  disabled,
+  hasAttributionBadge,
+  onChangeNode,
+}: CanvasNodeUiProps) {
+  const [draft, setDraft] = useState<{ before: string; value: string; conflict: boolean }>()
   if (node.data.nodeType !== 'text') return null
+  const data = node.data
+  if (draft && !draft.conflict && draft.before !== data.text) {
+    // The pending edit store echoes our own text before the host acknowledges the write.
+    setDraft({ ...draft, before: data.text, conflict: data.text !== draft.value })
+  }
   const isAgent = node.createdBy === 'agent'
   return (
     <article className={`${css.card} ${css.textCard}`} data-node-type="text" data-selected={selected ? 'true' : 'false'} data-agent={isAgent ? 'true' : 'false'}>
       <header>
-        <strong title={node.data.title}>{node.data.title}</strong>
+        <strong title={data.title}>{data.title}</strong>
         <span>{t('addText')}</span>
         {isAgent && !hasAttributionBadge && <span className={css.staticAgentBadge}>{t('agentBadge')}</span>}
       </header>
-      <p className="nowheel">{node.data.text || t('addTextHint')}</p>
+      {onChangeNode ? (
+        <textarea
+          aria-label={data.title}
+          className="nodrag nopan nowheel"
+          disabled={disabled}
+          placeholder={t('addTextHint')}
+          rows={4}
+          value={draft?.value ?? data.text}
+          onFocus={() => { setDraft(current => current ?? { before: data.text, value: data.text, conflict: false }) }}
+          onBlur={() => { setDraft(current => current?.conflict ? current : undefined) }}
+          onChange={event => {
+            const value = event.target.value
+            if (draft?.conflict) {
+              setDraft({ ...draft, value })
+              return
+            }
+            setDraft({ before: data.text, value, conflict: false })
+            onChangeNode(id, { ...data, text: value })
+          }}
+        />
+      ) : (
+        <p className="nowheel">{data.text || t('addTextHint')}</p>
+      )}
+      {draft?.conflict && onChangeNode && (
+        <div className={`${css.textConflict} nodrag nopan nowheel`} role="status">
+          <span>{t('newerParam')} <q title={data.text}>{data.text}</q></span>
+          <button type="button" disabled={disabled} onClick={() => {
+            setDraft(undefined)
+            onChangeNode(id, { ...data, text: draft.value })
+          }}>{t('keepPrompt')}</button>
+          <button type="button" onClick={() => { setDraft(undefined) }}>{t('viewPrompt')}</button>
+        </div>
+      )}
     </article>
   )
 })
@@ -128,32 +177,70 @@ export const textNodeDefinition: NodeUiDefinition = {
   handles: resolveNodeHandles,
 }
 
-function UploadCard({ node, selected, urlFor, onOpenMedia, t }: CanvasNodeUiProps) {
+/**
+ * Built-in card for local_upload canvas nodes.
+ * @param props - Canvas node UI props.
+ * @returns Rendered upload card or null for other node types.
+ */
+export function UploadCard({ id, node, selected, disabled, urlFor, onChooseUpload, onOpenMedia, t }: CanvasNodeUiProps) {
   const [failed, setFailed] = useState<MediaObjectId>()
   if (node.data.nodeType !== 'local_upload') return null
   const { media, title } = node.data
 
   const info = media?.width && media.height ? `${media.width} × ${media.height}` : formatVideoDuration({}, media?.durationMs)
+  const openViewer = (event: React.MouseEvent) => {
+    if (!media || media.kind === 'audio' || !onOpenMedia) return
+    event.stopPropagation()
+    onOpenMedia({
+      items: [{ mediaId: media.mediaObjectId, kind: media.kind === 'video' ? 'video' : 'image', title }],
+      index: 0,
+      source: 'canvas',
+    })
+  }
   return <article className={`${css.card} ${css.mediaCard}`} data-node-type="local_upload" data-selected={selected}>
-    {!media ? <div className={css.uploadEmpty}>
-      <IconUploadOutlineRegular size={24} aria-hidden="true" />
-      <strong>{t('addLocalUpload')}</strong>
-      <span>{t('addLocalUploadHint')}</span>
-    </div> : <>
-      <div className={css.uploadPreview} data-media-kind={media.kind}>
+    {!media ? (onChooseUpload && !disabled ? (
+      <button
+        type="button"
+        className={`nodrag nopan ${css.uploadEmpty}`}
+        onPointerDown={event => { event.stopPropagation() }}
+        onClick={event => {
+          event.stopPropagation()
+          onChooseUpload(id)
+        }}
+      >
+        <IconUploadOutlineRegular size={24} aria-hidden="true" />
+        <strong>{t('addLocalUpload')}</strong>
+        <span>{t('addLocalUploadHint')}</span>
+      </button>
+    ) : (
+      <div className={css.uploadEmpty}>
+        <IconUploadOutlineRegular size={24} aria-hidden="true" />
+        <strong>{t('addLocalUpload')}</strong>
+        <span>{t('addLocalUploadHint')}</span>
+      </div>
+    )) : <>
+      <div className={css.uploadPreview} data-media-kind={media.kind} onDoubleClick={openViewer}>
         {failed === media.mediaObjectId ? <span role="status">{t('previewFailed')}</span>
           : media.kind === 'audio'
             ? <audio className="nodrag nopan nowheel" aria-label={title} controls preload="metadata" src={urlFor(media.mediaObjectId)}
                 onError={() => { setFailed(media.mediaObjectId) }} />
-            : <button type="button" aria-label={title} className={css.thumbButton} onClick={event => {
-                event.stopPropagation()
-                onOpenMedia?.({ items: [{ mediaId: media.mediaObjectId, kind: media.kind === 'video' ? 'video' : 'image', title }], index: 0, source: 'canvas' })
-              }}>
-                {media.kind === 'video' ? <>
-                  <video muted playsInline preload="metadata" src={urlFor(media.mediaObjectId)} onError={() => { setFailed(media.mediaObjectId) }} />
-                  <span className={css.play}><IconPlayOutlineRegular size={18} aria-hidden="true" /></span>
-                </> : <img src={urlFor(media.mediaObjectId, 'thumb')} alt={title} draggable={false} onError={() => { setFailed(media.mediaObjectId) }} />}
-              </button>}
+            : media.kind === 'video'
+              ? <>
+                <video muted playsInline preload="metadata" src={urlFor(media.mediaObjectId)} onError={() => { setFailed(media.mediaObjectId) }} />
+                {onOpenMedia && (
+                  <button
+                    type="button"
+                    aria-haspopup="dialog"
+                    aria-label={title}
+                    className={`nodrag nopan ${css.play} ${css.playButton}`}
+                    onPointerDown={event => { event.stopPropagation() }}
+                    onClick={openViewer}
+                  >
+                    <IconPlayOutlineRegular size={18} aria-hidden="true" />
+                  </button>
+                )}
+              </>
+              : <img src={urlFor(media.mediaObjectId, 'thumb')} alt={title} draggable={false} onError={() => { setFailed(media.mediaObjectId) }} />}
       </div>
       <footer className={css.uploadCaption}>
         <span title={title}>{title}</span>
@@ -170,7 +257,12 @@ const uploadNodeDefinition: NodeUiDefinition = {
   render: UploadCard,
 }
 
-function ImageCard({ node, selected, t, urlFor, models = [], nodes, edges }: CanvasNodeUiProps) {
+/**
+ * Built-in card for image_generation canvas nodes.
+ * @param props - Canvas node UI props.
+ * @returns Rendered image generation card or null for other node types.
+ */
+export function ImageCard({ node, selected, t, urlFor, onOpenMedia, models = [], nodes, edges }: CanvasNodeUiProps) {
   const [failed, setFailed] = useState<MediaObjectId>()
   const data = node.data
   if (data.nodeType !== 'image_generation') return null
@@ -178,11 +270,16 @@ function ImageCard({ node, selected, t, urlFor, models = [], nodes, edges }: Can
   const readiness = generationReadiness(node, models, null, nodes, edges)
   const issue = readiness?.modelUnavailable && !mediaId ? 'modelUnavailable' : readiness?.mediaIssue
   return <article className={`${css.card} ${css.mediaCard}`} data-node-type={data.nodeType} data-selected={selected} aria-label={data.title}>
-    {/* The picture is not a button: clicking it selects the node, and the node toolbar opens the viewer. */}
+    {/* Single click reaches the node to select it; double click or the toolbar opens the viewer. */}
     {!mediaId || failed === mediaId
       ? <div className={css.videoPlaceholder}>{t(mediaId ? 'previewFailed' : 'imageEmpty')}</div>
       : <img className={css.videoPoster} src={urlFor(mediaId)} alt={data.title}
-          draggable={false} onError={() => { setFailed(mediaId) }} />}
+          draggable={false} onError={() => { setFailed(mediaId) }}
+          onDoubleClick={event => {
+            if (!onOpenMedia) return
+            event.stopPropagation()
+            onOpenMedia({ items: [{ mediaId, kind: 'image', title: data.title }], index: 0, source: 'canvas' })
+          }} />}
     {issue && <div className={css.videoError} role="alert" data-testid="image-card-media-issue">{t(issue)}</div>}
   </article>
 }
@@ -527,6 +624,9 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
         onRefreshModels={ctx.onRefreshModels}
         validateParams={ctx.validateParams}
         hasAttributionBadge={Boolean(attribution)}
+        disabled={ctx.disabled}
+        onChangeNode={ctx.onChangeNode}
+        onChooseUpload={ctx.onChooseUpload}
         {...(ctx.onOpenMedia ? { onOpenMedia: ctx.onOpenMedia } : {})}
         flows={ctx.flows}
         documents={ctx.documents}

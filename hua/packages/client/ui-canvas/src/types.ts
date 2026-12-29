@@ -181,9 +181,10 @@ export interface CanvasRunTarget {
 export interface UpdateCanvasNodeRequest {
   readonly canvasId: CanvasId
   readonly nodeId: NodeId
-  readonly nodeType: 'video_generation' | 'image_generation'
+  readonly nodeType: 'video_generation' | 'image_generation' | 'text'
   readonly title?: string
   readonly prompt?: string
+  readonly text?: string
   readonly model?: ModelKey | null
   readonly params?: Readonly<Record<string, ModelParamJsonValue>>
   readonly mediaSlots?: NodeMediaSlots
