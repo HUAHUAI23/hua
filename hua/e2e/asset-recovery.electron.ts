@@ -38,7 +38,7 @@ test('在空工作区新建资产，写入失败后保留表单，恢复丢失�
     await resizeWindow(1440, 900)
     await openCanvas()
     await button('角色与场景').click()
-    await board.getByRole('button', { name: '新建', exact: true }).click()
+    await board.getByRole('button', { name: '手动新建', exact: true }).click()
     const name = page.getByPlaceholder(/输入清晰/u)
     await name.fill('山茶花')
     const db = new DatabaseSync(join(home, 'hua.db'))

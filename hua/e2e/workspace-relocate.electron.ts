@@ -36,7 +36,7 @@ test('移动工作区后恢复原画布、任务历史、角色和作品', async
     await page.getByTestId('node-run-button').click()
     await expect(page.locator('.react-flow__node-image_generation img').first()).toBeVisible()
     await app.openAssetsBoard()
-    await page.getByTestId('hua-assets-board').getByRole('button', { name: '新建', exact: true }).click()
+    await page.getByTestId('hua-assets-board').getByRole('button', { name: '手动新建', exact: true }).click()
     await page.getByPlaceholder(/输入清晰/u).fill('林岚')
     await page.getByPlaceholder(/补充外貌/u).fill('守塔人，身穿深蓝色雨衣')
     await button('创建资产').click()

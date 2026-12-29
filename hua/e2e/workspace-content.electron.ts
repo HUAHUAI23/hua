@@ -49,7 +49,7 @@ test('工作区隔离，同域画布共用角色，旧资产重启后归属稳�
       await app.openCanvas()
       await app.openAssetsBoard()
       await expect(app.page.getByTestId('hua-assets-empty')).toBeVisible()
-      await app.page.getByTestId('hua-assets-board').getByRole('button', { name: /^(New|新建)$/u }).click()
+      await app.page.getByTestId('hua-assets-board').getByRole('button', { name: /^(Create manually|手动新建)$/u }).click()
       await app.page.getByPlaceholder(/Enter a clear name|输入清晰/u).fill('林岚')
       await app.page.getByPlaceholder(/Describe appearance|补充外貌/u).fill(description)
       await button(/^(Create asset|创建资产)$/u).click()

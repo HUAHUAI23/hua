@@ -47,6 +47,7 @@ export interface AssetDetailPanelProps {
   readonly asset: AssetView
   /** Active canvas ID used when locating or creating an image-generation node, if available. */
   readonly activeCanvasId: CanvasId | null
+  readonly embedded?: boolean
   readonly label?: string
   /** Reserved ref keys in the active scope for accurate `@var_*` previews. */
   readonly takenRefKeys: ReadonlySet<string>
@@ -199,6 +200,7 @@ function buildViewerItems(
 export function AssetDetailPanel({
   asset,
   activeCanvasId,
+  embedded,
   label,
   takenRefKeys,
   actions,
@@ -650,7 +652,7 @@ export function AssetDetailPanel({
             >
               {t('edit')}
             </button>
-            <CloseButton label={t('closeDetail')} onClick={onClose} />
+            {!embedded && <CloseButton label={t('closeDetail')} onClick={onClose} />}
           </div>
         </div>
 

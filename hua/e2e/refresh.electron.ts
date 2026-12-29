@@ -192,7 +192,7 @@ test('独立画布可新建资产、作品和文档，弹窗可用 Escape 返回
     await button('角色与场景').click()
     await expect(page.getByTestId('hua-assets-empty')).toBeVisible()
     await shot('library')
-    await page.getByTestId('hua-assets-board').getByRole('button', { name: '新建', exact: true }).click()
+    await page.getByTestId('hua-assets-board').getByRole('button', { name: '手动新建', exact: true }).click()
     await dismiss('hua-assets-form-dialog', 'new-asset')
     await panels.getByRole('button', { name: '文字创作', exact: true }).click()
     await page.getByTestId('playbooks-new-script-button').click()

@@ -1062,6 +1062,7 @@ describe('@hua/ui-assets Cordis plugin registration', () => {
     const mountRemote = vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
     runtime.remote.provideNamespaces({
       storyAssets: storyAssetsRemoteService,
+      documents: {}, playbooks: {},
       canvas: canvasRemoteService,
       canvasLayout: {},
       assetActions: { listMedia: async () => ({ ok: true, value: { items: [] } }) },
@@ -1131,4 +1132,26 @@ it('pins the drawer to the requested project canvas, including when the canvas d
   await act(async () => { queryClient.setQueryData(storyAssetsKeys.scopes(), [other]) })
   expect(await view.findByText(en.targetScopeMissing)).toBeTruthy()
   expect(actions.listAssets).not.toHaveBeenCalledWith({ kind: 'canvas', id: other.id })
+})
+
+it.each([true, false])('prioritizes extraction only with a script (%s) and creates in the empty category', async hasScript => {
+  const canvas = { id: newCanvasId(), title: 'Episode', projectId: newProjectId(), createdAt: 1, updatedAt: 1 }
+  const { actions, store } = createFakeActions([canvas])
+  const queryClient = createStoryAssetsQueryClient()
+  onTestFinished(() => { queryClient.clear() })
+  const check = vi.fn(async () => hasScript)
+  const view = render(<StoryAssetsBoard actions={{ ...actions, hasScript: check, getAsset: async id => store.get(id) }}
+    canvasId={canvas.id} drawer={{ close: vi.fn(), insert: vi.fn() }} queryClient={queryClient} t={createTranslator('zh')} />)
+  const guide = within(await view.findByTestId('hua-assets-empty'))
+  await waitFor(() => { expect(guide.getAllByRole('button')[0]?.textContent).toBe(hasScript ? zh.extract : zh.manualCreate) })
+  expect(check).toHaveBeenCalledWith(canvas)
+  expect(view.queryByRole('searchbox')).toBeNull()
+  expect(view.queryByRole('tablist')).toBeNull()
+  const scope = { kind: 'project', id: canvas.projectId } as const
+  store.upsert(scope, { type: 'scene', name: '渡口' }, AGENT_ORIGIN)
+  await act(async () => { await queryClient.invalidateQueries({ queryKey: storyAssetsKeys.scopeLists(scope) }) })
+  fireEvent.click(await view.findByRole('tab', { name: zh.typeProp }))
+  expect(await view.findByText('还没有道具')).toBeTruthy()
+  fireEvent.click(view.getByText(zh.manualCreate))
+  expect(within(await view.findByRole('dialog')).getByText(zh.typeProp)).toBeTruthy()
 })
