@@ -114,54 +114,69 @@
 
 .scrim {
   position: absolute;
-  background: var(--dsw-alias-bg-mask-photo);
+  background: var(--dsw-alias-bg-mask-3);
   pointer-events: none;
 }
 
 .cropFrame {
+  --crop-ink: var(--dsw-alias-label-on-color);
+  --crop-stroke: 0 0 0 1px var(--dsw-alias-bg-presentation-stage);
   position: absolute;
   box-sizing: border-box;
-  border: 1.5px solid var(--dsw-alias-bg-base);
-  box-shadow: 0 0 0 0.5px var(--dsw-alias-border-l1);
+  border: 1.5px solid var(--crop-ink);
+  box-shadow: var(--crop-stroke);
   cursor: move;
   outline: none;
 }
 
 .cropFrame:focus-visible {
-  border-color: var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
 }
 
 .gridRow,
 .gridCol {
   position: absolute;
+  inset: 0;
   pointer-events: none;
 }
 
-.gridRow {
-  inset-inline: 0;
-  top: 33.333%;
-  height: 33.333%;
-  border-top: 0.5px solid var(--dsw-alias-border-l3);
-  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+.gridRow::before,
+.gridRow::after,
+.gridCol::before,
+.gridCol::after {
+  content: '';
+  position: absolute;
+  background: var(--crop-ink);
+  box-shadow: var(--crop-stroke);
 }
 
-.gridCol {
-  inset-block: 0;
-  left: 33.333%;
-  width: 33.333%;
-  border-inline-start: 0.5px solid var(--dsw-alias-border-l3);
-  border-inline-end: 0.5px solid var(--dsw-alias-border-l3);
+.gridRow::before,
+.gridRow::after {
+  inset-inline: 0;
+  height: 1px;
 }
+
+.gridCol::before,
+.gridCol::after {
+  inset-block: 0;
+  width: 1px;
+}
+
+.gridRow::before { top: 33.333%; }
+.gridRow::after { bottom: 33.333%; }
+.gridCol::before { left: 33.333%; }
+.gridCol::after { right: 33.333%; }
 
 .handle {
   position: absolute;
   width: 12px;
   height: 12px;
   padding: 0;
-  border: 1.5px solid var(--dsw-alias-label-primary);
+  box-shadow: var(--crop-stroke);
   border-radius: 999px;
   corner-shape: round;
-  background: var(--dsw-alias-bg-base);
+  background: var(--crop-ink);
 }
 
 .handleNw { top: -6px; left: -6px; cursor: nwse-resize; }

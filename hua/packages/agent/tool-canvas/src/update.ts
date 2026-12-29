@@ -130,7 +130,7 @@ export function createCanvasUpdateNodeTool(
 ): HuaToolDefinition {
   return defineHuaTool({
     name: 'canvas_update_node',
-    description: '修改当前画布一个已有节点的可编辑内容（标题、正文、提示词、模型、参数、输入素材槽位、媒体或文档引用），或按比例与主体位置裁切节点图片。无版本记录的上传图片会在右侧新建节点。位置尺寸用 canvas_move_nodes，选用版本用 canvas_select_output。返回更新字段或新媒体尺寸，不触发生成、不收费。',
+    description: '修改当前画布的单个节点（标题、正文、提示词、模型、参数、输入素材槽位、媒体或文档引用），或按比例与主体位置裁切图片（无版本记录的上传图片会在右侧新建节点）。位置尺寸用 canvas_move_nodes，选用版本用 canvas_select_output。返回更新字段或新媒体尺寸，不触发生成、不收费。',
     hua: canvasToolMetadata.canvas_update_node,
     parameters: {
       nodeId: { type: 'string', required: true, description: '目标节点 ID（从 canvas_read 或 canvas_add_nodes 获取）。' },

@@ -81,13 +81,15 @@ export async function useChinese(page: Page) {
 /**
  * @param page - 跟随系统主题的主窗口。
  * @param name - 当前操作和窗口尺寸。
+ * @param check - 每次主题生效后、截图前执行的界面检查。
  */
-export async function captureThemes(page: Page, name: string) {
+export async function captureThemes(page: Page, name: string, check?: () => Promise<void>) {
   await page.mouse.move(1, 1)
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme })
     await expect(page.locator('body')).toHaveCSS('background-color',
       colorScheme === 'dark' ? 'rgb(37, 36, 33)' : 'rgb(250, 249, 246)')
+    await check?.()
     await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`${name}-${colorScheme}.png`) })
   }
   await page.emulateMedia({ colorScheme: 'light' })

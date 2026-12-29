@@ -69,7 +69,23 @@ export async function cropUpload(page: Page) {
   if (!moved) throw new Error('Missing moved crop selection')
   await box.press('Shift+ArrowRight')
   await expect.poll(async () => (await box.boundingBox())?.x).toBeGreaterThan(moved.x)
-  await captureThemes(page, 'crop')
+  await captureThemes(page, 'crop', async () => {
+    const styles = await box.evaluate(frame => {
+      const lines = Array.from(frame.querySelectorAll(':scope > div')).flatMap(grid =>
+        ['::before', '::after'].map(part => getComputedStyle(grid, part)))
+      const handles = Array.from(frame.querySelectorAll('[data-crop-handle]'), handle => getComputedStyle(handle))
+      const frameStyle = getComputedStyle(frame)
+      return {
+        mask: getComputedStyle(frame.previousElementSibling!).backgroundColor,
+        colors: [frameStyle.borderTopColor, ...[...lines, ...handles].map(style => style.backgroundColor)],
+        strokes: [frameStyle, ...lines, ...handles].map(style => style.boxShadow),
+      }
+    })
+    expect(styles.mask).toMatch(/^rgba\(0, 0, 0, 0\.(48|5)\)$/)
+    // 一道外框、四条三分线和八个拖动点。
+    expect(styles.colors).toEqual(Array(13).fill('rgb(255, 255, 255)'))
+    expect(styles.strokes).toEqual(Array(13).fill('rgb(0, 0, 0) 0px 0px 0px 1px'))
+  })
   await dialog.getByTestId('crop-confirm-button').click()
   await expect(dialog).toBeHidden()
   await expect(nodes).toHaveCount(2)
