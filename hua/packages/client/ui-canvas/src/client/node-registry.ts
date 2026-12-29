@@ -83,6 +83,7 @@ export interface CanvasNodeUiProps extends Pick<CanvasComposerProps, 'billing' |
   onChangeNode?: ((id: NodeId, nextData: CanvasNode['data']) => void) | undefined
   onChooseUpload?: ((id: NodeId) => void) | undefined
   onOpenMedia?: ((request: MediaViewerOpenRequest) => boolean) | undefined
+  onCropNode?: ((id: NodeId, mediaId: MediaObjectId, title: string) => void) | undefined
   flows?: CanvasFlowActions | undefined
   groupCollapsed?: boolean | undefined
   groupMembers?: readonly CanvasNode[] | undefined

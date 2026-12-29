@@ -222,6 +222,7 @@ export interface CanvasCropRect {
 export interface CanvasCropImageInput {
   readonly canvasId: CanvasId
   readonly nodeId: NodeId
+  readonly sourceMediaId?: MediaObjectId | undefined
   readonly rect?: CanvasCropRect | undefined
   readonly aspect?: CanvasCropAspect | undefined
   readonly position?: CanvasCropPosition | undefined

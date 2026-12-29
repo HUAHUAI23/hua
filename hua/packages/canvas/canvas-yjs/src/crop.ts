@@ -10,6 +10,7 @@ import {
 } from '@hua/canvas'
 import {
   CanvasIdSchema,
+  MediaObjectIdSchema,
   NodeIdSchema,
   type CanvasNode,
   type LocalUploadMedia,
@@ -33,6 +34,7 @@ const cropRectSchema = z.strictObject({
 const cropRequestSchema = z.strictObject({
   canvasId: CanvasIdSchema,
   nodeId: NodeIdSchema,
+  sourceMediaId: MediaObjectIdSchema.optional(),
   rect: cropRectSchema.optional(),
   aspect: z.enum(CANVAS_CROP_ASPECTS).optional(),
   position: z.enum(CANVAS_CROP_POSITIONS).optional(),
@@ -49,8 +51,13 @@ function effectiveOutputMediaId(mediaView: NodeMediaView): MediaObjectId | undef
   return versions.at(-1)?.mediaIds[0]
 }
 
-function resolveNodeImageMediaId(node: CanvasNode): MediaObjectId {
+function resolveNodeImageMediaId(node: CanvasNode, requestedSource?: MediaObjectId): MediaObjectId {
   if (node.data.nodeType === 'image_generation') {
+    if (requestedSource !== undefined) {
+      const owned = node.data.mediaView.versions.some(version => version.mediaIds.includes(requestedSource))
+      if (!owned) throw invalidOperation('Requested source media does not belong to this image node')
+      return requestedSource
+    }
     const mediaId = effectiveOutputMediaId(node.data.mediaView)
     if (!mediaId) throw invalidOperation('Image generation node has no image output to crop')
     return mediaId
@@ -58,6 +65,12 @@ function resolveNodeImageMediaId(node: CanvasNode): MediaObjectId {
   if (node.data.nodeType === 'local_upload') {
     if (!node.data.media || node.data.media.kind !== 'image') {
       throw invalidOperation('Upload node does not contain an image to crop')
+    }
+    if (requestedSource !== undefined) {
+      const versions = node.data.uploadHistory?.versions ?? [node.data.media]
+      const owned = versions.some(item => item.kind === 'image' && item.mediaObjectId === requestedSource)
+      if (!owned) throw invalidOperation('Requested source media does not belong to this upload node')
+      return requestedSource
     }
     return node.data.media.mediaObjectId
   }
@@ -132,7 +145,7 @@ export async function cropCanvasNodeImage(
   if (!initialNode) {
     throw new CanvasError('Canvas node was not found', 'HUA_CANVAS_NODE_NOT_FOUND')
   }
-  const sourceMediaId = resolveNodeImageMediaId(initialNode)
+  const sourceMediaId = resolveNodeImageMediaId(initialNode, input.sourceMediaId)
 
   const edited = await mediaDerive.editImage({
     kind: 'crop',
