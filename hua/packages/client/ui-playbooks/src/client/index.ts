@@ -18,6 +18,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import { HandoffReference, handoffRule } from './handoffReference.tsx'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
@@ -385,6 +386,13 @@ function registerPlaybooks(ctx: Context): void {
     hero: false,
     onWorkspaceSelected: async () => {},
   })))
+
+  ctx.inject(['uiConversation', 'slots'], scope => {
+    scope.effect(() => scope.uiConversation.userText.register(handoffRule), 'hua-playbooks: final draft references')
+    scope.slots.inject('conversation.user.text.node', () => scope.slots.register({
+      name: 'conversation.user.text.node', key: 'playbookDraft', priority: 100,
+    }, HandoffReference))
+  })
 
   ctx.slots.inject('conversation.chat.presentation', function* () {
     for (const key of ['turn-trigger', 'context', 'assistant-step', 'turn-process', 'turn-tail']) {

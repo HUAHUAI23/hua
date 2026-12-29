@@ -1,4 +1,5 @@
 /** 把写作卡放进会话输入框上方，并向会话输入框写入文字。 */
+import type { QuoteSummary } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -14,7 +15,7 @@ export interface ConversationTarget {
   /** 仅在写作启动成功、输入未再变化时清空原稿。 */
   readonly takeDraft?: () => { text: string; clear: () => void }
   /** 追加到输入框，不覆盖已有内容。返回是否写入。 */
-  readonly append: (text: string) => boolean
+  readonly append: (text: string, summary?: QuoteSummary) => boolean
 }
 
 /** 会话插槽与工作区之间的连接。 */
@@ -89,8 +90,9 @@ export function ConversationDockHost({ dock, inputActions, useInput, session }: 
           },
         }
       },
-      append: text => {
+      append: (text, summary) => {
         const { input, inputActions } = latest.current
+        if (summary) return inputActions.insertQuote(text, summary)
         let written = true
         if (!input.draft.trim()) inputActions.setDraft(text)
         else written = inputActions.insertText(`\n${text}`, inputActions.captureInsertion())

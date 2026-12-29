@@ -512,7 +512,7 @@ test('从空白新建不分集的文案方法，写出初稿并改写定稿', as
     const handoff = page.getByTestId('handoff-dialog')
     await expect(handoff.getByRole('checkbox')).toHaveCount(0)
     await handoff.getByRole('button', { name: /Add to conversation|填入对话/ }).click()
-    await expect(page.getByTestId('playbooks-conversation-pane').getByRole('textbox')).toContainText('split_text_to_canvases')
+    await expect(page.getByTestId('playbooks-conversation-pane').getByRole('textbox')).toContainText('v1')
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
       const text = blocks.map(block => block.text ?? '').join('\n')
@@ -1261,7 +1261,8 @@ test('逐集写作改稿并采用，重启后交给助手制作分镜，在画�
     await page.getByRole('button', { name: /Let the assistant produce it|交给助手制作/ }).click()
     await page.getByRole('button', { name: '填入对话' }).click()
     const input = page.getByTestId('playbooks-conversation-pane').getByRole('textbox')
-    await expect(input).toContainText(handoff)
+    await expect(input).toContainText('第 1 集')
+    await expect(input).not.toContainText(/documentId|split_text_to_canvases|作品编号/u)
     await shot('handoff-narrow')
     await input.press('Enter')
     await expect(page.getByText('已放入目标画布。', { exact: true })).toBeVisible()

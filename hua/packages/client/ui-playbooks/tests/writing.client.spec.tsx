@@ -1650,7 +1650,8 @@ describe('交给助手制作', () => {
     fireEvent.click(primary())
     fireEvent.click(await screen.findByText(zh.handoffPrepare))
     await waitFor(() => { expect(append).toHaveBeenCalledTimes(1) })
-    expect(append).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`雾港密信[^]*split_text_to_canvases[^]*第 1 集.*v1[^]*${work.id}`)))
+    expect(append).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`雾港密信[^]*split_text_to_canvases[^]*第 1 集.*v1[^]*${work.id}`)),
+      expect.objectContaining({ title: '请制作《雾港密信》', body: '第 1 集（v1）' }))
     element.remove()
   })
 
