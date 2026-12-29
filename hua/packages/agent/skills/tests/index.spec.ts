@@ -3,7 +3,8 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
-import { expect, it, onTestFinished } from 'vitest'
+import type { GenerationVendor } from '@hua/connections'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as skills from '../src/index.ts'
 
 it('refuses a global mount and releases cached guides with the preset', async () => {
@@ -19,7 +20,7 @@ it('refuses a global mount and releases cached guides with the preset', async ()
   expect(await ctx.skills.list()).toEqual([])
   expect(await ctx.skills.get('director-board', { scope: {} })).toBeUndefined()
   const catalog = await ctx.skills.list({ scope })
-  expect(catalog.map(row => row.name)).toEqual(['director-board', 'director-brief', 'director-finish', 'director-look', 'hua-plugin'])
+  expect(catalog.map(row => row.name)).toEqual(['director-board', 'director-brief', 'director-finish', 'director-look', 'hua-plugin', 'model-plugin'])
   for (const summary of catalog) {
     expect(summary).not.toHaveProperty('content')
     expect(summary.invocation).toEqual({ modelInvocable: true, userInvocable: false })
@@ -218,20 +219,105 @@ it('distinguishes local composition from an explicit editor handoff', async () =
   expect(handoff).toContain('不读取或修改已有草稿')
 })
 
-it.each(['example', 'generation-vendor'])('gives the assistant every file for %s and its usage instructions', async folder => {
+it.each([
+  ['hua-plugin', 'example', 3, ['canvas_read', 'canvas_add_nodes', 'generate_image', 'plugin_manager', 'list_models', 'model-plugin']],
+  ['model-plugin', 'template', 1, ['plugin_manager', 'install_bundle', 'list_models', 'canvas_add_nodes', 'generate_video', 'check_task']],
+] as const)('gives the assistant every %s file and its usage instructions', async (name, folder, revision, terms) => {
   const get = await directorGuides()
-  const guide = await get('hua-plugin')
-  expect(guide?.metadata?.version).toBe('hua-plugin/v2')
-  expect(guide?.content).toContain('registerGenerationVendor')
-  const example = new URL(`../hua-plugin/${folder}/`, import.meta.url)
+  const guide = await get(name)
+  expect(guide?.metadata?.version).toBe(`${name}/v${revision}`)
+  const example = new URL(`../${name}/${folder}/`, import.meta.url)
   const files = await readdir(example, { recursive: true, withFileTypes: true })
   for (const file of files.filter(entry => entry.isFile())) {
     const source = await readFile(join(file.parentPath, file.name), 'utf8')
     expect(guide?.content).toContain(source.trim())
   }
-  for (const tool of ['canvas_read', 'canvas_add_nodes', 'generate_image', 'plugin_manager', 'list_models']) {
-    expect(guide?.content).toContain(`\`${tool}\``)
-  }
+  for (const term of terms) expect(guide?.content).toContain(`\`${term}\``)
+})
+
+it('explains spending and restart results for interface plugins', async () => {
+  const guide = await (await directorGuides())('hua-plugin')
   expect(guide?.content).toMatch(/「生成前问我」或「直接生成」/)
   expect(guide?.content).toContain('restart-required')
+})
+
+it('keeps the key out of the conversation and out of the plugin', async () => {
+  const guide = await (await directorGuides())('model-plugin')
+  expect(guide?.content).toContain('不要向用户要密钥')
+  expect(guide?.content).toContain('「设置 → 生成模型 → 新增连接」')
+})
+
+describe('model plugin template', () => {
+  const directory = new URL('../model-plugin/template/', import.meta.url)
+  const connection = 'http://127.0.0.1:9234/v1'
+
+  async function vendor() {
+    const template = await import(new URL('index.js', directory).href) as { apply: (ctx: object) => void }
+    const register = vi.fn<(vendor: GenerationVendor) => () => void>(() => () => {})
+    template.apply({ effect: (run: () => unknown) => run(), connections: { registerGenerationVendor: register } })
+    return register.mock.calls[0]![0]
+  }
+
+  /** 回放厂商响应，并记录请求地址。 */
+  function upstream(...responses: readonly Response[]) {
+    const urls: string[] = []
+    const pending = [...responses]
+    const transport = { request: async (input: RequestInfo | URL) => {
+      urls.push(new Request(input).url)
+      return pending.shift() ?? Response.error()
+    } }
+    const context = { baseUrl: connection, transport, submissionToken: 'token', providerTaskId: 'job' }
+    return { urls, transport, context }
+  }
+  const task = { config: { prompt: '清晨', ratio: '16:9' }, media: [] }
+
+  it('loads without any package outside Node', async () => {
+    const manifest = JSON.parse(await readFile(new URL('package.json', directory), 'utf8')) as Record<string, unknown>
+    for (const field of ['dependencies', 'peerDependencies', 'devDependencies', 'optionalDependencies']) {
+      expect(manifest).not.toHaveProperty(field)
+    }
+    const source = await readFile(new URL('index.js', directory), 'utf8')
+    const imports = [...source.matchAll(/\b(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g)].map(match => match[1])
+    expect(imports.filter(name => !name?.startsWith('node:'))).toEqual([])
+  })
+
+  it.each([
+    [Response.json({ data: [] }), 'ok'],
+    [Response.json({}), 'unverified'],
+    [new Response('', { status: 401 }), 'auth'],
+    [new Response('', { status: 503 }), 'unavailable'],
+  ])('reports connection test %# as %s', async (response, outcome) => {
+    const { probe } = await vendor()
+    const { transport, urls } = upstream(response)
+    const signal = new AbortController().signal
+    expect(await probe?.({ kind: 'image', format: 'river-v1', baseUrl: connection, transport, signal })).toMatchObject({ outcome })
+    expect(urls).toEqual([connection + '/models'])
+  })
+
+  it('leaves HTTPS results to Hua and reads a local result through the connection', async () => {
+    const start = (await vendor()).models[0]!.callers[0]!.start
+    const remote = upstream(Response.json({ url: 'https://cdn.example/still.png' }))
+    expect(await start(task as never, remote.context as never)).toMatchObject({ outputs: [{ url: 'https://cdn.example/still.png' }] })
+    expect(remote.urls).toEqual([connection + '/images'])
+    const local = upstream(
+      Response.json({ url: connection + '/files/still.png' }), new Response('png', { headers: { 'content-type': 'image/png' } }))
+    expect(await start(task as never, local.context as never)).toMatchObject({ outputs: [{ url: 'data:image/png;base64,cG5n' }] })
+    expect(local.urls).toEqual([connection + '/images', connection + '/files/still.png'])
+  })
+
+  it.each([
+    [{ id: 'job', status: 'running' }, { status: 'running', providerTaskId: 'job' }],
+    [{ id: 'job', status: 'failed' }, { status: 'failed', providerTaskId: 'job' }],
+    [{ id: 'job', status: 'succeeded', url: 'https://cdn.example/a.mp4', seconds: 4 }, { status: 'succeeded', usage: { durationSeconds: 4 } }],
+    [{ id: 'job', status: 'succeeded', url: 'https://cdn.example/a.mp4' }, undefined],
+    [{ id: 'job', status: 'expired' }, undefined],
+    [{ id: 'other', status: 'running' }, undefined],
+  ])('reads the video receipt %j', async (receipt, expected) => {
+    const poll = (await vendor()).models[1]!.callers[0]!.poll!
+    const { context, urls } = upstream(Response.json(receipt))
+    const result = poll(task as never, context as never)
+    if (expected) expect(await result).toMatchObject(expected)
+    else await expect(result).rejects.toThrow('River')
+    expect(urls).toEqual([connection + '/videos/job'])
+  })
 })

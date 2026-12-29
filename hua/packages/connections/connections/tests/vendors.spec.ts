@@ -115,7 +115,7 @@ const spec = {
 } satisfies connections.GenerationVendor['models'][number]['spec']
 const caller = { format, key, start: async () => ({ status: 'succeeded' as const }) }
 const vendor: connections.GenerationVendor = {
-  id: 'river', name: 'River', icon: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',
+  apiVersion: 1, id: 'river', name: 'River', icon: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',
   keyUrl: 'https://river.test/keys', offers: { image: offer }, models: [{ spec, callers: [caller] }],
 }
 const input = { ...official, vendor: vendor.id, format, baseUrl: offer.baseUrl }
@@ -224,6 +224,19 @@ it('reserves built-ins, rejects audio and invalid addresses, and rolls back the 
   expect(ctx.generation.models.has(key)).toBe(false)
   expect(() => ctx.generation.callers.resolve(format, key)).toThrow()
   register({})()
+})
+
+it.each([
+  [{ apiVersion: 2 }, '插件使用 2，当前 Hua 支持 1'],
+  [{ apiVersion: '1' }, '插件使用 "1"，当前 Hua 支持 1'],
+  [{ apiVersion: undefined }, '插件没有写明 apiVersion，当前 Hua 支持 1'],
+])('explains an incompatible interface version %j before reading other fields', async (version, reason) => {
+  const { ctx } = await host()
+  // 插件是 JavaScript，版本和其他字段都可能不符合当前类型。
+  const plugin: connections.GenerationVendor = Object.assign({ ...vendor }, version, { models: undefined })
+  expect(() => ctx.connections.registerGenerationVendor(plugin)).toThrow(reason)
+  expect(ctx.generation.models.has(key)).toBe(false)
+  ctx.connections.registerGenerationVendor(vendor)()
 })
 
 it('limits the free probe to the saved origin and strips upstream text', async () => {

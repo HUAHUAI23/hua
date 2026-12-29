@@ -77,7 +77,7 @@ it('第二镜手改只注入一次，预算拒绝保留计划，更新指南后�
   expect(replacement).not.toHaveBeenCalled()
 })
 
-it('热启动绑定 Hua 助手并发现四份指南', async () => {
+it('热启动绑定 Hua 助手并发现全部指南', async () => {
   const { ctx, open } = await host({ filmServices: true })
   const samples = []
   for (let i = 0; i <= 50; i++) {
@@ -85,7 +85,7 @@ it('热启动绑定 Hua 助手并发现四份指南', async () => {
     const agent = await open('binding-' + i)
     const catalog = await ctx.skills.list({ scope: agent })
     if (i) samples.push(performance.now() - before)
-    expect(catalog.map(s => s.name)).toEqual(['director-board', 'director-brief', 'director-finish', 'director-look'])
+    expect(catalog.map(s => s.name)).toEqual(['director-board', 'director-brief', 'director-finish', 'director-look', 'hua-plugin', 'model-plugin'])
   }
   const p95 = samples.sort((a, b) => a - b)[47]!
   console.log({ p95 })

@@ -92,7 +92,7 @@ describe('@hua/gen-tasks', () => {
     const { deps, store, service } = await fixture()
     service.dispose()
     const example = await import(new URL(
-      '../../../agent/skills/hua-plugin/generation-vendor/index.js', import.meta.url).href) as { apply: (ctx: Context) => void }
+      '../../../agent/skills/model-plugin/template/index.js', import.meta.url).href) as { apply: (ctx: Context) => void }
     const key = ModelKeySchema.parse('video/river/motion')
     const cdn = 'https://results.example/river.mp4'
     const calls: string[] = []

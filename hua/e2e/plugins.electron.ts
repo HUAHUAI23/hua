@@ -10,6 +10,7 @@ import { closeConnectionResult, connectionCard, openModelsSettings } from './hel
 import { stubSafeStorage } from './helpers/safe-storage.ts'
 
 const example = join(import.meta.dirname, '../packages/agent/skills/hua-plugin/example')
+const modelTemplate = join(import.meta.dirname, '../packages/agent/skills/model-plugin/template')
 const plugin = '@local/hua-quick-shot'
 const composer = '[data-composer-input][contenteditable=true]'
 
@@ -112,7 +113,12 @@ test('生成厂商插件可即时启停，未提供测试和报价仍可保存�
     const { page, home } = app
     const chat = driver(app, model)
     const source = join(home, 'generation-vendor')
-    await cp(join(example, '../generation-vendor'), source, { recursive: true })
+    await cp(modelTemplate, source, { recursive: true })
+    const entry = join(source, 'index.js')
+    const template = await readFile(entry, 'utf8')
+    const untested = template.replace('    probe,\n', '')
+    expect(untested).not.toBe(template)
+    await writeFile(entry, untested)
     expect(await chat.manage('install_bundle', { target: source })).toMatch(/application\W+applied/)
     const models = async () => {
       await chat.newSession()
@@ -212,20 +218,18 @@ test('停用生成厂商插件后保留成片、连接和密钥，暂停任务�
     const { page, home } = app
     const chat = driver(app, model)
     const source = join(home, 'generation-vendor')
-    await cp(join(example, '../generation-vendor'), source, { recursive: true })
+    await cp(modelTemplate, source, { recursive: true })
     // 回放环境不联网。图片立即返回，视频受理后一直生成，每次提交记一行。
     const entry = join(source, 'index.js')
     const submitted = join(home, 'river-submitted.txt')
     const picture = `data:image/png;base64,${(await readFile(join(import.meta.dirname, 'ext-4/river-mountain.png'))).toString('base64')}`
     const original = await readFile(entry, 'utf8')
-    const offline = original
-      .replace(/async function request\([\s\S]*?\n\}\n/, () => `async function request(context, path, body) {
+    const offline = original.replace(/async function request\([\s\S]*?\n\}\n/, () => `async function request(context, path, body) {
   if (body) (await import('node:fs')).appendFileSync(${JSON.stringify(submitted)}, path + '\\n')
   return path === '/images' ? { url: ${JSON.stringify(picture)} } : { id: 'river-shot', status: 'running' }
 }
 `)
-      .replace(/ {2}if \(typeof data\.url[^\n]*\n/, '')
-    expect(offline).not.toContain('context.transport.request')
+    expect(offline).not.toBe(original)
     await writeFile(entry, offline)
     const target = '@local/river-generation'
     expect(await chat.manage('install_bundle', { target: source })).toMatch(/application\W+applied/)
