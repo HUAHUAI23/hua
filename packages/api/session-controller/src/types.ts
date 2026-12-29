@@ -123,6 +123,12 @@ export const SESSION_SEARCH_RESULT_LIMIT = 20
 /** Maximum search snippet length in Unicode code points. */
 export const SESSION_SEARCH_SNIPPET_MAX_CODE_POINTS = 240
 
+/** Default minimum user and assistant message count for an initial Session history open. */
+export const INITIAL_PAGE_MESSAGES = 12
+
+/** Maximum message count requested in one Client history page or initial open. */
+export const MAX_PAGE_MESSAGES = 500
+
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
     /** A wait observation ended before a stopping state; the caller should reread. */

@@ -299,4 +299,22 @@ describe('SessionController facade', () => {
     await disposal
     await expect(waiting).resolves.toMatchObject({ done: true })
   })
+
+  it('validates initialPageMessages in SessionController.Config and accepts pre-resolved volatile config', async () => {
+    expect(SessionController.Config({}).initialPageMessages.get()).toBe(12)
+    expect(SessionController.Config({ initialPageMessages: 24 }).initialPageMessages.get()).toBe(24)
+    expect(SessionController.Config({ initialPageMessages: 500 }).initialPageMessages.get()).toBe(500)
+    for (const invalid of [0, -1, 1.5, 501]) {
+      expect(() => SessionController.Config({ initialPageMessages: invalid })).toThrow()
+    }
+    for (const config of [SessionController.Config({ initialPageMessages: 20 }), { initialPageMessages: 20 }]) {
+      const ctx = new Context()
+      await ctx.plugin(SessionStore)
+      await ctx.plugin(PersistedSessionDataService)
+      await ctx.plugin(SessionProjectionRegistry)
+      await ctx.plugin(AgentRegistry)
+      expect(new SessionController(ctx, config)).toBeInstanceOf(SessionController)
+      await ctx.fiber.dispose()
+    }
+  })
 })
