@@ -596,6 +596,7 @@ test('候选稿和正式稿只改第二处加粗文字，可逐版比较、撤�
   const model = scriptedModel(() => ({ scriptId: '', revision: 0 }))
   const draft = '第一场 雾港 夜\n\n林岚在雾中看见了**灯塔**。\n\n渡船靠岸时，**灯塔**又亮了。'
   const suggestions = ['旧灯塔', '白色航标', '远处的灯塔']
+  const selectionPrompts: string[] = []
   let count = 0
   await withApp(async app => {
     const { page } = app
@@ -618,6 +619,12 @@ test('候选稿和正式稿只改第二处加粗文字，可逐版比较、撤�
     const tools = page.getByRole('group', { name: '选段助手' })
     await select()
     await expect(tools).toBeVisible()
+    const pane = page.getByTestId('playbooks-conversation-pane')
+    const bubbles = pane.locator('[data-message-bubble]')
+    const labels = pane.getByText('修改建议', { exact: true })
+    const mode = tools.getByRole('radiogroup')
+    await expect(mode.getByRole('radio', { name: '修改' })).toBeChecked()
+    await expect(tools.getByRole('textbox')).toHaveAttribute('placeholder', '希望怎么改？')
     await captureThemes(page, 'selection-toolbar')
     await tools.getByRole('button', { name: '润色' }).click()
     await expect(candidate().locator('ins')).toContainText('旧')
@@ -628,7 +635,13 @@ test('候选稿和正式稿只改第二处加粗文字，可逐版比较、撤�
     await tools.getByRole('button', { name: '下一版建议' }).click()
     await expect(candidate().locator('del')).toHaveText('灯塔')
     await expect(candidate().locator('ins')).toHaveText('白色航标')
-    await expect(page.getByTestId('playbooks-conversation-pane')).not.toContainText(/scriptId|documentId|candidateRunId|playbook_rewrite_selection/u)
+    await expect(candidate().locator('del')).toHaveCSS('text-decoration-line', 'line-through')
+    await expect(candidate().locator('ins')).toHaveCSS('text-decoration-line', 'underline')
+    await expect(bubbles).toHaveText(['灯塔润色', '灯塔润色'])
+    await expect(labels).toHaveCount(2)
+    await expect(pane).not.toContainText(/只回复替换|上一版建议|scriptId|documentId|candidateRunId|playbook_rewrite_selection/u)
+    expect(selectionPrompts[0]).toContain('只回复替换后的正文')
+    expect(selectionPrompts[1]).toContain('上一版建议：\n> 旧灯塔')
     await captureThemes(page, 'selection-review')
     await tools.getByRole('button', { name: '接受', exact: true }).click()
     await expect(editor).toContainText('看见了灯塔')
@@ -638,14 +651,24 @@ test('候选稿和正式稿只改第二处加粗文字，可逐版比较、撤�
     await primary(/^确认/).click()
     await expect(candidate()).toContainText('已采用 v1')
     await select()
-    await tools.getByRole('button', { name: '提问' }).click()
+    await mode.getByRole('radio', { name: '提问' }).check()
+    await expect(tools.getByRole('textbox')).toHaveAttribute('placeholder', '想了解这段的什么内容？')
+    await expect(tools.getByRole('button', { name: '润色' })).toHaveCount(0)
+    await captureThemes(page, 'selection-ask')
     await tools.getByRole('textbox').fill('这里应该具体一点吗？')
     await tools.getByRole('textbox').press('Enter')
     await expect(tools).toContainText('可以写出距离')
-    await tools.getByRole('button', { name: '修改', exact: true }).click()
+    await expect(bubbles.last()).toHaveText('灯塔这里应该具体一点吗？')
+    await expect(labels).toHaveCount(2)
+    await app.resizeWindow(1024, 700)
+    await mode.getByRole('radio', { name: '提问' }).press('ArrowLeft')
+    await expect(mode.getByRole('radio', { name: '修改' })).toBeChecked()
+    await expect(tools.getByRole('button', { name: '润色' })).toBeVisible()
     await tools.getByRole('textbox').fill('写出距离')
     await tools.getByRole('textbox').press('Enter')
     await expect(candidate().locator('ins')).toContainText('远处的')
+    await expect(bubbles.last()).toHaveText('灯塔写出距离')
+    await expect(labels).toHaveCount(3)
     await tools.getByRole('textbox').press('Control+Enter')
     await expect(editor).toContainText('远处的灯塔又亮了')
     await expect(candidate()).toContainText('v2')
@@ -653,8 +676,9 @@ test('候选稿和正式稿只改第二处加粗文字，可逐版比较、撤�
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, (blocks, tools) => {
       const last = blocks.findLast(block => block.text?.startsWith('请修改《') || block.text?.startsWith('只讨论《'))
-      if (last && tools.length) {
-        if (last.text?.startsWith('只讨论《')) return '可以写出距离，让镜头更清楚。'
+      if (last?.text && tools.length) {
+        selectionPrompts.push(last.text)
+        if (last.text.startsWith('只讨论《')) return '可以写出距离，让镜头更清楚。'
         return suggestions[count++] ?? options.defaultReply
       }
       if (blocks.some(block => block.text?.includes(instruction))) return draft

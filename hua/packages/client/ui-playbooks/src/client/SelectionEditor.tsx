@@ -1,9 +1,10 @@
 /** 原位选段建议。助手只返回文字，写入仍复用作者的稿件编辑与版本操作。 */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Button } from '@hua/ui-kit/client'
+import { Button, SegmentedControl } from '@hua/ui-kit/client'
 import { passageChanges } from '@hua/playbooks/types'
-import { formatMessage, type TranslateFn } from './locales.ts'
+import { selectionMessage } from './selectionMessage.tsx'
+import type { TranslateFn } from './locales.ts'
 import type { PlaceStore } from './place.ts'
 import { selectedPassage, selectionReply, type Passage, type SelectionConversation } from './selection.ts'
 import { PassagePreview } from './PassagePreview.tsx'
@@ -69,7 +70,8 @@ export function SelectionEditor({ children, identity, title, source, free, disab
   const [reviews, setReviews] = useState(() => place.read().reviews)
   const state = reviews?.[identity]
   const current = state?.key === identity && state.source === source ? state : undefined
-  const [ask, mode] = useState(false)
+  const [mode, setMode] = useState<'edit' | 'ask'>('edit')
+  const ask = mode === 'ask'
   const [value, write] = useState('')
   const [failed, fail] = useState(false)
   const [decisions, decide] = useState<Record<number, boolean>>({})
@@ -107,7 +109,7 @@ export function SelectionEditor({ children, identity, title, source, free, disab
     }
     anchor(range.rect)
     if (range.start === current?.start && range.end === current.end) return
-    mode(false)
+    setMode('edit')
     write('')
     update({ key: identity, source, start: range.start, end: range.end, instruction: '', versions: [], index: 0 })
   })
@@ -130,10 +132,7 @@ export function SelectionEditor({ children, identity, title, source, free, disab
     if (!current || busy || sending.current || !instruction.trim()) return
     const snapshot = conversation?.chat.getSnapshot()
     if (!conversation || !snapshot) return
-    const prompt = formatMessage(t(question ? 'discussPrompt' : 'rewritePrompt'), {
-      title, selection: original, instruction: instruction.trim(),
-      previous: proposal ? formatMessage(t('previousSuggestion'), { text: proposal }) : '',
-    })
+    const prompt = selectionMessage(t, { title, original, proposal, instruction, ask: question })
     const request = { prompt, ask: question, after: snapshot.navigation.items().at(-1)?.turn ?? -1 }
     update({ ...current, pending: request, instruction: question ? current.instruction : instruction })
     write('')
@@ -180,7 +179,7 @@ export function SelectionEditor({ children, identity, title, source, free, disab
     position()
     window.addEventListener('resize', position)
     return () => { window.removeEventListener('resize', position) }
-  }, [rect, current, preview, failed])
+  }, [rect, current, preview, failed, ask])
   useLayoutEffect(() => {
     if (preview) {
       toolbar.current?.scrollIntoView({ block: 'nearest' })
@@ -202,8 +201,6 @@ export function SelectionEditor({ children, identity, title, source, free, disab
   const accept = useHandler(() => { resolve(decisions) })
   const regenerate = useHandler(() => { if (current) void send(current.instruction, false) })
   const quick = useHandler((event: React.MouseEvent<HTMLButtonElement>) => { void send(event.currentTarget.value, false) })
-  const editMode = useHandler(() => { mode(false) })
-  const askMode = useHandler(() => { mode(true) })
   const submit = useHandler(() => { void send(value, ask) })
   const acceptOne = useHandler((event: React.MouseEvent<HTMLButtonElement>) => { choose(Number(event.currentTarget.value), true) })
   const discardOne = useHandler((event: React.MouseEvent<HTMLButtonElement>) => { choose(Number(event.currentTarget.value), false) })
@@ -221,11 +218,11 @@ export function SelectionEditor({ children, identity, title, source, free, disab
         <Button disabled={busy} onClick={close}>{t('dropPassage')}</Button>
         <Button disabled={sendDisabled} onClick={regenerate}>{t('anotherSuggestion')}</Button>
       </div>}
-      {!preview && <div className={styles.toolbar}>{actions.map(action =>
+      {!preview && !ask && <div className={styles.toolbar}>{actions.map(action =>
         <Button key={action} disabled={sendDisabled} value={t(action)} onClick={quick}>{t(action)}</Button>)}</div>}
       <div className={styles.selectionInput}>
-        <Button aria-pressed={!ask} variant="ghost" onClick={editMode}>{t('rewriteSelection')}</Button>
-        <Button aria-pressed={ask} variant="ghost" onClick={askMode}>{t('discussSelection')}</Button>
+        <SegmentedControl aria-label={t('selectionTitle')} value={mode} onChange={setMode}
+          options={[{ value: 'edit', label: t('rewriteSelection') }, { value: 'ask', label: t('discussSelection') }]} />
         <input ref={input} value={value} onChange={event => { write(event.target.value) }}
           placeholder={t(ask ? 'askHint' : 'editHint')} aria-label={t(ask ? 'askHint' : 'editHint')}
           onKeyDown={event => {

@@ -5,7 +5,8 @@ import { EMPTY_CHAT_SNAPSHOT, type ChatSnapshot } from '@deepseek-ai/dsh-client-
 import { createPlaceStore } from '../src/client/place.ts'
 import { SelectionEditor } from '../src/client/SelectionEditor.tsx'
 import { markdownRange } from '../src/client/selection.ts'
-import { zh } from '../src/client/locales.ts'
+import { selectionMessage, selectionRule } from '../src/client/selectionMessage.tsx'
+import { en, zh } from '../src/client/locales.ts'
 
 afterEach(cleanup)
 
@@ -15,6 +16,24 @@ it.each([true, false])('按文字节点定位第二个加粗段落，保留两�
   expect(markdownRange(source, free, { ...point, offset: 0 }, { ...point, offset: 2 })).toEqual({ start: 10, end: 12 })
   expect(markdownRange(source, free, { ...point, offset: 0 }, { ...point, offset: 3 })).toBeUndefined()
   expect(markdownRange('**雾港**', free, { ...point, offset: 0 }, { ...point, offset: 2 })).toBeUndefined()
+})
+
+it.each([zh, en])('按发送时的语言还原多行选段，区分原文、上版和要求（$selectionTitle）', locale => {
+  const title = '雾港《灯塔》'
+  const original = ['灯塔', '', locale.previousSuggestion, '> 夜色', locale.selectionRequest + '原句'].join('\n')
+  const instruction = '保留“灯塔”与 {title}'
+  const proposal = '另一版\n' + locale.selectionQuestion + '嵌在正文里'
+  for (const ask of [true, false]) {
+    const prompt = selectionMessage(key => locale[key], { title, original, proposal, instruction, ask })
+    expect(prompt).toContain(title)
+    expect(prompt).toContain(locale.previousSuggestion + '\n> 另一版')
+    expect(selectionRule.match(prompt, 0)?.data).toEqual({ original, instruction, ask })
+    expect(selectionRule.match(prompt, 1)).toBeUndefined()
+    expect(selectionRule.match('转述：' + prompt, 0)).toBeUndefined()
+    expect(selectionRule.match(prompt.replace(instruction, ''), 0)).toBeUndefined()
+    expect(selectionRule.match(prompt.replace('> 灯塔', '灯塔'), 0)).toBeUndefined()
+    expect(selectionRule.match(prompt.replace('> 另一版', '另一版'), 0)).toBeUndefined()
+  }
 })
 
 const source = '正文：夜晚，灯塔的光落在海上。尾声'

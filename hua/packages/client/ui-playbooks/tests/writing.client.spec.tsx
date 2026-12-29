@@ -1163,9 +1163,20 @@ describe('稿件', () => {
       editor().setSelectionRange(0, 2)
       fireEvent.select(editor())
       const tools = within(await screen.findByRole('group', { name: zh.selectionTitle }))
-      fireEvent.click(tools.getByRole('button', { name: label }))
-      const input = tools.getByRole('textbox')
+      const edit = tools.getByRole<HTMLInputElement>('radio', { name: zh.rewriteSelection })
+      expect(edit.checked).toBe(true)
+      const input = tools.getByRole('textbox', { name: zh.editHint })
       fireEvent.change(input, { target: { value: '更简短' } })
+      fireEvent.click(tools.getByRole('radio', { name: zh.discussSelection }))
+      expect(edit.checked).toBe(false)
+      expect(tools.getByRole('textbox', { name: zh.askHint })).toBe(input)
+      for (const name of [zh.polish, zh.expandPassage, zh.shorten, zh.rephrase]) {
+        expect(tools.queryByRole('button', { name })).toBeNull()
+      }
+      if (label === zh.rewriteSelection) {
+        fireEvent.click(edit)
+        expect(tools.getByRole('button', { name: zh.polish })).toBeTruthy()
+      }
       fireEvent.keyDown(input, { key: 'Enter' })
       await screen.findByText(zh.waitingSelection)
       fireEvent.keyDown(input, { key: 'Escape' })
