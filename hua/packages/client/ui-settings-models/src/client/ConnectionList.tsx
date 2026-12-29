@@ -25,6 +25,7 @@ export interface ConnectionRowHandlers {
 /** Props for {@link ConnectionList}. */
 export interface ConnectionListProps extends ConnectionRowHandlers {
   readonly connections: readonly ConnectionSettingsView[]
+  readonly vendorRevision: number
   readonly vendors: readonly ConnectionVendorView[]
   readonly tests: Readonly<Record<string, ConnectionTestState>>
   readonly shares: ReadonlyMap<string, number>
@@ -71,6 +72,7 @@ export function ConnectionList({ connections, vendors, tests, shares, busyId, t,
 
 interface RowProps extends ConnectionRowHandlers {
   readonly connection: ConnectionSettingsView
+  readonly vendorRevision: number
   readonly vendors: readonly ConnectionVendorView[]
   readonly test: ConnectionTestState | undefined
   readonly share: number | undefined
@@ -78,18 +80,19 @@ interface RowProps extends ConnectionRowHandlers {
   readonly t: Translate
 }
 
-function ConnectionRow({ connection, vendors, test, share, busy, t, onTest, onManage, onToggle, onDelete }: RowProps) {
+function ConnectionRow({ connection, vendors, vendorRevision, test, share, busy, t, onTest, onManage, onToggle, onDelete }: RowProps) {
   const testing = test?.status === 'testing'
   const vendor = vendors.find(item => item.id === connection.vendor)
   const plugin = connection.pluginVendor || vendor?.canTest !== undefined
-  const previouslyUnsupported = test?.status === 'info' && test.messageKey === 'testUnsupported'
-  const unsupported = plugin
-    ? !vendor?.canTest || !vendor.offers.some(offer => offer.kind === connection.kind
+  const reportedUnsupported = test?.status === 'info' && test.messageKey === 'testUnsupported'
+  const stale = reportedUnsupported && plugin && (test.vendorRevision ?? 0) !== vendorRevision
+  const unsupported = (reportedUnsupported && !stale) || (plugin && (
+    !vendor?.canTest || !vendor.offers.some(offer => offer.kind === connection.kind
       && (offer.format === connection.format || offer.relayFormat === connection.format))
-    : previouslyUnsupported
+  ))
   const status: ConnectionRowStatus = unsupported
     ? { labelKey: 'testUnsupported', tone: 'muted' }
-    : connectionRowStatus(connection, previouslyUnsupported ? undefined : test)
+    : connectionRowStatus(connection, stale ? undefined : test)
   const notice = healthNoticeKey(connection)
   const provider = providerLine(connection, vendors, { official: t('channelOfficial'), relay: t('channelRelayShort') })
   const key = connection.maskedSecret === undefined ? undefined : keyTail(connection.maskedSecret)

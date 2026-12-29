@@ -273,7 +273,7 @@ describe('ModelsSettingsSection', () => {
   })
 
   it.each(['official', 'relay'] as const)('tracks River test support across plugin changes for a saved %s connection', async channel => {
-    const connection = { ...sampleConnections[1]!, channel, vendor: 'river', pluginVendor: true as const }
+    const connection = { ...sampleConnections[1]!, channel, vendor: 'river', pluginVendor: true as const, models: ['river-image'] }
     const offer = {
       kind: connection.kind, families: 'River', models: [],
       format: channel === 'official' ? connection.format : 'river-images',
@@ -282,14 +282,41 @@ describe('ModelsSettingsSection', () => {
     const river = { id: 'river', name: 'River', offers: [offer], canTest: true }
     const { billing, refresh } = vendorUpdates()
     const tests = createConnectionTests()
+    const testConnection = vi.fn<ModelsSettingsActions['testConnection']>(async () => ({
+      ok: false, outcome: 'unsupported', latencyMs: 0, message: '',
+    }))
     let directory = [river]
     renderSection('generation', createActions({
       listConnections: vi.fn(async () => [connection]),
       listVendors: async () => directory,
+      upsertConnection: async () => connection,
+      testConnection,
     }), { billing, tests })
     const card = within(await row(connection.upstream))
     const button = () => card.queryByRole('button', { name: en.actionTest })
+    fireEvent.click(card.getByRole('button', { name: en.actionTest }))
+    await card.findByText(en.testUnsupported)
+    expect(card.getAllByText(en.testUnsupported)).toHaveLength(1)
+    expect(button()).toBeNull()
+    await refresh()
     expect(button()).toBeTruthy()
+
+    let finish!: (result: ConnectionTestResult) => void
+    testConnection.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    fireEvent.click(card.getByRole('button', { name: en.actionTest }))
+    await refresh()
+    await act(async () => { finish({ ok: false, outcome: 'unsupported', latencyMs: 0, message: '' }) })
+    expect(card.getByRole('status').textContent).toBe(en.statusUntested)
+    expect(button()).toBeTruthy()
+
+    fireEvent.click(card.getByRole('button', { name: en.actionManage }))
+    const dialog = within(screen.getByRole('dialog'))
+    fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
+    expect((await dialog.findByTestId('connection-test-result')).textContent).toBe(en.testUnsupported)
+    fireEvent.click(dialog.getByRole('button', { name: en.dialogDone }))
+    expect(testConnection).toHaveBeenCalledTimes(3)
+    expect(card.getAllByText(en.testUnsupported)).toHaveLength(1)
+    expect(button()).toBeNull()
     for (const next of [
       [],
       [{ ...river, offers: [{ ...offer, kind: 'video' as const }] }],
