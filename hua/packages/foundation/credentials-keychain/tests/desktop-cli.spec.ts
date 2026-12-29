@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { inspect } from 'node:util'
 import { Context } from '@deepseek-ai/cordis'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
@@ -88,7 +89,11 @@ it.each([0, 1])('serializes one-shot IPC and requires exit status zero (status %
   expect(vi.mocked(spawn).mock.calls[0]?.[2]?.env).not.toHaveProperty('ELECTRON_RUN_AS_NODE')
   for (const result of results) {
     if (status === 0) expect(result).toMatchObject({ status: 'fulfilled', value: { value: secret, source: 'keychain' } })
-    else expect(result).toMatchObject({ status: 'rejected', reason: denied })
+    else {
+      expect(result).toMatchObject({ status: 'rejected', reason: denied })
+      expect(JSON.stringify(result).includes(secret)).toBe(false)
+      expect(inspect(result, { depth: null, showHidden: true }).includes(secret)).toBe(false)
+    }
   }
 })
 

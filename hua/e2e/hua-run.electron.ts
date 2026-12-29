@@ -288,7 +288,7 @@ test('新建生成任务无法从桌面取密钥时说明原因，不向厂商�
     })
     expect(result.code, result.stderr).toBe(1)
     expect(finalOf(result).tasks, result.stderr).toMatchObject([{
-      status: 'failed', errorCode: 'HUA_GEN_CONNECTION_MISSING', message: expect.stringContaining('命令行目前不能使用桌面版保存的密钥'),
+      status: 'failed', errorCode: 'HUA_GEN_CONNECTION_MISSING', message: expect.stringContaining('允许命令行使用已保存的密钥'),
     }])
     expect(cli.requests).toHaveLength(0)
   }, { llm: drawScript })
@@ -460,7 +460,7 @@ test('需要桌面版保存的密钥时说明原因，不读取也不改动密�
     const before = await digest()
     const result = await huaRun(['--json', '你好'], cli)
     expect(result.code).toBe(1)
-    expect(result.stderr).toContain('命令行目前不能使用桌面版保存的密钥')
+    expect(result.stderr).toContain('允许命令行使用已保存的密钥')
     expect(await digest()).toBe(before)
   })
 })

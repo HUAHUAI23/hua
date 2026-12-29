@@ -83,7 +83,7 @@ import { DesktopTray } from './tray.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
 import { DesktopAccountPlatformChannel } from './account-platform-channel.ts'
 import { createCuaChannel, cuaPlatform } from './cua-channel.ts'
-import { serveCredentialRequest } from './credential-process.ts'
+import { CliCredentialPermission, serveCredentialRequest } from './credential-process.ts'
 import { createSafeStorageChannel } from './safe-storage-channel.ts'
 import { desktopStartupFailureScript } from './startup-failure-page.ts'
 
@@ -1172,6 +1172,15 @@ async function main(): Promise<void> {
     platformView.notifyLocaleChanged()
     windowsLanguage = locale.id
     refreshApplicationMenu()
+  })
+  const cliCredentials = new CliCredentialPermission(resolveHuaHome(), safeStorage)
+  ipcMain.handle(DESKTOP_IPC.cliCredentialGet, (event) => {
+    assertProductSender(event)
+    return cliCredentials.get()
+  })
+  ipcMain.handle(DESKTOP_IPC.cliCredentialSet, (event, enabled: unknown) => {
+    assertProductSender(event)
+    return cliCredentials.set(enabled)
   })
   ipcMain.handle(DESKTOP_IPC.updatesChannelGet, (event) => {
     assertProductSender(event)

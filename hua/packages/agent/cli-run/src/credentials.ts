@@ -1,4 +1,4 @@
-/** 桌面版保存的密钥只能由桌面主进程解密。#1119 提供读取方式之前，命令行在需要密钥时说明原因并停止。 */
+/** 普通 Node 命令行不能启动随桌面版安装的凭据进程，按需提示用户使用随包命令。 */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -12,7 +12,7 @@ export const name = 'hua-run-credentials'
 /** 需要读取或保存密钥，而命令行还不能使用桌面版的密钥存储。 */
 export class HuaRunCredentialsError extends HarnessError {
   constructor() {
-    super('命令行目前不能使用桌面版保存的密钥，这个模型需要在桌面版中使用。', 'HUA_RUN_CREDENTIALS_UNAVAILABLE')
+    super('命令行目前不能使用桌面版保存的密钥。请使用桌面版安装的 dsh，在「设置 → 助手模型」打开「允许命令行使用已保存的密钥」，解锁并授权系统钥匙串后退出桌面版再试。', 'HUA_RUN_CREDENTIALS_UNAVAILABLE')
   }
 }
 

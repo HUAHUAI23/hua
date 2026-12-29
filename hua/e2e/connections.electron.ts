@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { expect, test } from 'playwright/test'
 import { withApp } from './fixtures.ts'
 import { addImageConnection, closeConnectionResult, connectionCard, openModelsSettings } from './helpers/product-ui.ts'
+import { captureThemes } from './helpers/creation.ts'
 import { stubSafeStorage } from './helpers/safe-storage.ts'
 
 const apiKey = 'e2e-connection-key-1234'
@@ -149,5 +150,52 @@ test('用向导保存的密钥在重启后仍显示已配置', async () => {
     await stubSafeStorage(electron())
     await openModelsSettings(reopened)
     await expect(connectionCard(reopened, '验收连接')).toContainText('••••1234')
+  }, { imageConnection: false })
+})
+
+test('命令行密钥授权默认关闭，两页共用且重启后仍可撤销', async () => {
+  test.setTimeout(150_000)
+  await withApp(async ({ page, home, electron, resizeWindow, restart }) => {
+    const prepareStorage = async () => {
+      await stubSafeStorage(electron())
+      await electron().evaluate(({ safeStorage }) => {
+        safeStorage.isAsyncEncryptionAvailable = async () => true
+        safeStorage.encryptStringAsync = async value => safeStorage.encryptString(value)
+        safeStorage.decryptStringAsync = async bytes => ({ result: safeStorage.decryptString(bytes), shouldReEncrypt: false })
+      })
+    }
+    const name = /^(Allow the command line to use saved keys|允许命令行使用已保存的密钥)$/u
+    const grant = join(home, 'cli-credentials.grant')
+    await prepareStorage()
+    await resizeWindow(1024, 700)
+    const settings = await openModelsSettings(page)
+    const toggle = settings.getByRole('switch', { name })
+    await expect(toggle).toBeEnabled()
+    await expect(toggle).not.toBeChecked()
+    await expect(toggle).toHaveAccessibleDescription(/other programs running under your system account|同一系统用户的其他程序/u)
+    await expect(readFile(grant)).rejects.toMatchObject({ code: 'ENOENT' })
+    await toggle.focus()
+    await captureThemes(page, 'cli-disabled')
+    await toggle.press('Space')
+    await expect(toggle).toBeChecked()
+    expect((await readFile(grant)).includes('hua-cli-credentials')).toBe(false)
+    await settings.getByRole('button', { name: /^(Assistant models|助手模型)$/u }).click()
+    await expect(toggle).toBeChecked()
+    await captureThemes(page, 'cli-enabled')
+    await page.keyboard.press('Escape')
+    const reopened = await restart()
+    await prepareStorage()
+    const next = await openModelsSettings(reopened)
+    const saved = next.getByRole('switch', { name })
+    await expect(saved).toBeChecked()
+    await electron().evaluate(({ safeStorage }) => { safeStorage.isAsyncEncryptionAvailable = async () => false })
+    await saved.click()
+    await expect(saved).not.toBeChecked()
+    await expect(readFile(grant)).rejects.toMatchObject({ code: 'ENOENT' })
+    await saved.click()
+    await expect(next.getByRole('alert')).toContainText(/Unlock your system keychain|解锁系统钥匙串/u)
+    await next.getByRole('button', { name: /^(Revoke access|撤销授权)$/u }).click()
+    await expect(saved).toBeEnabled()
+    await expect(saved).not.toBeChecked()
   }, { imageConnection: false })
 })

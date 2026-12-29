@@ -7,7 +7,7 @@ const KEYCHAIN_ERROR_MESSAGES = {
   HUA_KEYCHAIN_WEB_DIRECTORY: '这个数据目录的密钥由浏览器版保存，请在本版本使用单独的数据目录。',
   HUA_KEYCHAIN_SETUP_REQUIRED: '尚未设置凭据保护。请登录浏览器版，在 /auth 查看主密钥设置后保存密钥。',
   HUA_KEYCHAIN_RECOVERY_REQUIRED: '凭据读写已停止。请恢复原钥匙串并授权，或恢复原主密钥文件和权限，再检查密文及来源记录。',
-  HUA_KEYCHAIN_DESKTOP_CLI_UNAVAILABLE: '命令行目前不能使用桌面版保存的密钥。请使用桌面版安装的 dsh，在桌面版设置的 AI 服务中打开「允许命令行使用已保存的密钥」，解锁并授权系统钥匙串后退出桌面版再试。',
+  HUA_KEYCHAIN_DESKTOP_CLI_UNAVAILABLE: '命令行目前不能使用桌面版保存的密钥。请使用桌面版安装的 dsh，在「设置 → 助手模型」打开「允许命令行使用已保存的密钥」，解锁并授权系统钥匙串后退出桌面版再试。',
   HUA_KEYCHAIN_CLI_UNAVAILABLE: '命令行缺少可用凭据。请先在浏览器版配置密钥，并使用相同的数据目录和系统用户。',
   HUA_KEYCHAIN_STORAGE_UNAVAILABLE: 'System secure storage is unavailable.',
   HUA_KEYCHAIN_DOCUMENT_INVALID: 'The encrypted credential document is invalid.',

@@ -4,7 +4,7 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import { credentialReply } from '../src/credential-process.ts'
+import { CliCredentialPermission, credentialReply } from '../src/credential-process.ts'
 
 async function fixture() {
   const home = await realpath(await mkdtemp(join(tmpdir(), 'hua-desktop-grant-')))
@@ -66,4 +66,39 @@ it('discards revoked reads, locked keychain errors and decrypted data outside th
     return { result: plaintext, shouldReEncrypt: false }
   })
   expect(await read()).toBeUndefined()
+})
+
+it('serializes authorization changes and revokes without a keychain prompt', async () => {
+  const { home, grant, storage, request, plaintext } = await fixture()
+  const protect = {
+    ...storage,
+    getSelectedStorageBackend: (): 'gnome_libsecret' => 'gnome_libsecret',
+    encryptStringAsync: vi.fn(async (value: string) => {
+      expect(value).toBe(JSON.stringify(['hua-cli-credentials', 1, home]))
+      return Buffer.from('permit')
+    }),
+  }
+  const permission = new CliCredentialPermission(home, protect)
+  expect(await permission.get()).toBe('disabled')
+  expect(await permission.set('true')).toBe('unavailable')
+  expect(protect.isAsyncEncryptionAvailable).not.toHaveBeenCalled()
+  await expect(Promise.all([permission.set(true), permission.get(), permission.set(false)])).resolves.toEqual([
+    'enabled', 'enabled', 'disabled',
+  ])
+  expect(await credentialReply(request, storage, home)).toBeUndefined()
+  expect(await permission.set(true)).toBe('enabled')
+  expect(await new CliCredentialPermission(home, protect).get()).toBe('enabled')
+  expect((await credentialReply(request, storage, home))?.result.plaintext).toBe(plaintext)
+  protect.isAsyncEncryptionAvailable.mockResolvedValue(false)
+  expect(await permission.get()).toBe('unavailable')
+  expect(await permission.set(false)).toBe('disabled')
+  expect(await permission.set(false)).toBe('disabled')
+  expect(await permission.get()).toBe('disabled')
+  await writeFile(grant, '')
+  expect(await permission.get()).toBe('unavailable')
+  expect(await permission.set(false)).toBe('disabled')
+  protect.isAsyncEncryptionAvailable.mockResolvedValue(true)
+  protect.encryptStringAsync.mockRejectedValueOnce(new Error(plaintext))
+  expect(await permission.set(true)).toBe('unavailable')
+  expect(await permission.get()).toBe('disabled')
 })

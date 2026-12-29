@@ -13,6 +13,8 @@
 
 ## 2. Host 方法登记
 
+桌面版模型设置通过 `dshDesktop.cliCredentials.get` 和 `dshDesktop.cliCredentials.set` 查看或更改命令行读取密钥的授权。仅主窗口可调用这两个 Electron IPC 方法，系统授权由本人操作，不提供助手工具。
+
 浏览器版的 `/auth` 表单只在服务器端调用 `huaCredentialStorage.status`（显示状态）、`huaCredentialStorage.enableFile`（本人授权存放主密钥）和 `huaCredentialStorage.reset`（本人重新验证登录密码并确认后留存旧凭据）。三者都不暴露为客户端 Remote 方法或助手工具。
 
 底座工作区选择器的 `workspace.missingDirectories` 提供目录缺失状态。`workspace.create` 重新指定目录会改变本地工具可访问的路径，由本人选择和授权。两者属于底座，不计入下表。
