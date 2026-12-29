@@ -1,4 +1,5 @@
 /** 换片子：助手先问一句，用户同意后在真实 Host 中新建工作区并转交剧本。模型回复是脚本，工具全部真实执行。 */
+import { expandSidebar } from './helpers/sidebar.ts'
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, test } from 'playwright/test'
@@ -50,7 +51,7 @@ test('接到另一部片子时先询问，同意后新建工作区并带上完�
     await app.chat(agree)
     await expect(page.getByText('新工作区已建好，请在左侧打开。', { exact: true })).toBeVisible()
     expect((await stat(directory)).isDirectory()).toBe(true)
-    if (await page.locator('[data-sidebar-rail]').count()) await page.locator('[data-sidebar-toggle]').click()
+    await expandSidebar(page)
     await page.getByText('雪原夜车', { exact: true }).click()
     await expect(page.getByText('收到完整剧本，开始制作。', { exact: true })).toBeVisible()
     for (const colorScheme of ['light', 'dark'] as const) {

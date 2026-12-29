@@ -15,8 +15,8 @@ describe('createLayoutStore', () => {
       layoutInfo: {
         sidebar: 280,
         compactSidebar: false,
-        collapsedSidebar: null,
-        railHolds: 0,
+        temporarilyCollapsed: false,
+        collapseHolds: 0,
         viewportWidth: 1920,
         narrowExpanded: false,
         rightbar: null,
@@ -60,13 +60,13 @@ describe('createLayoutStore', () => {
     const { store, actions } = createLayoutStore().create()
     actions.setSidebar(400)
     actions.collapseSidebar()
-    expect(store.getSnapshot().layoutInfo).toMatchObject({ sidebar: 0, collapsedSidebar: 400 })
+    expect(store.getSnapshot().layoutInfo).toMatchObject({ sidebar: 400, temporarilyCollapsed: true })
     actions.restoreSidebar()
-    expect(store.getSnapshot().layoutInfo).toMatchObject({ sidebar: 400, collapsedSidebar: null })
+    expect(store.getSnapshot().layoutInfo).toMatchObject({ sidebar: 400, temporarilyCollapsed: false })
     actions.collapseSidebar()
     actions.toggleSidebar()
     actions.restoreSidebar()
-    expect(store.getSnapshot().layoutInfo).toMatchObject({ sidebar: 280, collapsedSidebar: null })
+    expect(store.getSnapshot().layoutInfo).toMatchObject({ sidebar: 280, temporarilyCollapsed: false })
     actions.toggleSidebar()
     actions.collapseSidebar()
     actions.restoreSidebar()
@@ -74,22 +74,22 @@ describe('createLayoutStore', () => {
     actions.setViewportWidth(980)
     actions.toggleSidebar()
     actions.collapseSidebar()
-    expect(store.getSnapshot().layoutInfo).toMatchObject({ narrowExpanded: false, collapsedSidebar: null })
+    expect(store.getSnapshot().layoutInfo).toMatchObject({ narrowExpanded: true, temporarilyCollapsed: true })
   })
 
-  it('counts held rail requests across user sidebar changes until each one is released', () => {
+  it('counts temporary collapses across user sidebar changes until each one is released', () => {
     const { store, actions } = createLayoutStore().create()
     actions.collapseSidebar()
     actions.collapseSidebar()
-    expect(store.getSnapshot().layoutInfo.railHolds).toBe(2)
+    expect(store.getSnapshot().layoutInfo.collapseHolds).toBe(2)
     actions.toggleSidebar()
     actions.setViewportWidth(600)
-    expect(store.getSnapshot().layoutInfo.railHolds).toBe(2)
+    expect(store.getSnapshot().layoutInfo.collapseHolds).toBe(2)
     actions.restoreSidebar()
-    expect(store.getSnapshot().layoutInfo.railHolds).toBe(1)
+    expect(store.getSnapshot().layoutInfo.collapseHolds).toBe(1)
     actions.restoreSidebar()
     actions.restoreSidebar()
-    expect(store.getSnapshot().layoutInfo.railHolds).toBe(0)
+    expect(store.getSnapshot().layoutInfo.collapseHolds).toBe(0)
   })
 
   it('keeps the sidebar preference while toggling its narrow override', () => {

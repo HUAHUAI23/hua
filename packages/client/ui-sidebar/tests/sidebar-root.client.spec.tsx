@@ -498,23 +498,10 @@ it('keeps the macOS sidebar toggle in its top strip', () => {
   expect(shell.trackEntryClick).toHaveBeenCalledExactlyOnceWith({ menu_name: 'new_session', position: 'sidebar' })
 })
 
-it.each(['darwin', 'windows'] as const)('lists every entry in a held %s rail and keeps its toggle out of the window chrome strip', (chrome) => {
-  if (chrome === 'darwin') document.documentElement.dataset.platform = 'darwin'
-  else document.documentElement.setAttribute('data-windows-titlebar', '')
-  try {
-    const shell = mountShell({ collapsed: true, width: chrome === 'darwin' ? 76 : 56 })
-    const toggle = screen.getByRole('button', { name: en['toggle.open'] })
-    const root = screen.getByTestId('region').closest<HTMLElement>('[class*="root"]')!
-    expect(root.className).toMatch(/desktopRail/)
-    expect(shell.settingsOwner().wide).toBe(false)
-    if (chrome === 'darwin') expect(toggle.closest('[data-window-drag]')?.className).not.toMatch(/topStrip/)
-    // Zero width is the hidden desktop column, not a rail.
-    shell.rerender({ width: 0 })
-    expect(root.className).not.toMatch(/desktopRail/)
-    if (chrome === 'darwin') expect(screen.getByRole('button', { name: en['toggle.open'] }).closest('[data-window-drag]')?.className).toMatch(/topStrip/)
-  } finally {
-    document.documentElement.removeAttribute('data-windows-titlebar')
-  }
+it('offers New Session next to the compact browser sidebar opener', () => {
+  render(<HeaderLeadingControls {...makeHeaderProps()} compactSidebar />)
+  expect(screen.getByRole('button', { name: en['session.new.label'] })).toBeTruthy()
+  expect(screen.getByRole('button', { name: en['toggle.open'] })).toBeTruthy()
 })
 
 it('wires the shell.leading controls to the shared sidebar actions', () => {

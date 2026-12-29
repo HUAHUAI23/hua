@@ -18,6 +18,9 @@ test('macOS 设置导航在亮暗主题下延伸到窗口顶部，返回按钮�
     await page.getByRole('menuitem', { name: '中文' }).click()
     const nav = settings.getByRole('navigation')
     await expect(nav).toHaveCSS('width', '220px')
+    const strip = settings.locator(':scope > [data-window-drag]')
+    await expect(strip).toHaveCSS('height', '48px')
+    await expect(strip).toHaveCSS('-webkit-app-region', 'drag')
     for (const [mode, label, fill] of [
       ['light', '浅色', 'rgb(243, 241, 236)'],
       ['dark', '深色', 'rgb(31, 30, 27)'],
@@ -32,6 +35,11 @@ test('macOS 设置导航在亮暗主题下延伸到窗口顶部，返回按钮�
       }))
       expect.soft(colors).toEqual([fill, fill])
       expect(await button('返回').evaluate(el => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(48)
+    }
+    for (const group of ['助手', '助手模型', '生成模型', '账号']) {
+      await button(group).click()
+      await expect(strip).toHaveCSS('-webkit-app-region', 'drag')
+      expect(await strip.boundingBox()).toMatchObject({ x: 0, y: 0, width: 1440, height: 48 })
     }
   })
 })

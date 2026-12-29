@@ -1,4 +1,5 @@
 /** The library uses local media files without creating a story or a canvas. */
+import { expandSidebar } from './helpers/sidebar.ts'
 import { join } from 'node:path'
 import { mkdir, readFile } from 'node:fs/promises'
 import { expect, test, type Page } from 'playwright/test'
@@ -7,7 +8,8 @@ import { createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
 import { MOCK_PNG_BASE64, SAMPLE_SHOT_METADATA, SAMPLE_SHOT_MP4_PATH } from './fixtures/three-shot-media.ts'
 import { expectDecoded, uploadAndSeekVideo } from './helpers/media.ts'
 
-function openLibrary(page: Page) {
+async function openLibrary(page: Page) {
+  await expandSidebar(page)
   return page.getByRole('navigation', { name: 'Global panels' }).getByRole('button', { name: 'Assets', exact: true }).click()
 }
 

@@ -19,7 +19,7 @@ import type { ReactNode } from 'react'
 import type {
   HostObservable, InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore,
 } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { CENTER_MIN, clampWidth, computeColumns, RIGHTBAR_DEFAULT_RATIO, RIGHTBAR_MAX_RATIO, RIGHTBAR_MIN, SIDEBAR_AUTO_COLLAPSE, SIDEBAR_COLLAPSED, SIDEBAR_COLLAPSED_DARWIN, SIDEBAR_COMPACT, SIDEBAR_DEFAULT, SIDEBAR_DRAWER_BREAKPOINT } from './columns.ts'
+import { CENTER_MIN, clampWidth, computeColumns, RIGHTBAR_DEFAULT_RATIO, RIGHTBAR_MAX_RATIO, RIGHTBAR_MIN, SIDEBAR_AUTO_COLLAPSE, SIDEBAR_COLLAPSED, SIDEBAR_COMPACT, SIDEBAR_DEFAULT, SIDEBAR_DRAWER_BREAKPOINT } from './columns.ts'
 import { DocumentTitle } from './DocumentTitle.tsx'
 import type { createLayoutStore } from './stores.ts'
 import css from './AppFrame.module.css'
@@ -184,11 +184,10 @@ export function AppFrame({
 
   const narrow = viewport < SIDEBAR_AUTO_COLLAPSE
   const windowsTitlebar = document.documentElement.hasAttribute('data-windows-titlebar')
-  // A held rail (ctx.layout.collapseSidebar) keeps every sidebar entry on screen, so it also replaces the drawer.
-  const railHeld = sidebarOccupied && layoutInfo.railHolds > 0
-  const drawer = sidebarOccupied && viewport < SIDEBAR_DRAWER_BREAKPOINT && !windowsTitlebar && !railHeld
+  const drawer = sidebarOccupied && viewport < SIDEBAR_DRAWER_BREAKPOINT && !windowsTitlebar
   const centeredSidebar = foldedLandscape && viewport >= SIDEBAR_DRAWER_BREAKPOINT
-  const sidebarCollapsed = !sidebarOccupied || (narrow ? !layoutInfo.narrowExpanded : layoutInfo.sidebar === 0)
+  const sidebarCollapsed = !sidebarOccupied || layoutInfo.temporarilyCollapsed
+    || (narrow ? !layoutInfo.narrowExpanded : layoutInfo.sidebar === 0)
   const drawerOpen = drawer && !sidebarCollapsed
   // Entering drawer mode from a collapsed rail hides the backing immediately.
   const [sidebarTransition, setSidebarTransition] = useState({ drawer, collapsed: sidebarCollapsed, instant: true })
@@ -201,12 +200,9 @@ export function AppFrame({
     ? 0
     : layoutInfo.sidebar === 0 ? defaultWidth : layoutInfo.sidebar
   const rightbarPreference = layoutInfo.rightbar ?? viewport * RIGHTBAR_DEFAULT_RATIO
-  // A desktop rail on macOS must leave room for the traffic lights.
-  const keepRail = railHeld || layoutInfo.compactSidebar
   const darwin = document.documentElement.dataset.platform === 'darwin'
-  const collapsedWidth = !sidebarOccupied || drawer || !keepRail && (darwin || windowsTitlebar)
-    ? 0
-    : keepRail && darwin ? SIDEBAR_COLLAPSED_DARWIN : SIDEBAR_COLLAPSED
+  const collapsedWidth = !sidebarOccupied || drawer || layoutInfo.compactSidebar || darwin || windowsTitlebar
+    ? 0 : SIDEBAR_COLLAPSED
   // Opening on a narrow frame collapses the left sidebar. Eligibility must
   // include that space before the occupant's first shown report arrives.
   const normal = computeColumns(
@@ -304,12 +300,12 @@ export function AppFrame({
     <MainPanel usePanelInfo={usePanelInfo} renderSlot={renderSlot} />
   ), [usePanelInfo, renderSlot])
   const overlays = useMemo(() => renderSlot('shell.overlay', {}), [renderSlot])
-  // The leading seat serves drawers and fully hidden macOS sidebars.
+  // The leading seat serves drawers and fully hidden sidebars.
   // Windows native captions keep their controls in the caption row instead.
   // AppFrame.module.css reserves clearance for the seat's rendered controls.
-  const leading = useMemo(() => renderSlot('shell.leading', {}), [renderSlot])
+  const leading = useMemo(() => renderSlot('shell.leading', { compactSidebar: layoutInfo.compactSidebar }), [renderSlot, layoutInfo.compactSidebar])
   const sidebarRail = sidebarCollapsed && collapsedWidth > 0
-  const leadingMounted = drawer || darwin && sidebarCollapsed && !sidebarRail
+  const leadingMounted = drawer || sidebarOccupied && sidebarCollapsed && !sidebarRail && !windowsTitlebar
 
   return (
     <div
@@ -341,7 +337,7 @@ export function AppFrame({
         onClick={drawerOpen ? () => { actions.toggleSidebar() } : undefined} />}
       <div className={css.sidebarCol}
         style={drawer ? { width: sidebarWidth } : undefined}
-        {...inertProps(drawer && sidebarCollapsed)}>
+        {...inertProps(leadingMounted && sidebarCollapsed)}>
         {sidebar}
       </div>
       <>

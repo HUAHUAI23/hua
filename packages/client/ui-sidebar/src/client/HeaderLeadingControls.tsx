@@ -17,12 +17,12 @@ export type HeaderLeadingControlsProps =
 /**
  * Sidebar-open and New Session controls in the frame's window-chrome seat.
  * The frame mounts this seat for hidden sidebars and owns its placement.
- * Web shows only the sidebar opener; Desktop also retains New Session.
+ * Compact navigation and Desktop retain New Session when access permits.
  * @param props - Injected sidebar actions, the global access Hook, and the sidebar locale seat.
- * @returns the sidebar toggle, plus New Session on Desktop while access allows `session/create`.
+ * @returns the sidebar toggle, plus New Session when available and access allows `session/create`.
  */
 export function HeaderLeadingControls({
-  toggleSidebar, startSession, trackEntryClick, useRemoteAccess, useShortcuts, t,
+  compactSidebar, toggleSidebar, startSession, trackEntryClick, useRemoteAccess, useShortcuts, t,
 }: HeaderLeadingControlsProps) {
   // A page whose access snapshot excludes starting a Session keeps only the sidebar toggle here.
   const canStartSession = useRemoteAccess('session/create')
@@ -43,7 +43,7 @@ export function HeaderLeadingControls({
           <IconPanelLeftOutlineRegular size={16} />
         </button>
       </Tooltip>
-      {desktop && canStartSession && (
+      {(desktop || compactSidebar) && canStartSession && (
         <Tooltip label={t('session.new.label')} shortcutKeys={newShortcut?.keys} delayMs={500}>
           <button
             type="button"

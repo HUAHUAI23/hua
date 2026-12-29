@@ -15,6 +15,7 @@ import { MOCK_PNG_BASE64 } from './fixtures/three-shot-media.ts'
 import { THREE_SHOT_VIDEO_MODEL_KEY } from './fixtures/three-shot-video-chain.ts'
 import { openFirstSession, useChinese } from './helpers/creation.ts'
 import { expectDecoded } from './helpers/media.ts'
+import { expandSidebar } from './helpers/sidebar.ts'
 
 // 导出用的 zenity 替身也会触发 Linux 原生目录选择器，走查需在页面内选择工作区。
 const BROWSE_WORKSPACES = `- id: directory-picker
@@ -125,9 +126,14 @@ async function switchWorkspaceByPicker(page: Page, folderName: string): Promise<
   await picker.getByRole('button', { name: new RegExp(`^(Open|打开) ${folderName}$`, 'u') }).click()
 }
 
-async function openCanvasGallery(page: Page): Promise<void> {
+async function openGlobalPanel(page: Page, name: RegExp): Promise<void> {
+  await expandSidebar(page)
   await page.getByRole('navigation', { name: /^(Global panels|全局面板)$/u })
-    .getByRole('button', { name: /^(Canvas|画布)$/u }).click()
+    .getByRole('button', { name }).click()
+}
+
+async function openCanvasGallery(page: Page): Promise<void> {
+  await openGlobalPanel(page, /^(Canvas|画布)$/u)
   const backButton = page.getByRole('button', { name: /^(Your canvases|你的画布)$/u })
   const galleryNewButton = page.getByRole('list').getByRole('button', { name: /^(New canvas|新建画布)$/u })
   await expect(backButton.or(galleryNewButton).first()).toBeVisible()
@@ -135,6 +141,7 @@ async function openCanvasGallery(page: Page): Promise<void> {
     await backButton.click()
   }
   await expect(galleryNewButton).toBeVisible()
+  await expect(page.locator('[data-sidebar-collapsed]')).toHaveCount(0)
 }
 
 async function openNamedCanvas(page: Page, title: RegExp, allowAllWorkspaces = false): Promise<void> {
@@ -148,8 +155,7 @@ async function openNamedCanvas(page: Page, title: RegExp, allowAllWorkspaces = f
 }
 
 async function authorThreeEpisodeWork(page: Page, methodName: string, workTitle: string, storySummary: string): Promise<void> {
-  await page.getByRole('navigation', { name: /^(Global panels|全局面板)$/u })
-    .getByRole('button', { name: /^(Writing|文字创作)$/u }).click()
+  await openGlobalPanel(page, /^(Writing|文字创作)$/u)
   await page.getByTestId('playbooks-tab-methods').click()
   await page.getByRole('button', { name: /^(New method|新建方法)$/u }).click()
   const editor = page.getByRole('dialog', { name: /^(Writing method|写作方法)$/u })
@@ -754,9 +760,7 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
       const newWorkspaceDir = join(app.home, 'Documents', 'deepseek-harness', '星际温室')
       expect(existsSync(newWorkspaceDir)).toBe(true)
 
-      if (await app.page.locator('[data-sidebar-rail]').count()) {
-        await app.page.locator('[data-sidebar-toggle]').click()
-      }
+      await expandSidebar(app.page)
       await app.page.getByText('星际温室', { exact: true }).click()
       await expect(
         app.page.getByText('已在独立工作区「星际温室」收到新片剧本，随时可以开始制作。', { exact: true }),

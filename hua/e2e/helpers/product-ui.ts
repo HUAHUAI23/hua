@@ -4,18 +4,29 @@
  * locator actions, because the acceptance runs under tsx.
  */
 import type { Locator, Page } from 'playwright/test'
+import { expandSidebar } from './sidebar.ts'
 
 /** Longer than a page's default: the first launch of an installed application is slow. */
 const APPEAR_TIMEOUT_MS = 60_000
 
 /**
- * Open Settings > generation models, as a user does from the sidebar.
- * @param page - Main window with the Settings button visible.
+ * Open Settings from the sidebar, including from a canvas with navigation collapsed.
+ * @param page - Main workspace window.
+ * @returns The settings dialog.
+ */
+export async function openSettings(page: Page): Promise<Locator> {
+  await expandSidebar(page)
+  await page.getByRole('button', { name: /^(Settings|设置)$/ }).first().click()
+  return page.getByRole('dialog', { name: /^(Settings|设置)$/ })
+}
+
+/**
+ * Open Settings > generation models.
+ * @param page - Main workspace window.
  * @returns The settings dialog.
  */
 export async function openModelsSettings(page: Page): Promise<Locator> {
-  await page.getByRole('button', { name: /^(Settings|设置)$/ }).first().click()
-  const settings = page.getByRole('dialog', { name: /^(Settings|设置)$/ })
+  const settings = await openSettings(page)
   await settings.getByRole('button', { name: /^(Generation models|生成模型)$/ }).click()
   await settings.locator('#hua-settings-models-title').waitFor({ timeout: APPEAR_TIMEOUT_MS })
   return settings

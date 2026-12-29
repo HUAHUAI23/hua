@@ -285,7 +285,7 @@ function LibraryContent({ actions, library, listMedia, openStory, queryClient, t
         .filter(file => file !== null)
       importFiles(files.length ? files : Array.from(event.dataTransfer.files))
     }}>
-    <header className={css.heading}>
+    <header className={css.heading} data-window-drag>
       <h1>{t('panel')}</h1>
       <input type="search" aria-label={t('librarySearch')} placeholder={t('librarySearch')} maxLength={256}
         value={search} onChange={event => { setSearch(event.currentTarget.value) }} />

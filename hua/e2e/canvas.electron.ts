@@ -1,3 +1,5 @@
+import { beginConnection, moveToHandle } from './helpers/canvas.ts'
+import { expandSidebar } from './helpers/sidebar.ts'
 import { readFile } from 'node:fs/promises'
 import { MOCK_PNG_BASE64, SAMPLE_SHOT_MP4_PATH } from './fixtures/three-shot-media.ts'
 import { execFileSync } from 'node:child_process'
@@ -10,7 +12,7 @@ import { generatedThumbnail, withApp } from './fixtures.ts'
 import { fillSceneAssetDialog } from './helpers/assets.ts'
 import { dropVideo, openFirstSession, sendOrdinaryMessage } from './helpers/creation.ts'
 import { expectDecoded } from './helpers/media.ts'
-import { addImageNode, generateImage, generationNode } from './helpers/product-ui.ts'
+import { addImageNode, generateImage, generationNode, openSettings } from './helpers/product-ui.ts'
 import { createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
 
 /** Wait until an element lies entirely inside the canvas pane, which excludes the docked conversation. */
@@ -487,23 +489,18 @@ test('右键、双击空白处与「新建节点」按钮打开同一新建菜�
   })
 })
 
-test('画布编辑页左侧对话、右侧画布：导航收成图标栏，宽度可拖动并在重启后保留，助手写入时保留视口', async () => {
+test('画布编辑页左侧对话、右侧画布：导航完全收起，宽度可拖动并在重启后保留，助手写入时保留视口', async () => {
   await withApp(async ({ openCanvas, reopenCanvas, chat, page, resizeWindow, restart }) => {
     await resizeWindow(1440, 900)
     const frame = page.locator('[data-sidebar-collapsed]')
     await expect(frame).toHaveCount(0)
     await openCanvas()
     await expect(frame).toHaveCount(1)
-    // Every entry of the icon rail keeps a glyph.
-    const rail = page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ })
-    await expect(rail.getByRole('button').first()).toBeVisible()
-    expect(await rail.getByRole('button').evaluateAll(rows => rows.filter(row => row.querySelector('svg') === null).map(row => row.getAttribute('aria-label')))).toEqual([])
+    await expect(page.locator('[data-sidebar-rail]')).toHaveCount(0)
     const editor = page.locator('main[data-mode]')
     const conversation = editor.getByRole('complementary', { name: /^(Conversation|对话)$/ })
     const canvas = editor.locator('.react-flow')
-    // Wait for the sidebar to finish collapsing to its rail before measuring the editor.
-    await expect.poll(async () => (await editor.boundingBox())?.x ?? Infinity).toBeLessThan(100)
-    await page.waitForTimeout(300)
+    await expect.poll(async () => (await editor.boundingBox())?.x).toBe(0)
     const editorBox = (await editor.boundingBox())!
     let conversationBox = (await conversation.boundingBox())!
     const canvasBox = (await canvas.boundingBox())!
@@ -569,13 +566,10 @@ test('画布编辑页左侧对话、右侧画布：导航收成图标栏，宽�
 })
 
 /**
- * Window chrome the editor rail must coexist with. Linux runs the native chrome; macOS and Windows chrome are
- * reproduced on the document root as their preloads mark it, so the packaged-only layouts run in CI on Linux.
+ * Reproduce the desktop preload markers on Linux so each native title bar layout runs in CI.
  */
-const RAIL_CHROMES = ['native', 'darwin', 'windows'] as const
-
-for (const chrome of RAIL_CHROMES) {
-  test(`画布编辑页导航以图标栏常驻，各入口与「设置」在最小窗口到 1440 宽都能按用户方式点开（${chrome}）`, async () => {
+for (const chrome of ['native', 'darwin', 'windows'] as const) {
+  test(`画布编辑页隐藏导航，展开后可用设置，离开时尊重手动选择（${chrome}）`, async () => {
     await withApp(async ({ openCanvas, page, resizeWindow }) => {
       await page.evaluate((mode) => {
         const root = document.documentElement
@@ -587,35 +581,44 @@ for (const chrome of RAIL_CHROMES) {
       }, chrome)
       await resizeWindow(1440, 900)
       await openCanvas()
-      const rail = page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ })
-      const settings = page.getByRole('button', { name: /^(Settings|设置)$/ })
+      const editor = page.locator('main[data-mode]')
+      const home = editor.getByRole('button', { name: /^(Your canvases|你的画布)$/u })
+      const settings = page.getByRole('button', { name: /^(Settings|设置)$/u })
+      await home.click()
+      await expect(settings).toBeVisible()
+      await openCanvas()
       for (const width of [1440, 1024, 768, 520]) {
         await resizeWindow(width, 900)
-        await expect(page.locator('[data-sidebar-rail]')).toHaveCount(1)
-        await expect(page.locator('[data-sidebar-drawer]')).toHaveCount(0)
-        // Every rail entry and Settings is fully opaque once the collapse settles, and is the topmost element under
-        // its own centre: nothing in the editor covers it.
-        const entries = [...await rail.getByRole('button').all(), settings]
-        expect(entries.length).toBeGreaterThan(1)
-        for (const entry of entries) {
-          await expect(entry).toBeInViewport({ ratio: 1 })
-          await expect.poll(() => entry.evaluate((element) => {
-            const box = element.getBoundingClientRect()
-            if (!element.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))) return 'covered'
-            for (let node: Element | null = element; node !== null; node = node.parentElement) {
-              if (getComputedStyle(node).opacity !== '1') return 'transparent'
-              if (node.getAnimations().some(animation => animation.playState === 'running')) return 'animating'
-            }
-            return 'visible'
-          })).toBe('visible')
+        await expect(page.locator('[data-sidebar-rail]')).toHaveCount(0)
+        await expect(page.locator('[data-sidebar-collapsed]')).toHaveCount(1)
+        await expect.poll(async () => (await editor.boundingBox())?.x).toBe(0)
+        await expect(settings).toBeHidden()
+        if (chrome === 'darwin') {
+          const strip = page.locator('[data-global-panel] [data-window-drag][aria-hidden=true]')
+          await expect(strip).toHaveCSS('height', '48px')
+          expect((await strip.boundingBox())?.y).toBe(0)
+          await expect(strip).toHaveCSS('-webkit-app-region', 'drag')
+          await expect(home).toHaveCSS('-webkit-app-region', 'no-drag')
         }
-        if (width === 1440 || width === 1024) await page.screenshot({ path: test.info().outputPath(`editor-rail-${chrome}-${String(width)}.png`) })
-        await settings.click()
-        const dialog = page.getByRole('dialog', { name: /^(Settings|设置)$/ })
+        if (width === 1440 || width === 520) {
+          for (const colorScheme of ['light', 'dark'] as const) {
+            await page.emulateMedia({ colorScheme })
+            await page.mouse.move(1, 1)
+            await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`editor-${chrome}-${String(width)}-${colorScheme}.png`) })
+          }
+        }
+        const dialog = await openSettings(page)
         await expect(dialog).toBeVisible()
+        if (chrome === 'darwin') await expect(dialog.locator(':scope > [data-window-drag]')).toHaveCSS('-webkit-app-region', 'drag')
         await page.keyboard.press('Escape')
         await expect(dialog).toHaveCount(0)
+        if (await page.locator('[data-sidebar-collapsed]').count() === 0) await page.locator('[data-sidebar-toggle]').click()
       }
+      await resizeWindow(1440, 900)
+      await home.click()
+      await expect(page.locator('[data-sidebar-collapsed]')).toHaveCount(1)
+      await expandSidebar(page)
+      await expect(settings).toBeVisible()
     })
   })
 }
@@ -749,17 +752,11 @@ for (const kind of ['image_generation', 'video_generation']) {
       const inputs = page.locator('[data-side="target"]')
       await expect(inputs).toHaveCount(1)
       await expect(page.locator('[data-side="source"]')).toHaveCount(1)
-      // Aim at the visible plus. The 1px anchor can shrink below a pixel after auto-zoom.
-      await page.locator('[data-handle-id="output"]').hover({ position: { x: 18, y: 0 } })
-      await page.mouse.down()
-      for (const input of await inputs.all()) {
-        const box = await input.boundingBox()
-        if (!box) throw new Error('Missing input handle')
-        for (const offset of [18, 30]) {
-          await page.mouse.move(box.x + box.width / 2 - offset, box.y + box.height / 2, { steps: 6 })
-          await expect(input).toHaveClass(/connectingto/)
-          await expect(page.locator('.react-flow__connection path[data-invalid]')).toHaveAttribute('data-invalid', 'true')
-        }
+      await beginConnection(page.locator('[data-handle-id="output"]'))
+      for (const offset of [-18, -30]) {
+        await moveToHandle(inputs, offset)
+        await expect(inputs).toHaveClass(/connectingto/)
+        await expect(page.locator('.react-flow__connection path[data-invalid]')).toHaveAttribute('data-invalid', 'true')
       }
       await page.mouse.up()
       await expect(page.locator('.react-flow__edge')).toHaveCount(0)
@@ -796,8 +793,7 @@ test('从生图输出拖到空白处新建生视频，首帧连线与节点一�
     const drag = async () => {
       expect(await page.evaluate(({ x, y }) =>
         document.elementFromPoint(x, y)?.classList.contains('react-flow__pane'), { x: dropX, y })).toBe(true)
-      await source.hover()
-      await page.mouse.down()
+      await beginConnection(source)
       await page.mouse.move(dropX, y, { steps: 16 })
       const drop = await canvasPoint(source, { x: dropX, y })
       await page.mouse.up()
@@ -923,7 +919,7 @@ for (const language of ['zh', 'en'] as const) {
         }
       }
       if (language === 'en') {
-        await page.locator('[data-sidebar-toggle]').click()
+        await expandSidebar(page)
         const label = page.getByText('Automations', { exact: true })
         await expect(label).toBeVisible()
         await expect.poll(() => label.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)

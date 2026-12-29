@@ -373,7 +373,7 @@ function PlaybooksWorkspaceInner({
   return (
     <main className={styles.shell} data-testid="playbooks-workspace" data-view={working ? 'work' : 'library'}>
       <div className={styles.mainColumn}>
-        {working ? null : <header className={styles.header}>
+        {working ? null : <header className={styles.header} data-window-drag>
           <div className={styles.titleRow}>
             <h1 className={styles.title}>{t('workbenchTitle')}</h1>
             {projects && view === 'scripts' ? (

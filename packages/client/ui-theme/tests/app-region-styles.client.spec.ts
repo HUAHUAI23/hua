@@ -14,7 +14,7 @@
  * geometry itself is the browser lane's claim — ui-theme cannot see layout.
  */
 import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { packageFiles, packageStylesheets, parseRules, type CssRule } from './stylesheet-scan.ts'
@@ -66,6 +66,58 @@ interface ChromeRow {
 }
 
 const CHROME_ROWS: readonly ChromeRow[] = [
+  {
+    file: '../hua/packages/client/ui-layout/src/client/panel.module.css',
+    selector: '.homeHeader',
+    markup: '../hua/packages/client/ui-layout/src/client/Gallery.tsx',
+  },
+  {
+    file: '../hua/packages/client/ui-layout/src/client/panel.module.css',
+    selector: '.canvasHeader',
+    markup: '../hua/packages/client/ui-layout/src/client/panel.tsx',
+  },
+  {
+    file: '../hua/packages/client/ui-layout/src/client/panel.module.css',
+    selector: '.chatHeader',
+    markup: '../hua/packages/client/ui-layout/src/client/panel.tsx',
+  },
+  {
+    file: '../hua/packages/client/ui-assets/src/client/library.module.css',
+    selector: '.heading',
+    markup: '../hua/packages/client/ui-assets/src/client/AssetLibrary.tsx',
+  },
+  {
+    file: '../hua/packages/client/ui-knowledge/src/client/knowledge.module.css',
+    selector: '.heading',
+    markup: '../hua/packages/client/ui-knowledge/src/client/KnowledgePage.tsx',
+  },
+  {
+    file: '../hua/packages/client/ui-playbooks/src/client/playbooks.module.css',
+    selector: '.header',
+    markup: '../hua/packages/client/ui-playbooks/src/client/PlaybooksWorkspace.tsx',
+  },
+  {
+    file: '../hua/packages/client/ui-playbooks/src/client/workspace.module.css',
+    selector: '.header',
+    markup: '../hua/packages/client/ui-playbooks/src/client/ScriptDetailShell.tsx',
+  },
+  {
+    file: '../hua/packages/client/ui-documents/src/client/documents.module.css',
+    selector: '.header',
+    markup: '../hua/packages/client/ui-documents/src/client/DocumentsWorkspace.tsx',
+  },
+  {
+    file: '../hua/packages/client/ui-layout/src/client/panel.module.css',
+    selector: '.editorStrip',
+    markup: '../hua/packages/client/ui-layout/src/client/panel.tsx',
+  },
+  {
+    file: 'client/ui-settings-general/src/client/SettingsRoot.module.css',
+    selector: '.pageStrip',
+    markup: 'client/ui-settings-general/src/client/SettingsRoot.tsx',
+    height: ['height', 'var(--dsh-frame-top-clearance, 0px)'],
+  },
+
   {
     file: 'client/ui-settings-account/src/client/OnboardingSurface.module.css',
     selector: '.dragBand',
@@ -211,7 +263,7 @@ function referencesRow(tag: string, row: ChromeRow): boolean {
  * @returns the path below packages/.
  */
 function underPackages(file: string): string {
-  return file.slice(file.lastIndexOf('/packages/') + '/packages/'.length)
+  return relative(PACKAGES_DIR, file).replaceAll('\\', '/')
 }
 
 /**
@@ -222,7 +274,7 @@ function underPackages(file: string): string {
  * @returns the value text, or undefined when the rule or declaration is absent.
  */
 function declaredValue(file: string, selector: string, property: string): string | undefined {
-  const path = packageStylesheets().find(candidate => candidate.endsWith(`/${file}`))
+  const path = packageStylesheets().find(candidate => underPackages(candidate) === file)
   /* v8 ignore next -- the manifest names shipped stylesheets; a missing one is reported by the height assertion below. */
   if (path === undefined) return undefined
   const rule = parseRules(readFileSync(path, 'utf8')).find(candidate => candidate.selectors.includes(selector))
@@ -278,7 +330,7 @@ describe('window drag-region ownership', () => {
       if (!file.includes('/src/')) continue
       for (const tag of openingTags(readFileSync(file, 'utf8'))) {
         if (!DRAG_MARK_PATTERN.test(tag)) continue
-        const row = CHROME_ROWS.find(candidate => file.endsWith(`/${candidate.markup}`) && referencesRow(tag, candidate))
+        const row = CHROME_ROWS.find(candidate => underPackages(file) === candidate.markup && referencesRow(tag, candidate))
         found.push(row === undefined ? `${underPackages(file)} <unmatched ${DRAG_MARK} tag>` : `${row.markup} ${row.selector}`)
       }
     }

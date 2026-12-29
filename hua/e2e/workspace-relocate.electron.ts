@@ -1,4 +1,5 @@
 /** 工作区文件夹在应用外改名后，重新关联原来的创作数据。 */
+import { expandSidebar } from './helpers/sidebar.ts'
 import { mkdir, rename, rmdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -41,6 +42,7 @@ test('移动工作区后恢复原画布、任务历史、角色和作品', async
     await page.getByPlaceholder(/补充外貌/u).fill('守塔人，身穿深蓝色雨衣')
     await button('创建资产').click()
     await expect(page.getByTestId('hua-asset-detail-panel')).toContainText('林岚')
+    await expandSidebar(page)
     await button('文字创作').click()
     await page.getByTestId('playbooks-new-script-card').click()
     const modal = page.getByTestId('create-script-modal')
@@ -122,6 +124,7 @@ test('移动工作区后恢复原画布、任务历史、角色和作品', async
     await app.page.locator('[data-node-history] header button').click()
     await app.openAssetsBoard()
     await expect(app.page.getByTestId('hua-assets-board')).toContainText('林岚')
+    await expandSidebar(app.page)
     await app.page.getByRole('button', { name: '文字创作', exact: true }).click()
     await app.page.getByTestId(/^playbook-script-card-/u).filter({ hasText: '守塔人的清晨' }).click()
     await expect(app.page.getByTestId('script-detail-title')).toHaveText('守塔人的清晨')

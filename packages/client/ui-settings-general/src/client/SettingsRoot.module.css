@@ -277,6 +277,13 @@
   padding-top: var(--dsh-frame-top-clearance, 0px);
 }
 
+.pageStrip {
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--dsh-frame-top-clearance, 0px);
+  pointer-events: none;
+}
+
 .page .navTitle,
 .page .nav {
   background: var(--dsw-specific-sidebar-fill);
