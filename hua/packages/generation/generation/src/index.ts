@@ -135,6 +135,8 @@ export interface ModelCapabilities {
   readonly maxReferenceImages?: number
   readonly maxReferenceVideos?: number
   readonly maxReferenceAudio?: number
+  readonly minInputImageWidth?: number
+  readonly minInputImageHeight?: number
   readonly supportsFirstFrame?: boolean
   readonly supportsLastFrame?: boolean
   readonly supportsReferenceImages?: boolean

@@ -12,7 +12,7 @@ Host provider for authoritative canvas rooms. It restores each room from its lat
 
 生成节点直接选取的媒体按 `<canvasId>:<nodeId>:<slotItemId>` 保留引用，移除、撤销和重做与槽位变更在同一事务中生效。来自连线的条目沿用上游节点的引用。文件导入的槽位和本地版本带有 `uploaded: true`，以 `upload` 角色保存引用。选取已有媒体、拖入故事图片和旧数据沿用 `source` 角色。
 
-本地上传节点的首版以 `<canvasId>:<nodeId>` 作为 `canvas_node` 引用的 owner ID。后续版本在末尾加 `:v2`、`:v3` 等，切换版本保留各版引用，复制节点只带当前素材。资产库按引用中的版本号读取文件名，核对媒体 ID 后才返回标题。MED 查询项目访问权时，Host 按画布当前所属项目解析该引用，已删除或未绑定项目的画布不授予访问权。
+本地上传节点的首版以 `<canvasId>:<nodeId>` 作为 `canvas_node` 引用的 owner ID。后续版本在末尾加 `:v2`、`:v3` 等，切换版本保留各版引用，复制节点只带当前素材。生成节点的本地派生版本（`purpose: 'derived'`，如裁切结果）以 `<canvasId>:<nodeId>:derived:<taskId>:<index>` 同步 `canvas_node` 引用，随撤销、重做、删除与复制同步增减。资产库按引用中的版本号读取文件名，核对媒体 ID 后才返回标题。MED 查询项目访问权时，Host 按画布当前所属项目解析该引用，已删除或未绑定项目的画布不授予访问权。
 
 Canvas nodes use nested Y.Maps. Prompt and text fields use Y.Text. The provider validates node and edge projections before returning them to callers.
 

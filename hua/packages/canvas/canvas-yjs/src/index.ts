@@ -19,7 +19,21 @@ import { isDeepStrictEqual } from 'node:util'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import Schema from '@deepseek-ai/schemastery'
 import { type RemoteStream, Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import type { CanvasManagement, AgentCallId, ApplyResult, CanvasChange, CanvasOp, CanvasOrigin, CanvasService, CanvasWorkspace, CanvasSnapshot, ChangeOptions, UndoScope } from '@hua/canvas'
+import type {
+  CanvasManagement,
+  AgentCallId,
+  ApplyResult,
+  CanvasChange,
+  CanvasCropImageInput,
+  CanvasCropImageResult,
+  CanvasOp,
+  CanvasOrigin,
+  CanvasService,
+  CanvasWorkspace,
+  CanvasSnapshot,
+  ChangeOptions,
+  UndoScope,
+} from '@hua/canvas'
 import type { AgentUndoStatus, CanvasMeta } from '@hua/canvas/types'
 import type { InsertPlanInput, InsertPlanResult, PlanOrigin } from '@hua/canvas'
 import type { CanvasPreview, CanvasTarget, CanvasAddLeaf, CanvasAddNode, CanvasEdit, CanvasDelta, CanvasFrame, CanvasAck, CanvasCreateRequest, CanvasView, CanvasListValue } from './types.ts'
@@ -28,12 +42,13 @@ import {
   CanvasEdgeSchema, CanvasIdSchema, CanvasNodeSchema, DocumentIdSchema, ModelKeySchema, NodeIdSchema, ProjectIdSchema,
 } from '@hua/contracts'
 import type { CanvasEdge, CanvasNode, NodeFrame, NodeInit } from '@hua/contracts'
-import type { MediaStore } from '@hua/media-store'
+import type { MediaDerive, MediaStore } from '@hua/media-store'
 import type { CanvasId, MediaObjectId, NodeId, ProjectId } from '@hua/ids'
 import { newCanvasId, newEdgeId, newNodeId } from '@hua/ids'
 import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
 import * as Y from 'yjs'
 import { captureNodes, pasteNodes } from './clipboard.ts'
+import { cropCanvasNodeImage } from './crop.ts'
 import { invalidOperation, membershipChanges, stageOperations } from './operations.ts'
 import { captureStep, previewHistory, previewPlanHistory, recordWrites, type HistoryStep } from './history.ts'
 import { validateCanvas } from './validate.ts'
@@ -107,6 +122,8 @@ export interface CanvasYjsProvider extends Required<Pick<CanvasService, 'splitTe
   compact(id: CanvasId): void
   /** Inserts or recompiles a reviewed plan without starting generation. */
   insertPlan(id: CanvasId, input: InsertPlanInput, origin: PlanOrigin): InsertPlanResult
+  /** Non-destructively crops an image generation or image upload node in one undoable transaction. */
+  cropImage(input: CanvasCropImageInput, origin: CanvasOrigin, signal?: AbortSignal): Promise<CanvasCropImageResult>
 }
 
 /** Validated internal writes that pass through the provider's single-node writer. */
@@ -165,6 +182,12 @@ export function apply(ctx: Context, config: Config): void {
       provider.mediaStore = scope.mediaStore
       return () => { provider.mediaStore = undefined }
     }, 'canvas media store')
+  })
+  ctx.inject(['mediaDerive'], scope => {
+    scope.effect(() => {
+      provider.mediaDerive = scope.mediaDerive
+      return () => { provider.mediaDerive = undefined }
+    }, 'canvas media derive')
   })
   new CanvasServiceController(ctx, provider)
   new CanvasYjsService(ctx, provider)
@@ -688,6 +711,11 @@ export class CanvasServiceController extends Service implements CanvasService {
   insertPlan(id: CanvasId, input: InsertPlanInput, origin: PlanOrigin): InsertPlanResult {
     return this.provider.insertPlan(id, input, origin)
   }
+
+  /** Non-destructively crops a canvas image node through the shared Host derivation service. */
+  cropImage(input: CanvasCropImageInput, origin: CanvasOrigin, signal?: AbortSignal): Promise<CanvasCropImageResult> {
+    return this.provider.cropImage(input, origin, signal)
+  }
 }
 
 function historySequence(seq: number): number {
@@ -820,6 +848,11 @@ export class CanvasYjsService extends Service implements CanvasYjsProvider {
     return this.provider.insertPlan(id, input, origin)
   }
 
+  /** Non-destructively crops a canvas image node through the shared Host derivation service. */
+  cropImage(input: CanvasCropImageInput, origin: CanvasOrigin, signal?: AbortSignal): Promise<CanvasCropImageResult> {
+    return this.provider.cropImage(input, origin, signal)
+  }
+
   /** Writes a compacted snapshot and removes update rows covered by it. */
   compact(id: CanvasId): void {
     this.provider.compact(id)
@@ -830,6 +863,8 @@ export class CanvasYjsService extends Service implements CanvasYjsProvider {
 export class CanvasYjsProviderService implements CanvasYjsProvider {
   /** Only writes changing upload references require the media plugin. */
   mediaStore: MediaStore | undefined
+  /** Non-destructive image edits use the shared Host media derivation service. */
+  mediaDerive: MediaDerive | undefined
   readonly #database: HuaDb
   readonly #config: Config
   readonly #steps = new WeakMap<Y.UndoManager['undoStack'][number], HistoryStep>()
@@ -1332,6 +1367,11 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     return this.commitWrites(id, origin, writes)
   }
 
+  /** Non-destructively crops an image generation or image upload node in one undoable transaction. */
+  cropImage(input: CanvasCropImageInput, origin: CanvasOrigin, signal?: AbortSignal): Promise<CanvasCropImageResult> {
+    return cropCanvasNodeImage(this, this.mediaDerive, input, origin, signal)
+  }
+
   private commitWrites(id: CanvasId, origin: CanvasOrigin, writes: readonly CanvasWrite[], projection?: readonly PlanChange[]): number {
     const canonicalOrigin = normalizeOrigin(origin)
     if (canonicalOrigin === null) {
@@ -1437,9 +1477,24 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     })
   }
 
+  private derivedMediaLookup(session: SqliteSession): ((mediaId: MediaObjectId) => boolean) | undefined {
+    if (!this.mediaStore) return undefined
+    const hasTable = session.get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='media_objects'")
+    if (!hasTable) return undefined
+    const cache = new Map<MediaObjectId, boolean>()
+    return mediaId => {
+      const cached = cache.get(mediaId)
+      if (cached !== undefined) return cached
+      const derived = session.get('SELECT purpose FROM media_objects WHERE id = ?', [mediaId])?.purpose === 'derived'
+      cache.set(mediaId, derived)
+      return derived
+    }
+  }
+
   private syncMedia(session: SqliteSession, id: CanvasId, before: readonly CanvasNode[], after: readonly CanvasNode[]): void {
-    const prior = nodeMedia(before, !!this.mediaStore)
-    const next = nodeMedia(after, !!this.mediaStore)
+    const isDerived = this.derivedMediaLookup(session)
+    const prior = nodeMedia(before, !!this.mediaStore, isDerived)
+    const next = nodeMedia(after, !!this.mediaStore, isDerived)
     for (const key of new Set([...prior.keys(), ...next.keys()])) {
       const oldRef = prior.get(key)
       const newRef = next.get(key)
@@ -1832,7 +1887,11 @@ function getStoredNodeType(node: Y.Map<unknown>): unknown {
 }
 
 // A direct attachment can outlive its original asset or upload node. Graph inputs follow their source node.
-function nodeMedia(nodes: readonly CanvasNode[], includeSlots: boolean) {
+function nodeMedia(
+  nodes: readonly CanvasNode[],
+  includeSlots: boolean,
+  isDerived?: (mediaId: MediaObjectId) => boolean,
+) {
   const uploads = new Map<string, { mediaObjectId: MediaObjectId; uploaded?: true | undefined }>()
   for (const { id, data } of nodes) {
     if (data.nodeType === 'local_upload' && data.media) {
@@ -1847,6 +1906,15 @@ function nodeMedia(nodes: readonly CanvasNode[], includeSlots: boolean) {
           if (item.source.type === 'media_object') uploads.set(`${id}:${item.id}`, item.source)
         }
       }
+    }
+    if (includeSlots && isDerived && 'mediaView' in data) {
+      data.mediaView.versions.forEach(version => {
+        version.mediaIds.forEach((mediaObjectId, index) => {
+          if (isDerived(mediaObjectId)) {
+            uploads.set(`${id}:derived:${version.taskId}:${index}`, { mediaObjectId })
+          }
+        })
+      })
     }
   }
   return uploads
