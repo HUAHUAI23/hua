@@ -441,7 +441,7 @@ export function ScriptDetailShell({
 
   return (
     <div className={styles.workspace} data-testid="playbook-script-detail" ref={setWorkspace}>
-      <header className={styles.header}>
+      <header className={styles.header} data-window-drag>
         <button aria-label={t('detailBackToList')} className={styles.iconButton} data-testid="script-detail-back"
           onClick={onBackToList} title={t('detailBackToList')} type="button">
           <IconChevronLeftOutlineRegular aria-hidden="true" size={18} />

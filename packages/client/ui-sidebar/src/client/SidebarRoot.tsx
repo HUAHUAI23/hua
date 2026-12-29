@@ -218,11 +218,11 @@ export function SidebarRoot({
     const controlled = sidebarFocus.current?.getAttribute('aria-controls')?.split(/\s+/) ?? []
     const ownsMenuFocus = controlled.some(id => document.getElementById(id)?.contains(document.activeElement))
     if (sidebarFocus.current !== document.activeElement && !ownsMenuFocus) return
-    const opener = drawer
+    const opener = drawer || width === 0 && !windowsTitlebar
       ? column.current?.ownerDocument.querySelector<HTMLElement>('[data-sidebar-opener]')
       : column.current?.querySelector<HTMLElement>('[data-sidebar-toggle]')
     if (opener != null && !isBehindModal(opener)) focusWithoutRing(opener, { preventScroll: true })
-  }, [drawer, collapsed])
+  }, [drawer, collapsed, width, windowsTitlebar])
   const [pointerInside, setPointerInside] = useState(false)
   // Inside is decided by the column's BOX, not by DOM containment, for every
   // pointer move that reaches the column. ui-settings renders its
@@ -257,11 +257,6 @@ export function SidebarRoot({
   }
 
   const darwinDesktop = isDarwinDesktop()
-  // A settled closed column that the frame still gives width is an icon rail (a drawer always renders wide). Desktop window chrome normally
-  // hides the closed column; when the frame holds a rail there instead, the rail lists every entry, and on macOS
-  // its toggle moves below the traffic-light strip.
-  const desktopRail = !wide && width > 0 && (darwinDesktop || windowsTitlebar)
-  const darwinRail = desktopRail && darwinDesktop
   // Rail resting state is the whale mark; hovering swaps in the panel icon
   // (the expand affordance, figma sidebar-hover flow). Expanded it is a plain
   // panel icon.
@@ -298,7 +293,7 @@ export function SidebarRoot({
       aria-label={drawer ? t('navigation.label') : undefined}
       tabIndex={drawer ? -1 : undefined}
       className={clsx(
-        css.root, !wide && css.collapsed, !wide && animateRail.current && css.railIn, desktopRail && css.desktopRail,
+        css.root, !wide && css.collapsed, !wide && animateRail.current && css.railIn,
         !drawer && collapsed && wide && css.fading, !pointerInside && css.quietBars,
       )}
       style={wide ? { width: !drawer && collapsed ? lastWideWidth.current : width } : undefined}
@@ -309,7 +304,7 @@ export function SidebarRoot({
     >
       {/* macOS hiddenInset titlebar: the strip shares the row with the
           traffic lights and keeps the toggle at the sidebar's top-right. */}
-      {darwinDesktop && <div className={css.topStrip} data-window-drag>{!darwinRail && toggle}</div>}
+      {darwinDesktop && <div className={css.topStrip} data-window-drag>{toggle}</div>}
       <div className={css.logoRow} data-window-drag>
         {/* Expanded, the brand doubles as a New Session shortcut while the
             access snapshot allows `session/create` — except on
@@ -358,7 +353,7 @@ export function SidebarRoot({
               </button>
             )
         })()}
-        {(!darwinDesktop || darwinRail) && toggle}
+        {!darwinDesktop && toggle}
       </div>
 
       {/* The label fades before the hover/focus shortcut, including on translucent backgrounds. */}

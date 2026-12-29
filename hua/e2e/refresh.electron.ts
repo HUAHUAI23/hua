@@ -1,4 +1,5 @@
 /** Exercise the Hua navigation preset and the two palettes in the assembled desktop client. */
+import { expandSidebar } from './helpers/sidebar.ts'
 import { expect, test } from 'playwright/test'
 import { startHuaMockLlmServer } from '../../apps/desktop/scripts/hua-mock-llm.ts'
 import { withApp } from './fixtures.ts'
@@ -12,7 +13,7 @@ const reply = [
   '3. **特写**　潮水退去，沙滩上留下一枚贝壳。',
 ].join('\n')
 
-test('侧栏保留创作入口，亮暗主题下会话可收起并从图标栏打开账号', async () => {
+test('侧栏保留创作入口，亮暗主题下会话可收起并展开侧栏打开账号', async () => {
   await withApp(async ({ page, resizeWindow }) => {
     await resizeWindow(1440, 900)
     const button = (name: string) => page.getByRole('button', { name, exact: true })
@@ -86,16 +87,17 @@ test('侧栏保留创作入口，亮暗主题下会话可收起并从图标栏�
       .toHaveText(['画布', '文字创作', '资产', '知识库', '插件', '自动化任务', '更多'])
     await expect(page.locator('[data-side="sidebar"]')).toHaveCSS('left', '204px')
     await page.locator('[data-sidebar-toggle]').click()
-    await expect(button('账号')).toHaveText('')
-    await page.locator('[data-sidebar-toggle]').click()
+    await expect(button('账号')).toBeHidden()
+    await expandSidebar(page)
     await expect(button('账号')).toHaveText('账号')
     await input.fill('未发送的草稿')
     await page.locator('[data-sidebar-toggle]').focus()
     await page.keyboard.press('ControlOrMeta+b')
-    await expect(page.locator('[data-sidebar-rail]')).toBeVisible()
-    await expect(button('账号')).toHaveText('')
-    await button('账号').focus()
-    await page.screenshot({ animations: 'disabled', path: test.info().outputPath('rail.png') })
+    await expect(page.locator('[data-sidebar-opener]')).toBeFocused()
+    await expect(button('账号')).toBeHidden()
+    await expect(page.locator('[data-shell-leading] button')).toHaveCount(2)
+    await page.screenshot({ animations: 'disabled', path: test.info().outputPath('collapsed.png') })
+    await expandSidebar(page)
     await button('账号').click()
     await expect(settings.getByRole('region', { name: 'hua 账号' })).toBeVisible()
     await page.keyboard.press('Escape')
@@ -112,6 +114,51 @@ test('侧栏保留创作入口，亮暗主题下会话可收起并从图标栏�
     await resizeWindow(1024, 768)
     await page.screenshot({ animations: 'disabled', path: test.info().outputPath('narrow.png') })
   }, { llm: options => startHuaMockLlmServer({ ...options, defaultReply: reply }) })
+})
+
+test('macOS 各创作页收起导航后标题避开窗口按钮，搜索和下拉控件保留点击区域', async () => {
+  await withApp(async ({ page, resizeWindow }) => {
+    await resizeWindow(1440, 900)
+    await page.evaluate(() => {
+      document.documentElement.dataset.platform = 'darwin'
+      delete document.documentElement.dataset.windowsTitlebar
+    })
+    const navigation = page.getByRole('navigation', { name: 'Global panels' })
+    const checkHeader = async () => {
+      await page.locator('[data-sidebar-toggle]').click()
+      const header = page.locator('[data-global-panel] header[data-window-drag]').first()
+      await expect(header).toHaveCSS('-webkit-app-region', 'drag')
+      await expect.poll(async () => (await header.boundingBox())?.x).toBe(0)
+      expect((await header.boundingBox())?.y).toBe(0)
+      const controls = header.locator('button, input, select, [role=radio]').filter({ visible: true })
+      const title = header.getByRole('heading').first()
+      await expect(title).toBeVisible()
+      expect((await title.boundingBox())?.y).toBeGreaterThanOrEqual(48)
+      const exceptions = await controls.evaluateAll(items => items.filter(item =>
+        item.getBoundingClientRect().top < 48 || getComputedStyle(item).getPropertyValue('-webkit-app-region') !== 'no-drag',
+      ).map(item => item.outerHTML))
+      expect(exceptions).toEqual([])
+      await expandSidebar(page)
+    }
+    await expect(page.getByRole('heading', { name: 'Your canvases' })).toBeVisible()
+    await checkHeader()
+    for (const [name, id] of [['Assets', 'hua-library'], ['Knowledge', 'hua-knowledge'], ['Writing', 'playbooks-workspace']] as const) {
+      await navigation.getByRole('button', { name, exact: true }).click()
+      await expect(page.getByTestId(id)).toBeVisible()
+      await checkHeader()
+    }
+    await page.getByTestId('playbooks-new-script-card').click()
+    const form = page.getByTestId('create-script-modal')
+    await form.getByTestId('create-script-title').fill('The lighthouse')
+    await form.getByTestId('create-script-story').fill('A keeper reads a letter from the sea.')
+    await form.getByRole('button', { name: 'Create work', exact: true }).click()
+    await expect(page.getByTestId('script-detail-title')).toHaveText('The lighthouse')
+    await checkHeader()
+    await page.getByTestId('script-detail-back').click()
+    await page.getByTestId('writing-documents').click()
+    await expect(page.getByTestId('documents-workspace')).toBeVisible()
+    await checkHeader()
+  })
 })
 
 test('创作页、画布首页和账号在亮暗主题下保留主操作', async () => {
@@ -194,6 +241,7 @@ test('独立画布可新建资产、作品和文档，弹窗可用 Escape 返回
     await shot('library')
     await page.getByTestId('hua-assets-board').getByRole('button', { name: '手动新建', exact: true }).click()
     await dismiss('hua-assets-form-dialog', 'new-asset')
+    await expandSidebar(page)
     await panels.getByRole('button', { name: '文字创作', exact: true }).click()
     await page.getByTestId('playbooks-new-script-button').click()
     await dismiss('create-script-modal', 'new-script')

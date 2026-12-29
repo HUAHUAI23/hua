@@ -151,7 +151,7 @@ export function CanvasGallery({ children, workspaces, items, t, actions, open, c
   const match = query.trim().toLocaleLowerCase()
   const visible = items.filter(item => item.title.toLocaleLowerCase().includes(match)).sort((a, b) => b.updatedAt - a.updatedAt)
   return <>
-    <header className={css.homeHeader}>
+    <header className={css.homeHeader} data-window-drag>
       <h1>{t('home')}</h1>
       {children}
       {items.length > 0 && <div className={css.homeActions}>

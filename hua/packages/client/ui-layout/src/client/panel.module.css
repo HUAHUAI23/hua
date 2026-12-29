@@ -2,6 +2,23 @@
 .home { font-size: 14px; overflow: auto; padding: 0 28px 28px; }
 .homeHeader, .canvasHeader { display: flex; align-items: center; gap: 12px; }
 .homeHeader { flex-wrap: wrap; padding: 24px 0; }
+:global([data-platform='darwin']) .homeHeader {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin-inline: -28px;
+  padding: var(--dsh-frame-top-clearance) 28px 24px;
+  background: var(--dsw-alias-bg-base);
+}
+
+/* The split workspace can show only a conversation or only the canvas. */
+.editorStrip {
+  flex: none;
+  height: 0;
+}
+:global([data-platform='darwin']) .editorStrip {
+  height: var(--dsh-frame-top-clearance);
+}
 .homeHeader h1 { flex: 1 0 auto; margin: 0; font-size: 20px; font-weight: 600; }
 .homeActions { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .search { position: relative; display: flex; align-items: center; width: 240px; min-width: 0; }

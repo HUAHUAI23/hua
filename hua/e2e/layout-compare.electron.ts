@@ -50,7 +50,7 @@ test('对话与画布亮暗外观', async () => {
     await input.fill('把街角的路灯也写进去')
     for (const mode of ['light', 'dark'] as const) {
       if (mode === 'dark') {
-        await button('设置').click()
+        await page.keyboard.press('ControlOrMeta+,')
         await settings.getByRole('button', { name: '通用', exact: true }).click()
         await settings.getByRole('button', { name: '深色', exact: true }).click()
         await page.keyboard.press('Escape')

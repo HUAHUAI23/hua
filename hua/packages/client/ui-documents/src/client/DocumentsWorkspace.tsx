@@ -513,7 +513,7 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
 
   return (
     <div className={styles.workspace} data-testid="documents-workspace">
-      <header className={styles.header}>
+      <header className={styles.header} data-window-drag>
         <div className={styles.titleBlock}>
           <div className={styles.titleRow}>
             <h2 className={styles.title}>{t('boardTitle')}</h2>

@@ -1,4 +1,4 @@
-/** Desktop runs native image decoding in a disposable, subprocess-owned address space. */
+/** Desktop runs native image decoding in a reusable, subprocess-owned address space. */
 import { dirname } from 'node:path'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import { z } from 'zod'
@@ -25,11 +25,16 @@ export async function decodeImage(input: string | Uint8Array, operation: Operati
 }
 
 const worker = `
-  import { readFileSync } from 'node:fs'
+  import { createInterface } from 'node:readline'
   const { decodeImage } = await import(process.argv[1])
-  const { path, bytes, operation } = JSON.parse(readFileSync(0, 'utf8'))
-  const result = await decodeImage(path ?? Buffer.from(bytes, 'base64'), operation)
-  process.stdout.write(Buffer.isBuffer(result) ? result.toString('base64') : JSON.stringify(result))
+  const { default: sharp } = await import(${JSON.stringify(import.meta.resolve('sharp'))})
+  // Imports and permanent deletes can remove the input as soon as we reply.
+  sharp.cache(false)
+  for await (const line of createInterface({ input: process.stdin })) {
+    const { path, bytes, operation } = JSON.parse(line)
+    const result = await decodeImage(path ?? Buffer.from(bytes, 'base64'), operation)
+    process.stdout.write((Buffer.isBuffer(result) ? result.toString('base64') : JSON.stringify(result)) + '\\n')
+  }
 `
 
 /** Caller supplies the import or derivation deadline. Never load libvips in the Electron Host. */
@@ -64,6 +69,7 @@ export class ImageRuntime {
   private readonly queue = new Set<() => void>()
   private readonly pending = new Set<Promise<string>>()
   private busy = false
+  private decoder: Decoder | undefined
 
   private readonly launcher: Launcher
 
@@ -75,6 +81,7 @@ export class ImageRuntime {
   async dispose(): Promise<void> {
     this.lifetime.abort()
     await Promise.allSettled(this.pending)
+    await this.closeDecoder()
   }
 
   async run(job: ImageJob, caller: AbortSignal): Promise<string> {
@@ -106,7 +113,7 @@ export class ImageRuntime {
     this.busy = true
     try {
       signal.throwIfAborted()
-      return await runDecoder(this.launcher, job, signal)
+      return await this.decode(job, signal)
     } finally {
       const next = this.queue.values().next().value
       if (next) {
@@ -117,24 +124,108 @@ export class ImageRuntime {
       }
     }
   }
+
+  private async closeDecoder() {
+    const decoder = this.decoder
+    this.decoder = undefined
+    await decoder?.close()
+  }
+
+  private async decode(job: ImageJob, signal: AbortSignal) {
+    // Attachment workers use a different module and read through EOF.
+    if (job.worker !== worker) {
+      await this.closeDecoder()
+      signal.throwIfAborted()
+      const child = this.launcher.spawn({
+        ...decoderSpec(job, signal),
+        stdio: { stdin: { data: JSON.stringify(job.input) },
+          stdout: { maxBytes: job.maxBytes }, stderr: { maxBytes: 4096 } },
+      })
+      const result = await child.done
+      signal.throwIfAborted()
+      const output = child.collected.stdout?.readFrom(0)
+      if (result.exitCode !== 0 || !output || output.lossy) throw new Error('Image subprocess failed')
+      return output.text
+    }
+    if (this.decoder?.closed) {
+      await this.closeDecoder()
+      signal.throwIfAborted()
+    }
+    this.decoder ??= new Decoder(this.launcher.spawn({
+      ...decoderSpec(job, this.lifetime.signal),
+      stdio: { stdin: 'pipe', stdout: 'pipe', stderr: { maxBytes: 4096 } },
+    }))
+    try {
+      return await this.decoder.request(job, signal)
+    } catch (error) {
+      await this.closeDecoder()
+      throw error
+    }
+  }
 }
 
-async function runDecoder(runtime: Launcher, job: ImageJob, signal: AbortSignal) {
+function decoderSpec(job: ImageJob, signal: AbortSignal) {
   // Development launchers supply plain Node. Packaged macOS/Windows ship only Electron's Node mode.
   const node = process.env.HUA_IMAGE_NODE
   const bundled = !node && process.platform !== 'linux' && !!process.versions.electron
-  const child = runtime.spawn({
+  return {
     argv: [node || (bundled || !process.versions.electron ? process.execPath : 'node'),
       '--input-type=module', '-e', job.worker, job.moduleUrl],
     // The module URL can point inside app.asar, but the OS needs a real directory.
     cwd: dirname(process.execPath), signal, graceMs: 1000,
     env: { ELECTRON_RUN_AS_NODE: bundled ? '1' : undefined, NODE_OPTIONS: undefined },
-    stdio: { stdin: { data: JSON.stringify(job.input) },
-      stdout: { maxBytes: job.maxBytes }, stderr: { maxBytes: 4096 } },
-  })
-  const result = await child.done
-  signal.throwIfAborted()
-  const output = child.collected.stdout?.readFrom(0)
-  if (result.exitCode !== 0 || !output || output.lossy) throw new Error('Image subprocess failed')
-  return output.text
+  }
+}
+
+/** Exactly one newline-delimited reply per request. Never reuse a pipe after an incomplete reply. */
+class Decoder {
+  closed = false
+  private reject: ((reason: Error) => void) | undefined
+  private readonly child: ReturnType<Launcher['spawn']>
+
+  constructor(child: ReturnType<Launcher['spawn']>) {
+    this.child = child
+    const fail = () => {
+      this.closed = true
+      this.reject?.(new Error('Image subprocess failed'))
+    }
+    child.stdin?.on('error', fail)
+    child.stdout?.on('error', fail)
+    void child.done.then(fail, fail)
+  }
+
+  async request(job: ImageJob, signal: AbortSignal) {
+    const { stdin, stdout } = this.child
+    if (!stdin || !stdout) throw new Error('Image subprocess failed')
+    const reply = Promise.withResolvers<string>()
+    this.reject = reply.reject
+    const cancel = () => { reply.reject(signal.reason) }
+    const chunks: Buffer[] = []
+    let size = 0
+    const read = (chunk: Buffer) => {
+      size += chunk.length
+      const end = chunk.indexOf(10)
+      if (size > job.maxBytes + 1 || (end !== -1 && end !== chunk.length - 1)) {
+        reply.reject(new Error('Invalid image subprocess reply'))
+        return
+      }
+      chunks.push(chunk)
+      if (end !== -1) reply.resolve(Buffer.concat(chunks, size).toString('utf8', 0, size - 1))
+    }
+    signal.addEventListener('abort', cancel, { once: true })
+    stdout.on('data', read)
+    try {
+      stdin.write(JSON.stringify(job.input) + '\n')
+      return await reply.promise
+    } finally {
+      this.reject = undefined
+      signal.removeEventListener('abort', cancel)
+      stdout.off('data', read)
+    }
+  }
+
+  async close() {
+    this.child.terminate()
+    await Promise.allSettled([this.child.done])
+  }
 }

@@ -262,7 +262,7 @@ test('新建独立画布，导入两段视频，成片后重启并另存为', as
     const finalCut = library.getByTestId('hua-library-movie')
     await expect(finalCut).toHaveCount(1)
     await expect(finalCut).toContainText('0:04')
-    await expectDecoded(finalCut.locator('img'), 'poster', 1920)
+    await expectDecoded(finalCut.locator('img'), 'thumb', 512)
     await library.getByRole('button', { name: '视频', exact: true }).click()
     await expect(library.getByTestId('hua-library-video')).toHaveCount(2)
     await library.getByRole('searchbox').fill('s01.mp4')
