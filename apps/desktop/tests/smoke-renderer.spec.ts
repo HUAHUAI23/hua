@@ -39,7 +39,7 @@ function windowFixture(
     existingCanvas?: boolean
     loadError?: boolean
     createError?: boolean
-    railError?: boolean
+    controlsError?: boolean
   } = {},
 ) {
   const {
@@ -49,7 +49,7 @@ function windowFixture(
     existingCanvas = false,
     loadError = false,
     createError = false,
-    railError = false,
+    controlsError = false,
   } = options
   const events = new EventEmitter()
   const waitFor = vi.fn(async () => {
@@ -130,7 +130,7 @@ function windowFixture(
       }),
     })),
     screenshot: vi.fn(async () => {}),
-    waitForFunction: vi.fn(async () => { if (railError) throw new Error('page.waitForFunction: Timeout 15000ms exceeded') }),
+    waitForFunction: vi.fn(async () => { if (controlsError) throw new Error('page.waitForFunction: Timeout 15000ms exceeded') }),
     evaluate: vi.fn(async () => ({ url: 'dsh-app://app/', readyState: 'complete', title: 'Hua', bodyText, rootHtml: '' })),
   })
   const close = vi.fn(async () => {})
@@ -351,13 +351,11 @@ it('keeps diagnostics and skips workspace actions when the conversation remains 
   expect(close).toHaveBeenCalledOnce()
 })
 
-it('rejects the canvas editor when its navigation rail never settles with visible Settings', async () => {
-  const { page, close } = windowFixture([], { railError: true })
+it('rejects the canvas editor when the collapsed sidebar controls remain covered', async () => {
+  const { page, close } = windowFixture([], { controlsError: true })
   const action = vi.fn(async () => {})
-  await expect(smokeRenderer('Hua', { workspaceAction: action })).rejects.toThrow('navigation rail did not settle')
-  expect(page.waitForFunction).toHaveBeenCalledWith(expect.any(Function), {
-    panelsLabel: '^(Global panels|全局面板)$', settingsLabel: '^(Settings|设置)$',
-  }, { timeout: 15_000 })
+  await expect(smokeRenderer('Hua', { workspaceAction: action })).rejects.toThrow('did not fill the window')
+  expect(page.waitForFunction).toHaveBeenCalledWith(expect.any(Function), '^(New session|新建会话)$', { timeout: 15_000 })
   expect(action).not.toHaveBeenCalled()
   expect(close).toHaveBeenCalledOnce()
 })

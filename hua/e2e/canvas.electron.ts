@@ -11,7 +11,7 @@ import { generatedThumbnail, withApp } from './fixtures.ts'
 import { fillSceneAssetDialog } from './helpers/assets.ts'
 import { dropVideo, openFirstSession, sendOrdinaryMessage } from './helpers/creation.ts'
 import { expectDecoded } from './helpers/media.ts'
-import { addImageNode, generateImage, generationNode } from './helpers/product-ui.ts'
+import { addImageNode, generateImage, generationNode, openSettings } from './helpers/product-ui.ts'
 import { createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
 
 /** Wait until an element lies entirely inside the canvas pane, which excludes the docked conversation. */
@@ -605,9 +605,7 @@ for (const chrome of ['native', 'darwin', 'windows'] as const) {
             await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`editor-${chrome}-${String(width)}-${colorScheme}.png`) })
           }
         }
-        await expandSidebar(page)
-        await settings.click()
-        const dialog = page.getByRole('dialog', { name: /^(Settings|设置)$/u })
+        const dialog = await openSettings(page)
         await expect(dialog).toBeVisible()
         if (chrome === 'darwin') await expect(dialog.locator(':scope > [data-window-drag]')).toHaveCSS('-webkit-app-region', 'drag')
         await page.keyboard.press('Escape')
@@ -752,17 +750,23 @@ for (const kind of ['image_generation', 'video_generation']) {
       const inputs = page.locator('[data-side="target"]')
       await expect(inputs).toHaveCount(1)
       await expect(page.locator('[data-side="source"]')).toHaveCount(1)
-      // Aim at the visible plus. The 1px anchor can shrink below a pixel after auto-zoom.
-      await page.locator('[data-handle-id="output"]').hover({ position: { x: 18, y: 0 } })
+      // The plus and the connection radius scale with the viewport. Mouse coordinates use screen pixels.
+      const moveToHandle = async (handle: Locator, offset: number) => {
+        const point = await handle.evaluate((element, distance) => {
+          const viewport = element.closest('.react-flow__viewport')
+          if (!viewport) throw new Error('Missing canvas viewport')
+          const zoom = new DOMMatrixReadOnly(getComputedStyle(viewport).transform).a
+          const box = element.getBoundingClientRect()
+          return { x: box.x + box.width / 2 + distance * zoom, y: box.y + box.height / 2 }
+        }, offset)
+        await page.mouse.move(point.x, point.y, { steps: 6 })
+      }
+      await moveToHandle(page.locator('[data-handle-id="output"]'), 18)
       await page.mouse.down()
-      for (const input of await inputs.all()) {
-        const box = await input.boundingBox()
-        if (!box) throw new Error('Missing input handle')
-        for (const offset of [18, 30]) {
-          await page.mouse.move(box.x + box.width / 2 - offset, box.y + box.height / 2, { steps: 6 })
-          await expect(input).toHaveClass(/connectingto/)
-          await expect(page.locator('.react-flow__connection path[data-invalid]')).toHaveAttribute('data-invalid', 'true')
-        }
+      for (const offset of [-18, -30]) {
+        await moveToHandle(inputs, offset)
+        await expect(inputs).toHaveClass(/connectingto/)
+        await expect(page.locator('.react-flow__connection path[data-invalid]')).toHaveAttribute('data-invalid', 'true')
       }
       await page.mouse.up()
       await expect(page.locator('.react-flow__edge')).toHaveCount(0)
