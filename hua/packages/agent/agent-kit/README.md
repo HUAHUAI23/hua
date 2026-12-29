@@ -13,3 +13,5 @@ Host 插件提供 Hua 工具声明与元数据查询。注册工具和查询元�
 后台任务模块用 `ctx.huaTools.registerTask(kind, handler)` 登记。当前作用域有登记时提供 `check_task`（只读）和 `cancel_task`（草稿操作）。参数 `taskId` 接受任务 ID、运行 ID，也可用本会话提交回执中的 jobId。模块在查询和取消前核对当前权限，未命中返回 undefined，操作失败直接报告。回执统一提供 taskId、kind、status、progress、cost、resultIds 和可选的 errorCode。cost.amount 只计已记录金额，reference 表示账本参考金额，unknownSpend 表示仍有未核实费用，估价单列。历史卡片仍按原有元数据回放。
 
 Host 在工具准备输入前固定本次调用是否需要报价。只有会话策略可允许免报价提交，工具参数不提供该字段。
+
+报价目标按画布快照保存节点名、重名序号和可用的预览媒体引用。

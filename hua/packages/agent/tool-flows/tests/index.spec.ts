@@ -98,6 +98,11 @@ it('approves one group quote, runs the same DAG as the canvas and reports each m
   expect(JSON.stringify(result)).not.toContain('private-')
   expect(approve).toHaveBeenCalledOnce()
   expect(approve).toHaveBeenCalledBefore(start)
+  const approvals = (await agent.session.readEvents()).filter(event => event.type === 'hua/approval')
+  const targets = { canvasId: id, title: '分镜', nodes: [{ nodeId: a, name: 'A' }, { nodeId: b, name: 'B' }] }
+  expect(approvals.map(event => event.data)).toMatchObject([
+    { stage: 'request', target: groupId, targets }, { stage: 'result', target: groupId, targets },
+  ])
   expect(run).toHaveBeenCalledExactlyOnceWith(id, { groupId }, {
     author: 'agent', sessionId: agent.session.id, callId: 'flow_run',
   }, { estimates: new Map([[a, expect.objectContaining({ currency: 'CNY' })], [b, expect.objectContaining({ currency: 'CNY' })]]) })

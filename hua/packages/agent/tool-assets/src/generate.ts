@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
-import { defineHuaTool, huaToolText } from '@hua/agent-kit'
+import { approvalTargets, defineHuaTool, huaToolText } from '@hua/agent-kit'
 import type {} from '@hua/connections'
 import type { TaskOrigin } from '@hua/contracts'
 import type {} from '@hua/flows'
@@ -169,6 +169,7 @@ export function registerGeneration(ctx: Context) {
         if (!approved) throw changed()
         const { items, source, model } = approved.input
         return Promise.resolve({
+          targets: approvalTargets(ctx.canvas, ctx.canvas.read(approved.input.canvasId), [], items.map(item => item.title.slice(0, 200))),
           canvasId: approved.input.canvasId, target: `生成 ${items.length} 张资产图：${items.map(item => item.title).join('、')}`, quotaSource: source, model,
           snapshot: createHash('sha256').update(JSON.stringify(approved.input)).digest('hex'),
         })

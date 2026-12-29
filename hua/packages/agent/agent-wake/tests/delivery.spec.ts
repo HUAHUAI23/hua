@@ -57,6 +57,15 @@ async function fixture(status: 'running' | 'idle', config: { liveOnly?: boolean;
   return { agent, flush, resolveAgent, publish, states, mediaId, local, ctx, database: env.database }
 }
 
+it.each(['succeeded', 'unknown'] as const)('labels only confirmed single successes (%s)', async (status) => {
+  const { agent, publish, states } = await fixture('idle')
+  publish(status)
+  await vi.waitFor(() => { expect(states()).toEqual(['delivered']) })
+  const { source } = agent.followup.mock.calls[0]![0]
+  if (source.kind !== 'hua-task-notice') throw new Error('Missing task notice source')
+  expect(source.completed).toBe(status === 'succeeded' ? 'image' : undefined)
+})
+
 it.each(['idle', 'running'] as const)('combines same-session receipts for a %s agent', async status => {
   const { agent, resolveAgent, publish, states, mediaId } = await fixture(status)
   const notices = [publish('unknown'), publish('succeeded')]

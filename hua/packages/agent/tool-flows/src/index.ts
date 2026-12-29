@@ -63,7 +63,7 @@ export function apply(ctx: Context): void {
       if (!current) throw denied()
       const spec = quoteSpec(current)
       return Promise.resolve({
-        canvasId: current.canvasId, target: current.id, model: [...new Set(current.items.map(item => item.model))].join('、'),
+        canvasId: current.canvasId, target: current.id, targets: current.targets, model: [...new Set(current.items.map(item => item.model))].join('、'),
         quotaSource: current.source, snapshot: quoteSnapshot(current), ...(spec && { spec }),
       })
     },

@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
-import { defineHuaTool, generationQuote, huaToolText, refreshBudget } from '@hua/agent-kit'
+import { approvalTargets, defineHuaTool, generationQuote, huaToolText, refreshBudget } from '@hua/agent-kit'
 import type {} from '@hua/usage'
 import { CanvasError } from '@hua/canvas'
 import type {} from '@hua/connections'
@@ -86,7 +86,8 @@ async function quote(ctx: Context, args: { nodeId: string }, exec: ToolExecution
     const { draft, source } = input.request
     const validated = ctx.generation.validate(draft)
     const priced = await price(ctx, input.request.source, validated, exec, approved)
-    return { sessionId, callId: exec.callId, canvasId, nodeId, digest: inputDigest(draft, validated, source), ...priced }
+    return { sessionId, callId: exec.callId, canvasId, nodeId, targets: approvalTargets(ctx.canvas, snapshot, [nodeId]),
+      digest: inputDigest(draft, validated, source), ...priced }
   } catch (error) {
     if (exec.signal.aborted) throw error
     if (error instanceof ToolArgsError) throw error
@@ -165,7 +166,8 @@ async function quoteVideo(ctx: Context, args: { nodeId: string }, exec: ToolExec
     if (validated.kind !== 'video' || validated.mode !== 'async') {
       throw new NodeInputError('HUA_GEN_UNSUPPORTED', '请选择支持异步生成的视频模型。')
     }
-    return { sessionId, canvasId, nodeId, input, config: validated.config, ...await price(ctx, input.request.source, validated, exec, approved) }
+    return { sessionId, canvasId, nodeId, input, config: validated.config, targets: approvalTargets(ctx.canvas, snapshot, [nodeId]),
+      ...await price(ctx, input.request.source, validated, exec, approved) }
   } catch (error) {
     exec.signal.throwIfAborted()
     if (error instanceof ToolArgsError) throw error
@@ -231,7 +233,7 @@ export function apply(ctx: Context): void {
         const current = quotes.get(exec)?.current
         if (!current) throw new HarnessError('无法确认审批信息，请重新估价。', 'HUA_GEN_ESTIMATE_UNAVAILABLE')
         return Promise.resolve({
-          canvasId: current.canvasId, target: current.nodeId, model: current.modelName, quotaSource: current.source,
+          canvasId: current.canvasId, target: current.nodeId, targets: current.targets, model: current.modelName, quotaSource: current.source,
           ...(current.spec && { spec: current.spec }),
           snapshot: { canvasId: current.canvasId, digest: current.digest },
         })
@@ -314,7 +316,7 @@ export function apply(ctx: Context): void {
         if (!initial) throw new HarnessError('无法确认审批信息，请重新估价。', 'HUA_GEN_ESTIMATE_UNAVAILABLE')
         const current = videoDetails.has(exec) ? await quoteVideo(ctx, args, exec, initial) : initial
         videoDetails.add(exec)
-        return { canvasId: current.canvasId, target: current.nodeId, model: current.modelName, quotaSource: current.source,
+        return { canvasId: current.canvasId, target: current.nodeId, targets: current.targets, model: current.modelName, quotaSource: current.source,
           ...(current.spec && { spec: current.spec }),
           snapshot: structuredClone(current.input) }
       },
@@ -433,7 +435,9 @@ async function retryQuote(ctx: Context, id: string, exec: ToolExecution) {
   }
   const digest = inputDigest(task.draft, validated, task.source)
   const quoted = await price(ctx, task.source, validated, exec)
-  return { taskId: task.id, statusVersion: task.statusVersion, digest, ...quoted }
+  const { canvasId, nodeId } = task.origin
+  const targets = approvalTargets(ctx.canvas, ctx.canvas.read(canvasId), [nodeId])
+  return { taskId: task.id, statusVersion: task.statusVersion, digest, targets, ...quoted }
 }
 
 function registerRetry(ctx: Context) {
@@ -456,7 +460,7 @@ function registerRetry(ctx: Context) {
         const quote = quotes.get(exec)
         if (!quote) throw approvalChanged()
         return Promise.resolve({
-          target: quote.taskId, model: quote.modelName, quotaSource: quote.source,
+          canvasId: quote.targets.canvasId, target: quote.taskId, targets: quote.targets, model: quote.modelName, quotaSource: quote.source,
           ...(quote.spec && { spec: quote.spec }),
           snapshot: { statusVersion: quote.statusVersion, digest: quote.digest },
         })

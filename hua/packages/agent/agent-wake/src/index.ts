@@ -13,7 +13,7 @@ type DeliveredNotice = Notice & { readonly result?: Readonly<Record<string, stri
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
-    'hua-task-notice': { readonly kind: 'hua-task-notice'; readonly notices: readonly DeliveredNotice[] }
+    'hua-task-notice': { readonly kind: 'hua-task-notice'; readonly notices: readonly DeliveredNotice[]; readonly completed?: 'image' | 'video' | 'compose' }
   }
 }
 
@@ -60,7 +60,7 @@ function describe(ctx: Context, agentCtx: Context, session: SessionId, notice: N
     switch (task.status) {
       case 'cancelled': return '成片合成已取消。'
       case 'failed': return `成片合成失败（${task.error.code}，阶段 ${task.error.stage}）。`
-      case 'succeeded': return `成片合成成功。媒体 ID：${task.outputMediaId}`
+      case 'succeeded': return { summary: `成片合成成功。媒体 ID：${task.outputMediaId}`, completed: 'compose' as const }
       default: throw new Error('Local task delivery has no settled result')
     }
   }
@@ -71,14 +71,16 @@ function describe(ctx: Context, agentCtx: Context, session: SessionId, notice: N
   // 显式重试会替换任务当前状态，不能将新产物归入旧版本。
   if (task.statusVersion > notice.statusVersion) return '此前的生成请求已重试。'
   const receipt = agentCtx.bail('hua/task/describe-result', task)
-  if (receipt) return receipt
+  const kind = task.model.split('/')[0]
+  const completed: 'image' | 'video' | undefined = task.status === 'succeeded' && (kind === 'image' || kind === 'video') ? kind : undefined
+  if (receipt) return { ...receipt, completed } as const
   switch (task.status) {
     case 'unknown': return '生成请求的提交结果未决，需用户确认，请勿自动重试。'
     case 'failed': return `生成失败${task.errorCode ? `（${task.errorCode}）` : ''}。`
     case 'cancelled': return '生成已取消。'
     case 'succeeded': {
       const outputs = task.resources.filter(resource => resource.role === 'output')
-      return `生成成功。媒体 ID：${outputs.map(resource => resource.mediaId).join('、')}`
+      return { summary: `生成成功。媒体 ID：${outputs.map(resource => resource.mediaId).join('、')}`, completed } as const
     }
     default: throw new Error('Task delivery has no settled result')
   }
@@ -128,13 +130,15 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
         return
       }
       const delivered: DeliveredNotice[] = []
+      let completed: 'image' | 'video' | 'compose' | undefined
       const text = notices.map(notice => {
         const detail = describe(ctx, agent.ctx, id, notice)
         if (typeof detail === 'string') {
           delivered.push(notice)
           return detail
         }
-        delivered.push({ ...notice, result: detail.result })
+        if (notices.length === 1) completed = detail.completed
+        delivered.push('result' in detail ? { ...notice, result: detail.result } : notice)
         return detail.summary
       }).join('\n')
       if (!receipts.renew(lease, Date.now())) {
@@ -144,7 +148,7 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
       state = 'unknown'
       if (notices.length) {
         const message = createUserMessage({
-          source: { kind: 'hua-task-notice', notices: delivered },
+          source: { kind: 'hua-task-notice', notices: delivered, ...(completed && { completed }) },
           content: [{ type: 'text', text }],
         })
         if (agent.status === 'idle') agent.followup(message)

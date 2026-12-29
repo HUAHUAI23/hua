@@ -68,7 +68,7 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
   const canvases = [{ id: canvasId, title: '画布', projectId: newProjectId(), createdAt: 1, updatedAt: 1 }]
   ctx.provide('canvas', {
     canvasForSession, read: id => ({ id, seq: 1, nodes, edges }),
-    apply: vi.fn(), get: id => ({ ...canvases[0]!, id }), manage: vi.fn(), create: vi.fn(), list: () => canvases, bindSession: vi.fn(),
+    apply: vi.fn(), get: id => canvases.find(item => item.id === id) ?? { ...canvases[0]!, id }, manage: vi.fn(), create: vi.fn(), list: () => canvases, bindSession: vi.fn(),
     undo: vi.fn(), redo: vi.fn(), canUndoAgentCall: vi.fn(), undoAgentCall: vi.fn(), redoAgentCall: vi.fn(),
     fingerprint: vi.fn(), describeChanges: vi.fn(),
   } satisfies CanvasService)
@@ -122,6 +122,22 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
   })
   return { ctx, agent, registration, canvases, transact, nodes, edges, derive, canvasForSession, create, attachJob, retry, cancel, approve, removePolicy, controller, invoke, invokeTool, resolveSource, unset }
 }
+
+it('numbers matching names and snapshots the selected thumbnail without retaining prompt text', async () => {
+  const { ctx, nodes, canvases } = await setup()
+  canvases.unshift({ ...canvases[0]!, id: newCanvasId(), createdAt: 0 })
+  const second = newNodeId()
+  nodes.push({ ...nodes[0]!, id: second, data: { ...image, mediaView: {
+    selected: { taskId, index: 1 }, versions: [{ taskId, mediaIds: [newMediaObjectId(), mediaId] }],
+  } } })
+  const targets = kit.approvalTargets(ctx.canvas, ctx.canvas.read(canvasId), [second])
+  nodes.pop()
+  expect(targets).toEqual({
+    canvasId, title: '画布', ordinal: 2,
+    nodes: [{ name: '生图', ordinal: 2, nodeId: second, video: false, thumbnail: { mediaId, video: false } }],
+  })
+  expect(() => kit.approvalTargets(ctx.canvas, ctx.canvas.read(canvasId), [second])).toThrow('目标节点已删除')
+})
 
 describe.each(['image', 'video'] as const)('example vendor %s', kind => {
   it.each(['confirm', 'direct'] as const)('uses the selected inputs and %s spend policy even without a price', async mode => {
@@ -524,7 +540,10 @@ describe.each(['image', 'video'] as const)('cloud %s generation', kind => {
     expect(await invokeTool(tool, { nodeId })).toMatchObject({ isError: false, meta: { estimate: { amount: 25, currency: 'HUA_CREDIT' } } })
     const spec = kind === 'image' ? { size: '1536x1024', quality: 'high' } : { resolution: '720p' }
     expect(quoter.mock.calls[0]?.[0]).toMatchObject({ kind, spec })
-    expect(details).toMatchObject({ target: nodeId, quotaSource: 'cloud', spec })
+    expect(details).toMatchObject({
+      target: nodeId, quotaSource: 'cloud', spec,
+      targets: { canvasId, title: '画布', nodes: [{ nodeId, name: kind === 'image' ? image.title : video.title, video: kind === 'video' }] },
+    })
     expect(JSON.stringify(quoter.mock.calls)).not.toContain('private')
     expect(create).toHaveBeenCalledOnce()
     const input = create.mock.calls[0]![0]
@@ -743,7 +762,15 @@ it('writes only the missing version for the latest failed run without starting a
 })
 
 it('prices the persisted manual draft and retries a provider-confirmed failure only after approval', async () => {
-  const { ctx, task, tasks, invokeTool, approve, retry, create, nodes } = await manualTasks()
+  const { ctx, agent, task, tasks, invokeTool, approve, retry, create, nodes } = await manualTasks()
+  approve.mockImplementation(async exec => {
+    const tool = ctx.huaTools.get('retry_task', agent)
+    assert(tool?.sideEffect === 'spend')
+    expect(await tool.approvalDetails(exec.arguments, exec)).toMatchObject({
+      target: taskId, targets: { canvasId, title: '画布', nodes: [{ nodeId, name: '生图' }] },
+    })
+    return true
+  })
   tasks.set(taskId, { ...task, providerTaskId: 'remote', providerFailureConfirmed: true, errorCode: 'HUA_GEN_PROVIDER_FAILED' })
   nodes[0] = { ...nodes[0]!, data: { ...image, prompt: 'later edits' } }
   retry.mockReturnValue({ ...task, status: 'queued', statusVersion: 3 })

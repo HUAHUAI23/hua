@@ -2,7 +2,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
-import { budgetedGeneration, generationQuote } from '@hua/agent-kit'
+import { approvalTargets, budgetedGeneration, generationQuote } from '@hua/agent-kit'
 import { CanvasError, type CanvasSnapshot } from '@hua/canvas'
 import type {} from '@hua/connections'
 import type { CanvasNode } from '@hua/contracts'
@@ -97,7 +97,8 @@ export async function quote(ctx: Context, args: RunArgs, exec: ToolExecution) {
         amount: mixed ? 0 : total.toNumber(), currency: mixed ? 'UNPRICED' : currency,
         metrics: { nodes: items.length }, ...(cloud && { cloud }),
       }
-    return { ...scope, seq: snapshot.seq, target, id, source, items, estimate }
+    const targets = approvalTargets(ctx.canvas, snapshot, items.map(item => item.id))
+    return { ...scope, seq: snapshot.seq, target, id, targets, source, items, estimate }
   } catch (error) {
     if (error instanceof CloudQuoteError || error instanceof InputMediaError) throw new InputError(error.code, error.message)
     if (error instanceof CanvasError || error instanceof FlowError || error instanceof GenerationError) {
