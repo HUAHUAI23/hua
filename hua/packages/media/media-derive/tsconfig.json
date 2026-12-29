@@ -7,6 +7,7 @@
   "include": ["src"],
   "references": [
     { "path": "../../../../packages/subprocess/subprocess" },
+    { "path": "../../foundation/contracts" },
     { "path": "../ffmpeg" }
   ]
 }

@@ -5,6 +5,7 @@
  * @module @hua/contracts
  */
 
+export * from './annotations.ts'
 export * from './canvas.ts'
 export * from './cloud.ts'
 export * from './ids.ts'

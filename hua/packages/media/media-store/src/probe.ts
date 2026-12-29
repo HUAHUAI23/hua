@@ -8,7 +8,7 @@ import { byteStream } from './files.ts'
 import { MediaError, type MediaMetadata } from './types.ts'
 
 /** B1 owns binary selection, protocol restrictions and subprocess termination. */
-export type FfmpegProbe = Pick<Ffmpeg, 'probe'> & Partial<Pick<Ffmpeg, 'run'>>
+export type FfmpegProbe = Pick<Ffmpeg, 'probe'> & Partial<Pick<Ffmpeg, 'run' | 'resolve'>>
 
 function frameRate(value?: string) {
   const match = value?.match(/^(\d+)\/(\d+)$/)

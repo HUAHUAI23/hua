@@ -41,3 +41,5 @@ Host 在回环地址提供同源 `GET` 和 `HEAD /hua/media/<UUIDv7>`。用 `url
 版本 4 在本机的 `media_local_state` 保存全局库可见性和导入版本。列表只返回匹配来源的模型、完整提示词与来源画布。确认删除后，`removeFromLibrary` 在一个事务内核对所有版本，隐藏本机列表项并解除各工作区的 `library_upload` 引用。画布、任务、故事资产等引用保留，未引用的原件沿用回收宽限期。再次导入相同内容会恢复显示并递增版本，旧确认不能删除新导入。
 
 版本 5 新增 `media_image_edits` 与 `media_image_edit_sources` 表，供 `ctx.mediaDerive.editImage`、`recordImageEdit`、`imageLineage`、`derivedFrom` 持久记录非破坏性图片派生（`crop`、`annotate`、`collage`）的结果媒体 ID、有序来源媒体 ID 列表及操作参数。图片编辑不覆写原图，在 `tmp/media-imports` 暂存输出并经 `importFile(..., { purpose: 'derived', move: true })` 与来源记录同事务入库，云端与备份按普通媒体处理。
+
+标注派生记录原图与完整标注参数，和裁切共用导入事务。

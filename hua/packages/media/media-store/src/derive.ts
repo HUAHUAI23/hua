@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
-import { MediaObjectIdSchema } from '@hua/contracts'
+import { ImageMarksSchema, MediaObjectIdSchema, type ImageMark } from '@hua/contracts'
 import type { SqliteSession } from '@hua/db'
 import { uuidv7, type MediaObjectId } from '@hua/ids'
 import { z } from 'zod'
@@ -70,12 +70,16 @@ export interface ImageEditRecordInput {
 }
 
 /** Request payload for non-destructively deriving a new image from an existing image original. */
-export interface ImageEditRequest {
+export type ImageEditRequest = ({
+  readonly kind: 'annotate'
+  readonly marks: ImageMark[]
+} | {
   readonly kind: 'crop'
-  readonly sourceMediaId: MediaObjectId
   readonly rect?: CropRect | undefined
   readonly aspect?: CropAspectPreset | undefined
   readonly anchor?: CropAnchor | undefined
+}) & {
+  readonly sourceMediaId: MediaObjectId
   readonly owner?: MediaOwnerRef | undefined
 }
 
@@ -417,13 +421,14 @@ export class Derivatives implements MediaDerive {
     if (!source) throw new MediaError('HUA_MEDIA_NOT_FOUND')
     if (!source.mime.startsWith('image/')) throw new MediaError('HUA_MEDIA_UNSUPPORTED_TYPE')
 
-    const parsedSpec = CropImageSpecSchema.safeParse({
-      kind: request.kind,
-      ...(request.rect !== undefined ? { rect: request.rect } : {}),
-      ...(request.aspect !== undefined ? { aspect: request.aspect } : {}),
-      ...(request.anchor !== undefined ? { anchor: request.anchor } : {}),
-    })
+    const { sourceMediaId: _source, owner: _owner, ...operation } = request
+    const parsedSpec = z.union([CropImageSpecSchema, z.strictObject({
+      kind: z.literal('annotate'), marks: ImageMarksSchema,
+    })]).safeParse(operation)
     if (!parsedSpec.success) throw failed()
+    const spec = parsedSpec.data
+    const binary = spec.kind === 'annotate' && spec.marks.some(mark => mark.kind === 'text')
+      ? this.store.ffmpeg?.resolve?.().ffmpeg : undefined
 
     return this.withSlot(signal, async slotSignal => {
       const stagingDir = join(this.store.home, 'tmp', 'media-imports')
@@ -433,12 +438,10 @@ export class Derivatives implements MediaDerive {
       const timeoutSeconds = Math.max(1, Math.ceil(this.store.config.deriveTimeoutMs / 1000))
       try {
         const edited = await runImageEdit(this.store.imageRuntime, {
-          kind: 'crop',
+          ...spec,
+          ...(binary && { fontfile: join(dirname(dirname(binary)), 'fonts', 'NotoSansCJK-Regular.ttc') }),
           inputPath: this.store.pathFor(source.id),
           outputPath: tempPath,
-          ...(parsedSpec.data.rect !== undefined ? { rect: parsedSpec.data.rect } : {}),
-          ...(parsedSpec.data.aspect !== undefined ? { aspect: parsedSpec.data.aspect } : {}),
-          ...(parsedSpec.data.anchor !== undefined ? { anchor: parsedSpec.data.anchor } : {}),
           timeoutSeconds,
         }, slotSignal).catch((error: unknown) => {
           if (error instanceof MediaError) throw error
@@ -455,11 +458,13 @@ export class Derivatives implements MediaDerive {
             lineage = this.recordImageEdit({
               outputMediaId: object.id,
               sourceMediaIds: [source.id],
-              kind: 'crop',
+              kind: spec.kind,
               params: {
                 rect: edited.rect,
-                ...(parsedSpec.data.aspect !== undefined ? { aspect: parsedSpec.data.aspect } : {}),
-                ...(parsedSpec.data.anchor !== undefined ? { anchor: parsedSpec.data.anchor } : {}),
+                ...(spec.kind === 'annotate' ? { marks: spec.marks } : {
+                  ...(spec.aspect !== undefined && { aspect: spec.aspect }),
+                  ...(spec.anchor !== undefined && { anchor: spec.anchor }),
+                }),
                 sourceWidth: edited.sourceWidth,
                 sourceHeight: edited.sourceHeight,
               },

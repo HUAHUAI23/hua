@@ -5692,6 +5692,9 @@ importers:
       '@deepseek-ai/dsh-subprocess':
         specifier: workspace:^
         version: link:../../../../packages/subprocess/subprocess
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
       '@hua/ffmpeg':
         specifier: workspace:~
         version: link:../ffmpeg
