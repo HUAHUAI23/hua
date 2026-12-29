@@ -299,17 +299,51 @@ describe('model plugin template', () => {
     const remote = upstream(Response.json({ url: 'https://cdn.example/still.png' }))
     expect(await start(task as never, remote.context as never)).toMatchObject({ outputs: [{ url: 'https://cdn.example/still.png' }] })
     expect(remote.urls).toEqual([connection + '/images'])
-    const local = upstream(
-      Response.json({ url: connection + '/files/still.png' }), new Response('png', { headers: { 'content-type': 'image/png' } }))
-    expect(await start(task as never, local.context as never)).toMatchObject({ outputs: [{ url: 'data:image/png;base64,cG5n' }] })
+    const png = Buffer.from('\x89PNG', 'latin1')
+    const local = upstream(Response.json({ url: connection + '/files/still.png' }), new Response(png))
+    expect(await start(task as never, local.context as never)).toMatchObject({
+      outputs: [{ url: 'data:image/png;base64,' + png.toString('base64') }],
+    })
     expect(local.urls).toEqual([connection + '/images', connection + '/files/still.png'])
+  })
+
+  it.each([
+    ['\x89PNG\r\n', 'image/png'], ['\xff\xd8\xff\xe0', 'image/jpeg'], ['GIF89a', 'image/gif'], ['RIFF\n\0\0\nWEBPVP8 ', 'image/webp'],
+    ['\0\0\n\x18ftypmp42', 'video/mp4'], ['\x1a\x45\xdf\xa3', 'video/webm'],
+    ['<html>', undefined], ['RIFF\0\0\0\0WAVE', undefined], ['', undefined],
+  ])('reads the type of a local result %j from its bytes', async (content, mime) => {
+    const poll = (await vendor()).models[1]!.callers[0]!.poll!
+    const bytes = Buffer.from(content, 'latin1')
+    const { context } = upstream(
+      Response.json({ id: 'job', status: 'succeeded', url: connection + '/files/result', seconds: 4 }),
+      new Response(bytes, { headers: { 'content-type': 'image/png; name=still.png' } }))
+    const result = poll(task as never, context as never)
+    if (mime) expect(await result).toMatchObject({ outputs: [{ url: `data:${mime};base64,${bytes.toString('base64')}` }] })
+    else await expect(result).rejects.toThrow('River 返回的文件')
+  })
+
+  async function pollSeconds(seconds: unknown) {
+    const poll = (await vendor()).models[1]!.callers[0]!.poll!
+    const { context } = upstream(Response.json({ id: 'job', status: 'succeeded', url: 'https://cdn.example/a.mp4', seconds }))
+    return poll(task as never, context as never)
+  }
+
+  it.each([[4, 4], [0.5, 0.5], ['4', 4], ['4.5', 4.5]])('reports video seconds %j as the number %d', async (seconds, expected) => {
+    expect((await pollSeconds(seconds)).usage).toStrictEqual({ durationSeconds: expected })
+  })
+
+  it.each([
+    { seconds: undefined }, { seconds: null }, { seconds: true }, { seconds: [4] }, { seconds: {} }, { seconds: 0 }, { seconds: -1 },
+    { seconds: '' }, { seconds: ' ' }, { seconds: '0' }, { seconds: '-4' }, { seconds: '4s' }, { seconds: '0x4' }, { seconds: 'Infinity' },
+    { seconds: '9'.repeat(400) },
+  ])('rejects the video receipt $seconds', async ({ seconds }) => {
+    await expect(pollSeconds(seconds)).rejects.toThrow('River 没有返回有效的视频时长')
   })
 
   it.each([
     [{ id: 'job', status: 'running' }, { status: 'running', providerTaskId: 'job' }],
     [{ id: 'job', status: 'failed' }, { status: 'failed', providerTaskId: 'job' }],
     [{ id: 'job', status: 'succeeded', url: 'https://cdn.example/a.mp4', seconds: 4 }, { status: 'succeeded', usage: { durationSeconds: 4 } }],
-    [{ id: 'job', status: 'succeeded', url: 'https://cdn.example/a.mp4' }, undefined],
     [{ id: 'job', status: 'expired' }, undefined],
     [{ id: 'other', status: 'running' }, undefined],
   ])('reads the video receipt %j', async (receipt, expected) => {

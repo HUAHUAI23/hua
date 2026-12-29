@@ -41,7 +41,7 @@ description: 用户给出生图或生视频厂商的接口文档，要把新模�
 | 模型 `key` | `image/厂商ID/模型ID` 或 `video/厂商ID/模型ID`，`spec` 与 `callers` 一致。每个模型一项 |
 | `capabilities` | 只写厂商真正支持的参考图、首帧、尾帧和张数 |
 | `paramsSchema` | 提示词之外的参数写成枚举或带范围的数字，并给默认值 |
-| `requestBody`、`start`、`poll` | 按厂商文档改请求体和返回字段。`usage` 图片写张数，视频写秒数 |
+| `requestBody`、`start`、`poll` | 按厂商文档改请求体和返回字段。`usage` 图片写张数，视频写秒数，都必须是大于 0 的数字，厂商给字符串时用 `videoSeconds` 那样转换。厂商直接返回 base64 时写 `inlineOutput(Buffer.from(内容, 'base64'))`，不自己拼 data URL |
 | `probe` | 只调用免费接口。没有就删掉函数和注册项，界面会显示「此厂商不支持测试」 |
 
 ## 不能改的约定

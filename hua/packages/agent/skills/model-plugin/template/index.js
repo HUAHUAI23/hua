@@ -24,13 +24,34 @@ async function request(context, path, body) {
   return response.json()
 }
 
+/** Hua 能入库的图片和视频，按文件开头的字节识别。 */
+const signatures = [
+  ['image/png', /^\x89PNG/], ['image/jpeg', /^\xff\xd8\xff/], ['image/gif', /^GIF8/], ['image/webp', /^RIFF[^]{4}WEBP/],
+  ['video/mp4', /^[^]{4}ftyp/], ['video/webm', /^\x1a\x45\xdf\xa3/],
+]
+
+/** 把文件内容转成 Hua 能入库的结果。类型看内容，厂商的 Content-Type 可能缺失、写错或带参数。 */
+function inlineOutput(bytes) {
+  const file = Buffer.from(bytes)
+  const header = file.toString('latin1', 0, 16)
+  const mime = signatures.find(([, pattern]) => pattern.test(header))?.[0]
+  if (!mime) throw new Error('River 返回的文件不是支持的图片或视频')
+  return { url: `data:${mime};base64,${file.toString('base64')}` }
+}
+
 /** 结果地址交给媒体库下载，不带密钥。媒体库不访问本机，本机服务的 HTTP 结果在这里取回。 */
 async function output(context, address) {
   if (new URL(address).protocol !== 'http:') return { url: address }
   const response = await context.transport.request(address)
   if (!response.ok) throw new Error('River 的结果下载失败')
-  const data = Buffer.from(await response.arrayBuffer()).toString('base64')
-  return { url: `data:${response.headers.get('content-type')};base64,${data}` }
+  return inlineOutput(await response.arrayBuffer())
+}
+
+/** 视频用量必须是大于 0 的有限数字，否则 Hua 只会记成一次调用。数字写成字符串时先转换，其他值拒绝。 */
+function videoSeconds(value) {
+  const seconds = typeof value === 'string' && /^\d+(\.\d+)?$/.test(value) ? Number(value) : value
+  if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('River 没有返回有效的视频时长')
+  return seconds
 }
 
 /** 按厂商文档改成请求体。resolveMedia 把参考图转为 HTTPS 地址或 data URL。 */
@@ -88,10 +109,9 @@ const video = {
       const data = await request(context, '/videos/' + encodeURIComponent(providerTaskId))
       if (data.id !== providerTaskId) throw new Error('River 返回了另一个任务')
       if (data.status === 'running' || data.status === 'failed') return { providerTaskId, status: data.status }
-      if (data.status !== 'succeeded' || !(data.seconds > 0)) throw new Error('River 返回了未知的任务状态')
-      return {
-        providerTaskId, status: 'succeeded', outputs: [await output(context, data.url)], usage: { durationSeconds: data.seconds },
-      }
+      if (data.status !== 'succeeded') throw new Error('River 返回了未知的任务状态')
+      const usage = { durationSeconds: videoSeconds(data.seconds) }
+      return { providerTaskId, status: 'succeeded', outputs: [await output(context, data.url)], usage }
     },
   }],
 }
