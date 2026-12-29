@@ -1,4 +1,5 @@
 import { assetNames, type AssetView } from '@hua/story-assets/types'
+import { ExpandEditor } from './expanded-editor.tsx'
 import { AssetNamesContext, PromptAssetsContext } from './asset-names.ts'
 import { alignSelectionPositions, canAlignSelection, type NodeAlignMode } from './node-alignment.ts'
 import { CloseButton, Field, FormDialog, TextInput } from '@hua/ui-kit/client'
@@ -2570,6 +2571,7 @@ export function Surface({
       </button>
       <input value={draftPrompt} disabled={disabled} aria-label={t('draftPrompt')} placeholder={t('draftPrompt')}
         onChange={event => { setDraftPrompt(event.target.value) }} />
+      <ExpandEditor kind="prompt" t={t} value={draftPrompt} disabled={disabled} onChange={setDraftPrompt} />
       <button type="submit" disabled={disabled || !ready || draftBlocked || !draftPrompt.trim()} aria-label={t('image')} title={t('image')}>
         <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M12 19V5M5 12l7-7 7 7" />

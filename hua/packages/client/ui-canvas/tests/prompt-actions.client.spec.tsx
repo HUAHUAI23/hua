@@ -84,6 +84,21 @@ describe('prompt reference actions and keyboard guide', () => {
     }))
   })
 
+  it('replaces a selection with a reference and undoes it without running the node', () => {
+    const { onChangeNode } = renderComposer()
+    fireEvent.click(screen.getByRole('button', { name: 'expandPrompt' }))
+    const dialog = within(screen.getByRole('dialog'))
+    const field = dialog.getByRole<HTMLTextAreaElement>('textbox')
+    field.setSelectionRange(3, 6)
+    fireEvent.click(dialog.getByRole('button', { name: '@雨巷街景' }))
+    expect(field.value).toBe('撑伞站 @雨巷街景 ')
+    expect(onChangeNode).toHaveBeenLastCalledWith(expect.objectContaining({ prompt: '撑伞站 @scene_rain ' }))
+    fireEvent.click(dialog.getByRole('button', { name: 'keyboard_guide_edit_undo' }))
+    expect(field.value).toBe('撑伞站在雨巷')
+    fireEvent.keyDown(field, { key: 'z', ctrlKey: true, shiftKey: true })
+    expect(field.value).toBe('撑伞站 @雨巷街景 ')
+  })
+
   it.each(['keepPrompt', 'viewPrompt'])('protects expanded edits and asset insertion until %s', choice => {
     const { onChangeNode, update } = renderComposer()
     fireEvent.click(screen.getByRole('button', { name: 'expandPrompt' }))

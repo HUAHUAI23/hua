@@ -5,6 +5,7 @@ import { newGenTaskId, type CanvasId, type MediaObjectId, type NodeId } from '@h
 import { CloseButton } from '@hua/ui-kit/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { MediaViewerItem, MediaViewerOpenRequest } from '@hua/ui-media/client'
+import { ExpandEditor } from './expanded-editor.tsx'
 import { PreviewHost, type Images, type NodeActions, type PreviewNode } from './preview-host.ts'
 import { ModelParamsForm, type GenerationNodeParams } from './model-params-form.tsx'
 import { imageModelToParamsUi, reconcileModelParams } from './model-params.ts'
@@ -118,6 +119,12 @@ function Inspector({
   const media = previewMedia(value, actions)
   const busy = status !== undefined && !isSettledGenTaskStatus(status)
   const image = value.nodeType === 'image_generation' ? value : null
+  const saveText = useCallback((text: string) => {
+    if (value.nodeType === 'text') save({ ...value, text })
+  }, [value, save])
+  const savePrompt = useCallback((prompt: string) => {
+    if (image) save({ ...image, prompt })
+  }, [image, save])
   const spec = actions.models.find(model => model.key === image?.model)
   const specUi = spec ? imageModelToParamsUi(spec) : undefined
   const formatImageFieldLabel = useCallback(
@@ -145,14 +152,18 @@ function Inspector({
       <CloseButton ref={viewerClose} className={css.viewerClose} label={t('close')} onClick={dismiss} />
       <img src={media.fullUrl} alt={value.title} />
     </dialog>}
-    {value.nodeType === 'text' && <label>{t('body')}<textarea value={value.text} onChange={e => { save({ ...value, text: e.target.value }) }} /></label>}
+    {value.nodeType === 'text' && <ExpandEditor kind="text" t={t} value={value.text}
+      description={value.title} onChange={saveText} />}
+    {value.nodeType === 'text' && <label>{t('body')}<textarea value={value.text} onChange={e => { saveText(e.target.value) }} /></label>}
     {image && status && <p role={status === 'failed' ? 'alert' : 'status'}>{status === 'failed' ? t('taskError') : t(status)}</p>}
     {image && <form onSubmit={event => {
       event.preventDefault()
       if (!busy && !paramConflict && image.prompt.trim()) void actions.run(node.id, newGenTaskId())
     }}>
       <fieldset disabled={busy}>
-        <label>{t('prompt')}<textarea value={image.prompt} onChange={e => { save({ ...image, prompt: e.target.value }) }} /></label>
+        <ExpandEditor kind="prompt" t={t} value={image.prompt} description={image.title} disabled={busy}
+          onChange={savePrompt} />
+        <label>{t('prompt')}<textarea value={image.prompt} onChange={e => { savePrompt(e.target.value) }} /></label>
         {!image.prompt.trim() && <small>{t('missing')}</small>}
         <label>{t('model')}<select value={image.model} onChange={e => {
           const nextModel = actions.models.find(model => model.key === e.target.value)

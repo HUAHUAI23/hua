@@ -36,6 +36,7 @@ import {
   type RunStateSyncStatus,
 } from './node-registry.ts'
 import { videoSourceName } from './continuation.ts'
+import { ExpandEditor } from './expanded-editor.tsx'
 import { GenerationComposer } from './generation-composer.tsx'
 import { formatVideoDuration, resolveVideoMediaId, videoNodeDefinition } from './video-node.tsx'
 import { flowGroupNodeDefinition, nodeGroupNodeDefinition } from './group-node.tsx'
@@ -118,53 +119,86 @@ export const TextNodeCard = memo(function TextNodeCard({
   onChangeNode,
 }: CanvasNodeUiProps) {
   const [draft, setDraft] = useState<{ before: string; value: string; conflict: boolean }>()
+  const [expanded, setExpanded] = useState(false)
+  const [overflow, setOverflow] = useState(false)
+  const field = useRef<HTMLTextAreaElement>(null)
+  const value = draft?.value ?? (node.data.nodeType === 'text' ? node.data.text : '')
+  useEffect(() => {
+    const input = field.current
+    if (!input) return
+    const measure = () => {
+      if (input !== document.activeElement) input.scrollTop = 0
+      setOverflow(input.scrollHeight > input.clientHeight)
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(input)
+    return () => { observer.disconnect() }
+  }, [value, onChangeNode])
+  const change = useCallback((text: string) => {
+    if (node.data.nodeType !== 'text') return
+    if (draft?.conflict) {
+      setDraft({ ...draft, value: text })
+      return
+    }
+    setDraft({ before: node.data.text, value: text, conflict: false })
+    onChangeNode?.(id, { ...node.data, text })
+  }, [draft, id, node.data, onChangeNode])
   if (node.data.nodeType !== 'text') return null
   const data = node.data
   if (draft && !draft.conflict && draft.before !== data.text) {
     // The pending edit store echoes our own text before the host acknowledges the write.
     setDraft({ ...draft, before: data.text, conflict: data.text !== draft.value })
   }
+  const begin = () => { setDraft(current => current ?? { before: data.text, value: data.text, conflict: false }) }
+  const end = () => { setDraft(current => current?.conflict ? current : undefined) }
+  function expand(open: boolean) {
+    if (!onChangeNode || (open && disabled)) return
+    if (open) begin()
+    else end()
+    setExpanded(open)
+  }
+  const conflict = draft?.conflict && onChangeNode && (
+    <div className={`${expanded ? css.promptConflict : css.textConflict} nodrag nopan nowheel`} role="status">
+      <span>{t('newerParam')}</span>
+      <q title={data.text}>{data.text}</q>
+      <button type="button" disabled={disabled} onClick={() => {
+        setDraft({ before: data.text, value, conflict: false })
+        onChangeNode(id, { ...data, text: value })
+      }}>{t('keepPrompt')}</button>
+      <button type="button" onClick={() => {
+        setDraft(expanded ? { before: data.text, value: data.text, conflict: false } : undefined)
+      }}>{t('viewPrompt')}</button>
+    </div>
+  )
   const isAgent = node.createdBy === 'agent'
   return (
     <article className={`${css.card} ${css.textCard}`} data-node-type="text" data-selected={selected ? 'true' : 'false'} data-agent={isAgent ? 'true' : 'false'}>
       <header>
-        <strong title={data.title}>{data.title}</strong>
+        <strong title={data.title} onDoubleClick={event => {
+          event.stopPropagation()
+          expand(true)
+        }}>{data.title}</strong>
         <span>{t('addText')}</span>
         {isAgent && !hasAttributionBadge && <span className={css.staticAgentBadge}>{t('agentBadge')}</span>}
+        {onChangeNode && <ExpandEditor kind="text" t={t} description={data.title} value={value} onChange={change}
+          disabled={disabled} conflict={conflict} visibility={{ open: expanded, change: expand }} />}
       </header>
       {onChangeNode ? (
-        <textarea
-          aria-label={data.title}
-          className="nodrag nopan nowheel"
-          disabled={disabled}
-          placeholder={t('addTextHint')}
-          rows={4}
-          value={draft?.value ?? data.text}
-          onFocus={() => { setDraft(current => current ?? { before: data.text, value: data.text, conflict: false }) }}
-          onBlur={() => { setDraft(current => current?.conflict ? current : undefined) }}
-          onChange={event => {
-            const value = event.target.value
-            if (draft?.conflict) {
-              setDraft({ ...draft, value })
-              return
-            }
-            setDraft({ before: data.text, value, conflict: false })
-            onChangeNode(id, { ...data, text: value })
-          }}
-        />
+        <div className={`${css.cardBody} nodrag nopan nowheel`}>
+          <textarea ref={field} aria-label={data.title} className="nodrag nopan nowheel" disabled={disabled}
+            placeholder={t('addTextHint')} value={value} onFocus={begin} onBlur={event => {
+              event.currentTarget.scrollTop = 0
+              if (!expanded) end()
+            }} onChange={event => { change(event.target.value) }} />
+          {overflow && !draft?.conflict && <button type="button" className={css.expandMore} disabled={disabled}
+            onClick={() => { expand(true) }}>{t('expandMore')}</button>}
+        </div>
       ) : (
         <p className="nowheel">{data.text || t('addTextHint')}</p>
       )}
-      {draft?.conflict && onChangeNode && (
-        <div className={`${css.textConflict} nodrag nopan nowheel`} role="status">
-          <span>{t('newerParam')} <q title={data.text}>{data.text}</q></span>
-          <button type="button" disabled={disabled} onClick={() => {
-            setDraft(undefined)
-            onChangeNode(id, { ...data, text: draft.value })
-          }}>{t('keepPrompt')}</button>
-          <button type="button" onClick={() => { setDraft(undefined) }}>{t('viewPrompt')}</button>
-        </div>
-      )}
+      {!expanded && conflict}
     </article>
   )
 })

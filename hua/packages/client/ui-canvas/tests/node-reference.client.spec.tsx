@@ -354,7 +354,11 @@ it.each(['submit', 'menu'])('binds a draft prompt to asset keys via %s', async e
   const draft = input.closest('form')!
   const addButton = () => within(draft).getByRole('button', { name: 'newNode' })
   await vi.waitFor(() => { expect(addButton().hasAttribute('disabled')).toBe(false) })
-  fireEvent.change(input, { target: { value: '@灯塔' } })
+  fireEvent.click(within(draft).getByRole('button', { name: 'expandPrompt' }))
+  const editor = within(screen.getByRole('dialog'))
+  fireEvent.change(editor.getByRole('textbox'), { target: { value: '@灯塔' } })
+  expect(editor.getByRole('alert').textContent).toContain('@灯塔（场景） / @灯塔（道具）')
+  fireEvent.click(editor.getByRole('button', { name: 'Close' }))
   expect((await screen.findByRole('alert')).textContent).toContain('@灯塔（场景） / @灯塔（道具）')
   fireEvent.submit(draft)
   expect(edit).not.toHaveBeenCalled()

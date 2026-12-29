@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { Position, ReactFlowProvider, type NodeProps } from '@xyflow/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
@@ -404,6 +404,34 @@ describe('VideoGenerationCard', () => {
     } else {
       expect(field.value).toBe('latest')
       expect(onChangeNode).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it.each(['keepPrompt', 'viewPrompt'])('keeps the expanded text draft through a competing change until %s', choice => {
+    const id = newNodeId()
+    const onChangeNode = vi.fn()
+    const card = (text: string) => <TextNodeCard id={id} selected t={translate} urlFor={defaultMediaUrlFor} onChangeNode={onChangeNode}
+      node={{ id, createdBy: 'person', frame: { position: { x: 0, y: 0 }, size: { width: 224, height: 160 } },
+        data: { nodeType: 'text', title: '备注', text } }} />
+    const view = render(card('原文'))
+    fireEvent.doubleClick(screen.getByText('备注'))
+    const dialog = within(screen.getByRole('dialog'))
+    const field = dialog.getByRole<HTMLTextAreaElement>('textbox')
+    fireEvent.change(field, { target: { value: '草稿' } })
+    view.rerender(card('草稿'))
+    view.rerender(card('助手修改'))
+    fireEvent.change(field, { target: { value: '继续输入' } })
+    view.rerender(card('最新版本'))
+    expect(dialog.getByText('最新版本')).toBeTruthy()
+    expect(onChangeNode).toHaveBeenCalledTimes(1)
+    expect(field.value).toBe('继续输入')
+    fireEvent.click(dialog.getByRole('button', { name: choice }))
+    expect(onChangeNode).toHaveBeenCalledTimes(choice === 'keepPrompt' ? 2 : 1)
+    expect(field.value).toBe(choice === 'keepPrompt' ? '继续输入' : '最新版本')
+    if (choice === 'keepPrompt') {
+      expect(onChangeNode).toHaveBeenLastCalledWith(id, expect.objectContaining({ text: '继续输入' }))
+    } else {
+      expect(dialog.getByRole<HTMLButtonElement>('button', { name: 'keyboard_guide_edit_undo' }).disabled).toBe(true)
     }
   })
 
