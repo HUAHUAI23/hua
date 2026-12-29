@@ -73,7 +73,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     await waitFor(() => { expect(screen.queryByText('Voyage')).toBeNull() })
   })
 
-  it('卡片直接显示摘要，改名、归档、取消归档和确认删除保留原文', async () => {
+  it('从作品菜单改名、归档、取消归档和确认删除保留原文', async () => {
     const id = newCanvasId()
     const scope = { kind: 'canvas', id } as const
     const { actions, playbooks, documents } = createFakeWorkbench([{ id, title: 'A' }])
@@ -83,7 +83,11 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     const readDraft = vi.spyOn(actions, 'readDraft')
     const readScript = vi.spyOn(actions, 'readScript')
     render(<PlaybooksWorkspace documentCopy={documentCopy} actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
-    await screen.findByText('Harbor')
+    const menu = async (title: string) => { fireEvent.click(await screen.findByLabelText(en.workActions + ' · ' + title)) }
+    await screen.findByText('Sea')
+    expect(screen.getByTestId('playbooks-script-grid').firstElementChild?.firstElementChild).toBe(screen.getByTestId('playbooks-new-script-card'))
+    expect(screen.getByText('Recently updated · 1')).toBeTruthy()
+    await menu('Sea')
     expect(readScript).not.toHaveBeenCalled()
     expect(readDraft).not.toHaveBeenCalled()
     fireEvent.click(screen.getByText(en.renameWork))
@@ -91,12 +95,15 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     fireEvent.change(modal.getByLabelText(en.fieldTitle), { target: { value: 'Sail' } })
     fireEvent.click(modal.getByText(en.saveTitle))
     await screen.findByText('Sail')
+    await menu('Sail')
     fireEvent.click(screen.getByText(en.archiveWork))
     await waitFor(() => { expect(screen.queryByText('Sail')).toBeNull() })
     fireEvent.click(screen.getByText(en.archivedWorks))
+    await menu('Sail')
     fireEvent.click(await screen.findByText(en.unarchiveWork))
     await screen.findByText(en.archivedEmpty)
     fireEvent.click(screen.getByText(en.activeWorks))
+    await menu('Sail')
     fireEvent.click(await screen.findByText(en.deleteWork))
     const confirm = within(await screen.findByTestId('confirm-delete'))
     expect(playbooks.read(work.id).title).toBe('Sail')
@@ -221,7 +228,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     // 回到列表后卡片给出简介，隐藏集数。
     fireEvent.click(screen.getByTestId('script-detail-back'))
     const card = await screen.findByTestId(`playbook-script-card-${script!.id}`)
-    await waitFor(() => { expect(card.textContent).toContain('第一集林岚抵达雾港') })
+    await waitFor(() => { expect(card.title).toContain('第一集林岚抵达雾港') })
     expect(card.textContent).not.toMatch(/共 \d+ 集/)
   })
 
@@ -297,7 +304,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     expect(bench.playbooks.read(script!.id).episodes).toHaveLength(0)
     fireEvent.click(screen.getByTestId('script-detail-back'))
     const card = await screen.findByTestId(`playbook-script-card-${script!.id}`)
-    await waitFor(() => { expect(card.textContent).toContain('第八集的结尾') })
+    await waitFor(() => { expect(card.title).toContain('第八集的结尾') })
     expect(card.textContent).not.toMatch(/共 \d+ 集/)
   })
 

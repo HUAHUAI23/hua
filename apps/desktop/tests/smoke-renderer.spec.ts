@@ -1,11 +1,11 @@
 /** Packaged window boot audit, canvas home/editor verification, and diagnostics capture. */
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
-import { captureBrandPages, smokeRenderer } from '../scripts/smoke-renderer.mjs'
+import { captureBrandPages, captureCredentialFiles, smokeRenderer } from '../scripts/smoke-renderer.mjs'
 
 const { _electron } = createRequire(new URL('../../../hua/e2e/package.json', import.meta.url))('playwright') as {
   _electron: { launch(options: { executablePath: string; env: NodeJS.ProcessEnv & { HUA_HOME: string } }): Promise<object> }
@@ -75,22 +75,31 @@ function windowFixture(
       },
     }
   }
+  const canvasHome = {
+    locator(selector: string, filter?: { hasText: RegExp }) {
+      if (selector === 'header') return canvasButtons(true)
+      if (selector !== 'p' || !filter?.hasText.test('Create a canvas to begin.') || !filter.hasText.test('新建画布以开始创作。')) {
+        throw new Error(`Unexpected canvas home selector: ${selector}`)
+      }
+      return { waitFor: async () => {
+        if (loadError || existingCanvas) await new Promise(() => {})
+      } }
+    },
+    getByRole: vi.fn((role: string) => {
+      if (role !== 'list') throw new Error(`Unexpected canvas home role: ${role}`)
+      return canvasButtons(false)
+    }),
+  }
   const page = Object.assign(events, {
     url: vi.fn(() => 'dsh-app://app/'),
     isClosed: vi.fn(() => false),
     consoleMessages: async () => history.map(text => ({ text: () => text })),
     waitForURL: vi.fn(async () => {}),
-    locator: vi.fn((selector: string, filter?: { hasText: RegExp }) => {
+    locator: vi.fn((selector: string) => {
       const editorWait = editorWaits.get(selector)
       if (editorWait) return { waitFor: editorWait }
-      if (selector === 'main > p') {
-        return { waitFor: async () => {
-          if (loadError || existingCanvas || !filter?.hasText.test('Create a canvas to begin.')) await new Promise(() => {})
-        } }
-      }
-      if (selector === 'main > header') return canvasButtons(true)
-      if (selector === 'main > ul') return canvasButtons(false)
-      if (selector === 'body') return { innerText: async () => bodyText }
+      if (selector === 'main') return canvasHome
+      if (selector === 'body') return { innerText: async () => bodyText, waitFor: vi.fn() }
       if (selector === '[data-hua-startup-failure]') {
         return { waitFor: vi.fn(async () => { if (!startupFailure) await new Promise(() => {}) }) }
       }
@@ -135,7 +144,7 @@ function windowFixture(
   })
   const close = vi.fn(async () => {})
   const launch = vi.spyOn(_electron, 'launch').mockResolvedValue({ firstWindow: async () => page, close })
-  return { launch, page, close, editorWaits, waitFor, newCanvasClick, headerClick }
+  return { launch, page, close, editorWaits, waitFor, newCanvasClick, headerClick, canvasHome }
 }
 
 interface WelcomeState { readonly welcomeClosed: boolean; readonly mainVisible: boolean }
@@ -174,7 +183,7 @@ function launchWithWelcome(page: object, welcomeWindow: object, close: () => Pro
 }
 
 it('waits for canvas home, creates a canvas into the editor, and removes its temporary profile', async () => {
-  const { launch, page, close, waitFor, newCanvasClick } = windowFixture(['unrelated warning'])
+  const { launch, page, close, waitFor, newCanvasClick, headerClick, canvasHome } = windowFixture(['unrelated warning'])
   vi.stubEnv('NODE_PATH', '/repository/node_modules/.pnpm/node_modules')
   onTestFinished(() => { vi.unstubAllEnvs() })
   await smokeRenderer('Hua.exe')
@@ -184,8 +193,9 @@ it('waits for canvas home, creates a canvas into the editor, and removes its tem
   expect(options.env).not.toHaveProperty('NODE_PATH')
   expect(page.locator).toHaveBeenCalledWith('#root > :not([data-dsh-boot]):not([data-hua-startup-failure])')
   expect(page.getByRole).toHaveBeenCalledWith('heading', { name: /^(Your canvases|你的画布)$/u })
-  expect(page.locator).toHaveBeenCalledWith('main > ul')
+  expect(canvasHome.getByRole).toHaveBeenCalledWith('list')
   expect(newCanvasClick).toHaveBeenCalledOnce()
+  expect(headerClick).not.toHaveBeenCalled()
   expect(page.getByRole).toHaveBeenCalledWith('heading', { name: /^(Untitled canvas|未命名画布)\s+\d+$/u })
   expect(waitFor).toHaveBeenCalledWith(expect.objectContaining({ state: 'attached' }))
   expect(close).toHaveBeenCalledOnce()
@@ -372,6 +382,43 @@ it('runs the workspace action after the canvas editor opens and fails the scenar
   const failing = vi.fn(async () => { throw new Error('connection key was not saved') })
   await expect(smokeRenderer('Hua', { workspaceAction: failing })).rejects.toThrow('connection key was not saved')
   expect(close).toHaveBeenCalledTimes(2)
+})
+
+it('compares the ciphertext and the profile key first persisted at shutdown across subsequent owners', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'desktop-credentials-'))
+  onTestFinished(() => { rmSync(home, { recursive: true, force: true }) })
+  const file = join(home, 'credentials.enc')
+  const state = join(home, 'electron', 'Local State')
+  mkdirSync(join(home, 'electron'))
+  writeFileSync(file, 'plaintext')
+  await expect(captureCredentialFiles(home, 'plaintext')).rejects.toThrow('plaintext API key')
+  writeFileSync(file, 'sealed')
+  const check = await captureCredentialFiles(home, 'plaintext')
+  writeFileSync(state, JSON.stringify({ os_crypt: { encrypted_key: 'first' } }))
+  await check()
+  writeFileSync(state, JSON.stringify({ os_crypt: { encrypted_key: 'first' }, unrelated: true }))
+  await check()
+  writeFileSync(state, JSON.stringify({ os_crypt: { encrypted_key: 'second' } }))
+  await expect(check()).rejects.toThrow('changed Local State key')
+  writeFileSync(file, 'replaced')
+  await expect(check()).rejects.toThrow('changed credentials.enc')
+})
+
+it.each([0, 1])('checks the desktop exit status before reusing a credential profile (status %i)', async (status) => {
+  const { page, close, launch } = windowFixture([])
+  const owner = Object.assign(new EventEmitter(), { exitCode: null as number | null, signalCode: null })
+  close.mockImplementation(async () => {
+    setImmediate(() => {
+      owner.exitCode = status
+      owner.emit('exit')
+    })
+  })
+  launch.mockResolvedValueOnce({ firstWindow: async () => page, process: () => owner, close })
+  const run = smokeRenderer('Hua', { requireNormalExit: true })
+  if (status === 0) await run
+  else await expect(run).rejects.toThrow('requires normal exit')
+  expect(owner.exitCode).toBe(status)
+  expect(launch).toHaveBeenCalledOnce()
 })
 
 it('skips destroyed web contents during visibility checks, main window capture and failure diagnostics', async () => {

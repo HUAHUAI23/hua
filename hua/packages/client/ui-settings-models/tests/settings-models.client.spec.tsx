@@ -240,6 +240,36 @@ function chooseFromMenu(card: HTMLElement, name: string, item: string): void {
 const openFold = (title: string) => { fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${title}`, 'u') })) }
 
 describe('ModelsSettingsSection', () => {
+  it('hides command-line authorization without a desktop bridge', async () => {
+    renderSection('generation', createActions())
+    await screen.findByText(en.sectionConnectionsTitle)
+    expect(screen.queryByRole('switch', { name: en.cliCredentials })).toBeNull()
+  })
+
+  it('waits for a confirmed grant and offers revocation on keychain failure', async () => {
+    const pending = Promise.withResolvers<string>()
+    const set = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValueOnce('disabled')
+    vi.stubGlobal('dshDesktop', { cliCredentials: { get: async () => 'disabled', set } })
+    try {
+      renderSection('assistant', createActions(), { t: translateZh })
+      const toggle = await screen.findByRole('switch', { name: zh.cliCredentials })
+      await waitFor(() => { expect(toggle.hasAttribute('disabled')).toBe(false) })
+      fireEvent.click(toggle)
+      expect(toggle.hasAttribute('disabled')).toBe(true)
+      expect(toggle.getAttribute('aria-checked')).toBe('false')
+      fireEvent.click(toggle)
+      expect(set).toHaveBeenCalledExactlyOnceWith(true)
+      pending.reject(new Error('private error'))
+      await screen.findByText(zh.cliCredentialsError)
+      expect(screen.queryByText('private error')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: zh.cliCredentialsRevoke }))
+      expect(set).toHaveBeenLastCalledWith(false)
+      expect((await screen.findByRole('switch', { name: zh.cliCredentials })).getAttribute('aria-checked')).toBe('false')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('opens on the saved connections, with provider, use, key tail, share, and an untested status', async () => {
     const connections = sampleConnections.map((item, index) => (index === 1
       ? { ...item, vendor: 'openai', channel: 'official' as const }

@@ -210,7 +210,7 @@ it.each([false, true])('手动生成由本会话重试时等待入队后的结�
   await expect(pending).resolves.toBe(true)
   const result = await report()
   expect(result.exitCode).toBe(1)
-  expect(JSON.stringify(json ? result.fields : result.lines)).toContain('命令行目前不能使用桌面版保存的密钥')
+  expect(JSON.stringify(json ? result.fields : result.lines)).toContain('允许命令行使用已保存的密钥')
   if (json) expect(result.fields.tasks).toMatchObject([{ id: task.id, status: 'failed', errorCode: 'HUA_GEN_CONNECTION_MISSING' }])
 })
 
