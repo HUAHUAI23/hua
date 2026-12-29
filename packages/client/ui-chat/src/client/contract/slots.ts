@@ -372,6 +372,8 @@ export interface ChatViewInjected {
 
 /** Session-owned node sources shared with the view, plus the flow's connection state. */
 export type ChatFlowDataInjected = Pick<ChatViewInjected, 'keyedHooks'> & {
+  /** Localized name provided by the active tool view. */
+  toolLabel?: (key: string) => string | undefined
   hooks: Pick<ChatViewInjected['hooks'], 'presentation'> & {
     /** Client connection lifecycle; the running clock pauses while it is not connected. */
     connectionState: ConnectionStateSource

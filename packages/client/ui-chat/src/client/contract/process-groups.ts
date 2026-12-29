@@ -11,6 +11,7 @@ export type RunningProcessActivity = Exclude<ProcessActivity, 'context'>
 export interface ProcessActivitySummary {
   readonly counts: readonly { readonly kind: ProcessActivity; readonly count: number }[]
   readonly running: RunningProcessActivity | undefined
+  /** Lookup key for generic tools, otherwise the visible argument or reasoning detail. */
   readonly runningDetail: string
   /** Present only while the selected live activity has not reached tool/call. */
   readonly preparing?: true

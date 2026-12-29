@@ -219,7 +219,15 @@ describe('ToolCallTree', () => {
     const row = view.container.querySelector('[data-chat-call-id="w1"]')
     expect(row?.getAttribute('data-chat-anchor-key')).toBe('call:w1')
     expect(view.container.querySelector('[data-variant="others"]')).not.toBeNull()
-    expect(view.getByText('w1')).toBeTruthy()
+    expect(view.getByText('工具调用')).toBeTruthy()
+    expect(view.queryByText('w1')).toBeNull()
+  })
+
+  it.each(['图片生成', 'Image generation'])('shows %s on historical calls without internal names', (label) => {
+    const block = root('c1', { name: 'generate_image', argsRaw: '{"nodeId":"internal-id"}' })
+    const view = render(<ToolCallTree {...props(block)} toolLabel={key => key === 'generate_image' ? label : undefined} />)
+    expect(view.getByText(label)).toBeTruthy()
+    expect(view.container.textContent).not.toMatch(/generate_image|internal-id/u)
   })
 
   it('renders a current-ID leaf under its historical-ID parent', () => {

@@ -66,8 +66,12 @@ export interface SpendApprovalCardProps {
 
 type ApprovalActionKind = 'allow-once' | 'allow-session' | 'reject'
 
-const ACTION_LABEL_KEYS: Readonly<Record<string, CanvasCardsLocaleKey>> = {
+/** Localized tool labels shared by approval cards and conversation progress. */
+export const ACTION_LABEL_KEYS: Readonly<Record<string, CanvasCardsLocaleKey>> = {
   generate_image: 'approvalActionGenerateImage',
+  retry_task: 'approvalRetry',
+  generate_asset_images: 'approvalAssetImages',
+  run_downstream: 'approvalDownstream',
   generate_video: 'approvalActionGenerateVideo',
   flow_run: 'approvalActionFlowRun',
   flow_run_group: 'approvalActionFlowRunGroup',
@@ -144,7 +148,7 @@ export function matchHuaSpendApproval(
 
 function resolveActionLabel(action: string, t: PropsLocale<'huaCards'>['t']): string {
   const key = ACTION_LABEL_KEYS[action]
-  return key ? t(key) : action
+  return Object.hasOwn(ACTION_LABEL_KEYS, action) && key ? t(key) : t('approvalTitle')
 }
 
 function statusTone(status: HuaApprovalStatus | InteractiveApprovalStatus): string {

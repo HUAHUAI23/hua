@@ -73,7 +73,7 @@ function harness(nodes: readonly ChatConversationViewNode[], currentTimeline = t
 describe('Definition-owned Chat process groups', () => {
   it.each([
     ['whitespace', '  one\t\n two  ', 'one two'],
-    ['empty text', ' \t\n ', 'bash'],
+    ['empty text', ' \t\n ', ''],
     ['exact limit', 'x'.repeat(160), 'x'.repeat(160)],
     ['overflow', 'x'.repeat(161), `${'x'.repeat(159)}…`],
     ['space at cutoff', `${'x'.repeat(158)} \n yz`, `${'x'.repeat(158)}…`],
@@ -86,6 +86,14 @@ describe('Definition-owned Chat process groups', () => {
     const argsRaw = JSON.stringify({ command })
     const root = { ...node.data.root, argsRaw, args: PartialArguments.fromText(argsRaw) }
     expect(processActivity([{ ...node, data: { root } }]).runningDetail).toBe(expected)
+  })
+
+  it('selects only the latest concurrent plugin key for localization, without argument text', () => {
+    const image = tool('first', 3, 'generate_image')
+    const plugin = tool('second', 4, 'plugin_tool')
+    expect(processActivity([plugin, image])).toMatchObject({
+      running: 'tools', runningDetail: 'plugin_tool', counts: [{ kind: 'tools', count: 2 }],
+    })
   })
 
   it('names a group by its Context only when no tool or Assistant evidence exists', () => {
@@ -226,15 +234,15 @@ describe('Definition-owned Chat process groups', () => {
     if (group.kind !== 'group') throw new Error('expected group')
     const source = h.store.groupSource(group.key)
     expect(source.getSnapshot()?.data.summary).toEqual({
-      counts: [{ kind, count: 1 }], running: kind, preparing: true, runningDetail: '',
+      counts: [{ kind, count: 1 }], running: kind, preparing: true, runningDetail: kind === 'tools' ? name : '',
     })
     args.append('{}')
     h.builder.apply({ upserts: [{ ...preparing, data: { root: { ...preparing.data.root } } }], timeline })
     h.commit()
-    expect(source.getSnapshot()?.data.summary.runningDetail).toBe(name)
+    expect(source.getSnapshot()?.data.summary.runningDetail).toBe(kind === 'tools' ? name : '')
     h.builder.apply({ upserts: [started], timeline })
     h.commit()
-    expect(source.getSnapshot()?.data.summary).toEqual({ counts: [{ kind, count: 1 }], running: kind, runningDetail: 'pwd' })
+    expect(source.getSnapshot()?.data.summary).toEqual({ counts: [{ kind, count: 1 }], running: kind, runningDetail: kind === 'tools' ? name : 'pwd' })
     const settled: ChatNode<'tool-call'> = {
       ...started,
       data: { root: {

@@ -794,7 +794,7 @@ export interface StoredFactory {
 }
 
 /**
- * A list-entry display label: a plain string, or a thunk re-evaluated per
+ * A list or keyed entry display label: a plain string, or a thunk re-evaluated per
  * read so registration-time text (nav rows, tabs) follows the active locale
  * without re-registration. Owners resolve through {@link resolveSlotLabel}.
  */
@@ -812,6 +812,8 @@ export type KindOptions<
 > =
   SlotMap[K]['kind'] extends 'keyed' ? {
     key: EntryKey
+    /** Localized name for consumers that summarize the active entry. */
+    label?: SlotLabel
     /** Cell shadowing rank (ascending, default 0, lowest renders; same key + same priority throws — see {@link SlotCore.register}). */
     priority?: number
   }
@@ -917,7 +919,7 @@ export interface StoredEntry {
 }
 
 /**
- * Resolve a possibly-thunked list label at read time (thunks follow the
+ * Resolve a possibly-thunked entry label at read time (thunks follow the
  * active locale; owners projecting ledger rows call this instead of reading
  * `options.label` raw).
  * @param label - the stored label.
@@ -925,6 +927,19 @@ export interface StoredEntry {
  */
 export function resolveSlotLabel(label: SlotLabel | undefined): string | undefined {
   return typeof label === 'function' ? label() : label
+}
+
+/**
+ * Resolve the winning entry's label at render time, excluding internal keys.
+ * @param slots - Client slot registry.
+ * @param name - Keyed slot name.
+ * @param key - Entry dispatch key.
+ * @returns The localized label, or undefined for an unnamed entry.
+ */
+export function keyedSlotLabel(slots: Pick<SlotCore, 'entriesOfSlot'>, name: string, key: string): string | undefined {
+  const entry = slots.entriesOfSlot(name).find(item => item.options.key === key)
+  const label = resolveSlotLabel(entry?.options.label)?.trim()
+  return label && label !== key ? label : undefined
 }
 
 /**
