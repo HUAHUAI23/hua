@@ -1477,24 +1477,9 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     })
   }
 
-  private derivedMediaLookup(session: SqliteSession): ((mediaId: MediaObjectId) => boolean) | undefined {
-    if (!this.mediaStore) return undefined
-    const hasTable = session.get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='media_objects'")
-    if (!hasTable) return undefined
-    const cache = new Map<MediaObjectId, boolean>()
-    return mediaId => {
-      const cached = cache.get(mediaId)
-      if (cached !== undefined) return cached
-      const derived = session.get('SELECT purpose FROM media_objects WHERE id = ?', [mediaId])?.purpose === 'derived'
-      cache.set(mediaId, derived)
-      return derived
-    }
-  }
-
   private syncMedia(session: SqliteSession, id: CanvasId, before: readonly CanvasNode[], after: readonly CanvasNode[]): void {
-    const isDerived = this.derivedMediaLookup(session)
-    const prior = nodeMedia(before, !!this.mediaStore, isDerived)
-    const next = nodeMedia(after, !!this.mediaStore, isDerived)
+    const prior = nodeMedia(before, !!this.mediaStore)
+    const next = nodeMedia(after, !!this.mediaStore)
     for (const key of new Set([...prior.keys(), ...next.keys()])) {
       const oldRef = prior.get(key)
       const newRef = next.get(key)
@@ -1887,37 +1872,32 @@ function getStoredNodeType(node: Y.Map<unknown>): unknown {
 }
 
 // A direct attachment can outlive its original asset or upload node. Graph inputs follow their source node.
-function nodeMedia(
-  nodes: readonly CanvasNode[],
-  includeSlots: boolean,
-  isDerived?: (mediaId: MediaObjectId) => boolean,
-) {
-  const uploads = new Map<string, { mediaObjectId: MediaObjectId; uploaded?: true | undefined }>()
+function nodeMedia(nodes: readonly CanvasNode[], includeGenerationMedia: boolean) {
+  const references = new Map<string, { mediaObjectId: MediaObjectId; uploaded?: true | undefined }>()
   for (const { id, data } of nodes) {
     if (data.nodeType === 'local_upload' && data.media) {
       const versions = data.uploadHistory?.versions ?? [data.media]
       versions.forEach((version, index) => {
-        uploads.set(index === 0 ? id : `${id}:v${index + 1}`, version)
+        references.set(index === 0 ? id : `${id}:v${index + 1}`, version)
       })
     }
-    if (includeSlots && 'mediaSlots' in data) {
+    if (includeGenerationMedia && 'mediaSlots' in data) {
       for (const items of Object.values(data.mediaSlots)) {
         for (const item of items) {
-          if (item.source.type === 'media_object') uploads.set(`${id}:${item.id}`, item.source)
+          if (item.source.type === 'media_object') references.set(`${id}:${item.id}`, item.source)
         }
       }
     }
-    if (includeSlots && isDerived && 'mediaView' in data) {
-      data.mediaView.versions.forEach(version => {
+    // A crop can share bytes with any original. Each version owns its output even while another is selected.
+    if (includeGenerationMedia && data.nodeType === 'image_generation') {
+      for (const version of data.mediaView.versions) {
         version.mediaIds.forEach((mediaObjectId, index) => {
-          if (isDerived(mediaObjectId)) {
-            uploads.set(`${id}:derived:${version.taskId}:${index}`, { mediaObjectId })
-          }
+          references.set(`${id}:output:${version.taskId}:${index}`, { mediaObjectId })
         })
-      })
+      }
     }
   }
-  return uploads
+  return references
 }
 
 function readSnapshot(id: CanvasId, room: CanvasRoom): CanvasSnapshot {

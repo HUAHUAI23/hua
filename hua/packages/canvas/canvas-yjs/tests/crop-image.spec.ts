@@ -2,10 +2,13 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { crc32, deflateSync } from 'node:zlib'
 import { Context } from '@deepseek-ai/cordis'
-import { newGenTaskId, newProjectId } from '@hua/ids'
+import { type GenTaskId, newGenTaskId, newProjectId } from '@hua/ids'
+import { executeImageEdit } from '@hua/media-derive'
 import * as mediaStorePlugin from '@hua/media-store'
 import { createTestEnvironment } from '@hua/test-support'
-import { assert, describe, expect, it, onTestFinished } from 'vitest'
+import { assert, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { MediaGc } from '../../../media/media-store/src/gc.ts'
+import { Store } from '../../../media/media-store/src/store.ts'
 import * as canvasYjs from '../src/index.ts'
 
 function makeSolidPng(width: number, height: number, rgb: readonly [number, number, number]): Buffer {
@@ -73,42 +76,47 @@ async function createCanvasCropFixture() {
   const imagePath = join(env.home, 'scene.png')
   await writeFile(imagePath, makeSolidPng(160, 90, [40, 120, 220]))
   const imported = await ctx.mediaStore.importFile(imagePath, { purpose: 'upload' })
-  return { ctx, env, imported }
+  return { ctx, env, imported, imagePath }
+}
+
+async function createGenerationFixture() {
+  const fixture = await createCanvasCropFixture()
+  const { ctx, imported } = fixture
+  const projectId = newProjectId()
+  const canvasMeta = ctx.canvas.create({ title: '分镜画布', projectId })
+  const personOrigin = { author: 'person', clientId: 'client-1' } as const
+
+  const { created } = ctx.canvas.apply(canvasMeta.id, [{
+    op: 'add_node',
+    tempId: 'img',
+    node: { nodeType: 'image_generation', title: '镜头 1', prompt: '原提示词' },
+  }], personOrigin)
+  const nodeId = created.img
+  assert.isDefined(nodeId)
+
+  const initialTaskId = newGenTaskId()
+  const currentNode = ctx.canvas.read(canvasMeta.id).nodes.find(item => item.id === nodeId)
+  assert.isDefined(currentNode)
+  assert(currentNode.data.nodeType === 'image_generation')
+  ctx.canvasYjs.transact(canvasMeta.id, { author: 'plan', planRunId: 'run-1' }, [{
+    kind: 'write_node',
+    node: {
+      ...currentNode,
+      data: {
+        ...currentNode.data,
+        mediaView: {
+          versions: [{ taskId: initialTaskId, mediaIds: [imported.id] }],
+          selected: { taskId: initialTaskId, index: 0 },
+        },
+      },
+    },
+  }])
+  return { ...fixture, projectId, canvasMeta, nodeId, personOrigin, initialTaskId }
 }
 
 describe('CanvasService.cropImage', () => {
   it('appends and selects a cropped version on image_generation nodes, grants project access, and supports person and agent single-step undo/redo', async () => {
-    const { ctx, imported } = await createCanvasCropFixture()
-    const projectId = newProjectId()
-    const canvasMeta = ctx.canvas.create({ title: '分镜画布', projectId })
-    const personOrigin = { author: 'person', clientId: 'client-1' } as const
-
-    const { created } = ctx.canvas.apply(canvasMeta.id, [{
-      op: 'add_node',
-      tempId: 'img',
-      node: { nodeType: 'image_generation', title: '镜头 1', prompt: '原提示词' },
-    }], personOrigin)
-    const nodeId = created.img
-    assert.isDefined(nodeId)
-
-    const initialTaskId = newGenTaskId()
-    const currentNode = ctx.canvas.read(canvasMeta.id).nodes.find(item => item.id === nodeId)
-    assert.isDefined(currentNode)
-    assert(currentNode.data.nodeType === 'image_generation')
-    ctx.canvasYjs.transact(canvasMeta.id, { author: 'plan', planRunId: 'run-1' }, [{
-      kind: 'write_node',
-      node: {
-        ...currentNode,
-        data: {
-          ...currentNode.data,
-          mediaView: {
-            versions: [{ taskId: initialTaskId, mediaIds: [imported.id] }],
-            selected: { taskId: initialTaskId, index: 0 },
-          },
-        },
-      },
-    }])
-
+    const { ctx, imported, projectId, canvasMeta, nodeId, personOrigin, initialTaskId } = await createGenerationFixture()
     const personCrop = await ctx.canvas.cropImage?.({
       canvasId: canvasMeta.id,
       nodeId,
@@ -170,6 +178,87 @@ describe('CanvasService.cropImage', () => {
     assert(afterAgentUndo?.data.nodeType === 'image_generation')
     expect(afterAgentUndo.data.mediaView.versions).toHaveLength(2)
     expect(ctx.canvas.redoAgentCall(canvasMeta.id, 'call-crop-1', agentCrop.seq)).toBe('available')
+  })
+
+  it.each(['person', 'agent'] as const)('keeps %s crops that reuse a library upload through removal, GC and version changes', async author => {
+    const { ctx, env, imagePath, projectId, canvasMeta, nodeId, personOrigin, initialTaskId } = await createGenerationFixture()
+    const canvasId = canvasMeta.id
+    const store = ctx.mediaStore
+    assert(store instanceof Store)
+    const gc = new MediaGc(store, { trashed: vi.fn(), purged: vi.fn(), failed: vi.fn() })
+    const collect = async () => {
+      const afterRetention = Date.now() + store.config.unreferencedRetentionMs + 1
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(afterRetention)
+      try {
+        await gc.batch()
+      } finally {
+        clock.mockRestore()
+      }
+    }
+
+    const rect = { x: 10, y: 5, width: 80, height: 80 }
+    const outputPath = join(env.home, 'upload.png')
+    await executeImageEdit({ kind: 'crop', inputPath: imagePath, outputPath, rect, timeoutSeconds: 10 })
+    const upload = await store.importFile(outputPath, {
+      purpose: 'upload', owner: { kind: 'library_upload', id: projectId, role: 'upload.png' },
+    })
+    const origin = author === 'person' ? personOrigin : { author, sessionId: 'sess-1', callId: 'crop-1' } as const
+    const result = await ctx.canvas.cropImage?.({ canvasId, nodeId, rect }, origin)
+    expect(result?.mediaId).toBe(upload.id)
+    const entry = store.list({ projectId }).items.find(item => item.id === upload.id)
+    assert.isDefined(entry)
+    store.removeFromLibrary([entry])
+    expect(store.projectAccess(projectId, upload.id)).toBe(true)
+
+    ctx.canvas.undo(canvasId, origin)
+    expect(store.projectAccess(projectId, upload.id)).toBe(false)
+    await collect()
+    expect(store.get(upload.id)).toBeUndefined()
+    ctx.canvas.redo(canvasId, origin)
+    expect(store.projectAccess(projectId, upload.id)).toBe(true)
+    expect(store.get(upload.id)?.status).toBe('ready')
+
+    const node = ctx.canvas.read(canvasId).nodes.find(item => item.id === nodeId)
+    assert(node?.data.nodeType === 'image_generation')
+    const crop = node.data.mediaView.versions[1]
+    assert.isDefined(crop)
+    const select = (taskId: GenTaskId) => ctx.canvas.apply(canvasId, [{
+      op: 'update_node', nodeId, patch: { nodeType: 'image_generation', selectedOutput: { taskId, index: 0 } },
+    }], personOrigin)
+    select(initialTaskId)
+    await collect()
+    expect(store.projectAccess(projectId, upload.id)).toBe(true)
+    expect(store.get(upload.id)?.status).toBe('ready')
+    select(crop.taskId)
+    ctx.canvasYjs.compact(canvasId)
+    const reopened = new canvasYjs.CanvasYjsProviderService(env.database, canvasConfig)
+    try {
+      expect(reopened.read(canvasId).nodes[0]?.data).toMatchObject({
+        mediaView: { selected: { taskId: crop.taskId, index: 0 }, versions: [expect.anything(), { mediaIds: [upload.id] }] },
+      })
+    } finally {
+      reopened.dispose()
+    }
+  })
+
+  it('releases only the undone version when two crops share the same bytes', async () => {
+    const { ctx, env, canvasMeta, nodeId, imported, personOrigin } = await createGenerationFixture()
+    const request = { canvasId: canvasMeta.id, nodeId, sourceMediaId: imported.id, aspect: '1:1' } as const
+    const first = await ctx.canvas.cropImage?.(request, personOrigin)
+    assert.isDefined(first)
+    const owners = () => env.database.read(db => db.all(
+      "SELECT owner_id FROM media_refs WHERE media_id=? AND owner_kind='canvas_node' AND deleted_at IS NULL",
+      [first.mediaId],
+    ))
+    const original = owners()
+    expect(original).toHaveLength(1)
+    const second = await ctx.canvas.cropImage?.(request, personOrigin)
+    expect(second?.mediaId).toBe(first.mediaId)
+    expect(owners()).toHaveLength(2)
+    ctx.canvas.undo(canvasMeta.id, personOrigin)
+    expect(owners()).toEqual(original)
+    ctx.canvas.redo(canvasMeta.id, personOrigin)
+    expect(owners()).toHaveLength(2)
   })
 
   it('appends uploadHistory versions on local_upload image nodes and supports creating an adjacent image node', async () => {
