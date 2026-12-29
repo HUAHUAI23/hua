@@ -331,3 +331,39 @@ it('拒绝不支持的格式、超大文件和伪装音频，取消不插入空�
     vi.unstubAllGlobals()
   }
 })
+
+it('选片器与时间线对同名镜头显示一致序号，重启后不改动用户已排好的时间线', async ({ onTestFinished }) => {
+  const canvas = { canvasId: newCanvasId() }
+  const sources: Extract<ComposeReply, { kind: 'planned' }> = {
+    kind: 'planned',
+    draft,
+    titles: ['生成视频', '生成视频'],
+  }
+  const validate = vi.fn<ComposeActions['validate']>().mockResolvedValue({
+    kind: 'validated', durationMs: 8000, requiredBytes: 1024,
+  })
+  const actions: ComposeActions = { ...idleTasks, plan: vi.fn(), create: vi.fn(), validate }
+  const sessions = createComposeSessions(localStorage)
+  const session = sessions(canvas)
+  onTestFinished(() => { session.update({ draft: undefined }) })
+
+  const view = render(<ComposeEditor actions={actions} session={session} scope={canvas} sources={sources} t={key => zh[key]} />)
+  expect(screen.getAllByRole('checkbox').map(box => box.closest('label')?.querySelector('strong')?.textContent)).toEqual([
+    '生成视频 1',
+    '生成视频 2',
+  ])
+  click(zh.composeAll)
+  const timelineTitles = () =>
+    screen.getAllByRole('group', { name: /^片段/ }).map(row => row.querySelector('strong')?.textContent)
+  expect(timelineTitles()).toEqual(['生成视频 1', '生成视频 2'])
+
+  // 用户手动把「生成视频 2」调到第一段，关闭重启并更新画布来源后，时间线顺序与序号映射保持不变。
+  const firstClip = within(screen.getByRole('group', { name: '片段 1' })).getByRole('button', { pressed: true })
+  fireEvent.keyDown(firstClip, { key: 'ArrowRight' })
+  expect(timelineTitles()).toEqual(['生成视频 2', '生成视频 1'])
+  view.unmount()
+
+  const restored = createComposeSessions(localStorage)(canvas)
+  render(<ComposeEditor actions={actions} session={restored} scope={canvas} sources={sources} t={key => zh[key]} />)
+  expect(timelineTitles()).toEqual(['生成视频 2', '生成视频 1'])
+})

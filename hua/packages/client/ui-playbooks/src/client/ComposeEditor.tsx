@@ -24,7 +24,28 @@ interface Props {
 
 const first: Selection = { section: 'clips', index: 0 }
 
-function Picker({ sources, add, close, t }: Pick<Props, 'sources' | 't'> & {
+function disambiguateClipTitles(count: number, rawTitles: readonly string[] | undefined, fallbackPrefix: string): string[] {
+  const base = Array.from({ length: count }, (_, index) => rawTitles?.[index]?.trim() || `${fallbackPrefix} ${String(index + 1)}`)
+  const totals = new Map<string, number>()
+  for (const title of base) totals.set(title, (totals.get(title) ?? 0) + 1)
+  const used = new Set<string>()
+  for (const [title, total] of totals) {
+    if (total === 1) used.add(title)
+  }
+  const nextIndex = new Map<string, number>()
+  return base.map(title => {
+    if ((totals.get(title) ?? 0) <= 1) return title
+    let seq = (nextIndex.get(title) ?? 0) + 1
+    while (used.has(`${title} ${String(seq)}`)) seq += 1
+    nextIndex.set(title, seq)
+    const numbered = `${title} ${String(seq)}`
+    used.add(numbered)
+    return numbered
+  })
+}
+
+function Picker({ sources, sourceTitles, add, close, t }: Pick<Props, 'sources' | 't'> & {
+  sourceTitles: readonly string[]
   add: (clips: readonly Clip[]) => void
   close?: (() => void) | undefined
 }) {
@@ -34,7 +55,7 @@ function Picker({ sources, add, close, t }: Pick<Props, 'sources' | 't'> & {
   return <div className={css.picker}>
     <div className={css.grid}>
       {clips.map((clip, index) => {
-        const title = sources.titles?.[index] || t('composeClip') + ' ' + String(index + 1)
+        const title = sourceTitles[index] || t('composeClip') + ' ' + String(index + 1)
         return <label key={index} title={title}>
           <img src={mediaUrl(clip.mediaId, true)} alt="" />
           <span><input type="checkbox" checked={checked.includes(index)} onChange={event => {
@@ -77,14 +98,26 @@ export function ComposeEditor({ session, scope, actions, sources, t }: Props) {
   const { projectId, canvasId } = scope
   const owner = useMemo(() => projectId ? { projectId } : { canvasId }, [projectId, canvasId])
   const issues = result?.kind === 'invalid' ? result.issues : []
+  const sourceTitles = useMemo(
+    () => disambiguateClipTitles(sources?.draft.clips.length ?? 0, sources?.titles, t('composeClip')),
+    [sources?.draft.clips.length, sources?.titles, t],
+  )
   const source = useCallback((clip: Clip) => {
     const available = sources?.draft.clips ?? []
-    const index = available.findIndex(item => item.mediaId === clip.mediaId)
+    const matches: number[] = []
+    available.forEach((item, index) => {
+      if (item.mediaId === clip.mediaId) matches.push(index)
+    })
+    const clipPos = draft ? draft.clips.indexOf(clip) : -1
+    const occurrence = draft && clipPos > 0
+      ? draft.clips.slice(0, clipPos).filter(item => item.mediaId === clip.mediaId).length
+      : 0
+    const index = matches[occurrence] ?? matches[0] ?? -1
     return {
-      title: sources?.titles?.[index] || t('composeClip') + ' ' + String((draft?.clips.indexOf(clip) ?? 0) + 1),
+      title: sourceTitles[index] || t('composeClip') + ' ' + String((clipPos >= 0 ? clipPos : 0) + 1),
       duration: available[index]?.outMs ?? clip.outMs,
     }
-  }, [draft, sources, t])
+  }, [draft, sourceTitles, sources, t])
   const edit = useCallback((next?: ComposeDraft) => {
     session.update({ draft: next, result: undefined, failed: false })
   }, [session])
@@ -195,13 +228,13 @@ export function ComposeEditor({ session, scope, actions, sources, t }: Props) {
         {projectId && <button type="button" className={styles.secondaryButton}
           onClick={() => { void request(() => actions.plan(scope)) }}>{t('composeLoad')}</button>}
       </div>
-      <Picker sources={sources} t={t} add={add} />
+      <Picker sources={sources} sourceTitles={sourceTitles} t={t} add={add} />
     </fieldset> : <>
       <fieldset disabled={busy || submitted} className={css.work}>
         {!submitted && (typeof picking === 'number'
           ? <SoundtrackPicker scope={scope} actions={actions} t={t} close={closePicker} choose={setMusic} />
           : picking === 'clips'
-          ? <Picker sources={sources} t={t} add={add} close={closePicker} />
+          ? <Picker sources={sources} sourceTitles={sourceTitles} t={t} add={add} close={closePicker} />
           : <div className={css.stage}>
             <ClipPreview key={clip.mediaId + '/' + String(selected.index)} clip={clip} title={source(clip).title} t={t} />
             <div className={css.side}>

@@ -18,6 +18,9 @@ import {
   ComposePlannerError,
   composePlannerPlugin,
   createComposePlanner,
+  disambiguateShotTitles,
+  orderCanvasComposeNodes,
+  planCut,
   readCanvasPlanShotBindings,
   type ComposePlannerMediaInfo,
 } from '../src/index.ts'
@@ -856,5 +859,97 @@ describe('composePlanner', () => {
     expect(plan.canvasId).toBe(canvas.meta.id)
     expect(plan.edl.clips.map(clip => clip.mediaId)).toEqual([m1, m2])
     expect(plan.shots.map(shot => shot.nodeId)).toEqual([node1, node2])
+  })
+
+  it('直接从画布选片时优先遵循接续关系，分叉与独立镜头按左到右、上到下稳定排序，并为同名镜头编号', () => {
+    const canvasHarness = createCanvasHarness()
+    const canvas = canvasHarness.addCanvas(undefined, '手动画布')
+    const makeVideo = (title: string, x: number, y: number, mediaId: MediaObjectId): CanvasNode => ({
+      id: newNodeId(),
+      createdBy: 'person',
+      frame: { position: { x, y } },
+      data: {
+        nodeType: 'video_generation',
+        title,
+        prompt: title,
+        model: modelKey,
+        params: {},
+        mediaSlots: {},
+        mediaView: { versions: [{ taskId: newGenTaskId(), mediaIds: [mediaId] }] },
+      },
+    })
+    const m1 = newMediaObjectId()
+    const m2a = newMediaObjectId()
+    const m2b = newMediaObjectId()
+    const m3 = newMediaObjectId()
+    const mIndLeft = newMediaObjectId()
+    const mIndRight = newMediaObjectId()
+
+    // 故意将第一镜放在偏右下方，接续后继放在左侧并形成上下分叉，另加独立镜头检验拓扑不拆链与坐标排序。
+    const shot1 = makeVideo('生成视频', 600, 420, m1)
+    const branchTop = makeVideo('生成视频', 200, 120, m2a)
+    const branchTopNext = makeVideo('收尾特写', 900, 120, m3)
+    const branchBottom = makeVideo('生成视频', 200, 520, m2b)
+    const indLeft = makeVideo('独立开场', 80, 300, mIndLeft)
+    const indRight = makeVideo('独立过渡', 720, 80, mIndRight)
+
+    const edges: CanvasEdge[] = [
+      { id: newEdgeId(), kind: 'continuation', source: shot1.id, target: branchTop.id },
+      { id: newEdgeId(), kind: 'continuation', source: branchTop.id, target: branchTopNext.id },
+      { id: newEdgeId(), kind: 'continuation', source: shot1.id, target: branchBottom.id },
+    ]
+    const mediaMap = new Map<MediaObjectId, ComposePlannerMediaInfo>([
+      [m1, videoMedia(4000)],
+      [m2a, videoMedia(3000)],
+      [m2b, videoMedia(3500)],
+      [m3, videoMedia(2500)],
+      [mIndLeft, videoMedia(2000)],
+      [mIndRight, videoMedia(2200)],
+    ])
+
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    ctx.provide('canvas', canvasHarness.service)
+    ctx.provide('mediaStore', { get: (id: MediaObjectId) => mediaMap.get(id) })
+    ctx.provide('composePlanner', {
+      plan() {
+        throw new Error('fromCanvas should not read storyboard planner')
+      },
+    })
+
+    // 模拟 Y.Map 重启前后不同的遍历顺序，每次 planCut 结果完全一致。
+    const permutations = [
+      [branchBottom, indRight, branchTopNext, shot1, indLeft, branchTop],
+      [shot1, branchTop, branchTopNext, branchBottom, indLeft, indRight],
+      [branchTop, branchBottom, shot1, branchTopNext, indRight, indLeft],
+    ]
+    for (const nodes of permutations) {
+      canvas.nodes = [...nodes]
+      canvas.edges = [...edges].reverse()
+      expect(orderCanvasComposeNodes({ nodes: canvas.nodes, edges: canvas.edges }).map(node => node.id)).toEqual([
+        indLeft.id,
+        shot1.id,
+        branchTop.id,
+        branchTopNext.id,
+        branchBottom.id,
+        indRight.id,
+      ])
+      const planned = planCut(ctx, { scope: { kind: 'canvas', id: canvas.meta.id }, canvasId: canvas.meta.id, fromCanvas: true })
+      expect(planned.edl.clips.map(clip => clip.mediaId)).toEqual([mIndLeft, m1, m2a, m3, m2b, mIndRight])
+      expect(planned.shots.map(shot => shot.title)).toEqual([
+        '独立开场',
+        '生成视频 1',
+        '生成视频 2',
+        '收尾特写',
+        '生成视频 3',
+        '独立过渡',
+      ])
+    }
+    expect(disambiguateShotTitles(['生成视频 1', '生成视频', '生成视频', '  '])).toEqual([
+      '生成视频 1',
+      '生成视频 2',
+      '生成视频 3',
+      undefined,
+    ])
   })
 })
