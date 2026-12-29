@@ -6,6 +6,7 @@ import { parseEntryYaml, stringifyEntryYaml } from '@deepseek-ai/cordis-plugin-i
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { claimHuaData, HuaDataInUseError, HuaDbError, huaDatabaseReady } from '@hua/hua-base/migrations'
 import { CommanderError } from 'commander'
+import { recall } from './history.ts'
 import { huaRunCommand, wantsJson, type HuaRunOptions } from './command.ts'
 
 /** 数据目录被占用时的退出码。 */
@@ -130,6 +131,17 @@ export async function prepareHuaRun(args: readonly string[], patches: readonly s
     if (!(error instanceof HuaDbError)) throw error
     if (error.code === 'HUA_DB_MODULE_TOO_NEW') return fail('hua 的数据来自更新的版本。请把桌面版和命令行更新到同一版本。')
     return fail(`无法打开 hua 的数据（${error.code}）。请打开桌面版查看并恢复。`)
+  }
+
+  const options = parsed.options
+  delete process.env.HUA_RUN_RESUME_PID
+  if (options?.continue || options?.resume) {
+    try {
+      recall(home, workspace, options.sessionId)
+    } catch (error) {
+      return fail(error instanceof Error ? error.message : String(error))
+    }
+    if (options.resume) process.env.HUA_RUN_RESUME_PID = String(process.pid)
   }
 
   let settings: string | undefined

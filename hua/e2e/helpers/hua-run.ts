@@ -91,6 +91,7 @@ export interface HuaRunFinal {
   readonly reason: { readonly kind: string } | null
   readonly canvases: readonly { readonly id: string; readonly title: string }[]
   readonly files: readonly string[]
+  readonly exported?: readonly string[]
   readonly tasks: readonly { readonly id: string; readonly status: string; readonly files: readonly string[] }[]
   readonly error?: { readonly code: string; readonly message: string }
 }

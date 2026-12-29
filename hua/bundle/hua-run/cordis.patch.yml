@@ -14,7 +14,10 @@
       name: '@hua/cli-run'
 
 - id: headless-runner
+  # 恢复生成只对账和等待，不能把原任务再交给助手。
+  disabled: !!js "process.env.HUA_RUN_RESUME_PID === String(process.pid)"
   config:
+    sessionId: !!js ctx.headlessStartup.sessionId
     task: !!js ctx.headlessStartup.task
     json: !!js ctx.headlessStartup.json
     agentPreset: hua-general

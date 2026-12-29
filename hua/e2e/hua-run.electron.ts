@@ -249,15 +249,37 @@ test('助手提问时没有界面可以回答，任务继续而不是一直等�
   })
 })
 
-test('等待生成时按 Ctrl+C 正常退出，任务状态不变，之后不重复提交', async () => {
+test('按工作区继续上次会话，缺失时不创建空会话', async () => {
+  await withHome(async cli => {
+    const missing = await huaRun(['--json', '--continue', '接着写'], cli)
+    expect(missing.code).toBe(1)
+    expect(missing.stderr).toContain('找不到此工作区')
+    const first = await huaRun(['--json', '记住灯塔'], cli)
+    expect(first.code, first.stderr).toBe(0)
+    const next = await huaRun(['--json', '--continue', '接着写'], cli)
+    expect(next.code, next.stderr).toBe(0)
+    expect(finalOf(next)).toMatchObject({ sessionId: finalOf(first).sessionId, text: '灯塔亮了。' })
+  }, {
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
+      const text = blocks.map(block => block.text).join(' ')
+      return text.includes('记住灯塔') && text.includes('接着写') ? '灯塔亮了。' : '记住了。'
+    }),
+  })
+})
+
+test('等待生成时按 Ctrl+C 退出，在另一会话结束后恢复原任务并导出，不重复提交', async () => {
   const polled = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()
   await withHome(async cli => {
     let stop = () => {}
-    const interrupted = huaRun(['--allow-spend', '画一张灯塔'], { ...cli, onStart: child => { stop = () => { child.kill('SIGINT') } } })
-    await polled.promise
+    const interrupted = huaRun(['--json', '--allow-spend', '画一张灯塔'], { ...cli, onStart: child => { stop = () => { child.kill('SIGINT') } } })
+    const early = await Promise.race([polled.promise, interrupted])
+    expect(early, early?.stderr).toBeUndefined()
     stop()
-    expect((await interrupted).code).toBe(130)
+    const stopped = await interrupted
+    expect(stopped.code).toBe(130)
+    expect(stopped.stdout).toContain('"status":"running"')
+    const { sessionId } = JSON.parse(stopped.stdout.split('\n')[0]!) as { sessionId: string }
     const task = () => rows(cli.home, 'SELECT status,provider_task_id,attempt FROM gen_tasks')
     expect(task()).toMatchObject([{ status: 'running', attempt: 1 }])
     expect(task()[0]!.provider_task_id).toBeTruthy()
@@ -270,6 +292,23 @@ test('等待生成时按 Ctrl+C 正常退出，任务状态不变，之后不重
     expect(finalOf(later).tasks).toEqual([])
     // 前一个会话的结果不在这次任务中送达，也不会为它再次调用模型。
     expect(rows(cli.home, "SELECT state FROM gen_task_deliveries WHERE state != 'pending'")).toEqual([])
+
+    const args = ['--json', '--resume', '--session-id', sessionId, '--export', '成果']
+    const resumed = await huaRun(args, cli)
+    expect(resumed.code, resumed.stderr).toBe(0)
+    expect(resumed.stdout).toContain('"status":"succeeded"')
+    const final = finalOf(resumed)
+    expect(final).toMatchObject({ sessionId, tasks: [{ status: 'succeeded' }] })
+    expect(final.exported).toHaveLength(1)
+    expect(final.exported![0]).toContain(join(cli.workspace, '成果'))
+    expect(await readFile(final.exported![0]!)).toEqual(await readFile(final.files[0]!))
+    await writeFile(final.exported![0]!, '用户已编辑')
+    const again = await huaRun(args, cli)
+    expect(again.code, again.stderr).toBe(0)
+    expect(await readFile(final.exported![0]!, 'utf8')).toBe('用户已编辑')
+    expect(finalOf(again).exported).not.toEqual(final.exported)
+    expect(task()).toMatchObject([{ status: 'succeeded', attempt: 1 }])
+    expect(cli.requests).toHaveLength(1)
   }, {
     asyncImage: true,
     beforePoll: async () => {
