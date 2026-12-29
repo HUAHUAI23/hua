@@ -1,11 +1,12 @@
 import { assetNames, type AssetView } from '@hua/story-assets/types'
-import { AssetNamesContext } from './asset-names.ts'
+import { AssetNamesContext, PromptAssetsContext } from './asset-names.ts'
+import { alignSelectionPositions, canAlignSelection, type NodeAlignMode } from './node-alignment.ts'
 import { CloseButton, Field, FormDialog, TextInput } from '@hua/ui-kit/client'
 import type { ModelBilling } from '@hua/ui-settings-models/client'
 import { CanvasSettings, generationChoice, useCanvasDefaults } from './canvas-settings.tsx'
 import { paramsForMedia } from '../model-media.ts'
 import { SelectionRun } from './selection-run.tsx'
-import { IconPlusOutlineRegular, IconRightUpOutlineRegular, IconTrashOutlineRegular, IconSpeakerOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { IconPlusOutlineRegular, IconRightUpOutlineRegular, IconTrashOutlineRegular, IconSpeakerOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Images } from './preview-host.ts'
 import { AssetIcon, NodeAssetDialog, nodeMedia, type AssetActions } from './node-asset.tsx'
 import { buildNodeVersionGallery, buildVersionViewerRequest } from './version-gallery-model.ts'
@@ -478,6 +479,7 @@ export function Surface({
   const [assetTarget, setAssetTarget] = useState<{ kind: 'audio' | 'image' | 'video'; mediaId: MediaObjectId; title: string }>()
   const [savedMedia, setSavedMedia] = useState<ReadonlySet<MediaObjectId>>(new Set())
   const [contextMenu, setContextMenu] = useState<{ readonly node: Card; readonly x: number; readonly y: number } | null>(null)
+  const [alignMenuOpen, setAlignMenuOpen] = useState(false)
   const [collapsedGroupIds, setCollapsedGroupIds] = useState<ReadonlySet<string>>(() => new Set())
   const [groupLayoutMetrics, setGroupLayoutMetrics] = useState<ReadonlyMap<string, GroupLayoutMetrics>>(() => new Map())
   const [referencing, setReferencing] = useState(false)
@@ -1520,6 +1522,7 @@ export function Surface({
   const canGroupNode = hasGroupAction && canGroupSelection(selectedNodes, 'node_group', effectiveGetNode)
   useEffect(() => {
     setReferenceFailed(false)
+    setAlignMenuOpen(false)
   }, [selectedNodes])
 
   useEffect(() => {
@@ -1528,6 +1531,7 @@ export function Surface({
       if (event.key === 'Escape') {
         event.preventDefault()
         if (addMenu?.toolbar) (addMenu.draft ? draftAdd : addButton).current?.focus()
+        else focusPane()
         setAddMenu(undefined)
         setContextMenu(null)
       }
@@ -1666,6 +1670,18 @@ export function Surface({
     && isGroupNodeType(contextMenu.node.data.nodeType),
   )
   const multiple = selectedNodes.length > 1
+  const canAlign = useMemo(
+    () => multiple && canAlignSelection(selectedNodes, projectedGraph.nodes),
+    [multiple, projectedGraph.nodes, selectedNodes],
+  )
+  const closeAlignMenu = useCallback(() => { setAlignMenuOpen(false) }, [])
+  const handleAlignMenuSelect = useCallback((mode: string) => {
+    setAlignMenuOpen(false)
+    if (disabled) return
+    const positions = alignSelectionPositions(selectedNodes, projectedGraph.nodes, mode as NodeAlignMode)
+    if (positions.length > 0) void edit({ op: 'move', positions })
+    focusPane()
+  }, [disabled, edit, focusPane, projectedGraph.nodes, selectedNodes])
   const selectionIds = useMemo(() => selectedNodes.map(card => card.data.nodeId), [selectedNodes])
   const detachSelection = async () => {
     for (const node of selectedNodes) {
@@ -1742,7 +1758,7 @@ export function Surface({
     if (event) setMoving(true)
   }, [closeContextMenu])
   const sendSelection = useCallback(() => { void sendNodesToAgent(selectedNodes) }, [selectedNodes, sendNodesToAgent])
-  const [vocabulary, setVocabulary] = useState<{ id: CanvasId; names: ReturnType<typeof assetNames> | null }>()
+  const [vocabulary, setVocabulary] = useState<{ id: CanvasId; names: ReturnType<typeof assetNames> | null; items: readonly AssetView[] }>()
   useEffect(() => {
     if (!generation?.listPromptAssets) return
     const load = generation.listPromptAssets.bind(generation)
@@ -1750,9 +1766,9 @@ export function Surface({
     function refresh() {
       const request = ++revision
       void load(canvasId).then(items => {
-        if (request === revision) setVocabulary({ id: canvasId, names: assetNames(items) })
+        if (request === revision) setVocabulary({ id: canvasId, names: assetNames(items), items })
       }, () => {
-        if (request === revision) setVocabulary({ id: canvasId, names: null })
+        if (request === revision) setVocabulary({ id: canvasId, names: null, items: [] })
       })
     }
     const dispose = generation.onAssetsChanged?.(refresh)
@@ -1763,6 +1779,9 @@ export function Surface({
     }
   }, [canvasId, generation])
   const names = vocabulary?.id === canvasId ? vocabulary.names : undefined
+  const promptAssets = generation?.listPromptAssets
+    ? (vocabulary?.id === canvasId ? vocabulary.items : [])
+    : undefined
   const loadAssets = useMemo(() => generation?.listAssetImages?.bind(generation, canvasId), [canvasId, generation])
   const setMediaUploading = useMemo(() => runtimeStore.setMediaUploading.bind(runtimeStore), [runtimeStore])
   const selectedOutputs = selectedNode && 'mediaView' in selectedNode.data
@@ -2211,10 +2230,11 @@ export function Surface({
     </dialog>}
     {names === null && ((needsNames && showDraft) || graph?.nodes.some(({ data }) => typeof data.prompt === 'string' && data.prompt.includes('@'))) && <p className={css.notice} role="alert">{t('assetsFailed')}</p>}
     <AssetNamesContext.Provider value={names ?? emptyNames}>
+    <PromptAssetsContext.Provider value={promptAssets}>
     <RunSlot.Provider value={selectedNode && runSlot ? { id: selectedNode.id, element: runSlot, disabled, ...groupActions } : null}>
     {projectedGraph && nodeContext && <CanvasNodeProvider value={nodeContext}>
       <CanvasEdgeProvider value={edgeContext}>
-        <ReactFlow<Card, CanvasFlowEdge> defaultViewport={initial} nodes={overview ? [] : projectedGraph.nodes} edges={overview ? [] : projectedGraph.edges}
+        <ReactFlow<Card, CanvasFlowEdge> proOptions={{ hideAttribution: true }} defaultViewport={initial} nodes={overview ? [] : projectedGraph.nodes} edges={overview ? [] : projectedGraph.edges}
           connectionLineComponent={ConnectionPreview}
           connectionRadius={46}
           nodeTypes={nodeTypes} edgeTypes={canvasEdgeTypes} minZoom={0.01} maxZoom={3} onlyRenderVisibleElements={performancePolicy.onlyRenderVisibleElements}
@@ -2310,6 +2330,44 @@ export function Surface({
           >
             {multiple ? <AddMenuIcon kind="node_group" /> : t('createNodeGroup')}
           </button>
+        )}
+        {multiple && canAlign && (
+          <Menu
+            portal
+            autoFocus
+            open={alignMenuOpen}
+            side="top"
+            onClose={closeAlignMenu}
+            onSelect={handleAlignMenuSelect}
+            items={[
+              { id: 'left', label: t('alignLeft') },
+              { id: 'centerX', label: t('alignCenterX') },
+              { id: 'right', label: t('alignRight') },
+              { type: 'separator', id: 'align-axis-sep' },
+              { id: 'top', label: t('alignTop') },
+              { id: 'centerY', label: t('alignCenterY') },
+              { id: 'bottom', label: t('alignBottom') },
+              { type: 'separator', id: 'align-dist-sep' },
+              { id: 'distributeX', label: t('distributeX') },
+              { id: 'distributeY', label: t('distributeY') },
+            ]}
+            anchor={
+              <button
+                type="button"
+                data-action="align-nodes"
+                aria-label={t('alignNodes')}
+                title={t('alignNodes')}
+                aria-haspopup="menu"
+                aria-expanded={alignMenuOpen}
+                disabled={disabled}
+                onClick={() => { setAlignMenuOpen(value => !value) }}
+              >
+                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                  <path d="M4 4v16M8 8h12M8 12h8M8 16h10" />
+                </svg>
+              </button>
+            }
+          />
         )}
         {multiple && <>
           <button type="button" title={t('detachNode')} aria-label={t('detachNode')}
@@ -2549,6 +2607,7 @@ export function Surface({
       />
     </div>}
     </RunSlot.Provider>
+    </PromptAssetsContext.Provider>
     </AssetNamesContext.Provider>
     {mapBounds && <svg style={mapStyle} className={css.miniMap} aria-label={t('miniMap')} role="img"
       viewBox={[mapBounds.x, mapBounds.y, mapBounds.width, mapBounds.height].join(' ')}>

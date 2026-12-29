@@ -1843,7 +1843,31 @@ button.nodeRefChip { cursor: pointer; }
 .composer form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .promptHeading, .promptConflict { min-height: 30px; display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted-ink); }
 .promptHeading strong { flex: none; font-weight: 600; color: var(--ink); }
-.promptHeading span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.promptHeading > span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.promptHeadingActions { flex: none; display: inline-flex; align-items: center; gap: 4px; margin-inline-start: auto; }
+.promptActionButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  padding-inline: 8px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--muted-ink);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.promptActionButton:disabled { cursor: not-allowed; opacity: 0.5; }
+@media (hover: hover) {
+  .promptActionButton:hover:not(:disabled) {
+    color: var(--ink);
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+.promptDialogAssets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .promptConflict > :not(q) { flex: none; }
 .promptConflict q { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .promptConflict button { background: var(--dsw-alias-bg-layer-1); color: var(--ink); border: 0.5px solid var(--dsw-alias-border-l3); height: 30px; padding-inline: 8px; font-size: 13px; border-radius: var(--dsw-radius-md); cursor: pointer; }
