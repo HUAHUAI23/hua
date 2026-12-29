@@ -1,4 +1,7 @@
-import { expect, type Locator } from 'playwright/test'
+import { appendFile, truncate, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { expect, type Locator, type Page } from 'playwright/test'
+import { loadSampleShotMp4, SAMPLE_SHOT_METADATA } from '../fixtures/three-shot-media.ts'
 import { playFromMiddle } from './media-page.mjs'
 
 /**
@@ -29,4 +32,41 @@ export interface SeekReport {
  */
 export function seekToMiddle(player: Locator): Promise<SeekReport> {
   return player.evaluate(playFromMiddle)
+}
+
+/**
+ * 从全局资产上传大于 64 MiB 的视频，在首次预览时拖动并继续播放。
+ * @param page - 使用英文界面的独立窗口。
+ * @param home - 用例结束时清理的临时用户目录。
+ * @returns 原件地址、上传字节数和尾部标记，供浏览器检查分段读取。
+ */
+export async function uploadAndSeekVideo(page: Page, home: string) {
+  const name = 'Harbor.mp4'
+  const path = join(home, name)
+  const shot = await loadSampleShotMp4()
+  // 用稀疏文件扩展 MP4 的 free 盒，避免在测试进程中复制整个上传体。
+  const padding = 64 * 1024 * 1024
+  const header = Buffer.alloc(8)
+  header.writeUInt32BE(padding)
+  header.write('free', 4)
+  await writeFile(path, Buffer.concat([shot, header]))
+  const size = shot.length + padding
+  const marker = Buffer.from('end-of-harbor')
+  await truncate(path, size - marker.length)
+  await appendFile(path, marker)
+
+  await page.getByRole('navigation', { name: 'Global panels' }).getByRole('button', { name: 'Assets', exact: true }).click()
+  const library = page.getByTestId('hua-library')
+  const chooser = page.waitForEvent('filechooser')
+  await library.getByRole('button', { name: 'Upload', exact: true }).click()
+  await (await chooser).setFiles(path)
+  await expect(library.getByRole('listitem')).toHaveCount(1)
+  await library.getByRole('button', { name, exact: true }).click()
+  const video = page.getByRole('dialog', { name: 'Asset details' }).locator('video')
+  await expect(video).toHaveJSProperty('videoWidth', SAMPLE_SHOT_METADATA.width)
+  const report = await seekToMiddle(video)
+  const duration = SAMPLE_SHOT_METADATA.durationSeconds
+  expect(report).toMatchObject({ duration, seekableEnd: duration, position: duration / 2 })
+  expect(report.resumedAt).toBeGreaterThan(report.position + 0.1)
+  return { url: await video.evaluate((element: HTMLVideoElement) => element.currentSrc), size, marker }
 }
