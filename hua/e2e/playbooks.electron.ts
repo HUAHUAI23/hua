@@ -738,6 +738,7 @@ test('产品 profile 中新建作品、写作并采用，助手可用工作台�
 
     // 点击即开始写作，写好后停在候选稿等作者确认。
     await expect(page.getByTestId('manuscript-panel')).toHaveCount(0)
+    await expect(page.getByTestId('writing-episode')).toHaveText(/^(Ep 1|第 1 集)$/)
     await shot('workspace-ready')
     await primary(/^(Start writing: |开始写作：)剧本$/).click()
     await expect(candidate()).toContainText('从船夫手里接过密信')

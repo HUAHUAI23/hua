@@ -541,7 +541,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     fireEvent.click(screen.getByText(en.gateSubmit))
     await screen.findByTestId('writing-episode')
     const readsBeforeFocusChange = readScript.mock.calls.length
-    await choose('writing-episode', /^Ep 2 /)
+    await choose('writing-episode', /^Ep 2$/)
     await waitFor(() => {
       expect(screen.getByTestId('writing-episode').dataset.value).toBe('2')
       expect(readScript.mock.calls.length).toBeGreaterThan(readsBeforeFocusChange)

@@ -1188,6 +1188,6 @@ export function writingTokens(metrics: Readonly<Record<string, number>>, t: Tran
  */
 export function episodeLabel(t: TranslateFn, item: { readonly episode: number, readonly title: string }): string {
   const number = formatMessage(t('episodeNumberLabel'), { episode: item.episode })
-  return !item.title || item.title === number || item.title === formatMessage(t('episodeDefaultTitle'), item)
-    ? number : formatMessage(t('episodeOption'), item)
+  const defaultTitle = [zh, en].some(locale => item.title === formatMessage(locale.episodeDefaultTitle, item))
+  return !item.title || item.title === number || defaultTitle ? number : formatMessage(t('episodeOption'), item)
 }
