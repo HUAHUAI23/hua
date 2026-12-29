@@ -222,4 +222,12 @@ export const PLAYBOOK_MIGRATIONS: readonly ModuleMigration[] = [{
       db.exec('ALTER TABLE script_runs ADD COLUMN partial_text TEXT')
     }
   },
+}, {
+  version: 13,
+  up(db) {
+    if (!db.all('PRAGMA table_info(script_runs)').some(column => column.name === 'pending_agent_session')) {
+      db.exec('ALTER TABLE script_runs ADD COLUMN pending_agent_session TEXT CHECK (length(trim(pending_agent_session)) > 0)')
+    }
+    db.exec('CREATE INDEX IF NOT EXISTS script_runs_pending_agent ON script_runs(pending_agent_session) WHERE pending_agent_session IS NOT NULL')
+  },
 }]

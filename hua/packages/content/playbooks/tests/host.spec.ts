@@ -290,6 +290,7 @@ it('助手发起的写作在稿件完成后只唤醒原会话一次，即使没�
   })
   await first.waitForWriting(run, agent.id)
   await agent.whenIdle()
+  expect(playbooks.pendingWritingNotices(first.database)).toEqual([])
   expect(first.adapter.requests).toHaveLength(2)
   expect(first.adapter.requests[1]?.messages.some(message => message.source?.kind === 'tool-jobs')).toBe(true)
 })
@@ -492,7 +493,7 @@ it('按认证 Peer、实时画布域和单次报价台账执行 Remote 估价、
     .toContain('阿海提灯走上栈桥')
 })
 
-it('冷启动在 CHN 完成运行与回执恢复后由单实例 runner 自动补齐中断与已提交检查点', async () => {
+it.each(['person', 'agent'])('冷启动核对 %s 发起的中断写作与已提交检查点，仅助手保留待投递记录', async author => {
   const { state, first, reopen } = await createPlaybooksHostFixture()
   const canvas = first.ctx.canvas.create({ title: '恢复画布' })
   const agent = await first.openSession('recover-session')
@@ -534,7 +535,12 @@ it('冷启动在 CHN 完成运行与回执恢复后由单实例 runner 自动补
   const stepA: Step = { scriptId: workA.id, expectedRevision: 2, ...workA.focus }
   const quoteA = await first.invoke<Quote>(peer, 'estimate', { step: stepA })
   const reqA = brandString<RequestId>(uuidv7())
-  const runA = await first.invoke<RunView>(peer, 'run', { step: stepA, quoteId: quoteA.id, requestId: reqA })
+  const runA = author === 'person'
+    ? await first.invoke<RunView>(peer, 'run', { step: stepA, quoteId: quoteA.id, requestId: reqA })
+    : playbooks.runWithPlaybookToolInvocation({
+      author: { author: 'agent', sessionId: agent.id, callId: ToolCallId('write') },
+      owner: agent, scope, canvasId: canvas.id, approved: () => true,
+    }, () => first.ctx.playbooks.run(stepA, quoteA.id, reqA))
   await enteredStream.promise
 
   // 作品 B：候选已生成，采纳写完 DOC 与 chain_applications 证据后、标记 applied 与检查点前崩溃。
@@ -575,9 +581,11 @@ it('冷启动在 CHN 完成运行与回执恢复后由单实例 runner 自动补
   })
 
   // 备份崩溃瞬间的 SQLite 文件（此时 chain_runs 与 script_runs 仍处于 running / applying），再关闭旧实例并从崩溃快照冷启动。
+  expect(first.stream).toHaveBeenCalledTimes(2)
   const crashedSnapshot = first.database.backup()
   holdStream.resolve(undefined)
   await first.waitForWriting(runA, agent.id)
+  await agent.whenIdle()
   await first.close()
   await rm(`${state.dbPath}-wal`, { force: true })
   await rm(`${state.dbPath}-shm`, { force: true })
@@ -600,5 +608,8 @@ it('冷启动在 CHN 完成运行与回执恢复后由单实例 runner 自动补
   expect(afterB.checkpoints).toHaveLength(1)
   expect(afterB.checkpoints[0]).toMatchObject({ runId: runB.id, kind: 'adopt', seq: 1, version: 1 })
   expect(restarted.ctx.documents.list(scope, { kind: 'script' })).toHaveLength(1)
+  expect(playbooks.pendingWritingNotices(restarted.database)).toEqual(author === 'person' ? [] : [{
+    id: runA.id, sessionId: agent.id, chainRunId: runA.chainRunId, state: 'interrupted',
+  }])
   expect(restarted.stream).not.toHaveBeenCalled()
-})
+}, 15_000)

@@ -26,7 +26,8 @@
     "@deepseek-ai/dsh-llm": "workspace:^",
     "@deepseek-ai/dsh-session": "workspace:^",
     "@deepseek-ai/schemastery": "workspace:~",
-    "@hua/gen-tasks": "workspace:~"
+    "@hua/gen-tasks": "workspace:~",
+    "@hua/playbooks": "workspace:~"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",

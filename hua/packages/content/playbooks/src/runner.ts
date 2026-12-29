@@ -573,7 +573,8 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       }
       if (!granted) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
 
-      const autoOrigin = quote.checkpoint === 'auto_if_ready' ? options.origin() : null
+      const initiator = options.origin()
+      const autoOrigin = quote.checkpoint === 'auto_if_ready' ? initiator : null
       const reservation = storage(() => database.transaction(db => {
         const work = script(db, step.scriptId)
         const prior = findRunByRequest(db, step.scriptId, requestId)
@@ -618,8 +619,8 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
               throw new PlaybookError('HUA_PLY_BUSY', { scriptId: step.scriptId, runId: queued.id })
             }
             work.checkQuote(locate(work.slots, step), quote)
-            const result = db.run(`UPDATE script_runs SET dispatch_started=1
-              WHERE id=? AND state='queued' AND dispatch_started=0`, [queued.id])
+            const result = db.run(`UPDATE script_runs SET dispatch_started=1, pending_agent_session=?
+              WHERE id=? AND state='queued' AND dispatch_started=0`, [initiator.author === 'agent' ? initiator.sessionId : null, queued.id])
             if (result.changes !== 1) throw new PlaybookError('HUA_PLY_BUSY', { runId: queued.id })
           })
         })

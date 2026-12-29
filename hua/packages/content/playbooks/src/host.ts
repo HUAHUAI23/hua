@@ -21,6 +21,7 @@ import {
   type PlaybookRemoteContext,
   type ResolvedPlaybookAccess,
 } from './remote-context.ts'
+import { acknowledgeWritingNotice } from './stored-runs.ts'
 import { mapRunError } from './step-request.ts'
 import { createPlaybookRunner } from './runner.ts'
 import type { Quote, QuoteId, StepDefinition } from './types.ts'
@@ -342,6 +343,13 @@ export function mountPlaybooksHost(ctx: Context): void {
             ...(toolCall ? { toolCall } : {}),
           }))
           if (initiator.author === 'person' && chain.jobId) void collectWritingJob(chain.jobId, session.id)
+          if (initiator.author === 'agent' && chain.jobId) {
+            const detach = host.jobs.events.subscribe({ owner: session.id }, event => {
+              if (event.type !== 'settled' || event.job.id !== chain.jobId) return
+              detach()
+              if (event.cause !== 'teardown') acknowledgeWritingNotice(host.huaDb, playbookRunId, session.id)
+            })
+          }
           return chain
         },
         apply(playbookRunId, chainRunId, initiator) {

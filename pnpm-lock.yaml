@@ -1894,6 +1894,9 @@ importers:
       '@hua/gen-tasks':
         specifier: workspace:~
         version: link:../../generation/gen-tasks
+      '@hua/playbooks':
+        specifier: workspace:~
+        version: link:../../content/playbooks
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~

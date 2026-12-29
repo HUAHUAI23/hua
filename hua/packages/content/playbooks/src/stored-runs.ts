@@ -1,8 +1,9 @@
 /** 读写本机 script_runs 表，确保同作品同请求 ID 幂等且至多存在一个活动运行。 */
 import { brandString } from '@deepseek-ai/dsh-brand'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import type { ChainSettledEvent, ChainErrorCode, ChainRun, ChainRunId, DocumentTarget } from '@hua/chains'
 import { DocumentIdSchema, TaskInitiatorSchema, type TaskInitiator } from '@hua/contracts'
-import type { SqliteRow, SqliteSession } from '@hua/db'
+import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
 import type { CostEstimate } from '@hua/generation'
 import { UUID_V7_PATTERN } from '@hua/ids'
 import { z } from 'zod'
@@ -39,6 +40,34 @@ const stateSchema = z.enum([
 ])
 const errorCodeSchema = z.enum(HUA_PLY_ERROR_CODES)
 
+/**
+ * 只在工作台冷启动核对后读取，未关联到链的占位不产生完成消息。
+ * @param database - 工作台本机数据库。
+ * @returns 未确认投递的助手写作运行与原会话。
+ */
+export function pendingWritingNotices(database: HuaDb) {
+  return database.read(db => db.all(`SELECT r.id, r.pending_agent_session, r.chain_run_id, r.state
+    FROM script_runs r JOIN scripts s ON s.id=r.script_id
+    WHERE r.pending_agent_session IS NOT NULL AND r.chain_run_id IS NOT NULL AND s.deleted_at IS NULL
+      AND r.state NOT IN ('queued','running')`).map(row => ({
+    id: runIdSchema.parse(row.id),
+    sessionId: SessionId(z.string().min(1).parse(row.pending_agent_session)),
+    chainRunId: chainRunIdSchema.parse(row.chain_run_id),
+    state: stateSchema.parse(row.state),
+  })))
+}
+
+/**
+ * @param database - 工作台本机数据库。
+ * @param id - 已由 Job 或恢复消息投递的运行。
+ * @param session - 发起写作的会话。
+ */
+export function acknowledgeWritingNotice(database: HuaDb, id: RunId, session: SessionId): void {
+  database.transaction(db => {
+    db.run('UPDATE script_runs SET pending_agent_session=NULL WHERE id=? AND pending_agent_session=?', [id, session])
+  })
+}
+
 const candidateSchema = z.strictObject({
   runId: runIdSchema.nullable(), previousRequests: z.array(z.string()), authorEdits: z.array(z.string()),
 })
@@ -61,6 +90,7 @@ const rowSchema = z.strictObject({
   candidate_json: z.string().nullable(),
   archived_candidate: z.literal([0, 1]),
   partial_text: z.string().nullable(),
+  pending_agent_session: z.string().min(1).nullable(),
   auto_origin_json: z.string().nullable(),
   expected_revision: z.int().positive(),
   position_json: z.string(),
