@@ -39,8 +39,13 @@ type PluginSpec = Omit<ModelSpec, 'paramsSchema' | 'pricingProfile'> & {
   readonly pricingProfile?: ModelSpec['pricingProfile']
 }
 
+/** 当前 Host 支持的厂商插件接口版本。已有插件无法继续工作的改动才递增。 */
+const VENDOR_API_VERSION = 1
+
 /** Host 插件的一次注册。省略价格表示未知，省略 probe 时不测试，保存连接不受影响。 */
 export type GenerationVendor = z.input<typeof metadata> & {
+  /** 插件编写时所用的接口版本。与 Host 不一致时拒绝整批注册。 */
+  readonly apiVersion: typeof VENDOR_API_VERSION
   readonly models: readonly { readonly spec: PluginSpec; readonly callers: readonly ModelCaller[] }[]
   readonly probe?: GenerationProbe
 }
@@ -104,7 +109,13 @@ export class GenerationVendors {
   }
 
   register(input: GenerationVendor, generation: GenerationService): () => void {
-    const { models, probe, ...data } = input
+    const { apiVersion, models, probe, ...data } = input
+    // 先核对版本，其他版本的字段含义可能不同。插件是未经类型检查的 JavaScript。
+    const version: unknown = apiVersion
+    if (version !== VENDOR_API_VERSION) {
+      const found = version === undefined ? '没有写明 apiVersion' : `使用 ${JSON.stringify(version)}`
+      invalid(`生成厂商接口版本不兼容：插件${found}，当前 Hua 支持 ${String(VENDOR_API_VERSION)}。请更新插件或 Hua`)
+    }
     if (data.offers.audio) invalid('当前版本尚不支持音频生成')
     const parsed = metadata.safeParse(data)
     if (!parsed.success) invalid(`厂商配置无效：${parsed.error.issues[0]?.path.join('.')}`)

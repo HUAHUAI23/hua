@@ -10,6 +10,7 @@ import { createInterface } from 'node:readline'
 import { expect, test, type Page, type WebSocketRoute } from 'playwright/test'
 import { catServer, draw, orange } from '../cat-script.ts'
 import { configureByok, mediaImportEnv, waitForEditorLayout } from '../fixtures.ts'
+import { startRiverVendor } from '../fixtures/river-vendor.ts'
 import { createScriptedLlmServer } from '../fixtures/three-shot-llm.ts'
 import { MOCK_PNG_BASE64 } from '../fixtures/three-shot-media.ts'
 import { startAccountCloud } from '../fixtures/account-cloud.ts'
@@ -17,6 +18,7 @@ import { approveSpend } from '../helpers/approval.ts'
 import { captureThemes, dropVideo, openFirstSession, sendMessage, sendOrdinaryMessage, useChinese } from '../helpers/creation.ts'
 import { editDocument } from '../helpers/documents.ts'
 import { uploadAndSeekVideo } from '../helpers/media.ts'
+import { connectAndGenerate, modelPluginAssistant, resumeAndRemove } from '../helpers/model-plugin.ts'
 import { generateImage } from '../helpers/product-ui.ts'
 
 const sensitiveField = /refresh_?token|access_?token|device_?code|pkce_?verifier/iu
@@ -29,6 +31,7 @@ interface WebCloud {
 
 interface WebOptions {
   releaseUrl?: string
+  restart?: boolean
   replay?: Parameters<typeof configureByok>[1]
 }
 
@@ -39,7 +42,7 @@ async function withWeb(page: Page, run: (requests: unknown[], restarted: boolean
     const providers = cloud ? undefined : await configureByok(home, options.replay)
     try {
       await launch(false)
-      if (cloud) await launch(true)
+      if (cloud || options.restart) await launch(true)
     } finally { await providers?.close() }
 
     async function launch(restarted: boolean) {
@@ -349,6 +352,36 @@ test('部署机说明、密码管理和升级提示只在浏览器版出现', as
       await expect(settings.getByRole('link', { name: '管理密码与设备' })).toBeVisible()
     }, { releaseUrl: 'http://127.0.0.1:' + String(address.port) })
   } finally { releases.close() }
+})
+
+test('助手按接口文档接入模型，填密钥后生图和生视频，重启后继续，再停用和卸载', async ({ page }) => {
+  test.setTimeout(240_000)
+  const vendor = await startRiverVendor()
+  const assistant = modelPluginAssistant(vendor)
+  try {
+    await withWeb(page, async (_requests, restarted) => {
+      const canvases = page.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '画布', exact: true })
+      const list = page.getByRole('list')
+      if (restarted) {
+        await canvases.click()
+        await list.getByTitle(/未命名画布 1/).click()
+        await waitForEditorLayout(page, /未命名画布 1/)
+        await resumeAndRemove(page, vendor, assistant.received)
+        return
+      }
+      // 没有系统钥匙串的服务器，首次保存密钥前要在 /auth 同意使用文件主密钥。
+      const home = page.url()
+      await page.goto(new URL('/auth', home).href)
+      await page.getByRole('button', { name: '同意使用文件主密钥' }).click()
+      await expect(page.getByRole('alert')).toContainText('已启用文件主密钥')
+      await page.goto(home)
+      await useChinese(page)
+      await canvases.click()
+      await list.getByRole('button', { name: '新建画布' }).click()
+      await waitForEditorLayout(page, /未命名画布/)
+      await connectAndGenerate(page, vendor)
+    }, { restart: true, replay: { llm: assistant.llm, vendorOrigin: new URL(vendor.baseUrl).origin } })
+  } finally { await vendor.close() }
 })
 
 test.describe('云端账号', () => {

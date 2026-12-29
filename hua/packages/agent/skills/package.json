@@ -19,13 +19,15 @@
     "director-board/SKILL.md",
     "director-finish/SKILL.md",
     "hua-plugin",
+    "model-plugin",
     "src"
   ],
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "workspace:~"
+    "@deepseek-ai/cordis": "workspace:~",
+    "@hua/connections": "workspace:~"
   },
   "dependencies": {
     "@deepseek-ai/dsh-scope": "workspace:~",

@@ -92,7 +92,7 @@ describe('@hua/gen-tasks', () => {
     const { deps, store, service } = await fixture()
     service.dispose()
     const example = await import(new URL(
-      '../../../agent/skills/hua-plugin/generation-vendor/index.js', import.meta.url).href) as { apply: (ctx: Context) => void }
+      '../../../agent/skills/model-plugin/template/index.js', import.meta.url).href) as { apply: (ctx: Context) => void }
     const key = ModelKeySchema.parse('video/river/motion')
     const cdn = 'https://results.example/river.mp4'
     const calls: string[] = []
@@ -162,6 +162,63 @@ describe('@hua/gen-tasks', () => {
     expect(fetchResult).toHaveBeenCalledOnce()
     expect(callFinished).toHaveBeenCalledWith(expect.objectContaining({ operation: 'poll', quantity: 4, metric: 'duration_second' }))
     expect(restarted.tasks.get(id)?.resources).toHaveLength(1)
+  })
+
+  it.each([
+    ['image', 'image/png; name=still.png', undefined], ['image', 'application/octet-stream', undefined], ['image', undefined, undefined],
+    ['video', 'video/mp4; codecs="avc1.42E01E, mp4a.40.2"', 4], ['video', undefined, '4'],
+  ] as const)('stores and meters a local %s result served as %s with seconds %j', async (kind, contentType, seconds) => {
+    const { deps, store, service } = await fixture()
+    service.dispose()
+    const example = await import(new URL(
+      '../../../agent/skills/model-plugin/template/index.js', import.meta.url).href) as { apply: (ctx: Context) => void }
+    const baseUrl = 'http://127.0.0.1:9234/v1'
+    const key = ModelKeySchema.parse(kind === 'image' ? 'image/river/still' : 'video/river/motion')
+    const file = kind === 'video' ? Buffer.from('0000ftypmp42')
+      : await sharp({ create: { width: 3, height: 2, channels: 3, background: 'blue' } }).png().toBuffer()
+    store.ffmpeg = {
+      async probe() {
+        return { format: { format_name: 'mp4', duration: '4' },
+          streams: [{ codec_type: 'video', duration: '4', width: 40, height: 30 }] }
+      },
+      async run() { return '' },
+    }
+    const ctx = new Context()
+    const connections = new FakeConnectionsService()
+    const generation = connections.generation
+    ctx.provide('connections', connections)
+    ctx.provide('generation', generation)
+    connections.upsert({ ...binding, kind, pluginVendor: true, vendor: 'river', models: [key], baseUrl, format: 'river-v1' })
+    example.apply(ctx)
+    const callFinished = vi.fn<NonNullable<GenTaskDependencies['callFinished']>>()
+    const tasks = new GenTasksService({
+      ...deps, now: Date.now, config: { pollBackoffMs: [10] }, callFinished,
+      validate: draft => generation.validate(draft), estimate: task => generation.estimate(task),
+      submit: (task, route) => generation.submit(task, route),
+      modelKind: modelKey => generation.listModels().find(item => item.key === modelKey)?.kind,
+      resolveCaller: (format, modelKey) => generation.callers.resolve(format, modelKey),
+      selectConnection: request => connections.select(request), listConnections: use => connections.list(use),
+      resolveRoute: async (record, taskId, submissionToken, signal) => ({
+        taskId, submissionToken, signal, source: record.source, connectionId: record.id, format: record.format, baseUrl,
+        transport: {
+          async request(input, init) {
+            const { method, url } = new Request(input, init)
+            if (url === baseUrl + '/files/result') return new Response(file, { headers: contentType ? { 'content-type': contentType } : {} })
+            const result = { url: baseUrl + '/files/result' }
+            if (kind === 'image') return Response.json(result)
+            return Response.json(method === 'POST' ? { id: 'accepted' } : { ...result, id: 'accepted', status: 'succeeded', seconds })
+          },
+        },
+      }),
+    })
+    onTestFinished(async () => { tasks.dispose(); await ctx.fiber.dispose() })
+    const { id } = tasks.create({ origin, draft: { model: key, params: { prompt: '清晨' } }, source: 'byok', idempotencyKey: 'local' })
+    await vi.waitFor(() => { expect(tasks.get(id)?.status).toBe('succeeded') })
+    const resources = tasks.get(id)!.resources
+    expect(resources).toHaveLength(1)
+    expect(store.get(resources[0]!.mediaId)).toMatchObject({ mime: kind === 'image' ? 'image/png' : 'video/mp4', bytes: file.length })
+    expect(callFinished).toHaveBeenCalledWith(expect.objectContaining(
+      kind === 'image' ? { operation: 'start', quantity: 1, metric: 'image' } : { operation: 'poll', quantity: 4, metric: 'duration_second' }))
   })
 
   function agentInput(sessionId: string) {

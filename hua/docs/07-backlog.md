@@ -297,4 +297,17 @@
 | REL-7 | 审批卡与进度行显示可读名称 [#1166](https://github.com/HUAHUAI23/hua/issues/1166) | 3 | REL-1 |
 | REL-8 | 界面发起的写作完成后不再唤醒助手 [#1169](https://github.com/HUAHUAI23/hua/issues/1169) | 2 | REL-1 |
 | REL-9 | 成片默认顺序稳定，手动导出剪辑素材 [#1173](https://github.com/HUAHUAI23/hua/issues/1173) | 2.5 | REL-1、REL-2 |
+| UF-1 | 自有页面可拖动窗口，侧栏完全收起 [#1175](https://github.com/HUAHUAI23/hua/issues/1175) | 3 | 无 |
+| UF-2 | 关闭画布后的残留，文本与提示词展开编辑 [#1176](https://github.com/HUAHUAI23/hua/issues/1176) | 2.5 | REL-2 |
+| UF-3 | 弹窗尺寸与画布卡片 [#1177](https://github.com/HUAHUAI23/hua/issues/1177) | 3 | 无 |
+| UF-4 | 重做画布内的角色与场景面板 [#1178](https://github.com/HUAHUAI23/hua/issues/1178) | 3 | REL-2 |
+| UF-5 | 到分集阶段才确定集数，写作流程对齐 mina [#1179](https://github.com/HUAHUAI23/hua/issues/1179) | 4 | 无 |
+| UF-6 | 自行添加对话模型名 [#1182](https://github.com/HUAHUAI23/hua/issues/1182) | 3 | UF-3 |
+| UF-7 | 写作过程实时可见 [#1184](https://github.com/HUAHUAI23/hua/issues/1184) | 4 | UF-5 |
+| UF-8 | 稿件选段修改 [#1186](https://github.com/HUAHUAI23/hua/issues/1186) | 4 | UF-7 |
+| UF-9 | 分集自动连写到指定集 [#1187](https://github.com/HUAHUAI23/hua/issues/1187) | 3.5 | UF-5、UF-7 |
+| TST-FIX-9 | 同毫秒创建的画布顺序不稳定 [#1188](https://github.com/HUAHUAI23/hua/issues/1188) | 0.5 | — |
+| IMG-1 | 图片裁切 [#1162](https://github.com/HUAHUAI23/hua/issues/1162) | 3 | REL-2、UF-2 |
+| IMG-2 | 图片标注 [#1180](https://github.com/HUAHUAI23/hua/issues/1180) | 3.5 | IMG-1 |
+| IMG-3 | 多图拼图 [#1181](https://github.com/HUAHUAI23/hua/issues/1181) | 2.5 | IMG-1 |
 | UX-GRP | 空分组、拖入分组与加入分组 [#1163](https://github.com/HUAHUAI23/hua/issues/1163) | 2.5 | REL-2 |
