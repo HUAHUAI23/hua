@@ -17,6 +17,7 @@ function actionCopy(action: PrimaryAction, view: ScriptView, t: TranslateFn): { 
   }
   const stageAt = (id: Position['stageId']) => view.method.stages.find(stage => stage.id === id)?.title ?? id
   switch (action.kind) {
+    case 'gate': return { label: t('gateSubmit'), hint: t('gateHint') }
     case 'write': return action.again
       ? { label: formatMessage(t('barRewrite'), { step: stepAt(view.focus) }), hint: t('barRewriteHint') }
       : { label: formatMessage(t('barWrite'), { step: stepAt(view.focus) }), hint: t('barWriteHint') }
@@ -43,7 +44,8 @@ function actionCopy(action: PrimaryAction, view: ScriptView, t: TranslateFn): { 
  * @param props - 当前主操作、是否可执行，以及不与主操作竞争的次要操作。
  * @returns 固定在底部的工具条。
  */
-export function StageActionBar({ action, view, exportButton, notice, busy, disabled, canRewrite, canHandoff, onPrimary, onRewrite, onHandoff, onHistory, t }: {
+export function StageActionBar({ action, view, gate, exportButton, notice, busy, disabled, canRewrite, canHandoff, onPrimary, onRewrite, onHandoff, onHistory, t }: {
+  readonly gate: ReactNode
   readonly exportButton: ReactNode
   readonly action: PrimaryAction
   readonly view: ScriptView
@@ -74,7 +76,7 @@ export function StageActionBar({ action, view, exportButton, notice, busy, disab
       {canRewrite ? <Button disabled={disabled || busy} onClick={onRewrite} variant="ghost">{t('rewrite')}</Button> : null}
       {canHandoff && action.kind !== 'handoff'
         ? <Button disabled={disabled || busy} onClick={onHandoff} variant="ghost">{t('barHandoff')}</Button> : null}
-      {action.kind === 'none' ? null : (
+      {action.kind === 'gate' ? gate : action.kind === 'none' ? null : (
         <Button
           busy={busy || working}
           data-testid="writing-primary"

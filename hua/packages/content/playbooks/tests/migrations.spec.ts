@@ -193,7 +193,7 @@ it('rejects invalid IDs, versions, position numbers, run states and malformed st
   for (const patch of [{ id: 'bad' }, { definition_json: '{}' }, { definition_json: JSON.stringify({ ...definition, formatVersion: 0 }) }]) {
     expect(() => { write('script_methods', { ...method, ...patch }) }).toThrow(/CHECK/)
   }
-  for (const patch of [{ source_version: 0 }, { revision: 0 }, { episodes_json: '[]' }, { episodes_json: '{}' }]) {
+  for (const patch of [{ source_version: 0 }, { revision: 0 }, { episodes_json: '{}' }]) {
     expect(() => { write('scripts', { ...script, ...patch }) }).toThrow(/CHECK/)
   }
   for (const patch of [{ episode_no: -1 }, { seq: 0 }, { version: 0 }, { inputs_json: '{}' }, { inputs_json: '[' }]) {

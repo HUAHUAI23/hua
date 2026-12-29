@@ -6,6 +6,9 @@ import { parseEntryYaml, stringifyEntryYaml } from '@deepseek-ai/cordis-plugin-i
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { claimHuaData, HuaDataInUseError, HuaDbError, huaDatabaseReady } from '@hua/hua-base/migrations'
 import { CommanderError } from 'commander'
+import { HarnessError } from '@deepseek-ai/dsh-error'
+import { forward } from './bridge.ts'
+import { recall } from './history.ts'
 import { huaRunCommand, wantsJson, type HuaRunOptions } from './command.ts'
 
 /** 数据目录被占用时的退出码。 */
@@ -121,7 +124,15 @@ export async function prepareHuaRun(args: readonly string[], patches: readonly s
     await claimHuaData('cli')
   } catch (error) {
     if (!(error instanceof HuaDataInUseError)) throw error
-    // #1101 在这里改为把任务交给占用者执行，占用者的程序和进程号都在 holder 中。
+    if (error.holder?.program === 'desktop' && parsed.options) {
+      if (patches.length) return fail('桌面版运行时不能加载 --patch，请先退出桌面版。', EXIT_IN_USE)
+      try {
+        return { exitCode: await forward(home, error.holder.pid, workspace, args, parsed.options) }
+      } catch (cause) {
+        if (cause instanceof HarnessError) return fail(cause.message, cause.code === 'HUA_RUN_EMPTY_TASK' ? 1 : EXIT_IN_USE)
+        return fail('无法连接正在使用数据的桌面版。请确认版本一致，等待桌面版就绪或退出桌面版后重试。', EXIT_IN_USE)
+      }
+    }
     return fail(error.holder ? holderMessages[error.holder.program] : '另一个 hua 进程正在使用这份数据。请等它结束后重试。', EXIT_IN_USE)
   }
   try {
@@ -130,6 +141,17 @@ export async function prepareHuaRun(args: readonly string[], patches: readonly s
     if (!(error instanceof HuaDbError)) throw error
     if (error.code === 'HUA_DB_MODULE_TOO_NEW') return fail('hua 的数据来自更新的版本。请把桌面版和命令行更新到同一版本。')
     return fail(`无法打开 hua 的数据（${error.code}）。请打开桌面版查看并恢复。`)
+  }
+
+  const options = parsed.options
+  delete process.env.HUA_RUN_RESUME_PID
+  if (options?.continue || options?.resume) {
+    try {
+      recall(home, workspace, options.sessionId)
+    } catch (error) {
+      return fail(error instanceof Error ? error.message : String(error))
+    }
+    if (options.resume) process.env.HUA_RUN_RESUME_PID = String(process.pid)
   }
 
   let settings: string | undefined

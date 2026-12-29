@@ -58,7 +58,7 @@ interface Playbooks {
   method(id: MethodId): MethodSnapshot
   publish(scope: DocumentScope, definition: MethodDefinition): MethodSnapshot
   create(scope: DocumentScope, input: { title: string, methodId: MethodId,
-    source: BasisRef, episodes: readonly EpisodeSpec[] }): ScriptView
+    source: BasisRef }): ScriptView
   createFromText(scope: DocumentScope, input: CreateFromTextInput, author: 'person' | 'agent'): ScriptView
   update(edit: Edit, change: ScriptChange): ScriptView
   remove(edit: Edit): void
@@ -78,7 +78,7 @@ interface Playbooks {
 |---|---|---|
 | `methods / method`、`list / read` | 可访问的作用域或 ID。摘要含标题、ID 和进度。详情含方法快照或作品修订、阶段、分集、所选步骤的检查点历史、当前运行、依据差异和可执行操作 | 只读、免费 |
 | `publish` | 校验方法结构及引用后发布不可变快照。编辑内置或已有方法产生新 ID，旧作品继续使用原快照 | 每次新建、免费 |
-| `create` | 同域方法、当前原文版本（text 或 script）、非空标题和从 1 连续编号的集目录。单集也建第 1 集。返回修订 1 的作品 | 每次新建、免费，响应丢失先查列表 |
+| `create` | 同域方法、当前原文版本（text 或 script）、非空标题。返回修订 1 的作品，集目录为空 | 每次新建、免费，响应丢失先查列表 |
 | `estimate` | 步骤就绪。解析实际输入和目标版本，返回报价 ID、请求摘要、费用上限和待发送的材料 | 相同输入同估算，不调用模型 |
 | `run` | 复核报价、审批、版本和位置，登记后启动单步，返回 PLY 运行 ID、状态和可用的 CHN 运行与 job ID | 同作品同请求 ID 同参先返回原记录，异参冲突。只有新运行可能计费 |
 | `cancel` | 转交 CHN 停止请求，返回当前状态。终态保留 | 幂等，无新增调用，已有用量仍计入 |
@@ -91,6 +91,7 @@ interface Playbooks {
 
 方法保存名称、语言、格式版本、有序阶段和交付位置。阶段含稳定 ID、标题、步骤序列和可选的 `episodic`。步骤含稳定 ID、标题、写作指令、输入选择 `context` 和产物范围（全剧或逐集）。M3 每次写作产出一份 `script`，提交人工检查点。标题和预设名称只用于展示。作者可增删、调序；发布时拒绝空序列、重复 ID、悬空引用、指向后续步骤的依赖和不存在的交付位置。
 
+- `create`、`createFromText` 均不接收集目录。首个分集阶段前的步骤全部采用且有效后，`read` 在前一阶段的末步返回 `suggestedEpisodeCount`。首阶段就分集时，初始焦点使用首步与空集号，仅用于定位。`update` 的 `setEpisodeCount` 同时建立集目录、永久集键和可写位置。作品修订变化或有未结束的运行时不能提交，减少总集数须确认移除末尾各集。
 - 全剧步骤的集号为 `null`。分集阶段用 `batchSize`（1–20）划出连续区间，末批截到总集数。首批从第 1 步开始，后续从 `resumeStep` 开始。此前的全剧准备步骤只执行一次，其后逐集写作。按集号、步骤顺序定位下一处尚未采纳的稿件。批次是进度单位，每次启动只授权一个位置。
 - `follows` 指向较早的分集阶段。该阶段第 N 集交付后，本阶段第 N 集即可开始。输入可选原文、前序全剧稿、同集前序稿和同阶段前 `continuity` 集的已采纳交付稿（0–5 集，首集为空）。按实际存在的集号取连续窗口，缺少必需采纳稿时显示等待项，禁止跳过空缺或用未审稿补齐。
 - 步骤按序开放，前一步采纳后才可继续。阶段默认等待前一阶段完成，配置 `follows` 时按同集就绪条件开放。阶段完成要求所有应执行位置都有有效检查点。每个位置首次采纳时绑定独立 DOC 文档，重写沿用该文档。允许显式重写已完成位置。重写期间保留原稿，拒绝候选不会推动进度。

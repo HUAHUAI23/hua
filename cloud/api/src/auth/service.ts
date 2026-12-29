@@ -46,7 +46,7 @@ export interface BrowserLoginSession {
 
 /** Implements browser authorization, PKCE exchange, token rotation, and account lookup. */
 function webName(device: AuthorizationAttempt) {
-  return 'Hua Web · ' + device.platform + ' · ' + device.deviceId.slice(-6)
+  return 'hua Web · ' + device.platform + ' · ' + device.deviceId.slice(-6)
 }
 
 function sameProof(expected: string, actual: string | undefined) {

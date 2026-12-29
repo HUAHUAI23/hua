@@ -168,7 +168,7 @@ export function install() {
   activate(version)
   if (backup && previous) renameSync(pending, last)
   else rmSync(pending)
-  console.log(`已安装 Hua Web ${version}。运行 ${launcher} start`)
+  console.log(`已安装 hua Web ${version}。运行 ${launcher} start`)
 }
 
 /** 明确同意后才停服。中断时仍可用原快照重新执行。 */

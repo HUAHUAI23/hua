@@ -50,7 +50,7 @@ export const PLAYBOOK_MIGRATIONS: readonly ModuleMigration[] = [{
         method_id TEXT NOT NULL,
         source_document_id TEXT NOT NULL CHECK (source_document_id GLOB '${uuid}'),
         source_version INTEGER NOT NULL CHECK (source_version > 0),
-        episodes_json TEXT NOT NULL CHECK (json_valid(episodes_json) AND json_array_length(episodes_json) > 0),
+        episodes_json TEXT NOT NULL CHECK (json_valid(episodes_json) AND json_type(episodes_json) IS 'array'),
         revision INTEGER NOT NULL CHECK (revision > 0),
         FOREIGN KEY (method_id, scope_kind, scope_id) REFERENCES script_methods(id, scope_kind, scope_id)
       ) STRICT;

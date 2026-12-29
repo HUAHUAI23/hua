@@ -52,16 +52,30 @@ function setup({ method = STAGED_METHOD, episodes = 2 } = {}) {
     }
   })
   const source = documents.create(scope, { title: '原文', kind: 'text', content: '雾港', author: 'person' })
-  const work = playbooks.create(scope, {
+  const created = playbooks.create(scope, {
     title: '雾港密信', methodId: playbooks.publish(scope, method).id, source: { documentId: source.id, version: 1 },
-    episodes: Array.from({ length: episodes }, (_, index) => ({ episode: index + 1, title: `标题 ${String(index + 1)}` })),
   })
+  const confirm = () => {
+    let next = playbooks.read(created.id)
+    if (!next.suggestedEpisodeCount) return next
+    next = playbooks.update({ scriptId: created.id, expectedRevision: next.revision }, {
+      kind: 'setEpisodeCount', count: episodes, confirmed: false,
+    })
+    for (const { episode } of next.episodes) {
+      next = playbooks.update({ scriptId: created.id, expectedRevision: next.revision }, {
+        kind: 'renameEpisode', episode, title: '标题 ' + String(episode),
+      })
+    }
+    return next
+  }
+  const work = confirm()
   /** 不经过界面写好一个步骤并采用。 */
   const adopt = async (position: Position) => {
     const step = { ...position, scriptId: work.id, expectedRevision: playbooks.read(work.id).revision }
     const run = playbooks.run(step, playbooks.estimate(step).id, brandString<RequestId>(uuidv7()))
     await vi.waitFor(() => { expect(playbooks.reconcile(run.id).state).toBe('awaiting_checkpoint') })
     playbooks.decide(step, run.id, 'adopt')
+    confirm()
   }
   const dock = createConversationDock()
   const follow = vi.fn<NonNullable<PlaybooksActions['followWriting']>>(async function* (_session, _focus, signal) {
@@ -186,8 +200,8 @@ describe('写作', () => {
     const { open, settle, work, playbooks, actions } = setup()
     const run = vi.spyOn(actions, 'run')
     await open()
-    expect(stages().map(item => item.textContent)).toEqual(['故事梳理', '分集写作'])
-    expect(stages()[1]!.disabled).toBe(true)
+    expect(stages().map(item => item.textContent)).toEqual(['故事梳理'])
+    expect(screen.queryByText(zh.episodeStructure)).toBeNull()
     expect(steps().map(item => item.dataset.status)).toEqual(['ready', 'waiting'])
     expect(screen.queryByTestId('writing-card')).toBeNull()
     expect(screen.queryByTestId('writing-episode')).toBeNull()
@@ -222,10 +236,19 @@ describe('写作', () => {
     await settle(work.id)
     fireEvent.click(await screen.findByRole('button', { name: zh.barConfirmStage.replace('{stage}', '故事梳理') }))
 
-    const next = await screen.findByRole('button', { name: zh.barNextStage.replace('{stage}', '分集写作') })
+    const next = await screen.findByRole<HTMLButtonElement>('button', { name: zh.gateSubmit })
+    const total = screen.getByLabelText<HTMLInputElement>(zh.fieldEpisodes)
+    expect(total.value).toBe('2')
+    for (const value of ['', '0', '2.5', '101']) {
+      fireEvent.change(total, { target: { value } })
+      expect(next.disabled).toBe(true)
+    }
+    fireEvent.change(total, { target: { value: '3' } })
+    expect(playbooks.read(work.id).episodes).toEqual([])
     expect(run).toHaveBeenCalledTimes(2)
     fireEvent.click(next)
     await waitFor(() => { expect(screen.getByTestId('writing-episode').dataset.value).toBe('1') })
+    expect(playbooks.read(work.id).episodeCount).toBe(3)
     expect(primary().textContent).toBe('开始写作：分集正文')
     expect(run).toHaveBeenCalledTimes(2)
   })
@@ -304,8 +327,9 @@ describe('写作', () => {
 
   it('下一集缺前置稿时确认后先去补，不发起写作', async () => {
     const { open, adopt, settle, work, playbooks, actions } = setup({ method: FOLLOWING_METHOD })
-    const [synopsis, outline, beats, script] = playbooks.read(work.id).stages.map(item => item.resume)
-    for (const position of [synopsis!, outline!, beats!]) await adopt(position)
+    for (const item of work.stages) await adopt(item.resume)
+    const [, , beats, script] = playbooks.read(work.id).stages.map(item => item.resume)
+    await adopt(beats!)
     const run = vi.spyOn(actions, 'run')
     await open()
     fireEvent.click(stages()[3]!)
@@ -947,7 +971,8 @@ describe('位置与资料', () => {
   }
 
   it('分集结构允许查看缺少前置稿的分集，切换时不启动写作', async () => {
-    const { open, actions } = setup({ method: FOLLOWING_METHOD })
+    const { open, actions, work, adopt } = setup({ method: FOLLOWING_METHOD })
+    for (const item of work.stages) await adopt(item.resume)
     const run = vi.spyOn(actions, 'run')
     const place = createPlaceStore()
     place.write({ panel: { ...place.read().panel, closed: true } })
@@ -1095,6 +1120,7 @@ describe('位置与资料', () => {
   it('旧版方法按作品分集和故事资产展示资料，沿用原有写作记录', async () => {
     const { open, actions, adopt, work, playbooks, scope } = setup()
     await adopt(at.outline)
+    await adopt(at.cast)
     const listStoryAssets = vi.spyOn(actions, 'listStoryAssets').mockResolvedValue([
       { type: 'character', name: '阿明', refKey: 'char-1', description: '信使' },
       { type: 'scene', name: '灯塔', refKey: 'scene-1', description: null },
@@ -1114,6 +1140,8 @@ describe('位置与资料', () => {
     expect(within(await screen.findByRole('dialog', { name: zh.storyBible })).getByText('灯塔')).toBeTruthy()
     expect(listStoryAssets).toHaveBeenCalledWith(scope)
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    fireEvent.click(stages()[0]!)
+    await waitFor(() => { expect(steps()).toHaveLength(2) })
     fireEvent.click(steps()[0]!)
     await screen.findByTestId('editor')
     fireEvent.click(screen.getByRole('tab', { name: zh.tabVersions }))

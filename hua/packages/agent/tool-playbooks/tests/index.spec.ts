@@ -130,11 +130,11 @@ it('助手读写和清除作品长期要求，拒绝超长或过期写入', asyn
   const { scriptId } = await create()
   const set = (expectedRevision: number, text: string) => invoke('set_creative_notes', { scriptId, expectedRevision, text })
   const read = async () => (await invoke('read', { view: 'script', id: scriptId })).value
-  expect(await set(1, '长'.repeat(4001))).toMatchObject({ isError: true })
-  expect(await set(1, ' 克制 ')).toMatchObject({ value: { revision: 2 } })
-  expect(await set(1, '')).toMatchObject({ isError: true })
+  expect(await set(2, '长'.repeat(4001))).toMatchObject({ isError: true })
+  expect(await set(2, ' 克制 ')).toMatchObject({ value: { revision: 3 } })
+  expect(await set(2, '')).toMatchObject({ isError: true })
   expect(await read()).toMatchObject({ creativeNotes: '克制' })
-  expect(await set(2, '')).toMatchObject({ value: { revision: 3 } })
+  expect(await set(3, '')).toMatchObject({ value: { revision: 4 } })
   expect(await read()).not.toHaveProperty('creativeNotes')
 })
 
@@ -149,6 +149,7 @@ it('工作台写作无需审批，超预算和伪造许可不派发', async () =
     ['playbook_create', 'instant', 'draft'], ['playbook_create_from_text', 'instant', 'draft'],
     ['playbook_decide', 'instant', 'draft'], ['playbook_delete', 'instant', 'draft'],
     ['playbook_delete_method', 'instant', 'draft'], ['playbook_episode_add', 'instant', 'draft'],
+    ['playbook_episode_count', 'instant', 'draft'],
     ['playbook_episode_delete', 'instant', 'draft'], ['playbook_episode_rename', 'instant', 'draft'],
     ['playbook_export', 'instant', 'read'], ['playbook_export_work', 'instant', 'draft'], ['playbook_handoff', 'instant', 'read'],
     ['playbook_import', 'instant', 'draft'],
@@ -181,10 +182,10 @@ it('删除前一集后，交接回执区分显示集号与画布分区的永久�
   await vi.waitFor(async () => {
     expect(await invoke('check_task', { taskId: runId })).toMatchObject({ meta: { status: 'awaiting_checkpoint' } })
   })
-  await invoke('decide', { scriptId, expectedRevision: 1, runId, action: 'adopt' })
+  await invoke('decide', { scriptId, expectedRevision: 2, runId, action: 'adopt' })
   const episodeId = { scriptId, episode: 2 }
   expect(await invoke('handoff', episodeId)).toMatchObject({ value: { episodeId, status: 'handoff' } })
-  await invoke('episode_delete', { scriptId, expectedRevision: 2, episode: 1 })
+  await invoke('episode_delete', { scriptId, expectedRevision: 3, episode: 1 })
   expect(await invoke('handoff', { scriptId, episode: 1 })).toMatchObject({
     value: { episodeId, status: 'handoff', position: { episode: 1 } },
   })
@@ -212,22 +213,22 @@ it('采纳与手改分别确认，重读和交接不能把历史摘要替换成�
   expect(estimateMessage(createToolResultMessage({
     callId: ToolCallId('candidate'), content: candidate.content, isError: false,
   }))).toBeLessThanOrEqual(200)
-  const decision = { scriptId, expectedRevision: 1, runId, action: 'adopt' }
+  const decision = { scriptId, expectedRevision: 2, runId, action: 'adopt' }
   approval.mockResolvedValueOnce('rejected')
   expect(await invoke('decide', decision)).toMatchObject({ isError: true })
   expect(service.read(scriptId).checkpoints).toHaveLength(0)
   const adopted = await invoke('decide', decision)
   const original = service.handoff(scriptId, 1)
-  expect(adopted).toMatchObject({ meta: { status: 'adopted', document: original, revision: 2 } })
+  expect(adopted).toMatchObject({ meta: { status: 'adopted', document: original, revision: 3 } })
   expect(JSON.stringify(adopted)).not.toContain('PRIVATE')
   documents.save(original.documentId, 'PRIVATE-NEW-DRAFT', { author: 'person', expectedVersion: 1 })
   const stale = await invoke('handoff', { scriptId, episode: 1 })
   expect(stale).toMatchObject({ meta: { status: 'stale', changes: [{ version: 1, currentVersion: 2 }] } })
   const draft = { documentId: original.documentId, version: 2 }
-  const amend = { ...step, expectedRevision: 2, draft }
+  const amend = { ...step, expectedRevision: 3, draft }
   approval.mockResolvedValueOnce('rejected')
   expect(await invoke('amend', amend)).toMatchObject({ isError: true })
-  expect(await invoke('amend', amend)).toMatchObject({ meta: { status: 'amended', revision: 3, document: draft } })
+  expect(await invoke('amend', amend)).toMatchObject({ meta: { status: 'amended', revision: 4, document: draft } })
   expect(await invoke('handoff', { scriptId, episode: 1 })).toMatchObject({ value: { document: draft } })
   expect(adopted.meta).toMatchObject({ document: original })
   expect(approval.mock.calls.map(([req]) => req.toolName)).toEqual([
@@ -263,9 +264,9 @@ it('切换历史结果需单次确认，审批期间的手改优先，重做不�
   await invoke('run', { ...step, requestId: 'history' })
   const runId = service.read(scriptId).activeRun!.id
   await vi.waitFor(() => { expect(service.reconcile(runId).state).toBe('awaiting_checkpoint') })
-  expect(await invoke('decide', { scriptId, expectedRevision: 1, runId, action: 'adopt' })).toMatchObject({ isError: false })
+  expect(await invoke('decide', { scriptId, expectedRevision: 2, runId, action: 'adopt' })).toMatchObject({ isError: false })
   const cp = service.read(scriptId, position).checkpoints[0]!
-  const args = { ...step, checkpointId: cp.id, expectedRevision: 2 }
+  const args = { ...step, checkpointId: cp.id, expectedRevision: 3 }
   approval.mockResolvedValueOnce('rejected')
   expect(await invoke('redo_step', args)).toMatchObject({ isError: true })
   expect(approval.mock.calls.at(-1)?.[0].reason).toContain('重做这一步')
@@ -275,8 +276,8 @@ it('切换历史结果需单次确认，审批期间的手改优先，重做不�
   })
   expect(await invoke('continue', args)).toMatchObject({ isError: true })
   expect(documents.read(cp.documentId).content).toBe('最新手改')
-  expect(await invoke('redo_step', args)).toMatchObject({ meta: { status: 'reopened', revision: 3, position: step.position } })
-  expect(await invoke('continue', { ...args, expectedRevision: 3 })).toMatchObject({ meta: { revision: 4, document: { version: 4 } } })
+  expect(await invoke('redo_step', args)).toMatchObject({ meta: { status: 'reopened', revision: 4, position: step.position } })
+  expect(await invoke('continue', { ...args, expectedRevision: 4 })).toMatchObject({ meta: { revision: 5, document: { version: 4 } } })
   expect(execute).toHaveBeenCalledTimes(1)
 })
 
@@ -290,11 +291,11 @@ it('取消不覆盖已完成候选，拒绝需作者确认且不推进', async (
     expect(await invoke('check_task', { taskId: runId })).toMatchObject({ meta: { status: 'awaiting_checkpoint' } })
   })
   expect(await invoke('cancel_task', { taskId: runId })).toMatchObject({ meta: { status: 'awaiting_checkpoint' } })
-  const decision = { scriptId, runId, action: 'reject', expectedRevision: 1 }
+  const decision = { scriptId, runId, action: 'reject', expectedRevision: 2 }
   approval.mockResolvedValueOnce('rejected')
   expect(await invoke('decide', decision)).toMatchObject({ isError: true })
   expect(service.read(scriptId).activeRun?.id).toBe(runId)
-  expect(await invoke('decide', decision)).toMatchObject({ meta: { status: 'rejected', revision: 1 } })
+  expect(await invoke('decide', decision)).toMatchObject({ meta: { status: 'rejected', revision: 2 } })
   expect(service.read(scriptId)).toMatchObject({ activeRun: null, checkpoints: [], progress: { completed: 0 } })
   expect(execute).toHaveBeenCalledTimes(1)
 })
@@ -333,25 +334,53 @@ it('发布带模块的写作方法，摘要仅展示使用方式和末步成果'
   expect(JSON.stringify(result)).not.toContain('PRIVATE')
 })
 
+it('助手先建议集数，作者拒绝或等待期间作品有变化时不写入', async () => {
+  const { ctx, invoke, service, scope, doc } = await host()
+  await invoke('publish', method)
+  const methodId = service.listMethods(scope).items[0]!.id
+  const source = { documentId: doc.id, version: 1 }
+  expect(await invoke('create', { methodId, title: '潮汐', source, episodes: [] })).toMatchObject({ isError: true })
+  expect(await invoke('create', { methodId, title: '潮汐', source })).toMatchObject({ value: { suggestedEpisodeCount: 1 } })
+  const scriptId = service.list(scope).items[0]!.id
+  const edit = { scriptId, expectedRevision: 1 }
+  const change = { ...edit, count: 4 }
+  expect(await invoke('read', { id: scriptId, view: 'script' })).toMatchObject({ value: { episodeCount: null, suggestedEpisodeCount: 1 } })
+  expect(await invoke('episode_add', { ...edit, title: '绕过' })).toMatchObject({ isError: true })
+  const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('rejected')
+  expect(await invoke('episode_count', change)).toMatchObject({ isError: true })
+  expect(approval.mock.calls[0]?.[0].reason).toContain('4 集')
+  expect(service.read(scriptId).episodes).toEqual([])
+  approval.mockImplementationOnce(async () => {
+    service.update(edit, { kind: 'rename', title: '潮汐改稿' })
+    return 'allowed-once'
+  })
+  expect(await invoke('episode_count', change)).toMatchObject({ isError: true })
+  expect(service.read(scriptId).episodes).toEqual([])
+  approval.mockResolvedValue('allowed-once')
+  expect(await invoke('episode_count', { ...change, expectedRevision: 2 })).toMatchObject({
+    value: { episodeCount: 4, revision: 3, position: { episode: 1 } },
+  })
+})
+
 it('从原文创建并按修订管理作品和分集，删除须单次授权', async () => {
   const { ctx, create, invoke, service, scope } = await host()
   const { methodId, scriptId } = await create()
-  const args = { title: '新作', methodId, text: '潮声', requestId: 'create-one', episodes: [{ episode: 1, title: '序' }] }
+  const args = { title: '新作', methodId, text: '潮声', requestId: 'create-one' }
   expect(await invoke('create_from_text', args)).toMatchObject({ value: { status: 'created', document: { version: 1 } } })
   await invoke('create_from_text', args)
   expect(service.list(scope).items).toHaveLength(2)
   const change = (name: string, expectedRevision: number, extra = {}) => invoke(name, { scriptId, expectedRevision, ...extra })
-  expect(await change('rename', 1, { title: '日出' })).toMatchObject({ value: { title: '日出' } })
-  expect(await change('archive', 2)).toMatchObject({ value: { archived: true } })
-  expect(await change('unarchive', 3)).toMatchObject({ value: { archived: false } })
-  expect(await change('episode_add', 4, { title: '三' })).toMatchObject({ value: { episodeCount: 3 } })
-  expect(await change('episode_rename', 5, { episode: 3, title: '尾声' })).toMatchObject({ value: { revision: 6 } })
+  expect(await change('rename', 2, { title: '日出' })).toMatchObject({ value: { title: '日出' } })
+  expect(await change('archive', 3)).toMatchObject({ value: { archived: true } })
+  expect(await change('unarchive', 4)).toMatchObject({ value: { archived: false } })
+  expect(await change('episode_add', 5, { title: '三' })).toMatchObject({ value: { episodeCount: 3 } })
+  expect(await change('episode_rename', 6, { episode: 3, title: '尾声' })).toMatchObject({ value: { revision: 7 } })
   const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('rejected')
-  expect(await change('episode_delete', 6, { episode: 3 })).toMatchObject({ isError: true })
+  expect(await change('episode_delete', 7, { episode: 3 })).toMatchObject({ isError: true })
   expect(service.read(scriptId).episodes.at(-1)?.title).toBe('尾声')
   approval.mockResolvedValue('allowed-once')
-  expect(await change('episode_delete', 6, { episode: 3 })).toMatchObject({ value: { episodeCount: 2 } })
-  expect(await change('delete', 7)).toMatchObject({ value: { status: 'deleted', scriptId } })
+  expect(await change('episode_delete', 7, { episode: 3 })).toMatchObject({ value: { episodeCount: 2 } })
+  expect(await change('delete', 8)).toMatchObject({ value: { status: 'deleted', scriptId } })
   expect(approval).toHaveBeenCalledTimes(3)
 })
 
@@ -359,7 +388,7 @@ it('未指定方法时使用内置方法创建作品，回执不含模块正文'
   const { invoke, service, scope, doc } = await host()
   const before = service.listMethods(scope)
   const args = {
-    title: '渡口', source: { documentId: doc.id, version: 1 }, episodes: [{ episode: 1, title: '相遇' }],
+    title: '渡口', source: { documentId: doc.id, version: 1 },
   }
   const result = await invoke('create', args)
   expect(result.isError).toBe(false)
@@ -398,7 +427,10 @@ it('三集作品按集号导出已采用稿，先确认缺稿，拒绝越界与�
   const { home, ctx, service, invoke, create, execute } = await host()
   const { scriptId, step } = await create()
   const approve = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
-  await invoke('episode_add', { scriptId, expectedRevision: 1, title: '启航' })
+  for (const [index, title] of ['相遇', '重逢'].entries()) {
+    await invoke('episode_rename', { scriptId, expectedRevision: 2 + index, episode: index + 1, title })
+  }
+  await invoke('episode_add', { scriptId, expectedRevision: 4, title: '启航' })
   const path = '海上.md'
   expect(await invoke('export_work', { scriptId, path })).toMatchObject({ value: { status: 'blocked' } })
   for (const episode of [3, 1, 2]) {
@@ -449,37 +481,37 @@ it('完全权限下仍询问缺稿，拒绝不写文件，同意只导出已采�
   await vi.waitFor(async () => {
     expect(await invoke('check_task', { taskId: runId })).toMatchObject({ meta: { status: 'awaiting_checkpoint' } })
   })
-  await invoke('decide', { scriptId, expectedRevision: 1, runId, action: 'adopt' })
+  await invoke('decide', { scriptId, expectedRevision: 2, runId, action: 'adopt' })
 
   setSandboxMode(agent.session, 'danger-full-access')
   setApprovalPolicy(agent.session, 'never')
   const path = '海上.md'
-  const warning = '初稿 / 第 2 集 · 重逢：缺稿'
+  const warning = '初稿 / 第 2 集：缺稿'
   expect(await invoke('export_work', { scriptId, path })).toMatchObject({ isError: true })
   expect(prompts).toEqual([expect.stringContaining(warning)])
   await expect(readFile(join(home, path))).rejects.toMatchObject({ code: 'ENOENT' })
   expect(await invoke('export_work', { scriptId, path })).toMatchObject({ value: { status: 'exported', warnings: [warning] } })
   expect(prompts).toEqual([prompts[0], prompts[0]])
-  expect(await readFile(join(home, path), 'utf8')).toBe('# 海上\n\n## 初稿\n\n### 第 1 集 · 相遇\n\nPRIVATE-DRAFT\n')
+  expect(await readFile(join(home, path), 'utf8')).toBe('# 海上\n\n## 初稿\n\n### 第 1 集\n\nPRIVATE-DRAFT\n')
 })
 
 it('助手管理作品资料和当前步骤选择，回执带版本但不带正文', async () => {
   const { invoke, create, service, documents } = await host()
   const { scriptId, step } = await create()
-  const edit = { scriptId, expectedRevision: 1 }
+  const edit = { scriptId, expectedRevision: 2 }
   const added = await invoke('material_add', { ...edit, title: '港口', text: '旧码头' })
   const { documentId, version } = service.read(scriptId).supplements![0]!
-  expect(added.value).toMatchObject({ documentId, version, revision: 2 })
+  expect(added.value).toMatchObject({ documentId, version, revision: 3 })
   expect(documents.read(documentId).author).toBe('agent')
-  expect((await invoke('material_rename', { ...edit, expectedRevision: 2, documentId, title: '渡口' })).value).toMatchObject({ revision: 3 })
-  expect((await invoke('material_select', { ...step, expectedRevision: 3, documentIds: [documentId] })).value).toMatchObject({ revision: 4 })
+  expect((await invoke('material_rename', { ...edit, expectedRevision: 3, documentId, title: '渡口' })).value).toMatchObject({ revision: 4 })
+  expect((await invoke('material_select', { ...step, expectedRevision: 4, documentIds: [documentId] })).value).toMatchObject({ revision: 5 })
   const read = await invoke('read', { view: 'materials', id: scriptId, position: step.position })
   expect(read.value).toMatchObject({ items: [{ documentId, version, title: '渡口', selected: true }] })
   expect(JSON.stringify(read.content)).not.toContain('旧码头')
-  const replace = { scriptId, expectedRevision: 4, target: { documentId, version }, text: '新码头' }
+  const replace = { scriptId, expectedRevision: 5, target: { documentId, version }, text: '新码头' }
   expect(await invoke('material_replace', { ...replace, fileName: 'image.png' })).toMatchObject({ isError: true })
   expect((await invoke('material_replace', replace)).value).toMatchObject({ documentId, version: 2 })
-  expect((await invoke('material_remove', { ...edit, expectedRevision: 4, documentId })).value).toMatchObject({ revision: 5 })
+  expect((await invoke('material_remove', { ...edit, expectedRevision: 5, documentId })).value).toMatchObject({ revision: 6 })
   expect(service.read(scriptId).supplements).toEqual([])
   expect(documents.read(documentId).content).toBe('新码头')
 })
@@ -500,7 +532,7 @@ it('助手按待审稿修改且不弹写作确认，能查历史并取回', asyn
   })
   expect(approval).not.toHaveBeenCalled()
   expect(await invoke('read', { view: 'candidates', id: scriptId })).toMatchObject({ value: { items: [{ runId: first }] } })
-  expect(await invoke('decide', { scriptId, expectedRevision: 1, runId: next, action: 'restore', restoreRunId: first }))
+  expect(await invoke('decide', { scriptId, expectedRevision: 2, runId: next, action: 'restore', restoreRunId: first }))
     .toMatchObject({ value: { status: 'restored', runId: first } })
   expect(service.read(scriptId).activeRun?.id).toBe(first)
   expect(execute).toHaveBeenCalledTimes(2)

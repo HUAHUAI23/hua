@@ -23,7 +23,7 @@ function unit() {
   const exe = bin.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('%', '%%').replaceAll('$', '$$$$')
   return `${marker}
 [Unit]
-Description=Hua Web
+Description=hua Web
 [Service]
 ExecStart="${exe}" start
 UMask=0077

@@ -52,3 +52,18 @@ it('只把作为选项出现的 --json 当作 JSON 输出', () => {
   expect(wantsJson(['画图', '--', '--json'])).toBe(false)
   expect(wantsJson([])).toBe(false)
 })
+
+it('恢复时不需要输入，继续会话时需要新消息', () => {
+  expect(parse(['--resume', '--session-id', 'abc', '--export', '成果'])).toEqual({
+    options: { resume: true, sessionId: 'abc', export: '成果', allowSpend: false, json: false },
+  })
+  expect(parse(['--continue', '接着画']).options).toMatchObject({ continue: true, task: '接着画' })
+  expect(wantsJson(['--export', '--json', '--resume'])).toBe(false)
+})
+
+it.each([
+  ['--resume', '再次提交'], ['--resume', '-'], ['--resume', '--allow-spend'], ['--resume', '--continue'],
+  ['--continue', '--session-id', 'a', '继续'], ['--session-id', ' ', '继续'], ['--export', ' ', '继续'],
+])('拒绝冲突的操作和空值 %s', (...args) => {
+  expect(parse(args)).toMatchObject({ code: 1 })
+})

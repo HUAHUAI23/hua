@@ -82,7 +82,7 @@ async function checkBilling(page: Page, count: 2 | 3 | 4) {
   await page.getByRole('button', { name: '设置', exact: true }).click()
   const settings = page.getByRole('dialog', { name: '设置' })
   await settings.getByRole('button', { name: '账号', exact: true }).click()
-  const account = settings.getByRole('region', { name: 'Hua 账号' })
+  const account = settings.getByRole('region', { name: 'hua 账号' })
   await account.getByRole('button', { name: '刷新', exact: true }).click()
   // The product generates a title alongside the first reply. Each uses 20 input and 10 output tokens.
   const charges = [
@@ -236,7 +236,7 @@ test('隔离云端逐笔核对对话和生成费用，重启取回视频，余�
     await restored.getByRole('button', { name: '设置', exact: true }).click()
     const panel = restored.getByRole('dialog', { name: '设置' })
     await panel.getByRole('button', { name: '账号', exact: true }).click()
-    const profile = panel.getByRole('region', { name: 'Hua 账号' })
+    const profile = panel.getByRole('region', { name: 'hua 账号' })
     await control('offline')
     await profile.getByRole('button', { name: '刷新', exact: true }).click()
     await expect(profile.getByText(/无法刷新会员与额度|当前离线/u)).toBeVisible()

@@ -19,6 +19,8 @@ export interface HuaRunOptions {
   readonly env: Readonly<Record<string, string>>
   /** 在伪终端中运行并依次回答确认，输出合并到 `stdout`。省略时三个标准流都不是终端。 */
   readonly answers?: readonly string[]
+  /** 模拟厂商已由桌面 Host 加载。 */
+  readonly desktop?: boolean
   readonly onStart?: (child: ChildProcess) => void
 }
 
@@ -34,7 +36,7 @@ const quote = (value: string) => `'${value.replaceAll("'", String.raw`'\''`)}'`
  */
 export async function huaRun(args: readonly string[], options: HuaRunOptions): Promise<HuaRunResult> {
   const { home, workspace, env, answers, onStart } = options
-  const command = [process.execPath, cli, 'hua-run', '--patch', join(home, 'providers.yml'), ...args]
+  const command = [process.execPath, cli, 'hua-run', ...options.desktop ? [] : ['--patch', join(home, 'providers.yml')], ...args]
   // dsh 自己的选项写在 profile 名之后、任务参数之前。
   const child = answers
     ? spawn('script', ['-qefc', command.map(quote).join(' '), '/dev/null'], { cwd: workspace, env: { ...process.env, ...env, HOME: home, HUA_HOME: home } })
@@ -91,6 +93,7 @@ export interface HuaRunFinal {
   readonly reason: { readonly kind: string } | null
   readonly canvases: readonly { readonly id: string; readonly title: string }[]
   readonly files: readonly string[]
+  readonly exported?: readonly string[]
   readonly tasks: readonly { readonly id: string; readonly status: string; readonly files: readonly string[] }[]
   readonly error?: { readonly code: string; readonly message: string }
 }

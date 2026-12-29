@@ -22,6 +22,7 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-cua-macos', '@deepseek-ai/dsh-cua-macos'],
     ['hua-cua-windows', '@deepseek-ai/dsh-cua-windows'],
     ['hua-ui-cua', '@deepseek-ai/dsh-cua'],
+    ['hua-desktop-cli', '@hua/cli-run/desktop'],
     ['hua-restart-guard', '@hua/restart-guard'],
     ['hua-db', '@hua/db'],
     ['hua-ffmpeg', '@hua/ffmpeg'],

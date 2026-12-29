@@ -386,7 +386,6 @@ describe('product profile LLM pricing & limits resolution without static routes'
       title: '渡口',
       methodId: method.id,
       source: { documentId: srcDoc.id, version: 1 },
-      episodes: [{ episode: 1, title: '第一集' }],
     })
     const pbQuote = ctx.playbooks.estimate({
       scriptId: script.id,

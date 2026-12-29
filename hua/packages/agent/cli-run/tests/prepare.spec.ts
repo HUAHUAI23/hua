@@ -96,7 +96,7 @@ it.each([
 })
 
 it.each([
-  ['desktop', '请退出桌面版后重试'], ['web', '浏览器界面正在使用'], ['cli', '另一个 dsh hua-run 任务'], [undefined, '另一个 hua 进程'],
+  ['desktop', '无法连接正在使用数据的桌面版'], ['web', '浏览器界面正在使用'], ['cli', '另一个 dsh hua-run 任务'], [undefined, '另一个 hua 进程'],
 ] as const)('数据被 %s 占用时说明原因并以 3 退出', async (program, message) => {
   const holder = program && { program, pid: 1 }
   vi.mocked(migrations.claimHuaData).mockRejectedValue(new migrations.HuaDataInUseError(join(home, 'hua.db'), holder))

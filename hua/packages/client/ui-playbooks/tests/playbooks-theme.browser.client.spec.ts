@@ -139,7 +139,11 @@ const actions = {
     revision++
     return actions.readScript()
   },
-  readScript: async () => ({
+  readScript: async id => id === scriptId2 ? {
+    ...(await actions.listScripts()).items[1], method, focus, source, checkpoints: [], revision: 1,
+    episodes: [], episodeKeys: [], stages: [], activeRun: null, waiting: [], changes: [], actions: [],
+    finalDrafts: [], following: null, suggestedEpisodeCount: 5,
+  } : ({
     ...(await actions.listScripts()).items[0], method, focus, source, checkpoints: [checkpoint], creativeNotes, revision,
     stages: method.stages.map((item, i) => ({
       stageId: item.id, total: item.steps.length, completed: i ? 0 : 2, locked: i > 0, redo: false, batch: null,
@@ -267,7 +271,15 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
         await page.waitForSelector('main', { timeout: 10_000 })
         await page.waitForSelector('text=雨夜归客', { timeout: 10_000 })
 
-        await page.click('[data-testid^="playbook-script-card-"]')
+        await page.click('[data-testid^="playbook-script-card-"] >> nth=1')
+        await page.waitForSelector('footer[data-action="gate"]')
+        expect(await page.evaluate(() => document.querySelector('footer input')?.getAttribute('value'))).toBe('5')
+        expect(await page.evaluate(() => document.querySelector('[aria-label="分集结构"],[data-testid="writing-episode"]'))).toBeNull()
+        if (process.env.CAPTURE_SCREENSHOTS === '1') {
+          await page.screenshot({ animations: 'disabled', path: resolve(screenshotDir, `episode-gate-${theme}.png`) })
+        }
+        await page.click('[data-testid="script-detail-back"]')
+        await page.click('[data-testid^="playbook-script-card-"] >> nth=0')
         await page.waitForSelector('[data-testid="document-plate-editor"]', { timeout: 6000 })
         for (const width of [1440, 1100]) {
           await page.setViewportSize({ width, height: 900 })

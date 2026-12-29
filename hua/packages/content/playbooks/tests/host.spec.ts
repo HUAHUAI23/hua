@@ -239,14 +239,16 @@ async function openWritingStep(sessionBudget: number, model?: string) {
     content: '雨夜渡口，阿海等船。',
     author: 'person',
   })
-  const work = await first.invoke<ScriptView>(ownerA, 'create', {
+  const workDraft = await first.invoke<ScriptView>(ownerA, 'create', {
     scope,
     input: {
       title: '渡口',
       methodId: published.id,
       source: { documentId: sourceDoc.id, version: 1 },
-      episodes: [{ episode: 1, title: '第一集' }],
     },
+  })
+  const work = await first.invoke<ScriptView>(ownerA, 'update', {
+    edit: { scriptId: workDraft.id, expectedRevision: 1 }, change: { kind: 'setEpisodeCount', count: 1, confirmed: false },
   })
   const step: Step = {
     scriptId: work.id,
@@ -408,7 +410,7 @@ it('按认证 Peer、实时画布域和单次报价台账执行 Remote 估价、
     expect(view.activeRun?.state).toBe('awaiting_checkpoint')
   })
   await first.invoke<ScriptView>(ownerA, 'decide', {
-    edit: { scriptId: work.id, expectedRevision: 1 },
+    edit: { scriptId: work.id, expectedRevision: 2 },
     runId: rejectedRun.id,
     action: 'reject',
   })
@@ -438,11 +440,11 @@ it('按认证 Peer、实时画布域和单次报价台账执行 Remote 估价、
   expect(approval).not.toHaveBeenCalled()
 
   const adopted = await first.invoke<ScriptView>(ownerB, 'decide', {
-    edit: { scriptId: work.id, expectedRevision: 1 },
+    edit: { scriptId: work.id, expectedRevision: 2 },
     runId: started.id,
     action: 'adopt',
   })
-  expect(adopted.revision).toBe(2)
+  expect(adopted.revision).toBe(3)
   expect(adopted.checkpoints).toHaveLength(1)
   expect(adopted.checkpoints[0]).toMatchObject({ kind: 'adopt', seq: 1, version: 1 })
   const handoff = await first.invoke<{ documentId: documents.DocumentId; version: number }>(ownerB, 'handoff', {
@@ -482,32 +484,36 @@ it('冷启动在 CHN 完成运行与回执恢复后由单实例 runner 自动补
     yield { type: 'usage', usage: { inputTokens: 10, outputTokens: 10 } }
     yield { type: 'finish', reason: { kind: 'stop' } }
   })
-  const workA = await first.invoke<ScriptView>(peer, 'create', {
+  const workADraft = await first.invoke<ScriptView>(peer, 'create', {
     scope,
     input: {
       title: '作品A',
       methodId: method.id,
       source: { documentId: sourceDoc.id, version: 1 },
-      episodes: [{ episode: 1, title: '第一集' }],
     },
   })
-  const stepA: Step = { scriptId: workA.id, expectedRevision: 1, ...workA.focus }
+  const workA = await first.invoke<ScriptView>(peer, 'update', {
+    edit: { scriptId: workADraft.id, expectedRevision: 1 }, change: { kind: 'setEpisodeCount', count: 1, confirmed: false },
+  })
+  const stepA: Step = { scriptId: workA.id, expectedRevision: 2, ...workA.focus }
   const quoteA = await first.invoke<Quote>(peer, 'estimate', { step: stepA })
   const reqA = brandString<RequestId>(uuidv7())
   const runA = await first.invoke<RunView>(peer, 'run', { step: stepA, quoteId: quoteA.id, requestId: reqA })
   await enteredStream.promise
 
   // 作品 B：候选已生成，采纳写完 DOC 与 chain_applications 证据后、标记 applied 与检查点前崩溃。
-  const workB = await first.invoke<ScriptView>(peer, 'create', {
+  const workBDraft = await first.invoke<ScriptView>(peer, 'create', {
     scope,
     input: {
       title: '作品B',
       methodId: method.id,
       source: { documentId: sourceDoc.id, version: 1 },
-      episodes: [{ episode: 1, title: '第一集' }],
     },
   })
-  const stepB: Step = { scriptId: workB.id, expectedRevision: 1, ...workB.focus }
+  const workB = await first.invoke<ScriptView>(peer, 'update', {
+    edit: { scriptId: workBDraft.id, expectedRevision: 1 }, change: { kind: 'setEpisodeCount', count: 1, confirmed: false },
+  })
+  const stepB: Step = { scriptId: workB.id, expectedRevision: 2, ...workB.focus }
   const quoteB = await first.invoke<Quote>(peer, 'estimate', { step: stepB })
   const runB = await first.invoke<RunView>(peer, 'run', {
     step: stepB,
@@ -524,7 +530,7 @@ it('冷启动在 CHN 完成运行与回执恢复后由单实例 runner 自动补
       BEGIN SELECT RAISE(ABORT, 'crash'); END`)
   })
   await expect(first.invoke(peer, 'decide', {
-    edit: { scriptId: workB.id, expectedRevision: 1 },
+    edit: { scriptId: workB.id, expectedRevision: 2 },
     runId: runB.id,
     action: 'adopt',
   })).rejects.toMatchObject({ code: 'HUA_PLY_OUTCOME_UNKNOWN' })
@@ -552,7 +558,7 @@ it('冷启动在 CHN 完成运行与回执恢复后由单实例 runner 自动补
   })
 
   const afterB = await restarted.invoke<ScriptView>(nextPeer, 'read', { id: workB.id })
-  expect(afterB.revision).toBe(2)
+  expect(afterB.revision).toBe(3)
   expect(afterB.activeRun).toBeNull()
   expect(afterB.checkpoints).toHaveLength(1)
   expect(afterB.checkpoints[0]).toMatchObject({ runId: runB.id, kind: 'adopt', seq: 1, version: 1 })

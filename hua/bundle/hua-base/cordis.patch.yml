@@ -129,6 +129,10 @@
       config:
         desktopSettings: true
 
+    - id: hua-desktop-cli
+      name: '@hua/cli-run/desktop'
+      disabled: !!js "!process.connected || !process.env.DSH_PRIMARY_RUNTIME || ctx.get('profileContext')?.name !== 'hua'"
+
     - id: credentials-keychain
       name: '@hua/credentials-keychain'
 

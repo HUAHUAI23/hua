@@ -1,6 +1,6 @@
 /** Account section dictionaries. */
 export const en = {
-  nav: 'Account', title: 'Hua account', signedOut: 'Sign in to see your membership and credits', signIn: 'Sign in',
+  nav: 'Account', title: 'hua account', signedOut: 'Sign in to see your membership and credits', signIn: 'Sign in',
   signingIn: 'Preparing sign-in…', code: 'Enter this code in your browser', verify: 'Open verification page',
   codeValidity: 'The code is valid for 10 minutes.', copy: 'Copy', copied: 'Copied', copyManually: 'Select and copy the code manually.',
   cancel: 'Cancel sign-in', signedIn: 'Signed in', signOut: 'Sign out', retry: 'Retry',
@@ -10,7 +10,7 @@ export const en = {
   expired: 'This sign-in request expired. Start again.', loading: 'Loading account…',
   localAvailable: 'Local creation and your own API keys work without signing in.',
   webCode: 'Enter this code on the cloud verification page. Do not share it. Signed-in browsers on this server will share your credits.',
-  webStorage: 'Check credential protection in Settings → Remote connection → Manage password and devices, then retry.',
+  webStorage: 'Open Settings → Remote connection → Manage password and devices. Check how model keys are stored, then sign in again.',
   webUnavailable: 'Cloud accounts are not available yet. You can use your own model keys.',
   denied: 'Device authorization declined. Sign in again to request another code.',
   revoke: 'Signed out here. Check your cloud devices to confirm that access was revoked.',
@@ -84,7 +84,7 @@ export const en = {
 } as const
 export type AccountLocaleKey = keyof typeof en
 export const zh: Record<AccountLocaleKey, string> = {
-  nav: '账号', title: 'Hua 账号', signedOut: '登录后查看会员与额度', signIn: '登录', signingIn: '正在准备登录…',
+  nav: '账号', title: 'hua 账号', signedOut: '登录后查看会员与额度', signIn: '登录', signingIn: '正在准备登录…',
   code: '请在浏览器中输入此代码', verify: '打开验证页面', cancel: '取消登录', signedIn: '已登录',
   codeValidity: '短码 10 分钟内有效', copy: '复制', copied: '已复制', copyManually: '复制失败，请选中短码手动复制',
   signOut: '退出登录', retry: '重试', offline: '账号服务暂时不可用，本地创作不受影响',
@@ -92,7 +92,7 @@ export const zh: Record<AccountLocaleKey, string> = {
   keychainError: '系统安全存储不可用，无法保存登录状态', expired: '登录请求已过期，请重新开始', loading: '正在加载账号…',
   localAvailable: '本地创作与自备密钥无需登录。',
   webCode: '请在云端验证页面输入短码，切勿发给他人。登录本实例的浏览器将共享你的额度。',
-  webStorage: '请在「设置 → 远程连接 → 管理密码与设备」中检查凭据保护，再重试',
+  webStorage: '请打开「设置 → 远程连接 → 管理密码与设备」，确认「模型密钥的保存方式」后重新登录',
   webUnavailable: '云端账号暂未开放，可使用自己的模型密钥',
   denied: '已拒绝设备授权，可重新登录获取新短码',
   revoke: '已从本机退出，云端撤销尚未确认，请在云端检查设备授权',
