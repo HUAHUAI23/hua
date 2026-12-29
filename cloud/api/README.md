@@ -28,6 +28,8 @@ The role file at `~/.config/hua/E1.env` supplies `HUA_CLOUD_ENV=development`, `H
 
 设备核对页的拒绝按钮向同源 `/auth/deny` 提交设备码。拒绝会让本次待确认的设备码立即过期，保留网页登录状态，提示用户返回桌面端，不发出桌面回调。
 
+网页版的确认页逐行显示云端账号、设备和申请时间。只有确认页的 CSP 允许执行与时间格式化脚本摘要匹配的脚本。申请时间按浏览器时区显示，相对时间从云端记录的申请时长开始按分钟更新。禁用脚本时显示标明时区的北京时间。
+
 ## Database
 
 Apply the forward-only Drizzle migration before starting the API. Auth codes and refresh tokens are stored as SHA-256 digests. Device codes expire after ten minutes, callback codes expire after two minutes and can be consumed once, access tokens last one hour, and refresh tokens rotate with a 90-day lifetime.

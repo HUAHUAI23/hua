@@ -1,4 +1,4 @@
-import { kitEn, kitZh } from '@hua/ui-kit/client'
+import { generationEn, generationZh, kitEn, kitZh } from '@hua/ui-kit/client'
 
 export const en = {
   ...kitEn,
@@ -103,6 +103,9 @@ export const en = {
   sourceCloud: 'Cloud credits',
   estimateLabel: 'Est. {amount}',
   actualLabel: 'Actual cost {amount}',
+  statusPaused: 'Paused',
+  ...generationEn,
+  errorModelUnavailable: 'Model unavailable. Its plugin may be turned off or uninstalled. Turn it back on, or choose another model on the canvas.',
   errorBalance: 'Insufficient balance. Check the billing account before trying again.',
   errorKey: 'Invalid API key. Update the key in settings.',
   errorLogin: 'Sign in again to generate with cloud credits.',
@@ -373,6 +376,9 @@ export const zh: Record<CanvasCardsLocaleKey, string> = {
   sourceCloud: '云端额度',
   estimateLabel: '预估 {amount}',
   actualLabel: '实际费用 {amount}',
+  statusPaused: '已暂停',
+  ...generationZh,
+  errorModelUnavailable: '模型不可用，插件可能已停用或卸载。请重新启用插件，或在画布中更换模型',
   errorBalance: '余额不足，请检查计费账户后重试',
   errorKey: '密钥无效，请在设置中更新密钥',
   errorLogin: '登录已失效，请重新登录后再生成',

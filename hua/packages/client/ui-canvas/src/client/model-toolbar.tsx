@@ -42,15 +42,17 @@ function modelName(model: GenerationModelOption) {
 }
 
 /** Show provider and name for every media-compatible model of this node kind. */
-export function ModelPicker({ models, selected, disabled, t, onSelect }: {
+export function ModelPicker({ models, selected, unavailable = false, disabled, t, onSelect }: {
   models: readonly GenerationModelOption[]
   selected: GenerationModelOption | undefined
+  /** 节点保存的模型已不在目录中。 */
+  unavailable?: boolean | undefined
   disabled: boolean
   t: CanvasTranslate
   onSelect: (model: GenerationModelOption) => void
 }) {
   return <Popup variant="models" label={t('model')} disabled={disabled}
-    trigger={<><IconLayersOutlineRegular size={16} /><span>{selected ? modelName(selected) : t('selectModel')}</span></>}>
+    trigger={<><IconLayersOutlineRegular size={16} /><span>{selected ? modelName(selected) : t(unavailable ? 'modelGone' : 'selectModel')}</span></>}>
     {models.length === 0 && <p>{t('noCompatible')}</p>}
     {models.map(model => <button key={model.key} type="button" disabled={disabled}
       data-model-key={model.key} aria-pressed={model.key === selected?.key}

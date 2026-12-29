@@ -7,8 +7,8 @@ paths:
   /v1/auth/device:
     post:
       operationId: createDeviceAuthorization
-      summary: Start desktop authorization
-      description: Creates a browser authorization attempt bound to a PKCE S256 challenge.
+      summary: Start desktop or polling device authorization
+      description: Creates a browser authorization attempt bound to a PKCE S256 challenge. Polling clients must open verify_url without query parameters.
       parameters:
         - $ref: '#/components/parameters/ClientPlatform'
         - $ref: '#/components/parameters/ClientVersion'
@@ -182,6 +182,10 @@ components:
       additionalProperties: false
       required: [pkce_challenge]
       properties:
+        flow:
+          type: string
+          const: poll
+          description: Omit for desktop callback authorization.
         pkce_challenge:
           type: string
           minLength: 43
@@ -192,6 +196,10 @@ components:
       type: object
       required: [device_code, user_code, verify_url, expires_in]
       properties:
+        interval:
+          type: integer
+          minimum: 1
+          description: Initial poll interval in seconds for the poll flow.
         device_code:
           type: string
           minLength: 32

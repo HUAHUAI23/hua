@@ -6,6 +6,8 @@ Web 插件在 `tool.call.toolview` 注册 `canvas_add_nodes`、`canvas_update_no
 
 生成任务由发起对话管理。分支卡片从 Host 同步原任务状态和媒体，标明来源。取消和重试仅在 Host 确认任务归属后向原对话开放。
 
+插件停用时，图片和视频卡片按[任务阶段](../ui-kit/README.md)提供操作。只停止本地轮询时，Host 返回 `localCancellation` 标记，卡片提示厂商仍可能计费，不转发错误原文。
+
 生图任务卡（`hua.generate-image.v1`）与视频生成卡（`hua.generate-video.v1`）通过 Host 端 `CardTasksRemote`（`cardTasks.get` / `cardTasks.watch` / `cardTasks.retry` / `cardTasks.cancel`）按持久任务状态派生展示 `queued`、`submitting`、`running`、`downloading`、`succeeded`、`failed`、`cancelled` 与 `unknown`。同一 `taskId` 仅渲染一张卡，并按服务端单调递增的 `statusVersion` 合并乱序和重复事件。两类任务在对话正文中共用一张卡，收起工作详情后仍可查看进度、取消或重试。同组图片按输出顺序显示，点击后打开原图查看器。视频使用同源封面与原件在消息中播放，也可放大查看。全局媒体查看器不可用时，卡片用 `@hua/ui-kit` 的弹窗显示原图或播放视频。仅点击「在画布中查看」才定位节点。
 
 「修改」向当前草稿加入节点与具体媒体的引用。「重新生成」向同一会话发送请求，沿用助手的花费策略。下载使用原件地址。存入素材库时按画布所属项目或独立画布新建素材，名称重复时不会覆盖。视频随素材创建一起保存，图片关联失败后保留所选类型和名称，重试时复用已创建的素材。

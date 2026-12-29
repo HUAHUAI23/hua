@@ -1,6 +1,8 @@
 import type { ClientPlatform, DeviceInfo } from './contracts.ts'
 
 export interface NewAuthorization {
+  flow: 'poll' | 'callback'
+  createdAt: Date
   id: string
   deviceCodeHash: string
   userCode: string
@@ -9,6 +11,13 @@ export interface NewAuthorization {
   platform: ClientPlatform
   clientVersion: string
   expiresAt: Date
+}
+
+export interface AuthorizationAttempt extends Omit<NewAuthorization, 'platform' | 'flow'> {
+  platform: string
+  flow: string
+  userId: string | null
+  status: string
 }
 
 export interface AuthorizationCodeRecord {
@@ -60,6 +69,7 @@ export interface RefreshSession {
 
 export interface NewAuthorizedSession extends NewSession {
   codeHash: string
+  flow: NewAuthorization['flow']
   codeNow: Date
 }
 
@@ -68,11 +78,13 @@ export interface AuthRepository {
   /** Inserts an authorization attempt, returning false when its short user code collides. */
   createAuthorization(input: NewAuthorization): Promise<boolean>
   /** Finds a browser-entered code while keeping expired attempts available for typed errors. */
-  findAuthorizationByUserCode(userCode: string): Promise<{ id: string; deviceId: string; status: string; expiresAt: Date } | null>
+  findAuthorizationByUserCode(userCode: string): Promise<AuthorizationAttempt | null>
+  /** Only a polling attempt may be looked up by the secret held on the deployment host. */
+  findPollAuthorization(deviceCodeHash: string): Promise<AuthorizationAttempt | null>
   /** Expires a pending attempt on refusal. Returns false if the code is no longer pending or valid. */
-  expireAuthorization(userCode: string, now: Date): Promise<boolean>
+  expireAuthorization(userCode: string, now: Date, flow: NewAuthorization['flow']): Promise<boolean>
   /** Atomically assigns the user and one-time callback-code digest to a pending attempt. */
-  approveAuthorization(userCode: string, userId: string, codeHash: string, codeExpiresAt: Date, now: Date): Promise<boolean>
+  approveAuthorization(userCode: string, userId: string, codeHash: string | null, codeExpiresAt: Date, now: Date): Promise<boolean>
   /** Looks up the code and its PKCE challenge before the atomic consume step. */
   findAuthorizationByCodeHash(codeHash: string): Promise<AuthorizationCodeRecord | null>
   /** Consumes an approved code and creates its session atomically. */

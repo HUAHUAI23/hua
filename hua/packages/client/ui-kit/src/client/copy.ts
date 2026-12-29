@@ -55,3 +55,35 @@ export const kitZh: Record<KitLocaleKey, string> = {
 
 /** Translator of any consumer namespace that spreads the kit entries. */
 export type KitTranslate = (key: KitLocaleKey) => string
+
+/** Guidance shared by the task queue, generation cards and canvas. */
+export const generationEn = {
+  modelPaused: 'Model unavailable. This task has not been sent. Turn the plugin back on to resume, or cancel the task.',
+  modelPendingReceipt: 'Model unavailable. The provider may have accepted and charged for this task. Turn the plugin back on to check the original request. Do not resubmit.',
+  modelAccepted: 'Model unavailable. The provider accepted the task. Turn the plugin back on to resume tracking. Stopping tracking will not cancel the remote task or prevent charges.',
+  stopTracking: 'Stop tracking',
+  trackingStopped: 'Tracking stopped',
+  pollingStopped: 'Local tracking stopped. The provider may still run the task and charge you. Check with the provider before resubmitting.',
+}
+
+/** Chinese guidance for the same task states. */
+export const generationZh: Record<keyof typeof generationEn, string> = {
+  modelPaused: '模型不可用，任务已暂停。尚未发送，重新启用插件后继续，也可取消任务。',
+  modelPendingReceipt: '模型不可用，任务已暂停。尚未收到回执，厂商可能已受理并计费。请重新启用插件核对原请求，勿重复提交。',
+  modelAccepted: '模型不可用，任务已暂停。厂商已受理，重新启用插件后继续查询。停止跟踪只在本机生效，厂商仍可能计费。',
+  stopTracking: '停止跟踪',
+  trackingStopped: '已停止跟踪',
+  pollingStopped: '已停止本地跟踪，厂商可能仍在执行并计费。请先向厂商核实，勿重复提交。',
+}
+
+/**
+ * Select guidance and the available action from the persisted submission stage.
+ * @param task - Current generation task or canvas run.
+ * @returns Locale key while the provider plugin is unavailable.
+ */
+export function generationPause(task?: { status?: string; modelDisplay?: { unavailable: boolean } }) {
+  if (!task?.modelDisplay?.unavailable) return
+  if (task.status === 'queued') return 'modelPaused'
+  if (task.status === 'submitting') return 'modelPendingReceipt'
+  if (task.status === 'running') return 'modelAccepted'
+}

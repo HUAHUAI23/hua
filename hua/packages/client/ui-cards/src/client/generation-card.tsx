@@ -3,7 +3,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { ResultActionsRow, type ResultActions } from './result-actions.tsx'
 import type { GenTaskStatus } from '@hua/contracts'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
-import { Dialog } from '@hua/ui-kit/client'
+import { Dialog, generationPause } from '@hua/ui-kit/client'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { CardTaskMedia, CardTaskRetryTarget, CardTaskSnapshot, CardTaskTarget } from '../types.ts'
@@ -63,6 +63,7 @@ const ERROR_KEYS: Readonly<Record<string, CanvasCardsLocaleKey>> = {
   HUA_TASK_ROUTE_UNAVAILABLE: 'errorRouteUnavailable',
   HUA_GEN_INSUFFICIENT_BALANCE: 'errorBalance',
   HUA_GEN_INVALID_KEY: 'errorKey',
+  HUA_GEN_MODEL_NOT_FOUND: 'errorModelUnavailable',
   HUA_GW_AUTH_REQUIRED: 'errorLogin',
   HUA_TASK_SUBMISSION_UNKNOWN: 'errorSubmissionUnknown',
   HUA_TASK_STATE_CONFLICT: 'errorStateConflict',
@@ -317,6 +318,8 @@ export function GenerationCard({ session, meta, callId, t, actions }: Generation
   const cloud = task.cloudDisplay
   const phase = cloud?.phase
   const hint = cloud?.pause ?? (phase === 'succeeded' || phase === 'cancelled' || phase === 'failed' || phase === 'unknown' ? undefined : phase)
+  const modelPaused = generationPause(task)
+  const statusKey = modelPaused ? 'statusPaused' : STATUS_KEYS[task.status]
   const sourceText = task.source === 'cloud' ? t('sourceCloud') : task.source === 'byok' ? t('sourceByok') : ''
   const detailText = sourceText ? `${estimateText} · ${sourceText}` : estimateText
   const errorKey = (task.errorCode && ERROR_KEYS[task.errorCode]) || 'errorGeneric'
@@ -327,15 +330,16 @@ export function GenerationCard({ session, meta, callId, t, actions }: Generation
 
   return <section className={css.card} data-task-id={task.taskId} data-task-status={task.status} data-card-kind={video ? 'video' : 'image'}>
     <header>
-      <strong>{title} · {cloud ? t(`cloud_${cloud.phase}`) : t(STATUS_KEYS[task.status])}</strong>
+      <strong>{title} · {cloud ? t(`cloud_${cloud.phase}`) : t(task.localCancellation ? 'trackingStopped' : statusKey)}</strong>
       <small>{t(inherited ? 'originalSessionTask' : 'agent')}</small>
     </header>
     {hint && <p role="status">{t(`cloudHint_${hint}`)}</p>}
+    {modelPaused && <p role="status">{t(modelPaused)}</p>}
     <div>
       <span>{task.modelName}<small>{detailText}</small></span>
       {(task.status !== 'succeeded' || !task.media.length) && viewCanvas}
     </div>
-    {activeStage >= 0 && task.status !== 'succeeded' && !cloud?.pause && cloud?.phase !== 'cancel_pending' && cloud?.phase !== 'reconciling' && (
+    {activeStage >= 0 && task.status !== 'succeeded' && !modelPaused && !cloud?.pause && cloud?.phase !== 'cancel_pending' && cloud?.phase !== 'reconciling' && (
       <ol className={css.stageTrack} aria-label={title}>
         {VIDEO_STAGES.map((stage, index) => {
           const state = index < activeStage
@@ -416,6 +420,7 @@ export function GenerationCard({ session, meta, callId, t, actions }: Generation
         : <img className={css.viewer} src={viewer.fullUrl || viewer.thumbUrl} alt={task.modelName} />}
     </Dialog>}
     {task.status === 'failed' && (!cloud || cloud.phase === 'failed') && <p role="alert">{t(errorKey)}</p>}
+    {task.localCancellation && <p role="status">{t('pollingStopped')}</p>}
     {task.status === 'cancelled' && task.errorCode === 'HUA_TASK_CANCEL_UNCONFIRMED' && (
       <p role="status">{t('errorCancelUnconfirmed')}</p>
     )}
@@ -437,9 +442,9 @@ export function GenerationCard({ session, meta, callId, t, actions }: Generation
       <button type="button" onClick={refresh}>{t('refreshTask')}</button>
     </div>}
     {locateUnavailable && <p role="status">{t('unavailable')}</p>}
-    {canManage && isInProgressStatus(task.status) && (!cloud || (!cloud.pause && (cloud.phase === 'queued' || cloud.phase === 'running'))) && actions.cancelTask && <footer>
+    {canManage && modelPaused !== 'modelPendingReceipt' && isInProgressStatus(task.status) && (!cloud || (!cloud.pause && (cloud.phase === 'queued' || cloud.phase === 'running'))) && actions.cancelTask && <footer>
       <button type="button" disabled={cancelling} onClick={() => { void handleCancel() }}>
-        {t(cancelling ? 'cancellingTask' : 'cancelTask')}
+        {cancelling ? t('cancellingTask') : t(modelPaused === 'modelAccepted' ? 'stopTracking' : 'cancelTask')}
       </button>
     </footer>}
     {canManage && task.status === 'failed' && !cloud?.pause && cloud?.phase !== 'expired' && <footer>

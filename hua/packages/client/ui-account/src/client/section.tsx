@@ -1,6 +1,7 @@
 /** Account status, membership, quota, billing and browser-login controls for Hua Settings. */
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { AccountSnapshot } from '@hua/account/types'
 import type { CatalogStatus, EntitlementView, MembershipAndPlans, TransactionPage, UsageQuery } from '@hua/entitlement/types'
 import { Billing } from './billing.tsx'
@@ -78,6 +79,24 @@ function useOffers(
   }
 }
 
+function LoginCode({ code, t }: { code: string; t: AccountTranslate }) {
+  const [copy, setCopy] = useState<'idle' | 'pending' | 'copied' | 'failed'>('idle')
+  async function copyCode() {
+    setCopy('pending')
+    setCopy(await writeClipboard(code) ? 'copied' : 'failed')
+  }
+  return <div className={styles.codeRow}>
+    <strong className={styles.code}>{code}</strong>
+    <button type="button" className={styles.button} disabled={copy === 'pending'} onClick={() => { void copyCode() }}>
+      {t('copy')}
+    </button>
+    <span className={styles.muted} role="status">
+      {copy === 'copied' && t('copied')}
+      {copy === 'failed' && t('copyManually')}
+    </span>
+  </div>
+}
+
 /** Render account details, membership, quota and the active sign-in action. */
 export function AccountSection({ actions, t, locale }: AccountSectionInjected) {
   const state = useSyncExternalStore(actions.subscribe, actions.getSnapshot, actions.getSnapshot)
@@ -101,8 +120,9 @@ export function AccountSection({ actions, t, locale }: AccountSectionInjected) {
   const catalogMessage = view.catalogStatus === undefined || phase === 'not-connected' || phase === 'loading'
     ? null
     : t(catalogMessageKey(view.catalogStatus))
-  const message = offline ? t('offline')
-    : state.error === 'keychain' ? t('keychainError')
+  const message = state.error === 'denied' || state.error === 'revoke' ? t(state.error)
+    : offline ? t('offline')
+    : state.error === 'keychain' ? t(state.web ? 'webStorage' : 'keychainError')
       : state.error === 'protocol' ? t('protocolError')
         : state.error === 'expired' ? t('expired')
           : state.error === 'network' ? t('networkError') : null
@@ -115,8 +135,8 @@ export function AccountSection({ actions, t, locale }: AccountSectionInjected) {
     {phase === 'loading' ? <p role="status">{t('loading')}</p> : null}
 
     {phase === 'not-connected' ? <div>
-      <p><strong>{t('notConnected')}</strong></p>
-      <p className={styles.muted}>{t('notConnectedDetail')}</p>
+      <p><strong>{t(state.web ? 'webUnavailable' : 'notConnected')}</strong></p>
+      {state.web ? null : <p className={styles.muted}>{t('notConnectedDetail')}</p>}
     </div> : null}
 
     {phase === 'signed-in' ? <div className={styles.identity}>
@@ -144,10 +164,11 @@ export function AccountSection({ actions, t, locale }: AccountSectionInjected) {
     </div> : null}
 
     {phase === 'authorizing' && login ? <div className={styles.card}>
-      <p>{t('code')}</p>
-      <p className={styles.code}><strong>{login.userCode}</strong></p>
-      <p><a href={login.verifyUrl} target="_blank" rel="noreferrer">{t('verify')}</a></p>
+      <p>{t(state.web ? 'webCode' : 'code')}</p>
+      <LoginCode key={login.id} code={login.userCode} t={t} />
+      <p className={styles.muted}>{t('codeValidity')}</p>
       <div className={styles.actions}>
+        <a className={styles.primaryButton} href={login.verifyUrl} target="_blank" rel="noreferrer">{t('verify')}</a>
         <button type="button" className={styles.button} disabled={pending} onClick={() => {
           void run(() => actions.cancelSignIn(login.id))
         }}>{t('cancel')}</button>

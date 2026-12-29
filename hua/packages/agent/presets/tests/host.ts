@@ -98,6 +98,27 @@ export const registry = entries.find(row => row.id === 'agent-preset-registry')!
 export const registryConfig = registry.config as { default: string; aliases: Record<string, string> }
 export const route = { provider: 'mock', model: 'recorded' }
 
+type TaskConnections = Pick<Context['connections'], 'resolveSource' | 'select' | 'list'> & {
+  selector: Pick<Context['connections']['selector'], 'candidates' | 'reportSuccess' | 'reportFailure' | 'release'>
+}
+type TaskConnection = ReturnType<TaskConnections['select']>
+
+/** 预估和提交使用相同的连接，按配置顺序选择尚未尝试的线路。 */
+export function taskConnections(routes: readonly [TaskConnection, ...TaskConnection[]]): TaskConnections {
+  const candidates: TaskConnections['selector']['candidates'] = ({ kind, model, source, excludedConnectionIds }) =>
+    routes.filter(route => route.enabled && route.kind === kind && route.source === source
+      && route.models.includes(model) && !excludedConnectionIds?.includes(route.id))
+  return {
+    resolveSource: () => routes[0].source, list: () => routes,
+    select(request) {
+      const route = candidates(request)[0]
+      if (!route) throw new generation.GenerationError('No matching connection', 'HUA_GEN_CONNECTION_MISSING')
+      return route
+    },
+    selector: { candidates, reportSuccess: vi.fn(), reportFailure: vi.fn(), release: vi.fn() },
+  }
+}
+
 export async function host({ missing, sessionBudget, filmServices, autoThreshold, mountTasks, localSkills, existingHome, standardOnly }: {
   standardOnly?: boolean
   localSkills?: boolean

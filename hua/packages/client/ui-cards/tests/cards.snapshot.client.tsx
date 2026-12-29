@@ -194,6 +194,39 @@ it('replays a recorded composition result without task or model services', async
   expect(write).not.toHaveBeenCalled()
 })
 
+it('replays paused BYOK cards with stage-specific actions and a local cancellation warning', async () => {
+  stubDomApis()
+  const write = vi.fn()
+  const stages = ['queued', 'submitting', 'running', 'cancelled'] as const
+  const get = async ({ taskId }: CardTaskTarget) => {
+    const status = stages[Number(taskId.slice(-1)) - 1]
+    if (!status) return { ok: true, value: null }
+    const value: CardTaskSnapshot = {
+      taskId, source: 'byok', status, statusVersion: 10, media: [],
+      ...(status === 'cancelled'
+        ? { errorCode: 'HUA_TASK_CANCELLED', localCancellation: true as const }
+        : { modelDisplay: { revision: 1, unavailable: true } }),
+    }
+    return { ok: true, value }
+  }
+  const { runtime, view } = await mountReplay('generate-image.session.v4.jsonl', 'paused-byok', {
+    canvas: { apply: write }, genTasks: { create: write },
+    cardTasks: { get, retry: write, cancel: write, watch: async function* (_target: CardTaskTarget, signal: AbortSignal) {
+      if (!signal.aborted) await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+    } },
+  })
+  onTestFinished(() => runtime.dispose())
+  await waitFor(() => {
+    const card = (status: string) => view.container.querySelector(`[data-task-status="${status}"]`)
+    expect(card('queued')?.textContent).toContain('has not been sent')
+    expect(card('submitting')?.textContent).toContain('Do not resubmit')
+    expect(card('submitting')?.querySelector('footer button')).toBeNull()
+    expect(card('running')?.textContent).toContain('Stop tracking')
+    expect(card('cancelled')?.textContent).toContain('Local tracking stopped')
+  })
+  expect(write).not.toHaveBeenCalled()
+})
+
 it('replays cloud phases and account pauses on recorded image cards without submitting or downloading', async () => {
   stubDomApis()
   const write = vi.fn()

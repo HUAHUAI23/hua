@@ -323,6 +323,47 @@ describe('GenerateImageCard', () => {
     expect(results.attachImage).toHaveBeenCalledTimes(2)
   })
 
+  it('offers local tracking controls for accepted tasks and ignores a late pause after resuming', async () => {
+    const { props, actions, taskId, emitSnapshot } = fixture('zh')
+    Object.assign(actions, { cancelTask: vi.fn() })
+    const view = render(<Card {...props as ComponentProps<typeof Card>} />)
+    await act(async () => {})
+    const snapshot = { taskId, source: 'byok', status: 'running', statusVersion: 3, media: [] } as const
+    const paused = { ...snapshot, modelDisplay: { revision: 1, unavailable: true } }
+    act(() => { emitSnapshot(paused) })
+    expect(view.getByText(zh.modelAccepted)).toBeTruthy()
+    expect(view.container.querySelector('header')!.textContent).toContain(zh.statusPaused)
+    expect(view.queryByRole('list')).toBeNull()
+    expect(view.getByText(zh.stopTracking)).toBeTruthy()
+    act(() => {
+      emitSnapshot({ ...snapshot, modelDisplay: { revision: 2, unavailable: false } })
+      emitSnapshot(paused)
+    })
+    expect(view.queryByText(zh.modelAccepted)).toBeNull()
+    expect(view.getByRole('list')).toBeTruthy()
+    act(() => { emitSnapshot({ ...snapshot, status: 'failed', statusVersion: 4, errorCode: 'HUA_GEN_MODEL_NOT_FOUND' }) })
+    expect(view.getByRole('alert').textContent).toBe(zh.errorModelUnavailable)
+  })
+
+  it('allows unsent cancellation, hides it for missing receipts and warns after local cancellation', async () => {
+    const { props, actions, taskId, emitSnapshot } = fixture('en')
+    Object.assign(actions, { cancelTask: vi.fn() })
+    const view = render(<Card {...props as ComponentProps<typeof Card>} />)
+    await act(async () => {})
+    const snapshot = { taskId, source: 'byok', media: [], modelDisplay: { revision: 1, unavailable: true } } as const
+    act(() => { emitSnapshot({ ...snapshot, status: 'queued', statusVersion: 3 }) })
+    expect(view.getByText(en.modelPaused)).toBeTruthy()
+    expect(view.getByText(en.cancelTask)).toBeTruthy()
+    act(() => { emitSnapshot({ ...snapshot, status: 'submitting', statusVersion: 4 }) })
+    expect(view.getByText(en.modelPendingReceipt)).toBeTruthy()
+    expect(view.queryByText(en.cancelTask)).toBeNull()
+    expect(view.queryByText(en.stopTracking)).toBeNull()
+    act(() => { emitSnapshot({ taskId, source: 'byok', status: 'cancelled', statusVersion: 6,
+      media: [], errorCode: 'HUA_TASK_CANCELLED', localCancellation: true }) })
+    expect(view.container.querySelector('header')!.textContent).toContain(en.trackingStopped)
+    expect(view.getByText(en.pollingStopped)).toBeTruthy()
+  })
+
   it('orders cloud updates within one status version and requests retrieval only', async () => {
     const { props, actions, taskId, emitSnapshot } = fixture('zh')
     const view = render(<Card {...props as ComponentProps<typeof Card>} />)

@@ -5,6 +5,14 @@ import type { NodeId } from '@hua/ids'
 import type { CanvasFlowActions, CanvasFlowRunHandle, CanvasNodeRunStateUpdate, CanvasNodeRunStatus } from '../types.ts'
 import type { CanvasNodeRuntimeState } from './node-registry.ts'
 
+/** Whether only local tracking stopped and remote charges are still possible.
+ * @param runtime - Latest task state from the Host.
+ * @returns True for a BYOK cancellation with a provider warning.
+ */
+export function stoppedLocally(runtime?: CanvasNodeRuntimeState): boolean {
+  return runtime?.status === 'cancelled' && runtime.byok === true && runtime.errorCode === 'HUA_TASK_CANCELLED' && Boolean(runtime.error)
+}
+
 /** Delivery metadata used to merge parallel snapshots and live run-state events without regressing. */
 export interface SetRemoteRuntimeOptions {
   readonly source?: 'snapshot' | 'live'

@@ -15,11 +15,11 @@ const LICENSE_TEXTS = join(import.meta.dirname, 'ffmpeg-licenses')
 
 /** Inputs selected by Desktop runtime preparation. */
 export interface FfmpegPreparation {
-  readonly platform: 'darwin' | 'win32'
+  readonly platform: 'darwin' | 'win32' | 'linux'
   readonly arch: 'arm64' | 'x64'
   /** Payload directory, replaced as a whole. */
   readonly output: string
-  /** Verified downloads and finished macOS builds, reusable across packaging runs. */
+  /** Verified downloads and finished native builds, reusable across packaging runs. */
   readonly cache: string
   /** Oldest macOS release the application supports. Required for macOS. */
   readonly minimumMacOS?: string
@@ -58,21 +58,22 @@ async function prepareWindows(output: string, cache: string): Promise<string> {
 }
 
 /**
- * Name a finished macOS build by everything that changes its bytes.
+ * Name a finished native build by everything that changes its bytes.
  * @param arch - Payload architecture.
- * @param minimumMacOS - Deployment target.
+ * @param minimumMacOS - Deployment target, or an empty string on Linux.
+ * @param platform - Build host operating system.
  * @returns Cache directory name.
  */
-export function macOSBuildName(arch: string, minimumMacOS: string): string {
+export function nativeBuildName(arch: string, minimumMacOS: string, platform: 'darwin' | 'linux'): string {
   const inputs = createHash('sha256').update(readFileSync(BUILD_SCRIPT)).update(JSON.stringify(lock.macos)).update(minimumMacOS)
-  return `macos-${arch}-${lock.macos.version}-${inputs.digest('hex').slice(0, 16)}`
+  return `${platform === 'darwin' ? 'macos' : 'linux'}-${arch}-${lock.macos.version}-${inputs.digest('hex').slice(0, 16)}`
 }
 
-async function buildMacOS(arch: string, cache: string, minimumMacOS: string): Promise<string> {
-  const finished = join(cache, macOSBuildName(arch, minimumMacOS))
+async function buildNative(platform: 'darwin' | 'linux', arch: string, cache: string, minimumMacOS: string): Promise<string> {
+  const finished = join(cache, nativeBuildName(arch, minimumMacOS, platform))
   if (existsSync(finished)) return finished
-  if (process.platform !== 'darwin' || process.arch !== arch) {
-    throw new Error(`desktop FFmpeg: the macOS ${arch} build needs a ${arch} Mac; copy ${basename(finished)} from the cache of a ${arch} build into ${cache}`)
+  if (process.platform !== platform || process.arch !== arch) {
+    throw new Error(`FFmpeg: build on ${platform} ${arch} or copy ${basename(finished)} from a matching build into ${cache}`)
   }
   const work = mkdtempSync(join(cache, 'build-'))
   try {
@@ -113,8 +114,8 @@ export async function prepareFfmpeg(options: FfmpegPreparation): Promise<void> {
     if (arch !== 'x64') throw new Error(`desktop FFmpeg: no pinned Windows ${arch} build`)
     version = await prepareWindows(output, cache)
   } else {
-    if (options.minimumMacOS === undefined) throw new Error('desktop FFmpeg: macOS preparation needs a deployment target')
-    cpSync(await buildMacOS(arch, cache, options.minimumMacOS), output, { recursive: true })
+    if (platform === 'darwin' && options.minimumMacOS === undefined) throw new Error('desktop FFmpeg: macOS preparation needs a deployment target')
+    cpSync(await buildNative(platform, arch, cache, options.minimumMacOS ?? ''), output, { recursive: true })
     version = lock.macos.version
   }
   const { font } = lock

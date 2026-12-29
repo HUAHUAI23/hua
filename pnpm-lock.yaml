@@ -1774,6 +1774,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-credentials':
+        specifier: workspace:*
+        version: link:../../../../packages/credentials/credentials
       '@hua/account':
         specifier: workspace:~
         version: link:../account

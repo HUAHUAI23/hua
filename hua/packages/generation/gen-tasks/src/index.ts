@@ -76,6 +76,13 @@ export interface CloudTaskDisplay {
   readonly pause?: NonNullable<ReturnType<typeof checkCloudTaskBinding>>
 }
 
+/** 自备密钥任务因生成插件停用而暂停的状态。`revision` 为同一状态版本内的更新排序。 */
+export interface ModelTaskDisplay {
+  readonly revision: number
+  /** 为真时任务已暂停，重新启用插件后继续。为假表示已恢复。 */
+  readonly unavailable: boolean
+}
+
 type AgentInitiator = Extract<TaskOrigin['initiator'], { author: 'agent' }>
 
 interface RetryOptions {
@@ -115,6 +122,8 @@ export interface GenTask {
   /** Last in-flight gateway receipt reports an unresolved billing or provider outcome. */
   readonly reconciling?: boolean
   readonly cloudDisplay?: CloudTaskDisplay
+  /** 仅本次运行中因插件停用暂停过的未结束任务有此字段。 */
+  readonly modelDisplay?: ModelTaskDisplay
   readonly deadlineAt: number
   readonly estimate: CostEstimate
   /** Amount reported by the provider on a successful receipt. An estimate is never substituted. */
@@ -323,6 +332,7 @@ export class GenTasksService implements GenTasks {
   #offline = false
   readonly #paused = new Set<GenTaskId>()
   readonly #waitingForVendor = new Map<GenTaskId, { model: string; deadline: ReturnType<typeof setTimeout> }>()
+  readonly #modelDisplay = new Map<GenTaskId, ModelTaskDisplay>()
   readonly #pollSlots: PollSlots
   readonly #config: Config
 
@@ -339,7 +349,7 @@ export class GenTasksService implements GenTasks {
       // 备份后的提交记录可能已经丢失。标记和状态一起提交，失败时下次启动仍会拦截。
       if (consumeTaskRestore(db, 'gen-tasks')) {
         for (const row of rows) {
-          const task = readTask(db, text(row.id), this.#active, dependencies, this.#displayRevision, this.#offline)
+          const task = readTask(db, text(row.id), this.#active, dependencies, this.#displayRevision, this.#offline, this.#modelDisplay)
           if (!task) throw new GenTaskError('HUA_TASK_NOT_FOUND')
           this.#writeTransition(db, task, 'unknown', { errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' })
           restored.push(task)
@@ -466,8 +476,7 @@ export class GenTasksService implements GenTasks {
         const task = this.requireTask(id)
         if (task.status === 'submitting' && attempt.submission === 'unsent') this.#requeueUnsent(task, attempt)
         else if (task.status !== 'running') continue
-        this.#pauseForVendor(task)
-        if (task.status === 'submitting') this.#notify(this.requireTask(id), task.status)
+        this.#pauseForVendor(this.requireTask(id), task.status)
       }
       return
     }
@@ -475,6 +484,7 @@ export class GenTasksService implements GenTasks {
       if (!event.keys.includes(waiting.model)) continue
       clearTimeout(waiting.deadline)
       this.#waitingForVendor.delete(id)
+      this.#showModel(id, false)
       const row = this.dependencies.database.read(db => db.get(
         "SELECT status_version,submission_token FROM gen_tasks WHERE id=? AND status IN ('running','queued','submitting')", [id]))
       if (row) void this.#recover(id, integer(row.status_version), row.submission_token)
@@ -482,9 +492,16 @@ export class GenTasksService implements GenTasks {
     }
   }
 
-  #pauseForVendor(task: GenTask): void {
+  #pauseForVendor(task: GenTask, previous: GenTaskStatus = task.status): void {
     this.#stop(task.id)
     this.#waitingForVendor.set(task.id, { model: task.model, deadline: this.#deadline(task) })
+    this.#showModel(task.id, true, previous)
+  }
+
+  #showModel(id: GenTaskId, unavailable: boolean, previous?: GenTaskStatus): void {
+    this.#modelDisplay.set(id, { revision: ++this.#displayRevision, unavailable })
+    const task = this.requireTask(id)
+    this.#notify(task, previous ?? task.status)
   }
 
   #waitForVendor(task: GenTask, error: unknown): boolean {
@@ -533,7 +550,7 @@ export class GenTasksService implements GenTasks {
 
   get(id: GenTaskId): GenTask | undefined {
     const parsedId = GenTaskIdSchema.parse(id)
-    return this.dependencies.database.read(db => readTask(db, parsedId, this.#active, this.dependencies, this.#displayRevision, this.#offline))
+    return this.dependencies.database.read(db => readTask(db, parsedId, this.#active, this.dependencies, this.#displayRevision, this.#offline, this.#modelDisplay))
   }
 
   list(filter: GenTaskFilter = {}): readonly GenTask[] {
@@ -552,7 +569,7 @@ export class GenTasksService implements GenTasks {
     params.push(limit)
     return this.dependencies.database.read(db => db.all(
       `SELECT id FROM gen_tasks ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT ?`, params,
-    ).flatMap(row => typeof row.id === 'string' ? [readTask(db, row.id, this.#active, this.dependencies, this.#displayRevision, this.#offline)].filter((task): task is GenTask => task !== undefined) : []))
+    ).flatMap(row => typeof row.id === 'string' ? [readTask(db, row.id, this.#active, this.dependencies, this.#displayRevision, this.#offline, this.#modelDisplay)].filter((task): task is GenTask => task !== undefined) : []))
   }
 
   retry(id: GenTaskId, options: RetryOptions = {}): GenTask {
@@ -791,6 +808,7 @@ export class GenTasksService implements GenTasks {
       } else this.#stop(id)
     }
     this.#paused.clear()
+    this.#modelDisplay.clear()
     this.#listeners.clear()
     this.#jobs.clear()
   }
@@ -1735,13 +1753,14 @@ export class GenTasksService implements GenTasks {
     this.dependencies.database.transaction(db => { this.#writeTransition(db, task, to, fields) })
     this.#paused.delete(id)
     if (to !== 'running') this.#stop(id)
+    if (isSettled(to)) this.#modelDisplay.delete(id)
     const updated = this.requireTask(id)
     this.#notify(updated, status)
     return updated
   }
 
   requireTask(id: string): GenTask {
-    const task = this.dependencies.database.read(db => readTask(db, GenTaskIdSchema.parse(id), this.#active, this.dependencies, this.#displayRevision, this.#offline))
+    const task = this.dependencies.database.read(db => readTask(db, GenTaskIdSchema.parse(id), this.#active, this.dependencies, this.#displayRevision, this.#offline, this.#modelDisplay))
     if (!task) throw new GenTaskError('HUA_TASK_NOT_FOUND')
     return task
   }
@@ -2055,7 +2074,8 @@ function recordSubmission(db: SqliteSession, id: GenTaskId, now: number) {
     SELECT id,attempt,submission_token,connection_id,'submitting',?,retry_approval_json FROM gen_tasks WHERE id=?`, [now, id])
 }
 
-function readTask(db: SqliteSession, id: string, active: ReadonlyMap<GenTaskId, Attempt>, dependencies: GenTaskDependencies, revision: number, offline: boolean): GenTask | undefined {
+function readTask(db: SqliteSession, id: string, active: ReadonlyMap<GenTaskId, Attempt>, dependencies: GenTaskDependencies, revision: number, offline: boolean,
+  modelDisplays: ReadonlyMap<GenTaskId, ModelTaskDisplay>): GenTask | undefined {
   const row = db.get(`SELECT *,json_extract(retry_approval_json,'$.initiator') AS retry_initiator,
     json_extract(retry_approval_json,'$.estimate') AS retry_estimate FROM gen_tasks WHERE id=?`, [id])
   if (!row) return undefined
@@ -2089,7 +2109,10 @@ function readTask(db: SqliteSession, id: string, active: ReadonlyMap<GenTaskId, 
       role: text(resource.role), slot: text(resource.slot), mediaId: MediaObjectIdSchema.parse(resource.mediaId), ordinal: integer(resource.ordinal),
     })),
   }
-  if (output.source !== 'cloud') return output
+  if (output.source !== 'cloud') {
+    const modelDisplay = isSettled(output.status) ? undefined : modelDisplays.get(taskId)
+    return { ...output, ...(modelDisplay && { modelDisplay }) }
+  }
   const phase = output.errorCode === 'HUA_TASK_RESULT_EXPIRED' ? 'expired'
     : output.errorCode === 'HUA_TASK_DOWNLOAD_FAILED' ? 'download_failed' : deriveCloudTaskDisplayPhase(output)
   const pause = offline ? 'offline' : checkCloudTaskBinding(dependencies.currentCloudBinding?.() ?? null, true, {

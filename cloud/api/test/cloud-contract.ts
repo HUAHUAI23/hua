@@ -1,16 +1,17 @@
 import { describe, expect, it } from 'bun:test'
 import type { Hono } from 'hono'
 import { jwtVerify } from 'jose'
+import type { DeviceInfo } from '../src/auth/contracts.ts'
 import { pkceS256 } from '../src/auth/crypto.ts'
 import { accountSchemas as account } from '../src/contracts/account.ts'
 import { commerceSchemas as commerce, summarizeOrderProduct, type Order } from '../src/contracts/commerce.ts'
-import { clientHeaders, device, signIn, verifier } from './auth-contract.ts'
+import { clientHeaders, device, laptop, signIn, verifier } from './auth-contract.ts'
 
 type App = Pick<Hono, 'request'>
 type Provider = { app: App; publicKey: Promise<CryptoKey> }
 
-export function client(app: App, accessToken: string) {
-  const headers = { ...clientHeaders, Authorization: 'Bearer ' + accessToken }
+export function client(app: App, accessToken: string, target = device) {
+  const headers = { ...clientHeaders, 'X-Hua-Device-Id': target.device_id, Authorization: 'Bearer ' + accessToken }
   return {
     get: (path: string) => app.request('/v1' + path, { headers }),
     post: (path: string, key?: string, body?: object) => app.request('/v1' + path, {
@@ -26,10 +27,10 @@ async function error(response: Response, status: number) {
   return account.ApiError.parse(await response.json())
 }
 
-export async function registerBySms(app: App, readCode = () => '123456') {
+export async function registerBySms(app: App, readCode = () => '123456', target = device) {
   const Origin = 'https://cloud.example.test'
   const post = (path: string, body: object) => app.request(path, {
-    method: 'POST', headers: { ...clientHeaders, Origin, 'Content-Type': 'application/json' },
+    method: 'POST', headers: { ...clientHeaders, 'X-Hua-Device-Id': target.device_id, Origin, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
   const attempt = await post('/v1/auth/device', { pkce_challenge: pkceS256(verifier) })
@@ -58,7 +59,7 @@ export async function registerBySms(app: App, readCode = () => '123456') {
   })
   expect(consent.status).toBe(303)
   const code = new URL(consent.headers.get('location') ?? '').searchParams.get('code')
-  const token = await post('/v1/auth/token', { code, pkce_verifier: verifier, device_info: device })
+  const token = await post('/v1/auth/token', { code, pkce_verifier: verifier, device_info: target })
   return account.TokenSet.parse(await token.json())
 }
 
@@ -81,8 +82,8 @@ export async function checkoutContract(app: App, method_id: Order['method_id']) 
   expect(commerce.Order.parse(await retry.json())).toEqual(order)
 }
 
-/** Needs at least two products. `signInOther` returns the access token of a second account on the same device. */
-export async function orderContract(app: App, signInOther: () => Promise<string>) {
+/** Needs at least two products. `signInOther` signs a second account into a separate device. */
+export async function orderContract(app: App, signInOther: (target: DeviceInfo) => Promise<string>) {
   const user = client(app, (await signIn(app)).access_token)
   const page = commerce.Plans.parse(await (await user.get('/membership/plans?limit=1')).json())
   const plan = page.items[0]
@@ -111,7 +112,8 @@ export async function orderContract(app: App, signInOther: () => Promise<string>
   expect(orders.items).toEqual([order])
   const detail = '/orders/' + order.order_id
   expect(commerce.Order.parse(await (await user.get(detail)).json())).toEqual(order)
-  const other = client(app, await signInOther())
+  const other = client(app, await signInOther(laptop), laptop)
+  expect((await user.get(detail)).status).toBe(200)
   await error(await other.get(detail), 404)
   expect(commerce.Orders.parse(await (await other.get('/orders')).json()).items).toEqual([])
   const independent = commerce.Order.parse(await (await other.post('/orders', 'key', body)).json())
@@ -181,7 +183,7 @@ export function cloudContract(name: string, setup: () => Provider) {
 
     it('quotes server prices, scopes idempotency, and isolates orders across accounts', async () => {
       const { app } = setup()
-      await cancelContract(await orderContract(app, async () => (await registerBySms(app)).access_token))
+      await cancelContract(await orderContract(app, async target => (await registerBySms(app, undefined, target)).access_token))
     })
 
     it('verifies entitlement signatures, membership, quotas and the local grace window', async () => {

@@ -1,10 +1,20 @@
 import { expect, it } from 'bun:test'
-import { cloudContract } from './cloud-contract.ts'
-import { authContract } from './auth-contract.ts'
+import { client, cloudContract, registerBySms } from './cloud-contract.ts'
+import { authContract, laptop, signIn } from './auth-contract.ts'
 import { createFakeCloud } from './fake.ts'
 
 authContract('Cloud fake', () => createFakeCloud().app)
 cloudContract('Cloud fake', createFakeCloud)
+
+it('switching accounts revokes only the previous session on the reused device', async () => {
+  const { app } = createFakeCloud()
+  const previous = client(app, (await signIn(app)).access_token)
+  const kept = client(app, (await signIn(app, laptop)).access_token, laptop)
+  const current = client(app, (await registerBySms(app)).access_token)
+  expect((await previous.get('/me')).status).toBe(401)
+  expect((await kept.get('/me')).status).toBe(200)
+  expect((await current.get('/me')).status).toBe(200)
+})
 
 it('limits SMS per phone across purposes until the original cooldown ends', async () => {
   const now = new Date()

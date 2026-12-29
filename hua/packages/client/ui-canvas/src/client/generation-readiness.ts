@@ -92,5 +92,7 @@ export function generationReadiness(
     model: data.model, prompt: data.prompt, params: data.params, models, schemaValidation,
   })
   const issue = readiness.selectedModel ? mediaIssue(node, data, readiness.selectedModel, nodes, edges) : undefined
-  return { ...readiness, mediaIssue: issue, canRun: readiness.canRun && !issue } as const
+  // 目录为空时仍在加载，不能断定模型已下架。
+  const modelUnavailable = !!data.model && !readiness.selectedModel && models.length > 0
+  return { ...readiness, modelUnavailable, mediaIssue: issue, canRun: readiness.canRun && !issue } as const
 }

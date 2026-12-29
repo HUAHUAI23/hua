@@ -41,6 +41,22 @@ async function setup(budget: number | null = 1, video = false) {
   return { ...env, id, projectId, agent, a, b, note, groupId, run, invoke }
 }
 
+it('checks all models before pricing any member of a group', async () => {
+  const { ctx, id, b, groupId, invoke, create } = await setup()
+  const remove = ctx.generation.models.register(volcengineSeedreamProSpec)
+  ctx.canvas.apply(id, [{ op: 'update_node', nodeId: b, patch: { nodeType: 'image_generation', model: volcengineSeedreamProSpec.key } }], person)
+  remove()
+  const source = vi.spyOn(ctx.connections, 'resolveSource')
+  const quote = vi.spyOn(ctx.generation, 'quote')
+  const approve = vi.spyOn(ctx.approval, 'request')
+  const result = await invoke({ groupId })
+  expect(result.error?.message).toContain('重新启用插件')
+  expect(source).not.toHaveBeenCalled()
+  expect(quote).not.toHaveBeenCalled()
+  expect(approve).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
+})
+
 it('rejects Seedance reference videos before approving the upstream generation', async () => {
   vi.stubEnv('HUA_MODEL_MODE', 'real')
   onTestFinished(() => { vi.unstubAllEnvs() })

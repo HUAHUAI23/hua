@@ -1,5 +1,6 @@
 /** Host account service definition and browser authorization flow for Hua. */
 
+import { setTimeout as delay } from 'node:timers/promises'
 import { randomBytes, createHash } from 'node:crypto'
 import { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
@@ -53,14 +54,20 @@ interface MeResponse { readonly user: { readonly id: string; readonly display_na
 const rotationPending = JSON.stringify({ version: 1, state: 'rotation-pending' })
 type StoredRecord = RefreshRecord & { readonly encoded: string }
 
-/** Only the Desktop Main process can read or write the encrypted refresh-token record. */
-export interface AccountPlatform {
+/** A private encrypted record, never exposed through the Remote service. */
+interface RefreshStore {
   readRefreshToken(): Promise<string | null>
   writeRefreshToken(token: string): Promise<void>
   deleteRefreshToken(): Promise<void>
+}
+
+/** Electron Main opens the external browser and receives the application callback. */
+export interface AccountPlatform extends RefreshStore {
   openExternal(url: string): Promise<void>
   waitForAuthorization(attemptId: string, expiresAt: number, signal: AbortSignal): Promise<string>
 }
+
+type Platform = AccountPlatform | { forDevice(origin: string, deviceId: string): RefreshStore }
 
 /** Cloud environment, Cloud API and AI Gateway location, and Host request timing. */
 export interface Config {
@@ -83,7 +90,7 @@ export const Config = Schema.object({
   refreshLeadMs: Schema.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(30_000),
 })
 export const name = 'hua-account'
-/** Account plugin requires the Desktop platform provider and persistent device identity. */
+/** Account plugin requires the profile's platform provider and persistent device identity. */
 export const inject = ['huaAccountPlatform', 'huaDb']
 
 /** Provides account state and login operations to the Client over Typert Remote. */
@@ -92,12 +99,13 @@ export function apply(ctx: Context, config: Config): void {
 }
 
 declare module '@deepseek-ai/cordis' {
-  interface Context { huaAccount: HuaAccountService; huaAccountPlatform: AccountPlatform }
+  interface Context { huaAccount: HuaAccountService; huaAccountPlatform: Platform }
 }
 
 /** Host account service with memory-only access tokens and encrypted refresh-token persistence. */
 export class HuaAccountService extends TypertRemoteService implements CloudAccess {
-  private readonly platform: AccountPlatform
+  private readonly platform: RefreshStore
+  private readonly desktop: AccountPlatform | null
   private readonly apiBaseUrl: string
   /** Host only. Validated AI Gateway address, the sole origin for Host-provided cloud connections. Empty without a cloud environment. */
   readonly gatewayBaseUrl: string
@@ -110,7 +118,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
   private snapshot: AccountSnapshot
   private readonly cloud = new CloudSession((operation, signal) => this.authorizedOperation(resolveCloudOperation(operation), signal))
   private accessToken: AccessToken | null = null
-  private attempt: { id: string; verifier: string; controller: AbortController; expiresAt: number; completion: Promise<string | undefined> } | null = null
+  private attempt: { id: string; controller: AbortController; expiresAt: number; completion: Promise<string | undefined> } | null = null
   private readonly listeners = new Set<(snapshot: AccountSnapshot) => void>()
   private closed = false
   private signingOut: Promise<AccountSnapshot> | null = null
@@ -118,18 +126,19 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
   private lifecycleAbort = new AbortController()
   private revision = 0
 
-  constructor(ctx: Context, config: Config, platform: AccountPlatform, deviceId: string) {
+  constructor(ctx: Context, config: Config, platform: Platform, deviceId: string) {
     const connected = config.cloudEnvironment !== 'none'
     const apiBaseUrl = connected ? validateApiBaseUrl(config.apiBaseUrl) : ''
     const gatewayBaseUrl = connected ? validateBaseUrl(config.gatewayBaseUrl, 'gatewayBaseUrl') : ''
     super(ctx, 'huaAccount', { namespace: 'huaAccount' })
-    this.platform = platform
     this.deviceId = deviceId
     this.apiBaseUrl = apiBaseUrl
     this.gatewayBaseUrl = gatewayBaseUrl
     this.connected = connected
     this.environment = connected ? new URL(apiBaseUrl).origin : ''
-    this.snapshot = { ...signedOut(), phase: connected ? 'loading' : 'not-connected' }
+    this.desktop = 'forDevice' in platform ? null : platform
+    this.platform = 'forDevice' in platform ? platform.forDevice(this.environment, deviceId) : platform
+    this.snapshot = { ...signedOut(), phase: connected ? 'loading' : 'not-connected', ...(!this.desktop && { web: true }) }
     this.requestTimeoutMs = config.requestTimeoutMs
     this.streamHeaderTimeoutMs = config.streamHeaderTimeoutMs
     this.refreshLeadMs = config.refreshLeadMs
@@ -181,7 +190,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
     const sent = this.accessToken
     const response = await this.sendOperation(resolved, sent, signal)
     if (response.status !== 401) return response
-    discardUnauthorized(response)
+    discardResponse(response)
     signal.throwIfAborted()
 
     // A 401 rejected authentication before admission, so safe replay reuses the original key after one rotation.
@@ -192,7 +201,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
     const replacement = this.accessToken
     const replay = await this.sendOperation(resolved, replacement, signal)
     if (replay.status !== 401) return replay
-    discardUnauthorized(replay)
+    discardResponse(replay)
     signal.throwIfAborted()
     if (this.accessToken === replacement && !this.restoring && !this.attempt) await this.beginSignOut('rejected')
     throw new AccountError('HUA_ACCOUNT_NOT_SIGNED_IN', 'The refreshed account session was rejected')
@@ -254,22 +263,28 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
     const id = randomBytes(16).toString('hex')
     const controller = new AbortController()
     const signal = AbortSignal.any([controller.signal, this.lifecycleAbort.signal])
-    const attempt = { id, verifier, controller, expiresAt: Date.now() + 600_000, completion: Promise.resolve<string | undefined>(undefined) }
+    const attempt = { id, controller, expiresAt: Date.now() + 600_000, completion: Promise.resolve<string | undefined>(undefined) }
     this.attempt = attempt
     try {
       const response = await this.requestJson('/v1/auth/device', {
-        method: 'POST', body: JSON.stringify({ pkce_challenge: challenge }),
+        method: 'POST', body: JSON.stringify({ pkce_challenge: challenge, ...(!this.desktop && { flow: 'poll' }) }),
       }, signal)
       if (signal.aborted || this.attempt !== attempt) return this.snapshot
       const authorization = parseDeviceAuthorization(response, this.apiBaseUrl)
       const verifyUrl = new URL(authorization.verify_url)
-      verifyUrl.searchParams.set('user_code', authorization.user_code)
+      if (this.desktop) verifyUrl.searchParams.set('user_code', authorization.user_code)
+      else if (verifyUrl.href !== new URL('/auth/device', this.apiBaseUrl).href || authorization.interval !== 5
+        || !/^[A-Za-z0-9_-]{43}$/u.test(authorization.device_code)) {
+        throw new AccountError('HUA_ACCOUNT_PROTOCOL_ERROR', 'Invalid polling authorization')
+      }
       attempt.expiresAt = Date.now() + authorization.expires_in * 1000
       this.publish({ phase: 'authorizing', user: null, accountId: null, tier: null,
         login: { id, userCode: authorization.user_code, verifyUrl: verifyUrl.toString(), expiresAt: attempt.expiresAt }, error: null })
-      const callback = this.platform.waitForAuthorization(id, attempt.expiresAt, signal)
-      attempt.completion = this.finishAuthorization(id, callback)
-      await this.platform.openExternal(verifyUrl.toString())
+      const tokens = this.desktop
+        ? this.exchangeCallback(this.desktop.waitForAuthorization(id, attempt.expiresAt, signal), verifier, signal)
+        : this.pollTokens(authorization.device_code, verifier, attempt.expiresAt, signal)
+      attempt.completion = this.finishAuthorization(id, tokens)
+      if (this.desktop) await this.desktop.openExternal(verifyUrl.toString())
       return this.snapshot
     } catch (error) {
       const cancelled = controller.signal.aborted
@@ -345,17 +360,16 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
       throw error
     }
     this.publish(signedOut())
-    if (token) await this.revoke(token)
-    if (exchanged && exchanged !== token) await this.revoke(exchanged)
+    const revoked = !token || await this.revoke(token)
+    const revokedLate = !exchanged || exchanged === token || await this.revoke(exchanged)
+    if ((!revoked || !revokedLate) && !this.desktop) this.publish({ ...signedOut(), error: 'revoke' })
     return this.snapshot
   }
 
-  private async revoke(refreshToken: string): Promise<void> {
-    await this.requestJson('/v1/auth/logout', {
+  private async revoke(refreshToken: string): Promise<boolean> {
+    return this.requestJson('/v1/auth/logout', {
       method: 'POST', body: JSON.stringify({ refresh_token: refreshToken }),
-    }, this.lifecycleAbort.signal, false).catch((_logoutFailed: unknown) => {
-      // The server expires a session that could not be revoked.
-    })
+    }, this.lifecycleAbort.signal, false).then(() => true, () => false)
   }
 
   /** Stream the current snapshot followed by account changes. */
@@ -379,12 +393,59 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
     if (snapshot.phase !== 'signed-in') this.accessToken = null
     if (snapshot.phase === 'offline') this.cloud.goOffline()
     else if (snapshot.phase !== 'signed-in') this.cloud.clear(reason)
-    this.snapshot = snapshot
+    this.snapshot = this.desktop ? snapshot : { ...snapshot, web: true }
     this.revision += 1
-    for (const listener of this.listeners) listener(snapshot)
+    for (const listener of this.listeners) listener(this.snapshot)
   }
 
-  private async finishAuthorization(id: string, callback: Promise<string>): Promise<string | undefined> {
+  private async exchangeCallback(callback: Promise<string>, verifier: string, signal: AbortSignal) {
+    const code = await callback.catch((error: unknown) => {
+      if (error instanceof Error && error.message === 'Account authorization expired') {
+        throw new AccountError('HUA_ACCOUNT_LOGIN_EXPIRED', 'The account authorization expired', { cause: error })
+      }
+      throw error
+    })
+    signal.throwIfAborted()
+    const startedAt = Date.now()
+    return parseTokenSet(await this.requestJson('/v1/auth/token', {
+      method: 'POST', body: JSON.stringify({ code, pkce_verifier: verifier, device_info: deviceInfo(this.deviceId) }),
+    }, signal), startedAt, this.refreshLeadMs)
+  }
+
+  private async pollTokens(deviceCode: string, verifier: string, expiresAt: number, signal: AbortSignal) {
+    const body = JSON.stringify({
+      device_code: deviceCode, pkce_verifier: verifier, device_info: { ...deviceInfo(this.deviceId), name: 'Hua Web' },
+    })
+    let interval = 5000
+    while (Date.now() < expiresAt) {
+      await delay(Math.min(expiresAt - Date.now(), interval), undefined, { signal })
+      const startedAt = Date.now()
+      if (startedAt >= expiresAt) break
+      let response: Response
+      try {
+        response = await this.send('/v1/auth/device/token', { method: 'POST', body }, signal)
+      } catch (error) {
+        signal.throwIfAborted()
+        if (!isNetworkError(error)) throw error
+        interval *= 2
+        continue
+      }
+      if (response.status === 200) return parseTokenSet(await this.readJson(response), startedAt, this.refreshLeadMs)
+      discardResponse(response)
+      if (response.status === 202) continue
+      if (response.status === 429) {
+        const retry = Number(response.headers.get('Retry-After'))
+        interval = Math.max(interval + 5000, Number.isSafeInteger(retry) ? retry * 1000 : 0)
+        continue
+      }
+      if (response.status === 403) return null
+      if (response.status === 410) break
+      throw new AccountError('HUA_ACCOUNT_UNAVAILABLE', 'Device authorization unavailable')
+    }
+    throw new AccountError('HUA_ACCOUNT_LOGIN_EXPIRED', 'The account authorization expired')
+  }
+
+  private async finishAuthorization(id: string, exchange: Promise<AccountTokens | null>): Promise<string | undefined> {
     const attempt = this.attempt
     if (attempt?.id !== id) return
     const cancelled = (): boolean => attempt.controller.signal.aborted || this.attempt !== attempt
@@ -402,17 +463,11 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
       if (cleanupFailed) throw keychainError(cleanupError)
     }
     try {
-      const code = await callback.catch((error: unknown) => {
-        if (error instanceof Error && error.message === 'Account authorization expired') {
-          throw new AccountError('HUA_ACCOUNT_LOGIN_EXPIRED', 'The account authorization expired', { cause: error })
-        }
-        throw error
-      })
-      if (cancelled()) return
-      const startedAt = Date.now()
-      const tokens = parseTokenSet(await this.requestJson('/v1/auth/token', {
-        method: 'POST', body: JSON.stringify({ code, pkce_verifier: attempt.verifier, device_info: deviceInfo(this.deviceId) }),
-      }, attempt.controller.signal), startedAt, this.refreshLeadMs)
+      const tokens = await exchange
+      if (!tokens) {
+        if (!cancelled()) this.publish({ ...signedOut(), error: 'denied' })
+        return
+      }
       if (cancelled()) {
         if (this.signingOut) return tokens.refresh_token
         await this.revoke(tokens.refresh_token)
@@ -657,9 +712,9 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
   }
 }
 
-function discardUnauthorized(response: Response): void {
+function discardResponse(response: Response): void {
   void response.body?.cancel().catch((_interrupted: unknown) => {
-    // An interrupted error body cannot change the 401 status.
+    // The response status is sufficient for this decision.
   })
 }
 
@@ -676,7 +731,7 @@ function validateBaseUrl(value: string, label: string): string {
 function validateApiBaseUrl(value: string): string {
   return validateBaseUrl(value, 'apiBaseUrl')
 }
-function parseDeviceAuthorization(value: unknown, apiBaseUrl: string): { device_code: string; user_code: string; verify_url: string; expires_in: number } {
+function parseDeviceAuthorization(value: unknown, apiBaseUrl: string): { device_code: string; user_code: string; verify_url: string; expires_in: number; interval?: number } {
   if (!isRecord(value) || typeof value.device_code !== 'string' || value.device_code.length < 32
     || typeof value.user_code !== 'string' || !/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/u.test(value.user_code)
     || typeof value.verify_url !== 'string' || typeof value.expires_in !== 'number'
@@ -689,7 +744,7 @@ function parseDeviceAuthorization(value: unknown, apiBaseUrl: string): { device_
     || (url.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) {
     throw new AccountError('HUA_ACCOUNT_PROTOCOL_ERROR', 'Untrusted account verification URL')
   }
-  return value as { device_code: string; user_code: string; verify_url: string; expires_in: number }
+  return value as { device_code: string; user_code: string; verify_url: string; expires_in: number; interval?: number }
 }
 function parseTokenSet(value: unknown, startedAt: number, refreshLeadMs: number): AccountTokens {
   if (!isRecord(value) || value.token_type !== 'Bearer' || typeof value.access_token !== 'string' || value.access_token.length < 32

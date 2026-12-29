@@ -16,7 +16,7 @@ import {
   CloudQuoteError, GenerationError, InputMediaError, quoteStillValid, taskQuote, type CostEstimate, type GenerationTaskDraft, type ValidatedGeneration,
 } from '@hua/generation'
 import { registerRecovery } from './recovery.ts'
-import { accessibleTask, registerDiscovery } from './tasks.ts'
+import { accessibleTask, registerDiscovery, taskGuidance } from './tasks.ts'
 import { registerConnectionTools } from './connections.ts'
 import { registerAccountTools } from './account.ts'
 import { registerModelTools } from './models.ts'
@@ -31,6 +31,14 @@ class NodeInputError extends ToolArgsError {
     this.name = 'NodeInputError'
   }
 }
+
+const MODEL_UNAVAILABLE = '节点所用模型不可用，提供该模型的插件可能已停用或卸载。请用 list_models 选择其他模型并更新节点，或请用户重新启用插件。'
+
+function requireModel(ctx: Context, model: GenerationTaskDraft['model']) {
+  if (!ctx.generation.models.has(model)) throw new NodeInputError('HUA_GEN_MODEL_NOT_FOUND', MODEL_UNAVAILABLE)
+}
+
+const CONNECTION_MISSING = '当前来源没有支持该模型的可用连接。请用户在设置中检查连接和密钥。'
 
 // 输入身份与价格上限分别核对，降价不改变草稿和解析后的参数。
 function inputDigest(draft: GenerationTaskDraft, validated: ValidatedGeneration, source: NodeTaskRequest['source']) {
@@ -72,6 +80,7 @@ async function quote(ctx: Context, args: { nodeId: string }, exec: ToolExecution
     if (!data) throw new NodeInputError('HUA_CANVAS_NODE_NOT_FOUND', '请用 canvas_read 确认生图节点仍然存在。')
     if (data.nodeType !== 'image_generation') throw new NodeInputError('HUA_GEN_UNSUPPORTED', '请选择生图节点。')
     if (!data.model || !data.prompt.trim()) throw new NodeInputError('HUA_GEN_INVALID_CONFIG', '请选择模型并填写提示词。')
+    requireModel(ctx, data.model)
     const input = resolveNodeTaskInput(ctx, snapshot, nodeId)
     if (typeof input === 'function') throw new FlowError('HUA_FLOW_TARGET_INVALID')
     const { draft, source } = input.request
@@ -86,13 +95,16 @@ async function quote(ctx: Context, args: { nodeId: string }, exec: ToolExecution
       throw new NodeInputError(error.code, '请用 canvas_read 确认画布和生图节点仍然存在。')
     }
     if (error instanceof GenerationError || error instanceof FlowError) {
-      throw new NodeInputError(error.code, '请选择生图节点，检查模型、提示词、参数和参考图后重新估价。')
+      if (error.code === 'HUA_GEN_CONNECTION_MISSING') throw new NodeInputError(error.code, CONNECTION_MISSING)
+      throw new NodeInputError(error.code, error.code === 'HUA_GEN_MODEL_NOT_FOUND' ? MODEL_UNAVAILABLE : '请选择生图节点，检查模型、提示词、参数和参考图后重新估价。')
     }
     throw new HarnessError('无法确认生图费用，请检查画布和模型配置。', 'HUA_GEN_ESTIMATE_UNAVAILABLE')
   }
 }
 
 function summary(task: GenTask): string {
+  const guidance = taskGuidance(task)
+  if (guidance) return guidance
   switch (task.status) {
     case 'unknown':
       return '无法确认厂商是否已受理，请用户在任务界面核实，切勿自动重试。'
@@ -108,6 +120,8 @@ function summary(task: GenTask): string {
 }
 
 function videoSummary(task: GenTask): string {
+  const guidance = taskGuidance(task)
+  if (guidance) return guidance
   switch (task.status) {
     case 'unknown': return '无法确认厂商是否已受理，请用户在任务界面核实，切勿自动重试。'
     case 'failed': return `生成失败（${task.errorCode ?? 'HUA_TASK_FAILED'}），请在任务界面检查失败原因。`
@@ -142,6 +156,7 @@ async function quoteVideo(ctx: Context, args: { nodeId: string }, exec: ToolExec
     if (!data) throw new NodeInputError('HUA_CANVAS_NODE_NOT_FOUND', '请用 canvas_read 确认视频生成节点仍然存在。')
     if (data.nodeType !== 'video_generation') throw new NodeInputError('HUA_GEN_UNSUPPORTED', '请选择视频生成节点。')
     if (!data.model || !data.prompt.trim()) throw new NodeInputError('HUA_GEN_INVALID_CONFIG', '请选择模型并填写提示词。')
+    requireModel(ctx, data.model)
     const plan = resolveNodeTaskInput(ctx, snapshot, nodeId)
     const input = typeof plan === 'function' ? await plan(exec.signal) : plan
     exec.signal.throwIfAborted()
@@ -157,7 +172,8 @@ async function quoteVideo(ctx: Context, args: { nodeId: string }, exec: ToolExec
     if (error instanceof CloudQuoteError || error instanceof InputMediaError) throw new NodeInputError(error.code, error.message)
     if (error instanceof CanvasError) throw new NodeInputError(error.code, '请用 canvas_read 确认画布和视频生成节点仍然存在。')
     if (error instanceof GenerationError || error instanceof FlowError) {
-      throw new NodeInputError(error.code, '请选择视频生成节点，检查模型、提示词、参数和参考媒体后重新估价。')
+      if (error.code === 'HUA_GEN_CONNECTION_MISSING') throw new NodeInputError(error.code, CONNECTION_MISSING)
+      throw new NodeInputError(error.code, error.code === 'HUA_GEN_MODEL_NOT_FOUND' ? MODEL_UNAVAILABLE : '请选择视频生成节点，检查模型、提示词、参数和参考媒体后重新估价。')
     }
     throw new HarnessError('无法确认视频生成费用，请检查画布和模型配置。', 'HUA_GEN_ESTIMATE_UNAVAILABLE')
   }
@@ -171,6 +187,7 @@ function taskSummary(task: GenTask) {
     estimate: { amount: task.estimate.amount, currency: task.estimate.currency },
     resultIds: task.resources.filter(resource => resource.role === 'output').toSorted((a, b) => a.ordinal - b.ordinal).map(resource => resource.mediaId),
     ...(task.errorCode ? { errorCode: task.errorCode } : {}),
+    ...(task.modelDisplay?.unavailable && { modelUnavailable: true }),
   }
 }
 
@@ -361,12 +378,13 @@ export function apply(ctx: Context): void {
         await ctx.genTasks.cancel(task.id)
       } catch (error) {
         const code = error instanceof GenTaskError ? error.code : 'HUA_TASK_STATE_CONFLICT'
-        throw new HarnessError('任务当前无法取消，请在任务界面核实状态和费用，勿重新提交。', code)
+        throw new HarnessError(taskGuidance(task) ?? '任务当前无法取消，请在任务界面核实状态和费用，勿重新提交。', code)
       }
       task = accessibleTask(ctx, id, exec)
       if (!task) throw new HarnessError('取消结果未确认，请核实状态和费用，勿重新提交。', 'HUA_TASK_NOT_FOUND')
     }
     const value = taskSummary(task)
+    const guidance = taskGuidance(task)
     const charge = ctx.get('huaUsage')?.generationCharges(exec.agent.session.id, [task.id])
     const cost = task.status === 'cancelled' && task.attempt === 0 && charge?.amount === undefined
       ? { amount: 0, currency: task.estimate.currency, unknownSpend: false }
@@ -375,7 +393,7 @@ export function apply(ctx: Context): void {
       ...value, kind: 'generation',
       progress: { completed: task.status === 'succeeded' ? 1 : 0, total: 1, stage: task.status },
       cost,
-      ...(task.status === 'cancelled' && task.errorDetail && { summary: '本地已停止跟踪，厂商可能仍会计费，请核实。' }),
+      ...(guidance && { summary: guidance }),
     }
   })
 }
@@ -407,7 +425,12 @@ function failedTask(ctx: Context, id: string, exec: ToolExecution) {
 
 async function retryQuote(ctx: Context, id: string, exec: ToolExecution) {
   const task = failedTask(ctx, id, exec)
+  requireModel(ctx, task.draft.model)
   const validated = ctx.generation.validate(task.draft)
+  // 重试绑定原来的计费来源，不能改用当前选中的来源。
+  if (!ctx.connections.selector.candidates({ kind: validated.kind, model: validated.model, source: task.source }).length) {
+    throw new NodeInputError('HUA_GEN_CONNECTION_MISSING', CONNECTION_MISSING)
+  }
   const digest = inputDigest(task.draft, validated, task.source)
   const quoted = await price(ctx, task.source, validated, exec)
   return { taskId: task.id, statusVersion: task.statusVersion, digest, ...quoted }

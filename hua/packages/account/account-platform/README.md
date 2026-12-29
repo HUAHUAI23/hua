@@ -1,5 +1,7 @@
 # @hua/account-platform
 
-Desktop Host provider for `ctx.huaAccountPlatform`. It sends a private correlated IPC protocol to Electron Main for encrypted refresh-token storage, opening a validated Cloud authorization URL, and waiting for one custom-protocol callback.
+桌面版和浏览器版为 `ctx.huaAccountPlatform` 选择不同的实现。
 
-The package does not expose generic encryption operations to the Client. Electron Main owns `safeStorage` and the encrypted record under `$HUA_HOME`. The provider is installed before `@hua/account` in the Desktop profile and must not be loaded in a browser profile.
+浏览器版配置 `runtime: web`，按云端来源和持久设备 ID 从 Host 凭据服务读写专用 grant。该记录不作为模型连接密钥提供。
+
+桌面版通过专用 IPC 通道委托 Electron 主进程打开已校验的授权网址、接收应用协议回跳并使用 `safeStorage` 加密读写 `$HUA_HOME` 下的刷新记录。两个版本均在 `@hua/account` 之前加载此插件，不向页面开放通用解密操作。

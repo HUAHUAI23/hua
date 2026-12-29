@@ -191,7 +191,7 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
       try {
         await ctx.huaCredentialStorage.enableFile()
       } catch {
-        return page(409, '未能确认文件主密钥设置。请检查下方的凭据保护方式和服务器权限')
+        return page(409, '未能确认文件主密钥设置。请检查下方的模型密钥保存方式和服务器权限')
       }
       return page(200, '已启用文件主密钥，请将它与密文分开备份')
     }
@@ -237,7 +237,7 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
         } catch {
           return page(409, '未完成重设。请检查下方的保护状态和服务器上的原文件与备份，确认权限后再试')
         }
-        return page(200, '旧凭据已留存。请重新设置凭据保护，在设置中重新填写密钥')
+        return page(200, '旧凭据已留存。请选择模型密钥的保存方式，在设置中重新填写密钥')
       }
       if (action !== 'login') record = await savePassword(home, password, record)
       failures = new Failures()
