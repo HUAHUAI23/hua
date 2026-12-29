@@ -62,6 +62,27 @@ export const MEDIA_MIGRATIONS: readonly ModuleMigration[] = [{
       CREATE INDEX media_library_time ON media_objects(created_at DESC, id DESC) WHERE status='ready' AND deleted_at IS NULL;
     `)
   },
+}, {
+  version: 5,
+  up(db) {
+    db.exec(`
+      CREATE TABLE media_image_edits (
+        id TEXT PRIMARY KEY NOT NULL,
+        output_media_id TEXT NOT NULL REFERENCES media_objects(id),
+        kind TEXT NOT NULL CHECK(kind IN ('crop','annotate','collage')),
+        params_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX media_image_edits_output ON media_image_edits(output_media_id, created_at DESC, id DESC);
+      CREATE TABLE media_image_edit_sources (
+        edit_id TEXT NOT NULL REFERENCES media_image_edits(id) ON DELETE CASCADE,
+        ordinal INTEGER NOT NULL CHECK(ordinal >= 0),
+        source_media_id TEXT NOT NULL REFERENCES media_objects(id),
+        PRIMARY KEY (edit_id, ordinal)
+      ) STRICT;
+      CREATE INDEX media_image_edit_sources_source ON media_image_edit_sources(source_media_id);
+    `)
+  },
 }]
 
 export { migrateMediaReference } from './records.ts'

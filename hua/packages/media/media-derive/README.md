@@ -14,4 +14,6 @@ Host 通过 @hua/ffmpeg 执行解码。调用方提供已核对的媒体目录�
 
 调用方将 `generate` 返回的 `sha256` 记为 `media_derivations.output_sha256`。读取时向 `cached(ffmpeg, outputSha256, signal)` 传入已发布的摘要。只有文件摘要和探测元数据均匹配才命中，否则由调用方重新生成。
 
+图片编辑派生（`crop` 及后续 `annotate`、`collage` 共用入口）由 `computeAspectCropRect`、`validateCropRect`、`executeImageEdit` 与 `runImageEdit` 提供。先按 EXIF `autoOrient` 旋转到可视方向，再在原图范围内提取整数像素区域，不放大。不透明 JPEG 以 95 质量、`4:4:4` 色度采样输出 JPEG，PNG、WebP、GIF 及含透明通道的图片统一输出无损 PNG，保留透明背景。桌面端同样经 `ImageRuntime` 隔离子进程执行，不向 Electron 主进程加载 `libvips`。
+
 这段规范化逻辑移植自 `reference/mina/apps/api/src/modules/media-compose/compose-engine.ts` 的 `normalizeArguments` 与对应测试，已按 hua 的 Host `@hua/ffmpeg` 服务、受控参数数组和本地派生缓存改写。

@@ -1,16 +1,31 @@
+import { randomUUID } from 'node:crypto'
+import { mkdir, rm } from 'node:fs/promises'
+import { join } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
 import { MediaObjectIdSchema } from '@hua/contracts'
+import type { SqliteSession } from '@hua/db'
 import { uuidv7, type MediaObjectId } from '@hua/ids'
 import { z } from 'zod'
 import type { Store } from './store.ts'
-import { VIDEO_REV } from '@hua/media-derive'
+import {
+  CropImageSpecSchema,
+  ImageEditKindSchema,
+  runImageEdit,
+  VIDEO_REV,
+  type CropAnchor,
+  type CropAspectPreset,
+  type CropRect,
+  type ImageEditKind,
+} from '@hua/media-derive'
+import { checkLocation } from './files.ts'
 import { paramsHash } from './thumbnail.ts'
 import { resolveRecipe, type DeriveRequest, type Recipe, type Output } from './recipes.ts'
-import { MediaError, THUMB_REV, type MediaMetadata, type MediaObject } from './types.ts'
+import { MediaError, THUMB_REV, type MediaMetadata, type MediaObject, type MediaOwnerRef } from './types.ts'
 
 export type { DeriveRequest } from './recipes.ts'
 
 const derivationId = z.uuidv7().brand<'DerivationId'>()
+const imageEditId = z.uuidv7().brand<'ImageEditId'>()
 const record = z.object({
   id: derivationId, mediaId: MediaObjectIdSchema, kind: z.enum(['thumb', 'poster', 'tail_frame', 'frames']),
   status: z.enum(['pending', 'running', 'ready', 'failed']),
@@ -22,16 +37,87 @@ const select = `SELECT id, media_id AS mediaId, kind, status, output_sha256 AS o
 const current = `((kind='thumb' AND params_hash=? AND generator_version=?)
   OR (kind IN ('poster','tail_frame','frames') AND generator_version=?))`
 const versions = [paramsHash, THUMB_REV, VIDEO_REV]
+const editRowSchema = z.object({
+  id: imageEditId,
+  outputMediaId: MediaObjectIdSchema,
+  kind: ImageEditKindSchema,
+  paramsJson: z.string(),
+  createdAt: z.int(),
+})
 
 export type DerivationId = RecordRow['id']
+/** Stable identifier of a persisted non-destructive image edit record. */
+export type ImageEditId = z.output<typeof imageEditId>
 export type DerivedEvent = Pick<RecordRow, 'mediaId' | 'id' | 'kind' | 'status' | 'errorCode'>
 export type MediaDerivative = Output & { id: DerivationId; mediaId: MediaObjectId }
+
+/** Persisted lineage entry linking a derived image back to its ordered source images and operation parameters. */
+export interface ImageEditLineage {
+  readonly id: ImageEditId
+  readonly outputMediaId: MediaObjectId
+  readonly sourceMediaIds: readonly MediaObjectId[]
+  readonly kind: ImageEditKind
+  readonly params: Readonly<Record<string, unknown>>
+  readonly createdAt: number
+}
+
+/** Input for recording a derived image edit (single-source crop/annotate or multi-source collage). */
+export interface ImageEditRecordInput {
+  readonly outputMediaId: MediaObjectId
+  readonly sourceMediaIds: readonly MediaObjectId[]
+  readonly kind: ImageEditKind
+  readonly params: Readonly<Record<string, unknown>>
+}
+
+/** Request payload for non-destructively deriving a new image from an existing image original. */
+export interface ImageEditRequest {
+  readonly kind: 'crop'
+  readonly sourceMediaId: MediaObjectId
+  readonly rect?: CropRect | undefined
+  readonly aspect?: CropAspectPreset | undefined
+  readonly anchor?: CropAnchor | undefined
+  readonly owner?: MediaOwnerRef | undefined
+}
+
+/** Committed output media object, lineage record, and resolved pixel rectangle from {@link MediaDerive.editImage}. */
+export interface ImageEditResult {
+  readonly media: MediaObject
+  readonly lineage: ImageEditLineage
+  readonly rect: CropRect
+}
+
 export interface MediaDerive {
   /** Read the measurements recorded during import without launching another process. */
   probe(id: MediaObjectId, signal?: AbortSignal): Promise<MediaMetadata>
   derive<R extends DeriveRequest>(id: MediaObjectId, request: R, signal?: AbortSignal):
     Promise<Extract<MediaDerivative, { kind: R['kind'] }>>
   get(id: DerivationId): RecordRow | undefined
+  /**
+   * Non-destructively edit an imported image and publish the derived media object with durable lineage.
+   * @param request - Source media ID, edit operation parameters, and optional initial media owner.
+   * @param signal - Optional cancellation signal.
+   * @returns Committed derived media object, lineage record, and resolved crop rectangle.
+   */
+  editImage(request: ImageEditRequest, signal?: AbortSignal): Promise<ImageEditResult>
+  /**
+   * Persist a lineage record linking a derived image to one or more ordered source images.
+   * @param input - Output media ID, ordered source media IDs, operation kind, and JSON parameters.
+   * @param session - Optional active SQLite transaction to join.
+   * @returns Committed lineage entry.
+   */
+  recordImageEdit(input: ImageEditRecordInput, session?: SqliteSession): ImageEditLineage
+  /**
+   * Look up the latest recorded derivation lineage for an edited image.
+   * @param outputMediaId - Derived media object ID.
+   * @returns Latest lineage entry or `undefined` when the image was not produced by an image edit.
+   */
+  imageLineage(outputMediaId: MediaObjectId): ImageEditLineage | undefined
+  /**
+   * List all recorded image derivations that consumed a given source image, ordered newest first.
+   * @param sourceMediaId - Source media object ID.
+   * @returns Ordered lineage records referencing `sourceMediaId`.
+   */
+  derivedFrom(sourceMediaId: MediaObjectId): readonly ImageEditLineage[]
 }
 
 interface BackgroundJob {
@@ -227,21 +313,165 @@ export class Derivatives implements MediaDerive {
     return this.schedule(object, resolveRecipe(this.store, object, { kind: 'thumb' }, poster.bytes), signal)
   }
 
-  private async schedule(object: MediaObject, recipe: Recipe, caller: AbortSignal) {
+  private async withSlot<T>(caller: AbortSignal | undefined, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
     if (this.active >= this.store.config.deriveConcurrency) {
       await new Promise<void>(resolve => this.queue.push(resolve))
     } else {
       this.active++
     }
     try {
-      if (caller.aborted || this.stop.signal.aborted) throw failed()
-      const signal = AbortSignal.any([caller, this.stop.signal, AbortSignal.timeout(this.store.config.deriveTimeoutMs)])
-      return await this.produce(object, recipe, signal)
+      if (caller?.aborted || this.stop.signal.aborted) throw failed()
+      const signals = [this.stop.signal, AbortSignal.timeout(this.store.config.deriveTimeoutMs)]
+      if (caller) signals.unshift(caller)
+      return await work(AbortSignal.any(signals))
     } finally {
       const next = this.queue.shift()
       if (next) next()
       else this.active--
     }
+  }
+
+  private async schedule(object: MediaObject, recipe: Recipe, caller: AbortSignal) {
+    return this.withSlot(caller, signal => this.produce(object, recipe, signal))
+  }
+
+  recordImageEdit(input: ImageEditRecordInput, session?: SqliteSession): ImageEditLineage {
+    const outputMediaId = MediaObjectIdSchema.parse(input.outputMediaId)
+    const sourceMediaIds = z.array(MediaObjectIdSchema).min(1).parse(input.sourceMediaIds)
+    const kind = ImageEditKindSchema.parse(input.kind)
+    const params = z.record(z.string(), z.unknown()).parse(input.params)
+    const id = imageEditId.parse(uuidv7())
+    const createdAt = Date.now()
+    const paramsJson = JSON.stringify(params)
+    const write = (tx: SqliteSession) => {
+      tx.run(
+        'INSERT INTO media_image_edits(id, output_media_id, kind, params_json, created_at) VALUES(?, ?, ?, ?, ?)',
+        [id, outputMediaId, kind, paramsJson, createdAt],
+      )
+      sourceMediaIds.forEach((sourceId, ordinal) => {
+        tx.run(
+          'INSERT INTO media_image_edit_sources(edit_id, ordinal, source_media_id) VALUES(?, ?, ?)',
+          [id, ordinal, sourceId],
+        )
+      })
+    }
+    if (session) write(session)
+    else this.store.database.transaction(write)
+    return { id, outputMediaId, sourceMediaIds, kind, params, createdAt }
+  }
+
+  private hydrateLineage(tx: SqliteSession, raw: unknown): ImageEditLineage {
+    const parsed = editRowSchema.parse(raw)
+    const sources = tx.all(
+      'SELECT source_media_id AS sourceMediaId FROM media_image_edit_sources WHERE edit_id=? ORDER BY ordinal ASC',
+      [parsed.id],
+    ).map(item => MediaObjectIdSchema.parse(item.sourceMediaId))
+    const params = z.record(z.string(), z.unknown()).parse(JSON.parse(parsed.paramsJson))
+    return {
+      id: parsed.id,
+      outputMediaId: parsed.outputMediaId,
+      sourceMediaIds: sources,
+      kind: parsed.kind,
+      params,
+      createdAt: parsed.createdAt,
+    }
+  }
+
+  imageLineage(outputMediaId: MediaObjectId): ImageEditLineage | undefined {
+    const targetId = MediaObjectIdSchema.parse(outputMediaId)
+    return this.store.database.read(tx => {
+      const row = tx.get(
+        `SELECT id, output_media_id AS outputMediaId, kind, params_json AS paramsJson, created_at AS createdAt
+         FROM media_image_edits WHERE output_media_id=? ORDER BY created_at DESC, id DESC LIMIT 1`,
+        [targetId],
+      )
+      return row ? this.hydrateLineage(tx, row) : undefined
+    })
+  }
+
+  derivedFrom(sourceMediaId: MediaObjectId): readonly ImageEditLineage[] {
+    const sourceId = MediaObjectIdSchema.parse(sourceMediaId)
+    return this.store.database.read(tx => {
+      const rows = tx.all(
+        `SELECT DISTINCT e.id, e.output_media_id AS outputMediaId, e.kind, e.params_json AS paramsJson, e.created_at AS createdAt
+         FROM media_image_edits e
+         JOIN media_image_edit_sources s ON s.edit_id = e.id
+         WHERE s.source_media_id = ?
+         ORDER BY e.created_at DESC, e.id DESC`,
+        [sourceId],
+      )
+      return rows.map(row => this.hydrateLineage(tx, row))
+    })
+  }
+
+  async editImage(request: ImageEditRequest, signal?: AbortSignal): Promise<ImageEditResult> {
+    const stopped = () => signal?.aborted || this.stop.signal.aborted
+    if (stopped()) throw failed()
+    const sourceMediaId = MediaObjectIdSchema.parse(request.sourceMediaId)
+    const check = this.store.checks?.check(sourceMediaId)
+    if (check) {
+      await check
+      if (stopped()) throw failed()
+    }
+    const source = this.store.get(sourceMediaId)
+    if (!source) throw new MediaError('HUA_MEDIA_NOT_FOUND')
+    if (!source.mime.startsWith('image/')) throw new MediaError('HUA_MEDIA_UNSUPPORTED_TYPE')
+
+    const parsedSpec = CropImageSpecSchema.safeParse({
+      kind: request.kind,
+      ...(request.rect !== undefined ? { rect: request.rect } : {}),
+      ...(request.aspect !== undefined ? { aspect: request.aspect } : {}),
+      ...(request.anchor !== undefined ? { anchor: request.anchor } : {}),
+    })
+    if (!parsedSpec.success) throw failed()
+
+    return this.withSlot(signal, async slotSignal => {
+      const stagingDir = join(this.store.home, 'tmp', 'media-imports')
+      await mkdir(stagingDir, { recursive: true })
+      checkLocation(this.store.home, stagingDir)
+      const tempPath = join(stagingDir, randomUUID())
+      const timeoutSeconds = Math.max(1, Math.ceil(this.store.config.deriveTimeoutMs / 1000))
+      try {
+        const edited = await runImageEdit(this.store.imageRuntime, {
+          kind: 'crop',
+          inputPath: this.store.pathFor(source.id),
+          outputPath: tempPath,
+          ...(parsedSpec.data.rect !== undefined ? { rect: parsedSpec.data.rect } : {}),
+          ...(parsedSpec.data.aspect !== undefined ? { aspect: parsedSpec.data.aspect } : {}),
+          ...(parsedSpec.data.anchor !== undefined ? { anchor: parsedSpec.data.anchor } : {}),
+          timeoutSeconds,
+        }, slotSignal).catch((error: unknown) => {
+          if (error instanceof MediaError) throw error
+          throw failed()
+        })
+
+        let lineage: ImageEditLineage | undefined
+        const media = await this.store.importFile(tempPath, {
+          purpose: 'derived',
+          move: true,
+          ...(request.owner !== undefined ? { owner: request.owner } : {}),
+          signal: slotSignal,
+          onCommit: (object, tx) => {
+            lineage = this.recordImageEdit({
+              outputMediaId: object.id,
+              sourceMediaIds: [source.id],
+              kind: 'crop',
+              params: {
+                rect: edited.rect,
+                ...(parsedSpec.data.aspect !== undefined ? { aspect: parsedSpec.data.aspect } : {}),
+                ...(parsedSpec.data.anchor !== undefined ? { anchor: parsedSpec.data.anchor } : {}),
+                sourceWidth: edited.sourceWidth,
+                sourceHeight: edited.sourceHeight,
+              },
+            }, tx)
+          },
+        })
+        if (!lineage) throw failed()
+        return { media, lineage, rect: edited.rect }
+      } finally {
+        await rm(tempPath, { force: true })
+      }
+    })
   }
 
   private markFailed(id: DerivationId, mediaId: MediaObjectId, kind: Recipe['kind'], reason: MediaError) {

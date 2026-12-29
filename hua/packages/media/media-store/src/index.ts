@@ -17,7 +17,18 @@ import type { Config, MediaObject, MediaStoreHost } from './types.ts'
 
 export * from './types.ts'
 export type { LibraryMedia, MediaFilter, MediaPage, MediaTasks } from './library.ts'
-export type { DeriveRequest, DerivedEvent, DerivationId, MediaDerive, MediaDerivative } from './derive.ts'
+export type {
+  DeriveRequest,
+  DerivedEvent,
+  DerivationId,
+  ImageEditId,
+  ImageEditLineage,
+  ImageEditRecordInput,
+  ImageEditRequest,
+  ImageEditResult,
+  MediaDerive,
+  MediaDerivative,
+} from './derive.ts'
 export { MEDIA_MIGRATIONS }
 export const name = 'hua-media-store'
 export const inject = process.versions.electron ? ['huaDb', 'subprocess'] : ['huaDb']
