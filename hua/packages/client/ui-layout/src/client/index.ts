@@ -171,6 +171,10 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
 
 function registerCanvas(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'hua-ui-layout: locales')
+  ctx.on('conversation/hero-copy', () => {
+    const t = ctx.locale.bind(NS)
+    return { headline: t('homeHeadline'), placeholder: t('homePlaceholder') }
+  })
   ctx.provide('permissionMenuGroup', sessionId => {
     const t = ctx.locale.bind(NS)
     const ask = 'hua-generate-ask'

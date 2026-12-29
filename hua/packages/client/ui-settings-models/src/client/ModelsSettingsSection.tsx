@@ -81,6 +81,7 @@ export function ModelsSettingsSection({ page, actions, priceFocus, tests, t, bil
   const [phase, setPhase] = useState<LoadPhase>('loading')
   const [models, setModels] = useState<readonly ModelInfo[]>([])
   const [connections, setConnections] = useState<readonly ConnectionSettingsView[]>([])
+  const [vendorRevision, setVendorRevision] = useState(0)
   const [vendors, setVendors] = useState<readonly ConnectionVendorView[]>([])
   const [sources, setSources] = useState<CapabilitySourceMap>(DEFAULT_CAPABILITY_SOURCES)
   const [savingSourceKind, setSavingSourceKind] = useState<ConnectionKind | null>(null)
@@ -100,6 +101,7 @@ export function ModelsSettingsSection({ page, actions, priceFocus, tests, t, bil
 
   const loadData = useCallback(async (refresh = false) => {
     const seq = ++requestSeq.current
+    const revision = billing?.get().vendorRevision ?? 0
     if (!refresh) setPhase('loading')
     try {
       const [nextModels, nextConnections, nextVendors, sourceEntries] = await Promise.all([
@@ -116,13 +118,14 @@ export function ModelsSettingsSection({ page, actions, priceFocus, tests, t, bil
       setModels(nextModels)
       setConnections(nextConnections.filter(item => kinds.includes(item.kind)))
       setVendors(nextVendors)
+      setVendorRevision(revision)
       setSources(nextSources)
       setPhase('ready')
     } catch (error) {
       if (seq !== requestSeq.current) return
       setPhase({ error: credentialErrorKey(error) ?? 'loadError' })
     }
-  }, [actions, assistant, kinds])
+  }, [actions, assistant, billing, kinds])
 
   useEffect(() => {
     let revision = billing?.get().vendorRevision
@@ -211,12 +214,16 @@ export function ModelsSettingsSection({ page, actions, priceFocus, tests, t, bil
     }
   }, [actions])
 
-  const handleTestConnection = useCallback((id: string): Promise<ConnectionTestState> => tests.run(id, () => (
-    actions.testConnection(id).then(
-      toConnectionTestState,
+  const handleTestConnection = useCallback((id: string): Promise<ConnectionTestState> => tests.run(id, () => {
+    const revision = billing?.get().vendorRevision ?? 0
+    return actions.testConnection(id).then(
+      result => {
+        const state = toConnectionTestState(result)
+        return result.outcome === 'unsupported' ? { ...state, vendorRevision: revision } : state
+      },
       (): ConnectionTestState => ({ status: 'error', messageKey: 'errorTestGeneric' }),
     )
-  )), [actions, tests])
+  }), [actions, billing, tests])
 
   const selectSource = useCallback((kind: ConnectionKind, source: CapabilitySource): void => {
     void handleSelectSource(kind, source)
@@ -272,6 +279,7 @@ export function ModelsSettingsSection({ page, actions, priceFocus, tests, t, bil
                   shares={shares}
                   t={t}
                   tests={testStates}
+                  vendorRevision={vendorRevision}
                   vendors={vendors}
                 />
               </>

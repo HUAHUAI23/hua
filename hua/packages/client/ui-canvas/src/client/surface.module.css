@@ -2010,7 +2010,9 @@ button.nodeRefChip { cursor: pointer; }
 .composeToolbar:has(> .promptConflict) { flex-wrap: wrap; }
 .composeToolbar > .promptConflict { order: -1; flex: 0 0 100%; min-width: 0; flex-wrap: wrap; }
 .composeToolbar > .promptConflict button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.composeToolbar .inspectorActions { flex: none; }
+.composeToolbar .inspectorActions { flex: 0 1 auto; min-width: 0; row-gap: 8px; justify-content: flex-end; }
+.inspectorActions > small,
+.inspectorActions > .estimate { margin-inline-end: 8px; overflow-wrap: anywhere; }
 @container (max-width: 540px) {
   .composeToolbar { flex-wrap: wrap; }
 }
