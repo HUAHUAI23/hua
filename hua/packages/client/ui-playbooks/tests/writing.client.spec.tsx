@@ -1350,9 +1350,10 @@ describe('交给助手制作', () => {
     await waitFor(() => { expect(append).toHaveBeenCalledTimes(1) })
     expect(handoff.mock.calls).toEqual([[work.id, 1], [work.id, 2]])
     const text = append.mock.calls[0]![0]
-    for (const episode of [1, 2]) expect(text).toContain(playbooks.handoff(work.id, episode).documentId)
+    expect(text).toContain('第 1 集（第 1 版）')
+    expect(text).toContain('第 2 集（第 1 版）')
     expect(text).not.toContain('第 3 集')
-    expect(text).not.toContain(playbooks.read(work.id, at.outline).checkpoints[0]!.documentId)
+    expect(text).not.toMatch(/split_text_to_canvases|documentId|作品编号|[\da-f]{8}-[\da-f]{4}/iu)
   })
 
   it('把已采用的成稿写入会话输入框，不自动发送', async () => {
@@ -1371,7 +1372,8 @@ describe('交给助手制作', () => {
     fireEvent.click(primary())
     fireEvent.click(await screen.findByText(zh.handoffPrepare))
     await waitFor(() => { expect(append).toHaveBeenCalledTimes(1) })
-    expect(append).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`雾港密信[^]*split_text_to_canvases[^]*第 1 集.*v1[^]*${work.id}`)))
+    expect(append).toHaveBeenCalledWith(expect.stringMatching(/请制作《雾港密信》[^]*第 1 集（第 1 版）/u))
+    expect(append.mock.calls[0]![0]).not.toMatch(/split_text_to_canvases|documentId|作品编号|[\da-f]{8}-[\da-f]{4}/iu)
     element.remove()
   })
 

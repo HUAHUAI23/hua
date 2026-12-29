@@ -497,7 +497,9 @@ test('从空白新建不分集的文案方法，写出初稿并改写定稿', as
     const handoff = page.getByTestId('handoff-dialog')
     await expect(handoff.getByRole('checkbox')).toHaveCount(0)
     await handoff.getByRole('button', { name: /Add to conversation|填入对话/ }).click()
-    await expect(page.getByTestId('playbooks-conversation-pane').getByRole('textbox')).toContainText('split_text_to_canvases')
+    const prefilled = page.getByTestId('playbooks-conversation-pane').getByRole('textbox')
+    await expect(prefilled).toContainText(/Produce “雨天的春茶”|请制作《雨天的春茶》/)
+    await expect(prefilled).not.toContainText(/split_text_to_canvases|documentId|Work ID|作品编号/)
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
       const text = blocks.map(block => block.text ?? '').join('\n')
@@ -919,7 +921,7 @@ test('逐集写作改稿并采用，重启后交给助手制作分镜，在画�
   const revision = '改成灯灭后再接信'
   const revised = '第一场 雾港 夜\n灯塔熄灭，林岚接过密信。'
   const cut = '按分镜顺序剪成一条，放回画布供我下载'
-  const handoff = /(?:Work ID: |作品编号：)([\da-f-]{36})/
+  const handoff = /(?:Produce “雨夜灯塔”|请制作《雨夜灯塔》)/u
   const shots = [
     '#shot 1 [sh_dock] - 灯塔熄灭', 'duration: 5s', '---', '雾港栈桥，灯塔熄灭。',
     '#shot 2 [sh_note] - 接过密信', 'duration: 5s', '---', '黑暗中林岚接过密信。',
@@ -934,8 +936,10 @@ test('逐集写作改稿并采用，重启后交给助手制作分镜，在画�
     const failure = calls.find(call => call.failed)
     if (failure) return failure.text
     if (request.includes(cut)) return cutShots()[calls.length] ?? '成片已放回画布。'
-    const scriptId = handoff.exec(request)?.[1]
-    if (scriptId) {
+    const context = writingContext(blocks.slice(start))
+    if (handoff.test(request)) {
+      const scriptId = typeof context?.scriptId === 'string' ? context.scriptId : undefined
+      if (!scriptId) return '缺少作品上下文。'
       if (!calls.length) return { name: 'playbook_read', input: { view: 'script', id: scriptId, position: { stageId: stage, stepId: step, episode: 1 } } }
       if (calls.length === 1) {
         const { document } = JSON.parse(calls[0].text) as { document: { documentId: string, version: number } }
@@ -944,10 +948,13 @@ test('逐集写作改稿并采用，重启后交给助手制作分镜，在画�
       if (!calls[1].text.includes('灯塔熄灭')) return '未读到采用稿。'
       if (calls.length === 2) return { name: 'doc_create', input: { kind: 'storyboard', title: '雾港分镜', content: shots } }
       if (calls.length === 3) {
-        const documentId = /documentId ([\da-f-]{36})/.exec(request)?.[1]
-        if (!documentId || !request.includes('split_text_to_canvases')) return '缺少定稿文档。'
+        const drafts = Array.isArray(context?.finalDrafts)
+          ? context.finalDrafts as { episode: number | null; documentId: string; version: number }[]
+          : []
+        const firstDraft = drafts.find(item => item.episode === 1)
+        if (!firstDraft?.documentId) return '缺少定稿文档。'
         return { name: 'split_text_to_canvases', input: {
-          source: { kind: 'work', id: scriptId, documentId, version: Number(/v(\d+)[，,]\s*documentId/.exec(request)?.[1]) }, parts: [{ title: '第 1 集', start: 1 }],
+          source: { kind: 'work', id: scriptId, documentId: firstDraft.documentId, version: firstDraft.version }, parts: [{ title: '第 1 集', start: 1 }],
         } }
       }
       if (calls.length === 4) {
@@ -961,7 +968,6 @@ test('逐集写作改稿并采用，重启后交给助手制作分镜，在画�
       return '已放入目标画布。'
     }
     if (calls.length) return '已修改。'
-    const context = writingContext(blocks.slice(start))
     return context ? revisionReply(context, revision) : '没有收到当前步骤'
   })
   await withApp(async app => {
@@ -985,6 +991,7 @@ test('逐集写作改稿并采用，重启后交给助手制作分镜，在画�
     await page.getByRole('button', { name: '填入对话' }).click()
     const input = page.getByTestId('playbooks-conversation-pane').getByRole('textbox')
     await expect(input).toContainText(handoff)
+    await expect(input).not.toContainText(/split_text_to_canvases|documentId|作品编号|Work ID/u)
     await shot('handoff-narrow')
     await input.press('Enter')
     await expect(page.getByText('已放入目标画布。', { exact: true })).toBeVisible()
