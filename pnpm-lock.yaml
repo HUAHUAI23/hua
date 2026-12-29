@@ -1784,6 +1784,9 @@ importers:
       '@deepseek-ai/dsh-typert-protocol':
         specifier: workspace:^
         version: link:../../../../packages/typert/protocol
+      '@hua/credentials-keychain':
+        specifier: workspace:^
+        version: link:../../foundation/credentials-keychain
 
   hua/packages/account/entitlement:
     dependencies:

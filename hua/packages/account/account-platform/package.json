@@ -25,6 +25,7 @@
   },
   "devDependencies": {
     "@deepseek-ai/dsh-typert-protocol": "workspace:^",
-    "@hua/account": "workspace:~"
+    "@hua/account": "workspace:~",
+    "@hua/credentials-keychain": "workspace:^"
   }
 }

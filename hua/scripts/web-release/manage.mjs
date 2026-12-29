@@ -24,7 +24,7 @@ const ffmpeg = join(root, 'ffmpeg')
 const tools = JSON.parse(readFileSync(join(ffmpeg, 'manifest.json'), 'utf8'))
 Object.assign(process.env, {
   HUA_HOME: data, DSH_HOME: join(data, 'dsh'), DSH_CLIENT_TITLE: 'Hua',
-  HUA_MODEL_MODE: 'real', HUA_CLOUD_ENVIRONMENT: 'none',
+  HUA_MODEL_MODE: 'real',
   HUA_FFMPEG_ROOT: ffmpeg, HUA_FFMPEG_VERSION: tools.version,
   HUA_FFMPEG_SHA256: tools.ffmpegSha256, HUA_FFPROBE_SHA256: tools.ffprobeSha256,
   PATH: [join(root, 'bin'), join(ffmpeg, 'bin'), process.env.PATH].join(':'),
@@ -82,7 +82,7 @@ async function cli(argv) {
 async function preflight() {
   for (const tool of ['ffmpeg', 'ffprobe']) execFileSync(join(ffmpeg, 'bin', tool), ['-version'], { timeout: 15_000 })
   const scratch = mkdtempSync(join(base, '.check-'))
-  const env = { ...process.env, HOME: scratch, HUA_HOME: join(scratch, 'data'), DSH_HOME: join(scratch, 'data/dsh') }
+  const env = { ...process.env, HUA_CLOUD_ENVIRONMENT: 'none', HUA_ACCOUNT_API_BASE_URL: '', HOME: scratch, HUA_HOME: join(scratch, 'data'), DSH_HOME: join(scratch, 'data/dsh') }
   const host = spawn(process.execPath, [entry, ...profile, '--no-open', '--port', '0'], {
     cwd: scratch, env, stdio: ['ignore', 'pipe', 'inherit'],
   })

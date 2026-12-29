@@ -15,6 +15,7 @@ import {
   CloudSession,
   cloudPaths,
   failedBeforeDelivery,
+  readCloudHttpError,
   resolveCloudOperation,
   resolvePublicCloudOperation,
   type AccountBinding,
@@ -67,7 +68,11 @@ export interface AccountPlatform extends RefreshStore {
   waitForAuthorization(attemptId: string, expiresAt: number, signal: AbortSignal): Promise<string>
 }
 
-type Platform = AccountPlatform | { forDevice(origin: string, deviceId: string): RefreshStore }
+interface WebRefreshStore extends RefreshStore {
+  canWrite(): Promise<boolean>
+}
+
+type Platform = AccountPlatform | { forDevice(origin: string, deviceId: string): WebRefreshStore }
 
 /** Cloud environment, Cloud API and AI Gateway location, and Host request timing. */
 export interface Config {
@@ -104,7 +109,7 @@ declare module '@deepseek-ai/cordis' {
 
 /** Host account service with memory-only access tokens and encrypted refresh-token persistence. */
 export class HuaAccountService extends TypertRemoteService implements CloudAccess {
-  private readonly platform: RefreshStore
+  private readonly platform: AccountPlatform | WebRefreshStore
   private readonly desktop: AccountPlatform | null
   private readonly apiBaseUrl: string
   /** Host only. Validated AI Gateway address, the sole origin for Host-provided cloud connections. Empty without a cloud environment. */
@@ -266,6 +271,15 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
     const attempt = { id, controller, expiresAt: Date.now() + 600_000, completion: Promise.resolve<string | undefined>(undefined) }
     this.attempt = attempt
     try {
+      if ('canWrite' in this.platform) {
+        const writable = await this.platform.canWrite().catch((error: unknown) => { throw keychainError(error) })
+        if (signal.aborted || this.attempt !== attempt) return this.snapshot
+        if (!writable) {
+          this.attempt = null
+          this.publish({ ...signedOut(), error: 'keychain' })
+          return this.snapshot
+        }
+      }
       const response = await this.requestJson('/v1/auth/device', {
         method: 'POST', body: JSON.stringify({ pkce_challenge: challenge, ...(!this.desktop && { flow: 'poll' }) }),
       }, signal)
@@ -423,7 +437,9 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
       if (startedAt >= expiresAt) break
       let response: Response
       try {
-        response = await this.send('/v1/auth/device/token', { method: 'POST', body }, signal)
+        signal.throwIfAborted()
+        // Cancelling a dispatched exchange must still let finishAuthorization revoke a late grant.
+        response = await this.send('/v1/auth/device/token', { method: 'POST', body }, this.lifecycleAbort.signal)
       } catch (error) {
         signal.throwIfAborted()
         if (!isNetworkError(error)) throw error
@@ -431,6 +447,12 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
         continue
       }
       if (response.status === 200) return parseTokenSet(await this.readJson(response), startedAt, this.refreshLeadMs)
+      if (response.status >= 500 && response.status < 600) {
+        const failure = await readCloudHttpError(response)
+        if (!failure.retryable) throw new AccountError('HUA_ACCOUNT_UNAVAILABLE', 'Device authorization unavailable')
+        interval = Math.max(interval * 2, failure.retryAfterMs ?? 0)
+        continue
+      }
       discardResponse(response)
       if (response.status === 202) continue
       if (response.status === 429) {

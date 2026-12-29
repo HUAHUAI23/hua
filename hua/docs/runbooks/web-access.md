@@ -36,13 +36,28 @@ sh install-hua-web.sh
 
 默认数据目录为 `~/.hua-web`，其中 `web-auth/password` 保存带盐密码摘要，`dsh/` 保存会话和插件。安装版固定使用上述目录。源码运行自定义 `HUA_HOME` 或 `DSH_HOME` 时，启动和重置应使用同一组路径。请勿与桌面版、预览环境或另一运行实例共用这些目录。
 
+## 启用云端账号
+
+在启动浏览器版的服务器进程环境中设置以下变量，更改后重启服务。浏览器版默认使用生产环境。若设置了 `HUA_CLOUD_ENVIRONMENT=none`，请先移除这项设置。未设置 `HUA_ACCOUNT_API_BASE_URL` 或值为空时，账号页不提供云端登录。
+
+| 变量 | 用途 |
+| --- | --- |
+| `HUA_ACCOUNT_API_BASE_URL` | 账号 API 的 HTTPS 地址，例如 `https://account.example.org`。 |
+| `HUA_AI_GATEWAY_BASE_URL` | 云端模型网关的 HTTPS 地址。未设置或留空时使用 `HUA_ACCOUNT_API_BASE_URL`。 |
+| `HUA_ENTITLEMENT_PUBLIC_KEYS` | 云端提供的会员权益验签公钥，按账号 API 来源配置。 |
+| `HUA_CATALOG_PUBLIC_KEYS` | 云端提供的模型与价格目录验签公钥，按账号 API 来源配置。 |
+
+两个公钥变量分别使用 JSON 对象，格式为 `{"https://account.example.org":[{"kid":"密钥编号","x":"公钥值"}]}`。请向部署方索取各自的公钥，不要填入私钥。
+
+首次申请短码前，在本站 `/auth` 页面确认「模型密钥的保存方式」。云端登录凭据也用这种方式保存在服务器上。浏览器版的本地登录密码与云端账号相互独立。
+
 ## 模型密钥与备份
 
 登录后打开同一站点的 `/auth` 查看“模型密钥的保存方式”。首次保存时，macOS 使用系统钥匙串，Linux 优先使用 Secret Service。容器或系统服务未设置 `DBUS_SESSION_BUS_ADDRESS` 且 `$XDG_RUNTIME_DIR/bus` 和 `/run/user/<uid>/bus` 均不存在时，没有用户总线，可以直接确认文件方式，服务器无需安装 `busctl`。
 
 有用户总线时，Linux 需要用 `/usr/bin/busctl` 查询服务。有 Secret Service 时还需要 `/usr/bin/secret-tool`（Debian 和 Ubuntu 的 `libsecret-tools`）。请在运行服务的系统用户会话中解锁并授权。查询失败、超时、缺少所需工具或访问被拒时，请恢复服务或工具后重试。已选钥匙串的实例即使失去总线也不会改用文件。
 
-只有首次确认没有运行中或可激活的 Secret Service 时，页面才提供“同意使用文件主密钥”。可以先安装钥匙串服务再刷新。若选择文件，Hua 在服务器上单独创建 `~/.config/hua-web/master.key`，目录权限 0700、文件权限 0600，均须归运行用户所有。不要链接、共享或覆盖这个文件。**这只能保护单独泄露的密文，无法抵御同一系统用户、管理员或密文与主密钥同时泄露。** 以后安装钥匙串也不会自动换源。
+只有首次确认没有运行中或可激活的 Secret Service 时，页面才提供“同意使用文件主密钥”。可以先安装钥匙串服务再刷新。若选择文件，hua 在服务器上单独创建 `~/.config/hua-web/master.key`，目录权限 0700、文件权限 0600，均须归运行用户所有。不要链接、共享或覆盖这个文件。**这只能保护单独泄露的密文，无法抵御同一系统用户、管理员或密文与主密钥同时泄露。** 以后安装钥匙串也不会自动换源。
 
 桌面版和浏览器版使用不同的密文格式。若看到“这个数据目录的密钥由桌面版保存”或“这个数据目录的密钥由浏览器版保存”，请停服，给当前版本指定单独的 `HUA_HOME` 后再启动。不要移除原文件来共用目录。
 
@@ -76,7 +91,7 @@ sh install-hua-web.sh
 
 ## 同机反向代理与 HTTPS
 
-建议使用独立域名的根路径。以下示例使用 `hua.example.org`，请换成自己的域名。将域名指向服务器，按 [Caddy 自动 HTTPS 要求](https://caddyserver.com/docs/automatic-https)配置证书与端口。仅允许代理接收外部流量，保持 Hua 监听本机。
+建议使用独立域名的根路径。以下示例使用 `hua.example.org`，请换成自己的域名。将域名指向服务器，按 [Caddy 自动 HTTPS 要求](https://caddyserver.com/docs/automatic-https)配置证书与端口。仅允许代理接收外部流量，保持 hua 监听本机。
 
 ```sh
 ~/.local/bin/hua-web start --host 127.0.0.1 --port 3080 \

@@ -4,6 +4,7 @@ import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import Schema from '@deepseek-ai/schemastery'
 
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@hua/credentials-keychain'
 import type { AccountPlatform } from '@hua/account'
 
 interface MainRequest {
@@ -104,12 +105,16 @@ export const Config = Schema.object({ runtime: Schema.union(['desktop', 'web'] a
 /** Publish either an encrypted server grant store or the Electron IPC bridge. */
 export function apply(ctx: Context, config: { runtime: 'desktop' | 'web' }): void {
   if (config.runtime === 'web') {
-    ctx.inject(['credentials'], host => {
+    ctx.inject(['credentials', 'huaCredentialStorage'], host => {
       host.provide('huaAccountPlatform', {
         forDevice(origin: string, deviceId: string) {
           const id = createHash('sha256').update(JSON.stringify([origin, deviceId])).digest('hex')
           const key = credentialKey('hua-account', 'web-' + id)
           return {
+            async canWrite() {
+              const status = await host.huaCredentialStorage.status()
+              return status === 'keychain' || status === 'file'
+            },
             async readRefreshToken() {
               const grant = await host.credentials.readRecord(key)
               if (grant === undefined) return null
