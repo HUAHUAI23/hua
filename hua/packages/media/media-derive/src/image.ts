@@ -27,6 +27,9 @@ export async function decodeImage(input: string | Uint8Array, operation: Operati
 const worker = `
   import { createInterface } from 'node:readline'
   const { decodeImage } = await import(process.argv[1])
+  const { default: sharp } = await import(${JSON.stringify(import.meta.resolve('sharp'))})
+  // Imports and permanent deletes can remove the input as soon as we reply.
+  sharp.cache(false)
   for await (const line of createInterface({ input: process.stdin })) {
     const { path, bytes, operation } = JSON.parse(line)
     const result = await decodeImage(path ?? Buffer.from(bytes, 'base64'), operation)
