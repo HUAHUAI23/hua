@@ -26,6 +26,7 @@
     "@deepseek-ai/dsh-computer-use": "workspace:*",
     "@deepseek-ai/dsh-cua": "workspace:*",
     "@deepseek-ai/dsh-tool-skill": "workspace:~",
+    "@hua/cli-run": "workspace:^",
     "@hua/credentials-keychain": "workspace:^",
     "@hua/db": "workspace:^",
     "@hua/ffmpeg": "workspace:^",

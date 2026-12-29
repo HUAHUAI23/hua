@@ -10,11 +10,12 @@ import { expand, followingStep, locate, nextSlot, progression, type Slot } from 
 import { stepGuidance } from './guidance.ts'
 import { currentRevision, type AdoptedRevision, type CandidateNotes, type Revision } from './author-edits.ts'
 import { samePosition, stableReferenceOrder } from './step-request.ts'
-import { MAX_CREATIVE_NOTES_LENGTH } from './types.ts'
+import { detectEpisodeCount } from './episode-count.ts'
+import { MAX_CREATIVE_NOTES_LENGTH, MAX_EPISODES } from './types.ts'
 import type {
   WorkExport, WorkExportOptions,
   BasisChange, Checkpoint, CheckpointId, CreateScriptInput, Material, MethodSnapshot, PlaybookAction,
-  CreateFromTextInput, ScriptChange, Position, Quote, ReopenTarget, RunId, RunView, ScriptId, ScriptSummary, ScriptView, Step,
+  CreateFromTextInput, EpisodeSpec, ScriptChange, Position, Quote, ReopenTarget, RunId, RunView, ScriptId, ScriptSummary, ScriptView, Step,
 } from './types.ts'
 
 
@@ -34,9 +35,9 @@ function latest(slot: Slot): Checkpoint {
   return current
 }
 
-/** @param episodes - 单集也必须从第 1 集开始，顺序与集号一致。 */
-export function validateEpisodes(episodes: CreateScriptInput['episodes']): void {
-  if (!episodes.length || episodes.some(({ episode }, index) => episode !== index + 1)) {
+/** @param episodes - 空目录表示尚未分集，否则从第 1 集开始连续编号。 */
+export function validateEpisodes(episodes: readonly EpisodeSpec[]): void {
+  if (episodes.length > MAX_EPISODES || episodes.some(({ episode }, index) => episode !== index + 1)) {
     throw new PlaybookError('HUA_PLY_INVALID_POSITION')
   }
 }
@@ -48,7 +49,7 @@ export function validateEpisodes(episodes: CreateScriptInput['episodes']): void 
  * @param docs - Host 文档服务。
  */
 export function validateCreation(scope: DocumentScope, input: CreateScriptInput, docs: Pick<Documents, 'read'>): string {
-  const { source, title, episodes } = input
+  const { source, title } = input
   let original
   try {
     original = docs.read(source.documentId)
@@ -63,14 +64,12 @@ export function validateCreation(scope: DocumentScope, input: CreateScriptInput,
   if (doc.currentVersion !== source.version) throw new PlaybookError('HUA_PLY_STALE_INPUT', {
     changes: [{ ...basis(source), position: null, currentVersion: doc.currentVersion }],
   })
-  validateEpisodes(episodes)
   return excerpt(original.content)
 }
 
 /** @param input - 写入 DOC 前校验作品元数据。 */
 export function validateText(input: CreateFromTextInput): void {
   if (!input.title.trim() || !input.text.trim() || !input.requestId.trim()) throw new PlaybookError('HUA_PLY_MISSING_INPUT')
-  validateEpisodes(input.episodes)
 }
 
 interface Supplement {
@@ -94,7 +93,7 @@ export class ScriptState {
 
   constructor(
     readonly method: MethodSnapshot,
-    public input: CreateScriptInput,
+    public input: CreateScriptInput & { readonly episodes: readonly EpisodeSpec[] },
     readonly docs: Pick<Documents, 'list' | 'read'>,
     readonly id: ScriptId,
     public revision: number,
@@ -207,13 +206,35 @@ export class ScriptState {
       case 'unarchive':
         this.archived = change.kind === 'archive'
         break
+      case 'setEpisodeCount': {
+        const { count, confirmed } = change
+        const episodes = [...this.input.episodes]
+        if (!Number.isInteger(count) || count < 1 || count > MAX_EPISODES || count === episodes.length
+          || (!episodes.length && (!this.pendingStage() || this.inspect().valid.size !== this.slots.length))) {
+          throw new PlaybookError('HUA_PLY_INVALID_POSITION')
+        }
+        if (count < episodes.length) {
+          if (!confirmed) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED', { scriptId: this.id })
+          episodes.splice(count)
+          const removed = new Set(this.episodeKeys.splice(count))
+          for (const item of this.supplements) item.selections = item.selections.filter(s => s.episodeKey === null || !removed.has(s.episodeKey))
+        }
+        while (episodes.length < count) {
+          const episode = episodes.length + 1
+          episodes.push({ episode, title: this.method.language === 'en' ? `Episode ${episode}` : `第 ${episode} 集` })
+          this.episodeKeys.push(++this.lastEpisodeKey)
+        }
+        this.input = { ...this.input, episodes }
+        this.rebuild()
+        break
+      }
       case 'renameEpisode':
       case 'addEpisode':
       case 'deleteEpisode': {
-        if (!this.method.stages.some(stage => stage.episodic)) throw new PlaybookError('HUA_PLY_INVALID_POSITION')
+        if (!this.input.episodes.length) throw new PlaybookError('HUA_PLY_INVALID_POSITION')
         const episodes = [...this.input.episodes]
         if (change.kind === 'addEpisode') {
-          if (episodes.length >= 100) throw new PlaybookError('HUA_PLY_INVALID_POSITION')
+          if (episodes.length >= MAX_EPISODES) throw new PlaybookError('HUA_PLY_INVALID_POSITION')
           episodes.push({ episode: episodes.length + 1, title })
           this.episodeKeys.push(++this.lastEpisodeKey)
         } else {
@@ -241,13 +262,14 @@ export class ScriptState {
   private rebuild(deleted?: number): void {
     const slots = expand(this.method, this.input.episodes)
     const shift = (p: Position) => deleted && p.episode && p.episode > deleted ? { ...p, episode: p.episode - 1 } : p
+    const removed = (episode: number | null) => episode === deleted || (!deleted && episode !== null && episode > this.episodeKeys.length)
     for (const slot of this.slots) {
-      if (slot.position.episode === deleted || !slot.history.length) continue
+      if (removed(slot.position.episode) || !slot.history.length) continue
       const target = locate(slots, shift(slot.position))
       for (const cp of slot.history) {
         const inputs = cp.inputs.map((input): Checkpoint['inputs'][number] => {
           if (!input.position) return input
-          if (input.position.episode === deleted) return { ...input, position: null, deletedEpisode: true }
+          if (removed(input.position.episode)) return { ...input, position: null, deletedEpisode: true }
           return { ...input, position: shift(input.position) }
         })
         target.history.push({ ...cp, position: target.position, inputs })
@@ -281,7 +303,8 @@ export class ScriptState {
         if (slot.position.stageId !== stage.id || slot.position.stepId !== step) continue
         const number = slot.position.episode
         const episode = number === null ? undefined : this.input.episodes[number - 1]
-        const label = episode && (this.method.language === 'en' ? `Episode ${number} · ${episode.title}` : `第 ${number} 集 · ${episode.title}`)
+        const prefix = this.method.language === 'en' ? `Episode ${number}` : `第 ${number} 集`
+        const label = episode && (episode.title === prefix ? prefix : prefix + ' · ' + episode.title)
         const title = label ? stage.title + ' / ' + label : stage.title
         const cp = slot.history.at(-1)
         if (pending === slot) warnings.push({ title, reason: 'pending' })
@@ -301,12 +324,37 @@ export class ScriptState {
     return { content: sections.length ? [heading(1, this.input.title), ...sections].join('\n\n') + '\n' : '', warnings }
   }
 
+  private pendingStage() {
+    return this.input.episodes.length ? undefined : this.method.stages.find(stage => stage.episodic)
+  }
+
+  private suggestion(versions: ReadonlyMap<BasisRef['documentId'], number>, batchSize: number) {
+    const outline = this.slots.findLast(slot => {
+      const stage = this.method.stages.find(item => item.id === slot.position.stageId)
+      return stage && [stage.title, stage.deliverable, slot.definition.title].some(title => title && /大纲|outline/i.test(title))
+    })
+    if (outline) {
+      const { documentId, version } = latest(outline)
+      const count = detectEpisodeCount(this.docs.read(documentId, { version }).content, false)
+      if (count) return count
+    }
+    const { documentId } = this.input.source
+    const version = versions.get(documentId)
+    if (!version) return batchSize
+    try {
+      return detectEpisodeCount(this.docs.read(documentId, { version }).content, true) ?? batchSize
+    } catch (cause) {
+      if (cause instanceof DocumentError && (cause.code === 'HUA_DOC_NOT_FOUND' || cause.code === 'HUA_DOC_VERSION_NOT_FOUND')) return batchSize
+      throw cause
+    }
+  }
+
   private summary(valid: ReadonlySet<Slot>): ScriptSummary {
     return {
       id: this.id, methodId: this.method.id, scope: { ...this.method.scope }, title: this.input.title,
       archived: this.archived, excerpt: this.excerpt,
-      episodeCount: this.method.stages.some(stage => stage.episodic) ? this.input.episodes.length : null,
-      revision: this.revision, updatedAt: this.updatedAt, progress: { completed: valid.size, total: this.slots.length },
+      episodeCount: this.input.episodes.length || null,
+      revision: this.revision, updatedAt: this.updatedAt, progress: { completed: valid.size, total: this.slots.length + Number(!!this.pendingStage()) },
     }
   }
 
@@ -321,9 +369,28 @@ export class ScriptState {
    */
   view(focus?: Position): ScriptView {
     const { valid, changes, versions, blocked } = this.inspect()
+    const gate = this.pendingStage()
+    const shared = {
+      ...this.summary(valid), method: this.method, source: this.input.source, episodes: this.input.episodes, episodeKeys: this.episodeKeys,
+      ...(this.creativeNotes && { creativeNotes: this.creativeNotes }),
+      activeRun: this.active?.view ?? null,
+    }
+    if (!this.slots.length && gate?.episodic) {
+      const first = gate.steps[0]
+      if (!first) throw new PlaybookError('HUA_PLY_INVALID_METHOD')
+      const position = { stageId: gate.id, stepId: first.id, episode: null }
+      if (focus && !samePosition(position, focus)) throw new PlaybookError('HUA_PLY_INVALID_POSITION')
+      return structuredClone({
+        ...shared, focus: position, suggestedEpisodeCount: this.suggestion(versions, gate.episodic.batchSize),
+        stages: [], checkpoints: [], following: null, waiting: [], changes: [], actions: [], finalDrafts: [],
+        supplements: this.supplements.map(item => ({
+          documentId: item.documentId, title: item.title, version: versions.get(item.documentId) ?? 0, selected: false,
+        })),
+      })
+    }
     const selected = focus ?? this.active?.view.position
     const slot = selected ? locate(this.slots, selected) : nextSlot(this.slots, valid)
-      ?? this.slots.find(s => s.position.stepId === this.method.delivery.stepId)
+      ?? (gate ? this.slots.at(-1) : this.slots.find(s => s.position.stepId === this.method.delivery.stepId))
     if (!slot) throw new PlaybookError('HUA_PLY_INVALID_METHOD')
     const edited = ({ history }: Slot) => {
       const last = history.at(-1)
@@ -349,8 +416,9 @@ export class ScriptState {
       actions.push(edited(slot) ? 'amend' : 'estimate')
     }
     return structuredClone({
-      ...this.summary(valid), method: this.method, source: this.input.source, episodes: this.input.episodes, episodeKeys: this.episodeKeys,
-      ...(this.creativeNotes && { creativeNotes: this.creativeNotes }),
+      ...shared,
+      ...(gate?.episodic && !this.active && slot === this.slots.at(-1) && valid.size === this.slots.length
+        && { suggestedEpisodeCount: this.suggestion(versions, gate.episodic.batchSize) }),
       supplements: this.supplements.map(item => ({
         documentId: item.documentId, title: item.title, version: versions.get(item.documentId) ?? 0,
         selected: this.selected(item, slot.position),
@@ -359,7 +427,7 @@ export class ScriptState {
       following: followingStep(this.slots, slot, valid, next => !blocked.has(next) && !edited(next)),
       finalDrafts: this.slots.filter(item => valid.has(item) && item.position.stageId === this.method.delivery.stageId
         && item.position.stepId === this.method.delivery.stepId).map(item => ({ ...basis(latest(item)), episode: item.position.episode })),
-      checkpoints: slot.history, activeRun: this.active?.view ?? null, waiting,
+      checkpoints: slot.history, waiting,
       changes: differences, actions,
     })
   }
@@ -488,7 +556,7 @@ export class ScriptState {
           ...guidance, episode: position.episode,
           work: {
             title: this.input.title,
-            ...(this.method.stages.some(item => item.episodic) && { episodeCount: this.input.episodes.length }),
+            ...(this.input.episodes.length > 0 && { episodeCount: this.input.episodes.length }),
           },
           references: references.map(ref => this.reference(ref)),
           ...(current && { current }),

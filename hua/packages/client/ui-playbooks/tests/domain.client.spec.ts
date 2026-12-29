@@ -4,7 +4,6 @@ import { newCanvasId } from '@hua/ids'
 import type { MethodId, MethodSummary, ScriptId, ScriptSummary } from '@hua/playbooks/types'
 import { describe, expect, it } from 'vitest'
 import {
-  buildInitialEpisodes,
   buildMethodPickerItems,
   computeBookCompletedStages,
   extractPlaybookErrorCode,
@@ -13,7 +12,6 @@ import {
   isSamePlaybookScope,
   isSourceDocumentEligible,
   mapPlaybookErrorKey,
-  detectEpisodeCount,
   formatUpdatedAt,
   parseEpisodeInput,
   resolveCanvasPlaybookScope,
@@ -89,13 +87,7 @@ describe('ui-playbooks domain helpers', () => {
     expect(isSourceDocumentEligible({ kind: 'text', currentVersion: 0 })).toBe(false)
   })
 
-  it('reads the episode count from the story and limits what the user types', () => {
-    expect(buildInitialEpisodes(2, ep => `Ep ${ep}`)).toEqual([{ episode: 1, title: 'Ep 1' }, { episode: 2, title: 'Ep 2' }])
-    expect(detectEpisodeCount('第一集抵达。第十二集失联。第两集返航。')).toBe(12)
-    expect(detectEpisodeCount('全剧共 8 集。')).toBe(8)
-    expect(detectEpisodeCount('第一百零五集')).toBe(100)
-    expect(detectEpisodeCount('Episode 3: The ferry')).toBe(3)
-    expect(detectEpisodeCount('她在第三天收到信。')).toBeUndefined()
+  it('limits episode count input to whole numbers', () => {
     expect([parseEpisodeInput('12'), parseEpisodeInput(''), parseEpisodeInput('0'), parseEpisodeInput('1.5'), parseEpisodeInput('101')])
       .toEqual([12, undefined, undefined, undefined, undefined])
   })
@@ -109,31 +101,24 @@ describe('ui-playbooks domain helpers', () => {
   it('validates create script drafts against PLY creation rules', () => {
     const methodId = brandString<MethodId>('m-1')
     const source = { documentId: brandString<DocumentId>('doc-1'), version: 2 }
-    const episodes = [{ episode: 1, title: '  Pilot  ' }]
 
-    expect(validateCreateScriptForm({ title: '   ', methodId, source, episodes })).toEqual({
+    expect(validateCreateScriptForm({ title: '   ', methodId, source })).toEqual({
       ok: false,
       errorKey: 'validationTitleRequired',
     })
-    expect(validateCreateScriptForm({ title: 'Rain', methodId: undefined, source, episodes })).toEqual({
+    expect(validateCreateScriptForm({ title: 'Rain', methodId: undefined, source })).toEqual({
       ok: false,
       errorKey: 'validationMethodRequired',
     })
-    expect(validateCreateScriptForm({ title: 'Rain', methodId, source: undefined, episodes })).toEqual({
+    expect(validateCreateScriptForm({ title: 'Rain', methodId, source: undefined })).toEqual({
       ok: false,
       errorKey: 'validationSourceRequired',
     })
-    expect(validateCreateScriptForm({ title: 'Rain', methodId, source, episodes: [{ episode: 1, title: ' ' }] })).toEqual({
-      ok: false,
-      errorKey: 'validationEpisodesRequired',
-    })
-
-    expect(validateCreateScriptForm({ title: '  Rain  ', methodId, source, episodes })).toEqual({
+    expect(validateCreateScriptForm({ title: '  Rain  ', methodId, source })).toEqual({
       ok: true,
       title: 'Rain',
       methodId,
       source,
-      episodes: [{ episode: 1, title: 'Pilot' }],
     })
   })
 

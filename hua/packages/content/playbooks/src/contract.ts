@@ -58,7 +58,7 @@ export interface Playbooks {
   setDefaultMethod(scope: DocumentScope, id: MethodId | null): void
   /**
    * @param scope - 作品、方法和原文的共同作用域。
-   * @param input - 非空标题、方法、当前原文及连续分集目录。
+   * @param input - 非空标题、方法和当前原文，集数到首个分集阶段前再确认。
    * @returns 修订 1 的作品。
    */
   create(scope: DocumentScope, input: CreateScriptInput): ScriptView

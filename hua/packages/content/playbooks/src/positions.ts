@@ -109,6 +109,7 @@ export function expand(method: MethodDefinition, episodes: readonly EpisodeSpec[
   const deliveries = new Map<StageId, Map<number, Slot>>()
   let previous: Slot[] = []
   for (const { id: stageId, steps, episodic } of method.stages) {
+    if (episodic && !episodes.length) break
     const stage: Slot[] = []
     const follows = episodic?.follows ? deliveries.get(episodic.follows) : undefined
     const delivered = new Map<number, Slot>()

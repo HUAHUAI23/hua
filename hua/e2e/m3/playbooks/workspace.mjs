@@ -3,6 +3,7 @@ import { createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { PlaybooksWorkspace } from '../../../packages/client/ui-playbooks/src/client/PlaybooksWorkspace.tsx'
 import { createPlaybooksQueryClient } from '../../../packages/client/ui-playbooks/src/client/queries.ts'
+import { zh as docs } from '../../../packages/client/ui-documents/src/client/locales.ts'
 import { zh } from '../../../packages/client/ui-playbooks/src/client/locales.ts'
 
 const actions = {
@@ -15,5 +16,5 @@ for (const name of ['listCanvases', 'listScripts', 'readScript', 'readChainOutco
   actions[name] = window[name]
 }
 createRoot(document.querySelector('main')).render(createElement(PlaybooksWorkspace, {
-  actions, queryClient: createPlaybooksQueryClient(), t: key => zh[key],
+  actions, queryClient: createPlaybooksQueryClient(), t: key => zh[key], documentCopy: key => docs[key],
 }))

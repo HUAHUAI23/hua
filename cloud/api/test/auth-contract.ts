@@ -159,7 +159,7 @@ export async function declineDevice(app: Pick<Hono, 'request'>) {
   expect(denied.headers.has('location')).toBe(false)
   expect(denied.headers.get('Content-Security-Policy')).not.toContain('hua:')
   const html = await denied.text()
-  expect(html).toContain('请返回 Hua 桌面端')
+  expect(html).toContain('请返回 hua 桌面端')
   expect(html).not.toContain('hua://')
   expect((await submit(path)).status).toBe(410)
   expect((await submit('/auth/authorize')).status).toBe(410)
@@ -182,7 +182,7 @@ export async function signIn(app: Pick<Hono, 'request'>, target = device, userna
   expect(loginPage.headers.get('Referrer-Policy')).toBe('same-origin')
   expect(loginPage.headers.get('Cache-Control')).toBe('no-store')
   expect(loginPage.headers.get('Content-Security-Policy')).not.toContain('hua:')
-  expect(await loginPage.text()).toContain('Sign in to your Hua account')
+  expect(await loginPage.text()).toContain('Sign in to your hua account')
 
   const loginResponse = await app.request('/auth/login', {
     method: 'POST',

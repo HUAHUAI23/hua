@@ -1,5 +1,6 @@
 /** 在终端逐个显示需要用户决定的请求。 */
 import { createInterface } from 'node:readline'
+import { isatty } from 'node:tty'
 import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 
 /** 提问使用的终端，测试时替换。 */
@@ -9,7 +10,7 @@ export const internals: {
   ask(question: string, signal: AbortSignal | undefined): Promise<string>
   stderr: { write(text: string): unknown }
 } = {
-  interactive: () => process.stdin.isTTY && process.stderr.isTTY,
+  interactive: () => isatty(process.stdin.fd) && isatty(process.stderr.fd),
   ask: (question, signal) => new Promise(resolve => {
     // 不接管终端按键，Ctrl+C 仍作为信号交给启动器处理。
     const reader = createInterface({ input: process.stdin, output: process.stderr, terminal: false })

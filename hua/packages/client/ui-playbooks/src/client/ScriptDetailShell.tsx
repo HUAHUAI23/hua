@@ -26,7 +26,7 @@ import { useHandler } from './useHandler.ts'
 import { useManuscript } from './useManuscript.ts'
 import { useWriting } from './useWriting.ts'
 import { WorkspaceSplit } from './WorkspaceSplit.tsx'
-import { EpisodeActions } from './WorkActions.tsx'
+import { EpisodeActions, EpisodeGate } from './WorkActions.tsx'
 import { WritingResults, rememberWriting } from './WritingPresentation.tsx'
 import { WritingCard } from './WritingCard.tsx'
 import styles from './workspace.module.css'
@@ -89,7 +89,7 @@ function StageNav({ view, focus, onSelect, t }: {
           )
         })}
       </nav>
-      <span className={styles.stageCount}>{done} / {view.stages.length}</span>
+      <span className={styles.stageCount}>{done} / {view.method.stages.length}</span>
     </>
   )
 }
@@ -119,7 +119,15 @@ export function ScriptDetailShell({
   const currentView = useRef(initialView)
   const sync = useMemo(() => new PlaybookScriptSync({
     transport: {
-      read: (id, position) => actions.readScript(id, position),
+      read: async (id, position) => {
+        try {
+          return await actions.readScript(id, position)
+        } catch (error) {
+          // 其他入口确认或删除分集后，保存的位置可能已不存在。
+          if (!position || extractPlaybookErrorCode(error) !== 'HUA_PLY_INVALID_POSITION') throw error
+          return actions.readScript(id)
+        }
+      },
       watch: (request, signal) => actions.watchScript
         ? actions.watchScript(request, signal)
         : (async function* () {})(),
@@ -134,7 +142,12 @@ export function ScriptDetailShell({
       currentView.current = view
       if (view.activeRun) rememberWriting(place, view.activeRun, view)
       setSyncedView(view)
-      setFocus(previous => previous ?? view.focus)
+      const requested = lastFocus.current
+      setFocus(previous => {
+        if (!previous) return view.focus
+        if (samePosition(previous, requested) && !samePosition(requested, view.focus)) return view.focus
+        return previous
+      })
       syncErrorRef.current = undefined
       setSyncError(undefined)
     },
@@ -311,10 +324,14 @@ export function ScriptDetailShell({
     const next = current?.scope === 'episode' ? current : stage.steps.find(item => item.scope === 'episode')
     if (next) navigate({ stageId: stage.id, stepId: next.id, episode: Number(value) })
   })
+  const enterEpisodes = useHandler((next: ScriptView) => {
+    setSyncedView(next)
+    navigate(next.focus)
+  })
   const updateEpisodes = useHandler((next: ScriptView, removed?: number) => {
     const episode = activeFocus?.episode
-    if (activeFocus && episode && removed && (removed < episode || episode > next.episodes.length)) {
-      navigate({ ...activeFocus, episode: episode - 1 })
+    if (activeFocus && episode && ((removed && removed < episode) || episode > next.episodes.length)) {
+      navigate({ ...activeFocus, episode: Math.min(removed ? episode - 1 : episode, next.episodes.length) })
     } else reload()
   })
   const write = async () => {
@@ -339,7 +356,7 @@ export function ScriptDetailShell({
       case 'sync': openDocument(); break
       case 'locate': case 'prerequisite': case 'next-step': case 'next-stage': navigate(action.position); break
       case 'handoff': handoff(); break
-      case 'writing': case 'candidate': case 'none': break
+      case 'gate': case 'writing': case 'candidate': case 'none': break
     }
   })
   if (view && !isSamePlaybookScope(view.scope, scope)) {
@@ -388,9 +405,9 @@ export function ScriptDetailShell({
         <h2 className={styles.title} data-testid="script-detail-title" title={displayTitle}>{displayTitle}</h2>
         {view && activeFocus ? (
           <>
-            <StageNav focus={activeFocus} onSelect={navigate} t={t} view={view} />
+            {view.stages.length > 0 && <StageNav focus={activeFocus} onSelect={navigate} t={t} view={view} />}
             <div className={styles.headerTools}>
-              {stage?.episodic ? (
+              {stage?.episodic && view.episodes.length > 0 ? (
                 <Select
                   aria-label={t('detailEpisodeLabel')}
                   className={styles.episode ?? ''}
@@ -404,7 +421,7 @@ export function ScriptDetailShell({
                   value={activeFocus.episode === null ? '' : String(activeFocus.episode)}
                 />
               ) : null}
-              {stage?.episodic ? <EpisodeActions actions={actions} onUpdated={updateEpisodes} script={view} t={t} /> : null}
+              {stage?.episodic && view.episodes.length > 0 ? <EpisodeActions actions={actions} onUpdated={updateEpisodes} script={view} t={t} /> : null}
               <MaterialEntries actions={actions} navigate={openManuscript} locked={locked} reload={reload}
                 onOpenMethod={openMethod} onOpenSource={openSource} t={t} view={view} />
             </div>
@@ -412,8 +429,8 @@ export function ScriptDetailShell({
         ) : null}
       </header>
 
-      <div className={styles.rail}>
-        <StepRail onSelect={navigate} steps={steps} t={t} />
+      <div className={steps.length ? styles.rail : undefined}>
+        {steps.length > 0 && <StepRail onSelect={navigate} steps={steps} t={t} />}
         {hasManuscript && panel.closed
           ? <Button onClick={openPanel} variant="ghost">{t('openManuscript')}</Button> : null}
         {step && <span className={styles.stepCount}>{formatMessage(t('stepOf'), { current: step.no, total: steps.length })}</span>}
@@ -471,6 +488,8 @@ export function ScriptDetailShell({
       {focused && action ? (
         <StageActionBar
           action={action}
+          gate={action.kind === 'gate' && <EpisodeGate actions={actions} count={action.count} disabled={locked}
+            key={focused.id + ':' + String(action.count)} onUpdated={enterEpisodes} script={focused} t={t} />}
           busy={writing.busy || (manuscript.busy && action.kind === 'amend')}
           canHandoff={focused.actions.includes('handoff') && !activeRun}
           canRewrite={connected && step?.status === 'done' && focused.actions.includes('estimate') && !manuscript.dirty}

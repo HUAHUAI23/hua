@@ -1055,7 +1055,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
   canvasesChangedBy(sessionId: SessionId): readonly CanvasId[] {
     try {
       return this.#database.read(session => session.all(`SELECT id FROM canvases WHERE deleted_at IS NULL
-        AND id IN (SELECT canvas_id FROM canvas_agent_calls WHERE session_id = ?) ORDER BY created_at, id`, [sessionId]))
+        AND id IN (SELECT canvas_id FROM canvas_agent_calls WHERE session_id = ?) ORDER BY created_at, rowid`, [sessionId]))
         .map(row => CanvasIdSchema.parse(row.id))
     } catch (error) {
       throw storageError('Canvases changed by a Session could not be listed', error)

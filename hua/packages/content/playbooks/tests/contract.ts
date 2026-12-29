@@ -28,7 +28,6 @@ const definition: MethodDefinition = {
     }],
   }],
 }
-const episodes = [{ episode: 1, title: '相遇' }, { episode: 2, title: '重逢' }]
 const person = { author: 'person' } as const
 const cost = { currency: 'CNY', amount: 2, metrics: { calls: 1 } }
 const requestId = () => brandString<RequestId>(uuidv7())
@@ -78,8 +77,8 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     const method = service.publish(scope, definition)
     const sourceDoc = documents.create(scope, { kind: 'text', title: '原文', content: '海上。', ...person })
     const source = { documentId: sourceDoc.id, version: 1 }
-    const input = { methodId: method.id, title: '潮汐', source, episodes }
-    const work = service.create(scope, input)
+    const input = { methodId: method.id, title: '潮汐', source }
+    const work = service.update(edit(service.create(scope, input)), { kind: 'setEpisodeCount', count: 2, confirmed: false })
     const step = edit(work)
 
     function start(position = step) {
@@ -194,7 +193,10 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     }
     const planned = await write(edit(work))
     expect(planned.intent).not.toHaveProperty('step.current')
-    planned.adopt()
+    expect(planned.intent).toHaveProperty('step.work', { title: '潮汐' })
+    const ready = planned.adopt()
+    expect(ready).toMatchObject({ suggestedEpisodeCount: 2, episodes: [], episodeCount: null })
+    service.update(edit(ready), { kind: 'setEpisodeCount', count: 2, confirmed: false })
     const [first] = (await write(step(1), '开头更安静')).adopt().checkpoints
     const text = ['海上日出。', '', '她没有回头。', '船已经走远。'].join('\n')
     documents.save(first!.documentId, text, { ...person, expectedVersion: 1 })
@@ -290,6 +292,55 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     expect(service.method(builtin.id)).toEqual(builtin)
   })
 
+  it.each([['大纲', 4], ['人物介绍', 6]] as const)('采用%s后可分集，只有大纲明示的总数优先于原文', async (title, count) => {
+    const { service, documents, ready } = setup()
+    const plan = brandString<StageId>('plan')
+    const outline = brandString<StepId>('outline')
+    const method = service.publish(scope, { ...definition, stages: [{
+      id: plan, title, steps: [{ id: outline, title, scope: 'series', instruction: title, context: [{ kind: 'source' }] }],
+    }, ...definition.stages] })
+    const sourceDoc = documents.create(scope, { kind: 'text', title: '故事', content: '全剧共六集', ...person })
+    const work = service.create(scope, { methodId: method.id, title: '海上', source: { documentId: sourceDoc.id, version: 1 } })
+    const change = { kind: 'setEpisodeCount', count: 3, confirmed: false } as const
+    expect(work).toMatchObject({ episodeCount: null, episodes: [], episodeKeys: [] })
+    expect(work.suggestedEpisodeCount).toBeUndefined()
+    expect(() => service.update(edit(work), change)).toThrow(error('HUA_PLY_INVALID_POSITION'))
+    expect(() => service.update(edit(work), { kind: 'addEpisode', title: '第一集' })).toThrow(error('HUA_PLY_INVALID_POSITION'))
+    expect(() => service.read(work.id, { ...definition.delivery, episode: 1 })).toThrow(error('HUA_PLY_INVALID_POSITION'))
+    const position = edit(work)
+    const run = await ready(position)
+    expect(() => service.update(position, change)).toThrow(error('HUA_PLY_BUSY'))
+    const adopted = service.decide(position, run.id, 'adopt')
+    expect(adopted.suggestedEpisodeCount).toBe(6)
+    const { documentId } = adopted.checkpoints[0]!
+    documents.save(documentId, '全剧共四集，第 2 集发生转折。', { ...person, expectedVersion: 1 })
+    expect(() => service.update(edit(adopted), change)).toThrow(error('HUA_PLY_INVALID_POSITION'))
+    const amended = service.amend(edit(adopted), { documentId, version: 2 })
+    expect(amended.suggestedEpisodeCount).toBe(count)
+    const confirmed = service.update(edit(amended), change)
+    expect(confirmed).toMatchObject({ episodeCount: 3, episodeKeys: [1, 2, 3], focus: { ...definition.delivery, episode: 1 } })
+    expect(service.read(work.id, work.focus).checkpoints).toEqual(amended.checkpoints)
+    expect(() => service.update(edit(amended), change)).toThrow(error('HUA_PLY_REVISION_CONFLICT'))
+  })
+
+  it('减集需要确认，保留前面的稿件，重新扩集不复用已删除的集键', async () => {
+    const { service, step, ready, work } = setup()
+    const resize = (view: ScriptView, count: number, confirmed = false) =>
+      service.update(edit(view), { kind: 'setEpisodeCount', count, confirmed })
+    for (const n of [0, -1, 1.5, 101, NaN]) expect(() => resize(work, n)).toThrow(error('HUA_PLY_INVALID_POSITION'))
+    const first = service.decide(step, (await ready()).id, 'adopt')
+    const next = { ...edit(first), episode: 2 }
+    const second = service.decide(next, (await ready(next)).id, 'adopt')
+    const larger = resize(second, 4)
+    const original = service.handoff(work.id, 1)
+    expect(() => resize(larger, 1)).toThrow(error('HUA_PLY_APPROVAL_REQUIRED'))
+    expect(service.read(work.id).episodeCount).toBe(4)
+    const smaller = resize(larger, 1, true)
+    expect(service.handoff(work.id, 1)).toEqual(original)
+    expect(resize(smaller, 2).episodeKeys).toEqual([1, 5])
+    expect(service.read(work.id, next).checkpoints).toEqual([])
+  })
+
   it('发布产生新快照，作品固定引用原方法，分页不丢失同一时间的记录', () => {
     const { service, input, method, work } = setup()
     const clock = vi.spyOn(Date, 'now').mockReturnValue(method.updatedAt)
@@ -309,7 +360,9 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     const publishEmpty = () => service.publish(scope, { ...definition, stages: [] })
     expect(publishEmpty).toThrow(HarnessError)
     expect(publishEmpty).toThrow(error('HUA_PLY_INVALID_METHOD'))
-    expect(() => service.create(scope, { ...input, episodes: [] })).toThrow(error('HUA_PLY_INVALID_POSITION'))
+    const empty = service.create(scope, input)
+    expect(empty).toMatchObject({ episodes: [], episodeKeys: [], suggestedEpisodeCount: 2, actions: [] })
+    expect(() => service.estimate(edit(empty))).toThrow(error('HUA_PLY_INVALID_POSITION'))
     expect(() => service.read(work.id, { ...work.focus, episode: null })).toThrow(error('HUA_PLY_INVALID_POSITION'))
     expect(() => service.estimate({ ...edit(work), episode: 2 })).toThrow(error('HUA_PLY_MISSING_INPUT'))
   })
@@ -368,7 +421,7 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     expect(() => service.decide({ ...step, expectedRevision: 0 }, run.id, 'adopt')).toThrow(error('HUA_PLY_REVISION_CONFLICT'))
     expect(apply).not.toHaveBeenCalled()
     const adopted = service.decide(step, run.id, 'adopt')
-    expect(adopted).toMatchObject({ revision: 2, progress: { completed: 1, total: 2 }, activeRun: null })
+    expect(adopted).toMatchObject({ revision: 3, progress: { completed: 1, total: 2 }, activeRun: null })
     expect(service.decide(step, run.id, 'adopt')).toEqual(adopted)
     expect(() => service.decide(step, run.id, 'reject')).toThrow(error('HUA_PLY_REQUEST_CONFLICT'))
     expect(service.run(step, run.quoteId, run.requestId).state).toBe('adopted')
@@ -378,8 +431,8 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     expect(documents.read(ref.documentId).basisRefs).toEqual([source])
     expect(documents.list(scope, { kind: 'script' })).toHaveLength(1)
     expect(apply).toHaveBeenCalledExactlyOnceWith(run.id, run.chainRunId, person)
-    expect(onCheckpoint).toHaveBeenCalledExactlyOnceWith({ ...ref, position: work.focus, seq: 1, revision: 2, scriptId: work.id })
-    expect(onChanged).toHaveBeenLastCalledWith({ scope, methodId: work.methodId, scriptId: work.id, position: work.focus, revision: 2 })
+    expect(onCheckpoint).toHaveBeenCalledExactlyOnceWith({ ...ref, position: work.focus, seq: 1, revision: 3, scriptId: work.id })
+    expect(onChanged).toHaveBeenLastCalledWith({ scope, methodId: work.methodId, scriptId: work.id, position: work.focus, revision: 3 })
     expect(onRun.mock.calls.map(([event]) => event.state)).toEqual(['queued', 'running', 'awaiting_checkpoint', 'applying', 'adopted'])
     expect(JSON.stringify(onRun.mock.calls)).not.toContain('海上日出')
   })
@@ -395,7 +448,7 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     const added = service.update(edit(active), { kind: 'addEpisode', title: '三' })
     const titled = service.update(edit(added), { kind: 'renameEpisode', episode: 3, title: '潮落' })
     const removed = service.update(edit(titled), { kind: 'deleteEpisode', episode: 2, confirmed: false })
-    expect(removed.episodes).toEqual([episodes[0], { episode: 2, title: '潮落' }])
+    expect(removed.episodes).toEqual([work.episodes[0], { episode: 2, title: '潮落' }])
     service.remove(edit(removed))
     expect(service.list(scope).items).toEqual([])
     expect(() => service.read(work.id)).toThrow(error('HUA_PLY_NOT_FOUND'))
@@ -413,7 +466,7 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     expect(() => service.update(edit(two), { kind: 'deleteEpisode', episode: 1, confirmed: false }))
       .toThrow(error('HUA_PLY_APPROVAL_REQUIRED'))
     const single = service.update(edit(two), { kind: 'deleteEpisode', episode: 1, confirmed: true })
-    expect(single.episodes).toEqual([{ episode: 1, title: '重逢' }])
+    expect(single.episodes).toEqual([{ episode: 1, title: '第 2 集' }])
     expect(single.checkpoints.at(-1)).toMatchObject(second)
     expect(single.changes).toMatchObject([{ position: null, deletedEpisode: true, currentVersion: null }])
     expect(single.checkpoints.at(-1)?.inputs.at(-1)).toMatchObject({ position: null, deletedEpisode: true })
@@ -560,7 +613,8 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
   })
 
   it('原文仍列在目录但版本已缺失时，首稿不能估价，待审稿只能拒绝', async () => {
-    const { service, step, documents, ready, apply } = setup()
+    const { service, step, documents, ready, apply, source } = setup()
+    documents.save(source.documentId, '新版本', { ...person, expectedVersion: 1 })
     const missing = () => { throw new DocumentError('HUA_DOC_VERSION_NOT_FOUND') }
     const read = vi.spyOn(documents, 'read').mockImplementation(missing)
     expect(service.read(step.scriptId).actions).toEqual([])

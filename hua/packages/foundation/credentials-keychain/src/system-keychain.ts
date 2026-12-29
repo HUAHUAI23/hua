@@ -1,6 +1,6 @@
 /** 服务器系统钥匙串。只以标准输入传入随机主密钥，原生命令的输出和错误不进入日志。 */
 import { execFile } from 'node:child_process'
-import { lstatSync } from 'node:fs'
+import { accessSync, constants, lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { HuaKeychainError } from './errors.ts'
 
@@ -57,13 +57,16 @@ export function createSystemKeychain(platform: NodeJS.Platform, run: typeof comm
       if (platform === 'darwin') return true
       if (platform !== 'linux') throw new HuaKeychainError('HUA_KEYCHAIN_RECOVERY_REQUIRED')
       if (!hasSessionBus()) return false
-      return await secretService(run, 'ListActivatableNames') || await secretService(run, 'ListNames')
+      if (!await secretService(run, 'ListActivatableNames') && !await secretService(run, 'ListNames')) return false
+      // 已发现服务时，工具缺失不能解释为允许改用文件。
+      accessSync('/usr/bin/secret-tool', constants.X_OK)
+      return true
     },
     async save(id, key) {
       if (platform === 'darwin') {
         await run('/usr/bin/security', ['-i'], `add-generic-password -s hua-web -a ${id} -w ${key}\n`)
       } else {
-        await run('/usr/bin/secret-tool', ['store', '--label=Hua Web', 'application', 'hua-web', 'id', id], key)
+        await run('/usr/bin/secret-tool', ['store', '--label=hua Web', 'application', 'hua-web', 'id', id], key)
       }
     },
     async load(id) {

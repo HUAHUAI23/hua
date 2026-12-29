@@ -66,7 +66,6 @@ describe('持久化方法与作品目录', () => {
       expect(service.listMethods(scope).defaultMethod?.id).toBe(id)
       const work = service.createFromText(scope, {
         title: '旧作', methodId: id, text: '渡口', requestId: brandString<playbooks.RequestId>(uuidv7()),
-        episodes: [{ episode: 1, title: '相遇' }],
       }, 'person')
       if (explicit) {
         const personal = service.publish(scope, { ...legacy, name: '个人方法' })
@@ -97,7 +96,7 @@ describe('持久化方法与作品目录', () => {
       db.writeSyncable('scripts', {
         id, scope_kind: scope.kind, scope_id: scope.id, title: '旧作', method_id: method.id,
         source_document_id: source.id, source_version: 1, revision: 1,
-        episodes_json: JSON.stringify([{ episode: 1, title: '第一集' }]),
+        episodes_json: '[]',
       })
     })
     const stored = () => database.read(db => db.get('SELECT fingerprint, definition_json FROM script_methods WHERE id=?', [method.id]))
@@ -121,7 +120,7 @@ describe('持久化方法与作品目录', () => {
     const { database, ctx, scope, service, definition } = setup()
     const work = service.createFromText(scope, {
       title: '相遇', methodId: service.publish(scope, definition).id, requestId: brandString<playbooks.RequestId>(uuidv7()),
-      text: '海上', episodes: [{ episode: 1, title: '开始' }],
+      text: '海上',
     }, 'person')
     const scriptId = work.id
     service.update({ scriptId, expectedRevision: 1 }, { kind: 'setCreativeNotes', text: '不用旁白' })
@@ -141,7 +140,7 @@ describe('持久化方法与作品目录', () => {
     const { ctx, database, scope, service, definition, changed } = setup()
     const methodId = service.publish(scope, definition).id
     const input = { title: '相遇', methodId, requestId: brandString<playbooks.RequestId>(uuidv7()),
-      text: '\n# 海上。\n第二行', episodes: [{ episode: 1, title: '开始' }] }
+      text: '\n# 海上。\n第二行' }
     const updated = vi.fn()
     ctx.on('hua/documents/updated', updated)
     database.transaction(db => { db.exec("CREATE TRIGGER fail_create BEFORE INSERT ON scripts BEGIN SELECT RAISE(ABORT,'disk full'); END") })
@@ -171,7 +170,7 @@ describe('持久化方法与作品目录', () => {
     expect(service.method(method.id)).toEqual(method)
     expect(() => service.publish(other, definition)).toThrow(expect.objectContaining({ code: 'HUA_PLY_NOT_FOUND' }))
     const source = ctx.documents.create(scope, { kind: 'text', title: '原文', content: '初稿', author: 'person' })
-    const input = { title: '作品', methodId: method.id, source: { documentId: source.id, version: 1 }, episodes: [{ episode: 1, title: '第一集' }] }
+    const input = { title: '作品', methodId: method.id, source: { documentId: source.id, version: 1 } }
     let clock = 2000
     const now = vi.spyOn(Date, 'now').mockImplementation(() => ++clock)
     const work = service.create(scope, input)
@@ -183,12 +182,10 @@ describe('持久化方法与作品目录', () => {
     expect(service.read(work.id).source).toEqual(input.source)
     expect(() => service.listMethods(other)).toThrow(expect.objectContaining({ code: 'HUA_PLY_NOT_FOUND' }))
     expect(() => service.create(other, input)).toThrow(expect.objectContaining({ code: 'HUA_PLY_NOT_FOUND' }))
-    expect(() => service.create(scope, { ...input, episodes: [{ episode: 2, title: '跳号' }] }))
+    expect(() => service.update({ scriptId: work.id, expectedRevision: 1 }, { kind: 'setEpisodeCount', count: 2, confirmed: false }))
       .toThrow(expect.objectContaining({ code: 'HUA_PLY_INVALID_POSITION' }))
 
-    const multiEpisode = service.create(scope, {
-      ...input, title: '两集作品', episodes: [{ episode: 1, title: '第一集' }, { episode: 2, title: '第二集' }],
-    })
+    const multiEpisode = service.create(scope, { ...input, title: '目录损坏' })
     database.transaction(db => {
       db.run('UPDATE scripts SET episodes_json=? WHERE id=?', [JSON.stringify([
         { episode: 1, title: '第一集' }, { episode: 1, title: '第二集' },
@@ -239,7 +236,8 @@ function restored() {
   const original = docs.create(scope, { kind: 'text', title: '原文', content: '原文', author: 'person' })
   const source = { documentId: original.id, version: 1 }
   const episodes = [1, 2, 3].map(episode => ({ episode, title: String(episode) }))
-  const { id } = service.create(scope, { methodId: method.id, title: '三集', source, episodes })
+  const { id } = service.create(scope, { methodId: method.id, title: '三集', source })
+  service.update({ scriptId: id, expectedRevision: 1 }, { kind: 'setEpisodeCount', count: 3, confirmed: false })
   let previous: playbooks.Checkpoint | undefined
   for (const { episode, title } of episodes) {
     const position = { stageId, stepId, episode }
@@ -267,6 +265,17 @@ function restored() {
   docs.save(second.documentId, '手改', { author: 'person', expectedVersion: 1 })
   return { ...fixture, docs, id, step, second, draft }
 }
+
+it('首次分集由集号还原集键，缩减尾集再增加时不复用旧键', () => {
+  const { database, id, service, step } = restored()
+  const keys = () => database.read(db => db.get('SELECT episode_keys FROM scripts WHERE id=?', [id])?.episode_keys)
+  expect(keys()).toBeNull()
+  expect(service.read(id).episodeKeys).toEqual([1, 2, 3])
+  const smaller = service.update(step, { kind: 'setEpisodeCount', count: 2, confirmed: true })
+  expect(keys()).not.toBeNull()
+  service.update({ scriptId: id, expectedRevision: smaller.revision }, { kind: 'setEpisodeCount', count: 3, confirmed: false })
+  expect(service.read(id).episodeKeys).toEqual([1, 2, 4])
+})
 
 it('无运行记录时按采纳版本交接，第二集改稿和恢复均追加版本，第三集仍引用旧稿', () => {
   const { docs, service, scope, database, id, step, second, draft, checkpoint, onCheckpoint, changed } = restored()

@@ -3,7 +3,7 @@ import { newCanvasId, uuidv7 } from '@hua/ids'
 import type { DocumentId } from '@hua/documents/types'
 import type { FollowingStep, RunView, ScriptView } from '@hua/playbooks/types'
 import { expect, it, vi } from 'vitest'
-import { episodeLabel, zh } from '../src/client/locales.ts'
+import { en, episodeLabel, zh } from '../src/client/locales.ts'
 import { clampPanelWidth, createPlaceStore, PANEL_WIDTH } from '../src/client/place.ts'
 import { primaryAction, stepItems } from '../src/client/progress.ts'
 import { at, STAGED_METHOD } from './workbench.client.ts'
@@ -68,6 +68,8 @@ it('未命名的分集只显示集号', () => {
   const t = (key: keyof typeof zh) => zh[key]
   expect([{ episode: 1, title: '渡口' }, { episode: 2, title: '第 2 集' }, { episode: 3, title: '' }].map(item => episodeLabel(t, item)))
     .toEqual(['第 1 集 · 渡口', '第 2 集', '第 3 集'])
+  expect(episodeLabel(t, { episode: 1, title: 'Episode 1' })).toBe('第 1 集')
+  expect(episodeLabel(key => en[key], { episode: 1, title: '第 1 集' })).toBe('Ep 1')
 })
 
 it('本机记录可往返，损坏或不可用时从空记录开始', () => {

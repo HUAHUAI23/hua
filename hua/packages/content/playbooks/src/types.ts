@@ -166,7 +166,10 @@ export function builtinSnapshot(scope: DocumentScope, language: MethodDefinition
   return { ...method, id: BUILTIN_METHOD_ID, scope, stageCount: method.stages.length, updatedAt: 0 }
 }
 
-/** 单集作品也有第 1 集。 */
+/** 作品最多支持的集数。 */
+export const MAX_EPISODES = 100
+
+/** 确认总集数后按当前顺序编号。 */
 export interface EpisodeSpec {
   readonly episode: number
   readonly title: string
@@ -177,7 +180,6 @@ export interface CreateScriptInput {
   readonly title: string
   readonly methodId: MethodId
   readonly source: BasisRef
-  readonly episodes: readonly EpisodeSpec[]
 }
 
 /** 原文与作品在同一事务中创建。同域重试须沿用同一请求标识。 */
@@ -186,7 +188,6 @@ export interface CreateFromTextInput {
   readonly methodId: MethodId
   readonly text: string
   readonly requestId: RequestId
-  readonly episodes: readonly EpisodeSpec[]
 }
 
 /** 资料正文使用 DOC 版本。selected 仅表示当前焦点步骤的选择。 */
@@ -206,6 +207,8 @@ export type ScriptChange =
   | { readonly kind: 'rename'; readonly title: string }
   | { readonly kind: 'archive' }
   | { readonly kind: 'unarchive' }
+  /** 初次确认只允许在首个分集阶段前。减少总集数须确认删除尾部各集。 */
+  | { readonly kind: 'setEpisodeCount'; readonly count: number; readonly confirmed: boolean }
   | { readonly kind: 'addEpisode'; readonly title: string }
   | { readonly kind: 'renameEpisode'; readonly episode: number; readonly title: string }
   | { readonly kind: 'deleteEpisode'; readonly episode: number; readonly confirmed: boolean }
@@ -225,6 +228,7 @@ export interface ScriptSummary {
   readonly revision: number
   readonly progress: Progress
   readonly excerpt: string
+  /** 未确认或方法不分集时为 null。 */
   readonly episodeCount: number | null
   readonly archived: boolean
   readonly updatedAt: number
@@ -381,6 +385,8 @@ export interface ScriptView extends ScriptSummary {
   readonly supplements?: readonly WorkMaterial[]
   readonly method: MethodSnapshot
   readonly source: BasisRef
+  /** 仅在当前位置可以进入首个分集阶段时提供。首阶段即分集的作品先以首步、空集号定位，不能运行。 */
+  readonly suggestedEpisodeCount?: number
   readonly episodes: readonly EpisodeSpec[]
   /** 与 episodes 同序，记录永久集键，显示集号从 1 连续编号。 */
   readonly episodeKeys: readonly number[]

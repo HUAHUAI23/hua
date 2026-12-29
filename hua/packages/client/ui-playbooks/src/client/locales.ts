@@ -144,8 +144,8 @@ export const en = {
   methodChecking: 'Checking file…',
   methodConfirm: 'Import method',
   methodStats: '{stages} stages · {steps} steps · {modules} modules',
-  methodMinaNote: 'Hua uses its own model and output format. Episode references follow the current episode and stage continuity settings.',
-  methodInvalidFile: 'Choose a valid Hua or mina v4 method file. Check that the steps and modules it uses are included.',
+  methodMinaNote: 'hua uses its own model and output format. Episode references follow the current episode and stage continuity settings.',
+  methodInvalidFile: 'Choose a valid hua or mina v4 method file. Check that the steps and modules it uses are included.',
   emptyOutline: 'Add a stage to choose what the first step should produce.',
   methodBlank: 'Start with a blank method',
   methodDescription: 'Description',
@@ -317,13 +317,17 @@ export const en = {
   fieldSource: 'Story or source text',
   sourceError: 'Failed to load source documents.',
   sourceMissing: 'The chosen document is no longer available. Select another one.',
-  fieldEpisodes: 'Episodes',
+  fieldEpisodes: 'Total episodes',
+  gateHint: 'Confirm the total to start writing by episode.',
+  gateSubmit: 'Confirm and continue',
+  changeCount: 'Update total',
+  shrinkEpisodes: 'Reduce the total to {count} episodes?',
+  shrinkDetail: 'This will remove all later episodes and their adopted drafts from this work.',
   episodeDefaultTitle: 'Episode {episode}',
   createSubmit: 'Create work',
   validationTitleRequired: 'Enter a title.',
   validationMethodRequired: 'Select a writing method.',
   validationSourceRequired: 'Select a source document.',
-  validationEpisodesRequired: 'Add at least one episode with a non-empty title.',
   detailBackToList: 'All works',
   detailEpisodeLabel: 'Episode',
   detailSeriesEpisode: 'Whole work',
@@ -891,13 +895,17 @@ export const zh: Record<PlaybooksLocaleKey, string> = {
   fieldSource: '故事或原文',
   sourceError: '加载原文列表失败。',
   sourceMissing: '所选文档已不可用，请重新选择。',
-  fieldEpisodes: '集数',
+  fieldEpisodes: '总集数',
+  gateHint: '确认总集数后，开始分集写作。',
+  gateSubmit: '确认并进入分集',
+  changeCount: '修改总集数',
+  shrinkEpisodes: '将总集数减至 {count} 集？',
+  shrinkDetail: '这会从作品中移除后续各集及其已采用的稿件。',
   episodeDefaultTitle: '第 {episode} 集',
   createSubmit: '新建作品',
   validationTitleRequired: '请输入标题。',
   validationMethodRequired: '请选择一种写作方法。',
   validationSourceRequired: '请选择一份原文文档。',
-  validationEpisodesRequired: '请至少保留 1 集且填写每集标题。',
   detailBackToList: '返回列表',
   detailEpisodeLabel: '分集',
   detailSeriesEpisode: '全文',
@@ -1180,5 +1188,6 @@ export function writingTokens(metrics: Readonly<Record<string, number>>, t: Tran
  */
 export function episodeLabel(t: TranslateFn, item: { readonly episode: number, readonly title: string }): string {
   const number = formatMessage(t('episodeNumberLabel'), { episode: item.episode })
-  return !item.title || item.title === number ? number : formatMessage(t('episodeOption'), item)
+  const defaultTitle = [zh, en].some(locale => item.title === formatMessage(locale.episodeDefaultTitle, item))
+  return !item.title || item.title === number || defaultTitle ? number : formatMessage(t('episodeOption'), item)
 }

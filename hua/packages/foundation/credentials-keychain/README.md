@@ -10,7 +10,7 @@
 
 ## 浏览器与命令行
 
-`runtime: web` 使用[浏览器版凭据存储](../../../docs/adr/0006-byok-keychain-no-fallback.md)。在首次保存时创建系统主密钥，登录管理页通过仅限 Host 的 `huaCredentialStorage.status()` 查看方式，确认后才可调用 `enableFile()`。文件模式的保护范围和恢复步骤见[运行手册](../../../docs/runbooks/web-access.md)。不读取旧 YAML 或同名环境变量。错误码 `HUA_KEYCHAIN_SETUP_REQUIRED` 提示用户进入管理页，`HUA_KEYCHAIN_RECOVERY_REQUIRED` 提示恢复原来源。
+`runtime: web` 使用[浏览器版凭据存储](../../../docs/adr/0006-byok-keychain-no-fallback.md)。Linux 发现 Secret Service 后还要确认系统的 secret-tool 可执行。首次保存时创建系统主密钥。首次授权中断且没有密文时，恢复服务后可重试钥匙串，不能改用文件。登录管理页通过仅限 Host 的 `huaCredentialStorage.status()` 查看方式，确认后才可调用 `enableFile()`。文件模式的保护范围和恢复步骤见[运行手册](../../../docs/runbooks/web-access.md)。不读取旧 YAML 或同名环境变量。错误码 `HUA_KEYCHAIN_SETUP_REQUIRED` 提示用户进入管理页，`HUA_KEYCHAIN_RECOVERY_REQUIRED` 提示恢复原来源。
 
 Linux 没有用户总线时无需安装 `busctl`。已记录的来源不随运行环境变化。浏览器版和桌面版遇到对方的凭据分别报 `HUA_KEYCHAIN_DESKTOP_DIRECTORY` 和 `HUA_KEYCHAIN_WEB_DIRECTORY`，提示分开使用数据目录。仅在浏览器版凭据无法恢复、所有者重新验证密码并确认后，登录管理页可调用 `reset()`，在写锁内留存旧文件并重新初始化。中断后请检查备份和来源记录，按运行手册重试。
 

@@ -488,6 +488,33 @@ describe('@hua/gen-tasks', () => {
     },
   )
 
+  it('按发起会话恢复提交中的任务，重复查看不重复对账，也不替其他会话提交', async () => {
+    const submit = vi.fn<GenTaskDependencies['submit']>()
+    const { env, deps, service } = await fixture(submit)
+    const input = agentInput('owner')
+    const { id } = service.create(input)
+    const other = service.create({ ...agentInput('other'), idempotencyKey: 'other' })
+    service.dispose()
+    env.database.transaction(db => db.run(
+      "UPDATE gen_tasks SET status='submitting',attempt=1,submission_token='paid',connection_id=? WHERE id=?", [connectionId, id],
+    ))
+    const recovered = vi.fn()
+    const cli = new GenTasksService({ ...deps, config: { recoverOnStartup: false }, recovered })
+    const sessions = [input.origin.initiator.sessionId]
+    expect(cli.resumeSessions([], 'recover')).toEqual([])
+    expect(cli.resumeSessions(sessions, 'observe')).toMatchObject([{ id, status: 'submitting' }])
+    await Promise.resolve()
+    expect(recovered).not.toHaveBeenCalled()
+    expect(cli.resumeSessions(sessions, 'recover')).toMatchObject([{ id, status: 'submitting' }])
+    cli.resumeSessions(sessions, 'recover')
+    await vi.waitFor(() => { expect(cli.get(id)?.status).toBe('unknown') })
+    expect(cli.resumeSessions(sessions, 'recover')).toMatchObject([{ id, status: 'unknown', attempt: 1 }])
+    expect(cli.get(other.id)?.status).toBe('queued')
+    expect(recovered).toHaveBeenCalledExactlyOnceWith(id, 'submitting')
+    expect(submit).not.toHaveBeenCalled()
+    cli.dispose()
+  })
+
   it('commits the restore marker, task attempts and Agent deliveries together before any submission', async () => {
     const sent = Promise.withResolvers<ProviderStart>()
     const before = vi.fn<GenTaskDependencies['submit']>().mockReturnValue(sent.promise)

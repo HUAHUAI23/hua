@@ -55,7 +55,6 @@ export const publish = {
 export const create = {
   title: text, methodId: { type: 'string', description: '省略时使用内置短剧创作方法。' },
   language: { type: 'string', enum: ['zh-Hans', 'en'], description: '仅内置方法可用，默认 zh-Hans。' }, source: basis,
-  episodes: { type: 'array', required: true, items: { ...object, properties: { episode: integer, title: text } } },
 } as const
 
 /** @param args - 模型实参。

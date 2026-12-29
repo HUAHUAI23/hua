@@ -1,5 +1,5 @@
 /** Linux 无用户总线时无需 busctl，有总线时必须确认两类服务都不存在。 */
-import { lstatSync, statSync } from 'node:fs'
+import { accessSync, constants, lstatSync, statSync } from 'node:fs'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createSystemKeychain } from '../src/system-keychain.ts'
 
@@ -8,6 +8,7 @@ const present = JSON.stringify({ type: 'as', data: [['org.freedesktop.secrets']]
 
 vi.mock('node:fs', { spy: true })
 beforeEach(() => {
+  vi.mocked(accessSync).mockReturnValue(undefined)
   vi.stubEnv('DBUS_SESSION_BUS_ADDRESS', 'unix:path=/session/bus')
   if (!process.getuid) vi.stubGlobal('process', { ...process, getuid: () => 1000 })
 })
@@ -15,6 +16,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
   vi.mocked(lstatSync).mockReset()
+  vi.mocked(accessSync).mockReset()
 })
 
 it('没有用户总线时不运行 busctl，路径不可访问时停止探测', async () => {
@@ -61,7 +63,9 @@ it('探测异常或损坏的响应不能解释为系统没有钥匙串', async (
 it('已发现 Secret Service 后缺少 secret-tool 时停止读写', async () => {
   const run = vi.fn<Parameters<typeof createSystemKeychain>[1]>().mockResolvedValueOnce(present).mockRejectedValue(new Error('ENOENT'))
   const store = createSystemKeychain('linux', run)
-  expect(await store.available()).toBe(true)
+  vi.mocked(accessSync).mockImplementationOnce(() => { throw new Error('ENOENT') })
+  await expect(store.available()).rejects.toThrow('ENOENT')
+  expect(accessSync).toHaveBeenCalledWith('/usr/bin/secret-tool', constants.X_OK)
   await expect(store.save('id', 'key')).rejects.toThrow('ENOENT')
   await expect(store.load('id')).rejects.toThrow('ENOENT')
   expect(run.mock.calls.map(([file]) => file)).toEqual(['/usr/bin/busctl', '/usr/bin/secret-tool', '/usr/bin/secret-tool'])
@@ -74,6 +78,7 @@ it.each(['linux', 'darwin'] as const)('%s 只通过标准输入保存主密钥',
   const store = createSystemKeychain(platform, run)
   if (platform === 'darwin') expect(await store.available()).toBe(true)
   await store.save(id, value)
+  if (platform === 'linux') expect(run.mock.calls[0]![1]).toContain('--label=hua Web')
   expect(await store.load(id)).toBe(value)
   expect(run.mock.calls[0]![2]).toContain(value)
   for (const [, args] of run.mock.calls) expect(JSON.stringify(args)).not.toContain(value)

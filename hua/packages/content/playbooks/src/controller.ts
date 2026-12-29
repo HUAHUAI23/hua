@@ -264,7 +264,7 @@ export class PlaybooksController extends TypertRemoteService implements Omit<Pla
   /**
    * 在已授权作用域内创建作品。
    * @param scope - 目标作用域；传 null 时采用 Host 解析的绑定作用域。
-   * @param input - 标题、方法、原文起点和集目录。
+   * @param input - 标题、方法和原文起点。
    * @returns 修订 1 的作品视图。
    */
   @Remote
