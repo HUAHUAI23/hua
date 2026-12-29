@@ -17,7 +17,7 @@ import { stores } from './subjects.ts'
 const DEFAULT_TTL_MS = 15 * 60_000
 const subjects = { membership: 'membership_order', space_addon: 'membership_order', credit_top_up: 'credit_top_up' } as const
 /** Shown in the payer's app. */
-const descriptions = { membership: 'Hua 会员', space_addon: 'Hua 云空间容量包', credit_top_up: 'Hua 额度充值' }
+const descriptions = { membership: 'hua 会员', space_addon: 'hua 云空间容量包', credit_top_up: 'hua 额度充值' }
 
 function view(order: StoredOrder, payment: PaymentView | undefined): Order {
   if (!payment) throw new Error('Missing order payment')

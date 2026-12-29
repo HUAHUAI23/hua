@@ -23,7 +23,7 @@ const data = join(home, '.hua-web')
 const ffmpeg = join(root, 'ffmpeg')
 const tools = JSON.parse(readFileSync(join(ffmpeg, 'manifest.json'), 'utf8'))
 Object.assign(process.env, {
-  HUA_HOME: data, DSH_HOME: join(data, 'dsh'), DSH_CLIENT_TITLE: 'Hua',
+  HUA_HOME: data, DSH_HOME: join(data, 'dsh'), DSH_CLIENT_TITLE: 'hua',
   HUA_MODEL_MODE: 'real',
   HUA_FFMPEG_ROOT: ffmpeg, HUA_FFMPEG_VERSION: tools.version,
   HUA_FFMPEG_SHA256: tools.ffmpegSha256, HUA_FFPROBE_SHA256: tools.ffprobeSha256,
@@ -93,7 +93,7 @@ async function preflight() {
   const timeout = setTimeout(() => host.kill('SIGKILL'), 90_000)
   try {
     for await (const line of createInterface({ input: host.stdout })) {
-      if (!line.startsWith('Hua: ')) continue
+      if (!line.startsWith('hua: ')) continue
       const url = new URL(line.slice(5))
       if (url.hostname !== '127.0.0.1') break
       const response = await fetch(new URL('/auth', url), { signal: AbortSignal.timeout(5000), redirect: 'error' })
@@ -154,7 +154,7 @@ async function main() {
 try {
   await main()
 } catch (error) {
-  console.error('Hua Web 操作未完成。', error.message)
+  console.error('hua Web 操作未完成。', error.message)
   const hint = recoveryHint()
   if (hint && hint !== error.message) console.error(hint)
   process.exitCode = 1

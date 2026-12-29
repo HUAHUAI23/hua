@@ -97,7 +97,7 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
   const remote = !isLoopbackHost(config.host) || ctx.connection.allowsRemoteAuthorities
     || config.trustedHosts.some(host => !local(new URL('http://' + host).hostname))
     || (publicUrl !== undefined && !local(publicUrl.hostname))
-  if (remote && !record) throw new Error('请先在本机打开 Hua 设置密码，再启用远程访问')
+  if (remote && !record) throw new Error('请先在本机打开 hua 设置密码，再启用远程访问')
   const secure = config.tls || publicUrl?.protocol === 'https:'
   if (remote && !secure) ctx.logger.warn('远程 HTTP 未加密，密码和登录凭据可能被窃取。请改用 HTTPS 或 SSH 转发')
   const sessions = new Map<string, Session>()
@@ -287,7 +287,7 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
     })
   })
   ctx.on('webserver/entry-url', (url, entries) => {
-    entries.push({ label: 'Hua', url, open: true })
+    entries.push({ label: 'hua', url, open: true })
   })
   ctx.provide('huaWebAccess', true)
 }

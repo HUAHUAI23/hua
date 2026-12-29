@@ -18,7 +18,7 @@ export function alipayFields({ tradeNo, amount, receipt = '2026122422001400001',
     app_id: credential.app_id, auth_app_id: credential.app_id, seller_id: merchant_id, buyer_id: '2088000000000002',
     notify_id: event, notify_type: 'trade_status_sync', notify_time: '2026-12-24 12:00:05', charset: 'utf-8', version: '1.0',
     out_trade_no: tradeNo, trade_no: receipt, trade_status: state === 'paid' ? 'TRADE_SUCCESS' : 'TRADE_CLOSED',
-    subject: 'Hua 会员', total_amount: total, receipt_amount: total,
+    subject: 'hua 会员', total_amount: total, receipt_amount: total,
     gmt_create: '2026-12-24 12:00:00', gmt_payment: '2026-12-24 12:00:04',
   }
 }

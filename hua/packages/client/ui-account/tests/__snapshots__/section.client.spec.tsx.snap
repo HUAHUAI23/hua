@@ -2,7 +2,7 @@
 
 exports[`account page snapshots in en > build without a cloud environment 1`] = `
 [
-  "Hua account",
+  "hua account",
   "This version is not connected to the cloud",
   "Sign-in, membership and cloud AI are unavailable. Local creation and your own API keys work as usual.",
 ]
@@ -10,7 +10,7 @@ exports[`account page snapshots in en > build without a cloud environment 1`] = 
 
 exports[`account page snapshots in en > expired grace period 1`] = `
 [
-  "Hua account",
+  "hua account",
   "林青 | Signed in",
   "Refresh",
   "Sign out",
@@ -32,7 +32,7 @@ exports[`account page snapshots in en > expired grace period 1`] = `
 
 exports[`account page snapshots in en > grace period after a failed refresh 1`] = `
 [
-  "Hua account",
+  "hua account",
   "林青 | Signed in",
   "Refresh",
   "Sign out",
@@ -57,14 +57,14 @@ exports[`account page snapshots in en > grace period after a failed refresh 1`] 
 
 exports[`account page snapshots in en > loading 1`] = `
 [
-  "Hua account",
+  "hua account",
   "Loading account…",
 ]
 `;
 
 exports[`account page snapshots in en > member with quota, add-on and sync time 1`] = `
 [
-  "Hua account",
+  "hua account",
   "林青 | Signed in",
   "Refresh",
   "Sign out",
@@ -87,7 +87,7 @@ exports[`account page snapshots in en > member with quota, add-on and sync time 
 
 exports[`account page snapshots in en > offline start with cached data 1`] = `
 [
-  "Hua account",
+  "hua account",
   "The account service is unavailable. Your local work remains available.",
   "Offline. Showing the data from the last sync.",
   "Retry",
@@ -112,7 +112,7 @@ exports[`account page snapshots in en > offline start with cached data 1`] = `
 
 exports[`account page snapshots in en > real zero balance and capacity 1`] = `
 [
-  "Hua account",
+  "hua account",
   "林青 | Signed in",
   "Refresh",
   "Sign out",
@@ -173,7 +173,7 @@ exports[`account page snapshots in en > shares localized credit and availability
 
 exports[`account page snapshots in en > signed out with public prices 1`] = `
 [
-  "Hua account",
+  "hua account",
   "Sign in to see your membership and credits",
   "Local creation and your own API keys work without signing in.",
   "Sign in",
@@ -195,7 +195,7 @@ exports[`account page snapshots in en > signed out with public prices 1`] = `
 
 exports[`account page snapshots in zh > build without a cloud environment 1`] = `
 [
-  "Hua 账号",
+  "hua 账号",
   "当前版本未接入云端",
   "无法登录或使用会员与云端 AI，本地创作与自备密钥不受影响。",
 ]
@@ -203,7 +203,7 @@ exports[`account page snapshots in zh > build without a cloud environment 1`] = 
 
 exports[`account page snapshots in zh > expired grace period 1`] = `
 [
-  "Hua 账号",
+  "hua 账号",
   "林青 | 已登录",
   "刷新",
   "退出登录",
@@ -225,7 +225,7 @@ exports[`account page snapshots in zh > expired grace period 1`] = `
 
 exports[`account page snapshots in zh > grace period after a failed refresh 1`] = `
 [
-  "Hua 账号",
+  "hua 账号",
   "林青 | 已登录",
   "刷新",
   "退出登录",
@@ -250,14 +250,14 @@ exports[`account page snapshots in zh > grace period after a failed refresh 1`] 
 
 exports[`account page snapshots in zh > loading 1`] = `
 [
-  "Hua 账号",
+  "hua 账号",
   "正在加载账号…",
 ]
 `;
 
 exports[`account page snapshots in zh > member with quota, add-on and sync time 1`] = `
 [
-  "Hua 账号",
+  "hua 账号",
   "林青 | 已登录",
   "刷新",
   "退出登录",
@@ -280,7 +280,7 @@ exports[`account page snapshots in zh > member with quota, add-on and sync time 
 
 exports[`account page snapshots in zh > offline start with cached data 1`] = `
 [
-  "Hua 账号",
+  "hua 账号",
   "账号服务暂时不可用，本地创作不受影响",
   "当前离线，显示上次同步的数据。",
   "重试",
@@ -305,7 +305,7 @@ exports[`account page snapshots in zh > offline start with cached data 1`] = `
 
 exports[`account page snapshots in zh > real zero balance and capacity 1`] = `
 [
-  "Hua 账号",
+  "hua 账号",
   "林青 | 已登录",
   "刷新",
   "退出登录",
@@ -366,7 +366,7 @@ exports[`account page snapshots in zh > shares localized credit and availability
 
 exports[`account page snapshots in zh > signed out with public prices 1`] = `
 [
-  "Hua 账号",
+  "hua 账号",
   "登录后查看会员与额度",
   "本地创作与自备密钥无需登录。",
   "登录",

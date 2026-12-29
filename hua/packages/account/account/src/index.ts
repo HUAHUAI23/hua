@@ -428,7 +428,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
 
   private async pollTokens(deviceCode: string, verifier: string, expiresAt: number, signal: AbortSignal) {
     const body = JSON.stringify({
-      device_code: deviceCode, pkce_verifier: verifier, device_info: { ...deviceInfo(this.deviceId), name: 'Hua Web' },
+      device_code: deviceCode, pkce_verifier: verifier, device_info: { ...deviceInfo(this.deviceId), name: 'hua Web' },
     })
     let interval = 5000
     while (Date.now() < expiresAt) {
@@ -802,4 +802,4 @@ function isProtocolError(error: unknown): boolean { return error instanceof Acco
 function isKeychainError(error: unknown): boolean { return error instanceof AccountError && error.code === 'HUA_ACCOUNT_KEYCHAIN_ERROR' }
 function isExpiredToken(error: unknown): error is AccountError & { code: 'HUA_ACCOUNT_NOT_SIGNED_IN' | 'HUA_ACCOUNT_LOGIN_EXPIRED' } { return error instanceof AccountError && (error.code === 'HUA_ACCOUNT_NOT_SIGNED_IN' || error.code === 'HUA_ACCOUNT_LOGIN_EXPIRED') }
 function platformName(): 'macos' | 'windows' | 'linux' { return process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'windows' : 'linux' }
-function deviceInfo(deviceId: string) { return { device_id: deviceId, platform: platformName(), arch: process.arch === 'arm64' ? 'arm64' : 'x64', client_version: '0.2.3-alpha.4', name: 'Hua desktop' } }
+function deviceInfo(deviceId: string) { return { device_id: deviceId, platform: platformName(), arch: process.arch === 'arm64' ? 'arm64' : 'x64', client_version: '0.2.3-alpha.4', name: 'hua desktop' } }
