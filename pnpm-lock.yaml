@@ -3047,6 +3047,9 @@ importers:
       '@hua/chains':
         specifier: workspace:~
         version: link:../../content/chains
+      '@hua/compose':
+        specifier: workspace:~
+        version: link:../../media/compose
       '@hua/compose-planner':
         specifier: workspace:~
         version: link:../../content/compose-planner

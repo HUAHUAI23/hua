@@ -89,25 +89,193 @@ function inferOutputSize(media: ComposePlannerMediaInfo | undefined): EditList['
 }
 
 
+/** 画布媒体在导出剪辑素材时的来源节点与可读标题。 */
+export interface CanvasComposeMediaLabel {
+  readonly title?: string
+  readonly nodeId?: NodeId
+}
+
+function compareCanvasNodePosition(left: CanvasNode, right: CanvasNode): number {
+  return left.frame.position.x - right.frame.position.x
+    || left.frame.position.y - right.frame.position.y
+    || left.id.localeCompare(right.id)
+}
+
+/**
+ * 按接续边拓扑顺序排列画布节点；无接续关系或分叉时按画布坐标从左到右、从上到下及节点 ID 稳定排序。
+ * @param snapshot - 画布节点与连线快照。
+ * @returns 与 Y.Map 存储遍历顺序无关的确定性节点序列。
+ */
+export function orderCanvasComposeNodes(snapshot: Pick<CanvasSnapshot, 'nodes' | 'edges'>): CanvasNode[] {
+  const byPosition = snapshot.nodes.toSorted(compareCanvasNodePosition)
+  const nodesById = new Map(byPosition.map(node => [node.id, node]))
+  const predecessors = new Map<NodeId, Set<NodeId>>()
+  const rawSuccessors = new Map<NodeId, Set<NodeId>>()
+  for (const edge of snapshot.edges) {
+    if (edge.kind !== 'continuation' || edge.source === edge.target) continue
+    if (!nodesById.has(edge.source) || !nodesById.has(edge.target)) continue
+    predecessors.set(edge.target, (predecessors.get(edge.target) ?? new Set()).add(edge.source))
+    rawSuccessors.set(edge.source, (rawSuccessors.get(edge.source) ?? new Set()).add(edge.target))
+  }
+  const successors = new Map<NodeId, NodeId[]>()
+  for (const [sourceId, targets] of rawSuccessors) {
+    successors.set(
+      sourceId,
+      [...targets].flatMap(id => {
+        const found = nodesById.get(id)
+        return found ? [found] : []
+      }).sort(compareCanvasNodePosition).map(node => node.id),
+    )
+  }
+  const visited = new Set<NodeId>()
+  const ordered: CanvasNode[] = []
+  const isReady = (id: NodeId) =>
+    !visited.has(id) && [...(predecessors.get(id) ?? [])].every(pred => visited.has(pred))
+  const visitFrom = (node: CanvasNode) => {
+    if (visited.has(node.id)) return
+    visited.add(node.id)
+    ordered.push(node)
+    for (const nextId of successors.get(node.id) ?? []) {
+      const next = nodesById.get(nextId)
+      if (next && isReady(nextId)) visitFrom(next)
+    }
+  }
+  while (ordered.length < byPosition.length) {
+    const start = byPosition.find(node => isReady(node.id))
+      ?? byPosition.find(node => !visited.has(node.id))
+    if (!start) break
+    visitFrom(start)
+  }
+  return ordered
+}
+
+/**
+ * 为同名非空镜头标题追加递增序号，单一标题保持原样，避免与已有标题重名。
+ * @param titles - 按播放或选片顺序排列的原始标题。
+ * @returns 区分同名项后的标题数组；空白标题返回 undefined 以便界面按语言回退。
+ */
+export function disambiguateShotTitles(titles: readonly (string | undefined)[]): (string | undefined)[] {
+  const trimmed = titles.map(title => {
+    const clean = title?.trim()
+    return clean ? clean : undefined
+  })
+  const counts = new Map<string, number>()
+  for (const title of trimmed) {
+    if (title !== undefined) counts.set(title, (counts.get(title) ?? 0) + 1)
+  }
+  const used = new Set<string>()
+  for (const [title, count] of counts) {
+    if (count === 1) used.add(title)
+  }
+  const nextIndex = new Map<string, number>()
+  return trimmed.map(title => {
+    if (title === undefined || (counts.get(title) ?? 0) <= 1) return title
+    let seq = (nextIndex.get(title) ?? 0) + 1
+    while (used.has(`${title} ${String(seq)}`)) seq += 1
+    nextIndex.set(title, seq)
+    const numbered = `${title} ${String(seq)}`
+    used.add(numbered)
+    return numbered
+  })
+}
+
+/**
+ * 从画布排序后的节点收集视频和音频的可读标题及来源节点，供剪辑素材导出复用。
+ * @param ctx - 提供画布服务的 Host 上下文。
+ * @param canvasId - 当前成片关联的画布 ID。
+ * @returns 画布标题与媒体 ID 到来源标签的映射。
+ */
+export function resolveCanvasMediaLabels(
+  ctx: Pick<Context, 'canvas'>,
+  canvasId: CanvasId,
+): { readonly canvasTitle: string; readonly labels: Map<MediaObjectId, readonly CanvasComposeMediaLabel[]> } {
+  const meta = ctx.canvas.get(canvasId)
+  const orderedNodes = orderCanvasComposeNodes(ctx.canvas.read(canvasId))
+  const labels = new Map<MediaObjectId, CanvasComposeMediaLabel[]>()
+  const seenNodeMedia = new Set<string>()
+  const record = (mediaId: MediaObjectId, title: string | undefined, nodeId?: NodeId) => {
+    const dedupeKey = `${mediaId}:${nodeId ?? ''}`
+    if (seenNodeMedia.has(dedupeKey)) return
+    seenNodeMedia.add(dedupeKey)
+    const clean = title?.trim()
+    const list = labels.get(mediaId) ?? []
+    list.push({ ...(clean ? { title: clean } : {}), ...(nodeId ? { nodeId } : {}) })
+    labels.set(mediaId, list)
+  }
+  for (const { id: nodeId, data } of orderedNodes) {
+    if (data.nodeType === 'video_generation') {
+      for (const mediaId of effectiveOutput(data.mediaView) ?? []) record(mediaId, data.title, nodeId)
+    } else if (data.nodeType === 'local_upload' && data.media) {
+      record(data.media.mediaObjectId, data.title || data.media.name, nodeId)
+    }
+  }
+  for (const { id: nodeId, data } of orderedNodes) {
+    if (data.nodeType === 'video_generation') {
+      for (const version of data.mediaView.versions) {
+        for (const mediaId of version.mediaIds) record(mediaId, data.title, nodeId)
+      }
+      const references = data.mediaSlots.referenceAudios ?? []
+      for (const { source, order } of references) {
+        if (source.type !== 'media_object') continue
+        const title = references.length === 1 ? data.title : `${data.title} · ${String(order + 1)}`
+        record(source.mediaObjectId, title, nodeId)
+      }
+    } else if (data.nodeType === 'local_upload') {
+      for (const version of data.uploadHistory?.versions ?? []) {
+        record(version.mediaObjectId, data.title || version.name, nodeId)
+      }
+    }
+  }
+  return { canvasTitle: meta.title, labels }
+}
+
+/** planCut 输出的单条镜头来源与选版元数据。 */
+export type PlannedCutShot = Pick<PlannedShot, 'itemIndex' | 'shotIndex' | 'nodeId' | 'mediaId' | 'selected'> & {
+  readonly title?: string
+  readonly shotId?: ShotId
+}
+
+/** planCut 输出的剪辑清单与镜头序列。 */
+export interface PlannedCutResult {
+  readonly edl: EditList
+  readonly shots: readonly PlannedCutShot[]
+  readonly durationMs: number
+}
+
+function labelCut(edl: EditList, rawShots: readonly PlannedCutShot[], durationMs: number): PlannedCutResult {
+  const titles = disambiguateShotTitles(rawShots.map(shot => shot.title))
+  const shots = rawShots.map(({ title: _original, ...shot }, index) => {
+    const title = titles[index]
+    return { ...shot, ...(title && { title }) }
+  })
+  const clips = edl.clips.map((clip, index) => {
+    const shot = shots[index]
+    if (shot?.mediaId !== clip.mediaId) return clip
+    return { ...clip, nodeId: shot.nodeId, ...(shot.title && { title: shot.title }) }
+  })
+  return { edl: { ...edl, clips }, shots, durationMs }
+}
+
 /**
  * @param ctx - Host 画布、媒体库和分镜规划器。
  * @param input - 目标画布与规划选项。指定镜号或接缝要求时必须使用分镜。
  * @returns 固定媒体版本的剪辑清单与来源节点。
  */
-export function planCut(ctx: Context, input: PlanComposeInput & { canvasId: CanvasId; fromCanvas?: boolean }) {
+export function planCut(ctx: Context, input: PlanComposeInput & { canvasId: CanvasId; fromCanvas?: boolean }): PlannedCutResult {
   const { canvasId, scope, fromCanvas, ...options } = input
   const byShot = options.shotIds || options.requireConfirmedSeams || options.documentId
   if (byShot || (!fromCanvas && scope.kind === 'project')) {
-    return ctx.composePlanner.plan({ scope, canvasId, ...options })
+    const planned = ctx.composePlanner.plan({ scope, canvasId, ...options })
+    return labelCut(planned.edl, planned.shots, planned.durationMs)
   }
   const meta = ctx.canvas.get(canvasId)
   if (scope.kind === 'project' ? meta.projectId !== scope.id : meta.projectId || canvasId !== scope.id) {
     throw new ComposePlannerError('HUA_COMPOSE_PLANNER_NOT_FOUND')
   }
   const clips: Cut[] = []
-  const shots: (Pick<PlannedShot, 'itemIndex' | 'shotIndex' | 'nodeId' | 'mediaId' | 'selected' | 'title'> & { shotId?: ShotId })[] = []
+  const rawShots: PlannedCutShot[] = []
   let size: EditList['output']['size'] = '1920x1080'
-  for (const { id: nodeId, data } of ctx.canvas.read(canvasId).nodes) {
+  for (const { id: nodeId, data } of orderCanvasComposeNodes(ctx.canvas.read(canvasId))) {
     const outputs = data.nodeType === 'video_generation' ? effectiveOutput(data.mediaView)
       : data.nodeType === 'local_upload' && data.media?.kind === 'video' ? [data.media.mediaObjectId] : undefined
     for (const mediaId of outputs ?? []) {
@@ -121,14 +289,14 @@ export function planCut(ctx: Context, input: PlanComposeInput & { canvasId: Canv
       if (media?.status !== 'ready' || !media.mime.startsWith('video/') || !media.durationMs) continue
       const itemIndex = clips.length
       if (itemIndex === 0) size = inferOutputSize(media)
-      shots.push({ itemIndex, shotIndex: itemIndex + 1, nodeId, mediaId, title: data.title,
+      rawShots.push({ itemIndex, shotIndex: itemIndex + 1, nodeId, mediaId, title: data.title,
         selected: data.nodeType === 'video_generation' && !!data.mediaView.selected })
       clips.push({ mediaId, inMs: 0, outMs: media.durationMs, audio: 'keep', dissolveMs: 0 })
     }
   }
   if (!clips.length) throw new ComposePlannerError('HUA_COMPOSE_PLANNER_MEDIA_UNAVAILABLE')
   const edl: EditList = { version: 1, clips, tracks: [], captions: [], output: { size, fps: 30, format: 'mp4' } }
-  return { edl, shots, durationMs: timelineDurationMs(clips) }
+  return labelCut(edl, rawShots, timelineDurationMs(clips))
 }
 
 function resolveOutputSource(

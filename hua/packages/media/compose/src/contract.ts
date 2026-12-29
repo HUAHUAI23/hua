@@ -79,6 +79,13 @@ export interface Compose {
    */
   get(projectId: LocalTaskScope, taskId: ComposeTaskId): ComposeView
   /**
+   * 读取指定任务入队时保存的合成清单；任务不存在或不属于该项目时报 HUA_COMPOSE_NOT_FOUND。
+   * @param projectId - 当前项目或独立画布。
+   * @param taskId - 本地任务 ID。
+   * @returns 任务固定的不可变 EDL 副本。
+   */
+  edl(projectId: LocalTaskScope, taskId: ComposeTaskId): EditList
+  /**
    * @param projectId - 当前项目或独立画布。
    * @param limit - 返回条数，1–20。
    * @returns 按创建时间、任务 ID 依次倒序排列的快照。

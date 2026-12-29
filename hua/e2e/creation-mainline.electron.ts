@@ -32,7 +32,7 @@ const EPISODE_SCRIPTS = [
 ] as const
 
 const INTERNAL_LEAK_PATTERN =
-  /\b(deepseek|generate_image|generate_video|split_text_to_canvases|canvas_add_nodes|canvas_export_media|compose_final_cut|playbook_run|compile_shots|documentId|canvasId|projectId|mediaObjectId|scriptId|candidateRunId|PlanGraph|Y\.Doc|char_[a-z0-9_]+|scene_[a-z0-9_]+|prop_[a-z0-9_]+|sh_[a-z0-9_]+|cgt-e2e-\d+)\b|[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}/iu
+  /\b(deepseek|generate_image|generate_video|split_text_to_canvases|canvas_add_nodes|canvas_export_media|export_cut_materials|compose_final_cut|playbook_run|compile_shots|documentId|canvasId|projectId|mediaObjectId|scriptId|candidateRunId|PlanGraph|Y\.Doc|char_[a-z0-9_]+|scene_[a-z0-9_]+|prop_[a-z0-9_]+|sh_[a-z0-9_]+|cgt-e2e-\d+)\b|[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}/iu
 
 const MODEL_KEY_PATTERN = /\b(?:image|video)\/[\w.-]+\/|\bdoubao[-_\s]+seedance[-_\s]+2[-_\s]+0[-_\s]+260128\b/iu
 
@@ -88,6 +88,21 @@ function createSineWave(outputPath: string, durationSeconds = 4): void {
     ['-y', '-v', 'error', '-f', 'lavfi', '-i', `sine=frequency=440:duration=${String(durationSeconds)}`, outputPath],
     { env: { ...process.env, LD_LIBRARY_PATH: join(root, 'lib') } },
   )
+}
+
+async function expectEditingMaterials(dir: string, nodeIds: readonly (string | null)[], gain: number) {
+  const manifest = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8')) as {
+    readonly items: readonly { fileName: string; nodeId?: string; role: string; bytes: number }[]
+  }
+  expect(manifest).toMatchObject({
+    canvasId: expect.any(String), deliveryKind: 'materials_bundle', subtitleFile: 'subtitles.srt', jianyingExtensionConnected: false,
+    items: [{ role: 'clip', nodeId: nodeIds[0] }, { role: 'clip', nodeId: nodeIds[1] }, { role: 'track', gain }],
+  })
+  for (const [index, item] of manifest.items.entries()) {
+    expect(item.fileName.startsWith(`0${String(index + 1)}-`)).toBe(true)
+    expect(await readFile(join(dir, item.fileName))).toHaveLength(item.bytes)
+  }
+  return readFile(join(dir, 'subtitles.srt'), 'utf8')
 }
 
 function expectMovie(filePath: string): void {
@@ -324,6 +339,7 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
   let writeCount = 0
   const sources: ReturnType<typeof handoffSource>[] = []
   let imageNodeId = ''
+  const exportReply = '已导出成片和剪辑素材包，含编号镜头、配乐、清单和字幕。未接入剪映扩展，未创建草稿。接入步骤见使用手册「插件与技能 → 技能与 MCP」。'
   let video1NodeId = ''
   let video2NodeId = ''
   let composeTaskId = ''
@@ -532,18 +548,13 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
           readonly draft: { readonly clips: readonly Record<string, unknown>[]; readonly output: Record<string, unknown> }
         }
         if (!audioMediaId || !draft?.clips?.length) return '缺少配乐或视频片段。'
-        const clips = [video1NodeId, video2NodeId].map(id => {
-          const mediaId = shots.find(shot => shot.nodeId === id)?.mediaId
-          return draft.clips.find(clip => clip.mediaId === mediaId)
-        })
-        if (clips.includes(undefined)) return '镜头与剪辑清单不匹配。'
+        expect(shots.map(shot => shot.nodeId)).toEqual([video1NodeId, video2NodeId])
         return {
           name: 'compose_final_cut',
           input: {
             fromCanvas: true,
             edl: {
               ...draft,
-              clips,
               tracks: [{ mediaId: audioMediaId, inMs: 0, outMs: 4000, atMs: 0, gain: 0.65 }],
               captions,
             },
@@ -563,15 +574,13 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
       }
       if (calls.length === 1) {
         return {
-          name: 'canvas_export_media',
-          input: {
-            directory: '导出/第 2 集-剪映素材',
-            kinds: ['video'],
-            captions,
-          },
+          name: 'export_cut_materials',
+          input: { directory: '导出/第 2 集-剪映素材', taskId: composeTaskId },
         }
       }
-      return '已导出成片、编号镜头、清单和字幕到「导出」。未连接剪映，尚未创建剪映草稿。'
+      expect(calls[1]?.text).toContain('未接入剪映扩展')
+      expect(calls[1]?.text).toContain('使用手册')
+      return exportReply
     }
 
     // 7) 开始新片子时提醒新建工作区
@@ -736,7 +745,7 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
       // 导出成片和剪映素材
       await app.chat(promptExport)
       await expect(
-        app.page.getByText('已导出成片、编号镜头、清单和字幕到「导出」。未连接剪映，尚未创建剪映草稿。', { exact: true }),
+        app.page.getByText(exportReply, { exact: true }),
       ).toBeVisible()
 
       const movieDir = join(wsDir, '导出/成片')
@@ -745,16 +754,7 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
       expectMovie(join(movieDir, exportedMovies[0]!))
 
       const jianyingDir = join(wsDir, '导出/第 2 集-剪映素材')
-      const manifest = JSON.parse(await readFile(join(jianyingDir, 'manifest.json'), 'utf8')) as {
-        readonly subtitleFile?: string
-        readonly items: readonly { readonly fileName: string; readonly nodeId: string }[]
-      }
-      expect(manifest.subtitleFile).toBe('subtitles.srt')
-      expect(manifest.items.map(item => item.nodeId)).toEqual([video1NodeId, video2NodeId])
-      for (const item of manifest.items) {
-        expect(existsSync(join(jianyingDir, item.fileName))).toBe(true)
-      }
-      const srt = await readFile(join(jianyingDir, 'subtitles.srt'), 'utf8')
+      const srt = await expectEditingMaterials(jianyingDir, [video1NodeId, video2NodeId], 0.65)
       expect(srt).toContain('灯塔窗前展开旧信')
       expect(srt).toContain('浓雾深处亮起船灯')
       await captureWalkthroughStep(app.page, '13-ep2-exported-movie-and-jianying')
@@ -1007,18 +1007,20 @@ test('同一创作主线全部由人手动操作画布与成片，不经助手�
       const composeDialog = app.page.getByTestId('canvas-compose-dialog')
       const clipBoxes = composeDialog.getByRole('checkbox')
       await expect(clipBoxes).toHaveCount(2)
-      // 两镜可能同名，按画布中的海报依次选取，不依赖素材列表的排列顺序。
-      for (const node of [restoredVideo1, restoredVideo2]) {
+      const titles = ['生成视频 1', '生成视频 2']
+      for (const [index, node] of [restoredVideo1, restoredVideo2].entries()) {
         const poster = node.locator('img[src*="?v=poster"]').first()
         await expectDecoded(poster, 'poster', 128)
-        const src = await poster.getAttribute('src')
-        const choice = composeDialog.locator('label').filter({ has: app.page.locator(`img[src="${src}"]`) })
-        await expectDecoded(choice.locator('img'), 'poster', 128)
-        await choice.getByRole('checkbox').check()
+        const choice = clipBoxes.nth(index)
+        const label = composeDialog.locator('label').filter({ has: app.page.getByRole('checkbox') }).nth(index)
+        await expect(label.locator('strong')).toHaveText(titles[index]!)
+        await expect(label.locator('img')).toHaveAttribute('src', await poster.getAttribute('src') ?? '')
+        await choice.check()
       }
       await captureWalkthroughStep(app.page, 'manual-07b-clip-picker')
       await composeDialog.getByRole('button', { name: '添加片段 (2)', exact: true }).click()
 
+      await expect(composeDialog.getByRole('group', { name: /^片段/ }).locator('strong')).toHaveText(titles)
       await composeDialog.getByRole('button', { name: '+ 字幕', exact: true }).click()
       await composeDialog.getByLabel('字幕内容').fill('煤油灯下展开旧信')
 
@@ -1030,6 +1032,11 @@ test('同一创作主线全部由人手动操作画布与成片，不经助手�
       await (await audioChooser).setFiles(wavPath)
       await composeDialog.getByLabel('音量（%）').fill('70')
       await expect(composeDialog.getByRole('button', { name: '合成', exact: true })).toBeEnabled()
+      await composeDialog.getByRole('button', { name: '导出剪辑素材', exact: true }).click()
+      await expect(composeDialog.getByText('已导出剪辑素材包')).toBeVisible()
+      await expect(composeDialog.getByText(/未接入剪映扩展.*使用手册/)).toBeVisible()
+      const srt = await expectEditingMaterials(join(app.home, 'materials'), [v1Id, v2Id], 0.7)
+      expect(srt).toContain('煤油灯下展开旧信')
       await captureWalkthroughStep(app.page, 'manual-08-compose-tracks-subtitles', { dark: true })
 
       await composeDialog.getByRole('button', { name: '合成', exact: true }).click()

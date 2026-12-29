@@ -7,7 +7,17 @@ import { QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } 
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { BasisStaleness, BasisRef, DocumentContent, DocumentId, DocumentVersionMeta, DocumentScope, DocumentView } from '@hua/documents/types'
-import type { ComposeProject, ComposeProgress, ComposeTarget, ComposeSaveResult, ComposeInput, ComposeReply, ComposeScope } from '@hua/compose/types'
+import type {
+  ComposeProject,
+  ComposeProgress,
+  ComposeTarget,
+  ComposeSaveResult,
+  ComposeInput,
+  ComposeMaterialsRequest,
+  ComposeMaterialsResult,
+  ComposeReply,
+  ComposeScope,
+} from '@hua/compose/types'
 import type { LocalUploadMedia } from '@hua/contracts'
 import type { CanvasId, ProjectId } from '@hua/ids'
 import type {
@@ -63,6 +73,7 @@ export interface ComposeActions {
   onReset(listener: () => void): () => void
   cancel(target: ComposeTarget): Promise<string>
   save(target: ComposeTarget): Promise<ComposeSaveResult>
+  exportMaterials(request: ComposeMaterialsRequest): Promise<ComposeMaterialsResult>
   plan(scope: ComposeScope): Promise<ComposeReply>
   validate(input: ComposeInput): Promise<ComposeReply>
   create(input: ComposeInput, key: string): Promise<ComposeReply>

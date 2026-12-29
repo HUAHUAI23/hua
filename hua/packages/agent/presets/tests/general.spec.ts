@@ -240,7 +240,7 @@ it('fails binding when storyAssets is absent', async () => {
 it('exposes local composition and chain tools when their services are available', async () => {
   const { ctx, open } = await host({ filmServices: true })
   const general = await open('general-compose')
-  for (const name of ['read_cut', 'check_cut', 'export_movie', 'compose_final_cut', 'check_task', 'cancel_task', 'compile_shots', 'write_script']) {
+  for (const name of ['read_cut', 'check_cut', 'export_movie', 'export_cut_materials', 'compose_final_cut', 'check_task', 'cancel_task', 'compile_shots', 'write_script']) {
     expect(ctx.huaTools.get(name, general)).toBeDefined()
   }
 })

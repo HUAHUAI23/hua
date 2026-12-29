@@ -27,7 +27,7 @@ const range = { mediaId: z.string(), inMs: draftNumber, outMs: draftNumber }
 const stored = z.object({
   draft: z.object({
     version: z.literal(1),
-    clips: z.array(z.object({ ...range, audio: z.enum(['keep', 'mute']), dissolveMs: draftNumber })),
+    clips: z.array(z.object({ ...range, nodeId: z.string().min(1).optional(), title: z.string().trim().min(1).optional(), audio: z.enum(['keep', 'mute']), dissolveMs: draftNumber })),
     tracks: z.array(z.object({ ...range, atMs: draftNumber, gain: draftNumber })),
     captions: z.array(z.object({ startMs: draftNumber, endMs: draftNumber, text: z.string() })),
     output: z.object({ size: z.enum(['1920x1080', '1080x1920']), fps: z.literal(30), format: z.literal('mp4') }),

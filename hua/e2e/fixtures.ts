@@ -424,7 +424,12 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
     await options.prepareHome?.(home)
     const { executablePath, projectDir } = desktopProject(home)
     if (options.saveMovie) {
-      await writeFile(join(home, 'zenity'), '#!/bin/sh\necho "$HUA_HOME/movie.mp4"\n', { mode: 0o700 })
+      await writeFile(join(home, 'zenity'), `#!/bin/sh
+case "$*" in
+  *--directory*) echo "$HUA_HOME/materials" ;;
+  *) echo "$HUA_HOME/movie.mp4" ;;
+esac
+`, { mode: 0o700 })
     }
     const providers = await configureByok(home, options)
     try {

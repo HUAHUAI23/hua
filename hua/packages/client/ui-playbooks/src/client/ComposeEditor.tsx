@@ -1,5 +1,5 @@
 /** 画布成片编辑器。只有当前草稿的预检结果可以用于合成。 */
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { uuidv7 } from '@hua/ids'
 import type { ComposeDraft, ComposeReply, ComposeScope } from '@hua/compose/types'
 import { ClipPreview, ComposeInspector } from './ComposeInspector.tsx'
@@ -24,17 +24,38 @@ interface Props {
 
 const first: Selection = { section: 'clips', index: 0 }
 
-function Picker({ sources, add, close, t }: Pick<Props, 'sources' | 't'> & {
+function disambiguateClipTitles(count: number, rawTitles: readonly string[] | undefined, fallbackPrefix: string): string[] {
+  const base = Array.from({ length: count }, (_, index) => rawTitles?.[index]?.trim() || `${fallbackPrefix} ${String(index + 1)}`)
+  const totals = new Map<string, number>()
+  for (const title of base) totals.set(title, (totals.get(title) ?? 0) + 1)
+  const used = new Set<string>()
+  for (const [title, total] of totals) {
+    if (total === 1) used.add(title)
+  }
+  const nextIndex = new Map<string, number>()
+  return base.map(title => {
+    if ((totals.get(title) ?? 0) <= 1) return title
+    let seq = (nextIndex.get(title) ?? 0) + 1
+    while (used.has(`${title} ${String(seq)}`)) seq += 1
+    nextIndex.set(title, seq)
+    const numbered = `${title} ${String(seq)}`
+    used.add(numbered)
+    return numbered
+  })
+}
+
+function Picker({ sources, sourceTitles, add, close, t }: Pick<Props, 'sources' | 't'> & {
+  sourceTitles: readonly string[]
   add: (clips: readonly Clip[]) => void
   close?: (() => void) | undefined
 }) {
   const [checked, setChecked] = useState<readonly number[]>([])
   if (!sources) return null
-  const clips = sources.draft.clips
+  const clips = sources.draft.clips.map((clip, index) => ({ ...clip, title: sourceTitles[index] }))
   return <div className={css.picker}>
     <div className={css.grid}>
       {clips.map((clip, index) => {
-        const title = sources.titles?.[index] || t('composeClip') + ' ' + String(index + 1)
+        const title = sourceTitles[index] || t('composeClip') + ' ' + String(index + 1)
         return <label key={index} title={title}>
           <img src={mediaUrl(clip.mediaId, true)} alt="" />
           <span><input type="checkbox" checked={checked.includes(index)} onChange={event => {
@@ -77,15 +98,27 @@ export function ComposeEditor({ session, scope, actions, sources, t }: Props) {
   const { projectId, canvasId } = scope
   const owner = useMemo(() => projectId ? { projectId } : { canvasId }, [projectId, canvasId])
   const issues = result?.kind === 'invalid' ? result.issues : []
+  const [draftMaterialsState, setDraftMaterialsState] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle')
+  const [jianyingConnected, setJianyingConnected] = useState(() => Boolean(sources?.jianyingConnected))
+  useEffect(() => {
+    if (sources?.jianyingConnected !== undefined) setJianyingConnected(sources.jianyingConnected)
+  }, [sources?.jianyingConnected])
+  const sourceTitles = useMemo(
+    () => disambiguateClipTitles(sources?.draft.clips.length ?? 0, sources?.titles, t('composeClip')),
+    [sources?.draft.clips.length, sources?.titles, t],
+  )
   const source = useCallback((clip: Clip) => {
-    const available = sources?.draft.clips ?? []
-    const index = available.findIndex(item => item.mediaId === clip.mediaId)
+    const available = sources?.draft.clips.find(item => item.mediaId === clip.mediaId)
     return {
-      title: sources?.titles?.[index] || t('composeClip') + ' ' + String((draft?.clips.indexOf(clip) ?? 0) + 1),
-      duration: available[index]?.outMs ?? clip.outMs,
+      title: clip.title ?? t('composeClip') + ' ' + String((draft?.clips.indexOf(clip) ?? 0) + 1),
+      duration: available?.outMs ?? clip.outMs,
     }
   }, [draft, sources, t])
+  const activeExport = useRef<symbol | undefined>(undefined)
+  useEffect(() => () => { activeExport.current = undefined }, [session])
   const edit = useCallback((next?: ComposeDraft) => {
+    activeExport.current = undefined
+    setDraftMaterialsState('idle')
     session.update({ draft: next, result: undefined, failed: false })
   }, [session])
   const closePicker = useCallback(() => { setPicking(undefined) }, [])
@@ -114,6 +147,8 @@ export function ComposeEditor({ session, scope, actions, sources, t }: Props) {
 
   async function request(call: () => Promise<ComposeReply>) {
     if (session.read().busy) return
+    activeExport.current = undefined
+    setDraftMaterialsState('idle')
     session.update({ busy: true, failed: false })
     try {
       const reply = await call()
@@ -126,6 +161,31 @@ export function ComposeEditor({ session, scope, actions, sources, t }: Props) {
       session.update({ failed: true, result: undefined })
     } finally {
       session.update({ busy: false })
+    }
+  }
+
+  async function exportDraftMaterials() {
+    if (!draft || activeExport.current || session.read().busy || result?.kind !== 'validated') return
+    const token = Symbol()
+    activeExport.current = token
+    const current = () => activeExport.current === token && session.read().draft === draft && session.read().result === result
+    setDraftMaterialsState('saving')
+    try {
+      const outcome = await actions.exportMaterials({ ...owner, canvasId, draft })
+      if (!current()) return
+      if (outcome.kind === 'saved') {
+        setJianyingConnected(outcome.jianyingConnected)
+        setDraftMaterialsState('saved')
+      } else if (outcome.kind === 'cancelled') {
+        setDraftMaterialsState('idle')
+      } else {
+        session.update({ result: { kind: 'invalid', issues: outcome.issues } })
+        setDraftMaterialsState('failed')
+      }
+    } catch {
+      if (current()) setDraftMaterialsState('failed')
+    } finally {
+      if (activeExport.current === token) activeExport.current = undefined
     }
   }
 
@@ -178,7 +238,9 @@ export function ComposeEditor({ session, scope, actions, sources, t }: Props) {
   const title = selected.section === 'clips' && clip ? source(clip).title :
     (music && musicNames.get(music.mediaId)) || t(selected.section === 'tracks' ? 'composeTrack' : 'composeCaption') + ' ' + String(selected.index + 1)
   return <div className={css.editor} aria-busy={busy}>
-    <ComposeTasks actions={actions} owner={owner} t={t} taskId={submitted ? result.taskId : undefined} editing={!!clip} />
+    <ComposeTasks actions={actions} owner={owner} t={t}
+      taskId={submitted ? result.taskId : undefined} editing={!!clip} submitted={submitted}
+      jianyingConnected={jianyingConnected} />
     {busy && <span role="status">{t('composeBusy')}</span>}
     {storageFailed && <p role="alert">{t('composeStorageFailed')}</p>}
     {failed && <div role="alert">{t('composeFailed')}
@@ -195,13 +257,13 @@ export function ComposeEditor({ session, scope, actions, sources, t }: Props) {
         {projectId && <button type="button" className={styles.secondaryButton}
           onClick={() => { void request(() => actions.plan(scope)) }}>{t('composeLoad')}</button>}
       </div>
-      <Picker sources={sources} t={t} add={add} />
+      <Picker sources={sources} sourceTitles={sourceTitles} t={t} add={add} />
     </fieldset> : <>
       <fieldset disabled={busy || submitted} className={css.work}>
         {!submitted && (typeof picking === 'number'
           ? <SoundtrackPicker scope={scope} actions={actions} t={t} close={closePicker} choose={setMusic} />
           : picking === 'clips'
-          ? <Picker sources={sources} t={t} add={add} close={closePicker} />
+          ? <Picker sources={sources} sourceTitles={sourceTitles} t={t} add={add} close={closePicker} />
           : <div className={css.stage}>
             <ClipPreview key={clip.mediaId + '/' + String(selected.index)} clip={clip} title={source(clip).title} t={t} />
             <div className={css.side}>
@@ -236,10 +298,19 @@ export function ComposeEditor({ session, scope, actions, sources, t }: Props) {
           <div className={css.spacer} />
           {result?.kind === 'validated' && <span role="status">{t('composeEstimate')} {seconds(result.durationMs, t)} · {Math.ceil(result.requiredBytes / 1048576)} MiB</span>}
           {!result && !busy && !failed && <span role="status">{t('composeChecking')}</span>}
+          {draftMaterialsState === 'failed' && <span role="alert">{t('composeMaterialsFailed')}</span>}
+          {draftMaterialsState === 'saved' && <span role="status">{t('composeMaterialsSaved')}</span>}
+          {'dshDesktop' in globalThis && <button type="button" className={styles.secondaryButton}
+            disabled={busy || failed || picking !== undefined || result?.kind !== 'validated' || draftMaterialsState === 'saving'}
+            title={!jianyingConnected ? t('composeMaterialsHint') : undefined}
+            onClick={() => { void exportDraftMaterials() }}>
+            {t(draftMaterialsState === 'saving' ? 'composeExportingMaterials' : 'composeExportMaterials')}
+          </button>}
           <button type="button" className={styles.primaryButton} disabled={busy || failed || picking !== undefined || result?.kind !== 'validated'}
-            onClick={() => { void request(() => actions.create({ ...owner, draft }, uuidv7())) }}>{t('composeCreate')}</button>
+            onClick={() => { void request(() => actions.create({ ...owner, canvasId, draft }, uuidv7())) }}>{t('composeCreate')}</button>
         </>}
       </div>
+      {!submitted && draftMaterialsState === 'saved' && !jianyingConnected && <p className={css.note}>{t('composeMaterialsHint')}</p>}
     </>}
   </div>
 }

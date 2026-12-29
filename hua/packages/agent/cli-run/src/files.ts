@@ -34,7 +34,12 @@ export class RunFiles {
   }
 
   exported(exec: ToolExecution, value: unknown): void {
-    if (exec.name !== 'playbook_export_work' && exec.name !== 'export_movie' && exec.name !== 'canvas_export_media') return
+    if (
+      exec.name !== 'playbook_export_work'
+      && exec.name !== 'export_movie'
+      && exec.name !== 'export_cut_materials'
+      && exec.name !== 'canvas_export_media'
+    ) return
     const session = exec.agent?.session
     if (!session || !record(value)) return
     const cwd = this.ctx.get('workingDirectory')?.get(session) ?? session.header.cwd

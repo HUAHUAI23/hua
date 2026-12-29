@@ -10,7 +10,7 @@ import type { ComposeScope } from '@hua/compose/types'
 import type { CanvasId, MediaObjectId } from '@hua/ids'
 import type {} from '@hua/story-assets'
 import { ComposeController, ComposeError } from '@hua/compose'
-import { planCut } from '@hua/compose-planner'
+import { planCut, resolveCanvasMediaLabels } from '@hua/compose-planner'
 import type { Soundtrack, SoundtrackList, WritingFocus } from './types.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -194,6 +194,6 @@ export function apply(ctx: Context): void {
   ctx.plugin(WritingContext)
   ctx.plugin(ComposeAudio)
   ctx.inject(['compose', 'composePlanner', 'canvas', 'mediaStore'], host => {
-    new ComposeController(host, input => planCut(host, input))
+    new ComposeController(host, input => planCut(host, input), id => resolveCanvasMediaLabels(host, id))
   })
 }
