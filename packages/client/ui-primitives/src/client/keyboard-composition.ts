@@ -1,7 +1,7 @@
 /** Composition lifetime for local keyboard handlers, including a late closing keydown. */
 
 /**
- * Observe composition until its closing key is released or consumed.
+ * Guard active composition and a late closing key on the same control until keyup.
  * @param document - document whose input events belong to the caller.
  * @returns an event guard and a disposer for all listeners.
  */
@@ -10,11 +10,12 @@ export function observeComposition(document: Document): {
   dispose(): void
 } {
   let composing = false
-  let ended = false
+  // Firefox can end composition without a keyup before focus returns to another control.
+  let endedAt: EventTarget | null = null
   const start = (): void => { composing = true }
-  const end = (): void => { composing = false; ended = true }
-  const release = (): void => { ended = false }
-  const blur = (): void => { composing = false; ended = false }
+  const end = (event: Event): void => { composing = false; endedAt = event.target }
+  const release = (): void => { endedAt = null }
+  const blur = (): void => { composing = false; endedAt = null }
   document.addEventListener('compositionstart', start, true)
   document.addEventListener('compositionend', end, true)
   document.addEventListener('keyup', release, true)
@@ -22,8 +23,8 @@ export function observeComposition(document: Document): {
   return {
     guards: (event) => {
       // oxlint-disable-next-line typescript/no-deprecated -- IME 229 covers engines without isComposing.
-      const guarded = composing || ended || event.isComposing || event.keyCode === 229
-      ended = false
+      const guarded = composing || (endedAt !== null && endedAt === event.target) || event.isComposing || event.keyCode === 229
+      endedAt = null
       return guarded
     },
     dispose: () => {

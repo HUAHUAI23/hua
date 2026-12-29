@@ -143,6 +143,29 @@ it('closes one layer per Escape, honors local menus and IME, and restores the re
   expect(document.activeElement).toBe(settings)
 })
 
+it.each(['opener', 'body'])('dismisses the top layer when composition ends without keyup and focus returns to the %s', (target) => {
+  render(<Nested />)
+  fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+  const opener = screen.getByRole('button', { name: 'Reference' })
+  opener.focus()
+  fireEvent.click(opener)
+  const input = screen.getByRole('textbox')
+  fireEvent.compositionStart(input)
+  fireEvent.compositionEnd(input)
+  if (target === 'opener') {
+    fireEvent.click(screen.getByRole('button', { name: 'Close reference' }))
+    expect(document.activeElement).toBe(opener)
+    escape()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  } else {
+    input.blur()
+    expect(document.activeElement).toBe(document.body)
+    escape()
+    expect(screen.queryByRole('dialog', { name: 'Reference' })).toBeNull()
+    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy()
+  }
+})
+
 it('keeps Tab within the top dialog and releases listeners after unmount', () => {
   const view = render(<Nested />)
   fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
