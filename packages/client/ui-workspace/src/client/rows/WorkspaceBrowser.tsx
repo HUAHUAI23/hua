@@ -57,6 +57,8 @@ const SEARCH_QUERY_MAX_CODE_UNITS = 500
 const SESSION_WATERMARK_BASE = 5
 /** Highest watermark that attention-bearing Sessions raise automatically; Show more and search reveals may exceed it. */
 const SESSION_WATERMARK_AUTO_MAX = 50
+/** A viewport of 32px rows plus the next few keyboard and drag targets. */
+const FLAT_PAGE_SIZE = 24
 
 /** Show the blank row plus the first `watermark` non-blank rows, in list order. */
 function watermarkRows(sessions: readonly SessionNode[], watermark: number): {
@@ -731,10 +733,17 @@ function FlatList({
   const revealSession = useCallback((node: SessionNode): void => { onSessionRevealed(node.id) }, [onSessionRevealed])
   const panelActive = usePanelInfo(info => info.activePanelId !== null)
   const statuses = useSessionStatus(s => s)
-  const rows = useMemo(
+  const ordered = useMemo(
     () => deriveFlat(list, sessionIds, rowState, statuses),
     [list, sessionIds, rowState, statuses],
   )
+  const [limit, setLimit] = useState(FLAT_PAGE_SIZE)
+  const reveal = revealSessionId === undefined ? 0 : ordered.findIndex(row => row.id === revealSessionId) + 1
+  // Keep the target mounted when its scroll acknowledgement clears revealSessionId.
+  const shown = Math.max(limit, reveal)
+  if (shown > limit) setLimit(shown)
+  const rows = typeof IntersectionObserver === 'undefined' ? ordered : ordered.slice(0, shown)
+  const extend = useCallback(() => { setLimit(previous => Math.max(previous, shown + FLAT_PAGE_SIZE)) }, [shown])
   const [drag, setDrag] = useState<DragState | null>(null)
   const dropCommitted = useRef(false)
   useNativeDragAcceptance(drag !== null)
@@ -745,7 +754,7 @@ function FlatList({
     if (dropCommitted.current) return
     dropCommitted.current = true
     setDrag(null)
-    const nextOrder = sessionDragOrder(sessionIds, rows, activeDrag, over)
+    const nextOrder = sessionDragOrder(sessionIds, ordered, activeDrag, over)
     if (nextOrder !== undefined) setSessionOrder(FLAT_SESSION_ORDER_KEY, nextOrder)
   }
   const now = Date.now()
@@ -757,18 +766,19 @@ function FlatList({
         label={t('section.sessions')}
         rowKeys={rows.length === 0 ? ['empty'] : rows.map(row => `session:${row.id}`)}
         ready={list.phase === 'ready' && workspaceReady && drag === null}
-        resetKey={animationResetKey}
+        resetKey={`${animationResetKey}/${shown}`}
       >
         {rows.length === 0 && (
           <EmptySessions rowState={rowState} onLeaveArchivedOnly={onLeaveArchivedOnly} t={t} />
         )}
-        {rows.map((node) => {
+        {rows.map((node, index) => {
           const active = drag !== null && drag.pinned === node.pinned
           const normalizeHalf = (half: 'before' | 'after'): 'before' | 'after' =>
             node.blank ? 'after' : half
           return (
             <SessionNodeItem
               key={node.id}
+              onApproachEnd={rows.length < ordered.length && index >= rows.length - SESSION_WATERMARK_BASE ? extend : undefined}
               node={node}
               currentId={currentId}
               now={now}
