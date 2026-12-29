@@ -644,3 +644,17 @@ it('分集连写沿用会话「询问 / 直接生成」权限与预算，支持�
   })
   expect(service.read(scriptId).autoWrite).toBeUndefined()
 })
+
+it.each([0.5, { CNY: 1, USD: 1 }, { CNY: 1, USD: 2 }])('分集连写按币种核对预算 %j 并列出两种费用', async sessionBudget => {
+  const { ctx, create, invoke, priceFor, execute } = await host(undefined, sessionBudget)
+  const { scriptId, step } = await create()
+  const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('rejected')
+  priceFor.mockReturnValueOnce({ currency: 'CNY', amount: 1, metrics: { calls: 1 } })
+    .mockReturnValueOnce({ currency: 'USD', amount: 2, metrics: { calls: 1 } })
+  await invoke('auto_write', {
+    scriptId, expectedRevision: step.expectedRevision, stageId: step.position.stageId, toEpisode: 2, requestId: 'mixed',
+  })
+  if (typeof sessionBudget === 'number' || sessionBudget.USD < 2) expect(approval).not.toHaveBeenCalled()
+  else expect(approval.mock.calls[0]?.[0].reason).toContain('预计不超过 ¥1.00 + 预计不超过 $2.00')
+  expect(execute).not.toHaveBeenCalled()
+})

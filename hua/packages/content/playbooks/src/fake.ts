@@ -183,7 +183,7 @@ export function createFakePlaybooks(options: FakePlaybooksOptions): Playbooks {
       else {
         work.update(change, (title, content) =>
           options.documents.create(work.method.scope, { title, content, author, kind: 'text' }).id)
-        runs.syncPausedOnResize(work, change)
+        if (change.kind === 'deleteEpisode' || change.kind === 'setEpisodeCount') runs.syncPaused(work, change)
       }
       notify(options.onChanged, {
         scope: work.method.scope, methodId: work.method.id, scriptId: work.id,
@@ -207,7 +207,7 @@ export function createFakePlaybooks(options: FakePlaybooksOptions): Playbooks {
     estimateAutoWrite: request => runs.estimateAuto(script(request.scriptId), request),
     run: (step, quoteId, requestId) => runs.start(script(step.scriptId), step, quoteId, requestId),
     startAutoWrite: (request, quoteId, requestId) => runs.startAuto(script(request.scriptId), request, quoteId, requestId),
-    stopAutoWrite: id => runs.read(runs.stopAuto(script(id))),
+    stopAutoWrite: (id, autoId) => runs.read(runs.stopAuto(script(id), autoId)),
     reconcileAutoWrite: (id, cancel) => runs.reconcileAuto(id, cancel),
     cancel: id => runs.reconcile(id, true),
     watchWriting: (id, signal) => new LiveWritings(() => {}).watch(script(id).id, signal),
@@ -223,14 +223,19 @@ export function createFakePlaybooks(options: FakePlaybooksOptions): Playbooks {
       const version = options.documents.restoreVersion(source.documentId, source.version, {
         expectedVersion: preview.target.version, author,
       })
-      committed(work, work.append(slot, version, source.inputs, undefined, target))
+      const cp = work.append(slot, version, source.inputs, undefined, target)
+      runs.syncPaused(work)
+      committed(work, cp)
       return runs.read(work, preview.resume)
     },
     amend(step, draft) {
       const work = script(step.scriptId)
       if (work.autoWrite?.state === 'running') throw new PlaybookError('HUA_PLY_BUSY', { scriptId: work.id })
       const cp = work.amend(step, draft)
-      if (cp) committed(work, cp)
+      if (cp) {
+        runs.syncPaused(work)
+        committed(work, cp)
+      }
       return runs.read(work, step)
     },
     exportWork: (id, options) => script(id).exportWork(options),

@@ -340,7 +340,7 @@ function registerPlaybooks(ctx: Context): void {
     estimate: step => ctx.remote.playbooks.estimate(step).then(unwrap),
     estimateAutoWrite: request => ctx.remote.playbooks.estimateAutoWrite(request).then(unwrap),
     startAutoWrite: (request, quoteId, requestId) => ctx.remote.playbooks.startAutoWrite(request, quoteId, requestId).then(unwrap),
-    stopAutoWrite: id => ctx.remote.playbooks.stopAutoWrite(id).then(unwrap),
+    stopAutoWrite: (id, autoId) => ctx.remote.playbooks.stopAutoWrite(id, autoId).then(unwrap),
     openModelPrice: modelKey => { ctx.emit('hua/models/open-price', modelKey) },
     run: (step, quoteId, requestId) => ctx.remote.playbooks.run(step, quoteId, requestId).then(unwrap),
     cancel: id => ctx.remote.playbooks.cancel(id).then(unwrap),

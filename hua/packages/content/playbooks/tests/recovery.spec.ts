@@ -9,7 +9,7 @@ import { Config, HuaDatabase, openTestDatabase } from '@hua/db'
 import { createDocumentsService, DOCUMENT_MIGRATIONS } from '@hua/documents'
 import { newCanvasId, uuidv7 } from '@hua/ids'
 import {
-  createPlaybookRunner, PLAYBOOK_MIGRATIONS, type RequestId, type StageId, type StepId,
+  createPlaybookRunner, PlaybookError, PLAYBOOK_MIGRATIONS, type RequestId, type StageId, type StepId,
 } from '@hua/playbooks'
 import { expect, it, onTestFinished, vi } from 'vitest'
 
@@ -211,12 +211,18 @@ it('候选、DOC 回执和检查点分次中断，反复重启仅计费一次并
   expect(apply).toHaveBeenCalledTimes(1)
 })
 
-it('分集连写进程重启后核对已完成与中断运行，不重复派发或覆盖手改稿', async () => {
+function autoFixture() {
   const { database, path, cleanup } = openTestDatabase()
   onTestFinished(cleanup)
   const scope = { kind: 'canvas', id: newCanvasId() } as const
   const dispatch = vi.fn()
   const apply = vi.fn()
+  const price = { ...usage }
+  const settled = vi.fn()
+  const route = { provider: 'mock', model: 'model', mode: 'work' as 'work' | 'fallback' }
+  const binding = { session: 'original' }
+  const cancel = vi.fn<() => boolean>()
+  const budget = vi.fn<() => void>()
 
   function open(connection: HuaDatabase) {
     connection.registerMigrations('documents', DOCUMENT_MIGRATIONS)
@@ -265,9 +271,11 @@ it('分集连写进程重启后核对已完成与中断运行，不重复派发�
     const runner = createPlaybookRunner({
       ctx, database: connection, documents, playbookChains, recoverOnStart: true,
       chains: {
-        estimate: () => usage, get: id => jobs.get(id), findByKey: (s, key) => jobs.findByKey(s, key),
-        outcome: id => jobs.outcome(id), cancel: id => jobs.cancel(id),
+        estimate: () => price, get: id => jobs.get(id), findByKey: (s, key) => jobs.findByKey(s, key),
+        outcome: id => jobs.outcome(id), cancel: id => cancel() ? jobs.get(id) : jobs.cancel(id),
       },
+      resolveRoute: () => route, autoWriteStamp: () => binding.session,
+      onAutoWriteSettled: settled, checkAutoWriteBudget: budget,
       approved: () => true, canAccess: s => s.kind === scope.kind && s.id === scope.id, origin: () => person,
     })
     async function restart() {
@@ -296,6 +304,82 @@ it('分集连写进程重启后核对已完成与中断运行，不重复派发�
     kind: 'setEpisodeCount', count: 3, confirmed: false,
   })
 
+  const request = { scriptId: work.id, expectedRevision: work.revision, stageId, toEpisode: 3 }
+  function start() {
+    const quote = first.runner.estimateAutoWrite(request)
+    return first.runner.startAutoWrite(request, quote.id, brandString<RequestId>(uuidv7()))
+  }
+  function complete() {
+    const run = first.runner.read(work.id).activeRun!
+    first.store.settle(run.chainRunId!, {
+      status: 'succeeded', usage, diagnostics: [],
+      candidate: { chain: 'screenplay', content: '第 1 集正文', basisRefs: [source] },
+    })
+    first.ctx.emit('hua/chains/settled', { scope, runId: run.chainRunId!, seq: 1, state: 'succeeded' })
+  }
+  return { first, work, scope, source, dispatch, apply, database, price, settled, route, binding, cancel, budget, start, complete }
+}
+
+it.each(['提价', '切换模型', '回退', '会话变化', '推进异常'])('分集连写%s后不派发第二集，结算一次', async change => {
+  const { first, work, start, complete, price, route, binding, settled, dispatch, database } = autoFixture()
+  start()
+  if (change === '提价') price.amount = 100
+  if (change === '切换模型') route.model = 'other'
+  if (change === '回退') route.mode = 'fallback'
+  if (change === '会话变化') binding.session = 'other'
+  if (change === '推进异常') database.transaction(db => {
+    db.exec("CREATE TRIGGER stop_next BEFORE INSERT ON script_runs BEGIN SELECT RAISE(ABORT, 'offline'); END")
+  })
+  complete()
+  await vi.waitFor(() => { expect(settled).toHaveBeenCalledTimes(1) })
+  expect(first.runner.read(work.id).autoWrite).toMatchObject({ state: 'paused', completedSteps: 1, position: { episode: 2 } })
+  expect(dispatch).toHaveBeenCalledTimes(1)
+})
+
+it('分集连写首步派发前再次检查预算', () => {
+  const { budget, dispatch, start, settled } = autoFixture()
+  budget.mockImplementation(() => { throw new PlaybookError('HUA_PLY_BUDGET_EXCEEDED') })
+  expect(start).toThrow('HUA_PLY_BUDGET_EXCEEDED')
+  expect(dispatch).not.toHaveBeenCalled()
+  expect(settled.mock.calls[0]?.[0]).toMatchObject({ state: 'paused', pauseReason: 'budget_exceeded' })
+})
+
+it.each(['手改', '回执未决'])('分集连写发生%s时即时暂停，保留当前稿和核对入口', async failure => {
+  const { first, work, source, start, complete, database, dispatch, settled } = autoFixture()
+  const auto = start()
+  if (failure === '手改') first.documents.save(source.documentId, '保留手改', { ...person, expectedVersion: 1 })
+  else database.transaction(db => {
+    db.exec("CREATE TRIGGER stop_doc BEFORE INSERT ON document_versions BEGIN SELECT RAISE(ABORT, 'offline'); END")
+  })
+  complete()
+  await vi.waitFor(() => { expect(settled).toHaveBeenCalledTimes(1) })
+  const view = first.runner.read(work.id)
+  expect(view.autoWrite).toMatchObject({
+    id: auto.id, currentRunId: auto.currentRunId, state: 'paused',
+    pauseReason: failure === '手改' ? 'checkpoint' : 'outcome_unknown',
+  })
+  if (failure === '手改') {
+    expect(view.actions).toContain('reject')
+    expect(first.documents.read(source.documentId).content).toBe('保留手改')
+  } else expect(view.actions).toContain('reconcile')
+  expect(dispatch).toHaveBeenCalledTimes(1)
+})
+
+it('分集连写重放第一集取消不会停止下一集，取消未生效时不会报已停止', async () => {
+  const { first, work, start, complete, dispatch, cancel } = autoFixture()
+  const auto = start()
+  complete()
+  await vi.waitFor(() => { expect(dispatch).toHaveBeenCalledTimes(2) })
+  const current = first.runner.read(work.id).activeRun!
+  expect(first.runner.cancel(auto.currentRunId!).state).toBe('adopted')
+  expect(cancel).not.toHaveBeenCalled()
+  cancel.mockReturnValue(true)
+  expect(() => first.runner.stopAutoWrite(work.id, auto.id)).toThrow('HUA_PLY_BUSY')
+  expect(first.runner.read(work.id).autoWrite).toMatchObject({ id: auto.id, state: 'running', currentRunId: current.id })
+})
+
+it('分集连写进程重启后核对已完成与中断运行，不重复派发或覆盖手改稿', async () => {
+  const { first, work, scope, source, dispatch } = autoFixture()
   const req = { scriptId: work.id, expectedRevision: work.revision, stageId, toEpisode: 3 }
   const quote = first.runner.estimateAutoWrite(req)
   first.runner.startAutoWrite(req, quote.id, brandString<RequestId>(uuidv7()))
@@ -307,7 +391,7 @@ it('分集连写进程重启后核对已完成与中断运行，不重复派发�
     status: 'succeeded', usage, diagnostics: [],
     candidate: { chain: 'screenplay', content: '第 1 集正文', basisRefs: [source] },
   })
-  first.ctx.emit('hua/chains/settled', { scope, runId: run1.chainRunId!, status: 'succeeded' })
+  first.ctx.emit('hua/chains/settled', { scope, runId: run1.chainRunId!, seq: 1, state: 'succeeded' })
   await vi.waitFor(() => { expect(dispatch).toHaveBeenCalledTimes(2) })
 
   const second = await first.restart()
@@ -371,7 +455,7 @@ it('分集连写进程重启后核对已完成与中断运行，不重复派发�
   expect(fourth.documents.read(ep2.documentId).content).toBe('作者手改第 2 集')
   expect(fourth.runner.read(work.id).autoWrite).toMatchObject({
     state: 'paused',
-    pauseReason: 'missing_input',
+    pauseReason: 'checkpoint',
     position: { stageId, stepId, episode: 2 },
   })
 })

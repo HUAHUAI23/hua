@@ -41,6 +41,7 @@ const rowSchema = z.strictObject({
   position_json: z.string(),
   completed_steps: z.int().nonnegative(),
   total_steps: positive,
+  progress_keys_json: z.string(),
   written_keys_json: z.string(),
   origin_json: z.string(),
   current_run_id: runIdSchema.nullable(),
@@ -63,6 +64,7 @@ export interface StoredAutoWrite {
   readonly position: Position
   readonly completedSteps: number
   readonly totalSteps: number
+  readonly progressKeys: readonly string[]
   readonly writtenEpisodeKeys: readonly number[]
   readonly origin: TaskInitiator
   readonly currentRunId: RunId | null
@@ -93,6 +95,7 @@ export function parseStoredAutoWrite(raw: SqliteRow): StoredAutoWrite {
     position: positionSchema.parse(JSON.parse(row.position_json)),
     completedSteps: row.completed_steps,
     totalSteps: row.total_steps,
+    progressKeys: z.array(z.string().min(1)).parse(JSON.parse(row.progress_keys_json)),
     writtenEpisodeKeys: writtenKeysSchema.parse(JSON.parse(row.written_keys_json)),
     origin: TaskInitiatorSchema.parse(JSON.parse(row.origin_json)),
     currentRunId: row.current_run_id,
@@ -202,6 +205,7 @@ export function insertAutoWrite(
     readonly position: Position
     readonly completedSteps: number
     readonly totalSteps: number
+    readonly progressKeys: readonly string[]
     readonly writtenEpisodeKeys: readonly number[]
     readonly origin: TaskInitiator
     readonly currentRunId: RunId | null
@@ -211,8 +215,8 @@ export function insertAutoWrite(
   db.run(`INSERT INTO script_auto_writes (
     id, created_at, updated_at, script_id, request_id, request_hash, stage_id,
     from_episode, to_episode, state, position_json, completed_steps, total_steps,
-    written_keys_json, origin_json, current_run_id, pause_reason, missing_json, error_code, chain_error_code
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL)`, [
+    progress_keys_json, written_keys_json, origin_json, current_run_id, pause_reason, missing_json, error_code, chain_error_code
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL)`, [
     entry.id,
     entry.now,
     entry.now,
@@ -225,6 +229,7 @@ export function insertAutoWrite(
     JSON.stringify(positionSchema.parse(entry.position)),
     entry.completedSteps,
     entry.totalSteps,
+    JSON.stringify(entry.progressKeys),
     JSON.stringify(writtenKeysSchema.parse(entry.writtenEpisodeKeys)),
     JSON.stringify(TaskInitiatorSchema.parse(entry.origin)),
     entry.currentRunId,

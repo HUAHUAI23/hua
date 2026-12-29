@@ -380,14 +380,15 @@ export function mountPlaybooksHost(ctx: Context): void {
       }
     }
 
-    function evaluateAutoWriteBudget(session: Session, quote: AutoWriteQuote): void {
+    function evaluateAutoWriteBudget(session: Session, quote: AutoWriteQuote, requestKey?: string): void {
       const policy = host.get('huaPolicy')
       if (!policy?.hasSessionBudget()) return
+      if (quote.ceiling.currency === 'UNPRICED' || quote.ceiling.metrics.unpriced) throw new PlaybookError('HUA_PLY_BUDGET_UNAVAILABLE')
       const items = quote.ceilings?.length ? quote.ceilings : [quote.ceiling]
       for (const ceiling of items) {
         let decision: SpendDecision
         try {
-          decision = policy.evaluate(session, 'playbook_auto_write', ceiling)
+          decision = policy.evaluate(session, 'playbook_auto_write', ceiling, requestKey)
         } catch (cause) {
           throw new PlaybookError('HUA_PLY_BUDGET_UNAVAILABLE', {}, { cause })
         }
@@ -445,11 +446,20 @@ export function mountPlaybooksHost(ctx: Context): void {
       approvedAutoWrite(quote) {
         const tool = getPlaybookToolInvocation()
         if (tool) {
-          return toolMatchesScope(tool.scope)
-            && (tool.approvedAutoWrite ? tool.approvedAutoWrite(quote) : tool.approved(quote.firstStep))
+          if (!toolMatchesScope(tool.scope) || !tool.approvedAutoWrite?.(quote)) return false
+          const { session } = resolveSessionBinding(tool.scope)
+          evaluateAutoWriteBudget(session, quote, `${session.id}:${tool.author.callId}`)
+          return true
         }
         if (activeRemoteCall) return activeRemoteCall.approvedAutoWrite?.(quote) === true
         return false
+      },
+      withAutoOrigin: withBackgroundOrigin,
+      autoWriteStamp(scope, route) {
+        const { session } = resolveSessionBinding(scope)
+        const source = host.get('connections')?.sourceFor('llm') ?? 'byok'
+        const price = route && resolveLiveChatModelPrice(host, route.provider, route.model)
+        return JSON.stringify([session.id, source, price])
       },
       async beforeAutoWriteStep(scope, step, origin) {
         await withBackgroundOrigin(origin, () => prepareModelsForStep(scope, step.scriptId, step.stageId, step.stepId))
@@ -460,7 +470,8 @@ export function mountPlaybooksHost(ctx: Context): void {
         const { session } = resolveSessionBinding(scope, origin)
         let decision: SpendDecision
         try {
-          decision = policy.evaluate(session, 'playbook_auto_write', quote.ceiling)
+          const key = origin.author === 'agent' ? `${origin.sessionId}:${origin.callId}` : undefined
+          decision = policy.evaluate(session, 'playbook_auto_write', quote.ceiling, key)
         } catch (cause) {
           throw new PlaybookError('HUA_PLY_BUDGET_UNAVAILABLE', {}, { cause })
         }
@@ -660,7 +671,7 @@ export function mountPlaybooksHost(ctx: Context): void {
                       return
                     }
                     try {
-                      runner.stopAutoWrite(request.scriptId)
+                      runner.stopAutoWrite(request.scriptId, view.id)
                     } catch (_error) {
                       // 停止失败时保持等待或以未知状态失败收尾。
                       finish({ status: 'failed', detail: `${view.id} 未确认停止，请核对状态` })

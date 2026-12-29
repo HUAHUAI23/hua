@@ -839,6 +839,46 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     expect(documents.read(service.handoff(work.id, 4).documentId).content).toContain('#4')
   })
 
+  it.each(['adopt', 'reject'] as const)('分集连写末集待审后 %s，按永久集键核对进度与终态', async action => {
+    const { service, work, execute, chains } = setup()
+    const request = { scriptId: work.id, expectedRevision: work.revision, stageId, toEpisode: 2 }
+    const auto = service.startAutoWrite(request, service.estimateAutoWrite(request).id, requestId())
+    const first = service.read(work.id).activeRun!
+    await vi.waitFor(() => { expect(chains.outcome(first.chainRunId!)).toBeDefined() })
+    execute.mockImplementationOnce(async request => {
+      if (request.chain !== 'screenplay') return unused()
+      const { source, continuity = [] } = request.intent
+      return {
+        status: 'succeeded', usage: cost, diagnostics: [{ code: 'NEEDS_REVIEW', message: '需要核对' }],
+        candidate: { chain: 'screenplay', content: '待审', basisRefs: [...(source ? [source] : []), ...continuity] },
+      }
+    })
+    service.reconcile(first.id)
+    await vi.waitFor(() => {
+      const second = service.read(work.id).activeRun
+      expect(second?.position.episode).toBe(2)
+      expect(service.reconcile(second!.id).state).toBe('awaiting_checkpoint')
+    })
+    await vi.waitFor(() => { expect(service.read(work.id).autoWrite?.state).toBe('paused') })
+    const paused = service.read(work.id)
+    const decided = service.decide(edit(paused), paused.activeRun!.id, action)
+    if (action === 'adopt') {
+      expect(decided.autoWrite).toBeUndefined()
+      expect(service.reconcileAutoWrite?.(auto.id)).toMatchObject({
+        terminal: 'completed', completedSteps: 2, writtenEpisodes: [1, 2],
+      })
+      return
+    }
+    const removed = service.update(edit(decided), { kind: 'deleteEpisode', episode: 1, confirmed: true })
+    expect(removed.autoWrite).toMatchObject({
+      position: { episode: 1 }, fromEpisode: 1, toEpisode: 1, completedSteps: 0, totalSteps: 1, writtenEpisodes: [],
+    })
+    const appended = service.update(edit(removed), { kind: 'setEpisodeCount', count: 3, confirmed: false })
+    expect(appended.autoWrite).toEqual(removed.autoWrite)
+    expect(service.stopAutoWrite(work.id, auto.id).autoWrite).toBeUndefined()
+    expect(service.reconcileAutoWrite?.(auto.id).terminal).toBe('cancelled')
+  })
+
   it('分集连写遇到失败、诊断待审、手改未确认或缩减集数时停在对应位置且不覆盖手改稿', async () => {
     const { service, chains, execute, documents, work } = setup()
     const expanded = service.update({ scriptId: work.id, expectedRevision: work.revision }, {
@@ -862,7 +902,7 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
       const { source: src, continuity = [] } = request.intent
       return { status: 'succeeded', usage: cost, diagnostics: [], candidate: { chain: 'screenplay', content: '第 1 集初稿', basisRefs: [...(src ? [src] : []), ...continuity] } }
     }).mockImplementationOnce(async () => ({
-      status: 'failed', errorCode: 'HUA_CHAIN_PROVIDER_FAILED', usage: cost, diagnostics: [],
+      status: 'failed', errorCode: 'HUA_CHAIN_MODEL_UNAVAILABLE', usage: cost, diagnostics: [],
     }))
 
     const req1 = { scriptId: work.id, expectedRevision: expanded.revision, stageId, toEpisode: 4 }
@@ -911,10 +951,16 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
 
     const pending2 = service.read(work.id)
     const adopted2 = service.decide({ scriptId: work.id, expectedRevision: pending2.revision }, pending2.activeRun!.id, 'adopt')
+    expect(adopted2.autoWrite).toMatchObject({
+      state: 'paused', position: { episode: 3 }, completedSteps: 2, writtenEpisodes: [1, 2],
+    })
+    expect(adopted2.autoWrite?.currentRunId).toBeUndefined()
     const shrunk = service.update({ scriptId: work.id, expectedRevision: adopted2.revision }, {
       kind: 'setEpisodeCount', count: 3, confirmed: true,
     })
-    expect(shrunk.autoWrite).toMatchObject({ state: 'paused', toEpisode: 3 })
+    expect(shrunk.autoWrite).toMatchObject({ state: 'paused', toEpisode: 3, completedSteps: 2, totalSteps: 3 })
+    const appended = service.update(edit(shrunk), { kind: 'setEpisodeCount', count: 4, confirmed: false })
+    expect(appended.autoWrite).toEqual(shrunk.autoWrite)
 
     // 继续写第 3 集，途中主动停止：已采用的第 1、2 集保留，连写状态清空。
     const hold = Promise.withResolvers<undefined>()
@@ -924,11 +970,15 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
       const { source: src, continuity = [] } = request.intent
       return { status: 'succeeded', usage: cost, diagnostics: [], candidate: { chain: 'screenplay', content: '第 3 集初稿', basisRefs: [...(src ? [src] : []), ...continuity] } }
     })
-    const req3 = { scriptId: work.id, expectedRevision: shrunk.revision, stageId, toEpisode: 3 }
+    const req3 = { scriptId: work.id, expectedRevision: appended.revision, stageId, toEpisode: 3 }
     const quote3 = service.estimateAutoWrite(req3)
     service.startAutoWrite(req3, quote3.id, requestId())
     await vi.waitFor(() => { expect(service.read(work.id).activeRun?.state).toBe('running') })
-    const stopped = service.stopAutoWrite(work.id)
+    const runningAuto = service.read(work.id).autoWrite!
+    expect(service.stopAutoWrite(work.id, pending2.autoWrite!.id).autoWrite?.id).toBe(runningAuto.id)
+    expect(service.cancel(pending2.activeRun!.id).state).toBe('adopted')
+    expect(service.read(work.id).autoWrite?.id).toBe(runningAuto.id)
+    const stopped = service.stopAutoWrite(work.id, runningAuto.id)
     hold.resolve(undefined)
     expect(stopped.autoWrite).toBeUndefined()
     expect(stopped.activeRun).toBeNull()

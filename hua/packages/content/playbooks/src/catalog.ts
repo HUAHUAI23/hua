@@ -9,6 +9,7 @@ import { insertDocument, notifyDocumentUpdated, restoreDocumentVersion, type Doc
 import { DocumentIdSchema } from '@hua/contracts'
 import { uuidv7 } from '@hua/ids'
 import type { PlaybookChanged, PlaybookCheckpointEvent, Playbooks } from './contract.ts'
+import { pausedProgress } from './auto-write-plan.ts'
 import { planReopen } from './reopen.ts'
 import { PlaybookError } from './errors.ts'
 import type { BasisCache } from './history.ts'
@@ -234,55 +235,20 @@ export function createPlaybookCatalogCore(
     }
   }
 
-  function syncPausedAutoWriteOnResize(
-    db: SqliteSession,
-    work: ScriptState,
-    change: ScriptChange,
-  ): void {
-    if (change.kind !== 'setEpisodeCount' && change.kind !== 'deleteEpisode') return
+  function syncPaused(db: SqliteSession, work: ScriptState, change?: ScriptChange): void {
     const paused = findActiveAutoWrite(db, work.id)
-    if (!paused || paused.state !== 'paused') return
-    const total = work.input.episodes.length
-    if (total === 0) {
-      updateAutoWrite(db, paused.id, { fromStates: ['paused'], state: 'cancelled', now: Date.now() })
+    if (paused?.state !== 'paused') return
+    const end = change?.kind === 'deleteEpisode' && change.episode <= paused.toEpisode
+      ? paused.toEpisode - 1 : paused.toEpisode
+    const progress = pausedProgress(work, paused.stageId, paused.progressKeys, end)
+    if (!progress || !progress.totalSteps) {
+      updateAutoWrite(db, paused.id, { fromStates: ['paused'], state: 'cancelled', currentRunId: null, now: Date.now() })
       return
     }
-    const nextTo = change.kind === 'deleteEpisode'
-      ? (change.episode <= paused.toEpisode ? Math.max(1, paused.toEpisode - 1) : Math.min(paused.toEpisode, total))
-      : Math.min(paused.toEpisode, total)
-    const nextFrom = change.kind === 'deleteEpisode' && change.episode < paused.fromEpisode
-      ? Math.max(1, paused.fromEpisode - 1)
-      : Math.min(paused.fromEpisode, nextTo)
-    const writtenKeys = paused.writtenEpisodeKeys.filter(key => work.episodeKeys.includes(key))
-    const { valid } = work.inspectState()
-    const nextSlot = work.slots.find(slot =>
-      slot.position.stageId === paused.stageId
-      && (slot.position.episode === null || slot.position.episode <= nextTo)
-      && !valid.has(slot))
-    if (!nextSlot) {
-      updateAutoWrite(db, paused.id, {
-        fromStates: ['paused'],
-        state: 'completed',
-        writtenEpisodeKeys: writtenKeys,
-        now: Date.now(),
-      })
-      return
-    }
-    const position = work.slots.some(slot =>
-      slot.position.stageId === paused.position.stageId
-      && slot.position.stepId === paused.position.stepId
-      && slot.position.episode === paused.position.episode
-      && (slot.position.episode === null || slot.position.episode <= nextTo))
-      ? paused.position
-      : nextSlot.position
     updateAutoWrite(db, paused.id, {
-      fromStates: ['paused'],
-      fromEpisode: nextFrom,
-      toEpisode: nextTo,
-      position,
-      writtenEpisodeKeys: writtenKeys,
-      ...(paused.missing && paused.missing.episode !== null && paused.missing.episode > total && { missing: null }),
-      now: Date.now(),
+      fromStates: ['paused'], ...progress, currentRunId: null,
+      pauseReason: progress.missing ? 'missing_input' : null,
+      errorCode: null, chainErrorCode: null, now: Date.now(),
     })
   }
 
@@ -453,7 +419,7 @@ export function createPlaybookCatalogCore(
           episode_keys: work.lastEpisodeKey === work.episodeKeys.length
             ? null : JSON.stringify({ keys: work.episodeKeys, last: work.lastEpisodeKey }),
         })
-        syncPausedAutoWriteOnResize(db, work, change)
+        if (change.kind === 'deleteEpisode' || change.kind === 'setEpisodeCount') syncPaused(db, work, change)
         return work
       }))
       if (created) notifyDocumentUpdated(ctx, created.version)
@@ -497,6 +463,7 @@ export function createPlaybookCatalogCore(
         })
         const cp = work.append(slot, version, source.inputs, undefined, target)
         saveCheckpoint(db, work, cp)
+        syncPaused(db, work)
         const event = { scriptId: work.id, revision: work.revision, position: slot.position }
         return { cp, version, event: { ...event, scope: work.method.scope, methodId: work.method.id }, resume: preview.resume }
       }))
@@ -515,9 +482,10 @@ export function createPlaybookCatalogCore(
         const cp = work.amend(step, draft)
         if (cp) {
           saveCheckpoint(db, work, cp)
+          syncPaused(db, work)
           work.updatedAt = number(db.get('SELECT updated_at FROM scripts WHERE id=?', [work.id])?.updated_at)
         }
-        return { cp, view: work.view(step) }
+        return { cp, view: cp && work.autoWrite ? script(db, work.id).view(step) : work.view(step) }
       }))
       if (cp) {
         const { id: scriptId, methodId, revision, scope } = view
@@ -539,6 +507,7 @@ export function createPlaybookCatalogCore(
           throw new PlaybookError('HUA_PLY_BUSY', { scriptId: work.id, runId: work.active.view.id })
         }
         const cp = saveAdoption(db, work, runId, receipt)
+        syncPaused(db, work)
         return { work, cp, replayed: false }
       }))
       if (replayed) return
@@ -550,7 +519,7 @@ export function createPlaybookCatalogCore(
     },
   }
 
-  return { catalog, storage, authorize, notify, script, scriptMeta }
+  return { catalog, storage, authorize, notify, script, scriptMeta, syncPaused }
 }
 
 /** @param options - 每次调用时复核权限，提交后才通知监听器。 */

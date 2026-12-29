@@ -170,9 +170,10 @@ export interface Playbooks {
   startAutoWrite(request: AutoWriteRequest, quoteId: QuoteId, requestId: RequestId): AutoWriteView
   /**
    * @param id - 需停止连写的作品标识。
+   * @param autoWriteId - 发出停止请求时看到的连写标识。
    * @returns 停止连写并取消在途单步运行后的作品视图，已采用各集保留。
    */
-  stopAutoWrite(id: ScriptId): ScriptView
+  stopAutoWrite(id: ScriptId, autoWriteId: AutoWriteId): ScriptView
   /**
    * @param id - 已登记的分集连写标识。
    * @param cancel - 为真时停止该连写并取消在途运行。

@@ -15,7 +15,7 @@ import {
   type ResolvedPlaybookAccess,
 } from './remote-context.ts'
 import type {
-  AutoWriteQuote, AutoWriteRequest, AutoWriteView,
+  AutoWriteId, AutoWriteQuote, AutoWriteRequest, AutoWriteView,
   WritingModel, WorkExport, WorkExportOptions,
   CreateFromTextInput, CreateScriptInput, ScriptChange, Edit, MethodDefinition, PublishMethodInput, MethodId, MethodSnapshot, MethodPage, Page, PageOf,
   PlaybookChanged, PlaybookChangedFrame, PlaybookCheckpointEvent, PlaybookCheckpointFrame, PlaybookResetFrame,
@@ -433,14 +433,15 @@ export class PlaybooksController extends TypertRemoteService implements Omit<Pla
   /**
    * 请求停止指定作品当前的分集连写并取消在途单步运行。
    * @param id - 作品标识。
+   * @param autoWriteId - 发出停止请求时看到的连写标识。
    * @returns 停止连写后的最新作品视图。
    */
   @Remote
-  stopAutoWrite(id: ScriptId): ScriptView {
+  stopAutoWrite(id: ScriptId, autoWriteId: AutoWriteId): ScriptView {
     const remoteCtx = this.resolveRemoteContext()
     return this.execute(remoteCtx, 'HUA_PLY_OUTCOME_UNKNOWN', () => {
       this.assertScriptAccessible(remoteCtx, id)
-      return this.service.stopAutoWrite(id)
+      return this.service.stopAutoWrite(id, autoWriteId)
     })
   }
 

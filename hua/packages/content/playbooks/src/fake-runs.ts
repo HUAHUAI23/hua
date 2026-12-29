@@ -9,7 +9,7 @@ import { uuidv7 } from '@hua/ids'
 import type { PlaybookChanged, PlaybookRunEvent } from './contract.ts'
 import { PlaybookError } from './errors.ts'
 import type { CandidateNotes } from './author-edits.ts'
-import { planAutoWrite } from './auto-write-plan.ts'
+import { checkAutoDispatch, pausedProgress, planAutoWrite, progressKeys, type PlannedAutoWrite } from './auto-write-plan.ts'
 import type { Slot } from './positions.ts'
 import { sameBasis } from './history.ts'
 import type { ScriptState } from './script.ts'
@@ -70,6 +70,8 @@ export function createRuns(
     readonly script: ScriptState
     readonly requestId: RequestId
     readonly quoteId: QuoteId
+    readonly progressKeys: readonly string[]
+    remaining: PlannedAutoWrite['grants']
     readonly request: AutoWriteRequest
     readonly origin: TaskInitiator
     fromEpisode: number
@@ -156,6 +158,7 @@ export function createRuns(
       base.archived = false
       transition(base, 'awaiting_checkpoint')
     }
+    if (state === 'adopted' || state === 'rejected') syncPaused(entry.script)
     if (changed) notify({
       scriptId: next.scriptId, runId: next.id, position: next.position, state,
       ...(next.chainRunId ? { chainRunId: next.chainRunId } : {}),
@@ -165,10 +168,12 @@ export function createRuns(
   }
 
   function uncertain(entry: Entry, { cause, ...ids }: ChainIds & { cause?: unknown } = {}) {
-    return transition(entry, 'unknown', {
+    const result = transition(entry, 'unknown', {
       ...ids, errorCode: 'HUA_PLY_OUTCOME_UNKNOWN',
       ...(cause instanceof ChainError ? { chainErrorCode: cause.code } : {}),
     })
+    afterStepSettled(entry, false)
+    return result
   }
 
   function estimate(script: ScriptState, step: Step) {
@@ -262,8 +267,7 @@ export function createRuns(
     const { usage, status } = outcome
     if (status === 'cancelled') {
       const cancelled = transition(entry, status, { ...ids, usage })
-      if (script.autoWrite?.state === 'running') cancelAuto(script)
-      else afterStepSettled(entry, cancel)
+      afterStepSettled(entry, cancel)
       return cancelled
     }
     if (status !== 'succeeded') {
@@ -295,8 +299,7 @@ export function createRuns(
       }
     }
     const awaiting = transition(entry, 'awaiting_checkpoint', { ...ids, usage })
-    if (cancel && script.autoWrite?.state === 'running') cancelAuto(script)
-    else afterStepSettled(entry, cancel)
+    afterStepSettled(entry, cancel)
     return awaiting
   }
 
@@ -404,6 +407,9 @@ export function createRuns(
     try {
       authorize(script)
       script.checkQuote(slot, quote)
+      checkAutoDispatch(script, auto.remaining, quote)
+      options.checkAutoWriteBudget?.(quote, origin)
+      auto.remaining = auto.remaining.slice(1)
       chain = playbookChains.run(id, { ...request, idempotencyKey: entry.key }, options.owner)
     } catch (cause) {
       const error = mapRunError(cause)
@@ -432,7 +438,7 @@ export function createRuns(
     if (!auto || auto.state !== 'running' || auto.currentRunId !== entry.view.id) return
     const { script } = auto
     const state = entry.view.state
-    if (cancelled || state === 'cancelled') {
+    if ((cancelled && state !== 'unknown') || state === 'cancelled') {
       cancelAuto(script)
       return
     }
@@ -445,7 +451,6 @@ export function createRuns(
     }
     if (state === 'awaiting_checkpoint') {
       const reason: AutoWritePauseReason = entry.view.errorCode === 'HUA_PLY_MISSING_INPUT'
-        || entry.view.errorCode === 'HUA_PLY_STALE_INPUT'
         ? 'missing_input'
         : 'checkpoint'
       pauseAuto(auto, reason, entry.view.position, {
@@ -503,7 +508,6 @@ export function createRuns(
     let prepared: ReturnType<typeof quoteStep>
     try {
       prepared = quoteStep(script, { scriptId: script.id, expectedRevision: script.revision, ...next.position }, chains)
-      options.checkAutoWriteBudget?.(prepared.quote, auto.origin)
     } catch (cause) {
       const error = mapRunError(cause)
       const reason: AutoWritePauseReason = error.code === 'HUA_PLY_BUDGET_EXCEEDED' || error.code === 'HUA_PLY_BUDGET_UNAVAILABLE'
@@ -569,6 +573,8 @@ export function createRuns(
       requestId,
       quoteId,
       request: planned.quote.request,
+      progressKeys: progressKeys(planned.grants, resuming ? existing.progressKeys : []),
+      remaining: planned.grants,
       origin,
       fromEpisode: resuming ? existing.fromEpisode : planned.quote.fromEpisode,
       toEpisode: request.toEpisode,
@@ -588,16 +594,22 @@ export function createRuns(
     return view
   }
 
-  function stopAuto(script: ScriptState): ScriptState {
+  function stopAuto(script: ScriptState, autoId: AutoWriteId): ScriptState {
     authorize(script)
     const auto = activeAutos.get(script.id)
-    if (auto) {
-      const runningId = auto.currentRunId
-      cancelAuto(script)
-      if (runningId && runs.get(runningId)?.view.state === 'running') {
-        reconcile(runningId, true)
+    if (!auto || auto.id !== autoId) return script
+    const runId = auto.currentRunId
+    if (runId) {
+      const state = lookup(runId).view.state
+      if (state === 'running') {
+        const result = reconcile(runId, true)
+        if (result.state === 'running') throw new PlaybookError('HUA_PLY_BUSY', { runId })
+        if (result.state === 'unknown') throw new PlaybookError('HUA_PLY_OUTCOME_UNKNOWN', { runId })
+      } else if (state === 'applying' || state === 'unknown' || state === 'queued') {
+        throw new PlaybookError('HUA_PLY_BUSY', { runId })
       }
     }
+    if (activeAutos.get(script.id) === auto && auto.currentRunId === runId) cancelAuto(script)
     return script
   }
 
@@ -607,48 +619,35 @@ export function createRuns(
     authorize(auto.script)
     const currentRun = auto.currentRunId ? runs.get(auto.currentRunId) : undefined
     if (cancel && (auto.state === 'running' || auto.state === 'paused')) {
-      stopAuto(auto.script)
+      stopAuto(auto.script, id)
     } else if (currentRun && isActiveRunState(currentRun.view.state)) {
       reconcile(currentRun.view.id, false)
     }
     return toAutoView(auto)
   }
 
-  function syncPausedOnResize(script: ScriptState, change: ScriptChange): void {
-    if (change.kind !== 'setEpisodeCount' && change.kind !== 'deleteEpisode') return
+  function syncPaused(script: ScriptState, change?: ScriptChange): void {
     const paused = activeAutos.get(script.id)
-    if (!paused || paused.state !== 'paused') return
-    const total = script.input.episodes.length
-    if (total === 0) {
-      paused.state = 'cancelled'
-      activeAutos.delete(script.id)
-      syncScriptAuto(script)
+    if (paused?.state !== 'paused') return
+    const end = change?.kind === 'deleteEpisode' && change.episode <= paused.toEpisode
+      ? paused.toEpisode - 1 : paused.toEpisode
+    const progress = pausedProgress(script, paused.request.stageId, paused.progressKeys, end)
+    if (!progress || !progress.totalSteps) {
+      cancelAuto(script)
       return
     }
-    const nextTo = change.kind === 'deleteEpisode'
-      ? (change.episode <= paused.toEpisode ? Math.max(1, paused.toEpisode - 1) : Math.min(paused.toEpisode, total))
-      : Math.min(paused.toEpisode, total)
-    const nextFrom = change.kind === 'deleteEpisode' && change.episode < paused.fromEpisode
-      ? Math.max(1, paused.fromEpisode - 1)
-      : Math.min(paused.fromEpisode, nextTo)
-    paused.writtenEpisodeKeys = paused.writtenEpisodeKeys.filter(key => script.episodeKeys.includes(key))
-    const { valid } = script.inspectState()
-    const nextSlot = script.slots.find(slot =>
-      slot.position.stageId === paused.request.stageId
-      && (slot.position.episode === null || slot.position.episode <= nextTo)
-      && !valid.has(slot))
-    if (!nextSlot) {
-      paused.state = 'completed'
-      activeAutos.delete(script.id)
-      syncScriptAuto(script)
-      return
+    const { missing, ...fields } = progress
+    Object.assign(paused, fields)
+    delete paused.currentRunId
+    delete paused.errorCode
+    delete paused.chainErrorCode
+    delete paused.pauseReason
+    delete paused.missing
+    if (missing) {
+      paused.pauseReason = 'missing_input'
+      paused.missing = missing
     }
-    paused.fromEpisode = nextFrom
-    paused.toEpisode = nextTo
-    if (!script.slots.some(s => samePosition(s.position, paused.position) && (s.position.episode === null || s.position.episode <= nextTo))) {
-      paused.position = nextSlot.position
-    }
-    if (paused.missing?.episode !== null && paused.missing && paused.missing.episode > total) delete paused.missing
+    if (fields.state === 'completed') activeAutos.delete(script.id)
     syncScriptAuto(script)
   }
 
@@ -666,7 +665,7 @@ export function createRuns(
     startAuto,
     stopAuto,
     reconcileAuto,
-    syncPausedOnResize,
+    syncPaused,
     cancelAuto,
     start, reconcile, decide,
   }

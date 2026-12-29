@@ -1,7 +1,7 @@
 /**
  * 分集阶段的集范围与连写进度投影，移植自 mina `features/screenwriting/domain/episode-scope.ts`。
  */
-import type { AutoWriteQuote, Position, ScriptView, StageId } from '@hua/playbooks/types'
+import { autoWriteAmount, type AutoWriteQuote, type Position, type ScriptView, type StageId } from '@hua/playbooks/types'
 import { formatMessage, type TranslateFn } from './locales.ts'
 
 /** 分集阶段整体的推进状态。 */
@@ -241,12 +241,6 @@ export function deriveStageEpisodeScope(view: ScriptView, stageId: StageId): Sta
   }
 }
 
-function formatDecimalAmount(amount: number): string {
-  if (amount <= 0) return '0'
-  if (amount < 0.0001) return '< 0.0001'
-  return Number(amount.toFixed(4)).toString()
-}
-
 /**
  * 将连写报价格式化为界面可读的预计费用文案，缺价时返回「未设单价」而非字面量 `UNPRICED` 或「免费」。
  * @param quote - Host 返回的分集连写报价。
@@ -254,16 +248,14 @@ function formatDecimalAmount(amount: number): string {
  * @returns 本地化后的预计费用短语。
  */
 export function formatAutoWriteCost(quote: AutoWriteQuote, t: TranslateFn): string {
-  if (quote.ceiling.currency !== 'UNPRICED') {
-    return formatMessage(t('autoWriteCost'), {
-      cost: `${formatDecimalAmount(quote.ceiling.amount)} ${quote.ceiling.currency}`,
-    })
+  const items = quote.ceilings?.length ? quote.ceilings : [quote.ceiling]
+  const parts = items.map(item => {
+    if (item.currency === 'UNPRICED') return t('autoWriteUnpriced')
+    const { cost, small } = autoWriteAmount(item)
+    return formatMessage(t(small ? 'autoWriteSmallCost' : 'autoWriteCost'), { cost })
+  })
+  if (quote.ceilings?.length && items.reduce((sum, item) => sum + (item.metrics.steps ?? 0), 0) < quote.stepCount) {
+    parts.push(t('autoWriteUnpriced'))
   }
-  if (quote.ceilings && quote.ceilings.length > 0) {
-    const pricedSteps = quote.ceilings.reduce((sum, item) => sum + (item.metrics.steps ?? 0), 0)
-    const parts = quote.ceilings.map(item => `${formatDecimalAmount(item.amount)} ${item.currency}`)
-    if (pricedSteps < quote.stepCount) parts.push(t('autoWriteUnpriced'))
-    return formatMessage(t('autoWriteCost'), { cost: parts.join(' + ') })
-  }
-  return t('autoWriteUnpriced')
+  return parts.join(' + ')
 }

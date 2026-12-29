@@ -246,8 +246,9 @@ export function useWriting({ actions, place, sessionId, view, reload, navigate }
     },
     stop: () => {
       if (!view) return
-      if (view.autoWrite?.state === 'running') {
-        void submit(view.focus, async () => { await actions.stopAutoWrite(view.id) })
+      const auto = view.autoWrite
+      if (auto?.state === 'running') {
+        void submit(view.focus, async () => { await actions.stopAutoWrite(view.id, auto.id) })
         return
       }
       if (run) void submit(view.focus, async () => { setLast(await actions.cancel(run.id)) })

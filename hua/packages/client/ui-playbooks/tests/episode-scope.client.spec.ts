@@ -3,7 +3,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { createFakeChains, chainDefinitions, ChainRegistry } from '@hua/chains'
 import { createFakeDocuments } from '@hua/documents'
 import type { CanvasId } from '@hua/ids'
-import { createFakePlaybooks, type AutoWriteQuote, type MethodDefinition, type QuoteId, type ScriptId, type StageId, type StepId } from '@hua/playbooks'
+import { createFakePlaybooks, type AutoWriteQuote, type MethodDefinition, type QuoteId, type RequestId, type ScriptId, type StageId, type StepId } from '@hua/playbooks'
 import { describe, expect, it } from 'vitest'
 import {
   autoWriteReach,
@@ -156,7 +156,7 @@ describe('episodeScope projection', () => {
       methodId: published.id,
       title: '迷雾灯塔',
       text: '海雾散去。',
-      requestId: brandString('req-follow-1'),
+      requestId: brandString<RequestId>('req-follow-1'),
     }, 'person')
     const created = playbooks.update({ scriptId: initial.id, expectedRevision: initial.revision }, {
       kind: 'setEpisodeCount',
@@ -175,7 +175,7 @@ describe('episodeScope projection', () => {
       methodId: playbooks.publish(scope, SAMPLE_METHOD_DEF).id,
       title: '短片',
       text: '海边。',
-      requestId: brandString('req-sample-1'),
+      requestId: brandString<RequestId>('req-sample-1'),
     }, 'person')
     const sampleScript = playbooks.update({ scriptId: sampleInitial.id, expectedRevision: sampleInitial.revision }, {
       kind: 'setEpisodeCount',
@@ -199,13 +199,17 @@ describe('episodeScope projection', () => {
       ceiling: { currency: 'CNY', amount: 0.35, metrics: { episodes: 3, steps: 3 } },
       requestDigest: 'digest',
     }
-    expect(formatAutoWriteCost(baseQuote, zhT)).toBe('预计 ≤ 0.35 CNY')
-    expect(formatAutoWriteCost(baseQuote, enT)).toBe('Est. ≤ 0.35 CNY')
+    expect(formatAutoWriteCost(baseQuote, zhT)).toBe('预计不超过 ¥0.35')
+    expect(formatAutoWriteCost(baseQuote, enT)).toBe('Estimated up to ¥0.35')
 
     const unpricedQuote: AutoWriteQuote = {
       ...baseQuote,
       ceiling: { currency: 'UNPRICED', amount: 0, metrics: { episodes: 3, steps: 3 } },
     }
+    expect(formatAutoWriteCost({ ...unpricedQuote, ceilings: [
+      { currency: 'CNY', amount: 0.8172, metrics: { steps: 2 } },
+      { currency: 'USD', amount: 0.001, metrics: { steps: 1 } },
+    ] }, zhT)).toBe('预计不超过 ¥0.82 + 不足 $0.01')
     expect(formatAutoWriteCost(unpricedQuote, zhT)).toBe('未设单价')
     expect(formatAutoWriteCost(unpricedQuote, enT)).toBe('No unit price')
     expect(formatAutoWriteCost(unpricedQuote, zhT)).not.toContain('UNPRICED')

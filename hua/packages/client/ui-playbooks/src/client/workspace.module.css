@@ -176,11 +176,11 @@
 }
 
 .scopeMeterCompleted {
-  background: var(--dsw-alias-label-secondary);
+  background: var(--dsw-alias-state-business-primary);
 }
 
 .scopeMeterCurrent {
-  background: var(--dsw-alias-state-business-primary);
+  box-shadow: inset 0 0 0 1px var(--dsw-alias-state-business-primary);
 }
 
 .autoWritePulse {

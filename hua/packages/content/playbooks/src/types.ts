@@ -438,6 +438,21 @@ export interface AutoWriteRequest extends Edit {
   readonly toEpisode: number
 }
 
+const currencySymbols = new Map([['CNY', '¥'], ['USD', '$'], ['EUR', '€']])
+
+/**
+ * @param estimate - 单一币种的非负上限。
+ * @returns 向上取整到分的金额，以及是否需要使用「不足」文案。
+ */
+export function autoWriteAmount({ currency, amount }: CostEstimate) {
+  const symbol = currencySymbols.get(currency) ?? currency + ' '
+  const small = amount > 0 && amount < 0.01
+  const cost = symbol + (small ? '0.01' : amount.toLocaleString('en-US', {
+    minimumFractionDigits: 2, maximumFractionDigits: 2, roundingMode: 'ceil',
+  }))
+  return { cost, small }
+}
+
 /** 连写开始前锁定的集数范围、步骤次数与汇总费用上限。 */
 export interface AutoWriteQuote {
   readonly id: QuoteId
@@ -450,7 +465,7 @@ export interface AutoWriteQuote {
   readonly stepCount: number
   /** 首个待执行步骤的冻结报价。 */
   readonly firstStep: Quote
-  /** 范围内全部待写步骤的汇总费用上限，缺价或跨币种时 currency 为 UNPRICED。 */
+  /** 首个计价币种的汇总上限和全范围指标。全部缺价时 currency 为 UNPRICED。多币种须逐项核对 ceilings。 */
   readonly ceiling: CostEstimate
   /** 按计价币种分别汇总的上限，供多模型跨币种预算核对。 */
   readonly ceilings?: readonly CostEstimate[]

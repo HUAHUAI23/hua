@@ -115,10 +115,11 @@ export function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) 
     execute,
     protocols: { en: { system: key, output: 'out' }, 'zh-Hans': { system: key, output: '输出' } },
   })))
+  const price = { currency: 'CNY', amount: 1, metrics: { calls: 1 } }
   const { chains, playbooks: privileged } = createFakeChains({
     registry,
     canAccess: () => true,
-    quote: () => ({ currency: 'CNY', amount: 1, metrics: { calls: 1 } }),
+    quote: () => price,
     approved: () => true,
     targets: {
       documents,
@@ -246,7 +247,7 @@ export function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) 
         if (run?.chainRunId && chains.outcome(run.chainRunId)) {
           playbooks.reconcile(run.id)
           version += 1
-          frame = { kind: 'changed', epoch: 'test', sequence: version, event: { scope: current.scope, scriptId: request.scriptId } }
+          frame = { kind: 'changed', epoch: 'test', sequence: version, event: { scope: current.scope, methodId: current.methodId, scriptId: request.scriptId } }
           for (const wake of [...waiting]) wake()
         }
         if (playbooks.read(request.scriptId).autoWrite?.state === 'running') setTimeout(pump, 5)
@@ -254,7 +255,7 @@ export function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) 
       setTimeout(pump, 0)
       return started
     },
-    stopAutoWrite: async id => playbooks.stopAutoWrite(id),
+    stopAutoWrite: async (id, autoId) => playbooks.stopAutoWrite(id, autoId),
     openModelPrice: vi.fn(),
     run: async (step, id, request) => playbooks.run(step, id, request),
     cancel: async id => playbooks.cancel(id),
@@ -297,6 +298,7 @@ export function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) 
   }
 
   return {
+    price,
     documents,
     execute,
     playbooks,

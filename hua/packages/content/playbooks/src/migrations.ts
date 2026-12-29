@@ -252,6 +252,7 @@ export const PLAYBOOK_MIGRATIONS: readonly ModuleMigration[] = [{
         ),
         completed_steps INTEGER NOT NULL CHECK (completed_steps >= 0),
         total_steps INTEGER NOT NULL CHECK (total_steps > 0),
+        progress_keys_json TEXT NOT NULL CHECK (json_valid(progress_keys_json) AND json_type(progress_keys_json) IS 'array'),
         written_keys_json TEXT NOT NULL CHECK (json_valid(written_keys_json) AND json_type(written_keys_json) IS 'array'),
         origin_json TEXT NOT NULL CHECK (json_valid(origin_json)),
         current_run_id TEXT REFERENCES script_runs(id),

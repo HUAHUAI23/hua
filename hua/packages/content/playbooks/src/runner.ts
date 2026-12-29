@@ -8,7 +8,7 @@ import type { DocumentScope } from '@hua/documents'
 import type { TaskInitiator } from '@hua/contracts'
 import { uuidv7 } from '@hua/ids'
 import { createPlaybookCatalogCore, type PlaybookCatalogOptions } from './catalog.ts'
-import { planAutoWrite } from './auto-write-plan.ts'
+import { checkAutoDispatch, planAutoWrite, progressKeys, type AutoWriteStamp, type PlannedAutoWrite } from './auto-write-plan.ts'
 import type { PlaybookRunEvent, Playbooks } from './contract.ts'
 import { PlaybookError, type PlaybookErrorCode } from './errors.ts'
 import { sameBasis } from './history.ts'
@@ -49,6 +49,10 @@ export interface PlaybookRunnerOptions extends PlaybookCatalogOptions {
   readonly approved: (quote: Quote) => boolean
   /** Host 对当前分集连写冻结报价的审批结果，省略时回退检查首步报价。 */
   readonly approvedAutoWrite?: (quote: AutoWriteQuote) => boolean
+  /** 冻结每一步的会话和价格，工作台切换会话后需重新报价。 */
+  readonly autoWriteStamp?: AutoWriteStamp
+  /** 用发起连写的会话执行同步估价。 */
+  readonly withAutoOrigin?: <T>(origin: TaskInitiator, fn: () => T) => T
   /** 连写推进下一步前刷新动态模型能力。 */
   readonly beforeAutoWriteStep?: (scope: DocumentScope, step: Step, origin: TaskInitiator) => Promise<void> | void
   /** 连写推进下一步前核对会话剩余预算。 */
@@ -87,6 +91,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
   const runMeta = new Map<RunId, RunRuntimeMeta>()
   const dispatching = new Set<RunId>()
   const applying = new Set<RunId>()
+  const permissions = new Map<AutoWriteId, PlannedAutoWrite['grants']>()
   const drivingAutoWrites = new Set<ScriptId>()
   const pendingAutoDrives = new Set<ScriptId>()
   const lifecycle = new AbortController()
@@ -144,7 +149,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     }
   }
 
-  const { catalog, storage, notify, script, scriptMeta } = createPlaybookCatalogCore(options, (db, work) => {
+  const { catalog, storage, notify, script, scriptMeta, syncPaused } = createPlaybookCatalogCore(options, (db, work) => {
     const active = findActiveRun(db, work.id)
     if (active) {
       work.active = {
@@ -230,6 +235,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       const run = findRunById(db, id)
       const partialText = patch.state === 'awaiting_checkpoint' ? null : run && live.text(run)
       const result = updateRunState(db, id, { ...patch, ...(partialText !== undefined && { partialText }) })
+      if (result.state === 'rejected') syncPaused(db, script(db, result.scriptId))
       if (result.restoreRunId && ['failed', 'cancelled', 'interrupted'].includes(result.state)) {
         updateRunState(db, result.restoreRunId, {
           fromStates: ['rejected'], state: 'awaiting_checkpoint', archivedCandidate: false, now: patch.now,
@@ -311,13 +317,45 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
   type Trigger = 'manual' | 'cancel' | 'startup' | Pick<ChainSettledEvent, 'scope' | 'runId'>
 
   function reconcile(runId: RunId, trigger: Trigger = 'manual'): RunView {
-    const result = reconcileCore(runId, trigger)
-    if (trigger === 'cancel') {
-      cancelRunningAutoWriteOnScript(result.scriptId)
-    } else if (trigger !== 'startup' && !isActiveRunState(result.state) || result.state === 'awaiting_checkpoint' || result.state === 'unknown') {
-      if (trigger !== 'startup') scheduleAutoWrite(result.scriptId)
+    const cancelling = trigger === 'cancel' ? storage(() => database.read(db => {
+      const run = findRunById(db, runId)
+      if (!run || run.state !== 'running') return undefined
+      const auto = findActiveAutoWrite(db, run.scriptId)
+      return auto?.state === 'running' && auto.currentRunId === runId ? auto.id : undefined
+    })) : undefined
+    let result: RunView
+    try {
+      result = reconcileCore(runId, trigger)
+    } catch (cause) {
+      if (trigger !== 'startup') settleAutoFailure(runId, cause)
+      throw cause
+    }
+    if (trigger === 'cancel' && result.state === 'cancelled') {
+      if (cancelling) finishCancellation(result.scriptId, runId, cancelling)
+    } else if (trigger !== 'startup' && (!isActiveRunState(result.state)
+      || result.state === 'awaiting_checkpoint' || result.state === 'unknown')) {
+      scheduleAutoWrite(result.scriptId)
     }
     return result
+  }
+
+  function settleAutoFailure(runId: RunId, cause: unknown): void {
+    const run = storage(() => database.read(db => findRunById(db, runId)))
+    if (!run) return
+    const auto = storage(() => database.read(db => findActiveAutoWrite(db, run.scriptId)))
+    if (!auto || auto.currentRunId !== runId || auto.state !== 'running') return
+    const error = mapRunError(cause)
+    const unresolved = run.state === 'applying' || run.state === 'unknown' || error.code === 'HUA_PLY_OUTCOME_UNKNOWN'
+    let reason: AutoWritePauseReason = 'failed'
+    if (unresolved) reason = 'outcome_unknown'
+    else if (run.state === 'awaiting_checkpoint') reason = 'checkpoint'
+    else if (error.code === 'HUA_PLY_BUDGET_EXCEEDED' || error.code === 'HUA_PLY_BUDGET_UNAVAILABLE') reason = 'budget_exceeded'
+    else if (error.code === 'HUA_PLY_MISSING_INPUT' || error.code === 'HUA_PLY_STALE_INPUT') reason = 'missing_input'
+    pauseStoredAutoWrite(run.scriptId, auto.id, reason, run.position, {
+      currentRunId: isActiveRunState(run.state) ? runId : null,
+      errorCode: unresolved ? 'HUA_PLY_OUTCOME_UNKNOWN' : error.code,
+      chainErrorCode: cause instanceof ChainError ? cause.code : null,
+    })
   }
 
   function reconcileCore(runId: RunId, trigger: Trigger = 'manual'): RunView {
@@ -527,6 +565,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
   }
 
   function notifyAutoWriteSettled(stored: StoredAutoWrite, episodeKeys: readonly number[]): void {
+    permissions.delete(stored.id)
     try {
       options.onAutoWriteSettled?.(toAutoWriteView(stored, episodeKeys), stored.origin)
     } catch (error) {
@@ -534,13 +573,13 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     }
   }
 
-  function cancelRunningAutoWriteOnScript(scriptId: ScriptId): void {
+  function finishCancellation(scriptId: ScriptId, runId: RunId | null, autoId: AutoWriteId): void {
     const settled = storage(() => database.transaction(db => {
       const auto = findActiveAutoWrite(db, scriptId)
-      if (!auto || auto.state !== 'running') return undefined
+      if (!auto || auto.id !== autoId || auto.currentRunId !== runId) return undefined
       const work = script(db, scriptId)
       const updated = updateAutoWrite(db, auto.id, {
-        fromStates: ['running'],
+        fromStates: [auto.state],
         state: 'cancelled',
         currentRunId: null,
         now: Date.now(),
@@ -561,7 +600,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     scope: DocumentScope,
     prepared: PreparedStepQuote,
     initiator: TaskInitiator,
-    isAutoWrite = false,
+    autoId?: AutoWriteId,
   ): RunView {
     const { quote, request } = prepared
     const step = quote.step
@@ -571,10 +610,24 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     dispatching.add(queued.id)
     try {
       emitRun(queued)
+      if (autoId) {
+        const remaining = permissions.get(autoId) ?? []
+        const check = () => {
+          const work = storage(() => database.read(db => script(db, step.scriptId)))
+          const route = options.resolveRoute?.(scope, prepared.slot.definition.model)
+          if (!isDeepStrictEqual(route, quote.route)) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
+          checkAutoDispatch(work, remaining, quote, options.autoWriteStamp)
+          options.checkAutoWriteBudget?.(scope, quote, initiator)
+        }
+        if (options.withAutoOrigin) options.withAutoOrigin(initiator, check)
+        else check()
+        permissions.set(autoId, remaining.slice(1))
+      }
       storage(() => {
         database.transaction(db => {
           const work = script(db, step.scriptId)
-          if (work.active?.view.id !== queued.id || work.active.view.state !== 'queued') {
+          if (work.active?.view.id !== queued.id || work.active.view.state !== 'queued'
+            || (autoId && (work.autoWrite?.id !== autoId || work.autoWrite.currentRunId !== queued.id || work.autoWrite.state !== 'running'))) {
             throw new PlaybookError('HUA_PLY_BUSY', { scriptId: step.scriptId, runId: queued.id })
           }
           work.checkQuote(locate(work.slots, step), quote)
@@ -589,7 +642,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
         options.owner,
         quote.route?.mode === 'step' ? { provider: quote.route.provider, model: quote.route.model } : undefined,
         event => { live.push(queued, event) },
-        isAutoWrite ? initiator : undefined,
+        autoId ? initiator : undefined,
       )
     } catch (cause) {
       const error = mapRunError(cause)
@@ -718,12 +771,14 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       return
     }
     drivingAutoWrites.add(scriptId)
+    let advancing: StoredAutoWrite | undefined
     try {
       while (!isDisposed()) {
         pendingAutoDrives.delete(scriptId)
         const inspection = storage(() => database.transaction(db => {
           const auto = findActiveAutoWrite(db, scriptId)
           if (!auto || auto.state !== 'running') return { kind: 'idle' as const }
+          advancing = auto
           const work = script(db, scriptId)
           const active = findActiveRun(db, scriptId)
           if (active) {
@@ -732,7 +787,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
             }
             const reason: AutoWritePauseReason = active.state === 'unknown'
               ? 'outcome_unknown'
-              : active.errorCode === 'HUA_PLY_MISSING_INPUT' || active.errorCode === 'HUA_PLY_STALE_INPUT'
+              : active.errorCode === 'HUA_PLY_MISSING_INPUT'
                 ? 'missing_input'
                 : 'checkpoint'
             const updated = updateAutoWrite(db, auto.id, {
@@ -852,12 +907,12 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
         }
 
         const { auto, scope, step } = inspection
+        advancing = { ...auto, position: toPosition(step) }
         let prepared: PreparedStepQuote
         try {
           await options.beforeAutoWriteStep?.(scope, step, auto.origin)
           if (isDisposed()) break
-          prepared = prepareStep(step, true)
-          options.checkAutoWriteBudget?.(scope, prepared.quote, auto.origin)
+          prepared = options.withAutoOrigin ? options.withAutoOrigin(auto.origin, () => prepareStep(step, true)) : prepareStep(step, true)
         } catch (cause) {
           if (isDisposed()) break
           const error = mapRunError(cause)
@@ -911,26 +966,19 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
         if (!reserved) break
         emitAutoWriteChanged(scriptId)
         try {
-          const dispatched = dispatchPreparedRun(reserved, scope, prepared, auto.origin, true)
+          const dispatched = dispatchPreparedRun(reserved, scope, prepared, auto.origin, auto.id)
           if (isActiveRunState(dispatched.state) && dispatched.state !== 'awaiting_checkpoint' && dispatched.state !== 'unknown') {
             break
           }
         } catch (cause) {
-          const error = mapRunError(cause)
-          const reason: AutoWritePauseReason = error.code === 'HUA_PLY_BUDGET_EXCEEDED' || error.code === 'HUA_PLY_BUDGET_UNAVAILABLE'
-            ? 'budget_exceeded'
-            : error.code === 'HUA_PLY_MISSING_INPUT' || error.code === 'HUA_PLY_STALE_INPUT'
-              ? 'missing_input'
-              : 'failed'
-          pauseStoredAutoWrite(scriptId, auto.id, reason, step, {
-            errorCode: error.code,
-            chainErrorCode: cause instanceof ChainError ? cause.code : null,
-          })
+          settleAutoFailure(reserved.id, cause)
           break
         }
       }
     } catch (cause) {
-      options.logger?.warn('Auto-write driver stopped unexpectedly', { scriptId, code: mapRunError(cause).code })
+      const error = mapRunError(cause)
+      options.logger?.warn('Auto-write driver stopped unexpectedly', { scriptId, code: error.code })
+      if (advancing) pauseStoredAutoWrite(scriptId, advancing.id, 'failed', advancing.position, { errorCode: error.code })
     } finally {
       drivingAutoWrites.delete(scriptId)
       if (!isDisposed() && pendingAutoDrives.delete(scriptId)) {
@@ -983,12 +1031,12 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
             let reason: AutoWritePauseReason = 'interrupted'
             let position: Position = next?.position ?? auto.position
             let errorCode: PlaybookErrorCode | null = null
-            if (active?.state === 'unknown') {
+            if (active?.state === 'unknown' || active?.state === 'applying') {
               reason = 'outcome_unknown'
               position = active.position
               errorCode = 'HUA_PLY_OUTCOME_UNKNOWN'
             } else if (active?.state === 'awaiting_checkpoint') {
-              reason = active.errorCode === 'HUA_PLY_MISSING_INPUT' || active.errorCode === 'HUA_PLY_STALE_INPUT'
+              reason = active.errorCode === 'HUA_PLY_MISSING_INPUT'
                 ? 'missing_input'
                 : 'checkpoint'
               position = active.position
@@ -1086,7 +1134,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       const planned = storage(() => database.read(db => {
         const loaded = script(db, request.scriptId)
         loaded.adopted = adoptedRevisions(db, loaded.id)
-        return planAutoWrite(loaded, request, options.chains, options.resolveRoute)
+        return planAutoWrite(loaded, request, options.chains, options.resolveRoute, options.autoWriteStamp)
       }))
       rememberAutoQuote(planned.quote)
       return structuredClone(planned.quote)
@@ -1124,7 +1172,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       const planned = storage(() => database.read(db => {
         const loaded = script(db, request.scriptId)
         loaded.adopted = adoptedRevisions(db, loaded.id)
-        return planAutoWrite(loaded, request, options.chains, options.resolveRoute)
+        return planAutoWrite(loaded, request, options.chains, options.resolveRoute, options.autoWriteStamp)
       }))
 
       if (planned.quote.id !== quoteId) {
@@ -1203,6 +1251,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
           position: toPosition(firstStep),
           completedSteps: carriedSteps,
           totalSteps: carriedSteps + planned.quote.stepCount,
+          progressKeys: progressKeys(planned.grants, resuming ? activeAuto.progressKeys : []),
           writtenEpisodeKeys: resuming ? activeAuto.writtenEpisodeKeys : [],
           origin: initiator,
           currentRunId: queued.id,
@@ -1222,19 +1271,16 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
         return view
       }
 
+      permissions.set(reservation.auto.id, planned.grants)
       emitAutoWriteChanged(request.scriptId)
       try {
-        const dispatched = dispatchPreparedRun(reservation.queued, reservation.scope, planned.firstPrepared, initiator, true)
+        const dispatched = dispatchPreparedRun(reservation.queued, reservation.scope, planned.firstPrepared, initiator, reservation.auto.id)
         if (!isActiveRunState(dispatched.state) || dispatched.state === 'awaiting_checkpoint' || dispatched.state === 'unknown') {
           scheduleAutoWrite(request.scriptId)
         }
       } catch (cause) {
-        const error = mapRunError(cause)
-        pauseStoredAutoWrite(request.scriptId, reservation.auto.id, 'failed', firstStep, {
-          errorCode: error.code,
-          chainErrorCode: cause instanceof ChainError ? cause.code : null,
-        })
-        throw error
+        settleAutoFailure(reservation.queued.id, cause)
+        throw cause
       }
 
       const latest = storage(() => database.read(db => {
@@ -1245,38 +1291,29 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       const { terminal: _terminal, ...view } = latest
       return view
     },
-    stopAutoWrite(scriptId) {
-      const target = storage(() => database.transaction(db => {
-        const work = script(db, scriptId)
+    stopAutoWrite(scriptId, autoId) {
+      const target = storage(() => database.read(db => {
+        script(db, scriptId)
         const auto = findActiveAutoWrite(db, scriptId)
-        if (!auto) return undefined
-        const updated = updateAutoWrite(db, auto.id, {
-          fromStates: ['running', 'paused'],
-          state: 'cancelled',
-          currentRunId: null,
-          now: Date.now(),
-        })
-        return {
-          updated,
-          keys: work.episodeKeys,
-          runningRunId: auto.state === 'running' ? auto.currentRunId ?? findActiveRun(db, scriptId)?.id ?? null : null,
-        }
+        return auto?.id === autoId ? auto : undefined
       }))
-      if (target) {
-        const runningRunId = target.runningRunId
-        if (runningRunId) {
-          const run = storage(() => database.read(db => findRunById(db, runningRunId)))
-          if (run?.state === 'running') {
-            try {
-              reconcileCore(run.id, 'cancel')
-            } catch (cause) {
-              options.logger?.warn('Auto-write step cancellation failed', { runId: run.id, code: mapRunError(cause).code })
-            }
+      if (!target) return this.read(scriptId)
+      const runId = target.currentRunId
+      if (runId) {
+        const run = authorizedRun(runId).run
+        if (run.state === 'running') {
+          const result = reconcile(runId, 'cancel')
+          if (result.state === 'running') throw new PlaybookError('HUA_PLY_BUSY', { runId })
+          if (result.state === 'unknown') {
+            const error = new PlaybookError('HUA_PLY_OUTCOME_UNKNOWN', { runId })
+            settleAutoFailure(runId, error)
+            throw error
           }
+        } else if (run.state === 'applying' || run.state === 'unknown' || run.state === 'queued') {
+          throw new PlaybookError('HUA_PLY_BUSY', { runId })
         }
-        emitAutoWriteChanged(scriptId)
-        notifyAutoWriteSettled(target.updated, target.keys)
       }
+      finishCancellation(scriptId, runId, autoId)
       return this.read(scriptId)
     },
     reconcileAutoWrite(id, cancel = false) {
@@ -1288,7 +1325,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       }))
       const currentRunId = stored.currentRunId
       if (cancel && (stored.state === 'running' || stored.state === 'paused')) {
-        this.stopAutoWrite(stored.scriptId)
+        this.stopAutoWrite(stored.scriptId, stored.id)
       } else if (currentRunId) {
         const current = storage(() => database.read(db => findRunById(db, currentRunId)))
         if (current && isActiveRunState(current.state)) reconcile(current.id)

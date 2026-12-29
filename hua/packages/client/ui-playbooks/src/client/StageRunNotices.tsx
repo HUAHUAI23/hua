@@ -7,10 +7,10 @@ import { uuidv7 } from '@hua/ids'
 import type { AutoWriteView, Position, RequestId, ScriptView } from '@hua/playbooks/types'
 import { Button } from '@hua/ui-kit/client'
 import { extractUnpricedModel, mapPlaybookErrorKey } from './domain.ts'
-import { deriveStageEpisodeScope } from './episodeScope.ts'
+import { deriveStageEpisodeScope, formatAutoWriteCost } from './episodeScope.ts'
 import { formatMessage, STOPPED, type PlaybooksLocaleKey, type TranslateFn } from './locales.ts'
 import { samePosition } from './progress.ts'
-import type { PlaybooksActions } from './queries.ts'
+import { useAutoWriteQuote, type PlaybooksActions } from './queries.ts'
 import { useHandler } from './useHandler.ts'
 import type { ManuscriptState } from './useManuscript.ts'
 import type { Writing } from './useWriting.ts'
@@ -32,8 +32,9 @@ function autoWriteReasonKey(autoWrite: AutoWriteView, view: ScriptView): Playboo
     case 'interrupted':
       return 'autoWriteReasonInterrupted'
     case 'outcome_unknown':
-    case undefined:
       return 'autoWriteReasonUnknown'
+    case undefined:
+      return 'autoWriteReasonReady'
     default:
       return assertNever(pauseReason)
   }
@@ -63,12 +64,17 @@ function AutoWriteNotice({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<{ readonly key: PlaybooksLocaleKey; readonly unpriced?: string }>()
 
+  const blocked = Boolean(view.activeRun) || (samePosition(autoWrite.position, view.focus) && view.actions.includes('amend'))
+  const { quote, error: quoteError, refetch } = useAutoWriteQuote(actions, {
+    scriptId: view.id, expectedRevision: view.revision, stageId: autoWrite.stageId, toEpisode: autoWrite.toEpisode,
+  }, connected && autoWrite.state === 'paused' && !blocked, autoWrite)
+
   const stop = useHandler(async () => {
     if (busy) return
     setBusy(true)
     setError(undefined)
     try {
-      await actions.stopAutoWrite(view.id)
+      await actions.stopAutoWrite(view.id, autoWrite.id)
       onReload()
     } catch (cause) {
       const unpriced = extractUnpricedModel(cause)
@@ -79,20 +85,15 @@ function AutoWriteNotice({
   })
 
   const resume = useHandler(async () => {
-    if (busy || !connected) return
+    if (busy || !connected || !quote) return
     setBusy(true)
     setError(undefined)
     try {
-      const quote = await actions.estimateAutoWrite({
-        scriptId: view.id,
-        expectedRevision: view.revision,
-        stageId: autoWrite.stageId,
-        toEpisode: autoWrite.toEpisode,
-      })
       await actions.startAutoWrite(quote.request, quote.id, brandString<RequestId>(uuidv7()))
       onStarted?.()
       onReload()
     } catch (cause) {
+      void refetch()
       const unpriced = extractUnpricedModel(cause)
       setError({ key: unpriced === undefined ? mapPlaybookErrorKey(cause) : 'writingPriceMissing', ...(unpriced && { unpriced }) })
     } finally {
@@ -145,12 +146,6 @@ function AutoWriteNotice({
 
   const episode = autoWrite.position.episode ?? autoWrite.fromEpisode
   const reasonText = t(autoWriteReasonKey(autoWrite, view))
-  const stageProgress = view.stages.find(item => item.stageId === autoWrite.stageId)
-  const hasRemaining = stageProgress?.episodes
-    ? stageProgress.episodes.slice(0, autoWrite.toEpisode).some(item => item !== 'done')
-    : true
-  const blockedByConfirmation = Boolean(view.activeRun)
-    || (samePosition(autoWrite.position, view.focus) && view.actions.includes('amend'))
   const isRetry = autoWrite.pauseReason === 'failed' || autoWrite.pauseReason === 'interrupted'
 
   return (
@@ -175,16 +170,22 @@ function AutoWriteNotice({
       <Button data-testid="auto-write-end" disabled={busy} onClick={stopClick} variant="ghost">
         {t('autoWriteEnd')}
       </Button>
-      {hasRemaining ? (
-        <Button
-          busy={busy}
-          data-testid="auto-write-resume"
-          disabled={busy || !connected || blockedByConfirmation}
-          onClick={resumeClick}
-        >
-          {t(isRetry ? 'retry' : 'autoWriteContinue')}
-        </Button>
+      {quote ? (
+        <span data-testid="auto-write-remaining">
+          {formatMessage(t('autoWriteRange'), { from: quote.fromEpisode, to: quote.toEpisode })} · {formatMessage(t('autoWriteSummary'), {
+            episodes: quote.episodeCount, steps: quote.stepCount, cost: formatAutoWriteCost(quote, t),
+          })}
+        </span>
       ) : null}
+      {quoteError && !blocked ? <span role="alert">{t(mapPlaybookErrorKey(quoteError))}</span> : null}
+      <Button
+        busy={busy}
+        data-testid="auto-write-resume"
+        disabled={busy || !quote}
+        onClick={resumeClick}
+      >
+        {t(isRetry ? 'retry' : 'autoWriteContinue')}
+      </Button>
       {error ? (
         <>
           <span className={styles.noticeError} role="alert">

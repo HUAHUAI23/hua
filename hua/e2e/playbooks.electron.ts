@@ -1051,7 +1051,7 @@ test('分集自动连写展示集范围与预计费用，实时推进多集并�
     await popover.getByTestId('auto-write-increase').click()
     await expect(popover.getByTestId('auto-write-range')).toHaveText('第 1–3 集')
     const estimate = popover.getByTestId('auto-write-estimate')
-    await expect(estimate).toContainText('3 集 · 3 步 · ')
+    await expect(estimate).toContainText('3 集 · 3 步 · 预计不超过 ¥')
     await expect(estimate).not.toContainText('UNPRICED')
     await expect(estimate).not.toContainText('免费')
     await captureThemes(page, 'auto-write-1-picker')

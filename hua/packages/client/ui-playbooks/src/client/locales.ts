@@ -646,7 +646,8 @@ export const en = {
   autoWriteRange: 'Ep {from}–{to}',
   autoWriteSingle: 'Ep {to}',
   autoWriteSummary: '{episodes} eps · {steps} steps · {cost}',
-  autoWriteCost: 'Est. ≤ {cost}',
+  autoWriteCost: 'Estimated up to {cost}',
+  autoWriteSmallCost: 'Less than {cost}',
   autoWriteUnpriced: 'No unit price',
   autoWriteEstimating: 'Estimating…',
   autoWriteStart: 'Start',
@@ -664,6 +665,7 @@ export const en = {
   autoWriteReasonBudgetUnavailable: 'Session budget or model unit price could not be verified',
   autoWriteReasonFailed: 'This step did not finish',
   autoWriteReasonInterrupted: 'Writing was interrupted',
+  autoWriteReasonReady: 'Ready to continue',
   autoWriteReasonUnknown: 'Check the last step result before continuing',
 } as const
 
@@ -1312,7 +1314,8 @@ export const zh: Record<PlaybooksLocaleKey, string> = {
   autoWriteRange: '第 {from}–{to} 集',
   autoWriteSingle: '第 {to} 集',
   autoWriteSummary: '{episodes} 集 · {steps} 步 · {cost}',
-  autoWriteCost: '预计 ≤ {cost}',
+  autoWriteCost: '预计不超过 {cost}',
+  autoWriteSmallCost: '不足 {cost}',
   autoWriteUnpriced: '未设单价',
   autoWriteEstimating: '正在估算…',
   autoWriteStart: '开始',
@@ -1330,6 +1333,7 @@ export const zh: Record<PlaybooksLocaleKey, string> = {
   autoWriteReasonBudgetUnavailable: '无法核对会话预算或模型未设单价',
   autoWriteReasonFailed: '这一步没有写成',
   autoWriteReasonInterrupted: '写作中断了',
+  autoWriteReasonReady: '可以继续连写',
   autoWriteReasonUnknown: '上一步结果尚不明确，请先核对',
 }
 

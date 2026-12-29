@@ -7,7 +7,7 @@ import { IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primit
 import { uuidv7 } from '@hua/ids'
 import type { AutoWriteRequest, AutoWriteView, RequestId, ScriptView, StageId } from '@hua/playbooks/types'
 import { Button, PopoverPortal } from '@hua/ui-kit/client'
-import { useQuery } from '@tanstack/react-query'
+import { useAutoWriteQuote } from './queries.ts'
 import { extractUnpricedModel, mapPlaybookErrorKey } from './domain.ts'
 import {
   autoWriteReach,
@@ -114,13 +114,8 @@ function AutoWriteRow({
   const busyElsewhere = Boolean(view.activeRun) || (view.autoWrite !== undefined && view.autoWrite.state === 'running')
   const canEstimate = open && autoWrite?.state !== 'running' && !busyElsewhere
 
-  const quoteQuery = useQuery({
-    queryKey: ['hua-playbooks', 'autoWriteQuote', request.scriptId, request.expectedRevision, request.stageId, request.toEpisode],
-    queryFn: () => actions.estimateAutoWrite(request),
-    enabled: canEstimate,
-    retry: false,
-    staleTime: 0,
-  })
+  const quoteQuery = useAutoWriteQuote(actions, request, canEstimate && connected, autoWrite)
+  const { quote } = quoteQuery
 
   const handleFailure = (cause: unknown) => {
     const unpriced = extractUnpricedModel(cause)
@@ -131,11 +126,11 @@ function AutoWriteRow({
   }
 
   const handleStop = async () => {
-    if (pending) return
+    if (pending || !autoWrite) return
     setPending(true)
     setActionError(undefined)
     try {
-      await actions.stopAutoWrite(view.id)
+      await actions.stopAutoWrite(view.id, autoWrite.id)
       onReload()
     } catch (cause) {
       handleFailure(cause)
@@ -145,16 +140,16 @@ function AutoWriteRow({
   }
 
   const handleStart = async () => {
-    if (pending || !connected || busyElsewhere) return
+    if (pending || !connected || busyElsewhere || !quote) return
     setPending(true)
     setActionError(undefined)
     try {
-      const quote = quoteQuery.data ?? await actions.estimateAutoWrite(request)
       await actions.startAutoWrite(quote.request, quote.id, brandString<RequestId>(uuidv7()))
       onStarted?.()
       onClose()
       onReload()
     } catch (cause) {
+      void quoteQuery.refetch()
       handleFailure(cause)
     } finally {
       setPending(false)
@@ -227,7 +222,7 @@ function AutoWriteRow({
   const startLabel = autoWrite?.state === 'paused'
     ? t(isRetry ? 'retry' : 'autoWriteContinue')
     : t('autoWriteStart')
-  const canStart = connected && !pending && !busyElsewhere && !quoteQuery.isError
+  const canStart = connected && !pending && !busyElsewhere && !!quote
 
   return (
     <div className={styles.autoWriteBar} data-testid="auto-write-row">
@@ -279,12 +274,12 @@ function AutoWriteRow({
         </Button>
       </div>
       <div className={styles.autoWriteMeta} data-testid="auto-write-estimate">
-        {quoteQuery.data ? (
+        {quote ? (
           <span>
             {formatMessage(t('autoWriteSummary'), {
-              episodes: quoteQuery.data.episodeCount,
-              steps: quoteQuery.data.stepCount,
-              cost: formatAutoWriteCost(quoteQuery.data, t),
+              episodes: quote.episodeCount,
+              steps: quote.stepCount,
+              cost: formatAutoWriteCost(quote, t),
             })}
           </span>
         ) : quoteQuery.isLoading ? (

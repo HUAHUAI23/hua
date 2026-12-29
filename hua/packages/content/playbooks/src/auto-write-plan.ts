@@ -1,4 +1,5 @@
 /** 分集连写范围规划与汇总估价：锁定待写步骤序列并按币种精确汇总费用上限。 */
+import { isDeepStrictEqual } from 'node:util'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ChainRequest, Chains } from '@hua/chains'
 import type { DocumentScope } from '@hua/documents'
@@ -7,8 +8,8 @@ import { PlaybookError } from './errors.ts'
 import { stepGuidance } from './guidance.ts'
 import type { Slot } from './positions.ts'
 import type { ScriptState } from './script.ts'
-import { canonicalDigest, deepFreeze, mapRunError, quoteStep, type PreparedStepQuote } from './step-request.ts'
-import type { AutoWriteQuote, AutoWriteRequest, Quote, QuoteId, StepDefinition } from './types.ts'
+import { samePosition, canonicalDigest, deepFreeze, mapRunError, quoteStep, type PreparedStepQuote } from './step-request.ts'
+import type { AutoWriteQuote, AutoWriteRequest, Position, Quote, QuoteId, StepDefinition } from './types.ts'
 
 /**
  * 精确累加非负十进制金额，避免二进制浮点尾差。
@@ -52,11 +53,52 @@ function validateCeiling(ceiling: CostEstimate | undefined): CostEstimate {
   return structuredClone(ceiling)
 }
 
+type StepGrant = {
+  readonly position: Position
+  readonly episodeKey: number | null
+  readonly route: Quote['route']
+  readonly binding: string
+  readonly ceiling: CostEstimate
+}
+
+/** 当前会话、价格与计费来源的标识，只用于核对本次授权。 */
+export type AutoWriteStamp = (scope: DocumentScope, route: Quote['route']) => string
+
+function location(work: ScriptState, { position }: Slot) {
+  const episodeKey = position.episode === null ? null : work.episodeKeys[position.episode - 1]
+  if (episodeKey === undefined) throw new PlaybookError('HUA_PLY_INVALID_POSITION')
+  return { position, episodeKey }
+}
+
+/**
+ * 每个位置最多派发一次，各步上限之和即对应币种的授权上限。重启后必须重新报价。
+ * @param work - 当前目录和有效采纳记录。
+ * @param remaining - 尚未派发的授权序列。
+ * @param quote - 此次实际派发的单步报价。
+ * @param stamp - 当前会话和价格的快照。
+ */
+export function checkAutoDispatch(work: ScriptState, remaining: readonly StepGrant[], quote: Quote, stamp?: AutoWriteStamp): void {
+  const first = remaining[0]
+  const last = remaining.at(-1)
+  if (!first || !last || !samePosition(first.position, quote.step) || !isDeepStrictEqual(first.route, quote.route)
+    || first.binding !== (stamp?.(work.method.scope, quote.route) ?? '')
+    || first.ceiling.currency !== quote.ceiling.currency || quote.ceiling.amount > first.ceiling.amount) {
+    throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
+  }
+  const { valid } = work.inspectState()
+  const pending = work.slots.filter(slot => slot.position.stageId === quote.step.stageId
+    && (slot.position.episode ?? 0) <= (last.position.episode ?? 0) && !valid.has(slot))
+  if (pending.length !== remaining.length || pending.some((slot, index) => {
+    const expected = remaining[index]
+    return !expected || !isDeepStrictEqual(slot.position, expected.position) || location(work, slot).episodeKey !== expected.episodeKey
+  })) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
+}
+
 /** 一次分集连写规划出的待执行步骤与冻结报价。 */
 export interface PlannedAutoWrite {
   readonly quote: AutoWriteQuote
   readonly firstPrepared: PreparedStepQuote
-  readonly slots: readonly Slot[]
+  readonly grants: readonly StepGrant[]
 }
 
 /**
@@ -65,6 +107,7 @@ export interface PlannedAutoWrite {
  * @param request - 连写阶段、终点集号与预期修订。
  * @param chains - CHN 估价与结果查询入口。
  * @param resolveRoute - 可选的步骤模型路由解析器。
+ * @param stamp - 原会话、计价来源和模型单价的快照。
  * @returns 不可变的连写报价与首步派发快照。
  */
 export function planAutoWrite(
@@ -74,6 +117,7 @@ export function planAutoWrite(
     estimate(req: ChainRequest, sessionId?: undefined, model?: StepDefinition['model']): CostEstimate
   },
   resolveRoute?: (scope: DocumentScope, model: StepDefinition['model']) => NonNullable<Quote['route']>,
+  stamp?: AutoWriteStamp,
 ): PlannedAutoWrite {
   if (!Number.isSafeInteger(request.expectedRevision) || request.expectedRevision < 1) {
     throw new PlaybookError('HUA_PLY_REVISION_CONFLICT', { scriptId: work.id, revision: work.revision })
@@ -111,7 +155,13 @@ export function planAutoWrite(
     : { estimate: req => chains.estimate(req), outcome: id => chains.outcome(id) }
   const firstPrepared = quoteStep(work, firstStepInput, firstChains, firstRoute)
 
-  const stepCeilings: CostEstimate[] = [firstPrepared.quote.ceiling]
+  const grants: StepGrant[] = []
+  function grant(slot: Slot, route: Quote['route'], ceiling: CostEstimate) {
+    grants.push({
+      ...location(work, slot), route, ceiling, binding: stamp?.(work.method.scope, route) ?? '',
+    })
+  }
+  grant(firstSlot, firstRoute, firstPrepared.quote.ceiling)
   for (const slot of slots.slice(1)) {
     const route = resolveRoute?.(work.method.scope, slot.definition.model)
     const guidance = stepGuidance(work.method, stage, slot.definition)
@@ -145,7 +195,7 @@ export function planAutoWrite(
     } catch (cause) {
       throw mapRunError(cause)
     }
-    stepCeilings.push(validateCeiling(raw))
+    grant(slot, route, validateCeiling(raw))
   }
 
   const episodeCount = new Set(slots.map(slot => slot.position.episode ?? 1)).size
@@ -154,7 +204,7 @@ export function planAutoWrite(
   let totalCalls = 0
   let totalInputTokens = 0
   let totalOutputTokens = 0
-  for (const item of stepCeilings) {
+  for (const { ceiling: item } of grants) {
     const currency = item.currency.trim()
     if (currency === 'UNPRICED') hasUnpriced = true
     else {
@@ -179,9 +229,9 @@ export function planAutoWrite(
     amount: addDecimalAmounts(amounts),
     metrics: { steps: amounts.length },
   }))
-  const singleCurrency = !hasUnpriced && ceilings.length === 1 ? ceilings[0] : undefined
-  const ceiling: CostEstimate = singleCurrency
-    ? { currency: singleCurrency.currency, amount: singleCurrency.amount, metrics }
+  const primary = ceilings[0]
+  const ceiling: CostEstimate = primary
+    ? { currency: primary.currency, amount: primary.amount, metrics: hasUnpriced ? { ...metrics, unpriced: 1 } : metrics }
     : { currency: 'UNPRICED', amount: 0, metrics }
 
   const normalizedRequest: AutoWriteRequest = {
@@ -195,7 +245,7 @@ export function planAutoWrite(
     normalizedRequest,
     fromEpisode,
     episodeCount,
-    slots.map(slot => slot.position),
+    grants,
     firstPrepared.quote.id,
     ceiling,
     ceilings,
@@ -214,5 +264,47 @@ export function planAutoWrite(
     requestDigest,
   }))
 
-  return { quote, firstPrepared, slots }
+  return { quote, firstPrepared, grants: deepFreeze(structuredClone(grants)) }
+}
+
+/**
+ * @param grants - 本次连写的步骤。
+ * @param previous - 继续前已纳入进度的步骤使用永久集键，删集后不会指向别的集。
+ * @returns 可持久化的步骤键，仅供进度核对。
+ */
+export function progressKeys(grants: PlannedAutoWrite['grants'], previous: readonly string[] = []): string[] {
+  return [...new Set([...previous, ...grants.map(item => JSON.stringify([item.episodeKey, item.position.stepId]))])]
+}
+
+/**
+ * @param work - 已应用目录变更或采纳记录的作品。
+ * @param stageId - 连写阶段。
+ * @param keys - 原范围内需要写的步骤。
+ * @param end - 调整后的目标显示集号。
+ * @returns 仍有效的已写步骤及下一个实际缺口。
+ */
+export function pausedProgress(work: ScriptState, stageId: Position['stageId'], keys: readonly string[], end: number) {
+  const toEpisode = Math.min(work.episodeKeys.length, end)
+  if (toEpisode < 1) return undefined
+  const { valid } = work.inspectState()
+  const planned = new Set(keys)
+  const slots = work.slots.filter(slot => slot.position.stageId === stageId && (slot.position.episode ?? 1) <= toEpisode)
+  const pending = slots.filter(slot => !valid.has(slot))
+  const next = pending[0]
+  const done = slots.filter(slot => valid.has(slot)
+    && planned.has(JSON.stringify([location(work, slot).episodeKey, slot.position.stepId])))
+  const partial = new Set(pending.map(slot => slot.position.episode))
+  const writtenEpisodeKeys = [...new Set(done.flatMap(slot => {
+    const { position, episodeKey } = location(work, slot)
+    return episodeKey !== null && !partial.has(position.episode) ? [episodeKey] : []
+  }))]
+  const missing = next?.required.find(required => !valid.has(required))?.position
+  const position = next?.position ?? slots.at(-1)?.position
+  if (!position) return undefined
+  return {
+    fromEpisode: Math.min(done[0]?.position.episode ?? toEpisode, position.episode ?? 1),
+    toEpisode, position, writtenEpisodeKeys, completedSteps: done.length, totalSteps: done.length + pending.length,
+    state: next ? 'paused' as const : 'completed' as const,
+    missing: missing ?? null,
+  }
 }

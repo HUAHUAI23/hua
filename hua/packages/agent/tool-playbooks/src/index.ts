@@ -9,7 +9,7 @@ import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import type {} from '@hua/connections'
 import type { BasisRef, DocumentScope } from '@hua/documents'
-import { admitMaterialAttachment, BUILTIN_METHOD_ID, MAX_EPISODES, defaultMethod, exportMethod, previewMethodImport, PlaybookError, type AutoWriteId, type AutoWriteRequest, type CheckpointId, type ReopenManuscript, type ReopenTarget, type MethodId, type PlaybookErrorCode, type RequestId, type ScriptChange, type RunId, type ScriptId, type StageId } from '@hua/playbooks'
+import { autoWriteAmount, admitMaterialAttachment, BUILTIN_METHOD_ID, MAX_EPISODES, defaultMethod, exportMethod, previewMethodImport, PlaybookError, type AutoWriteId, type AutoWriteRequest, type CheckpointId, type ReopenManuscript, type ReopenTarget, type MethodId, type PlaybookErrorCode, type RequestId, type ScriptChange, type RunId, type ScriptId, type StageId } from '@hua/playbooks'
 import { checkKeys, create, definition, basis, document, episode, focus, integer, position, publish, text } from './input.ts'
 import { autoWriting, builtinLanguage, libraryMethod, lookup, preview, read, receipt, running, scoped } from './read.ts'
 import { listRevisions, prepareRevision, reverse, revisions, rewrite } from './draft.ts'
@@ -449,15 +449,29 @@ function register(ctx: Context): void {
         if (previous && !isDeepStrictEqual(previous.quote, snapshot.quote)) {
           throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
         }
+        const { ceiling, ceilings = [] } = snapshot.quote
+        // 通用花费门控处理首个币种，其他币种在询问前逐项核对。Host 在派发前再次检查全部金额。
+        const policy = ctx.get('huaPolicy')
+        for (const cost of ceilings.slice(1)) {
+          if (!exec.agent || !policy) throw new PlaybookError('HUA_PLY_BUDGET_UNAVAILABLE')
+          if (policy.evaluate(exec.agent.session, exec.name, cost).kind === 'deny_budget') {
+            throw new PlaybookError('HUA_PLY_BUDGET_EXCEEDED')
+          }
+        }
         autoQuotes.set(exec, snapshot)
-        return structuredClone(snapshot.quote.ceiling)
+        return structuredClone(ceiling)
       },
       approvalDetails(_args, exec) {
         const current = autoQuotes.get(exec)
         if (!current) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
+        const costs = current.quote.ceilings?.map(item => {
+          const { cost, small } = autoWriteAmount(item)
+          return small ? `不足 ${cost}` : `预计不超过 ${cost}`
+        }) ?? []
+        if (current.quote.ceiling.metrics.unpriced) costs.push('未设单价')
         return Promise.resolve({
           ...(current.access.canvasId && { canvasId: current.access.canvasId }),
-          target: `《${current.workTitle}》${current.stageTitle} 第 ${String(current.quote.fromEpisode)}–${String(current.quote.toEpisode)} 集（${String(current.quote.stepCount)} 步）`,
+          target: `《${current.workTitle}》${current.stageTitle} 第 ${String(current.quote.fromEpisode)}–${String(current.quote.toEpisode)} 集（${String(current.quote.stepCount)} 步），${costs.join(' + ') || '未设单价'}`,
           ...(current.route && { model: `${current.route.provider}/${current.route.model}` }),
           quotaSource: current.quotaSource,
         })
@@ -483,6 +497,7 @@ function register(ctx: Context): void {
             ...(route.mode === 'fallback' && { warning: '指定模型在本机不可用，已跟随作品模型。' }),
           }),
           ...autoWriting(result),
+          estimates: (quote.ceilings ?? []).map(({ amount, currency }) => ({ amount, currency })),
           scope: access.scope,
           ...(access.canvasId && { canvasId: access.canvasId }),
           ...(quote.ceiling.currency !== 'UNPRICED' && { estimate: { amount: quote.ceiling.amount, currency: quote.ceiling.currency } }),
