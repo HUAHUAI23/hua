@@ -40,7 +40,7 @@ import {
 import '@xyflow/react/dist/style.css'
 import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { collectGroupRunIds } from '@hua/canvas'
-import type { CanvasAddLeaf, CanvasAddNode } from '@hua/canvas-yjs/types'
+import { placeNode, type CanvasAddLeaf, type CanvasAddNode } from '@hua/canvas-yjs/types'
 import type { CanvasNode, EdgeInit, LocalUploadMedia, MediaSlotName, ModelKey, SelectedOutput } from '@hua/contracts'
 import { newNodeId } from '@hua/ids'
 import type { CanvasId, EdgeId, MediaObjectId, NodeId } from '@hua/ids'
@@ -73,6 +73,8 @@ import type {
 import {
   applyGroupDragChanges,
   canGroupSelection,
+  groupDropTarget,
+  groupSelectionTarget,
   GROUP_PADDING_BOTTOM,
   GROUP_PADDING_TOP,
   GROUP_PADDING_X,
@@ -99,7 +101,7 @@ import { synchronize, type Actions, type ConversationLocateTarget } from './sync
 import { Overview } from './overview.tsx'
 import { getFlowPerformancePolicy } from './flow-performance-policy.ts'
 import { ViewportControls } from './viewport-controls.tsx'
-import { nodeSizes } from './node-size.ts'
+import { nodeSize, nodeSizes } from './node-size.ts'
 import css from './surface.module.css'
 
 const emptyNames = assetNames([])
@@ -836,6 +838,13 @@ export function Surface({
     })
   }, [])
 
+  const viewport = useCallback(() => {
+    const rect = area.current?.getBoundingClientRect()
+    if (!rect?.width || !rect.height || !flow.current) return
+    const origin = flow.current.screenToFlowPosition({ x: rect.left, y: rect.top })
+    const zoom = flow.current.getZoom()
+    return { ...origin, width: rect.width / zoom, height: rect.height / zoom }
+  }, [])
   const edit = useCallback(async (operation: Parameters<Actions['edit']>[1], submittedDraft?: string) => {
     setSaving(true)
     setFailed(false)
@@ -848,7 +857,8 @@ export function Surface({
         await flushClipboardEdits(mirror?.listNodes() ?? [], operation.nodeIds, pendingEdits)
         if (activeCanvasRef.current !== canvasId) return false
       }
-      const result = await actions.edit(canvasId, operation)
+      const view = typeof operation !== 'string' && (operation.op === 'duplicate_nodes' || operation.op === 'paste_nodes') && viewport()
+      const result = await actions.edit(canvasId, view ? { ...operation, viewport: view } : operation)
       if (!result.ok) throw new Error(result.error.message)
       if (activeCanvasRef.current !== canvasId || typeof operation === 'string') return true
       if (operation.op === 'remove_nodes' && typeof result.value === 'number') setRemovalSeq(result.value)
@@ -866,7 +876,7 @@ export function Surface({
     } finally {
       setSaving(false)
     }
-  }, [actions, canvasId, mirror, pendingEdits, clipboard])
+  }, [actions, canvasId, mirror, pendingEdits, clipboard, viewport])
   const closeRename = useCallback(() => { setRename(undefined) }, [])
   const saveRename = useCallback(() => {
     if (rename) void edit({ op: 'rename_group', ...rename }).then(saved => { if (saved) closeRename() })
@@ -903,9 +913,30 @@ export function Surface({
       })
       : applied
     const { nodes: withDraggedGroups, movedPositions } = applyGroupDragChanges(prevNodes, withMeasuredHandles, items)
-    setGraph(old => (old ? { ...old, nodes: withDraggedGroups } : old))
-    if (movedPositions.length) void edit({ op: 'move', positions: movedPositions })
-  }, [edit])
+    const drags = items.filter((item): item is Extract<NodeChange<Card>, { type: 'position' }> =>
+      item.type === 'position' && item.dragging !== undefined)
+    const drag = drags.length === 1 ? drags[0] : undefined
+    const card = drag && withDraggedGroups.find(node => node.id === drag.id)
+    const target = card && groupDropTarget(card, withDraggedGroups, collapsedGroupIds)
+    const nodes = !drags.length ? withDraggedGroups : withDraggedGroups.map(node => {
+      if (card?.dragging && node.id === target && css.groupDropTarget) return { ...node, className: css.groupDropTarget }
+      if (node.className !== css.groupDropTarget) return node
+      const { className: _className, ...rest } = node
+      return rest
+    })
+    setGraph(old => (old ? { ...old, nodes } : old))
+    for (const item of items) {
+      if (item.type !== 'dimensions' || item.resizing !== false || !item.dimensions) continue
+      const group = nodes.find(node => node.id === item.id)
+      if (group && isGroupNodeType(group.data.nodeType)) {
+        void edit({ op: 'resize_group', groupId: item.id, ...group.position, ...item.dimensions })
+      }
+    }
+    if (!movedPositions.length) return
+    if (target && prevNodes.some(node => node.id === card.id && node.dragging)) {
+      void edit({ op: 'attach_to_group', groupId: target, nodeIds: [card.id], position: card.position })
+    } else void edit({ op: 'move', positions: movedPositions })
+  }, [edit, collapsedGroupIds])
   const init = useCallback((instance: ReactFlowInstance<Card, CanvasFlowEdge>) => { flow.current = instance; setReady(true) }, [])
   const moved = useCallback((_: unknown, view: { zoom: number }) => {
     setSmall(view.zoom < 0.45)
@@ -1480,6 +1511,7 @@ export function Surface({
     },
     [resolvedOnChangeNode, selectedNode],
   )
+  const join = groupSelectionTarget(selectedNodes)
   const canGroupFlow = hasGroupAction && canGroupSelection(selectedNodes, 'flow_group', effectiveGetNode)
   const canGroupNode = hasGroupAction && canGroupSelection(selectedNodes, 'node_group', effectiveGetNode)
   useEffect(() => {
@@ -1792,7 +1824,7 @@ export function Surface({
   const flowPoint = useCallback((clientX?: number, clientY?: number) => {
     const rect = area.current?.getBoundingClientRect()
     if (!rect || !flow.current) return
-    const { w, h } = registry.get('image_generation')?.defaultSize ?? nodeSizes.image_generation
+    const { w } = registry.get('image_generation')?.defaultSize ?? nodeSizes.image_generation
     // Keep the whole input hit area outside React Flow's 40px auto-pan zone when space allows.
     const clearance = (w / 2 + 18 + 36) * flow.current.getZoom() + 40
     const toolbarX = Math.min(rect.width / 2, Math.max(rect.width * 0.3, clearance))
@@ -1800,22 +1832,18 @@ export function Surface({
       x: clientX ?? rect.left + toolbarX,
       y: clientY ?? rect.top + rect.height / 2,
     })
-    if (clientX === undefined) {
-      while (graph?.nodes.some(node => Math.abs(node.position.x - (center.x - w / 2)) < 20 && Math.abs(node.position.y - (center.y - h / 2)) < 20)) {
-        center.x += 32
-        center.y += 32
-      }
-    }
     return center
-  }, [graph, registry])
-  const mediaImport = useMediaImport(canvasId, blocked, flowPoint, (media, { x, y }) =>
-    edit({
-      op: 'add_node',
-      node: { nodeType: 'local_upload', title: media.name?.slice(0, 200) || t('addLocalUpload'), media },
-      x,
-      y,
-    }),
-  focusPane, registry.get('local_upload')?.defaultSize, (target, mediaId) => {
+  }, [registry])
+  const place = (node: CanvasAddNode, point: { x: number; y: number }, centered = true) => {
+    const { w, h } = nodeSize(node, registry.get(node.nodeType)?.defaultSize)
+    const x = centered ? point.x - w / 2 : point.x
+    const y = centered ? point.y - h / 2 : point.y
+    return placeNode({ x, y, width: w, height: h }, viewport(), projectedNodesRef.current)
+  }
+  const mediaImport = useMediaImport(canvasId, blocked, flowPoint, (media, point) => {
+    const node = { nodeType: 'local_upload', title: media.name?.slice(0, 200) || t('addLocalUpload'), media } as const
+    return edit({ op: 'add_node', node, ...place(node, point, false) })
+  }, focusPane, registry.get('local_upload')?.defaultSize, (target, mediaId) => {
     const node = effectiveGetNode(target)
     if (!mirror || !node || !resolvedOnChangeNode) return 'mediaWriteFailed'
     const runtime = effectiveGetRuntime(node.id)
@@ -2011,14 +2039,13 @@ export function Surface({
   }, [imageModel, imageParams, t, videoModel, videoParams])
   const createImage = (point = flowPoint(), fromDraft = false) => {
     if (!point || disabled || (fromDraft && draftBlocked)) return
-    const { w, h } = registry.get('image_generation')?.defaultSize ?? nodeSizes.image_generation
+    const node = { ...addLeaf('image_generation'), ...(fromDraft && { prompt: encodedDraft.text }) }
     setAddMenu(undefined)
     area.current?.focus({ preventScroll: true })
     void edit({
       op: 'add_node',
-      node: { ...addLeaf('image_generation'), ...(fromDraft && { prompt: encodedDraft.text }) },
-      x: point.x - w / 2,
-      y: point.y - h / 2,
+      node,
+      ...place(node, point),
     }, fromDraft ? draftPrompt : undefined)
   }
   const edgeForDrop = useCallback((drop: ConnectionDrop, kind: CanvasAddMenuKind) => {
@@ -2097,16 +2124,14 @@ export function Surface({
     const incoming = edge && (edge.kind === 'media'
       ? { kind: edge.kind, source: edge.source, targetSlot: edge.targetSlot }
       : { kind: edge.kind, source: edge.source })
-    const node: CanvasAddNode = kind === 'flow_group' ? { nodeType: kind, member: addLeaf('image_generation') }
-      : kind === 'node_group' ? { nodeType: kind, member: addLeaf('text') }
+    const node: CanvasAddNode = kind === 'flow_group' || kind === 'node_group'
+      ? { nodeType: kind, title: kind === 'flow_group' ? t('addFlowGroup') : t('addNodeGroup') }
       : addLeaf(kind, edge)
-    const { w, h } = registry.get('member' in node ? node.member.nodeType : node.nodeType)?.defaultSize ?? nodeSizes.image_generation
     const centerY = point.toolbar && kind === 'video_generation' ? point.y - 80 / zoom : point.y
     void edit({
       op: 'add_node',
       node,
-      x: point.x - w / 2,
-      y: centerY - h / 2,
+      ...place(node, { x: point.x, y: centerY }),
       ...(incoming && { incoming }),
     })
   }
@@ -2356,6 +2381,13 @@ export function Surface({
         {multiple && effectiveFlows && mirror && <SelectionRun key={selectionIds.join(',')} t={t} selected={selectionIds} billing={billing} quoteNode={quoteNode}
           nodes={mirror.listNodes()} edges={mirror.listEdges()} disabled={disabled || runStateSync !== 'ready'} flows={effectiveFlows}
           subscribe={effectiveSubscribeRuntime} runtime={effectiveGetRuntime} />}
+        {join && (
+          <button type="button" className={css.selectionSecondaryAction} data-action="attach-to-group"
+            aria-label={t('joinGroup')} title={t('joinGroup')} disabled={disabled}
+            onClick={() => { void edit({ op: 'attach_to_group', ...join }) }}>
+            {t('joinGroup')}
+          </button>
+        )}
         {canGroupFlow && (
           <button
             type="button"

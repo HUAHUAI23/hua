@@ -30,7 +30,7 @@ export type Config = z.input<typeof Config>
 export function apply(ctx: Context, config?: Config): void {
   const { groupConcurrency, recoverOnStartup } = Config.parse(config)
   ctx.effect(() => ctx.huaDb.registerMigrations('flows', FLOW_MIGRATIONS), 'flows migrations')
-  ctx.on('hua/canvas/membership-busy', (canvasId, ids) => ctx.huaDb.read(db => {
+  ctx.on('hua/canvas/membership-busy', ({ canvasId, nodeIds: ids }) => ctx.huaDb.read(db => {
     const active = db.all(`SELECT r.target_id, n.node_id FROM flow_runs r
       LEFT JOIN flow_node_states n ON n.run_id = r.id
       WHERE r.canvas_id = ? AND r.status = 'running'`, [canvasId])

@@ -467,13 +467,12 @@ test('右键、双击空白处与「新建节点」按钮打开同一新建菜�
     await pane.dblclick({ position: { x: box.width * 0.08, y: box.height * 0.83 } })
     await menu.getByRole('menuitem', { name: /Flow group|流程组/ }).click()
     await expect(page.locator('.react-flow__node-flow_group')).toHaveCount(1)
-    await expect(page.locator('.react-flow__node-image_generation')).toHaveCount(1)
+    await expect(page.locator('.react-flow__node-image_generation')).toHaveCount(0)
     await expect(page.locator('[data-sync="synced"]')).toHaveCount(1)
-    const group = point(0.7, 0.75)
-    await page.mouse.dblclick(group.x, group.y)
+    await page.getByRole('button', { name: /New node|新建节点/ }).click()
     await menu.getByRole('menuitem', { name: /Node group|节点组/ }).click()
     await expect(page.locator('.react-flow__node-node_group')).toHaveCount(1)
-    await expect(page.locator('.react-flow__node-text')).toHaveCount(2)
+    await expect(page.locator('.react-flow__node-text')).toHaveCount(1)
     await page.getByRole('button', { name: /^(Fit view|适应视图)$/ }).click()
     await page.waitForTimeout(400)
     await page.screenshot({ path: test.info().outputPath('add-menu-created.png') })
@@ -696,14 +695,15 @@ test('全选后删除两个节点，撤销恢复节点与连线，重做再次�
 })
 
 test('拖入 PNG、MP4 并下载原件，粘贴音频后可撤销', async () => {
-  await withApp(async ({ openCanvas, page, home }) => {
+  await withApp(async ({ openCanvas, page, home, resizeWindow }) => {
+    await resizeWindow(1440, 900)
     await openCanvas()
     const pane = page.locator('.react-flow__pane')
     const bounds = await pane.boundingBox()
     if (!bounds) throw new Error('Canvas unavailable')
     const files = [
-      { name: 'scene.png', type: 'image/png', bytes: MOCK_PNG_BASE64.scene, x: 0.25 },
-      { name: 'shot.mp4', type: 'video/mp4', bytes: (await readFile(SAMPLE_SHOT_MP4_PATH)).toString('base64'), x: 0.75 },
+      { name: 'scene.png', type: 'image/png', bytes: MOCK_PNG_BASE64.scene, x: 0.22 },
+      { name: 'shot.mp4', type: 'video/mp4', bytes: (await readFile(SAMPLE_SHOT_MP4_PATH)).toString('base64'), x: 0.78 },
     ]
     for (const file of files) {
       const clientX = Math.round(bounds.x + bounds.width * file.x)
@@ -818,7 +818,11 @@ test('从生图输出拖到空白处新建生视频，首帧连线与节点一�
     await page.mouse.click(pane.x + 24, pane.y + pane.height * 0.7)
     await expect(page.locator('.react-flow__node.selected')).toHaveCount(0)
     const center = await canvasPoint(video)
-    expect(Math.abs(center.x - drop.x)).toBeLessThan(3)
+    const input = await canvasPoint(video.locator('[data-handle-id="input"]'))
+    const output = await canvasPoint(source)
+    // Both ports have a 36px hit radius and sit 18px outside the card.
+    expect(input.x - output.x).toBeGreaterThanOrEqual(108)
+    expect(center.x).toBeGreaterThan(drop.x)
     expect(Math.abs(center.y - drop.y)).toBeLessThan(3)
     await page.screenshot({ path: test.info().outputPath('downstream-video.png') })
     await page.keyboard.press('ControlOrMeta+z')
@@ -1182,18 +1186,21 @@ test('节点工具条与快捷键复制参数、错位粘贴，撤销后可再�
     // Opening the copy can pan the viewport to keep it above the composer.
     const original = (await page.locator('.react-flow__node-image_generation:not(.selected)').boundingBox())!
     const copy = (await selected.boundingBox())!
-    expect(copy.x).toBeGreaterThan(original.x)
-    expect(copy.y).toBeGreaterThan(original.y)
+    expect(Math.abs(copy.x - original.x) > original.width || Math.abs(copy.y - original.y) > original.height).toBe(true)
     await page.screenshot({ path: test.info().outputPath('node-toolbar.png') })
     await expect(toolbar.getByRole('button', { name: /No media to preview|暂无可预览/ })).toBeDisabled()
     await page.keyboard.press('ControlOrMeta+z')
     await expect(nodes).toHaveCount(1)
+    await page.getByRole('button', { name: /^(Fit view|适应视图)$/ }).click()
+    await expectInsideCanvas(page, nodes)
     await nodes.click({ position: { x: 18, y: 18 } })
     await page.keyboard.press('ControlOrMeta+d')
     await expect(nodes).toHaveCount(2)
     await expect(page.getByRole('button', { name: /New node|新建节点/ })).toBeEnabled()
     await page.keyboard.press('ControlOrMeta+z')
     await expect(nodes).toHaveCount(1)
+    await page.getByRole('button', { name: /^(Fit view|适应视图)$/ }).click()
+    await expectInsideCanvas(page, nodes)
     await nodes.click({ position: { x: 18, y: 18 } })
     await nodes.click({ button: 'right', position: { x: 24, y: 24 } })
     await page.getByRole('menuitem', { name: /Duplicate|创建副本/ }).click()
@@ -1310,22 +1317,65 @@ test('手动新建音频节点，播放原件并随撤销重做恢复媒体引�
   }, { mediaImport: true, downloadFile: 'download.wav' })
 })
 
-test('从工具条移出最后一个成员会解组，撤销恢复原组', async () => {
-  await withApp(async ({ openCanvas, page }) => {
+test('空组可缩放，拖入和批量加入保留组编号，移出最后一个成员可撤销', async () => {
+  await withApp(async ({ openCanvas, page, resizeWindow }) => {
+    await resizeWindow(1440, 900)
     await openCanvas()
     await page.getByRole('button', { name: /New node|新建节点/ }).click()
     await page.locator('[data-node-kind="node_group"]').click()
     const group = page.locator('.react-flow__node-node_group')
     const member = page.locator('.react-flow__node-text')
-    await expect(group).toHaveCount(1)
-    await member.click()
-    const before = await member.boundingBox()
-    await page.locator('[data-node-toolbar]').getByRole('button', { name: /Remove from group|移出组/ }).click()
-    await expect(group).toHaveCount(0)
-    expect(await member.boundingBox()).toEqual(before)
+    const count = group.locator('[data-group-member-count]')
+    await expect(count).toHaveAttribute('data-group-member-count', '0')
+    const id = (await group.getAttribute('data-id'))!
+    const initial = (await group.boundingBox())!
+    const corner = (await group.locator('.react-flow__resize-control.handle.bottom.right').boundingBox())!
+    const x = corner.x + corner.width / 2
+    const y = corner.y + corner.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x - 90, y - 50, { steps: 10 })
+    await page.mouse.up()
+    await expect.poll(async () => (await group.boundingBox())!.width).toBeLessThan(initial.width - 70)
+
+    await page.getByRole('button', { name: /New node|新建节点/ }).click()
+    await page.locator('[data-node-kind="text"]').click()
+    await expect(member).toBeVisible()
+    await page.getByRole('button', { name: /^(Fit view|适应视图)$/ }).click()
+    await page.waitForTimeout(400)
+    const before = await canvasPoint(member)
+    const from = (await member.boundingBox())!
+    const to = (await group.boundingBox())!
+    expect(Math.abs(from.x - to.x) > to.width || Math.abs(from.y - to.y) > to.height).toBe(true)
+    await page.mouse.move(from.x + 20, from.y + 16)
+    await page.mouse.down()
+    await page.mouse.move(to.x + (to.width - from.width) / 2 + 20, to.y + (to.height - from.height) / 2 + 16, { steps: 15 })
+    await page.mouse.up()
+    await expect(count).toHaveAttribute('data-group-member-count', '1')
     await page.keyboard.press('ControlOrMeta+z')
-    await expect(group).toHaveCount(1)
-  })
+    await expect(count).toHaveAttribute('data-group-member-count', '0')
+    expect(await canvasPoint(member)).toEqual(before)
+    await member.click({ position: { x: 20, y: 16 } })
+    await group.locator('[data-group-header] strong').click({ modifiers: ['Shift'] })
+    const join = page.getByRole('button', { name: /Add to group|加入分组/ })
+    await expect(join).toBeEnabled()
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme })
+      await expect(page.locator('html')).toHaveCSS('color-scheme', colorScheme)
+      await join.hover()
+      await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`join-${colorScheme}.png`) })
+    }
+    await join.click()
+    await expect(group).toHaveAttribute('data-id', id)
+    await expect(count).toHaveAttribute('data-group-member-count', '1')
+    await page.locator('.react-flow__pane').click({ position: { x: 30, y: 140 } })
+    await member.click({ position: { x: 20, y: 16 } })
+    await page.locator('[data-node-toolbar]').getByRole('button', { name: /Remove from group|移出组/ }).click()
+    await expect(count).toHaveAttribute('data-group-member-count', '0')
+    expect(await canvasPoint(member)).toEqual(before)
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect(count).toHaveAttribute('data-group-member-count', '1')
+  }, { patch: '- id: locale\n  config:\n    preference: zh\n' })
 })
 
 test('提交图片期间 Host 意外退出后显示重启提示并结束提交状态', async () => {
@@ -1594,8 +1644,10 @@ test('先引用再切换组运行方式会提示重新引用，撤销恢复草�
     await resizeWindow(1440, 900)
     await openCanvas()
     await page.getByRole('button', { name: /New node|新建节点/ }).click()
-    await page.locator('[data-node-kind="node_group"]').click()
+    await page.locator('[data-node-kind="text"]').click()
+    await page.locator('[data-action="group-node"]').click()
     const group = page.locator('.react-flow__node-node_group')
+    await group.locator('[data-group-header] strong').click()
     const id = (await group.getAttribute('data-id'))!
     const title = await group.locator('[data-group-header] strong').innerText()
     const mention = `@[${title}](node:${id})`
@@ -1671,10 +1723,12 @@ test('右键移出嵌套流程组，保留外层组和其他成员并支持撤�
     await expect(text).toBeVisible()
     await expect(page.locator('[data-sync="synced"]')).toHaveCount(1)
     await pane.dblclick({ position: { x: 580, y: 440 } })
-    await page.locator('[data-node-kind="flow_group"]').click()
+    await page.locator('[data-node-kind="text"]').click()
+    await page.locator('[data-action="group-flow"]').click()
     const flow = page.locator('.react-flow__node-flow_group')
+    await flow.locator('[data-group-header] strong').click()
     const id = (await flow.getAttribute('data-id'))!
-    await text.click({ modifiers: ['Shift'], position: { x: 20, y: 16 } })
+    await text.first().click({ modifiers: ['Shift'], position: { x: 20, y: 16 } })
     await page.locator('[data-action="group-node"]').click()
     const groups = page.locator('.react-flow__node-node_group')
     const outerId = (await groups.getAttribute('data-id'))!

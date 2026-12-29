@@ -1,6 +1,6 @@
 /** Client-safe request and result values for the Canvas Remote namespace. */
 import type { CanvasIncomingEdge, CanvasMeta, CanvasOrigin } from '@hua/canvas/types'
-import type { LocalUploadMedia } from '@hua/contracts'
+import type { CanvasNode, LocalUploadMedia } from '@hua/contracts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { CanvasId, MediaObjectId, ProjectId } from '@hua/ids'
 
@@ -59,18 +59,23 @@ export type CanvasAddLeaf =
   | { readonly nodeType: 'text'; readonly title: string }
   | { readonly nodeType: 'local_upload'; readonly title: string; readonly media?: LocalUploadMedia }
 
-/** A node or group created from the canvas add menu. A group always starts with one `member`, because ordinary groups cannot be empty. */
-export type CanvasAddNode = CanvasAddLeaf | { readonly nodeType: 'node_group' | 'flow_group'; readonly member: CanvasAddLeaf }
+/** Groups start empty and use their own frame until populated. */
+export type CanvasAddNode = CanvasAddLeaf | { readonly nodeType: 'node_group' | 'flow_group'; readonly title: string }
 
-/** M0 mutations omit caller identity and preserve stored node sizes. */
+/** Visible rectangle in absolute canvas coordinates. */
+export interface CanvasViewport { x: number; y: number; width: number; height: number }
+
+/** Person gestures omit caller identity. */
 export type CanvasEdit =
   | { readonly op: 'add'; readonly title: string; readonly text: string }
   | { readonly op: 'undo_add_image'; readonly seq: number }
   | { readonly op: 'add_image'; readonly title: string; readonly model?: string; readonly x: number; readonly y: number }
   | { readonly op: 'copy_nodes'; readonly nodeIds: readonly string[] }
-  | { readonly op: 'duplicate_nodes'; readonly nodeIds: readonly string[] }
-  | { readonly op: 'paste_nodes' }
+  | { readonly op: 'duplicate_nodes'; readonly nodeIds: readonly string[]; readonly viewport?: CanvasViewport }
+  | { readonly op: 'paste_nodes'; readonly viewport?: CanvasViewport }
   | { readonly op: 'rename_group'; readonly nodeId: string; readonly expectedTitle: string; readonly title: string }
+  | { readonly op: 'attach_to_group'; readonly groupId: string; readonly nodeIds: readonly string[]; readonly position?: { x: number; y: number } }
+  | { readonly op: 'resize_group'; readonly groupId: string; readonly x: number; readonly y: number; readonly width: number; readonly height: number }
   | { readonly op: 'detach'; readonly nodeId: string }
   | { readonly op: 'remove_nodes'; readonly nodeIds: readonly string[] }
   | { readonly op: 'add_node'; readonly node: CanvasAddNode; readonly incoming?: CanvasIncomingEdge; readonly x: number; readonly y: number }
@@ -85,3 +90,37 @@ export interface CanvasAck { readonly appliedSeq: number }
 
 /** Canvas addressed by a renderer gesture or subscription. */
 export interface CanvasTarget { readonly canvasId: CanvasId }
+
+export { placeNode } from './placement.ts'
+
+function parseRatio(value: unknown, pattern: RegExp) {
+  if (typeof value !== 'string') return
+  const match = pattern.exec(value.trim())
+  if (!match) return
+  const ratio = Number(match[1]) / Number(match[2])
+  return Number.isFinite(ratio) && ratio > 0 ? ratio : undefined
+}
+
+const aspectPattern = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/
+const sizePattern = /^(\d+(?:\.\d+)?)\s*[xX]\s*(\d+(?:\.\d+)?)$/
+
+/**
+ * @param data - New or persisted node, including media dimensions and generation parameters.
+ * @param fallback - Registered size when no aspect ratio is available.
+ * @returns Dimensions in flow coordinates before a manual resize.
+ */
+export function nodeSize(data: CanvasNode['data'] | CanvasAddNode | Pick<Extract<CanvasNode['data'], { nodeType: 'local_upload' }>, 'nodeType' | 'media'>, fallback: { w: number; h: number } = canvasNodeSizes[data.nodeType]) {
+  let ratio: number | undefined
+  if (data.nodeType === 'local_upload') {
+    const { width, height } = data.media ?? {}
+    if (width && height) ratio = Math.min(3.25, Math.max(0.5, width / height))
+  } else if (data.nodeType === 'image_generation' || data.nodeType === 'video_generation') {
+    const params = data.params ?? {}
+    ratio = parseRatio(params.aspectRatio, aspectPattern) ?? parseRatio(params.ratio, aspectPattern)
+      ?? parseRatio(params.size, sizePattern) ?? parseRatio(params.imageSize, sizePattern)
+      ?? parseRatio(params.resolution, sizePattern)
+  }
+  if (!ratio) return fallback
+  const h = Math.round(fallback.w / ratio)
+  return Number.isSafeInteger(h) && h > 0 ? { w: fallback.w, h } : fallback
+}

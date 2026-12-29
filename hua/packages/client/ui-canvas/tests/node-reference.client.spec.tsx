@@ -457,8 +457,8 @@ it('opens the same add menu from the toolbar, a pane right-click and a pane doub
   await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: /^addText/ })) })
   expect(edit).toHaveBeenLastCalledWith(canvasId, expect.objectContaining({ op: 'add_node', node: { nodeType: 'text', title: 'addText' } }))
   for (const [name, node] of [
-    [/^addNodeGroup/, { nodeType: 'node_group', member: { nodeType: 'text', title: 'addText' } }],
-    [/^addFlowGroup/, { nodeType: 'flow_group', member: { nodeType: 'image_generation', title: 'image' } }],
+    [/^addNodeGroup/, { nodeType: 'node_group', title: 'addNodeGroup' }],
+    [/^addFlowGroup/, { nodeType: 'flow_group', title: 'addFlowGroup' }],
   ] as const) {
     fireEvent.doubleClick(pane, { clientX: 300, clientY: 200 })
     await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name })) })

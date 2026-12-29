@@ -309,16 +309,16 @@ describe('@hua/canvas-yjs', () => {
     expect(context.canvas.describeChanges(id, 2)).toMatchObject([{ kind: 'node_added' }])
     const copy = context.canvas.read(id).nodes.find(item => item.id !== source.id)!
     expect(receipt).toEqual({ seq: 3, nodeId: copy.id })
-    expect(copy).toMatchObject({ data: node, frame: { position: { x: 42, y: 52 } }, createdBy: 'person' })
+    expect(copy).toMatchObject({ data: node, frame: { position: { x: 10, y: -320 } }, createdBy: 'person' })
     remote.edit(target, { op: 'paste_nodes' })
-    expect(context.canvas.read(id).nodes.map(item => item.frame.position)).toContainEqual({ x: 74, y: 84 })
+    expect(context.canvas.read(id).nodes.map(item => item.frame.position)).toContainEqual({ x: 10, y: 360 })
     remote.undo(target)
     expect(context.canvas.read(id).nodes).toHaveLength(2)
     remote.redo(target)
     expect(context.canvas.read(id).nodes).toHaveLength(3)
   })
 
-  it('duplicates groups atomically and detaches members without moving siblings or retaining empty groups', () => {
+  it('duplicates groups atomically and detaches members without moving siblings or deleting empty groups', () => {
     const { context, id, remote } = menuCanvas()
     const target = { canvasId: id }
     const { created } = context.canvas.apply(id, [
@@ -341,10 +341,68 @@ describe('@hua/canvas-yjs', () => {
     expect(member().frame).toEqual({ position: { x: 0, y: 0 }, parentId: created.outer })
     expect(context.canvas.read(id).nodes.find(item => item.id === created.b)?.frame.parentId).toBe(created.inner)
     remote.edit(target, { op: 'detach', nodeId: created.b! })
-    expect(context.canvas.read(id).nodes).toHaveLength(3)
+    expect(context.canvas.read(id).nodes).toHaveLength(4)
     remote.undo(target)
     remote.undo(target)
     expect(context.canvas.read(id).nodes).toEqual(before)
+  })
+
+  it('moves nested contents with the dropped group and refuses illegal nesting without partial writes', () => {
+    const { context, id, remote } = menuCanvas()
+    const target = { canvasId: id }
+    const { created } = context.canvas.apply(id, [
+      { op: 'add_node', tempId: 'a', node: { nodeType: 'text', title: 'A' } },
+      { op: 'add_node', tempId: 'b', node: { nodeType: 'text', title: 'B' } },
+      { op: 'group', kind: 'flow_group', tempId: 'flow', memberTempIds: ['a'], nodeIds: [] },
+      { op: 'group', kind: 'node_group', tempId: 'outer', nodeIds: [], emptyPosition: { x: 400, y: 0 } },
+    ], origin)
+    const before = context.canvas.read(id)
+    const attach = (groupId: string, nodeIds: string[]) => remote.edit(target, { op: 'attach_to_group', groupId, nodeIds })
+    expect(() => attach(created.flow!, [created.b!, created.outer!])).toThrow()
+    expect(() => attach(created.outer!, [created.b!, created.a!])).toThrow()
+    expect(context.canvas.read(id)).toEqual(before)
+    remote.edit(target, {
+      op: 'attach_to_group', groupId: created.outer!, nodeIds: [created.flow!], position: { x: 420, y: 80 },
+    })
+    const nodes = context.canvas.read(id).nodes
+    expect(nodes.find(node => node.id === created.a)?.frame).toEqual({ position: { x: 444, y: 144 }, parentId: created.flow })
+    expect(nodes.find(node => node.id === created.flow)?.frame.parentId).toBe(created.outer)
+    remote.undo(target)
+    expect(context.canvas.read(id).nodes).toEqual(before.nodes)
+  })
+
+  it('resizes and copies empty groups, attaches with a drop in one undo step and keeps the frame after removal', () => {
+    const { context, id, remote } = menuCanvas()
+    const target = { canvasId: id }
+    remote.edit(target, { op: 'add_node', node: { nodeType: 'flow_group', title: 'Flow' }, x: 30, y: 20 })
+    const groupId = context.canvas.read(id).nodes[0]!.id
+    const resize = { op: 'resize_group', groupId, x: 20, y: 25, width: 720, height: 420 } as const
+    remote.edit(target, resize)
+    remote.edit(target, { op: 'duplicate_nodes', nodeIds: [groupId] })
+    expect(context.canvas.read(id).nodes.map(node => node.frame.size)).toEqual(Array(2).fill({ width: 720, height: 420 }))
+    remote.undo(target)
+    remote.edit(target, { op: 'add_image', title: 'A', x: 900, y: 60 })
+    const before = context.canvas.read(id)
+    const image = before.nodes.find(node => node.id !== groupId)!
+    const drop = { op: 'attach_to_group', groupId, nodeIds: [image.id], position: { x: 75, y: 75 } } as const
+    for (const nodeIds of [[], [groupId], [image.id, image.id], [image.id, newNodeId()]]) {
+      expect(() => remote.edit(target, { ...drop, nodeIds })).toThrow()
+    }
+    const off = context.on('hua/canvas/membership-busy', ({ nodeIds }) => nodeIds.has(image.id) ? true : undefined)
+    expect(() => remote.edit(target, drop)).toThrow()
+    off()
+    expect(context.canvas.read(id)).toEqual(before)
+    remote.edit(target, drop)
+    expect(() => remote.edit(target, resize)).toThrow()
+    expect(() => remote.edit(target, drop)).toThrow()
+    const after = context.canvas.read(id)
+    expect(after.nodes.find(node => node.id === image.id)?.frame).toEqual({ parentId: groupId, position: drop.position })
+    remote.undo(target)
+    expect(context.canvas.read(id).nodes).toEqual(before.nodes)
+    remote.redo(target)
+    expect(context.canvas.read(id).nodes).toEqual(after.nodes)
+    remote.edit(target, { op: 'remove_nodes', nodeIds: [image.id] })
+    expect(context.canvas.read(id).nodes).toEqual(before.nodes.filter(node => node.id === groupId))
   })
 
   it('removes connected nodes in one gesture and restores edges and positions across undo and redo', () => {
@@ -380,35 +438,31 @@ describe('@hua/canvas-yjs', () => {
     remote.edit(target, { op: 'add_node', node: { nodeType: 'text', title: 'Text' }, x: 30, y: 40 })
     remote.edit(target, { op: 'add_node', node: { nodeType: 'local_upload', title: 'Upload' }, x: 50, y: 60 })
     const flow = remote.edit(target, {
-      op: 'add_node', node: { nodeType: 'flow_group', member: { nodeType: 'image_generation', title: 'Image' } }, x: 70, y: 80,
+      op: 'add_node', node: { nodeType: 'flow_group', title: 'Flow' }, x: 70, y: 80,
     })
     const nodes = context.canvas.read(id).nodes
     expect(video).toEqual({ seq: 1, nodeId: nodes.find(node => node.data.nodeType === 'video_generation')?.id })
     expect(nodes.map(node => [node.data.nodeType, node.frame.position])).toEqual(expect.arrayContaining([
       ['video_generation', { x: 10, y: 20 }], ['text', { x: 30, y: 40 }], ['local_upload', { x: 50, y: 60 }],
-      ['flow_group', { x: 70, y: 80 }], ['image_generation', { x: 70, y: 80 }],
+      ['flow_group', { x: 70, y: 80 }],
     ]))
     expect(nodes.find(node => node.data.nodeType === 'video_generation')?.data).toMatchObject({ model: 'vid', prompt: '' })
     expect(typeof flow === 'object' && flow.seq).toBe(4)
     const group = nodes.find(node => node.data.nodeType === 'flow_group')
     expect(typeof flow === 'object' && flow.nodeId).toBe(group?.id)
-    expect(nodes.find(node => node.data.nodeType === 'image_generation')?.frame.parentId).toBe(group?.id)
+    expect(nodes).toHaveLength(4)
     remote.undo(target)
     expect(context.canvas.read(id).nodes.map(node => node.data.nodeType).sort()).toEqual(['local_upload', 'text', 'video_generation'])
     remote.redo(target)
-    expect(context.canvas.read(id).nodes).toHaveLength(5)
-    const node = remote.edit(target, { op: 'add_node', node: { nodeType: 'node_group', member: { nodeType: 'text', title: 'Note' } }, x: 0, y: 0 })
+    expect(context.canvas.read(id).nodes).toHaveLength(4)
+    const node = remote.edit(target, { op: 'add_node', node: { nodeType: 'node_group', title: 'Notes' }, x: 0, y: 0 })
     expect(typeof node === 'object' && remote.edit(target, { op: 'undo_add_image', seq: node.seq })).toBe(8)
-    expect(context.canvas.read(id).nodes).toHaveLength(5)
-    const member = nodes.find(item => item.frame.parentId === group!.id)!
-    for (const nodeId of [member.id, group!.id]) {
-      remote.edit(target, { op: 'remove_nodes', nodeIds: [nodeId] })
-      expect(context.canvas.read(id).nodes).toHaveLength(3)
-      remote.undo(target)
-      expect(context.canvas.read(id).nodes).toHaveLength(5)
-    }
-
-    const image = nodes.find(item => item.data.nodeType === 'image_generation')!
+    expect(context.canvas.read(id).nodes).toHaveLength(4)
+    remote.edit(target, { op: 'remove_nodes', nodeIds: [group!.id] })
+    expect(context.canvas.read(id).nodes).toHaveLength(3)
+    remote.undo(target)
+    remote.edit(target, { op: 'add_image', title: 'Image', x: 50, y: 60 })
+    const image = context.canvas.read(id).nodes.find(item => item.data.nodeType === 'image_generation')!
     const downstream = {
       op: 'add_node', x: 400, y: 20,
       node: { nodeType: 'video_generation', title: 'Video', prompt: 'Pan', params: { durationSeconds: 8, ratio: 'adaptive' } },

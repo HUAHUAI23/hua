@@ -310,15 +310,20 @@ export interface CanvasService {
 /** CHN 所需的画布能力。尚未实现计划插入的 Host 不能用作计划应用目标。 */
 export type PlanCanvasService = Required<Pick<CanvasService, 'insertPlan' | 'read' | 'fingerprint'>>
 
+/** 一次画布编辑涉及的分组及成员，供流程服务检查运行状态。 */
+export interface CanvasMembershipCheck {
+  readonly canvasId: CanvasId
+  readonly nodeIds: ReadonlySet<NodeId>
+}
+
 declare module '@deepseek-ai/cordis' {
   interface Events {
     /**
      * Checks whether changing group membership would affect a running workflow.
      * @mode bail
-     * @param canvasId - Canvas being edited.
-     * @param nodeIds - Groups and members affected by the edit.
+     * @param change - Canvas, groups and members affected by the edit.
      */
-    'hua/canvas/membership-busy'(canvasId: CanvasId, nodeIds: ReadonlySet<NodeId>): true | undefined
+    'hua/canvas/membership-busy'(change: CanvasMembershipCheck): true | undefined
   }
   interface Context {
     /** Host-authoritative canvas data and operations. */

@@ -2,6 +2,7 @@ import type { Edge, NodeChange } from '@xyflow/react'
 import { canvasGroupPadding } from '@hua/canvas/types'
 import type { CanvasNode } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
+import { canParentCanvasGroup } from '../sections.ts'
 import type { CanvasGroupKind } from '../types.ts'
 import type { Card } from './mirror.ts'
 
@@ -82,6 +83,46 @@ export function canGroupSelection(
   }
   if (firstParent === undefined) return true
   return parentNode?.data.nodeType === 'node_group' && (kind === 'flow_group' || !parentNode.frame.parentId)
+}
+
+/**
+ * @param selected - Visible selected cards, including any selected children of the target.
+ * @returns The single target and its selected siblings, excluding its current members.
+ */
+export function groupSelectionTarget(selected: readonly Card[]) {
+  const groups = selected.filter(node => isGroupNodeType(node.data.nodeType))
+  const group = groups[0]
+  if (!group || groups.length !== 1) return
+  const members = selected.filter(node => node.id !== group.id && node.data.parentId !== group.id)
+  if (!members.length || members.some(node => node.data.parentId !== group.data.parentId)) return
+  return { groupId: group.id, nodeIds: members.map(node => node.id) }
+}
+
+/**
+ * @param node - Single dragged card in absolute canvas coordinates.
+ * @param nodes - Projected group bounds.
+ * @param collapsed - Locally folded groups.
+ * @returns Smallest eligible expanded sibling containing the dragged center.
+ */
+export function groupDropTarget(node: Card, nodes: readonly Card[], collapsed: ReadonlySet<string>) {
+  const x = node.position.x + (node.width ?? 0) / 2
+  const y = node.position.y + (node.height ?? 0) / 2
+  if (node.data.nodeType === 'node_group' && (node.data.section ||
+    nodes.some(child => child.data.parentId === node.id && child.data.nodeType === 'node_group'))) return
+  let target: string | undefined
+  let area = Infinity
+  for (const group of nodes) {
+    if (group.id === node.id || group.hidden || collapsed.has(group.id) || !isGroupNodeType(group.data.nodeType)
+      || group.data.parentId !== node.data.parentId
+      || !canParentCanvasGroup(node.data.nodeType, group.data.nodeType, !group.data.parentId)) continue
+    const { position, width, height } = group
+    if (width && height && width * height < area && x >= position.x && x <= position.x + width
+      && y >= position.y && y <= position.y + height) {
+      target = group.id
+      area = width * height
+    }
+  }
+  return target
 }
 
 function groupTier(card: Pick<Card, 'data'>): number {

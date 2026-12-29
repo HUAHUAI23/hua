@@ -1040,6 +1040,10 @@ button.nodeRefChip { cursor: pointer; }
   color: var(--ink);
   transition: border-color 150ms ease;
 }
+.groupDropTarget .groupNodeShell .groupContainer {
+  border-color: var(--ink);
+  background: var(--node-fill);
+}
 .flowGroupContainer, .groupContainer:focus-within { border-color: var(--node-hover); }
 @media (hover: hover) {
   .groupContainer:hover { border-color: var(--node-hover); }
@@ -2175,6 +2179,11 @@ textarea.editorText {
 }
 @media (hover: hover) {
   .surface .selectionBar[data-multi=true] button:hover { color: var(--ink); background: var(--node-fill); }
+}
+.surface .selectionBar[data-multi=true] button[data-action="attach-to-group"] {
+  width: auto;
+  padding-inline: 10px;
+  font-weight: 500;
 }
 .surface .selectionBar[data-multi=true] button[data-destructive] { color: var(--invalid); }
 @container (max-width: 720px) {

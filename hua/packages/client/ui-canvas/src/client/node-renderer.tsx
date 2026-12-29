@@ -1,6 +1,6 @@
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useEditorDraft } from './editor-draft.ts'
-import { Handle, useNodeConnections, useUpdateNodeInternals, type NodeProps, type NodeTypes } from '@xyflow/react'
+import { Handle, NodeResizer, useNodeConnections, useUpdateNodeInternals, type NodeProps, type NodeTypes } from '@xyflow/react'
 import type { CanvasEdge, CanvasNode, ModelKey, SelectedOutput } from '@hua/contracts'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
@@ -41,7 +41,7 @@ import { ExpandEditor } from './expanded-editor.tsx'
 import { GenerationComposer } from './generation-composer.tsx'
 import { formatVideoDuration, resolveVideoMediaId, videoNodeDefinition } from './video-node.tsx'
 import { flowGroupNodeDefinition, nodeGroupNodeDefinition } from './group-node.tsx'
-import { isGroupNodeType } from './group-layout.ts'
+import { isGroupNodeType, MIN_GROUP_WIDTH, MIN_GROUP_HEIGHT } from './group-layout.ts'
 import { generationReadiness } from './generation-readiness.ts'
 import { isBusyRuntimeState } from './node-runtime.ts'
 import { nodeSizes } from './node-size.ts'
@@ -639,6 +639,9 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
       {renderNodeHandles(connections, resolvedHandles, node.id, ctx.t)}
       {badge}
       {runOverlay}
+      {isGroup && selected && !ctx.disabled && !ctx.collapsedGroupIds?.has(node.id) && !groupMembers.length && (
+        <NodeResizer minWidth={MIN_GROUP_WIDTH} minHeight={MIN_GROUP_HEIGHT} color="var(--ink)" lineStyle={{ opacity: 0 }} />
+      )}
       <Component
         id={node.id}
         node={node}
