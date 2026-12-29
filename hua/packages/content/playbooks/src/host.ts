@@ -342,8 +342,9 @@ export function mountPlaybooksHost(ctx: Context): void {
             ...(owner ? { owner } : {}),
             ...(toolCall ? { toolCall } : {}),
           }))
-          if (initiator.author === 'person' && chain.jobId) void collectWritingJob(chain.jobId, session.id)
-          if (initiator.author === 'agent' && chain.jobId) {
+          if (chain.status !== 'running' || !chain.jobId) return chain
+          if (initiator.author === 'person') void collectWritingJob(chain.jobId, session.id)
+          else {
             const detach = host.jobs.events.subscribe({ owner: session.id }, event => {
               if (event.type !== 'settled' || event.job.id !== chain.jobId) return
               detach()

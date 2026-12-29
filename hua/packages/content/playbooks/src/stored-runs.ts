@@ -53,7 +53,7 @@ export function pendingWritingNotices(database: HuaDb) {
     id: runIdSchema.parse(row.id),
     sessionId: SessionId(z.string().min(1).parse(row.pending_agent_session)),
     chainRunId: chainRunIdSchema.parse(row.chain_run_id),
-    state: stateSchema.parse(row.state),
+    state: row.state === 'applying' ? 'unknown' as const : stateSchema.parse(row.state),
   })))
 }
 
@@ -309,6 +309,7 @@ export function insertQueuedRun(
 
 /** 更新 `script_runs` 状态及可选回执字段时的参数。 */
 export interface RunStatePatch {
+  readonly pendingAgentSession?: SessionId
   readonly archivedCandidate?: boolean
   readonly partialText?: string | null
   readonly fromStates?: readonly RunState[]
@@ -329,6 +330,10 @@ export interface RunStatePatch {
 export function updateRunState(db: SqliteSession, id: RunId, patch: RunStatePatch): StoredScriptRun {
   const sets = ['state=?', 'updated_at=?']
   const params: (string | number | null)[] = [patch.state, patch.now]
+  if (patch.pendingAgentSession !== undefined) {
+    sets.push('pending_agent_session=?')
+    params.push(patch.pendingAgentSession)
+  }
   if (patch.archivedCandidate !== undefined) {
     sets.push('archived_candidate=?')
     params.push(Number(patch.archivedCandidate))

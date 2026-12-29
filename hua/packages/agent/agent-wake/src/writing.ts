@@ -42,11 +42,18 @@ export function restoreWriting(ctx: Context, liveOnly: boolean): void {
         }
       }
       if (stopped || host.agents.get(id) !== agent) return
-      const missing = notices.filter(notice => {
-        if (seen.has(notice.id)) return false
-        const { jobId } = host.chains.get(notice.chainRunId)
-        return !jobId || !settled.has(jobId)
-      })
+      const confirmed: Notice[] = []
+      const missing: Notice[] = []
+      for (const notice of notices) {
+        try {
+          const { jobId } = host.chains.get(notice.chainRunId)
+          if (jobId && !seen.has(notice.id) && !settled.has(jobId)) missing.push(notice)
+          confirmed.push(notice)
+        } catch (error) {
+          host.logger.warn('写作链无法核对，保留该条通知', notice.id, error)
+        }
+      }
+      if (!confirmed.length) return
       if (missing.length) {
         const lines = missing.map(run => `写作运行 ${run.id} 的恢复状态为 ${run.state}。`)
         const message = createUserMessage({
@@ -58,14 +65,14 @@ export function restoreWriting(ctx: Context, liveOnly: boolean): void {
       } else if (agent.status === 'idle') {
         const { inbox } = agent
         const pending = [...inbox.nextStep, ...inbox.nextTurn].find(({ source }) =>
-          source.kind === 'hua-writing-notice' && source.runs.some(run => notices.some(item => item.id === run)))
+          source.kind === 'hua-writing-notice' && source.runs.some(run => confirmed.some(item => item.id === run)))
         if (pending && inbox.remove(pending.id)) agent.followup(pending)
       }
       if (!await host.sessions.flush(agent.session)) {
         host.logger.warn('会话存储未确认写作通知', id)
         return
       }
-      for (const notice of notices) acknowledgeWritingNotice(host.huaDb, notice.id, id)
+      for (const notice of confirmed) acknowledgeWritingNotice(host.huaDb, notice.id, id)
     }
 
     const pending = Map.groupBy(pendingWritingNotices(host.huaDb), notice => notice.sessionId)

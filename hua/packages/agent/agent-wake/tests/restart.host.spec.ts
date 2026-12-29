@@ -344,10 +344,17 @@ it('重启只投递助手的中断写作，通知已刷盘但未确认时再次�
   env.database.close()
   const writing = uuidv7()
   const manual = uuidv7()
+  const unavailable = uuidv7()
+  const missingChain = uuidv7()
   async function mount(ctx: Context) {
     await ctx.plugin(playbooks)
     ctx.provide('playbooks', {})
-    ctx.provide('chains', { get: () => ({ jobId: 'writing-job' }) })
+    ctx.provide('chains', {
+      get(id: string) {
+        if (id === missingChain) throw new Error('画布已删除')
+        return { jobId: 'writing-job' }
+      },
+    })
   }
   try {
     await withHost(env, async ctx => {
@@ -369,12 +376,13 @@ it('重启只投递助手的中断写作，通知已刷盘但未确认时再次�
           ...scope, id: script, title: '相遇', method_id: method, revision: 1,
           source_document_id: uuidv7(), source_version: 1, episodes_json: '[]',
         })
-        for (const run of [writing, manual]) {
+        for (const run of [unavailable, writing, manual]) {
           db.run(`INSERT INTO script_runs(id,created_at,updated_at,script_id,request_id,request_hash,
             position_json,inputs_json,target_json,state,chain_run_id,pending_agent_session)
             VALUES(?,1,1,?,?,?,'{"stageId":"draft","stepId":"write","episode":1}','[]','{}','interrupted',?,?)`,
-          [run, script, uuidv7(), 'b'.repeat(64), uuidv7(), run === writing ? session : null])
+          [run, script, uuidv7(), 'b'.repeat(64), run === unavailable ? missingChain : uuidv7(), run === manual ? null : session])
         }
+        db.run("UPDATE script_runs SET state='applying' WHERE id=?", [writing])
       })
     })
     await withHost(env, async (ctx, adapter) => {
@@ -388,13 +396,16 @@ it('重启只投递助手的中断写作，通知已刷盘但未确认时再次�
       await waitForIdle(ctx, adapter)
       const messages = JSON.stringify(adapter.requests[0]!.messages)
       expect(messages).toContain(writing)
+      expect(messages).toContain('unknown')
+      expect(messages).not.toContain('applying')
+      expect(messages).not.toContain(unavailable)
       expect(messages).not.toContain(manual)
-      expect(playbooks.pendingWritingNotices(ctx.huaDb)).toHaveLength(1)
+      expect(playbooks.pendingWritingNotices(ctx.huaDb)).toHaveLength(2)
     })
     await withHost(env, async (ctx, adapter) => {
       await mount(ctx)
       await ctx.plugin(wake)
-      await vi.waitFor(() => { expect(playbooks.pendingWritingNotices(ctx.huaDb)).toEqual([]) })
+      await vi.waitFor(() => { expect(playbooks.pendingWritingNotices(ctx.huaDb).map(item => item.id)).toEqual([unavailable]) })
       await ctx.agents.get(session)!.whenIdle()
       expect(adapter.requests).toHaveLength(0)
     })

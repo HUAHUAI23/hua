@@ -619,8 +619,8 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
               throw new PlaybookError('HUA_PLY_BUSY', { scriptId: step.scriptId, runId: queued.id })
             }
             work.checkQuote(locate(work.slots, step), quote)
-            const result = db.run(`UPDATE script_runs SET dispatch_started=1, pending_agent_session=?
-              WHERE id=? AND state='queued' AND dispatch_started=0`, [initiator.author === 'agent' ? initiator.sessionId : null, queued.id])
+            const result = db.run(`UPDATE script_runs SET dispatch_started=1
+              WHERE id=? AND state='queued' AND dispatch_started=0`, [queued.id])
             if (result.changes !== 1) throw new PlaybookError('HUA_PLY_BUSY', { runId: queued.id })
           })
         })
@@ -694,6 +694,8 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
           fromStates: ['queued'],
           state: nextState,
           chainRunId: chain.id,
+          ...(initiator.author === 'agent' && chain.status === 'running' && chain.jobId
+            && { pendingAgentSession: initiator.sessionId }),
           errorCode: nextErrorCode,
           now: Date.now(),
         })
