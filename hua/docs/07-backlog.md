@@ -294,4 +294,7 @@
 | PERF-2 | 资产库首屏缩略图与长会话打开 [#1159](https://github.com/HUAHUAI23/hua/issues/1159) | 3 | REL-4 |
 | PERF-3 | 长会话打开时间 [#1172](https://github.com/HUAHUAI23/hua/issues/1172) | 2 | PERF-1、PERF-2 |
 | REL-6 | 使用手册补齐浏览器版、命令行与插件 [#1161](https://github.com/HUAHUAI23/hua/issues/1161) | 1 | CLI-2、CLI-3、WEB-7、EXT-5 |
+| REL-7 | 审批卡与进度行显示可读名称 [#1166](https://github.com/HUAHUAI23/hua/issues/1166) | 3 | REL-1 |
+| REL-8 | 界面发起的写作完成后不再唤醒助手 [#1169](https://github.com/HUAHUAI23/hua/issues/1169) | 2 | REL-1 |
+| REL-9 | 成片默认顺序稳定，手动导出剪辑素材 [#1173](https://github.com/HUAHUAI23/hua/issues/1173) | 2.5 | REL-1、REL-2 |
 | UX-GRP | 空分组、拖入分组与加入分组 [#1163](https://github.com/HUAHUAI23/hua/issues/1163) | 2.5 | REL-2 |

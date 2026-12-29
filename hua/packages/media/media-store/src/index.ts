@@ -1,4 +1,5 @@
 import { ProjectIdSchema } from '@hua/contracts'
+import type {} from '@deepseek-ai/dsh-cmdline'
 import type {} from '@hua/restart-guard'
 import { ImageRuntime } from '@hua/media-derive'
 import type { Context } from '@deepseek-ai/cordis'
@@ -10,7 +11,8 @@ import { MediaGc } from './gc.ts'
 import { Store } from './store.ts'
 import { mediaRoute } from './route.ts'
 import { MEDIA_MIGRATIONS, MEDIA_REFERENCE_TABLE } from './schema.ts'
-import { recover, type Availability } from './recovery.ts'
+import { OriginalChecks, type Availability } from './checks.ts'
+import { prepare, recover } from './recovery.ts'
 import type { Config, MediaObject, MediaStoreHost } from './types.ts'
 
 export * from './types.ts'
@@ -68,16 +70,20 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-/** Register migrations before exposing the verified local store. */
+/** Finish interrupted purges before allowing new publications. Read requests can precede the background scan. */
 export async function apply(ctx: Context, config: Config) {
   const home = resolve(process.env.HUA_HOME ?? join(homedir(), '.hua'))
   ctx.effect(() => ctx.huaDb.registerMigrations('media', MEDIA_MIGRATIONS), 'media migrations')
   for (const { table, entityType } of [{ table: 'media_objects', entityType: 'media_object' }, MEDIA_REFERENCE_TABLE]) {
     ctx.effect(() => ctx.huaDb.registerBackupTable({ table, entityType }), table)
   }
+  const cutoff = Date.now() - config.tempFileRetentionMs
+  const checks = new OriginalChecks(ctx.huaDb, home, (id, state) => {
+    ctx.emit('hua/media/availability-changed', id, state)
+  })
   const store = new Store(ctx.huaDb, home, config, undefined, ({ id, sha256, bytes, mime, purpose }) => {
     ctx.emit('hua/media/imported', { id, sha256, bytes, mime, purpose })
-  }, id => { ctx.emit('hua/media/restored', id) })
+  }, id => { ctx.emit('hua/media/restored', id) }, checks)
   if (process.versions.electron) {
     const runtime = new ImageRuntime(ctx.subprocess)
     store.imageRuntime = runtime
@@ -92,10 +98,7 @@ export async function apply(ctx: Context, config: Config) {
   })
   ctx.effect(() => store.registerOwnerKind('library_upload', 'backup'), 'library originals')
   ctx.effect(() => store.registerOwnerScope('library_upload', id => ProjectIdSchema.safeParse(id).data), 'library workspace')
-  await gc.recover()
-  await recover(ctx.huaDb, home, config.tempFileRetentionMs, (id, state) => {
-    ctx.emit('hua/media/availability-changed', id, state)
-  }, sha256 => { logger.warn('Isolated orphaned media original', { sha256 }) })
+  await Promise.all([prepare(home), gc.recover()])
   ctx.inject(['restartGuard'], scope => {
     scope.effect(() => scope.restartGuard.register('transfer', () => {
       const count = store.activeImports
@@ -109,8 +112,32 @@ export async function apply(ctx: Context, config: Config) {
     }, 'media probe')
   })
   const derivatives = new Derivatives(store, event => { ctx.emit('hua/media/derived', event) })
-  ctx.effect(() => () => derivatives.dispose(), 'media derivatives')
-  await derivatives.recover()
+  ctx.effect(() => {
+    const stop = new AbortController()
+    const scan = async () => {
+      await recover(ctx.huaDb, home, cutoff, checks, config.gcBatchSize, stop.signal,
+        sha256 => { logger.warn('Isolated orphaned media original', { sha256 }) })
+      if (!stop.signal.aborted) await derivatives.recover()
+    }
+    let work: Promise<void> | undefined
+    let timer: NodeJS.Timeout | undefined
+    const schedule = () => {
+      timer = setTimeout(() => {
+        work = scan().catch((error: unknown) => {
+          if (!stop.signal.aborted) logger.warn('Media recovery interrupted, will resume on next startup', error)
+        })
+      }, config.gcIdleMs).unref()
+    }
+    const ready = ctx.get('appReady')
+    const cancel = ready?.onReady(schedule)
+    if (!ready) schedule()
+    return async () => {
+      cancel?.()
+      clearTimeout(timer)
+      stop.abort()
+      await Promise.all([work, checks.dispose(), derivatives.dispose()])
+    }
+  }, 'media recovery and derivatives')
   ctx.effect(() => gc.start(), 'media garbage collection')
   ctx.provide('mediaStore', store)
   ctx.provide('mediaDerive', derivatives)

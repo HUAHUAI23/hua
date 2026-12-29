@@ -5,6 +5,7 @@ import { resolve } from 'node:path'
 import type { ImageRuntime } from '@hua/media-derive'
 import type { HuaDb, SqliteSession } from '@hua/db'
 import { newMediaObjectId, type MediaObjectId } from '@hua/ids'
+import type { OriginalChecks } from './checks.ts'
 import { transfer } from './transfer.ts'
 import { byteStream, checkLocation, errno, original, publish, stage } from './files.ts'
 import { probe, type FfmpegProbe } from './probe.ts'
@@ -25,7 +26,7 @@ export class Store extends References implements MediaStoreHost {
   readonly #pending = new Map<string, Promise<void>>()
   constructor(database: HuaDb, readonly home: string, readonly config: Config,
     public ffmpeg?: FfmpegProbe, private imported?: (object: MediaObject) => void,
-    private restored?: (id: MediaObjectId) => void) {
+    private restored?: (id: MediaObjectId) => void, readonly checks?: OriginalChecks) {
     super(database)
   }
 
@@ -85,6 +86,7 @@ export class Store extends References implements MediaStoreHost {
     this.#imports++
     try {
       const { object, restored } = await load()
+      this.checks?.published(object.id)
       if (restored) this.restored?.(object.id)
       this.imported?.(object)
       return object
@@ -159,13 +161,23 @@ export class Store extends References implements MediaStoreHost {
     }
   }
 
+  private checkOriginal(object: MediaObject, availability: unknown) {
+    if (availability === 'quarantined') throw new MediaError('HUA_MEDIA_UNAVAILABLE')
+    this.check(object)
+    try {
+      if ((this.checks?.inspect(object) ?? availability) === 'corrupt') throw new MediaError('HUA_MEDIA_UNAVAILABLE')
+    } catch (error) {
+      if (error instanceof MediaError) throw error
+      throw new MediaError(errno(error, 'ENOENT') ? 'HUA_MEDIA_FILE_MISSING' : 'HUA_MEDIA_UNAVAILABLE')
+    }
+  }
+
   get(id: MediaObjectId) {
     this.lastActivity = Date.now()
     const object = this.database.read(db => lookup(db, id))
     if (object?.status !== 'ready') return
     const availability = this.database.read(db => db.get('SELECT availability FROM media_local_state WHERE media_id=?', [id]))?.availability
-    if (availability === 'corrupt' || availability === 'quarantined') throw new MediaError('HUA_MEDIA_UNAVAILABLE')
-    this.check(object)
+    this.checkOriginal(object, availability)
     return object
   }
 
@@ -211,8 +223,7 @@ export class Store extends References implements MediaStoreHost {
       throw new MediaError('HUA_MEDIA_REFERENCE_CONFLICT')
     }
     const availability = session.get('SELECT availability FROM media_local_state WHERE media_id=?', [id])?.availability
-    if (availability === 'corrupt' || availability === 'quarantined') throw new MediaError('HUA_MEDIA_UNAVAILABLE')
-    this.check(object)
+    this.checkOriginal(object, availability)
     session.exec('SAVEPOINT media_restore')
     try {
       if (restored) session.writeSyncable('media_objects', { id, status: 'ready' })
@@ -226,6 +237,8 @@ export class Store extends References implements MediaStoreHost {
   }
 
   async open(id: MediaObjectId, range?: ByteRange, signal?: AbortSignal): Promise<OpenedMedia> {
+    if (signal?.aborted) throw new MediaError('HUA_MEDIA_UNAVAILABLE')
+    await this.checks?.check(id)
     const object = this.get(id)
     if (!object) throw new MediaError('HUA_MEDIA_NOT_FOUND')
     const { start, end } = range ?? { start: 0, end: object.bytes - 1 }
