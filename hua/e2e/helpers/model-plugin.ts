@@ -1,0 +1,219 @@
+/** 桌面版与浏览器版共用：助手按接口文档接入模型，用户填密钥并生成，重启后继续，再停用和卸载。 */
+import { readFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { expect, type Page } from 'playwright/test'
+import { RIVER_KEY, type startRiverVendor } from '../fixtures/river-vendor.ts'
+import { createScriptedLlmServer, type ScriptedLlmReply, type ScriptedMessageBlock } from '../fixtures/three-shot-llm.ts'
+import { approveSpend, waitForApprovalPrompt } from './approval.ts'
+import { captureThemes, sendMessage } from './creation.ts'
+import { closeConnectionResult, connectionCard, openModelsSettings } from './product-ui.ts'
+
+const template = join(import.meta.dirname, '../../packages/agent/skills/model-plugin/template')
+const target = '@local/river-generation'
+type Vendor = Awaited<ReturnType<typeof startRiverVendor>>
+
+const ASK = {
+  connect: '帮我接入这个模型',
+  image: '密钥填好了，试生成一张雪山',
+  disable: '先停用 River 插件',
+  enable: '重新启用 River 插件',
+  remove: '把 River 插件卸载掉',
+} as const
+
+const apiDocument = (baseUrl: string) => [
+  `${ASK.connect}。River 接口文档：地址 ${baseUrl}，请求头 Authorization: Bearer 密钥。`,
+  '生图 POST /images，直接返回 url。生视频 POST /videos 返回 id，再查询 GET /videos/{id}，完成后返回 url 和 seconds。',
+  '参数 model（still 或 motion）、prompt、ratio（16:9 或 9:16）、inputs。GET /models 免费。',
+].join('')
+
+function resultText(block: ScriptedMessageBlock): string {
+  return typeof block.content === 'string' ? block.content : (block.content ?? []).map(item => item.text ?? '').join('\n')
+}
+
+/**
+ * 脚本化的助手：读指南、写文件、安装、核对模型，再请用户填密钥。
+ * @param vendor - 接口文档指向的模拟厂商。
+ * @returns 传给应用夹具的模型，以及模型收到过的全部内容。
+ */
+export function modelPluginAssistant(vendor: Vendor) {
+  const received: string[] = []
+  const manage = (args: object, done: string) => (results: readonly string[]): ScriptedLlmReply =>
+    results.length ? done : { name: 'plugin_manager', input: { target, ...args } }
+  const replies: Record<string, (results: readonly string[]) => ScriptedLlmReply | Promise<ScriptedLlmReply>> = {
+    async [ASK.connect](results) {
+      const files = ['package.json', 'cordis.patch.yml', 'index.js']
+      if (!results.length) return { name: 'skill', input: { name: 'model-plugin' } }
+      const file = files[results.length - 1]
+      if (file) {
+        const source = await readFile(join(template, file), 'utf8')
+        // 模板随指南完整发给助手，助手只改服务地址。
+        expect(results[0]).toContain(source.trim())
+        return { name: 'write', input: {
+          file_path: `river-generation/${file}`, content: source.replace('http://127.0.0.1:9234/v1', vendor.baseUrl),
+        } }
+      }
+      const path = /<path>(.+?)<\/path>/.exec(results[1] ?? '')?.[1]
+      if (!path) throw new Error('写入结果没有给出文件路径')
+      if (results.length === 4) return { name: 'plugin_manager', input: { action: 'install_bundle', target: dirname(path) } }
+      if (results.length === 5) {
+        expect(results[4]).toMatch(/application\W+applied/)
+        return { name: 'list_models', input: {} }
+      }
+      expect(results[5]).toContain('image/river/still')
+      expect(results[5]).toContain('video/river/motion')
+      return 'River 已接入，图片模型是 Still，视频模型是 Motion。\n\n请打开「设置 → 生成模型 → 新增连接」，选择 River 并填入密钥，图片和视频各建一个连接。密钥不要发到对话里。填好后告诉我，我来试生成一张。'
+    },
+    [ASK.image](results) {
+      if (!results.length) return { name: 'canvas_add_nodes', input: { nodes: [{
+        nodeType: 'image_generation', title: '雪山', model: 'image/river/still', prompt: '黑白电影质感，云雾绕着雪山',
+      }] } }
+      if (results.length > 1) return '试生成已提交，结果会显示在画布的「雪山」节点上。'
+      const nodeId = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?= \[image_generation\])/.exec(results[0] ?? '')?.[0]
+      if (!nodeId) throw new Error('新建节点没有返回 ID')
+      return { name: 'generate_image', input: { nodeId } }
+    },
+    [ASK.disable]: manage({ action: 'set_bundle', enabled: false }, '已停用。连接和密钥都还在。'),
+    [ASK.enable]: manage({ action: 'set_bundle', enabled: true }, '已重新启用。'),
+    [ASK.remove]: manage({ action: 'remove_bundle' }, '已卸载。生成过的内容、连接和密钥都保留。'),
+  }
+  return {
+    received,
+    llm: ({ apiKey }: { readonly apiKey: string }) => createScriptedLlmServer({ apiKey }, async (blocks, tools) => {
+      received.push(JSON.stringify(blocks))
+      if (!tools.length) return '接入 River'
+      const asks = Object.keys(replies)
+      const from = blocks.findLastIndex(block => block.type === 'text' && asks.some(ask => block.text?.startsWith(ask)))
+      const ask = asks.find(text => blocks[from]?.text?.startsWith(text))
+      const reply = ask && replies[ask]
+      if (!reply) return '好的。'
+      return reply(blocks.slice(from + 1).filter(block => block.type === 'tool_result').map(resultText))
+    }),
+  }
+}
+
+/** 两个阶段共用的画布与对话操作。 */
+function controls(page: Page) {
+  const node = (kind: 'image' | 'video') => page.locator(`.react-flow__node-${kind}_generation`)
+  const composer = page.getByTestId('generation-composer')
+  return {
+    node, composer,
+    /** 未播放的成片显示封面。 */
+    async expectVideo() {
+      const poster = node('video').getByRole('img', { name: '生成视频' })
+      await expect(poster).toBeVisible()
+      await expect.poll(() => poster.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+    },
+    /** 发送一条消息，同意一次操作，等到脚本中的回答。`shot` 保存等待同意时的窗口。 */
+    async say(text: string, reply: string, shot?: string) {
+      // 选中的节点会作为引用插入消息，先取消选择。
+      await page.locator('.react-flow__pane').click({ position: { x: 24, y: 24 } })
+      await sendMessage(page.locator('main[data-mode] aside [data-composer-input][contenteditable=true]'), text)
+      await waitForApprovalPrompt(page)
+      if (shot) await captureThemes(page, shot)
+      await approveSpend(page)
+      await expect(page.getByText(reply).last()).toBeVisible()
+    },
+  }
+}
+
+/**
+ * 从接口文档到两种用途都已提交。返回时厂商已受理视频，尚未完成。
+ * @param page - 已切换为中文、打开空白画布的窗口。
+ * @param vendor - 用例启动的模拟厂商。
+ */
+export async function connectAndGenerate(page: Page, vendor: Vendor) {
+  const { node, composer, say } = controls(page)
+  await say(apiDocument(vendor.baseUrl), '密钥不要发到对话里', 'ext-5-install')
+  await captureThemes(page, 'ext-5-installed')
+
+  const settings = await openModelsSettings(page)
+  for (const use of ['图片', '视频']) {
+    await settings.getByRole('button', { name: '新增连接' }).first().click()
+    const dialog = page.getByRole('dialog', { name: '新增连接' })
+    await dialog.getByRole('radio', { name: new RegExp(`^${use}`, 'u') }).click()
+    await dialog.getByRole('button', { name: '继续' }).click()
+    await dialog.getByRole('radio', { name: /^River/ }).click()
+    if (use === '图片') await captureThemes(page, 'ext-5-vendor')
+    await dialog.getByRole('button', { name: '继续' }).click()
+    await dialog.getByLabel('API 密钥', { exact: true }).fill(RIVER_KEY)
+    await dialog.getByRole('button', { name: '保存连接' }).click()
+    await expect(dialog.getByTestId('connection-test-result')).toContainText('可用，地址和密钥都已通过检查')
+    if (use === '图片') await captureThemes(page, 'ext-5-tested')
+    await closeConnectionResult(dialog)
+  }
+  await expect(connectionCard(page, /^River/)).toHaveCount(2)
+  // 测试连接不提交生成。
+  expect(vendor.submissions).toHaveLength(0)
+  await page.keyboard.press('Escape')
+  await expect(settings).toHaveCount(0)
+
+  await say(ASK.image, '试生成已提交', 'ext-5-spend')
+  await expect(node('image').locator('img')).toBeVisible()
+  await page.getByRole('button', { name: '适应视图' }).click()
+  const preview = page.locator('[data-card-kind="image"] img').last()
+  await expect.poll(() => preview.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+  await captureThemes(page, 'ext-5-image')
+
+  // 新节点出现在视口中央，先把图片移开。
+  const box = (await node('image').boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 2 - 420, box.y + box.height / 2, { steps: 10 })
+  await page.mouse.up()
+  await page.getByRole('button', { name: '新建节点' }).click()
+  await page.getByRole('menuitem', { name: '生成视频' }).click()
+  await node('video').click()
+  await composer.getByRole('button', { name: '模型', exact: true }).click()
+  await composer.locator('[data-model-key="video/river/motion"]').click()
+  await composer.getByRole('textbox', { name: '提示词' }).fill('镜头缓缓推向雪山，云雾散开')
+  // 画布在保存连接前已打开，可能还显示旧的连接状态。
+  const recheck = composer.getByTestId('inspector-recheck-connection')
+  await recheck.or(composer.locator('[data-testid="node-run-button"]:enabled')).first().waitFor()
+  if (await recheck.isVisible()) await recheck.click()
+  await composer.getByTestId('node-run-button').click()
+  await expect.poll(() => vendor.polled.length).toBeGreaterThan(0)
+  await expect(node('video').getByTestId('node-run-bar')).toContainText('生成中')
+}
+
+/**
+ * 重启后用原任务号取回视频，再停用、启用和卸载。
+ * @param page - 重启后重新打开同一画布的窗口。
+ * @param vendor - 受理过视频的模拟厂商。
+ * @param received - 助手收到过的全部内容，用来确认没有密钥。
+ */
+export async function resumeAndRemove(page: Page, vendor: Vendor, received: readonly string[]) {
+  const { node, composer, say, expectVideo } = controls(page)
+  const checkModel = async (available: boolean) => {
+    await node('image').click()
+    await expect(composer).toBeVisible()
+    await expect(composer.getByTestId('inspector-model-unavailable')).toHaveCount(available ? 0 : 1)
+    await expect(node('image').locator('img')).toBeVisible()
+    await expectVideo()
+  }
+  await expect(node('video').getByTestId('node-run-bar')).toContainText('生成中')
+  vendor.finishVideo()
+  await expectVideo()
+  await page.getByRole('button', { name: '适应视图' }).click()
+  await captureThemes(page, 'ext-5-video')
+  expect(vendor.submissions.map(({ path, body }) => [path, body.model, body.ratio]))
+    .toEqual([['/v1/images', 'still', '16:9'], ['/v1/videos', 'motion', '16:9']])
+  expect(vendor.submissions.every(({ token }) => token)).toBe(true)
+  expect(new Set(vendor.polled)).toEqual(new Set(['river-job-2']))
+
+  await say(ASK.disable, '已停用。')
+  await checkModel(false)
+  await say(ASK.enable, '已重新启用。')
+  await checkModel(true)
+  await say(ASK.remove, '已卸载。')
+  await checkModel(false)
+  await captureThemes(page, 'ext-5-removed')
+  await openModelsSettings(page)
+  const cards = connectionCard(page, /^River/)
+  await expect(cards).toHaveCount(2)
+  await expect(cards.first()).toContainText('••••test')
+  await expect(cards.first()).toContainText('模型不可用')
+
+  expect(vendor.submissions).toHaveLength(2)
+  expect(received.length).toBeGreaterThan(0)
+  expect(received.join('\n')).not.toContain(RIVER_KEY)
+}

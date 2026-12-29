@@ -56,9 +56,18 @@ it('uses the pinned connection even when a higher-weight candidate appears and r
   expect(next.headers.get('authorization')).toBe('Bearer rotated')
 })
 
-it.each([undefined, { source: 'keychain', value: '' }, { source: 'keychain', value: 'bad\nkey' },
+it('uses a key saved in the encrypted store of the browser version', async () => {
+  const { lookup, send, resolve } = setup()
+  lookup.mockResolvedValue({ source: 'hua-encrypted', value: 'web-key' })
+  await (await resolve()).transport.request(endpoint)
+  const request = send.mock.calls[0]?.[0]
+  expect.assert(request instanceof Request)
+  expect(request.headers.get('authorization')).toBe('Bearer web-key')
+})
+
+it.each([undefined, { source: 'keychain', value: '' }, { source: 'hua-encrypted', value: 'bad\nkey' }, { source: 'keychain', value: 'bad\nkey' },
   { source: 'env', value: 'mock-key' }, { source: 'file', value: 'mock-key' },
-])('rejects absent, malformed or non-keychain credentials (%j)', async result => {
+])('rejects absent, malformed or unsaved credentials (%j)', async result => {
   const { lookup, send, resolve } = setup()
   lookup.mockResolvedValue(result)
   await expect(resolve()).rejects.toMatchObject(missing)

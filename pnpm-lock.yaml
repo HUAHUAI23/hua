@@ -2419,6 +2419,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../../vendor/cordis
+      '@hua/connections':
+        specifier: workspace:~
+        version: link:../../connections/connections
 
   hua/packages/agent/tool-assets:
     dependencies:

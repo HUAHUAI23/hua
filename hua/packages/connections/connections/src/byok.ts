@@ -12,6 +12,18 @@ export function allowedByokUrl(value: string): boolean {
     && (url.protocol === 'https:' || (url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)))
 }
 
+/** 桌面版的系统钥匙串，以及浏览器版和命令行共用的服务器加密凭据。 */
+const SAVED_SOURCES: readonly string[] = ['keychain', 'hua-encrypted']
+
+/**
+ * 只接受用户在设置中保存的密钥，环境变量和明文文件中的凭据不用于自备密钥的连接。
+ * @param credential - 凭据服务按连接引用返回的结果。
+ * @returns 可放入请求头的密钥，来源或内容不符时为 `undefined`。
+ */
+export function savedKey(credential: { readonly source: string; readonly value: string } | undefined): string | undefined {
+  return credential && SAVED_SOURCES.includes(credential.source) && /^[!-~]+$/.test(credential.value) ? credential.value : undefined
+}
+
 /**
  * @param record - 经过校验的连接快照。
  * @param key - 本次操作使用的密钥。

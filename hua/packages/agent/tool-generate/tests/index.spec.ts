@@ -126,7 +126,7 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
 describe.each(['image', 'video'] as const)('example vendor %s', kind => {
   it.each(['confirm', 'direct'] as const)('uses the selected inputs and %s spend policy even without a price', async mode => {
     const { ctx, nodes, invokeTool, create, approve, removePolicy } = await setup('queued', kind, true)
-    const example = await import(new URL('../../skills/hua-plugin/generation-vendor/index.js', import.meta.url).href) as {
+    const example = await import(new URL('../../skills/model-plugin/template/index.js', import.meta.url).href) as {
       apply: (ctx: Context) => void
     }
     example.apply(ctx)
