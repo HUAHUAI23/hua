@@ -468,6 +468,7 @@ test('右键、双击空白处与「新建节点」按钮打开同一新建菜�
     await menu.getByRole('menuitem', { name: /Flow group|流程组/ }).click()
     await expect(page.locator('.react-flow__node-flow_group')).toHaveCount(1)
     await expect(page.locator('.react-flow__node-image_generation')).toHaveCount(1)
+    await expect(page.locator('[data-sync="synced"]')).toHaveCount(1)
     const group = point(0.7, 0.75)
     await page.mouse.dblclick(group.x, group.y)
     await menu.getByRole('menuitem', { name: /Node group|节点组/ }).click()
@@ -1668,6 +1669,7 @@ test('右键移出嵌套流程组，保留外层组和其他成员并支持撤�
     await page.locator('[data-node-kind="text"]').click()
     const text = page.locator('.react-flow__node-text')
     await expect(text).toBeVisible()
+    await expect(page.locator('[data-sync="synced"]')).toHaveCount(1)
     await pane.dblclick({ position: { x: 580, y: 440 } })
     await page.locator('[data-node-kind="flow_group"]').click()
     const flow = page.locator('.react-flow__node-flow_group')
@@ -2088,9 +2090,10 @@ test('文本节点支持画布内编辑与撤销，提示词支持插入资产�
     await expect(textInput).toHaveValue('')
     await page.keyboard.press('ControlOrMeta+Shift+z')
     await expect(textInput).toHaveValue('路灯暖光与积水倒影')
+    await expect(page.locator('[data-sync="synced"]')).toHaveCount(1)
 
     // Create an image generation node, insert @雨巷街景 via prompt action, expand prompt dialog, and run.
-    await page.mouse.dblclick(box.x + box.width * 0.28, box.y + box.height * 0.42)
+    await pane.dblclick({ position: { x: box.width * 0.28, y: box.height * 0.42 } })
     await addMenu.locator('[data-node-kind="image_generation"]').click()
     const imgNode = page.locator('.react-flow__node-image_generation')
     const composer = page.getByTestId('generation-composer')
