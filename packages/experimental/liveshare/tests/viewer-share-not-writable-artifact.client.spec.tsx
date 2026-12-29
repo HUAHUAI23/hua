@@ -7,7 +7,7 @@
 import { act, cleanup, waitFor } from '@testing-library/react'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createFixtureFaces } from './viewer-fixture.client.ts'
-import { installViewerInputFixture } from './viewer-input-fixture.client.ts'
+import { installViewerInputFixture, waitForViewerHistory } from './viewer-input-fixture.client.ts'
 import { installViewerRelay } from './viewer-relay.client.ts'
 
 /** The generated contribution is a build artifact; the mount boundary is what this face test covers. */
@@ -72,9 +72,7 @@ describe('Assembled liveshare viewer page on a share that stopped allowing write
     })
 
     // The mode this page read lets it write the shared Session, so the composer is its own.
-    await waitFor(() => {
-      expect(document.querySelector('[data-sample="bash"]')).not.toBeNull()
-    }, { timeout: 30_000 })
+    await waitForViewerHistory()
     const composer = await waitFor(() => {
       const editable = document.querySelector('[contenteditable="true"]')
       expect(editable).not.toBeNull()

@@ -8,7 +8,7 @@ import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createFixtureFaces } from './viewer-fixture.client.ts'
 import type { FixtureWorld } from './viewer-fixture.client.ts'
-import { installViewerInputFixture, promptEcho } from './viewer-input-fixture.client.ts'
+import { installViewerInputFixture, promptEcho, waitForViewerHistory } from './viewer-input-fixture.client.ts'
 import type { ViewerInputFixture } from './viewer-input-fixture.client.ts'
 import { installViewerRelay } from './viewer-relay.client.ts'
 
@@ -94,9 +94,7 @@ describe('Assembled liveshare viewer page on a writable share', () => {
 
     // The shared Session is running, and a read-only share leaves the composer inert with the reason
     // stated: the owner's run is not this page's to end.
-    await waitFor(() => {
-      expect(document.querySelector('[data-sample="bash"]')).not.toBeNull()
-    }, { timeout: 30_000 })
+    await waitForViewerHistory()
     expect(document.querySelector('[contenteditable="true"]')).toBeNull()
     expect(document.body.textContent).toContain('仅可查看')
     expect(screen.queryByRole('button', { name: '停止生成' })).toBeNull()
