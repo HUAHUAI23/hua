@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import lock from '../scripts/ffmpeg-lock.json' with { type: 'json' }
-import { macOSBuildName, prepareFfmpeg } from '../scripts/prepare-ffmpeg.ts'
+import { nativeBuildName, prepareFfmpeg } from '../scripts/prepare-ffmpeg.ts'
 
 const download = vi.hoisted(() => vi.fn())
 vi.mock('../../../scripts/primary-runtime/prepare.ts', () => ({ downloadPrimaryRuntimeAsset: download }))
@@ -55,20 +55,22 @@ it('packages the Windows programs, libraries, font and license texts without ffp
   expect(readdirSync(cache).filter(name => name.startsWith('extract-'))).toEqual([])
 })
 
-it('reuses a finished macOS build for the same inputs on any host', async () => {
-  const build = join(cache, macOSBuildName('x64', '12.0'))
+it.each(['linux', 'darwin'] as const)('reuses a finished %s build for the same inputs on any host', async (platform) => {
+  const minimumMacOS = platform === 'darwin' ? '12.0' : ''
+  const build = join(cache, nativeBuildName('x64', minimumMacOS, platform))
   for (const directory of ['bin', 'lib', 'licenses']) mkdirSync(join(build, directory), { recursive: true })
   for (const tool of ['ffmpeg', 'ffprobe']) writeFileSync(join(build, 'bin', tool), `${lock.macos.version} --enable-shared`)
-  writeFileSync(join(build, 'lib', 'libavcodec.62.dylib'), 'library')
-  await prepareFfmpeg({ platform: 'darwin', arch: 'x64', output, cache, minimumMacOS: '12.0' })
+  const library = platform === 'darwin' ? 'libavcodec.62.dylib' : 'libavcodec.so.62'
+  writeFileSync(join(build, 'lib', library), 'library')
+  await prepareFfmpeg({ platform, arch: 'x64', output, cache, minimumMacOS })
   expect(JSON.parse(readFileSync(join(output, 'manifest.json'), 'utf8'))).toMatchObject({ version: lock.macos.version })
-  expect(readdirSync(join(output, 'lib'))).toEqual(['libavcodec.62.dylib'])
-  expect(macOSBuildName('x64', '13.0')).not.toBe(macOSBuildName('x64', '12.0'))
+  expect(readdirSync(join(output, 'lib'))).toEqual([library])
+  expect(nativeBuildName('x64', '13.0', 'darwin')).not.toBe(nativeBuildName('x64', '12.0', 'darwin'))
 })
 
 it.skipIf(process.platform === 'darwin')('names the cache entry to copy when this host cannot build macOS', async () => {
   await expect(prepareFfmpeg({ platform: 'darwin', arch: 'arm64', output, cache, minimumMacOS: '12.0' }))
-    .rejects.toThrow(`copy ${macOSBuildName('arm64', '12.0')}`)
+    .rejects.toThrow(`copy ${nativeBuildName('arm64', '12.0', 'darwin')}`)
 })
 
 it('rejects targets without a pinned build or deployment target', async () => {
