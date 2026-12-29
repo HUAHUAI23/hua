@@ -79,11 +79,19 @@ function union(bounds: CanvasViewport[]): CanvasViewport {
  * @param copied - Snapshot retained by the connected person.
  * @param current - Live nodes whose positions should be avoided.
  * @param viewport - Visible area for keyboard and toolbar copies.
+ * @param groupBounds - Visible group frames in the caller’s local layout.
  * @returns One batch and the temporary ID of its first top-level node.
  */
-export function pasteNodes(copied: readonly CanvasNode[], current: readonly CanvasNode[], viewport?: CanvasViewport) {
+export function pasteNodes(copied: readonly CanvasNode[], current: readonly CanvasNode[], viewport?: CanvasViewport,
+  groupBounds: readonly CanvasViewport[] = []) {
   const source = union(rootBounds(copied))
-  const point = placeNode(source, viewport, rootBounds(current).map(rect => ({ ...rect, position: rect })))
+  for (const rect of groupBounds) {
+    if (![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite) || rect.width <= 0 || rect.height <= 0) {
+      throw invalidOperation('Invalid visible group bounds')
+    }
+  }
+  const occupied = [...rootBounds(current), ...groupBounds]
+  const point = placeNode(source, viewport, occupied.map(rect => ({ ...rect, position: rect })))
   const dx = point.x - source.x
   const dy = point.y - source.y
   const children = new Map<NodeId, NodeId[]>()

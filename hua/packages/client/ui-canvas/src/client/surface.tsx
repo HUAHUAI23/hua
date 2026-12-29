@@ -80,6 +80,7 @@ import {
   GROUP_PADDING_X,
   isGroupNodeType,
   projectGroupedGraph,
+  visibleGroupBounds,
   type GroupLayoutMetrics,
 } from './group-layout.ts'
 import type { VideoInputChange, VideoInputMode } from '../video-input.ts'
@@ -857,8 +858,11 @@ export function Surface({
         await flushClipboardEdits(mirror?.listNodes() ?? [], operation.nodeIds, pendingEdits)
         if (activeCanvasRef.current !== canvasId) return false
       }
-      const view = typeof operation !== 'string' && (operation.op === 'duplicate_nodes' || operation.op === 'paste_nodes') && viewport()
-      const result = await actions.edit(canvasId, view ? { ...operation, viewport: view } : operation)
+      if (typeof operation !== 'string' && (operation.op === 'duplicate_nodes' || operation.op === 'paste_nodes')) {
+        const view = viewport()
+        operation = { ...operation, ...(view && { viewport: view }), groupBounds: visibleGroupBounds(projectedNodesRef.current) }
+      }
+      const result = await actions.edit(canvasId, operation)
       if (!result.ok) throw new Error(result.error.message)
       if (activeCanvasRef.current !== canvasId || typeof operation === 'string') return true
       if (operation.op === 'remove_nodes' && typeof result.value === 'number') setRemovalSeq(result.value)
@@ -887,7 +891,8 @@ export function Surface({
   }, [])
   const changes = useCallback((items: NodeChange<Card>[]) => {
     const prevNodes = projectedNodesRef.current
-    const applied = applyNodeChanges(items, [...prevNodes])
+    // Folded dimensions and member-derived frames belong only to the local projection.
+    const applied = applyNodeChanges(items, [...(graph?.nodes ?? [])])
     const resizedIds = new Set<string>()
     for (const item of items) {
       if (item.type === 'dimensions' && item.dimensions) resizedIds.add(item.id)
@@ -917,7 +922,8 @@ export function Surface({
       item.type === 'position' && item.dragging !== undefined)
     const drag = drags.length === 1 ? drags[0] : undefined
     const card = drag && withDraggedGroups.find(node => node.id === drag.id)
-    const target = card && groupDropTarget(card, withDraggedGroups, collapsedGroupIds)
+    const previous = card && prevNodes.find(node => node.id === card.id)
+    const target = card && previous && groupDropTarget({ ...previous, position: card.position }, prevNodes, collapsedGroupIds)
     const nodes = !drags.length ? withDraggedGroups : withDraggedGroups.map(node => {
       if (card?.dragging && node.id === target && css.groupDropTarget) return { ...node, className: css.groupDropTarget }
       if (node.className !== css.groupDropTarget) return node
@@ -933,10 +939,10 @@ export function Surface({
       }
     }
     if (!movedPositions.length) return
-    if (target && prevNodes.some(node => node.id === card.id && node.dragging)) {
+    if (target && previous.dragging) {
       void edit({ op: 'attach_to_group', groupId: target, nodeIds: [card.id], position: card.position })
     } else void edit({ op: 'move', positions: movedPositions })
-  }, [edit, collapsedGroupIds])
+  }, [edit, collapsedGroupIds, graph])
   const init = useCallback((instance: ReactFlowInstance<Card, CanvasFlowEdge>) => { flow.current = instance; setReady(true) }, [])
   const moved = useCallback((_: unknown, view: { zoom: number }) => {
     setSmall(view.zoom < 0.45)

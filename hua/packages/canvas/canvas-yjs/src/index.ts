@@ -34,7 +34,7 @@ import { newCanvasId, newEdgeId, newNodeId } from '@hua/ids'
 import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
 import * as Y from 'yjs'
 import { captureNodes, pasteNodes } from './clipboard.ts'
-import { invalidOperation, stageOperations } from './operations.ts'
+import { invalidOperation, membershipChanges, stageOperations } from './operations.ts'
 import { captureStep, previewHistory, previewPlanHistory, recordWrites, type HistoryStep } from './history.ts'
 import { validateCanvas } from './validate.ts'
 import { placePlan, planChangesForWrites, planResult, projectPlan, validatePlanInput, type PlanChange, type PlanProjectionRecord } from './plan.ts'
@@ -145,6 +145,10 @@ export function apply(ctx: Context, config: Config): void {
 
   const provider = new CanvasYjsProviderService(ctx.huaDb, config, error => {
     ctx.logger('canvas-yjs').warn('Canvas recovery stopped on invalid persisted data', { error })
+  }, (canvasId, nodeIds) => {
+    if (ctx.bail('hua/canvas/membership-busy', { canvasId, nodeIds })) {
+      throw invalidOperation('Wait for the current run before changing group membership')
+    }
   })
   ctx.inject(['workspaceRegistry'], scope => {
     scope.on('workspace/before-relocate', path => {
@@ -309,7 +313,7 @@ export class CanvasRemoteController extends TypertRemoteService {
         this.clipboard.set(peer.signal, { canvasId: id, nodes: copied })
         return snapshot.seq
       }
-      const { ops, first } = pasteNodes(copied, snapshot.nodes, edit.viewport)
+      const { ops, first } = pasteNodes(copied, snapshot.nodes, edit.viewport, edit.groupBounds)
       const result = this.ctx.canvas.apply(id, ops, origin)
       return { seq: result.seq, nodeId: NodeIdSchema.parse(result.created[first]) }
     }
@@ -676,10 +680,7 @@ export class CanvasServiceController extends Service implements CanvasService {
 
   /** Stages the whole batch against one snapshot before committing its validated projection. */
   apply(id: CanvasId, ops: readonly CanvasOp[], origin: CanvasOrigin): ApplyResult {
-    const { writes, membership, created } = stageOperations(this.provider.read(id), ops, origin)
-    if (membership.size && this.ctx.bail('hua/canvas/membership-busy', { canvasId: id, nodeIds: membership })) {
-      throw invalidOperation('Wait for the current run before changing group membership')
-    }
+    const { writes, created } = stageOperations(this.provider.read(id), ops, origin)
     return { seq: this.provider.transact(id, origin, writes), created }
   }
 
@@ -835,7 +836,10 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
   readonly #rooms = new Map<CanvasId, CanvasRoom>()
   readonly #warn: (error: unknown) => void
 
-  constructor(database: HuaDb, config: Config, warn: (error: unknown) => void = () => {}) {
+  constructor(
+    database: HuaDb, config: Config, warn: (error: unknown) => void = () => {},
+    private readonly checkMembership?: (canvasId: CanvasId, nodeIds: ReadonlySet<NodeId>) => void,
+  ) {
     this.#database = database
     this.#config = config
     this.#warn = warn
@@ -1218,6 +1222,11 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     return action === 'undo' ? 'undone' : 'available'
   }
 
+  private validateMembership(id: CanvasId, before: readonly CanvasNode[], after: readonly CanvasNode[]): void {
+    const affected = membershipChanges(before, after)
+    if (affected.size) this.checkMembership?.(id, affected)
+  }
+
   private commitHistory(id: CanvasId, room: CanvasRoom, origin: UndoScope, manager: Y.UndoManager, action: 'undo' | 'redo'): boolean {
     const stack = action === 'undo' ? manager.undoStack : manager.redoStack
     const inverse = action === 'undo' ? manager.redoStack : manager.undoStack
@@ -1226,10 +1235,11 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     const steps = items.map(item => this.#steps.get(item)).filter(step => step !== undefined)
     if (steps.length !== items.length) return false
     const before = readDocument(room.doc)
-    const versions = previewHistory(before, room.writeVersions, steps, action)
-    if (!versions) return false
+    const preview = previewHistory(before, room.writeVersions, steps, action)
+    if (!preview) return false
     const planChanges = previewPlanHistory(room.plan, steps, action)
     if (!planChanges) return false
+    this.validateMembership(id, before.nodes, preview.nodes)
     const beforeVector = Y.encodeStateVector(room.doc)
     const seq = room.seq + 1
     const timestamp = Date.now()
@@ -1252,7 +1262,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
       throw storageError(`Canvas ${action} could not be persisted`, error)
     }
     applyPlanChanges(room, planChanges)
-    room.writeVersions = versions
+    room.writeVersions = preview.versions
     supersedeOverlappingCalls(room, origin, steps.flatMap(step => step.changes))
     this.publishUpdate(id, room, seq, timestamp)
     return true
@@ -1332,11 +1342,13 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     const beforeVector = Y.encodeStateVector(nextDoc)
     // State-vector diffs can include earlier deletions even when this transaction is a no-op.
     const transaction = { emittedUpdate: false }
+    const before = readSnapshot(id, room)
     let after: CanvasSnapshot
     nextDoc.once('update', () => { transaction.emittedUpdate = true })
     try {
       nextDoc.transact(() => { applyWrites(nextDoc, writes) }, canonicalOrigin)
       after = readSnapshot(id, { ...room, doc: nextDoc })
+      this.validateMembership(id, before.nodes, after.nodes)
     } catch (error) {
       nextDoc.destroy()
       if (error instanceof CanvasError) throw error
@@ -1348,7 +1360,6 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
       return room.seq
     }
     const seq = room.seq + 1
-    const before = readSnapshot(id, room)
     const changes = deriveChanges(before, writes, seq, canonicalOrigin)
     const planChanges = projection ?? planChangesForWrites(room.plan, changes, before, after)
     nextDoc.transact(() => { recordNodeAttributions(nextDoc, changes, seq, canonicalOrigin) }, canonicalOrigin)

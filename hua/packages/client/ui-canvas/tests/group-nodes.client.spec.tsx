@@ -11,6 +11,7 @@ import {
   groupDropTarget,
   groupSelectionTarget,
   projectGroupedGraph,
+  visibleGroupBounds,
 } from '../src/client/group-layout.ts'
 import {
   FlowGroupNodeCard,
@@ -69,6 +70,21 @@ function makeCard(
     },
   }
 }
+
+it('reports only the visible group frame when folding hides a distant nested group', () => {
+  const outer = newNodeId()
+  const inner = newNodeId()
+  const nodes = [
+    makeCard(outer, 'node_group', 0, 0),
+    makeCard(inner, 'flow_group', 1200, 0, outer),
+    makeCard(newNodeId(), 'text', 1200, 0, inner),
+  ]
+  const metrics = new Map([[outer, { collapsedHeight: 77 }]])
+  const folded = projectGroupedGraph(nodes, [], new Set([outer]), metrics)
+  expect(visibleGroupBounds(folded.nodes)).toEqual([{ x: 0, y: 0, width: 280, height: 77 }])
+  const expanded = projectGroupedGraph(nodes, [], new Set([inner]))
+  expect(visibleGroupBounds(expanded.nodes)).toContainEqual({ x: 1200, y: 0, width: 320, height: 84 })
+})
 
 function makeCanvasNode(
   id: NodeId,

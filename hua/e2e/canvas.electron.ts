@@ -1317,6 +1317,39 @@ test('手动新建音频节点，播放原件并随撤销重做恢复媒体引�
   }, { mediaImport: true, downloadFile: 'download.wav' })
 })
 
+for (const kind of ['node_group', 'flow_group']) {
+  test(`空组折叠再展开恢复默认和手调尺寸 ${kind}`, async () => {
+    await withApp(async ({ openCanvas, page, resizeWindow }) => {
+      await resizeWindow(1440, 900)
+      await openCanvas()
+      await page.getByRole('button', { name: /New node|新建节点/ }).click()
+      await page.locator(`[data-node-kind="${kind}"]`).click()
+      const group = page.locator(`.react-flow__node-${kind}`)
+      const toggle = group.locator('[data-action="toggle-collapse"]')
+      const size = () => group.evaluate((node: HTMLElement) => [node.offsetWidth, node.offsetHeight])
+      const roundTrip = async () => {
+        const before = await size()
+        await toggle.click()
+        await expect(group.locator('[data-group-collapsed="true"]')).toBeVisible()
+        await expect.poll(async () => (await size())[1]).toBeLessThan(120)
+        await toggle.click()
+        await expect(group.locator('[data-group-collapsed="false"]')).toBeVisible()
+        await expect.poll(size).toEqual(before)
+      }
+      await roundTrip()
+      const before = await size()
+      const corner = group.locator('.react-flow__resize-control.handle.bottom.right')
+      await corner.hover()
+      const box = (await corner.boundingBox())!
+      await page.mouse.down()
+      await page.mouse.move(box.x - 80, box.y - 40, { steps: 8 })
+      await page.mouse.up()
+      await expect.poll(size).not.toEqual(before)
+      await roundTrip()
+    })
+  })
+}
+
 test('空组可缩放，拖入和批量加入保留组编号，移出最后一个成员可撤销', async () => {
   await withApp(async ({ openCanvas, page, resizeWindow }) => {
     await resizeWindow(1440, 900)

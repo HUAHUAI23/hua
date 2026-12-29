@@ -138,6 +138,15 @@ function groupZIndex(card: Pick<Card, 'data'>, selected?: boolean): number {
 }
 
 /**
+ * @param nodes - Cards in the current local projection.
+ * @returns Visible frames, including folded groups and expanded groups with measured headers.
+ */
+export function visibleGroupBounds(nodes: readonly Card[]) {
+  return nodes.flatMap(({ data, position, width, height, hidden }) =>
+    !hidden && isGroupNodeType(data.nodeType) && width && height ? [{ ...position, width, height }] : [])
+}
+
+/**
  * Project absolute-coordinate mirror nodes into layered React Flow group containers:
  * - computes expanded group bounds from children bottom-up (`flow_group`, `node_group`)
  * - shrinks collapsed groups and hides their descendants and incident edges

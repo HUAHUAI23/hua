@@ -71,8 +71,8 @@ export type CanvasEdit =
   | { readonly op: 'undo_add_image'; readonly seq: number }
   | { readonly op: 'add_image'; readonly title: string; readonly model?: string; readonly x: number; readonly y: number }
   | { readonly op: 'copy_nodes'; readonly nodeIds: readonly string[] }
-  | { readonly op: 'duplicate_nodes'; readonly nodeIds: readonly string[]; readonly viewport?: CanvasViewport }
-  | { readonly op: 'paste_nodes'; readonly viewport?: CanvasViewport }
+  | { readonly op: 'duplicate_nodes'; readonly nodeIds: readonly string[]; readonly viewport?: CanvasViewport; readonly groupBounds?: readonly CanvasViewport[] }
+  | { readonly op: 'paste_nodes'; readonly viewport?: CanvasViewport; readonly groupBounds?: readonly CanvasViewport[] }
   | { readonly op: 'rename_group'; readonly nodeId: string; readonly expectedTitle: string; readonly title: string }
   | { readonly op: 'attach_to_group'; readonly groupId: string; readonly nodeIds: readonly string[]; readonly position?: { x: number; y: number } }
   | { readonly op: 'resize_group'; readonly groupId: string; readonly x: number; readonly y: number; readonly width: number; readonly height: number }

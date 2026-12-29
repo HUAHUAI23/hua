@@ -99,7 +99,6 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
   const nodes = new Map(snapshot.nodes.map(node => [node.id, node]))
   const edges = new Map(snapshot.edges.map(edge => [edge.id, edge]))
   const created = new Map<string, NodeId>()
-  const membership = new Set<NodeId>()
   const changed = new Set<NodeId>()
   const writes: CanvasWrite[] = []
 
@@ -178,8 +177,6 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
           if (frame.data.parentId && frame.data.parentId !== parentId) throw invalidOperation('Move cannot change groups')
           if (op.detach) {
             if (!parentId || frame.data.parentId) throw invalidOperation('Detach requires a grouped node and an absolute frame')
-            membership.add(parentId)
-            for (const member of collectGroupMemberIds([...nodes.values()], node.id)) membership.add(member)
             const outer = nodes.get(parentId)?.frame.parentId
             node.frame = outer ? { ...frame.data, parentId: outer } : frame.data
           } else node.frame = parentId ? { ...frame.data, parentId } : frame.data
@@ -318,19 +315,6 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
         }
         if (!op.nodeIds.length || new Set(op.nodeIds).size !== op.nodeIds.length) throw invalidOperation('Select distinct members')
         const current = [...nodes.values()]
-        const affected = new Set([...op.nodeIds, group.id])
-        for (const node of current) {
-          let ancestor: CanvasNode | undefined = node
-          // At most two visual groups and one flow group can contain a leaf.
-          for (let depth = 0; ancestor && depth <= 3; depth++) {
-            if (affected.has(ancestor.id)) {
-              membership.add(node.id)
-              break
-            }
-            ancestor = ancestor.frame.parentId && nodes.get(ancestor.frame.parentId)
-          }
-        }
-        if (group.frame.parentId) membership.add(group.frame.parentId)
         for (const id of op.nodeIds) {
           const node = edit(id)
           if (id === group.id || node.frame.parentId !== group.frame.parentId) throw invalidOperation('Select siblings of the group')
@@ -367,5 +351,38 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
   }
 
   for (const id of changed) writes.push({ kind: 'write_node', node: edit(id) })
-  return { writes, membership, created: Object.fromEntries(created) }
+  return { writes, created: Object.fromEntries(created) }
+}
+
+/**
+ * @param before - Validated nodes before a transaction or history replay.
+ * @param after - Validated nodes after the complete batch.
+ * @returns Changed groups, their members and enclosing groups whose runs depend on them.
+ */
+export function membershipChanges(before: readonly CanvasNode[], after: readonly CanvasNode[]): Set<NodeId> {
+  const previous = new Map(before.map(node => [node.id, node.frame.parentId]))
+  const next = new Map(after.map(node => [node.id, node.frame.parentId]))
+  const groups = new Set<NodeId>()
+  for (const [id, parent] of previous) {
+    if (parent && parent !== next.get(id)) groups.add(parent)
+  }
+  for (const [id, parent] of next) {
+    if (parent && parent !== previous.get(id)) groups.add(parent)
+  }
+  const affected = new Set(groups)
+  if (!groups.size) return affected
+  for (const parents of [previous, next]) {
+    for (const group of groups) {
+      for (let id = parents.get(group); id; id = parents.get(id)) affected.add(id)
+    }
+    for (const [id, parent] of parents) {
+      for (let ancestor = parent; ancestor; ancestor = parents.get(ancestor)) {
+        if (groups.has(ancestor)) {
+          affected.add(id)
+          break
+        }
+      }
+    }
+  }
+  return affected
 }

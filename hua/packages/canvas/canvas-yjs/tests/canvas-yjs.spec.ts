@@ -371,6 +371,51 @@ describe('@hua/canvas-yjs', () => {
     expect(context.canvas.read(id).nodes).toEqual(before.nodes)
   })
 
+  it('checks both sides of nested membership changes and ignores unchanged membership in a batch', () => {
+    const { context, id } = menuCanvas()
+    const { created } = context.canvas.apply(id, [
+      { op: 'add_node', tempId: 'leaf', node: { nodeType: 'text', title: 'A' } },
+      { op: 'group', kind: 'flow_group', tempId: 'inner', nodeIds: [], memberTempIds: ['leaf'] },
+      { op: 'group', kind: 'node_group', tempId: 'outer', nodeIds: [], memberTempIds: ['inner'] },
+    ], origin)
+    const before = context.canvas.read(id)
+    const check = vi.fn(() => true as const)
+    const off = context.on('hua/canvas/membership-busy', check)
+    expect(() => context.canvas.apply(id, [{ op: 'ungroup', groupId: created.outer! }], origin)).toThrow(/current run/)
+    expect(check).toHaveBeenCalledWith({ canvasId: id, nodeIds: new Set(Object.values(created)) })
+    expect(context.canvas.read(id)).toEqual(before)
+    context.canvas.apply(id, [
+      { op: 'move', detach: true, frames: { [created.leaf!]: { position: { x: 80, y: 90 } } } },
+      { op: 'attach_to_group', groupId: created.inner!, nodeIds: [created.leaf!] },
+    ], origin)
+    expect(check).toHaveBeenCalledTimes(1)
+    off()
+  })
+
+  it.each(['duplicate_nodes', 'paste_nodes'] as const)('%s clears a folded group far from its members', op => {
+    const { context, id, remote } = menuCanvas()
+    const target = { canvasId: id }
+    const { created } = context.canvas.apply(id, [
+      { op: 'group', kind: 'node_group', tempId: 'group', nodeIds: [], emptyPosition: { x: 0, y: 0 } },
+      { op: 'add_node', tempId: 'far', node: { nodeType: 'text', title: 'Far' }, frame: { position: { x: 1200, y: 0 } } },
+      { op: 'add_node', tempId: 'source', node: { nodeType: 'text', title: 'Copy' }, frame: { position: { x: 0, y: 208 } } },
+    ], origin)
+    remote.edit(target, { op: 'attach_to_group', groupId: created.group!, nodeIds: [created.far!] })
+    const nodeIds = [created.source!]
+    const viewport = { x: 0, y: 0, width: 1700, height: 900 }
+    const groupBounds = [{ x: 0, y: 0, width: 280, height: 77 }]
+    expect(() => remote.edit(target, { op: 'duplicate_nodes', nodeIds, groupBounds: [{ ...viewport, width: 0 }] }))
+      .toThrow(/visible group bounds/)
+    if (op === 'paste_nodes') remote.edit(target, { op: 'copy_nodes', nodeIds })
+    const result = remote.edit(target, op === 'paste_nodes' ? { op, viewport, groupBounds } : { op, viewport, groupBounds, nodeIds })
+    if (typeof result === 'number') throw new Error('Missing copy')
+    const { x, y } = context.canvas.read(id).nodes.find(node => node.id === result.nodeId)!.frame.position
+    expect(x >= 280 + 112 || y >= 77 + 48).toBe(true)
+    expect(x >= 224 + 112 || y >= 208 + 160 + 48).toBe(true)
+    expect(x + 224).toBeLessThanOrEqual(viewport.width)
+    expect(y + 160).toBeLessThanOrEqual(viewport.height)
+  })
+
   it('resizes and copies empty groups, attaches with a drop in one undo step and keeps the frame after removal', () => {
     const { context, id, remote } = menuCanvas()
     const target = { canvasId: id }
