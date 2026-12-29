@@ -41,6 +41,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 const NS = 'sidebar'
 
 interface WorkspaceNavigation {
+  selectSidebarPanel(id: MainPanelId): void
   startSession(workspaceId?: Parameters<SidebarRootInjected['startSession']>[0]): void
 }
 
@@ -80,7 +81,7 @@ export function apply(ctx: ClientContext): void {
     // (current Session Workspace, then recent Workspace).
     startSession: (workspaceId) => { workspaceNavigation.startSession(workspaceId) },
     toggleSidebar: () => { ctx.layout.toggleSidebar() },
-    selectPanel: (id) => { ctx.layout.selectPanel(id) },
+    selectPanel: (id) => { workspaceNavigation.selectSidebarPanel(id) },
     setPinned: panelPins.setPinned,
     trackEntryClick: (attributes) => { ctx.get('productAnalytics')?.track('sidebar_menu_click', attributes) },
     hooks: { panels, shortcuts: ctx.shortcuts.catalog, entryPins: panelPins.unpinned, entryActions },

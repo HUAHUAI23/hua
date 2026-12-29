@@ -20,12 +20,14 @@ import type {
   IWorkspaces, WorkspaceId, WorkspaceSnapshot, WorkspaceView,
 } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
+import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { DraftInitializationOptions } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { RowToast } from './contract/slots.ts'
 import { pinOrderAccounts, pinOrderSource } from './pin-order.ts'
 import { RecentSessionViews } from './recent-views.ts'
 import type { WorkspaceViewStoreActions } from './stores.ts'
+
+type StartupAction = { panel: MainPanelId } | { session: StartSessionOptions | undefined }
 
 interface MainSelection {
   readonly sessionId?: SessionId
@@ -91,6 +93,11 @@ export interface UiWorkspace {
    * whether existing text or attachments are kept, replaced, or followed by the prompt.
    */
   startSession(workspaceId?: WorkspaceId, options?: StartSessionOptions): void
+  /**
+   * Open a sidebar panel once startup has established its Workspace context.
+   * @param id - Registered main panel.
+   */
+  selectSidebarPanel(id: MainPanelId): void
   /**
    * Archive a Session and clear it when it is the current selection.
    * @param sessionId - Session to archive.
@@ -184,6 +191,8 @@ class UiWorkspaceService extends Service implements UiWorkspace {
   )
   private mainReference: SessionReference | undefined
   private readonly recentViews: RecentSessionViews
+  private initial: 'waiting' | 'connecting' | 'done' = 'waiting'
+  private startupAction?: StartupAction
   private restorationNavigation: AbortSignal | undefined
   private pendingDefault?: { signal: AbortSignal; request?: Pick<StartSessionOptions, 'agentPreset'> }
 
@@ -373,7 +382,21 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     )
   }
 
+  /** The latest sidebar action shares startup's navigation until a main Session exists. */
+  private deferUntilSelected(action: StartupAction): boolean {
+    if (this.mainReference || this.initial === 'done' || this.restorationNavigation?.aborted) return false
+    this.startupAction = action
+    this.restorationNavigation ??= AbortSignal.any([this.ctx.layout.beginNavigation(), this.lifetime.signal])
+    this.reconcileNavigation()
+    return true
+  }
+
+  selectSidebarPanel(id: MainPanelId): void {
+    if (!this.deferUntilSelected({ panel: id })) this.ctx.layout.selectPanel(id)
+  }
+
   startSession(workspaceId?: WorkspaceId, options?: StartSessionOptions): void {
+    if (workspaceId === undefined && this.deferUntilSelected({ session: options })) return
     const { agentPreset, ...draft } = options ?? {}
     const draftOptions = options === undefined ? undefined : draft
     const initializeDraft = draftOptions !== undefined && (draftOptions.prompt !== undefined
@@ -496,30 +519,43 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     return access.whenResourceAccess('workspace', workspaceId, action, callback)
   }
 
-  private watchNavigation(): () => void {
-    let initial: 'waiting' | 'connecting' | 'done' = 'waiting'
-    const reconcile = (): void => {
-      if (this.lifetime.signal.aborted) return
-      if (this.clearArchivedCurrent()) return
-      if (initial !== 'waiting' || this.restorationNavigation?.aborted === true) return
-      const workspace = this.workspaces.list.getSnapshot()
-      const sessions = this.sessions.list.getSnapshot()
-      if (workspace.phase !== 'ready' || sessions.phase !== 'ready') return
-      if (this.mainReference !== undefined) {
-        initial = 'done'
-        return
-      }
-      initial = 'connecting'
-      void this.restoreSelection(workspace, sessions).then(
-        () => { initial = 'done' },
-        (reason: unknown) => {
-          if (this.lifetime.signal.aborted) return
-          initial = 'waiting'
-          console.warn('initial Session restoration failed:', reason)
-        },
-      )
+  private reconcileNavigation(): void {
+    if (this.lifetime.signal.aborted) return
+    if (this.clearArchivedCurrent()) return
+    if (this.initial !== 'waiting' || this.restorationNavigation?.aborted === true) return
+    const workspace = this.workspaces.list.getSnapshot()
+    const sessions = this.sessions.list.getSnapshot()
+    if (workspace.phase !== 'ready' || sessions.phase !== 'ready') return
+    if (this.mainReference !== undefined) {
+      delete this.startupAction
+      this.initial = 'done'
+      return
     }
+    this.initial = 'connecting'
+    void this.restoreSelection(workspace, sessions).then(
+      (blankWorkspace) => {
+        this.initial = 'done'
+        const action = this.startupAction
+        delete this.startupAction
+        if (!action || this.lifetime.signal.aborted || this.restorationNavigation?.aborted) return
+        if ('panel' in action) this.ctx.layout.selectPanel(action.panel)
+        else if (blankWorkspace !== undefined && action.session === undefined) this.ctx.layout.selectPanel(null)
+        else this.startSession(blankWorkspace, action.session)
+      },
+      (reason: unknown) => {
+        if (this.lifetime.signal.aborted) return
+        this.initial = 'waiting'
+        if (this.startupAction && !this.restorationNavigation?.aborted) {
+          delete this.startupAction
+          this.notify({ kind: 'createFailed', message: creationFailureMessage(reason) })
+        }
+        console.warn('initial Session restoration failed:', reason)
+      },
+    )
+  }
 
+  private watchNavigation(): () => void {
+    const reconcile = (): void => { this.reconcileNavigation() }
     const disposeWorkspaces = this.workspaces.list.subscribe(reconcile)
     const disposeSessions = this.sessions.list.subscribe(reconcile)
     reconcile()
@@ -530,11 +566,12 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     }
   }
 
-  private async restoreSelection(workspaces: WorkspaceSnapshot, sessions: SessionListState): Promise<void> {
+  /** @returns The Workspace of the acquired blank, even if its membership update is still in flight. */
+  private async restoreSelection(workspaces: WorkspaceSnapshot, sessions: SessionListState): Promise<WorkspaceId | undefined> {
     const saved = this.selection.getSnapshot()
     if (saved.subagentAddress !== undefined) {
       this.replaceMain(saved.subagentAddress, this.lifetime.signal, 'preserve')
-      return
+      return undefined
     }
     const summary = saved.sessionId === undefined ? undefined : sessions.byId[saved.sessionId]
     const workspace = summary === undefined ? undefined
@@ -542,10 +579,9 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     const reserved = summary?.blank && this.ctx.bail('workspace/blank-reserved', summary.id)
     if (summary !== undefined && !reserved && (!summary.blank || workspace === undefined)) {
       this.replaceMain(summary.id, this.lifetime.signal, 'preserve')
-      return
+      return undefined
     }
-    const navigation = AbortSignal.any([this.ctx.layout.beginNavigation(), this.lifetime.signal])
-    this.restorationNavigation = navigation
+    const navigation = this.restorationNavigation ??= AbortSignal.any([this.ctx.layout.beginNavigation(), this.lifetime.signal])
     let sessionId: SessionId | undefined
     if (summary !== undefined && !reserved && workspace !== undefined && summary.cwd === workspace.path
       && !workspaces.archivedSessionIds.includes(summary.id)) {
@@ -554,12 +590,14 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     let target = workspace?.workspaceId ?? recentWorkspace(workspaces.items, sessions.byId)
     if (target === undefined && workspaces.items.length === 0 && sessions.ids.length === 0) {
       target = await this.prepareDefault(navigation)
-      if (navigation.aborted) return
+      if (navigation.aborted) return undefined
     }
     if (sessionId === undefined && target !== undefined) sessionId = await this.connectWorkspace(target)
     if (sessionId !== undefined && !navigation.aborted) {
       this.replaceMain(sessionId, navigation, 'preserve')
+      return target
     }
+    return undefined
   }
 
   private async prepareDefault(
@@ -662,19 +700,23 @@ function recentWorkspace(
 ): WorkspaceId | undefined {
   let selected: WorkspaceId | undefined
   let selectedTime = Number.NEGATIVE_INFINITY
+  let newest: WorkspaceId | undefined
+  let newestTime = Number.NEGATIVE_INFINITY
   for (const workspace of workspaces) {
-    let latest = Number.NEGATIVE_INFINITY
+    const createdAt = Date.parse(workspace.createdAt)
+    if (newest === undefined || createdAt > newestTime) {
+      newest = workspace.workspaceId
+      newestTime = createdAt
+    }
     for (const sessionId of workspace.sessionIds) {
       const session = sessions[sessionId]
-      if (session !== undefined) latest = Math.max(latest, session.updatedAt)
-    }
-    if (latest === Number.NEGATIVE_INFINITY) latest = Date.parse(workspace.createdAt)
-    if (selected === undefined || latest > selectedTime) {
-      selected = workspace.workspaceId
-      selectedTime = latest
+      if (session !== undefined && session.updatedAt > selectedTime) {
+        selected = workspace.workspaceId
+        selectedTime = session.updatedAt
+      }
     }
   }
-  return selected
+  return selected ?? newest
 }
 
 export { UiWorkspaceService }
