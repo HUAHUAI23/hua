@@ -73,7 +73,7 @@ Application listeners are outside this package matrix. Desktop Host subscribes t
 | `hua/generation/connection-health` | `emit` | [`hua/packages/connections/connections/src/index.ts:611`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections` |
 | `hua/media/availability-changed` | `emit` | [`hua/packages/media/media-store/src/index.ts:69`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
 | `hua/media/derived` | `emit` | [`hua/packages/media/media-store/src/index.ts:56`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
-| `hua/media/imported` | `emit` | [`hua/packages/media/media-store/src/index.ts:62`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
+| `hua/media/imported` | `emit` | [`hua/packages/media/media-store/src/index.ts:62`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | `media-store` |
 | `hua/media/purged` | `emit` | [`hua/packages/media/media-store/src/index.ts:44`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
 | `hua/media/restored` | `emit` | [`hua/packages/media/media-store/src/index.ts:50`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
 | `hua/media/trashed` | `emit` | [`hua/packages/media/media-store/src/index.ts:37`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
