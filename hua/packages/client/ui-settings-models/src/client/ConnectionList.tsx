@@ -81,11 +81,15 @@ interface RowProps extends ConnectionRowHandlers {
 function ConnectionRow({ connection, vendors, test, share, busy, t, onTest, onManage, onToggle, onDelete }: RowProps) {
   const testing = test?.status === 'testing'
   const vendor = vendors.find(item => item.id === connection.vendor)
-  const unsupported = vendor?.canTest === false || (connection.pluginVendor && !vendor)
-    || (test?.status === 'info' && test.messageKey === 'testUnsupported')
+  const plugin = connection.pluginVendor || vendor?.canTest !== undefined
+  const previouslyUnsupported = test?.status === 'info' && test.messageKey === 'testUnsupported'
+  const unsupported = plugin
+    ? !vendor?.canTest || !vendor.offers.some(offer => offer.kind === connection.kind
+      && (offer.format === connection.format || offer.relayFormat === connection.format))
+    : previouslyUnsupported
   const status: ConnectionRowStatus = unsupported
     ? { labelKey: 'testUnsupported', tone: 'muted' }
-    : connectionRowStatus(connection, test)
+    : connectionRowStatus(connection, previouslyUnsupported ? undefined : test)
   const notice = healthNoticeKey(connection)
   const provider = providerLine(connection, vendors, { official: t('channelOfficial'), relay: t('channelRelayShort') })
   const key = connection.maskedSecret === undefined ? undefined : keyTail(connection.maskedSecret)

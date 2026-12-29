@@ -210,6 +210,23 @@ function renderSection(page: 'assistant' | 'generation', actions: ModelsSettings
   )
 }
 
+function vendorUpdates() {
+  let view = { vendorRevision: 0, sources: {}, failed: false, cloud: { summary: '', blocked: undefined, revision: 0 } }
+  const listeners = new Set<() => void>()
+  return {
+    billing: {
+      get: () => view,
+      subscribe(notify: () => void) { listeners.add(notify); return () => { listeners.delete(notify) } },
+      openModels: vi.fn(), openAccount: vi.fn(), DraftNotice: () => null,
+    },
+    listeners,
+    refresh: async () => {
+      view = { ...view, vendorRevision: view.vendorRevision + 1 }
+      await act(async () => { for (const notify of listeners) notify() })
+    },
+  }
+}
+
 async function row(name: string): Promise<HTMLElement> {
   const heading = await screen.findByRole('heading', { name })
   return heading.closest('li')!
@@ -245,16 +262,53 @@ describe('ModelsSettingsSection', () => {
     expect(screen.getByRole('button', { name: new RegExp(en.sectionCatalogTitle, 'u') }).getAttribute('aria-expanded')).toBe('false')
   })
 
-  it('shows a single explanation without a test action for a vendor without a probe', async () => {
-    const connection = { ...sampleConnections[1]!, vendor: 'river', pluginVendor: true as const }
-    renderSection('generation', createActions({
-      listConnections: vi.fn(async () => [connection]),
-      listVendors: vi.fn(async () => [{ id: 'river', name: 'River', offers: [], canTest: false }]),
-    }))
+  it('keeps a built-in unsupported result when the vendor has no plugin capability flag', async () => {
+    const connection = sampleConnections[1]!
+    const tests = createConnectionTests()
+    await tests.run(connection.id, async () => ({ status: 'info', messageKey: 'testUnsupported' }))
+    renderSection('generation', createActions(), { tests })
     const card = within(await row(connection.upstream))
     expect(card.getByRole('status').textContent).toBe(en.testUnsupported)
     expect(card.queryByRole('button', { name: en.actionTest })).toBeNull()
-    expect(card.getByRole('button', { name: en.actionManage })).toBeTruthy()
+  })
+
+  it.each(['official', 'relay'] as const)('tracks River test support across plugin changes for a saved %s connection', async channel => {
+    const connection = { ...sampleConnections[1]!, channel, vendor: 'river', pluginVendor: true as const }
+    const offer = {
+      kind: connection.kind, families: 'River', models: [],
+      format: channel === 'official' ? connection.format : 'river-images',
+      relayFormat: channel === 'relay' ? connection.format : 'river-relay',
+    }
+    const river = { id: 'river', name: 'River', offers: [offer], canTest: true }
+    const { billing, refresh } = vendorUpdates()
+    const tests = createConnectionTests()
+    let directory = [river]
+    renderSection('generation', createActions({
+      listConnections: vi.fn(async () => [connection]),
+      listVendors: async () => directory,
+    }), { billing, tests })
+    const card = within(await row(connection.upstream))
+    const button = () => card.queryByRole('button', { name: en.actionTest })
+    expect(button()).toBeTruthy()
+    for (const next of [
+      [],
+      [{ ...river, offers: [{ ...offer, kind: 'video' as const }] }],
+      [{ ...river, offers: [{ ...offer, format: 'new', relayFormat: 'new-relay' }] }],
+      [{ ...river, canTest: false }],
+    ]) {
+      directory = next
+      await refresh()
+      expect(card.getAllByText(en.testUnsupported)).toHaveLength(1)
+      expect(button()).toBeNull()
+      expect(card.getByRole('button', { name: en.actionManage })).toBeTruthy()
+    }
+    await act(async () => {
+      await tests.run(connection.id, async () => ({ status: 'info', messageKey: 'testUnsupported' }))
+    })
+    directory = [river]
+    await refresh()
+    expect(card.getByRole('status').textContent).toBe(en.statusUntested)
+    expect(button()).toBeTruthy()
   })
 
   it('loads only chat sources and prices for the assistant, independently of the generation catalog', async () => {
@@ -315,19 +369,14 @@ describe('ModelsSettingsSection', () => {
   })
 
   it.each([['en', translateEn], ['zh', translateZh]] as const)('localizes unpriced models and refreshes the open %s catalog', async (_, t) => {
-    let view = { vendorRevision: 0, sources: {}, failed: false, cloud: { summary: '', blocked: undefined, revision: 0 } }
-    const listeners = new Set<() => void>()
+    const { billing, refresh, listeners } = vendorUpdates()
     const actions = createActions({
-      listModels: async () => view.vendorRevision === 1 ? sampleModels : sampleModels.map(model => ({
+      listModels: async () => billing.get().vendorRevision === 1 ? sampleModels : sampleModels.map(model => ({
         ...model, pricing: { ...model.pricing, currency: 'UNPRICED' },
       })),
     })
     const { unmount } = renderSection('generation', actions, {
-      t, billing: {
-        get: () => view,
-        subscribe(notify) { listeners.add(notify); return () => { listeners.delete(notify) } },
-        openModels: vi.fn(), openAccount: vi.fn(), DraftNotice: () => null,
-      },
+      t, billing,
     })
     await row('OpenAI Images')
     openFold(t('sectionCatalogTitle'))
@@ -336,8 +385,7 @@ describe('ModelsSettingsSection', () => {
       expect(item.textContent).toContain(t('priceSourceUnknown'))
       expect(item.textContent).not.toContain('UNPRICED')
     }
-    view = { ...view, vendorRevision: 1 }
-    await act(async () => { for (const notify of listeners) notify() })
+    await refresh()
     expect((await row('GPT Image 1')).textContent).toContain('USD')
     expect((await row('Seedance 1 Pro')).textContent).toContain('CNY')
     expect(actions.listVendors).toHaveBeenCalledTimes(2)
