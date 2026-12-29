@@ -180,7 +180,12 @@ function workbench(app: App, model: ReturnType<typeof scriptedModel>) {
     await expect(count).toHaveValue('2')
     await expect(app.page.getByTestId('writing-episode')).toHaveCount(0)
     await expect(button(/^(Episode structure|分集结构|Manage episodes|管理分集)$/)).toHaveCount(0)
-    if (episodes !== 2) await count.fill(String(episodes))
+    if (episodes !== 2) {
+      // 打开作品后会话输入框会自动取得焦点，等它完成再填集数。
+      await expect(app.page.getByTestId('playbooks-conversation-pane').getByRole('textbox')).toBeFocused()
+      await count.fill(String(episodes))
+      await expect(count).toHaveValue(String(episodes))
+    }
     await primary(/^(Confirm and continue|确认并进入分集)$/).click()
     await expect(app.page.getByTestId('writing-episode')).toHaveAttribute('data-value', '1')
   }
@@ -797,6 +802,72 @@ test('写作时稿件逐段显示，途中插话接着写，停下后内容仍�
       requests.push(blocks.map(block => block.text ?? '').join('\n'))
       const draft = drafts[requests.length - 1]
       return draft ? { ...(requests.length === 1 && { thinking }), chunks: draft.chunks } : { chunks: stagedText().chunks }
+    }),
+  })
+})
+
+test('助手在画布对话中发起的写作同样可看过程，逐集写作时可切换查看其他集', async () => {
+  test.setTimeout(180_000)
+  const request = '开始写第一集'
+  const model = scriptedModel(() => ({ scriptId: '', revision: 0 }))
+  const episodes = [stagedText(), stagedText()]
+  let target = { scriptId: '', revision: 0 }
+  let writes = 0
+  await withApp(async app => {
+    const { page } = app
+    const { createScript, chooseEpisode, primary, candidate } = workbench(app, model)
+    await createScript()
+    const db = new DatabaseSync(join(app.home, 'hua.db'), { readOnly: true })
+    try {
+      target = db.prepare('SELECT id AS scriptId, revision FROM scripts').get() as typeof target
+    } finally { db.close() }
+
+    // 助手从画布对话发起，点结果卡进入作品即可看到正文。
+    await app.reopenCanvas()
+    await app.chat(request)
+    await expect.poll(() => writes).toBe(1)
+    episodes[0].write('第一场 雾港 夜\n\n林岚提灯踏上栈桥。\n\n')
+    const conversation = page.locator('main[data-mode] aside')
+    await conversation.getByRole('button', { name: /^(Completed in|已完成)/ }).last().click()
+    await conversation.getByRole('button', { name: /^(Called tools|已调用工具)$/ }).last().click()
+    await conversation.getByRole('button', { name: /^(Open Writing|打开文字创作)$/ }).last().click()
+    const detail = page.getByTestId('playbook-script-detail')
+    const card = detail.getByTestId('writing-card')
+    const live = detail.getByTestId('live-manuscript')
+    await expect(live).toContainText('林岚提灯踏上栈桥')
+    await expect(card.getByRole('button', { name: /^(Ep 1|第 1 集) · 剧本$/ })).toBeVisible()
+    episodes[0].write('她从船夫手里接过密信。')
+    episodes[0].end()
+
+    // 确认后接着写第 2 集。查看第 1 集时仍能看到正在写哪一集，点进度卡回到正文。
+    await primary(/^(Confirm and write: |确认并继续：)/).click()
+    await expect.poll(() => writes).toBe(2)
+    episodes[1].write('第一场 栈桥 夜\n\n渡船失联。\n\n')
+    await expect(live).toContainText('渡船失联')
+    await chooseEpisode(1)
+    await expect(candidate()).toContainText('她从船夫手里接过密信')
+    const second = card.getByRole('button', { name: /^(Ep 2|第 2 集) · 剧本$/ })
+    await expect(second).toBeVisible()
+    await page.getByTestId('writing-episode').click()
+    await expect(page.getByRole('menuitem', { name: /^(Ep 2|第 2 集).*(Writing|正在写)$/ })).toBeVisible()
+    await captureThemes(page, 'writing-other-episode')
+    await page.keyboard.press('Escape')
+    await second.click()
+    await expect(page.getByTestId('writing-episode')).toHaveAttribute('data-value', '2')
+    await expect(live).toContainText('渡船失联')
+    episodes[1].end()
+    await expect(candidate()).toContainText('渡船失联')
+    await expect(primary(/^(Confirm and finish|确认，完成)/)).toBeEnabled()
+    expect(writes).toBe(2)
+  }, {
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
+      if (blocks.some(block => block.type === 'text' && block.text?.includes(instruction))) return { chunks: episodes[writes++].chunks }
+      const index = blocks.findLastIndex(block => block.text === request)
+      if (index < 0) return model.reply(blocks, options.defaultReply)
+      return { name: 'playbook_run', input: {
+        scriptId: target.scriptId, expectedRevision: target.revision,
+        position: { stageId: stage, stepId: step, episode: 1 }, requestId: 'canvas-episode-1',
+      } }
     }),
   })
 })

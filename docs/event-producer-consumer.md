@@ -77,9 +77,9 @@ Application listeners are outside this package matrix. Desktop Host subscribes t
 | `hua/media/purged` | `emit` | [`hua/packages/media/media-store/src/index.ts:44`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
 | `hua/media/restored` | `emit` | [`hua/packages/media/media-store/src/index.ts:50`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
 | `hua/media/trashed` | `emit` | [`hua/packages/media/media-store/src/index.ts:37`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
-| `hua/playbooks/changed` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:168`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
-| `hua/playbooks/checkpoint` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:178`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
-| `hua/playbooks/run` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:173`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
+| `hua/playbooks/changed` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:175`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
+| `hua/playbooks/checkpoint` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:185`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
+| `hua/playbooks/run` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:180`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
 | `hua/reference/changed` | `emit` | [`hua/packages/content/reference-video/src/contract.ts:231`](../hua/packages/content/reference-video/src/contract.ts) | `reference-video-local` (`emit`) | `reference-video-local` |
 | `hua/reference/progress` | `emit` | [`hua/packages/content/reference-video/src/contract.ts:236`](../hua/packages/content/reference-video/src/contract.ts) | `reference-video-local` (`emit`) | `reference-video-local` |
 | `hua/story-assets/changed` | `emit` | [`hua/packages/content/story-assets/src/contract.ts:296`](../hua/packages/content/story-assets/src/contract.ts) | `story-assets` (`emit`) | `story-assets` |
