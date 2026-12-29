@@ -1,4 +1,5 @@
 /** Client-safe subpath used by the generated Canvas Remote contract and the canvas UI. */
+export * from './collage.ts'
 export { canvasGroupPadding } from './group-layout.ts'
 export { CANVAS_CROP_ASPECTS, CANVAS_CROP_POSITIONS } from './index.ts'
 export type {

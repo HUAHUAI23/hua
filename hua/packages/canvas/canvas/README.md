@@ -56,3 +56,5 @@ CHN 应用计划依赖 `PlanCanvasService`。在 Host 接入插入能力之前�
 `cropImage(input, origin, signal)` 由界面和助手共用：通过 Host `mediaDerive.editImage` 基于节点当前生效图片生成新的派生媒体，在单一可撤销事务中追加为节点的新版本并设为当前版本，不改动原图。上传节点没有版本记录或指定 `asNewNode` 时，在源节点右侧新建图片上传节点。
 
 界面与助手用 `annotateImage` 在当前节点追加可撤销的标注版本。重复编辑从原图重新合成。
+
+`collageImages` 按节点顺序读取选用的图片。预览不写画布，确认时校验来源版本，结果作为单独上传节点落在来源右侧。

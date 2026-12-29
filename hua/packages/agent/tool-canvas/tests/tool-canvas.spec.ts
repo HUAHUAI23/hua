@@ -415,6 +415,28 @@ describe('canvas_update_node', () => {
     expect(result.error.message).toContain('requested node fields or frame')
   })
 
+  it('sends ordered image nodes to the shared collage transaction and reports the new node', async () => {
+    const { ctx, agent } = await createTestAgent()
+    const canvasId = newCanvasId()
+    const nodeId = newNodeId()
+    const additionalNodeIds = [newNodeId(), newNodeId()]
+    const result = { status: 'created', seq: 9, nodeId: newNodeId(), mediaId: newMediaObjectId(), width: 320, height: 180 } as const
+    const collageImages = vi.fn<NonNullable<CanvasService['collageImages']>>().mockResolvedValue(result)
+    const tool = createCanvasUpdateNodeTool({ canvasForSession: () => canvasId, apply: vi.fn(), collageImages })
+    const options = { layout: 'grid', gap: 0, background: '#112233', showNames: true }
+    const collage = { ...options, additionalNodeIds }
+    const response = await invoke(ctx, tool, { nodeId, collage }, agent)
+    expect(response.isError).toBe(false)
+    expect(collageImages.mock.calls[0]?.[0]).toEqual({ canvasId, nodeIds: [nodeId, ...additionalNodeIds], ...options })
+    expect(collageImages.mock.calls[0]?.[1]).toMatchObject({ author: 'agent', sessionId: agent.session.id })
+    expect(JSON.stringify(response)).toContain(result.nodeId)
+    expect((await invoke(ctx, tool, { nodeId, collage, crop: { aspect: '1:1' } }, agent)).isError).toBe(true)
+    expect((await invoke(ctx, tool, { nodeId, collage: { ...collage, gap: -1 } }, agent)).isError).toBe(true)
+    expect(collageImages).toHaveBeenCalledOnce()
+    collageImages.mockResolvedValue({ status: 'count', maxImages: 2 })
+    expect((await invoke(ctx, tool, { nodeId, collage }, agent)).isError).toBe(true)
+  })
+
   it('crops an image node by aspect ratio and subject position through the shared Host cropImage service', async () => {
     const { ctx, agent } = await createTestAgent()
     const canvasId = newCanvasId()

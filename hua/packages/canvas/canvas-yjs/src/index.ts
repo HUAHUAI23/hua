@@ -25,6 +25,8 @@ import type {
   ApplyResult,
   CanvasChange,
   CanvasAnnotateImageInput,
+  CanvasCollageInput,
+  CanvasCollageResult,
   CanvasCropImageInput,
   CanvasCropImageResult,
   CanvasOp,
@@ -50,6 +52,7 @@ import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
 import * as Y from 'yjs'
 import { captureNodes, pasteNodes } from './clipboard.ts'
 import { editCanvasNodeImage } from './crop.ts'
+import { collageCanvasImages } from './collage.ts'
 import { invalidOperation, membershipChanges, stageOperations } from './operations.ts'
 import { captureStep, previewHistory, previewPlanHistory, recordWrites, type HistoryStep } from './history.ts'
 import { validateCanvas } from './validate.ts'
@@ -123,6 +126,8 @@ export interface CanvasYjsProvider extends Required<Pick<CanvasService, 'splitTe
   compact(id: CanvasId): void
   /** Inserts or recompiles a reviewed plan without starting generation. */
   insertPlan(id: CanvasId, input: InsertPlanInput, origin: PlanOrigin): InsertPlanResult
+  /** Preview the ordered layout or commit a single adjacent image. */
+  collageImages(input: CanvasCollageInput, origin: CanvasOrigin, signal?: AbortSignal): Promise<CanvasCollageResult>
   /** Non-destructively crops an image generation or image upload node in one undoable transaction. */
   cropImage(input: CanvasCropImageInput, origin: CanvasOrigin, signal?: AbortSignal): Promise<CanvasCropImageResult>
 
@@ -723,6 +728,11 @@ export class CanvasServiceController extends Service implements CanvasService {
   annotateImage(input: CanvasAnnotateImageInput, origin: CanvasOrigin, signal?: AbortSignal): Promise<CanvasCropImageResult> {
     return this.provider.annotateImage(input, origin, signal)
   }
+
+  /** Measure the layout or add an adjacent collage under the caller’s undo origin. */
+  collageImages(input: CanvasCollageInput, origin: CanvasOrigin, signal?: AbortSignal): Promise<CanvasCollageResult> {
+    return this.provider.collageImages(input, origin, signal)
+  }
 }
 
 function historySequence(seq: number): number {
@@ -863,6 +873,11 @@ export class CanvasYjsService extends Service implements CanvasYjsProvider {
   /** Save image annotations in one undoable transaction. */
   annotateImage(input: CanvasAnnotateImageInput, origin: CanvasOrigin, signal?: AbortSignal): Promise<CanvasCropImageResult> {
     return this.provider.annotateImage(input, origin, signal)
+  }
+
+  /** Measure the layout or add an adjacent collage under the caller’s undo origin. */
+  collageImages(input: CanvasCollageInput, origin: CanvasOrigin, signal?: AbortSignal): Promise<CanvasCollageResult> {
+    return this.provider.collageImages(input, origin, signal)
   }
 
   /** Writes a compacted snapshot and removes update rows covered by it. */
@@ -1387,6 +1402,11 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
   /** Save image annotations in one undoable transaction. */
   annotateImage(input: CanvasAnnotateImageInput, origin: CanvasOrigin, signal?: AbortSignal): Promise<CanvasCropImageResult> {
     return editCanvasNodeImage(this, this.mediaDerive, 'annotate', input, origin, signal)
+  }
+
+  /** Measure the layout or add an adjacent collage under the caller’s undo origin. */
+  collageImages(input: CanvasCollageInput, origin: CanvasOrigin, signal?: AbortSignal): Promise<CanvasCollageResult> {
+    return collageCanvasImages(this, this.mediaDerive, input, origin, signal)
   }
 
   private commitWrites(id: CanvasId, origin: CanvasOrigin, writes: readonly CanvasWrite[], projection?: readonly PlanChange[]): number {

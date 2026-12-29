@@ -247,6 +247,7 @@ const UPDATED_FIELD_KEYS: Readonly<Record<string, CanvasCardsLocaleKey>> = {
   media: 'media',
   crop: 'crop',
   annotate: 'annotate',
+  collage: 'collage',
   documentId: 'documentId',
 }
 
@@ -323,7 +324,7 @@ function CanvasCard({ meta, title, t, actions, callId }: CardProps) {
           })
         }}
       >
-        <img className={css.assetThumb} src={`/hua/media/${encodeURIComponent(editedMediaId)}?v=thumb&rev=1`} alt={title || t('media')} />
+        <img className={css.assetThumb} src={`/hua/media/${encodeURIComponent(editedMediaId)}?v=thumb&rev=1`} alt={title || t(!added && meta.fields.includes('collage') ? 'collage' : !added && meta.fields.includes('annotate') ? 'annotate' : 'crop')} />
       </button>
     )}
     {failure}

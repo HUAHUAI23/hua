@@ -61,7 +61,8 @@ function effectiveOutputMediaId(mediaView: NodeMediaView): MediaObjectId | undef
   return versions.at(-1)?.mediaIds[0]
 }
 
-function resolveNodeImageMediaId(node: CanvasNode, requestedSource?: MediaObjectId): MediaObjectId {
+/** Resolve the active image or validate a requested historical version for this node. */
+export function resolveNodeImageMediaId(node: CanvasNode, requestedSource?: MediaObjectId): MediaObjectId {
   if (node.data.nodeType === 'image_generation') {
     if (requestedSource !== undefined) {
       const owned = node.data.mediaView.versions.some(version => version.mediaIds.includes(requestedSource))

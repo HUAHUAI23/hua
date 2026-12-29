@@ -433,3 +433,47 @@ it('首次上传标注就在原节点追加版本，切换后保留标注', asyn
   })
   copySelection()
 })
+
+describe('CanvasService.collageImages', () => {
+  it('previews without writing and keeps the ordered originals through undo, redo and restart', async () => {
+    const { ctx, canvasMeta: { id }, env, nodeId, imported, personOrigin, projectId } = await createGenerationFixture()
+    const { created } = ctx.canvas.apply(id, [{
+      op: 'add_node', tempId: 'photo', frame: { position: { x: 900, y: 0 } },
+      node: { nodeType: 'local_upload', title: '镜头 1', media: {
+        mediaObjectId: imported.id, kind: 'image', mimeType: imported.mime,
+      } },
+    }], personOrigin)
+    const photo = created.photo
+    assert.isDefined(photo)
+    const input = { canvasId: id, nodeIds: [photo, nodeId], layout: 'grid', gap: 8, showNames: false, background: 'transparent' } as const
+    const before = ctx.canvas.read(id)
+    expect(await ctx.canvas.collageImages?.({ ...input, preview: true }, personOrigin)).toMatchObject({
+      status: 'preview', plan: { width: 328, height: 90 },
+    })
+    await expect(ctx.canvas.collageImages?.({ ...input, nodeIds: [photo, photo] }, personOrigin)).rejects.toThrow()
+    expect(ctx.canvas.read(id)).toEqual(before)
+    const result = await ctx.canvas.collageImages?.(input, personOrigin)
+    assert(result?.status === 'created')
+    expect(ctx.mediaStore.projectAccess(projectId, result.mediaId)).toBe(true)
+    expect(ctx.mediaDerive.imageLineage(result.mediaId, result.nodeId)).toMatchObject({
+      kind: 'collage', params: { sourceNodeIds: input.nodeIds }, sourceMediaIds: [imported.id, imported.id],
+    })
+    ctx.canvas.undo(id, personOrigin)
+    expect(ctx.canvas.read(id).nodes).toEqual(before.nodes)
+    ctx.canvas.redo(id, personOrigin)
+    ctx.canvasYjs.compact(id)
+    const reopened = new canvasYjs.CanvasYjsProviderService(env.database, canvasConfig)
+    try {
+      expect(reopened.read(id).nodes.find(node => node.id === result.nodeId)).toMatchObject({
+        frame: { position: { x: 1350 } }, data: { media: { mediaObjectId: result.mediaId, width: 328, height: 90 } },
+      })
+    } finally {
+      reopened.dispose()
+    }
+    const request = { ...input, sourceMediaIds: [imported.id, imported.id] }
+    const rendering = ctx.canvas.collageImages?.(request, personOrigin)
+    ctx.canvas.apply(id, [{ op: 'remove_node', nodeId: photo }], personOrigin)
+    await expect(rendering).rejects.toThrow()
+    expect(ctx.canvas.read(id).nodes).toHaveLength(2)
+  })
+})
