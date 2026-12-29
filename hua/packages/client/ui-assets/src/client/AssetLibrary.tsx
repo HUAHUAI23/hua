@@ -1,5 +1,5 @@
 /** Global library. Story cards open the original canvas or copy an asset to another workspace. */
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { QueryClientProvider, useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query'
 import { isUuidV7, uuidv7Timestamp, type CanvasId, type ProjectId } from '@hua/ids'
 import type { LibraryMedia, MediaFilter, MediaPage } from '@hua/media-store/library-types'
@@ -55,11 +55,26 @@ function duration(ms: number) {
   return String(Math.floor(seconds / 60)) + ':' + String(seconds % 60).padStart(2, '0')
 }
 
-function Preview({ src, fallback }: { src?: string; fallback: string }) {
+function Preview({ src, fallback, pending = fallback }: { src?: string; fallback: string; pending?: string }) {
+  const image = useRef<HTMLImageElement>(null)
+  const [visible, setVisible] = useState(typeof IntersectionObserver === 'undefined')
+  const [loaded, setLoaded] = useState('')
   const [failed, setFailed] = useState('')
-  return src && src !== failed
-    ? <img loading="lazy" src={src} alt="" onError={() => { setFailed(src) }} />
-    : <span className={css.placeholder}>{fallback}</span>
+  const ready = loaded === src
+  const unavailable = !src || src === failed
+  useEffect(() => {
+    if (!image.current || ready || typeof IntersectionObserver === 'undefined') return
+    // Native lazy loading also requests images several rows below the viewport.
+    const observer = new IntersectionObserver(entries => { setVisible(entries.at(-1)?.isIntersecting === true) })
+    observer.observe(image.current)
+    return () => { observer.disconnect() }
+  }, [ready, unavailable, src])
+  if (unavailable) return <span className={css.placeholder}>{fallback}</span>
+  return <>
+    {!ready && <span className={css.placeholder} aria-hidden="true">{pending}</span>}
+    <img ref={image} key={src} src={visible || ready ? src : undefined} decoding="async" alt=""
+      onLoad={() => { setLoaded(src) }} onError={() => { setFailed(src) }} />
+  </>
 }
 
 function StoryCard({ asset, canvasId, workspace, actions, openStory, onCopy, notice, t }: Pick<LibraryProps, 'actions' | 'openStory' | 't'> & {
@@ -93,13 +108,12 @@ function MediaCard({ item, selected, select, open, t }: {
 }) {
   const url = ASSET_MEDIA_ROUTE_PREFIX + '/' + item.id
   const title = mediaTitle(item, t)
-  const picture = item.kind === 'image'
   return <li className={css.card} data-selected={selected} data-testid={'hua-library-' + item.kind}>
     {item.kind === 'audio'
       ? <div className={css.frame}><audio aria-label={title} controls preload="none" src={url} /></div>
       : <button type="button" className={css.frame} aria-label={title} onClick={() => { open(item) }}>
-        <Preview src={picture ? assetMediaThumbUrl(item.id) : url + '?v=poster'} fallback={t('libraryUnavailable')} />
-        {!picture && item.durationMs !== null && <span className={css.duration}>{duration(item.durationMs)}</span>}
+        <Preview src={assetMediaThumbUrl(item.id)} pending={t(item.kind)} fallback={t('libraryUnavailable')} />
+        {item.kind !== 'image' && item.durationMs !== null && <span className={css.duration}>{duration(item.durationMs)}</span>}
       </button>}
     <input type="checkbox" checked={selected} aria-label={t('selectMedia', { name: title })} onChange={() => { select(item) }} />
     <button type="button" className={css.name} title={title} aria-label={item.kind === 'audio' ? title : t('mediaDetails') + ' · ' + title}
@@ -204,7 +218,7 @@ function LibraryContent({ actions, library, listMedia, openStory, queryClient, t
   }
   const media = useInfiniteQuery({
     queryKey: [...storyAssetsKeys.all, 'media', filter],
-    enabled: tab !== 'drawerTitle' && directory.isSuccess,
+    enabled: tab !== 'drawerTitle' && ((!project && !canvas) || directory.isSuccess),
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) => listMedia({ ...filter, limit: pageSize, ...(pageParam && { cursor: pageParam }) }),
     getNextPageParam: page => page.next,
@@ -313,7 +327,7 @@ function LibraryContent({ actions, library, listMedia, openStory, queryClient, t
       {!!upload.data?.length && <p role="alert">{t('libraryFailed', { name: upload.data.join(', ') })}</p>}
       {error && <div role="alert">{t('libraryError')} <button type="button" className={shared.secondaryButton}
         onClick={() => { void queryClient.invalidateQueries({ queryKey: storyAssetsKeys.all }) }}>{t('retry')}</button></div>}
-      {loading && <div role="status" className={css.grid}>{tabs.map(key => <span className={css.frame} key={key} />)}</div>}
+      {loading && !entries.length && <div role="status" className={css.grid}>{tabs.map(key => <span className={css.frame} key={key} />)}</div>}
       {!loading && !error && !entries.length && <div className={css.empty} data-testid="hua-assets-empty">
         <h2>{t(filtered ? 'emptyFilteredTitle' : 'libraryEmpty')}</h2>
         <p>{t(filtered ? 'emptyFilteredDescription' : 'libraryHint')}</p>

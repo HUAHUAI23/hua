@@ -88,6 +88,51 @@ async function createRealHostStoryAssets() {
   return hostCtx
 }
 
+it('keeps cards usable before visibility and while thumbnails are loading or unavailable', async () => {
+  const queryClient = createStoryAssetsQueryClient()
+  const { actions } = createFakeActions([])
+  const t = createTranslator()
+  const observers = new Map<Element, (visible: boolean) => void>()
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private readonly notify: (entries: { isIntersecting: boolean }[]) => void) {}
+    observe(element: Element) { observers.set(element, isIntersecting => { this.notify([{ isIntersecting }]) }) }
+    disconnect() {}
+  })
+  onTestFinished(() => {
+    vi.unstubAllGlobals()
+    queryClient.clear()
+  })
+  const items = (['image', 'video', 'movie'] as const).map(kind => ({
+    kind, id: newMediaObjectId(), title: 'Harbor.' + kind, mime: kind === 'image' ? 'image/png' : 'video/mp4',
+    source: 'upload' as const, revision: 0, createdAt: 1, width: 1, height: 1, durationMs: null, projectIds: [], canvasIds: [],
+  }))
+  const view = render(<AssetLibrary actions={actions} queryClient={queryClient} t={t} openStory={vi.fn()}
+    listMedia={async () => ({ items })}
+    library={{ currentCanvas: () => undefined, reference: vi.fn(), uses: async () => [],
+      add: vi.fn(), remove: vi.fn(), save: vi.fn(), view: vi.fn() }}
+  />)
+  for (const item of items) {
+    const card = within(await view.findByTestId('hua-library-' + item.kind))
+    const button = card.getByRole('button', { name: item.title })
+    const image = button.querySelector('img')!
+    expect(image.hasAttribute('src')).toBe(false)
+    expect(button.textContent).toBe(t(item.kind))
+    const checkbox = card.getByRole('checkbox')
+    fireEvent.click(checkbox)
+    expect(checkbox).toHaveProperty('checked', true)
+    act(() => { observers.get(image)!(true) })
+    expect(image.getAttribute('src')).toBe('/hua/media/' + item.id + '?v=thumb&rev=1')
+    if (item.kind === 'video') {
+      fireEvent.error(image)
+      expect(button.textContent).toBe(t('libraryUnavailable'))
+    } else {
+      fireEvent.load(image)
+      expect(button.textContent).toBe('')
+    }
+    expect(button).toHaveProperty('disabled', false)
+  }
+})
+
 describe('global library canvas labels', () => {
   it.each(['en', 'zh'] as const)('distinguishes names in destinations and deletion without exposing IDs (%s)', async language => {
     const queryClient = createStoryAssetsQueryClient()
