@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ChainCompletion } from '@hua/chains'
+import type { BasisRef } from '@hua/documents'
 import { newCanvasId, uuidv7 } from '@hua/ids'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { Position, RequestId, ScriptId } from '@hua/playbooks'
+import type { Position, RequestId, RunId, ScriptId } from '@hua/playbooks'
 import { HandoffDialog } from '../src/client/HandoffDialog.tsx'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createPlaybooksQueryClient, PlaybooksWorkspace, zh, type PlaybooksActions } from '../src/client/index.ts'
 import { createConversationDock } from '../src/client/conversationDock.tsx'
 import { createPlaceStore, type PlaceStore } from '../src/client/place.ts'
@@ -33,6 +34,9 @@ const primary = () => screen.getByTestId<HTMLButtonElement>('writing-primary')
 const editor = () => screen.getByTestId<HTMLTextAreaElement>('editor')
 const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>('button', { name })
 const steps = () => within(screen.getByRole('navigation', { name: zh.stepNav })).getAllByRole<HTMLButtonElement>('button')
+/** 进度卡列出的本阶段稿件。 */
+const cardSteps = () => within(within(screen.getByTestId('writing-card')).getByRole('list', { name: zh.cardSteps }))
+  .getAllByRole('button').map(item => item.querySelector('span:last-child')!.previousSibling!.textContent)
 const stages = () => within(screen.getByRole('navigation', { name: zh.stageNav })).getAllByRole<HTMLButtonElement>('button')
 
 /** 每次运行依次返回「稿件 1」「稿件 2」…。 */
@@ -212,7 +216,7 @@ describe('写作', () => {
     fireEvent.click(primary())
     await waitFor(() => { expect(steps()[0]!.dataset.status).toBe('writing') })
     expect(run.mock.calls[0]![0]).toMatchObject({ ...at.outline, authorRequest: '多写悬念' })
-    expect(primary().disabled).toBe(true)
+    expect(screen.queryByTestId('writing-primary')).toBeNull()
 
     await settle(work.id)
     await waitFor(() => { expect(editor()).toMatchObject({ value: '稿件 1', readOnly: false }) })
@@ -264,7 +268,7 @@ describe('写作', () => {
     expect(previous.aborted).toBe(true)
     expect(follow.mock.calls.at(-1)![1]).not.toHaveProperty('candidateRunId')
     expect(composer().value).toBe('缩短开头')
-    expect(screen.queryByTestId('writing-card')).toBeNull()
+    expect(cardSteps()).toEqual(['故事梗概'])
   })
 
   it('手改候选随修改意见提交，能在版本中取回原稿，重写不传旧稿', async () => {
@@ -403,7 +407,7 @@ describe('写作', () => {
 
     fireEvent.click(button(zh.discardCandidate))
     await waitFor(() => { expect(editor()).toMatchObject({ value: '稿件 1', readOnly: false }) })
-    expect(screen.queryByTestId('writing-card')).toBeNull()
+    expect(within(screen.getByTestId('writing-card')).queryByRole('button', { name: zh.discardCandidate })).toBeNull()
     expect(playbooks.read(work.id, at.outline)).toMatchObject({ activeRun: null, checkpoints: saved })
     expect(run).toHaveBeenCalledTimes(1)
     fireEvent.click(primary())
@@ -517,6 +521,224 @@ describe('写作', () => {
     await settle(work.id)
     await waitFor(() => { expect(steps()[1]!.getAttribute('aria-current')).toBe('step') })
     await waitFor(() => { expect(editor().value).toBe('稿件 2') })
+  })
+})
+
+describe('写作过程', () => {
+  /** 停在写作中，由测试逐帧给出正文。 */
+  async function writing({ place, adoptFirst = false }: { place?: PlaceStore, adoptFirst?: boolean } = {}) {
+    const bench = setup()
+    const { execute, open, adopt, work } = bench
+    if (adoptFirst) await adopt(at.outline)
+    const pending = Promise.withResolvers<ChainCompletion>()
+    let basisRefs: BasisRef[] = []
+    execute.mockImplementationOnce(request => {
+      if (request.chain !== 'screenplay') throw new Error('unused')
+      const { source, continuity = [] } = request.intent
+      basisRefs = [...(source ? [source] : []), ...continuity]
+      return pending.promise
+    })
+    const store = place ?? createPlaceStore()
+    await open(store)
+    fireEvent.click(primary())
+    await screen.findByTestId('live-manuscript')
+    const deliver = async (content: string) => {
+      pending.resolve({
+        status: 'succeeded', usage: { currency: 'CNY', amount: 1, metrics: { calls: 1 } }, diagnostics: [],
+        candidate: { chain: 'screenplay', content, basisRefs },
+      })
+      await bench.settle(work.id)
+    }
+    return { ...bench, deliver, place: store, write: (live: Parameters<typeof bench.announceWriting>[1]) => bench.announceWriting(work.id, live) }
+  }
+  const closedPlace = () => {
+    const place = createPlaceStore()
+    place.write({ panel: { width: 46, closed: true } })
+    return place
+  }
+  const live = () => screen.getByTestId('live-manuscript')
+  const card = () => within(screen.getByTestId('writing-card'))
+
+  it('开始写作即展开稿件，正文逐段出现并显示字数，写好后换成候选稿', async () => {
+    const { write, deliver } = await writing({ place: createPlaceStore() })
+    expect(live().textContent).toBe(zh.liveEmpty)
+    expect(card().getByRole('status').textContent).toBe(zh.phaseReading)
+    await write({ text: '雾港的清晨。', elapsedMs: 65_000 })
+    await waitFor(() => { expect(live().textContent).toBe('雾港的清晨。') })
+    expect(screen.getByTestId('live-characters').textContent).toBe('6 字符')
+    expect(card().getByText('已用 1 分 05 秒')).toBeTruthy()
+    await write({ text: '雾港的清晨。\n\n林岚下船。' })
+    await waitFor(() => { expect(live().querySelectorAll('p')).toHaveLength(2) })
+
+    // 「正在写」只在进度卡说明，停止也只有一处。
+    expect(screen.getAllByRole('button', { name: zh.writingCancel })).toHaveLength(1)
+    expect(screen.getAllByText(zh.phaseWriting)).toHaveLength(1)
+    expect(screen.queryByTestId('writing-primary')).toBeNull()
+    expect(steps()[0]!.querySelector('[class*="srOnly"]')!.textContent).toBe(zh.stepWriting)
+
+    await deliver('雾港的清晨。\n\n林岚下船。')
+    await waitFor(() => { expect(editor().value).toBe('雾港的清晨。\n\n林岚下船。') })
+    expect(screen.queryByTestId('live-manuscript')).toBeNull()
+  })
+
+  it('向上翻时停在原处，点回到最新后继续跟随', async () => {
+    const { write } = await writing()
+    await write({ text: '第一段' })
+    const body = live()
+    let height = 1000
+    Object.defineProperties(body, { scrollHeight: { get: () => height }, clientHeight: { get: () => 400 } })
+    height = 1200
+    await write({ text: '第一段。第二段' })
+    await waitFor(() => { expect(body.scrollTop).toBe(1200) })
+    body.scrollTop = 800
+    fireEvent.scroll(body)
+    expect(screen.queryByRole('button', { name: zh.liveLatest })).toBeNull()
+
+    body.scrollTop = 300
+    fireEvent.scroll(body)
+    height = 1600
+    await write({ text: '第一段。第二段。第三段' })
+    await waitFor(() => { expect(body.textContent).toContain('第三段') })
+    expect(body.scrollTop).toBe(300)
+    fireEvent.click(button(zh.liveLatest))
+    expect(body.scrollTop).toBe(1600)
+    expect(screen.queryByRole('button', { name: zh.liveLatest })).toBeNull()
+  })
+
+  it('没有正文时说明阶段、已读取的材料和思考，久无输出时提示仍可等待', async () => {
+    const { write } = await writing()
+    await write({ phase: 'thinking', thinking: '先交代雾港的处境', idleMs: 3000, elapsedMs: 5000 })
+    await waitFor(() => { expect(card().getByRole('status').textContent).toBe(zh.phaseThinking) })
+    expect(card().queryByText('先交代雾港的处境')).toBeNull()
+    fireEvent.click(card().getByRole('button', { name: zh.writingProcess }))
+    expect(card().getByText('先交代雾港的处境')).toBeTruthy()
+    expect(card().getByTestId('writing-process').textContent).toContain('已读取：' + zh.basisSource)
+    expect(card().queryByText(zh.writingQuiet)).toBeNull()
+    await write({ phase: 'thinking', thinking: '先交代雾港的处境', idleMs: 21_000, elapsedMs: 26_000 })
+    await waitFor(() => { expect(card().getByText(zh.writingQuiet)).toBeTruthy() })
+    await write({ phase: 'repairing', thinking: '先交代雾港的处境', text: '草稿' })
+    await waitFor(() => { expect(card().getByText(zh.processRepairing)).toBeTruthy() })
+  })
+
+  it('断线后自动重新订阅，恢复全部正文', async () => {
+    const { write, setConnected, watchWriting: watch } = await writing()
+    await write({ text: '断线前' })
+    await waitFor(() => { expect(live().textContent).toBe('断线前') })
+    const count = watch.mock.calls.length
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await setConnected(false)
+    expect(live().textContent).toBe('断线前')
+    await write({ text: '断线前。断线时写的' })
+    await setConnected(true)
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    vi.useRealTimers()
+    await waitFor(() => { expect(live().textContent).toBe('断线前。断线时写的') })
+    expect(watch.mock.calls.length).toBeGreaterThan(count)
+  })
+
+  it('写作途中收起后保持收起，重新打开作品仍可接着看', async () => {
+    const { write, place, mount } = await writing({ place: closedPlace() })
+    await write({ text: '第一段' })
+    fireEvent.click(button(zh.manuscriptClose))
+    expect(screen.queryByTestId('live-manuscript')).toBeNull()
+    await waitFor(() => { expect(card().getByText('3 字符')).toBeTruthy() })
+
+    cleanup()
+    mount(place)
+    await screen.findByTestId('playbook-script-detail')
+    await write({ text: '第一段。第二段' })
+    await waitFor(() => { expect(card().getByText('7 字符')).toBeTruthy() })
+    expect(screen.queryByTestId('live-manuscript')).toBeNull()
+    fireEvent.click(card().getByRole('button', { name: '故事梗概' }))
+    expect((await screen.findByTestId('live-manuscript')).textContent).toBe('第一段。第二段')
+  })
+
+  it('放大稿件时进度卡移到稿件上方，仍只有一个停止按钮', async () => {
+    await writing()
+    const pane = screen.getByTestId('playbooks-conversation-pane')
+    expect(pane.contains(screen.getByTestId('writing-card'))).toBe(true)
+    fireEvent.click(button(zh.manuscriptExpand))
+    expect(screen.getByTestId('manuscript-panel').contains(screen.getByTestId('writing-card'))).toBe(true)
+    expect(screen.getAllByRole('button', { name: zh.writingCancel })).toHaveLength(1)
+  })
+
+  it('写作途中查看其他步骤时进度仍在，点进度卡回到正在写的稿件', async () => {
+    const { write } = await writing({ adoptFirst: true })
+    await write({ text: '人物小传' })
+    expect(cardSteps()).toEqual(['故事梗概', '人物设定'])
+    fireEvent.click(within(card().getByRole('list')).getByRole('button', { name: /故事梗概/ }))
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    expect(card().getByRole('button', { name: zh.writingCancel })).toBeTruthy()
+    expect(primary().textContent).toBe('查看：人物设定')
+    fireEvent.click(card().getByRole('button', { name: '人物设定' }))
+    await waitFor(() => { expect(live().textContent).toBe('人物小传') })
+  })
+
+  it('去看别处的稿件后不随助手的下一次写作切走', async () => {
+    const { write, deliver, playbooks, work, settle } = await writing({ adoptFirst: true })
+    await write({ text: '人物小传' })
+    fireEvent.click(steps()[0]!)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    await deliver('人物小传')
+    const view = playbooks.read(work.id)
+    playbooks.decide({ scriptId: work.id, expectedRevision: view.revision }, view.activeRun!.id, 'reject')
+    const step = { ...at.cast, scriptId: work.id, expectedRevision: playbooks.read(work.id).revision }
+    playbooks.run(step, playbooks.estimate(step).id, brandString<RequestId>(uuidv7()))
+    await settle(work.id)
+    await screen.findByRole('button', { name: '查看：人物设定' })
+    expect(steps()[0]!.getAttribute('aria-current')).toBe('step')
+    expect(editor().value).toBe('稿件 1')
+  })
+
+  it('停下后仍可查看和复制已写出的内容，并按新要求接着写', async () => {
+    const { open, actions, playbooks, follow, composer } = setup()
+    const runId = brandString<RunId>(uuidv7())
+    actions.readScript = async (id, focus) => {
+      const view = playbooks.read(id, focus)
+      return view.activeRun ? view : { ...view, unfinished: { runId, state: 'cancelled', text: '林岚下船。', continuable: true } }
+    }
+    const estimate = vi.spyOn(actions, 'estimate').mockImplementation(async ({ continueFrom: _kept, ...step }) => playbooks.estimate(step))
+    const copy = vi.fn(async (_text: string) => {})
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: copy } })
+    onTestFinished(() => { Reflect.deleteProperty(navigator, 'clipboard') })
+    await open()
+    expect((await screen.findByTestId('unfinished-manuscript')).textContent).toBe('林岚下船。')
+    const panel = within(screen.getByTestId('manuscript-panel'))
+    expect(panel.getByText(zh.unfinishedDraft)).toBeTruthy()
+    expect(panel.getByRole('note').textContent).toBe(zh.unfinishedHint)
+    fireEvent.click(panel.getByRole('button', { name: zh.copyText }))
+    await waitFor(() => { expect(copy).toHaveBeenCalledWith('林岚下船。') })
+    expect(card().getByText('「故事梗概」没有写完')).toBeTruthy()
+    expect(follow.mock.calls.at(-1)![1]).toMatchObject({ unfinishedRunId: runId })
+
+    fireEvent.change(composer(), { target: { value: '节奏快一点' } })
+    fireEvent.click(card().getByRole('button', { name: zh.continueWritten }))
+    await waitFor(() => { expect(steps()[0]!.dataset.status).toBe('writing') })
+    expect(estimate.mock.calls.at(-1)![0]).toMatchObject({ ...at.outline, continueFrom: runId, authorRequest: '节奏快一点' })
+    expect(composer().value).toBe('')
+  })
+
+  it('改写停在半途时先显示正式稿，可切换查看未完成的内容', async () => {
+    const { open, actions, playbooks, adopt } = setup()
+    await adopt(at.outline)
+    actions.readScript = async (id, focus) => ({
+      ...playbooks.read(id, focus),
+      unfinished: { runId: brandString<RunId>('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b201'), state: 'failed', text: '改到一半', continuable: false },
+    })
+    await open()
+    fireEvent.click(steps()[0]!)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    expect(card().queryByRole('button', { name: zh.continueWritten })).toBeNull()
+    fireEvent.click(button(zh.unfinishedView))
+    expect(screen.getByTestId('unfinished-manuscript').textContent).toBe('改到一半')
+    fireEvent.click(button(zh.unfinishedLeave))
+    expect(editor().value).toBe('稿件 1')
+  })
+
+  it('会话上下文带有正在写的位置，供途中插话', async () => {
+    const { follow, playbooks, work } = await writing()
+    const { id: runId } = playbooks.read(work.id).activeRun!
+    await waitFor(() => { expect(follow.mock.calls.at(-1)![1]).toMatchObject({ writing: { runId, position: at.outline } }) })
   })
 })
 

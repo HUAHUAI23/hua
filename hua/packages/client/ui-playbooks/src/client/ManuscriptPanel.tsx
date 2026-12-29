@@ -1,5 +1,5 @@
 /** 稿件面板：正文编辑、候选稿、版本差异和依据。移植 mina DocumentPanel 的标题栏、放大与收起。 */
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   IconClockOutlineRegular, IconCloseOutlineRegular, IconFullscreenOutlineRegular,
@@ -9,10 +9,12 @@ import { Button, isSaveShortcut } from '@hua/ui-kit/client'
 import type { Position, RunId, ScriptView } from '@hua/playbooks/types'
 import { RevisionHistory } from './RevisionHistory.tsx'
 import type { ConversationTarget } from './conversationDock.tsx'
+import { LiveManuscript, UnfinishedManuscript } from './LiveManuscript.tsx'
+import { isWriting, type LiveWritingSource, useLiveWriting } from './liveWriting.ts'
 import { BasisPath } from './BasisPath.tsx'
 import { formatMessage, type TranslateFn, writingTokens } from './locales.ts'
 import type { PlaceStore } from './place.ts'
-import type { StepItem } from './progress.ts'
+import { samePosition, type StepItem } from './progress.ts'
 import type { PlaybooksActions } from './queries.ts'
 import { useHandler } from './useHandler.ts'
 import type { ManuscriptState } from './useManuscript.ts'
@@ -82,11 +84,14 @@ function CandidateHistory({ view, writing, onTab, t }: Pick<Parameters<typeof Ma
 
 /**
  * @param props - 焦点步骤的稿件、候选稿、当前视图与面板布局操作。
- * @returns 稿件面板。手改候选随本轮修改意见提交。
+ * @returns 稿件面板。正在写时显示逐段出现的正文，停在半途时显示未完成的内容。手改候选随本轮修改意见提交。
  */
 export function ManuscriptPanel({
-  place, view, step, target, actions, manuscript, writing, tab, expanded, locked, documentCopy, navigate, onTab, onOpenDocument, onToggleExpanded, onClose, t,
+  place, view, step, target, actions, manuscript, writing, source, card, tab, expanded, locked, documentCopy, navigate, onTab, onOpenDocument, onToggleExpanded, onClose, t,
 }: {
+  readonly source: LiveWritingSource
+  /** 会话被遮住时，进度卡显示在稿件上方。 */
+  readonly card: ReactNode
   readonly place: PlaceStore
   readonly target: ConversationTarget | undefined
   readonly view: ScriptView
@@ -135,6 +140,17 @@ export function ManuscriptPanel({
   const save = useHandler(() => { void manuscript.save() })
   const toggleComparing = useCallback(() => { setComparing(value => !value) }, [])
   const title = step?.title ?? ''
+  const { unfinished } = view
+  const run = view.activeRun && samePosition(view.activeRun.position, view.focus) ? view.activeRun : undefined
+  const live = useLiveWriting(source, run?.id ?? unfinished?.runId)
+  // 写完到取得候选稿之间保留刚写出的正文。
+  const liveRun = run && (isWriting(run) || (candidate === undefined && run.state === 'awaiting_checkpoint' && live)) ? run.id : undefined
+  const [choice, choose] = useState<{ readonly runId: RunId, readonly open: boolean }>()
+  const settled = candidate !== undefined || saved !== undefined
+  const showUnfinished = unfinished !== undefined && !liveRun
+    && (choice?.runId === unfinished.runId ? choice.open : !settled || live !== undefined)
+  const openUnfinished = useHandler(() => { if (unfinished) choose({ runId: unfinished.runId, open: true }) })
+  const leaveUnfinished = useHandler(() => { if (unfinished) choose({ runId: unfinished.runId, open: false }) })
   const version = data?.current.version
   const selected = tab === 'text' && candidate === undefined && selection?.source === text && selection.version === version ? selection : undefined
   const ask = (rewrite: boolean) => {
@@ -150,7 +166,9 @@ export function ManuscriptPanel({
   const discuss = useHandler(() => { ask(false) })
   const rewrite = useHandler(() => { ask(true) })
   const cancel = useHandler(() => { select(undefined) })
-  const chip = candidate !== undefined ? t('writingCandidate')
+  const chip = liveRun ? undefined
+    : showUnfinished ? t('unfinishedDraft')
+    : candidate !== undefined ? t('writingCandidate')
     : dirty ? t('draftUnsaved')
     : version === undefined || !saved ? undefined
     : version === saved.version ? formatMessage(t('adoptedDraft'), { version }) : formatMessage(t('pendingDraft'), { version })
@@ -205,7 +223,17 @@ export function ManuscriptPanel({
         </button>
       </header>
 
-      <div className={styles.manuscriptBody} style={{ fontSize }} role="tabpanel" onSelect={event => {
+      {card}
+      {tab === 'text' && unfinished && !liveRun && !showUnfinished ? (
+        <div className={styles.unfinishedStrip}>
+          <span>{t('unfinishedExists')}</span>
+          <Button onClick={openUnfinished} variant="ghost">{t('unfinishedView')}</Button>
+        </div>
+      ) : null}
+      {tab === 'text' && liveRun ? <LiveManuscript fontSize={fontSize} key={liveRun} runId={liveRun} source={source} t={t} title={title} />
+        : tab === 'text' && unfinished && showUnfinished ? (
+        <UnfinishedManuscript fontSize={fontSize} onLeave={settled ? leaveUnfinished : undefined} t={t} title={title} unfinished={unfinished} />
+      ) : <div className={styles.manuscriptBody} style={{ fontSize }} role="tabpanel" onSelect={event => {
         if (tab !== 'text' || candidate !== undefined || version === undefined) return
         const field = event.target
         const range = window.getSelection()
@@ -260,7 +288,7 @@ export function ManuscriptPanel({
             readOnlyHint={t('manuscriptLocked')}
           />
         ) : <p className={styles.empty} role="status">{t(manuscript.loading ? 'detailLoading' : 'manuscriptEmpty')}</p>}
-      </div>
+      </div>}
 
       {selected ? (
         <div className={styles.selection}>
@@ -276,7 +304,7 @@ export function ManuscriptPanel({
           {failed ? <span role="alert">{t('selectionFailed')}</span> : null}
         </div>
       ) : null}
-      {tab === 'text' && (candidate !== undefined || data !== undefined) ? (
+      {tab === 'text' && !liveRun && !showUnfinished && (candidate !== undefined || data !== undefined) ? (
         <footer className={styles.manuscriptFooter}>
           {writing.candidateEdited ? <Button disabled={writing.busy} onClick={writing.resetCandidate} variant="ghost">{t('candidateReset')}</Button> : null}
           {candidate !== undefined ? saved && (

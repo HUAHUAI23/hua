@@ -1,5 +1,5 @@
 /** 当前作品的写作运行：发起、停止、核对、采用与重写。链订阅只读，不派发生成。 */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ChainOutcome, ChainSnapshot } from '@hua/chains/types'
@@ -30,7 +30,8 @@ export interface Writing {
   readonly busy: boolean
   readonly failure: WritingFailure | undefined
   readonly stopped: StoppedRun | undefined
-  readonly progress: { readonly completed: number, readonly total: number } | undefined
+  /** 作者已离开的位置上没有写完的运行。作者自己停止的不提示。 */
+  readonly ended: { readonly position: Position } | undefined
   /** 焦点位置待确认的完整候选稿。 */
   readonly candidate: string | undefined
   readonly candidateEdited: boolean
@@ -43,6 +44,8 @@ export interface Writing {
   readonly reconnect: () => void
   readonly dismiss: () => void
   readonly write: (request?: string) => Promise<boolean>
+  /** 保留停下的运行已写出的正文，按要求从断点接着写。 */
+  readonly continueFrom: (runId: RunId, request?: string) => Promise<boolean>
   readonly stop: () => void
   readonly check: () => void
   /** 放弃候选稿，保留已采用的稿件，不重新写。 */
@@ -107,8 +110,17 @@ export function useWriting({ actions, place, sessionId, view, reload, navigate }
     return () => { controller.abort() }
   }, [actions, chainId, sessionId, attempt, reviewing])
 
+  // 作品订阅恢复后会读到新的视图，此时重新读取断开的链。
+  const failedView = useRef<ScriptView>(undefined)
+  useEffect(() => {
+    if (!disconnected) { failedView.current = undefined; return }
+    if (failedView.current && failedView.current !== view) setAttempt(count => count + 1)
+    failedView.current = view
+  }, [disconnected, view])
+
   const here = view !== undefined && tracked !== undefined && samePosition(tracked.position, view.focus)
-  const chain = here && snapshot?.run.id === chainId ? snapshot : undefined
+  const latest = snapshot?.run.id === chainId ? snapshot : undefined
+  const chain = here ? latest : undefined
   const outcome = chain?.outcome ?? undefined
   const original = reviewing ? candidateOf(chain) : undefined
   const [, refreshDraft] = useState(0)
@@ -132,6 +144,7 @@ export function useWriting({ actions, place, sessionId, view, reload, navigate }
   // 链失败可能早于作品状态送达，以先到的终态为准。
   const state = isStopped(outcome?.status) ? outcome.status : run ? undefined : recent?.state
   const code = outcome && 'errorCode' in outcome ? outcome.errorCode : recent?.chainErrorCode
+  const elsewhere = here || run || !recent ? undefined : isStopped(latest?.outcome?.status) ? latest.outcome.status : recent.state
 
   /** 失败记在当前位置。操作转到另一步后，用 moveTo 把之后的失败记到那一步。 */
   async function submit(position: Position, operation: (moveTo: (position: Position) => void) => Promise<void>): Promise<boolean> {
@@ -154,8 +167,9 @@ export function useWriting({ actions, place, sessionId, view, reload, navigate }
     }
   }
 
-  async function start(target: ScriptView, position: Position, request?: string): Promise<void> {
+  async function start(target: ScriptView, position: Position, request?: string, continueFrom?: RunId): Promise<void> {
     const quote = await actions.estimate({
+      ...(continueFrom && { continueFrom }),
       ...(target.activeRun?.state === 'awaiting_checkpoint' && {
         candidate: { runId: target.activeRun.id, ...(request && candidateEdited && candidate !== undefined && { text: candidate }) },
       }),
@@ -168,7 +182,7 @@ export function useWriting({ actions, place, sessionId, view, reload, navigate }
     busy,
     failure: failure && samePosition(failure.position, view?.focus) ? failure : undefined,
     stopped: here && isStopped(state) ? { state, code } : undefined,
-    progress: run && chain ? chain.run.progress : undefined,
+    ended: recent && (elsewhere === 'failed' || elsewhere === 'interrupted') ? { position: recent.position } : undefined,
     candidate, candidateEdited, editCandidate,
     resetCandidate: () => { editCandidate(undefined) },
     restoreCandidate: async restore => {
@@ -191,6 +205,13 @@ export function useWriting({ actions, place, sessionId, view, reload, navigate }
       return submit(view.focus, async () => {
         setLast(undefined)
         await start(view, view.focus, request)
+      })
+    },
+    continueFrom: async (runId, request) => {
+      if (!view) return false
+      return submit(view.focus, async () => {
+        setLast(undefined)
+        await start(view, view.focus, request, runId)
       })
     },
     stop: () => { if (view && run) void submit(view.focus, async () => { setLast(await actions.cancel(run.id)) }) },

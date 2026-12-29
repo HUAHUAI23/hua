@@ -22,7 +22,9 @@ import { useWritingModels, type PlaybooksActions } from './queries.ts'
 import { StageActionBar } from './StageActionBar.tsx'
 import { StageRunNotices } from './StageRunNotices.tsx'
 import { StepRail } from './StepRail.tsx'
+import { isWriting, useLiveWritingSource } from './liveWriting.ts'
 import { useHandler } from './useHandler.ts'
+import { useNarrow } from './useNarrow.ts'
 import { useManuscript } from './useManuscript.ts'
 import { useWriting } from './useWriting.ts'
 import { WorkspaceSplit } from './WorkspaceSplit.tsx'
@@ -58,6 +60,12 @@ export interface ScriptDetailShellProps {
   readonly documentCopy: DocumentCopy
 }
 
+/** 工作区窄于此宽度时稿件覆盖会话，与样式中的容器查询一致。 */
+const NARROW_WIDTH = 640
+
+/** 断线后首次重新订阅的延迟，之后逐次加倍。 */
+const RECONNECT_DELAY_MS = 1000
+
 /** 顶栏的阶段分段按钮。 */
 function StageNav({ view, focus, onSelect, t }: {
   readonly view: ScriptView
@@ -89,7 +97,7 @@ function StageNav({ view, focus, onSelect, t }: {
           )
         })}
       </nav>
-      <span className={styles.stageCount}>{done} / {view.method.stages.length}</span>
+      <span className={styles.stageCount}>{done} / {view.stages.length}</span>
     </>
   )
 }
@@ -114,6 +122,13 @@ export function ScriptDetailShell({
   const [tab, setTab] = useState<ManuscriptTab>('text')
   const [contextError, setContextError] = useState(false)
   const [handoffOpen, setHandoffOpen] = useState(false)
+  const [workspace, setWorkspace] = useState<HTMLDivElement | null>(null)
+  const narrow = useNarrow(workspace, NARROW_WIDTH)
+  const savePanel = (next: typeof panel) => {
+    setPanel(next)
+    place.write({ panel: next })
+  }
+  const openPanel = useHandler(() => { savePanel({ ...panel, closed: false }) })
   const target = useConversationTarget(dock)
 
   const currentView = useRef(initialView)
@@ -135,6 +150,7 @@ export function ScriptDetailShell({
     scope,
     scriptId,
     ...(focus ? { focus } : {}),
+    ...(actions.watchScript && { reconnectDelayMs: RECONNECT_DELAY_MS }),
     onFrame: frame => {
       if (frame.kind === 'run' && frame.event.scriptId === scriptId) rememberWriting(place, frame.event, currentView.current)
     },
@@ -209,9 +225,12 @@ export function ScriptDetailShell({
   const missing = !view && extractPlaybookErrorCode(syncError) === 'HUA_PLY_NOT_FOUND'
   useEffect(() => { if (missing) onMissing?.() }, [missing, onMissing])
 
+  // 写作途中去看别处的稿件后，不再随后续分集切换，直到回到正在写的位置。
+  const away = useRef(false)
   const navigate = useCallback((position: Position | null) => {
     if (!view) return
     if (!position) { actions.openDocuments?.(scope, view.source.documentId); return }
+    if (isWriting(view.activeRun)) away.current = !samePosition(view.activeRun.position, position)
     setTab('text')
     setHandoffOpen(false)
     setFocus(position)
@@ -225,15 +244,21 @@ export function ScriptDetailShell({
   // 助手在会话中开始写另一步时跟随过去，未保存的修改留在原步骤。
   const activeRun = view?.activeRun ?? undefined
   const followed = useRef<{ readonly run: string | undefined }>(undefined)
+  const live = useLiveWritingSource(actions, scriptId)
   useEffect(() => {
     if (!view) return
     const previous = followed.current
     followed.current = { run: activeRun?.id }
-    if (!previous || previous.run === activeRun?.id) return
-    if (activeRun && !samePosition(activeRun.position, lastFocus.current)) {
-      if (historyOpen) return
-      setFocus(activeRun.position)
+    if (!activeRun) return
+    const here = samePosition(activeRun.position, lastFocus.current)
+    if (here) away.current = false
+    if (away.current) return
+    // 写作开始时展开稿件，写作途中收起后保持收起。
+    if (isWriting(activeRun) && place.read().openedRun !== activeRun.id) {
+      place.write({ openedRun: activeRun.id })
+      openPanel()
     }
+    if (previous && previous.run !== activeRun.id && !here && !historyOpen) setFocus(activeRun.position)
   }, [activeRun, historyOpen, view])
 
   const steps = view ? stepItems(view, activeFocus) : []
@@ -249,7 +274,8 @@ export function ScriptDetailShell({
     activeFocus?.stageId, activeFocus?.stepId, activeFocus?.episode ? view?.episodeKeys[activeFocus.episode - 1] : null,
   ])
   const placeholder = step && formatMessage(t(
-    step.status === 'review' || step.status === 'done' || step.status === 'redo' ? 'requestRewrite' : 'requestWrite',
+    isWriting(activeRun) ? 'requestWriting'
+      : step.status === 'review' || step.status === 'done' || step.status === 'redo' ? 'requestRewrite' : 'requestWrite',
   ), { step: step.title })
   useLayoutEffect(() => {
     if (sessionId && target && placeholder) return actions.showPlaceholder?.(sessionId, placeholder)
@@ -269,6 +295,8 @@ export function ScriptDetailShell({
         position: focused.focus, stage: stage.title, step: step.title,
         ...(candidateRunId && { candidateRunId }),
         ...(candidateText !== undefined && { candidateText }),
+        ...(isWriting(focused.activeRun) ? { writing: { runId: focused.activeRun.id, position: focused.activeRun.position } }
+          : focused.unfinished?.continuable && { unfinishedRunId: focused.unfinished.runId }),
       }, signal)
       for await (const ready of frames) {
         if (!signal.aborted) setContextError(!ready)
@@ -279,7 +307,8 @@ export function ScriptDetailShell({
     return () => { controller.abort() }
   }, [actions, sessionId, focused, stage, step?.title, candidateRunId, candidateText, failed, scope])
   const connected = sessionId !== undefined
-  const hasManuscript = manuscript.saved !== undefined || writing.candidate !== undefined
+  const hasManuscript = manuscript.saved !== undefined || writing.candidate !== undefined || focused?.unfinished !== undefined
+    || (isWriting(activeRun) && samePosition(activeRun.position, activeFocus))
   // 读取下一个位置期间保持分栏，避免会话宽度来回跳动。
   const [split, setSplit] = useState(false)
   if (focused && split !== hasManuscript) setSplit(hasManuscript)
@@ -290,11 +319,6 @@ export function ScriptDetailShell({
     { candidate: writing.candidate !== undefined, draftStale: manuscript.data?.basis?.stale === true },
   )
 
-  const savePanel = (next: typeof panel) => {
-    setPanel(next)
-    place.write({ panel: next })
-  }
-  const openPanel = useHandler(() => { savePanel({ ...panel, closed: false }) })
   const openManuscript = useHandler((position: Position, reveal = true) => {
     navigate(position)
     if (reveal) openPanel()
@@ -339,6 +363,12 @@ export function ScriptDetailShell({
     if (await writing.write(draft?.text || undefined)) draft?.clear()
   }
   const send = useHandler(() => { void write() })
+  const resume = useHandler(async () => {
+    const runId = view?.unfinished?.runId
+    const draft = target?.takeDraft?.()
+    if (runId && await writing.continueFrom(runId, draft?.text || undefined)) draft?.clear()
+  })
+  const continueWritten = useHandler(() => { void resume() })
   const rewrite = useHandler(() => { void writing.write() })
   const handoff = useHandler(() => { setHandoffOpen(true) })
   const closeHandoff = useHandler(() => { setHandoffOpen(false) })
@@ -354,7 +384,8 @@ export function ScriptDetailShell({
       case 'confirm': writing.adopt(action.following); break
       case 'amend': void manuscript.amend(); break
       case 'sync': openDocument(); break
-      case 'locate': case 'prerequisite': case 'next-step': case 'next-stage': navigate(action.position); break
+      case 'locate': openManuscript(action.position); break
+      case 'prerequisite': case 'next-step': case 'next-stage': navigate(action.position); break
       case 'handoff': handoff(); break
       case 'gate': case 'writing': case 'candidate': case 'none': break
     }
@@ -376,19 +407,28 @@ export function ScriptDetailShell({
       </section>
     </div>
   )
+  // 放大或窄窗时稿件遮住会话，进度卡移到稿件上方，停止按钮始终只有一个。
+  const covered = split && !panel.closed && (expanded || narrow)
+  const progress = focused && (
+    <WritingCard
+      key={positionKey}
+      disabled={failed || !connected}
+      manuscriptOpen={!panel.closed}
+      onContinue={continueWritten}
+      onOpen={openManuscript}
+      onOpenManuscript={openPanel}
+      onRewrite={rewrite}
+      source={live}
+      step={step}
+      steps={steps}
+      t={t}
+      view={focused}
+      writing={writing}
+    />
+  )
   const card = focused && (
     <>
-      <WritingCard
-        key={positionKey}
-        disabled={failed || !connected}
-        manuscriptOpen={!panel.closed}
-        onOpenManuscript={openPanel}
-        onRewrite={rewrite}
-        step={step}
-        t={t}
-        view={focused}
-        writing={writing}
-      />
+      {covered ? null : progress}
       {availableModel && <span className={styles.stepModel} title={availableModel.model}>
         {formatMessage(t('writingModel'), { model: availableModel.model })}
       </span>}
@@ -396,7 +436,7 @@ export function ScriptDetailShell({
   )
 
   return (
-    <div className={styles.workspace} data-testid="playbook-script-detail">
+    <div className={styles.workspace} data-testid="playbook-script-detail" ref={setWorkspace}>
       <header className={styles.header}>
         <button aria-label={t('detailBackToList')} className={styles.iconButton} data-testid="script-detail-back"
           onClick={onBackToList} title={t('detailBackToList')} type="button">
@@ -414,7 +454,8 @@ export function ScriptDetailShell({
                   onChange={selectEpisode}
                   options={view.episodes.map(item => ({
                     value: String(item.episode),
-                    label: episodeLabel(t, item),
+                    label: isWriting(activeRun) && activeRun.position.episode === item.episode && item.episode !== activeFocus.episode
+                      ? formatMessage(t('episodeWriting'), { episode: episodeLabel(t, item) }) : episodeLabel(t, item),
                   }))}
                   placeholder={t('detailSeriesEpisode')}
                   testId="writing-episode"
@@ -441,6 +482,7 @@ export function ScriptDetailShell({
           <ManuscriptPanel
             place={place}
             actions={actions}
+            card={covered ? progress : null}
             documentCopy={documentCopy}
             expanded={expanded}
             key={positionKey}
@@ -451,6 +493,7 @@ export function ScriptDetailShell({
             onOpenDocument={openDocument}
             onTab={setTab}
             onToggleExpanded={toggleExpanded}
+            source={live}
             step={step}
             t={t}
             tab={tab}
@@ -484,7 +527,7 @@ export function ScriptDetailShell({
       ) : null}
       {contextError && <div className={styles.notice} role="alert">{t('writingContextError')}</div>}
       {missingModel && <div className={styles.notice} role="status">{stepModel.model} · {t('missingModel')}</div>}
-      {focused ? <StageRunNotices locked={locked} manuscript={manuscript} onOpenPrice={actions.openModelPrice} t={t} writing={writing} /> : null}
+      {focused ? <StageRunNotices explained={focused.unfinished !== undefined} locked={locked} manuscript={manuscript} onOpenPrice={actions.openModelPrice} t={t} writing={writing} /> : null}
       {focused && action ? (
         <StageActionBar
           action={action}

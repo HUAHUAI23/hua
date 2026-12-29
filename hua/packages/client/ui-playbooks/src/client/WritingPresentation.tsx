@@ -5,7 +5,6 @@ import type { Position, RunView, ScriptView } from '@hua/playbooks/types'
 import { Button } from '@hua/ui-kit/client'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import type { PlaceStore } from './place.ts'
-import { samePosition } from './progress.ts'
 import { useHandler } from './useHandler.ts'
 import styles from './workspace.module.css'
 
@@ -40,7 +39,8 @@ function notice(source: unknown) {
   if (!match) return
   const [, id, status, detail] = match
   if (!id) return
-  const key = status === 'completed' ? 'resultDone' : status === 'killed' ? 'resultCancelled'
+  // 写好和作者停止的写作由进度卡显示，会话只保留没有写成的记录。
+  const key = status === 'completed' || status === 'killed' ? undefined
     : detail === `${id} interrupted` || detail === `${id} interru` ? 'resultInterrupted'
     : detail === `${id} unknown` || detail === 'HUA_CHAIN_OUTCOME_UNKNOWN' ? 'resultUnknown' : 'resultFailed'
   return { id, key } as const
@@ -48,7 +48,7 @@ function notice(source: unknown) {
 
 function ResultCard({ results: { view, place, t, open }, result }: {
   readonly results: Results
-  readonly result: NonNullable<ReturnType<typeof notice>>
+  readonly result: { readonly id: string, readonly key: NonNullable<ReturnType<typeof notice>>['key'] & string }
 }) {
   const stored = place.read().writingSteps?.[result.id]
   const saved = stored?.scriptId === view.id ? stored : undefined
@@ -58,8 +58,6 @@ function ResultCard({ results: { view, place, t, open }, result }: {
   const stage = view.method.stages.find(item => item.id === position?.stageId)
   const step = stage?.steps.find(item => item.id === position?.stepId)
   const openDraft = useHandler(() => { if (position) open(position) })
-  const available = position && step && (view.activeRun?.chainRunId === result.id && view.activeRun.state === 'awaiting_checkpoint'
-    || view.checkpoints.some(item => samePosition(item.position, position)))
   return (
     <section className={styles.card} aria-label={t('writingResult')}>
       <div className={styles.cardRow}>
@@ -68,7 +66,7 @@ function ResultCard({ results: { view, place, t, open }, result }: {
           {step?.title ?? t('writingResult')}
         </strong>
         <span>{t(result.key)}</span>
-        {available && <Button variant="ghost" onClick={openDraft}>{t('openManuscript')}</Button>}
+        {step && <Button variant="ghost" onClick={openDraft}>{t('cardSee')}</Button>}
       </div>
     </section>
   )
@@ -93,14 +91,16 @@ function Reply({ nodes, turn, children }: { nodes: ChatNodeStore, turn: number, 
 
 /**
  * @param props - 聊天节点及默认渲染内容。
- * @returns 写作通知卡。只在写作通知单独唤起的轮次收起重复回复。
+ * @returns 没有写成的记录。写好的稿件由进度卡列出，写作通知单独唤起的轮次收起重复回复。
  */
 export function WritingPresentation({ node, nodes, children }: { node: ChatNode, nodes: ChatNodeStore, children: ReactNode }) {
   const results = useContext(WritingResults)
   if (!results) return children
   if (node.kind === 'turn-trigger' || node.kind === 'context') {
     const result = notice(node.data.source)
-    return result ? <ResultCard results={results} result={result} /> : children
+    if (!result) return children
+    const { id, key } = result
+    return key ? <ResultCard results={results} result={{ id, key }} /> : null
   }
   const { location } = node
   if (location.kind !== 'turn' && location.kind !== 'step') return children
