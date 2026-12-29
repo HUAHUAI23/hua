@@ -48,7 +48,11 @@ it('shows generated state and model settings, and closes uploaded media preview 
   const prompt = controls.getByRole('textbox', { name: 'prompt' })
   const run = controls.getByRole('button', { name: 'run' }) as HTMLButtonElement
   expect(run.disabled).toBe(true)
-  fireEvent.change(prompt, { target: { value: 'Blue mountain coast' } })
+  fireEvent.click(controls.getByRole('button', { name: 'expandPrompt' }))
+  const editor = within(screen.getByRole('dialog'))
+  fireEvent.change(editor.getByRole('textbox'), { target: { value: 'Blue mountain coast' } })
+  fireEvent.click(editor.getAllByRole('button', { name: 'close' }).at(-1)!)
+  expect(prompt).toHaveProperty('value', 'Blue mountain coast')
   const quality = controls.getByRole('combobox', { name: 'quality' })
   expect((quality as HTMLSelectElement).value).toBe('medium')
   fireEvent.change(quality, { target: { value: 'high' } })

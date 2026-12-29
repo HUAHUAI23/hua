@@ -413,6 +413,8 @@ const en = {
   busyMode: 'Wait for the group to finish before switching modes.',
   nodeActions: 'Node actions', copyNodes: 'Copy', pasteNodes: 'Paste nodes or media', duplicateNodes: 'Duplicate', downloadNode: 'Download original', detachNode: 'Remove from group', runNodeAction: 'Run node', copiedNodes: 'Nodes copied',
   insertAssetRef: 'Insert @asset', noStoryAssets: 'No story assets in this workspace yet', expandPrompt: 'Expand prompt editor',
+  expandText: 'Expand text editor', expandMore: 'Read more', characterCount: '{count} characters',
+  copyAll: 'Copy all', copiedText: 'Copied', copyFailed: 'Copy failed. Select the text and copy it manually.',
   alignNodes: 'Align selected nodes', alignLeft: 'Align left', alignCenterX: 'Align horizontal center', alignRight: 'Align right',
   alignTop: 'Align top', alignCenterY: 'Align vertical center', alignBottom: 'Align bottom',
   distributeX: 'Distribute horizontally', distributeY: 'Distribute vertically',
@@ -707,6 +709,8 @@ const zh: Record<keyof typeof en, string> = {
   busyMode: '本组正在运行，完成后可以切换运行方式',
   nodeActions: '节点操作', copyNodes: '复制', pasteNodes: '粘贴节点或素材', duplicateNodes: '创建副本', downloadNode: '下载原文件', detachNode: '移出组', runNodeAction: '运行节点', copiedNodes: '已复制节点',
   insertAssetRef: '插入资产', noStoryAssets: '当前工作区暂无故事资产', expandPrompt: '展开编辑提示词',
+  expandText: '展开编辑正文', expandMore: '展开全文', characterCount: '{count} 字',
+  copyAll: '复制全文', copiedText: '已复制', copyFailed: '复制失败，请选中文字后手动复制。',
   alignNodes: '对齐所选节点', alignLeft: '左对齐', alignCenterX: '水平居中', alignRight: '右对齐',
   alignTop: '顶对齐', alignCenterY: '垂直居中', alignBottom: '底对齐',
   distributeX: '横向均匀排开', distributeY: '纵向均匀排开',
@@ -1084,6 +1088,7 @@ function register(ctx: Context) {
     for (const listener of editingListeners) listener(edits.values())
   })
   const actions: Actions = {
+    drafts: new Map(),
     onAgentEdits(listener) {
       editingListeners.add(listener)
       listener(edits.values())

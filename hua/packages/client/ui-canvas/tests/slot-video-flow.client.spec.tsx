@@ -2100,6 +2100,64 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
     }
   })
 
+  it.each(['keepPrompt', 'viewPrompt'])('resolves a mirror conflict before a queued prompt can overwrite it via %s', async choice => {
+    const nodeId = newNodeId()
+    const doc = createYVideoDoc(nodeId, {
+      title: 'Shot', prompt: 'initial', model: seedance20MiniModel.key,
+      params: { durationSeconds: 5, ratio: '16:9', resolution: '720p' },
+    })
+    const receipt = Promise.withResolvers<undefined>()
+    const harness = await mountRegisteredSlot({
+      doc,
+      async onUpdateNode(req, apply) {
+        const result = await apply()
+        if (req.prompt === 'mine') await receipt.promise
+        return result
+      },
+    })
+    try {
+      const canvasId = newCanvasId()
+      const surface = (id: typeof canvasId) => <harness.SlotComponent key={id} {...harness.injectedProps}
+        canvasId={id} focus={{ nodeId }} t={translate} />
+      const view = render(surface(canvasId))
+      const composer = () => within(screen.getByTestId('generation-composer'))
+      const field = () => composer().getByLabelText<HTMLTextAreaElement>('prompt')
+      const run = () => composer().getByTestId<HTMLButtonElement>('node-run-button')
+      await waitFor(() => { expect(run().disabled).toBe(false) })
+      fireEvent.focus(field())
+      fireEvent.change(field(), { target: { value: 'mine' } })
+      await waitFor(() => { expect(harness.updateNodeCalls).toHaveLength(1) })
+      fireEvent.change(field(), { target: { value: 'queued' } })
+      fireEvent.click(run())
+      harness.applyExternalUpdate(target => {
+        const node = target.getMap<Y.Map<unknown>>('nodes').get(nodeId)
+        const data = node?.get('data') as Y.Map<unknown>
+        data.set('prompt', new Y.Text('external'))
+      })
+      expect(await composer().findByText('external')).toBeTruthy()
+      expect(field().value).toBe('queued')
+      await act(async () => { receipt.resolve(undefined) })
+      expect(run().disabled).toBe(true)
+      expect(harness.runNodeSpy).not.toHaveBeenCalled()
+      expect(harness.updateNodeCalls).toHaveLength(1)
+      fireEvent.change(field(), { target: { value: 'continued' } })
+      view.rerender(surface(newCanvasId()))
+      await waitFor(() => { expect(field().value).toBe('external') })
+      expect(composer().queryByText('newerPrompt')).toBeNull()
+      view.rerender(surface(canvasId))
+      await waitFor(() => { expect(field().value).toBe('continued') })
+      expect(composer().getByText('external')).toBeTruthy()
+      fireEvent.click(composer().getByRole('button', { name: choice }))
+      await waitFor(() => { expect(run().disabled).toBe(false) })
+      expect(field().value).toBe(choice === 'keepPrompt' ? 'continued' : 'external')
+      expect(harness.updateNodeCalls.map(call => call.prompt)).toEqual(choice === 'keepPrompt' ? ['mine', 'continued'] : ['mine'])
+      expect(harness.runNodeSpy).not.toHaveBeenCalled()
+    } finally {
+      receipt.resolve(undefined)
+      await harness.dispose()
+    }
+  })
+
   it('preserves externally saved params during queued prompt-only edits for click, keyboard and edit-only paths', async () => {
     for (const mode of ['inspector', 'keyboard', 'edit-only'] as const) {
       const canvasId = newCanvasId()

@@ -175,12 +175,14 @@
 @media (hover: hover) {
   .resize:hover::after { inset: 12px 5px; background: var(--dsw-alias-label-secondary); }
 }
-.workspace[data-mode=closed] .canvasArea { visibility: hidden; }
+.workspace[data-mode=closed] .canvasArea { display: none; }
 .workspace[data-mode=closed] .conversation { grid-column: 1 / -1; }
 .workspace[data-mode=canvas] .canvasArea { grid-column: 1 / -1; margin: 12px 12px var(--composer-height, 140px); }
 /* The scroll body stays mounted. Only its resident composer remains interactive below the enlarged canvas. */
 .workspace[data-mode=canvas] .conversation { grid-column: 1 / -1; visibility: hidden; }
 .workspace[data-mode=canvas] .conversation [data-composer-seat] { visibility: visible; }
+/* Message widgets can set their own inline visibility. Preserve scroll geometry outside the composer. */
+.workspace[data-mode=canvas] .conversation :not([data-composer-seat], [data-composer-seat] *) { visibility: hidden !important; }
 .conversation > [data-session-loading] { margin: 20px 16px; color: var(--dsw-alias-label-secondary); text-align: center; }
 .workspace > [role=alert] { position: absolute; z-index: 10; inset: 8px 16px auto; background: var(--dsw-alias-bg-base); padding: 12px; }
 .topicSeat { padding-inline: var(--dsh-composer-side-clearance); }

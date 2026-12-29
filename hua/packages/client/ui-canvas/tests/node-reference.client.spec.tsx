@@ -354,11 +354,26 @@ it.each(['submit', 'menu'])('binds a draft prompt to asset keys via %s', async e
   const draft = input.closest('form')!
   const addButton = () => within(draft).getByRole('button', { name: 'newNode' })
   await vi.waitFor(() => { expect(addButton().hasAttribute('disabled')).toBe(false) })
-  fireEvent.change(input, { target: { value: '@灯塔' } })
+  fireEvent.click(within(draft).getByRole('button', { name: 'expandPrompt' }))
+  const editor = within(screen.getByRole('dialog'))
+  fireEvent.change(editor.getByRole('textbox'), { target: { value: '@灯塔' } })
+  expect(editor.getByRole('alert').textContent).toContain('@灯塔（场景） / @灯塔（道具）')
+  fireEvent.click(editor.getByRole('button', { name: 'Close' }))
   expect((await screen.findByRole('alert')).textContent).toContain('@灯塔（场景） / @灯塔（道具）')
   fireEvent.submit(draft)
   expect(edit).not.toHaveBeenCalled()
-  fireEvent.change(input, { target: { value: '夜晚的@旧港口' } })
+  const expand = () => {
+    fireEvent.click(within(draft).getByRole('button', { name: 'expandPrompt' }))
+    return within(screen.getByRole('dialog'))
+  }
+  const multiline = expand()
+  fireEvent.change(multiline.getByRole('textbox'), { target: { value: '@旧港口\nnight' } })
+  fireEvent.click(multiline.getByRole('button', { name: 'Close' }))
+  expect(input).toHaveProperty('value', '@旧港口\nnight')
+  fireEvent.change(input, { target: { value: '@旧港口\nnight!' } })
+  const reopened = expand()
+  expect(reopened.getByRole('textbox')).toHaveProperty('value', '@旧港口\nnight!')
+  fireEvent.click(reopened.getByRole('button', { name: 'Close' }))
   expect(screen.queryByRole('alert')).toBeNull()
   if (entry === 'submit') {
     fireEvent.submit(draft)
@@ -368,7 +383,7 @@ it.each(['submit', 'menu'])('binds a draft prompt to asset keys via %s', async e
   }
   await vi.waitFor(() => { expect(input).toHaveProperty('value', '') })
   expect(edit).toHaveBeenCalledWith(canvasId, expect.objectContaining({
-    op: 'add_node', node: { nodeType: 'image_generation', title: 'image', prompt: '夜晚的@scene_1' },
+    op: 'add_node', node: { nodeType: 'image_generation', title: 'image', prompt: '@scene_1\nnight!' },
   }))
   expect(updateNode).not.toHaveBeenCalled()
 })

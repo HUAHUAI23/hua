@@ -1,4 +1,6 @@
 import { assetNames, type AssetView } from '@hua/story-assets/types'
+import { CanvasEdits } from './editor-draft.ts'
+import { ExpandEditor } from './expanded-editor.tsx'
 import { AssetNamesContext, PromptAssetsContext } from './asset-names.ts'
 import { alignSelectionPositions, canAlignSelection, type NodeAlignMode } from './node-alignment.ts'
 import { CloseButton, Field, FormDialog, TextInput } from '@hua/ui-kit/client'
@@ -452,7 +454,7 @@ export function Surface({
   useEffect(() => actions.onAgentEdits?.(ids => { editingStore.replace(ids) }), [actions, editingStore])
   const [runtimeStore] = useState(createNodeRuntimeStore)
   const [pendingWrites, setPendingWrites] = useState(0)
-  const [pendingEdits] = useState(createPendingNodeEditStore)
+  const pendingEdits = useMemo(() => createPendingNodeEditStore(actions.drafts?.get(canvasId)), [actions, canvasId])
   const [offline, setOffline] = useState(false)
   const [failed, setFailed] = useState(false)
   const [runStateSync, setRunStateSync] = useState<RunStateSyncStatus>(
@@ -606,7 +608,9 @@ export function Surface({
       unsubscribe()
       clearHighlightTimer()
       highlightStore.clear()
-      pendingEdits.clear()
+      const drafts = pendingEdits.clear()
+      if (drafts.size) actions.drafts?.set(canvasId, drafts)
+      else actions.drafts?.delete(canvasId)
       current?.abort()
       nextMirror.dispose()
     }
@@ -984,6 +988,7 @@ export function Surface({
         }
         const postValidationHandle = checkSubmitGate()
         if (postValidationHandle) return postValidationHandle
+        pendingEdits.assertResolved(nodeId)
         return generation.runNode(canvasId, nodeId)
       },
       ...(generation.runDownstream ? {
@@ -1014,6 +1019,7 @@ export function Surface({
           if (mirror) {
             const plan = collectDownstreamRunnablePlan(nodeId, mirror.listNodes(), mirror.listEdges())
             await Promise.all(plan.order.map(memberId => pendingEdits.flush(memberId)))
+            for (const memberId of plan.order) pendingEdits.assertResolved(memberId)
           } else {
             await pendingEdits.flush(nodeId)
           }
@@ -1075,6 +1081,7 @@ export function Surface({
           }
           const postFlushHandle = checkGroupSubmitGate()
           if (postFlushHandle) return postFlushHandle
+          for (const memberId of flushed) pendingEdits.assertResolved(memberId)
           return memberIds
             ? generation.runGroup(canvasId, groupId, memberIds)
             : generation.runGroup(canvasId, groupId)
@@ -2232,6 +2239,7 @@ export function Surface({
       <audio aria-label={audio.title} src={urlFor(audio.mediaId)} controls autoPlay />
     </dialog>}
     {names === null && ((needsNames && showDraft) || graph?.nodes.some(({ data }) => typeof data.prompt === 'string' && data.prompt.includes('@'))) && <p className={css.notice} role="alert">{t('assetsFailed')}</p>}
+    <CanvasEdits.Provider value={pendingEdits}>
     <AssetNamesContext.Provider value={names ?? emptyNames}>
     <PromptAssetsContext.Provider value={promptAssets}>
     <RunSlot.Provider value={selectedNode && runSlot ? { id: selectedNode.id, element: runSlot, disabled, ...groupActions } : null}>
@@ -2568,8 +2576,15 @@ export function Surface({
         aria-label={t('newNode')} title={t('draftAdd')} aria-haspopup="menu" aria-expanded={Boolean(addMenu?.draft)}>
         <IconPlusOutlineRegular size={18} />
       </button>
-      <input value={draftPrompt} disabled={disabled} aria-label={t('draftPrompt')} placeholder={t('draftPrompt')}
+      <textarea rows={1} value={draftPrompt} disabled={disabled} aria-label={t('draftPrompt')} placeholder={t('draftPrompt')}
+        onKeyDown={event => {
+          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+            event.preventDefault()
+            event.currentTarget.form?.requestSubmit()
+          }
+        }}
         onChange={event => { setDraftPrompt(event.target.value) }} />
+      <ExpandEditor kind="prompt" t={t} value={draftPrompt} disabled={disabled} onChange={setDraftPrompt} />
       <button type="submit" disabled={disabled || !ready || draftBlocked || !draftPrompt.trim()} aria-label={t('image')} title={t('image')}>
         <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M12 19V5M5 12l7-7 7 7" />
@@ -2612,6 +2627,7 @@ export function Surface({
     </RunSlot.Provider>
     </PromptAssetsContext.Provider>
     </AssetNamesContext.Provider>
+    </CanvasEdits.Provider>
     {mapBounds && <svg style={mapStyle} className={css.miniMap} aria-label={t('miniMap')} role="img"
       viewBox={[mapBounds.x, mapBounds.y, mapBounds.width, mapBounds.height].join(' ')}>
       {visibleProjectedNodes.map(node => <rect key={node.id} x={node.position.x} y={node.position.y}

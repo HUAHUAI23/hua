@@ -5,6 +5,8 @@ import { ModelKeySchema, type CanvasNode } from '@hua/contracts'
 import { newNodeId } from '@hua/ids'
 import { assetNames } from '@hua/story-assets/types'
 import { AssetNamesContext, PromptAssetsContext, type PromptAssetItem } from '../src/client/asset-names.ts'
+import { CanvasEdits } from '../src/client/editor-draft.ts'
+import { createPendingNodeEditStore } from '../src/client/pending-edits.ts'
 import { GenerationComposer } from '../src/client/generation-composer.tsx'
 import { defaultMediaUrlFor } from '../src/client/node-registry.ts'
 import { ViewportControls } from '../src/client/viewport-controls.tsx'
@@ -16,14 +18,15 @@ afterEach(() => {
 const translate = (key: string): string => key
 
 describe('prompt reference actions and keyboard guide', () => {
-  function renderComposer() {
+  function renderComposer(nodeType: 'image_generation' | 'video_generation' = 'image_generation') {
+    const edits = createPendingNodeEditStore()
     const id = newNodeId()
     const node = {
       id,
       createdBy: 'person',
       frame: { position: { x: 0, y: 0 }, size: { width: 300, height: 268 } },
       data: {
-        nodeType: 'image_generation',
+        nodeType,
         title: '镜头 1',
         prompt: '撑伞站在雨巷',
         model: ModelKeySchema.parse('openai:gpt-image-1'),
@@ -42,25 +45,27 @@ describe('prompt reference actions and keyboard guide', () => {
     const composer = (prompt: string) => (
       <AssetNamesContext.Provider value={vocabulary}>
         <PromptAssetsContext.Provider value={assets}>
-          <GenerationComposer
-            id={id}
-            node={{ ...node, data: { ...node.data, prompt } }}
-            urlFor={defaultMediaUrlFor}
-            t={translate}
-            models={[{
-              key: ModelKeySchema.parse('openai:gpt-image-1'),
-              kind: 'image',
-              displayName: 'GPT Image 1',
-              ui: { defaults: {}, fields: [] },
-            }]}
-            onChangeNode={onChangeNode}
-          />
+          <CanvasEdits.Provider value={edits}>
+            <GenerationComposer
+              id={id}
+              node={{ ...node, data: { ...node.data, prompt } }}
+              urlFor={defaultMediaUrlFor}
+              t={translate}
+              models={[{
+                key: ModelKeySchema.parse('openai:gpt-image-1'),
+                kind: 'image',
+                displayName: 'GPT Image 1',
+                ui: { defaults: {}, fields: [] },
+              }]}
+              onChangeNode={onChangeNode}
+            />
+          </CanvasEdits.Provider>
         </PromptAssetsContext.Provider>
       </AssetNamesContext.Provider>
     )
 
     const view = render(composer(node.data.prompt))
-    return { onChangeNode, update: (prompt: string) => { view.rerender(composer(prompt)) } }
+    return { onChangeNode, edits, id, deselect: () => { view.rerender(<></>) }, update: (prompt: string) => { view.rerender(composer(prompt)) } }
   }
 
   it('inserts story asset @references into the prompt and syncs expanded prompt edits', () => {
@@ -82,6 +87,44 @@ describe('prompt reference actions and keyboard guide', () => {
     expect(onChangeNode).toHaveBeenLastCalledWith(expect.objectContaining({
       prompt: '@char_linwan 在 @scene_rain 抬头看霓虹灯',
     }))
+  })
+
+  it('replaces a selection with a reference and undoes it without running the node', () => {
+    const { onChangeNode } = renderComposer()
+    fireEvent.click(screen.getByRole('button', { name: 'expandPrompt' }))
+    const dialog = within(screen.getByRole('dialog'))
+    const field = dialog.getByRole<HTMLTextAreaElement>('textbox')
+    field.setSelectionRange(3, 6)
+    fireEvent.click(dialog.getByRole('button', { name: '@雨巷街景' }))
+    expect(field.value).toBe('撑伞站 @雨巷街景 ')
+    expect(onChangeNode).toHaveBeenLastCalledWith(expect.objectContaining({ prompt: '撑伞站 @scene_rain ' }))
+    fireEvent.click(dialog.getByRole('button', { name: 'keyboard_guide_edit_undo' }))
+    expect(field.value).toBe('撑伞站在雨巷')
+    fireEvent.keyDown(field, { key: 'z', ctrlKey: true, shiftKey: true })
+    expect(field.value).toBe('撑伞站 @雨巷街景 ')
+  })
+
+  it.each(['image_generation', 'video_generation'] as const)('restores unresolved %s drafts in either editor after reselection', async kind => {
+    const { onChangeNode, update, deselect, edits, id } = renderComposer(kind)
+    fireEvent.click(screen.getByRole('button', { name: 'expandPrompt' }))
+    const dialog = within(screen.getByRole('dialog'))
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'mine' } })
+    update('mine')
+    update('other')
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'draft @林晚' } })
+    fireEvent.click(dialog.getByRole('button', { name: 'close' }))
+    deselect()
+    await expect(edits.flush(id)).rejects.toMatchObject({ code: 'HUA_CANVAS_SAVE_FAILED' })
+    update('latest')
+    expect(screen.getByLabelText('prompt')).toHaveProperty('value', 'draft @林晚')
+    expect(screen.getByText('latest')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'expandPrompt' }))
+    const reopened = within(screen.getByRole('dialog'))
+    expect(reopened.getByRole('textbox')).toHaveProperty('value', 'draft @林晚')
+    fireEvent.click(reopened.getByRole('button', { name: 'keepPrompt' }))
+    expect(onChangeNode).toHaveBeenCalledTimes(2)
+    expect(onChangeNode).toHaveBeenLastCalledWith(expect.objectContaining({ prompt: 'draft @char_linwan' }))
+    await edits.flush(id)
   })
 
   it.each(['keepPrompt', 'viewPrompt'])('protects expanded edits and asset insertion until %s', choice => {
