@@ -73,7 +73,8 @@ export function applyHealthUpdate(
     : item)
 }
 
-function testMessage(outcome: ConnectionTestOutcome): Pick<Extract<ConnectionTestState, { messageKey: unknown }>, 'status' | 'messageKey'> {
+/** Map a connection diagnostic to the corresponding localized feedback. */
+export function testMessage(outcome: ConnectionTestOutcome): Pick<Extract<ConnectionTestState, { messageKey: unknown }>, 'status' | 'messageKey'> {
   switch (outcome) {
     case 'ok': return { status: 'success', messageKey: 'testOk' }
     case 'unverified': return { status: 'info', messageKey: 'testUnverified' }

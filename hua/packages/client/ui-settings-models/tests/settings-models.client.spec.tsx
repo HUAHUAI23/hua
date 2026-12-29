@@ -138,6 +138,7 @@ function createActions(overrides: Partial<ModelsSettingsActions> = {}): ModelsSe
   return {
     listModels: vi.fn(async () => sampleModels),
     listConnections: vi.fn(async () => sampleConnections),
+    probeChat: vi.fn<ModelsSettingsActions['probeChat']>(async () => ({ outcome: 'ok' as const })),
     customChatModels: vi.fn<ModelsSettingsActions['customChatModels']>(async input => input.models),
     listVendors: vi.fn(async () => vendors),
     upsertConnection: vi.fn<ModelsSettingsActions['upsertConnection']>(async input => ({
@@ -203,6 +204,7 @@ function renderSection(page: 'assistant' | 'generation', actions: ModelsSettings
       page={page}
       actions={actions}
       billing={options.billing}
+      modelFocus={createPriceFocus()}
       priceFocus={options.priceFocus ?? createPriceFocus()}
       t={options.t ?? translateEn}
       tests={options.tests ?? createConnectionTests()}
@@ -597,6 +599,154 @@ describe('ModelsSettingsSection', () => {
     }))
   })
 
+  it('adds an official chat model without replacing the catalog or automatically making a paid request', async () => {
+    const actions = createActions()
+    renderSection('assistant', actions)
+    await row('OpenAI Gateway')
+    fireEvent.click(screen.getByRole('button', { name: en.addConnection }))
+    const dialog = within(screen.getByRole('dialog'))
+    fireEvent.click(dialog.getByRole('radio', { name: /^OpenAI\s*GPT/u }))
+    fireEvent.click(dialog.getByRole('button', { name: en.dialogContinue }))
+    type(dialog.getByLabelText(en.fieldSecret), 'local')
+    expect(dialog.getByRole('checkbox', { name: en.allCatalog, checked: true })).toBeTruthy()
+    fireEvent.click(dialog.getByRole('button', { name: en.addChatModel }))
+    const id = dialog.getByLabelText(en.modelIdLabel)
+    const confirm = dialog.getByRole('button', { name: en.confirmModel })
+    for (const invalid of ['', '  ', '../hello', 'invalid name']) {
+      type(id, invalid)
+      fireEvent.click(confirm)
+      expect(dialog.getByText(en.invalidModel)).toBeTruthy()
+    }
+    type(id, ' gpt-4o ')
+    fireEvent.click(confirm)
+    expect(dialog.getByText(en.duplicateModel)).toBeTruthy()
+    type(id, ' studio/chat-v1 ')
+    type(dialog.getByLabelText(en.displayLabel), 'Studio')
+    fireEvent.click(confirm)
+    expect(dialog.getByRole('checkbox', { name: /^Studio/u, checked: true })).toBeTruthy()
+    expect(dialog.getByRole('checkbox', { name: /^GPT-4o/u, checked: true })).toBeTruthy()
+    fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
+    await dialog.findByTestId('connection-test-result')
+    expect(actions.upsertConnection).toHaveBeenCalledWith(expect.objectContaining({
+      vendor: 'openai', includeCatalog: true, models: ['studio/chat-v1'], chatModelNames: { 'studio/chat-v1': 'Studio' },
+    }))
+    expect(actions.probeChat).not.toHaveBeenCalled()
+  })
+
+  it('updates relay defaults only on success and preserves manual choices across refreshes', async () => {
+    const saved = { ...sampleConnections[0]!, vendor: 'openai', models: ['custom'], includeCatalog: true }
+    let ids = ['local', 'gpt-4o']
+    const actions = createActions({
+      listConnections: async () => [saved],
+      probeChat: async () => ids.length ? { outcome: 'ok', models: ids } : { outcome: 'unsupported' },
+    })
+    renderSection('assistant', actions)
+    fireEvent.click(within(await row(saved.upstream)).getByRole('button', { name: en.actionManage }))
+    const dialog = within(screen.getByRole('dialog'))
+    const fetchModels = dialog.getByRole('button', { name: en.listChatModels })
+    fireEvent.click(fetchModels)
+    fireEvent.click(await dialog.findByRole('checkbox', { name: 'local', checked: true }))
+    expect(dialog.getByRole('checkbox', { name: en.allCatalog, checked: false })).toBeTruthy()
+    fireEvent.click(dialog.getByRole('checkbox', { name: /^GPT-4.1/u, checked: false }))
+    ids = ['local', 'updated']
+    fireEvent.click(fetchModels)
+    await dialog.findByRole('checkbox', { name: 'updated', checked: true })
+    ids = []
+    fireEvent.click(fetchModels)
+    await dialog.findByText(en.listUnsupported)
+    expect(dialog.getByRole('checkbox', { name: 'local', checked: false })).toBeTruthy()
+    expect(dialog.getByRole('checkbox', { name: /^GPT-4o/u, checked: false })).toBeTruthy()
+    fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
+    await dialog.findByTestId('connection-test-result')
+    expect(actions.upsertConnection).toHaveBeenCalledWith(expect.objectContaining({
+      models: ['updated', 'custom', 'gpt-4.1-mini'],
+    }))
+  })
+
+  async function openChatRelay(actions: ModelsSettingsActions) {
+    renderSection('assistant', actions)
+    await row('OpenAI Gateway')
+    fireEvent.click(screen.getByRole('button', { name: en.addConnection }))
+    const dialog = within(screen.getByRole('dialog'))
+    const click = (name: string) => { fireEvent.click(dialog.getByRole('button', { name })) }
+    fireEvent.click(dialog.getByRole('radio', { name: /^OpenAI\s*GPT/u }))
+    click(en.dialogContinue)
+    fireEvent.click(dialog.getByRole('radio', { name: /^Relay/u }))
+    type(dialog.getByLabelText(en.fieldBaseUrl), 'https://relay.example.test/v1')
+    type(dialog.getByLabelText(en.fieldSecret), 'sk-relay')
+    return { dialog, click }
+  }
+
+  it.each(['failed connection test', 'previous step'])('refreshes relay defaults but keeps manual choices after returning from the %s', async path => {
+    const probeChat = vi.fn<ModelsSettingsActions['probeChat']>()
+      .mockResolvedValueOnce({ outcome: 'ok', models: ['old-relay-model', 'excluded'] })
+      .mockResolvedValueOnce({ outcome: 'ok', models: ['new-relay-model', 'excluded'] })
+    const actions = createActions({
+      probeChat,
+      testConnection: async () => ({ ok: false, outcome: 'unreachable', latencyMs: 5, message: '' }),
+    })
+    const { dialog, click } = await openChatRelay(actions)
+    click(en.listChatModels)
+    await dialog.findByRole('checkbox', { name: 'old-relay-model', checked: true })
+    fireEvent.click(dialog.getByRole('checkbox', { name: 'excluded', checked: true }))
+    fireEvent.click(dialog.getByRole('checkbox', { name: /^GPT-4o/u, checked: false }))
+    click(en.addChatModel)
+    type(dialog.getByLabelText(en.modelIdLabel), 'manual-chat')
+    click(en.confirmModel)
+
+    if (path === 'failed connection test') {
+      click(en.dialogSave)
+      expect((await dialog.findByTestId('connection-test-result')).textContent).toBe(en.testUnreachable)
+      click(en.dialogReturn)
+    } else {
+      click(en.dialogBack)
+      click(en.dialogContinue)
+    }
+    type(dialog.getByLabelText(en.fieldBaseUrl), 'https://other.example.test/v1')
+    click(en.listChatModels)
+    await dialog.findByRole('checkbox', { name: 'new-relay-model', checked: true })
+    expect(dialog.queryByRole('checkbox', { name: 'old-relay-model', checked: true })).toBeNull()
+    expect(dialog.getByRole('checkbox', { name: 'excluded', checked: false })).toBeTruthy()
+    click(en.dialogSave)
+    await dialog.findByTestId('connection-test-result')
+    expect(actions.upsertConnection).toHaveBeenLastCalledWith(expect.objectContaining({
+      models: ['new-relay-model', 'gpt-4o', 'manual-chat'],
+    }))
+    expect(probeChat).toHaveBeenCalledTimes(2)
+  })
+
+  it('clears manual choices when switching to another vendor in the same dialog', async () => {
+    const { dialog, click } = await openChatRelay(createActions({
+      probeChat: async () => ({ outcome: 'ok', models: ['gpt-4o'] }),
+    }))
+    fireEvent.click(dialog.getByRole('checkbox', { name: /^GPT-4o/u, checked: true }))
+    click(en.dialogBack)
+    fireEvent.click(dialog.getByRole('radio', { name: /^OpenAI compatible/u }))
+    click(en.dialogContinue)
+    type(dialog.getByLabelText(en.fieldBaseUrl), 'https://other.example.test/v1')
+    type(dialog.getByLabelText(en.fieldSecret), 'other')
+    click(en.listChatModels)
+    await dialog.findByRole('checkbox', { name: 'gpt-4o', checked: true })
+  })
+
+  it('preserves a fixed official selection when a listing is fetched and a second model is enabled', async () => {
+    const saved = { ...sampleConnections[0]!, vendor: 'openai', channel: 'official' as const, models: ['gpt-4o'] }
+    const actions = createActions({
+      listConnections: async () => [saved],
+      probeChat: async () => ({ outcome: 'ok', models: ['gpt-4o', 'local'] }),
+    })
+    renderSection('assistant', actions)
+    fireEvent.click(within(await row(saved.upstream)).getByRole('button', { name: en.actionManage }))
+    const dialog = within(screen.getByRole('dialog'))
+    fireEvent.click(dialog.getByRole('button', { name: en.listChatModels }))
+    fireEvent.click(await dialog.findByRole('checkbox', { name: 'local', checked: false }))
+    expect(dialog.getByRole('checkbox', { name: /^GPT-4.1/u, checked: false })).toBeTruthy()
+    fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
+    await dialog.findByTestId('connection-test-result')
+    expect(actions.upsertConnection).toHaveBeenCalledWith(expect.objectContaining({ models: ['gpt-4o', 'local'] }))
+    expect(actions.upsertConnection).not.toHaveBeenCalledWith(expect.objectContaining({ includeCatalog: true }))
+  })
+
   it('accepts typed model names for a chat service whose models are unknown', async () => {
     const actions = createActions()
     renderSection('assistant', actions)
@@ -611,12 +761,11 @@ describe('ModelsSettingsSection', () => {
     type(dialog.getByLabelText(en.fieldSecret), 'local')
     fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
     expect(dialog.getByText(en.errorModelsRequired)).toBeTruthy()
-    fireEvent.click(dialog.getByRole('button', { name: new RegExp(`^${en.fieldModels}`, 'u') }))
-    type(screen.getByRole('searchbox', { name: en.modelsSearchOrType }), 'qwen3:8b')
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Add “qwen3:8b”' }))
-    fireEvent.click(dialog.getByRole('button', { name: en.kitAdvanced }))
-    const vision = await dialog.findByRole('checkbox', { name: 'qwen3:8b' })
+    fireEvent.click(dialog.getByRole('button', { name: en.addChatModel }))
+    type(dialog.getByLabelText(en.modelIdLabel), 'qwen3:8b')
+    const vision = dialog.getByRole('checkbox', { name: en.fieldVision })
     fireEvent.click(vision)
+    fireEvent.click(dialog.getByRole('button', { name: en.confirmModel }))
     fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
     await dialog.findByTestId('connection-test-result')
     expect(actions.upsertConnection).toHaveBeenCalledWith(expect.objectContaining({ vendor: 'compatible', models: ['qwen3:8b'], visionModels: ['qwen3:8b'] }))
@@ -767,7 +916,6 @@ describe('ModelsSettingsSection', () => {
     renderSection('assistant', actions)
     fireEvent.click(within(await row(saved.upstream)).getByRole('button', { name: en.actionManage }))
     const dialog = within(screen.getByRole('dialog'))
-    fireEvent.click(dialog.getByRole('button', { name: new RegExp(en.kitAdvanced, 'u') }))
     const group = within(await dialog.findByRole('group', { name: en.fieldVision }))
     expect(group.queryByRole('checkbox', { name: 'gpt-4o' })).toBeNull()
     fireEvent.click(group.getByRole('checkbox', { name: 'local-vl', checked: true }))
@@ -931,7 +1079,7 @@ describe('plugin apply', () => {
     const set = vi.fn()
     let block: { reason: string } | undefined
     const empty = {
-      status: 'ready', groups: [], failures: [], routable: false,
+      status: 'ready', groups: [], failures: [], routable: false as boolean | null,
       current: { provider: 'deepseek-official', model: 'default' },
     }
     const available = { ...empty, groups: [
@@ -1036,6 +1184,8 @@ describe('plugin apply', () => {
       update(available)
       expect(select).toHaveBeenCalledTimes(1)
       controller.usingDefault = false
+      update({ ...available, status: 'loading', routable: null })
+      expect(block).toEqual({ reason: en.sourceLoading, allowDraftEditing: true })
       update({ ...available, routable: true })
       expect(block).toBeUndefined()
       expect(screen.queryByText(en.selectAssistantModel)).toBeNull()

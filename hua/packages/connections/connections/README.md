@@ -41,7 +41,7 @@ BYOK 与 cloud 是互斥来源。一次选择只返回请求来源的候选，�
 
 Remote `vendors()` 返回每个厂商各用途的官方地址、API 格式、获取密钥的页面和模型，设置页据此新建连接，不另存一份。
 
-- `models` 为空表示该厂商的全部模型，目录新增的模型自动可用。登记表不知道模型的厂商（`compatible`）必须至少列出一个模型。
+- `models` 为空表示该厂商的全部模型，目录新增的模型自动可用。对话连接设置 `includeCatalog` 时，`models` 与实时目录取并集，`chatModelNames` 只改变自定义模型的显示名称。登记表不知道模型的厂商（`compatible`）必须至少列出一个模型。
 - `modelAliases` 按模型 key 记录中转站使用的模型名，只用于图片、视频和音频。提交时由 caller 换成该名称，任务和计价仍用模型 key。
 - 早先保存、没有 `vendor` 的连接按官方域名识别，其次按 API 格式识别。视图中的 `channel` 说明地址是官方还是中转站。
 - 更新时省略 `baseUrl` 会沿用已保存的地址。换到另一个来源地址必须同时提交新密钥。
@@ -78,6 +78,8 @@ Host 提供 `piAiProviders` 和 `credentials` 且 LLM 来源选定为 BYOK 时�
 通过 `ctx.connections.selector.register(input)` 新增并保留返回的注销函数，调用 `replace(input)` 热更新。禁用连接、修改其能力或来源、注销及卸载都会撤销路由。LLM 来源切到 cloud 时，已保存的 BYOK 路由会撤销；编辑连接或重新挂载插件也不会发布这些路由。此时 `ctx.llm.stream` 只放行 `hua-cloud`，旧会话使用其他路由（含底座自带的对话路由）发起新请求会得到 `HUA_GEN_CONNECTION_MISSING`，不会读取 BYOK 密钥或发出上游请求，需要重新选择模型。切回 BYOK 会按最新保存的连接配置恢复路由。
 
 ## 手动测试
+
+`connections.probeChat` 可在保存前读取对话模型列表，省略密钥时只允许复用同源已保存连接的密钥。指定模型名代表用户主动测试，一次请求可能收费，无自动重试。只返回模型名或诊断码，不写入连接状态。
 
 `await ctx.connections.test(id)` 返回 `{ ok, outcome, latencyMs, message, status? }`，其中 `status` 为收到的 HTTP 状态码。插件连接只调用对应厂商的免费 `probe`，缺省返回 `unsupported`，仍可保存。内置测试只用 GET 请求读取模型列表，不生成内容，也不产生生成费用。图片和视频连接先读取 `<地址>/models`，没有时再读取域名根部的 `/v1/models`。测试不创建任务，不影响轮询或熔断状态，也不验证单个模型是否有推理权限。界面按 `outcome` 选择文案：
 

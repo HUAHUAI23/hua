@@ -36,6 +36,8 @@ export interface ConnectionUpsertPayload {
   readonly vendor?: string
   /** Empty for every model of the vendor. */
   readonly models: readonly string[]
+  readonly includeCatalog?: boolean
+  readonly chatModelNames?: Readonly<Record<string, string>>
   readonly visionModels?: readonly string[]
   /** The relay's own model names by model key. */
   readonly modelAliases?: Readonly<Record<string, string>>
@@ -54,9 +56,10 @@ export function connectionModels(
   connection: ConnectionSettingsView,
   vendors: readonly ConnectionVendorView[],
 ): readonly string[] {
-  if (connection.models.length > 0) return connection.models
-  return vendors.find(vendor => vendor.id === connection.vendor)?.offers
+  if (connection.models.length > 0 && !connection.includeCatalog) return connection.models
+  const catalog = vendors.find(vendor => vendor.id === connection.vendor)?.offers
     .find(offer => offer.kind === connection.kind)?.models.map(model => model.id) ?? []
+  return [...new Set([...catalog, ...connection.models])]
 }
 
 /**
@@ -74,6 +77,8 @@ export function toggleConnectionPayload(connection: ConnectionSettingsView, enab
     format: connection.format,
     ...(connection.vendor === undefined ? {} : { vendor: connection.vendor }),
     models: connection.models,
+    ...(connection.includeCatalog && { includeCatalog: true }),
+    ...(connection.chatModelNames && { chatModelNames: connection.chatModelNames }),
     ...(connection.visionModels && { visionModels: connection.visionModels }),
     ...(connection.modelAliases === undefined ? {} : { modelAliases: connection.modelAliases }),
     weight: connection.weight,

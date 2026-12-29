@@ -146,6 +146,19 @@ describe('ModelSelect label slot', () => {
     expect(screen.getAllByRole('menuitemradio').map(row => row.textContent)).toEqual(['Same model', 'Same model'])
   })
 
+  it('offers management on an empty catalog and forwards only an unmatched trimmed query', () => {
+    const directory = createSnapshotStore(state({ groups: [], current: null }))
+    const renderSlot = vi.fn(() => null)
+    render(<ModelSelect {...responsiveHooks()} locked={false} available canManage directory={directory} load={vi.fn()}
+      resolveText={resolveText} select={vi.fn()} t={t} renderSlot={renderSlot} />)
+    fireEvent.click(screen.getByRole('button', { name: '请选择模型' }))
+    expect(renderSlot).toHaveBeenCalledWith('conversation.input.model.manage', expect.objectContaining({ missing: '' }))
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '  my-model ' } })
+    expect(renderSlot).toHaveBeenLastCalledWith('conversation.input.model.manage', expect.objectContaining({ missing: 'my-model' }))
+    act(() => { directory.set(state({ groups: [{ id: 'custom', name: 'Local', models: [{ id: 'my-model', name: 'Custom' }] }] })) })
+    expect(renderSlot).toHaveBeenLastCalledWith('conversation.input.model.manage', expect.objectContaining({ missing: '', provider: 'deepseek-official' }))
+  })
+
   it('does not decorate loading or missing selections with a stale provider', () => {
     const directory = createSnapshotStore(state({ groups: [], status: 'loading' }))
     const renderSlot = vi.fn(() => null)
