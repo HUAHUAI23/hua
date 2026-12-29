@@ -14,7 +14,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-permission-presets/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { CanvasId } from '@hua/ids'
+import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import {
   CanvasHome,
   SessionCanvas,
@@ -39,6 +39,21 @@ export type {
   CanvasNodeReferenceResult,
   ConversationLocateResult,
   ConversationLocateTarget,
+}
+
+/** A use of a story asset on the active canvas. */
+export interface CanvasAssetUse {
+  readonly id: NodeId
+  readonly title: string
+}
+
+/** Shared only by the surface and asset panel of one canvas pane. */
+export interface CanvasAssetLinks {
+  readonly canvasId: CanvasId
+  readonly target: NodeId | undefined
+  readonly usage: ReadonlyMap<string, readonly CanvasAssetUse[]>
+  readonly highlight: (ids: readonly NodeId[]) => void
+  readonly attach: (target: NodeId, mediaObjectId: MediaObjectId, name: string) => void
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -139,12 +154,22 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
         closeSettings?: () => void
         /** Only a single selected node can be the implicit subject of a message. */
         onTopicChange?: (topic: CanvasTopic | undefined) => void
+        /** Only requested while the story asset panel is visible. */
+        onAssetLinks?: (links: CanvasAssetLinks | undefined) => void
         focus?: CanvasFocus
       }
     }
     'hua.canvas.conversation': { kind: 'single'; scope: 'session-maybe' }
     /** 画布标题栏中由其他插件提供的入口。 */
-    'hua.canvas.actions': { kind: 'list'; scope: 'root'; owner: { canvasId: CanvasId } }
+    'hua.canvas.actions': {
+      kind: 'list'
+      scope: 'root'
+      owner: {
+        canvasId: CanvasId
+        assetLinks?: CanvasAssetLinks
+        onAssetPanelChange?: (visible: boolean) => void
+      }
+    }
   }
 }
 

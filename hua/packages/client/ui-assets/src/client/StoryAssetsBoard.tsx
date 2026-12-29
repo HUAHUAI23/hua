@@ -3,6 +3,7 @@ import { assetNames } from '@hua/story-assets/types'
 import { useCallback, useMemo, useState } from 'react'
 import { QueryClientProvider, useMutation, useQuery, type QueryClient } from '@tanstack/react-query'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { CanvasAssetLinks } from '@hua/ui-layout/client'
 import type { CanvasMeta } from '@hua/canvas/types'
 import type { CanvasId } from '@hua/ids'
 import type { AssetId, AssetInput, AssetScope, AssetType, AssetView } from '@hua/story-assets/types'
@@ -38,7 +39,7 @@ export interface StoryAssetsBoardProps {
   /** Shared TanStack QueryClient owned by the plugin or test. */
   readonly queryClient: QueryClient
   /** Restrict the board to the mounted canvas and use its conversation. */
-  readonly drawer?: { close: () => void; insert: (item: AssetView | string) => boolean }
+  readonly drawer?: { assetLinks?: CanvasAssetLinks | undefined; close: () => void; insert: (item: AssetView | string) => boolean }
   /** Optional explicit scope. Defaults to the current workspace. */
   readonly scope?: AssetScope
   /** Optional explicit canvas ID for canvas image-node jump when `scope` is a project scope. */
@@ -513,7 +514,7 @@ function StoryAssetsBoardContent({
               ) : drawer ? (
                 <ul className={css.coverGrid} data-testid="hua-assets-list">
                   {filteredAssets.map(asset => <AssetCover key={asset.id} asset={asset} actions={actions} t={t}
-                    canvasId={activeCanvasId} open={setSelectedAssetId} reference={insert} />)}
+                    links={selectedAsset ? undefined : drawer.assetLinks} canvasId={activeCanvasId} open={setSelectedAssetId} reference={insert} />)}
                 </ul>
               ) : (
                 <ul className={css.grid} data-testid="hua-assets-list">
@@ -605,6 +606,7 @@ function StoryAssetsBoardContent({
             activeCanvasId={activeCanvasId}
             asset={selectedAsset}
             label={labels.get(selectedAsset.refKey) ?? selectedAsset.name}
+            links={drawer?.assetLinks}
             embedded={!!drawer}
             onClose={closeDetail}
             onEditAsset={openEdit}

@@ -38,6 +38,8 @@ import {
   resolveNodeHandles,
   validateConnectionAttempt,
 } from '../src/client/connection-policy.ts'
+import { withAssetReference } from '../src/client/asset-reference.ts'
+import { assetUsage } from '../src/client/asset-usage.ts'
 import { Mirror } from '../src/client/mirror.ts'
 import { defaultMediaUrlFor } from '../src/client/node-registry.ts'
 import {
@@ -564,5 +566,46 @@ describe('media limits', () => {
     const continued: CanvasEdge = { id: newEdgeId(), kind: 'continuation', source: shot.id, target: video.id }
     expect(countNodeSlotEffectiveItems(video, 'firstFrame', [shot, video], [continued])).toBe(1)
     expect(countNodeSlotEffectiveItems(video, 'firstFrame', [shot, video], [])).toBe(0)
+  })
+})
+
+describe('story asset references', () => {
+  const media = newMediaObjectId()
+  const video = makeVideoNode({ model: 'video/both' })
+  const item = { id: newSlotItemId(), order: 0, required: true, source: { type: 'media_object' as const, mediaObjectId: media } }
+
+  it('preserves the prompt and existing inputs, rejecting duplicate, full and unsupported slots', () => {
+    const image = makeImageNode({ model: 'image/edit', mediaSlots: { inputImages: [item] } })
+    const model = makeModelOption('image/edit', 'image', { outputKind: 'image', supportsReferenceImages: true, maxInputImages: 1 })
+    const other = newMediaObjectId()
+    expect(withAssetReference(image, other, [], [model], false)).toBe('connectionSlotLimit')
+    expect(withAssetReference(image, media, [], [model], false)).toBe('duplicateReference')
+    expect(withAssetReference(image, other, [], [{ ...model, capabilities: { outputKind: 'image' } }], false)).toBe('unsupportedReferenceImages')
+    expect(withAssetReference(image, other, [], undefined, false)).toMatchObject({
+      prompt: 'Sunlit mountain ridge', mediaSlots: { inputImages: [item, { order: 1, source: { mediaObjectId: other } }] },
+    })
+  })
+
+  it('keeps existing frames and continuation edges intact', () => {
+    expect(withAssetReference(video, media, [], [bothModes], false)).toMatchObject({
+      mediaSlots: { referenceImages: [{ source: item.source }] },
+    })
+    expect(withAssetReference(video, media, [], [bothModes], true)).toBe('framesWithReferences')
+    const framed = makeVideoNode({ model: 'video/both', mediaSlots: { firstFrame: [item] } })
+    expect(withAssetReference(framed, media, [], [bothModes], false)).toBe('framesWithReferences')
+  })
+
+  it('indexes exact prompt keys, direct inputs and connected uploads without merging equal titles', () => {
+    const upload = makeUploadNode('image')
+    if (upload.data.nodeType !== 'local_upload' || !upload.data.media) throw new Error('Missing image')
+    const a = makeVideoNode({ mediaSlots: { referenceImages: [makeSlotItem(upload.id)] } })
+    const b = makeVideoNode({ mediaSlots: { referenceImages: [item] } })
+    const text = makeTextNode()
+    if (text.data.nodeType !== 'text') throw new Error('Missing text')
+    const index = assetUsage([upload, a, b, { ...text, data: { ...text.data, text: '@char_iris-2 @var_iris-rain @var_iris-rain @@char_iris' } }])
+    expect(index.has('char_iris')).toBe(false)
+    expect(index.get('var_iris-rain')).toHaveLength(1)
+    expect(index.get(upload.data.media.mediaObjectId)?.map(node => node.id)).toEqual([upload.id, a.id])
+    expect(index.get(media)?.map(node => node.id)).toEqual([b.id])
   })
 })

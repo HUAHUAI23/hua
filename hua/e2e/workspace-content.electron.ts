@@ -45,10 +45,12 @@ test('工作区隔离，同域画布共用角色，旧资产重启后归属稳�
       await expect(scripts).toHaveCount(1)
       await expect(scripts).toContainText(title)
     }
-    const role = async (description: string) => {
+    const role = async (description: string, hasScript: boolean) => {
       await app.openCanvas()
       await app.openAssetsBoard()
-      await expect(app.page.getByTestId('hua-assets-empty')).toBeVisible()
+      const guide = app.page.getByTestId('hua-assets-empty')
+      await expect(guide.getByRole('button').first()).toHaveText(hasScript ? '让助手从剧本里提取' : '手动新建')
+      await expect(guide.getByRole('alert')).toHaveCount(0)
       await app.page.getByTestId('hua-assets-board').getByRole('button', { name: /^(Create manually|手动新建)$/u }).click()
       await app.page.getByPlaceholder(/Enter a clear name|输入清晰/u).fill('林岚')
       await app.page.getByPlaceholder(/Describe appearance|补充外貌/u).fill(description)
@@ -66,7 +68,7 @@ test('工作区隔离，同域画布共用角色，旧资产重启后归属稳�
     const library = app.page.getByTestId('hua-library')
     const roles = library.getByTestId(/^hua-library-story-/u)
     const copyButton = roles.getByRole('button', { name: /^(Copy to workspace…|复制到工作区…)$/u })
-    await role('守塔人')
+    await role('守塔人', true)
     await panel(/^(Assets|资产)$/u)
     await expect(roles).toContainText('林岚')
     await expect(copyButton).toHaveCount(0)
@@ -85,7 +87,7 @@ test('工作区隔离，同域画布共用角色，旧资产重启后归属稳�
     await expect(workspace).toHaveText('雪原')
     await expect(session).toHaveAttribute('aria-selected', 'true')
     await expect(session).not.toHaveAttribute('data-row-key', original)
-    await role('列车长')
+    await role('列车长', false)
     const snow = rows('SELECT project_id FROM canvas_workspaces WHERE path=?', path)[0]?.project_id
     expect(snow).toBeTruthy()
     expect(rows("SELECT scope_id FROM story_assets WHERE description='列车长'")).toEqual([{ scope_id: snow }])

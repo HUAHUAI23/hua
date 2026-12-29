@@ -831,12 +831,6 @@
   background: var(--dsw-alias-bg-layer-1);
 }
 
-.uploadControls {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
 .hiddenFileInput {
   display: none;
 }
@@ -1049,6 +1043,11 @@
 .drawer .stateBox button { height: auto; min-height: 32px; padding-block: 6px; white-space: normal; }
 .drawer .detailPanel { border: 0; overflow: auto; display: block; }
 .drawer .detailHeader { background: transparent; }
+.drawer .variantItem[data-selected='true'] {
+  border-color: var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-interactive-bg-hover);
+  box-shadow: none;
+}
 .drawer .detailBody { overflow: visible; }
 .drawer .detailHeader, .drawer .detailBody { padding-inline: 14px; }
 
@@ -1062,6 +1061,7 @@
 }
 
 .coverCard {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 4px;
@@ -1083,6 +1083,7 @@
 .coverOpen[draggable='true'] { cursor: grab; }
 
 .coverImage {
+  position: relative;
   display: grid;
   place-items: center;
   overflow: hidden;
@@ -1092,6 +1093,39 @@
   color: var(--dsw-alias-label-secondary);
 }
 
+.coverCard .coverUpload {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  background: var(--dsw-alias-bg-overlay);
+}
+.coverUpload > span { display: none; }
+@media (hover: hover) {
+  .coverCard:not(:hover):not(:focus-within) .coverUpload { opacity: 0; }
+  .coverCard .coverUpload:hover { background: var(--dsw-alias-bg-base); }
+}
+.inUse {
+  position: absolute;
+  inset: 6px auto auto 6px;
+  background: var(--dsw-alias-bg-overlay);
+  color: var(--dsw-alias-label-primary);
+  padding: 2px 6px;
+  border-radius: var(--dsw-radius-md);
+}
+.shot {
+  display: block;
+  width: 100%;
+  font-size: 13px;
+  padding: 6px;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  border-radius: var(--dsw-radius-md);
+  cursor: pointer;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.reference:disabled { opacity: 0.5; cursor: default; }
 .initial { font-size: 24px; }
 .coverImage img { width: 100%; height: 100%; min-height: 0; object-fit: cover; }
 .coverCaption {
@@ -1113,7 +1147,7 @@
 .reference { padding: 5px 4px; margin-inline: 6px; color: var(--dsw-alias-label-secondary); }
 @media (hover: hover) {
   .coverOpen:hover .coverCaption { color: var(--dsw-alias-label-secondary); }
-  .reference:hover, .drawer .filterTab:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+  .shot:hover, .reference:hover:enabled, .drawer .filterTab:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
 }
 
 @container (width < 370px) {

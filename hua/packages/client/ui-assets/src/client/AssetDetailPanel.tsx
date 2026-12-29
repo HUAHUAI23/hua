@@ -1,7 +1,9 @@
 /** Asset detail panel: variant management (add/edit/delete/inheritance/copy @var_*), image gallery (thumbnails/upload/primary/remove), media viewer trigger, and canvas image-node jump. */
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type ReactNode, type SubmitEvent } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type SubmitEvent } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { useVirtualizer } from '@tanstack/react-virtual'
+import { assetUses } from './asset-uses.ts'
+import type { CanvasAssetLinks } from '@hua/ui-layout/client'
 import { CloseButton } from '@hua/ui-kit/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CanvasId, MediaObjectId } from '@hua/ids'
@@ -22,21 +24,18 @@ import {
   useSaveVariantMutation,
   useStoryAssetDetailQuery,
   useUpdateAssetImageMutation,
-  useUploadAssetImageMutation,
   type StoryAssetsActions,
 } from './queries.ts'
 import {
   ASSET_MEDIA_ROUTE_PREFIX,
   assetMediaThumbUrl,
   assetTypeLocaleKey,
-  isAllowedAssetImageMime,
-  isAllowedAssetImageSize,
   mapAssetErrorKey,
   orderAssetVariants,
   previewVariantRefKey,
   resolveVariantImages,
 } from './ref-preview.ts'
-import { MAX_ASSET_IMAGE_UPLOAD_BYTES } from '../types.ts'
+import { AssetImageUpload } from './AssetImageUpload.tsx'
 import css from './assets.module.css'
 
 type Translate = PropsLocale<'huaAssets'>['t']
@@ -47,6 +46,7 @@ export interface AssetDetailPanelProps {
   readonly asset: AssetView
   /** Active canvas ID used when locating or creating an image-generation node, if available. */
   readonly activeCanvasId: CanvasId | null
+  readonly links?: CanvasAssetLinks | undefined
   readonly embedded?: boolean
   readonly label?: string
   /** Reserved ref keys in the active scope for accurate `@var_*` previews. */
@@ -201,6 +201,7 @@ export function AssetDetailPanel({
   asset,
   activeCanvasId,
   embedded,
+  links,
   label,
   takenRefKeys,
   actions,
@@ -225,7 +226,6 @@ export function AssetDetailPanel({
   })
   const saveVariantMutation = useSaveVariantMutation(actions)
   const deleteVariantMutation = useDeleteVariantMutation(actions)
-  const uploadMutation = useUploadAssetImageMutation(actions)
   const updateImageMutation = useUpdateAssetImageMutation(actions)
   const removeImageMutation = useRemoveAssetImageMutation(actions)
   const openNodeMutation = useOpenAssetImageNodeMutation(actions)
@@ -236,11 +236,9 @@ export function AssetDetailPanel({
   const [titleInput, setTitleInput] = useState('')
   const [parentVariantId, setParentVariantId] = useState<VariantId | ''>(asset.defaultVariantId)
   const [copyFeedback, setCopyFeedback] = useState<CopyFeedback | null>(null)
-  const [uploadValidationError, setUploadValidationError] = useState<string | null>(null)
   const [failedThumbIds, setFailedThumbIds] = useState<ReadonlySet<AssetImageId>>(() => new Set())
   const [canvasNotice, setCanvasNotice] = useState<CanvasJumpNotice | null>(null)
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const stateKeyFieldId = useId()
   const titleFieldId = useId()
@@ -249,7 +247,6 @@ export function AssetDetailPanel({
   useEffect(() => {
     setSelectedVariantId(asset.defaultVariantId)
     setVariantForm(null)
-    setUploadValidationError(null)
     setFailedThumbIds(new Set())
     setCanvasNotice(null)
   }, [asset.id, asset.defaultVariantId])
@@ -259,6 +256,7 @@ export function AssetDetailPanel({
   }, [])
 
   const detail = detailQuery.data
+  const uses = assetUses(links, detail)
 
   const orderedVariants = useMemo(
     () => (detail ? orderAssetVariants(detail.variants, detail.defaultVariantId) : []),
@@ -408,40 +406,6 @@ export function AssetDetailPanel({
       },
     })
   }, [deleteVariantMutation, detail, selectedVariantId])
-
-  const handleFileChange = useCallback((event: ChangeEvent<HTMLInputElement>): void => {
-    const file = event.currentTarget.files?.[0]
-    event.currentTarget.value = ''
-    if (!file || !detail || !activeVariant) return
-    setUploadValidationError(null)
-    uploadMutation.reset()
-
-    if (!isAllowedAssetImageMime(file.type)) {
-      setUploadValidationError(t('galleryInvalidFile'))
-      return
-    }
-    if (file.size > MAX_ASSET_IMAGE_UPLOAD_BYTES) {
-      setUploadValidationError(t('galleryFileTooLarge'))
-      return
-    }
-    if (!isAllowedAssetImageSize(file.size)) {
-      setUploadValidationError(t('galleryInvalidFile'))
-      return
-    }
-    if (!actions.uploadImage) {
-      setUploadValidationError(t('galleryUploadUnavailable'))
-      return
-    }
-    uploadMutation.mutate({
-      scope: detail.scope,
-      assetId: detail.id,
-      request: {
-        variantId: activeVariant.id,
-        file,
-        mimeType: file.type,
-      },
-    })
-  }, [actions.uploadImage, activeVariant, detail, t, uploadMutation])
 
   const handleSetPrimary = useCallback((image: AssetImage): void => {
     if (!detail) return
@@ -727,6 +691,14 @@ export function AssetDetailPanel({
           </div>
         ) : (
           <>
+            {links && <section className={css.detailSection} data-testid="hua-asset-uses">
+              <h3 className={css.sectionTitle}>{t('usedByShots')}</h3>
+              {uses.length === 0 && <p className={css.fieldHint}>{t('unused')}</p>}
+              {uses.map((node, index) => <button key={node.id} type="button" className={css.shot}
+                onClick={() => { actions.navigateCanvas?.({ canvasId: links.canvasId, nodeId: node.id }) }}>
+                {index + 1}. {node.title}
+              </button>)}
+            </section>}
             {detail.videos.length > 0 && <section className={css.detailSection} data-testid="asset-videos">
               <h3 className={css.sectionTitle}>{t('videosTitle')}</h3>
               {detail.videos.map(clip => {
@@ -1006,36 +978,8 @@ export function AssetDetailPanel({
                     <h3 className={css.sectionTitle}>{t('galleryTitle')}</h3>
                     <span className={css.fieldHint}>{t('galleryUploadHint')}</span>
                   </div>
-                  <div className={css.uploadControls}>
-                    <input
-                      accept="image/png,image/jpeg,image/webp,image/gif"
-                      className={css.hiddenFileInput}
-                      data-testid="hua-gallery-file-input"
-                      onChange={handleFileChange}
-                      ref={fileInputRef}
-                      type="file"
-                    />
-                    <button
-                      className={css.secondaryButton}
-                      data-testid="hua-gallery-upload-btn"
-                      disabled={uploadMutation.isPending || !actions.uploadImage}
-                      onClick={() => { fileInputRef.current?.click() }}
-                      type="button"
-                    >
-                      {uploadMutation.isPending ? t('galleryUploading') : t('galleryUpload')}
-                    </button>
-                  </div>
+                  <AssetImageUpload key={detail.id} actions={actions} detail={detail} variantId={activeVariant.id} t={t} />
                 </div>
-
-                {uploadValidationError ? (
-                  <p className={css.errorText} data-testid="hua-gallery-upload-error" role="alert">
-                    {uploadValidationError}
-                  </p>
-                ) : uploadMutation.error ? (
-                  <p className={css.errorText} data-testid="hua-gallery-upload-error" role="alert">
-                    {t(mapAssetErrorKey(uploadMutation.error))}
-                  </p>
-                ) : null}
 
                 {removeImageMutation.error ? (
                   <p className={css.errorText} role="alert">

@@ -54,6 +54,7 @@
   border-color: color-mix(in srgb, var(--ink) 55%, transparent);
   box-shadow: 0 3px 12px #0002;
 }
+.surface [data-node-id][data-asset-highlighted=true],
 .surface [data-node-id][data-agent-highlighted=true] {
   outline: 2px solid var(--hua-reference);
   outline-offset: 2px;

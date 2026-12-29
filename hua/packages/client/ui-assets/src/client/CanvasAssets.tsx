@@ -87,18 +87,23 @@ function AssetComposer({ ctx, editors, session, inputActions, useInput, referenc
   return <span ref={anchor} hidden={!failed} role="alert">{failed && ctx.locale.bind('huaAssets')('insertError')}</span>
 }
 
-interface DrawerProps extends StoryAssetsBoardProps {
+interface DrawerProps extends StoryAssetsBoardProps, Pick<PropsRuntime<'hua.canvas.actions'>, 'assetLinks' | 'onAssetPanelChange'> {
   readonly canvasId: CanvasId
   readonly editors: Editors
   readonly subscribe: (id: CanvasId, show: (assetId: AssetId) => void) => () => void
 }
 
-function CanvasAssets({ canvasId, t, actions, queryClient, editors, subscribe }: DrawerProps) {
+function CanvasAssets({ canvasId, t, actions, queryClient, editors, subscribe, assetLinks, onAssetPanelChange }: DrawerProps) {
   const trigger = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState<{ assetId?: AssetId; revision: number }>()
   useLayoutEffect(() => subscribe(canvasId, assetId => {
     setOpen(previous => ({ assetId, revision: (previous?.revision ?? 0) + 1 }))
   }), [canvasId, subscribe])
+  const visible = !!open
+  useLayoutEffect(() => {
+    onAssetPanelChange?.(visible)
+    return () => { onAssetPanelChange?.(false) }
+  }, [visible, onAssetPanelChange])
   const host = trigger.current?.closest('section')?.querySelector('[data-canvas-surface]')?.parentElement
   const toggle = useCallback(() => { setOpen(current => current ? undefined : { revision: 0 }) }, [])
   function close() {
@@ -116,7 +121,7 @@ function CanvasAssets({ canvasId, t, actions, queryClient, editors, subscribe }:
       }}>
         <StoryAssetsBoard key={open.revision} actions={actions} canvasId={canvasId} queryClient={queryClient}
           {...(open.assetId && { initialSelectedAssetId: open.assetId })} t={t}
-          drawer={{ close, insert: item => {
+          drawer={{ close, assetLinks, insert: item => {
             const workspace = host.closest('[data-mode]')
             return !!workspace && !!editors.get(workspace)?.(item)
           } }} />

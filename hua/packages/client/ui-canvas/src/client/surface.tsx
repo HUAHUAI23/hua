@@ -15,6 +15,8 @@ import { buildNodeVersionGallery, buildVersionViewerRequest } from './version-ga
 import { NodeHistoryRail } from './node-history.tsx'
 import { hasDownstreamRunnableNodes } from './continuation.ts'
 import { SLOT_DRAG_TYPE } from './media-slots.tsx'
+import { assetUsage } from './asset-usage.ts'
+import { withAssetReference } from './asset-reference.ts'
 import { useMediaImport } from './media-import.ts'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import {
@@ -162,7 +164,7 @@ function miniMapColor(node: { selected?: boolean }) {
   return node.selected ? '#3779eb' : '#8497b6'
 }
 
-type Props = Pick<PropsRuntime<'hua.canvas.surface'>, 'canvasId' | 'conversationVisible' | 'onUndoChange' | 'onTopicChange' | 'closeSettings' | 'focus'> & PropsLocale<'huaFlow'> & Partial<PropsRenderSlots<'hua.canvas.prompts'>> & {
+type Props = Pick<PropsRuntime<'hua.canvas.surface'>, 'canvasId' | 'conversationVisible' | 'onUndoChange' | 'onAssetLinks' | 'onTopicChange' | 'closeSettings' | 'focus'> & PropsLocale<'huaFlow'> & Partial<PropsRenderSlots<'hua.canvas.prompts'>> & {
   actions: Actions
   images: Images
   registry?: NodeUiRegistry
@@ -380,6 +382,7 @@ export function Surface({
   conversationVisible,
   onUndoChange,
   closeSettings,
+  onAssetLinks,
   onTopicChange,
   focus,
   actions,
@@ -450,6 +453,7 @@ export function Surface({
   const [graph, setGraph] = useState<Graph>()
   const [loadedModels, setLoadedModels] = useState<readonly GenerationModelOption[]>([])
   const [highlightStore] = useState(createHighlightStore)
+  const [assetHighlights] = useState(createHighlightStore)
   const [editingStore] = useState(createHighlightStore)
   useEffect(() => actions.onAgentEdits?.(ids => { editingStore.replace(ids) }), [actions, editingStore])
   const [runtimeStore] = useState(createNodeRuntimeStore)
@@ -1811,7 +1815,36 @@ export function Surface({
       x,
       y,
     }),
-  focusPane, registry.get('local_upload')?.defaultSize)
+  focusPane, registry.get('local_upload')?.defaultSize, (target, mediaId) => {
+    const node = effectiveGetNode(target)
+    if (!mirror || !node || !resolvedOnChangeNode) return 'mediaWriteFailed'
+    const runtime = effectiveGetRuntime(node.id)
+    if (runtime?.uploadingMedia || isBusyRuntimeState(runtime) || runStateSync !== 'ready') return 'referenceBusy'
+    const continued = mirror.listEdges().some(edge => edge.target === node.id && edge.kind === 'continuation')
+    const next = withAssetReference(node, mediaId, pendingEdits.mergeNodes(mirror.listNodes()), resolvedModels, continued)
+    if (typeof next === 'string') return next
+    resolvedOnChangeNode(node.id, next)
+    if (next.nodeType === 'video_generation') setVideoModes(current => new Map(current).set(node.id, 'references'))
+    return undefined
+  })
+  const dropImage = useRef(mediaImport.dropStoryImage)
+  dropImage.current = mediaImport.dropStoryImage
+  const target = selectedNode?.data.nodeType === 'image_generation' || selectedNode?.data.nodeType === 'video_generation'
+    ? selectedNode.id : undefined
+  const revision = mirror?.seq
+  const usage = useMemo(() => onAssetLinks && mirror ? assetUsage(pendingEdits.mergeNodes(mirror.listNodes())) : undefined,
+    [onAssetLinks, mirror, pendingEdits, revision, pendingWrites])
+  useLayoutEffect(() => {
+    if (!usage || !onAssetLinks) return
+    onAssetLinks({
+      canvasId, target, usage, highlight: ids => { assetHighlights.replace(ids) },
+      attach: (id, mediaObjectId, name) => { void dropImage.current({ mediaObjectId, name }, undefined, id) },
+    })
+  }, [canvasId, onAssetLinks, usage, target, assetHighlights])
+  useLayoutEffect(() => () => {
+    assetHighlights.clear()
+    onAssetLinks?.(undefined)
+  }, [assetHighlights, canvasId, onAssetLinks])
   const disabled = blocked || mediaImport.state === 'uploading'
   const chooseUploadForNode = useCallback((targetId: NodeId) => {
     if (disabled || !generation?.replaceUpload || !replacement.current) return
@@ -1848,6 +1881,7 @@ export function Surface({
       onRefreshModels: generation && !models ? handleRefreshModels : undefined,
       validateParams: bridgeValidateParams,
       editing: editingStore,
+      assetHighlights,
       isHighlighted: highlightStore.isHighlighted,
       subscribeHighlight: highlightStore.subscribe,
       collapsedGroupIds,
@@ -1860,7 +1894,7 @@ export function Surface({
       ...(documents ? { documents } : {}),
       canvasId,
     } : null),
-    [mirror, registry, billing, quoteNode, urlFor, t, resolvedModels, pendingEdits, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, resolvedOnChangeNode, selectOutput, selectUpload, chooseUploadForNode, disabled, focusPane, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, editingStore, collapsedGroupIds, toggleGroupCollapse, handleGroupLayoutChange, locateNode, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia, documents, canvasId],
+    [mirror, registry, billing, quoteNode, urlFor, t, resolvedModels, pendingEdits, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, resolvedOnChangeNode, selectOutput, selectUpload, chooseUploadForNode, disabled, focusPane, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, assetHighlights, editingStore, collapsedGroupIds, toggleGroupCollapse, handleGroupLayoutChange, locateNode, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia, documents, canvasId],
   )
   const canAlign = useMemo(
     () => multiple && canAlignSelection(selectedNodes, projectedGraph?.nodes ?? []),
