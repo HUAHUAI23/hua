@@ -590,6 +590,10 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
       await app.chat(promptStoryboard)
 
       await app.waitForApprovalPrompt()
+      // 审批卡可能先于进度标题出现，等生图准备阶段结束后再核对画面。
+      await expect(app.page.locator('[data-process-activity]').filter({
+        hasText: /^准备调用工具\s*·\s*generate_image$/u,
+      })).toHaveCount(0)
       await captureWalkthroughStep(app.page, '08-ep2-spend-approval', { dark: true })
       await app.approveSpend({ scope: 'always' })
 

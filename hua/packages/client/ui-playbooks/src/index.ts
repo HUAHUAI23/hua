@@ -1,6 +1,7 @@
 /** 工作台 Host 端挂载成片控制器，为当前会话提供文字创作位置。 */
 import type { Context } from '@deepseek-ai/cordis'
 import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
+import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller/types'
 import { createUserMessage, type MessageId, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -59,12 +60,28 @@ function writingMessage(focus: WritingFocus, finalDrafts?: ScriptView['finalDraf
   })
 }
 
+async function* holdConfirmation(signal: AbortSignal) {
+  const end = Promise.withResolvers<void>()
+  const close = () => { end.resolve() }
+  signal.addEventListener('abort', close, { once: true })
+  try {
+    yield true
+    await end.promise
+  } finally {
+    signal.removeEventListener('abort', close)
+  }
+}
+
 /** 消息首次入队时固定作品和候选正文，随该条消息一起进入会话日志。 */
 export class WritingContext extends TypertRemoteService {
   static inject = ['remoteAccess', 'typert', 'typertGateway', 'agents']
   private readonly active = new Map<SessionId, WritingFocus>()
 
-  private readonly confirmed = new Map<SessionId, { focus: WritingFocus; handoff: WritingHandoff }>()
+  private readonly confirmed = new Map<SessionRequestId, {
+    sessionId: SessionId
+    focus: WritingFocus
+    finalDrafts: WritingHandoff['finalDrafts']
+  }>()
 
   constructor(ctx: Context) {
     super(ctx, 'writingContext')
@@ -82,17 +99,17 @@ export class WritingContext extends TypertRemoteService {
         queue.set(message.id, { ...original, claimed: false })
         return
       }
-      const confirmed = this.confirmed.get(session.id)
-      if (confirmed && message.content.some(block => block.type === 'text' && block.text.includes(confirmed.handoff.text))) {
-        this.confirmed.delete(session.id)
-        queue.set(message.id, { focus: confirmed.focus, finalDrafts: confirmed.handoff.finalDrafts, claimed: false })
-        return
+      if ('rpcId' in message.source) {
+        const confirmed = this.confirmed.get(message.source.rpcId)
+        if (confirmed?.sessionId === session.id) {
+          this.confirmed.delete(message.source.rpcId)
+          queue.set(message.id, { focus: confirmed.focus, finalDrafts: confirmed.finalDrafts, claimed: false })
+          return
+        }
       }
       const focus = this.active.get(session.id)
       queue.set(message.id, { focus, finalDrafts: readFinalDrafts(this.ctx, focus), claimed: false })
     })
-    // 发送已通过核对后可能立即切换作品。位置订阅结束不能撤销正在入队的选择。
-    this.ctx.on('session/disposed', session => { this.confirmed.delete(session.id) })
     this.ctx.on('agent/inbox/discarded', ({ agent, message }) => {
       const queue = pending.get(agent.session)
       const entry = queue?.get(message.id)
@@ -127,23 +144,41 @@ export class WritingContext extends TypertRemoteService {
 
   /**
    * @param sessionId - 正在发送制作要求的写作会话。
+   * @param requestId - 本次发送的请求 ID，入队时对应消息来源的 rpcId。
    * @param handoff - 输入框中选定的作品、定稿引用与制作要求。
-   * @returns 全部引用仍有效时为真。失败时保留草稿，等待作者重新确认。
+   * @param signal - 本次发送结束或取消时释放未入队的选择。
+   * @returns 全部引用仍有效时发出真，确认只供本次请求领取一次。
    */
-  @Remote('confirmHandoff')
-  confirmHandoff(sessionId: SessionId, handoff: WritingHandoff): boolean {
+  @Remote({ mode: 'stream' })
+  async *confirmHandoff(
+    sessionId: SessionId, requestId: SessionRequestId, handoff: WritingHandoff, signal: AbortSignal,
+  ): RemoteStream<boolean> {
+    const focus = this.checkHandoff(sessionId, handoff)
+    if (!focus || !requestId.trim() || this.confirmed.has(requestId) || signal.aborted) {
+      yield false
+      return
+    }
+    const selection = { sessionId, focus, finalDrafts: handoff.finalDrafts }
+    this.confirmed.set(requestId, selection)
+    try {
+      yield* holdConfirmation(signal)
+    } finally {
+      if (this.confirmed.get(requestId) === selection) this.confirmed.delete(requestId)
+    }
+  }
+
+  private checkHandoff(sessionId: SessionId, handoff: WritingHandoff): WritingFocus | undefined {
     const focus = this.active.get(sessionId)
-    if (!focus || focus.scriptId !== handoff.scriptId || !handoff.text.trim() || !handoff.finalDrafts.length) return false
+    if (!focus || focus.scriptId !== handoff.scriptId || !handoff.text.trim() || !handoff.finalDrafts.length) return undefined
     const drafts = readFinalDrafts(this.ctx, focus)
-    if (!drafts) return false
+    if (!drafts) return undefined
     const available = new Map(drafts.map(draft => [draft.episode, draft]))
     for (const selected of handoff.finalDrafts) {
       const draft = available.get(selected.episode)
-      if (!draft || draft.documentId !== selected.documentId || draft.version !== selected.version) return false
+      if (!draft || draft.documentId !== selected.documentId || draft.version !== selected.version) return undefined
       available.delete(selected.episode)
     }
-    this.confirmed.set(sessionId, { focus, handoff })
-    return true
+    return focus
   }
 
   /**
@@ -155,15 +190,10 @@ export class WritingContext extends TypertRemoteService {
   @Remote({ mode: 'stream' })
   async *follow(sessionId: SessionId, focus: WritingFocus, signal: AbortSignal): RemoteStream<boolean> {
     if (signal.aborted) return
-    const end = Promise.withResolvers<void>()
-    const close = () => { end.resolve() }
-    signal.addEventListener('abort', close, { once: true })
     this.active.set(sessionId, focus)
     try {
-      yield true
-      await end.promise
+      yield* holdConfirmation(signal)
     } finally {
-      signal.removeEventListener('abort', close)
       if (this.active.get(sessionId) === focus) this.active.delete(sessionId)
     }
   }

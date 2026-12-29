@@ -300,23 +300,27 @@ export class ConversationController extends Service implements IConversation {
         else ownership.retiredUnobserved = true
       },
     })
-    let content: Parameters<SessionFace['prompt']>[0]
+    const submit = async (content: Parameters<SessionFace['prompt']>[0]): Promise<SubmitOutcome> => {
+      signal?.throwIfAborted()
+      // An Inbox row can establish acceptance before the receipt.
+      const result = await Promise.race([session.prompt(content, mode, signal, submission.requestId), acceptance.promise])
+      if (result !== undefined && !result.ok) return { kind: 'error' }
+      ownership.accepted = true
+      if (ownership.retiredUnobserved) this.releaseDraftAttachments(attachments)
+      return { kind: 'success' }
+    }
     try {
       await nextPaint()
       const uploaded = await serializeAttachments()
-      content = [...uploaded, ...(text === '' ? [] : [{ type: 'text' as const, text }])]
+      const content = [...uploaded, ...(text === '' ? [] : [{ type: 'text' as const, text }])]
+      if (!signal) return await submit(content)
+      return await this.ctx.waterfall('conversation/submit-prompt', {
+        sessionId: session.sessionId, requestId: submission.requestId, signal,
+      }, () => submit(content))
     } catch (error) {
-      submission.abandon()
+      if (!ownership.accepted) submission.abandon()
       throw error
     }
-    // An Inbox row can show the acceptance before the receipt; a receipt that fails afterwards changes
-    // nothing here because the Host already holds the message.
-    const result = await Promise.race([session.prompt(content, mode, signal, submission.requestId), acceptance.promise])
-    if (result !== undefined && !result.ok) return { kind: 'error' }
-    ownership.accepted = true
-    // An accepted prompt whose echo already retired unobserved, as when its queue entry was removed.
-    if (ownership.retiredUnobserved) this.releaseDraftAttachments(attachments)
-    return { kind: 'success' }
   }
 
   /**

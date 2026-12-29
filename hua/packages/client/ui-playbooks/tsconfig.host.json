@@ -8,6 +8,7 @@
   "include": ["src/index.ts", "src/types.ts"],
   "references": [
     { "path": "../../../../vendor/cordis" },
+    { "path": "../../../../packages/api/session-controller/tsconfig.host.json" },
     { "path": "../../../../packages/core/agent" },
     { "path": "../../../../packages/core/session" },
     { "path": "../../../../packages/llm/llm" },

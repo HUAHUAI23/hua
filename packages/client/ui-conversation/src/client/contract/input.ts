@@ -8,6 +8,8 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionBinding } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { InboxState } from '@deepseek-ai/dsh-agent/types'
 import type { ObservableSnapshot, SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { Branded } from '@deepseek-ai/dsh-brand'
@@ -139,6 +141,16 @@ export interface InputTriggerController {
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
+    /**
+     * Bind serialized references to one prompt before Host admission. Reject before delegation to retain the draft.
+     * @param attempt - Target Session, submission identity and the same cancellation signal used by the reference codecs.
+     * @param next - Submit once and settle on acceptance or refusal. Release attempt resources when this settles.
+     * @mode waterfall
+     */
+    'conversation/submit-prompt'(
+      attempt: { readonly sessionId: SessionId; readonly requestId: SessionRequestId; readonly signal: AbortSignal },
+      next: () => Promise<SubmitOutcome>,
+    ): Promise<SubmitOutcome>
     /**
      * Claim a command token for the scoped input machine.
      * @param request - command claim and span.
