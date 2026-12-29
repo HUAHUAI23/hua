@@ -99,7 +99,7 @@ const intents = {
         text: z.string(), authorEdits: z.array(z.string()), previousRequests: z.array(z.string()),
       }).optional(),
       written: z.strictObject({
-        text: z.string().min(1), cutLine: z.string().optional(), requests: z.array(z.string()),
+        text: z.string().min(1), requests: z.array(z.string()),
       }).optional(),
     }).optional(),
     instruction: z.string(), target, source: source.optional(), draft: source.optional(), continuity: z.array(source).optional(),

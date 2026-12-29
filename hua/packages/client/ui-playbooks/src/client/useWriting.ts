@@ -169,7 +169,7 @@ export function useWriting({ actions, place, sessionId, view, reload, navigate }
 
   async function start(target: ScriptView, position: Position, request?: string, continueFrom?: RunId): Promise<void> {
     const quote = await actions.estimate({
-      ...(continueFrom && { continueFrom }),
+      ...(continueFrom !== undefined && { continueFrom }),
       ...(target.activeRun?.state === 'awaiting_checkpoint' && {
         candidate: { runId: target.activeRun.id, ...(request && candidateEdited && candidate !== undefined && { text: candidate }) },
       }),

@@ -76,8 +76,8 @@ const en: Omit<WritingRules, 'constraint'> = {
 
 /** 接着已写好的开头写时追加的规则，方法预览不展示。 */
 export const continuationRule = {
-  'zh-Hans': '`writtenText` 是本步成果已写好的开头，原样保留。只交付接在它后面的部分，从新的一行开始，不要重复、改写或概括它。有 `unfinishedLine` 时，它是紧接其后没写完的一行，先把这一行从头写完整。后续内容按本轮要求写，并与开头衔接。',
-  en: '`writtenText` is the finished opening of this step’s result and stays exactly as it is. Deliver only what follows it, starting on a new line; never repeat, rewrite or summarize it. When `unfinishedLine` is present, it is the interrupted line right after the opening: write that line again in full first. Write the rest to the current request and keep it consistent with the opening.',
+  'zh-Hans': '`writtenText` 是本步成果已写好的开头，原样保留。只交付紧接其后的部分，不要重复、改写或概括它。末行没写完时直接续上，需要另起一行时先输出换行。后续内容按本轮要求写，并与开头衔接。',
+  en: '`writtenText` is the finished opening of this step’s result and stays exactly as it is. Deliver only what follows it. Never repeat, rewrite or summarize it. Continue an interrupted line in place. To start a new line, include the newline first. Write the rest to the current request and keep it consistent with the opening.',
 } satisfies Record<PromptLocale, string>
 
 /**

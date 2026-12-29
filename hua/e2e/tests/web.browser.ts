@@ -6,6 +6,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { createInterface } from 'node:readline'
 import { expect, test, type Page, type WebSocketRoute } from 'playwright/test'
 import { catServer, draw, orange } from '../cat-script.ts'
@@ -96,10 +97,12 @@ async function withWeb(page: Page, run: (requests: unknown[], restarted: boolean
   } finally { await rm(home, { recursive: true, force: true, maxRetries: 5 }) }
 }
 
-// 只切断浏览器与 Host 的连接。厂商仍可处理请求，等新连接收到数据后才回复。
+// 只切断浏览器与 Host 的连接。断线期间阻止下一条连接到达 Host。
 async function interceptConnection(page: Page) {
   let connected: { client: WebSocketRoute; server: WebSocketRoute } | undefined
-  await page.routeWebSocket('**/api/remote.mux', client => {
+  let gate: Promise<void> | undefined
+  await page.routeWebSocket('**/api/remote.mux', async client => {
+    if (gate) await gate
     const server = client.connectToServer()
     const connection = { client, server }
     server.onMessage(message => {
@@ -107,11 +110,19 @@ async function interceptConnection(page: Page) {
       client.send(message)
     })
   })
-  return async () => {
+  return async (offline?: () => Promise<void>) => {
     const previous = connected
     if (!previous) throw new Error('未收到 Host 消息')
     const original = await page.evaluateHandle(() => document)
-    await Promise.all([previous.client.close({ code: 1012 }), previous.server.close({ code: 1012 })])
+    const resume = Promise.withResolvers<void>()
+    gate = resume.promise
+    try {
+      await Promise.all([previous.client.close({ code: 1012 }), previous.server.close({ code: 1012 })])
+      await offline?.()
+    } finally {
+      gate = undefined
+      resume.resolve()
+    }
     await expect.poll(() => connected !== previous).toBe(true)
     expect(await original.evaluate(before => before === document)).toBe(true)
   }
@@ -152,54 +163,69 @@ test('对话等待模型时断线，重连后只收到一次回复且能继续�
   } })
 })
 
-test('写作时断线，重连后接着显示全部正文且只请求一次', async ({ page }) => {
-  const reconnect = await interceptConnection(page)
-  const story = '第一集林岚抵达雾港接下密信。第二集渡船失联。'
-  const resume = Promise.withResolvers<void>()
-  const finish = Promise.withResolvers<void>()
-  let requests = 0
-  async function* chunks() {
-    yield '断线前写出的开头。\n\n'
-    await resume.promise
-    yield '断线期间写出的段落。\n\n'
-    await finish.promise
-    yield '重连后写完的结尾。'
-  }
-  await withWeb(page, async () => {
-    try {
-      await useChinese(page)
-      await page.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '文字创作', exact: true }).click()
-      await page.getByTestId('playbooks-new-script-card').click()
-      const form = page.getByTestId('create-script-modal')
-      await form.getByTestId('create-script-title').fill('雾港密信')
-      await form.getByTestId('create-script-story').fill(story)
-      await form.getByRole('button', { name: '新建作品', exact: true }).click()
-      const detail = page.getByTestId('playbook-script-detail')
-      await detail.getByRole('button', { name: /^开始写作：/ }).click()
-      const live = detail.getByTestId('live-manuscript')
-      await expect(live).toContainText('断线前写出的开头')
-      await reconnect()
-      resume.resolve()
-      await expect(live).toContainText('断线期间写出的段落')
-      await expect(live).toContainText('断线前写出的开头')
-      await captureThemes(page, 'writing-reconnected')
-      finish.resolve()
-      await expect(detail.getByTestId('manuscript-panel').getByText('候选稿', { exact: true })).toBeVisible()
-      await expect(detail.getByTestId('manuscript-panel')).toContainText('重连后写完的结尾')
-      await expect(detail.getByRole('button', { name: /^确认并继续：/ })).toBeEnabled()
-      expect(requests).toBe(1)
-    } finally {
-      resume.resolve()
-      finish.resolve()
+for (const doneOffline of [false, true]) {
+  test('写作时断线，' + (doneOffline ? '断线期间已写完，重连后显示候选稿' : '重连后接着显示全部正文') + '且只请求一次', async ({ page }) => {
+    const reconnect = await interceptConnection(page)
+    const story = '第一集林岚抵达雾港接下密信。第二集渡船失联。'
+    const resume = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    const ending = doneOffline ? '断线期间写完的结尾。' : '重连后写完的结尾。'
+    let requests = 0
+    async function* chunks() {
+      yield '断线前写出的开头。\n\n'
+      await resume.promise
+      yield '断线期间写出的段落。\n\n'
+      await finish.promise
+      yield ending
     }
-  }, { replay: {
-    llm: ({ apiKey }) => createScriptedLlmServer({ apiKey }, blocks => {
-      if (!blocks.some(block => block.text?.includes(story))) return '雾港密信'
-      requests += 1
-      return { chunks: chunks() }
-    }),
-  } })
-})
+    await withWeb(page, async (_requests, _restarted, home) => {
+      try {
+        await useChinese(page)
+        await page.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '文字创作', exact: true }).click()
+        await page.getByTestId('playbooks-new-script-card').click()
+        const form = page.getByTestId('create-script-modal')
+        await form.getByTestId('create-script-title').fill('雾港密信')
+        await form.getByTestId('create-script-story').fill(story)
+        await form.getByRole('button', { name: '新建作品', exact: true }).click()
+        const detail = page.getByTestId('playbook-script-detail')
+        await detail.getByRole('button', { name: /^开始写作：/ }).click()
+        const live = detail.getByTestId('live-manuscript')
+        await expect(live).toContainText('断线前写出的开头')
+        await reconnect(async () => {
+          resume.resolve()
+          if (doneOffline) finish.resolve()
+          const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
+          try {
+            const run = db.prepare('SELECT state, partial_text FROM script_runs')
+            if (doneOffline) await expect.poll(() => run.get()?.state).toBe('awaiting_checkpoint')
+            else await expect.poll(() => run.get()?.partial_text).toContain('断线期间写出的段落')
+          } finally { db.close() }
+        })
+        if (!doneOffline) {
+          await expect(live).toContainText('断线期间写出的段落')
+          await expect(live).toContainText('断线前写出的开头')
+          await captureThemes(page, 'writing-reconnected')
+          finish.resolve()
+        }
+        await expect(detail.getByTestId('manuscript-panel').getByText('候选稿', { exact: true })).toBeVisible()
+        for (const part of ['断线前写出的开头', '断线期间写出的段落', ending]) {
+          await expect(detail.getByTestId('manuscript-panel')).toContainText(part)
+        }
+        await expect(detail.getByRole('button', { name: /^确认并继续：/ })).toBeEnabled()
+        expect(requests).toBe(1)
+      } finally {
+        resume.resolve()
+        finish.resolve()
+      }
+    }, { replay: {
+      llm: ({ apiKey }) => createScriptedLlmServer({ apiKey }, blocks => {
+        if (!blocks.some(block => block.text?.includes(story))) return '雾港密信'
+        requests += 1
+        return { chunks: chunks() }
+      }),
+    } })
+  })
+}
 
 test('异步生图轮询时断线，重连后任务和画布对话继续且只提交一次', async ({ page }) => {
   const reconnect = await interceptConnection(page)

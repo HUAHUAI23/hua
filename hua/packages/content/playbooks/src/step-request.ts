@@ -22,6 +22,13 @@ export function isActiveRunState(state: RunState): boolean {
   return state === 'queued' || state === 'running' || state === 'awaiting_checkpoint' || state === 'applying' || state === 'unknown'
 }
 
+/** @param step - 明确指定的运行 ID 不可为空，否则不得退回从头写作。 */
+export function checkRunIds(step: Step): void {
+  if ((step.continueFrom !== undefined && !step.continueFrom.trim()) || (step.candidate && !step.candidate.runId.trim())) {
+    throw new PlaybookError('HUA_PLY_MISSING_INPUT')
+  }
+}
+
 /**
  * 比较两个工作台坐标是否指向同一阶段、步骤和集号。
  * @param left - 左侧位置。
@@ -206,7 +213,7 @@ export function quoteStep(
     episode: slot.position.episode,
     ...(step.authorRequest !== undefined && { authorRequest: step.authorRequest }),
     ...(step.candidate && { candidate: step.candidate }),
-    ...(step.continueFrom && { continueFrom: step.continueFrom }),
+    ...(step.continueFrom !== undefined && { continueFrom: step.continueFrom }),
   }
   const checkpoint = step.candidate ? 'required' : slot.definition.checkpoint ?? 'required'
   const requestDigest = canonicalDigest([edit, request, materials, ceiling, checkpoint, ...(route ? [route] : [])])

@@ -144,23 +144,29 @@ export function parseScreenplayOutput(raw: string): ChainOutputParseResult<strin
   return { ok: true, value: text }
 }
 
-/**
- * 截取停下时已写出的正文，供下一次运行接着写。
- * @param text - 停下时的可见原文，可能带未闭合的外层代码围栏。
- * @returns 止于完整行的开头和未写完的一行。没有完整行，或开头本身过不了检查时为 undefined。
- */
-export function splitWrittenText(text: string): Pick<WrittenOpening, 'text' | 'cutLine'> | undefined {
-  const body = text.replace(LEADING_FENCE, '')
-  const end = body.lastIndexOf('\n') + 1
-  const opening = body.slice(0, end)
-  if (!parseScreenplayOutput(opening).ok) return undefined
-  const cutLine = body.slice(end).trim()
-  return { text: opening, ...(cutLine && { cutLine }) }
+/** 外层 Markdown 围栏属于输出协议，停止时可能还没收到结束行。 */
+function screenplayBody(raw: string): string {
+  if (!LEADING_FENCE.test(raw)) return raw
+  return raw.replace(LEADING_FENCE, '').replace(/\r?\n```\s*$/, '')
 }
 
-/** 拼接开头与续写。模型违反要求返回了整份成果时，以返回的整份为准，避免开头重复。 */
-function joinWritten(opening: string, rest: string): string {
-  return rest.startsWith(opening.trim().slice(0, 40)) ? rest : opening + rest
+/**
+ * @param text - 停下时的可见原文。
+ * @returns 包含末行的全部正文。原文本身过不了检查时不可续写。
+ */
+export function splitWrittenText(text: string): Pick<WrittenOpening, 'text'> | undefined {
+  const body = screenplayBody(text)
+  return parseScreenplayOutput(body).ok ? { text: body } : undefined
+}
+
+/**
+ * @param opening - 续写前保留的全部正文，从头写时为空串。
+ * @param reply - 本次尝试到目前为止的模型输出。
+ * @returns 实时稿和候选共用的正文。只去掉完整重复的开头。
+ */
+export function joinWrittenText(opening: string, reply: string): string {
+  const body = screenplayBody(reply)
+  return body.startsWith(opening) ? body : opening + body
 }
 
 /**
@@ -182,7 +188,7 @@ export const executeScreenplayChain: ChainExecutor = async (input, execution) =>
     locale: input.locale,
     parse: raw => {
       const parsed = parseScreenplayOutput(raw)
-      return parsed.ok && written ? parseScreenplayOutput(joinWritten(written.text, parsed.value)) : parsed
+      return parsed.ok && written ? parseScreenplayOutput(joinWrittenText(written.text, raw)) : parsed
     },
   })
   if (!output.ok) return toChainFailureCompletion(output, model.usage)

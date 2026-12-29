@@ -636,6 +636,29 @@ describe('写作过程', () => {
     expect(watch.mock.calls.length).toBeGreaterThan(count)
   })
 
+  it.each([zh.tabBasis, zh.tabVersions])('在%s页启动新一轮时切回正文，此后保留手动切换的页签', async tab => {
+    const { open, execute, settle, work, revise, announceWriting } = setup()
+    await open()
+    fireEvent.click(primary())
+    await waitFor(() => { expect(execute).toHaveBeenCalledTimes(1) })
+    await settle(work.id)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    const other = () => screen.getByRole('tab', { name: tab })
+    fireEvent.click(other())
+    execute.mockImplementationOnce(() => new Promise<ChainCompletion>(() => {}))
+    if (tab === zh.tabBasis) fireEvent.click(button(zh.rewrite))
+    else {
+      await act(() => revise('缩短开场'))
+      await settle(work.id, 'running')
+    }
+    await screen.findByTestId('live-manuscript')
+    expect(screen.getByRole('tab', { name: zh.tabText }).getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(other())
+    await announceWriting(work.id, { text: '第二稿' })
+    expect(other().getAttribute('aria-selected')).toBe('true')
+    expect(screen.queryByTestId('live-manuscript')).toBeNull()
+  })
+
   it('写作途中收起后保持收起，重新打开作品仍可接着看', async () => {
     const { write, place, mount } = await writing({ place: closedPlace() })
     await write({ text: '第一段' })
@@ -728,6 +751,26 @@ describe('写作过程', () => {
     await waitFor(() => { expect(steps()[0]!.dataset.status).toBe('writing') })
     expect(estimate.mock.calls.at(-1)![0]).toMatchObject({ ...at.outline, continueFrom: runId, authorRequest: '节奏快一点' })
     expect(composer().value).toBe('')
+  })
+
+  it('接着写未完成的改写时，界面和助手都带上恢复的待审稿 ID', async () => {
+    const { open, actions, playbooks, work, execute, settle, follow } = setup()
+    const stopped = brandString<RunId>(uuidv7())
+    actions.readScript = async (id, focus) => {
+      const view = playbooks.read(id, focus)
+      return view.activeRun?.state === 'awaiting_checkpoint' ? {
+        ...view, unfinished: { runId: stopped, state: 'cancelled', text: '改到一半', continuable: true },
+      } : view
+    }
+    await open()
+    fireEvent.click(primary())
+    await waitFor(() => { expect(execute).toHaveBeenCalledTimes(1) })
+    await settle(work.id)
+    const candidate = playbooks.read(work.id).activeRun!.id
+    await waitFor(() => { expect(follow.mock.calls.at(-1)![1]).toMatchObject({ candidateRunId: candidate, unfinishedRunId: stopped }) })
+    const estimate = vi.spyOn(actions, 'estimate')
+    fireEvent.click(card().getByRole('button', { name: zh.continueWritten }))
+    await waitFor(() => { expect(estimate).toHaveBeenCalledWith(expect.objectContaining({ continueFrom: stopped, candidate: { runId: candidate } })) })
   })
 
   it('改写停在半途时先显示正式稿，可切换查看未完成的内容', async () => {

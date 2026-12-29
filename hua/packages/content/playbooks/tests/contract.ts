@@ -10,7 +10,7 @@ import type { CanvasNode } from '@hua/contracts'
 import { newCanvasId, newNodeId, uuidv7, type ProjectId } from '@hua/ids'
 import {
   defaultMethod, PlaybookError, type FakePlaybooksOptions, type MethodDefinition, type PlaybookChanged, type PlaybookCheckpointEvent,
-  type PlaybookRunEvent, type Playbooks, type RequestId, type ScriptView, type StageId, type Step, type StepId,
+  type PlaybookRunEvent, type Playbooks, type RequestId, type RunId, type ScriptView, type StageId, type Step, type StepId,
 } from '@hua/playbooks'
 import { expect, it, vi } from 'vitest'
 
@@ -386,6 +386,17 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     policy.chainApproved = true
     documents.save(source.documentId, '新版原文', { ...person, expectedVersion: 1 })
     expect(() => service.run(step, quote.id, requestId())).toThrow(error('HUA_PLY_STALE_INPUT'))
+    expect(execute).not.toHaveBeenCalled()
+  })
+
+  it.each(['', '   '])('拒绝空运行 ID %j，不按从头写作报价或派发', id => {
+    const { service, step, execute } = setup()
+    const quote = service.estimate(step)
+    const runId = brandString<RunId>(id)
+    for (const invalid of [{ ...step, continueFrom: runId }, { ...step, candidate: { runId } }]) {
+      expect(() => service.estimate(invalid)).toThrow(error('HUA_PLY_MISSING_INPUT'))
+      expect(() => service.run(invalid, quote.id, requestId())).toThrow(error('HUA_PLY_MISSING_INPUT'))
+    }
     expect(execute).not.toHaveBeenCalled()
   })
 

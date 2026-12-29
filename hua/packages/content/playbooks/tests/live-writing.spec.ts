@@ -68,7 +68,7 @@ it('逐段正文合并发送，中途订阅先收到全文，写完后回到空�
   await Promise.all([early.stop(), late.stop()])
 })
 
-it('修正稿出现前保留上一稿，修正途中停下时留下已检查的完整稿', async () => {
+it('修正稿出现前保留上一稿，修正途中停下时留下正在显示的修正稿', async () => {
   const live = new LiveWritings(() => {})
   const reading = reader(live)
   const first = run('first')
@@ -77,9 +77,10 @@ it('修正稿出现前保留上一稿，修正途中停下时留下已检查的�
   live.push(first, event({ kind: 'text', delta: '完整的第一稿' }))
   live.push(first, event({ kind: 'received' }))
   await settle()
-  expect(live.progress(first)).toEqual({ phase: 'checking', characters: 6 })
+  expect(live.progress(first)).toEqual({ phase: 'checking', characters: 6, continuable: true })
 
   live.push(first, event({ kind: 'request' }, 2))
+  live.push(first, event({ kind: 'text', delta: '' }, 2))
   await settle()
   expect(reading.frames.at(-1)).toMatchObject({ phase: 'repairing' })
   expect(reading.seen.text).toBe('完整的第一稿')
@@ -87,7 +88,7 @@ it('修正稿出现前保留上一稿，修正途中停下时留下已检查的�
   live.push(first, event({ kind: 'text', delta: '修正' }, 2))
   await settle()
   expect(reading.seen.text).toBe('修正')
-  expect(live.text(first)).toBe('完整的第一稿')
+  expect(live.text(first)).toBe(reading.seen.text)
 
   live.push(first, event({ kind: 'text', delta: '后的稿' }, 2))
   live.push(first, event({ kind: 'received' }, 2))
@@ -110,6 +111,26 @@ it('接着写时从保留的开头显示，每次修正也从开头重来', asyn
   await reading.stop()
 })
 
+it('只在完整重复原文后去重，静默时也按时保存屏幕上的正文', async () => {
+  const save = vi.fn()
+  const live = new LiveWritings(save)
+  const reading = reader(live)
+  const next = run('next')
+  const common = '船夫撑起竹篙。'.repeat(8)
+  const opening = common + '她把密信交给了船夫。'
+  live.open(next, opening)
+  live.push(next, event({ kind: 'text', delta: common }))
+  await settle()
+  expect(reading.seen.text).toBe(opening + common)
+  live.push(next, event({ kind: 'text', delta: '她把密信交给了船夫。船开了。' }))
+  await settle()
+  expect(reading.seen.text).toBe(opening + '船开了。')
+  expect(live.text(next)).toBe(reading.seen.text)
+  vi.advanceTimersByTime(32_000)
+  expect(save.mock.calls).toEqual([['next', reading.seen.text]])
+  await reading.stop()
+})
+
 it('写作中按间隔合并保存，不随每段内容写入，换一次运行后互不影响', () => {
   const save = vi.fn<(id: RunId, text: string) => void>()
   const live = new LiveWritings(save)
@@ -119,13 +140,17 @@ it('写作中按间隔合并保存，不随每段内容写入，换一次运行�
     live.push(first, event({ kind: 'text', delta: '字' }))
     vi.advanceTimersByTime(100)
   }
-  expect(save.mock.calls.map(([id, text]) => [id, text.length])).toEqual([['first', 51], ['first', 101]])
+  expect(save.mock.calls.map(([id, text]) => [id, text.length])).toEqual([['first', 50], ['first', 100]])
 
   const second = run('second')
   live.open(second, '')
   live.close(first)
   live.push(first, event({ kind: 'text', delta: '旧' }))
   expect(live.text(first)).toBeUndefined()
-  expect(live.progress(second)).toEqual({ phase: 'reading', characters: 0 })
+  expect(live.progress(second)).toEqual({ phase: 'reading', characters: 0, continuable: false })
   expect(live.text(second)).toBeUndefined()
+  live.push(second, event({ kind: 'text', delta: '新' }))
+  live.close(second)
+  vi.advanceTimersByTime(32_000)
+  expect(save).toHaveBeenCalledTimes(2)
 })

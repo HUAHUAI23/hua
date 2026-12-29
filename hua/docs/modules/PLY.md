@@ -115,7 +115,7 @@ interface Playbooks {
 | `script_methods` | `scope_kind, scope_id, name, definition_json, fingerprint`，按作用域、更新时间和 ID 索引。内置方法在选用时固化快照 | 是 |
 | `scripts` | `scope_kind, scope_id, title, method_id, source_document_id, source_version, episodes_json, revision, archived, excerpt, episode_keys?, create_request?, create_hash?`。方法外键，集目录保存集号与标题。按作用域、更新时间和 ID 索引 | 是 |
 | `script_checkpoints` | `script_id, stage_id, step_id, episode_no, seq, parent_id?, document_id, version, inputs_json, author`。作品和同位置父记录外键。分集使用不复用的永久集键，全剧落库为 0。位置四元组加正序号唯一，最大序号为当前采纳稿。按文档 ID、版本索引 | 是 |
-| `script_runs` | `script_id, request_id, request_hash, position_json, inputs_json, target_json, author_request?, state, chain_run_id?, checkpoint_id?, error_code?`。作品外键，作品与请求 ID 唯一，链运行 ID 非空时唯一。按作品建活动状态部分唯一索引 | 否 |
+| `script_runs` | `script_id, request_id, request_hash, position_json, inputs_json, target_json, author_request?, state, chain_run_id?, checkpoint_id?, error_code?`。`position_json` 保留运行时的集号和永久集键，删集后按永久集键查询和续写。作品外键，作品与请求 ID 唯一，链运行 ID 非空时唯一。按作品建活动状态部分唯一索引 | 否 |
 
 检查点的 `inputs_json` 保存直接依据、来源位置及采纳序号，原文只记版本引用。备份表均加 `deleted_at`（可空毫秒）、`rev`（整数）、`origin_device_id`（文本），用 `huaDb.transaction` 内的 `writeSyncable` 同步写 `cloud_outbox`。业务修订与备份修订独立。活动运行的变化仅写本机表，作品修订随采纳事务递增。检查点、作品修订与运行回执同事务提交。备份恢复从方法、作品、检查点和 DOC 版本重建进度，不依赖本机运行 ID。`author_request` 只存本机，恢复的作品和升级前的运行没有以往要求。
 

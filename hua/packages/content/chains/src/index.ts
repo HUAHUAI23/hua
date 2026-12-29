@@ -34,7 +34,7 @@ export type { ChainModelBinding, ChainPreviewEvent, ChainCallUsage, ChainModelSt
 export * from './controller.ts'
 export { screenplayProtocols } from './writing/screenplay/prompt.ts'
 export {
-  MAX_SCREENPLAY_CHARS, screenplayBasisRefs, parseScreenplayOutput, splitWrittenText, executeScreenplayChain, screenplayChain,
+  MAX_SCREENPLAY_CHARS, screenplayBasisRefs, parseScreenplayOutput, splitWrittenText, joinWrittenText, executeScreenplayChain, screenplayChain,
 } from './writing/screenplay/chain.ts'
 export { assetsExtractChain, executeAssetsExtractChain } from './chains/assets-extract/chain.ts'
 export { assetsExtractProtocols } from './chains/assets-extract/prompt.ts'

@@ -105,6 +105,8 @@ Host 提供 `canvas` 和 `chains` 后，插件挂载 `chains` 命名空间。仅
 
 `screenplayChain`（位于 `src/writing/screenplay/`，内置协议见 `screenplayProtocols`）从创作意图与可选原文、上一稿、承接稿生成纯 Markdown 剧本候选，可经 `ChainRegistry` 与 `@hua/prompt-packs` 的 `writing.screenplay` 模块完成三层提示词组装。
 
+续写时 `writtenText` 含停下时的全部正文，包括最后一行。模型只交付后续文字。预览和候选共用 `joinWrittenText`，仅当回复开头逐字包含整段原文时去重。
+
 输出经 `parseScreenplayOutput` 确定性校验并接入 `runChainOutput` 有限修复循环：仅剥离首尾不可见字符与单个外层 Markdown 代码围栏，拒绝空文本、未闭合或非协议围栏、JSON/XML 结构化包装、超过 `MAX_SCREENPLAY_CHARS`（50 万字符）的超长正文以及正文中的 `@ref` 标记。命中 `@ref` 时，持久化诊断仅保留受控文案，具体标记仅写入单轮修复提示。候选按与冻结输入和应用复核一致的顺序（原文、上一稿、承接稿）携带不含区间的 `basisRefs`，确认应用后经 DOC 新建或追加 `script` 版本；上游或目标文档版本变化时拒绝写入并保留原候选。
 
 ## 内置链模块

@@ -278,6 +278,10 @@ export type WritingPhase = 'reading' | 'waiting' | 'thinking' | 'writing' | 'che
 export interface RunProgress {
   readonly phase: WritingPhase
   readonly characters: number
+  /** 此刻停止能否从当前正文继续。 */
+  readonly continuable: boolean
+  /** 改写停下后恢复的待审稿，续写时一并指定。 */
+  readonly candidateRunId?: RunId
 }
 
 /** 保留前 offset 个字符，其后换为 append。 */

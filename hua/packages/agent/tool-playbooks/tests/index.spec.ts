@@ -517,6 +517,19 @@ it('助手管理作品资料和当前步骤选择，回执带版本但不带正�
   expect(documents.read(documentId).content).toBe('新码头')
 })
 
+it('显式传空运行 ID 时不报价、不派发写作', async () => {
+  const { service, invoke, create, execute } = await host()
+  const { step } = await create()
+  const estimate = vi.spyOn(service, 'estimate')
+  for (const field of ['continueRunId', 'candidateRunId']) {
+    for (const id of ['', '  ']) {
+      expect(await invoke('run', { ...step, requestId: uuidv7(), [field]: id })).toMatchObject({ isError: true })
+    }
+  }
+  expect(estimate).not.toHaveBeenCalled()
+  expect(execute).not.toHaveBeenCalled()
+})
+
 it('报告正在写的进度，按运行保留的正文接着写，并可分页读取', async () => {
   const { ctx, service, invoke, create } = await host()
   const { scriptId, step } = await create()
@@ -545,8 +558,8 @@ it('报告正在写的进度，按运行保留的正文接着写，并可分页�
   expect(estimate).toHaveBeenLastCalledWith(expect.objectContaining({ continueFrom: runId, authorRequest: '节奏快一点' }))
 
   const reconcile = service.reconcile.bind(service)
-  vi.spyOn(service, 'reconcile').mockImplementation(id => ({ ...reconcile(id), state: 'running', progress: { phase: 'writing', characters: 1204 } }))
-  expect(await invoke('check_task', { taskId: read(scriptId).activeRun!.id })).toMatchObject({ meta: { status: 'running', phase: 'writing', characters: 1204 } })
+  vi.spyOn(service, 'reconcile').mockImplementation(id => ({ ...reconcile(id), state: 'running', progress: { phase: 'writing', characters: 1204, continuable: true, candidateRunId: brandString<RunId>(runId) } }))
+  expect(await invoke('check_task', { taskId: read(scriptId).activeRun!.id })).toMatchObject({ meta: { status: 'running', phase: 'writing', characters: 1204, continuable: true, candidateRunId: runId } })
 })
 
 it('助手按待审稿修改且不弹写作确认，能查历史并取回', async () => {

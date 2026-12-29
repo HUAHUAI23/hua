@@ -13,9 +13,9 @@ import { PlaybookError, type PlaybookErrorCode } from './errors.ts'
 import { sameBasis } from './history.ts'
 import { LiveWritings } from './live-writing.ts'
 import { locate } from './positions.ts'
-import { canonicalDigest, isActiveRunState, mapRunError, quoteStep, runIdempotencyKey, samePosition } from './step-request.ts'
+import { canonicalDigest, checkRunIds, isActiveRunState, mapRunError, quoteStep, runIdempotencyKey, samePosition } from './step-request.ts'
 import {
-  adoptedRevisions, candidateVersions, findActiveRun, findRunById, findRunByRequest, insertQueuedRun, recoveryIds, savePartialText, toRunView, unfinishedRun, updateRunState,
+  adoptedRevisions, candidateVersions, findActiveRun, findRunById, findRunByRequest, insertQueuedRun, recoveryIds, runLocation, savePartialText, toRunView, unfinishedRun, updateRunState,
   type RunRuntimeMeta, type StoredScriptRun,
 } from './stored-runs.ts'
 import type { Quote, QuoteId, RunId, RunState, RunView, Step, StepDefinition } from './types.ts'
@@ -74,6 +74,8 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       options.logger?.warn('Playbook partial text save failed', { runId: id, code: mapRunError(cause).code })
     }
   })
+
+  options.ctx.effect(() => () => { live.dispose() }, 'playbook live writing')
 
   function runView(run: StoredScriptRun, meta = runMeta.get(run.id)): RunView {
     const progress = live.progress(run)
@@ -135,7 +137,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
   }
 
   function authorRequestHash(step: Step) {
-    if (step.continueFrom) return canonicalDigest([step.candidate ?? null, step.authorRequest ?? null, step.continueFrom])
+    if (step.continueFrom !== undefined) return canonicalDigest([step.candidate ?? null, step.authorRequest ?? null, step.continueFrom])
     if (step.candidate) return canonicalDigest([step.candidate, step.authorRequest ?? null])
     return step.authorRequest === undefined ? null : canonicalDigest(step.authorRequest)
   }
@@ -150,22 +152,26 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
   }
 
   /** 接着写时保留的开头，以及写出它的各轮要求。 */
-  function readOpening(stopped: StoredScriptRun | undefined, step: Step): WrittenOpening {
-    if (!stopped || stopped.scriptId !== step.scriptId || !samePosition(stopped.position, step)
-      || !isStopped(stopped.state)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+  function readOpening(stopped: StoredScriptRun, step: Step): WrittenOpening {
+    if (!isStopped(stopped.state)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
     const opening = splitWrittenText(stopped.partialText ?? '')
-    if (!opening) throw new PlaybookError('HUA_PLY_MISSING_INPUT', { positions: [stopped.position] })
+    if (!opening) throw new PlaybookError('HUA_PLY_MISSING_INPUT', { positions: [{ stageId: step.stageId, stepId: step.stepId, episode: step.episode }] })
     const request = stopped.authorRequest?.trim()
     return { ...opening, requests: [...stopped.notes?.previousRequests ?? [], ...(request ? [request] : [])] }
   }
 
   function prepareStep(step: Step) {
-    const { work, stopped } = storage(() => database.read(db => {
+    const { work, opening } = storage(() => database.read(db => {
       const loaded = script(db, step.scriptId)
       loaded.adopted = adoptedRevisions(db, loaded.id)
-      return { work: loaded, stopped: step.continueFrom && findRunById(db, step.continueFrom) }
+      if (step.continueFrom === undefined) return { work: loaded, opening: undefined }
+      const location = runLocation(loaded.episodeKeys, step)
+      const stopped = findRunById(db, step.continueFrom)
+      if (!stopped || stopped.scriptId !== loaded.id || stopped.episodeKey !== location.episodeKey
+        || stopped.position.stageId !== location.stageId || stopped.position.stepId !== location.stepId
+        || unfinishedRun(db, loaded.id, location)?.runId !== stopped.id) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+      return { work: loaded, opening: readOpening(stopped, step) }
     }))
-    const opening = step.continueFrom && readOpening(stopped, step)
     const route = options.resolveRoute?.(work.method.scope, locate(work.slots, step).definition.model)
     if (route?.mode !== 'step') return quoteStep(work, step, options.chains, route, opening)
     const model = { provider: route.provider, model: route.model }
@@ -483,8 +489,9 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     ...catalog,
     read(id, focus) {
       const view = catalog.read(id, focus)
+      const location = runLocation(view.episodeKeys, view.focus)
       const { versions, unfinished } = storage(() => database.read(db => ({
-        versions: candidateVersions(db, id, view.focus), unfinished: unfinishedRun(db, id, view.focus),
+        versions: candidateVersions(db, id, location), unfinished: unfinishedRun(db, id, location),
       })))
       return {
         ...view,
@@ -502,11 +509,13 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     cancel: id => reconcile(id, 'cancel'),
     decide,
     estimate(step) {
+      checkRunIds(step)
       const prepared = prepareStep(step)
       rememberQuote(prepared.quote)
       return structuredClone(prepared.quote)
     },
     run(step, quoteId, requestId) {
+      checkRunIds(step)
       function findExisting() {
         return storage(() => database.read(db => {
           const { revision } = scriptMeta(db, step.scriptId)
@@ -584,7 +593,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
           })
         }
         const stored = insertQueuedRun(db, {
-          notes,
+          notes, episodeKey: runLocation(work.episodeKeys, step).episodeKey, opening: request.intent.step?.written?.text ?? null,
           autoOrigin, authorRequestHash: authorRequestHash(step),
           id, scriptId: work.id, requestId, quote, expectedRevision: step.expectedRevision, now: Date.now(),
         })

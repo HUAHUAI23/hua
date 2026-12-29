@@ -86,7 +86,7 @@ export function running(run: RunView) {
   return {
     scriptId: run.scriptId, position: { ...run.position }, runId: run.id, status: run.state,
     ...(run.jobId && { jobId: run.jobId }), ...(run.chainRunId && { chainRunId: run.chainRunId }),
-    ...(run.progress && { phase: run.progress.phase, characters: run.progress.characters }),
+    ...run.progress,
     ...(run.errorCode && { errorCode: run.errorCode }), ...(run.chainErrorCode && { causeCode: run.chainErrorCode }),
     ...(run.usage && { usage: run.usage.metrics.unpriced
       ? { ...run.usage.metrics } : { amount: run.usage.amount, currency: run.usage.currency } }),
@@ -107,6 +107,7 @@ function summary(work: ScriptView) {
     ...(here ? running(active) : active && { activeRunId: active.id }),
     ...(work.unfinished && { unfinished: {
       runId: work.unfinished.runId, status: work.unfinished.state, characters: work.unfinished.text.length, continuable: work.unfinished.continuable,
+      ...(here && active.state === 'awaiting_checkpoint' && { candidateRunId: active.id }),
     } }),
     ...(work.waiting.length && { waiting: work.waiting.slice(0, 2).map(p => ({ ...p })) }),
     ...(work.changes.length && { status: 'stale', changes: work.changes.slice(0, 1).map(change => ({

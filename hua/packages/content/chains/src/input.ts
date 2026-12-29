@@ -241,10 +241,7 @@ export function resolveContext(input: ChainRequest, services: Readers) {
               currentText: step.current.text,
               ...(step.current.authorEdits.length && { authorEdits: step.current.authorEdits }),
             }),
-            ...(step.written && {
-              writtenText: step.written.text,
-              ...(step.written.cutLine && { unfinishedLine: step.written.cutLine }),
-            }),
+            ...(step.written && { writtenText: step.written.text }),
             ...(previousRequests.length && { previousRequests }),
             ...requests,
           }

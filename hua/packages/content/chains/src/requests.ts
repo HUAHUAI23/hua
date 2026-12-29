@@ -81,10 +81,8 @@ export interface WritingRevision {
 
 /** 停下的写作已写好的开头。本次只写后续部分，结果由两段拼成。 */
 export interface WrittenOpening {
-  /** 止于最后一个完整行，保留换行。 */
+  /** 包括未换行的末行，续写时原样保留。 */
   readonly text: string
-  /** 停下时没写完的一行，由本次从行首重新写完。 */
-  readonly cutLine?: string
   /** 写出这段开头时的要求。 */
   readonly requests: readonly string[]
 }

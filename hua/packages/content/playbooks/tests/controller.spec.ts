@@ -1262,7 +1262,7 @@ it('SQLite 采纳提交后订阅收到作品、检查点和运行，回滚与重
     db.run(`INSERT INTO script_runs (id, created_at, updated_at, script_id, request_id, request_hash,
       position_json, inputs_json, target_json, state, chain_run_id)
       VALUES (?, 1, 1, ?, ?, 'digest', ?, ?, ?, 'applying', ?)`, [
-      runId, scriptId, nextRequestId(), JSON.stringify(work.focus), JSON.stringify([{ ...work.source, position: null }]),
+      runId, scriptId, nextRequestId(), JSON.stringify({ ...work.focus, episodeKey: work.focus.episode }), JSON.stringify([{ ...work.source, position: null }]),
       JSON.stringify({ kind: 'create', title: '初稿' }), chainRunId,
     ])
     db.exec(`CREATE TRIGGER fail_adoption BEFORE UPDATE ON script_runs

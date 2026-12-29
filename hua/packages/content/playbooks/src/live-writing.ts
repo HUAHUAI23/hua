@@ -3,7 +3,7 @@
  * 逐段推送、合并发送和「客户端按顺序只收到每个字一次」移植自 mina 的 `services/script-live-text.ts`。
  * hua 只有一个 Host 进程，由订阅直接读取最新正文，不需要 mina 跨副本补包的整段重发。
  */
-import type { ChainPreviewEvent } from '@hua/chains'
+import { joinWrittenText, splitWrittenText, type ChainPreviewEvent } from '@hua/chains'
 import type { Material, Position, RunId, RunProgress, ScriptId, TextPatch, WritingFrame, WritingPhase } from './types.ts'
 
 /** 向界面合并发送的间隔。 */
@@ -14,6 +14,7 @@ const SAVE_INTERVAL_MS = 5000
 interface LiveRun {
   readonly id: RunId
   readonly scriptId: ScriptId
+  readonly restoreRunId?: RunId | null
   readonly position: Position
   readonly materials: readonly Material[]
 }
@@ -24,21 +25,17 @@ interface LiveWriting extends LiveRun {
   readonly opening: string
   phase: WritingPhase
   activeAt: number
-  savedAt: number
-  text: string
-  /** 正文从头重来的次数，订阅据此整段重发。 */
-  restarts: number
+  saveTimer: ReturnType<typeof setTimeout> | undefined
+  reply: string
+  readonly text: string
   /** 收到下一次尝试的首段正文前，保留上一次的正文。 */
   restarting: boolean
-  /** 上一次已完整收到、未通过检查的正文。 */
-  checked: string | undefined
   thinking: string
 }
 
 interface Sent {
   readonly runId: RunId
-  readonly restarts: number
-  readonly text: number
+  readonly text: string
   readonly thinking: number
 }
 
@@ -56,11 +53,13 @@ export class LiveWritings {
    * @param run - 已登记的运行。
    * @param opening - 接着写时的开头，从头写时为空串。
    */
-  open({ id, scriptId, position, materials }: LiveRun, opening: string): void {
+  open({ id, scriptId, position, materials, restoreRunId }: LiveRun, opening: string): void {
     const now = Date.now()
+    clearTimeout(this.#writings.get(scriptId)?.saveTimer)
     this.#writings.set(scriptId, {
-      id, scriptId, position, materials, opening, phase: 'reading', startedAt: now, activeAt: now, savedAt: now,
-      text: opening, restarts: 0, restarting: false, checked: undefined, thinking: '',
+      id, scriptId, position, materials, restoreRunId: restoreRunId ?? null, opening, phase: 'reading', startedAt: now, activeAt: now,
+      saveTimer: undefined, reply: '', restarting: false, thinking: '',
+      get text() { return joinWrittenText(this.opening, this.reply) },
     })
     this.#notify(scriptId)
   }
@@ -84,21 +83,22 @@ export class LiveWritings {
         live.thinking += event.delta
         break
       case 'text':
+        if (!event.delta) break
         if (live.restarting) {
           live.restarting = false
-          live.restarts++
-          live.text = live.opening
+          live.reply = ''
         }
         live.phase = repairing ? 'repairing' : 'writing'
-        live.text += event.delta
-        if (live.activeAt - live.savedAt >= SAVE_INTERVAL_MS) {
-          live.savedAt = live.activeAt
-          this.save(live.id, writtenText(live))
+        live.reply += event.delta
+        if (live.saveTimer === undefined) {
+          live.saveTimer = setTimeout(() => {
+            live.saveTimer = undefined
+            this.save(live.id, live.text)
+          }, SAVE_INTERVAL_MS)
         }
         break
       case 'received':
         live.phase = 'checking'
-        live.checked = live.text
         break
     }
     this.#notify(live.scriptId)
@@ -110,7 +110,7 @@ export class LiveWritings {
    */
   text(run: Pick<LiveRun, 'id' | 'scriptId'>): string | undefined {
     const live = this.#find(run)
-    return live && writtenText(live) || undefined
+    return live?.text || undefined
   }
 
   /**
@@ -119,14 +119,27 @@ export class LiveWritings {
    */
   progress(run: Pick<LiveRun, 'id' | 'scriptId'>): RunProgress | undefined {
     const live = this.#find(run)
-    return live && { phase: live.phase, characters: live.text.length }
+    if (!live) return undefined
+    const text = live.text
+    return {
+      phase: live.phase, characters: text.length, continuable: splitWrittenText(text) !== undefined,
+      ...(live.restoreRunId && { candidateRunId: live.restoreRunId }),
+    }
   }
 
   /** @param run - 已写好或停下的运行。 */
   close(run: Pick<LiveRun, 'id' | 'scriptId'>): void {
-    if (!this.#find(run)) return
+    const live = this.#find(run)
+    if (!live) return
+    clearTimeout(live.saveTimer)
     this.#writings.delete(run.scriptId)
     this.#notify(run.scriptId)
+  }
+
+  /** Host 卸载时停止所有待保存的计时器。 */
+  dispose(): void {
+    for (const live of this.#writings.values()) clearTimeout(live.saveTimer)
+    this.#writings.clear()
   }
 
   /**
@@ -149,8 +162,9 @@ export class LiveWritings {
         wake = Promise.withResolvers<undefined>()
         const live = this.#writings.get(scriptId)
         if (live) {
-          const frame = nextFrame(live, sent)
-          sent = { runId: live.id, restarts: live.restarts, text: live.text.length, thinking: live.thinking.length }
+          const text = live.text
+          const frame = nextFrame(live, text, sent)
+          sent = { runId: live.id, text, thinking: live.thinking.length }
           yield frame
         } else if (sent || !started) {
           sent = undefined
@@ -177,22 +191,17 @@ export class LiveWritings {
   }
 }
 
-/** 修正途中停下时，上一次的完整正文比刚开头的修正稿更有用。 */
-function writtenText({ phase, checked, text }: LiveWriting): string {
-  return phase === 'repairing' && checked !== undefined ? checked : text
-}
-
 function patch(text: string, sent: number): TextPatch {
   return { offset: sent, append: text.slice(sent) }
 }
 
-function nextFrame(live: LiveWriting, sent: Sent | undefined): WritingFrame {
+function nextFrame(live: LiveWriting, text: string, sent: Sent | undefined): WritingFrame {
   const previous = sent?.runId === live.id ? sent : undefined
   const now = Date.now()
   return {
     kind: 'writing', runId: live.id, position: live.position, phase: live.phase,
     elapsedMs: now - live.startedAt, idleMs: now - live.activeAt,
-    text: patch(live.text, previous?.restarts === live.restarts ? previous.text : 0),
+    text: patch(text, previous && text.startsWith(previous.text) ? previous.text.length : 0),
     thinking: patch(live.thinking, previous?.thinking ?? 0),
     ...(!previous && { materials: live.materials }),
   }

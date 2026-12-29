@@ -256,6 +256,7 @@ export function ScriptDetailShell({
     // 写作开始时展开稿件，写作途中收起后保持收起。
     if (isWriting(activeRun) && place.read().openedRun !== activeRun.id) {
       place.write({ openedRun: activeRun.id })
+      setTab('text')
       openPanel()
     }
     if (previous && previous.run !== activeRun.id && !here && !historyOpen) setFocus(activeRun.position)
@@ -295,8 +296,10 @@ export function ScriptDetailShell({
         position: focused.focus, stage: stage.title, step: step.title,
         ...(candidateRunId && { candidateRunId }),
         ...(candidateText !== undefined && { candidateText }),
-        ...(isWriting(focused.activeRun) ? { writing: { runId: focused.activeRun.id, position: focused.activeRun.position } }
-          : focused.unfinished?.continuable && { unfinishedRunId: focused.unfinished.runId }),
+        ...(isWriting(focused.activeRun) ? { writing: {
+          runId: focused.activeRun.id, position: focused.activeRun.position,
+          ...(focused.activeRun.progress?.candidateRunId && { candidateRunId: focused.activeRun.progress.candidateRunId }),
+        } } : focused.unfinished?.continuable && { unfinishedRunId: focused.unfinished.runId }),
       }, signal)
       for await (const ready of frames) {
         if (!signal.aborted) setContextError(!ready)
