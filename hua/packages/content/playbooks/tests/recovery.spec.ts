@@ -106,7 +106,7 @@ function setup(automatic = false) {
   const doc = first.documents.create(scope, { kind: 'text', title: '原文', content: '雨夜', ...person })
   const source = { documentId: doc.id, version: 1 }
   const work = first.runner.create(scope, {
-    methodId: method.id, title: '相遇', source, episodes: [{ episode: 1, title: '雨夜' }],
+    methodId: method.id, title: '相遇', source,
   })
   const step = { ...(automatic && { authorRequest: '写雨夜' }), scriptId: work.id, expectedRevision: work.revision, ...work.focus }
   const quote = first.runner.estimate(step)

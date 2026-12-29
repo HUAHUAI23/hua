@@ -2,17 +2,14 @@
 import type { BasisRef, DocumentScope, DocumentView } from '@hua/documents/types'
 import type { CanvasId, ProjectId } from '@hua/ids'
 import type {
-  EpisodeSpec,
   MethodId,
   MethodSummary,
   PlaybookErrorCode,
   Progress,
   ScriptSummary,
 } from '@hua/playbooks/types'
+import { MAX_EPISODES } from '@hua/playbooks/types'
 import type { PlaybooksLocaleKey } from './locales.ts'
-
-/** Maximum allowed episode count in the creation wizard. */
-export const MAX_WIZARD_EPISODES = 100
 
 /** Maximum title length matching mina's ScriptListPage input constraint. */
 export const MAX_SCRIPT_TITLE_LENGTH = 300
@@ -105,54 +102,12 @@ export function isSourceDocumentEligible(doc: Pick<DocumentView, 'kind' | 'curre
 }
 
 /**
- * Build a contiguous 1..N episode directory.
- * @param count - Desired episode count (clamped to `1..MAX_WIZARD_EPISODES`).
- * @param formatTitle - Formatter producing default title for a 1-based episode number.
- * @returns Contiguous episode specifications.
- */
-export function buildInitialEpisodes(
-  count: number,
-  formatTitle: (episode: number) => string,
-): readonly EpisodeSpec[] {
-  const clamped = Math.max(1, Math.min(MAX_WIZARD_EPISODES, Math.floor(Number.isFinite(count) ? count : 1)))
-  return Array.from({ length: clamped }, (_item, index) => {
-    const episode = index + 1
-    return { episode, title: formatTitle(episode) }
-  })
-}
-
-const CHINESE_DIGITS = '零一二三四五六七八九'
-
-/** 只解析 1–999 的阿拉伯数字和中文数字，其余返回 0。 */
-function parseEpisodeNumber(raw: string): number {
-  if (/^\d{1,3}$/.test(raw)) return Number(raw)
-  const match = /^(?:([一二两三四五六七八九])?(百)零?)?(?:([一二两三四五六七八九])?(十))?([一二两三四五六七八九])?$/.exec(raw)
-  if (!match) return 0
-  const digit = (value: string | undefined) => value === undefined ? 0 : value === '两' ? 2 : CHINESE_DIGITS.indexOf(value)
-  const [, hundreds, hundred, tens, ten, ones] = match
-  return (hundred ? (digit(hundreds) || 1) * 100 : 0) + (ten ? (digit(tens) || 1) * 10 : 0) + digit(ones)
-}
-
-/**
- * 原文写明的集数：「第 N 集」「共 N 集」或「Episode N」中的最大值。
- * @param source - 故事或原文正文。
- * @returns 限制在新建上限内的集数，没有写明时返回 `undefined`。
- */
-export function detectEpisodeCount(source: string): number | undefined {
-  let max = 0
-  for (const match of source.matchAll(/(?:第|共|全)\s*([0-9零一二两三四五六七八九十百]+)\s*集|\bepisode\s+(\d+)/gi)) {
-    max = Math.max(max, parseEpisodeNumber(match[1] ?? match[2] ?? ''))
-  }
-  return max ? Math.min(max, MAX_WIZARD_EPISODES) : undefined
-}
-
-/**
  * @param raw - 用户填写的集数。
  * @returns 1 到上限之间的整数，否则返回 `undefined`。
  */
 export function parseEpisodeInput(raw: string): number | undefined {
   const value = Number(raw)
-  return Number.isInteger(value) && value >= 1 && value <= MAX_WIZARD_EPISODES ? value : undefined
+  return /^\d+$/u.test(raw) && value >= 1 && value <= MAX_EPISODES ? value : undefined
 }
 
 /**
@@ -176,12 +131,11 @@ export interface CreateScriptDraft {
   readonly title: string
   readonly methodId: MethodId | undefined
   readonly source: BasisRef | undefined
-  readonly episodes: readonly EpisodeSpec[]
 }
 
 /** Result of validating the script creation wizard form. */
 export type CreateScriptValidationResult =
-  | { readonly ok: true; readonly title: string; readonly methodId: MethodId; readonly source: BasisRef; readonly episodes: readonly EpisodeSpec[] }
+  | { readonly ok: true; readonly title: string; readonly methodId: MethodId; readonly source: BasisRef }
   | { readonly ok: false; readonly errorKey: PlaybooksLocaleKey }
 
 /**
@@ -194,21 +148,11 @@ export function validateCreateScriptForm(draft: CreateScriptDraft): CreateScript
   if (!title) return { ok: false, errorKey: 'validationTitleRequired' }
   if (!draft.methodId) return { ok: false, errorKey: 'validationMethodRequired' }
   if (!draft.source || draft.source.version < 1) return { ok: false, errorKey: 'validationSourceRequired' }
-  if (draft.episodes.length === 0) return { ok: false, errorKey: 'validationEpisodesRequired' }
-  const normalizedEpisodes: EpisodeSpec[] = []
-  for (let index = 0; index < draft.episodes.length; index++) {
-    const item = draft.episodes[index]
-    if (!item) return { ok: false, errorKey: 'validationEpisodesRequired' }
-    const episodeTitle = item.title.trim()
-    if (!episodeTitle) return { ok: false, errorKey: 'validationEpisodesRequired' }
-    normalizedEpisodes.push({ episode: index + 1, title: episodeTitle })
-  }
   return {
     ok: true,
     title,
     methodId: draft.methodId,
     source: draft.source,
-    episodes: normalizedEpisodes,
   }
 }
 

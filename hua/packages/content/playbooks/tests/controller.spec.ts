@@ -61,7 +61,6 @@ const METHOD_DEF: MethodDefinition = {
     }],
   }],
 }
-const EPISODES = [{ episode: 1, title: '相遇' }, { episode: 2, title: '重逢' }] as const
 const COST = { currency: 'CNY', amount: 2, metrics: { calls: 1 } } as const
 const AGENT_ORIGIN = TaskInitiatorSchema.parse({ author: 'agent', sessionId: 'sess-1', callId: 'call-1' })
 const PERSON_ORIGIN = TaskInitiatorSchema.parse({ author: 'person' })
@@ -185,12 +184,12 @@ async function createHostHarness(options: HostHarnessOptions = {}) {
   const createScriptInScope = (scope: DocumentScope, title = '潮汐') => {
     const method = service.publish(scope, METHOD_DEF)
     const sourceDoc = documents.create(scope, { kind: 'text', title: '原文', content: '海上。', ...PERSON_ORIGIN })
-    const work = service.create(scope, {
+    const created = service.create(scope, {
       title,
       methodId: method.id,
       source: { documentId: sourceDoc.id, version: 1 },
-      episodes: [...EPISODES],
     })
+    const work = service.update({ scriptId: created.id, expectedRevision: created.revision }, { kind: 'setEpisodeCount', count: 2, confirmed: false })
     return { method, sourceDoc, work }
   }
 
@@ -277,20 +276,23 @@ it('适配全部 Remote 查询与命令，由 Host 解析作者、绑定作用�
   expect(await harness.invoke(peer, 'method', { id: published.id })).toEqual(published)
 
   const sourceDoc = harness.documents.create(scopeA, { kind: 'text', title: '原文', content: '海风。', ...PERSON_ORIGIN })
-  const created = await harness.invoke<ScriptView>(peer, 'create', {
+  const empty = await harness.invoke<ScriptView>(peer, 'create', {
     scope: null,
     input: {
       title: '夜航',
       methodId: published.id,
       source: { documentId: sourceDoc.id, version: 1 },
-      episodes: [...EPISODES],
     },
+  })
+  expect(empty.episodes).toEqual([])
+  const created = await harness.invoke<ScriptView>(peer, 'update', {
+    edit: { scriptId: empty.id, expectedRevision: empty.revision }, change: { kind: 'setEpisodeCount', count: 2, confirmed: false },
   })
   expect(created.scope).toEqual(scopeA)
   expect((await harness.invoke<ReturnType<Playbooks['list']>>(peer, 'list', {})).items.map(s => s.id))
     .toEqual([created.id])
 
-  const input = { title: '新作', methodId: published.id, text: '海浪', requestId: nextRequestId(), episodes: EPISODES }
+  const input = { title: '新作', methodId: published.id, text: '海浪', requestId: nextRequestId() }
   const pasted = await harness.invoke<ScriptView>(peer, 'createFromText', { scope: null, input })
   expect(harness.documents.read(pasted.source.documentId)).toMatchObject({ author: 'person', content: '海浪' })
   const edit = { scriptId: pasted.id, expectedRevision: 1 }
@@ -365,7 +367,7 @@ it('适配全部 Remote 查询与命令，由 Host 解析作者、绑定作用�
     runId: started.id,
     action: 'adopt',
   })
-  expect(adopted.revision).toBe(2)
+  expect(adopted.revision).toBe(3)
   expect(harness.applySpy).toHaveBeenCalledWith(started.id, started.chainRunId, PERSON_ORIGIN)
 
   const delivered = await harness.invoke<ReturnType<Playbooks['handoff']>>(peer, 'handoff', {
@@ -377,19 +379,19 @@ it('适配全部 Remote 查询与命令，由 Host 解析作者、绑定作用�
     step: stepOf(adopted),
     draft: { documentId: delivered.documentId, version: delivered.version + 1 },
   })
-  expect(amended.revision).toBe(3)
+  expect(amended.revision).toBe(4)
 
   // 验证跨进程错误编码只透传 code 和 details，不泄露原始 cause/路径。
   harness.documents.save(delivered.documentId, '再次手改稿', { expectedVersion: delivered.version + 1, author: 'person' })
   const conflictErr = await harness.invoke(peer, 'amend', {
-    step: { ...stepOf(adopted), expectedRevision: 1 },
+    step: { ...stepOf(adopted), expectedRevision: 2 },
     draft: { documentId: delivered.documentId, version: delivered.version + 2 },
   }).catch((error: unknown) => error)
   const wireErr = harness.ctx.typertGateway.wireStream.failure(conflictErr)
   expect(wireErr).toMatchObject({
     code: 'HUA_PLY_REVISION_CONFLICT',
     message: 'HUA_PLY_REVISION_CONFLICT',
-    details: { scriptId: created.id, revision: 3 },
+    details: { scriptId: created.id, revision: 4 },
   })
 
   // 非 PlaybookError 内部异常经过 Controller 后不泄露路径、提示词或堆栈。
@@ -461,8 +463,7 @@ it('拦截越权访问、同 ID 跨类型作用域、非授权 Peer，且订阅�
         title: '越权作品',
         methodId: inB.method.id,
         source: { documentId: inB.sourceDoc.id, version: 1 },
-        episodes: [...EPISODES],
-      },
+        },
     }),
     () => harness.invoke(peerA, 'method', { id: inB.method.id }),
     () => harness.invoke(peerA, 'read', { id: inB.work.id }),
@@ -535,7 +536,7 @@ it('断线重订在缓冲窗内无缝回放遗漏事件，超窗和 Host 重启�
   expect(baseline).toMatchObject({
     kind: 'reset',
     reason: 'initial',
-    staleScripts: [{ scriptId: work.id, revision: 1 }],
+    staleScripts: [{ scriptId: work.id, revision: 2 }],
   })
   abort1.abort()
   await expect(iter1.next()).rejects.toMatchObject({ code: 'gateway/cancelled' })
@@ -554,7 +555,7 @@ it('断线重订在缓冲窗内无缝回放遗漏事件，超窗和 Host 重启�
     sinceSequence: baseline.sequence,
     epoch: baseline.epoch,
     replayFloor: baseline.kind === 'reset' ? baseline.replayFloor : 0,
-    knownRevisions: [{ scriptId: work.id, revision: 1 }],
+    knownRevisions: [{ scriptId: work.id, revision: 2 }],
   }, abort2.signal)
   const iter2 = stream2[Symbol.asyncIterator]()
   const replayed: PlaybookWatchFrame[] = [
@@ -575,7 +576,7 @@ it('断线重订在缓冲窗内无缝回放遗漏事件，超窗和 Host 重启�
 
   // 4. 再次离线期间发生大量事件导致缓冲淘汰（采纳第 1 集产生 > 4 条事件，revision 1 -> 2）。
   const afterAdopt1 = await harness.adoptEpisodeViaHost(work.id)
-  expect(afterAdopt1.revision).toBe(2)
+  expect(afterAdopt1.revision).toBe(3)
 
   // 5. 携过期游标重订：Host 发出 cursor_expired reset，携带最新 revision=2，不推正文。
   const abort3 = new AbortController()
@@ -584,14 +585,14 @@ it('断线重订在缓冲窗内无缝回放遗漏事件，超窗和 Host 重启�
     scriptId: work.id,
     sinceSequence: lastReplayed.sequence,
     epoch: lastReplayed.epoch,
-    knownRevisions: [{ scriptId: work.id, revision: 1 }],
+    knownRevisions: [{ scriptId: work.id, revision: 2 }],
   }, abort3.signal)
   const iter3 = stream3[Symbol.asyncIterator]()
   const expiredReset = await readNextFrame(iter3)
   expect(expiredReset).toMatchObject({
     kind: 'reset',
     reason: 'cursor_expired',
-    staleScripts: [{ scriptId: work.id, revision: 2 }],
+    staleScripts: [{ scriptId: work.id, revision: 3 }],
   })
   expect(JSON.stringify(expiredReset)).not.toContain(harness.secretContent)
   abort3.abort()
@@ -601,7 +602,7 @@ it('断线重订在缓冲窗内无缝回放遗漏事件，超窗和 Host 重启�
   await harness.controllerPlugin.dispose()
   await harness.mountController({ maxBufferedEvents: 4, pageSize: 2, coalesceMs: 5 })
   const afterAdopt2 = await harness.adoptEpisodeViaHost(work.id, { stageId, stepId, episode: 2 })
-  expect(afterAdopt2.revision).toBe(3)
+  expect(afterAdopt2.revision).toBe(4)
 
   const abort4 = new AbortController()
   const stream4 = await harness.openWatch(peer, {
@@ -609,14 +610,14 @@ it('断线重订在缓冲窗内无缝回放遗漏事件，超窗和 Host 重启�
     scriptId: work.id,
     sinceSequence: expiredReset.sequence,
     epoch: expiredReset.epoch,
-    knownRevisions: [{ scriptId: work.id, revision: 2 }],
+    knownRevisions: [{ scriptId: work.id, revision: 3 }],
   }, abort4.signal)
   const iter4 = stream4[Symbol.asyncIterator]()
   const restartedReset = await readNextFrame(iter4)
   expect(restartedReset).toMatchObject({
     kind: 'reset',
     reason: 'epoch_changed',
-    staleScripts: [{ scriptId: work.id, revision: 3 }],
+    staleScripts: [{ scriptId: work.id, revision: 4 }],
   })
   expect(restartedReset.epoch).not.toBe(expiredReset.epoch)
   abort4.abort()
@@ -647,7 +648,7 @@ it('遗漏事件后按修订补读收敛到最新视图，且乱序旧响应不�
   onTestFinished(() => { sync.dispose() })
 
   const initial = await sync.start()
-  expect(initial.revision).toBe(1)
+  expect(initial.revision).toBe(2)
   await vi.waitFor(() => { expect(seenFrames.some(f => f.kind === 'reset' && f.reason === 'initial')).toBe(true) })
 
   // 模拟静默遗漏事件：Host 上推进到 revision 2 和 revision 3，期间事件未送达控制器。
@@ -658,7 +659,7 @@ it('遗漏事件后按修订补读收敛到最新视图，且乱序旧响应不�
 
   // 客户端重连时仍持有 revision=1 和旧游标 -> Host 检出 revision_mismatch，触发按修订补读到 revision 3。
   await sync.reconnect()
-  await vi.waitFor(() => { expect(sync.view?.revision).toBe(3) })
+  await vi.waitFor(() => { expect(sync.view?.revision).toBe(4) })
   await vi.waitFor(() => { expect(seenFrames.some(f => f.kind === 'reset' && f.reason === 'revision_mismatch')).toBe(true) })
   expect(seenViews.at(-1)?.progress).toEqual({ completed: 2, total: 2 })
 
@@ -690,14 +691,14 @@ it('遗漏事件后按修订补读收敛到最新视图，且乱序旧响应不�
   const staleSelect = guarded.select({ focus: { stageId, stepId, episode: 1 } })
   const freshSelect = guarded.select({ focus: { stageId, stepId, episode: 2 } })
   const ep2View = harness.service.read(work.id, { stageId, stepId, episode: 2 })
-  const ep1StaleView = { ...harness.service.read(work.id, { stageId, stepId, episode: 1 }), revision: 1 }
+  const ep1StaleView = { ...harness.service.read(work.id, { stageId, stepId, episode: 1 }), revision: 2 }
   fastEpisode2.resolve(ep2View)
   await freshSelect
   slowEpisode1.resolve(ep1StaleView)
   await staleSelect
 
   expect(guarded.view?.focus.episode).toBe(2)
-  expect(guarded.view?.revision).toBe(3)
+  expect(guarded.view?.revision).toBe(4)
   expect(guardedViews.at(-1)?.focus.episode).toBe(2)
 })
 
@@ -724,14 +725,14 @@ it('在线修订跳跃按修订补读，控制器卸载时关闭活动订阅并�
   onTestFinished(() => { sync.dispose() })
 
   await sync.start()
-  expect(sync.view?.revision).toBe(1)
+  expect(sync.view?.revision).toBe(2)
 
   // 跳过 revision 2 的通知，仅发出 revision 3 的提交事件，验证在线跳跃触发按修订补读。
   suppress.current = true
   await harness.adoptEpisodeViaHost(work.id)
   suppress.current = false
   await harness.adoptEpisodeViaHost(work.id, { stageId, stepId, episode: 2 })
-  await vi.waitFor(() => { expect(sync.view?.revision).toBe(3) })
+  await vi.waitFor(() => { expect(sync.view?.revision).toBe(4) })
 
   // 卸载控制器会干净结束所有活动订阅流；新控制器就绪后 auto-reconnect 接管并同步新修订。
   const probeAbort = new AbortController()
@@ -746,12 +747,12 @@ it('在线修订跳跃按修订补读，控制器卸载时关闭活动订阅并�
   const delivered = harness.service.handoff(work.id, 1)
   harness.documents.save(delivered.documentId, '重启期间手改', { expectedVersion: delivered.version, author: 'person' })
   harness.service.amend(
-    { scriptId: work.id, expectedRevision: 3, stageId, stepId, episode: 1 },
+    { scriptId: work.id, expectedRevision: 4, stageId, stepId, episode: 1 },
     { documentId: delivered.documentId, version: delivered.version + 1 },
   )
   await harness.mountController({ maxBufferedEvents: 16, coalesceMs: 5 })
 
-  await vi.waitFor(() => { expect(sync.view?.revision).toBe(4) })
+  await vi.waitFor(() => { expect(sync.view?.revision).toBe(5) })
   probeAbort.abort()
 })
 
@@ -853,7 +854,7 @@ it('同一作品切换分集后保持订阅并按新焦点补读，切换作品�
   await sync.start()
   expect(watchOpenCount).toBe(1)
   expect(sync.view?.focus.episode).toBe(1)
-  expect(sync.view?.revision).toBe(1)
+  expect(sync.view?.revision).toBe(2)
 
   // 同一作品切换焦点到第 2 集：不重建订阅，且订阅保持活跃。
   const ep2Selected = await sync.select({ focus: { stageId, stepId, episode: 2 } })
@@ -862,8 +863,8 @@ it('同一作品切换分集后保持订阅并按新焦点补读，切换作品�
 
   // Host 采纳第 1 集（revision 1 -> 2），客户端仍收到失效通知并按第 2 集焦点补读。
   const adopted = await harness.adoptEpisodeViaHost(work.id, { stageId, stepId, episode: 1 })
-  expect(adopted.revision).toBe(2)
-  await vi.waitFor(() => { expect(sync.view?.revision).toBe(2) })
+  expect(adopted.revision).toBe(3)
+  await vi.waitFor(() => { expect(sync.view?.revision).toBe(3) })
   expect(sync.view?.focus.episode).toBe(2)
   expect(sync.view?.progress).toEqual({ completed: 1, total: 2 })
 
@@ -873,7 +874,7 @@ it('同一作品切换分集后保持订阅并按新焦点补读，切换作品�
   expect(watchOpenCount).toBe(2)
 
   await harness.adoptEpisodeViaHost(otherWork.id, { stageId, stepId, episode: 1 })
-  await vi.waitFor(() => { expect(sync.view?.id).toBe(otherWork.id); expect(sync.view?.revision).toBe(2) })
+  await vi.waitFor(() => { expect(sync.view?.id).toBe(otherWork.id); expect(sync.view?.revision).toBe(3) })
 })
 
 it('漏掉同修订运行变化后重连主动回查当前作品，并阻止重连前旧响应覆盖', async () => {
@@ -906,7 +907,7 @@ it('漏掉同修订运行变化后重连主动回查当前作品，并阻止重�
   onTestFinished(() => { sync.dispose() })
 
   const initial = await sync.start()
-  expect(initial.revision).toBe(1)
+  expect(initial.revision).toBe(2)
   expect(initial.activeRun).toBeNull()
 
   // 屏蔽运行通知，在 Host 启动单步并核对到 awaiting_checkpoint（作品修订仍为 1）。
@@ -916,14 +917,14 @@ it('漏掉同修订运行变化后重连主动回查当前作品，并阻止重�
   const started = harness.service.run(step, quote.id, nextRequestId())
   await vi.waitFor(() => { expect(harness.service.reconcile(started.id).state).toBe('awaiting_checkpoint') })
   suppress.current = false
-  expect(harness.service.read(work.id).revision).toBe(1)
+  expect(harness.service.read(work.id).revision).toBe(2)
   expect(sync.view?.activeRun).toBeNull()
 
   // 在重连前发起一个慢读（模拟旧响应），随后重连主动回查并先完成。
   interceptNextRead = true
   const staleRefresh = sync.refresh()
   await sync.reconnect()
-  expect(sync.view?.revision).toBe(1)
+  expect(sync.view?.revision).toBe(2)
   expect(sync.view?.activeRun?.id).toBe(started.id)
   expect(sync.view?.activeRun?.state).toBe('awaiting_checkpoint')
 
@@ -966,12 +967,12 @@ it('补读失败后停止立即重试，待显式刷新或重连时恢复最新�
   onTestFinished(() => { sync.dispose() })
 
   await sync.start()
-  expect(sync.view?.revision).toBe(1)
+  expect(sync.view?.revision).toBe(2)
 
   // 推进 Host 到 revision 2，再送达 revision 2 的 changed 帧并让 read 持续失败。
   suppress.current = true
   const adopted = await harness.adoptEpisodeViaHost(work.id, { stageId, stepId, episode: 1 })
-  expect(adopted.revision).toBe(2)
+  expect(adopted.revision).toBe(3)
   suppress.current = false
 
   failReads = true
@@ -979,7 +980,7 @@ it('补读失败后停止立即重试，待显式刷新或重连时恢复最新�
     scope,
     methodId: adopted.methodId,
     scriptId: work.id,
-    revision: 2,
+    revision: 3,
     position: { stageId, stepId, episode: 1 },
   })
 
@@ -988,13 +989,13 @@ it('补读失败后停止立即重试，待显式刷新或重连时恢复最新�
   await new Promise(resolve => { setTimeout(resolve, 60) })
   expect(failedAttempts).toBe(1)
   expect(seenErrors).toHaveLength(1)
-  expect(sync.view?.revision).toBe(1)
+  expect(sync.view?.revision).toBe(2)
 
   // 传输恢复后，显式 refresh 立即补读到 revision 2。
   failReads = false
   const recovered = await sync.refresh()
-  expect(recovered?.revision).toBe(2)
-  expect(sync.view?.revision).toBe(2)
+  expect(recovered?.revision).toBe(3)
+  expect(sync.view?.revision).toBe(3)
 })
 
 it('合并等待期间撤权且消费者暂停拉取时同步停止事件流，不阻塞事件循环且后续拉取直接 done 无残帧', async () => {
@@ -1077,16 +1078,16 @@ it('启用自动重订时对可恢复的建连失败执行退避重试，遇不�
   onTestFinished(() => { sync.dispose() })
 
   await sync.start()
-  expect(sync.view?.revision).toBe(1)
+  expect(sync.view?.revision).toBe(2)
 
   // 卸载控制器断开旧流，离线期间推进到 revision 2，再重新挂载控制器。
   await harness.controllerPlugin.dispose()
   const adopted = await harness.adoptEpisodeViaHost(work.id, { stageId, stepId, episode: 1 })
-  expect(adopted.revision).toBe(2)
+  expect(adopted.revision).toBe(3)
   await harness.mountController({ coalesceMs: 5 })
 
   // 前两次自动重订失败后继续按退避重试，第三次建连成功并自动补读到 revision 2。
-  await vi.waitFor(() => { expect(sync.view?.revision).toBe(2) })
+  await vi.waitFor(() => { expect(sync.view?.revision).toBe(3) })
   expect(watchAttempts).toBe(4)
   expect(seenErrors).toHaveLength(2)
 
@@ -1161,7 +1162,7 @@ it('在线订阅超窗收到同修订 cursor_expired 时无需重连或手动刷
   onTestFinished(() => { sync.dispose() })
 
   const initial = await sync.start()
-  expect(initial.revision).toBe(1)
+  expect(initial.revision).toBe(2)
   expect(initial.activeRun).toBeNull()
   expect(readCount).toBe(1)
   await vi.waitFor(() => { expect(seenFrames.some(f => f.kind === 'reset' && f.reason === 'initial')).toBe(true) })
@@ -1179,7 +1180,7 @@ it('在线订阅超窗收到同修订 cursor_expired 时无需重连或手动刷
   expect(expiredFrame1).toMatchObject({
     kind: 'reset',
     reason: 'cursor_expired',
-    staleScripts: [{ scriptId: work.id, revision: 1 }],
+    staleScripts: [{ scriptId: work.id, revision: 2 }],
   })
 
   // 无需重连或手动调用 refresh()，客户端应主动回查并展示待审候选。
@@ -1187,15 +1188,15 @@ it('在线订阅超窗收到同修订 cursor_expired 时无需重连或手动刷
     expect(sync.view?.activeRun?.id).toBe(started1.id)
     expect(sync.view?.activeRun?.state).toBe('awaiting_checkpoint')
   })
-  expect(sync.view?.revision).toBe(1)
+  expect(sync.view?.revision).toBe(2)
   expect(readCount).toBeGreaterThanOrEqual(2)
 
   // 采纳第 1 集并切到第 2 集后重连（订阅携带 knownRevisions），再次在线超窗也应上报当前修订并恢复待审状态。
-  const adopted1 = harness.service.decide({ scriptId: work.id, expectedRevision: 1 }, started1.id, 'adopt')
-  expect(adopted1.revision).toBe(2)
+  const adopted1 = harness.service.decide({ scriptId: work.id, expectedRevision: 2 }, started1.id, 'adopt')
+  expect(adopted1.revision).toBe(3)
   await sync.select({ focus: { stageId, stepId, episode: 2 } })
   await sync.reconnect()
-  expect(sync.view?.revision).toBe(2)
+  expect(sync.view?.revision).toBe(3)
   expect(sync.view?.activeRun).toBeNull()
 
   const expiredCountBefore = seenFrames.filter(f => f.kind === 'reset' && f.reason === 'cursor_expired').length
@@ -1211,13 +1212,13 @@ it('在线订阅超窗收到同修订 cursor_expired 时无需重连或手动刷
   expect(expiredFrame2).toMatchObject({
     kind: 'reset',
     reason: 'cursor_expired',
-    staleScripts: [{ scriptId: work.id, revision: 2 }],
+    staleScripts: [{ scriptId: work.id, revision: 3 }],
   })
   await vi.waitFor(() => {
     expect(sync.view?.activeRun?.id).toBe(started2.id)
     expect(sync.view?.activeRun?.state).toBe('awaiting_checkpoint')
   })
-  expect(sync.view?.revision).toBe(2)
+  expect(sync.view?.revision).toBe(3)
 })
 
 it('SQLite 采纳提交后订阅收到作品、检查点和运行，回滚与重放不产生重复帧', async () => {
@@ -1250,6 +1251,7 @@ it('SQLite 采纳提交后订阅收到作品、检查点和运行，回滚与重
   checkpoint.mockClear()
   expect(await readNextFrame(iterator)).toMatchObject({ kind: 'changed', event: { methodId: method.id } })
   expect(await readNextFrame(iterator)).toMatchObject({ kind: 'changed', event: { scriptId, revision: 1 } })
+  expect(await readNextFrame(iterator)).toMatchObject({ kind: 'changed', event: { scriptId, revision: 2 } })
   const runId = brandString<RunView['id']>(uuidv7())
   const chainRunId = brandString<NonNullable<RunView['chainRunId']>>(uuidv7())
   const draft = documents.create(scope, {
@@ -1267,7 +1269,7 @@ it('SQLite 采纳提交后订阅收到作品、检查点和运行，回滚与重
       BEGIN SELECT RAISE(ABORT, 'rollback'); END`)
   })
   const commit = () => {
-    catalog.commitAdoption({ scriptId, expectedRevision: 1 }, runId, {
+    catalog.commitAdoption({ scriptId, expectedRevision: 2 }, runId, {
       kind: 'document', runId: chainRunId, documentId: draft.id, version: 1,
     })
   }
@@ -1276,31 +1278,31 @@ it('SQLite 采纳提交后订阅收到作品、检查点和运行，回滚与重
       kind: 'document', runId: chainRunId, documentId: draft.id, version: 1,
     })
   }).toThrow(expect.objectContaining({ code: 'HUA_PLY_REVISION_CONFLICT' }))
-  expect(catalog.read(scriptId)).toMatchObject({ revision: 1, checkpoints: [] })
+  expect(catalog.read(scriptId)).toMatchObject({ revision: 2, checkpoints: [] })
   expect(commit).toThrow(expect.objectContaining({ code: 'HUA_PLY_STORAGE_FAILED' }))
-  expect(catalog.read(scriptId)).toMatchObject({ revision: 1, checkpoints: [] })
+  expect(catalog.read(scriptId)).toMatchObject({ revision: 2, checkpoints: [] })
   database.transaction(db => {
     db.exec('DROP TRIGGER fail_adoption')
   })
   commit()
   expect(catalog.read(scriptId, work.focus)).toMatchObject({
-    revision: 2, checkpoints: [{ kind: 'adopt', runId, documentId: draft.id }],
+    revision: 3, checkpoints: [{ kind: 'adopt', runId, documentId: draft.id }],
   })
   expect(catalog.list(scope).items[0]?.progress.completed).toBe(1)
   const outboxCount = database.read(db => db.all('SELECT entity_type FROM cloud_outbox').length)
   expect(commit).not.toThrow()
   expect(database.read(db => db.all('SELECT entity_type FROM cloud_outbox'))).toHaveLength(outboxCount)
   expect(() => {
-    catalog.commitAdoption({ scriptId, expectedRevision: 1 }, runId, {
+    catalog.commitAdoption({ scriptId, expectedRevision: 2 }, runId, {
       kind: 'document', runId: chainRunId, documentId: draft.id, version: 2,
     })
   }).toThrow(expect.objectContaining({ code: 'HUA_PLY_REQUEST_CONFLICT' }))
   expect(changed).toHaveBeenCalledTimes(1)
   expect(checkpoint).toHaveBeenCalledTimes(1)
   const after = catalog.publish(scope, METHOD_DEF)
-  expect(await readNextFrame(iterator)).toMatchObject({ kind: 'changed', event: { scriptId, revision: 2 } })
+  expect(await readNextFrame(iterator)).toMatchObject({ kind: 'changed', event: { scriptId, revision: 3 } })
   expect(await readNextFrame(iterator)).toMatchObject({
-    kind: 'checkpoint', event: { scriptId, revision: 2, seq: 1, documentId: draft.id, version: 1 },
+    kind: 'checkpoint', event: { scriptId, revision: 3, seq: 1, documentId: draft.id, version: 1 },
   })
   expect(await readNextFrame(iterator)).toMatchObject({ kind: 'run', event: { runId, chainRunId, state: 'adopted' } })
   expect(await readNextFrame(iterator)).toMatchObject({ kind: 'changed', event: { methodId: after.id } })

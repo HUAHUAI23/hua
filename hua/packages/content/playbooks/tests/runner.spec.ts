@@ -199,12 +199,13 @@ function setup(options: { method?: MethodDefinition; episodes?: readonly { episo
   const method = runner.publish(scope, options.method ?? simpleMethod)
   const sourceDoc = documents.create(scope, { kind: 'text', title: '原文', content: '雨夜渡口，灯火摇曳。', ...person })
   const episodes = options.episodes ?? [{ episode: 1, title: '相遇' }, { episode: 2, title: '重逢' }]
-  const work = runner.create(scope, {
+  const created = runner.create(scope, {
     title: '潮汐',
     methodId: method.id,
     source: { documentId: sourceDoc.id, version: 1 },
-    episodes,
   })
+  const work = created.suggestedEpisodeCount
+    ? runner.update(stepOf(created), { kind: 'setEpisodeCount', count: episodes.length, confirmed: false }) : created
 
   function seedCheckpoint(
     scriptId: ScriptId,
@@ -592,9 +593,9 @@ describe('持久单步写作运行与候选决策', () => {
     })
     expect(() => other.cancel(first.id)).toThrow(plyError('HUA_PLY_NOT_FOUND'))
     expect(cancel).not.toHaveBeenCalled()
-    const secondWork = runner.create(work.scope, {
-      title: '另一部作品', methodId: work.methodId, source: work.source, episodes: work.episodes,
-    })
+    const secondWork = runner.update(stepOf(runner.create(work.scope, {
+      title: '另一部作品', methodId: work.methodId, source: work.source,
+    })), { kind: 'setEpisodeCount', count: 1, confirmed: false })
     const secondStep = stepOf(secondWork)
     const second = runner.run(secondStep, runner.estimate(secondStep).id, reqId())
     expect(runner.cancel(first.id).state).toBe('cancelled')
@@ -750,7 +751,7 @@ describe('持久单步写作运行与候选决策', () => {
     expect(runner.reconcile(started.id)).toMatchObject({ id: started.id, state: 'awaiting_checkpoint' })
     const adopted = runner.decide({ scriptId: work.id, expectedRevision: step.expectedRevision }, started.id, 'adopt')
     expect(adopted).toMatchObject({
-      revision: 3,
+      revision: 4,
       checkpoints: [
         { kind: 'adopt', parentId: null, documentId: parent.documentId, version: 1 },
         { kind: 'adopt', runId: started.id, parentId: parent.id, documentId: parent.documentId, version: 2 },
@@ -758,7 +759,7 @@ describe('持久单步写作运行与候选决策', () => {
       activeRun: null,
     })
     expect(runner.decide({ scriptId: work.id, expectedRevision: step.expectedRevision }, started.id, 'adopt')).toEqual(adopted)
-    expect(() => runner.decide({ scriptId: work.id, expectedRevision: 3 }, started.id, 'reject'))
+    expect(() => runner.decide({ scriptId: work.id, expectedRevision: 4 }, started.id, 'reject'))
       .toThrow(plyError('HUA_PLY_REQUEST_CONFLICT'))
     expect(applySpy).toHaveBeenCalledExactlyOnceWith(started.id, started.chainRunId, person)
     expect(runner.handoff(work.id, 1)).toEqual({ documentId: parent.documentId, version: 2 })
@@ -883,7 +884,7 @@ describe('持久单步写作运行与候选决策', () => {
     expect(resumed.reconcile(started.id).state).toBe('adopted')
     expect(resumed.reconcile(started.id).state).toBe('adopted')
     expect(resumed.read(work.id, work.focus)).toMatchObject({
-      revision: 2, activeRun: null, checkpoints: [{ runId: started.id, version: 1 }],
+      revision: 3, activeRun: null, checkpoints: [{ runId: started.id, version: 1 }],
     })
     expect(documents.list(work.scope, { kind: 'script' })).toHaveLength(1)
     expect(applySpy).toHaveBeenCalledTimes(1)
@@ -923,13 +924,13 @@ describe('持久单步写作运行与候选决策', () => {
     vi.spyOn(documents, 'read').mockImplementationOnce(() => { throw new DocumentError('HUA_DOC_STORAGE_FAILED') })
     expect(resumed.reconcile(started.id).state).toBe('unknown')
     expect(checkpoint).not.toHaveBeenCalled()
-    expect(resumed.read(work.id)).toMatchObject({ revision: 1, actions: ['reconcile'] })
+    expect(resumed.read(work.id)).toMatchObject({ revision: 2, actions: ['reconcile'] })
     documents.save(receipt.documentId, '作者手改', { ...person, expectedVersion: 1 })
     const event = { runId: id, scope: work.scope, seq: 4, itemKey: 'all', targetIds: [receipt.documentId], warnings: [] }
     ctx.emit('hua/chains/applied', event)
     ctx.emit('hua/chains/applied', event)
     expect(resumed.read(work.id, step)).toMatchObject({
-      revision: 2, checkpoints: [{ documentId: receipt.documentId, version: 1 }], activeRun: null,
+      revision: 3, checkpoints: [{ documentId: receipt.documentId, version: 1 }], activeRun: null,
     })
     expect(checkpoint).toHaveBeenCalledTimes(1)
     expect(applySpy).toHaveBeenCalledTimes(1)
@@ -960,7 +961,7 @@ describe('持久单步写作运行与候选决策', () => {
     expect(resumed.reconcile(started.id)).toMatchObject({ state: 'adopted' })
     expect(applySpy).toHaveBeenCalledTimes(1)
     expect(resumed.read(work.id, work.focus)).toMatchObject({
-      revision: 2,
+      revision: 3,
       checkpoints: [{ kind: 'adopt', runId: started.id, parentId: null, documentId: receipt.documentId, version: 1 }],
       activeRun: null,
     })
@@ -982,11 +983,11 @@ describe('持久单步写作运行与候选决策', () => {
     expect(() => runner.decide({ scriptId: work.id, expectedRevision: step.expectedRevision }, started.id, 'adopt'))
       .toThrow(plyError('HUA_PLY_STALE_INPUT'))
     expect(documents.read(original.documentId).content).toBe('并发手改内容')
-    expect(runner.read(work.id, work.focus)).toMatchObject({ revision: 2, checkpoints: [{ version: 1 }] })
+    expect(runner.read(work.id, work.focus)).toMatchObject({ revision: 3, checkpoints: [{ version: 1 }] })
     expect(applySpy).not.toHaveBeenCalled()
 
     const rejected = runner.decide({ scriptId: work.id, expectedRevision: step.expectedRevision }, started.id, 'reject')
-    expect(rejected).toMatchObject({ revision: 2, checkpoints: [original], activeRun: null })
+    expect(rejected).toMatchObject({ revision: 3, checkpoints: [original], activeRun: null })
     expect(runner.decide({ scriptId: work.id, expectedRevision: step.expectedRevision }, started.id, 'reject')).toEqual(rejected)
     expect(() => runner.decide({ scriptId: work.id, expectedRevision: step.expectedRevision }, started.id, 'adopt'))
       .toThrow(plyError('HUA_PLY_REQUEST_CONFLICT'))
@@ -1026,12 +1027,11 @@ describe('持久单步写作运行与候选决策', () => {
     const quote = runner.estimate(step)
     expect(() => runner.run(step, brandString<QuoteId>('unknown-quote'), reqId())).toThrow(plyError('HUA_PLY_APPROVAL_REQUIRED'))
     expect(() => runner.run({ ...step, episode: 2 }, quote.id, reqId())).toThrow(plyError('HUA_PLY_APPROVAL_REQUIRED'))
-    const secondWork = runner.create(scope, {
+    const secondWork = runner.update(stepOf(runner.create(scope, {
       title: '第二部',
       methodId: method.id,
       source: { documentId: sourceDoc.id, version: 1 },
-      episodes: [{ episode: 1, title: '序' }],
-    })
+    })), { kind: 'setEpisodeCount', count: 1, confirmed: false })
     expect(() => runner.run(stepOf(secondWork), quote.id, reqId())).toThrow(plyError('HUA_PLY_APPROVAL_REQUIRED'))
     expect(countRuns()).toBe(0)
 
@@ -1133,7 +1133,7 @@ describe('持久单步写作运行与候选决策', () => {
     // 同作品同键异参（不同位置、不同修订、不同报价 ID）均报 HUA_PLY_REQUEST_CONFLICT。
     expect(() => runner.run({ ...step, episode: 2 }, quote.id, id))
       .toThrow(expect.objectContaining({ code: 'HUA_PLY_REQUEST_CONFLICT', details: { scriptId: work.id, runId: started.id } }))
-    expect(() => runner.run({ ...step, expectedRevision: 2 }, quote.id, id))
+    expect(() => runner.run({ ...step, expectedRevision: 3 }, quote.id, id))
       .toThrow(expect.objectContaining({ code: 'HUA_PLY_REQUEST_CONFLICT', details: { scriptId: work.id, runId: started.id } }))
     expect(() => runner.run(step, brandString<QuoteId>('other-quote'), id))
       .toThrow(expect.objectContaining({ code: 'HUA_PLY_REQUEST_CONFLICT', details: { scriptId: work.id, runId: started.id } }))
@@ -1143,12 +1143,11 @@ describe('持久单步写作运行与候选决策', () => {
       .toThrow(expect.objectContaining({ code: 'HUA_PLY_BUSY', details: { scriptId: work.id, runId: started.id } }))
 
     // 不同作品可使用相同 requestId 独立启动。
-    const otherWork = runner.create(scope, {
+    const otherWork = runner.update(stepOf(runner.create(scope, {
       title: '另一部作品',
       methodId: method.id,
       source: { documentId: sourceDoc.id, version: 1 },
-      episodes: [{ episode: 1, title: '第一集' }],
-    })
+    })), { kind: 'setEpisodeCount', count: 1, confirmed: false })
     const otherStep = stepOf(otherWork)
     const otherQuote = runner.estimate(otherStep)
     const otherRun = runner.run(otherStep, otherQuote.id, id)
@@ -1325,6 +1324,11 @@ it.each(['zh-Hans', 'en'] as const)('从故事逐步采纳 %s 默认方法的 23
   }))
   const finals: Checkpoint[] = []
   for (const stage of method.stages) {
+    if (stage.episodic && !runner.read(work.id).episodeCount) {
+      const ready = runner.read(work.id)
+      expect(ready.suggestedEpisodeCount).toBe(stage.episodic.batchSize)
+      runner.update(stepOf(ready), { kind: 'setEpisodeCount', count: 1, confirmed: false })
+    }
     const earlier: Checkpoint[] = []
     for (const definition of stage.steps) {
       const step = stepOf(runner.read(work.id))
@@ -1364,6 +1368,7 @@ it('正文预读下一集已采纳细纲，细纲回看最近两份前集正文�
   for (const stage of [synopsis!, outline!]) {
     for (const step of stage.steps) seedCheckpoint(work.id, { stageId: stage.id, stepId: step.id, episode: null }, [], '稿件', '雨夜')
   }
+  runner.update(stepOf(runner.read(work.id)), { kind: 'setEpisodeCount', count: episodes.length, confirmed: false })
   const refs = (stage: MethodDefinition['stages'][number], episode: number) =>
     runner.estimate(stepOf(runner.read(work.id), { stageId: stage.id, stepId: stage.steps[0]!.id, episode }))
       .materials.flatMap(item => item.position?.stageId === stage.id ? [] : item.position?.episode ?? [])
@@ -1389,6 +1394,7 @@ describe.each(['zh-Hans', 'en'] as const)('%s 默认方法的同阶段回看', l
           seedCheckpoint(work.id, { stageId: stage.id, stepId: step.id, episode: null }, [], '稿件', '雨夜'))
         expected.push(drafts.at(-1)!)
       }
+      runner.update(stepOf(runner.read(work.id)), { kind: 'setEpisodeCount', count: episodes.length, confirmed: false })
       const seed = (stage: typeof target, episode: number) =>
         seedCheckpoint(work.id, { stageId: stage.id, stepId: stage.steps.at(-1)!.id, episode }, [], '稿件', '雨夜')
       seed(target, 1)

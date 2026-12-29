@@ -173,10 +173,16 @@ function workbench(app: App, model: ReturnType<typeof scriptedModel>) {
     await picker.click()
     await form.getByRole('button', { name: /逐集写作/ }).click()
     await expect(picker).toContainText('逐集写作')
-    await expect(form.getByTestId('create-script-episode-count')).toHaveValue('2')
-    if (episodes !== 2) await form.getByTestId('create-script-episode-count').fill(String(episodes))
+    await expect(form.getByRole('spinbutton')).toHaveCount(0)
     await form.getByRole('button', { name: /^(Create work|新建作品)$/ }).click()
     await expect(app.page.getByTestId('script-detail-title')).toHaveText(name)
+    const count = app.page.getByLabel(/^(Total episodes|总集数)$/)
+    await expect(count).toHaveValue('2')
+    await expect(app.page.getByTestId('writing-episode')).toHaveCount(0)
+    await expect(button(/^(Episode structure|分集结构|Manage episodes|管理分集)$/)).toHaveCount(0)
+    if (episodes !== 2) await count.fill(String(episodes))
+    await primary(/^(Confirm and continue|确认并进入分集)$/).click()
+    await expect(app.page.getByTestId('writing-episode')).toHaveAttribute('data-value', '1')
   }
   return { shot, open, button, primary, candidate, chooseEpisode, send, onlyComposer, requestStyle, createScript, addScript }
 }
@@ -254,7 +260,7 @@ test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进�
     const form = page.getByTestId('create-script-modal')
     await form.getByTestId('create-script-title').fill('雾港密信')
     await form.getByTestId('create-script-story').fill(story)
-    await expect(form.getByTestId('create-script-episode-count')).toHaveValue('2')
+    await expect(form.getByRole('spinbutton')).toHaveCount(0)
     await shot('create-1440')
     await app.resizeWindow(1100, 800)
     await shot('create-1100')
@@ -264,7 +270,7 @@ test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进�
     await page.getByTestId('script-detail-back').click()
     const card = page.getByTestId(/^playbook-script-card-/)
     await expect(card).toContainText('第一集林岚抵达雾港')
-    await expect(card).toContainText(/共 2 集|2 episodes/)
+    await expect(card).not.toContainText(/共 \d+ 集|\d+ episodes/)
     await shot('list-1100')
     await app.resizeWindow(1440, 900)
     await shot('list-1440')
@@ -287,6 +293,9 @@ test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进�
     await onlyComposer()
     await expect(page.getByTestId('writing-card')).toHaveCount(0)
     await expect(stage(1)).toBeDisabled()
+    await expect(button(/^(Episode structure|分集结构|Manage episodes|管理分集)$/)).toHaveCount(0)
+    await expect(page.getByTestId('writing-episode')).toHaveCount(0)
+    await expect(page.getByLabel(/^(Total episodes|总集数)$/)).toHaveCount(0)
     await shotBoth('workspace-ready')
     await primary(/^(Start writing: |开始写作：)/).click()
     await expect(candidate()).toContainText('从船夫手里接过一封没有落款的信')
@@ -385,10 +394,38 @@ test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进�
     await open()
     await expect(page.getByTestId('script-detail-title')).toHaveText('雾港密信')
     await expect(stage(1)).toHaveAttribute('aria-current', 'step')
-    await expect(primary(/^(Start writing: |开始写作：)/)).toBeEnabled()
+    await primary(/^(Start writing: |开始写作：)/).click()
+    const outline = page.getByRole('navigation', { name: /^(Steps|步骤)$/ }).getByRole('button')
+    for (let index = 0; index < 6; index++) {
+      await expect(outline.nth(index)).toHaveAttribute('data-status', 'review')
+      await expect(page.getByLabel(/^(Total episodes|总集数)$/)).toHaveCount(0)
+      await primary(index < 5 ? /^(Confirm and write: |确认并继续：)/ : /^(Confirm and finish|确认，完成)/).click()
+    }
+    const total = page.getByLabel(/^(Total episodes|总集数)$/)
+    await expect(total).toHaveValue('4')
+    await expect(button(/^(Episode structure|分集结构|Manage episodes|管理分集)$/)).toHaveCount(0)
+    await shotBoth('episode-gate')
+    await total.fill('3')
+    await primary(/^(Confirm and continue|确认并进入分集)$/).click()
+    await expect(stage(2)).toHaveAttribute('aria-current', 'step')
+    await expect(page.getByTestId('writing-episode')).toBeVisible()
+    await expect(button(/^(Episode structure|分集结构)$/)).toBeVisible()
+    await shotBoth('episode-ready')
+    await button(/^(Manage episodes|管理分集)$/).click()
+    await expect(total).toHaveValue('3')
+    await total.fill('5')
+    await page.getByTestId('update-episode-count').click()
+    await expect(page.getByTestId('manage-episodes').getByRole('button', { name: /^(Delete|删除)$/ })).toHaveCount(5)
+    await total.fill('2')
+    await page.getByTestId('update-episode-count').click()
+    await page.getByTestId('confirm-shrink').getByRole('button', { name: /^(Update total|修改总集数)$/ }).click()
+    await expect(total).toHaveValue('2')
   }, {
-    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks =>
-      blocks.some(block => block.type === 'text' && block.text?.includes(story)) ? synopsis : model.reply(blocks, options.defaultReply)),
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
+      if (!blocks.some(block => block.type === 'text' && block.text?.includes(story))) return model.reply(blocks, options.defaultReply)
+      return blocks.some(block => block.text?.includes('完整大纲') || block.text?.includes('Complete outline'))
+        ? '全剧共四集。\n\n' + synopsis : synopsis
+    }),
   })
 })
 
@@ -399,7 +436,7 @@ test('从空白新建不分集的文案方法，写出初稿并改写定稿', as
   const requests: string[] = []
   await withApp(async app => {
     const { page } = app
-    const { open, primary, candidate } = workbench(app, model)
+    const { open, primary, candidate, shot } = workbench(app, model)
     await app.resizeWindow(1440, 900)
     await app.openCanvas()
     await open()
@@ -450,6 +487,10 @@ test('从空白新建不分集的文案方法，写出初稿并改写定稿', as
     await primary(/^(Confirm and finish|确认，完成)/).click()
     await expect(final).toHaveAttribute('data-status', 'done')
     await expect(candidate().getByText(/^(Adopted|已采用) v1$/)).toBeVisible()
+    await expect(detail.getByLabel(/^(Total episodes|总集数)$/)).toHaveCount(0)
+    await expect(detail.getByTestId('writing-episode')).toHaveCount(0)
+    await expect(detail.getByRole('button', { name: /^(Episode structure|分集结构|Manage episodes|管理分集)$/ })).toHaveCount(0)
+    await shot('series-only')
     expect(requests).toHaveLength(2)
     expect(requests[1]).toContain(drafts[0])
     await primary(/Let the assistant produce it|交给助手制作/).click()
@@ -697,6 +738,7 @@ test('产品 profile 中新建作品、写作并采用，助手可用工作台�
 
     // 点击即开始写作，写好后停在候选稿等作者确认。
     await expect(page.getByTestId('manuscript-panel')).toHaveCount(0)
+    await expect(page.getByTestId('writing-episode')).toHaveText(/^(Ep 1|第 1 集)$/)
     await shot('workspace-ready')
     await primary(/^(Start writing: |开始写作：)剧本$/).click()
     await expect(candidate()).toContainText('从船夫手里接过密信')
@@ -730,7 +772,7 @@ test('产品 profile 中新建作品、写作并采用，助手可用工作台�
       }
     }
     const before = stored()
-    expect(before.scripts).toEqual([{ id: expect.any(String), title, revision: 2 }])
+    expect(before.scripts).toEqual([{ id: expect.any(String), title, revision: 3 }])
     expect(before.checkpoints).toEqual([expect.objectContaining({ episode_no: 1, seq: 1 })])
     expect(before.runs.map(({ state }) => state).sort()).toEqual(['adopted', 'rejected'])
     expect(model.writes).toHaveLength(2)
@@ -749,7 +791,7 @@ test('产品 profile 中新建作品、写作并采用，助手可用工作台�
     // 重启后的助手读到同一检查点，直接续写下一集，工作区跟随到该集。
     await send(prompts.read)
     expect(await toolResult('read')).toMatchObject({
-      status: 'script', scriptId: target.scriptId, revision: 2, checkpointId: (before.checkpoints[0] as { id: string }).id,
+      status: 'script', scriptId: target.scriptId, revision: 3, checkpointId: (before.checkpoints[0] as { id: string }).id,
     })
     await send(prompts.run)
     await expect.poll(() => model.writes.length).toBe(3)

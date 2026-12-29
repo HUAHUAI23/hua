@@ -9,7 +9,6 @@ import { build } from 'vite'
 import paths from 'vite-tsconfig-paths'
 import { expect, it, vi } from 'vitest'
 import { host } from '../../../packages/agent/tool-playbooks/tests/fixture.ts'
-import { zh } from '../../../packages/client/ui-playbooks/src/client/locales.ts'
 import { draft, plan, studio } from './host.mts'
 
 async function review(env: ReturnType<typeof studio>, target: { canvasId: CanvasId; position: Position; scriptId: ScriptId; scope: DocumentScope }) {
@@ -18,7 +17,10 @@ async function review(env: ReturnType<typeof studio>, target: { canvasId: Canvas
   const bundle = await build({
     configFile: false, define: { 'process.env.NODE_ENV': '"development"' }, logLevel: 'error', plugins: [paths({ projects: ['./tsconfig.base.json'] })],
     resolve: { alias: { react: resolve(root, 'node_modules/react'), 'react-dom': resolve(root, 'node_modules/react-dom') } },
-    build: { write: false, lib: { entry: resolve(import.meta.dirname, 'workspace.mjs'), formats: ['es'], fileName: 'workbench' } },
+    build: {
+      write: false, rolldownOptions: { output: { codeSplitting: false } },
+      lib: { entry: resolve(import.meta.dirname, 'workspace.mjs'), formats: ['es'], fileName: 'workbench' },
+    },
   })
   const browser = await chromium.launch()
   try {
@@ -44,9 +46,11 @@ async function review(env: ReturnType<typeof studio>, target: { canvasId: Canvas
         if (item.type === 'chunk') await page.addScriptTag({ type: 'module', content: item.code })
       }
     }
-    const adopt = page.getByRole('button', { name: zh.writingAdopt, exact: true })
+    const bar = page.getByRole('toolbar').and(page.locator('[data-action="confirm"]'))
+    const adopt = bar.getByTestId('writing-primary')
     await adopt.waitFor().catch(async error => { console.error(await page.locator('body').innerText()); throw error })
-    for (let i = 0; i < 80 && !await adopt.evaluate(el => el === document.activeElement); i++) await page.keyboard.press('Tab')
+    await bar.getByRole('button', { name: '导出作品' }).focus()
+    await page.keyboard.press('Tab')
     expect(await adopt.evaluate(el => el === document.activeElement)).toBe(true)
     const box = await adopt.boundingBox()
     expect(box!.x).toBeGreaterThanOrEqual(0)
@@ -72,7 +76,7 @@ it('首集键盘采纳，Agent 续写，改第二集后按承接关系重做并�
     expect(await invoke('run', request)).toMatchObject({ isError: false })
     const runId = read(position).activeRun!.id
     await vi.waitFor(async () => {
-      expect(await invoke('reconcile', { runId })).toMatchObject({ meta: { status: 'awaiting_checkpoint' } })
+      expect(await invoke('check_task', { taskId: runId })).toMatchObject({ meta: { status: 'awaiting_checkpoint' } })
     })
     expect(await invoke('decide', { ...edit(), runId, action: 'adopt' })).toMatchObject({ isError: false })
     return read(position).checkpoints.at(-1)!
@@ -95,7 +99,9 @@ it('首集键盘采纳，Agent 续写，改第二集后按承接关系重做并�
   expect(first.version).toBe(2)
   approval.mockResolvedValueOnce('rejected')
   const before = edit()
-  expect(await invoke('run', args(plan(2)))).toMatchObject({ error: { info: { code: 'HUA_POLICY_APPROVAL_DENIED' } } })
+  expect(await invoke('episode_count', { ...before, count: 1 })).toMatchObject({ isError: true })
+  expect(approval.mock.calls.at(-1)?.[0].reason).toContain('第 2 至 3 集')
+  expect(runner.read(scriptId).episodeCount).toBe(3)
   expect(edit()).toEqual(before)
   expect(execute).toHaveBeenCalledTimes(2)
   const outline = await agent(plan(2))
@@ -136,7 +142,7 @@ it('首集键盘采纳，Agent 续写，改第二集后按承接关系重做并�
       expect(view.activeRun).toBeNull()
       expect(view.changes).toEqual([])
       expect(view.checkpoints).toEqual(read(position).checkpoints.map(cp => {
-        if (cp.kind === 'amend') return cp
+        if (cp.kind !== 'adopt') return cp
         const { runId: _, ...saved } = cp
         return saved
       }))

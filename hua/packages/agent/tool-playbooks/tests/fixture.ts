@@ -104,10 +104,10 @@ export async function host(projectId?: ProjectId, sessionBudget: 'unlimited' | {
     const methodId = service.listMethods(scope).items[0]!.id
     const result = await invoke('create', {
       methodId, title: '海上', source: { documentId: doc.id, version: 1 },
-      episodes: [{ episode: 1, title: '相遇' }, { episode: 2, title: '重逢' }],
     })
     const scriptId = service.list(scope).items[0]!.id
-    return { result, methodId, scriptId, step: { scriptId, expectedRevision: 1, position } }
+    const work = service.update({ scriptId, expectedRevision: 1 }, { kind: 'setEpisodeCount', count: 2, confirmed: false })
+    return { result, methodId, scriptId, step: { scriptId, expectedRevision: work.revision, position } }
   }
   return { home, ctx, agent, service, scope, canvasId, invoke, create, price, execute, documents, doc }
 }

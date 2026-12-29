@@ -150,13 +150,12 @@ it('真实 Host 装配下 Agent 工具完成发布、建剧、紧预算单次计
     methodId,
     title: '雾海',
     source: { documentId: sourceDoc.id, version: 1 },
-    episodes: [{ episode: 1, title: '相遇' }, { episode: 2, title: '重逢' }],
   })
   expect(created.isError).toBe(false)
   const scriptId = ctx.playbooks.list(writer.scope).items[0]!.id
   const step = {
     scriptId,
-    expectedRevision: 1,
+    expectedRevision: 2,
     position: {
       stageId: brandString<playbooks.StageId>('drafts'),
       stepId: brandString<playbooks.StepId>('write'),
@@ -168,6 +167,8 @@ it('真实 Host 装配下 Agent 工具完成发布、建剧、紧预算单次计
   expect(await outsider.invoke('read', { view: 'script', id: scriptId })).toMatchObject({ isError: true })
 
   const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  expect(await writer.invoke('episode_count', { scriptId, expectedRevision: 1, count: 2 })).toMatchObject({ value: { episodeCount: 2 } })
+  approval.mockClear()
   const started = await writer.invoke('run', { ...step, requestId: 'ep1-run' })
   expect(started).toMatchObject({
     isError: false,
@@ -186,13 +187,13 @@ it('真实 Host 装配下 Agent 工具完成发布、建剧、紧预算单次计
 
   const adopted = await writer.invoke('decide', {
     scriptId,
-    expectedRevision: 1,
+    expectedRevision: 2,
     runId,
     action: 'adopt',
   })
   expect(adopted).toMatchObject({
     isError: false,
-    meta: { status: 'adopted', revision: 2 },
+    meta: { status: 'adopted', revision: 3 },
   })
   const adoptedCp = ctx.playbooks.read(scriptId, step.position).checkpoints[0]!
   expect(adoptedCp).toMatchObject({
@@ -208,7 +209,7 @@ it('真实 Host 装配下 Agent 工具完成发布、建剧、紧预算单次计
   const handoff = await writer.invoke('handoff', { scriptId, episode: 1 })
   expect(handoff).toMatchObject({
     isError: false,
-    meta: { status: 'handoff', revision: 2 },
+    meta: { status: 'handoff', revision: 3 },
   })
   expect(approval).toHaveBeenCalledOnce()
 
@@ -277,24 +278,25 @@ it.each([0.2, 'unlimited'] as const)('真实 Host 按材料选择模块、写作
   })).toMatchObject({ isError: false })
   expect(await invoke('create', {
     methodId: ctx.playbooks.listMethods(scope).items[0]!.id, title: '入夜',
-    source: { documentId: source.id, version: 1 }, episodes: [{ episode: 1, title: '夜' }],
+    source: { documentId: source.id, version: 1 },
   })).toMatchObject({ isError: false })
   const scriptId = ctx.playbooks.list(scope).items[0]!.id
   const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  ctx.playbooks.update({ scriptId, expectedRevision: 1 }, { kind: 'setEpisodeCount', count: 1, confirmed: false })
   stream.mockImplementationOnce(async function* () {
     yield { type: 'block-end', index: 0, block: { type: 'text', text: '{"decisions":[{"key":"sound","activate":true}]}' } }
     yield { type: 'usage', usage: { inputTokens: 60, outputTokens: 20 } }
     yield { type: 'finish', reason: { kind: 'stop' } }
   })
   const result = await invoke('run', {
-    scriptId, expectedRevision: 1, position: { ...method.delivery, episode: 1 }, authorRequest: '只写一段', requestId: 'night',
+    scriptId, expectedRevision: 2, position: { ...method.delivery, episode: 1 }, authorRequest: '只写一段', requestId: 'night',
   })
   expect(result).toMatchObject({
     isError: false,
     meta: budget === 'unlimited' ? { model } : { model: ROUTE, warning: '指定模型在本机不可用，已跟随作品模型。' },
   })
   expect(agent.model.current()).toMatchObject(ROUTE)
-  await vi.waitFor(() => { expect(ctx.playbooks.read(scriptId)).toMatchObject({ revision: 2, activeRun: null }) })
+  await vi.waitFor(() => { expect(ctx.playbooks.read(scriptId)).toMatchObject({ revision: 3, activeRun: null }) })
   const { documentId } = ctx.playbooks.handoff(scriptId, 1)
   expect(ctx.documents.history(documentId)[0]?.author).toBe('agent')
   expect(approval).not.toHaveBeenCalled()

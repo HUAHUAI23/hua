@@ -44,7 +44,8 @@ beforeAll(async () => {
   const work = create(method, 100)
   const scriptId = work.id
   for (let i = 1; i < 20; i++) {
-    runner.create(scope, { title: '新作' + i, methodId: work.methodId, source: work.source, episodes: work.episodes })
+    const item = runner.create(scope, { title: '新作' + i, methodId: work.methodId, source: work.source })
+    runner.update({ scriptId: item.id, expectedRevision: item.revision }, { kind: 'setEpisodeCount', count: 100, confirmed: false })
   }
   const basisRefs = [work.source]
   const inputs = JSON.stringify([{ ...work.source, position: null }])
@@ -63,7 +64,8 @@ beforeAll(async () => {
       }
     }
   }
-  database.transaction(db => db.writeSyncable('scripts', { id: scriptId, revision: 2501 }))
+  let expectedRevision = work.revision + 2500
+  database.transaction(db => db.writeSyncable('scripts', { id: scriptId, revision: expectedRevision }))
   const list = () => runner.list(scope, { limit: 20 })
   const focus = { stageId, stepId: method.delivery.stepId, episode: 100 }
   const read = () => runner.read(scriptId, focus)
@@ -78,7 +80,6 @@ beforeAll(async () => {
   }
   library = measure(list)
   episode = measure(read)
-  let expectedRevision = 2501
   for (let i = 0; i <= 100; i++) {
     const step = { ...focus, episode: i || 100, scriptId, expectedRevision }
     const run = runner.run(step, runner.estimate(step).id, brandString<RequestId>(uuidv7()))
