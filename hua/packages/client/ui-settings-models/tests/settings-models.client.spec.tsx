@@ -138,6 +138,7 @@ function createActions(overrides: Partial<ModelsSettingsActions> = {}): ModelsSe
   return {
     listModels: vi.fn(async () => sampleModels),
     listConnections: vi.fn(async () => sampleConnections),
+    probeChat: vi.fn<ModelsSettingsActions['probeChat']>(async () => ({ outcome: 'ok' as const })),
     customChatModels: vi.fn<ModelsSettingsActions['customChatModels']>(async input => input.models),
     listVendors: vi.fn(async () => vendors),
     upsertConnection: vi.fn<ModelsSettingsActions['upsertConnection']>(async input => ({

@@ -46,7 +46,8 @@ import { GenerationVendors, type GenerationVendor } from './generation-vendors.t
 import { allowedByokUrl } from './byok.ts'
 export { byokTransport, savedKey } from './byok.ts'
 export type { GenerationVendor, GenerationProbe } from './generation-vendors.ts'
-import { testConnection, type ConnectionTestResult } from './probe.ts'
+import { validChatId } from './types.ts'
+import { probeChat, testConnection, type ChatProbeInput, type ChatProbeResult, type ConnectionTestResult } from './probe.ts'
 import {
   connectionChannel,
   connectionServes,
@@ -112,7 +113,7 @@ export {
   type ResolvedChatModelLimits,
   type ResolvedChatModelRoute,
 }
-export type { ConnectionTestOutcome, ConnectionTestResult } from './probe.ts'
+export type { ChatProbeInput, ChatProbeResult, ConnectionTestOutcome, ConnectionTestResult } from './probe.ts'
 export {
   connectionServes,
   type ConnectionChannel,
@@ -243,6 +244,8 @@ export const ConnectionSettingsInputSchema = z.strictObject({
   weight: z.number().int().positive().max(1_000).default(1),
   enabled: z.boolean().default(true),
   secret: z.string().min(1).optional(),
+}).refine(value => value.kind !== 'llm' || value.models.every(validChatId), {
+  message: 'Invalid chat model ID', path: ['models'],
 }).refine(value => value.models.length > 0 || vendorHasModels(value.kind, value.vendor)
   || (value.kind !== 'llm' && !!value.vendor && !findConnectionVendor(value.vendor)), {
   message: 'List at least one model for this vendor', path: ['models'],
@@ -638,7 +641,7 @@ export class ConnectionsRemoteController extends TypertRemoteService {
 
   private readonly lifetime = new AbortController()
 
-  constructor(ctx: Context) {
+  constructor(ctx: Context, private readonly timeoutMs = Config.parse({}).testTimeoutMs) {
     super(ctx, 'connectionsRemote', { namespace: 'connections' })
     ctx.effect(() => () => { this.lifetime.abort() }, 'connections health subscriptions')
   }
@@ -677,6 +680,31 @@ export class ConnectionsRemoteController extends TypertRemoteService {
     const baseUrl = input.baseUrl ?? this.ctx.connections.list('llm').find(item => item.id === input.id)?.baseUrl ?? ''
     const record = { ...input, baseUrl }
     return ModelIdsSchema.parse(input.models).filter(model => !findBuiltInChatModelForConnection(record, model))
+  }
+
+  /**
+   * Discover chat models or make one explicit, potentially billable test on a draft connection.
+   * @param input - Draft address and key, or a stored BYOK chat connection id. Omit model for a free listing.
+   * @returns Model IDs or a diagnostic code, never provider text.
+   */
+  @Remote('probeChat')
+  async probeChat(input: ChatProbeInput): Promise<ChatProbeResult> {
+    const saved = this.ctx.connections.list('llm').find(item => item.source === 'byok' && item.id === input.id)
+    if (input.id && !saved) return { outcome: 'cancelled' }
+    const controller = new AbortController()
+    const timer = setTimeout(() => { controller.abort() }, this.timeoutMs)
+    const signal = AbortSignal.any([controller.signal, this.lifetime.signal])
+    const aborted = Promise.withResolvers<ChatProbeResult>()
+    const stop = (): void => { aborted.resolve({ outcome: this.lifetime.signal.aborted ? 'cancelled' : 'unreachable' }) }
+    signal.addEventListener('abort', stop, { once: true })
+    try {
+      return await Promise.race([aborted.promise, probeChat(input, saved, this.ctx.credentials, signal)])
+    } catch {
+      return { outcome: 'unreachable' }
+    } finally {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', stop)
+    }
   }
 
   /** Create or update a connection. Moving a saved BYOK key to another origin requires a new secret. */
@@ -1042,5 +1070,5 @@ export function apply(ctx: Context, config?: Config): void {
       sourceSelection.clear()
     }
   }, 'hua-connections.lifecycle')
-  ctx.inject(['credentials'], child => { new ConnectionsRemoteController(child) })
+  ctx.inject(['credentials'], child => { new ConnectionsRemoteController(child, testTimeoutMs) })
 }

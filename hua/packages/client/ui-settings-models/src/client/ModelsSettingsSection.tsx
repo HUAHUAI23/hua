@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type {
+  ChatProbeInput,
+  ChatProbeResult,
   ConnectionHealthUpdate,
   ConnectionKind,
   ConnectionSettingsView,
@@ -43,6 +45,7 @@ import styles from './settings-models.module.css'
 export interface ModelsSettingsActions extends ModelPriceActions {
   readonly listModels: () => Promise<readonly ModelInfo[]>
   readonly listConnections: () => Promise<readonly ConnectionSettingsView[]>
+  readonly probeChat: (input: ChatProbeInput) => Promise<ChatProbeResult>
   readonly customChatModels: ConnectionDialogProps['customChatModels']
   readonly listVendors: () => Promise<readonly ConnectionVendorView[]>
   readonly upsertConnection: (input: ConnectionUpsertPayload) => Promise<ConnectionSettingsView>

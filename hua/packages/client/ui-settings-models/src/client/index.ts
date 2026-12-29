@@ -207,6 +207,7 @@ function registerModelsSection(ctx: Context, tests: ConnectionTests): void {
     // The gateway counts positional arguments before omitting undefined fields on the wire.
     listModels: () => ctx.remote.generation.models(undefined).then(unwrap),
     listConnections: () => ctx.remote.connections.list(undefined).then(unwrap),
+    probeChat: input => ctx.remote.connections.probeChat(input).then(unwrap),
     customChatModels: input => ctx.remote.connections.customChatModels(input).then(unwrap),
     listVendors: () => ctx.remote.connections.vendors().then(unwrap),
     upsertConnection: async input => {

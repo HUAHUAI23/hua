@@ -85,8 +85,14 @@ export function registerConnectionTools(ctx: Context): void {
     async (remote, args) => (await remote.list(args.kind)).map(connection))
   instant('list_vendors', '列出可添加的厂商、支持的用途、协议、官方地址和模型。', 'read', {},
     remote => remote.vendors())
-  instant('test_connection', '按连接 ID 测试连通性，返回结果码、耗时和 HTTP 状态。', 'read', { id: required },
-    async (remote, { id }) => {
+  instant('test_connection', '按连接 ID 免费测试连通性。对话连接可传 listModels 获取可用模型名。单模型付费测试须用户本人点击。', 'read',
+    { id: required, listModels: { type: 'boolean' } },
+    async (remote, { id, listModels }) => {
+      if (listModels) {
+        const saved = ctx.connections.list('llm').find(item => item.source === 'byok' && item.id === id)
+        if (!saved) throw new HarnessError('找不到自带密钥的对话连接。', 'HUA_GEN_CONNECTION_MISSING')
+        return remote.probeChat({ id, format: saved.format })
+      }
       const { ok, outcome, latencyMs, status } = await remote.test(id)
       return { id, ok, outcome, latencyMs, status }
     })

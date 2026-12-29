@@ -79,6 +79,8 @@ Host 提供 `piAiProviders` 和 `credentials` 且 LLM 来源选定为 BYOK 时�
 
 ## 手动测试
 
+`connections.probeChat` 可在保存前读取对话模型列表，省略密钥时只允许复用同源已保存连接的密钥。指定模型名代表用户主动测试，一次请求可能收费，无自动重试。只返回模型名或诊断码，不写入连接状态。
+
 `await ctx.connections.test(id)` 返回 `{ ok, outcome, latencyMs, message, status? }`，其中 `status` 为收到的 HTTP 状态码。插件连接只调用对应厂商的免费 `probe`，缺省返回 `unsupported`，仍可保存。内置测试只用 GET 请求读取模型列表，不生成内容，也不产生生成费用。图片和视频连接先读取 `<地址>/models`，没有时再读取域名根部的 `/v1/models`。测试不创建任务，不影响轮询或熔断状态，也不验证单个模型是否有推理权限。界面按 `outcome` 选择文案：
 
 | `outcome` | 含义 |
