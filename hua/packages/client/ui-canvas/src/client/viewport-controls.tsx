@@ -52,7 +52,8 @@ export function ViewportControls({ children, t, zoom, mapOpen, toggleMap, zoomIn
           { action: t('keyboard_guide_select_box'), text: t('keyboard_guide_select_box_how') },
           { action: t('keyboard_guide_select_add_box'), keys: [cmd, '|', '⇧'], text: t('keyboard_guide_select_add_box_how') },
           { action: t('keyboard_guide_select_add_click'), keys: [cmd, '|', '⇧'], text: t('keyboard_guide_select_add_click_how') },
-          { action: t('keyboard_guide_select_clear'), text: t('keyboard_guide_select_clear_how') },
+          { action: t('keyboard_guide_select_all'), keys: [cmd, 'A'] },
+          { action: t('keyboard_guide_select_clear'), keys: ['Esc'], text: t('keyboard_guide_select_clear_how') },
         ],
         title: t('keyboard_guide_group_select'),
       },
@@ -62,6 +63,8 @@ export function ViewportControls({ children, t, zoom, mapOpen, toggleMap, zoomIn
         rows: [
           { action: t('keyboard_guide_edit_undo'), keys: [cmd, 'Z'] },
           { action: t('keyboard_guide_edit_redo'), keys: [cmd, '⇧', 'Z'] },
+          { action: t('copyNodes'), keys: [cmd, 'C'] },
+          { action: t('pasteNodes'), keys: [cmd, 'V'] },
           { action: t('duplicateNodes'), keys: [cmd, 'D'] },
           { action: t('keyboard_guide_edit_delete'), keys: ['Backspace', '|', 'Delete'] },
           { action: t('keyboard_guide_edit_move'), text: t('keyboard_guide_edit_move_how') },

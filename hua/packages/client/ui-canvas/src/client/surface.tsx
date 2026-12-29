@@ -1,11 +1,12 @@
 import { assetNames, type AssetView } from '@hua/story-assets/types'
-import { AssetNamesContext } from './asset-names.ts'
+import { AssetNamesContext, PromptAssetsContext } from './asset-names.ts'
+import { alignSelectionPositions, canAlignSelection, type NodeAlignMode } from './node-alignment.ts'
 import { CloseButton, Field, FormDialog, TextInput } from '@hua/ui-kit/client'
 import type { ModelBilling } from '@hua/ui-settings-models/client'
 import { CanvasSettings, generationChoice, useCanvasDefaults } from './canvas-settings.tsx'
 import { paramsForMedia } from '../model-media.ts'
 import { SelectionRun } from './selection-run.tsx'
-import { IconPlusOutlineRegular, IconRightUpOutlineRegular, IconTrashOutlineRegular, IconSpeakerOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { IconPlusOutlineRegular, IconRightUpOutlineRegular, IconTrashOutlineRegular, IconSpeakerOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Images } from './preview-host.ts'
 import { AssetIcon, NodeAssetDialog, nodeMedia, type AssetActions } from './node-asset.tsx'
 import { buildNodeVersionGallery, buildVersionViewerRequest } from './version-gallery-model.ts'
@@ -478,6 +479,7 @@ export function Surface({
   const [assetTarget, setAssetTarget] = useState<{ kind: 'audio' | 'image' | 'video'; mediaId: MediaObjectId; title: string }>()
   const [savedMedia, setSavedMedia] = useState<ReadonlySet<MediaObjectId>>(new Set())
   const [contextMenu, setContextMenu] = useState<{ readonly node: Card; readonly x: number; readonly y: number } | null>(null)
+  const [alignMenuOpen, setAlignMenuOpen] = useState(false)
   const [collapsedGroupIds, setCollapsedGroupIds] = useState<ReadonlySet<string>>(() => new Set())
   const [groupLayoutMetrics, setGroupLayoutMetrics] = useState<ReadonlyMap<string, GroupLayoutMetrics>>(() => new Map())
   const [referencing, setReferencing] = useState(false)
@@ -1422,44 +1424,6 @@ export function Surface({
     }
   }, [canvasId, generation, pendingEdits])
   const selectUpload = generation?.selectUpload
-  const nodeContext = useMemo(
-    () => (mirror ? {
-      mirror,
-      registry,
-      billing, quoteNode,
-      urlFor,
-      t,
-      models: resolvedModels,
-      getNode: effectiveGetNode,
-      listNodes: () => pendingEdits.mergeNodes(mirror.listNodes()),
-      subscribeNode: effectiveSubscribeNode,
-      getRuntime: effectiveGetRuntime,
-      subscribeRuntime: effectiveSubscribeRuntime,
-      flows: effectiveFlows,
-      selectUpload: selectUpload && ((nodeId: NodeId, index: number) => {
-        focusPane()
-        return selectUpload(canvasId, nodeId, index)
-      }),
-      selectOutput: effectiveFlows?.selectOutput || resolvedOnChangeNode ? selectOutput : undefined,
-      runStateSync,
-      onRetryRunStateSync: generation?.nodeRunStates ? handleRetryRunStateSync : undefined,
-      onRefreshModels: generation && !models ? handleRefreshModels : undefined,
-      validateParams: bridgeValidateParams,
-      editing: editingStore,
-      isHighlighted: highlightStore.isHighlighted,
-      subscribeHighlight: highlightStore.subscribe,
-      collapsedGroupIds,
-      onToggleGroupCollapse: toggleGroupCollapse,
-      onGroupLayoutChange: handleGroupLayoutChange,
-      onLocateNode: locateNode,
-      ...(hasUngroupAction ? { onUngroup: (groupId: NodeId) => { void handleUngroup(groupId) } } : {}),
-      ...(locateConversation ? { onLocateConversation: locateConversation } : {}),
-      ...(actions.openMedia ? { onOpenMedia: actions.openMedia } : {}),
-      ...(documents ? { documents } : {}),
-      canvasId,
-    } : null),
-    [mirror, registry, billing, quoteNode, urlFor, t, resolvedModels, pendingEdits, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, resolvedOnChangeNode, selectOutput, selectUpload, focusPane, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, editingStore, collapsedGroupIds, toggleGroupCollapse, handleGroupLayoutChange, locateNode, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia, documents, canvasId],
-  )
   const selectedNodes = useMemo(
     () => (projectedGraph?.nodes ?? []).filter(node => node.selected && !node.hidden),
     [projectedGraph],
@@ -1509,6 +1473,7 @@ export function Surface({
   const canGroupNode = hasGroupAction && canGroupSelection(selectedNodes, 'node_group', effectiveGetNode)
   useEffect(() => {
     setReferenceFailed(false)
+    setAlignMenuOpen(false)
   }, [selectedNodes])
 
   useEffect(() => {
@@ -1517,6 +1482,7 @@ export function Surface({
       if (event.key === 'Escape') {
         event.preventDefault()
         if (addMenu?.toolbar) (addMenu.draft ? draftAdd : addButton).current?.focus()
+        else focusPane()
         setAddMenu(undefined)
         setContextMenu(null)
       }
@@ -1731,7 +1697,7 @@ export function Surface({
     if (event) setMoving(true)
   }, [closeContextMenu])
   const sendSelection = useCallback(() => { void sendNodesToAgent(selectedNodes) }, [selectedNodes, sendNodesToAgent])
-  const [vocabulary, setVocabulary] = useState<{ id: CanvasId; names: ReturnType<typeof assetNames> | null }>()
+  const [vocabulary, setVocabulary] = useState<{ id: CanvasId; names: ReturnType<typeof assetNames> | null; items: readonly AssetView[] }>()
   useEffect(() => {
     if (!generation?.listPromptAssets) return
     const load = generation.listPromptAssets.bind(generation)
@@ -1739,9 +1705,9 @@ export function Surface({
     function refresh() {
       const request = ++revision
       void load(canvasId).then(items => {
-        if (request === revision) setVocabulary({ id: canvasId, names: assetNames(items) })
+        if (request === revision) setVocabulary({ id: canvasId, names: assetNames(items), items })
       }, () => {
-        if (request === revision) setVocabulary({ id: canvasId, names: null })
+        if (request === revision) setVocabulary({ id: canvasId, names: null, items: [] })
       })
     }
     const dispose = generation.onAssetsChanged?.(refresh)
@@ -1752,6 +1718,9 @@ export function Surface({
     }
   }, [canvasId, generation])
   const names = vocabulary?.id === canvasId ? vocabulary.names : undefined
+  const promptAssets = generation?.listPromptAssets
+    ? (vocabulary?.id === canvasId ? vocabulary.items : [])
+    : undefined
   const loadAssets = useMemo(() => generation?.listAssetImages?.bind(generation, canvasId), [canvasId, generation])
   const setMediaUploading = useMemo(() => runtimeStore.setMediaUploading.bind(runtimeStore), [runtimeStore])
   const selectedOutputs = selectedNode && 'mediaView' in selectedNode.data
@@ -1837,6 +1806,67 @@ export function Surface({
     }),
   focusPane, registry.get('local_upload')?.defaultSize)
   const disabled = blocked || mediaImport.state === 'uploading'
+  const chooseUploadForNode = useCallback((targetId: NodeId) => {
+    if (disabled || !generation?.replaceUpload || !replacement.current) return
+    const target = effectiveGetNode(targetId)
+    const kind = target?.data.nodeType === 'local_upload' ? target.data.media?.kind : undefined
+    replacement.current.dataset.node = targetId
+    replacement.current.accept = kind ? `${kind}/*` : 'image/*,video/*,audio/*'
+    replacement.current.click()
+  }, [disabled, effectiveGetNode, generation?.replaceUpload])
+  const nodeContext = useMemo(
+    () => (mirror ? {
+      mirror,
+      registry,
+      billing, quoteNode,
+      urlFor,
+      t,
+      models: resolvedModels,
+      getNode: effectiveGetNode,
+      listNodes: () => pendingEdits.mergeNodes(mirror.listNodes()),
+      subscribeNode: effectiveSubscribeNode,
+      getRuntime: effectiveGetRuntime,
+      subscribeRuntime: effectiveSubscribeRuntime,
+      flows: effectiveFlows,
+      selectUpload: selectUpload && ((nodeId: NodeId, index: number) => {
+        focusPane()
+        return selectUpload(canvasId, nodeId, index)
+      }),
+      selectOutput: effectiveFlows?.selectOutput || resolvedOnChangeNode ? selectOutput : undefined,
+      disabled,
+      onChangeNode: resolvedOnChangeNode,
+      onChooseUpload: generation?.replaceUpload ? chooseUploadForNode : undefined,
+      runStateSync,
+      onRetryRunStateSync: generation?.nodeRunStates ? handleRetryRunStateSync : undefined,
+      onRefreshModels: generation && !models ? handleRefreshModels : undefined,
+      validateParams: bridgeValidateParams,
+      editing: editingStore,
+      isHighlighted: highlightStore.isHighlighted,
+      subscribeHighlight: highlightStore.subscribe,
+      collapsedGroupIds,
+      onToggleGroupCollapse: toggleGroupCollapse,
+      onGroupLayoutChange: handleGroupLayoutChange,
+      onLocateNode: locateNode,
+      ...(hasUngroupAction ? { onUngroup: (groupId: NodeId) => { void handleUngroup(groupId) } } : {}),
+      ...(locateConversation ? { onLocateConversation: locateConversation } : {}),
+      ...(actions.openMedia ? { onOpenMedia: actions.openMedia } : {}),
+      ...(documents ? { documents } : {}),
+      canvasId,
+    } : null),
+    [mirror, registry, billing, quoteNode, urlFor, t, resolvedModels, pendingEdits, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, resolvedOnChangeNode, selectOutput, selectUpload, chooseUploadForNode, disabled, focusPane, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, editingStore, collapsedGroupIds, toggleGroupCollapse, handleGroupLayoutChange, locateNode, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia, documents, canvasId],
+  )
+  const canAlign = useMemo(
+    () => multiple && canAlignSelection(selectedNodes, projectedGraph?.nodes ?? []),
+    [multiple, projectedGraph?.nodes, selectedNodes],
+  )
+  const closeAlignMenu = useCallback(() => { setAlignMenuOpen(false) }, [])
+  const handleAlignMenuSelect = useCallback((mode: string) => {
+    setAlignMenuOpen(false)
+    if (disabled) return
+    const positions = alignSelectionPositions(selectedNodes, projectedGraph.nodes, mode as NodeAlignMode)
+    if (positions.length > 0) void edit({ op: 'move', positions })
+    focusPane()
+  }, [disabled, edit, focusPane, projectedGraph, selectedNodes])
 
   const history = useCallback((operation: 'undo' | 'redo') => {
     focusPane()
@@ -1891,10 +1921,7 @@ export function Surface({
         ...(kind === 'video' && { posterSrc: urlFor(mediaId, 'poster') }) }], index: 0 })
     },
     replace: () => {
-      if (!toolbarNode || !replacement.current) return
-      replacement.current.dataset.node = toolbarNode.id
-      replacement.current.accept = toolbarMedia?.kind ? toolbarMedia.kind + '/*' : 'image/*,video/*,audio/*'
-      replacement.current.click()
+      if (toolbarNode) chooseUploadForNode(toolbarNode.id)
     },
     save: () => {
       if (toolbarMedia?.mediaId && toolbarMedia.kind) setAssetTarget({ kind: toolbarMedia.kind, mediaId: toolbarMedia.mediaId, title: toolbarMedia.title })
@@ -2093,8 +2120,11 @@ export function Surface({
   const syncStatus = offline ? 'disconnected' : failed ? 'unsaved' : saving || pendingWrites > 0 || !ready ? 'syncing' : 'synced'
   const focused = focus && selectedNodes.length === 1 && selectedNodes[0]?.id === focus.nodeId ? selectedNodes[0] : undefined
   const mapBounds = mapOpen && overview ? getNodesBounds(visibleProjectedNodes) : undefined
+  function hasOpenModal() {
+    return document.querySelector('dialog[open], [aria-modal="true"]') !== null
+  }
   function ownsShortcut(target: EventTarget | null) {
-    return target instanceof Element && area.current?.contains(target) &&
+    return target instanceof Element && area.current?.contains(target) && !hasOpenModal() &&
       !target.closest('input, textarea, select, button, [contenteditable], [role="textbox"], [role="dialog"], [data-canvas-dock], .react-flow__handle, .react-flow__panel')
   }
   return <div className={css.surface} data-canvas-surface="true" ref={area} tabIndex={-1} {...mediaImport.handlers}
@@ -2145,7 +2175,7 @@ export function Surface({
         return
       }
       if (saving) return
-      if (key === 'escape' && historyOpen && !contextMenu && !addMenu) {
+      if (key === 'escape' && historyOpen && !contextMenu && !addMenu && !hasOpenModal()) {
         event.preventDefault()
         closeHistory()
         return
@@ -2203,10 +2233,11 @@ export function Surface({
     </dialog>}
     {names === null && ((needsNames && showDraft) || graph?.nodes.some(({ data }) => typeof data.prompt === 'string' && data.prompt.includes('@'))) && <p className={css.notice} role="alert">{t('assetsFailed')}</p>}
     <AssetNamesContext.Provider value={names ?? emptyNames}>
+    <PromptAssetsContext.Provider value={promptAssets}>
     <RunSlot.Provider value={selectedNode && runSlot ? { id: selectedNode.id, element: runSlot, disabled, ...groupActions } : null}>
     {projectedGraph && nodeContext && <CanvasNodeProvider value={nodeContext}>
       <CanvasEdgeProvider value={edgeContext}>
-        <ReactFlow<Card, CanvasFlowEdge> defaultViewport={initial} nodes={overview ? [] : projectedGraph.nodes} edges={overview ? [] : projectedGraph.edges}
+        <ReactFlow<Card, CanvasFlowEdge> proOptions={{ hideAttribution: true }} defaultViewport={initial} nodes={overview ? [] : projectedGraph.nodes} edges={overview ? [] : projectedGraph.edges}
           connectionLineComponent={ConnectionPreview}
           connectionRadius={46}
           nodeTypes={nodeTypes} edgeTypes={canvasEdgeTypes} minZoom={0.01} maxZoom={3} onlyRenderVisibleElements={performancePolicy.onlyRenderVisibleElements}
@@ -2302,6 +2333,44 @@ export function Surface({
           >
             {multiple ? <AddMenuIcon kind="node_group" /> : t('createNodeGroup')}
           </button>
+        )}
+        {multiple && canAlign && (
+          <Menu
+            portal
+            autoFocus
+            open={alignMenuOpen}
+            side="top"
+            onClose={closeAlignMenu}
+            onSelect={handleAlignMenuSelect}
+            items={[
+              { id: 'left', label: t('alignLeft') },
+              { id: 'centerX', label: t('alignCenterX') },
+              { id: 'right', label: t('alignRight') },
+              { type: 'separator', id: 'align-axis-sep' },
+              { id: 'top', label: t('alignTop') },
+              { id: 'centerY', label: t('alignCenterY') },
+              { id: 'bottom', label: t('alignBottom') },
+              { type: 'separator', id: 'align-dist-sep' },
+              { id: 'distributeX', label: t('distributeX') },
+              { id: 'distributeY', label: t('distributeY') },
+            ]}
+            anchor={
+              <button
+                type="button"
+                data-action="align-nodes"
+                aria-label={t('alignNodes')}
+                title={t('alignNodes')}
+                aria-haspopup="menu"
+                aria-expanded={alignMenuOpen}
+                disabled={disabled}
+                onClick={() => { setAlignMenuOpen(value => !value) }}
+              >
+                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                  <path d="M4 4v16M8 8h12M8 12h8M8 16h10" />
+                </svg>
+              </button>
+            }
+          />
         )}
         {multiple && <>
           <button type="button" title={t('detachNode')} aria-label={t('detachNode')}
@@ -2541,6 +2610,7 @@ export function Surface({
       />
     </div>}
     </RunSlot.Provider>
+    </PromptAssetsContext.Provider>
     </AssetNamesContext.Provider>
     {mapBounds && <svg style={mapStyle} className={css.miniMap} aria-label={t('miniMap')} role="img"
       viewBox={[mapBounds.x, mapBounds.y, mapBounds.width, mapBounds.height].join(' ')}>

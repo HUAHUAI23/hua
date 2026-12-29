@@ -210,7 +210,7 @@ it('keeps the automation page on screen with its text fields at the touch step',
 }, 180_000)
 
 it.each([
-  { locale: 'en-US', tasks: 'Automation tasks', sidebar: 'Collapse sidebar', openSidebar: 'Open sidebar', close: 'Close details',
+  { locale: 'en-US', tasks: 'Automations', sidebar: 'Collapse sidebar', openSidebar: 'Open sidebar', close: 'Close details',
     methods: 'Choose a creation method', manual: 'Create manually', title: 'Automation task name', discard: 'Discard',
     instruction: 'Automation task instruction', create: 'Create',
     repeat: /^Repeat /, frequencies: ['Every month', 'Weekly', 'Once'] },

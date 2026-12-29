@@ -79,6 +79,9 @@ export interface CanvasNodeUiProps extends Pick<CanvasComposerProps, 'billing' |
     params: Readonly<Record<string, ModelParamJsonValue>>,
   ) => Promise<ModelParamValidationResult> | ModelParamValidationResult) | undefined
   hasAttributionBadge?: boolean | undefined
+  disabled?: boolean | undefined
+  onChangeNode?: ((id: NodeId, nextData: CanvasNode['data']) => void) | undefined
+  onChooseUpload?: ((id: NodeId) => void) | undefined
   onOpenMedia?: ((request: MediaViewerOpenRequest) => boolean) | undefined
   flows?: CanvasFlowActions | undefined
   groupCollapsed?: boolean | undefined

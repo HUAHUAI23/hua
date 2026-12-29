@@ -115,6 +115,12 @@ import {
   projectGroupedGraph,
 } from './group-layout.ts'
 import {
+  alignSelectionPositions,
+  canAlignSelection,
+  resolveAlignableCards,
+  type NodeAlignMode,
+} from './node-alignment.ts'
+import {
   canConvertCanvasGroupMode,
   canParentCanvasGroup,
 } from '../sections.ts'
@@ -260,6 +266,10 @@ export {
   getGroupDescendantIds,
   isGroupNodeType,
   projectGroupedGraph,
+  alignSelectionPositions,
+  canAlignSelection,
+  resolveAlignableCards,
+  type NodeAlignMode,
   canConvertCanvasGroupMode,
   canParentCanvasGroup,
   ModelParamsForm,
@@ -401,7 +411,11 @@ const en = {
   hasGroupsMode: 'Move out or ungroup the nested groups before switching to connected execution.',
   groupRebuilt: 'Group rebuilt. References in drafts and sent messages have expired. Remove the old reference and use “Send to Agent” again.',
   busyMode: 'Wait for the group to finish before switching modes.',
-  nodeActions: 'Node actions', copyNodes: 'Copy', duplicateNodes: 'Duplicate', downloadNode: 'Download original', detachNode: 'Remove from group', runNodeAction: 'Run node', copiedNodes: 'Nodes copied',
+  nodeActions: 'Node actions', copyNodes: 'Copy', pasteNodes: 'Paste nodes or media', duplicateNodes: 'Duplicate', downloadNode: 'Download original', detachNode: 'Remove from group', runNodeAction: 'Run node', copiedNodes: 'Nodes copied',
+  insertAssetRef: 'Insert @asset', noStoryAssets: 'No story assets in this workspace yet', expandPrompt: 'Expand prompt editor',
+  alignNodes: 'Align selected nodes', alignLeft: 'Align left', alignCenterX: 'Align horizontal center', alignRight: 'Align right',
+  alignTop: 'Align top', alignCenterY: 'Align vertical center', alignBottom: 'Align bottom',
+  distributeX: 'Distribute horizontally', distributeY: 'Distribute vertically',
   deleteNodes: 'Delete', nodesRemoved: 'Nodes deleted', undoRemoval: 'Undo',
   undoImage: 'Undo creation', preview: 'Node preview', temporary: 'Preview drafts are temporary', noModel: 'No image model available.', close: 'Close', image: 'Generate image', upload: 'Upload',
   draftPrompt: 'Describe the image you want', draftAdd: 'Add to canvas',
@@ -463,8 +477,9 @@ const en = {
   keyboard_guide_select_add_box_how: "drag a box",
   keyboard_guide_select_add_click: "Add one node to the selection",
   keyboard_guide_select_add_click_how: "click a node",
+  keyboard_guide_select_all: "Select all nodes",
   keyboard_guide_select_clear: "Clear the selection",
-  keyboard_guide_select_clear_how: "Click empty canvas",
+  keyboard_guide_select_clear_how: "or click empty canvas",
   keyboard_guide_group_edit: "Editing",
   keyboard_guide_edit_undo: "Undo",
   keyboard_guide_edit_redo: "Redo",
@@ -474,7 +489,7 @@ const en = {
   keyboard_guide_edit_connect: "Connect two nodes",
   keyboard_guide_edit_connect_how: "Drag from a node edge",
   keyboard_guide_edit_add: "Add a node",
-  keyboard_guide_edit_add_how: "Right-click empty canvas",
+  keyboard_guide_edit_add_how: "Double-click or right-click empty canvas",
   keyboard_guide_group_chat: "In the chat box",
   keyboard_guide_chat_send: "Send",
   keyboard_guide_chat_newline: "New line without sending",
@@ -690,7 +705,11 @@ const zh: Record<keyof typeof en, string> = {
   hasGroupsMode: '请先移出或解散内部的子分组，再切换为按连线运行。',
   groupRebuilt: '组已重建，草稿和已发消息中的旧引用已失效。请删除草稿中的旧引用，再用「交给助手」重新引用',
   busyMode: '本组正在运行，完成后可以切换运行方式',
-  nodeActions: '节点操作', copyNodes: '复制', duplicateNodes: '创建副本', downloadNode: '下载原文件', detachNode: '移出组', runNodeAction: '运行节点', copiedNodes: '已复制节点',
+  nodeActions: '节点操作', copyNodes: '复制', pasteNodes: '粘贴节点或素材', duplicateNodes: '创建副本', downloadNode: '下载原文件', detachNode: '移出组', runNodeAction: '运行节点', copiedNodes: '已复制节点',
+  insertAssetRef: '插入资产', noStoryAssets: '当前工作区暂无故事资产', expandPrompt: '展开编辑提示词',
+  alignNodes: '对齐所选节点', alignLeft: '左对齐', alignCenterX: '水平居中', alignRight: '右对齐',
+  alignTop: '顶对齐', alignCenterY: '垂直居中', alignBottom: '底对齐',
+  distributeX: '横向均匀排开', distributeY: '纵向均匀排开',
   deleteNodes: '删除', nodesRemoved: '已删除节点', undoRemoval: '撤销',
   undoImage: '撤销新建', preview: '节点预览', temporary: '预览草稿仅本次有效', noModel: '暂无可用的图片模型。', close: '关闭', image: '生成图片', upload: '上传',
   draftPrompt: '描述你想要的图像', draftAdd: '添加到画布',
@@ -752,8 +771,9 @@ const zh: Record<keyof typeof en, string> = {
   keyboard_guide_select_add_box_how: "拖框",
   keyboard_guide_select_add_click: "把某个节点加进选区",
   keyboard_guide_select_add_click_how: "点击节点",
+  keyboard_guide_select_all: "全选节点",
   keyboard_guide_select_clear: "取消选择",
-  keyboard_guide_select_clear_how: "点击空白处",
+  keyboard_guide_select_clear_how: "或点击空白处",
   keyboard_guide_group_edit: "编辑",
   keyboard_guide_edit_undo: "撤销",
   keyboard_guide_edit_redo: "重做",
@@ -763,7 +783,7 @@ const zh: Record<keyof typeof en, string> = {
   keyboard_guide_edit_connect: "连接两个节点",
   keyboard_guide_edit_connect_how: "从边缘拖到另一个节点",
   keyboard_guide_edit_add: "添加节点",
-  keyboard_guide_edit_add_how: "空白处右键",
+  keyboard_guide_edit_add_how: "双击或右键空白处",
   keyboard_guide_group_chat: "在对话框里",
   keyboard_guide_chat_send: "发送",
   keyboard_guide_chat_newline: "换行不发送",
@@ -1313,6 +1333,16 @@ function register(ctx: Context) {
       params: cloneJsonParams(params),
     }).then(unwrap),
     updateNode: (canvasId, nodeId, data, previousData) => {
+      if (data.nodeType === 'text') {
+        const prev = previousData?.nodeType === 'text' ? previousData : undefined
+        return ctx.remote.canvasImages.updateNode({
+          canvasId,
+          nodeId,
+          nodeType: 'text',
+          ...(!prev || data.title !== prev.title ? { title: data.title } : {}),
+          ...(!prev || data.text !== prev.text ? { text: data.text } : {}),
+        }).then(unwrap)
+      }
       if (data.nodeType !== 'video_generation' && data.nodeType !== 'image_generation') {
         return Promise.reject(new Error(`Unsupported node edit type: ${data.nodeType}`))
       }

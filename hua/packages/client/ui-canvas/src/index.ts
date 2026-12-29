@@ -135,6 +135,7 @@ function toNodePatch(request: UpdateCanvasNodeRequest): NodePatch {
     nodeType: request.nodeType,
     ...(request.title !== undefined ? { title: request.title } : {}),
     ...(request.prompt !== undefined ? { prompt: request.prompt } : {}),
+    ...(request.text !== undefined ? { text: request.text } : {}),
     ...(request.model !== undefined ? { model: request.model } : {}),
     ...(request.params !== undefined ? { params: request.params } : {}),
     ...(request.mediaSlots !== undefined ? { mediaSlots: request.mediaSlots } : {}),

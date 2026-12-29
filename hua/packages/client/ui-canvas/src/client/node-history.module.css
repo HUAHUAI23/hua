@@ -5,7 +5,7 @@
   z-index: 8;
   box-sizing: border-box;
   width: min(424px, 100% - 24px);
-  max-height: min(78dvh, 736px, 100% - 76px);
+  max-height: min(78dvh, 736px, calc(100% - 88px - var(--controls-height, 44px)));
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr);
   gap: 10px;

@@ -50,7 +50,7 @@ export const en = {
   'host.frequency.monthly': 'Every month',
   'host.frequency.advanced': 'Custom',
 
-  'panel': 'Automation tasks',
+  'panel': 'Automations',
   'title': 'Automation tasks',
   'new.action': 'New',
   'list.label': 'Task catalog',

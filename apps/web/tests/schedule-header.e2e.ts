@@ -20,8 +20,9 @@ it('keeps the automation title intact before moving New to another line', async 
           const page = await context.newPage()
           const consoleWatch = watchConsole(page)
           await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
+          const buttonName = language === 'en' ? 'Automations' : '自动化任务'
           const title = language === 'en' ? 'Automation tasks' : '自动化任务'
-          await page.getByRole('button', { name: title, exact: true }).click()
+          await page.getByRole('button', { name: buttonName, exact: true }).click()
           const panel = page.getByTestId('task-manager-page')
           const heading = panel.getByRole('heading', { name: title, exact: true })
           await heading.waitFor()

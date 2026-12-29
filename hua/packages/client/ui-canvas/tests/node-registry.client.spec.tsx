@@ -14,7 +14,10 @@ import {
 } from '../src/client/node-registry.ts'
 import {
   CanvasNodeProvider,
+  ImageCard,
   RegisteredNodeView,
+  TextNodeCard,
+  UploadCard,
   buildNodeTypes,
   createDefaultNodeUiRegistry,
 } from '../src/client/node-renderer.tsx'
@@ -367,5 +370,156 @@ describe('VideoGenerationCard', () => {
 
     const node = makeVideoNode()
     expect(videoNodeDefinition.handles(node).map(item => item.id)).toEqual(['input', 'output'])
+  })
+
+  it.each(['keepPrompt', 'viewPrompt'])('keeps a text draft across external edits and blur until %s', choice => {
+    const id = newNodeId()
+    const onChangeNode = vi.fn()
+    const card = (text: string, title = '备注') => (
+      <TextNodeCard id={id} selected t={translate} urlFor={defaultMediaUrlFor} onChangeNode={onChangeNode}
+        node={{
+          id, createdBy: 'person',
+          frame: { position: { x: 0, y: 0 }, size: { width: 224, height: 160 } },
+          data: { nodeType: 'text', title, text },
+        }} />
+    )
+    const view = render(card(''))
+    const field = screen.getByRole<HTMLTextAreaElement>('textbox')
+    fireEvent.focus(field)
+    fireEvent.change(field, { target: { value: 'mine' } })
+    view.rerender(card('mine'))
+    view.rerender(card('AGENT'))
+    expect(field.value).toBe('mine')
+    expect(screen.getByText('AGENT')).toBeTruthy()
+    fireEvent.change(field, { target: { value: '' } })
+    fireEvent.blur(field)
+    view.rerender(card('latest', '新标题'))
+    expect(screen.getByText('latest')).toBeTruthy()
+    expect(field.value).toBe('')
+    expect(onChangeNode).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: choice }))
+    expect(screen.queryByRole('status')).toBeNull()
+    if (choice === 'keepPrompt') {
+      expect(onChangeNode).toHaveBeenLastCalledWith(id, { nodeType: 'text', title: '新标题', text: '' })
+    } else {
+      expect(field.value).toBe('latest')
+      expect(onChangeNode).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it('edits text nodes inline when onChangeNode is supplied', () => {
+    const id = newNodeId()
+    const node: CanvasNode = {
+      id,
+      createdBy: 'person',
+      frame: { position: { x: 0, y: 0 }, size: { width: 280, height: 160 } },
+      data: { nodeType: 'text', title: '导演备注', text: '雨巷暖光' },
+    }
+    const onChangeNode = vi.fn()
+    render(
+      <TextNodeCard
+        id={id}
+        node={node}
+        selected
+        urlFor={defaultMediaUrlFor}
+        t={translate}
+        onChangeNode={onChangeNode}
+      />,
+    )
+    const textarea = screen.getByRole('textbox', { name: '导演备注' })
+    expect((textarea as HTMLTextAreaElement).value).toBe('雨巷暖光')
+    fireEvent.change(textarea, { target: { value: '雨巷暖光与积水倒影' } })
+    expect(onChangeNode).toHaveBeenCalledWith(id, {
+      nodeType: 'text',
+      title: '导演备注',
+      text: '雨巷暖光与积水倒影',
+    })
+  })
+
+  it('lets single click select upload and image nodes while double click or empty click triggers media actions', () => {
+    const uploadId = newNodeId()
+    const mediaId = newMediaObjectId()
+    const populatedUpload: CanvasNode = {
+      id: uploadId,
+      createdBy: 'person',
+      frame: { position: { x: 0, y: 0 }, size: { width: 390, height: 292 } },
+      data: {
+        nodeType: 'local_upload',
+        title: 'scene.png',
+        media: { mediaObjectId: mediaId, kind: 'image', mimeType: 'image/png', name: 'scene.png', width: 1280, height: 720 },
+      },
+    }
+    const onNodeClick = vi.fn()
+    const onOpenMedia = vi.fn(() => true)
+    const onChooseUpload = vi.fn()
+    const { rerender } = render(
+      <div onClick={onNodeClick}>
+        <UploadCard
+          id={uploadId}
+          node={populatedUpload}
+          selected={false}
+          urlFor={defaultMediaUrlFor}
+          t={translate}
+          onOpenMedia={onOpenMedia}
+          onChooseUpload={onChooseUpload}
+        />
+      </div>,
+    )
+
+    const img = screen.getByRole('img', { name: 'scene.png' })
+    fireEvent.click(img)
+    expect(onNodeClick).toHaveBeenCalledTimes(1)
+    expect(onOpenMedia).not.toHaveBeenCalled()
+
+    fireEvent.doubleClick(img)
+    expect(onOpenMedia).toHaveBeenCalledTimes(1)
+
+    const emptyUpload: CanvasNode = {
+      ...populatedUpload,
+      data: { nodeType: 'local_upload', title: '空上传' },
+    }
+    rerender(
+      <div onClick={onNodeClick}>
+        <UploadCard
+          id={uploadId}
+          node={emptyUpload}
+          selected={false}
+          urlFor={defaultMediaUrlFor}
+          t={translate}
+          onChooseUpload={onChooseUpload}
+        />
+      </div>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /addLocalUpload/ }))
+    expect(onChooseUpload).toHaveBeenCalledWith(uploadId)
+
+    const genImageId = newNodeId()
+    const genImageNode: CanvasNode = {
+      id: genImageId,
+      createdBy: 'person',
+      frame: { position: { x: 0, y: 0 }, size: { width: 300, height: 268 } },
+      data: {
+        nodeType: 'image_generation',
+        title: '定场画面',
+        prompt: '雨夜',
+        params: {},
+        mediaSlots: {},
+        mediaView: { versions: [{ taskId: newGenTaskId(), mediaIds: [mediaId] }] },
+      },
+    }
+    rerender(
+      <div onClick={onNodeClick}>
+        <ImageCard
+          id={genImageId}
+          node={genImageNode}
+          selected={false}
+          urlFor={defaultMediaUrlFor}
+          t={translate}
+          onOpenMedia={onOpenMedia}
+        />
+      </div>,
+    )
+    fireEvent.doubleClick(screen.getByRole('img', { name: '定场画面' }))
+    expect(onOpenMedia).toHaveBeenCalledTimes(2)
   })
 })

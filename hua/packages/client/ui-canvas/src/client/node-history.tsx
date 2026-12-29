@@ -94,7 +94,7 @@ export function NodeHistoryRail({ node, canvasId, t, urlFor, load, runtime, sele
         return <article key={task.taskId} data-history-task={task.taskId} data-pinned={pinned !== undefined}>
           <header>
             <span><Icon size={12} />{t(task.status === 'failed' ? 'taskError' : task.status)}</span>
-            {task.createdAt > 0 && <time dateTime={new Date(task.createdAt).toISOString()}>{new Date(task.createdAt).toLocaleString()}</time>}
+            {task.createdAt > 0 && <time dateTime={new Date(task.createdAt).toISOString()}>{new Date(task.createdAt).toLocaleString(document.documentElement.lang || undefined)}</time>}
           </header>
           {task.error && <div role="alert">{task.error}</div>}
           {output(pinned ?? 0)}
