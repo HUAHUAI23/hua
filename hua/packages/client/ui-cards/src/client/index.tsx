@@ -8,7 +8,7 @@ import type { DocumentKind } from '@hua/documents'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@hua/canvas-yjs/remote'
 import type {} from '@hua/ui-layout/client'
-import type {} from '@hua/ui-media/client'
+import { mediaOriginalUrl, mediaThumbUrl } from '@hua/ui-media/client'
 import cardTasksRemote from '@hua/ui-cards/remote'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -244,6 +244,7 @@ const UPDATED_FIELD_KEYS: Readonly<Record<string, CanvasCardsLocaleKey>> = {
   mediaSlots: 'mediaSlots',
   selectedOutput: 'selectedOutput',
   media: 'media',
+  crop: 'crop',
   documentId: 'documentId',
 }
 
@@ -294,6 +295,7 @@ function CanvasCard({ meta, title, t, actions, callId }: CardProps) {
     {failure}
   </details>
   const added = meta.schema === 'hua.canvas.nodes-added.v1'
+  const croppedMediaId = meta.schema === 'hua.canvas.node-updated.v1' ? meta.mediaId : undefined
   return <section className={css.card} data-call-id={callId}>
     <header><strong>{t(added ? 'added' : 'updated')}{added && ` · ${meta.nodes.length}`}</strong>
       {agent}</header>
@@ -302,6 +304,28 @@ function CanvasCard({ meta, title, t, actions, callId }: CardProps) {
         const key = UPDATED_FIELD_KEYS[field]
         return key ? t(key) : field
       }).join(' · '))}
+    {croppedMediaId && (
+      <button
+        type="button"
+        className={css.thumbButton}
+        aria-label={t('openViewer')}
+        onClick={() => {
+          actions.openMedia?.({
+            items: [{
+              mediaId: croppedMediaId,
+              src: mediaOriginalUrl(croppedMediaId),
+              thumbSrc: mediaThumbUrl(croppedMediaId),
+              kind: 'image',
+              ...(title ? { title } : {}),
+            }],
+            index: 0,
+            source: 'card',
+          })
+        }}
+      >
+        <img className={css.assetThumb} src={mediaThumbUrl(croppedMediaId)} alt={title || t('crop')} />
+      </button>
+    )}
     {failure}
     <CallHistory canvasId={meta.canvasId} seq={meta.seq} callId={callId} t={t} actions={actions} />
   </section>
