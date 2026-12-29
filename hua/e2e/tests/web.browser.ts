@@ -13,6 +13,7 @@ import { MOCK_PNG_BASE64 } from '../fixtures/three-shot-media.ts'
 import { startAccountCloud } from '../fixtures/account-cloud.ts'
 import { captureThemes, dropVideo, useChinese } from '../helpers/creation.ts'
 import { editDocument } from '../helpers/documents.ts'
+import { uploadAndSeekVideo } from '../helpers/media.ts'
 import { generateImage } from '../helpers/product-ui.ts'
 
 const sensitiveField = /refresh_?token|access_?token|device_?code|pkce_?verifier/iu
@@ -83,6 +84,17 @@ async function withWeb(page: Page, run: (requests: unknown[], restarted: boolean
     }
   } finally { await rm(home, { recursive: true, force: true, maxRetries: 5 }) }
 }
+
+test('全局资产上传大视频，首次预览可拖动并分段读取原件末尾', async ({ page }) => {
+  await withWeb(page, async (_, _restarted, home) => {
+    const { url, size, marker } = await uploadAndSeekVideo(page, home)
+    const start = size - marker.length
+    const tail = await page.request.get(url, { headers: { Range: `bytes=${start}-` } })
+    expect(tail.status()).toBe(206)
+    expect(tail.headers()['content-range']).toBe(`bytes ${start}-${size - 1}/${size}`)
+    expect(await tail.body()).toEqual(marker)
+  })
+})
 
 test('个人浏览器版支持文字创作、原件下载、画布编辑、生成和成片', async ({ page }) => {
   await withWeb(page, async requests => {

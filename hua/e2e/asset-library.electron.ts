@@ -5,10 +5,17 @@ import { expect, test, type Page } from 'playwright/test'
 import { withApp } from './fixtures.ts'
 import { createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
 import { MOCK_PNG_BASE64, SAMPLE_SHOT_MP4_PATH } from './fixtures/three-shot-media.ts'
+import { uploadAndSeekVideo } from './helpers/media.ts'
 
 function openLibrary(page: Page) {
   return page.getByRole('navigation', { name: 'Global panels' }).getByRole('button', { name: 'Assets', exact: true }).click()
 }
+
+test('全局资产上传大视频，首次预览可拖动并继续播放', async () => {
+  await withApp(async ({ page, home }) => {
+    await uploadAndSeekVideo(page, home)
+  }, { mediaImport: true })
+})
 
 test('全局资产上传、搜索、按来源和类型筛选，重启后预览并随草稿发送图片、视频和音频', async () => {
   test.setTimeout(150_000)

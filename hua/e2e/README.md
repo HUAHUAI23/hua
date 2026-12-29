@@ -18,6 +18,8 @@ source hua/scripts/engineer-env.sh E3 >/dev/null && pnpm --filter @hua/e2e exec 
 source hua/scripts/engineer-env.sh E3 >/dev/null && pnpm --filter @hua/e2e test --config playwright.web.config.ts
 ```
 
+在桌面或浏览器测试命令末尾加 `-g '大视频'` 可单跑共用的资产用例。它从文件选择器上传末尾有 64 MiB 填充盒的 MP4，首次打开详情就拖到中点并继续播放。浏览器还用登录凭据请求原件末尾，核对 HTTP 206、Content-Range 和文件尾部标记。
+
 创作走查沿用上面的 FFmpeg 目录。只运行两条流程时，在测试命令末尾加 `agent-video.electron.ts playbooks.electron.ts -g '普通对话连续|逐集写作改稿'`。两条用例都从界面开始，使用本地模拟厂商，在 1440×900 和 1024×700 下保存亮色与暗色截图。
 
 - 普通对话从图片卡发起修改和重新生成，重启后从最近会话定位节点。确认助手读到刚刚手改的提示词，撤销助手修改后保留手改内容和三张结果。
