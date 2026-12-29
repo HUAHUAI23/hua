@@ -35,6 +35,8 @@ export function ChatModels({ draft, offer, connection, error, change, probeChat,
   const [busy, setBusy] = useState<string>()
   const [notice, setNotice] = useState<string>()
   const [invalid, setInvalid] = useState<ModelsSettingsLocaleKey>()
+  // Keep explicit choices separate from defaults so a second list can replace the first.
+  const manual = useRef(new Map<string, boolean>(models.map(id => [id, true])))
   const active = useRef(false)
   const revision = useRef(0)
   const format = draftFormat(offer, draft)
@@ -53,6 +55,7 @@ export function ChatModels({ draft, offer, connection, error, change, probeChat,
   const visible = choices.filter(id => [id, label(id)].some(value => value?.toLowerCase().includes(filter)))
 
   function toggle(id: string) {
+    manual.current.set(id, !checked(id))
     if (catalog.has(id) && includeCatalog) {
       change({ includeCatalog: false, models: [...extras, ...[...catalog.keys()].filter(item => item !== id)] })
     } else if (checked(id)) {
@@ -70,6 +73,7 @@ export function ChatModels({ draft, offer, connection, error, change, probeChat,
     const name = addition.name.trim()
     if (!validChatId(id)) { setInvalid('invalidModel'); return }
     if (catalog.has(id) || models.includes(id)) { setInvalid('duplicateModel'); return }
+    manual.current.set(id, true)
     change({
       addition: undefined, models: [...models, id],
       ...(name && { chatModelNames: { ...chatModelNames, [id]: name } }),
@@ -101,12 +105,20 @@ export function ChatModels({ draft, offer, connection, error, change, probeChat,
       setBusy(undefined)
     }
     if (sequence !== revision.current) return
-    if (result.models) {
+    if (!model && result.outcome === 'ok' && result.models?.length) {
+      if (draft.channel === 'relay') {
+        const selected = new Set(result.models)
+        for (const [id, enabled] of manual.current) {
+          if (enabled) selected.add(id)
+          else selected.delete(id)
+        }
+        change({ includeCatalog: false, models: [...selected] })
+      }
       setFetched(result.models)
       setQuery('')
     }
     setNotice([model, feedback(result, t, model)].filter(Boolean).join(' · '))
-  }, [address, connection, draft.secret, format, probeChat, t])
+  }, [address, change, connection, draft.channel, draft.secret, format, probeChat, t])
 
   const probe = useCallback((event: MouseEvent<HTMLButtonElement>) => {
     void runProbe(event.currentTarget.dataset.model)
@@ -159,7 +171,10 @@ export function ChatModels({ draft, offer, connection, error, change, probeChat,
         value={query} onChange={search} /> : null}
       {catalog.size > 0 && <label className={styles.checkboxRow}>
         <input type="checkbox" checked={includeCatalog}
-          onChange={event => { change({ includeCatalog: event.target.checked, models: extras }) }} />
+          onChange={event => {
+            for (const id of catalog.keys()) manual.current.set(id, event.target.checked)
+            change({ includeCatalog: event.target.checked, models: extras })
+          }} />
         {t('allCatalog')}
       </label>}
       <p className={styles.connectionNote}>{t('modelFee')}</p>

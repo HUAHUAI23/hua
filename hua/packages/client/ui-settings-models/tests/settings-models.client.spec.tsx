@@ -633,8 +633,38 @@ describe('ModelsSettingsSection', () => {
     expect(actions.probeChat).not.toHaveBeenCalled()
   })
 
-  it('preserves a fixed selection when a listing is fetched and a second model is enabled', async () => {
-    const saved = { ...sampleConnections[0]!, vendor: 'openai', models: ['gpt-4o'] }
+  it('updates relay defaults only on success and preserves manual choices across refreshes', async () => {
+    const saved = { ...sampleConnections[0]!, vendor: 'openai', models: ['custom'], includeCatalog: true }
+    let ids = ['local', 'gpt-4o']
+    const actions = createActions({
+      listConnections: async () => [saved],
+      probeChat: async () => ids.length ? { outcome: 'ok', models: ids } : { outcome: 'unsupported' },
+    })
+    renderSection('assistant', actions)
+    fireEvent.click(within(await row(saved.upstream)).getByRole('button', { name: en.actionManage }))
+    const dialog = within(screen.getByRole('dialog'))
+    const fetchModels = dialog.getByRole('button', { name: en.listChatModels })
+    fireEvent.click(fetchModels)
+    fireEvent.click(await dialog.findByRole('checkbox', { name: 'local', checked: true }))
+    expect(dialog.getByRole('checkbox', { name: en.allCatalog, checked: false })).toBeTruthy()
+    fireEvent.click(dialog.getByRole('checkbox', { name: /^GPT-4.1/u, checked: false }))
+    ids = ['local', 'updated']
+    fireEvent.click(fetchModels)
+    await dialog.findByRole('checkbox', { name: 'updated', checked: true })
+    ids = []
+    fireEvent.click(fetchModels)
+    await dialog.findByText(en.listUnsupported)
+    expect(dialog.getByRole('checkbox', { name: 'local', checked: false })).toBeTruthy()
+    expect(dialog.getByRole('checkbox', { name: /^GPT-4o/u, checked: false })).toBeTruthy()
+    fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
+    await dialog.findByTestId('connection-test-result')
+    expect(actions.upsertConnection).toHaveBeenCalledWith(expect.objectContaining({
+      models: ['updated', 'custom', 'gpt-4.1-mini'],
+    }))
+  })
+
+  it('preserves a fixed official selection when a listing is fetched and a second model is enabled', async () => {
+    const saved = { ...sampleConnections[0]!, vendor: 'openai', channel: 'official' as const, models: ['gpt-4o'] }
     const actions = createActions({
       listConnections: async () => [saved],
       probeChat: async () => ({ outcome: 'ok', models: ['gpt-4o', 'local'] }),
