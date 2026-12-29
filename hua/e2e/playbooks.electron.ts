@@ -247,7 +247,6 @@ test('作品网格在两种桌面宽度下与顶栏右侧对齐', async () => {
     await expect(page.getByText('最近更新 · 7')).toBeVisible()
     const cards = page.getByTestId('playbooks-script-grid').getByRole('listitem')
     await expect(cards.first().getByTestId('playbooks-new-script-card')).toBeVisible()
-    await cards.nth(1).hover()
     await cards.nth(1).getByRole('button', { name: /更多/u }).click()
     await expect(page.getByRole('menuitem', { name: '重命名' })).toBeVisible()
     await page.keyboard.press('Escape')

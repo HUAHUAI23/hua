@@ -276,9 +276,12 @@ test('删集后发送旧交接要求，原定稿失效时说明原因，不改�
 
     await page.getByRole('button', { name: '管理分集' }).click()
     const manager = page.getByTestId('manage-episodes')
+    await expect(page.getByRole('dialog').filter({ has: manager })).toHaveCSS('width', '960px')
     const remove = manager.getByRole('button', { name: '删除', exact: true })
     await remove.first().click()
-    await page.getByTestId('confirm-delete').getByRole('button', { name: '删除', exact: true }).click()
+    const confirmation = page.getByTestId('confirm-delete')
+    await expect(page.getByRole('dialog').filter({ has: confirmation })).toHaveCSS('width', '440px')
+    await confirmation.getByRole('button', { name: '删除', exact: true }).click()
     await expect(remove).toHaveCount(2)
     await page.keyboard.press('Escape')
     await page.getByTestId('writing-episode').click()
@@ -852,6 +855,8 @@ test('同一创作主线全部由人手动操作画布与成片，不经助手�
 
       const board = await app.openAssetsBoard()
       await board.getByRole('button', { name: '手动新建', exact: true }).click()
+      const assetForm = app.page.getByTestId('hua-assets-form-dialog')
+      await expect(app.page.getByRole('dialog').filter({ has: assetForm })).toHaveCSS('width', '640px')
       await app.page.getByPlaceholder(/输入清晰/).fill('林岚')
       await app.page.getByPlaceholder(/补充外貌/).fill('穿黄色雨衣的守夜人')
       await app.page.getByRole('button', { name: '创建资产', exact: true }).click()
