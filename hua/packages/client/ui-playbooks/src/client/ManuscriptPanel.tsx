@@ -154,9 +154,12 @@ export function ManuscriptPanel({
   const editingCandidate = candidate !== undefined
   const candidateLocked = writing.busy || !view.actions.includes('adopt')
   const changed = !editingCandidate && !!saved && (dirty || (version !== undefined && version !== saved.version))
+  const checkImpact = changed && !view.activeRun
   const impact = useQuery({
     queryKey: ['hua', 'playbooks', 'impact', view.id, view.revision, saved?.id],
-    enabled: changed,
+    enabled: checkImpact,
+    // 放弃候选稿不改变作品修订号，恢复查询时仍需重新核对。
+    staleTime: 0,
     queryFn: async () => {
       if (!saved) throw new Error('Missing checkpoint')
       return (await actions.previewReopen({ scriptId: view.id, expectedRevision: view.revision,
@@ -272,9 +275,10 @@ export function ManuscriptPanel({
         ) : <p className={styles.empty} role="status">{t(run?.state === 'awaiting_checkpoint' ? 'writingUnavailable' : manuscript.loading ? 'detailLoading' : 'manuscriptEmpty')}</p>}
       </div>}
 
-      {changed && impact.isError &&
+      {changed && view.activeRun && <div className={styles.notice} role="status">{t('impactDeferred')}</div>}
+      {checkImpact && impact.isError &&
         <div className={styles.notice} role="alert">{t('impactFailed')}</div>}
-      {changed && impact.data?.length ? (
+      {checkImpact && impact.data?.length ? (
         <div className={styles.notice} role="status">
           {t('downstream')}
           {impact.data.map(item => <span key={item.documentId}>
@@ -296,7 +300,7 @@ export function ManuscriptPanel({
           ) : (
             <>
               <span className={styles.muted}>{formatMessage(t('characters'), { count: text.length })}</span>
-              <span className={styles.muted} role="status">{t(!dirty ? 'draftSaved' : manuscript.conflict ? 'draftUnsaved' : manuscript.failure ? 'draftSaveFailed' : 'draftUnsavedHint')}</span>
+              <span className={styles.muted} role="status">{t(!dirty ? 'draftSaved' : view.activeRun ? 'draftLocal' : manuscript.conflict ? 'draftUnsaved' : manuscript.failure ? 'draftSaveFailed' : 'draftUnsavedHint')}</span>
             </>
           )}
         </footer>

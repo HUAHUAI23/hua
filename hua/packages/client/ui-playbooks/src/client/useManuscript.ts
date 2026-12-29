@@ -31,7 +31,7 @@ export interface ManuscriptState {
   /** 稿件在别处改过，保存未覆盖它。 */
   readonly conflict: boolean
   readonly edit: (text: string) => void
-  /** 接受选段后立即写入，后续输入不合并进本次撤销。 */
+  /** 接受选段后保存，作品有活动运行时只更新本机草稿。 */
   readonly applySuggestion: (text: string) => void
   /** 冲突后 force 以最新版本为基础保存自己的内容。 */
   readonly save: (force?: boolean) => Promise<boolean>
@@ -98,8 +98,10 @@ export function useManuscript({ actions, place, view, reload, paused }: {
     setEdits(count => count + 1)
   }, [id, unsaved, dirty, busy, data, place])
 
+  // 活动运行的报价绑定了直接和间接依据的文档版本。其他步骤仍可编辑本机草稿。
+  const writesPaused = paused || busy || !!view?.activeRun
   async function submit(write: () => Promise<void>, mode: 'save' | 'exclusive' = 'exclusive'): Promise<boolean> {
-    if (!id) return false
+    if (!id || writesPaused) return false
     setOperation(mode)
     setFailure(undefined)
     try {
@@ -129,7 +131,7 @@ export function useManuscript({ actions, place, view, reload, paused }: {
     if (!data || !unsaved || !dirty) return true
     return submit(async () => { await store(force ? data.current.version : unsaved.base) }, 'save')
   })
-  const blocked = paused || busy || query.isFetching || !data || query.isError
+  const blocked = writesPaused || query.isFetching || !data || query.isError
     || (id !== undefined && (conflict === id || failure?.id === id))
   useEffect(() => {
     if (blocked || !dirty) return
@@ -157,6 +159,7 @@ export function useManuscript({ actions, place, view, reload, paused }: {
     applySuggestion: content => {
       if (!data || paused || busy || !id || conflict === id) return
       const base = unsaved?.base ?? data.current.version
+      setFailure(undefined)
       remember(content, base)
       void submit(async () => { await store(base, content) }, 'save')
     },
@@ -182,7 +185,9 @@ export function useManuscript({ actions, place, view, reload, paused }: {
     },
     retry: () => {
       if (dirty && failure?.id === id && data && !busy && !paused && !query.isError) {
-        void save()
+        // 运行期间的重试解除失败暂停，结束后再由自动保存写入。
+        if (view?.activeRun) setFailure(undefined)
+        else void save()
         return
       }
       if (busy) return

@@ -66,7 +66,8 @@ export function SelectionEditor({ children, identity, title, source, free, disab
   const toolbar = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const [rect, anchor] = useState<DOMRect>()
-  const [state, setState] = useState(() => place.read().review)
+  const [reviews, setReviews] = useState(() => place.read().reviews)
+  const state = reviews?.[identity]
   const current = state?.key === identity && state.source === source ? state : undefined
   const [ask, mode] = useState(false)
   const [value, write] = useState('')
@@ -78,10 +79,17 @@ export function SelectionEditor({ children, identity, title, source, free, disab
   const preview = changes.length > 0
   const pending = current?.pending
   const busy = disabled || !!pending
+  const ready = useSyncExternalStore(
+    listener => conversation?.chat.subscribe(listener) ?? (() => {}),
+    () => conversation?.chat.getSnapshot() !== undefined,
+  )
+  const sendDisabled = busy || !ready
 
   function update(review?: Review) {
-    setState(review)
-    place.write({ review })
+    const { [identity]: _, ...others } = place.read().reviews ?? {}
+    const next = review ? { ...others, [identity]: review } : others
+    setReviews(next)
+    place.write({ reviews: next })
     decide({})
     fail(false)
   }
@@ -105,7 +113,7 @@ export function SelectionEditor({ children, identity, title, source, free, disab
   })
 
   const finish = useHandler((request: Request, reply: string) => {
-    const review = place.read().review
+    const review = place.read().reviews?.[identity]
     if (!review || request !== review.pending || review.source !== source || review.key !== identity) return
     const next = { ...review, pending: undefined }
     if (!reply) {
@@ -120,12 +128,13 @@ export function SelectionEditor({ children, identity, title, source, free, disab
   const sending = useRef(false)
   async function send(instruction: string, question: boolean) {
     if (!current || busy || sending.current || !instruction.trim()) return
-    if (!conversation) { fail(true); return }
+    const snapshot = conversation?.chat.getSnapshot()
+    if (!conversation || !snapshot) return
     const prompt = formatMessage(t(question ? 'discussPrompt' : 'rewritePrompt'), {
       title, selection: original, instruction: instruction.trim(),
       previous: proposal ? formatMessage(t('previousSuggestion'), { text: proposal }) : '',
     })
-    const request = { prompt, ask: question, after: conversation.chat.getSnapshot()?.navigation.items().at(-1)?.turn ?? -1 }
+    const request = { prompt, ask: question, after: snapshot.navigation.items().at(-1)?.turn ?? -1 }
     update({ ...current, pending: request, instruction: question ? current.instruction : instruction })
     write('')
     sending.current = true
@@ -210,10 +219,10 @@ export function SelectionEditor({ children, identity, title, source, free, disab
         </>}
         <Button disabled={busy} variant="primary" onClick={accept}>{t(changes.length > 1 ? 'acceptAll' : 'acceptPassage')}</Button>
         <Button disabled={busy} onClick={close}>{t('dropPassage')}</Button>
-        <Button disabled={busy} onClick={regenerate}>{t('anotherSuggestion')}</Button>
+        <Button disabled={sendDisabled} onClick={regenerate}>{t('anotherSuggestion')}</Button>
       </div>}
       {!preview && <div className={styles.toolbar}>{actions.map(action =>
-        <Button key={action} disabled={busy} value={t(action)} onClick={quick}>{t(action)}</Button>)}</div>}
+        <Button key={action} disabled={sendDisabled} value={t(action)} onClick={quick}>{t(action)}</Button>)}</div>}
       <div className={styles.selectionInput}>
         <Button aria-pressed={!ask} variant="ghost" onClick={editMode}>{t('rewriteSelection')}</Button>
         <Button aria-pressed={ask} variant="ghost" onClick={askMode}>{t('discussSelection')}</Button>
@@ -225,9 +234,10 @@ export function SelectionEditor({ children, identity, title, source, free, disab
               void send(value, ask)
             }
           }} />
-        <Button disabled={busy || !value.trim()} onClick={submit}>{t('sendSelection')}</Button>
+        <Button disabled={sendDisabled || !value.trim()} onClick={submit}>{t('sendSelection')}</Button>
         <Button variant="ghost" aria-label={t('cancel')} onClick={close}>×</Button>
       </div>
+      {!pending && !ready && <span role="status">{t('selectionLoading')}</span>}
       {pending && <span role="status">{t('waitingSelection')}</span>}
       {pending && conversation && <Waiting conversation={conversation} request={pending} finish={finish} />}
       {failed && <span role="alert">{t('selectionFailed')}</span>}

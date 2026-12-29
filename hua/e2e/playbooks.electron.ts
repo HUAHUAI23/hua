@@ -352,6 +352,15 @@ test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进�
     await steps.nth(0).click()
     await expect(panel().getByText(/^(Adopted|已采用) v1$/)).toBeVisible()
     await onlyComposer()
+    // 待确认时允许编辑上一步，快捷键也只能保留本机草稿。
+    const upstream = panel().locator('[data-slate-editor]')
+    await upstream.click()
+    await page.keyboard.press('ControlOrMeta+End')
+    await page.keyboard.type('等潮水退去。')
+    await page.keyboard.press('ControlOrMeta+s')
+    await expect(panel().getByText(/^(Local draft|本机草稿)$/)).toBeVisible()
+    await expect(panel()).toContainText(/After writing ends|写完并处理候选稿后/)
+    await shot('workspace-local-draft')
     await steps.nth(1).click()
 
     // 其余步骤逐个确认，最后一步采用后才完成首阶段。

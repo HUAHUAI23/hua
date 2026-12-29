@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { EMPTY_CHAT_SNAPSHOT } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ChainCompletion } from '@hua/chains'
 import type { BasisRef } from '@hua/documents'
@@ -6,7 +7,9 @@ import { newCanvasId, uuidv7 } from '@hua/ids'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { Position, RequestId, RunId, ScriptId } from '@hua/playbooks'
 import { HandoffDialog } from '../src/client/HandoffDialog.tsx'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClientProvider } from '@tanstack/react-query'
+import { useManuscript } from '../src/client/useManuscript.ts'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createPlaybooksQueryClient, PlaybooksWorkspace, zh, type PlaybooksActions } from '../src/client/index.ts'
 import { createConversationDock } from '../src/client/conversationDock.tsx'
@@ -14,7 +17,8 @@ import { createPlaceStore, type PlaceStore } from '../src/client/place.ts'
 import { at, choose, createFakeSessionRef, createFakeWorkbench, createTranslator, documentCopy, FOLLOWING_METHOD, SAMPLE_METHOD_DEF, STAGED_METHOD } from './workbench.client.ts'
 
 // jsdom 不支持编辑器所需的选区接口，这里用文本框代替，编辑器由 ui-documents 自行测试。
-vi.mock('@hua/ui-documents/client', () => ({
+vi.mock('@hua/ui-documents/client', async importOriginal => ({
+  ...await importOriginal<typeof import('@hua/ui-documents/client')>(),
   DocumentPlateEditor: ({ ariaLabel, content, readOnly, onChange }: {
     ariaLabel: string, content: string, readOnly?: boolean, onChange?: (text: string) => void
   }) => <textarea aria-label={ariaLabel} data-testid="editor" onChange={event => { onChange?.(event.target.value) }} readOnly={readOnly} value={content} />,
@@ -733,6 +737,69 @@ describe('写作过程', () => {
     await waitFor(() => { expect(live().textContent).toBe('人物小传') })
   })
 
+  it('写作中和待确认时只改本机草稿，采用人物设定后再保存并采用梗概', async () => {
+    const { actions, deliver, documents, execute, place, playbooks, work } = await writing({ adoptFirst: true })
+    const id = playbooks.read(work.id, at.outline).checkpoints[0]!.documentId
+    const save = vi.spyOn(actions, 'saveSource')
+    const impact = vi.spyOn(actions, 'previewReopen')
+    fireEvent.click(steps()[0]!)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    fireEvent.change(editor(), { target: { value: '写作中手改' } })
+    fireEvent.keyDown(editor(), { key: 's', ctrlKey: true })
+    expect(screen.getByText(zh.impactDeferred)).toBeTruthy()
+    expect(place.read().drafts[id]?.content).toBe('写作中手改')
+    expect(save).not.toHaveBeenCalled()
+    await deliver('人物小传')
+    await screen.findByRole('button', { name: '查看：人物设定' })
+    expect(editor().value).toBe('写作中手改')
+    fireEvent.change(editor(), { target: { value: '待确认时再改' } })
+    fireEvent.keyDown(editor(), { key: 's', metaKey: true })
+    expect(screen.getByText(zh.draftLocal)).toBeTruthy()
+    expect(impact).not.toHaveBeenCalled()
+    expect(save).not.toHaveBeenCalled()
+    expect(documents.read(id).version).toBe(1)
+    fireEvent.click(steps()[1]!)
+    fireEvent.click(await screen.findByRole('button', { name: zh.barConfirmStage.replace('{stage}', '故事梳理') }))
+    await waitFor(() => { expect(playbooks.read(work.id, at.cast).checkpoints).toHaveLength(1) })
+    fireEvent.click(steps()[0]!)
+    await waitFor(() => { expect(editor().value).toBe('待确认时再改') })
+    expect((await screen.findByText(zh.downstream)).textContent).toContain('人物设定')
+    fireEvent.click(button(zh.barAmend))
+    await screen.findByText('已采用 v2')
+    expect(documents.read(id)).toMatchObject({ version: 2, content: '待确认时再改' })
+    expect(save).toHaveBeenCalledOnce()
+    expect(execute).toHaveBeenCalledTimes(2)
+  })
+
+  it('接受梗概建议后不抢先自动保存，放弃候选稿即使修订号不变也重新核对并自动保存', async () => {
+    const { actions, announceRun, deliver, documents, place, playbooks, work } = await writing({ adoptFirst: true })
+    const id = playbooks.read(work.id, at.outline).checkpoints[0]!.documentId
+    const save = vi.spyOn(actions, 'saveSource')
+    const impact = vi.spyOn(actions, 'previewReopen')
+    place.write({ reviews: { [id]: { key: id, source: '稿件 1', instruction: '改标题', start: 0, end: 2,
+      versions: ['梗概'], index: 0 } } })
+    fireEvent.click(steps()[0]!)
+    const accept = await screen.findByRole<HTMLButtonElement>('button', { name: zh.acceptPassage })
+    await waitFor(() => { expect(accept.disabled).toBe(false) })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    fireEvent.click(accept)
+    expect(editor().value).toBe('梗概 1')
+    await act(async () => { await vi.advanceTimersByTimeAsync(4100) })
+    vi.useRealTimers()
+    await deliver('人物小传')
+    const view = playbooks.read(work.id)
+    await screen.findByText(zh.impactDeferred)
+    expect(save).not.toHaveBeenCalled()
+    expect(impact).not.toHaveBeenCalled()
+    await actions.decide({ scriptId: work.id, expectedRevision: view.revision }, view.activeRun!.id, 'reject')
+    await announceRun(playbooks.reconcile(view.activeRun!.id))
+    await waitFor(() => { expect(impact).toHaveBeenCalled() })
+    expect(playbooks.read(work.id).revision).toBe(view.revision)
+    await screen.findByText(zh.draftSaved, {}, { timeout: 6000 })
+    expect(documents.read(id)).toMatchObject({ version: 2, content: '梗概 1' })
+    expect(save).toHaveBeenCalledOnce()
+  }, 15000)
+
   it('去看别处的稿件后不随助手的下一次写作切走', async () => {
     const { write, deliver, playbooks, work, settle } = await writing({ adoptFirst: true })
     await write({ text: '人物小传' })
@@ -923,6 +990,42 @@ describe('步骤历史', () => {
 })
 
 describe('稿件', () => {
+  it('分集正文间接引用梗概，运行期间重试和冲突强存都不能追加梗概版本', async () => {
+    const { actions, adopt, documents, playbooks, work, settle } = setup()
+    await adopt(at.outline)
+    await adopt(at.cast)
+    const view = playbooks.read(work.id, at.outline)
+    const id = view.checkpoints[0]!.documentId
+    const place = createPlaceStore()
+    const client = createPlaybooksQueryClient()
+    const save = vi.spyOn(actions, 'saveSource').mockRejectedValueOnce(new Error('offline'))
+    const { result, rerender } = renderHook((current: typeof view) => useManuscript({
+      actions, place, view: current, paused: false, reload: vi.fn(),
+    }), { initialProps: view, wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> })
+    await waitFor(() => { expect(result.current.text).toBe('稿件 1') })
+    act(() => { result.current.edit('修改间接依据') })
+    await act(async () => { await result.current.save() })
+    expect(result.current.failure).toBeTruthy()
+    const step = { ...at.episode(1), scriptId: work.id, expectedRevision: view.revision }
+    const run = playbooks.run(step, playbooks.estimate(step).id, brandString<RequestId>(uuidv7()))
+    await settle(work.id)
+    const active = playbooks.read(work.id, at.outline)
+    rerender(active)
+    act(() => { result.current.retry() })
+    for (const state of ['applying', 'unknown'] as const) {
+      rerender({ ...active, activeRun: { ...active.activeRun!, state } })
+      await act(async () => { expect(await result.current.save(true)).toBe(false) })
+    }
+    expect(save).toHaveBeenCalledOnce()
+    expect(documents.read(id).version).toBe(1)
+    expect(place.read().drafts[id]?.content).toBe('修改间接依据')
+    playbooks.decide(step, run.id, 'adopt')
+    expect(playbooks.read(work.id, at.episode(1)).checkpoints).toHaveLength(1)
+    rerender(playbooks.read(work.id, at.outline))
+    await waitFor(() => { expect(documents.read(id)).toMatchObject({ version: 2, content: '修改间接依据' }) }, { timeout: 6000 })
+    expect(save).toHaveBeenCalledTimes(2)
+  }, 10000)
+
   it('连续输入合并保存，失败保留正文并可重试', async () => {
     const { actions, adopt, open, documents, playbooks, work } = setup()
     await adopt(at.outline)
@@ -1051,7 +1154,7 @@ describe('稿件', () => {
     await adopt(at.outline)
     const id = playbooks.read(work.id, at.outline).checkpoints[0]!.documentId
     const send = vi.fn(async (_prompt: string) => {})
-    actions.selectionConversation = () => ({ chat: { subscribe: () => () => {}, getSnapshot: () => undefined }, send })
+    actions.selectionConversation = () => ({ chat: { subscribe: () => () => {}, getSnapshot: () => EMPTY_CHAT_SNAPSHOT }, send })
     await open()
     fireEvent.click(steps()[0]!)
     await screen.findByTestId('editor')

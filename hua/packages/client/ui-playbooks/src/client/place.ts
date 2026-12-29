@@ -43,7 +43,8 @@ export interface Place {
   readonly writingSteps?: Readonly<Record<string, Position & { readonly scriptId: ScriptId }>>
   /** 每部作品保留当前待审稿的本机手改，按运行标识隔离。 */
   readonly candidateDrafts?: Readonly<Record<string, CandidateDraft>>
-  readonly review?: Review | undefined
+  /** 各稿件的选段请求与建议，按文档或候选运行隔离。 */
+  readonly reviews?: Readonly<Record<string, Review>>
   readonly drafts: Readonly<Record<DocumentId, UnsavedDraft>>
 }
 
@@ -112,7 +113,9 @@ function parse(raw: string | null): Place {
     fontSize: typeof value.fontSize === 'number' ? value.fontSize : undefined,
     openedRun: typeof value.openedRun === 'string' ? value.openedRun : undefined,
     ...(isWritingSteps(value.writingSteps) ? { writingSteps: value.writingSteps } : {}),
-    ...(isReview(value.review) && { review: value.review }),
+    ...(isRecord(value.reviews) && { reviews: Object.fromEntries(
+      Object.entries(value.reviews).filter((entry): entry is [string, Review] => isReview(entry[1]) && entry[0] === entry[1].key),
+    ) }),
     ...(isCandidateDrafts(value.candidateDrafts) && { candidateDrafts: value.candidateDrafts }),
     drafts: isDrafts(drafts) ? drafts : EMPTY.drafts,
   }

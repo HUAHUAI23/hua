@@ -191,6 +191,7 @@ test('候选稿选段建议断线后恢复，接受时不重复请求', async ({
       const tools = page.getByRole('group', { name: '选段助手' })
       await tools.getByRole('button', { name: '润色' }).click()
       await expect.poll(() => count).toBe(1)
+      await expect(tools).toContainText('继续编辑后，请到对话里查看回复')
       await reconnect()
       release.resolve()
       await expect(detail.locator('ins')).toContainText('深处')
