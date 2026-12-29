@@ -1,4 +1,5 @@
 /** 在本机记住打开的作品、稿件面板布局和未保存的修改，切换页面或重启后恢复。 */
+import type { Review } from './SelectionEditor.tsx'
 import type { DocumentId } from '@hua/documents/types'
 import type { CanvasId, ProjectId } from '@hua/ids'
 import type { Position, ScriptId } from '@hua/playbooks/types'
@@ -23,6 +24,14 @@ export interface UnsavedDraft {
   readonly content: string
 }
 
+interface CandidateDraft {
+  readonly runId: string
+  readonly content: string
+  readonly undo: readonly string[]
+  readonly redo: readonly string[]
+  readonly typing: boolean
+}
+
 /** 本机记录。 */
 export interface Place {
   readonly open?: OpenPlace | undefined
@@ -33,7 +42,9 @@ export interface Place {
   /** 链运行对应的步骤，episode 保存永久集键。 */
   readonly writingSteps?: Readonly<Record<string, Position & { readonly scriptId: ScriptId }>>
   /** 每部作品保留当前待审稿的本机手改，按运行标识隔离。 */
-  readonly candidateDrafts?: Readonly<Record<string, { readonly runId: string; readonly content: string }>>
+  readonly candidateDrafts?: Readonly<Record<string, CandidateDraft>>
+  /** 各稿件的选段请求与建议，按文档或候选运行隔离。 */
+  readonly reviews?: Readonly<Record<string, Review>>
   readonly drafts: Readonly<Record<DocumentId, UnsavedDraft>>
 }
 
@@ -69,9 +80,26 @@ function isDrafts(value: unknown): value is Place['drafts'] {
     isRecord(draft) && typeof draft.base === 'number' && typeof draft.content === 'string')
 }
 
+function texts(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(item => typeof item === 'string')
+}
+
+function isReview(item: unknown): item is Review {
+  if (!isRecord(item)) return false
+  const { key, source, instruction, start, end, versions, index, pending, answer } = item
+  return typeof key === 'string' && typeof source === 'string' && typeof instruction === 'string'
+    && typeof start === 'number' && Number.isInteger(start) && start >= 0
+    && typeof end === 'number' && Number.isInteger(end) && end > start && end <= source.length
+    && texts(versions) && typeof index === 'number' && Number.isInteger(index) && index >= 0 && index < Math.max(1, versions.length)
+    && (answer === undefined || typeof answer === 'string')
+    && (pending === undefined || (isRecord(pending) && typeof pending.prompt === 'string'
+      && typeof pending.ask === 'boolean' && typeof pending.after === 'number' && Number.isInteger(pending.after)))
+}
+
 function isCandidateDrafts(value: unknown): value is NonNullable<Place['candidateDrafts']> {
   return isRecord(value) && Object.values(value).every(draft =>
-    isRecord(draft) && typeof draft.runId === 'string' && typeof draft.content === 'string')
+    isRecord(draft) && typeof draft.runId === 'string' && typeof draft.content === 'string'
+    && texts(draft.undo) && texts(draft.redo) && typeof draft.typing === 'boolean')
 }
 
 function parse(raw: string | null): Place {
@@ -85,6 +113,9 @@ function parse(raw: string | null): Place {
     fontSize: typeof value.fontSize === 'number' ? value.fontSize : undefined,
     openedRun: typeof value.openedRun === 'string' ? value.openedRun : undefined,
     ...(isWritingSteps(value.writingSteps) ? { writingSteps: value.writingSteps } : {}),
+    ...(isRecord(value.reviews) && { reviews: Object.fromEntries(
+      Object.entries(value.reviews).filter((entry): entry is [string, Review] => isReview(entry[1]) && entry[0] === entry[1].key),
+    ) }),
     ...(isCandidateDrafts(value.candidateDrafts) && { candidateDrafts: value.candidateDrafts }),
     drafts: isDrafts(drafts) ? drafts : EMPTY.drafts,
   }

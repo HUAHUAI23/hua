@@ -1,0 +1,75 @@
+/** 从选段消息还原对话气泡，模型与会话记录保留完整要求。 */
+import type { UserTextNodeProps, UserTextRule } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import { formatQuoteText } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { en, formatMessage, zh, type TranslateFn } from './locales.ts'
+import styles from './workspace.module.css'
+
+declare module '@deepseek-ai/dsh-client-ui-conversation/client' {
+  interface UserTextDataMap {
+    playbookSelection: { original: string, instruction: string, ask: boolean }
+  }
+}
+
+/**
+ * @param t - 发送时的语言。
+ * @param request - 本轮的原文、可选的上版建议和用户要求。
+ * @returns 可区分正文与指令的完整消息，引用中的同名行仍属于引用。
+ */
+export function selectionMessage(t: TranslateFn, request: {
+  title: string, original: string, proposal?: string | undefined, instruction: string, ask: boolean
+}) {
+  const { title, original, proposal, instruction, ask } = request
+  return [
+    formatMessage(t(ask ? 'discussPrompt' : 'rewritePrompt'), { title: title.replace(/[\r\n]+/gu, ' ') }),
+    formatQuoteText(original),
+    ...(proposal ? [t('previousSuggestion'), formatQuoteText(proposal)] : []),
+    t(ask ? 'selectionQuestion' : 'selectionRequest') + instruction.trim(),
+  ].join('\n')
+}
+
+function readSelection(text: string) {
+  const end = text.indexOf('\n')
+  if (end < 0) return
+  const header = text.slice(0, end)
+  for (const locale of [zh, en]) {
+    for (const ask of [false, true]) {
+      const [prefix, suffix] = (ask ? locale.discussPrompt : locale.rewritePrompt).split('{title}')
+      if (!prefix || !suffix || !header.startsWith(prefix) || !header.endsWith(suffix)) continue
+      const lines = text.slice(end + 1).split('\n')
+      let index = 0
+      function quote() {
+        const start = index
+        while (lines[index]?.startsWith('> ')) index++
+        return lines.slice(start, index).map(line => line.slice(2)).join('\n')
+      }
+      const original = quote()
+      if (!original.trim()) return
+      if (lines[index] === locale.previousSuggestion) {
+        index++
+        if (!quote().trim()) return
+      }
+      const label = ask ? locale.selectionQuestion : locale.selectionRequest
+      if (!lines[index]?.startsWith(label)) return
+      const instruction = lines.slice(index).join('\n').slice(label.length)
+      if (instruction.trim()) return { original, instruction, ask }
+    }
+  }
+}
+
+/** 只替换完整的选段消息，普通对话和残缺的引用沿用默认显示。 */
+export const selectionRule = {
+  id: 'playbookSelection',
+  order: -20,
+  match(text, from) {
+    if (from !== 0) return
+    const data = readSelection(text)
+    if (data) return { id: 'playbookSelection', start: 0, end: text.length, data }
+  },
+} satisfies UserTextRule<'playbookSelection'>
+
+/** @param props - 从本轮请求读取的原文与要求。
+ * @returns 用户气泡里的引用和要求。
+ */
+export function SelectionMessage({ node }: UserTextNodeProps<'playbookSelection'>) {
+  return <><span className={styles.passageQuote}>{node.data.original}</span>{node.data.instruction}</>
+}

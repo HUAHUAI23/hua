@@ -217,6 +217,17 @@ ${useAsyncProviders ? `- id: hua-generation-volcengine-ark
 }
 
 /**
+ * 等主视图选中首个会话后再打开依赖当前工作区的面板。
+ * @param page - 使用全新用户目录启动的窗口。
+ */
+export async function waitForInitialSession(page: Page) {
+  await expect.poll(() => page.evaluate(() => {
+    const saved = localStorage.getItem('dsh.sessions.current')
+    return saved === null ? null : JSON.parse(saved)
+  }), { message: '等待默认工作区的首个会话' }).toMatchObject({ sessionId: expect.stringMatching(/\S/u) })
+}
+
+/**
  * Wait for the target canvas, the hidden navigation and a stable editor position.
  * @param page - Main window.
  * @param title - Expected canvas heading.
@@ -488,10 +499,7 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
       try {
         // 常规回放等主会话选中，启动竞态用例直接操作。
         if (options.models !== 'product' && !options.immediateStartup) {
-          await expect.poll(() => current.page.evaluate(() => {
-            const saved = localStorage.getItem('dsh.sessions.current')
-            return saved === null ? null : JSON.parse(saved)
-          }), { message: '等待默认工作区的首个会话' }).toMatchObject({ sessionId: expect.stringMatching(/\S/u) })
+          await waitForInitialSession(current.page)
         }
         await run(workspace(current.page, home, providers.requests, providers.providerReplay, async (models, whileClosed) => {
           await current.app.close()

@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { expect, test, type Locator, type Page } from 'playwright/test'
 import { waitForEditorLayout, withApp } from './fixtures.ts'
 import {
@@ -39,13 +40,6 @@ const CANVAS_EPISODE_ENTRY_PATTERN = /管理分集|分集管理|新建分集|添
 
 async function expectCleanUserCopy(page: Page, stepLabel: string): Promise<void> {
   let visibleText = await page.locator('body').innerText()
-  if (stepLabel === '05-handoff-prefilled' || stepLabel === '06-split-three-canvases') {
-    // #1186 处理交接消息内的工具名和引用，其他区域仍检查编号。
-    visibleText = visibleText
-      .replace('用 split_text_to_canvases 传入 documentId 和 version', '')
-      .replace(/第 [123] 集（v1，documentId [\da-f-]{36}）/gu, '')
-      .replace(/作品编号：[\da-f-]{36}/u, '')
-  }
   if (stepLabel === '08-ep2-spend-approval') {
     // #1166、#1167 只豁免本次审批的目标编号和生图进度行，仍检查其余字段。
     const card = await page.locator('[data-approval-card="interactive"]').innerText()
@@ -271,8 +265,13 @@ test('删集后发送旧交接要求，原定稿失效时说明原因，不改�
     await boxes.last().uncheck()
     await dialog.getByRole('button', { name: '填入对话' }).click()
     const input = page.getByTestId('playbooks-conversation-pane').getByRole('textbox')
-    await expect(input).toContainText('第 1 集（v1，documentId')
-    const original = handoffSource(await input.innerText(), 1)
+    await expect(input).toContainText('第 1 集（v1）')
+    await expect(input).not.toContainText(INTERNAL_LEAK_PATTERN)
+    const db = new DatabaseSync(join(app.home, 'hua.db'), { readOnly: true })
+    const original = db.prepare(`SELECT 'work' AS kind, script_id AS id, document_id AS documentId, version
+      FROM script_checkpoints WHERE episode_no = 1 ORDER BY rowid DESC LIMIT 1`).get()
+    db.close()
+    expect(original).toBeTruthy()
 
     await page.getByRole('button', { name: '管理分集' }).click()
     const manager = page.getByTestId('manage-episodes')
@@ -289,7 +288,7 @@ test('删集后发送旧交接要求，原定稿失效时说明原因，不改�
     const manuscript = page.getByTestId('manuscript-panel')
     await expect(manuscript).toContainText('第二集 灯塔孤舟')
     await expect(manuscript).toContainText('已采用 v1')
-    await expect(input).toContainText(original.documentId)
+    await expect(input).toContainText('第 1 集（v1）')
     await input.press('Enter')
     await expect(page.getByText(notice, { exact: true })).toBeVisible()
     expect(attempts).toEqual([original])
@@ -323,6 +322,7 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
   const newFilmReminder = '当前工作区已有《雾港灯塔》，这看起来是另一部新片子，要不要新建一个工作区？'
 
   let writeCount = 0
+  const sources: ReturnType<typeof handoffSource>[] = []
   let imageNodeId = ''
   let video1NodeId = ''
   let video2NodeId = ''
@@ -373,6 +373,7 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
     if (turnRequest.includes('请制作《雾港灯塔》')) {
       if (calls.length < 3) {
         const targetEpisode = calls.length + 1
+        sources.push(handoffSource(turnRequest, targetEpisode))
         return {
           name: 'split_text_to_canvases',
           input: {
@@ -633,10 +634,7 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
 
       const writingInput = app.page.getByTestId('playbooks-conversation-pane').getByRole('textbox')
       await expect(writingInput).toContainText('请制作《雾港灯塔》')
-      const request = await writingInput.innerText()
-      const sources = [1, 2, 3].map(episode => handoffSource(request, episode))
-      expect(new Set(sources.map(source => source.documentId)).size).toBe(3)
-      expect(sources.map(source => source.version)).toEqual([1, 1, 1])
+      for (const episode of [1, 2, 3]) await expect(writingInput).toContainText(`第 ${String(episode)} 集（v1）`)
       await captureWalkthroughStep(app.page, '05-handoff-prefilled', { dark: true })
 
       await writingInput.press('Enter')
@@ -644,6 +642,8 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
       for (const ep of [1, 2, 3]) {
         await expect(app.page.getByRole('button', { name: `打开第 ${String(ep)} 集` })).toBeVisible()
       }
+      expect(new Set(sources.map(source => source.documentId)).size).toBe(3)
+      expect(sources.map(source => source.version)).toEqual([1, 1, 1])
       await captureWalkthroughStep(app.page, '06-split-three-canvases', { dark: true })
 
       // 打开第 1 集画布并提取角色和场景

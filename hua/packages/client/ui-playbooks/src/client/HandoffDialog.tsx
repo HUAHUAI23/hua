@@ -3,6 +3,7 @@ import { useCallback, useMemo, useLayoutEffect, useRef, useState } from 'react'
 import type { ScriptView } from '@hua/playbooks/types'
 import { FormDialog, Notice } from '@hua/ui-kit/client'
 import type { ConversationTarget } from './conversationDock.tsx'
+import { handoffSummary } from './handoffReference.tsx'
 import { episodeLabel, formatMessage, type TranslateFn } from './locales.ts'
 import type { PlaybooksActions } from './queries.ts'
 import styles from './workspace.module.css'
@@ -34,17 +35,19 @@ export function HandoffDialog({ view, actions, target, t, onClose, onReady }: Pr
     setBusy(true)
     setFailed(false)
     try {
+      const workTitle = view.title.replace(/[\r\n]+/gu, ' ')
       const lines = await Promise.all(chosen.map(async ({ episode }) => {
         const draft = drafts.get(episode)
         const { version, documentId } = await actions.handoff(view.id, episode)
         if (draft?.documentId !== documentId || draft.version !== version) return
-        const title = episode === null ? view.title : formatMessage(t('episodeDefaultTitle'), { episode })
+        const title = episode === null ? workTitle : formatMessage(t('episodeDefaultTitle'), { episode })
         return formatMessage(t('handoffDraft'), { title, version, documentId })
       }))
       if (!active.current) return
-      const message = [formatMessage(t('handoffWork'), { title: view.title }), ...lines,
+      const message = [formatMessage(t('handoffWork'), { title: workTitle }), ...lines,
         formatMessage(t('handoffReference'), { id: view.id })].join('\n')
-      if (lines.includes(undefined) || !target?.append(message)) setFailed(true)
+      const summary = handoffSummary(message)
+      if (!summary || !target?.append(message, summary)) setFailed(true)
       else onReady()
     } catch {
       setFailed(true)

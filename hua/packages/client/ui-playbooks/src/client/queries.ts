@@ -114,6 +114,7 @@ export interface PlaybooksActions {
   reopen(target: ReopenTarget, fingerprint: string): Promise<ScriptView>
   onDocumentUpdate?(listener: (id: DocumentId) => void): () => void
   followWriting?(this: void, session: SessionId, focus: WritingFocus, signal: AbortSignal): AsyncIterable<boolean>
+  selectionConversation?(session: SessionId): import('./selection.ts').SelectionConversation | undefined
   showPlaceholder?(session: SessionId, text: string): () => void
   watchScript?(request: PlaybookWatchRequest, signal: AbortSignal): AsyncIterable<PlaybookWatchFrame>
   /** 正在写的正文、思考和进度。首帧为当前全文，断开后重新订阅即可恢复。 */

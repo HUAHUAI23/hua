@@ -18,6 +18,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import { SelectionMessage, selectionRule } from './selectionMessage.tsx'
+import { HandoffReference, handoffRule } from './handoffReference.tsx'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
@@ -321,6 +323,17 @@ function registerPlaybooks(ctx: Context): void {
     amend: (step, draft) => ctx.remote.playbooks.amend(step, draft).then(unwrap),
     onDocumentUpdate: listener => ctx.on('hua/documents/client-updated', event => { listener(event.documentId) }),
     followWriting: (session, focus, signal) => ctx.remote.writingContext.follow(session, focus, signal),
+    selectionConversation: id => {
+      const sessions = ctx.get('sessions')
+      if (!sessions || !isClientSessions(sessions)) return
+      const binding = sessions.binding(id)
+      const conversation = ctx.get('uiConversation')
+      if (!binding || !conversation) return
+      return {
+        chat: conversation.binding(binding).target('chat'),
+        send: async text => { unwrap(await binding.session.prompt([{ type: 'text', text }], 'queue')) },
+      }
+    },
     showPlaceholder: (session, text) => ctx.slots.register({
       name: 'conversation.input.placeholder',
       select: owner => owner.sessionId === session ? text : null,
@@ -385,6 +398,15 @@ function registerPlaybooks(ctx: Context): void {
     hero: false,
     onWorkspaceSelected: async () => {},
   })))
+
+  ctx.inject(['uiConversation', 'slots'], scope => {
+    scope.effect(() => scope.uiConversation.userText.register(handoffRule), 'hua-playbooks: final draft references')
+    scope.effect(() => scope.uiConversation.userText.register(selectionRule), 'hua-playbooks: passage requests')
+    scope.slots.inject('conversation.user.text.node', function* () {
+      yield scope.slots.register({ name: 'conversation.user.text.node', key: 'playbookDraft', priority: 100 }, HandoffReference)
+      yield scope.slots.register({ name: 'conversation.user.text.node', key: 'playbookSelection', priority: 100 }, SelectionMessage)
+    })
+  })
 
   ctx.slots.inject('conversation.chat.presentation', function* () {
     for (const key of ['turn-trigger', 'context', 'assistant-step', 'turn-process', 'turn-tail']) {

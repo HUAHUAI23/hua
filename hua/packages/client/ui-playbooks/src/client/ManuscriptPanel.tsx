@@ -8,7 +8,8 @@ import { DocumentPlateEditor, VersionDiffView, type DocumentEditorLabels, type T
 import { Button, isSaveShortcut } from '@hua/ui-kit/client'
 import type { Position, RunId, ScriptView } from '@hua/playbooks/types'
 import { RevisionHistory } from './RevisionHistory.tsx'
-import type { ConversationTarget } from './conversationDock.tsx'
+import { SelectionEditor } from './SelectionEditor.tsx'
+import type { SelectionConversation } from './selection.ts'
 import { LiveManuscript, UnfinishedManuscript } from './LiveManuscript.tsx'
 import { isWriting, type LiveWritingSource, useLiveWriting } from './liveWriting.ts'
 import { BasisPath } from './BasisPath.tsx'
@@ -87,13 +88,13 @@ function CandidateHistory({ view, writing, onTab, t }: Pick<Parameters<typeof Ma
  * @returns 稿件面板。正在写时显示逐段出现的正文，停在半途时显示未完成的内容。手改候选随本轮修改意见提交。
  */
 export function ManuscriptPanel({
-  place, view, step, target, actions, manuscript, writing, source, card, tab, expanded, locked, documentCopy, navigate, onTab, onOpenDocument, onToggleExpanded, onClose, t,
+  place, view, step, conversation, actions, manuscript, writing, source, card, tab, expanded, locked, documentCopy, navigate, onTab, onOpenDocument, onToggleExpanded, onClose, t,
 }: {
   readonly source: LiveWritingSource
   /** 会话被遮住时，进度卡显示在稿件上方。 */
   readonly card: ReactNode
   readonly place: PlaceStore
-  readonly target: ConversationTarget | undefined
+  readonly conversation: SelectionConversation | undefined
   readonly view: ScriptView
   readonly step: StepItem | undefined
   readonly actions: PlaybooksActions
@@ -122,8 +123,6 @@ export function ManuscriptPanel({
     setFontSize(size)
   }
   const [comparing, setComparing] = useState(false)
-  const [selection, select] = useState<{ text: string, source: string, version: number, start?: number }>()
-  const [failed, setFailed] = useState(false)
   const labels = useMemo(() => editorLabels(documentCopy), [documentCopy])
   const { data, saved, dirty, text } = manuscript
   const { candidate, usage } = writing
@@ -152,20 +151,22 @@ export function ManuscriptPanel({
   const openUnfinished = useHandler(() => { if (unfinished) choose({ runId: unfinished.runId, open: true }) })
   const leaveUnfinished = useHandler(() => { if (unfinished) choose({ runId: unfinished.runId, open: false }) })
   const version = data?.current.version
-  const selected = tab === 'text' && candidate === undefined && selection?.source === text && selection.version === version ? selection : undefined
-  const ask = (rewrite: boolean) => {
-    if (!selected || !data) return
-    const context = {
-      scriptId: view.id, position: view.focus, draft: { documentId: data.current.documentId, version },
-      original: selected.text, start: selected.start,
-    }
-    const appended = target?.append(formatMessage(t(rewrite ? 'rewritePrompt' : 'discussPrompt'), { selection: JSON.stringify(context) }))
-    setFailed(!appended)
-    if (appended) select(undefined)
-  }
-  const discuss = useHandler(() => { ask(false) })
-  const rewrite = useHandler(() => { ask(true) })
-  const cancel = useHandler(() => { select(undefined) })
+  const editingCandidate = candidate !== undefined
+  const candidateLocked = writing.busy || !view.actions.includes('adopt')
+  const changed = !editingCandidate && !!saved && (dirty || (version !== undefined && version !== saved.version))
+  const checkImpact = changed && !view.activeRun
+  const impact = useQuery({
+    queryKey: ['hua', 'playbooks', 'impact', view.id, view.revision, saved?.id],
+    enabled: checkImpact,
+    // 放弃候选稿不改变作品修订号，恢复查询时仍需重新核对。
+    staleTime: 0,
+    queryFn: async () => {
+      if (!saved) throw new Error('Missing checkpoint')
+      return (await actions.previewReopen({ scriptId: view.id, expectedRevision: view.revision,
+        position: view.focus, checkpointId: saved.id, mode: 'continue' })).affected
+    },
+    retry: false,
+  })
   const chip = liveRun ? undefined
     : showUnfinished ? t('unfinishedDraft')
     : candidate !== undefined ? t('writingCandidate')
@@ -182,7 +183,7 @@ export function ManuscriptPanel({
         if (event.key === 'Escape' && expanded && !event.defaultPrevented) onToggleExpanded()
         if (isSaveShortcut(event.nativeEvent)) {
           event.preventDefault()
-          if (!event.repeat && !locked) save()
+          if (!event.repeat && !manuscript.editorLocked && !manuscript.busy && !editingCandidate) save()
         }
       }}
     >
@@ -198,7 +199,6 @@ export function ManuscriptPanel({
               className={styles.tab}
               key={id}
               onClick={() => {
-                select(undefined)
                 if (id === 'versions' && saved && !manuscript.busy) manuscript.retry()
                 onTab(id)
               }}
@@ -233,20 +233,7 @@ export function ManuscriptPanel({
       {tab === 'text' && liveRun ? <LiveManuscript fontSize={fontSize} key={liveRun} runId={liveRun} source={source} t={t} title={title} />
         : tab === 'text' && unfinished && showUnfinished ? (
         <UnfinishedManuscript fontSize={fontSize} onLeave={settled ? leaveUnfinished : undefined} t={t} title={title} unfinished={unfinished} />
-      ) : <div className={styles.manuscriptBody} style={{ fontSize }} role="tabpanel" onSelect={event => {
-        if (tab !== 'text' || candidate !== undefined || version === undefined) return
-        const field = event.target
-        const range = window.getSelection()
-        const value = field instanceof HTMLTextAreaElement
-          ? field.value.slice(field.selectionStart, field.selectionEnd)
-          : range && event.currentTarget.contains(range.anchorNode) && event.currentTarget.contains(range.focusNode)
-            ? range.toString() : ''
-        setFailed(false)
-        if (!value.trim()) { select(undefined); return }
-        const start = field instanceof HTMLTextAreaElement ? field.selectionStart : text.indexOf(value)
-        const unique = start >= 0 && (field instanceof HTMLTextAreaElement || start === text.lastIndexOf(value))
-        select({ text: value, source: text, version, ...(unique && { start }) })
-      }}>
+      ) : <div className={styles.manuscriptBody} style={{ fontSize }} role="tabpanel">
         {tab === 'basis' ? (
           <div className={styles.basis}>
             <BasisPath openMaterial={openMaterial} navigate={navigate} pending={data} t={t} view={view} />
@@ -260,52 +247,51 @@ export function ManuscriptPanel({
             {view.candidateVersions?.length ? <CandidateHistory view={view} writing={writing} onTab={onTab} t={t} /> : null}
             {saved || !view.candidateVersions?.length ? <RevisionHistory checkpoints={view.checkpoints} actions={actions} documentCopy={documentCopy} key={saved?.documentId} locked={locked} manuscript={manuscript} t={t} /> : null}
           </>
-        ) : candidate !== undefined ? (
-          comparing && saved ? (
-            <VersionDiffView
-              afterContent={candidate}
-              baseVersion={saved.version}
-              beforeContent={adopted.data?.content}
-              errorMessage={adopted.isError ? t('draftError') : undefined}
-              isLoading={adopted.isLoading}
-              onRetry={retryAdopted}
-              t={documentCopy}
-              targetVersion={saved.version + 1}
-            />
-          ) : (
-            <DocumentPlateEditor ariaLabel={title} content={candidate} format="protocol" key={view.activeRun?.id} labels={labels}
-              onChange={writing.editCandidate} readOnly={writing.busy || !view.actions.includes('adopt')} readOnlyHint={t('manuscriptLocked')} />
-          )
-        ) : data ? (
-          <DocumentPlateEditor
-            ariaLabel={title}
-            content={text}
-            format={data.current.document.kind === 'text' ? 'free' : 'protocol'}
-            key={data.current.documentId}
-            labels={labels}
-            onChange={manuscript.edit}
-            readOnly={manuscript.editorLocked}
-            readOnlyHint={t('manuscriptLocked')}
+        ) : candidate !== undefined && comparing && saved ? (
+          <VersionDiffView
+            afterContent={candidate}
+            baseVersion={saved.version}
+            beforeContent={adopted.data?.content}
+            errorMessage={adopted.isError ? t('draftError') : undefined}
+            isLoading={adopted.isLoading}
+            onRetry={retryAdopted}
+            t={documentCopy}
+            targetVersion={saved.version + 1}
           />
+        ) : editingCandidate || data ? (
+          <SelectionEditor
+            identity={candidate !== undefined ? String(run?.id) : String(data?.current.documentId)}
+            title={[view.title, view.focus.episode && formatMessage(t('episodeNumberLabel'), { episode: view.focus.episode }), title].filter(Boolean).join(' · ')}
+            conversation={conversation} place={place} t={t} source={candidate ?? text}
+            free={!editingCandidate && data?.current.document.kind === 'text'}
+            disabled={editingCandidate ? candidateLocked : manuscript.editorLocked || manuscript.busy || manuscript.conflict}
+            apply={editingCandidate ? writing.applySuggestion : manuscript.applySuggestion}>
+            <DocumentPlateEditor ariaLabel={title} content={candidate ?? text}
+              format={!editingCandidate && data?.current.document.kind === 'text' ? 'free' : 'protocol'}
+              key={editingCandidate ? run?.id : data?.current.documentId} labels={labels}
+              onChange={editingCandidate ? writing.editCandidate : manuscript.edit}
+              readOnly={editingCandidate ? candidateLocked : manuscript.editorLocked} readOnlyHint={t('manuscriptLocked')} />
+          </SelectionEditor>
         ) : <p className={styles.empty} role="status">{t(run?.state === 'awaiting_checkpoint' ? 'writingUnavailable' : manuscript.loading ? 'detailLoading' : 'manuscriptEmpty')}</p>}
       </div>}
 
-      {selected ? (
-        <div className={styles.selection}>
-          <div className={styles.selectionText} title={selected.text}>{selected.text}</div>
-          <div className={styles.toolbar}>
-            <Button onClick={discuss}>{t('discussSelection')}</Button>
-            <Button disabled={locked || dirty || selected.start === undefined} onClick={rewrite} variant="primary">
-              {t('rewriteSelection')}
-            </Button>
-            <Button onClick={cancel} variant="ghost">{t('cancel')}</Button>
-          </div>
-          {dirty || selected.start === undefined ? <span className={styles.muted}>{t(dirty ? 'saveBeforeChange' : 'selectionAmbiguous')}</span> : null}
-          {failed ? <span role="alert">{t('selectionFailed')}</span> : null}
+      {changed && view.activeRun && <div className={styles.notice} role="status">{t('impactDeferred')}</div>}
+      {checkImpact && impact.isError &&
+        <div className={styles.notice} role="alert">{t('impactFailed')}</div>}
+      {checkImpact && impact.data?.length ? (
+        <div className={styles.notice} role="status">
+          {t('downstream')}
+          {impact.data.map(item => <span key={item.documentId}>
+            {item.position.episode ? formatMessage(t('episodeNumberLabel'), { episode: item.position.episode }) + ' · ' : ''}
+            {item.stepTitle} v{item.version}
+          </span>)}
         </div>
       ) : null}
       {tab === 'text' && !liveRun && !showUnfinished && (candidate !== undefined || data !== undefined) ? (
         <footer className={styles.manuscriptFooter}>
+          {candidate !== undefined && writing.undoCandidate && <Button disabled={candidateLocked} onClick={writing.undoCandidate}>{t('undoCandidate')}</Button>}
+          {candidate !== undefined && writing.redoCandidate && <Button disabled={candidateLocked} onClick={writing.redoCandidate}>{t('redoCandidate')}</Button>}
+          {writing.candidateEdited && <Button disabled={candidateLocked || !candidate?.trim()} onClick={writing.keepEditedCandidate} variant="primary">{t('saveCandidate')}</Button>}
           {writing.candidateEdited ? <Button disabled={writing.busy} onClick={writing.resetCandidate} variant="ghost">{t('candidateReset')}</Button> : null}
           {candidate !== undefined ? saved && (
             <Button aria-pressed={comparing} onClick={toggleComparing} variant="ghost">
@@ -314,7 +300,7 @@ export function ManuscriptPanel({
           ) : (
             <>
               <span className={styles.muted}>{formatMessage(t('characters'), { count: text.length })}</span>
-              <span className={styles.muted} role="status">{t(!dirty ? 'draftSaved' : manuscript.conflict ? 'draftUnsaved' : manuscript.failure ? 'draftSaveFailed' : 'draftUnsavedHint')}</span>
+              <span className={styles.muted} role="status">{t(!dirty ? 'draftSaved' : view.activeRun ? 'draftLocal' : manuscript.conflict ? 'draftUnsaved' : manuscript.failure ? 'draftSaveFailed' : 'draftUnsavedHint')}</span>
             </>
           )}
         </footer>

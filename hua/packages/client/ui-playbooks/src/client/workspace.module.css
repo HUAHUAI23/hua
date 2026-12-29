@@ -1021,12 +1021,98 @@
   line-height: 1.65;
 }
 
-.selection {
-  display: grid;
-  gap: 8px;
-  padding: 12px 14px;
-  border-top: 0.5px solid var(--dsw-alias-border-l3);
+.editorContent,
+.selectionEditor {
+  min-height: 0;
+  height: 100%;
 }
+
+.selection,
+.inlineTools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  white-space: normal;
+}
+
+.selection {
+  position: fixed;
+  z-index: 20;
+  box-sizing: border-box;
+  width: min(420px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  box-shadow: var(--dsw-elevation-prominent);
+}
+
+.selectionInput {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.selectionInput > input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  background: var(--dsw-alias-bg-base);
+  color: inherit;
+  font: inherit;
+  border: 0;
+  border-radius: var(--dsw-radius-md);
+}
+
+.selectionInput [role='radiogroup'] input[type='radio']:checked + span {
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-label-primary-foreground);
+}
+
+.passageQuote {
+  display: block;
+  margin-bottom: 6px;
+  padding: 4px 10px;
+  border-inline-start: 3px solid var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-label-secondary);
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.answer {
+  max-height: 10em;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+.inlineReview {
+  padding: 20px 24px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.8;
+  user-select: text;
+}
+
+.previewLine { margin-bottom: 8px; }
+.inlineReview del {
+  color: var(--dsw-alias-state-error-primary);
+  text-decoration-line: line-through;
+  text-decoration-thickness: 2px;
+}
+
+.inlineReview ins {
+  color: var(--dsw-alias-state-success-primary);
+  text-decoration-line: underline;
+  text-underline-offset: 2px;
+}
+
+.inlineReview del + ins { margin-inline-start: 4px; }
+.inlineTools { margin-block: 10px; }
+.pair { display: inline-flex; gap: 4px; margin-inline: 6px; }
 
 .selectionText {
   overflow: hidden;

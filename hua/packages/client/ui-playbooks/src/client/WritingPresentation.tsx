@@ -4,6 +4,7 @@ import type { ChatNode, ChatNodeKind, ChatNodeStore } from '@deepseek-ai/dsh-cli
 import type { Position, RunView, ScriptView } from '@hua/playbooks/types'
 import { Button } from '@hua/ui-kit/client'
 import { formatMessage, type TranslateFn } from './locales.ts'
+import { selectionRule } from './selectionMessage.tsx'
 import type { PlaceStore } from './place.ts'
 import { useHandler } from './useHandler.ts'
 import styles from './workspace.module.css'
@@ -78,13 +79,22 @@ function useRows<K extends ChatNodeKind>(nodes: ChatNodeStore, turn: number, kin
   return useSyncExternalStore(subscribe, () => source.getSnapshot())
 }
 
-function Reply({ nodes, turn, children }: { nodes: ChatNodeStore, turn: number, children: ReactNode }) {
+function Reply({ nodes, turn, children, suggestion }: {
+  nodes: ChatNodeStore, turn: number, children: ReactNode, suggestion: string | undefined
+}) {
   const triggers = useRows(nodes, turn, 'turn-trigger')
   const users = useRows(nodes, turn, 'user')
   const steering = useRows(nodes, turn, 'steering')
   const context = useRows(nodes, turn, 'context')
   const tools = useRows(nodes, turn, 'tool-call')
-  if (users.length || steering.length || tools.length || !triggers.length) return children
+  if (steering.length || tools.length) return children
+  if (suggestion && users.length === 1 && users[0]?.content.length === 1) {
+    const block = users[0].content[0]
+    if (block?.type === 'text' && selectionRule.match(block.text, 0)?.data.ask === false) {
+      return <><div className={styles.muted}>{suggestion}</div>{children}</>
+    }
+  }
+  if (users.length || !triggers.length) return children
   return triggers.every(item => notice(item.source))
     && !context.some(item => item.form === 'notice' && !notice(item.source)) ? null : children
 }
@@ -104,5 +114,8 @@ export function WritingPresentation({ node, nodes, children }: { node: ChatNode,
   }
   const { location } = node
   if (location.kind !== 'turn' && location.kind !== 'step') return children
-  return <Reply nodes={nodes} turn={location.turn.turn}>{children}</Reply>
+  const suggestion = node.kind === 'assistant-step' && node.data.status === 'settled'
+    && node.data.blocks.some(block => block.kind === 'text' && block.text.trim())
+    ? results.t('suggestionLabel') : undefined
+  return <Reply nodes={nodes} turn={location.turn.turn} suggestion={suggestion}>{children}</Reply>
 }
