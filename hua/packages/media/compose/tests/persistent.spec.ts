@@ -5,7 +5,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { createComposeResultSettlement, providePersistentCompose, type ComposeTaskId, type EditList } from '@hua/compose'
 import { openTestDatabase } from '@hua/db'
 import { createPersistentLocalTasks, LOCAL_TASK_MIGRATIONS, type LocalTaskOutcome, type LocalTaskScope } from '@hua/gen-tasks'
-import { newCanvasId, newMediaObjectId, uuidv7 } from '@hua/ids'
+import { newCanvasId, newMediaObjectId, newNodeId, uuidv7 } from '@hua/ids'
 import { Config, MEDIA_MIGRATIONS } from '@hua/media-store'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { Store } from '../../media-store/src/store.ts'
@@ -85,6 +85,11 @@ describe('ctx.compose SQLite 服务契约', () => {
 
 it('原子提交规范化快照与去重的运行态引用，重放跳过预检，执行时读取原快照', async () => {
   const { ctx, database, compose, projectId, edl, projects, inputs, refs, executed, start, finish } = setup()
+  edl.canvasId = newCanvasId()
+  edl.clips.forEach((clip, index) => {
+    clip.nodeId = newNodeId()
+    clip.title = '镜头 ' + String(index + 1)
+  })
   const original = structuredClone(edl)
   const key = uuidv7()
   const events: string[] = []
@@ -97,6 +102,7 @@ it('原子提交规范化快照与去重的运行态引用，重放跳过预检�
   const json = String(row?.edl_json)
   const hash = createHash('sha256').update(json).digest('hex')
   expect(JSON.parse(json)).toEqual(original)
+  expect(compose.edl(projectId, taskId)).toEqual(original)
   expect(row).toMatchObject({ project_id: projectId, edl_hash: hash, duration_ms: 8000, output_media_id: null })
   expect(database.read(db => db.get('SELECT input_digest FROM local_tasks WHERE task_id=?', [taskId]))).toEqual({ input_digest: hash })
   const ids = [edl.clips[0]!.mediaId, edl.tracks[0]!.mediaId].sort()

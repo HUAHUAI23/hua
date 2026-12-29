@@ -190,6 +190,7 @@ External packages installed for runtime use or embedded in distributed Host or b
 
 pnpm applies local patches to the following packages at install time, so shipped artifacts carry modified copies; each patch file is the complete record of the modification:
 
+- `@deepseek-ai/libreoffice-kit@0.2.4` — [`patches/@deepseek-ai__libreoffice-kit@0.2.4.patch`](patches/@deepseek-ai__libreoffice-kit@0.2.4.patch)
 - `@earendil-works/pi-ai@1.8.0` — [`patches/@earendil-works__pi-ai@1.8.0.patch`](patches/@earendil-works__pi-ai@1.8.0.patch)
 - `@electron/osx-sign@1.3.3` — [`patches/@electron__osx-sign@1.3.3.patch`](patches/@electron__osx-sign@1.3.3.patch)
 - `@fortune-sheet/core@1.0.4` — [`patches/@fortune-sheet__core@1.0.4.patch`](patches/@fortune-sheet__core@1.0.4.patch)

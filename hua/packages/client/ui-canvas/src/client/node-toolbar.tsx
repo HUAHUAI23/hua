@@ -118,6 +118,7 @@ interface ToolbarProps extends Pick<CanvasNodeUiProps, 't' | 'urlFor'> {
   runSlot: (element: HTMLSpanElement | null) => void
   detach: () => void
   fullscreen: () => void
+  crop?: (() => void) | undefined
   historyOpen: boolean
   history: () => void
   replace: () => void
@@ -168,13 +169,14 @@ function useToolbarPosition(id: NodeId, historyOpen: boolean) {
   return { toolbar, zoom }
 }
 
-export function CanvasNodeToolbar({ node, t, urlFor, disabled, runSlot, detach, fullscreen, historyOpen, history,
+export function CanvasNodeToolbar({ node, t, urlFor, disabled, runSlot, detach, fullscreen, crop, historyOpen, history,
   replace, save, saved, canSave, enter, leave }: ToolbarProps) {
   const { toolbar, zoom } = useToolbarPosition(node.id, historyOpen)
   const { data } = node
   const media = nodeMedia(node)
   const group = data.nodeType === 'flow_group' || data.nodeType === 'node_group'
   const upload = data.nodeType === 'local_upload'
+  const canCrop = Boolean(crop && media?.kind === 'image' && media.mediaId)
   if (!media && !group && !node.frame.parentId) return null
   return <NodeToolbar style={toolbarStyle} nodeId={node.id} isVisible position={Position.Top} offset={upload ? 10 : group ? 12 + 18 * zoom : 12} className="nodrag nopan nowheel"
     onMouseEnter={enter} onMouseLeave={leave} onFocusCapture={enter} onBlurCapture={leave}>
@@ -187,6 +189,9 @@ export function CanvasNodeToolbar({ node, t, urlFor, disabled, runSlot, detach, 
         <Action label={t(media.mediaId ? 'fullscreen' : 'noPreview')} disabled={!media.mediaId} click={fullscreen}>
           <Glyph path="M15 3h6v6M21 3l-7 7M9 21H3v-6M3 21l7-7" />
         </Action>
+        {canCrop && crop && <Action label={t('cropImage')} disabled={disabled} click={crop}>
+          <Glyph path="M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14" />
+        </Action>}
         <Action label={t(saved ? 'savedAsset' : 'saveAsset')} disabled={!canSave || saved || disabled} click={save}>
           <AssetIcon saved={saved} />
         </Action>

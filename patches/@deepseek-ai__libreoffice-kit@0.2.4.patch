@@ -1,0 +1,65 @@
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -433 +433,9 @@
+-}
++}
++function killNative(child) {
++	if (process.platform === "win32" || !child.pid) return child.kill("SIGKILL");
++	try {
++		process.kill(-child.pid, "SIGKILL");
++	} catch (error) {
++		if (error.code !== "ESRCH") child.emit("error", error);
++	}
++}
+@@ -442 +450,2 @@
+-	if (process.platform !== "win32") return spawn(executable, args, {
++	if (process.platform !== "win32") return spawn(executable, args, {
++		detached: true,
+@@ -861 +870 @@
+-}) {
++}, onNativeSpawn) {
+@@ -886 +895,2 @@
+-		], env);
++		], env);
++		if (process.platform !== "win32") onNativeSpawn?.(child);
+@@ -892 +902 @@
+-			child.kill("SIGKILL");
++			killNative(child);
+@@ -901 +911 @@
+-				child.kill("SIGKILL");
++				killNative(child);
+@@ -909 +919 @@
+-			child.kill("SIGKILL");
++			killNative(child);
+@@ -1088 +1098,2 @@
+-		], nativeEnvironment(profile, engine.programDirectory));
++		], nativeEnvironment(profile, engine.programDirectory));
++		if (process.platform !== "win32") request.onNativeSpawn?.(child);
+@@ -1115 +1126 @@
+-			child.kill("SIGKILL");
++			killNative(child);
+@@ -1120 +1131 @@
+-			child.kill("SIGKILL");
++			killNative(child);
+@@ -1257 +1268 @@
+-			if (child.exitCode === null) child.kill("SIGKILL");
++			if (child.exitCode === null) killNative(child);
+@@ -2154 +2165 @@
+-	async function execute(request, signal) {
++	async function execute(request, signal, onNativeSpawn) {
+@@ -2193 +2204 @@
+-				}, path, profile, result.fonts, result.substitutions, stopped, request);
++				}, path, profile, result.fonts, result.substitutions, stopped, request, onNativeSpawn);
+@@ -2232 +2243 @@
+-	async function executeImages(request, signal) {
++	async function executeImages(request, signal, onNativeSpawn) {
+@@ -2261 +2272,2 @@
+-				images = await renderImagesWithNative({
++				images = await renderImagesWithNative({
++					onNativeSpawn,
+@@ -2301 +2313 @@
+-		const task = execute(resolveConversion(request, operation), signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal);
++		const task = execute(resolveConversion(request, operation), signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal, request.onNativeSpawn);
+@@ -2312 +2324 @@
+-			const task = executeImages(resolveImageRender(request), signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal);
++			const task = executeImages(resolveImageRender(request), signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal, request.onNativeSpawn);

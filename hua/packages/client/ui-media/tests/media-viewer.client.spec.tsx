@@ -437,4 +437,55 @@ describe('MediaViewer, MediaThumbnail, and shell.overlay plugin', () => {
     expect(esc.defaultPrevented).toBe(true)
     expect(onClose).toHaveBeenCalledTimes(1)
   })
+
+  it('shows the Crop button only for ready canvas images with onCrop and closes the viewer before opening crop', () => {
+    const t = createTranslator('zh')
+    const imageId = newMediaObjectId()
+    const events: string[] = []
+    const onClose = vi.fn(() => { events.push('close') })
+    const onCrop = vi.fn(() => { events.push('crop') })
+
+    const view = render(
+      <MediaViewer
+        items={[
+          { mediaId: imageId, kind: 'image', title: '镜头 1', onCrop },
+          { mediaId: newMediaObjectId(), kind: 'image', title: '对话卡片图' },
+        ]}
+        index={0}
+        source="canvas"
+        t={t}
+        onIndexChange={() => {}}
+        onClose={onClose}
+      />,
+    )
+
+    const cropBtn = view.getByTestId('hua-media-crop') as HTMLButtonElement
+    expect(cropBtn.textContent).toBe('裁切')
+    expect(cropBtn.disabled).toBe(true)
+
+    const img = view.getByAltText('镜头 1') as HTMLImageElement
+    Object.defineProperty(img, 'naturalWidth', { configurable: true, value: 800 })
+    Object.defineProperty(img, 'naturalHeight', { configurable: true, value: 600 })
+    fireEvent.load(img)
+    expect(cropBtn.disabled).toBe(false)
+
+    fireEvent.click(cropBtn)
+    expect(events).toEqual(['close', 'crop'])
+
+    // Items without onCrop (such as conversation card previews) omit the Crop button.
+    view.rerender(
+      <MediaViewer
+        items={[
+          { mediaId: imageId, kind: 'image', title: '镜头 1', onCrop },
+          { mediaId: newMediaObjectId(), kind: 'image', title: '对话卡片图' },
+        ]}
+        index={1}
+        source="card"
+        t={t}
+        onIndexChange={() => {}}
+        onClose={onClose}
+      />,
+    )
+    expect(view.queryByTestId('hua-media-crop')).toBeNull()
+  })
 })

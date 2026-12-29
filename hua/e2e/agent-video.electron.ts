@@ -140,13 +140,15 @@ test('0.1 秒片段与 120 秒视频混排时，鼠标可分别裁剪两端和�
     const { page } = app
     await useChinese(page)
     await app.openCanvas()
-    await dropVideo(page, 1)
-    await dropVideo(page, 2, longVideo)
+    await dropVideo(page, 1, longVideo)
+    await dropVideo(page, 2)
     await page.getByTestId('canvas-compose').click()
     const dialog = page.getByTestId('canvas-compose-dialog')
     await expect(dialog.getByRole('checkbox')).toHaveCount(2)
     await dialog.getByRole('button', { name: '全部加入' }).click()
     const clips = dialog.getByRole('group', { name: /^片段/ })
+    // S02 放在左边，虽然最后导入，也应先于右边的长片段。
+    await expect(clips.locator('strong')).toHaveText(['S02.mp4', 'S01.mp4'])
     const first = clips.first()
     const start = dialog.getByLabel('起点', { exact: true })
     const end = dialog.getByLabel('终点', { exact: true })
@@ -171,8 +173,7 @@ test('0.1 秒片段与 120 秒视频混排时，鼠标可分别裁剪两端和�
       await end.fill('0.6')
     }
     await first.locator('button[aria-pressed]').dragTo(clips.last(), { targetPosition: { x: 80, y: 50 } })
-    await expect(first.locator('strong')).toHaveText('S02.mp4')
-    await expect(clips.last().locator('strong')).toHaveText('S01.mp4')
+    await expect(clips.locator('strong')).toHaveText(['S01.mp4', 'S02.mp4'])
   }, { mediaImport: true, asyncProviders: {} })
 })
 
@@ -253,6 +254,7 @@ test('新建独立画布，导入两段视频，成片后重启并另存为', as
     await app.resizeWindow(1024, 700)
     await expect(modal).toHaveCSS('width', '960px')
     await expect(modal).toHaveCSS('height', '636px')
+    await expect(dialog.getByRole('button', { name: '导出剪辑素材' })).toBeInViewport()
     const submit = dialog.getByRole('button', { name: '合成', exact: true })
     await expect(submit).toBeEnabled()
     await expect(submit).toBeInViewport()
@@ -281,6 +283,15 @@ test('新建独立画布，导入两段视频，成片后重启并另存为', as
     const report = await seekToMiddle(restored.getByLabel('最近成片'))
     expect(report.resumedAt).toBeGreaterThan(report.position)
     await expect(restored.getByText(/只读|已提交/)).toHaveCount(0)
+    await restored.getByRole('button', { name: '导出剪辑素材' }).click()
+    await expect(restored.getByText('已导出剪辑素材包')).toBeVisible()
+    await expect(restored.getByText(/未接入剪映扩展.*使用手册/)).toBeVisible()
+    const materials = join(app.home, 'materials')
+    expect(JSON.parse(await readFile(join(materials, 'manifest.json'), 'utf8'))).toMatchObject({
+      taskId: expect.any(String), canvasId: expect.any(String),
+      items: [{ role: 'clip', nodeId: expect.any(String), title: original, inMs: 200, dissolveMs: 300 }, { role: 'clip', nodeId: expect.any(String) }, { role: 'track', gain: 0.65 }],
+    })
+    expect(existsSync(join(materials, 'subtitles.srt'))).toBe(false)
     await restored.getByRole('button', { name: '另存为…' }).click()
     await expect(restored.getByText('已保存', { exact: true })).toBeVisible()
     await captureThemes(resumed, 'canvas-movie')

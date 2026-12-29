@@ -244,6 +244,7 @@ const UPDATED_FIELD_KEYS: Readonly<Record<string, CanvasCardsLocaleKey>> = {
   mediaSlots: 'mediaSlots',
   selectedOutput: 'selectedOutput',
   media: 'media',
+  crop: 'crop',
   documentId: 'documentId',
 }
 
@@ -294,6 +295,7 @@ function CanvasCard({ meta, title, t, actions, callId }: CardProps) {
     {failure}
   </details>
   const added = meta.schema === 'hua.canvas.nodes-added.v1'
+  const croppedMediaId = meta.schema === 'hua.canvas.node-updated.v1' ? meta.mediaId : undefined
   return <section className={css.card} data-call-id={callId}>
     <header><strong>{t(added ? 'added' : 'updated')}{added && ` · ${meta.nodes.length}`}</strong>
       {agent}</header>
@@ -302,6 +304,26 @@ function CanvasCard({ meta, title, t, actions, callId }: CardProps) {
         const key = UPDATED_FIELD_KEYS[field]
         return key ? t(key) : field
       }).join(' · '))}
+    {croppedMediaId && (
+      <button
+        type="button"
+        className={css.thumbButton}
+        aria-label={t('openViewer')}
+        onClick={() => {
+          actions.openMedia?.({
+            items: [{
+              mediaId: croppedMediaId,
+              kind: 'image',
+              ...(title ? { title } : {}),
+            }],
+            index: 0,
+            source: 'card',
+          })
+        }}
+      >
+        <img className={css.assetThumb} src={`/hua/media/${encodeURIComponent(croppedMediaId)}?v=thumb&rev=1`} alt={title || t('crop')} />
+      </button>
+    )}
     {failure}
     <CallHistory canvasId={meta.canvasId} seq={meta.seq} callId={callId} t={t} actions={actions} />
   </section>

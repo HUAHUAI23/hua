@@ -6,7 +6,7 @@
 
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { CanvasId, EdgeId, NodeId, ProjectId } from '@hua/ids'
+import type { CanvasId, EdgeId, MediaObjectId, NodeId, ProjectId } from '@hua/ids'
 import type {
   CanvasEdge,
   CanvasSection,
@@ -196,6 +196,55 @@ export interface CanvasSplitResult {
   canvases: { canvasId: CanvasId; nodeId?: NodeId; title: string }[]
 }
 
+/** Supported crop aspect presets across canvas UI and Agent tools. */
+export const CANVAS_CROP_ASPECTS = ['free', 'original', '1:1', '16:9', '9:16', '4:3', '3:4'] as const
+
+/** Crop aspect ratio preset accepted by {@link CanvasService.cropImage}. */
+export type CanvasCropAspect = typeof CANVAS_CROP_ASPECTS[number]
+
+/** Subject anchor positions supported when cropping by aspect ratio. */
+export const CANVAS_CROP_POSITIONS = [
+  'center', 'top', 'bottom', 'left', 'right', 'top_left', 'top_right', 'bottom_left', 'bottom_right',
+] as const
+
+/** Subject anchor position accepted by {@link CanvasService.cropImage}. */
+export type CanvasCropPosition = typeof CANVAS_CROP_POSITIONS[number]
+
+/** Integer pixel crop rectangle in auto-oriented source image coordinates. */
+export interface CanvasCropRect {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+}
+
+/** Non-destructive image crop request shared by the canvas UI and Agent tools. */
+export interface CanvasCropImageInput {
+  readonly canvasId: CanvasId
+  readonly nodeId: NodeId
+  readonly sourceMediaId?: MediaObjectId | undefined
+  readonly rect?: CanvasCropRect | undefined
+  readonly aspect?: CanvasCropAspect | undefined
+  readonly position?: CanvasCropPosition | undefined
+  /** Create an adjacent image upload node instead of appending a version on the source node. */
+  readonly asNewNode?: boolean | undefined
+}
+
+/** Committed canvas version or adjacent node created by {@link CanvasService.cropImage}. */
+export interface CanvasCropImageResult {
+  readonly canvasId: CanvasId
+  readonly seq: number
+  readonly nodeId: NodeId
+  readonly sourceNodeId: NodeId
+  readonly sourceMediaId: MediaObjectId
+  readonly mediaId: MediaObjectId
+  readonly width: number
+  readonly height: number
+  readonly rect: CanvasCropRect
+  readonly versionNumber: number
+  readonly createdNode?: boolean | undefined
+}
+
 /** Host-owned Canvas Service used by Client remotes and in-process callers. */
 export interface CanvasService {
   /** @param input - 工作区、来源摘要与原文片段。@param origin - 发起调用。@returns 可整体撤销的拆分批次。 */
@@ -267,6 +316,15 @@ export interface CanvasService {
    * @returns the committed sequence and IDs assigned to new entities.
    */
   apply(id: CanvasId, ops: readonly CanvasOp[], origin: CanvasOrigin): ApplyResult
+  /**
+   * Non-destructively crop the active image of an image generation or image upload node,
+   * appending and selecting a new version (or creating an adjacent image node) in one undoable transaction.
+   * @param input - Target canvas/node and explicit pixel rectangle or aspect ratio with optional subject position.
+   * @param origin - Authenticated person or Agent transaction origin.
+   * @param signal - Optional cancellation signal.
+   * @returns Committed canvas sequence, derived media identity, pixel size, and active version number.
+   */
+  cropImage?(input: CanvasCropImageInput, origin: CanvasOrigin, signal?: AbortSignal): Promise<CanvasCropImageResult>
   /**
    * 原子插入整图，按文档、镜号和节点键重用映射。保留布局、成功输出及手改提示词，不启动流程或生成。
    * 指定 section 时找到或新建托管分区，只收纳本次新建的顶层节点和组，已有节点留在用户放置的位置。

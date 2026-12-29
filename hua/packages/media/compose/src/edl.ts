@@ -1,5 +1,5 @@
 /** 成片 EDL v1。时间区间左闭右开，所有时间点均为整数毫秒。 */
-import { MediaObjectIdSchema } from '@hua/contracts'
+import { CanvasIdSchema, MediaObjectIdSchema, NodeIdSchema } from '@hua/contracts'
 import { z } from 'zod'
 
 const ms = z.int().nonnegative()
@@ -10,6 +10,8 @@ const rangeError = { path: ['outMs'], message: '裁剪终点必须晚于起点' 
 /** 单视频轨的一个片段。dissolveMs 指向下一段，0 表示硬切。 */
 export const CutSchema = z.strictObject({
   ...source,
+  nodeId: NodeIdSchema.optional(),
+  title: z.string().trim().min(1).optional(),
   audio: z.enum(['keep', 'mute']),
   dissolveMs: ms.max(3000),
 }).refine(range, rangeError)
@@ -68,6 +70,7 @@ export function timelineDurationMs(clips: readonly Cut[]): number {
 /** 外部请求与持久化清单共用。素材可读性和源时长由项目预检确认。 */
 export const EditListSchema = z.strictObject({
   version: z.literal(1),
+  canvasId: CanvasIdSchema.optional(),
   clips: z.array(CutSchema).min(1).max(120).readonly(),
   tracks: z.array(track).readonly(),
   captions: z.array(caption).readonly(),

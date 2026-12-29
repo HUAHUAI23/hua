@@ -10,8 +10,8 @@ import type { CanvasId } from '@hua/ids'
 /** Canvas Service methods used by the read tool. */
 export type CanvasToolService = Pick<CanvasService, 'canvasForSession' | 'read'>
 
-/** Canvas Service methods used by tools that write through apply (with optional snapshot read). */
-export type CanvasToolWriter = Pick<CanvasService, 'canvasForSession' | 'apply'> & Partial<Pick<CanvasService, 'read'>>
+/** Canvas Service methods used by tools that write through apply or cropImage (with optional snapshot read). */
+export type CanvasToolWriter = Pick<CanvasService, 'canvasForSession' | 'apply'> & Partial<Pick<CanvasService, 'read' | 'cropImage'>>
 
 /** Logger used to keep Host failures out of model-facing tool results. */
 export type CanvasToolLogger = Pick<Logger, 'warn'>

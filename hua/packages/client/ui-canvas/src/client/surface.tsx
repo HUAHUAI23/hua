@@ -11,6 +11,7 @@ import { SelectionRun } from './selection-run.tsx'
 import { IconPlusOutlineRegular, IconRightUpOutlineRegular, IconTrashOutlineRegular, IconSpeakerOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Images } from './preview-host.ts'
 import { AssetIcon, NodeAssetDialog, nodeMedia, type AssetActions } from './node-asset.tsx'
+import { ImageCropDialog, type ImageCropTarget } from './image-crop-dialog.tsx'
 import { buildNodeVersionGallery, buildVersionViewerRequest } from './version-gallery-model.ts'
 import { NodeHistoryRail } from './node-history.tsx'
 import { hasDownstreamRunnableNodes } from './continuation.ts'
@@ -59,6 +60,8 @@ import {
 import { collectDownstreamRunnablePlan } from './continuation.ts'
 import type { CanvasDocumentBridge } from './document-ref-node.tsx'
 import type {
+  CanvasCropImageInput,
+  CanvasCropImageResult,
   CanvasFlowActions,
   CanvasFlowRunHandle,
   CanvasGroupKind,
@@ -132,6 +135,7 @@ export interface CanvasGenerationBridge {
   nodeHistory?: (canvasId: CanvasId, nodeId: NodeId) => Promise<NodeHistoryItem[]>
   selectUpload?: (canvasId: CanvasId, nodeId: NodeId, index: number) => Promise<void>
   replaceUpload?: (canvasId: CanvasId, nodeId: NodeId, media: LocalUploadMedia) => Promise<number>
+  cropImage?: (request: CanvasCropImageInput) => Promise<CanvasCropImageResult>
   changeGroupMode?(canvasId: CanvasId, groupId: NodeId, kind: CanvasGroupKind): Promise<GroupModeResult>
   groupNodes?(canvasId: CanvasId, nodeIds: readonly NodeId[], kind: CanvasGroupKind): Promise<number>
   ungroupNode?(canvasId: CanvasId, groupId: NodeId): Promise<number>
@@ -486,6 +490,7 @@ export function Surface({
   const [zoom, setZoom] = useState(1)
   const [rename, setRename] = useState<{ nodeId: NodeId; expectedTitle: string; title: string }>()
   const [assetTarget, setAssetTarget] = useState<{ kind: 'audio' | 'image' | 'video'; mediaId: MediaObjectId; title: string }>()
+  const [cropTarget, setCropTarget] = useState<ImageCropTarget>()
   const [savedMedia, setSavedMedia] = useState<ReadonlySet<MediaObjectId>>(new Set())
   const [contextMenu, setContextMenu] = useState<{ readonly node: Card; readonly x: number; readonly y: number } | null>(null)
   const [alignMenuOpen, setAlignMenuOpen] = useState(false)
@@ -1652,6 +1657,13 @@ export function Surface({
     setAssetTarget(undefined)
     focusPane()
   }, [assetTarget, focusPane])
+  const openCropTarget = useCallback((nodeId: NodeId, mediaId: MediaObjectId, title: string) => {
+    setCropTarget({ nodeId, mediaId, title })
+  }, [])
+  const closeCropTarget = useCallback(() => {
+    setCropTarget(undefined)
+    focusPane()
+  }, [focusPane])
   const rebuiltGroup = rebuiltGroupId && mirror?.getNode(rebuiltGroupId)
   const contextNode = contextMenu && !contextIncludesSelection ? effectiveGetNode(contextMenu.node.id) : undefined
   const media = contextNode && nodeMedia(contextNode)
@@ -1929,10 +1941,11 @@ export function Surface({
       ...(hasUngroupAction ? { onUngroup: (groupId: NodeId) => { void handleUngroup(groupId) } } : {}),
       ...(locateConversation ? { onLocateConversation: locateConversation } : {}),
       ...(actions.openMedia ? { onOpenMedia: actions.openMedia } : {}),
+      ...(generation?.cropImage && !disabled ? { onCropNode: openCropTarget } : {}),
       ...(documents ? { documents } : {}),
       canvasId,
     } : null),
-    [mirror, registry, billing, quoteNode, urlFor, t, resolvedModels, pendingEdits, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, resolvedOnChangeNode, selectOutput, selectUpload, chooseUploadForNode, disabled, focusPane, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, assetHighlights, editingStore, collapsedGroupIds, toggleGroupCollapse, handleGroupLayoutChange, locateNode, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia, documents, canvasId],
+    [mirror, registry, billing, quoteNode, urlFor, t, resolvedModels, pendingEdits, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, resolvedOnChangeNode, selectOutput, selectUpload, chooseUploadForNode, disabled, focusPane, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, assetHighlights, editingStore, collapsedGroupIds, toggleGroupCollapse, handleGroupLayoutChange, locateNode, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia, openCropTarget, documents, canvasId],
   )
   const canAlign = useMemo(
     () => multiple && canAlignSelection(selectedNodes, projectedGraph?.nodes ?? []),
@@ -1992,13 +2005,32 @@ export function Surface({
     fullscreen: () => {
       if (!toolbarMedia?.mediaId || !toolbarMedia.kind) return
       const { mediaId, kind, title } = toolbarMedia
+      const allowCrop = Boolean(!disabled && generation?.cropImage && toolbarNode && kind === 'image')
+      const targetNodeId = toolbarNode?.id
       if (kind === 'audio') setAudio({ title, mediaId })
       else if (toolbarNode && 'mediaView' in toolbarNode.data && (toolbarNode.data.mediaView.versions.length > 1 || (toolbarNode.data.mediaView.versions[0]?.mediaIds.length ?? 0) > 1)) {
         const { items, effectiveKey } = buildNodeVersionGallery(toolbarNode.data.mediaView, kind)
-        actions.openMedia?.(buildVersionViewerRequest(items, items.findIndex(item => item.key === effectiveKey), title, urlFor))
+        const request = buildVersionViewerRequest(items, items.findIndex(item => item.key === effectiveKey), title, urlFor)
+        actions.openMedia?.(allowCrop && targetNodeId ? {
+          ...request,
+          items: request.items.map(viewerItem => {
+            const itemMediaId = viewerItem.mediaId
+            return viewerItem.kind === 'image' && itemMediaId
+              ? { ...viewerItem, onCrop: () => { openCropTarget(targetNodeId, itemMediaId, viewerItem.title ?? title) } }
+              : viewerItem
+          }),
+        } : request)
       } else actions.openMedia?.({ source: 'canvas', items: [{ mediaId, title, kind,
-        ...(kind === 'video' && { posterSrc: urlFor(mediaId, 'poster') }) }], index: 0 })
+        ...(kind === 'video' && { posterSrc: urlFor(mediaId, 'poster') }),
+        ...(allowCrop && targetNodeId && { onCrop: () => { openCropTarget(targetNodeId, mediaId, title) } }) }], index: 0 })
     },
+    crop: (() => {
+      const cropMediaId = toolbarMedia?.kind === 'image' ? toolbarMedia.mediaId : undefined
+      if (!generation?.cropImage || !toolbarNode || !toolbarMedia || !cropMediaId) return undefined
+      const cropNodeId = toolbarNode.id
+      const cropTitle = toolbarMedia.title
+      return () => { openCropTarget(cropNodeId, cropMediaId, cropTitle) }
+    })(),
     replace: () => {
       if (toolbarNode) chooseUploadForNode(toolbarNode.id)
     },
@@ -2489,6 +2521,9 @@ export function Surface({
     </FormDialog>}
     {assetTarget && generation?.assets && <NodeAssetDialog {...assetTarget} canvasId={canvasId} actions={generation.assets}
       t={t} urlFor={urlFor} close={closeAsset} />}
+    {cropTarget && generation?.cropImage && <ImageCropDialog canvasId={canvasId} target={cropTarget}
+      nodes={mirror?.listNodes() ?? []} edges={mirror?.listEdges() ?? []} models={resolvedModels ?? []}
+      defaultVideoModelKey={videoModel?.key} urlFor={urlFor} t={t} onCrop={generation.cropImage} onClose={closeCropTarget} />}
     {contextMenu && (
       <div
         ref={menuRef}
@@ -2500,6 +2535,21 @@ export function Surface({
         style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
       >
         <div className={css.contextMenuHeader}>{contextMenu.node.data.title}</div>
+        {contextNode && media?.kind === 'image' && media.mediaId && generation?.cropImage && (
+          <button
+            type="button"
+            role="menuitem"
+            className={css.contextMenuItem}
+            data-action="crop-image"
+            disabled={disabled}
+            onClick={() => {
+              if (media.mediaId) openCropTarget(contextNode.id, media.mediaId, media.title)
+              setContextMenu(null)
+            }}
+          >
+            <span>{t('cropImage')}</span>
+          </button>
+        )}
         {media && generation?.assets && <>
           <button type="button" role="menuitem" className={css.contextMenuItem} data-action="save-asset"
             disabled={disabled || !media.mediaId || saved}

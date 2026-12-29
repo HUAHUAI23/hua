@@ -1,3 +1,10 @@
+import type {
+  CanvasCropAspect,
+  CanvasCropImageInput,
+  CanvasCropImageResult,
+  CanvasCropPosition,
+  CanvasCropRect,
+} from '@hua/canvas/types'
 import type { EdgeInit, GenTaskStatus, LocalUploadMedia, ModelKey, NodeMediaSlots, SelectedOutput } from '@hua/contracts'
 import type { CanvasId, EdgeId, GenTaskId, MediaObjectId, NodeId } from '@hua/ids'
 import type { VideoInputChange } from './video-input.ts'
@@ -76,6 +83,8 @@ export interface ModelMediaCapabilities {
   readonly maxReferenceImages?: number
   readonly maxReferenceVideos?: number
   readonly maxReferenceAudio?: number
+  readonly minInputImageWidth?: number
+  readonly minInputImageHeight?: number
   readonly supportsFirstFrame?: boolean
   readonly supportsLastFrame?: boolean
   readonly supportsReferenceImages?: boolean
@@ -328,4 +337,12 @@ export interface NodeHistoryItem {
 export interface GroupModeResult {
   readonly nodeId: NodeId
   readonly seq: number
+}
+
+export type {
+  CanvasCropAspect,
+  CanvasCropImageInput,
+  CanvasCropImageResult,
+  CanvasCropPosition,
+  CanvasCropRect,
 }

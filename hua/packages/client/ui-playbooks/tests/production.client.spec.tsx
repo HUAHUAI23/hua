@@ -18,7 +18,7 @@ function setup() {
       yield []
       await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
     },
-    onReset: vi.fn(), cancel: vi.fn(), save: vi.fn(),
+    onReset: vi.fn(), cancel: vi.fn(), save: vi.fn(), exportMaterials: vi.fn(),
     audio: async () => ({ items: [], x: 0 }), insertAudio: vi.fn(),
     plan: vi.fn().mockResolvedValue({ kind: 'planned', draft: {
       version: 1, tracks: [], captions: [], output: { size: '1920x1080', format: 'mp4', fps: 30 },

@@ -17,6 +17,8 @@ export interface ImageViewerProps {
   readonly item: MediaViewerItem
   /** Localized string lookup bound to `huaMedia`. */
   readonly t: PropsLocale<'huaMedia'>['t']
+  /** Optional viewer close callback invoked before launching an external editor dialog. */
+  readonly onClose?: (() => void) | undefined
 }
 
 interface PanOffset {
@@ -37,7 +39,7 @@ interface DragOrigin {
  * @param props - Image item and locale helper.
  * @returns Rendered image stage and footer controls.
  */
-export function ImageViewer({ item, t }: ImageViewerProps) {
+export function ImageViewer({ item, t, onClose }: ImageViewerProps) {
   const url = resolveOriginalUrl(item)
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(url ? 'loading' : 'error')
   const [attempt, setAttempt] = useState(0)
@@ -196,6 +198,20 @@ export function ImageViewer({ item, t }: ImageViewerProps) {
         >
           {t('zoomReset')}
         </button>
+        {item.onCrop && (
+          <button
+            type="button"
+            className={css.button}
+            data-testid="hua-media-crop"
+            disabled={status !== 'ready'}
+            onClick={() => {
+              onClose?.()
+              item.onCrop?.()
+            }}
+          >
+            {t('crop')}
+          </button>
+        )}
       </div>
     </footer>
   </>

@@ -3,12 +3,29 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { CanvasIdSchema, ProjectIdSchema } from '@hua/contracts'
 import { localTaskOwner, type LocalTaskScope } from '@hua/gen-tasks'
-import type { CanvasId } from '@hua/ids'
+import type { CanvasId, MediaObjectId } from '@hua/ids'
 import { z } from 'zod'
-import { exportMovie } from './export.ts'
+import {
+  composeTaskCanvas,
+  exportComposeMaterialsWithDialog,
+  exportMovie,
+  hasJianyingExtension,
+  type ComposeMaterialLabel,
+} from './export.ts'
 import { ComposeError, ComposeTaskIdSchema } from './contract.ts'
 import { EditListSchema, type EditList } from './edl.ts'
-import type { ComposeTarget, ComposeProject, ComposeSaveResult, ComposeProgress, ComposeScope, ComposeInput, ComposeIssue, ComposeReply } from './types.ts'
+import type {
+  ComposeTarget,
+  ComposeProject,
+  ComposeSaveResult,
+  ComposeProgress,
+  ComposeScope,
+  ComposeInput,
+  ComposeIssue,
+  ComposeMaterialsRequest,
+  ComposeMaterialsResult,
+  ComposeReply,
+} from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -17,6 +34,12 @@ declare module '@deepseek-ai/cordis' {
 }
 
 type Plan = (input: { scope: ReturnType<typeof localTaskOwner>; canvasId: CanvasId; fromCanvas?: boolean }) => { edl: EditList; shots?: readonly { title?: string }[] }
+
+/** 解析画布媒体的可读标题与来源节点，供手动导出剪辑素材包附加清单元数据。 */
+export type ResolveComposeCanvasLabels = (canvasId: CanvasId) => {
+  readonly canvasTitle: string
+  readonly labels: ReadonlyMap<MediaObjectId, readonly ComposeMaterialLabel[]>
+}
 
 const diagnostics = z.object({
   code: z.string().startsWith('HUA_COMPOSE_PLANNER_'),
@@ -29,7 +52,12 @@ function invalid(code: string): ComposeReply {
 
 /** 仅向桌面 owner 开放。规划器校验画布归属，预检逐项校验所在项目或独立画布的媒体。 */
 export class ComposeController extends TypertRemoteService {
-  constructor(ctx: Context, private readonly resolvePlan: Plan) {
+  constructor(
+    ctx: Context,
+    private readonly resolvePlan: Plan,
+    private readonly resolveLabels?: ResolveComposeCanvasLabels,
+    private readonly chooseMaterialsDir?: (signal: AbortSignal) => Promise<string>,
+  ) {
     super(ctx, 'composeRemote', { namespace: 'compose' })
   }
 
@@ -53,7 +81,12 @@ export class ComposeController extends TypertRemoteService {
         scope: localTaskOwner(id), canvasId: CanvasIdSchema.parse(scope.canvasId),
         ...(scope.fromCanvas && { fromCanvas: true }),
       })
-      return { kind: 'planned', draft: edl, ...(shots && { titles: shots.map(item => item.title ?? '') }) }
+      return {
+        kind: 'planned',
+        draft: edl,
+        ...(shots && { titles: shots.map(item => item.title ?? '') }),
+        jianyingConnected: hasJianyingExtension(this.ctx),
+      }
     } catch (error) {
       const result = diagnostics.safeParse(error)
       if (!result.success) throw error
@@ -82,7 +115,9 @@ export class ComposeController extends TypertRemoteService {
   @Remote
   async create(input: ComposeInput, key: string): Promise<ComposeReply> {
     return this.check(input, async (id, edl) => {
-      const task = await this.ctx.compose.create(id, edl, { author: 'person' }, z.uuid().parse(key))
+      const canvasId = this.draftCanvas(input)
+      const { canvasId: _untrusted, ...cut } = edl
+      const task = await this.ctx.compose.create(id, { ...cut, ...(canvasId && { canvasId }) }, { author: 'person' }, z.uuid().parse(key))
       return { kind: 'submitted', taskId: task.taskId }
     })
   }
@@ -153,6 +188,78 @@ export class ComposeController extends TypertRemoteService {
     const object = store.get(task.outputMediaId)
     if (!object) throw new ComposeError('HUA_COMPOSE_MEDIA_UNAVAILABLE')
     return exportMovie(store.pathFor(task.outputMediaId), object.bytes, signal, undefined, this.ctx)
+  }
+
+  /**
+   * 导出已完成任务或当前已校验草稿的剪辑素材包（按顺序编号的视频、配乐、字幕与清单）。
+   * @param request - 指定任务 ID 或草稿清单的导出请求。
+   * @param signal - 断开时取消未完成的复制。
+   * @returns 用户取消、预检问题或落盘摘要。
+   */
+  @Remote
+  async exportMaterials(request: ComposeMaterialsRequest, signal: AbortSignal): Promise<ComposeMaterialsResult> {
+    const id = this.owner(request)
+    let canvasId: CanvasId | undefined
+    let edl: EditList
+    let taskId = undefined
+    if ('taskId' in request) {
+      taskId = ComposeTaskIdSchema.parse(request.taskId)
+      edl = this.ctx.compose.edl(id, taskId)
+      canvasId = composeTaskCanvas(id, edl)
+    } else {
+      canvasId = this.draftCanvas(request)
+      const parsed = EditListSchema.safeParse(request.draft)
+      if (!parsed.success) {
+        const issues = parsed.error.issues.map(({ path: [section, index, field] }): ComposeIssue => ({
+          section: section === 'clips' || section === 'tracks' || section === 'captions' ? section : 'general',
+          ...(typeof index === 'number' ? { index } : {}),
+          code: typeof field === 'string' ? field : 'HUA_COMPOSE_INVALID_EDL',
+        }))
+        return { kind: 'invalid', issues }
+      }
+      edl = parsed.data
+    }
+    let resolved
+    try {
+      resolved = canvasId && this.resolveLabels ? this.resolveLabels(canvasId) : undefined
+    } catch (error) {
+      // 来源画布已删除时，任务仍可按已固定的清单导出。
+      if (!(error instanceof Error && 'code' in error && error.code === 'HUA_CANVAS_NOT_FOUND')) throw error
+    }
+    try {
+      const outcome = await exportComposeMaterialsWithDialog(
+        this.ctx,
+        {
+          projectId: id,
+          edl,
+          signal,
+          ...(taskId !== undefined && { taskId }),
+          ...(canvasId !== undefined && { canvasId }),
+          ...(resolved !== undefined && { canvasTitle: resolved.canvasTitle, labels: resolved.labels }),
+        },
+        this.chooseMaterialsDir,
+      )
+      if (outcome.kind === 'cancelled') return { kind: 'cancelled' }
+      return {
+        kind: 'saved',
+        totalItems: outcome.result.totalItems,
+        hasSubtitles: outcome.result.subtitleFile !== undefined,
+        jianyingConnected: outcome.result.jianyingExtensionConnected,
+      }
+    } catch (error) {
+      if (error instanceof ComposeError && error.code !== 'HUA_COMPOSE_EXPORT_FAILED' && error.code !== 'HUA_COMPOSE_NOT_FOUND') {
+        if (error.itemIndex === undefined) return { kind: 'invalid', issues: [{ section: 'general', code: error.code }] }
+        return { kind: 'invalid', issues: [{ section: error.section ?? 'clips', index: error.itemIndex, code: error.code }] }
+      }
+      throw error
+    }
+  }
+
+  private draftCanvas(input: ComposeInput): CanvasId | undefined {
+    if (input.canvasId === undefined) return undefined
+    const canvasId = CanvasIdSchema.parse(input.canvasId)
+    if (this.ctx.canvas.get(canvasId).projectId !== input.projectId) throw new ComposeError('HUA_COMPOSE_NOT_FOUND')
+    return canvasId
   }
 
   private async check(target: ComposeInput,

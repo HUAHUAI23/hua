@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import type { PromptFocus, PromptModulesSettingsActions } from '@hua/ui-settings-models/client'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { ComponentProps } from 'react'
-import { newCanvasId, newNodeId } from '@hua/ids'
+import { newCanvasId, newMediaObjectId, newNodeId } from '@hua/ids'
 import { ChainCard } from '../src/client/chain-card.tsx'
 import { apply, Card } from '../src/client/index.tsx'
 import { en, zh } from '../src/client/locales.ts'
@@ -70,6 +70,27 @@ it.each([
   const input = { ...props, toolName: 'canvas_update_node', block: { meta } }
   const view = render(<Card {...input as ComponentProps<typeof Card>} />)
   expect(await view.findByText(expected)).toBeTruthy()
+})
+
+it.each(['en', 'zh'] as const)('opens a cropped image from its %s update card without repeating the edit', async language => {
+  const { actions, props, canvasId, id } = fixture(language)
+  const mediaId = newMediaObjectId()
+  const openMedia = vi.fn(() => true)
+  const meta = {
+    schema: 'hua.canvas.node-updated.v1', version: 1, canvasId, seq: 1, nodeId: id,
+    fields: ['crop'], mediaId, width: 960, height: 720, versionNumber: 2,
+  }
+  const input = { ...props, actions: { ...actions, openMedia }, toolName: 'canvas_update_node', block: { meta } }
+  const view = render(<Card {...input as ComponentProps<typeof Card>} />)
+  const copy = language === 'en' ? en : zh
+  expect(await view.findByText(copy.crop)).toBeTruthy()
+  const preview = view.getByRole('button', { name: copy.openViewer })
+  expect(preview.querySelector('img')?.getAttribute('src')).toBe(`/hua/media/${mediaId}?v=thumb&rev=1`)
+  fireEvent.click(preview)
+  expect(openMedia).toHaveBeenCalledWith({ source: 'card', index: 0, items: [expect.objectContaining({ kind: 'image', mediaId })] })
+  expect(actions.undo).not.toHaveBeenCalled()
+  fireEvent.click(await view.findByRole('button', { name: copy.undo }))
+  expect(actions.undo).toHaveBeenCalledExactlyOnceWith(canvasId, 'call', 1)
 })
 
 it('falls back to the generic row when a read includes an unknown node type', () => {

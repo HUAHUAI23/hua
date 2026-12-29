@@ -11,6 +11,7 @@ import { ToolArgsError, type GenericCallView, type ToolExecution } from '@deepse
 import { defineHuaTool, huaToolText, type HuaToolDefinition } from '@hua/agent-kit'
 import { CanvasError, type CanvasMeta, type CanvasService, type CanvasSnapshot } from '@hua/canvas'
 import { parseStoryboardDocument } from '@hua/chains'
+import { hasJianyingExtension, JIANYING_EXTENSION_GUIDE_PATH } from '@hua/compose'
 import { readCanvasPlanShotBindings } from '@hua/compose-planner'
 import {
   NodeIdSchema, ShotIdSchema,
@@ -58,7 +59,9 @@ export interface CanvasMediaExportManifest {
   readonly version: 1
   readonly canvasId: CanvasId
   readonly canvasTitle: string
+  readonly manualGuide: string
   readonly subtitleFile?: 'subtitles.srt'
+  readonly jianyingExtensionConnected: boolean
   readonly order: 'storyboard' | 'canvas'
   readonly exportedAt: string
   readonly totalItems: number
@@ -71,6 +74,7 @@ export interface CanvasExportMediaResult {
   readonly directory: string
   readonly manifestFile: 'manifest.json'
   readonly subtitleFile?: 'subtitles.srt'
+  readonly jianyingExtensionConnected: boolean
   readonly order: 'storyboard' | 'canvas'
   readonly totalItems: number
   readonly totalBytes: number
@@ -134,6 +138,7 @@ const outputSchema = {
     canvasId: { type: 'string', required: true },
     directory: { type: 'string', required: true },
     manifestFile: { type: 'string', required: true, const: MANIFEST_FILE_NAME },
+    jianyingExtensionConnected: { type: 'boolean', required: true },
     subtitleFile: { type: 'string', const: SUBTITLE_FILE_NAME },
     order: { type: 'string', required: true, enum: ['storyboard', 'canvas'] },
     totalItems: { type: 'integer', required: true },
@@ -141,6 +146,7 @@ const outputSchema = {
     items: { type: 'array', required: true, items: itemSchema },
   },
 } as const
+
 
 function isMediaBearingNode(node: CanvasNode): node is MediaBearingNode {
   return node.data.nodeType === 'video_generation'
@@ -521,8 +527,11 @@ export function createCanvasExportMediaTool(
           if (item.durationMs !== null) specs.push(`${item.durationMs} ms`)
           return `${item.fileName} <- ${item.nodeId} (${item.title}, ${specs.join(', ')})`
         })
+        const notice = result.jianyingExtensionConnected
+          ? ''
+          : '\n未接入剪映扩展，当前交付的是素材包（不含剪映草稿）。如需接入剪映 MCP 生成新草稿，请按使用手册「插件与技能 → 技能与 MCP」（设置 → 技能与 MCP）配置。'
         return huaToolText(
-          `已按${result.order === 'storyboard' ? '分镜' : '画布'}顺序导出 ${result.totalItems} 个媒体副本及 ${result.manifestFile}${result.subtitleFile ? '、' + result.subtitleFile : ''} 到 ${result.directory}：\n${lines.join('\n')}`,
+          `已按${result.order === 'storyboard' ? '分镜' : '画布'}顺序导出 ${result.totalItems} 个媒体副本及 ${result.manifestFile}${result.subtitleFile ? '、' + result.subtitleFile : ''} 到 ${result.directory}：\n${lines.join('\n')}${notice}`,
         )
       },
       presentationMeta(_args, result) {
@@ -846,12 +855,15 @@ export function createCanvasExportMediaTool(
               }
 
               signal.throwIfAborted()
+              const jianyingExtensionConnected = hasJianyingExtension(ctx)
               const manifest: CanvasMediaExportManifest = {
                 schema: 'hua.canvas-media-export.v1',
                 version: 1,
                 canvasId,
                 canvasTitle: canvasMeta.title,
+                manualGuide: JIANYING_EXTENSION_GUIDE_PATH,
                 ...(srt !== undefined ? { subtitleFile: SUBTITLE_FILE_NAME } : {}),
+                jianyingExtensionConnected,
                 order: orderMode,
                 exportedAt: new Date().toISOString(),
                 totalItems: exportPlans.length,
@@ -900,6 +912,7 @@ export function createCanvasExportMediaTool(
                 directory: exportDir.displayDir,
                 manifestFile: MANIFEST_FILE_NAME,
                 ...(srt !== undefined ? { subtitleFile: SUBTITLE_FILE_NAME } : {}),
+                jianyingExtensionConnected,
                 order: orderMode,
                 totalItems: exportPlans.length,
                 totalBytes,

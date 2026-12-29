@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { newCanvasId, newMediaObjectId, newProjectId } from '@hua/ids'
+import { newCanvasId, newMediaObjectId, newNodeId, newProjectId } from '@hua/ids'
 import type { ComposeProgress, ComposeDraft, ComposeReply } from '@hua/compose/types'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -19,7 +19,7 @@ const idleTasks = {
     yield []
     await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
   },
-  onReset: vi.fn(), cancel: vi.fn(), save: vi.fn(),
+  onReset: vi.fn(), cancel: vi.fn(), save: vi.fn(), exportMaterials: vi.fn(),
 }
 const scope = { projectId: newProjectId(), canvasId: newCanvasId() }
 const draft: ComposeDraft = {
@@ -97,7 +97,7 @@ it('编辑使估算失效，校验中禁止提交，已提交快照只能复制�
   change(zh.composeText, '副本')
   expect(button(zh.composeCreate).disabled).toBe(true)
   expect(create).toHaveBeenCalledWith({
-    projectId: scope.projectId,
+    projectId: scope.projectId, canvasId: scope.canvasId,
     draft: {
       ...draft, clips: [{ ...draft.clips[1], inMs: 200, dissolveMs: 800, audio: 'mute' }, draft.clips[0]],
       tracks: [{ mediaId: audio, inMs: 0, outMs: 7000, atMs: 0, gain: 0.5 }],
@@ -330,4 +330,167 @@ it('拒绝不支持的格式、超大文件和伪装音频，取消不插入空�
   } finally {
     vi.unstubAllGlobals()
   }
+})
+
+it('选片器与时间线对同名镜头显示一致序号，重启后不改动用户已排好的时间线', async ({ onTestFinished }) => {
+  const canvas = { canvasId: newCanvasId() }
+  const sources: Extract<ComposeReply, { kind: 'planned' }> = {
+    kind: 'planned',
+    draft,
+    titles: ['生成视频', '生成视频'],
+  }
+  const validate = vi.fn<ComposeActions['validate']>().mockResolvedValue({
+    kind: 'validated', durationMs: 8000, requiredBytes: 1024,
+  })
+  const actions: ComposeActions = { ...idleTasks, plan: vi.fn(), create: vi.fn(), validate }
+  const sessions = createComposeSessions(localStorage)
+  const session = sessions(canvas)
+  onTestFinished(() => { session.update({ draft: undefined }) })
+
+  const view = render(<ComposeEditor actions={actions} session={session} scope={canvas} sources={sources} t={key => zh[key]} />)
+  expect(screen.getAllByRole('checkbox').map(box => box.closest('label')?.querySelector('strong')?.textContent)).toEqual([
+    '生成视频 1',
+    '生成视频 2',
+  ])
+  click(zh.composeAll)
+  const timelineTitles = () =>
+    screen.getAllByRole('group', { name: /^片段/ }).map(row => row.querySelector('strong')?.textContent)
+  expect(timelineTitles()).toEqual(['生成视频 1', '生成视频 2'])
+
+  // 用户手动把「生成视频 2」调到第一段，关闭重启并更新画布来源后，时间线顺序与序号映射保持不变。
+  const firstClip = within(screen.getByRole('group', { name: '片段 1' })).getByRole('button', { pressed: true })
+  fireEvent.keyDown(firstClip, { key: 'ArrowRight' })
+  expect(timelineTitles()).toEqual(['生成视频 2', '生成视频 1'])
+  view.unmount()
+
+  const restored = createComposeSessions(localStorage)(canvas)
+  render(<ComposeEditor actions={actions} session={restored} scope={canvas} sources={sources} t={key => zh[key]} />)
+  expect(timelineTitles()).toEqual(['生成视频 2', '生成视频 1'])
+})
+
+it('桌面成片页可从草稿与已完成任务导出剪辑素材，并在未接入剪映扩展时提示素材包与手册步骤', async () => {
+  vi.stubGlobal('dshDesktop', {})
+  const exportMaterials = vi.fn<ComposeActions['exportMaterials']>()
+    .mockRejectedValueOnce(new Error('disk error'))
+    .mockResolvedValue({ kind: 'saved', totalItems: 3, hasSubtitles: true, jianyingConnected: false })
+  const validate = vi.fn<ComposeActions['validate']>().mockResolvedValue({
+    kind: 'validated', durationMs: 8000, requiredBytes: 1024,
+  })
+  const session = createComposeSession()
+  session.update({ draft })
+  const actions: ComposeActions = {
+    ...idleTasks,
+    exportMaterials,
+    plan: vi.fn(),
+    create: vi.fn(),
+    validate,
+    async *watch(_id, signal) {
+      yield [{ taskId: 'done-1', statusVersion: 2, status: 'succeeded', stage: 'import', completed: 1, total: 1, previewUrl: '/hua/media/final' }]
+      await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+    },
+  }
+  const view = render(<ComposeEditor actions={actions} session={session} scope={scope}
+    sources={{ kind: 'planned', draft, jianyingConnected: false }} t={key => zh[key]} />)
+  await screen.findByText(/成片时长 8\.0 秒/)
+  click(zh.composeExportMaterials)
+  await screen.findByText(zh.composeMaterialsFailed)
+  click(zh.composeExportMaterials)
+  await screen.findByText(zh.composeMaterialsSaved)
+  expect(screen.getByText(zh.composeMaterialsHint)).toBeTruthy()
+  expect(exportMaterials).toHaveBeenLastCalledWith({ projectId: scope.projectId, canvasId: scope.canvasId, draft })
+
+  view.unmount()
+  const emptySession = createComposeSession()
+  render(<ComposeEditor actions={actions} session={emptySession} scope={scope}
+    sources={{ kind: 'planned', draft, jianyingConnected: false }} t={key => zh[key]} />)
+  await screen.findByLabelText(zh.composePreview, { selector: 'video' })
+  expect(screen.getByText(zh.composeMaterialsHint)).toBeTruthy()
+  click(zh.composeExportMaterials)
+  await screen.findByText(zh.composeMaterialsSaved)
+  expect(exportMaterials).toHaveBeenLastCalledWith({ projectId: scope.projectId, taskId: 'done-1' })
+})
+
+it('单选共享媒体的副本、倒序添加及删除后，重开保留原节点和选片序号', async ({ onTestFinished }) => {
+  const canvas = { canvasId: newCanvasId() }
+  const nodes = [newNodeId(), newNodeId()]
+  const sources = {
+    kind: 'planned' as const, titles: ['镜头', '镜头'],
+    draft: { ...draft, clips: nodes.map(nodeId => ({ ...draft.clips[0]!, nodeId })) },
+  }
+  const actions: ComposeActions = { ...idleTasks, plan: vi.fn(), create: vi.fn(), validate: vi.fn() }
+  const session = createComposeSessions(localStorage)(canvas)
+  onTestFinished(() => { session.update({ draft: undefined }) })
+  const view = render(<ComposeEditor actions={actions} session={session} scope={canvas} sources={sources} t={key => zh[key]} />)
+  const titles = () => screen.getAllByRole('group', { name: /^片段/ }).map(row => row.querySelector('strong')?.textContent)
+  fireEvent.click(screen.getAllByRole('checkbox')[1]!)
+  click(zh.composeAdd + ' (1)')
+  expect(titles()).toEqual(['镜头 2'])
+  click(zh.composeAdd)
+  fireEvent.click(screen.getAllByRole('checkbox')[0]!)
+  click(zh.composeAdd + ' (1)')
+  expect(titles()).toEqual(['镜头 2', '镜头 1'])
+  fireEvent.keyDown(within(screen.getByRole('group', { name: '片段 2' })).getByRole('button', { pressed: true }), { key: 'ArrowLeft' })
+  expect(titles()).toEqual(['镜头 1', '镜头 2'])
+  click(zh.composeRemove)
+  expect(titles()).toEqual(['镜头 2'])
+  view.unmount()
+  const restored = createComposeSessions(localStorage)(canvas)
+  render(<ComposeEditor actions={actions} session={restored} scope={canvas} t={key => zh[key]} />)
+  expect(titles()).toEqual(['镜头 2'])
+  expect(restored.read().draft?.clips).toMatchObject([{ nodeId: nodes[1], title: '镜头 2' }])
+})
+
+it('换序、再次导出和提交后忽略旧导出的成功、异常、取消及预检错误', async () => {
+  vi.stubGlobal('dshDesktop', {})
+  type Outcome = Awaited<ReturnType<ComposeActions['exportMaterials']>>
+  const first = Promise.withResolvers<Outcome>()
+  const second = Promise.withResolvers<Outcome>()
+  const third = Promise.withResolvers<Outcome>()
+  const fourth = Promise.withResolvers<Outcome>()
+  const exportMaterials = vi.fn<ComposeActions['exportMaterials']>()
+    .mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    .mockReturnValueOnce(third.promise).mockReturnValueOnce(fourth.promise)
+    .mockResolvedValueOnce({ kind: 'cancelled' })
+    .mockResolvedValueOnce({ kind: 'saved', totalItems: 2, hasSubtitles: false, jianyingConnected: false })
+  const session = createComposeSession()
+  session.update({ draft })
+  const actions: ComposeActions = {
+    ...idleTasks, exportMaterials, plan: vi.fn(),
+    validate: async () => ({ kind: 'validated', durationMs: 8000, requiredBytes: 1024 }),
+    create: async () => ({ kind: 'submitted', taskId: 'new-task' }),
+  }
+  render(<ComposeEditor actions={actions} session={session} scope={scope} t={key => zh[key]} />)
+  const start = async () => {
+    await waitFor(() => { expect(button(zh.composeExportMaterials).disabled).toBe(false) })
+    click(zh.composeExportMaterials)
+  }
+  const reorder = () => {
+    const row = screen.getByRole('group', { name: '片段 1' })
+    fireEvent.keyDown(within(row).getByRole('button', { pressed: true }), { key: 'ArrowRight' })
+    fireEvent.click(within(row).getByRole('button', { pressed: false }))
+  }
+  await start()
+  reorder()
+  await start()
+  await act(async () => { first.resolve({ kind: 'saved', totalItems: 2, hasSubtitles: false, jianyingConnected: true }) })
+  expect(screen.queryByText(zh.composeMaterialsSaved)).toBeNull()
+  expect(button(zh.composeExportingMaterials).disabled).toBe(true)
+  reorder()
+  await start()
+  reorder()
+  await start()
+  click(zh.composeCreate)
+  await screen.findByText(zh.composeCopy)
+  await act(async () => {
+    second.reject(new Error('offline'))
+    third.resolve({ kind: 'cancelled' })
+    fourth.resolve({ kind: 'invalid', issues: [] })
+  })
+  expect(session.read().result).toEqual({ kind: 'submitted', taskId: 'new-task' })
+  click(zh.composeCopy)
+  await start()
+  await start()
+  await screen.findByText(zh.composeMaterialsSaved)
+  expect(screen.getByText(zh.composeMaterialsHint)).toBeTruthy()
+  expect(exportMaterials).toHaveBeenCalledTimes(6)
 })

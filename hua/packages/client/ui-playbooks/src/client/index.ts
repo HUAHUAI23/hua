@@ -262,6 +262,7 @@ function registerPlaybooks(ctx: Context): void {
       },
       cancel: target => ctx.remote.compose.cancel(target).then(unwrap),
       save: target => ctx.remote.compose.save(target).then(unwrap),
+      exportMaterials: request => ctx.remote.compose.exportMaterials(request).then(unwrap),
       plan: scope => ctx.remote.compose.plan(scope).then(unwrap),
       validate: input => ctx.remote.compose.validate(input).then(unwrap),
       create: (input, key) => ctx.remote.compose.create(input, key).then(unwrap),

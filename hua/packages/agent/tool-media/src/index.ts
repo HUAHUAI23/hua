@@ -18,10 +18,22 @@ import {
 } from './export.ts'
 import { createCanvasImportMediaTool, type CanvasImportMediaResult, type ImportedCanvasMediaNode } from './import.ts'
 import type { MediaTransferProgress } from './job.ts'
-import { CanvasMediaToolError } from './sandbox.ts'
+import {
+  CanvasMediaToolError,
+  ensureExportDirectory,
+  resolveSessionSandbox,
+  type SessionAllowedSandbox,
+  type VerifiedExportDirectory,
+} from './sandbox.ts'
 
 export { exportMovieFile } from './export.ts'
-export { createCanvasExportMediaTool, createCanvasImportMediaTool, CanvasMediaToolError }
+export {
+  createCanvasExportMediaTool,
+  createCanvasImportMediaTool,
+  CanvasMediaToolError,
+  ensureExportDirectory,
+  resolveSessionSandbox,
+}
 export type {
   CanvasExportMediaResult,
   CanvasImportMediaResult,
@@ -29,6 +41,8 @@ export type {
   ExportedCanvasMediaItem,
   ImportedCanvasMediaNode,
   MediaTransferProgress,
+  SessionAllowedSandbox,
+  VerifiedExportDirectory,
 }
 
 export const name = 'hua-tool-media'

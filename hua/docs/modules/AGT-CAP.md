@@ -47,6 +47,7 @@
 | `canvasImages.updateNode` | 已有工具 | `canvas_update_node` | 返回变更字段 |
 | `canvasImages.selectOutput` | 已有工具 | `canvas_select_output` | taskId 和 index 选版，null 跟随最新 |
 | `canvasImages.replaceUpload` | 已有工具 | `canvas_update_node` | 修改已入库媒体引用 |
+| `canvasImages.cropImage` | 已有工具 | `canvas_update_node` | 按比例或选框与主体位置裁切节点图片，追加派生新版本或旁置新节点，支持单步撤销 |
 | `canvasImages.groupNodes` | 已有工具 | `canvas_group` | 返回组 ID |
 | `canvasImages.ungroupNode` | 已有工具 | `canvas_ungroup` | 保留成员 |
 | `canvasImages.changeGroupMode` | 已有工具 | `canvas_ungroup`、`canvas_group` | 拆旧组再按目标类型编组，组 ID 会变 |
@@ -182,6 +183,7 @@
 | `compose.cancel` | 已有工具 | `cancel_task` | 取消当前项目内手动或本会话发起的合成 |
 | `compose.watch` | 纯显示状态 | — | 项目合成状态推送，项目任务发现见 T1 |
 | `compose.save` | 已有工具 | `export_movie` | 复制合成结果到允许目录，返回相对路径，系统文件选择仍由本人完成 |
+| `compose.exportMaterials` | 已有工具 | `export_cut_materials` | 导出已提交合成任务或当前清单的编号视频、配乐、字幕与清单素材包，系统目录选择由本人完成 |
 | `generation.models` | 已有工具 | `list_models` | M1 · 生成设置中的可用模型 |
 | `huaExtensions.listSkills` | 纯显示状态 | — | #859 · 技能安装位置与启停状态，可调用技能由底座目录提供 |
 | `huaExtensions.installSkill` | 本人操作 | — | #859 · 用户授权安装本机第三方技能 |
@@ -236,7 +238,7 @@
 | `create_workspace` | 工作区 | 是 | `create_workspace` | 新工作区的目录，传入用户消息时返回其中新对话的 ID |
 | `canvas_read` | 画布 | 是 | `read_canvas` | 画布摘要或详情，深度是同一读取的投影 |
 | `canvas_add_nodes` | 画布 | 是 | `create_nodes` | 同一事务批量建节点，返回节点 ID |
-| `canvas_update_node` | 画布 | 是 | `update_node` | 内容变更字段，按节点类型校验 |
+| `canvas_update_node` | 画布 | 是 | `update_node` | 内容变更字段与图片裁切新版本，按节点类型校验 |
 | `canvas_move_nodes` | 画布 | 否 | `move_nodes`、`resize_nodes`、`detach_nodes` | 位移、改尺寸（含空组）和移出组可独立请求，移出最后一个成员保留空组 |
 | `canvas_remove_nodes` | 画布 | 是 | `delete_nodes` | 删除的节点 ID |
 | `canvas_connect` | 画布 | 是 | `connect_nodes` | 新边 ID |
@@ -314,6 +316,7 @@
 | `read_cut` | 成片 | 是 | `read_cut` | 当前镜号、选版和剪辑清单或逐镜问题 |
 | `check_cut` | 成片 | 是 | `check_cut` | 预检时长、所需字节或错误行，不创建任务 |
 | `export_movie` | 成片 | 是 | `export_movie` | 任务 ID 和允许目录下新建的 MP4 相对路径 |
+| `export_cut_materials` | 成片 | 是 | `export_cut_materials` | 允许目录下按顺序编号的视频、配乐、字幕、清单与剪映扩展接入提示 |
 | `compose_final_cut` | 成片 | 是 | `compose_movie` | 成片任务 ID，选版检查内置 |
 | `write_script` | 剧本 | 是 | `write_script` | 新剧本文档、正文与版本 |
 | `revise_script` | 剧本 | 是 | `revise_script` | 原剧本的新版本与正文 |

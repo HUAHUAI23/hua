@@ -202,6 +202,12 @@ function activateCompose(ctx: Context, options: ComposePreflightOptions, executo
     get(projectId, taskId) {
       try { return summary(localTasks.get(projectId, taskId)) } catch (cause) { failure(cause) }
     },
+    edl(projectId, taskId) {
+      try {
+        localTasks.get(projectId, taskId)
+        return huaDb.read(db => readEdl(db, projectId, taskId))
+      } catch (cause) { failure(cause) }
+    },
     list(projectId, limit) {
       try {
         const tasks = localTasks.list(projectId, limit)

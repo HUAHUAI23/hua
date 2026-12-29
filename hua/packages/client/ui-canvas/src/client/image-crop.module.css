@@ -1,0 +1,195 @@
+.layout {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.presetButton {
+  padding: 6px 12px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.presetButton[aria-checked='true'] {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-hover);
+  border-color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+
+@media (hover: hover) {
+  .presetButton:hover:enabled {
+    color: var(--dsw-alias-label-primary);
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.presetButton:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.readoutGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.dimensions {
+  padding: 4px 10px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.sourceDimensions {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 320px;
+  max-height: 460px;
+  padding: 16px;
+  border-radius: var(--dsw-radius-lg);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-2);
+  overflow: hidden;
+  user-select: none;
+}
+
+.statusText {
+  margin: 0;
+  font-size: 14px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.imageBox {
+  position: relative;
+  display: inline-block;
+  line-height: 0;
+  max-width: 100%;
+  max-height: 424px;
+  touch-action: none;
+}
+
+.sourceImage {
+  display: block;
+  max-width: 100%;
+  max-height: 424px;
+  width: auto;
+  height: auto;
+  pointer-events: none;
+}
+
+.scrim {
+  position: absolute;
+  background: var(--dsw-alias-bg-mask-3);
+  pointer-events: none;
+}
+
+.cropFrame {
+  --crop-ink: var(--dsw-alias-label-on-color);
+  --crop-stroke: 0 0 0 1px var(--dsw-alias-bg-presentation-stage);
+  position: absolute;
+  box-sizing: border-box;
+  border: 1.5px solid var(--crop-ink);
+  box-shadow: var(--crop-stroke);
+  cursor: move;
+  outline: none;
+}
+
+.cropFrame:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+
+.gridRow,
+.gridCol {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.gridRow::before,
+.gridRow::after,
+.gridCol::before,
+.gridCol::after {
+  content: '';
+  position: absolute;
+  background: var(--crop-ink);
+  box-shadow: var(--crop-stroke);
+}
+
+.gridRow::before,
+.gridRow::after {
+  inset-inline: 0;
+  height: 1px;
+}
+
+.gridCol::before,
+.gridCol::after {
+  inset-block: 0;
+  width: 1px;
+}
+
+.gridRow::before { top: 33.333%; }
+.gridRow::after { bottom: 33.333%; }
+.gridCol::before { left: 33.333%; }
+.gridCol::after { right: 33.333%; }
+
+.handle {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  box-shadow: var(--crop-stroke);
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--crop-ink);
+}
+
+.handleNw { top: -6px; left: -6px; cursor: nwse-resize; }
+.handleN { top: -6px; left: calc(50% - 6px); cursor: ns-resize; }
+.handleNe { top: -6px; right: -6px; cursor: nesw-resize; }
+.handleE { top: calc(50% - 6px); right: -6px; cursor: ew-resize; }
+.handleSe { bottom: -6px; right: -6px; cursor: nwse-resize; }
+.handleS { bottom: -6px; left: calc(50% - 6px); cursor: ns-resize; }
+.handleSw { bottom: -6px; left: -6px; cursor: nesw-resize; }
+.handleW { top: calc(50% - 6px); left: -6px; cursor: ew-resize; }
+
+.footerHint {
+  margin-inline-end: auto;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
