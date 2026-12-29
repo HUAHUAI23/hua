@@ -242,6 +242,20 @@ export interface PlannedCutResult {
   readonly durationMs: number
 }
 
+function labelCut(edl: EditList, rawShots: readonly PlannedCutShot[], durationMs: number): PlannedCutResult {
+  const titles = disambiguateShotTitles(rawShots.map(shot => shot.title))
+  const shots = rawShots.map(({ title: _original, ...shot }, index) => {
+    const title = titles[index]
+    return { ...shot, ...(title && { title }) }
+  })
+  const clips = edl.clips.map((clip, index) => {
+    const shot = shots[index]
+    if (shot?.mediaId !== clip.mediaId) return clip
+    return { ...clip, nodeId: shot.nodeId, ...(shot.title && { title: shot.title }) }
+  })
+  return { edl: { ...edl, clips }, shots, durationMs }
+}
+
 /**
  * @param ctx - Host 画布、媒体库和分镜规划器。
  * @param input - 目标画布与规划选项。指定镜号或接缝要求时必须使用分镜。
@@ -252,15 +266,7 @@ export function planCut(ctx: Context, input: PlanComposeInput & { canvasId: Canv
   const byShot = options.shotIds || options.requireConfirmedSeams || options.documentId
   if (byShot || (!fromCanvas && scope.kind === 'project')) {
     const planned = ctx.composePlanner.plan({ scope, canvasId, ...options })
-    const numbered = disambiguateShotTitles(planned.shots.map(shot => shot.title))
-    return {
-      ...planned,
-      shots: planned.shots.map((shot, i): PlannedCutShot => {
-        const { title: _prior, ...rest } = shot
-        const title = numbered[i]
-        return title === undefined ? rest : { ...rest, title }
-      }),
-    }
+    return labelCut(planned.edl, planned.shots, planned.durationMs)
   }
   const meta = ctx.canvas.get(canvasId)
   if (scope.kind === 'project' ? meta.projectId !== scope.id : meta.projectId || canvasId !== scope.id) {
@@ -289,14 +295,8 @@ export function planCut(ctx: Context, input: PlanComposeInput & { canvasId: Canv
     }
   }
   if (!clips.length) throw new ComposePlannerError('HUA_COMPOSE_PLANNER_MEDIA_UNAVAILABLE')
-  const numberedTitles = disambiguateShotTitles(rawShots.map(shot => shot.title))
-  const shots = rawShots.map((shot, i): PlannedCutShot => {
-    const { title: _prior, ...rest } = shot
-    const title = numberedTitles[i]
-    return title === undefined ? rest : { ...rest, title }
-  })
   const edl: EditList = { version: 1, clips, tracks: [], captions: [], output: { size, fps: 30, format: 'mp4' } }
-  return { edl, shots, durationMs: timelineDurationMs(clips) }
+  return labelCut(edl, rawShots, timelineDurationMs(clips))
 }
 
 function resolveOutputSource(

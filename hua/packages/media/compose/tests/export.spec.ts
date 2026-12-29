@@ -114,6 +114,25 @@ it('导出剪辑素材包写出编号视频、配乐、SRT 与清单，非空目
   expect(manifest.subtitleFile).toBe('subtitles.srt')
   expect(manifest.items.map(item => item.nodeId)).toEqual([node1, node2, undefined])
 
+  const copies = [node1, node2].map((nodeId, index) => ({
+    ...edl.clips[0]!, nodeId, title: '生成视频 ' + String(index + 1),
+  }))
+  const duplicateLabels = new Map([[clip1Id, [{ nodeId: node1, title: '生成视频' }, { nodeId: node2, title: '生成视频' }]]])
+  for (const clips of [[copies[1]!], [copies[1]!, copies[0]!], [copies[1]!, copies[1]!]]) {
+    const targetDir = join(dir, clips.map(clip => clip.nodeId).join('-'))
+    await exportComposeMaterials(ctx, {
+      projectId, edl: { ...edl, clips, tracks: [], captions: [] }, labels: duplicateLabels, targetDir, signal,
+    })
+    const saved = JSON.parse(await readFile(join(targetDir, 'manifest.json'), 'utf8')) as ComposeMaterialsManifest
+    expect(saved.items).toMatchObject(clips.map(({ nodeId, title }, index) => ({
+      nodeId, title, fileName: '0' + String(index + 1) + '-' + title.replace(' ', '-') + '.mp4',
+    })))
+  }
+  const ambiguous = await exportComposeMaterials(ctx, {
+    projectId, edl, labels: duplicateLabels, targetDir: join(dir, '未指明节点'), signal,
+  })
+  expect(ambiguous.items[0]).not.toHaveProperty('nodeId')
+
   const sharedDir = join(dir, '并发导出')
   const publish = () => exportComposeMaterials(ctx, { projectId, edl, targetDir: sharedDir, labels, signal })
   const publications = await Promise.allSettled([publish(), publish()])
@@ -157,9 +176,23 @@ it('导出剪辑素材包写出编号视频、配乐、SRT 与清单，非空目
 it('扩展服务使用别名时可从已注册的剪映工具识别接入状态', async () => {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })
-  const names = ['mcp__editing__list_projects']
+  const servers = [
+    { name: 'edit', status: { state: 'connected' } },
+    { name: 'editing', status: { state: 'connected' } },
+    { name: 'jianying', status: { state: 'failed' } },
+    { name: 'edit__video', status: { state: 'reconnecting' } },
+  ]
+  ;(ctx as { provide(name: string, value: object): void }).provide('mcpManager', { list: () => servers })
+  const names = ['mcp__editing__list_projects', 'mcp__jianying__create_draft', 'mcp__edit__video__capcut_draft']
   ctx.provide('tools', { getAll: () => names.map(name => ({ name })) })
   expect(hasJianyingExtension(ctx)).toBe(false)
   names.push('mcp__editing__capcut_create_draft')
+  expect(hasJianyingExtension(ctx)).toBe(true)
+  for (const state of ['failed', 'reconnecting']) {
+    servers[1]!.status.state = state
+    servers[2]!.status.state = state
+    expect(hasJianyingExtension(ctx)).toBe(false)
+  }
+  servers[2]!.status.state = 'connected'
   expect(hasJianyingExtension(ctx)).toBe(true)
 })

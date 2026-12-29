@@ -9,6 +9,7 @@ import {
   COMPOSE_SUBTITLE_FILE_NAME,
   ComposeError,
   ComposeTaskIdSchema,
+  composeTaskCanvas,
   EditListSchema,
   exportComposeMaterials,
   JIANYING_EXTENSION_GUIDE_PATH,
@@ -38,7 +39,7 @@ const edl = {
     version: { ...integer, const: 1 },
     clips: { type: 'array', required: true, items: {
       type: 'object', additionalProperties: false,
-      properties: { ...source, audio: { ...requiredString, enum: ['keep', 'mute'] }, dissolveMs: integer },
+      properties: { ...source, nodeId: { type: 'string' }, title: { type: 'string' }, audio: { ...requiredString, enum: ['keep', 'mute'] }, dissolveMs: integer },
     } },
     tracks: { type: 'array', required: true, items: {
       type: 'object', additionalProperties: false,
@@ -145,7 +146,10 @@ function planCut(ctx: Context, target: ReturnType<typeof binding>, fromCanvas = 
     const { edl: draft, shots, durationMs } = resolveCut(ctx, { scope: localTaskOwner(projectId), canvasId, fromCanvas })
     return {
       kind: 'planned' as const, durationMs,
-      draft: { ...draft, clips: [...draft.clips], tracks: [...draft.tracks], captions: [...draft.captions] },
+      draft: {
+        version: draft.version, output: draft.output, tracks: [...draft.tracks], captions: [...draft.captions],
+        clips: draft.clips.map(({ nodeId, title, ...cut }) => ({ ...cut, ...(nodeId && { nodeId }), ...(title && { title }) })),
+      },
       shots: shots.map(({ itemIndex, shotIndex, shotId, nodeId, mediaId, selected }) =>
         ({ itemIndex, shotIndex, ...(shotId && { shotId }), nodeId, mediaId, selected })),
     }
@@ -202,7 +206,7 @@ const cutMaterialsOutputSchema = {
   type: 'object',
   additionalProperties: false,
   properties: {
-    canvasId: requiredString,
+    canvasId: { type: 'string' },
     taskId: { type: 'string' },
     directory: requiredString,
     manifestFile: { ...requiredString, const: COMPOSE_MANIFEST_FILE_NAME },
@@ -297,9 +301,9 @@ function registerComposeTools(ctx: Context): void {
       if (args.taskId !== undefined && args.edl !== undefined) {
         throw new ToolArgsError(['请只指定 taskId 或 edl 之一。'])
       }
-      const target = binding(ctx, exec)
-      let projectId: LocalTaskScope = target.projectId
-      let resolvedTaskId = undefined
+      let projectId: LocalTaskScope
+      let canvasId
+      let resolvedTaskId
       let list: EditList
       if (args.taskId !== undefined) {
         const owned = taskForSession(ctx, args.taskId, exec)
@@ -307,26 +311,32 @@ function registerComposeTools(ctx: Context): void {
         projectId = owned.projectId
         resolvedTaskId = owned.taskId
         list = ctx.compose.edl(projectId, resolvedTaskId)
-      } else if (args.edl !== undefined) {
-        const parsed = EditListSchema.safeParse(args.edl)
-        if (!parsed.success) {
-          const issue = parsed.error.issues[0]
-          throw new ToolArgsError([`请修正 EDL 的 ${issue?.path.join('.')}（索引从 0 开始）：${issue?.message}`])
-        }
-        list = parsed.data
+        canvasId = composeTaskCanvas(projectId, list)
       } else {
-        try {
-          const direct = Boolean(args.fromCanvas) || localTaskOwner(projectId).kind === 'canvas'
-          list = resolveCut(ctx, {
-            ...(direct && { fromCanvas: true }),
-            scope: localTaskOwner(projectId),
-            canvasId: target.canvasId,
-          }).edl
-        } catch (error) {
-          if (error instanceof ComposePlannerError) {
-            throw new HarnessError(failure(error.code, 'plan', error.itemIndex), error.code)
+        const target = binding(ctx, exec)
+        projectId = target.projectId
+        canvasId = target.canvasId
+        if (args.edl !== undefined) {
+          const parsed = EditListSchema.safeParse(args.edl)
+          if (!parsed.success) {
+            const issue = parsed.error.issues[0]
+            throw new ToolArgsError([`请修正 EDL 的 ${issue?.path.join('.')}（索引从 0 开始）：${issue?.message}`])
           }
-          throw error
+          list = parsed.data
+        } else {
+          try {
+            const direct = Boolean(args.fromCanvas) || localTaskOwner(projectId).kind === 'canvas'
+            list = resolveCut(ctx, {
+              ...(direct && { fromCanvas: true }),
+              scope: localTaskOwner(projectId),
+              canvasId,
+            }).edl
+          } catch (error) {
+            if (error instanceof ComposePlannerError) {
+              throw new HarnessError(failure(error.code, 'plan', error.itemIndex), error.code)
+            }
+            throw error
+          }
         }
       }
 
@@ -334,10 +344,9 @@ function registerComposeTools(ctx: Context): void {
       const exportDir = await ensureExportDirectory(args.directory, sandbox, exec.signal)
       let resolvedLabels: ReturnType<typeof resolveCanvasMediaLabels> | undefined
       try {
-        resolvedLabels = resolveCanvasMediaLabels(ctx, target.canvasId)
-      } catch {
-        // 切换画布后导出旧会话任务时，若当前画布无匹配元数据则回退到片段默认编号。
-        resolvedLabels = undefined
+        if (canvasId) resolvedLabels = resolveCanvasMediaLabels(ctx, canvasId)
+      } catch (error) {
+        if (!(error instanceof Error && 'code' in error && error.code === 'HUA_CANVAS_NOT_FOUND')) throw error
       }
 
       try {
@@ -347,7 +356,7 @@ function registerComposeTools(ctx: Context): void {
           targetDir: exportDir.canonicalDir,
           signal: exec.signal,
           ...(resolvedTaskId !== undefined && { taskId: resolvedTaskId }),
-          canvasId: target.canvasId,
+          ...(canvasId && { canvasId }),
           ...(resolvedLabels !== undefined && {
             canvasTitle: resolvedLabels.canvasTitle,
             labels: resolvedLabels.labels,
@@ -355,7 +364,7 @@ function registerComposeTools(ctx: Context): void {
         })
         const { targetDir: _internalDir, ...summaryFields } = exported
         return {
-          canvasId: target.canvasId,
+          ...(canvasId && { canvasId }),
           ...(resolvedTaskId !== undefined && { taskId: resolvedTaskId }),
           directory: exportDir.displayDir,
           ...summaryFields,
@@ -419,13 +428,15 @@ function registerComposeTools(ctx: Context): void {
           ...(shotIds && { shotIds }),
           ...(args.requireConfirmedSeams === undefined ? {} : { requireConfirmedSeams: args.requireConfirmedSeams }),
         })
-        list = submitted ?? plan.edl
-        const mismatch = direct
-          ? list.clips.findIndex(clip => !plan.edl.clips.some(current => current.mediaId === clip.mediaId))
-          : list.clips.findIndex((clip, i) => clip.mediaId !== plan.edl.clips[i]?.mediaId)
-        if (mismatch >= 0 || (!direct && list.clips.length !== plan.edl.clips.length)) {
-          throw new ToolArgsError([`条目 ${mismatch >= 0 ? mismatch : list.clips.length}（从 0 开始）与当前选版不符，请重新核对镜头顺序和媒体 ID。`])
-        }
+        const clips = (submitted ?? plan.edl).clips.map((clip, index) => {
+          const matches = plan.edl.clips.filter((current, position) =>
+            (direct || position === index) && current.mediaId === clip.mediaId && (!clip.nodeId || clip.nodeId === current.nodeId))
+          if (!matches.length) throw new ToolArgsError([`条目 ${index}（从 0 开始）与当前选版不符，请重新核对镜头顺序和媒体 ID。`])
+          const { nodeId: _node, title: _title, ...cut } = clip
+          return matches.length === 1 ? { ...matches[0], ...cut } : cut
+        })
+        if (!direct && clips.length !== plan.edl.clips.length) throw new ToolArgsError(['条目数量与当前选版不符，请重新核对镜头顺序。'])
+        list = { ...(submitted ?? plan.edl), canvasId, clips }
         exec.signal.throwIfAborted()
         task = await ctx.compose.create(projectId, list, { author: 'agent', sessionId, callId: exec.callId }, `${sessionId}:${exec.callId}`)
       } catch (error) {

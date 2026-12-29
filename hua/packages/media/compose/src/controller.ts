@@ -6,6 +6,7 @@ import { localTaskOwner, type LocalTaskScope } from '@hua/gen-tasks'
 import type { CanvasId, MediaObjectId } from '@hua/ids'
 import { z } from 'zod'
 import {
+  composeTaskCanvas,
   exportComposeMaterialsWithDialog,
   exportMovie,
   hasJianyingExtension,
@@ -114,7 +115,9 @@ export class ComposeController extends TypertRemoteService {
   @Remote
   async create(input: ComposeInput, key: string): Promise<ComposeReply> {
     return this.check(input, async (id, edl) => {
-      const task = await this.ctx.compose.create(id, edl, { author: 'person' }, z.uuid().parse(key))
+      const canvasId = this.draftCanvas(input)
+      const { canvasId: _untrusted, ...cut } = edl
+      const task = await this.ctx.compose.create(id, { ...cut, ...(canvasId && { canvasId }) }, { author: 'person' }, z.uuid().parse(key))
       return { kind: 'submitted', taskId: task.taskId }
     })
   }
@@ -196,19 +199,15 @@ export class ComposeController extends TypertRemoteService {
   @Remote
   async exportMaterials(request: ComposeMaterialsRequest, signal: AbortSignal): Promise<ComposeMaterialsResult> {
     const id = this.owner(request)
-    const canvasId = request.canvasId !== undefined ? CanvasIdSchema.parse(request.canvasId) : undefined
-    if (canvasId !== undefined) {
-      const meta = this.ctx.get('canvas')?.get(canvasId)
-      if (meta && (request.projectId !== undefined ? meta.projectId !== request.projectId : Boolean(meta.projectId))) {
-        throw new ComposeError('HUA_COMPOSE_NOT_FOUND')
-      }
-    }
+    let canvasId: CanvasId | undefined
     let edl: EditList
     let taskId = undefined
     if ('taskId' in request) {
       taskId = ComposeTaskIdSchema.parse(request.taskId)
       edl = this.ctx.compose.edl(id, taskId)
+      canvasId = composeTaskCanvas(id, edl)
     } else {
+      canvasId = this.draftCanvas(request)
       const parsed = EditListSchema.safeParse(request.draft)
       if (!parsed.success) {
         const issues = parsed.error.issues.map(({ path: [section, index, field] }): ComposeIssue => ({
@@ -220,7 +219,13 @@ export class ComposeController extends TypertRemoteService {
       }
       edl = parsed.data
     }
-    const resolved = canvasId && this.resolveLabels ? this.resolveLabels(canvasId) : undefined
+    let resolved
+    try {
+      resolved = canvasId && this.resolveLabels ? this.resolveLabels(canvasId) : undefined
+    } catch (error) {
+      // 来源画布已删除时，任务仍可按已固定的清单导出。
+      if (!(error instanceof Error && 'code' in error && error.code === 'HUA_CANVAS_NOT_FOUND')) throw error
+    }
     try {
       const outcome = await exportComposeMaterialsWithDialog(
         this.ctx,
@@ -248,6 +253,13 @@ export class ComposeController extends TypertRemoteService {
       }
       throw error
     }
+  }
+
+  private draftCanvas(input: ComposeInput): CanvasId | undefined {
+    if (input.canvasId === undefined) return undefined
+    const canvasId = CanvasIdSchema.parse(input.canvasId)
+    if (this.ctx.canvas.get(canvasId).projectId !== input.projectId) throw new ComposeError('HUA_COMPOSE_NOT_FOUND')
+    return canvasId
   }
 
   private async check(target: ComposeInput,

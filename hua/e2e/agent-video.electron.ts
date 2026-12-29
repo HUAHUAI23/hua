@@ -288,8 +288,8 @@ test('新建独立画布，导入两段视频，成片后重启并另存为', as
     await expect(restored.getByText(/未接入剪映扩展.*使用手册/)).toBeVisible()
     const materials = join(app.home, 'materials')
     expect(JSON.parse(await readFile(join(materials, 'manifest.json'), 'utf8'))).toMatchObject({
-      taskId: expect.any(String),
-      items: [{ role: 'clip', inMs: 200, dissolveMs: 300 }, { role: 'clip' }, { role: 'track', gain: 0.65 }],
+      taskId: expect.any(String), canvasId: expect.any(String),
+      items: [{ role: 'clip', nodeId: expect.any(String), title: original, inMs: 200, dissolveMs: 300 }, { role: 'clip', nodeId: expect.any(String) }, { role: 'track', gain: 0.65 }],
     })
     expect(existsSync(join(materials, 'subtitles.srt'))).toBe(false)
     await restored.getByRole('button', { name: '另存为…' }).click()

@@ -101,7 +101,7 @@ async function expectEditingMaterials(dir: string, nodeIds: readonly (string | n
     readonly items: readonly { fileName: string; nodeId?: string; role: string; bytes: number }[]
   }
   expect(manifest).toMatchObject({
-    deliveryKind: 'materials_bundle', subtitleFile: 'subtitles.srt', jianyingExtensionConnected: false,
+    canvasId: expect.any(String), deliveryKind: 'materials_bundle', subtitleFile: 'subtitles.srt', jianyingExtensionConnected: false,
     items: [{ role: 'clip', nodeId: nodeIds[0] }, { role: 'clip', nodeId: nodeIds[1] }, { role: 'track', gain }],
   })
   for (const [index, item] of manifest.items.entries()) {

@@ -25,6 +25,7 @@
     { "path": "../../foundation/contracts" },
     { "path": "../../foundation/db" },
     { "path": "../../foundation/ids" },
+    { "path": "../../media/compose" },
     { "path": "../../media/media-store" }
   ]
 }

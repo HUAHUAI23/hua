@@ -24,6 +24,7 @@
     "@hua/agent-kit": "workspace:~",
     "@hua/canvas": "workspace:~",
     "@hua/chains": "workspace:~",
+    "@hua/compose": "workspace:~",
     "@hua/compose-planner": "workspace:~",
     "@hua/contracts": "workspace:~",
     "@hua/flows": "workspace:~",

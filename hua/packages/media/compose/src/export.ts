@@ -1,6 +1,6 @@
 /** 仅 Host 接触本机目标路径，供工作台与助手工具共用成片与剪辑素材包导出。 */
 import type { Context } from '@deepseek-ai/cordis'
-import type { LocalTaskScope } from '@hua/gen-tasks'
+import { localTaskOwner, type LocalTaskScope } from '@hua/gen-tasks'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import { extensions, type MediaObject } from '@hua/media-store'
 import { beginTransfer } from '@hua/restart-guard'
@@ -105,6 +105,16 @@ export interface ComposeMaterialsExportResult {
   readonly items: readonly ExportedComposeMaterialItem[]
 }
 
+/**
+ * @param scope - 任务归属的项目或独立画布。
+ * @param edl - 任务提交时固定的清单。
+ * @returns 独立画布 ID 或项目任务记录的来源画布，未记录时省略。
+ */
+export function composeTaskCanvas(scope: LocalTaskScope, edl: EditList): CanvasId | undefined {
+  const owner = localTaskOwner(scope)
+  return owner.kind === 'canvas' ? owner.id : edl.canvasId
+}
+
 interface McpManagerLike {
   list(): readonly { readonly name: string; readonly status: { readonly state: string } }[]
 }
@@ -128,23 +138,27 @@ function isToolRegistry(value: object | undefined): value is ToolRegistryLike {
 /**
  * 检查当前 Host 是否已连接剪映或 CapCut 相关的 MCP 扩展服务。
  * @param ctx - 可选的 Host 插件上下文。
- * @returns 存在已连接剪映扩展服务或工具时为 true。
+ * @returns 剪映服务或提供剪映工具的别名服务处于连接状态时为 true。
  */
 export function hasJianyingExtension(ctx?: Context): boolean {
   if (!ctx) return false
   const lookup = ctx as ServiceLookup
   const manager = lookup.get('mcpManager')
-  if (isMcpManager(manager) && manager.list().some(
-    item => typeof item.name === 'string'
-      && item.status.state === 'connected'
-      && /(?:jianying|capcut|剪映)/iu.test(item.name),
-  )) {
-    return true
-  }
+  if (!isMcpManager(manager)) return false
+  const servers = manager.list()
+  const related = /(?:jianying|capcut|剪映)/iu
+  if (servers.some(server => server.status.state === 'connected' && related.test(server.name))) return true
   const tools = lookup.get('tools')
-  return isToolRegistry(tools) && tools.getAll().some(
-    tool => typeof tool.name === 'string' && /^mcp__.*(?:jianying|capcut)/iu.test(tool.name),
-  )
+  if (!isToolRegistry(tools)) return false
+  return tools.getAll().some(tool => {
+    if (!related.test(tool.name)) return false
+    // 服务名本身可含双下划线，优先匹配完整的最长命名空间。
+    let owner
+    for (const server of servers) {
+      if (tool.name.startsWith(`mcp__${server.name}__`) && (!owner || server.name.length > owner.name.length)) owner = server
+    }
+    return owner?.status.state === 'connected'
+  })
 }
 
 function srtTimestamp(ms: number): string {
@@ -373,13 +387,10 @@ export async function exportComposeMaterials(
   const { durationMs } = await ctx.compose.validate(projectId, edl)
   signal.throwIfAborted()
 
-  const occurrences = new Map<MediaObjectId, number>()
-  const pickLabel = (mediaId: MediaObjectId): ComposeMaterialLabel | undefined => {
+  const pickLabel = (mediaId: MediaObjectId, nodeId?: NodeId): ComposeMaterialLabel | undefined => {
     const entries = labels?.get(mediaId)
-    if (!entries?.length) return undefined
-    const seen = occurrences.get(mediaId) ?? 0
-    occurrences.set(mediaId, seen + 1)
-    return entries[seen] ?? entries[0]
+    if (nodeId) return entries?.find(entry => entry.nodeId === nodeId) ?? { nodeId }
+    return entries?.length === 1 ? entries[0] : undefined
   }
 
   const clipSources = edl.clips.map(clip => {
@@ -387,7 +398,7 @@ export async function exportComposeMaterials(
     if (!media || media.status !== 'ready' || !media.mime.startsWith('video/')) {
       throw new ComposeError('HUA_COMPOSE_MEDIA_UNAVAILABLE')
     }
-    return { clip, media, label: pickLabel(clip.mediaId) }
+    return { clip, media, label: pickLabel(clip.mediaId, clip.nodeId) }
   })
   const trackSources = edl.tracks.map(track => {
     const media = ctx.mediaStore.get(track.mediaId)
@@ -397,7 +408,7 @@ export async function exportComposeMaterials(
     return { track, media, label: pickLabel(track.mediaId) }
   })
 
-  const clipTitles = disambiguateMaterialTitles(clipSources.map(entry => entry.label?.title), '片段')
+  const clipTitles = disambiguateMaterialTitles(clipSources.map(entry => entry.clip.title ?? entry.label?.title), '片段')
   const trackTitles = disambiguateMaterialTitles(trackSources.map(entry => entry.label?.title), '配乐')
   const totalCount = clipSources.length + trackSources.length
   const padWidth = Math.max(2, String(totalCount).length)
@@ -405,7 +416,7 @@ export async function exportComposeMaterials(
   const plans: Array<{ readonly media: MediaObject; readonly item: ExportedComposeMaterialItem }> = []
   for (const [itemIndex, entry] of clipSources.entries()) {
     const index = plans.length + 1
-    const title = clipTitles[itemIndex] ?? `片段 ${String(itemIndex + 1)}`
+    const title = entry.clip.title ?? clipTitles[itemIndex] ?? `片段 ${String(itemIndex + 1)}`
     const ext = extensions[entry.media.mime]
     const fileName = `${String(index).padStart(padWidth, '0')}-${sanitizeMaterialStem(title, 'clip')}.${ext}`
     const width = entry.media.width ?? null

@@ -207,6 +207,11 @@ it('exports selected versions in storyboard/continuation order with manifest and
     },
   ])
 
+  ;(ctx as { provide(name: string, value: object): void }).provide('mcpManager', {
+    list: () => [{ name: 'jianying', status: { state: 'reconnecting' } }],
+  })
+  const tools = ctx.tools.getAll()
+  const stale = vi.spyOn(ctx.tools, 'getAll').mockReturnValue([...tools, { ...tools[0]!, name: 'mcp__jianying__create_draft' }])
   const exportRes = await executeModelToolFixture(ctx, {
     name: 'canvas_export_media',
     agent,
@@ -215,6 +220,9 @@ it('exports selected versions in storyboard/continuation order with manifest and
     signal: new AbortController().signal,
   })
 
+  stale.mockRestore()
+  expect(JSON.stringify(exportRes.content)).toContain('未接入剪映扩展')
+  expect(JSON.stringify(exportRes.content)).toContain('使用手册')
   expect(exportRes.isError).toBe(false)
   if (exportRes.isError) throw new Error(exportRes.error.message)
   const value = exportRes.value as unknown as toolMedia.CanvasExportMediaResult
@@ -235,6 +243,8 @@ it('exports selected versions in storyboard/continuation order with manifest and
   expect(JSON.stringify(exportRes.meta)).not.toContain(huaHome)
 
   const manifest = JSON.parse(manifestRaw) as toolMedia.CanvasMediaExportManifest
+  expect(manifest.jianyingExtensionConnected).toBe(false)
+  expect(value.jianyingExtensionConnected).toBe(false)
   expect(manifest.items).toHaveLength(3)
   expect(manifest.items[0]).toMatchObject({
     index: 1,

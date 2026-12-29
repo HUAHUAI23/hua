@@ -1,5 +1,5 @@
 /** 工作台 Remote 权限、选版和清单预检。 */
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -32,7 +32,10 @@ it('仅本人可按当前项目选版，逐行报告问题并以人工身份入�
     { itemIndex: 1, reason: 'missing_output' },
   ] } })
   expect(controller.plan(scope)).toMatchObject({ kind: 'invalid', issues: [{ index: 1, code: 'missing_output' }] })
-  const input = { projectId, draft: edl }
+  const otherCanvas = newCanvasId()
+  const canvas = { get: (id: string) => ({ id, projectId }) }
+  ctx.provide('canvas', canvas)
+  const input = { ...scope, draft: edl }
   expect(await controller.validate(input)).toMatchObject({ kind: 'validated', durationMs: 8000 })
   expect(await controller.validate({ ...input, projectId: newProjectId() })).toMatchObject({
     kind: 'invalid', issues: [{ section: 'clips', index: 0, code: 'HUA_COMPOSE_MEDIA_UNAVAILABLE' }],
@@ -45,7 +48,7 @@ it('仅本人可按当前项目选版，逐行报告问题并以人工身份入�
   } })).toMatchObject({ kind: 'invalid', issues: [{ index: 0 }, { index: 1 }] })
   const key = uuidv7()
   const reply = await controller.create(input, key)
-  const task = await fake.create(projectId, edl, { author: 'person' }, key)
+  const task = await fake.create(projectId, { ...edl, canvasId: scope.canvasId }, { author: 'person' }, key)
   expect(reply).toEqual({ kind: 'submitted', taskId: task.taskId })
 
   const abort = new AbortController()
@@ -75,6 +78,7 @@ it('仅本人可按当前项目选版，逐行报告问题并以人工身份入�
   onTestFinished(async () => { await exportCtx.fiber.dispose() })
   Object.defineProperty(exportCtx, 'invocation', { value: { peer: { principal: { kind: 'owner' } } } })
   exportCtx.provide('compose', fake)
+  exportCtx.provide('canvas', canvas)
   exportCtx.provide('mediaStore', {
     get: (id: typeof video) => id === video
       ? { id, status: 'ready', mime: 'video/mp4', bytes: 5, durationMs: 6000 }
@@ -84,11 +88,19 @@ it('仅本人可按当前项目选版，逐行报告问题并以人工身份入�
   const exportController = new ComposeController(
     exportCtx,
     plan,
-    () => ({ canvasTitle: '第二集', labels: new Map([[video, [{ title: '海面镜头' }]], [audio, [{ title: '海浪声' }]]]) }),
+    id => ({ canvasTitle: id === scope.canvasId ? '第二集' : '其他画布', labels: new Map([[video, [{ title: '海面镜头' }]], [audio, [{ title: '海浪声' }]]]) }),
     async () => join(dir, 'picked'),
   )
   const signal = new AbortController().signal
-  const saved = await exportController.exportMaterials({ projectId, canvasId: scope.canvasId, taskId: task.taskId }, signal)
+  const saved = await exportController.exportMaterials({ projectId, canvasId: otherCanvas, taskId: task.taskId }, signal)
   expect(saved).toEqual({ kind: 'saved', totalItems: edl.clips.length + edl.tracks.length, hasSubtitles: edl.captions.length > 0, jianyingConnected: false })
-  expect((await readdir(join(dir, 'picked'))).some(name => name === 'manifest.json')).toBe(true)
+  const manifest: unknown = JSON.parse(await readFile(join(dir, 'picked', 'manifest.json'), 'utf8'))
+  expect(manifest).toMatchObject({ canvasId: scope.canvasId, canvasTitle: '第二集' })
+  const unbound = await fake.create(projectId, edl, { author: 'person' }, uuidv7())
+  await exportController.exportMaterials({ projectId, canvasId: otherCanvas, taskId: unbound.taskId }, signal)
+  const [folder] = await readdir(join(dir, 'picked'), { withFileTypes: true }).then(items => items.filter(item => item.isDirectory()))
+  const unboundManifest: unknown = JSON.parse(await readFile(join(dir, 'picked', folder!.name, 'manifest.json'), 'utf8'))
+  expect(unboundManifest).not.toHaveProperty('canvasId')
+  expect(unboundManifest).not.toHaveProperty('canvasTitle')
+  expect(JSON.stringify(unboundManifest)).not.toContain('海面镜头')
 })

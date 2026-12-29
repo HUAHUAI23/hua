@@ -1,5 +1,5 @@
 /** 画布成片编辑器。只有当前草稿的预检结果可以用于合成。 */
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { uuidv7 } from '@hua/ids'
 import type { ComposeDraft, ComposeReply, ComposeScope } from '@hua/compose/types'
 import { ClipPreview, ComposeInspector } from './ComposeInspector.tsx'
@@ -51,7 +51,7 @@ function Picker({ sources, sourceTitles, add, close, t }: Pick<Props, 'sources' 
 }) {
   const [checked, setChecked] = useState<readonly number[]>([])
   if (!sources) return null
-  const clips = sources.draft.clips
+  const clips = sources.draft.clips.map((clip, index) => ({ ...clip, title: sourceTitles[index] }))
   return <div className={css.picker}>
     <div className={css.grid}>
       {clips.map((clip, index) => {
@@ -108,22 +108,16 @@ export function ComposeEditor({ session, scope, actions, sources, t }: Props) {
     [sources?.draft.clips.length, sources?.titles, t],
   )
   const source = useCallback((clip: Clip) => {
-    const available = sources?.draft.clips ?? []
-    const matches: number[] = []
-    available.forEach((item, index) => {
-      if (item.mediaId === clip.mediaId) matches.push(index)
-    })
-    const clipPos = draft ? draft.clips.indexOf(clip) : -1
-    const occurrence = draft && clipPos > 0
-      ? draft.clips.slice(0, clipPos).filter(item => item.mediaId === clip.mediaId).length
-      : 0
-    const index = matches[occurrence] ?? matches[0] ?? -1
+    const available = sources?.draft.clips.find(item => item.mediaId === clip.mediaId)
     return {
-      title: sourceTitles[index] || t('composeClip') + ' ' + String((clipPos >= 0 ? clipPos : 0) + 1),
-      duration: available[index]?.outMs ?? clip.outMs,
+      title: clip.title ?? t('composeClip') + ' ' + String((draft?.clips.indexOf(clip) ?? 0) + 1),
+      duration: available?.outMs ?? clip.outMs,
     }
-  }, [draft, sourceTitles, sources, t])
+  }, [draft, sources, t])
+  const activeExport = useRef<symbol | undefined>(undefined)
+  useEffect(() => () => { activeExport.current = undefined }, [session])
   const edit = useCallback((next?: ComposeDraft) => {
+    activeExport.current = undefined
     setDraftMaterialsState('idle')
     session.update({ draft: next, result: undefined, failed: false })
   }, [session])
@@ -153,6 +147,8 @@ export function ComposeEditor({ session, scope, actions, sources, t }: Props) {
 
   async function request(call: () => Promise<ComposeReply>) {
     if (session.read().busy) return
+    activeExport.current = undefined
+    setDraftMaterialsState('idle')
     session.update({ busy: true, failed: false })
     try {
       const reply = await call()
@@ -169,10 +165,14 @@ export function ComposeEditor({ session, scope, actions, sources, t }: Props) {
   }
 
   async function exportDraftMaterials() {
-    if (!draft || draftMaterialsState === 'saving') return
+    if (!draft || activeExport.current || session.read().busy || result?.kind !== 'validated') return
+    const token = Symbol()
+    activeExport.current = token
+    const current = () => activeExport.current === token && session.read().draft === draft && session.read().result === result
     setDraftMaterialsState('saving')
     try {
       const outcome = await actions.exportMaterials({ ...owner, canvasId, draft })
+      if (!current()) return
       if (outcome.kind === 'saved') {
         setJianyingConnected(outcome.jianyingConnected)
         setDraftMaterialsState('saved')
@@ -183,7 +183,9 @@ export function ComposeEditor({ session, scope, actions, sources, t }: Props) {
         setDraftMaterialsState('failed')
       }
     } catch {
-      setDraftMaterialsState('failed')
+      if (current()) setDraftMaterialsState('failed')
+    } finally {
+      if (activeExport.current === token) activeExport.current = undefined
     }
   }
 
@@ -236,7 +238,7 @@ export function ComposeEditor({ session, scope, actions, sources, t }: Props) {
   const title = selected.section === 'clips' && clip ? source(clip).title :
     (music && musicNames.get(music.mediaId)) || t(selected.section === 'tracks' ? 'composeTrack' : 'composeCaption') + ' ' + String(selected.index + 1)
   return <div className={css.editor} aria-busy={busy}>
-    <ComposeTasks actions={actions} owner={owner} canvasId={canvasId} t={t}
+    <ComposeTasks actions={actions} owner={owner} t={t}
       taskId={submitted ? result.taskId : undefined} editing={!!clip} submitted={submitted}
       jianyingConnected={jianyingConnected} />
     {busy && <span role="status">{t('composeBusy')}</span>}
@@ -305,7 +307,7 @@ export function ComposeEditor({ session, scope, actions, sources, t }: Props) {
             {t(draftMaterialsState === 'saving' ? 'composeExportingMaterials' : 'composeExportMaterials')}
           </button>}
           <button type="button" className={styles.primaryButton} disabled={busy || failed || picking !== undefined || result?.kind !== 'validated'}
-            onClick={() => { void request(() => actions.create({ ...owner, draft }, uuidv7())) }}>{t('composeCreate')}</button>
+            onClick={() => { void request(() => actions.create({ ...owner, canvasId, draft }, uuidv7())) }}>{t('composeCreate')}</button>
         </>}
       </div>
       {!submitted && draftMaterialsState === 'saved' && !jianyingConnected && <p className={css.note}>{t('composeMaterialsHint')}</p>}

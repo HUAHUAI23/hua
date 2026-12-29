@@ -11,6 +11,8 @@ export interface ComposeDraft {
   version: 1
   clips: readonly {
     mediaId: string
+    nodeId?: string | undefined
+    title?: string | undefined
     inMs: number
     outMs: number
     audio: 'keep' | 'mute'

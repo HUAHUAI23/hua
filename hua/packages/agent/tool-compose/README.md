@@ -12,4 +12,6 @@ Host 提供 `composePlanner`、`compose` 和 `localTasks` 后，插件在当前 
 
 `export_movie` 使用与查询相同的任务范围。提供成功任务的 `taskId` 和会话可写的 `directory`，工具以任务 ID 新建 MP4，返回相对路径。已有文件保持不变。
 
+提交时按媒体和 `nodeId` 核对所选片段，多个节点共用媒体时保留选片序号。按任务导出沿用提交时的来源画布，无法确认时省略画布信息。
+
 `export_cut_materials` 与手动成片页「导出剪辑素材」共用 `@hua/compose` 的 `exportComposeMaterials` 服务，按任务 `taskId`、传入 `edl` 或当前画布选版，把按顺序编号的视频、配乐、字幕（`subtitles.srt`）与清单（`manifest.json`）写出到会话允许目录，不覆盖已有文件；未接入剪映扩展时说明当前交付的是素材包并指向使用手册「插件与技能 → 技能与 MCP」。

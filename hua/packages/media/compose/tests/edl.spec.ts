@@ -60,6 +60,8 @@ it('相邻叠化不得占满中间片段，最后一个片段只能硬切', () =
 })
 
 it.each([
+  { canvasId: 'other' }, { clips: [{ ...last, nodeId: null }] }, { clips: [{ ...last, nodeId: 'wrong' }] },
+  { clips: [{ ...last, title: '  ' }] },
   { version: 2 }, { path: '/tmp/output' },
   { clips: [{ ...last, mediaId: 'https://example.com' }] },
   { clips: [{ ...last, filter: 'scale=2:2' }] },

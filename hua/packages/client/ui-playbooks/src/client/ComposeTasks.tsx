@@ -1,7 +1,6 @@
 /** 任务订阅与清单编辑独立，卸载时只关闭订阅。 */
 import { useEffect, useState } from 'react'
 import type { ComposeProgress, ComposeProject } from '@hua/compose/types'
-import type { CanvasId } from '@hua/ids'
 import type { ComposeActions } from './queries.ts'
 import type { TranslateFn } from './locales.ts'
 import css from './compose.module.css'
@@ -48,9 +47,8 @@ function TaskRow({ task, actions, owner, t }: Props & { task: ComposeProgress })
   </div>
 }
 
-function Preview({ task, actions, owner, canvasId, jianyingConnected, allowMaterialsExport, t }: Props & {
+function Preview({ task, actions, owner, jianyingConnected, allowMaterialsExport, t }: Props & {
   task: ComposeProgress
-  canvasId: CanvasId
   jianyingConnected: boolean
   allowMaterialsExport: boolean
 }) {
@@ -70,7 +68,7 @@ function Preview({ task, actions, owner, canvasId, jianyingConnected, allowMater
   async function exportMaterials() {
     setMaterialsState('saving')
     try {
-      const outcome = await actions.exportMaterials({ ...owner, canvasId, taskId: task.taskId })
+      const outcome = await actions.exportMaterials({ ...owner, taskId: task.taskId })
       if (outcome.kind === 'saved') {
         setConnected(outcome.jianyingConnected)
         setMaterialsState('saved')
@@ -112,7 +110,6 @@ function Preview({ task, actions, owner, canvasId, jianyingConnected, allowMater
  * @returns 最近任务与最近成功的 MED 原件。
  */
 export function ComposeTasks(props: Props & {
-  canvasId: CanvasId
   taskId: string | undefined
   editing: boolean
   submitted: boolean
