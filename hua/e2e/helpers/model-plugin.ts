@@ -133,7 +133,7 @@ export async function runModelPlugin({ page, vendor, received, openCanvas, resta
     await dialog.getByRole('button', { name: '继续' }).click()
     await dialog.getByLabel('API 密钥', { exact: true }).fill(RIVER_KEY)
     await dialog.getByRole('button', { name: '保存连接' }).click()
-    await expect(dialog.getByTestId('connection-test-result')).toContainText('连接成功')
+    await expect(dialog.getByTestId('connection-test-result')).toContainText('可用，地址和密钥都已通过检查')
     if (String(use).includes('图片')) await captureThemes(current, 'ext-5-tested')
     await closeConnectionResult(dialog)
   }
