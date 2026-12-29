@@ -32,6 +32,8 @@ export const DESKTOP_IPC = {
   fileDragCancel: 'dsh-desktop:file-drag-cancel',
   fileDragStart: 'dsh-desktop:file-drag-start',
   fileDragRelease: 'dsh-desktop:file-drag-release',
+  cliCredentialGet: 'hua:cli-credential-get',
+  cliCredentialSet: 'hua:cli-credential-set',
   deviceInfo: 'dsh-desktop:device-info',
   localeBootstrap: 'dsh-desktop:locale-bootstrap',
   localeChanged: 'dsh-desktop:locale-changed',
@@ -97,10 +99,17 @@ export interface DesktopUpdatePresentation {
   readonly configurationError?: DesktopChannelState['error']
 }
 
+/** No grant contents or native errors cross the renderer bridge. */
+export type CliCredentialState = 'enabled' | 'disabled' | 'unavailable'
+
 /** Product documents cannot supply update versions, package URLs, or installation authorization. */
 export interface DshDesktopProductApi {
   /** Installed application version, including any package build number. */
   readonly productVersion?: string | undefined
+  readonly cliCredentials: {
+    get(): Promise<CliCredentialState>
+    set(enabled: boolean): Promise<CliCredentialState>
+  }
   readonly fileActions: DesktopFileActions
   readonly protocolVersion: 1
   readonly browser: DesktopBrowserBridge

@@ -10,6 +10,7 @@ export { AdvancedSettings, Steps, type AdvancedSettingsProps, type StepsProps } 
 export {
   RadioCards, Select, SegmentedControl, type ChoiceOption, type RadioCardOption, type RadioCardsProps, type SelectProps,
 } from './Select.tsx'
+export { ProjectCard, ProjectGrid, ProjectMenu, ProjectTime } from './ProjectCard.tsx'
 export { LibraryCard, PromptModuleList, PromptPreview, type LibraryCardProps, type EditableModule, type ModuleListProps } from './PromptLibrary.tsx'
 export { generationEn, generationZh, generationPause, kitEn, kitZh, type KitLocaleKey, type KitTranslate } from './copy.ts'
 

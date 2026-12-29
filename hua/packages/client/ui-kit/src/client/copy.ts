@@ -2,6 +2,7 @@
 
 /** English entries (sentence case). */
 export const kitEn = {
+  kitRecent: 'Recently updated', kitLocale: 'en', kitToday: 'Today', kitYesterday: 'Yesterday',
   kitNoModules: 'No modules yet',
   kitModuleName: 'Module name',
   kitModuleOff: 'Off',
@@ -30,6 +31,7 @@ export type KitLocaleKey = keyof typeof kitEn
 
 /** Simplified Chinese entries. */
 export const kitZh: Record<KitLocaleKey, string> = {
+  kitRecent: '最近更新', kitLocale: 'zh-CN', kitToday: '今天', kitYesterday: '昨天',
   kitNoModules: '还没有模块',
   kitModuleName: '模块名称',
   kitModuleOff: '已停用',

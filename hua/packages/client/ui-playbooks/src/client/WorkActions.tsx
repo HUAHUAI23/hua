@@ -2,7 +2,7 @@
 import { useCallback, useState, type ChangeEvent, type MouseEvent } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { MAX_EPISODES, type ScriptChange, type ScriptSummary, type ScriptView } from '@hua/playbooks/types'
-import { Button, ConfirmDeleteDialog, Dialog, Field, FormDialog, Notice, TextInput } from '@hua/ui-kit/client'
+import { Button, ConfirmDeleteDialog, Dialog, Field, FormDialog, Notice, ProjectMenu, TextInput } from '@hua/ui-kit/client'
 import { mapPlaybookErrorKey, MAX_SCRIPT_TITLE_LENGTH, parseEpisodeInput } from './domain.ts'
 import { episodeLabel, formatMessage, type TranslateFn } from './locales.ts'
 import { playbooksKeys, type PlaybooksActions } from './queries.ts'
@@ -97,18 +97,18 @@ function useEdit(props: Props | EpisodesProps) {
 export function WorkActions(props: Props) {
   const { script, t } = props
   const { start, submit, busy, error, dialog } = useEdit(props)
-  const rename = useCallback(() => { start({ kind: 'rename', title: script.title }) }, [script.title, start])
-  const archive = useCallback(() => { void submit({ kind: script.archived ? 'unarchive' : 'archive' }) }, [script.archived, submit])
-  const remove = useCallback(() => { start({ kind: 'delete' }) }, [start])
+  const select = useCallback((id: string) => {
+    if (id === 'rename') start({ kind: 'rename', title: script.title })
+    if (id === 'archive') void submit({ kind: script.archived ? 'unarchive' : 'archive' })
+    if (id === 'delete') start({ kind: 'delete' })
+  }, [script.archived, script.title, start, submit])
   return (
     <>
-      <div className={styles.cardActions}>
-        <Button disabled={busy} onClick={rename}>{t('renameWork')}</Button>
-        <Button disabled={busy} onClick={archive}>
-          {t(script.archived ? 'unarchiveWork' : 'archiveWork')}
-        </Button>
-        <Button disabled={busy} onClick={remove}>{t('deleteWork')}</Button>
-      </div>
+      <ProjectMenu label={t('workActions') + ' · ' + script.title} disabled={busy} onSelect={select} items={[
+        { id: 'rename', label: t('renameWork') },
+        { id: 'archive', label: t(script.archived ? 'unarchiveWork' : 'archiveWork') },
+        { id: 'delete', label: t('deleteWork') },
+      ]} />
       {dialog ?? (error && <Notice tone="error">{error}</Notice>)}
     </>
   )

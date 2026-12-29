@@ -24,7 +24,7 @@ it.each([false, true])('keeps creation busy across list refreshes and rejects re
   let refresh = () => {}
   const actions: CanvasPanelInjected = {
     onNavigate: () => vi.fn(), onReset: notify => { refresh = notify; return vi.fn() },
-    addExample: vi.fn(), previewCanvas: async () => ({ count: 0, images: [], positions: [] }), manageCanvas: vi.fn(),
+    addExample: vi.fn(), previewCanvas: async () => ({ count: 0, covers: [] }), manageCanvas: vi.fn(),
     createCanvas, ensureMainSession: vi.fn(), retain: vi.fn(), saveView: vi.fn(),
     listCanvases,
   }
@@ -71,7 +71,7 @@ it.each([
   await runtime.sessions.add({ id: sessionId })
   const actions: CanvasPanelInjected = {
     onNavigate: () => vi.fn(), onReset: () => vi.fn(), addExample: vi.fn(),
-    previewCanvas: async () => ({ count: 0, images: [], positions: [] }), manageCanvas: vi.fn(),
+    previewCanvas: async () => ({ count: 0, covers: [] }), manageCanvas: vi.fn(),
     createCanvas, ensureMainSession: vi.fn(async () => ({ sessionId })),
     retain: target => runtime.sessions.retain(target, { source: 'huaCanvas' }), saveView: vi.fn(),
     listCanvases: async () => ({ items: [...items], views: [] }),
@@ -106,7 +106,7 @@ it('shows canvases from other workspaces only while all workspaces is selected',
   const other = newProjectId()
   const actions: CanvasPanelInjected = {
     onNavigate: () => vi.fn(), onReset: () => vi.fn(),
-    addExample: vi.fn(), previewCanvas: vi.fn(async () => ({ count: 0, images: [], positions: [] })), manageCanvas: vi.fn(),
+    addExample: vi.fn(), previewCanvas: vi.fn(async () => ({ count: 0, covers: [] })), manageCanvas: vi.fn(),
     createCanvas: vi.fn(), ensureMainSession: vi.fn(), retain: vi.fn(), saveView: vi.fn(),
     listCanvases: async () => ({
       views: [], currentProjectId,
@@ -165,7 +165,7 @@ it.each([
     onNavigate: () => vi.fn(), onReset: () => vi.fn(),
     saveView: async () => {},
     listCanvases: async () => ({ views: [], items: [{ id, title: 'Bound', createdAt: 0, updatedAt: 0, ...(bound && { sessionId }) }] }),
-    addExample: vi.fn(), previewCanvas: vi.fn(async () => ({ count: 0, images: [], positions: [] })), manageCanvas: vi.fn(),
+    addExample: vi.fn(), previewCanvas: vi.fn(async () => ({ count: 0, covers: [] })), manageCanvas: vi.fn(),
     createCanvas: async () => ({ id }),
     ensureMainSession: async () => ({ sessionId }),
     retain: target => runtime.sessions.retain(target, { source: 'huaCanvas', facets: { conversation: true } }),
@@ -264,7 +264,7 @@ it.each(['hua-general', 'hua-director'])('retries opening the composer and reope
     onReset: () => vi.fn(),
     saveView,
     listCanvases,
-    addExample: vi.fn(), previewCanvas: vi.fn(async () => ({ count: 0, images: [], positions: [] })), manageCanvas: vi.fn(),
+    addExample: vi.fn(), previewCanvas: vi.fn(async () => ({ count: 0, covers: [] })), manageCanvas: vi.fn(),
     createCanvas: async () => ({ id }),
     ensureMainSession: ensure,
     retain: target => runtime.sessions.retain(target, { source: 'huaCanvas' }),
@@ -403,7 +403,7 @@ it('expands conversation, pages older history to locate agent calls, and reports
       views: [{ canvasId, width: 360, mode: 'collapsed' }],
       items: [{ id: canvasId, title: 'Storyboard', createdAt: 0, updatedAt: 0 }],
     }),
-    addExample: vi.fn(), previewCanvas: vi.fn(async () => ({ count: 0, images: [], positions: [] })), manageCanvas: vi.fn(),
+    addExample: vi.fn(), previewCanvas: vi.fn(async () => ({ count: 0, covers: [] })), manageCanvas: vi.fn(),
     createCanvas: async () => ({ id: canvasId }),
     ensureMainSession: async () => ({ sessionId: sourceSession }),
     retain: target => {
@@ -543,7 +543,7 @@ it('reveals nested hidden="until-found" turn and step containers before scrollin
       views: [{ canvasId, width: 360, mode: 'docked' as const }],
       items: [{ id: canvasId, title: 'Folded Storyboard', sessionId: sourceSession, createdAt: 0, updatedAt: 0 }],
     })),
-    addExample: vi.fn(), previewCanvas: vi.fn(async () => ({ count: 0, images: [], positions: [] })), manageCanvas: vi.fn(),
+    addExample: vi.fn(), previewCanvas: vi.fn(async () => ({ count: 0, covers: [] })), manageCanvas: vi.fn(),
     createCanvas: async () => ({ id: canvasId }),
     ensureMainSession: vi.fn(async () => ({ sessionId: sourceSession })),
     retain: target => runtime.sessions.retain(target, { source: 'huaCanvas' }),
@@ -656,7 +656,7 @@ it.each([true, false])('expands a collapsed conversation and inserts references 
       views: [{ canvasId, mode: 'collapsed', width: 360 }],
       items: [{ id: canvasId, title: 'Reference Canvas', ...(bound && { sessionId }), createdAt: 0, updatedAt: 0 }],
     }),
-    addExample: vi.fn(), previewCanvas: vi.fn(async () => ({ count: 0, images: [], positions: [] })), manageCanvas: vi.fn(),
+    addExample: vi.fn(), previewCanvas: vi.fn(async () => ({ count: 0, covers: [] })), manageCanvas: vi.fn(),
     createCanvas: async () => ({ id: canvasId }),
     ensureMainSession,
     retain: target => runtime.sessions.retain(target, { source: 'huaCanvas' }),
@@ -736,7 +736,7 @@ it.each(['floating', 'conversation'] as const)('opens legacy %s preferences side
     onReset: () => vi.fn(),
     saveView,
     listCanvases: async () => ({ views: [{ canvasId, width: 360, mode }], items: [{ id: canvasId, title: 'Demo', createdAt: 0, updatedAt: 0 }] }),
-    addExample: vi.fn(), previewCanvas: vi.fn(async () => ({ count: 0, images: [], positions: [] })), manageCanvas: vi.fn(),
+    addExample: vi.fn(), previewCanvas: vi.fn(async () => ({ count: 0, covers: [] })), manageCanvas: vi.fn(),
     createCanvas: async () => ({ id: canvasId }),
     ensureMainSession: async () => ({ sessionId: SessionId('s-layout') }),
     retain: target => runtime.sessions.retain(target, { source: 'huaCanvas' }),

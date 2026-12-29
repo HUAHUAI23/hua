@@ -210,7 +210,7 @@ function PackageForm({ form, t, busy, error, onClose, submit }: {
 export function PromptShortcut({ focus, ...props }: PromptModulesSettingsSectionProps & { focus: PriceFocus<PromptFocus> }) {
   const target = useSyncExternalStore(focus.subscribe, focus.getSnapshot)
   const renderLibrary = useCallback((library: ReactNode) => (
-    <Dialog size="page" t={props.t} title={props.t('promptsNav')} onClose={focus.consume}>{library}</Dialog>
+    <Dialog size="lg" t={props.t} title={props.t('promptsNav')} onClose={focus.consume}>{library}</Dialog>
   ), [focus, props.t])
   return target ? <PromptModulesSettingsSection {...props} focus={focus} renderLibrary={renderLibrary} /> : null
 }

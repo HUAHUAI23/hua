@@ -17,7 +17,12 @@ function failure(code: Failure['code']): Failure {
   return { op: 'error', name: 'SafeStorageError', code }
 }
 
-async function available(storage: Storage, platform: NodeJS.Platform): Promise<boolean> {
+/** Check native encryption without accepting Linux's plaintext backend.
+ * @param storage - Electron Main storage.
+ * @param platform - OS selecting the backend check.
+ * @returns Whether protected storage is available.
+ */
+export async function secureStorageAvailable(storage: Storage, platform: NodeJS.Platform): Promise<boolean> {
   diagnostic('safeStorage availability check started')
   try {
     if (!await storage.isAsyncEncryptionAvailable()) {
@@ -35,7 +40,7 @@ async function available(storage: Storage, platform: NodeJS.Platform): Promise<b
 }
 
 async function handle(storage: Storage, platform: NodeJS.Platform, request: SafeStorageRequest): Promise<SafeStorageResult> {
-  if (!await available(storage, platform)) return failure('SAFE_STORAGE_UNAVAILABLE')
+  if (!await secureStorageAvailable(storage, platform)) return failure('SAFE_STORAGE_UNAVAILABLE')
   diagnostic(`safeStorage ${request.op} started`)
   switch (request.op) {
     case 'probe':
