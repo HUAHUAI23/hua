@@ -59,8 +59,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     })
     const method = playbooks.publish(other, SAMPLE_METHOD_DEF)
     const doc = documents.create(other, { title: 'Story', content: 'Sea', kind: 'text', author: 'person' })
-    playbooks.create(other, { methodId: method.id, title: 'Voyage', source: { documentId: doc.id, version: 1 },
-      episodes: [{ episode: 1, title: 'One' }] })
+    playbooks.create(other, { methodId: method.id, title: 'Voyage', source: { documentId: doc.id, version: 1 } })
     render(<PlaybooksWorkspace documentCopy={documentCopy} actions={{ ...actions, directory }}
       queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
     const filter = await screen.findByRole('button', { name: /Filter by workspace Current workspace/ })
@@ -80,8 +79,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     const { actions, playbooks, documents } = createFakeWorkbench([{ id, title: 'A' }])
     const method = playbooks.publish(scope, SAMPLE_METHOD_DEF)
     const doc = documents.create(scope, { title: 'Story', content: '# Harbor', kind: 'text', author: 'person' })
-    const work = playbooks.create(scope, { methodId: method.id, title: 'Sea', source: { documentId: doc.id, version: 1 },
-      episodes: [{ episode: 1, title: 'One' }] })
+    const work = playbooks.create(scope, { methodId: method.id, title: 'Sea', source: { documentId: doc.id, version: 1 } })
     const readDraft = vi.spyOn(actions, 'readDraft')
     const readScript = vi.spyOn(actions, 'readScript')
     render(<PlaybooksWorkspace documentCopy={documentCopy} actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
@@ -113,10 +111,14 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     const { actions, playbooks, documents } = createFakeWorkbench([{ id, title: 'A' }])
     const method = playbooks.publish(scope, SAMPLE_METHOD_DEF)
     const doc = documents.create(scope, { title: 'Story', content: 'Sea', kind: 'text', author: 'person' })
-    const work = playbooks.create(scope, { methodId: method.id, title: 'Ferry', source: { documentId: doc.id, version: 1 },
-      episodes: [{ episode: 1, title: 'One' }] })
+    const work = playbooks.create(scope, { methodId: method.id, title: 'Ferry', source: { documentId: doc.id, version: 1 } })
     render(<PlaybooksWorkspace documentCopy={documentCopy} actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
     fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
+    const total = await screen.findByLabelText(en.fieldEpisodes)
+    expect(screen.queryByText(en.manageEpisodes)).toBeNull()
+    expect(screen.queryByText(en.episodeStructure)).toBeNull()
+    fireEvent.change(total, { target: { value: '1' } })
+    fireEvent.click(screen.getByText(en.gateSubmit))
     fireEvent.click(await screen.findByText(en.manageEpisodes))
     const manager = async () => within(await screen.findByTestId('manage-episodes'))
     expect((await manager()).getByText(en.deleteWork).closest('button')).toHaveProperty('disabled', true)
@@ -184,10 +186,9 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
 
     fireEvent.click(await screen.findByTestId('playbooks-new-script-card'))
     const modal = within(await screen.findByTestId('create-script-modal'))
-    const count = () => modal.getByLabelText<HTMLInputElement>(zh.fieldEpisodes).value
     await waitFor(() => { expect(modal.getByTestId('playbook-method-picker-trigger').textContent).toContain('短剧创作') })
     expect(modal.queryByRole('radiogroup')).toBeNull()
-    expect(count()).toBe('5')
+    expect(modal.queryByLabelText(zh.fieldEpisodes)).toBeNull()
 
     // 必填项缺失时在字段上说明，不写任何数据。
     fireEvent.click(modal.getByRole('button', { name: zh.createSubmit }))
@@ -197,7 +198,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
 
     fireEvent.change(modal.getByLabelText(zh.fieldTitle), { target: { value: '雾港密信' } })
     fireEvent.change(modal.getByLabelText(zh.fieldSource), { target: { value: '第一集林岚抵达雾港。第二集渡船失联。' } })
-    expect(count()).toBe('2')
+    expect(modal.queryByLabelText(zh.fieldEpisodes)).toBeNull()
     fireEvent.click(modal.getByRole('button', { name: zh.createSubmit }))
 
     await waitFor(() => { expect(screen.getByTestId('script-detail-title').textContent).toBe('雾港密信') })
@@ -207,18 +208,21 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     const [script] = bench.playbooks.list(scope).items
     const view = bench.playbooks.read(script!.id)
     expect(view.source).toEqual({ documentId: document!.id, version: 1 })
-    expect(view.episodes).toEqual([{ episode: 1, title: '第 1 集' }, { episode: 2, title: '第 2 集' }])
+    expect(view.episodes).toEqual([])
+    expect(view.episodeKeys).toEqual([])
+    expect(screen.queryByText(zh.episodeStructure)).toBeNull()
+    expect(screen.queryByLabelText(zh.fieldEpisodes)).toBeNull()
     expect(bench.playbooks.listMethods(scope).items).toHaveLength(0)
     expect(view.method).toMatchObject({ name: '短剧创作', language: 'zh-Hans', stageCount: 4 })
 
     expect(view.method.stages.map(stage => stage.steps.length)).toEqual([5, 6, 6, 6])
     expect(view.method.modules).toHaveLength(41)
 
-    // 回到列表后卡片给出简介和集数。
+    // 回到列表后卡片给出简介，隐藏集数。
     fireEvent.click(screen.getByTestId('script-detail-back'))
     const card = await screen.findByTestId(`playbook-script-card-${script!.id}`)
     await waitFor(() => { expect(card.textContent).toContain('第一集林岚抵达雾港') })
-    expect(card.textContent).toContain('共 2 集')
+    expect(card.textContent).not.toMatch(/共 \d+ 集/)
   })
 
   it('新建默认选 23 步，旧四步作品打开后仍按原快照续写', async () => {
@@ -241,7 +245,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     })
     const source = documents.create(scope, { kind: 'text', title: '原文', content: '雨夜渡口', author: 'person' })
     const work = playbooks.create(scope, {
-      title: '渡口', methodId: legacy.id, source: { documentId: source.id, version: 1 }, episodes: [{ episode: 1, title: '相遇' }],
+      title: '渡口', methodId: legacy.id, source: { documentId: source.id, version: 1 },
     })
     playbooks.setDefaultMethod(scope, null)
     render(<PlaybooksWorkspace documentCopy={documentCopy} actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('zh')} />)
@@ -290,7 +294,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     expect(screen.queryByLabelText(zh.detailEpisodeLabel)).toBeNull()
     expect(screen.queryByText(zh.manageEpisodes)).toBeNull()
     const [script] = bench.playbooks.list(scope).items
-    expect(bench.playbooks.read(script!.id).episodes).toHaveLength(1)
+    expect(bench.playbooks.read(script!.id).episodes).toHaveLength(0)
     fireEvent.click(screen.getByTestId('script-detail-back'))
     const card = await screen.findByTestId(`playbook-script-card-${script!.id}`)
     await waitFor(() => { expect(card.textContent).toContain('第八集的结尾') })
@@ -312,7 +316,6 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     let modal = within(await screen.findByTestId('create-script-modal'))
     fireEvent.change(modal.getByLabelText(en.fieldTitle), { target: { value: 'Ferry' } })
     fireEvent.change(modal.getByLabelText(en.fieldSource), { target: { value: 'A ferry is lost.' } })
-    fireEvent.change(modal.getByLabelText(en.fieldEpisodes), { target: { value: '5' } })
     await waitFor(() => { expect(modal.getByRole('button', { name: en.createSubmit })).toHaveProperty('disabled', false) })
     fireEvent.click(modal.getByRole('button', { name: en.createSubmit }))
     expect((await modal.findByRole('alert')).textContent).toBe(en.errorStorageFailed)
@@ -323,7 +326,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     fireEvent.click(screen.getByTestId('playbooks-new-script-button'))
     modal = within(await screen.findByTestId('create-script-modal'))
     expect(modal.getByLabelText<HTMLInputElement>(en.fieldTitle).value).toBe('Ferry')
-    expect(modal.getByLabelText<HTMLInputElement>(en.fieldEpisodes).value).toBe('5')
+    expect(modal.queryByLabelText(en.fieldEpisodes)).toBeNull()
 
     const submit = async () => {
       await waitFor(() => { expect(modal.getByRole('button', { name: en.createSubmit })).toHaveProperty('disabled', false) })
@@ -409,7 +412,6 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     const { modal, submit } = await openFailingOnce(bench, { createScript, createFromText: createScript })
     const locked = () => [
       modal.getByLabelText(en.fieldTitle),
-      modal.getByLabelText(en.fieldEpisodes),
       modal.getByTestId('playbook-method-picker-trigger'),
       ...modal.getAllByRole('radio'),
       modal.queryByTestId('create-script-story') ?? modal.getByTestId('create-script-document'),
@@ -523,7 +525,6 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     await waitFor(() => {
       expect(within(modal).getByTestId('create-script-document').textContent).toContain(source.title)
     })
-    fireEvent.change(await within(modal).findByLabelText(en.fieldEpisodes), { target: { value: '2' } })
     fireEvent.click(within(modal).getByRole('button', { name: en.createSubmit }))
     expect((await within(modal).findByRole('alert')).textContent).toContain('Failed to save or load Writing data.')
 
@@ -534,6 +535,11 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       expect(screen.getByTestId('script-detail-title').textContent).toBe('Rainy Night')
     })
     failRead = false
+    fireEvent.click(within(await screen.findByTestId('script-detail-error')).getByRole('button', { name: 'Reload' }))
+    await waitFor(() => { expect(screen.queryByTestId('script-detail-error')).toBeNull() })
+    fireEvent.change(await screen.findByLabelText(en.fieldEpisodes), { target: { value: '2' } })
+    fireEvent.click(screen.getByText(en.gateSubmit))
+    await screen.findByTestId('writing-episode')
     const readsBeforeFocusChange = readScript.mock.calls.length
     await choose('writing-episode', /^Ep 2 /)
     await waitFor(() => {
@@ -547,7 +553,6 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       title: 'Uncached Script',
       methodId: method.id,
       source: { documentId: source.id, version: source.currentVersion },
-      episodes: [{ episode: 1, title: 'Ep 1' }],
     })
     fireEvent.click(screen.getByTestId('script-detail-back'))
     await act(async () => {
@@ -566,7 +571,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     await waitFor(() => {
       expect(readScript.mock.calls.length).toBeGreaterThan(readsBeforeReload)
       expect(screen.getByTestId('script-detail-title').textContent).toBe('Uncached Script')
-      expect(screen.getByTestId('writing-primary').textContent).toBe('Start writing: Script Draft')
+      expect(screen.getByTestId('writing-primary').textContent).toBe(en.gateSubmit)
     })
   })
 
@@ -651,8 +656,6 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       expect(within(modal).getByTestId('create-script-document').textContent).toContain(source.title)
     })
 
-    // Configure 2 episodes
-    fireEvent.change(await within(modal).findByLabelText(en.fieldEpisodes), { target: { value: '2' } })
 
     const submitButton = within(modal).getByRole<HTMLButtonElement>('button', { name: en.createSubmit })
     await waitFor(() => { expect(submitButton.disabled).toBe(false) })
@@ -671,10 +674,6 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       title: 'Double Click Test',
       methodId: method.id,
       source: { documentId: source.id, version: source.currentVersion },
-      episodes: [
-        { episode: 1, title: 'Episode 1' },
-        { episode: 2, title: 'Episode 2' },
-      ],
     })
 
     await act(async () => {
@@ -846,9 +845,11 @@ describe('ui-playbooks Cordis client plugin registration', () => {
       title: 'Plugin Seeded Script',
       methodId: method.id,
       source: { documentId: source.id, version: source.currentVersion },
-      episodes: [{ episode: 1, title: 'Episode 1' }, { episode: 2, title: 'Episode 2' }],
     })
-    bench.playbooks.update({ scriptId: script.id, expectedRevision: script.revision }, {
+    const confirmed = bench.playbooks.update({ scriptId: script.id, expectedRevision: script.revision }, {
+      kind: 'setEpisodeCount', count: 2, confirmed: false,
+    })
+    bench.playbooks.update({ scriptId: script.id, expectedRevision: confirmed.revision }, {
       kind: 'deleteEpisode', episode: 1, confirmed: false,
     })
 
@@ -982,7 +983,6 @@ describe('method editor', () => {
     const source = bench.documents.create(scope, { title: 'Story', kind: 'text', content: 'Rain', author: 'person' })
     const script = bench.playbooks.create(scope, {
       title: 'Existing', methodId: method.id, source: { documentId: source.id, version: source.currentVersion },
-      episodes: [{ episode: 1, title: 'Pilot' }],
     })
     let reset: (() => void) | undefined
     const actions: PlaybooksActions = {

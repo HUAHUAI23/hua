@@ -74,10 +74,10 @@ export function studio(
   })
   function create(definition = method, count = 3) {
     const source = documents.create(scope, { title: '原文', content: PLAYBOOK_SOURCE_OUTLINE, kind: 'text', author: 'person' })
-    return runner.create(scope, {
+    const work = runner.create(scope, {
       title: '雨夜灯塔', methodId: runner.publish(scope, definition).id, source: { documentId: source.id, version: 1 },
-      episodes: Array.from({ length: count }, (_, i) => ({ episode: i + 1, title: '第' + (i + 1) + '集' })),
     })
+    return runner.update({ scriptId: work.id, expectedRevision: work.revision }, { kind: 'setEpisodeCount', count, confirmed: false })
   }
   return { database, runner, chains, documents, execute, create, playbooks }
 }

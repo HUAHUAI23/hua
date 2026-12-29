@@ -17,6 +17,7 @@ export interface StepItem {
 export type PrimaryAction =
   /** again 表示该步骤已有稿件或候选稿，重写会替换它。 */
   | { readonly kind: 'write', readonly again: boolean }
+  | { readonly kind: 'gate', readonly count: number }
   | { readonly kind: 'writing' }
   | { readonly kind: 'check' }
   | { readonly kind: 'candidate' }
@@ -82,6 +83,7 @@ export function primaryAction(view: ScriptView, context: PrimaryContext): Primar
     return context.candidate ? { kind: 'confirm', following } : { kind: 'candidate' }
   }
   if (actions.includes('amend')) return { kind: context.draftStale ? 'sync' : 'amend' }
+  if (view.suggestedEpisodeCount !== undefined) return { kind: 'gate', count: view.suggestedEpisodeCount }
   const state = stepItems(view).find(item => item.current)?.status
   if (state === 'done') {
     if (following?.missing) return { kind: 'prerequisite', position: following.missing }

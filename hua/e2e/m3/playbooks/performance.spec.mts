@@ -44,7 +44,8 @@ beforeAll(async () => {
   const work = create(method, 100)
   const scriptId = work.id
   for (let i = 1; i < 20; i++) {
-    runner.create(scope, { title: '新作' + i, methodId: work.methodId, source: work.source, episodes: work.episodes })
+    const item = runner.create(scope, { title: '新作' + i, methodId: work.methodId, source: work.source })
+    runner.update({ scriptId: item.id, expectedRevision: item.revision }, { kind: 'setEpisodeCount', count: 100, confirmed: false })
   }
   const basisRefs = [work.source]
   const inputs = JSON.stringify([{ ...work.source, position: null }])

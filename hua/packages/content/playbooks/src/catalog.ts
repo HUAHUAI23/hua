@@ -17,7 +17,7 @@ import { basis, excerpt, ScriptState, validateCreation, validateEpisodes, valida
 import { CheckpointReader, saveCheckpoint } from './stored-checkpoints.ts'
 import { fingerprint, storedDefinition, storedMethod, storedScope } from './stored-method.ts'
 import type {
-  CreateScriptInput, Edit, RunId, StepId, MethodDefinition, MethodId, MethodSnapshot, MethodSummary, Page, PageOf, ScriptId, ScriptSummary,
+  CreateScriptInput, Edit, EpisodeSpec, RunId, StepId, MethodDefinition, MethodId, MethodSnapshot, MethodSummary, Page, PageOf, ScriptId, ScriptSummary,
 } from './types.ts'
 
 /** Host 绑定已登记迁移的数据库、同一实例的 DOC 和访问策略。 */
@@ -89,7 +89,7 @@ function text(value: unknown): string {
   return value
 }
 
-function episodes(json: unknown): CreateScriptInput['episodes'] {
+function episodes(json: unknown): readonly EpisodeSpec[] {
   const value: unknown = JSON.parse(text(json))
   if (!Array.isArray(value)) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
   const parsed = value.map(item => {
@@ -115,11 +115,12 @@ function scriptSummary(row: SqliteRow): ScriptSummary {
   const count = episodes(row.episodes_json).length
   let total = 0
   for (const stage of parsed.stages) {
+    if (stage.episodic && !count) { total++; break }
     for (const step of stage.steps) total += step.scope === 'episode' ? count : 1
   }
   return {
     id: brandString<ScriptId>(text(row.id)), scope, methodId, title: text(row.title),
-    episodeCount: parsed.stages.some(stage => stage.episodic) ? count : null,
+    episodeCount: count || null,
     archived: row.archived === 1, excerpt: text(row.excerpt),
     revision: number(row.revision), updatedAt: number(row.updated_at), progress: { completed: 0, total },
   }
@@ -170,7 +171,7 @@ export function createPlaybookCatalogCore(
     const scope = storedScope(row)
     authorize(scope)
     const snapshot = method(db, brandString<MethodId>(text(row.method_id)), scope, true)
-    const input: CreateScriptInput = {
+    const input = {
       title: text(row.title), methodId: snapshot.id,
       source: { documentId: DocumentIdSchema.parse(row.source_document_id), version: number(row.source_version) },
       episodes: episodes(row.episodes_json),
@@ -182,7 +183,7 @@ export function createPlaybookCatalogCore(
     work.archived = row.archived === 1
     work.excerpt = text(row.excerpt)
     if (row.episode_keys !== null) {
-      const { keys, last } = z.object({ keys: z.array(z.int().positive()), last: z.int().positive() })
+      const { keys, last } = z.object({ keys: z.array(z.int().positive()), last: z.int().nonnegative() })
         .parse(JSON.parse(text(row.episode_keys)))
       if (keys.length !== input.episodes.length || keys.some((key, i) => key > last || key <= (keys[i - 1] ?? 0))) {
         throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
@@ -237,7 +238,7 @@ export function createPlaybookCatalogCore(
     db.writeSyncable('scripts', {
       id, scope_kind: scope.kind, scope_id: scope.id, title: input.title, method_id: input.methodId,
       source_document_id: input.source.documentId, source_version: input.source.version,
-      episodes_json: JSON.stringify(input.episodes), revision: 1, excerpt: description,
+      episodes_json: '[]', revision: 1, excerpt: description,
       create_request: request?.id ?? null, create_hash: request?.hash ?? null,
     })
     return id
@@ -339,8 +340,8 @@ export function createPlaybookCatalogCore(
     createFromText(scope, input, author) {
       authorize(scope)
       validateText(input)
-      const { title, methodId, episodes, text: content, requestId } = input
-      const hash = fingerprint(JSON.stringify([title, methodId, content, episodes.map(e => [e.episode, e.title]), author]))
+      const { title, methodId, text: content, requestId } = input
+      const hash = fingerprint(JSON.stringify([title, methodId, content, author]))
       const result = storage(() => database.transaction(db => {
         const prior = db.get('SELECT id, create_hash FROM scripts WHERE scope_kind=? AND scope_id=? AND create_request=?',
           [scope.kind, scope.id, requestId])
@@ -350,7 +351,7 @@ export function createPlaybookCatalogCore(
         }
         method(db, methodId, scope)
         const { version } = insertDocument(db, scope, { title, content, kind: 'text', author })
-        const id = insertScript(db, scope, { title, methodId, episodes, source: basis(version) }, excerpt(content), { id: requestId, hash })
+        const id = insertScript(db, scope, { title, methodId, source: basis(version) }, excerpt(content), { id: requestId, hash })
         return { id, version }
       }))
       if (result.version) {
@@ -369,12 +370,13 @@ export function createPlaybookCatalogCore(
       let created: ReturnType<typeof insertDocument> | undefined
       const work = storage(() => database.transaction(db => {
         const work = editable(db, edit)
-        const removed = change.kind === 'deleteEpisode' ? work.episodeKeys[change.episode - 1] : undefined
+        const previousKeys = [...work.episodeKeys]
         work.update(change, (title, content) => {
           created = insertDocument(db, work.method.scope, { title, content, author, kind: 'text' })
           return created.view.id
         })
-        if (removed !== undefined) {
+        for (const removed of previousKeys) {
+          if (work.episodeKeys.includes(removed)) continue
           for (const row of db.all('SELECT id FROM script_checkpoints WHERE script_id=? AND episode_no=? AND deleted_at IS NULL',
             [work.id, removed])) db.writeSyncable('script_checkpoints', { id: text(row.id), deleted: true })
         }

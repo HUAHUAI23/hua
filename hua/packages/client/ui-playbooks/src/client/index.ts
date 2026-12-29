@@ -33,7 +33,6 @@ import { ConversationDockHost, createConversationDock } from './conversationDock
 import { createPlaceStore } from './place.ts'
 import { CreateScriptModal, emptyScriptDraft, type CreateScriptModalProps, type ScriptDraft } from './CreateScriptModal.tsx'
 import {
-  buildInitialEpisodes,
   buildMethodPickerItems,
   computeBookCompletedStages,
   extractPlaybookErrorCode,
@@ -43,8 +42,6 @@ import {
   isSourceDocumentEligible,
   mapPlaybookErrorKey,
   MAX_SCRIPT_TITLE_LENGTH,
-  MAX_WIZARD_EPISODES,
-  detectEpisodeCount,
   formatUpdatedAt,
   parseEpisodeInput,
   resolveCanvasPlaybookScope,
@@ -80,7 +77,6 @@ import {
 import { ScriptDetailShell, type ScriptDetailShellProps } from './ScriptDetailShell.tsx'
 
 export {
-  buildInitialEpisodes,
   buildMethodPickerItems,
   computeBookCompletedStages,
   createPlaybooksQueryClient,
@@ -95,14 +91,12 @@ export {
   isSourceDocumentEligible,
   mapPlaybookErrorKey,
   MAX_SCRIPT_TITLE_LENGTH,
-  MAX_WIZARD_EPISODES,
   MethodLibraryView,
   MethodPicker,
   PlaybookBookCover,
   playbooksKeys,
   PlaybooksWorkspace,
   BUILTIN_METHOD_ID,
-  detectEpisodeCount,
   formatUpdatedAt,
   parseEpisodeInput,
   resolveCanvasPlaybookScope,

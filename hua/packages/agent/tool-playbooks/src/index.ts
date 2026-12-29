@@ -9,7 +9,7 @@ import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import type {} from '@hua/connections'
 import type { BasisRef, DocumentScope } from '@hua/documents'
-import { admitMaterialAttachment, BUILTIN_METHOD_ID, defaultMethod, exportMethod, previewMethodImport, PlaybookError, type CheckpointId, type ReopenManuscript, type ReopenTarget, type MethodId, type PlaybookErrorCode, type RequestId, type ScriptChange, type RunId, type ScriptId } from '@hua/playbooks'
+import { admitMaterialAttachment, BUILTIN_METHOD_ID, MAX_EPISODES, defaultMethod, exportMethod, previewMethodImport, PlaybookError, type CheckpointId, type ReopenManuscript, type ReopenTarget, type MethodId, type PlaybookErrorCode, type RequestId, type ScriptChange, type RunId, type ScriptId } from '@hua/playbooks'
 import { checkKeys, create, definition, basis, document, episode, focus, integer, position, publish, text } from './input.ts'
 import { builtinLanguage, libraryMethod, lookup, preview, read, receipt, running, scoped } from './read.ts'
 import { listRevisions, prepareRevision, reverse, revisions, rewrite } from './draft.ts'
@@ -73,7 +73,7 @@ async function authorize(ctx: Context, exec: ToolExecution, access: PlaybookTool
   const answer = await approval.request({
     agent: exec.agent, toolName: exec.name, callId: exec.callId, signal: exec.signal,
     reason: `请确认本次工作台操作，付费授权不包含此决定。${reason}`,
-  }, exec.name === 'playbook_export_work' ? 'confirmation' : 'permission')
+  }, exec.name === 'playbook_export_work' || exec.name === 'playbook_episode_count' ? 'confirmation' : 'permission')
   if (answer !== 'allowed-once' || !isDeepStrictEqual(access, binding(ctx, exec))) {
     throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
   }
@@ -196,23 +196,25 @@ function register(ctx: Context): void {
       return { status: 'exported', methodId, json: file.slice(offset, end), ...(end < file.length && { next: { offset: end, ...(language && { language }) } }) }
     })
 
-  instant('playbook_create', '用内置短剧创作方法（23 步）或已发布方法、当前原文版本及从 1 开始的连续集目录创建作品。', 'draft', create,
+  instant('playbook_create', '用内置短剧创作方法（23 步）或已发布方法、当前原文版本创建作品。到分集阶段才用 playbook_episode_count 确认总集数。', 'draft', create,
     (args, scope) => {
-      const { methodId, language, title, source, episodes } = args
+      const { methodId, language, title, source } = args
       if (methodId !== undefined && language !== undefined) throw new PlaybookError('HUA_PLY_INVALID_METHOD')
       const id = methodId === undefined
         ? ctx.playbooks.publish(scope, { ...defaultMethod(language ?? 'zh-Hans'), purpose: 'builtin' }).id
         : brandString<MethodId>(methodId)
-      const work = ctx.playbooks.create(scope, { title, episodes, methodId: id, source: document(source) })
-      return { status: 'created', scriptId: work.id, revision: work.revision, position: { ...work.focus } }
+      const work = ctx.playbooks.create(scope, { title, methodId: id, source: document(source) })
+      return { status: 'created', scriptId: work.id, revision: work.revision, position: { ...work.focus },
+        ...(work.suggestedEpisodeCount && { suggestedEpisodeCount: work.suggestedEpisodeCount }) }
     })
 
   instant('playbook_create_from_text', '把提供的原文保存为文档并创建作品，返回作品与文档 ID。重试沿用同一请求 ID。', 'draft',
-    { title: text, methodId: text, text, requestId: text, episodes: create.episodes }, (args, scope) => {
+    { title: text, methodId: text, text, requestId: text }, (args, scope) => {
       const work = ctx.playbooks.createFromText(scope, {
         ...args, methodId: brandString<MethodId>(args.methodId), requestId: brandString<RequestId>(args.requestId),
       }, 'agent')
-      return { status: 'created', scriptId: work.id, revision: work.revision, document: { ...work.source }, position: { ...work.focus } }
+      return { status: 'created', scriptId: work.id, revision: work.revision, document: { ...work.source }, position: { ...work.focus },
+        ...(work.suggestedEpisodeCount && { suggestedEpisodeCount: work.suggestedEpisodeCount }) }
     })
 
   function target(scope: DocumentScope, args: InferArgs<typeof edit>) {
@@ -275,6 +277,18 @@ function register(ctx: Context): void {
       ctx.playbooks.remove(selected)
       return { status: 'deleted', scriptId: selected.scriptId }
     }, args => `删除作品 ${args.scriptId}？文档和画布内容会保留。`)
+  instant('playbook_episode_count', '读取作品状态，有 suggestedEpisodeCount 时向作者提出总集数建议，经确认后开始分集。已分集可修改总数（1–100），缩减会删除尾部各集及其采纳稿。', 'draft',
+    { ...edit, count: integer }, (args, scope) => {
+      const work = scoped(scope, ctx.playbooks.read(brandString<ScriptId>(args.scriptId)))
+      if ((!work.episodeCount && !work.suggestedEpisodeCount) || args.count === work.episodeCount
+        || args.count < 1 || args.count > MAX_EPISODES) throw new PlaybookError('HUA_PLY_INVALID_POSITION')
+      const removal = work.episodeCount && args.count < work.episodeCount
+        ? `将删除第 ${args.count + 1} 至 ${work.episodeCount} 集及其采纳稿。` : ''
+      return {
+        reason: `将《${work.title}》的总集数设为 ${args.count} 集？` + removal,
+        commit: () => update(scope, args, { kind: 'setEpisodeCount', count: args.count, confirmed: true }),
+      }
+    })
   instant('playbook_episode_add', '在分集作品末尾增加一集，返回集数、作品 ID 和新修订。', 'draft', { ...edit, title: text },
     (args, scope) => update(scope, args, { kind: 'addEpisode', title: args.title }))
   instant('playbook_episode_rename', '修改指定集的标题，返回作品 ID 和新修订。', 'draft', { ...edit, episode: integer, title: text },
@@ -388,7 +402,8 @@ function register(ctx: Context): void {
         if (!args.restoreRunId) throw new PlaybookError('HUA_PLY_MISSING_INPUT')
         const restore = brandString<RunId>(args.restoreRunId)
         const work = ctx.playbooks.decide({ scriptId, expectedRevision: args.expectedRevision }, runId, { restore })
-        return { status: 'restored', scriptId, runId: restore, revision: work.revision, position: { ...work.focus } }
+        return { status: 'restored', scriptId, runId: restore, revision: work.revision, position: { ...work.focus },
+        ...(work.suggestedEpisodeCount && { suggestedEpisodeCount: work.suggestedEpisodeCount }) }
       }
       const work = ctx.playbooks.decide({ scriptId, expectedRevision: args.expectedRevision }, runId, args.action)
       const cp = work.checkpoints.find(item => item.kind === 'adopt' && item.runId === runId)

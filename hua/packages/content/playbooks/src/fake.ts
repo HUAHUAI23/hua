@@ -151,7 +151,7 @@ export function createFakePlaybooks(options: FakePlaybooksOptions): Playbooks {
       const snapshot = method(input.methodId)
       if (!sameScope(snapshot.scope, scope)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
       const description = validateCreation(scope, input, options.documents)
-      const work = new ScriptState(snapshot, structuredClone(input), options.documents, brandString<ScriptId>(uuidv7()), 1, Date.now())
+      const work = new ScriptState(snapshot, { ...structuredClone(input), episodes: [] }, options.documents, brandString<ScriptId>(uuidv7()), 1, Date.now())
       work.excerpt = description
       scripts.set(work.id, work)
       notify(options.onChanged, { scope, methodId: snapshot.id, scriptId: work.id, revision: work.revision })
@@ -160,17 +160,17 @@ export function createFakePlaybooks(options: FakePlaybooksOptions): Playbooks {
     createFromText(scope, input, author) {
       authorize(scope)
       validateText(input)
-      const { methodId, title, text, episodes, requestId } = input
+      const { methodId, title, text, requestId } = input
       if (!sameScope(method(methodId).scope, scope)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
       const key = JSON.stringify([scope.kind, scope.id, requestId])
-      const payload = JSON.stringify([title, methodId, text, episodes.map(e => [e.episode, e.title]), author])
+      const payload = JSON.stringify([title, methodId, text, author])
       const prior = requests.get(key)
       if (prior) {
         if (prior.payload !== payload) throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT')
         return script(prior.id).view()
       }
       const doc = options.documents.create(scope, { title, kind: 'text', author, content: text })
-      const view = this.create(scope, { title, methodId, episodes, source: { documentId: doc.id, version: 1 } })
+      const view = this.create(scope, { title, methodId, source: { documentId: doc.id, version: 1 } })
       requests.set(key, { id: view.id, payload })
       return view
     },

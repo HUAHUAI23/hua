@@ -135,6 +135,15 @@
   width: clamp(160px, 20vw, 280px);
 }
 
+.episodeForm,
+.episodeForm label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
 .episodeCountInput {
   max-width: 96px;
 }
