@@ -80,6 +80,8 @@ interface ReplayOptions {
   expectHostExit?: boolean
   /** Patch entries appended after the mock profile; a later entry replaces the config of an earlier one. */
   patch?: string
+  /** 不预置连接，生成请求经产品路由发往这个本机模拟厂商。 */
+  vendorOrigin?: string
   /** Enable full M2 image + async video provider replay (`startAsyncProviderReplay`). */
   asyncProviders?: AsyncProviderReplayOptions
 }
@@ -149,6 +151,11 @@ ${useAsyncProviders ? `- id: hua-generation-volcengine-ark
 - insert:
     - id: hua-async-provider-replay
       name: ${JSON.stringify(join(import.meta.dirname, 'async-provider-plugin.mjs'))}
+` : options.vendorOrigin ? `- insert:
+    - id: hua-vendor-route
+      name: ${JSON.stringify(join(import.meta.dirname, 'vendor-route-plugin.mjs'))}
+      config:
+        origin: ${JSON.stringify(options.vendorOrigin)}
 ` : `- insert:
     - id: hua-image-replay
       name: ${JSON.stringify(join(import.meta.dirname, 'image-provider.mjs'))}

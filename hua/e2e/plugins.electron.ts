@@ -418,6 +418,35 @@ test('启动失败的插件在「插件」页说明原因，可以停用和卸�
   }, { llm: model.llm })
 })
 
+test('模型插件的接口版本不符时不加载并说明原因，改好后可重新安装', async () => {
+  const model = scriptedModel()
+  await withApp(async app => {
+    const { page, home } = app
+    const chat = driver(app, model)
+    const source = join(home, 'river-generation')
+    await cp(modelTemplate, source, { recursive: true })
+    const entry = join(source, 'index.js')
+    const template = await readFile(entry, 'utf8')
+    await writeFile(entry, template.replace('apiVersion: 1', 'apiVersion: 2'))
+    const reason = '生成厂商接口版本不兼容：插件使用 2，当前 Hua 支持 1。请更新插件或 Hua'
+    const failed = await chat.manage('install_bundle', { target: source })
+    expect(failed).toMatch(/application\W+failed/)
+    expect(failed).toContain(reason)
+    await page.getByRole('button', { name: 'Plugins', exact: true }).click()
+    await page.getByRole('button', { name: 'View @local/river-generation', exact: true }).click()
+    await expect(page.getByText(`Reason: ${reason}`)).toBeVisible()
+    await page.screenshot({ path: test.info().outputPath('incompatible.png') })
+
+    // 指南要求改好文件后先卸载再安装。
+    await writeFile(entry, template)
+    const target = '@local/river-generation'
+    expect(await chat.manage('remove_bundle', { target })).toMatch(/application\W+applied/)
+    expect(await chat.manage('install_bundle', { target: source })).toMatch(/application\W+applied/)
+    await chat.newSession()
+    expect((await chat.send('CALL list_models {"kind":"video"}')).result).toContain('video/river/motion')
+  }, { llm: model.llm })
+})
+
 test('插件在当前对话的画布上增加节点，生成前按设置询问或直接提交', async () => {
   const model = scriptedModel()
   await withApp(async (app) => {

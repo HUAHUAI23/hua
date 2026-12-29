@@ -4,10 +4,11 @@
 
 ## 插件注册什么
 
-Host 插件声明 `inject = ['connections', 'generation']`，在 `apply` 里用 `ctx.effect(() => ctx.connections.registerGenerationVendor({ id, name, icon, keyUrl, offers, models, probe }))` 注册。方法同步返回清理函数。插件作者指南和可安装示例放在 [hua-plugin](../../packages/agent/skills/hua-plugin/SKILL.md) 旁。
+Host 插件声明 `inject = ['connections', 'generation']`，在 `apply` 里用 `ctx.effect(() => ctx.connections.registerGenerationVendor({ apiVersion: 1, id, name, icon, keyUrl, offers, models, probe }))` 注册。方法同步返回清理函数。一页说明和可安装模板在 [model-plugin](../../packages/agent/skills/model-plugin/SKILL.md)，助手按它接入新模型。
 
 | 字段 | 约定 |
 | --- | --- |
+| `apiVersion` | 当前为 `1`。注册时先核对，缺少或不一致时整批拒绝，错误写明插件与 Hua 各自的版本，「插件」页显示原因。只有已有插件无法继续工作的改动才递增，新增可选字段不递增。 |
 | `id`、`name`、`icon`、`keyUrl` | 稳定的厂商 ID、显示名、内嵌 PNG 图标、HTTPS 取密钥链接。Host 检查非空、图标类型与大小、地址合法性。 |
 | `offers` | 在 `image` 和 `video` 中至少声明一项。`audio` 预留，注册时拒绝。沿用 [VendorOffer](../../packages/model-catalog/model-catalog/src/vendors.ts) 的 `format`、`families`、`baseUrl` 和可选 `relayFormat`。默认地址用 HTTPS。本机回环地址 `127.0.0.1`、`localhost`、`[::1]` 也可用 HTTP，仍需填写密钥。 |
 | `models` | 每个用途至少提供一组 `{ spec, callers }`。沿用 [ModelSpec](../../packages/generation/generation/src/index.ts)，允许省略 `pricingProfile`。模型键为 `用途/厂商ID/模型ID`。`callers` 为 [ModelCaller](../../packages/provider-callers/provider-callers/src/index.ts) 数组，逐项匹配模型键与 `apiFormats`，禁止通配符。 |
