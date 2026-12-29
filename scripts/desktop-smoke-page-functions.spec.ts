@@ -65,6 +65,15 @@ function offendingCalls(text: string): number[] {
 }
 
 describe('desktop acceptance page functions', () => {
+  it('resolves names in the installed-package entry before running platform checks', () => {
+    const program = ts.createProgram([entry], {
+      allowJs: true, checkJs: true, noResolve: true, skipLibCheck: true, types: [], target: ts.ScriptTarget.ESNext,
+    })
+    // TS2304 and TS2552 both report an undeclared name, with or without a spelling suggestion.
+    const missing = program.getSemanticDiagnostics().filter(d => d.code === 2304 || d.code === 2552)
+    expect(missing.map(d => d.messageText)).toEqual([])
+  })
+
   it('reports named functions inside a function sent to the page', () => {
     expect(offendingCalls('page.evaluate(() => { const check = () => {}; check() })')).toEqual([1])
     expect(offendingCalls('page.waitForFunction(() => { function check() {} return check })')).toEqual([1])

@@ -245,8 +245,7 @@ function assertHostCloud(output, environment) {
 }
 
 async function assistantSettings(page) {
-  await page.getByRole('button', { name: SETTINGS_TRIGGER }).first().click()
-  const settings = page.getByRole('dialog', { name: SETTINGS_TRIGGER })
+  const settings = await openSettings(page)
   await settings.getByRole('button', { name: /^(Assistant models|助手模型)$/u }).click()
   return settings
 }
