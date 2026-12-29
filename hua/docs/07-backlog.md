@@ -302,4 +302,7 @@
 | UF-3 | 弹窗尺寸与画布卡片 [#1177](https://github.com/HUAHUAI23/hua/issues/1177) | 3 | 无 |
 | UF-4 | 重做画布内的角色与场景面板 [#1178](https://github.com/HUAHUAI23/hua/issues/1178) | 3 | REL-2 |
 | UF-5 | 到分集阶段才确定集数，写作流程对齐 mina [#1179](https://github.com/HUAHUAI23/hua/issues/1179) | 4 | 无 |
+| IMG-1 | 图片裁切 [#1162](https://github.com/HUAHUAI23/hua/issues/1162) | 3 | REL-2、UF-2 |
+| IMG-2 | 图片标注 [#1180](https://github.com/HUAHUAI23/hua/issues/1180) | 3.5 | IMG-1 |
+| IMG-3 | 多图拼图 [#1181](https://github.com/HUAHUAI23/hua/issues/1181) | 2.5 | IMG-1 |
 | UX-GRP | 空分组、拖入分组与加入分组 [#1163](https://github.com/HUAHUAI23/hua/issues/1163) | 2.5 | REL-2 |
