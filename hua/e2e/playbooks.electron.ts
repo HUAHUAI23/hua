@@ -1027,6 +1027,107 @@ test('助手在画布对话中发起的写作同样可看过程，逐集写作�
   })
 })
 
+test('分集自动连写展示集范围与预计费用，实时推进多集并支持随时停止与助手连写', async () => {
+  test.setTimeout(180_000)
+  const agentRequest = '帮我继续自动连写到第 3 集'
+  const model = scriptedModel(() => ({ scriptId: '', revision: 0 }))
+  const episodes = [stagedText(), stagedText(), stagedText(), stagedText()]
+  let writes = 0
+  await withApp(async app => {
+    const { page } = app
+    const { createScript, chooseEpisode, candidate, send } = workbench(app, model)
+    await app.resizeWindow(1440, 900)
+    await useChinese(page)
+    await createScript(4)
+    const detail = page.getByTestId('playbook-script-detail')
+    const live = detail.getByTestId('live-manuscript')
+
+    // 展开集范围选择器，选择连写到第 3 集，确认显示范围、集数、步数与预计费用且无额外弹窗。
+    await page.getByTestId('writing-episode').click()
+    const popover = page.getByTestId('episode-scope-popover')
+    await expect(popover).toBeVisible()
+    await expect(popover.getByText('已完成 0 / 4 集', { exact: true })).toBeVisible()
+    await popover.getByTestId('auto-write-increase').click()
+    await popover.getByTestId('auto-write-increase').click()
+    await expect(popover.getByTestId('auto-write-range')).toHaveText('第 1–3 集')
+    const estimate = popover.getByTestId('auto-write-estimate')
+    await expect(estimate).toContainText('3 集 · 3 步 · ')
+    await expect(estimate).not.toContainText('UNPRICED')
+    await expect(estimate).not.toContainText('免费')
+    await captureThemes(page, 'auto-write-1-picker')
+
+    // 启动自动连写，第 1 集自动采用后直接进入第 2 集并复用实时稿件显示。
+    await popover.getByTestId('auto-write-start').click()
+    await expect(popover).toHaveCount(0)
+    await expect.poll(() => writes).toBe(1)
+    episodes[0].write('# 第 1 集 雾港密信\n\n第一场 雾港 夜\n\n林岚提灯踏上栈桥，从船夫手里接过密信。')
+    episodes[0].end()
+    await expect.poll(() => writes).toBe(2)
+    episodes[1].write('# 第 2 集 渡船失联\n\n第一场 栈桥 夜\n\n渡船失联，雾笛在海面回响，林岚快步跑向灯塔。\n\n')
+    await expect(page.getByTestId('writing-episode')).toHaveAttribute('data-value', '2')
+    await expect(live).toContainText('渡船失联，雾笛在海面回响')
+    const notice = detail.getByTestId('auto-write-notice')
+    await expect(notice).toContainText('正在连写第 1–3 集 · 当前第 2 集（2/3）')
+    await captureThemes(page, 'auto-write-2-running')
+
+    // 连写途中展开集选择器，可查看已完成集数、当前正在写的集和停止操作。
+    await page.getByTestId('writing-episode').click()
+    await expect(popover.getByText('已完成 1 / 4 集', { exact: true })).toBeVisible()
+    await expect(popover.getByTestId('auto-write-row')).toContainText('正在连写第 1–3 集 · 当前第 2 集（2/3）')
+    await captureThemes(page, 'auto-write-3-scope-open')
+    await page.keyboard.press('Escape')
+
+    // 随时停止连写，第 2 集保留未完成正文，第 1 集已采用稿件完好保留。
+    await detail.getByTestId('auto-write-notice-stop').click()
+    await expect(notice).toHaveCount(0)
+    await expect(detail.getByTestId('unfinished-manuscript')).toContainText('渡船失联，雾笛在海面回响')
+    await chooseEpisode(1)
+    await expect(candidate().getByText('已采用 v1', { exact: true })).toBeVisible()
+    await expect(candidate()).toContainText('从船夫手里接过密信')
+
+    // 会话切换到「直接生成」后，助手复用同一 Host 连写操作推进完第 2–3 集且无需额外审批。
+    await page.getByRole('button', { name: /^(Access mode|访问模式)/ }).click()
+    await page.getByRole('menuitem', { name: '直接生成', exact: true }).click()
+    await send(agentRequest)
+    await expect.poll(() => writes).toBe(3)
+    episodes[2].write('# 第 2 集 渡船失联\n\n第一场 栈桥 夜\n\n林岚在灯塔顶层截获求救信号，锁定沉船海域。')
+    episodes[2].end()
+    await expect.poll(() => writes).toBe(4)
+    episodes[3].write('# 第 3 集 暗礁孤灯\n\n第一场 暗礁 黎明\n\n破晓时分，林岚在暗礁旁救起船长并解开密信。')
+    episodes[3].end()
+    await expect(page.getByTestId('writing-episode')).toHaveAttribute('data-value', '3')
+    await expect(candidate().getByText('已采用 v1', { exact: true })).toBeVisible()
+    await expect(candidate()).toContainText('解开密信')
+    await page.getByTestId('writing-episode').click()
+    await expect(popover.getByText('已完成 3 / 4 集', { exact: true })).toBeVisible()
+    await captureThemes(page, 'auto-write-4-completed')
+    await page.keyboard.press('Escape')
+  }, {
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
+      if (blocks.some(block => block.type === 'text' && block.text?.includes(instruction))) {
+        const current = episodes[writes++] ?? stagedText()
+        return { chunks: current.chunks }
+      }
+      const index = blocks.findLastIndex(block => block.text === agentRequest)
+      if (index < 0) return model.reply(blocks, options.defaultReply)
+      const results = blocks.slice(index + 1).filter(block => block.type === 'tool_result')
+      if (results.length > 0) return '已启动自动连写到第 3 集。'
+      const context = writingContext(blocks.slice(index))
+      if (!context) return '未收到当前作品位置'
+      return {
+        name: 'playbook_auto_write',
+        input: {
+          scriptId: context.scriptId,
+          expectedRevision: context.expectedRevision,
+          stageId: stage,
+          toEpisode: 3,
+          requestId: 'e2e-agent-auto-3',
+        },
+      }
+    }),
+  })
+})
+
 test('同一会话中排队的改稿意见在切换作品后仍修改发送时的候选稿', async () => {
   const model = scriptedModel(() => ({ scriptId: '', revision: 0 }))
   const busy = '先帮我想一个片名'
