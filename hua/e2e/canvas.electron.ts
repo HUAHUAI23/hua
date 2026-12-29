@@ -1073,11 +1073,20 @@ test('视口导航支持框选、空格平移、小地图和键盘缩放', async
     const guide = page.getByRole('dialog', { name: /Shortcuts and canvas gestures|快捷键与画布操作/ })
     await expect(guide.getByText(/Click the zoom percentage|点击缩放百分比/)).toBeVisible()
     await expect(guide.locator('h3')).toHaveCount(4)
-    await expect(guide.locator('dt')).toHaveCount(24)
+    await expect(guide.locator('dt')).toHaveCount(27)
+    for (const [action, key] of [
+      [/^(Select all nodes|全选节点)$/, 'A'],
+      [/^(Copy|复制)$/, 'C'],
+      [/^(Paste nodes or media|粘贴节点或素材)$/, 'V'],
+    ] as const) {
+      const row = guide.locator('dt', { hasText: action }).locator('+ dd')
+      await expect(row.locator('kbd')).toHaveText([modifier, key])
+    }
     await expect(guide.locator('kbd')).toHaveText([
       'Space', modifier, modifier, '+', modifier, '−', '⇧', 'F',
-      modifier, '⇧', modifier, '⇧', modifier, 'Z', modifier, '⇧', 'Z',
-      modifier, 'D', 'Backspace', 'Delete', 'Enter', '⇧', 'Enter', '/', 'Esc',
+      modifier, '⇧', modifier, '⇧', modifier, 'A', 'Esc',
+      modifier, 'Z', modifier, '⇧', 'Z', modifier, 'C', modifier, 'V', modifier, 'D',
+      'Backspace', 'Delete', 'Enter', '⇧', 'Enter', '/', 'Esc',
     ])
     await page.screenshot({ path: test.info().outputPath('guide.png') })
     await page.keyboard.press('Escape')
