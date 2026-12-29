@@ -37,7 +37,7 @@ import type {
 import type { AgentUndoStatus, CanvasMeta } from '@hua/canvas/types'
 import type { InsertPlanInput, InsertPlanResult, PlanOrigin } from '@hua/canvas'
 import type { CanvasPreview, CanvasTarget, CanvasAddLeaf, CanvasAddNode, CanvasEdit, CanvasDelta, CanvasFrame, CanvasAck, CanvasCreateRequest, CanvasView, CanvasListValue } from './types.ts'
-import { CanvasError, canvasProject, groupDisplayPositions } from '@hua/canvas'
+import { CanvasError, canvasProject } from '@hua/canvas'
 import {
   CanvasEdgeSchema, CanvasIdSchema, CanvasNodeSchema, DocumentIdSchema, ModelKeySchema, NodeIdSchema, ProjectIdSchema,
 } from '@hua/contracts'
@@ -520,23 +520,21 @@ export class CanvasRemoteController extends TypertRemoteService {
     return view
   }
 
-  /** Read recent image IDs and a compact layout without transmitting the document. */
+  /** Read the node count and newest image or video IDs for a gallery cover. */
   @Remote('preview')
   preview(target: CanvasTarget): CanvasPreview {
     const { nodes } = this.ctx.canvas.read(CanvasIdSchema.parse(target.canvasId))
-    const images = new Set<MediaObjectId>()
+    const covers = new Set<MediaObjectId>()
     for (const { data } of nodes) {
-      if (data.nodeType === 'local_upload' && data.media?.kind === 'image') images.add(data.media.mediaObjectId)
-      if (data.nodeType === 'image_generation') {
-        for (const version of data.mediaView.versions) for (const media of version.mediaIds) images.add(media)
+      if (data.nodeType === 'local_upload' && (data.media?.kind === 'image' || data.media?.kind === 'video')) {
+        covers.add(data.media.mediaObjectId)
+      }
+      if (data.nodeType === 'image_generation' || data.nodeType === 'video_generation') {
+        for (const version of data.mediaView.versions) for (const id of version.mediaIds) covers.add(id)
       }
     }
-    // Media IDs are UUIDv7, including uploads imported before their current placement.
-    const positions = groupDisplayPositions(nodes)
-    return {
-      count: nodes.length, images: [...images].sort().reverse().slice(0, 3),
-      positions: nodes.slice(0, 60).map(node => positions.get(node.id) ?? node.frame.position),
-    }
+    // UUIDv7 orders imports independently of where the user places or moves a node.
+    return { count: nodes.length, covers: [...covers].sort().reverse().slice(0, 3) }
   }
 
   /** Apply the same directory operation as the assistant. */

@@ -1,7 +1,7 @@
 /** Home gallery, with one preview request per visible canvas. */
 import { type ReactNode, type ChangeEvent, type MouseEvent, useCallback, useEffect, useRef, useState } from 'react'
-import { IconEllipsisOutlineRegular, IconPlusOutlineRegular, Menu, IconSearchOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { Button, ConfirmDeleteDialog, Field, FormDialog, TextInput } from '@hua/ui-kit/client'
+import { IconPlusOutlineRegular, IconSearchOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, ConfirmDeleteDialog, Field, FormDialog, ProjectCard, ProjectGrid, ProjectMenu, ProjectTime, TextInput } from '@hua/ui-kit/client'
 import type { CanvasManagement, CanvasMeta } from '@hua/canvas/types'
 import type { CanvasListValue, CanvasPreview } from '@hua/canvas-yjs/types'
 import type { CanvasPanelInjected } from './panel.tsx'
@@ -23,42 +23,32 @@ interface GalleryProps {
   readonly reload: () => void
 }
 
-function Layout({ positions }: Pick<CanvasPreview, 'positions'>) {
-  if (positions.length === 0) return null
-  const xs = positions.map(point => point.x)
-  const ys = positions.map(point => point.y)
-  const left = Math.min(...xs)
-  const top = Math.min(...ys)
-  const width = Math.max(...xs) - left
-  const height = Math.max(...ys) - top
-  const scale = Math.min(164 / Math.max(1, width), 82 / Math.max(1, height), 0.18)
-  return <svg viewBox="0 0 240 144" aria-hidden="true">
-    {positions.map(({ x, y }, index) => <g key={index}
-      transform={`translate(${102 + (x - left - width / 2) * scale} ${60 + (y - top - height / 2) * scale})`}>
-      <rect width="36" height="24" rx="4" />
-      <path d="M6 7h21M6 12h13" />
-    </g>)}
+// Shared artboard outline from mina's CanvasGeometry and CanvasBoardGeometry.
+function Board({ blank = false }: { blank?: boolean }) {
+  return <svg aria-hidden="true" className={css.board} fill="none" viewBox="0 0 320 200">
+    <rect x="80" y="48" width="160" height="104" rx="6" fill="var(--dsw-alias-bg-layer-1)" stroke="var(--dsw-alias-border-l3)" />
+    <path d="M80 68h160" stroke="var(--dsw-alias-border-l2)" />
+    <path d="M92 58h26" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+    {blank ? <path d="M152 110h16m-8-8v16" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /> : <>
+      <rect x="92" y="80" width="76" height="60" rx="3" fill="var(--dsw-alias-interactive-bg-hover)" />
+      <path d="m100 126 18-18 14 12 12-10 16 16" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+      <path d="M180 87h36m-36 12h48m-48 12h40" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+      <rect x="180" y="128" width="28" height="4" rx="2" fill="var(--dsw-alias-border-l2)" />
+    </>}
   </svg>
 }
 
-function Preview({ data }: { readonly data: CanvasPreview | null | undefined }) {
-  const [failed, setFailed] = useState<readonly string[]>([])
-  const fallback = useCallback((event: React.SyntheticEvent<HTMLImageElement>) => {
-    const id = event.currentTarget.dataset.id
-    if (id) setFailed(previous => [...previous, id])
-  }, [])
-  const images = data?.images.filter(id => !failed.includes(id)) ?? []
-  return <span aria-hidden="true" className={css.preview} data-images={images.length}>
-    {images.length ? images.map(id => <img key={id} data-id={id} loading="lazy" alt=""
-      src={'/hua/media/' + encodeURIComponent(id) + '?v=thumb&rev=1'} onError={fallback} />)
-      : <Layout positions={data?.positions ?? []} />}
-  </span>
+function Preview({ covers }: Pick<CanvasPreview, 'covers'>) {
+  const [index, setIndex] = useState(0)
+  const fallback = useCallback(() => { setIndex(previous => previous + 1) }, [])
+  const id = covers[index]
+  return id ? <img key={id} loading="lazy" alt=""
+    src={'/hua/media/' + encodeURIComponent(id) + '?v=thumb&rev=1'} onError={fallback} /> : <Board />
 }
 
 function CanvasCard({ item, workspaces, actions, t, open, reload }: Pick<GalleryProps, 'workspaces' | 'actions' | 't' | 'open' | 'reload'> & { item: CanvasMeta }) {
   const ref = useRef<HTMLLIElement>(null)
   const [data, setData] = useState<CanvasPreview | null>()
-  const [menu, setMenu] = useState(false)
   const [action, setAction] = useState<Action>()
   const [title, setTitle] = useState('')
   const [busy, setBusy] = useState(false)
@@ -83,16 +73,13 @@ function CanvasCard({ item, workspaces, actions, t, open, reload }: Pick<Gallery
     return () => { active = false; observer?.disconnect() }
   }, [actions, item.id, item.updatedAt])
   const changeTitle = useCallback((event: ChangeEvent<HTMLInputElement>) => { setTitle(event.currentTarget.value) }, [])
-  const toggle = useCallback(() => { setMenu(value => !value) }, [])
-  const closeMenu = useCallback(() => { setMenu(false) }, [])
   const closeDialog = useCallback(() => { setAction(undefined) }, [])
   const select = useCallback((id: string) => {
-    closeMenu()
     if (id !== 'rename' && id !== 'duplicate' && id !== 'delete') return
     setAction(id)
     setError(false)
     setTitle(id === 'duplicate' ? item.title.slice(0, 200 - t('copySuffix').length) + t('copySuffix') : item.title)
-  }, [closeMenu, item.title, t])
+  }, [item.title, t])
   const submit = useCallback(() => {
     if (!action || busy) return
     setBusy(true)
@@ -106,33 +93,26 @@ function CanvasCard({ item, workspaces, actions, t, open, reload }: Pick<Gallery
     })
   }, [action, actions, busy, closeDialog, item.id, reload, title])
   const show = useCallback(() => { open(item) }, [item, open])
-  const date = new Date(item.updatedAt)
   const dialog = { t, onClose: closeDialog, busy, error: error ? t('manageError') : undefined }
   const workspace = workspaces?.find(entry => entry.projectId === item.projectId)?.title
-  return <li ref={ref} className={css.tile}>
-    <Button variant="ghost" className={css.canvasCard} onClick={show} title={item.title}>
-      <Preview data={data} />
-      <span className={css.details}>
-        <strong>{item.title}</strong>
-        {workspace && <span>{workspace === 'default-workspace' ? t('defaultWorkspace') : workspace}</span>}
-        <span>{data ? String(data.count) + t('nodes') : data === null ? t('noPreview') : '…'}</span>
-        <time dateTime={date.toISOString()}>{t('updated')}{date.toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })}</time>
-      </span>
-    </Button>
-    <div className={css.more}>
-      <Menu anchor={<Button aria-label={t('more') + ' · ' + item.title} aria-haspopup="menu"
-        aria-expanded={menu} onClick={toggle}><IconEllipsisOutlineRegular size={18} /></Button>}
-        portal autoFocus open={menu} onSelect={select} onClose={closeMenu}
+  return <ProjectCard ref={ref} name={item.title} onClick={show}
+    cover={data ? <Preview key={data.covers.join()} covers={data.covers} /> : <Board />}
+    meta={<>
+      {workspace && <><span title={workspace}>{workspace === 'default-workspace' ? t('defaultWorkspace') : workspace}</span> · </>}
+      <span>{data ? String(data.count) + t('nodes') : data === null ? t('noPreview') : '…'}</span>
+      {' · '}<ProjectTime updatedAt={item.updatedAt} t={t} />
+    </>}
+    actions={<>
+      <ProjectMenu label={t('more') + ' · ' + item.title} onSelect={select} disabled={busy}
         items={(['rename', 'duplicate', 'delete'] as const).map(id => ({ id, label: t(id) }))} />
-    </div>
-    {action === 'delete' ? <ConfirmDeleteDialog {...dialog} title={t('deleteTitle')}
-      description={item.title + ' · ' + t('deleteDetail')} confirmLabel={t('delete')} onConfirm={submit} />
-      : action ? <FormDialog {...dialog} title={t(action)} submitLabel={action === 'rename' ? t('save') : t('duplicate')}
-        submitDisabled={!title.trim() || (action === 'rename' && title.trim() === item.title)} onSubmit={submit}>
-        <Field label={t('name')}><TextInput data-modal-autofocus="" value={title} maxLength={200}
-          disabled={busy} onChange={changeTitle} /></Field>
-      </FormDialog> : null}
-  </li>
+      {action === 'delete' ? <ConfirmDeleteDialog {...dialog} title={t('deleteTitle')}
+        description={item.title + ' · ' + t('deleteDetail')} confirmLabel={t('delete')} onConfirm={submit} />
+        : action ? <FormDialog {...dialog} title={t(action)} submitLabel={action === 'rename' ? t('save') : t('duplicate')}
+          submitDisabled={!title.trim() || (action === 'rename' && title.trim() === item.title)} onSubmit={submit}>
+          <Field label={t('name')}><TextInput data-modal-autofocus="" value={title} maxLength={200}
+            disabled={busy} onChange={changeTitle} /></Field>
+        </FormDialog> : null}
+    </>} />
 }
 
 /**
@@ -144,8 +124,8 @@ export function CanvasGallery({ children, workspaces, items, t, actions, open, c
   const [query, setQuery] = useState('')
   const search = useCallback((event: ChangeEvent<HTMLInputElement>) => { setQuery(event.currentTarget.value) }, [])
   const start = useCallback((event: MouseEvent<HTMLButtonElement>) => {
-    const example = examples.find(item => item.key === event.currentTarget.value)
-    if (example) create({ title: t(example.key), text: t(`${example.key}Text`) })
+    const example = examples.find(item => item === event.currentTarget.value)
+    if (example) create({ title: t(example), text: t(`${example}Text`) })
   }, [create, t])
   const blank = useCallback(() => { create() }, [create])
   const match = query.trim().toLocaleLowerCase()
@@ -165,26 +145,14 @@ export function CanvasGallery({ children, workspaces, items, t, actions, open, c
       </div>}
     </header>
     {ready && !visible.length && <p className={css.hint}>{t(items.length ? 'noMatches' : 'empty')}</p>}
-    <ul className={css.canvasList}>
+    <ProjectGrid t={t} count={visible.length}>
+      <ProjectCard name={t('newCanvas')} aria-label={t('newCanvas')} onClick={blank} disabled={!ready || creating}
+        aria-busy={creating} cover={<Board blank />} meta={t('newHint')} />
       {visible.map(item => <CanvasCard workspaces={workspaces} key={item.id} item={item} actions={actions} t={t} open={open} reload={reload} />)}
-      <li className={css.tile}>
-        <Button variant="ghost" className={css.newCanvas} onClick={blank} disabled={!ready} busy={creating}>
-          <IconPlusOutlineRegular size={24} />{t('newCanvas')}
-        </Button>
-      </li>
-      {!items.length && ready && examples.map(({ key, positions }) =>
-        <li key={key} className={css.tile}>
-          <Button className={css.canvasCard} variant="ghost" value={key} onClick={start}>
-            <span className={css.preview}><Layout positions={positions} /></span>
-            <span className={css.details}><strong>{t(key)}</strong><span>{t('example')}</span></span>
-          </Button>
-        </li>)}
-    </ul>
+      {!items.length && ready && examples.map(key =>
+        <ProjectCard key={key} name={t(key)} value={key} onClick={start} cover={<Board />} meta={t('example')} />)}
+    </ProjectGrid>
   </>
 }
 
-const examples = [
-  { key: 'scene', positions: [{ x: 0, y: 0 }, { x: 350, y: -100 }, { x: 350, y: 100 }] },
-  { key: 'shots', positions: [{ x: 0, y: 0 }, { x: 360, y: 0 }, { x: 720, y: 0 }] },
-  { key: 'style', positions: [{ x: 0, y: 0 }, { x: 280, y: 210 }, { x: 560, y: 0 }, { x: 280, y: -210 }] },
-] as const
+const examples = ['scene', 'shots', 'style'] as const

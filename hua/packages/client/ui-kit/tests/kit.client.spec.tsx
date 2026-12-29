@@ -4,13 +4,28 @@ import { useState } from 'react'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  AdvancedSettings, Button, ConfirmDeleteDialog, Dialog, Field, FormDialog, isSaveShortcut, kitZh, PopoverPortal, RadioCards, SecretInput, Select,
+  AdvancedSettings, Button, ConfirmDeleteDialog, Dialog, Field, FormDialog, isSaveShortcut, kitZh, PopoverPortal, ProjectTime, RadioCards, SecretInput, Select,
   Steps, TextArea, TextInput, type KitTranslate,
 } from '../src/client/index.ts'
 
 const t: KitTranslate = key => kitZh[key]
 
 afterEach(cleanup)
+
+it('formats gallery times by local calendar day across a year boundary', () => {
+  vi.useFakeTimers()
+  try {
+    vi.setSystemTime(new Date(2026, 0, 1, 0, 10))
+    const { rerender } = render(<ProjectTime t={t} updatedAt={new Date(2026, 0, 1, 0, 5).getTime()} />)
+    expect(screen.getByText('今天 00:05')).toBeTruthy()
+    rerender(<ProjectTime t={t} updatedAt={new Date(2025, 11, 31, 23, 59).getTime()} />)
+    expect(screen.getByText('昨天 23:59')).toBeTruthy()
+    rerender(<ProjectTime t={t} updatedAt={new Date(2025, 11, 30, 12, 57).getTime()} />)
+    expect(screen.getByText('2025年12月30日 12:57')).toBeTruthy()
+  } finally {
+    vi.useRealTimers()
+  }
+})
 
 it('recognizes Ctrl or Command with S across keyboard layouts, including held keys', () => {
   const matches = (init: KeyboardEventInit) => isSaveShortcut(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, ...init }))

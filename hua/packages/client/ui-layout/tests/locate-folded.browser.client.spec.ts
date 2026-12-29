@@ -41,6 +41,7 @@ import { Surface } from ${JSON.stringify(surfacePath)}
 import { useSearchableHidden } from ${JSON.stringify(searchableHiddenPath)}
 
 const canvasDict = {
+  kitLocale: "zh-CN",
   home: '你的画布', newCanvas: '新建画布', title: '画布', loading: '加载中…',
   empty: '暂无画布', open: '打开', expand: '展开对话', enlarge: '放大画布',
   close: '关闭画布', conversation: '对话',
@@ -144,7 +145,7 @@ const panelActions = {
     }
   },
   async saveView() {},
-  async previewCanvas() { return { count: 0, images: [], positions: [] } },
+  async previewCanvas() { return { count: 0, covers: [] } },
   async createCanvas() { return { id: canvasId } },
   async ensureMainSession() { return { sessionId } },
   retain(target) {
