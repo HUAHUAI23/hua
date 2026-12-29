@@ -4,9 +4,9 @@ import { CANVAS_UPLOAD_PATH } from './types.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { Remote, TypertRemoteService, type RemoteStream } from '@deepseek-ai/dsh-typert-protocol'
-import { CanvasError, type CanvasCropImageInput, type CanvasCropImageResult, type CanvasOrigin } from '@hua/canvas'
+import { CanvasError, type CanvasAnnotateImageInput, type CanvasCropImageInput, type CanvasCropImageResult, type CanvasOrigin } from '@hua/canvas'
 import type {} from '@hua/canvas-yjs'
-import type {} from '@hua/connections'
+import { listVisionChatModels } from '@hua/connections'
 import {
   CanvasIdSchema,
   EdgeIdSchema,
@@ -456,6 +456,20 @@ export class CanvasImages extends TypertRemoteService {
     }
     const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
     return await this.ctx.canvas.cropImage({ ...request, canvasId, nodeId }, origin, this.ctx.invocation?.signal)
+  }
+
+  /** Non-destructively annotate a canvas image node under the current peer's undo origin. */
+  @Remote('annotateImage')
+  async annotateImage(request: CanvasAnnotateImageInput): Promise<CanvasCropImageResult & { visionModels: string[] }> {
+    const canvasId = CanvasIdSchema.parse(request.canvasId)
+    const nodeId = NodeIdSchema.parse(request.nodeId)
+    if (!this.ctx.canvas.annotateImage) {
+      throw new CanvasError('Canvas image annotate service is unavailable', 'HUA_CANVAS_OP_INVALID')
+    }
+    const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
+    const visionModels = listVisionChatModels(this.ctx)
+    const edited = await this.ctx.canvas.annotateImage({ ...request, canvasId, nodeId }, origin, this.ctx.invocation?.signal)
+    return { ...edited, visionModels }
   }
 
   /** Regroup atomically because the canvas treats a node's type as immutable. */

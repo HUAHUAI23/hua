@@ -60,6 +60,7 @@ import {
 import { collectDownstreamRunnablePlan } from './continuation.ts'
 import type { CanvasDocumentBridge } from './document-ref-node.tsx'
 import type {
+  CanvasAnnotateImageInput,
   CanvasCropImageInput,
   CanvasCropImageResult,
   CanvasFlowActions,
@@ -136,6 +137,7 @@ export interface CanvasGenerationBridge {
   selectUpload?: (canvasId: CanvasId, nodeId: NodeId, index: number) => Promise<void>
   replaceUpload?: (canvasId: CanvasId, nodeId: NodeId, media: LocalUploadMedia) => Promise<number>
   cropImage?: (request: CanvasCropImageInput) => Promise<CanvasCropImageResult>
+  annotateImage?: (request: CanvasAnnotateImageInput) => Promise<CanvasCropImageResult & { visionModels: string[] }>
   changeGroupMode?(canvasId: CanvasId, groupId: NodeId, kind: CanvasGroupKind): Promise<GroupModeResult>
   groupNodes?(canvasId: CanvasId, nodeIds: readonly NodeId[], kind: CanvasGroupKind): Promise<number>
   ungroupNode?(canvasId: CanvasId, groupId: NodeId): Promise<number>

@@ -245,6 +245,7 @@ const UPDATED_FIELD_KEYS: Readonly<Record<string, CanvasCardsLocaleKey>> = {
   selectedOutput: 'selectedOutput',
   media: 'media',
   crop: 'crop',
+  annotate: 'annotate',
   documentId: 'documentId',
 }
 
@@ -295,7 +296,7 @@ function CanvasCard({ meta, title, t, actions, callId }: CardProps) {
     {failure}
   </details>
   const added = meta.schema === 'hua.canvas.nodes-added.v1'
-  const croppedMediaId = meta.schema === 'hua.canvas.node-updated.v1' ? meta.mediaId : undefined
+  const editedMediaId = meta.schema === 'hua.canvas.node-updated.v1' ? meta.mediaId : undefined
   return <section className={css.card} data-call-id={callId}>
     <header><strong>{t(added ? 'added' : 'updated')}{added && ` · ${meta.nodes.length}`}</strong>
       {agent}</header>
@@ -304,7 +305,7 @@ function CanvasCard({ meta, title, t, actions, callId }: CardProps) {
         const key = UPDATED_FIELD_KEYS[field]
         return key ? t(key) : field
       }).join(' · '))}
-    {croppedMediaId && (
+    {editedMediaId && (
       <button
         type="button"
         className={css.thumbButton}
@@ -312,7 +313,7 @@ function CanvasCard({ meta, title, t, actions, callId }: CardProps) {
         onClick={() => {
           actions.openMedia?.({
             items: [{
-              mediaId: croppedMediaId,
+              mediaId: editedMediaId,
               kind: 'image',
               ...(title ? { title } : {}),
             }],
@@ -321,7 +322,7 @@ function CanvasCard({ meta, title, t, actions, callId }: CardProps) {
           })
         }}
       >
-        <img className={css.assetThumb} src={`/hua/media/${encodeURIComponent(croppedMediaId)}?v=thumb&rev=1`} alt={title || t('crop')} />
+        <img className={css.assetThumb} src={`/hua/media/${encodeURIComponent(editedMediaId)}?v=thumb&rev=1`} alt={title || t('media')} />
       </button>
     )}
     {failure}

@@ -24,6 +24,7 @@ import type {
   AgentCallId,
   ApplyResult,
   CanvasChange,
+  CanvasAnnotateImageInput,
   CanvasCropImageInput,
   CanvasCropImageResult,
   CanvasOp,
@@ -48,7 +49,7 @@ import { newCanvasId, newEdgeId, newNodeId } from '@hua/ids'
 import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
 import * as Y from 'yjs'
 import { captureNodes, pasteNodes } from './clipboard.ts'
-import { cropCanvasNodeImage } from './crop.ts'
+import { editCanvasNodeImage } from './crop.ts'
 import { invalidOperation, membershipChanges, stageOperations } from './operations.ts'
 import { captureStep, previewHistory, previewPlanHistory, recordWrites, type HistoryStep } from './history.ts'
 import { validateCanvas } from './validate.ts'
@@ -124,6 +125,9 @@ export interface CanvasYjsProvider extends Required<Pick<CanvasService, 'splitTe
   insertPlan(id: CanvasId, input: InsertPlanInput, origin: PlanOrigin): InsertPlanResult
   /** Non-destructively crops an image generation or image upload node in one undoable transaction. */
   cropImage(input: CanvasCropImageInput, origin: CanvasOrigin, signal?: AbortSignal): Promise<CanvasCropImageResult>
+
+  /** Save image annotations in one undoable transaction. */
+  annotateImage(input: CanvasAnnotateImageInput, origin: CanvasOrigin, signal?: AbortSignal): Promise<CanvasCropImageResult>
 }
 
 /** Validated internal writes that pass through the provider's single-node writer. */
@@ -714,6 +718,11 @@ export class CanvasServiceController extends Service implements CanvasService {
   cropImage(input: CanvasCropImageInput, origin: CanvasOrigin, signal?: AbortSignal): Promise<CanvasCropImageResult> {
     return this.provider.cropImage(input, origin, signal)
   }
+
+  /** Save image annotations in one undoable transaction. */
+  annotateImage(input: CanvasAnnotateImageInput, origin: CanvasOrigin, signal?: AbortSignal): Promise<CanvasCropImageResult> {
+    return this.provider.annotateImage(input, origin, signal)
+  }
 }
 
 function historySequence(seq: number): number {
@@ -849,6 +858,11 @@ export class CanvasYjsService extends Service implements CanvasYjsProvider {
   /** Non-destructively crops a canvas image node through the shared Host derivation service. */
   cropImage(input: CanvasCropImageInput, origin: CanvasOrigin, signal?: AbortSignal): Promise<CanvasCropImageResult> {
     return this.provider.cropImage(input, origin, signal)
+  }
+
+  /** Save image annotations in one undoable transaction. */
+  annotateImage(input: CanvasAnnotateImageInput, origin: CanvasOrigin, signal?: AbortSignal): Promise<CanvasCropImageResult> {
+    return this.provider.annotateImage(input, origin, signal)
   }
 
   /** Writes a compacted snapshot and removes update rows covered by it. */
@@ -1367,7 +1381,12 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
 
   /** Non-destructively crops an image generation or image upload node in one undoable transaction. */
   cropImage(input: CanvasCropImageInput, origin: CanvasOrigin, signal?: AbortSignal): Promise<CanvasCropImageResult> {
-    return cropCanvasNodeImage(this, this.mediaDerive, input, origin, signal)
+    return editCanvasNodeImage(this, this.mediaDerive, 'crop', input, origin, signal)
+  }
+
+  /** Save image annotations in one undoable transaction. */
+  annotateImage(input: CanvasAnnotateImageInput, origin: CanvasOrigin, signal?: AbortSignal): Promise<CanvasCropImageResult> {
+    return editCanvasNodeImage(this, this.mediaDerive, 'annotate', input, origin, signal)
   }
 
   private commitWrites(id: CanvasId, origin: CanvasOrigin, writes: readonly CanvasWrite[], projection?: readonly PlanChange[]): number {

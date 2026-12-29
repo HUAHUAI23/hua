@@ -9,6 +9,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { CanvasId, EdgeId, MediaObjectId, NodeId, ProjectId } from '@hua/ids'
 import type {
   CanvasEdge,
+  ImageMark,
   CanvasSection,
   CanvasNode,
   EdgeInit,
@@ -230,6 +231,14 @@ export interface CanvasCropImageInput {
   readonly asNewNode?: boolean | undefined
 }
 
+/** Replace the editable annotations of a node image, always starting from its unmarked original. */
+export interface CanvasAnnotateImageInput {
+  readonly canvasId: CanvasId
+  readonly nodeId: NodeId
+  readonly sourceMediaId?: MediaObjectId | undefined
+  readonly marks: ImageMark[]
+}
+
 /** Committed canvas version or adjacent node created by {@link CanvasService.cropImage}. */
 export interface CanvasCropImageResult {
   readonly canvasId: CanvasId
@@ -325,6 +334,13 @@ export interface CanvasService {
    * @returns Committed canvas sequence, derived media identity, pixel size, and active version number.
    */
   cropImage?(input: CanvasCropImageInput, origin: CanvasOrigin, signal?: AbortSignal): Promise<CanvasCropImageResult>
+  /**
+   * @param input - Source node and full set of marks in normalized coordinates.
+   * @param origin - Authenticated undo owner.
+   * @param signal - Optional cancellation before committing the version.
+   * @returns New image version and dimensions.
+   */
+  annotateImage?(input: CanvasAnnotateImageInput, origin: CanvasOrigin, signal?: AbortSignal): Promise<CanvasCropImageResult>
   /**
    * 原子插入整图，按文档、镜号和节点键重用映射。保留布局、成功输出及手改提示词，不启动流程或生成。
    * 指定 section 时找到或新建托管分区，只收纳本次新建的顶层节点和组，已有节点留在用户放置的位置。

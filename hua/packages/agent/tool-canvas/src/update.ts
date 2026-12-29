@@ -1,7 +1,7 @@
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { defineHuaTool, type HuaToolDefinition } from '@hua/agent-kit'
 import { CANVAS_CROP_ASPECTS, CANVAS_CROP_POSITIONS, type CanvasOp, type CanvasSnapshot } from '@hua/canvas'
-import { NodeIdSchema, NodePatchSchema } from '@hua/contracts'
+import { annotationColors, ImageMarksSchema, NodeIdSchema, NodePatchSchema } from '@hua/contracts'
 import type { CanvasEdge, CanvasNode, MediaSlotItem, MediaSlotName, NodePatch } from '@hua/contracts'
 import type { EdgeId, NodeId } from '@hua/ids'
 import { z } from 'zod'
@@ -53,7 +53,7 @@ const cropArgSchema = z.strictObject({
 const cropParameterSpec = {
   type: 'object',
   additionalProperties: false,
-  description: '非破坏性裁切该图片节点（生图或图片上传）的当前图片并设为新版本；与 patch 二选一。',
+  description: '非破坏性裁切该图片节点（生图或图片上传）的当前图片并设为新版本；与 patch、annotate 三选一。',
   properties: {
     aspect: {
       type: 'string',
@@ -83,6 +83,24 @@ const cropParameterSpec = {
   },
 } as const
 
+const annotationParameterSpec = {
+  type: 'array',
+  description: '替换当前图片的整组标注，原图保留。坐标从左上起按宽高归一化到 0～1。画笔传路径，圆圈和方框传对角，箭头传起终点，文字传左上角和 text。粗细 size 取 1、2、3。',
+  items: {
+    type: 'object', additionalProperties: false,
+    properties: {
+      kind: { type: 'string', required: true, enum: ['pen', 'ellipse', 'box', 'arrow', 'text'] },
+      color: { type: 'string', required: true, enum: annotationColors },
+      size: { type: 'integer', required: true },
+      text: { type: 'string' },
+      points: { type: 'array', required: true, items: {
+        type: 'object', additionalProperties: false,
+        properties: { x: { type: 'number', required: true }, y: { type: 'number', required: true } },
+      } },
+    },
+  },
+} as const
+
 const output = {
   schema: {
     type: 'object',
@@ -104,7 +122,7 @@ const output = {
   render: (_args: unknown, value: CanvasUpdateNodeResult) => [{
     type: 'text' as const,
     text: value.mediaId !== undefined && value.width !== undefined && value.height !== undefined
-      ? `Cropped node ${value.nodeId} to ${value.width}×${value.height}${value.versionNumber === undefined ? '' : ` (v${value.versionNumber})`}, mediaId ${value.mediaId} at canvas sequence ${value.seq}.`
+      ? `${value.fields.includes('annotate') ? 'Annotated' : 'Cropped'} node ${value.nodeId} to ${value.width}×${value.height}${value.versionNumber === undefined ? '' : ` (v${value.versionNumber})`}, mediaId ${value.mediaId} at canvas sequence ${value.seq}.`
       : `Updated node ${value.nodeId} fields ${value.fields.join(', ')} at canvas sequence ${value.seq}.`,
   }],
   presentationMeta: (_args: unknown, value: CanvasUpdateNodeResult): JsonValue => ({
@@ -130,63 +148,45 @@ export function createCanvasUpdateNodeTool(
 ): HuaToolDefinition {
   return defineHuaTool({
     name: 'canvas_update_node',
-    description: '修改当前画布的单个节点（标题、正文、提示词、模型、参数、输入素材槽位、媒体或文档引用），或按比例与主体位置裁切图片（无版本记录的上传图片会在右侧新建节点）。位置尺寸用 canvas_move_nodes，选用版本用 canvas_select_output。返回更新字段或新媒体尺寸，不触发生成、不收费。',
+    description: '修改当前画布的单个节点（标题、正文、提示词、模型、参数、输入素材槽位、媒体或文档引用），或标注图片，或按比例与主体位置裁切图片（无版本记录的上传图片会在右侧新建节点）。位置尺寸用 canvas_move_nodes，选用版本用 canvas_select_output。返回更新字段或新媒体尺寸，不触发生成、不收费。',
     hua: canvasToolMetadata.canvas_update_node,
     parameters: {
       nodeId: { type: 'string', required: true, description: '目标节点 ID（从 canvas_read 或 canvas_add_nodes 获取）。' },
       patch: patchParameterSpec,
       crop: cropParameterSpec,
+      annotate: annotationParameterSpec,
     },
     output,
     async execute(args, exec): Promise<CanvasUpdateNodeResult> {
       const agent = requireAgent(exec.agent)
-      if (Object.keys(args).some(key => key !== 'nodeId' && key !== 'patch' && key !== 'crop')) {
-        throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide only nodeId with patch or crop. Use canvas_move_nodes for layout and canvas_select_output for version selection.')
+      if (Object.keys(args).some(key => key !== 'nodeId' && key !== 'patch' && key !== 'crop' && key !== 'annotate')) {
+        throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide only nodeId with patch, crop or annotate. Use canvas_move_nodes for layout and canvas_select_output for version selection.')
       }
       const nodeId = parseNodeId(args.nodeId)
-      if (args.crop !== undefined) {
-        if (args.patch !== undefined) {
-          throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide either patch or crop in one canvas_update_node call.')
-        }
-        const parsedCrop = cropArgSchema.safeParse(args.crop)
-        if (!parsedCrop.success) {
-          throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', `Invalid crop parameters: ${formatContractIssues(parsedCrop.error)}`)
-        }
+      if ([args.patch, args.crop, args.annotate].filter(value => value !== undefined).length !== 1) {
+        throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide exactly one of patch, crop or annotate.')
+      }
+      if (args.patch === undefined) {
         const canvasId = canvasForAgent(canvas, agent, logger, 'canvas_update_node')
-        if (typeof canvas.cropImage !== 'function') {
-          throw new CanvasToolError('HUA_CANVAS_UNAVAILABLE', 'Image crop service is unavailable on this Host.')
-        }
-        try {
-          const cropped = await canvas.cropImage({
-            canvasId,
-            nodeId,
-            ...(parsedCrop.data.rect !== undefined ? { rect: parsedCrop.data.rect } : {}),
-            ...(parsedCrop.data.aspect !== undefined ? { aspect: parsedCrop.data.aspect } : {}),
-            ...(parsedCrop.data.position !== undefined ? { position: parsedCrop.data.position } : {}),
-            ...(parsedCrop.data.asNewNode !== undefined ? { asNewNode: parsedCrop.data.asNewNode } : {}),
-          }, {
-            author: 'agent',
-            sessionId: agent.session.id,
-            callId: exec.rootCallId,
-          }, exec.signal)
-          return {
-            canvasId,
-            seq: cropped.seq,
-            nodeId: cropped.nodeId,
-            fields: ['crop'],
-            mediaId: cropped.mediaId,
-            width: cropped.width,
-            height: cropped.height,
-            versionNumber: cropped.versionNumber,
+        const origin = { author: 'agent' as const, sessionId: agent.session.id, callId: exec.rootCallId }
+        const edit = () => {
+          if (args.annotate !== undefined) {
+            const marks = ImageMarksSchema.safeParse(args.annotate)
+            if (!marks.success) throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', formatContractIssues(marks.error))
+            return canvas.annotateImage?.({ canvasId, nodeId, marks: marks.data }, origin, exec.signal)
           }
-        } catch (error) {
-          throw canvasFailure(error, logger, 'canvas_update_node')
+          const crop = cropArgSchema.safeParse(args.crop)
+          if (!crop.success) throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', `Invalid crop parameters: ${formatContractIssues(crop.error)}`)
+          return canvas.cropImage?.({ canvasId, nodeId, ...crop.data }, origin, exec.signal)
+        }
+        const edited = await edit()?.catch((error: unknown) => { throw canvasFailure(error, logger, 'canvas_update_node') })
+        if (!edited) throw new CanvasToolError('HUA_CANVAS_UNAVAILABLE', 'Image editing is unavailable on this Host.')
+        return {
+          canvasId, seq: edited.seq, nodeId: edited.nodeId, fields: [args.annotate === undefined ? 'crop' : 'annotate'],
+          mediaId: edited.mediaId, width: edited.width, height: edited.height, versionNumber: edited.versionNumber,
         }
       }
 
-      if (args.patch === undefined) {
-        throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide either patch or crop in one canvas_update_node call.')
-      }
       const rawPatch: Record<string, unknown> = args.patch
       if ('selectedOutput' in rawPatch) {
         throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', '请改用 canvas_select_output 选用或清除节点输出版本。')

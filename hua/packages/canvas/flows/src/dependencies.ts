@@ -1,4 +1,5 @@
 /** Media consumed across a chain of generation nodes, independent of run and edge IDs. */
+import { uploadInput } from '@hua/contracts'
 import type { CanvasSnapshot } from '@hua/canvas'
 import { MediaObjectIdSchema, NodeIdSchema } from '@hua/contracts'
 import type { MediaObjectId, NodeId } from '@hua/ids'
@@ -23,7 +24,7 @@ export function dependencyLookup(snapshot: CanvasSnapshot): (nodeId: NodeId) => 
   const outputs = new Map<NodeId, MediaObjectId[]>()
   for (const { id, data } of snapshot.nodes) {
     if ('mediaView' in data) outputs.set(id, effectiveOutput(data.mediaView) ?? [])
-    if (data.nodeType === 'local_upload' && data.media) outputs.set(id, [data.media.mediaObjectId])
+    if (data.nodeType === 'local_upload' && data.media) outputs.set(id, [uploadInput(data) ?? data.media.mediaObjectId])
   }
   const incoming = new Map<NodeId, Dependencies>()
   for (const { kind, source, target } of snapshot.edges) {

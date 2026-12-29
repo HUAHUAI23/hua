@@ -43,7 +43,7 @@ export function annotationGeometry(item: ImageMark, width: number, height: numbe
   const [x, y] = points[0] ?? [0, 0]
   const [u, v] = points[1] ?? [x, y]
   const unit = Math.min(width, height) / 360
-  const stroke = Math.max(1, unit * (item.size + 1))
+  const stroke = Math.max(0.5, unit) * (item.size + 1)
   const fontSize = Math.max(1, Math.round(unit * (10 + item.size * 5)))
   let path = ''
   switch (item.kind) {

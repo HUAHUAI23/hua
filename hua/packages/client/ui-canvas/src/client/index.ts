@@ -1426,6 +1426,7 @@ function register(ctx: Context) {
     },
     replaceUpload: (canvasId, nodeId, media) => ctx.remote.canvasImages.replaceUpload({ canvasId, nodeId, media }).then(unwrap),
     cropImage: request => ctx.remote.canvasImages.cropImage(request).then(unwrap),
+    annotateImage: request => ctx.remote.canvasImages.annotateImage(request).then(unwrap),
     groupNodes: (canvasId, nodeIds, kind) => ctx.remote.canvasImages.groupNodes({ canvasId, nodeIds, kind }).then(unwrap),
     ungroupNode: (canvasId, groupId) => ctx.remote.canvasImages.ungroupNode({ canvasId, groupId }).then(unwrap),
     connectEdge: (canvasId, edge) => ctx.remote.canvasImages.connectEdge({ canvasId, edge }).then(unwrap),

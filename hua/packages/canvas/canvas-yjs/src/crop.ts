@@ -1,8 +1,9 @@
-/** Shared Host implementation for non-destructively cropping canvas image nodes. */
+/** Shared Host implementation for non-destructively editing canvas image nodes. */
 import {
   CANVAS_CROP_ASPECTS,
   CANVAS_CROP_POSITIONS,
   CanvasError,
+  type CanvasAnnotateImageInput,
   type CanvasCropImageInput,
   type CanvasCropImageResult,
   type CanvasOrigin,
@@ -10,6 +11,8 @@ import {
 } from '@hua/canvas'
 import {
   CanvasIdSchema,
+  imageAnnotation,
+  ImageMarksSchema,
   MediaObjectIdSchema,
   NodeIdSchema,
   type CanvasNode,
@@ -43,6 +46,13 @@ const cropRequestSchema = z.strictObject({
   message: 'Crop requires an explicit rectangle or a fixed aspect ratio.',
 })
 
+const annotationRequestSchema = z.strictObject({
+  canvasId: CanvasIdSchema,
+  nodeId: NodeIdSchema,
+  sourceMediaId: MediaObjectIdSchema.optional(),
+  marks: ImageMarksSchema,
+})
+
 function effectiveOutputMediaId(mediaView: NodeMediaView): MediaObjectId | undefined {
   const { selected, versions } = mediaView
   if (selected !== undefined) {
@@ -59,12 +69,12 @@ function resolveNodeImageMediaId(node: CanvasNode, requestedSource?: MediaObject
       return requestedSource
     }
     const mediaId = effectiveOutputMediaId(node.data.mediaView)
-    if (!mediaId) throw invalidOperation('Image generation node has no image output to crop')
+    if (!mediaId) throw invalidOperation('Image generation node has no image output to edit')
     return mediaId
   }
   if (node.data.nodeType === 'local_upload') {
     if (!node.data.media || node.data.media.kind !== 'image') {
-      throw invalidOperation('Upload node does not contain an image to crop')
+      throw invalidOperation('Upload node does not contain an image to edit')
     }
     if (requestedSource !== undefined) {
       const versions = node.data.uploadHistory?.versions ?? [node.data.media]
@@ -74,15 +84,16 @@ function resolveNodeImageMediaId(node: CanvasNode, requestedSource?: MediaObject
     }
     return node.data.media.mediaObjectId
   }
-  throw invalidOperation('Only image generation and image upload nodes can be cropped')
+  throw invalidOperation('Only image generation and image upload nodes can be edited')
 }
 
-function buildCroppedUploadMedia(
+function buildEditedUploadMedia(
   sourceNode: CanvasNode,
   mediaObjectId: MediaObjectId,
   mimeType: string,
   width: number,
   height: number,
+  kind: 'crop' | 'annotate',
 ): LocalUploadMedia {
   const rawBase = sourceNode.data.nodeType === 'local_upload' && sourceNode.data.media?.name
     ? sourceNode.data.media.name.replace(/\.[a-z0-9]+$/iu, '')
@@ -93,7 +104,7 @@ function buildCroppedUploadMedia(
     mediaObjectId,
     kind: 'image',
     mimeType,
-    name: `${cleanBase}-crop.${ext}`,
+    name: `${cleanBase}-${kind}.${ext}`,
     width,
     height,
   }
@@ -109,32 +120,34 @@ function adjacentUploadFrame(node: CanvasNode): NodeFrame {
   }
 }
 
-/** Room access subset needed by {@link cropCanvasNodeImage}. */
+/** Room access subset needed by {@link editCanvasNodeImage}. */
 export interface CropCanvasHost {
   read(id: CanvasId): CanvasSnapshot
   transact(id: CanvasId, origin: CanvasOrigin, writes: readonly CanvasWrite[]): number
 }
 
 /**
- * Derive a cropped image via `mediaDerive.editImage` and commit the resulting node version
+ * Derive an edited image via `mediaDerive.editImage` and commit the resulting node version
  * (or adjacent upload node) as a single undoable transaction under `origin`.
  * @param host - Authoritative canvas reader and Y.Doc transaction writer.
  * @param mediaDerive - Host image derivation and lineage service.
- * @param rawInput - Unvalidated or caller-supplied crop request.
+ * @param kind - Operation requested by the service method.
+ * @param rawInput - Unvalidated image edit.
  * @param origin - Authenticated person or Agent transaction origin.
  * @param signal - Optional cancellation signal.
- * @returns Committed sequence, derived media identity, cropped pixel dimensions, and active version number.
+ * @returns Committed sequence, derived media identity, output pixel dimensions, and active version number.
  */
-export async function cropCanvasNodeImage(
+export async function editCanvasNodeImage(
   host: CropCanvasHost,
   mediaDerive: MediaDerive | undefined,
-  rawInput: CanvasCropImageInput,
+  kind: 'crop' | 'annotate',
+  rawInput: CanvasCropImageInput | CanvasAnnotateImageInput,
   origin: CanvasOrigin,
   signal?: AbortSignal,
 ): Promise<CanvasCropImageResult> {
-  const parsed = cropRequestSchema.safeParse(rawInput)
+  const parsed = kind === 'annotate' ? annotationRequestSchema.safeParse(rawInput) : cropRequestSchema.safeParse(rawInput)
   if (!parsed.success) {
-    throw invalidOperation('Canvas image crop request is invalid', parsed.error)
+    throw invalidOperation('Canvas image edit request is invalid', parsed.error)
   }
   if (!mediaDerive) {
     throw invalidOperation('Image derivation service is unavailable')
@@ -145,9 +158,13 @@ export async function cropCanvasNodeImage(
   if (!initialNode) {
     throw new CanvasError('Canvas node was not found', 'HUA_CANVAS_NODE_NOT_FOUND')
   }
-  const sourceMediaId = resolveNodeImageMediaId(initialNode, input.sourceMediaId)
+  const opened = resolveNodeImageMediaId(initialNode, input.sourceMediaId)
+  const sourceMediaId = kind === 'annotate' ? imageAnnotation(initialNode.data, opened)?.original ?? opened : opened
+  const annotation = 'marks' in input ? { original: sourceMediaId, marks: input.marks } : undefined
 
-  const edited = await mediaDerive.editImage({
+  const edited = await mediaDerive.editImage('marks' in input ? {
+    kind: 'annotate', sourceMediaId, marks: input.marks,
+  } : {
     kind: 'crop',
     sourceMediaId,
     ...(input.rect !== undefined ? { rect: input.rect } : {}),
@@ -160,9 +177,9 @@ export async function cropCanvasNodeImage(
         || error.code === 'HUA_MEDIA_FILE_MISSING'
         || error.code === 'HUA_MEDIA_UNAVAILABLE'
       ) {
-        throw invalidOperation('Source image file is unavailable for cropping', error)
+        throw invalidOperation('Source image file is unavailable for editing', error)
       }
-      throw invalidOperation('Crop parameters are invalid or exceed image bounds', error)
+      throw invalidOperation('Image edit parameters are invalid or exceed image bounds', error)
     }
     throw error
   })
@@ -178,11 +195,13 @@ export async function cropCanvasNodeImage(
   }
 
   resolveNodeImageMediaId(latestNode, sourceMediaId)
-  const createAdjacentNode = input.asNewNode
-    || (latestNode.data.nodeType === 'local_upload' && !latestNode.data.uploadHistory)
+  signal?.throwIfAborted()
+  if (annotation) resolveNodeImageMediaId(latestNode, opened)
+  const createAdjacentNode = !('marks' in input) && (input.asNewNode
+    || (latestNode.data.nodeType === 'local_upload' && !latestNode.data.uploadHistory))
 
   if (createAdjacentNode) {
-    const uploadMedia = buildCroppedUploadMedia(latestNode, edited.media.id, edited.media.mime, width, height)
+    const uploadMedia = buildEditedUploadMedia(latestNode, edited.media.id, edited.media.mime, width, height, kind)
     const siblingTitle = `${latestNode.data.title}（裁切）`.slice(0, 200)
     const { writes, created } = stageOperations(latestSnapshot, [{
       op: 'add_node',
@@ -213,7 +232,7 @@ export async function cropCanvasNodeImage(
   }
 
   if (latestNode.data.nodeType === 'image_generation') {
-    const version = { taskId: newGenTaskId(), mediaIds: [edited.media.id] }
+    const version = { taskId: newGenTaskId(), mediaIds: [edited.media.id], ...(annotation && { annotation }) }
     const versions = [...latestNode.data.mediaView.versions, version]
     const updatedNode: CanvasNode = {
       ...latestNode,
@@ -238,17 +257,17 @@ export async function cropCanvasNodeImage(
   }
 
   if (latestNode.data.nodeType === 'local_upload') {
-    const uploadMedia = buildCroppedUploadMedia(latestNode, edited.media.id, edited.media.mime, width, height)
-    const { writes } = stageOperations(latestSnapshot, [{
-      op: 'update_node',
-      nodeId: latestNode.id,
-      patch: { nodeType: 'local_upload', media: uploadMedia },
-    }], origin)
-    const seq = host.transact(input.canvasId, origin, writes)
-    const committed = host.read(input.canvasId).nodes.find(item => item.id === latestNode.id)
-    const versionNumber = committed?.data.nodeType === 'local_upload'
-      ? (committed.data.uploadHistory?.versions.length ?? 1)
-      : 2
+    const uploadMedia = buildEditedUploadMedia(latestNode, edited.media.id, edited.media.mime, width, height, kind)
+    const data = latestNode.data
+    if (!data.media) throw invalidOperation('Missing upload image')
+    const versions = [...(data.uploadHistory?.versions ?? [data.media]), uploadMedia]
+    const selected = versions.length - 1
+    const annotations = [...(data.uploadHistory?.annotations ?? [])]
+    if (annotation) annotations.push({ ...annotation, index: selected })
+    const uploadHistory = { versions, selected, ...(annotations.length && { annotations }) }
+    const node = { ...latestNode, data: { ...data, media: uploadMedia, uploadHistory } }
+    const seq = host.transact(input.canvasId, origin, [{ kind: 'write_node', node }])
+    const versionNumber = versions.length
     return {
       canvasId: input.canvasId,
       seq,
@@ -263,5 +282,5 @@ export async function cropCanvasNodeImage(
     }
   }
 
-  throw invalidOperation('Only image generation and image upload nodes can be cropped')
+  throw invalidOperation('Only image generation and image upload nodes can be edited')
 }
