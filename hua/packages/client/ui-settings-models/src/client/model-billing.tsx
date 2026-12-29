@@ -86,7 +86,8 @@ function ChatBilling({ billing, t, block, resolving, empty, initialProvider, fir
   else if (needsSetup) reason = t('noAssistantModel')
   else if (llm === 'cloud') reason = cloud.blocked
   else if (selectModel) reason = t('selectAssistantModel')
-  const allowDraftEditing = selectModel || (cloud.disabled && (needsSetup || pending))
+  // Refreshing the catalog still blocks submission. Locking the editor here would steal focus back from model search on unlock.
+  const allowDraftEditing = selectModel || (llm === 'byok' && resolving) || (cloud.disabled && (needsSetup || pending))
   useLayoutEffect(() => {
     if (reason) return block?.(allowDraftEditing ? { reason, allowDraftEditing: true } : { reason })
   }, [block, reason, allowDraftEditing])

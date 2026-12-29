@@ -30,7 +30,9 @@ async function host(format = 'openai-compatible') {
     weight: 1, enabled: true, health: 'healthy', healthScore: 1,
   } satisfies connections.ConnectionInput
   const remove = ctx.connections.selector.register(record)
-  return { service: ctx.connections, plugin, record, network, resolve, remove }
+  const remote: unknown = ctx.get('connectionsRemote')
+  if (!(remote instanceof connections.ConnectionsRemoteController)) throw new Error('Missing controller')
+  return { remote, service: ctx.connections, plugin, record, network, resolve, remove }
 }
 
 it.each([
@@ -185,4 +187,44 @@ it('says a media relay without a model list was reached but its key was not chec
     'https://relay.example.test/api/v3/models', 'https://relay.example.test/v1/models',
   ])
   expect(network.mock.calls.every(([, init]) => init?.method === 'GET')).toBe(true)
+})
+
+it.each([
+  ['openai-compatible', 'chat/completions', 'choices'],
+  ['openai-responses', 'responses', 'output'],
+  ['anthropic', 'messages', 'content'],
+  ['google-genai', 'models/custom:generateContent', 'candidates'],
+])('lists %s ids without persisting the draft, and bills only a manual test', async (format, path, field) => {
+  const { remote, network, resolve, service, record } = await host(format)
+  const input = { format, baseUrl: record.baseUrl, secret }
+  network.mockResolvedValueOnce(Response.json(format === 'google-genai'
+    ? { models: [{ name: 'models/custom' }] }
+    : { data: [{ id: 'custom' }, { id: 'custom' }, { id: secret }, { id: '' }, { id: '../bad' }] }))
+  expect(await remote.probeChat(input)).toEqual({ outcome: 'ok', models: ['custom'] })
+  expect(network).toHaveBeenCalledOnce()
+  expect(network.mock.calls[0]?.[1]?.body).toBeUndefined()
+  expect(resolve).not.toHaveBeenCalled()
+  network.mockResolvedValueOnce(Response.json({ [field]: [{}] }))
+  expect(await remote.probeChat({ id: record.id, format, model: 'custom' })).toEqual({ outcome: 'ok' })
+  expect(network).toHaveBeenCalledTimes(2)
+  expect(network).toHaveBeenLastCalledWith(`https://gateway.example.test/proxy/v1/${path}`,
+    expect.objectContaining({ method: 'POST', redirect: 'error' }))
+  expect(service.list()).toEqual([record])
+})
+
+it('distinguishes denied, unsupported, offline and unknown model without forwarding provider text', async () => {
+  const { remote, record, network } = await host()
+  const input = { id: record.id, format: record.format }
+  expect(await remote.probeChat({ ...input, baseUrl: 'https://other.example' })).toEqual({ outcome: 'auth' })
+  expect(await remote.probeChat({ ...input, model: '../key' })).toEqual({ outcome: 'model' })
+  expect(network).not.toHaveBeenCalled()
+  network.mockResolvedValueOnce(new Response(secret, { status: 401 }))
+    .mockResolvedValueOnce(new Response(secret, { status: 404 }))
+    .mockRejectedValueOnce(new Error(secret))
+    .mockResolvedValueOnce(new Response('model_not_found ' + secret, { status: 400 }))
+  expect(await remote.probeChat(input)).toEqual({ outcome: 'auth' })
+  expect(await remote.probeChat(input)).toEqual({ outcome: 'unsupported' })
+  expect(await remote.probeChat(input)).toEqual({ outcome: 'unreachable' })
+  expect(await remote.probeChat({ ...input, model: 'missing' })).toEqual({ outcome: 'model' })
+  expect(network).toHaveBeenCalledTimes(4)
 })

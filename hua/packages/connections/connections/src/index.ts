@@ -46,7 +46,8 @@ import { GenerationVendors, type GenerationVendor } from './generation-vendors.t
 import { allowedByokUrl } from './byok.ts'
 export { byokTransport, savedKey } from './byok.ts'
 export type { GenerationVendor, GenerationProbe } from './generation-vendors.ts'
-import { testConnection, type ConnectionTestResult } from './probe.ts'
+import { validChatId } from './types.ts'
+import { probeChat, testConnection, type ChatProbeInput, type ChatProbeResult, type ConnectionTestResult } from './probe.ts'
 import {
   connectionChannel,
   connectionServes,
@@ -112,7 +113,7 @@ export {
   type ResolvedChatModelLimits,
   type ResolvedChatModelRoute,
 }
-export type { ConnectionTestOutcome, ConnectionTestResult } from './probe.ts'
+export type { ChatProbeInput, ChatProbeResult, ConnectionTestOutcome, ConnectionTestResult } from './probe.ts'
 export {
   connectionServes,
   type ConnectionChannel,
@@ -170,6 +171,10 @@ export interface ConnectionRecord {
   readonly pluginVendor?: true
   /** Models it may serve. Empty means every model of {@link vendor}. */
   readonly models: readonly string[]
+  /** Keep following the vendor catalog alongside explicitly selected chat models. */
+  readonly includeCatalog?: boolean
+  /** Display labels keyed by wire id. */
+  readonly chatModelNames?: Readonly<Record<string, string>>
   /** Custom chat models explicitly enabled for image input on this connection. */
   readonly visionModels?: readonly string[]
   /** The upstream's own names for image and video models, by model key. */
@@ -203,6 +208,8 @@ export const ConnectionRecordSchema = z.strictObject({
   vendor: VendorSchema.optional(),
   pluginVendor: z.literal(true).optional(),
   models: ModelIdsSchema,
+  includeCatalog: z.boolean().optional(),
+  chatModelNames: z.record(z.string().min(1).max(200), z.string().trim().min(1).max(200)).optional(),
   visionModels: ModelIdsSchema.optional(),
   modelAliases: ModelAliasesSchema.optional(),
   weight: z.number().int().positive().max(1_000),
@@ -230,11 +237,15 @@ export const ConnectionSettingsInputSchema = z.strictObject({
   baseUrl: ConnectionBaseUrlSchema.optional(),
   vendor: VendorSchema.optional(),
   models: ModelIdsSchema,
+  includeCatalog: z.boolean().optional(),
+  chatModelNames: z.record(z.string().min(1).max(200), z.string().trim().min(1).max(200)).optional(),
   visionModels: ModelIdsSchema.optional(),
   modelAliases: ModelAliasesSchema.optional(),
   weight: z.number().int().positive().max(1_000).default(1),
   enabled: z.boolean().default(true),
   secret: z.string().min(1).optional(),
+}).refine(value => value.kind !== 'llm' || value.models.every(validChatId), {
+  message: 'Invalid chat model ID', path: ['models'],
 }).refine(value => value.models.length > 0 || vendorHasModels(value.kind, value.vendor)
   || (value.kind !== 'llm' && !!value.vendor && !findConnectionVendor(value.vendor)), {
   message: 'List at least one model for this vendor', path: ['models'],
@@ -331,7 +342,7 @@ export class ConnectionSelector {
   }
 
   #resetRotation(connection: ConnectionRecord): void {
-    if (connection.models.length === 0) {
+    if (connection.models.length === 0 || connection.includeCatalog) {
       // Every model of the vendor may have a pool.
       const prefix = JSON.stringify([connection.source, connection.kind]).slice(0, -1)
       for (const key of this.#rotations.keys()) {
@@ -534,6 +545,8 @@ function cloneConnection(connection: ConnectionRecord): ConnectionRecord {
     ...(connection.vendor === undefined ? {} : { vendor: connection.vendor }),
     ...(connection.pluginVendor && { pluginVendor: true }),
     models: [...connection.models],
+    ...(connection.includeCatalog && { includeCatalog: true }),
+    ...(connection.chatModelNames && { chatModelNames: { ...connection.chatModelNames } }),
     ...(connection.visionModels && { visionModels: [...connection.visionModels] }),
     ...(connection.modelAliases === undefined ? {} : { modelAliases: { ...connection.modelAliases } }),
     weight: connection.weight,
@@ -553,15 +566,19 @@ function pluginConnection(record: Pick<ConnectionRecord, 'kind' | 'source'> & { 
 }
 
 function normalizeConnection(input: z.output<typeof ConnectionRecordSchema>): ConnectionRecord {
-  const { secretRef, vendor, pluginVendor, modelAliases, visionModels, ...base } = input
+  const { secretRef, vendor, pluginVendor, modelAliases, visionModels, includeCatalog, chatModelNames, ...base } = input
   const route = { ...base, ...(vendor === undefined ? {} : { vendor }) }
   const selected = new Set(visionModels)
-  const custom = base.kind === 'llm' && base.source === 'byok' && selected.size > 0
+  const names = Object.entries(chatModelNames ?? {}).filter(([id]) => base.models.includes(id))
+  const chat = base.kind === 'llm' && base.source === 'byok'
+  const custom = chat && selected.size > 0
     ? base.models.filter(model => selected.has(model) && !findBuiltInChatModelForConnection(route, model))
     : []
   return {
     ...route,
     ...((pluginVendor || pluginConnection(route)) && { pluginVendor: true as const }),
+    ...(chat && includeCatalog && vendorHasModels('llm', vendor) && { includeCatalog: true }),
+    ...(chat && names.length > 0 && { chatModelNames: Object.fromEntries(names) }),
     ...(custom.length > 0 && { visionModels: custom }),
     ...(secretRef === undefined ? {} : { secretRef }),
     ...(modelAliases === undefined ? {} : { modelAliases }),
@@ -624,7 +641,7 @@ export class ConnectionsRemoteController extends TypertRemoteService {
 
   private readonly lifetime = new AbortController()
 
-  constructor(ctx: Context) {
+  constructor(ctx: Context, private readonly timeoutMs = Config.parse({}).testTimeoutMs) {
     super(ctx, 'connectionsRemote', { namespace: 'connections' })
     ctx.effect(() => () => { this.lifetime.abort() }, 'connections health subscriptions')
   }
@@ -663,6 +680,31 @@ export class ConnectionsRemoteController extends TypertRemoteService {
     const baseUrl = input.baseUrl ?? this.ctx.connections.list('llm').find(item => item.id === input.id)?.baseUrl ?? ''
     const record = { ...input, baseUrl }
     return ModelIdsSchema.parse(input.models).filter(model => !findBuiltInChatModelForConnection(record, model))
+  }
+
+  /**
+   * Discover chat models or make one explicit, potentially billable test on a draft connection.
+   * @param input - Draft address and key, or a stored BYOK chat connection id. Omit model for a free listing.
+   * @returns Model IDs or a diagnostic code, never provider text.
+   */
+  @Remote('probeChat')
+  async probeChat(input: ChatProbeInput): Promise<ChatProbeResult> {
+    const saved = this.ctx.connections.list('llm').find(item => item.source === 'byok' && item.id === input.id)
+    if (input.id && !saved) return { outcome: 'cancelled' }
+    const controller = new AbortController()
+    const timer = setTimeout(() => { controller.abort() }, this.timeoutMs)
+    const signal = AbortSignal.any([controller.signal, this.lifetime.signal])
+    const aborted = Promise.withResolvers<ChatProbeResult>()
+    const stop = (): void => { aborted.resolve({ outcome: this.lifetime.signal.aborted ? 'cancelled' : 'unreachable' }) }
+    signal.addEventListener('abort', stop, { once: true })
+    try {
+      return await Promise.race([aborted.promise, probeChat(input, saved, this.ctx.credentials, signal)])
+    } catch {
+      return { outcome: 'unreachable' }
+    } finally {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', stop)
+    }
   }
 
   /** Create or update a connection. Moving a saved BYOK key to another origin requires a new secret. */
@@ -706,6 +748,8 @@ export class ConnectionsRemoteController extends TypertRemoteService {
       ...(secretRef === undefined ? {} : { secretRef }),
       ...(parsed.vendor === undefined ? {} : { vendor: parsed.vendor }),
       models: parsed.models,
+      ...(parsed.includeCatalog && { includeCatalog: true }),
+      ...(parsed.chatModelNames && { chatModelNames: parsed.chatModelNames }),
       ...(parsed.visionModels && { visionModels: parsed.visionModels }),
       ...(parsed.modelAliases === undefined ? {} : { modelAliases: parsed.modelAliases }),
       weight: parsed.weight,
@@ -1026,5 +1070,5 @@ export function apply(ctx: Context, config?: Config): void {
       sourceSelection.clear()
     }
   }, 'hua-connections.lifecycle')
-  ctx.inject(['credentials'], child => { new ConnectionsRemoteController(child) })
+  ctx.inject(['credentials'], child => { new ConnectionsRemoteController(child, testTimeoutMs) })
 }
