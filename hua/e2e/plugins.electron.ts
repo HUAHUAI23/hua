@@ -10,6 +10,7 @@ import { closeConnectionResult, connectionCard, openModelsSettings } from './hel
 import { stubSafeStorage } from './helpers/safe-storage.ts'
 
 const example = join(import.meta.dirname, '../packages/agent/skills/hua-plugin/example')
+const modelTemplate = join(import.meta.dirname, '../packages/agent/skills/model-plugin/template')
 const plugin = '@local/hua-quick-shot'
 const composer = '[data-composer-input][contenteditable=true]'
 
@@ -112,7 +113,12 @@ test('生成厂商插件可即时启停，未提供测试和报价仍可保存�
     const { page, home } = app
     const chat = driver(app, model)
     const source = join(home, 'generation-vendor')
-    await cp(join(example, '../generation-vendor'), source, { recursive: true })
+    await cp(modelTemplate, source, { recursive: true })
+    const entry = join(source, 'index.js')
+    const template = await readFile(entry, 'utf8')
+    const untested = template.replace('    probe,\n', '')
+    expect(untested).not.toBe(template)
+    await writeFile(entry, untested)
     expect(await chat.manage('install_bundle', { target: source })).toMatch(/application\W+applied/)
     const models = async () => {
       await chat.newSession()
@@ -212,20 +218,18 @@ test('停用生成厂商插件后保留成片、连接和密钥，暂停任务�
     const { page, home } = app
     const chat = driver(app, model)
     const source = join(home, 'generation-vendor')
-    await cp(join(example, '../generation-vendor'), source, { recursive: true })
+    await cp(modelTemplate, source, { recursive: true })
     // 回放环境不联网。图片立即返回，视频受理后一直生成，每次提交记一行。
     const entry = join(source, 'index.js')
     const submitted = join(home, 'river-submitted.txt')
     const picture = `data:image/png;base64,${(await readFile(join(import.meta.dirname, 'ext-4/river-mountain.png'))).toString('base64')}`
     const original = await readFile(entry, 'utf8')
-    const offline = original
-      .replace(/async function request\([\s\S]*?\n\}\n/, () => `async function request(context, path, body) {
+    const offline = original.replace(/async function request\([\s\S]*?\n\}\n/, () => `async function request(context, path, body) {
   if (body) (await import('node:fs')).appendFileSync(${JSON.stringify(submitted)}, path + '\\n')
   return path === '/images' ? { url: ${JSON.stringify(picture)} } : { id: 'river-shot', status: 'running' }
 }
 `)
-      .replace(/ {2}if \(typeof data\.url[^\n]*\n/, '')
-    expect(offline).not.toContain('context.transport.request')
+    expect(offline).not.toBe(original)
     await writeFile(entry, offline)
     const target = '@local/river-generation'
     expect(await chat.manage('install_bundle', { target: source })).toMatch(/application\W+applied/)
@@ -411,6 +415,35 @@ test('启动失败的插件在「插件」页说明原因，可以停用和卸�
     await page.getByRole('dialog').getByRole('button', { name: 'Uninstall', exact: true }).click()
     await expect(page.getByText('Built-in plugin settings', { exact: true })).toBeVisible()
     await expect(page.getByText('@local/broken')).toHaveCount(0)
+  }, { llm: model.llm })
+})
+
+test('模型插件的接口版本不符时不加载并说明原因，改好后可重新安装', async () => {
+  const model = scriptedModel()
+  await withApp(async app => {
+    const { page, home } = app
+    const chat = driver(app, model)
+    const source = join(home, 'river-generation')
+    await cp(modelTemplate, source, { recursive: true })
+    const entry = join(source, 'index.js')
+    const template = await readFile(entry, 'utf8')
+    await writeFile(entry, template.replace('apiVersion: 1', 'apiVersion: 2'))
+    const reason = '生成厂商接口版本不兼容：插件使用 2，当前 Hua 支持 1。请更新插件或 Hua'
+    const failed = await chat.manage('install_bundle', { target: source })
+    expect(failed).toMatch(/application\W+failed/)
+    expect(failed).toContain(reason)
+    await page.getByRole('button', { name: 'Plugins', exact: true }).click()
+    await page.getByRole('button', { name: 'View @local/river-generation', exact: true }).click()
+    await expect(page.getByText(`Reason: ${reason}`)).toBeVisible()
+    await page.screenshot({ path: test.info().outputPath('incompatible.png') })
+
+    // 指南要求改好文件后先卸载再安装。
+    await writeFile(entry, template)
+    const target = '@local/river-generation'
+    expect(await chat.manage('remove_bundle', { target })).toMatch(/application\W+applied/)
+    expect(await chat.manage('install_bundle', { target: source })).toMatch(/application\W+applied/)
+    await chat.newSession()
+    expect((await chat.send('CALL list_models {"kind":"video"}')).result).toContain('video/river/motion')
   }, { llm: model.llm })
 })
 

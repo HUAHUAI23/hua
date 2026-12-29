@@ -1,7 +1,7 @@
 /** Free connection test: authenticated model-list requests with a deadline shared by keychain and HTTP. */
 
 import { credentialRef, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
-import { byokTransport } from './byok.ts'
+import { byokTransport, savedKey } from './byok.ts'
 import type { GenerationVendors } from './generation-vendors.ts'
 import type { ConnectionRecord } from './index.ts'
 import { endpoint, protocol } from './llm.ts'
@@ -149,9 +149,9 @@ async function listModels(
   if (!credentials || !record.secretRef) return failure('auth', '请先配置钥匙串凭据')
   let key: string
   try {
-    const credential = await credentials.resolve(credentialRef(record.secretRef))
-    if (credential?.source !== 'keychain' || !/^[!-~]+$/.test(credential.value)) return failure('auth', '请检查钥匙串中的 API 密钥')
-    key = credential.value
+    const saved = savedKey(await credentials.resolve(credentialRef(record.secretRef)))
+    if (saved === undefined) return failure('auth', '请检查钥匙串中的 API 密钥')
+    key = saved
   } catch {
     return failure('keychain', '无法读取钥匙串，请检查凭据配置')
   }

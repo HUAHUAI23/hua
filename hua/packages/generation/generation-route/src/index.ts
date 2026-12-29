@@ -10,7 +10,7 @@ import {
   type CloudMediaTaskRequestBody,
   type CloudOperation,
 } from '@hua/account'
-import { byokTransport, HUA_CLOUD_CONNECTION_FORMAT, type ConnectionRecord, type ConnectionsService } from '@hua/connections'
+import { byokTransport, HUA_CLOUD_CONNECTION_FORMAT, savedKey, type ConnectionRecord, type ConnectionsService } from '@hua/connections'
 import { GenerationError, type ConnectionRoute } from '@hua/generation'
 import type { GenTaskId } from '@hua/ids'
 import { createHttpTransport, type HttpTransport } from '@hua/provider-callers'
@@ -124,8 +124,9 @@ async function readKey(credentials: Pick<CredentialProvider, 'resolve'>, ref: st
   try {
     const credential = await Promise.race([credentials.resolve(credentialRef(ref)), cancelled.promise])
     signal.throwIfAborted()
-    if (credential?.source !== 'keychain' || !/^[!-~]+$/.test(credential.value)) throw unavailable()
-    return credential.value
+    const key = savedKey(credential)
+    if (key === undefined) throw unavailable()
+    return key
   } catch {
     signal.throwIfAborted()
     // Neither keychain exceptions nor invalid reference names are safe diagnostics.

@@ -77,6 +77,13 @@ it('returns safe diagnostics for denial, malformed listings, network and keychai
   expect(service.list()).toEqual([record])
 })
 
+it('tests a key saved in the encrypted store of the browser version', async () => {
+  const { network, resolve, record, service } = await host()
+  resolve.mockResolvedValueOnce({ source: 'hua-encrypted', value: secret })
+  network.mockResolvedValueOnce(Response.json({ data: [{ id: 'example' }] }))
+  expect(await service.test(record.id)).toMatchObject({ ok: true, outcome: 'ok' })
+})
+
 it('bounds the entire test and aborts a pending HTTP request on timeout', async () => {
   const { service, record, network } = await host()
   vi.useFakeTimers()

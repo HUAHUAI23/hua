@@ -80,6 +80,8 @@ interface ReplayOptions {
   expectHostExit?: boolean
   /** Patch entries appended after the mock profile; a later entry replaces the config of an earlier one. */
   patch?: string
+  /** 不预置连接，生成请求经产品路由发往这个本机模拟厂商。桌面端在 Host 继续任务前替换系统钥匙串。 */
+  vendorOrigin?: string
   /** Enable full M2 image + async video provider replay (`startAsyncProviderReplay`). */
   asyncProviders?: AsyncProviderReplayOptions
 }
@@ -149,6 +151,11 @@ ${useAsyncProviders ? `- id: hua-generation-volcengine-ark
 - insert:
     - id: hua-async-provider-replay
       name: ${JSON.stringify(join(import.meta.dirname, 'async-provider-plugin.mjs'))}
+` : options.vendorOrigin ? `- insert:
+    - id: hua-vendor-route
+      name: ${JSON.stringify(join(import.meta.dirname, 'vendor-route-plugin.mjs'))}
+      config:
+        origin: ${JSON.stringify(options.vendorOrigin)}
 ` : `- insert:
     - id: hua-image-replay
       name: ${JSON.stringify(join(import.meta.dirname, 'image-provider.mjs'))}
@@ -437,7 +444,7 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
           // Playwright's first Main evaluation reads global performance. Wait until the
           // protocol handler has initialized Undici, before Host loads the saved login.
           await page.waitForURL('dsh-app://app/', { waitUntil: 'commit' })
-          if (options.models === 'product') await stubSafeStorage(app)
+          if (options.models === 'product' || options.vendorOrigin) await stubSafeStorage(app)
           await app.evaluate(({ dialog }, expectHostExit) => {
             dialog.showMessageBox = async (first: unknown) => {
               if (expectHostExit && typeof first === 'object' && first !== null && 'type' in first && first.type === 'error') {
