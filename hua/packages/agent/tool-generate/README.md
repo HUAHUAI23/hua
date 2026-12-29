@@ -48,3 +48,5 @@ Session 的 `tool/result` 保存 `hua.generate-image.v1` 或 `hua.generate-video
 `read_account` 只返回登录阶段、状态说明和错误类别。`read_balance` 返回额度整数字符串及同步时间。`read_membership` 从方案服务读取实际会员周期，`cacheExpiresAt` 仅表示本地凭证期限。两者均可传 `refresh: true` 请求刷新，`stale` 为真时缓存仅供参考。
 
 `list_plans` 无需登录即可查公开价格。`list_orders` 支持按单号、状态分页查询，金额与方案价格均为人民币分。工具不提供支付链接，登录、购买和支付由本人完成。
+
+图片、视频与重试审批显示原画布和目标节点。续接视频显示已提取的尾帧。重试沿用原任务编号和草稿中的媒体，修改画布上的首帧不会改变重试预览。

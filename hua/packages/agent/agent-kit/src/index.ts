@@ -8,9 +8,11 @@ import type {
   PreToolDecision, ToolDefinition, ToolExecution, ValueSchemaSpec,
 } from '@deepseek-ai/dsh-tools'
 import type { CostEstimate, GenerationService, ValidatedGeneration } from '@hua/generation'
+import type { ApprovalTargets } from './approval-targets.ts'
 import { installCanvasSelection } from './canvas-selection.ts'
 import { taskTools, type TaskHandler } from './tasks.ts'
 
+export { approvalTargets, type ApprovalTargets } from './approval-targets.ts'
 export type { CanvasSelection } from '@hua/canvas/selection'
 export type { CanvasSelectionEvent } from './canvas-selection.ts'
 export type { TaskHandler, TaskReport } from './tasks.ts'
@@ -34,6 +36,7 @@ export type HuaToolMetadata<Args = unknown> = {
     readonly approvalDetails: (args: Args, exec: ToolExecution) => Promise<{
       readonly canvasId?: string
       readonly target?: string
+      readonly targets?: ApprovalTargets
       readonly model?: string
       /** Submitted parameters that decide the price, such as `resolution`. Shown with the estimate and kept in the audit log. */
       readonly spec?: Readonly<Record<string, string>>

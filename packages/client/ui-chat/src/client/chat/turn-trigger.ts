@@ -72,6 +72,13 @@ export function turnTriggerDetails(node: ContextMessageNode): {
       title = 'message.trigger.schedule'
       icon = 'schedule'
       break
+    case 'hua-task-notice': {
+      const completed = source.completed
+      title = completed === 'image' || completed === 'video' || completed === 'compose'
+        ? `message.trigger.completed.${completed}` : 'message.trigger.job'
+      icon = 'job'
+      break
+    }
     case 'tool-jobs':
       title = 'message.trigger.job'
       icon = 'job'

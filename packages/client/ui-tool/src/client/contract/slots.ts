@@ -134,6 +134,8 @@ declare module '@deepseek-ai/cordis' {
 
 /** Injected Host description for POSIX home-path display. */
 export type ToolHostInfoInjected = {
+  /** Localized name provided by the active tool view. */
+  toolLabel?: (key: string) => string | undefined
   hooks: {
     /**
      * Fixed Host facts, reached through a hook rather than injected as values:

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { SlotComponent, StoreHandle } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { keyedSlotLabel, SlotCore } from '@deepseek-ai/dsh-client-ui-slots/client'
 
 // 'root' is NOT merged here: ui-renderer owns the built-in row, and
 // the client aggregate program would see both merges collide.
@@ -149,6 +149,23 @@ describe('lifecycle cascade (one axis)', () => {
 })
 
 describe('kind semantics', () => {
+  it('resolves the active tool label in the current language and hides unnamed plugin keys', () => {
+    const core = new SlotCore()
+    mountFrame(core)
+    const name = 'test.keyed'
+    const key = 'generate_image'
+    let label = '图片生成'
+    expect(keyedSlotLabel(core, name, key)).toBeUndefined()
+    core.register({ name, key, label: () => label }, Comp)
+    expect(keyedSlotLabel(core, name, key)).toBe('图片生成')
+    label = 'Image generation'
+    expect(keyedSlotLabel(core, name, key)).toBe(label)
+    const remove = core.register({ name, key, priority: -1 }, Comp)
+    expect(keyedSlotLabel(core, name, key)).toBeUndefined()
+    remove()
+    for (label of [' ', key]) expect(keyedSlotLabel(core, name, key)).toBeUndefined()
+  })
+
   it('keyed: duplicate key throws, missing key throws', () => {
     const core = new SlotCore()
     mountFrame(core)

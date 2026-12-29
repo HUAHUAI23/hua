@@ -1,10 +1,24 @@
 /** Projection of durable `hua/approval` Session events into read-only Chat nodes. */
+import { CanvasIdSchema, MediaObjectIdSchema, NodeIdSchema } from '@hua/contracts'
+import { z } from 'zod'
 import type { ChatConversationViewNode } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {
   ConversationLocation,
   ConversationNodeContext,
   ConversationNodeDefinition,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
+
+const ordinal = z.number().int().positive().optional()
+const targetsSchema = z.object({
+  canvasId: CanvasIdSchema, title: z.string().trim().min(1), ordinal,
+  nodes: z.array(z.object({
+    nodeId: NodeIdSchema.optional(), name: z.string().trim().min(1), ordinal, video: z.boolean(),
+    thumbnail: z.object({ mediaId: MediaObjectIdSchema, video: z.boolean() }).optional(),
+  })).min(1),
+})
+
+/** Quote-time labels and media references. Planned asset nodes have no ID before approval. */
+export type ApprovalTargets = z.infer<typeof targetsSchema>
 
 /** Billing source recorded on spend approval requests and audit events. */
 export type SpendQuotaSource = 'byok' | 'cloud'
@@ -32,6 +46,7 @@ export type SpendApprovalSpec = Readonly<Record<string, string>>
 
 /** Validated payload of a durable `hua/approval` Session event. */
 export interface HuaApprovalEventData {
+  readonly targets?: ApprovalTargets
   readonly callId: string
   readonly stage: 'request' | 'result'
   readonly action: string
@@ -48,18 +63,6 @@ export interface HuaApprovalEventData {
   readonly userConclusion?: SpendUserConclusion
 }
 
-/** Parsed spend metadata recovered from a policy approval reason string. */
-export interface ParsedSpendApprovalReason {
-  readonly action: string
-  readonly target?: string
-  readonly model?: string
-  /** Submitted parameters that decided the price. */
-  readonly spec?: SpendApprovalSpec
-  readonly estimate: SpendApprovalEstimate
-  readonly sessionSpent?: SpendApprovalEstimate
-  readonly quotaSource: SpendQuotaSource
-}
-
 /** Display status projected for a spend approval card. */
 export type HuaApprovalStatus =
   | 'pending'
@@ -74,6 +77,7 @@ export type HuaApprovalStatus =
 
 /** Final keyed Chat payload for one durable spend approval record. */
 export interface HuaApprovalChatData {
+  readonly targets?: ApprovalTargets
   readonly callId: string
   readonly action: string
   readonly target?: string
@@ -98,6 +102,7 @@ declare module '@deepseek-ai/dsh-client-ui-chat/client' {
 }
 
 interface HuaApprovalState {
+  readonly targets?: ApprovalTargets
   readonly callId: string
   readonly stage: 'request' | 'result'
   readonly action: string
@@ -113,9 +118,6 @@ interface HuaApprovalState {
   readonly budgetDecision: SpendBudgetDecision
   readonly userConclusion?: SpendUserConclusion
 }
-
-const SPEND_REASON_PATTERN =
-  /^([^，]+?)(?:，目标\s+(.+?))?(?:，模型\s+(.+?))?(?:，规格\s+(.+?))?，估算\s+([0-9]+(?:\.[0-9]+)?)\s+([A-Za-z0-9_-]+)(?:，本会话已用\s+([0-9]+(?:\.[0-9]+)?)\s+([A-Za-z0-9_-]+))?，额度来源：(byok|cloud)。?$/
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -145,24 +147,6 @@ function parseSpec(value: unknown): SpendApprovalSpec | null {
 
 function parseQuoteExpiry(value: unknown): number | null {
   return isRecord(value) && typeof value.expiresAt === 'number' && Number.isSafeInteger(value.expiresAt) && value.expiresAt > 0 ? value.expiresAt : null
-}
-
-// `@hua/policy` writes `name=value、name=value`. Several flow members can put more than one value after a name.
-function parseSpecText(text: string): SpendApprovalSpec | null {
-  const spec: Record<string, string> = {}
-  let name: string | undefined
-  for (const part of text.split('、')) {
-    const split = part.indexOf('=')
-    if (split > 0) {
-      name = part.slice(0, split)
-      spec[name] = part.slice(split + 1)
-    } else if (name === undefined) {
-      return null
-    } else {
-      spec[name] = `${spec[name] ?? ''}、${part}`
-    }
-  }
-  return parseSpec(spec)
 }
 
 function parseQuotaSource(value: unknown): SpendQuotaSource | null {
@@ -219,12 +203,14 @@ export function parseHuaApprovalEventData(raw: unknown): HuaApprovalEventData | 
   ) {
     return null
   }
+  const targets = targetsSchema.safeParse(raw.targets)
   const target = readNonEmptyString(raw.target)
   const model = readNonEmptyString(raw.model)
   return {
     callId,
     stage,
     action,
+    ...(targets.success ? { targets: targets.data } : {}),
     ...(target ? { target } : {}),
     ...(model ? { model } : {}),
     ...(spec ? { spec } : {}),
@@ -234,44 +220,6 @@ export function parseHuaApprovalEventData(raw: unknown): HuaApprovalEventData | 
     quotaSource,
     budgetDecision,
     ...(userConclusion ? { userConclusion } : {}),
-  }
-}
-
-/**
- * Parse the structured spend summary formatted by `@hua/policy` in `approval/request` reasons.
- * @param reason - Reason string carried by a pending approval request.
- * @returns Parsed action, optional target/model/spec/sessionSpent, estimate, and quota source, or null when unrelated.
- */
-export function parseSpendApprovalReason(reason: string | undefined): ParsedSpendApprovalReason | null {
-  if (!reason) return null
-  const match = SPEND_REASON_PATTERN.exec(reason.trim())
-  if (!match) return null
-  const action = match[1]?.trim()
-  const target = match[2]?.trim()
-  const model = match[3]?.trim()
-  const spec = match[4] === undefined ? undefined : parseSpecText(match[4])
-  const amount = Number(match[5])
-  const currency = match[6]?.trim()
-  const spentAmountText = match[7]
-  const spentCurrency = match[8]?.trim()
-  const quotaSource = match[9] === 'byok' || match[9] === 'cloud' ? match[9] : null
-  if (!action || spec === null || !Number.isFinite(amount) || amount < 0 || !currency || !quotaSource) {
-    return null
-  }
-  let sessionSpent: SpendApprovalEstimate | undefined
-  if (spentAmountText !== undefined || spentCurrency !== undefined) {
-    const spentAmount = Number(spentAmountText)
-    if (!Number.isFinite(spentAmount) || spentAmount < 0 || !spentCurrency) return null
-    sessionSpent = { amount: spentAmount, currency: spentCurrency }
-  }
-  return {
-    action,
-    ...(target ? { target } : {}),
-    ...(model ? { model } : {}),
-    ...(spec ? { spec } : {}),
-    estimate: { amount, currency },
-    ...(sessionSpent ? { sessionSpent } : {}),
-    quotaSource,
   }
 }
 
@@ -338,6 +286,7 @@ function projectApproval(
   return {
     callId: state.callId,
     action: state.action,
+    ...(state.targets && { targets: state.targets }),
     ...(state.target ? { target: state.target } : {}),
     ...(state.model ? { model: state.model } : {}),
     ...(state.spec ? { spec: state.spec } : {}),

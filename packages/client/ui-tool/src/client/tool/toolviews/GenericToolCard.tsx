@@ -27,6 +27,7 @@ const VARIANT_ICONS: Record<ToolRowVariant, ReactNode> = {
 
 /** Card props: the owner payload plus the render site's locale seat (plain prop). */
 export type GenericToolCardProps = ToolCallOwnerProps & {
+  label?: string | undefined
   t: ToolTreeProps['t']
   /** Bind the recorded file to the original Session. */
   getFileTriggerProps: (path: string) => ContextMenuTriggerProps
@@ -34,7 +35,7 @@ export type GenericToolCardProps = ToolCallOwnerProps & {
 
 /** @param props - current tool stage and locale. @returns its preparation or dispatched card. */
 export function GenericToolCard({
-  toolName, block, cwd, home, openFile, getFileTriggerProps, inspect, useDisclosure, t,
+  toolName, label, block, cwd, home, openFile, getFileTriggerProps, inspect, useDisclosure, t,
 }: GenericToolCardProps) {
   const model = toolRowModel(toolName, block, cwd, home, image => formatResultImage(image, t))
   const autoReview = model.autoReviewDenial === null
@@ -59,8 +60,8 @@ export function GenericToolCard({
       variant={model.variant}
       toolName={toolName}
       icon={VARIANT_ICONS[model.variant]}
-      title={t(model.titleKey)}
-      summary={model.summary}
+      title={label ?? t(model.titleKey)}
+      summary={model.titleKey === 'tool.title.generic' ? '' : model.summary}
       // Single-file tools never expose an args body — the path link is the only
       // args interaction. A card is not an args body: a read/write/edit row is
       // single-file AND carries a card, so the card expands under the path link.

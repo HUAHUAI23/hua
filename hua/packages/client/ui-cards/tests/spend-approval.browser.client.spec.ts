@@ -95,7 +95,10 @@ function App() {
       requestKey: 'req-pending-1',
       callId: 'call-pending-1',
       action: 'generate_image',
-      target: '节点 · 镜头 1（晨光）',
+      targets: {
+        canvasId: '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b002', title: '第一集',
+        nodes: [{ nodeId: '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b001', name: '镜头 1（晨光）', video: false }],
+      },
       model: 'GPT Image 1',
       estimate: { amount: 0.25, currency: 'USD' },
       sessionSpent: { amount: 0.4, currency: 'USD' },
@@ -229,7 +232,7 @@ describe.skipIf(!chromium)('SpendApprovalCard real theme browser acceptance', ()
         await page.waitForSelector('[data-approval-card="interactive"]', { timeout: 10_000 })
 
         const colors = await page.evaluate(() => {
-          const btn = document.querySelector('[data-approval-card="interactive"] footer button:last-child')
+          const btn = document.querySelector('[data-approval-card="interactive"] footer button:last-child:enabled')
           const badges = Array.from(document.querySelectorAll('[data-approval-card]'), card => {
             const badge = card.querySelector('header strong + span')
             if (!badge) throw new Error('Missing approval badge')

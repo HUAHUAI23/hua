@@ -9,7 +9,7 @@ import type { Session, SessionEventMap, SessionId as HuaSessionId } from '@deeps
 import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
 import type { ApprovalOutcome, ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
-import type { HuaSpendPolicy } from '@hua/agent-kit'
+import type { ApprovalTargets, HuaSpendPolicy } from '@hua/agent-kit'
 import { readFlowReservations } from '@hua/flows'
 import { quoteStillValid, taskQuote, type CostEstimate } from '@hua/generation'
 import { pendingTaskCosts, type UsageSummary } from '@hua/usage'
@@ -182,6 +182,7 @@ declare module '@deepseek-ai/dsh-session/types' {
       action: string
       canvasId?: string
       target?: string
+      targets?: ApprovalTargets
       model?: string
       /** Submitted parameters that decide the price, such as `resolution`. */
       spec?: Readonly<Record<string, string>>
@@ -393,6 +394,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         callId: exec.callId,
         action: exec.name,
         ...details.canvasId ? { canvasId: details.canvasId } : {},
+        ...details.targets ? { targets: details.targets } : {},
         ...details.target ? { target: details.target } : {},
         ...details.model ? { model: details.model } : {},
         ...details.spec ? { spec: details.spec } : {},

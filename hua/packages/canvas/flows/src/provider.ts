@@ -85,17 +85,19 @@ export function resolveNodeTaskInput(ctx: Context, snapshot: CanvasSnapshot, nod
  * @param snapshot - Saved canvas used for pricing.
  * @param nodeId - Generation target.
  * @param predecessors - Generators scheduled before this node in the same run.
- * @returns A quote draft without deriving a frame or requiring future outputs.
+ * @returns The billing source, available task inputs and any video awaiting tail-frame extraction.
  */
-export function resolveNodeQuoteDraft(ctx: Context, snapshot: CanvasSnapshot, nodeId: NodeId, predecessors: readonly NodeId[]) {
+export function resolveNodeQuoteInput(ctx: Context, snapshot: CanvasSnapshot, nodeId: NodeId, predecessors: readonly NodeId[]) {
   const scheduled = new Set(predecessors)
   const pending = new Set(snapshot.edges.filter(edge => edge.target === nodeId && edge.kind !== 'reference'
     && scheduled.has(edge.source)).map(edge => edge.source))
   for (const node of snapshot.nodes) {
     if (!('mediaView' in node.data)) pending.delete(node.id)
   }
-  const { draft, inputs } = nodeInputs(ctx, snapshot, nodeId, pending)
-  return Array.isArray(inputs) ? { ...draft, media: inputs } : draft
+  const { source, draft, inputs } = nodeInputs(ctx, snapshot, nodeId, pending)
+  return Array.isArray(inputs)
+    ? { source, draft: { ...draft, media: inputs } }
+    : { source, draft, continuation: inputs.continuation }
 }
 
 function nodeInputs(ctx: Context, snapshot: CanvasSnapshot, nodeId: NodeId, pending?: ReadonlySet<NodeId>) {

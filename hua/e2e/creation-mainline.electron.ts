@@ -40,13 +40,6 @@ const CANVAS_EPISODE_ENTRY_PATTERN = /管理分集|分集管理|新建分集|添
 
 async function expectCleanUserCopy(page: Page, stepLabel: string): Promise<void> {
   let visibleText = await page.locator('body').innerText()
-  if (stepLabel === '08-ep2-spend-approval') {
-    // #1166、#1167 只豁免本次审批的目标编号和生图进度行，仍检查其余字段。
-    const card = await page.locator('[data-approval-card="interactive"]').innerText()
-    const target = /[\da-f-]{36}（数量 1）/iu.exec(card)?.[0]
-    if (target) visibleText = visibleText.replace(target, '')
-    visibleText = visibleText.replace(/正在调用工具\s*·\s*generate_image\b/u, '')
-  }
   expect(visibleText, `步骤「${stepLabel}」出现了内部名词或英文编号`).not.toMatch(INTERNAL_LEAK_PATTERN)
   expect(visibleText, `步骤「${stepLabel}」出现了模型编号`).not.toMatch(MODEL_KEY_PATTERN)
   if (await page.locator('[data-canvas-surface="true"]').isVisible()) {
@@ -63,7 +56,9 @@ async function captureWalkthroughStep(
   await page.mouse.move(1, 1)
   await page.evaluate(async () => {
     await Promise.all(
-      Array.from(document.images, img => (img.complete ? undefined : img.decode().catch(() => undefined))),
+      Array.from(document.images)
+        .filter(img => !img.complete && img.checkVisibility() && img.getBoundingClientRect().bottom > 0 && img.getBoundingClientRect().top < innerHeight)
+        .map(img => img.decode().catch(() => undefined)),
     )
   })
   const schemes = options.dark ? (['light', 'dark'] as const) : (['light'] as const)
@@ -142,9 +137,11 @@ async function openGlobalPanel(page: Page, name: RegExp): Promise<void> {
 }
 
 async function openCanvasGallery(page: Page): Promise<void> {
-  await openGlobalPanel(page, /^(Canvas|画布)$/u)
   const backButton = page.getByRole('button', { name: /^(Your canvases|你的画布)$/u })
   const galleryNewButton = page.getByRole('list').getByRole('button', { name: /^(New canvas|新建画布)$/u })
+  if (!await backButton.isVisible() && !await galleryNewButton.isVisible()) {
+    await openGlobalPanel(page, /^(Canvas|画布)$/u)
+  }
   await expect(backButton.or(galleryNewButton).first()).toBeVisible()
   if (await backButton.isVisible()) {
     await backButton.click()
@@ -677,15 +674,29 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
       // 打开第 2 集画布：沿用已有角色 → 分镜 → 生图
       await openNamedCanvas(app.page, /^第 2 集$/u)
       await expect(episodeText).toHaveValue(EPISODE_SCRIPTS[1])
+      const inputBox = await app.page.locator('[data-composer-card]:visible').boundingBox()
       await app.chat(promptStoryboard)
 
       await app.waitForApprovalPrompt()
-      // 审批卡可能先于进度标题出现，等生图准备阶段结束后再核对画面。
-      await expect(app.page.locator('[data-process-activity]').filter({
-        hasText: /^准备调用工具\s*·\s*generate_image$/u,
-      })).toHaveCount(0)
+      const approval = app.page.locator('[data-approval-card="interactive"]')
+      await expect(approval).toContainText('第 2 集')
+      const approvalBox = await approval.boundingBox()
+      expect(approvalBox?.x).toBe(inputBox?.x)
+      expect(approvalBox?.width).toBe(inputBox?.width)
+      await expect(approval).toContainText('自备密钥参考价')
+      await expect(approval).toContainText('助手')
+      await expect(approval).not.toContainText(INTERNAL_LEAK_PATTERN)
+      const locate = approval.getByRole('button', { name: /第一镜首帧.*定位/u })
+      await expect(locate).toBeVisible()
+      const progress = app.page.locator('[data-process-activity="tools"]').filter({ hasText: /正在调用工具\s*·\s*图片生成/u })
+      await expect(progress).toBeVisible()
+      await expect(progress).not.toContainText(INTERNAL_LEAK_PATTERN)
       await captureWalkthroughStep(app.page, '08-ep2-spend-approval', { dark: true })
-      await app.approveSpend({ scope: 'always' })
+      await locate.click()
+      await expect(await app.waitForNode('第一镜首帧')).toHaveClass(/\bselected\b/u)
+      await expect(approval).toBeVisible()
+      await clearCanvasSelection(app.page)
+      await app.approveSpend({ scope: 'once' })
 
       const firstFrameNode = await app.waitForNode('第一镜首帧')
       await expect.poll(() =>
@@ -699,6 +710,18 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
       video2GateArmed = true
       await app.chat(promptVideos)
       await app.waitForApprovalPrompt()
+      await expect(approval).toContainText('第一镜视频')
+      await expect(app.page.locator('[data-process-activity="tools"]').filter({ hasText: /正在调用工具\s*·\s*视频生成/u })).toBeVisible()
+      await expect(approval).not.toContainText(INTERNAL_LEAK_PATTERN)
+      await expect.poll(() => approval.locator('img').evaluateAll(items => items.some(item => item instanceof HTMLImageElement && item.naturalWidth > 0))).toBe(true)
+      await captureWalkthroughStep(app.page, '09b-video-approval', { dark: true })
+      await app.approveSpend({ scope: 'once' })
+      await expect(approval).toContainText('第二镜视频')
+      await expect(approval).not.toContainText(INTERNAL_LEAK_PATTERN)
+      const tailFrame = approval.locator('img')
+      await expect(tailFrame).toHaveAttribute('src', /[?]v=thumb/u)
+      await expect.poll(() => tailFrame.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+      const tailFrameUrl = await tailFrame.getAttribute('src')
       await app.approveSpend({ scope: 'always' })
       await expect.poll(() => video2Polling).toBe(true)
       await app.page.getByRole('button', { name: '适应视图', exact: true }).click()
@@ -716,6 +739,8 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
 
       const resumedShot1 = await app.waitForNode('第一镜视频')
       const resumedShot2 = await app.waitForNode('第二镜视频')
+      const history = app.page.locator('[data-approval-card="history"]').filter({ hasText: '第二镜视频' })
+      await expect(history.locator('img')).toHaveAttribute('src', tailFrameUrl!)
       await expect(resumedShot1.locator('[data-run-status="succeeded"]').first()).toBeVisible()
       await expect(resumedShot2.locator('[data-run-status="succeeded"]').first()).toBeVisible()
       await expect(resumedShot2.getByTestId('video-continuation-preview')).toHaveAttribute('data-continuation-state', 'ready')

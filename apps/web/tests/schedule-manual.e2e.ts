@@ -414,7 +414,7 @@ it('creates and edits Custom Cron through the built UI while retaining its expli
 
     await detail.getByRole('textbox', { name: '自定义', exact: true }).fill(' ')
     expect(await detail.getByRole('button', { name: '保存修改', exact: true }).isDisabled()).toBe(true)
-    await detail.getByRole('status').getByText('请修改自定义规则、选择其他重复方式，或让智能体协助修改', { exact: true }).waitFor()
+    await detail.getByRole('status').getByText('请修改自定义规则、选择其他重复方式，或让助手协助修改', { exact: true }).waitFor()
     expect(await scaffold.ctx.schedule.view({ id: created.id })).toEqual(created)
     await detail.getByRole('textbox', { name: '自定义', exact: true }).fill('0 10 * * 1-5')
     await detail.getByRole('button', { name: /^时区 / }).waitFor()

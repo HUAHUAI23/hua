@@ -1,9 +1,10 @@
+import { ReadableStream } from 'node:stream/web'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { FakeConnectionsService } from '@hua/connections'
 import { FlowError } from '@hua/flows'
 import { openAIImageSpec } from '@hua/generation-openai-images'
-import { newConnectionId, newProjectId } from '@hua/ids'
+import { newConnectionId, newGenTaskId, newProjectId, newSlotItemId } from '@hua/ids'
 import { volcengineSeedance20Spec, volcengineSeedreamProSpec } from '@hua/model-catalog'
 import { assert, expect, it, onTestFinished, vi } from 'vitest'
 import { Playback, replay } from '../../../../evals/run.ts'
@@ -80,6 +81,35 @@ it('runs a direct group when one BYOK price is missing and becomes available bef
   expect(create).toHaveBeenCalledTimes(2)
 })
 
+it.each([true, false])('records only the quoted media in both group approval events when rerunning the predecessor = %s', async rerun => {
+  const { ctx, id, agent, a, b, groupId, invoke, create } = await setup(0, true)
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+  const { id: frame } = await ctx.mediaStore.importStream(ReadableStream.from([bytes]), { purpose: 'upload' })
+  vi.spyOn(ctx.ffmpeg, 'probe').mockResolvedValue({ format: { duration: '1', format_name: 'mp4' }, streams: [{ codec_type: 'video', width: 40, height: 30 }] })
+  const { id: previous } = await ctx.mediaStore.importStream(ReadableStream.from([Buffer.from('0000ftypmp42video')]), { purpose: 'generation_output' })
+  const source = ctx.canvas.read(id).nodes.find(node => node.id === a)
+  assert(source?.data.nodeType === 'video_generation')
+  ctx.canvasYjs.transact(id, person, [{ kind: 'write_node', node: { ...source, data: {
+    ...source.data,
+    mediaSlots: { firstFrame: [{
+      id: newSlotItemId(), order: 0, required: true, source: { type: 'media_object', mediaObjectId: frame },
+    }] },
+    mediaView: { versions: [{ taskId: newGenTaskId(), mediaIds: [previous] }] },
+  } } }])
+  ctx.canvas.apply(id, [{ op: 'connect', edge: { kind: 'continuation', source: a, target: b } }], person)
+  vi.spyOn(ctx.approval, 'request').mockResolvedValue('rejected')
+  await invoke({ groupId, memberIds: rerun ? [a, b] : [b] })
+  const events = (await agent.session.readEvents()).filter(event => event.type === 'hua/approval')
+  expect(events.map(event => event.data.stage)).toEqual(['request', 'result'])
+  for (const { data } of events) {
+    expect(data.targets?.nodes).toEqual(rerun ? [
+      { nodeId: a, name: 'A', video: true, thumbnail: { mediaId: frame, video: false } },
+      { nodeId: b, name: 'B', video: true },
+    ] : [{ nodeId: b, name: 'B', video: true, thumbnail: { mediaId: previous, video: true } }])
+  }
+  expect(create).not.toHaveBeenCalled()
+})
+
 it('approves one group quote, runs the same DAG as the canvas and reports each member without resubmitting', async () => {
   const { ctx, id, agent, a, b, groupId, create, run, invoke, jobs, start } = await setup(0, true)
   expect(ctx.huaTools.get('flow_run', agent)).toMatchObject({ sideEffect: 'spend', kind: 'job' })
@@ -98,6 +128,11 @@ it('approves one group quote, runs the same DAG as the canvas and reports each m
   expect(JSON.stringify(result)).not.toContain('private-')
   expect(approve).toHaveBeenCalledOnce()
   expect(approve).toHaveBeenCalledBefore(start)
+  const approvals = (await agent.session.readEvents()).filter(event => event.type === 'hua/approval')
+  const targets = { canvasId: id, title: '分镜', nodes: [{ nodeId: a, name: 'A' }, { nodeId: b, name: 'B' }] }
+  expect(approvals.map(event => event.data)).toMatchObject([
+    { stage: 'request', target: groupId, targets }, { stage: 'result', target: groupId, targets },
+  ])
   expect(run).toHaveBeenCalledExactlyOnceWith(id, { groupId }, {
     author: 'agent', sessionId: agent.session.id, callId: 'flow_run',
   }, { estimates: new Map([[a, expect.objectContaining({ currency: 'CNY' })], [b, expect.objectContaining({ currency: 'CNY' })]]) })

@@ -47,6 +47,7 @@ import { splitDefinition } from './split-definition.ts'
 import { generationDefinition } from './generation-definition.ts'
 import {
   HuaApprovalHistoryCard,
+  ACTION_LABEL_KEYS,
   matchHuaSpendApproval,
   SpendApprovalCard,
   SpendApprovalComposer,
@@ -547,29 +548,30 @@ function registerCards(ctx: Context): void {
       }
     },
   }
+  const locate = (canvasId: CanvasId, nodeId: NodeId) => actions.locate(canvasId, nodeId)
   ctx.effect(() => ctx.locale.register('huaCards', { en, zh }), 'hua canvas card dictionaries')
-  for (const key of [
+  for (const key of new Set([
     'split_text_to_canvases',
     'canvas_add_nodes',
     'canvas_update_node',
     'canvas_read',
-    'generate_image',
-    'generate_video',
+    ...Object.keys(ACTION_LABEL_KEYS),
     ...playbookTools,
     ...chainTools,
     'compose_final_cut',
     'compose_status',
     'compose_cancel',
-    'flow_run',
     'create_asset',
     'update_asset',
     'asset_upsert',
     'asset_attach_image',
     'doc_create',
     'doc_save',
-  ]) {
+  ])) {
+    const label = ACTION_LABEL_KEYS[key]
     ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
       name: 'tool.call.toolview', key, locale: 'huaCards',
+      ...(label && { label: () => ctx.locale.bind('huaCards')(label) }),
       inject: () => ({ actions }),
     }, Card))
   }
@@ -599,6 +601,7 @@ function registerCards(ctx: Context): void {
     name: 'conversation.chat.node',
     key: 'hua-approval',
     locale: 'huaCards',
+    inject: () => ({ locate }),
   }, HuaApprovalHistoryCard))
   const lookupDurableApproval = (sessionId: string, callId: string) => {
     const conversation = ctx.get('uiConversation')
@@ -613,7 +616,7 @@ function registerCards(ctx: Context): void {
         }
       }
     } catch (_error) {
-      // Session may not be bound to Conversation assembly yet; fall back to spend reason matching.
+      // Session may not be bound to Conversation assembly yet; the composer waits for the targets before enabling approval.
     }
     return undefined
   }
@@ -622,6 +625,7 @@ function registerCards(ctx: Context): void {
     priority: 0,
     select: ({ pendingInteraction }: ComposerChainProps) => matchHuaSpendApproval(pendingInteraction, lookupDurableApproval),
     locale: 'huaCards',
+    inject: () => ({ locate }),
   }, SpendApprovalComposer))
 }
 

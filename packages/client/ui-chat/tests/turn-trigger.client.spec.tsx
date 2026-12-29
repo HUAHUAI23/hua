@@ -40,6 +40,7 @@ describe('Turn trigger notices', () => {
 
   it.each([
     [{ kind: 'schedule' }, 'schedule', 'Automation task'],
+    [{ kind: 'hua-task-notice' }, 'job', 'Background task updated'],
     [{ kind: 'tool-jobs' }, 'job', 'Background task updated'],
     [{ kind: 'cordis-host-runner' }, 'plugin', 'Plugin status updated'],
     [{ kind: 'goal' }, 'goal', 'Continuing goal'],
@@ -59,6 +60,17 @@ describe('Turn trigger notices', () => {
     expect(view.getByRole('button').textContent).toContain(title)
     expect(view.getByRole('button').querySelector('svg')).not.toBeNull()
     expect(view.container.querySelector('time')?.dateTime).toBe('2023-11-14T22:13:20.000Z')
+  })
+
+  it.each([
+    [zh, 'video', '视频生成已完成'],
+    [en, 'image', 'Image generation completed'],
+    [zh, 'compose', '成片合成已完成'],
+    [zh, 'invalid', '后台任务状态更新'],
+  ] as const)('labels a settled task notice', (locale, completed, expected) => {
+    const node = trigger({ kind: 'hua-task-notice', completed })
+    const view = render(<TurnTriggerNodeView node={node} t={makeTranslate(locale)} />)
+    expect(view.getByRole('button').textContent).toContain(expected)
   })
 
   it.each([

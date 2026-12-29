@@ -2253,7 +2253,6 @@ export function Surface({
   )
   const showDraft = !conversationVisible && !selectedNodes.length && resolvedOnChangeNode && !overview
   const syncStatus = offline ? 'disconnected' : failed ? 'unsaved' : saving || pendingWrites > 0 || !ready ? 'syncing' : 'synced'
-  const focused = focus && selectedNodes.length === 1 && selectedNodes[0]?.id === focus.nodeId ? selectedNodes[0] : undefined
   const mapBounds = mapOpen && overview ? getNodesBounds(visibleProjectedNodes) : undefined
   function hasOpenModal() {
     return document.querySelector('dialog[open], [aria-modal="true"]') !== null
@@ -2794,13 +2793,6 @@ export function Surface({
       {!showDraft && <button type="button" ref={addButton} aria-label={t('newNode')} title={t('newNode')} aria-haspopup="menu" aria-expanded={Boolean(addMenu && !addMenu.draft)}
         disabled={disabled || !ready} onClick={openAddMenu}><IconPlusOutlineRegular size={18} /></button>}
     </ViewportControls>
-    {focused && <div className={css.breadcrumb}>
-      <button type="button" className={css.breadcrumbExit} aria-label={t('exitFocus')} title={t('exitFocus')}
-        onClick={() => { selectNodes(new Set()); fit(); focusPane() }}>←</button>
-      <span className={css.breadcrumbRoot}>{t('focusRoot')}</span>
-      <span aria-hidden="true" className={css.breadcrumbChevron}>›</span>
-      <strong className={css.breadcrumbCurrent}>{focused.data.title}</strong>
-    </div>}
     <div className={css.entry}>
       <span
         className={css.saveStatus}

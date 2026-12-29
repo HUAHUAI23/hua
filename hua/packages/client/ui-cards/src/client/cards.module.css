@@ -132,6 +132,51 @@
   flex-direction: column;
   gap: 8px;
 }
+.approvalDock {
+  padding: 0 var(--dsh-composer-side-clearance) 8px;
+}
+.approvalCard[data-approval-card="interactive"] {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: var(--dsh-composer-card-max-width);
+  margin-inline: auto;
+  max-height: 65vh;
+  overflow-y: auto;
+}
+.card .targetList {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  padding: 0;
+  gap: 4px;
+  max-height: 152px;
+  overflow-y: auto;
+}
+.targetList dt { color: var(--dsw-alias-label-secondary); font-size: 13px; }
+.targetList dd { margin: 0; }
+.card .targetLink {
+  display: flex;
+  align-items: center;
+  text-align: start;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 8px;
+  box-sizing: border-box;
+  font-size: 13px;
+  background: var(--dsw-alias-bg-base);
+}
+.targetLink span { min-width: 0; overflow-wrap: anywhere; }
+.targetLink small { margin-inline-start: auto; flex: none; }
+.targetThumb {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-interactive-bg-hover);
+}
 .approvalHeader {
   display: flex;
   align-items: center;
@@ -175,7 +220,7 @@
 }
 .approvalGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(138px, 100%), 1fr));
   gap: 8px 14px;
   margin: 0;
   padding: 8px 10px;
@@ -198,7 +243,7 @@
 .approvalField dd {
   margin: 0;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--dsw-alias-label-primary);
   overflow-wrap: anywhere;
 }
@@ -225,15 +270,15 @@
   border: 0.5px solid var(--dsw-alias-border-l3);
   background: transparent;
 }
-.card .approvalOnceBtn {
+.card .approvalSessionBtn {
   border: 0.5px solid var(--dsw-alias-border-l3);
   background: var(--dsw-alias-interactive-bg-hover);
 }
-.card .approvalSessionBtn {
+.card .approvalOnceBtn {
   color: var(--dsw-alias-label-primary-foreground);
   background: var(--dsw-alias-brand-primary);
 }
-.card .approvalSessionBtn:disabled {
+.card .approvalOnceBtn:disabled {
   color: var(--dsw-alias-label-caption);
   background: var(--dsw-alias-interactive-bg-hover);
 }
