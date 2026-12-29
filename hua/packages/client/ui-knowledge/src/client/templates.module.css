@@ -1,0 +1,126 @@
+.group,
+.hint,
+.row small {
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.group {
+  margin: 16px 10px 6px;
+  font-weight: 500;
+}
+
+.hint {
+  line-height: 1.6;
+  margin: 16px;
+}
+
+.row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px;
+  font: inherit;
+  color: inherit;
+  border: 0;
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  cursor: pointer;
+}
+
+.row > * {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.row small { max-width: 42%; }
+
+.row[aria-pressed='true'],
+.body span {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+@media (hover: hover) {
+  .row:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+}
+
+.editor {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+  overflow: auto;
+  padding: 20px 32px 32px;
+}
+
+.bar,
+.field,
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.bar { justify-content: space-between; }
+
+.bar h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.metadata {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 16px;
+}
+
+.metadata label {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.editor input,
+.body {
+  min-width: 0;
+  color: inherit;
+  font: inherit;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  padding: 8px 12px;
+}
+
+.field input { width: 140px; }
+
+.body {
+  flex: 1;
+  min-height: 160px;
+  overflow: auto;
+  margin-top: -10px;
+  padding: 16px;
+  line-height: 2;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.body span {
+  display: inline;
+  padding: 3px 7px;
+  margin-inline: 2px;
+  color: var(--dsw-alias-label-primary);
+  border-radius: var(--dsw-radius-sm);
+  font-weight: 500;
+}
+
+.editor [role='alert'] { color: var(--dsw-alias-state-error-primary); }
+
+@container (max-width: 760px) {
+  .editor { padding: 16px; }
+  .metadata { grid-template-columns: 1fr; }
+}

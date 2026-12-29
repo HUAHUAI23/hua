@@ -25,12 +25,11 @@ async function setup() {
   return { ctx, api: ctx.promptPresets, ...env }
 }
 
-it('将同类内置和用户模板合并，内置只读且不进入备份队列', async () => {
+it('将同类内置和用户模板合并，默认值不可删除且不进入备份队列', async () => {
   const { api, database } = await setup()
   const builtins = api.list('故事')
   const first = builtins[0]!
   expect(api.render(first.id, { 主题: '雨夜' })).toContain('雨夜')
-  expect(() => api.update(first.id, input)).toThrow(expect.objectContaining({ code: 'HUA_PROMPT_PRESET_READ_ONLY' }))
   expect(() => { api.delete(first.id) }).toThrow(expect.objectContaining({ code: 'HUA_PROMPT_PRESET_READ_ONLY' }))
   expect(database.read(tx => tx.all('SELECT * FROM cloud_outbox'))).toEqual([])
   const custom = api.create(input)
@@ -39,6 +38,25 @@ it('将同类内置和用户模板合并，内置只读且不进入备份队列'
   expect(api.list('其他')).toEqual([])
   expect(api.list().filter(item => !item.builtin)).toEqual([custom])
   expect(api.render(custom.id, { 开头: '冬', 结局: '春' })).toBe('从冬写到春。')
+})
+
+it('按固定标识覆盖内置项，改名和改分类不影响同名副本，恢复后可以再次修改', async () => {
+  const { api } = await setup()
+  const original = api.list()[0]!
+  const { id, name, category, template } = original
+  const copy = api.create({ name, category, template })
+  const mine = api.update(id, { ...input, category: '新分类' }, { name, category, template })
+  expect(mine.builtin).toBe(false)
+  expect(api.list('新分类')).toEqual([mine])
+  expect(api.list(category).filter(item => item.name === name)).toEqual([copy])
+  expect(api.render(id, { 开头: '夏', 结局: '秋' })).toBe('从夏写到秋。')
+  for (const act of [() => api.update(id, input, { name, category, template }), () => { api.delete(id, { name, category, template }) }]) {
+    expect(act).toThrow(expect.objectContaining({ code: 'HUA_PROMPT_PRESET_CONFLICT' }))
+  }
+  expect(api.get(id)).toEqual(mine)
+  api.delete(id)
+  expect(api.get(id)).toEqual(original)
+  expect(api.update(id, { name: '另一个名字' })).toMatchObject({ template, category })
 })
 
 it('部分更新保留其他字段，删除留墓碑，后续写入不能恢复已删除预设', async () => {
@@ -90,6 +108,7 @@ it('无效字段、空补丁和非法模板不改变数据库与备份队列', a
 it('卸载后可重新注册迁移，重开数据库保留用户预设', async () => {
   const { api, ctx, database, path } = await setup()
   const item = api.create(input)
+  const mine = api.update(api.list()[0]!.id, input)
   await ctx.fiber.dispose()
   const again = await mount(database)
   await again.fiber.dispose()
@@ -100,6 +119,7 @@ it('卸载后可重新注册迁移，重开数据库保留用户预设', async (
   const host = await mount(reopened)
   try {
     expect(host.promptPresets.get(item.id)).toEqual(item)
+    expect(host.promptPresets.get(mine.id)).toEqual(mine)
   } finally {
     await host.fiber.dispose()
     reopened.close()

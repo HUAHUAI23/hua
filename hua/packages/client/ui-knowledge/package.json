@@ -28,6 +28,7 @@
     "@hua/canvas-yjs": "workspace:~",
     "@hua/ids": "workspace:~",
     "@hua/knowledge": "workspace:~",
+    "@hua/prompt-presets": "workspace:~",
     "@hua/ui-kit": "workspace:~",
     "diff": "^9.0.0"
   },

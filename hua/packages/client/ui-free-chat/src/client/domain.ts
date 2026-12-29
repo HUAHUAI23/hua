@@ -1,141 +1,49 @@
-/** Pure domain helpers for preset grouping, and form validation. */
+/** 菜单选中的模板是填空时的快照，助手后续的修改从下次选择起生效。 */
+import type { InputTriggerCandidate, InputTriggerSource, TokenSpan } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
+import type { PromptPreset } from '@hua/prompt-presets/types'
 
-import type { PromptPreset, PromptPresetInput } from '@hua/prompt-presets/types'
-import type { FreeChatLocaleKey } from './locales.ts'
+export type StartTemplate = (item: PromptPreset, span: TokenSpan) => boolean
 
-const MAX_BYTES = 64 * 1024
-const PLACEHOLDER_RE = /\{\{([^{}]*)\}\}|\{\{|\}\}/gu
-const VARIABLE_RE = /^[\p{L}_][\p{L}\p{N}_]{0,63}$/u
-const encoder = new TextEncoder()
-
-/** Grouped presets under one category heading. */
-export interface PresetCategoryGroup {
-  readonly category: string
-  readonly presets: readonly PromptPreset[]
+/** 通过候选对象区分同名模板，不把内部标识显示成命令。 */
+export function templateSource(
+  list: () => Promise<readonly PromptPreset[]>,
+  section: () => string,
+  editors: ReadonlyMap<string, StartTemplate>,
+): InputTriggerSource {
+  const snapshots = new WeakMap<InputTriggerCandidate, PromptPreset>()
+  return {
+    name: 'huaTemplates',
+    trigger: '/',
+    order: 3,
+    async candidates(_session, { query, signal }) {
+      const items = await list()
+      if (signal.aborted) return []
+      const needle = query.trim().toLowerCase()
+      return items.filter(item => [item.name, item.category, item.template].some(value => value.toLowerCase().includes(needle)))
+        .map(item => {
+          const preview = item.template.replace(/\{\{([^{}]+)\}\}/gu, '$1').replace(/\s+/gu, ' ').slice(0, 80)
+          const row = { name: item.name, section: section(), description: item.category + ' · ' + preview }
+          snapshots.set(row, item)
+          return row
+        })
+    },
+    onPick({ session, span, candidate }) {
+      const item = snapshots.get(candidate)
+      if (!item) return undefined
+      if (!item.variables.length) return { text: item.template }
+      return editors.get(session.sessionId)?.(item, span) ? 'handled' : undefined
+    },
+  }
 }
 
-/** Validation outcome for template placeholder inspection. */
-export type TemplateVariableParseResult =
-  | { readonly ok: true; readonly variables: readonly string[] }
-  | { readonly ok: false; readonly errorKey: FreeChatLocaleKey }
-
-/**
- * Filter presets by name, category, or template and group them by category.
- * Built-in presets appear before custom presets within each category.
- * @param presets - Prompt presets returned by `@hua/prompt-presets`.
- * @param query - User search text.
- * @returns Non-empty category groups preserving first-seen category order.
- */
-export function groupPresetsByCategory(
-  presets: readonly PromptPreset[],
-  query: string,
-): readonly PresetCategoryGroup[] {
-  const needle = query.trim().toLowerCase()
-  const filtered = needle
-    ? presets.filter(item =>
-      item.name.toLowerCase().includes(needle)
-      || item.category.toLowerCase().includes(needle)
-      || item.template.toLowerCase().includes(needle))
-    : presets
-
-  const byCategory = new Map<string, PromptPreset[]>()
-  for (const item of filtered) {
-    const bucket = byCategory.get(item.category)
-    if (bucket) {
-      bucket.push(item)
-    } else {
-      byCategory.set(item.category, [item])
-    }
-  }
-
-  const groups: PresetCategoryGroup[] = []
-  for (const [category, items] of byCategory) {
-    const ordered = [
-      ...items.filter(item => item.builtin),
-      ...items.filter(item => !item.builtin),
-    ]
-    groups.push({ category, presets: ordered })
-  }
-  return groups
-}
-
-/**
- * Show variable names in previews without changing the editable or rendered template.
- * @param template - Preset template.
- * @returns Text with placeholder delimiters removed.
- */
-export function presetPreview(template: string): string {
-  return template.replace(PLACEHOLDER_RE, '$1')
-}
-
-/**
- * Extract unique `{{variable}}` placeholders in first-appearance order and verify syntax and size.
- * Mirrors `@hua/prompt-presets` template rules on the client for immediate feedback.
- * @param template - Raw template string.
- * @returns Parsed variable list or a locale error key.
- */
-export function extractTemplateVariables(template: string): TemplateVariableParseResult {
-  if (encoder.encode(template).byteLength > MAX_BYTES) {
-    return { ok: false, errorKey: 'validationPresetTemplateLimit' }
-  }
-  const seen = new Set<string>()
-  for (const match of template.matchAll(PLACEHOLDER_RE)) {
-    const key = match[1]?.trim()
-    if (!key || !VARIABLE_RE.test(key)) {
-      return { ok: false, errorKey: 'validationPresetPlaceholder' }
-    }
-    seen.add(key)
-  }
-  return { ok: true, variables: [...seen] }
-}
-
-/**
- * Validate a custom prompt preset form before create or update.
- * @param input - Preset name, category, and template.
- * @returns Locale error key, or `null` when valid.
- */
-export function validatePresetForm(input: PromptPresetInput): FreeChatLocaleKey | null {
-  const name = input.name.trim()
-  if (!name || name.length > 128 || name.includes('\0')) {
-    return 'validationPresetName'
-  }
-  const category = input.category.trim()
-  if (!category || category.length > 64 || category.includes('\0')) {
-    return 'validationPresetCategory'
-  }
-  if (!input.template.trim() || input.template.includes('\0')) {
-    return 'validationPresetTemplateRequired'
-  }
-  const parsed = extractTemplateVariables(input.template)
-  return parsed.ok ? null : parsed.errorKey
-}
-
-/**
- * Build the exact variable map required by `promptPresets.render` / `freeChat.setPreset`.
- * @param variables - Declared preset variables.
- * @param draft - Current form values keyed by variable name.
- * @returns Record containing exactly the declared variables as strings.
- */
-export function buildPresetVariableValues(
-  variables: readonly string[],
-  draft: Readonly<Record<string, string>>,
-): Record<string, string> {
-  const values: Record<string, string> = {}
-  for (const key of variables) {
-    values[key] = draft[key] ?? ''
-  }
-  return values
-}
-
-/**
- * Extract a user-facing error message from an unknown rejection value.
- * @param error - Caught error value.
- * @param fallback - Localized fallback message.
- * @returns Non-empty message string.
- */
-export function errorMessage(error: unknown, fallback: string): string {
-  if (error instanceof Error && error.message.trim().length > 0) {
-    return error.message
-  }
-  return fallback
+/** 只展开一遍，保留值中的大括号和美元符号，按 Host 的上限限制重复填空。 */
+export function fillTemplate(template: string, values: ReadonlyMap<string, string>): string | undefined {
+  const encoder = new TextEncoder()
+  let bytes = 0
+  const text = template.replace(/\{\{([^{}]+)\}\}/gu, (_token, key: string) => {
+    const value = values.get(key.trim()) ?? ''
+    if (bytes <= 65536) bytes += encoder.encode(value).length
+    return bytes <= 65536 ? value : ''
+  })
+  return bytes <= 65536 && encoder.encode(text).length <= 65536 ? text : undefined
 }
