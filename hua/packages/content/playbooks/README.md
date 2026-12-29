@@ -44,7 +44,7 @@ fake 在追加检查点时增加作品修订。请求重放与决定重放先核
 
 ## 本机存储
 
-Host 加载 `@hua/playbooks` 插件后通过 `ctx.huaDb` 登记 `playbooks` 迁移 1–7，并在 `canvas`、`documents`、`chains` 与 `playbookChains` 就绪后挂载唯一的 `ctx.playbooks` 实例（`recoverOnStart: true`）与 `PlaybooksController`（由 `typert-loader` 自动登记 `@hua/playbooks/typert`）。`canAccess`、`approved` 与 `origin` 分别由 Host 对照当前工具调用的会话画布绑定与花费门控，或已认证本机所有者 `Peer` 的实时画布域与单次报价台账（含会话、模型路由和额度来源一致性校验）动态解析。方法快照、作品、检查点分别通过 `writeSyncable` 写入 `script_methods`、`scripts`、`script_checkpoints`，对应的 outbox 实体为 `script_method`、`script`、`script_checkpoint`。作品只能引用同域方法。全文位置的 `episode_no` 为 0，检查点只引用 DOC 版本，父记录必须在同作品同位置。墓碑仍保留序号。
+Host 加载 `@hua/playbooks` 插件后通过 `ctx.huaDb` 登记 `playbooks` 迁移，并在 `canvas`、`documents`、`chains`、`playbookChains` 与 `jobs` 就绪后挂载唯一的 `ctx.playbooks` 实例（`recoverOnStart: true`）与 `PlaybooksController`（由 `typert-loader` 自动登记 `@hua/playbooks/typert`）。`canAccess`、`approved` 与 `origin` 分别由 Host 对照当前工具调用的会话画布绑定与花费门控，或已认证本机所有者 `Peer` 的实时画布域与单次报价台账（含会话、模型路由和额度来源一致性校验）动态解析。方法快照、作品、检查点分别通过 `writeSyncable` 写入 `script_methods`、`scripts`、`script_checkpoints`，对应的 outbox 实体为 `script_method`、`script`、`script_checkpoint`。作品只能引用同域方法。全文位置的 `episode_no` 为 0，检查点只引用 DOC 版本，父记录必须在同作品同位置。墓碑仍保留序号。
 
 `script_runs` 仅存本机。每部作品仅允许一条处于 `queued`、`running`、`awaiting_checkpoint`、`applying` 或 `unknown` 的记录，运行记录在迁移 2 中持久化原始 `expectedRevision`。采纳时在同一事务中写入检查点、递增作品 `revision` 并更新运行回执，备份修订 `rev` 由数据库独立维护。Host 使用 `createPlaybookCatalog` 实现方法发布、详情与分页查询，作品创建、读取和列表，以及手改确认与交接；使用 `createPlaybookRunner` 接入单步 `estimate`、`run`、`cancel`、`reconcile` 与 `decide`，并在 `read` 中恢复本机活动运行。估价将方法指令、按全文优先再按集号升序排列的承接材料（移植自 `reference/mina/apps/api/src/modules/screenwriting/engine/step-runner.ts` 的 `stableReferenceOrder`）、写入目标与 `chains.estimate` 费用上限冻结为规范摘要；启动先核对作用域、同键幂等记录、未漂移报价与 Host 审批，在 SQLite `BEGIN IMMEDIATE` 事务中登记 `queued` 占位并发出通知复核后再调用 `PlaybookChains.run`，同键并发只派发一次，异参、旧报价、输入漂移与未授权零调用。普通连接核对其他连接刚登记的占位时，按键查不到链就保留 `queued`，以便启动方继续派发。已登记链运行 ID 的记录缺失时仍冻结为 `unknown`。`cancel`、`reconcile` 与 `decide` 在判断运行状态前均复核所属作品的访问权限，撤权后统一返回 `HUA_PLY_NOT_FOUND`。`reconcile` 核对 CHN 运行与回执，按报价中的确认方式处理成功候选。采纳执行期间显示 `applying`。返回结果不明或重启后，SQLite 保留 `applying`，作品视图、同请求重放和未能确认回执的对账均返回 `unknown` 与 `HUA_PLY_OUTCOME_UNKNOWN`。工作台提供 `reconcile`，直到核实唯一文档回执并补记检查点。采纳先原子登记 `applying`，通知返回后再次核对权限、作品修订、当前运行、目标与直接和间接依据。写前复核失败时恢复待审并返回原错误，读取恢复后可重新采纳或拒绝。复核通过后由 `PlaybookChains.apply` 写入 DOC 并在 SQLite 同步记录检查点与运行回执；拒绝只结束运行而保留既有稿件。结果不明或落库失败时保持活动名额冻结等待核对，后续决定可幂等重放。
 
@@ -53,6 +53,8 @@ Host 加载 `@hua/playbooks` 插件后通过 `ctx.huaDb` 登记 `playbooks` 迁�
 ### 取消和重启
 
 迁移 4 在本机运行记录保存本轮要求的摘要和自动确认的原发起人。旧运行默认人工确认。`checkpoint: required` 等待决定，`auto_if_ready` 在运行中首次核对到无诊断的成功候选时，以原发起人身份按同样的修订、授权和依据检查采纳。进度移至下一位置，下一次付费派发仍需单独报价。
+
+工作台按钮发起的写作仍使用绑定会话选模型、核算预算和记录用量。Host 在派发时登记 Job 等待者，完成后由链终态事件更新稿件，即使工作台断开也不会给助手发送完成消息。助手发起的写作保留 ToolJobs 的会话通知。发起方式取自 Host 核验的作者，工具调用标识可省略。
 
 Host 在 CHN 恢复运行和应用回执后，以 `recoverOnStart: true` 创建独占冷启动的 `createPlaybookRunner` 实例。它订阅 `hua/chains/settled` 和 `hua/chains/applied`，并对有权访问的活动运行逐一执行与手动核对相同的处理。普通连接默认只订阅通知。通知只按域和链 ID 触发回查，状态以 CHN 持久记录为准。
 

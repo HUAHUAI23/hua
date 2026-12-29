@@ -8,7 +8,10 @@ import TypertGateway from '@deepseek-ai/dsh-api-gateway'
 import RemoteAccess from '@deepseek-ai/dsh-api-remote-access'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { Peer } from '@deepseek-ai/dsh-client-connection'
+import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import * as ToolJobs from '@deepseek-ai/dsh-tool-jobs'
 import type { PeerScope, Principal } from '@deepseek-ai/dsh-typert-protocol'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import Approval from '@deepseek-ai/dsh-user-approval'
@@ -37,6 +40,7 @@ import { createFakeStoryAssets } from '@hua/story-assets'
 import { createFakeStyleProfiles } from '@hua/style-profiles'
 import * as usage from '@hua/usage'
 import { expect, it, onTestFinished, vi } from 'vitest'
+import { MockAdapter, textResponse } from '../../../../../packages/core/agent-loop/tests/mock-adapter.ts'
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface PrincipalMap {
@@ -153,22 +157,13 @@ async function openHostInstance(state: {
       pricing: { currency: 'CNY' },
     }),
   })
-  const startJob = vi.fn<Context['jobs']['start']>(spec => {
-    const id = brandString<ReturnType<Context['jobs']['start']>>(`job-${uuidv7()}`)
-    spec.run({ id, append() {}, updateProgress() {} })
-    return id
-  })
-  ctx.provide('jobs', { start: startJob })
-
   await mountAgentLoopTestHarness(ctx)
   ctx.on('session/flush', () => {})
-  const stream = vi.spyOn(ctx.llm, 'stream').mockImplementation(async function* () {
-    const text = state.llmReply.current
-    yield { type: 'text-delta', index: 0, text }
-    yield { type: 'block-end', index: 0, block: { type: 'text', text } }
-    yield { type: 'usage', usage: { inputTokens: 80, outputTokens: 40 } }
-    yield { type: 'finish', reason: { kind: 'stop' } }
-  })
+  const adapter = new MockAdapter(Array.from({ length: 6 }, () => textResponse(state.llmReply.current)))
+  ctx.llm.registerAdapter([ROUTE.provider], adapter)
+  const stream = vi.spyOn(adapter, 'stream')
+  await ctx.plugin(LocalJobRegistry)
+  await ctx.plugin(ToolJobs)
 
   await ctx.plugin(TypertRegistry)
   await ctx.plugin(RemoteAccess)
@@ -198,7 +193,13 @@ async function openHostInstance(state: {
   const invoke = <T>(peer: PeerScope, method: string, args: Record<string, unknown> = {}) =>
     ctx.typertGateway.invoke({ namespace: 'playbooks', method, args, peer }) as Promise<T>
 
-  return { ctx, database, stream, startJob, openSession, makePeer, invoke, close }
+  async function waitForWriting(run: RunView, owner: SessionId) {
+    const id = run.jobId
+    if (!id) throw new Error('写作未派发')
+    await vi.waitFor(() => { expect(ctx.jobs.get(id, owner).status).toBe('completed') })
+  }
+
+  return { ctx, database, waitForWriting, adapter, stream, openSession, makePeer, invoke, close }
 }
 
 async function createPlaybooksHostFixture() {
@@ -215,7 +216,7 @@ async function createPlaybooksHostFixture() {
   return { state, first, reopen: () => openHostInstance(state) }
 }
 
-async function openWritingStep(sessionBudget: number, model?: string) {
+async function openWritingStep(sessionBudget: number, model?: string, episodes = 1) {
   const { state, first } = await createPlaybooksHostFixture()
   await first.ctx.plugin(Approval)
   await first.ctx.plugin(kit)
@@ -248,7 +249,7 @@ async function openWritingStep(sessionBudget: number, model?: string) {
     },
   })
   const work = await first.invoke<ScriptView>(ownerA, 'update', {
-    edit: { scriptId: workDraft.id, expectedRevision: 1 }, change: { kind: 'setEpisodeCount', count: 1, confirmed: false },
+    edit: { scriptId: workDraft.id, expectedRevision: 1 }, change: { kind: 'setEpisodeCount', count: episodes, confirmed: false },
   })
   const step: Step = {
     scriptId: work.id,
@@ -258,6 +259,40 @@ async function openWritingStep(sessionBudget: number, model?: string) {
 
   return { state, first, agent, ownerA, scope, work, step }
 }
+
+it('工作台逐集写作与采纳只产生三次写稿请求，不向会话投递完成消息', async () => {
+  const { first, ownerA, agent, work } = await openWritingStep(1, undefined, 3)
+  let current = work
+  for (let episode = 1; episode <= 3; episode++) {
+    const step = { scriptId: current.id, expectedRevision: current.revision, ...current.focus }
+    const quote = await first.invoke<Quote>(ownerA, 'estimate', { step })
+    const run = await first.invoke<RunView>(ownerA, 'run', { step, quoteId: quote.id, requestId: uuidv7() })
+    await first.waitForWriting(run, agent.id)
+    await agent.whenIdle()
+    expect(first.adapter.requests).toHaveLength(episode)
+    current = await first.invoke<ScriptView>(ownerA, 'decide', {
+      edit: { scriptId: current.id, expectedRevision: current.revision }, runId: run.id, action: 'adopt',
+    })
+  }
+  expect(current.checkpoints).toHaveLength(3)
+  expect(agent.inbox.nextStep).toHaveLength(0)
+  expect(agent.inbox.nextTurn).toHaveLength(0)
+})
+
+it('助手发起的写作在稿件完成后只唤醒原会话一次，即使没有根工具调用标识', async () => {
+  const { first, agent, scope, step } = await openWritingStep(1)
+  const run = playbooks.runWithPlaybookToolInvocation({
+    author: { author: 'agent', sessionId: agent.id, callId: ToolCallId('write') },
+    owner: agent, scope, canvasId: scope.id, approved: () => true,
+  }, () => {
+    const quote = first.ctx.playbooks.estimate(step)
+    return first.ctx.playbooks.run(step, quote.id, brandString<RequestId>(uuidv7()))
+  })
+  await first.waitForWriting(run, agent.id)
+  await agent.whenIdle()
+  expect(first.adapter.requests).toHaveLength(2)
+  expect(first.adapter.requests[1]?.messages.some(message => message.source?.kind === 'tool-jobs')).toBe(true)
+})
 
 it.each(['writer', 'missing'])('按步骤模型 %s 报价并记账，缺失时跟随作品', async model => {
   const { first, ownerA, step, agent } = await openWritingStep(1, model)
@@ -318,7 +353,7 @@ it.each([false, true])('工作台有报价但会话预算为零时不派发写�
   await expect(first.invoke(ownerA, 'run', {
     step, quoteId: quote.id, requestId: brandString<RequestId>(uuidv7()),
   })).rejects.toMatchObject({ code: 'HUA_PLY_BUDGET_EXCEEDED' })
-  expect(first.startJob).not.toHaveBeenCalled()
+  expect(first.ctx.jobs.list(agent.id)).toHaveLength(0)
   expect(first.stream).not.toHaveBeenCalled()
 })
 
@@ -342,7 +377,8 @@ it('工作台按运行时的已用金额和在途预留核对绑定会话的剩�
     release()
   }
   const retry = await first.invoke<Quote>(ownerA, 'estimate', { step })
-  await first.invoke(ownerA, 'run', { step, quoteId: retry.id, requestId: brandString<RequestId>(uuidv7()) })
+  const retried = await first.invoke<RunView>(ownerA, 'run', { step, quoteId: retry.id, requestId: brandString<RequestId>(uuidv7()) })
+  await first.waitForWriting(retried, agent.id)
   await vi.waitFor(() => { expect(first.stream).toHaveBeenCalledOnce() })
 })
 
@@ -541,6 +577,7 @@ it('冷启动在 CHN 完成运行与回执恢复后由单实例 runner 自动补
   // 备份崩溃瞬间的 SQLite 文件（此时 chain_runs 与 script_runs 仍处于 running / applying），再关闭旧实例并从崩溃快照冷启动。
   const crashedSnapshot = first.database.backup()
   holdStream.resolve(undefined)
+  await first.waitForWriting(runA, agent.id)
   await first.close()
   await rm(`${state.dbPath}-wal`, { force: true })
   await rm(`${state.dbPath}-shm`, { force: true })

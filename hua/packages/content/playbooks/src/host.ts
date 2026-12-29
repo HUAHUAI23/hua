@@ -2,7 +2,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { JobToolCall } from '@deepseek-ai/dsh-jobs'
+import type { JobId, JobToolCall } from '@deepseek-ai/dsh-jobs'
 import { type Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import type { CanvasMeta } from '@hua/canvas'
@@ -70,12 +70,14 @@ function isLiveOwnerPeer(peer: PeerScope): boolean {
  * @param ctx - 已登记 `playbooks` 数据库迁移的 Host 上下文。
  */
 export function mountPlaybooksHost(ctx: Context): void {
-  ctx.inject(['canvas', 'documents', 'chains', 'playbookChains'], host => {
+  ctx.inject(['canvas', 'documents', 'chains', 'playbookChains', 'jobs'], host => {
     const peerLedgers = new Map<string, PeerQuoteLedger>()
     const activePeers = new Map<string, PeerScope>()
     let activeRemoteCall: PlaybookRemoteContext | undefined
+    const controller = new AbortController()
 
     host.effect(() => () => {
+      controller.abort()
       for (const ledger of peerLedgers.values()) {
         ledger.detachAbort()
         ledger.quotes.clear()
@@ -83,6 +85,18 @@ export function mountPlaybooksHost(ctx: Context): void {
       peerLedgers.clear()
       activePeers.clear()
     }, 'playbooks: peer quote ledgers')
+
+    // 工作台从链终态事件更新稿件。同步登记等待者，避免 ToolJobs 再把完成消息发给会话。
+    async function collectWritingJob(id: JobId, sessionId: SessionId) {
+      try {
+        while (!controller.signal.aborted) {
+          const job = await host.jobs.wait(id, 2_147_483_647, sessionId, controller.signal)
+          if (job.status !== 'running' && job.status !== 'stopping') return
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) host.logger('hua-playbooks').warn('等待工作台写作任务结算失败', id, error)
+      }
+    }
 
     function scopeExists(scope: DocumentScope): boolean {
       if (scope.kind === 'canvas') {
@@ -319,7 +333,7 @@ export function mountPlaybooksHost(ctx: Context): void {
         run(playbookRunId, request, _owner, stepModel, preview) {
           const { session, owner, toolCall } = resolveSessionBinding(request.scope)
           const initiator = resolveOrigin()
-          return exitPlaybookRemoteContext(() => host.playbookChains.run(playbookRunId, request, {
+          const chain = exitPlaybookRemoteContext(() => host.playbookChains.run(playbookRunId, request, {
             session,
             initiator,
             preview,
@@ -327,6 +341,8 @@ export function mountPlaybooksHost(ctx: Context): void {
             ...(owner ? { owner } : {}),
             ...(toolCall ? { toolCall } : {}),
           }))
+          if (initiator.author === 'person' && chain.jobId) void collectWritingJob(chain.jobId, session.id)
+          return chain
         },
         apply(playbookRunId, chainRunId, initiator) {
           return host.playbookChains.apply(playbookRunId, chainRunId, initiator)
