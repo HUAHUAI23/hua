@@ -50,18 +50,49 @@ export interface NewImageConnection {
  * @returns The dialog showing `connection-test-result`.
  */
 export async function addImageConnection(page: Page, connection: NewImageConnection): Promise<Locator> {
+  return addConnection(page, { ...connection, kind: 'image' })
+}
+
+type AssistantConnection =
+  | { kind: 'compatible', baseUrl: string, model: string, apiKey: string, name: string }
+  | { kind: 'gpt', relayUrl: string, apiKey: string, name?: string }
+
+/**
+ * Save an assistant connection with a custom model or the GPT relay's catalog.
+ * @param page - Main window showing assistant models.
+ * @param connection - Endpoint, credentials and model selection.
+ * @returns The dialog showing the connection test result.
+ */
+export async function addAssistantConnection(page: Page, connection: AssistantConnection): Promise<Locator> {
+  return addConnection(page, connection)
+}
+
+async function addConnection(page: Page, connection: AssistantConnection | (NewImageConnection & { kind: 'image' })) {
   await page.getByRole('button', { name: /^(Add connection|新增连接)$/ }).first().click()
   const dialog = page.getByRole('dialog', { name: /^(Add connection|新增连接)$/ })
   const next = dialog.getByRole('button', { name: /^(Continue|继续)$/ })
-  await dialog.getByRole('radio', { name: /^(Images|图片)/ }).click()
+  if (connection.kind === 'image') {
+    await dialog.getByRole('radio', { name: /^(Images|图片)/ }).click()
+    await next.click()
+  }
+  const vendor = connection.kind === 'image' ? connection.vendor
+    : connection.kind === 'compatible' ? /^OpenAI compatible/ : /^OpenAI GPT/
+  await dialog.getByRole('radio', { name: vendor }).click()
   await next.click()
-  await dialog.getByRole('radio', { name: connection.vendor }).click()
-  await next.click()
-  if (connection.relayUrl !== undefined) {
+  const address = dialog.getByLabel(/^(Address|地址)$/)
+  if (connection.kind === 'compatible') {
+    await address.fill(connection.baseUrl)
+  } else if (connection.relayUrl !== undefined) {
     await dialog.getByRole('radio', { name: /^(Relay|中转站)/ }).click()
-    await dialog.getByLabel(/^(Address|地址)$/).fill(connection.relayUrl)
+    await address.fill(connection.relayUrl)
   }
   await dialog.getByLabel(/^(API key|API 密钥)$/).fill(connection.apiKey)
+  if (connection.kind === 'compatible') {
+    await dialog.getByRole('button', { name: /^(Add model|添加模型)$/ }).click()
+    await dialog.getByLabel(/^(Model ID|模型名)$/).fill(connection.model)
+    await dialog.getByRole('button', { name: /^(Confirm addition|确认添加)$/ }).click()
+    await dialog.getByRole('checkbox', { name: connection.model, exact: true, checked: true }).waitFor()
+  }
   if (connection.name !== undefined) {
     await dialog.getByRole('button', { name: /^(Advanced settings|高级设置)/ }).click()
     await dialog.getByLabel(/^(Name|连接名称)$/).fill(connection.name)
@@ -78,7 +109,7 @@ export async function addImageConnection(page: Page, connection: NewImageConnect
 
 /**
  * Close the wizard from its result step, whether or not the test of the saved connection succeeded.
- * @param dialog - Dialog returned by {@link addImageConnection}.
+ * @param dialog - Connection wizard showing its test result.
  */
 export async function closeConnectionResult(dialog: Locator): Promise<void> {
   // A failed test offers "return and edit" next to a plain close; a success offers only Done.
