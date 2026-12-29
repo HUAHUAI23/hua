@@ -22,9 +22,13 @@ export function createPanelActions(ctx: Context) {
   return {
     canvases: async () => (await ctx.remote.canvas.list(undefined).then(unwrap)).items,
     reset: (listener: () => void) => ctx.on('connection/reset', listener),
-    async connect(canvasId: CanvasId, expectedSession: string) {
+    async connect(canvasId: CanvasId, expectedSession: string, signal: AbortSignal) {
       const { sessionId } = await ctx.remote.canvasLayout.ensureMainSession({ canvasId }).then(unwrap)
       if (sessionId !== expectedSession) throw new Error('HUA_REF_NOT_FOUND')
+      const listed = ctx.bail('hua/workspace/wait-for-session', sessionId, signal)
+      if (!listed) throw new Error('HUA_REF_NOT_FOUND')
+      await listed
+      signal.throwIfAborted()
       const ref = ctx.sessions.retain(sessionId, { source: 'mainView', facets: { conversation: true } })
       try {
         await ref.ready

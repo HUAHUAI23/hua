@@ -2,16 +2,43 @@
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ChainRunId } from '@hua/chains/types'
 import { Context } from '@deepseek-ai/cordis'
+import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { DocumentIdSchema, PlanNodeKeySchema, ModelKeySchema, ShotIdSchema } from '@hua/contracts'
 import { newCanvasId, newMediaObjectId, newNodeId } from '@hua/ids'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
-import type { Connection, PanelActions } from '../src/client/actions.ts'
+import { createPanelActions, type Connection, type PanelActions } from '../src/client/actions.ts'
 import { ReferencePanel } from '../src/client/panel.tsx'
 import { en, zh } from '../src/client/locales.ts'
 
+type SessionId = NonNullable<Awaited<ReturnType<PanelActions['canvases']>>[number]['sessionId']>
+
 afterEach(cleanup)
+
+it('参考片等到画布主会话进入列表才获取引用，关闭后释放', async () => {
+  const runtime = await SlotTestRuntime.create()
+  onTestFinished(() => runtime.dispose())
+  const sessionId = brandString<SessionId>('canvas-ref')
+  const listed = Promise.withResolvers<undefined>()
+  const waitForSession = vi.fn(() => listed.promise)
+  runtime.ctx.on('hua/workspace/wait-for-session', waitForSession)
+  runtime.remote.provideNamespaces({
+    reference: {},
+    canvasLayout: { ensureMainSession: async () => ({ ok: true, value: { sessionId } }) },
+  })
+  const signal = new AbortController().signal
+  const opening = createPanelActions(runtime.ctx).connect(newCanvasId(), sessionId, signal)
+  await waitFor(() => { expect(waitForSession).toHaveBeenCalledWith(sessionId, signal) })
+  const info = runtime.sessions.retainInfo(sessionId)
+  expect(info.getSnapshot().referenceCount).toBe(0)
+  await runtime.sessions.add({ id: sessionId })
+  listed.resolve(undefined)
+  const connection = await opening
+  expect(info.getSnapshot().referenceCount).toBe(1)
+  connection.release()
+  expect(info.getSnapshot().referenceCount).toBe(0)
+})
 
 function fixture(models: string[] = []) {
   const ctx = new Context()
@@ -22,7 +49,7 @@ function fixture(models: string[] = []) {
   const mediaId = newMediaObjectId()
   const id = newCanvasId()
   let reset: () => void
-  const session = brandString<NonNullable<Awaited<ReturnType<PanelActions['canvases']>>[number]['sessionId']>>('original')
+  const session = brandString<SessionId>('original')
   const binding = { id: 'ref', documentId: 'd', mediaId, durationMs: 6000 }
   const api = {
     async *watch(signal: AbortSignal) {

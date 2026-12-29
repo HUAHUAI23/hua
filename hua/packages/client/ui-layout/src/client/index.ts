@@ -13,6 +13,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-permission-presets/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { CanvasId } from '@hua/ids'
 import {
   CanvasHome,
@@ -60,6 +61,14 @@ declare module '@deepseek-ai/cordis' {
      * @returns 主视图保留的会话 ID，未选择时为空。
      */
     'hua/workspace/current-session'(): import('@deepseek-ai/dsh-session/types').SessionId | undefined
+    /**
+     * 等待 Host 已创建的会话进入客户端列表，面板离开时取消订阅。
+     * @mode bail
+     * @param sessionId - Host 返回的会话 ID。
+     * @param signal - 打开会话的面板生命周期。
+     * @returns 列表已包含目标时完成，取消或超时时拒绝。
+     */
+    'hua/workspace/wait-for-session'(sessionId: SessionId, signal: AbortSignal): Promise<void> | undefined
     /**
      * Resolve @ candidates for an embedded composer before its first message.
      * @mode bail
@@ -194,6 +203,25 @@ function registerCanvas(ctx: Context): void {
   ctx.on('connection/reset', () => {
     for (const refresh of listeners) refresh()
   })
+  // HTTP 创建响应与 WebSocket 的 api-session/added 可以按任意顺序到达。
+  async function waitForSession(sessionId: SessionId, signal: AbortSignal) {
+    signal.throwIfAborted()
+    const list = ctx.sessions.list
+    const listed = () => list.getSnapshot().ids.includes(sessionId)
+    if (listed()) return
+    const pending = Promise.withResolvers<void>()
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(30_000)])
+    const abort = () => { pending.reject(deadline.reason) }
+    const unsubscribe = list.subscribe(() => { if (listed()) pending.resolve() })
+    deadline.addEventListener('abort', abort)
+    try {
+      await pending.promise
+    } finally {
+      unsubscribe()
+      deadline.removeEventListener('abort', abort)
+    }
+  }
+  ctx.on('hua/workspace/wait-for-session', waitForSession)
   const currentSession = () => Object.values(ctx.sessions.list.getSnapshot().byId)
     .find(item => (item.retainedBy.mainView ?? 0) > 0)?.id
   ctx.on('hua/workspace/current-session', currentSession)
@@ -282,7 +310,11 @@ function registerCanvas(ctx: Context): void {
       const sessionId = currentSession()
       return ctx.remote.canvas.create({ title, ...(sessionId && { sessionId }) }).then(unwrap)
     },
-    ensureMainSession: canvasId => ctx.remote.canvasLayout.ensureMainSession({ canvasId, draft: true }).then(unwrap),
+    async ensureMainSession(canvasId, signal) {
+      const result = unwrap(await ctx.remote.canvasLayout.ensureMainSession({ canvasId, draft: true }))
+      await waitForSession(result.sessionId, signal)
+      return result
+    },
     trackDraft: (sessionId, canvasId) => ctx.on('hua/canvas/draft-target', id => id === sessionId ? canvasId : undefined),
     openSessionCanvas: sessionId => ctx.remote.canvasLayout.openSessionCanvas(sessionId).then(result => unwrap(result).canvasId),
     retain: (sessionId: import('@deepseek-ai/dsh-session/types').SessionId) => ctx.sessions.retain(sessionId, {

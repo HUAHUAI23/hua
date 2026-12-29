@@ -184,17 +184,18 @@ function PlaybooksWorkspaceInner({
       return releaseCurrent
     }
 
+    const opening = new AbortController()
     const bindSession = async () => {
       setSessionError(false)
       let targetSessionId = sessionCanvas?.sessionId
       if (writingProject && actions.ensureWritingSession) {
         setSessionRestoring(true)
-        targetSessionId = (await actions.ensureWritingSession(writingProject)).sessionId
+        targetSessionId = (await actions.ensureWritingSession(writingProject, opening.signal)).sessionId
         if (disposed) return
       }
       if (!targetSessionId && sessionCanvas && actions.ensureMainSession) {
         setSessionRestoring(true)
-        const ensured = await actions.ensureMainSession(sessionCanvas.id)
+        const ensured = await actions.ensureMainSession(sessionCanvas.id, opening.signal)
         if (disposed) return
         targetSessionId = ensured.sessionId
       }
@@ -242,6 +243,7 @@ function PlaybooksWorkspaceInner({
 
     return () => {
       disposed = true
+      opening.abort()
       retainRef.current?.release()
       retainRef.current = null
     }

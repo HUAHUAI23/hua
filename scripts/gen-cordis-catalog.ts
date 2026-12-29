@@ -358,6 +358,7 @@ export const EVENT_WALK_EXEMPTIONS: Record<string, string> = {
   'hua/playbooks/navigate': 'client-face playbooks workbench navigation signal — hua/packages/client/ui-playbooks/README.md owns the API',
   'hua/prompts/open': 'client-face prompt editor navigation request — hua/packages/client/ui-settings-models/README.md owns the API',
   'hua/workspace/current-session': 'client-face main view session lookup — hua/packages/client/ui-layout/README.md owns the API',
+  'hua/workspace/wait-for-session': 'client-face session list synchronization — hua/packages/client/ui-layout/README.md owns the API',
   'locale/change': 'client-face locale switch signal — packages/client/locale/README.md owns the API',
   'settings/open-section': 'client-face settings section navigation request — packages/client/ui-settings/README.md owns the API',
   'slash/input-begin-command': 'client-face slash-input protocol — packages/client/ui-input-trigger/README.md owns the API',

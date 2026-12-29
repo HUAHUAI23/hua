@@ -56,3 +56,46 @@ it('reserves canvas and writing drafts for their own views', async () => {
     await events.fiber.dispose()
   }
 })
+
+it('只在目标会话进入客户端列表后继续，取消一个面板不影响其他等待者', async () => {
+  const events = new Context()
+  const { context } = createContext(null, events)
+  const id = SessionId('canvas-1')
+  const ids = [SessionId('writing-1')]
+  const listeners = new Set<() => void>()
+  context.sessions.list = {
+    getSnapshot: () => ({ ids }),
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+  }
+  const dispose = await apply(context as never)
+  try {
+    const open = new AbortController()
+    const closed = new AbortController()
+    const pending = events.bail('hua/workspace/wait-for-session', id, open.signal)
+    const cancelled = events.bail('hua/workspace/wait-for-session', id, closed.signal)
+    expect(listeners.size).toBe(2)
+    closed.abort()
+    await expect(cancelled).rejects.toBe(closed.signal.reason)
+    ids.push(SessionId('canvas-10'))
+    for (const notify of listeners) notify()
+    await Promise.resolve()
+    expect(listeners.size).toBe(1)
+
+    ids.push(id)
+    for (const notify of listeners) notify()
+    await expect(pending).resolves.toBeUndefined()
+    expect(listeners.size).toBe(0)
+
+    // WebSocket 先到，或重连后列表已包含同一个会话。
+    const existing = events.bail('hua/workspace/wait-for-session', id, open.signal)
+    expect(listeners.size).toBe(0)
+    await expect(existing).resolves.toBeUndefined()
+    await expect(events.bail('hua/workspace/wait-for-session', id, closed.signal)).rejects.toBe(closed.signal.reason)
+  } finally {
+    await dispose()
+    await events.fiber.dispose()
+  }
+})
