@@ -244,6 +244,14 @@ test('作品网格在两种桌面宽度下与顶栏右侧对齐', async () => {
       await page.getByTestId('script-detail-back').click()
     }
     await expect(page.getByTestId(/^playbook-script-card-/)).toHaveCount(7)
+    await expect(page.getByText('最近更新 · 7')).toBeVisible()
+    const cards = page.getByTestId('playbooks-script-grid').getByRole('listitem')
+    await expect(cards.first().getByTestId('playbooks-new-script-card')).toBeVisible()
+    await cards.nth(1).hover()
+    await cards.nth(1).getByRole('button', { name: /更多/u }).click()
+    await expect(page.getByRole('menuitem', { name: '重命名' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('menu')).toBeHidden()
     for (const width of [1440, 1920]) {
       await app.resizeWindow(width, width === 1440 ? 900 : 1080)
       const right = await page.getByTestId('playbooks-new-script-button').evaluate(button => button.getBoundingClientRect().right)
@@ -284,7 +292,7 @@ test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进�
 
     await page.getByTestId('script-detail-back').click()
     const card = page.getByTestId(/^playbook-script-card-/)
-    await expect(card).toContainText('第一集林岚抵达雾港')
+    await expect(card).toHaveAttribute('title', /第一集林岚抵达雾港/u)
     await expect(card).not.toContainText(/共 \d+ 集|\d+ episodes/)
     await shot('list-1100')
     await app.resizeWindow(1440, 900)

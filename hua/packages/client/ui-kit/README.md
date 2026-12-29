@@ -99,3 +99,7 @@ fireEvent.click(screen.getByRole('menuitem', { name: '剧本' }))
 提示词模块和提示词包编辑使用 `Dialog size="lg"`，高度随内容变化，最多占窗口高度的 90%。仅成片编辑使用 `size="compose"`，上限 1280×860，四边至少留 32px。
 
 `SegmentedControl` 用于时间范围等少量互斥选项。传入 `aria-label`、`options`、`value` 和 `onChange`，支持方向键切换。
+
+## 画布和作品列表
+
+`ProjectGrid` 显示最近更新的可见条目数，不计新建和示例。列表里的 `ProjectCard` 使用 16:10 封面、单行标题和一行辅助信息。`ProjectTime` 按本地日历显示更新时间。`ProjectMenu` 在悬停、键盘聚焦和触屏下提供更多操作。
