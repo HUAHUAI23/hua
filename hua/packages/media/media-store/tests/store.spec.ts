@@ -289,6 +289,8 @@ it('mounts the Host store without a video service and emits only committed metad
   ctx.provide('huaDb', env.database)
   const listener = vi.fn()
   ctx.on('hua/media/imported', listener)
+  const derived = vi.fn()
+  ctx.on('hua/media/derived', derived)
   ctx.provide('restartGuard', createFakeRestartGuard())
   await ctx.plugin(media, Config({}))
   const bytes = await sharp({ create: { width: 2, height: 2, channels: 3, background: 'red' } }).jpeg().toBuffer()
@@ -298,6 +300,9 @@ it('mounts the Host store without a video service and emits only committed metad
   await expect(invalid).rejects.toMatchObject({ code: 'HUA_MEDIA_UNSUPPORTED_TYPE' })
   const object = await pending
   expect(ctx.restartGuard.inspect()).toEqual([])
+  await vi.waitFor(() => {
+    expect(derived).toHaveBeenCalledWith(expect.objectContaining({ mediaId: object.id, kind: 'thumb', status: 'ready' }))
+  })
   expect(listener).toHaveBeenCalledWith({ id: object.id, bytes: bytes.length, sha256: object.sha256, mime: 'image/jpeg', purpose: 'upload' })
 })
 
@@ -724,4 +729,44 @@ it('keeps fresh publications and isolates expired orphans for one more retention
   await scan()
   expect(await readdir(temp)).toEqual([])
   expect(database.read(db => db.all('SELECT id FROM media_objects'))).toEqual([])
+})
+
+it('serves visible thumbnails before recent imports, deduplicating repeated originals', async () => {
+  const { store, database, bytes } = await fixture()
+  const image = async (background: string) => {
+    const data = await sharp({ create: { width: 8, height: 8, channels: 3, background } }).png().toBuffer()
+    return store.importStream(stream(data), upload)
+  }
+  const [visible, recent, older] = await Promise.all([image('red'), image('green'), image('blue')])
+  store.ffmpeg = frameSource(bytes)
+  const video = await store.importStream(stream(Buffer.from('0000ftypmp42')), { purpose: 'generation_output' })
+  const notifications: string[] = []
+  const service = new Derivatives(store, event => {
+    if (event.kind === 'thumb' && event.status === 'ready') notifications.push(event.mediaId)
+  })
+  onTestFinished(() => service.dispose())
+  const pending = [visible, recent, older, video, recent].map(item => service.prewarm(item))
+  await service.derive(visible.id, { kind: 'thumb' })
+  await Promise.all(pending)
+  expect(notifications).toEqual([visible.id, recent.id, video.id, older.id])
+  expect(database.read(db => db.all("SELECT status FROM media_derivations WHERE kind='thumb' AND status='ready'"))).toHaveLength(4)
+})
+
+it('resumes queued previews and a stopped video decoder after restart', async () => {
+  const { store, bytes, database } = await fixture()
+  const ffmpeg = frameSource()
+  store.ffmpeg = ffmpeg
+  const image = await store.importStream(stream(bytes), upload)
+  const video = await store.importStream(stream(Buffer.from('0000ftypmp42')), upload)
+  const service = new Derivatives(store, vi.fn())
+  const pending = Promise.all([service.prewarm(image), service.prewarm(video)])
+  await ffmpeg.started.promise
+  await service.dispose()
+  await pending
+  ffmpeg.frame = bytes
+  const restart = new Derivatives(store, vi.fn())
+  await restart.recover()
+  expect(database.read(db => db.all("SELECT kind FROM media_derivations WHERE status='ready' ORDER BY kind")))
+    .toEqual([{ kind: 'poster' }, { kind: 'thumb' }, { kind: 'thumb' }])
+  await restart.dispose()
 })

@@ -253,10 +253,14 @@ it('runs only while idle, emits committed lifecycle events and stops with the pl
   const trashed = vi.fn()
   const restored = vi.fn()
   const purged = vi.fn()
+  const thumbnail = Promise.withResolvers<Media.DerivedEvent>()
+  ctx.on('hua/media/derived', thumbnail.resolve)
   ctx.on('hua/media/trashed', trashed)
   ctx.on('hua/media/restored', restored)
   ctx.on('hua/media/purged', purged)
   ctx.provide('huaDb', env.database)
+  // Startup recovery also reads thumbnails and would reset the idle clock during a GC tick.
+  ctx.provide('appReady', { onReady: () => vi.fn() })
   const plugin = ctx.plugin(Media, { gcIdleMs: 100, unreferencedRetentionMs: 50, trashRetentionMs: 100 })
   await plugin.await()
   const store = ctx.mediaStore
@@ -264,12 +268,13 @@ it('runs only while idle, emits committed lifecycle events and stops with the pl
   const file = join(env.home, 'upload')
   await writeFile(file, await sharp({ create: { width: 1, height: 1, channels: 3, background: 'red' } }).png().toBuffer())
   const { id, sha256 } = await store.importFile(file, upload)
-  const advance = async (ms: number) => {
-    await vi.advanceTimersByTimeAsync(ms)
-    await setImmediate()
+  await expect(thumbnail.promise).resolves.toMatchObject({ mediaId: id, kind: 'thumb', status: 'ready' })
+  const advance = (ms: number) => {
+    vi.advanceTimersByTime(ms)
+    return setImmediate()
   }
   await advance(75)
-  expect(store.get(id)).toBeDefined()
+  await ctx.mediaDerive.derive(id, { kind: 'thumb' })
   await advance(25)
   expect(trashed).not.toHaveBeenCalled()
   await advance(100)
@@ -277,8 +282,14 @@ it('runs only while idle, emits committed lifecycle events and stops with the pl
   store.restore(id, task)
   expect(restored).toHaveBeenCalledExactlyOnceWith(id)
   store.unref(id, task)
+  // Read the original between GC selecting the candidate and rechecking idle time.
+  const collecting = advance(100)
+  expect(store.get(id)).toBeDefined()
+  await collecting
+  expect(trashed).toHaveBeenCalledTimes(1)
   await advance(100)
   expect(trashed).toHaveBeenCalledTimes(2)
+  expect(trashed).toHaveBeenNthCalledWith(2, id, Date.now())
   env.database.transaction(db => db.run("DELETE FROM cloud_outbox WHERE op='delete'"))
   await advance(100)
   expect(purged).toHaveBeenCalledExactlyOnceWith(id, sha256)

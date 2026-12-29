@@ -216,6 +216,7 @@ async function desktopFiles(ctx: Context, home: string, real: boolean) {
       async run(args) {
         const output = args.at(-1)
         assert.isDefined(output)
+        if (output === '-') return 'frame:0    pts:0       pts_time:0\nlavfi.signalstats.YAVG=255\n'
         await writeFile(output, frame)
         return ''
       },
@@ -299,6 +300,8 @@ async function desktopRoundTrip(real: boolean) {
   const requestId = 'desktop-round' as SessionRequestId
   const request = { sessionId, requestId, mode: 'queue' as const, content }
   const source = { kind: 'user' as const, rpcId: requestId }
+  const video = ctx.huaDb.read(db => db.get("SELECT id FROM media_objects WHERE mime='video/mp4'"))
+  await ctx.mediaDerive.derive(MediaObjectIdSchema.parse(video?.id), { kind: 'thumb' })
   const derive = vi.spyOn(ctx.mediaDerive, 'derive')
   derive.mockRejectedValueOnce(new Error('frame unavailable'))
   await expect(commands.prompt(request, source)).rejects.toMatchObject({ details: { reason: 'MEDIA_PROCESSING_FAILED' } })
