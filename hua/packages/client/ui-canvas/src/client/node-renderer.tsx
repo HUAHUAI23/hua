@@ -1,4 +1,5 @@
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEditorDraft } from './editor-draft.ts'
 import { Handle, useNodeConnections, useUpdateNodeInternals, type NodeProps, type NodeTypes } from '@xyflow/react'
 import type { CanvasEdge, CanvasNode, ModelKey, SelectedOutput } from '@hua/contracts'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
@@ -118,11 +119,12 @@ export const TextNodeCard = memo(function TextNodeCard({
   hasAttributionBadge,
   onChangeNode,
 }: CanvasNodeUiProps) {
-  const [draft, setDraft] = useState<{ before: string; value: string; conflict: boolean }>()
+  const [focused, setFocused] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [overflow, setOverflow] = useState(false)
   const field = useRef<HTMLTextAreaElement>(null)
-  const value = draft?.value ?? (node.data.nodeType === 'text' ? node.data.text : '')
+  const draft = useEditorDraft(id, node.data.nodeType === 'text' ? node.data.text : '', focused || expanded)
+  const value = draft.shown
   useEffect(() => {
     const input = field.current
     if (!input) return
@@ -136,39 +138,28 @@ export const TextNodeCard = memo(function TextNodeCard({
     observer.observe(input)
     return () => { observer.disconnect() }
   }, [value, onChangeNode])
-  const change = useCallback((text: string) => {
+  const changeDraft = draft.change
+  const change = useCallback((value: string) => {
     if (node.data.nodeType !== 'text') return
-    if (draft?.conflict) {
-      setDraft({ ...draft, value: text })
-      return
-    }
-    setDraft({ before: node.data.text, value: text, conflict: false })
-    onChangeNode?.(id, { ...node.data, text })
-  }, [draft, id, node.data, onChangeNode])
+    const text = changeDraft(value)
+    if (text !== undefined) onChangeNode?.(id, { ...node.data, text })
+  }, [changeDraft, id, node.data, onChangeNode])
   if (node.data.nodeType !== 'text') return null
   const data = node.data
-  if (draft && !draft.conflict && draft.before !== data.text) {
-    // The pending edit store echoes our own text before the host acknowledges the write.
-    setDraft({ ...draft, before: data.text, conflict: data.text !== draft.value })
-  }
-  const begin = () => { setDraft(current => current ?? { before: data.text, value: data.text, conflict: false }) }
-  const end = () => { setDraft(current => current?.conflict ? current : undefined) }
   function expand(open: boolean) {
     if (!onChangeNode || (open && disabled)) return
-    if (open) begin()
-    else end()
+    if (open) draft.begin()
     setExpanded(open)
   }
-  const conflict = draft?.conflict && onChangeNode && (
+  const conflict = draft.conflict && onChangeNode && (
     <div className={`${expanded ? css.promptConflict : css.textConflict} nodrag nopan nowheel`} role="status">
       <span>{t('newerParam')}</span>
       <q title={data.text}>{data.text}</q>
       <button type="button" disabled={disabled} onClick={() => {
-        setDraft({ before: data.text, value, conflict: false })
-        onChangeNode(id, { ...data, text: value })
+        onChangeNode(id, { ...data, text: draft.resolve(true) })
       }}>{t('keepPrompt')}</button>
       <button type="button" onClick={() => {
-        setDraft(expanded ? { before: data.text, value: data.text, conflict: false } : undefined)
+        draft.resolve(false)
       }}>{t('viewPrompt')}</button>
     </div>
   )
@@ -188,11 +179,11 @@ export const TextNodeCard = memo(function TextNodeCard({
       {onChangeNode ? (
         <div className={`${css.cardBody} nodrag nopan nowheel`}>
           <textarea ref={field} aria-label={data.title} className="nodrag nopan nowheel" disabled={disabled}
-            placeholder={t('addTextHint')} value={value} onFocus={begin} onBlur={event => {
+            placeholder={t('addTextHint')} value={value} onFocus={() => { setFocused(true); draft.begin() }} onBlur={event => {
               event.currentTarget.scrollTop = 0
-              if (!expanded) end()
+              setFocused(false)
             }} onChange={event => { change(event.target.value) }} />
-          {overflow && !draft?.conflict && <button type="button" className={css.expandMore} disabled={disabled}
+          {overflow && !draft.conflict && <button type="button" className={css.expandMore} disabled={disabled}
             onClick={() => { expand(true) }}>{t('expandMore')}</button>}
         </div>
       ) : (

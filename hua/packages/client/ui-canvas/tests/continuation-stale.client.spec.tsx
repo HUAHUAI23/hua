@@ -18,6 +18,8 @@ import { defaultMediaUrlFor, type CanvasNodeRuntimeState, type CanvasTranslate }
 import { CanvasNodeProvider, createDefaultNodeUiRegistry, RegisteredNodeView } from '../src/client/node-renderer.tsx'
 import { FlowGroupNodeCard, NodeGroupNodeCard } from '../src/client/group-node.tsx'
 import { RunSlot } from '../src/client/node-toolbar.tsx'
+import { CanvasEdits } from '../src/client/editor-draft.ts'
+import { createPendingNodeEditStore } from '../src/client/pending-edits.ts'
 import { SelectionRun } from '../src/client/selection-run.tsx'
 import { NodeRunOverlay } from '../src/client/node-run-overlay.tsx'
 import { createNodeRuntimeStore } from '../src/client/node-runtime.ts'
@@ -597,6 +599,29 @@ describe('Cloud prices before submission', () => {
     await act(async () => { fireEvent.click(button) })
     expect(runDownstream).toHaveBeenCalledExactlyOnceWith({ nodeId: a.id, until: b.id })
     expect(quoteNode).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['free', 'group'])('blocks the whole %s selection until the affected member is resolved', kind => {
+    const group = makeFlowGroup(newNodeId(), 'Group')
+    const parent = kind === 'group' ? { parentId: group.id } : {}
+    const a = makeImageNode({ title: 'A', ...parent })
+    const b = makeImageNode({ title: 'B', ...parent })
+    const edits = createPendingNodeEditStore()
+    const run = vi.fn()
+    const runGroup = vi.fn()
+    render(<CanvasEdits.Provider value={edits}>
+      <SelectionRun t={t} nodes={[group, a, b]} edges={[]} disabled={false}
+        selected={kind === 'group' ? [group.id] : [a.id, b.id]} flows={{ run, runGroup, cancel: vi.fn() }}
+        subscribe={() => vi.fn()} runtime={() => undefined} />
+    </CanvasEdits.Provider>)
+    const button = screen.getByRole('button', { name: 'runSelected' })
+    act(() => { edits.setConflict(b.id, { stored: 'draft' }) })
+    expect(button).toHaveProperty('disabled', true)
+    fireEvent.click(button)
+    expect(run).not.toHaveBeenCalled()
+    expect(runGroup).not.toHaveBeenCalled()
+    act(() => { edits.setConflict(b.id, undefined) })
+    expect(button).toHaveProperty('disabled', false)
   })
 
   it.each(['free', 'group'])('prices selected images and keeps %s submissions disabled offline until BYOK', async kind => {

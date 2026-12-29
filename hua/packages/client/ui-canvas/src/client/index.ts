@@ -1088,6 +1088,7 @@ function register(ctx: Context) {
     for (const listener of editingListeners) listener(edits.values())
   })
   const actions: Actions = {
+    drafts: new Map(),
     onAgentEdits(listener) {
       editingListeners.add(listener)
       listener(edits.values())

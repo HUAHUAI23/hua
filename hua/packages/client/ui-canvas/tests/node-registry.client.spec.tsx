@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 import { ModelKeySchema, type CanvasNode } from '@hua/contracts'
 import { newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
+import { CanvasEdits } from '../src/client/editor-draft.ts'
+import { createPendingNodeEditStore } from '../src/client/pending-edits.ts'
 import { Mirror, type Card } from '../src/client/mirror.ts'
 import {
   NodeUiRegistry,
@@ -375,13 +377,16 @@ describe('VideoGenerationCard', () => {
   it.each(['keepPrompt', 'viewPrompt'])('keeps a text draft across external edits and blur until %s', choice => {
     const id = newNodeId()
     const onChangeNode = vi.fn()
+    const edits = createPendingNodeEditStore()
     const card = (text: string, title = '备注') => (
-      <TextNodeCard id={id} selected t={translate} urlFor={defaultMediaUrlFor} onChangeNode={onChangeNode}
-        node={{
-          id, createdBy: 'person',
-          frame: { position: { x: 0, y: 0 }, size: { width: 224, height: 160 } },
-          data: { nodeType: 'text', title, text },
-        }} />
+      <CanvasEdits.Provider value={edits}>
+        <TextNodeCard id={id} selected t={translate} urlFor={defaultMediaUrlFor} onChangeNode={onChangeNode}
+          node={{
+            id, createdBy: 'person',
+            frame: { position: { x: 0, y: 0 }, size: { width: 224, height: 160 } },
+            data: { nodeType: 'text', title, text },
+          }} />
+      </CanvasEdits.Provider>
     )
     const view = render(card(''))
     const field = screen.getByRole<HTMLTextAreaElement>('textbox')
@@ -393,16 +398,19 @@ describe('VideoGenerationCard', () => {
     expect(screen.getByText('AGENT')).toBeTruthy()
     fireEvent.change(field, { target: { value: '' } })
     fireEvent.blur(field)
+    // A virtualized card leaves the viewport while the agent continues writing.
+    view.rerender(<></>)
     view.rerender(card('latest', '新标题'))
     expect(screen.getByText('latest')).toBeTruthy()
-    expect(field.value).toBe('')
+    const restored = screen.getByRole<HTMLTextAreaElement>('textbox')
+    expect(restored.value).toBe('')
     expect(onChangeNode).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByRole('button', { name: choice }))
     expect(screen.queryByRole('status')).toBeNull()
     if (choice === 'keepPrompt') {
       expect(onChangeNode).toHaveBeenLastCalledWith(id, { nodeType: 'text', title: '新标题', text: '' })
     } else {
-      expect(field.value).toBe('latest')
+      expect(restored.value).toBe('latest')
       expect(onChangeNode).toHaveBeenCalledTimes(1)
     }
   })

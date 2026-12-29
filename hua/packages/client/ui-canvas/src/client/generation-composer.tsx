@@ -2,6 +2,7 @@
 
 import { generationPause } from '@hua/ui-kit/client'
 import { downstreamNodes, extractErrorCode, RunEstimate, useNodeQuote, useRunPrice } from './run-price.tsx'
+import { useEditorDraft } from './editor-draft.ts'
 import { useAssetNames, usePromptAssets } from './asset-names.ts'
 import { ExpandEditor, insertReference } from './expanded-editor.tsx'
 import { IconChevronDownOutlineRegular, IconLoadingOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -285,36 +286,17 @@ export function GenerationComposer(props: CanvasComposerProps) {
   const [assetMenuOpen, setAssetMenuOpen] = useState(false)
   const [promptDialogOpen, setPromptDialogOpen] = useState(false)
   const closeAssetMenu = useCallback(() => { setAssetMenuOpen(false) }, [])
-  // Keep typed prefixes unquoted while the parent echoes the encoded prompt.
-  const [edit, setEdit] = useState<{
-    id: typeof id
-    names: typeof names
-    before: string
-    stored: string
-    shown: string
-  }>()
   const [focused, setFocused] = useState(false)
   const [paramConflict, setParamConflict] = useState(false)
-  const [conflict, setConflict] = useState(false)
-  const editingPrompt = focused || promptDialogOpen || assetMenuOpen
-  const changed = edit && edit.before !== data?.prompt && edit.stored !== data?.prompt
-  if (edit && (edit.id !== id || (edit.names !== names && !editingPrompt && !conflict))) {
-    setEdit(undefined)
-    setConflict(false)
-  } else if (changed && !conflict) {
-    if (editingPrompt) setConflict(true)
-    else setEdit(undefined)
-  } else if (edit && !changed && edit.before !== data?.prompt) {
-    setEdit({ ...edit, before: edit.stored })
-    setConflict(false)
-  }
+  const draft = useEditorDraft(id, data?.prompt ?? '', focused || promptDialogOpen || assetMenuOpen, names)
+  const { conflict, shown: currentPrompt, change } = draft
   const billing = props.billing
   const view = useSyncExternalStore(billing?.subscribe ?? noSubscription, billing?.get ?? noSnapshot)
   const source = view?.sources[expectedKind] ?? selectedModel?.source
   const cloud = source === 'cloud'
   const switching = Boolean(selectedModel?.source && source !== selectedModel.source)
   const blocked = view?.failed || switching || (cloud && (!view || view.cloud.blocked !== undefined))
-  const key = cloud && !blocked && !busy && data && readiness?.canRun
+  const key = cloud && !blocked && !busy && !conflict && data && readiness?.canRun
     ? JSON.stringify([id, view?.cloud.revision, schemaValidationKey, data.prompt, data.mediaSlots, continuation])
     : undefined
   const price = useNodeQuote(props, key, useMemo(() => [id], [id]))
@@ -337,18 +319,12 @@ export function GenerationComposer(props: CanvasComposerProps) {
     return () => { clearTimeout(timer); controller.abort() }
   }, [estimate, id, readyToPrice, schemaValidationKey, data?.prompt])
 
-  const currentPrompt = data ? (edit?.shown ?? names.display(data.prompt)) : ''
   const changePrompt = useCallback((shown: string) => {
     if (!data) return
     setActionError(undefined)
-    const stored = names.encode(shown).text
-    if (conflict && edit) {
-      setEdit({ ...edit, stored, shown })
-      return
-    }
-    setEdit({ id, names, before: data.prompt, stored, shown })
-    onChangeNode?.({ ...data, prompt: stored })
-  }, [conflict, data, edit, id, names, onChangeNode])
+    const prompt = change(shown)
+    if (prompt !== undefined) onChangeNode?.({ ...data, prompt })
+  }, [change, data, onChangeNode])
 
   const handleSelectAssetRef = useCallback((refKey: string) => {
     setAssetMenuOpen(false)
@@ -478,17 +454,14 @@ export function GenerationComposer(props: CanvasComposerProps) {
     }
   }
 
-  const promptConflict = conflict && edit ? <div className={css.promptConflict} role="status">
+  const promptConflict = conflict ? <div className={css.promptConflict} role="status">
     <span>{t('newerPrompt')}</span>
     <q title={names.display(data.prompt)}>{names.display(data.prompt)}</q>
     <button type="button" disabled={busy || props.disabled || !onChangeNode} onClick={() => {
-      setConflict(false)
-      setEdit({ ...edit, before: data.prompt })
-      onChangeNode?.({ ...data, prompt: edit.stored })
+      onChangeNode?.({ ...data, prompt: draft.resolve(true) })
     }}>{t('keepPrompt')}</button>
     <button type="button" onClick={() => {
-      setConflict(false)
-      setEdit(promptDialogOpen ? { id, names, before: data.prompt, stored: data.prompt, shown: names.display(data.prompt) } : undefined)
+      draft.resolve(false)
     }}>{t('viewPrompt')}</button>
   </div> : null
 
@@ -554,7 +527,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
                 disabled={busy || props.disabled} conflict={promptConflict} visibility={{
                   open: promptDialogOpen,
                   change: open => {
-                    if (open) setEdit(current => current ?? { id, names, before: data.prompt, stored: data.prompt, shown: prompt })
+                    if (open) draft.begin()
                     setPromptDialogOpen(open)
                   },
                 }} />
@@ -567,7 +540,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
             disabled={busy || props.disabled} value={prompt}
             onFocus={() => {
               setFocused(true)
-              setEdit(current => current ?? { id, names, before: data.prompt, stored: data.prompt, shown: prompt })
+              draft.begin()
             }}
             onBlur={event => {
               promptSelectionRef.current = {

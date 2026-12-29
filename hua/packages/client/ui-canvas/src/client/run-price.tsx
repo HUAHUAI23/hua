@@ -1,5 +1,6 @@
 /** 选择运行与重跑只合计本次计划内的云端节点。 */
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { CanvasEdits } from './editor-draft.ts'
+import { useContext, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { CanvasEdge, CanvasNode } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
 import type { CanvasComposerProps, CanvasTranslate } from './node-registry.ts'
@@ -86,6 +87,13 @@ export function useRunPrice(
   edges?: readonly CanvasEdge[], groups?: ReadonlyMap<NodeId, NodeId>,
 ) {
   const view = useSyncExternalStore(billing?.subscribe ?? noSubscription, billing?.get ?? noSnapshot)
+  const edits = useContext(CanvasEdits)
+  const subscribe = useCallback((listener: () => void) => {
+    if (!edits) return noSubscription()
+    const stops = nodes.map(node => edits.subscribe(node.id, listener))
+    return () => { for (const stop of stops) stop() }
+  }, [edits, nodes])
+  const conflict = useSyncExternalStore(subscribe, () => nodes.some(node => edits?.conflict(node.id)))
   const sources = view?.sources
   const plan = useMemo(() => {
     const members = new Set(nodes.map(node => node.id))
@@ -119,10 +127,10 @@ export function useRunPrice(
     else if (plan.pending) reason = t('fetchingPrice')
     else if (cloud) reason = view.cloud.blocked ?? (quoteNode ? undefined : t('priceFailed'))
   }
-  const key = cloud && !reason ? JSON.stringify([plan.inputs, view?.cloud.revision]) : undefined
+  const key = cloud && !reason && !conflict ? JSON.stringify([plan.inputs, view?.cloud.revision]) : undefined
   const price = useNodeQuote({ quoteNode, t }, key, plan.ids, plan.predecessors)
   function ready() {
-    if (reason || (cloud && (!price.quote || price.quote.expiresAt <= Date.now()))) return false
+    if (conflict || reason || (cloud && (!price.quote || price.quote.expiresAt <= Date.now()))) return false
     const latest = billing?.get()
     return !latest?.failed && latest?.sources === sources
       && (!cloud || (!latest?.cloud.blocked && latest?.cloud.revision === view?.cloud.revision))
