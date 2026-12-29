@@ -2,10 +2,11 @@
 
 import { generationPause } from '@hua/ui-kit/client'
 import { downstreamNodes, extractErrorCode, RunEstimate, useNodeQuote, useRunPrice } from './run-price.tsx'
-import { useAssetNames } from './asset-names.ts'
-import { IconChevronDownOutlineRegular, IconLoadingOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { useAssetNames, usePromptAssets } from './asset-names.ts'
+import { Button, Dialog, TextArea } from '@hua/ui-kit/client'
+import { IconChevronDownOutlineRegular, IconFullscreenOutlineRegular, IconLoadingOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent } from 'react'
 import type { GenerationModelOption } from '../types.ts'
 import type { CanvasNode } from '@hua/contracts'
 import type { CanvasComposerProps, CanvasTranslate } from './node-registry.ts'
@@ -157,6 +158,8 @@ export function GenerationComposer(props: CanvasComposerProps) {
   useEffect(() => {
     reconcileSeqRef.current += 1
     setActionError(undefined)
+    setAssetMenuOpen(false)
+    setPromptDialogOpen(false)
     setLocalRunId(undefined)
     setLocalCancellingRunId(undefined)
     setConfirmedUnknownKey(undefined)
@@ -276,6 +279,13 @@ export function GenerationComposer(props: CanvasComposerProps) {
   }, [continuation, controlsDisabled, data, fallback, handleModelChange, id, onChangeNode])
 
   const names = useAssetNames()
+  const promptAssets = usePromptAssets()
+  const promptTextareaRef = useRef<HTMLTextAreaElement>(null)
+  const promptSelectionRef = useRef<{ start: number; end: number } | undefined>(undefined)
+  const [assetMenuOpen, setAssetMenuOpen] = useState(false)
+  const [promptDialogOpen, setPromptDialogOpen] = useState(false)
+  const closeAssetMenu = useCallback(() => { setAssetMenuOpen(false) }, [])
+  const closePromptDialog = useCallback(() => { setPromptDialogOpen(false) }, [])
   // Keep typed prefixes unquoted while the parent echoes the encoded prompt.
   const [edit, setEdit] = useState<{
     id: typeof id
@@ -287,12 +297,13 @@ export function GenerationComposer(props: CanvasComposerProps) {
   const [focused, setFocused] = useState(false)
   const [paramConflict, setParamConflict] = useState(false)
   const [conflict, setConflict] = useState(false)
+  const editingPrompt = focused || promptDialogOpen || assetMenuOpen
   const changed = edit && edit.before !== data?.prompt && edit.stored !== data?.prompt
-  if (edit && (edit.id !== id || (edit.names !== names && !focused && !conflict))) {
+  if (edit && (edit.id !== id || (edit.names !== names && !editingPrompt && !conflict))) {
     setEdit(undefined)
     setConflict(false)
   } else if (changed && !conflict) {
-    if (focused) setConflict(true)
+    if (editingPrompt) setConflict(true)
     else setEdit(undefined)
   } else if (edit && !changed && edit.before !== data?.prompt) {
     setEdit({ ...edit, before: edit.stored })
@@ -327,8 +338,52 @@ export function GenerationComposer(props: CanvasComposerProps) {
     return () => { clearTimeout(timer); controller.abort() }
   }, [estimate, id, readyToPrice, schemaValidationKey, data?.prompt])
 
+  const currentPrompt = data ? (edit?.shown ?? names.display(data.prompt)) : ''
+  const changePrompt = useCallback((shown: string) => {
+    if (!data) return
+    setActionError(undefined)
+    const stored = names.encode(shown).text
+    if (conflict && edit) {
+      setEdit({ ...edit, stored, shown })
+      return
+    }
+    setEdit({ id, names, before: data.prompt, stored, shown })
+    onChangeNode?.({ ...data, prompt: stored })
+  }, [conflict, data, edit, id, names, onChangeNode])
+
+  const handleDialogPromptChange = useCallback((event: ChangeEvent<HTMLTextAreaElement>) => {
+    changePrompt(event.target.value)
+  }, [changePrompt])
+
+  const handleSelectAssetRef = useCallback((refKey: string) => {
+    setAssetMenuOpen(false)
+    if (!data || !onChangeNode || !promptAssets || busy || props.disabled) return
+    const chosen = promptAssets.find(item => item.refKey === refKey)
+    if (!chosen) return
+    const token = names.display('@' + chosen.refKey)
+    const sel = promptSelectionRef.current ?? {
+      start: currentPrompt.length,
+      end: currentPrompt.length,
+    }
+    const start = Math.max(0, Math.min(sel.start, currentPrompt.length))
+    const end = Math.max(start, Math.min(sel.end, currentPrompt.length))
+    const beforeText = currentPrompt.slice(0, start)
+    const afterText = currentPrompt.slice(end)
+    const lead = beforeText.length > 0 && !/\s$/u.test(beforeText) ? ' ' : ''
+    const trail = afterText.length > 0 && !/^\s/u.test(afterText) ? ' ' : ''
+    const inserted = `${lead}${token}${trail}`
+    const shown = `${beforeText}${inserted}${afterText}`
+    const nextCaret = beforeText.length + inserted.length
+    promptSelectionRef.current = { start: nextCaret, end: nextCaret }
+    changePrompt(shown)
+    requestAnimationFrame(() => {
+      promptTextareaRef.current?.focus({ preventScroll: true })
+      promptTextareaRef.current?.setSelectionRange(nextCaret, nextCaret)
+    })
+  }, [busy, changePrompt, currentPrompt, data, names, onChangeNode, promptAssets, props.disabled])
+
   if (!data) return null
-  const prompt = edit?.shown ?? names.display(data.prompt)
+  const prompt = currentPrompt
   const { choices } = names.encode(prompt)
   const modelPaused = generationPause(runtime)
   const busyStatusLabel = isCancelling
@@ -440,6 +495,20 @@ export function GenerationComposer(props: CanvasComposerProps) {
     }
   }
 
+  const promptConflict = conflict && edit ? <div className={css.promptConflict} role="status">
+    <span>{t('newerPrompt')}</span>
+    <q title={names.display(data.prompt)}>{names.display(data.prompt)}</q>
+    <button type="button" disabled={busy || props.disabled || !onChangeNode} onClick={() => {
+      setConflict(false)
+      setEdit({ ...edit, before: data.prompt })
+      onChangeNode?.({ ...data, prompt: edit.stored })
+    }}>{t('keepPrompt')}</button>
+    <button type="button" onClick={() => {
+      setConflict(false)
+      setEdit(undefined)
+    }}>{t('viewPrompt')}</button>
+  </div> : null
+
   return (
     <section className={css.composer} aria-label={data.title} data-testid="generation-composer" data-node-type={data.nodeType}>
 
@@ -455,32 +524,87 @@ export function GenerationComposer(props: CanvasComposerProps) {
           void handleRun()
         }}
       >
-        {conflict && edit ? <div className={css.promptConflict} role="status">
-          <span>{t('newerPrompt')}</span>
-          <q title={names.display(data.prompt)}>{names.display(data.prompt)}</q>
-          <button type="button" disabled={busy || props.disabled || !onChangeNode} onClick={() => {
-            setConflict(false)
-            setEdit({ ...edit, before: data.prompt })
-            onChangeNode?.({ ...data, prompt: edit.stored })
-          }}>{t('keepPrompt')}</button>
-          <button type="button" onClick={() => {
-            setConflict(false)
-            setEdit(undefined)
-          }}>{t('viewPrompt')}</button>
-        </div> :
+        {promptConflict && !promptDialogOpen ? promptConflict :
         <div className={css.promptHeading}>
           <strong>{t('prompt')}</strong>
           <span title={data.title}>{data.title}</span>
+          {onChangeNode && (
+            <div className={css.promptHeadingActions}>
+              {promptAssets !== undefined && (
+                <Menu
+                  portal
+                  autoFocus
+                  open={assetMenuOpen}
+                  side="top"
+                  onClose={closeAssetMenu}
+                  onSelect={handleSelectAssetRef}
+                  items={promptAssets.length > 0
+                    ? promptAssets.map(asset => ({
+                        id: asset.refKey,
+                        label: `${names.display('@' + asset.refKey)} · ${t(asset.type === 'character' ? 'assetCharacter' : asset.type === 'scene' ? 'assetScene' : 'assetProp')}`,
+                      }))
+                    : [{ id: '__empty__', label: t('noStoryAssets'), disabled: true }]}
+                  anchor={
+                    <button
+                      type="button"
+                      className={css.promptActionButton}
+                      data-action="insert-asset-ref"
+                      aria-label={t('insertAssetRef')}
+                      title={t('insertAssetRef')}
+                      aria-haspopup="menu"
+                      aria-expanded={assetMenuOpen}
+                      disabled={busy || props.disabled}
+                      onPointerDown={() => {
+                        const el = promptTextareaRef.current
+                        if (el && document.activeElement === el) {
+                          promptSelectionRef.current = { start: el.selectionStart, end: el.selectionEnd }
+                        }
+                      }}
+                      onClick={() => { setAssetMenuOpen(value => !value) }}
+                    >
+                      {t('insertAssetRef')}
+                    </button>
+                  }
+                />
+              )}
+              <button
+                type="button"
+                className={css.promptActionButton}
+                data-action="expand-prompt"
+                aria-label={t('expandPrompt')}
+                title={t('expandPrompt')}
+                disabled={busy || props.disabled}
+                onClick={() => {
+                  setEdit(current => current ?? { id, names, before: data.prompt, stored: data.prompt, shown: prompt })
+                  setPromptDialogOpen(true)
+                }}
+              >
+                <IconFullscreenOutlineRegular size={14} aria-hidden="true" />
+              </button>
+            </div>
+          )}
         </div>}
         <div className={css.composeBody} {...media.handlers}>
           {media.content}
-          <textarea aria-label={t('prompt')} placeholder={t(isVideo ? 'composeVideo' : 'composeImage')}
+          <textarea ref={promptTextareaRef} aria-label={t('prompt')} placeholder={t(isVideo ? 'composeVideo' : 'composeImage')}
             disabled={busy || props.disabled} value={prompt}
             onFocus={() => {
               setFocused(true)
               setEdit(current => current ?? { id, names, before: data.prompt, stored: data.prompt, shown: prompt })
             }}
-            onBlur={() => { setFocused(false) }}
+            onBlur={event => {
+              promptSelectionRef.current = {
+                start: event.currentTarget.selectionStart,
+                end: event.currentTarget.selectionEnd,
+              }
+              setFocused(false)
+            }}
+            onSelect={event => {
+              promptSelectionRef.current = {
+                start: event.currentTarget.selectionStart,
+                end: event.currentTarget.selectionEnd,
+              }
+            }}
             onKeyDown={event => {
               if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
                 event.preventDefault()
@@ -488,15 +612,11 @@ export function GenerationComposer(props: CanvasComposerProps) {
               }
             }}
             onChange={event => {
-              setActionError(undefined)
-              const shown = event.target.value
-              const stored = names.encode(shown).text
-              if (conflict && edit) {
-                setEdit({ ...edit, stored, shown })
-                return
+              promptSelectionRef.current = {
+                start: event.currentTarget.selectionStart,
+                end: event.currentTarget.selectionEnd,
               }
-              setEdit({ id, names, before: data.prompt, stored, shown })
-              onChangeNode?.({ ...data, prompt: stored })
+              changePrompt(event.target.value)
             }} />
         </div>
         {choices.length > 0 && <p role="alert" className={css.inspectorAlert}>{t('ambiguousAsset')} {choices.join(' / ')}</p>}
@@ -648,6 +768,52 @@ export function GenerationComposer(props: CanvasComposerProps) {
           </div>
         </div>
       </form>
+      {promptDialogOpen && onChangeNode && (
+        <Dialog
+          title={t('prompt')}
+          description={data.title}
+          t={t}
+          onClose={closePromptDialog}
+          footer={
+            <Button variant="primary" onClick={closePromptDialog}>
+              {t('close')}
+            </Button>
+          }
+        >
+          {promptConflict}
+          {promptAssets && promptAssets.length > 0 && (
+            <div className={css.promptDialogAssets} role="group" aria-label={t('insertAssetRef')}>
+              {promptAssets.map(asset => {
+                const token = names.display('@' + asset.refKey)
+                return (
+                  <button
+                    key={asset.refKey}
+                    type="button"
+                    className={css.promptActionButton}
+                    disabled={busy || props.disabled}
+                    onClick={() => {
+                      const lead = prompt.length > 0 && !/\s$/u.test(prompt) ? ' ' : ''
+                      const shown = `${prompt}${lead}${token} `
+                      changePrompt(shown)
+                    }}
+                  >
+                    {token}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+          <TextArea
+            data-modal-autofocus=""
+            aria-label={t('prompt')}
+            rows={8}
+            disabled={busy || props.disabled}
+            placeholder={t(isVideo ? 'composeVideo' : 'composeImage')}
+            value={prompt}
+            onChange={handleDialogPromptChange}
+          />
+        </Dialog>
+      )}
     </section>
   )
 }

@@ -28,7 +28,7 @@ describe('default navigation entry customization', () => {
   it('keeps navigation outside More and offers only browsing and creation after reload', async () => {
     onTestFailed(() => saveFailureShot(page, 'entry-customization'))
     const nav = page.getByRole('navigation', { name: 'Global panels' })
-    const tasks = nav.getByRole('button', { name: 'Automation tasks', exact: true })
+    const tasks = nav.getByRole('button', { name: 'Automations', exact: true })
     const more = nav.getByRole('button', { name: 'More', exact: true })
     await tasks.waitFor()
     await tasks.click()
