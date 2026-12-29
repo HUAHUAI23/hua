@@ -278,3 +278,15 @@
 | TST-FIX-11 | 画布加载提示不遮挡顶栏，安装包验收等加载完成 [#1127](https://github.com/HUAHUAI23/hua/issues/1127) | 1.5 | #1095 |
 | TST-FIX-12 | 修复主线全量检查中云端计费与拆分文本两份用例 [#1135](https://github.com/HUAHUAI23/hua/issues/1135) | 1.5 | #1113 |
 | TST-FIX-6 | 修复云端切换自备密钥重启后的失败，恢复全量检查 [#1087](https://github.com/HUAHUAI23/hua/issues/1087) | 1 | — |
+
+## 正式版收尾（2026-12-29）
+
+走查、性能、升级和使用手册，互不依赖，可以并行。估时为小时。
+
+| ID | 任务 | 估时 | 依赖 |
+| --- | --- | --- | --- |
+| REL-1 | 按新工作区模型重走创作主线 [#1148](https://github.com/HUAHUAI23/hua/issues/1148) | 2 | — |
+| REL-2 | 画布操作与 mina 逐项复核 [#1149](https://github.com/HUAHUAI23/hua/issues/1149) | 2.5 | — |
+| REL-3 | 正式版中文使用手册 [#1150](https://github.com/HUAHUAI23/hua/issues/1150) | 2 | — |
+| REL-4 | 大量内容下的启动、画布与资产库性能 [#1151](https://github.com/HUAHUAI23/hua/issues/1151) | 3 | — |
+| REL-5 | 旧测试包数据升级到正式版 [#1152](https://github.com/HUAHUAI23/hua/issues/1152) | 3 | — |
