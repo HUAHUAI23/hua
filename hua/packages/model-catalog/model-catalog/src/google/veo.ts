@@ -47,6 +47,7 @@ const veo = {
   capabilities: {
     outputKind: 'video', maxOutputs: 1,
     maxInputImages: maxReferenceImages, maxReferenceImages,
+    minInputImageWidth: 320, minInputImageHeight: 320,
     supportsFirstFrame: true, supportsLastFrame: true, supportsReferenceImages: true,
   },
   aspectRatios,

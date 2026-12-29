@@ -1,5 +1,5 @@
-import { CanvasIdSchema, NodeIdSchema, NodeTypeSchema } from '@hua/contracts'
-import type { CanvasId, NodeId } from '@hua/ids'
+import { CanvasIdSchema, MediaObjectIdSchema, NodeIdSchema, NodeTypeSchema } from '@hua/contracts'
+import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import type { NodeType } from '@hua/contracts'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 
@@ -80,6 +80,10 @@ export interface CanvasUpdateNodeResult {
   readonly seq: number
   readonly nodeId: string
   readonly fields: string[]
+  readonly mediaId?: string
+  readonly width?: number
+  readonly height?: number
+  readonly versionNumber?: number
 }
 
 /** A versioned display projection for a canvas_update_node result. */
@@ -90,6 +94,10 @@ export interface CanvasUpdateNodePresentation {
   readonly seq: number
   readonly nodeId: NodeId
   readonly fields: readonly string[]
+  readonly mediaId?: MediaObjectId
+  readonly width?: number
+  readonly height?: number
+  readonly versionNumber?: number
 }
 
 /** Read a versioned canvas_read result from direct metadata or a tool event envelope. */
@@ -135,6 +143,11 @@ export function readCanvasUpdateNodePresentation(value: unknown): CanvasUpdateNo
     if (typeof field !== 'string' || field.trim().length === 0) return null
     fields.push(field)
   }
+  const mediaId = raw.mediaId === undefined ? undefined : MediaObjectIdSchema.safeParse(raw.mediaId)
+  if (mediaId !== undefined && !mediaId.success) return null
+  if (raw.width !== undefined && !isPositiveInteger(raw.width)) return null
+  if (raw.height !== undefined && !isPositiveInteger(raw.height)) return null
+  if (raw.versionNumber !== undefined && !isPositiveInteger(raw.versionNumber)) return null
   return {
     schema: raw.schema,
     version: 1,
@@ -142,6 +155,10 @@ export function readCanvasUpdateNodePresentation(value: unknown): CanvasUpdateNo
     seq: raw.seq,
     nodeId: NodeIdSchema.parse(raw.nodeId),
     fields,
+    ...(mediaId === undefined ? {} : { mediaId: mediaId.data }),
+    ...(raw.width === undefined ? {} : { width: raw.width }),
+    ...(raw.height === undefined ? {} : { height: raw.height }),
+    ...(raw.versionNumber === undefined ? {} : { versionNumber: raw.versionNumber }),
   }
 }
 

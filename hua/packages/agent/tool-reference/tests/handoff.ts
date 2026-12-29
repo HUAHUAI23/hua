@@ -6,10 +6,11 @@ import { executeShotsCompileChain, newChainRunId, shotsCompileProtocols } from '
 import { ModelKeySchema } from '@hua/contracts'
 import * as flows from '@hua/flows'
 import type { GenTask, GenTasks } from '@hua/gen-tasks'
-import { newGenTaskId, newMediaObjectId, type CanvasId, type GenTaskId } from '@hua/ids'
+import { newGenTaskId, type CanvasId, type GenTaskId } from '@hua/ids'
 import type { EditorDraft } from '@hua/reference-video-local/types'
 import type { AssetId, VariantId } from '@hua/story-assets/types'
 import { expect, vi } from 'vitest'
+import { generatedOutput } from '../../presets/tests/generated-media.ts'
 
 const origin = { author: 'person', clientId: 'local' } as const
 const usage = { amount: 0, currency: 'CNY', metrics: {} }
@@ -92,7 +93,8 @@ export async function verifyHandoff(ctx: Context, canvasId: CanvasId, draft: Edi
       })
       const task = [...tasks.values()].find(item => item.status === 'queued')
       if (!task) throw new Error('缺少生成任务')
-      const done: GenTask = { ...task, status: 'succeeded', resources: [{ ordinal: 0, mediaId: newMediaObjectId(), role: 'output', slot: 'main' }] }
+      const output = await generatedOutput(ctx, model === still ? 'image' : 'video')
+      const done: GenTask = { ...task, status: 'succeeded', resources: [output] }
       tasks.set(task.id, done)
       ctx.emit('hua/task/settled', done)
     }

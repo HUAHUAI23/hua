@@ -4,7 +4,7 @@ import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deep
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { SessionId, SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { executeDefinitionFixture } from '@deepseek-ai/dsh-tool-testkit'
-import { newCanvasId, newNodeId, uuidv7 } from '@hua/ids'
+import { newCanvasId, newMediaObjectId, newNodeId, uuidv7 } from '@hua/ids'
 import { CanvasError } from '@hua/canvas'
 import type { CanvasId, NodeId } from '@hua/ids'
 import type { ApplyResult, CanvasOp, CanvasService } from '@hua/canvas'
@@ -413,5 +413,84 @@ describe('canvas_update_node', () => {
     expect(result.error.info).toMatchObject({ code: 'HUA_CANVAS_OP_INVALID' })
     expect(result.error.message).toContain('Canvas node type cannot change')
     expect(result.error.message).toContain('requested node fields or frame')
+  })
+
+  it('crops an image node by aspect ratio and subject position through the shared Host cropImage service', async () => {
+    const { ctx, agent } = await createTestAgent()
+    const canvasId = newCanvasId()
+    const nodeId = newNodeId()
+    const sourceMediaId = newMediaObjectId()
+    const croppedMediaId = newMediaObjectId()
+    const apply = vi.fn((_id: CanvasId, _ops: readonly CanvasOp[], _origin: Parameters<CanvasService['apply']>[2]): ApplyResult => ({ seq: 1, created: {} }))
+    const cropImage = vi.fn<NonNullable<CanvasService['cropImage']>>(() => Promise.resolve({
+      canvasId,
+      seq: 15,
+      nodeId,
+      sourceNodeId: nodeId,
+      sourceMediaId,
+      mediaId: croppedMediaId,
+      width: 960,
+      height: 540,
+      rect: { x: 0, y: 0, width: 960, height: 540 },
+      versionNumber: 2,
+    }))
+    const tool = createCanvasUpdateNodeTool({ canvasForSession: () => canvasId, apply, cropImage })
+
+    const result = await invoke(ctx, tool, {
+      nodeId,
+      crop: { aspect: '16:9', position: 'top' },
+    }, agent)
+
+    expect(result.isError).toBe(false)
+    if (result.isError) throw new Error(result.error.message)
+    expect(apply).not.toHaveBeenCalled()
+    expect(cropImage).toHaveBeenCalledOnce()
+    expect(cropImage.mock.calls[0]?.[0]).toEqual({
+      canvasId,
+      nodeId,
+      aspect: '16:9',
+      position: 'top',
+    })
+    expect(cropImage.mock.calls[0]?.[1]).toEqual({
+      author: 'agent',
+      sessionId: agent.session.id,
+      callId: 'root-call',
+    })
+    expect(result.value).toEqual({
+      canvasId,
+      seq: 15,
+      nodeId,
+      fields: ['crop'],
+      mediaId: croppedMediaId,
+      width: 960,
+      height: 540,
+      versionNumber: 2,
+    })
+    expect(readCanvasUpdateNodePresentation(result.meta)).toEqual({
+      schema: 'hua.canvas.node-updated.v1',
+      version: 1,
+      canvasId,
+      seq: 15,
+      nodeId,
+      fields: ['crop'],
+      mediaId: croppedMediaId,
+      width: 960,
+      height: 540,
+      versionNumber: 2,
+    })
+
+    // Rejects passing both patch and crop or free aspect without rect.
+    const both = await invoke(ctx, tool, {
+      nodeId,
+      patch: { nodeType: 'image_generation', title: 'X' },
+      crop: { aspect: '1:1' },
+    }, agent)
+    expect(both.isError).toBe(true)
+
+    const freeNoRect = await invoke(ctx, tool, {
+      nodeId,
+      crop: { aspect: 'free' },
+    }, agent)
+    expect(freeNoRect.isError).toBe(true)
   })
 })

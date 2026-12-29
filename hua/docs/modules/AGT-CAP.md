@@ -47,6 +47,7 @@
 | `canvasImages.updateNode` | 已有工具 | `canvas_update_node` | 返回变更字段 |
 | `canvasImages.selectOutput` | 已有工具 | `canvas_select_output` | taskId 和 index 选版，null 跟随最新 |
 | `canvasImages.replaceUpload` | 已有工具 | `canvas_update_node` | 修改已入库媒体引用 |
+| `canvasImages.cropImage` | 已有工具 | `canvas_update_node` | 按比例或选框与主体位置裁切节点图片，追加派生新版本或旁置新节点，支持单步撤销 |
 | `canvasImages.groupNodes` | 已有工具 | `canvas_group` | 返回组 ID |
 | `canvasImages.ungroupNode` | 已有工具 | `canvas_ungroup` | 保留成员 |
 | `canvasImages.changeGroupMode` | 已有工具 | `canvas_ungroup`、`canvas_group` | 拆旧组再按目标类型编组，组 ID 会变 |
@@ -236,7 +237,7 @@
 | `create_workspace` | 工作区 | 是 | `create_workspace` | 新工作区的目录，传入用户消息时返回其中新对话的 ID |
 | `canvas_read` | 画布 | 是 | `read_canvas` | 画布摘要或详情，深度是同一读取的投影 |
 | `canvas_add_nodes` | 画布 | 是 | `create_nodes` | 同一事务批量建节点，返回节点 ID |
-| `canvas_update_node` | 画布 | 是 | `update_node` | 内容变更字段，按节点类型校验 |
+| `canvas_update_node` | 画布 | 是 | `update_node` | 内容变更字段与图片裁切新版本，按节点类型校验 |
 | `canvas_move_nodes` | 画布 | 否 | `move_nodes`、`resize_nodes`、`detach_nodes` | 位移、改尺寸（含空组）和移出组可独立请求，移出最后一个成员保留空组 |
 | `canvas_remove_nodes` | 画布 | 是 | `delete_nodes` | 删除的节点 ID |
 | `canvas_connect` | 画布 | 是 | `connect_nodes` | 新边 ID |

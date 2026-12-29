@@ -1,9 +1,10 @@
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { defineHuaTool, type HuaToolDefinition } from '@hua/agent-kit'
-import type { CanvasOp, CanvasSnapshot } from '@hua/canvas'
+import { CANVAS_CROP_ASPECTS, CANVAS_CROP_POSITIONS, type CanvasOp, type CanvasSnapshot } from '@hua/canvas'
 import { NodeIdSchema, NodePatchSchema } from '@hua/contracts'
 import type { CanvasEdge, CanvasNode, MediaSlotItem, MediaSlotName, NodePatch } from '@hua/contracts'
 import type { EdgeId, NodeId } from '@hua/ids'
+import { z } from 'zod'
 import {
   deriveMergedObjectSpecFromZod,
   formatContractIssues,
@@ -35,6 +36,53 @@ const patchParameterSpec = deriveMergedObjectSpecFromZod(NodePatchSchema, {
   },
 })
 
+const cropArgSchema = z.strictObject({
+  aspect: z.enum(CANVAS_CROP_ASPECTS).optional(),
+  position: z.enum(CANVAS_CROP_POSITIONS).optional(),
+  rect: z.strictObject({
+    x: z.int().nonnegative(),
+    y: z.int().nonnegative(),
+    width: z.int().positive(),
+    height: z.int().positive(),
+  }).optional(),
+  asNewNode: z.boolean().optional(),
+}).refine(crop => crop.rect !== undefined || (crop.aspect !== undefined && crop.aspect !== 'free'), {
+  message: 'Provide aspect (original, 1:1, 16:9, 9:16, 4:3, 3:4) or an explicit integer pixel rect.',
+})
+
+const cropParameterSpec = {
+  type: 'object',
+  additionalProperties: false,
+  description: '非破坏性裁切该图片节点（生图或图片上传）的当前图片并设为新版本；与 patch 二选一。',
+  properties: {
+    aspect: {
+      type: 'string',
+      enum: CANVAS_CROP_ASPECTS,
+      description: '目标比例（original、1:1、16:9、9:16、4:3、3:4；仅在给出 rect 时可为 free）。',
+    },
+    position: {
+      type: 'string',
+      enum: CANVAS_CROP_POSITIONS,
+      description: '可选主体保留位置（center 居中、top 偏上、bottom 偏下、left 偏左、right 偏右及四角），默认 center。',
+    },
+    rect: {
+      type: 'object',
+      additionalProperties: false,
+      description: '可选精确像素选框（不放大，须在原图尺寸内）。',
+      properties: {
+        x: { type: 'integer', required: true },
+        y: { type: 'integer', required: true },
+        width: { type: 'integer', required: true },
+        height: { type: 'integer', required: true },
+      },
+    },
+    asNewNode: {
+      type: 'boolean',
+      description: '设为 true 或上传节点没有版本记录时，在源节点右侧新建图片节点。其余情况追加为当前节点新版本。',
+    },
+  },
+} as const
+
 const output = {
   schema: {
     type: 'object',
@@ -46,12 +94,18 @@ const output = {
         type: 'array', required: true,
         items: { type: 'string' },
       },
+      mediaId: { type: 'string' },
+      width: { type: 'integer' },
+      height: { type: 'integer' },
+      versionNumber: { type: 'integer' },
     },
     additionalProperties: false,
   } as const,
   render: (_args: unknown, value: CanvasUpdateNodeResult) => [{
     type: 'text' as const,
-    text: `Updated node ${value.nodeId} fields ${value.fields.join(', ')} at canvas sequence ${value.seq}.`,
+    text: value.mediaId !== undefined && value.width !== undefined && value.height !== undefined
+      ? `Cropped node ${value.nodeId} to ${value.width}×${value.height}${value.versionNumber === undefined ? '' : ` (v${value.versionNumber})`}, mediaId ${value.mediaId} at canvas sequence ${value.seq}.`
+      : `Updated node ${value.nodeId} fields ${value.fields.join(', ')} at canvas sequence ${value.seq}.`,
   }],
   presentationMeta: (_args: unknown, value: CanvasUpdateNodeResult): JsonValue => ({
     schema: 'hua.canvas.node-updated.v1',
@@ -60,6 +114,10 @@ const output = {
     seq: value.seq,
     nodeId: value.nodeId,
     fields: [...value.fields],
+    ...(value.mediaId === undefined ? {} : { mediaId: value.mediaId }),
+    ...(value.width === undefined ? {} : { width: value.width }),
+    ...(value.height === undefined ? {} : { height: value.height }),
+    ...(value.versionNumber === undefined ? {} : { versionNumber: value.versionNumber }),
   }),
 }
 
@@ -72,19 +130,63 @@ export function createCanvasUpdateNodeTool(
 ): HuaToolDefinition {
   return defineHuaTool({
     name: 'canvas_update_node',
-    description: '修改当前画布一个已有节点的可编辑内容（标题、正文、提示词、模型、参数、输入素材槽位、媒体或文档引用）。按用户要求调整节点内容时调用；位置尺寸用 canvas_move_nodes，选用版本用 canvas_select_output。返回更新字段列表，不触发生成、不收费。',
+    description: '修改当前画布的单个节点（标题、正文、提示词、模型、参数、输入素材槽位、媒体或文档引用），或按比例与主体位置裁切图片（无版本记录的上传图片会在右侧新建节点）。位置尺寸用 canvas_move_nodes，选用版本用 canvas_select_output。返回更新字段或新媒体尺寸，不触发生成、不收费。',
     hua: canvasToolMetadata.canvas_update_node,
     parameters: {
       nodeId: { type: 'string', required: true, description: '目标节点 ID（从 canvas_read 或 canvas_add_nodes 获取）。' },
-      patch: { ...patchParameterSpec, required: true },
+      patch: patchParameterSpec,
+      crop: cropParameterSpec,
     },
     output,
-    execute(args, exec): Promise<CanvasUpdateNodeResult> {
+    async execute(args, exec): Promise<CanvasUpdateNodeResult> {
       const agent = requireAgent(exec.agent)
-      if (Object.keys(args).some(key => key !== 'nodeId' && key !== 'patch')) {
-        throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide only nodeId and patch. Use canvas_move_nodes for layout and canvas_select_output for version selection.')
+      if (Object.keys(args).some(key => key !== 'nodeId' && key !== 'patch' && key !== 'crop')) {
+        throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide only nodeId with patch or crop. Use canvas_move_nodes for layout and canvas_select_output for version selection.')
       }
       const nodeId = parseNodeId(args.nodeId)
+      if (args.crop !== undefined) {
+        if (args.patch !== undefined) {
+          throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide either patch or crop in one canvas_update_node call.')
+        }
+        const parsedCrop = cropArgSchema.safeParse(args.crop)
+        if (!parsedCrop.success) {
+          throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', `Invalid crop parameters: ${formatContractIssues(parsedCrop.error)}`)
+        }
+        const canvasId = canvasForAgent(canvas, agent, logger, 'canvas_update_node')
+        if (typeof canvas.cropImage !== 'function') {
+          throw new CanvasToolError('HUA_CANVAS_UNAVAILABLE', 'Image crop service is unavailable on this Host.')
+        }
+        try {
+          const cropped = await canvas.cropImage({
+            canvasId,
+            nodeId,
+            ...(parsedCrop.data.rect !== undefined ? { rect: parsedCrop.data.rect } : {}),
+            ...(parsedCrop.data.aspect !== undefined ? { aspect: parsedCrop.data.aspect } : {}),
+            ...(parsedCrop.data.position !== undefined ? { position: parsedCrop.data.position } : {}),
+            ...(parsedCrop.data.asNewNode !== undefined ? { asNewNode: parsedCrop.data.asNewNode } : {}),
+          }, {
+            author: 'agent',
+            sessionId: agent.session.id,
+            callId: exec.rootCallId,
+          }, exec.signal)
+          return {
+            canvasId,
+            seq: cropped.seq,
+            nodeId: cropped.nodeId,
+            fields: ['crop'],
+            mediaId: cropped.mediaId,
+            width: cropped.width,
+            height: cropped.height,
+            versionNumber: cropped.versionNumber,
+          }
+        } catch (error) {
+          throw canvasFailure(error, logger, 'canvas_update_node')
+        }
+      }
+
+      if (args.patch === undefined) {
+        throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide either patch or crop in one canvas_update_node call.')
+      }
       const rawPatch: Record<string, unknown> = args.patch
       if ('selectedOutput' in rawPatch) {
         throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', '请改用 canvas_select_output 选用或清除节点输出版本。')

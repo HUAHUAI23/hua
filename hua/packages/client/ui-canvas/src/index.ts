@@ -4,7 +4,7 @@ import { CANVAS_UPLOAD_PATH } from './types.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { Remote, TypertRemoteService, type RemoteStream } from '@deepseek-ai/dsh-typert-protocol'
-import { CanvasError, type CanvasOrigin } from '@hua/canvas'
+import { CanvasError, type CanvasCropImageInput, type CanvasCropImageResult, type CanvasOrigin } from '@hua/canvas'
 import type {} from '@hua/canvas-yjs'
 import type {} from '@hua/connections'
 import {
@@ -444,6 +444,18 @@ export class CanvasImages extends TypertRemoteService {
     return this.ctx.canvas.apply(canvasId, [{ op: 'update_node', nodeId, patch: {
       nodeType: 'local_upload', media, ...(media.name && { title: media.name.slice(0, 200) }),
     } }], origin).seq
+  }
+
+  /** Non-destructively crop a canvas image node under the current peer's undo origin. */
+  @Remote('cropImage')
+  async cropImage(request: CanvasCropImageInput): Promise<CanvasCropImageResult> {
+    const canvasId = CanvasIdSchema.parse(request.canvasId)
+    const nodeId = NodeIdSchema.parse(request.nodeId)
+    if (!this.ctx.canvas.cropImage) {
+      throw new CanvasError('Canvas image crop service is unavailable', 'HUA_CANVAS_OP_INVALID')
+    }
+    const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
+    return await this.ctx.canvas.cropImage({ ...request, canvasId, nodeId }, origin, this.ctx.invocation?.signal)
   }
 
   /** Regroup atomically because the canvas treats a node's type as immutable. */

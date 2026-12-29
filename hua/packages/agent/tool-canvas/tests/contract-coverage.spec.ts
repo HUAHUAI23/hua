@@ -12,7 +12,7 @@ import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as kit from '@hua/agent-kit'
-import type { CanvasOp } from '@hua/canvas'
+import type { CanvasCropImageInput, CanvasOp } from '@hua/canvas'
 import * as canvasYjs from '@hua/canvas-yjs'
 import {
   DocumentIdSchema,
@@ -168,6 +168,28 @@ describe('contract derivation & full operation/field coverage gate', () => {
       const sentences = tool.description.split(/[。！？]/u).map(part => part.trim()).filter(Boolean)
       expect(sentences.length, `${tool.name}: ${tool.description}`).toBeLessThanOrEqual(3)
     }
+  })
+
+  it('forwards every crop option to the bound canvas and leaves source media selection to the Host', async () => {
+    const { ctx, canvasId, call } = await createCanvasToolHost('crop-contract')
+    const nodeId = newNodeId()
+    const rect = { x: 8, y: 12, width: 320, height: 240 }
+    const crop = {
+      aspect: '4:3',
+      position: 'top',
+      rect,
+      asNewNode: true,
+    } satisfies Required<Omit<CanvasCropImageInput, 'canvasId' | 'nodeId' | 'sourceMediaId'>>
+    const sourceMediaId = newMediaObjectId()
+    const cropImage = vi.spyOn(ctx.canvas, 'cropImage').mockResolvedValue({
+      canvasId, seq: 1, nodeId: newNodeId(), sourceNodeId: nodeId, sourceMediaId,
+      mediaId: newMediaObjectId(), width: rect.width, height: rect.height, rect, versionNumber: 1, createdNode: true,
+    })
+
+    expect((await call('canvas_update_node', { nodeId, crop })).isError).toBe(false)
+    expect(cropImage.mock.calls[0]?.[0]).toStrictEqual({ canvasId, nodeId, ...crop })
+    expect((await call('canvas_update_node', { nodeId, crop: { ...crop, sourceMediaId } })).isError).toBe(true)
+    expect(cropImage).toHaveBeenCalledOnce()
   })
 
   it('automatically derives newly added union node types and fields without hardcoded whitelists', () => {

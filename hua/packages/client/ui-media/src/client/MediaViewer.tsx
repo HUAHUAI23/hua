@@ -196,7 +196,7 @@ export function MediaViewer({
         ) : active.kind === 'video' ? (
           <VideoPlayer key={itemKey} item={active} t={t} />
         ) : (
-          <ImageViewer key={itemKey} item={active} t={t} />
+          <ImageViewer key={itemKey} item={active} t={t} onClose={onClose} />
         )}
 
         {items.length > 1 && (
