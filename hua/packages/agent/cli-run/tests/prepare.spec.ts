@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as migrations from '@hua/hua-base/migrations'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import * as bridge from '../src/bridge.ts'
 import { EXIT_IN_USE, PREPARED_ENVIRONMENT, prepareHuaRun } from '../src/prepare.ts'
 
 vi.mock('@hua/hua-base/migrations', { spy: true })
@@ -14,7 +15,7 @@ let workspace: string
 let stdout: string
 let stderr: string
 beforeEach(() => {
-  root = realpathSync(mkdtempSync(join(tmpdir(), 'hua-run-prepare-')))
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), 'hua-run-prepare-')))
   home = join(root, 'home')
   workspace = join(root, '雾港')
   mkdirSync(home)
@@ -93,6 +94,18 @@ it.each([
   expect(JSON.parse(stdout)).toEqual({ type: 'error', message: expect.stringContaining(message) as unknown })
   expect(stderr).toContain(message)
   expect(migrations.claimHuaData).not.toHaveBeenCalled()
+})
+
+it('Windows 短目录名按桌面 Host 的原生路径交接，保留原始命令参数', async () => {
+  const alias = join(root, 'WORKSP~1')
+  mkdirSync(alias)
+  vi.spyOn(realpathSync, 'native').mockReturnValueOnce(workspace)
+  vi.mocked(migrations.claimHuaData).mockRejectedValue(new migrations.HuaDataInUseError(join(home, 'hua.db'), { program: 'desktop', pid: 42 }))
+  const forward = vi.spyOn(bridge, 'forward').mockResolvedValue(0)
+  const args = ['--workspace', alias, '--json', 'ping']
+  await expect(prepareHuaRun(args, [])).resolves.toEqual({ exitCode: 0 })
+  expect(forward).toHaveBeenCalledExactlyOnceWith(home, 42, workspace, args, expect.objectContaining({ task: 'ping' }))
+  expect(process.cwd()).toBe(directory)
 })
 
 it.each([

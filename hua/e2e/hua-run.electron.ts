@@ -220,9 +220,10 @@ test('命令行不启用界面插件和网页服务，Host 插件与桌面版一
     expect(desktop.has('@hua/ui-knowledge')).toBe(true)
     expect([...cli].filter(isClient)).toEqual([])
     expect(cli.has('@deepseek-ai/dsh-host-webserver')).toBe(false)
+    expect(cli.has('@hua/credentials-keychain')).toBe(true)
     expect([...desktop].filter(name => !cli.has(name) && !isClient(name)).sort()).toEqual([
-      // 云端账号和桌面版保存的密钥，都要经桌面主进程读取。
-      '@hua/account', '@hua/account-platform', '@hua/credentials-keychain', '@deepseek-ai/dsh-mcp-account',
+      // 命令行可以使用随包的凭据进程，但不启用桌面云端账号。
+      '@hua/account', '@hua/account-platform', '@deepseek-ai/dsh-mcp-account',
       // 依赖 DeepSeek 账号，桌面版中也不会启动。
       '@deepseek-ai/dsh-llm-deepseek-api-key', '@deepseek-ai/dsh-web-deepseek-api', '@deepseek-ai/dsh-web-search-deepseek',
       // 网页服务，以及只为窗口提供内容的插件。
@@ -287,7 +288,7 @@ test('新建生成任务无法从桌面取密钥时说明原因，不向厂商�
     })
     expect(result.code, result.stderr).toBe(1)
     expect(finalOf(result).tasks, result.stderr).toMatchObject([{
-      status: 'failed', errorCode: 'HUA_GEN_CONNECTION_MISSING', message: expect.stringContaining('命令行目前不能使用桌面版保存的密钥'),
+      status: 'failed', errorCode: 'HUA_GEN_CONNECTION_MISSING', message: expect.stringContaining('允许命令行使用已保存的密钥'),
     }])
     expect(cli.requests).toHaveLength(0)
   }, { llm: drawScript })
@@ -459,7 +460,7 @@ test('需要桌面版保存的密钥时说明原因，不读取也不改动密�
     const before = await digest()
     const result = await huaRun(['--json', '你好'], cli)
     expect(result.code).toBe(1)
-    expect(result.stderr).toContain('命令行目前不能使用桌面版保存的密钥')
+    expect(result.stderr).toContain('允许命令行使用已保存的密钥')
     expect(await digest()).toBe(before)
   })
 })

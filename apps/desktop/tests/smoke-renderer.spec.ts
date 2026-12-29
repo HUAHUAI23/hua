@@ -1,11 +1,11 @@
 /** Packaged window boot audit, canvas home/editor verification, and diagnostics capture. */
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
-import { captureBrandPages, smokeRenderer } from '../scripts/smoke-renderer.mjs'
+import { captureBrandPages, captureCredentialFiles, smokeRenderer } from '../scripts/smoke-renderer.mjs'
 
 const { _electron } = createRequire(new URL('../../../hua/e2e/package.json', import.meta.url))('playwright') as {
   _electron: { launch(options: { executablePath: string; env: NodeJS.ProcessEnv & { HUA_HOME: string } }): Promise<object> }
@@ -90,7 +90,7 @@ function windowFixture(
       }
       if (selector === 'main > header') return canvasButtons(true)
       if (selector === 'main > ul') return canvasButtons(false)
-      if (selector === 'body') return { innerText: async () => bodyText }
+      if (selector === 'body') return { innerText: async () => bodyText, waitFor: vi.fn() }
       if (selector === '[data-hua-startup-failure]') {
         return { waitFor: vi.fn(async () => { if (!startupFailure) await new Promise(() => {}) }) }
       }
@@ -372,6 +372,43 @@ it('runs the workspace action after the canvas editor opens and fails the scenar
   const failing = vi.fn(async () => { throw new Error('connection key was not saved') })
   await expect(smokeRenderer('Hua', { workspaceAction: failing })).rejects.toThrow('connection key was not saved')
   expect(close).toHaveBeenCalledTimes(2)
+})
+
+it('compares the ciphertext and the profile key first persisted at shutdown across subsequent owners', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'desktop-credentials-'))
+  onTestFinished(() => { rmSync(home, { recursive: true, force: true }) })
+  const file = join(home, 'credentials.enc')
+  const state = join(home, 'electron', 'Local State')
+  mkdirSync(join(home, 'electron'))
+  writeFileSync(file, 'plaintext')
+  await expect(captureCredentialFiles(home, 'plaintext')).rejects.toThrow('plaintext API key')
+  writeFileSync(file, 'sealed')
+  const check = await captureCredentialFiles(home, 'plaintext')
+  writeFileSync(state, JSON.stringify({ os_crypt: { encrypted_key: 'first' } }))
+  await check()
+  writeFileSync(state, JSON.stringify({ os_crypt: { encrypted_key: 'first' }, unrelated: true }))
+  await check()
+  writeFileSync(state, JSON.stringify({ os_crypt: { encrypted_key: 'second' } }))
+  await expect(check()).rejects.toThrow('changed Local State key')
+  writeFileSync(file, 'replaced')
+  await expect(check()).rejects.toThrow('changed credentials.enc')
+})
+
+it.each([0, 1])('checks the desktop exit status before reusing a credential profile (status %i)', async (status) => {
+  const { page, close, launch } = windowFixture([])
+  const owner = Object.assign(new EventEmitter(), { exitCode: null as number | null, signalCode: null })
+  close.mockImplementation(async () => {
+    setImmediate(() => {
+      owner.exitCode = status
+      owner.emit('exit')
+    })
+  })
+  launch.mockResolvedValueOnce({ firstWindow: async () => page, process: () => owner, close })
+  const run = smokeRenderer('Hua', { requireNormalExit: true })
+  if (status === 0) await run
+  else await expect(run).rejects.toThrow('requires normal exit')
+  expect(owner.exitCode).toBe(status)
+  expect(launch).toHaveBeenCalledOnce()
 })
 
 it('skips destroyed web contents during visibility checks, main window capture and failure diagnostics', async () => {

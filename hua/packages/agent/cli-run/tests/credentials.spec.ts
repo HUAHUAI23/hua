@@ -31,7 +31,7 @@ it('桌面版保存过密钥时说明原因，不读取也不改写密文', asyn
   const file = join(home, 'credentials.enc')
   writeFileSync(file, 'sealed')
   await expect(ctx.credentials.resolve(key)).rejects.toMatchObject({ code: 'HUA_RUN_CREDENTIALS_UNAVAILABLE' })
-  await expect(ctx.credentials.set(key, 'value')).rejects.toThrow('需要在桌面版中使用')
+  await expect(ctx.credentials.set(key, 'value')).rejects.toThrow('设置 → 助手模型')
   await expect(ctx.credentials.readRecord(record)).rejects.toMatchObject({ code: 'HUA_RUN_CREDENTIALS_UNAVAILABLE' })
   await expect(ctx.credentials.unset(key)).rejects.toMatchObject({ code: 'HUA_RUN_CREDENTIALS_UNAVAILABLE' })
   expect(readFileSync(file, 'utf8')).toBe('sealed')

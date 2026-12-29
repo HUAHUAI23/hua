@@ -12,6 +12,7 @@ import type { ModelInfo } from '@hua/generation/types'
 import { IconChevronRightOutlineRegular, IconPlusOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { Button } from '@hua/ui-kit/client'
 import type { ModelBilling } from './model-billing.tsx'
+import { CliCredentials } from './CliCredentials.tsx'
 import { CapabilitySources } from './CapabilitySources.tsx'
 import { ConnectionDialog, type ConnectionDialogProps } from './ConnectionDialog.tsx'
 import { ConnectionList } from './ConnectionList.tsx'
@@ -300,6 +301,8 @@ export function ModelsSettingsSection({ page, actions, priceFocus, tests, t, bil
               t={t}
             />
           ) : null}
+
+          <CliCredentials t={t} />
 
           {showLists ? (
             <div>

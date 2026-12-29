@@ -1,4 +1,5 @@
 /** Check client activation, canvas home loading, and canvas creation in the installed Electron application. */
+import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -22,6 +23,63 @@ const CANVAS_SURFACE_READY_PATTERN = /Add an image or text node to begin|添加�
 const EDITOR_CONTROLS_TIMEOUT_MS = 15_000
 const NEW_SESSION_LABEL = '^(New session|新建会话)$'
 const SETTINGS_LABEL = '^(Settings|设置)$'
+
+/**
+ * Check the profile key without retaining its value or comparing unrelated Chromium preferences.
+ * @param {string} home Isolated desktop home.
+ * @returns {Promise<string | undefined>} Digest of the encrypted profile key, when present.
+ */
+async function profileKeyDigest(home) {
+  let bytes
+  try {
+    bytes = await readFile(join(home, 'electron', 'Local State'), 'utf8')
+  } catch (error) {
+    if (error.code === 'ENOENT') return undefined
+    throw error
+  }
+  let key
+  try {
+    key = JSON.parse(bytes).os_crypt?.encrypted_key
+  } catch (_invalidState) {
+    throw new Error('desktop acceptance: unreadable Local State')
+  }
+  if (key === undefined) return undefined
+  if (typeof key !== 'string' || key.length === 0) throw new Error('desktop acceptance: invalid Local State key')
+  return createHash('sha256').update(key).digest('hex')
+}
+
+/**
+ * Record the ciphertext before the first desktop exit. Windows may first persist its profile key on normal exit.
+ * @param {string} home Disposable desktop home.
+ * @param {string} apiKey Disposable key saved through Settings.
+ * @returns {Promise<() => Promise<void>>} Check after the first desktop exit and after every subsequent owner.
+ */
+export async function captureCredentialFiles(home, apiKey) {
+  const document = join(home, 'credentials.enc')
+  const ciphertext = await readFile(document)
+  if (!ciphertext.length || ciphertext.includes(apiKey)) {
+    throw new Error('desktop acceptance: the credential file is empty or contains the plaintext API key')
+  }
+  let profileKey = await profileKeyDigest(home)
+  return async () => {
+    if (!ciphertext.equals(await readFile(document))) throw new Error('desktop acceptance: changed credentials.enc')
+    const saved = await profileKeyDigest(home)
+    if (process.platform === 'win32' && !saved) throw new Error('desktop acceptance: missing Windows key after desktop exit')
+    if (profileKey !== undefined && profileKey !== saved) throw new Error('desktop acceptance: changed Local State key')
+    profileKey = saved
+  }
+}
+
+/** Require a clean shutdown before another process may use this profile. */
+async function closeCredentialInstance(app) {
+  const child = app.process()
+  const exited = child.exitCode !== null || child.signalCode !== null
+    ? Promise.resolve()
+    : new Promise(resolve => { child.once('exit', resolve) })
+  await closeElectronApp(app)
+  await withTimeout(exited, CLOSE_TIMEOUT_MS, 'desktop acceptance: credential scenario process did not exit')
+  if (child.exitCode !== 0 || child.signalCode !== null) throw new Error('desktop acceptance: credential scenario requires normal exit')
+}
 
 /**
  * Wait for the full-width editor and both titlebar buttons before capturing the collapsed sidebar.
@@ -302,7 +360,7 @@ export async function captureBrandPages(app, page, directory) {
 
 /**
  * @param {string} executablePath Installed Electron executable.
- * @param {{ home?: string, developmentApp?: string, imageReplayEnv?: Record<string, string>, screenshotPath?: string, editorScreenshotPath?: string, brandScreenshotDirectory?: string, diagnosticDirectory?: string, timeoutMs?: number, workspaceAction?: (page: any) => Promise<void> }} [options] Isolated application data, screenshot destinations, diagnostics directory, and an action run in the workspace after the canvas editor opens.
+ * @param {{ home?: string, developmentApp?: string, imageReplayEnv?: Record<string, string>, screenshotPath?: string, editorScreenshotPath?: string, brandScreenshotDirectory?: string, requireNormalExit?: boolean, diagnosticDirectory?: string, timeoutMs?: number, workspaceAction?: (page: any) => Promise<void> }} [options] Isolated application data, screenshot destinations, diagnostics directory, and an action run in the workspace after the canvas editor opens.
  * @returns {Promise<{ hostOutput: string }>} Main and Host output after canvas home loads, a new canvas opens in the editor with visible canvas controls, conversation input and visible sidebar opener and New session button, `workspaceAction` completes, and all client plugins activate; rejects if startup failure replaces it.
  */
 export async function smokeRenderer(executablePath, options = {}) {
@@ -332,7 +390,7 @@ export async function smokeRenderer(executablePath, options = {}) {
     // Installed applications must find their own FFmpeg and cloud settings without configuration from the caller.
     for (const name of Object.keys(env)) if (name.toUpperCase() === 'NODE_PATH' || /^HUA_(?:FF|CLOUD_|ACCOUNT_|AI_GATEWAY_|ENTITLEMENT_|CATALOG_)/iu.test(name)) delete env[name]
     const userData = join(home, 'electron')
-    app = await withTimeout(_electron.launch({
+    const launchOptions = {
       executablePath,
       args: ['--disable-gpu', '--disable-background-networking', '--user-data-dir=' + userData,
         ...(options.developmentApp === undefined ? [] : [options.developmentApp])],
@@ -348,7 +406,8 @@ export async function smokeRenderer(executablePath, options = {}) {
         // Keep real credentials out of the smoke process.
         DEEPSEEK_API_KEY: 'renderer-smoke-no-call',
       },
-    }), 60_000, 'desktop acceptance: Electron launch timed out')
+    }
+    app = await withTimeout(_electron.launch(launchOptions), 60_000, 'desktop acceptance: Electron launch timed out')
     const childProcess = app.process?.()
     for (const stream of [childProcess?.stdout, childProcess?.stderr]) {
       stream?.on('data', chunk => {
@@ -514,7 +573,8 @@ export async function smokeRenderer(executablePath, options = {}) {
           screenshotCaptured: scenarioError === undefined || (screenshotCaptured && (options.editorScreenshotPath === undefined || editorScreenshotCaptured)),
         })
       }
-      await closeElectronApp(app)
+      if (options.requireNormalExit) await closeCredentialInstance(app)
+      else await closeElectronApp(app)
     }
     return { hostOutput }
   } finally {

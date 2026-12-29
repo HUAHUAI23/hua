@@ -50,6 +50,15 @@ it('exposes onboarding size activation to the application document', async () =>
   expect(electron.ipcRenderer.send.mock.calls).toEqual([[DESKTOP_IPC.onboardingActive, true], [DESKTOP_IPC.onboardingActive, false]])
 })
 
+it('only sends the requested permission through the desktop credential settings bridge', async () => {
+  vi.stubGlobal('location', new URL('dsh-app://app/'))
+  await import('../src/preload-app.ts')
+  const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktop')?.[1] as DshDesktopProductApi
+  await api.cliCredentials.get()
+  await api.cliCredentials.set(false)
+  expect(electron.ipcRenderer.invoke.mock.calls).toEqual([[DESKTOP_IPC.cliCredentialGet], [DESKTOP_IPC.cliCredentialSet, false]])
+})
+
 it('routes original-file requests through the trusted application bridge', async () => {
   vi.stubGlobal('location', new URL('dsh-app://app/'))
   await import('../src/preload-app.ts')

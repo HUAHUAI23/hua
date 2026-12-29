@@ -4,7 +4,7 @@ import type { FileSaveResult } from '@deepseek-ai/dsh-client-ui-file-actions/typ
 import type { DesktopChannelState, DesktopChannelChangeResult } from '@deepseek-ai/dsh-client-ui-settings-general/types'
 import type { DesktopShortcutInput, ShortcutConfigSnapshot, ShortcutSaveResult } from '@deepseek-ai/dsh-client-shortcuts/protocol'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import { DESKTOP_IPC, SCHEME, type DshDesktopProductApi, type DesktopUpdatePresentation } from './ipc.ts'
+import { DESKTOP_IPC, SCHEME, type CliCredentialState, type DshDesktopProductApi, type DesktopUpdatePresentation } from './ipc.ts'
 import { PLATFORM_IPC } from './platform-ipc.ts'
 import { markDocumentPlatform, syncWindowFullscreen } from './preload-platform.ts'
 import { syncNativeTheme } from './preload-theme.ts'
@@ -18,6 +18,10 @@ function createProductApi(): DshDesktopProductApi {
   return {
     protocolVersion: 1,
     productVersion: process.argv.findLast(arg => arg.startsWith('--hua-version='))?.slice('--hua-version='.length),
+    cliCredentials: {
+      get: () => ipcRenderer.invoke(DESKTOP_IPC.cliCredentialGet) as Promise<CliCredentialState>,
+      set: enabled => ipcRenderer.invoke(DESKTOP_IPC.cliCredentialSet, enabled) as Promise<CliCredentialState>,
+    },
     fileActions: {
       save: request => ipcRenderer.invoke(DESKTOP_IPC.fileSave, request) as Promise<FileSaveResult>,
       readClipboardImage: url => ipcRenderer.invoke(DESKTOP_IPC.clipboardImageRead, url) as

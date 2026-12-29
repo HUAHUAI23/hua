@@ -108,7 +108,8 @@ export async function prepareHuaRun(args: readonly string[], patches: readonly s
   const requested = parsed.options?.workspace ?? process.cwd()
   let workspace: string
   try {
-    workspace = realpathSync(resolve(requested))
+    // 与桌面 Host 的 fs.promises.realpath 一致，展开 Windows 的 8.3 短路径。
+    workspace = realpathSync.native(resolve(requested))
     if (!statSync(workspace).isDirectory()) return fail(`工作区不是目录：${requested}`)
   } catch (error) {
     return fail(`无法打开工作区 ${requested}（${error instanceof Error && 'code' in error ? String(error.code) : '未知原因'}）`)

@@ -202,7 +202,7 @@ const harness = await vi.hoisted(async () => {
     setAppLogsPath: vi.fn(),
     getPath: vi.fn<(name: string) => string>(),
     setAboutPanelOptions: vi.fn<(options: Electron.AboutPanelOptionsOptions) => void>(),
-    requestSingleInstanceLock: () => true,
+    requestSingleInstanceLock: (): boolean => true,
     setAsDefaultProtocolClient: vi.fn(),
     exit: vi.fn(),
     relaunch: vi.fn(),
@@ -526,6 +526,18 @@ afterEach(async () => {
 })
 
 describe('desktop main startup', () => {
+  it.each([true, false])('starts neither Host nor windows for credential requests without private IPC (available=%s)', async (available) => {
+    vi.stubGlobal('process', { ...process, argv: ['desktop', '--hua-cli-credentials'], connected: false })
+    const claim = vi.spyOn(harness.app, 'requestSingleInstanceLock').mockReturnValue(available)
+    harness.app.exit.mockClear()
+    await import('../src/main.ts')
+    expect(claim).toHaveBeenCalledOnce()
+    expect(harness.app.exit).toHaveBeenCalledExactlyOnceWith(available ? 1 : 3)
+    expect(writeCrashReport).not.toHaveBeenCalled()
+    expect(harness.windows).toHaveLength(0)
+    expect(harness.hosts).toHaveLength(0)
+  })
+
   it('routes safeStorage probes only through the private Host process channel', async () => {
     await readyForUpdate()
     const child = { connected: true, send: vi.fn(() => true), kill: vi.fn(() => true) }
@@ -1046,7 +1058,8 @@ describe('desktop main startup', () => {
   it('accepts product IPC only from the current application top frame in the owned main window', async () => {
     await readyForUpdate()
     const sender = harness.windows[0]!.webContents
-    for (const channel of [DESKTOP_IPC.updatesStatus, DESKTOP_IPC.updatesChannelGet, DESKTOP_IPC.deviceInfo]) {
+    for (const channel of [DESKTOP_IPC.updatesStatus, DESKTOP_IPC.updatesChannelGet, DESKTOP_IPC.deviceInfo,
+      DESKTOP_IPC.cliCredentialGet, DESKTOP_IPC.cliCredentialSet]) {
       const handler = harness.handlers.get(channel)!
       expect(() => handler({ sender, senderFrame: sender.mainFrame })).not.toThrow()
       for (const event of [
