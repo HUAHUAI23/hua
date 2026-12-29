@@ -195,6 +195,9 @@ test('全局资产上传大视频，首次预览可拖动并分段读取原件�
 test('个人浏览器版支持文字创作、原件下载、画布编辑、生成和成片', async ({ page }) => {
   await withWeb(page, async requests => {
     await useChinese(page)
+    // Linux 上的 Playwright WebKit 也以 Mac 浏览器身份访问。
+    const mac = await page.evaluate(() => navigator.userAgent.includes('Macintosh'))
+    const modifier = mac ? 'Meta' : 'Control'
     const nav = page.getByRole('navigation', { name: '全局面板' })
     const panel = (name: string) => nav.getByRole('button', { name, exact: true })
     await expect(panel('画布')).toBeVisible()
@@ -209,7 +212,7 @@ test('个人浏览器版支持文字创作、原件下载、画布编辑、生�
     await form.getByRole('button', { name: '创建', exact: true }).click()
     await editDocument(page, { text: '远处的灯塔又闪了一下。', save: false })
     await expect(page.getByRole('button', { name: '保存', exact: true })).toBeEnabled()
-    await page.keyboard.press('ControlOrMeta+s')
+    await page.keyboard.press(modifier + '+s')
     await expect(page.getByTestId('document-save-status')).toHaveText('已保存')
     await captureThemes(page, 'writing')
     await panel('资产').click()
@@ -238,34 +241,37 @@ test('个人浏览器版支持文字创作、原件下载、画布编辑、生�
     const pane = page.locator('.react-flow__pane')
     await page.getByRole('button', { name: '快捷键说明' }).click()
     const guide = page.getByRole('dialog', { name: '快捷键与画布操作' })
-    const modifier = process.platform === 'darwin' ? '⌘' : 'Ctrl'
-    await expect(guide.getByText('创建副本').locator('..').locator('kbd')).toHaveText([modifier, 'D'])
-    await expect(guide.getByText('放大', { exact: true }).locator('..').locator('kbd')).toHaveText([modifier, '+'])
-    await expect(guide.getByText('缩小', { exact: true }).locator('..').locator('kbd')).toHaveText([modifier, '−'])
+    const label = mac ? '⌘' : 'Ctrl'
+    await expect(guide.getByText('创建副本').locator('..').locator('kbd')).toHaveText([label, 'D'])
+    await expect(guide.getByText('放大', { exact: true }).locator('..').locator('kbd')).toHaveText([label, '+'])
+    await expect(guide.getByText('缩小', { exact: true }).locator('..').locator('kbd')).toHaveText([label, '−'])
     await captureThemes(page, 'shortcuts')
     await page.keyboard.press('Escape')
     await pane.click()
     const percent = page.getByRole('button', { name: '缩放百分比' })
-    for (const prefix of ['ControlOrMeta+', '']) {
+    for (const prefix of [modifier + '+', '']) {
       await page.keyboard.press(prefix + '=')
       await expect(percent).toHaveText('120%')
       await page.keyboard.press(prefix + '-')
       await expect(percent).toHaveText('100%')
     }
     await pane.evaluate((element, bytes) => {
-      const clipboardData = new DataTransfer()
-      clipboardData.items.add(new File([Uint8Array.from(atob(bytes), c => c.charCodeAt(0))], '灯塔.png', { type: 'image/png' }))
-      element.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }))
+      // Firefox 为合成事件创建独立的剪贴板，构造后再填入文件。
+      const paste = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: new DataTransfer() })
+      if (!paste.clipboardData) throw new Error('无法创建粘贴事件')
+      paste.clipboardData.items.add(new File([Uint8Array.from(atob(bytes), c => c.charCodeAt(0))], '灯塔.png', { type: 'image/png' }))
+      element.dispatchEvent(paste)
     }, MOCK_PNG_BASE64.character)
     const images = page.locator('.react-flow__node-local_upload')
-    for (const shortcut of ['ControlOrMeta+d', 'Shift+d']) {
+    await expect(images).toHaveCount(1)
+    for (const shortcut of [modifier + '+d', 'Shift+d']) {
       await images.locator('footer').click()
       await page.keyboard.press(shortcut)
       await expect(images).toHaveCount(2)
-      await page.keyboard.press('ControlOrMeta+z')
+      await page.keyboard.press(modifier + '+z')
       await expect(images).toHaveCount(1)
     }
-    await page.keyboard.press('ControlOrMeta+z')
+    await page.keyboard.press(modifier + '+z')
     await expect(images).toHaveCount(0)
     const node = await generateImage(page, '画一只猫')
     await expect(page.locator('[data-node-toolbar] a[download]')).toBeVisible()

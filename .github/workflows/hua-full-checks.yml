@@ -74,7 +74,9 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           HUA_FFMPEG_ROOT: ${{ runner.temp }}/hua-ffmpeg
-        run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm --filter @hua/e2e test --config playwright.web.config.ts
+        run: |
+          source hua/scripts/engineer-env.sh CI >/dev/null && pnpm --filter @hua/e2e exec playwright install --with-deps firefox webkit
+          source hua/scripts/engineer-env.sh CI >/dev/null && pnpm --filter @hua/e2e test --config playwright.web.config.ts --browser all
       - name: Run M2 three-shot restart and version switch
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:

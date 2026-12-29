@@ -11,12 +11,14 @@ bash hua/scripts/prepare-e2e-ffmpeg.sh "$HUA_FFMPEG_ROOT"
 source hua/scripts/engineer-env.sh E2 >/dev/null && xvfb-run -a pnpm --filter @hua/e2e test
 ```
 
-浏览器用例使用正式 `hua-web` 配置、临时用户目录和密码页，复用上述 FFmpeg 目录及桌面模型回放。PR 在第一个桌面分片单独运行，全量检查也运行一次。完整窗口的亮暗截图位于 `.results/web/`。
+浏览器用例使用正式 `hua-web` 配置、临时用户目录和密码页，复用上述 FFmpeg 目录及桌面模型回放。PR 在第一个桌面分片运行 Chromium。全量检查另装 Firefox 和 WebKit，用 `--browser all` 逐个运行三个浏览器。完整窗口的亮暗截图位于 `.results/web/`。
 
 ```sh
-source hua/scripts/engineer-env.sh E3 >/dev/null && pnpm --filter @hua/e2e exec playwright install chromium
-source hua/scripts/engineer-env.sh E3 >/dev/null && pnpm --filter @hua/e2e test --config playwright.web.config.ts
+source hua/scripts/engineer-env.sh E2 >/dev/null && pnpm --filter @hua/e2e exec playwright install chromium firefox webkit
+source hua/scripts/engineer-env.sh E2 >/dev/null && pnpm --filter @hua/e2e test --config playwright.web.config.ts --browser all
 ```
+
+单跑浏览器时把 `all` 换成 `chromium`、`firefox` 或 `webkit`。Safari 需另用 Mac 走查，记录 macOS 和 Safari 版本。对照[双端功能表](web-2/README.md)，从密码页进入，保存文档，上传并拖动视频，粘贴图片后用 ⌘D 复制、⌘Z 撤销，生成图片，合成两段视频并下载。远程连接时可在等待助手回复或生图期间断开并恢复网络，检查原会话、任务数和结果。
 
 在桌面或浏览器测试命令末尾加 `-g '大视频'` 可单跑共用的资产用例。它从文件选择器上传末尾有 64 MiB 填充盒的 MP4，首次打开详情就拖到中点并继续播放。浏览器还用登录凭据请求原件末尾，核对 HTTP 206、Content-Range 和文件尾部标记。
 
