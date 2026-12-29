@@ -17,6 +17,7 @@ it('isolates image decoding and accepts new jobs after a failed child', { timeou
       return ctx.subprocess.spawn(spec)
     },
   })
+  onTestFinished(() => runtime.dispose())
   await expect(processImage(runtime, Buffer.from('invalid'), 'metadata', signal)).rejects.toThrow()
   const thumb = await processImage(runtime, png, { edge: 32, quality: 80, seconds: 5 }, signal)
   await expect(processImage(runtime, thumb, 'metadata', signal)).resolves.toMatchObject({
@@ -44,6 +45,7 @@ it('serializes decoders, drops cancelled waiters and releases the next job after
       return child
     },
   })
+  onTestFinished(() => runtime.dispose())
   const controller = new AbortController()
   const failed = expect(processImage(runtime, Buffer.from('invalid'), 'metadata', signal)).rejects.toThrow('Image subprocess failed')
   const cancelled = processImage(runtime, png, 'frame', controller.signal)
@@ -54,4 +56,42 @@ it('serializes decoders, drops cancelled waiters and releases the next job after
   await failed
   await expect(valid).resolves.toMatchObject({ format: 'png' })
   expect(starts).toBe(2)
+})
+
+it('reuses the isolated decoder across thumbnail and validation jobs, then releases it on disposal', { timeout: 20_000 }, async () => {
+  const ctx = new Context()
+  onTestFinished(() => ctx.fiber.dispose())
+  await ctx.plugin(LocalSubprocessRuntime).await()
+  const png = await sharp({ create: { width: 32, height: 16, channels: 3, background: 'blue' } }).png().toBuffer()
+  let started = 0
+  let stopped = 0
+  const runtime = new ImageRuntime({
+    spawn(spec) {
+      started++
+      const child = ctx.subprocess.spawn(spec)
+      void child.done.then(() => { stopped++ })
+      return child
+    },
+  })
+  const signal = AbortSignal.timeout(15_000)
+  try {
+    const images = await Promise.all([8, 16, 32].map(edge =>
+      processImage(runtime, png, { edge, quality: 80, seconds: 5 }, signal)))
+    const info = await Promise.all(images.map(bytes => processImage(runtime, bytes, 'metadata', signal)))
+    expect(info.map(image => image.width)).toEqual([8, 16, 32])
+    expect(started).toBe(1)
+    expect(stopped).toBe(0)
+    const controller = new AbortController()
+    const cancelled = processImage(runtime, png, 'metadata', controller.signal)
+    const next = processImage(runtime, images[0]!, 'metadata', signal)
+    controller.abort()
+    await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(next).resolves.toMatchObject({ format: 'webp', width: 8 })
+    expect(started).toBe(2)
+    expect(stopped).toBe(1)
+  } finally {
+    await runtime.dispose()
+  }
+  expect(stopped).toBe(2)
+  await expect(processImage(runtime, png, 'metadata', signal)).rejects.toMatchObject({ name: 'AbortError' })
 })
