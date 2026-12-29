@@ -7,11 +7,14 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
-import { expect, test, type Page } from 'playwright/test'
-import { configureByok, mediaImportEnv } from '../fixtures.ts'
+import { expect, test, type Page, type WebSocketRoute } from 'playwright/test'
+import { catServer, draw, orange } from '../cat-script.ts'
+import { configureByok, mediaImportEnv, waitForEditorLayout } from '../fixtures.ts'
+import { createScriptedLlmServer } from '../fixtures/three-shot-llm.ts'
 import { MOCK_PNG_BASE64 } from '../fixtures/three-shot-media.ts'
 import { startAccountCloud } from '../fixtures/account-cloud.ts'
-import { captureThemes, dropVideo, useChinese } from '../helpers/creation.ts'
+import { approveSpend } from '../helpers/approval.ts'
+import { captureThemes, dropVideo, openFirstSession, sendMessage, sendOrdinaryMessage, useChinese } from '../helpers/creation.ts'
 import { editDocument } from '../helpers/documents.ts'
 import { uploadAndSeekVideo } from '../helpers/media.ts'
 import { generateImage } from '../helpers/product-ui.ts'
@@ -24,11 +27,16 @@ interface WebCloud {
   publicKey: { kid: string; x: string }
 }
 
-async function withWeb(page: Page, run: (requests: unknown[], restarted: boolean, home: string) => Promise<void>, releaseUrl = '', cloud?: WebCloud) {
+interface WebOptions {
+  releaseUrl?: string
+  replay?: Parameters<typeof configureByok>[1]
+}
+
+async function withWeb(page: Page, run: (requests: unknown[], restarted: boolean, home: string) => Promise<void>, options: WebOptions = {}, cloud?: WebCloud) {
   const home = await mkdtemp(join(tmpdir(), 'hua-e2e-web-'))
   const password = randomBytes(18).toString('hex')
   try {
-    const providers = cloud ? undefined : await configureByok(home)
+    const providers = cloud ? undefined : await configureByok(home, options.replay)
     try {
       await launch(false)
       if (cloud) await launch(true)
@@ -41,7 +49,7 @@ async function withWeb(page: Page, run: (requests: unknown[], restarted: boolean
       ], {
         cwd: resolve(import.meta.dirname, '../../..'),
         env: { ...process.env, ...providers?.env, ...mediaImportEnv(), HOME: home,
-          HUA_WEB_VERSION: '1.2.3', HUA_WEB_RELEASE_URL: releaseUrl,
+          HUA_WEB_VERSION: '1.2.3', HUA_WEB_RELEASE_URL: options.releaseUrl ?? '',
           HUA_HOME: home, DSH_HOME: join(home, 'dsh'), HUA_CLOUD_ENVIRONMENT: 'development',
           HUA_ACCOUNT_API_BASE_URL: cloud?.origin ?? '', HUA_AI_GATEWAY_BASE_URL: cloud?.origin ?? '',
           HUA_MODEL_MODE: cloud ? 'real' : 'mock',
@@ -84,6 +92,94 @@ async function withWeb(page: Page, run: (requests: unknown[], restarted: boolean
     }
   } finally { await rm(home, { recursive: true, force: true, maxRetries: 5 }) }
 }
+
+// 只切断浏览器与 Host 的连接。厂商仍可处理请求，等新连接收到数据后才回复。
+async function interceptConnection(page: Page) {
+  let connected: { client: WebSocketRoute; server: WebSocketRoute } | undefined
+  await page.routeWebSocket('**/api/remote.mux', client => {
+    const server = client.connectToServer()
+    const connection = { client, server }
+    server.onMessage(message => {
+      connected = connection
+      client.send(message)
+    })
+  })
+  return async () => {
+    const previous = connected
+    if (!previous) throw new Error('未收到 Host 消息')
+    const original = await page.evaluateHandle(() => document)
+    await Promise.all([previous.client.close({ code: 1012 }), previous.server.close({ code: 1012 })])
+    await expect.poll(() => connected !== previous).toBe(true)
+    expect(await original.evaluate(before => before === document)).toBe(true)
+  }
+}
+
+test('对话等待模型时断线，重连后只收到一次回复且能继续追问', async ({ page }) => {
+  const reconnect = await interceptConnection(page)
+  const prompt = '给港口的灯塔取个名字'
+  const answer = '叫它望潮灯塔。'
+  const followUp = '刚才取了什么名字？'
+  const release = Promise.withResolvers<void>()
+  const submissions: string[] = []
+  await withWeb(page, async () => {
+    try {
+      await openFirstSession(page)
+      await sendOrdinaryMessage(page, prompt)
+      await expect.poll(() => submissions).toEqual([prompt])
+      await reconnect()
+      release.resolve()
+      const turns = page.locator('[data-chat-turn]')
+      await expect(turns.getByText(answer, { exact: true })).toBeVisible()
+      await sendOrdinaryMessage(page, followUp)
+      await expect(turns.getByText('望潮灯塔。', { exact: true })).toBeVisible()
+      await expect(turns.locator('[data-message-bubble]')).toHaveText([prompt, followUp])
+      expect(submissions).toEqual([prompt, followUp])
+    } finally { release.resolve() }
+  }, { replay: {
+    llm: ({ apiKey }) => createScriptedLlmServer({ apiKey }, async blocks => {
+      if (blocks.some(block => block.text === followUp)) {
+        submissions.push(followUp)
+        return blocks.some(block => block.text === answer) ? '望潮灯塔。' : '缺少上一轮回复'
+      }
+      if (!blocks.some(block => block.text === prompt)) return '灯塔命名'
+      submissions.push(prompt)
+      await release.promise
+      return answer
+    }),
+  } })
+})
+
+test('异步生图轮询时断线，重连后任务和画布对话继续且只提交一次', async ({ page }) => {
+  const reconnect = await interceptConnection(page)
+  const release = Promise.withResolvers<void>()
+  let polling = false
+  await withWeb(page, async requests => {
+    try {
+      await page.getByRole('navigation', { name: 'Global panels' }).getByRole('button', { name: 'Canvas', exact: true }).click()
+      await page.getByRole('list').getByRole('button', { name: 'New canvas' }).click()
+      await waitForEditorLayout(page, /Untitled canvas/)
+      await sendMessage(page.locator('main[data-mode] aside [data-composer-input][contenteditable=true]'), draw)
+      await approveSpend(page)
+      await expect.poll(() => polling).toBe(true)
+      const node = page.locator('.react-flow__node-image_generation')
+      await expect(node.locator('[data-run-status="running"]').first()).toBeVisible()
+      await reconnect()
+      release.resolve()
+      await expect(page.getByText('橘猫已生成', { exact: true })).toBeVisible()
+      await expect(page.locator('[data-message-bubble]').filter({ hasText: draw })).toHaveCount(1)
+      await expect(page.locator('[data-card-kind="image"][data-task-status="succeeded"]')).toHaveCount(1)
+      await expect(node.getByRole('img')).toBeVisible()
+      expect(requests).toMatchObject([{ prompt: orange }])
+    } finally { release.resolve() }
+  }, { replay: {
+    llm: catServer,
+    asyncImage: true,
+    beforePoll: () => {
+      polling = true
+      return release.promise
+    },
+  } })
+})
 
 test('全局资产上传大视频，首次预览可拖动并分段读取原件末尾', async ({ page }) => {
   await withWeb(page, async (_, _restarted, home) => {
@@ -245,7 +341,7 @@ test('部署机说明、密码管理和升级提示只在浏览器版出现', as
       await expect(settings.getByRole('alert')).toContainText('暂时无法检查更新')
       await expect(settings.getByText('sh install-hua-web.sh')).toHaveCount(0)
       await expect(settings.getByRole('link', { name: '管理密码与设备' })).toBeVisible()
-    }, 'http://127.0.0.1:' + String(address.port))
+    }, { releaseUrl: 'http://127.0.0.1:' + String(address.port) })
   } finally { releases.close() }
 })
 
@@ -374,7 +470,7 @@ async function verifyWebSignIn(page: Page) {
         await expect(account.getByText('登录后查看会员与额度')).toBeVisible()
         await expect(account.getByText('78,800')).toHaveCount(0)
       }
-    }, '', cloud)
+    }, {}, cloud)
     expect(leaked).toBe(false)
   } finally {
     clearTimeout(startup)
