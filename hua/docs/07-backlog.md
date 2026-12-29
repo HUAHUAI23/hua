@@ -297,4 +297,9 @@
 | REL-7 | 审批卡与进度行显示可读名称 [#1166](https://github.com/HUAHUAI23/hua/issues/1166) | 3 | REL-1 |
 | REL-8 | 界面发起的写作完成后不再唤醒助手 [#1169](https://github.com/HUAHUAI23/hua/issues/1169) | 2 | REL-1 |
 | REL-9 | 成片默认顺序稳定，手动导出剪辑素材 [#1173](https://github.com/HUAHUAI23/hua/issues/1173) | 2.5 | REL-1、REL-2 |
+| UF-1 | 自有页面可拖动窗口，侧栏完全收起 [#1175](https://github.com/HUAHUAI23/hua/issues/1175) | 3 | 无 |
+| UF-2 | 关闭画布后的残留，文本与提示词展开编辑 [#1176](https://github.com/HUAHUAI23/hua/issues/1176) | 2.5 | REL-2 |
+| UF-3 | 弹窗尺寸与画布卡片 [#1177](https://github.com/HUAHUAI23/hua/issues/1177) | 3 | 无 |
+| UF-4 | 重做画布内的角色与场景面板 [#1178](https://github.com/HUAHUAI23/hua/issues/1178) | 3 | REL-2 |
+| UF-5 | 到分集阶段才确定集数，写作流程对齐 mina [#1179](https://github.com/HUAHUAI23/hua/issues/1179) | 4 | 无 |
 | UX-GRP | 空分组、拖入分组与加入分组 [#1163](https://github.com/HUAHUAI23/hua/issues/1163) | 2.5 | REL-2 |
