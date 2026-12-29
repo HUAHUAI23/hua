@@ -134,6 +134,22 @@ describe.each([['en', en], ['zh', zh]] as const)('account page snapshots in %s',
     expect(test.actions.offers).not.toHaveBeenCalled()
   })
 
+  it('hides sign-in on an unconfigured server and explains device authorization and storage recovery', async () => {
+    const test = setup({ account: { ...signedOut, phase: 'not-connected', web: true }, locale })
+    expect(screen.getByText(copy.webUnavailable)).toBeTruthy()
+    expect(screen.queryByRole('button')).toBeNull()
+    test.updateAccount({ ...signedOut, web: true, phase: 'authorizing',
+      login: { id: 'web', userCode: 'ABCD-EFGH', verifyUrl: 'https://cloud.example/auth/device', expiresAt: Date.now() + 60_000 } })
+    expect(screen.getByText(copy.webCode)).toBeTruthy()
+    test.updateAccount({ ...signedOut, web: true, phase: 'error', error: 'keychain' })
+    await settled(test.actions.offers)
+    expect(screen.getByText(copy.webStorage)).toBeTruthy()
+    for (const error of ['denied', 'revoke'] as const) {
+      test.updateAccount({ ...signedOut, web: true, error })
+      expect(screen.getByText(copy[error])).toBeTruthy()
+    }
+  })
+
   it('signed out with public prices', async () => {
     const test = setup({ locale })
     await settled(test.actions.offers)

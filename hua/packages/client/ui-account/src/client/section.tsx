@@ -101,8 +101,9 @@ export function AccountSection({ actions, t, locale }: AccountSectionInjected) {
   const catalogMessage = view.catalogStatus === undefined || phase === 'not-connected' || phase === 'loading'
     ? null
     : t(catalogMessageKey(view.catalogStatus))
-  const message = offline ? t('offline')
-    : state.error === 'keychain' ? t('keychainError')
+  const message = state.error === 'denied' || state.error === 'revoke' ? t(state.error)
+    : offline ? t('offline')
+    : state.error === 'keychain' ? t(state.web ? 'webStorage' : 'keychainError')
       : state.error === 'protocol' ? t('protocolError')
         : state.error === 'expired' ? t('expired')
           : state.error === 'network' ? t('networkError') : null
@@ -115,8 +116,8 @@ export function AccountSection({ actions, t, locale }: AccountSectionInjected) {
     {phase === 'loading' ? <p role="status">{t('loading')}</p> : null}
 
     {phase === 'not-connected' ? <div>
-      <p><strong>{t('notConnected')}</strong></p>
-      <p className={styles.muted}>{t('notConnectedDetail')}</p>
+      <p><strong>{t(state.web ? 'webUnavailable' : 'notConnected')}</strong></p>
+      {state.web ? null : <p className={styles.muted}>{t('notConnectedDetail')}</p>}
     </div> : null}
 
     {phase === 'signed-in' ? <div className={styles.identity}>
@@ -144,7 +145,7 @@ export function AccountSection({ actions, t, locale }: AccountSectionInjected) {
     </div> : null}
 
     {phase === 'authorizing' && login ? <div className={styles.card}>
-      <p>{t('code')}</p>
+      <p>{t(state.web ? 'webCode' : 'code')}</p>
       <p className={styles.code}><strong>{login.userCode}</strong></p>
       <p><a href={login.verifyUrl} target="_blank" rel="noreferrer">{t('verify')}</a></p>
       <div className={styles.actions}>
