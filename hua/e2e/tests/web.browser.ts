@@ -10,7 +10,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { createInterface } from 'node:readline'
 import { expect, test, type Page, type WebSocketRoute } from 'playwright/test'
 import { catServer, draw, orange } from '../cat-script.ts'
-import { configureByok, mediaImportEnv, waitForEditorLayout } from '../fixtures.ts'
+import { configureByok, mediaImportEnv, waitForEditorLayout, waitForInitialSession } from '../fixtures.ts'
 import { startRiverVendor } from '../fixtures/river-vendor.ts'
 import { createScriptedLlmServer } from '../fixtures/three-shot-llm.ts'
 import { MOCK_PNG_BASE64 } from '../fixtures/three-shot-media.ts'
@@ -163,6 +163,20 @@ test('对话等待模型时断线，重连后只收到一次回复且能继续�
   } })
 })
 
+async function startWriting(page: Page, story: string) {
+  await waitForInitialSession(page)
+  await useChinese(page)
+  await page.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '文字创作', exact: true }).click()
+  await page.getByTestId('playbooks-new-script-card').click()
+  const form = page.getByTestId('create-script-modal')
+  await form.getByTestId('create-script-title').fill('雾港密信')
+  await form.getByTestId('create-script-story').fill(story)
+  await form.getByRole('button', { name: '新建作品', exact: true }).click()
+  const detail = page.getByTestId('playbook-script-detail')
+  await detail.getByRole('button', { name: /^开始写作：/ }).click()
+  return detail
+}
+
 test('候选稿选段建议断线后恢复，接受时不重复请求', async ({ page }) => {
   const reconnect = await interceptConnection(page)
   const story = '第一集林岚抵达雾港接下密信。第二集渡船失联。'
@@ -170,15 +184,7 @@ test('候选稿选段建议断线后恢复，接受时不重复请求', async ({
   let count = 0
   await withWeb(page, async () => {
     try {
-      await useChinese(page)
-      await page.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '文字创作', exact: true }).click()
-      await page.getByTestId('playbooks-new-script-card').click()
-      const form = page.getByTestId('create-script-modal')
-      await form.getByTestId('create-script-title').fill('雾港密信')
-      await form.getByTestId('create-script-story').fill(story)
-      await form.getByRole('button', { name: '新建作品', exact: true }).click()
-      const detail = page.getByTestId('playbook-script-detail')
-      await detail.getByRole('button', { name: /^开始写作：/ }).click()
+      const detail = await startWriting(page, story)
       const editor = detail.locator('[data-slate-editor]')
       await expect(editor).toContainText('雾港码头')
       await editor.focus()
@@ -231,15 +237,7 @@ for (const doneOffline of [false, true]) {
     }
     await withWeb(page, async (_requests, _restarted, home) => {
       try {
-        await useChinese(page)
-        await page.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '文字创作', exact: true }).click()
-        await page.getByTestId('playbooks-new-script-card').click()
-        const form = page.getByTestId('create-script-modal')
-        await form.getByTestId('create-script-title').fill('雾港密信')
-        await form.getByTestId('create-script-story').fill(story)
-        await form.getByRole('button', { name: '新建作品', exact: true }).click()
-        const detail = page.getByTestId('playbook-script-detail')
-        await detail.getByRole('button', { name: /^开始写作：/ }).click()
+        const detail = await startWriting(page, story)
         const live = detail.getByTestId('live-manuscript')
         await expect(live).toContainText('断线前写出的开头')
         await reconnect(async () => {
