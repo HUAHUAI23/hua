@@ -525,7 +525,7 @@ it('claims browser shortcuts only for focused canvas actions and duplicates once
   expect(edit).not.toHaveBeenCalled()
   await act(async () => { expect(fireEvent.keyDown(surface, duplicate)).toBe(false) })
   expect(edit).toHaveBeenCalledOnce()
-  expect(edit).toHaveBeenCalledWith(canvasId, { op: 'duplicate_nodes', nodeIds: [id] })
+  expect(edit).toHaveBeenCalledWith(canvasId, { op: 'duplicate_nodes', nodeIds: [id], groupBounds: [] })
 })
 
 it('keeps undo and redo in order while earlier edits await acknowledgement', async () => {

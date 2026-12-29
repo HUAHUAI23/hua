@@ -101,6 +101,7 @@ test('模型设置显式切换来源，对话和画布显示云端额度与报�
       const original = page.locator('.react-flow__node-image_generation:not(.selected)')
       // The mirror can expose both nodes before the duplicate becomes selected.
       await expect(original).toHaveAttribute('data-id', originalId)
+      await page.getByRole('button', { name: '适应视图' }).click()
       await original.click({ position: { x: 18, y: 18 }, modifiers: ['Shift'] })
       const runSelected = page.getByRole('button', { name: '运行选中节点' })
       await expect(page.getByText('预计 48 额度')).toBeInViewport()

@@ -413,7 +413,8 @@ test('手动运行生图节点后显示已入库的图片', async () => {
 })
 
 test('右键、双击空白处与「新建节点」按钮打开同一新建菜单，并在点击处新建各类节点', async () => {
-  await withApp(async ({ openCanvas, page }) => {
+  await withApp(async ({ openCanvas, page, resizeWindow }) => {
+    await resizeWindow(1440, 900)
     await openCanvas()
     const pane = page.locator('.react-flow__pane')
     const menu = page.getByRole('menu', { name: /New node|新建节点/ })
@@ -447,7 +448,7 @@ test('右键、双击空白处与「新建节点」按钮打开同一新建菜�
 
     await page.mouse.click(box.x + box.width * 0.04, box.y + box.height * 0.6)
     await expect(page.locator('.react-flow__node.selected')).toHaveCount(0)
-    const text = point(0.7, 0.35)
+    const text = point(0.82, 0.35)
     const textCenter = await canvasPoint(viewport, text)
     await page.mouse.click(text.x, text.y, { button: 'right' })
     await expect(items).toHaveCount(kinds.length)
@@ -780,6 +781,13 @@ function canvasPoint(target: Locator, pointer?: { x: number; y: number }) {
 test('从生图输出拖到空白处新建生视频，首帧连线与节点一起撤销', async () => {
   await withApp(async ({ openCanvas, page }) => {
     await openCanvas()
+    // Leave room for a second card on the same row, including both ports.
+    const percent = page.getByRole('button', { name: /Zoom percentage|缩放百分比/ })
+    await percent.click()
+    const inputZoom = page.getByRole('spinbutton', { name: /Zoom percentage|缩放百分比/ })
+    await inputZoom.fill('65')
+    await inputZoom.press('Enter')
+    await expect(percent).toHaveText('65%')
     const pane = await page.locator('.react-flow__pane').boundingBox()
     if (!pane) throw new Error('Canvas pane is not visible')
     const y = pane.y + pane.height * 0.4
@@ -789,7 +797,9 @@ test('从生图输出拖到空白处新建生视频，首帧连线与节点一�
     await expect(source).toBeVisible()
     await page.mouse.click(pane.x + 24, pane.y + pane.height * 0.7)
     await expect(page.locator('.react-flow__node.selected')).toHaveCount(0)
-    const dropX = pane.x + pane.width * 0.68
+    const sourceBox = await page.locator('.react-flow__node-image_generation').boundingBox()
+    if (!sourceBox) throw new Error('Image node is not visible')
+    const dropX = sourceBox.x + sourceBox.width * 1.5
     const drag = async () => {
       expect(await page.evaluate(({ x, y }) =>
         document.elementFromPoint(x, y)?.classList.contains('react-flow__pane'), { x: dropX, y })).toBe(true)
@@ -1532,6 +1542,9 @@ test('从画布存为角色声音，在对话中引用并在素材库试听', as
     await page.locator('[data-node-kind="audio"]').click()
     await (await second).setFiles({ name: 'second.wav', mimeType: 'audio/wav', buffer: recordingFile(660) })
     const another = node.filter({ hasText: 'second.wav' })
+    await expect(another.locator('audio')).toBeVisible()
+    await page.getByRole('button', { name: /^(Fit view|适应视图)$/ }).click()
+    await expectInsideCanvas(page, another)
     await another.click({ button: 'right', position: { x: 12, y: 12 } })
     await page.locator('[data-action="save-asset"]').click()
     await dialog.getByRole('button', { name: /New character|新建角色/ }).click()
