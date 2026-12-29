@@ -347,6 +347,48 @@ describe('UiWorkspaceService', () => {
     expect(b.notify).not.toHaveBeenCalled()
   })
 
+  it.each(['ready', 'failed', 'manual', 'sent'] as const)(
+    'keeps New Session pending until default directory preparation settles (%s)', async (outcome) => {
+      const pending = Promise.withResolvers<WorkspaceView>()
+      const b = bench({ workspaces: workspaceState(), sessions: sessionState(), configureWorkspaces: (workspaces) => {
+        workspaces.initializeDefault.mockReturnValueOnce(pending.promise)
+      } })
+      b.uiWorkspace.startSession()
+      b.uiWorkspace.startSession()
+      expect(b.workspaces.initializeDefault.mock.calls[0]![0]?.aborted).toBe(false)
+      expect(b.sessions.create).not.toHaveBeenCalled()
+
+      if (outcome === 'manual') {
+        b.workspaces.list.set(workspaceState([workspace('chosen')]))
+        b.uiWorkspace.startSession(wid('chosen'))
+      } else if (outcome === 'sent') {
+        b.sessions.list.set(sessionState([summary('conversation', { blank: false })]))
+        b.uiWorkspace.openSession(sid('conversation'))
+      }
+      if (outcome === 'failed') {
+        pending.reject(new Error('denied'))
+      } else {
+        const item = workspace('default')
+        b.workspaces.list.set(workspaceState([...b.workspaces.list.getSnapshot().items, item]))
+        pending.resolve(item)
+      }
+      await setImmediate()
+      expect(b.workspaces.initializeDefault).toHaveBeenCalledOnce()
+      expect(b.selectPanel).toHaveBeenCalledExactlyOnceWith(null)
+      if (outcome === 'failed') {
+        expect(b.notify).toHaveBeenCalledExactlyOnceWith({ kind: 'defaultWorkspaceFailed' })
+        expect(b.sessions.create).not.toHaveBeenCalled()
+        return
+      }
+      const target = outcome === 'manual' ? 'chosen' : 'default'
+      if (outcome === 'sent') expect(b.sessions.create).not.toHaveBeenCalled()
+      else expect(b.sessions.create).toHaveBeenCalledExactlyOnceWith({ workspaceId: wid(target) })
+      expect(b.sessions.retain.mock.calls.map(args => args[0])).toEqual([
+        sid(outcome === 'sent' ? 'conversation' : 'created-' + target),
+      ])
+    },
+  )
+
   it('leaves an ineligible empty installation without a Session or failure notice', async () => {
     const b = bench({ workspaces: workspaceState(), sessions: sessionState() })
     await setImmediate()
@@ -364,6 +406,46 @@ describe('UiWorkspaceService', () => {
     expect(b.workspaces.initializeDefault).not.toHaveBeenCalled()
     expect(b.sessions.create).not.toHaveBeenCalled()
   })
+
+  it.each(['panel', 'new then panel', 'already cancelled', 'failure', 'leave again'] as const)(
+    'restarts default workspace preparation on New Session after a panel switch (%s)', async (order) => {
+      const first = Promise.withResolvers<WorkspaceView>()
+      const retry = Promise.withResolvers<WorkspaceView>()
+      const b = bench({ workspaces: workspaceState(), sessions: sessionState(), configureWorkspaces: (workspaces) => {
+        workspaces.initializeDefault.mockReturnValueOnce(first.promise).mockReturnValueOnce(retry.promise)
+      } })
+      if (order === 'new then panel') b.uiWorkspace.startSession()
+      b.layout.selectPanel('other-panel' as MainPanelId)
+      if (order === 'already cancelled') {
+        first.reject(new Error('cancelled'))
+        await setImmediate()
+      }
+      b.uiWorkspace.startSession()
+      expect(b.workspaces.initializeDefault).toHaveBeenCalledTimes(2)
+      first.resolve(workspace('stale'))
+      await setImmediate()
+      expect(b.sessions.create).not.toHaveBeenCalled()
+      b.uiWorkspace.startSession()
+      expect(b.workspaces.initializeDefault).toHaveBeenCalledTimes(2)
+      if (order === 'leave again') b.layout.selectPanel('other-panel' as MainPanelId)
+      if (order === 'failure') retry.reject(new Error('denied'))
+      else {
+        const item = workspace('default')
+        b.workspaces.list.set(workspaceState([item]))
+        retry.resolve(item)
+      }
+      await setImmediate()
+      if (order === 'failure') expect(b.notify).toHaveBeenCalledExactlyOnceWith({ kind: 'defaultWorkspaceFailed' })
+      else expect(b.notify).not.toHaveBeenCalled()
+      if (order === 'failure' || order === 'leave again') {
+        expect(b.sessions.create).not.toHaveBeenCalled()
+        return
+      }
+      expect(b.sessions.create).toHaveBeenCalledExactlyOnceWith({ workspaceId: wid('default') })
+      expect(b.sessions.retain.mock.calls.map(args => args[0])).toEqual([sid('created-default')])
+      expect(b.selectPanel).toHaveBeenLastCalledWith(null)
+    },
+  )
 
   it('publishes a startup directory failure once without creating a Session', async () => {
     const b = bench({ workspaces: workspaceState(), sessions: sessionState(), configureWorkspaces: (workspaces) => {

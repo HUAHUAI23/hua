@@ -6,7 +6,7 @@
 
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
-  'defaultWorkspace.failed': '无法创建默认工作区',
+  'defaultWorkspace.failed': '无法创建默认工作区，请检查默认目录是否可写',
   'defaultWorkspace.choose': '选择文件夹',
   'defaultWorkspace.dismiss': '关闭',
   'draft.workspaceRequired': '请先选择工作区',
@@ -163,7 +163,7 @@ export type WorkspaceKey = keyof typeof zh
 
 /** English dictionary, checked complete against the zh key set. */
 export const en = {
-  'defaultWorkspace.failed': 'Unable to create default workspace',
+  'defaultWorkspace.failed': 'Unable to create default workspace. Check that the default folder is writable.',
   'defaultWorkspace.choose': 'Choose folder',
   'defaultWorkspace.dismiss': 'Dismiss',
   'draft.workspaceRequired': 'Choose a workspace first.',
@@ -317,7 +317,7 @@ export const en = {
 
 /** Japanese copy, checked against the English keys. */
 export const ja = {
-  'defaultWorkspace.failed': 'デフォルトのワークスペースを作成できません',
+  'defaultWorkspace.failed': 'デフォルトのワークスペースを作成できません。既定のフォルダーに書き込めるか確認してください。',
   'defaultWorkspace.choose': 'フォルダーを選択',
   'defaultWorkspace.dismiss': '閉じる',
   'draft.workspaceRequired': '先にワークスペースを選択してください。',
@@ -471,7 +471,7 @@ export const ja = {
 
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
-  'defaultWorkspace.failed': 'No se puede crear el espacio de trabajo predeterminado',
+  'defaultWorkspace.failed': 'No se puede crear el espacio de trabajo predeterminado. Comprueba que puedas escribir en la carpeta predeterminada.',
   'defaultWorkspace.choose': 'Elegir carpeta',
   'defaultWorkspace.dismiss': 'Cerrar',
   'draft.workspaceRequired': 'Elija un espacio de trabajo primero.',
@@ -625,7 +625,7 @@ export const es = {
 
 /** French dictionary, checked against the English keys. */
 export const fr = {
-  'defaultWorkspace.failed': 'Impossible de créer un espace de travail par défaut',
+  'defaultWorkspace.failed': 'Impossible de créer un espace de travail par défaut. Vérifiez que vous pouvez écrire dans le dossier par défaut.',
   'defaultWorkspace.choose': 'Choisir un dossier',
   'defaultWorkspace.dismiss': 'Fermer',
   'draft.workspaceRequired': "Choisissez d'abord un espace de travail.",
@@ -779,7 +779,7 @@ export const fr = {
 
 /** German dictionary, checked against the English keys. */
 export const de = {
-  'defaultWorkspace.failed': 'Der Standardarbeitsbereich kann nicht erstellt werden',
+  'defaultWorkspace.failed': 'Der Standardarbeitsbereich kann nicht erstellt werden. Prüfen Sie die Schreibrechte für den Standardordner.',
   'defaultWorkspace.choose': 'Ordner auswählen',
   'defaultWorkspace.dismiss': 'Schließen',
   'draft.workspaceRequired': 'Wählen Sie zunächst einen Arbeitsbereich.',
@@ -933,7 +933,7 @@ export const de = {
 
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
-  'defaultWorkspace.failed': 'Невозможно создать рабочую область по умолчанию',
+  'defaultWorkspace.failed': 'Невозможно создать рабочую область по умолчанию. Проверьте права на запись в папку по умолчанию.',
   'defaultWorkspace.choose': 'Выбрать папку',
   'defaultWorkspace.dismiss': 'Закрыть',
   'draft.workspaceRequired': 'Сначала выберите рабочее место.',
@@ -1087,7 +1087,7 @@ export const ru = {
 
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
-  'defaultWorkspace.failed': 'Não foi possível criar o espaço de trabalho padrão',
+  'defaultWorkspace.failed': 'Não foi possível criar o espaço de trabalho padrão. Verifique se você pode gravar na pasta padrão.',
   'defaultWorkspace.choose': 'Escolher pasta',
   'defaultWorkspace.dismiss': 'Fechar',
   'draft.workspaceRequired': 'Escolha um espaço de trabalho primeiro.',

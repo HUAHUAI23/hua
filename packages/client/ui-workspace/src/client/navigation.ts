@@ -185,6 +185,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
   private mainReference: SessionReference | undefined
   private readonly recentViews: RecentSessionViews
   private restorationNavigation: AbortSignal | undefined
+  private pendingDefault?: { signal: AbortSignal; request?: Pick<StartSessionOptions, 'agentPreset'> }
 
   /**
    * @param ctx - Client root Context.
@@ -392,6 +393,16 @@ class UiWorkspaceService extends Service implements UiWorkspace {
         this.notify({ kind: 'createFailed', message: this.ctx.locale.bind('workspace')('draft.workspaceRequired') })
         return
       }
+      if (this.pendingDefault && current === undefined && !this.lifetime.signal.aborted) {
+        const request = agentPreset === undefined ? {} : { agentPreset }
+        if (this.pendingDefault.signal.aborted) {
+          const navigation = AbortSignal.any([this.ctx.layout.beginNavigation(), this.lifetime.signal])
+          void this.prepareDefault(navigation, request)
+        } else {
+          this.pendingDefault.request = request
+        }
+        return
+      }
       this.clearMain()
       return
     }
@@ -542,9 +553,8 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     }
     let target = workspace?.workspaceId ?? recentWorkspace(workspaces.items, sessions.byId)
     if (target === undefined && workspaces.items.length === 0 && sessions.ids.length === 0) {
-      const prepared = await this.initializeDefaultWorkspace(navigation)
+      target = await this.prepareDefault(navigation)
       if (navigation.aborted) return
-      target = prepared?.workspaceId
     }
     if (sessionId === undefined && target !== undefined) sessionId = await this.connectWorkspace(target)
     if (sessionId !== undefined && !navigation.aborted) {
@@ -552,13 +562,24 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     }
   }
 
-  private async initializeDefaultWorkspace(signal: AbortSignal): Promise<WorkspaceView | undefined> {
+  private async prepareDefault(
+    signal: AbortSignal, request?: Pick<StartSessionOptions, 'agentPreset'>,
+  ): Promise<WorkspaceId | undefined> {
+    this.pendingDefault = request === undefined ? { signal } : { signal, request }
+    let prepared: WorkspaceView | undefined
     try {
-      return await this.workspaces.initializeDefault(signal)
+      prepared = await this.workspaces.initializeDefault(signal)
     } catch (_error: unknown) {
       if (!signal.aborted) this.notify({ kind: 'defaultWorkspaceFailed' })
-      return undefined
     }
+    // A cancelled lookup stays retryable until New Session replaces it.
+    if (signal.aborted) return undefined
+    const pending = this.pendingDefault
+    delete this.pendingDefault
+    if (this.mainReference !== undefined) return undefined
+    if (pending.request === undefined) return prepared?.workspaceId
+    this.startSession(prepared?.workspaceId, pending.request)
+    return undefined
   }
 
   /** @returns true when an archived current selection was cleared. */

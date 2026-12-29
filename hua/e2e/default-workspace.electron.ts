@@ -20,11 +20,11 @@ async function prepareHome(home: string, state: 'normal' | 'missing' | 'readonly
 for (const state of ['normal', 'missing', 'readonly'] as const) {
   test(`首次启动自动创建可写工作区 · ${state}`, async () => {
     await withApp(async ({ page, home }) => {
+      await page.getByRole('button', { name: /^(New session|新建会话)$/u }).first().click()
       const base = state === 'normal' ? join(home, 'Documents') : home
       const path = join(base, 'deepseek-harness', 'default-workspace')
       await expect.poll(() => statSync(path, { throwIfNoEntry: false })?.isDirectory()).toBe(true)
       await writeFile(join(path, 'draft.txt'), '初稿')
-      await page.getByRole('button', { name: /^(New session|新建会话)$/u }).first().click()
       await expect(page.getByRole('button', { name: /^(Choose workspace|选择工作区)$/u })).toHaveText(/Default workspace|默认工作区/u)
     }, { models: 'product', prepareHome: home => prepareHome(home, state) })
   })
@@ -44,7 +44,7 @@ test('默认位置均不可用时直接选择系统文件夹，取消后可重�
         return { canceled: false, filePaths: [path] }
       }
     }, chosen)
-    const notice = page.getByRole('alert').filter({ hasText: /Unable to create default workspace|无法创建默认工作区/u })
+    const notice = page.getByRole('alert').filter({ hasText: /Check that the default folder is writable|请检查默认目录是否可写/u })
     const choose = notice.getByRole('button', { name: /Choose folder|选择文件夹/u })
     await expect(choose).toBeVisible()
     await page.getByRole('button', { name: /^(Search sessions|搜索会话)$/u }).click()
