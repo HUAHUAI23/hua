@@ -526,6 +526,24 @@ afterEach(async () => {
 })
 
 describe('desktop main startup', () => {
+  it('leaves the running desktop and its profile to the owner during an unsigned windowless probe', async () => {
+    vi.stubEnv('DSH_DESKTOP_UNSIGNED', '1')
+    vi.stubEnv('HUA_WINDOWLESS_PROBE', '1')
+    const claim = vi.spyOn(harness.app, 'requestSingleInstanceLock')
+    await import('../src/main.ts')
+    expect(claim).not.toHaveBeenCalled()
+    expect(harness.windows).toHaveLength(0)
+    expect(harness.hosts).toHaveLength(0)
+  })
+
+  it('ignores the windowless probe flag in release builds', async () => {
+    vi.stubEnv('DSH_DESKTOP_UNSIGNED', '0')
+    vi.stubEnv('HUA_WINDOWLESS_PROBE', '1')
+    const claim = vi.spyOn(harness.app, 'requestSingleInstanceLock')
+    await readyForUpdate()
+    expect(claim).toHaveBeenCalledOnce()
+  })
+
   it('routes safeStorage probes only through the private Host process channel', async () => {
     await readyForUpdate()
     const child = { connected: true, send: vi.fn(() => true), kill: vi.fn(() => true) }

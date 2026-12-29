@@ -24,6 +24,48 @@ const NEW_SESSION_LABEL = '^(New session|新建会话)$'
 const SETTINGS_LABEL = '^(Settings|设置)$'
 
 /**
+ * Launch the same installed app against the live desktop profile. Only a digest goes in and a boolean comes back.
+ * @param {Parameters<typeof _electron.launch>[0]} launchOptions Desktop launch parameters.
+ * @param {string} digest SHA-256 of the disposable key saved through Settings.
+ */
+async function verifyWindowlessKey(launchOptions, digest) {
+  const probe = await _electron.launch({
+    ...launchOptions,
+    env: { ...launchOptions.env, HUA_WINDOWLESS_PROBE: '1' },
+    timeout: 60_000,
+  })
+  try {
+    const matched = await withTimeout(probe.evaluate(async ({ app, BrowserWindow, safeStorage }, expected) => {
+      await app.whenReady()
+      if (BrowserWindow.getAllWindows().length !== 0) throw new Error('credential probe opened a window')
+      if (!await safeStorage.isAsyncEncryptionAvailable()) throw new Error('secure storage unavailable in credential probe')
+      const { readFile } = process.getBuiltinModule('node:fs/promises')
+      const { join } = process.getBuiltinModule('node:path')
+      const { createHash } = process.getBuiltinModule('node:crypto')
+      const bytes = await readFile(join(process.env.HUA_HOME, 'credentials.enc'))
+      let document
+      try {
+        const { result } = await safeStorage.decryptStringAsync(bytes)
+        document = JSON.parse(result)
+      } catch (_unreadableDocument) {
+        throw new Error('credential probe could not read the encrypted document')
+      }
+      const keys = [...Object.values(document.refs), ...Object.values(document.records).map(record => record.key)]
+      return BrowserWindow.getAllWindows().length === 0 && keys.some(key =>
+        typeof key === 'string' && createHash('sha256').update(key).digest('hex') === expected)
+    }, digest), 30_000, 'desktop acceptance: windowless keychain read timed out')
+    if (!matched) throw new Error('desktop acceptance: windowless process did not find the saved key')
+  } finally {
+    const child = probe.process()
+    const exited = child.exitCode !== null || child.signalCode !== null
+      ? Promise.resolve()
+      : new Promise(resolve => { child.once('exit', resolve) })
+    await closeElectronApp(probe)
+    await withTimeout(exited, CLOSE_TIMEOUT_MS, 'desktop acceptance: windowless process did not exit')
+  }
+}
+
+/**
  * Wait for the full-width editor and both titlebar buttons before capturing the collapsed sidebar.
  * @param {any} page Playwright page of the main workspace.
  */
@@ -302,7 +344,7 @@ export async function captureBrandPages(app, page, directory) {
 
 /**
  * @param {string} executablePath Installed Electron executable.
- * @param {{ home?: string, developmentApp?: string, imageReplayEnv?: Record<string, string>, screenshotPath?: string, editorScreenshotPath?: string, brandScreenshotDirectory?: string, diagnosticDirectory?: string, timeoutMs?: number, workspaceAction?: (page: any) => Promise<void> }} [options] Isolated application data, screenshot destinations, diagnostics directory, and an action run in the workspace after the canvas editor opens.
+ * @param {{ home?: string, developmentApp?: string, imageReplayEnv?: Record<string, string>, screenshotPath?: string, editorScreenshotPath?: string, brandScreenshotDirectory?: string, savedKeyDigest?: string, diagnosticDirectory?: string, timeoutMs?: number, workspaceAction?: (page: any) => Promise<void> }} [options] Isolated application data, screenshot destinations, diagnostics directory, and an action run in the workspace after the canvas editor opens.
  * @returns {Promise<{ hostOutput: string }>} Main and Host output after canvas home loads, a new canvas opens in the editor with visible canvas controls, conversation input and visible sidebar opener and New session button, `workspaceAction` completes, and all client plugins activate; rejects if startup failure replaces it.
  */
 export async function smokeRenderer(executablePath, options = {}) {
@@ -325,6 +367,7 @@ export async function smokeRenderer(executablePath, options = {}) {
   try {
     const env = scrubWindowsSigningEnvironment(process.env)
     delete env.ELECTRON_RUN_AS_NODE
+    delete env.HUA_WINDOWLESS_PROBE
     delete env.HUA_MODEL_MODE
     delete env.HUA_IMAGE_NODE
     // pnpm exec points NODE_PATH at the repository's packages, which would let the installed Host resolve
@@ -332,7 +375,7 @@ export async function smokeRenderer(executablePath, options = {}) {
     // Installed applications must find their own FFmpeg and cloud settings without configuration from the caller.
     for (const name of Object.keys(env)) if (name.toUpperCase() === 'NODE_PATH' || /^HUA_(?:FF|CLOUD_|ACCOUNT_|AI_GATEWAY_|ENTITLEMENT_|CATALOG_)/iu.test(name)) delete env[name]
     const userData = join(home, 'electron')
-    app = await withTimeout(_electron.launch({
+    const launchOptions = {
       executablePath,
       args: ['--disable-gpu', '--disable-background-networking', '--user-data-dir=' + userData,
         ...(options.developmentApp === undefined ? [] : [options.developmentApp])],
@@ -348,7 +391,8 @@ export async function smokeRenderer(executablePath, options = {}) {
         // Keep real credentials out of the smoke process.
         DEEPSEEK_API_KEY: 'renderer-smoke-no-call',
       },
-    }), 60_000, 'desktop acceptance: Electron launch timed out')
+    }
+    app = await withTimeout(_electron.launch(launchOptions), 60_000, 'desktop acceptance: Electron launch timed out')
     const childProcess = app.process?.()
     for (const stream of [childProcess?.stdout, childProcess?.stderr]) {
       stream?.on('data', chunk => {
@@ -491,6 +535,10 @@ export async function smokeRenderer(executablePath, options = {}) {
                 editorScreenshotCaptured = true
               }
               if (options.workspaceAction !== undefined) await options.workspaceAction(page)
+              if (options.savedKeyDigest !== undefined) {
+                await verifyWindowlessKey(launchOptions, options.savedKeyDigest)
+                await page.locator('body').waitFor({ state: 'visible', timeout: SCREENSHOT_TIMEOUT_MS })
+              }
               await inspectHistory()
             })(),
           ])

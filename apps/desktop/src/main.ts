@@ -2014,7 +2014,9 @@ app.on('open-url', (event, url) => {
   if (url === `${brand.protocol}://open` || url === `${brand.protocol}://open/`) focusPrimaryWindow()
 })
 
-const ownsDesktopInstance = claimDesktopSingleInstance(app, (commandLine) => {
+// Only unsigned acceptance builds let Playwright inspect safeStorage without starting a second Host.
+const windowlessProbe = process.env.DSH_DESKTOP_UNSIGNED === '1' && process.env.HUA_WINDOWLESS_PROBE === '1'
+const ownsDesktopInstance = !windowlessProbe && claimDesktopSingleInstance(app, (commandLine) => {
   for (const argument of commandLine ?? []) {
     if (argument.startsWith(`${brand.protocol}://auth/callback`)) receiveAccountCallbackUrl(argument)
   }

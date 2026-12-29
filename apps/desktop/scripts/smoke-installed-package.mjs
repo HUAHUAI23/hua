@@ -3,7 +3,7 @@
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { readAsar } from 'app-builder-lib/out/asar/asar.js'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
@@ -308,7 +308,7 @@ function shareUserKeychains(home) {
 }
 
 /**
- * Save an API key through the installed AI services settings into the default keychain, then read it back after a relaunch.
+ * Save a disposable API key through AI services and read it from a concurrent windowless process and after relaunch.
  * Hua has no single configurable language-model key at first launch, so the welcome window only offers to open the
  * workspace; AI services is where a user saves the first key.
  * @param {string} executable Installed Electron executable.
@@ -325,6 +325,7 @@ async function verifyFirstSavedKey(executable, home) {
     diagnosticDirectory: join(screenshotRoot, 'diagnostics', 'saved-key'),
     timeoutMs: SCENARIO_TIMEOUT_MS,
     workspaceAction: page => saveConnectionKey(page, apiKey),
+    savedKeyDigest: createHash('sha256').update(apiKey).digest('hex'),
   })
   if (!saved.hostOutput.includes('hua keychain: safe-storage encrypt request completed')) {
     throw new Error('desktop acceptance: saving the API key did not complete a keychain encryption')
@@ -335,7 +336,7 @@ async function verifyFirstSavedKey(executable, home) {
   if (ciphertext.length === 0 || ciphertext.includes(apiKey)) {
     throw new Error('desktop acceptance: the credential file is empty or contains the plaintext API key')
   }
-  console.log(`desktop acceptance: ${values.target} saved an API key through Models settings into ${String(ciphertext.length)} encrypted bytes`)
+  console.log(`desktop acceptance: ${values.target} verified concurrent windowless access to the saved API key in ${String(ciphertext.length)} encrypted bytes`)
 
   const reopened = await smokeRenderer(executable, {
     home,
@@ -508,12 +509,10 @@ try {
   assertHuaBaseFromApplication(fresh.hostOutput, 'fresh HOME startup')
   console.log(`desktop acceptance: ${values.target} fresh HOME reached the canvas editor without system keychain access`)
 
-  if (values.target.startsWith('mac-')) {
-    const keyHome = join(temporary, 'saved-key-home')
-    mkdirSync(keyHome)
-    shareUserKeychains(keyHome)
-    await verifyFirstSavedKey(application.executable, keyHome)
-  }
+  const keyHome = join(temporary, 'saved-key-home')
+  mkdirSync(keyHome)
+  if (values.target.startsWith('mac-')) shareUserKeychains(keyHome)
+  await verifyFirstSavedKey(application.executable, keyHome)
 
   await verifyRealModeRelay(application.executable)
   await verifyGeneratedImage(application.executable)
