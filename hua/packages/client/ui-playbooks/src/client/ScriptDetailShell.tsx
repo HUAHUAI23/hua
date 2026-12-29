@@ -239,7 +239,8 @@ export function ScriptDetailShell({
   const failed = syncError !== undefined
   const focused = pending ? undefined : view
   const writing = useWriting({ actions, place, sessionId, view: focused, reload, navigate })
-  const manuscript = useManuscript({ actions, place, view: focused, reload, paused: pending || failed || writing.busy || !!focused?.activeRun })
+  const manuscript = useManuscript({ actions, place, view: focused, reload, paused: pending || failed || writing.busy
+    || (!!focused?.activeRun && samePosition(focused.activeRun.position, focused.focus)) })
 
   // 助手在会话中开始写另一步时跟随过去，未保存的修改留在原步骤。
   const activeRun = view?.activeRun ?? undefined
@@ -501,7 +502,7 @@ export function ScriptDetailShell({
             step={step}
             t={t}
             tab={tab}
-            target={target}
+            conversation={sessionId ? actions.selectionConversation?.(sessionId) : undefined}
             view={focused}
             writing={writing}
           />

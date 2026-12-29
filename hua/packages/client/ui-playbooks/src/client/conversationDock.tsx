@@ -15,7 +15,7 @@ export interface ConversationTarget {
   /** 仅在写作启动成功、输入未再变化时清空原稿。 */
   readonly takeDraft?: () => { text: string; clear: () => void }
   /** 追加到输入框，不覆盖已有内容。返回是否写入。 */
-  readonly append: (text: string, summary?: QuoteSummary) => boolean
+  readonly append: (text: string, summary: QuoteSummary) => boolean
 }
 
 /** 会话插槽与工作区之间的连接。 */
@@ -90,15 +90,7 @@ export function ConversationDockHost({ dock, inputActions, useInput, session }: 
           },
         }
       },
-      append: (text, summary) => {
-        const { input, inputActions } = latest.current
-        if (summary) return inputActions.insertQuote(text, summary)
-        let written = true
-        if (!input.draft.trim()) inputActions.setDraft(text)
-        else written = inputActions.insertText(`\n${text}`, inputActions.captureInsertion())
-        conversation.querySelector<HTMLElement>('[data-composer-input]')?.focus()
-        return written
-      },
+      append: (text, summary) => latest.current.inputActions.insertQuote(text, summary),
     }
     dock.set(target)
     return () => { if (dock.getSnapshot() === target) dock.set(undefined) }

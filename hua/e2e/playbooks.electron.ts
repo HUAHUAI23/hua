@@ -582,6 +582,78 @@ function writingContext(blocks: readonly ScriptedMessageBlock[]): Record<string,
   return data ? JSON.parse(data) as Record<string, unknown> : undefined
 }
 
+test('候选稿和正式稿只改第二处加粗文字，可逐版比较、撤销和提问', async () => {
+  test.setTimeout(150_000)
+  const model = scriptedModel(() => ({ scriptId: '', revision: 0 }))
+  const draft = '第一场 雾港 夜\n\n林岚在雾中看见了**灯塔**。\n\n渡船靠岸时，**灯塔**又亮了。'
+  const suggestions = ['旧灯塔', '白色航标', '远处的灯塔']
+  let count = 0
+  await withApp(async app => {
+    const { page } = app
+    await useChinese(page)
+    const { createScript, candidate, primary } = workbench(app, model)
+    await createScript(1)
+    await primary(/^开始写作：剧本/).click()
+    const editor = candidate().locator('[data-slate-editor]')
+    const select = async () => {
+      await expect(editor).toContainText('又亮了')
+      await editor.focus()
+      await editor.evaluate(root => {
+        const spans = Array.from(root.querySelectorAll('[data-slate-string]')).filter(span => span.textContent === '灯塔')
+        const node = spans[1]?.firstChild
+        if (!node) throw new Error('缺少第二处加粗文字')
+        window.getSelection()?.setBaseAndExtent(node, 2, node, 0)
+        document.dispatchEvent(new Event('selectionchange'))
+      })
+    }
+    const tools = page.getByRole('group', { name: '选段助手' })
+    await select()
+    await expect(tools).toBeVisible()
+    await captureThemes(page, 'selection-toolbar')
+    await tools.getByRole('button', { name: '润色' }).click()
+    await expect(candidate().locator('ins')).toContainText('旧')
+    await tools.getByRole('button', { name: '再来一版' }).click()
+    await expect(candidate().locator('ins')).toContainText('白色')
+    await tools.getByRole('button', { name: '上一版建议' }).click()
+    await expect(candidate().locator('ins')).toContainText('旧')
+    await tools.getByRole('button', { name: '下一版建议' }).click()
+    await expect(candidate().locator('del')).toHaveText('灯塔')
+    await expect(candidate().locator('ins')).toHaveText('白色航标')
+    await expect(page.getByTestId('playbooks-conversation-pane')).not.toContainText(/scriptId|documentId|candidateRunId|playbook_rewrite_selection/u)
+    await captureThemes(page, 'selection-review')
+    await tools.getByRole('button', { name: '接受', exact: true }).click()
+    await expect(editor).toContainText('看见了灯塔')
+    await expect(editor).toContainText('白色航标又亮了')
+    await candidate().getByRole('button', { name: '撤销修改', exact: true }).click()
+    await expect(editor).not.toContainText('白色航标')
+    await primary(/^确认/).click()
+    await expect(candidate()).toContainText('已采用 v1')
+    await select()
+    await tools.getByRole('button', { name: '提问' }).click()
+    await tools.getByRole('textbox').fill('这里应该具体一点吗？')
+    await tools.getByRole('textbox').press('Enter')
+    await expect(tools).toContainText('可以写出距离')
+    await tools.getByRole('button', { name: '修改', exact: true }).click()
+    await tools.getByRole('textbox').fill('写出距离')
+    await tools.getByRole('textbox').press('Enter')
+    await expect(candidate().locator('ins')).toContainText('远处的')
+    await tools.getByRole('textbox').press('Control+Enter')
+    await expect(editor).toContainText('远处的灯塔又亮了')
+    await expect(candidate()).toContainText('v2')
+    expect(count).toBe(3)
+  }, {
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, (blocks, tools) => {
+      const last = blocks.findLast(block => block.text?.startsWith('请修改《') || block.text?.startsWith('只讨论《'))
+      if (last && tools.length) {
+        if (last.text?.startsWith('只讨论《')) return '可以写出距离，让镜头更清楚。'
+        return suggestions[count++] ?? options.defaultReply
+      }
+      if (blocks.some(block => block.text?.includes(instruction))) return draft
+      return model.reply(blocks, options.defaultReply)
+    }),
+  })
+})
+
 test('文字创作只用会话输入框，开始写作带入草稿，发送修改意见替换同一集的候选稿', async () => {
   const model = scriptedModel(() => ({ scriptId: '', revision: 0 }))
   const note = '保留雾港的场景'

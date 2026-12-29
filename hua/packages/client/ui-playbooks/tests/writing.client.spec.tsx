@@ -271,6 +271,29 @@ describe('写作', () => {
     expect(cardSteps()).toEqual(['故事梗概'])
   })
 
+  it('候选稿手改与建议共用撤销，保留修改稿不请求第二次写作', async () => {
+    const { open, work, settle, execute, playbooks, documents } = setup()
+    await open()
+    fireEvent.click(primary())
+    await waitFor(() => { expect(execute).toHaveBeenCalledTimes(1) })
+    await settle(work.id)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    fireEvent.change(editor(), { target: { value: '渡船靠岸' } })
+    fireEvent.change(editor(), { target: { value: '渡船靠岸。' } })
+    fireEvent.click(button(zh.undoCandidate))
+    expect(editor().value).toBe('稿件 1')
+    fireEvent.click(button(zh.redoCandidate))
+    expect(editor().value).toBe('渡船靠岸。')
+    fireEvent.click(button(zh.saveCandidate))
+    await waitFor(() => { expect(primary().textContent).toBe(zh.barAmend) })
+    expect(editor().value).toBe('渡船靠岸。')
+    fireEvent.click(primary())
+    await waitFor(() => { expect(playbooks.read(work.id, at.outline).checkpoints).toHaveLength(2) })
+    const latest = playbooks.read(work.id, at.outline).checkpoints.at(-1)!
+    expect(documents.read(latest.documentId).content).toBe('渡船靠岸。')
+    expect(execute).toHaveBeenCalledTimes(1)
+  })
+
   it('手改候选随修改意见提交，能在版本中取回原稿，重写不传旧稿', async () => {
     const { open, revise, mount, settle, work, playbooks, actions, execute } = setup()
     const decide = vi.spyOn(actions, 'decide')
@@ -701,6 +724,9 @@ describe('写作过程', () => {
     expect(cardSteps()).toEqual(['故事梗概', '人物设定'])
     fireEvent.click(within(card().getByRole('list')).getByRole('button', { name: /故事梗概/ }))
     await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    expect(editor().readOnly).toBe(false)
+    fireEvent.change(editor(), { target: { value: '保留对梗概的修改' } })
+    expect(editor().value).toBe('保留对梗概的修改')
     expect(card().getByRole('button', { name: zh.writingCancel })).toBeTruthy()
     expect(primary().textContent).toBe('查看：人物设定')
     fireEvent.click(card().getByRole('button', { name: '人物设定' }))
@@ -843,6 +869,20 @@ describe('步骤历史', () => {
     expect(documents.read(latest.documentId).content).toBe('稿件 2')
   })
 
+  it('改动已采用的上游稿件时指出实际引用者，不触发重写', async () => {
+    const { mount, canvasId, work, adopt, execute } = setup()
+    await adopt(at.outline)
+    await adopt(at.cast)
+    const place = createPlaceStore()
+    place.write({ open: { canvasId, scriptId: work.id, title: work.title, position: at.outline } })
+    mount(place)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    fireEvent.change(editor(), { target: { value: '渡船靠岸' } })
+    const status = await screen.findByText(zh.downstream)
+    expect(status.textContent).toContain('人物设定')
+    expect(execute).toHaveBeenCalledTimes(2)
+  })
+
   it('只按实际引用列出影响，不包含仅按顺序解锁的后续步骤', async () => {
     const planning = STAGED_METHOD.stages[0]!
     const independent = { ...planning.steps[1]!, context: [{ kind: 'source' as const }] }
@@ -876,7 +916,7 @@ describe('步骤历史', () => {
     expect(documents.read(cp.documentId).content).toBe('另一端的新稿')
     await waitFor(() => { expect(button(zh.refreshImpact).disabled).toBe(false) })
     fireEvent.click(button(zh.refreshImpact))
-    expect(preview).toHaveBeenCalledTimes(2)
+    expect(preview.mock.calls.filter(([target]) => target.mode === 'redo')).toHaveLength(2)
     await waitFor(() => { expect(button(zh.confirmRedo).disabled).toBe(false) })
     expect(screen.getByText(/另存为 v3/)).toBeTruthy()
   })
@@ -1006,28 +1046,34 @@ describe('稿件', () => {
     await waitFor(() => { expect(playbooks.read(work.id, at.outline).checkpoints.map(item => item.version)).toEqual([1, 3]) })
   })
 
-  it('选区讨论和改写追加到同一会话，送出要求前不动原稿', async () => {
-    const { adopt, actions, work, documents, playbooks } = setup()
+  it('选段提问与修改进入作品会话，保留输入框草稿，不直接写入稿件', async () => {
+    const { adopt, actions, work, documents, playbooks, open } = setup()
     await adopt(at.outline)
     const id = playbooks.read(work.id, at.outline).checkpoints[0]!.documentId
-    const dock = createConversationDock()
-    const append = vi.fn(() => true)
-    dock.set({ element: document.createElement('div'), append })
-    render(<PlaybooksWorkspace actions={actions} dock={dock} documentCopy={documentCopy} place={createPlaceStore()}
-      queryClient={createPlaybooksQueryClient()} t={createTranslator('zh')} />)
-    fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
-    await waitFor(() => { expect(primary().disabled).toBe(false) })
+    const send = vi.fn(async (_prompt: string) => {})
+    actions.selectionConversation = () => ({ chat: { subscribe: () => () => {}, getSnapshot: () => undefined }, send })
+    await open()
     fireEvent.click(steps()[0]!)
     await screen.findByTestId('editor')
     for (const label of [zh.discussSelection, zh.rewriteSelection]) {
       editor().focus()
       editor().setSelectionRange(0, 2)
       fireEvent.select(editor())
-      fireEvent.click(await screen.findByRole('button', { name: label }))
+      const tools = within(await screen.findByRole('group', { name: zh.selectionTitle }))
+      fireEvent.click(tools.getByRole('button', { name: label }))
+      const input = tools.getByRole('textbox')
+      fireEvent.change(input, { target: { value: '更简短' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      await screen.findByText(zh.waitingSelection)
+      fireEvent.keyDown(input, { key: 'Escape' })
       editor().blur()
     }
-    expect(append).toHaveBeenNthCalledWith(1, expect.stringContaining('只讨论'))
-    expect(append).toHaveBeenNthCalledWith(2, expect.stringMatching(/playbook_rewrite_selection.*"original":"稿件","start":0/))
+    expect(send).toHaveBeenNthCalledWith(1, expect.stringContaining('只讨论'))
+    expect(send).toHaveBeenNthCalledWith(2, expect.stringContaining('要求：更简短'))
+    for (const [prompt] of send.mock.calls) {
+      expect(prompt).toContain('稿件')
+      expect(prompt).not.toMatch(/scriptId|documentId|playbook_|[{}]/u)
+    }
     expect(documents.history(id)).toHaveLength(1)
   })
 

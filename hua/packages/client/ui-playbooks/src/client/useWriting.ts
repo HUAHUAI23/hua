@@ -35,6 +35,10 @@ export interface Writing {
   /** 焦点位置待确认的完整候选稿。 */
   readonly candidate: string | undefined
   readonly candidateEdited: boolean
+  readonly keepEditedCandidate: () => void
+  readonly applySuggestion: (text: string) => void
+  readonly undoCandidate: (() => void) | undefined
+  readonly redoCandidate: (() => void) | undefined
   readonly editCandidate: (text: string) => void
   readonly resetCandidate: () => void
   readonly restoreCandidate: (runId: RunId) => Promise<boolean>
@@ -130,14 +134,30 @@ export function useWriting({ actions, place, sessionId, view, reload, navigate }
   useEffect(() => {
     if (!view || !draft || (run && (!reviewing || run.id === draft.runId))) return
     const { [view.id]: _previous, ...others } = place.read().candidateDrafts ?? {}
-    place.write({ candidateDrafts: others })
+    // 接受原始候选的回执也可能在重连后才到。只把同一运行的修改带到对应文档，不覆盖别的本机草稿。
+    const adopted = view.checkpoints.find(item => item.kind === 'adopt' && item.runId === draft.runId)
+    if (!run && !adopted) return
+    const drafts = place.read().drafts
+    if (adopted && drafts[adopted.documentId]) return
+    place.write({ candidateDrafts: others, ...(adopted && { drafts: { ...drafts,
+      [adopted.documentId]: { content: draft.content, base: adopted.version },
+    } }) })
+    refreshDraft(count => count + 1)
   }, [view, draft, run, reviewing, place])
 
-  function editCandidate(content: string | undefined) {
-    if (!view || !run || original === undefined) return
+  const history = draft?.runId === run?.id ? draft : undefined
+  const undo = history?.undo ?? []
+  const redo = history?.redo ?? []
+  function editCandidate(content: string | undefined, mode: 'typing' | 'suggestion' | 'undo' | 'redo' = 'typing') {
+    if (!view || !run || original === undefined || candidate === undefined) return
     const { [view.id]: _previous, ...others } = place.read().candidateDrafts ?? {}
-    place.write({ candidateDrafts: content === undefined || content === original
-      ? others : { ...others, [view.id]: { runId: run.id, content } } })
+    const coalesce = mode === 'typing' && history?.typing
+    const entry = content === undefined ? undefined : {
+      runId: run.id, content, typing: mode === 'typing',
+      undo: mode === 'undo' ? undo.slice(0, -1) : coalesce ? undo : [...undo, candidate],
+      redo: mode === 'undo' ? [...redo, candidate] : mode === 'redo' ? redo.slice(0, -1) : [],
+    }
+    place.write({ candidateDrafts: entry ? { ...others, [view.id]: entry } : others })
     refreshDraft(count => count + 1)
   }
 
@@ -184,6 +204,16 @@ export function useWriting({ actions, place, sessionId, view, reload, navigate }
     stopped: here && isStopped(state) ? { state, code } : undefined,
     ended: recent && (elsewhere === 'failed' || elsewhere === 'interrupted') ? { position: recent.position } : undefined,
     candidate, candidateEdited, editCandidate,
+    keepEditedCandidate: () => {
+      if (!view || !run || !candidateEdited || !candidate?.trim() || busy) return
+      void submit(view.focus, async () => {
+        await actions.decide({ scriptId: view.id, expectedRevision: view.revision }, run.id, 'adopt')
+        setLast(undefined)
+      })
+    },
+    applySuggestion: content => { editCandidate(content, 'suggestion') },
+    undoCandidate: undo.length ? () => { editCandidate(undo.at(-1), 'undo') } : undefined,
+    redoCandidate: redo.length ? () => { editCandidate(redo.at(-1), 'redo') } : undefined,
     resetCandidate: () => { editCandidate(undefined) },
     restoreCandidate: async restore => {
       if (!view || !run || candidateEdited) return false

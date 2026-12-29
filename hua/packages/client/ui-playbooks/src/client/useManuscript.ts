@@ -31,6 +31,8 @@ export interface ManuscriptState {
   /** 稿件在别处改过，保存未覆盖它。 */
   readonly conflict: boolean
   readonly edit: (text: string) => void
+  /** 接受选段后立即写入，后续输入不合并进本次撤销。 */
+  readonly applySuggestion: (text: string) => void
   /** 冲突后 force 以最新版本为基础保存自己的内容。 */
   readonly save: (force?: boolean) => Promise<boolean>
   readonly discard: () => void
@@ -114,11 +116,11 @@ export function useManuscript({ actions, place, view, reload, paused }: {
     }
   }
 
-  async function store(expected: number): Promise<number> {
+  async function store(expected: number, content = text): Promise<number> {
     if (!id) throw new Error('Missing checkpoint')
-    const { version } = await actions.saveSource(id, text, expected)
+    const { version } = await actions.saveSource(id, content, expected)
     const latest = place.read().drafts[id]
-    if (latest && latest.base === unsaved?.base) remember(latest.content, version)
+    if (latest && latest.base === (unsaved?.base ?? expected)) remember(latest.content, version)
     setConflict(undefined)
     return version
   }
@@ -151,6 +153,12 @@ export function useManuscript({ actions, place, view, reload, paused }: {
       setFailure(undefined)
       if (operation !== 'save' && content === data.current.content) remember(undefined)
       else remember(content, unsaved ? unsaved.base : data.current.version)
+    },
+    applySuggestion: content => {
+      if (!data || paused || busy || !id || conflict === id) return
+      const base = unsaved?.base ?? data.current.version
+      remember(content, base)
+      void submit(async () => { await store(base, content) }, 'save')
     },
     save,
     discard: () => {

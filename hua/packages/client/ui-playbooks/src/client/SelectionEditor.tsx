@@ -1,0 +1,272 @@
+/** 原位选段建议。助手只返回文字，写入仍复用作者的稿件编辑与版本操作。 */
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { Button } from '@hua/ui-kit/client'
+import { passageChanges } from '@hua/playbooks/types'
+import { formatMessage, type TranslateFn } from './locales.ts'
+import type { PlaceStore } from './place.ts'
+import { selectedPassage, selectionReply, type Passage, type SelectionConversation } from './selection.ts'
+import { PassagePreview } from './PassagePreview.tsx'
+import { useHandler } from './useHandler.ts'
+import styles from './workspace.module.css'
+
+interface Request {
+  prompt: string
+  after: number
+  ask: boolean
+}
+
+/** 版本只绑定当前稿件、原文及选区，不会应用到同名作品或后来的稿件。 */
+export interface Review extends Passage {
+  key: string
+  source: string
+  instruction: string
+  versions: string[]
+  index: number
+  pending?: Request | undefined
+  answer?: string | undefined
+}
+
+interface Props {
+  children: ReactNode
+  identity: string
+  title: string
+  source: string
+  free: boolean
+  disabled: boolean
+  place: PlaceStore
+  conversation: SelectionConversation | undefined
+  apply: (value: string) => void
+  t: TranslateFn
+}
+
+function Waiting({ conversation, request, finish }: {
+  conversation: SelectionConversation
+  request: Request
+  finish: (request: Request, reply: string) => void
+}) {
+  const { chat } = conversation
+  const reply = useSyncExternalStore(
+    listener => chat.subscribe(listener),
+    () => selectionReply(chat.getSnapshot(), request.prompt, request.after),
+  )
+  useEffect(() => {
+    if (reply !== undefined) finish(request, reply)
+  }, [finish, reply, request])
+  return null
+}
+
+const actions = ['polish', 'expandPassage', 'shorten', 'rephrase'] as const
+
+/** @param props - 当前稿件及对应作品会话。
+ * @returns 编辑器、贴近选区的操作条与逐处处理的原位建议。
+ */
+export function SelectionEditor({ children, identity, title, source, free, disabled, place, conversation, apply, t }: Props) {
+  const editor = useRef<HTMLDivElement>(null)
+  const toolbar = useRef<HTMLDivElement>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const [rect, anchor] = useState<DOMRect>()
+  const [state, setState] = useState(() => place.read().review)
+  const current = state?.key === identity && state.source === source ? state : undefined
+  const [ask, mode] = useState(false)
+  const [value, write] = useState('')
+  const [failed, fail] = useState(false)
+  const [decisions, decide] = useState<Record<number, boolean>>({})
+  const original = current ? source.slice(current.start, current.end) : ''
+  const proposal = current?.versions[current.index]
+  const changes = useMemo(() => proposal === undefined ? [] : passageChanges(original, proposal), [original, proposal])
+  const preview = changes.length > 0
+  const pending = current?.pending
+  const busy = disabled || !!pending
+
+  function update(review?: Review) {
+    setState(review)
+    place.write({ review })
+    decide({})
+    fail(false)
+  }
+  const close = useHandler(() => {
+    update()
+    write('')
+    requestAnimationFrame(() => editor.current?.querySelector<HTMLElement>('[contenteditable], textarea')?.focus({ preventScroll: true }))
+  })
+  const select = useHandler(() => {
+    if (!editor.current || pending || preview || disabled) return
+    const range = selectedPassage(editor.current, source, free)
+    if (!range || !source.slice(range.start, range.end).trim()) {
+      if (current && !current.answer && !value) update()
+      return
+    }
+    anchor(range.rect)
+    if (range.start === current?.start && range.end === current.end) return
+    mode(false)
+    write('')
+    update({ key: identity, source, start: range.start, end: range.end, instruction: '', versions: [], index: 0 })
+  })
+
+  const finish = useHandler((request: Request, reply: string) => {
+    const review = place.read().review
+    if (!review || request !== review.pending || review.source !== source || review.key !== identity) return
+    const next = { ...review, pending: undefined }
+    if (!reply) {
+      update(next)
+      fail(true)
+    } else if (request.ask || reply === original) {
+      update({ ...next, answer: request.ask ? reply : t('noPassageChanges') })
+    } else {
+      update({ ...next, versions: [...review.versions, reply], index: review.versions.length, answer: undefined })
+    }
+  })
+  const sending = useRef(false)
+  async function send(instruction: string, question: boolean) {
+    if (!current || busy || sending.current || !instruction.trim()) return
+    if (!conversation) { fail(true); return }
+    const prompt = formatMessage(t(question ? 'discussPrompt' : 'rewritePrompt'), {
+      title, selection: original, instruction: instruction.trim(),
+      previous: proposal ? formatMessage(t('previousSuggestion'), { text: proposal }) : '',
+    })
+    const request = { prompt, ask: question, after: conversation.chat.getSnapshot()?.navigation.items().at(-1)?.turn ?? -1 }
+    update({ ...current, pending: request, instruction: question ? current.instruction : instruction })
+    write('')
+    sending.current = true
+    try {
+      await conversation.send(prompt)
+    } catch {
+      finish(request, '')
+      write(instruction)
+    } finally {
+      sending.current = false
+    }
+  }
+
+  function resolve(choices: Record<number, boolean>) {
+    if (!current || busy) return
+    let result = source
+    for (let i = changes.length - 1; i >= 0; i--) {
+      const change = changes[i]
+      if (!change || choices[i] === false) continue
+      const start = current.start + change.beforeStart
+      result = result.slice(0, start) + change.afterText + result.slice(start + change.beforeText.length)
+    }
+    if (result !== source) apply(result)
+    close()
+  }
+  function choose(index: number, accept: boolean) {
+    const next = { ...decisions, [index]: accept }
+    if (Object.keys(next).length === changes.length) resolve(next)
+    else decide(next)
+  }
+  useLayoutEffect(() => {
+    if (!current || preview) return
+    const panel = toolbar.current
+    if (!panel) return
+    const position = () => {
+      const bounds = rect ?? editor.current?.getBoundingClientRect()
+      if (!bounds) return
+      const top = bounds.bottom + 8 + panel.offsetHeight <= window.innerHeight
+        ? bounds.bottom + 8 : bounds.top - panel.offsetHeight - 8
+      panel.style.left = String(Math.max(8, Math.min(bounds.left, window.innerWidth - panel.offsetWidth - 8))) + 'px'
+      panel.style.top = String(Math.max(8, Math.min(top, window.innerHeight - panel.offsetHeight - 8))) + 'px'
+    }
+    position()
+    window.addEventListener('resize', position)
+    return () => { window.removeEventListener('resize', position) }
+  }, [rect, current, preview, failed])
+  useLayoutEffect(() => {
+    if (preview) {
+      toolbar.current?.scrollIntoView({ block: 'nearest' })
+      input.current?.focus({ preventScroll: true })
+    }
+  }, [preview, proposal])
+  useEffect(() => {
+    if (!current || preview) return
+    function outside(event: PointerEvent) {
+      if (!(event.target instanceof Node) || toolbar.current?.contains(event.target) || editor.current?.contains(event.target)) return
+      if (!pending && !value) update()
+    }
+    document.addEventListener('pointerdown', outside)
+    return () => { document.removeEventListener('pointerdown', outside) }
+  }, [current, pending, preview, value])
+
+  const previousVersion = useHandler(() => { if (current) update({ ...current, index: current.index - 1 }) })
+  const nextVersion = useHandler(() => { if (current) update({ ...current, index: current.index + 1 }) })
+  const accept = useHandler(() => { resolve(decisions) })
+  const regenerate = useHandler(() => { if (current) void send(current.instruction, false) })
+  const quick = useHandler((event: React.MouseEvent<HTMLButtonElement>) => { void send(event.currentTarget.value, false) })
+  const editMode = useHandler(() => { mode(false) })
+  const askMode = useHandler(() => { mode(true) })
+  const submit = useHandler(() => { void send(value, ask) })
+  const acceptOne = useHandler((event: React.MouseEvent<HTMLButtonElement>) => { choose(Number(event.currentTarget.value), true) })
+  const discardOne = useHandler((event: React.MouseEvent<HTMLButtonElement>) => { choose(Number(event.currentTarget.value), false) })
+  const tools = current && (
+    <div ref={toolbar} className={preview ? styles.inlineTools : styles.selection} aria-label={t('selectionTitle')} role="group">
+      {!preview && <div className={styles.selectionText}>{original}</div>}
+      {current.answer && <div className={styles.answer}>{current.answer}</div>}
+      {preview && <div className={styles.toolbar}>
+        {current.versions.length > 1 && <>
+          <Button disabled={busy || current.index === 0} aria-label={t('earlierSuggestion')} onClick={previousVersion}>‹</Button>
+          <span>{current.index + 1} / {current.versions.length}</span>
+          <Button disabled={busy || current.index + 1 === current.versions.length} aria-label={t('laterSuggestion')} onClick={nextVersion}>›</Button>
+        </>}
+        <Button disabled={busy} variant="primary" onClick={accept}>{t(changes.length > 1 ? 'acceptAll' : 'acceptPassage')}</Button>
+        <Button disabled={busy} onClick={close}>{t('dropPassage')}</Button>
+        <Button disabled={busy} onClick={regenerate}>{t('anotherSuggestion')}</Button>
+      </div>}
+      {!preview && <div className={styles.toolbar}>{actions.map(action =>
+        <Button key={action} disabled={busy} value={t(action)} onClick={quick}>{t(action)}</Button>)}</div>}
+      <div className={styles.selectionInput}>
+        <Button aria-pressed={!ask} variant="ghost" onClick={editMode}>{t('rewriteSelection')}</Button>
+        <Button aria-pressed={ask} variant="ghost" onClick={askMode}>{t('discussSelection')}</Button>
+        <input ref={input} value={value} onChange={event => { write(event.target.value) }}
+          placeholder={t(ask ? 'askHint' : 'editHint')} aria-label={t(ask ? 'askHint' : 'editHint')}
+          onKeyDown={event => {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing && !event.ctrlKey && !event.metaKey) {
+              event.preventDefault()
+              void send(value, ask)
+            }
+          }} />
+        <Button disabled={busy || !value.trim()} onClick={submit}>{t('sendSelection')}</Button>
+        <Button variant="ghost" aria-label={t('cancel')} onClick={close}>×</Button>
+      </div>
+      {pending && <span role="status">{t('waitingSelection')}</span>}
+      {pending && conversation && <Waiting conversation={conversation} request={pending} finish={finish} />}
+      {failed && <span role="alert">{t('selectionFailed')}</span>}
+    </div>
+  )
+  return <div ref={editor} className={styles.selectionEditor} onSelect={event => {
+    if (!toolbar.current?.contains(event.target as Node)) select()
+  }} onKeyDown={event => {
+    if (event.nativeEvent.isComposing) return
+    const modifier = event.ctrlKey || event.metaKey
+    if (modifier && event.key.toLowerCase() === 'j') {
+      event.preventDefault()
+      select()
+      requestAnimationFrame(() => input.current?.focus())
+    }
+    if (!current) return
+    if (event.key === 'Escape' || (preview && modifier && event.key === 'Backspace')) {
+      event.preventDefault()
+      event.stopPropagation()
+      close()
+    }
+    if (preview && modifier && event.key === 'Enter') {
+      event.preventDefault()
+      resolve(decisions)
+    }
+  }}>
+    <div className={styles.editorContent} hidden={preview}>{children}</div>
+    {current && preview && <PassagePreview source={source} free={free} start={current.start} tools={tools}
+      changes={changes} replacements={changes.map((change, i) => {
+        if (decisions[i] !== undefined) return decisions[i] ? change.afterText : change.beforeText
+        return <span key={change.beforeStart}>
+          {change.beforeText && <del>{change.beforeText}</del>}
+          {change.afterText && <ins>{change.afterText}</ins>}
+          {changes.length > 1 && <span className={styles.pair}>
+            <Button disabled={busy} value={i} onClick={acceptOne}>{t('acceptPassage')}</Button>
+            <Button disabled={busy} value={i} onClick={discardOne}>{t('dropPassage')}</Button>
+          </span>}
+        </span>
+      })} />}
+    {!preview && tools && createPortal(tools, document.body)}
+  </div>
+}

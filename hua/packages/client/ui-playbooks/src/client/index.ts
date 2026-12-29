@@ -322,6 +322,17 @@ function registerPlaybooks(ctx: Context): void {
     amend: (step, draft) => ctx.remote.playbooks.amend(step, draft).then(unwrap),
     onDocumentUpdate: listener => ctx.on('hua/documents/client-updated', event => { listener(event.documentId) }),
     followWriting: (session, focus, signal) => ctx.remote.writingContext.follow(session, focus, signal),
+    selectionConversation: id => {
+      const sessions = ctx.get('sessions')
+      if (!sessions || !isClientSessions(sessions)) return
+      const binding = sessions.binding(id)
+      const conversation = ctx.get('uiConversation')
+      if (!binding || !conversation) return
+      return {
+        chat: conversation.binding(binding).target('chat'),
+        send: async text => { unwrap(await binding.session.prompt([{ type: 'text', text }], 'queue')) },
+      }
+    },
     showPlaceholder: (session, text) => ctx.slots.register({
       name: 'conversation.input.placeholder',
       select: owner => owner.sessionId === session ? text : null,

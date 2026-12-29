@@ -1,6 +1,14 @@
 /** 移植 mina document-reversal.test 的局部撤销、重叠和重做用例。 */
 import { expect, it } from 'vitest'
-import { draftChanges, reverseDraft } from '../src/revisions.ts'
+import { draftChanges, passageChanges, reverseDraft } from '../src/revisions.ts'
+
+it('同段中分开的建议可以分别处理，保留重复文字和表情', () => {
+  expect(passageChanges('夜🌃，灯亮了，夜🌃', '晨🌄，灯亮了，晨🌄')).toEqual([
+    { beforeStart: 0, beforeText: '夜🌃', afterStart: 0, afterText: '晨🌄' },
+    { beforeStart: 8, beforeText: '夜🌃', afterStart: 8, afterText: '晨🌄' },
+  ])
+  expect(passageChanges('相同', '相同')).toEqual([])
+})
 
 const before = 'Opening\nold first\nBridge\nold second\nEnding\n'
 const after = before.replaceAll('old', 'new')

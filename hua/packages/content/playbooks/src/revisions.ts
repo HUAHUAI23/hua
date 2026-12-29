@@ -1,5 +1,5 @@
 /** 移植 mina 的 document-diff 和 document-reversal。版本内从 1 开始编号，偏移按 UTF-16 计。 */
-import { diffLines } from 'diff'
+import { diffChars, diffLines } from 'diff'
 
 /** 两个相邻版本之间的一处修改。 */
 export interface DraftChange {
@@ -55,6 +55,36 @@ export function draftChanges(before: string, after: string): DraftChange[] | und
     if (changes.length > 5000) return
   }
   return changes
+}
+
+/** 将同一段内相隔的修改分开，按原稿坐标从后往前应用。
+ * @param before - 选中的原文。
+ * @param after - 助手建议的替换文字。
+ * @returns 逐处建议。计算量过大时将整个选区作为一处。
+ */
+export function passageChanges(before: string, after: string): DraftChange[] {
+  if (before === after) return []
+  const whole = [{ beforeStart: 0, afterStart: 0, beforeText: before, afterText: after }]
+  const parts = diffChars(before, after, { timeout: 100, maxEditLength: 2048 })
+  if (!parts) return whole
+  let a = 0
+  let b = 0
+  const edits: DraftChange[] = []
+  for (const { value, added, removed } of parts) {
+    const left = a
+    const right = b
+    if (!added) a += value.length
+    if (!removed) b += value.length
+    if (!added && !removed) continue
+    const last = edits.at(-1)
+    const merge = last && left - last.beforeStart - last.beforeText.length < 3
+    const beforeStart = merge ? last.beforeStart : left
+    const afterStart = merge ? last.afterStart : right
+    if (merge) edits.pop()
+    edits.push({ beforeStart, afterStart, beforeText: before.slice(beforeStart, a), afterText: after.slice(afterStart, b) })
+    if (edits.length > 100) return whole
+  }
+  return edits
 }
 
 interface Edit {
