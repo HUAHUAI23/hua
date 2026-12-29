@@ -176,6 +176,7 @@ export function apply(ctx: ClientContext): void {
       locale: NS,
       children: {
         'conversation.input.model.label': { kind: 'single', scope: 'session', inline: true },
+        'conversation.input.model.manage': { kind: 'single', scope: 'session' },
         'conversation.input.model.options': { kind: 'list', scope: 'session' },
         'conversation.input.model.pane': { kind: 'keyed', scope: 'session' },
       },
@@ -184,6 +185,7 @@ export function apply(ctx: ClientContext): void {
         const available = modelSelectable(sessions.subagentAddress(sessionId))
         return {
           available,
+          canManage: scope.slots.entriesOfSlot('conversation.input.model.manage').length > 0,
           directory: directory.store,
           load: () => {
             if (available) directory.load().catch(() => { /* surfaced on the store */ })

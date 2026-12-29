@@ -21,7 +21,7 @@ import { editDocument } from '../helpers/documents.ts'
 import { cropUpload } from '../helpers/image-crop.ts'
 import { uploadAndSeekVideo } from '../helpers/media.ts'
 import { connectAndGenerate, modelPluginAssistant, resumeAndRemove } from '../helpers/model-plugin.ts'
-import { generateImage } from '../helpers/product-ui.ts'
+import { closeConnectionResult, generateImage } from '../helpers/product-ui.ts'
 
 const sensitiveField = /refresh_?token|access_?token|device_?code|pkce_?verifier/iu
 
@@ -32,6 +32,7 @@ interface WebCloud {
 }
 
 interface WebOptions {
+  productModels?: boolean
   releaseUrl?: string
   restart?: boolean
   replay?: Parameters<typeof configureByok>[1]
@@ -41,7 +42,7 @@ async function withWeb(page: Page, run: (requests: unknown[], restarted: boolean
   const home = await mkdtemp(join(tmpdir(), 'hua-e2e-web-'))
   const password = randomBytes(18).toString('hex')
   try {
-    const providers = cloud ? undefined : await configureByok(home, options.replay)
+    const providers = cloud || options.productModels ? undefined : await configureByok(home, options.replay)
     try {
       await launch(false)
       if (cloud || options.restart) await launch(true)
@@ -57,7 +58,7 @@ async function withWeb(page: Page, run: (requests: unknown[], restarted: boolean
           HUA_WEB_VERSION: '1.2.3', HUA_WEB_RELEASE_URL: options.releaseUrl ?? '',
           HUA_HOME: home, DSH_HOME: join(home, 'dsh'), HUA_CLOUD_ENVIRONMENT: 'development',
           HUA_ACCOUNT_API_BASE_URL: cloud?.origin ?? '', HUA_AI_GATEWAY_BASE_URL: cloud?.origin ?? '',
-          HUA_MODEL_MODE: cloud ? 'real' : 'mock',
+          HUA_MODEL_MODE: cloud || options.productModels ? 'real' : 'mock',
           HUA_CATALOG_PUBLIC_KEYS: cloud ? JSON.stringify({ [cloud.origin]: [{ kid: 'catalog', x: cloud.catalogKey }] }) : '{}',
           HUA_ENTITLEMENT_PUBLIC_KEYS: cloud ? JSON.stringify({ [cloud.origin]: [cloud.publicKey] }) : '{}' },
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -672,3 +673,105 @@ async function verifyWebSignIn(page: Page) {
     }
   }
 }
+
+test('自定义对话模型与厂商清单共存，获取列表、单次测试、按名称添加并发送', async ({ page }) => {
+  page.setDefaultTimeout(15_000)
+  const calls: string[] = []
+  const server = createServer((request, response) => {
+    if (request.method === 'GET' && request.url === '/v1/models') {
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ data: [{ id: 'studio-chat' }, { id: 'studio-vision' }] }))
+      return
+    }
+    let body = ''
+    request.setEncoding('utf8').on('data', (chunk: string) => { body += chunk })
+    request.on('end', () => {
+      const { model } = JSON.parse(body) as { model: string }
+      calls.push(model)
+      if (model === 'studio-vision') {
+        response.writeHead(404)
+        response.end('model_not_found')
+        return
+      }
+      const chunk = {
+        id: 'uf6', object: 'chat.completion.chunk', created: 1, model,
+        choices: [{ index: 0, delta: { role: 'assistant', content: '山间的风吹过松林。' }, finish_reason: 'stop' }],
+      }
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      response.end(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`)
+    })
+  })
+  await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve) })
+  try {
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('Missing provider port')
+    await withWeb(page, async () => {
+      await page.goto(new URL('/auth', page.url()).href)
+      const consent = page.getByRole('button', { name: '同意使用文件主密钥' })
+      if (await consent.count()) {
+        await consent.click()
+        await expect(page.getByRole('alert')).toContainText('已启用文件主密钥')
+      }
+      await page.getByRole('link', { name: '返回 hua' }).click()
+      await useChinese(page)
+      const button = (name: string) => page.getByRole('button', { name, exact: true })
+      await button('新建会话').first().click()
+      await button('请选择模型').click()
+      await page.getByRole('menuitem', { name: '添加或管理模型' }).click()
+      await button('新增连接').click()
+      const dialog = page.getByRole('dialog', { name: '新增连接' })
+      await dialog.getByRole('radio', { name: /^OpenAI GPT/u }).click()
+      await button('继续').click()
+      await dialog.getByRole('radio', { name: /^中转站/u }).click()
+      await dialog.getByLabel('地址', { exact: true }).fill(`http://127.0.0.1:${address.port}/v1`)
+      await dialog.getByLabel('API 密钥', { exact: true }).fill('test-only')
+      await captureThemes(page, 'form')
+      await button('获取可用模型').click()
+      await expect(dialog.getByText(/已获取 2 个模型/u)).toBeVisible()
+      await captureThemes(page, 'list')
+      expect(calls).toEqual([])
+      await button('测试 studio-vision').click()
+      await expect(dialog.getByText(/找不到这个模型/u)).toBeVisible()
+      await captureThemes(page, 'failure')
+      await dialog.getByRole('checkbox', { name: 'studio-chat' }).check()
+      await button('保存连接').click()
+      await closeConnectionResult(dialog)
+      await button('返回').click()
+      const draft = page.locator('[data-composer-input][contenteditable=true]')
+      await draft.fill('写一句山林旁白')
+      await expect(button('发送消息')).toBeEnabled()
+      await expect(button('选择模型，当前 Chat Latest')).toHaveAttribute('aria-busy', 'false')
+      await button('选择模型，当前 Chat Latest').click()
+      await expect(page.locator('[data-model-menu]')).toHaveAttribute('aria-busy', 'false', { timeout: 8000 })
+      await page.getByRole('menuitem', { name: /^模型/u }).click()
+      await expect(page.getByRole('menuitemradio', { name: 'studio-chat' })).toBeAttached()
+      await page.getByRole('searchbox', { name: '搜索模型…' }).fill('mountain-v2')
+      await expect(page.locator('[data-model-menu]')).toContainText('添加这个模型', { timeout: 8000 })
+      await captureThemes(page, 'menu')
+      await page.getByRole('menuitem', { name: '添加这个模型' }).click()
+      const edit = page.getByRole('dialog', { name: '编辑连接' })
+      await expect(edit.getByLabel('模型名', { exact: true })).toHaveValue('mountain-v2')
+      await edit.getByLabel('显示名称（可选）').fill('山林助手')
+      await edit.getByRole('checkbox', { name: '支持看图' }).check()
+      await captureThemes(page, 'add')
+      await button('确认添加').click()
+      await button('保存连接').click()
+      await closeConnectionResult(edit)
+      await button('返回').click()
+      expect(calls).toEqual(['studio-vision'])
+      await expect(button('选择模型，当前 Chat Latest')).toHaveAttribute('aria-busy', 'false')
+      await button('选择模型，当前 Chat Latest').click()
+      await expect(page.locator('[data-model-menu]')).toHaveAttribute('aria-busy', 'false', { timeout: 8000 })
+      await page.getByRole('menuitem', { name: /^模型/u }).click()
+      await page.getByRole('menuitemradio', { name: '山林助手' }).click()
+      await expect(button('选择模型，当前 山林助手')).toBeVisible()
+      await expect(draft).toHaveText('写一句山林旁白')
+      await button('发送消息').click()
+      await expect(page.locator('[data-conversation-content]').getByText('山间的风吹过松林。')).toBeVisible()
+      expect(calls).toContain('mountain-v2')
+    }, { productModels: true })
+  } finally {
+    server.closeAllConnections()
+    await new Promise<void>(resolve => { server.close(() => { resolve() }) })
+  }
+})

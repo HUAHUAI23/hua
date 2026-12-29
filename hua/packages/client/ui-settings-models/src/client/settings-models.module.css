@@ -483,6 +483,30 @@
   border: 0;
 }
 
+.chatActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.chatActions > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.chatNames {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 8px;
+}
+
+.chatChoices {
+  max-height: 168px;
+  overflow-y: auto;
+  padding-inline-end: 4px;
+}
+
 .connectionSummary {
   display: flex;
   flex-wrap: wrap;

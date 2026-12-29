@@ -62,6 +62,7 @@ export interface ModelsSettingsSectionProps {
   readonly billing?: ModelBilling | undefined
   readonly actions: ModelsSettingsActions
   readonly t: (key: ModelsSettingsLocaleKey) => string
+  readonly modelFocus: PriceFocus<ModelRequest>
   readonly priceFocus: PriceFocus
   readonly tests: ConnectionTests
 }
@@ -73,13 +74,38 @@ const PAGE_KINDS: Record<ModelsSettingsSectionProps['page'], readonly Connection
 
 type LoadPhase = 'loading' | 'ready' | { error: ModelsSettingsLocaleKey }
 
+interface ModelRequest {
+  missing: string
+  provider: string | undefined
+}
+
+/** Settings shortcuts shown with the current session's model choices. */
+export function ModelManagement({ t, missing, provider, locked, dismiss, open }: ModelRequest & {
+  t: ModelsSettingsSectionProps['t']
+  locked: boolean
+  dismiss: () => void
+  open: (request: ModelRequest) => void
+}) {
+  const manage = (id: string) => {
+    dismiss()
+    open({ missing: id, provider })
+  }
+  return <>
+    {missing && <button type="button" role="menuitem" disabled={locked} className={styles.sourceMenu}
+      onClick={() => { manage(missing) }}>{t('addThisModel')}</button>}
+    <button type="button" role="menuitem" disabled={locked} className={styles.sourceMenu}
+      onClick={() => { manage('') }}>{t('manageChatModels')}</button>
+  </>
+}
+
 interface FormModalState {
+  readonly initialModel?: string
   /** Connection to edit; absent when adding one. */
   readonly connection?: ConnectionSettingsView
 }
 
 /** Render saved connections, the per-use source choice, and the collapsed price and model lists. */
-export function ModelsSettingsSection({ page, actions, priceFocus, tests, t, billing }: ModelsSettingsSectionProps) {
+export function ModelsSettingsSection({ page, actions, priceFocus, modelFocus, tests, t, billing }: ModelsSettingsSectionProps) {
   const assistant = page === 'assistant'
   const kinds = PAGE_KINDS[page]
   const [phase, setPhase] = useState<LoadPhase>('loading')
@@ -167,6 +193,14 @@ export function ModelsSettingsSection({ page, actions, priceFocus, tests, t, bil
   }, [requestedPrice])
 
   const saved = useMemo(() => connections.filter(item => item.source === 'byok'), [connections])
+  const modelRequest = useSyncExternalStore(modelFocus.subscribe, modelFocus.getSnapshot)
+  useEffect(() => {
+    if (!assistant || !modelRequest || phase !== 'ready') return
+    const connection = saved.find(item => `hua-${item.id}` === modelRequest.provider)
+      ?? (saved.length === 1 ? saved[0] : undefined)
+    setFormModal({ initialModel: modelRequest.missing, ...(connection && { connection }) })
+    modelFocus.consume()
+  }, [assistant, modelFocus, modelRequest, phase, saved])
   const cloud = useMemo(() => cloudKinds(connections), [connections])
   const usable = useMemo(() => connections.filter(item => !pluginUnavailable(item, vendors)), [connections, vendors])
   const shares = useMemo(() => connectionShares(usable, sources), [usable, sources])
@@ -322,7 +356,7 @@ export function ModelsSettingsSection({ page, actions, priceFocus, tests, t, bil
                     focus={priceFocus}
                     onMissingChange={setMissingPrices}
                     revision={JSON.stringify([sources.llm, connections
-                      .map(item => [item.id, item.enabled, item.upstream, item.models])])}
+                      .map(item => [item.id, item.enabled, item.upstream, item.models, item.includeCatalog, item.chatModelNames])])}
                     t={t}
                   />
                 </Fold>
@@ -337,6 +371,8 @@ export function ModelsSettingsSection({ page, actions, priceFocus, tests, t, bil
 
       {formModal ? (
         <ConnectionDialog
+          initialModel={formModal.initialModel}
+          probeChat={actions.probeChat}
           customChatModels={actions.customChatModels}
           connection={formModal.connection}
           connections={connections}

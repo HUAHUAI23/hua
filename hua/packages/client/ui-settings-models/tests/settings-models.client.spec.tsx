@@ -204,6 +204,7 @@ function renderSection(page: 'assistant' | 'generation', actions: ModelsSettings
       page={page}
       actions={actions}
       billing={options.billing}
+      modelFocus={createPriceFocus()}
       priceFocus={options.priceFocus ?? createPriceFocus()}
       t={options.t ?? translateEn}
       tests={options.tests ?? createConnectionTests()}
@@ -598,6 +599,58 @@ describe('ModelsSettingsSection', () => {
     }))
   })
 
+  it('adds an official chat model without replacing the catalog or automatically making a paid request', async () => {
+    const actions = createActions()
+    renderSection('assistant', actions)
+    await row('OpenAI Gateway')
+    fireEvent.click(screen.getByRole('button', { name: en.addConnection }))
+    const dialog = within(screen.getByRole('dialog'))
+    fireEvent.click(dialog.getByRole('radio', { name: /^OpenAI\s*GPT/u }))
+    fireEvent.click(dialog.getByRole('button', { name: en.dialogContinue }))
+    type(dialog.getByLabelText(en.fieldSecret), 'local')
+    expect(dialog.getByRole('checkbox', { name: en.allCatalog, checked: true })).toBeTruthy()
+    fireEvent.click(dialog.getByRole('button', { name: en.addChatModel }))
+    const id = dialog.getByLabelText(en.modelIdLabel)
+    const confirm = dialog.getByRole('button', { name: en.confirmModel })
+    for (const invalid of ['', '  ', '../hello', 'invalid name']) {
+      type(id, invalid)
+      fireEvent.click(confirm)
+      expect(dialog.getByText(en.invalidModel)).toBeTruthy()
+    }
+    type(id, ' gpt-4o ')
+    fireEvent.click(confirm)
+    expect(dialog.getByText(en.duplicateModel)).toBeTruthy()
+    type(id, ' studio/chat-v1 ')
+    type(dialog.getByLabelText(en.displayLabel), 'Studio')
+    fireEvent.click(confirm)
+    expect(dialog.getByRole('checkbox', { name: /^Studio/u, checked: true })).toBeTruthy()
+    expect(dialog.getByRole('checkbox', { name: /^GPT-4o/u, checked: true })).toBeTruthy()
+    fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
+    await dialog.findByTestId('connection-test-result')
+    expect(actions.upsertConnection).toHaveBeenCalledWith(expect.objectContaining({
+      vendor: 'openai', includeCatalog: true, models: ['studio/chat-v1'], chatModelNames: { 'studio/chat-v1': 'Studio' },
+    }))
+    expect(actions.probeChat).not.toHaveBeenCalled()
+  })
+
+  it('preserves a fixed selection when a listing is fetched and a second model is enabled', async () => {
+    const saved = { ...sampleConnections[0]!, vendor: 'openai', models: ['gpt-4o'] }
+    const actions = createActions({
+      listConnections: async () => [saved],
+      probeChat: async () => ({ outcome: 'ok', models: ['gpt-4o', 'local'] }),
+    })
+    renderSection('assistant', actions)
+    fireEvent.click(within(await row(saved.upstream)).getByRole('button', { name: en.actionManage }))
+    const dialog = within(screen.getByRole('dialog'))
+    fireEvent.click(dialog.getByRole('button', { name: en.listChatModels }))
+    fireEvent.click(await dialog.findByRole('checkbox', { name: 'local', checked: false }))
+    expect(dialog.getByRole('checkbox', { name: /^GPT-4.1/u, checked: false })).toBeTruthy()
+    fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
+    await dialog.findByTestId('connection-test-result')
+    expect(actions.upsertConnection).toHaveBeenCalledWith(expect.objectContaining({ models: ['gpt-4o', 'local'] }))
+    expect(actions.upsertConnection).not.toHaveBeenCalledWith(expect.objectContaining({ includeCatalog: true }))
+  })
+
   it('accepts typed model names for a chat service whose models are unknown', async () => {
     const actions = createActions()
     renderSection('assistant', actions)
@@ -612,12 +665,11 @@ describe('ModelsSettingsSection', () => {
     type(dialog.getByLabelText(en.fieldSecret), 'local')
     fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
     expect(dialog.getByText(en.errorModelsRequired)).toBeTruthy()
-    fireEvent.click(dialog.getByRole('button', { name: new RegExp(`^${en.fieldModels}`, 'u') }))
-    type(screen.getByRole('searchbox', { name: en.modelsSearchOrType }), 'qwen3:8b')
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Add “qwen3:8b”' }))
-    fireEvent.click(dialog.getByRole('button', { name: en.kitAdvanced }))
-    const vision = await dialog.findByRole('checkbox', { name: 'qwen3:8b' })
+    fireEvent.click(dialog.getByRole('button', { name: en.addChatModel }))
+    type(dialog.getByLabelText(en.modelIdLabel), 'qwen3:8b')
+    const vision = dialog.getByRole('checkbox', { name: en.fieldVision })
     fireEvent.click(vision)
+    fireEvent.click(dialog.getByRole('button', { name: en.confirmModel }))
     fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
     await dialog.findByTestId('connection-test-result')
     expect(actions.upsertConnection).toHaveBeenCalledWith(expect.objectContaining({ vendor: 'compatible', models: ['qwen3:8b'], visionModels: ['qwen3:8b'] }))
@@ -768,7 +820,6 @@ describe('ModelsSettingsSection', () => {
     renderSection('assistant', actions)
     fireEvent.click(within(await row(saved.upstream)).getByRole('button', { name: en.actionManage }))
     const dialog = within(screen.getByRole('dialog'))
-    fireEvent.click(dialog.getByRole('button', { name: new RegExp(en.kitAdvanced, 'u') }))
     const group = within(await dialog.findByRole('group', { name: en.fieldVision }))
     expect(group.queryByRole('checkbox', { name: 'gpt-4o' })).toBeNull()
     fireEvent.click(group.getByRole('checkbox', { name: 'local-vl', checked: true }))
@@ -932,7 +983,7 @@ describe('plugin apply', () => {
     const set = vi.fn()
     let block: { reason: string } | undefined
     const empty = {
-      status: 'ready', groups: [], failures: [], routable: false,
+      status: 'ready', groups: [], failures: [], routable: false as boolean | null,
       current: { provider: 'deepseek-official', model: 'default' },
     }
     const available = { ...empty, groups: [
@@ -1037,6 +1088,8 @@ describe('plugin apply', () => {
       update(available)
       expect(select).toHaveBeenCalledTimes(1)
       controller.usingDefault = false
+      update({ ...available, status: 'loading', routable: null })
+      expect(block).toEqual({ reason: en.sourceLoading, allowDraftEditing: true })
       update({ ...available, routable: true })
       expect(block).toBeUndefined()
       expect(screen.queryByText(en.selectAssistantModel)).toBeNull()

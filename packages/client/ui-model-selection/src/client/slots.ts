@@ -46,6 +46,12 @@ export type ModelMenuOptions = ModelMenuControls & {
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
+    /** Footer actions on the root and model panes. A failed search supplies the requested id. */
+    'conversation.input.model.manage': {
+      kind: 'single'
+      scope: 'session'
+      owner: ModelMenuControls & { missing: string; provider: string | undefined }
+    }
     /**
      * Session options appended after model and reasoning controls in the root menu.
      * Render each interactive entry as a `button` with role `menuitem`, `menuitemradio`, or `switch`:
@@ -94,6 +100,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 export interface ModelSelectInjected {
   /** Whether this session supports Agent-bound model inspection and selection. */
   available: boolean
+  /** Show model search even for short catalogs when the profile offers management. */
+  canManage?: boolean
   /** The session's shared directory store (same instance the /model popup reads). */
   directory: SnapshotStore<ModelDirectoryState>
   /** Ensure the shared advisory catalog is loaded (errors land on the store). */

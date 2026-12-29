@@ -12,7 +12,7 @@ import connectionsRemote from '@hua/connections/remote'
 import generationRemote from '@hua/generation/remote'
 import promptPacksRemote from '@hua/prompt-packs/remote'
 import usageRemote from '@hua/usage/remote'
-import { ModelsSettingsSection, type ModelsSettingsActions } from './ModelsSettingsSection.tsx'
+import { ModelManagement, ModelsSettingsSection, type ModelsSettingsActions } from './ModelsSettingsSection.tsx'
 import { createPriceFocus } from './price-focus.ts'
 import { createConnectionTests, type ConnectionTests } from './connection-tests.ts'
 import { registerBilling } from './model-billing.tsx'
@@ -231,6 +231,18 @@ function registerModelsSection(ctx: Context, tests: ConnectionTests): void {
     },
   }
 
+  const modelFocus = createPriceFocus<{ missing: string, provider: string | undefined }>()
+  ctx.slots.inject('conversation.input.model.manage', () => ctx.slots.register({
+    name: 'conversation.input.model.manage',
+    inject: () => ({
+      t,
+      open: (request: Parameters<typeof modelFocus.request>[0]) => {
+        if (request.missing) modelFocus.request(request)
+        else modelFocus.consume()
+        ctx.emit('settings/open-section', HUA_MODELS_SETTINGS_SECTION_ID)
+      },
+    }),
+  }, ModelManagement))
   const priceFocus = createPriceFocus()
   ctx.on('hua/models/open-price', modelKey => {
     priceFocus.request(modelKey)
@@ -244,7 +256,7 @@ function registerModelsSection(ctx: Context, tests: ConnectionTests): void {
     ctx.slots.inject('settings.section', () => ctx.slots.register({
       name: 'settings.section', id, order: 15,
       label: () => t(label),
-      inject: () => ({ page, actions, priceFocus, tests, t, billing: ctx.get('huaModelBilling') }),
+      inject: () => ({ page, actions, priceFocus, modelFocus, tests, t, billing: ctx.get('huaModelBilling') }),
     }, ModelsSettingsSection))
   }
 }
