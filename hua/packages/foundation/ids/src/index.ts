@@ -13,6 +13,8 @@ import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 export type CanvasId = Branded<'HuaCanvasId'>
 /** 画布内节点 id，由 Host 的 CNV 服务分配。 */
 export type NodeId = Branded<'HuaNodeId'>
+/** 生图节点与故事资产共用的造型 id。 */
+export type AssetVariantId = Branded<'HuaStoryAssetVariantId'>
 /** 画布内边 id，由 Host 的 CNV 服务分配。 */
 export type EdgeId = Branded<'HuaEdgeId'>
 /** 媒体库对象 id（B2 `media_objects`）。 */

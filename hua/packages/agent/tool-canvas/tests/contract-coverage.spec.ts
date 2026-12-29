@@ -58,6 +58,7 @@ const EXPECTED_OPEN_CANVAS_OPS: Readonly<Record<OpenCanvasOp, true>> = {
  * Contract fields that are intentionally not directly writable as raw Agent parameters, with explicit rationale.
  */
 export const EXCLUDED_CONTRACT_FIELDS: Readonly<Record<string, string>> = {
+  'NodeInit.image_generation.assetVariantId': '助手通过 prepare_asset_node 按资产或造型引用定位或新建参考图节点，由 Host 解析并绑定目标造型，不通过 canvas_add_nodes 直接填写造型 ID。',
   'NodeFrame.parentId': '节点分组归属必须经 canvas_group、canvas_ungroup、canvas_move_nodes(detach: true) 维护，禁止裸写 frame.parentId 以免破坏分组嵌套不变量。',
 }
 

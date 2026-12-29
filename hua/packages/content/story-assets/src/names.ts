@@ -1,7 +1,17 @@
 /** Scope-local asset names for prompt editing. Stored prompts retain the original keys. */
-import type { AssetView } from './contract.ts'
+import type { AssetVariant, AssetView } from './contract.ts'
 
-type NamedAsset = Pick<AssetView, 'type' | 'name' | 'refKey'>
+type NamedAsset = Pick<AssetView, 'type' | 'name' | 'refKey' | 'variantRefs'> & {
+  readonly variants?: readonly Pick<AssetVariant, 'refKey' | 'title'>[]
+}
+
+/**
+ * @param variants - Live looks in creation order.
+ * @returns Prompt labels without media or inheritance data.
+ */
+export function variantRefs(variants: readonly AssetVariant[]) {
+  return variants.map(({ refKey, title }) => ({ refKey, title }))
+}
 const kinds = { character: '角色', scene: '场景', prop: '道具' }
 const reserved = /^(?:char|scene|prop|var|img|voice|upload)_|^(?:prev|keyframe)$/
 const identity = (name: string) => name.normalize('NFKC').trim().toLowerCase()
@@ -38,11 +48,24 @@ export function assetNames(assets: readonly NamedAsset[]) {
       keys.set(quoted, key)
     }
   }
+  // Keep asset labels intact when adding compound names. Disambiguate duplicate
+  // titles and literal asset names such as “林岚 · 雨衣” in creation order.
+  for (const asset of assets) {
+    for (const variant of asset.variants ?? asset.variantRefs ?? []) {
+      const base = `${labels.get(asset.refKey)} · ${variant.title}`
+      let label = base
+      for (let suffix = 2; keys.has(label) || ambiguous.has(identity(label)); suffix++) {
+        label = `${base}（${suffix}）`
+      }
+      labels.set(variant.refKey, label)
+      keys.set(label, variant.refKey)
+    }
+  }
   const tokens = [...new Set([...keys.keys(), ...bare])]
     .sort((a, b) => b.length - a.length)
 
   function display(text: string) {
-    return text.replace(/(?<!@)@((?:char|scene|prop)_[\w-]+)/g, (token, key: string) => {
+    return text.replace(/(?<!@)@((?:char|scene|prop|var)_[\w-]+)/g, (token, key: string) => {
       const label = labels.get(key)
       return label ? '@' + label : token
     })

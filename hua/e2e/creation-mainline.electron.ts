@@ -839,7 +839,7 @@ test('同一创作主线全部由人手动操作画布与成片，不经助手�
       await captureWalkthroughStep(app.page, 'manual-03-ep1-text-node-selected')
 
       const board = await app.openAssetsBoard()
-      await board.getByRole('button', { name: '新建', exact: true }).click()
+      await board.getByRole('button', { name: '手动新建', exact: true }).click()
       await app.page.getByPlaceholder(/输入清晰/).fill('林岚')
       await app.page.getByPlaceholder(/补充外貌/).fill('穿黄色雨衣的守夜人')
       await app.page.getByRole('button', { name: '创建资产', exact: true }).click()

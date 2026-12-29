@@ -62,6 +62,8 @@ export const storyAssetsKeys = {
 
 /** Remote data and event operations injected into the Story Assets board. */
 export interface StoryAssetsActions {
+  /** Script documents and writing projects on this canvas or in its workspace. */
+  readonly hasScript?: (canvas: CanvasMeta) => Promise<boolean>
   /** List available canvases used to pick a canvas asset scope. */
   directory?(): Promise<CanvasListValue>
   readonly listCanvases: () => Promise<readonly CanvasMeta[]>

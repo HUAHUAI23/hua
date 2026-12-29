@@ -58,6 +58,7 @@ export interface CanvasNodeContextValue extends RunPricing {
   subscribeNode?: ((id: string, listener: () => void) => () => void) | undefined
   getRuntime?: ((id: NodeId) => CanvasNodeRuntimeState | undefined) | undefined
   subscribeRuntime?: ((id: NodeId, listener: () => void) => () => void) | undefined
+  assetHighlights?: { isHighlighted(id: string): boolean; subscribe(id: string, listener: () => void): () => void }
   editing?: { isHighlighted(id: string): boolean; subscribe(id: string, listener: () => void): () => void }
   isHighlighted?: ((id: string) => boolean) | undefined
   subscribeHighlight?: ((id: string, listener: () => void) => () => void) | undefined
@@ -407,6 +408,10 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
     useCallback(listener => ctx?.editing?.subscribe(id, listener) ?? noopSubscribe(), [ctx, id]),
     () => ctx?.editing?.isHighlighted(id) ?? false,
   )
+  const assetUsed = useSyncExternalStore(
+    useCallback(listener => ctx?.assetHighlights?.subscribe(id, listener) ?? noopSubscribe(), [ctx, id]),
+    () => ctx?.assetHighlights?.isHighlighted(id) ?? false,
+  )
   const highlighted = useSyncExternalStore(subscribeHighlight, getHighlighted, getHighlighted) || editing
 
   const updateNodeInternals = useUpdateNodeInternals()
@@ -602,6 +607,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
       <div
         className={css.nodeShell}
         data-node-id={node.id}
+        data-asset-highlighted={assetUsed || undefined}
         data-node-type={node.data.nodeType}
         data-agent-origin={attribution?.author}
         data-agent-highlighted={highlighted ? 'true' : undefined}
@@ -623,6 +629,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
     <div
       className={isGroup ? css.groupNodeShell : css.nodeShell}
       data-node-id={node.id}
+      data-asset-highlighted={assetUsed || undefined}
       data-node-type={node.data.nodeType}
       data-agent-origin={attribution?.author}
       data-agent-highlighted={highlighted ? 'true' : undefined}

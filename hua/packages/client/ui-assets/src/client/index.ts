@@ -2,6 +2,8 @@
 import { IconLayersOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {} from '@deepseek-ai/dsh-client-ui-file-actions/client'
 import type {} from '@hua/canvas-yjs/remote'
+import type {} from '@hua/documents/remote'
+import type {} from '@hua/playbooks/remote'
 import storyAssetsRemote from '@hua/story-assets/remote'
 import assetActionsRemote from '@hua/ui-assets/remote'
 import type { Context } from '@deepseek-ai/cordis'
@@ -25,6 +27,7 @@ import { en, zh, type AssetsLocaleKey } from './locales.ts'
 import {
   createStoryAssetsQueryClient,
   invalidateStoryAssetsChange,
+  resolveCanvasAssetScope,
   storyAssetsKeys,
   type StoryAssetsActions,
 } from './queries.ts'
@@ -112,7 +115,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const disposeAssets = await ctx.remote.$mount(storyAssetsRemote)
   try {
     const disposeActions = await ctx.remote.$mount(assetActionsRemote)
-    ctx.inject(['remote.storyAssets', 'remote.assetActions'], registerAssets)
+    ctx.inject(['remote.storyAssets', 'remote.assetActions', 'remote.documents', 'remote.playbooks'], registerAssets)
     return async () => { await Promise.all([disposeAssets(), disposeActions()]) }
   } catch (error) {
     await disposeAssets()
@@ -185,6 +188,15 @@ function registerAssets(ctx: Context): void {
     },
     directory: () => ctx.remote.canvas.list(ctx.bail('hua/workspace/current-session')).then(unwrap),
     listCanvases: async () => (await ctx.remote.canvas.list(undefined).then(unwrap)).items,
+    async hasScript(canvas) {
+      const scope = resolveCanvasAssetScope(canvas)
+      const [documents, projectDocuments, scripts] = await Promise.all([
+        ctx.remote.documents.list({ kind: 'canvas', id: canvas.id }, { kind: 'script' }).then(unwrap),
+        scope.kind === 'project' ? ctx.remote.documents.list(scope, { kind: 'script' }).then(unwrap) : [],
+        ctx.remote.playbooks.list(scope, { limit: 1 }).then(unwrap),
+      ])
+      return documents.length > 0 || projectDocuments.length > 0 || scripts.items.length > 0
+    },
     listAssets: (scope, filter) => ctx.remote.storyAssets.list(scope, filter).then(unwrap),
     listReservedRefs: (scope) => ctx.remote.storyAssets.reservedRefs(scope).then(unwrap),
     getAsset: (id) => ctx.remote.storyAssets.get(id).then(unwrap),

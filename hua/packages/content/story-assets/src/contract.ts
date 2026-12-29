@@ -2,12 +2,12 @@
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { AssetVideo, TaskInitiator } from '@hua/contracts'
-import { uuidv7, type CanvasId, type MediaObjectId, type NodeId, type ProjectId } from '@hua/ids'
+import { uuidv7, type AssetVariantId, type CanvasId, type MediaObjectId, type NodeId, type ProjectId } from '@hua/ids'
 
 /** Stable asset identity across renames. */
 export type AssetId = Branded<'HuaStoryAssetId'>
 /** One state of an asset, including its default state. */
-export type VariantId = Branded<'HuaStoryAssetVariantId'>
+export type VariantId = AssetVariantId
 /** One binding between a variant and a media object. */
 export type AssetImageId = Branded<'HuaStoryAssetImageId'>
 
@@ -78,6 +78,8 @@ export interface AssetView {
   readonly description: string | null
   readonly videoCount: number
   readonly voiceMediaId: MediaObjectId | null
+  /** Display vocabulary for prompt editors without loading images or inheritance. */
+  readonly variantRefs?: readonly Pick<AssetVariant, 'title' | 'refKey'>[]
   readonly defaultVariantId: VariantId
   readonly origin: TaskInitiator
 }

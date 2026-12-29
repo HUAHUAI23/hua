@@ -831,6 +831,21 @@ describe('GenerationComposer & video run/cancel', () => {
     },
   )
 
+  it('shows the look name and saves its exact key after pasting into a prompt', () => {
+    const node = makeVideoNode({ model: seedance20Model.key, prompt: '@var_iris-rain 夜景' })
+    const onChangeNode = vi.fn()
+    const names = assetNames([{ type: 'character', name: '林岚', refKey: 'char_iris',
+      variantRefs: [{ title: '雨衣', refKey: 'var_iris-rain' }] }])
+    render(<AssetNamesContext.Provider value={names}>
+      <GenerationComposer id={node.id} node={node} t={translate} urlFor={defaultMediaUrlFor}
+        models={[seedance20Model]} onChangeNode={onChangeNode} />
+    </AssetNamesContext.Provider>)
+    const prompt = screen.getByLabelText<HTMLTextAreaElement>('prompt')
+    expect(prompt.value).toBe('@林岚 · 雨衣 夜景')
+    fireEvent.change(prompt, { target: { value: '港口 @林岚 · 雨衣' } })
+    expect(onChangeNode).toHaveBeenCalledWith(expect.objectContaining({ prompt: '港口 @var_iris-rain' }))
+  })
+
   it('keeps a shorter scene reference when punctuation changes after the prompt', () => {
     const node = makeVideoNode({ model: seedance20Model.key, prompt: '@scene_1口岸' })
     const onChangeNode = vi.fn()

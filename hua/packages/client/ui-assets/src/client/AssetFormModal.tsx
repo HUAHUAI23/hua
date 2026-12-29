@@ -20,6 +20,7 @@ export type FormTargetStatus = 'valid' | 'missing' | 'changed' | 'error'
 export interface AssetFormModalProps {
   /** Existing asset when editing, or `null` when creating a new asset. */
   readonly asset: AssetView | null
+  readonly initialType?: AssetType
   /** Live assets in the locked target scope used to block silent duplicate-name overwrites. */
   readonly existingAssets: readonly AssetView[]
   /** Query readiness of the locked target scope's assets and reserved ref keys for create mode. */
@@ -49,6 +50,7 @@ export interface AssetFormModalProps {
  */
 export function AssetFormModal({
   asset,
+  initialType,
   existingAssets,
   scopeDataState = 'ready',
   targetStatus = 'valid',
@@ -61,7 +63,7 @@ export function AssetFormModal({
   onClose,
 }: AssetFormModalProps) {
   const isEdit = asset !== null
-  const [type, setType] = useState<AssetType>(asset?.type ?? 'character')
+  const [type, setType] = useState<AssetType>(asset?.type ?? initialType ?? 'character')
   const [name, setName] = useState(asset?.name ?? '')
   const [description, setDescription] = useState(asset?.description ?? '')
   const [nameMissing, setNameMissing] = useState(false)

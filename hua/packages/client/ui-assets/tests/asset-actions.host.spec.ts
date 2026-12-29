@@ -10,7 +10,7 @@ import { apply as applyCanvas, CanvasRemoteController, Config as CanvasConfig } 
 import { openTestDatabase } from '@hua/db'
 import { apply as applyMedia, Config as MediaConfig } from '@hua/media-store'
 import { TaskInitiatorSchema, type CanvasNode } from '@hua/contracts'
-import { newCanvasId, newMediaObjectId, newNodeId, newProjectId, type CanvasId, type MediaObjectId, type NodeId } from '@hua/ids'
+import { newCanvasId, newMediaObjectId, newNodeId, newProjectId, newSlotItemId, type CanvasId, type MediaObjectId, type NodeId } from '@hua/ids'
 import type { ImportOptions, MediaObject, MediaStoreHost } from '@hua/media-store'
 import { createFakeStoryAssets, newVariantId, type AssetScope } from '@hua/story-assets'
 import {
@@ -94,8 +94,7 @@ function createHostFixture() {
               id: nodeId,
               createdBy: 'person',
               data: {
-                nodeType: 'image_generation',
-                title: op.node.title,
+                ...op.node,
                 prompt: op.node.prompt ?? '',
                 params: op.node.params ?? {},
                 mediaSlots: op.node.mediaSlots ?? {},
@@ -444,7 +443,7 @@ describe('AssetActionsRemote (Host)', () => {
     const detail = storyAssets.get(alice.id)
     const ep02 = detail.variants.find(item => item.stateKey === 'ep02')!
 
-    // A default-state node referencing @char_alice already exists on the canvas.
+    // The prepared default node remains associated even after editing its prompt.
     const defaultNodeId = newNodeId()
     nodes.push({
       id: defaultNodeId,
@@ -452,7 +451,8 @@ describe('AssetActionsRemote (Host)', () => {
       data: {
         nodeType: 'image_generation',
         title: 'Alice',
-        prompt: `@${detail.refKey} Red coat detective`,
+        assetVariantId: alice.defaultVariantId,
+        prompt: 'Edited portrait',
         params: {},
         mediaSlots: {},
         mediaView: { versions: [] },
@@ -460,7 +460,7 @@ describe('AssetActionsRemote (Host)', () => {
       frame: { position: { x: 80, y: 80 } },
     })
 
-    // Default variant locates the existing @char_alice node.
+
     const locatedBase = service.openImageNode({ canvasId, assetId: alice.id, variantId: alice.defaultVariantId })
     expect(locatedBase).toEqual({ canvasId, nodeId: defaultNodeId, created: false })
 
@@ -482,6 +482,26 @@ describe('AssetActionsRemote (Host)', () => {
     const locatedEp02 = service.openImageNode({ canvasId, assetId: alice.id, variantId: ep02.id })
     expect(locatedEp02).toEqual({ canvasId, nodeId: createdEp02.nodeId, created: false })
     expect(nodes).toHaveLength(2)
+  })
+
+  it.each(['prompt', 'inputImages'])('creates a producer for a character only used in a shot via %s', source => {
+    const { service, storyAssets, canvasId, nodes } = createHostFixture()
+    const asset = storyAssets.upsert({ kind: 'canvas', id: canvasId }, { type: 'character', name: '林岚' }, { author: 'person' })
+    const image = source === 'inputImages' && storyAssets.addImage(asset.defaultVariantId, newMediaObjectId())
+    nodes.push({
+      id: newNodeId(), createdBy: 'person',
+      data: {
+        nodeType: 'image_generation', title: '林岚', params: {}, mediaView: { versions: [] },
+        prompt: image ? '码头' : `@${asset.refKey} 在码头争吵`,
+        mediaSlots: image ? { inputImages: [{
+          id: newSlotItemId(), order: 0, required: true, source: { type: 'media_object', mediaObjectId: image.mediaId },
+        }] } : {},
+      },
+      frame: { position: { x: 420, y: 100 } },
+    })
+    const result = service.openImageNode({ canvasId, assetId: asset.id })
+    expect(result.created).toBe(true)
+    expect(service.openImageNode({ canvasId, assetId: asset.id })).toEqual({ ...result, created: false })
   })
 
   it('locates an existing image_generation node that already contains a bound variant mediaId', () => {

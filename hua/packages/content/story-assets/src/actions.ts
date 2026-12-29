@@ -1,103 +1,12 @@
 /** 状态保存与画布节点准备共用 Host 当前数据，写入来源由调用入口提供。 */
 import type { Context } from '@deepseek-ai/cordis'
 import { CanvasError, type CanvasOrigin } from '@hua/canvas'
-import { CanvasIdSchema, type CanvasNode, type TaskInitiator } from '@hua/contracts'
-import type { MediaObjectId, NodeId } from '@hua/ids'
+import { CanvasIdSchema, type TaskInitiator } from '@hua/contracts'
+import { imageProducers } from './image-nodes.ts'
 import {
   AssetError, type AssetDetail, type AssetVariant, type AssetView,
   type OpenAssetImageNodeRequest, type OpenAssetImageNodeResult, type SaveAssetVariantRequest,
 } from './contract.ts'
-
-const DEFAULT_NODE_WIDTH = 280
-const DEFAULT_NODE_HEIGHT = 240
-const NODE_COLUMN_STEP = 320
-const NODE_ROW_STEP = 280
-const NODE_START_X = 80
-const NODE_START_Y = 80
-
-function isImageGenerationNode(
-  node: CanvasNode,
-): node is CanvasNode & { readonly data: Extract<CanvasNode['data'], { readonly nodeType: 'image_generation' }> } {
-  return node.data.nodeType === 'image_generation'
-}
-
-function collectNodeMediaIds(node: CanvasNode): ReadonlySet<MediaObjectId> {
-  const ids = new Set<MediaObjectId>()
-  if (!isImageGenerationNode(node)) return ids
-  for (const version of node.data.mediaView.versions) {
-    for (const mediaId of version.mediaIds) ids.add(mediaId)
-  }
-  const slots = node.data.mediaSlots.inputImages
-  if (slots) {
-    for (const item of slots) {
-      if (item.source.type === 'media_object') ids.add(item.source.mediaObjectId)
-    }
-  }
-  return ids
-}
-
-function promptReferencesKey(prompt: string, refKey: string): boolean {
-  const escaped = refKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return new RegExp(`@${escaped}(?![a-z0-9-])`, 'i').test(prompt)
-}
-
-function findAssociatedImageNode(
-  nodes: readonly CanvasNode[],
-  detail: AssetDetail,
-  variant: AssetVariant,
-): NodeId | undefined {
-  const imageNodes = nodes.filter(isImageGenerationNode)
-  if (imageNodes.length === 0) return undefined
-
-  const isDefaultVariant = variant.id === detail.defaultVariantId || variant.stateKey === 'base'
-  const variantMediaIds = new Set(
-    detail.images.filter(image => image.variantId === variant.id).map(image => image.mediaId),
-  )
-
-  // Priority 1: image node referencing the specific variant @var_* or its bound media.
-  for (const node of imageNodes) {
-    if (promptReferencesKey(node.data.prompt, variant.refKey)) return node.id
-    if (variantMediaIds.size > 0) {
-      const nodeMedia = collectNodeMediaIds(node)
-      for (const id of variantMediaIds) {
-        if (nodeMedia.has(id)) return node.id
-      }
-    }
-  }
-
-  // Only fall back to asset-level @ref / asset-wide media when targeting the default variant.
-  // Explicitly selected non-default variants must not jump to a default-state node.
-  if (!isDefaultVariant) return undefined
-
-  const assetMediaIds = new Set(detail.images.map(image => image.mediaId))
-  for (const node of imageNodes) {
-    if (promptReferencesKey(node.data.prompt, detail.refKey)) return node.id
-    if (assetMediaIds.size > 0) {
-      const nodeMedia = collectNodeMediaIds(node)
-      for (const id of assetMediaIds) {
-        if (nodeMedia.has(id)) return node.id
-      }
-    }
-  }
-
-  return undefined
-}
-
-function nextNodePosition(nodes: readonly CanvasNode[]): { readonly x: number; readonly y: number } {
-  if (nodes.length === 0) return { x: NODE_START_X, y: NODE_START_Y }
-  const index = nodes.length
-  const col = index % 3
-  const row = Math.floor(index / 3)
-  let maxRight = NODE_START_X
-  for (const node of nodes) {
-    const right = node.frame.position.x + (node.frame.size?.width ?? DEFAULT_NODE_WIDTH)
-    if (right > maxRight) maxRight = right
-  }
-  return {
-    x: col === 0 ? maxRight + 60 : NODE_START_X + col * NODE_COLUMN_STEP,
-    y: NODE_START_Y + row * NODE_ROW_STEP,
-  }
-}
 
 function buildInitialPrompt(detail: AssetDetail, variant: AssetVariant): string {
   const refTag = variant.stateKey === 'base' ? `@${detail.refKey}` : `@${variant.refKey}`
@@ -174,7 +83,7 @@ export class AssetActions {
     if (!variant) throw new AssetError('HUA_ASSET_VARIANT_NOT_FOUND')
 
     const snapshot = this.ctx.canvas.read(canvasId)
-    const existingNodeId = findAssociatedImageNode(snapshot.nodes, detail, variant)
+    const existingNodeId = imageProducers(snapshot.nodes)(variant.id, detail.images)
     if (existingNodeId) {
       return { canvasId, nodeId: existingNodeId, created: false }
     }
@@ -185,12 +94,9 @@ export class AssetActions {
       tempId,
       node: {
         nodeType: 'image_generation',
+        assetVariantId: variant.id,
         title: buildNodeTitle(detail, variant),
         prompt: buildInitialPrompt(detail, variant),
-      },
-      frame: {
-        position: nextNodePosition(snapshot.nodes),
-        size: { width: DEFAULT_NODE_WIDTH, height: DEFAULT_NODE_HEIGHT },
       },
     }], origin)
 
