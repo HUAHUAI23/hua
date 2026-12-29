@@ -61,12 +61,26 @@ function page<T extends Row>(rows: T[], { limit = 20, cursor }: { limit?: number
   return { items, ...(last && start + limit < rows.length && { nextCursor: last.taskId }) }
 }
 
+/** 助手检查和列出任务时只提供可执行的操作，不暴露厂商回执和报错原文。 */
+export function taskGuidance(task: GenTask) {
+  if (task.status === 'cancelled' && task.source === 'byok' && task.errorDetail) {
+    return '本地已停止跟踪，厂商可能仍会计费。请先核实，勿重新提交。'
+  }
+  if (!task.modelDisplay?.unavailable) return
+  if (task.status === 'queued') return '模型不可用，任务尚未发送。可取消，或请用户重新启用插件后继续，勿重新提交。'
+  if (task.status === 'submitting') return '模型不可用，尚未收到回执，可能已计费。暂时无法取消，请用户重新启用插件核对原请求，勿重新提交。'
+  if (task.status === 'running') return '模型不可用，厂商已受理。请用户重新启用插件后继续查询。取消只能停止本地跟踪，厂商仍可能计费，勿重新提交。'
+}
+
 function generationRow(task: GenTask) {
+  const summary = taskGuidance(task)
   const { canvasId, nodeId, initiator } = task.origin
   return {
     taskId: task.id, kind: 'generation', canvasId, nodeId, author: initiator.author,
     status: task.status, model: task.model, createdAt: task.createdAt, updatedAt: task.updatedAt,
     attempt: task.attempt, ...(task.errorCode && { errorCode: task.errorCode }),
+    ...(task.modelDisplay?.unavailable && { modelUnavailable: true }),
+    ...(summary && { summary }),
   }
 }
 

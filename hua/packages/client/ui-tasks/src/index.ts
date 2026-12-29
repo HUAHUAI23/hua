@@ -166,6 +166,7 @@ export class TaskQueueRemote extends TypertRemoteService {
       ...(task.source !== 'cloud' && task.errorDetail ? { errorDetail: task.errorDetail } : {}),
       source: task.source,
       ...(task.cloudDisplay && { cloudDisplay: task.cloudDisplay }),
+      ...(task.modelDisplay && { modelDisplay: task.modelDisplay }),
       canvasId: task.origin.canvasId,
       nodeId: task.origin.nodeId,
       initiatorAuthor: task.origin.initiator.author,

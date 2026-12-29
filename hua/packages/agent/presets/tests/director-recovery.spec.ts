@@ -23,7 +23,7 @@ import { Playback } from '../../../../evals/run.ts'
 import { createCaller } from '../../../generation/generation-openai-images/src/caller.ts'
 import { binding, routeResolver } from '../../../generation/gen-tasks/tests/fixture.ts'
 import { presetId } from '../src/index.ts'
-import { host, route } from './host.ts'
+import { host, route, taskConnections } from './host.ts'
 
 const sessionId = SessionId('director-recovery')
 
@@ -64,15 +64,9 @@ async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot, budget:
       const { http } = fake
       const connection = http
         ? { ...binding, format: http.caller.format, kind: http.spec.kind, models: [http.spec.key] }
-        : binding
+        : { ...binding, models: [openAIImageSpec.key] }
       const backup = { ...connection, id: ConnectionIdSchema.parse('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b003') }
-      const routes = http?.backup ? [connection, backup] : [connection]
-      ctx.provide('connections', {
-        resolveSource: () => 'byok', list: () => routes,
-        select: ({ excludedConnectionIds }: Parameters<tasks.GenTaskDependencies['selectConnection']>[0]) =>
-          routes.find(route => !excludedConnectionIds?.includes(route.id)) ?? connection,
-        selector: { reportSuccess: vi.fn(), reportFailure: vi.fn(), release: vi.fn() },
-      })
+      ctx.provide('connections', taskConnections(http?.backup ? [connection, backup] : [connection]))
       if (http) {
         const { spec, caller, transport } = http
         ctx.provide('generationRouteResolver', {
@@ -945,6 +939,14 @@ it('reserves and settles an approved retry of a manual task against the retrying
   expect(await invoke('list_node_attempts', { nodeId: a }, 'history')).toMatchObject({
     value: { items: [{ taskId, status: 'failed', author: 'person', prompt: 'a' }] },
   })
+  const candidates = vi.spyOn(ctx.connections.selector, 'candidates').mockReturnValueOnce([])
+  expect(await invoke('retry_task', { taskId }, 'disconnected')).toMatchObject({
+    isError: true, error: { info: { code: 'HUA_GEN_CONNECTION_MISSING' } },
+  })
+  expect(candidates).toHaveBeenCalledWith({ kind: 'image', model: openAIImageSpec.key, source: 'byok' })
+  expect(ask).not.toHaveBeenCalled()
+  expect(fake.submit).toHaveBeenCalledOnce()
+  expect(ctx.huaDb.read(db => tasks.readTaskReservations(db, sessionId))).toEqual([])
   expect(await invoke('retry_task', { taskId }, 'retry')).toMatchObject({ value: { taskId, status: 'queued' } })
   await vi.waitFor(() => { expect(ctx.genTasks.list()).toMatchObject([{ id: taskId, status: 'running', attempt: 2 }]) })
   expect(await invoke('retry_task', { taskId }, 'duplicate')).toMatchObject({ isError: true })

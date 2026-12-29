@@ -142,6 +142,10 @@ export function sortTasks(tasks: readonly TaskQueueItem[]): TaskQueueItem[] {
   })
 }
 
+function displayRevision({ cloudDisplay, modelDisplay }: TaskQueueItem): number {
+  return cloudDisplay?.revision ?? modelDisplay?.revision ?? 0
+}
+
 /**
  * Merge a streamed or mutated task update into the current list without regressing `statusVersion`.
  * @param current - existing task items.
@@ -154,7 +158,7 @@ export function mergeTaskUpdate(
 ): TaskQueueItem[] {
   const existing = current.find(item => item.taskId === incoming.taskId)
   if (existing && (incoming.statusVersion < existing.statusVersion
-    || (incoming.statusVersion === existing.statusVersion && (incoming.cloudDisplay?.revision ?? 0) < (existing.cloudDisplay?.revision ?? 0)))) {
+    || (incoming.statusVersion === existing.statusVersion && displayRevision(incoming) < displayRevision(existing)))) {
     return [...current]
   }
   const next = existing
@@ -237,6 +241,8 @@ export function mapTaskErrorLocaleKey(errorCode?: string): TasksLocaleKey {
   switch (errorCode) {
     case 'HUA_GEN_INVALID_CONFIG':
       return 'errorInvalidConfig'
+    case 'HUA_GEN_MODEL_NOT_FOUND':
+      return 'errorModelUnavailable'
     case 'HUA_GEN_CONNECTION_MISSING':
       return 'errorConnectionMissing'
     case 'HUA_TASK_SUBMISSION_UNKNOWN':

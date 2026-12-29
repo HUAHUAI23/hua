@@ -1,6 +1,6 @@
 /** Per-node run-state corner badge, status/progress bar, error retry, and unknown confirmation dialog. */
 
-import { Button, CloseButton } from '@hua/ui-kit/client'
+import { Button, CloseButton, generationPause } from '@hua/ui-kit/client'
 import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { IconShieldOutlineRegular, IconWarningOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { createPortal } from 'react-dom'
@@ -10,7 +10,7 @@ import type { CanvasFlowActions, CanvasNodeRunStatus } from '../types.ts'
 import { localizeGenerationError } from './generation-composer.tsx'
 import type { CanvasNodeRuntimeState, CanvasTranslate, RunStateSyncStatus } from './node-registry.ts'
 import { downstreamNodes, RunEstimate, useRunPrice, type RunPricing } from './run-price.tsx'
-import { isSettledNodeRunStatus } from './node-runtime.ts'
+import { isSettledNodeRunStatus, stoppedLocally } from './node-runtime.ts'
 import css from './surface.module.css'
 
 /** Effective visual run-state projected onto a canvas node overlay. */
@@ -167,10 +167,12 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
   if ((!displayStatus && !isStale) || !runtime) return null
 
   const hint = cloud?.pause ?? (phase === 'succeeded' || phase === 'cancelled' || phase === 'failed' || phase === 'unknown' ? undefined : phase)
-  const guidance = hint && t(`cloudHint_${hint}`)
+  const modelPaused = generationPause(runtime)
+  const paused = Boolean(cloud?.pause) || modelPaused
+  const guidance = modelPaused ? t(modelPaused) : hint && t(`cloudHint_${hint}`)
   const label = cloud
     ? `${t('sourceCloud')} · ${t(`cloud_${cloud.phase}`)}`
-    : displayStatus && `${runtime.byok ? t('sourceOwn') + ' · ' : ''}${badgeLabel(displayStatus, t)}`
+    : displayStatus && `${runtime.byok ? t('sourceOwn') + ' · ' : ''}${modelPaused && active ? t('statusPaused') : badgeLabel(displayStatus, t)}`
   const canRetry = !blocked && Boolean(flows) && !runtime.uploadingMedia && runStateSync === 'ready' && !retrying
   const progressValue = active
     ? (runtime.progress !== undefined ? clampProgress(runtime.progress) : DEFAULT_STAGE_PROGRESS[displayStatus])
@@ -275,7 +277,8 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
     : t('skippedDetail')
 
   const staleSummary = retryError ?? staleText
-  const showStatusBar = displayStatus !== undefined && displayStatus !== 'succeeded' && displayStatus !== 'cancelled'
+  const localOnly = stoppedLocally(runtime)
+  const showStatusBar = displayStatus !== undefined && displayStatus !== 'succeeded' && (displayStatus !== 'cancelled' || localOnly)
 
   const unknownDialog = confirmOpen && displayStatus === 'unknown' ? (
     <div
@@ -328,7 +331,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
         {(active || displayStatus === 'failed') && (
           <span className={css.runBadge} data-run-status={displayStatus}>
             <span
-              className={active && !cloud?.pause ? css.runBadgeSpinner : css.runBadgeDot}
+              className={active && !paused ? css.runBadgeSpinner : css.runBadgeDot}
               data-run-status={displayStatus}
               aria-hidden="true"
             />
@@ -363,14 +366,15 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
               data-run-status={displayStatus}
               onClick={event => { event.stopPropagation() }}
             >
-              {media && active && !cloud?.pause && <span aria-hidden="true" className={css.runBadgeSpinner} />}
+              {media && active && !paused && <span aria-hidden="true" className={css.runBadgeSpinner} />}
               {active && (cloud || runtime.byok) && <strong>{label}</strong>}
+              {localOnly && <span>{t('pollingStopped')}</span>}
               {active && guidance && <span>{guidance}</span>}
               {media && displayStatus === 'failed' && <>
                 {refused ? <IconShieldOutlineRegular size={18} aria-hidden="true" /> : <IconWarningOutlineRegular size={18} aria-hidden="true" />}
                 <strong>{cloud ? label : t(refused ?? 'generationFailed')}</strong>
               </>}
-              {active && !cloud?.pause && progressValue !== undefined && (
+              {active && !paused && progressValue !== undefined && (
                 <div className={css.runProgressRow}>
                   {(!(cloud || runtime.byok) || runtime.progress !== undefined) && <div className={css.runProgressMeta}>
                     {!(cloud || runtime.byok) && <span className={css.runBarText}>{label}</span>}

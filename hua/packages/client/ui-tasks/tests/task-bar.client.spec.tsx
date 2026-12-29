@@ -130,6 +130,38 @@ describe('task-queue-model pure helpers', () => {
     expect(filterTasks(merged, 'active')).toHaveLength(0)
   })
 
+  it('shows a task paused by a removed model, offers to stop tracking, and ignores a late pause after it resumes', async () => {
+    const paused = makeItem({ status: 'running', statusVersion: 3, modelDisplay: { revision: 5, unavailable: true } })
+    const resumed = { ...paused, modelDisplay: { revision: 6, unavailable: false } }
+    expect(mergeTaskUpdate([paused], resumed)[0]).toBe(resumed)
+    expect(mergeTaskUpdate([resumed], paused)[0]).toBe(resumed)
+    expect(mapTaskErrorLocaleKey('HUA_GEN_MODEL_NOT_FOUND')).toBe('errorModelUnavailable')
+
+    const mock = createMockActions([paused])
+    const view = render(<TaskBar actions={mock.actions} t={createLocale('zh')} initialExpanded />)
+    await waitFor(() => { expect(view.getByText(zh.modelAccepted)).toBeTruthy() })
+    expect(view.getByText(zh.statusPaused)).toBeTruthy()
+    expect(view.queryByRole('progressbar')).toBeNull()
+    expect(view.getByText(zh.stopTracking)).toBeTruthy()
+  })
+
+  it('offers cancellation only before dispatch and warns about local cancellation', async () => {
+    const modelDisplay = { revision: 1, unavailable: true }
+    const mock = createMockActions([
+      makeItem({ status: 'queued', modelDisplay }),
+      makeItem({ status: 'submitting', modelDisplay }),
+      makeItem({ status: 'cancelled', errorCode: 'HUA_TASK_CANCELLED', errorDetail: 'private' }),
+    ])
+    const view = render(<TaskBar actions={mock.actions} t={createLocale('en')} initialExpanded />)
+    expect(await view.findByText(en.modelPendingReceipt)).toBeTruthy()
+    expect(view.getByText(en.modelPaused)).toBeTruthy()
+    expect(view.getByText(en.actionCancel)).toBeTruthy()
+    expect(view.container.querySelector('[data-task-status="submitting"] [data-action="cancel"]')).toBeNull()
+    expect(view.getByText(en.trackingStopped)).toBeTruthy()
+    expect(view.getByText(en.pollingStopped)).toBeTruthy()
+    expect(view.container.textContent).not.toContain('private')
+  })
+
   it('resolves explicit vs indeterminate stage progress and maps error codes', () => {
     expect(resolveTaskProgress(makeItem({ status: 'running', progress: 72 }))).toEqual({
       value: 72,

@@ -1,6 +1,6 @@
 /** Localized copy for `@hua/ui-tasks` (English sentence case and Simplified Chinese). */
 
-import { kitEn, kitZh } from '@hua/ui-kit/client'
+import { generationEn, generationZh, kitEn, kitZh } from '@hua/ui-kit/client'
 
 /** English locale dictionary for `@hua/ui-tasks`. */
 export const en = {
@@ -83,6 +83,9 @@ export const en = {
   toastUnknownTitle: 'Generation task needs confirmation',
   actionFailed: 'Task action failed. Please try again.',
   errorInvalidConfig: 'Invalid model configuration. Check node parameters before retrying.',
+  statusPaused: 'Paused',
+  ...generationEn,
+  errorModelUnavailable: 'Model unavailable. Its plugin may be turned off or uninstalled. Turn it back on, or choose another model on the canvas.',
   errorConnectionMissing: 'No matching model connection is configured.',
   errorSubmissionUnknown: 'Submission outcome is uncertain. Confirm before retrying.',
   errorDownloadFailed: 'Result download failed. Retry to resume download.',
@@ -181,6 +184,9 @@ export const zh: Record<TasksLocaleKey, string> = {
   toastUnknownTitle: '生成任务待确认',
   actionFailed: '任务操作失败，请稍后重试。',
   errorInvalidConfig: '模型参数或配置无效，请检查节点设置后重试。',
+  statusPaused: '已暂停',
+  ...generationZh,
+  errorModelUnavailable: '模型不可用，插件可能已停用或卸载。请重新启用插件，或在画布中更换模型。',
   errorConnectionMissing: '未找到匹配的模型连接配置。',
   errorSubmissionUnknown: '厂商可能已接受任务，确认后才会重试。',
   errorDownloadFailed: '结果下载失败，重试可继续下载产物。',

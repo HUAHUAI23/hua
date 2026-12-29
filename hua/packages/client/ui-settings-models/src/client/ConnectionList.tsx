@@ -8,7 +8,7 @@ import {
 import { Button } from '@hua/ui-kit/client'
 import { filterConnections, purposeLocaleKey } from './connection-form-domain.ts'
 import type { ConnectionTestState } from './connection-health-domain.ts'
-import { type ConnectionRowStatus, connectionRowStatus, healthNoticeKey, keyTail, providerLine } from './connection-list-domain.ts'
+import { type ConnectionRowStatus, connectionRowStatus, healthNoticeKey, keyTail, pluginUnavailable, providerLine } from './connection-list-domain.ts'
 import type { ModelsSettingsLocaleKey } from './locales.ts'
 import styles from './settings-models.module.css'
 
@@ -90,11 +90,14 @@ function ConnectionRow({ connection, vendors, vendorRevision, test, share, busy,
     !vendor?.canTest || !vendor.offers.some(offer => offer.kind === connection.kind
       && (offer.format === connection.format || offer.relayFormat === connection.format))
   ))
-  const status: ConnectionRowStatus = unsupported
-    ? { labelKey: 'testUnsupported', tone: 'muted' }
-    : connectionRowStatus(connection, stale ? undefined : test)
-  const notice = healthNoticeKey(connection)
-  const provider = providerLine(connection, vendors, { official: t('channelOfficial'), relay: t('channelRelayShort') })
+  const unavailable = pluginUnavailable(connection, vendors)
+  const status: ConnectionRowStatus = unavailable
+    ? { labelKey: 'statusPluginOff', tone: 'muted', detailKey: 'pluginOffHint' }
+    : unsupported
+      ? { labelKey: 'testUnsupported', tone: 'muted' }
+      : connectionRowStatus(connection, stale ? undefined : test)
+  const notice = unavailable ? undefined : healthNoticeKey(connection)
+  const provider = unavailable ? connection.vendor : providerLine(connection, vendors, { official: t('channelOfficial'), relay: t('channelRelayShort') })
   const key = connection.maskedSecret === undefined ? undefined : keyTail(connection.maskedSecret)
   const meta = [provider, t(purposeLocaleKey(connection.kind)), key].filter(Boolean).join(' · ')
   const runTest = useCallback((): void => { onTest(connection.id) }, [connection.id, onTest])
@@ -115,7 +118,7 @@ function ConnectionRow({ connection, vendors, vendorRevision, test, share, busy,
       </div>
       <div className={styles.rowActions}>
         <span aria-live="polite" className={styles.rowStatus} data-tone={status.tone} role="status">{t(status.labelKey)}</span>
-        {connection.enabled ? (
+        {unavailable ? null : connection.enabled ? (
           <>
             {!unsupported && <Button busy={testing} disabled={busy} onClick={runTest}>{t('actionTest')}</Button>}
             <Button disabled={busy} onClick={manage} variant="ghost">{t('actionManage')}</Button>
@@ -123,7 +126,7 @@ function ConnectionRow({ connection, vendors, vendorRevision, test, share, busy,
         ) : (
           <Button busy={busy} onClick={enable}>{t('actionEnable')}</Button>
         )}
-        <RowMenu busy={busy} connection={connection} onDelete={onDelete} onToggle={onToggle} t={t} />
+        <RowMenu busy={busy} canToggle={!unavailable} connection={connection} onDelete={onDelete} onToggle={onToggle} t={t} />
       </div>
       {status.detailKey ? (
         <p className={styles.rowDetail} data-tone={status.tone} role={status.tone === 'error' ? 'alert' : undefined}>{t(status.detailKey)}</p>
@@ -132,9 +135,10 @@ function ConnectionRow({ connection, vendors, vendorRevision, test, share, busy,
   )
 }
 
-function RowMenu({ connection, busy, t, onToggle, onDelete }: {
+function RowMenu({ connection, busy, canToggle, t, onToggle, onDelete }: {
   readonly connection: ConnectionSettingsView
   readonly busy: boolean
+  readonly canToggle: boolean
   readonly t: Translate
   readonly onToggle: ConnectionRowHandlers['onToggle']
   readonly onDelete: ConnectionRowHandlers['onDelete']
@@ -167,7 +171,7 @@ function RowMenu({ connection, busy, t, onToggle, onDelete }: {
       autoFocus
       items={[
         // A disabled row already offers enabling as its button.
-        ...(connection.enabled ? [{ id: 'disable', label: t('actionDisable') }, { type: 'separator' as const, id: 'separator' }] : []),
+        ...(connection.enabled && canToggle ? [{ id: 'disable', label: t('actionDisable') }, { type: 'separator' as const, id: 'separator' }] : []),
         { id: 'delete', label: t('actionDelete'), danger: true },
       ]}
       onClose={close}

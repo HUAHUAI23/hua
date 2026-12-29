@@ -37,7 +37,8 @@ description: 用户要制作、修改或排查 Hua 插件，或要在界面上�
 
 ## 花费与安全
 
-- 生成必须走上表的工具，由 Hua 按用户的「生成前问我」或「直接生成」处理。只有注册的厂商调用器与免费连接测试能通过 Host 注入的 `transport` 访问上游。不得读取或保存用户的密钥。
+- 安装他人提供的插件前，先告诉用户：插件可访问本机文件和已保存的密钥，只安装信任的来源。得到用户确认后再调用 `install_bundle`。用户自己让你编写的插件不用重复提醒。
+- 生成必须走上表的工具，由 Hua 按用户的「生成前问我」或「直接生成」处理。只有注册的厂商调用器与免费连接测试能通过 Host 注入的 `transport` 访问上游，密钥由 Host 加入请求，插件不需要读取原文。不得读取或保存用户的密钥。
 - 只在用户明确要出图或出视频时提交生成。插件启动、定时器和界面渲染中不提交。
 - 工具说明里写清会不会花钱。用户拒绝花费时，保留已建节点并停止。
 - 不直接读写 Hua 的数据库和画布文件。
@@ -53,6 +54,7 @@ description: 用户要制作、修改或排查 Hua 插件，或要在界面上�
 4. 依照实际 API 修改请求和回执解析。示例在本机 9234 端口调用 `POST /v1/images` 取 `{ url }`，或调用 `POST /v1/videos` 取 `{ id }`。提交用 Host 的 `submissionToken` 作幂等键。重启只用 `providerTaskId` 查询 `GET /v1/videos/:id`，成功返回 `{ id, status: "succeeded", url, seconds }`。下载链接可指向另一个 HTTPS 域名，由媒体库下载，不转发密钥。提交结果不明时不能重发。
 5. 厂商有免费检查接口才添加 `probe`。例如在注册对象里写 `async probe({ baseUrl, transport }) { const r = await transport.request(baseUrl + '/models'); if (r.status === 401 || r.status === 403) return { outcome: 'auth' }; if (!r.ok) return { outcome: 'unavailable' }; return { outcome: Array.isArray((await r.json()).data) ? 'ok' : 'unverified', status: r.status } }`。只把明确列出模型的有效响应判为成功，鉴权拒绝返回 `auth`。不得用生成请求测试。省略时仍能保存。
 6. 用 `plugin_manager` 执行 `install_bundle`，`target` 指向新目录的绝对路径。用 `list_models` 核对模型键，请用户在“设置 → 生成模型 → 新增连接”选择厂商、填写密钥并保存，选用自备密钥。检查画布的模型和参数。仅在用户明确要求时试生成。验证异步恢复时，等任务被受理再重启，核对原任务号、结果入库、用量和上游只收到一次提交。示例不自带上游服务。
+7. 停用或卸载后，已生成的内容、连接和密钥都保留。使用该模型的节点显示“模型不可用”，可换模型。未完成的任务暂停，`check_task` 返回 `modelUnavailable`，重新启用后按原任务继续，不重复提交。用户可在“设置 → 生成模型”删除连接和密钥。
 
 ## 画布工具示例
 

@@ -1,5 +1,6 @@
 /** Dynamic ModelSpec composer panel with Run and Cancel actions for video and image generation nodes. */
 
+import { generationPause } from '@hua/ui-kit/client'
 import { downstreamNodes, extractErrorCode, RunEstimate, useNodeQuote, useRunPrice } from './run-price.tsx'
 import { useAssetNames } from './asset-names.ts'
 import { IconChevronDownOutlineRegular, IconLoadingOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -8,7 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { GenerationModelOption } from '../types.ts'
 import type { CanvasNode } from '@hua/contracts'
 import type { CanvasComposerProps, CanvasTranslate } from './node-registry.ts'
-import { isSettledNodeRunStatus } from './node-runtime.ts'
+import { isSettledNodeRunStatus, stoppedLocally } from './node-runtime.ts'
 import { videoMediaRules } from '../model-media.ts'
 import { ModelControls, ModelPicker } from './model-toolbar.tsx'
 import type { GenerationNodeParams } from './model-params-form.tsx'
@@ -58,7 +59,7 @@ export function localizeGenerationError(error: unknown, t: CanvasTranslate, isVi
   if (code === 'HUA_GEN_INVALID_CONFIG' || code === 'HUA_FLOW_INPUT_UNSUPPORTED' || code === 'HUA_FLOW_INPUT_LIMIT') {
     return t('invalidParams')
   }
-  if (code === 'HUA_GEN_MODEL_NOT_FOUND') return t('missingModel')
+  if (code === 'HUA_GEN_MODEL_NOT_FOUND') return t('modelUnavailable')
   return t(isVideo ? 'videoFailed' : 'taskError')
 }
 
@@ -329,6 +330,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
   if (!data) return null
   const prompt = edit?.shown ?? names.display(data.prompt)
   const { choices } = names.encode(prompt)
+  const modelPaused = generationPause(runtime)
   const busyStatusLabel = isCancelling
     ? 'cancelling'
     : submitting || runtime?.submitting
@@ -347,6 +349,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
   const canRun = !conflict && !paramConflict && !choices.length && !controlsDisabled && !blocked && (!cloud || Boolean(price.quote))
     && runStateReady && !isUnknownUnconfirmed && Boolean(flows) && (readiness?.canRun ?? false)
 
+  const localOnly = stoppedLocally(runtime)
   const runtimeErrorMessage = runtime?.status === 'failed' || runtime?.error || runtime?.errorCode
     ? (runtime.errorCode
       ? localizeGenerationError(runtime.errorCode, t, isVideo)
@@ -501,7 +504,10 @@ export function GenerationComposer(props: CanvasComposerProps) {
         {mediaError && (
           <p className={css.inspectorAlert} role="alert">{mediaError}</p>
         )}
-        {availableModels.length > 0 && !selectedModel && (
+        {readiness?.modelUnavailable && (
+          <p className={css.inspectorAlert} role="alert" data-testid="inspector-model-unavailable">{t('modelUnavailable')}</p>
+        )}
+        {availableModels.length > 0 && !data.model && (
           <small className={css.inspectorHint} data-testid="inspector-missing-model">{t('missingModel')}</small>
         )}
         {selectedModel && !paramsValid && (
@@ -557,13 +563,13 @@ export function GenerationComposer(props: CanvasComposerProps) {
 
         {(actionError || runtimeErrorMessage) && (
           <p className={css.inspectorAlert} role="alert" data-testid="inspector-error">
-            {actionError ?? runtimeErrorMessage}
+            {actionError ?? (localOnly ? t('pollingStopped') : runtimeErrorMessage)}
           </p>
         )}
 
         {busy && (
           <p className={css.inspectorStatus} role="status" data-testid="inspector-status">
-            {t(busyStatusLabel)}
+            {t(modelPaused ?? busyStatusLabel)}
           </p>
         )}
 
@@ -578,7 +584,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
             <button type="button" onClick={price.retry}>{t('retryPrice')}</button></>}
         </div>}
         <div className={css.composeToolbar}>
-          <ModelPicker models={compatibleModels} selected={selectedModel} disabled={controlsDisabled}
+          <ModelPicker models={compatibleModels} selected={selectedModel} unavailable={readiness?.modelUnavailable} disabled={controlsDisabled}
             t={t} onSelect={handleModelChange} />
           {selectedModel && <ModelControls key={selectedModel.key} ui={selectedModel.ui} values={data.params}
             personGeneration={videoMediaRules(data.mediaSlots, selectedModel.key, continuation).personGeneration}
@@ -587,7 +593,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
             data-action="reference-agent" onClick={props.sendToAgent}>@</button>}
           <div className={css.inspectorActions}>
             {price.label && <span className={css.estimate} role="status">{price.label}</span>}
-            {busy && <button type="button" disabled className={css.run} aria-label={t('running')}>
+            {busy && !modelPaused && <button type="button" disabled className={css.run} aria-label={t('running')}>
               <IconLoadingOutlineRegular size={18} />
             </button>}
             {busy ? (
@@ -595,12 +601,12 @@ export function GenerationComposer(props: CanvasComposerProps) {
                 type="button"
                 className={css.cancelButton}
                 data-testid="node-cancel-button"
-                disabled={!activeRunId || !flows || isCancelling}
+                disabled={!activeRunId || !flows || isCancelling || modelPaused === 'modelPendingReceipt'}
                 onClick={() => {
                   void handleCancel()
                 }}
               >
-                {t('cancel')}
+                {t(modelPaused === 'modelAccepted' ? 'stopTracking' : 'cancel')}
               </button>
             ) : (
               <>

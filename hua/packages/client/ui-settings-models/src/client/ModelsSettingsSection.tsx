@@ -34,7 +34,7 @@ import {
   type CapabilitySourceMap,
   type ConnectionTestState,
 } from './connection-health-domain.ts'
-import { cloudKinds, connectionShares, isLastInUse } from './connection-list-domain.ts'
+import { cloudKinds, connectionShares, isLastInUse, pluginUnavailable } from './connection-list-domain.ts'
 import type { ModelsSettingsLocaleKey } from './locales.ts'
 import styles from './settings-models.module.css'
 
@@ -164,7 +164,8 @@ export function ModelsSettingsSection({ page, actions, priceFocus, tests, t, bil
 
   const saved = useMemo(() => connections.filter(item => item.source === 'byok'), [connections])
   const cloud = useMemo(() => cloudKinds(connections), [connections])
-  const shares = useMemo(() => connectionShares(connections, sources), [connections, sources])
+  const usable = useMemo(() => connections.filter(item => !pluginUnavailable(item, vendors)), [connections, vendors])
+  const shares = useMemo(() => connectionShares(usable, sources), [usable, sources])
   const catalogEntries = useMemo(
     () => buildCatalogEntries(models, connections, vendors),
     [models, connections, vendors],
@@ -291,7 +292,7 @@ export function ModelsSettingsSection({ page, actions, priceFocus, tests, t, bil
             <CapabilitySources
               billing={billing}
               cloud={cloud}
-              connections={connections}
+              connections={usable}
               kinds={choiceKinds}
               onSelect={selectSource}
               savingKind={savingSourceKind}
@@ -347,7 +348,7 @@ export function ModelsSettingsSection({ page, actions, priceFocus, tests, t, bil
       {deleteTarget ? (
         <DeleteConnectionDialog
           connection={deleteTarget}
-          locked={isLastInUse(deleteTarget, connections, sources)}
+          locked={!pluginUnavailable(deleteTarget, vendors) && isLastInUse(deleteTarget, usable, sources)}
           onClose={closeDeleteDialog}
           onConfirm={handleDeleteConnection}
           t={t}

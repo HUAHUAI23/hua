@@ -11,7 +11,7 @@ export {
   RadioCards, Select, SegmentedControl, type ChoiceOption, type RadioCardOption, type RadioCardsProps, type SelectProps,
 } from './Select.tsx'
 export { LibraryCard, PromptModuleList, PromptPreview, type LibraryCardProps, type EditableModule, type ModuleListProps } from './PromptLibrary.tsx'
-export { kitEn, kitZh, type KitLocaleKey, type KitTranslate } from './copy.ts'
+export { generationEn, generationZh, generationPause, kitEn, kitZh, type KitLocaleKey, type KitTranslate } from './copy.ts'
 
 /**
  * @param event - 编辑器收到的原生按键。

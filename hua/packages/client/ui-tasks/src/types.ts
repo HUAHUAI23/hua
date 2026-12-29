@@ -22,6 +22,7 @@ export interface TaskQueueItem {
   readonly attempt: number
   readonly progress?: number
   readonly cloudDisplay?: import('@hua/gen-tasks').CloudTaskDisplay
+  readonly modelDisplay?: import('@hua/gen-tasks').ModelTaskDisplay
   readonly errorCode?: string
   readonly errorDetail?: string
   readonly source: TaskQueueSource

@@ -317,8 +317,12 @@ describe('ModelsSettingsSection', () => {
     expect(testConnection).toHaveBeenCalledTimes(3)
     expect(card.getAllByText(en.testUnsupported)).toHaveLength(1)
     expect(button()).toBeNull()
+    directory = []
+    await refresh()
+    expect(card.getByRole('status').textContent).toBe(en.statusPluginOff)
+    expect(button()).toBeNull()
+    expect(card.queryByRole('button', { name: en.actionManage })).toBeNull()
     for (const next of [
-      [],
       [{ ...river, offers: [{ ...offer, kind: 'video' as const }] }],
       [{ ...river, offers: [{ ...offer, format: 'new', relayFormat: 'new-relay' }] }],
       [{ ...river, canTest: false }],
@@ -418,6 +422,29 @@ describe('ModelsSettingsSection', () => {
     expect(actions.listVendors).toHaveBeenCalledTimes(2)
     unmount()
     expect(listeners.size).toBe(0)
+  })
+
+  it('keeps the connection of a removed plugin with its key and offers only deletion, even as the last one', async () => {
+    const plugin = {
+      ...sampleConnections[1]!, id: '018f2f4e-7a50-7cc0-8a12-0d8d4ef00009', upstream: 'River', vendor: 'river',
+      pluginVendor: true as const, format: 'river-v1', channel: 'relay' as const, health: 'open' as const,
+    }
+    const removeConnection = vi.fn(async () => {})
+    renderSection('generation', createActions({
+      listConnections: vi.fn(async () => [plugin, cloudConnection('image')]), removeConnection,
+    }), { t: translateZh })
+    const card = await row('River')
+    expect(card.textContent).toContain(zh.statusPluginOff)
+    expect(card.textContent).toContain(zh.pluginOffHint)
+    expect(card.textContent).toContain('9876')
+    expect(card.textContent).not.toContain(zh.healthPaused)
+    expect(card.textContent).not.toContain('%')
+    for (const name of [zh.actionTest, zh.actionManage]) expect(within(card).queryByRole('button', { name })).toBeNull()
+    fireEvent.click(within(card).getByRole('button', { name: zh.actionMore.replace('{name}', 'River') }))
+    expect(screen.getAllByRole('menuitem')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('menuitem', { name: zh.actionDelete }))
+    fireEvent.click(screen.getByRole('button', { name: zh.deleteDialogConfirm }))
+    await waitFor(() => { expect(removeConnection).toHaveBeenCalledExactlyOnceWith(plugin.id) })
   })
 
   it('filters the model list by use and name once it is opened', async () => {

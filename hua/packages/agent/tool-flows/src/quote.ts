@@ -70,6 +70,11 @@ export async function quote(ctx: Context, args: RunArgs, exec: ToolExecution) {
     const snapshot = ctx.canvas.read(scope.canvasId)
     const { target, plan } = planRun(snapshot, args, exec.name === 'run_downstream')
     const id = 'nodeId' in target ? target.nodeId : target.groupId
+    for (const { node: { data } } of plan) {
+      if ('mediaView' in data && data.model && !ctx.generation.models.has(data.model)) {
+        throw new InputError('HUA_GEN_MODEL_NOT_FOUND', '流程中的模型不可用。请用 list_models 选择其他模型并更新节点，或请用户重新启用插件。')
+      }
+    }
     const items = await Promise.all(plan.map(async ({ node, inputs }) => ({
       ...await price(ctx, snapshot, node, inputs.length > 0, exec), inputs,
     })))

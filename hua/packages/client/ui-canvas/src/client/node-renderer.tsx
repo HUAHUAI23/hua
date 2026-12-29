@@ -175,7 +175,8 @@ function ImageCard({ node, selected, t, urlFor, models = [], nodes, edges }: Can
   const data = node.data
   if (data.nodeType !== 'image_generation') return null
   const mediaId = resolveVideoMediaId(data.mediaView)
-  const issue = generationReadiness(node, models, null, nodes, edges)?.mediaIssue
+  const readiness = generationReadiness(node, models, null, nodes, edges)
+  const issue = readiness?.modelUnavailable && !mediaId ? 'modelUnavailable' : readiness?.mediaIssue
   return <article className={`${css.card} ${css.mediaCard}`} data-node-type={data.nodeType} data-selected={selected} aria-label={data.title}>
     {/* The picture is not a button: clicking it selects the node, and the node toolbar opens the viewer. */}
     {!mediaId || failed === mediaId

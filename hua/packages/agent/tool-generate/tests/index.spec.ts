@@ -576,6 +576,11 @@ describe.each(['image', 'video'] as const)('cloud %s generation', kind => {
 async function manualTasks(status: GenTaskStatus = 'failed') {
   const env = await setup()
   const { ctx } = env
+  ctx.connections.upsert({
+    id: newConnectionId(), kind: 'image', source: 'byok', upstream: 'openai', format: 'openai-compatible',
+    baseUrl: 'https://byok.invalid', secretRef: 'test-ref', models: [image.model],
+    weight: 1, enabled: true, health: 'healthy', healthScore: 1,
+  })
   const draft = ctx.generation.fromCanvasNode(canvasId, nodeId)
   const validated = ctx.generation.validate(draft)
   const task: GenTask = {
@@ -591,6 +596,58 @@ async function manualTasks(status: GenTaskStatus = 'failed') {
   env.cancel.mockImplementation(async id => { tasks.set(id, { ...task, id, status: 'cancelled' }) })
   return { ...env, task, tasks }
 }
+
+it.each([
+  ['queued', '尚未发送'],
+  ['submitting', '暂时无法取消'],
+  ['running', '取消只能停止本地跟踪'],
+  ['cancelled', '本地已停止跟踪'],
+] as const)('reports safe actions for a %s task after disabling the plugin', async (status, hint) => {
+  const { task, tasks, invokeTool } = await manualTasks(status)
+  const paused = status !== 'cancelled'
+  tasks.set(taskId, paused ? { ...task, modelDisplay: { revision: 1, unavailable: true } } : { ...task, errorCode: 'HUA_TASK_CANCELLED' })
+  const expected: Record<string, unknown> = { taskId, status, ...(paused && { modelUnavailable: true }), summary: expect.stringContaining(hint) }
+  const checked = await invokeTool('check_task', { taskId })
+  expect(checked).toMatchObject({ value: expected })
+  expect(await invokeTool('list_tasks', {})).toMatchObject({ value: { items: [expected] } })
+  expect(JSON.stringify(checked.value)).not.toContain('private')
+  if (status !== 'queued') expect(JSON.stringify(checked.value)).toContain('计费')
+})
+
+it.each(['image', 'video'] as const)('distinguishes a removed %s model from a missing connection before spending', async kind => {
+  const { ctx, nodes, invokeTool, approve, create, retry } = await setup('queued', kind, true)
+  const data = kind === 'image' ? image : video
+  const draft = { model: data.model, params: { ...data.params, prompt: data.prompt } }
+  const validated = ctx.generation.validate(draft)
+  const task: GenTask = {
+    id: taskId, status: 'failed', draft, model: validated.model, config: validated.config,
+    origin: { kind: 'canvas_node', canvasId, nodeId, initiator: { author: 'person' } },
+    idempotencyKey: 'previous', source: 'byok', estimate: ctx.generation.estimate(validated),
+    attempt: 0, statusVersion: 2, createdAt: 2, updatedAt: 3, deadlineAt: 999, resources: [],
+  }
+  const get = vi.spyOn(ctx.genTasks, 'get').mockReturnValue(task)
+  const source = vi.spyOn(ctx.connections, 'resolveSource')
+  const estimate = vi.spyOn(ctx.generation, 'estimate')
+  const quote = vi.spyOn(ctx.generation, 'quote')
+  for (const removed of [false, true]) {
+    if (removed) {
+      const gone = ModelKeySchema.parse(`${kind}/river/gone`)
+      nodes[0] = { ...nodes[0]!, data: { ...data, model: gone } }
+      get.mockReturnValue({ ...task, model: gone, draft: { ...draft, model: gone } })
+    }
+    const code = removed ? 'HUA_GEN_MODEL_NOT_FOUND' : 'HUA_GEN_CONNECTION_MISSING'
+    for (const result of [await invokeTool(`generate_${kind}`, { nodeId }), await invokeTool('retry_task', { taskId })]) {
+      expect(result).toMatchObject({ isError: true, error: { info: { code } } })
+      expect(result.error?.message).toContain(removed ? '重新启用插件' : '检查连接')
+    }
+  }
+  expect(source).toHaveBeenCalledOnce()
+  expect(estimate).not.toHaveBeenCalled()
+  expect(quote).not.toHaveBeenCalled()
+  expect(approve).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
+  expect(retry).not.toHaveBeenCalled()
+})
 
 it('pages manual failures and discloses saved prompts only for the selected node', async () => {
   const { invokeTool, task, tasks, canvases, cancel, canvasForSession } = await manualTasks()

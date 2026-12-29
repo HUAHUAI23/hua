@@ -1,12 +1,12 @@
 /** 在真实桌面装配中验证插件的即时启停和重启恢复。 */
-import { cp, mkdir, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { expect, test } from 'playwright/test'
+import { expect, test, type Page } from 'playwright/test'
 import { withApp } from './fixtures.ts'
 import { createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
 import { approveSpend } from './helpers/approval.ts'
 import { captureThemes, sendMessage, useChinese } from './helpers/creation.ts'
-import { connectionCard, openModelsSettings } from './helpers/product-ui.ts'
+import { closeConnectionResult, connectionCard, openModelsSettings } from './helpers/product-ui.ts'
 import { stubSafeStorage } from './helpers/safe-storage.ts'
 
 const example = join(import.meta.dirname, '../packages/agent/skills/hua-plugin/example')
@@ -31,6 +31,14 @@ function scriptedModel() {
 }
 
 type App = Parameters<Parameters<typeof withApp>[0]>[0]
+
+/** 按验收尺寸保存完整窗口：1440×900 亮暗，1024×700 亮色。 */
+async function captureWindow(app: App, name: string) {
+  await captureThemes(app.page, `ext-4-${name}-1440`)
+  await app.resizeWindow(1024, 700)
+  await app.page.screenshot({ animations: 'disabled', path: test.info().outputPath(`ext-4-${name}-1024-light.png`) })
+  await app.resizeWindow(1440, 900)
+}
 
 function driver({ page }: App, model: ReturnType<typeof scriptedModel>) {
   const input = page.locator(composer)
@@ -195,6 +203,153 @@ test('生成厂商插件可即时启停，未提供测试和报价仍可保存�
     await add.getByRole('button', { name: /继续|Continue/ }).click()
     await expect(add.getByRole('radio', { name: /^River/ })).toBeVisible()
   }, { llm: model.llm, imageConnection: false })
+})
+
+test('停用生成厂商插件后保留成片、连接和密钥，暂停任务并提示换模型，重新启用后继续', async () => {
+  test.setTimeout(240_000)
+  const model = scriptedModel()
+  await withApp(async app => {
+    const { page, home } = app
+    const chat = driver(app, model)
+    const source = join(home, 'generation-vendor')
+    await cp(join(example, '../generation-vendor'), source, { recursive: true })
+    // 回放环境不联网。图片立即返回，视频受理后一直生成，每次提交记一行。
+    const entry = join(source, 'index.js')
+    const submitted = join(home, 'river-submitted.txt')
+    const picture = `data:image/png;base64,${(await readFile(join(import.meta.dirname, 'ext-4/river-mountain.png'))).toString('base64')}`
+    const original = await readFile(entry, 'utf8')
+    const offline = original
+      .replace(/async function request\([\s\S]*?\n\}\n/, () => `async function request(context, path, body) {
+  if (body) (await import('node:fs')).appendFileSync(${JSON.stringify(submitted)}, path + '\\n')
+  return path === '/images' ? { url: ${JSON.stringify(picture)} } : { id: 'river-shot', status: 'running' }
+}
+`)
+      .replace(/ {2}if \(typeof data\.url[^\n]*\n/, '')
+    expect(offline).not.toContain('context.transport.request')
+    await writeFile(entry, offline)
+    const target = '@local/river-generation'
+    expect(await chat.manage('install_bundle', { target: source })).toMatch(/application\W+applied/)
+    await stubSafeStorage(app.electron())
+    await app.resizeWindow(1440, 900)
+    await useChinese(page)
+
+    const settings = await openModelsSettings(page)
+    for (const use of [/^图片/, /^视频/]) {
+      await settings.getByRole('button', { name: '新增连接' }).first().click()
+      const dialog = page.getByRole('dialog', { name: '新增连接' })
+      await dialog.getByRole('radio', { name: use }).click()
+      await dialog.getByRole('button', { name: '继续' }).click()
+      await dialog.getByRole('radio', { name: /^River/ }).click()
+      await dialog.getByRole('button', { name: '继续' }).click()
+      await dialog.getByLabel('API 密钥', { exact: true }).fill('river-local-example-0000000000000000test')
+      await dialog.getByRole('button', { name: '保存连接' }).click()
+      await expect(dialog.getByTestId('connection-test-result')).toBeVisible()
+      await closeConnectionResult(dialog)
+    }
+    await page.keyboard.press('Escape')
+    await expect(settings).toHaveCount(0)
+
+    await page.getByRole('button', { name: '插件', exact: true }).click()
+    await page.getByRole('button', { name: '添加插件' }).first().click()
+    await expect(page.getByRole('note')).toContainText('插件可访问本机文件和已保存的密钥')
+    await captureWindow(app, 'install')
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('note')).toHaveCount(0)
+
+    await app.openCanvas()
+    const composer = page.getByTestId('generation-composer')
+    const generate = async (kind: 'image' | 'video', prompt: string) => {
+      await page.getByRole('button', { name: '新建节点' }).click()
+      await page.getByRole('menuitem', { name: kind === 'image' ? '生成图片' : '生成视频' }).click()
+      const node = page.locator(`.react-flow__node-${kind}_generation`)
+      await node.click()
+      await composer.getByRole('button', { name: '模型', exact: true }).click()
+      await composer.locator(`[data-model-key="${kind}/river/${kind === 'image' ? 'still' : 'motion'}"]`).click()
+      await composer.getByRole('textbox', { name: '提示词' }).fill(prompt)
+      await composer.getByTestId('node-run-button').click()
+      return node
+    }
+    const image = await generate('image', '黑白电影质感，云雾绕着雪山，山脚是一片针叶林')
+    await expect(image.locator('img')).toBeVisible()
+    const box = (await image.boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(box.x - box.width / 2 - 120, box.y + box.height / 2, { steps: 10 })
+    await page.mouse.up()
+    const video = await generate('video', '镜头缓缓推向雪山，云雾散开')
+    await expect(video.getByTestId('node-run-bar')).toContainText('生成中')
+    const pausedText = '模型不可用，任务已暂停'
+    await expect(video).not.toContainText(pausedText)
+
+    // 画布收起了侧栏，直接在旁边的对话里操作插件。
+    const setPlugin = async (current: Page, enabled: boolean) => {
+      model.requests.length = 0
+      // 选中的节点会作为引用插入消息，先取消选择。
+      await current.locator('.react-flow__pane').click({ position: { x: 24, y: 24 } })
+      const { result } = await driver({ ...app, page: current }, model)
+        .send(`CALL plugin_manager ${JSON.stringify({ action: 'set_bundle', target, enabled })}`, () => approveSpend(current))
+      expect(result).toMatch(/application\W+applied/)
+    }
+    await setPlugin(page, false)
+    await expect(video.getByTestId('node-run-bar')).toContainText(pausedText)
+    await expect(video.getByTestId('node-run-bar')).toContainText('厂商仍可能计费')
+    await page.getByRole('button', { name: '放大画布' }).click()
+    await page.locator('.react-flow__pane').click({ position: { x: 24, y: 24 } })
+    await page.getByRole('button', { name: '适应视图' }).click()
+    await expect(image.locator('img')).toBeVisible()
+    await image.click()
+    await expect(composer.getByTestId('inspector-model-unavailable')).toBeVisible()
+    await expect(composer.getByTestId('node-run-button')).toBeDisabled()
+    await captureWindow(app, 'canvas')
+    await page.locator('.react-flow__pane').click({ position: { x: 24, y: 24 } })
+    await page.getByRole('button', { name: '展开任务队列' }).click()
+    await expect(page.locator('[data-task-status=running]')).toContainText(pausedText)
+    await expect(page.locator('[data-task-status=running]')).toContainText('厂商仍可能计费')
+    await expect(page.locator('[data-task-status=running]').getByRole('button', { name: '停止跟踪' })).toBeVisible()
+    await captureWindow(app, 'tasks')
+    await page.getByRole('button', { name: '关闭任务队列' }).click()
+
+    // 重启后插件仍停用，任务继续暂停，成片和连接仍在。
+    const reopened = await app.restart()
+    await stubSafeStorage(app.electron())
+    await app.resizeWindow(1440, 900)
+    await app.reopenCanvas()
+    const restored = (kind: string) => reopened.locator(`.react-flow__node-${kind}_generation`)
+    await expect(restored('video').getByTestId('node-run-bar')).toContainText(pausedText)
+    await expect(restored('image').locator('img')).toBeVisible()
+    await reopened.getByRole('button', { name: '适应视图' }).click()
+    await restored('image').click()
+    const picker = reopened.getByTestId('generation-composer')
+    await expect(picker.getByTestId('inspector-model-unavailable')).toBeVisible()
+    await picker.getByRole('button', { name: '模型', exact: true }).click()
+    await picker.locator('[data-model-key^="image/openai/"]').first().click()
+    await expect(picker.getByTestId('inspector-model-unavailable')).toHaveCount(0)
+    await expect(picker.getByRole('textbox', { name: '提示词' })).toHaveValue(/云雾绕着雪山/)
+    await expect(restored('image').locator('img')).toBeVisible()
+    await openModelsSettings(reopened)
+    const cards = connectionCard(reopened, /^River/)
+    await expect(cards).toHaveCount(2)
+    for (const card of await cards.all()) {
+      await expect(card).toContainText('••••test')
+      await expect(card).toContainText('模型不可用')
+      await expect(card.getByRole('button', { name: '测试' })).toHaveCount(0)
+    }
+    await captureWindow({ ...app, page: reopened }, 'settings')
+    await reopened.keyboard.press('Escape')
+
+    // 重新启用后沿用原任务号，不再次提交。
+    await setPlugin(reopened, true)
+    await expect(restored('video').getByTestId('node-run-bar')).toContainText('生成中')
+    await expect(restored('video')).not.toContainText(pausedText)
+    expect(await readFile(submitted, 'utf8')).toBe('/images\n/videos\n')
+
+    const again = await openModelsSettings(reopened)
+    await expect(connectionCard(reopened, /^River/).getByText('模型不可用')).toHaveCount(0)
+    await again.getByRole('button', { name: /River.*的更多操作/ }).first().click()
+    await reopened.getByRole('menuitem', { name: '删除连接' }).click()
+    await reopened.getByRole('button', { name: '确认删除' }).click()
+    await expect(connectionCard(reopened, /^River/)).toHaveCount(1)
+  }, { llm: model.llm })
 })
 
 test('侧栏和「插件」页的创建入口都给出可发送的草稿', async () => {

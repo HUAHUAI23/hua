@@ -8,7 +8,7 @@ import { Mirror } from './mirror.ts'
 import { arrangeReferences, listMentionDocuments } from './mention-menu.ts'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type {} from '@hua/ui-layout/client'
-import { kitEn, kitZh } from '@hua/ui-kit/client'
+import { generationEn, generationZh, kitEn, kitZh } from '@hua/ui-kit/client'
 import type { PromptAbility } from '@hua/ui-settings-models/client'
 import { PromptMenu } from './prompt-menu.tsx'
 import type {} from '@hua/ui-media/client'
@@ -502,7 +502,10 @@ const en = {
   selectedCount: 'nodes selected',
   referenceFailed: 'Could not insert node reference into the conversation.',
   advancedParams: 'Advanced parameters', selectModel: 'Select a model',
-  missingModel: 'Select a model to run.', noVideoModel: 'No video model available.',
+  missingModel: 'Select a model to run.', modelGone: 'Model unavailable', modelUnavailable: 'Model unavailable. Turn its plugin back on, or choose another model.',
+  statusPaused: 'Paused',
+  ...generationEn,
+  noVideoModel: 'No video model available.',
   referenceVideoRequiresHttps: 'Seedance requires a public HTTPS URL for reference videos. Remove the video or use an image instead.',
   invalidParams: 'Check model parameters before running.',
   sourceOwn: 'My connections', sourceCloud: 'Cloud AI', switchSource: 'Change source', accountSettings: 'Account settings',
@@ -788,7 +791,10 @@ const zh: Record<keyof typeof en, string> = {
   selectedCount: '个已选节点',
   referenceFailed: '无法将节点引用插入对话输入框。',
   advancedParams: '高级参数', selectModel: '请选择模型',
-  missingModel: '请先选择模型。', noVideoModel: '暂无可用的视频模型。',
+  missingModel: '请先选择模型。', modelGone: '模型不可用', modelUnavailable: '模型不可用。请重新启用插件，或更换模型。',
+  statusPaused: '已暂停',
+  ...generationZh,
+  noVideoModel: '暂无可用的视频模型。',
   referenceVideoRequiresHttps: 'Seedance 参考视频仅支持公网 HTTPS 地址，请移除参考视频或改用图片',
   invalidParams: '请先补全或修正模型参数。',
   sourceOwn: '我的连接', sourceCloud: '云端 AI', switchSource: '切换来源', accountSettings: '账号设置',

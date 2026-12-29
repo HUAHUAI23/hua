@@ -8,7 +8,7 @@ import type { LocaleSnapshot } from '@deepseek-ai/dsh-client-locale/client'
 import { DiscoverSection, type DiscoverSectionProps } from '../src/client/DiscoverSection.tsx'
 import type { DetailsState, DiscoverState, ListingState } from '../src/client/market-store.ts'
 import { INITIAL_QUERY, type DiscoverQuery } from '../src/client/presentation.ts'
-import { en, zh, type PluginMarketLocaleKey } from '../src/client/locales.ts'
+import { de, en, es, fr, ja, pt, ru, zh, type PluginMarketLocaleKey } from '../src/client/locales.ts'
 
 afterEach(cleanup)
 
@@ -129,6 +129,19 @@ describe('DiscoverSection', () => {
     expect(screen.getByText(en.emptyTitle)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: en.addFirstSource }))
     expect(actions.toggleSources).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    [zh, '本机文件', '已保存的密钥', '信任的来源'],
+    [en, 'files on this computer', 'saved keys', 'sources you trust'],
+    [ja, 'ファイル', '保存済みのキー', '信頼できる提供元'],
+    [es, 'archivos', 'claves guardadas', 'fuentes de confianza'],
+    [fr, 'fichiers', 'clés enregistrées', 'sources fiables'],
+    [de, 'Dateien', 'gespeicherte Schlüssel', 'vertrauenswürdigen Quellen'],
+    [ru, 'файлам', 'сохранённым ключам', 'надёжных источников'],
+    [pt, 'arquivos', 'chaves salvas', 'fontes confiáveis'],
+  ] as const)('warns about local files, saved keys and trusted sources in locale %#', (dictionary, files, keys, trust) => {
+    for (const term of [files, keys, trust]) expect(dictionary.installTrust).toContain(term)
   })
 
   it('lists entries with one action each: install after confirmation, or open the installed bundle', () => {
@@ -389,6 +402,7 @@ describe('DiscoverSection', () => {
     expect(row('2.0.0').queryByRole('button')).toBeNull()
     fireEvent.click(list.getByRole('button', { name: `Install ${name} 3.0.0-rc.1` }))
     const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByRole('note').textContent).toContain(en.installTrust)
     expect(dialog.getByText('dsh-v@3.0.0-rc.1')).toBeTruthy()
     fireEvent.click(dialog.getByRole('button', { name: en.install }))
     expect(install).toHaveBeenCalledWith({ spec: 'dsh-v@3.0.0-rc.1', title: 'dsh-v', version: '3.0.0-rc.1' })
