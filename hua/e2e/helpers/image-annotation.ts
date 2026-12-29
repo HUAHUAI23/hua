@@ -14,10 +14,13 @@ export async function reopenAnnotation(page: Page) {
   await expect(dialog).toBeHidden()
 }
 
-/** @param page - 1440 × 900 中文空画布。 */
-export async function annotateUpload(page: Page) {
+/**
+ * @param page - 1440 × 900 中文空画布。
+ * @param existingDraft - 在已有草稿中交接，或检验空草稿。
+ */
+export async function annotateUpload(page: Page, existingDraft = true) {
   const composer = page.locator('[data-composer-input][contenteditable=true]:visible').last()
-  await composer.fill('保留原来的构图')
+  if (existingDraft) await composer.fill('保留原来的构图')
   await page.getByRole('button', { name: '新建节点' }).click()
   const chooser = page.waitForEvent('filechooser')
   await page.locator('[data-node-kind="local_upload"]').click()
@@ -71,7 +74,8 @@ export async function annotateUpload(page: Page) {
   await expect(dialog).toBeHidden()
   await expect(node).toHaveCount(1)
   await expect(image).not.toHaveAttribute('src', original!)
-  await expect(composer).toContainText('保留原来的构图')
+  await expect(page.getByText(/当前助手模型不支持看图/)).toBeVisible()
+  if (existingDraft) await expect(composer).toContainText('保留原来的构图')
   await expect(composer).toContainText('请按图上的标注修改')
   await expect(composer).toContainText('这里换成浅蓝色')
   await expect(composer).toContainText('原图')
@@ -82,4 +86,15 @@ export async function annotateUpload(page: Page) {
   await page.keyboard.press('ControlOrMeta+Shift+z')
   await expect(image).not.toHaveAttribute('src', original!)
   await reopenAnnotation(page)
+}
+
+/** @param page - 显示已标注上传节点的浏览器画布。 */
+export async function checkAnnotationWarning(page: Page) {
+  const node = page.locator('.react-flow__node-local_upload')
+  await node.click()
+  const prompt = page.waitForEvent('dialog').then(async confirmation => {
+    await confirmation.dismiss()
+    expect(confirmation.message()).toContain('带有标注')
+  })
+  await Promise.all([prompt, node.getByTestId('version-select-upload:1').click()])
 }
