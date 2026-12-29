@@ -1,3 +1,4 @@
+import { buffer } from 'node:stream/consumers'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { MOCK_PNG_BASE64, getMockPngBuffer, loadLargeShotMp4, loadSampleShotMp4, type MockPngSlot } from './three-shot-media.ts'
 
@@ -83,6 +84,18 @@ export interface AsyncProviderReplayServer {
 }
 
 const IMAGE_SLOTS: readonly MockPngSlot[] = ['character', 'scene', 'shot1', 'shot2', 'shot3']
+
+async function readImageEdit(request: IncomingMessage): Promise<Record<string, unknown> | undefined> {
+  const contentType = request.headers['content-type']
+  if (!contentType?.startsWith('multipart/form-data')) return undefined
+  const form = await new Response(new Uint8Array(await buffer(request)), { headers: { 'content-type': contentType } }).formData()
+  const images: string[] = []
+  for (const item of form.getAll('image[]')) {
+    if (typeof item === 'string') return undefined
+    images.push(Buffer.from(await item.arrayBuffer()).toString('base64'))
+  }
+  return images.length ? { prompt: form.get('prompt'), model: form.get('model'), images } : undefined
+}
 
 async function readJsonBody(request: IncomingMessage): Promise<Record<string, unknown> | undefined> {
   const chunks: Buffer[] = []
@@ -214,10 +227,11 @@ export async function startAsyncProviderReplay(
         return
       }
 
-      if (method === 'POST' && url.pathname === IMAGE_GENERATIONS_PATH) {
-        const body = await readJsonBody(request)
+      const editing = url.pathname === '/v1/images/edits'
+      if (method === 'POST' && (url.pathname === IMAGE_GENERATIONS_PATH || editing)) {
+        const body = editing ? await readImageEdit(request) : await readJsonBody(request)
         if (!body) {
-          sendJson(response, 400, { error: { code: 'InvalidRequest', message: 'Invalid JSON body' } })
+          sendJson(response, 400, { error: { code: 'InvalidRequest', message: 'Invalid image request' } })
           return
         }
         const rawToken = request.headers['x-hua-submission-token']

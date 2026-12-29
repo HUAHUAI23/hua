@@ -1,7 +1,7 @@
 import type { PreparedThreeShotVideoChain } from './fixtures/three-shot-video-chain.ts'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, mkdirSync } from 'node:fs'
+import { appendFileSync, mkdirSync, realpathSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -364,8 +364,9 @@ async function waitForClientActivation(page: Page) {
 
 /** @returns 两端共用的固定版 FFmpeg 资源及校验值。 */
 export function mediaImportEnv() {
-  const root = process.env.HUA_FFMPEG_ROOT
-  if (!root) throw new Error('Set HUA_FFMPEG_ROOT to the managed E2E bundle (see hua/e2e/README.md)')
+  const rawRoot = process.env.HUA_FFMPEG_ROOT
+  if (!rawRoot) throw new Error('Set HUA_FFMPEG_ROOT to the managed E2E bundle (see hua/e2e/README.md)')
+  const root = realpathSync(rawRoot)
   // Linux x64 manifest for prepare-e2e-ffmpeg.sh. The Host verifies both files before use.
   return {
     HUA_FFMPEG_ROOT: root,

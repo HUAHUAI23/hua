@@ -2,8 +2,9 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import { GenTaskIdSchema, GenTaskStatusSchema, type GenTaskStatus } from '@hua/contracts'
+import { GenTaskIdSchema, GenTaskStatusSchema, ModelKeySchema, type GenTaskStatus } from '@hua/contracts'
 import { GenTaskError, type GenTask } from '@hua/gen-tasks'
+import type {} from '@hua/generation'
 import type {} from '@hua/media-store'
 import type { MediaObjectId } from '@hua/ids'
 import type {
@@ -33,7 +34,7 @@ function parseStatuses(statuses: readonly GenTaskStatus[] | undefined): readonly
 
 /** Host remote controller for listing, cancelling, retrying, and watching generation tasks. */
 export class TaskQueueRemote extends TypertRemoteService {
-  static inject = ['remoteAccess', 'typert', 'typertGateway', 'genTasks', 'mediaStore']
+  static inject = ['remoteAccess', 'typert', 'typertGateway', 'genTasks', 'generation', 'mediaStore']
 
   constructor(ctx: Context) {
     super(ctx, 'taskQueueRemote', { namespace: 'taskQueue' })
@@ -152,13 +153,16 @@ export class TaskQueueRemote extends TypertRemoteService {
   }
 
   private project(task: GenTask): TaskQueueItem {
+    const { models } = this.ctx.generation
+    const key = ModelKeySchema.safeParse(task.model)
+    const name = key.success && models.has(key.data) ? models.get(key.data).displayName.trim() : undefined
     const media = task.resources
       .filter(resource => resource.role === 'output')
       .toSorted((left, right) => left.ordinal - right.ordinal)
       .map(resource => this.projectMedia(resource.mediaId))
     return {
       taskId: task.id,
-      model: task.model,
+      modelName: name && name !== task.model && name !== task.model.split('/').at(-1) ? name : null,
       status: task.status,
       statusVersion: task.statusVersion,
       attempt: task.attempt,

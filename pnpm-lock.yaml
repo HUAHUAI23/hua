@@ -4531,6 +4531,9 @@ importers:
       '@hua/gen-tasks':
         specifier: workspace:~
         version: link:../../generation/gen-tasks
+      '@hua/generation':
+        specifier: workspace:~
+        version: link:../../generation/generation
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids

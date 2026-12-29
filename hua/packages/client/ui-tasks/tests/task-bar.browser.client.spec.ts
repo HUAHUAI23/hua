@@ -56,7 +56,7 @@ const thumbSvg = 'data:image/svg+xml;utf8,' + encodeURIComponent(
 const sampleItems = [
   {
     taskId: newGenTaskId(),
-    model: 'volcengine/seedance-1.0-pro',
+    modelName: 'Seedance 1.0 Pro',
     status: 'running',
     statusVersion: 2,
     attempt: 1,
@@ -71,7 +71,7 @@ const sampleItems = [
   },
   {
     taskId: newGenTaskId(),
-    model: 'openai/gpt-image-1',
+    modelName: 'GPT Image 1',
     status: 'queued',
     statusVersion: 1,
     attempt: 1,
@@ -85,7 +85,7 @@ const sampleItems = [
   },
   {
     taskId: newGenTaskId(),
-    model: 'volcengine/seedream-3.0',
+    modelName: 'Seedream 3.0',
     status: 'unknown',
     statusVersion: 3,
     attempt: 1,
@@ -100,7 +100,7 @@ const sampleItems = [
   },
   {
     taskId: newGenTaskId(),
-    model: 'openai/gpt-image-1',
+    modelName: 'GPT Image 1',
     status: 'failed',
     statusVersion: 3,
     attempt: 1,
@@ -115,7 +115,7 @@ const sampleItems = [
   },
   {
     taskId: newGenTaskId(),
-    model: 'openai/gpt-image-1',
+    modelName: 'GPT Image 1',
     status: 'succeeded',
     statusVersion: 4,
     attempt: 1,

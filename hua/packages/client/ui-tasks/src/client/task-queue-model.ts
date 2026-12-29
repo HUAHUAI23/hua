@@ -31,7 +31,7 @@ export interface TaskProgressView {
 export interface TaskCompletionNotice {
   readonly key: string
   readonly taskId: GenTaskId
-  readonly model: string
+  readonly modelName: string | null
   readonly status: 'succeeded' | 'failed' | 'unknown'
   readonly canvasId: CanvasId
   readonly nodeId: NodeId
@@ -282,7 +282,7 @@ export function buildSettlementNotice(task: TaskQueueItem): TaskCompletionNotice
   return {
     key: `${task.taskId}:${task.statusVersion}`,
     taskId: task.taskId,
-    model: task.model,
+    modelName: task.modelName,
     status: task.status,
     canvasId: task.canvasId,
     nodeId: task.nodeId,

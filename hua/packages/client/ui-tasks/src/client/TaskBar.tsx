@@ -26,13 +26,6 @@ import css from './tasks.module.css'
 
 type Translate = PropsLocale<'huaTasks'>['t']
 
-// Saved tasks can carry either provider/model or kind/provider/model.
-function taskModelName(model: string) {
-  if (!model.includes('/')) return model
-  return model.slice(model.lastIndexOf('/') + 1).replace(/[-_]+/g, ' ')
-    .replace(/^gpt\b/i, 'GPT').replace(/^[a-z]/, letter => letter.toUpperCase())
-}
-
 /** Host-backed actions injected into the bottom task bar component. */
 export interface TaskBarActions {
   readonly listTasks: () => Promise<readonly TaskQueueItem[]>
@@ -144,8 +137,8 @@ export function TaskBar({ actions, t, initialExpanded = false }: TaskBarProps) {
         const nextNotice = buildSettlementNotice(event.task)
         if (nextNotice && !seenNoticesRef.current.has(nextNotice.key)) {
           seenNoticesRef.current.add(nextNotice.key)
-          const model = taskModelName(nextNotice.model)
-          setNotice({ ...nextNotice, model })
+          const model = nextNotice.modelName ?? t('unnamedModel')
+          setNotice(nextNotice)
           const title = t(noticeTitleKey(nextNotice.status))
           const body = nextNotice.errorCode
             ? `${model} — ${t(mapTaskErrorLocaleKey(nextNotice.errorCode))}`
@@ -399,7 +392,7 @@ export function TaskBar({ actions, t, initialExpanded = false }: TaskBarProps) {
         {notice && (
           <div className={css.toast} role="status" data-hua-tasks-toast="true" data-notice-status={notice.status}>
             <span className={css.toastText}>
-              {t(noticeTitleKey(notice.status))}: {notice.model}
+              {t(noticeTitleKey(notice.status))}: {notice.modelName ?? t('unnamedModel')}
             </span>
             <Button data-action="toast-locate" onClick={locateNotice}>{t('actionLocate')}</Button>
             <Button variant="ghost" data-action="toast-dismiss" onClick={dismissNotice}>{t('actionDismiss')}</Button>
@@ -443,7 +436,7 @@ function TaskRow({ task, t, busy, onCancel, onRetry, onLocate }: TaskRowProps) {
     <li className={css.row} data-task-id={task.taskId} data-task-status={task.status}>
       <div className={css.rowTop}>
         <div className={css.rowMeta}>
-          <span className={css.modelName}>{taskModelName(task.model)}</span>
+          <span className={css.modelName}>{task.modelName ?? t('unnamedModel')}</span>
           <span className={statusBadgeClass(task.status)}>{cloud ? t(`cloud_${cloud.phase}`) : t(localOnly ? 'trackingStopped' : statusKey)}</span>
           <span className={`${css.badge} ${css.badgeNeutral}`}>
             {task.source === 'byok' ? t('sourceByok') : t('sourceCloud')}
