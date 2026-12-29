@@ -27,9 +27,9 @@ interface BrowserInstance {
   close(): Promise<void>
 }
 
-type Scene = 'asset' | 'document' | 'staleness' | 'presets'
+type Scene = 'asset' | 'document' | 'staleness'
 
-const SCENES: readonly Scene[] = ['asset', 'document', 'staleness', 'presets']
+const SCENES: readonly Scene[] = ['asset', 'document', 'staleness']
 const ROOT = process.cwd()
 const CLIENT = resolve(ROOT, 'hua/packages/client')
 const ENTRY = '/@hua-ui-kit-dialogs-fixture.tsx'
@@ -52,8 +52,6 @@ import { StalenessBanner } from ${source('ui-documents/src/client/StalenessBanne
 import { createDocumentsQueryClient } from ${source('ui-documents/src/client/queries.ts')}
 import { QueryClientProvider } from '@tanstack/react-query'
 import { zh as documentsZh } from ${source('ui-documents/src/client/locales.ts')}
-import { PresetManagerModal } from ${source('ui-free-chat/src/client/PresetManagerModal.tsx')}
-import { zh as chatZh } from ${source('ui-free-chat/src/client/locales.ts')}
 
 const params = new URLSearchParams(location.search)
 if (params.get('theme') === 'dark') document.body.setAttribute('data-ds-dark-theme', '')
@@ -86,19 +84,7 @@ function Staleness() {
     staleness={{ stale: true, changes: [{ documentId: 'a', version: 1, currentVersion: 2 }, { documentId: 'b', version: 1, currentVersion: 3 }] }} />
 }
 
-const preset = (id, builtin, name, category) => ({ id, builtin, name, category, variables: [], template: '把下面的内容改写成更有画面感的镜头描述，保留人物关系和时间顺序。' })
-const presets = [
-  preset('u1', false, '快节奏剪辑', '剪辑'), preset('u2', false, '旁白改写', '文案'),
-  ...[['人物小传', '故事'], ['场景描写', '故事'], ['剧本润色', '剧本'], ['对白优化', '剧本'], ['分镜拆解', '分镜'], ['节奏检查', '分镜']]
-    .map(([name, category], index) => preset('b' + index, true, name, category)),
-]
-function Presets() {
-  const [open, setOpen] = useState(true)
-  return <PresetManagerModal onClose={() => setOpen(false)} onCreate={async input => input} onDelete={async () => {}}
-    onUpdate={async (_id, input) => input} open={open} presets={presets} t={translate(chatZh)} />
-}
-
-const scene = { asset: Asset, document: CreateDocument, staleness: Staleness, presets: Presets }[params.get('scene')]
+const scene = { asset: Asset, document: CreateDocument, staleness: Staleness }[params.get('scene')]
 createRoot(document.getElementById('root')).render(
   <QueryClientProvider client={createDocumentsQueryClient()}>{React.createElement(scene)}</QueryClientProvider>,
 )
@@ -239,7 +225,7 @@ describe.skipIf(!chromium)('migrated dialogs in a browser', () => {
         expect(box.bottom, at).toBeLessThanOrEqual(height)
         expect(box.left, at).toBeGreaterThanOrEqual(24)
         expect(box.right, at).toBeLessThanOrEqual(width - 24)
-        expect(box.right - box.left, at).toBe(Math.min(width - 48, scene === 'staleness' || scene === 'presets' ? 960 : 640))
+        expect(box.right - box.left, at).toBe(Math.min(width - 48, scene === 'staleness' ? 960 : 640))
         expect(box.footerTop, at).toBeGreaterThan(box.top)
         expect(box.footerBottom, at).toBeLessThanOrEqual(box.bottom)
         expect(box.pageScrolls, at).toBe(false)

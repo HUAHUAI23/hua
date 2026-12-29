@@ -7,6 +7,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@hua/canvas-yjs/remote'
+import type {} from '@hua/prompt-presets/remote'
 import knowledgeRemote from '@hua/knowledge/remote'
 import type {} from '@hua/ui-layout/client'
 import { KnowledgePage } from './KnowledgePage.tsx'
@@ -40,7 +41,7 @@ function unwrap<T>(result: RemoteResult<T>): T {
  */
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const dispose = await ctx.remote.$mount(knowledgeRemote)
-  ctx.inject(['remote.knowledgeFiles'], register)
+  ctx.inject(['remote.knowledgeFiles', 'remote.promptPresets'], register)
   return dispose
 }
 
@@ -48,6 +49,12 @@ function register(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'hua-ui-knowledge: locales')
   const files = ctx.remote.knowledgeFiles
   const actions: KnowledgeActions = {
+    templates: {
+      list: () => ctx.remote.promptPresets.list(undefined).then(unwrap),
+      create: input => ctx.remote.promptPresets.create(input).then(unwrap),
+      update: (id, input, expected) => ctx.remote.promptPresets.update(id, input, expected).then(unwrap),
+      delete: (id, expected) => ctx.remote.promptPresets.delete(id, expected).then(unwrap),
+    },
     workspaces: () => ctx.remote.canvas.list(ctx.bail('hua/workspace/current-session')).then(unwrap),
     list: scope => files.list(scope).then(unwrap),
     read: (scope, path) => files.read(scope, path).then(unwrap),

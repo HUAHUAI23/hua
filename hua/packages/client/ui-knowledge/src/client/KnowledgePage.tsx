@@ -5,6 +5,7 @@ import type { ProjectId } from '@hua/ids'
 import type { KnowledgeDeleted, KnowledgeEntry, KnowledgeMatches, KnowledgeScope, KnowledgeTree } from '@hua/knowledge/types'
 import { Button, CloseButton, SegmentedControl, Select } from '@hua/ui-kit/client'
 import { ConflictDialog, DeletedDialog, displayName, EntryForm, LeaveDialog, targetPath, type FormRequest, type FormResult } from './dialogs.tsx'
+import { Templates } from './Templates.tsx'
 import { Draft } from './draft.ts'
 import { Editor } from './Editor.tsx'
 import css from './knowledge.module.css'
@@ -54,7 +55,7 @@ export function KnowledgePage({ actions, t }: KnowledgePageProps) {
         <Select aria-label={t('workspace')} value={selected} options={options} onChange={changeProject} />
       </div>}
     </header>
-    {tab === 'templates' ? <div className={css.blank}><h2>{t('templatesTitle')}</h2><p>{t('templatesHint')}</p></div>
+    {tab === 'templates' ? <Templates t={t} actions={actions} guard={guard} />
       : failed ? <div className={css.blank} role="alert"><p>{t('loadFailed')}</p><Button onClick={load}>{t('retry')}</Button></div>
         : !directory ? <div className={css.blank} role="status"><p>{t('loading')}</p></div>
           : !selected ? <div className={css.blank}><h2>{t('noWorkspace')}</h2><p>{t('noWorkspaceHint')}</p></div>

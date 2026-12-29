@@ -16,6 +16,7 @@
     { "path": "../../../../packages/client/ui-slots" },
     { "path": "../../../../packages/typert/protocol" },
     { "path": "../../agent/knowledge" },
+    { "path": "../../agent/prompt-presets" },
     { "path": "../../canvas/canvas-yjs" },
     { "path": "../../foundation/ids" },
     { "path": "../ui-kit" },
