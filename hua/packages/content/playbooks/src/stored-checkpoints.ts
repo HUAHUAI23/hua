@@ -5,6 +5,7 @@ import type { SqliteRow, SqliteSession } from '@hua/db'
 import { UUID_V7_PATTERN } from '@hua/ids'
 import { z } from 'zod'
 import { PlaybookError } from './errors.ts'
+import type { Slot } from './positions.ts'
 import type { ScriptState } from './script.ts'
 import type { Checkpoint, CheckpointId, RunId, StageId, StepId } from './types.ts'
 
@@ -59,21 +60,31 @@ export class CheckpointReader {
       c.document_id, c.version, c.inputs_json, c.author, r.id AS run_id
       FROM script_checkpoints c LEFT JOIN adopted r ON r.checkpoint_id=c.id
       WHERE c.script_id=? AND c.deleted_at IS NULL ORDER BY c.seq`, [work.id, work.id])
-    const rows = records.map(raw => {
+    const rows = new Map<string, Stored>()
+    for (const raw of records) {
       const cached = typeof raw.id === 'string' && this.previous.get(raw.id)
-      if (cached && unchanged(cached.row, raw)) return cached
-      return decode(raw)
-    })
+      const item = cached && unchanged(cached.row, raw) ? cached : decode(raw)
+      if (rows.has(item.row.id)) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
+      rows.set(item.row.id, item)
+    }
     restore(work, rows)
-    this.previous = new Map(rows.map(item => [item.row.id, item]))
+    this.previous = rows
   }
 }
 
-function restore(work: ScriptState, rows: readonly Stored[]): void {
-  const sequences = new Map(rows.map(({ row }) => [row.id, row.seq]))
-  const slots = new Map(work.slots.map(slot => [JSON.stringify([slot.position.stepId, storageKey(work, slot.position.episode)]), slot]))
-  for (const { row, materials, reopen } of rows) {
-    const slot = slots.get(JSON.stringify([row.step_id, row.episode_no]))
+function restore(work: ScriptState, rows: ReadonlyMap<string, Stored>): void {
+  const slots = new Map<number, Map<StepId, Slot>>()
+  for (const slot of work.slots) {
+    const key = storageKey(work, slot.position.episode)
+    let steps = slots.get(key)
+    if (!steps) {
+      steps = new Map()
+      slots.set(key, steps)
+    }
+    steps.set(slot.position.stepId, slot)
+  }
+  for (const { row, materials, reopen } of rows.values()) {
+    const slot = slots.get(row.episode_no)?.get(row.step_id)
     const parent = slot?.history.at(-1)
     if (!slot || slot.position.stageId !== row.stage_id || (parent?.id ?? null) !== row.parent_id
       || (parent && (parent.documentId !== row.document_id || parent.seq >= row.seq))) {
@@ -84,7 +95,7 @@ function restore(work: ScriptState, rows: readonly Stored[]): void {
     const refs = source?.inputs ?? materials?.map((input): Checkpoint['inputs'][number] => {
       if (input.position === null) return input
       const { sourceSeq, ...material } = input
-      const seq = sequences.get(input.checkpointId)
+      const seq = rows.get(input.checkpointId)?.row.seq
       if (seq !== undefined && seq !== sourceSeq) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
       if (input.position.episode === null) return material
       const episode = work.episodeKeys.indexOf(input.position.episode) + 1
@@ -116,7 +127,10 @@ function storageKey(work: ScriptState, episode: number | null): number {
  * @param cp - 刚追加的检查点。
  */
 export function saveCheckpoint(db: SqliteSession, work: ScriptState, cp: Checkpoint): void {
-  const sequences = new Map(work.slots.flatMap(slot => slot.history.map(item => [item.id, item.seq] as const)))
+  const sequences = new Map<CheckpointId, number>()
+  if (cp.inputs.some(input => input.position !== null)) {
+    for (const slot of work.slots) for (const item of slot.history) sequences.set(item.id, item.seq)
+  }
   const materials = cp.inputs.map(input => input.position === null ? input
     : { ...input, position: { ...input.position, episode: storageKey(work, input.position.episode) || null }, sourceSeq: sequences.get(input.checkpointId) })
   db.writeSyncable('script_checkpoints', {

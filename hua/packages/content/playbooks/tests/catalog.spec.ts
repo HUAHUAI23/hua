@@ -266,6 +266,17 @@ function restored() {
   return { ...fixture, docs, id, step, second, draft }
 }
 
+it('首次分集由集号还原集键，缩减尾集再增加时不复用旧键', () => {
+  const { database, id, service, step } = restored()
+  const keys = () => database.read(db => db.get('SELECT episode_keys FROM scripts WHERE id=?', [id])?.episode_keys)
+  expect(keys()).toBeNull()
+  expect(service.read(id).episodeKeys).toEqual([1, 2, 3])
+  const smaller = service.update(step, { kind: 'setEpisodeCount', count: 2, confirmed: true })
+  expect(keys()).not.toBeNull()
+  service.update({ scriptId: id, expectedRevision: smaller.revision }, { kind: 'setEpisodeCount', count: 3, confirmed: false })
+  expect(service.read(id).episodeKeys).toEqual([1, 2, 4])
+})
+
 it('无运行记录时按采纳版本交接，第二集改稿和恢复均追加版本，第三集仍引用旧稿', () => {
   const { docs, service, scope, database, id, step, second, draft, checkpoint, onCheckpoint, changed } = restored()
   const first = service.handoff(id, 1)

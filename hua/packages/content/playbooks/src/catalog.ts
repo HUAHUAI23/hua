@@ -31,6 +31,7 @@ export interface PlaybookCatalogOptions {
   readonly logger?: Logger
 }
 
+const storedEpisodeKeys = z.object({ keys: z.array(z.int().positive()), last: z.int().nonnegative() })
 const supplements = z.array(z.strictObject({
   documentId: DocumentIdSchema, title: z.string().trim().min(1),
   selections: z.array(z.strictObject({
@@ -183,8 +184,7 @@ export function createPlaybookCatalogCore(
     work.archived = row.archived === 1
     work.excerpt = text(row.excerpt)
     if (row.episode_keys !== null) {
-      const { keys, last } = z.object({ keys: z.array(z.int().positive()), last: z.int().nonnegative() })
-        .parse(JSON.parse(text(row.episode_keys)))
+      const { keys, last } = storedEpisodeKeys.parse(JSON.parse(text(row.episode_keys)))
       if (keys.length !== input.episodes.length || keys.some((key, i) => key > last || key <= (keys[i - 1] ?? 0))) {
         throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
       }
@@ -385,7 +385,9 @@ export function createPlaybookCatalogCore(
           creative_notes: work.creativeNotes,
           supplements_json: JSON.stringify(work.supplements),
           episodes_json: JSON.stringify(work.input.episodes),
-          episode_keys: JSON.stringify({ keys: work.episodeKeys, last: work.lastEpisodeKey }),
+          // 未删过集时，连续集号就是稳定集键。删除后即使只删了尾集也要记住已发出的最大键。
+          episode_keys: work.lastEpisodeKey === work.episodeKeys.length
+            ? null : JSON.stringify({ keys: work.episodeKeys, last: work.lastEpisodeKey }),
         })
         return work
       }))
