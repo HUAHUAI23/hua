@@ -30,6 +30,8 @@ export type ConnectionTestState =
     /** `info` means nothing is wrong, but the key was not checked. */
     readonly status: 'success' | 'info' | 'error'
     readonly messageKey: ModelsSettingsLocaleKey
+    /** Vendor directory at the start of a probe that reported no support. */
+    readonly vendorRevision?: number
   }
 
 /**

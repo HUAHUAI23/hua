@@ -2,7 +2,7 @@
 import { expect, test } from 'playwright/test'
 import { startHuaMockLlmServer } from '../../apps/desktop/scripts/hua-mock-llm.ts'
 import { withApp } from './fixtures.ts'
-import { openFirstSession, sendOrdinaryMessage } from './helpers/creation.ts'
+import { captureThemes, openFirstSession, sendOrdinaryMessage } from './helpers/creation.ts'
 
 const reply = [
   '可以用三个镜头来表现清晨的海边。',
@@ -17,13 +17,20 @@ test('侧栏保留创作入口，亮暗主题下会话可收起并从图标栏�
     await resizeWindow(1440, 900)
     const button = (name: string) => page.getByRole('button', { name, exact: true })
     const settings = page.getByRole('dialog')
+    const { row, input } = await openFirstSession(page)
+    await expect(page.getByText('What would you like to create today?', { exact: true })).toBeVisible()
+    await expect(page.getByText('Preview', { exact: true })).toBeVisible()
+    await expect(input).toHaveAttribute('data-placeholder', 'Share your idea, / for commands, @ to reference files or materials')
     await button('Settings').click()
     await settings.getByRole('button', { name: 'General', exact: true }).click()
     await settings.getByRole('button', { name: 'English', exact: true }).click()
     await page.getByRole('menuitem', { name: '中文' }).click()
     await page.keyboard.press('Escape')
     await expect(settings).toHaveCount(0)
-    const { row, input } = await openFirstSession(page)
+    await expect(page.getByText('今天想创作什么？', { exact: true })).toBeVisible()
+    await expect(page.getByText('预览版', { exact: true })).toBeVisible()
+    await expect(input).toHaveAttribute('data-placeholder', '说说你的想法，/ 使用命令，@ 引用文件或资料')
+    await captureThemes(page, 'home')
     const prompt = '帮我写一组清晨海边的分镜，三个镜头就好。'
     await sendOrdinaryMessage(page, prompt)
     await expect(page.getByText(/薄雾中/).first()).toBeVisible()

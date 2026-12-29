@@ -132,6 +132,7 @@ export function ConversationContent(props: ConversationContentProps) {
     : workspaceDisplayTitle(storedChipTitle, t('workspace.defaultName'))
 
   const toggleWorkspacePicker = useCallback((): void => { setPickerOpen(open => !open) }, [])
+  const copy = hero && props.variant === 'main' && props.headline === undefined ? props.heroCopy?.() : undefined
   const heroWorkspaceRow = (
     <div className={css.heroWorkspaceRow}>
       <WorkspaceChip
@@ -179,12 +180,12 @@ export function ConversationContent(props: ConversationContentProps) {
       }
       : blocked
         ? { blocked: composerBlock, ...composerBlock.allowDraftEditing ? {} : { placeholder: composerBlock.reason } }
-        : hero ? { placeholder: t('placeholder.hero') } : {}),
+        : hero ? { placeholder: copy?.placeholder ?? t('placeholder.hero') } : {}),
   })
 
   const composerBar = (
     <div className={clsx(css.composerStack, hero && css.composerHero)}>
-      {hero && <HeroShell t={t} renderSlot={renderSlot} headline={props.headline} />}
+      {hero && <HeroShell t={t} renderSlot={renderSlot} headline={props.headline} defaultHeadline={copy?.headline} />}
       {hero && heroWorkspaceRow}
       {zone !== undefined && renderSlot('conversation.input.dock', zone)}
       {inputBar}

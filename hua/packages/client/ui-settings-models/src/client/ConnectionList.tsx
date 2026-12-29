@@ -8,7 +8,7 @@ import {
 import { Button } from '@hua/ui-kit/client'
 import { filterConnections, purposeLocaleKey } from './connection-form-domain.ts'
 import type { ConnectionTestState } from './connection-health-domain.ts'
-import { connectionRowStatus, healthNoticeKey, keyTail, providerLine } from './connection-list-domain.ts'
+import { type ConnectionRowStatus, connectionRowStatus, healthNoticeKey, keyTail, providerLine } from './connection-list-domain.ts'
 import type { ModelsSettingsLocaleKey } from './locales.ts'
 import styles from './settings-models.module.css'
 
@@ -25,6 +25,7 @@ export interface ConnectionRowHandlers {
 /** Props for {@link ConnectionList}. */
 export interface ConnectionListProps extends ConnectionRowHandlers {
   readonly connections: readonly ConnectionSettingsView[]
+  readonly vendorRevision: number
   readonly vendors: readonly ConnectionVendorView[]
   readonly tests: Readonly<Record<string, ConnectionTestState>>
   readonly shares: ReadonlyMap<string, number>
@@ -71,6 +72,7 @@ export function ConnectionList({ connections, vendors, tests, shares, busyId, t,
 
 interface RowProps extends ConnectionRowHandlers {
   readonly connection: ConnectionSettingsView
+  readonly vendorRevision: number
   readonly vendors: readonly ConnectionVendorView[]
   readonly test: ConnectionTestState | undefined
   readonly share: number | undefined
@@ -78,9 +80,19 @@ interface RowProps extends ConnectionRowHandlers {
   readonly t: Translate
 }
 
-function ConnectionRow({ connection, vendors, test, share, busy, t, onTest, onManage, onToggle, onDelete }: RowProps) {
+function ConnectionRow({ connection, vendors, vendorRevision, test, share, busy, t, onTest, onManage, onToggle, onDelete }: RowProps) {
   const testing = test?.status === 'testing'
-  const status = connectionRowStatus(connection, test)
+  const vendor = vendors.find(item => item.id === connection.vendor)
+  const plugin = connection.pluginVendor || vendor?.canTest !== undefined
+  const reportedUnsupported = test?.status === 'info' && test.messageKey === 'testUnsupported'
+  const stale = reportedUnsupported && plugin && (test.vendorRevision ?? 0) !== vendorRevision
+  const unsupported = (reportedUnsupported && !stale) || (plugin && (
+    !vendor?.canTest || !vendor.offers.some(offer => offer.kind === connection.kind
+      && (offer.format === connection.format || offer.relayFormat === connection.format))
+  ))
+  const status: ConnectionRowStatus = unsupported
+    ? { labelKey: 'testUnsupported', tone: 'muted' }
+    : connectionRowStatus(connection, stale ? undefined : test)
   const notice = healthNoticeKey(connection)
   const provider = providerLine(connection, vendors, { official: t('channelOfficial'), relay: t('channelRelayShort') })
   const key = connection.maskedSecret === undefined ? undefined : keyTail(connection.maskedSecret)
@@ -105,7 +117,7 @@ function ConnectionRow({ connection, vendors, test, share, busy, t, onTest, onMa
         <span aria-live="polite" className={styles.rowStatus} data-tone={status.tone} role="status">{t(status.labelKey)}</span>
         {connection.enabled ? (
           <>
-            <Button busy={testing} disabled={busy} onClick={runTest}>{t('actionTest')}</Button>
+            {!unsupported && <Button busy={testing} disabled={busy} onClick={runTest}>{t('actionTest')}</Button>}
             <Button disabled={busy} onClick={manage} variant="ghost">{t('actionManage')}</Button>
           </>
         ) : (

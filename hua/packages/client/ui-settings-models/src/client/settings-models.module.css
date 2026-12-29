@@ -195,6 +195,10 @@
   font-size: 13px;
 }
 
+.searchWrap .searchInput::-webkit-search-cancel-button {
+  display: none;
+}
+
 .searchInput::placeholder {
   color: var(--dsw-alias-label-caption);
 }

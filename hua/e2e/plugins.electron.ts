@@ -41,7 +41,7 @@ function driver({ page }: App, model: ReturnType<typeof scriptedModel>) {
       // 首次启动会在默认工作区建一个空会话；在它出现前点击会取消创建，停在「选择工作区」。
       await expect(page.locator('[data-row-key^="session:"]').first()).toBeVisible()
       await page.getByRole('button', { name: 'New session', exact: true }).last().click()
-      await expect(page.getByText('Into the Unknown', { exact: true })).toBeVisible()
+      await expect(page.getByText('What would you like to create today?', { exact: true })).toBeVisible()
     },
     /** 发送一条消息，返回回答它的请求；工具调用返回带结果的那次。生成完成后的唤醒会另外增加请求，不能按次数等待。 */
     async send(text: string, beforeResult?: () => Promise<void>) {
@@ -136,8 +136,16 @@ test('生成厂商插件可即时启停，未提供测试和报价仍可保存�
     await captureThemes(page, 'ext-2-test')
     await dialog.getByRole('button', { name: '完成' }).click()
     await expect(settings.getByRole('heading', { name: /^River/ })).toBeVisible()
+    const checkUnsupported = async (view: typeof page) => {
+      const card = connectionCard(view, /^River/)
+      await expect(card.getByText('此厂商不支持测试', { exact: true })).toHaveCount(1)
+      await expect(card.getByRole('button', { name: '测试连接' })).toHaveCount(0)
+    }
+    await checkUnsupported(page)
+    await captureThemes(page, 'river')
     await settings.getByRole('button', { name: /模型清单/ }).click()
-    await settings.getByRole('searchbox', { name: '按名称搜索模型…' }).fill('River')
+    const search = settings.getByRole('searchbox', { name: '按名称搜索模型…' })
+    await search.fill('River')
     for (const name of ['Still · River', 'Motion · River']) {
       const row = settings.getByRole('listitem').filter({ has: page.getByRole('heading', { name, exact: true }) })
       await expect(row).toBeVisible()
@@ -146,6 +154,8 @@ test('生成厂商插件可即时启停，未提供测试和报价仍可保存�
       await row.scrollIntoViewIfNeeded()
     }
     await captureThemes(page, 'ext-2-catalog')
+    await settings.getByRole('button', { name: '清除搜索' }).click()
+    await expect(search).toHaveValue('')
     await page.keyboard.press('Escape')
     await expect(settings).toHaveCount(0)
     await app.openCanvas()
@@ -158,11 +168,28 @@ test('生成厂商插件可即时启停，未提供测试和报价仍可保存�
     await expect(composer.getByText('价格未知')).toBeVisible()
     await expect(composer.getByTestId('node-run-button')).toBeEnabled()
     await captureThemes(page, 'ext-2-price')
+    const gaps = await composer.getByText('价格未知').evaluate(label => {
+      const button = label.parentElement!.querySelector('button[data-testid="node-run-button"]')!
+      const gap = () => {
+        const price = label.getBoundingClientRect()
+        const run = button.getBoundingClientRect()
+        return Math.max(run.left - price.right, run.top - price.bottom)
+      }
+      const original = label.textContent
+      const unknown = gap()
+      label.textContent = '预计 12345678901234567890.123456 USD'
+      const amount = gap()
+      label.textContent = original
+      return { unknown, amount }
+    })
+    expect(gaps.unknown).toBeGreaterThanOrEqual(8)
+    expect(gaps.amount).toBeGreaterThanOrEqual(8)
 
     const reopened = await app.restart()
     await stubSafeStorage(app.electron())
     const saved = await openModelsSettings(reopened)
     await expect(connectionCard(reopened, /^River/)).toContainText('••••test')
+    await checkUnsupported(reopened)
     await saved.getByRole('button', { name: /新增连接|Add connection/ }).first().click()
     const add = reopened.getByRole('dialog', { name: /新增连接|Add connection/ })
     await add.getByRole('button', { name: /继续|Continue/ }).click()
