@@ -1,3 +1,4 @@
+import { setImmediate } from 'node:timers/promises'
 import { MediaObjectIdSchema } from '@hua/contracts'
 import { uuidv7, type MediaObjectId } from '@hua/ids'
 import { z } from 'zod'
@@ -53,6 +54,9 @@ export class Derivatives implements MediaDerive {
   async probe(id: MediaObjectId, signal?: AbortSignal): Promise<MediaMetadata> {
     signal?.throwIfAborted()
     this.stop.signal.throwIfAborted()
+    await this.store.checks?.check(id)
+    signal?.throwIfAborted()
+    this.stop.signal.throwIfAborted()
     const object = this.store.get(id)
     if (!object) throw new MediaError('HUA_MEDIA_NOT_FOUND')
     const { mime, width, height, fps, durationMs, hasAudio } = object
@@ -65,33 +69,49 @@ export class Derivatives implements MediaDerive {
   }
 
   async recover() {
-    const db = this.store.database
-    db.transaction(tx => tx.run(`UPDATE media_derivations SET status='pending', updated_at=?
-      WHERE status='running' AND ${current}`, [Date.now(), ...versions]))
-    const rows = db.read(tx => tx.all(select + " WHERE status IN ('pending','ready') AND " + current, versions))
-    for (const row of rows) {
-      const { id, mediaId, kind } = record.parse(row)
-      const object = this.store.get(mediaId)
-      if (!object) continue
-      let request: DeriveRequest
-      try {
-        request = kind === 'frames'
-          ? { kind, timesMs: z.array(z.int()).parse(JSON.parse(z.string().parse(row.timesMs))) }
-          : { kind }
-        if (resolveRecipe(this.store, object, request).paramsHash !== row.paramsHash) throw failed()
-      } catch (error) {
-        // Untrusted local parameters must never schedule a different recipe on startup.
-        if (!(error instanceof SyntaxError || error instanceof z.ZodError || error instanceof RangeError
-          || error instanceof MediaError)) throw error
-        this.markFailed(id, mediaId, kind, failed())
-        continue
+    const { database, config } = this.store
+    let cursor = ''
+    for (;;) {
+      this.stop.signal.throwIfAborted()
+      // A foreground job may already own a running row. Join it through derive instead of resetting it.
+      const rows = database.read(tx => tx.all(select + ` WHERE status IN ('running','pending','ready') AND ${current}
+        AND id>? ORDER BY id LIMIT ?`, [...versions, cursor, config.gcBatchSize]))
+      for (const row of rows) {
+        if (this.stop.signal.aborted) return
+        const { id, mediaId, kind } = record.parse(row)
+        cursor = id
+        await this.store.checks?.check(mediaId)
+        this.stop.signal.throwIfAborted()
+        let object: MediaObject | undefined
+        try {
+          object = this.store.get(mediaId)
+        } catch (error) {
+          if (error instanceof MediaError) continue
+          throw error
+        }
+        if (!object) continue
+        let request: DeriveRequest
+        try {
+          request = kind === 'frames'
+            ? { kind, timesMs: z.array(z.int()).parse(JSON.parse(z.string().parse(row.timesMs))) }
+            : { kind }
+          if (resolveRecipe(this.store, object, request).paramsHash !== row.paramsHash) throw failed()
+        } catch (error) {
+          // Untrusted local parameters must never schedule a different recipe on startup.
+          if (!(error instanceof SyntaxError || error instanceof z.ZodError || error instanceof RangeError
+            || error instanceof MediaError)) throw error
+          this.markFailed(id, mediaId, kind, failed())
+          continue
+        }
+        try {
+          await this.derive(mediaId, request)
+        } catch (error) {
+          // Missing originals stay unavailable. Failed jobs retain their retryable status.
+          if (!(error instanceof MediaError)) throw error
+        }
       }
-      try {
-        await this.derive(mediaId, request)
-      } catch (error) {
-        // Missing originals stay unavailable. Failed jobs retain their retryable status.
-        if (!(error instanceof MediaError)) throw error
-      }
+      if (rows.length < config.gcBatchSize) return
+      await setImmediate()
     }
   }
 
@@ -103,7 +123,13 @@ export class Derivatives implements MediaDerive {
   derive<R extends DeriveRequest>(id: MediaObjectId, request: R, signal?: AbortSignal):
     Promise<Extract<MediaDerivative, { kind: R['kind'] }>>
   async derive(id: MediaObjectId, request: DeriveRequest, signal?: AbortSignal): Promise<MediaDerivative> {
-    if (signal?.aborted || this.stop.signal.aborted) throw failed()
+    const stopped = () => signal?.aborted || this.stop.signal.aborted
+    if (stopped()) throw failed()
+    const check = this.store.checks?.check(id)
+    if (check) {
+      await check
+      if (stopped()) throw failed()
+    }
     const object = this.store.get(id)
     if (!object) throw new MediaError('HUA_MEDIA_NOT_FOUND')
     let recipe: Recipe
@@ -191,7 +217,7 @@ export class Derivatives implements MediaDerive {
       result = await recipe.generate(signal)
     } catch (error) {
       const reason = error instanceof MediaError ? error : failed()
-      this.markFailed(id, mediaId, kind, reason)
+      if (!this.stop.signal.aborted) this.markFailed(id, mediaId, kind, reason)
       throw reason
     }
     db.transaction(tx => tx.run(`UPDATE media_derivations SET status='ready', output_sha256=?, updated_at=? WHERE id=?`,
