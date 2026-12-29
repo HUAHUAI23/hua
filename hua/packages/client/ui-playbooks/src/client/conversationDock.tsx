@@ -2,6 +2,10 @@
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { WritingHandoff } from '../types.ts'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+
+type Selection = Omit<WritingHandoff, 'text'> & { readonly labels: readonly string[] }
 
 /** 文字创作的会话容器带此属性，同一会话在画布中显示时不放写作卡。 */
 export const WRITING_CONVERSATION = 'data-writing-conversation'
@@ -14,7 +18,7 @@ export interface ConversationTarget {
   /** 仅在写作启动成功、输入未再变化时清空原稿。 */
   readonly takeDraft?: () => { text: string; clear: () => void }
   /** 追加到输入框，不覆盖已有内容。返回是否写入。 */
-  readonly append: (text: string) => boolean
+  readonly append: (text: string, selection?: Selection) => boolean
 }
 
 /** 会话插槽与工作区之间的连接。 */
@@ -62,7 +66,8 @@ function noTarget() {
  * @param props - 连接与当前会话的输入操作。
  * @returns 空容器。
  */
-export function ConversationDockHost({ dock, inputActions, useInput, session }: {
+export function ConversationDockHost({ dock, inputActions, useInput, session, insertHandoff }: {
+  readonly insertHandoff: (sessionId: SessionId, handoff: WritingHandoff, labels: readonly string[]) => boolean
   readonly dock: ConversationDock
 } & Pick<PropsRuntime<'conversation.input.dock'>, 'inputActions' | 'useInput' | 'session'>) {
   const blank = session.blank && !session.running && !session.promptAttempted
@@ -89,7 +94,11 @@ export function ConversationDockHost({ dock, inputActions, useInput, session }: 
           },
         }
       },
-      append: text => {
+      append: (text, selection) => {
+        if (selection) {
+          const { labels, ...refs } = selection
+          return insertHandoff(session.sessionId, { ...refs, text }, labels)
+        }
         const { input, inputActions } = latest.current
         let written = true
         if (!input.draft.trim()) inputActions.setDraft(text)
@@ -100,6 +109,6 @@ export function ConversationDockHost({ dock, inputActions, useInput, session }: 
     }
     dock.set(target)
     return () => { if (dock.getSnapshot() === target) dock.set(undefined) }
-  }, [dock, blank])
+  }, [dock, blank, session.sessionId, insertHandoff])
   return <div ref={host} />
 }

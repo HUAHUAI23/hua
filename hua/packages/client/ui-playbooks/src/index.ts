@@ -13,7 +13,7 @@ import type { ScriptView } from '@hua/playbooks/types'
 import type {} from '@hua/story-assets'
 import { ComposeController, ComposeError } from '@hua/compose'
 import { planCut } from '@hua/compose-planner'
-import type { Soundtrack, SoundtrackList, WritingFocus } from './types.ts'
+import type { Soundtrack, SoundtrackList, WritingFocus, WritingHandoff } from './types.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
@@ -64,6 +64,8 @@ export class WritingContext extends TypertRemoteService {
   static inject = ['remoteAccess', 'typert', 'typertGateway', 'agents']
   private readonly active = new Map<SessionId, WritingFocus>()
 
+  private readonly confirmed = new Map<SessionId, { focus: WritingFocus; handoff: WritingHandoff }>()
+
   constructor(ctx: Context) {
     super(ctx, 'writingContext')
     const pending = new WeakMap<Session, Map<MessageId, PendingWriting>>()
@@ -76,10 +78,21 @@ export class WritingContext extends TypertRemoteService {
         pending.set(session, queue)
       }
       const original = queue.get(message.id)
-      const focus = original ? original.focus : this.active.get(session.id)
-      const finalDrafts = original ? original.finalDrafts : readFinalDrafts(this.ctx, focus)
-      queue.set(message.id, { focus, finalDrafts, claimed: false })
+      if (original) {
+        queue.set(message.id, { ...original, claimed: false })
+        return
+      }
+      const confirmed = this.confirmed.get(session.id)
+      if (confirmed && message.content.some(block => block.type === 'text' && block.text.includes(confirmed.handoff.text))) {
+        this.confirmed.delete(session.id)
+        queue.set(message.id, { focus: confirmed.focus, finalDrafts: confirmed.handoff.finalDrafts, claimed: false })
+        return
+      }
+      const focus = this.active.get(session.id)
+      queue.set(message.id, { focus, finalDrafts: readFinalDrafts(this.ctx, focus), claimed: false })
     })
+    // 发送已通过核对后可能立即切换作品。位置订阅结束不能撤销正在入队的选择。
+    this.ctx.on('session/disposed', session => { this.confirmed.delete(session.id) })
     this.ctx.on('agent/inbox/discarded', ({ agent, message }) => {
       const queue = pending.get(agent.session)
       const entry = queue?.get(message.id)
@@ -110,6 +123,27 @@ export class WritingContext extends TypertRemoteService {
         return entry?.focus ? [message, writingMessage(entry.focus, entry.finalDrafts)] : [message]
       }) }
     }, { prepend: true })
+  }
+
+  /**
+   * @param sessionId - 正在发送制作要求的写作会话。
+   * @param handoff - 输入框中选定的作品、定稿引用与制作要求。
+   * @returns 全部引用仍有效时为真。失败时保留草稿，等待作者重新确认。
+   */
+  @Remote('confirmHandoff')
+  confirmHandoff(sessionId: SessionId, handoff: WritingHandoff): boolean {
+    const focus = this.active.get(sessionId)
+    if (!focus || focus.scriptId !== handoff.scriptId || !handoff.text.trim() || !handoff.finalDrafts.length) return false
+    const drafts = readFinalDrafts(this.ctx, focus)
+    if (!drafts) return false
+    const available = new Map(drafts.map(draft => [draft.episode, draft]))
+    for (const selected of handoff.finalDrafts) {
+      const draft = available.get(selected.episode)
+      if (!draft || draft.documentId !== selected.documentId || draft.version !== selected.version) return false
+      available.delete(selected.episode)
+    }
+    this.confirmed.set(sessionId, { focus, handoff })
+    return true
   }
 
   /**

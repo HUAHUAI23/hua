@@ -1,6 +1,6 @@
 /** 作者当前打开的位置。仅供本次会话参考，工具仍按作品修订和画布权限核验。 */
 import type { MediaObjectId } from '@hua/ids'
-import type { Position, RunId, ScriptId } from '@hua/playbooks/types'
+import type { Position, RunId, ScriptId, ScriptView } from '@hua/playbooks/types'
 
 /** 只有手改后的待审稿需要另传正文，原始候选由写作服务按运行 ID 读取。 */
 export interface WritingFocus {
@@ -12,6 +12,13 @@ export interface WritingFocus {
   readonly step: string
   readonly candidateRunId?: RunId
   readonly candidateText?: string
+}
+
+/** 输入框保留作品与每一份定稿的确切引用，只有制作要求作为普通文字发送。 */
+export interface WritingHandoff {
+  readonly scriptId: ScriptId
+  readonly finalDrafts: ScriptView['finalDrafts']
+  readonly text: string
 }
 
 /** 当前画布和素材库中可试听的原件。原件不可用时保留名称并禁用选择。 */

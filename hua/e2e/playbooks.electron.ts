@@ -500,6 +500,17 @@ test('从空白新建不分集的文案方法，写出初稿并改写定稿', as
     const prefilled = page.getByTestId('playbooks-conversation-pane').getByRole('textbox')
     await expect(prefilled).toContainText(/Produce “雨天的春茶”|请制作《雨天的春茶》/)
     await expect(prefilled).not.toContainText(/split_text_to_canvases|documentId|Work ID|作品编号/)
+    await expect(prefilled.locator('[data-composer-chip="hua-writing-handoff"]')).toHaveCount(1)
+    await candidate().locator('[contenteditable="true"]').getByText(drafts[1]!).click()
+    await page.keyboard.press('End')
+    await page.keyboard.type('雨过天晴。')
+    await page.keyboard.press('ControlOrMeta+s')
+    await primary(/^(Adopt my changes|采用我的修改)$/).click()
+    await expect(candidate().getByText(/^(Adopted|已采用) v2$/)).toBeVisible()
+    await prefilled.press('Enter')
+    await expect(page.getByText(/select the final drafts again|重新选择并确认定稿/)).toBeVisible()
+    await expect(prefilled).toContainText(/version 1|第 1 版/)
+    expect(requests).toHaveLength(2)
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
       const text = blocks.map(block => block.text ?? '').join('\n')

@@ -39,7 +39,7 @@ export function HandoffDialog({ view, actions, target, t, onClose, onReady }: Pr
         const { version, documentId } = await actions.handoff(view.id, episode)
         if (draft?.documentId !== documentId || draft.version !== version) return
         const title = episode === null ? view.title : formatMessage(t('episodeDefaultTitle'), { episode })
-        return { title, version }
+        return { title, version, draft }
       }))
       if (!active.current) return
       const verified = lines.filter((item): item is NonNullable<typeof item> => item !== undefined)
@@ -48,11 +48,14 @@ export function HandoffDialog({ view, actions, target, t, onClose, onReady }: Pr
         setFailed(true)
         return
       }
-      const message = view.focus.episode === null
-        ? formatMessage(t('handoffSingleWork'), { title: view.title, version: firstVerified.version })
-        : [formatMessage(t('handoffWork'), { title: view.title }),
-            ...verified.map(item => formatMessage(t('handoffDraft'), item))].join('\n')
-      if (!target?.append(message)) setFailed(true)
+      const single = view.focus.episode === null
+      const params = { title: view.title, version: firstVerified.version }
+      const header = formatMessage(t(single ? 'handoffSingleWork' : 'handoffWork'), params)
+      const labels = [formatMessage(t(single ? 'handoffSingleLabel' : 'handoffLabel'), params)]
+      if (!single) {
+        for (const { title, version } of verified) labels.push(formatMessage(t('handoffDraft'), { title, version }))
+      }
+      if (!target?.append(header, { scriptId: view.id, finalDrafts: verified.map(item => item.draft), labels })) setFailed(true)
       else onReady()
     } catch {
       setFailed(true)

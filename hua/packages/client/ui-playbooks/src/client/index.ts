@@ -29,6 +29,7 @@ import { createElement } from 'react'
 import { BUILTIN_METHOD_ID } from '@hua/playbooks/types'
 import { CanvasCompose } from './CanvasCompose.tsx'
 import { createComposeSessions } from './composeSession.ts'
+import { registerHandoff } from './handoff.ts'
 import { ConversationDockHost, createConversationDock } from './conversationDock.tsx'
 import { createPlaceStore } from './place.ts'
 import { CreateScriptModal, emptyScriptDraft, type CreateScriptModalProps, type ScriptDraft } from './CreateScriptModal.tsx'
@@ -366,6 +367,12 @@ function registerPlaybooks(ctx: Context): void {
 
   const place = createPlaceStore(typeof localStorage === 'undefined' ? undefined : localStorage)
   const dock = createConversationDock()
+  const insertHandoff = registerHandoff(ctx, ctx.locale.bind(NS), id => {
+    const sessions = ctx.get('sessions')
+    if (!sessions || !isClientSessions(sessions)) return
+    const binding = sessions.binding(id)
+    return binding && ctx.get('conversation')?.input.for(binding.ctx)
+  })
   const composeSessions = createComposeSessions(typeof localStorage === 'undefined' ? undefined : localStorage)
 
   ctx.slots.inject('main', () => ctx.slots.register({
@@ -395,7 +402,7 @@ function registerPlaybooks(ctx: Context): void {
     name: 'conversation.input.dock',
     id: 'hua-writing',
     order: 10,
-    inject: () => ({ dock }),
+    inject: () => ({ dock, insertHandoff }),
   }, ConversationDockHost))
 
   ctx.slots.inject('hua.canvas.actions', () => ctx.slots.register({

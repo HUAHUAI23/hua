@@ -26,6 +26,8 @@ const EPISODE_SCRIPTS = [
 const INTERNAL_LEAK_PATTERN =
   /\b(deepseek|generate_image|generate_video|split_text_to_canvases|canvas_add_nodes|canvas_export_media|compose_final_cut|playbook_run|compile_shots|documentId|canvasId|projectId|mediaObjectId|scriptId|candidateRunId|PlanGraph|Y\.Doc|char_[a-z0-9_]+|scene_[a-z0-9_]+|prop_[a-z0-9_]+|sh_[a-z0-9_]+|cgt-e2e-\d+)\b|[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}/iu
 
+const MODEL_KEY_PATTERN = /\b(?:image|video)\/[\w.-]+\/|\bdoubao[-_\s]+seedance[-_\s]+2[-_\s]+0[-_\s]+260128\b/iu
+
 const CANVAS_EPISODE_ENTRY_PATTERN = /管理分集|分集管理|新建分集|添加分集|本集资产|分镜视频分区/u
 
 async function expectCleanUserCopy(page: Page, stepLabel: string): Promise<void> {
@@ -38,6 +40,7 @@ async function expectCleanUserCopy(page: Page, stepLabel: string): Promise<void>
     visibleText = visibleText.replace(/正在调用工具\s*·\s*generate_image\b/u, '')
   }
   expect(visibleText, `步骤「${stepLabel}」出现了内部名词或英文编号`).not.toMatch(INTERNAL_LEAK_PATTERN)
+  expect(visibleText, `步骤「${stepLabel}」出现了模型编号`).not.toMatch(MODEL_KEY_PATTERN)
   if (await page.locator('[data-canvas-surface="true"]').isVisible()) {
     expect(visibleText, `画布步骤「${stepLabel}」出现了分集管理入口`).not.toMatch(CANVAS_EPISODE_ENTRY_PATTERN)
   }
@@ -549,6 +552,7 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
       await handoffDialog.getByRole('button', { name: '填入对话', exact: true }).click()
 
       const writingInput = app.page.getByTestId('playbooks-conversation-pane').getByRole('textbox')
+      await expect(writingInput.locator('[data-composer-chip="hua-writing-handoff"]')).toHaveCount(4)
       await expect(writingInput).toContainText('请制作《雾港灯塔》')
       await expect(writingInput).toContainText('第 1 集（第 1 版）')
       await expect(writingInput).toContainText('第 2 集（第 1 版）')
@@ -608,6 +612,7 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
       const shot2Video = await app.waitForNode('第二镜视频')
       await expect(shot1Video.locator('[data-run-status="succeeded"]').first()).toBeVisible()
       await expect(shot2Video.locator('[data-run-status="running"]').first()).toBeVisible()
+      await expect(app.page.locator('[data-hua-tasks-toast]')).toContainText('Seedance 2.0')
       await captureWalkthroughStep(app.page, '10-ep2-video-running-before-restart')
 
       await app.restart()
@@ -626,6 +631,7 @@ test('按新工作区模型走通助手协作创作主线，中途重启后任�
         expect.arrayContaining([expect.objectContaining({ type: 'image_url', role: 'first_frame' })]),
       )
       await app.page.getByRole('button', { name: '适应视图', exact: true }).click()
+      await expect(app.page.locator('[data-hua-tasks-toast]')).toContainText('Seedance 2.0')
       await captureWalkthroughStep(app.page, '11-ep2-restarted-videos-connected', { dark: true })
 
       // 成片（配乐、字幕）
@@ -906,6 +912,7 @@ test('同一创作主线全部由人手动操作画布与成片，不经助手�
       expect(app.providerReplay?.videoRequests[1]?.body.content).toContainEqual(
         expect.objectContaining({ type: 'image_url', role: 'first_frame' }),
       )
+      await expect(app.page.locator('[data-hua-tasks-toast]')).toContainText('Seedance 2.0')
       await captureWalkthroughStep(app.page, 'manual-07-ep2-restarted-videos-ready', { dark: true })
 
       // 6) 手动打开「成片」弹窗：选片、配乐、字幕、合成并「另存为…」导出成片 MP4

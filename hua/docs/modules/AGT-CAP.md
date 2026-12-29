@@ -161,6 +161,7 @@
 | `playbooks.amend` | 已有工具 | `playbook_amend` | 确认手改稿 |
 | `playbooks.exportWork` | 已有工具 | `playbook_export_work` | 已采用的作品正文和缺稿提示 |
 | `playbooks.handoff` | 已有工具 | `playbook_handoff` | 确切采纳版本 |
+| `writingContext.confirmHandoff` | 纯显示状态 | — | 发送制作要求前核对输入框保留的定稿引用，助手读取定稿仍用 `playbook_handoff` |
 | `writingContext.follow` | 纯显示状态 | — | 工作区打开时向当前会话提供步骤和候选稿位置，修改使用 `playbook_run` |
 | `playbooks.watch` | 纯显示状态 | — | 工作台状态推送 |
 | `reference.list` | 已有工具 | `reference_read` | 不传 ID 列绑定 |

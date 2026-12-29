@@ -8,7 +8,7 @@ import { HandoffDialog } from '../src/client/HandoffDialog.tsx'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPlaybooksQueryClient, PlaybooksWorkspace, zh, type PlaybooksActions } from '../src/client/index.ts'
-import { createConversationDock } from '../src/client/conversationDock.tsx'
+import { createConversationDock, type ConversationTarget } from '../src/client/conversationDock.tsx'
 import { createPlaceStore, type PlaceStore } from '../src/client/place.ts'
 import { at, choose, createFakeSessionRef, createFakeWorkbench, createTranslator, documentCopy, FOLLOWING_METHOD, SAMPLE_METHOD_DEF, STAGED_METHOD } from './workbench.client.ts'
 
@@ -1337,7 +1337,7 @@ describe('交给助手制作', () => {
     const { playbooks, actions, adopt, work } = setup({ episodes: 3 })
     for (const position of [at.outline, at.cast, at.episode(1), at.episode(2)]) await adopt(position)
     const view = playbooks.read(work.id, at.episode(1))
-    const append = vi.fn((_text: string) => true)
+    const append = vi.fn<ConversationTarget['append']>(() => true)
     const handoff = vi.spyOn(actions, 'handoff')
     render(<HandoffDialog view={view} actions={actions} t={createTranslator('zh')} onClose={vi.fn()} onReady={vi.fn()}
       target={{ element: document.createElement('div'), append }} />)
@@ -1349,7 +1349,11 @@ describe('交给助手制作', () => {
     fireEvent.click(screen.getByText(zh.handoffPrepare))
     await waitFor(() => { expect(append).toHaveBeenCalledTimes(1) })
     expect(handoff.mock.calls).toEqual([[work.id, 1], [work.id, 2]])
-    const text = append.mock.calls[0]![0]
+    expect(append).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+      scriptId: work.id, finalDrafts: view.finalDrafts,
+    }))
+    const [header, selection] = append.mock.calls[0]!
+    const text = [header, ...selection!.labels].join(' ')
     expect(text).toContain('第 1 集（第 1 版）')
     expect(text).toContain('第 2 集（第 1 版）')
     expect(text).not.toContain('第 3 集')
@@ -1361,7 +1365,7 @@ describe('交给助手制作', () => {
     for (const position of [at.outline, at.cast, at.episode(1)]) await adopt(position)
     const place = createPlaceStore()
     const dock = createConversationDock()
-    const append = vi.fn((_text: string) => true)
+    const append = vi.fn<ConversationTarget['append']>(() => true)
     const element = document.createElement('div')
     document.body.append(element)
     act(() => { dock.set({ element, append }) })
@@ -1372,7 +1376,9 @@ describe('交给助手制作', () => {
     fireEvent.click(primary())
     fireEvent.click(await screen.findByText(zh.handoffPrepare))
     await waitFor(() => { expect(append).toHaveBeenCalledTimes(1) })
-    expect(append).toHaveBeenCalledWith(expect.stringMatching(/请制作《雾港密信》[^]*第 1 集（第 1 版）/u))
+    expect(append).toHaveBeenCalledWith(expect.stringContaining('请制作《雾港密信》'), expect.objectContaining({
+      scriptId: work.id, labels: ['请制作《雾港密信》', '第 1 集（第 1 版）'],
+    }))
     expect(append.mock.calls[0]![0]).not.toMatch(/split_text_to_canvases|documentId|作品编号|[\da-f]{8}-[\da-f]{4}/iu)
     element.remove()
   })
