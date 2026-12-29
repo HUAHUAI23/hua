@@ -424,6 +424,21 @@ describe('Hua CI workflows', () => {
     }
   })
 
+  it.skipIf(process.platform === 'win32')('keeps web releases off latest and marks only prerelease versions', () => {
+    const command = steps(workflow('.github/workflows/hua-web-release.yml'), 'publish').find(step => step.name === 'Publish Hua Web')?.run
+    if (typeof command !== 'string') throw new TypeError('web release must run a publish script')
+    for (const version of ['1.2.3', '1.2.3-rc.1']) {
+      const tag = 'hua-web-v' + version
+      const args = execFileSync('bash', ['-e', '-c', 'gh() { printf "%s\\n" "$@"; }\n' + command], {
+        env: { PATH: process.env.PATH, GITHUB_REF_NAME: tag, GITHUB_REPOSITORY: 'test/hua' },
+        encoding: 'utf8', timeout: 5000,
+      }).trim().split('\n')
+      expect(args.slice(0, 3)).toEqual(['release', 'create', tag])
+      expect(args).toContain('--latest=false')
+      expect(args.includes('--prerelease')).toBe(version === '1.2.3-rc.1')
+    }
+  })
+
   it('builds each unsigned platform package on dispatch, nightly, and packaging changes', () => {
     const packages = workflow('.github/workflows/hua-desktop-packages.yml')
     const triggers = record(packages.on, 'desktop package triggers')

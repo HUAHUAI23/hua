@@ -51,6 +51,9 @@ async function capture(page, name) {
 async function checkPage(page, name) {
   await expect(page.locator('.brand')).toHaveText('hua')
   await expect(page.locator('.brand svg')).toBeVisible()
+  await expect(page).toHaveTitle(/ · hua$/u)
+  await expect(page.getByText(/助手的文件读写、命令和电脑操作作用于部署 hua 的电脑/u)).toBeVisible()
+  if (name === 'account') await expect(page.getByRole('link', { name: '返回 hua', exact: true })).toHaveAttribute('href', '/')
   const original = page.viewportSize()
   const dark = await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches)
   await page.setViewportSize({ width: 1440, height: 900 })
@@ -125,7 +128,7 @@ test('正式 profile 首次设密、无用户总线时确认保存、双设备�
       await expect(first).toHaveURL(origin + '/')
       await expect.poll(() => first.evaluate(() => window.__DSH_DIRECTORY_PICKER_BACKEND__?.kind)).toBe('browse')
       await second.goto(origin)
-      await expect(second.getByRole('heading')).toHaveText('登录 Hua')
+      await expect(second.getByRole('heading')).toHaveText('登录 hua')
       await checkPage(second, 'login')
       await second.getByLabel('密码').fill(password)
       await submit(second, '登录')
@@ -160,7 +163,7 @@ test('正式 profile 首次设密、无用户总线时确认保存、双设备�
       await submit(first, '退出其他设备')
       await expect(first.getByRole('alert')).toHaveText('其他设备已退出')
       await second.goto(origin)
-      await expect(second.getByRole('heading')).toHaveText('登录 Hua')
+      await expect(second.getByRole('heading')).toHaveText('登录 hua')
       await first.getByLabel('当前密码').fill(password)
       await first.getByLabel('新密码', { exact: true }).fill(replacement)
       await first.getByLabel('再次输入新密码').fill(replacement)
@@ -172,7 +175,7 @@ test('正式 profile 首次设密、无用户总线时确认保存、双设备�
     }
     await withHost(home, async origin => {
       await first.goto(origin)
-      await expect(first.getByRole('heading')).toHaveText('登录 Hua')
+      await expect(first.getByRole('heading')).toHaveText('登录 hua')
       await first.getByLabel('密码').fill(password)
       await submit(first, '登录')
       await expect(first.getByRole('alert')).toContainText('密码错误')

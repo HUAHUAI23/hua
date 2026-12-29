@@ -20,10 +20,13 @@ const last = join(base, 'last.json')
 const versionPattern = /^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.]+)?$/
 const version = readFileSync(join(import.meta.dirname, 'version'), 'utf8').trim()
 const stat = file => lstatSync(file, { throwIfNoEntry: false })
+const validVersion = name => typeof name === 'string' && name.length <= 64 && versionPattern.test(name)
+const active = () => stat(current) ? readlinkSync(current) : null
 const copy = (from, to) => cpSync(from, to, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true })
 
 function installed(name) {
-  if (!versionPattern.test(name) || !stat(join(base, name))?.isDirectory()
+  if (!validVersion(name) || !stat(join(base, name))?.isDirectory()
+    || !stat(join(base, name, '.hua-web'))?.isFile()
     || readFileSync(join(base, name, '.hua-web'), 'utf8') !== name) {
     throw new Error(`无法确认安装目录 ${name}，已停止操作`)
   }
@@ -36,15 +39,81 @@ function activate(name) {
   renameSync(link, current)
 }
 
-/** @param {string} command 拒绝已经切换的旧启动器和中断后的读写。 */
+function pendingOperation() {
+  const file = stat(pending)
+  if (!file) return
+  if (!file.isFile()) throw new Error('请检查未完成的安装记录')
+  const record = JSON.parse(readFileSync(pending, 'utf8'))
+  if (!validVersion(record?.version) || record.version === record.previous
+    || !(validVersion(record.previous) || (record.phase === 'publish' && record.previous === null))
+    || ![undefined, 'publish', 'cleanup'].includes(record.phase)
+    || (record.phase && (typeof record.removal !== 'string' || !/^[0-9a-f-]{36}$/.test(record.removal)))) {
+    throw new Error('未完成的安装记录无效')
+  }
+  return record
+}
+
+function retryMessage(record) {
+  return `安装中断，请重新运行 ${record.version} 的安装脚本`
+}
+
+/** @returns {string | undefined} 只为本次中断提供恢复步骤。 */
+export function recoveryHint() {
+  try {
+    const operation = pendingOperation()
+    if (!operation) return
+    if (operation.phase === 'publish') return retryMessage(operation)
+    if (operation.phase === 'cleanup') return '旧版本已恢复，请重新启动以完成清理'
+    return '请勿启动服务，请先执行 hua-web rollback。'
+  } catch (error) {
+    return `无法核对安装记录，请保留数据并检查 ${pending}：${error.message}`
+  }
+}
+
+// 先移出版本目录，删除中断时仍能按本次记录找到剩余文件。
+function retire(record) {
+  const trash = join(base, '.removed-' + record.removal)
+  if (stat(join(base, record.version))) {
+    if (stat(trash)) throw new Error(`请检查同名目录 ${trash}`)
+    renameSync(installed(record.version), trash)
+  }
+  const remaining = stat(trash)
+  if (!remaining) return
+  if (!remaining.isDirectory()) throw new Error(`请检查清理目录 ${trash}`)
+  rmSync(trash, { recursive: true })
+}
+
+function finishCleanup(record) {
+  if (active() !== record.previous) throw new Error('回退清理记录与当前安装不符')
+  installed(record.previous)
+  rmSync(last, { force: true })
+  retire(record)
+  rmSync(pending)
+}
+
+/**
+ * @param {string} command 拒绝已经切换的旧启动器和中断后的读写。
+ * @returns 当前安装可以继续发布时，返回本次操作的记录。
+ */
 export function checkInstallation(command) {
-  if (!versionPattern.test(version) || version.length > 64) throw new Error('版本号无效')
-  if (command !== 'install' && readlinkSync(current) !== version) throw new Error('当前版本已变化，请重新运行')
+  if (!validVersion(version)) throw new Error('版本号无效')
+  if (command !== 'install' && active() !== version) throw new Error('当前版本已变化，请重新运行')
   if (stat(launcher) && (!stat(launcher).isSymbolicLink() || readlinkSync(launcher) !== join(current, 'hua-web'))) {
     throw new Error(`请先检查同名文件 ${launcher}`)
   }
-  if (command !== 'rollback' && existsSync(pending)) throw new Error('上次操作中断，请执行 hua-web rollback')
-  if (command === 'install' && stat(join(base, version))) throw new Error('版本目录已存在，请核对版本或执行 rollback')
+  const operation = pendingOperation()
+  if (operation?.phase === 'publish') {
+    if (command !== 'install' || version !== operation.version) throw new Error(retryMessage(operation))
+    const running = active()
+    if (running !== operation.previous && !(operation.previous === null && running === version)) {
+      throw new Error('安装记录与当前版本不符')
+    }
+    if (stat(join(base, version))) installed(version)
+    return operation
+  }
+  if (operation?.phase === 'cleanup') finishCleanup(operation)
+  else if (operation && command !== 'rollback') throw new Error('上次操作中断，请执行 hua-web rollback')
+  if (command === 'install' && stat(join(base, version))) throw new Error('版本目录已存在，请核对安装版本和目录')
 }
 
 function snapshot(previous) {
@@ -76,12 +145,21 @@ function markPending(record) {
 
 /** 首装不产生空数据库。重装时同样保护用户保留的数据。 */
 export function install() {
-  const previous = stat(current) ? readlinkSync(current) : undefined
+  const retry = checkInstallation('install')
+  const previous = active()
   if (previous) installed(previous)
+  if (retry && previous === version) {
+    // 首装或保留数据重装已切换，只有清除记录未完成。
+    rmSync(pending)
+    return
+  }
   const backup = previous || existsSync(resolveConfig(Config({})).path) ? snapshot(previous) : undefined
   mkdirSync(dirname(launcher), { recursive: true })
   if (!stat(launcher)) symlinkSync(join(current, 'hua-web'), launcher)
   writeFileSync(join(import.meta.dirname, '.hua-web'), version, { flag: 'wx' })
+  // 此时尚未迁移，不能让 rollback 选中上一次成功升级的快照。
+  if (retry) retire(retry)
+  else markPending({ phase: 'publish', previous, version, removal: randomUUID() })
   renameSync(import.meta.dirname, join(base, version))
   if (backup && previous) {
     markPending(backup)
@@ -89,16 +167,19 @@ export function install() {
   }
   activate(version)
   if (backup && previous) renameSync(pending, last)
+  else rmSync(pending)
   console.log(`已安装 Hua Web ${version}。运行 ${launcher} start`)
 }
 
 /** 明确同意后才停服。中断时仍可用原快照重新执行。 */
 export async function confirmRollback() {
-  const source = existsSync(pending) ? pending : last
-  if (!existsSync(source)) throw new Error('没有可以退回的旧版本')
-  const record = JSON.parse(readFileSync(source, 'utf8'))
+  const operation = pendingOperation()
+  if (operation?.phase === 'publish') throw new Error(retryMessage(operation))
+  if (operation?.phase === 'cleanup') throw new Error('已恢复旧版本，请重新启动以完成清理')
+  if (!operation && !stat(last)?.isFile()) throw new Error('没有可以退回的旧版本')
+  const record = operation ?? JSON.parse(readFileSync(last, 'utf8'))
   const { previous, time, id } = record
-  if (typeof id !== 'string' || !/^web-[A-Za-z0-9]{6}$/.test(id) || (record.version !== version && (source !== pending || version !== previous))) {
+  if (typeof id !== 'string' || !/^web-[A-Za-z0-9]{6}$/.test(id) || (record.version !== version && (!operation || version !== previous))) {
     throw new Error('备份记录与当前版本不符')
   }
   installed(previous)
@@ -132,9 +213,9 @@ export async function rollback({ record, folder }) {
   if (stat(dsh)) renameSync(dsh, join(folder, 'replaced-' + randomUUID()))
   renameSync(next, dsh)
   activate(record.previous)
-  rmSync(last, { force: true })
-  rmSync(pending)
-  rmSync(installed(record.version), { recursive: true })
+  const cleanup = { phase: 'cleanup', previous: record.previous, version: record.version, removal: randomUUID() }
+  markPending(cleanup)
+  finishCleanup(cleanup)
   console.log(`已退回 ${record.previous}，请重新启动`)
 }
 

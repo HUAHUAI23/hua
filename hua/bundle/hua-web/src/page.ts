@@ -5,7 +5,7 @@ import { passwordHint } from './password.ts'
 
 const headings = {
   setup: '设置访问密码',
-  login: '登录 Hua',
+  login: '登录 hua',
   account: '密码与设备',
 }
 
@@ -77,7 +77,7 @@ const styles = `
   @media (min-width: 820px) { .columns { grid-template-columns: 1fr 1fr; align-items: start } }
   section { padding: clamp(20px, 4vw, 28px); border-radius: 14px; border: 1px solid var(--border); background: var(--panel) }
   h1, h2 { font-size: 24px; font-weight: 600; line-height: 1.4; margin: 0 }
-  .account h1 { margin-bottom: 16px }
+  .account h1, main > p { margin-bottom: 16px }
   h2 { font-size: 18px }
   p, details { font-size: 14px; color: var(--muted); margin: 8px 0 0 }
   footer { margin: 16px 4px; color: var(--muted); font-size: 13px }
@@ -124,9 +124,9 @@ export function renderPage(response: ServerResponse, mode: keyof typeof headings
   })
   response.end(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${headings[mode]} · Hua</title><style>${styles}</style></head>
+<title>${headings[mode]} · hua</title><style>${styles}</style></head>
 <body><main class="${account ? 'account' : ''}">
-<header>${brand}${account ? '<a href="/">返回 Hua</a>' : ''}</header>
+<header>${brand}${account ? '<a href="/">返回 hua</a>' : ''}</header>
 ${account ? `<h1>${headings.account}</h1>` : ''}
 ${insecure ? `<p role="alert">${warning}</p>` : ''}
 <p>助手的文件读写、命令和电脑操作作用于部署 hua 的电脑。请确认你有权操作这台电脑。</p>

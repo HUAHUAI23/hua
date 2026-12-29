@@ -9,7 +9,7 @@ import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
 import { claimHuaData } from '@hua/hua-base/migrations'
 import { autostart } from './autostart.mjs'
-import { checkInstallation, confirmRollback, install, rollback, uninstall } from './upgrade.mjs'
+import { checkInstallation, confirmRollback, install, recoveryHint, rollback, uninstall } from './upgrade.mjs'
 
 process.umask(0o077)
 const root = import.meta.dirname
@@ -155,6 +155,7 @@ try {
   await main()
 } catch (error) {
   console.error('Hua Web 操作未完成。', error.message)
-  if (existsSync(join(base, 'pending.json'))) console.error('请勿启动服务，请先执行 hua-web rollback。')
+  const hint = recoveryHint()
+  if (hint && hint !== error.message) console.error(hint)
   process.exitCode = 1
 }

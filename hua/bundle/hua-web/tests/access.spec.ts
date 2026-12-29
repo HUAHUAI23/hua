@@ -96,7 +96,7 @@ it('设备之间独立，退出其他设备会立即撤销已有 Peer 并保留�
   expect((await submit({ action: 'revoke', csrf: first.csrf }, { cookie: first.cookie })).status).toBe(200)
   expect(first.peer.signal.aborted).toBe(false)
   expect(second.peer.signal.aborted).toBe(true)
-  expect((await fetch(url, { headers: { cookie: second.cookie } }).then(page => page.text()))).toContain('登录 Hua')
+  expect((await fetch(url, { headers: { cookie: second.cookie } }).then(page => page.text()))).toContain('登录 hua')
   expect((await submit({ action: 'logout', csrf: first.csrf }, { cookie: first.cookie })).status).toBe(303)
   expect(first.peer.signal.aborted).toBe(true)
 })
