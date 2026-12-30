@@ -500,6 +500,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
       .resolves.toEqual({ amount: 24, currency: 'HUA_CREDIT' })
     expect(create).not.toHaveBeenCalled()
     const run = host.runNode({ canvasId, nodeId })
+    expect(host.runNode({ canvasId, nodeId })).toEqual(run)
     expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       source: 'cloud', idempotencyKey: `${run.id}:${nodeId}`,
     }))
@@ -1773,6 +1774,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     let currentNodeModel = volcengineSeedance20Spec.key
     let currentNodeParams: Record<string, unknown> = { resolution: '1080p', durationSeconds: 6 }
     const fakeFlows = createFakeFlows()
+    ctx.provide('connections', { resolveSource: () => 'byok' })
     const runSpy = vi.spyOn(fakeFlows, 'run')
 
     ctx.provide('remoteAccess', {} as never)
@@ -2116,6 +2118,8 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     expect(cancelSpy).toHaveBeenCalledWith(handle.id)
 
     const subset = host.runGroup({ canvasId, groupId, memberIds: [memberA] })
+    expect(host.runGroup({ canvasId, groupId, memberIds: [memberA] })).toEqual(subset)
+    expect(() => host.runGroup({ canvasId, groupId, memberIds: [memberA, memberA] })).toThrow(/HUA_FLOW_TARGET_INVALID/)
     expect(fakeFlows.nodeState(canvasId, memberA)?.runId).toBe(subset.id)
     expect(fakeFlows.nodeState(canvasId, memberB)?.runId).toBe(handle.id)
     expect(() => host.runGroup({ canvasId, groupId, memberIds: [] })).toThrow()
@@ -2275,7 +2279,14 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
       observe: observeSpy,
       run,
       cancel: async () => {},
-      status: () => { throw new Error('unused') },
+      status: (id: FlowRunView['id']) => {
+        const state = [...states.values()].find(item => item.runId === id)!
+        return {
+          id, canvasId, target: { nodeId: state.nodeId }, nodes: [state],
+          origin: { author: 'person', clientId: 'local' }, status: state.status,
+          createdAt: state.createdAt, updatedAt: state.updatedAt,
+        }
+      },
       nodeState: (_cid: typeof canvasId, nid: ReturnType<typeof newNodeId>) => states.get(nid),
       effectiveOutput: () => undefined,
       selectOutput: () => {},
@@ -2318,6 +2329,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     // 3. runDownstream runs A -> B -> C sequentially as each upstream settles as succeeded.
     const firstHandle = host.runDownstream({ canvasId, nodeId: nodeA })
     expect(firstHandle.id).toBeTruthy()
+    expect(host.runDownstream({ canvasId, nodeId: nodeA })).toEqual(firstHandle)
     expect(startedTargets).toEqual([nodeA])
 
     const settle = (targetId: ReturnType<typeof newNodeId>, status: 'succeeded' | 'failed') => {
@@ -2340,6 +2352,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
 
     settle(nodeA, 'succeeded')
     expect(startedTargets).toEqual([nodeA, nodeB])
+    expect(host.runDownstream({ canvasId, nodeId: nodeA })).toEqual(firstHandle)
 
     settle(nodeB, 'succeeded')
     expect(startedTargets).toEqual([nodeA, nodeB, nodeC])
@@ -2353,6 +2366,20 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     expect(startedTargets).toEqual([nodeA])
     settle(nodeA, 'failed')
     expect(startedTargets).toEqual([nodeA])
+
+    // The provider can still deliver the first output after a cancellation request.
+    startedTargets.length = 0
+    const stopped = host.runDownstream({ canvasId, nodeId: nodeA })
+    await host.cancelRun({ runId: stopped.id })
+    settle(nodeA, 'succeeded')
+    expect(startedTargets).toEqual([nodeA])
+
+    startedTargets.length = 0
+    host.runDownstream({ canvasId, nodeId: nodeA })
+    settle(nodeA, 'succeeded')
+    await host.cancelRun({ runId: states.get(nodeB)!.runId })
+    settle(nodeB, 'succeeded')
+    expect(startedTargets).toEqual([nodeA, nodeB])
 
     // 5. Cycle in downstream subgraph rejects with HUA_FLOW_CYCLE_DETECTED.
     currentEdges = [
@@ -2550,6 +2577,7 @@ it('restores section progress and nested member states from the single run accep
   ctx.canvas.apply(canvasId, [{ op: 'connect', edge: { kind: 'media', source: lead, target: scene, targetSlot: 'inputImages' } }], origin)
 
   const run = host.runGroup({ canvasId, groupId: section })
+  expect(host.runGroup({ canvasId, groupId: section })).toEqual(run)
   expect(create.mock.calls.map(([request]) => request.origin.nodeId)).toEqual([lead])
   const states = host.nodeRunStates({ canvasId })
   expect(states).toHaveLength(3)
