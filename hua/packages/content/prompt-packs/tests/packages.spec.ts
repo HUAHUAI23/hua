@@ -1,4 +1,5 @@
 /** 包的内容隔离、三段预览、并发和跨版本迁移。 */
+import { readFileSync } from 'node:fs'
 import { openTestDatabase } from '@hua/db'
 import { uuidv7 } from '@hua/ids'
 import { createPromptPacksService, PROMPT_PACK_MIGRATIONS } from '@hua/prompt-packs'
@@ -85,4 +86,29 @@ it('空包按链和语言保存有序模块，冲突返回两个版本，导入�
   expect(() => service.importPackage(data.replace('"name":', '"system":"伪造","name":'))).toThrow('INVALID_INPUT')
   expect(service.replaceModules(pack.id, chain, locale, [], renamed.pack.rev).view.modules).toEqual([])
   expect(service.readPackage(imported.id, chain, locale).modules).toHaveLength(2)
+})
+
+it('精简包须显式激活，重复导入、切换与重启不覆盖我的版本', () => {
+  const { database, service } = setup()
+  const file = readFileSync(new URL('../compact.json', import.meta.url), 'utf8')
+  const compact = service.importPackage(file)
+  expect(compact.active).toBe(false)
+  expect(service.capture(chain, locale).pack.id).toBe('builtin')
+  const mine = service.copyPackage('builtin', '我的版本', 0)
+  service.replaceModules(mine.id, chain, locale, [first, second], mine.rev)
+  const saved = service.readPackage(mine.id, chain, locale)
+  service.activatePackage(mine.id, saved.pack.rev, service.catalog().activeRev)
+  const before = service.exportPackage(mine.id)
+  const again = service.importPackage(file)
+  expect(again.name).toBe(compact.name)
+  expect(again.id).not.toBe(compact.id)
+  expect(service.capture(chain, locale).pack.id).toBe(mine.id)
+  const { activeRev } = service.catalog()
+  service.activatePackage(compact.id, compact.rev, activeRev)
+  expect(() => service.activatePackage(again.id, again.rev, activeRev)).toThrow('REV_CONFLICT')
+  const restarted = createPromptPacksService(database)
+  expect(restarted.capture(chain, locale).pack.id).toBe(compact.id)
+  expect(restarted.exportPackage(mine.id)).toBe(before)
+  restarted.activatePackage(mine.id, saved.pack.rev, restarted.catalog().activeRev)
+  expect(restarted.capture(chain, locale).modules).toEqual(saved.modules)
 })

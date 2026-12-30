@@ -1,0 +1,1122 @@
+{
+  "version": "hua.prompt-package.v1",
+  "package": {
+    "name": "精简提示词（试用）",
+    "description": "提供事实和判断依据，创作选择交给模型。尚未完成真实模型对比，激活后用于新任务。"
+  },
+  "chains": [
+    {
+      "chainKey": "writing.screenplay",
+      "locales": {
+        "zh-Hans": [
+          {
+            "name": "连续性的依据",
+            "content": "连续性来自前后片段可以相互核对的状态。空间、时间、动作或声音的差异可能被理解为事件发生了变化，也可能来自信息缺失。差异是否违背意图取决于这段内容所建立的关系。",
+            "isEnabled": true
+          },
+          {
+            "name": "原稿阅读与声音归属",
+            "content": "文字记录的说话者、发声方式、听者和当时可见的人物是独立信息。叙述、画外声和内心活动不一定对应画面中人物的口型。用户指定保留的原话、顺序和声音归属受委托范围约束。",
+            "isEnabled": true
+          },
+          {
+            "name": "剧本改写风格",
+            "content": "原稿内容、用户指定的文字和可以自由改编的范围分别有自己的来源。改写语体可能改变人物身份感、叙述距离和语气。格式转换本身不授予改变内容的权限。参考片记录原片所见，用户原话决定本片委托范围。两者不一致时，本片是人要的那一版。未指定的创作选择和未能解析的原片信息都不能冒充用户要求。",
+            "isEnabled": true
+          },
+          {
+            "name": "文案的层次",
+            "content": "文案记录事件、人物、话语和声音。镜头呈现与文案内容可以分别决定。用户已指定的拍摄信息与编写者自行推断的拍法具有不同的约束力。",
+            "isEnabled": true
+          },
+          {
+            "name": "已有剧本的规范化模式",
+            "content": "用户提供成稿且只要求整理格式时，内容、语义、顺序和归属在保留范围内。用户授权改写时，改写范围以本次请求为准。",
+            "isEnabled": true
+          },
+          {
+            "name": "画面叙事与可拍性",
+            "content": "画面和声音能让观众直接感知事件。隐含动机和内心判断需要依赖上下文才能被推断。场景、表演、声音与文字各自提供的信息可以重叠，也可以彼此补充或冲突。",
+            "isEnabled": true
+          },
+          {
+            "name": "语言与辨识",
+            "content": "重复的句式与节奏可能形成韵律，也可能使不同人物的语言难以区分。具体信息与抽象表达的作用取决于听众已有的知识和此时的叙述目的。",
+            "isEnabled": true
+          },
+          {
+            "name": "因果、知情与兑现",
+            "content": "事件先后不单独证明因果。人物行为与其能获得的信息共同影响动机是否可理解。观众和人物知道的内容有差距时，同一行为可能产生不同含义。",
+            "isEnabled": true
+          },
+          {
+            "name": "信息与情绪预期",
+            "content": "尚未解释的信息可以形成预期，也可能让观众失去理解所需的依据。信息出现的时机、可信程度和后续变化会改变观众对早先情节的感受。",
+            "isEnabled": true
+          },
+          {
+            "name": "场景结构与戏剧动作",
+            "content": "人物关系、可见状态、目标、情绪与知情程度可以分别变化。外部情节没有推进时，观众对人物或情境的理解仍可能发生变化。",
+            "isEnabled": true
+          },
+          {
+            "name": "人物、对手与对白",
+            "content": "明确表达、隐含意图和实际行为可以一致，也可以冲突。对话各方处境和信息不同会影响措辞、反应、停顿及观众对关系的推断。",
+            "isEnabled": true
+          },
+          {
+            "name": "类型承诺",
+            "content": "题材、语气和先前信息会影响观众的预期。类型惯例不等于用户指定的情节结构、角色数量或结局。",
+            "isEnabled": true
+          },
+          {
+            "name": "台词容量与语速",
+            "content": "发声时间受到语言、语速、情绪、停顿和重叠影响。文本长度只是估计依据。目标时长与精确时限的约束不同，是否允许删改台词由用户委托决定。",
+            "isEnabled": true
+          },
+          {
+            "name": "人物位置与视线",
+            "content": "人物的位置、身体朝向、注意对象与可感知信息共同决定谁有可能看见或听见什么。人物在场不保证知情。",
+            "isEnabled": true
+          },
+          {
+            "name": "命名一致性与下游对齐",
+            "content": "同一对象有多个称谓，或多个对象共用称谓时，仅靠名称可能产生身份误判。明确的别名与指代关系是资产归一和说话人识别的证据。",
+            "isEnabled": true
+          },
+          {
+            "name": "证据边界",
+            "content": "缺失、含糊和相互矛盾的信息有不同的证据强度。没有观察到的部分仍然未知。用户明确限定的内容和输出协议构成边界，未指定的创作选择仍由当前作品决定。",
+            "isEnabled": true
+          }
+        ],
+        "en": [
+          {
+            "name": "Evidence of continuity",
+            "content": "Continuity depends on states that can be compared across adjacent passages. A difference in space, time, action or sound can signal a change in events or a gap in information. Whether it contradicts the work depends on the relationships established in the passage.",
+            "isEnabled": true
+          },
+          {
+            "name": "Reading the source and assigning sound",
+            "content": "The written speaker, delivery, listener and people on screen are separate facts. Narration, off-screen sound and inner thought do not necessarily correspond to visible lip movement. The person's instructions determine which wording, sequence and voice assignments are fixed.",
+            "isEnabled": true
+          },
+          {
+            "name": "Screenplay conversion style",
+            "content": "Source material, specified wording and freedom to adapt have distinct origins. A change in register can alter perceived identity, narrative distance and tone. Format conversion alone does not authorize changes to content. The reference establishes what was observed in the original. The person's words establish the scope of this film. Where the two differ, this film is the one the person wants. Unspecified creative decisions and unread reference material are not requirements from the person.",
+            "isEnabled": true
+          },
+          {
+            "name": "Layers of the script",
+            "content": "A script records events, people, words and sound. Visual realization and script content can be decided separately. A camera choice specified by the person carries different authority from one inferred by the writer.",
+            "isEnabled": true
+          },
+          {
+            "name": "Normalizing an existing script",
+            "content": "When a finished script is supplied only for formatting, its content, meaning, order and attributions are protected. When adaptation is authorized, the request sets its scope.",
+            "isEnabled": true
+          },
+          {
+            "name": "Visual storytelling and filmability",
+            "content": "Picture and sound make events perceptible. Inferring unstated motives or inner judgments depends on context. Setting, performance, sound and writing can overlap, complement or contradict each other.",
+            "isEnabled": true
+          },
+          {
+            "name": "Language and recognition",
+            "content": "Repeated phrasing and rhythms may create a pattern or make voices harder to distinguish. The effect of concrete detail and abstraction depends on prior audience knowledge and narrative purpose.",
+            "isEnabled": true
+          },
+          {
+            "name": "Causality, knowledge and payoff",
+            "content": "Event order alone does not establish causality. A character's actions and access to information affect how intelligible their motives are. A knowledge gap between character and viewer can change the meaning of the same behavior.",
+            "isEnabled": true
+          },
+          {
+            "name": "Information and expectation",
+            "content": "Unexplained information can create anticipation or deprive viewers of necessary context. Timing, credibility and later developments affect how earlier events feel.",
+            "isEnabled": true
+          },
+          {
+            "name": "Scene structure and dramatic action",
+            "content": "Relationships, visible states, goals, emotions and knowledge can change independently. Even without external plot progression, the audience's understanding of a person or situation can change.",
+            "isEnabled": true
+          },
+          {
+            "name": "Characters, opponents and dialogue",
+            "content": "Explicit words, underlying intent and behavior can agree or diverge. Differences in situation and knowledge influence wording, reaction, pauses and how viewers read a relationship.",
+            "isEnabled": true
+          },
+          {
+            "name": "Genre promise",
+            "content": "Subject, tone and preceding information affect expectations. Genre conventions do not establish a user requirement for plot structure, character count or ending.",
+            "isEnabled": true
+          },
+          {
+            "name": "Dialogue capacity and speech rate",
+            "content": "Language, pace, emotion, pauses and overlap affect speaking time. Text length only supports an estimate. An approximate goal and an exact limit have different force. The commission determines whether words may change.",
+            "isEnabled": true
+          },
+          {
+            "name": "Where people are and whom they look at",
+            "content": "Position, orientation, attention and available cues affect what a person can see or hear. Presence alone does not establish knowledge.",
+            "isEnabled": true
+          },
+          {
+            "name": "Naming consistency and downstream alignment",
+            "content": "Multiple names for one subject and shared names for different subjects can both cause mistaken identity. Stated aliases and referents provide evidence for catalog identity and speaker attribution.",
+            "isEnabled": true
+          },
+          {
+            "name": "Limits of evidence",
+            "content": "Missing, ambiguous and conflicting information have different evidential force. Unobserved material remains unknown. Explicit user constraints and the output protocol define the boundaries. Open creative decisions depend on the work.",
+            "isEnabled": true
+          }
+        ]
+      }
+    },
+    {
+      "chainKey": "style.bind",
+      "locales": {
+        "zh-Hans": [
+          {
+            "name": "风格与画面证据",
+            "content": "媒介、材质、色彩关系、明暗和高光在画面中可以分别观察。一种风格名称可能对应多种外观，特征的数量本身不说明它们与用户意图的关系。",
+            "isEnabled": true
+          },
+          {
+            "name": "全局字段的影响范围",
+            "content": "项目风格会附加到各条生成提示。局部画幅、人物动作、机位或剪辑处理一旦写入全局字段，就可能反复出现在其他镜头中。画幅另有项目设置，用户可以明确限定某种特征的适用范围。",
+            "isEnabled": true
+          },
+          {
+            "name": "色彩和辨识度",
+            "content": "亮度、对比、饱和度和色温描述不同的量。主体与背景在这些维度上的差异影响辨识度。场景光源可能让局部颜色偏离全片的总体倾向。",
+            "isEnabled": true
+          },
+          {
+            "name": "参考图中的证据",
+            "content": "参考图记录了具体主体、现场光线和图像处理，也可能含有后期叠层与压缩痕迹。单张图里同时出现的特征未必都是项目要求。多张图有差异时，用户对每份参考的说明界定其用途。",
+            "isEnabled": true
+          },
+          {
+            "name": "图像与视频风格的分工",
+            "content": "图像字段影响生成的资产图，视频字段影响各段视频。资产图中的明暗、颜色和质感还可能通过引用进入视频。两个字段或正负向描述互相冲突时，最终画面可能只体现其中一部分。",
+            "isEnabled": true
+          },
+          {
+            "name": "色卡与资产版本",
+            "content": "色相、明度、饱和度和画面占比共同影响主辅色关系。风格变化前后的资产可能带有不同的肤色还原、阴影和高光。后期整体调色能改变颜色分布，未必能改变画面已有的投影方向与纹理。",
+            "isEnabled": true
+          },
+          {
+            "name": "风格的作用范围与真实感",
+            "content": "光源方向、阴影边缘、运动模糊、材质纹理和高光过渡会影响观众对空间和媒介的判断。相同处理在不同媒介中可能有不同含义。用户对媒介与观感的要求决定哪些差异相关。",
+            "isEnabled": true
+          },
+          {
+            "name": "参考片的风格",
+            "content": "原片的全局特征和只在某一段出现的处理有不同证据范围。原片中可见的内容与本片委托分别有来源，用户对媒介或局部内容的变更只在其指定范围内成立。",
+            "isEnabled": true
+          },
+          {
+            "name": "已绑定风格与本次变更",
+            "content": "已绑定档案按字段更新，省略的字段继续生效。摘要、图像、视频和负向描述可能仍保留不同版本的约束。新增参考本身没有说明哪些旧要求已撤销。",
+            "isEnabled": true
+          },
+          {
+            "name": "证据边界",
+            "content": "缺失、含糊和相互矛盾的信息有不同的证据强度。没有观察到的部分仍然未知。用户明确限定的内容和输出协议构成边界，未指定的创作选择仍由当前作品决定。",
+            "isEnabled": true
+          }
+        ],
+        "en": [
+          {
+            "name": "Style and visible evidence",
+            "content": "Medium, material, colour relationships, values and highlights can be observed independently. A style name may describe several looks. The number of traits says little about how well they express the person's intent.",
+            "isEnabled": true
+          },
+          {
+            "name": "Reach of global fields",
+            "content": "The project style is appended to generation prompts. A local framing choice, performance, camera position or edit in a global field may recur in other shots. The project has a separate aspect setting. The person's request may specify the scope of a trait.",
+            "isEnabled": true
+          },
+          {
+            "name": "Colour and legibility",
+            "content": "Brightness, contrast, saturation and colour temperature are distinct. Subject and background differences across them affect legibility. Local light sources can shift colours away from the overall palette.",
+            "isEnabled": true
+          },
+          {
+            "name": "Evidence in reference images",
+            "content": "A reference records particular subjects, lighting and image treatment. It may carry overlays or compression artefacts. Traits that occur together in one image need not all be project requirements. The person's description of each reference establishes its role.",
+            "isEnabled": true
+          },
+          {
+            "name": "Image versus video style",
+            "content": "The image field affects generated asset images. The video field affects each generated clip. Values, colours and texture in asset images may also carry into clips via references. Contradictions across fields or between positive and negative clauses may leave only some traits visible.",
+            "isEnabled": true
+          },
+          {
+            "name": "Palettes and asset versions",
+            "content": "Hue, value, saturation and screen area affect the relationship between colours. Assets made before and after a style change may differ in skin tones, shadows and highlights. A global grade can shift colour distributions without changing recorded shadow direction or texture.",
+            "isEnabled": true
+          },
+          {
+            "name": "What a style reaches, and realism",
+            "content": "Light direction, shadow edges, motion blur, material texture and highlight roll-off affect perceptions of space and medium. The same treatment can read differently across media. The requested look determines which differences matter.",
+            "isEnabled": true
+          },
+          {
+            "name": "The reference's style",
+            "content": "Recurring traits and treatments confined to one passage have different evidence spans. The original and the commission are distinct sources. A requested change to medium or local content applies within its stated scope.",
+            "isEnabled": true
+          },
+          {
+            "name": "Bound style and scope of change",
+            "content": "A bound profile is patched field by field. Omitted fields stay active. Summary, image, video and negative clauses may still carry constraints from different versions. A new reference alone does not say which earlier requirements have been withdrawn.",
+            "isEnabled": true
+          },
+          {
+            "name": "Limits of evidence",
+            "content": "Missing, ambiguous and conflicting information have different evidential force. Unobserved material remains unknown. Explicit user constraints and the output protocol define the boundaries. Open creative decisions depend on the work.",
+            "isEnabled": true
+          }
+        ]
+      }
+    },
+    {
+      "chainKey": "assets.extract",
+      "locales": {
+        "zh-Hans": [
+          {
+            "name": "文案、分镜和当前范围",
+            "content": "文案建立本次出场与状态，已有分镜能补充镜头用途。二者可能属于不同版本。用户已变更的内容与旧稿各有来源，尚未设计的画面没有可核对的机位依据。",
+            "isEnabled": true
+          },
+          {
+            "name": "身份归一与制作范围",
+            "content": "同一人物、地点或物件可以有多个称呼和状态。重名也可能指向不同主体。出现次数、画面占比和独立引用需求之间没有固定关系。片中出现的照片、后期图形和实际在场的主体有不同来源和制作范围。",
+            "isEnabled": true
+          },
+          {
+            "name": "身份描述、状态描述与图片说明",
+            "content": "身份描述在各状态之间共享，状态描述记录该状态的持续外观，图片说明对应视图能提供的信息。共享字段里的局部变化可能传到其他状态。源文事实、由图可见的细节与尚未证实的造型选择可由各自依据区分。",
+            "isEnabled": true
+          },
+          {
+            "name": "状态和继承",
+            "content": "同一身份的外观可能随时间或事件改变，换镜头或换称呼本身无法证明外观变化。非默认状态可能以继承状态的图为输入。继承关系会影响哪些外观继续可见，以及哪些图需要等待上游结果。",
+            "isEnabled": true
+          },
+          {
+            "name": "场景人员与空间连续性",
+            "content": "既有地标、出入口、尺度和人物相对位置影响跨镜头的空间判断。画面之外的人可能仍在场，未交代人数和确认无人含义不同。场景图的匿名人群与按镜头放置的具名主体来自不同输入。",
+            "isEnabled": true
+          },
+          {
+            "name": "覆盖、复用与授权",
+            "content": "清单记录已登记的身份和状态，剧本原文是本次提议的依据。提议不授权写入画布、调用本地工具、生成图片、扣费或删除。",
+            "isEnabled": true
+          }
+        ],
+        "en": [
+          {
+            "name": "Script, storyboard and current scope",
+            "content": "The script establishes appearances and states within the current scope. An existing storyboard can add shot usage. The two may come from different revisions. Earlier material and user changes have separate sources. Undesigned shots provide no evidence of camera position.",
+            "isEnabled": true
+          },
+          {
+            "name": "Identity resolution and production scope",
+            "content": "One person, place or object may have several names and states. The same name may also refer to different subjects. Frequency and screen area do not determine the need for separate references. Depicted pictures, editorial graphics and subjects present in the scene have different origins and production scopes.",
+            "isEnabled": true
+          },
+          {
+            "name": "Identity, state and image descriptions",
+            "content": "An identity description is shared across states. A state description records a persistent appearance. An image description concerns what a view contributes. A local change in a shared field can spread to other states. Textual facts, visible details and inferred design choices have different evidence.",
+            "isEnabled": true
+          },
+          {
+            "name": "States and inheritance",
+            "content": "Appearance can change with time or events. A new shot or name alone is no evidence of a change. A non-default state may use an inherited image as input. Inheritance affects which traits carry over and which images depend on upstream results.",
+            "isEnabled": true
+          },
+          {
+            "name": "Scene population and spatial continuity",
+            "content": "Landmarks, entrances, scale and relative positions affect how the space reads across shots. Someone outside the frame may still be present. An unspecified population differs from confirmed absence. Anonymous background people and named subjects placed per shot come from separate inputs.",
+            "isEnabled": true
+          },
+          {
+            "name": "Coverage, reuse and authorization",
+            "content": "The manifest records known identities and states. The script provides evidence for proposed changes. A proposal grants no permission to write to the canvas, call local tools, generate images, spend or delete.",
+            "isEnabled": true
+          }
+        ]
+      }
+    },
+    {
+      "chainKey": "writing.storyboard",
+      "locales": {
+        "zh-Hans": [
+          {
+            "name": "连续性的依据",
+            "content": "连续性来自前后片段可以相互核对的状态。空间、时间、动作或声音的差异可能被理解为事件发生了变化，也可能来自信息缺失。差异是否违背意图取决于这段内容所建立的关系。",
+            "isEnabled": true
+          },
+          {
+            "name": "原稿阅读与声音归属",
+            "content": "文字记录的说话者、发声方式、听者和当时可见的人物是独立信息。叙述、画外声和内心活动不一定对应画面中人物的口型。用户指定保留的原话、顺序和声音归属受委托范围约束。",
+            "isEnabled": true
+          },
+          {
+            "name": "生成单元与构图时长",
+            "content": "一个生成单元对应一次模型调用。生成时长受当前模型范围约束。单元内的构图数、动作数、说话人数与单元数没有固定换算关系。同时发生的事件共享一段时间，依次发生的事件和停顿占用各自的时间。长短还会改变节奏感、信息可辨度和主观时间。目标总时长的约束强度取决于用户原话和交付格式，差值本身不能证明需要重写。",
+            "isEnabled": true
+          },
+          {
+            "name": "景别与画面重点",
+            "content": "画幅内主体占比影响能辨认的细节和周围关系。景别相同时，遮挡、对比、清晰范围、动作和声音仍会改变注意分布。可见面积增加与观众理解更多信息并不总是同时发生。",
+            "isEnabled": true
+          },
+          {
+            "name": "镜头的可见与可听事实",
+            "content": "可核对的镜头事实包括主体与环境的关系、动作前后状态、机位所见、光源变化、可听声音及其时间关系。哪些事实与本镜有关取决于作品内容。画面外的事物可能有声音证据，也可能仅是推测。",
+            "isEnabled": true
+          },
+          {
+            "name": "生成正文的作用",
+            "content": "正文会作为生成输入。正文中的讨论、诊断、假设和未选方案也可能被解释为要呈现的内容。实际画面与声音、人物知道的事和观众推断的含义属于不同层次。",
+            "isEnabled": true
+          },
+          {
+            "name": "人物站位、朝向与视线",
+            "content": "主轴来自人物关系或运动方向。人物在空间中的位置不变，机位跨越主轴时，左右顺序、视线投向或运动的画面方向可能反转。前后画面被理解为同一连续空间且缺少方位依据时，观众可能误判谁在看谁、谁改变了方向。空间关系已经可辨或视点有意变化时，同一反转的含义可能不同。人物身体朝向、头部朝向和眼睛落点也可以不同。",
+            "isEnabled": true
+          },
+          {
+            "name": "叙事镜头与对白执行",
+            "content": "说话时间、听者反应和画面关注对象可以重合，也可以错开。声音持续时画面改变，声音来源可能仍被理解为连续。谁在画面内并不决定谁在发声。",
+            "isEnabled": true
+          },
+          {
+            "name": "场面调度与在场状态",
+            "content": "人物是否在场、是否入画、是否被遮挡是三种状态。相邻视点的视域不同，人物可以仍在场但不可见。缺少位置变化依据时，重复出现或突然缺席会改变观众对空间和时间的判断。",
+            "isEnabled": true
+          },
+          {
+            "name": "群像分层与个体差异",
+            "content": "接近的外观、重复姿态和同步动作会加强群体感，也可能削弱个体辨识。人物跨越遮挡时，衣着、运动轨迹和位置关系影响观众能否持续认出同一个人。",
+            "isEnabled": true
+          },
+          {
+            "name": "可见表演",
+            "content": "心理意图与可见表演之间没有唯一对应。视线、表情、呼吸、重心变化、语气和停顿能互相印证，也可能彼此矛盾。表演幅度在不同景别、观看时间和上下文中产生的感受不同。",
+            "isEnabled": true
+          },
+          {
+            "name": "对白调度与反应构图",
+            "content": "画面停留在发声者、听者或两者以外时，声音归属和注意焦点可能分离。反应出现的早晚会影响观众把它与哪句话、哪件事联系起来。",
+            "isEnabled": true
+          },
+          {
+            "name": "台词与发声",
+            "content": "台词耗时受语言、实际发音、速度、重叠和停顿影响。字数无法单独确定时长。口型、音色、声源位置和说话人标记相互矛盾时，话语可能被归给另一个人。",
+            "isEnabled": true
+          },
+          {
+            "name": "声音设计",
+            "content": "环境声变化可能传达空间或时间转换。连续的声音可能使不同画面被理解为同一事件。声音的相对强度、频段和重叠会影响言语清晰度与注意力。静默的感受取决于之前的声场。",
+            "isEnabled": true
+          },
+          {
+            "name": "修改既有分镜",
+            "content": "局部修订仅授权变更指定范围。保留原单元时，稳定标识延续画布绑定。合并或拆分会改变单元与标识的对应关系。重新划分与修订单元内容是不同的操作，由当前写入范围和用户意图决定。",
+            "isEnabled": true
+          },
+          {
+            "name": "已有分镜的规范化模式",
+            "content": "用户交付已定稿分镜且只要求转格式时，原内容、时间、分镜顺序和已定选择属于保留范围。剧本中的段落时间和系统以前生成的草稿本身不能证明用户要求照录。",
+            "isEnabled": true
+          },
+          {
+            "name": "资产引用与命名",
+            "content": "稳定引用把镜头绑定到资产身份、状态和视图。名称相同不保证引用相同。未提供的标识无法解析。已有标识的拼写受目录和协议约束。",
+            "isEnabled": true
+          },
+          {
+            "name": "关键物件与看点呈现",
+            "content": "物体进入画面并不保证可辨认。尺寸、角度、停留时间、反光、遮挡和焦点会影响形状、标记及操作结果的辨识。人物知道的物件状态可能超出观众已经看到的范围。",
+            "isEnabled": true
+          },
+          {
+            "name": "动作与反馈",
+            "content": "接触前后的距离、运动方向、速度、姿态和环境反应构成事件关联的证据。反应早于接触或两者在空间上不相遇时，观众可能将其理解为两个独立事件。风格化的时间和空间会改变这种判断。",
+            "isEnabled": true
+          },
+          {
+            "name": "强度与可辨度",
+            "content": "运动幅度、时序、声音和构图变化都影响主观强度。强度提高时，方向、动作细节和参与者关系的可辨度可能同时下降。",
+            "isEnabled": true
+          },
+          {
+            "name": "生成难点与内容表达",
+            "content": "多重遮挡、细小文字、快速状态变化和多个相似主体同时出现时，合成画面可能出现身份漂移、形态变化或遗漏。风险描述无法证明某次生成必然失败，具体结果以可观察证据为准。",
+            "isEnabled": true
+          },
+          {
+            "name": "主观镜头",
+            "content": "观众把视点归给谁，取决于可见范围、观察高度、视线、运动和周围信息。位置与角色所能感知的范围不符时，画面也可能被理解为另一个观察者的视点。",
+            "isEnabled": true
+          },
+          {
+            "name": "编排动作",
+            "content": "动作的起止、路径、重叠和停顿影响节奏与因果感。前后位置可以一致，中间路径却可能与空间条件冲突。省略过程有时被理解为时间跳跃。",
+            "isEnabled": true
+          },
+          {
+            "name": "连续状态核对",
+            "content": "跨镜头的状态包括动作进度、物体归属、空间关系、时间及声源。前后状态不一致可能来自真实变化、省略、视点差异或资料冲突。只有能关联到同一实体和时间的观察才能直接比较。",
+            "isEnabled": true
+          },
+          {
+            "name": "证据边界",
+            "content": "缺失、含糊和相互矛盾的信息有不同的证据强度。没有观察到的部分仍然未知。用户明确限定的内容和输出协议构成边界，未指定的创作选择仍由当前作品决定。",
+            "isEnabled": true
+          },
+          {
+            "name": "空间与机位归属",
+            "content": "空间中的相对位置和画面中的左右关系分属两个坐标系。机位改变后，可见的墙面、入口、前后景重叠和画面左右关系可能变化。同一墙面特征在相反视点中重复出现时，观众可能误读空间形状。",
+            "isEnabled": true
+          },
+          {
+            "name": "复刻时的事实来源",
+            "content": "参考片记录原片所见，用户原话决定本片委托范围。两者不一致时，本片是人要的那一版。未指定的创作选择和未能解析的原片信息都不能冒充用户要求。",
+            "isEnabled": true
+          },
+          {
+            "name": "朝向、身体与重量",
+            "content": "身体朝向与运动方向可以不同。重心相对支撑面的位置、加减速、接触和离地的先后影响观众对平衡和重量的判断。承重变化与周围物体反应脱节时，动作可能显得悬浮。遮挡会降低判断把握。",
+            "isEnabled": true
+          },
+          {
+            "name": "真实感的物理来源",
+            "content": "同一环境中，透视、接触、反射、投影、材质形变和环境声能提供相互校验的证据。线索相互冲突时，观众可能感到元素处于不同空间。作品设定决定是否追求写实及其程度。",
+            "isEnabled": true
+          },
+          {
+            "name": "项目风格继承",
+            "content": "项目风格影响共用的视觉处理。资产承载身份与状态，具体镜头承载事件和当前可见条件。风格变化不会追溯修改已生成素材。局部外观与项目风格不同时，来源可能是物体本身、环境条件或制作选择。",
+            "isEnabled": true
+          },
+          {
+            "name": "构图与焦点",
+            "content": "构图决定可见范围和相对位置，焦点影响细节清晰度。视线、运动、声音与明暗对比也能引导注意。画面最清楚的位置未必是观众正在看的位置。",
+            "isEnabled": true
+          },
+          {
+            "name": "环境光、阴影与肤质",
+            "content": "主光方向、光源面积、距离、遮挡和周围反射影响阴影边缘、接触暗部与明暗过渡。肤色和表面细节还受曝光、白平衡、材质与图像处理影响。单一明暗变化无法证明人物身份或材质已变。",
+            "isEnabled": true
+          },
+          {
+            "name": "光影与色彩落实",
+            "content": "同一物体在不同照明下可以呈现不同颜色。统一调色可能强化整体关联，也可能压缩不同物体、景深层次或时间之间的色彩差异。高光和暗部发生截断时，对应细节不可恢复。",
+            "isEnabled": true
+          },
+          {
+            "name": "机位运动与视差",
+            "content": "机位移动会改变视差、遮挡和可见范围。改变焦距与改变观察位置即使产生相近的主体占比，空间关系也可能不同。相机运动和主体运动同时存在时，画面内位移并不直接等于主体在空间中的位移。",
+            "isEnabled": true
+          },
+          {
+            "name": "切点与转场设计",
+            "content": "相邻画面的动作阶段、注视目标、主体位置和声场共同影响连续感。事件重复、缺失或顺序改变会影响观众对时间与因果的理解。转场带来的中断也可能表达主观体验、时间跨度或叙事关系。",
+            "isEnabled": true
+          }
+        ],
+        "en": [
+          {
+            "name": "Evidence of continuity",
+            "content": "Continuity depends on states that can be compared across adjacent passages. A difference in space, time, action or sound can signal a change in events or a gap in information. Whether it contradicts the work depends on the relationships established in the passage.",
+            "isEnabled": true
+          },
+          {
+            "name": "Reading the source and assigning sound",
+            "content": "The written speaker, delivery, listener and people on screen are separate facts. Narration, off-screen sound and inner thought do not necessarily correspond to visible lip movement. The person's instructions determine which wording, sequence and voice assignments are fixed.",
+            "isEnabled": true
+          },
+          {
+            "name": "Generation units and composition timing",
+            "content": "A generation unit corresponds to one model call within the current model's duration range. There is no fixed ratio between units, compositions, actions or speakers. Simultaneous events share time. Sequential events and pauses take separate time. Duration changes the perception of rhythm, legibility and elapsed time. The original request and delivery format determine how binding a target duration is. A deviation alone is insufficient evidence for a rewrite.",
+            "isEnabled": true
+          },
+          {
+            "name": "Framing and visual priority",
+            "content": "Subject size in the frame affects which details and surrounding relationships can be distinguished. Occlusion, contrast, focus, motion and sound can redistribute attention at the same framing. Greater visible area does not always increase understanding.",
+            "isEnabled": true
+          },
+          {
+            "name": "Visible and audible shot facts",
+            "content": "Shot evidence includes subject and setting relationships, states before and after an action, the camera's view, light changes, audible events and their timing. Relevance depends on the particular shot. Something off screen may have sound evidence or may be an inference.",
+            "isEnabled": true
+          },
+          {
+            "name": "Effect of generation text",
+            "content": "Body text reaches the generator. Discussion, diagnosis, assumptions and unused alternatives inside it can also be interpreted as content to depict. Visible and audible events, a character's knowledge and a viewer's interpretation are distinct.",
+            "isEnabled": true
+          },
+          {
+            "name": "Character blocking, orientation, and eyeline",
+            "content": "An axis of action arises from the relation between subjects or a direction of travel. When the camera crosses the axis, screen order, gaze or apparent motion may reverse even if nobody has moved. If the views are read as one continuous space with few orientation cues, viewers may mistake who is looking at whom or who changed direction. The same reversal can read differently when the spatial relation is clear or the viewpoint deliberately changes. Body, head and eye directions can differ.",
+            "isEnabled": true
+          },
+          {
+            "name": "Narrative shots and dialogue performance",
+            "content": "Speech, reactions and visual attention may coincide or diverge. A voice continuing over a picture change may still be understood as one source. Visibility alone does not identify a speaker.",
+            "isEnabled": true
+          },
+          {
+            "name": "Staging and presence",
+            "content": "Presence, inclusion in the frame and visibility through occlusion are different states. A person may remain present outside the new view. Reappearance or disappearance without evidence of changed position can alter the perceived space and time.",
+            "isEnabled": true
+          },
+          {
+            "name": "Crowd layers and individual variation",
+            "content": "Similar appearances, repeated poses and synchronized movement can emphasize the group and make individuals harder to distinguish. Clothing, trajectories and relative positions affect recognition through occlusion.",
+            "isEnabled": true
+          },
+          {
+            "name": "Visible performance",
+            "content": "There is no unique mapping from intention to visible performance. Gaze, expression, breathing, shifts of weight, vocal tone and pauses can reinforce or contradict one another. Their apparent intensity depends on framing, exposure time and context.",
+            "isEnabled": true
+          },
+          {
+            "name": "Dialogue staging and reaction coverage",
+            "content": "The source of a voice and the focus of attention can differ whether the speaker, listener or neither is visible. The timing of a reaction affects which words or events viewers associate it with.",
+            "isEnabled": true
+          },
+          {
+            "name": "Dialogue delivery",
+            "content": "Speech duration depends on language, pronunciation, pace, overlap and pauses. Character count alone cannot determine it. Conflicting lip movement, vocal quality, source position and speaker labels can change who seems to be speaking.",
+            "isEnabled": true
+          },
+          {
+            "name": "Sound design",
+            "content": "A change in ambience can indicate a change of place or time. Continuous sound can connect different views as one event. Relative level, frequency and overlap affect intelligibility and attention. The experience of silence depends on the preceding sound field.",
+            "isEnabled": true
+          },
+          {
+            "name": "Revising an existing storyboard",
+            "content": "A scoped revision authorizes only changes within that scope. Retained units keep their canvas bindings through stable ids. Merging and splitting change the mapping of units to ids. Re-division and revision within a unit are different operations governed by the current write scope and the person's intent.",
+            "isEnabled": true
+          },
+          {
+            "name": "Normalizing an existing storyboard",
+            "content": "When the person supplies a finished storyboard for format conversion only, the content, timing, order and established choices are part of the preservation scope. Passage times in a script or an earlier generated draft alone do not establish such an instruction.",
+            "isEnabled": true
+          },
+          {
+            "name": "Asset references and naming",
+            "content": "Stable references bind a shot to identity, state and view. A shared name does not guarantee a shared reference. Unavailable ids cannot resolve. Spelling of ids is fixed by the catalog and protocol.",
+            "isEnabled": true
+          },
+          {
+            "name": "Key objects",
+            "content": "Inclusion does not guarantee recognition. Size, angle, duration, reflection, occlusion and focus affect whether shape, markings and changes can be discerned. A character may know more about an object than the viewer has seen.",
+            "isEnabled": true
+          },
+          {
+            "name": "Action and response",
+            "content": "Distance, direction, speed, posture and environmental response before and after contact provide evidence of a relationship between events. A response preceding contact or a gap in space may suggest separate events. Stylized time and space can change that reading.",
+            "isEnabled": true
+          },
+          {
+            "name": "Intensity and legibility",
+            "content": "Motion, timing, sound and changes in framing all affect perceived intensity. Greater intensity can coincide with lower legibility of direction, action detail or relationships.",
+            "isEnabled": true
+          },
+          {
+            "name": "Generation risks",
+            "content": "Occlusion, small text, fast state changes and visually similar subjects can coincide with identity drift, shape changes or omissions in generated footage. Risk is not evidence that a given generation will fail. The output provides the evidence.",
+            "isEnabled": true
+          },
+          {
+            "name": "POV shots",
+            "content": "Whose view the audience perceives depends on field of view, height, gaze, motion and surrounding information. If the position lies outside a character's perceptual reach, it may read as another observer's view.",
+            "isEnabled": true
+          },
+          {
+            "name": "Choreography",
+            "content": "The beginnings, endings, trajectories, overlaps and pauses of movement influence rhythm and perceived causality. Endpoints can agree even when a path conflicts with the available space. An omitted interval may be read as a time jump.",
+            "isEnabled": true
+          },
+          {
+            "name": "Continuity check",
+            "content": "Continuity involves action progress, possession, spatial relationships, time and sound sources. A mismatch can reflect an actual change, ellipsis, viewpoint or conflicting evidence. Direct comparisons need observations of the same entity and time.",
+            "isEnabled": true
+          },
+          {
+            "name": "Limits of evidence",
+            "content": "Missing, ambiguous and conflicting information have different evidential force. Unobserved material remains unknown. Explicit user constraints and the output protocol define the boundaries. Open creative decisions depend on the work.",
+            "isEnabled": true
+          },
+          {
+            "name": "Space and camera setups",
+            "content": "Relative position in a space and left or right on screen belong to different coordinate systems. A changed camera position can change the visible walls, entrances, overlap and screen order. The same wall features repeated across opposing views may alter the perceived geography.",
+            "isEnabled": true
+          },
+          {
+            "name": "Facts when following a reference",
+            "content": "The reference establishes what was observed in the original. The person's words establish the scope of this film. Where the two differ, this film is the one the person wants. Unspecified creative decisions and unread reference material are not requirements from the person.",
+            "isEnabled": true
+          },
+          {
+            "name": "Orientation, bodies and weight",
+            "content": "Facing and direction of travel can differ. The center of mass relative to support, acceleration and the timing of contact and lift affect perceived balance and weight. Motion can appear weightless if a change of load has no corresponding response. Occlusion reduces certainty.",
+            "isEnabled": true
+          },
+          {
+            "name": "Where realism comes from",
+            "content": "Perspective, contact, reflections, shadows, deformation and ambient sound can corroborate one another. Conflicting cues may suggest that elements occupy different spaces. The premise of the work determines whether and how far realism matters.",
+            "isEnabled": true
+          },
+          {
+            "name": "Project style inheritance",
+            "content": "Project style affects shared treatment. Assets hold identity and state. Shots carry events and local conditions. A style change does not alter existing renders. A local difference may arise from the object, environment or a creative choice.",
+            "isEnabled": true
+          },
+          {
+            "name": "Composition and focus",
+            "content": "Composition determines coverage and relative position. Focus changes detail. Gaze, movement, sound and contrast can also draw attention. The sharpest part of the image need not be the part a viewer notices.",
+            "isEnabled": true
+          },
+          {
+            "name": "Light by setting, shadows and skin",
+            "content": "Light direction, source size, distance, occlusion and bounce affect shadow edges, contact shadows and tonal transitions. Exposure, white balance, material and processing also affect skin tone and surface detail. A change in brightness alone cannot establish a change of identity or material.",
+            "isEnabled": true
+          },
+          {
+            "name": "Lighting and color execution",
+            "content": "The same object can appear in different colors under different light. A common grade can strengthen cohesion or narrow distinctions between materials, depths or times. Clipping highlights or shadows removes detail in those regions.",
+            "isEnabled": true
+          },
+          {
+            "name": "Camera motion and parallax",
+            "content": "Camera translation changes parallax, occlusion and coverage. A focal length change and a viewpoint change may give similar subject size but different spatial relationships. When both subject and camera move, screen displacement does not directly measure travel through space.",
+            "isEnabled": true
+          },
+          {
+            "name": "Cuts and transitions",
+            "content": "Action phase, gaze target, subject position and sound across an edit affect continuity. Repeated, missing or reordered events change perceived time and causality. A discontinuity may also convey subjective experience, elapsed time or a narrative relationship.",
+            "isEnabled": true
+          }
+        ]
+      }
+    },
+    {
+      "chainKey": "production.storyboard_to_video",
+      "locales": {
+        "zh-Hans": [
+          {
+            "name": "当前镜头的范围",
+            "content": "shotIds 中的唯一镜号指定本次范围。相邻镜头可提供承接依据，事件和台词仍归原镜。源分镜和本次明确修订界定生成内容。",
+            "isEnabled": true
+          },
+          {
+            "name": "连续性的依据",
+            "content": "连续性来自前后片段可以相互核对的状态。空间、时间、动作或声音的差异可能被理解为事件发生了变化，也可能来自信息缺失。差异是否违背意图取决于这段内容所建立的关系。",
+            "isEnabled": true
+          },
+          {
+            "name": "原稿阅读与声音归属",
+            "content": "文字记录的说话者、发声方式、听者和当时可见的人物是独立信息。叙述、画外声和内心活动不一定对应画面中人物的口型。用户指定保留的原话、顺序和声音归属受委托范围约束。",
+            "isEnabled": true
+          },
+          {
+            "name": "落实源分镜",
+            "content": "编译承接源分镜的事件、台词归属、顺序与指定时长。超出当前模型能力的要求构成兼容性冲突。镜头内时间范围与整个生成单元的时长是不同层次的时间信息。",
+            "isEnabled": true
+          },
+          {
+            "name": "正文与生成输入",
+            "content": "正文会送给生成服务。媒体引用、起始状态、时间关系、声音和画面描述影响不同的可观察结果。文字里相互排斥的状态如果缺少时间或对象归属，模型可能同时表现或遗漏其中一项。",
+            "isEnabled": true
+          },
+          {
+            "name": "生成正文的作用",
+            "content": "正文会作为生成输入。正文中的讨论、诊断、假设和未选方案也可能被解释为要呈现的内容。实际画面与声音、人物知道的事和观众推断的含义属于不同层次。",
+            "isEnabled": true
+          },
+          {
+            "name": "人物站位、朝向与视线",
+            "content": "主轴来自人物关系或运动方向。人物在空间中的位置不变，机位跨越主轴时，左右顺序、视线投向或运动的画面方向可能反转。前后画面被理解为同一连续空间且缺少方位依据时，观众可能误判谁在看谁、谁改变了方向。空间关系已经可辨或视点有意变化时，同一反转的含义可能不同。人物身体朝向、头部朝向和眼睛落点也可以不同。",
+            "isEnabled": true
+          },
+          {
+            "name": "叙事镜头与对白执行",
+            "content": "说话时间、听者反应和画面关注对象可以重合，也可以错开。声音持续时画面改变，声音来源可能仍被理解为连续。谁在画面内并不决定谁在发声。",
+            "isEnabled": true
+          },
+          {
+            "name": "场面调度与在场状态",
+            "content": "人物是否在场、是否入画、是否被遮挡是三种状态。相邻视点的视域不同，人物可以仍在场但不可见。缺少位置变化依据时，重复出现或突然缺席会改变观众对空间和时间的判断。",
+            "isEnabled": true
+          },
+          {
+            "name": "群像分层与个体差异",
+            "content": "接近的外观、重复姿态和同步动作会加强群体感，也可能削弱个体辨识。人物跨越遮挡时，衣着、运动轨迹和位置关系影响观众能否持续认出同一个人。",
+            "isEnabled": true
+          },
+          {
+            "name": "参考图职责与选图",
+            "content": "身份、外观、服装、空间和构图可能来自不同参考。引用采用清单中的 @名称，状态和图片沿用原键。可用槽位和数量由本次模型能力决定。",
+            "isEnabled": true
+          },
+          {
+            "name": "起幅关键帧",
+            "content": "keyframe 段描述第 0 秒可见的构图、状态和空间关系。静帧没有后续的时间信息，无法单独证明随后的动作、机位移动或最终位置。",
+            "isEnabled": true
+          },
+          {
+            "name": "可见表演",
+            "content": "心理意图与可见表演之间没有唯一对应。视线、表情、呼吸、重心变化、语气和停顿能互相印证，也可能彼此矛盾。表演幅度在不同景别、观看时间和上下文中产生的感受不同。",
+            "isEnabled": true
+          },
+          {
+            "name": "表情与语境",
+            "content": "同一局部表情在不同语境、持续时间和声音下可能产生不同解读。面部姿态、身体紧张程度和说话内容不一致时，观众可能感到复杂情绪，也可能觉得表演与情境脱节。",
+            "isEnabled": true
+          },
+          {
+            "name": "台词与发声",
+            "content": "台词耗时受语言、实际发音、速度、重叠和停顿影响。字数无法单独确定时长。口型、音色、声源位置和说话人标记相互矛盾时，话语可能被归给另一个人。",
+            "isEnabled": true
+          },
+          {
+            "name": "声音设计",
+            "content": "环境声变化可能传达空间或时间转换。连续的声音可能使不同画面被理解为同一事件。声音的相对强度、频段和重叠会影响言语清晰度与注意力。静默的感受取决于之前的声场。",
+            "isEnabled": true
+          },
+          {
+            "name": "关键物件与看点呈现",
+            "content": "物体进入画面并不保证可辨认。尺寸、角度、停留时间、反光、遮挡和焦点会影响形状、标记及操作结果的辨识。人物知道的物件状态可能超出观众已经看到的范围。",
+            "isEnabled": true
+          },
+          {
+            "name": "动作与反馈",
+            "content": "接触前后的距离、运动方向、速度、姿态和环境反应构成事件关联的证据。反应早于接触或两者在空间上不相遇时，观众可能将其理解为两个独立事件。风格化的时间和空间会改变这种判断。",
+            "isEnabled": true
+          },
+          {
+            "name": "强度与可辨度",
+            "content": "运动幅度、时序、声音和构图变化都影响主观强度。强度提高时，方向、动作细节和参与者关系的可辨度可能同时下降。",
+            "isEnabled": true
+          },
+          {
+            "name": "生成难点与内容表达",
+            "content": "多重遮挡、细小文字、快速状态变化和多个相似主体同时出现时，合成画面可能出现身份漂移、形态变化或遗漏。风险描述无法证明某次生成必然失败，具体结果以可观察证据为准。",
+            "isEnabled": true
+          },
+          {
+            "name": "主观镜头",
+            "content": "观众把视点归给谁，取决于可见范围、观察高度、视线、运动和周围信息。位置与角色所能感知的范围不符时，画面也可能被理解为另一个观察者的视点。",
+            "isEnabled": true
+          },
+          {
+            "name": "编排动作",
+            "content": "动作的起止、路径、重叠和停顿影响节奏与因果感。前后位置可以一致，中间路径却可能与空间条件冲突。省略过程有时被理解为时间跳跃。",
+            "isEnabled": true
+          },
+          {
+            "name": "连续状态与限制",
+            "content": "开场可见状态和结尾可见状态界定了观众能直接验证的变化。相邻片段的时间间隔与可见范围不同，状态差异的含义也不同。技术限制来自本次模型、可用输入和输出协议。",
+            "isEnabled": true
+          },
+          {
+            "name": "证据边界",
+            "content": "缺失、含糊和相互矛盾的信息有不同的证据强度。没有观察到的部分仍然未知。用户明确限定的内容和输出协议构成边界，未指定的创作选择仍由当前作品决定。",
+            "isEnabled": true
+          },
+          {
+            "name": "空间、背景与上下文",
+            "content": "背景中可识别的物体能提供位置和视点依据。相反机位可能看见同一空间的不同侧面。把项目背景信息直接当作本镜可见物体，可能使画外的人或物进入画面。",
+            "isEnabled": true
+          },
+          {
+            "name": "复刻时的事实来源",
+            "content": "参考片记录原片所见，用户原话决定本片委托范围。两者不一致时，本片是人要的那一版。未指定的创作选择和未能解析的原片信息都不能冒充用户要求。",
+            "isEnabled": true
+          },
+          {
+            "name": "朝向、身体与重量",
+            "content": "身体朝向与运动方向可以不同。重心相对支撑面的位置、加减速、接触和离地的先后影响观众对平衡和重量的判断。承重变化与周围物体反应脱节时，动作可能显得悬浮。遮挡会降低判断把握。",
+            "isEnabled": true
+          },
+          {
+            "name": "真实感的物理来源",
+            "content": "同一环境中，透视、接触、反射、投影、材质形变和环境声能提供相互校验的证据。线索相互冲突时，观众可能感到元素处于不同空间。作品设定决定是否追求写实及其程度。",
+            "isEnabled": true
+          },
+          {
+            "name": "项目风格继承",
+            "content": "项目风格影响共用的视觉处理。资产承载身份与状态，具体镜头承载事件和当前可见条件。风格变化不会追溯修改已生成素材。局部外观与项目风格不同时，来源可能是物体本身、环境条件或制作选择。",
+            "isEnabled": true
+          },
+          {
+            "name": "构图、焦点与摄影",
+            "content": "景别、焦距、机位、焦平面和主体运动共同影响画面中谁清楚、谁被遮挡、前后景的相对大小与移动速度。焦点变化与视线变化并不总是同步。",
+            "isEnabled": true
+          },
+          {
+            "name": "环境光、阴影与肤质",
+            "content": "主光方向、光源面积、距离、遮挡和周围反射影响阴影边缘、接触暗部与明暗过渡。肤色和表面细节还受曝光、白平衡、材质与图像处理影响。单一明暗变化无法证明人物身份或材质已变。",
+            "isEnabled": true
+          },
+          {
+            "name": "光影与色彩落实",
+            "content": "同一物体在不同照明下可以呈现不同颜色。统一调色可能强化整体关联，也可能压缩不同物体、景深层次或时间之间的色彩差异。高光和暗部发生截断时，对应细节不可恢复。",
+            "isEnabled": true
+          },
+          {
+            "name": "模型能力与输入",
+            "content": "可用时长、参考图数量、音视频输入和首帧能力以当前请求提供的模型参数为准。生成单元的数量与内部构图数相互独立。输入资料描述预期结果，生成结果仍需实际观察。",
+            "isEnabled": true
+          }
+        ],
+        "en": [
+          {
+            "name": "Current shot scope",
+            "content": "The sole entry in shotIds identifies the target. Neighboring shots provide context and retain their own events and lines. The source shot and explicit edits define the scope.",
+            "isEnabled": true
+          },
+          {
+            "name": "Evidence of continuity",
+            "content": "Continuity depends on states that can be compared across adjacent passages. A difference in space, time, action or sound can signal a change in events or a gap in information. Whether it contradicts the work depends on the relationships established in the passage.",
+            "isEnabled": true
+          },
+          {
+            "name": "Reading the source and assigning sound",
+            "content": "The written speaker, delivery, listener and people on screen are separate facts. Narration, off-screen sound and inner thought do not necessarily correspond to visible lip movement. The person's instructions determine which wording, sequence and voice assignments are fixed.",
+            "isEnabled": true
+          },
+          {
+            "name": "Executing the source storyboard",
+            "content": "Compilation carries the source events, speakers, order and specified duration. Requirements beyond the current model's limits are compatibility conflicts. Timing within a shot and duration of the whole generation are different levels of information.",
+            "isEnabled": true
+          },
+          {
+            "name": "Body and generation inputs",
+            "content": "Body text reaches the generation service. Media bindings, starting states, timing, sound and visual descriptions affect different observations. Mutually exclusive states without a time or subject may be depicted together or one may be omitted.",
+            "isEnabled": true
+          },
+          {
+            "name": "Effect of generation text",
+            "content": "Body text reaches the generator. Discussion, diagnosis, assumptions and unused alternatives inside it can also be interpreted as content to depict. Visible and audible events, a character's knowledge and a viewer's interpretation are distinct.",
+            "isEnabled": true
+          },
+          {
+            "name": "Character blocking, orientation, and eyeline",
+            "content": "An axis of action arises from the relation between subjects or a direction of travel. When the camera crosses the axis, screen order, gaze or apparent motion may reverse even if nobody has moved. If the views are read as one continuous space with few orientation cues, viewers may mistake who is looking at whom or who changed direction. The same reversal can read differently when the spatial relation is clear or the viewpoint deliberately changes. Body, head and eye directions can differ.",
+            "isEnabled": true
+          },
+          {
+            "name": "Narrative shots and dialogue performance",
+            "content": "Speech, reactions and visual attention may coincide or diverge. A voice continuing over a picture change may still be understood as one source. Visibility alone does not identify a speaker.",
+            "isEnabled": true
+          },
+          {
+            "name": "Staging and presence",
+            "content": "Presence, inclusion in the frame and visibility through occlusion are different states. A person may remain present outside the new view. Reappearance or disappearance without evidence of changed position can alter the perceived space and time.",
+            "isEnabled": true
+          },
+          {
+            "name": "Crowd layers and individual variation",
+            "content": "Similar appearances, repeated poses and synchronized movement can emphasize the group and make individuals harder to distinguish. Clothing, trajectories and relative positions affect recognition through occlusion.",
+            "isEnabled": true
+          },
+          {
+            "name": "Reference roles and image choice",
+            "content": "Identity, appearance, clothing, space and framing may come from different references. Use @name from the manifest and preserve state and image keys. Available slots and limits depend on this model.",
+            "isEnabled": true
+          },
+          {
+            "name": "Opening keyframe",
+            "content": "The keyframe section describes composition, visible state and spatial relationships at frame zero. A still alone provides no evidence of later movement, camera travel or final positions.",
+            "isEnabled": true
+          },
+          {
+            "name": "Visible performance",
+            "content": "There is no unique mapping from intention to visible performance. Gaze, expression, breathing, shifts of weight, vocal tone and pauses can reinforce or contradict one another. Their apparent intensity depends on framing, exposure time and context.",
+            "isEnabled": true
+          },
+          {
+            "name": "Expression and context",
+            "content": "The same facial cue may read differently with context, duration or sound. Divergence between face, body tension and speech can suggest mixed feelings or appear disconnected from the situation.",
+            "isEnabled": true
+          },
+          {
+            "name": "Dialogue delivery",
+            "content": "Speech duration depends on language, pronunciation, pace, overlap and pauses. Character count alone cannot determine it. Conflicting lip movement, vocal quality, source position and speaker labels can change who seems to be speaking.",
+            "isEnabled": true
+          },
+          {
+            "name": "Sound design",
+            "content": "A change in ambience can indicate a change of place or time. Continuous sound can connect different views as one event. Relative level, frequency and overlap affect intelligibility and attention. The experience of silence depends on the preceding sound field.",
+            "isEnabled": true
+          },
+          {
+            "name": "Key objects",
+            "content": "Inclusion does not guarantee recognition. Size, angle, duration, reflection, occlusion and focus affect whether shape, markings and changes can be discerned. A character may know more about an object than the viewer has seen.",
+            "isEnabled": true
+          },
+          {
+            "name": "Action and response",
+            "content": "Distance, direction, speed, posture and environmental response before and after contact provide evidence of a relationship between events. A response preceding contact or a gap in space may suggest separate events. Stylized time and space can change that reading.",
+            "isEnabled": true
+          },
+          {
+            "name": "Intensity and legibility",
+            "content": "Motion, timing, sound and changes in framing all affect perceived intensity. Greater intensity can coincide with lower legibility of direction, action detail or relationships.",
+            "isEnabled": true
+          },
+          {
+            "name": "Generation risks",
+            "content": "Occlusion, small text, fast state changes and visually similar subjects can coincide with identity drift, shape changes or omissions in generated footage. Risk is not evidence that a given generation will fail. The output provides the evidence.",
+            "isEnabled": true
+          },
+          {
+            "name": "POV shots",
+            "content": "Whose view the audience perceives depends on field of view, height, gaze, motion and surrounding information. If the position lies outside a character's perceptual reach, it may read as another observer's view.",
+            "isEnabled": true
+          },
+          {
+            "name": "Choreography",
+            "content": "The beginnings, endings, trajectories, overlaps and pauses of movement influence rhythm and perceived causality. Endpoints can agree even when a path conflicts with the available space. An omitted interval may be read as a time jump.",
+            "isEnabled": true
+          },
+          {
+            "name": "Continuity and limits",
+            "content": "Visible opening and closing states bound the change a viewer can verify. Different intervals and fields of view affect what a mismatch means. Technical limits come from the current model, inputs and output protocol.",
+            "isEnabled": true
+          },
+          {
+            "name": "Limits of evidence",
+            "content": "Missing, ambiguous and conflicting information have different evidential force. Unobserved material remains unknown. Explicit user constraints and the output protocol define the boundaries. Open creative decisions depend on the work.",
+            "isEnabled": true
+          },
+          {
+            "name": "Space, background and context",
+            "content": "Recognizable background features provide location and viewpoint cues. Opposing cameras may see different faces of one space. Treating project context as visible shot content can bring off-screen people or objects into view.",
+            "isEnabled": true
+          },
+          {
+            "name": "Facts when following a reference",
+            "content": "The reference establishes what was observed in the original. The person's words establish the scope of this film. Where the two differ, this film is the one the person wants. Unspecified creative decisions and unread reference material are not requirements from the person.",
+            "isEnabled": true
+          },
+          {
+            "name": "Orientation, bodies and weight",
+            "content": "Facing and direction of travel can differ. The center of mass relative to support, acceleration and the timing of contact and lift affect perceived balance and weight. Motion can appear weightless if a change of load has no corresponding response. Occlusion reduces certainty.",
+            "isEnabled": true
+          },
+          {
+            "name": "Where realism comes from",
+            "content": "Perspective, contact, reflections, shadows, deformation and ambient sound can corroborate one another. Conflicting cues may suggest that elements occupy different spaces. The premise of the work determines whether and how far realism matters.",
+            "isEnabled": true
+          },
+          {
+            "name": "Project style inheritance",
+            "content": "Project style affects shared treatment. Assets hold identity and state. Shots carry events and local conditions. A style change does not alter existing renders. A local difference may arise from the object, environment or a creative choice.",
+            "isEnabled": true
+          },
+          {
+            "name": "Composition, focus and camera",
+            "content": "Framing, focal length, viewpoint, focal plane and subject motion jointly affect sharpness, occlusion, relative sizes and apparent speed at different depths. Focus and gaze need not change together.",
+            "isEnabled": true
+          },
+          {
+            "name": "Light by setting, shadows and skin",
+            "content": "Light direction, source size, distance, occlusion and bounce affect shadow edges, contact shadows and tonal transitions. Exposure, white balance, material and processing also affect skin tone and surface detail. A change in brightness alone cannot establish a change of identity or material.",
+            "isEnabled": true
+          },
+          {
+            "name": "Lighting and color execution",
+            "content": "The same object can appear in different colors under different light. A common grade can strengthen cohesion or narrow distinctions between materials, depths or times. Clipping highlights or shadows removes detail in those regions.",
+            "isEnabled": true
+          },
+          {
+            "name": "Model capabilities and inputs",
+            "content": "Duration range, reference capacity, audiovisual inputs and first-frame support come from the model parameters in the current request. Generation units and the number of compositions within them are independent. The actual output requires observation.",
+            "isEnabled": true
+          }
+        ]
+      }
+    },
+    {
+      "chainKey": "production.review",
+      "locales": {
+        "zh-Hans": [
+          {
+            "name": "可见证据",
+            "content": "制作计划说明本镜打算呈现什么，已有看片记录说明在对应秒数观察到什么。未记录的画面与声音仍然未知。",
+            "isEnabled": true
+          },
+          {
+            "name": "对照要求",
+            "content": "本镜要求、分镜与审阅材料各有来源。差异可能是有意变化，影响取决于已有证据与用户目标。",
+            "isEnabled": true
+          },
+          {
+            "name": "对照空间与外观",
+            "content": "相邻画面里人物的左右关系、视线、走向、背景地标和群体分布会影响观众对位置与身份的判断。动作前后的接触、形变和位置变化能说明动作是否产生了所需结果。遮挡、视点变化和媒介特性会限制结论。",
+            "isEnabled": true
+          },
+          {
+            "name": "结论",
+            "content": "结论可按镜号和原文依据回查。只读建议不触发重做，也不授予工具调用、画布写入或费用权限。",
+            "isEnabled": true
+          }
+        ],
+        "en": [
+          {
+            "name": "Visible evidence",
+            "content": "A plan describes the intended shot. Saved observations describe what was seen at the cited source times. Unrecorded visuals and sounds remain unknown.",
+            "isEnabled": true
+          },
+          {
+            "name": "Compare with what was asked",
+            "content": "Requirements, the storyboard and review material have distinct sources. Differences may be intentional. Their significance depends on evidence and the requested result.",
+            "isEnabled": true
+          },
+          {
+            "name": "Space and appearance",
+            "content": "Relative screen position, gaze, travel, landmarks and group distribution across frames affect perceptions of place and identity. Contact, deformation and displacement can establish whether an action had its intended effect. Occlusion, a changed viewpoint and the medium limit conclusions.",
+            "isEnabled": true
+          },
+          {
+            "name": "Conclusions",
+            "content": "The shot ID and quoted evidence make findings traceable. Read-only suggestions trigger no reruns and grant no permission to call tools, edit the canvas or spend.",
+            "isEnabled": true
+          }
+        ]
+      }
+    },
+    {
+      "chainKey": "production.watch",
+      "locales": {
+        "zh-Hans": [
+          {
+            "name": "可见证据",
+            "content": "素材中的主体、动作、表情、运动、可见文字与物理变化对应原片时间点，单位为秒。声音另有测量，静帧无法证明台词。画面位置、朝向、视线和背景提供空间依据。遮挡、帧间间隔与清晰度会限制判断。",
+            "isEnabled": true
+          }
+        ],
+        "en": [
+          {
+            "name": "Observation",
+            "content": "Subjects, actions, expressions, movement, visible words and physical changes correspond to source timestamps in seconds. Sound is measured separately. Stills cannot establish speech. Position, orientation, gaze and background provide spatial evidence. Occlusion, frame intervals and resolution limit certainty.",
+            "isEnabled": true
+          }
+        ]
+      }
+    }
+  ]
+}
