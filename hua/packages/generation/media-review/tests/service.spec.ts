@@ -462,7 +462,7 @@ it('does not send an unreviewed image when a reactivated plugin no longer suppor
   expect(service.settings(id).available).toBe(false)
 })
 
-it('installs the Host service twice and preserves a single migration and binding', async () => {
+it('installs the Host service twice and applies each migration once and preserves the binding', async () => {
   const { host, id } = fixture()
   const db = openTestDatabase()
   cleanup.push(db.cleanup)
@@ -483,7 +483,7 @@ it('installs the Host service twice and preserves a single migration and binding
       await ctx.fiber.dispose()
     }
   }
-  expect(db.database.read(tx => tx.all("SELECT version FROM hua_migrations WHERE module='media_review'"))).toEqual([{ version: 1 }])
+  expect(db.database.read(tx => tx.all("SELECT version FROM hua_migrations WHERE module='media_review' ORDER BY version"))).toEqual([{ version: 1 }, { version: 2 }])
 })
 
 it.each([0, -1, 1.5, 2_147_483_648, null])('rejects an invalid upload timeout %s', uploadTimeoutMs => {
@@ -674,4 +674,67 @@ it('requires fresh consent when a private relay bucket disappears on recheck', a
   await expect(service.configure(id, adapter.id, {}, true)).resolves.toMatchObject({ values: { consent: 'no' } })
   await expect(service.configure(id, adapter.id)).rejects.toMatchObject({ failure: 'bucket_missing' })
   await expect(service.configure(id, adapter.id, undefined, true)).resolves.toMatchObject({ available: true, values: { consent: 'no' } })
+})
+
+it('manages only released registrations, never exposing provider references or deleting a reused copy', async () => {
+  const { service, id, input, database } = fixture()
+  const remove = vi.fn<NonNullable<ReviewAdapter['remove']>>().mockRejectedValueOnce(new ReviewError('transient')).mockResolvedValue(undefined)
+  service.register({ ...adapter, remove })
+  await service.configure(id, adapter.id, {})
+  await service.prepare(input)
+  const row = service.registrations()[0]!
+  expect(row).toMatchObject({ state: 'ready', accounts: [{ name: 'demo', id }], tasks: [input.taskId], cleanupAt: null, canDelete: false })
+  expect(JSON.stringify(row)).not.toContain('asset://')
+  expect(() => service.retry(row.id)).toThrow(ReviewError)
+  await expect(service.remove(row.id)).rejects.toThrow(ReviewError)
+  expect(remove).not.toHaveBeenCalled()
+  database.transaction(db => { service.release(db, input.taskId) })
+  expect(service.registrations()[0]?.canDelete).toBe(true)
+  const other = { ...input, taskId: newGenTaskId() }
+  await service.prepare(other)
+  await expect(service.remove(row.id)).rejects.toThrow(ReviewError)
+  database.transaction(db => { service.release(db, other.taskId) })
+  const deleting = service.remove(row.id)
+  await expect(service.remove(row.id)).rejects.toThrow(ReviewError)
+  await expect(deleting).rejects.toThrow(ReviewError)
+  expect(service.registrations()[0]).toMatchObject({ state: 'deleting', canDelete: true })
+  await service.remove(row.id)
+  expect(remove).toHaveBeenCalledTimes(2)
+  expect(service.registrations()).toEqual([])
+  expect(() => service.retry('')).toThrow(ReviewError)
+})
+
+it('resumes a single manual retry after restart and shares the new reference with the next task', async () => {
+  const { service, id, input, database, start } = fixture()
+  const submit = vi.fn<ReviewAdapter['submit']>(async (_ctx, file) => file.name)
+  const remove = vi.fn<NonNullable<ReviewAdapter['remove']>>(async () => {})
+  service.register({ ...adapter, submit, remove, inspect: async () => ({ state: 'rejected' }) })
+  await service.configure(id, adapter.id, {})
+  await expect(service.prepare(input)).rejects.toMatchObject({ failure: 'rejected' })
+  database.transaction(db => { service.release(db, input.taskId) })
+  const row = service.registrations()[0]!
+  expect(row.canRetry).toBe(true)
+  const next = service.retry(row.id)
+  expect(() => service.retry(row.id)).toThrow(ReviewError)
+  service.dispose()
+  const restarted = start()
+  restarted.register({ ...adapter, submit, remove })
+  await restarted.cleanup()
+  await vi.waitFor(() => { expect(restarted.registrations()).toMatchObject([{ id: next, state: 'ready', tasks: [] }]) })
+  expect(remove).toHaveBeenCalledWith(expect.anything(), 'hua-' + row.id)
+  await restarted.prepare({ ...input, taskId: newGenTaskId() })
+  expect(submit).toHaveBeenCalledTimes(2)
+})
+
+it('recovers an unknown upload by name on manual retry without submitting twice', async () => {
+  const { service, id, input, database } = fixture()
+  const submit = vi.fn<ReviewAdapter['submit']>().mockRejectedValue(new ReviewError('upload_timeout'))
+  service.register({ ...adapter, submit, find: async () => 'found' })
+  await service.configure(id, adapter.id, {})
+  await expect(service.prepare(input)).rejects.toMatchObject({ failure: 'upload_timeout' })
+  database.transaction(db => { service.release(db, input.taskId) })
+  const row = service.registrations()[0]!
+  expect(service.retry(row.id)).toBe(row.id)
+  await vi.waitFor(() => { expect(service.registrations()[0]?.state).toBe('ready') })
+  expect(submit).toHaveBeenCalledTimes(1)
 })

@@ -28,4 +28,9 @@ export const MEDIA_REVIEW_MIGRATIONS: readonly ModuleMigration[] = [{
       CREATE INDEX media_review_record_uses ON media_review_uses(record_id);
     `)
   },
+}, {
+  version: 2,
+  up(db) {
+    db.exec('ALTER TABLE media_review_records ADD COLUMN manual INTEGER NOT NULL DEFAULT 0 CHECK(manual IN (0,1))')
+  },
 }]

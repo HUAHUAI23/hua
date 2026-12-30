@@ -494,7 +494,7 @@ describe('AssetDetailPanel variants, gallery, media viewer, and canvas jump', ()
     const nodeId = newNodeId()
     runtime.remote.provideNamespaces({
       canvasLayout: {},
-      documents: {}, playbooks: {},
+      documents: {}, playbooks: {}, mediaReview: {},
       storyAssets: {
         list: vi.fn(async (s: AssetScope, filter?: AssetFilter) => ({ ok: true as const, value: store.list(s, filter) })),
         get: vi.fn(async (id: AssetId) => ({ ok: true as const, value: store.get(id) })),

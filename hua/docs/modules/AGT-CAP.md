@@ -34,7 +34,7 @@
 | `canvas.follow` | 纯显示状态 | — | Y.Doc 增量订阅，断线重同步 |
 | `canvas.hasNode` | 已有工具 | `canvas_read` | 按节点 ID 查是否仍存在 |
 | `canvas.saveView` | 纯显示状态 | — | 保存个人视口与布局 |
-| `canvas.edit` | 已有工具 | `canvas_set_default`、`canvas_add_nodes`、`canvas_update_node`、`canvas_move_nodes`、`canvas_remove_nodes`、`canvas_connect`、`canvas_disconnect`、`canvas_group`、`canvas_ungroup` | 内容与布局编辑按操作分发，复制可读后新建，见 #802 |
+| `canvas.edit` | 已有工具 | `canvas_set_real_person_mode`、`canvas_set_default`、`canvas_add_nodes`、`canvas_update_node`、`canvas_move_nodes`、`canvas_remove_nodes`、`canvas_connect`、`canvas_disconnect`、`canvas_group`、`canvas_ungroup` | 内容与布局编辑按操作分发，复制可读后新建，见 #802 |
 | `canvas.undo` | 已有工具 | `undo_edit` | C3 · 撤回指定可撤销事务，返回序号 |
 | `canvas.redo` | 已有工具 | `redo_edit` | C3 · 重做指定事务，返回序号 |
 | `canvas.canUndoAgentCall` | 纯显示状态 | — | 卡片按钮是否可用，执行时由 Host 重新检查 |
@@ -192,6 +192,9 @@
 | `compose.watch` | 纯显示状态 | — | 项目合成状态推送，项目任务发现见 T1 |
 | `compose.save` | 已有工具 | `export_movie` | 复制合成结果到允许目录，返回相对路径，系统文件选择仍由本人完成 |
 | `compose.exportMaterials` | 已有工具 | `export_cut_materials` | 导出已提交合成任务或当前清单的编号视频、配乐、字幕与清单素材包，系统目录选择由本人完成 |
+| `mediaReview.list` | 已有工具 | `list_media_reviews` | 当前画布或项目可访问的素材备案与使用任务 |
+| `mediaReview.retry` | 已有工具 | `retry_media_review` | 仅重试单项失败备案 |
+| `mediaReview.deleteRegistration` | 已有工具 | `delete_media_review` | 用户确认后清理未占用的备案 |
 | `mediaReview.settings` | 纯显示状态 | — | 视频连接可用的备案表单与检查状态，不含密钥 |
 | `mediaReview.configure` | 本人操作 | — | 填写备案凭据、确认存储费用及复查已保存的配置 |
 | `generation.models` | 已有工具 | `list_models` | M1 · 生成设置中的可用模型 |
@@ -253,6 +256,10 @@ KBL-1 已提供的 Host 方法中，`knowledge.updateLibrary`、`knowledge.delet
 | `create_workspace` | 工作区 | 是 | `create_workspace` | 新工作区的目录，传入用户消息时返回其中新对话的 ID |
 | `estimate_generation` | 画布 | 是 | `estimate_generation` | 生成前核对节点或组的画幅、数量与预计费用，不派发任务 |
 | `canvas_get_defaults` | 画布 | 是 | `canvas_get_defaults` | 读取当前画布图片或视频默认值、可用项与推荐项 |
+| `canvas_set_real_person_mode` | 画布 | 是 | `canvas_set_real_person_mode` | 按用户选择开关当前画布真人模式 |
+| `list_media_reviews` | 资产 | 是 | `list_media_reviews` | 备案状态、账号、使用任务与清理时间 |
+| `retry_media_review` | 资产 | 是 | `retry_media_review` | 重试后的备案 ID |
+| `delete_media_review` | 资产 | 是 | `delete_media_review` | 删除范围与确认码或清理结果 |
 | `canvas_set_default` | 画布 | 是 | `canvas_set_default` | 按用户选择设置或清除单类生成默认值 |
 | `canvas_read` | 画布 | 是 | `read_canvas` | 画布摘要或详情，深度是同一读取的投影 |
 | `canvas_add_nodes` | 画布 | 是 | `create_nodes` | 同一事务批量建节点，返回节点 ID |

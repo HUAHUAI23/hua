@@ -1111,7 +1111,7 @@ describe('@hua/ui-assets Cordis plugin registration', () => {
     const mountRemote = vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
     runtime.remote.provideNamespaces({
       storyAssets: storyAssetsRemoteService,
-      documents: {}, playbooks: {},
+      documents: {}, playbooks: {}, mediaReview: {},
       canvas: canvasRemoteService,
       canvasLayout: {},
       assetActions: { listMedia: async () => ({ ok: true, value: { items: [] } }) },
@@ -1252,4 +1252,37 @@ it.each([true, false])('offers one guide action and the other in the header with
   await expectPaths('hua-assets-empty-filtered')
   fireEvent.click(view.getByRole('button', { name: zh.manualCreate }))
   expect(within(await view.findByRole('dialog')).getByText(zh.typeProp)).toBeTruthy()
+})
+
+it('shows account and usage, blocks removal while occupied and keeps failed deletion visible', async () => {
+  const { actions } = createFakeActions([])
+  const t = createTranslator('zh')
+  const queryClient = createStoryAssetsQueryClient()
+  onTestFinished(() => { queryClient.clear() })
+  const mediaId = newMediaObjectId()
+  const row = {
+    id: 'record', mediaId, state: 'ready', provider: 'Studio', accounts: [], tasks: [],
+    cleanupAt: 1700000000000, canRetry: false, canDelete: true, remoteDeletion: false,
+  } satisfies import('@hua/media-review/types').ReviewSummary
+  const remove = vi.fn().mockRejectedValue(new Error('offline'))
+  const view = render(<AssetLibrary actions={actions} queryClient={queryClient} t={t} openStory={vi.fn()}
+    listMedia={async () => ({ items: [] })}
+    library={{ currentCanvas: () => undefined, reference: vi.fn(),
+      uses: async () => [{ mediaId, canvasId: newCanvasId(), canvasTitle: '远行', nodeId: newNodeId(), nodeTitle: '车站' }],
+      reviews: { list: async () => [row, { ...row, id: 'in-use', state: 'processing', cleanupAt: null, canDelete: false }], retry: vi.fn(), remove },
+      add: vi.fn(), remove: vi.fn(), save: vi.fn(), view: vi.fn() }}
+  />)
+  fireEvent.click(view.getByRole('button', { name: '备案管理' }))
+  const dialog = within(await view.findByRole('dialog', { name: '备案管理' }))
+  expect(await dialog.findAllByText(/远行 \/ 车站/)).toHaveLength(2)
+  expect(dialog.getAllByText(/Studio · 连接不可用/)).toHaveLength(2)
+  const buttons = dialog.getAllByRole('button', { name: '删除' })
+  expect(buttons[1]).toHaveProperty('disabled', true)
+  fireEvent.click(buttons[0]!)
+  const confirmation = within(await view.findByRole('dialog', { name: '删除备案？' }))
+  expect(confirmation.getByText(/仅清理本机备案记录/)).toBeTruthy()
+  expect(remove).not.toHaveBeenCalled()
+  fireEvent.click(confirmation.getByRole('button', { name: '删除' }))
+  expect(await confirmation.findByText(t('registrationError'))).toBeTruthy()
+  expect(remove).toHaveBeenCalledExactlyOnceWith(row.id)
 })

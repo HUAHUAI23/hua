@@ -32,6 +32,20 @@ export interface ReviewSettings {
   canRecheck?: boolean
 }
 
+/** 本机管理视图。厂商引用、凭据和中转地址不离开服务。 */
+export interface ReviewSummary {
+  id: string
+  mediaId: MediaObjectId
+  provider: string
+  accounts: { name: string; id: ConnectionId }[]
+  state: ReviewRecord['state']
+  tasks: GenTaskId[]
+  cleanupAt: number | null
+  canRetry: boolean
+  canDelete: boolean
+  remoteDeletion: boolean
+}
+
 /** 仅在持有任务占用期间有效。每次选线和发送前须再次检查。 */
 export interface PreparedReview {
   readonly signal: AbortSignal
@@ -71,6 +85,7 @@ export class MediaReviewService implements TaskMediaReview {
   readonly #bindings: Bindings
   readonly #records: Records
   readonly #scheduler: Scheduler
+  readonly #manualTimer: ReturnType<typeof setInterval>
   readonly #timer: ReturnType<typeof setInterval>
   readonly #lifetime = new AbortController()
   readonly lifetime: AbortSignal = this.#lifetime.signal
@@ -87,6 +102,12 @@ export class MediaReviewService implements TaskMediaReview {
       })
     }, options.cleanupMs)
     this.#timer.unref()
+    this.#manualTimer = setInterval(() => {
+      void this.#advanceManual().catch(() => {
+        process.emitWarning('手动备案暂未完成，将在下个周期重试。', { code: 'HUA_MEDIA_REVIEW_RETRY' })
+      })
+    }, options.pollMs)
+    this.#manualTimer.unref()
   }
 
   /**
@@ -218,6 +239,68 @@ export class MediaReviewService implements TaskMediaReview {
     }
   }
 
+  /** @returns 备案所属连接、占用与清理计划。 */
+  registrations(): ReviewSummary[] {
+    const connections = this.#bindings.host.connections.list('video')
+    const bindings = this.#bindings.all()
+    const records = this.list()
+    return records.map(item => {
+      const entry = this.#bindings.registrations.get(item.adapter)
+      const accounts = connections.filter(connection => bindings.some(row => row.adapter === item.adapter
+        && row.space === item.space && row.connection_id === connection.id))
+        .map(({ id, upstream }) => ({ id, name: upstream }))
+      const idle = item.release_at !== null && !this.#scheduler.busy(item.id) && !!entry
+      const canRetry = idle && (item.state === 'failed' || item.state === 'rejected')
+        && !records.some(row => row.media_id === item.media_id && row.adapter === item.adapter && row.space === item.space
+          && row.state !== 'failed' && row.state !== 'rejected' && row.state !== 'deleting')
+        && !!this.#scheduler.binding(item)
+      return {
+        id: item.id, mediaId: item.media_id, provider: entry?.adapter.name ?? item.adapter, accounts,
+        state: item.state, tasks: item.tasks, cleanupAt: item.release_at, canRetry,
+        canDelete: idle, remoteDeletion: !!entry?.adapter.remove,
+      }
+    })
+  }
+
+  #medium(item: ReviewRecord, adapter: ReviewAdapter) {
+    const file = this.#bindings.host.mediaStore.get(item.media_id)
+    const kind = adapter.reviews.find(type => file?.mime.startsWith(type + '/'))
+    if (!kind || !file) throw new ReviewError('rejected')
+    checkMedium(adapter, kind, file)
+    return kind
+  }
+
+  async #advanceManual() {
+    await Promise.all(this.#records.manual().map(async item => {
+      const entry = this.#bindings.registrations.get(item.adapter)
+      if (!entry || this.#scheduler.busy(item.id) || this.#scheduler.dueAt(item) > Date.now()) return
+      const binding = this.#scheduler.binding(item)
+      if (!binding) return
+      let kind: MediaInput['kind']
+      try {
+        kind = this.#medium(item, entry.adapter)
+      } catch (error) {
+        this.#records.save(item, { state: 'failed', failure: safeFailure(error).failure })
+        return
+      }
+      await this.#scheduler.advance(item, kind, entry, binding, this.lifetime)
+    }))
+  }
+
+  /** @param id 已释放的失败备案。@returns 新一轮备案 ID，不重启生成任务。 */
+  retry(id: string): string {
+    const item = this.#records.get(id)
+    const entry = this.#bindings.registrations.get(item.adapter)
+    if (!entry || this.#scheduler.busy(id) || !this.#scheduler.binding(item)) throw new ReviewError('space_unavailable')
+    this.#medium(item, entry.adapter)
+    return this.#records.retry(item)
+  }
+
+  /** @param id 已确认删除的备案。@returns 清理完成，不删除本机原件。 */
+  remove(id: string): Promise<void> {
+    return this.#scheduler.remove(this.#records.get(id), true)
+  }
+
   async prepare(request: ReviewRequest): Promise<PreparedReview> {
     const { taskId, media, model } = request
     const signal = AbortSignal.any([request.signal, this.#lifetime.signal])
@@ -309,6 +392,7 @@ export class MediaReviewService implements TaskMediaReview {
   /** 停止请求和清理计时器，保留全部持久状态。 */
   dispose(): void {
     clearInterval(this.#timer)
+    clearInterval(this.#manualTimer)
     this.#lifetime.abort()
     for (const entry of this.#bindings.registrations.values()) entry.lifetime.abort()
     this.#bindings.registrations.clear()
@@ -348,6 +432,18 @@ export class ReviewController extends TypertRemoteService {
   static inject = ['remoteAccess', 'typert', 'typertGateway', 'mediaReview']
 
   constructor(ctx: Context) { super(ctx, 'mediaReviewRemote', { namespace: 'mediaReview' }) }
+
+  /** @returns 本机备案与使用中的任务。 */
+  @Remote('list')
+  list(): ReviewSummary[] { return this.ctx.mediaReview.registrations() }
+
+  /** @param id 已释放的失败备案。@returns 重试后的备案 ID。 */
+  @Remote('retry')
+  retry(id: string): string { return this.ctx.mediaReview.retry(id) }
+
+  /** @param id 用户确认删除的备案。@returns 清理完成。 */
+  @Remote('deleteRegistration')
+  async deleteRegistration(id: string): Promise<void> { await this.ctx.mediaReview.remove(id) }
 
   /** @param id 视频连接。@returns 适配器声明和当前检查状态。 */
   @Remote('settings')

@@ -3,6 +3,15 @@ import { kitEn, kitZh } from '@hua/ui-kit/client'
 /** English dictionary for the Hua story assets board (sentence case). */
 export const en = {
   ...kitEn,
+  registrations: 'Media registrations', registrationHint: 'Registrations are shared within an account. Cleanup starts 10 minutes after the last task finishes.',
+  registrationPending: 'Queued', registrationSubmitting: 'Uploading', registrationProcessing: 'In review', registrationReady: 'Available',
+  registrationFailed: 'Failed', registrationRejected: 'Rejected', registrationDeleting: 'Pending removal',
+  registrationEmpty: 'No media registrations', registrationGuide: 'Turn on real person mode in canvas settings and generate a video with reference images.',
+  registrationAccount: 'Account', registrationUnlinked: 'Connection unavailable', registrationUsage: 'Used in', registrationUnused: 'No canvas references',
+  registrationActive: 'After the last task finishes ({count} active)', registrationCleanup: 'Cleanup',
+  registrationDelete: 'Delete registration?', registrationRemove: 'Delete the registered copy from {account}? Your local original is kept.',
+  registrationLocal: '{account} does not support deleting the provider copy. Only the registration on this device will be removed.',
+  registrationError: 'Could not complete the action. Check the connection and active tasks, then try again.',
   selectMedia: 'Select {name}', selection: '{count} selected', clearSelection: 'Clear selection',
   mediaDetails: 'Asset details', sourceCanvas: 'Source canvas', mediaTime: 'Added', mediaModel: 'Model',
   mediaPrompt: 'Prompt', noMetadata: 'Not recorded', viewCanvas: 'View on canvas', addMedia: 'Add to current canvas',
@@ -194,6 +203,15 @@ export type AssetsLocaleKey = keyof typeof en
 /** Chinese dictionary for the Hua story assets board. */
 export const zh: Record<AssetsLocaleKey, string> = {
   ...kitZh,
+  registrations: '备案管理', registrationHint: '同一账号可复用素材备案。最后一个任务结束 10 分钟后自动清理。',
+  registrationPending: '等待备案', registrationSubmitting: '上传中', registrationProcessing: '审核中', registrationReady: '可用',
+  registrationFailed: '备案失败', registrationRejected: '审核未通过', registrationDeleting: '待清理',
+  registrationEmpty: '暂无素材备案', registrationGuide: '在画布设置开启真人模式，使用参考图生成视频后，备案会显示在这里',
+  registrationAccount: '账号', registrationUnlinked: '连接不可用', registrationUsage: '使用位置', registrationUnused: '暂无画布引用',
+  registrationActive: '等待 {count} 个任务结束', registrationCleanup: '清理时间',
+  registrationDelete: '删除备案？', registrationRemove: '将删除「{account}」的备案副本，保留本机原件。',
+  registrationLocal: '「{account}」不支持删除厂商副本，仅清理本机备案记录，保留原件。',
+  registrationError: '操作未完成，请检查连接和正在使用备案的任务后重试',
   selectMedia: '选择「{name}」', selection: '已选 {count} 项', clearSelection: '取消选择',
   mediaDetails: '素材详情', sourceCanvas: '来源画布', mediaTime: '入库时间', mediaModel: '模型',
   mediaPrompt: '提示词', noMetadata: '未记录', viewCanvas: '在画布中查看', addMedia: '添加到当前画布',

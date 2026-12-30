@@ -56,7 +56,7 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
     name: 'test-media-provider',
     apply(mediaCtx) {
       mediaCtx.provide('mediaDerive', { derive })
-      mediaCtx.provide('mediaStore', { importStream })
+      mediaCtx.provide('mediaStore', { importStream, projectAccess: (_project: string, id: string) => id === mediaId })
     },
   })
   await mountAgentLoopTestDependencies(ctx)
@@ -1323,4 +1323,41 @@ describe('用量与账号只读工具', () => {
     expect(await invokeTool('list_transactions', { from: 3, to: 3 })).toMatchObject({ isError: true })
     expect(approve).not.toHaveBeenCalled()
   })
+})
+
+it('scopes registration tools to readable media and invalidates confirmation after a change', async () => {
+  const { ctx, invokeTool, create } = await setup()
+  const item = {
+    id: 'review', mediaId, provider: 'Studio', accounts: [], tasks: [], state: 'failed',
+    canRetry: true, canDelete: true, cleanupAt: 1, remoteDeletion: true,
+  } satisfies import('@hua/media-review').ReviewSummary
+  const outside = { ...item, id: 'other', mediaId: newMediaObjectId() }
+  const remove = vi.fn(async () => {})
+  const retry = vi.fn(() => 'retry')
+  ctx.provide('mediaReview', { registrations: () => [item, outside], retry, remove, imageStatus: () => 'missing' })
+  await vi.waitFor(() => { expect(ctx.huaTools.get('list_media_reviews')).toBeDefined() })
+  const apply = vi.spyOn(ctx.canvas, 'apply')
+  const result = await invokeTool('list_media_reviews', {})
+  assert(typeof result.value === 'string')
+  expect(JSON.parse(result.value)).toEqual([{ ...item, inUse: false }])
+  expect((await invokeTool('retry_media_review', { id: 'other' })).isError).toBe(true)
+  expect((await invokeTool('delete_media_review', { id: 'other' })).isError).toBe(true)
+  expect((await invokeTool('retry_media_review', { id: item.id })).isError).toBe(false)
+  expect(retry).toHaveBeenCalledExactlyOnceWith(item.id)
+  expect(create).not.toHaveBeenCalled()
+  const preview = await invokeTool('delete_media_review', { id: item.id })
+  assert(typeof preview.value === 'string')
+  const { confirmation } = JSON.parse(preview.value) as { confirmation: string }
+  expect(confirmation).toBeTruthy()
+  item.cleanupAt++
+  const stale = await invokeTool('delete_media_review', { id: item.id, confirmation })
+  expect(remove).not.toHaveBeenCalled()
+  assert(typeof stale.value === 'string')
+  const next = JSON.parse(stale.value) as { confirmation: string }
+  expect(next.confirmation).not.toBe(confirmation)
+  await invokeTool('delete_media_review', { id: item.id, confirmation: next.confirmation })
+  expect(remove).toHaveBeenCalledExactlyOnceWith(item.id)
+  expect((await invokeTool('canvas_set_real_person_mode', { enabled: true })).isError).toBe(true)
+  expect((await invokeTool('canvas_set_real_person_mode', { enabled: false })).isError).toBe(false)
+  expect(apply).toHaveBeenCalledWith(canvasId, [{ op: 'set_real_person_mode', enabled: false }], expect.objectContaining({ author: 'agent' }))
 })

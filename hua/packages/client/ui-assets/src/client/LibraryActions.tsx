@@ -7,6 +7,7 @@ import { AudioPlayer, Button, Dialog, Select } from '@hua/ui-kit/client'
 import type { LibraryIds, LibraryNode, LibraryRemoval, LibraryUses } from '../types.ts'
 import type { StoryAssetsBoardProps } from './StoryAssetsBoard.tsx'
 import { ASSET_MEDIA_ROUTE_PREFIX } from './ref-preview.ts'
+import type { ReviewActions } from './ReviewManager.tsx'
 import css from './library.module.css'
 
 type Translate = StoryAssetsBoardProps['t']
@@ -14,6 +15,7 @@ type Destination = { value: CanvasId; label: string }
 
 /** Effects owned by the active application and the authenticated library remote. */
 export interface LibraryActions {
+  reviews?: ReviewActions
   currentCanvas(): CanvasId | undefined
   uses(ids: LibraryIds): Promise<LibraryUses>
   remove(items: LibraryRemoval, uses: LibraryUses): Promise<boolean>

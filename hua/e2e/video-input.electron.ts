@@ -5,6 +5,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, test, type Locator, type Page } from 'playwright/test'
 import { beginConnection, replaceUpload, selectUploadToolbar } from './helpers/canvas.ts'
 import { cropFixture } from './helpers/image-crop.ts'
+import { expandSidebar } from './helpers/sidebar.ts'
+import { collectInvocations, createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
 import { withApp } from './fixtures.ts'
 import { MOCK_PNG_BASE64 } from './fixtures/three-shot-media.ts'
 
@@ -298,11 +300,36 @@ test('素材备案：人脸被拦后配置，从原节点重试，重启后继�
   test.setTimeout(180_000)
   const decision = test.info().outputPath('decision')
   const uploads = test.info().outputPath('uploads')
+  const prompt = '关闭再开启真人模式，重试失败的备案，告诉我删除可用备案的影响。'
+  const confirm = '确认删除刚才预览的备案。'
+  let toRemove = ''
+  let confirmation = ''
+  const llm = ({ apiKey }: { apiKey: string }) => createScriptedLlmServer({ apiKey }, blocks => {
+    const calls = collectInvocations(blocks)
+    const failed = calls.find(call => !call.ok)
+    if (failed) return '工具失败 ' + failed.name + ' ' + failed.text
+    if (blocks.some(block => block.text?.includes(confirm))) {
+      if (calls.at(-1)?.input?.confirmation) return '已按确认删除。'
+      return { name: 'delete_media_review', input: { id: toRemove, confirmation } }
+    }
+    if (!blocks.some(block => block.text?.includes(prompt))) return '好的'
+    if (calls.length < 2) return { name: 'canvas_set_real_person_mode', input: { enabled: calls.length === 1 } }
+    if (calls.length === 2) return { name: 'list_media_reviews', input: {} }
+    if (calls.length === 3) {
+      const rows = JSON.parse(calls[2]!.text) as { id: string; state: string }[]
+      toRemove = rows.find(row => row.state === 'ready')!.id
+      return { name: 'retry_media_review', input: { id: rows.find(row => row.state === 'rejected')!.id } }
+    }
+    if (calls.length === 4) return { name: 'delete_media_review', input: { id: toRemove } }
+    confirmation = (JSON.parse(calls[4]!.text) as { confirmation: string }).confirmation
+    return '将清理本机备案，是否确认？'
+  })
   await writeFile(decision, 'processing')
   const patch = `
 - id: hua-media-review
   config:
     pollMs: 250
+    cleanupMs: 500
 - insert:
     - id: studio-review
       name: ${JSON.stringify(join(import.meta.dirname, 'media-review-plugin.mjs'))}
@@ -310,7 +337,7 @@ test('素材备案：人脸被拦后配置，从原节点重试，重启后继�
         decision: ${JSON.stringify(decision)}
         uploads: ${JSON.stringify(uploads)}
 `
-  await withApp(async ({ openCanvas, page, resizeWindow, providerReplay, restart, reopenCanvas, home }) => {
+  await withApp(async ({ openCanvas, page, resizeWindow, providerReplay, restart, reopenCanvas, home, chat }) => {
     await resizeWindow(1440, 900)
     await openCanvas()
     const panel = page.getByRole('dialog', { name: 'Canvas settings' })
@@ -337,8 +364,12 @@ test('素材备案：人脸被拦后配置，从原节点重试，重启后继�
     const save = settings.getByRole('button', { name: 'Check and save' })
     await save.click()
     await expect(settings.getByText('Unavailable. Check service and storage permissions.')).toBeVisible()
-    await settings.getByLabel('Project code').fill('studio')
+    await settings.getByLabel('Project code').fill('empty')
     await save.click()
+    await expect(settings.getByText(/No private relay bucket found/)).toBeVisible()
+    await expect(settings.getByText(/Creating a bucket incurs/).filter({ visible: true })).toBeVisible()
+    await screenshots(page, resizeWindow, 'missing-bucket')
+    await settings.getByRole('button', { name: 'Create private bucket' }).click()
     await expect(settings.getByText('Media registration · Available')).toBeVisible({ timeout: 10_000 })
     await expect(settings.getByLabel('Studio key', { exact: true })).toHaveValue('')
     await settings.getByRole('button', { name: 'Check again' }).click()
@@ -427,5 +458,47 @@ test('素材备案：人脸被拦后配置，从原节点重试，重启后继�
     await composer.getByTestId('node-run-button').click()
     await expect(restored.getByTestId('node-run-bar')).toContainText('Image 2 · Registration rejected')
     expect(providerReplay?.videoRequests).toHaveLength(1)
-  }, { mediaImport: true, patch, asyncProviders: { videoPollsBeforeSuccess: 1, requireRegisteredImage: true } })
+    async function openManager() {
+      await expandSidebar(next)
+      await next.getByRole('navigation', { name: 'Global panels' }).getByRole('button', { name: 'Assets', exact: true }).click()
+      await next.getByTestId('hua-library').getByRole('button', { name: 'Media registrations' }).click()
+    }
+    const manager = next.getByRole('dialog', { name: 'Media registrations' })
+    await openManager()
+    await expect(manager.getByText('Available', { exact: true })).toBeVisible()
+    await expect(manager.getByText('Rejected', { exact: true })).toBeVisible()
+    await expect(manager.getByText(/Used in · Untitled canvas/).first()).toBeVisible()
+    await screenshots(next, resizeWindow, 'registrations')
+    await next.keyboard.press('Escape')
+    await reopenCanvas()
+    await chat(prompt)
+    await expect(next.getByText('将清理本机备案，是否确认？', { exact: true }).first()).toBeVisible()
+    expect(confirmation).toBeTruthy()
+    const count = () => {
+      const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
+      try {
+        return db.prepare('SELECT id FROM media_review_records WHERE id=?').get(toRemove)
+      } finally { db.close() }
+    }
+    expect(count()).toBeTruthy()
+    await chat(confirm)
+    await expect(next.getByText('已按确认删除。', { exact: true }).first()).toBeVisible()
+    expect(count()).toBeUndefined()
+    await openManager()
+    await expect(manager.getByText('Rejected', { exact: true })).toBeVisible()
+    await expect(manager.getByText(/Used in · Untitled canvas/).first()).toBeVisible()
+    await writeFile(decision, 'processing')
+    await manager.getByRole('button', { name: 'Retry' }).click()
+    await expect(manager.getByText('In review', { exact: true })).toBeVisible()
+    await writeFile(decision, 'ready')
+    await expect(manager.getByText('Available', { exact: true })).toBeVisible()
+    await manager.getByRole('article').filter({ hasText: 'Available' }).getByRole('button', { name: 'Delete' }).click()
+    const deletion = next.getByRole('dialog', { name: 'Delete registration?' })
+    await deletion.getByRole('button', { name: 'Cancel' }).click()
+    await expect(manager.getByText('Available', { exact: true })).toBeVisible()
+    await manager.getByRole('article').filter({ hasText: 'Available' }).getByRole('button', { name: 'Delete' }).click()
+    await deletion.getByRole('button', { name: 'Delete' }).click()
+    await expect(manager.getByText('No media registrations')).toBeVisible()
+    expect(providerReplay?.videoRequests).toHaveLength(1)
+  }, { mediaImport: true, patch, llm, asyncProviders: { videoPollsBeforeSuccess: 1, requireRegisteredImage: true } })
 })
