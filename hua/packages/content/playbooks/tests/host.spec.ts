@@ -1,5 +1,5 @@
 /** @hua/playbooks Host 插件真实装配测试：Peer 权限与单次报价台账、CHN 工作台链派发与冷启动顺序恢复。 */
-import { copyFile, mkdtemp, rm } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -8,6 +8,7 @@ import TypertGateway from '@deepseek-ai/dsh-api-gateway'
 import RemoteAccess from '@deepseek-ai/dsh-api-remote-access'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { Peer } from '@deepseek-ai/dsh-client-connection'
+import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -22,6 +23,7 @@ import type { ModelKey } from '@hua/contracts'
 import { Config, HuaDatabase } from '@hua/db'
 import * as documents from '@hua/documents'
 import { newCanvasId, newProjectId, uuidv7, type CanvasId, type ProjectId } from '@hua/ids'
+import * as knowledge from '@hua/knowledge'
 import * as playbooks from '@hua/playbooks'
 import {
   type MethodDefinition,
@@ -311,6 +313,85 @@ it('没有工作区时同名作品并发打开只各建一个会话，归档、�
   expect(() => ensure(one.id)).toThrow('HUA_PLY_NOT_FOUND')
   expect(await ensure(two.id)).toBe(b)
   expect(open).toHaveBeenCalledTimes(2)
+})
+
+async function openKnowledgeStep() {
+  const fixture = await openWritingStep(1)
+  const { state, first, work } = fixture
+  vi.stubEnv('HUA_HOME', state.home)
+  onTestFinished(() => { vi.unstubAllEnvs() })
+  const { ctx } = first
+  await ctx.plugin(LocalFileSystem, { cwd: state.home })
+  await ctx.plugin(knowledge)
+  const book = ctx.knowledge.createLibrary({ name: '渡口世界观' })
+  const folder = join(state.home, 'knowledge', book.id, '知识库')
+  await mkdir(folder, { recursive: true })
+  await writeFile(join(folder, '设定.md'), '午夜渡船只点一盏灯')
+  await writeFile(join(folder, '年表.md'), '不应自动携带')
+  const owner = { kind: 'work', id: work.id } as const
+  ctx.knowledge.reference(owner, book.id, true)
+  await ctx.knowledgeFiles.setAlways(book.id, '知识库/设定.md', true)
+  return { ...fixture, owner, book, file: join(folder, '设定.md') }
+}
+
+it.each(['单步', '连写'] as const)('%s派发前同路径常用资料改写、删除或不可读时拒绝旧报价', async mode => {
+  const { first, ownerA, step, file, work } = await openKnowledgeStep()
+  const request = { scriptId: work.id, expectedRevision: work.revision, stageId: step.stageId, toEpisode: 1 }
+  const single = mode === '单步'
+  const estimate = () => first.invoke<Quote | playbooks.AutoWriteQuote>(ownerA,
+    single ? 'estimate' : 'estimateAutoWrite', single ? { step } : { request })
+  const start = (quoteId: Quote['id'], requestId = uuidv7()) => first.invoke<RunView | playbooks.AutoWriteView>(ownerA,
+    single ? 'run' : 'startAutoWrite', { ...(single ? { step } : { request }), quoteId, requestId })
+  const quote = await estimate()
+  await writeFile(file, '午夜渡船只点两盏灯')
+  await expect(start(quote.id)).rejects.toMatchObject({ code: 'HUA_PLY_STALE_INPUT' })
+  await rm(file)
+  await expect(start(quote.id)).rejects.toMatchObject({ code: 'HUA_PLY_MISSING_INPUT' })
+  await mkdir(file)
+  await expect(start(quote.id)).rejects.toMatchObject({ code: 'HUA_PLY_MISSING_INPUT' })
+  expect(first.adapter.requests).toHaveLength(0)
+  expect(first.ctx.playbooks.read(work.id).activeRun).toBeNull()
+  await rm(file, { recursive: true })
+  await writeFile(file, '午夜渡船只点一盏灯')
+  await expect(start(quote.id)).rejects.toMatchObject({ code: 'HUA_PLY_STALE_INPUT' })
+  expect(first.adapter.requests).toHaveLength(0)
+  await writeFile(file, '午夜渡船只点两盏灯')
+  const updated = await estimate()
+  expect(updated.id).not.toBe(quote.id)
+  const key = uuidv7()
+  const started = await start(updated.id, key)
+  await rm(file)
+  expect((await start(updated.id, key)).id).toBe(started.id)
+  await vi.waitFor(() => { expect(first.adapter.requests).toHaveLength(1) })
+  expect(JSON.stringify(first.adapter.requests)).toContain('午夜渡船只点两盏灯')
+})
+
+it('报价带入作品知识库目录与常用全文，关闭后不能拿旧报价发起写作', async () => {
+  const { state, first, agent, ownerA, work, step, owner, book } = await openKnowledgeStep()
+  const { ctx } = first
+  const conversation = { kind: 'conversation', id: playbooks.writingSessionId(work.id) } as const
+  const privateBook = ctx.knowledge.createLibrary({ name: '对话私有资料' })
+  ctx.knowledge.reference(conversation, privateBook.id, true)
+  ctx.knowledge.reference(conversation, book.id, false)
+  const other = join(state.home, 'knowledge', privateBook.id, '知识库')
+  await mkdir(other, { recursive: true })
+  await writeFile(join(other, '仅对话.md'), '私人笔记')
+  await ctx.knowledgeFiles.setAlways(privateBook.id, '知识库/仅对话.md', true)
+  const estimate = () => first.invoke<Quote>(ownerA, 'estimate', { step })
+  const start = (quote: Quote) => first.invoke<RunView>(ownerA, 'run', { step, quoteId: quote.id, requestId: uuidv7() })
+  const initial = await estimate()
+  ctx.knowledge.reference(owner, book.id, false)
+  await expect(start(initial)).rejects.toBeDefined()
+  expect(first.adapter.requests).toHaveLength(0)
+  ctx.knowledge.reference(owner, book.id, true)
+  await first.waitForWriting(await start(await estimate()), agent.id)
+  const request = JSON.stringify(first.adapter.requests)
+  expect(request).toContain('午夜渡船只点一盏灯')
+  expect(request).toContain('年表.md')
+  expect(request).not.toContain('不应自动携带')
+  expect(request).not.toContain('私人笔记')
+  expect(request).not.toContain('仅对话.md')
+  expect(ctx.playbooks.read(work.id).creativeNotes).toBeFalsy()
 })
 
 it('工作台逐集写作与采纳只产生三次写稿请求，不向会话投递完成消息', async () => {

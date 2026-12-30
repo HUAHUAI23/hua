@@ -13,6 +13,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@hua/ui-layout-host/remote'
 import type { EnsureCanvasMainSessionRequest } from '@hua/ui-layout-host/types'
 import writingRemote from '@hua/ui-playbooks/remote'
+import type {} from '@hua/knowledge/remote'
 import composeRemote from '@hua/compose/remote'
 import playbooksRemote from '@hua/playbooks/remote'
 import type { Context } from '@deepseek-ai/cordis'
@@ -20,6 +21,7 @@ import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { SelectionMessage, selectionRule } from './selectionMessage.tsx'
+import { completeHandoff } from './handoffLibraries.ts'
 import { HandoffReference, handoffRule } from './handoffReference.tsx'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -229,7 +231,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
   try {
     disposeWriting = await ctx.remote.$mount(writingRemote)
     disposeCompose = await ctx.remote.$mount(composeRemote)
-    ctx.inject(['remote.playbooks', 'remote.writingContext', 'remote.composeAudio', 'remote.compose', 'remote.chains', 'remote.storyAssets'], registerPlaybooks)
+    ctx.inject(['remote.knowledge', 'remote.playbooks', 'remote.writingContext', 'remote.composeAudio', 'remote.compose', 'remote.chains', 'remote.storyAssets'], registerPlaybooks)
     return dispose
   } catch (error) {
     await dispose()
@@ -358,7 +360,7 @@ function registerPlaybooks(ctx: Context): void {
     reconcile: id => ctx.remote.playbooks.reconcile(id).then(unwrap),
     decide: (edit, id, action) => ctx.remote.playbooks.decide(edit, id, action).then(unwrap),
     exportWork: (id, options) => ctx.remote.playbooks.exportWork(id, options).then(unwrap),
-    async startProduction(workspaceId, title, message, summary, signal) {
+    async startProduction(workspaceId, title, message, summary, signal, work) {
       const sessions = ctx.get('sessions')
       const conversation = ctx.get('conversation')
       if (!conversation || !sessions || !isClientSessions(sessions)) throw new Error('HUA_PLY_STORAGE_FAILED')
@@ -368,8 +370,29 @@ function registerPlaybooks(ctx: Context): void {
         signal.throwIfAborted()
         unwrap(await binding.session.rename(title))
         signal.throwIfAborted()
-        if (!conversation.input.for(binding.ctx).insertQuote(message, summary)) throw new Error('HUA_PLY_STORAGE_FAILED')
-        ctx.uiWorkspace.openSession(sessionId)
+        const finish = () => {
+          if (!conversation.input.for(binding.ctx).insertQuote(message, summary)) throw new Error('HUA_PLY_STORAGE_FAILED')
+          ctx.uiWorkspace.openSession(sessionId)
+        }
+        if (!work) {
+          finish()
+          return
+        }
+        const { currentProjectId } = unwrap(await ctx.remote.canvas.list(sessionId))
+        if (!currentProjectId) throw new Error('HUA_PLY_STORAGE_FAILED')
+        const books = ctx.remote.knowledge
+        const [refs, existing, libraries] = await Promise.all([
+          books.references({ kind: 'work', id: work }).then(unwrap),
+          books.references({ kind: 'workspace', id: currentProjectId }).then(unwrap),
+          books.libraries(false).then(unwrap),
+        ])
+        const retained = new Set(existing.map(ref => ref.libraryId))
+        const names = new Map(libraries.map(book => [book.id, book.name]))
+        const additions = refs.filter(ref => ref.enabled && !retained.has(ref.libraryId))
+        await completeHandoff({
+          names: new Map(additions.map(({ libraryId }) => [libraryId, names.get(libraryId) ?? libraryId])),
+          change: (id, ids, action) => books.handoffReferences({ kind: 'workspace', id: currentProjectId }, id, ids, action).then(unwrap),
+        }, signal, finish)
       })
     },
     handoff: (id, episode) => ctx.remote.playbooks.handoff(id, episode).then(unwrap),

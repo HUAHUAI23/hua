@@ -35,6 +35,8 @@ const MAX_CACHED_META = 1024
 
 /** Host 为单步写作运行服务注入数据库、DOC、CHN、审批与运行通知。 */
 export interface PlaybookRunnerOptions extends PlaybookCatalogOptions {
+  /** 只用于构造写作请求的知识库清单与常用资料。 */
+  readonly knowledge?: (id: ScriptId) => string
   /** CHN 报价、取消与只读运行核对入口。 */
   readonly chains: Pick<Chains, 'get' | 'outcome' | 'findByKey' | 'cancel'> & {
     estimate(...args: [...Parameters<Chains['estimate']>, model?: StepDefinition['model']]): ReturnType<Chains['estimate']>
@@ -243,6 +245,12 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     return { ...opening, requests: [...stopped.notes?.previousRequests ?? [], ...(request ? [request] : [])] }
   }
 
+  // 只修改本次报价装载的副本，作品的创作要求和故事资料保持原样。
+  function includeKnowledge(work: ReturnType<typeof script>) {
+    const text = options.knowledge?.(work.id)
+    if (text) work.creativeNotes = [work.creativeNotes, text].filter(Boolean).join('\n\n')
+  }
+
   function prepareStep(step: Step, allowRunningAutoWrite = false) {
     const { work, opening, retry } = storage(() => database.read(db => {
       const loaded = script(db, step.scriptId)
@@ -258,6 +266,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       if (step.retryFrom !== undefined) return { work: loaded, retry: stopped }
       return { work: loaded, opening: readOpening(stopped, step) }
     }))
+    includeKnowledge(work)
     const route = options.resolveRoute?.(work.id, locate(work.slots, step).definition.model)
     const model = route?.mode === 'step' ? { provider: route.provider, model: route.model } : undefined
     return quoteStep(work, step, { estimate: request => options.chains.estimate(request, writingSessionId(work.id), model), outcome: id => options.chains.outcome(id) }, route, opening, retry)
@@ -1195,6 +1204,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       const planned = storage(() => database.read(db => {
         const loaded = script(db, request.scriptId)
         loaded.adopted = adoptedRevisions(db, loaded.id)
+        includeKnowledge(loaded)
         return planAutoWrite(loaded, request, options.chains, options.resolveRoute, options.autoWriteStamp)
       }))
       rememberAutoQuote(planned.quote)
@@ -1233,6 +1243,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       const planned = storage(() => database.read(db => {
         const loaded = script(db, request.scriptId)
         loaded.adopted = adoptedRevisions(db, loaded.id)
+        includeKnowledge(loaded)
         return planAutoWrite(loaded, request, options.chains, options.resolveRoute, options.autoWriteStamp)
       }))
 

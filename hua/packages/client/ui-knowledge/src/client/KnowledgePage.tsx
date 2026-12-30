@@ -20,6 +20,7 @@ import { useHandler } from './useHandler.ts'
 /** 页面由插件入口注入 Host 操作和翻译函数。 */
 export interface KnowledgePageProps {
   readonly actions: KnowledgeActions
+  readonly takeTarget?: () => Selection | 'new' | undefined
   readonly t: KnowledgeTranslate
 }
 
@@ -36,10 +37,17 @@ interface Shelf {
 }
 
 /** 工作区变化只刷新引用列表，编辑中的资料始终属于打开的库。 */
-export function KnowledgePage({ actions, t }: KnowledgePageProps) {
+export function KnowledgePage({ actions, t, takeTarget }: KnowledgePageProps) {
   const [shelf, setShelf] = useState<Shelf>()
   const [failed, setFailed] = useState(false)
+  const [creating, setCreating] = useState(false)
+  const created = useHandler(() => { setCreating(false) })
   const [selection, select] = useState<Selection>()
+  useEffect(() => {
+    const next = takeTarget?.()
+    if (next === 'new') setCreating(true)
+    else if (next) select(next)
+  }, [takeTarget])
   const [query, setQuery] = useState('')
   const generation = useRef(0)
   const load = useCallback(async () => {
@@ -73,7 +81,7 @@ export function KnowledgePage({ actions, t }: KnowledgePageProps) {
     {failed && <div className={css.feedback} role="alert">{t('loadFailed')}<Button onClick={refresh}>{t('retry')}</Button></div>}
     {selection ? <Sources key={selection.library.id} actions={actions} t={t} selection={selection} projects={shelf?.projects ?? []}
       reload={load} back={back}/> : shelf
-      ? <LibraryHome Heading={Heading} actions={actions} t={t} {...shelf} query={query} setQuery={setQuery} open={select}/>
+      ? <LibraryHome Heading={Heading} actions={actions} t={t} {...shelf} query={query} setQuery={setQuery} open={select} creatingInitially={creating} onCreated={created}/>
       : !failed && <div className={css.blank} role="status"><p>{t('loading')}</p></div>}
   </main>
 }
