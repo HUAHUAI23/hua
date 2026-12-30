@@ -39,13 +39,13 @@ function elapsedLabel(milliseconds: number, t: TranslateFn): string {
     : formatMessage(t('elapsedMinutes'), { minutes: Math.floor(seconds / 60), seconds: String(seconds % 60).padStart(2, '0') })
 }
 
-function WritingProgress({ view, run, source, drafts, showCharacters, disabled, onOpen, onStop, t }: {
+function WritingProgress({ view, run, source, drafts, showCharacters, busy, onOpen, onStop, t }: {
   readonly view: ScriptView
   readonly run: RunView
   readonly source: LiveWritingSource
   readonly drafts: ReactNode
   readonly showCharacters: boolean
-  readonly disabled: boolean
+  readonly busy: boolean
   readonly onOpen: (position: Position) => void
   readonly onStop: () => void
   readonly t: TranslateFn
@@ -76,7 +76,7 @@ function WritingProgress({ view, run, source, drafts, showCharacters, disabled, 
         <button aria-expanded={expanded} aria-label={t('writingProcess')} className={styles.cardToggle} onClick={toggle} title={t('writingProcess')} type="button">
           <IconChevronDownOutlineRegular aria-hidden="true" size={14} />
         </button>
-        <Button data-testid={auto ? 'auto-write-notice-stop' : undefined} disabled={disabled} onClick={onStop} variant="ghost">
+        <Button data-testid={auto ? 'auto-write-notice-stop' : undefined} disabled={busy || (!auto && run.state !== 'running')} onClick={onStop} variant="ghost">
           {t(auto ? 'autoWriteStop' : 'writingCancel')}
         </Button>
       </div>
@@ -104,14 +104,14 @@ function Thinking({ text }: { readonly text: string }) {
  * @param props - 当前步骤、写作过程和稿件操作。
  * @returns 本阶段的进度卡，尚未写过任何一步时收起。
  */
-export function WritingCard({ view, step, steps, writing, source, disabled, manuscriptOpen, onOpen, onOpenManuscript, onRewrite, t }: {
+export function WritingCard({ view, step, steps, writing, source, reviewDisabled, manuscriptOpen, onOpen, onOpenManuscript, onRewrite, t }: {
   readonly view: ScriptView
   readonly step: StepItem | undefined
   /** 当前阶段、所选分集的步骤。 */
   readonly steps: readonly StepItem[]
   readonly writing: Writing
   readonly source: LiveWritingSource
-  readonly disabled: boolean
+  readonly reviewDisabled: boolean
   readonly manuscriptOpen: boolean
   readonly onOpen: (position: Position) => void
   readonly onOpenManuscript: () => void
@@ -124,7 +124,6 @@ export function WritingCard({ view, step, steps, writing, source, disabled, manu
   const { candidate, ended } = writing
   const run = view.activeRun
   const stage = view.method.stages.find(item => item.id === view.focus.stageId)
-  const locked = disabled || writing.busy
   const working = isWriting(run)
   const reviewing = step.status === 'review'
   const started = steps.length > 1 ? steps.filter(item => STARTED.has(item.status)) : []
@@ -147,7 +146,7 @@ export function WritingCard({ view, step, steps, writing, source, disabled, manu
   return (
     <section aria-label={t('cardLabel')} className={styles.progress} data-status={working ? 'writing' : step.status} data-testid="writing-card">
       {working ? (
-        <WritingProgress disabled={locked || run.state !== 'running'} drafts={list} key={run.id} onOpen={onOpen} onStop={writing.stop} run={run}
+        <WritingProgress busy={writing.busy} drafts={list} key={run.id} onOpen={onOpen} onStop={writing.stop} run={run}
           showCharacters={!manuscriptOpen || !samePosition(run.position, view.focus)} source={source} t={t} view={view} />
       ) : ended ? <EndedElsewhere ended={ended} onOpen={onOpen} t={t} view={view} /> : (
         <>
@@ -163,8 +162,8 @@ export function WritingCard({ view, step, steps, writing, source, disabled, manu
             {excerpt ? <Button onClick={onOpenManuscript} variant="ghost">{t('openManuscript')}</Button> : null}
             {reviewing ? (
               <>
-                <Button disabled={locked || writing.candidateEdited || !view.actions.includes('reject')} onClick={writing.reject} variant="ghost">{t('discardCandidate')}</Button>
-                <Button disabled={locked || writing.candidateEdited || !view.actions.includes('reject')} onClick={onRewrite} variant="ghost">{t('rewrite')}</Button>
+                <Button disabled={reviewDisabled || writing.candidateEdited || !view.actions.includes('reject')} onClick={writing.reject} variant="ghost">{t('discardCandidate')}</Button>
+                <Button disabled={reviewDisabled || writing.candidateEdited || !view.actions.includes('reject')} onClick={onRewrite} variant="ghost">{t('rewrite')}</Button>
               </>
             ) : null}
           </div>

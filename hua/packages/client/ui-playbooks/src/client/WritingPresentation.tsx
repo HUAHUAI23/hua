@@ -69,11 +69,11 @@ function ResultCard({ results: { view, place, t, open }, result }: {
   return (
     <section className={styles.card} aria-label={t('writingResult')}>
       <div className={styles.cardRow}>
-        <strong className={styles.cardTitle}>
+        <strong className={styles.resultStep}>
           {position?.episode ? formatMessage(t('episodeNumberLabel'), { episode: position.episode }) + ' · ' : ''}
           {step?.title ?? t(result.auto ? 'autoWriteLabel' : 'writingResult')}
         </strong>
-        <span>{t(result.key)}</span>
+        <span className={styles.resultReason}>{t(result.key)}</span>
         {step && <Button variant="ghost" onClick={openDraft}>{t('cardSee')}</Button>}
       </div>
     </section>

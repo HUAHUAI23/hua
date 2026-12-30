@@ -612,6 +612,11 @@
   overflow: hidden;
 }
 
+/* 写作会话合并了重复的任务回复，轮次导航仍会为隐藏的轮次绘制短线。 */
+.conversationBody:has(.resultStep) nav:has(button[data-index]) {
+  display: none;
+}
+
 .conversationBody > * {
   width: 100%;
   height: 100%;
@@ -686,6 +691,15 @@
   gap: 8px;
 }
 
+.resultStep,
+.resultReason {
+  overflow-wrap: anywhere;
+}
+
+.resultReason {
+  margin-right: auto;
+}
+
 .cardTitle {
   flex: 1;
   min-width: 0;
@@ -700,16 +714,24 @@
   gap: 8px;
 }
 
+.conversationBody :has(> .progress) {
+  padding-inline: var(--dsh-composer-side-clearance);
+}
+
 .progress {
   box-sizing: border-box;
-  width: calc(100% - 16px);
-  max-width: 912px;
+  width: 100%;
+  max-width: var(--dsh-composer-card-max-width, 100%);
   max-height: 36vh;
   margin: 0 auto 6px;
   overflow: auto;
   padding: 0 10px;
   border-radius: var(--dsw-radius-md);
-  background: var(--dsw-alias-bg-layer-1);
+  --dsw-elevation-stroke-color: var(--dsw-alias-border-l2);
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+  background: var(--dsw-specific-input-major);
+  box-shadow: var(--dsw-elevation-soft);
   color: var(--dsw-alias-label-primary);
   font-size: 13px;
 }
@@ -730,6 +752,7 @@
 .progressTitle,
 .cardOpen,
 .phase,
+.statusStep,
 .statusText {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -746,9 +769,13 @@
   color: var(--dsw-alias-label-secondary);
 }
 
+.statusStep {
+  max-width: 35%;
+}
+
 .statusText {
-  flex: 1 0 auto;
-  max-width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .actionBar > .progress {

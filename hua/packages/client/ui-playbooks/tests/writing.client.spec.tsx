@@ -43,6 +43,19 @@ const cardSteps = () => within(within(screen.getByTestId('writing-card')).getByR
   .getAllByRole('button').map(item => item.querySelector('span:last-child')!.previousSibling!.textContent)
 const stages = () => within(screen.getByRole('navigation', { name: zh.stageNav })).getAllByRole<HTMLButtonElement>('button')
 
+function observeWorkspaceWidth() {
+  const resized = new Set<(width: number) => void>()
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly callback: (entries: { contentRect: { width: number } }[]) => void) {}
+    private readonly resize = (width: number) => { this.callback([{ contentRect: { width } }]) }
+    observe(element: Element) { if (element.matches('[data-testid="playbook-script-detail"]')) resized.add(this.resize) }
+    unobserve() {}
+    disconnect() { resized.delete(this.resize) }
+  })
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  return (width: number) => { act(() => { for (const resize of resized) resize(width) }) }
+}
+
 /** 每次运行依次返回「稿件 1」「稿件 2」…。 */
 function setup({ method = STAGED_METHOD, episodes = 2 } = {}) {
   const canvasId = newCanvasId()
@@ -499,7 +512,8 @@ describe('写作', () => {
     await settle(work.id, status)
     await screen.findByText(copy)
     expect(primary()).toMatchObject({ textContent: '开始写作：故事梗概', disabled: false })
-    fireEvent.click(primary())
+    fireEvent.click(within(screen.getByTestId('writing-card')).getByRole('button', { name: zh.retry }))
+    await waitFor(() => { expect(execute).toHaveBeenCalledTimes(2) })
     await waitFor(() => { expect(screen.queryByText(copy)).toBeNull() })
   })
 
@@ -515,6 +529,25 @@ describe('写作', () => {
     expect(within(screen.getByRole('toolbar', { name: zh.barLabel })).getByText(new RegExp(zh.conversationRestoring))).toBeTruthy()
     connect()
     await waitFor(() => { expect(primary().disabled).toBe(false) })
+  })
+
+  it('会话恢复失败时能停止正在写的一步，不能开始下一次写作', async () => {
+    const { open, mount, actions, work, playbooks, execute } = setup()
+    execute.mockImplementationOnce(() => new Promise<ChainCompletion>(() => {}))
+    const place = createPlaceStore()
+    const panel = await open(place)
+    fireEvent.click(primary())
+    await screen.findByRole('button', { name: zh.writingCancel })
+    panel.unmount()
+    vi.spyOn(actions, 'retainSession').mockImplementation(id => createFakeSessionRef(id, Promise.reject(new Error('offline'))).ref)
+    const cancel = vi.spyOn(actions, 'cancel')
+    mount(place)
+    await within(await screen.findByTestId('playbooks-conversation-pane')).findByText(zh.conversationError)
+    fireEvent.click(await screen.findByRole('button', { name: zh.writingCancel }))
+    await screen.findByText(zh.stoppedCancelled)
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(playbooks.read(work.id).activeRun).toBeNull()
+    expect(primary().disabled).toBe(true)
   })
 
   it('停止写作不写入稿件', async () => {
@@ -707,20 +740,12 @@ describe('写作过程', () => {
   })
 
   it.each(['放大稿件', '窗口变窄'])('%s遮住会话时进度移到底栏，仍只有一个停止按钮', async how => {
-    const resized = new Set<(width: number) => void>()
-    vi.stubGlobal('ResizeObserver', class {
-      constructor(private readonly callback: (entries: { contentRect: { width: number } }[]) => void) {}
-      private readonly resize = (width: number) => { this.callback([{ contentRect: { width } }]) }
-      observe(element: Element) { if (element.matches('[data-testid="playbook-script-detail"]')) resized.add(this.resize) }
-      unobserve() {}
-      disconnect() { resized.delete(this.resize) }
-    })
-    onTestFinished(() => { vi.unstubAllGlobals() })
+    const resize = observeWorkspaceWidth()
     await writing()
     const pane = screen.getByTestId('playbooks-conversation-pane')
     expect(pane.contains(screen.getByTestId('writing-card'))).toBe(true)
     if (how === '放大稿件') fireEvent.click(button(zh.manuscriptExpand))
-    else act(() => { for (const resize of resized) resize(600) })
+    else resize(600)
     expect(screen.getByTestId('manuscript-panel').contains(screen.getByTestId('writing-card'))).toBe(false)
     expect(screen.getByRole('toolbar', { name: zh.barLabel }).contains(screen.getByTestId('writing-card'))).toBe(true)
     expect(screen.getAllByRole('button', { name: zh.writingCancel })).toHaveLength(1)
@@ -1942,6 +1967,58 @@ it('无法读取的附件提示错误，保留填写的资料名称', async () =
 })
 
 describe('分集自动连写界面', () => {
+  it.each(['分栏', '放大', '窄窗'].flatMap(layout => [false, true].map(rejected => ({ layout, rejected }))))(
+    '重开作品时会话未恢复仍能在 $layout 停止连写（恢复失败 $rejected）',
+    async ({ layout, rejected }) => {
+      const resize = observeWorkspaceWidth()
+      const { open, mount, work, playbooks, execute, actions } = setup({ method: SAMPLE_METHOD_DEF, episodes: 3 })
+      const gate = Promise.withResolvers<undefined>()
+      const write = execute.getMockImplementation()!
+      execute.mockImplementationOnce(write).mockImplementationOnce(async request => {
+        await gate.promise
+        return write(request)
+      })
+      const place = createPlaceStore()
+      const panel = await open(place)
+      const quote = await actions.estimateAutoWrite({
+        scriptId: work.id, expectedRevision: work.revision, stageId: work.focus.stageId, toEpisode: 3,
+      })
+      await actions.startAutoWrite(quote.request, quote.id, brandString<RequestId>(uuidv7()))
+      await waitFor(() => { expect(playbooks.read(work.id).activeRun?.position.episode).toBe(2) })
+      const before = playbooks.handoff(work.id, 1)
+      expect(before).toBeDefined()
+      const auto = playbooks.read(work.id).autoWrite!
+      panel.unmount()
+      const ready = Promise.withResolvers<undefined>()
+      vi.spyOn(actions, 'retainSession').mockImplementation(id => createFakeSessionRef(id, ready.promise).ref)
+      const stop = vi.spyOn(actions, 'stopAutoWrite')
+      mount(place)
+      const pane = await screen.findByTestId('playbooks-conversation-pane')
+      await within(pane).findByText(zh.conversationRestoring)
+      if (rejected) {
+        ready.reject(new Error('offline'))
+        await within(pane).findByText(zh.conversationError)
+      }
+      await screen.findByTestId('manuscript-panel')
+      if (layout === '放大') fireEvent.click(button(zh.manuscriptExpand))
+      if (layout === '窄窗') resize(600)
+      const container = layout === '分栏' ? pane : screen.getByRole('toolbar', { name: zh.barLabel })
+      const control = await within(container).findByRole('button', { name: zh.autoWriteStop })
+      expect(screen.getAllByRole('button', { name: zh.autoWriteStop })).toHaveLength(1)
+      expect(control).toMatchObject({ disabled: false })
+      fireEvent.click(control)
+      expect(control).toMatchObject({ disabled: true })
+      fireEvent.click(control)
+      await waitFor(() => { expect(playbooks.read(work.id).autoWrite).toBeUndefined() })
+      gate.resolve(undefined)
+      await execute.mock.results[1]!.value
+      await waitFor(() => { expect(screen.queryByRole('button', { name: zh.autoWriteStop })).toBeNull() })
+      expect(stop).toHaveBeenCalledExactlyOnceWith(work.id, auto.id)
+      expect(playbooks.handoff(work.id, 1)).toEqual(before)
+      expect(execute).toHaveBeenCalledTimes(2)
+    },
+  )
+
   it('集范围选择器展示范围与预计费用，启动后跨集推进并支持中途停止保留已采用各集', async () => {
     const { open, work, playbooks, execute, actions, announceWriting } = setup({ method: SAMPLE_METHOD_DEF, episodes: 4 })
     const slow = Promise.withResolvers<undefined>()

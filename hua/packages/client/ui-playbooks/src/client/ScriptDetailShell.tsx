@@ -448,19 +448,25 @@ export function ScriptDetailShell({
   const resumePrimary = canResume && (action?.kind === 'write'
     || (visible && step?.status === 'done' && action?.kind !== 'prerequisite' && action?.kind !== 'gate'))
     ? continueWritten : undefined
+  const writingDisabled = failed || !connected || writing.busy
+  const canRetry = (stopped?.state === 'failed' || stopped?.state === 'interrupted')
+    && !focused?.unfinished && !focused?.autoWrite && !activeRun && focused?.actions.includes('estimate')
+    && !manuscript.dirty && !manuscript.busy
   const stoppedText = stopped && (focused?.stoppedRun?.reason ?? writing.stopped?.reason
     ?? (stopped.state === 'unknown' ? 'writeUnknown' : stopped.state === 'failed' ? 'writeFailed'
       : stopped.state === 'interrupted' ? 'writeInterrupted' : focused?.unfinished ? 'incomplete' : 'stoppedCancelled'))
   const status = visible && stoppedText && (
     <>
       <IconWarningOutlineRegular aria-hidden="true" size={16} />
-      {!inPanel && step ? <span className={styles.progressTitle} title={step.title}>{step.title}</span> : null}
+      {!inPanel && step ? <span className={styles.statusStep} title={step.title}>{step.title}</span> : null}
       <span className={styles.statusText} role="status" title={t(stoppedText)}>{t(stoppedText)}</span>
       {canResume ? (
         <>
-          <Button disabled={failed || !connected || writing.busy} onClick={rewrite} variant="ghost">{t('restartWriting')}</Button>
-          <Button disabled={failed || !connected || writing.busy} onClick={continueWritten} variant="ghost">{t('continueWritten')}</Button>
+          <Button disabled={writingDisabled} onClick={rewrite} variant="ghost">{t('restartWriting')}</Button>
+          <Button disabled={writingDisabled} onClick={continueWritten} variant="ghost">{t('continueWritten')}</Button>
         </>
+      ) : canRetry ? (
+        <Button disabled={writingDisabled} onClick={rewrite} variant="primary">{t('retry')}</Button>
       ) : null}
       <button aria-label={t('dismissWriting')} className={styles.iconButton} onClick={dismissStatus} title={t('dismissWriting')} type="button">
         <IconCloseOutlineRegular aria-hidden="true" size={16} />
@@ -472,7 +478,7 @@ export function ScriptDetailShell({
   )) : focused && (
     <WritingCard
       key={positionKey}
-      disabled={failed || !connected}
+      reviewDisabled={writingDisabled}
       manuscriptOpen={!panel.closed}
       onOpen={openManuscript}
       onOpenManuscript={openPanel}

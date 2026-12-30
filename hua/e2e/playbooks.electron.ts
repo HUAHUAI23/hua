@@ -3,7 +3,7 @@ import { expandSidebar } from './helpers/sidebar.ts'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
-import { expect, test } from 'playwright/test'
+import { expect, test, type Page } from 'playwright/test'
 import { captureThemes, cutShots, expectShotSequence, useChinese } from './helpers/creation.ts'
 import { withApp } from './fixtures.ts'
 import { THREE_SHOT_VIDEO_MODEL_KEY } from './fixtures/three-shot-video-chain.ts'
@@ -897,10 +897,24 @@ test('跨标题选段，写作中可提问，停下后逐处修改未完成稿�
   }).finally(draft.end)
 })
 
+async function expectWritingAlignment(page: Page) {
+  const pane = page.getByTestId('playbooks-conversation-pane')
+  const card = pane.getByTestId('writing-card')
+  const input = pane.locator('[data-composer-card]')
+  const bounds = await input.boundingBox()
+  const row = await card.boundingBox()
+  expect(bounds).not.toBeNull()
+  expect(row).toMatchObject({ x: bounds!.x, width: bounds!.width })
+  const shadow = await input.evaluate(element => getComputedStyle(element).boxShadow)
+  expect(shadow).not.toBe('none')
+  await expect(card).toHaveCSS('box-shadow', shadow)
+}
+
 test('助手写作失败只显示一条记录，关闭状态后可从步骤找回', async () => {
   test.setTimeout(120_000)
   const request = '帮我写故事梗概'
   const notices: string[] = []
+  let retry = false
   await withApp(async app => {
     const { page } = app
     const { open, send } = workbench(app, scriptedModel(() => ({ scriptId: '', revision: 0 })))
@@ -922,7 +936,16 @@ test('助手写作失败只显示一条记录，关闭状态后可从步骤找�
     const status = detail.getByTestId('writing-card')
     await expect(record).toHaveCount(1)
     await expect(status).toBeVisible()
-    await captureThemes(page, 'failed')
+    await expect(status.getByRole('button', { name: '重试', exact: true })).toBeEnabled()
+    await expect(detail.getByRole('navigation', { name: '轮次导航' })).toHaveCount(0)
+    for (const row of [record, status]) {
+      const step = await row.getByText('创意诊断与受众共鸣', { exact: true }).boundingBox()
+      const reason = await row.getByText('模型没有返回正文，请重试或更换模型', { exact: true }).boundingBox()
+      const gap = reason!.x - step!.x - step!.width
+      expect(gap).toBeGreaterThanOrEqual(0)
+      expect(gap).toBeLessThanOrEqual(12)
+    }
+    await captureThemes(page, 'failed', () => expectWritingAlignment(page))
     await expect(record).toContainText('模型没有返回正文，请重试或更换模型')
     await expect(status).toContainText('模型没有返回正文，请重试或更换模型')
     await status.getByRole('button', { name: '关闭写作状态' }).click()
@@ -932,9 +955,12 @@ test('助手写作失败只显示一条记录，关闭状态后可从步骤找�
     await expect(record).toHaveCount(1)
     expect(notices[0]).toContain('模型没有返回正文，请重试或更换模型')
     await expect(detail.getByText('写作未成功，请检查模型后重试。')).toHaveCount(0)
+    retry = true
+    await status.getByRole('button', { name: '重试', exact: true }).click()
+    await expect(detail.getByTestId('manuscript-panel')).toContainText('守夜人找到了密信。')
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
-      if (blocks.some(block => block.type === 'text' && block.text?.includes(story))) return ''
+      if (blocks.some(block => block.type === 'text' && block.text?.includes(story))) return retry ? '守夜人找到了密信。' : ''
       const index = blocks.findLastIndex(block => block.text === request)
       if (index < 0) return options.defaultReply
       const context = writingContext(blocks.slice(index))
@@ -1007,7 +1033,7 @@ test('写作时稿件逐段显示，途中插话接着写，停下后内容仍�
     const height = await card.evaluate(element => element.getBoundingClientRect().height)
     expect(height).toBeGreaterThanOrEqual(38)
     expect(height).toBeLessThanOrEqual(42)
-    await captureThemes(page, 'writing-2-text')
+    await captureThemes(page, 'writing-2-text', () => expectWritingAlignment(page))
 
     // 逐段内容不进入会话日志。
     expect(sessionLogs(join(app.home, 'dsh'))).not.toContain('第 4 段')
@@ -1069,7 +1095,7 @@ test('写作时稿件逐段显示，途中插话接着写，停下后内容仍�
     await app.resizeWindow(1440, 900)
     await detail.getByRole('button', { name: '收起稿件' }).click()
     await expect(card.getByText('没写完')).toBeVisible()
-    await captureThemes(page, 'collapsed')
+    await captureThemes(page, 'collapsed', () => expectWritingAlignment(page))
     await detail.getByRole('button', { name: '打开稿件' }).click()
     await expect(card).toHaveCount(0)
 
@@ -1167,7 +1193,7 @@ test('助手在画布对话中发起的写作同样可看过程，逐集写作�
     const live = detail.getByTestId('live-manuscript')
     await expect(live).toContainText('林岚提灯踏上栈桥')
     await expect(card.getByRole('button', { name: /^(Ep 1|第 1 集) · 剧本$/ })).toBeVisible()
-    await captureThemes(page, 'episodes')
+    await captureThemes(page, 'episodes', () => expectWritingAlignment(page))
     episodes[0].write('她从船夫手里接过密信。')
     episodes[0].end()
 
@@ -1248,7 +1274,7 @@ test('分集自动连写展示集范围与预计费用，实时推进多集并�
     await expect(notice).toContainText('正在写正文')
     await expect(notice).toContainText(/已用 \d+ 秒/)
     await expect(detail.getByRole('button', { name: /^停止(连写)?$/ })).toHaveCount(1)
-    await captureThemes(page, 'auto-write-2-running')
+    await captureThemes(page, 'auto-write-2-running', () => expectWritingAlignment(page))
     const processToggle = notice.getByRole('button', { name: '过程' })
     await processToggle.click()
     await expect(detail.getByTestId('writing-process')).toContainText('正在连写第 1–3 集 · 当前第 2 集（2/3）')
