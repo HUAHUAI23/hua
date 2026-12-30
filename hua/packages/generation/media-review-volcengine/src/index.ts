@@ -69,6 +69,10 @@ function groupId(context: ReviewOperation) {
 export const adapter: ReviewAdapter = {
   apiVersion: 1, id: 'volcengine', name: '火山方舟',
   helpUrl: 'https://docs.volcengine.com/docs/ark/private-virtual-avatar-library-guide-preview',
+  instructions: {
+    zh: '先开通火山方舟高级创作权益包和 TOS，使用视频 API Key 同项目的访问密钥。仅支持虚拟人像库，不可使用自然人肖像。',
+    en: 'Enable the Ark advanced creation package and TOS. Use access keys from the video API key project. Only virtual avatars are supported. Do not upload portraits of real people.',
+  },
   source: 'url', credential: 'own',
   settings: [
     { type: 'secret', key: 'accessKeyId', label: { zh: '访问密钥 ID', en: 'Access key ID' } },

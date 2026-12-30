@@ -97,12 +97,12 @@ export class Bindings {
     const connection = this.host.connections.list('video').find(item => item.id === id)
     const saved = this.all().find(item => item.connection_id === id)
     const adapters = [...this.registrations.values()].filter(entry => connection && applicable(entry.adapter, connection))
-      .map(({ adapter: { id, name, helpUrl, settings, source, supports, reviews, limits, credential } }) =>
-        structuredClone({ id, name, helpUrl, settings, source, supports, reviews, limits, credential }))
+      .map(({ adapter: { id, name, helpUrl, instructions, settings, source, supports, reviews, limits, credential } }) =>
+        structuredClone({ id, name, helpUrl, instructions, settings, source, supports, reviews, limits, credential }))
     return {
       adapters,
       ...(saved && {
-        adapterId: saved.adapter, values: values.parse(JSON.parse(saved.settings)), failure: saved.failure,
+        adapterId: saved.adapter, canRecheck: !!connection && saved.identity === identity(connection), values: values.parse(JSON.parse(saved.settings)), failure: saved.failure,
         available: !!connection && this.matches(saved, connection) && adapters.some(item => item.id === saved.adapter),
       }),
     }
@@ -114,18 +114,20 @@ export class Bindings {
       && (!adapter || applicable(adapter, connection))
   }
 
-  async configure(id: ConnectionId, adapterId: string, input: Readonly<Record<string, string>>) {
+  async configure(id: ConnectionId, adapterId: string, input?: Readonly<Record<string, string>>) {
     const entry = this.registrations.get(adapterId)
     const record = this.host.connections.list('video').find(item => item.id === id)
     if (this.#saving.has(id) || !entry || !record || !applicable(entry.adapter, record)) throw new ReviewError('space_unavailable')
     const old = this.all().find(item => item.connection_id === id)
     const { adapter, lifetime } = entry
-    const { settings, secrets } = resolveSettings(adapter, input)
+    if (!input && (!old || old.adapter !== adapterId || old.identity !== identity(record))) throw new ReviewError('space_unavailable')
     const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(this.timeoutMs)])
     const ref = adapter.credential === 'own' ? 'HUA_REVIEW_' + uuidv7().replaceAll('-', '_').toUpperCase() : ''
     this.#saving.add(id)
     let stored = false
     try {
+      const saved = !input && old ? { ...values.parse(JSON.parse(old.settings)), ...await this.#secrets(old) } : {}
+      const { settings, secrets } = resolveSettings(adapter, input ?? saved)
       const space = checkedId(await untilAbort(signal, async () => {
         const transport = await this.#transport(record, adapter, signal)
         const context = { connection: view(record), settings: { ...settings, ...secrets }, signal, transport }
@@ -148,7 +150,11 @@ export class Bindings {
       })
     } catch (error) {
       if (stored) await this.#forget(ref)
-      throw safeFailure(error)
+      const failure = safeFailure(error)
+      if (!input && old) this.host.database.transaction(db => db.run(
+        'UPDATE media_review_bindings SET failure=?,updated_at=? WHERE connection_id=? AND adapter=? AND identity=? AND secrets=?',
+        [failure.failure, Date.now(), id, adapterId, old.identity, old.secrets]))
+      throw failure
     } finally {
       this.#saving.delete(id)
     }
@@ -175,6 +181,17 @@ export class Bindings {
   async open(binding: Binding, adapter: ReviewAdapter, signal: AbortSignal) {
     const record = this.host.connections.list('video').find(item => this.matches(binding, item))
     if (!record || !applicable(adapter, record)) throw new ReviewError('space_unavailable')
+    const secrets = await this.#secrets(binding)
+    const fields = resolveSettings(adapter, { ...values.parse(JSON.parse(binding.settings)), ...secrets })
+    const transport = await this.#transport(record, adapter, signal)
+    signal.throwIfAborted()
+    const context: ReviewOperation = {
+      connection: view(record), settings: { ...fields.settings, ...fields.secrets }, space: binding.space, transport, signal,
+    }
+    return { context, secrets }
+  }
+
+  async #secrets(binding: Binding) {
     let secrets: Record<string, string> = {}
     if (binding.secrets) {
       try {
@@ -185,12 +202,6 @@ export class Bindings {
         throw new ReviewError('auth_failed')
       }
     }
-    const fields = resolveSettings(adapter, { ...values.parse(JSON.parse(binding.settings)), ...secrets })
-    const transport = await this.#transport(record, adapter, signal)
-    signal.throwIfAborted()
-    const context: ReviewOperation = {
-      connection: view(record), settings: { ...fields.settings, ...fields.secrets }, space: binding.space, transport, signal,
-    }
-    return { context, secrets }
+    return secrets
   }
 }

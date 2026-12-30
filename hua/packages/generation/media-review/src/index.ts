@@ -1,5 +1,7 @@
 /** Host 备案服务。任务只在自己的输入范围内共享空间中的素材副本。 */
 import { setTimeout as delay } from 'node:timers/promises'
+import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { ConnectionIdSchema } from '@hua/contracts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ConnectionRecord } from '@hua/connections'
 import type { SqliteSession } from '@hua/db'
@@ -18,11 +20,12 @@ export type { Inspection, MediaRelay, ReviewAdapter, ReviewConnection, ReviewCon
 
 /** 安全的连接设置视图，停用后仍可读取已保存的普通字段。 */
 export interface ReviewSettings {
-  adapters: Pick<ReviewAdapter, 'id' | 'name' | 'helpUrl' | 'settings' | 'source' | 'supports' | 'reviews' | 'limits' | 'credential'>[]
+  adapters: Pick<ReviewAdapter, 'id' | 'name' | 'helpUrl' | 'instructions' | 'settings' | 'source' | 'supports' | 'reviews' | 'limits' | 'credential'>[]
   adapterId?: string
   values?: Record<string, string>
   failure?: string | null
   available?: boolean
+  canRecheck?: boolean
 }
 
 /** 仅在持有任务占用期间有效。每次选线和发送前须再次检查。 */
@@ -37,6 +40,7 @@ export interface ReviewRequest {
   taskId: GenTaskId
   model: string
   media: readonly MediaInput[]
+  onProgress?: (ready: number, total: number) => void
   candidates: () => readonly ConnectionRecord[]
   signal: AbortSignal
 }
@@ -103,10 +107,10 @@ export class MediaReviewService implements TaskMediaReview {
   /**
    * @param id 待配置的连接。
    * @param adapterId 适用于该连接的适配器。
-   * @param values 按声明输入的完整设置。
+   * @param values 按声明输入的完整设置。省略时仅复查同一连接和适配器已保存的设置。
    * @returns 通过检查后保存的安全视图。
    */
-  configure(id: ConnectionId, adapterId: string, values: Readonly<Record<string, string>>): Promise<ReviewSettings> {
+  configure(id: ConnectionId, adapterId: string, values?: Readonly<Record<string, string>>): Promise<ReviewSettings> {
     return this.#bindings.configure(id, adapterId, values)
   }
 
@@ -191,6 +195,9 @@ export class MediaReviewService implements TaskMediaReview {
     const { taskId, media, model } = request
     const signal = AbortSignal.any([request.signal, this.#lifetime.signal])
     const bindings = this.#bindings
+    const images = media.filter(input => input.kind === 'image')
+    const imageNumber = (id: MediaObjectId) => images.findIndex(input => input.mediaObjectId === id) + 1 || undefined
+    let reported = -1
     while (true) {
       signal.throwIfAborted()
       const used = this.#records.used(taskId)
@@ -215,8 +222,12 @@ export class MediaReviewService implements TaskMediaReview {
           continue
         }
         const file = bindings.host.mediaStore.get(input.mediaObjectId)
-        if (!file) throw new ReviewError('rejected')
-        checkMedium(adapter, input.kind, file)
+        try {
+          if (!file) throw new ReviewError('rejected')
+          checkMedium(adapter, input.kind, file)
+        } catch (error) {
+          throw new ReviewError(safeFailure(error).failure, false, imageNumber(input.mediaObjectId))
+        }
         inputs.set(input.mediaObjectId, input.kind)
       }
       if (!pin && inputs.size) {
@@ -225,8 +236,15 @@ export class MediaReviewService implements TaskMediaReview {
       }
       if (used.length !== inputs.size || used.some(item => !inputs.has(item.media_id))) throw new ReviewError('rejected')
       const failed = used.find(item => item.state === 'rejected' || item.state === 'failed')
-      if (failed?.failure === 'upload_timeout') throw new ReviewError('upload_timeout')
-      if (failed) throw new ReviewError(failed.state === 'rejected' ? 'rejected' : 'transient')
+      if (failed) {
+        const reason = failed.failure === 'upload_timeout' ? 'upload_timeout' : failed.state === 'rejected' ? 'rejected' : 'transient'
+        throw new ReviewError(reason, false, imageNumber(failed.media_id))
+      }
+      const ready = used.filter(item => item.state === 'ready').length
+      if (used.length && reported !== ready) {
+        reported = ready
+        request.onProgress?.(ready, used.length)
+      }
       const pending = used.filter(item => item.state !== 'ready').sort((a, b) => this.#scheduler.dueAt(a) - this.#scheduler.dueAt(b))[0]
       if (pending) {
         const kind = inputs.get(pending.media_id)
@@ -282,9 +300,29 @@ export function apply(ctx: Context, config: Config = {}) {
   }, config)
   ctx.effect(() => () => { service.dispose() }, 'hua-media-review.lifecycle')
   ctx.provide('mediaReview', service)
+  new ReviewController(ctx)
   ctx.on('hua/generation/can-relay-video', model => {
     if (ctx.connections.sourceFor('video') !== 'byok') return
     const choices = ctx.connections.selector.candidates({ model, kind: 'video', source: 'byok' })
     return choices.some(item => service.videoRelay(item, model)) ? true : undefined
   })
+}
+
+/** 仅传递声明、非密钥值和检查结果。 */
+export class ReviewController extends TypertRemoteService {
+  static inject = ['remoteAccess', 'typert', 'typertGateway', 'mediaReview']
+
+  constructor(ctx: Context) { super(ctx, 'mediaReviewRemote', { namespace: 'mediaReview' }) }
+
+  /** @param id 视频连接。@returns 适配器声明和当前检查状态。 */
+  @Remote('settings')
+  settings(id: string): ReviewSettings {
+    return this.ctx.mediaReview.settings(ConnectionIdSchema.parse(id))
+  }
+
+  /** @param input 连接、适配器与完整字段，省略字段时复查原配置。@returns 安全的检查结果。 */
+  @Remote('configure')
+  async configure(input: { id: string; adapterId: string; values?: Record<string, string> }): Promise<ReviewSettings> {
+    return this.ctx.mediaReview.configure(ConnectionIdSchema.parse(input.id), input.adapterId, input.values)
+  }
 }

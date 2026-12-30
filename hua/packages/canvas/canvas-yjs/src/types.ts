@@ -66,6 +66,7 @@ export interface CanvasViewport { x: number; y: number; width: number; height: n
 
 /** Person gestures omit caller identity. */
 export type CanvasEdit =
+  | { readonly op: 'set_real_person_mode'; readonly enabled: boolean }
   | { readonly op: 'set_generation_default'; readonly kind: 'image' | 'video'; readonly choice: CanvasGenerationChoice | null }
   | { readonly op: 'add'; readonly title: string; readonly text: string }
   | { readonly op: 'undo_add_image'; readonly seq: number }

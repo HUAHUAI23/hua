@@ -136,6 +136,24 @@ it('checks own settings, keeps secrets in the keychain and never publishes raw e
   expect(service.list()).toEqual([])
 })
 
+it('rechecks only the saved identity and keeps secrets on the Host', async () => {
+  const { service, id } = fixture()
+  const setup = vi.fn(own.setup)
+  service.register({ ...own, setup })
+  service.register(adapter)
+  await expect(service.configure(id, own.id)).rejects.toThrow(ReviewError)
+  const saved = await service.configure(id, own.id, { token: 'private-token' })
+  expect(saved.canRecheck).toBe(true)
+  await expect(service.configure(id, adapter.id)).rejects.toThrow(ReviewError)
+  setup.mockRejectedValueOnce(new ReviewError('permission_denied'))
+  await expect(service.configure(id, own.id)).rejects.toThrow(ReviewError)
+  expect(service.settings(id)).toMatchObject({ available: false, failure: 'permission_denied' })
+  const result = await service.configure(id, own.id)
+  expect(setup.mock.calls.at(-1)?.[0].settings.token).toBe('private-token')
+  expect(JSON.stringify(result)).not.toContain('private-token')
+  expect(result.available).toBe(true)
+})
+
 it('shares a file review and applies connection authentication only to the allowed path', async () => {
   const { service, id, database, input, request, connection, mediaObjectId } = fixture()
   const submit = vi.fn<ReviewAdapter['submit']>(async (ctx, upload) => {
@@ -227,7 +245,7 @@ it('keeps the copy for cleanup when inspection rejects an accepted upload', asyn
   const remove = vi.fn<NonNullable<ReviewAdapter['remove']>>().mockResolvedValue(undefined)
   service.register({ ...adapter, remove, inspect: async () => ({ state: 'rejected' }) })
   await service.configure(id, adapter.id, {})
-  await expect(service.prepare(input)).rejects.toMatchObject({ failure: 'rejected' })
+  await expect(service.prepare(input)).rejects.toMatchObject({ failure: 'rejected', imageIndex: 1 })
   expect(service.list()).toMatchObject([{ state: 'rejected', attempts: 1, remote_id: 'remote' }])
   vi.useFakeTimers()
   database.transaction(db => { service.release(db, input.taskId) })

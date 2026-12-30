@@ -32,6 +32,7 @@ const reservedInputSchema = z.object({
   mediaSlots: NodeMediaSlotsSchema.optional(),
   dependencies: dependenciesSchema.optional(),
   draftParams: jsonParamsSchema,
+  realPersonMode: z.boolean().optional(),
   params: jsonParamsSchema,
 })
 const estimateSchema = reservationBudgetSchema.extend({

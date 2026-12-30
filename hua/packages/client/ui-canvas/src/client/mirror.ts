@@ -37,6 +37,7 @@ export type Card = Node<CardData, string>
 
 /** Immutable snapshot of React Flow nodes and edges derived from the Y.Doc mirror. */
 export interface Graph {
+  readonly realPersonMode?: boolean
   readonly generationDefaults?: CanvasGenerationDefaults
   nodes: Card[]
   edges: CanvasFlowEdge[]
@@ -271,6 +272,7 @@ export class Mirror {
     const image = meta.get('generation.image')
     const video = meta.get('generation.video')
     return {
+      ...(this.#doc.getMap('meta').get('realPersonMode') === true && { realPersonMode: true }),
       ...((image || video) && { generationDefaults: { ...(image && { image }), ...(video && { video }) } }),
       nodes: Array.from(this.#cards.values()),
       edges,

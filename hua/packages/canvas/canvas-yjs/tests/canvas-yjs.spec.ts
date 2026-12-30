@@ -601,7 +601,7 @@ describe('@hua/canvas-yjs', () => {
     const video = { model: 'video/example', params: { durationSeconds: 8 } }
     const set = { op: 'set_generation_default', kind: 'image', choice: image } as const
     expect(() => canvas.apply(id, [{ ...set, choice: { ...image, model: ' ' } }], origin)).toThrow()
-    canvas.apply(id, [set], origin)
+    canvas.apply(id, [set, { op: 'set_real_person_mode', enabled: true }], origin)
     canvas.apply(id, [{ ...set, kind: 'video', choice: video }], { author: 'person', clientId: 'second' })
     const copy = canvas.manage({ action: 'duplicate', canvasId: id, title: 'Copy' })
     const backup = database.database.backup()
@@ -609,6 +609,8 @@ describe('@hua/canvas-yjs', () => {
     expect(canvas.read(id).generationDefaults).toEqual({ video })
     canvas.apply(id, [{ ...set, kind: 'video', choice: null }], origin)
     const reopened = createProvider(database, providers)
+    expect(reopened.read(copy.id).realPersonMode).toBe(true)
+    expect(reopened.read(id).realPersonMode).toBeUndefined()
     expect(reopened.read(copy.id).generationDefaults).toEqual({ image, video })
     expect(reopened.read(id).generationDefaults).toBeUndefined()
 

@@ -83,6 +83,8 @@ export interface ModelTaskDisplay {
   readonly revision: number
   /** 为真时任务已暂停，重新启用插件后继续。为假表示已恢复。 */
   readonly unavailable: boolean
+  /** 排队期间已备案的不同素材数与总数。 */
+  readonly review?: { ready: number; total: number }
 }
 
 type AgentInitiator = Extract<TaskOrigin['initiator'], { author: 'agent' }>
@@ -1118,13 +1120,14 @@ export class GenTasksService implements GenTasks {
       return review
     } catch (error) {
       if (controller.signal.aborted || this.#cancelIfBlocked(task)) return
+      const detail = error instanceof ReviewError && error.imageIndex ? error.code + ':' + String(error.imageIndex) : undefined
       if (error instanceof ReviewError && error.failure === 'upload_timeout') {
-        this.#transition(task, 'failed', { errorCode: error.code })
+        this.#transition(task, 'failed', { errorCode: error.code, ...(detail && { errorDetail: detail }) })
         return
       }
       this.#transition(task, 'failed', {
         errorCode: 'HUA_TASK_MEDIA_REVIEW_FAILED',
-        errorDetail: error instanceof ReviewError ? error.code : '素材备案未完成，请检查设置和素材权限。',
+        errorDetail: error instanceof ReviewError ? detail ?? error.code : '素材备案未完成，请检查设置和素材权限。',
       })
       return
     } finally {
@@ -1143,6 +1146,11 @@ export class GenTasksService implements GenTasks {
     const request = { model: validated.model, kind: validated.kind, source: task.source }
     return mediaReview.prepare({
       taskId: task.id, model: validated.model, media: validated.media, signal,
+      onProgress: (ready, total) => {
+        if (signal.aborted || !this.#stillQueued(task)) return
+        this.#modelDisplay.set(task.id, { revision: ++this.#displayRevision, unavailable: false, review: { ready, total } })
+        this.#notify(this.requireTask(task.id), 'queued')
+      },
       candidates: () => candidates?.(request) ?? this.dependencies.listConnections(validated.kind),
     })
   }
@@ -1237,6 +1245,7 @@ export class GenTasksService implements GenTasks {
       if (claimed === 'expired') this.#transition(task, 'failed', { errorCode: 'HUA_TASK_DEADLINE_EXCEEDED' })
       return
     }
+    if (review) this.#modelDisplay.delete(id)
     let submitting = this.requireTask(id)
     const preparationDeadlineAt = submitting.deadlineAt
     let attempt = this.#activate(submitting, submissionToken, connection, validated, task, task.source === 'byok' ? connection : undefined)

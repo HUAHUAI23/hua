@@ -60,3 +60,5 @@ CHN 应用计划依赖 `PlanCanvasService`。在 Host 接入插入能力之前�
 界面与助手用 `annotateImage` 在当前节点追加可撤销的标注版本。重复编辑从原图重新合成。
 
 `collageImages` 按节点顺序读取选用的图片。预览不写画布，确认时校验来源版本，结果作为单独上传节点放在来源旁的空位，优先靠右。列表和成图中的名称省略图片扩展名。
+
+画布操作 `set_real_person_mode` 的 `enabled` 独立于默认模型。开启时快照带 `realPersonMode: true`，关闭时省略。复制、撤销和恢复沿用画布事务。

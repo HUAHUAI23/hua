@@ -89,6 +89,7 @@ export type CanvasGenerationDefaults = Partial<Record<'image' | 'video', CanvasG
 
 /** One validated Canvas Service operation. */
 export type CanvasOp =
+  | { readonly op: 'set_real_person_mode'; readonly enabled: boolean }
   | { readonly op: 'set_generation_default'; readonly kind: 'image' | 'video'; readonly choice: CanvasGenerationChoice | null }
   | { readonly op: 'add_node'; readonly node: NodeInit; readonly frame?: NodeFrame; readonly tempId?: string }
   | { readonly op: 'update_node'; readonly nodeId: NodeId; readonly patch: NodePatch }
@@ -129,6 +130,7 @@ export type CanvasOp =
 
 /** Data returned from read and the Y.Doc snapshot codec. */
 export interface CanvasSnapshot {
+  readonly realPersonMode?: boolean
   readonly generationDefaults?: CanvasGenerationDefaults
   readonly id: CanvasId
   readonly seq: number

@@ -11,7 +11,8 @@ export type ReviewFailure = z.infer<typeof failures>
 
 /** 插件只返回错误类别。限流表示请求被明确拒收，不占上传次数。 */
 export class ReviewError extends HarnessError {
-  constructor(readonly failure: ReviewFailure, readonly throttled = false) {
+  readonly isDSHRemoteError = true
+  constructor(readonly failure: ReviewFailure, readonly throttled = false, readonly imageIndex?: number) {
     super(failure === 'upload_timeout' ? '素材上传超时，请检查网络或减小文件后重试。' : '素材备案未完成，请检查备案配置或素材后重试。',
       'HUA_MEDIA_REVIEW_' + failure.toUpperCase())
     this.name = 'ReviewError'
@@ -46,6 +47,7 @@ const metadata = z.strictObject({
     const url = new URL(value)
     return !url.username && !url.password
   }),
+  instructions: label.optional(),
   settings: z.array(setting), credential: z.enum(['own', 'connection']), source: z.enum(['url', 'file']),
   supports: z.array(text.regex(/^video\/[^/\s]+\/[^/\s]+$/)).min(1),
   reviews: z.array(kind).min(1), limits: z.partialRecord(kind, limit),

@@ -139,6 +139,7 @@ export interface CanvasYjsProvider extends Required<Pick<CanvasService, 'splitTe
 
 /** Validated internal writes that pass through the provider's single-node writer. */
 export type CanvasWrite =
+  | { readonly kind: 'real_person_mode'; readonly enabled: boolean }
   | { readonly kind: 'generation_default'; readonly media: 'image' | 'video'; readonly choice: CanvasGenerationChoice | null }
   | { readonly kind: 'write_node'; readonly node: CanvasNode }
   | { readonly kind: 'remove_node'; readonly nodeId: NodeId }
@@ -301,7 +302,7 @@ export class CanvasRemoteController extends TypertRemoteService {
     const peer = this.ctx.invocation?.peer
     if (!peer) throw invalidOperation('Canvas edit requires a connection')
     const origin = { author: 'person', clientId: peer.id } as const
-    if (edit.op === 'set_generation_default') return this.ctx.canvas.apply(id, [edit], origin).seq
+    if (edit.op === 'set_generation_default' || edit.op === 'set_real_person_mode') return this.ctx.canvas.apply(id, [edit], origin).seq
     if (edit.op === 'undo_add_image') {
       const additions = this.lastImage.get(peer.signal)
       const last = additions?.get(id)
@@ -1723,6 +1724,7 @@ function checkedTitle(title: string): string {
 }
 
 function copyGraph(doc: Y.Doc, source: CanvasSnapshot): void {
+  if (source.realPersonMode) doc.getMap('meta').set('realPersonMode', true)
   for (const [kind, choice] of Object.entries(source.generationDefaults ?? {})) {
     doc.getMap('meta').set('generation.' + kind, structuredClone(choice))
   }
@@ -1832,6 +1834,12 @@ function recordNodeAttributions(doc: Y.Doc, changes: readonly CanvasChange[], se
 function applyWrites(doc: Y.Doc, writes: readonly CanvasWrite[]): void {
   for (const write of writes) {
     switch (write.kind) {
+      case 'real_person_mode': {
+        const meta = doc.getMap('meta')
+        if (!write.enabled) meta.delete('realPersonMode')
+        else if (!meta.has('realPersonMode')) meta.set('realPersonMode', true)
+        break
+      }
       case 'generation_default': {
         const meta = doc.getMap('meta')
         const key = 'generation.' + write.media
@@ -1969,7 +1977,9 @@ function readSnapshot(id: CanvasId, room: CanvasRoom): CanvasSnapshot {
     const key = 'generation.' + kind
     if (meta.has(key)) generationDefaults[kind] = parseChoice(meta.get(key))
   }
-  return { id, seq: room.seq, nodes, edges, ...(Object.keys(generationDefaults).length && { generationDefaults }) }
+  return { id, seq: room.seq, nodes, edges,
+    ...(meta.get('realPersonMode') === true && { realPersonMode: true }),
+    ...(Object.keys(generationDefaults).length && { generationDefaults }) }
 }
 
 function readDocument(doc: Y.Doc): { readonly nodes: readonly CanvasNode[]; readonly edges: readonly CanvasEdge[] } {
@@ -2113,7 +2123,9 @@ function deriveChanges(before: CanvasSnapshot, writes: readonly CanvasWrite[], s
     changes.push({ seq, origin, ...change })
   }
   for (const write of writes) {
-    if (write.kind === 'generation_default') {
+    if (write.kind === 'real_person_mode') {
+      add({ kind: 'field_changed', field: 'realPersonMode' })
+    } else if (write.kind === 'generation_default') {
       add({ kind: 'field_changed', field: 'generation.' + write.media })
     } else if (write.kind === 'write_node') {
       const prior = nodes.get(write.node.id)
@@ -2203,6 +2215,7 @@ function boundSummary(value: string): string {
 function fingerprintSnapshot(snapshot: CanvasSnapshot): string {
   const value = {
     generationDefaults: snapshot.generationDefaults,
+    realPersonMode: snapshot.realPersonMode,
     nodes: [...snapshot.nodes].sort((left, right) => left.id.localeCompare(right.id)),
     edges: [...snapshot.edges].sort((left, right) => left.id.localeCompare(right.id)),
   }
