@@ -1,8 +1,7 @@
 /**
  * Package-private workspace entity: the single {@link Workspace}
  * implementation. Holds a record snapshot that is swapped in place after each
- * durable mutation; every write funnels through the private `mutate` so
- * `updatedAt` stamping happens exactly once.
+ * durable mutation. Directory identity refreshes preserve `updatedAt`.
  * Not re-exported from the package entrypoint — consumers see only the
  * `Workspace` interface.
  * @module @deepseek-ai/dsh-workspace/src/entity
@@ -236,17 +235,20 @@ export class WorkspaceEntity implements Workspace {
     if (this.record.directoryKey === key) return
     await this.mutate(record => record.path === path && record.directoryKey !== key
       ? { ...record, directoryKey: key }
-      : record)
+      : record, 'preserve')
   }
 
-  /** Stamp the current record in its write slot and publish it only after durability. */
-  private async mutate(fn: (record: WorkspaceRecord) => WorkspaceRecord): Promise<void> {
+  /** Apply the timestamp policy in the write slot and publish only after durability. */
+  private async mutate(
+    fn: (record: WorkspaceRecord) => WorkspaceRecord,
+    timestamp: 'advance' | 'preserve' = 'advance',
+  ): Promise<void> {
     let next: WorkspaceRecord
     try {
       next = await this.host.table().update(this.id, (current) => {
         const changed = fn(current)
         if (changed === current) throw unchangedSentinel
-        return { ...changed, updatedAt: new Date().toISOString() }
+        return timestamp === 'preserve' ? changed : { ...changed, updatedAt: new Date().toISOString() }
       })
     } catch (error) {
       if (error === unchangedSentinel) return

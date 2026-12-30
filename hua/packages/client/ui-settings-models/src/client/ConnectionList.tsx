@@ -129,7 +129,7 @@ function ConnectionRow({ connection, vendors, vendorRevision, test, share, busy,
         <RowMenu busy={busy} canToggle={!unavailable} connection={connection} onDelete={onDelete} onToggle={onToggle} t={t} />
       </div>
       {status.detailKey ? (
-        <p className={styles.rowDetail} data-tone={status.tone} role={status.tone === 'error' ? 'alert' : undefined}>{t(status.detailKey)}</p>
+        <p className={styles.rowDetail} data-tone={status.tone} role={status.tone === 'error' ? 'alert' : undefined}>{t(status.detailKey)}{test?.status === 'error' && test.diagnostic ? <bdi className={styles.connectionNote}>{test.diagnostic}</bdi> : null}</p>
       ) : null}
     </li>
   )

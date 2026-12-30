@@ -1,4 +1,6 @@
 /** 新增连接向导在产品 profile 中的验收：从没有连接开始，只填密钥保存，画布随即可以选用对应模型。 */
+import { once } from 'node:events'
+import { createServer } from 'node:http'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, test } from 'playwright/test'
@@ -73,6 +75,7 @@ test('没有连接时新增火山方舟图片连接，只填密钥，画布即�
     await expect(dialog.getByText('密钥由系统钥匙串保护。')).toBeVisible()
     await expect(dialog.locator('a[href="/auth"]')).toHaveCount(0)
     await expect(dialog.getByLabel('地址', { exact: true })).toHaveCount(0)
+    await expect(dialog.getByRole('button', { name: /自定义接口路径/ })).toHaveCount(0)
     await expect(dialog.getByRole('link', { name: '去哪里获取密钥' })).toHaveAttribute('href', /console\.volcengine\.com/)
     await page.keyboard.type(apiKey)
     await shot('details')
@@ -122,6 +125,139 @@ test('没有连接时新增火山方舟图片连接，只填密钥，画布即�
     await choose('image/volcengine/doubao-seedream-5-5-261028')
     await expect(missing).toHaveCount(0)
     await shot('canvas')
+  }, { imageConnection: false })
+})
+
+test('中转测试失败后返回编辑，自动测试只把密钥发给当前地址', async () => {
+  const requests: [string, string | undefined, string | undefined][] = []
+  const relay = (name: string) => createServer((req, res) => {
+    requests.push([name, req.url, req.headers.authorization])
+    if (req.url === '/offline/models') req.socket.destroy()
+    else res.writeHead(403).end()
+  })
+  await using first = relay('A')
+  await using second = relay('B')
+  const start = async (server: typeof first) => {
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('Missing relay port')
+    return 'http://127.0.0.1:' + address.port
+  }
+  const a = await start(first)
+  const b = await start(second)
+  await withApp(async ({ page }) => {
+    await openModelsSettings(page)
+    const created = await addImageConnection(page, { vendor: /^Volcengine/, relayUrl: a + '/first', apiKey, name: 'Relay A' })
+    await closeConnectionResult(created)
+    await connectionCard(page, 'Relay A').getByRole('button', { name: 'Manage', exact: true }).click()
+    const dialog = page.getByTestId('connection-dialog')
+    const address = dialog.getByLabel('Address', { exact: true })
+    const key = dialog.getByLabel('API key', { exact: true })
+    const save = dialog.getByRole('button', { name: 'Save connection' })
+    const edit = dialog.getByRole('button', { name: 'Go back and edit' })
+    const result = dialog.getByTestId('connection-test-result')
+    const replacement = 'e2e-connection-key-9012'
+    await address.fill(a + '/first/' + apiKey.replace('-', '%2d'))
+    await key.fill(replacement)
+    await save.click()
+    await expect(dialog.getByText('Remove the API key from the address or endpoint path.', { exact: false })).toBeVisible()
+    await expect(key).toHaveValue(replacement)
+    await address.fill(a + '/offline')
+    await save.click()
+    await expect(result).toContainText('/offline/models')
+    await expect(result).not.toContainText('HTTP')
+    await edit.click()
+    await expect(address).toHaveValue(a + '/offline')
+    await key.fill(apiKey)
+    await address.fill(a + '/first')
+    await save.click()
+    await expect(result).toContainText('/first/models · HTTP 403')
+    await edit.click()
+    await address.fill(b + '/second')
+    await key.fill('e2e-connection-key-5678')
+    await save.click()
+    await edit.click()
+    await expect(key).toHaveValue('')
+    await expect(key).toHaveAttribute('placeholder', /5678$/u)
+    await address.fill(a + '/first')
+    await save.click()
+    await expect(dialog.getByText('Enter the API key again to change the address.')).toBeVisible()
+    await key.fill(apiKey)
+    await save.click()
+    for (const prefix of ['/other', '/first']) {
+      await edit.click()
+      await address.fill(a + prefix)
+      await save.click()
+    }
+    await closeConnectionResult(dialog)
+    expect(requests).toEqual([
+      ['A', '/first/models', 'Bearer ' + apiKey],
+      ['A', '/offline/models', 'Bearer ' + replacement],
+      ['A', '/first/models', 'Bearer ' + apiKey],
+      ['B', '/second/models', 'Bearer e2e-connection-key-5678'],
+      ['A', '/first/models', 'Bearer ' + apiKey],
+      ['A', '/other/models', 'Bearer ' + apiKey],
+      ['A', '/first/models', 'Bearer ' + apiKey],
+    ])
+  }, { models: 'product', imageConnection: false })
+})
+
+test('视频中转预览、保存和重新编辑路径，换域名需要重新填写密钥', async () => {
+  await withApp(async ({ page, electron, resizeWindow }) => {
+    await stubSafeStorage(electron())
+    await resizeWindow(1440, 900)
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    const settings = page.getByRole('dialog', { name: /^(Settings|设置)$/ })
+    await settings.getByRole('button', { name: 'General', exact: true }).click()
+    await settings.getByRole('button', { name: 'English', exact: true }).click()
+    await page.getByRole('menuitem', { name: '中文' }).click()
+    await settings.getByRole('button', { name: '生成模型' }).click()
+    await settings.getByRole('button', { name: '新增连接' }).first().click()
+    const dialog = page.getByTestId('connection-dialog')
+    const next = dialog.getByRole('button', { name: '继续' })
+    await dialog.getByRole('radio', { name: /^视频/ }).click()
+    await next.click()
+    await dialog.getByRole('radio', { name: /^Volcengine/ }).click()
+    await next.click()
+    await dialog.getByRole('radio', { name: /^中转站/ }).click()
+    const address = dialog.getByLabel('地址', { exact: true })
+    const base = 'https://relay.example.com/api/v3'
+    await address.fill(base)
+    const expand = dialog.getByRole('button', { name: /^自定义接口路径/ })
+    await expect(expand).toHaveAttribute('aria-expanded', 'false')
+    await expand.click()
+    const submit = dialog.getByLabel('提交视频路径')
+    const query = dialog.getByLabel('查询视频路径')
+    await submit.fill('/v2/video/tasks')
+    await expect(query).toHaveValue('/v2/video/tasks/{id}')
+    await query.fill('/v2/status/{id}')
+    await expect(dialog.getByText('https://relay.example.com/v2/status/{id}')).toBeVisible()
+    await dialog.getByLabel('API 密钥', { exact: true }).fill(apiKey)
+    await dialog.getByRole('button', { name: '保存连接' }).click()
+    await closeConnectionResult(dialog)
+    await connectionCard(page, /relay\.example\.com/).getByRole('button', { name: '管理连接' }).click()
+    await expect(address).toHaveValue(base)
+    await expect(expand).toHaveAttribute('aria-expanded', 'false')
+    await expand.click()
+    await expect(submit).toHaveValue('/v2/video/tasks')
+    await expect(query).toHaveValue('/v2/status/{id}')
+    await dialog.getByRole('button', { name: /^高级设置/ }).scrollIntoViewIfNeeded()
+    await captureThemes(page, 'relay-paths')
+    await resizeWindow(1024, 700)
+    const longPath = '/v2/' + 'video'.repeat(48) + '/{id}'
+    await query.fill(longPath)
+    const preview = dialog.getByText('https://relay.example.com' + longPath, { exact: true })
+    await expect(preview).toBeVisible()
+    expect(await preview.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+    await expect(dialog.getByRole('button', { name: '保存连接' })).toBeInViewport()
+    await address.fill('https://other.example.com')
+    await dialog.getByRole('button', { name: '保存连接' }).click()
+    await expect(dialog.getByText('改地址需要重新填写密钥。')).toBeVisible()
+    await address.fill(base)
+    await query.fill('/v2/video/status/{id}')
+    await dialog.getByRole('button', { name: '保存连接' }).click()
+    await closeConnectionResult(dialog)
   }, { imageConnection: false })
 })
 

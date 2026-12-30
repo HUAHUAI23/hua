@@ -1,14 +1,15 @@
 /** Dialog that adds a connection in three steps, edits a saved one, and shows the result of the test after saving. */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type RefObject } from 'react'
+import { endpointOperations } from '@hua/connections/types'
 import type { ChatProbeInput, ChatProbeResult, ConnectionKind, ConnectionSettingsView, ConnectionVendorView, VendorModelView } from '@hua/connections/types'
 import { IconChevronRightOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
   AdvancedSettings, Button, Dialog, Field, Notice, RadioCards, SecretInput, Select, Steps, TextInput,
 } from '@hua/ui-kit/client'
 import {
-  AUTO_FORMAT, CUSTOM_FORMAT, NEW_CONNECTION_KINDS, addressHost, createDraft, draftOffer, editDraft, formatChoices, formatName,
-  draftFormat, hasAdvancedError, isCustomized, isDraftDirty, knowsModels, modelChoices, uniqueName, validateDraft, vendorsFor,
+  AUTO_FORMAT, CUSTOM_FORMAT, NEW_CONNECTION_KINDS, addressHost, changesOrigin, createDraft, draftOffer, editDraft, formatChoices, formatName,
+  defaultEndpoint, draftFormat, editEndpoint, hasAdvancedError, isCustomized, isDraftDirty, knowsModels, modelChoices, uniqueName, validateDraft, vendorsFor,
   type ConnectionDraft, type ConnectionDraftErrors,
 } from './connection-dialog-domain.ts'
 import { mapUpsertErrorKey, type ConnectionUpsertPayload } from './connection-form-domain.ts'
@@ -81,15 +82,15 @@ function automaticName(draft: ConnectionDraft, vendor: ConnectionVendorView | un
  * @returns The open dialog.
  */
 export function ConnectionDialog({
-  probeChat, initialModel, customChatModels, connection, defaultKind, vendors, connections, sources, t, onSave, onTest, onUseOwn, onClose,
+  probeChat, initialModel, customChatModels, connection: initialConnection, defaultKind, vendors, connections, sources, t, onSave, onTest, onUseOwn, onClose,
 }: ConnectionDialogProps) {
+  const [connection, setConnection] = useState(initialConnection)
   const [opened] = useState(() => connection ? editDraft(vendors, connection) : createDraft(vendors, defaultKind))
   // The details step unmounts on Back and on the test result. Only saved choices start as explicit.
   const manualModels = useRef(new Map<string, boolean>(opened.models.map(id => [id, true])))
   const [draft, setDraft] = useState<ConnectionDraft>(() => initialModel
     ? { ...opened, addition: { id: initialModel, name: '', vision: false } } : opened)
   const [saved, setSaved] = useState(opened)
-  const [savedId, setSavedId] = useState<string | undefined>()
   const firstStep = defaultKind === 'llm' ? 1 : 0
   const [step, setStep] = useState(connection ? DETAILS_STEP : firstStep)
   const [stage, setStage] = useState<Stage>('form')
@@ -137,22 +138,23 @@ export function ConnectionDialog({
   const defaultName = useMemo(
     () => connection?.upstream ?? uniqueName(
       automaticName(draft, vendor, t),
-      connections.filter(item => item.id !== savedId).map(item => item.upstream),
+      connections.map(item => item.upstream),
     ),
-    [connection, connections, draft, savedId, t, vendor],
+    [connection, connections, draft, t, vendor],
   )
 
   const change = useCallback((patch: Partial<ConnectionDraft>): void => {
     setDraft(current => ({ ...current, ...patch }))
     // Editing a field withdraws its error. Whether a key is needed also depends on the address and channel.
     const moved = 'baseUrl' in patch || 'channel' in patch
+    const formatChanged = 'format' in patch || 'customFormat' in patch || 'channel' in patch
     setErrors(current => Object.fromEntries(Object.entries(current)
-      .filter(([field]) => !(field in patch) && !(moved && (field === 'secret' || field === 'baseUrl')))))
+      .filter(([field]) => !(field in patch) && !(formatChanged && field === 'endpoints') && !(moved && (field === 'secret' || field === 'baseUrl')))))
     setSaveError(undefined)
   }, [])
 
   const save = useCallback(async (): Promise<void> => {
-    const checked = validateDraft(draft, { vendors, connection, savedId, defaultName })
+    const checked = validateDraft(draft, { vendors, connection, defaultName })
     if (!checked.ok) {
       setErrors(checked.errors)
       return
@@ -160,9 +162,9 @@ export function ConnectionDialog({
     setErrors({})
     setSaveError(undefined)
     setStage('saving')
-    let id: string
+    let updated: ConnectionSettingsView
     try {
-      id = (await onSave(checked.payload)).id
+      updated = await onSave(checked.payload)
     } catch (error) {
       if (closed()) return
       setSaveError(mapUpsertErrorKey(error))
@@ -170,14 +172,19 @@ export function ConnectionDialog({
       return
     }
     if (closed()) return
-    setSavedId(id)
-    setSaved(draft)
+    const clean = { ...draft, secret: '' }
+    // 对话等连接的返回地址已隐藏，弹窗内仍可用刚提交的中转地址判断同源。
+    const masked = !endpointOperations(updated.format, updated.kind).length
+    const knownAddress = masked && draft.channel === 'relay' && draft.baseUrl.trim()
+    setConnection(knownAddress ? { ...updated, baseUrl: knownAddress } : updated)
+    setDraft(clean)
+    setSaved(clean)
     setStage('testing')
-    const outcome = await onTest(id)
+    const outcome = await onTest(updated.id)
     if (closed()) return
     setResult(outcome)
     setStage('result')
-  }, [closed, connection, defaultName, draft, onSave, onTest, savedId, vendors])
+  }, [closed, connection, defaultName, draft, onSave, onTest, vendors])
 
   const failed = result?.status === 'error'
   const submit = useCallback((): void => {
@@ -204,10 +211,10 @@ export function ConnectionDialog({
     setStep(current => current - 1)
   }, [])
 
-  const adding = connection === undefined
+  const adding = initialConnection === undefined
   const secondary = stage === 'result'
     ? failed ? <Button onClick={onClose}>{t('dialogKeep')}</Button> : null
-    : adding && step > firstStep && savedId === undefined
+    : !connection && step > firstStep
       ? <Button disabled={stage !== 'form'} onClick={back}>{t('dialogBack')}</Button>
       : <Button disabled={stage === 'saving'} onClick={onClose}>{t('kitCancel')}</Button>
   const submitLabel = stage === 'result' ? t(failed ? 'dialogReturn' : 'dialogDone')
@@ -293,7 +300,7 @@ function TestResult({ kind, result, source, t, onUseOwn }: {
   const use = useCallback((): void => { onUseOwn(kind) }, [kind, onUseOwn])
   return (
     <>
-      <Notice testId="connection-test-result" tone={result.status === 'error' ? 'error' : 'info'}>{t(result.messageKey)}</Notice>
+      <Notice testId="connection-test-result" tone={result.status === 'error' ? 'error' : 'info'}>{t(result.messageKey)}{result.diagnostic ? <bdi className={styles.connectionNote}>{result.diagnostic}</bdi> : null}</Notice>
       <p className={styles.connectionNote}>{t(result.status === 'error' ? 'dialogSavedAnyway' : 'dialogSaved')}</p>
       {result.status !== 'error' && source === 'cloud' ? (
         <Notice action={<Button onClick={use}>{t('dialogUseOwn')}</Button>}>
@@ -392,6 +399,7 @@ function Details({ manualModels, probeChat, customChatModels, draft, errors, ven
   }, [change, draft.aliases])
 
   const desktop = 'dshDesktop' in globalThis
+  const savedKey = connection && !changesOrigin(draft, connection) ? connection : undefined
   const secretHint = desktop ? 'fieldSecretHint' : 'fieldSecretWebHint'
   const modelField = (
     <Field error={errorText(errors.models)} hint={t(allowAll ? 'fieldModelsHint' : 'fieldModelsRequiredHint')} label={t('fieldModels')}>
@@ -408,6 +416,17 @@ function Details({ manualModels, probeChat, customChatModels, draft, errors, ven
   const renamed = draft.kind === 'llm' ? []
     : modelChoices(offer, draft.models).filter(model => draft.models.length === 0 || draft.models.includes(model.id))
   // Relays usually keep the vendor's path, so the example shows it on another host.
+  const format = draftFormat(offer, draft)
+  const operations = draft.channel === 'relay' ? endpointOperations(format, draft.kind) : []
+  const endpointLabel = useCallback<Translate>(key => t(key === 'kitAdvanced' ? 'endpointSettings' : key), [t])
+  const changeEndpoint = useCallback((event: ChangeEvent<HTMLInputElement>) => {
+    const operation = endpointOperations(format, draft.kind).find(key => key === event.target.name)
+    if (operation) change({ endpoints: editEndpoint(draft, format, operation, event.target.value) })
+  }, [change, draft, format])
+  const address = URL.parse(draft.baseUrl.trim())
+  const base = address && ['https:', 'http:'].includes(address.protocol) && !address.username && !address.password ? address : undefined
+  const modelKey = renamed[0]?.id ?? ''
+  const model = draft.aliases[modelKey]?.trim() || modelKey.split('/').at(-1) || ''
   const exampleUrl = `https://relay.example.com${(offer?.baseUrl ? URL.parse(offer.baseUrl)?.pathname : '/v1')?.replace(/\/$/u, '') ?? ''}`
 
   return (
@@ -427,7 +446,7 @@ function Details({ manualModels, probeChat, customChatModels, draft, errors, ven
       {draft.channel === 'relay' ? (
         <Field
           error={errorText(errors.baseUrl)}
-          hint={connection ? t('fieldBaseUrlSavedHint') : t('fieldBaseUrlHint')}
+          hint={connection ? t(operations.length ? 'fieldRelayAddressHint' : 'fieldBaseUrlSavedHint') : t('fieldBaseUrlHint')}
           label={t('fieldBaseUrl')}
         >
           <TextInput
@@ -446,7 +465,7 @@ function Details({ manualModels, probeChat, customChatModels, draft, errors, ven
         <Field
           error={errorText(errors.secret)}
           hint={<span className={styles.connectionNote}>
-            <span>{t(connection ? 'fieldSecretSavedHint' : secretHint)}</span>
+            <span>{t(savedKey?.credentialConfigured ? 'fieldSecretSavedHint' : secretHint)}</span>
             {desktop ? null : <a className={styles.connectionLink} href="/auth" rel="noopener noreferrer" target="_blank">{t('credentialProtection')}</a>}
             {draft.channel === 'official' && vendor?.keyUrl
               ? <a className={styles.connectionLink} href={vendor.keyUrl} rel="noreferrer" target="_blank">{t('getKey')}</a>
@@ -457,7 +476,7 @@ function Details({ manualModels, probeChat, customChatModels, draft, errors, ven
           <SecretInput
             data-modal-autofocus=""
             onChange={set.secret}
-            placeholder={connection ? connection.maskedSecret ?? t('credentialMissing') : t('fieldSecretPlaceholder')}
+            placeholder={savedKey ? savedKey.maskedSecret ?? t('credentialMissing') : t('fieldSecretPlaceholder')}
             t={t}
             value={draft.secret}
           />
@@ -484,6 +503,39 @@ function Details({ manualModels, probeChat, customChatModels, draft, errors, ven
         ) : null}
       </> : !allowAll && modelField}
 
+      {operations.length > 0 ? (
+        <AdvancedSettings
+          customized={operations.some(operation => draft.endpoints[operation]?.trim())}
+          invalid={!!errors.endpoints}
+          t={endpointLabel}
+        >
+          <p className={styles.connectionNote}>{t('endpointHint')}</p>
+          {operations.map(operation => {
+            const value = draft.endpoints[operation] ?? ''
+            const fallback = base ? defaultEndpoint(base, format, operation, modelKey.split('/').at(-1) ?? '') : ''
+            const custom = value.trim()
+            const preview = base && custom ? base.origin + custom : fallback
+            const encoded = custom ? model.split('/').map(encodeURIComponent).join('/') : encodeURIComponent(model)
+            return (
+              <Field
+                key={operation}
+                label={t(operation)}
+                hint={preview ? <bdi className={styles.connectionNote}>{model ? preview.replaceAll('{model}', () => encoded) : preview}</bdi> : undefined}
+              >
+                <TextInput
+                  autoComplete="off"
+                  name={operation}
+                  onChange={changeEndpoint}
+                  placeholder={base ? fallback.slice(base.origin.length) : '/'}
+                  spellCheck={false}
+                  value={value}
+                />
+              </Field>
+            )
+          })}
+          {errors.endpoints ? <Notice tone="error">{t(errors.endpoints)}</Notice> : null}
+        </AdvancedSettings>
+      ) : null}
       <AdvancedSettings customized={isCustomized(draft, offer, connection?.upstream)} invalid={hasAdvancedError(errors, offer)} t={t}>
         <Field
           error={errorText(errors.name)}

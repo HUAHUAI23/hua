@@ -256,7 +256,8 @@ async function submit(task: ProviderTask, context: ProviderCallContext, model: G
     throw new ProviderCallerError('Google GenAI request exceeded maximum size', 'HUA_GEN_INVALID_CONFIG')
   }
   const imagen = model === GOOGLE_GENAI_IMAGE_MODELS[0]
-  const url = endpoint(context.baseUrl, context.modelAliases?.[model] ?? model.split('/').at(-1) ?? '', imagen ? 'predict' : 'generateContent')
+  const name = context.modelAliases?.[model] ?? model.split('/').at(-1) ?? ''
+  const url = context.customEndpoint?.('imageGeneration', name) ?? endpoint(context.baseUrl, name, imagen ? 'predict' : 'generateContent')
   const headers = new Headers(context.headers)
   headers.set('content-type', 'application/json')
   headers.set('accept', 'application/json')

@@ -33,6 +33,7 @@ export interface ConnectionUpsertPayload {
   readonly format: string
   /** Omitted to keep the saved address. */
   readonly baseUrl?: string
+  readonly endpoints?: NonNullable<ConnectionSettingsView['endpoints']>
   readonly vendor?: string
   /** Empty for every model of the vendor. */
   readonly models: readonly string[]
@@ -241,6 +242,7 @@ export function mapUpsertErrorKey(error: unknown): ModelsSettingsLocaleKey {
     : undefined
   if (/changing the connection origin/i.test(message)) return 'errorSubmitOriginKeyRequired'
   if (code === 'HUA_GEN_UNSUPPORTED' || /Unsupported LLM protocol/i.test(message)) return 'errorSubmitUnsupportedFormat'
+  if (code === 'HUA_CONNECTION_KEY_IN_PATH') return 'errorSubmitKeyInPath'
   if (code === 'HUA_GEN_INVALID_CONFIG') return 'errorSubmitInvalidConfig'
   return credentialErrorKey(error) ?? 'errorSubmitGeneric'
 }

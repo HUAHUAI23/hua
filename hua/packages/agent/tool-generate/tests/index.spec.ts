@@ -95,8 +95,10 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
   const resolveSource = vi.fn((): 'byok' | 'cloud' => 'byok')
   const unset = vi.fn(async () => {})
   if (realConnections) {
+    const keys = new Map<string, string>()
     ctx.provide('credentials', {
-      set: vi.fn(async () => {}), unset,
+      set: async (ref: string, value: string) => { keys.set(ref, value) }, unset,
+      resolve: async (ref: string) => ({ source: 'keychain', value: keys.get(ref) }),
       describe: vi.fn(async () => ({ configured: true, writable: true, source: 'keychain', masked: '••••abcd' })),
     } as never)
     await ctx.plugin(connectionPlugin)
@@ -933,15 +935,34 @@ it('uses settings for vendor discovery, creation and partial edits without accep
   const created = await invokeTool('create_connection', config)
   const [view] = await remote.list('image')
   assert(view)
-  expect(created.value).toMatchObject(view)
+  const masked = { ...view, baseUrl: 'https://••••' }
+  expect(created.value).toMatchObject(masked)
   expect(created.value).toMatchObject({ next: '请用户在「设置 → 生成模型 → 我的连接」填写密钥，不要在对话中提供。' })
   expect(JSON.stringify(created)).not.toContain('private.invalid')
-  expect((await invokeTool('list_connections', { kind: 'image' })).value).toEqual([view])
+  expect((await invokeTool('list_connections', { kind: 'image' })).value).toEqual([masked])
   const changed = await invokeTool('update_connection', { id: view.id, enabled: false })
-  expect(changed.value).toMatchObject({ ...view, enabled: false })
+  expect(changed.value).toMatchObject({ ...masked, enabled: false })
   expect(changed.value).toMatchObject({ next: '请用户在「设置 → 生成模型 → 我的连接」填写密钥，不要在对话中提供。' })
   expect((await invokeTool('update_connection', { id: newConnectionId(), enabled: true })).isError).toBe(true)
   expect(await remote.list()).toEqual([{ ...view, enabled: false }])
+  const endpoints = { imageGeneration: '/relay/{model}' }
+  expect((await invokeTool('update_connection', { id: view.id, endpoints })).value).toMatchObject({ endpoints })
+  expect((await invokeTool('update_connection', { id: view.id, weight: 7 })).value).toMatchObject({ endpoints })
+  expect((await invokeTool('update_connection', { id: view.id, endpoints: {} })).value).not.toHaveProperty('endpoints')
+})
+
+it.each([['volcengine', 'volcengine-ark'], ['google', 'google-genai']])('rejects nested %s query tokens on creation and update', async (vendor, format) => {
+  const { invokeTool, remote } = await settingsHost()
+  const video = { ...config, vendor, format, kind: 'video' }
+  const endpoints = { videoCreate: '/submit', videoQuery: '/foo/{i{model}d}/{id}' }
+  expect((await invokeTool('create_connection', { ...video, endpoints })).isError).toBe(true)
+  expect(await remote.list()).toEqual([])
+  const valid = { ...endpoints, videoQuery: '/foo/{model}/{id}' }
+  expect((await invokeTool('create_connection', { ...video, endpoints: valid })).value).toMatchObject({ endpoints: valid })
+  const [view] = await remote.list()
+  assert(view)
+  expect((await invokeTool('update_connection', { id: view.id, endpoints })).isError).toBe(true)
+  expect(await remote.list()).toMatchObject([{ endpoints: valid }])
 })
 
 it('directs chat credentials to assistant models and rejects insecure generation addresses', async () => {
@@ -958,6 +979,43 @@ it('directs chat credentials to assistant models and rejects insecure generation
   expect(await remote.list('image')).toEqual([saved])
 })
 
+it.each(['403', 'offline'])('keeps both keys out of settings and assistant diagnostics on %s', async failure => {
+  const { invokeTool, remote } = await settingsHost()
+  vi.stubEnv('HUA_MODEL_MODE', 'real')
+  const network = vi.fn(async () => {
+    if (failure === 'offline') throw new Error('offline')
+    return new Response(null, { status: 403 })
+  })
+  vi.stubGlobal('fetch', network)
+  onTestFinished(() => {
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+  })
+  const input = { ...config, models: [], source: 'byok' as const }
+  const baseUrl = 'https://relay.invalid/prefix'
+  const { id } = await remote.upsert({ ...input, baseUrl, secret: 'private-key' })
+  const result = failure === '403' ? { status: 403, outcome: 'auth' } : { outcome: 'unreachable' }
+  for (const key of ['private', 'replacement']) {
+    if (key === 'replacement') await remote.upsert({ ...input, id, baseUrl, secret: 'replacement-key', endpoints: {} })
+    const part = key + '%2dkey'
+    const refused = await invokeTool('update_connection', { id, endpoints: { imageGeneration: '/' + part } })
+    const prefix = await invokeTool('update_connection', { id, baseUrl: baseUrl + '/' + part })
+    for (const error of [refused, prefix]) {
+      expect(error.isError).toBe(true)
+      expect(JSON.stringify(error)).toContain('请勿将密钥写入连接地址或接口路径')
+    }
+    const settings = await remote.test(id)
+    const probe = await invokeTool('test_connection', { id })
+    for (const value of [settings, probe.value]) expect(value).toMatchObject({ ...result, path: '/prefix/models' })
+    const endpoints = { imageGeneration: '/proxy/%2f/{model}' }
+    const updated = await invokeTool('update_connection', { id, endpoints })
+    expect(updated.value).toMatchObject({ baseUrl: 'https://••••', endpoints })
+    const list = await invokeTool('list_connections', {})
+    expect(list.value).toMatchObject([{ id, endpoints }])
+    expect(decodeURIComponent(JSON.stringify([refused, prefix, settings, probe, updated, list]))).not.toMatch(/private-key|replacement-key/)
+  }
+})
+
 it('keeps keys in settings, rejects origin changes and removes the saved credential with the connection', async () => {
   const { invokeTool, remote, unset, ctx } = await settingsHost()
   const { id } = await remote.upsert({ ...config, models: [], source: 'byok', secret: 'private-key' })
@@ -966,7 +1024,13 @@ it('keeps keys in settings, rejects origin changes and removes the saved credent
   expect(denied.isError).toBe(true)
   expect(JSON.stringify(denied)).toContain('我的连接')
   expect(ctx.connections.list()[0]?.baseUrl).toBe(config.baseUrl)
-  const updated = await invokeTool('update_connection', { id, weight: 2 })
+  const endpoints = { imageGeneration: '/draw/{model}' }
+  const refused = await invokeTool('update_connection', { id, endpoints: { imageGeneration: '/private-key/draw' } })
+  expect(refused.isError).toBe(true)
+  expect(JSON.stringify(refused)).not.toContain('private-key')
+  expect((await invokeTool('list_connections', {})).value).not.toHaveProperty('0.endpoints')
+  const updated = await invokeTool('update_connection', { id, weight: 2, endpoints })
+  expect(updated.value).toMatchObject({ endpoints })
   expect(updated.value).toMatchObject({ id, weight: 2, credentialConfigured: true })
   const list = await invokeTool('list_connections', {})
   expect(JSON.stringify([updated, list, denied])).not.toMatch(/abcd|private|secretRef|maskedSecret|HUA_CONNECTION_/)
