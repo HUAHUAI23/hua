@@ -326,6 +326,9 @@
 | MNA-3 | 生成前说明缺哪些参考图，由用户选择补法 [#1234](https://github.com/HUAHUAI23/hua/issues/1234) | 3 | MNA-1 |
 | MNA-4 | 核实确认、停止、重启与并发时不多出图不多计费 [#1233](https://github.com/HUAHUAI23/hua/issues/1233) | 4 | — |
 | KB-2 | 移除模板功能 [#1236](https://github.com/HUAHUAI23/hua/issues/1236) | 2 | UF-12 |
+| KBL-1 | 可建立多个知识库，由工作区、对话和作品引用 [#1237](https://github.com/HUAHUAI23/hua/issues/1237) | 3.5 | KB-2 |
+| KBL-2 | 知识库首页、内页与封面 [#1238](https://github.com/HUAHUAI23/hua/issues/1238) | 3 | KBL-1 |
+| KBL-3 | 对话中选择知识库并显示回答依据 [#1239](https://github.com/HUAHUAI23/hua/issues/1239) | 2.5 | KBL-2、WRT-2 |
 | IMG-1 | 图片裁切 [#1162](https://github.com/HUAHUAI23/hua/issues/1162) | 3 | REL-2、UF-2 |
 | IMG-2 | 图片标注 [#1180](https://github.com/HUAHUAI23/hua/issues/1180) | 3.5 | IMG-1 |
 | IMG-3 | 多图拼图 [#1181](https://github.com/HUAHUAI23/hua/issues/1181) | 2.5 | IMG-1 |
