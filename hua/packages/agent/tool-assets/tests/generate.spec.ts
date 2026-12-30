@@ -1,5 +1,7 @@
 /** 两次模型工具调用经过真实链工具、审批策略、画布与流程服务，替身只返回提取候选和生成回执。 */
 import { isDeepStrictEqual } from 'node:util'
+import { createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import UserQuestionService, { type AskUserQuestionRequest } from '@deepseek-ai/dsh-user-questions'
 import type { ChainRunId } from '@hua/chains'
 import { installBindings, pendingImages } from '@hua/story-assets'
 import * as flows from '@hua/flows'
@@ -313,4 +315,139 @@ it('待绑定、状态未知和下载失败的任务都能定位，普通失败�
   tasks.set(task.id, { ...task, status: 'failed' })
   expect(pendingImages(ctx, variant)).toEqual([])
   expect((await draw([asset.refKey])).isError).toBe(false)
+})
+
+async function visualFixture() {
+  const host = await setup()
+  const { ctx, documents, scope, storyAssets, call } = host
+  const looks = ['林雾', '渡口', '雨伞', '婚戒'].map((name, i) => {
+    const asset = storyAssets.upsert(scope, { name, type: i === 0 ? 'character' : i === 1 ? 'scene' : 'prop' }, { author: 'person' })
+    return storyAssets.get(asset.id).variants[0]!
+  })
+  const doc = documents.create(scope, {
+    kind: 'storyboard', title: '渡口', author: 'person',
+    content: '#shot 1 [sh_aaaa]\nduration: 4s\n---\n@林雾 在 @渡口 打开 @雨伞\n#shot 2 [sh_bbbb]\nduration: 4s\n---\n@婚戒 特写',
+  })
+  const args = { documentId: doc.id, shotIds: ['sh_aaaa'], stage: 'video' }
+  const check = (options: object = {}) => call('check_visual_inputs', { ...args, ...options })
+  const ask = vi.fn(async ({ questions }: AskUserQuestionRequest) => ({
+    answers: [{ id: questions[0]!.id, selected: ['仅本次忽略并继续'] }],
+  }))
+  await ctx.plugin(UserQuestionService)
+  ctx.on('user-questions/request', request => ask(request))
+  return { ...host, looks, refs: looks.map(item => item.refKey), doc, check, ask }
+}
+
+it('只对选中镜头的缺图提问，忽略仅适用于指定造型、阶段和当前目标', async () => {
+  const { agent, ask, check, refs, approval, create } = await visualFixture()
+  const first = await check({ askRefs: [refs[3]] })
+  expect(first.value).toMatchObject({ missing: refs.slice(0, 3) })
+  expect(ask).not.toHaveBeenCalled()
+  const choice = await check({ askRefs: [refs[2], refs[3]] })
+  expect(choice.value).toMatchObject({ choice: 'ignore', refs: [refs[2]] })
+  const question = ask.mock.calls[0]![0].questions[0]!
+  expect(question.question).toMatch(/雨伞.*第1镜.*视频/)
+  expect(question.question).not.toMatch(/林雾|婚戒/)
+  expect(question.detail).toContain('林雾')
+  expect(question.detail).not.toContain('婚戒')
+  expect(question.options?.map(option => option.label)).toEqual(['自己上传', '让 AI 补图', '仅本次忽略并继续'])
+  const message = createToolResultMessage({ callId: ToolCallId('visuals'), content: choice.content, isError: false })
+  agent.session.append('tool/result', { turn: 0, step: 0, message, meta: choice.meta! }, { surfaceOp: 'append' })
+  expect((await check({ askRefs: [refs[2]] })).value).toMatchObject({ missing: refs.slice(0, 2) })
+  expect(ask).toHaveBeenCalledOnce()
+  expect((await check({ stage: 'storyboard' })).value).toMatchObject({ missing: refs.slice(0, 3) })
+  expect((await check({ shotIds: ['sh_aaaa', 'sh_bbbb'] })).value).toMatchObject({ missing: refs })
+  agent.session.append('user/message', createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '重新做一版' }] }), { surfaceOp: 'append' })
+  expect((await check()).value).toMatchObject({ missing: refs.slice(0, 3) })
+  expect(approval).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
+})
+
+it('上传两张原图只为剩余一项估价，正在生成和已绑定均不重复补图', async () => {
+  const { ctx, call, draw, refs, check, ask, approval, create, outcomes, tasks, settle } = await visualFixture()
+  const quote = vi.spyOn(ctx.generation, 'quote')
+  const ids = [newMediaObjectId(), newMediaObjectId()]
+  for (const [index, mediaId] of ids.entries()) {
+    expect((await call('asset_attach_image', { ref: refs[index], mediaId, isPrimary: true })).isError).toBe(false)
+  }
+  expect(quote).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
+  ask.mockImplementationOnce(async ({ questions }) => ({ answers: [{ id: questions[0]!.id, selected: ['让 AI 补图'] }] }))
+  const choice = await check({ askRefs: refs })
+  expect(choice.value).toMatchObject({ choice: 'generate', refs: [refs[2]], missing: [refs[2]] })
+  const { inputs } = choice.value as { inputs: { images: { mediaId: string; isPrimary: boolean }[] }[] }
+  expect(inputs.slice(0, 2)).toMatchObject(ids.map(mediaId => ({ images: [{ mediaId, isPrimary: true }] })))
+  outcomes.push('queued')
+  expect((await draw(refs.slice(0, 3))).value).toMatchObject({ results: [{ ref: refs[2] }] })
+  expect(approval).toHaveBeenCalledOnce()
+  expect(quote.mock.calls.length).toBeGreaterThan(0)
+  for (const [input] of quote.mock.calls) expect(input.params.prompt).toContain('雨伞')
+  const task = [...tasks.values()][0]!
+  const pending = await check({ askRefs: refs })
+  expect(pending.value).toMatchObject({ missing: [] })
+  expect(JSON.stringify(pending.content)).toContain(task.id)
+  settle(task, 'succeeded')
+  expect((await check({ askRefs: refs })).value).toMatchObject({ missing: [] })
+  expect(ask).toHaveBeenCalledOnce()
+  expect(create).toHaveBeenCalledOnce()
+})
+
+it('答题期间上传后不沿用旧答复，拒绝空范围、无效引用和歧义名称', async () => {
+  const { ask, check, storyAssets, scope, looks, refs } = await visualFixture()
+  for (const args of [{ shotIds: [] }, { shotIds: ['sh_dead'] }, { askRefs: [] }, { askRefs: ['bogus'] }, { documentId: '' }]) {
+    expect((await check(args)).isError).toBe(true)
+  }
+  ask.mockImplementationOnce(async ({ questions }) => {
+    storyAssets.addImage(looks[0]!.id, newMediaObjectId())
+    return { answers: [{ id: questions[0]!.id, selected: ['让 AI 补图'] }] }
+  })
+  expect((await check({ askRefs: [refs[0]] })).isError).toBe(true)
+  storyAssets.upsert(scope, { name: '林雾', type: 'prop' }, { author: 'person' })
+  expect((await check({ askRefs: refs })).isError).toBe(true)
+  expect(ask).toHaveBeenCalledOnce()
+})
+
+it('首帧和视频按各自提示词找造型，默认主图不掩盖雨衣缺图', async () => {
+  const { ctx, check, call, scope, storyAssets, documents, doc, looks, refs } = await visualFixture()
+  const asset = storyAssets.get(looks[0]!.assetId)
+  storyAssets.addImage(asset.defaultVariantId, newMediaObjectId())
+  await call('create_variant', { ref: asset.refKey, stateKey: 'rain', title: '雨衣' })
+  const rain = storyAssets.get(asset.id).variants[1]!
+  documents.save(doc.id, '#shot 1 [sh_aaaa]\nduration: 4s\n---\n@林雾 穿上雨衣\n--- keyframe ---\n@渡口',
+    { author: 'person', expectedVersion: 1 })
+  expect((await check({ stage: 'storyboard' })).value).toMatchObject({ missing: [refs[1]] })
+  expect((await check()).value).toMatchObject({ missing: [rain.refKey, refs[1]] })
+  const { created } = ctx.canvas.apply(scope.id, [{ op: 'add_node', tempId: 'still', node: {
+    nodeType: 'image_generation', title: '雨夜', model: openAIImageSpec.key, prompt: '@' + rain.refKey,
+  } }], { author: 'person', clientId: 'test' })
+  const result = await call('check_visual_inputs', { stage: 'storyboard', nodeIds: [created.still] })
+  expect(result.value).toMatchObject({ missing: [rain.refKey] })
+  expect(JSON.stringify(result.content)).toContain('雨夜')
+})
+
+it('直接生成也先遵循用户的上传选择，补图不额外审批', async () => {
+  const { ctx, agent, ask, check, refs, draw, approval, create } = await visualFixture()
+  ctx.huaPolicy.setDirect(agent.session, true)
+  ask.mockImplementationOnce(async ({ questions }) => ({ answers: [{ id: questions[0]!.id, selected: ['自己上传'] }] }))
+  expect((await check({ askRefs: [refs[0]] })).value).toMatchObject({ choice: 'upload', refs: [refs[0]] })
+  expect(create).not.toHaveBeenCalled()
+  expect((await draw([refs[1]!])).isError).toBe(false)
+  expect(approval).not.toHaveBeenCalled()
+  expect(create).toHaveBeenCalledOnce()
+})
+
+it('自由文本澄清不记为忽略，未采用的候选图仍需要用户选择', async () => {
+  const { agent, ask, check, refs, call } = await visualFixture()
+  const args = { askRefs: [refs[1]] }
+  await call('generate_asset_images', { refs: args.askRefs, resultPolicy: 'candidate' })
+  ask.mockImplementationOnce(async ({ questions }) => ({
+    answers: [{ id: questions[0]!.id, selected: [], custom: '忽略会怎样？' }],
+  }))
+  const answer = await check(args)
+  expect(answer.value).toMatchObject({ choice: 'custom', custom: '忽略会怎样？', ignored: [] })
+  expect(ask.mock.calls[0]![0].questions[0]!.detail).toContain('待选')
+  const message = createToolResultMessage({ callId: ToolCallId('custom'), content: answer.content, isError: false })
+  agent.session.append('tool/result', { turn: 0, step: 0, message, meta: answer.meta! }, { surfaceOp: 'append' })
+  expect((await check(args)).value).toMatchObject({ choice: 'ignore', refs: args.askRefs })
+  expect(ask).toHaveBeenCalledTimes(2)
 })

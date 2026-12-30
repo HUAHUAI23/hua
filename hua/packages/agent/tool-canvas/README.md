@@ -68,6 +68,7 @@ Host 同时提供 `workspaceController`、`workspaceRegistry` 和 `sessionContro
 
 - **优先使用高层工具**：
   - **整集剧本/分镜落画布**：用 `compile_shots` 编译分镜并在无阻塞时插入画布，由 Host `insertPlan` 按稳定映射收敛插入、保留已生成版本与手改提示词。
+  - **核对参考图**：用 `canvas_read` 锁定生成节点后，给 `check_visual_inputs` 传 `nodeIds`。已编译的镜头按原分镜版本和镜号核对，避免只看渲染后的提示词丢失原始引用。
   - **提交生成与按拓扑顺序批量运行**：使用 `generate_image`、`generate_video` 或 `flow_run`，自动完成依赖解析、尾帧派生、费用估算与预算审批。
   - **多镜头成片拼接导出**：使用 `compose_final_cut`。
 - **使用 `@hua/tool-canvas` 直接编辑画布**：
