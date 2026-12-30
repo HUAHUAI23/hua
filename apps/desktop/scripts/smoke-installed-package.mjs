@@ -23,6 +23,8 @@ import { packagedMacOSCua } from './prepare-macos-cua.ts'
 import { verifyWindowsCuaHelper } from './verify-windows-cua-helper.ts'
 import { startCredentialAcceptance } from './smoke-cli-credentials.ts'
 import { captureCredentialFiles, smokeRenderer } from './smoke-renderer.mjs'
+import { verifyReinstallation } from './smoke-reinstall.mjs'
+import { checkWindowsProcesses, installWindowsPackage } from './smoke-windows-install.ts'
 import { VIDEO_ACCEPTANCE_PATCH, verifyVideoWorkspace } from './smoke-video.mjs'
 
 const SCENARIO_TIMEOUT_MS = 240_000
@@ -37,9 +39,11 @@ if (!values.target || !values.artifact || !values.screenshots) {
   throw new Error('desktop acceptance: --target, --artifact, and --screenshots are required')
 }
 
-const temporary = mkdtempSync(join(tmpdir(), 'hua-installed-package-'))
+// Windows TEMP can include an 8.3 alias. Launch every installed process under the same name as /D.
+const temporary = realpathSync.native(mkdtempSync(join(tmpdir(), 'hua-installed-package-')))
 const mount = join(temporary, 'mounted')
 const installation = join(temporary, 'installed')
+const reinstallHome = join(temporary, 'reinstall-home')
 const screenshotRoot = join(values.screenshots, `hua-acceptance-screenshots-${values.target}`)
 mkdirSync(mount)
 mkdirSync(installation)
@@ -86,10 +90,12 @@ function verifyInstalledElectronResources(target, root) {
   }
 }
 
-function installedApplication() {
+function installedApplication(replace = false) {
   if (values.target.startsWith('mac-')) {
-    run('hdiutil', ['attach', values.artifact, '-readonly', '-nobrowse', '-mountpoint', mount])
-    mounted = true
+    if (!mounted) {
+      run('hdiutil', ['attach', values.artifact, '-readonly', '-nobrowse', '-mountpoint', mount])
+      mounted = true
+    }
     const appName = readdirSync(mount).find(name => name.endsWith('.app'))
     if (!appName) throw new Error('desktop acceptance: final DMG contains no .app')
     const appPath = join(installation, appName)
@@ -103,7 +109,7 @@ function installedApplication() {
     }
   }
   if (values.target === 'win-x64') {
-    run(values.artifact, ['/S', `/D=${installation}`])
+    installWindowsPackage(values.artifact, installation, reinstallHome, replace)
     verifyInstalledElectronResources(values.target, installation)
     return {
       appPath: installation,
@@ -493,6 +499,7 @@ async function verifyInstalledVideo(executable, ffmpegRoot) {
 }
 
 try {
+  if (values.target === 'win-x64') checkWindowsProcesses(temporary, 'probe')
   const application = installedApplication()
   verifyInstalledComputerUse(application.archive)
   await verifyHuaBundle(application.archive)
@@ -517,6 +524,8 @@ try {
   assertNoKeychainAccess(fresh.hostOutput, 'fresh HOME startup')
   assertHuaBaseFromApplication(fresh.hostOutput, 'fresh HOME startup')
   console.log(`desktop acceptance: ${values.target} fresh HOME reached the canvas editor without system keychain access`)
+
+  await verifyReinstallation(application.executable, reinstallHome, screenshotRoot, () => installedApplication(true))
 
   const keyHome = join(temporary, 'saved-key-home')
   mkdirSync(keyHome)
@@ -581,6 +590,13 @@ try {
     try { run('hdiutil', ['detach', mount, '-quiet']) }
     catch (error) { console.warn(`desktop acceptance: DMG detach failed: ${String(error)}`) }
   }
+  if (values.target === 'win-x64') {
+    try { checkWindowsProcesses(temporary, 'cleanup') }
+    catch (error) { console.warn(`desktop acceptance: cleanup process check failed: ${String(error)}`) }
+  }
+  const cleanupStart = Date.now()
+  console.log('desktop acceptance: removing temporary installation and profiles')
   // Node's asynchronous remover handles Windows EPERM on individual read-only files.
   await rm(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  console.log(`desktop acceptance: removed temporary installation and profiles in ${Date.now() - cleanupStart}ms`)
 }
