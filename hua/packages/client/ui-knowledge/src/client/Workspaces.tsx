@@ -10,7 +10,7 @@ import { errorKey } from './types.ts'
 import { useHandler } from './useHandler.ts'
 
 /** 只有 Host 写入成功后才刷新引用清单。 */
-export function Workspaces({ projects, libraryId, actions, reload, t }: KnowledgePageProps & {
+export function Workspaces({ projects, libraryId, actions, reload, t }: Pick<KnowledgePageProps, 'actions' | 't'> & {
   readonly projects: readonly Workspace[]
   readonly libraryId: CollectionId
   readonly reload: () => Promise<void>

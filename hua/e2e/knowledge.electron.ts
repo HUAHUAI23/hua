@@ -429,3 +429,47 @@ test('首发选择知识库，回答依据随会话恢复，关闭后工具查�
     }),
   })
 })
+
+test('从知识库开始对话，首发前复用空白会话，重启后保留对话引用', async () => {
+  const name = '海岸小镇'
+  const prompt = '灯塔什么时候亮灯？'
+  const answer = '每晚七点亮灯。'
+  await withApp(async app => {
+    await app.resizeWindow(1440, 900)
+    const { row } = await openFirstSession(app.page)
+    const key = await row.getAttribute('data-row-key')
+    const book = await addBook(app.page, name, '灯塔', answer)
+    const start = book.getByRole('button', { name: '用它开始对话' })
+    await captureThemes(app.page, 'start-chat', async () => { await expect(start).toBeVisible() })
+    await start.click()
+    const picker = () => app.page.getByTestId('knowledge-picker')
+    const check = async () => {
+      await expect(picker()).toContainText('1')
+      await picker().click()
+      const menu = app.page.getByRole('dialog', { name: '这个对话用哪些知识库' })
+      await expect(menu.getByRole('switch', { name })).toBeChecked()
+      await expect(menu).toContainText('只在这个对话使用')
+      await app.page.keyboard.press('Escape')
+    }
+    await check()
+    await expect(row).toHaveCount(1)
+    await expect(row).toHaveAttribute('data-row-key', String(key))
+    await sendOrdinaryMessage(app.page, prompt)
+    await expect(app.page.getByText(answer, { exact: true })).toBeVisible()
+    await app.restart()
+    await app.page.locator('[data-row-key="' + key + '"]').click()
+    await check()
+    await app.page.getByRole('button', { name: '新建会话', exact: true }).last().click()
+    await expect(picker()).not.toContainText('1')
+    await picker().click()
+    await expect(app.page.getByRole('switch', { name })).not.toBeChecked()
+  }, {
+    patch: '- id: locale\n  config:\n    preference: zh\n',
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
+      if (!blocks.some(block => block.text?.includes(prompt))) return '好的'
+      const results = collectInvocations(blocks)
+      if (!results.length) return { name: 'knowledge_search', input: { query: '亮灯' } }
+      return results[0]?.text.includes(answer) ? answer : '没有查到资料'
+    }),
+  })
+})

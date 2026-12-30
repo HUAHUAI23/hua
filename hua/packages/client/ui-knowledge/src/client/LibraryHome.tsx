@@ -25,7 +25,7 @@ export interface Selection {
   readonly message?: string
 }
 
-interface Props extends KnowledgePageProps {
+interface Props extends Pick<KnowledgePageProps, 'actions' | 't'> {
   readonly creatingInitially: boolean
   readonly onCreated: () => void
   readonly Heading: ComponentType<{ readonly children: ReactNode }>
