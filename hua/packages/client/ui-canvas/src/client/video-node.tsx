@@ -88,7 +88,6 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   nodes,
   edges,
 }: CanvasNodeUiProps) {
-  const [tailFrameFailed, setTailFrameFailed] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [cancelling, setCancelling] = useState(false)
   const [localCancellingRunId, setLocalCancellingRunId] = useState<string | undefined>(undefined)
@@ -111,9 +110,8 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
     ? urlFor(continuationPreview.mediaId, 'tail_frame')
     : undefined
 
-  useEffect(() => {
-    setTailFrameFailed(false)
-  }, [tailFrameUrl])
+  const tailFrame = useVideoPoster(tailFrameUrl)
+  const tailFrameFailed = tailFrame.status === 'fallback'
 
   useEffect(() => {
     setConfirmedUnknownKey(undefined)
@@ -275,13 +273,15 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   const continuationLabel = continuationPreview ? t('continuationOf', { node: continuationTitle }) : undefined
   const continuationThumb = tailFrameUrl && !tailFrameFailed ? (
     <img
+      key={tailFrame.key}
       className={css.continuationThumb}
       src={tailFrameUrl}
       alt={continuationLabel ?? t('continuationTailFrame')}
       loading="lazy"
       decoding="async"
       draggable={false}
-      onError={() => { setTailFrameFailed(true) }}
+      onLoad={tailFrame.onLoad}
+      onError={tailFrame.onError}
     />
   ) : (
     <div className={css.continuationThumbPlaceholder} data-testid="video-continuation-placeholder">
