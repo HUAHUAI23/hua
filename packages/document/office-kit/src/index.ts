@@ -583,7 +583,8 @@ export class OfficeKit extends TypertRemoteService {
           if (!attempt.stalled || cause !== attempt.signal.reason || !(cause instanceof OfficeKitError)) throw cause
           if (performance.now() >= end) throw cause
           first = cause
-          this.ctx.logger.warn(cause)
+          const detail = cause.cause instanceof Error ? cause.cause.message : cause.message
+          this.ctx.logger.warn(`LibreOffice stalled, retrying once with a fresh profile. ${detail}`)
         } finally {
           attempt.dispose()
         }
