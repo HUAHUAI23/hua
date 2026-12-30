@@ -2,7 +2,7 @@
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { AssetVideo, TaskInitiator } from '@hua/contracts'
-import { uuidv7, type AssetVariantId, type CanvasId, type MediaObjectId, type NodeId, type ProjectId } from '@hua/ids'
+import { uuidv7, type AssetVariantId, type CanvasId, type GenTaskId, type MediaObjectId, type NodeId, type ProjectId } from '@hua/ids'
 
 /** Stable asset identity across renames. */
 export type AssetId = Branded<'HuaStoryAssetId'>
@@ -86,6 +86,8 @@ export interface AssetView {
 
 /** The reserved state key "base" identifies the default variant. */
 export interface AssetVariant extends VariantInput {
+  /** Changes even when the user switches away and back. */
+  readonly selectionVersion?: number
   readonly id: VariantId
   readonly assetId: AssetId
   readonly refKey: string
@@ -103,6 +105,16 @@ export interface UpdateImageInput {
   readonly isPrimary?: boolean
 }
 
+export type ImageResultPolicy = 'primary' | 'additional' | 'candidate'
+
+/** Inputs captured before dispatch. */
+export interface ImageRequest {
+  readonly resultPolicy: ImageResultPolicy
+  readonly selectionVersion: number
+  readonly descriptionRevision: string
+  readonly styleRevision: string
+}
+
 /** A media binding owned by exactly one variant. */
 export interface AssetImage {
   readonly id: AssetImageId
@@ -114,6 +126,8 @@ export interface AssetImage {
   /** Remote details identify annotated output even after the source node is removed. */
   readonly annotated?: true
   readonly isPrimary: boolean
+  readonly candidateReason?: 'candidate' | 'selection_changed'
+  readonly outdatedReasons?: readonly ('description' | 'style')[]
 }
 
 export interface VideoRequest {
@@ -135,6 +149,9 @@ export interface AssetDetail extends AssetView {
   readonly voices: readonly MediaObjectId[]
   readonly variants: readonly AssetVariant[]
   readonly images: readonly AssetImage[]
+  /** Excluded from manifests, covers and automatic storyboard references. */
+  readonly candidates?: readonly AssetImage[]
+  readonly imageNodes?: readonly { nodeId: NodeId; variantId: VariantId; resultPolicy: ImageResultPolicy }[]
 }
 
 /** Restricts a scope to one category. */
@@ -250,6 +267,10 @@ export interface StoryAssets {
    * @throws AssetError with HUA_ASSET_VARIANT_NOT_FOUND for an absent variant.
    */
   deleteVariant(id: VariantId): void
+  /** Commit a task's ordered outputs together, including the primary change. */
+  applyImageResults(variantId: VariantId, taskId: GenTaskId, request: ImageRequest, outputs: readonly MediaObjectId[]): void
+  /** Remember the destination and result policy for subsequent runs of this node. */
+  setImageNode(variantId: VariantId, nodeId: NodeId, resultPolicy: ImageResultPolicy): void
   /**
    * @param variantId - target state.
    * @param mediaId - image from the media store.
@@ -320,6 +341,7 @@ export interface SaveAssetVariantRequest {
 
 /** Request to locate an existing image-generation node for an asset/variant or create one on the canvas. */
 export interface OpenAssetImageNodeRequest {
+  readonly resultPolicy?: ImageResultPolicy
   /** Target canvas where the image-generation node lives or should be created. */
   readonly canvasId: CanvasId
   /** Asset being generated or located. */

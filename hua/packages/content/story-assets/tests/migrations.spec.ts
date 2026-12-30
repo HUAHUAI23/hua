@@ -100,7 +100,7 @@ it('reopens the same schema and resumes revisions without replaying inserts', as
   reopened.transaction(db => { db.writeSyncable('story_asset_images', { id: image.id, caption: '侧面' }) })
   reopened.read(db => {
     expect(db.all("SELECT version FROM hua_migrations WHERE module = 'story_assets' ORDER BY version"))
-      .toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }])
+      .toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }])
     expect(db.all('SELECT * FROM story_asset_images')).toEqual([expect.objectContaining({ ...image, rev: 2, caption: '侧面' })])
     expect(db.get('SELECT COUNT(*) AS total FROM cloud_outbox')).toEqual({ total: 4 })
   })

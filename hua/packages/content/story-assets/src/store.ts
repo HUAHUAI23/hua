@@ -1,9 +1,11 @@
 /** SQLite story assets and transactional media references. */
+import type { StylePromptProfile } from '@hua/style-profiles'
+import { imageGroups, imageRequest, outdated, placement, resultPolicySchema } from './image-policy.ts'
 import { editVoices, replacePrimary } from './voices.ts'
 import { assetKey, variantRefs } from './names.ts'
 import type { HuaDb, SqliteSession } from '@hua/db'
 import { MediaError, type MediaStore, type MediaOwnerRef } from '@hua/media-store'
-import { AssetVideosSchema, type AssetVideo, AssetVoicesSchema, TaskInitiatorSchema, type TaskInitiator } from '@hua/contracts'
+import { NodeIdSchema, AssetVariantIdSchema, AssetVideosSchema, type AssetVideo, AssetVoicesSchema, TaskInitiatorSchema, type TaskInitiator } from '@hua/contracts'
 import { type CanvasId, type MediaObjectId, type ProjectId } from '@hua/ids'
 import {
   AssetError, newAssetId, newAssetImageId, newVariantId,
@@ -99,6 +101,7 @@ function readVariant(row: Row): AssetVariant {
   return {
     id: row.id as VariantId,
     assetId: row.asset_id as AssetId,
+    ...(Number(row.selection_version) > 0 && { selectionVersion: Number(row.selection_version) }),
     stateKey: row.state_key as string,
     title: row.title as string,
     refKey: row.ref_key as string,
@@ -117,6 +120,8 @@ function readImage(row: Row): AssetImage {
     refKey: row.ref_key as string,
     caption: row.caption as string | null,
     isPrimary: row.is_primary === 1,
+    ...((row.candidate_reason === 'candidate' || row.candidate_reason === 'selection_changed')
+      && { candidateReason: row.candidate_reason }),
   }
 }
 
@@ -146,13 +151,21 @@ function readVoices(record: Row) {
   }
 }
 
-function assetDetail(session: SqliteSession, assetRow: Row): AssetDetail {
+function assetDetail(session: SqliteSession, assetRow: Row, styleFor?: (scope: AssetScope) => StylePromptProfile | undefined): AssetDetail {
   const videos = readVideos(assetRow)
   const asset = readAsset(session, assetRow, videos)
+  let style: StylePromptProfile | undefined | null
   const images = rows<Row>(session,
     'SELECT * FROM story_asset_images WHERE asset_id=? AND deleted_at IS NULL ORDER BY created_at,rowid', [asset.id])
-    .map(readImage)
-  return { ...asset, variantRefs: variantRefs(asset.variants), videos, voices: readVoices(assetRow), images }
+    .map(record => {
+      const image = readImage(record)
+      if (!styleFor || typeof record.description_revision !== 'string' || typeof record.style_revision !== 'string') return image
+      const variant = asset.variants.find(item => item.id === image.variantId)
+      if (!variant) throw new AssetError('HUA_ASSET_STORAGE_FAILED')
+      if (style === undefined) style = styleFor(asset.scope) ?? null
+      return outdated(image, imageRequest(asset, variant, style ?? undefined, 'primary'), record.description_revision, record.style_revision)
+    })
+  return { ...asset, variantRefs: variantRefs(asset.variants), videos, voices: readVoices(assetRow), ...imageGroups(images) }
 }
 
 function scopedAssetRows(session: SqliteSession, scope: AssetScope, type?: AssetType): Row[] {
@@ -226,6 +239,7 @@ interface WriteResult<T> {
  */
 export function createStoryAssets(
   database: HuaDb, media: MediaStore, publish?: (change: StoryAssetsChange) => void,
+  styleFor: (scope: AssetScope) => StylePromptProfile | undefined = () => undefined,
 ): StoryAssets {
   function write<T>(method: keyof StoryAssets, operation: (session: SqliteSession) => WriteResult<T>): T {
     let result: WriteResult<T>
@@ -251,6 +265,11 @@ export function createStoryAssets(
     session.writeSyncable('story_asset_images', { id: image.id, deleted: true })
     media.unref(image.mediaId, owner('story_asset_image', image.id, 'original'), session)
     media.unref(image.mediaId, owner('story_asset_image', image.id, 'upload'), session)
+  }
+
+  function selectionChanged(session: SqliteSession, id: VariantId) {
+    const current = liveVariant(session, id)
+    session.writeSyncable('story_asset_variants', { id, selection_version: Number(current.selection_version) + 1 })
   }
 
   function clearPrimary(session: SqliteSession, variantId: VariantId, exceptId?: AssetImageId): void {
@@ -336,11 +355,14 @@ export function createStoryAssets(
     return { ...next, variantRefs: variantRefs(saved) }
   }
 
-  function insertImage(session: SqliteSession, scope: AssetScope, input: Omit<AssetImage, 'id' | 'refKey'>, origin?: 'upload'): AssetImage {
+  function insertImage(session: SqliteSession, scope: AssetScope, input: Omit<AssetImage, 'id' | 'refKey'>, origin?: 'upload', generated?: {
+    generation_id: string; description_revision: string; style_revision: string
+  }): AssetImage {
     const image: AssetImage = { ...input, id: newAssetImageId(), refKey: allocate('img', '', liveRefs(session, scope)) }
     requireKey('img', image.refKey)
     session.writeSyncable('story_asset_images', {
       id: image.id, ...scopeFields(scope), ref_key: image.refKey, asset_id: image.assetId,
+      ...generated, candidate_reason: image.candidateReason ?? null,
       variant_id: image.variantId, media_id: image.mediaId, caption: image.caption, is_primary: Number(image.isPrimary),
     })
     media.ref(image.mediaId, owner('story_asset_image', image.id, origin ?? 'original'), session)
@@ -380,7 +402,16 @@ export function createStoryAssets(
   }
 
   function get(id: AssetId): AssetDetail {
-    return database.read(session => assetDetail(session, liveAsset(session, id)))
+    return database.read(session => {
+      const detail = assetDetail(session, liveAsset(session, id), styleFor)
+      const imageNodes = session.all(`SELECT node_id, variant_id, result_policy FROM story_asset_image_nodes
+        WHERE variant_id IN (SELECT id FROM story_asset_variants WHERE asset_id=? AND deleted_at IS NULL)`, [id])
+        .map(item => ({
+          nodeId: NodeIdSchema.parse(item.node_id), variantId: AssetVariantIdSchema.parse(item.variant_id),
+          resultPolicy: resultPolicySchema.parse(item.result_policy),
+        }))
+      return imageNodes.length ? { ...detail, imageNodes } : detail
+    })
   }
 
   return {
@@ -465,6 +496,42 @@ export function createStoryAssets(
         } }
       })
     },
+    setImageNode(variantId, nodeId, resultPolicy) {
+      write('setImageNode', session => {
+        const variant = liveVariant(session, variantId)
+        session.run(`INSERT INTO story_asset_image_nodes(node_id,variant_id,result_policy) VALUES(?,?,?)
+          ON CONFLICT(node_id) DO UPDATE SET variant_id=excluded.variant_id,result_policy=excluded.result_policy`,
+        [nodeId, variantId, resultPolicy])
+        return { value: undefined, change: { kind: 'upsert', scope: fromScope(variant), assetId: readVariant(variant).assetId } }
+      })
+    },
+    applyImageResults(variantId, taskId, request, outputs) {
+      write('applyImageResults', session => {
+        // Tombstones still identify completed tasks, even if delivery stopped before the receipt.
+        if (row(session, 'SELECT id FROM story_asset_images WHERE generation_id=?', [taskId])) return { value: undefined }
+        const variant = readVariant(liveVariant(session, variantId))
+        const asset = readAsset(session, liveAsset(session, variant.assetId))
+        for (const [index, mediaId] of [...new Set(outputs)].entries()) {
+          const existing = row(session, 'SELECT * FROM story_asset_images WHERE asset_id=? AND media_id=? AND deleted_at IS NULL', [asset.id, mediaId])
+          if (existing && existing.variant_id !== variantId) throw new AssetError('HUA_ASSET_CONFLICT')
+          const target = placement(request, variant, index === 0)
+          if (target.isPrimary && !existing?.is_primary) {
+            clearPrimary(session, variantId)
+            selectionChanged(session, variantId)
+          }
+          if (existing) {
+            if (target.isPrimary && !existing.is_primary) {
+              session.writeSyncable('story_asset_images', { id: String(existing.id), is_primary: 1, candidate_reason: null })
+            }
+            continue
+          }
+          insertImage(session, asset.scope, { assetId: asset.id, variantId, mediaId, caption: null, ...target }, undefined, {
+            generation_id: taskId, description_revision: request.descriptionRevision, style_revision: request.styleRevision,
+          })
+        }
+        return { value: undefined, change: { kind: 'upsert', scope: asset.scope, assetId: asset.id } }
+      })
+    },
     addImage(variantId, mediaId, opts = {}, origin) {
       return write('addImage', session => {
         const variant = readVariant(liveVariant(session, variantId))
@@ -481,14 +548,19 @@ export function createStoryAssets(
           }
           if (opts.isPrimary === true && !prior.isPrimary) {
             clearPrimary(session, variantId, prior.id)
-            session.writeSyncable('story_asset_images', { id: prior.id, is_primary: 1 })
-            return { value: { ...prior, isPrimary: true }, change }
+            selectionChanged(session, variantId)
+            session.writeSyncable('story_asset_images', { id: prior.id, is_primary: 1, candidate_reason: null })
+            const { candidateReason: _reason, ...image } = prior
+            return { value: { ...image, isPrimary: true }, change }
           }
           return { value: prior }
         }
         const isPrimary = opts.isPrimary === true || !row(session,
           'SELECT id FROM story_asset_images WHERE variant_id=? AND is_primary=1 AND deleted_at IS NULL', [variantId])
-        if (isPrimary) clearPrimary(session, variantId)
+        if (isPrimary) {
+          clearPrimary(session, variantId)
+          selectionChanged(session, variantId)
+        }
         const image = insertImage(session, asset.scope, { assetId: asset.id, variantId, mediaId, caption: opts.caption ?? null, isPrimary }, origin)
         return { value: image, change }
       })
@@ -499,16 +571,16 @@ export function createStoryAssets(
           'SELECT * FROM story_asset_images WHERE id=? AND deleted_at IS NULL', [imageId])
         if (!currentRow) throw new AssetError('HUA_ASSET_NOT_FOUND')
         const current = readImage(currentRow)
-        const patch: { id: AssetImageId; caption?: string | null; is_primary?: number } = { id: imageId }
+        const patch: { id: AssetImageId; caption?: string | null; is_primary?: number; candidate_reason?: null } = { id: imageId }
         if (input.caption !== undefined) patch.caption = input.caption
         if (input.isPrimary !== undefined) patch.is_primary = Number(input.isPrimary)
-        if (input.isPrimary === true) clearPrimary(session, current.variantId, imageId)
-        session.writeSyncable('story_asset_images', patch)
-        const value = {
-          ...current,
-          ...(input.caption === undefined ? {} : { caption: input.caption }),
-          ...(input.isPrimary === undefined ? {} : { isPrimary: input.isPrimary }),
+        if (input.isPrimary !== undefined && input.isPrimary !== current.isPrimary) selectionChanged(session, current.variantId)
+        if (input.isPrimary === true) {
+          clearPrimary(session, current.variantId, imageId)
+          patch.candidate_reason = null
         }
+        session.writeSyncable('story_asset_images', patch)
+        const value = readImage({ ...currentRow, ...patch })
         return { value, change: { kind: 'upsert', scope: fromScope(currentRow), assetId: current.assetId } }
       })
     },
@@ -518,6 +590,7 @@ export function createStoryAssets(
           'SELECT * FROM story_asset_images WHERE id=? AND deleted_at IS NULL', [imageId])
         if (!image) throw new AssetError('HUA_ASSET_NOT_FOUND')
         const binding = readImage(image)
+        if (binding.isPrimary) selectionChanged(session, binding.variantId)
         removeImageIn(session, binding)
         return { value: undefined, change: { kind: 'upsert', scope: fromScope(image), assetId: binding.assetId } }
       })

@@ -38,7 +38,7 @@ export function apply(ctx: Context): void {
       ctx.logger.error(error)
     }
   }
-  const assets = createStoryAssets(ctx.huaDb, ctx.mediaStore, publish)
+  const assets = createStoryAssets(ctx.huaDb, ctx.mediaStore, publish, scope => ctx.get('styleProfiles')?.read(scope)?.image)
   ctx.provide('storyAssets', assets)
   new StoryAssetsController(ctx, assets)
 }

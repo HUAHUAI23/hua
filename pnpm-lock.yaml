@@ -5066,12 +5066,18 @@ importers:
       '@hua/db':
         specifier: workspace:~
         version: link:../../foundation/db
+      '@hua/gen-tasks':
+        specifier: workspace:~
+        version: link:../../generation/gen-tasks
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
       '@hua/media-store':
         specifier: workspace:~
         version: link:../../media/media-store
+      '@hua/style-profiles':
+        specifier: workspace:~
+        version: link:../style-profiles
       zod:
         specifier: 4.6.6
         version: 4.6.6

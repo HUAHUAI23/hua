@@ -14,6 +14,8 @@
     { "path": "../../foundation/contracts" },
     { "path": "../../foundation/db" },
     { "path": "../../foundation/ids" },
+    { "path": "../../generation/gen-tasks" },
+    { "path": "../style-profiles" },
     { "path": "../../media/media-store" }
   ]
 }

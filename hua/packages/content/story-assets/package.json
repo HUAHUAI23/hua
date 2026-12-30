@@ -35,6 +35,8 @@
     "@hua/canvas": "workspace:~",
     "@hua/contracts": "workspace:~",
     "@hua/db": "workspace:~",
+    "@hua/gen-tasks": "workspace:~",
+    "@hua/style-profiles": "workspace:~",
     "@hua/ids": "workspace:~",
     "@hua/media-store": "workspace:~",
     "@deepseek-ai/dsh-typert-protocol": "workspace:^",

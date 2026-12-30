@@ -1,7 +1,8 @@
 /** Shared behavior for the in-memory and persistent Host services. */
 import { assetNames } from '@hua/story-assets/types'
-import { isUuidV7, type CanvasId, type MediaObjectId, type ProjectId } from '@hua/ids'
+import { newGenTaskId, isUuidV7, type CanvasId, type MediaObjectId, type ProjectId } from '@hua/ids'
 import { AssetError, newAssetId, newVariantId, type StoryAssets } from '@hua/story-assets'
+import { imageRequest } from '../src/image-policy.ts'
 import { expect, it } from 'vitest'
 
 interface Fixture {
@@ -20,6 +21,56 @@ const character = { type: 'character', name: 'Li' } as const
  * @param setup - creates empty scopes and distinct image and audio objects.
  */
 export function storyAssetsContract(setup: () => Fixture | Promise<Fixture>): void {
+  it('keeps late outputs as candidates after a round trip through another primary', async () => {
+    const { assets, canvas, images: [one, two, three] } = await setup()
+    const asset = assets.upsert(canvas, character, origin)
+    const id = asset.defaultVariantId
+    const first = assets.addImage(id, one)
+    const request = imageRequest(asset, assets.get(asset.id).variants[0]!, undefined, 'primary')
+    assets.addImage(id, two, { isPrimary: true })
+    assets.updateImage(first.id, { isPrimary: true })
+    const task = newGenTaskId()
+    assets.applyImageResults(id, task, request, [three])
+    const detail = assets.get(asset.id)
+    expect(detail.images.filter(image => image.isPrimary)).toEqual([first])
+    const candidate = detail.candidates![0]!
+    expect(candidate).toMatchObject({ isPrimary: false, candidateReason: 'selection_changed' })
+    expect(assets.manifest(canvas).text).not.toContain(candidate.refKey)
+    assets.removeImage(candidate.id)
+    assets.applyImageResults(id, task, request, [three])
+    expect(assets.get(asset.id).candidates).toBeUndefined()
+  })
+
+  it('selects only the first result and leaves outdated images usable', async () => {
+    const { assets, canvas, images: [one, two, three] } = await setup()
+    const asset = assets.upsert(canvas, character, origin)
+    const id = asset.defaultVariantId
+    const request = imageRequest(asset, assets.get(asset.id).variants[0]!, { prompt: '素描' }, 'primary')
+    assets.applyImageResults(id, newGenTaskId(), request, [one, two, two])
+    assets.applyImageResults(id, newGenTaskId(), request, [three])
+    assets.upsert(canvas, { ...character, id: asset.id, description: '短发' }, origin)
+    const detail = assets.get(asset.id)
+    expect(detail.images).toMatchObject([{ mediaId: one, isPrimary: true, outdatedReasons: ['description', 'style'] }, { isPrimary: false }])
+    expect(assets.resolveRef(canvas, asset.refKey, {})).toMatchObject({ mediaId: one })
+    const candidate = detail.candidates![0]!
+    expect(candidate.candidateReason).toBe('selection_changed')
+    assets.updateImage(candidate.id, { isPrimary: true })
+    expect(assets.get(asset.id).candidates).toBeUndefined()
+    expect(assets.resolveRef(canvas, asset.refKey, {})).toMatchObject({ mediaId: three })
+  })
+
+  it('keeps candidates out of empty looks and additions out of the primary slot', async () => {
+    const { assets, canvas, images: [one, two] } = await setup()
+    const asset = assets.upsert(canvas, character, origin)
+    const id = asset.defaultVariantId
+    const request = imageRequest(asset, assets.get(asset.id).variants[0]!, undefined, 'candidate')
+    assets.applyImageResults(id, newGenTaskId(), request, [one])
+    expect(assets.resolveRef(canvas, asset.refKey, {})).toBeUndefined()
+    expect(assets.get(asset.id).candidates).toMatchObject([{ candidateReason: 'candidate' }])
+    assets.applyImageResults(id, newGenTaskId(), { ...request, resultPolicy: 'additional' }, [two])
+    expect(assets.get(asset.id).images).toMatchObject([{ mediaId: two, isPrimary: false }])
+  })
+
   it('binds voices once, selects a primary and promotes the next voice on removal', async () => {
     const { assets, canvas, voice, images: [second, missing] } = await setup()
     const { id } = assets.upsert(canvas, character, origin)
