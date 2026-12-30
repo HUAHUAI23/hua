@@ -228,3 +228,57 @@ it('distinguishes denied, unsupported, offline and unknown model without forward
   expect(await remote.probeChat({ ...input, model: 'missing' })).toEqual({ outcome: 'model' })
   expect(network).toHaveBeenCalledTimes(4)
 })
+
+it.each([
+  ['volcengine-ark', 'image'], ['volcengine-ark', 'video'],
+  ['google-genai', 'image'], ['google-genai', 'video'], ['openai-images', 'image'],
+] as const)('redacts encoded keys in default and custom %s %s diagnostics', async (format, kind) => {
+  const { service, record, network, resolve } = await host()
+  const key = 'demo/key+1'
+  resolve.mockResolvedValue({ source: 'keychain', value: key })
+  for (const custom of [false, true]) {
+    const path = custom ? '/draw/demo%2Fkey+1' : '/prefix/demo%2fkey%2b1'
+    service.selector.replace({
+      ...record, kind, format, baseUrl: custom ? record.baseUrl : `https://gateway.example.test${path}`,
+      ...(custom && { endpoints: kind === 'image' ? { imageGeneration: path } : { videoCreate: path, videoQuery: '/poll/{id}' } }),
+    })
+    network.mockResolvedValueOnce(new Response(null, { status: 403 }))
+    const result = await service.test(record.id)
+    expect(result).toMatchObject({ status: 403, outcome: 'auth', path: '/••••' })
+    expect(decodeURIComponent(JSON.stringify(result))).not.toContain(key)
+  }
+})
+
+it('keeps the redacted request path on a media timeout, without inventing an HTTP status', async () => {
+  const { service, record, network } = await host()
+  service.selector.replace({ ...record, kind: 'image', format: 'openai-images', endpoints: { imageEdit: `/edit/${secret}` } })
+  network.mockImplementation((_input, init) => new Promise((_resolve, reject) => {
+    init?.signal?.addEventListener('abort', () => { reject(new Error(secret)) })
+  }))
+  vi.useFakeTimers()
+  const pending = service.test(record.id)
+  await vi.advanceTimersByTimeAsync(500)
+  const result = await pending
+  expect(result).toMatchObject({ ok: false, outcome: 'unreachable', path: '/edit/••••' })
+  expect(result.status).toBeUndefined()
+  expect(JSON.stringify(result)).not.toContain(secret)
+})
+
+it('checks both custom Google operations without starting a task and reports only the failed path and status', async () => {
+  const { service, record, network } = await host('google-genai')
+  service.selector.replace({
+    ...record, kind: 'video', modelAliases: { example: 'my/video' },
+    endpoints: { videoCreate: '/submit/{model}', videoQuery: '/jobs/{id}' },
+  })
+  network.mockResolvedValueOnce(new Response(null, { status: 405 }))
+    .mockResolvedValueOnce(new Response(null, { status: 403, statusText: secret }))
+  const result = await service.test(record.id)
+  expect(result).toMatchObject({ ok: false, status: 403, outcome: 'auth', path: '/jobs/probe' })
+  expect(JSON.stringify(result)).not.toContain(secret)
+  expect(network.mock.calls.map(([input]) => {
+    expect.assert(input instanceof Request)
+    expect(input.headers.get('x-goog-api-key')).toBe(secret)
+    expect(input.method).toBe('HEAD')
+    return input.url
+  })).toEqual(['https://gateway.example.test/submit/my/video', 'https://gateway.example.test/jobs/probe'])
+})

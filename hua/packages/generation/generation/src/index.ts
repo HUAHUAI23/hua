@@ -6,7 +6,7 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { CanvasError } from '@hua/canvas'
 import type { CanvasService } from '@hua/canvas'
-import type { CanvasNode, MediaSlotSource, ModelKey, PriceSpec } from '@hua/contracts'
+import type { CanvasNode, MediaSlotSource, ModelKey, PriceSpec, VideoDurationLimit } from '@hua/contracts'
 import { MediaObjectIdSchema, ModelKeySchema, PriceSpecSchema } from '@hua/contracts'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import { z } from 'zod'
@@ -21,7 +21,11 @@ import {
   type ProviderStart,
   type ProviderTaskMedia,
 } from '@hua/provider-callers'
+import { modelParamsUi } from './canvas-defaults.ts'
 import { submittedParams, type CloudQuoter, type CloudQuoteTerms } from './quote.ts'
+
+export { durationHint } from './canvas-defaults.ts'
+export { frameDetails, modelParamsUi, resolveCanvasGeneration, withCanvasDefaults, sourceFrameUi } from './canvas-defaults.ts'
 
 export {
   CloudQuoteError, quoteExpired, quoteStillValid, quoteTerms, submittedParams, taskQuote,
@@ -165,6 +169,7 @@ export interface ModelParamField {
   readonly max?: number
   readonly step?: number
   readonly options?: readonly ModelParamOption[]
+  readonly durationLimits?: readonly VideoDurationLimit[]
 }
 
 /** Output frame picker metadata across resolution and aspect-ratio axes. */
@@ -289,6 +294,8 @@ export type ModelSpecView = ModelInfo
 
 /** Input accepted by {@link GenerationService.validate}. */
 export interface GenerationTaskDraft {
+  /** 视频输入必须先备案。与原始草稿一起确认和持久化，不下发为模型参数。 */
+  readonly realPersonMode?: boolean
   readonly model: ModelKey
   readonly params?: Readonly<Record<string, unknown>>
   readonly media?: readonly MediaInput[]
@@ -296,6 +303,7 @@ export interface GenerationTaskDraft {
 
 /** Runtime schema for untrusted task drafts. */
 export const GenerationTaskDraftSchema = z.strictObject({
+  realPersonMode: z.boolean().optional(),
   model: ModelKeySchema,
   params: z.record(z.string(), z.unknown()).default({}),
   media: z.array(z.strictObject({
@@ -367,6 +375,7 @@ export interface ConnectionRoute {
   readonly submissionToken?: string
   readonly taskId?: import('@hua/ids').GenTaskId
   readonly baseUrl?: string
+  readonly customEndpoint?: NonNullable<ProviderCallContext['customEndpoint']>
   /** The upstream's own model names by model key, from the connection. */
   readonly modelAliases?: Readonly<Record<string, string>>
   readonly connectionId: import('@hua/ids').ConnectionId
@@ -664,6 +673,7 @@ export class HuaGenerationService implements GenerationService {
       ...(route.signal === undefined ? {} : { signal: route.signal }),
       ...(route.taskId === undefined ? {} : { taskId: route.taskId }),
       ...(route.baseUrl === undefined ? {} : { baseUrl: route.baseUrl }),
+      ...(route.customEndpoint && { customEndpoint: route.customEndpoint }),
       ...(route.modelAliases === undefined ? {} : { modelAliases: route.modelAliases }),
       ...(route.cloudAccountId === undefined ? {} : { cloudAccountId: route.cloudAccountId }),
       ...(route.cloudEnvironment === undefined ? {} : { cloudEnvironment: route.cloudEnvironment }),
@@ -843,6 +853,7 @@ function cloneParamsUi(ui: ModelParamsUi): ModelParamsUi {
     defaults: { ...ui.defaults },
     fields: ui.fields.map(field => ({
       ...field,
+      ...(field.durationLimits && { durationLimits: structuredClone(field.durationLimits) }),
       ...(field.options === undefined ? {} : { options: field.options.map(option => ({ ...option })) }),
     })),
     ...(ui.frame === undefined ? {} : {
@@ -874,7 +885,7 @@ function modelView(spec: ModelSpec): ModelInfo {
       ...(spec.pricingProfile.billingMetric === undefined ? {} : { billingMetric: spec.pricingProfile.billingMetric }),
       ...(spec.pricingProfile.tiers === undefined ? {} : { tiers: [...spec.pricingProfile.tiers] }),
     },
-    ...(spec.ui === undefined ? {} : { ui: cloneParamsUi(spec.ui) }),
+    ...(spec.ui || spec.kind === 'video' ? { ui: cloneParamsUi(modelParamsUi(spec)) } : {}),
   }
 }
 

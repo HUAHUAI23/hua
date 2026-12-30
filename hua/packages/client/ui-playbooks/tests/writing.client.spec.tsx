@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { EMPTY_CHAT_SNAPSHOT } from '@deepseek-ai/dsh-client-ui-chat/client'
+import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ChainCompletion } from '@hua/chains'
 import type { BasisRef } from '@hua/documents'
@@ -56,6 +57,13 @@ function observeWorkspaceWidth() {
   onTestFinished(() => { vi.unstubAllGlobals() })
   return (width: number) => { act(() => { for (const resize of resized) resize(width) }) }
 }
+
+const destination = brandString<WorkspaceId>('workspace-a')
+const second = brandString<WorkspaceId>('workspace-b')
+const destinations = { items: [
+  { title: '雾港', path: '/a', workspaceId: destination },
+  { title: '雾港', path: '/b', workspaceId: second },
+] }
 
 /** 每次运行依次返回「稿件 1」「稿件 2」…。 */
 function setup({ method = STAGED_METHOD, episodes = 2 } = {}) {
@@ -114,7 +122,7 @@ function setup({ method = STAGED_METHOD, episodes = 2 } = {}) {
     dock.set(element ? { element, append: () => false, takeDraft } : undefined)
   }
   const mount = (place: PlaceStore = createPlaceStore(), actions: PlaybooksActions = bench.actions) => render(
-    <PlaybooksWorkspace actions={actions} dock={dock} documentCopy={documentCopy} place={place} queryClient={createPlaybooksQueryClient()}
+    <PlaybooksWorkspace actions={actions} destinations={destinations} dock={dock} documentCopy={documentCopy} place={place} queryClient={createPlaybooksQueryClient()}
       renderSlot={() => <><div ref={attach} /><textarea aria-label="会话" /></>}
       SessionProvider={({ children }) => <>{children}</>} t={createTranslator('zh')} />,
   )
@@ -1892,43 +1900,115 @@ describe('交给助手制作', () => {
     const { playbooks, actions, adopt, work } = setup({ episodes: 3 })
     for (const position of [at.outline, at.cast, at.episode(1), at.episode(2)]) await adopt(position)
     const view = playbooks.read(work.id, at.episode(1))
-    const append = vi.fn((_text: string) => true)
+    const start = vi.spyOn(actions, 'startProduction')
     const handoff = vi.spyOn(actions, 'handoff')
     render(<HandoffDialog view={view} actions={actions} t={createTranslator('zh')} onClose={vi.fn()} onReady={vi.fn()}
-      target={{ element: document.createElement('div'), append }} />)
+      destinations={destinations} place={createPlaceStore()} />)
     const boxes = screen.getAllByRole<HTMLInputElement>('checkbox')
     expect(boxes.map(box => box.checked)).toEqual([true, false, false])
     expect(boxes[2]?.disabled).toBe(true)
     expect(screen.getByText(zh.handoffMissing)).toBeTruthy()
     fireEvent.click(boxes[1]!)
     fireEvent.click(screen.getByText(zh.handoffPrepare))
-    await waitFor(() => { expect(append).toHaveBeenCalledTimes(1) })
+    await waitFor(() => { expect(start).toHaveBeenCalledTimes(1) })
     expect(handoff.mock.calls).toEqual([[work.id, 1], [work.id, 2]])
-    const text = append.mock.calls[0]![0]
+    expect(start.mock.calls[0]![1]).toBe('制作《雾港密信》第 1–2 集')
+    const text = start.mock.calls[0]![2]
     for (const episode of [1, 2]) expect(text).toContain(playbooks.handoff(work.id, episode).documentId)
     expect(text).not.toContain('第 3 集')
     expect(text).not.toContain(playbooks.read(work.id, at.outline).checkpoints[0]!.documentId)
   })
 
+  it('不分集的定稿只用作品名命名制作会话', async () => {
+    const { playbooks, actions, adopt, work } = setup({ method: {
+      ...STAGED_METHOD, stages: STAGED_METHOD.stages.slice(0, 1),
+      delivery: { stageId: at.cast.stageId, stepId: at.cast.stepId },
+    } })
+    await adopt(at.outline)
+    await adopt(at.cast)
+    const start = vi.spyOn(actions, 'startProduction')
+    render(<HandoffDialog view={playbooks.read(work.id, at.cast)} actions={actions} t={createTranslator('zh')}
+      onClose={vi.fn()} onReady={vi.fn()} destinations={destinations} place={createPlaceStore()} />)
+    fireEvent.click(screen.getByText(zh.handoffPrepare))
+    await waitFor(() => { expect(start.mock.calls[0]?.[1]).toBe('制作《雾港密信》') })
+  })
+
+  it('跳选时标题不包含未选集数', async () => {
+    const { playbooks, actions, adopt, work } = setup({ episodes: 3 })
+    for (const position of [at.outline, at.cast, at.episode(1), at.episode(2), at.episode(3)]) await adopt(position)
+    const view = playbooks.read(work.id, at.episode(1))
+    const start = vi.spyOn(actions, 'startProduction')
+    render(<HandoffDialog view={view} actions={actions} t={createTranslator('en')} onClose={vi.fn()} onReady={vi.fn()}
+      destinations={destinations} place={createPlaceStore()} />)
+    fireEvent.click(screen.getAllByRole('checkbox')[2]!)
+    fireEvent.click(screen.getByText('Add to conversation'))
+    await waitFor(() => { expect(start.mock.calls[0]?.[1]).toBe('Produce “雾港密信” · Episodes 1, 3') })
+  })
+
   it('把已采用的成稿写入会话输入框，不自动发送', async () => {
-    const { adopt, actions, work } = setup({ episodes: 1 })
+    const { open, adopt, actions, work, composer } = setup({ episodes: 1 })
     for (const position of [at.outline, at.cast, at.episode(1)]) await adopt(position)
     const place = createPlaceStore()
-    const dock = createConversationDock()
-    const append = vi.fn(() => true)
-    const element = document.createElement('div')
-    document.body.append(element)
-    act(() => { dock.set({ element, append }) })
-    render(<PlaybooksWorkspace actions={actions} dock={dock} documentCopy={documentCopy} place={place}
-      queryClient={createPlaybooksQueryClient()} t={createTranslator('zh')} />)
-    fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
-    await waitFor(() => { expect(primary().textContent).toBe(zh.barHandoff) })
+    place.write({ handoffs: { [work.id]: second } })
+    const start = vi.spyOn(actions, 'startProduction')
+    await open(place)
+    fireEvent.change(composer(), { target: { value: '保留要求' } })
+    fireEvent.click(primary())
+    expect(screen.getByTestId('handoff-workspace').title).toBe('/b')
+    fireEvent.click(await screen.findByText(zh.handoffPrepare))
+    await waitFor(() => { expect(start).toHaveBeenCalledTimes(1) })
+    expect(start).toHaveBeenCalledWith(second, '制作《雾港密信》第 1 集', expect.stringMatching(new RegExp(`雾港密信[^]*split_text_to_canvases[^]*第 1 集.*v1[^]*${work.id}`)),
+      expect.objectContaining({ title: '请制作《雾港密信》', body: '第 1 集（v1）' }), expect.any(AbortSignal))
+    expect(composer().value).toBe('保留要求')
+  })
+
+  it('定稿版本变化时停止整次交接，不把缺集的要求带到新会话', async () => {
+    const { open, adopt, actions, playbooks, work } = setup({ episodes: 1 })
+    for (const position of [at.outline, at.cast, at.episode(1)]) await adopt(position)
+    vi.spyOn(actions, 'handoff').mockResolvedValue({ ...playbooks.handoff(work.id, 1), version: 2 })
+    const start = vi.spyOn(actions, 'startProduction')
+    await open()
     fireEvent.click(primary())
     fireEvent.click(await screen.findByText(zh.handoffPrepare))
-    await waitFor(() => { expect(append).toHaveBeenCalledTimes(1) })
-    expect(append).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`雾港密信[^]*split_text_to_canvases[^]*第 1 集.*v1[^]*${work.id}`)),
-      expect.objectContaining({ title: '请制作《雾港密信》', body: '第 1 集（v1）' }))
-    element.remove()
+    expect(await screen.findByText(zh.handoffFailed)).toBeTruthy()
+    expect(start).not.toHaveBeenCalled()
+  })
+
+  it('制作画布按作品和文档匹配，旧稿与最新定稿可分别打开', async () => {
+    const { open, adopt, actions, playbooks, work } = setup({ episodes: 1 })
+    for (const position of [at.outline, at.cast, at.episode(1)]) await adopt(position)
+    const draft = { ...playbooks.handoff(work.id, 1), scriptId: work.id }
+    const old = newCanvasId()
+    const latest = newCanvasId()
+    vi.spyOn(actions, 'listCanvases').mockResolvedValue([
+      { id: old, title: '雨声', workspaceTitle: '雾港', draft: { ...draft, version: 2 } },
+      { id: latest, title: '雨声', workspaceTitle: '晴川', draft },
+      { id: newCanvasId(), title: '别的作品', draft: { ...draft, scriptId: brandString<ScriptId>(uuidv7()) } },
+    ])
+    const navigate = vi.spyOn(actions, 'openCanvas')
+    await open()
+    fireEvent.click(await screen.findByRole('button', { name: zh.productionCanvases }))
+    expect(screen.getByText(/雾港 · 旧稿 · v2/)).toBeTruthy()
+    expect(screen.getByText(/晴川 · 当前定稿 · v1/)).toBeTruthy()
+    expect(screen.queryByText('别的作品')).toBeNull()
+    const buttons = screen.getAllByRole('button', { name: zh.backToCanvas })
+    fireEvent.click(buttons[0]!)
+    fireEvent.click(buttons[1]!)
+    expect(navigate.mock.calls).toEqual([[old], [latest]])
+  })
+
+  it('工作区失效后默认当前工作区，没有可用目录时不能交接', async () => {
+    const { playbooks, actions, adopt, work } = setup({ episodes: 1 })
+    for (const position of [at.outline, at.cast, at.episode(1)]) await adopt(position)
+    const place = createPlaceStore()
+    place.write({ handoffs: { [work.id]: 'removed' } })
+    const props = { actions, place, view: playbooks.read(work.id, at.episode(1)), t: createTranslator('zh'), onClose: vi.fn(), onReady: vi.fn() }
+    const modal = render(<HandoffDialog {...props} destinations={{ items: [] }} />)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: zh.handoffPrepare }).disabled).toBe(true)
+    modal.rerender(<HandoffDialog {...props} destinations={{ ...destinations, current: second }} />)
+    expect(screen.getByTestId('handoff-workspace').title).toBe('/b')
+    fireEvent.click(screen.getByText(zh.handoffPrepare))
+    await waitFor(() => { expect(place.read().handoffs?.[work.id]).toBe(second) })
   })
 
   it('成稿不是最新时提示原因', async () => {

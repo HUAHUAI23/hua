@@ -13,6 +13,7 @@ it('第二镜手改只注入一次，预算拒绝保留计划，更新指南后�
   const { id } = ctx.canvas.create({ title: '雨夜送信' })
   ctx.canvas.bindSession(id, agent.session.id)
   const person = { author: 'person', clientId: 'board' } as const
+  ctx.canvas.apply(id, [{ op: 'set_generation_default', kind: 'image', choice: { model: openAIImageSpec.key, params: {} } }], person)
   const { created } = ctx.canvas.apply(id, shots.map((prompt, i) => ({
     op: 'add_node', tempId: 'shot' + i,
     node: { nodeType: 'image_generation', title: '镜' + (i + 1), prompt, model: openAIImageSpec.key },
@@ -63,10 +64,10 @@ it('第二镜手改只注入一次，预算拒绝保留计划，更新指南后�
     catalog: catalog[0]!.content, guide: run.results[0]!.content, refusal: run.results[2]!.content }).toMatchSnapshot()
   const messages = agent.session.deriveMessages()
   const name = 'director-board'
-  expect(JSON.stringify(run.results[0])).toContain('# director-board/v5')
+  expect(JSON.stringify(run.results[0])).toContain('# director-board/v6')
   const replacement = vi.spyOn(ctx.skills, 'get').mockResolvedValue({
     name, description: '新版', invocation: { modelInvocable: true, userInvocable: false },
-    source: 'bundled', provider: 'replacement', content: '# director-board/v6', metadata: { version: 'director-board/v6' },
+    source: 'bundled', provider: 'replacement', content: '# director-board/v7', metadata: { version: 'director-board/v7' },
   })
   ctx.canvas.apply(id, [{ op: 'update_node', nodeId, patch: { nodeType: 'image_generation', prompt: '正午' } }], person)
   const data = await ctx.sessionData.create(SessionId('restored'), { agentPreset: presetId }, { seed: structuredClone(run.events) })

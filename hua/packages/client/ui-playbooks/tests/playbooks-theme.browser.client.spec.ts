@@ -172,6 +172,7 @@ const actions = {
   reconcile: unused,
   decide: unused,
   exportWork: async () => ({ content: '雨夜归客', warnings: [] }),
+  startProduction: unused,
   handoff: unused,
   watchChain: unused,
   amend: unused,

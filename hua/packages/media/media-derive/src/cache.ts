@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { lstat, mkdtemp, readFile, rename, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { Ffmpeg } from '@hua/ffmpeg'
 import { processImage, type ImageRuntime } from './image.ts'
 import type { VideoRecipe, VideoSource } from './recipe.ts'
@@ -61,7 +61,8 @@ export class VideoFiles {
 
   /** Publish the entire set in one rename only after decoding and validating each temporary PNG. */
   async generate(ffmpeg: Pick<Ffmpeg, 'run' | 'probe'>, path: string, signal: AbortSignal) {
-    const staging = await mkdtemp(this.destination + '.tmp-')
+    // FFmpeg opens the sample and PNG paths itself. Keep the recipe digest out of its temporary paths.
+    const staging = await mkdtemp(join(dirname(this.destination), '.tmp-'))
     const images: Png[] = []
     let flat = false
     try {

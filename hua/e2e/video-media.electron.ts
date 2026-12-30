@@ -20,9 +20,37 @@ test('视频节点与版本条显示封面，续接节点显示尾帧，播放�
     const versions = listNodeVersions(shot)
     await expect(versions).toHaveCount(2)
     await expect(versions.first()).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.locator('[data-node-toolbar] a[download]')).toHaveAttribute('download', '镜头一视频.mp4')
     await page.locator('[data-node-toolbar]').getByRole('button', { name: /fullscreen|全屏查看/i }).click()
     await expect(viewer.locator('video')).toBeVisible()
     await expect(viewer.getByTestId('hua-media-counter')).toHaveCount(0)
+    await expect(viewer.locator('video').locator('..')).toHaveCSS('border-left-width', '0px')
+    // Linux Electron 中切换桌面外壳设置的窗口属性，测量实际标题位置。
+    const offsets = await viewer.locator('header h2').evaluate(title => {
+      const root = document.documentElement
+      const attributes = ['data-platform', 'data-fullscreen', 'data-windows-titlebar']
+      const previous = attributes.map(name => [name, root.getAttribute(name)] as const)
+      try {
+        root.removeAttribute('data-windows-titlebar')
+        root.setAttribute('data-platform', 'darwin')
+        root.removeAttribute('data-fullscreen')
+        const mac = title.getBoundingClientRect().left
+        root.setAttribute('data-fullscreen', '')
+        const fullscreen = title.getBoundingClientRect().left
+        root.setAttribute('data-platform', 'win32')
+        root.removeAttribute('data-fullscreen')
+        root.setAttribute('data-windows-titlebar', '')
+        return { mac, fullscreen, windows: title.getBoundingClientRect().left }
+      } finally {
+        for (const [name, value] of previous) {
+          if (value === null) root.removeAttribute(name)
+          else root.setAttribute(name, value)
+        }
+      }
+    })
+    expect(offsets.mac).toBeGreaterThanOrEqual(88)
+    expect(offsets.fullscreen).toBeLessThan(offsets.mac)
+    expect(offsets.windows).toBe(offsets.fullscreen)
     await page.keyboard.press('Escape')
     await expect(viewer).toBeHidden()
 

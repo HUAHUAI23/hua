@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ModelKeySchema, type CanvasEdge, type CanvasNode, type NodeMediaSlots } from '@hua/contracts'
 import { newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId, type NodeId } from '@hua/ids'
@@ -10,7 +10,7 @@ import { defaultMediaUrlFor, type CanvasTranslate } from '../src/client/node-reg
 import type { GenerationModelOption, ModelMediaCapabilities } from '../src/types.ts'
 import type { VideoInputChange } from '../src/video-input.ts'
 
-afterEach(cleanup)
+afterEach(() => { cleanup(); vi.useRealTimers() })
 
 const translate: CanvasTranslate = (key, params = {}) =>
   [key, ...Object.values(params)].join(' ')
@@ -46,6 +46,36 @@ function form(node: CanvasNode, options: { nodes?: CanvasNode[]; edges?: CanvasE
 }
 
 describe('video media form', () => {
+  it('retries video references and picker covers independently and falls back to the original video', () => {
+    vi.useFakeTimers()
+    const source = video('Shot A', {}, true)
+    const reference = uploaded()
+    form(video('B', { referenceVideos: [reference] }), { nodes: [source] })
+    const slot = document.querySelector<HTMLElement>('[data-media-slot="referenceVideos"]')!
+    const dialog = document.querySelector('dialog')!
+    dialog.showModal = () => { dialog.open = true }
+    fireEvent.click(within(slot).getByRole('button', { name: 'assetPicker' }))
+    const selected = slot.querySelector('img')!
+    const choice = dialog.querySelector('img')!
+    expect(selected.src).toContain('?v=poster')
+    expect(choice.src).toContain('?v=poster')
+    fireEvent.error(selected)
+    fireEvent.error(choice)
+    expect(slot.querySelector('[aria-busy="true"]')).toBeTruthy()
+    act(() => { vi.advanceTimersByTime(1000) })
+    const recovered = dialog.querySelector('img')!
+    expect(recovered).not.toBe(choice)
+    expect(recovered.src).toBe(choice.src)
+    fireEvent.load(recovered)
+    for (const delay of [3000, 10000]) {
+      fireEvent.error(slot.querySelector('img')!)
+      act(() => { vi.advanceTimersByTime(delay) })
+    }
+    fireEvent.error(slot.querySelector('img')!)
+    expect(slot.querySelector('video')?.getAttribute('src')).toBe(defaultMediaUrlFor(reference.source.mediaObjectId))
+    expect(dialog.querySelector('img')).toBe(recovered)
+  })
+
   it('switches mode, swaps frames, and turns one image into a reference', () => {
     const first = uploaded()
     const last = uploaded()

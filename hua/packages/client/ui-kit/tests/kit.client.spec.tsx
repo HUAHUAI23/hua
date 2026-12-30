@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  AdvancedSettings, Button, ConfirmDeleteDialog, Dialog, EmptyState, Field, FormDialog, isSaveShortcut, kitZh, PopoverPortal, ProjectTime, RadioCards, SecretInput, Select,
+  AdvancedSettings, Button, ConfirmDeleteDialog, Dialog, EmptyState, Field, FormDialog, isSaveShortcut, kitZh, KnowledgeCover, knowledgeCovers, PopoverPortal, ProjectTime, RadioCards, SecretInput, Select,
   Steps, TextArea, TextInput, type KitTranslate,
 } from '../src/client/index.ts'
 
@@ -377,4 +377,14 @@ describe('other controls', () => {
     render(<Button>按钮</Button>)
     expect(screen.getByRole<HTMLButtonElement>('button').type).toBe('button')
   })
+})
+
+it('renders distinct miniature covers and never loads a remote image', () => {
+  const { container, rerender } = render(<>{knowledgeCovers.map(cover => <KnowledgeCover key={cover} cover={cover} width={18} />)}</>)
+  const icons = container.querySelectorAll('svg[width="18"]')
+  expect(new Set([...icons].map(icon => icon.querySelector('g')?.innerHTML)).size).toBeGreaterThanOrEqual(12)
+  rerender(<KnowledgeCover cover="https://example.org/cover.jpg" />)
+  expect(container.querySelector('image')).toBeNull()
+  rerender(<KnowledgeCover cover="data:image/webp;base64,YQ==" />)
+  expect(container.querySelector('image')?.getAttribute('href')).toBe('data:image/webp;base64,YQ==')
 })

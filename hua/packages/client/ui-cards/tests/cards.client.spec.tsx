@@ -163,7 +163,7 @@ it('旧计划回执仍可直接定位逐镜节点', async () => {
   const view = render(<ChainCard {...card as never as ComponentProps<typeof ChainCard>} />)
   fireEvent.click(view.getByRole('button', { name: zh.chainLive }))
   const entries = await view.findAllByRole('button', { name: new RegExp(`^${zh.locate}`) })
-  expect(entries.map(entry => entry.textContent.trim())).toEqual([`${zh.locate} sh_aaaa`])
+  expect(entries.map(entry => entry.textContent.trim())).toEqual([`${zh.locate} 镜头 1`])
   await act(async () => { fireEvent.click(entries[0]!) })
   expect(locate).toHaveBeenCalledExactlyOnceWith(canvasId, nodeId)
 })
@@ -338,11 +338,12 @@ function review(chain: string, application: string, details: object, running = f
   }
   const openPrompt = vi.fn()
   const applyChain = vi.fn()
+  const adjustDurations = vi.fn()
   const cancelChain = vi.fn()
   const openDocument = vi.fn()
   const locateAsset = vi.fn()
   const actions = {
-    openPrompt, applyChain, cancelChain, openDocument, locateAsset, onReset: () => vi.fn(),
+    openPrompt, applyChain, adjustDurations, cancelChain, openDocument, locateAsset, onReset: () => vi.fn(),
     async *watchChain(_session: string, _id: string, signal: AbortSignal) {
       yield {
         run: { ...meta, scope, styleBaseRev, id: runId, seq: 1 },
@@ -357,7 +358,7 @@ function review(chain: string, application: string, details: object, running = f
   const input = { ...props, sessionId: 'session', actions, toolName: chain === 'assets_extract' ? 'extract_assets' : 'chain_read', block: { args: { value: () => undefined }, meta: { presentationMeta: meta } } }
   const view = render(<Card {...input as ComponentProps<typeof Card>} />)
   fireEvent.click(view.getByText(en.chainLive))
-  return { view, openPrompt, applyChain, cancelChain, openDocument, locateAsset, runId, scope }
+  return { view, openPrompt, applyChain, adjustDurations, cancelChain, openDocument, locateAsset, runId, scope }
 }
 
 it.each([undefined, 'en'] as const)('edits the storyboard result in its task language (%s) on an English UI', { timeout: 30000 }, async locale => {
@@ -412,11 +413,49 @@ it.each([
   expect(applyChain).not.toHaveBeenCalled()
 })
 
+it.each([false, true])('adjusts the reloaded plan in one step and checks remaining blockers (%s)', async blocked => {
+  const plan = (adjusted: boolean) => ({ graph: { items: [2, 3, 6].map((before, index) => ({
+    identity: { shotId: 's0' + String(index + 1), documentId: 'doc' },
+    nodes: [{ nodeType: 'video_generation', title: 'Harbor' }],
+    report: {
+      mode: ['text_to_video', 'first_frame', 'first_last_frame'][index],
+      issues: blocked && index === 2 ? [{ code: 'missing_first_frame_model', severity: 'error' }] : [],
+      blockedRefs: [], durationSeconds: Math.max(before, 4), availableDurationSeconds: [4, 6, 8],
+      adjustments: adjusted || before >= 4 ? [] : [{ code: 'duration_clamped', before, after: 4 }],
+    },
+  })) } })
+  const { view, applyChain, adjustDurations, runId } = review('shots_compile', 'direct', plan(false))
+  const insert = await view.findByText(en.chainInsert)
+  expect(insert.matches(':disabled')).toBe(true)
+  for (const [index, n] of [2, 3, 6].entries()) {
+    expect(view.getByText('Shot ' + String(index + 1) + ' · Harbor').closest('article')?.textContent).toContain(`Requested ${n} s · Available 4, 6, 8 s`)
+  }
+  const text = view.container.textContent
+  for (const label of [en.shotTextVideo, en.shotFirstVideo, en.shotBothVideo, en.shotAdjust]) expect(text).toContain(label)
+  expect(text?.includes(en.shotFrame)).toBe(blocked)
+  expect(text).not.toMatch(/s0[123]|text_to_video|first_frame|first_last_frame|missing_first_frame_model|Blocked/)
+  expect(text).not.toContain(runId)
+  expect(view.getAllByText(/Nearest 4 s/)).toHaveLength(2)
+  adjustDurations.mockResolvedValue({
+    run: { id: runId, seq: 2, application: 'direct', chain: 'shots_compile', status: 'succeeded', progress: { completed: 3, total: 3 } },
+    outcome: { runId, status: 'succeeded', candidate: { chain: 'shots_compile', ...plan(true) }, receipts: [], diagnostics: [], usage: { amount: 0, currency: 'CNY' } },
+  })
+  await act(async () => { fireEvent.click(view.getByText(en.adjustDurations)) })
+  expect(adjustDurations).toHaveBeenCalledExactlyOnceWith('session', runId)
+  expect(view.queryByText(en.adjustDurations)).toBeNull()
+  expect(view.getAllByText(/Requested 4 s/)).toHaveLength(2)
+  expect(view.getByText(/Requested 6 s/)).toBeTruthy()
+  expect(applyChain).not.toHaveBeenCalled()
+  expect(insert.matches(':disabled')).toBe(blocked)
+  await act(async () => { fireEvent.click(insert) })
+  expect(applyChain).toHaveBeenCalledTimes(blocked ? 0 : 1)
+})
+
 it('disables the entire graph and locates a blocked reference and source document', async () => {
   const { view, applyChain, locateAsset, openDocument, scope } = review('shots_compile', 'direct', {
-    graph: { items: [{ identity: { shotId: 's02', documentId: 'doc' }, report: {
-      issues: [], blockedRefs: [{ refKey: 'char_lin', reason: 'missing' }],
-      adjustments: [{ code: 'duration', before: 7, after: 8 }],
+    graph: { items: [{ identity: { shotId: 's02', documentId: 'doc' }, nodes: [], report: {
+      issues: [], blockedRefs: [{ refKey: 'char_lin', reason: 'reference_without_image' }],
+      adjustments: [{ code: 'duration_clamped', before: 7, after: 8 }],
     } }] },
   })
   const insert = await view.findByText(en.chainInsert)
@@ -424,9 +463,11 @@ it('disables the entire graph and locates a blocked reference and source documen
   fireEvent.click(insert)
   expect(applyChain).not.toHaveBeenCalled()
   expect(view.getByText(/7 → 8/)).toBeTruthy()
-  await act(async () => { fireEvent.click(view.getByText('char_lin')) })
+  expect(view.container.textContent).toContain(en.shotImage)
+  expect(view.container.textContent).not.toMatch(/char_lin|reference_without_image|duration_clamped|Duration needs adjustment/)
+  await act(async () => { fireEvent.click(view.getByText(en.openAssetBoard)) })
   expect(locateAsset).toHaveBeenCalledWith({ scope, ref: 'char_lin' })
-  await act(async () => { fireEvent.click(view.getByText('s02')) })
+  await act(async () => { fireEvent.click(view.getByText('Shot 1')) })
   expect(openDocument).toHaveBeenCalledWith('doc')
 })
 
@@ -451,14 +492,37 @@ it('locates a report entry without offering a write action', async () => {
   const shots = ['s01', 's02'].map(shotId => ({ shotId, evidence: 'rain', deviations: [], suggestions: [], unknowns: [] }))
   const { view } = review('review', 'none', { shots })
   fireEvent.change(await view.findByRole('combobox'), { target: { value: '1' } })
-  expect(view.queryByText(/s01 · rain/)).toBeNull()
-  expect(view.getByText('s02 · rain')).toBeTruthy()
+  expect(view.queryByText(/Shot 1 · rain/)).toBeNull()
+  expect(view.getByText('Shot 2 · rain')).toBeTruthy()
   expect(view.getByRole('button').textContent).toBe(en.editPrompts)
+})
+
+it('shows the current mode and duration range and keeps a stale plan visible', async () => {
+  const { view, adjustDurations } = review('shots_compile', 'direct', {
+    graph: { items: [{ identity: { shotId: 'sh_dock', documentId: 'doc' },
+      nodes: [{ nodeType: 'video_generation', title: 'sh_dock' }],
+      report: {
+        mode: 'reference_images', durationSeconds: 4, availableDurationSeconds: [6, 5, 4, 4],
+        issues: [], blockedRefs: [], adjustments: [
+          { code: 'mode_fallback', before: 'first_frame', after: 'reference_images' },
+          { code: 'duration_clamped', before: 2, after: 4 },
+        ],
+      } }] },
+  })
+  adjustDurations.mockRejectedValue(new Error('HUA_CHAIN_STALE_INPUT'))
+  const adjust = await view.findByText(en.adjustDurations)
+  expect(view.getByText('Shot 1')).toBeTruthy()
+  expect(view.getByText(/Available 4–6 s/)).toBeTruthy()
+  expect(view.getByText(en.shotFirstVideo + ' → ' + en.shotRefVideo)).toBeTruthy()
+  await act(async () => { fireEvent.click(adjust) })
+  expect(view.getByRole('alert').textContent).toBe(en.shotStale)
+  expect(adjust.matches(':disabled')).toBe(true)
+  expect(view.container.textContent).not.toMatch(/sh_dock|mode_fallback|reference_images|first_frame|HUA_CHAIN/)
 })
 
 it('shows the insertion action for a graph with no blocking diagnostics', async () => {
   const { view, applyChain, runId } = review('shots_compile', 'direct', {
-    graph: { items: [{ identity: { shotId: 's01', documentId: 'doc' },
+    graph: { items: [{ identity: { shotId: 's01', documentId: 'doc' }, nodes: [],
       report: { issues: [], blockedRefs: [], adjustments: [] } }] },
   })
   const insert = await view.findByText(en.chainInsert)

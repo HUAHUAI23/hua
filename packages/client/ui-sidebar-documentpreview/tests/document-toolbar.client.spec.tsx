@@ -288,11 +288,42 @@ describe('document toolbar', () => {
     h.controller.abort()
   })
 
+  it.each(['mp4', 'WEBM', 'mov', 'm4v', 'mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac'])(
+    'streams .%s without a complete document read and keeps external open on decode failure', async (suffix) => {
+      const h = harness({})
+      const base = h.props()
+      const info = base.useTabInfo()
+      const address = 'dsh-resource://file/session/s-1/work/clip%20%26%20sound.' + suffix
+      const props: TextPreviewProps = {
+        ...base,
+        useTabInfo: () => ({ ...info, tab: { ...info.tab, contentId: address, navigation: { ...info.tab.navigation, address } } }),
+      }
+      h.setVersion(undefined)
+      const view = render(<TextPreview {...props} />)
+      expect(view.container.querySelector('[data-textpreview-state="loading"]')).not.toBeNull()
+      h.setVersion('v1')
+      view.rerender(<TextPreview {...props} />)
+      await settle()
+      const kind = ['mp4', 'WEBM', 'mov', 'm4v'].includes(suffix) ? 'video' : 'audio'
+      const player = view.container.querySelector<HTMLMediaElement>(kind + '[controls]')!
+      expect(player.preload).toBe('metadata')
+      const url = new URL(player.src, 'http://localhost')
+      expect(url.pathname).toBe('/workspace-media')
+      expect(url.searchParams.get('sessionId')).toBe('s-1')
+      expect(url.searchParams.get('path')).toContain('clip & sound.' + suffix)
+      fireEvent.error(player)
+      expect(view.container.querySelector('[data-slot="sidebar.right.tab.document.unpreviewable"]')?.getAttribute('data-slot-path')).toBe(ABSOLUTE_PATH)
+      expect(h.read).not.toHaveBeenCalled()
+      expect(h.bytes).not.toHaveBeenCalled()
+      h.controller.abort()
+    },
+  )
+
   it('shows the unsupported empty state for a known binary suffix with no renderer, reading nothing', async () => {
     const h = harness()
     const base = h.props()
     const info = base.useTabInfo()
-    const address = 'dsh-resource://file/session/s-1/work/clip.mp4'
+    const address = 'dsh-resource://file/session/s-1/work/clip.avi'
     const props: TextPreviewProps = {
       ...base,
       useTabInfo: () => ({ ...info, tab: { ...info.tab, contentId: address, navigation: { ...info.tab.navigation, address } } }),

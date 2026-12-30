@@ -94,8 +94,8 @@ it('旧七种卡与复刻范围卡按调用名和版本分派，错配回退，�
   expect(view.getAllByText(/runId=/)).toHaveLength(2)
   expect(view.getByText(/部分费用尚未确认/)).toBeTruthy()
   fireEvent.click(view.getByText(/查看差异/))
-  expect(view.getByText('sh_2 · 视频提示词')).toBeTruthy()
-  expect(view.getByText('已保留分镜文档 doc')).toBeTruthy()
+  expect(view.getByText('变更 1 · 视频提示词')).toBeTruthy()
+  expect(view.getByText('已保留分镜文档')).toBeTruthy()
 })
 
 it('重放排队卡时已结束的作业不会报告取消成功', async () => {

@@ -1,10 +1,10 @@
-/** Free connection test: authenticated model-list requests with a deadline shared by keychain and HTTP. */
+/** Free model listing or HEAD requests to configured relay paths with one deadline. */
 
 import { credentialRef, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
-import { byokTransport, savedKey } from './byok.ts'
+import { byokTransport, pathContainsKey, savedKey } from './byok.ts'
 import type { GenerationVendors } from './generation-vendors.ts'
 import type { ConnectionRecord } from './index.ts'
-import { validChatId } from './types.ts'
+import { endpointOperations, validChatId } from './types.ts'
 import { endpoint, protocol } from './llm.ts'
 
 /**
@@ -30,6 +30,8 @@ export interface ConnectionTestResult {
   readonly latencyMs: number
   readonly message: string
   readonly status?: number
+  /** Request pathname without origin, credentials or query. */
+  readonly path?: string
 }
 
 type Diagnostic = Omit<ConnectionTestResult, 'latencyMs'>
@@ -123,11 +125,19 @@ const probeMessages: Record<ConnectionTestOutcome, string> = {
   cancelled: '测试已取消', skipped: '已跳过测试',
 }
 
+function diagnosticPath(path: string, key: string): string {
+  const masked = path.replaceAll(key, '••••')
+  // 混合编码时不回显解码后的路径，避免引入控制字符或改变路径段。
+  return pathContainsKey(masked, key) ? '/••••' : masked
+}
+
 async function listModels(
   record: ConnectionRecord,
   credentials: Pick<CredentialProvider, 'resolve'> | undefined,
   signal: AbortSignal,
+  reportPath: (path: string) => void,
   vendors?: GenerationVendors,
+  model?: string,
 ): Promise<Diagnostic> {
   if (record.source !== 'byok') return failure('unsupported', '暂不支持测试云端连接')
   const plugin = vendors?.get(record.vendor)
@@ -158,6 +168,24 @@ async function listModels(
   }
 
   signal.throwIfAborted()
+  if (record.endpoints) {
+    const transport = byokTransport(record, key, signal, { request: fetch }, () => { signal.throwIfAborted() })
+    const name = model && (record.modelAliases?.[model] ?? model.split('/').at(-1))
+    for (const operation of endpointOperations(record.format, record.kind)) {
+      const url = transport.customEndpoint(operation, name || 'probe', 'probe')
+      if (!url) continue
+      const path = diagnosticPath(url.pathname, key)
+      reportPath(path)
+      // HEAD 不创建收费任务。只支持 POST 的中转和不存在的探测任务都不能验证密钥。
+      const response = await transport.request(url, { method: 'HEAD' }).catch(() => undefined)
+      if (!response) return { ...failure('unreachable', probeMessages.unreachable), path }
+      const { status } = response
+      if (response.ok || status === 405 || (operation === 'videoQuery' && status === 404)) continue
+      const result = rejected(status, '')
+      return { ...result, path, message: `${path} · HTTP ${status} · ${probeMessages[result.outcome]}` }
+    }
+    return { ok: true, outcome: 'unverified', message: probeMessages.unverified }
+  }
   if (plugin?.probe && record.kind !== 'llm') {
     const transport = byokTransport(record, key, signal, { request: fetch }, () => { signal.throwIfAborted() })
     const { outcome, status } = await plugin.probe({ kind: record.kind, format: record.format, baseUrl: base, signal, transport })
@@ -172,13 +200,17 @@ async function listModels(
   let last: Diagnostic = failure('endpoint', '上游未返回有效的模型列表，请检查地址与协议')
   let notFound = 0
   for (const url of urls) {
-    const response = await fetch(url, { method: 'GET', headers, redirect: 'error', signal })
+    const path = diagnosticPath(new URL(url).pathname, key)
+    if (record.kind !== 'llm') reportPath(path)
+    const response = await fetch(url, { method: 'GET', headers, redirect: 'error', signal }).catch(() => undefined)
+    if (!response) return { ...failure('unreachable', probeMessages.unreachable), ...(record.kind !== 'llm' && { path }) }
     const { status } = response
     const text = await readText(response) ?? ''
     if (response.ok && isListing(text, google)) return { ok: true, outcome: 'ok', status, message: '连接成功，已获取模型列表' }
     last = response.ok
       ? { ...failure('endpoint', '上游未返回有效的模型列表，请检查地址与协议'), status }
       : rejected(status, text)
+    if (record.kind !== 'llm') last = { ...last, path }
     if (status === 404) notFound++
     // A refused key, an empty account or a failing service is the same at every address.
     if (last.outcome !== 'endpoint') return last
@@ -197,21 +229,23 @@ export async function testConnection(
   controller: AbortController,
   timeoutMs: number,
   vendors?: GenerationVendors,
+  model?: string,
 ): Promise<ConnectionTestResult> {
   const start = performance.now()
   if (!record) return { ...failure('cancelled', '找不到该连接'), latencyMs: 0 }
   const { signal } = controller
   const timer = setTimeout(() => { controller.abort('timeout') }, timeoutMs)
+  let activePath: string | undefined
   const cancelled = Promise.withResolvers<Diagnostic>()
   signal.addEventListener('abort', () => {
     cancelled.resolve(signal.reason === 'timeout'
-      ? failure('unreachable', '连接测试超时，请检查网络后重试')
+      ? { ...failure('unreachable', '连接测试超时，请检查网络后重试'), ...(activePath && { path: activePath }) }
       : failure('cancelled', '连接已更改或测试已取消'))
   }, { once: true })
   try {
     const result = await Promise.race([
       cancelled.promise,
-      listModels(record, credentials, signal, vendors).catch(() => failure('unreachable', '无法连接上游，请检查网络和地址')),
+      listModels(record, credentials, signal, path => { activePath = path }, vendors, model).catch(() => failure('unreachable', '无法连接上游，请检查网络和地址')),
     ])
     return { ...result, latencyMs: Math.round(performance.now() - start) }
   } finally {

@@ -17,6 +17,8 @@ GEN 提供图片、视频和音频生成的 Host 服务定义。它维护 `Model
 
 ## 从画布创建草稿
 
+助手只继承画布选择的模型、分辨率与比例。换模型时先用原模型尺寸表解析分辨率和比例，再映射到目标模型的字段。视频时长取自模型选项或参数范围，并按分辨率、任务模式和参考图取交集。自动值 `-1` 与可选秒数分别处理。
+
 人和 Agent 共用 `ctx.generation.fromCanvasNode(canvasId, nodeId)`。它读取一次画布，以生图节点的 prompt 为准，按 order 解析媒体库对象、上传图片和上游已选输出。缺失的可选输入跳过，必填输入缺失、未选模型或提示词为空时报 `HUA_GEN_INVALID_CONFIG`。节点不存在沿用 `HUA_CANVAS_NODE_NOT_FOUND`，非生图节点、非图片模型和视频输入报 `HUA_GEN_UNSUPPORTED`。未挂载画布服务时报 `HUA_GEN_CANVAS_UNAVAILABLE`。
 
 返回值是通过 ModelSpec 校验的原始草稿，保留模型转换前的字段，供 `validate` 后估价和 `genTasks.create` 共用。调用方另传带发起人信息的 `canvas_node` 来源，审批和提交之间不重读节点。
@@ -36,3 +38,5 @@ GEN 提供图片、视频和音频生成的 Host 服务定义。它维护 `Model
 直接模式的云端请求只取得账号绑定。未报价记录带有 direct 标记，金额占位值不表示免费或实际费用。
 
 引用已标注的上传图片时默认使用原图，手动选用标注版本后使用该版本。
+
+`GenerationTaskDraft.realPersonMode` 是由任务服务执行的视频输入要求。它保留在审批与持久化草稿内，不传入厂商模型参数。

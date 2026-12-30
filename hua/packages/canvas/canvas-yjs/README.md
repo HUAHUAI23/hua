@@ -4,6 +4,8 @@ Host provider for authoritative canvas rooms. It restores each room from its lat
 
 桌面端通过配置传入当前 hua 配置目录，画布列表的 `desktopProfileDir` 供引用菜单识别默认工作区。其他启动方式省略此字段。
 
+`canvas.edit` 的 `set_generation_default` 操作与助手共用画布写入路径。两类默认值独立存放在 Y.Doc 的 `meta`，随画布复制、备份及恢复。
+
 `canvas.create` 在默认工作区登记完成后解析会话归属。
 
 `canvas.create` 在默认工作区准备失败时返回 `canvas/workspace-unavailable`，此时尚未写入画布，可以重试。
@@ -67,6 +69,8 @@ CHN 计划通过 `CanvasService.insertPlan` 应用。Host 检查画布或项目�
 迁移 v11 增加 `keep_here`。`keepWorkspace(projectId)` 记录用户同意在该工作区做多部片子，`workspaces()` 以 `keepHere` 返回。改名和重新登记同一目录后保留。
 
 资产键冲突时，画布文字、提示词和文档版本按编译器共用的 `extractReferences` 返回的原文区间改写。`@char_1` 和 `@char_char_1` 指向同一资产时一起换为新键，其余文字保留原样。
+
+v13 在同一事务中用 `canvas_split_drafts` 记录每批画布对应的作品、定稿文档与版本。画布目录只返回有效批次的定稿，撤销更新后重新显示上一批的版本。
 
 拆分长文本时，`canvas_splits` 按工作区保存来源摘要、画布与节点 ID、更新前正文和调用归属。v10 为 v9 的批次补齐时间戳并保留原 ID，新批次使用 UUIDv7。撤销记录超过 64 KB 时先写入数据库旁的 `<数据库文件名>.canvas-splits/`，再提交文件 ID 与摘要。事务失败会清理本次写入的文件。恢复数据库时须一同保留该目录，文件缺失或摘要不符时停止操作。每批在独立文档中准备增量，和画布目录一起提交后才发布。更新按原顺序复用节点，不能覆盖手改的标题或正文。撤销更新只恢复原文与标题。撤销新建会软删除整批画布，任一画布已有对话、位移或其它内容时拒绝删除。
 

@@ -107,7 +107,8 @@ function unavailable(): GenerationError {
 function checkBinding(connections: Pick<ConnectionsService, 'list'>, snapshot: ConnectionRecord): void {
   const current = connections.list(snapshot.kind).find(entry => entry.id === snapshot.id)
   if (!current?.enabled || current.source !== snapshot.source || current.format !== snapshot.format
-    || current.upstream !== snapshot.upstream || current.baseUrl !== snapshot.baseUrl
+    || current.upstream !== snapshot.upstream || (current.baseUrl !== snapshot.baseUrl
+      && (snapshot.source !== 'byok' || snapshot.kind !== 'video' || new URL(current.baseUrl).origin !== new URL(snapshot.baseUrl).origin))
     || current.secretRef !== snapshot.secretRef) throw unavailable()
 }
 
@@ -287,11 +288,13 @@ export function createGenerationRouteResolver(
       const key = await readKey(credentials, snapshot.secretRef, operation)
       operation.throwIfAborted()
       checkBinding(connections, snapshot)
+      const authenticated = byokTransport(snapshot, key, operation, transport, () => { checkBinding(connections, snapshot) })
       return {
         connectionId: snapshot.id, source: snapshot.source, format: snapshot.format, baseUrl: snapshot.baseUrl,
         ...(snapshot.modelAliases === undefined ? {} : { modelAliases: snapshot.modelAliases }),
         taskId, submissionToken, signal: operation,
-        transport: byokTransport(snapshot, key, operation, transport, () => { checkBinding(connections, snapshot) }),
+        transport: authenticated,
+        ...(snapshot.endpoints && { customEndpoint: authenticated.customEndpoint }),
       }
     },
   }
@@ -330,4 +333,39 @@ export function createFakeCloudGenerationRouteResolver(options: {
       ...(options.uploadTransport === undefined ? {} : { uploadTransport: options.uploadTransport }),
     },
   )
+}
+
+/**
+ * 备案请求复核连接快照，独立签名请求只允许 HTTPS。
+ * @param connections 当前连接列表。
+ * @param credentials Host 凭据服务。
+ * @param snapshot 检查备案设置时的连接。
+ * @param credential 认证方式。
+ * @param transport Host 网络传输。
+ * @param signal 适配器停用或请求超时。
+ * @returns 仅限本次调用的传输层。
+ */
+export async function reviewTransport(
+  connections: Pick<ConnectionsService, 'list'>, credentials: Pick<CredentialProvider, 'resolve'>,
+  snapshot: ConnectionRecord, credential: 'connection' | 'own', transport: HttpTransport, signal: AbortSignal,
+): Promise<HttpTransport> {
+  signal.throwIfAborted()
+  const check = () => { checkBinding(connections, snapshot) }
+  check()
+  if (snapshot.source !== 'byok' || snapshot.kind !== 'video' || !isAllowedGatewayUrl(new URL(snapshot.baseUrl))) throw unavailable()
+  if (credential === 'connection') {
+    if (!snapshot.secretRef) throw unavailable()
+    const key = await readKey(credentials, snapshot.secretRef, signal)
+    check()
+    return byokTransport(snapshot, key, signal, transport, check)
+  }
+  return {
+    async request(input, init) {
+      signal.throwIfAborted()
+      check()
+      const request = new Request(input, { ...init, redirect: 'error' })
+      if (new URL(request.url).protocol !== 'https:') throw unavailable()
+      return transport.request(request, { signal: AbortSignal.any([signal, request.signal]) })
+    },
+  }
 }

@@ -38,6 +38,20 @@ export function createPanelActions(ctx: Context) {
       }
       return {
         canvasId,
+        async readPlan(runId: ChainRunId) {
+          const outcome = await ctx.remote.chains.outcome(sessionId, runId).then(unwrap)
+          if (outcome?.runId !== runId || outcome.status !== 'succeeded' || outcome.candidate.chain !== 'shots_compile') {
+            throw new Error('HUA_CHAIN_OUTCOME_UNKNOWN')
+          }
+          return outcome
+        },
+        async adjustDurations(runId: ChainRunId) {
+          const { outcome } = await ctx.remote.chains.adjustDurations(sessionId, runId).then(unwrap)
+          if (outcome?.runId !== runId || outcome.status !== 'succeeded' || outcome.candidate.chain !== 'shots_compile') {
+            throw new Error('HUA_CHAIN_OUTCOME_UNKNOWN')
+          }
+          return outcome
+        },
         async insert(runId: ChainRunId) {
           const receipt = await ctx.remote.chains.apply(sessionId, runId, { kind: 'all' }).then(unwrap)
           if (receipt.kind !== 'plan' || receipt.result.canvasId !== canvasId || receipt.runId !== runId) {

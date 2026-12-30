@@ -1,0 +1,213 @@
+/** Host 备案服务。任务只在自己的输入范围内共享空间中的素材副本。 */
+import { setTimeout as delay } from 'node:timers/promises'
+import type { Context } from '@deepseek-ai/cordis'
+import type { ConnectionRecord } from '@hua/connections'
+import type { SqliteSession } from '@hua/db'
+import type { MediaInput } from '@hua/generation'
+import type { ConnectionId, GenTaskId, MediaObjectId } from '@hua/ids'
+import { createHttpTransport } from '@hua/provider-callers'
+import { checkMedium, ReviewError, type ReviewAdapter, type ReviewRelay } from './adapter.ts'
+import { Bindings, untilAbort, type ReviewHost } from './bindings.ts'
+import { Records, type ReviewRecord } from './records.ts'
+import { Config, Scheduler } from './scheduler.ts'
+import { MEDIA_REVIEW_MIGRATIONS } from './schema.ts'
+
+export { Config, MEDIA_REVIEW_MIGRATIONS, ReviewError }
+export type { ReviewHost }
+export type { Inspection, ReviewAdapter, ReviewConnection, ReviewContext, ReviewFailure, ReviewOperation, ReviewRelay, ReviewUpload } from './adapter.ts'
+
+/** 安全的连接设置视图，停用后仍可读取已保存的普通字段。 */
+export interface ReviewSettings {
+  adapters: Pick<ReviewAdapter, 'id' | 'name' | 'helpUrl' | 'settings' | 'source' | 'supports' | 'reviews' | 'limits' | 'credential'>[]
+  adapterId?: string
+  values?: Record<string, string>
+  failure?: string | null
+  available?: boolean
+}
+
+/** 仅在持有任务占用期间有效。每次选线和发送前须再次检查。 */
+export interface PreparedReview {
+  readonly signal: AbortSignal
+  readonly references: ReadonlyMap<MediaObjectId, string>
+  readonly allows: (connection: ConnectionRecord) => boolean
+}
+
+/** 发起备案前，任务服务已核实媒体归属和授权范围。 */
+export interface ReviewRequest {
+  taskId: GenTaskId
+  model: string
+  media: readonly MediaInput[]
+  candidates: () => readonly ConnectionRecord[]
+  signal: AbortSignal
+}
+
+/** gen-tasks 依赖的唯一备案端口。 */
+export interface TaskMediaReview {
+  prepare(request: ReviewRequest): Promise<PreparedReview>
+  release(db: SqliteSession, taskId: GenTaskId): void
+}
+
+/** 按连接配置备案。模型请求不会拿到适配器设置或中转地址。 */
+export class MediaReviewService implements TaskMediaReview {
+  readonly #bindings: Bindings
+  readonly #records: Records
+  readonly #scheduler: Scheduler
+  readonly #timer: ReturnType<typeof setInterval>
+  readonly #lifetime = new AbortController()
+  readonly #waiting = new Set<() => void>()
+
+  constructor(host: ReviewHost, config: Config = {}) {
+    const options = Config.parse(config)
+    this.#bindings = new Bindings(host, options.requestTimeoutMs)
+    this.#records = new Records(host.database)
+    this.#scheduler = new Scheduler(this.#bindings, this.#records, options)
+    this.#timer = setInterval(() => {
+      void this.cleanup().catch(() => {
+        process.emitWarning('素材备案清理暂时失败，将在下个周期重试。', { code: 'HUA_MEDIA_REVIEW_CLEANUP' })
+      })
+    }, options.cleanupMs)
+    this.#timer.unref()
+  }
+
+  /** @param adapter 版本 1 的适配器。@returns 停用函数，保留配置与任务占用。 */
+  register(adapter: ReviewAdapter): () => void {
+    this.#lifetime.signal.throwIfAborted()
+    const remove = this.#bindings.register(adapter)
+    for (const wake of this.#waiting) wake()
+    return remove
+  }
+
+  /** @param relay 仅用于声明 url 的适配器。@returns 移除该中转的函数。 */
+  registerRelay(relay: ReviewRelay): () => void {
+    if (this.#scheduler.relay) throw new ReviewError('space_unavailable')
+    this.#scheduler.relay = relay
+    return () => { if (this.#scheduler.relay === relay) this.#scheduler.relay = undefined }
+  }
+
+  /** @param id 连接 ID。@returns 可用声明、非密钥值和检查结果。 */
+  settings(id: ConnectionId): ReviewSettings { return this.#bindings.settings(id) }
+
+  /**
+   * @param id 待配置的连接。
+   * @param adapterId 适用于该连接的适配器。
+   * @param values 按声明输入的完整设置。
+   * @returns 通过检查后保存的安全视图。
+   */
+  configure(id: ConnectionId, adapterId: string, values: Readonly<Record<string, string>>): Promise<ReviewSettings> {
+    return this.#bindings.configure(id, adapterId, values)
+  }
+
+  /** @returns 记录、使用任务与清理时间。 */
+  list(): Array<ReviewRecord & { tasks: GenTaskId[] }> { return this.#records.list() }
+
+  /** @param taskId 生成任务。@returns 已就绪数与任务持有的素材总数。 */
+  progress(taskId: GenTaskId): { total: number; ready: number } {
+    const items = this.#records.used(taskId)
+    return { total: items.length, ready: items.filter(item => item.state === 'ready').length }
+  }
+
+  async #wait(signal: AbortSignal) {
+    const wait = Promise.withResolvers<void>()
+    this.#waiting.add(wait.resolve)
+    try {
+      await untilAbort(signal, () => wait.promise)
+    } finally {
+      this.#waiting.delete(wait.resolve)
+    }
+  }
+
+  async prepare(request: ReviewRequest): Promise<PreparedReview> {
+    const { taskId, media, model } = request
+    const signal = AbortSignal.any([request.signal, this.#lifetime.signal])
+    const bindings = this.#bindings
+    while (true) {
+      signal.throwIfAborted()
+      const used = this.#records.used(taskId)
+      const pin = used[0]
+      const choices = bindings.all().filter(row => !pin || (row.adapter === pin.adapter && row.space === pin.space))
+      const candidates = request.candidates().flatMap(connection => choices.filter(row => bindings.matches(row, connection)))
+      const binding = candidates.find(row => bindings.registrations.get(row.adapter)?.adapter.supports.includes(model))
+      if (!binding) {
+        if (candidates.some(row => !bindings.registrations.has(row.adapter))) {
+          await this.#wait(signal)
+          continue
+        }
+        throw new ReviewError('space_unavailable')
+      }
+      const entry = bindings.registrations.get(binding.adapter)
+      if (!entry) throw new ReviewError('space_unavailable')
+      const { adapter } = entry
+      const inputs = new Map<MediaObjectId, MediaInput['kind']>()
+      for (const input of media) {
+        if (!adapter.reviews.includes(input.kind)) {
+          if (input.kind === 'image') throw new ReviewError('rejected')
+          continue
+        }
+        const file = bindings.host.mediaStore.get(input.mediaObjectId)
+        if (!file) throw new ReviewError('rejected')
+        checkMedium(adapter, input.kind, file)
+        inputs.set(input.mediaObjectId, input.kind)
+      }
+      if (!pin && inputs.size) {
+        this.#records.attach(taskId, binding, [...inputs.keys()])
+        continue
+      }
+      if (used.length !== inputs.size || used.some(item => !inputs.has(item.media_id))) throw new ReviewError('rejected')
+      const failed = used.find(item => item.state === 'rejected' || item.state === 'failed')
+      if (failed) throw new ReviewError(failed.state === 'rejected' ? 'rejected' : 'transient')
+      const pending = used.filter(item => item.state !== 'ready').sort((a, b) => this.#scheduler.dueAt(a) - this.#scheduler.dueAt(b))[0]
+      if (pending) {
+        const kind = inputs.get(pending.media_id)
+        if (!kind) throw new ReviewError('rejected')
+        const wait = this.#scheduler.dueAt(pending) - Date.now()
+        if (wait > 0) await delay(wait, undefined, { signal })
+        else await untilAbort(signal, () => this.#scheduler.advance(pending, kind, entry, binding))
+        continue
+      }
+      const references = new Map<MediaObjectId, string>()
+      for (const item of used) {
+        if (!item.ref) throw new ReviewError('rejected')
+        references.set(item.media_id, item.ref)
+      }
+      return {
+        signal: entry.lifetime.signal, references,
+        allows: connection => !entry.lifetime.signal.aborted && bindings.all().some(row =>
+          row.adapter === binding.adapter && row.space === binding.space && bindings.matches(row, connection)),
+      }
+    }
+  }
+
+  release(db: SqliteSession, taskId: GenTaskId): void { this.#records.release(db, taskId) }
+
+  /** @returns 本批到期记录处理完成。 */
+  cleanup(): Promise<void> { return this.#scheduler.cleanup() }
+
+  /** 停止请求和清理计时器，保留全部持久状态。 */
+  dispose(): void {
+    clearInterval(this.#timer)
+    this.#lifetime.abort()
+    for (const entry of this.#bindings.registrations.values()) entry.lifetime.abort()
+    this.#bindings.registrations.clear()
+  }
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** 本机连接的素材备案与适配器注册。 */
+    mediaReview: MediaReviewService
+  }
+}
+
+export const name = 'hua-media-review'
+export const inject = ['huaDb', 'mediaStore', 'connections', 'credentials']
+
+/** @param ctx Host 服务。@param config 调度参数。 */
+export function apply(ctx: Context, config: Config = {}) {
+  ctx.effect(() => ctx.huaDb.registerMigrations('media_review', MEDIA_REVIEW_MIGRATIONS), 'media_review migrations')
+  const service = new MediaReviewService({
+    database: ctx.huaDb, mediaStore: ctx.mediaStore, connections: ctx.connections, credentials: ctx.credentials,
+    transport: createHttpTransport(process.env.HUA_MODEL_MODE === 'real' ? fetch : () => Promise.reject(new ReviewError('source_unreachable'))),
+  }, config)
+  ctx.effect(() => () => { service.dispose() }, 'hua-media-review.lifecycle')
+  ctx.provide('mediaReview', service)
+}

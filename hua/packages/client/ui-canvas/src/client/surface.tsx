@@ -5,7 +5,7 @@ import { AssetNamesContext, PromptAssetsContext } from './asset-names.ts'
 import { alignSelectionPositions, canAlignSelection, type NodeAlignMode } from './node-alignment.ts'
 import { CloseButton, Field, FormDialog, TextInput } from '@hua/ui-kit/client'
 import type { ModelBilling } from '@hua/ui-settings-models/client'
-import { CanvasSettings, generationChoice, useCanvasDefaults } from './canvas-settings.tsx'
+import { CanvasSettings, generationChoice } from './canvas-settings.tsx'
 import { paramsForMedia } from '../model-media.ts'
 import { SelectionRun } from './selection-run.tsx'
 import { IconPlusOutlineRegular, IconRightUpOutlineRegular, IconTrashOutlineRegular, IconSpeakerOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -436,7 +436,6 @@ export function Surface({
     }
   }, [registry, registryVersion])
 
-  const preferences = useCanvasDefaults(canvasId)
   const [pendingSelection, setPendingSelection] = useState<{ nodeId: string; seq: number }>()
   const [draftPrompt, setDraftPrompt] = useState('')
   const draftAdd = useRef<HTMLButtonElement>(null)
@@ -1857,6 +1856,12 @@ export function Surface({
     return () => { observer.disconnect() }
   }, [SelectedComposer, selectedNodeId, historyOpen, ready, selectedOutputs])
   const blocked = offline || saving || !projectedGraph
+  const preferences: React.ComponentProps<typeof CanvasSettings>['preferences'] = {
+    defaults: graph?.generationDefaults ?? {},
+    saving: saving || !graph,
+    error: failed,
+    update: (kind, choice) => { void edit({ op: 'set_generation_default', kind, choice: choice ?? null }) },
+  }
   const { model: imageModel, params: imageParams } = useMemo(() => generationChoice('image', resolvedModels, preferences.defaults.image), [resolvedModels, preferences.defaults.image])
   const { model: videoModel, params: videoParams } = useMemo(() => generationChoice('video', resolvedModels, preferences.defaults.video), [resolvedModels, preferences.defaults.video])
   /** Flow-space point under a client coordinate, or a free spot near the left third of the view for toolbar creation. */

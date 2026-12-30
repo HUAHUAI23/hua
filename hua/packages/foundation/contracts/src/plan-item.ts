@@ -39,6 +39,8 @@ export const CompileReportSchema = z.strictObject({
     code, severity: z.enum(['info', 'warning', 'error']), message: z.string().trim().min(1).optional(),
   })),
   durationSeconds: z.number().positive().optional(),
+  /** 当前模式、分辨率和素材约束下的单镜秒数。 */
+  availableDurationSeconds: z.array(z.int().positive()).min(1).optional(),
   mode: z.enum(['text_to_video', 'first_frame', 'first_last_frame', 'reference_images']).optional(),
 })
 
@@ -119,10 +121,23 @@ export const PlanItemSchema = z.strictObject({
 
 /**
  * @param item - 单镜编译报告。
- * @returns 存在阻塞引用或错误诊断时为 true，警告和已记录的调整允许插入。
+ * @returns 引用阻塞、错误诊断或镜头时长被改写时禁止插入。
  */
 export function isPlanItemBlocked(item: { report: CompileReport }): boolean {
   return item.report.blockedRefs.length > 0 || item.report.issues.some(issue => issue.severity === 'error')
+    || item.report.adjustments.some(adjustment => adjustment.code === 'duration_clamped')
+}
+
+/**
+ * @param report - 单镜编译报告。
+ * @returns 本镜请求和实际采用的秒数，以及当前模式可选的秒数。
+ */
+export function shotTiming(report: CompileReport) {
+  const change = report.adjustments.find(item => item.code === 'duration_clamped')
+  const seconds = report.durationSeconds
+  if (!seconds || !report.availableDurationSeconds?.includes(seconds)) return
+  const requested = typeof change?.before === 'number' ? change.before : seconds
+  return { requested, seconds, options: report.availableDurationSeconds, needsAdjustment: requested !== seconds }
 }
 
 /** 文档内镜号。 */

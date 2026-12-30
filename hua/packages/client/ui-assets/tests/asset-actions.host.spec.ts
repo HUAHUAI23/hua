@@ -466,9 +466,12 @@ describe('AssetActionsRemote (Host)', () => {
 
     // Non-default variant ep02 must NOT fall back to the default-state node; it creates a new node with @var_*.
     const apply = vi.spyOn(canvas, 'apply')
+    const defaults = { model: 'image/openai/gpt-image-1', params: { size: '1024x1024' } }
+    vi.spyOn(canvas, 'read').mockReturnValueOnce({ ...canvas.read(canvasId), generationDefaults: { image: defaults } })
     const createdEp02 = service.openImageNode({ canvasId, assetId: alice.id, variantId: ep02.id })
     expect(apply).toHaveBeenCalledWith(canvasId, expect.any(Array), { author: 'person', clientId: 'artist' })
     expect(createdEp02.created).toBe(true)
+    expect(apply.mock.calls[0]?.[1][0]).toMatchObject({ node: defaults })
     expect(createdEp02.nodeId).not.toBe(defaultNodeId)
     expect(nodes).toHaveLength(2)
     const ep02Node = nodes.find(node => node.id === createdEp02.nodeId)

@@ -657,6 +657,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
           <ModelPicker models={compatibleModels} selected={selectedModel} unavailable={readiness?.modelUnavailable} disabled={controlsDisabled}
             t={t} onSelect={handleModelChange} />
           {selectedModel && <ModelControls key={selectedModel.key} ui={selectedModel.ui} values={data.params}
+            referenceImages={!!data.mediaSlots.referenceImages?.length}
             personGeneration={videoMediaRules(data.mediaSlots, selectedModel.key, continuation).personGeneration}
             disabled={controlsDisabled} t={t} onChange={handleParamsChange} onConflictChange={setParamConflict} />}
           {props.sendToAgent && <button type="button" aria-label={t('sendToAgent')} title={t('sendToAgent')}

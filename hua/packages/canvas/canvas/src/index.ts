@@ -19,6 +19,8 @@ import type {
   NodeInit,
   NodePatch,
   PlanGraph,
+  ScriptId,
+  DocumentIdSchema,
 } from '@hua/contracts'
 
 export type { InsertPlanResult } from '@hua/contracts'
@@ -77,8 +79,17 @@ export type CanvasIncomingEdge =
   | { readonly kind: 'media'; readonly source: NodeId; readonly targetSlot: MediaSlotName }
   | { readonly kind: 'continuation' | 'reference'; readonly source: NodeId }
 
+/** Explicit selections on this canvas. An absent kind has not been chosen yet. */
+export interface CanvasGenerationChoice {
+  readonly model: string
+  readonly params: Readonly<Record<string, string | number | boolean>>
+}
+
+export type CanvasGenerationDefaults = Partial<Record<'image' | 'video', CanvasGenerationChoice>>
+
 /** One validated Canvas Service operation. */
 export type CanvasOp =
+  | { readonly op: 'set_generation_default'; readonly kind: 'image' | 'video'; readonly choice: CanvasGenerationChoice | null }
   | { readonly op: 'add_node'; readonly node: NodeInit; readonly frame?: NodeFrame; readonly tempId?: string }
   | { readonly op: 'update_node'; readonly nodeId: NodeId; readonly patch: NodePatch }
   | { readonly op: 'remove_node'; readonly nodeId: NodeId }
@@ -119,6 +130,7 @@ export type CanvasOp =
 
 /** Data returned from read and the Y.Doc snapshot codec. */
 export interface CanvasSnapshot {
+  readonly generationDefaults?: CanvasGenerationDefaults
   readonly id: CanvasId
   readonly seq: number
   readonly nodes: readonly CanvasNode[]
@@ -181,10 +193,18 @@ export interface CanvasWorkspace {
   readonly keepHere?: boolean
 }
 
+/** 拆分时由 Host 核对的作品定稿。 */
+export interface CanvasDraft {
+  readonly scriptId: ScriptId
+  readonly documentId: ReturnType<typeof DocumentIdSchema.parse>
+  readonly version: number
+}
+
 /** 一次拆分只接收 Host 从原文截取的片段。再次提交须带用户选定的批次。 */
 export interface CanvasSplit {
   readonly projectId: ProjectId
   readonly sourceKey: string
+  readonly draft?: CanvasDraft
   readonly digest: string
   readonly parts: readonly { title: string; text: string }[]
   readonly decision?: { batchId: string; action: 'update' | 'copy' }

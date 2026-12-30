@@ -34,7 +34,7 @@
 | `canvas.follow` | 纯显示状态 | — | Y.Doc 增量订阅，断线重同步 |
 | `canvas.hasNode` | 已有工具 | `canvas_read` | 按节点 ID 查是否仍存在 |
 | `canvas.saveView` | 纯显示状态 | — | 保存个人视口与布局 |
-| `canvas.edit` | 已有工具 | `canvas_add_nodes`、`canvas_update_node`、`canvas_move_nodes`、`canvas_remove_nodes`、`canvas_connect`、`canvas_disconnect`、`canvas_group`、`canvas_ungroup` | 内容与布局编辑按操作分发，复制可读后新建，见 #802 |
+| `canvas.edit` | 已有工具 | `canvas_set_default`、`canvas_add_nodes`、`canvas_update_node`、`canvas_move_nodes`、`canvas_remove_nodes`、`canvas_connect`、`canvas_disconnect`、`canvas_group`、`canvas_ungroup` | 内容与布局编辑按操作分发，复制可读后新建，见 #802 |
 | `canvas.undo` | 已有工具 | `undo_edit` | C3 · 撤回指定可撤销事务，返回序号 |
 | `canvas.redo` | 已有工具 | `redo_edit` | C3 · 重做指定事务，返回序号 |
 | `canvas.canUndoAgentCall` | 纯显示状态 | — | 卡片按钮是否可用，执行时由 Host 重新检查 |
@@ -110,7 +110,14 @@
 | `assetActions.removeMedia` | 本人操作 | — | 全局移除涉及所有工作区的上传引用，按 ui-refresh §5 限本人确认，助手只有当前工作区权限。 |
 | `assetActions.saveVariant` | 已有工具 | `create_variant`、`update_variant` | A2 · 独立新增状态、改状态标题，返回状态引用 |
 | `assetActions.openImageNode` | 已有工具 | `prepare_asset_node` | A3 · 取或建预填节点，返回节点 ID，不触发 #817 的付费生成 |
+| `knowledge.libraries` | 已有工具 | `knowledge_list` | 助手只列出当前对话可见的库 |
+| `knowledge.createLibrary` | 已有工具 | `knowledge_create` | 新建知识库，返回库标识 |
+| `knowledge.references` | 纯显示状态 | — | 首页和库内页标注哪些工作区在用，助手只可查看当前对话的有效库 |
+| `knowledge.reference` | 已有工具 | `knowledge_reference` | 增减引用，助手限当前对话及所属工作区或作品 |
+| `knowledge.pinned` | 已有工具 | `knowledge_list` | 每份资料的 always 字段标明是否每次都参考 |
 | `knowledgeFiles.list` | 已有工具 | `knowledge_list` | 只列出当前对话范围内的资料和文件夹 |
+| `knowledgeFiles.setAlways` | 已有工具 | `knowledge_always` | 设置或取消每次都参考 |
+| `knowledgeFiles.passage` | 已有工具 | `knowledge_read` | 按位置读取原文段落，列表用开头一段显示摘要 |
 | `knowledgeFiles.read` | 已有工具 | `knowledge_read` | 带版本和位置的原文，可续读 |
 | `knowledgeFiles.search` | 已有工具 | `knowledge_search` | 按名称和正文搜索，保留命中段落 |
 | `knowledgeFiles.watch` | 纯显示状态 | — | 文件变化通知 |
@@ -132,6 +139,7 @@
 | `promptPacks.exportPackage` | 已有工具 | `prompt_pack_export` | 导出双语模块为 JSON |
 | `promptPacks.replaceModules` | 已有工具 | `prompt_module_add`、`prompt_module_edit`、`prompt_module_move`、`prompt_module_delete` | 按链和语言增删、编辑、启停和排序，写入时核对包版本 |
 | `chains.run` | 已有工具 | `compile_shots` | 界面只发起分镜编译，工具复用同一预览逻辑，返回运行 ID 和逐镜报告 |
+| `chains.adjustDurations` | 已有工具 | `compile_shots` | 用原运行 ID 将越界镜头调至最近可选时长，整批重验，保留合法时长和手改 |
 | `chains.apply` | 已有工具 | `write_script`、`revise_script`、`set_style`、`extract_assets`、`write_storyboard`、`revise_storyboard`、`compile_shots` | 剧本、风格和分镜校验版本后直接保存，计划无阻塞时直接插入画布。资产候选由用户在卡片中逐项采纳 |
 | `chains.outcome` | 已有工具 | `write_script`、`revise_script`、`set_style`、`extract_assets`、`write_storyboard`、`revise_storyboard`、`compile_shots`、`watch_video`、`review_shots` | 各创作工具在运行结束时直接返回结果和诊断，写入成功时附回执 |
 | `chains.cancel` | 已有工具 | `cancel_task` | 取消并保留用量 |
@@ -223,7 +231,7 @@
 | `huaEntitlements.watch` | 纯显示状态 | — | 会员与余额刷新通知 |
 | `huaEntitlements.watchOrders` | 纯显示状态 | — | 订单变化通知 |
 
-KBL-1 已提供的 Host 方法中，`knowledge.libraries`、`knowledge.createLibrary`、`knowledge.updateLibrary`、`knowledge.deleteLibrary`、`knowledge.restoreLibrary` 管理库信息，`knowledge.references` 和 `knowledge.reference` 管理引用，`knowledge.pinned` 和 `knowledgeFiles.setAlways` 管理每次都参考的资料，`knowledgeFiles.passage` 读取段落。客户端首次调用时逐项移入上表。
+KBL-1 已提供的 Host 方法中，`knowledge.updateLibrary`、`knowledge.deleteLibrary`、`knowledge.restoreLibrary` 管理库信息。客户端首次调用时逐项移入上表。
 
 ## 3. 现有工具 → 目标工具
 
@@ -239,6 +247,9 @@ KBL-1 已提供的 Host 方法中，`knowledge.libraries`、`knowledge.createLib
 | `read_workspace` | 工作区 | 是 | `read_workspace` | 本工作区已有内容的名称、是否不再询问，其他工作区的 ID 和名称 |
 | `keep_in_workspace` | 工作区 | 是 | `keep_in_workspace` | 记住用户同意在本工作区做多部片子 |
 | `create_workspace` | 工作区 | 是 | `create_workspace` | 新工作区的目录，传入用户消息时返回其中新对话的 ID |
+| `estimate_generation` | 画布 | 是 | `estimate_generation` | 生成前核对节点或组的画幅、数量与预计费用，不派发任务 |
+| `canvas_get_defaults` | 画布 | 是 | `canvas_get_defaults` | 读取当前画布图片或视频默认值、可用项与推荐项 |
+| `canvas_set_default` | 画布 | 是 | `canvas_set_default` | 按用户选择设置或清除单类生成默认值 |
 | `canvas_read` | 画布 | 是 | `read_canvas` | 画布摘要或详情，深度是同一读取的投影 |
 | `canvas_add_nodes` | 画布 | 是 | `create_nodes` | 同一事务批量建节点，返回节点 ID |
 | `canvas_update_node` | 画布 | 是 | `update_node` | 内容变更字段与图片裁切、标注新版本，按节点类型校验 |
@@ -269,6 +280,7 @@ KBL-1 已提供的 Host 方法中，`knowledge.libraries`、`knowledge.createLib
 | `delete_asset` | 资产 | 是 | `delete_asset` | 引用预览与确认码，或删除结果 |
 | `adopt_asset_image` | 资产 | 是 | `adopt_asset_image` | 选用的主图引用 |
 | `remove_asset_image` | 资产 | 是 | `remove_asset_image` | 已移除的图片引用 |
+| `estimate_asset_images` | 资产 | 是 | `estimate_asset_images` | 按资产请求去重、跳过已有图片和在途任务，只读返回参数、数量与费用 |
 | `generate_asset_images` | 资产 | 是 | `generate_asset_images` | 逐项节点和任务，完成后回报关联图片引用 |
 | `asset_video` | 资产 | 是 | `asset_video` | 已关联或解除关联的视频 ID |
 | `asset_voice` | 资产 | 是 | `asset_voice` | 角色声音媒体 ID，主声音在前 |
@@ -320,6 +332,7 @@ KBL-1 已提供的 Host 方法中，`knowledge.libraries`、`knowledge.createLib
 | `list_node_attempts` | 任务 | 是 | `list_node_attempts` | 当前节点的生成尝试、时间、提示词与错误码 |
 | `retry_download` | 任务 | 是 | `retry_download` | 沿用任务恢复原产物下载 |
 | `retry_save` | 任务 | 是 | `retry_save` | 去重写回原节点版本 |
+| `estimate_retry` | 任务 | 是 | `estimate_retry` | 按失败任务原始草稿与来源只读核价 |
 | `retry_task` | 任务 | 是 | `retry_task` | 失败任务重新估价审批后返回原任务 ID 和状态版本 |
 | `check_task` | 任务 | 是 | `check_task` | 状态、进度、费用、结果 ID 和失败原因，查询工作台任务时核对回执（#816） |
 | `cancel_task` | 任务 | 是 | `cancel_task` | 取消结果与已发生费用（#816） |

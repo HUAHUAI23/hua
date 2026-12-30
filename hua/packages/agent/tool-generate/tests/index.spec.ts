@@ -7,7 +7,7 @@ import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SESSION_FORMAT_VERSION, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as kit from '@hua/agent-kit'
-import { CanvasError, type CanvasService } from '@hua/canvas'
+import { CanvasError, type CanvasGenerationDefaults, type CanvasService } from '@hua/canvas'
 import * as connectionPlugin from '@hua/connections'
 import { FakeConnectionsService } from '@hua/connections'
 import { GenTaskIdSchema, ModelKeySchema, type CanvasEdge, type CanvasNode, type GenTaskStatus } from '@hua/contracts'
@@ -19,7 +19,7 @@ import { AccountError } from '@hua/account'
 import * as generation from '@hua/generation'
 import { openAIImageSpec } from '@hua/generation-openai-images'
 import { newCanvasId, newConnectionId, newEdgeId, newGenTaskId, newProjectId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
-import { volcengineSeedance20Spec } from '@hua/model-catalog'
+import { GOOGLE_GENAI_MODEL_SPECS, VOLCENGINE_ARK_MODEL_SPECS, volcengineSeedreamProSpec, volcengineSeedance20Spec, volcengineSeedance25Spec } from '@hua/model-catalog'
 import { assert, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as plugin from '../src/index.ts'
 
@@ -63,11 +63,12 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
   const nodes: CanvasNode[] = [{
     id: nodeId, createdBy: 'person', frame: { position: { x: 0, y: 0 } }, data: kind === 'image' ? image : video,
   }]
+  const generationDefaults: CanvasGenerationDefaults = { [kind]: { model: kind === 'image' ? image.model : video.model, params: {} } }
   const edges: CanvasEdge[] = []
   const canvasForSession = vi.fn<CanvasService['canvasForSession']>(() => canvasId)
   const canvases = [{ id: canvasId, title: '画布', projectId: newProjectId(), createdAt: 1, updatedAt: 1 }]
   ctx.provide('canvas', {
-    canvasForSession, read: id => ({ id, seq: 1, nodes, edges }),
+    canvasForSession, read: id => ({ id, seq: 1, nodes, edges, generationDefaults }),
     apply: vi.fn(), get: id => canvases.find(item => item.id === id) ?? { ...canvases[0]!, id }, manage: vi.fn(), create: vi.fn(), list: () => canvases, bindSession: vi.fn(),
     undo: vi.fn(), redo: vi.fn(), canUndoAgentCall: vi.fn(), undoAgentCall: vi.fn(), redoAgentCall: vi.fn(),
     fingerprint: vi.fn(), describeChanges: vi.fn(),
@@ -95,8 +96,10 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
   const resolveSource = vi.fn((): 'byok' | 'cloud' => 'byok')
   const unset = vi.fn(async () => {})
   if (realConnections) {
+    const keys = new Map<string, string>()
     ctx.provide('credentials', {
-      set: vi.fn(async () => {}), unset,
+      set: async (ref: string, value: string) => { keys.set(ref, value) }, unset,
+      resolve: async (ref: string) => ({ source: 'keychain', value: keys.get(ref) }),
       describe: vi.fn(async () => ({ configured: true, writable: true, source: 'keychain', masked: '••••abcd' })),
     } as never)
     await ctx.plugin(connectionPlugin)
@@ -120,7 +123,7 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
   const invokeTool = (name: string, args: unknown) => executeModelToolFixture(ctx, {
     name, agent, callId, arguments: args, signal: controller.signal,
   })
-  return { ctx, agent, registration, canvases, transact, nodes, edges, derive, canvasForSession, create, attachJob, retry, cancel, approve, removePolicy, controller, invoke, invokeTool, resolveSource, unset }
+  return { ctx, generationDefaults, agent, registration, canvases, transact, nodes, edges, derive, canvasForSession, create, attachJob, retry, cancel, approve, removePolicy, controller, invoke, invokeTool, resolveSource, unset }
 }
 
 it('numbers matching names and snapshots the selected thumbnail without retaining prompt text', async () => {
@@ -141,7 +144,7 @@ it('numbers matching names and snapshots the selected thumbnail without retainin
 
 describe.each(['image', 'video'] as const)('example vendor %s', kind => {
   it.each(['confirm', 'direct'] as const)('uses the selected inputs and %s spend policy even without a price', async mode => {
-    const { ctx, nodes, invokeTool, create, approve, removePolicy } = await setup('queued', kind, true)
+    const { ctx, generationDefaults, nodes, invokeTool, create, approve, removePolicy } = await setup('queued', kind, true)
     const example = await import(new URL('../../skills/model-plugin/template/index.js', import.meta.url).href) as {
       apply: (ctx: Context) => void
     }
@@ -165,6 +168,7 @@ describe.each(['image', 'video'] as const)('example vendor %s', kind => {
     expect((await invokeTool('list_models', { kind })).value).toContainEqual(expect.objectContaining({
       key: model, available: true, displayName: kind === 'image' ? 'Still · River' : 'Motion · River',
     }))
+    generationDefaults[kind] = { model, params: {} }
     const result = await invokeTool(`generate_${kind}`, { nodeId })
     expect(result).toMatchObject({ isError: false, meta: { estimate: { currency: 'UNPRICED' } } })
     expect(approve).toHaveBeenCalledBefore(create)
@@ -175,6 +179,106 @@ describe.each(['image', 'video'] as const)('example vendor %s', kind => {
       ? [['reference', first.source.mediaObjectId]]
       : [['first_frame', first.source.mediaObjectId], ['last_frame', last.source.mediaObjectId]])
   })
+})
+
+it('keeps the saved 2K frame during image pricing and submission after changing only the model', async () => {
+  const { ctx, nodes, generationDefaults, invoke, create, approve } = await setup()
+  const target = GOOGLE_GENAI_MODEL_SPECS.find(spec => spec.key.includes('imagen-4'))!
+  ctx.generation.models.register(target)
+  ctx.generation.models.register(volcengineSeedreamProSpec)
+  generationDefaults.image = { model: volcengineSeedreamProSpec.key, params: { size: '2816x1584' } }
+  nodes[0] = { ...nodes[0]!, data: { ...image, model: target.key, params: {} } }
+  const quote = vi.spyOn(ctx.generation, 'quote')
+  expect((await invoke({ nodeId, userOverride: true })).isError).toBe(false)
+  expect(approve).toHaveBeenCalledOnce()
+  const params = { imageSize: '2K', aspectRatio: '16:9' }
+  expect(quote.mock.calls[0]?.[0].params).toMatchObject(params)
+  expect(create.mock.calls[0]?.[0].draft.params).toMatchObject(params)
+})
+
+it('quotes automatic edit timing for both Seedance variants with a reference video', async () => {
+  for (const model of VOLCENGINE_ARK_MODEL_SPECS.filter(spec => spec.key.includes('seedance-2-5'))) {
+    const { ctx, nodes, generationDefaults, invokeTool, approve, create } = await setup('queued', 'video')
+    ctx.generation.models.register(model)
+    generationDefaults.video = { model: model.key, params: {} }
+    const params = { omniReferenceTaskType: 'edit', durationSeconds: -1 }
+    nodes[0] = { ...nodes[0]!, data: { ...video, model: model.key, params, mediaSlots: { referenceVideos: [{
+      id: newSlotItemId(), order: 0, required: true, source: { type: 'media_object', mediaObjectId: mediaId },
+    }] } } }
+    const result = await invokeTool('generate_video', { nodeId })
+    expect(result.error).toBeUndefined()
+    expect(approve).toHaveBeenCalledOnce()
+    expect(create.mock.calls[0]?.[0].draft.params).toMatchObject(params)
+  }
+})
+
+it('stores automatic manual timing without offering it as a shot length', async () => {
+  const { ctx, invokeTool } = await setup()
+  const { key: model } = volcengineSeedance25Spec
+  ctx.generation.models.register(volcengineSeedance25Spec)
+  ctx.connections.upsert({
+    id: newConnectionId(), kind: 'video', source: 'byok', upstream: 'volcengine-ark', format: 'volcengine-ark',
+    baseUrl: 'https://byok.invalid', secretRef: 'test-ref', models: [model],
+    weight: 1, enabled: true, health: 'healthy', healthScore: 1,
+  })
+  const input = { kind: 'video', model }
+  const result = await invokeTool('canvas_get_defaults', { kind: 'video' })
+  assert(typeof result.value === 'string')
+  expect(JSON.parse(result.value)).toMatchObject({
+    options: [{ model, seconds: Array.from({ length: 27 }, (_, index) => index + 4) }],
+  })
+  expect((await invokeTool('canvas_set_default', input)).isError).toBe(false)
+  expect((await invokeTool('canvas_set_default', { ...input, params: { durationSeconds: 31 } })).isError).toBe(true)
+})
+
+it('presents connected options, validates and saves a chosen frame or clears only its kind', async () => {
+  const { ctx, invokeTool, create, approve } = await manualTasks()
+  const apply = vi.spyOn(ctx.canvas, 'apply')
+  const options = await invokeTool('canvas_get_defaults', { kind: 'image' })
+  expect(options.value).toContain(image.model)
+  expect(options.value).toContain('1536x1024')
+  expect(options.value).toContain('1024x1024')
+  const input = { kind: 'image', model: image.model, params: image.params }
+  for (const invalid of [{ model: 'offline' }, { params: { size: 'invalid' } }, { params: { prompt: 'x' } }]) {
+    expect((await invokeTool('canvas_set_default', { ...input, ...invalid })).isError).toBe(true)
+  }
+  expect(apply).not.toHaveBeenCalled()
+  expect((await invokeTool('canvas_set_default', input)).isError).toBe(false)
+  expect(apply.mock.calls[0]).toMatchObject([canvasId, [{ kind: 'image', choice: { model: image.model, params: image.params } }], { author: 'agent' }])
+  expect((await invokeTool('canvas_set_default', { kind: 'image', clear: true })).isError).toBe(false)
+  expect(apply).toHaveBeenLastCalledWith(canvasId, [{ op: 'set_generation_default', kind: 'image', choice: null }], expect.anything())
+  expect(create).not.toHaveBeenCalled()
+  expect(approve).not.toHaveBeenCalled()
+})
+
+it.each(['image', 'video'] as const)('keeps an explicit %s model without setting a canvas default', async kind => {
+  const { generationDefaults, invokeTool, create, approve } = await setup('queued', kind)
+  delete generationDefaults.image
+  delete generationDefaults.video
+  const input = kind === 'image' ? image : video
+  const result = await invokeTool('generate_' + kind, { nodeId })
+  expect(result.isError).toBe(false)
+  expect(approve).toHaveBeenCalledOnce()
+  expect(create).toHaveBeenCalledOnce()
+  expect(create.mock.calls[0]?.[0].draft).toMatchObject({ model: input.model, params: input.params })
+  expect(generationDefaults[kind]).toBeUndefined()
+})
+
+it.each(['direct', 'confirm'] as const)('requires a first choice before %s approval and resolves an unconfigured node without editing it', async mode => {
+  const { ctx, nodes, generationDefaults, invoke, approve, create, removePolicy } = await setup()
+  removePolicy()
+  ctx.provide('huaSpendPolicy', { approve, generationMode: () => mode })
+  delete generationDefaults.image
+  const { model, ...draft } = image
+  nodes[0] = { ...nodes[0]!, data: { ...draft, params: { quality: 'high' } } }
+  expect((await invoke()).error?.message).toContain('canvas_set_default')
+  expect(approve).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
+  generationDefaults.image = { model, params: { size: '1536x1024' } }
+  expect((await invoke()).isError).toBe(false)
+  expect(create).toHaveBeenCalledOnce()
+  expect(create.mock.calls[0]?.[0].draft).toMatchObject({ model, params: image.params })
+  expect(nodes[0]?.data).not.toHaveProperty('model')
 })
 
 describe('generate_image', () => {
@@ -771,6 +875,24 @@ it('writes only the missing version for the latest failed run without starting a
   expect(create).not.toHaveBeenCalled()
 })
 
+it.each(['direct', 'confirm'] as const)('quotes the original failure without approving or retrying the edited node in %s mode', async mode => {
+  const { ctx, nodes, task, tasks, invokeTool, approve, retry, resolveSource, removePolicy } = await manualTasks()
+  removePolicy()
+  ctx.provide('huaSpendPolicy', { approve, generationMode: () => mode })
+  tasks.set(taskId, { ...task, providerFailureConfirmed: true })
+  nodes[0] = { ...nodes[0]!, data: { ...image, params: { size: '1024x1024', quality: 'low' } } }
+  resolveSource.mockReturnValue('cloud')
+  const result = await invokeTool('estimate_retry', { taskId })
+  assert(typeof result.value === 'string')
+  expect(JSON.parse(result.value)).toMatchObject({ count: 1, source: 'byok',
+    items: [{ resolution: '1536x1024', ratio: '3:2' }], estimate: { amount: task.estimate.amount, currency: 'USD' } })
+  expect(result.value).not.toContain('private')
+  tasks.set(taskId, { ...task, status: 'unknown' })
+  expect((await invokeTool('estimate_retry', { taskId })).isError).toBe(true)
+  expect(approve).not.toHaveBeenCalled()
+  expect(retry).not.toHaveBeenCalled()
+})
+
 it.each([true, false])('uses only the failed video draft for a retry preview with original frame = %s', async hasFrame => {
   const { ctx, agent, task, tasks, nodes, approve, invokeTool, retry } = await manualTasks()
   ctx.connections.upsert({
@@ -797,7 +919,7 @@ it.each([true, false])('uses only the failed video draft for a retry preview wit
   })
   await invokeTool('retry_task', { taskId })
   expect(approve).toHaveBeenCalledOnce()
-  expect(targets?.nodes[0]).toEqual({ nodeId, name: video.title, video: true,
+  expect(targets?.nodes[0]).toMatchObject({ nodeId, name: video.title, video: true, settings: { model: volcengineSeedance20Spec.displayName, resolution: '720p', duration: 5 },
     ...(hasFrame && { thumbnail: { mediaId, video: false } }) })
   expect(retry).not.toHaveBeenCalled()
 })
@@ -933,15 +1055,34 @@ it('uses settings for vendor discovery, creation and partial edits without accep
   const created = await invokeTool('create_connection', config)
   const [view] = await remote.list('image')
   assert(view)
-  expect(created.value).toMatchObject(view)
+  const masked = { ...view, baseUrl: 'https://••••' }
+  expect(created.value).toMatchObject(masked)
   expect(created.value).toMatchObject({ next: '请用户在「设置 → 生成模型 → 我的连接」填写密钥，不要在对话中提供。' })
   expect(JSON.stringify(created)).not.toContain('private.invalid')
-  expect((await invokeTool('list_connections', { kind: 'image' })).value).toEqual([view])
+  expect((await invokeTool('list_connections', { kind: 'image' })).value).toEqual([masked])
   const changed = await invokeTool('update_connection', { id: view.id, enabled: false })
-  expect(changed.value).toMatchObject({ ...view, enabled: false })
+  expect(changed.value).toMatchObject({ ...masked, enabled: false })
   expect(changed.value).toMatchObject({ next: '请用户在「设置 → 生成模型 → 我的连接」填写密钥，不要在对话中提供。' })
   expect((await invokeTool('update_connection', { id: newConnectionId(), enabled: true })).isError).toBe(true)
   expect(await remote.list()).toEqual([{ ...view, enabled: false }])
+  const endpoints = { imageGeneration: '/relay/{model}' }
+  expect((await invokeTool('update_connection', { id: view.id, endpoints })).value).toMatchObject({ endpoints })
+  expect((await invokeTool('update_connection', { id: view.id, weight: 7 })).value).toMatchObject({ endpoints })
+  expect((await invokeTool('update_connection', { id: view.id, endpoints: {} })).value).not.toHaveProperty('endpoints')
+})
+
+it.each([['volcengine', 'volcengine-ark'], ['google', 'google-genai']])('rejects nested %s query tokens on creation and update', async (vendor, format) => {
+  const { invokeTool, remote } = await settingsHost()
+  const video = { ...config, vendor, format, kind: 'video' }
+  const endpoints = { videoCreate: '/submit', videoQuery: '/foo/{i{model}d}/{id}' }
+  expect((await invokeTool('create_connection', { ...video, endpoints })).isError).toBe(true)
+  expect(await remote.list()).toEqual([])
+  const valid = { ...endpoints, videoQuery: '/foo/{model}/{id}' }
+  expect((await invokeTool('create_connection', { ...video, endpoints: valid })).value).toMatchObject({ endpoints: valid })
+  const [view] = await remote.list()
+  assert(view)
+  expect((await invokeTool('update_connection', { id: view.id, endpoints })).isError).toBe(true)
+  expect(await remote.list()).toMatchObject([{ endpoints: valid }])
 })
 
 it('directs chat credentials to assistant models and rejects insecure generation addresses', async () => {
@@ -958,6 +1099,43 @@ it('directs chat credentials to assistant models and rejects insecure generation
   expect(await remote.list('image')).toEqual([saved])
 })
 
+it.each(['403', 'offline'])('keeps both keys out of settings and assistant diagnostics on %s', async failure => {
+  const { invokeTool, remote } = await settingsHost()
+  vi.stubEnv('HUA_MODEL_MODE', 'real')
+  const network = vi.fn(async () => {
+    if (failure === 'offline') throw new Error('offline')
+    return new Response(null, { status: 403 })
+  })
+  vi.stubGlobal('fetch', network)
+  onTestFinished(() => {
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+  })
+  const input = { ...config, models: [], source: 'byok' as const }
+  const baseUrl = 'https://relay.invalid/prefix'
+  const { id } = await remote.upsert({ ...input, baseUrl, secret: 'private-key' })
+  const result = failure === '403' ? { status: 403, outcome: 'auth' } : { outcome: 'unreachable' }
+  for (const key of ['private', 'replacement']) {
+    if (key === 'replacement') await remote.upsert({ ...input, id, baseUrl, secret: 'replacement-key', endpoints: {} })
+    const part = key + '%2dkey'
+    const refused = await invokeTool('update_connection', { id, endpoints: { imageGeneration: '/' + part } })
+    const prefix = await invokeTool('update_connection', { id, baseUrl: baseUrl + '/' + part })
+    for (const error of [refused, prefix]) {
+      expect(error.isError).toBe(true)
+      expect(JSON.stringify(error)).toContain('请勿将密钥写入连接地址或接口路径')
+    }
+    const settings = await remote.test(id)
+    const probe = await invokeTool('test_connection', { id })
+    for (const value of [settings, probe.value]) expect(value).toMatchObject({ ...result, path: '/prefix/models' })
+    const endpoints = { imageGeneration: '/proxy/%2f/{model}' }
+    const updated = await invokeTool('update_connection', { id, endpoints })
+    expect(updated.value).toMatchObject({ baseUrl: 'https://••••', endpoints })
+    const list = await invokeTool('list_connections', {})
+    expect(list.value).toMatchObject([{ id, endpoints }])
+    expect(decodeURIComponent(JSON.stringify([refused, prefix, settings, probe, updated, list]))).not.toMatch(/private-key|replacement-key/)
+  }
+})
+
 it('keeps keys in settings, rejects origin changes and removes the saved credential with the connection', async () => {
   const { invokeTool, remote, unset, ctx } = await settingsHost()
   const { id } = await remote.upsert({ ...config, models: [], source: 'byok', secret: 'private-key' })
@@ -966,7 +1144,13 @@ it('keeps keys in settings, rejects origin changes and removes the saved credent
   expect(denied.isError).toBe(true)
   expect(JSON.stringify(denied)).toContain('我的连接')
   expect(ctx.connections.list()[0]?.baseUrl).toBe(config.baseUrl)
-  const updated = await invokeTool('update_connection', { id, weight: 2 })
+  const endpoints = { imageGeneration: '/draw/{model}' }
+  const refused = await invokeTool('update_connection', { id, endpoints: { imageGeneration: '/private-key/draw' } })
+  expect(refused.isError).toBe(true)
+  expect(JSON.stringify(refused)).not.toContain('private-key')
+  expect((await invokeTool('list_connections', {})).value).not.toHaveProperty('0.endpoints')
+  const updated = await invokeTool('update_connection', { id, weight: 2, endpoints })
+  expect(updated.value).toMatchObject({ endpoints })
   expect(updated.value).toMatchObject({ id, weight: 2, credentialConfigured: true })
   const list = await invokeTool('list_connections', {})
   expect(JSON.stringify([updated, list, denied])).not.toMatch(/abcd|private|secretRef|maskedSecret|HUA_CONNECTION_/)

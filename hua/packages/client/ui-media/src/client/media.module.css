@@ -4,9 +4,18 @@
   z-index: 40;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   pointer-events: auto;
-  background: var(--dsw-alias-bg-mask-photo);
+  background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-primary);
+}
+
+:global(html[data-platform='darwin']:not([data-fullscreen])) .header {
+  padding-left: 88px;
+}
+
+:global(html[data-windows-titlebar]:not([data-fullscreen])) .backdrop {
+  top: var(--dsh-frame-top-clearance);
 }
 
 .header {
@@ -89,6 +98,7 @@
 .imageViewport {
   position: relative;
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   box-sizing: border-box;
   width: 100%;
@@ -105,11 +115,10 @@
 }
 
 .image {
-  max-width: 100%;
-  max-height: 100%;
+  max-width: none;
+  max-height: none;
   object-fit: contain;
   transform-origin: center center;
-  transition: transform 60ms linear;
   pointer-events: none;
 }
 
@@ -122,8 +131,10 @@
   grid-template-rows: minmax(0, 1fr) auto;
   gap: 12px;
   box-sizing: border-box;
-  width: min(960px, 100%);
-  max-height: 100%;
+  grid-row: 1 / -1;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
   padding: 20px 56px;
   margin: auto;
 }
@@ -131,19 +142,17 @@
 .videoFrame {
   position: relative;
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
-  min-height: min(240px, 45vh);
-  border-radius: var(--dsw-radius-lg);
+  min-height: 0;
   overflow: hidden;
-  background: var(--dsw-alias-bg-base);
-  border: 0.5px solid var(--dsw-alias-border-l3);
 }
 
 .video {
   grid-area: 1 / 1;
   display: block;
   width: 100%;
-  max-height: 70vh;
+  height: 100%;
   object-fit: contain;
 }
 
@@ -211,6 +220,7 @@
 
 .toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
@@ -291,8 +301,9 @@
   }
 }
 
+img.thumbnailImage { display: block; }
+
 .thumbnailImage {
-  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;

@@ -18,13 +18,15 @@ Hua Host 通过 `ctx.mediaStore` 导入本地文件、Web 字节流或供应商 
 
 开发环境的云端生成产物仅在路由核准精确回环来源后传入 `cloudLoopbackOrigin`，下载禁用重定向且不带自定义请求头。其他 URL 导入仍拒绝回环地址。
 
+客户端和助手通过 `@hua/media-store/library-types` 按标题和原件 MIME 生成文件名。文件名排除路径分隔符、控制字符和设备保留名，批量保存时按不区分大小写的名称分配序号。
+
 原件和临时文件位于 HUA_HOME 下的 media 与 tmp/media-imports，需同一支持硬链接的文件系统。启动时先检查目录并完成已提交的清除操作。Host 启动成功后等待 gcIdleMs，再按 gcBatchSize 分批校验原件、清理临时文件并隔离过期孤立文件。清理截止时间按开放导入前的时间计算。导入上限、下载上限、下载超时、重定向次数、探测超时和临时保留期分别由 maxImportBytes、remoteFetchMaxBytes、remoteFetchTimeoutMs、maxRedirects、deriveTimeoutMs、tempFileRetentionMs 控制。详见 [MED 规格](../../../docs/modules/MED.md)。
 
 `ctx.mediaDerive.derive(id, { kind: 'thumb' }, signal)` 提供最长边 512 像素、不放大的 WebP 缩略图。视频缩略图由 `poster` 封面缩小得到，与封面请求共用同一次解码。FFmpeg 不可用时返回 HUA_MEDIA_UNAVAILABLE，`reason` 为 FFMPEG_UNAVAILABLE。通过 `get(派生 ID)` 查看本地状态。生成完成或失败后发出 `hua/media/derived`，事件不含路径与字节。
 
 首次访问尚未核对的原件时只校验该件。打开流、媒体路由和派生请求共享异步校验。同步的 get、pathFor 和恢复引用操作先检查文件大小并分块计算摘要，后台扫描再写入可用状态，以免嵌套调用方的事务。重新导入会使进行中的旧校验结果失效。
 
-图片和视频导入或生成结果入库后，Host 登记本地待处理缩略图，按最近入库优先在后台逐件处理。前台读取直接进入派生队列，后台等当前请求完成后再取下一项。同一来源和生成参数共享任务，最后一位调用方取消时停止生成。deriveConcurrency 与 deriveTimeoutMs 控制并行数和单项超时。缓存写入 media-derived，临时文件校验完成后原子发布，索引只写本机 SQLite。原件扫描后分批恢复中断任务并校验已完成的缓存，缺失或损坏时重新生成。退出时取消扫描，未完成的任务下次启动继续，已在前台执行的同一派生任务由两方共享。修改缩略图规则或封面选帧规则时同步递增 THUMB_REV。
+图片和视频导入或生成结果入库后，Host 登记本地待处理缩略图，按最近入库优先在后台逐件处理。前台读取直接进入派生队列，后台等当前请求完成后再取下一项。同一来源和生成参数共享任务，最后一位调用方取消时停止生成。deriveConcurrency 限制并行数，取得名额后才开始计算 deriveTimeoutMs。封面与尾帧各自在这段时间内完成选帧、解码和校验。首次超时、FFmpeg 执行失败或文件暂被占用时释放名额，排到队尾再试一次。同种派生的订阅者共享这次重试，取消、空间不足或 FFmpeg 未安装时不重试。缓存写入 media-derived，临时文件校验完成后原子发布，索引只写本机 SQLite。原件扫描后分批恢复中断任务并校验已完成的缓存，缺失或损坏时重新生成。退出时取消扫描，未完成的任务下次启动继续，已在前台执行的同一派生任务由两方共享。修改缩略图规则或封面选帧规则时同步递增 THUMB_REV。
 
 Host 在回环地址提供同源 `GET` 和 `HEAD /hua/media/<UUIDv7>`。用 `urlFor(id)` 取原件，用 `urlFor(id, 'thumb')`、`'poster'` 或 `'tail_frame'` 取派生图。`thumb` 适用于图片和视频，返回 WebP；`poster` 与 `tail_frame` 只适用于视频，返回原分辨率 PNG。缓存未就绪时按需生成，并发请求共用一次派生。Desktop 由主进程注入 Cookie，非回环监听器拒绝访问。只接受单段 bytes Range，支持 If-Range 与 If-None-Match。原件和带 rev 的派生图允许私有长期缓存，不带 rev 时每次重验证，ETag 匹配即返回 304，不读取文件。FFmpeg 不可用时返回 503，视频无法解码等派生失败时返回 500，两者的 JSON 正文含错误码 `code` 且不缓存；原件的读取与播放不受影响。媒体不存在、字节缺失或类型不支持该派生时返回 404。不能把文件名、路径或凭据传进 URL。
 

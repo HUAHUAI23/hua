@@ -8,7 +8,7 @@ import type {} from '@deepseek-ai/dsh-api-workspace-controller'
 import type { Workspace } from '@deepseek-ai/dsh-workspace'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import { SplitFiles } from './split-storage.ts'
-import { split, undoSplit } from './splits.ts'
+import { split, splitDrafts, undoSplit } from './splits.ts'
 import type { CanvasSplit, CanvasSplitResult } from '@hua/canvas'
 import { syncWorkspaces } from './workspaces.ts'
 import { CANVAS_MIGRATIONS } from './migrations.ts'
@@ -20,6 +20,8 @@ import { SessionId } from '@deepseek-ai/dsh-session/types'
 import Schema from '@deepseek-ai/schemastery'
 import { type RemoteStream, Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {
+  CanvasGenerationChoice,
+  CanvasGenerationDefaults,
   CanvasManagement,
   AgentCallId,
   ApplyResult,
@@ -53,7 +55,7 @@ import * as Y from 'yjs'
 import { captureNodes, pasteNodes } from './clipboard.ts'
 import { editCanvasNodeImage } from './crop.ts'
 import { collageCanvasImages } from './collage.ts'
-import { invalidOperation, membershipChanges, stageOperations } from './operations.ts'
+import { invalidOperation, membershipChanges, parseChoice, stageOperations } from './operations.ts'
 import { captureStep, previewHistory, previewPlanHistory, recordWrites, type HistoryStep } from './history.ts'
 import { validateCanvas } from './validate.ts'
 import { placePlan, planChangesForWrites, planResult, projectPlan, validatePlanInput, type PlanChange, type PlanProjectionRecord } from './plan.ts'
@@ -137,6 +139,7 @@ export interface CanvasYjsProvider extends Required<Pick<CanvasService, 'splitTe
 
 /** Validated internal writes that pass through the provider's single-node writer. */
 export type CanvasWrite =
+  | { readonly kind: 'generation_default'; readonly media: 'image' | 'video'; readonly choice: CanvasGenerationChoice | null }
   | { readonly kind: 'write_node'; readonly node: CanvasNode }
   | { readonly kind: 'remove_node'; readonly nodeId: NodeId }
   | { readonly kind: 'write_edge'; readonly edge: CanvasEdge }
@@ -298,6 +301,7 @@ export class CanvasRemoteController extends TypertRemoteService {
     const peer = this.ctx.invocation?.peer
     if (!peer) throw invalidOperation('Canvas edit requires a connection')
     const origin = { author: 'person', clientId: peer.id } as const
+    if (edit.op === 'set_generation_default') return this.ctx.canvas.apply(id, [edit], origin).seq
     if (edit.op === 'undo_add_image') {
       const additions = this.lastImage.get(peer.signal)
       const last = additions?.get(id)
@@ -492,7 +496,11 @@ export class CanvasRemoteController extends TypertRemoteService {
   async list(sessionId?: SessionId): Promise<CanvasListValue> {
     const workspaces = this.ctx.canvas.workspaces?.() ?? []
     const currentProjectId = await this.currentProject(sessionId, workspaces)
-    const items = this.ctx.canvas.list()
+    const drafts = this.ctx.huaDb.read(splitDrafts)
+    const items = this.ctx.canvas.list().map(item => {
+      const draft = drafts.get(item.id)
+      return draft ? { ...item, draft } : item
+    })
     const rows = this.ctx.huaDb.read(db => db.all('SELECT canvas_id, width, mode FROM canvas_view_state'))
     const byId = new Map(rows.map(row => [row.canvas_id, row]))
     const views: CanvasView[] = []
@@ -1715,6 +1723,9 @@ function checkedTitle(title: string): string {
 }
 
 function copyGraph(doc: Y.Doc, source: CanvasSnapshot): void {
+  for (const [kind, choice] of Object.entries(source.generationDefaults ?? {})) {
+    doc.getMap('meta').set('generation.' + kind, structuredClone(choice))
+  }
   const ids = new Map(source.nodes.map(node => [node.id, newNodeId()]))
   const mapped = (id: NodeId) => {
     const next = ids.get(id)
@@ -1816,6 +1827,13 @@ function recordNodeAttributions(doc: Y.Doc, changes: readonly CanvasChange[], se
 function applyWrites(doc: Y.Doc, writes: readonly CanvasWrite[]): void {
   for (const write of writes) {
     switch (write.kind) {
+      case 'generation_default': {
+        const meta = doc.getMap('meta')
+        const key = 'generation.' + write.media
+        if (write.choice === null) meta.delete(key)
+        else if (!isDeepStrictEqual(meta.get(key), write.choice)) meta.set(key, write.choice)
+        break
+      }
       case 'write_node':
         writeNode(doc, write.node)
         break
@@ -1940,7 +1958,13 @@ function nodeMedia(nodes: readonly CanvasNode[], includeGenerationMedia: boolean
 
 function readSnapshot(id: CanvasId, room: CanvasRoom): CanvasSnapshot {
   const { nodes, edges } = readDocument(room.doc)
-  return { id, seq: room.seq, nodes, edges }
+  const generationDefaults: CanvasGenerationDefaults = {}
+  const meta = room.doc.getMap('meta')
+  for (const kind of ['image', 'video'] as const) {
+    const key = 'generation.' + kind
+    if (meta.has(key)) generationDefaults[kind] = parseChoice(meta.get(key))
+  }
+  return { id, seq: room.seq, nodes, edges, ...(Object.keys(generationDefaults).length && { generationDefaults }) }
 }
 
 function readDocument(doc: Y.Doc): { readonly nodes: readonly CanvasNode[]; readonly edges: readonly CanvasEdge[] } {
@@ -2084,7 +2108,9 @@ function deriveChanges(before: CanvasSnapshot, writes: readonly CanvasWrite[], s
     changes.push({ seq, origin, ...change })
   }
   for (const write of writes) {
-    if (write.kind === 'write_node') {
+    if (write.kind === 'generation_default') {
+      add({ kind: 'field_changed', field: 'generation.' + write.media })
+    } else if (write.kind === 'write_node') {
       const prior = nodes.get(write.node.id)
       if (prior === undefined) {
         add({ kind: 'node_added', nodeId: write.node.id, summary: `${write.node.data.nodeType} ${boundSummary(write.node.data.title)}` })
@@ -2172,6 +2198,7 @@ function boundSummary(value: string): string {
 
 function fingerprintSnapshot(snapshot: CanvasSnapshot): string {
   const value = {
+    generationDefaults: snapshot.generationDefaults,
     nodes: [...snapshot.nodes].sort((left, right) => left.id.localeCompare(right.id)),
     edges: [...snapshot.edges].sort((left, right) => left.id.localeCompare(right.id)),
   }

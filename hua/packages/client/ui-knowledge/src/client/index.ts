@@ -1,4 +1,4 @@
-/** 注册侧边栏「知识库」页面。资料由 Host 直接读写工作区文件。 */
+/** 注册侧边栏「知识库」页面。资料由 Host 直接读写各知识库的文件。 */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
@@ -40,17 +40,25 @@ function unwrap<T>(result: RemoteResult<T>): T {
  */
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const dispose = await ctx.remote.$mount(knowledgeRemote)
-  ctx.inject(['remote.knowledgeFiles'], register)
+  ctx.inject(['remote.knowledge', 'remote.knowledgeFiles'], register)
   return dispose
 }
 
 function register(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'hua-ui-knowledge: locales')
+  const books = ctx.remote.knowledge
   const files = ctx.remote.knowledgeFiles
   const actions: KnowledgeActions = {
     onWorkspaceChange: changed => ctx.on('hua/workspace/session-changed', changed),
     workspaces: () => ctx.remote.canvas.list(ctx.bail('hua/workspace/current-session')).then(unwrap),
+    libraries: () => books.libraries(false).then(unwrap),
+    createLibrary: input => books.createLibrary(input).then(unwrap),
+    references: id => books.references({ kind: 'workspace', id }).then(unwrap),
+    reference: (id, library, enabled) => books.reference({ kind: 'workspace', id }, library, enabled).then(unwrap),
+    pinned: library => books.pinned(library).then(unwrap),
+    setAlways: (library, path, enabled) => files.setAlways(library, path, enabled).then(unwrap),
     list: scope => files.list(scope).then(unwrap),
+    opening: async (library, path, signal) => unwrap(await files.passage(library, path, {}, signal)).passage.text,
     read: (scope, path) => files.read(scope, path).then(unwrap),
     write: (scope, path, text, version) => files.write(scope, path, text, version).then(unwrap),
     create: (scope, draft) => files.create(scope, draft).then(unwrap),

@@ -8,6 +8,7 @@ import { FlowError, type FlowRunId, type FlowRunView } from '@hua/flows'
 import { GenTaskError, type GenTask } from '@hua/gen-tasks'
 import { isUuidV7, type MediaObjectId, type NodeId } from '@hua/ids'
 import type {} from '@hua/media-store'
+import { reserveMediaName } from '@hua/media-store/library-types'
 import { AssetError, type AssetDetail, type AssetScope } from '@hua/story-assets'
 import type {
   CardAssetSnapshot,
@@ -328,10 +329,17 @@ export class CardTasksRemote extends TypertRemoteService {
   }
 
   private project(task: GenTask): CardTaskSnapshot {
-    const media = task.resources
-      .filter(resource => resource.role === 'output')
+    const outputs = task.resources.filter(resource => resource.role === 'output')
       .toSorted((left, right) => left.ordinal - right.ordinal)
-      .map(resource => this.projectMedia(resource.mediaId))
+    const { canvasId, nodeId } = task.origin
+    const title = outputs.length && canvasId && nodeId && this.readNodeTitles(canvasId).get(nodeId)
+    const names = new Set<string>()
+    const media = outputs.map(({ mediaId }) => {
+      const item = this.projectMedia(mediaId)
+      if (!title) return item
+      const source = this.ctx.mediaStore.get(mediaId)
+      return source ? { ...item, fileName: reserveMediaName(names, title, source.mime) } : item
+    })
     return {
       taskId: task.id,
       status: task.status,

@@ -43,7 +43,6 @@ export function AssetChangedCard({ meta, callId, t, actions, sessionId }: AssetC
   const [unavailable, setUnavailable] = useState(false)
   const [locating, setLocating] = useState(false)
   const [thumbFailed, setThumbFailed] = useState(false)
-  const [thumbRetry, setThumbRetry] = useState(0)
   const generation = useRef(0)
 
   useEffect(() => {
@@ -94,9 +93,7 @@ export function AssetChangedCard({ meta, callId, t, actions, sessionId }: AssetC
   const displayType = snapshot?.type ?? meta.type
   const displayRef = snapshot?.ref ?? targetRef
   const media = snapshot?.media
-  const thumbSrc = media
-    ? (thumbRetry > 0 ? `${media.thumbUrl}${media.thumbUrl.includes('?') ? '&' : '?'}retry=${thumbRetry}` : media.thumbUrl)
-    : undefined
+  const thumbSrc = media?.thumbUrl
 
   return (
     <section
@@ -140,12 +137,10 @@ export function AssetChangedCard({ meta, callId, t, actions, sessionId }: AssetC
           ) : media && thumbFailed ? (
             <div className={css.thumbFallback}>
               <span>{t('thumbUnavailable')}</span>
-              <code className={css.mediaId}>{media.id}</code>
               <button
                 type="button"
                 onClick={() => {
                   setThumbFailed(false)
-                  setThumbRetry(count => count + 1)
                 }}
               >
                 {t('retryThumb')}

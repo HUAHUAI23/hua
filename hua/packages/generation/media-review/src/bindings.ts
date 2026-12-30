@@ -1,0 +1,189 @@
+/** 连接与备案空间的绑定。只把非密钥设置和钥匙串引用交给 SQLite。 */
+import { credentialRef, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
+import type { ConnectionRecord, ConnectionsService } from '@hua/connections'
+import { ConnectionIdSchema } from '@hua/contracts'
+import type { HuaDb } from '@hua/db'
+import { reviewTransport } from '@hua/generation-route'
+import { uuidv7, type ConnectionId } from '@hua/ids'
+import type { MediaStoreHost } from '@hua/media-store'
+import type { HttpTransport } from '@hua/provider-callers'
+import { z } from 'zod'
+import {
+  resolveSettings, ReviewError, safeFailure, validateAdapter,
+  type ReviewAdapter, type ReviewConnection, type ReviewOperation,
+} from './adapter.ts'
+
+export interface ReviewHost {
+  database: HuaDb
+  connections: Pick<ConnectionsService, 'list'>
+  credentials: Pick<CredentialProvider, 'resolve' | 'set' | 'unset'>
+  mediaStore: Pick<MediaStoreHost, 'get' | 'open'>
+  transport: HttpTransport
+}
+
+const values = z.record(z.string(), z.string())
+const bindingSchema = z.object({
+  connection_id: ConnectionIdSchema, adapter: z.string(), identity: z.string(), space: z.string().min(1),
+  settings: z.string(), secrets: z.string().regex(/^(HUA_REVIEW_[A-F0-9_]+)?$/), failure: z.string().nullable(),
+})
+export type Binding = z.infer<typeof bindingSchema>
+
+export interface Registration {
+  adapter: ReviewAdapter
+  lifetime: AbortController
+}
+
+function identity({ id, baseUrl, vendor, format, secretRef, upstream }: ConnectionRecord) {
+  return JSON.stringify([id, baseUrl, vendor, format, secretRef, upstream])
+}
+
+function view({ id, baseUrl, vendor, format, upstream }: ConnectionRecord): ReviewConnection {
+  return { id, baseUrl, format, upstream, ...(vendor && { vendor }) }
+}
+
+function applicable(adapter: ReviewAdapter, connection: ConnectionRecord) {
+  try {
+    return connection.source === 'byok' && connection.enabled && connection.kind === 'video' && adapter.appliesTo(view(connection))
+  } catch {
+    throw new ReviewError('space_unavailable')
+  }
+}
+
+/** 限定操作寿命，适配器忽略取消时也不接受迟到的结果。 */
+export async function untilAbort<T>(signal: AbortSignal, run: () => Promise<T>): Promise<T> {
+  signal.throwIfAborted()
+  const pending = Promise.withResolvers<never>()
+  const abort = () => { pending.reject(new ReviewError('transient')) }
+  signal.addEventListener('abort', abort, { once: true })
+  try {
+    return await Promise.race([pending.promise, run()])
+  } finally {
+    signal.removeEventListener('abort', abort)
+  }
+}
+
+export function checkedId(value: unknown, secrets: Record<string, string>): string {
+  if (typeof value !== 'string' || !value.trim() || value !== value.trim() || value.length > 1024
+    || Object.values(secrets).some(secret => value.includes(secret))) throw new ReviewError('space_unavailable')
+  return value
+}
+
+export class Bindings {
+  readonly registrations = new Map<string, Registration>()
+  readonly #saving = new Set<ConnectionId>()
+  constructor(readonly host: ReviewHost, readonly timeoutMs: number) {}
+
+  register(input: ReviewAdapter) {
+    const adapter = validateAdapter(input)
+    if (this.registrations.has(adapter.id)) throw new ReviewError('space_unavailable')
+    const entry = { adapter, lifetime: new AbortController() }
+    this.registrations.set(adapter.id, entry)
+    return () => {
+      if (this.registrations.get(adapter.id) !== entry) return
+      this.registrations.delete(adapter.id)
+      entry.lifetime.abort()
+    }
+  }
+
+  all(): Binding[] {
+    return this.host.database.read(db => db.all('SELECT * FROM media_review_bindings').map(row => bindingSchema.parse(row)))
+  }
+
+  settings(id: ConnectionId) {
+    const connection = this.host.connections.list('video').find(item => item.id === id)
+    const saved = this.all().find(item => item.connection_id === id)
+    const adapters = [...this.registrations.values()].filter(entry => connection && applicable(entry.adapter, connection))
+      .map(({ adapter: { id, name, helpUrl, settings, source, supports, reviews, limits, credential } }) =>
+        structuredClone({ id, name, helpUrl, settings, source, supports, reviews, limits, credential }))
+    return {
+      adapters,
+      ...(saved && {
+        adapterId: saved.adapter, values: values.parse(JSON.parse(saved.settings)), failure: saved.failure,
+        available: !!connection && this.matches(saved, connection) && adapters.some(item => item.id === saved.adapter),
+      }),
+    }
+  }
+
+  matches(binding: Binding, connection: ConnectionRecord) {
+    const adapter = this.registrations.get(binding.adapter)?.adapter
+    return !binding.failure && connection.enabled && binding.identity === identity(connection)
+      && (!adapter || applicable(adapter, connection))
+  }
+
+  async configure(id: ConnectionId, adapterId: string, input: Readonly<Record<string, string>>) {
+    const entry = this.registrations.get(adapterId)
+    const record = this.host.connections.list('video').find(item => item.id === id)
+    if (this.#saving.has(id) || !entry || !record || !applicable(entry.adapter, record)) throw new ReviewError('space_unavailable')
+    const old = this.all().find(item => item.connection_id === id)
+    const { adapter, lifetime } = entry
+    const { settings, secrets } = resolveSettings(adapter, input)
+    const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(this.timeoutMs)])
+    const ref = adapter.credential === 'own' ? 'HUA_REVIEW_' + uuidv7().replaceAll('-', '_').toUpperCase() : ''
+    this.#saving.add(id)
+    let stored = false
+    try {
+      const space = checkedId(await untilAbort(signal, async () => {
+        const transport = await this.#transport(record, adapter, signal)
+        return adapter.setup({ connection: view(record), settings: { ...settings, ...secrets }, signal, transport })
+      }), secrets)
+      if (ref) {
+        await this.host.credentials.set(credentialRef(ref), JSON.stringify(secrets))
+        stored = true
+      }
+      signal.throwIfAborted()
+      if (!this.host.connections.list('video').some(item => item.enabled && identity(item) === identity(record))) throw new ReviewError('space_unavailable')
+      const now = Date.now()
+      this.host.database.transaction(db => {
+        db.run(`INSERT INTO media_review_bindings(connection_id,adapter,identity,settings,secrets,space,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(connection_id) DO UPDATE SET adapter=excluded.adapter,identity=excluded.identity,
+          settings=excluded.settings,secrets=excluded.secrets,space=excluded.space,failure=NULL,updated_at=excluded.updated_at`,
+        [id, adapterId, identity(record), JSON.stringify(settings), ref, space, now, now])
+      })
+    } catch (error) {
+      if (stored) await this.#forget(ref)
+      throw safeFailure(error)
+    } finally {
+      this.#saving.delete(id)
+    }
+    if (old?.secrets) await this.#forget(old.secrets)
+    return this.settings(id)
+  }
+
+  async #forget(ref: string) {
+    try {
+      await this.host.credentials.unset(credentialRef(ref))
+    } catch {
+      process.emitWarning('旧备案密钥未能从钥匙串清除，请检查钥匙串权限。', { code: 'HUA_MEDIA_REVIEW_KEYCHAIN' })
+    }
+  }
+
+  async #transport(record: ConnectionRecord, adapter: ReviewAdapter, signal: AbortSignal) {
+    try {
+      return await reviewTransport(this.host.connections, this.host.credentials, record, adapter.credential, this.host.transport, signal)
+    } catch {
+      throw new ReviewError('auth_failed')
+    }
+  }
+
+  async open(binding: Binding, adapter: ReviewAdapter, signal: AbortSignal) {
+    const record = this.host.connections.list('video').find(item => this.matches(binding, item))
+    if (!record || !applicable(adapter, record)) throw new ReviewError('space_unavailable')
+    let secrets: Record<string, string> = {}
+    if (binding.secrets) {
+      try {
+        const result = await this.host.credentials.resolve(credentialRef(binding.secrets))
+        if (!result || !['keychain', 'hua-encrypted'].includes(result.source)) throw new ReviewError('auth_failed')
+        secrets = values.parse(JSON.parse(result.value))
+      } catch {
+        throw new ReviewError('auth_failed')
+      }
+    }
+    const fields = resolveSettings(adapter, { ...values.parse(JSON.parse(binding.settings)), ...secrets })
+    const transport = await this.#transport(record, adapter, signal)
+    signal.throwIfAborted()
+    const context: ReviewOperation = {
+      connection: view(record), settings: { ...fields.settings, ...fields.secrets }, space: binding.space, transport, signal,
+    }
+    return { context, secrets }
+  }
+}

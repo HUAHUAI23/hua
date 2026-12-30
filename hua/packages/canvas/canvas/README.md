@@ -24,6 +24,8 @@ Host callers resolve the active canvas with `canvasForSession`. A binding can pr
 
 `fingerprint` hashes the canonical node and edge projection. `describeChanges` returns bounded per-sequence changes and can exclude a trusted origin author. Cursors invalidated by compaction or rows created before change details were recorded return stable Canvas errors so callers can rebuild their watermark.
 
+`set_generation_default` 按图片或视频单独保存模型和参数，传 `null` 清除该项。`read` 返回 `generationDefaults`，未设置的类型省略。
+
 `undo` 和 `redo` 按连接回退或恢复一次用户操作，也可指定发起会话的一次 Agent 调用或一个计划运行 origin。空栈不增加画布序号。
 
 `canUndoAgentCall`、`undoAgentCall` 和 `redoAgentCall` 按画布、调用 ID 和写入序号定位已记录的 Agent 写入。仅 Host 内部可省略序号，此时要求同一画布中的调用 ID 唯一。来源不匹配或调用有歧义时返回 `unknown-call`，可撤销返回 `available`，撤销成功返回 `undone`。重做仅在 `already-undone` 状态下执行，成功后返回 `available`。重复撤销、变更被覆盖、Host 重启分别返回 `already-undone`、`superseded`、`history-cleared`。
@@ -51,7 +53,7 @@ CHN 应用计划依赖 `PlanCanvasService`。在 Host 接入插入能力之前�
 
 `manage` 以 ID 重命名、复制或软删除画布。删除时传入已确认的当前标题，标题已变则拒绝。
 
-`splitText` 按工作区一次写入原文片段，重复来源返回最近仍有画布的批次和现存画布。确认时重新核对批次。部分画布被删、原文或标题改变、段数不同都只允许另建（`copyOnly`）。原文节点缺失时省略 `nodeId`。`undoSplit` 只接受发起会话可撤销的批次，不依赖当前选中的画布。
+`splitText` 可携带已核对的作品定稿标识与版本，按工作区一次写入原文片段，重复来源返回最近仍有画布的批次和现存画布。确认时重新核对批次。部分画布被删、原文或标题改变、段数不同都只允许另建（`copyOnly`）。原文节点缺失时省略 `nodeId`。`undoSplit` 只接受发起会话可撤销的批次，不依赖当前选中的画布。
 
 `cropImage(input, origin, signal)` 由界面和助手共用：通过 Host `mediaDerive.editImage` 基于节点当前生效图片生成新的派生媒体，在单一可撤销事务中追加为节点的新版本并设为当前版本，不改动原图。上传节点没有版本记录或指定 `asNewNode` 时，在源节点右侧新建图片上传节点。
 

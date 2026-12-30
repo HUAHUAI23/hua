@@ -11,6 +11,8 @@ Host 插件只允许向网关与 `trustedUploadOrigins` 中的精确 HTTPS 来�
 
 连接删除、来源或端点等绑定信息变化、换号/离线或钥匙串不可用均报 `HUA_GEN_CONNECTION_MISSING`（或对应账号错误），不跨来源回退。测试可用 `createFakeCloudGenerationRouteResolver` 注入内存态 `CloudAccess` 与上传桩。
 
-caller 根据 `context.baseUrl` 拼接厂商路径，通过 `context.transport.request` 发送。transport 只向绑定的 HTTPS 地址（本机 `127.0.0.1`、`localhost`、`[::1]` 也允许 HTTP）及其子路径注入凭据，拒绝重定向。密钥只供本次操作使用，不进入 caller 上下文、任务和错误详情。
+caller 先用 `context.customEndpoint` 解析中转路径，未配置时根据 `context.baseUrl` 拼接厂商路径，通过 `context.transport.request` 发送。transport 只向绑定的 HTTPS 地址（本机 `127.0.0.1`、`localhost`、`[::1]` 也允许 HTTP）及其子路径、本次按配置展开的精确同源地址注入凭据，拒绝重定向。密钥只供本次操作使用，不进入 caller 上下文、任务和错误详情。
 
 Hua profile 依赖 `connections` 和 `credentials`。只有显式设置 `HUA_MODEL_MODE=real` 才允许外发 HTTP 请求，默认模式由 adapter 使用离线 fixture。开发测试注入模拟的钥匙串和 HTTP 服务。插件卸载时中止解析和已交付路由上的请求。
+
+`reviewTransport` 为素材备案创建单次请求的传输层。使用连接密钥时沿用 BYOK 地址范围与认证头，独立密钥由适配器自行签名，只接受 HTTPS。两种方式都在发送前复核连接，并禁止重定向。

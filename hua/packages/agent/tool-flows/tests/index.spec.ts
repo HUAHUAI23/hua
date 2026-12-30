@@ -2,6 +2,7 @@ import { ReadableStream } from 'node:stream/web'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { FakeConnectionsService } from '@hua/connections'
+import { GenerationError } from '@hua/generation'
 import { FlowError } from '@hua/flows'
 import { openAIImageSpec } from '@hua/generation-openai-images'
 import { newConnectionId, newGenTaskId, newProjectId, newSlotItemId } from '@hua/ids'
@@ -26,6 +27,7 @@ async function setup(budget: number | null = 1, video = false) {
     ? { nodeType: 'video_generation', model: volcengineSeedance20Spec.key } as const
     : { nodeType: 'image_generation', model: openAIImageSpec.key } as const
   const { created: { a, b, note } } = ctx.canvas.apply(id, [
+    { op: 'set_generation_default', kind: video ? 'video' : 'image', choice: { model: generator.model, params: {} } },
     { op: 'add_node', tempId: 'a', node: { ...generator, title: 'A', prompt: 'private-a' } },
     { op: 'add_node', tempId: 'b', node: { ...generator, title: 'B', prompt: 'private-b' } },
     { op: 'add_node', tempId: 'note', node: { nodeType: 'text', title: '备注', text: 'private-note' } },
@@ -42,6 +44,57 @@ async function setup(budget: number | null = 1, video = false) {
   })
   return { ...env, id, projectId, agent, a, b, note, groupId, run, invoke }
 }
+
+it('quotes each output without submitting, and requires a choice even in direct mode', async () => {
+  const { ctx, id, agent, groupId, invoke, create, run } = await setup(null)
+  ctx.huaPolicy.setDirect(agent.session, true)
+  const ask = vi.spyOn(ctx.approval, 'request')
+  const result = await invoke({ groupId }, 'estimate_generation')
+  expect(result.isError).toBe(false)
+  assert(typeof result.value === 'string')
+  expect(JSON.parse(result.value)).toMatchObject({
+    count: 2, items: [1, 2].map(() => ({ model: openAIImageSpec.displayName, resolution: '1024x1024', ratio: '1:1' })),
+    estimate: { currency: 'USD' },
+  })
+  const { created: { draft } } = ctx.canvas.apply(id, [
+    { op: 'set_generation_default', kind: 'image', choice: null },
+    { op: 'add_node', tempId: 'draft', node: { nodeType: 'image_generation', title: '未选模型', prompt: '雨' } },
+  ], person)
+  expect((await invoke({ groupId }, 'estimate_generation')).isError).toBe(false)
+  expect((await invoke({ nodeId: draft })).error?.message).toContain('canvas_set_default')
+  expect(ask).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
+  expect(run).not.toHaveBeenCalled()
+})
+
+it('never creates or selects a canvas for a failed estimate', async () => {
+  const { ctx, open, invoke, a } = await setup()
+  const empty = await open('without-canvas')
+  const create = vi.spyOn(ctx.canvas, 'create')
+  const select = vi.spyOn(ctx.canvasSelection, 'select')
+  expect((await invoke({ nodeId: a }, 'estimate_generation', empty)).isError).toBe(true)
+  expect(create).not.toHaveBeenCalled()
+  expect(select).not.toHaveBeenCalled()
+  expect(ctx.canvasSelection.current(ctx.canvas, empty.session)).toBeUndefined()
+})
+
+it.each(['estimate_generation', 'flow_run', 'run_downstream'])('checks the filled model before %s', async name => {
+  const { ctx, id, invoke, run, create } = await setup()
+  const { created: { draft } } = ctx.canvas.apply(id, [
+    { op: 'set_generation_default', kind: 'image', choice: { model: volcengineSeedreamProSpec.key, params: {} } },
+    { op: 'add_node', tempId: 'draft', node: { nodeType: 'image_generation', title: '无模型', prompt: '桥' } },
+  ], person)
+  const result = await invoke({ nodeId: draft }, name)
+  expect(result.error?.message).toMatch(/image.*重新选择/)
+  ctx.generation.models.register(volcengineSeedreamProSpec)
+  vi.spyOn(ctx.connections, 'resolveSource').mockImplementation(() => {
+    throw new GenerationError('offline', 'HUA_GEN_CONNECTION_MISSING')
+  })
+  const offline = await invoke({ nodeId: draft }, name)
+  expect(offline.error?.message).toMatch(/image.*连接.*重新选择/)
+  expect(run).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
+})
 
 it('checks all models before pricing any member of a group', async () => {
   const { ctx, id, b, groupId, invoke, create } = await setup()
@@ -102,7 +155,7 @@ it.each([true, false])('records only the quoted media in both group approval eve
   const events = (await agent.session.readEvents()).filter(event => event.type === 'hua/approval')
   expect(events.map(event => event.data.stage)).toEqual(['request', 'result'])
   for (const { data } of events) {
-    expect(data.targets?.nodes).toEqual(rerun ? [
+    expect(data.targets?.nodes).toMatchObject(rerun ? [
       { nodeId: a, name: 'A', video: true, thumbnail: { mediaId: frame, video: false } },
       { nodeId: b, name: 'B', video: true },
     ] : [{ nodeId: b, name: 'B', video: true, thumbnail: { mediaId: previous, video: true } }])
@@ -457,7 +510,7 @@ it.each(['spec', 'price version', 'unchanged'] as const)(
     onTestFinished(() => { clock.mockRestore() })
     const { terms } = useCloudQuotes(ctx)
     vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
-    const started = await invoke({ groupId })
+    const started = await invoke({ groupId, userOverride: true })
     expect(started).toMatchObject({ isError: false, meta: { estimate: { amount: 50, currency: 'HUA_CREDIT' } } })
     const runId = ctx.flows.nodeState(id, a)!.runId
     await vi.waitFor(() => { expect(create).toHaveBeenCalledOnce() })

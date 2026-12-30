@@ -59,6 +59,9 @@ it('replays the M1 corpus against scoped tools with no approval bypass', async (
       } }], { author: 'person', clientId: 'eval' })
     }
     const recording: Recording = recordings(created.image, created.note, mediaId)[name]
+    if (recording.spend) {
+      ctx.canvas.apply(id, [{ op: 'set_generation_default', kind: 'image', choice: { model: openAIImageSpec.key, params: {} } }], { author: 'person', clientId: 'eval' })
+    }
     const adapter = new Playback(recording)
     const dispose = ctx.llm.registerAdapter([route.provider], adapter)
     const approved = recording.spend === 'approve'
@@ -147,6 +150,7 @@ it('asks once and refuses submission when quota source changes during approval',
   const resolveSource = vi.spyOn(ctx.connections, 'resolveSource').mockImplementation(() => source.value)
   const { id: canvasId } = ctx.canvas.create({ title: '审批来源变化' })
   ctx.canvas.bindSession(canvasId, agent.session.id)
+  ctx.canvas.apply(canvasId, [{ op: 'set_generation_default', kind: 'image', choice: { model: openAIImageSpec.key, params: {} } }], { author: 'person', clientId: 'eval' })
   const { created } = ctx.canvas.apply(canvasId, [{
     op: 'add_node', tempId: 'image', node: {
       nodeType: 'image_generation', title: '生图', prompt: '画一只猫', model: openAIImageSpec.key,
@@ -182,6 +186,7 @@ it('rechecks the real session budget after the default preset approval wait', as
   const agent = await open('budget-change')
   const { id: canvasId } = ctx.canvas.create({ title: '审批期间入账' })
   ctx.canvas.bindSession(canvasId, agent.session.id)
+  ctx.canvas.apply(canvasId, [{ op: 'set_generation_default', kind: 'image', choice: { model: openAIImageSpec.key, params: {} } }], { author: 'person', clientId: 'eval' })
   const { created } = ctx.canvas.apply(canvasId, [{
     op: 'add_node', tempId: 'image', node: {
       nodeType: 'image_generation', title: '生图', prompt: '画一只猫', model: openAIImageSpec.key,
@@ -217,6 +222,7 @@ it('rejects an equal-price prompt change after approval', async () => {
   const agent = await open('same-price-change')
   const { id: canvasId } = ctx.canvas.create({ title: '同价参数变化' })
   ctx.canvas.bindSession(canvasId, agent.session.id)
+  ctx.canvas.apply(canvasId, [{ op: 'set_generation_default', kind: 'image', choice: { model: openAIImageSpec.key, params: {} } }], { author: 'person', clientId: 'eval' })
   const { created } = ctx.canvas.apply(canvasId, [{
     op: 'add_node', tempId: 'image', node: {
       nodeType: 'image_generation', title: '生图', prompt: '画一只猫', model: openAIImageSpec.key,
@@ -247,6 +253,7 @@ it('records an approval result when the approved draft becomes invalid', async (
   const agent = await open('invalid-after-approval')
   const { id: canvasId } = ctx.canvas.create({ title: '审批后参数错误' })
   ctx.canvas.bindSession(canvasId, agent.session.id)
+  ctx.canvas.apply(canvasId, [{ op: 'set_generation_default', kind: 'image', choice: { model: openAIImageSpec.key, params: {} } }], { author: 'person', clientId: 'eval' })
   const { created } = ctx.canvas.apply(canvasId, [{
     op: 'add_node', tempId: 'image', node: {
       nodeType: 'image_generation', title: '生图', prompt: '画一只猫', model: openAIImageSpec.key,
@@ -277,6 +284,7 @@ it('keeps the Agent image on the canvas after a failed regeneration and Host res
   const agent = await open('writeback')
   const { id } = ctx.canvas.create({ title: '猫' })
   ctx.canvas.bindSession(id, agent.session.id)
+  ctx.canvas.apply(id, [{ op: 'set_generation_default', kind: 'image', choice: { model: openAIImageSpec.key, params: {} } }], { author: 'person', clientId: 'eval' })
   const { created } = ctx.canvas.apply(id, [
     { op: 'add_node', tempId: 'image', node: {
       nodeType: 'image_generation', title: '生图', prompt: '画一只猫', model: openAIImageSpec.key,
@@ -459,6 +467,7 @@ it('replays creating a video_generation node, connecting firstFrame, updating pa
   const agent = await open('video-end-to-end-replay')
   const { id: canvasId } = ctx.canvas.create({ title: '视频首帧回放' })
   ctx.canvas.bindSession(canvasId, agent.session.id)
+  ctx.canvas.apply(canvasId, [{ op: 'set_generation_default', kind: 'video', choice: { model: replayVideoSpec.key, params: {} } }], { author: 'person', clientId: 'eval' })
   const { created } = ctx.canvas.apply(canvasId, [{
     op: 'add_node',
     tempId: 'frame',

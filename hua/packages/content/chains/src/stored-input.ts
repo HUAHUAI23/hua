@@ -109,7 +109,7 @@ const intents = {
   style: z.strictObject({ description: z.string().optional(), script: source.optional(), current: style.optional() })
     .refine(value => value.description !== undefined || value.script !== undefined),
   assets_extract: z.strictObject({ ...context, script: source }),
-  storyboard: z.strictObject({ ...context, instruction: z.string().trim().min(1).optional(), script: source, draft: source.optional(), target }),
+  storyboard: z.strictObject({ ...context, video: model.optional(), instruction: z.string().trim().min(1).optional(), script: source, draft: source.optional(), target }),
   shots_compile: z.strictObject({
     ...shots, ...context, canvasId: CanvasIdSchema, video: model, firstFrame: model.optional(),
     edits: z.array(z.strictObject({

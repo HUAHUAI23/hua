@@ -46,8 +46,9 @@ function wrapCaller(
   const adaptContext = (context: ProviderCallContext): ProviderCallContext => {
     assertByokSource(context)
     if (!fixture) return context
+    const { customEndpoint: _endpoint, ...offline } = context
     return {
-      ...context,
+      ...offline,
       baseUrl: fixture.baseUrl,
       transport: fixture.transport,
       resolveMedia: context.resolveMedia ?? fixture.resolveMedia,

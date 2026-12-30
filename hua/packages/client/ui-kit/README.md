@@ -8,6 +8,8 @@ Hua 客户端共用的弹窗和表单组件。新弹窗、新表单都用这里�
 
 文档和稿件共用 `isSaveShortcut`。两端都用 Ctrl/⌘+S 保存。长按时只保存一次，浏览器不会弹出保存网页对话框。
 
+对话卡和参考片面板用 `shotLabel` 和 `shotReport` 显示镜头序号、标题、时长和生成方式。编译诊断由 `shotGuidance` 映射到 `shotZh` 和 `shotEn` 中的提示。
+
 ## 接入
 
 1. `package.json`：`dependencies` 加 `"@hua/ui-kit": "workspace:~"`，`dsh.client.external` 加 `"@hua/ui-kit/client"`。
@@ -105,3 +107,9 @@ fireEvent.click(screen.getByRole('menuitem', { name: '剧本' }))
 ## 画布和作品列表
 
 `ProjectGrid` 只在有可见项目时显示最近更新的数量，不计新建和示例。可选提示显示在卡片下方。列表里的 `ProjectCard` 使用 16:10 封面、单行标题和一行辅助信息。`ProjectTime` 按本地日历显示更新时间。`ProjectMenu` 在悬停、键盘聚焦和触屏下提供更多操作。
+
+`useVideoPoster` 在首次失败后的 1、3、10 秒间隔重试同一地址。小尺寸预览用 `VideoPoster` 展示加载状态，重试用尽后使用原件首帧。尾帧和混合媒体的缩略图回退到来源或版本文字。
+
+## 知识库封面
+
+`KnowledgeCover` 接收库的 `cover` 字段和可选宽度，按 300∶380 显示。内置标识见 `knowledgeCovers`，自定义封面使用内嵌 WebP 图片。空值和未知标识使用山谷图案，不请求外部地址。

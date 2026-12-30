@@ -45,6 +45,7 @@ Remote `vendors()` 返回每个厂商各用途的官方地址、API 格式、获
 - `modelAliases` 按模型 key 记录中转站使用的模型名，只用于图片、视频和音频。提交时由 caller 换成该名称，任务和计价仍用模型 key。
 - 早先保存、没有 `vendor` 的连接按官方域名识别，其次按 API 格式识别。视图中的 `channel` 说明地址是官方还是中转站。
 - 更新时省略 `baseUrl` 会沿用已保存的地址。换到另一个来源地址必须同时提交新密钥。
+- 图片、视频中转的设置视图返回可编辑的地址。助手继续隐藏域名。火山方舟、Google 支持 `endpoints.imageGeneration` 或成对的 `videoCreate`、`videoQuery`，OpenAI Images 支持 `imageGeneration`、`imageEdit`。路径从域名根开始，支持 `{model}`，仅查询路径必须包含 `{id}`，占位符不能嵌套。写入凭据前统一检查最终生效的地址前缀和自定义路径。原文或百分号解码一次后的内容含有当前或新密钥时，拒绝保存并提示从地址和路径中移除密钥。省略 endpoints 保留原配置，传空对象恢复默认路径。
 
 ## 只读云端连接
 
@@ -79,9 +80,11 @@ Host 提供 `piAiProviders` 和 `credentials` 且 LLM 来源选定为 BYOK 时�
 
 ## 手动测试
 
+指定中转路径时，对配置的路径发送 HEAD，不创建任务。查询用临时标识，遇到查询 404 或不支持 HEAD 时仅报告可访问、未验证密钥。失败诊断包含请求路径和可用的 HTTP 状态码。自定义路径和默认地址前缀中的密钥原文会被遮盖，解码后仍含密钥时隐藏整条路径。
+
 `connections.probeChat` 可在保存前读取对话模型列表，省略密钥时只允许复用同源已保存连接的密钥。指定模型名代表用户主动测试，一次请求可能收费，无自动重试。只返回模型名或诊断码，不写入连接状态。
 
-`await ctx.connections.test(id)` 返回 `{ ok, outcome, latencyMs, message, status? }`，其中 `status` 为收到的 HTTP 状态码。插件连接只调用对应厂商的免费 `probe`，缺省返回 `unsupported`，仍可保存。内置测试只用 GET 请求读取模型列表，不生成内容，也不产生生成费用。图片和视频连接先读取 `<地址>/models`，没有时再读取域名根部的 `/v1/models`。测试不创建任务，不影响轮询或熔断状态，也不验证单个模型是否有推理权限。界面按 `outcome` 选择文案：
+`await ctx.connections.test(id)` 返回 `{ ok, outcome, latencyMs, message, status?, path? }`，其中 `status` 为收到的 HTTP 状态码。插件连接只调用对应厂商的免费 `probe`，缺省返回 `unsupported`，仍可保存。未自定义路径时，内置测试只用 GET 请求读取模型列表，不生成内容，也不产生生成费用。默认的图片和视频连接先读取 `<地址>/models`，没有时再读取域名根部的 `/v1/models`。测试不创建任务，不影响轮询或熔断状态，也不验证单个模型是否有推理权限。界面按 `outcome` 选择文案：
 
 | `outcome` | 含义 |
 | --- | --- |
@@ -111,3 +114,5 @@ Host 提供 `piAiProviders` 和 `credentials` 且 LLM 来源选定为 BYOK 时�
 - **上限解析**：输入上下文上限取 `LlmResolvedModelInfo.context.contextWindow`，输出上限取 `defaultMaxTokens` 或目录 `maxTokens`，再与调用方经校验的 `Config` 预算上限取较小值；缺少有效上限或上下文窗口不大于单次输出上限时抛出 `LlmModelPricingError('HUA_LLM_LIMITS_UNAVAILABLE')`。
 - **设置 Remote**：`connections` 命名空间同时提供 `listChatModelPrices`（各已注册提供方的全部对话模型及其价格来源，供设置页列表使用；价格未知的排在最前，其次是自己填写的，最后是内置价格）、`listModelPrices`、`getModelPrice(provider, model)`、`saveModelPrice(input)` 与 `removeModelPrice(provider, model)`，支持 `CNY` 与 `USD` 币种读写及恢复内置价格。
 - **同步估价的模型上限**：剧本工作台先用 `resolveChatModelRuntime` 读取模型元数据，随后用 `resolveChatModelRuntimeSync` 从缓存复核能力和 token 上限，两者均不要求价格。仅调用 `resolveChatModelRouteSync` 估价时要求价格。不在内置目录、也不属于 BYOK 连接的模型，若没有任何价格，报缺价（`HUA_LLM_PRICE_UNAVAILABLE`）；自己填过价的模型在保存价格、适配器注册或模型列表更新时于后台解析上限，只调用 `resolveModelInfo`，不调用 `listModels`。
+
+`SelectionRequest.allowedConnectionIds` 将候选预览和实际选线限制在指定连接中，供素材备案锁定账号空间。空列表表示无可用连接。已经尝试过的连接继续由 excludedConnectionIds 排除。

@@ -78,7 +78,7 @@ export interface Workspace {
   /** ISO-8601 creation instant, stamped at create and never rewritten. */
   readonly createdAt: string
 
-  /** ISO-8601 instant of the last durable mutation (create counts as one). */
+  /** ISO-8601 instant of the last durable change, including creation but excluding directory identity refreshes. */
   readonly updatedAt: string
 
   /**

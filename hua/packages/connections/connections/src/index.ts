@@ -1,12 +1,13 @@
 /** BYOK/cloud connection records and strict same-source selection. */
 
+import { isDeepStrictEqual } from 'node:util'
 import { CONNECTION_MIGRATIONS } from './migrations.ts'
 import { GenerationError, type GenerationErrorCode } from '@hua/generation'
 import type { ApiFormat } from '@hua/provider-callers'
 import { newConnectionId, type ConnectionId } from '@hua/ids'
 import { ConnectionIdSchema } from '@hua/contracts'
 import type { Context } from '@deepseek-ai/cordis'
-import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { LlmError, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import type {} from '@hua/db'
@@ -43,9 +44,10 @@ import {
   type ResolvedChatModelRoute,
 } from './llm-pricing.ts'
 import { GenerationVendors, type GenerationVendor } from './generation-vendors.ts'
-import { allowedByokUrl } from './byok.ts'
+import { allowedByokUrl, pathContainsKey, savedKey } from './byok.ts'
 export { byokTransport, savedKey } from './byok.ts'
 export type { GenerationVendor, GenerationProbe } from './generation-vendors.ts'
+import { endpointIssue, endpointOperations, type ProviderEndpoints } from './endpoints.ts'
 import { validChatId } from './types.ts'
 import { probeChat, testConnection, type ChatProbeInput, type ChatProbeResult, type ConnectionTestResult } from './probe.ts'
 import {
@@ -85,6 +87,7 @@ export {
   type CloudCatalogSource,
   type CloudConnectionsOptions,
 } from './cloud-catalog.ts'
+export { endpointIssue } from './endpoints.ts'
 export {
   bindLlmModelInfoCache,
   extractBuiltInCatalogPrice,
@@ -164,6 +167,8 @@ export interface ConnectionRecord {
   readonly upstream: string
   readonly format: ApiFormat
   readonly baseUrl: string
+  /** 图片或视频中转连接按操作指定的根路径。 */
+  readonly endpoints?: ProviderEndpoints
   readonly secretRef?: string
   /** Registered vendor whose models this connection serves. Absent on records saved without one. */
   readonly vendor?: string
@@ -190,6 +195,8 @@ const ConnectionBaseUrlSchema = z.url({ protocol: /^https?$/ }).refine(value => 
   return url !== null && !/[?#]/.test(value) && !url.username && !url.password
 }, 'Connection URLs cannot contain credentials, query parameters or fragments')
 
+const EndpointsSchema = z.partialRecord(z.enum(['imageGeneration', 'imageEdit', 'videoCreate', 'videoQuery']), z.string().trim().min(1).max(2000))
+
 const VendorSchema = z.string().trim().min(1).max(100)
 const ModelAliasesSchema = z.record(z.string().trim().min(1).max(200), z.string().trim().regex(/^\S+$/).max(200))
   .refine(value => Object.keys(value).length <= 100, 'A connection can rename at most 100 models')
@@ -212,6 +219,7 @@ export const ConnectionRecordSchema = z.strictObject({
   chatModelNames: z.record(z.string().min(1).max(200), z.string().trim().min(1).max(200)).optional(),
   visionModels: ModelIdsSchema.optional(),
   modelAliases: ModelAliasesSchema.optional(),
+  endpoints: EndpointsSchema.optional(),
   weight: z.number().int().positive().max(1_000),
   enabled: z.boolean(),
   health: z.enum(['healthy', 'degraded', 'open', 'half_open', 'unhealthy'])
@@ -241,6 +249,7 @@ export const ConnectionSettingsInputSchema = z.strictObject({
   chatModelNames: z.record(z.string().min(1).max(200), z.string().trim().min(1).max(200)).optional(),
   visionModels: ModelIdsSchema.optional(),
   modelAliases: ModelAliasesSchema.optional(),
+  endpoints: EndpointsSchema.optional(),
   weight: z.number().int().positive().max(1_000).default(1),
   enabled: z.boolean().default(true),
   secret: z.string().min(1).optional(),
@@ -267,6 +276,8 @@ export interface SelectionRequest {
   readonly kind: ConnectionKind
   readonly model: string
   readonly source: 'byok' | 'cloud'
+  /** 素材备案限定的连接。空列表禁止选线，未传时不限制。 */
+  readonly allowedConnectionIds?: readonly ConnectionId[]
   /** Connections already attempted for this task submission. */
   readonly excludedConnectionIds?: readonly ConnectionId[]
 }
@@ -331,6 +342,7 @@ export class ConnectionSelector {
 
   #entry(input: ConnectionInput): Entry {
     const record = normalizeConnection(ConnectionRecordSchema.parse(input))
+    validateEndpoints(record, this.vendors)
     // A restored probe has no live request that can report its outcome.
     const cooling = record.health === 'open' || record.health === 'half_open'
     return {
@@ -407,6 +419,7 @@ export class ConnectionSelector {
         && (record.pluginVendor || pluginModel
           ? this.vendors.serves(record, request.model)
           : connectionServes(record, request.model))
+        && (!request.allowedConnectionIds || request.allowedConnectionIds.includes(record.id))
         && !excluded.has(record.id)
         && record.health !== 'half_open' && (record.health !== 'open' || now >= retryAt))
       .sort((left, right) => compareConnections(left.record, right.record))
@@ -541,6 +554,7 @@ function cloneConnection(connection: ConnectionRecord): ConnectionRecord {
     upstream: connection.upstream,
     format: connection.format,
     baseUrl: connection.baseUrl,
+    ...(connection.endpoints && { endpoints: { ...connection.endpoints } }),
     ...(connection.secretRef === undefined ? {} : { secretRef: connection.secretRef }),
     ...(connection.vendor === undefined ? {} : { vendor: connection.vendor }),
     ...(connection.pluginVendor && { pluginVendor: true }),
@@ -566,7 +580,7 @@ function pluginConnection(record: Pick<ConnectionRecord, 'kind' | 'source'> & { 
 }
 
 function normalizeConnection(input: z.output<typeof ConnectionRecordSchema>): ConnectionRecord {
-  const { secretRef, vendor, pluginVendor, modelAliases, visionModels, includeCatalog, chatModelNames, ...base } = input
+  const { secretRef, vendor, pluginVendor, endpoints, modelAliases, visionModels, includeCatalog, chatModelNames, ...base } = input
   const route = { ...base, ...(vendor === undefined ? {} : { vendor }) }
   const selected = new Set(visionModels)
   const names = Object.entries(chatModelNames ?? {}).filter(([id]) => base.models.includes(id))
@@ -576,6 +590,7 @@ function normalizeConnection(input: z.output<typeof ConnectionRecordSchema>): Co
     : []
   return {
     ...route,
+    ...(endpoints && Object.keys(endpoints).length > 0 && { endpoints }),
     ...((pluginVendor || pluginConnection(route)) && { pluginVendor: true as const }),
     ...(chat && includeCatalog && vendorHasModels('llm', vendor) && { includeCatalog: true }),
     ...(chat && names.length > 0 && { chatModelNames: Object.fromEntries(names) }),
@@ -592,8 +607,23 @@ function vendorView(record: ConnectionRecord, plugins: GenerationVendors): Pick<
   return { ...(vendor === undefined ? {} : { vendor }), channel: connectionChannel(record, plugins) }
 }
 
-function maskBaseUrl(value: string): string {
-  const url = new URL(value)
+function validateEndpoints(record: ConnectionRecord, vendors: GenerationVendors): void {
+  if (record.endpoints && (record.source !== 'byok' || record.pluginVendor || connectionChannel(record, vendors) !== 'relay'
+    || endpointIssue(record.format, record.kind, record.endpoints))) {
+    throw new GenerationError('请检查中转接口格式、路径和视频提交与查询路径配对', 'HUA_GEN_INVALID_CONFIG')
+  }
+}
+
+function rejectPathSecret(paths: readonly string[], key: string): void {
+  if (paths.some(path => pathContainsKey(path, key))) {
+    throw new RemoteError('HUA_CONNECTION_KEY_IN_PATH', '请勿将密钥写入连接地址或接口路径', {})
+  }
+}
+
+function settingsAddress(record: ConnectionRecord, vendors: GenerationVendors): string {
+  if (record.source === 'byok' && endpointOperations(record.format, record.kind).length
+    && connectionChannel(record, vendors) === 'relay') return record.baseUrl
+  const url = new URL(record.baseUrl)
   return `${url.protocol}//••••`
 }
 
@@ -635,6 +665,13 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
+declare module '@deepseek-ai/dsh-typert-protocol' {
+  interface RemoteErrorDetailsMap {
+    /** 连接地址前缀或接口路径含有连接密钥。 */
+    HUA_CONNECTION_KEY_IN_PATH: {}
+  }
+}
+
 /** Typert methods used by the model and connection settings page. */
 export class ConnectionsRemoteController extends TypertRemoteService {
   static inject = ['remoteAccess', 'typert', 'typertGateway', 'connections', 'credentials', 'modelCatalog']
@@ -651,7 +688,7 @@ export class ConnectionsRemoteController extends TypertRemoteService {
   async list(kind?: ConnectionKind): Promise<readonly ConnectionSettingsView[]> {
     return Promise.all(this.ctx.connections.list(kind).map(async record => {
       const { secretRef, ...safe } = record
-      const view = { ...safe, ...vendorView(record, this.ctx.connections.selector.vendors), baseUrl: maskBaseUrl(record.baseUrl) }
+      const view = { ...safe, ...vendorView(record, this.ctx.connections.selector.vendors), baseUrl: settingsAddress(record, this.ctx.connections.selector.vendors) }
       if (record.source !== 'byok' || secretRef === undefined) return { ...view, credentialConfigured: false }
       const info = await this.ctx.credentials.describe(credentialRef(secretRef))
       return {
@@ -737,6 +774,7 @@ export class ConnectionsRemoteController extends TypertRemoteService {
     }
     const vendors = this.ctx.connections.selector.vendors
     const plugin = vendors.get(parsed.vendor)
+    const endpoints = parsed.endpoints ?? existing?.endpoints
     const candidate = {
       ...(plugin && { pluginVendor: true as const }),
       id,
@@ -751,6 +789,7 @@ export class ConnectionsRemoteController extends TypertRemoteService {
       ...(parsed.includeCatalog && { includeCatalog: true }),
       ...(parsed.chatModelNames && { chatModelNames: parsed.chatModelNames }),
       ...(parsed.visionModels && { visionModels: parsed.visionModels }),
+      ...(endpoints && Object.keys(endpoints).length > 0 && { endpoints }),
       ...(parsed.modelAliases === undefined ? {} : { modelAliases: parsed.modelAliases }),
       weight: parsed.weight,
       enabled: parsed.enabled,
@@ -766,7 +805,21 @@ export class ConnectionsRemoteController extends TypertRemoteService {
     } else if (existing?.pluginVendor || pluginConnection(candidate) || (!candidate.models.length && !vendorHasModels(candidate.kind, candidate.vendor))) {
       throw new GenerationError('厂商不可用，请检查插件和连接设置', 'HUA_GEN_INVALID_CONFIG')
     }
+    validateEndpoints(candidate, vendors)
     LlmRoutes.validate(candidate)
+    if (candidate.kind === 'image' || candidate.kind === 'video') {
+      const paths = [new URL(candidate.baseUrl).pathname, ...Object.values(candidate.endpoints ?? {})]
+      if (parsed.secret) rejectPathSecret(paths, parsed.secret)
+      const pathsChanged = existing && (baseUrl !== existing.baseUrl || !isDeepStrictEqual(candidate.endpoints, existing.endpoints))
+      if (existing?.secretRef && (parsed.secret || pathsChanged)) {
+        const key = savedKey(await this.ctx.credentials.resolve(credentialRef(existing.secretRef)))
+        if (!key && !parsed.secret) throw new GenerationError('请重新填写连接密钥', 'HUA_GEN_INVALID_CONFIG')
+        if (key) rejectPathSecret(paths, key)
+        if (!isDeepStrictEqual(existing, this.ctx.connections.list().find(item => item.id === id))) {
+          throw new GenerationError('检查路径期间连接已变更，请重新打开连接设置', 'HUA_GEN_INVALID_CONFIG')
+        }
+      }
+    }
     if (parsed.secret !== undefined && secretRef !== undefined) {
       await this.ctx.credentials.set(credentialRef(secretRef), parsed.secret)
     }
@@ -789,7 +842,7 @@ export class ConnectionsRemoteController extends TypertRemoteService {
     return {
       ...safe,
       ...vendorView(record, this.ctx.connections.selector.vendors),
-      baseUrl: maskBaseUrl(record.baseUrl),
+      baseUrl: settingsAddress(record, this.ctx.connections.selector.vendors),
       credentialConfigured: info?.configured ?? false,
       ...(info?.masked === undefined ? {} : { maskedSecret: info.masked }),
     }
@@ -1005,7 +1058,9 @@ export function apply(ctx: Context, config?: Config): void {
       probes.set(id, controller)
       try {
         const record = selector.list().find(item => item.id === id)
-        return await testConnection(record, ctx.get('credentials'), controller, testTimeoutMs, selector.vendors)
+        const model = record?.endpoints && (record.models[0] ?? ctx.get('generation')?.listModels()
+          .find(item => item.kind === record.kind && connectionServes(record, item.key))?.key)
+        return await testConnection(record, ctx.get('credentials'), controller, testTimeoutMs, selector.vendors, model)
       } finally {
         if (probes.get(id) === controller) probes.delete(id)
       }

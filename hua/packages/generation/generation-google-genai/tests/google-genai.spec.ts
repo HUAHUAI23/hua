@@ -52,8 +52,52 @@ async function boot(mode?: 'real' | 'mock') {
     const selected = selector.select({ kind, model, source: 'byok' })
     return ctx.generationRouteResolver.resolve(selected, newGenTaskId(), 'attempt-1', new AbortController().signal)
   }
-  return { service, plugin, http, resolve, route }
+  return { service, plugin, http, resolve, route, selector }
 }
+
+it('uses relay paths for Imagen and Veo including the operation name and confirmed cancellation', async () => {
+  const { service, http, route, selector } = await boot('real')
+  for (const { visionModels: _chat, ...record } of selector.list()) selector.replace({ ...record, models: [...record.models], endpoints: record.kind === 'video'
+    ? { videoCreate: '/movie/{model}', videoQuery: '/query/{id}' } : { imageGeneration: '/draw/{model}' } })
+  const name = 'models/veo-3.1-generate-preview/operations/job'
+  http.mockResolvedValueOnce(Response.json({ predictions: [{ bytesBase64Encoded: 'YWJj', mimeType: 'image/png' }] }))
+    .mockResolvedValueOnce(Response.json({ name })).mockResolvedValueOnce(Response.json({}))
+    .mockResolvedValueOnce(Response.json({ name, done: true, error: { code: 1, status: 'CANCELLED' } }))
+  const params = { prompt: '湖面' }
+  const image = service.validate({ model: imagen, params })
+  await service.submit(image, await route(image))
+  const video = service.validate({ model: veo, params })
+  const context = await route(video)
+  await service.submit(video, context)
+  await service.callers.resolve(format, veo).cancelRelay!({ ...video, config: video.parsedConfig }, { ...context, providerTaskId: name })
+  expect(http.mock.calls.map(([request]) => {
+    expect.assert(request instanceof Request)
+    return [request.method, new URL(request.url).pathname]
+  })).toEqual([['POST', '/draw/imagen-4.0-generate-001'], ['POST', '/movie/veo-3.1-generate-preview'],
+    ['POST', '/query/' + name + ':cancel'], ['GET', '/query/' + name]])
+})
+
+it.each([false, true])('encodes slashes in Google aliases according to the selected path (custom: %s)', async custom => {
+  const { service, http, route, selector } = await boot('real')
+  for (const { visionModels: _chat, ...record } of selector.list()) {
+    const endpoints = record.kind === 'video'
+      ? { videoCreate: '/movie/{model}', videoQuery: '/query/{id}' } : { imageGeneration: '/draw/{model}' }
+    const model = record.kind === 'video' ? veo : imagen
+    selector.replace({ ...record, models: [...record.models], modelAliases: { [model]: 'team/model' }, ...(custom && { endpoints }) })
+  }
+  http.mockResolvedValueOnce(Response.json({ predictions: [{ bytesBase64Encoded: 'YWJj', mimeType: 'image/png' }] }))
+    .mockResolvedValueOnce(Response.json({ name: 'operations/video-1' }))
+  for (const model of [imagen, veo]) {
+    const task = service.validate({ model, params: { prompt: '海浪' } })
+    await service.submit(task, await route(task))
+  }
+  expect(http.mock.calls.map(([request]) => {
+    expect.assert(request instanceof Request)
+    return new URL(request.url).pathname
+  })).toEqual(custom ? ['/draw/team/model', '/movie/team/model'] : [
+    '/relay/v1beta/models/team%2Fmodel:predict', '/relay/v1beta/models/team%2Fmodel:predictLongRunning',
+  ])
+})
 
 it('unregisters every Google caller on unload and leaves catalog models available', async () => {
   const { service, plugin } = await boot()

@@ -295,8 +295,19 @@ describe('VideoGenerationCard', () => {
     expect(screen.getByTestId('video-agent-badge').textContent).toBe('agentBadge')
     expect(card.textContent).not.toContain(longPrompt.slice(0, 20))
 
-    fireEvent.error(img)
-    expect(screen.getByTestId('video-poster-placeholder').textContent).toBe('videoPosterUnavailable')
+    vi.useFakeTimers()
+    try {
+      fireEvent.error(img)
+      expect(screen.getByText('videoPosterLoading')).toBeTruthy()
+      act(() => { vi.advanceTimersByTime(1000) })
+      const retry = screen.getByRole('img', { name: 'Midnight lantern' })
+      expect(retry).not.toBe(img)
+      expect(retry.getAttribute('src')).toBe(img.getAttribute('src'))
+      fireEvent.load(retry)
+      expect(screen.queryByText('videoPosterLoading')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('opens the viewer from the play button only, so a click on the cover reaches the node', () => {

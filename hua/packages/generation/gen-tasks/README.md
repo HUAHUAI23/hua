@@ -52,7 +52,7 @@ Host 普通启动时扫描 queued、submitting、running 和 downloading 任务�
 
 submitting 只通过调用方可选的 `queryByToken(task, context)` 查询原回执。调用方使用 `context.submissionToken` 做只读查询，返回原 `ProviderStart`（含 `running`、`succeeded`、`cancelled`、`failed`）或 `undefined`。不支持查询、查不到回执或查询失败时，任务进入 unknown 并记录 `HUA_TASK_SUBMISSION_UNKNOWN`。只有用户明确确认 `retry(id, { confirmUnknown: true })` 才会再次提交。轮询或回执返回 `cancelled` 时直接将任务结算为 `cancelled`（`HUA_TASK_CANCELLED`），不把已取消当作生成失败；下载时同时校验可选的 `bytes`、`mimeType` 与 `sha256`，保留输出 `slot`。云端任务重启对账契约与可控内存协调器由 `reconcileCloudSubmittingTask`、`deriveCloudTaskDisplayPhase` 和 `FakeCloudTaskRecovery` 提供。
 
-Host 通过 ctx.generationRouteResolver 解析每次操作的凭据，任务库记录来源、连接 ID 和云端绑定，不保存凭据。恢复时按原 ID、来源和能力查找连接，禁止重新选路。路由返回的连接 ID、来源、格式及可选的 `baseUrl` 必须与连接快照一致，否则在请求发出前停止该操作。
+Host 通过 ctx.generationRouteResolver 解析每次操作的凭据，任务库记录来源、连接 ID 和云端绑定，不保存凭据。自带密钥的视频任务在每次提交时把地址、格式、路径和模型别名写入同一条尝试记录。重启后查询和取消使用该快照，原连接停用、换源或格式改变时停止请求。恢复时按原 ID、来源和能力查找连接，禁止重新选路。路由返回的连接 ID、来源、格式及可选的 `baseUrl` 必须与连接快照一致，否则在请求发出前停止该操作。
 
 只有任务发起 Agent 的 Session 能通过 `attachJob` 绑定 Job，个人任务不能绑定。后台任务按模型类型显示图片、视频或音频生成。成片任务显示「成片合成」。任务运行期间复用 Job，进入结算状态后释放监听。显式重试后需重新绑定。显式调用 `ctx.jobs.kill` 会请求取消任务，取消成功对应 `killed`。LocalJobRegistry 卸载 Agent 或 jobs 服务时传入的 `owner disposed` 和 `jobs service disposed` 只结束监听。持久任务继续运行，结算后照常写入待投递收据。
 
@@ -94,3 +94,5 @@ Host 的默认实现由 `createPersistentLocalTasks` 提供，并通过 `local_t
 直接生成任务的授权与草稿、模型、来源及账号绑定。排队或恢复不重新询价，不改变提交令牌和结果未知时的恢复策略。
 
 云端任务的 `cloudDisplay` 只含展示阶段、暂停原因和同一状态版本内的展示序号。账号切换、断网、取消意图与核账变化通过任务更新通知刷新卡片。自备密钥任务的 `modelDisplay` 表示生成插件停用后的暂停与恢复，`revision` 在同一状态版本内排序，只保存在本次运行的内存中，重启后按插件是否可用重新判断。取回按钮传 `retry(id, { downloadOnly: true })`，原回执不可用或任务已变化时拒绝重提。
+
+真人视频草稿带 `realPersonMode: true`。有输入的任务先在 queued 阶段检查访问权限，通过 `TaskMediaReview` 等待全部备案引用，再进入 submitting。准备期限由 `preparationDeadlineMs` 控制（默认 30 分钟），认领提交时才开始计算 `defaultDeadlineMs`。准备失败、超时或停止按原有终态释放预算和素材占用，不发付费请求。未发送就退回队列时恢复原准备截止时间。重启沿用当前阶段的期限，准备中的任务按任务 ID 接续，已进入 submitting 仍只核对回执。首选连接与重试连接必须同属已备案的素材空间。

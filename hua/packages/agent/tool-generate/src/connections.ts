@@ -10,14 +10,17 @@ import {
 const text = { type: 'string' } as const
 const required = { ...text, required: true } as const
 const kind = { ...text, enum: ['llm', 'image', 'video', 'audio'] } as const
-const models = { type: 'array', items: text, description: '模型 ID 列表，空数组表示厂商全部已知模型。' } as const
+const models = { type: 'array', items: text, description: '[] 选厂商全部模型' } as const
 const fields = {
-  kind, upstream: { ...text, description: '连接显示名' }, format: text, vendor: text,
-  baseUrl: { ...text, description: '不含凭据的服务地址，修改时省略即保留原地址。' },
-  includeCatalog: { type: 'boolean', description: '对话模型列表之外是否同时启用厂商全部模型。向原来为空的列表追加模型时设为 true。' },
-  chatModelNames: { type: 'object', additionalProperties: true, properties: {}, description: '自定义对话模型 ID 到显示名称的映射。' },
+  kind, upstream: text, format: text, vendor: text, baseUrl: text,
+  endpoints: {
+    type: 'object', additionalProperties: false, properties: { imageGeneration: text, imageEdit: text, videoCreate: text, videoQuery: text },
+    description: '中转路径以 / 开头，可含 {model}。仅 OpenAI Images 可单设改图。视频成对，查询需 {id}。{} 清空',
+  },
+  includeCatalog: { type: 'boolean', description: '含厂商全部对话模型，从空列表追加时启用' },
+  chatModelNames: { type: 'object', additionalProperties: true, properties: {} },
   models, visionModels: { type: 'array', items: text },
-  modelAliases: { type: 'object', additionalProperties: true, properties: {}, description: '生成模型 ID 到上游模型名的映射。' },
+  modelAliases: { type: 'object', additionalProperties: true, properties: {} },
   weight: { type: 'integer' }, enabled: { type: 'boolean' },
 } as const
 const key = { provider: required, model: required }
@@ -30,7 +33,7 @@ function settings(kind: unknown): string {
 }
 
 function connection({ maskedSecret: _mask, ...view }: ConnectionSettingsView) {
-  return view
+  return { ...view, baseUrl: `${new URL(view.baseUrl).protocol}//••••` }
 }
 
 function saved(view: ConnectionSettingsView) {
@@ -70,6 +73,9 @@ export function registerConnectionTools(ctx: Context): void {
           if (name.includes('model_price')) {
             throw new HarnessError('请核对提供方与模型 ID，单价须为非负数，币种须为 CNY 或 USD。', code)
           }
+          if (code === 'HUA_CONNECTION_KEY_IN_PATH') {
+            throw new HarnessError('请勿将密钥写入连接地址或接口路径，请用户在设置页填写密钥。', code)
+          }
           if (code === 'HUA_GEN_CONNECTION_MISSING') {
             throw new HarnessError('连接不存在，请用 list_connections 刷新列表。', code)
           }
@@ -81,11 +87,11 @@ export function registerConnectionTools(ctx: Context): void {
     }))
   }
 
-  instant('list_connections', '按用途或全部列出连接、模型、健康状态和密钥配置状态，地址已隐藏。', 'read', { kind },
+  instant('list_connections', '列出连接、模型及健康和密钥状态。', 'read', { kind },
     async (remote, args) => (await remote.list(args.kind)).map(connection))
-  instant('list_vendors', '列出可添加的厂商、支持的用途、协议、官方地址和模型。', 'read', {},
+  instant('list_vendors', '查厂商、用途、协议、地址和模型。', 'read', {},
     remote => remote.vendors())
-  instant('test_connection', '按连接 ID 免费测试连通性。对话连接可传 listModels 获取可用模型名。单模型付费测试须用户本人点击。', 'read',
+  instant('test_connection', '免费测连接，可列对话模型。付费测试限本人。', 'read',
     { id: required, listModels: { type: 'boolean' } },
     async (remote, { id, listModels }) => {
       if (listModels) {
@@ -93,14 +99,14 @@ export function registerConnectionTools(ctx: Context): void {
         if (!saved) throw new HarnessError('找不到自带密钥的对话连接。', 'HUA_GEN_CONNECTION_MISSING')
         return remote.probeChat({ id, format: saved.format })
       }
-      const { ok, outcome, latencyMs, status } = await remote.test(id)
-      return { id, ok, outcome, latencyMs, status }
+      const { ok, outcome, latencyMs, status, path } = await remote.test(id)
+      return { id, ok, outcome, latencyMs, status, path }
     })
-  instant('create_connection', '新建自带密钥连接，返回连接 ID 和填写密钥的位置。不要索取或传入密钥。', 'draft', {
+  instant('create_connection', '新建连接，upstream 为显示名。返回填密钥位置，勿索取或传入密钥。', 'draft', {
     ...fields, kind: { ...kind, required: true }, upstream: required, format: required,
-    baseUrl: { ...fields.baseUrl, required: true }, models: { ...models, required: true },
+    baseUrl: required, models: { ...models, required: true },
   }, async (remote, args) => saved(await remote.upsert(ConnectionSettingsInputSchema.parse({ ...args, source: 'byok' }))))
-  instant('update_connection', '按 ID 修改自带密钥连接，省略的配置保持不变。跨源换址须用户在设置页重新授权。', 'draft',
+  instant('update_connection', '局部更新连接，勿传密钥。跨源须本人重新授权。', 'draft',
     { id: required, ...fields }, async (remote, args) => {
       const current = ctx.connections.list().find(item => item.id === args.id)
       if (!current) throw new HarnessError('连接不存在。', 'HUA_GEN_CONNECTION_MISSING')
@@ -109,7 +115,7 @@ export function registerConnectionTools(ctx: Context): void {
         kind, source, upstream, format, vendor, models, includeCatalog, chatModelNames, visionModels, modelAliases, weight, enabled, ...args,
       })))
     })
-  instant('remove_connection', '按 ID 移除自带密钥连接及其保存的密钥，返回移除的 ID。', 'draft', { id: required },
+  instant('remove_connection', '删除连接及密钥。', 'draft', { id: required },
     async (remote, { id }) => {
       await remote.removeConnection(id)
       return { id }

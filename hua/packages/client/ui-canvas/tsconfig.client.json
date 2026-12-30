@@ -17,6 +17,7 @@
     "src/video-input.ts"
   ],
   "references": [
+    { "path": "../../media/media-store" },
     { "path": "../../../../packages/client/ui-layout" },
     { "path": "../ui-settings-models" },
     { "path": "../ui-kit" },

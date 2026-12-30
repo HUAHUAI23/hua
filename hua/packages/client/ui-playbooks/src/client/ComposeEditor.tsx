@@ -1,4 +1,5 @@
 /** 画布成片编辑器。只有当前草稿的预检结果可以用于合成。 */
+import { VideoPoster } from '@hua/ui-kit/client'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { uuidv7 } from '@hua/ids'
 import type { ComposeDraft, ComposeReply, ComposeScope } from '@hua/compose/types'
@@ -57,8 +58,8 @@ function Picker({ sources, sourceTitles, add, close, t }: Pick<Props, 'sources' 
       {clips.map((clip, index) => {
         const title = sourceTitles[index] || t('composeClip') + ' ' + String(index + 1)
         return <label key={index} title={title}>
-          <img src={mediaUrl(clip.mediaId, true)} alt="" />
-          <span><input type="checkbox" checked={checked.includes(index)} onChange={event => {
+          <VideoPoster src={mediaUrl(clip.mediaId, true)} original={mediaUrl(clip.mediaId)} />
+          <span className={css.clipInfo}><input type="checkbox" checked={checked.includes(index)} onChange={event => {
             setChecked(event.target.checked ? [...checked, index] : checked.filter(item => item !== index))
           }} /><strong>{title}</strong>{seconds(clip.outMs - clip.inMs, t)}</span>
         </label>

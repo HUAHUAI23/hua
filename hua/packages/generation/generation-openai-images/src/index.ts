@@ -3,7 +3,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { ProviderCallContext } from '@hua/generation'
 import { createCaller } from './caller.ts'
-import { format, openAIImageSpec } from './model.ts'
+import { format, model, openAIImageSpec } from './model.ts'
 
 export { openAIImageSpec }
 
@@ -12,7 +12,9 @@ export const name = 'hua-generation-openai-images'
 /** Offline replay needs only the generation registry. */
 export const inject = ['generation']
 
-function byokTarget({ baseUrl, transport }: ProviderCallContext, edit: boolean) {
+function byokTarget({ baseUrl, transport, customEndpoint, modelAliases }: ProviderCallContext, edit: boolean) {
+  const custom = customEndpoint?.(edit ? 'imageEdit' : 'imageGeneration', modelAliases?.[openAIImageSpec.key] ?? model)
+  if (custom) return { url: custom, transport }
   if (!baseUrl) throw new Error('Missing BYOK endpoint')
   const url = new URL(baseUrl)
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {

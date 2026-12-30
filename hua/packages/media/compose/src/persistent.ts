@@ -8,6 +8,7 @@ import { MediaError } from '@hua/media-store'
 import { z } from 'zod'
 import { ComposeError, ComposeTaskIdSchema, HUA_COMPOSE_ERROR_CODES, type Compose, type ComposeTaskId, type ComposeView } from './contract.ts'
 import { EditListSchema, type EditList } from './edl.ts'
+import { movieCanvasTitle } from './export.ts'
 import { preflightCompose, type ComposePreflightOptions } from './preflight.ts'
 import { COMPOSE_MIGRATIONS } from './schema.ts'
 
@@ -118,19 +119,27 @@ function activateCompose(ctx: Context, options: ComposePreflightOptions, executo
     return { status: 'failed', error: { code: 'HUA_COMPOSE_INTERRUPTED', stage } }
   }
 
-  function jobOwner(id: string) {
+  function jobScope(id: string) {
     const row = huaDb.read(db => db.get('SELECT project_id FROM compose_jobs WHERE task_id=?', [id]))
-    return row && localTaskOwner(parseLocalTaskScope(row.project_id))
+    return row && parseLocalTaskScope(row.project_id)
   }
 
   const dispose = ctx.effect(function* () {
     yield mediaStore.registerOwnerKind(ownerKind, 'local')
     yield mediaStore.registerOwnerScope(ownerKind, id => {
-      const owner = jobOwner(id)
+      const scope = jobScope(id)
+      const owner = scope && localTaskOwner(scope)
       return owner?.kind === 'project' ? owner.id : undefined
     }, id => {
-      const owner = jobOwner(id)
-      return owner?.kind === 'canvas' ? { canvasId: owner.id } : undefined
+      const scope = jobScope(id)
+      if (!scope) return undefined
+      const owner = localTaskOwner(scope)
+      const canvasId = owner.kind === 'canvas' ? owner.id
+        : huaDb.read(db => readEdl(db, scope, ComposeTaskIdSchema.parse(id))).canvasId
+      if (!canvasId) return undefined
+      const title = movieCanvasTitle(ctx, scope, canvasId)
+      if (title === undefined && owner.kind === 'project') return undefined
+      return { canvasId, ...(title && { title }) }
     })
     // TSK 注册执行器时同步结算中断任务，随后调度排队任务。
     huaDb.transaction(db => {

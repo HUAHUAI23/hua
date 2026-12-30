@@ -238,11 +238,16 @@ it('loads thumbnails before click and opens original image/video in global @hua/
   await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }) })
   expect(overlayView.queryByTestId('hua-media-viewer')).toBeNull()
 
-  // After poster 404/error: placeholder is shown, open button remains clickable and still opens original video
-  await act(async () => {
-    fireEvent.error(posterImg)
-  })
-  expect(videoView.getByTestId('video-poster-placeholder').textContent).toContain(translate('videoPosterUnavailable'))
+  vi.useFakeTimers()
+  try {
+    for (const delay of [1000, 3000, 10000, 0]) {
+      fireEvent.error(videoView.getByAltText('Harbor clip'))
+      act(() => { vi.advanceTimersByTime(delay) })
+    }
+    expect(videoView.container.querySelector('video')?.getAttribute('src')).toBe(`/hua/media/${videoId}`)
+  } finally {
+    vi.useRealTimers()
+  }
   const fallbackOpenButton = videoView.getByRole('button', { name: 'Harbor clip' })
   await act(async () => {
     fireEvent.click(fallbackOpenButton)

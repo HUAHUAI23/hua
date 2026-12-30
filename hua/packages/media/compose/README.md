@@ -42,7 +42,7 @@ Host 将同一份 `ComposeRenderOptions` 传给 `providePersistentCompose` 和 `
 
 合成任务在 EDL 中固定来源画布、片段节点和选片标题。按任务导出时仅从该画布读取补充标签。项目任务未记录来源时省略画布信息。文件前缀按播放位置编号，标题沿用选片序号。
 
-工作台的 save 只接收项目和成功任务 ID，由 Host 打开系统保存对话框（Windows PowerShell、macOS AppleScript、Linux Zenity）。用户确认后流式复制 MED 原件到目标同目录，核对长度后原子替换。`exportMaterials` 与助手的 `export_cut_materials` 共用 `exportComposeMaterials`，按已提交任务或当前已校验草稿打开系统目录选择器（目标文件夹非空时自动建立不重名的剪辑素材子目录），原子写出按顺序编号的视频、配乐、`subtitles.srt` 与 `manifest.json`；未连接剪映扩展时标明交付素材包并指向使用手册接入步骤。
+工作台的 save 只接收项目和成功任务 ID，由 Host 打开系统保存对话框（Windows PowerShell、macOS AppleScript、Linux Zenity）。用户确认后流式复制 MED 原件到目标同目录，核对长度后独占写入。保存对话框、浏览器下载和助手导出使用来源画布标题，缺失时依次使用首段标题和「成片」。Host 给同名媒体加序号，工作台显示实际保存的文件名，浏览器按下载设置处理重名。`exportMaterials` 与助手的 `export_cut_materials` 共用 `exportComposeMaterials`，按已提交任务或当前已校验草稿打开系统目录选择器（目标文件夹非空时自动建立不重名的剪辑素材子目录），原子写出按顺序编号的视频、配乐、`subtitles.srt` 与 `manifest.json`；未连接剪映扩展时标明交付素材包并指向使用手册接入步骤。
 
 ComposeController.watch 在订阅时读取所属项目或独立画布最近 20 条任务，按 TSK 已提交的更新、结算与恢复事件刷新。取消请求交给 TSK，断开订阅仅释放监听。
 
