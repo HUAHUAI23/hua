@@ -72,7 +72,7 @@
 | DOC-1 | 文档与版本服务 + 工具 + 编辑器（剧本、分镜、文本） | E4 | 6 |
 | TOOL-FLOW | `flow_run`、`flow_status`、`generate_video` | E4 | 2 |
 | UI-CARDS-2 | 视频卡、资产变更卡、文档变更卡、审批卡 | E4 | 3 |
-| FREECHAT-1 | 自由对话补充能力：从 mina free-chat 移植知识库与预设提示词（作为插件） | E4（M2 末）或顺延到 M3 | 4 |
+| FREECHAT-1 | 自由对话补充能力：从 mina free-chat 移植知识库（作为插件） | E4（M2 末）或顺延到 M3 | 4 |
 | E2E-M2 | 「三镜头短片」演示脚本自动化 | E1 | 3 |
 
 ## M3 一句话成片

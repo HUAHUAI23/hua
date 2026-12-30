@@ -92,10 +92,3 @@
 |---|---|---|
 | 中文 | ![知识库 · 未选中资料 中文亮色](knowledge-pick-zh-light.png) | ![知识库 · 未选中资料 中文暗色](knowledge-pick-zh-dark.png) |
 | 英文 | ![知识库 · 未选中资料 英文亮色](knowledge-pick-en-light.png) | ![知识库 · 未选中资料 英文暗色](knowledge-pick-en-dark.png) |
-
-## 知识库模板 · 搜索无结果
-
-| | 亮色 | 暗色 |
-|---|---|---|
-| 中文 | ![知识库模板 · 搜索无结果 中文亮色](templates-search-zh-light.png) | ![知识库模板 · 搜索无结果 中文暗色](templates-search-zh-dark.png) |
-| 英文 | ![知识库模板 · 搜索无结果 英文亮色](templates-search-en-light.png) | ![知识库模板 · 搜索无结果 英文暗色](templates-search-en-dark.png) |

@@ -1,13 +1,12 @@
-/** 知识库页面：资料与模板两个标签。资料页左侧是目录和搜索，右侧直接编辑文件。 */
+/** 知识库页面：左侧是目录和搜索，右侧直接编辑文件。 */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   IconDatabaseOutlineRegular, IconFolderOpenOutlineRegular, IconPlusOutlineRegular, Menu,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ProjectId } from '@hua/ids'
 import type { KnowledgeDeleted, KnowledgeEntry, KnowledgeMatches, KnowledgeScope, KnowledgeTree } from '@hua/knowledge/types'
-import { Button, CloseButton, EmptyState, SegmentedControl, Select } from '@hua/ui-kit/client'
+import { Button, CloseButton, EmptyState, Select } from '@hua/ui-kit/client'
 import { ConflictDialog, DeletedDialog, displayName, EntryForm, LeaveDialog, targetPath, type FormRequest, type FormResult } from './dialogs.tsx'
-import { Templates } from './Templates.tsx'
 import { Draft } from './draft.ts'
 import { Editor } from './Editor.tsx'
 import css from './knowledge.module.css'
@@ -27,11 +26,10 @@ type Guard = (go: () => void) => void
 
 type Directory = Awaited<ReturnType<KnowledgeActions['workspaces']>>
 
-/** 选择工作区和标签。切换前保存正在编辑的资料。 */
+/** 选择工作区。切换前保存正在编辑的资料。 */
 export function KnowledgePage({ actions, t }: KnowledgePageProps) {
   const [directory, setDirectory] = useState<Directory>()
   const [failed, setFailed] = useState(false)
-  const [tab, setTab] = useState<'sources' | 'templates'>('sources')
   const [choice, setChoice] = useState<ProjectId>()
   const guard = useRef<Guard>(go => { go() })
   const generation = useRef(0)
@@ -62,22 +60,18 @@ export function KnowledgePage({ actions, t }: KnowledgePageProps) {
     const duplicate = projects.some(item => item.projectId !== projectId && label(item.title) === label(title))
     return { value: projectId, label: label(title) + (duplicate ? ' · ' + projectId.slice(-6) : '') }
   })
-  const changeTab = useCallback((value: 'sources' | 'templates') => { guard.current(() => { setTab(value) }) }, [])
   const changeProject = useCallback((value: ProjectId) => { guard.current(() => { setChoice(value) }) }, [])
   return <main className={css.page} data-testid="hua-knowledge">
     <header className={css.heading} data-window-drag>
       <h1>{t('panel')}</h1>
-      <SegmentedControl aria-label={t('tabs')} value={tab} onChange={changeTab}
-        options={[{ value: 'sources', label: t('sources') }, { value: 'templates', label: t('templates') }]} />
-      {tab === 'sources' && selected && <div className={css.workspace}>
+      {selected && <div className={css.workspace}>
         <Select aria-label={t('workspace')} value={selected} options={options} onChange={changeProject} />
       </div>}
     </header>
-    {tab === 'templates' ? <Templates t={t} actions={actions} guard={guard} />
-      : failed ? <div className={css.blank} role="alert"><p>{t('loadFailed')}</p><Button onClick={load}>{t('retry')}</Button></div>
-        : !directory ? <div className={css.blank} role="status"><p>{t('loading')}</p></div>
-          : !selected ? <EmptyState icon={<IconFolderOpenOutlineRegular />} title={t('noWorkspace')} description={t('noWorkspaceHint')} />
-            : <Sources key={selected} projectId={selected} actions={actions} t={t} guard={guard} />}
+    {failed ? <div className={css.blank} role="alert"><p>{t('loadFailed')}</p><Button onClick={load}>{t('retry')}</Button></div>
+      : !directory ? <div className={css.blank} role="status"><p>{t('loading')}</p></div>
+        : !selected ? <EmptyState icon={<IconFolderOpenOutlineRegular />} title={t('noWorkspace')} description={t('noWorkspaceHint')} />
+          : <Sources key={selected} projectId={selected} actions={actions} t={t} guard={guard} />}
   </main>
 }
 

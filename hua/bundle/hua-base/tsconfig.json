@@ -9,7 +9,6 @@
     { "path": "../../packages/content/story-assets" },
     { "path": "../../packages/account/entitlement" },
     { "path": "../../packages/canvas/canvas-yjs" },
-    { "path": "../../packages/agent/prompt-presets" },
     { "path": "../../packages/content/prompt-packs" },
     { "path": "../../packages/content/documents" },
     { "path": "../../packages/content/reference-video-local" },
