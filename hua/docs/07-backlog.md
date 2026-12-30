@@ -321,6 +321,10 @@
 | UF-12 | 统一各页面的空状态 [#1225](https://github.com/HUAHUAI23/hua/issues/1225) | 2 | — |
 | WRT-1 | 作品脱离工作区，每个作品有自己的会话 [#1230](https://github.com/HUAHUAI23/hua/issues/1230) | 4 | WSP-FIX-2、UF-10、UF-11 |
 | WRT-2 | 文字创作界面去掉工作区，定稿交接时选择工作区 [#1231](https://github.com/HUAHUAI23/hua/issues/1231) | 3 | WRT-1 |
+| MNA-1 | 改图与重做后自动处理主图，标出可能过期的图 [#1232](https://github.com/HUAHUAI23/hua/issues/1232) | 3 | — |
+| MNA-2 | 精简内置提示词并与旧版对比 [#1235](https://github.com/HUAHUAI23/hua/issues/1235) | 3 | — |
+| MNA-3 | 生成前说明缺哪些参考图，由用户选择补法 [#1234](https://github.com/HUAHUAI23/hua/issues/1234) | 3 | MNA-1 |
+| MNA-4 | 核实确认、停止、重启与并发时不多出图不多计费 [#1233](https://github.com/HUAHUAI23/hua/issues/1233) | 4 | — |
 | IMG-1 | 图片裁切 [#1162](https://github.com/HUAHUAI23/hua/issues/1162) | 3 | REL-2、UF-2 |
 | IMG-2 | 图片标注 [#1180](https://github.com/HUAHUAI23/hua/issues/1180) | 3.5 | IMG-1 |
 | IMG-3 | 多图拼图 [#1181](https://github.com/HUAHUAI23/hua/issues/1181) | 2.5 | IMG-1 |
