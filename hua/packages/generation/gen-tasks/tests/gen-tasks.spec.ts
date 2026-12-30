@@ -291,7 +291,7 @@ describe('@hua/gen-tasks', () => {
       const queryByToken = vi.fn<NonNullable<genTasksPlugin.TaskCaller['queryByToken']>>()
       const open = () => new GenTasksService({
         ...deps, mediaReview: review, now: () => Date.now(),
-        config: { defaultDeadlineMs: 60_000, ...(relay && { pollBackoffMs: [500] }), ...(scenario === 'timeout' && { preparationDeadlineMs: 150 }) },
+        config: { ...(relay ? { pollBackoffMs: [500] } : { defaultDeadlineMs: 60_000 }), ...(scenario === 'timeout' && { preparationDeadlineMs: 150 }) },
         resolveCaller: (...args) => ({ ...deps.resolveCaller(...args), poll, queryByToken }),
         validate: (draft, phase) => relay ? generation.validate(draft, phase) : { ...validate(draft), kind: 'video', media: draft.media ?? [] },
         listConnections: () => connections, selectConnection: select, submit, createToken: () => uuidv7(),
@@ -328,13 +328,122 @@ describe('@hua/gen-tasks', () => {
         },
         async run() { return '' },
       }
-      const video = await host.store.importStream(new ReadableStream({
-        start(controller) { controller.enqueue(Buffer.from('0000ftypmp42')); controller.close() },
+      const importVideo = (tag: string) => host.store.importStream(new ReadableStream({
+        start(controller) { controller.enqueue(Buffer.from('0000ftypmp42' + tag)); controller.close() },
       }), { purpose: 'generation_output' })
+      const video = await importVideo('')
       const item = { kind: 'video', role: 'reference', mediaObjectId: video.id } as const
       const input = { ...host.input, draft: { model: host.input.draft.model, params: { prompt: '海浪' }, media: [item, item] } }
-      return { ...host, put, remove, input }
+      return { ...host, put, remove, input, importVideo }
     }
+
+    it.each(['single', 'review', 'multiple', 'switch', 'late relay'] as const)('gives paid generation the full deadline after slow video preparation (%s)', async scenario => {
+      const { tasks, input, put, submit, poll, open, disable, enable, review, importVideo } = await withVideo('async')
+      const draft = { ...input.draft, realPersonMode: scenario === 'review' }
+      if (scenario === 'multiple') {
+        const second = await importVideo('second')
+        draft.media[1] = { ...draft.media[0]!, mediaObjectId: second.id }
+      }
+      vi.useFakeTimers({ now: 1_000, toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+      const minute = 60_000
+      put.mockImplementation((_context, key) => new Promise(resolve => {
+        setTimeout(() => { resolve('https://private.invalid/' + key) }, 9 * minute)
+      }))
+      const { id, deadlineAt } = tasks.create({ ...input, draft })
+      let current = tasks
+      let dispatchedAt = 0
+      let savedDeadline = 0
+      const start = submit.getMockImplementation()!
+      if (scenario === 'switch') submit.mockRejectedValueOnce(new RetryableSubmissionRejection('not accepted'))
+      submit.mockImplementation(async (task, route) => {
+        dispatchedAt = Date.now()
+        savedDeadline = current.requireTask(id).deadlineAt
+        return { ...await start(task, route), retryAfterMs: 7 * minute }
+      })
+      try {
+        if (scenario === 'late relay') {
+          tasks.dispose()
+          disable()
+          const waiting = vi.spyOn(review, 'waitForVideoRelay')
+          current = open()
+          await vi.waitFor(() => { expect(waiting).toHaveBeenCalledOnce() })
+          await vi.advanceTimersByTimeAsync(deadlineAt - Date.now() - 1_000)
+          expect(submit).not.toHaveBeenCalled()
+          enable()
+        }
+        const uploads = scenario === 'multiple' || scenario === 'switch' ? 2 : 1
+        let uploadDeadline = 0
+        for (let n = 1; n <= uploads; n++) {
+          await vi.waitFor(() => { expect(put).toHaveBeenCalledTimes(n) })
+          if (n === 1) uploadDeadline = current.requireTask(id).deadlineAt
+          else expect(current.requireTask(id).deadlineAt).toBe(uploadDeadline)
+          await vi.advanceTimersByTimeAsync(9 * minute)
+        }
+        await vi.waitFor(() => { expect(current.requireTask(id).status).toBe('running') })
+        if (scenario === 'review') {
+          current.dispose()
+          await vi.advanceTimersByTimeAsync(minute)
+          current = open()
+          expect(current.requireTask(id).deadlineAt).toBe(savedDeadline)
+        }
+        await vi.advanceTimersByTimeAsync(dispatchedAt + 7 * minute - Date.now())
+        expect(current.requireTask(id)).toMatchObject({ status: 'succeeded', deadlineAt: dispatchedAt + 15 * minute })
+        expect(savedDeadline).toBe(dispatchedAt + 15 * minute)
+        expect(put).toHaveBeenCalledTimes(uploads)
+        expect(submit).toHaveBeenCalledTimes(scenario === 'switch' ? 2 : 1)
+        expect(poll).toHaveBeenCalledOnce()
+      } finally {
+        current.dispose()
+      }
+    })
+
+    it('does not dispatch or switch connections when saving the generation deadline fails', async () => {
+      const { tasks, input, submit, put, select, holds } = await withVideo('normal')
+      tasks.dependencies.database.transaction(db => {
+        db.exec(`CREATE TRIGGER fail_generation_deadline BEFORE UPDATE OF deadline_at ON gen_tasks
+          WHEN OLD.status='submitting' BEGIN SELECT RAISE(ABORT,'write failed'); END`)
+      })
+      const { id } = tasks.create(input)
+      await vi.waitFor(() => { expect(tasks.get(id)).toMatchObject({ status: 'failed', errorCode: 'HUA_TASK_PERSISTENCE_FAILED' }) })
+      expect(put).toHaveBeenCalledOnce()
+      expect(submit).not.toHaveBeenCalled()
+      expect(select).toHaveBeenCalledOnce()
+      expect(holds()).toEqual([])
+    })
+
+    it('leaves a superseding submission untouched when a video upload finishes late', async () => {
+      const { tasks, input, submit, put, remove } = await withVideo('normal')
+      const release = vi.spyOn(tasks.dependencies, 'releaseConnection')
+      const { id } = tasks.create(input)
+      const nextDeadline = Date.now() + 60_000
+      put.mockImplementationOnce(async () => {
+        tasks.dependencies.database.transaction(db => {
+          db.run('UPDATE gen_tasks SET submission_token=?,deadline_at=? WHERE id=?', [uuidv7(), nextDeadline, id])
+        })
+        return 'https://private.invalid/video'
+      })
+      await vi.waitFor(() => { expect(release).toHaveBeenCalledOnce() })
+      expect(tasks.get(id)).toMatchObject({ status: 'submitting', deadlineAt: nextDeadline })
+      expect(submit).not.toHaveBeenCalled()
+      expect(remove).not.toHaveBeenCalled()
+    })
+
+    it('times out a missing paid receipt on the generation timer without resubmitting', async () => {
+      const { tasks, input, submit, poll } = await withVideo('async')
+      const receipt = Promise.withResolvers<ProviderStart>()
+      submit.mockReturnValueOnce(receipt.promise)
+      vi.useFakeTimers({ now: 1_000, toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+      const { id } = tasks.create(input)
+      await vi.waitFor(() => { expect(submit).toHaveBeenCalledOnce() })
+      await vi.advanceTimersByTimeAsync(tasks.requireTask(id).deadlineAt - Date.now() - 1)
+      expect(tasks.requireTask(id).status).toBe('submitting')
+      await vi.advanceTimersByTimeAsync(1)
+      receipt.resolve({ status: 'running', providerTaskId: 'late' })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(tasks.get(id)).toMatchObject({ status: 'unknown', errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' })
+      expect(submit).toHaveBeenCalledOnce()
+      expect(poll).not.toHaveBeenCalled()
+    })
 
     it('relays one video per authorized attempt and uses a new URL after explicit rejection', async () => {
       const { tasks, input, put, remove, submit, select, payloads, foreign } = await withVideo('retry')
@@ -442,14 +551,14 @@ describe('@hua/gen-tasks', () => {
     })
 
     it.each(['timeout', 'deadline', 'cancel'] as const)('stops a video upload before dispatch on %s', async reason => {
-      const { tasks, input, put, submit } = await withVideo('normal', reason === 'timeout' ? 5000 : 600_000)
+      const { tasks, input, put, submit } = await withVideo('normal', reason === 'timeout' ? 5000 : 3_600_000)
       const transfer = Promise.withResolvers<string>()
       put.mockImplementationOnce(() => transfer.promise)
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
       const { id } = tasks.create(input)
       await vi.waitFor(() => { expect(put).toHaveBeenCalledOnce() })
       if (reason === 'cancel') await tasks.cancel(id)
-      else await vi.advanceTimersByTimeAsync(reason === 'timeout' ? 5000 : 60_000)
+      else await vi.advanceTimersByTimeAsync(reason === 'timeout' ? 5000 : tasks.requireTask(id).deadlineAt - Date.now())
       expect(put.mock.calls[0]![0].signal.aborted).toBe(true)
       const codes = { timeout: 'HUA_MEDIA_REVIEW_UPLOAD_TIMEOUT', deadline: 'HUA_TASK_DEADLINE_EXCEEDED', cancel: 'HUA_TASK_CANCELLED' }
       expect(tasks.get(id)?.errorCode).toBe(codes[reason])

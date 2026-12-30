@@ -262,7 +262,7 @@ export const Config = Schema.object({
   globalConcurrency: Schema.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(4),
   /** Concurrent poll requests on one bound connection. */
   perConnectionConcurrency: Schema.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(2),
-  /** 真人视频从排队到备案就绪并认领提交的期限。 */
+  /** 真人备案准备和参考视频中转各自的时限。 */
   preparationDeadlineMs: delayMs.default(1_800_000),
   defaultDeadlineMs: delayMs.default(900_000),
   downloadRetryLimit: Schema.natural().max(Number.MAX_SAFE_INTEGER).default(3),
@@ -332,7 +332,7 @@ interface Attempt {
   readonly selection?: ConnectionRecord
   readonly validated: ValidatedGeneration
   readonly controller: AbortController
-  readonly deadline: ReturnType<typeof setTimeout>
+  deadline: ReturnType<typeof setTimeout>
   submission: 'unsent' | 'sent' | 'recovering'
   cancellation?: Promise<void>
   cancelAfterPollAt?: number
@@ -1202,8 +1202,10 @@ export class GenTasksService implements GenTasks {
         CASE WHEN retry_approval_json IS NULL THEN approval_digest ELSE json_extract(retry_approval_json,'$.digest') END AS approval_digest
         FROM gen_tasks WHERE id=? AND status_version=?`, [id, task.statusVersion])
       if (current?.status !== 'queued') return false
-      if (review && now >= task.deadlineAt) return 'expired'
-      const deadlineAt = review ? now + this.#config.defaultDeadlineMs : task.deadlineAt
+      if (now >= task.deadlineAt) return 'expired'
+      let deadlineAt = task.deadlineAt
+      if (needsVideoRelay(task, validated)) deadlineAt = now + this.#config.preparationDeadlineMs
+      else if (review) deadlineAt = now + this.#config.defaultDeadlineMs
       const attempt = Number(current.attempt) + 1
       const result = db.run(`UPDATE gen_tasks SET status='submitting',status_version=status_version+1,attempt=?,
         submission_token=?,connection_id=?,cloud_inputs_json=NULL,deadline_at=?,updated_at=? WHERE id=? AND status='queued' AND status_version=?`,
@@ -1218,6 +1220,7 @@ export class GenTasksService implements GenTasks {
       return
     }
     let submitting = this.requireTask(id)
+    const preparationDeadlineAt = submitting.deadlineAt
     let attempt = this.#activate(submitting, submissionToken, connection, validated, task, task.source === 'byok' ? connection : undefined)
     this.#notify(submitting, 'queued')
     const excluded = new Set<string>()
@@ -1267,6 +1270,11 @@ export class GenTasksService implements GenTasks {
           attempt.submission = 'sent'
         }
         if (review || attempt.videos) checkSubmission()
+        if (attempt.videos) {
+          const ready = this.#finishVideoUpload(submitting, attempt)
+          if (!ready) return
+          submitting = ready
+        }
         if (route.source === 'cloud' && !cloudInputs) beforeStart()
         startedAt = this.#now()
         try {
@@ -1339,13 +1347,13 @@ export class GenTasksService implements GenTasks {
             })
             return
           }
-          if (this.#now() >= submitting.deadlineAt) {
+          if (this.#now() >= Math.min(submitting.deadlineAt, preparationDeadlineAt)) {
             this.dependencies.releaseConnection(next)
             this.#transition(submitting, 'failed', { errorCode: 'HUA_TASK_DEADLINE_EXCEEDED' })
             return
           }
           try {
-            const switched = this.#recordSubmissionSwitch(submitting, next, error)
+            const switched = this.#recordSubmissionSwitch(submitting, next, error, preparationDeadlineAt)
             attempt.controller.abort()
             attempt.cleanupVideos?.()
             clearTimeout(attempt.deadline)
@@ -1416,15 +1424,49 @@ export class GenTasksService implements GenTasks {
     }
   }
 
-  #recordSubmissionSwitch(task: GenTask, connection: ConnectionRecord, error: unknown): { task: GenTask; token: string } {
+  // 换线重传共用认领时的中转期限。只有本次提交仍持有令牌时才开始生成计时。
+  #finishVideoUpload(task: GenTask, attempt: Attempt): GenTask | undefined {
+    let deadlineAt: number | 'superseded' | undefined
+    try {
+      deadlineAt = this.dependencies.database.transaction(db => {
+        const now = this.#now()
+        if (now >= task.deadlineAt) return
+        const deadline = now + this.#config.defaultDeadlineMs
+        const result = db.run(`UPDATE gen_tasks SET deadline_at=?,updated_at=?
+          WHERE id=? AND status='submitting' AND status_version=? AND submission_token=?`,
+        [deadline, now, task.id, task.statusVersion, attempt.token])
+        if (Number(result.changes) !== 1) return 'superseded'
+        return deadline
+      })
+    } catch (error) {
+      if (attempt.selection) this.dependencies.releaseConnection(attempt.selection)
+      this.#transition(task, 'failed', { errorCode: 'HUA_TASK_PERSISTENCE_FAILED', errorDetail: safeError(error) })
+      return
+    }
+    if (deadlineAt === 'superseded') {
+      if (attempt.selection) this.dependencies.releaseConnection(attempt.selection)
+      this.#stop(task.id, true)
+      return
+    }
+    if (deadlineAt === undefined) {
+      this.#expire(task.id)
+      return
+    }
+    const ready = { ...task, deadlineAt }
+    clearTimeout(attempt.deadline)
+    attempt.deadline = this.#deadline(ready)
+    return ready
+  }
+
+  #recordSubmissionSwitch(task: GenTask, connection: ConnectionRecord, error: unknown, deadlineAt: number): { task: GenTask; token: string } {
     const token = this.#token(task.source)
     const now = this.#now()
     this.dependencies.database.transaction(db => {
       db.run(`UPDATE gen_task_attempts SET state='failed',settled_at=?,error_code=? WHERE task_id=? AND attempt=? AND state='submitting'`,
         [now, error instanceof GenerationError ? error.code : 'HUA_GEN_CONNECTION_MISSING', task.id, task.attempt])
       const changed = db.run(`UPDATE gen_tasks SET connection_id=?,submission_token=?,attempt=attempt+1,
-        status_version=status_version+1,updated_at=? WHERE id=? AND status='submitting' AND attempt=? AND status_version=?`,
-      [connection.id, token, now, task.id, task.attempt, task.statusVersion])
+        status_version=status_version+1,deadline_at=?,updated_at=? WHERE id=? AND status='submitting' AND attempt=? AND status_version=?`,
+      [connection.id, token, deadlineAt, now, task.id, task.attempt, task.statusVersion])
       if (Number(changed.changes) !== 1) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
       recordSubmission(db, task.id, now, connection)
     })

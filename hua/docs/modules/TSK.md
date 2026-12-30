@@ -143,7 +143,11 @@ gen_task_deliveries(
 
 有媒体输入的真人视频任务在 queued 阶段先[准备素材](MRV.md)。草稿中的 realPersonMode 与媒体输入共同参与审批，准备期间可取消和重启。全部引用就绪后才选取同一空间内的连接。付费请求发出前重新核对停止标记、连接与素材权限。终态事务释放备案占用。
 
-这类任务在创建或显式重试生成时将 `deadline_at` 设为准备截止时间，`preparationDeadlineMs` 默认 1800000 毫秒（30 分钟）。认领提交的事务再次核对期限。到期则以 `HUA_TASK_DEADLINE_EXCEEDED` 结束，释放预留，不发起付费请求。未到期则在写入 submitting 的同时将 `deadline_at` 改为认领时间加 `defaultDeadlineMs`。换线不延长生成期限。插件停用导致未发送任务退回 queued 时恢复原准备截止时间。等待插件、重启和恢复轮询均沿用当前阶段的截止时间。
+创建任务或显式重试生成时，`deadline_at` 记录排队截止时间。需要真人备案的任务使用 `preparationDeadlineMs`（默认 30 分钟），其余任务使用 `defaultDeadlineMs`（默认 15 分钟）。重启等待插件和适配器注册仍受原排队期限限制。未发送就退回 queued 时恢复原排队截止时间。认领事务再次检查是否到期。只需备案、无需中转参考视频的任务从认领时起计算完整的生成期限。
+
+自带密钥的参考视频在认领提交后开始中转，无论是否需要真人备案。中转单独使用 `preparationDeadlineMs`，多个视频依次上传和换连接重传共用本次中转期限。每个文件还受 [中转上传时限](../../packages/generation/media-review/README.md) 限制。排队或中转总期限已到时，任务以 `HUA_TASK_DEADLINE_EXCEEDED` 结束，释放预留，停止付费派发。
+
+全部视频上传后，任务服务在付费提交前再次核对中转期限，按 `submitting` 状态、版本和 `submission_token` 将 `deadline_at` 更新为当前时间加 `defaultDeadlineMs`，并替换超时定时器。更新失败不提交。只有确认未受理、换线并完成重传后，才为下一次提交重新计时。重启核对回执和恢复轮询均沿用已保存的截止时间。
 
 提交前在 `BEGIN IMMEDIATE` 事务中使用条件更新把任务从 `queued` 变为 `submitting`，写入随机 `submission_token`、attempt 和连接绑定。事务提交后才发 HTTP 请求。厂商支持幂等 token 时把 token 作为请求字段。
 
