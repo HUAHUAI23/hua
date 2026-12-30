@@ -509,6 +509,7 @@ test('普通新会话生图、修改并生成视频，全程保留对话页面',
         await card.getByRole('button', { name: '查看大图' }).click()
         await expect(page.getByTestId('hua-media-viewer')).toBeVisible()
         await page.keyboard.press('Escape')
+        await expect(card.getByRole('link', { name: '下载' })).toHaveAttribute('download', /^窗边\.(?:png|jpg|webp)$/u)
         await card.getByRole('link', { name: '下载' }).click()
         await expect.poll(() => existsSync(join(app.home, 'download.png'))).toBe(true)
       } else {

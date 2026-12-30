@@ -7,6 +7,7 @@ import {
   IconFullscreenOutlineRegular, IconPlayOutlineRegular, IconRefreshOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { CanvasNode } from '@hua/contracts'
+import { mediaFileName } from '@hua/media-store/library-types'
 import type { NodeId } from '@hua/ids'
 import type { CanvasGroupKind } from '../types.ts'
 import type { CanvasNodeUiProps, CanvasTranslate } from './node-registry.ts'
@@ -200,7 +201,7 @@ export function CanvasNodeToolbar({ node, t, urlFor, disabled, runSlot, detach, 
           <AssetIcon saved={saved} />
         </Action>
         {media.mediaId && <Tooltip label={t('downloadMedia')} side="top" portal>
-          <a aria-label={t('downloadMedia')} href={urlFor(media.mediaId, 'original')} download={media.title}
+          <a aria-label={t('downloadMedia')} href={urlFor(media.mediaId, 'original')} download={mediaFileName(data.title, upload ? data.media?.mimeType : undefined)}
             onPointerDown={event => { event.stopPropagation() }} onClick={event => { event.stopPropagation() }}>
             <Glyph path="M12 3v12m-5-5 5 5 5-5M5 21h14" />
           </a>

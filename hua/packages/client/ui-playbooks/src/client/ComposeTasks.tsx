@@ -95,7 +95,7 @@ function Preview({ task, actions, owner, jianyingConnected, allowMaterialsExport
       {desktop
         ? <button type="button" className={styles.secondaryButton} disabled={saveState === 'saving'}
             onClick={() => { void save() }}>{t(saveState === 'saving' ? 'composeSaving' : 'composeSave')}</button>
-        : <a className={styles.secondaryButton} href={task.previewUrl} download="video.mp4">{t('composeDownload')}</a>}
+        : <a className={styles.secondaryButton} href={task.previewUrl} download={task.fileName ?? t('composePreview') + '.mp4'}>{t('composeDownload')}</a>}
       {materialsState === 'failed' && <span role="alert">{t('composeMaterialsFailed')}</span>}
       {materialsState === 'saved' && <span role="status">{t('composeMaterialsSaved')}</span>}
       {saveState === 'failed' && <span role="alert">{t('composeSaveFailed')}</span>}

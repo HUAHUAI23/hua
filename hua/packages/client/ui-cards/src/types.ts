@@ -23,6 +23,7 @@ export interface CardTaskRetryTarget extends CardTaskTarget {
 
 /** Same-origin media URLs derived on the Host via mediaStore.urlFor. */
 export interface CardTaskMedia {
+  readonly fileName?: string
   readonly id: MediaObjectId
   readonly thumbUrl: string
   readonly fullUrl: string

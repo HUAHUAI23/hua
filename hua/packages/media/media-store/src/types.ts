@@ -1,4 +1,4 @@
-import type { LibrarySelection } from './library-types.ts'
+import { extensions, type LibrarySelection } from './library-types.ts'
 import type { MediaFilter, MediaPage, MediaTasks } from './library.ts'
 import type { ImageRuntime } from '@hua/media-derive'
 import type { ReadableStream } from 'node:stream/web'
@@ -32,12 +32,7 @@ export const Config = Schema.object({
 })
 export type Config = ReturnType<typeof Config>
 
-export const extensions = {
-  'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif',
-  'video/mp4': 'mp4', 'video/webm': 'webm', 'audio/mpeg': 'mp3', 'audio/wav': 'wav',
-  'audio/mp4': 'm4a', 'audio/ogg': 'ogg', 'text/plain': 'txt', 'text/markdown': 'md',
-  'application/pdf': 'pdf',
-} as const
+export { extensions }
 
 /** SQLite projection, validated before using a stored digest as a path. */
 export const objectSchema = z.object({

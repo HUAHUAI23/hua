@@ -9,6 +9,7 @@ import {
   composeTaskCanvas,
   exportComposeMaterialsWithDialog,
   exportMovie,
+  movieFileName,
   hasJianyingExtension,
   type ComposeMaterialLabel,
 } from './export.ts'
@@ -163,7 +164,10 @@ export class ComposeController extends TypertRemoteService {
         yield this.ctx.compose.list(id, 20).map(({ taskId, statusVersion, status, progress, error, outputMediaId }) => ({
           taskId, statusVersion, status, ...progress,
           ...(error && { stage: error.stage, errorCode: error.code, itemIndex: error.itemIndex }),
-          ...(outputMediaId && { previewUrl: this.ctx.mediaStore.urlFor(outputMediaId) }),
+          ...(outputMediaId && {
+            previewUrl: this.ctx.mediaStore.urlFor(outputMediaId),
+            fileName: movieFileName(this.ctx, id, taskId),
+          }),
         }))
       }
     } finally {
@@ -182,12 +186,13 @@ export class ComposeController extends TypertRemoteService {
   @Remote
   async save(target: ComposeTarget, signal: AbortSignal): Promise<ComposeSaveResult> {
     const { taskId } = target
-    const task = this.ctx.compose.get(this.owner(target), ComposeTaskIdSchema.parse(taskId))
+    const owner = this.owner(target)
+    const task = this.ctx.compose.get(owner, ComposeTaskIdSchema.parse(taskId))
     if (task.status !== 'succeeded' || !task.outputMediaId) throw new ComposeError('HUA_COMPOSE_NOT_FOUND')
     const store = this.ctx.mediaStore
     const object = store.get(task.outputMediaId)
     if (!object) throw new ComposeError('HUA_COMPOSE_MEDIA_UNAVAILABLE')
-    return exportMovie(store.pathFor(task.outputMediaId), object.bytes, signal, undefined, this.ctx)
+    return exportMovie(store.pathFor(task.outputMediaId), object.bytes, signal, undefined, this.ctx, movieFileName(this.ctx, owner, task.taskId))
   }
 
   /**

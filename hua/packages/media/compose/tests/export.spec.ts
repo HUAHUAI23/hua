@@ -14,7 +14,7 @@ import {
   type ComposeMaterialsManifest,
 } from '../src/export.ts'
 
-it('取消选择、中断或原件截短均保留目标，只有完整复制才替换', async () => {
+it('取消选择、中断或原件截短均保留目标，完整复制后重名加序号', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'hua-export-'))
   onTestFinished(() => rm(dir, { recursive: true, force: true }))
   const source = join(dir, 'original')
@@ -29,7 +29,8 @@ it('取消选择、中断或原件截短均保留目标，只有完整复制才�
   expect(await readFile(target, 'utf8')).toBe('old')
   expect(await readdir(dir)).toHaveLength(2)
   expect(await exportMovie(source, 5, signal, choose)).toBe('saved')
-  expect(await readFile(target, 'utf8')).toBe('movie')
+  expect(await readFile(target, 'utf8')).toBe('old')
+  expect(await readFile(join(dir, 'movie (1).mp4'), 'utf8')).toBe('movie')
   expect(await readFile(source, 'utf8')).toBe('movie')
 })
 

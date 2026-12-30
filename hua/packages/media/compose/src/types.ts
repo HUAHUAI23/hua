@@ -43,7 +43,7 @@ export type ComposeReply =
   | { kind: 'submitted'; taskId: string }
   | { kind: 'invalid'; issues: readonly ComposeIssue[] }
 
-/** 项目内的最近任务，成功时仅公开 MED 播放地址。 */
+/** 项目内的最近任务，成功时附 MED 播放地址和建议文件名。 */
 export interface ComposeProgress {
   taskId: string
   statusVersion: number
@@ -54,6 +54,7 @@ export interface ComposeProgress {
   errorCode?: string
   itemIndex?: number
   previewUrl?: string
+  fileName?: string
 }
 
 /** 项目任务传 projectId，独立画布任务传 canvasId。 */

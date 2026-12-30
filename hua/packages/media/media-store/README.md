@@ -18,6 +18,8 @@ Hua Host 通过 `ctx.mediaStore` 导入本地文件、Web 字节流或供应商 
 
 开发环境的云端生成产物仅在路由核准精确回环来源后传入 `cloudLoopbackOrigin`，下载禁用重定向且不带自定义请求头。其他 URL 导入仍拒绝回环地址。
 
+客户端和助手通过 `@hua/media-store/library-types` 按标题和原件 MIME 生成文件名。文件名排除路径分隔符、控制字符和设备保留名，批量保存时按不区分大小写的名称分配序号。
+
 原件和临时文件位于 HUA_HOME 下的 media 与 tmp/media-imports，需同一支持硬链接的文件系统。启动时先检查目录并完成已提交的清除操作。Host 启动成功后等待 gcIdleMs，再按 gcBatchSize 分批校验原件、清理临时文件并隔离过期孤立文件。清理截止时间按开放导入前的时间计算。导入上限、下载上限、下载超时、重定向次数、探测超时和临时保留期分别由 maxImportBytes、remoteFetchMaxBytes、remoteFetchTimeoutMs、maxRedirects、deriveTimeoutMs、tempFileRetentionMs 控制。详见 [MED 规格](../../../docs/modules/MED.md)。
 
 `ctx.mediaDerive.derive(id, { kind: 'thumb' }, signal)` 提供最长边 512 像素、不放大的 WebP 缩略图。视频缩略图由 `poster` 封面缩小得到，与封面请求共用同一次解码。FFmpeg 不可用时返回 HUA_MEDIA_UNAVAILABLE，`reason` 为 FFMPEG_UNAVAILABLE。通过 `get(派生 ID)` 查看本地状态。生成完成或失败后发出 `hua/media/derived`，事件不含路径与字节。

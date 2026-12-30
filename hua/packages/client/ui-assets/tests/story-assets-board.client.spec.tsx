@@ -155,6 +155,7 @@ describe('global library canvas labels', () => {
       mediaId, canvasId, canvasTitle: 'Harbor', nodeId: newNodeId(), nodeTitle: 'Shot',
     }))
     const remove = vi.fn<LibraryActions['remove']>().mockResolvedValue(true)
+    const save = vi.fn<LibraryActions['save']>().mockResolvedValue(true)
     const missingSource = newCanvasId()
     const { actions } = createFakeActions(items)
     const view = render(<AssetLibrary
@@ -166,11 +167,13 @@ describe('global library canvas labels', () => {
       }] })}
       library={{
         currentCanvas: () => first, reference: vi.fn(), uses: async () => uses, remove,
-        add: vi.fn(), save: vi.fn(), view: vi.fn(),
+        add: vi.fn(), save, view: vi.fn(),
       }}
     />)
     fireEvent.click(await view.findByRole('button', { name: 'Pier.png' }))
     const details = within(await view.findByRole('dialog', { name: t('mediaDetails') }))
+    fireEvent.click(await details.findByRole('button', { name: t('libraryDownload') }))
+    await waitFor(() => { expect(save).toHaveBeenCalledWith(expect.objectContaining({ id: mediaId }), 'Pier.png') })
     fireEvent.click(await details.findByRole('button', { name: new RegExp('^' + t('destination')) }))
     const options = await view.findAllByRole('menuitem')
     const expected = [t('defaultWorkspace'), t('defaultWorkspace'), 'Studio', 'Studio']
