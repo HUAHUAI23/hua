@@ -302,3 +302,52 @@
   .detail { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .original :is(img, video) { max-height: 35vh; }
 }
+
+.reviews {
+  container-type: inline-size;
+}
+
+.review {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding-block: 16px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+}
+
+.review + .review {
+  border-top: 0.5px solid var(--dsw-alias-border-l3);
+}
+
+.review strong {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+
+.review img {
+  width: 88px;
+  height: 88px;
+  border-radius: var(--dsw-radius-md);
+  object-fit: cover;
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.reviewActions {
+  display: flex;
+  gap: 8px;
+}
+
+@container (max-width: 520px) {
+  .review {
+    grid-template-columns: 88px minmax(0, 1fr);
+  }
+
+  .reviewActions {
+    grid-column: 2;
+  }
+}

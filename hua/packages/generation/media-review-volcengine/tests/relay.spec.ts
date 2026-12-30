@@ -56,7 +56,7 @@ function storage() {
 it('requires fee confirmation, creates once, signs a one-hour GET and deletes the original', async () => {
   const { ctx, state, calls, settings } = storage()
   const relay = createS3Relay()
-  await expect(relay.setup(ctx)).rejects.toMatchObject({ failure: 'permission_denied' })
+  await expect(relay.setup(ctx)).rejects.toMatchObject({ failure: 'bucket_missing' })
   expect(calls.every(call => call.method === 'GET')).toBe(true)
   settings.bucketConsent = 'confirm'
   await Promise.all([relay.setup(ctx), relay.setup(ctx)])

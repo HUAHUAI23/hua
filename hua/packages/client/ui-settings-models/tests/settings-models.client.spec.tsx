@@ -280,13 +280,15 @@ describe('ModelsSettingsSection', () => {
       id: 'studio', name: 'Studio', source: 'file', credential: 'own', reviews: ['image'], supports: ['video/test/demo'],
       helpUrl: 'https://example.invalid/guide', limits: {}, instructions: { zh: '先开通审核', en: 'Enable screening first' },
       settings: [
-        { type: 'text', key: 'workspace', label: { en: 'Studio ID', zh: '工作室' }, default: 'test' },
+        { type: 'text', key: 'workspace', label: { en: 'Studio ID', zh: '工作室' }, default: 'test', hint: { en: 'Enter the studio ID', zh: '填写工作室编号' } },
         { type: 'secret', key: 'token', label: { en: 'Studio key', zh: '令牌' } },
         { type: 'select', key: 'tier', label: { en: 'Tier', zh: '等级' }, default: 'free',
-          options: [{ value: 'free', label: { en: 'Free', zh: '免费' } }] },
+          createBucket: 'create', hint: { en: 'Traffic fees apply', zh: '产生流量费用' },
+          options: [{ value: 'free', label: { en: 'Free', zh: '免费' } }, { value: 'create', label: { en: 'Create', zh: '新建' } }] },
       ],
     }
     const configure = vi.fn().mockRejectedValueOnce({ code: 'HUA_MEDIA_REVIEW_PERMISSION_DENIED' })
+      .mockRejectedValueOnce({ code: 'HUA_MEDIA_REVIEW_BUCKET_MISSING' })
       .mockResolvedValue({ adapters: [adapter], adapterId: 'studio', available: true, canRecheck: true, values: { workspace: 'test', tier: 'free' } })
     renderSection('generation', createActions({ listConnections: async () => [video], review: {
       language: () => 'en', settings: async () => ({ adapters: [adapter] }), configure,
@@ -297,12 +299,20 @@ describe('ModelsSettingsSection', () => {
     expect(more.closest('details')?.open).toBe(false)
     fireEvent.click(more)
     expect(screen.getByDisplayValue('test').closest('details')?.open).toBe(true)
+    expect(screen.getByText('Enter the studio ID')).toBeTruthy()
+    expect(screen.getByText('Traffic fees apply')).toBeTruthy()
     const token = screen.getByLabelText('Studio key') as HTMLInputElement
     expect(token.type).toBe('password')
     fireEvent.change(token, { target: { value: 'sample' } })
     fireEvent.click(screen.getByText(en.reviewSave))
     expect(await screen.findByText(en.reviewPermission)).toBeTruthy()
+    expect(screen.queryByText(en.reviewCreateBucket)).toBeNull()
+    fireEvent.click(more)
     fireEvent.click(screen.getByText(en.reviewSave))
+    expect(await screen.findByText(en.reviewBucketMissing)).toBeTruthy()
+    expect(configure).toHaveBeenCalledTimes(2)
+    fireEvent.click(screen.getByText(en.reviewCreateBucket))
+    expect(configure).toHaveBeenLastCalledWith(expect.objectContaining({ createBucket: true }))
     expect(await screen.findByText(en.reviewAgain)).toBeTruthy()
     expect(token.value).toBe('')
     expect(configure).toHaveBeenCalledWith({ id: video.id, adapterId: 'studio', values: { workspace: 'test', tier: 'free', token: 'sample' } })

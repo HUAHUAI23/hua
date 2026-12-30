@@ -43,6 +43,7 @@
     "@hua/canvas-yjs": "workspace:~",
     "@hua/contracts": "workspace:~",
     "@hua/connections": "workspace:~",
+    "@hua/media-review": "workspace:~",
     "@hua/gen-tasks": "workspace:~",
     "@hua/flows": "workspace:~",
     "@hua/generation": "workspace:~"

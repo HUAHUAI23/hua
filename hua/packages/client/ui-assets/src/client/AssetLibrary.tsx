@@ -12,6 +12,7 @@ import type { StoryAssetsBoardProps } from './StoryAssetsBoard.tsx'
 import { storyAssetsKeys, useCanvasScopesQuery, useStoryAssetDetailQuery } from './queries.ts'
 import { ASSET_MEDIA_ROUTE_PREFIX, assetMediaThumbUrl, assetTypeLocaleKey, filterStoryAssets, resolveVariantImages } from './ref-preview.ts'
 import { LibraryControls, mediaTitle, type LibraryActions } from './LibraryActions.tsx'
+import { ReviewManager } from './ReviewManager.tsx'
 import css from './library.module.css'
 import shared from './assets.module.css'
 
@@ -141,6 +142,9 @@ export function AssetLibrary(props: LibraryProps) {
 }
 
 function LibraryContent({ actions, library, listMedia, openStory, queryClient, t }: LibraryProps) {
+  const [reviewing, setReviewing] = useState(false)
+  const openReviews = useCallback(() => { setReviewing(true) }, [])
+  const closeReviews = useCallback(() => { setReviewing(false) }, [])
   const [detail, setDetail] = useState<LibraryMedia>()
   const [selection, setSelection] = useState<LibraryMedia[]>([])
   const [page, setPage] = useState(0)
@@ -290,6 +294,7 @@ function LibraryContent({ actions, library, listMedia, openStory, queryClient, t
       <h1>{t('panel')}</h1>
       <input type="search" aria-label={t('librarySearch')} placeholder={t('librarySearch')} maxLength={256}
         value={search} onChange={event => { setSearch(event.currentTarget.value) }} />
+      {library.reviews && <Button onClick={openReviews}>{t('registrations')}</Button>}
       <input hidden type="file" ref={picker} multiple accept="image/*,video/*,audio/*" onChange={event => {
         const files = Array.from(event.currentTarget.files ?? [])
         event.currentTarget.value = ''
@@ -322,6 +327,7 @@ function LibraryContent({ actions, library, listMedia, openStory, queryClient, t
       {selection.length > 0 && <LibraryControls library={library} items={selection} detail={false}
         destinations={destinations} t={t} close={clear} removed={removed} />}
     </div>
+    {reviewing && library.reviews && <ReviewManager library={library} actions={library.reviews} t={t} close={closeReviews} />}
     {detail && <LibraryControls library={library} items={[detail]} detail destinations={destinations} t={t}
       close={closeDetail} removed={removed} />}
     <div className={css.scroll} key={filterKey + String(index)}>

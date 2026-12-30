@@ -16,6 +16,7 @@
     { "path": "../../canvas/flows" },
     { "path": "../../foundation/contracts" },
     { "path": "../../generation/gen-tasks" },
+    { "path": "../../generation/media-review" },
     { "path": "../../generation/generation" }
   ]
 }

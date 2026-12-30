@@ -20,6 +20,7 @@ import { accessibleTask, registerDiscovery, taskGuidance } from './tasks.ts'
 import { registerConnectionTools } from './connections.ts'
 import { registerAccountTools } from './account.ts'
 import { registerDefaults } from './defaults.ts'
+import { registerReviews } from './reviews.ts'
 import { registerModelTools } from './models.ts'
 
 export const name = 'hua-tool-generate'
@@ -241,6 +242,7 @@ function replayGeneration(ctx: Context, kind: 'image' | 'video', cards: WeakMap<
 export function apply(ctx: Context): void {
   registerModelTools(ctx)
   registerDefaults(ctx)
+  ctx.inject(['mediaReview'], registerReviews)
   registerConnectionTools(ctx)
   registerAccountTools(ctx)
   type Quote = Awaited<ReturnType<typeof quote>>

@@ -36,11 +36,12 @@ export function account(context: ReviewContext) {
   return parsed.data
 }
 
-function failure(status: number, code: string): ReviewError {
+/** @param status HTTP 状态。@param code 厂商错误标识。@returns 不含厂商原文的备案错误。 */
+export function classifyFailure(code: string, status?: number): ReviewError {
   if (status === 401 || /Signature|AccessKey|Authorization|AuthFailure|Unauthorized|Credential|Authentication/i.test(code)) return new ReviewError('auth_failed')
   if (status === 429 || /Throttl|RateLimit|TooManyRequests|FlowLimit|RequestLimit/i.test(code)) return new ReviewError('transient', true)
   if (status === 403 || /AccessDenied|Forbidden|Permission|NotAuthorized|NotOpen|Unsubscribed|Entitlement|Quota/i.test(code)) return new ReviewError('permission_denied')
-  if (status >= 500 || !status) return new ReviewError('transient')
+  if (status !== undefined && (status >= 500 || !status)) return new ReviewError('transient')
   if (/^MissingParameter\b|^InvalidParameter\.Filter\b/i.test(code)) return new ReviewError('rejected')
   if (/Project|Group/i.test(code)) return new ReviewError('space_unavailable')
   if (/Download|Fetch|URL|Unreachable/i.test(code)) return new ReviewError('source_unreachable')
@@ -81,7 +82,7 @@ export async function call<T>(context: ReviewContext, action: Action, body: Reco
         if (action === 'DeleteAsset') return schema.parse({})
         if (action === 'GetAsset') return schema.parse({ Status: 'Failed' })
       }
-      throw failure(response.status, code)
+      throw classifyFailure(code, response.status)
     }
     if (!data.success) throw new ReviewError('transient')
     return schema.parse(data.data.Result ?? {})

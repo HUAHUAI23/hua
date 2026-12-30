@@ -3,6 +3,7 @@ import { IconLayersOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/
 import type {} from '@deepseek-ai/dsh-client-ui-file-actions/client'
 import type {} from '@hua/canvas-yjs/remote'
 import type {} from '@hua/documents/remote'
+import type {} from '@hua/media-review/remote'
 import type {} from '@hua/playbooks/remote'
 import storyAssetsRemote from '@hua/story-assets/remote'
 import assetActionsRemote from '@hua/ui-assets/remote'
@@ -115,7 +116,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const disposeAssets = await ctx.remote.$mount(storyAssetsRemote)
   try {
     const disposeActions = await ctx.remote.$mount(assetActionsRemote)
-    ctx.inject(['remote.storyAssets', 'remote.assetActions', 'remote.documents', 'remote.playbooks'], registerAssets)
+    ctx.inject(['remote.storyAssets', 'remote.assetActions', 'remote.documents', 'remote.playbooks', 'remote.mediaReview'], registerAssets)
     return async () => { await Promise.all([disposeAssets(), disposeActions()]) }
   } catch (error) {
     await disposeAssets()
@@ -234,6 +235,11 @@ function registerAssets(ctx: Context): void {
   const listMedia = (filter: MediaFilter) => ctx.remote.assetActions.listMedia(filter).then(unwrap)
 
   const library: LibraryActions = {
+    reviews: {
+      list: () => ctx.remote.mediaReview.list().then(unwrap),
+      retry: id => ctx.remote.mediaReview.retry(id).then(unwrap),
+      remove: id => ctx.remote.mediaReview.deleteRegistration(id).then(unwrap),
+    },
     currentCanvas() {
       const session = ctx.bail('hua/workspace/current-session')
       return (session && ctx.bail('hua/canvas/selected-target', session)) ?? lastCanvas()

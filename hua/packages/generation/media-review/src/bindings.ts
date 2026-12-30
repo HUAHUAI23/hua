@@ -115,7 +115,7 @@ export class Bindings {
       && (!adapter || applicable(adapter, connection))
   }
 
-  async configure(id: ConnectionId, adapterId: string, input?: Readonly<Record<string, string>>) {
+  async configure(id: ConnectionId, adapterId: string, input?: Readonly<Record<string, string>>, createBucket = false) {
     const entry = this.registrations.get(adapterId)
     const record = this.host.connections.list('video').find(item => item.id === id)
     if (this.#saving.has(id) || !entry || !record || !applicable(entry.adapter, record)) throw new ReviewError('space_unavailable')
@@ -129,6 +129,13 @@ export class Bindings {
     try {
       const saved = !input && old ? { ...values.parse(JSON.parse(old.settings)), ...await this.#secrets(old) } : {}
       const { settings, secrets } = resolveSettings(adapter, input ?? saved)
+      const consent = adapter.settings.find(field => field.type === 'select' && field.createBucket)
+      if (createBucket) {
+        if (consent?.type !== 'select' || !consent.createBucket || (!input && old?.failure !== 'bucket_missing')) {
+          throw new ReviewError('space_unavailable')
+        }
+        settings[consent.key] = consent.createBucket
+      }
       const space = checkedId(await untilAbort(signal, async () => {
         const transport = await this.#transport(record, adapter, signal)
         const context = { connection: view(record), settings: { ...settings, ...secrets }, signal, transport }
@@ -136,6 +143,8 @@ export class Bindings {
         await entry.relay?.setup(context)
         return result
       }), secrets)
+      // 创建授权只适用于这一次检查，重新检查时不自动开通。
+      if (consent?.type === 'select' && consent.default) settings[consent.key] = consent.default
       if (adapter.credential === 'own') {
         ref = !input && old ? old.secrets : 'HUA_REVIEW_' + uuidv7().replaceAll('-', '_').toUpperCase()
       }

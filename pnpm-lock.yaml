@@ -2965,6 +2965,9 @@ importers:
       '@hua/generation':
         specifier: workspace:~
         version: link:../../generation/generation
+      '@hua/media-review':
+        specifier: workspace:~
+        version: link:../../generation/media-review
       '@hua/usage':
         specifier: workspace:~
         version: link:../../generation/usage
@@ -3524,6 +3527,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/media-review':
+        specifier: workspace:~
+        version: link:../../generation/media-review
       '@hua/media-store':
         specifier: workspace:~
         version: link:../../media/media-store

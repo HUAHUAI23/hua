@@ -82,7 +82,7 @@ async function verify() {
     let asset: string
     while (true) {
       const state = await adapter.inspect(op, remote)
-      if (state.state === 'rejected') throw new ReviewError('rejected')
+      if (state.state === 'rejected') throw new ReviewError(state.failure ?? 'unspecified')
       if (state.state === 'ready') { asset = state.ref; break }
       await delay(5000, undefined, { signal })
     }

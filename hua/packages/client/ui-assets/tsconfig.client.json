@@ -29,6 +29,7 @@
     { "path": "../../content/story-assets" },
     { "path": "../../foundation/ids" },
     { "path": "../../media/media-store" },
+    { "path": "../../generation/media-review" },
     { "path": "../ui-kit" },
     { "path": "../ui-layout" },
     { "path": "../ui-layout-host" },

@@ -3,15 +3,17 @@ import { z } from 'zod'
 import { GenTaskIdSchema, MediaObjectIdSchema } from '@hua/contracts'
 import type { HuaDb, SqliteSession } from '@hua/db'
 import { uuidv7, type GenTaskId, type MediaObjectId } from '@hua/ids'
-import { ReviewError } from './adapter.ts'
+import { failures, ReviewError, type ReviewFailure } from './adapter.ts'
 import type { Binding } from './bindings.ts'
 import { LIVE_RECORD } from './schema.ts'
+
+const graceMs = 600_000
 
 const record = z.object({
   id: z.string(), media_id: MediaObjectIdSchema, adapter: z.string(), space: z.string(),
   state: z.enum(['pending', 'submitting', 'processing', 'ready', 'failed', 'rejected', 'deleting']),
   attempts: z.int().nonnegative(), next_at: z.int(), release_at: z.int().nullable(),
-  remote_id: z.string().min(1).nullable(), ref: z.string().min(1).nullable(), failure: z.string().nullable(),
+  remote_id: z.string().min(1).nullable(), ref: z.string().min(1).nullable(), failure: failures.nullable(),
 })
 export type ReviewRecord = z.infer<typeof record>
 
@@ -38,7 +40,7 @@ export class Records {
       for (const id of media) {
         const item = db.get(`INSERT INTO media_review_records(id,adapter,space,media_id,state,next_at,created_at,updated_at)
           VALUES(?,?,?,?,'pending',?,?,?) ON CONFLICT(adapter,space,media_id) WHERE ${LIVE_RECORD}
-          DO UPDATE SET release_at=NULL,updated_at=excluded.updated_at RETURNING id`,
+          DO UPDATE SET manual=0,release_at=NULL,updated_at=excluded.updated_at RETURNING id`,
         [uuidv7(), binding.adapter, binding.space, id, now, now, now])
         if (!item) throw new ReviewError('space_unavailable')
         db.run('INSERT INTO media_review_uses VALUES(?,?,?,?) ON CONFLICT DO NOTHING', [taskId, String(item.id), now, now])
@@ -52,12 +54,46 @@ export class Records {
     for (const item of removed) {
       db.run(`UPDATE media_review_records SET release_at=?,updated_at=?
         WHERE id=? AND NOT EXISTS(SELECT 1 FROM media_review_uses WHERE record_id=media_review_records.id)`,
-      [now + 600_000, now, String(item.record_id)])
+      [now + graceMs, now, String(item.record_id)])
     }
   }
 
+  get(id: string) {
+    const row = this.database.read(db => db.get('SELECT * FROM media_review_records WHERE id=?', [id]))
+    if (!row) throw new ReviewError('space_unavailable')
+    return record.parse(row)
+  }
+
+  retry(item: ReviewRecord) {
+    return this.database.transaction(db => {
+      const now = Date.now()
+      if (item.release_at === null || (item.state !== 'failed' && item.state !== 'rejected')
+        || db.get(`SELECT 1 FROM media_review_records WHERE adapter=? AND space=? AND media_id=? AND ${LIVE_RECORD}`,
+          [item.adapter, item.space, item.media_id])) throw new ReviewError('space_unavailable')
+      if (item.state === 'rejected') {
+        // 已拒绝的副本独立回收，换用新的上传名称。
+        db.run("UPDATE media_review_records SET state='deleting',release_at=?,updated_at=? WHERE id=?", [now, now, item.id])
+        const id = uuidv7()
+        db.run(`INSERT INTO media_review_records(id,adapter,space,media_id,state,manual,next_at,release_at,created_at,updated_at)
+          VALUES(?,?,?,?,'pending',1,?,?,?,?)`, [id, item.adapter, item.space, item.media_id, now, now + graceMs, now, now])
+        return id
+      }
+      // 提交结果未知时保留名称，先按名称找回再决定是否上传。
+      db.run(`UPDATE media_review_records SET state=CASE WHEN attempts>0 THEN 'submitting' ELSE 'pending' END,manual=1,failure=NULL,attempts=0,next_at=?,release_at=?,updated_at=?
+        WHERE id=?`, [now, now + graceMs, now, item.id])
+      return item.id
+    })
+  }
+
+  manual() {
+    const now = Date.now()
+    return this.database.read(db => db.all(`SELECT * FROM media_review_records WHERE manual=1 AND next_at<=? AND release_at>?
+      AND state IN ('pending','submitting','processing')`, [now, now]).map(row => record.parse(row)))
+  }
+
   active(id: string) {
-    return this.database.read(db => !!db.get('SELECT 1 FROM media_review_records WHERE id=? AND release_at IS NULL', [id]))
+    return this.database.read(db => !!db.get(`SELECT 1 FROM media_review_records
+      WHERE id=? AND (release_at IS NULL OR (manual=1 AND release_at>? AND state!='deleting'))`, [id, Date.now()]))
   }
 
   save(item: ReviewRecord, fields: Partial<ReviewRecord>) {
@@ -73,12 +109,13 @@ export class Records {
       .map(row => record.parse(row)))
   }
 
-  claimRemoval(id: string) {
-    return this.database.transaction(db => db.run(`UPDATE media_review_records SET state='deleting',updated_at=?
-      WHERE id=? AND release_at<=?`, [Date.now(), id, Date.now()]).changes !== 0)
+  claimRemoval(item: ReviewRecord, immediate: boolean) {
+    return this.database.transaction(db => db.run(`UPDATE media_review_records SET state='deleting',manual=0,release_at=?,updated_at=?
+      WHERE id=? AND state=? AND release_at=? AND (release_at<=? OR ?=1)`,
+    [Date.now(), Date.now(), item.id, item.state, item.release_at, Date.now(), Number(immediate)]).changes !== 0)
   }
 
-  finishRemoval(id: string, failure?: string) {
+  finishRemoval(id: string, failure?: ReviewFailure) {
     this.database.transaction(db => failure
       ? db.run("UPDATE media_review_records SET release_at=?,failure=?,updated_at=? WHERE id=? AND state='deleting'",
         [Date.now() + 300_000, failure, Date.now(), id])

@@ -38,7 +38,7 @@ import { deriveMergedObjectSpecFromZod, extractContractFields } from '../src/ind
  */
 export const EXCLUDED_CANVAS_OPS = {
   set_generation_default: '默认值由 @hua/tool-generate 的 canvas_set_default 写入，该包测试校验模型、参数和按类型清除。',
-  set_real_person_mode: '真人模式由画布设置写入，助手开关由素材备案任务 MRV-4（#1254）负责。画布编辑工具保留用户的选择。',
+  set_real_person_mode: '真人模式由 @hua/tool-generate 的 canvas_set_real_person_mode 写入。画布编辑工具保留用户的选择。',
   ensure_section: '仅为旧画布兼容保留，不再为分集创建分区。',
   insert_section_nodes: '旧分区按普通分组操作。',
   replace_text_range: '预留的基于 baseSeq 的 UTF-16 文本区间操作（当前 Host stageOperations 未开放执行）；界面与 Agent 均通过 update_node 修改文本与提示词，由 Host 在 Y.Text 中原位写入并归入各自来源的撤销栈。',

@@ -1,7 +1,7 @@
 /** 单机 Host 共享每份备案的在途请求。重启后的工作依据 SQLite 中的状态继续。 */
 import { z } from 'zod'
 import { type MediaInput } from '@hua/generation'
-import { ReviewError, safeFailure, type ReviewAdapter, type ReviewOperation, type ReviewRelay } from './adapter.ts'
+import { failures, ReviewError, safeFailure, type ReviewAdapter, type ReviewOperation, type ReviewRelay } from './adapter.ts'
 import { Bindings, checkedId, untilAbort, type Binding, type Registration } from './bindings.ts'
 import { Records, type ReviewRecord } from './records.ts'
 
@@ -106,7 +106,12 @@ export class Scheduler {
             const result = await adapter.inspect(context, item.remote_id)
             signal.throwIfAborted()
             if (result.state !== 'processing') await removeSource()
-            if (result.state === 'rejected') throw new ReviewError('rejected')
+            if (result.state === 'rejected') {
+              // 审核已结束，即使原因是网络错误，也不能继续轮询或自动重提。
+              const failure = failures.safeParse(result.failure).data ?? 'unspecified'
+              this.records.save(item, { state: 'rejected', failure })
+              return
+            }
             if (result.state === 'processing') {
               this.records.save(item, { failure: null, next_at: Date.now() + this.config.pollMs })
               return
@@ -116,7 +121,7 @@ export class Scheduler {
             this.records.save(item, { state: 'ready', ref, failure: null })
             return
           }
-          const found = item.attempts > 0 ? await adapter.find(context, name) : undefined
+          const found = item.attempts > 0 || item.state === 'submitting' ? await adapter.find(context, name) : undefined
           signal.throwIfAborted()
           let remote = found
           if (found === undefined) {
@@ -186,10 +191,10 @@ export class Scheduler {
     if (throttled) {
       const next = now + this.config.throttleMs + Math.floor(Math.random() * this.config.throttleMs)
       this.#cooldown.set(item.adapter, next)
-      this.records.save(item, { failure, next_at: next, attempts: item.attempts - Number(submitted) })
+      this.records.save(item, { state: submitted ? 'pending' : item.state, failure, next_at: next, attempts: item.attempts - Number(submitted) })
     } else if (failure === 'upload_timeout') {
       this.records.save(item, { state: 'failed', failure })
-    } else if (failure === 'rejected') {
+    } else if (failure === 'rejected' || failure === 'unspecified') {
       this.records.save(item, { state: 'rejected', failure, attempts: item.attempts - Number(submitted) })
     } else if (failure === 'transient' || failure === 'source_unreachable') {
       const delayMs = item.remote_id ? this.config.pollMs * 2 : Math.min(600_000, this.config.retryMs * 2 ** Math.max(0, item.attempts - 1))
@@ -203,34 +208,47 @@ export class Scheduler {
     }
   }
 
+  binding(item: ReviewRecord) {
+    return this.bindings.all().find(row => row.adapter === item.adapter && row.space === item.space && !row.failure
+      && this.bindings.host.connections.list('video').some(connection => this.bindings.matches(row, connection)))
+  }
+
+  busy(id: string) { return this.#pending.has(id) }
+
   async cleanup() {
     for (const item of this.records.due([...this.bindings.registrations.keys()])) {
-      if (this.#pending.has(item.id)) continue
-      await this.#once(item.id, async () => {
-        const entry = this.bindings.registrations.get(item.adapter)
-        if (!entry || !this.records.claimRemoval(item.id)) return
-        try {
-          const { adapter, lifetime } = entry
-          const removeAsset = adapter.remove && (item.remote_id || item.attempts)
-          // 上传与写入 submitting 之间也可能退出。中转键不依赖厂商回执。
-          const relay = item.state === 'ready' ? undefined : entry.relay
-          if (removeAsset || relay) {
-            const binding = this.bindings.all().find(row => row.adapter === item.adapter && row.space === item.space && !row.failure
-              && this.bindings.host.connections.list('video').some(connection => this.bindings.matches(row, connection)))
-            if (!binding) throw new ReviewError('space_unavailable')
-            const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(this.config.requestTimeoutMs)])
-            await untilAbort(signal, async () => {
-              const { context } = await this.bindings.open(binding, adapter, signal)
-              if (removeAsset) await removeCopy(adapter, context, item)
-              await relay?.remove(context, 'hua-' + item.id)
-            })
-          }
-          if (!lifetime.signal.aborted) this.records.finishRemoval(item.id)
-        } catch (error) {
-          if (!entry.lifetime.signal.aborted) this.records.finishRemoval(item.id, safeFailure(error).failure)
-        }
-      })
+      await this.remove(item, false)
     }
+  }
+
+  async remove(item: ReviewRecord, immediate: boolean) {
+    const entry = this.bindings.registrations.get(item.adapter)
+    if (!entry || this.busy(item.id) || !this.records.claimRemoval(item, immediate)) {
+      if (immediate) throw new ReviewError('space_unavailable')
+      return
+    }
+    await this.#once(item.id, async () => {
+      try {
+        const { adapter, lifetime } = entry
+        const removeAsset = adapter.remove && (item.remote_id || item.attempts || item.state === 'submitting')
+        // 上传与写入 submitting 之间也可能退出。中转键不依赖厂商回执。
+        const relay = item.state === 'ready' ? undefined : entry.relay
+        if (removeAsset || relay) {
+          const binding = this.binding(item)
+          if (!binding) throw new ReviewError('space_unavailable')
+          const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(this.config.requestTimeoutMs)])
+          await untilAbort(signal, async () => {
+            const { context } = await this.bindings.open(binding, adapter, signal)
+            if (removeAsset) await removeCopy(adapter, context, item)
+            await relay?.remove(context, 'hua-' + item.id)
+          })
+        }
+        if (!lifetime.signal.aborted) this.records.finishRemoval(item.id)
+      } catch (error) {
+        if (!entry.lifetime.signal.aborted) this.records.finishRemoval(item.id, safeFailure(error).failure)
+        if (immediate) throw safeFailure(error)
+      }
+    })
   }
 }
 
