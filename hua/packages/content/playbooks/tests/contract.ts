@@ -394,7 +394,7 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     const { service, step, execute } = setup()
     const quote = service.estimate(step)
     const runId = brandString<RunId>(id)
-    for (const invalid of [{ ...step, continueFrom: runId }, { ...step, candidate: { runId } }]) {
+    for (const invalid of [{ ...step, retryFrom: runId }, { ...step, continueFrom: runId }, { ...step, candidate: { runId } }]) {
       expect(() => service.estimate(invalid)).toThrow(error('HUA_PLY_MISSING_INPUT'))
       expect(() => service.run(invalid, quote.id, requestId())).toThrow(error('HUA_PLY_MISSING_INPUT'))
     }

@@ -8,6 +8,7 @@ import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import type { CanvasMeta } from '@hua/canvas'
 import type {} from '@hua/canvas/selection'
 import type {} from '@hua/chains'
+import { writingReasons } from '@hua/chains/types'
 import { resolveLiveChatModelPrice } from '@hua/connections'
 import type { TaskInitiator } from '@hua/contracts'
 import type { DocumentScope } from '@hua/documents'
@@ -647,6 +648,13 @@ export function mountPlaybooksHost(ctx: Context): void {
                     finish({
                       status: 'completed',
                       detail: `第 ${String(settled.fromEpisode)}–${String(settled.toEpisode)} 集已完成（${String(settled.completedSteps)}/${String(settled.totalSteps)} 步）`,
+                    })
+                    return
+                  }
+                  if (settled.reason) {
+                    finish({
+                      status: 'failed',
+                      detail: `${settled.reason} ${writingReasons[settled.reason]}（第 ${String(settled.position.episode ?? settled.fromEpisode)} 集），勿自动重试`,
                     })
                     return
                   }

@@ -314,7 +314,9 @@ describe.skipIf(!chromium)('PlaybooksWorkspace real theme browser acceptance', (
           await page.waitForSelector('text=运行编号')
           await captureWriting('history')
           await page.click('[role="tab"]:text-is("正文")')
-          for (const [title, content] of [['分集结构', '夜渡'], ['人物', '林澈'], ['设定集', '旧港灯塔'], ['故事资料', '原文']] as const) {
+          // 即使作品已有集数，回看梗概也不展示分集入口。
+          expect(await page.evaluate(() => document.querySelector('[aria-label="分集结构"]'))).toBeNull()
+          for (const [title, content] of [['人物', '林澈'], ['设定集', '旧港灯塔'], ['故事资料', '原文']] as const) {
             await page.click(`button[aria-label="${title}"]`)
             await page.waitForSelector(`[role="dialog"] :text("${content}")`, { timeout: 5000 })
             if (title === '设定集') await captureWriting('assets')

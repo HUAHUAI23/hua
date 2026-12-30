@@ -68,12 +68,15 @@ async function createRealToolHost(sessionBudgetCny: number | 'unlimited' = 0.45)
       pricing: { currency: 'CNY' },
     }),
   })
+  const jobs: { id: string; kind: string; done: Promise<{ status: string; detail?: string }> }[] = []
+  const wait = vi.fn(async (id: string) => jobs.find(job => job.id === id)!.done)
   const startJob = vi.fn<Context['jobs']['start']>(spec => {
     const id = brandString<ReturnType<Context['jobs']['start']>>(`job-${uuidv7()}`)
-    spec.run({ id, append() {}, updateProgress() {} })
+    const { done } = spec.run({ id, append() {}, updateProgress() {} })
+    jobs.push({ id, kind: spec.kind, done })
     return id
   })
-  ctx.provide('jobs', { start: startJob, events: { subscribe: vi.fn() } })
+  ctx.provide('jobs', { start: startJob, wait, events: { subscribe: vi.fn() } })
 
   await mountAgentLoopTestHarness(ctx)
   ctx.on('session/flush', () => {})
@@ -118,7 +121,7 @@ async function createRealToolHost(sessionBudgetCny: number | 'unlimited' = 0.45)
     return { agent, canvasId: createdCanvas.id, scope, invoke }
   }
 
-  return { ctx, stream, openBoundAgent }
+  return { ctx, stream, openBoundAgent, jobs, wait }
 }
 
 it('普通对话列作品和检查未知任务不建图', async () => {
@@ -399,9 +402,9 @@ it('会话选中已有画布后可以写作，原有主会话与本会话主画�
   expect(ctx.canvas.canvasForSession(writer.agent.session.id)).toBe(writer.canvasId)
 })
 
-it('真实 Host 下 playbook_auto_write 连续推进多集并在后续预算不足时停在对应集', async () => {
-  // 预算 0.25 CNY：连写 2 集汇总估价约 0.232768 CNY 可放行；第 1 集入账后再模拟额外用量即可验证中途预算耗尽停在第 2 集。
-  const { ctx, stream, openBoundAgent } = await createRealToolHost(0.25)
+async function autoWriter(budget: number) {
+  const host = await createRealToolHost(budget)
+  const { ctx, openBoundAgent } = host
   const writer = await openBoundAgent('auto-writer')
   const sourceDoc = ctx.documents.create(writer.scope, {
     kind: 'text',
@@ -421,6 +424,41 @@ it('真实 Host 下 playbook_auto_write 连续推进多集并在后续预算不�
   await writer.invoke('episode_count', { scriptId, expectedRevision: 1, count: 2 })
 
   ctx.huaPolicy.setDirect(writer.agent.session, true)
+  return { ...host, writer, scriptId }
+}
+
+it.each([
+  ['QUOTA', 'writeQuota', 'failed'],
+  ['TIMEOUT', 'writeTimeout', 'outcome_unknown'],
+  ['TRANSPORT', 'writeOffline', 'outcome_unknown'],
+] as const)('助手连写遇到 %s 只发总任务通知，查询与通知给出同一次写作的原因', async (code, key, pauseReason) => {
+  const { ctx, writer, scriptId, stream, jobs, wait } = await autoWriter(0.45)
+  stream.mockImplementationOnce(async function* () {
+    yield { type: 'usage', usage: { inputTokens: 100, outputTokens: 0 } }
+    yield { type: 'finish', reason: { kind: 'error', failure: { code, message: '服务商原始消息' } } }
+  })
+  const started = await writer.invoke('auto_write', {
+    scriptId, expectedRevision: 2, stageId: 'drafts', toEpisode: 2, requestId: 'real-auto-failure',
+  })
+  expect(started.isError).toBe(false)
+  const summary = jobs.filter(job => job.kind === 'hua-playbook-auto-write')
+  expect(summary).toHaveLength(1)
+  const reason = playbooks.writingReasons[key]
+  const outcome = await summary[0]!.done
+  expect(outcome.status).toBe('failed')
+  expect(outcome.detail).toContain(key + ' ' + reason)
+  const step = jobs.find(job => job.kind !== 'hua-playbook-auto-write')!
+  expect(wait.mock.calls.map(([id]) => id)).toEqual([step.id])
+  const auto = ctx.playbooks.read(scriptId).autoWrite!
+  const report = { runId: auto.currentRunId, reason, pauseReason }
+  expect(await writer.invoke('read', { view: 'script', id: scriptId })).toMatchObject({ value: { autoWrite: report } })
+  expect(await writer.invoke('check_task', { taskId: auto.id })).toMatchObject({ meta: report })
+  expect(stream).toHaveBeenCalledOnce()
+})
+
+it('真实 Host 下 playbook_auto_write 连续推进多集并在后续预算不足时停在对应集', async () => {
+  // 预算 0.25 CNY：连写 2 集汇总估价约 0.232768 CNY 可放行；第 1 集入账后再模拟额外用量即可验证中途预算耗尽停在第 2 集。
+  const { ctx, stream, writer, scriptId } = await autoWriter(0.25)
   const started = await writer.invoke('auto_write', {
     scriptId,
     expectedRevision: 2,
