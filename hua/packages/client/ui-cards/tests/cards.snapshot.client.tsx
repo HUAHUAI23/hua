@@ -72,6 +72,7 @@ async function mountReplay(
     desktopFiles: {},
     chains: {},
     ...(withWorkbench ? {
+      knowledge: {},
       compose: {},
       composeAudio: {},
       writingContext: { follow: async function* (_session: SessionId, _focus: object, signal: AbortSignal) {
@@ -123,6 +124,7 @@ async function mountReplay(
   await runtime.mount(cards)
   if (withWorkbench) {
     await runtime.mount(workbench)
+    expect(runtime.slots.entries('main').map(entry => entry.options.key)).toContain(workbench.PLAYBOOKS_PANEL_ID)
   }
   return { runtime, view: runtime.renderRoot(), approvalListener }
 }
