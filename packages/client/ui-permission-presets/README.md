@@ -95,4 +95,4 @@ None.
 
 </details>
 
-An optional `permissionMenuGroup` service supplies a second set of choices to the composer menu. It reads the current session when the menu opens and writes independently of the sandbox preset command.
+An optional `permissionMenuGroup` service supplies a second set of choices to the composer menu. It reads the current session when the menu opens and writes independently of the sandbox preset command. Its optional `workspaceWrite` label and detail apply to the built-in write preset in the composer and `/permission`. Custom names and default settings keep their own labels.

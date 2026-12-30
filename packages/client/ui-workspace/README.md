@@ -282,7 +282,7 @@ These pages cover the sidebar host, the hero surface, and the picking backends.
 
 -----
 
-A client that owns a separate Session view can return `true` from `workspace/session-hidden` to hide that Session from grouped and flat sidebar lists and search results. The Session remains available through the Session catalog.
+A client that owns a separate Session view can return `true` from `workspace/session-hidden` to hide that Session from grouped and flat sidebar lists and search results. Local title, Workspace and ID matches and Host content hits use the same filtered Session list. The Session remains available through the Session catalog.
 
 The client `workspace/archive-notice` waterfall supplies localized follow-up text and tone for the existing archive notice. `workspace/archive-followup-failed` replaces that notice after an admitted background operation fails, and `workspace/archive-followup-settled` returns to the plain notice when an announced follow-up ended without acting; both preserve undo and the archive filter action. Archive all sessions shows only its count and then emits `workspace/sessions-archived` with the archived ids; a listener reports per-Session follow-up failures through `workspace/archive-followup-failed`.
 

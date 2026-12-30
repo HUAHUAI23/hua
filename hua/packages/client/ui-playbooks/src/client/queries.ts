@@ -3,6 +3,8 @@ import type { SoundtrackList, WritingFocus } from '../types.ts'
 import type { AssetView } from '@hua/story-assets/types'
 import type { ChainRunId, ChainSnapshot, RemoteChainOutcome } from '@hua/chains/types'
 import { QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import type { QuoteSummary } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { BasisStaleness, BasisRef, DocumentContent, DocumentId, DocumentVersionMeta, DocumentScope, DocumentView } from '@hua/documents/types'
@@ -53,6 +55,8 @@ import type {
 export interface PlaybookCanvasSummary {
   readonly id: CanvasId
   readonly projectId?: ProjectId
+  readonly workspaceTitle?: string
+  readonly draft?: BasisRef & { readonly scriptId: ScriptId }
   readonly title: string
   readonly sessionId?: SessionId
 }
@@ -120,6 +124,8 @@ export interface PlaybooksActions {
   reconcile(runId: RunId): Promise<RunView>
   decide(edit: Edit, runId: RunId, action: 'adopt' | 'reject' | { readonly restore: RunId }): Promise<ScriptView>
   exportWork(id: ScriptId, options: WorkExportOptions): Promise<WorkExport>
+  /** 在指定工作区打开独立的新会话，预填定稿引用并等待作者发送。 */
+  startProduction(workspace: WorkspaceId, title: string, message: string, summary: QuoteSummary, signal: AbortSignal): Promise<void>
   handoff(id: ScriptId, episode: number | null): Promise<BasisRef>
   watchChain(sessionId: SessionId, id: ChainRunId, signal: AbortSignal): AsyncIterable<ChainSnapshot>
   amend(step: Step, draft: BasisRef): Promise<ScriptView>

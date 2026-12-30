@@ -1309,6 +1309,10 @@ describe('按原文拆分画布', () => {
     expect((await split({ source })).value).toMatchObject({ preview: '稿件原文' })
     expect((await split({ source: { ...source, ...draft } })).value).toMatchObject({ preview: '第二集\n 原文' })
     expect((await split({ source: { ...source, ...draft, version: 2 } })).isError).toBe(true)
+    const commit = vi.spyOn(ctx.canvas, 'splitText')
+    const parts = [{ title: '第二集', start: 1 }]
+    expect((await split({ source: { ...source, ...draft }, parts })).value).toMatchObject({ status: 'created' })
+    expect(commit.mock.calls[0]?.[0].draft).toEqual({ ...draft, scriptId: source.id })
     scope.id = newProjectId()
     expect((await split({ source })).isError).toBe(true)
   })
