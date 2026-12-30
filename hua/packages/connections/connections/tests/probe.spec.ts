@@ -1,3 +1,7 @@
+import * as ark from '@hua/generation-volcengine-ark'
+import * as google from '@hua/generation-google-genai'
+import * as images from '@hua/generation-openai-images'
+import * as generation from '@hua/generation'
 import { Context } from '@deepseek-ai/cordis'
 import { newConnectionId } from '@hua/ids'
 import { openTestDatabase } from '@hua/db'
@@ -24,6 +28,10 @@ async function host(format = 'openai-compatible') {
   ctx.provide('credentials', { resolve })
   const plugin = ctx.plugin(connections, { testTimeoutMs: 500 })
   await plugin
+  await ctx.plugin(generation)
+  await ctx.plugin(ark)
+  await ctx.plugin(google)
+  await ctx.plugin(images)
   const record = {
     id: newConnectionId(), kind: 'llm', source: 'byok', upstream: 'Test', format,
     baseUrl: 'https://gateway.example.test/proxy/v1/', secretRef: 'TEST_REF', models: ['example'],
@@ -262,6 +270,17 @@ it('keeps the redacted request path on a media timeout, without inventing an HTT
   expect(result).toMatchObject({ ok: false, outcome: 'unreachable', path: '/edit/••••' })
   expect(result.status).toBeUndefined()
   expect(JSON.stringify(result)).not.toContain(secret)
+})
+
+it('tests the first registered model alias when a relay serves the whole vendor', async () => {
+  const { service, record, network } = await host()
+  service.selector.replace({
+    ...record, kind: 'image', vendor: 'openai', format: 'openai-images', models: [], modelAliases: { 'image/openai/gpt-image-1': 'draw-fast' },
+    endpoints: { imageGeneration: '/submit/{model}' },
+  })
+  network.mockResolvedValueOnce(new Response(null, { status: 405 }))
+  expect(await service.test(record.id)).toMatchObject({ ok: true, outcome: 'unverified' })
+  expect(network.mock.calls[0]?.[0]).toMatchObject({ method: 'HEAD', url: 'https://gateway.example.test/submit/draw-fast' })
 })
 
 it('checks both custom Google operations without starting a task and reports only the failed path and status', async () => {

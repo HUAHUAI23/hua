@@ -173,7 +173,7 @@ function TaskRow({ task, t, busy, store }: {
   const cancellable = modelPaused !== 'modelPendingReceipt' && isTaskCancellable(task.status)
     && (!cloud || (!cloud.pause && (cloud.phase === 'queued' || cloud.phase === 'running')))
   const retryable = isTaskRetryable(task.status) && !cloud?.pause && phase !== 'expired'
-  const status = cloud ? t(`cloud_${cloud.phase}`)
+  const status = cloud && !modelPaused ? t(`cloud_${cloud.phase}`)
     : t(localOnly ? 'trackingStopped' : modelPaused ? 'statusPaused' : mapTaskStatusLocaleKey(task.status))
   const name = taskName(task) ?? t('unnamedModel')
   const model = task.modelName ?? (task.title === null ? null : t('unnamedModel'))
@@ -200,7 +200,7 @@ function TaskRow({ task, t, busy, store }: {
         aria-valuemin={0} aria-valuemax={100} {...(!progress.indeterminate && { 'aria-valuenow': progress.value })}>
         <span style={{ width: `${progress.value}%` }} />
       </div>}
-      {hint && <p className={css.hint}>{t(hint)}</p>}
+      {hint && (!modelPaused || cloud?.pause || phase === 'cancel_pending' || phase === 'reconciling') && <p className={css.hint}>{t(hint)}</p>}
       {modelPaused && <p className={css.warning}>{t(modelPaused)}</p>}
       {task.status === 'unknown' && <p className={css.warning}>{t('unknownNotice')}</p>}
       {error && <p className={css.error} data-task-error>

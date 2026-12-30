@@ -12,7 +12,6 @@ import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { LlmError, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import type {} from '@hua/db'
 import { z } from 'zod'
-import { findConnectionVendor } from '@hua/model-catalog'
 import { LlmRoutes } from './llm.ts'
 import {
   bindLlmModelInfoCache,
@@ -256,7 +255,7 @@ export const ConnectionSettingsInputSchema = z.strictObject({
 }).refine(value => value.kind !== 'llm' || value.models.every(validChatId), {
   message: 'Invalid chat model ID', path: ['models'],
 }).refine(value => value.models.length > 0 || vendorHasModels(value.kind, value.vendor)
-  || (value.kind !== 'llm' && !!value.vendor && !findConnectionVendor(value.vendor)), {
+  || ((value.kind === 'image' || value.kind === 'video') && !!value.vendor), {
   message: 'List at least one model for this vendor', path: ['models'],
 }).refine(value => value.kind !== 'llm' || value.modelAliases === undefined, {
   message: 'Model names can only be mapped for image, video and audio connections', path: ['modelAliases'],
@@ -342,7 +341,7 @@ export class ConnectionSelector {
 
   #entry(input: ConnectionInput): Entry {
     const record = normalizeConnection(ConnectionRecordSchema.parse(input))
-    validateEndpoints(record, this.vendors)
+    validateEndpoints(record, this.vendors, true)
     // A restored probe has no live request that can report its outcome.
     const cooling = record.health === 'open' || record.health === 'half_open'
     return {
@@ -576,10 +575,23 @@ function validGenerationAddress(record: Pick<ConnectionRecord, 'kind' | 'baseUrl
 
 function pluginConnection(record: Pick<ConnectionRecord, 'kind' | 'source'> & { vendor?: string | undefined }): boolean {
   return record.source === 'byok' && (record.kind === 'image' || record.kind === 'video')
-    && !!record.vendor && !findConnectionVendor(record.vendor)
+    && !!record.vendor
 }
 
-function normalizeConnection(input: z.output<typeof ConnectionRecordSchema>): ConnectionRecord {
+/** 模型键由注册时校验的用途、厂商 ID 和型号组成。格式可由多个厂商共用。 */
+function bindVendor(input: ConnectionInput, vendors: GenerationVendors) {
+  const record = normalizeConnection(ConnectionRecordSchema.parse(input))
+  if (record.source !== 'byok' || (record.kind !== 'image' && record.kind !== 'video')) return record
+  const vendor = record.vendor ?? record.models[0]?.split('/')[1]
+  if (!vendor) throw new GenerationError('请选择厂商或指定该厂商的模型', 'HUA_GEN_INVALID_CONFIG')
+  const bound = { ...record, vendor, pluginVendor: true as const }
+  if (!vendors.resolve(bound) || bound.models.some(key => !vendors.serves(bound, key))) {
+    throw new GenerationError('厂商、模型或格式不可用，请检查插件和连接设置', 'HUA_GEN_INVALID_CONFIG')
+  }
+  return bound
+}
+
+function normalizeConnection(input: z.output<typeof ConnectionRecordSchema>) {
   const { secretRef, vendor, pluginVendor, endpoints, modelAliases, visionModels, includeCatalog, chatModelNames, ...base } = input
   const route = { ...base, ...(vendor === undefined ? {} : { vendor }) }
   const selected = new Set(visionModels)
@@ -597,19 +609,23 @@ function normalizeConnection(input: z.output<typeof ConnectionRecordSchema>): Co
     ...(custom.length > 0 && { visionModels: custom }),
     ...(secretRef === undefined ? {} : { secretRef }),
     ...(modelAliases === undefined ? {} : { modelAliases }),
-  }
+  } satisfies ConnectionRecord
 }
 
 /** Vendor fields of a settings view. */
 function vendorView(record: ConnectionRecord, plugins: GenerationVendors): Pick<ConnectionSettingsView, 'vendor' | 'channel'> {
   if (record.source !== 'byok') return {}
-  const vendor = connectionVendorId(record)
+  const vendor = connectionVendorId(record) ?? plugins.resolve(record)?.vendor.id
   return { ...(vendor === undefined ? {} : { vendor }), channel: connectionChannel(record, plugins) }
 }
 
-function validateEndpoints(record: ConnectionRecord, vendors: GenerationVendors): void {
-  if (record.endpoints && (record.source !== 'byok' || record.pluginVendor || connectionChannel(record, vendors) !== 'relay'
-    || endpointIssue(record.format, record.kind, record.endpoints))) {
+function validateEndpoints(record: ConnectionRecord, vendors: GenerationVendors, restoring = false): void {
+  const offer = vendors.offer(record)
+  const allowed = restoring && !offer
+    ? record.kind === 'video' ? ['videoCreate', 'videoQuery'] as const : ['imageGeneration', 'imageEdit'] as const
+    : endpointOperations(offer?.endpoints)
+  if (record.endpoints && (record.source !== 'byok' || (record.kind !== 'image' && record.kind !== 'video') || connectionChannel(record, vendors) !== 'relay'
+    || endpointIssue(allowed, record.endpoints))) {
     throw new GenerationError('请检查中转接口格式、路径和视频提交与查询路径配对', 'HUA_GEN_INVALID_CONFIG')
   }
 }
@@ -621,7 +637,7 @@ function rejectPathSecret(paths: readonly string[], key: string): void {
 }
 
 function settingsAddress(record: ConnectionRecord, vendors: GenerationVendors): string {
-  if (record.source === 'byok' && endpointOperations(record.format, record.kind).length
+  if (record.source === 'byok' && endpointOperations(vendors.offer(record)?.endpoints).length
     && connectionChannel(record, vendors) === 'relay') return record.baseUrl
   const url = new URL(record.baseUrl)
   return `${url.protocol}//••••`
@@ -773,10 +789,8 @@ export class ConnectionsRemoteController extends TypertRemoteService {
       secretRef = existing.secretRef
     }
     const vendors = this.ctx.connections.selector.vendors
-    const plugin = vendors.get(parsed.vendor)
     const endpoints = parsed.endpoints ?? existing?.endpoints
-    const candidate = {
-      ...(plugin && { pluginVendor: true as const }),
+    const candidate = bindVendor({
       id,
       kind: parsed.kind,
       source: parsed.source,
@@ -795,14 +809,8 @@ export class ConnectionsRemoteController extends TypertRemoteService {
       enabled: parsed.enabled,
       health: existing?.health ?? 'healthy',
       healthScore: existing?.healthScore ?? 1,
-    }
-    if (plugin) {
-      const offer = plugin.vendor.offers[candidate.kind]
-      if (!offer || (offer.format !== candidate.format && offer.relayFormat !== candidate.format)
-        || candidate.models.some(key => !vendors.serves(candidate, key))) {
-        throw new GenerationError('厂商、模型或格式不可用，请检查插件和连接设置', 'HUA_GEN_INVALID_CONFIG')
-      }
-    } else if (existing?.pluginVendor || pluginConnection(candidate) || (!candidate.models.length && !vendorHasModels(candidate.kind, candidate.vendor))) {
+    }, vendors)
+    if (existing?.pluginVendor && !candidate.pluginVendor) {
       throw new GenerationError('厂商不可用，请检查插件和连接设置', 'HUA_GEN_INVALID_CONFIG')
     }
     validateEndpoints(candidate, vendors)
@@ -818,6 +826,7 @@ export class ConnectionsRemoteController extends TypertRemoteService {
         if (!isDeepStrictEqual(existing, this.ctx.connections.list().find(item => item.id === id))) {
           throw new GenerationError('检查路径期间连接已变更，请重新打开连接设置', 'HUA_GEN_INVALID_CONFIG')
         }
+        bindVendor(candidate, vendors)
       }
     }
     if (parsed.secret !== undefined && secretRef !== undefined) {
@@ -1037,7 +1046,7 @@ export function apply(ctx: Context, config?: Config): void {
     registerGenerationVendor(input) {
       const generation = ctx.get('generation')
       if (!generation) throw new GenerationError('注册厂商前请加载生成服务', 'HUA_GEN_INVALID_REGISTRATION')
-      const remove = selector.vendors.register(input, generation)
+      const remove = selector.vendors.register(input, generation, ctx.get('modelCatalog'))
       const keys = input.models.map(model => String(model.spec.key))
       ctx.emit('hua/connections/vendor-changed', { keys, available: true })
       let active = true
@@ -1046,7 +1055,7 @@ export function apply(ctx: Context, config?: Config): void {
         active = false
         remove()
         for (const record of selector.list()) {
-          if (record.vendor === input.id) probes.get(record.id)?.abort()
+          if (record.kind !== 'llm' && record.vendor === input.id) probes.get(record.id)?.abort()
         }
         ctx.emit('hua/connections/vendor-changed', { keys, available: false })
       }
@@ -1058,8 +1067,8 @@ export function apply(ctx: Context, config?: Config): void {
       probes.set(id, controller)
       try {
         const record = selector.list().find(item => item.id === id)
-        const model = record?.endpoints && (record.models[0] ?? ctx.get('generation')?.listModels()
-          .find(item => item.kind === record.kind && connectionServes(record, item.key))?.key)
+        const model = record?.endpoints && (record.models[0] ?? [...(selector.vendors.resolve(record)?.keys ?? [])]
+          .find(key => key.startsWith(`${record.kind}/`)))
         return await testConnection(record, ctx.get('credentials'), controller, testTimeoutMs, selector.vendors, model)
       } finally {
         if (probes.get(id) === controller) probes.delete(id)
@@ -1069,12 +1078,11 @@ export function apply(ctx: Context, config?: Config): void {
     upsert(input) {
       cloud.assertEditable(input)
       if (!validGenerationAddress(input)) throw new GenerationError('请使用 HTTPS 或本机回环 HTTP 地址', 'HUA_GEN_INVALID_CONFIG')
-      if ((input.pluginVendor || pluginConnection(input)) && !selector.vendors.get(input.vendor)) {
-        throw new GenerationError('厂商已停用，请重新启用插件', 'HUA_GEN_INVALID_CONFIG')
-      }
+      const candidate = bindVendor(input, selector.vendors)
+      validateEndpoints(candidate, selector.vendors)
       const current = selector.list().some(record => record.id === input.id)
-      if (current) selector.replace(input)
-      else selector.register(input)
+      if (current) selector.replace(candidate)
+      else selector.register(candidate)
       const saved = selector.list().find(record => record.id === input.id)
       if (!saved) throw new GenerationError('Connection could not be registered', 'HUA_GEN_CONNECTION_MISSING')
       return saved

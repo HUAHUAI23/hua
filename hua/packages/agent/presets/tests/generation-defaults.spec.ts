@@ -1,6 +1,7 @@
 import { ModelKeySchema } from '@hua/contracts'
 import { ModelRegistry } from '@hua/generation'
-import { GOOGLE_GENAI_MODEL_SPECS, volcengineSeedreamProSpec } from '@hua/model-catalog'
+import { GOOGLE_GENAI_MODEL_SPECS } from '@hua/generation-google-genai'
+import { volcengineSeedreamProSpec } from '@hua/generation-volcengine-ark'
 import { expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { createChainToolHost } from '../../tool-chains/tests/fixture.ts'

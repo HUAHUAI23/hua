@@ -47,7 +47,9 @@ async function setup(mediaView: NodeMediaView = { versions: [] }, kind: 'image' 
   }])
   ctx.provide('connections', { resolveSource: () => 'byok' })
   const capabilities = { outputKind: kind, maxInputImages: 4, supportsFirstFrame: true, supportsReferenceImages: true }
-  ctx.provide('generation', { spec: (key: string) => key === 'mock-video'
+  ctx.provide('generation', { spec: (key: string) => key === 'remote-video'
+    ? { kind: 'video', capabilities: { outputKind: 'video', referenceVideoRequiresHttps: true } }
+    : key === 'mock-video'
     ? { kind: 'video', capabilities: { outputKind: 'video' } }
     : { kind, capabilities } })
   const derive = vi.fn<(...args: Parameters<typeof ctx.mediaDerive.derive>) => Promise<{ bytes: Buffer }>>()
@@ -349,13 +351,13 @@ async function setupGroup(
   return { ...fixture, groupId, id, task, succeed, submitted, runGroup }
 }
 
-it('blocks manual Seedance reference video runs before submitting any upstream member', async () => {
+it('blocks manual HTTPS-only reference video runs before submitting any upstream member', async () => {
   vi.stubEnv('HUA_MODEL_MODE', 'real')
   onTestFinished(() => { vi.unstubAllEnvs() })
   const { ctx, id, canvasId, runGroup, create } = await setupGroup(['A', 'B'], [], 2, 'video')
   ctx.canvas.apply(canvasId, [
     { op: 'update_node', nodeId: id('B'), patch: {
-      nodeType: 'video_generation', model: ModelKeySchema.parse('video/volcengine/doubao-seedance-2-0-260128'),
+      nodeType: 'video_generation', model: ModelKeySchema.parse('remote-video'),
     } },
     { op: 'connect', edge: { kind: 'media', source: id('A'), target: id('B'), targetSlot: 'referenceVideos' } },
   ], origin)

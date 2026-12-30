@@ -42,6 +42,17 @@ async function authorize(verification: string) {
 const imageModel = 'image/volcengine/doubao-seedream-5-0-pro-260628'
 const videoModel = 'video/volcengine/doubao-seedance-2-0-260128'
 
+async function setVideoVendor(page: Page, enabled: boolean) {
+  await expandSidebar(page)
+  await page.getByRole('button', { name: '插件', exact: true }).first().click()
+  await page.locator('[data-plugin-item="hua-generation-vendors"]').getByRole('button').click()
+  const toggle = page.locator('[data-plugin-item-detail="hua-generation-vendors"]')
+    .getByRole('switch', { name: 'Volcengine · 火山方舟' })
+  await expect(toggle).toBeChecked({ checked: !enabled })
+  await toggle.click()
+  await expect(toggle).toBeChecked({ checked: enabled })
+}
+
 async function newSession(page: Page) {
   await expandSidebar(page)
   await page.getByRole('button', { name: '新建会话', exact: true }).first().click()
@@ -207,6 +218,7 @@ test('隔离云端逐笔核对对话和生成费用，重启取回视频，余�
     const video = { model: videoModel, source: 'cloud', status: 'running', receipt: expect.any(String), mime: null }
     await expect.poll(() => tasks(home)).toMatchObject([image, video])
     const receipt = tasks(home)[1]!.receipt
+    await setVideoVendor(page, false)
     const restored = await restart('product')
     await reopenCanvas()
     const canvasChat = restored.locator('main[data-mode] aside [data-conversation-session]')
@@ -215,6 +227,15 @@ test('隔离云端逐笔核对对话和生成费用，重启取回视频，余�
     await expect(canvasChat.getByRole('button', { name: '选择模型，当前 Local chat', exact: true })).toBeVisible()
     const finish = await fetch(process.env.HUA_E2E_FAKES + '/media/finish', { method: 'POST' })
     expect(finish.ok).toBe(true)
+    await expect(restored.locator('.react-flow__node-video_generation').getByTestId('node-run-bar')).toContainText('云端已受理任务')
+    await restored.getByRole('button', { name: '展开任务队列' }).click()
+    const paused = restored.locator('[data-task-status=running]')
+    await expect(paused).toContainText('重新启用模型插件后继续查询')
+    await expect(paused).toContainText('已暂停')
+    await expect(paused.getByRole('button', { name: '停止跟踪' })).toHaveCount(0)
+    await restored.screenshot({ path: test.info().outputPath('cloud-vendor-paused.png') })
+    await restored.getByRole('button', { name: '关闭任务队列' }).click()
+    await setVideoVendor(restored, true)
     await expect.poll(() => tasks(home)).toMatchObject([image, { ...video, receipt, status: 'succeeded', mime: 'video/mp4' }])
     await checkBilling(restored, 4)
     const submissions = await fetch(process.env.HUA_E2E_FAKES + '/media/submitted')

@@ -78,7 +78,7 @@ export interface CloudTaskDisplay {
   readonly pause?: NonNullable<ReturnType<typeof checkCloudTaskBinding>>
 }
 
-/** 自备密钥任务因生成插件停用而暂停的状态。`revision` 为同一状态版本内的更新排序。 */
+/** 生成插件停用时的任务暂停状态。`revision` 为同一状态版本内的更新排序。 */
 export interface ModelTaskDisplay {
   readonly revision: number
   /** 为真时任务已暂停，重新启用插件后继续。为假表示已恢复。 */
@@ -390,7 +390,7 @@ export class GenTasksService implements GenTasks {
   #offline = false
   readonly #paused = new Set<GenTaskId>()
   readonly #preparing = new Map<GenTaskId, { controller: AbortController; deadline: ReturnType<typeof setTimeout> }>()
-  readonly #waitingForVendor = new Map<GenTaskId, { model: string; deadline: ReturnType<typeof setTimeout> }>()
+  readonly #waitingForVendor = new Map<GenTaskId, { model: string; deadline?: ReturnType<typeof setTimeout> }>()
   readonly #modelDisplay = new Map<GenTaskId, ModelTaskDisplay>()
   readonly #pollSlots: PollSlots
   readonly #config: Config
@@ -571,11 +571,17 @@ export class GenTasksService implements GenTasks {
         if (event.keys.includes(task.model)) this.#pauseForVendor(task)
       }
       for (const [id, attempt] of this.#active) {
-        if (attempt.connection.source !== 'byok' || !event.keys.includes(attempt.validated.model)) continue
+        if (!event.keys.includes(attempt.validated.model)) continue
         const task = this.requireTask(id)
         if (task.status === 'submitting' && attempt.submission === 'unsent') this.#requeueUnsent(task, attempt)
         else if (task.status !== 'running') continue
         this.#pauseForVendor(this.requireTask(id), task.status)
+      }
+      for (const id of this.#downloads.keys()) {
+        const task = this.requireTask(id)
+        if (task.source === 'cloud' && task.status === 'downloading' && event.keys.includes(task.model)) {
+          this.#pauseForVendor(task)
+        }
       }
       return
     }
@@ -585,7 +591,7 @@ export class GenTasksService implements GenTasks {
       this.#waitingForVendor.delete(id)
       this.#showModel(id, false)
       const row = this.dependencies.database.read(db => db.get(
-        "SELECT status_version,submission_token FROM gen_tasks WHERE id=? AND status IN ('running','queued','submitting')", [id]))
+        "SELECT status_version,submission_token FROM gen_tasks WHERE id=? AND status IN ('running','queued','submitting','downloading')", [id]))
       if (row) void this.#recover(id, integer(row.status_version), row.submission_token)
         .catch((error: unknown) => { this.#backgroundFailure(id, error) })
     }
@@ -593,7 +599,8 @@ export class GenTasksService implements GenTasks {
 
   #pauseForVendor(task: GenTask, previous: GenTaskStatus = task.status): void {
     this.#stop(task.id)
-    this.#waitingForVendor.set(task.id, { model: task.model, deadline: this.#deadline(task) })
+    // 已结算结果的有效期由网关判定，生成截止时间不再适用。
+    this.#waitingForVendor.set(task.id, { model: task.model, ...(task.status !== 'downloading' && { deadline: this.#deadline(task) }) })
     this.#showModel(task.id, true, previous)
   }
 
@@ -604,10 +611,10 @@ export class GenTasksService implements GenTasks {
   }
 
   #waitForVendor(task: GenTask, error: unknown): boolean {
-    if (!(error instanceof GenerationError) || error.code !== 'HUA_GEN_MODEL_NOT_FOUND' || task.source !== 'byok') return false
+    if (!(error instanceof GenerationError) || error.code !== 'HUA_GEN_MODEL_NOT_FOUND') return false
     const [kind, vendor] = task.model.split('/')
     if (kind !== 'image' && kind !== 'video') return false
-    if (!this.dependencies.listConnections(kind).some(record => record.pluginVendor && record.vendor === vendor
+    if (task.source === 'byok' && !this.dependencies.listConnections(kind).some(record => record.pluginVendor && record.vendor === vendor
       && record.enabled && (!record.models.length || record.models.includes(task.model))
       && (task.connectionId === undefined || record.id === task.connectionId))) return false
     this.#pauseForVendor(task)
@@ -766,7 +773,7 @@ export class GenTasksService implements GenTasks {
       this.#transition(task, 'cancelled', { errorCode: 'HUA_TASK_CANCELLED' })
       return
     }
-    if (this.#waitingForVendor.has(id) && task.status === 'running') {
+    if (task.source === 'byok' && this.#waitingForVendor.has(id) && task.status === 'running') {
       this.#transition(task, 'cancelled', {
         errorCode: 'HUA_TASK_CANCELLED', errorDetail: '已停止本地轮询。厂商插件已停用，远端任务可能仍会计费。',
       })
@@ -984,7 +991,7 @@ export class GenTasksService implements GenTasks {
     const saved = VideoRouteSchema.safeParse(JSON.parse(text(row?.video_route_json)))
     if (!saved.success || saved.data.format !== connection.format
       || new URL(saved.data.baseUrl).origin !== new URL(connection.baseUrl).origin
-      || (saved.data.endpoints && endpointIssue(connection.format, 'video', saved.data.endpoints))) {
+      || (saved.data.endpoints && endpointIssue(['videoCreate', 'videoQuery'], saved.data.endpoints))) {
       throw new GenerationError('Bound video route unavailable', 'HUA_GEN_CONNECTION_MISSING')
     }
     const { modelAliases: _aliases, endpoints: _paths, ...live } = connection
@@ -1655,7 +1662,7 @@ export class GenTasksService implements GenTasks {
   async #poll(task: GenTask, attempt: Attempt, providerTaskId: string, next: number): Promise<void> {
     const { id } = task
     if (this.#active.get(id) !== attempt) return
-    if (attempt.connection.pluginVendor && this.dependencies.modelKind && !this.dependencies.modelKind(task.model)) {
+    if ((task.source === 'cloud' || attempt.connection.pluginVendor) && this.dependencies.modelKind && !this.dependencies.modelKind(task.model)) {
       this.#pauseForVendor(task)
       return
     }
@@ -1862,6 +1869,7 @@ export class GenTasksService implements GenTasks {
       })
     } catch (error) {
       if (signal.aborted || this.#pauseIfUnbound(task)) return
+      if (task.source === 'cloud' && this.#waitForVendor(task, error)) return
       // 其他错误码会让重试重新生成，已付款的结果只能按下载失败保留。
       const code = error instanceof GenTaskError && error.code === 'HUA_TASK_RESULT_EXPIRED' ? error.code : 'HUA_TASK_DOWNLOAD_FAILED'
       this.#transition(task, 'failed', {
@@ -2467,17 +2475,16 @@ function readTask(db: SqliteSession, id: string, active: ReadonlyMap<GenTaskId, 
       role: text(resource.role), slot: text(resource.slot), mediaId: MediaObjectIdSchema.parse(resource.mediaId), ordinal: integer(resource.ordinal),
     })),
   }
-  if (output.source !== 'cloud') {
-    const modelDisplay = isSettled(output.status) ? undefined : modelDisplays.get(taskId)
-    return { ...output, ...(modelDisplay && { modelDisplay }) }
-  }
+  const modelDisplay = isSettled(output.status) ? undefined : modelDisplays.get(taskId)
+  const displayed = modelDisplay ? { ...output, modelDisplay } : output
+  if (output.source !== 'cloud') return displayed
   const phase = output.errorCode === 'HUA_TASK_RESULT_EXPIRED' ? 'expired'
     : output.errorCode === 'HUA_TASK_DOWNLOAD_FAILED' ? 'download_failed' : deriveCloudTaskDisplayPhase(output)
   const pause = offline ? 'offline' : checkCloudTaskBinding(dependencies.currentCloudBinding?.() ?? null, true, {
     accountId: String(row.cloud_account_id), environment: String(row.cloud_environment),
   })
   const actionable = phase !== 'expired' && phase !== 'succeeded' && phase !== 'cancelled'
-  return { ...output, cloudDisplay: { phase, revision, ...(actionable && pause && { pause }) } }
+  return { ...displayed, cloudDisplay: { phase, revision, ...(actionable && pause && { pause }) } }
 }
 
 function inputRefs(store: MediaStoreHost, db: SqliteSession, id: GenTaskId, draft: { readonly media?: readonly { readonly mediaObjectId: MediaObjectId }[] }, action: 'ref' | 'unref'): void {

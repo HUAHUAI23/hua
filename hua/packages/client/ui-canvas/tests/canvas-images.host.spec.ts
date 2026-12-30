@@ -10,6 +10,7 @@ import { ConnectionSelector, type ConnectionsService } from '@hua/connections'
 import { openTestDatabase } from '@hua/db'
 import * as flows from '@hua/flows'
 import { createFakeFlows, newFlowRunId, type FlowRunView, type NodeRunState } from '@hua/flows'
+import * as generationPlugin from '@hua/generation'
 import { HuaGenerationService } from '@hua/generation'
 import { GenTaskError, type GenTask, type GenTasks } from '@hua/gen-tasks'
 
@@ -17,14 +18,9 @@ type GenTaskCreateInput = Parameters<GenTasks['create']>[0]
 import { newCanvasId, newConnectionId, newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
 import { ModelKeySchema, ScriptIdSchema, type ModelKey } from '@hua/contracts'
 import { z } from 'zod'
-import {
-  GOOGLE_GENAI_MODEL_SPECS,
-  volcengineSeedance20MiniSpec,
-  volcengineSeedance20Spec,
-  volcengineSeedance25FlashSpec,
-  volcengineSeedance25Spec,
-  volcengineSeedream55Spec,
-} from '@hua/model-catalog'
+import { GOOGLE_GENAI_MODEL_SPECS } from '@hua/generation-google-genai'
+import * as ark from '@hua/generation-volcengine-ark'
+import { volcengineSeedance20MiniSpec, volcengineSeedance20Spec, volcengineSeedance25FlashSpec, volcengineSeedance25Spec, volcengineSeedream55Spec } from '@hua/generation-volcengine-ark'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { paramsForMedia, videoMediaRules } from '../src/model-media.ts'
 import { CanvasImages } from '../src/index.ts'
@@ -73,11 +69,11 @@ describe('ModelSpec parameter validation & reconciliation against real catalog s
     ]) {
       expect(() => volcengineSeedance20Spec.prepareConfig({ params: { prompt, ...previous }, media })).not.toThrow()
       expect(() => target.prepareConfig({ params, media })).toThrow()
-      expect(videoMediaRules(slots, target.key, false).incompatible).toBe(true)
-      expect(videoMediaRules(slots, volcengineSeedance20Spec.key, false).incompatible).toBe(false)
+      expect(videoMediaRules(slots, target.capabilities, false).incompatible).toBe(true)
+      expect(videoMediaRules(slots, volcengineSeedance20Spec.capabilities, false).incompatible).toBe(false)
     }
-    expect(videoMediaRules({ referenceImages: [item] }, target.key, true).incompatible).toBe(true)
-    expect(videoMediaRules({ lastFrame: [item] }, target.key, true).incompatible).toBe(false)
+    expect(videoMediaRules({ referenceImages: [item] }, target.capabilities, true).incompatible).toBe(true)
+    expect(videoMediaRules({ lastFrame: [item] }, target.capabilities, true).incompatible).toBe(false)
     expect(() => target.prepareConfig({ params, media: [first, last] })).not.toThrow()
   })
 
@@ -91,10 +87,10 @@ describe('ModelSpec parameter validation & reconciliation against real catalog s
     const mini = target === volcengineSeedance20MiniSpec
     if (mini) expect(prepareAudio).toThrow(/require an image or video reference/)
     else expect(prepareAudio).not.toThrow()
-    expect(videoMediaRules(slots, target.key, false).incompatible).toBe(mini)
+    expect(videoMediaRules(slots, target.capabilities, false).incompatible).toBe(mini)
     for (const [slot, visual] of [['referenceImages', reference], ['referenceVideos', video]] as const) {
       expect(() => target.prepareConfig({ params, media: [audio, visual] })).not.toThrow()
-      expect(videoMediaRules({ ...slots, [slot]: [item] }, target.key, false).incompatible).toBe(false)
+      expect(videoMediaRules({ ...slots, [slot]: [item] }, target.capabilities, false).incompatible).toBe(false)
     }
   })
 
@@ -106,13 +102,13 @@ describe('ModelSpec parameter validation & reconciliation against real catalog s
       const reconciled = reconcileModelParams({ ...previous, personGeneration: rejected }, target.ui!, target.paramsSchema)
       const params = paramsForMedia({ mediaSlots }, target, reconciled)
       expect(params).not.toHaveProperty('personGeneration')
-      expect(videoMediaRules(mediaSlots, target.key, false).personGeneration).toBe(allowed)
+      expect(videoMediaRules(mediaSlots, target.capabilities, false).personGeneration).toBe(allowed)
       expect(target.prepareConfig({ params: { prompt, ...params }, media })).toMatchObject({ params: { personGeneration: allowed } })
       expect(() => target.prepareConfig({ params: { prompt, ...params, personGeneration: rejected }, media })).toThrow()
     }
     const incoming = paramsForMedia({ targetSlot: 'referenceImages' }, target, { durationSeconds: 4, personGeneration: 'allow_all' })
     expect(incoming).toEqual({ durationSeconds: 8 })
-    expect(videoMediaRules({}, target.key, true).personGeneration).toBe('allow_adult')
+    expect(videoMediaRules({}, target.capabilities, true).personGeneration).toBe('allow_adult')
   })
 
   it('keeps shared Gemini fields and resets incompatible count, size and ratio on switching to Imagen', () => {
@@ -455,6 +451,8 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     ctx.provide('huaDb', database)
     await ctx.plugin(canvasYjs)
     await ctx.plugin(connections)
+    await ctx.plugin(generationPlugin)
+    await ctx.plugin(ark)
 
     const canvasId = ctx.canvas.create({ title: 'Test' }).id
     const nodeId = newNodeId()
@@ -468,11 +466,10 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
         },
       },
     }])
-    const quote = vi.fn(async () => ({ amount: 24, currency: 'HUA_CREDIT', metrics: {}, cloud: { expiresAt: 123, accountId: 'private' } }))
-    ctx.provide('generation', {
-      quote, validate: (draft: object) => ({ ...draft, kind }),
-      spec: () => ({ kind, capabilities: spec.capabilities }),
-      models: { list: (requested?: typeof kind) => requested === kind ? [spec] : [], get: () => spec },
+    vi.spyOn(ctx.generation.models, 'list').mockImplementation(requested => requested === kind ? [spec] : [])
+    const quote = vi.spyOn(ctx.generation, 'quote').mockResolvedValue({
+      amount: 24, currency: 'HUA_CREDIT', metrics: {},
+      cloud: { expiresAt: 123, accountId: 'private', environment: 'test', priceVersion: '1' },
     })
     const create = vi.fn((request: GenTaskCreateInput): GenTask => ({
       ...request, id: newGenTaskId(), model: spec.key, status: 'queued', statusVersion: 1, attempt: 0, config: {},
@@ -497,7 +494,8 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     await expect(host.quoteNode({ canvasId, nodeId }, signal)).resolves.toEqual({ amount: 24, expiresAt: 123 })
     expect(quote).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: spec.key, kind }), 'cloud', signal)
     expect(create).not.toHaveBeenCalled()
-    ctx.connections.upsert({ ...route, id: newConnectionId(), source: 'byok', models: [...route.models] })
+    const connection = ctx.connections.upsert({ ...route, id: newConnectionId(), source: 'byok', models: [...route.models] })
+    expect(connection).toMatchObject({ vendor: 'volcengine', pluginVendor: true })
     await expect(host.estimateNode({ canvasId, nodeId }, new AbortController().signal))
       .resolves.toEqual({ amount: 24, currency: 'HUA_CREDIT' })
     expect(create).not.toHaveBeenCalled()
@@ -2414,7 +2412,7 @@ async function seedanceReferenceCanvas() {
   ctx.provide('huaDb', database)
   await ctx.plugin(canvasYjs)
   const model = volcengineSeedance20Spec.key
-  ctx.provide('generation', { models: { get: () => volcengineSeedance20Spec } })
+  ctx.provide('generation', { spec: () => volcengineSeedance20Spec, models: { get: () => volcengineSeedance20Spec } })
   const canvasId = ctx.canvas.create({ title: 'Downstream' }).id
   const origin = { author: 'person', clientId: 'local' } as const
   const video = (tempId: string): CanvasOp => ({

@@ -5,6 +5,7 @@
   "references": [
     { "path": "../../../../vendor/cordis" },
     { "path": "../../foundation/contracts" },
+    { "path": "../../connections/connections" },
     { "path": "../../model-catalog/model-catalog" },
     { "path": "../../provider-callers/provider-callers" },
     { "path": "../generation" }

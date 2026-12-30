@@ -2,12 +2,14 @@
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { Context } from '@deepseek-ai/cordis'
+import * as connections from '@hua/connections'
+import { openTestDatabase } from '@hua/db'
 import { type ConnectionRecord } from '@hua/connections'
 import * as generation from '@hua/generation'
 import * as openai from '@hua/generation-openai-images'
 import { createGenerationRouteResolver } from '@hua/generation-route'
 import { newConnectionId, newGenTaskId, newMediaObjectId } from '@hua/ids'
-import { volcengineSeedance20Spec, volcengineSeedreamProSpec } from '@hua/model-catalog'
+import { volcengineSeedance20Spec, volcengineSeedreamProSpec } from '@hua/generation-volcengine-ark'
 import { createVolcengineArkSeedreamProCaller, VolcengineArkSeedanceCaller } from '@hua/provider-callers'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { binding } from './fixture.ts'
@@ -42,6 +44,10 @@ it('routes Seedream, Seedance and OpenAI generation and editing through a loopba
   expect.assert(address && typeof address !== 'string')
   const baseUrl = `http://127.0.0.1:${address.port}/unused/prefix`
   await ctx.plugin(generation)
+  const { database, cleanup } = openTestDatabase()
+  onTestFinished(cleanup)
+  ctx.provide('huaDb', database)
+  await ctx.plugin(connections)
   await ctx.plugin(openai)
   const service = ctx.generation
   const image = volcengineSeedreamProSpec.key

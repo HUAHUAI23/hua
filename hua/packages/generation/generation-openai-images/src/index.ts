@@ -1,7 +1,8 @@
 /** Host registration and endpoint selection for OpenAI Images. */
 
+import type { GenerationVendor } from '@hua/connections'
 import type { Context } from '@deepseek-ai/cordis'
-import type { ProviderCallContext } from '@hua/generation'
+import type { ModelCaller, ProviderCallContext } from '@hua/generation'
 import { createCaller } from './caller.ts'
 import { format, model, openAIImageSpec } from './model.ts'
 
@@ -9,8 +10,8 @@ export { openAIImageSpec }
 
 /** Cordis plugin name. */
 export const name = 'hua-generation-openai-images'
-/** Offline replay needs only the generation registry. */
-export const inject = ['generation']
+/** Register the model and caller together with the connection offer. */
+export const inject = ['generation', 'connections']
 
 function byokTarget({ baseUrl, transport, customEndpoint, modelAliases }: ProviderCallContext, edit: boolean) {
   const custom = customEndpoint?.(edit ? 'imageEdit' : 'imageGeneration', modelAliases?.[openAIImageSpec.key] ?? model)
@@ -41,12 +42,26 @@ function mockTarget() {
   }
 }
 
+/** @param caller - Generation and editing caller for the current Host.
+ * @returns The complete vendor declaration shared by production and replay profiles.
+ */
+export function imageVendor(caller: ModelCaller): GenerationVendor {
+  return {
+    apiVersion: 1, id: 'openai', name: 'OpenAI', qualifyModelNames: false, keyUrl: 'https://platform.openai.com/api-keys',
+    offers: { image: {
+      format, formatName: 'OpenAI Images', families: 'GPT Image', baseUrl: 'https://api.openai.com/v1',
+      endpoints: { root: '/v1', defaults: { imageGeneration: '/images/generations', imageEdit: '/images/edits' } },
+    } },
+    models: [{ spec: openAIImageSpec, callers: [caller] }],
+    probe: { field: 'data', path: '/models', root: '/v1', fallback: '/v1/models' },
+  }
+}
+
 /**
  * Register the image generation and editing model and caller until the plugin is unloaded.
  * @param ctx - Host context owning the generation registry.
  */
 export function apply(ctx: Context): void {
   const caller = createCaller(process.env.HUA_MODEL_MODE === 'real' ? byokTarget : mockTarget)
-  ctx.effect(() => ctx.generation.models.register(openAIImageSpec), 'hua-generation-openai-images.model')
-  ctx.effect(() => ctx.generation.registerCaller(format, caller.key, caller), 'hua-generation-openai-images.caller')
+  ctx.effect(() => ctx.connections.registerGenerationVendor(imageVendor(caller)), 'hua-generation-openai-images.vendor')
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ConnectionIdSchema, MediaObjectIdSchema } from '@hua/contracts'
 import { GenerationError, HuaGenerationService } from '@hua/generation'
-import { VOLCENGINE_SEEDANCE_SPECS, volcengineSeedance15ProSpec, volcengineSeedance20FastSpec, volcengineSeedance20MiniSpec, volcengineSeedance20Spec, volcengineSeedance25FlashSpec, volcengineSeedance25Spec } from '@hua/model-catalog'
+import { VOLCENGINE_SEEDANCE_SPECS, volcengineSeedance15ProSpec, volcengineSeedance20FastSpec, volcengineSeedance20MiniSpec, volcengineSeedance20Spec, volcengineSeedance25FlashSpec, volcengineSeedance25Spec } from '@hua/generation-volcengine-ark'
 import { ProviderCallerError, VOLCENGINE_SEEDANCE_KEYS, VolcengineArkSeedanceCaller, type ProviderCallContext, type ProviderTask } from '../src/index.ts'
 import { baseUrl, cancellation, cancelled, collection, frameRequest, id, item, moderationFlow, queued, rejected, running, succeeded, successFlow } from './fixtures/volcengine-ark-seedance.ts'
 

@@ -1,5 +1,6 @@
 {
   "name": "@hua/generation-openai-images",
+  "description": "OpenAI Images",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -20,6 +21,7 @@
     "@deepseek-ai/cordis": "workspace:~"
   },
   "dependencies": {
+    "@hua/connections": "workspace:~",
     "@hua/contracts": "workspace:~",
     "@hua/generation": "workspace:~",
     "@hua/provider-callers": "workspace:~",
@@ -28,7 +30,6 @@
   "devDependencies": {
     "@hua/db": "workspace:~",
     "@deepseek-ai/dsh-credentials": "workspace:^",
-    "@hua/connections": "workspace:~",
     "@hua/generation-route": "workspace:~",
     "@hua/ids": "workspace:~"
   }

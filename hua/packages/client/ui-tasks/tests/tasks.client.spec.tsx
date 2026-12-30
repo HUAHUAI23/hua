@@ -326,6 +326,20 @@ describe('task list', () => {
     expect(screen.queryByRole('progressbar')).toBeNull()
   })
 
+  it('keeps cloud cancellation distinct from stopping local tracking during a plugin pause', async () => {
+    const modelDisplay = { revision: 1, unavailable: true }
+    const running = makeItem({ source: 'cloud', status: 'running', modelDisplay, cloudDisplay: { phase: 'running', revision: 1 } })
+    const downloading = makeItem({ source: 'cloud', status: 'downloading', modelDisplay, cloudDisplay: { phase: 'downloading', revision: 1 } })
+    await mount(setup([running, downloading]), { language: 'en' })
+    fireEvent.click(entry()!)
+    expect(row(running).textContent).toContain(en.modelCloudAccepted)
+    expect(row(downloading).textContent).toContain(en.modelCloudDownload)
+    expect(screen.getAllByText(en.statusPaused)).toHaveLength(2)
+    expect(row(running).textContent).not.toContain(en.cloudHint_running)
+    expect(action(row(running), 'cancel')?.textContent).toBe(en.actionCancel)
+    expect(screen.queryByText(en.stopTracking)).toBeNull()
+  })
+
   it('names deleted places without offering to locate them', async () => {
     const orphan = makeItem({ title: null, canvasTitle: null, modelName: null })
     await mount(setup([orphan]))

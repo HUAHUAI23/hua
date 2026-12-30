@@ -23,7 +23,7 @@ export const en = { ...kitEn, createTitle: 'New asset' } as const
 export const zh: Record<keyof typeof en, string> = { ...kitZh, createTitle: '新建资产' }
 ```
 
-任务列表、对话卡片和画布通过 `generationPause` 选择暂停提示，分别合入 `generationEn` 和 `generationZh`。未发送的任务可取消，等待回执时不能取消，已受理的任务只能停止本地跟踪。
+任务列表、对话卡片和画布通过 `generationPause` 选择暂停提示，分别合入 `generationEn` 和 `generationZh`。未发送的任务可取消，等待回执时不能取消。已受理的自备密钥任务只能停止本地跟踪。云端取消须经网关确认，已有结果时提示重新启用插件继续下载。
 
 ## 表单弹窗
 

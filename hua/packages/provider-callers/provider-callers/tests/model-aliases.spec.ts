@@ -1,6 +1,7 @@
 import { ConnectionIdSchema } from '@hua/contracts'
 import { GenerationError, HuaGenerationService } from '@hua/generation'
-import { GOOGLE_GENAI_MODEL_SPECS, VOLCENGINE_SEEDANCE_SPECS, VOLCENGINE_SEEDREAM_SPECS } from '@hua/model-catalog'
+import { GOOGLE_GENAI_MODEL_SPECS } from '@hua/generation-google-genai'
+import { VOLCENGINE_SEEDANCE_SPECS, VOLCENGINE_SEEDREAM_SPECS } from '@hua/generation-volcengine-ark'
 import { expect, it } from 'vitest'
 import {
   GoogleVeoCaller, VolcengineArkSeedanceCaller, createGoogleGenaiImageCallers, createVolcengineArkSeedreamCallers,

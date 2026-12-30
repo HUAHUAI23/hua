@@ -1,14 +1,14 @@
 import { HuaGenerationService } from '@hua/generation'
 import { expect, it } from 'vitest'
-import { BUILT_IN_CATALOG, CatalogEntrySchema, GOOGLE_GENAI_MODEL_SPECS, ModelCatalog } from '../src/index.ts'
+import { CatalogEntrySchema, catalogEntryFromSpec } from '@hua/model-catalog'
+import { GOOGLE_GENAI_MODEL_SPECS } from '../src/index.ts'
 
-const catalog = new ModelCatalog(BUILT_IN_CATALOG)
 const service = new HuaGenerationService()
 for (const spec of GOOGLE_GENAI_MODEL_SPECS) {
   service.models.register(spec)
   it(`matches every public ${spec.displayName} tier to the runtime estimate`, () => {
     const model = spec.key
-    const entry = catalog.get(model)
+    const entry = catalogEntryFromSpec(spec)
     const { pricing, ui } = entry
     const frame = ui?.frame
     if (!frame || !pricing.unitPrices) throw new Error('Missing frame or unit prices')
@@ -17,7 +17,7 @@ for (const spec of GOOGLE_GENAI_MODEL_SPECS) {
     expect(entry).not.toHaveProperty('paramsSchema')
     expect(pricing).not.toHaveProperty('estimate')
     expect(pricing.unitPrices).not.toBe(spec.pricingProfile.unitPrices)
-    expect(catalog.get(model).pricing.unitPrices).not.toBe(pricing.unitPrices)
+    expect(catalogEntryFromSpec(spec).pricing.unitPrices).not.toBe(pricing.unitPrices)
     expect(pricing.tiers).toEqual(Object.keys(pricing.unitPrices))
     expect(frame.resolutions).toHaveLength(pricing.tiers?.length ?? 0)
     const params = { prompt: '白云' }
@@ -38,7 +38,7 @@ for (const spec of GOOGLE_GENAI_MODEL_SPECS) {
 }
 
 it('rejects incomplete, duplicate and nonpositive public prices', () => {
-  const entry = catalog.get(GOOGLE_GENAI_MODEL_SPECS[0].key)
+  const entry = catalogEntryFromSpec(GOOGLE_GENAI_MODEL_SPECS[0])
   for (const change of [
     { tiers: [] }, { tiers: ['size:1K', 'size:1K'] }, { tiers: ['size:1K', 'size:4K'] },
     { billingMetric: undefined }, { unitPrices: { 'size:1K': 0.04 } }, { unitPrices: { 'size:1K': 0.04, 'size:2K': 0 } },
@@ -48,7 +48,7 @@ it('rejects incomplete, duplicate and nonpositive public prices', () => {
 })
 
 it('publishes Veo frame and duration limits', () => {
-  const entry = catalog.get(GOOGLE_GENAI_MODEL_SPECS[3].key)
+  const entry = catalogEntryFromSpec(GOOGLE_GENAI_MODEL_SPECS[3])
   expect(entry.capabilities).toMatchObject({
     supportsFirstFrame: true, supportsLastFrame: true, supportsReferenceImages: true, maxReferenceImages: 3,
   })

@@ -13,7 +13,7 @@ import { recording } from './fixtures/images.ts'
 const connectionId = ConnectionIdSchema.parse('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b002')
 const model = images.openAIImageSpec.key
 const connection = {
-  id: connectionId, source: 'byok', kind: 'image', upstream: 'openai', format: 'openai-images',
+  id: connectionId, source: 'byok', kind: 'image', vendor: 'openai', upstream: 'openai', format: 'openai-images',
   baseUrl: 'https://images.example.test/v1/', models: [model], secretRef: 'IMAGE_TEST_REF',
   weight: 1, enabled: true, health: 'healthy', healthScore: 1,
 } satisfies connections.ConnectionInput

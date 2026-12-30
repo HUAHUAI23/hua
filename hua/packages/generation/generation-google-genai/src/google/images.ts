@@ -2,7 +2,7 @@
 
 import type { MediaInput } from '@hua/generation'
 import { z } from 'zod'
-import { frameOptions } from '../frame.ts'
+import { frameOptions } from '@hua/model-catalog'
 import { googleSpec, prompt } from './shared.ts'
 
 const imagenRatios = ['1:1', '3:4', '4:3', '9:16', '16:9'] as const
@@ -28,7 +28,7 @@ const imagen = googleSpec({
   displayName: 'Imagen 4',
   description: 'Requires a compatible connection. Imagen is retired on the Gemini API.',
   capabilities: {
-    outputKind: 'image', maxInputImages: 0, maxOutputs: imagenMaxOutputs,
+    outputKind: 'image', inlineRequestMiB: 16, maxInputImages: 0, maxOutputs: imagenMaxOutputs,
   },
   aspectRatios: imagenRatios,
   resolutions: imagenSizes,
@@ -64,7 +64,7 @@ const gemini = {
       item.kind === 'image' && (item.role === undefined || item.role === 'input')),
   usage: imageUsage,
 }
-const geminiCapabilities = { outputKind: 'image', supportsReferenceImages: true, maxInputImages, maxOutputs } as const
+const geminiCapabilities = { outputKind: 'image', inlineRequestMiB: 16, supportsReferenceImages: true, maxInputImages, maxOutputs } as const
 const geminiFields = {
   prompt,
   count: geminiCount.default(1),

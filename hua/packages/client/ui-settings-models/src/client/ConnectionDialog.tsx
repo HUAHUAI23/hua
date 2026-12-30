@@ -174,7 +174,7 @@ export function ConnectionDialog({
     if (closed()) return
     const clean = { ...draft, secret: '' }
     // 对话等连接的返回地址已隐藏，弹窗内仍可用刚提交的中转地址判断同源。
-    const masked = !endpointOperations(updated.format, updated.kind).length
+    const masked = !endpointOperations(offer?.endpoints).length
     const knownAddress = masked && draft.channel === 'relay' && draft.baseUrl.trim()
     setConnection(knownAddress ? { ...updated, baseUrl: knownAddress } : updated)
     setDraft(clean)
@@ -416,13 +416,13 @@ function Details({ manualModels, probeChat, customChatModels, draft, errors, ven
   const renamed = draft.kind === 'llm' ? []
     : modelChoices(offer, draft.models).filter(model => draft.models.length === 0 || draft.models.includes(model.id))
   // Relays usually keep the vendor's path, so the example shows it on another host.
-  const format = draftFormat(offer, draft)
-  const operations = draft.channel === 'relay' ? endpointOperations(format, draft.kind) : []
+  const rules = offer?.endpoints
+  const operations = draft.channel === 'relay' ? endpointOperations(rules) : []
   const endpointLabel = useCallback<Translate>(key => t(key === 'kitAdvanced' ? 'endpointSettings' : key), [t])
   const changeEndpoint = useCallback((event: ChangeEvent<HTMLInputElement>) => {
-    const operation = endpointOperations(format, draft.kind).find(key => key === event.target.name)
-    if (operation) change({ endpoints: editEndpoint(draft, format, operation, event.target.value) })
-  }, [change, draft, format])
+    const operation = endpointOperations(rules).find(key => key === event.target.name)
+    if (operation) change({ endpoints: editEndpoint(draft, rules, operation, event.target.value) })
+  }, [change, draft, rules])
   const address = URL.parse(draft.baseUrl.trim())
   const base = address && ['https:', 'http:'].includes(address.protocol) && !address.username && !address.password ? address : undefined
   const modelKey = renamed[0]?.id ?? ''
@@ -512,7 +512,7 @@ function Details({ manualModels, probeChat, customChatModels, draft, errors, ven
           <p className={styles.connectionNote}>{t('endpointHint')}</p>
           {operations.map(operation => {
             const value = draft.endpoints[operation] ?? ''
-            const fallback = base ? defaultEndpoint(base, format, operation, modelKey.split('/').at(-1) ?? '') : ''
+            const fallback = base ? defaultEndpoint(base, rules, operation, modelKey.split('/').at(-1) ?? '') : ''
             const custom = value.trim()
             const preview = base && custom ? base.origin + custom : fallback
             const encoded = custom ? model.split('/').map(encodeURIComponent).join('/') : encodeURIComponent(model)
@@ -573,9 +573,9 @@ function Details({ manualModels, probeChat, customChatModels, draft, errors, ven
             options={[
               ...(offer ? [{
                 value: AUTO_FORMAT,
-                label: t('formatAuto').replace('{format}', () => formatName(draftFormat(offer, { ...draft, format: AUTO_FORMAT }))),
+                label: t('formatAuto').replace('{format}', () => formatName(draftFormat(offer, { ...draft, format: AUTO_FORMAT }), vendors)),
               }] : []),
-              ...formatChoices(vendors, draft.kind).map(format => ({ value: format, label: formatName(format) })),
+              ...formatChoices(vendors, draft.kind).map(format => ({ value: format, label: formatName(format, vendors) })),
               { value: CUSTOM_FORMAT, label: t('formatCustom') },
             ]}
             value={draft.format}

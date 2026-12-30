@@ -776,7 +776,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
       await waitFor(() => { expect(run.disabled).toBe(false) })
       fireEvent.click(run)
       expect((await screen.findByTestId('inspector-error')).textContent)
-        .toBe('Seedance 参考视频仅支持公网 HTTPS 地址，请移除参考视频或改用图片')
+        .toBe('此模型的参考视频仅支持公网 HTTPS 地址，请移除参考视频或改用图片')
     } finally {
       await harness.dispose()
     }

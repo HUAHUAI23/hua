@@ -25,15 +25,16 @@ const ARK_SECRET_VALUE = 'ark-fixture-secret-only'
 
 const SEEDREAM_PRO_KEY = VOLCENGINE_SEEDREAM_5_PRO_KEY
 const SEEDREAM_55_KEY = VOLCENGINE_SEEDREAM_5_5_KEY
-const SEEDANCE_20_KEY = modelCatalog.volcengineSeedance20Spec.key
+const SEEDANCE_20_KEY = volcengineArk.volcengineSeedance20Spec.key
 
 const ALL_ARK_MODEL_KEYS: readonly ModelKey[] = [
   SEEDREAM_PRO_KEY,
   SEEDREAM_55_KEY,
-  ...modelCatalog.VOLCENGINE_SEEDANCE_SPECS.map(spec => spec.key),
+  ...volcengineArk.VOLCENGINE_SEEDANCE_SPECS.map(spec => spec.key),
 ]
 
 const imageConnection = {
+  vendor: 'volcengine',
   id: IMAGE_CONNECTION_ID,
   source: 'byok',
   kind: 'image',
@@ -49,13 +50,14 @@ const imageConnection = {
 } satisfies connections.ConnectionInput
 
 const videoConnection = {
+  vendor: 'volcengine',
   id: VIDEO_CONNECTION_ID,
   source: 'byok',
   kind: 'video',
   upstream: 'volcengine-ark',
   format: VOLCENGINE_ARK_FORMAT,
   baseUrl: ARK_BASE_URL,
-  models: modelCatalog.VOLCENGINE_SEEDANCE_SPECS.map(spec => spec.key),
+  models: volcengineArk.VOLCENGINE_SEEDANCE_SPECS.map(spec => spec.key),
   secretRef: ARK_SECRET_REF,
   weight: 1,
   enabled: true,
@@ -141,8 +143,7 @@ describe('@hua/generation-volcengine-ark registration and disposal', () => {
     for (const key of ALL_ARK_MODEL_KEYS) {
       expect(() => service.callers.resolve(VOLCENGINE_ARK_FORMAT, key))
         .toThrow(expect.objectContaining({ code: 'HUA_GEN_CALLER_MISSING' }))
-      // ModelSpecs belong to @hua/model-catalog and remain registered.
-      expect(service.models.has(key)).toBe(true)
+      expect(service.models.has(key)).toBe(false)
     }
   })
 
@@ -156,6 +157,11 @@ describe('@hua/generation-volcengine-ark registration and disposal', () => {
 
     await ctx.plugin(generation)
     await ctx.plugin(modelCatalog)
+
+    const { database, cleanup } = openTestDatabase()
+    onTestFinished(cleanup)
+    ctx.provide('huaDb', database)
+    await ctx.plugin(connections)
 
     // Pre-register the last Seedance caller so earlier Seedream/Seedance registrations must roll back.
     const existingCaller: generation.ModelCaller = {
@@ -174,6 +180,39 @@ describe('@hua/generation-volcengine-ark registration and disposal', () => {
 })
 
 describe('@hua/generation-volcengine-ark offline mock replay', () => {
+  it('recovers each video by its original ID after reloading the plugin', async () => {
+    const { ctx, arkPlugin, service, fetchMock } = await bootHost('mock')
+    const route: generation.ConnectionRoute = {
+      connectionId: VIDEO_CONNECTION_ID, source: 'byok', format: VOLCENGINE_ARK_FORMAT,
+      transport: { request: fetchMock },
+    }
+    const video = (durationSeconds: number, returnLastFrame: boolean) => service.validate({
+      model: SEEDANCE_20_KEY, params: { prompt: 'sunrise', durationSeconds, returnLastFrame },
+    })
+    const original = video(5, true)
+    const first = await service.submit(original, route)
+    await arkPlugin.dispose()
+    await ctx.plugin(volcengineArk)
+    const other = video(8, false)
+    const second = await service.submit(other, route)
+    expect(second.providerTaskId).not.toBe(first.providerTaskId)
+    const caller = service.callers.resolve(VOLCENGINE_ARK_FORMAT, SEEDANCE_20_KEY)
+    const collect = async (task: typeof original, id: string) => {
+      const poll = () => caller.poll!(toProviderTask(task), toPollContext(route, id))
+      let result = await poll()
+      for (let i = 0; i < 2 && result.status !== 'succeeded'; i++) result = await poll()
+      expect(result).toMatchObject({ status: 'succeeded', providerTaskId: id })
+      expect(result.outputs?.[0]?.url).toBe(`https://ark.mock.invalid/outputs/${id}.mp4`)
+      return result
+    }
+    const [a, b] = await Promise.all([collect(original, first.providerTaskId!), collect(other, second.providerTaskId!)])
+    expect(a.outputs).toHaveLength(2)
+    expect(a.usage?.durationSeconds).toBe(5)
+    expect(b.outputs).toHaveLength(1)
+    expect(b.usage?.durationSeconds).toBe(8)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it.each(['mock', 'unset'] as const)(
     'replays Seedream image and Seedance video start/poll/cancel offline when HUA_MODEL_MODE=%s',
     async mode => {
@@ -228,31 +267,31 @@ describe('@hua/generation-volcengine-ark offline mock replay', () => {
 
       const start = await service.submit(videoTask, mockVideoRoute)
       expect(start.status).toBe('running')
-      expect(start.providerTaskId).toBe('cgt-mock-001')
+      expect(start.providerTaskId).toMatch(/^cgt-mock-/)
 
       const caller = service.callers.resolve(VOLCENGINE_ARK_FORMAT, SEEDANCE_20_KEY)
       const providerTask = toProviderTask(videoTask)
       const pollContext = toPollContext(mockVideoRoute, start.providerTaskId!)
 
       expect(await caller.poll!(providerTask, pollContext)).toEqual({
-        providerTaskId: 'cgt-mock-001',
+        providerTaskId: start.providerTaskId,
         status: 'queued',
       })
       expect(await caller.poll!(providerTask, pollContext)).toEqual({
-        providerTaskId: 'cgt-mock-001',
+        providerTaskId: start.providerTaskId,
         status: 'running',
       })
       const finished = await caller.poll!(providerTask, pollContext)
       expect(finished.status).toBe('succeeded')
       expect(finished.outputs).toHaveLength(2)
-      expect(finished.outputs?.[0]?.url).toBe('https://ark.mock.invalid/outputs/cgt-mock-001.mp4')
-      expect(finished.outputs?.[1]?.url).toContain('cgt-mock-001-last-frame.jpg')
+      expect(finished.outputs?.[0]?.url).toBe(`https://ark.mock.invalid/outputs/${start.providerTaskId}.mp4`)
+      expect(finished.outputs?.[1]?.url).toContain(`${start.providerTaskId}-last-frame.jpg`)
       expect(finished.outputs?.[1]?.expiresAt).toBe(1_800_086_300_000)
       expect(finished.usage).toEqual({ completion_tokens: 90, total_tokens: 100, durationSeconds: 5 })
 
       // Seedance cancel flow in mock mode
       const cancelStart = await service.submit(videoTask, mockVideoRoute)
-      expect(cancelStart.providerTaskId).toBe('cgt-mock-002')
+      expect(cancelStart.providerTaskId).not.toBe(start.providerTaskId)
       await expect(
         caller.cancel!(providerTask, toPollContext(mockVideoRoute, cancelStart.providerTaskId!)),
       ).resolves.toBeUndefined()
@@ -342,7 +381,7 @@ describe('@hua/generation-volcengine-ark Host BYOK integration (HUA_MODEL_MODE=r
     expect(sent.redirect).toBe('error')
     expect(sent.headers.get('authorization')).toBe(`Bearer ${ARK_SECRET_VALUE}`)
     expect(JSON.parse(await sent.text())).toMatchObject({
-      model: modelCatalog.VOLCENGINE_SEEDREAM_5_PRO_MODEL,
+      model: volcengineArk.VOLCENGINE_SEEDREAM_5_PRO_MODEL,
       prompt: '青石板巷口的橘猫',
       size: '2K',
     })

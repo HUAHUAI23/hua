@@ -30,7 +30,7 @@ export const openAIImageSpec: ModelSpec = {
   kind: 'image',
   displayName: 'GPT image 1',
   apiFormats: [format],
-  capabilities: { outputKind: 'image', maxOutputs: 1, maxInputImages: maxImages, supportsReferenceImages: true },
+  capabilities: { outputKind: 'image', maxInlineBytesExclusive: 32_000_000, maxOutputs: 1, maxInputImages: maxImages, supportsReferenceImages: true },
   paramsSchema: z.strictObject({
     prompt,
     size: dimensions.size.default('1024x1024'),

@@ -38,11 +38,17 @@ export function cloudHost(
   })
   const caller = new CloudGatewayMediaCaller()
   const generation = new HuaGenerationService()
-  generation.models.register(openAIImageSpec)
+  let removeModel = generation.models.register(openAIImageSpec)
+  const vendor = (tasks: GenTasksService, available: boolean) => {
+    if (available) removeModel = generation.models.register(openAIImageSpec)
+    else removeModel()
+    tasks.vendorChanged({ keys: [openAIImageSpec.key], available })
+  }
   generation.registerCaller(caller.format, caller.key, caller)
   const open = (overrides: Partial<GenTaskDependencies> = {}) => new GenTasksService({
     database, mediaStore: store, config: { pollBackoffMs: [5] },
     validate: draft => generation.validate(draft), estimate: task => generation.estimate(task),
+    modelKind: key => generation.listModels().find(model => model.key === key)?.kind,
     quoteCloud: () => Promise.reject(new Error('Unexpected quote')),
     submit: (task, route) => generation.submit(task, route),
     resolveCaller: (format, model) => generation.callers.resolve(format, model),
@@ -53,5 +59,5 @@ export function cloudHost(
     startJob: () => { throw new Error('Unexpected job') },
     ...overrides,
   })
-  return { store, account, open }
+  return { store, account, open, vendor }
 }

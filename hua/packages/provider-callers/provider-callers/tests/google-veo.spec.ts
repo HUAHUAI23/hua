@@ -1,6 +1,6 @@
 import { ConnectionIdSchema, MediaObjectIdSchema, ModelKeySchema } from '@hua/contracts'
 import { HuaGenerationService } from '@hua/generation'
-import { GOOGLE_GENAI_MODEL_SPECS } from '@hua/model-catalog'
+import { GOOGLE_GENAI_MODEL_SPECS } from '@hua/generation-google-genai'
 import { describe, expect, it } from 'vitest'
 import { GoogleVeoCaller, type ModelCaller, type ProviderCallContext, type ProviderTask } from '../src/index.ts'
 import { baseUrl, cancelled, completed, denied, filtered, frameRequest, image, model, name, pending, submitted, uri } from './fixtures/google-veo.ts'

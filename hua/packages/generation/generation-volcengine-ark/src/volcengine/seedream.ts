@@ -13,7 +13,7 @@ import {
   type TaskConfig,
 } from '@hua/generation'
 import { z } from 'zod'
-import { foldedFrameSelector, frameOptions } from '../frame.ts'
+import { foldedFrameSelector, frameOptions } from '@hua/model-catalog'
 import {
   VOLCENGINE_ARK_FORMAT,
   VolcengineMediaInputSchema,
@@ -353,7 +353,7 @@ export const volcengineSeedreamProSpec: ModelSpec = {
   apiFormats: [VOLCENGINE_ARK_FORMAT],
   paramsSchema: VolcengineSeedreamProParamsSchema,
   capabilities: {
-    outputKind: 'image',
+    outputKind: 'image', inlineRequestMiB: 16,
     maxInputImages: 10,
     maxReferenceImages: 10,
     maxInputVideos: 0,
@@ -438,7 +438,7 @@ export const volcengineSeedream55Spec: ModelSpec = {
   apiFormats: [VOLCENGINE_ARK_FORMAT],
   paramsSchema: VolcengineSeedream55ParamsSchema,
   capabilities: {
-    outputKind: 'image',
+    outputKind: 'image', inlineRequestMiB: 16,
     maxInputImages: 10,
     maxReferenceImages: 10,
     maxInputVideos: 0,

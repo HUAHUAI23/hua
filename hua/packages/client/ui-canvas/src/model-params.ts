@@ -164,7 +164,7 @@ export function isFieldValueCompatible(
 export function resolveEffectiveParamFields(ui: ModelParamsUi): readonly ModelParamField[] {
   const frame = ui.frame
   if (!frame) return ui.fields
-  // Seedream lists ordinary sizes in the picker. Its schema also allows auto in layer mode.
+  // The model lists ordinary sizes in the picker. Its schema also allows auto in layer mode.
   const fields = frame.sizes && ui.fields.some(field => field.key === 'layerDecomposition')
     ? ui.fields.map(field => field.key === frame.resolutionKey && field.options && !field.options.some(option => option.value === 'auto')
       ? { ...field, options: [...field.options, { value: 'auto', label: 'auto' }] }

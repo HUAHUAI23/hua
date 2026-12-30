@@ -360,7 +360,8 @@ export function GenerationComposer(props: CanvasComposerProps) {
   const isUnknownUnconfirmed = Boolean(
     !busy && unknownRunKey && !runtime?.unknownConfirmed && confirmedUnknownKey !== unknownRunKey,
   )
-  const mediaError = media.error ?? (readiness?.mediaIssue && t(readiness.mediaIssue))
+  const mediaError = media.error ?? (readiness?.mediaIssue && t(readiness.mediaIssue)
+    .replace('{seconds}', String(selectedModel?.capabilities?.referenceDurationSeconds)))
   const canRun = !conflict && !paramConflict && !choices.length && !controlsDisabled && !blocked && (!cloud || Boolean(price.quote))
     && runStateReady && !isUnknownUnconfirmed && Boolean(flows) && (readiness?.canRun ?? false)
 
@@ -653,7 +654,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
               type="button"
               className={css.cancelButton}
               data-testid="node-cancel-button"
-              disabled={!activeRunId || !flows || isCancelling || modelPaused === 'modelPendingReceipt'}
+              disabled={!activeRunId || !flows || isCancelling || modelPaused === 'modelPendingReceipt' || modelPaused === 'modelCloudDownload'}
               onClick={() => {
                 void handleCancel()
               }}
@@ -678,7 +679,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
             t={t} onSelect={handleModelChange} />
           {selectedModel && <ModelControls key={selectedModel.key} ui={selectedModel.ui} values={data.params}
             referenceImages={!!data.mediaSlots.referenceImages?.length}
-            personGeneration={videoMediaRules(data.mediaSlots, selectedModel.key, continuation).personGeneration}
+            personGeneration={videoMediaRules(data.mediaSlots, selectedModel.capabilities, continuation).personGeneration}
             disabled={controlsDisabled} t={t} onChange={handleParamsChange} onConflictChange={setParamConflict} />}
           {!busy && props.sendToAgent && <button type="button" aria-label={t('sendToAgent')} title={t('sendToAgent')}
             data-action="reference-agent" onClick={props.sendToAgent}>@</button>}

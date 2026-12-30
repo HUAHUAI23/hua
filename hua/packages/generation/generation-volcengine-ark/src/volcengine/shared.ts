@@ -42,7 +42,7 @@ export const VolcengineMediaInputSchema = z.strictObject({
   }).optional(),
 })
 
-export { normalizeMediaInput } from '../media.ts'
+export { normalizeMediaInput } from '@hua/model-catalog'
 
 /**
  * Validate media item counts against minimum and maximum bounds.

@@ -41,7 +41,6 @@ export const CONNECTION_VENDORS: readonly ConnectionVendor[] = [
     keyUrl: 'https://platform.openai.com/api-keys',
     offers: {
       llm: { format: 'openai-responses', relayFormat: 'openai-compatible', families: 'GPT', chatCatalog: 'openai' },
-      image: { format: 'openai-images', families: 'GPT Image', baseUrl: 'https://api.openai.com/v1' },
     },
   },
   {
@@ -56,17 +55,6 @@ export const CONNECTION_VENDORS: readonly ConnectionVendor[] = [
     keyUrl: 'https://aistudio.google.com/api-keys',
     offers: {
       llm: { format: 'google', families: 'Gemini', chatCatalog: 'google' },
-      image: { format: 'google-genai', families: 'Gemini Image · Imagen', baseUrl: 'https://generativelanguage.googleapis.com/v1beta' },
-      video: { format: 'google-genai', families: 'Veo', baseUrl: 'https://generativelanguage.googleapis.com/v1beta' },
-    },
-  },
-  {
-    id: 'volcengine',
-    name: 'Volcengine · 火山方舟',
-    keyUrl: 'https://console.volcengine.com/ark/apiKey',
-    offers: {
-      image: { format: 'volcengine-ark', families: 'Seedream', baseUrl: 'https://ark.cn-beijing.volces.com/api/v3' },
-      video: { format: 'volcengine-ark', families: 'Seedance', baseUrl: 'https://ark.cn-beijing.volces.com/api/v3' },
     },
   },
   {

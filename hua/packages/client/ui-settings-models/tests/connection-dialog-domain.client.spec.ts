@@ -4,7 +4,7 @@ import {
   AUTO_FORMAT, CUSTOM_FORMAT, addressHost, createDraft, defaultEndpoint, editEndpoint, draftOffer, editDraft, hasAdvancedError, isCustomized, isDraftDirty,
   modelChoices, uniqueName, validateDraft, vendorsFor, type ConnectionDraft,
 } from '../src/client/connection-dialog-domain.ts'
-import { seedream, seedreamPro, vendors } from './fixtures.client.ts'
+import { imagePaths, videoPaths, imageOperations, videoOperations, seedream, seedreamPro, vendors } from './fixtures.client.ts'
 
 const context = { vendors, defaultName: '默认名称' }
 const saved: ConnectionSettingsView = {
@@ -108,13 +108,13 @@ describe('saved connections', () => {
 
   it('suggests a matching query while retaining a manually entered one', () => {
     const video = draft({ channel: 'relay', baseUrl: saved.baseUrl }, 'video')
-    const format = 'volcengine-ark'
+    const format = videoPaths
     const endpoints = editEndpoint(video, format, 'videoCreate', '/tasks/')
     expect(endpoints.videoQuery).toBe('/tasks/{id}')
     expect(editEndpoint({ ...video, endpoints }, format, 'videoCreate', '/new').videoQuery).toBe('/new/{id}')
     const manual = { ...endpoints, videoQuery: '/query/{id}' }
     expect(editEndpoint({ ...video, endpoints: manual }, format, 'videoCreate', '/new').videoQuery).toBe(manual.videoQuery)
-    expect(editEndpoint(video, 'google-genai', 'videoCreate', '/g/models/{model}:start').videoQuery).toBe('/g/{id}')
+    expect(editEndpoint(video, videoOperations, 'videoCreate', '/g/models/{model}:start').videoQuery).toBe('/g/{id}')
     expect(validateDraft({ ...video, endpoints: { videoCreate: '/x' } }, context)).toMatchObject({ errors: { endpoints: 'errorEndpointPair' } })
     expect(validateDraft({ ...video, endpoints: { ...endpoints, videoQuery: '/x' } }, context))
       .toMatchObject({ errors: { endpoints: 'errorEndpointId' } })
@@ -122,11 +122,11 @@ describe('saved connections', () => {
 
   it('previews the exact default prefixes of the corresponding callers', () => {
     const root = new URL('https://relay.test')
-    expect(defaultEndpoint(root, 'openai-images', 'imageEdit', '')).toBe('https://relay.test/v1/images/edits')
-    expect(defaultEndpoint(root, 'volcengine-ark', 'videoQuery', '')).toBe('https://relay.test/api/v3/contents/generations/tasks/{id}')
+    expect(defaultEndpoint(root, imagePaths, 'imageEdit', '')).toBe('https://relay.test/v1/images/edits')
+    expect(defaultEndpoint(root, videoPaths, 'videoQuery', '')).toBe('https://relay.test/api/v3/contents/generations/tasks/{id}')
     const google = new URL('/proxy/v1beta/', root)
-    expect(defaultEndpoint(google, 'google-genai', 'videoCreate', '')).toBe('https://relay.test/proxy/v1beta/models/{model}:predictLongRunning')
-    expect(defaultEndpoint(google, 'google-genai', 'imageGeneration', 'imagen-4')).toBe('https://relay.test/proxy/v1beta/models/{model}:predict')
+    expect(defaultEndpoint(google, videoOperations, 'videoCreate', '')).toBe('https://relay.test/proxy/v1beta/models/{model}:predictLongRunning')
+    expect(defaultEndpoint(google, imageOperations, 'imageGeneration', 'imagen-4')).toBe('https://relay.test/proxy/v1beta/models/{model}:predict')
   })
 
   it('asks for the key again when the address changes', () => {

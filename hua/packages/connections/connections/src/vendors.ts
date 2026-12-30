@@ -1,6 +1,7 @@
 /** Vendor facts for connections: official addresses, the models a connection serves, and the Remote view of the vendor registry. */
 
 import { CONNECTION_VENDORS, COMPATIBLE_VENDOR_ID, findConnectionVendor, type VendorOffer } from '@hua/model-catalog'
+import type { EndpointRules } from './endpoints.ts'
 import type { GenerationVendors } from './generation-vendors.ts'
 import type { ModelInfo } from '@hua/generation'
 import type { ConnectionKind, ConnectionRecord } from './index.ts'
@@ -18,6 +19,8 @@ export interface VendorModelView {
 
 /** What a new connection of one vendor and use needs. */
 export interface VendorOfferView {
+  readonly endpoints?: EndpointRules
+  readonly formatName?: string
   readonly kind: ConnectionKind
   readonly format: string
   /** API format most relays of this vendor speak. */
@@ -69,7 +72,7 @@ export function connectionVendorId(record: VendorFields): string | undefined {
     return offer !== undefined && host !== undefined && hostname(officialBaseUrl(offer)) === host
   })
   if (official) return official.id
-  // Many chat services share the OpenAI format, so the format alone does not name their vendor.
+  // Many chat services share the same format, so the format alone does not name their vendor.
   const byFormat = candidates.find(vendor => vendor.id === COMPATIBLE_VENDOR_ID && offerOf(vendor)?.format === record.format)
     ?? candidates.find(vendor => offerOf(vendor)?.format === record.format)
   return byFormat?.id
@@ -82,7 +85,7 @@ export function connectionVendorId(record: VendorFields): string | undefined {
  * @returns `official` when the host is the vendor's, otherwise `relay`.
  */
 export function connectionChannel(record: VendorFields, plugins?: GenerationVendors): ConnectionChannel {
-  const offer = (plugins?.get(record.vendor)?.vendor ?? findConnectionVendor(connectionVendorId(record)))?.offers[record.kind]
+  const offer = (plugins?.resolve(record)?.vendor ?? findConnectionVendor(connectionVendorId(record)))?.offers[record.kind]
   const official = offer && hostname(officialBaseUrl(offer))
   return official !== undefined && official === hostname(record.baseUrl) ? 'official' : 'relay'
 }
@@ -123,7 +126,7 @@ export function connectionServes(record: Pick<ConnectionRecord, 'kind' | 'models
 }
 
 function pluginDetails(plugin: ReturnType<GenerationVendors['get']>) {
-  return plugin ? { icon: plugin.vendor.icon, canTest: !!plugin.probe } : {}
+  return plugin ? { ...(plugin.icon && { icon: plugin.icon }), canTest: !!plugin.probe } : {}
 }
 
 /**
@@ -142,8 +145,11 @@ export function connectionVendorViews(generationModels: readonly ModelInfo[], pl
       const offer = offers[kind]
       if (!offer) return []
       const baseUrl = officialBaseUrl(offer)
+      const details = kind === 'llm' ? undefined : plugins?.get(id)?.offers[kind]
       return [{
         kind,
+        ...(details?.endpoints && { endpoints: details.endpoints }),
+        ...(details?.formatName && { formatName: details.formatName }),
         format: offer.format,
         relayFormat: offer.relayFormat ?? offer.format,
         families: offer.families,

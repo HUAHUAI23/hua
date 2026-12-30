@@ -1,5 +1,6 @@
-/** Deterministic offline fixture transport for Volcengine Ark Seedream and Seedance callers. */
+/** Offline fixture transport for Volcengine Ark Seedream and Seedance callers. */
 
+import { randomUUID } from 'node:crypto'
 import type { HttpTransport, ProviderMediaResolver, ProviderTaskMedia } from '@hua/provider-callers'
 
 /** Base URL used exclusively for offline fixture replay. */
@@ -18,6 +19,15 @@ interface MockVideoTaskState {
   cancelled: boolean
   readonly returnLastFrame: boolean
   readonly duration: number
+}
+
+// 模拟任务号只携带还原结果所需的参数。重载后直接交付，不依赖上次实例的轮询次数。
+function restoredVideo(id: string): MockVideoTaskState | undefined {
+  const match = /^cgt-mock-[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}-(\d+)-([01])$/.exec(id)
+  if (!match) return undefined
+  const duration = Number(match[1])
+  if (!Number.isSafeInteger(duration) || duration < 1) return undefined
+  return { duration, returnLastFrame: match[2] === '1', cancelled: false, pollCount: 2 }
 }
 
 /** Instance-scoped offline replay fixtures for Volcengine Ark HTTP calls. */
@@ -125,7 +135,6 @@ function mockMediaUrl(media: ProviderTaskMedia, signal?: AbortSignal): string {
  */
 export function createVolcengineArkMockFixture(): VolcengineArkMockFixture {
   const tasks = new Map<string, MockVideoTaskState>()
-  let nextTaskSeq = 0
 
   const handleRequest = (input: RequestInfo | URL, init?: RequestInit): Response => {
     const { url, method, signal, body } = extractUrlAndMethod(input, init)
@@ -137,23 +146,18 @@ export function createVolcengineArkMockFixture(): VolcengineArkMockFixture {
     }
 
     if (method === 'POST' && url.pathname === VIDEO_TASKS_PATH) {
-      nextTaskSeq += 1
-      const id = `cgt-mock-${String(nextTaskSeq).padStart(3, '0')}`
-      const duration = typeof payload.duration === 'number' && Number.isFinite(payload.duration) && payload.duration > 0
+      const duration = typeof payload.duration === 'number' && Number.isSafeInteger(payload.duration) && payload.duration > 0
         ? payload.duration
         : 5
-      tasks.set(id, {
-        pollCount: 0,
-        cancelled: false,
-        returnLastFrame: payload.return_last_frame === true,
-        duration,
-      })
+      const returnLastFrame = payload.return_last_frame === true
+      const id = `cgt-mock-${randomUUID()}-${duration}-${Number(returnLastFrame)}`
+      tasks.set(id, { pollCount: 0, cancelled: false, returnLastFrame, duration })
       return Response.json({ id }, { headers: { 'x-request-id': `req-ark-mock-${id}` } })
     }
 
     if (url.pathname.startsWith(`${VIDEO_TASKS_PATH}/`)) {
       const taskId = url.pathname.slice(VIDEO_TASKS_PATH.length + 1)
-      const state = tasks.get(taskId)
+      const state = tasks.get(taskId) ?? restoredVideo(taskId)
       if (!state) {
         return Response.json(
           { error: { code: 'NotFound', message: 'Mock Ark task not found' } },
@@ -162,6 +166,7 @@ export function createVolcengineArkMockFixture(): VolcengineArkMockFixture {
       }
       if (method === 'DELETE') {
         state.cancelled = true
+        tasks.set(taskId, state)
         return new Response(null, { status: 204 })
       }
       if (method === 'GET') {

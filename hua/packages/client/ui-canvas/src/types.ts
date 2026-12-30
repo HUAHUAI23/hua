@@ -81,24 +81,7 @@ export interface ValidateModelParamsRequest {
 }
 
 /** Input and output media limits declared by a ModelSpec for canvas slots and connection checks. */
-export interface ModelMediaCapabilities {
-  readonly maxInputImages?: number
-  readonly maxInputVideos?: number
-  readonly maxInputAudio?: number
-  readonly maxReferenceImages?: number
-  readonly maxReferenceVideos?: number
-  readonly maxReferenceAudio?: number
-  readonly minInputImageWidth?: number
-  readonly minInputImageHeight?: number
-  readonly supportsFirstFrame?: boolean
-  readonly supportsLastFrame?: boolean
-  readonly supportsReferenceImages?: boolean
-  readonly supportsReferenceVideos?: boolean
-  readonly supportsReferenceAudio?: boolean
-  readonly supportsLastFrameOutput?: boolean
-  readonly outputKind: 'image' | 'video' | 'audio'
-  readonly maxOutputs?: number
-}
+export type ModelMediaCapabilities = import('@hua/generation').ModelCapabilities
 
 /** Public generation model descriptor consumed by dynamic canvas parameter inspectors. */
 export interface GenerationModelOption {

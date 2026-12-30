@@ -96,12 +96,13 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
 /**
  * Reject unsupported local reference videos even when an upstream node has no result yet.
  * @param model - Target model of a video reference slot.
+ * @param capabilities - Requirements for a video reference slot.
  * @param ctx - Host for checking whether a configured route can relay the original.
  */
-export function validateLocalReferenceVideo(model: ModelKey, ctx?: Context): void {
-  if (process.env.HUA_MODEL_MODE === 'real' && model.startsWith('video/volcengine/doubao-seedance-')) {
+export function validateLocalReferenceVideo(model: ModelKey, capabilities: ModelCapabilities, ctx?: Context): void {
+  if (process.env.HUA_MODEL_MODE === 'real' && capabilities.referenceVideoRequiresHttps) {
     if (ctx && ctx.bail('hua/generation/can-relay-video', model)) return
-    throw new InputMediaError('Seedance 参考视频只接受公网 HTTPS 地址，无法内联本机视频。请移除参考视频或改用图片。', 'HUA_GEN_REFERENCE_VIDEO_REQUIRES_HTTPS')
+    throw new InputMediaError('此模型的参考视频只接受公网 HTTPS 地址，无法内联本机视频。请移除参考视频或改用图片。', 'HUA_GEN_REFERENCE_VIDEO_REQUIRES_HTTPS')
   }
 }
 
@@ -136,6 +137,15 @@ export interface MediaInput {
 
 /** Input and output limits declared by one model. */
 export interface ModelCapabilities {
+  readonly inlineRequestMiB?: number
+  readonly maxInlineBytesExclusive?: number
+  readonly acceptsWebp?: boolean
+  readonly referenceVideoRequiresHttps?: boolean
+  readonly exclusiveFrameMode?: boolean
+  readonly adaptiveFirstFrame?: boolean
+  readonly audioNeedsVisualReference?: boolean
+  readonly personGenerationByMedia?: boolean
+  readonly referenceDurationSeconds?: number
   readonly maxInputImages?: number
   readonly maxInputVideos?: number
   readonly maxInputAudio?: number
@@ -322,6 +332,7 @@ export const GenerationTaskDraftSchema = z.strictObject({
 
 /** A fully validated task passed to a provider caller. */
 export interface ValidatedGeneration {
+  readonly capabilities?: ModelCapabilities
   readonly model: ModelKey
   readonly kind: GenerationKind
   readonly params: Readonly<Record<string, unknown>>
@@ -585,7 +596,7 @@ export class HuaGenerationService implements GenerationService {
     try {
       // Parse defaults before checking media capabilities so the same resolved config is used by estimate and submit.
       params = spec.paramsSchema.parse(parsedDraft.params)
-      if (phase === 'submission' && parsedDraft.media.some(item => item.kind === 'video')) validateLocalReferenceVideo(parsedDraft.model, this.ctx)
+      if (phase === 'submission' && parsedDraft.media.some(item => item.kind === 'video')) validateLocalReferenceVideo(parsedDraft.model, spec.capabilities, this.ctx)
       validateMedia(spec.capabilities, parsedDraft.media)
       const config = spec.prepareConfig({ params, media: parsedDraft.media })
       const parsedConfig = spec.parseConfig(config)
@@ -593,7 +604,7 @@ export class HuaGenerationService implements GenerationService {
       const pricingInput = spec.getPricingInput(parsedConfig)
       const media = spec.collectInputResources(parsedConfig)
       validateMedia(spec.capabilities, media)
-      return { model: parsedDraft.model, kind: spec.kind, params, media, config, parsedConfig, mode, pricingInput }
+      return { model: parsedDraft.model, kind: spec.kind, capabilities: spec.capabilities, params, media, config, parsedConfig, mode, pricingInput }
     } catch (error) {
       if (error instanceof GenerationError) throw error
       throw new GenerationError(`Invalid generation config for ${String(parsedDraft.model)}`, 'HUA_GEN_INVALID_CONFIG', { cause: error })
@@ -659,7 +670,7 @@ export class HuaGenerationService implements GenerationService {
     if (!gateway && spec.apiFormats !== undefined && !spec.apiFormats.includes(route.format)) {
       throw new GenerationError(`Model ${String(task.model)} does not support ${route.format}`, 'HUA_GEN_UNSUPPORTED')
     }
-    if (task.media.some(item => item.kind === 'video')) validateLocalReferenceVideo(task.model, route.source === 'byok' && route.resolveMedia ? this.ctx : undefined)
+    if (task.media.some(item => item.kind === 'video')) validateLocalReferenceVideo(task.model, spec.capabilities, route.source === 'byok' && route.resolveMedia ? this.ctx : undefined)
     if (process.env.HUA_MODEL_MODE === 'real' && route.source === 'byok' && task.media.length && !route.resolveMedia) {
       throw new InputMediaError('媒体解析服务不可用，请检查媒体库是否已启用。')
     }

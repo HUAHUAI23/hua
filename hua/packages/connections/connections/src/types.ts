@@ -1,5 +1,5 @@
 /** Public Remote API types for connections and chat model pricing. */
-export { endpointIssue, endpointOperations, suggestedQueryEndpoint, type EndpointOperation, type ProviderEndpoints } from './endpoints.ts'
+export { endpointIssue, endpointOperations, suggestedQueryEndpoint, type EndpointRules, type EndpointOperation, type ProviderEndpoints } from './endpoints.ts'
 export type {
   ChatModelLimitDefaults,
   ChatProbeInput,

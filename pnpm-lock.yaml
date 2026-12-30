@@ -2346,9 +2346,15 @@ importers:
       '@hua/generation':
         specifier: workspace:~
         version: link:../../generation/generation
+      '@hua/generation-google-genai':
+        specifier: workspace:~
+        version: link:../../generation/generation-google-genai
       '@hua/generation-openai-images':
         specifier: workspace:~
         version: link:../../generation/generation-openai-images
+      '@hua/generation-volcengine-ark':
+        specifier: workspace:~
+        version: link:../../generation/generation-volcengine-ark
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
@@ -2358,9 +2364,6 @@ importers:
       '@hua/media-store':
         specifier: workspace:~
         version: link:../../media/media-store
-      '@hua/model-catalog':
-        specifier: workspace:~
-        version: link:../../model-catalog/model-catalog
       '@hua/provider-callers':
         specifier: workspace:~
         version: link:../../provider-callers/provider-callers
@@ -2616,9 +2619,12 @@ importers:
       '@hua/db':
         specifier: workspace:~
         version: link:../../foundation/db
-      '@hua/model-catalog':
+      '@hua/generation-google-genai':
         specifier: workspace:~
-        version: link:../../model-catalog/model-catalog
+        version: link:../../generation/generation-google-genai
+      '@hua/generation-volcengine-ark':
+        specifier: workspace:~
+        version: link:../../generation/generation-volcengine-ark
       '@testing-library/react':
         specifier: ^16.3.3
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.2))(@types/react@19.3.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -2914,9 +2920,9 @@ importers:
       '@hua/generation-openai-images':
         specifier: workspace:~
         version: link:../../generation/generation-openai-images
-      '@hua/model-catalog':
+      '@hua/generation-volcengine-ark':
         specifier: workspace:~
-        version: link:../../model-catalog/model-catalog
+        version: link:../../generation/generation-volcengine-ark
       '@types/big.js':
         specifier: ^6.2.2
         version: 6.2.2
@@ -2984,15 +2990,18 @@ importers:
       '@hua/db':
         specifier: workspace:~
         version: link:../../foundation/db
+      '@hua/generation-google-genai':
+        specifier: workspace:~
+        version: link:../../generation/generation-google-genai
       '@hua/generation-openai-images':
         specifier: workspace:~
         version: link:../../generation/generation-openai-images
+      '@hua/generation-volcengine-ark':
+        specifier: workspace:~
+        version: link:../../generation/generation-volcengine-ark
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
-      '@hua/model-catalog':
-        specifier: workspace:~
-        version: link:../../model-catalog/model-catalog
 
   hua/packages/agent/tool-media:
     dependencies:
@@ -3703,12 +3712,12 @@ importers:
       '@hua/db':
         specifier: workspace:~
         version: link:../../foundation/db
+      '@hua/generation-google-genai':
+        specifier: workspace:~
+        version: link:../../generation/generation-google-genai
       '@hua/generation-volcengine-ark':
         specifier: workspace:~
         version: link:../../generation/generation-volcengine-ark
-      '@hua/model-catalog':
-        specifier: workspace:~
-        version: link:../../model-catalog/model-catalog
       '@hua/ui-layout':
         specifier: workspace:~
         version: link:../ui-layout
@@ -4452,6 +4461,9 @@ importers:
       '@deepseek-ai/dsh-client-ui-model-selection':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-model-selection
+      '@deepseek-ai/dsh-client-ui-plugin-manager':
+        specifier: workspace:^
+        version: link:../../../../packages/client/ui-plugin-manager
       '@deepseek-ai/dsh-client-ui-primitives':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-primitives
@@ -4607,6 +4619,15 @@ importers:
       '@deepseek-ai/dsh-llm-pi-ai':
         specifier: workspace:~
         version: link:../../../../packages/llm/llm-pi-ai
+      '@hua/generation-google-genai':
+        specifier: workspace:~
+        version: link:../../generation/generation-google-genai
+      '@hua/generation-openai-images':
+        specifier: workspace:~
+        version: link:../../generation/generation-openai-images
+      '@hua/generation-volcengine-ark':
+        specifier: workspace:~
+        version: link:../../generation/generation-volcengine-ark
 
   hua/packages/content/chains:
     dependencies:
@@ -5234,6 +5255,9 @@ importers:
       '@hua/generation-openai-images':
         specifier: workspace:~
         version: link:../generation-openai-images
+      '@hua/generation-volcengine-ark':
+        specifier: workspace:~
+        version: link:../generation-volcengine-ark
       '@hua/model-catalog':
         specifier: workspace:~
         version: link:../../model-catalog/model-catalog
@@ -5312,6 +5336,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../../vendor/cordis
+      '@hua/connections':
+        specifier: workspace:~
+        version: link:../../connections/connections
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
@@ -5324,13 +5351,13 @@ importers:
       '@hua/provider-callers':
         specifier: workspace:~
         version: link:../../provider-callers/provider-callers
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
     devDependencies:
       '@deepseek-ai/dsh-credentials':
         specifier: workspace:^
         version: link:../../../../packages/credentials/credentials
-      '@hua/connections':
-        specifier: workspace:~
-        version: link:../../connections/connections
       '@hua/db':
         specifier: workspace:~
         version: link:../../foundation/db
@@ -5346,6 +5373,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../../vendor/cordis
+      '@hua/connections':
+        specifier: workspace:~
+        version: link:../../connections/connections
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
@@ -5362,9 +5392,6 @@ importers:
       '@deepseek-ai/dsh-credentials':
         specifier: workspace:^
         version: link:../../../../packages/credentials/credentials
-      '@hua/connections':
-        specifier: workspace:~
-        version: link:../../connections/connections
       '@hua/db':
         specifier: workspace:~
         version: link:../../foundation/db
@@ -5402,12 +5429,18 @@ importers:
       '@hua/db':
         specifier: workspace:~
         version: link:../../foundation/db
+      '@hua/generation-google-genai':
+        specifier: workspace:~
+        version: link:../generation-google-genai
 
   hua/packages/generation/generation-volcengine-ark:
     dependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../../vendor/cordis
+      '@hua/connections':
+        specifier: workspace:~
+        version: link:../../connections/connections
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
@@ -5420,13 +5453,13 @@ importers:
       '@hua/provider-callers':
         specifier: workspace:~
         version: link:../../provider-callers/provider-callers
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
     devDependencies:
       '@deepseek-ai/dsh-credentials':
         specifier: workspace:^
         version: link:../../../../packages/credentials/credentials
-      '@hua/connections':
-        specifier: workspace:~
-        version: link:../../connections/connections
       '@hua/db':
         specifier: workspace:~
         version: link:../../foundation/db
@@ -5838,6 +5871,16 @@ importers:
       zod:
         specifier: 4.6.6
         version: 4.6.6
+    devDependencies:
+      '@hua/generation-google-genai':
+        specifier: workspace:~
+        version: link:../../generation/generation-google-genai
+      '@hua/generation-openai-images':
+        specifier: workspace:~
+        version: link:../../generation/generation-openai-images
+      '@hua/generation-volcengine-ark':
+        specifier: workspace:~
+        version: link:../../generation/generation-volcengine-ark
 
   hua/packages/provider-callers/provider-callers:
     dependencies:
@@ -5853,6 +5896,13 @@ importers:
       zod:
         specifier: 4.6.6
         version: 4.6.6
+    devDependencies:
+      '@hua/generation-google-genai':
+        specifier: workspace:~
+        version: link:../../generation/generation-google-genai
+      '@hua/generation-volcengine-ark':
+        specifier: workspace:~
+        version: link:../../generation/generation-volcengine-ark
 
   hua/packages/test-support/test-support:
     dependencies:
