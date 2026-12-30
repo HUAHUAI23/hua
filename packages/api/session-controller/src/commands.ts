@@ -616,8 +616,11 @@ export class SessionCommandController {
   }
 
   private async requireDirectory(workspace: Workspace): Promise<void> {
-    if (await workspace.status() === 'missing-dir') {
-      throw new RemoteError('gateway/bad-request', `Locate the missing workspace folder "${workspace.path}" before continuing`, {})
+    const reason = await workspace.status()
+    if (reason !== 'ok') {
+      throw new RemoteError('workspace/directory-unavailable', 'Workspace folder unavailable', {
+        workspaceId: workspace.id, reason,
+      })
     }
   }
 

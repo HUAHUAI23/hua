@@ -52,6 +52,8 @@ export interface WorkspacePickFlowProps {
   onClose: () => void
   /** Report the picking interaction and adoption occupancy. */
   onBusyChange?: (busy: boolean) => void
+  /** A direct request from a failed session or canvas action. */
+  recovery?: WorkspacePickerFactoryProps['recovery']
   /** Only offer the add action, hide existing workspaces. */
   addOnly?: boolean
   /** Menu opening direction relative to the anchor. */
@@ -77,6 +79,7 @@ export function WorkspacePickFlow({
   onPick,
   onClose,
   addOnly = false,
+  recovery,
   onBusyChange,
   side = 'bottom',
   selectedId,
@@ -95,9 +98,9 @@ export function WorkspacePickFlow({
   const [missing, setMissing] = useState<readonly WorkspaceId[]>([])
   const [checking, setChecking] = useState(false)
   const [checkFailed, setCheckFailed] = useState(false)
-  const [relocating, setRelocating] = useState<WorkspaceView>()
+  const [relocating, setRelocating] = useState<WorkspaceView | undefined>(recovery?.workspace)
   const [suggestion, setSuggestion] = useState<{ path: string; ids: readonly WorkspaceId[] }>()
-  const [locateOpen, setLocateOpen] = useState(false)
+  const [locateOpen, setLocateOpen] = useState(!!recovery)
   useEffect(() => {
     if (!open || addOnly || !missingDirectories) return
     let active = true
@@ -123,10 +126,12 @@ export function WorkspacePickFlow({
   // framework-bound hook keeps occupancy live: flow plugins activate (and
   // HMR-reload) independently of this menu's renders.
   const flowAvailable = useDirectoryFlow(occupied => occupied)
+  const dismissRecovery = recovery ? onClose : undefined
   const cancelFlow = useCallback(() => {
+    dismissRecovery?.()
     setFlowOpen(false)
     setRelocating(undefined)
-  }, [])
+  }, [dismissRecovery])
   // An occupant that unloads mid-interaction leaves nobody to cancel: an
   // open flow over an empty hole withdraws so the menu actions come back.
   // flowOpen is a dependency because the flow can also OPEN over an already
@@ -183,10 +188,11 @@ export function WorkspacePickFlow({
   const menuIsEmpty = !pinAdd && addEntries.length === 0
 
   const closeModal = useCallback((): void => {
+    dismissRecovery?.()
     setRelocating(undefined)
     setErrorOpen(false)
     setModalError(null)
-  }, [])
+  }, [dismissRecovery])
 
   /** Keep failures on this surface and require a second, explicit choice for possible matches. */
   const adoptDirectory = useCallback(async (input: WorkspaceCreateRequest): Promise<void> => {
@@ -204,8 +210,13 @@ export function WorkspacePickFlow({
         setSuggestion({ path: input.path, ids: failure.details.candidates })
         return
       }
-      const message = reason instanceof Error ? reason.message : String(reason)
-      setModalError(input.relocate && failure?.code === 'workspace/invalid-path' ? t('folder.invalid') : message)
+      if (failure?.code === 'workspace/invalid-path') {
+        setModalError(failure.details.permissionDenied ? t('folder.permission') : t('folder.invalid'))
+      } else if (failure !== undefined) {
+        setModalError(t('folder.checkFailed'))
+      } else {
+        setModalError(reason instanceof Error ? reason.message : String(reason))
+      }
       setErrorOpen(true)
     } finally {
       setPickingFolder(false)
@@ -214,9 +225,10 @@ export function WorkspacePickFlow({
   }, [createWorkspace, onPick, t])
 
   const closeLocate = useCallback(() => {
+    dismissRecovery?.()
     setLocateOpen(false)
     setRelocating(undefined)
-  }, [])
+  }, [dismissRecovery])
   const closeSuggestion = useCallback(() => { setSuggestion(undefined) }, [])
   const addSeparately = useCallback(() => {
     if (suggestion) void adoptDirectory({ path: suggestion.path, separate: true })
@@ -229,12 +241,12 @@ export function WorkspacePickFlow({
   }, [adoptDirectory, suggestion, workspaces])
 
   const openDirectoryFlow = useCallback((): void => {
-    onClose()
+    if (!recovery) onClose()
     setErrorOpen(false)
     setLocateOpen(false)
     setModalError(null)
     setFlowOpen(true)
-  }, [onClose])
+  }, [onClose, recovery])
 
   const startAdd = useCallback(() => {
     setRelocating(undefined)
@@ -316,12 +328,12 @@ export function WorkspacePickFlow({
         open={locateOpen}
         onClose={closeLocate}
         closeLabel={t('close')}
-        title={t('folder.missing')}
-        description={t('folder.missingDescription')}
+        title={recovery?.permissionDenied ? t('folderError.title') : t('folder.missing')}
+        description={recovery?.permissionDenied ? t('folder.permission') : t('folder.missingDescription')}
         className={clsx(css.folderDialog)}
         footer={<>
           <Button variant="outline" onClick={closeLocate}>{t('cancel')}</Button>
-          <Button variant="primary" disabled={!flowAvailable} onClick={openDirectoryFlow}>{t('folder.locate')}</Button>
+          {!recovery?.permissionDenied && <Button variant="primary" disabled={!flowAvailable} onClick={openDirectoryFlow}>{t('folder.locate')}</Button>}
         </>}
       >
         <div className={css.folderPath}>{relocating?.path}</div>
@@ -374,7 +386,7 @@ export function WorkspacePickFlow({
  */
 type PickerSurfaceProps = Pick<
   WorkspacePickFlowProps,
-  't' | 'open' | 'anchorRef' | 'useWorkspaces' | 'createWorkspace' | 'missingDirectories' | 'useDirectoryFlow' | 'selectedId' | 'onPick' | 'onClose'
+  'recovery' | 't' | 'open' | 'anchorRef' | 'useWorkspaces' | 'createWorkspace' | 'missingDirectories' | 'useDirectoryFlow' | 'selectedId' | 'onPick' | 'onClose'
 >
 
 function surfaceFlow(
@@ -385,6 +397,8 @@ function surfaceFlow(
   return (
     <WorkspacePickFlow
       {...{ t, open, anchorRef, useWorkspaces, createWorkspace, missingDirectories, useDirectoryFlow, selectedId, onPick, onClose }}
+      key={props.recovery?.seq}
+      recovery={props.recovery}
       renderDirectoryFlow={renderDirectoryFlow}
     />
   )

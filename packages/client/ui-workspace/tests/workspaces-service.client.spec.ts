@@ -1029,6 +1029,39 @@ describe('UiWorkspaceService', () => {
     ])
   })
 
+  it.each(['missing-dir', 'permission-denied'] as const)('offers directory recovery for %s on new and existing sessions', async (reason) => {
+    const member = sid('story')
+    const registration = workspace('a', [member])
+    const b = bench({ workspaces: workspaceState([registration]), sessions: sessionState([summary('story')]) })
+    await vi.waitFor(() => { expect(b.sessions.retain).toHaveBeenCalledOnce() })
+    const failure = new RemoteError('workspace/directory-unavailable', 'internal', { workspaceId: wid('a'), reason })
+    const expected = { kind: 'directoryUnavailable', workspace: registration, permissionDenied: reason === 'permission-denied' }
+    b.sessions.create.mockRejectedValueOnce(new SessionCreateError(failure, undefined))
+    await expect(b.uiWorkspace.openWorkspace(wid('a'))).rejects.toBeInstanceOf(SessionCreateError)
+    expect(b.notify).toHaveBeenCalledWith(expected)
+    b.notify.mockClear()
+    if (reason === 'missing-dir') b.workspaces.missingDirectories.mockResolvedValueOnce([wid('a')])
+    else b.workspaces.missingDirectories.mockRejectedValueOnce(failure)
+    b.uiWorkspace.openSession(member)
+    await vi.waitFor(() => { expect(b.notify).toHaveBeenCalledWith(expected) })
+    expect(b.uiWorkspace.mainSession.getSnapshot()).toBe(member)
+  })
+
+  it('drops a delayed folder check after a different session opens', async () => {
+    const b = bench({
+      workspaces: workspaceState([workspace('a', [sid('story')])]),
+      sessions: sessionState([summary('story'), summary('next')]),
+    })
+    const check = Promise.withResolvers<WorkspaceId[]>()
+    b.workspaces.missingDirectories.mockReturnValueOnce(check.promise)
+    b.uiWorkspace.openSession(sid('story'))
+    expect(b.workspaces.missingDirectories).toHaveBeenCalledWith(wid('a'))
+    b.uiWorkspace.openSession(sid('next'))
+    check.resolve([wid('a')])
+    await check.promise
+    expect(b.notify).not.toHaveBeenCalled()
+  })
+
   it('reports a refused explicit Session creation through the Workspace notice', async () => {
     const b = bench({ workspaces: workspaceState([workspace('a')]), sessions: sessionState() })
     // Startup restoration creates its own Session first and stays quiet on failure (pinned above).

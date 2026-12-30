@@ -22,6 +22,8 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
   }
 
   interface RemoteErrorDetailsMap {
+    /** The registered path is missing or requires system authorization. */
+    'workspace/directory-unavailable': { readonly workspaceId: WorkspaceId; readonly reason: 'missing-dir' | 'permission-denied' }
     /** No registration carries that Workspace identity. */
     'workspace/not-found': { readonly workspaceId: WorkspaceId }
   }
@@ -128,9 +130,8 @@ export interface Workspace {
   detachSession(sessionId: SessionId): Promise<void>
 
   /**
-   * Live directory check, uncached: whether {@link path} currently exists and
-   * matches its recorded directory identity when available.
-   * @returns `'ok'` for the registered directory, `'missing-dir'` otherwise.
+   * Check the registered path and refresh its identity for future moves.
+   * @returns Current availability, distinguishing denied access from a missing folder.
    */
-  status(): Promise<'ok' | 'missing-dir'>
+  status(): Promise<'ok' | 'missing-dir' | 'permission-denied'>
 }

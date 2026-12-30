@@ -32,7 +32,7 @@ export interface WorkspaceView {
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
     /** The requested directory cannot back a Workspace. */
-    'workspace/invalid-path': { readonly path: string }
+    'workspace/invalid-path': { readonly path: string; readonly permissionDenied?: boolean }
     /** User must choose whether to reconnect the missing registration or create a separate one. */
     'workspace/possible-move': { readonly candidates: readonly WorkspaceId[] }
     /** Another Workspace already uses the requested name. */

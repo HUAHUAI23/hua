@@ -519,6 +519,12 @@ declare module '@deepseek-ai/cordis' {
      * @mode bail
      */
     'conversation/hero-copy'(): HeroCopy | undefined
+    /**
+     * Return true when a recovery dialog handles this prompt failure.
+     * @mode bail
+     * @param error - Host refusal for the current prompt.
+     */
+    'conversation/prompt-failure'(error: NonNullable<SessionSnapshot['promptError']>['error']): true | undefined
   }
 }
 
@@ -648,6 +654,8 @@ export type ComposerFileIntake = (target: ComposerFileIntakeTarget) => () => voi
 
 /** Package-private operations injected into the resident composer bar. */
 export interface ComposerBarInjected {
+  /** Let the owner of a recoverable failure present its actions. */
+  reportPromptFailure?: ((error: NonNullable<SessionSnapshot['promptError']>['error']) => boolean) | undefined
   /** Document paste routing across mounted composers. */
   registerFileIntake: ComposerFileIntake
   keyboard: ComposerKeyboard | undefined

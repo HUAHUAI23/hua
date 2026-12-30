@@ -4,7 +4,7 @@ import { assertNever } from '@deepseek-ai/dsh-util-values'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { RowToastActions, WorkspaceViewStoreHandle } from '../contract/slots.ts'
 import type { ArchiveToastInjected, ToastDisplayInjected } from '../contract/toast.ts'
-import { ArchiveToastEntry, RecoveryToast, ToastEntry, WorkspaceToast, type RecoveryActions } from './Toast.tsx'
+import { ArchiveToastEntry, DirectoryRecovery, RecoveryToast, ToastEntry, WorkspaceToast, type RecoveryActions } from './Toast.tsx'
 
 /** Register notice presentations with their business-owned display fields and actions.
  * @param ctx - Workspace plugin context.
@@ -86,6 +86,9 @@ export function registerToasts(
       name: 'workspace.toast', key: 'defaultWorkspaceFailed', locale: 'workspace',
       inject: (): RecoveryActions => ({ recover: actions.recover }),
     }, RecoveryToast)
+    yield ctx.slots.register({
+      name: 'workspace.toast', key: 'directoryUnavailable', locale: 'workspace',
+    }, DirectoryRecovery)
     yield ctx.slots.register({
       name: 'workspace.toast', key: 'shortcutForkFailed', locale: 'workspace',
       inject: (): ToastDisplayInjected<'shortcutForkFailed'> => ({
