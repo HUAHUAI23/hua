@@ -354,16 +354,26 @@ it('waits for every distinct medium and keeps the same local file separate in tw
   })
   await service.configure(id, adapter.id, {})
   await service.configure(other.id, adapter.id, {})
-  const work = service.prepare({ ...input, media: [...input.media, { mediaObjectId: second, kind: 'image', role: 'last_frame' }] })
+  const onProgress = vi.fn()
+  const work = service.prepare({ ...input, onProgress, media: [...input.media, { mediaObjectId: second, kind: 'image', role: 'last_frame' }] })
   await last.promise
   expect(service.progress(input.taskId)).toEqual({ total: 2, ready: 1 })
   wait.resolve({ state: 'ready', ref: 'asset://2' })
   const ready = await work
   expect(ready.references.size).toBe(2)
+  expect(onProgress.mock.calls).toEqual([[0, 2], [1, 2], [2, 2]])
   expect(ready.allows(other)).toBe(false)
   const next = await service.prepare({ ...input, taskId: newGenTaskId(), candidates: () => [other] })
   expect(next.references.get(mediaObjectId)).toBe('asset://3')
   expect(submit).toHaveBeenCalledTimes(3)
+})
+
+it('identifies the input whose upload lost access before the connection became unavailable', async () => {
+  const { service, input, id } = fixture()
+  service.register({ ...adapter, submit: async () => { throw new ReviewError('permission_denied') } })
+  await service.configure(id, adapter.id, {})
+  await expect(service.prepare(input)).rejects.toMatchObject({ failure: 'permission_denied', imageIndex: 1 })
+  expect(service.settings(id).available).toBe(false)
 })
 
 it('does not send an unreviewed image when a reactivated plugin no longer supports the connection', async () => {

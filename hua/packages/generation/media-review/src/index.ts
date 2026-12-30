@@ -210,6 +210,12 @@ export class MediaReviewService implements TaskMediaReview {
           await this.#wait(signal)
           continue
         }
+        for (const item of used) {
+          const cause = item.failure
+          if (cause === 'auth_failed' || cause === 'permission_denied' || cause === 'space_unavailable') {
+            throw new ReviewError(cause, false, imageNumber(item.media_id))
+          }
+        }
         throw new ReviewError('space_unavailable')
       }
       const entry = bindings.registrations.get(binding.adapter)
@@ -218,7 +224,7 @@ export class MediaReviewService implements TaskMediaReview {
       const inputs = new Map<MediaObjectId, MediaInput['kind']>()
       for (const input of media) {
         if (!adapter.reviews.includes(input.kind)) {
-          if (input.kind === 'image') throw new ReviewError('rejected')
+          if (input.kind === 'image') throw new ReviewError('rejected', false, imageNumber(input.mediaObjectId))
           continue
         }
         const file = bindings.host.mediaStore.get(input.mediaObjectId)
@@ -237,7 +243,8 @@ export class MediaReviewService implements TaskMediaReview {
       if (used.length !== inputs.size || used.some(item => !inputs.has(item.media_id))) throw new ReviewError('rejected')
       const failed = used.find(item => item.state === 'rejected' || item.state === 'failed')
       if (failed) {
-        const reason = failed.failure === 'upload_timeout' ? 'upload_timeout' : failed.state === 'rejected' ? 'rejected' : 'transient'
+        const reason = failed.failure === 'upload_timeout' || failed.failure === 'source_unreachable'
+          ? failed.failure : failed.state === 'rejected' ? 'rejected' : 'transient'
         throw new ReviewError(reason, false, imageNumber(failed.media_id))
       }
       const ready = used.filter(item => item.state === 'ready').length
