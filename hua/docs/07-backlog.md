@@ -315,6 +315,10 @@
 | WSP-FIX-1 | 数据较多时重启会随机打开最新创建的工作区 [#1215](https://github.com/HUAHUAI23/hua/issues/1215) | 2 | — |
 | TST-FIX-15 | 安装包验收适配新的助手连接表单 [#1217](https://github.com/HUAHUAI23/hua/issues/1217) | 1.5 | — |
 | TST-FIX-16 | 云端计费用例适配侧栏完全收起 [#1220](https://github.com/HUAHUAI23/hua/issues/1220) | 0.7 | — |
+| WSP-FIX-2 | 重启或换包后已有工作区全部报找不到文件夹 [#1222](https://github.com/HUAHUAI23/hua/issues/1222) | 2.5 | — |
+| UF-10 | 写作进度改为单行状态条，失败说清原因 [#1223](https://github.com/HUAHUAI23/hua/issues/1223) | 3 | — |
+| UF-11 | 未完成和正在写的稿件也能选中提问与修改 [#1224](https://github.com/HUAHUAI23/hua/issues/1224) | 2.5 | — |
+| UF-12 | 统一各页面的空状态 [#1225](https://github.com/HUAHUAI23/hua/issues/1225) | 2 | — |
 | IMG-1 | 图片裁切 [#1162](https://github.com/HUAHUAI23/hua/issues/1162) | 3 | REL-2、UF-2 |
 | IMG-2 | 图片标注 [#1180](https://github.com/HUAHUAI23/hua/issues/1180) | 3.5 | IMG-1 |
 | IMG-3 | 多图拼图 [#1181](https://github.com/HUAHUAI23/hua/issues/1181) | 2.5 | IMG-1 |
