@@ -7,10 +7,15 @@
   },
   "files": [
     "src/index.ts",
+    "src/media.ts",
+    "src/media-route.ts",
     "src/defaults.ts",
     "src/types.ts"
   ],
   "references": [
+    { "path": "../../api/workspace-files/tsconfig.host.json" },
+    { "path": "../../host/webserver" },
+    { "path": "../../core/session" },
     {
       "path": "../../../vendor/cordis"
     },

@@ -1,6 +1,7 @@
-/** Host Loader entry declaring the browser document preview limits; previews belong to the Client. */
+/** Host preview limits and authenticated workspace media streaming. */
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
+import { mediaRoute } from './media-route.ts'
 import { EXCEL_DEFAULTS, OFFICE_DEFAULTS } from './defaults.ts'
 import type { DocumentPreviewConfig, ExcelLimits, OfficeLimits } from './types.ts'
 
@@ -23,9 +24,11 @@ export const Config: z<{ office?: Partial<OfficeLimits>; excel?: Partial<ExcelLi
 })
 
 /**
- * Register the browser plugin without Host behavior; the Loader validates the entry's Config, and the browser face
- * receives its volatile fields.
- * @param _ctx - Host context; unused.
- * @param _config - validated Config; unused on the Host.
+ * @param ctx - Host context providing the Web server and workspace file reader.
+ * @param _config - Validated browser preview limits.
  */
-export function apply(_ctx: Context, _config: Config): void {}
+export function apply(ctx: Context, _config: Config): void {
+  ctx.inject(['webServer', 'workspaceFiles'], (scope) => {
+    scope.effect(() => scope.webServer.register(mediaRoute(scope.workspaceFiles)), 'workspace media preview')
+  })
+}
