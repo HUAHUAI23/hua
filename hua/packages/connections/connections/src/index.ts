@@ -7,7 +7,7 @@ import type { ApiFormat } from '@hua/provider-callers'
 import { newConnectionId, type ConnectionId } from '@hua/ids'
 import { ConnectionIdSchema } from '@hua/contracts'
 import type { Context } from '@deepseek-ai/cordis'
-import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { LlmError, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import type {} from '@hua/db'
@@ -614,9 +614,9 @@ function validateEndpoints(record: ConnectionRecord, vendors: GenerationVendors)
   }
 }
 
-function rejectEndpointSecret(paths: ProviderEndpoints, key: string): void {
-  if (Object.values(paths).some(path => pathContainsKey(path, key))) {
-    throw new GenerationError('中转路径不能包含连接密钥', 'HUA_GEN_INVALID_CONFIG')
+function rejectPathSecret(paths: readonly string[], key: string): void {
+  if (paths.some(path => pathContainsKey(path, key))) {
+    throw new RemoteError('HUA_CONNECTION_KEY_IN_PATH', '请勿将密钥写入连接地址或接口路径', {})
   }
 }
 
@@ -662,6 +662,13 @@ declare module '@deepseek-ai/cordis' {
      * @param event Capability kind and newly persisted source (`byok` or `cloud`).
      */
     'hua/connections/source-changed'(event: ConnectionSourceChangedEvent): void
+  }
+}
+
+declare module '@deepseek-ai/dsh-typert-protocol' {
+  interface RemoteErrorDetailsMap {
+    /** 连接地址前缀或接口路径含有连接密钥。 */
+    HUA_CONNECTION_KEY_IN_PATH: {}
   }
 }
 
@@ -800,12 +807,14 @@ export class ConnectionsRemoteController extends TypertRemoteService {
     }
     validateEndpoints(candidate, vendors)
     LlmRoutes.validate(candidate)
-    if (candidate.endpoints) {
-      if (parsed.secret) rejectEndpointSecret(candidate.endpoints, parsed.secret)
-      if (existing?.secretRef && !isDeepStrictEqual(candidate.endpoints, existing.endpoints)) {
+    if (candidate.kind === 'image' || candidate.kind === 'video') {
+      const paths = [new URL(candidate.baseUrl).pathname, ...Object.values(candidate.endpoints ?? {})]
+      if (parsed.secret) rejectPathSecret(paths, parsed.secret)
+      const pathsChanged = existing && (baseUrl !== existing.baseUrl || !isDeepStrictEqual(candidate.endpoints, existing.endpoints))
+      if (existing?.secretRef && (parsed.secret || pathsChanged)) {
         const key = savedKey(await this.ctx.credentials.resolve(credentialRef(existing.secretRef)))
         if (!key && !parsed.secret) throw new GenerationError('请重新填写连接密钥', 'HUA_GEN_INVALID_CONFIG')
-        if (key) rejectEndpointSecret(candidate.endpoints, key)
+        if (key) rejectPathSecret(paths, key)
         if (!isDeepStrictEqual(existing, this.ctx.connections.list().find(item => item.id === id))) {
           throw new GenerationError('检查路径期间连接已变更，请重新打开连接设置', 'HUA_GEN_INVALID_CONFIG')
         }

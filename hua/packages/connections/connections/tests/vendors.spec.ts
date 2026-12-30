@@ -330,19 +330,57 @@ it.each([
     [operation]: `/proxy/${part}/${operation === 'videoQuery' ? '{id}' : '{model}'}`,
   })
   const endpoints = paths('demo%2fkey%2b1')
-  await expect(controller.upsert({ ...input, secret, endpoints })).rejects.toThrow('中转路径不能包含连接密钥')
+  await expect(controller.upsert({ ...input, secret, endpoints })).rejects.toMatchObject({ code: 'HUA_CONNECTION_KEY_IN_PATH' })
   expect(set).not.toHaveBeenCalled()
   const { id } = await controller.upsert({ ...input, secret: 'other', endpoints })
-  await expect(controller.upsert({ ...input, id, secret })).rejects.toThrow('中转路径不能包含连接密钥')
+  await expect(controller.upsert({ ...input, id, secret })).rejects.toMatchObject({ code: 'HUA_CONNECTION_KEY_IN_PATH' })
   const safe = paths('Demo%2Fkey+1')
   await controller.upsert({ ...input, id, secret, endpoints: safe })
   resolve.mockResolvedValue({ source: 'keychain', value: secret })
   for (const part of ['demo%2Fkey+1', 'demo/key%2b1', '%64emo%2fkey+1', '%zz/%64emo%2Fkey+1']) {
-    await expect(controller.upsert({ ...input, id, endpoints: paths(part) })).rejects.toThrow('中转路径不能包含连接密钥')
+    await expect(controller.upsert({ ...input, id, endpoints: paths(part) })).rejects.toMatchObject({ code: 'HUA_CONNECTION_KEY_IN_PATH' })
   }
-  await expect(controller.upsert({ ...input, id, endpoints, secret: 'next' })).rejects.toThrow('中转路径不能包含连接密钥')
+  await expect(controller.upsert({ ...input, id, endpoints, secret: 'next' })).rejects.toMatchObject({ code: 'HUA_CONNECTION_KEY_IN_PATH' })
   expect(set).toHaveBeenCalledTimes(2)
   expect(await controller.list()).toMatchObject([{ id, endpoints: safe }])
+})
+
+it.each([
+  ['volcengine', 'volcengine-ark', 'image'],
+  ['volcengine', 'volcengine-ark', 'video'],
+  ['google', 'google-genai', 'image'],
+  ['google', 'google-genai', 'video'],
+  ['openai', 'openai-images', 'image'],
+] as const)('checks the effective %s %s %s prefix before writing either key', async (vendor, format, kind) => {
+  const { controller, set, resolve } = await host()
+  const input = { kind, source: 'byok' as const, upstream: 'Relay', vendor, format, models: [] }
+  const secret = 'demo/key+1'
+  const invalid = { code: 'HUA_CONNECTION_KEY_IN_PATH' }
+  const prefixes = ['demo/key+1', 'demo%2fkey%2b1', '%64emo%2Fkey+1'].map(part => `https://relay.test/prefix/${part}`)
+  for (const baseUrl of prefixes) {
+    await expect(controller.upsert({ ...input, baseUrl, secret })).rejects.toMatchObject(invalid)
+  }
+  expect(set).not.toHaveBeenCalled()
+  const baseUrl = 'https://relay.test/team'
+  const endpoints = kind === 'video' ? { videoCreate: '/submit', videoQuery: '/poll/{id}' } : { imageGeneration: '/draw' }
+  const { id } = await controller.upsert({ ...input, baseUrl, endpoints, secret })
+  resolve.mockResolvedValue({ source: 'keychain', value: secret })
+  const edit = { ...input, id }
+  for (const prefix of prefixes) {
+    await expect(controller.upsert({ ...edit, baseUrl: prefix })).rejects.toMatchObject(invalid)
+    await expect(controller.upsert({ ...edit, baseUrl: prefix, secret: 'next', endpoints: {} })).rejects.toMatchObject(invalid)
+  }
+  expect(set).toHaveBeenCalledOnce()
+  expect(await controller.list()).toMatchObject([{ id, baseUrl, endpoints }])
+  const changed = 'https://relay.test/team/next%2fkey'
+  await controller.upsert({ ...edit, baseUrl: changed })
+  await expect(controller.upsert({ ...edit, secret: 'next/key' })).rejects.toMatchObject(invalid)
+  await expect(controller.upsert({ ...edit, baseUrl: changed, secret: 'next/key', endpoints: {} })).rejects.toMatchObject(invalid)
+  expect(set).toHaveBeenCalledOnce()
+  const saved = await controller.upsert({ ...edit, endpoints: {}, secret: 'replacement' })
+  expect(saved.baseUrl).toBe(changed)
+  expect(saved).not.toHaveProperty('endpoints')
+  expect(set).toHaveBeenCalledTimes(2)
 })
 
 it('checks retained paths when replacing the key and changed paths against the saved key', async () => {
@@ -350,8 +388,8 @@ it('checks retained paths when replacing the key and changed paths against the s
   const { secret: _secret, ...input } = { ...official, baseUrl: 'https://relay.test' }
   const endpoints = { imageGeneration: '/proxy/new%2Fkey/{model}' }
   const { id } = await controller.upsert({ ...input, endpoints, secret: 'demo-key' })
-  await expect(controller.upsert({ ...input, id, secret: 'new/key' })).rejects.toThrow('中转路径不能包含连接密钥')
-  await expect(controller.upsert({ ...input, id, endpoints: { imageGeneration: '/demo-key' } })).rejects.toThrow('中转路径不能包含连接密钥')
+  await expect(controller.upsert({ ...input, id, secret: 'new/key' })).rejects.toMatchObject({ code: 'HUA_CONNECTION_KEY_IN_PATH' })
+  await expect(controller.upsert({ ...input, id, endpoints: { imageGeneration: '/demo-key' } })).rejects.toMatchObject({ code: 'HUA_CONNECTION_KEY_IN_PATH' })
   expect(set).toHaveBeenCalledOnce()
   expect(await controller.list()).toMatchObject([{ id, endpoints }])
 })

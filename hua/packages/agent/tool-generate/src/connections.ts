@@ -73,6 +73,9 @@ export function registerConnectionTools(ctx: Context): void {
           if (name.includes('model_price')) {
             throw new HarnessError('请核对提供方与模型 ID，单价须为非负数，币种须为 CNY 或 USD。', code)
           }
+          if (code === 'HUA_CONNECTION_KEY_IN_PATH') {
+            throw new HarnessError('请勿将密钥写入连接地址或接口路径，请用户在设置页填写密钥。', code)
+          }
           if (code === 'HUA_GEN_CONNECTION_MISSING') {
             throw new HarnessError('连接不存在，请用 list_connections 刷新列表。', code)
           }

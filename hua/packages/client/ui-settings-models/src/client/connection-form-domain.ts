@@ -242,6 +242,7 @@ export function mapUpsertErrorKey(error: unknown): ModelsSettingsLocaleKey {
     : undefined
   if (/changing the connection origin/i.test(message)) return 'errorSubmitOriginKeyRequired'
   if (code === 'HUA_GEN_UNSUPPORTED' || /Unsupported LLM protocol/i.test(message)) return 'errorSubmitUnsupportedFormat'
+  if (code === 'HUA_CONNECTION_KEY_IN_PATH') return 'errorSubmitKeyInPath'
   if (code === 'HUA_GEN_INVALID_CONFIG') return 'errorSubmitInvalidConfig'
   return credentialErrorKey(error) ?? 'errorSubmitGeneric'
 }

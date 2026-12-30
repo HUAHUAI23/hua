@@ -196,6 +196,7 @@ it('keeps the saved key for same-origin edits and requires a new key for a diffe
   expect(getController()).toBeUndefined()
   ctx.provide('credentials', {
     set, unset,
+    resolve: async () => ({ source: 'keychain', value: 'original-secret' }),
     describe: vi.fn(async () => ({ configured: true, writable: true, source: 'keychain' })),
   } as never)
   await expect.poll(getController).toBeInstanceOf(ConnectionsRemoteController)
@@ -231,7 +232,10 @@ it('keeps the original endpoint and key when a cross-origin update fails to pers
   const unset = vi.fn(async (_ref: string) => {})
   const upsert = vi.fn(() => { throw new Error('database unavailable') })
   ctx.provide('connections', { selector: new ConnectionSelector(), list: () => [existing], upsert } as never)
-  ctx.provide('credentials', { set, unset } as never)
+  ctx.provide('credentials', {
+    set, unset,
+    resolve: async () => ({ source: 'keychain', value: 'original-secret' }),
+  } as never)
   const controller = new ConnectionsRemoteController(ctx)
   await expect(controller.upsert({
     id: existing.id, kind: 'image', source: 'byok', upstream: 'provider', format: 'openai-images',

@@ -95,9 +95,10 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
   const resolveSource = vi.fn((): 'byok' | 'cloud' => 'byok')
   const unset = vi.fn(async () => {})
   if (realConnections) {
+    const keys = new Map<string, string>()
     ctx.provide('credentials', {
-      set: vi.fn(async () => {}), unset,
-      resolve: async () => ({ source: 'keychain', value: 'private-key' }),
+      set: async (ref: string, value: string) => { keys.set(ref, value) }, unset,
+      resolve: async (ref: string) => ({ source: 'keychain', value: keys.get(ref) }),
       describe: vi.fn(async () => ({ configured: true, writable: true, source: 'keychain', masked: '••••abcd' })),
     } as never)
     await ctx.plugin(connectionPlugin)
@@ -978,26 +979,41 @@ it('directs chat credentials to assistant models and rejects insecure generation
   expect(await remote.list('image')).toEqual([saved])
 })
 
-it('keeps encoded credentials out of connection edits, listings and failed probes', async () => {
+it.each(['403', 'offline'])('keeps both keys out of settings and assistant diagnostics on %s', async failure => {
   const { invokeTool, remote } = await settingsHost()
   vi.stubEnv('HUA_MODEL_MODE', 'real')
-  vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 403 })))
+  const network = vi.fn(async () => {
+    if (failure === 'offline') throw new Error('offline')
+    return new Response(null, { status: 403 })
+  })
+  vi.stubGlobal('fetch', network)
   onTestFinished(() => {
     vi.unstubAllGlobals()
     vi.unstubAllEnvs()
   })
-  const baseUrl = 'https://relay.invalid/prefix/private%2dkey'
-  const { id } = await remote.upsert({ ...config, models: [], baseUrl, source: 'byok', secret: 'private-key' })
-  const refused = await invokeTool('update_connection', { id, endpoints: { imageGeneration: '/private%2dkey' } })
-  expect(refused.isError).toBe(true)
-  const probe = await invokeTool('test_connection', { id })
-  expect(probe.value).toMatchObject({ status: 403, path: '/••••' })
-  const endpoints = { imageGeneration: '/proxy/%2f/{model}' }
-  const updated = await invokeTool('update_connection', { id, endpoints })
-  expect(updated.value).toMatchObject({ baseUrl: 'https://••••', endpoints })
-  const list = await invokeTool('list_connections', {})
-  expect(list.value).toMatchObject([{ id, endpoints }])
-  expect(decodeURIComponent(JSON.stringify([refused, probe, updated, list]))).not.toContain('private-key')
+  const input = { ...config, models: [], source: 'byok' as const }
+  const baseUrl = 'https://relay.invalid/prefix'
+  const { id } = await remote.upsert({ ...input, baseUrl, secret: 'private-key' })
+  const result = failure === '403' ? { status: 403, outcome: 'auth' } : { outcome: 'unreachable' }
+  for (const key of ['private', 'replacement']) {
+    if (key === 'replacement') await remote.upsert({ ...input, id, baseUrl, secret: 'replacement-key', endpoints: {} })
+    const part = key + '%2dkey'
+    const refused = await invokeTool('update_connection', { id, endpoints: { imageGeneration: '/' + part } })
+    const prefix = await invokeTool('update_connection', { id, baseUrl: baseUrl + '/' + part })
+    for (const error of [refused, prefix]) {
+      expect(error.isError).toBe(true)
+      expect(JSON.stringify(error)).toContain('请勿将密钥写入连接地址或接口路径')
+    }
+    const settings = await remote.test(id)
+    const probe = await invokeTool('test_connection', { id })
+    for (const value of [settings, probe.value]) expect(value).toMatchObject({ ...result, path: '/prefix/models' })
+    const endpoints = { imageGeneration: '/proxy/%2f/{model}' }
+    const updated = await invokeTool('update_connection', { id, endpoints })
+    expect(updated.value).toMatchObject({ baseUrl: 'https://••••', endpoints })
+    const list = await invokeTool('list_connections', {})
+    expect(list.value).toMatchObject([{ id, endpoints }])
+    expect(decodeURIComponent(JSON.stringify([refused, prefix, settings, probe, updated, list]))).not.toMatch(/private-key|replacement-key/)
+  }
 })
 
 it('keeps keys in settings, rejects origin changes and removes the saved credential with the connection', async () => {

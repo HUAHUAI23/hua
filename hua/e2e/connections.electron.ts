@@ -132,7 +132,8 @@ test('中转测试失败后返回编辑，自动测试只把密钥发给当前�
   const requests: [string, string | undefined, string | undefined][] = []
   const relay = (name: string) => createServer((req, res) => {
     requests.push([name, req.url, req.headers.authorization])
-    res.writeHead(401).end()
+    if (req.url === '/offline/models') req.socket.destroy()
+    else res.writeHead(403).end()
   })
   await using first = relay('A')
   await using second = relay('B')
@@ -155,6 +156,24 @@ test('中转测试失败后返回编辑，自动测试只把密钥发给当前�
     const key = dialog.getByLabel('API key', { exact: true })
     const save = dialog.getByRole('button', { name: 'Save connection' })
     const edit = dialog.getByRole('button', { name: 'Go back and edit' })
+    const result = dialog.getByTestId('connection-test-result')
+    const replacement = 'e2e-connection-key-9012'
+    await address.fill(a + '/first/' + apiKey.replace('-', '%2d'))
+    await key.fill(replacement)
+    await save.click()
+    await expect(dialog.getByText('Remove the API key from the address or endpoint path.', { exact: false })).toBeVisible()
+    await expect(key).toHaveValue(replacement)
+    await address.fill(a + '/offline')
+    await save.click()
+    await expect(result).toContainText('/offline/models')
+    await expect(result).not.toContainText('HTTP')
+    await edit.click()
+    await expect(address).toHaveValue(a + '/offline')
+    await key.fill(apiKey)
+    await address.fill(a + '/first')
+    await save.click()
+    await expect(result).toContainText('/first/models · HTTP 403')
+    await edit.click()
     await address.fill(b + '/second')
     await key.fill('e2e-connection-key-5678')
     await save.click()
@@ -173,6 +192,8 @@ test('中转测试失败后返回编辑，自动测试只把密钥发给当前�
     }
     await closeConnectionResult(dialog)
     expect(requests).toEqual([
+      ['A', '/first/models', 'Bearer ' + apiKey],
+      ['A', '/offline/models', 'Bearer ' + replacement],
       ['A', '/first/models', 'Bearer ' + apiKey],
       ['B', '/second/models', 'Bearer e2e-connection-key-5678'],
       ['A', '/first/models', 'Bearer ' + apiKey],
