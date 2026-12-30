@@ -376,6 +376,33 @@ describe('持久单步写作运行与候选决策', () => {
       expect(reopened.read(work.id)).not.toHaveProperty('unfinished')
     })
 
+    it('按原文修改未完成内容，重启后只从新正文续写，旧报价与过期选区不再生效', () => {
+      const { runner, work, makeRunner, previews, execute } = setup({ method: v2 })
+      const step = stepOf(work)
+      execute.mockImplementationOnce(pending)
+      const runId = runner.run(step, runner.estimate(step).id, reqId()).id
+      const change = { kind: 'replaceUnfinished', position: work.focus, runId, original: '# 夜航\n\n船靠岸。', text: '# 夜航\n\n船离岸。' } as const
+      previews[0]!(text(change.original))
+      runner.cancel(runId)
+      const resume = { ...step, continueFrom: runId }
+      const quote = runner.estimate(resume)
+      for (const invalid of ['  ', '@char_lin 出场\n']) {
+        expect(() => runner.update(step, { ...change, text: invalid })).toThrow(plyError('HUA_PLY_MISSING_INPUT'))
+      }
+      expect(() => runner.update({ ...step, expectedRevision: 0 }, change)).toThrow(plyError('HUA_PLY_REVISION_CONFLICT'))
+      expect(runner.update(step, change)).toMatchObject({
+        unfinished: { runId, text: change.text }, revision: work.revision, activeRun: null, checkpoints: [],
+      })
+      const reopened = makeRunner(undefined, true)
+      expect(() => reopened.update(step, change)).toThrow(plyError('HUA_PLY_STALE_INPUT'))
+      expect(() => runner.run(resume, quote.id, reqId())).toThrow(plyError('HUA_PLY_APPROVAL_REQUIRED'))
+      expect(execute).toHaveBeenCalledTimes(1)
+      execute.mockImplementationOnce(pending)
+      reopened.run(resume, reopened.estimate(resume).id, reqId())
+      expect(execute.mock.lastCall?.[0].intent).toMatchObject({ step: { written: { text: change.text } } })
+      expect(() => runner.update(step, { ...change, original: change.text })).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+    })
+
     it('改写停下时恢复原候选稿，两份内容都在，采用原稿后不再显示未完成的改写', async () => {
       const { runner, work, previews, execute } = setup({ method: v2 })
       const step = stepOf(work)
@@ -392,6 +419,10 @@ describe('持久单步写作运行与候选决策', () => {
       expect(stopped.activeRun).toMatchObject({ id: first.id, state: 'awaiting_checkpoint' })
       expect(stopped.unfinished).toMatchObject({ runId: second.id, text: '# 缩短的开头' })
 
+      expect(runner.update(step, { kind: 'replaceUnfinished', position: work.focus, runId: second.id,
+        original: '# 缩短的开头', text: '# 新开头' })).toMatchObject({
+        activeRun: { id: first.id, state: 'awaiting_checkpoint' }, unfinished: { runId: second.id, text: '# 新开头' },
+      })
       const resume = { ...step, candidate: { runId: first.id }, continueFrom: second.id, authorRequest: '再短一点' }
       expect(runner.estimate(resume).step).toEqual(resume)
       expect(runner.decide(step, first.id, 'adopt').checkpoints).toHaveLength(1)

@@ -202,6 +202,8 @@ export interface WorkMaterial extends BasisRef {
 
 /** 一次只提交一个动作。删除有采纳稿的集须明确确认。 */
 export type ScriptChange =
+  /** 只替换本机该次停笔的正文，原文必须仍然相同。 */
+  | { readonly kind: 'replaceUnfinished'; readonly position: Position; readonly runId: RunId; readonly original: string; readonly text: string }
   | { readonly kind: 'setCreativeNotes'; readonly text: string }
   | { readonly kind: 'addMaterial'; readonly title: string; readonly text: string; readonly fileName?: string }
   | { readonly kind: 'replaceMaterial'; readonly target: BasisRef; readonly text: string; readonly fileName?: string }
