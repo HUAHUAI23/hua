@@ -91,6 +91,18 @@ it.each([
   for (const sensitive of [signed, settings.accessKeyId, settings.secretAccessKey]) expect(String(error) + JSON.stringify(error)).not.toContain(sensitive)
 })
 
+it.each([
+  [{ FailureReason: 'DownloadFailed', Message: signed }, 'source_unreachable'],
+  [{ FailureReason: '  ', FailedReason: 'AccessDenied' }, 'permission_denied'],
+  [{ Message: 'ContentRejected' }, 'rejected'],
+  [{ FailureReason: null, Message: ' ' }, 'unspecified'],
+  [{ FailedReason: { private: signed } }, 'unspecified'],
+  [{}, 'unspecified'],
+] as const)('returns only a category when GetAsset reports Failed with %j', async (fields, failure) => {
+  const { ctx } = mock(() => ok({ Status: 'Failed', ...fields }))
+  await expect(adapter.inspect(ctx, 'asset-1')).resolves.toEqual({ state: 'rejected', failure })
+})
+
 it('does not interpret malformed or ambiguous search results as absence', async () => {
   for (const body of [{}, { Items: [{ Name: 'n', Id: 'a' }, { Name: 'n', Id: 'b' }] }]) {
     await expect(adapter.find(mock(() => ok(body)).ctx, 'n')).rejects.toThrow()

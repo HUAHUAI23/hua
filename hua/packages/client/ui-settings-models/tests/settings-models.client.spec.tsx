@@ -280,7 +280,7 @@ describe('ModelsSettingsSection', () => {
       id: 'studio', name: 'Studio', source: 'file', credential: 'own', reviews: ['image'], supports: ['video/test/demo'],
       helpUrl: 'https://example.invalid/guide', limits: {}, instructions: { zh: '先开通审核', en: 'Enable screening first' },
       settings: [
-        { type: 'text', key: 'workspace', label: { en: 'Studio ID', zh: '工作室' }, default: 'test' },
+        { type: 'text', key: 'workspace', label: { en: 'Studio ID', zh: '工作室' }, default: 'test', hint: { en: 'Enter the studio ID', zh: '填写工作室编号' } },
         { type: 'secret', key: 'token', label: { en: 'Studio key', zh: '令牌' } },
         { type: 'select', key: 'tier', label: { en: 'Tier', zh: '等级' }, default: 'free',
           createBucket: 'create', hint: { en: 'Traffic fees apply', zh: '产生流量费用' },
@@ -299,6 +299,8 @@ describe('ModelsSettingsSection', () => {
     expect(more.closest('details')?.open).toBe(false)
     fireEvent.click(more)
     expect(screen.getByDisplayValue('test').closest('details')?.open).toBe(true)
+    expect(screen.getByText('Enter the studio ID')).toBeTruthy()
+    expect(screen.getByText('Traffic fees apply')).toBeTruthy()
     const token = screen.getByLabelText('Studio key') as HTMLInputElement
     expect(token.type).toBe('password')
     fireEvent.change(token, { target: { value: 'sample' } })

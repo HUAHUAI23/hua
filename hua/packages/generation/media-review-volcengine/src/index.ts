@@ -5,11 +5,12 @@ import {
   VOLCENGINE_ARK_FORMAT, VOLCENGINE_ARK_OFFICIAL_BASE_URL, VOLCENGINE_SEEDANCE_1_5_PRO_KEY, VOLCENGINE_SEEDANCE_KEYS,
 } from '@hua/provider-callers'
 import { z } from 'zod'
-import { account, call } from './client.ts'
+import { account, call, classifyFailure } from './client.ts'
 import { createS3Relay } from './relay.ts'
 
 export { createS3Relay }
 
+const reason = z.string().trim().nullish().catch(undefined)
 const groupName = 'hua-assets'
 const id = z.string().regex(/^[\w.-]{1,128}$/)
 const group = z.object({ Id: id, GroupType: z.string().optional(), ProjectName: z.string().optional() })
@@ -80,14 +81,15 @@ export const adapter: ReviewAdapter = {
     { type: 'text', key: 'region', label: { zh: '地域', en: 'Region' }, default: 'cn-beijing' },
     { type: 'text', key: 'projectName', label: { zh: '与视频 API Key 一致的项目', en: 'Project of the video API key' }, default: 'default' },
     { type: 'text', key: 'groupId', label: { zh: '虚拟人像素材组 ID（auto 自动查建）', en: 'AIGC group ID (auto to find or create)' }, default: 'auto' },
-    { type: 'text', key: 'bucket', label: { zh: '私有中转桶（auto 自动查建）', en: 'Private relay bucket (auto to find or create)' }, default: 'auto' },
+    { type: 'text', key: 'bucket', default: 'auto', label: { zh: '中转桶名称', en: 'Relay bucket name' },
+      hint: { zh: '填 auto 自动查找', en: 'Enter auto to find a bucket automatically' } },
     {
       type: 'select', key: 'bucketConsent', default: 'deny',
-      label: { zh: '中转桶', en: 'Relay bucket' }, createBucket: 'confirm',
+      label: { zh: '没有可用的桶时', en: 'When no bucket is available' }, createBucket: 'confirm',
       hint: { zh: '新建私有桶将产生存储和流量费用', en: 'Creating a bucket incurs storage and traffic fees' },
       options: [
-        { value: 'deny', label: { zh: '仅使用已有桶', en: 'Use an existing bucket only' } },
-        { value: 'confirm', label: { zh: '我确认费用并允许创建', en: 'I accept the charges and allow creation' } },
+        { value: 'deny', label: { zh: '不新建', en: 'Do not create a bucket' } },
+        { value: 'confirm', label: { zh: '新建私有桶', en: 'Create a private bucket' } },
       ],
     },
   ],
@@ -146,10 +148,13 @@ export const adapter: ReviewAdapter = {
   async inspect(context, remoteId) {
     const result = await call(context, 'GetAsset', { Id: remoteId }, z.object({
       Status: z.enum(['Active', 'Failed', 'Processing']), Id: id.optional(), GroupId: id.optional(),
+      FailureReason: reason, FailedReason: reason, Message: reason,
     }))
     if ((result.Id && result.Id !== remoteId) || (result.GroupId && result.GroupId !== groupId(context))) throw new ReviewError('space_unavailable')
     if (result.Status === 'Active') return { state: 'ready', ref: 'asset://' + remoteId }
-    return { state: result.Status === 'Failed' ? 'rejected' : 'processing' }
+    if (result.Status === 'Processing') return { state: 'processing' }
+    const detail = result.FailureReason || result.FailedReason || result.Message
+    return { state: 'rejected', failure: detail ? classifyFailure(detail).failure : 'unspecified' }
   },
   async remove(context, remoteId) {
     await call(context, 'DeleteAsset', { Id: remoteId }, z.object({}))

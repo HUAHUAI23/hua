@@ -1,7 +1,7 @@
 /** 单机 Host 共享每份备案的在途请求。重启后的工作依据 SQLite 中的状态继续。 */
 import { z } from 'zod'
 import { type MediaInput } from '@hua/generation'
-import { ReviewError, safeFailure, type ReviewAdapter, type ReviewOperation, type ReviewRelay } from './adapter.ts'
+import { failures, ReviewError, safeFailure, type ReviewAdapter, type ReviewOperation, type ReviewRelay } from './adapter.ts'
 import { Bindings, checkedId, untilAbort, type Binding, type Registration } from './bindings.ts'
 import { Records, type ReviewRecord } from './records.ts'
 
@@ -106,7 +106,12 @@ export class Scheduler {
             const result = await adapter.inspect(context, item.remote_id)
             signal.throwIfAborted()
             if (result.state !== 'processing') await removeSource()
-            if (result.state === 'rejected') throw new ReviewError('rejected')
+            if (result.state === 'rejected') {
+              // 审核已结束，即使原因是网络错误，也不能继续轮询或自动重提。
+              const failure = failures.safeParse(result.failure).data ?? 'unspecified'
+              this.records.save(item, { state: 'rejected', failure })
+              return
+            }
             if (result.state === 'processing') {
               this.records.save(item, { failure: null, next_at: Date.now() + this.config.pollMs })
               return
@@ -189,7 +194,7 @@ export class Scheduler {
       this.records.save(item, { state: submitted ? 'pending' : item.state, failure, next_at: next, attempts: item.attempts - Number(submitted) })
     } else if (failure === 'upload_timeout') {
       this.records.save(item, { state: 'failed', failure })
-    } else if (failure === 'rejected') {
+    } else if (failure === 'rejected' || failure === 'unspecified') {
       this.records.save(item, { state: 'rejected', failure, attempts: item.attempts - Number(submitted) })
     } else if (failure === 'transient' || failure === 'source_unreachable') {
       const delayMs = item.remote_id ? this.config.pollMs * 2 : Math.min(600_000, this.config.retryMs * 2 ** Math.max(0, item.attempts - 1))

@@ -1,8 +1,9 @@
-import { kitEn, kitZh } from '@hua/ui-kit/client'
+import { generationEn, generationZh, kitEn, kitZh } from '@hua/ui-kit/client'
 
 /** English dictionary for the Hua story assets board (sentence case). */
 export const en = {
   ...kitEn,
+  ...generationEn,
   registrations: 'Media registrations', registrationHint: 'Registrations are shared within an account. Cleanup starts 10 minutes after the last task finishes.',
   registrationPending: 'Queued', registrationSubmitting: 'Uploading', registrationProcessing: 'In review', registrationReady: 'Available',
   registrationFailed: 'Failed', registrationRejected: 'Rejected', registrationDeleting: 'Pending removal',
@@ -203,6 +204,7 @@ export type AssetsLocaleKey = keyof typeof en
 /** Chinese dictionary for the Hua story assets board. */
 export const zh: Record<AssetsLocaleKey, string> = {
   ...kitZh,
+  ...generationZh,
   registrations: '备案管理', registrationHint: '同一账号可复用素材备案。最后一个任务结束 10 分钟后自动清理。',
   registrationPending: '等待备案', registrationSubmitting: '上传中', registrationProcessing: '审核中', registrationReady: '可用',
   registrationFailed: '备案失败', registrationRejected: '审核未通过', registrationDeleting: '待清理',

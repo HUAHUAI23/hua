@@ -304,12 +304,13 @@ it('starts a new review while deleting an older copy and retries only the old re
   expect(service.list()).toMatchObject([{ state: 'ready', remote_id: 'new', tasks: [next.taskId] }])
 })
 
-it('keeps the copy for cleanup when inspection rejects an accepted upload', async () => {
+it.each(['source_unreachable', 'permission_denied', 'rejected'] as const)('preserves %s on terminal rejection and keeps the copy for cleanup', async failure => {
   const { database, service, input, id } = fixture()
   const remove = vi.fn<NonNullable<ReviewAdapter['remove']>>().mockResolvedValue(undefined)
-  service.register({ ...adapter, remove, inspect: async () => ({ state: 'rejected' }) })
+  service.register({ ...adapter, remove, inspect: async () => ({ state: 'rejected', failure }) })
   await service.configure(id, adapter.id, {})
-  await expect(service.prepare(input)).rejects.toMatchObject({ failure: 'rejected', imageIndex: 1 })
+  await expect(service.prepare(input)).rejects.toMatchObject({ failure, imageIndex: 1 })
+  expect(service.registrations()).toMatchObject([{ state: 'rejected', failure }])
   expect(service.list()).toMatchObject([{ state: 'rejected', attempts: 1, remote_id: 'remote' }])
   vi.useFakeTimers()
   database.transaction(db => { service.release(db, input.taskId) })
@@ -532,6 +533,7 @@ it('reports an image upload timeout and cleans the relay key after restart witho
   expect(put.mock.calls[0]![0].signal.aborted).toBe(true)
   expect(service.settings(id).available).toBe(true)
   expect(service.list()[0]).toMatchObject({ state: 'failed', failure: 'upload_timeout', attempts: 0 })
+  expect(service.registrations()).toMatchObject([{ state: 'failed', failure: 'upload_timeout' }])
   transfer.resolve('https://private.invalid/?signature=private')
   await vi.advanceTimersByTimeAsync(0)
   expect(submit).not.toHaveBeenCalled()
@@ -710,7 +712,8 @@ it('resumes a single manual retry after restart and shares the new reference wit
   const remove = vi.fn<NonNullable<ReviewAdapter['remove']>>(async () => {})
   service.register({ ...adapter, submit, remove, inspect: async () => ({ state: 'rejected' }) })
   await service.configure(id, adapter.id, {})
-  await expect(service.prepare(input)).rejects.toMatchObject({ failure: 'rejected' })
+  await expect(service.prepare(input)).rejects.toMatchObject({ failure: 'unspecified' })
+  expect(service.registrations()).toMatchObject([{ state: 'rejected', failure: 'unspecified' }])
   database.transaction(db => { service.release(db, input.taskId) })
   const row = service.registrations()[0]!
   expect(row.canRetry).toBe(true)

@@ -39,6 +39,7 @@ export interface ReviewSummary {
   provider: string
   accounts: { name: string; id: ConnectionId }[]
   state: ReviewRecord['state']
+  failure: ReviewRecord['failure']
   tasks: GenTaskId[]
   cleanupAt: number | null
   canRetry: boolean
@@ -239,7 +240,7 @@ export class MediaReviewService implements TaskMediaReview {
     }
   }
 
-  /** @returns 备案所属连接、占用与清理计划。 */
+  /** @returns 备案所属连接、状态、失败类别、占用与清理计划。 */
   registrations(): ReviewSummary[] {
     const connections = this.#bindings.host.connections.list('video')
     const bindings = this.#bindings.all()
@@ -256,7 +257,7 @@ export class MediaReviewService implements TaskMediaReview {
         && !!this.#scheduler.binding(item)
       return {
         id: item.id, mediaId: item.media_id, provider: entry?.adapter.name ?? item.adapter, accounts,
-        state: item.state, tasks: item.tasks, cleanupAt: item.release_at, canRetry,
+        state: item.state, failure: item.failure, tasks: item.tasks, cleanupAt: item.release_at, canRetry,
         canDelete: idle, remoteDeletion: !!entry?.adapter.remove,
       }
     })
@@ -353,8 +354,7 @@ export class MediaReviewService implements TaskMediaReview {
       if (used.length !== inputs.size || used.some(item => !inputs.has(item.media_id))) throw new ReviewError('rejected')
       const failed = used.find(item => item.state === 'rejected' || item.state === 'failed')
       if (failed) {
-        const reason = failed.failure === 'upload_timeout' || failed.failure === 'source_unreachable'
-          ? failed.failure : failed.state === 'rejected' ? 'rejected' : 'transient'
+        const reason = failed.failure ?? 'unspecified'
         throw new ReviewError(reason, false, imageNumber(failed.media_id))
       }
       const ready = used.filter(item => item.state === 'ready').length
@@ -433,7 +433,7 @@ export class ReviewController extends TypertRemoteService {
 
   constructor(ctx: Context) { super(ctx, 'mediaReviewRemote', { namespace: 'mediaReview' }) }
 
-  /** @returns 本机备案与使用中的任务。 */
+  /** @returns 本机备案、失败类别与使用中的任务。 */
   @Remote('list')
   list(): ReviewSummary[] { return this.ctx.mediaReview.registrations() }
 

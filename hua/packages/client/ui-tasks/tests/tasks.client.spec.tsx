@@ -234,11 +234,13 @@ describe('task list', () => {
     const bench = setup([
       makeItem({ status: 'queued', modelDisplay: { unavailable: false, revision: 1, review: { ready: 1, total: 2 } } }),
       makeItem({ status: 'failed', errorCode: 'HUA_TASK_MEDIA_REVIEW_FAILED', errorDetail: 'HUA_MEDIA_REVIEW_REJECTED:2' }),
+      makeItem({ status: 'failed', errorCode: 'HUA_TASK_MEDIA_REVIEW_FAILED', errorDetail: 'HUA_MEDIA_REVIEW_UNSPECIFIED:3' }),
     ])
     const view = await mount(bench, { language })
     fireEvent.click(entry()!)
     expect(await view.findByText(copy.reviewProgress + ' 1/2')).toBeTruthy()
     expect(view.getByText(copy.reviewImage + ' 2 · ' + copy.reviewDenied)).toBeTruthy()
+    expect(view.getByText(copy.reviewImage + ' 3 · ' + copy.reviewUnspecified)).toBeTruthy()
     expect(view.container.textContent).not.toContain('HUA_MEDIA_REVIEW')
   })
 

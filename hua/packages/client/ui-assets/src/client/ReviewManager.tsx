@@ -3,7 +3,7 @@ import { useCallback, useRef, useState, type MouseEvent } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { IconLayersOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ReviewSummary } from '@hua/media-review/types'
-import { Button, ConfirmDeleteDialog, Dialog, EmptyState } from '@hua/ui-kit/client'
+import { Button, ConfirmDeleteDialog, Dialog, EmptyState, reviewFailureText } from '@hua/ui-kit/client'
 import type { StoryAssetsBoardProps } from './StoryAssetsBoard.tsx'
 import type { LibraryActions } from './LibraryActions.tsx'
 import { assetMediaThumbUrl } from './ref-preview.ts'
@@ -80,11 +80,14 @@ export function ReviewManager({ actions, library, t, close }: {
     <div className={css.reviews}>
       {items.map(item => {
         const uses = locations.data?.filter(use => use.mediaId === item.mediaId) ?? []
+        const terminal = item.state === 'rejected' || item.state === 'failed'
+        const failure = reviewFailureText(item.failure ?? (terminal ? 'unspecified' : undefined), undefined, t)
         const busy = mutation.isPending && mutation.variables.item.id === item.id
         return <article key={item.id} className={css.review}>
           <img src={assetMediaThumbUrl(item.mediaId)} alt="" loading="lazy" />
           <div>
             <strong>{t(states[item.state])}</strong>
+            {failure && <div>{failure}</div>}
             <div>{t('registrationAccount')} · {account(item, t)}</div>
             <div>{t('registrationUsage')} · {uses.map(use => use.canvasTitle + ' / ' + use.nodeTitle).join(', ')
               || (locations.isError ? t('usesFailed') : locations.isPending ? t('checkingUses') : t('registrationUnused'))}</div>

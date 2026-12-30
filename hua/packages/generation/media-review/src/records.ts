@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { GenTaskIdSchema, MediaObjectIdSchema } from '@hua/contracts'
 import type { HuaDb, SqliteSession } from '@hua/db'
 import { uuidv7, type GenTaskId, type MediaObjectId } from '@hua/ids'
-import { ReviewError } from './adapter.ts'
+import { failures, ReviewError, type ReviewFailure } from './adapter.ts'
 import type { Binding } from './bindings.ts'
 import { LIVE_RECORD } from './schema.ts'
 
@@ -13,7 +13,7 @@ const record = z.object({
   id: z.string(), media_id: MediaObjectIdSchema, adapter: z.string(), space: z.string(),
   state: z.enum(['pending', 'submitting', 'processing', 'ready', 'failed', 'rejected', 'deleting']),
   attempts: z.int().nonnegative(), next_at: z.int(), release_at: z.int().nullable(),
-  remote_id: z.string().min(1).nullable(), ref: z.string().min(1).nullable(), failure: z.string().nullable(),
+  remote_id: z.string().min(1).nullable(), ref: z.string().min(1).nullable(), failure: failures.nullable(),
 })
 export type ReviewRecord = z.infer<typeof record>
 
@@ -115,7 +115,7 @@ export class Records {
     [Date.now(), Date.now(), item.id, item.state, item.release_at, Date.now(), Number(immediate)]).changes !== 0)
   }
 
-  finishRemoval(id: string, failure?: string) {
+  finishRemoval(id: string, failure?: ReviewFailure) {
     this.database.transaction(db => failure
       ? db.run("UPDATE media_review_records SET release_at=?,failure=?,updated_at=? WHERE id=? AND state='deleting'",
         [Date.now() + 300_000, failure, Date.now(), id])

@@ -4,7 +4,7 @@
 
 `groupId` 默认 `auto`，在当前项目查找或创建名为 `hua-assets` 的 AIGC 素材组。重名请指定组 ID。备案只处理图片。客户端按密钥和操作限速，使用[创建素材](https://docs.volcengine.com/docs/ark/create-asset-api?lang=zh)和[查询列表](https://docs.volcengine.com/docs/ark/list-assets-api?lang=zh)的 2024-01-01 接口。模糊匹配后按名称精确找回，无法确认唯一结果时停止提交。
 
-默认使用同地域的 [TOS S3 端点](https://docs.volcengine.com/docs/torch-object-storage/compatibility-with-the-amazon-s-3-protocol?lang=zh)，其他 S3 服务可通过 `createS3Relay(endpoint)` 指定可信虚拟主机域名。配置时会列出本账号的桶。`bucket` 可以指定已有的私有桶，或用 `auto` 按桶主和地域查找专用桶。自动建桶需要用户主动选择 `bucketConsent=confirm`，会产生存储和流量费用。请使用仅桶主有权访问、无额外桶策略且未启用版本控制的桶。
+默认使用同地域的 [TOS S3 端点](https://docs.volcengine.com/docs/torch-object-storage/compatibility-with-the-amazon-s-3-protocol?lang=zh)，其他 S3 服务可通过 `createS3Relay(endpoint)` 指定可信虚拟主机域名。配置时会列出本账号的桶。「中转桶名称」（`bucket`）可以指定已有的私有桶，填 `auto` 自动查找本账号在该地域的专用桶。「没有可用的桶时」（`bucketConsent`）默认为「不新建」。选择「新建私有桶」只授权本次检查，会产生存储和流量费用。请使用仅桶主有权访问、无额外桶策略且未启用版本控制的桶。
 
 检查缺少自动命名的私有桶时，表单在费用提示旁提供「新建私有桶」。授权只用于本次检查，指定名称的桶必须已存在。中转需要列桶、读 ACL、策略、版本与生命周期、设置生命周期、上传、下载及删除权限。配置只追加当前账号中转前缀的[一天过期规则](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutBucketLifecycleConfiguration.html)，同名规则冲突会停止配置。每次上传前复核访问权限与过期规则，签名 GET 地址有效一小时。异步审核结束删除原件，中断或清理失败时由桶的生命周期清除。
 

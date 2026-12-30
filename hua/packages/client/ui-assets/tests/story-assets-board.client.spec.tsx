@@ -1254,6 +1254,36 @@ it.each([true, false])('offers one guide action and the other in the header with
   expect(within(await view.findByRole('dialog')).getByText(zh.typeProp)).toBeTruthy()
 })
 
+it('shows shared failure guidance on each registration with a reason and explains missing reasons', async () => {
+  const { actions } = createFakeActions([])
+  const queryClient = createStoryAssetsQueryClient()
+  onTestFinished(() => { queryClient.clear() })
+  const row = {
+    mediaId: newMediaObjectId(), provider: 'Studio', accounts: [], tasks: [],
+    cleanupAt: 1700000000000, canRetry: true, canDelete: true, remoteDeletion: false,
+  }
+  const view = render(<AssetLibrary actions={actions} queryClient={queryClient} t={createTranslator('zh')} openStory={vi.fn()}
+    listMedia={async () => ({ items: [] })}
+    library={{ currentCanvas: () => undefined, reference: vi.fn(), uses: async () => [],
+      reviews: { list: async () => [
+        { ...row, id: 'denied', state: 'rejected', failure: 'rejected' },
+        { ...row, id: 'unknown', state: 'rejected', failure: 'unspecified' },
+        { ...row, id: 'timeout', state: 'failed', failure: 'upload_timeout' },
+        { ...row, id: 'cleanup', state: 'deleting', failure: 'permission_denied', canRetry: false },
+        { ...row, id: 'ready', state: 'ready', failure: null, canRetry: false },
+      ], retry: vi.fn(), remove: vi.fn() },
+      add: vi.fn(), remove: vi.fn(), save: vi.fn(), view: vi.fn() }}
+  />)
+  fireEvent.click(view.getByRole('button', { name: '备案管理' }))
+  const dialog = within(await view.findByRole('dialog', { name: '备案管理' }))
+  const rows = await dialog.findAllByRole('article')
+  expect(rows[0]?.textContent).toContain('备案被拒，请更换图片')
+  expect(rows[1]?.textContent).toContain('厂商未说明原因')
+  expect(rows[2]?.textContent).toContain('备案上传超时，请减小文件后重试')
+  expect(rows[3]?.textContent).toContain('请检查厂商权限和视频连接的素材备案设置')
+  expect(rows[4]?.textContent).not.toContain('厂商未说明原因')
+})
+
 it('shows account and usage, blocks removal while occupied and keeps failed deletion visible', async () => {
   const { actions } = createFakeActions([])
   const t = createTranslator('zh')
@@ -1261,7 +1291,7 @@ it('shows account and usage, blocks removal while occupied and keeps failed dele
   onTestFinished(() => { queryClient.clear() })
   const mediaId = newMediaObjectId()
   const row = {
-    id: 'record', mediaId, state: 'ready', provider: 'Studio', accounts: [], tasks: [],
+    id: 'record', mediaId, state: 'ready', failure: null, provider: 'Studio', accounts: [], tasks: [],
     cleanupAt: 1700000000000, canRetry: false, canDelete: true, remoteDeletion: false,
   } satisfies import('@hua/media-review/types').ReviewSummary
   const remove = vi.fn().mockRejectedValue(new Error('offline'))

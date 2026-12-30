@@ -1328,7 +1328,7 @@ describe('用量与账号只读工具', () => {
 it('scopes registration tools to readable media and invalidates confirmation after a change', async () => {
   const { ctx, invokeTool, create } = await setup()
   const item = {
-    id: 'review', mediaId, provider: 'Studio', accounts: [], tasks: [], state: 'failed',
+    id: 'review', mediaId, provider: 'Studio', accounts: [], tasks: [], state: 'failed', failure: 'upload_timeout',
     canRetry: true, canDelete: true, cleanupAt: 1, remoteDeletion: true,
   } satisfies import('@hua/media-review').ReviewSummary
   const outside = { ...item, id: 'other', mediaId: newMediaObjectId() }

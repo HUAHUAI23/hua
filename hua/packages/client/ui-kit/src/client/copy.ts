@@ -63,6 +63,8 @@ export type KitTranslate = (key: KitLocaleKey) => string
 /** Guidance shared by the task queue, generation cards and canvas. */
 export const generationEn = {
   reviewProgress: 'Registering media', reviewImage: 'Image', reviewDenied: 'Registration rejected. Replace the image.',
+  reviewUnspecified: 'The provider gave no reason.',
+  reviewSource: 'The provider could not fetch the media. Check the relay and retry.',
   reviewAccess: 'Check the provider permissions and media registration settings.',
   reviewUpload: 'Registration upload timed out. Try a smaller file.',
   reviewFailure: 'Media registration failed. Check the connection and retry.',
@@ -84,6 +86,8 @@ export const generationEn = {
 /** Chinese guidance for the same task states. */
 export const generationZh: Record<keyof typeof generationEn, string> = {
   reviewProgress: '素材备案中', reviewImage: '图片', reviewDenied: '备案被拒，请更换图片',
+  reviewUnspecified: '厂商未说明原因',
+  reviewSource: '厂商无法读取素材，请检查中转设置后重试',
   reviewAccess: '请检查厂商权限和视频连接的素材备案设置',
   reviewUpload: '备案上传超时，请减小文件后重试',
   reviewFailure: '素材备案失败，请检查网络后重试',
@@ -115,13 +119,29 @@ export function generationPause(task?: { status?: string; modelDisplay?: { unava
   if (task.status === 'downloading' && task.cloudDisplay) return 'modelCloudDownload'
 }
 
-/** @param code 生成任务错误码。@param detail 备案原因和可选图片序号。@param t 当前语言。@returns 可展示的失败原因。 */
+function reviewMessage(reason: string | undefined) {
+  switch (reason) {
+    case 'unspecified': return 'reviewUnspecified'
+    case 'rejected': return 'reviewDenied'
+    case 'upload_timeout': return 'reviewUpload'
+    case 'source_unreachable': return 'reviewSource'
+    case 'bucket_missing':
+    case 'auth_failed':
+    case 'permission_denied':
+    case 'space_unavailable': return 'reviewAccess'
+    case 'transient': return 'reviewFailure'
+    default: return undefined
+  }
+}
+
+/** @param code 备案失败类别或生成任务错误码。@param detail 任务中的备案原因和可选图片序号。@param t 当前语言。@returns 可展示的失败原因。 */
 export function reviewFailureText(code: string | undefined, detail: string | undefined, t: (key: keyof typeof generationEn) => string) {
-  if (code !== 'HUA_TASK_MEDIA_REVIEW_FAILED' && code !== 'HUA_MEDIA_REVIEW_UPLOAD_TIMEOUT') return
+  if (code !== 'HUA_TASK_MEDIA_REVIEW_FAILED' && code !== 'HUA_MEDIA_REVIEW_UPLOAD_TIMEOUT') {
+    const message = reviewMessage(code)
+    return message && t(message)
+  }
   const match = /^HUA_MEDIA_REVIEW_([A-Z_]+)(?::([1-9][0-9]*))?$/.exec(detail ?? '')
   if (code === 'HUA_MEDIA_REVIEW_UPLOAD_TIMEOUT' && !match) return
-  const reason = match?.[1]
   const prefix = match?.[2] ? t('reviewImage') + ' ' + match[2] + ' · ' : ''
-  return prefix + t(reason === 'REJECTED' ? 'reviewDenied' : reason === 'UPLOAD_TIMEOUT' ? 'reviewUpload'
-    : reason === 'AUTH_FAILED' || reason === 'PERMISSION_DENIED' || reason === 'SPACE_UNAVAILABLE' ? 'reviewAccess' : 'reviewFailure')
+  return prefix + t(reviewMessage(match?.[1]?.toLowerCase()) ?? 'reviewFailure')
 }

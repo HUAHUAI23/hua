@@ -34,7 +34,7 @@ function visible(ctx: Context, exec: ToolExecution) {
 /** @param ctx 已提供本机素材备案服务的 Host。 */
 export function registerReviews(ctx: Context) {
   ctx.huaTools.register(defineHuaTool({
-    name: 'list_media_reviews', description: '查询当前画布或项目的素材备案、账号、使用任务和清理时间（毫秒）。',
+    name: 'list_media_reviews', description: '查询当前画布或项目的素材备案、失败类别、账号、使用任务和清理时间（毫秒）。',
     parameters: {}, output, hua: { sideEffect: 'read', kind: 'instant' },
     execute(_, exec) {
       return Promise.resolve(JSON.stringify(visible(ctx, exec)))

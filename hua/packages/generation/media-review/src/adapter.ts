@@ -6,7 +6,7 @@ import type { MediaObject, OpenedMedia } from '@hua/media-store'
 import type { HttpTransport } from '@hua/provider-callers'
 import { z } from 'zod'
 
-const failures = z.enum(['bucket_missing', 'auth_failed', 'permission_denied', 'space_unavailable', 'rejected', 'source_unreachable', 'upload_timeout', 'transient'])
+export const failures = z.enum(['unspecified', 'bucket_missing', 'auth_failed', 'permission_denied', 'space_unavailable', 'rejected', 'source_unreachable', 'upload_timeout', 'transient'])
 export type ReviewFailure = z.infer<typeof failures>
 
 /** 插件只返回错误类别。限流表示请求被明确拒收，不占上传次数。 */
@@ -30,7 +30,7 @@ const text = z.string().trim().min(1).max(256)
 const label = z.strictObject({ zh: text, en: text })
 const field = { key: text.regex(/^[a-zA-Z][a-zA-Z0-9_]*$/).refine(key => !Object.hasOwn(Object.prototype, key)), label }
 const setting = z.discriminatedUnion('type', [
-  z.strictObject({ ...field, type: z.literal('text'), default: text.optional() }),
+  z.strictObject({ ...field, type: z.literal('text'), default: text.optional(), hint: label.optional() }),
   z.strictObject({ ...field, type: z.literal('secret') }),
   z.strictObject({ ...field, type: z.literal('select'), default: text.optional(),
     createBucket: text.optional(), hint: label.optional(),
@@ -78,7 +78,7 @@ export type ReviewUpload = { name: string; kind: MediaInput['kind']; mime: strin
 )
 
 /** 只接受就绪记录的引用，拒绝原因用受控错误码表示。 */
-export type Inspection = { state: 'processing' } | { state: 'rejected' } | { state: 'ready'; ref: string }
+export type Inspection = { state: 'processing' } | { state: 'rejected'; failure?: ReviewFailure } | { state: 'ready'; ref: string }
 
 /** 插件每次只做一个操作。find 只有确定不存在时才返回 undefined。 */
 export type ReviewAdapter = z.input<typeof metadata> & {

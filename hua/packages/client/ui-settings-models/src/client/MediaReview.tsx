@@ -148,7 +148,7 @@ function ReviewField({ field, value, busy, change, lang, t, saved }: {
   const label = field.label[lang]
   const choose = useCallback((next: string) => { change(field.key, next) }, [change, field.key])
   const edit = useCallback((event: ChangeEvent<HTMLInputElement>) => { choose(event.target.value) }, [choose])
-  return <Field label={label} hint={field.type === 'select' ? field.hint?.[lang] : undefined}>
+  return <Field label={label} hint={field.type === 'secret' ? undefined : field.hint?.[lang]}>
     {field.type === 'select' ? <Select aria-label={label} value={value} disabled={busy} onChange={choose}
       options={field.options.map(item => ({ label: item.label[lang], value: item.value }))} />
       : field.type === 'secret' ? <SecretInput t={t} value={value} disabled={busy} onChange={edit}
