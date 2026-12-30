@@ -1,5 +1,5 @@
 /** @hua/playbooks Host 插件真实装配测试：Peer 权限与单次报价台账、CHN 工作台链派发与冷启动顺序恢复。 */
-import { copyFile, mkdtemp, rm } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -8,6 +8,7 @@ import TypertGateway from '@deepseek-ai/dsh-api-gateway'
 import RemoteAccess from '@deepseek-ai/dsh-api-remote-access'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { Peer } from '@deepseek-ai/dsh-client-connection'
+import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -22,6 +23,7 @@ import type { ModelKey } from '@hua/contracts'
 import { Config, HuaDatabase } from '@hua/db'
 import * as documents from '@hua/documents'
 import { newCanvasId, newProjectId, uuidv7, type CanvasId, type ProjectId } from '@hua/ids'
+import * as knowledge from '@hua/knowledge'
 import * as playbooks from '@hua/playbooks'
 import {
   type MethodDefinition,
@@ -311,6 +313,36 @@ it('没有工作区时同名作品并发打开只各建一个会话，归档、�
   expect(() => ensure(one.id)).toThrow('HUA_PLY_NOT_FOUND')
   expect(await ensure(two.id)).toBe(b)
   expect(open).toHaveBeenCalledTimes(2)
+})
+
+it('报价带入作品知识库目录与常用全文，关闭后不能拿旧报价发起写作', async () => {
+  const { state, first, agent, ownerA, work, step } = await openWritingStep(1)
+  vi.stubEnv('HUA_HOME', state.home)
+  onTestFinished(() => vi.unstubAllEnvs())
+  const { ctx } = first
+  await ctx.plugin(LocalFileSystem, { cwd: state.home })
+  await ctx.plugin(knowledge)
+  const book = ctx.knowledge.createLibrary({ name: '渡口世界观' })
+  const folder = join(state.home, 'knowledge', book.id, '知识库')
+  await mkdir(folder, { recursive: true })
+  await writeFile(join(folder, '设定.md'), '午夜渡船只点一盏灯')
+  await writeFile(join(folder, '年表.md'), '不应自动携带')
+  const owner = { kind: 'work', id: work.id } as const
+  ctx.knowledge.reference(owner, book.id, true)
+  await ctx.knowledgeFiles.setAlways(book.id, '知识库/设定.md', true)
+  const estimate = () => first.invoke<Quote>(ownerA, 'estimate', { step })
+  const start = (quote: Quote) => first.invoke<RunView>(ownerA, 'run', { step, quoteId: quote.id, requestId: uuidv7() })
+  const initial = await estimate()
+  ctx.knowledge.reference(owner, book.id, false)
+  await expect(start(initial)).rejects.toBeDefined()
+  expect(first.adapter.requests).toHaveLength(0)
+  ctx.knowledge.reference(owner, book.id, true)
+  await first.waitForWriting(await start(await estimate()), agent.id)
+  const request = JSON.stringify(first.adapter.requests)
+  expect(request).toContain('午夜渡船只点一盏灯')
+  expect(request).toContain('年表.md')
+  expect(request).not.toContain('不应自动携带')
+  expect(ctx.playbooks.read(work.id).creativeNotes).toBeFalsy()
 })
 
 it('工作台逐集写作与采纳只产生三次写稿请求，不向会话投递完成消息', async () => {

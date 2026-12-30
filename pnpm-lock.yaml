@@ -4787,6 +4787,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/knowledge':
+        specifier: workspace:~
+        version: link:../../agent/knowledge
       '@hua/policy':
         specifier: workspace:~
         version: link:../../agent/policy

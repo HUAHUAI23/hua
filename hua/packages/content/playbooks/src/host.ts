@@ -24,7 +24,8 @@ import {
   type ResolvedPlaybookAccess,
 } from './remote-context.ts'
 import { acknowledgeWritingNotice } from './stored-runs.ts'
-import { mapRunError } from './step-request.ts'
+import { writingKnowledge } from './writing-knowledge.ts'
+import { canonicalDigest, mapRunError } from './step-request.ts'
 import { createPlaybookRunner } from './runner.ts'
 import type { AutoWriteId, AutoWriteQuote, AutoWriteView, Quote, QuoteId, StepDefinition } from './types.ts'
 
@@ -82,6 +83,7 @@ function isLiveOwnerPeer(peer: PeerScope): boolean {
 export function mountPlaybooksHost(ctx: Context): void {
   ctx.inject(['documents', 'chains', 'playbookChains', 'jobs'], host => {
     const sessions = writingSessions(host)
+    const knowledge = writingKnowledge(host)
     const peerLedgers = new Map<string, PeerQuoteLedger>()
     const activePeers = new Map<string, PeerScope>()
     const autoWriteWaiters = new Map<AutoWriteId, (view: AutoWriteView & { readonly terminal?: 'completed' | 'cancelled' }) => void>()
@@ -377,6 +379,7 @@ export function mountPlaybooksHost(ctx: Context): void {
       documents: host.documents,
       logger: host.logger('hua-playbooks'),
       recoverOnStart: true,
+      knowledge: id => knowledge.read(id),
       canAccess,
       approved(quote) {
         const tool = getPlaybookToolInvocation()
@@ -400,7 +403,7 @@ export function mountPlaybooksHost(ctx: Context): void {
         const { session } = resolveSessionBinding(writingSessionId(scriptId))
         const source = host.get('connections')?.sourceFor('llm') ?? 'byok'
         const price = route && resolveLiveChatModelPrice(host, route.provider, route.model)
-        return JSON.stringify([session.id, source, price])
+        return JSON.stringify([session.id, source, price, canonicalDigest(knowledge.read(scriptId))])
       },
       async beforeAutoWriteStep(scope, step, origin) {
         await withBackgroundOrigin(origin, () => prepareModelsForStep(scope, step.scriptId, step.stageId, step.stepId))
@@ -488,6 +491,7 @@ export function mountPlaybooksHost(ctx: Context): void {
       const sessionId = await sessions.ensure(scriptId)
       const { session, owner } = resolveSessionBinding(sessionId)
       try {
+        await knowledge.prepare(scriptId, controller.signal)
         const stage = view.method.stages.find(item => item.id === stageId)
         const targets = stepId
           ? stage?.steps.filter(item => item.id === stepId) ?? []
@@ -529,6 +533,7 @@ export function mountPlaybooksHost(ctx: Context): void {
       },
       remove(edit) {
         runner.remove(edit)
+        knowledge.remove(edit.scriptId)
         sessions.changed(edit.scriptId)
       },
       async listModels(scope) {
