@@ -84,7 +84,7 @@ export function MaterialEntries(props: Omit<MaterialsProps, 'onClose'>) {
   const entry = (id: keyof typeof entries) => <MaterialEntry id={id} open={open} t={t} />
 
   return <>
-    {episodic.length > 0 && view.episodes.length > 0 && entry('episodeStructure')}
+    {episodic.some(item => item.stage.id === view.focus.stageId) && view.episodes.length > 0 && view.episodeCount !== null && entry('episodeStructure')}
     {entry('materials')}
     {entry('creativeNotes')}
     {people.length > 0 && entry('characterStage')}

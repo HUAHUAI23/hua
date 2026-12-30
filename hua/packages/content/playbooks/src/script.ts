@@ -188,6 +188,9 @@ export class ScriptState {
     const title = 'title' in change ? change.title.trim() : ''
     if ('title' in change && !title) throw new PlaybookError('HUA_PLY_MISSING_INPUT')
     switch (change.kind) {
+      case 'replaceUnfinished':
+        // 未完成正文只由持有运行记录的 runner 提供。
+        throw new PlaybookError('HUA_PLY_NOT_FOUND')
       case 'addMaterial':
         if (!change.text.trim()) throw new PlaybookError('HUA_PLY_MISSING_INPUT')
         this.supplements.push({ documentId: create(title, change.text), title, selections: [] })

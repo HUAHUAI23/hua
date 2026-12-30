@@ -6,13 +6,14 @@ import { useMutation } from '@tanstack/react-query'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { assetUses } from './asset-uses.ts'
 import type { CanvasAssetLinks } from '@hua/ui-layout/client'
-import { CloseButton, ToolbarButton } from '@hua/ui-kit/client'
+import { CloseButton, Select, ToolbarButton } from '@hua/ui-kit/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { uuidv7, type CanvasId, type MediaObjectId } from '@hua/ids'
 import type {
   AssetDetail,
   AssetImage,
   AssetImageId,
+  ImageResultPolicy,
   AssetVariant,
   AssetView,
   VariantId,
@@ -85,6 +86,13 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+function ImageStatus({ image, t }: { image: AssetImage; t: Translate }) {
+  const reasons = image.outdatedReasons
+  if (!reasons?.length) return null
+  return <p className={css.fieldHint}>{t(reasons.length > 1 ? 'outdatedBoth'
+    : reasons.includes('style') ? 'outdatedStyle' : 'outdatedDescription')}</p>
 }
 
 const GALLERY_COLUMNS = 2
@@ -306,6 +314,11 @@ export function AssetDetailPanel({
     [activeVariant, detail],
   )
 
+  const candidates = useMemo(() => detail?.candidates?.filter(item => item.variantId === activeVariant?.id) ?? [],
+    [detail, activeVariant])
+  const candidateViewerItems = useMemo(() => detail && activeVariant
+    ? buildViewerItems(detail, lookTitle(activeVariant), candidates) : [], [detail, activeVariant, lookTitle, candidates])
+
   const ownViewerItems = useMemo<readonly MediaViewerItem[]>(
     () => (detail && activeVariant && imageResolution
       ? buildViewerItems(detail, lookTitle(activeVariant), imageResolution.own)
@@ -426,7 +439,12 @@ export function AssetDetailPanel({
     actions.openMedia(request)
   }, [actions])
 
-  const handleGenerateOrLocateOnCanvas = useCallback((): void => {
+  const producer = detail && activeVariant && links?.imageProducer(activeVariant.id, detail.imageNodes)
+  const [draftPolicy, setDraftPolicy] = useState<{ variantId: VariantId; value: ImageResultPolicy }>()
+  const savedPolicy = detail?.imageNodes?.find(item => item.nodeId === producer && item.variantId === activeVariant?.id)?.resultPolicy
+  const policy = savedPolicy ?? (draftPolicy && draftPolicy.variantId === activeVariant?.id ? draftPolicy.value : 'primary')
+
+  const handleGenerateOrLocateOnCanvas = useCallback((resultPolicy: ImageResultPolicy): void => {
     if (!detail) return
     if (!activeCanvasId) {
       setCanvasNotice({ status: 'no-canvas' })
@@ -435,6 +453,7 @@ export function AssetDetailPanel({
     setCanvasNotice(null)
     openNodeMutation.mutate({
       canvasId: activeCanvasId,
+      resultPolicy,
       assetId: detail.id,
       ...(activeVariant ? { variantId: activeVariant.id } : {}),
     }, {
@@ -446,6 +465,12 @@ export function AssetDetailPanel({
       },
     })
   }, [activeCanvasId, activeVariant, detail, openNodeMutation])
+
+  const changePolicy = useCallback((value: ImageResultPolicy) => {
+    if (!activeVariant) return
+    if (producer) handleGenerateOrLocateOnCanvas(value)
+    else setDraftPolicy({ variantId: activeVariant.id, value })
+  }, [activeVariant, handleGenerateOrLocateOnCanvas, producer])
 
   const markThumbFailed = useCallback((imageId: AssetImageId): void => {
     setFailedThumbIds(prev => {
@@ -471,7 +496,7 @@ export function AssetDetailPanel({
           aria-label={image.caption?.trim() || `${t('galleryOpenViewer')} ${index + 1}`}
           className={css.galleryThumbButton}
           onClick={() => {
-            handleOpenViewer(ownViewerItems, index)
+            handleOpenViewer(image.candidateReason ? candidateViewerItems : ownViewerItems, index)
           }}
           type="button"
         >
@@ -493,25 +518,27 @@ export function AssetDetailPanel({
 
         {image.caption && <p className={css.galleryCaption} title={image.caption}>{image.caption}</p>}
 
-        <div className={css.galleryCardActions}>
+        {image.candidateReason === 'selection_changed' && <p className={css.fieldHint}>{t('selectionChanged')}</p>}
+        <ImageStatus image={image} t={t} />
+        <div className={image.candidateReason || image.outdatedReasons?.length ? css.variantItemActions : css.galleryCardActions}>
           {!image.isPrimary ? (
             <button
               className={css.cardActionButton}
-              disabled={updateImageMutation.isPending || !actions.updateImage}
+              disabled={updateImageMutation.isPending || removeImageMutation.isPending || !actions.updateImage}
               onClick={() => { handleSetPrimary(image) }}
               type="button"
             >
-              {t('gallerySetPrimary')}
+              {t(image.candidateReason ? 'adoptCandidate' : 'gallerySetPrimary')}
             </button>
           ) : null}
           <button
             className={css.dangerGhostButton}
             data-testid={`hua-gallery-remove-${image.refKey}`}
-            disabled={removeImageMutation.isPending || !actions.removeImage}
+            disabled={removeImageMutation.isPending || updateImageMutation.isPending || !actions.removeImage}
             onClick={() => { handleRemoveImage(image) }}
             type="button"
           >
-            {t('galleryRemove')}
+            {t(image.candidateReason ? 'dismissCandidate' : 'galleryRemove')}
           </button>
         </div>
       </div>
@@ -527,6 +554,7 @@ export function AssetDetailPanel({
     handleSetPrimary,
     markThumbFailed,
     lookTitle,
+    candidateViewerItems,
     ownViewerItems,
     removeImageMutation.isPending,
     t,
@@ -568,6 +596,7 @@ export function AssetDetailPanel({
               {t('galleryInheritedBadge', { title: lookTitle(fromVariant) })}
             </span>
           </button>
+          <ImageStatus image={image} t={t} />
         </div>
       )
     },
@@ -575,7 +604,6 @@ export function AssetDetailPanel({
   )
 
   const displayAsset = detail ?? asset
-  const producer = detail && activeVariant && links?.imageProducer(activeVariant.id, detail.images)
   const closeMenu = useCallback(() => { setMenuOpen(false) }, [])
   const toggleMenu = useCallback(() => { setMenuOpen(open => !open) }, [])
   const selectAction = useCallback((id: string) => {
@@ -682,9 +710,9 @@ export function AssetDetailPanel({
                   <AssetImageUpload key={detail.id} actions={actions} detail={detail} variantId={activeVariant.id} t={t} />
                 </div>
 
-                {removeImageMutation.error ? (
+                {removeImageMutation.error || updateImageMutation.error ? (
                   <p className={css.errorText} role="alert">
-                    {t(mapAssetErrorKey(removeImageMutation.error))}
+                    {t(mapAssetErrorKey(removeImageMutation.error ?? updateImageMutation.error))}
                   </p>
                 ) : null}
 
@@ -704,6 +732,18 @@ export function AssetDetailPanel({
                   </p>
                 )}
 
+                {candidates.length > 0 && (
+                  <div className={css.inheritedGallery}>
+                    <h4 className={css.inheritedTitle}>{t('candidates')}</h4>
+                    <VirtualizedGalleryGrid
+                      estimatedRowHeight={OWN_GALLERY_ROW_HEIGHT}
+                      items={candidates}
+                      key={`candidates-${activeVariant.id}`}
+                      renderItem={renderOwnGalleryItem}
+                      testId="hua-asset-candidates"
+                    />
+                  </div>
+                )}
                 {imageResolution.inherited.length > 0 ? (
                   <div className={css.inheritedGallery} data-testid="hua-asset-gallery-inherited">
                     <h4 className={css.inheritedTitle}>{t('galleryInheritedTitle')}</h4>
@@ -718,11 +758,25 @@ export function AssetDetailPanel({
               </section>
             ) : null}
             <div className={css.canvasActionBar}>
+              <div className={css.field}>
+                <span className={css.fieldHint}>{t('resultPolicy')}</span>
+                <Select<ImageResultPolicy>
+                  aria-label={t('resultPolicy')}
+                  disabled={!activeVariant || !actions.openImageNode || openNodeMutation.isPending}
+                  value={policy}
+                  options={[
+                    { value: 'primary', label: t('primaryResult') },
+                    { value: 'additional', label: t('additionalResult') },
+                    { value: 'candidate', label: t('candidateResult') },
+                  ]}
+                  onChange={changePolicy}
+                />
+              </div>
               <button
                 className={css.primaryButton}
                 data-testid="hua-asset-generate-canvas-btn"
                 disabled={!actions.openImageNode || openNodeMutation.isPending}
-                onClick={handleGenerateOrLocateOnCanvas}
+                onClick={() => { handleGenerateOrLocateOnCanvas(policy) }}
                 type="button"
               >
                 {openNodeMutation.isPending ? t('generatingOnCanvas') : t(producer ? 'viewImageNode' : 'generateReference')}

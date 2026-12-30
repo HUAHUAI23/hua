@@ -7,8 +7,9 @@ import { uuidv7 } from '@hua/ids'
 import type { AutoWriteView, Position, RequestId, ScriptView } from '@hua/playbooks/types'
 import { Button } from '@hua/ui-kit/client'
 import { extractUnpricedModel, mapPlaybookErrorKey } from './domain.ts'
-import { deriveStageEpisodeScope, formatAutoWriteCost } from './episodeScope.ts'
-import { formatMessage, STOPPED, type PlaybooksLocaleKey, type TranslateFn } from './locales.ts'
+import { autoWriteProgress, deriveStageEpisodeScope, formatAutoWriteCost } from './episodeScope.ts'
+import { isWriting } from './liveWriting.ts'
+import { formatMessage, type PlaybooksLocaleKey, type TranslateFn } from './locales.ts'
 import { samePosition } from './progress.ts'
 import { useAutoWriteQuote, type PlaybooksActions } from './queries.ts'
 import { useHandler } from './useHandler.ts'
@@ -28,11 +29,11 @@ function autoWriteReasonKey(autoWrite: AutoWriteView, view: ScriptView): Playboo
         ? 'autoWriteReasonBudgetUnavailable'
         : 'autoWriteReasonBudget'
     case 'failed':
-      return 'autoWriteReasonFailed'
+      return autoWrite.reason ?? 'autoWriteReasonFailed'
     case 'interrupted':
-      return 'autoWriteReasonInterrupted'
+      return autoWrite.reason ?? 'writeInterrupted'
     case 'outcome_unknown':
-      return 'autoWriteReasonUnknown'
+      return autoWrite.reason ?? 'writeUnknown'
     case undefined:
       return 'autoWriteReasonReady'
     default:
@@ -118,18 +119,11 @@ function AutoWriteNotice({
     const activeEpisode = view.activeRun?.position.stageId === autoWrite.stageId && view.activeRun.position.episode !== null
       ? view.activeRun.position.episode
       : autoWrite.position.episode ?? autoWrite.fromEpisode
-    const stepProgress = Math.min(autoWrite.completedSteps + 1, Math.max(1, autoWrite.totalSteps))
     return (
       <div className={styles.notice} data-testid="auto-write-notice" role="status">
         <IconLoadingOutlineRegular aria-hidden="true" className={styles.spin} size={14} />
         <span className={styles.autoWriteNoticeText}>
-          {formatMessage(t('autoWriteRunning'), {
-            from: autoWrite.fromEpisode,
-            to: autoWrite.toEpisode,
-            episode: activeEpisode,
-            completed: stepProgress,
-            total: Math.max(1, autoWrite.totalSteps),
-          })}
+          {autoWriteProgress(autoWrite, activeEpisode, t)}
         </span>
         {!samePosition(targetPosition, view.focus) ? (
           <Button onClick={goRunningTarget} variant="ghost">
@@ -145,6 +139,7 @@ function AutoWriteNotice({
   }
 
   const episode = autoWrite.position.episode ?? autoWrite.fromEpisode
+  const shownAtStep = autoWrite.currentRunId !== undefined && autoWrite.currentRunId === view.stoppedRun?.runId
   const reasonText = t(autoWriteReasonKey(autoWrite, view))
   const isRetry = autoWrite.pauseReason === 'failed' || autoWrite.pauseReason === 'interrupted'
 
@@ -156,7 +151,8 @@ function AutoWriteNotice({
         data-tone={autoWrite.pauseReason === 'failed' ? 'error' : 'warn'}
       />
       <span className={styles.autoWriteNoticeText} title={autoWrite.chainErrorCode ?? autoWrite.errorCode}>
-        {formatMessage(t('autoWritePaused'), { episode, reason: reasonText })}
+        {shownAtStep ? formatMessage(t('autoWritePausedAt'), { episode })
+          : formatMessage(t('autoWritePaused'), { episode, reason: reasonText })}
       </span>
       {upstreamTarget ? (
         <Button onClick={goUpstreamTarget} variant="ghost">
@@ -205,13 +201,12 @@ function AutoWriteNotice({
 }
 
 /**
- * @param props - 焦点步骤的写作与稿件状态。locked 时不能处理稿件冲突，explained 表示进度卡或连写提示已说明停下的原因。
+ * @param props - 焦点步骤的写作与稿件状态。locked 时不能处理稿件冲突。
  * @returns 需要作者知道或处理的情况，没有时不占位置。
  */
 export function StageRunNotices({
   actions,
   connected = true,
-  explained,
   locked,
   manuscript,
   onAutoWriteStarted,
@@ -224,7 +219,6 @@ export function StageRunNotices({
 }: {
   readonly actions?: Pick<PlaybooksActions, 'estimateAutoWrite' | 'startAutoWrite' | 'stopAutoWrite'> | undefined
   readonly connected?: boolean | undefined
-  readonly explained: boolean
   readonly locked: boolean
   readonly manuscript: ManuscriptState
   readonly onAutoWriteStarted?: (() => void) | undefined
@@ -235,13 +229,11 @@ export function StageRunNotices({
   readonly view?: ScriptView | undefined
   readonly writing: Writing
 }) {
-  const { failure, stopped } = writing
+  const { failure } = writing
   const unpriced = failure?.unpriced
   const openPrice = useHandler(() => { onOpenPrice(unpriced ?? '') })
   const keepMine = useHandler(() => { void manuscript.save(true) })
-  const autoWrite = view?.autoWrite
-  const autoExplainsStopped = autoWrite?.state === 'paused'
-    && (autoWrite.pauseReason === 'failed' || autoWrite.pauseReason === 'interrupted')
+  const autoWrite = view?.autoWrite?.state === 'running' && isWriting(view.activeRun) ? undefined : view?.autoWrite
 
   return (
     <>
@@ -257,9 +249,6 @@ export function StageRunNotices({
           t={t}
           view={view}
         />
-      ) : null}
-      {stopped && !explained && !autoExplainsStopped ? (
-        <p className={styles.notice} role="status" title={stopped.code}>{t(STOPPED[stopped.state])}</p>
       ) : null}
       {writing.disconnected ? (
         <div className={styles.notice} role="alert">

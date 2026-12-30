@@ -1,11 +1,20 @@
 /** 只投影当次定位、版本与诊断。正文和候选分别由 DOC 和 CHN 分页读取。 */
+import { createHash } from 'node:crypto'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { InferArgs } from '@deepseek-ai/dsh-tools'
 import type { DocumentScope } from '@hua/documents'
 import {
-  BUILTIN_METHOD_ID, builtinSnapshot, previewStep, PlaybookError, type AutoWriteView, type Checkpoint, type MethodId, type ScriptId, type MethodSnapshot, type Playbooks, type RunView, type ScriptView,
+  BUILTIN_METHOD_ID, writingReasons, builtinSnapshot, previewStep, PlaybookError, type AutoWriteView, type Checkpoint, type MethodId, type ScriptId, type MethodSnapshot, type Playbooks, type RunView, type ScriptView,
 } from '@hua/playbooks'
 import { focus, integer, position, text } from './input.ts'
+
+/** 未完成稿单独保存时作品修订号不变，每页都携带同一份全文的标识。
+ * @param content - 当前运行保留的完整正文。
+ * @returns 供选段改写核对的正文标识。
+ */
+export function unfinishedVersion(content: string) {
+  return createHash('sha256').update(content, 'utf16le').digest('hex')
+}
 
 /** 助手访问内置原文时可指定与界面相同的语言。 */
 export const builtinLanguage = {
@@ -87,6 +96,7 @@ export function running(run: RunView) {
     scriptId: run.scriptId, position: { ...run.position }, runId: run.id, status: run.state,
     ...(run.jobId && { jobId: run.jobId }), ...(run.chainRunId && { chainRunId: run.chainRunId }),
     ...run.progress,
+    ...(run.reason && { reason: writingReasons[run.reason] }),
     ...(run.errorCode && { errorCode: run.errorCode }), ...(run.chainErrorCode && { causeCode: run.chainErrorCode }),
     ...(run.usage && { usage: run.usage.metrics.unpriced
       ? { ...run.usage.metrics } : { amount: run.usage.amount, currency: run.usage.currency } }),
@@ -110,6 +120,7 @@ export function autoWriting(auto: AutoWriteView) {
     totalSteps: auto.totalSteps,
     writtenEpisodes: [...auto.writtenEpisodes],
     ...(auto.currentRunId && { runId: auto.currentRunId }),
+    ...(auto.reason && { reason: writingReasons[auto.reason] }),
     ...(auto.pauseReason && { pauseReason: auto.pauseReason }),
     ...(auto.missing && { missing: { ...auto.missing } }),
     ...(auto.errorCode && { errorCode: auto.errorCode }),
@@ -130,6 +141,7 @@ function summary(work: ScriptView) {
     ...(latest && receipt(latest)),
     ...(here ? running(active) : active && { activeRunId: active.id }),
     ...(work.autoWrite && { autoWrite: autoWriting(work.autoWrite) }),
+    ...(work.stoppedRun?.reason && { stopped: { runId: work.stoppedRun.runId, reason: writingReasons[work.stoppedRun.reason] } }),
     ...(work.unfinished && { unfinished: {
       runId: work.unfinished.runId, status: work.unfinished.state, characters: work.unfinished.text.length, continuable: work.unfinished.continuable,
       ...(here && active.state === 'awaiting_checkpoint' && { candidateRunId: active.id }),
@@ -214,7 +226,8 @@ export function lookup(service: Playbooks, scope: DocumentScope, args: InferArgs
   if (view === 'unfinished') {
     const { runId, text: content } = work.unfinished ?? invalid()
     const end = offset + TEXT_PAGE
-    return { ...key, runId, text: content.slice(offset, end), ...(end < content.length && { next: { offset: end } }) }
+    const draft = { runId, expectedRevision: work.revision, textVersion: unfinishedVersion(content) }
+    return { ...key, runId, draft, text: content.slice(offset, end), ...(end < content.length && { next: { offset: end } }) }
   }
   if (view === 'candidates') return { ...key, ...page((work.candidateVersions ?? []).map(item => ({ ...item })), offset, limit) }
   if (view === 'materials') return { ...key, ...page((work.supplements ?? []).map(item => ({ ...item })), offset, limit) }

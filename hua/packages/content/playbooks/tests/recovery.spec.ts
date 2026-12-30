@@ -320,6 +320,30 @@ function autoFixture() {
   return { first, work, scope, source, dispatch, apply, database, price, settled, route, binding, cancel, budget, start, complete }
 }
 
+it.each([
+  ['QUOTA', 'failed', 'writeQuota'],
+  ['TIMEOUT', 'unknown', 'writeTimeout'],
+  ['TRANSPORT', 'unknown', 'writeOffline'],
+  ['STREAM_CLOSED', 'unknown', 'writeOffline'],
+] as const)('分集连写 %s 后只结算一次，重启仍按原运行读取诊断', async (code, status, reason) => {
+  const { first, work, scope, start, settled, dispatch } = autoFixture()
+  const auto = start()
+  const run = first.runner.read(work.id).activeRun!
+  first.store.settle(run.chainRunId!, {
+    status, usage, diagnostics: [{ code, message: '模型服务诊断' }],
+    errorCode: status === 'failed' ? 'HUA_CHAIN_MODEL_UNAVAILABLE' : 'HUA_CHAIN_OUTCOME_UNKNOWN',
+  })
+  first.ctx.emit('hua/chains/settled', { scope, runId: run.chainRunId!, seq: 1, state: status })
+  await vi.waitFor(() => { expect(settled).toHaveBeenCalledOnce() })
+  const expected = { id: auto.id, currentRunId: run.id, state: 'paused', reason }
+  expect(settled.mock.calls[0]?.[0]).toMatchObject(expected)
+  const second = await first.restart()
+  expect(second.runner.read(work.id)).toMatchObject({ autoWrite: expected, stoppedRun: { runId: run.id, reason } })
+  expect(second.runner.reconcileAutoWrite!(auto.id)).toMatchObject(expected)
+  expect(dispatch).toHaveBeenCalledOnce()
+  expect(settled).toHaveBeenCalledOnce()
+})
+
 it.each(['提价', '切换模型', '回退', '会话变化', '推进异常'])('分集连写%s后不派发第二集，结算一次', async change => {
   const { first, work, start, complete, price, route, binding, settled, dispatch, database } = autoFixture()
   start()

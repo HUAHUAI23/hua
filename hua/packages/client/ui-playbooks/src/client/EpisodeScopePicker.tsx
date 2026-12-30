@@ -10,6 +10,7 @@ import { Button, PopoverPortal } from '@hua/ui-kit/client'
 import { useAutoWriteQuote } from './queries.ts'
 import { extractUnpricedModel, mapPlaybookErrorKey } from './domain.ts'
 import {
+  autoWriteProgress,
   autoWriteReach,
   deriveStageEpisodeScope,
   episodeScopeMeter,
@@ -31,7 +32,7 @@ export interface EpisodeScopePickerProps {
   readonly viewedEpisode: number | null
   readonly connected: boolean
   readonly disabled?: boolean | undefined
-  readonly actions: Pick<PlaybooksActions, 'estimateAutoWrite' | 'startAutoWrite' | 'stopAutoWrite' | 'openModelPrice'>
+  readonly actions: Pick<PlaybooksActions, 'estimateAutoWrite' | 'startAutoWrite' | 'openModelPrice'>
   readonly onSelectEpisode: (episode: number) => void
   readonly onAutoWriteStarted?: (() => void) | undefined
   readonly onReload: () => void
@@ -125,20 +126,6 @@ function AutoWriteRow({
     })
   }
 
-  const handleStop = async () => {
-    if (pending || !autoWrite) return
-    setPending(true)
-    setActionError(undefined)
-    try {
-      await actions.stopAutoWrite(view.id, autoWrite.id)
-      onReload()
-    } catch (cause) {
-      handleFailure(cause)
-    } finally {
-      setPending(false)
-    }
-  }
-
   const handleStart = async () => {
     if (pending || !connected || busyElsewhere || !quote) return
     setPending(true)
@@ -171,7 +158,6 @@ function AutoWriteRow({
     ...(quoteUnpriced !== undefined ? { unpriced: quoteUnpriced } : {}),
   } : undefined)
 
-  const onStopClick = useHandler(() => { void handleStop() })
   const onStartClick = useHandler(() => { void handleStart() })
   const onDecreaseClick = useHandler(() => {
     setCount(Math.max(1, effectiveCount - 1))
@@ -189,27 +175,12 @@ function AutoWriteRow({
     const activeEpisode = view.activeRun?.position.stageId === stageId && view.activeRun.position.episode !== null
       ? view.activeRun.position.episode
       : autoWrite.position.episode ?? autoWrite.fromEpisode
-    const stepProgress = Math.min(autoWrite.completedSteps + 1, Math.max(1, autoWrite.totalSteps))
     return (
       <div className={styles.autoWriteBar} data-testid="auto-write-row">
         <div className={styles.autoWriteControls}>
           <span aria-hidden="true" className={styles.autoWritePulse} />
-          <span className={styles.autoWriteRunningText}>
-            {formatMessage(t('autoWriteRunning'), {
-              from: autoWrite.fromEpisode,
-              to: autoWrite.toEpisode,
-              episode: activeEpisode,
-              completed: stepProgress,
-              total: Math.max(1, autoWrite.totalSteps),
-            })}
-          </span>
-          <Button data-testid="auto-write-stop" disabled={pending} onClick={onStopClick} variant="ghost">
-            {t('autoWriteStop')}
-          </Button>
+          <span className={styles.autoWriteRunningText}>{autoWriteProgress(autoWrite, activeEpisode, t)}</span>
         </div>
-        {actionError ? (
-          <p className={styles.autoWriteError} role="alert">{t(actionError.key)}</p>
-        ) : null}
       </div>
     )
   }

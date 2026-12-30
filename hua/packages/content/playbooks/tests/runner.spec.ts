@@ -341,6 +341,63 @@ describe('持久单步写作运行与候选决策', () => {
     const text = (delta: string): ChainPreviewEvent => ({ kind: 'text', delta, runId: newChainRunId(), unit: 0, attempt: 1 })
     const v2 = { ...simpleMethod, formatVersion: 2 } as const
 
+    it('正式稿手改后仍保留未完成正文，采用手改前不提供续写', () => {
+      const { runner, work, seedCheckpoint, sourceDoc, previews, execute, documents } = setup({ method: v2 })
+      const saved = seedCheckpoint(work.id, work.focus, [{ documentId: sourceDoc.id, version: 1, position: null }], '第一集', '正式稿')
+      const step = stepOf(runner.read(work.id, work.focus))
+      execute.mockImplementationOnce(pending)
+      const run = runner.run(step, runner.estimate(step).id, reqId())
+      previews[0]!(text('未完成的重写'))
+      runner.cancel(run.id)
+      documents.save(saved.documentId, '保留手改', { ...person, expectedVersion: 1 })
+      expect(runner.read(work.id, work.focus)).toMatchObject({
+        actions: ['amend'], unfinished: { runId: run.id, text: '未完成的重写', continuable: false },
+      })
+      runner.amend(step, { documentId: saved.documentId, version: 2 })
+      expect(documents.read(saved.documentId).content).toBe('保留手改')
+      expect(execute).toHaveBeenCalledOnce()
+    })
+
+    it.each(['failed', 'interrupted'] as const)('空正文 %s 后重启，重试按原要求重新估价并只派发一次', async status => {
+      const { runner, work, makeRunner, execute, estimateSpy, policy, method, sourceDoc } = setup({ method: v2 })
+      const step = stepOf(work)
+      const authorRequest = '只用第一人称，结尾留悬念'
+      const initial = { ...step, authorRequest }
+      const failure = {
+        status, errorCode: status === 'failed' ? 'HUA_CHAIN_OUTPUT_INVALID' : 'HUA_CHAIN_INTERRUPTED',
+        usage: defaultCost, diagnostics: [],
+      } as const
+      execute.mockResolvedValueOnce(failure).mockResolvedValueOnce(failure)
+      const first = runner.run(initial, runner.estimate(initial).id, reqId())
+      await vi.waitFor(() => { expect(runner.reconcile(first.id).state).toBe(status) })
+
+      const reopened = makeRunner(undefined, true)
+      const retry = { ...step, retryFrom: first.id }
+      const other = reopened.update(stepOf(reopened.create(work.scope, {
+        title: work.title, methodId: method.id, source: { documentId: sourceDoc.id, version: 1 },
+      })), { kind: 'setEpisodeCount', count: 1, confirmed: false })
+      expect(() => reopened.estimate({ ...stepOf(other), retryFrom: first.id })).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+      expect(() => reopened.estimate({ ...retry, episode: 2 })).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+      expect(() => reopened.estimate({ ...retry, stepId: polishStep })).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+      expect(() => reopened.estimate({ ...retry, authorRequest: '替换' })).toThrow(plyError('HUA_PLY_MISSING_INPUT'))
+      expect(() => reopened.estimate({ ...retry, continueFrom: first.id })).toThrow(plyError('HUA_PLY_MISSING_INPUT'))
+      policy.ceiling = { ...defaultCost, amount: 7 }
+      const quote = reopened.estimate(retry)
+      expect(quote.ceiling.amount).toBe(7)
+      expect(estimateSpy.mock.calls.at(-1)![0].intent).toMatchObject({ authorRequest })
+      const key = reqId()
+      const second = reopened.run(quote.step, quote.id, key)
+      await vi.waitFor(() => { expect(reopened.reconcile(second.id).state).toBe(status) })
+      expect(execute.mock.calls[1]![0].intent).toMatchObject({ authorRequest })
+      const again = makeRunner(undefined, true)
+      expect(again.run(quote.step, quote.id, key).id).toBe(second.id)
+      expect(() => reopened.run(quote.step, quote.id, reqId())).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+      expect(execute).toHaveBeenCalledTimes(2)
+      const next = again.estimate({ ...step, retryFrom: second.id })
+      expect(next.id).not.toBe(quote.id)
+      expect(estimateSpy.mock.calls.at(-1)![0].intent).toMatchObject({ authorRequest })
+    })
+
     it('停止后保留并可在重启后接着写，写好后不再显示', async () => {
       const { runner, work, makeRunner, previews, execute } = setup({ method: v2 })
       const step = stepOf(work)
@@ -376,6 +433,33 @@ describe('持久单步写作运行与候选决策', () => {
       expect(reopened.read(work.id)).not.toHaveProperty('unfinished')
     })
 
+    it('按原文修改未完成内容，重启后只从新正文续写，旧报价与过期选区不再生效', () => {
+      const { runner, work, makeRunner, previews, execute } = setup({ method: v2 })
+      const step = stepOf(work)
+      execute.mockImplementationOnce(pending)
+      const runId = runner.run(step, runner.estimate(step).id, reqId()).id
+      const change = { kind: 'replaceUnfinished', position: work.focus, runId, original: '# 夜航\n\n船靠岸。', text: '# 夜航\n\n船离岸。' } as const
+      previews[0]!(text(change.original))
+      runner.cancel(runId)
+      const resume = { ...step, continueFrom: runId }
+      const quote = runner.estimate(resume)
+      for (const invalid of ['  ', '@char_lin 出场\n']) {
+        expect(() => runner.update(step, { ...change, text: invalid })).toThrow(plyError('HUA_PLY_MISSING_INPUT'))
+      }
+      expect(() => runner.update({ ...step, expectedRevision: 0 }, change)).toThrow(plyError('HUA_PLY_REVISION_CONFLICT'))
+      expect(runner.update(step, change)).toMatchObject({
+        unfinished: { runId, text: change.text }, revision: work.revision, activeRun: null, checkpoints: [],
+      })
+      const reopened = makeRunner(undefined, true)
+      expect(() => reopened.update(step, change)).toThrow(plyError('HUA_PLY_STALE_INPUT'))
+      expect(() => runner.run(resume, quote.id, reqId())).toThrow(plyError('HUA_PLY_APPROVAL_REQUIRED'))
+      expect(execute).toHaveBeenCalledTimes(1)
+      execute.mockImplementationOnce(pending)
+      reopened.run(resume, reopened.estimate(resume).id, reqId())
+      expect(execute.mock.lastCall?.[0].intent).toMatchObject({ step: { written: { text: change.text } } })
+      expect(() => runner.update(step, { ...change, original: change.text })).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+    })
+
     it('改写停下时恢复原候选稿，两份内容都在，采用原稿后不再显示未完成的改写', async () => {
       const { runner, work, previews, execute } = setup({ method: v2 })
       const step = stepOf(work)
@@ -392,6 +476,10 @@ describe('持久单步写作运行与候选决策', () => {
       expect(stopped.activeRun).toMatchObject({ id: first.id, state: 'awaiting_checkpoint' })
       expect(stopped.unfinished).toMatchObject({ runId: second.id, text: '# 缩短的开头' })
 
+      expect(runner.update(step, { kind: 'replaceUnfinished', position: work.focus, runId: second.id,
+        original: '# 缩短的开头', text: '# 新开头' })).toMatchObject({
+        activeRun: { id: first.id, state: 'awaiting_checkpoint' }, unfinished: { runId: second.id, text: '# 新开头' },
+      })
       const resume = { ...step, candidate: { runId: first.id }, continueFrom: second.id, authorRequest: '再短一点' }
       expect(runner.estimate(resume).step).toEqual(resume)
       expect(runner.decide(step, first.id, 'adopt').checkpoints).toHaveLength(1)
@@ -479,7 +567,8 @@ describe('持久单步写作运行与候选决策', () => {
       const broken = start('@char_lin 出场\n')
       expect(runner.read(work.id).unfinished).toMatchObject({ text: '@char_lin 出场\n', continuable: false })
       expect(() => runner.estimate({ ...step, continueFrom: broken })).toThrow(plyError('HUA_PLY_MISSING_INPUT'))
-      start('')
+      const cancelled = start('')
+      expect(() => runner.estimate({ ...step, retryFrom: cancelled })).toThrow(plyError('HUA_PLY_NOT_FOUND'))
       expect(runner.read(work.id)).not.toHaveProperty('unfinished')
     })
 
@@ -501,10 +590,31 @@ describe('持久单步写作运行与候选决策', () => {
       for (const current of [runner, makeRunner(undefined, true)]) {
         const view = current.read(work.id)
         expect(view.unfinished).toEqual({ runId: run.id, state: 'failed', text: '修正后他把船靠岸。', continuable: true })
+        expect(() => current.estimate({ ...step, retryFrom: run.id })).toThrow(plyError('HUA_PLY_NOT_FOUND'))
         expect(view.activeRun).toBeNull()
         expect(view).not.toHaveProperty('candidateVersions')
         expect(view.checkpoints).toEqual(work.checkpoints)
       }
+    })
+
+    it.each([
+      ['EMPTY_RESPONSE', 'writeEmpty'], ['ACCOUNT_QUOTA', 'writeQuota'], ['HTTP_429', 'writeLimit'],
+      ['STREAM_CLOSED', 'writeOffline'], ['TIMEOUT', 'writeTimeout'], ['HTTP_401', 'writeAuth'],
+      ['untrusted vendor code', 'writeService'],
+    ])('没有正文时仍可按运行找回 %s 的受控原因，重启不再派发', async (code, reason) => {
+      const { runner, work, execute, makeRunner } = setup({ method: v2 })
+      execute.mockResolvedValueOnce({
+        status: 'failed', errorCode: 'HUA_CHAIN_MODEL_UNAVAILABLE', usage: defaultCost, diagnostics: [{ code, message: 'private' }],
+      })
+      const step = stepOf(work)
+      const run = runner.run(step, runner.estimate(step).id, reqId())
+      await vi.waitFor(() => { expect(runner.reconcile(run.id).reason).toBe(reason) })
+      const reopened = makeRunner(undefined, true)
+      expect(reopened.read(work.id).stoppedRun).toEqual({ runId: run.id, state: 'failed', reason })
+      expect(reopened.read(work.id)).not.toHaveProperty('unfinished')
+      expect(reopened.read(work.id, { ...work.focus, episode: 2 })).not.toHaveProperty('stoppedRun')
+      expect(reopened.reconcile(run.id).reason).toBe(reason)
+      expect(execute).toHaveBeenCalledTimes(1)
     })
 
     it('异常退出后仍有最近一次合并保存的正文', () => {

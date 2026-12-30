@@ -104,4 +104,27 @@ export const STORY_ASSET_MIGRATIONS: readonly ModuleMigration[] = [{
     db.exec(`ALTER TABLE story_assets ADD COLUMN videos_json TEXT NOT NULL DEFAULT '[]'
       CHECK (json_valid(videos_json) AND json_type(videos_json) = 'array')`)
   },
+}, {
+  version: 5,
+  up(db) {
+    db.exec(`ALTER TABLE story_asset_variants ADD COLUMN selection_version INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE story_asset_images ADD COLUMN candidate_reason TEXT
+        CHECK (candidate_reason IN ('candidate', 'selection_changed') AND is_primary=0 OR candidate_reason IS NULL);
+      ALTER TABLE story_asset_images ADD COLUMN generation_id TEXT;
+      ALTER TABLE story_asset_images ADD COLUMN description_revision TEXT;
+      ALTER TABLE story_asset_images ADD COLUMN style_revision TEXT;
+      DROP INDEX story_asset_media;
+      CREATE UNIQUE INDEX story_asset_media ON story_asset_images(asset_id, media_id)
+        WHERE deleted_at IS NULL AND candidate_reason IS NULL;
+      CREATE UNIQUE INDEX story_asset_candidate ON story_asset_images(variant_id, media_id)
+        WHERE deleted_at IS NULL AND candidate_reason IS NOT NULL;
+      CREATE TABLE story_asset_image_results (task_id TEXT PRIMARY KEY, image_id TEXT NOT NULL) STRICT;
+      CREATE TABLE story_asset_image_nodes (
+        node_id TEXT PRIMARY KEY, variant_id TEXT NOT NULL,
+        result_policy TEXT NOT NULL CHECK (result_policy IN ('primary','additional','candidate'))
+      ) STRICT;
+      CREATE INDEX story_asset_node_variant ON story_asset_image_nodes(variant_id)`)
+  },
 }]
+
+export { ASSET_IMAGE_REQUEST_MIGRATIONS } from './request-migrations.ts'

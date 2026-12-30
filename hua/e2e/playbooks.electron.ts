@@ -3,7 +3,7 @@ import { expandSidebar } from './helpers/sidebar.ts'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
-import { expect, test } from 'playwright/test'
+import { expect, test, type Page } from 'playwright/test'
 import { captureThemes, cutShots, expectShotSequence, useChinese } from './helpers/creation.ts'
 import { withApp } from './fixtures.ts'
 import { THREE_SHOT_VIDEO_MODEL_KEY } from './fixtures/three-shot-video-chain.ts'
@@ -253,9 +253,14 @@ test('作品网格在两种桌面宽度下与顶栏右侧对齐', async () => {
     await expect(page.getByRole('menu')).toBeHidden()
     for (const width of [1440, 1920]) {
       await app.resizeWindow(width, width === 1440 ? 900 : 1080)
-      const right = await page.getByTestId('playbooks-new-script-button').evaluate(button => button.getBoundingClientRect().right)
-      const edge = await page.getByTestId('playbooks-script-grid').evaluate(grid =>
-        Math.max(...Array.from(grid.children, card => card.getBoundingClientRect().right)))
+      const { right, edge } = await page.getByTestId('playbooks-workspace').evaluate(workspace => {
+        const button = workspace.querySelector('[data-testid="playbooks-new-script-button"]')!
+        const grid = workspace.querySelector('[data-testid="playbooks-script-grid"]')!
+        return {
+          right: button.getBoundingClientRect().right,
+          edge: Math.max(...Array.from(grid.children, card => card.getBoundingClientRect().right)),
+        }
+      })
       expect(Math.abs(right - edge)).toBeLessThanOrEqual(1)
       await captureThemes(page, `works-${String(width)}`)
     }
@@ -626,6 +631,7 @@ test('候选稿和正式稿只改第二处加粗文字，可逐版比较、撤�
     const tools = page.getByRole('group', { name: '选段助手' })
     await select()
     await expect(tools).toBeVisible()
+    await expect(tools.getByText('灯塔', { exact: true })).toBeVisible()
     const pane = page.getByTestId('playbooks-conversation-pane')
     const bubbles = pane.locator('[data-message-bubble]')
     const labels = pane.getByText('修改建议', { exact: true })
@@ -795,6 +801,204 @@ function sessionLogs(home: string): string {
     .filter(name => name.endsWith('.jsonl')).map(name => readFileSync(join(home, name), 'utf8')).join('\n')
 }
 
+test('跨标题选段，写作中可提问，停下后逐处修改未完成稿并接着写', async () => {
+  test.setTimeout(150_000)
+  const draft = stagedText()
+  const requests: string[] = []
+  const prompts: string[] = []
+  const opening = '\uFEFF# 雾港密信\n\n雨夜，渡船驶入港口。\n\n## 灯塔\n\n林岚在栈桥尽头发现一封密信。'
+  const ending = '\n\n汽笛从海面上响起。\n\n> 林岚出场。\n> 船靠岸。'
+  await withApp(async app => {
+    const { page } = app
+    const { open, primary, candidate } = workbench(app, scriptedModel(() => ({ scriptId: '', revision: 0 })))
+    await app.resizeWindow(1440, 900)
+    await useChinese(page)
+    await app.openCanvas()
+    await open()
+    await page.getByTestId('playbooks-new-script-button').click()
+    const form = page.getByTestId('create-script-modal')
+    await form.getByTestId('create-script-title').fill('雾港密信')
+    await form.getByTestId('create-script-story').fill(story)
+    await form.getByRole('button', { name: '新建作品', exact: true }).click()
+    const detail = page.getByTestId('playbook-script-detail')
+    const tools = page.getByRole('group', { name: '选段助手' })
+    const edit = tools.getByRole('radio', { name: '修改' })
+    const input = tools.getByRole('textbox')
+    const select = async (shortcut: string) => {
+      const body = candidate().locator('[data-manuscript-markdown]')
+      await expect(body).toContainText('一封密信')
+      const [start, end] = await body.evaluate(root => {
+        const point = (selector: string, side: 'left' | 'right') => {
+          const paragraph = root.querySelector(selector)
+          if (!paragraph) throw new Error('找不到标题两侧的段落')
+          const range = document.createRange()
+          range.selectNodeContents(paragraph)
+          const rect = range.getBoundingClientRect()
+          return { x: rect[side] + (side === 'left' ? 1 : -1), y: rect.top + rect.height / 2 }
+        }
+        return [point('p', 'left'), point('h2 + p', 'right')] as const
+      })
+      await page.mouse.move(end.x, end.y)
+      await page.mouse.down()
+      await page.mouse.move(start.x, start.y, { steps: 8 })
+      await page.mouse.up()
+      await expect(tools).toBeVisible()
+      await expect(tools.getByText('雨夜，渡船驶入港口。 灯塔 林岚在栈桥尽头发现一封密信。', { exact: true })).toBeVisible()
+      await page.keyboard.press(shortcut)
+      await expect(input).toBeFocused()
+    }
+    await primary(/^开始写作：/).click()
+    const hint = candidate().getByText('选中文字可提问或让助手修改')
+    await expect(hint).toBeVisible()
+    draft.write(opening)
+    await select('Control+j')
+    await expect(edit).toBeDisabled()
+    await expect(tools).toContainText('写完或停下后可修改')
+    await input.fill('这里的悬念是什么？')
+    draft.write(ending)
+    await expect(candidate()).toContainText('汽笛从海面上响起')
+    await input.press('Enter')
+    await expect(tools).toContainText('密信从何而来。')
+    expect(prompts[0]).toContain('灯塔')
+    expect(prompts[0]).not.toContain('汽笛')
+    await expect(hint).toBeHidden({ timeout: 8000 })
+    await captureThemes(page, 'uf11-live')
+    await input.press('Escape')
+    await detail.getByRole('button', { name: '停止', exact: true }).click()
+    const unfinished = detail.getByTestId('unfinished-manuscript')
+    await expect(unfinished).toBeVisible()
+    draft.end()
+    await select('Meta+j')
+    await expect(edit).toBeEnabled()
+    await input.fill('调整时间和地点')
+    await captureThemes(page, 'uf11-edit')
+    await input.press('Enter')
+    await expect(unfinished.locator('ins')).toHaveCount(2)
+    expect(prompts[1]).toContain('> ## 灯塔')
+    await captureThemes(page, 'uf11-review')
+    await unfinished.getByRole('button', { name: '接受', exact: true }).first().click()
+    await unfinished.getByRole('button', { name: '放弃', exact: true }).first().click()
+    await expect(tools).toHaveCount(0)
+    await expect(unfinished).toContainText('清晨，渡船驶入港口。')
+    await expect(unfinished).toContainText('林岚在栈桥尽头')
+    await expect(candidate().getByText('没写完', { exact: true })).toBeVisible()
+    await candidate().getByRole('button', { name: '接着写', exact: true }).click()
+    await expect(candidate().getByText('候选稿', { exact: true })).toBeVisible()
+    expect(requests).toHaveLength(2)
+    expect(JSON.parse(requests[1]!)).toMatchObject({ writtenText: opening.replace('雨夜', '清晨') + ending })
+    await expect(candidate()).toContainText('清晨，渡船驶入港口。')
+    await expect(candidate()).toContainText('她拆开密信。')
+  }, {
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, (blocks, tools) => {
+      const prompt = blocks.findLast(block => block.text?.startsWith('只讨论《') || block.text?.startsWith('请修改《'))?.text
+      if (tools.length && prompt) {
+        prompts.push(prompt)
+        return prompt.startsWith('只讨论《') ? '密信从何而来。' : '清晨，渡船驶入港口。\n\n## 灯塔\n\n林岚在码头尽头发现一封密信。'
+      }
+      if (!blocks.some(block => block.text?.includes(story))) return options.defaultReply
+      requests.push(blocks.map(block => block.text ?? '').join('\n'))
+      return requests.length === 1 ? { chunks: draft.chunks } : '她拆开密信。'
+    }),
+  }).finally(draft.end)
+})
+
+async function expectWritingAlignment(page: Page) {
+  const pane = page.getByTestId('playbooks-conversation-pane')
+  const card = pane.getByTestId('writing-card')
+  const input = pane.locator('[data-composer-card]')
+  await expect(card).toBeVisible()
+  await expect(input).toBeVisible()
+  // 从画布进入作品时侧栏仍可能在移动，同一帧内比较两处的边缘和阴影。
+  const boxes = await card.or(input).evaluateAll(elements => elements.map(element => {
+    const { x, width } = element.getBoundingClientRect()
+    return { x, width, shadow: getComputedStyle(element).boxShadow }
+  }))
+  expect(boxes).toHaveLength(2)
+  expect(boxes[0].shadow).not.toBe('none')
+  expect(boxes[0]).toEqual(boxes[1])
+}
+
+test('助手写作失败只显示一条记录，关闭状态后可从步骤找回', async () => {
+  test.setTimeout(120_000)
+  const request = '帮我写故事梗概'
+  const authorRequest = '只用第一人称，结尾留悬念'
+  const writingPrompts: string[] = []
+  const notices: string[] = []
+  let retry = false
+  await withApp(async app => {
+    const { page } = app
+    const { open, send } = workbench(app, scriptedModel(() => ({ scriptId: '', revision: 0 })))
+    await app.resizeWindow(1440, 900)
+    await useChinese(page)
+    await app.openCanvas()
+    await open()
+    await page.getByTestId('playbooks-new-script-button').click()
+    const form = page.getByTestId('create-script-modal')
+    await form.getByTestId('create-script-title').fill('雾港密信')
+    await form.getByTestId('create-script-story').fill(story)
+    await form.getByRole('button', { name: '新建作品', exact: true }).click()
+    const detail = page.getByTestId('playbook-script-detail')
+    await expect(detail.getByTestId('writing-primary')).toBeEnabled()
+    await captureThemes(page, 'synopsis')
+    await send(request)
+    await expect.poll(() => notices.length).toBe(1)
+    const record = detail.getByRole('region', { name: '写作结果' })
+    const status = detail.getByTestId('writing-card')
+    await expect(record).toHaveCount(1)
+    await expect(status).toBeVisible()
+    await expect(status.getByRole('button', { name: '重试', exact: true })).toBeEnabled()
+    await expect(detail.getByRole('navigation', { name: '轮次导航' })).toHaveCount(0)
+    await captureThemes(page, 'failed', async () => {
+      await expectWritingAlignment(page)
+      for (const row of [record, status]) {
+        const step = row.getByText('创意诊断与受众共鸣', { exact: true })
+        const reason = row.getByText('模型没有返回正文，请重试或更换模型', { exact: true })
+        await expect(step).toBeVisible()
+        await expect(reason).toBeVisible()
+        const gap = await step.or(reason).evaluateAll(([title, message]) =>
+          message.getBoundingClientRect().left - title.getBoundingClientRect().right)
+        expect(gap).toBeGreaterThanOrEqual(0)
+        expect(gap).toBeLessThanOrEqual(12)
+      }
+    })
+    await expect(record).toContainText('模型没有返回正文，请重试或更换模型')
+    await expect(status).toContainText('模型没有返回正文，请重试或更换模型')
+    await status.getByRole('button', { name: '关闭写作状态' }).click()
+    await expect(status).toHaveCount(0)
+    await detail.getByRole('button', { name: /未完成/ }).click()
+    await expect(status).toBeVisible()
+    await expect(record).toHaveCount(1)
+    expect(notices[0]).toContain('模型没有返回正文，请重试或更换模型')
+    await expect(detail.getByText('写作未成功，请检查模型后重试。')).toHaveCount(0)
+    // 空响应可能触发链内重试，单独计数作者点击后发出的模型请求。
+    const beforeRetry = writingPrompts.length
+    expect(beforeRetry).toBeGreaterThan(0)
+    retry = true
+    await status.getByRole('button', { name: '重试', exact: true }).click()
+    await expect(detail.getByTestId('manuscript-panel')).toContainText('守夜人找到了密信。')
+    expect(writingPrompts).toHaveLength(beforeRetry + 1)
+    for (const prompt of writingPrompts) expect(prompt).toContain(authorRequest)
+  }, {
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
+      if (blocks.some(block => block.type === 'text' && block.text?.includes(story))) {
+        writingPrompts.push(blocks.map(block => block.text).join('\n'))
+        return retry ? '守夜人找到了密信。' : ''
+      }
+      const index = blocks.findLastIndex(block => block.text === request)
+      if (index < 0) return options.defaultReply
+      const context = writingContext(blocks.slice(index))
+      if (blocks.slice(index + 1).some(block => block.type === 'tool_result')) {
+        notices.push(blocks.map(block => block.text).join('\n'))
+        return '写作未成功，请检查模型后重试。'
+      }
+      if (!context) return '没有收到当前步骤'
+      return { name: 'playbook_run', input: {
+        scriptId: context.scriptId, expectedRevision: context.expectedRevision, position: context.position, authorRequest, requestId: 'failed-synopsis',
+      } }
+    }),
+  })
+})
+
 test('写作时稿件逐段显示，途中插话接着写，停下后内容仍在', async () => {
   test.setTimeout(180_000)
   const request = '节奏快一点'
@@ -849,7 +1053,10 @@ test('写作时稿件逐段显示，途中插话接着写，停下后内容仍�
     await expect(live).toContainText('第 4 段')
     await expect(card.getByText('正在写正文', { exact: true })).toBeVisible()
     await expect(detail.getByTestId('live-characters')).toHaveText(/^\d+ 字符$/)
-    await captureThemes(page, 'writing-2-text')
+    const height = await card.evaluate(element => element.getBoundingClientRect().height)
+    expect(height).toBeGreaterThanOrEqual(38)
+    expect(height).toBeLessThanOrEqual(42)
+    await captureThemes(page, 'writing-2-text', () => expectWritingAlignment(page))
 
     // 逐段内容不进入会话日志。
     expect(sessionLogs(join(app.home, 'dsh'))).not.toContain('第 4 段')
@@ -891,16 +1098,32 @@ test('写作时稿件逐段显示，途中插话接着写，停下后内容仍�
     await detail.getByRole('button', { name: '放大稿件', exact: true }).click()
     await expect(stop).toHaveCount(1)
     await expect(stop).toBeVisible()
+    await expect(detail.getByTestId('manuscript-panel').getByTestId('writing-card')).toHaveCount(0)
     await captureThemes(page, 'writing-expanded')
     await detail.getByRole('button', { name: '还原布局', exact: true }).click()
     await stop.click()
     const unfinished = detail.getByTestId('unfinished-manuscript')
     await expect(unfinished).toContainText('跳上最后一艘快艇')
-    await expect(detail.getByTestId('manuscript-panel').getByText('未完成', { exact: true })).toBeVisible()
+    await expect(detail.getByTestId('manuscript-panel').getByText('没写完', { exact: true })).toBeVisible()
+    await expect(card).toHaveCount(0)
+    await expect(primary(/^接着写$/)).toBeVisible()
     await captureThemes(page, 'writing-unfinished')
+    await app.resizeWindow(1000, 750)
+    await expect(primary(/^接着写$/)).toBeInViewport()
+    await expect(detail.getByRole('button', { name: '从头写', exact: true })).toBeInViewport()
+    await captureThemes(page, 'narrow')
+    await detail.getByRole('button', { name: '关闭写作状态' }).click()
+    await detail.getByRole('button', { name: /未完成/ }).click()
+    await expect(unfinished).toBeVisible()
+    await app.resizeWindow(1440, 900)
+    await detail.getByRole('button', { name: '收起稿件' }).click()
+    await expect(card.getByText('没写完')).toBeVisible()
+    await captureThemes(page, 'collapsed', () => expectWritingAlignment(page))
+    await detail.getByRole('button', { name: '打开稿件' }).click()
+    await expect(card).toHaveCount(0)
 
     // 接着写完后得到完整稿件，确认后进度卡列出已写好的步骤。
-    await card.getByRole('button', { name: '接着写', exact: true }).click()
+    await primary(/^接着写$/).click()
     await expect.poll(() => requests.length).toBe(3)
     expect(requests[2]).toContain('跳上最后一艘快艇。')
     third.write('密信上的字迹，是三年前失踪的姐姐留下的。')
@@ -927,6 +1150,8 @@ test('写作时稿件逐段显示，途中插话接着写，停下后内容仍�
     await expect(manuscript).toContainText('她把密信交给了船夫。船离岸了。')
     await primary(/^确认并继续：/).click()
     await expect.poll(() => requests.length).toBe(6)
+    await expect(card.getByRole('list')).toHaveCount(0)
+    await card.getByRole('button', { name: '过程', exact: true }).click()
     await expect(card.getByRole('list', { name: '本阶段的稿件' }).getByRole('button')).toHaveCount(2)
     await expect(detail.getByText('写作通知', { exact: true })).toHaveCount(0)
     await captureThemes(page, 'writing-next-step')
@@ -991,6 +1216,7 @@ test('助手在画布对话中发起的写作同样可看过程，逐集写作�
     const live = detail.getByTestId('live-manuscript')
     await expect(live).toContainText('林岚提灯踏上栈桥')
     await expect(card.getByRole('button', { name: /^(Ep 1|第 1 集) · 剧本$/ })).toBeVisible()
+    await captureThemes(page, 'episodes', () => expectWritingAlignment(page))
     episodes[0].write('她从船夫手里接过密信。')
     episodes[0].end()
 
@@ -1067,13 +1293,21 @@ test('分集自动连写展示集范围与预计费用，实时推进多集并�
     await expect(page.getByTestId('writing-episode')).toHaveAttribute('data-value', '2')
     await expect(live).toContainText('渡船失联，雾笛在海面回响')
     const notice = detail.getByTestId('auto-write-notice')
-    await expect(notice).toContainText('正在连写第 1–3 集 · 当前第 2 集（2/3）')
-    await captureThemes(page, 'auto-write-2-running')
+    await expect(notice).toContainText('第 2 集 · 剧本')
+    await expect(notice).toContainText('正在写正文')
+    await expect(notice).toContainText(/已用 \d+ 秒/)
+    await expect(detail.getByRole('button', { name: /^停止(连写)?$/ })).toHaveCount(1)
+    await captureThemes(page, 'auto-write-2-running', () => expectWritingAlignment(page))
+    const processToggle = notice.getByRole('button', { name: '过程' })
+    await processToggle.click()
+    await expect(detail.getByTestId('writing-process')).toContainText('正在连写第 1–3 集 · 当前第 2 集（2/3）')
+    await processToggle.click()
 
-    // 连写途中展开集选择器，可查看已完成集数、当前正在写的集和停止操作。
+    // 连写途中展开集选择器，可查看已完成集数和当前正在写的集。
     await page.getByTestId('writing-episode').click()
     await expect(popover.getByText('已完成 1 / 4 集', { exact: true })).toBeVisible()
     await expect(popover.getByTestId('auto-write-row')).toContainText('正在连写第 1–3 集 · 当前第 2 集（2/3）')
+    await expect(page.getByTestId('auto-write-notice-stop')).toHaveCount(1)
     await captureThemes(page, 'auto-write-3-scope-open')
     await page.keyboard.press('Escape')
 
@@ -1094,6 +1328,8 @@ test('分集自动连写展示集范围与预计费用，实时推进多集并�
     episodes[2].end()
     await expect.poll(() => writes).toBe(4)
     episodes[3].write('# 第 3 集 暗礁孤灯\n\n第一场 暗礁 黎明\n\n破晓时分，林岚在暗礁旁救起船长并解开密信。')
+    // 等工作台收到最后一集的运行帧，再让模拟模型结束，验证连写期间的跟随。
+    await expect(live).toContainText('解开密信')
     episodes[3].end()
     await expect(page.getByTestId('writing-episode')).toHaveAttribute('data-value', '3')
     await expect(candidate().getByText('已采用 v1', { exact: true })).toBeVisible()

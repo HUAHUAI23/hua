@@ -68,12 +68,15 @@ async function createRealToolHost(sessionBudgetCny: number | 'unlimited' = 0.45)
       pricing: { currency: 'CNY' },
     }),
   })
+  const jobs: { id: string; kind: string; done: Promise<{ status: string; detail?: string }> }[] = []
+  const wait = vi.fn(async (id: string) => jobs.find(job => job.id === id)!.done)
   const startJob = vi.fn<Context['jobs']['start']>(spec => {
     const id = brandString<ReturnType<Context['jobs']['start']>>(`job-${uuidv7()}`)
-    spec.run({ id, append() {}, updateProgress() {} })
+    const { done } = spec.run({ id, append() {}, updateProgress() {} })
+    jobs.push({ id, kind: spec.kind, done })
     return id
   })
-  ctx.provide('jobs', { start: startJob, events: { subscribe: vi.fn() } })
+  ctx.provide('jobs', { start: startJob, wait, events: { subscribe: vi.fn() } })
 
   await mountAgentLoopTestHarness(ctx)
   ctx.on('session/flush', () => {})
@@ -118,7 +121,7 @@ async function createRealToolHost(sessionBudgetCny: number | 'unlimited' = 0.45)
     return { agent, canvasId: createdCanvas.id, scope, invoke }
   }
 
-  return { ctx, stream, openBoundAgent }
+  return { ctx, stream, openBoundAgent, jobs, wait }
 }
 
 it('普通对话列作品和检查未知任务不建图', async () => {
@@ -253,6 +256,75 @@ it('真实 Host 装配下 Agent 工具完成发布、建剧、紧预算单次计
   expect(ctx.documents.read(documentId)).toMatchObject({ content: '另一版', version: 7 })
 })
 
+it('助手经作者确认只改未完成正文，保留候选并拒绝读取或确认后过期的修改', async () => {
+  const { ctx, stream, openBoundAgent } = await createRealToolHost()
+  const { invoke, scope } = await openBoundAgent('unfinished')
+  const outsider = await openBoundAgent('elsewhere')
+  const source = ctx.documents.create(scope, { kind: 'text', title: '原文', content: '海雾。', author: 'person' })
+  const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  await invoke('publish', { ...method, formatVersion: 2 })
+  const methodId = ctx.playbooks.listMethods(scope).items[0]!.id
+  await invoke('create', { methodId, title: '雾海', source: { documentId: source.id, version: 1 } })
+  const scriptId = ctx.playbooks.list(scope).items[0]!.id
+  await invoke('episode_count', { scriptId, expectedRevision: 1, count: 2 })
+  const position = ctx.playbooks.read(scriptId).focus
+  const step = { scriptId, expectedRevision: 2, position }
+  expect(await invoke('run', { ...step, requestId: 'first' })).toMatchObject({ isError: false })
+  const candidateRunId = ctx.playbooks.read(scriptId).activeRun!.id
+  await vi.waitFor(() => { expect(ctx.playbooks.reconcile(candidateRunId).state).toBe('awaiting_checkpoint') })
+  const text = '雾港，雾港。'
+  const stopped = Promise.withResolvers<undefined>()
+  stream.mockImplementationOnce(async function* () {
+    yield { type: 'text-delta', index: 0, text }
+    await stopped.promise
+  })
+  const view = () => ctx.playbooks.read(scriptId, position)
+  try {
+    expect(await invoke('run', { ...step, requestId: 'second', candidateRunId, authorRequest: '精简' })).toMatchObject({ isError: false })
+    const taskId = view().activeRun!.id
+    await vi.waitFor(() => { expect(ctx.playbooks.reconcile(taskId).progress?.continuable).toBe(true) })
+    await invoke('cancel_task', { taskId })
+  } finally {
+    stopped.resolve(undefined)
+  }
+  await vi.waitFor(() => { expect(view().unfinished?.text).toBe(text) })
+  const runId = view().unfinished!.runId
+  const readDraft = async () => {
+    const { value } = await invoke('read', { view: 'unfinished', id: scriptId, position })
+    return (value as { draft: object }).draft
+  }
+  const rewrite = { scriptId, position, draft: await readDraft(), original: '雾港', replacement: '灯塔', start: 3 }
+  approval.mockClear()
+  const save = vi.spyOn(ctx.documents, 'save')
+  expect(await outsider.invoke('rewrite_selection', rewrite)).toMatchObject({ isError: true })
+  for (const invalid of [{ start: undefined }, { start: -1 }, { original: '' }, { original: '旧原文' },
+    { draft: { ...rewrite.draft, runId: '' } }, { draft: { ...rewrite.draft, expectedRevision: 1 } }]) {
+    expect(await invoke('rewrite_selection', { ...rewrite, ...invalid })).toMatchObject({ isError: true })
+  }
+  expect(approval).not.toHaveBeenCalled()
+  approval.mockResolvedValueOnce('rejected')
+  expect(await invoke('rewrite_selection', rewrite)).toMatchObject({ isError: true })
+  expect(approval.mock.lastCall?.[0].reason).toContain('− 雾港\n+ 灯塔')
+  expect(approval.mock.lastCall?.[1]).toBe('confirmation')
+  expect(view().unfinished?.text).toBe(text)
+  approval.mockImplementationOnce(async () => {
+    ctx.playbooks.update(step, { kind: 'replaceUnfinished', position, runId, original: text, text: text + '作者补记' }, 'person')
+    return 'allowed-once'
+  })
+  expect(await invoke('rewrite_selection', rewrite)).toMatchObject({ isError: true })
+  expect(view().unfinished?.text).toBe(text + '作者补记')
+  expect(await invoke('rewrite_selection', rewrite)).toMatchObject({ isError: true })
+  expect(approval).toHaveBeenCalledTimes(2)
+  const fresh = { ...rewrite, draft: await readDraft() }
+  expect(await invoke('rewrite_selection', fresh)).toMatchObject({ value: { status: 'saved', runId } })
+  expect(view()).toMatchObject({
+    activeRun: { id: candidateRunId, state: 'awaiting_checkpoint' }, checkpoints: [],
+    unfinished: { runId, text: '雾港，灯塔。作者补记' },
+  })
+  expect(save).not.toHaveBeenCalled()
+  expect(stream).toHaveBeenCalledTimes(2)
+})
+
 it.each([0.2, 'unlimited'] as const)('真实 Host 按材料选择模块、写作并自动采纳，预算 %s 时不请求生成批准', async budget => {
   const { ctx, stream, openBoundAgent } = await createRealToolHost(budget)
   const model = { provider: ROUTE.provider, model: 'writer' }
@@ -330,9 +402,9 @@ it('会话选中已有画布后可以写作，原有主会话与本会话主画�
   expect(ctx.canvas.canvasForSession(writer.agent.session.id)).toBe(writer.canvasId)
 })
 
-it('真实 Host 下 playbook_auto_write 连续推进多集并在后续预算不足时停在对应集', async () => {
-  // 预算 0.25 CNY：连写 2 集汇总估价约 0.232768 CNY 可放行；第 1 集入账后再模拟额外用量即可验证中途预算耗尽停在第 2 集。
-  const { ctx, stream, openBoundAgent } = await createRealToolHost(0.25)
+async function autoWriter(budget: number) {
+  const host = await createRealToolHost(budget)
+  const { ctx, openBoundAgent } = host
   const writer = await openBoundAgent('auto-writer')
   const sourceDoc = ctx.documents.create(writer.scope, {
     kind: 'text',
@@ -352,6 +424,41 @@ it('真实 Host 下 playbook_auto_write 连续推进多集并在后续预算不�
   await writer.invoke('episode_count', { scriptId, expectedRevision: 1, count: 2 })
 
   ctx.huaPolicy.setDirect(writer.agent.session, true)
+  return { ...host, writer, scriptId }
+}
+
+it.each([
+  ['QUOTA', 'writeQuota', 'failed'],
+  ['TIMEOUT', 'writeTimeout', 'outcome_unknown'],
+  ['TRANSPORT', 'writeOffline', 'outcome_unknown'],
+] as const)('助手连写遇到 %s 只发总任务通知，查询与通知给出同一次写作的原因', async (code, key, pauseReason) => {
+  const { ctx, writer, scriptId, stream, jobs, wait } = await autoWriter(0.45)
+  stream.mockImplementationOnce(async function* () {
+    yield { type: 'usage', usage: { inputTokens: 100, outputTokens: 0 } }
+    yield { type: 'finish', reason: { kind: 'error', failure: { code, message: '服务商原始消息' } } }
+  })
+  const started = await writer.invoke('auto_write', {
+    scriptId, expectedRevision: 2, stageId: 'drafts', toEpisode: 2, requestId: 'real-auto-failure',
+  })
+  expect(started.isError).toBe(false)
+  const summary = jobs.filter(job => job.kind === 'hua-playbook-auto-write')
+  expect(summary).toHaveLength(1)
+  const reason = playbooks.writingReasons[key]
+  const outcome = await summary[0]!.done
+  expect(outcome.status).toBe('failed')
+  expect(outcome.detail).toContain(key + ' ' + reason)
+  const step = jobs.find(job => job.kind !== 'hua-playbook-auto-write')!
+  expect(wait.mock.calls.map(([id]) => id)).toEqual([step.id])
+  const auto = ctx.playbooks.read(scriptId).autoWrite!
+  const report = { runId: auto.currentRunId, reason, pauseReason }
+  expect(await writer.invoke('read', { view: 'script', id: scriptId })).toMatchObject({ value: { autoWrite: report } })
+  expect(await writer.invoke('check_task', { taskId: auto.id })).toMatchObject({ meta: report })
+  expect(stream).toHaveBeenCalledOnce()
+})
+
+it('真实 Host 下 playbook_auto_write 连续推进多集并在后续预算不足时停在对应集', async () => {
+  // 预算 0.25 CNY：连写 2 集汇总估价约 0.232768 CNY 可放行；第 1 集入账后再模拟额外用量即可验证中途预算耗尽停在第 2 集。
+  const { ctx, stream, writer, scriptId } = await autoWriter(0.25)
   const started = await writer.invoke('auto_write', {
     scriptId,
     expectedRevision: 2,

@@ -63,8 +63,8 @@ Application listeners are outside this package matrix. Desktop Host subscribes t
 | `hua/canvas/membership-busy` | `bail` | [`hua/packages/canvas/canvas/src/index.ts:410`](../hua/packages/canvas/canvas/src/index.ts) | `canvas-yjs` (`bail`) | `flows` |
 | `hua/canvas/run-state` | `emit` | [`hua/packages/canvas/flows/src/contract.ts:194`](../hua/packages/canvas/flows/src/contract.ts) | `flows` (`emit`) | `flows`, `policy`, `tool-flows`, `ui-canvas`, `ui-cards` |
 | `hua/chains/applied` | `emit` | [`hua/packages/content/chains/src/applications.ts:188`](../hua/packages/content/chains/src/applications.ts) | `chains` (`emit`) | `chains`, `playbooks` |
-| `hua/chains/progress` | `emit` | [`hua/packages/content/chains/src/jobs.ts:68`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains` |
-| `hua/chains/settled` | `emit` | [`hua/packages/content/chains/src/jobs.ts:74`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains`, `playbooks`, `tool-chains` |
+| `hua/chains/progress` | `emit` | [`hua/packages/content/chains/src/jobs.ts:69`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains` |
+| `hua/chains/settled` | `emit` | [`hua/packages/content/chains/src/jobs.ts:75`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains`, `playbooks`, `tool-chains` |
 | `hua/cloud/billing-changed` | `emit` | [`hua/packages/account/entitlement/src/index.ts:135`](../hua/packages/account/entitlement/src/index.ts) | `entitlement` (`emit`), `generation-cloud` (`emit`), `llm-cloud` (`emit`) | `entitlement` |
 | `hua/connections/source-changed` | `emit` | [`hua/packages/connections/connections/src/index.ts:634`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections`, `llm-cloud` |
 | `hua/connections/vendor-changed` | `emit` | [`hua/packages/connections/connections/src/index.ts:622`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections`, `gen-tasks` |
@@ -83,14 +83,15 @@ Application listeners are outside this package matrix. Desktop Host subscribes t
 | `hua/playbooks/run` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:207`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
 | `hua/reference/changed` | `emit` | [`hua/packages/content/reference-video/src/contract.ts:231`](../hua/packages/content/reference-video/src/contract.ts) | `reference-video-local` (`emit`) | `reference-video-local` |
 | `hua/reference/progress` | `emit` | [`hua/packages/content/reference-video/src/contract.ts:236`](../hua/packages/content/reference-video/src/contract.ts) | `reference-video-local` (`emit`) | `reference-video-local` |
-| `hua/story-assets/changed` | `emit` | [`hua/packages/content/story-assets/src/contract.ts:300`](../hua/packages/content/story-assets/src/contract.ts) | `story-assets` (`emit`) | `story-assets` |
+| `hua/story-assets/changed` | `emit` | [`hua/packages/content/story-assets/src/contract.ts:326`](../hua/packages/content/story-assets/src/contract.ts) | `story-assets` (`emit`) | `story-assets` |
+| `hua/style-profiles/image-changed` | `emit` | [`hua/packages/content/style-profiles/src/index.ts:26`](../hua/packages/content/style-profiles/src/index.ts) | `style-profiles` (`emit`) | `story-assets` |
 | `hua/task/describe-result` | `bail` | [`hua/packages/generation/gen-tasks/src/index.ts:1824`](../hua/packages/generation/gen-tasks/src/index.ts) | `agent-wake` (`bail`) | `tool-assets` |
 | `hua/task/local-recovered` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:201`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | `compose` |
 | `hua/task/local-settled` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:195`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | `agent-wake`, `cli-run`, `compose` |
 | `hua/task/local-updated` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:189`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | `compose` |
 | `hua/task/recovered` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1834`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | - |
-| `hua/task/settled` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1848`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `agent-wake`, `cli-run`, `flows`, `tool-assets`, `ui-canvas`, `ui-cards`, `ui-tasks` |
-| `hua/task/updated` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1841`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `cli-run`, `flows`, `policy`, `ui-canvas`, `ui-cards`, `ui-tasks` |
+| `hua/task/settled` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1848`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `agent-wake`, `cli-run`, `flows`, `story-assets`, `ui-canvas`, `ui-cards`, `ui-tasks` |
+| `hua/task/updated` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1841`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `cli-run`, `flows`, `policy`, `story-assets`, `ui-canvas`, `ui-cards`, `ui-tasks` |
 | `im/activity` | `emit` | [`packages/experimental/im/src/api.ts:271`](../packages/experimental/im/src/api.ts) | [`im`](../packages/experimental/im) (`emit`) | [`im`](../packages/experimental/im) |
 | `im/before-send` | `waterfall` | [`packages/experimental/im/src/api.ts:240`](../packages/experimental/im/src/api.ts) | [`im`](../packages/experimental/im) (`waterfall`) | - |
 | `im/button` | `emit` | [`packages/experimental/im/src/api.ts:246`](../packages/experimental/im/src/api.ts) | [`im`](../packages/experimental/im) (`emit`) | - |

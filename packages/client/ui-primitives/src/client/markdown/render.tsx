@@ -225,6 +225,8 @@ export interface MarkdownFileMentions {
 export interface MarkdownRenderContext {
   /** Streaming arm: fences highlight incrementally as they grow; TeX (including ```math fences) stays literal until the settled pass. */
   readonly streaming: boolean
+  /** Original string index of mdast offset zero. Omit to render without selection markers. */
+  readonly sourceOffset?: number | undefined
   /** Localized fence copy-button labels. */
   readonly labels: MarkdownLabels
   /** Inside a blockquote's children: tables there always fill the quote's width. */
@@ -315,6 +317,15 @@ function renderChildren(
 function renderNode(node: Md.RootContent, key: Key, context: MarkdownRenderContext): ReactNode {
   switch (node.type) {
     case 'text':
+      if (context.sourceOffset !== undefined && node.position?.start.offset !== undefined && node.position.end.offset !== undefined) {
+        return (
+          <span key={key}
+            data-source-start={context.sourceOffset + node.position.start.offset}
+            data-source-end={context.sourceOffset + node.position.end.offset}>
+            {node.value}
+          </span>
+        )
+      }
       return node.value
     case 'paragraph':
       return <p key={key}>{renderChildren(node.children, context)}</p>

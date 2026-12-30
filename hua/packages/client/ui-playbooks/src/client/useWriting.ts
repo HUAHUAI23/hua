@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { ChainOutcome, ChainSnapshot } from '@hua/chains/types'
+import { writingReason, type ChainOutcome, type ChainSnapshot, type WritingReason } from '@hua/chains/types'
 import { uuidv7 } from '@hua/ids'
 import type { FollowingStep, Position, Quote, RequestId, RunId, RunView, ScriptView } from '@hua/playbooks/types'
 import { extractUnpricedModel, mapPlaybookErrorKey } from './domain.ts'
@@ -22,7 +22,8 @@ export interface WritingFailure {
 /** 焦点位置最近一次没有产出稿件的运行。 */
 export interface StoppedRun {
   readonly state: 'failed' | 'interrupted' | 'cancelled'
-  readonly code?: string | undefined
+  readonly runId: RunId
+  readonly reason?: WritingReason | undefined
 }
 
 /** 写作状态与操作。 */
@@ -37,6 +38,7 @@ export interface Writing {
   readonly candidateEdited: boolean
   readonly keepEditedCandidate: () => void
   readonly applySuggestion: (text: string) => void
+  readonly applyUnfinished: (text: string) => Promise<boolean>
   readonly undoCandidate: (() => void) | undefined
   readonly redoCandidate: (() => void) | undefined
   readonly editCandidate: (text: string) => void
@@ -48,6 +50,7 @@ export interface Writing {
   readonly reconnect: () => void
   readonly dismiss: () => void
   readonly write: (request?: string) => Promise<boolean>
+  readonly retry: (runId: RunId) => Promise<boolean>
   /** 保留停下的运行已写出的正文，按要求从断点接着写。 */
   readonly continueFrom: (runId: RunId, request?: string) => Promise<boolean>
   readonly stop: () => void
@@ -163,7 +166,9 @@ export function useWriting({ actions, place, sessionId, view, reload, navigate }
 
   // 链失败可能早于作品状态送达，以先到的终态为准。
   const state = isStopped(outcome?.status) ? outcome.status : run ? undefined : recent?.state
-  const code = outcome && 'errorCode' in outcome ? outcome.errorCode : recent?.chainErrorCode
+  const reason = outcome && 'errorCode' in outcome ? writingReason(outcome.errorCode, outcome.diagnostics)
+    : recent?.reason
+  const stopped = view?.stoppedRun ?? view?.unfinished
   const elsewhere = here || run || !recent ? undefined : isStopped(latest?.outcome?.status) ? latest.outcome.status : recent.state
 
   /** 失败记在当前位置。操作转到另一步后，用 moveTo 把之后的失败记到那一步。 */
@@ -187,9 +192,9 @@ export function useWriting({ actions, place, sessionId, view, reload, navigate }
     }
   }
 
-  async function start(target: ScriptView, position: Position, request?: string, continueFrom?: RunId): Promise<void> {
+  async function start(target: ScriptView, position: Position, request?: string, source?: { continueFrom: RunId } | { retryFrom: RunId }): Promise<void> {
     const quote = await actions.estimate({
-      ...(continueFrom !== undefined && { continueFrom }),
+      ...source,
       ...(target.activeRun?.state === 'awaiting_checkpoint' && {
         candidate: { runId: target.activeRun.id, ...(request && candidateEdited && candidate !== undefined && { text: candidate }) },
       }),
@@ -201,7 +206,9 @@ export function useWriting({ actions, place, sessionId, view, reload, navigate }
   return {
     busy,
     failure: failure && samePosition(failure.position, view?.focus) ? failure : undefined,
-    stopped: here && isStopped(state) ? { state, code } : undefined,
+    stopped: stopped && isStopped(stopped.state)
+      ? { runId: stopped.runId, state: stopped.state, reason: view?.stoppedRun?.reason }
+      : here && isStopped(state) ? { runId: tracked.id, state, reason } : undefined,
     ended: recent && (elsewhere === 'failed' || elsewhere === 'interrupted') ? { position: recent.position } : undefined,
     candidate, candidateEdited, editCandidate,
     keepEditedCandidate: () => {
@@ -212,6 +219,15 @@ export function useWriting({ actions, place, sessionId, view, reload, navigate }
       })
     },
     applySuggestion: content => { editCandidate(content, 'suggestion') },
+    applyUnfinished: async text => {
+      const stopped = view?.unfinished
+      if (!view || !stopped || busy) return false
+      return submit(view.focus, async () => {
+        await actions.updateScript({ scriptId: view.id, expectedRevision: view.revision }, {
+          kind: 'replaceUnfinished', position: view.focus, runId: stopped.runId, original: stopped.text, text,
+        })
+      })
+    },
     undoCandidate: undo.length ? () => { editCandidate(undo.at(-1), 'undo') } : undefined,
     redoCandidate: redo.length ? () => { editCandidate(redo.at(-1), 'redo') } : undefined,
     resetCandidate: () => { editCandidate(undefined) },
@@ -237,11 +253,18 @@ export function useWriting({ actions, place, sessionId, view, reload, navigate }
         await start(view, view.focus, request)
       })
     },
+    retry: async runId => {
+      if (!view || busy) return false
+      return submit(view.focus, async () => {
+        setLast(undefined)
+        await start(view, view.focus, undefined, { retryFrom: runId })
+      })
+    },
     continueFrom: async (runId, request) => {
       if (!view) return false
       return submit(view.focus, async () => {
         setLast(undefined)
-        await start(view, view.focus, request, runId)
+        await start(view, view.focus, request, { continueFrom: runId })
       })
     },
     stop: () => {

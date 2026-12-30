@@ -1,10 +1,28 @@
 /** Bilingual copy dictionaries for `@hua/ui-playbooks`. */
+import { writingReasons } from '@hua/chains/types'
 import { kitEn, kitZh } from '@hua/ui-kit/client'
 import type { StepStatus } from './progress.ts'
-import type { StoppedRun } from './useWriting.ts'
 
 export const en = {
   ...kitEn,
+  dismissWriting: 'Dismiss writing status',
+  incomplete: 'Unfinished',
+  restartWriting: 'Start over',
+  writeEmpty: 'The model returned no text. Retry or switch models.',
+  writeInvalid: 'The draft failed validation. Adjust your instructions and retry.',
+  writeRefused: 'The model declined. Adjust your instructions.',
+  writeQuota: 'Model quota exhausted. Add credit or switch models.',
+  writeLimit: 'Too many requests. Try again later.',
+  writeAuth: 'Authentication failed. Check the model key and permissions.',
+  writeOffline: 'Connection lost. Check your network and usage before retrying.',
+  writeTimeout: 'No response from the model. Check usage before retrying.',
+  writeBudget: 'Budget or context exceeded. Check your budget or shorten the input.',
+  writeInput: 'Input unavailable. Check materials and model settings.',
+  writeService: 'Model unavailable. Check settings or switch models.',
+  writeInterrupted: 'Writing interrupted. Check usage before retrying.',
+  writeUnknown: 'Result unconfirmed. Check the task and usage first.',
+  writeStorage: 'Could not save writing records. Check local storage.',
+  writeFailed: 'No usable draft. Check your model and retry.',
   composePreview: 'Latest video',
   composeSave: 'Save as…',
   composeExportMaterials: 'Export editing materials…',
@@ -399,6 +417,11 @@ export const en = {
   earlierSuggestion: 'Previous suggestion', laterSuggestion: 'Next suggestion', anotherSuggestion: 'Try another',
   askHint: 'Ask about this passage', editHint: 'How should this change?', sendSelection: 'Send',
   selectionLoading: 'Connecting to the conversation…',
+  selectionHint: 'Select text to ask a question or have the assistant edit it.',
+  selectionLive: 'You can edit once writing finishes or you stop it.',
+  selectionLocked: 'This draft is locked. You can edit it when it is unlocked.',
+  selectionUnmapped: 'Only questions are available for this selection. Select a shorter passage to edit.',
+  selectionSaving: 'Saving unfinished text…',
   waitingSelection: 'Waiting for a reply. If you edit this draft, read the reply in the conversation.',
   draftLocal: 'Local draft',
   impactDeferred: 'After writing ends and you handle the candidate, this draft will save automatically and we’ll check which drafts it affects.',
@@ -498,9 +521,6 @@ export const en = {
   manuscriptLocked: 'Read-only while writing',
   manuscriptEmpty: 'Nothing written for this step yet.',
   writingResult: 'Writing result',
-  resultFailed: 'Writing failed',
-  resultInterrupted: 'Writing interrupted',
-  resultUnknown: 'Writing status unknown',
   openManuscript: 'Open draft',
   tabText: 'Text',
   tabVersions: 'Versions',
@@ -549,9 +569,6 @@ export const en = {
   liveEmpty: 'The draft appears here as it is written.',
   liveLatest: 'Jump to latest',
   unfinishedDraft: 'Unfinished',
-  unfinishedHint: 'Writing stopped partway. This text is not used as the draft.',
-  unfinishedKept: '{reason} What was written is kept.',
-  unfinishedExists: 'The last attempt stopped partway. Its text is kept.',
   unfinishedView: 'View unfinished text',
   unfinishedLeave: 'Back to the draft',
   continueWritten: 'Keep writing',
@@ -564,8 +581,6 @@ export const en = {
   cardWaiting: 'Finish the earlier steps first.',
   cardUnknown: 'The last attempt ended without a clear result. Check it before writing again.',
   cardOutdated: 'Something this draft was based on has changed. Rewrite it with the latest content.',
-  stoppedFailed: 'The draft was not finished. You can try again.',
-  stoppedInterrupted: 'Writing was interrupted. You can try again.',
   stoppedCancelled: 'Writing stopped.',
   writingContextError: 'The assistant could not load this step. Reload the work to try again.',
   writingModel: 'Step model · {model}',
@@ -577,11 +592,8 @@ export const en = {
   barLabel: 'Next action',
   barWrite: 'Start writing: {step}',
   barWriteHint: 'Ready to write.',
-  barRestart: 'Start over: {step}',
-  barRestartHint: 'Starting over writes from the beginning. Choose “Keep writing” to keep the unfinished text.',
   barRewrite: 'Rewrite: {step}',
   barRewriteHint: 'Earlier content changed.',
-  barWritingHint: 'You can leave this page, or ask for changes in the conversation. Writing continues.',
   barCheckHint: 'The last result is unclear.',
   barCandidateHint: 'You can confirm once the draft has loaded.',
   barConfirm: 'Confirm',
@@ -662,6 +674,7 @@ export const en = {
   autoWriteStop: 'Stop auto-write',
   autoWriteEnd: 'End auto-write',
   autoWriteRunning: 'Auto-writing Ep {from}–{to} · now on Ep {episode} ({completed}/{total})',
+  autoWritePausedAt: 'Auto-write paused at Ep {episode}',
   autoWritePaused: 'Paused at Ep {episode}: {reason}',
   autoWriteGoEpisode: 'Open Ep {episode}',
   autoWriteGoUpstream: 'Open earlier stage',
@@ -671,15 +684,17 @@ export const en = {
   autoWriteReasonBudget: 'Remaining session budget is not enough for the next step',
   autoWriteReasonBudgetUnavailable: 'Session budget or model unit price could not be verified',
   autoWriteReasonFailed: 'This step did not finish',
-  autoWriteReasonInterrupted: 'Writing was interrupted',
   autoWriteReasonReady: 'Ready to continue',
-  autoWriteReasonUnknown: 'Check the last step result before continuing',
 } as const
 
 export type PlaybooksLocaleKey = keyof typeof en
 
 export const zh: Record<PlaybooksLocaleKey, string> = {
   ...kitZh,
+  ...writingReasons,
+  dismissWriting: '关闭写作状态',
+  incomplete: '没写完',
+  restartWriting: '从头写',
   composePreview: '最近成片',
   composeSave: '另存为…',
   composeExportMaterials: '导出剪辑素材',
@@ -1074,6 +1089,11 @@ export const zh: Record<PlaybooksLocaleKey, string> = {
   earlierSuggestion: '上一版建议', laterSuggestion: '下一版建议', anotherSuggestion: '再来一版',
   askHint: '想了解这段的什么内容？', editHint: '希望怎么改？', sendSelection: '发送',
   selectionLoading: '正在连接会话…',
+  selectionHint: '选中文字可提问或让助手修改',
+  selectionLive: '写完或停下后可修改。',
+  selectionLocked: '稿件已锁定，解锁后可修改。',
+  selectionUnmapped: '无法准确定位这段原文，可提问或缩小选区再修改。',
+  selectionSaving: '正在保存未完成的内容…',
   waitingSelection: '正在等助手回复。继续编辑后，请到对话里查看回复',
   draftLocal: '本机草稿',
   impactDeferred: '写完并处理候选稿后，会自动保存修改并核对受影响的后续稿件',
@@ -1173,9 +1193,6 @@ export const zh: Record<PlaybooksLocaleKey, string> = {
   manuscriptLocked: '写作期间只读',
   manuscriptEmpty: '这一步还没有稿件。',
   writingResult: '写作结果',
-  resultFailed: '写作失败',
-  resultInterrupted: '写作中断',
-  resultUnknown: '写作结果待核对',
   openManuscript: '打开稿件',
   tabText: '正文',
   tabVersions: '版本',
@@ -1224,9 +1241,6 @@ export const zh: Record<PlaybooksLocaleKey, string> = {
   liveEmpty: '写出的正文会显示在这里。',
   liveLatest: '回到最新',
   unfinishedDraft: '未完成',
-  unfinishedHint: '写到一半停下了，这些内容不会当作正式稿。',
-  unfinishedKept: '{reason}已写出的内容保留在稿件里。',
-  unfinishedExists: '上次没有写完，写出的内容还在。',
   unfinishedView: '查看未完成的内容',
   unfinishedLeave: '返回稿件',
   continueWritten: '接着写',
@@ -1239,8 +1253,6 @@ export const zh: Record<PlaybooksLocaleKey, string> = {
   cardWaiting: '先完成前面的步骤，才能写这一步。',
   cardUnknown: '上次写作没有收到明确结果，请先核对，避免重复写。',
   cardOutdated: '写作期间前面的内容改过了，这份候选稿需要重写。',
-  stoppedFailed: '这次没有写成，可以再试一次。',
-  stoppedInterrupted: '写作中断了，可以再试一次。',
   stoppedCancelled: '已停止写作。',
   writingContextError: '助手未接入当前步骤，请重新打开作品',
   writingModel: '步骤模型 · {model}',
@@ -1252,11 +1264,8 @@ export const zh: Record<PlaybooksLocaleKey, string> = {
   barLabel: '下一步操作',
   barWrite: '开始写作：{step}',
   barWriteHint: '准备好了就开始。',
-  barRestart: '从头写：{step}',
-  barRestartHint: '从头写不会保留未完成的内容。想保留，请点「接着写」。',
   barRewrite: '重写：{step}',
   barRewriteHint: '前面的内容有变化。',
-  barWritingHint: '可以离开这个页面，也可以在对话里提新要求，写作会继续。',
   barCheckHint: '上次的结果不明确。',
   barCandidateHint: '读到候选稿后才能确认。',
   barConfirm: '确认',
@@ -1337,6 +1346,7 @@ export const zh: Record<PlaybooksLocaleKey, string> = {
   autoWriteStop: '停止连写',
   autoWriteEnd: '结束连写',
   autoWriteRunning: '正在连写第 {from}–{to} 集 · 当前第 {episode} 集（{completed}/{total}）',
+  autoWritePausedAt: '连写已停在第 {episode} 集',
   autoWritePaused: '第 {episode} 集已停下：{reason}',
   autoWriteGoEpisode: '打开第 {episode} 集',
   autoWriteGoUpstream: '去完成前置稿',
@@ -1346,9 +1356,7 @@ export const zh: Record<PlaybooksLocaleKey, string> = {
   autoWriteReasonBudget: '会话剩余预算不足',
   autoWriteReasonBudgetUnavailable: '无法核对会话预算或模型未设单价',
   autoWriteReasonFailed: '这一步没有写成',
-  autoWriteReasonInterrupted: '写作中断了',
   autoWriteReasonReady: '可以继续连写',
-  autoWriteReasonUnknown: '上一步结果尚不明确，请先核对',
 }
 
 /** 各步骤状态的说法。 */
@@ -1356,11 +1364,6 @@ export const STEP_LABELS = {
   done: 'stepDone', edited: 'stepEdited', redo: 'stepRedo', ready: 'stepReady', waiting: 'stepWaiting',
   writing: 'stepWriting', review: 'stepReview', unknown: 'stepUnknown',
 } as const satisfies Record<StepStatus, PlaybooksLocaleKey>
-
-/** 写作没有写完的原因。 */
-export const STOPPED = {
-  failed: 'stoppedFailed', interrupted: 'stoppedInterrupted', cancelled: 'stoppedCancelled',
-} as const satisfies Record<StoppedRun['state'], PlaybooksLocaleKey>
 
 /** Translator function bound to the `huaPlaybooks` locale namespace. */
 export type TranslateFn = (key: PlaybooksLocaleKey) => string

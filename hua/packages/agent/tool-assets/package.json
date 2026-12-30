@@ -34,6 +34,7 @@
     "@hua/flows": "workspace:~",
     "@hua/gen-tasks": "workspace:~",
     "@hua/generation": "workspace:~",
+    "@hua/ids": "workspace:~",
     "@hua/style-profiles": "workspace:~",
     "big.js": "^7.0.1"
   },
@@ -50,7 +51,6 @@
     "@hua/canvas-yjs": "workspace:~",
     "@hua/contracts": "workspace:~",
     "@hua/generation-openai-images": "workspace:~",
-    "@hua/ids": "workspace:~",
     "@hua/media-store": "workspace:~",
     "@hua/story-assets": "workspace:~",
     "@types/big.js": "^6.2.2"

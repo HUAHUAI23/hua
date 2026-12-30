@@ -21,6 +21,14 @@ import { windowsPathDestinations } from './windows-path-destinations.ts'
 const gfmOptions = { singleTilde: false }
 
 /**
+ * @param text - Original Markdown input.
+ * @returns The UTF-16 index where micromark starts counting offsets after skipping one leading BOM.
+ */
+export function markdownSourceStart(text: string): number {
+  return text.startsWith('\uFEFF') ? 1 : 0
+}
+
+/**
  * Parse GFM markdown (the streaming arm's grammar: no math, so incomplete
  * TeX never flashes KaTeX errors mid-stream).
  * @param text - Markdown source.
@@ -30,7 +38,7 @@ export function parseGfm(text: string): Root {
   return recoverLocalImages(fromMarkdown(text, {
     extensions: [gfm(gfmOptions), cjkFriendlyStrong()],
     mdastExtensions: [gfmFromMarkdown(), windowsPathDestinations()],
-  }), text)
+  }), text.slice(markdownSourceStart(text)))
 }
 
 /**
@@ -39,8 +47,9 @@ export function parseGfm(text: string): Root {
  * @returns The mdast root.
  */
 export function parseGfmWithMath(text: string): Root {
+  const source = text.slice(markdownSourceStart(text))
   return recoverLocalImages(fromMarkdown(text, {
-    extensions: [gfm(gfmOptions), cjkFriendlyStrong(), math(text)],
+    extensions: [gfm(gfmOptions), cjkFriendlyStrong(), math(source)],
     mdastExtensions: [gfmFromMarkdown(), mathFromMarkdown(), windowsPathDestinations()],
-  }), text)
+  }), source)
 }

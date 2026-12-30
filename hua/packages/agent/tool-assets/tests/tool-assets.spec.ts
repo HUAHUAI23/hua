@@ -553,7 +553,7 @@ it.each(['少年', 'YOUNG'])('invalidates deletion confirmation when a shot sele
   })
   expect(changed.value).not.toMatchObject({ confirmation })
   expect(JSON.stringify(changed.value)).not.toContain('第1镜')
-  expect(storyAssets.get(asset.id).variants).toContainEqual(young)
+  expect(storyAssets.get(asset.id).variants).toContainEqual(expect.objectContaining(young))
 })
 
 it('在选中的其他会话画布读取保留引用并准备节点', async () => {
@@ -584,6 +584,25 @@ it('places prepared nodes beyond moved and resized shots with room for connector
     expect(created?.frame.position.x).toBeGreaterThanOrEqual(420 + width + 60)
     expect(ctx.canvas.undoAgentCall(scope.id, callId)).toBe('undone')
   }
+})
+
+it('prepares a separate node for an asset sharing the output of another look', async () => {
+  const { storyAssets, canvas, scope, invoke } = await setup()
+  const a = storyAssets.upsert(scope, { type: 'scene', name: '南岸' }, { author: 'person' })
+  const b = storyAssets.upsert(scope, { type: 'scene', name: '北岸' }, { author: 'person' })
+  const media = newMediaObjectId()
+  const nodeId = newNodeId()
+  const other = newNodeId()
+  for (const asset of [a, b]) storyAssets.addImage(asset.defaultVariantId, media)
+  storyAssets.setImageNode(a.defaultVariantId, nodeId, 'candidate')
+  canvas.read.mockReturnValue({ nodes: [{ id: nodeId, data: {
+    nodeType: 'image_generation', assetVariantId: a.defaultVariantId, mediaView: { versions: [{ mediaIds: [media] }] },
+  } }] })
+  canvas.apply.mockReturnValue({ created: { 'asset-image-node': other } })
+  expect((await invoke('prepare_asset_node', { ref: b.refKey, resultPolicy: 'additional' })).value)
+    .toMatchObject({ nodeId: other, created: true })
+  expect(storyAssets.get(a.id).imageNodes).toEqual([{ nodeId, variantId: a.defaultVariantId, resultPolicy: 'candidate' }])
+  expect(storyAssets.get(b.id).imageNodes).toEqual([{ nodeId: other, variantId: b.defaultVariantId, resultPolicy: 'additional' }])
 })
 
 it('records the agent call for undo and reuses the node without writing', async () => {

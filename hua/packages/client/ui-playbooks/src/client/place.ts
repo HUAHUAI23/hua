@@ -37,6 +37,7 @@ export interface Place {
   readonly open?: OpenPlace | undefined
   readonly panel: { readonly width: number, readonly closed: boolean }
   readonly fontSize?: number | undefined
+  readonly selectionHintSeen?: boolean
   /** 已自动展开过稿件的运行，写作途中收起后不再展开。 */
   readonly openedRun?: string | undefined
   /** 链运行对应的步骤，episode 保存永久集键。 */
@@ -88,6 +89,7 @@ function isReview(item: unknown): item is Review {
   if (!isRecord(item)) return false
   const { key, source, instruction, start, end, versions, index, pending, answer } = item
   return typeof key === 'string' && typeof source === 'string' && typeof instruction === 'string'
+    && (item.visibleText === undefined || typeof item.visibleText === 'string')
     && typeof start === 'number' && Number.isInteger(start) && start >= 0
     && typeof end === 'number' && Number.isInteger(end) && end > start && end <= source.length
     && texts(versions) && typeof index === 'number' && Number.isInteger(index) && index >= 0 && index < Math.max(1, versions.length)
@@ -110,6 +112,7 @@ function parse(raw: string | null): Place {
     open: isOpen(open) ? open : undefined,
     panel: isRecord(panel) && typeof panel.width === 'number' && typeof panel.closed === 'boolean'
       ? { width: clampPanelWidth(panel.width), closed: panel.closed } : EMPTY.panel,
+    ...(typeof value.selectionHintSeen === 'boolean' && { selectionHintSeen: value.selectionHintSeen }),
     fontSize: typeof value.fontSize === 'number' ? value.fontSize : undefined,
     openedRun: typeof value.openedRun === 'string' ? value.openedRun : undefined,
     ...(isWritingSteps(value.writingSteps) ? { writingSteps: value.writingSteps } : {}),

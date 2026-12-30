@@ -1,6 +1,8 @@
 /** 工作台的不可变方法、作品进度、单步授权和稿件历史。 */
 import { defaultMethod } from './default-method.generated.ts'
 export * from './revisions.ts'
+import type { WritingReason } from '@hua/chains/types'
+export { writingReasons } from '@hua/chains/types'
 export { previewSections, previewStep, type PreviewSection } from './guidance.ts'
 export { defaultMethod }
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
@@ -59,6 +61,8 @@ export type Step = Edit & Position & {
   readonly candidate?: { readonly runId: RunId; readonly text?: string }
   /** 保留这次停下的写作已写出的正文，从断点按本轮要求接着写。 */
   readonly continueFrom?: RunId
+  /** 仅重试当前位置未写出正文的失败或中断运行。要求由 Host 从该运行读取。 */
+  readonly retryFrom?: RunId
 }
 
 /** 步骤只读取显式选择的材料，逐集依赖取同集的已采纳稿。 */
@@ -202,6 +206,8 @@ export interface WorkMaterial extends BasisRef {
 
 /** 一次只提交一个动作。删除有采纳稿的集须明确确认。 */
 export type ScriptChange =
+  /** 只替换本机该次停笔的正文，原文必须仍然相同。 */
+  | { readonly kind: 'replaceUnfinished'; readonly position: Position; readonly runId: RunId; readonly original: string; readonly text: string }
   | { readonly kind: 'setCreativeNotes'; readonly text: string }
   | { readonly kind: 'addMaterial'; readonly title: string; readonly text: string; readonly fileName?: string }
   | { readonly kind: 'replaceMaterial'; readonly target: BasisRef; readonly text: string; readonly fileName?: string }
@@ -332,6 +338,8 @@ export interface RunView {
   readonly usage?: CostEstimate
   readonly errorCode?: PlaybookErrorCode
   readonly chainErrorCode?: ChainErrorCode
+  /** 失败时可向作者说明的受控原因。 */
+  readonly reason?: WritingReason
   /** 仅在写作期间提供。 */
   readonly progress?: RunProgress
 }
@@ -486,7 +494,10 @@ export interface AutoWriteView {
   readonly totalSteps: number
   /** 本次连写已完成整集采用且仍在目录中的显示集号。 */
   readonly writtenEpisodes: readonly number[]
+  /** 当前步骤的运行。失败暂停时保留，用于核对同一次调用。 */
   readonly currentRunId?: RunId
+  /** 该次运行停下的原因和安全的下一步。 */
+  readonly reason?: WritingReason
   readonly pauseReason?: AutoWritePauseReason
   /** 缺前置稿时指向最早缺少的位置。 */
   readonly missing?: Position
@@ -527,6 +538,8 @@ export interface ScriptView extends ScriptSummary {
   readonly activeRun: RunView | null
   /** 当前正在进行或已暂停的分集连写，完成或停止后省略。 */
   readonly autoWrite?: AutoWriteView
+  /** 当前位置最近停下的运行，包括未写出正文的失败。 */
+  readonly stoppedRun?: { readonly runId: RunId; readonly state: UnfinishedWriting['state']; readonly reason?: WritingReason }
   /** 当前位置最近一次写作没有完成时保留的正文。 */
   readonly unfinished?: UnfinishedWriting
   readonly waiting: readonly Position[]

@@ -2,6 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { CanvasError, type CanvasOrigin } from '@hua/canvas'
 import { CanvasIdSchema, type TaskInitiator } from '@hua/contracts'
+import { resultPolicySchema } from './image-policy.ts'
 import { imageProducers } from './image-nodes.ts'
 import {
   AssetError, type AssetDetail, type AssetVariant, type AssetView,
@@ -82,10 +83,31 @@ export class AssetActions {
       : detail.variants.find(item => item.id === detail.defaultVariantId) ?? detail.variants[0]
     if (!variant) throw new AssetError('HUA_ASSET_VARIANT_NOT_FOUND')
 
+    if (request.resultPolicy !== undefined && !resultPolicySchema.safeParse(request.resultPolicy).success) {
+      throw new AssetError('HUA_ASSET_INVALID_INPUT')
+    }
     const snapshot = this.ctx.canvas.read(canvasId)
-    const existingNodeId = imageProducers(snapshot.nodes)(variant.id, detail.images)
+    const existingNodeId = imageProducers(snapshot.nodes)(variant.id, detail.imageNodes)
     if (existingNodeId) {
+      const binding = detail.imageNodes?.find(item => item.nodeId === existingNodeId)
+      if (!binding || (request.resultPolicy && binding.resultPolicy !== request.resultPolicy)) {
+        this.ctx.storyAssets.setImageNode(variant.id, existingNodeId, request.resultPolicy ?? 'primary')
+      }
       return { canvasId, nodeId: existingNodeId, created: false }
+    }
+
+    // An output can identify an ordinary canvas node only while it has no other owner.
+    const media = new Set(detail.images.filter(image => image.variantId === variant.id).map(image => image.mediaId))
+    for (const { id, data } of snapshot.nodes) {
+      if (data.nodeType !== 'image_generation' || data.assetVariantId
+        || !data.mediaView.versions.some(version => version.mediaIds.some(item => media.has(item)))) continue
+      try {
+        this.ctx.storyAssets.setImageNode(variant.id, id, request.resultPolicy ?? 'primary')
+      } catch (error) {
+        if (error instanceof AssetError && error.code === 'HUA_ASSET_CONFLICT') continue
+        throw error
+      }
+      return { canvasId, nodeId: id, created: false }
     }
 
     const tempId = 'asset-image-node'
@@ -102,6 +124,7 @@ export class AssetActions {
 
     const nodeId = applied.created[tempId]
     if (!nodeId) throw new CanvasError('Failed to create image generation node', 'HUA_CANVAS_STORAGE_FAILED')
+    this.ctx.storyAssets.setImageNode(variant.id, nodeId, request.resultPolicy ?? 'primary')
     return { canvasId, nodeId, created: true }
   }
 }

@@ -1,5 +1,5 @@
 /** 稿件面板：正文编辑、候选稿、版本差异和依据。移植 mina DocumentPanel 的标题栏、放大与收起。 */
-import { useCallback, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   IconClockOutlineRegular, IconCloseOutlineRegular, IconFullscreenOutlineRegular,
@@ -88,11 +88,11 @@ function CandidateHistory({ view, writing, onTab, t }: Pick<Parameters<typeof Ma
  * @returns 稿件面板。正在写时显示逐段出现的正文，停在半途时显示未完成的内容。手改候选随本轮修改意见提交。
  */
 export function ManuscriptPanel({
-  place, view, step, conversation, actions, manuscript, writing, source, card, tab, expanded, locked, documentCopy, navigate, onTab, onOpenDocument, onToggleExpanded, onClose, t,
+  place, view, step, conversation, actions, manuscript, writing, source, status, tab, expanded, locked, documentCopy, navigate, onTab, onOpenDocument, onToggleExpanded, onClose, t,
 }: {
   readonly source: LiveWritingSource
   /** 会话被遮住时，进度卡显示在稿件上方。 */
-  readonly card: ReactNode
+  readonly status: ReactNode
   readonly place: PlaceStore
   readonly conversation: SelectionConversation | undefined
   readonly view: ScriptView
@@ -139,7 +139,16 @@ export function ManuscriptPanel({
   const save = useHandler(() => { void manuscript.save() })
   const toggleComparing = useCallback(() => { setComparing(value => !value) }, [])
   const title = step?.title ?? ''
+  const passageTitle = [view.title, view.focus.episode && formatMessage(t('episodeNumberLabel'), { episode: view.focus.episode }), title].filter(Boolean).join(' · ')
   const { unfinished } = view
+  const [hint, showHint] = useState(() => !place.read().selectionHintSeen)
+  useEffect(() => {
+    if (!hint) return
+    if (tab !== 'text') { showHint(false); return }
+    place.write({ selectionHintSeen: true })
+    const timer = window.setTimeout(() => { showHint(false) }, 6000)
+    return () => { window.clearTimeout(timer) }
+  }, [place, hint, tab])
   const run = view.activeRun && samePosition(view.activeRun.position, view.focus) ? view.activeRun : undefined
   const live = useLiveWriting(source, run?.id ?? unfinished?.runId)
   // 写完到取得候选稿之间保留刚写出的正文。
@@ -147,12 +156,12 @@ export function ManuscriptPanel({
   const [choice, choose] = useState<{ readonly runId: RunId, readonly open: boolean }>()
   const settled = candidate !== undefined || saved !== undefined
   const showUnfinished = unfinished !== undefined && !liveRun
-    && (choice?.runId === unfinished.runId ? choice.open : !settled || live !== undefined)
+    && (!settled || (!!status && (choice?.runId === unfinished.runId ? choice.open : live !== undefined)))
   const openUnfinished = useHandler(() => { if (unfinished) choose({ runId: unfinished.runId, open: true }) })
   const leaveUnfinished = useHandler(() => { if (unfinished) choose({ runId: unfinished.runId, open: false }) })
   const version = data?.current.version
   const editingCandidate = candidate !== undefined
-  const candidateLocked = writing.busy || !view.actions.includes('adopt')
+  const candidateLocked = locked || !view.actions.includes('adopt')
   const changed = !editingCandidate && !!saved && (dirty || (version !== undefined && version !== saved.version))
   const checkImpact = changed && !view.activeRun
   const impact = useQuery({
@@ -167,8 +176,7 @@ export function ManuscriptPanel({
     },
     retry: false,
   })
-  const chip = liveRun ? undefined
-    : showUnfinished ? t('unfinishedDraft')
+  const chip = liveRun || showUnfinished ? undefined
     : candidate !== undefined ? t('writingCandidate')
     : dirty ? t('draftUnsaved')
     : version === undefined || !saved ? undefined
@@ -183,7 +191,7 @@ export function ManuscriptPanel({
         if (event.key === 'Escape' && expanded && !event.defaultPrevented) onToggleExpanded()
         if (isSaveShortcut(event.nativeEvent)) {
           event.preventDefault()
-          if (!event.repeat && !manuscript.editorLocked && !manuscript.busy && !editingCandidate) save()
+          if (!event.repeat && !manuscript.editorLocked && !manuscript.busy && !editingCandidate && !showUnfinished && !liveRun) save()
         }
       }}
     >
@@ -223,16 +231,20 @@ export function ManuscriptPanel({
         </button>
       </header>
 
-      {card}
-      {tab === 'text' && unfinished && !liveRun && !showUnfinished ? (
+      {status && (
         <div className={styles.unfinishedStrip}>
-          <span>{t('unfinishedExists')}</span>
-          <Button onClick={openUnfinished} variant="ghost">{t('unfinishedView')}</Button>
+          {status}
+          {tab === 'text' && unfinished && !liveRun && !showUnfinished
+            ? <Button onClick={openUnfinished} variant="ghost">{t('unfinishedView')}</Button> : null}
         </div>
-      ) : null}
-      {tab === 'text' && liveRun ? <LiveManuscript fontSize={fontSize} key={liveRun} runId={liveRun} source={source} t={t} title={title} />
+      )}
+      {hint && tab === 'text' && <p className={styles.unfinishedStrip} role="status">{t('selectionHint')}</p>}
+      {tab === 'text' && liveRun ? <LiveManuscript fontSize={fontSize} key={liveRun} runId={liveRun} source={source} t={t}
+        title={passageTitle} place={place} conversation={conversation} />
         : tab === 'text' && unfinished && showUnfinished ? (
-        <UnfinishedManuscript fontSize={fontSize} onLeave={settled ? leaveUnfinished : undefined} t={t} title={title} unfinished={unfinished} />
+        <UnfinishedManuscript key={unfinished.runId} fontSize={fontSize} onLeave={settled ? leaveUnfinished : undefined}
+          t={t} title={passageTitle} unfinished={unfinished} place={place} conversation={conversation}
+          disabled={locked || unfinished.state === 'unknown'} apply={writing.applyUnfinished} />
       ) : <div className={styles.manuscriptBody} style={{ fontSize }} role="tabpanel">
         {tab === 'basis' ? (
           <div className={styles.basis}>
@@ -245,7 +257,7 @@ export function ManuscriptPanel({
         ) : tab === 'versions' ? (
           <>
             {view.candidateVersions?.length ? <CandidateHistory view={view} writing={writing} onTab={onTab} t={t} /> : null}
-            {saved || !view.candidateVersions?.length ? <RevisionHistory checkpoints={view.checkpoints} actions={actions} documentCopy={documentCopy} key={saved?.documentId} locked={locked} manuscript={manuscript} t={t} /> : null}
+            {saved || !view.candidateVersions?.length ? <RevisionHistory checkpoints={view.checkpoints} actions={actions} documentCopy={documentCopy} key={saved?.documentId} locked={locked || !!view.activeRun} manuscript={manuscript} t={t} /> : null}
           </>
         ) : candidate !== undefined && comparing && saved ? (
           <VersionDiffView
@@ -261,7 +273,7 @@ export function ManuscriptPanel({
         ) : editingCandidate || data ? (
           <SelectionEditor
             identity={candidate !== undefined ? String(run?.id) : String(data?.current.documentId)}
-            title={[view.title, view.focus.episode && formatMessage(t('episodeNumberLabel'), { episode: view.focus.episode }), title].filter(Boolean).join(' · ')}
+            title={passageTitle}
             conversation={conversation} place={place} t={t} source={candidate ?? text}
             free={!editingCandidate && data?.current.document.kind === 'text'}
             disabled={editingCandidate ? candidateLocked : manuscript.editorLocked || manuscript.busy || manuscript.conflict}

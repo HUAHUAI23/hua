@@ -1021,7 +1021,7 @@ it('cold-replays writing notices once while keeping other jobs and mixed replies
   const saved = localStorage.getItem('hua.playbooks.place')
   localStorage.setItem('hua.playbooks.place', JSON.stringify({
     open: { canvasId, scriptId, title: 'Return', position },
-    writingSteps: Object.fromEntries([2, 3, 4, 6].map(id => [chainId(id), { ...position, scriptId }])),
+    writingSteps: Object.fromEntries([2, 3, 4].map(id => [chainId(id), { ...position, scriptId }])),
     panel: { width: 46, closed: true },
   }))
   onTestFinished(() => {
@@ -1052,15 +1052,22 @@ it('cold-replays writing notices once while keeping other jobs and mixed replies
   const pane = await view.findByTestId('playbooks-conversation-pane')
   const chatView = within(pane)
   await chatView.findByText('Reply 6')
-  await chatView.findByTestId('candidate-excerpt')
+  const card = within(await chatView.findByTestId('writing-card'))
+  const toggle = card.getByRole('button', { name: 'Drafts in this stage' })
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  expect(card.queryByTestId('candidate-excerpt')).toBeNull()
+  fireEvent.click(toggle)
+  expect((await card.findByTestId('candidate-excerpt')).textContent).toBe('Arrival draft')
   const results = chatView.getAllByRole('region', { name: 'Writing result' })
   expect(results.map(el => el.textContent)).toEqual([
-    'Ep 1 · WriteWriting failedView', 'Ep 1 · WriteWriting interruptedView',
+    'Ep 1 · WriteModel quota exhausted. Add credit or switch models.View',
+    'Ep 1 · WriteWriting interrupted. Check usage before retrying.View',
+    'Auto-writeNo response from the model. Check usage before retrying.',
   ])
   expect(chatView.queryAllByText(/^Reply /).map(el => el.textContent)).toEqual(['Reply 5', 'Reply 6'])
   expect(pane.querySelectorAll('[data-turn-trigger]')).toHaveLength(2)
   expect(view.getByText('Reply 1')).toBeTruthy()
-  fireEvent.click(within(await chatView.findByTestId('writing-card')).getByRole('button', { name: 'Open draft' }))
+  fireEvent.click(card.getByRole('button', { name: 'Open draft' }))
   expect(await view.findByTestId('manuscript-panel')).toBeTruthy()
   expect((await view.findByLabelText('Episode Ep 1 · Arrival')).dataset.value).toBe('1')
 })

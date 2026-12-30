@@ -20,6 +20,8 @@ Host 提供 `ctx.playbooks` 后，插件在 Agent 会话中注册工作台工具
 
 写作途中 `check_task` 返回当前阶段 `phase`、已写字数 `characters` 和能否续写 `continuable`。要求改变后续内容时先核对一次，仍在写且可续写才用 `cancel_task` 停下。还没有正文或正文不符合要求时保留当前任务，告诉用户写完再改。`playbook_run` 的 `continueRunId` 指向停下的运行，保留已写出的全部正文，按 `authorRequest` 从断点接着写，本轮不结束，助手随后说明怎么处理。改写停下时须同时传回 `check_task` 返回的 `candidateRunId`。两个运行 ID 均不可传空串。`playbook_read` 的 `script` 在 `unfinished` 中说明有没有可接着写的正文，`unfinished` 视图分页返回正文。
 
+写作失败时，`check_task` 的 `reason` 和 `playbook_read` 的 `stopped.reason` 提供失败原因与下一步。分集连写因写作失败暂停时，按连写 ID 查询的 `reason`、作品的 `autoWrite.reason` 与总任务通知使用同一条诊断。结果未确认时先核对任务和用量，勿自动重试。
+
 `playbook_run` 是模型写作 job，不触发生成审批。`playbook_auto_write` 按分集阶段与终点集逐币种汇总估价，在授权目标中列出各币种上限。通用花费策略检查首个币种，工具在询问前核对其余币种，Host 在启动前复核全部币种，扣除本次调用自己的预留。`playbook_auto_write` 作为 `spend` job 沿用当前会话的「生成前问我 / 直接生成」权限和会话预算，通过审批后调用 `ctx.playbooks.startAutoWrite` 逐集自动采纳推进；`check_task` 和 `cancel_task` 均接受连写 ID（`autoWriteId`）或单步运行 ID。回执的 `model` 返回实际提供方和模型 ID，指定模型缺失时另附 `warning` 说明已跟随作品。未设预算时可用缺价模型写作，回执省略金额，按实际 token 记录用量。`authorRequest` 只用于本轮。自动确认步骤在检查通过后自动采纳，其余步骤等待作者确认。agent-kit 与 huaPolicy 审核位置、预期修订、请求 ID、报价、目标和输入版本，派发前再次核对。运行回执包含可用的 job 和链 ID。`cancel_task` 与 `check_task` 将运行 ID 填入 taskId，分别请求取消和核对，未知结果不自动重试。`playbook_decide` 和 `playbook_amend` 每次单独请求作者确认，不继承花费许可。
 作品和分集工具见 [AGT-TOOLS](../../../docs/modules/AGT-TOOLS.md)。从文档或粘贴原文创建作品时不传集数，粘贴原文以请求 ID 去重。当创建回执或 `playbook_read` 的 `script` 视图给出 `suggestedEpisodeCount` 时，用 `playbook_episode_count` 提议总集数并请求一次确认。后续改总数也需确认，缩减时提示移除的集号范围。编辑使用读取到的修订，删除作品或分集时单独请求作者确认。
 
@@ -29,7 +31,9 @@ Host 构造工作台时，在同步的 `canAccess` 中对照 `getPlaybookToolInv
 
 方法库支持 `playbook_copy`、`playbook_rename_method`、`playbook_delete_method` 和 `playbook_activate`。重命名返回新 ID，默认选择跟随新 ID。激活时传 null 恢复内置方法。删除和 `playbook_import` 经用户确认后才写入；导入前展示名称、阶段数和模块数。`playbook_export` 按 offset 返回可拼接的 JSON，含完整方法指导，只在用户要求导出时使用。
 
-稿件工具按作品、位置与当前 `draft`（文档 ID、版本）核对作用域。`playbook_revisions` 每页 10 项，指定版本后返回该次修改的序号和前后各 120 字的摘要。`playbook_rewrite_selection` 按原文精确匹配，重复时需指定 UTF-16 起点。`playbook_undo_change` 和 `playbook_redo_change` 支持整次或按序号处理。发生重叠时先返回冲突，请作者逐处选择。展示差异并单次批准后再次核对版本，追加 DOC 稿件，不自动采纳。
+`playbook_rewrite_selection` 改未完成稿时传回 `playbook_read` 的 `unfinished` 视图返回的 `draft`，含运行 ID、作品修订号和全文标识。跨页选区须来自同一份正文。作者单次确认后，`replaceUnfinished` 在事务内复核运行和完整原文，只更新停下的正文，保留原候选，不保存 DOC、不启动写作。过期时重新读取并请作者确认。
+
+文档稿件工具按作品、位置与当前 `draft`（文档 ID、版本）核对作用域。`playbook_revisions` 每页 10 项，指定版本后返回该次修改的序号和前后各 120 字的摘要。`playbook_rewrite_selection` 按原文精确匹配，重复时需指定 UTF-16 起点。`playbook_undo_change` 和 `playbook_redo_change` 支持整次或按序号处理。发生重叠时先返回冲突，请作者逐处选择。展示差异并单次批准后再次核对版本，追加 DOC 稿件，不自动采纳。
 
 从 `playbook_read` 的 `history` 取得检查点 ID。`playbook_continue` 从该结果继续，`playbook_redo_step` 将这一步置为待写。工具展示稿件、版本和受影响的后续步骤，作者单次批准后复核预览，返回新稿件版本、检查点、修订和写作位置。两者均不启动模型。
 

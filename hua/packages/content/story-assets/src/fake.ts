@@ -1,11 +1,13 @@
 /** In-memory provider for consumers that do not load a database or media store. */
+import { imageGroups, imageRequest, outdated, placement } from './image-policy.ts'
+import type { StylePromptProfile } from '@hua/style-profiles'
 import type { AssetVideo } from '@hua/contracts'
 import type { MediaObjectId } from '@hua/ids'
 import { editVoices, replacePrimary } from './voices.ts'
 import { assetKey, variantRefs } from './names.ts'
 import {
   AssetError, newAssetId, newAssetImageId, newVariantId,
-  type AssetDetail, type AssetFilter, type AssetId, type AssetImage, type AssetScope,
+  type AssetImageId, type ImageRequest, type AssetDetail, type AssetFilter, type AssetId, type AssetImage, type AssetScope,
   type AssetVariant, type AssetView, type StoryAssets, type VariantId, type VariantInput,
 } from './contract.ts'
 import { buildAssetManifest } from './manifest.ts'
@@ -68,7 +70,13 @@ function summary({ videos: _videos, voices: _voices, variants, images: _images, 
  * Creates a fresh story asset service. Media IDs are treated as available.
  * @returns An isolated store with the same synchronous calls as the Host service.
  */
-export function createFakeStoryAssets(): StoryAssets {
+export function createFakeStoryAssets(styleFor: (scope: AssetScope) => StylePromptProfile | undefined = () => undefined): StoryAssets {
+  const completed = new Map<string, AssetImageId>()
+  const revisions = new Map<AssetImageId, ImageRequest>()
+  const nodes = new Map<string, NonNullable<AssetDetail['imageNodes']>[number]>()
+  function selected(asset: AssetDetail, variantId: VariantId) {
+    return asset.variants.map(v => v.id === variantId ? { ...v, selectionVersion: (v.selectionVersion ?? 0) + 1 } : v)
+  }
   const records = new Map<AssetId, AssetDetail>()
   const reserved = new Map<string, Set<string>>()
   function keys(scope: AssetScope): Set<string> {
@@ -93,7 +101,15 @@ export function createFakeStoryAssets(): StoryAssets {
     get(id) {
       const record = records.get(id)
       if (!record) throw new AssetError('HUA_ASSET_NOT_FOUND')
-      return structuredClone({ ...record, variantRefs: variantRefs(record.variants) })
+      const images = record.images.map(image => {
+        const request = revisions.get(image.id)
+        const variant = record.variants.find(v => v.id === image.variantId)
+        if (!request || !variant) return image
+        const current = imageRequest(record, variant, styleFor(record.scope), 'primary')
+        return outdated(image, current, request.descriptionRevision, request.styleRevision)
+      })
+      const imageNodes = [...nodes.values()].filter(node => record.variants.some(v => v.id === node.variantId))
+      return structuredClone({ ...record, variantRefs: variantRefs(record.variants), ...imageGroups(images), ...(imageNodes.length && { imageNodes }) })
     },
     upsert(scope, input, origin) {
       const name = input.name.normalize('NFKC').trim()
@@ -181,37 +197,91 @@ export function createFakeStoryAssets(): StoryAssets {
         images: asset.images.filter(image => image.variantId !== id),
       })
     },
+    setImageNode(variantId, nodeId, resultPolicy) {
+      const owner = nodes.get(nodeId)
+      if (owner && owner.variantId !== variantId) throw new AssetError('HUA_ASSET_CONFLICT')
+      nodes.set(nodeId, { nodeId, variantId, resultPolicy })
+    },
+    applyImageResults(variantId, taskId, request, outputs, link) {
+      const receipt = completed.get(taskId)
+      if (receipt) {
+        link?.(receipt)
+        return
+      }
+      const asset = [...records.values()].find(record => record.variants.some(v => v.id === variantId))
+      const variant = asset?.variants.find(v => v.id === variantId)
+      if (!asset || !variant) throw new AssetError('HUA_ASSET_VARIANT_NOT_FOUND')
+      if (asset.images.some(item => outputs.includes(item.mediaId) && item.variantId !== variantId)) throw new AssetError('HUA_ASSET_CONFLICT')
+      let first: AssetImageId | undefined
+      let record = asset
+      const generated: AssetImageId[] = []
+      for (const [i, mediaId] of [...new Set(outputs)].entries()) {
+        const target = placement(request, variant, i === 0)
+        const matches = record.images.filter(item => item.mediaId === mediaId)
+        const existing = target.candidateReason ? matches.find(item => item.candidateReason)
+          : matches.find(item => !item.candidateReason) ?? matches[0]
+        if (existing && !target.candidateReason && !existing.candidateReason && (!target.isPrimary || existing.isPrimary)) {
+          first ??= existing.id
+          continue
+        }
+        const image: AssetImage = {
+          id: existing?.id ?? newAssetImageId(), assetId: asset.id, variantId, mediaId, ...target, caption: existing?.caption ?? null,
+          refKey: existing?.refKey ?? allocateKey('img', '', keys(asset.scope)),
+        }
+        first ??= image.id
+        generated.push(image.id)
+        const images = record.images.map(item => item.id === image.id ? image
+          : image.isPrimary && item.variantId === variantId ? { ...item, isPrimary: false } : item)
+        if (!existing) images.push(image)
+        record = { ...record, variants: image.isPrimary ? selected(record, variantId) : record.variants, images }
+      }
+      if (!first) throw new AssetError('HUA_ASSET_INVALID_INPUT')
+      link?.(first)
+      for (const id of generated) revisions.set(id, request)
+      records.set(asset.id, record)
+      completed.set(taskId, first)
+    },
     addImage(variantId, mediaId, opts = {}) {
       const asset = [...records.values()].find(record => record.variants.some(variant => variant.id === variantId))
       if (!asset) throw new AssetError('HUA_ASSET_VARIANT_NOT_FOUND')
-      const existing = asset.images.find(image => image.mediaId === mediaId)
+      const existing = asset.images.find(image => image.mediaId === mediaId && !image.candidateReason)
+        ?? asset.images.find(image => image.mediaId === mediaId)
       if (existing && existing.variantId !== variantId) throw new AssetError('HUA_ASSET_CONFLICT')
       if (existing && (!opts.isPrimary || existing.isPrimary)) return { ...existing }
 
-      const isPrimary = opts.isPrimary === true || !asset.images.some(image => image.variantId === variantId)
-      const image: AssetImage = existing ? { ...existing, isPrimary } : {
+      if (existing) return this.updateImage(existing.id, { isPrimary: true })
+      const isPrimary = opts.isPrimary === true || !asset.images.some(image => image.variantId === variantId && image.isPrimary)
+      const image: AssetImage = {
         id: newAssetImageId(), assetId: asset.id, variantId, mediaId, isPrimary, caption: opts.caption ?? null,
         refKey: allocateKey('img', '', keys(asset.scope)),
       }
       const images = asset.images.map(item => {
-        if (item.id === image.id) return image
         return isPrimary && item.variantId === variantId ? { ...item, isPrimary: false } : item
       })
-      if (!existing) images.push(image)
-      records.set(asset.id, { ...asset, images })
+      images.push(image)
+      records.set(asset.id, { ...asset, images, variants: isPrimary ? selected(asset, variantId) : asset.variants })
       return { ...image }
     },
     updateImage(imageId, input) {
       const asset = [...records.values()].find(record => record.images.some(image => image.id === imageId))
       const prior = asset?.images.find(image => image.id === imageId)
       if (!asset || !prior) throw new AssetError('HUA_ASSET_NOT_FOUND')
+      if (input.isPrimary && prior.candidateReason) {
+        const original = asset.images.find(item => item.mediaId === prior.mediaId && !item.candidateReason)
+        if (original) {
+          this.removeImage(imageId)
+          return this.updateImage(original.id, input)
+        }
+      }
+      const { candidateReason: _reason, ...accepted } = prior
       const updated: AssetImage = {
-        ...prior,
+        ...(input.isPrimary ? accepted : prior),
         ...(input.caption === undefined ? {} : { caption: input.caption }),
         ...(input.isPrimary === undefined ? {} : { isPrimary: input.isPrimary }),
       }
       records.set(asset.id, {
         ...asset,
+        variants: updated.isPrimary === prior.isPrimary ? asset.variants : selected(asset, prior.variantId),
         images: asset.images.map(image => image.variantId === prior.variantId
           ? image.id === imageId
             ? updated
@@ -223,10 +293,15 @@ export function createFakeStoryAssets(): StoryAssets {
     removeImage(imageId) {
       const asset = [...records.values()].find(record => record.images.some(image => image.id === imageId))
       if (!asset) throw new AssetError('HUA_ASSET_NOT_FOUND')
-      records.set(asset.id, { ...asset, images: asset.images.filter(image => image.id !== imageId) })
+      const removed = asset.images.find(item => item.id === imageId)
+      if (!removed) throw new AssetError('HUA_ASSET_NOT_FOUND')
+      records.set(asset.id, {
+        ...asset, images: asset.images.filter(image => image.id !== imageId),
+        variants: removed.isPrimary ? selected(asset, removed.variantId) : asset.variants,
+      })
     },
     manifest(scope, opts) {
-      return buildAssetManifest(select(scope, opts), opts)
+      return buildAssetManifest(select(scope, opts).map(asset => this.get(asset.id)), opts)
     },
     resolveRef(scope, ref, options) {
       if (ref.startsWith('@@')) return undefined
@@ -234,7 +309,7 @@ export function createFakeStoryAssets(): StoryAssets {
       if (options) {
         const asset = select(scope).find(record => record.refKey === key)
         if (asset) {
-          const image = selectAssetImage(asset, options)
+          const image = selectAssetImage(this.get(asset.id), options)
           return image ? {
             kind: 'image', assetId: image.assetId, variantId: image.variantId,
             imageId: image.id, mediaId: image.mediaId,
@@ -249,7 +324,7 @@ export function createFakeStoryAssets(): StoryAssets {
         const variantOwner = select(scope).find(record => record.variants.some(variant => variant.refKey === key))
         const variant = variantOwner?.variants.find(item => item.refKey === key)
         const image = variant && variantOwner
-          ? selectAssetImage(variantOwner, {
+          ? selectAssetImage(this.get(variantOwner.id), {
             ...options,
             text: `@${key}${options.text ? ` ${options.text}` : ''}`,
           })
