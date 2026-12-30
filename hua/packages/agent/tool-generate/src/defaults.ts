@@ -46,7 +46,8 @@ function choiceFor(spec: ModelSpec, input: unknown): CanvasGenerationChoice {
   }
   const seconds = supportedDurations(ui)
   const duration = params.durationSeconds
-  if (seconds.length && duration !== undefined && !seconds.includes(Number(duration))) {
+  // A model can default to automatic timing for manually created nodes.
+  if (seconds.length && duration !== undefined && duration !== ui.defaults.durationSeconds && !seconds.includes(Number(duration))) {
     throw new ToolArgsError(['参考时长可选（秒）' + seconds.join('、')])
   }
   const result = spec.paramsSchema.safeParse({ ...params, prompt: 'validation' })

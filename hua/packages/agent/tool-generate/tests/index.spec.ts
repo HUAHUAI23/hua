@@ -19,7 +19,7 @@ import { AccountError } from '@hua/account'
 import * as generation from '@hua/generation'
 import { openAIImageSpec } from '@hua/generation-openai-images'
 import { newCanvasId, newConnectionId, newEdgeId, newGenTaskId, newProjectId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
-import { volcengineSeedance20Spec } from '@hua/model-catalog'
+import { volcengineSeedance20Spec, volcengineSeedance25Spec } from '@hua/model-catalog'
 import { assert, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as plugin from '../src/index.ts'
 
@@ -179,6 +179,25 @@ describe.each(['image', 'video'] as const)('example vendor %s', kind => {
       ? [['reference', first.source.mediaObjectId]]
       : [['first_frame', first.source.mediaObjectId], ['last_frame', last.source.mediaObjectId]])
   })
+})
+
+it('stores automatic manual timing without offering it as a shot length', async () => {
+  const { ctx, invokeTool } = await setup()
+  const { key: model } = volcengineSeedance25Spec
+  ctx.generation.models.register(volcengineSeedance25Spec)
+  ctx.connections.upsert({
+    id: newConnectionId(), kind: 'video', source: 'byok', upstream: 'volcengine-ark', format: 'volcengine-ark',
+    baseUrl: 'https://byok.invalid', secretRef: 'test-ref', models: [model],
+    weight: 1, enabled: true, health: 'healthy', healthScore: 1,
+  })
+  const input = { kind: 'video', model }
+  const result = await invokeTool('canvas_get_defaults', { kind: 'video' })
+  assert(typeof result.value === 'string')
+  expect(JSON.parse(result.value)).toMatchObject({
+    options: [{ model, seconds: Array.from({ length: 27 }, (_, index) => index + 4) }],
+  })
+  expect((await invokeTool('canvas_set_default', input)).isError).toBe(false)
+  expect((await invokeTool('canvas_set_default', { ...input, params: { durationSeconds: 31 } })).isError).toBe(true)
 })
 
 it('presents connected options, validates and saves a chosen frame or clears only its kind', async () => {
