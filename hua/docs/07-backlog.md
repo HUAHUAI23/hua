@@ -314,6 +314,7 @@
 | TST-FIX-14 | 大数据基准适配默认打开的工作区，并记录新实测 [#1214](https://github.com/HUAHUAI23/hua/issues/1214) | 0.5 | — |
 | WSP-FIX-1 | 数据较多时重启会随机打开最新创建的工作区 [#1215](https://github.com/HUAHUAI23/hua/issues/1215) | 2 | — |
 | TST-FIX-15 | 安装包验收适配新的助手连接表单 [#1217](https://github.com/HUAHUAI23/hua/issues/1217) | 1.5 | — |
+| TST-FIX-16 | 云端计费用例适配侧栏完全收起 [#1220](https://github.com/HUAHUAI23/hua/issues/1220) | 0.7 | — |
 | IMG-1 | 图片裁切 [#1162](https://github.com/HUAHUAI23/hua/issues/1162) | 3 | REL-2、UF-2 |
 | IMG-2 | 图片标注 [#1180](https://github.com/HUAHUAI23/hua/issues/1180) | 3.5 | IMG-1 |
 | IMG-3 | 多图拼图 [#1181](https://github.com/HUAHUAI23/hua/issues/1181) | 2.5 | IMG-1 |
