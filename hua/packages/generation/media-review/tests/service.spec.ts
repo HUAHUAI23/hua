@@ -741,3 +741,45 @@ it('recovers an unknown upload by name on manual retry without submitting twice'
   await vi.waitFor(() => { expect(service.registrations()[0]?.state).toBe('ready') })
   expect(submit).toHaveBeenCalledTimes(1)
 })
+
+it('uses the same relay plugin and saved connection for Seedance and media registration', async () => {
+  const { service, host, connection, id, input, request, mediaObjectId } = fixture()
+  const video = 'video/volcengine/doubao-seedance-2-0-260128'
+  const format = 'mogu-volcengine'
+  const record = { ...connection, format, vendor: 'mogu', models: [video], baseUrl: 'https://relay.example.invalid/v1' }
+  host.connections = { list: () => [record] }
+  const dispose = vi.fn()
+  const registerGenerationVendor = vi.fn((_vendor: import('@hua/connections').GenerationVendor) => dispose)
+  const relay = await import(new URL('../../../../e2e/fixtures/mogu-relay/index.js', import.meta.url).href) as {
+    apply(ctx: {
+      connections: { registerGenerationVendor: typeof registerGenerationVendor }
+      mediaReview: MediaReviewService
+      effect(register: () => () => void): void
+    }): void
+  }
+  const undo: Array<() => void> = []
+  relay.apply({ connections: { registerGenerationVendor }, mediaReview: service, effect: register => { undo.push(register()) } })
+  const vendor = registerGenerationVendor.mock.calls[0]![0]
+  expect(vendor.models).toEqual([])
+  expect(vendor.channels).toContainEqual(expect.objectContaining({ key: video, format }))
+  const sent: Request[] = []
+  request.mockImplementation(async (url, init) => {
+    const req = new Request(url, init)
+    sent.push(req)
+    if (req.method === 'POST') return Response.json({ id: 'asset-1' })
+    if (req.url.endsWith('/asset-1')) return Response.json({ status: 'active' })
+    return Response.json({ items: [] })
+  })
+  service.registerRelay(async () => ({ url: 'https://temporary.invalid/picture', dispose: async () => {} }))
+  await service.configure(id, 'mogu', {})
+  const ready = await service.prepare({ ...input, model: video })
+  expect(ready.references.get(mediaObjectId)).toBe('asset://asset-1')
+  expect(sent.every(req => req.headers.get('authorization') === 'Bearer connection-token')).toBe(true)
+  const posts = sent.filter(req => req.method === 'POST')
+  expect(posts).toHaveLength(1)
+  expect(posts[0]!.url).toBe(record.baseUrl + '/assets')
+  expect(await posts[0]!.json()).toMatchObject({ asset_type: 'image', source_url: 'https://temporary.invalid/picture' })
+  for (const remove of undo.reverse()) remove()
+  expect(service.settings(id).adapters).toEqual([])
+  expect(dispose).toHaveBeenCalledOnce()
+})

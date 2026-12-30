@@ -1,0 +1,3 @@
+- insert:
+    - id: mogu-relay
+      name: '@local/mogu-relay'
