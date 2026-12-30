@@ -2072,6 +2072,16 @@
       "reason": "hua/packages/media/media-derive is a Hua workspace package"
     },
     {
+      "name": "@hua/media-review",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/generation/media-review is a Hua workspace package"
+    },
+    {
       "name": "@hua/media-store",
       "sections": [
         "dependencies",
@@ -2482,8 +2492,8 @@
       "reason": "hua/packages/generation/usage is a Hua workspace package"
     }
   ],
-  "workspacePackageCount": 524,
-  "reachablePackageCount": 515,
+  "workspacePackageCount": 525,
+  "reachablePackageCount": 516,
   "removablePackageCount": 0,
   "retainedSuspiciousPackageCount": 81,
   "reachablePackages": [
@@ -2782,6 +2792,10 @@
     {
       "name": "@hua/generation-volcengine-ark",
       "path": "hua/packages/generation/generation-volcengine-ark"
+    },
+    {
+      "name": "@hua/media-review",
+      "path": "hua/packages/generation/media-review"
     },
     {
       "name": "@hua/usage",

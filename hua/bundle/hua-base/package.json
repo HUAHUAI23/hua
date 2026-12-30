@@ -81,6 +81,7 @@
     "@hua/compose-planner": "workspace:~",
     "@hua/tool-compose": "workspace:~",
     "@hua/flows": "workspace:~",
+    "@hua/media-review": "workspace:~",
     "@hua/gen-tasks": "workspace:~",
     "@hua/agent-wake": "workspace:~",
     "@hua/llm-cloud": "workspace:~",

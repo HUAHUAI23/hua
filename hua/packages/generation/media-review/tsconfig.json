@@ -1,0 +1,18 @@
+{
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": { "rootDir": "src", "outDir": "lib/types" },
+  "include": ["src"],
+  "references": [
+    { "path": "../../../../vendor/cordis" },
+    { "path": "../../../../packages/credentials/credentials" },
+    { "path": "../../../../packages/util/error" },
+    { "path": "../../foundation/db" },
+    { "path": "../../foundation/contracts" },
+    { "path": "../../media/media-store" },
+    { "path": "../generation-route" },
+    { "path": "../../connections/connections" },
+    { "path": "../generation" },
+    { "path": "../../foundation/ids" },
+    { "path": "../../provider-callers/provider-callers" }
+  ]
+}
