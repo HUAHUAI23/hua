@@ -134,7 +134,7 @@ async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot, budget:
     const decision = (amount: number) => ctx.huaPolicy.evaluate(agent.session, 'generate_image', {
       amount, currency: 'USD', metrics: {},
     }).kind
-    expect(decision(usd)).toBe('require_approval')
+    expect(decision(usd)).toBe(ctx.huaPolicy.direct(agent.session) ? 'allow' : 'require_approval')
     expect(decision(Number((usd + 0.000001).toFixed(6)))).toBe('deny_budget')
   }
   return { ctx, agent, ask, requests, invoke, generate, snapshot, notices, receipts, usage, expectRemaining }
@@ -221,6 +221,39 @@ it('画三张不同角度的猫，直接生成不询问，切回确认后整组�
 
 const budgetDenied = { isError: true, error: { info: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } } }
 
+it.each([false, true])('同一调用并发进入只占一次预算，重复回执只结一次账，直接生成 %s', async direct => {
+  const fake = provider()
+  const receipt = Promise.withResolvers<Awaited<ReturnType<typeof fake.submit>>>()
+  fake.submit.mockReturnValue(receipt.promise)
+  const { ctx, agent, a, invoke, ask, expectRemaining, usage } = await scene(fake)
+  agent.session.append('turn/start', { turn: 1 })
+  ctx.huaPolicy.setDirect(agent.session, direct)
+  const atQueue: string[] = []
+  ctx.on('hua/task/updated', task => {
+    if (task.status === 'queued') atQueue.push(ctx.huaPolicy.evaluate(agent.session, 'generate_image', {
+      amount: 0.958, currency: 'USD', metrics: {},
+    }).kind)
+  })
+  const send = () => invoke('generate_image', { nodeId: a }, 'same-request')
+  const results = await Promise.all([send(), send()])
+  expect(results).toContainEqual(expect.objectContaining({ isError: false }))
+  await vi.waitFor(() => { expect(fake.submit).toHaveBeenCalledOnce() })
+  expect(ctx.genTasks.list()).toHaveLength(1)
+  expect(atQueue).toEqual([direct ? 'allow' : 'require_approval'])
+  expect(ask).toHaveBeenCalledTimes(direct ? 0 : 1)
+  expectRemaining(0.958)
+  const bytes = Buffer.from(imagenOutput.bytesBase64Encoded, 'base64')
+  const { id: mediaObjectId } = await ctx.mediaStore.importStream(ReadableStream.from([bytes]), { purpose: 'generation_output' })
+  receipt.resolve({ status: 'succeeded', outputs: [{ mediaObjectId }], usage: { images: 1, actualAmount: 0.031 } })
+  await vi.waitFor(() => { expect(usage()).toMatchObject([{ calls: 1, costRef: 0.031 }]) })
+  const [task] = ctx.genTasks.list()
+  assert.isDefined(task)
+  ctx.emit('hua/task/settled', task, 'downloading')
+  expectRemaining(0.969)
+  expect(usage()).toMatchObject([{ calls: 1, costRef: 0.031 }])
+  expect(fake.submit).toHaveBeenCalledOnce()
+})
+
 it('reserves the fifth group member after flow_run returns and transfers it when the first image settles', async () => {
   const fake = provider()
   const first = Promise.withResolvers<Awaited<ReturnType<typeof fake.submit>>>()
@@ -284,10 +317,11 @@ it('restores an unanswered approval without submitting or granting the next call
   expect(after.usage()).toEqual([])
 })
 
-it('looks up an unconfirmed submission without sending the provider request again', async () => {
+it.each([false, true])('looks up an unconfirmed submission without sending the provider request again (direct %s)', async direct => {
   const fake = provider()
   fake.submit.mockReturnValueOnce(new Promise<never>(() => {}))
   const before = await scene(fake)
+  before.ctx.huaPolicy.setDirect(before.agent.session, direct)
   expect((await before.generate(before.a)).message.isError).toBe(false)
   await vi.waitFor(() => { expect(fake.submit).toHaveBeenCalledOnce() })
   const [task] = before.ctx.genTasks.list()
@@ -299,6 +333,7 @@ it('looks up an unconfirmed submission without sending the provider request agai
   const after = await boot(fake, saved)
   await vi.waitFor(() => { expect(after.receipts()).toEqual(['delivered']) })
   await after.agent.whenIdle()
+  expect(after.ctx.huaPolicy.direct(after.agent.session)).toBe(direct)
   const { id: taskId } = task
   expect(after.ctx.genTasks.list()).toMatchObject([{ id: taskId, status: 'unknown', attempt: 1, estimate: task.estimate }])
   after.expectRemaining(0.958)

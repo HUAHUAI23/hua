@@ -257,6 +257,13 @@ export async function apply(ctx: Context): Promise<void> {
   await installCanvasSelection(ctx)
   ctx.fiber.assertActive()
   new HuaToolRegistry(ctx)
+  // 同一会话重放调用时会新建 ToolExecution。审批和预留只能由首次进入的执行持有。
+  const inFlight = new Map<string, ToolExecution>()
+  const callKey = (exec: Readonly<ToolExecution>) => JSON.stringify([exec.agent?.session.id, exec.callId])
+  ctx.on('tools/result', exec => {
+    const key = callKey(exec)
+    if (inFlight.get(key) === exec) inFlight.delete(key)
+  })
   const denied = {
     kind: 'deny',
     reason: '未获有效审批，不能提交。请勿自动重试，确认参数和费用后需重新审批。',
@@ -271,6 +278,11 @@ export async function apply(ctx: Context): Promise<void> {
     if (tool?.hua.sideEffect !== 'spend' && tool?.hua.sideEffect !== 'model') return decision
     const policy = ctx.get('huaSpendPolicy')
     if (!policy) return denied
+    if (exec.agent) {
+      const key = callKey(exec)
+      if (inFlight.has(key)) return denied
+      inFlight.set(key, exec)
+    }
     try {
       exec.signal.throwIfAborted()
       if (tool.hua.sideEffect === 'spend') modes.set(exec, policy.generationMode?.(exec) ?? 'confirm')
