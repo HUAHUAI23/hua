@@ -332,6 +332,7 @@
 | KBL-2 | 知识库首页、内页与封面 [#1238](https://github.com/HUAHUAI23/hua/issues/1238) | 3 | KBL-1 |
 | KBL-3 | 对话中选择知识库并显示回答依据 [#1239](https://github.com/HUAHUAI23/hua/issues/1239) | 2.5 | KBL-2、WRT-2 |
 | CONN-PATH | 图片与视频中转连接支持自定义接口路径 [#1250](https://github.com/HUAHUAI23/hua/issues/1250) | 4 | — |
+| GEN-DEF | 助手遵守画布的默认模型与分辨率，并在生成前对齐 [#1260](https://github.com/HUAHUAI23/hua/issues/1260) | 5 | KBL-1 |
 | MRV-1 | 素材备案服务、适配器接口与提交前准备阶段 [#1251](https://github.com/HUAHUAI23/hua/issues/1251) | 5 | MNA-4 |
 | MRV-2 | 火山官方素材备案与本地素材中转 [#1252](https://github.com/HUAHUAI23/hua/issues/1252) | 5 | MRV-1 |
 | MRV-3 | 备案设置、生成进度与被拦后的重试 [#1253](https://github.com/HUAHUAI23/hua/issues/1253) | 4 | MRV-2、CONN-PATH |
