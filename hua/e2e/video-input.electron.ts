@@ -349,7 +349,6 @@ test('素材备案：人脸被拦后配置，从原节点重试，重启后继�
     await retry.click()
     await expect(video.getByTestId('node-run-bar')).toContainText('Registering media 0/1')
     await expect(dock.getByTestId('inspector-status')).toHaveText('Registering media 0/1')
-    await page.getByRole('button', { name: 'Dismiss', exact: true }).click()
     const zoom = page.getByRole('button', { name: 'Zoom percentage' })
     const box = (await video.boundingBox())!
     const center = await panePoint(page, 0.5, 0.42)
@@ -367,6 +366,7 @@ test('素材备案：人脸被拦后配置，从原节点重试，重启后继�
     await page.getByRole('button', { name: 'Fit view', exact: true }).click()
     await expect.poll(async () => (await readFile(uploads, 'utf8')).trim().split('\n').length).toBe(1)
     const checkPending = async () => {
+      expect(providerReplay?.videoRequests).toHaveLength(0)
       const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
       try {
         const task = db.prepare('SELECT status, error_code, error_detail FROM gen_tasks ORDER BY created_at DESC LIMIT 1').get()
