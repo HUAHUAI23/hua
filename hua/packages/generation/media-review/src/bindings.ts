@@ -105,7 +105,9 @@ export class Bindings {
   }
 
   matches(binding: Binding, connection: ConnectionRecord) {
+    const adapter = this.registrations.get(binding.adapter)?.adapter
     return !binding.failure && connection.enabled && binding.identity === identity(connection)
+      && (!adapter || applicable(adapter, connection))
   }
 
   async configure(id: ConnectionId, adapterId: string, input: Readonly<Record<string, string>>) {

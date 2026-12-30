@@ -14,6 +14,7 @@ import { FakeConnectionsService } from '@hua/connections'
 import { isUuidV7, uuidv7, newConnectionId, newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newProjectId, newSlotItemId } from '@hua/ids'
 import { CanvasError, type CanvasSnapshot } from '@hua/canvas'
 import { ConnectionIdSchema, ModelKeySchema, TaskOriginSchema } from '@hua/contracts'
+import { MEDIA_REVIEW_MIGRATIONS, MediaReviewService, type Inspection, type ReviewAdapter } from '@hua/media-review'
 import { MEDIA_MIGRATIONS, Config as MediaConfig } from '@hua/media-store'
 import { binding, connectionId, model, origin, reopen, validate } from './fixture.ts'
 import { resolveNodeMediaInputs } from '../../../canvas/flows/src/media.ts'
@@ -226,6 +227,165 @@ describe('@hua/gen-tasks', () => {
     if (initiator.author !== 'agent') throw new Error('Expected an agent')
     return { draft: { model }, origin: { ...origin, initiator }, source: 'byok' as const, idempotencyKey: 'agent' }
   }
+
+  describe.each(['confirmed', 'direct'] as const)('review before %s video generation', mode => {
+    async function reviewHost(scenario: 'normal' | 'timeout' | 'retry' = 'normal') {
+      const { service, env, deps, store, media } = await fixture()
+      service.dispose()
+      env.database.registerMigrations('media_review', MEDIA_REVIEW_MIGRATIONS)
+      const key = ModelKeySchema.parse('video/demo/frames')
+      const first = { ...binding, kind: 'video' as const, models: [key], secretRef: 'TEST_KEY' }
+      const second = { ...first, id: newConnectionId() }
+      const foreign = { ...first, id: newConnectionId() }
+      const connections = [first, foreign, second]
+      const review = new MediaReviewService({
+        database: env.database, mediaStore: store, connections: { list: () => connections },
+        credentials: {
+          resolve: async () => ({ value: 'token', source: 'keychain' }),
+          set: vi.fn(), unset: vi.fn(),
+        },
+        transport: { request: vi.fn() },
+      }, { pollMs: 5 })
+      const gate = Promise.withResolvers<Inspection>()
+      const inspect = vi.fn(() => gate.promise)
+      const upload = vi.fn(async () => 'remote')
+      const adapter: ReviewAdapter = {
+        id: 'demo', apiVersion: 1, name: 'Demo', helpUrl: 'https://demo.invalid', settings: [],
+        credential: 'connection', source: 'file', supports: [key], reviews: ['image'],
+        limits: { image: { formats: ['image/png'], maxBytes: 10_000 } },
+        appliesTo: () => true, setup: async ({ connection }) => connection.id === foreign.id ? 'other' : 'same',
+        submit: upload, inspect, find: async () => undefined,
+      }
+      const disable = review.register(adapter)
+      for (const item of connections) await review.configure(item.id, adapter.id, {})
+      vi.spyOn(store, 'projectAccess').mockReturnValue(true)
+      const projectId = newProjectId()
+      const payloads: string[][] = []
+      const submit = vi.fn<GenTaskDependencies['submit']>(async (task, route) => {
+        route.beforeStart?.()
+        const urls: string[] = []
+        for (const item of task.media) urls.push(String(await route.resolveMedia?.(item)))
+        payloads.push(urls)
+        if (scenario === 'retry' && payloads.length === 1) throw new RetryableSubmissionRejection('rejected')
+        return { status: 'succeeded', outputs: [{ mediaObjectId: media.id }] }
+      })
+      const select = vi.fn<GenTaskDependencies['selectConnection']>(request => {
+        const choice = connections.find(item => request.allowedConnectionIds?.includes(item.id)
+          && !request.excludedConnectionIds?.includes(item.id))
+        if (!choice) throw new GenerationError('Unavailable', 'HUA_GEN_CONNECTION_MISSING')
+        return choice
+      })
+      const open = () => new GenTasksService({
+        ...deps, mediaReview: review,
+        config: { defaultDeadlineMs: scenario === 'timeout' ? 150 : 60_000 },
+        validate: draft => ({ ...validate(draft), kind: 'video', media: draft.media ?? [] }),
+        listConnections: () => connections, selectConnection: select, submit, createToken: () => uuidv7(),
+        canvas: () => ({
+          get: () => ({ id: origin.canvasId, title: 'c', projectId, createdAt: 1, updatedAt: 1 }),
+          read: (): never => { throw new Error('Unexpected standalone canvas') },
+        }),
+      })
+      const tasks = open()
+      const original = agentInput('mrv')
+      const input = {
+        ...original, draft: {
+          model: key, realPersonMode: true,
+          media: (['first_frame', 'last_frame', 'reference'] as const).map(role => ({ mediaObjectId: media.id, role, kind: 'image' as const })),
+        },
+        ...(mode === 'direct' && { quote: { direct: true as const, currency: 'USD', amount: 1, metrics: {} } }),
+      }
+      const holds = () => env.database.read(db => genTasksPlugin.readTaskReservations(db, original.origin.initiator.sessionId))
+      const close = cleanup
+      cleanup = async () => { tasks.dispose(); review.dispose(); await close?.() }
+      return { tasks, open, input, inspect, gate, upload, review, submit, payloads, select, holds, foreign, disable, adapter }
+    }
+
+    it('shares all frame uses, dispatches only reviewed references and limits retries to the same space', async () => {
+      const host = await reviewHost('retry')
+      const { tasks, input, gate, inspect, select, holds, upload, submit, payloads, review, foreign } = host
+      const { id } = tasks.create(input)
+      expect(tasks.create(input).id).toBe(id)
+      await vi.waitFor(() => { expect(inspect).toHaveBeenCalledOnce() })
+      expect(tasks.get(id)).toMatchObject({ status: 'queued', attempt: 0 })
+      expect(holds()).toHaveLength(1)
+      expect(submit).not.toHaveBeenCalled()
+      gate.resolve({ state: 'ready', ref: 'asset://verified' })
+      await vi.waitFor(() => { expect(tasks.get(id)?.status).toBe('succeeded') })
+      expect(upload).toHaveBeenCalledOnce()
+      expect(payloads).toEqual(Array.from({ length: 2 }, () => Array<string>(3).fill('asset://verified')))
+      expect(select).toHaveBeenCalledTimes(2)
+      for (const [request] of select.mock.calls) expect(request.allowedConnectionIds).not.toContain(foreign.id)
+      expect(review.list()[0]?.tasks).toEqual([])
+      expect(holds()).toEqual([])
+    })
+
+    it.each(['cancel', 'blocked', 'timeout', 'rejected'] as const)('releases the hold without dispatch on %s', async reason => {
+      const { tasks, input, inspect, gate, holds, submit, review } = await reviewHost(reason === 'timeout' ? 'timeout' : 'normal')
+      const { id } = tasks.create(input)
+      await vi.waitFor(() => { expect(inspect).toHaveBeenCalledOnce() })
+      if (reason === 'cancel') await tasks.cancel(id)
+      if (reason === 'blocked') tasks.dependencies.database.transaction(db => { tasks.blockSubmission(db, input.idempotencyKey) })
+      if (reason === 'timeout') await vi.waitFor(() => { expect(tasks.get(id)?.errorCode).toBe('HUA_TASK_DEADLINE_EXCEEDED') })
+      gate.resolve(reason === 'rejected' ? { state: 'rejected' } : { state: 'ready', ref: 'asset://late' })
+      await vi.waitFor(() => { expect(holds()).toEqual([]) })
+      expect(tasks.get(id)?.status).toBe(reason === 'cancel' || reason === 'blocked' ? 'cancelled' : 'failed')
+      expect(review.list()[0]?.tasks).toEqual([])
+      expect(submit).not.toHaveBeenCalled()
+    })
+
+    it('pauses on plugin removal after preparation but before dispatch', async () => {
+      const { tasks, input, inspect, gate, review, disable, submit, upload, adapter } = await reviewHost()
+      const resolve = tasks.dependencies.resolveRoute
+      const route = vi.spyOn(tasks.dependencies, 'resolveRoute').mockImplementationOnce((...args) => {
+        disable()
+        return resolve(...args)
+      })
+      const { id } = tasks.create(input)
+      await vi.waitFor(() => { expect(inspect).toHaveBeenCalledOnce() })
+      gate.resolve({ state: 'ready', ref: 'asset://ok' })
+      await vi.waitFor(() => { expect(route).toHaveBeenCalledOnce() })
+      expect(tasks.get(id)?.status).toBe('queued')
+      expect(submit).not.toHaveBeenCalled()
+      review.register(adapter)
+      await vi.waitFor(() => { expect(tasks.get(id)?.status).toBe('succeeded') })
+      expect(upload).toHaveBeenCalledOnce()
+      expect(submit).toHaveBeenCalledOnce()
+    })
+
+    it('fails closed when an image reference is missing', async () => {
+      const { tasks, input, review, holds, submit } = await reviewHost()
+      vi.spyOn(review, 'prepare').mockResolvedValue({
+        references: new Map(), signal: new AbortController().signal, allows: () => true,
+      })
+      const { id } = tasks.create(input)
+      await vi.waitFor(() => { expect(tasks.get(id)?.status).toBe('failed') })
+      expect(submit).not.toHaveBeenCalled()
+      expect(holds()).toEqual([])
+    })
+
+    it('restarts a queued preparation and waits for the plugin without uploading or paying twice', async () => {
+      const { tasks, input, inspect, gate, holds, upload, review, open, disable, adapter, submit } = await reviewHost()
+      const { id } = tasks.create(input)
+      await vi.waitFor(() => { expect(inspect).toHaveBeenCalledOnce() })
+      disable()
+      tasks.dispose()
+      const restarted = open()
+      try {
+        await new Promise(resolve => setImmediate(resolve))
+        expect(restarted.get(id)?.status).toBe('queued')
+        expect(holds()).toHaveLength(1)
+        expect(submit).not.toHaveBeenCalled()
+        review.register(adapter)
+        gate.resolve({ state: 'ready', ref: 'asset://ok' })
+        await vi.waitFor(() => { expect(restarted.get(id)?.status).toBe('succeeded') })
+        expect(upload).toHaveBeenCalledOnce()
+        expect(submit).toHaveBeenCalledOnce()
+        expect(holds()).toEqual([])
+      } finally {
+        restarted.dispose()
+      }
+    })
+  })
 
   describe.each(['image', 'video'] as const)('%s vendor lifecycle', kind => {
     const key = ModelKeySchema.parse(`${kind}/river/demo`)

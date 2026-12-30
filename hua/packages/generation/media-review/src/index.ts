@@ -27,6 +27,7 @@ export interface ReviewSettings {
 
 /** 仅在持有任务占用期间有效。每次选线和发送前须再次检查。 */
 export interface PreparedReview {
+  readonly signal: AbortSignal
   readonly references: ReadonlyMap<MediaObjectId, string>
   readonly allows: (connection: ConnectionRecord) => boolean
 }
@@ -169,7 +170,7 @@ export class MediaReviewService implements TaskMediaReview {
         references.set(item.media_id, item.ref)
       }
       return {
-        references,
+        signal: entry.lifetime.signal, references,
         allows: connection => !entry.lifetime.signal.aborted && bindings.all().some(row =>
           row.adapter === binding.adapter && row.space === binding.space && bindings.matches(row, connection)),
       }

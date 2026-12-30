@@ -1,8 +1,10 @@
 import { ReadableStream } from 'node:stream/web'
+import { Context } from '@deepseek-ai/cordis'
+import * as plugin from '../src/index.ts'
 import { afterEach, expect, it, vi } from 'vitest'
 import { openTestDatabase } from '@hua/db'
 import { newConnectionId, newGenTaskId, newMediaObjectId } from '@hua/ids'
-import { MEDIA_REVIEW_MIGRATIONS, MediaReviewService, ReviewError, type ReviewAdapter, type ReviewHost, type ReviewRequest } from '../src/index.ts'
+import { MEDIA_REVIEW_MIGRATIONS, MediaReviewService, ReviewError, type Inspection, type ReviewAdapter, type ReviewHost, type ReviewRequest } from '../src/index.ts'
 
 const model = 'video/test/demo'
 const label = { en: 'Token', zh: '令牌' }
@@ -235,4 +237,74 @@ it('distinguishes throttling, a lost response and a pending inspection', async (
   expect(submit).toHaveBeenCalledTimes(2)
   expect(inspect).toHaveBeenCalledTimes(2)
   expect(service.list()[0]).toMatchObject({ state: 'ready', failure: null, attempts: 1 })
+})
+
+it('waits for every distinct medium and keeps the same local file separate in two account spaces', async () => {
+  const { service, host, connection, id, input, mediaObjectId } = fixture()
+  const other = { ...connection, id: newConnectionId() }
+  const second = newMediaObjectId()
+  const file = host.mediaStore.get(mediaObjectId)!
+  host.connections = { list: () => [connection, other] }
+  host.mediaStore.get = key => ({ ...file, id: key })
+  const wait = Promise.withResolvers<Inspection>()
+  const last = Promise.withResolvers<undefined>()
+  let serial = 0
+  const submit = vi.fn<ReviewAdapter['submit']>(async () => String(++serial))
+  service.register({
+    ...adapter, submit, setup: async ctx => ctx.connection.id,
+    inspect: async (_ctx, remote) => {
+      if (remote === '2') {
+        last.resolve(undefined)
+        return wait.promise
+      }
+      return { state: 'ready', ref: 'asset://' + remote }
+    },
+  })
+  await service.configure(id, adapter.id, {})
+  await service.configure(other.id, adapter.id, {})
+  const work = service.prepare({ ...input, media: [...input.media, { mediaObjectId: second, kind: 'image', role: 'last_frame' }] })
+  await last.promise
+  expect(service.progress(input.taskId)).toEqual({ total: 2, ready: 1 })
+  wait.resolve({ state: 'ready', ref: 'asset://2' })
+  const ready = await work
+  expect(ready.references.size).toBe(2)
+  expect(ready.allows(other)).toBe(false)
+  const next = await service.prepare({ ...input, taskId: newGenTaskId(), candidates: () => [other] })
+  expect(next.references.get(mediaObjectId)).toBe('asset://3')
+  expect(submit).toHaveBeenCalledTimes(3)
+})
+
+it('does not send an unreviewed image when a reactivated plugin no longer supports the connection', async () => {
+  const { service, input, id } = fixture()
+  const disable = service.register(adapter)
+  await service.configure(id, adapter.id, {})
+  await service.prepare(input)
+  disable()
+  service.register({ ...adapter, appliesTo: () => false })
+  await expect(service.prepare(input)).rejects.toMatchObject({ failure: 'space_unavailable' })
+  expect(service.settings(id).available).toBe(false)
+})
+
+it('installs the Host service twice and preserves a single migration and binding', async () => {
+  const { host, id } = fixture()
+  const db = openTestDatabase()
+  cleanup.push(db.cleanup)
+  for (const first of [true, false]) {
+    const ctx = new Context()
+    ctx.provide('huaDb', db.database)
+    ctx.provide('connections', host.connections)
+    ctx.provide('credentials', host.credentials)
+    ctx.provide('mediaStore', host.mediaStore)
+    try {
+      await ctx.plugin(plugin)
+      const disable = ctx.mediaReview.register(adapter)
+      if (first) await ctx.mediaReview.configure(id, adapter.id, {})
+      expect(ctx.mediaReview.settings(id).available).toBe(true)
+      disable()
+      expect(ctx.mediaReview.settings(id).available).toBe(false)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  }
+  expect(db.database.read(tx => tx.all("SELECT version FROM hua_migrations WHERE module='media_review'"))).toEqual([{ version: 1 }])
 })

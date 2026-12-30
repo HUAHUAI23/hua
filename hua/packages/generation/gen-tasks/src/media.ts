@@ -35,7 +35,8 @@ export function canvasReferencesMedia(canvas: Pick<CanvasService, 'read'>, canva
   })
 }
 
-function canReadInput(
+/** 核实持久化草稿和当前画布权限，提取的尾帧仅可用于首帧。 */
+export function canReadInput(
   canvas: Pick<CanvasService, 'get' | 'read'>, store: MediaStoreHost, task: Pick<GenTask, 'origin' | 'draft'>,
   output: ValidatedGeneration['kind'], input: MediaInput,
 ): boolean {
@@ -57,11 +58,13 @@ function canReadInput(
  * @param task - Persisted task owning the references.
  * @param validated - Provider inputs collected by the model.
  * @param signal - Submission cancellation.
+ * @param references 本次备案已就绪的引用。真人任务不得内联原图。
  * @returns A lookup limited to the checked inputs of this attempt.
  */
 export async function prepareMedia(
   store: MediaStoreHost | undefined, canvas: Pick<CanvasService, 'get' | 'read'> | undefined,
   task: Pick<GenTask, 'origin' | 'draft'>, validated: ValidatedGeneration, signal: AbortSignal,
+  references?: ReadonlyMap<MediaObjectId, string>,
 ): Promise<ProviderMediaResolver> {
   if (!store || !canvas) throw new InputMediaError('媒体库或画布服务不可用，请重新启动应用。')
   const resolved = new Map<string, { kind: string; url: string }>()
@@ -79,6 +82,14 @@ export async function prepareMedia(
       }
       const object = store.get(id)
       if (!object || object.status !== 'ready') throw new InputMediaError('参考素材不可用，请重新导入。')
+      const reviewed = references?.get(id)
+      if (reviewed) {
+        resolved.set(id, { kind, url: reviewed })
+        continue
+      }
+      if (task.draft.realPersonMode && validated.kind === 'video' && kind === 'image') {
+        throw new InputMediaError('视频参考图尚未完成备案，请检查备案设置。')
+      }
       const { mime, bytes } = object
       if (kind === 'audio') {
         if (mime !== 'audio/mpeg' && mime !== 'audio/wav') throw new InputMediaError('请将参考音频转为 MP3 或 WAV。')

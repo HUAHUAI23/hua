@@ -10,7 +10,7 @@ const delay = z.int().min(1).max(2_147_483_647)
 export const Config = z.strictObject({
   pollMs: delay.default(5000), retryMs: delay.default(60_000), throttleMs: delay.default(15_000),
   requestTimeoutMs: delay.default(60_000), cleanupMs: delay.default(30_000), maxAttempts: z.int().positive().default(5),
-})
+}).prefault({})
 export type Config = z.input<typeof Config>
 
 function publicUrl(value: string) {
@@ -70,29 +70,37 @@ export class Scheduler {
               this.records.save(item, { state: 'failed', failure: item.failure ?? 'transient' })
               return
             }
+            const relay = this.relay
             const file = await this.bindings.host.mediaStore.open(item.media_id, undefined, signal)
-            const info = { name, kind, mime: file.object.mime, bytes: file.object.bytes }
-            const send = () => {
-              signal.throwIfAborted()
-              if (!this.records.active(item.id)) throw new ReviewError('transient')
-              current = { ...item, state: 'submitting', attempts: item.attempts + 1 }
-              this.records.save(item, current)
-            }
-            if (adapter.source === 'file') {
-              send()
-              remote = await adapter.submit(context, { ...info, source: 'file', stream: file.stream })
-            } else {
-              if (!this.relay) throw new ReviewError('source_unreachable')
-              const source = await this.relay(file, signal)
-              try {
-                const url = publicUrl(source.url)
-                send()
-                remote = await adapter.submit(context, { ...info, source: 'url', url })
-              } finally {
-                await source.dispose().catch(() => {
-                  process.emitWarning('素材中转副本未清理，请检查中转存储的自动清理规则。', { code: 'HUA_MEDIA_REVIEW_RELAY' })
-                })
+            try {
+              const info = { name, kind, mime: file.object.mime, bytes: file.object.bytes }
+              const send = () => {
+                signal.throwIfAborted()
+                if (!this.records.active(item.id)) throw new ReviewError('transient')
+                current = { ...item, state: 'submitting', attempts: item.attempts + 1 }
+                this.records.save(item, current)
               }
+              if (adapter.source === 'file') {
+                send()
+                remote = await adapter.submit(context, { ...info, source: 'file', stream: file.stream })
+              } else {
+                signal.throwIfAborted()
+                if (!relay) throw new ReviewError('source_unreachable')
+                const source = await relay(file, signal)
+                try {
+                  const url = publicUrl(source.url)
+                  send()
+                  remote = await adapter.submit(context, { ...info, source: 'url', url })
+                } finally {
+                  await source.dispose().catch(() => {
+                    process.emitWarning('素材中转副本未清理，请检查中转存储的自动清理规则。', { code: 'HUA_MEDIA_REVIEW_RELAY' })
+                  })
+                }
+              }
+            } finally {
+              if (!file.stream.locked) await file.stream.cancel().catch(() => {
+                process.emitWarning('备案文件流未能正常关闭，请检查本机素材。', { code: 'HUA_MEDIA_REVIEW_STREAM' })
+              })
             }
           }
           signal.throwIfAborted()
@@ -128,7 +136,7 @@ export class Scheduler {
   }
 
   async cleanup() {
-    for (const item of this.records.due()) {
+    for (const item of this.records.due([...this.bindings.registrations.keys()])) {
       if (this.#pending.has(item.id)) continue
       await this.#once(item.id, async () => {
         const entry = this.bindings.registrations.get(item.adapter)

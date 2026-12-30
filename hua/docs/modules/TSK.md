@@ -141,6 +141,8 @@ gen_task_deliveries(
 
 通知幂等键不进入消息正文。B6 在 harness `MessageSourceMap` 上声明 `'hua-task-notice': { kind: 'hua-task-notice'; notices: readonly { taskId: GenTaskId; statusVersion: number }[] }`。该 `source` 随消息持久化但不进入模型输入，去重时扫描 Session 日志并按 `source.kind` 匹配。未知 `source.kind` 保持可读且不影响其他消息；B6 增加未知 kind 的读取兼容测试。消息正文只包含模型需要的结果、状态和产物位置。Agent 唤醒使用 B6 的 `resolveAgent()`，在线时由 `inject` 投递给运行中的 Agent，空闲时用 `followup` 唤醒；`session-auto-resume` 保持可选。
 
+真人视频任务在 queued 阶段先[准备素材](MRV.md)。草稿中的 realPersonMode 与媒体输入共同参与审批，准备期间可取消和重启。全部引用就绪后才选取同一空间内的连接。付费请求发出前重新核对停止标记、连接与素材权限。终态事务释放备案占用。
+
 提交前在 `BEGIN IMMEDIATE` 事务中使用条件更新把任务从 `queued` 变为 `submitting`，写入随机 `submission_token`、attempt 和连接绑定。事务提交后才发 HTTP 请求。厂商支持幂等 token 时把 token 作为请求字段。
 
 收到异步响应后，在一个写事务中以 `WHERE id = ? AND status = 'submitting' AND submission_token = ?` 写入 `provider_task_id` 并迁移到 `running`。同步响应不进入 `running`，而是在相同条件下持久化结果资料并直接迁移到 `downloading`。响应已经成功但本地更新影响 0 行时，重新读取任务，禁止覆盖其他执行者的结果。

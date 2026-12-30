@@ -65,8 +65,10 @@ export class Records {
       WHERE id=? AND state=?`, [next.state, next.remote_id, next.ref, next.failure, next.attempts, next.next_at, Date.now(), item.id, item.state]))
   }
 
-  due() {
-    return this.database.read(db => db.all('SELECT * FROM media_review_records WHERE release_at<=? ORDER BY release_at LIMIT 20', [Date.now()])
+  due(adapters: readonly string[]) {
+    if (!adapters.length) return []
+    return this.database.read(db => db.all(`SELECT * FROM media_review_records WHERE release_at<=?
+      AND adapter IN (SELECT value FROM json_each(?)) ORDER BY release_at LIMIT 20`, [Date.now(), JSON.stringify(adapters)])
       .map(row => record.parse(row)))
   }
 

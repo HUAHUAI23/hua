@@ -289,6 +289,8 @@ export type ModelSpecView = ModelInfo
 
 /** Input accepted by {@link GenerationService.validate}. */
 export interface GenerationTaskDraft {
+  /** 视频输入必须先备案。与原始草稿一起确认和持久化，不下发为模型参数。 */
+  readonly realPersonMode?: boolean
   readonly model: ModelKey
   readonly params?: Readonly<Record<string, unknown>>
   readonly media?: readonly MediaInput[]
@@ -296,6 +298,7 @@ export interface GenerationTaskDraft {
 
 /** Runtime schema for untrusted task drafts. */
 export const GenerationTaskDraftSchema = z.strictObject({
+  realPersonMode: z.boolean().optional(),
   model: ModelKeySchema,
   params: z.record(z.string(), z.unknown()).default({}),
   media: z.array(z.strictObject({

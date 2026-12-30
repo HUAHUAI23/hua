@@ -37,6 +37,7 @@
     "@hua/generation": "workspace:~",
     "@hua/generation-route": "workspace:~",
     "@hua/ids": "workspace:~",
+    "@hua/media-review": "workspace:~",
     "@hua/media-store": "workspace:~",
     "@hua/provider-callers": "workspace:~",
     "@hua/restart-guard": "workspace:~"

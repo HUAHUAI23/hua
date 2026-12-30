@@ -5137,6 +5137,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/media-review':
+        specifier: workspace:~
+        version: link:../media-review
       '@hua/media-store':
         specifier: workspace:~
         version: link:../../media/media-store
