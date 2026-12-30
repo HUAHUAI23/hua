@@ -6,6 +6,7 @@
     { "path": "../../../../vendor/cordis" },
     { "path": "../../../../packages/core/agent" },
     { "path": "../../../../packages/core/tools" },
+    { "path": "../../../../packages/interaction/user-questions" },
     { "path": "../../../../packages/util/error" },
     { "path": "../agent-kit" },
     { "path": "../../canvas/canvas" },

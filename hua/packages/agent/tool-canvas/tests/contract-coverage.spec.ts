@@ -151,6 +151,7 @@ describe('contract derivation & full operation/field coverage gate', () => {
   it('describes group execution and image editing within the three-sentence limit of AGT-TOOLS §3', async () => {
     const { ctx, agent } = await createCanvasToolHost('tool-desc-budget')
     const canvasTools = ctx.tools.getAll(agent).filter(tool => tool.name.startsWith('canvas_'))
+    expect(ctx.tools.get('canvas_read', agent)?.description).toMatch(/check_visual_inputs.*createdBy=plan.*documentId.*shotIds/)
     expect(ctx.tools.get('canvas_group', agent)?.description).toMatch(/node_group.*groupId.*flow_run.*嵌套/)
     const update = ctx.tools.get('canvas_update_node', agent)?.description
     expect(update).toMatch(/patch.*crop.*annotate.*collage.*四选一/)

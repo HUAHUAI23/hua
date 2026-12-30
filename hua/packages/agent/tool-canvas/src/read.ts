@@ -73,7 +73,7 @@ interface ReadCanvasArgs {
 export function createCanvasReadTool(canvas: CanvasToolService, logger?: CanvasToolLogger): HuaToolDefinition {
   return defineHuaTool({
     name: 'canvas_read',
-    description: '读取当前会话画布的节点与连线摘要，或按节点 ID 读取完整详情。查看画布现状、取得节点与连线 ID 时调用；整集分镜编译、流程运行或成片合成请用对应高层工具。返回画布序号、节点与连线列表，只读不收费。',
+    description: '读取当前会话画布的节点与连线摘要，或按节点 ID 读取完整详情。视频或分镜图生成前用 check_visual_inputs 核对缺图，详情中 createdBy=plan 的节点须传原分镜 documentId 和 shotIds。返回画布序号、节点与连线列表，只读不收费。',
     hua: canvasToolMetadata.canvas_read,
     parameters: {
       nodeIds: {

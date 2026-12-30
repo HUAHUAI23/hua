@@ -29,6 +29,8 @@ const target = ctx.storyAssets.resolveRef(scope, image.refKey)
 
 `manifest(scope, { type, includeImages, maxTokens })` 按创建顺序列出资产、状态和图片，格式说明由 `ASSET_MANIFEST_FORMAT` 提供。按 UTF-8 字节数保守估算 token，默认预算 4096，计入换行和缩进。放不下的说明省略，放不下完整引用行的键和后续条目不进入正文和索引。`resolveRef` 仍可查找作用域内未列出的有效键。
 
+`pendingImages` 按造型查询尚未绑定的任务，供参考图核对和生图去重共用。排队、生成中、提交结果未知、待绑定和只需重试下载的任务都保留任务 ID。已取消或普通失败的任务不阻止补图。
+
 ## 资产变更事件
 
 Host 提交写事务后发布 `hua/story-assets/changed`。订阅方根据 `StoryAssetsChange` 的 `kind` 和 `scope` 处理变更。`upsert` 表示按 `assetId` 重读资产（含变体和图片编辑），`delete` 表示按 `assetId` 移除资产。画面风格改变时，含生成图的同作用域资产也会收到刷新通知。回滚与重复绑定同一图片且主图不变时不通知。
