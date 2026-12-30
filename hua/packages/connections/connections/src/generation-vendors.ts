@@ -3,6 +3,8 @@ import { GenerationError, type GenerationKind, type GenerationService, type Mode
 import { type ModelCatalog, CONNECTION_VENDORS, catalogEntryFromSpec, type ConnectionVendor } from '@hua/model-catalog'
 import type { HttpTransport } from '@hua/provider-callers'
 import { z } from 'zod'
+import { authHeader } from './auth.ts'
+import { PluginSettingsSchema, type PluginSetting } from './plugin-settings.ts'
 import { allowedByokUrl } from './byok.ts'
 import { endpointIssue, type EndpointRules } from './endpoints.ts'
 import type { ConnectionRecord } from './index.ts'
@@ -44,7 +46,9 @@ const listing = z.strictObject({
 })
 const metadata = z.strictObject({
   qualifyModelNames: z.boolean().default(true),
-  keyHeader: z.string().regex(/^x-[a-z0-9-]+$/u).optional(),
+  keyHeader: authHeader.optional(),
+  settings: PluginSettingsSchema.optional(),
+  authHeaders: z.record(authHeader, name).optional(),
   id: name.regex(/^[a-z0-9][a-z0-9_-]*$/), name,
   icon: z.string().max(96 * 1024).regex(/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]+=*$/).optional(),
   keyUrl: z.url({ protocol: /^https$/ }).refine(value => {
@@ -62,6 +66,13 @@ type PluginSpec = Omit<ModelSpec, 'paramsSchema' | 'pricingProfile'> & {
 /** 当前 Host 支持的厂商插件接口版本。已有插件无法继续工作的改动才递增。 */
 const VENDOR_API_VERSION = 1
 
+/** Host 在校验地址后调用签名器。只返回请求头，不得记录请求或任何凭据。 */
+export type GenerationSigner = (input: {
+  readonly request: Request
+  readonly settings: Readonly<Record<string, string>>
+  readonly signal: AbortSignal
+}) => Readonly<Record<string, string>> | Promise<Readonly<Record<string, string>>>
+
 /** Host 插件的一次注册。省略价格表示未知，省略 probe 时不测试，保存连接不受影响。 */
 export type GenerationVendor = z.input<typeof metadata> & {
   /** 插件编写时所用的接口版本。与 Host 不一致时拒绝整批注册。 */
@@ -69,6 +80,7 @@ export type GenerationVendor = z.input<typeof metadata> & {
   readonly models: readonly { readonly spec: PluginSpec; readonly callers: readonly ModelCaller[] }[]
   /** 复用已有模型的渠道。每种格式各提供一个调用器，key 为原模型键。 */
   readonly channels?: readonly ModelCaller[]
+  readonly sign?: GenerationSigner
   readonly probe?: GenerationProbe | z.input<typeof listing>
 }
 
@@ -77,6 +89,9 @@ interface Registration {
   readonly offers: z.output<typeof metadata>['offers']
   readonly icon?: string
   readonly keyHeader?: string
+  readonly settings?: readonly PluginSetting[]
+  readonly authHeaders?: Readonly<Record<string, string>>
+  readonly sign?: GenerationSigner
   readonly probe?: GenerationProbe | z.input<typeof listing>
   readonly keys: ReadonlySet<string>
   readonly active: (key: string) => boolean
@@ -155,7 +170,7 @@ export class GenerationVendors {
   }
 
   register(input: GenerationVendor, generation: GenerationService, catalog?: ModelCatalog): () => void {
-    const { apiVersion, models, channels = [], probe: test, ...data } = input
+    const { apiVersion, models, channels = [], sign, probe: test, ...data } = input
     // 先核对版本，其他版本的字段含义可能不同。插件是未经类型检查的 JavaScript。
     const version: unknown = apiVersion
     if (version !== VENDOR_API_VERSION) {
@@ -164,7 +179,19 @@ export class GenerationVendors {
     }
     const parsed = metadata.safeParse(data)
     if (!parsed.success) invalid(`厂商配置无效：${parsed.error.issues[0]?.path.join('.')}`)
-    const { offers, icon, keyHeader, qualifyModelNames, ...fields } = parsed.data
+    const { offers, icon, keyHeader, settings, authHeaders, qualifyModelNames, ...fields } = parsed.data
+    const secrets = settings?.filter(field => field.type === 'secret') ?? []
+    if (settings) {
+      if (keyHeader || !secrets.length || (sign !== undefined && typeof sign !== 'function')
+        || !!authHeaders === !!sign) invalid('请为密钥声明认证请求头或签名函数')
+      if (authHeaders) {
+        const names = Object.keys(authHeaders)
+        const keys = Object.values(authHeaders)
+        if (new Set(names.map(header => header.toLowerCase())).size !== names.length
+          || secrets.some(field => !keys.includes(field.key))
+          || keys.some(key => !settings.some(field => field.key === key))) invalid('认证请求头与配置字段不匹配')
+      }
+    } else if (sign !== undefined || authHeaders) invalid('请声明认证字段')
     if (offers.audio) invalid('当前版本尚不支持音频生成')
     for (const kind of ['image', 'video'] as const) {
       const rules = offers[kind]?.endpoints
@@ -232,7 +259,8 @@ export class GenerationVendors {
         dispose.push(generation.registerCaller(caller.format, caller.key, caller))
       }
       if (catalog && entries.length) dispose.push(catalog.merge(entries.map(({ spec }) => catalogEntryFromSpec(spec))))
-      this.#registered.set(vendor.id, { vendor, offers, ...(icon && { icon }), ...(keyHeader && { keyHeader }), ...(checkedProbe && { probe: checkedProbe }), keys, active })
+      this.#registered.set(vendor.id, { vendor, offers, ...(icon && { icon }), ...(keyHeader && { keyHeader }),
+        ...(settings && { settings }), ...(authHeaders && { authHeaders }), ...(sign && { sign }), ...(checkedProbe && { probe: checkedProbe }), keys, active })
       dispose.push(() => { this.#registered.delete(vendor.id) })
       return remove
     } catch (error) {

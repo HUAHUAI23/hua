@@ -1,6 +1,7 @@
 /** 凭据只注入当前连接允许的请求。下载结果使用媒体库独立的无凭据请求。 */
 import { GenerationError } from '@hua/generation'
 import type { HttpTransport } from '@hua/provider-callers'
+import { authenticate } from './auth.ts'
 import { expandEndpointTemplate, type EndpointOperation } from './endpoints.ts'
 import type { GenerationVendors } from './generation-vendors.ts'
 import type { ConnectionRecord } from './index.ts'
@@ -81,8 +82,13 @@ export function byokTransport(record: ConnectionRecord, key: string, signal: Abo
       const operation = AbortSignal.any([signal, request.signal])
       operation.throwIfAborted()
       checkBinding()
-      if (vendor?.keyHeader) request.headers.set(vendor.keyHeader, key)
-      else request.headers.set('Authorization', `Bearer ${key}`)
+      if (record.pluginVendor && vendors && !vendor) throw new GenerationError('连接插件已停用', 'HUA_GEN_CONNECTION_MISSING')
+      await authenticate(vendor, record, key, request, operation)
+      operation.throwIfAborted()
+      checkBinding()
+      if (vendor && vendors?.resolve(record) !== vendor) {
+        throw new GenerationError('连接插件已变更', 'HUA_GEN_CONNECTION_MISSING')
+      }
       return transport.request(request, { signal: operation })
     },
   }

@@ -13,3 +13,5 @@
 - 火山 Ark Seedance 视频 caller：`VolcengineArkSeedanceCaller` 与 `VOLCENGINE_SEEDANCE_KEYS`（1.5 Pro、2.0、2.0 Fast、2.0 mini、2.5、2.5 Flash），参考视频只接受 HTTPS 地址，图片和音频也可用对应类型的 data URL。已备案图片可用 `asset://<id>`，不接受空 ID、路径或查询参数。支持 `validate` 提交前同步校验时长、分辨率与媒体槽位约束，支持通过 `upstreamModel` 映射渠道模型别名，并在上游失败异常中附带 `statusCode`、`providerCode` 与 `retryAfterMs`。
 - Ark Seedance 视频轮询在核对任务 ID 后保留厂商明确返回的 `cancelled`。删除排队任务后若确认请求中断，后续轮询仍能确认取消。
 - Ark 的图片返回、视频提交与轮询都用结构化错误码区分内容拒绝（`HUA_GEN_CONTENT_REJECTED`）和真人素材拒绝（`HUA_GEN_REAL_PERSON_REJECTED`）。任务和画布仅接收稳定类别。普通失败仍允许在节点上重试。
+
+`ProviderCallContext.settings` 只包含连接声明的普通配置。认证交给 Host 提供的 transport。

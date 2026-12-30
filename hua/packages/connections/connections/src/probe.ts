@@ -1,6 +1,7 @@
 /** Free model listing or HEAD requests to configured relay paths with one deadline. */
 
 import { credentialRef, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
+import { authenticate, decodeKeys } from './auth.ts'
 import { byokTransport, pathContainsKey, savedKey } from './byok.ts'
 import type { GenerationVendors } from './generation-vendors.ts'
 import type { ConnectionRecord } from './index.ts'
@@ -113,12 +114,10 @@ function listingRequest(record: Pick<ConnectionRecord, 'format' | 'kind'>, base:
   return { modelsField: false, headers, urls }
 }
 
-function mediaListing(plugin: NonNullable<ReturnType<GenerationVendors['get']>>, base: string, key: string): ListingRequest {
+function mediaListing(plugin: NonNullable<ReturnType<GenerationVendors['get']>>, base: string): ListingRequest {
   const probe = plugin.probe
   if (!probe || typeof probe === 'function') throw new Error('Expected a model listing')
   const headers = new Headers({ accept: 'application/json' })
-  if (plugin.keyHeader) headers.set(plugin.keyHeader, key)
-  else headers.set('authorization', `Bearer ${key}`)
   const address = new URL(base)
   const prefix = address.pathname === '/' ? probe.root ?? '' : ''
   const urls = [base + prefix + probe.path + (probe.query ? '?' + probe.query : '')]
@@ -174,6 +173,7 @@ async function listModels(
   }
 
   signal.throwIfAborted()
+  const safePath = (path: string) => Object.values(decodeKeys(record, key)).reduce(diagnosticPath, path)
   if (record.endpoints) {
     const transport = byokTransport(record, key, signal, { request: fetch }, () => { signal.throwIfAborted() }, vendors)
     const name = model && (record.modelAliases?.[model] ?? model.split('/').at(-1))
@@ -182,7 +182,7 @@ async function listModels(
     for (const operation of operations) {
       const url = transport.customEndpoint(operation, name || 'probe', 'probe')
       if (!url) continue
-      const path = diagnosticPath(url.pathname, key)
+      const path = safePath(url.pathname)
       reportPath(path)
       // HEAD 不创建收费任务。只支持 POST 的中转和不存在的探测任务都不能验证密钥。
       const response = await transport.request(url, { method: 'HEAD' }).catch(() => undefined)
@@ -204,13 +204,16 @@ async function listModels(
     return { ok: outcome === 'ok' || outcome === 'unverified', outcome, message: probeMessages[outcome],
       ...(status !== undefined && { status }) }
   }
-  const { modelsField, headers, urls } = plugin ? mediaListing(plugin, base, key) : listingRequest(record, base, key)
+  const { modelsField, headers, urls } = plugin ? mediaListing(plugin, base) : listingRequest(record, base, key)
   let last: Diagnostic = failure('endpoint', '上游未返回有效的模型列表，请检查地址与协议')
   let notFound = 0
   for (const url of urls) {
-    const path = diagnosticPath(new URL(url).pathname, key)
+    const path = safePath(new URL(url).pathname)
     if (record.kind !== 'llm') reportPath(path)
-    const response = await fetch(url, { method: 'GET', headers, redirect: 'error', signal }).catch(() => undefined)
+    const request = new Request(url, { method: 'GET', headers, redirect: 'error', signal })
+    if (plugin) await authenticate(plugin, record, key, request, signal)
+    signal.throwIfAborted()
+    const response = await fetch(url, { method: 'GET', headers: request.headers, redirect: 'error', signal }).catch(() => undefined)
     if (!response) return { ...failure('unreachable', probeMessages.unreachable), ...(record.kind !== 'llm' && { path }) }
     const { status } = response
     const text = await readText(response) ?? ''

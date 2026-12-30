@@ -10,6 +10,7 @@ import {
   type CloudMediaTaskRequestBody,
   type CloudOperation,
 } from '@hua/account'
+import { isDeepStrictEqual } from 'node:util'
 import { byokTransport, HUA_CLOUD_CONNECTION_FORMAT, savedKey, type ConnectionRecord, type ConnectionsService } from '@hua/connections'
 import { GenerationError, type ConnectionRoute } from '@hua/generation'
 import type { GenTaskId } from '@hua/ids'
@@ -106,10 +107,10 @@ function unavailable(): GenerationError {
 
 function checkBinding(connections: Pick<ConnectionsService, 'list'>, snapshot: ConnectionRecord): void {
   const current = connections.list(snapshot.kind).find(entry => entry.id === snapshot.id)
-  if (!current?.enabled || current.source !== snapshot.source || current.format !== snapshot.format
+  if (!current?.enabled || current.vendor !== snapshot.vendor || current.source !== snapshot.source || current.format !== snapshot.format
     || current.upstream !== snapshot.upstream || (current.baseUrl !== snapshot.baseUrl
       && (snapshot.source !== 'byok' || snapshot.kind !== 'video' || new URL(current.baseUrl).origin !== new URL(snapshot.baseUrl).origin))
-    || current.secretRef !== snapshot.secretRef) throw unavailable()
+    || current.secretRef !== snapshot.secretRef || !isDeepStrictEqual(current.settings, snapshot.settings)) throw unavailable()
 }
 
 function isAllowedGatewayUrl(url: URL): boolean {
@@ -293,6 +294,7 @@ export function createGenerationRouteResolver(
       const authenticated = byokTransport(snapshot, key, operation, transport, () => { checkBinding(connections, snapshot) }, connections.selector?.vendors)
       return {
         connectionId: snapshot.id, source: snapshot.source, format: snapshot.format, baseUrl: snapshot.baseUrl,
+        ...(snapshot.settings && { settings: { ...snapshot.settings } }),
         ...(snapshot.modelAliases === undefined ? {} : { modelAliases: snapshot.modelAliases }),
         taskId, submissionToken, signal: operation,
         transport: authenticated,

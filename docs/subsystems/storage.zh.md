@@ -458,9 +458,9 @@ A generation plugin registered or removed all its models.
 /**
  * A generation plugin registered or removed all its models.
  * @mode emit
- * @param event Changed model keys and whether they are now available.
+ * @param event Changed model keys and availability. A channel change only affects that vendor’s connections.
  */
-'hua/connections/vendor-changed'(event: { keys: readonly string[]; available: boolean }): void
+'hua/connections/vendor-changed'(event: { keys: readonly string[]; available: boolean; channel?: string }): void
 ```
 
 Source: [`hua/packages/connections/connections/src/index.ts`](../../hua/packages/connections/connections/src/index.ts)

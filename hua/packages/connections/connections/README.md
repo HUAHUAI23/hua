@@ -118,3 +118,5 @@ Host 提供 `piAiProviders` 和 `credentials` 且 LLM 来源选定为 BYOK 时�
 - **同步估价的模型上限**：剧本工作台先用 `resolveChatModelRuntime` 读取模型元数据，随后用 `resolveChatModelRuntimeSync` 从缓存复核能力和 token 上限，两者均不要求价格。仅调用 `resolveChatModelRouteSync` 估价时要求价格。不在内置目录、也不属于 BYOK 连接的模型，若没有任何价格，报缺价（`HUA_LLM_PRICE_UNAVAILABLE`）；自己填过价的模型在保存价格、适配器注册或模型列表更新时于后台解析上限，只调用 `resolveModelInfo`，不调用 `listModels`。
 
 `SelectionRequest.allowedConnectionIds` 将候选预览和实际选线限制在指定连接中，供素材备案锁定账号空间。空列表表示无可用连接。已经尝试过的连接继续由 excludedConnectionIds 排除。
+
+插件可用 `keyHeader` 指定单密钥请求头，或用 `settings` 声明表单，以 `authHeaders` 映射请求头到字段名或提供 `sign` 生成签名。普通值放在连接的 `settings`，同组密钥只在设置页通过 `secrets` 整组写入凭据库，编辑时省略整组沿用。更换来源或厂商须重填密钥。

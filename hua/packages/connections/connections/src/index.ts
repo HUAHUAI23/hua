@@ -45,7 +45,9 @@ import {
 import { GenerationVendors, type GenerationVendor } from './generation-vendors.ts'
 import { allowedByokUrl, pathContainsKey, savedKey } from './byok.ts'
 export { byokTransport, savedKey } from './byok.ts'
-export type { GenerationVendor, GenerationProbe } from './generation-vendors.ts'
+import { connectionValues, decodeKeys } from './auth.ts'
+export { pluginSettings, PluginSettingsSchema } from './plugin-settings.ts'
+export type { GenerationVendor, GenerationProbe, GenerationSigner } from './generation-vendors.ts'
 import { endpointIssue, endpointOperations, type ProviderEndpoints } from './endpoints.ts'
 import { validChatId } from './types.ts'
 import { probeChat, testConnection, type ChatProbeInput, type ChatProbeResult, type ConnectionTestResult } from './probe.ts'
@@ -168,6 +170,8 @@ export interface ConnectionRecord {
   readonly baseUrl: string
   /** 图片或视频中转连接按操作指定的根路径。 */
   readonly endpoints?: ProviderEndpoints
+  /** 插件声明的普通配置。密钥只通过 secretRef 读取。 */
+  readonly settings?: Readonly<Record<string, string>>
   readonly secretRef?: string
   /** Registered vendor whose models this connection serves. Absent on records saved without one. */
   readonly vendor?: string
@@ -212,6 +216,7 @@ export const ConnectionRecordSchema = z.strictObject({
   baseUrl: ConnectionBaseUrlSchema,
   secretRef: z.string().trim().min(1).max(200).optional(),
   vendor: VendorSchema.optional(),
+  settings: z.record(z.string(), z.string()).optional(),
   pluginVendor: z.literal(true).optional(),
   models: ModelIdsSchema,
   includeCatalog: z.boolean().optional(),
@@ -243,6 +248,7 @@ export const ConnectionSettingsInputSchema = z.strictObject({
   format: z.string().trim().min(1).max(100),
   baseUrl: ConnectionBaseUrlSchema.optional(),
   vendor: VendorSchema.optional(),
+  settings: z.record(z.string(), z.string()).optional(),
   models: ModelIdsSchema,
   includeCatalog: z.boolean().optional(),
   chatModelNames: z.record(z.string().min(1).max(200), z.string().trim().min(1).max(200)).optional(),
@@ -252,6 +258,7 @@ export const ConnectionSettingsInputSchema = z.strictObject({
   weight: z.number().int().positive().max(1_000).default(1),
   enabled: z.boolean().default(true),
   secret: z.string().min(1).optional(),
+  secrets: z.record(z.string(), z.string()).optional(),
 }).refine(value => value.kind !== 'llm' || value.models.every(validChatId), {
   message: 'Invalid chat model ID', path: ['models'],
 }).refine(value => value.models.length > 0 || vendorHasModels(value.kind, value.vendor)
@@ -553,6 +560,7 @@ function cloneConnection(connection: ConnectionRecord): ConnectionRecord {
     upstream: connection.upstream,
     format: connection.format,
     baseUrl: connection.baseUrl,
+    ...(connection.settings && { settings: { ...connection.settings } }),
     ...(connection.endpoints && { endpoints: { ...connection.endpoints } }),
     ...(connection.secretRef === undefined ? {} : { secretRef: connection.secretRef }),
     ...(connection.vendor === undefined ? {} : { vendor: connection.vendor }),
@@ -588,11 +596,12 @@ function bindVendor(input: ConnectionInput, vendors: GenerationVendors) {
   if (!vendors.resolve(bound) || bound.models.some(key => !vendors.serves(bound, key))) {
     throw new GenerationError('厂商、模型或格式不可用，请检查插件和连接设置', 'HUA_GEN_INVALID_CONFIG')
   }
-  return bound
+  const config = connectionValues(vendors.resolve(bound), record.settings)
+  return config.settings ? { ...bound, settings: config.settings } : bound
 }
 
 function normalizeConnection(input: z.output<typeof ConnectionRecordSchema>) {
-  const { secretRef, vendor, pluginVendor, endpoints, modelAliases, visionModels, includeCatalog, chatModelNames, ...base } = input
+  const { secretRef, settings, vendor, pluginVendor, endpoints, modelAliases, visionModels, includeCatalog, chatModelNames, ...base } = input
   const route = { ...base, ...(vendor === undefined ? {} : { vendor }) }
   const selected = new Set(visionModels)
   const names = Object.entries(chatModelNames ?? {}).filter(([id]) => base.models.includes(id))
@@ -602,6 +611,7 @@ function normalizeConnection(input: z.output<typeof ConnectionRecordSchema>) {
     : []
   return {
     ...route,
+    ...(settings && { settings }),
     ...(endpoints && Object.keys(endpoints).length > 0 && { endpoints }),
     ...((pluginVendor || pluginConnection(route)) && { pluginVendor: true as const }),
     ...(chat && includeCatalog && vendorHasModels('llm', vendor) && { includeCatalog: true }),
@@ -715,7 +725,7 @@ export class ConnectionsRemoteController extends TypertRemoteService {
       return {
         ...view,
         credentialConfigured: info.configured,
-        ...(info.masked === undefined ? {} : { maskedSecret: info.masked }),
+        ...(record.settings || info.masked === undefined ? {} : { maskedSecret: info.masked }),
       }
     }))
   }
@@ -784,16 +794,22 @@ export class ConnectionsRemoteController extends TypertRemoteService {
     if (!validGenerationAddress({ ...parsed, baseUrl })) {
       throw new GenerationError('请使用 HTTPS 或本机回环 HTTP 地址', 'HUA_GEN_INVALID_CONFIG')
     }
+    const vendors = this.ctx.connections.selector.vendors
+    const vendor = parsed.vendor ?? parsed.models[0]?.split('/')[1]
+    const plugin = vendors.resolve({ kind: parsed.kind, format: parsed.format, ...(vendor && { vendor }) })
+    const config = connectionValues(plugin, parsed.settings ?? existing?.settings, parsed.secrets)
+    if (config.settings && parsed.secret !== undefined) throw new GenerationError('请按插件要求填写密钥', 'HUA_GEN_INVALID_CONFIG')
+    const secret = config.secret ?? parsed.secret
     let secretRef: string | undefined
-    if (parsed.secret !== undefined) {
+    if (secret !== undefined) {
       secretRef = `HUA_CONNECTION_${String(id).replaceAll('-', '_').toUpperCase()}_${String(newConnectionId()).replaceAll('-', '_').toUpperCase()}`
     } else if (existing?.secretRef !== undefined) {
-      if (new URL(existing.baseUrl).origin !== new URL(baseUrl).origin) {
+      if (new URL(existing.baseUrl).origin !== new URL(baseUrl).origin
+        || (!!config.settings !== !!existing.settings) || (existing.pluginVendor && existing.vendor !== plugin?.vendor.id)) {
         throw new GenerationError('Enter a new API key when changing the connection origin', 'HUA_GEN_INVALID_CONFIG')
       }
       secretRef = existing.secretRef
     }
-    const vendors = this.ctx.connections.selector.vendors
     const endpoints = parsed.endpoints ?? existing?.endpoints
     const candidate = bindVendor({
       id,
@@ -802,6 +818,7 @@ export class ConnectionsRemoteController extends TypertRemoteService {
       upstream: parsed.upstream,
       format: parsed.format,
       baseUrl,
+      ...(config.settings && { settings: config.settings }),
       ...(secretRef === undefined ? {} : { secretRef }),
       ...(parsed.vendor === undefined ? {} : { vendor: parsed.vendor }),
       models: parsed.models,
@@ -822,31 +839,41 @@ export class ConnectionsRemoteController extends TypertRemoteService {
     LlmRoutes.validate(candidate)
     if (candidate.kind === 'image' || candidate.kind === 'video') {
       const paths = [new URL(candidate.baseUrl).pathname, ...Object.values(candidate.endpoints ?? {})]
-      if (parsed.secret) rejectPathSecret(paths, parsed.secret)
-      const pathsChanged = existing && (baseUrl !== existing.baseUrl || !isDeepStrictEqual(candidate.endpoints, existing.endpoints))
-      if (existing?.secretRef && (parsed.secret || pathsChanged)) {
+      if (candidate.settings) paths.push(...Object.values(candidate.settings))
+      if (secret) for (const key of Object.values(decodeKeys(candidate, secret))) rejectPathSecret(paths, key)
+      const pathsChanged = existing && (baseUrl !== existing.baseUrl || !isDeepStrictEqual(candidate.endpoints, existing.endpoints)
+        || !isDeepStrictEqual(candidate.settings, existing.settings))
+      if (existing?.secretRef && (secret || pathsChanged)) {
         const key = savedKey(await this.ctx.credentials.resolve(credentialRef(existing.secretRef)))
-        if (!key && !parsed.secret) throw new GenerationError('请重新填写连接密钥', 'HUA_GEN_INVALID_CONFIG')
-        if (key) rejectPathSecret(paths, key)
+        if (!key && !secret) throw new GenerationError('请重新填写连接密钥', 'HUA_GEN_INVALID_CONFIG')
+        if (key) for (const saved of Object.values(decodeKeys(existing, key))) rejectPathSecret(paths, saved)
         if (!isDeepStrictEqual(existing, this.ctx.connections.list().find(item => item.id === id))) {
           throw new GenerationError('检查路径期间连接已变更，请重新打开连接设置', 'HUA_GEN_INVALID_CONFIG')
         }
         bindVendor(candidate, vendors)
       }
     }
-    if (parsed.secret !== undefined && secretRef !== undefined) {
-      await this.ctx.credentials.set(credentialRef(secretRef), parsed.secret)
+    if (secret !== undefined && secretRef !== undefined) {
+      try {
+        await this.ctx.credentials.set(credentialRef(secretRef), secret)
+      } catch (error) {
+        if (!candidate.settings) throw error
+        throw new GenerationError('无法保存连接密钥，请检查凭据保护设置', 'HUA_GEN_INVALID_CONFIG')
+      }
     }
     let record: ConnectionRecord
     try {
+      if (vendors.resolve(candidate) !== plugin || !isDeepStrictEqual(existing, this.ctx.connections.list().find(item => item.id === id))) {
+        throw new GenerationError('连接或插件已变更，请重新打开连接设置', 'HUA_GEN_INVALID_CONFIG')
+      }
       record = this.ctx.connections.upsert(candidate)
     } catch (error) {
-      if (parsed.secret !== undefined && secretRef !== undefined) {
+      if (secret !== undefined && secretRef !== undefined) {
         await this.ctx.credentials.unset(credentialRef(secretRef))
       }
       throw error
     }
-    if (existing?.secretRef && parsed.secret !== undefined && secretRef !== existing.secretRef) {
+    if (existing?.secretRef && secret !== undefined && secretRef !== existing.secretRef) {
       await this.ctx.credentials.unset(credentialRef(existing.secretRef))
     }
     const { secretRef: _secretRef, ...safe } = record
@@ -858,7 +885,7 @@ export class ConnectionsRemoteController extends TypertRemoteService {
       ...vendorView(record, this.ctx.connections.selector.vendors),
       baseUrl: settingsAddress(record, this.ctx.connections.selector.vendors),
       credentialConfigured: info?.configured ?? false,
-      ...(info?.masked === undefined ? {} : { maskedSecret: info.masked }),
+      ...(record.settings || info?.masked === undefined ? {} : { maskedSecret: info.masked }),
     }
   }
 

@@ -391,6 +391,8 @@ export interface ConnectionRoute {
   readonly customEndpoint?: NonNullable<ProviderCallContext['customEndpoint']>
   /** The upstream's own model names by model key, from the connection. */
   readonly modelAliases?: Readonly<Record<string, string>>
+  /** 连接的普通配置，不含签名器使用的密钥。 */
+  readonly settings?: Readonly<Record<string, string>>
   readonly connectionId: import('@hua/ids').ConnectionId
   readonly source: ConnectionSource
   readonly format: ApiFormat
@@ -714,6 +716,7 @@ export class HuaGenerationService implements GenerationService {
       ...(route.taskId === undefined ? {} : { taskId: route.taskId }),
       ...(route.baseUrl === undefined ? {} : { baseUrl: route.baseUrl }),
       ...(route.customEndpoint && { customEndpoint: route.customEndpoint }),
+      ...(route.settings && { settings: route.settings }),
       ...(route.modelAliases === undefined ? {} : { modelAliases: route.modelAliases }),
       ...(route.cloudAccountId === undefined ? {} : { cloudAccountId: route.cloudAccountId }),
       ...(route.cloudEnvironment === undefined ? {} : { cloudEnvironment: route.cloudEnvironment }),
