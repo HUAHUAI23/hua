@@ -1,7 +1,7 @@
 /** 两次模型工具调用经过真实链工具、审批策略、画布与流程服务，替身只返回提取候选和生成回执。 */
 import { isDeepStrictEqual } from 'node:util'
 import type { ChainRunId } from '@hua/chains'
-import { installBindings } from '@hua/story-assets'
+import { installBindings, pendingImages } from '@hua/story-assets'
 import * as flows from '@hua/flows'
 import type { GenTask, GenTasks } from '@hua/gen-tasks'
 import * as generation from '@hua/generation'
@@ -295,4 +295,22 @@ it('任务排队后手动选图，回执说明为什么转为候选', async () =
   const result = agent.ctx.bail('hua/task/describe-result', tasks.get(task!.id)!)
   expect(result?.summary).toContain('提交后主图已变')
   expect(storyAssets.get(asset.id).images).toEqual([chosen])
+})
+
+it('待绑定、状态未知和下载失败的任务都能定位，普通失败才开放补图', async () => {
+  const { ctx, scope, storyAssets, outcomes, tasks, draw, create } = await setup()
+  const asset = storyAssets.upsert(scope, { name: '雨伞', type: 'prop' }, { author: 'person' })
+  const variant = storyAssets.get(asset.id).variants[0]!
+  outcomes.push('queued')
+  await draw([asset.refKey])
+  const task = [...tasks.values()][0]!
+  for (const status of ['queued', 'running', 'unknown', 'succeeded', 'failed'] as const) {
+    tasks.set(task.id, { ...task, status, ...(status === 'failed' && { errorCode: 'HUA_TASK_DOWNLOAD_FAILED' }) })
+    expect(pendingImages(ctx, variant)).toMatchObject([{ taskId: task.id, status }])
+    expect((await draw([asset.refKey])).isError).toBe(true)
+  }
+  expect(create).toHaveBeenCalledOnce()
+  tasks.set(task.id, { ...task, status: 'failed' })
+  expect(pendingImages(ctx, variant)).toEqual([])
+  expect((await draw([asset.refKey])).isError).toBe(false)
 })
