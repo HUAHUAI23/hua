@@ -78,8 +78,8 @@ interface Playbooks {
 | 方法 | 前置条件与返回 | 重复与费用 |
 |---|---|---|
 | `methods / method`、`list / read` | 可访问的作用域或 ID。摘要含标题、ID 和进度。详情含方法快照或作品修订、阶段、分集、所选步骤的检查点历史、当前运行、依据差异和可执行操作 | 只读、免费 |
-| `publish` | 校验方法结构及引用后发布不可变快照。编辑内置或已有方法产生新 ID，旧作品继续使用原快照 | 每次新建、免费 |
-| `create` | 同域方法、当前原文版本（text 或 script）、非空标题。返回修订 1 的作品，集目录为空 | 每次新建、免费，响应丢失先查列表 |
+| `publish` | 校验方法结构及引用后发布不可变快照。编辑内置或已有方法产生新 ID，旧作品继续使用原快照 | 相同内置定义复用快照，个人方法新建，免费 |
+| `create` | 同域方法、当前原文版本（text 或 script）、非空标题。返回修订 1 的作品，集目录为空 | 相同内置定义复用快照，个人方法新建，免费，响应丢失先查列表 |
 | `estimate` | 步骤就绪。解析实际输入和目标版本，返回报价 ID、请求摘要、费用上限和待发送的材料 | 相同输入同估算，不调用模型 |
 | `run` | 复核报价、审批、版本和位置，登记后启动单步，返回 PLY 运行 ID、状态和可用的 CHN 运行与 job ID | 同作品同请求 ID 同参先返回原记录，异参冲突。只有新运行可能计费 |
 | `cancel` | 转交 CHN 停止请求，返回当前状态。终态保留 | 幂等，无新增调用，已有用量仍计入 |
@@ -112,7 +112,7 @@ interface Playbooks {
 
 | 表 | 业务字段与约束 | 云空间备份 |
 |---|---|---|
-| `script_methods` | `scope_kind, scope_id, name, definition_json, fingerprint`，按作用域、更新时间和 ID 索引。内置方法在选用时固化快照 | 是 |
+| `script_methods` | `scope_kind, scope_id, name, definition_json, fingerprint`，按作用域、更新时间和 ID 索引。内置方法按定义摘要复用快照，语言或内容不同的同名方法分别保存 | 是 |
 | `scripts` | `scope_kind, scope_id, title, method_id, source_document_id, source_version, episodes_json, revision, archived, excerpt, episode_keys?, create_request?, create_hash?`。方法外键，集目录保存集号与标题。按作用域、更新时间和 ID 索引 | 是 |
 | `script_checkpoints` | `script_id, stage_id, step_id, episode_no, seq, parent_id?, document_id, version, inputs_json, author`。作品和同位置父记录外键。分集使用不复用的永久集键，全剧落库为 0。位置四元组加正序号唯一，最大序号为当前采纳稿。按文档 ID、版本索引 | 是 |
 | `script_runs` | `script_id, request_id, request_hash, position_json, inputs_json, target_json, author_request?, state, chain_run_id?, checkpoint_id?, error_code?`。`position_json` 保留运行时的集号和永久集键，删集后按永久集键查询和续写。作品外键，作品与请求 ID 唯一，链运行 ID 非空时唯一。按作品建活动状态部分唯一索引 | 否 |

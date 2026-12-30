@@ -279,6 +279,8 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     const { service, method, input } = setup()
     const original = defaultMethod('zh-Hans')
     const builtin = service.publish(scope, { ...original, purpose: 'builtin' })
+    expect(service.publish(scope, { ...original, purpose: 'builtin' }).id).toBe(builtin.id)
+    expect(service.publish(scope, { ...original, description: '另一种写法', purpose: 'builtin' }).id).not.toBe(builtin.id)
     expect(builtin.stages).toEqual(original.stages)
     expect(builtin.modules).toEqual(original.modules)
     const view = service.create(scope, { ...input, methodId: builtin.id })
