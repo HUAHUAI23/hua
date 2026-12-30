@@ -37,6 +37,8 @@ BYOK 与 cloud 是互斥来源。一次选择只返回请求来源的候选，�
 
 连接的 `vendor` 指向在当前 Host 通过 `ctx.connections.registerGenerationVendor` 注册的图片、视频厂商。插件在 `ctx.effect` 中返回该方法给出的清理函数。`apiVersion` 与当前 Host 不一致时拒绝注册并写明两边的版本。厂商 ID、名称或模型键重复时整批回滚。卸载保留已保存的连接，重新启用后可继续使用。详见 [EXT-2](../../../docs/modules/EXT-2.md)。
 
+仅提供已有模型时传入 `models: []`，在 `channels` 中逐项声明原模型键和新格式的调用器。原模型必须已注册，连接显式指定中转厂商 ID。渠道复用模型参数和画布条目，停用只释放自己的格式与调用器。
+
 图片和视频连接只允许 HTTPS 或本机回环 HTTP。Host 与 Remote 新建和编辑自备密钥连接时，省略 `vendor` 必须列出模型键，由键中的厂商 ID 确定并保存绑定。空列表须指定厂商。所有模型必须属于该厂商和用途，格式必须匹配已启用的厂商声明。Remote 在写入密钥前完成校验。测试和选路使用同一绑定，厂商停用后不改绑到同格式的其他厂商。
 
 Remote `vendors()` 返回每个厂商各用途的官方地址、API 格式、获取密钥的页面和模型，设置页据此新建连接，不另存一份。
@@ -116,3 +118,5 @@ Host 提供 `piAiProviders` 和 `credentials` 且 LLM 来源选定为 BYOK 时�
 - **同步估价的模型上限**：剧本工作台先用 `resolveChatModelRuntime` 读取模型元数据，随后用 `resolveChatModelRuntimeSync` 从缓存复核能力和 token 上限，两者均不要求价格。仅调用 `resolveChatModelRouteSync` 估价时要求价格。不在内置目录、也不属于 BYOK 连接的模型，若没有任何价格，报缺价（`HUA_LLM_PRICE_UNAVAILABLE`）；自己填过价的模型在保存价格、适配器注册或模型列表更新时于后台解析上限，只调用 `resolveModelInfo`，不调用 `listModels`。
 
 `SelectionRequest.allowedConnectionIds` 将候选预览和实际选线限制在指定连接中，供素材备案锁定账号空间。空列表表示无可用连接。已经尝试过的连接继续由 excludedConnectionIds 排除。
+
+插件可用 `keyHeader` 指定单密钥请求头，或用 `settings` 声明表单，以 `authHeaders` 映射请求头到字段名或提供 `sign` 生成签名。普通值放在连接的 `settings`，同组密钥只在设置页通过 `secrets` 整组写入凭据库，编辑时省略整组沿用。更换来源或厂商须重填密钥。

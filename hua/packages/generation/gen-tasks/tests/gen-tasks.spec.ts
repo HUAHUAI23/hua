@@ -799,7 +799,7 @@ describe('@hua/gen-tasks', () => {
     const key = ModelKeySchema.parse(`${kind}/river/demo`)
     const connection = { ...binding, kind, pluginVendor: true as const, vendor: 'river', models: [key] }
 
-    async function setup() {
+    async function setup(channelAvailable?: () => boolean) {
       const { service, deps, media, store } = await fixture()
       service.dispose()
       vi.useFakeTimers({ now: 1000, toFake: ['setTimeout', 'clearTimeout', 'Date'] })
@@ -818,6 +818,7 @@ describe('@hua/gen-tasks', () => {
           ...deps, now: Date.now, config: { defaultDeadlineMs: 100, pollBackoffMs: [10] },
           createToken: () => String(++token), callFinished, releaseConnection, resolveRoute, estimate,
           modelKind: () => installed ? kind : undefined,
+          ...(channelAvailable && { channelAvailable }),
           validate(draft) {
             if (!installed) throw new GenerationError('Vendor disabled', 'HUA_GEN_MODEL_NOT_FOUND')
             return { ...validate(draft), kind, media: draft.media ?? [] }
@@ -898,6 +899,30 @@ describe('@hua/gen-tasks', () => {
       expect(restarted.get(id)).toMatchObject({ status: 'running', providerTaskId: 'accepted' })
       expect(start).toHaveBeenCalledOnce()
       expect(callFinished).toHaveBeenCalledOnce()
+    })
+
+    it('only pauses the bound channel and resumes polling the accepted id after a restart', async () => {
+      let enabled = true
+      const { tasks, open, create, start, poll } = await setup(() => enabled)
+      const { id } = create()
+      await vi.advanceTimersByTimeAsync(0)
+      tasks.vendorChanged({ keys: [key], channel: 'other', available: false })
+      expect(tasks.get(id)?.modelDisplay?.unavailable).toBeFalsy()
+      enabled = false
+      tasks.vendorChanged({ keys: [key], channel: 'river', available: false })
+      expect(tasks.get(id)?.modelDisplay?.unavailable).toBe(true)
+      tasks.dispose()
+      const restarted = open()
+      await vi.advanceTimersByTimeAsync(0)
+      restarted.vendorChanged({ keys: [key], available: true })
+      await vi.advanceTimersByTimeAsync(10)
+      expect(restarted.get(id)?.modelDisplay?.unavailable).toBe(true)
+      expect(poll).not.toHaveBeenCalled()
+      enabled = true
+      restarted.vendorChanged({ keys: [key], channel: 'river', available: true })
+      await vi.advanceTimersByTimeAsync(10)
+      expect(poll.mock.calls[0]?.[1].providerTaskId).toBe('accepted')
+      expect(start).toHaveBeenCalledOnce()
     })
 
     it('reports a pause and its end to subscribers in order without changing the saved status', async () => {
@@ -1918,6 +1943,103 @@ describe('@hua/gen-tasks', () => {
     tracked.dispose()
   })
 
+  it.each(['cancel', 'block', 'disable', 'signer error', 'review revoked', 'lost response'] as const)(
+    'checks the first signed submission at dispatch on %s', async action => {
+      const { deps, service, store, media } = await fixture()
+      service.dispose()
+      const connections = new FakeConnectionsService()
+      const { generation } = connections
+      const { key } = volcengineSeedance20Spec
+      generation.models.register(volcengineSeedance20Spec)
+      const format = 'river-video'
+      const signing = Promise.withResolvers<undefined>()
+      const resume = Promise.withResolvers<undefined>()
+      const response = Promise.withResolvers<Response>()
+      const request = vi.fn(() => response.promise)
+      const enable = () => connections.registerGenerationVendor({
+        apiVersion: 1, id: 'river', name: 'River', keyUrl: 'https://river.test/keys',
+        offers: { video: { format, families: 'River', baseUrl: binding.baseUrl } }, models: [],
+        settings: [{ type: 'secret', key: 'token', label: { zh: '令牌', en: 'Token' } }],
+        async sign({ settings }) {
+          signing.resolve(undefined)
+          await resume.promise
+          if (action === 'signer error') throw new Error(settings.token)
+          return { Authorization: String(settings.token) }
+        },
+        channels: [{
+          key, format, async start(_, context) {
+            await context.transport.request(binding.baseUrl + '/jobs', { method: 'POST' })
+            return { status: 'running', providerTaskId: 'accepted' }
+          },
+        }],
+      })
+      const disable = enable()
+      connections.upsert({ ...binding, kind: 'video', vendor: 'river', pluginVendor: true, models: [key],
+        format, settings: {}, secretRef: 'TEST_KEY' })
+      const lifetime = new AbortController().signal
+      const resolver = generationRoute.createGenerationRouteResolver(connections, {
+        resolve: async () => ({ source: 'keychain', value: JSON.stringify({ token: 'fake-signer-token' }) }),
+      }, { request }, lifetime)
+      let allowed = true
+      vi.spyOn(store, 'projectAccess').mockReturnValue(true)
+      const callFinished = vi.fn<NonNullable<GenTaskDependencies['callFinished']>>()
+      const tasks = new GenTasksService({
+        ...deps, callFinished, createToken: () => uuidv7(),
+        selectConnection: input => connections.select(input), listConnections: kind => connections.list(kind),
+        validate: draft => ({ ...validate(draft), kind: 'video', media: draft.media ?? [] }),
+        resolveRoute: (...args) => resolver.resolve(...args), submit: (task, route) => generation.submit(task, route),
+        canvas: () => ({
+          get: () => ({ id: origin.canvasId, title: 'c', projectId: newProjectId(), createdAt: 1, updatedAt: 1 }),
+          read: (): never => { throw new Error('Unexpected standalone canvas') },
+        }),
+        mediaReview: {
+          lifetime, videoRelay: () => undefined, waitForVideoRelay: async () => {}, release: vi.fn(),
+          prepare: async () => ({ references: new Map([[media.id, 'asset://verified']]), signal: lifetime, allows: () => allowed }),
+        },
+      })
+      const close = cleanup
+      cleanup = async () => { tasks.dispose(); await close?.() }
+      const { id } = tasks.create({
+        ...agentInput('signed'), draft: { model: key, ...(action === 'review revoked' && {
+          realPersonMode: true, media: [{ mediaObjectId: media.id, kind: 'image' as const, role: 'first_frame' }],
+        }) },
+      })
+      await signing.promise
+      expect(request).not.toHaveBeenCalled()
+      if (action === 'cancel') await tasks.cancel(id)
+      if (action === 'block') deps.database.transaction(db => { tasks.blockSubmission(db, 'agent') })
+      if (action === 'review revoked') allowed = false
+      if (action === 'disable') {
+        disable()
+        tasks.vendorChanged({ keys: [key], channel: 'river', available: false })
+      }
+      resume.resolve(undefined)
+      if (action === 'lost response') {
+        await vi.waitFor(() => { expect(request).toHaveBeenCalledOnce() })
+        await expect(tasks.cancel(id)).rejects.toMatchObject({ code: 'HUA_TASK_STATE_CONFLICT' })
+        response.reject(new Error('lost'))
+        await vi.waitFor(() => { expect(tasks.get(id)).toMatchObject({ status: 'unknown', errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' }) })
+        expect(callFinished).toHaveBeenCalledOnce()
+        expect(request).toHaveBeenCalledOnce()
+        return
+      }
+      await new Promise(resolve => setImmediate(resolve))
+      expect(request).not.toHaveBeenCalled()
+      expect(callFinished).not.toHaveBeenCalled()
+      if (action === 'disable') {
+        expect(tasks.get(id)?.status).toBe('queued')
+        enable()
+        response.resolve(new Response('{}'))
+        tasks.vendorChanged({ keys: [key], channel: 'river', available: true })
+        await vi.waitFor(() => { expect(tasks.get(id)?.providerTaskId).toBe('accepted') })
+        expect(request).toHaveBeenCalledOnce()
+      } else if (action === 'signer error' || action === 'review revoked') {
+        expect(tasks.get(id)?.status).toBe('failed')
+        expect(JSON.stringify(tasks.get(id))).not.toContain('fake-signer-token')
+      } else expect(tasks.get(id)?.status).toBe('cancelled')
+    },
+  )
+
   it('自备密钥调用器准备媒体期间停止，首个厂商请求不发出也不计费', async () => {
     const { deps } = await fixture()
     const callFinished = vi.fn<NonNullable<GenTaskDependencies['callFinished']>>()
@@ -2162,6 +2284,68 @@ describe('@hua/gen-tasks', () => {
     } finally { restored.dispose() }
   })
 
+  it.each(['image', 'video'] as const)('refuses %s token recovery in another project on the same connection and key', async kind => {
+    const { service: initial, deps, env } = await fixture()
+    initial.dispose()
+    const original = { ...(kind === 'video' ? videoBinding : binding), secretRef: 'TEST_KEY', settings: { project: 'A', region: 'east' } }
+    const submit = vi.fn<GenTaskDependencies['submit']>().mockResolvedValue({ status: 'running', providerTaskId: 'remote' })
+    const service = new GenTasksService({
+      ...deps, submit, selectConnection: () => original, listConnections: () => [original],
+      validate: draft => ({ ...validate(draft), kind, mode: 'async' }),
+    })
+    const { id } = service.create({ ...agentInput('owner'), draft: { model: kind === 'video' ? video : model } })
+    await vi.waitFor(() => { expect(service.get(id)?.status).toBe('running') })
+    service.dispose()
+    env.database.transaction(db => {
+      db.run("UPDATE gen_tasks SET status='submitting',provider_task_id=NULL,next_poll_at=NULL WHERE id=?", [id])
+      db.run("UPDATE gen_task_attempts SET state='submitting' WHERE task_id=?", [id])
+    })
+    const queryByToken = vi.fn<NonNullable<genTasksPlugin.TaskCaller['queryByToken']>>()
+    const restored = new GenTasksService({
+      ...service.dependencies,
+      listConnections: () => [{ ...original, settings: { ...original.settings, project: 'B' } }],
+      resolveCaller: (...args) => ({ ...service.dependencies.resolveCaller(...args), queryByToken }),
+    })
+    try {
+      await vi.waitFor(() => { expect(restored.get(id)).toMatchObject({ status: 'unknown', errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' }) })
+      expect(queryByToken).not.toHaveBeenCalled()
+      expect(submit).toHaveBeenCalledOnce()
+    } finally { restored.dispose() }
+  })
+
+  it.each(['project', 'region', 'reordered'] as const)('pins polling and cancellation after a %s edit across restart', async field => {
+    const original = { ...videoBinding, secretRef: 'TEST_KEY', settings: { project: 'A', region: 'east' } }
+    const poll = vi.fn<NonNullable<ModelCaller['poll']>>().mockResolvedValue({ status: 'running', providerTaskId: 'remote' })
+    const cancel = vi.fn<NonNullable<ModelCaller['cancel']>>().mockResolvedValue()
+    let current = original
+    const registry = { list: () => [current] }
+    const resolver = generationRoute.createGenerationRouteResolver(registry, {
+      resolve: async () => ({ source: 'keychain', value: 'test' }),
+    }, { request: vi.fn() }, new AbortController().signal)
+    const { service, id, submit } = await remote({ poll, cancel }, {
+      selectConnection: () => original, listConnections: registry.list,
+      resolveRoute: (...args) => resolver.resolve(...args),
+    })
+    current = { ...original, settings: field === 'reordered' ? { region: 'east', project: 'A' } : { ...original.settings, [field]: 'other' } }
+    if (field !== 'reordered') await expect(service.cancel(id)).rejects.toMatchObject({ code: 'HUA_TASK_CANCEL_UNCONFIRMED' })
+    service.dispose()
+    const restored = new GenTasksService(service.dependencies)
+    try {
+      await vi.advanceTimersByTimeAsync(12)
+      if (field === 'reordered') {
+        expect(poll).toHaveBeenCalledOnce()
+        await restored.cancel(id)
+        expect(cancel).toHaveBeenCalledOnce()
+      } else {
+        expect(restored.get(id)).toMatchObject({ status: 'failed', errorCode: 'HUA_GEN_CONNECTION_MISSING' })
+        await expect(restored.cancel(id)).rejects.toMatchObject({ code: 'HUA_TASK_STATE_CONFLICT' })
+        expect(poll).not.toHaveBeenCalled()
+        expect(cancel).not.toHaveBeenCalled()
+      }
+      expect(submit).toHaveBeenCalledOnce()
+    } finally { restored.dispose() }
+  })
+
   async function interruptedSubmission() {
     const { service, deps, env, media } = await fixture()
     const { id } = service.create(agentInput('owner'))
@@ -2363,8 +2547,8 @@ describe('@hua/gen-tasks', () => {
         [id, JSON.stringify(origin), id, model, JSON.stringify({ model }), connectionId, status === 'queued' ? null : id,
           status === 'running' ? id : null, status, status === 'queued' ? 0 : 1])
         if (status !== 'queued') {
-          db.run('INSERT INTO gen_task_attempts(task_id,attempt,submission_token,connection_id,state,started_at) VALUES(?,1,?,?,?,0)',
-            [id, id, connectionId, status])
+          db.run('INSERT INTO gen_task_attempts(task_id,attempt,submission_token,connection_id,state,started_at,video_route_json) VALUES(?,1,?,?,?,0,?)',
+            [id, id, connectionId, status, JSON.stringify({ format: binding.format, baseUrl: binding.baseUrl })])
         }
       }
     })

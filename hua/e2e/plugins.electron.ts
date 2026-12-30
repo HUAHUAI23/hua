@@ -317,8 +317,10 @@ test('停用生成厂商插件后保留成片、连接和密钥，暂停任务�
     // 画布收起了侧栏，直接在旁边的对话里操作插件。
     const setPlugin = async (current: Page, enabled: boolean) => {
       model.requests.length = 0
-      // 选中的节点会作为引用插入消息，先取消选择。
-      await current.locator('.react-flow__pane').click({ position: { x: 24, y: 24 } })
+      // 画布缩放和节点位置会改变可点击的空白区域，直接移除对话引用。
+      const reference = current.getByRole('button', { name: '取消引用' })
+      if (await reference.isVisible()) await reference.click()
+      await expect(reference).toHaveCount(0)
       const { result } = await driver({ ...app, page: current }, model)
         .send(`CALL plugin_manager ${JSON.stringify({ action: 'set_bundle', target, enabled })}`, () => approveSpend(current))
       expect(result).toMatch(/application\W+applied/)

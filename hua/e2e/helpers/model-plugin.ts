@@ -2,14 +2,16 @@
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { expect, type Page } from 'playwright/test'
-import { RIVER_KEY, type startRiverVendor } from '../fixtures/river-vendor.ts'
+import { RIVER_CLIENT, RIVER_KEY, type startRiverVendor } from '../fixtures/river-vendor.ts'
 import { createScriptedLlmServer, type ScriptedLlmReply, type ScriptedMessageBlock } from '../fixtures/three-shot-llm.ts'
 import { approveSpend, waitForApprovalPrompt } from './approval.ts'
 import { captureThemes, sendMessage } from './creation.ts'
 import { closeConnectionResult, connectionCard, openModelsSettings } from './product-ui.ts'
 
 const template = join(import.meta.dirname, '../../packages/agent/skills/model-plugin/template')
-const target = '@local/river-generation'
+const relayTemplate = join(import.meta.dirname, '../fixtures/mogu-relay')
+const relayImage = 'image/openai/gpt-image-1'
+const relayVideo = 'video/volcengine/doubao-seedance-2-0-260128'
 type Vendor = Awaited<ReturnType<typeof startRiverVendor>>
 
 const ASK = {
@@ -26,6 +28,29 @@ const apiDocument = (baseUrl: string) => [
   '参数 model（still 或 motion）、prompt、ratio（16:9 或 9:16）、inputs。GET /models 免费。',
 ].join('')
 
+const relayDocument = (baseUrl: string) => [
+  `${ASK.connect}。River 中转站接口文档，地址 ${baseUrl}，为已有 ${relayImage} 和 ${relayVideo} 增加渠道。`,
+  '每次请求带 X-Client 和 Api-Key 两把密钥，X-Region 可选 east 或 west，X-Project 填项目名。GET /models 免费。',
+  'POST /images/generations 传 model、prompt、size、quality、n=1、response_format=url，返回 data[0].url。',
+  'POST /videos/generations 传 model=doubao-seedance-2-0、content（含 type=text 的提示词）、duration、ratio、resolution，返回 id。',
+  'GET /videos/generations/{id} 返回 id、status（running/failed/succeeded）、content.video_url 和 usage.billable_output_seconds。',
+].join('')
+
+/** 脚本化助手沿用蘑菇云的报文与路径，按 River 接口文档改写认证和配置。 */
+function relaySource(source: string, base: string) {
+  return source.replaceAll('蘑菇云', 'River').replace('https://relay.example.invalid/v1', base)
+    .replace('    models: [],', `    settings: [
+      { type: 'secret', key: 'client', label: { zh: '客户密钥', en: 'Client key' } },
+      { type: 'secret', key: 'token', label: { zh: '访问令牌', en: 'Access token' } },
+      { type: 'text', key: 'project', label: { zh: '项目名称', en: 'Project' } },
+      { type: 'select', key: 'region', label: { zh: '区域', en: 'Region' }, default: 'east', options: [
+        { value: 'east', label: { zh: '东区', en: 'East' } }, { value: 'west', label: { zh: '西区', en: 'West' } },
+      ] },
+    ],
+    authHeaders: { 'X-Client': 'client', 'Api-Key': 'token', 'X-Region': 'region', 'X-Project': 'project' },
+    models: [],`)
+}
+
 function resultText(block: ScriptedMessageBlock): string {
   return typeof block.content === 'string' ? block.content : (block.content ?? []).map(item => item.text ?? '').join('\n')
 }
@@ -36,6 +61,8 @@ function resultText(block: ScriptedMessageBlock): string {
  * @returns 传给应用夹具的模型，以及模型收到过的全部内容。
  */
 export function modelPluginAssistant(vendor: Vendor) {
+  const target = vendor.relay ? '@local/mogu-relay' : '@local/river-generation'
+  const image = vendor.relay ? relayImage : 'image/river/still'
   const received: string[] = []
   const manage = (args: object, done: string) => (results: readonly string[]): ScriptedLlmReply =>
     results.length ? done : { name: 'plugin_manager', input: { target, ...args } }
@@ -45,11 +72,12 @@ export function modelPluginAssistant(vendor: Vendor) {
       if (!results.length) return { name: 'skill', input: { name: 'model-plugin' } }
       const file = files[results.length - 1]
       if (file) {
-        const source = await readFile(join(template, file), 'utf8')
-        // 模板随指南完整发给助手，助手只改服务地址。
-        expect(results[0]).toContain(source.trim())
+        const source = await readFile(join(vendor.relay ? relayTemplate : template, file), 'utf8')
+        if (vendor.relay) expect(results[0]).toContain('`channels`')
+        else expect(results[0]).toContain(source.trim())
         return { name: 'write', input: {
-          file_path: `river-generation/${file}`, content: source.replace('http://127.0.0.1:9234/v1', vendor.baseUrl),
+          file_path: `river-generation/${file}`, content: vendor.relay
+            ? relaySource(source, vendor.baseUrl) : source.replace('http://127.0.0.1:9234/v1', vendor.baseUrl),
         } }
       }
       const path = /<path>(.+?)<\/path>/.exec(results[1] ?? '')?.[1]
@@ -57,7 +85,11 @@ export function modelPluginAssistant(vendor: Vendor) {
       if (results.length === 4) return { name: 'plugin_manager', input: { action: 'install_bundle', target: dirname(path) } }
       if (results.length === 5) {
         expect(results[4]).toMatch(/application\W+applied/)
-        return { name: 'list_models', input: {} }
+        return { name: vendor.relay ? 'list_vendors' : 'list_models', input: {} }
+      }
+      if (vendor.relay) {
+        expect(results[5]).toContain('River')
+        return 'River 已接入。请在设置里为图片和视频各建一个连接，密钥不要发到对话里。'
       }
       expect(results[5]).toContain('image/river/still')
       expect(results[5]).toContain('video/river/motion')
@@ -65,9 +97,9 @@ export function modelPluginAssistant(vendor: Vendor) {
     },
     [ASK.image](results) {
       if (!results.length) return { name: 'canvas_add_nodes', input: { nodes: [{
-        nodeType: 'image_generation', title: '雪山', model: 'image/river/still', prompt: '黑白电影质感，云雾绕着雪山',
+        nodeType: 'image_generation', title: '雪山', model: image, prompt: '黑白电影质感，云雾绕着雪山',
       }] } }
-      if (results.length === 1) return { name: 'canvas_set_default', input: { kind: 'image', model: 'image/river/still' } }
+      if (results.length === 1) return { name: 'canvas_set_default', input: { kind: 'image', model: image } }
       if (results.length > 2) return '试生成已提交，结果会显示在画布的「雪山」节点上。'
       const nodeId = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?= \[image_generation\])/.exec(results[0] ?? '')?.[0]
       if (!nodeId) throw new Error('新建节点没有返回 ID')
@@ -124,7 +156,7 @@ function controls(page: Page) {
  */
 export async function connectAndGenerate(page: Page, vendor: Vendor) {
   const { node, composer, say } = controls(page)
-  await say(apiDocument(vendor.baseUrl), '密钥不要发到对话里', 'ext-5-install')
+  await say(vendor.relay ? relayDocument(vendor.baseUrl) : apiDocument(vendor.baseUrl), '密钥不要发到对话里', 'ext-5-install')
   await captureThemes(page, 'ext-5-installed')
 
   const settings = await openModelsSettings(page)
@@ -133,10 +165,29 @@ export async function connectAndGenerate(page: Page, vendor: Vendor) {
     const dialog = page.getByRole('dialog', { name: '新增连接' })
     await dialog.getByRole('radio', { name: new RegExp(`^${use}`, 'u') }).click()
     await dialog.getByRole('button', { name: '继续' }).click()
-    await dialog.getByRole('radio', { name: /^River/ }).click()
+    const fromOwner = vendor.relay && use === '图片'
+    await dialog.getByRole('radio', { name: fromOwner ? /^OpenAI/ : /^River/ }).click()
     if (use === '图片') await captureThemes(page, 'ext-5-vendor')
     await dialog.getByRole('button', { name: '继续' }).click()
-    await dialog.getByLabel('API 密钥', { exact: true }).fill(RIVER_KEY)
+    if (vendor.relay) {
+      if (fromOwner) await dialog.getByRole('radio', { name: /^River/ }).click()
+      await dialog.getByLabel('项目名称').fill('studio')
+      await dialog.getByText('东区', { exact: true }).click()
+      await page.getByText('西区', { exact: true }).click()
+      if (use === '图片') await captureThemes(page, 'upa-2-fields')
+      await dialog.getByLabel('客户密钥').fill(RIVER_CLIENT)
+      await dialog.getByLabel('访问令牌').fill(RIVER_KEY)
+      await dialog.getByRole('radio', { name: /^中转站/ }).click()
+      await dialog.getByLabel('地址', { exact: true }).fill('https://other.invalid/v1')
+      if (fromOwner) await expect(dialog.getByLabel('API 密钥', { exact: true })).toHaveValue('')
+      else {
+        await expect(dialog.getByLabel('客户密钥')).toHaveValue('')
+        await expect(dialog.getByLabel('访问令牌')).toHaveValue('')
+      }
+      await dialog.getByRole('radio', { name: fromOwner ? /^River/ : /^默认地址/ }).click()
+      await expect(dialog.getByLabel('客户密钥')).toHaveValue(RIVER_CLIENT)
+      await expect(dialog.getByLabel('访问令牌')).toHaveValue(RIVER_KEY)
+    } else await dialog.getByLabel('API 密钥', { exact: true }).fill(RIVER_KEY)
     await dialog.getByRole('button', { name: '保存连接' }).click()
     await expect(dialog.getByTestId('connection-test-result')).toContainText('可用，地址和密钥都已通过检查')
     if (use === '图片') await captureThemes(page, 'ext-5-tested')
@@ -165,7 +216,9 @@ export async function connectAndGenerate(page: Page, vendor: Vendor) {
   await page.getByRole('menuitem', { name: '生成视频' }).click()
   await node('video').click()
   await composer.getByRole('button', { name: '模型', exact: true }).click()
-  await composer.locator('[data-model-key="video/river/motion"]').click()
+  const choice = composer.locator(`[data-model-key="${vendor.relay ? relayVideo : 'video/river/motion'}"]`)
+  await expect(choice).toHaveCount(1)
+  await choice.click()
   await composer.getByRole('textbox', { name: '提示词' }).fill('镜头缓缓推向雪山，云雾散开')
   // 画布在保存连接前已打开，可能还显示旧的连接状态。
   const recheck = composer.getByTestId('inspector-recheck-connection')
@@ -217,4 +270,22 @@ export async function resumeAndRemove(page: Page, vendor: Vendor, received: read
   expect(vendor.submissions).toHaveLength(2)
   expect(received.length).toBeGreaterThan(0)
   expect(received.join('\n')).not.toContain(RIVER_KEY)
+}
+
+/** @param page 画布。@param vendor 模拟中转站。@param received 助手收到的消息。 */
+export async function resumeRelay(page: Page, vendor: Vendor, received: readonly string[]) {
+  const { node, say, expectVideo } = controls(page)
+  await say(ASK.disable, '已停用。')
+  await expect(node('video').getByTestId('node-run-bar')).toContainText('暂停')
+  vendor.finishVideo()
+  await say(ASK.enable, '已重新启用。')
+  await expectVideo()
+  await expect(node('image').locator('img')).toBeVisible()
+  expect(vendor.submissions.map(({ path, body }) => [path, body.model])).toEqual([
+    ['/v1/images/generations', 'gpt-image-1'], ['/v1/videos/generations', 'doubao-seedance-2-0'],
+  ])
+  expect(vendor.submissions.every(({ token }) => token)).toBe(true)
+  expect(new Set(vendor.polled)).toEqual(new Set(['river-job-2']))
+  for (const key of [RIVER_KEY, RIVER_CLIENT]) expect(received.join('\n')).not.toContain(key)
+  await captureThemes(page, 'upa-2-result')
 }

@@ -1,9 +1,10 @@
 /** 视频连接的备案配置。仅在用户主动检查时提交当前适配器的字段。 */
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
-import { Button, Field, SecretInput, Select, TextInput } from '@hua/ui-kit/client'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Button, Select } from '@hua/ui-kit/client'
 import type { ConnectionSettingsView } from '@hua/connections/types'
 import type { ReviewSettings } from '@hua/media-review/types'
 import type { ModelsSettingsLocaleKey } from './locales.ts'
+import { PluginField } from './PluginField.tsx'
 import styles from './settings-models.module.css'
 
 export interface ReviewActions {
@@ -111,7 +112,7 @@ function ReviewForm({ id, actions, t, view, adapter, setView, busy, setBusy }: P
   }, [])
   const required = adapter.settings.filter(field => field.type === 'secret' || !field.default)
   const more = adapter.settings.filter(field => field.type !== 'secret' && field.default)
-  const renderField = (field: typeof adapter.settings[number]) => <ReviewField key={field.key} field={field}
+  const renderField = (field: typeof adapter.settings[number]) => <PluginField key={field.key} field={field}
     value={draft[field.key] ?? ''} busy={busy} change={change} lang={lang} t={t} saved={saved && !!view.canRecheck} />
   return <>
     <p className={styles.connectionNote}>{adapter.instructions?.[lang]}
@@ -134,25 +135,4 @@ function ReviewForm({ id, actions, t, view, adapter, setView, busy, setBusy }: P
       {incomplete && <span>{t('reviewRequired')}</span>}
     </div>
   </>
-}
-
-function ReviewField({ field, value, busy, change, lang, t, saved }: {
-  field: ReviewSettings['adapters'][number]['settings'][number]
-  value: string
-  busy: boolean
-  change: (key: string, next: string) => void
-  lang: 'zh' | 'en'
-  t: Props['t']
-  saved: boolean
-}) {
-  const label = field.label[lang]
-  const choose = useCallback((next: string) => { change(field.key, next) }, [change, field.key])
-  const edit = useCallback((event: ChangeEvent<HTMLInputElement>) => { choose(event.target.value) }, [choose])
-  return <Field label={label} hint={field.type === 'secret' ? undefined : field.hint?.[lang]}>
-    {field.type === 'select' ? <Select aria-label={label} value={value} disabled={busy} onChange={choose}
-      options={field.options.map(item => ({ label: item.label[lang], value: item.value }))} />
-      : field.type === 'secret' ? <SecretInput t={t} value={value} disabled={busy} onChange={edit}
-        placeholder={saved ? t('reviewSaved') : ''} />
-        : <TextInput autoComplete="off" value={value} disabled={busy} onChange={edit} />}
-  </Field>
 }

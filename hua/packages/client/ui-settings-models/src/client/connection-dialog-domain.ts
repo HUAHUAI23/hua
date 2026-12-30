@@ -32,6 +32,8 @@ export interface ConnectionDraft {
   readonly vendor: string
   readonly channel: ConnectionChannel
   readonly secret: string
+  readonly settings?: Readonly<Record<string, string>>
+  readonly secrets?: Readonly<Record<string, string>>
   /** Relay address. */
   readonly baseUrl: string
   readonly endpoints: ProviderEndpoints
@@ -52,6 +54,7 @@ export interface ConnectionDraft {
 /** Localized problem per field; model names are keyed by model. */
 export interface ConnectionDraftErrors {
   readonly secret?: ModelsSettingsLocaleKey
+  readonly settings?: ModelsSettingsLocaleKey
   readonly baseUrl?: ModelsSettingsLocaleKey
   readonly endpoints?: ModelsSettingsLocaleKey
   readonly name?: ModelsSettingsLocaleKey
@@ -94,6 +97,23 @@ export function draftOffer(
 }
 
 /**
+ * @param vendor 连接厂商。
+ * @param kind 当前用途。
+ * @returns 是否只提供其他厂商已注册的模型。
+ */
+export function isModelRelay(vendor: ConnectionVendorView | undefined, kind: ConnectionKind): boolean {
+  const offer = vendor?.offers.find(item => item.kind === kind)
+  return !!vendor && (kind === 'image' || kind === 'video') && !!offer?.models.length
+    && offer.models.every(model => !model.id.startsWith(`${kind}/${vendor.id}/`))
+}
+
+function initialSettings(offer: VendorOfferView | undefined, connection?: ConnectionSettingsView) {
+  if (!offer?.settings) return {}
+  return { settings: Object.fromEntries(offer.settings.flatMap(field => field.type === 'secret' ? []
+    : [[field.key, connection?.settings?.[field.key] ?? field.default ?? '']])), secrets: {} }
+}
+
+/**
  * Start a new connection for one use, with its first vendor and that vendor's own address when it has one.
  * @param vendors - Vendor list from the Host.
  * @param kind - Connection use.
@@ -110,6 +130,7 @@ export function createDraft(
     vendor,
     channel: draftOffer(vendors, { kind, vendor })?.baseUrl === undefined ? 'relay' : 'official',
     secret: '',
+    ...initialSettings(draftOffer(vendors, { kind, vendor })),
     baseUrl: '',
     endpoints: {},
     name: '',
@@ -141,6 +162,7 @@ export function editDraft(vendors: readonly ConnectionVendorView[], connection: 
     vendor,
     channel,
     secret: '',
+    ...initialSettings(offer, connection),
     baseUrl: channel === 'relay' && endpointOperations(offer?.endpoints).length ? connection.baseUrl : '',
     endpoints: connection.endpoints ?? {},
     name: connection.upstream,
@@ -330,7 +352,21 @@ export function validateDraft(draft: ConnectionDraft, context: ConnectionDraftCo
   const format = draftFormat(offer, draft)
   const weight = Number(draft.weight.trim() || Number.NaN)
 
+  const fields = offer?.settings
+  const keys = fields?.filter(field => field.type === 'secret') ?? []
+  const replace = keys.some(field => draft.secrets?.[field.key]?.trim())
+  const settingsError = fields?.some(field => {
+    if (field.type === 'secret') return false
+    const value = draft.settings?.[field.key]?.trim()
+    return !value || value.length > 4096 || (field.type === 'select' && !field.options.some(option => option.value === value))
+  })
   const secretError = ((): ModelsSettingsLocaleKey | undefined => {
+    if (replace) {
+      if (!keys.every(field => draft.secrets?.[field.key]?.trim())) return 'errorPluginSecrets'
+      if (!keys.every(field => /^[!-~]{1,4096}$/u.test(draft.secrets?.[field.key]?.trim() ?? ''))) return 'errorSecretInvalid'
+      return
+    }
+    if (fields && !connection) return 'errorPluginSecrets'
     if (secret) return /^[!-~]+$/u.test(secret) ? undefined : 'errorSecretInvalid'
     if (!connection) return 'errorSecretRequired'
     if (changesOrigin(draft, connection)) return 'errorSecretForNewAddress'
@@ -362,6 +398,7 @@ export function validateDraft(draft: ConnectionDraft, context: ConnectionDraftCo
 
   const errors: ConnectionDraftErrors = {
     ...(endpointError && { endpoints: endpointError }),
+    ...(settingsError && { settings: 'errorPluginSettings' as const }),
     ...(secretError ? { secret: secretError } : {}),
     ...(baseUrlError ? { baseUrl: baseUrlError } : {}),
     ...(name.length > 200 ? { name: 'errorNameTooLong' as const } : {}),
@@ -393,7 +430,7 @@ export function validateDraft(draft: ConnectionDraft, context: ConnectionDraftCo
       ...(Object.keys(aliases).length > 0 ? { modelAliases: aliases } : {}),
       weight,
       enabled: connection?.enabled ?? true,
-      ...(secret ? { secret } : {}),
+      ...(fields ? { settings: draft.settings ?? {}, ...(replace && { secrets: draft.secrets ?? {} }) } : secret ? { secret } : {}),
     },
   }
 }

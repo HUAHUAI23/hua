@@ -74,6 +74,8 @@ export interface ProviderCallContext {
   readonly customEndpoint?: (operation: 'imageGeneration' | 'imageEdit' | 'videoCreate' | 'videoQuery' | 'videoCancel', model: string, id?: string) => URL | undefined
   /** The upstream's own model names by model key, for relays that rename models. */
   readonly modelAliases?: Readonly<Record<string, string>>
+  /** 连接的普通配置，不含签名器使用的密钥。 */
+  readonly settings?: Readonly<Record<string, string>>
   /** Local task identity, never sent automatically to a provider. */
   readonly taskId?: GenTaskId
   /** Stable for the lifetime of one paid submission. */

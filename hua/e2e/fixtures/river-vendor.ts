@@ -8,8 +8,10 @@ import { loadSampleShotMp4 } from './three-shot-media.ts'
 /** 只在设置页填写的密钥。对话、插件文件和界面都不应出现原文。 */
 export const RIVER_KEY = 'river-local-example-0000000000000000test'
 
-/** @returns 模拟厂商的地址、收到的提交和放行视频的方法。 */
-export async function startRiverVendor() {
+export const RIVER_CLIENT = 'river-local-client-123456'
+
+/** @param relay 模拟已有模型的中转协议和多密钥认证。@returns 模拟厂商的地址、收到的提交和放行视频的方法。 */
+export async function startRiverVendor(relay = false) {
   const submissions: { path: string; token: string | undefined; body: Record<string, unknown> }[] = []
   const polled: string[] = []
   let finished = false
@@ -21,15 +23,22 @@ export async function startRiverVendor() {
     const json = (status: number, body: object) => {
       response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
     }
-    if (request.headers.authorization !== `Bearer ${RIVER_KEY}`) { json(401, { error: 'unauthorized' }); return }
+    const authorized = relay
+      ? request.headers['x-client'] === RIVER_CLIENT && request.headers['api-key'] === RIVER_KEY
+        && request.headers['x-region'] === 'west' && request.headers['x-project'] === 'studio' && !request.headers.authorization
+      : request.headers.authorization === `Bearer ${RIVER_KEY}`
+    if (!authorized) { json(401, { error: 'unauthorized' }); return }
     const { pathname } = new URL(request.url ?? '/', baseUrl)
     const file = files[pathname.replace('/v1/files/', '')]
     if (file) { response.writeHead(200, { 'content-type': file[0] }).end(file[1]); return }
     if (pathname === '/v1/models') { json(200, { data: [{ id: 'still' }, { id: 'motion' }] }); return }
-    if (request.method === 'GET' && pathname.startsWith('/v1/videos/')) {
-      const id = pathname.replace('/v1/videos/', '')
+    const query = relay ? '/v1/videos/generations/' : '/v1/videos/'
+    if (request.method === 'GET' && pathname.startsWith(query)) {
+      const id = pathname.slice(query.length)
       polled.push(id)
-      json(200, finished ? { id, status: 'succeeded', url: `${baseUrl}/files/motion.mp4`, seconds: 2 } : { id, status: 'running' })
+      const url = `${baseUrl}/files/motion.mp4`
+      const output = relay ? { content: { video_url: url }, usage: { billable_output_seconds: '2' } } : { url, seconds: 2 }
+      json(200, finished ? { id, status: 'succeeded', ...output } : { id, status: 'running' })
       return
     }
     if (request.method !== 'POST') { json(404, {}); return }
@@ -41,7 +50,8 @@ export async function startRiverVendor() {
         path: pathname, token: Array.isArray(token) ? token[0] : token,
         body: JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>,
       })
-      if (pathname === '/v1/images') json(200, { url: `${baseUrl}/files/still.png` })
+      if (relay && pathname === '/v1/images/generations') json(200, { data: [{ url: `${baseUrl}/files/still.png` }] })
+      else if (pathname === '/v1/images') json(200, { url: `${baseUrl}/files/still.png` })
       else json(200, { id: `river-job-${String(submissions.length)}` })
     })()
   })
@@ -51,7 +61,7 @@ export async function startRiverVendor() {
   if (!address || typeof address === 'string') throw new Error('模拟厂商未能启动')
   const baseUrl = `http://127.0.0.1:${String(address.port)}/v1`
   return {
-    baseUrl, submissions, polled,
+    baseUrl, submissions, polled, relay,
     /** 之后的查询都返回成片。 */
     finishVideo() { finished = true },
     async close() {

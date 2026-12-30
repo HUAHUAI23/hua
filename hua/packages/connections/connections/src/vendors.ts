@@ -1,6 +1,7 @@
 /** Vendor facts for connections: official addresses, the models a connection serves, and the Remote view of the vendor registry. */
 
 import { CONNECTION_VENDORS, COMPATIBLE_VENDOR_ID, findConnectionVendor, type VendorOffer } from '@hua/model-catalog'
+import type { PluginSetting } from './plugin-settings.ts'
 import type { EndpointRules } from './endpoints.ts'
 import type { GenerationVendors } from './generation-vendors.ts'
 import type { ModelInfo } from '@hua/generation'
@@ -19,6 +20,7 @@ export interface VendorModelView {
 
 /** What a new connection of one vendor and use needs. */
 export interface VendorOfferView {
+  readonly settings?: readonly PluginSetting[]
   readonly endpoints?: EndpointRules
   readonly formatName?: string
   readonly kind: ConnectionKind
@@ -145,9 +147,11 @@ export function connectionVendorViews(generationModels: readonly ModelInfo[], pl
       const offer = offers[kind]
       if (!offer) return []
       const baseUrl = officialBaseUrl(offer)
+      const settings = kind === 'llm' ? undefined : plugins?.get(id)?.settings
       const details = kind === 'llm' ? undefined : plugins?.get(id)?.offers[kind]
       return [{
         kind,
+        ...(settings && { settings: structuredClone(settings) }),
         ...(details?.endpoints && { endpoints: details.endpoints }),
         ...(details?.formatName && { formatName: details.formatName }),
         format: offer.format,
@@ -157,7 +161,7 @@ export function connectionVendorViews(generationModels: readonly ModelInfo[], pl
         models: kind === 'llm'
           ? chatModels(offer)
           : generationModels
-              .filter(model => model.kind === kind && String(model.key).startsWith(`${kind}/${id}/`))
+              .filter(model => model.kind === kind && (plugins?.get(id)?.keys.has(model.key) ?? String(model.key).startsWith(`${kind}/${id}/`)))
               .map(model => ({ id: String(model.key), name: model.displayName })),
       }]
     }),

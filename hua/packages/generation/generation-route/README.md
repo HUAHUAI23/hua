@@ -16,3 +16,5 @@ caller 先用 `context.customEndpoint` 解析中转路径，未配置时根据 `
 Hua profile 依赖 `connections` 和 `credentials`。只有显式设置 `HUA_MODEL_MODE=real` 才允许外发 HTTP 请求，默认模式由 adapter 使用离线 fixture。开发测试注入模拟的钥匙串和 HTTP 服务。插件卸载时中止解析和已交付路由上的请求。
 
 `reviewTransport` 为素材备案创建单次请求的传输层。使用连接密钥时沿用 BYOK 地址范围与认证头，独立密钥由适配器自行签名，只接受 HTTPS。两种方式都在发送前复核连接，并禁止重定向。
+
+生成、查询、取消和复用连接的备案请求都由连接的 transport 完成认证。签名器只能返回请求头，签名完成后再次检查连接绑定和取消信号。BYOK 路由的 `onBeforeSend` 允许任务服务在这些检查通过后、实际发送前同步阻止提交。

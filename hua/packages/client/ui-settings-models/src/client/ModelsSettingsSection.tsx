@@ -376,6 +376,7 @@ export function ModelsSettingsSection({ page, actions, priceFocus, modelFocus, t
 
       {formModal ? (
         <ConnectionDialog
+          language={actions.review?.language() ?? 'en'}
           initialModel={formModal.initialModel}
           probeChat={actions.probeChat}
           customChatModels={actions.customChatModels}

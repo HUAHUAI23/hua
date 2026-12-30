@@ -13,7 +13,7 @@ A skill is a reusable set of task-specific instructions. The following skills ar
 - \`director-finish\`: 需要按分镜生成或重做镜头、跟踪任务、看片审阅、选版、合成成片、用 Blender 等外部程序制作或更新素材、导出画布或交给剪映继续编辑时使用。
 - \`director-look\`: 需要确定视觉风格、提取或绑定角色、场景和道具时使用。
 - \`hua-plugin\`: 用户要制作、修改或排查 Hua 插件，或要在界面上增加入口、面板、工具时使用。
-- \`model-plugin\`: 用户给出生图或生视频厂商的接口文档，要把新模型接入 Hua，或要修改、排查已接入的模型插件时使用。
+- \`model-plugin\`: 用户要按接口文档接入生图、生视频模型或中转站，配置认证，或修改、排查生成插件时使用。
 </available_skills>
 
 If the user names a skill, or the task clearly matches a skill's description, call the \`skill\` tool with the exact skill name before taking task actions. Load all applicable skills, then follow their full instructions. This catalog contains summaries only; do not infer or follow a skill's instructions until it has been loaded.
@@ -22,7 +22,7 @@ A user may also invoke a skill directly; its <skill_content> block then appears 
       "type": "text",
     },
   ],
-  "descriptions": 1978,
+  "descriptions": 1938,
   "facts": [
     [
       "Canvas overview:
@@ -90,7 +90,7 @@ Load referenced resources only as needed.
       "type": "text",
     },
   ],
-  "schemas": 13417,
+  "schemas": 13422,
   "tools": [
     "skill",
     "canvas_read",

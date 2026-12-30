@@ -6652,10 +6652,10 @@ export const EVENT_API: readonly EventApiEntry[] = [
   {
     name: 'hua/connections/vendor-changed',
     mode: 'emit',
-    signature: '\'hua/connections/vendor-changed\'(event: { keys: readonly string[]; available: boolean }): void',
+    signature: '\'hua/connections/vendor-changed\'(event: { keys: readonly string[]; available: boolean; channel?: string }): void',
     summary: 'A generation plugin registered or removed all its models.',
     description: 'A generation plugin registered or removed all its models.',
-    parameters: [{ name: 'event', description: 'Changed model keys and whether they are now available.' }],
+    parameters: [{ name: 'event', description: 'Changed model keys and availability. A channel change only affects that vendor’s connections.' }],
   },
   {
     name: 'hua/documents/updated',

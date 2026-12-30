@@ -464,3 +464,90 @@ it('does not overwrite a concurrent change while checking a path against a saved
   await expect(edit).rejects.toThrow('连接已变更')
   expect(await controller.list()).toMatchObject([{ id, baseUrl: 'https://other.test' }])
 })
+
+const pluginFields = [
+  { type: 'secret', key: 'client', label: { zh: '客户密钥', en: 'Client key' } },
+  { type: 'secret', key: 'token', label: { zh: '令牌', en: 'Token' } },
+  { type: 'text', key: 'team', label: { zh: '团队', en: 'Team' }, default: 'studio' },
+  { type: 'select', key: 'zone', label: { zh: '区域', en: 'Zone' }, default: 'west',
+    options: [{ value: 'west', label: { zh: '西区', en: 'West' } }] },
+] satisfies connections.GenerationVendor['settings']
+const credentials = { client: 'river-client-key', token: 'river-token-value' }
+const authHeaders = { 'Client-ID': 'client', 'Api-Key': 'token', 'X-Team': 'team' }
+const relayInput = { ...input, secret: undefined, settings: { team: 'editor' } }
+
+it('stores the whole credential separately and sends custom headers for probes and requests', async () => {
+  const { ctx, controller, set, resolve } = await host()
+  ctx.connections.registerGenerationVendor({ ...vendor, settings: pluginFields, authHeaders, probe: { field: 'data', path: '/models' } })
+  const view = await controller.upsert({ ...relayInput, secrets: credentials })
+  const record = ctx.connections.list()[0]!
+  expect(view.settings).toEqual({ zone: 'west', team: 'editor' })
+  expect(view.maskedSecret).toBeUndefined()
+  const saved = set.mock.calls[0]![1]
+  resolve.mockResolvedValue({ source: 'keychain', value: saved })
+  expect(JSON.parse(saved)).toEqual(credentials)
+  const publicData = JSON.stringify([record, view, await controller.list(), controller.vendors()])
+  for (const value of Object.values(credentials)) expect(publicData).not.toContain(value)
+  await controller.upsert({ ...relayInput, id: view.id, settings: { team: 'updated' } })
+  expect(set).toHaveBeenCalledOnce()
+  const fetcher = vi.fn<typeof fetch>(async (url, init) => {
+    const headers = new Request(url, init).headers
+    expect(headers.get('client-id')).toBe(credentials.client)
+    expect(headers.get('api-key')).toBe(credentials.token)
+    expect(headers.get('x-team')).toBe('updated')
+    expect(headers.has('authorization')).toBe(false)
+    return Response.json({ data: [] })
+  })
+  vi.stubEnv('HUA_MODEL_MODE', 'real')
+  vi.stubGlobal('fetch', fetcher)
+  onTestFinished(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
+  expect(await controller.test(view.id)).toMatchObject({ outcome: 'ok' })
+  const transport = connections.byokTransport(ctx.connections.list()[0]!, saved, new AbortController().signal,
+    { request: fetcher }, () => {}, ctx.connections.selector.vendors)
+  await transport.request(offer.baseUrl + '/images')
+  expect(fetcher).toHaveBeenCalledTimes(2)
+  await expect(controller.upsert({ ...relayInput, id: view.id, baseUrl: 'https://new.test' })).rejects.toThrow()
+  await expect(controller.upsert({ ...relayInput, id: view.id, baseUrl: offer.baseUrl + '/' + credentials.token }))
+    .rejects.toMatchObject({ code: 'HUA_CONNECTION_KEY_IN_PATH' })
+})
+
+it('rejects ambiguous declarations, partial secrets, secret fields in plain data and invalid settings before saving', async () => {
+  const { ctx, controller, set } = await host()
+  const register = (patch: Partial<connections.GenerationVendor>) =>
+    ctx.connections.registerGenerationVendor({ ...vendor, settings: pluginFields, authHeaders, ...patch })
+  expect(() => register({ settings: [...pluginFields, pluginFields[0]!] })).toThrow()
+  expect(() => register({ authHeaders: { ...authHeaders, 'api-key': 'client' } })).toThrow()
+  expect(() => register({ authHeaders: { ...authHeaders, Host: 'token' } })).toThrow()
+  expect(() => register({ authHeaders: { 'X-Key': 'token' } })).toThrow()
+  expect(() => register({ sign: () => ({}) })).toThrow()
+  register({})
+  for (const patch of [
+    { secrets: { token: 'only' } }, { secrets: { ...credentials, client: '  ' } }, { secret: 'single' },
+    { settings: { token: 'plain' } }, { settings: { zone: 'wrong' } }, { settings: { other: '1' } },
+  ]) await expect(controller.upsert({ ...relayInput, ...patch })).rejects.toThrow()
+  expect(set).not.toHaveBeenCalled()
+})
+
+it('signs a copy, rechecks the binding after signing and discards signer exceptions', async () => {
+  const { ctx, controller, set } = await host()
+  const sign = vi.fn<connections.GenerationSigner>(async ({ request, settings }) => ({
+    Authorization: settings.client! + '-' + await request.text(),
+  }))
+  const remove = ctx.connections.registerGenerationVendor({ ...vendor, settings: pluginFields, sign })
+  await controller.upsert({ ...relayInput, secrets: credentials })
+  const send = vi.fn<typeof fetch>(async () => Response.json({}))
+  const transport = connections.byokTransport(ctx.connections.list()[0]!, set.mock.calls[0]![1], new AbortController().signal,
+    { request: send }, () => {}, ctx.connections.selector.vendors)
+  const submit = () => transport.request(offer.baseUrl + '/create', { method: 'POST', body: 'payload' })
+  await submit()
+  const req = new Request(...send.mock.calls[0]!)
+  expect(await req.text()).toBe('payload')
+  expect(req.headers.get('authorization')).toBe(credentials.client + '-payload')
+  sign.mockImplementationOnce(({ settings }) => { throw new Error(settings.token) })
+  await expect(submit()).rejects.toThrow('请检查插件连接')
+  await expect(transport.request('https://other.test')).rejects.toThrow()
+  expect(sign).toHaveBeenCalledTimes(2)
+  sign.mockImplementationOnce(() => { remove(); return { 'Api-Key': credentials.token } })
+  await expect(submit()).rejects.toThrow('连接插件已变更')
+  expect(send).toHaveBeenCalledOnce()
+})

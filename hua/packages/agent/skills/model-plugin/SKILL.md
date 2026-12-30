@@ -1,17 +1,17 @@
 ---
 name: model-plugin
-description: 用户给出生图或生视频厂商的接口文档，要把新模型接入 Hua，或要修改、排查已接入的模型插件时使用。
+description: 用户要按接口文档接入生图、生视频模型或中转站，配置认证，或修改、排查生成插件时使用。
 ---
 
 ## 要做成什么
 
-写一个插件，把厂商的图片或视频模型加到 Hua。装好后，厂商出现在「设置 → 生成模型 → 新增连接」，模型可在画布和助手中使用。用户自己填密钥，进度、入库、用量、花费确认和重启后继续都由 Hua 处理。
+先用 `list_models` 和 `list_vendors` 确认用户需要的是新模型还是已有模型的新渠道。装好后，厂商出现在「设置 → 生成模型 → 新增连接」，模型可在画布和助手中使用。用户自己填密钥，进度、入库、用量、花费确认和重启后继续都由 Hua 处理。
 
 暂不支持音频和对话模型，遇到时直接告诉用户。
 
 ## 先从接口文档找出这些
 
-- 服务地址、获取密钥的网页，以及认证方式。Hua 发送 `Authorization: Bearer 密钥`。厂商只接受其他认证方式时无法接入，告诉用户。
+- 服务地址、获取密钥的网页，以及认证方式。核对密钥个数、认证头名称和前缀、签名原文和编码、时间戳、区域或项目等必填项。
 - 提交生成的路径、请求体和模型名，提示词、画幅、参考图或首尾帧分别是哪个字段。
 - 提交后直接返回结果，还是返回任务号再查询。查询的路径、各个状态的写法和结果地址在哪里。
 - 有没有不花钱的接口可以检查密钥，例如模型列表。
@@ -43,6 +43,35 @@ description: 用户给出生图或生视频厂商的接口文档，要把新模�
 | `paramsSchema` | 提示词之外的参数写成枚举或带范围的数字，并给默认值 |
 | `requestBody`、`start`、`poll` | 按厂商文档改请求体和返回字段。`usage` 图片写张数，视频写秒数，都必须是大于 0 的数字，厂商给字符串时用 `videoSeconds` 那样转换。厂商直接返回 base64 时写 `inlineOutput(Buffer.from(内容, 'base64'))`，不自己拼 data URL |
 | `probe` | 只调用免费接口。没有就删掉函数和注册项，界面会显示「此厂商不支持测试」 |
+
+## 给已有模型增加渠道
+
+先确认原厂商插件已启用，用 `list_models` 核对完整模型键、参数和素材能力。中转站使用自己的厂商 ID 和全新的格式名。仍在模板的 `registerGenerationVendor` 中注册，保留厂商元数据和对应的 `offers`。例如，把模板的 `models` 替换为以下字段，`start` 和 `poll` 按中转接口编写。
+
+```js
+models: [],
+offers: { video: { format: 'studio-video', families: 'Seedance', baseUrl } },
+channels: [{ key: 'video/volcengine/doubao-seedance-2-0-260128', format: 'studio-video', start, poll }],
+```
+
+`channels` 中每个已有模型和格式对应一个调用器。模型参数、能力和参考价沿用原定义。用 `task.config` 里的参数构造报文，厂商另有命名时先读 `context.modelAliases?.[task.model]`。不支持的参数或素材在提交前明确拒绝。安装后用 `list_vendors` 确认新渠道提供原模型，画布模型不会增加。提醒用户中转站实际收费可能不同。
+
+## 认证与配置
+
+默认由 Hua 发送 `Authorization: Bearer 密钥`。单个原样密钥放在其他请求头时只加 `keyHeader: 'Api-Key'`。需要多个密钥或其他参数时，在厂商声明中用 `settings` 写表单。每项必填，字段名唯一，选项值唯一，标签同时写中英文。至少声明一个 `secret`。不写界面代码。
+
+```js
+settings: [
+  { key: 'client', type: 'secret', label: { zh: '客户密钥', en: 'Client key' } },
+  { key: 'token', type: 'secret', label: { zh: '令牌', en: 'Token' } },
+  { key: 'project', type: 'text', label: { zh: '项目', en: 'Project' }, default: 'default' },
+  { key: 'region', type: 'select', label: { zh: '区域', en: 'Region' }, default: 'east',
+    options: [{ value: 'east', label: { zh: '东区', en: 'East' } }] },
+],
+authHeaders: { 'X-Client': 'client', 'Api-Key': 'token', 'X-Region': 'region' },
+```
+
+`authHeaders` 把请求头名映射到字段名，须覆盖全部密钥。需要签名时改用 `sign`，其写法为 `async sign({ request, settings, signal })`，根据文档用请求副本、普通配置和密钥计算并返回请求头对象。签名器不发请求，不记录参数，只在这次调用内使用密钥。两种方式只能选一种，都不与 `keyHeader` 混用。调用器从 `context.settings` 读取普通字段，例如项目名。密钥由用户在设置页一次填齐，不传给助手。连接测试同样经过认证。
 
 ## 不能改的约定
 

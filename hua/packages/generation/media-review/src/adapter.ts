@@ -1,6 +1,6 @@
 /** 备案插件只声明配置与素材约束，单次调用的重试与持久化由 Host 负责。 */
 import { HarnessError } from '@deepseek-ai/dsh-error'
-import type { ConnectionRecord } from '@hua/connections'
+import { pluginSettings, PluginSettingsSchema, type ConnectionRecord } from '@hua/connections'
 import type { MediaInput } from '@hua/generation'
 import type { MediaObject, OpenedMedia } from '@hua/media-store'
 import type { HttpTransport } from '@hua/provider-callers'
@@ -28,14 +28,6 @@ export function safeFailure(error: unknown): ReviewError {
 
 const text = z.string().trim().min(1).max(256)
 const label = z.strictObject({ zh: text, en: text })
-const field = { key: text.regex(/^[a-zA-Z][a-zA-Z0-9_]*$/).refine(key => !Object.hasOwn(Object.prototype, key)), label }
-const setting = z.discriminatedUnion('type', [
-  z.strictObject({ ...field, type: z.literal('text'), default: text.optional(), hint: label.optional() }),
-  z.strictObject({ ...field, type: z.literal('secret') }),
-  z.strictObject({ ...field, type: z.literal('select'), default: text.optional(),
-    createBucket: text.optional(), hint: label.optional(),
-    options: z.array(z.strictObject({ value: text, label })).min(1) }),
-])
 const kind = z.enum(['image', 'video', 'audio'])
 const range = z.tuple([z.number().nonnegative(), z.number().positive()]).refine(([min, max]) => min <= max)
 const limit = z.strictObject({
@@ -50,7 +42,7 @@ const metadata = z.strictObject({
     return !url.username && !url.password
   }),
   instructions: label.optional(),
-  settings: z.array(setting), credential: z.enum(['own', 'connection']), source: z.enum(['url', 'file']),
+  settings: PluginSettingsSchema, credential: z.enum(['own', 'connection']), source: z.enum(['url', 'file']),
   supports: z.array(text.regex(/^video\/[^/\s]+\/[^/\s]+$/)).min(1),
   reviews: z.array(kind).min(1), limits: z.partialRecord(kind, limit),
 })
@@ -108,33 +100,17 @@ export function validateAdapter(input: ReviewAdapter): ReviewAdapter {
     || (remove !== undefined && typeof remove !== 'function')) throw new ReviewError('space_unavailable')
   const info = result.data
   const unique = (values: string[]) => new Set(values).size === values.length
-  if (!unique(info.settings.map(item => item.key)) || !unique(info.reviews) || !unique(info.supports)
+  if (!unique(info.reviews) || !unique(info.supports)
     || info.settings.some(item => item.type === 'secret') !== (info.credential === 'own')
     || info.reviews.some(type => !info.limits[type]?.formats.every(mime => mime.startsWith(type + '/')))) throw new ReviewError('space_unavailable')
-  for (const item of info.settings) {
-    if (item.type !== 'select') continue
-    const values = item.options.map(option => option.value)
-    if (item.createBucket && (!item.default || item.createBucket === item.default || !values.includes(item.createBucket))) {
-      throw new ReviewError('space_unavailable')
-    }
-    if (!unique(values) || (item.default && !values.includes(item.default))) throw new ReviewError('space_unavailable')
-  }
   return { ...info, appliesTo, setup, submit, find, inspect, ...(remove && { remove }) }
 }
 
 /** 仅允许声明的字段，密钥和普通配置分开保存。 */
 export function resolveSettings(adapter: ReviewAdapter, values: Readonly<Record<string, string>>) {
-  const parsed = z.record(z.string(), z.string().trim().min(1).max(4096)).safeParse(values)
-  if (!parsed.success || Object.keys(values).some(key => !adapter.settings.some(item => item.key === key))) throw new ReviewError('auth_failed')
-  const settings: Record<string, string> = {}
-  const secrets: Record<string, string> = {}
-  for (const item of adapter.settings) {
-    const value = parsed.data[item.key] ?? (item.type === 'secret' ? undefined : item.default)
-    if (!value || (item.type === 'select' && !item.options.some(option => option.value === value))) throw new ReviewError('auth_failed')
-    if (item.type === 'secret') secrets[item.key] = value
-    else settings[item.key] = value
-  }
-  return { settings, secrets }
+  const parsed = pluginSettings(adapter.settings, values)
+  if (!parsed) throw new ReviewError('auth_failed')
+  return parsed
 }
 
 /** 检查媒体库实测元数据，缺少必需的尺寸或时长时拒绝。 */

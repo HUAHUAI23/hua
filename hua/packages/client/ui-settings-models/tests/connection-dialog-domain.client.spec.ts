@@ -186,3 +186,24 @@ it('numbers a generated name that is taken and reads the host of a typed address
   expect(addressHost('https://relay.example.test/v1')).toBe('relay.example.test')
   expect(addressHost('relay')).toBe('')
 })
+
+it('keeps an existing key set on edits and requires every key when changing the origin or rotating keys', () => {
+  const connection = { ...saved, enabled: true, settings: { team: 'editor' } }
+  const offer = draftOffer(vendors, { kind: connection.kind, vendor: 'volcengine' })!
+  const fields = [
+    { type: 'secret', key: 'id', label: { zh: '客户密钥', en: 'Client key' } },
+    { type: 'secret', key: 'token', label: { zh: '令牌', en: 'Token' } },
+    { type: 'text', key: 'team', label: { zh: '团队', en: 'Team' }, default: 'studio' },
+  ] as const
+  const directory = [{ id: 'volcengine', name: 'Volcengine', offers: [{ ...offer, settings: fields }] }]
+  const edit = editDraft(directory, connection)
+  const check = (patch: Partial<ConnectionDraft>) => validateDraft({ ...edit, ...patch }, { ...context, vendors: directory, connection })
+  expect(edit).toMatchObject({ settings: { team: 'editor' }, secrets: {} })
+  const result = check({ name: 'Edited' })
+  expect(result).toMatchObject({ ok: true, payload: { settings: connection.settings } })
+  if (result.ok) expect(result.payload).not.toHaveProperty('secrets')
+  expect(check({ baseUrl: 'https://other.example' })).toMatchObject({ errors: { secret: 'errorSecretForNewAddress' } })
+  expect(check({ secrets: { id: 'next' } })).toMatchObject({ errors: { secret: 'errorPluginSecrets' } })
+  const secrets = { id: 'next', token: 'next-token' }
+  expect(check({ secrets })).toMatchObject({ ok: true, payload: { secrets } })
+})

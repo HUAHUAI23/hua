@@ -13,9 +13,10 @@ const kind = { ...text, enum: ['llm', 'image', 'video', 'audio'] } as const
 const models = { type: 'array', items: text, description: '[] 选厂商全部模型' } as const
 const fields = {
   kind, upstream: text, format: text, vendor: text, baseUrl: text,
+  settings: { type: 'object', additionalProperties: true, properties: {}, description: '仅 list_vendors 的非密钥项' },
   endpoints: {
     type: 'object', additionalProperties: false, properties: { imageGeneration: text, imageEdit: text, videoCreate: text, videoQuery: text },
-    description: '中转路径以 / 开头，可含 {model}。仅 OpenAI Images 可单设改图。视频成对，查询需 {id}。{} 清空',
+    description: '中转路径 / 开头，可含 {model}。改图限 OpenAI Images。视频成对，查询含 {id}。{} 清空',
   },
   includeCatalog: { type: 'boolean', description: '含厂商全部对话模型，从空列表追加时启用' },
   chatModelNames: { type: 'object', additionalProperties: true, properties: {} },
