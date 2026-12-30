@@ -1,7 +1,7 @@
 /** 左侧目录与搜索结果。 */
 import { useCallback, useState } from 'react'
 import {
-  IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconEllipsisOutlineRegular, Menu,
+  IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconEllipsisOutlineRegular, Menu, Switch,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { KnowledgeEntry, KnowledgeMatch } from '@hua/knowledge/types'
 import css from './knowledge.module.css'
@@ -35,7 +35,19 @@ export function EntryMenu({ entry, t, onAction }: EntryMenuProps) {
     items={actions.map(id => ({ id, label: t(id), danger: id === 'remove' }))} />
 }
 
-interface TreeProps extends Omit<EntryMenuProps, 'entry'> {
+interface PinProps {
+  readonly pinned: ReadonlySet<string>
+  readonly pinBusy: boolean
+  readonly onPin: (path: string, enabled: boolean) => void
+  readonly t: KnowledgeTranslate
+}
+
+function Pin({ path, pinned, pinBusy, onPin, t }: PinProps & { path: string }) {
+  const toggle = useHandler((enabled: boolean) => { onPin(path, enabled) })
+  return <Switch label={t('pin', { name: titleOf(path) })} checked={pinned.has(path)} disabled={pinBusy} onChange={toggle}/>
+}
+
+interface TreeProps extends Omit<EntryMenuProps, 'entry'>, PinProps {
   readonly nodes: readonly KnowledgeNode[]
   readonly collapsed: ReadonlySet<string>
   readonly selected: string | undefined
@@ -58,6 +70,7 @@ export function Tree(props: TreeProps) {
               <span>{baseName(path)}</span></button>
             : <button type="button" className={css.entry} aria-current={path === selected || undefined} title={baseName(path)}
               data-file="" onClick={() => { onOpen(path) }}><span>{titleOf(path)}</span></button>}
+          {kind === 'file' && <Pin path={path} {...props}/>}
           <EntryMenu entry={node} t={t} onAction={onAction} />
         </div>
         {kind === 'folder' && !closed && (children.length ? <Tree {...props} nodes={children} /> : <p className={css.hollow}>{t('emptyFolder')}</p>)}
@@ -67,7 +80,7 @@ export function Tree(props: TreeProps) {
 }
 
 /** 搜索命中的资料，正文命中时显示所在的一行。 */
-export function Matches({ items, selected, onOpen }: {
+export function Matches({ items, selected, onOpen, ...pin }: PinProps & {
   readonly items: readonly KnowledgeMatch[]
   readonly selected: string | undefined
   readonly onOpen: (path: string) => void
@@ -79,6 +92,7 @@ export function Matches({ items, selected, onOpen }: {
         {folderOf(path) !== ROOT && <small>{folderOf(path).slice(ROOT.length + 1)}</small>}
         {snippet && <small>{snippet}</small>}
       </button>
+      <Pin path={path} {...pin}/>
     </li>)}
   </ul>
 }

@@ -1,7 +1,8 @@
 /** 页面组件与插件入口之间的接口。 */
+import type { ProjectId } from '@hua/ids'
 import type { CanvasListValue } from '@hua/canvas-yjs/types'
 import type {
-  KnowledgeDeleted, KnowledgeDraft, KnowledgeMatches, KnowledgeSaved, KnowledgeScope, KnowledgeText, KnowledgeTree, KnowledgeVersion,
+  CollectionId, KnowledgeLibrary, LibraryInput, KnowledgeDeleted, KnowledgeDraft, KnowledgeMatches, KnowledgeSaved, KnowledgeScope, KnowledgeText, KnowledgeTree, KnowledgeVersion,
 } from '@hua/knowledge/types'
 import type { KnowledgeLocaleKey } from './locales.ts'
 
@@ -12,6 +13,12 @@ export type KnowledgeTranslate = (key: KnowledgeLocaleKey, params?: Record<strin
 export interface KnowledgeActions {
   readonly onWorkspaceChange?: (changed: () => void) => () => void
   readonly workspaces: () => Promise<Pick<CanvasListValue, 'currentProjectId' | 'workspaces'>>
+  readonly libraries: () => Promise<readonly KnowledgeLibrary[]>
+  readonly createLibrary: (input: LibraryInput) => Promise<KnowledgeLibrary>
+  readonly references: (id: ProjectId) => Promise<readonly { libraryId: CollectionId; enabled: boolean }[]>
+  readonly reference: (id: ProjectId, library: CollectionId, enabled: boolean) => Promise<void>
+  readonly pinned: (library: CollectionId) => Promise<readonly string[]>
+  readonly setAlways: (library: CollectionId, path: string, enabled: boolean) => Promise<void>
   readonly list: (scope: KnowledgeScope) => Promise<KnowledgeTree>
   readonly read: (scope: KnowledgeScope, path: string) => Promise<KnowledgeText>
   readonly write: (scope: KnowledgeScope, path: string, text: string, version: KnowledgeVersion | null) => Promise<KnowledgeSaved>

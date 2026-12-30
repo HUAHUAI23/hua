@@ -10,7 +10,7 @@ import { useHandler } from './useHandler.ts'
 
 /** 需要填写表单的操作。 */
 export type FormRequest =
-  | { readonly type: 'newFile' | 'newFolder' | 'pasteText'; readonly folder: string }
+  | { readonly type: 'newFile' | 'newFolder' | 'pasteText'; readonly folder: string; readonly text?: string }
   | { readonly type: 'rename' | 'move'; readonly entry: KnowledgeEntry }
 
 /** 表单填写结果。 */
@@ -38,7 +38,7 @@ export function EntryForm({ request, folders, t, onClose, onSubmit }: FormProps)
   const entry = 'entry' in request ? request.entry : undefined
   const [name, setName] = useState(entry ? displayName(entry) : '')
   const [folder, setFolder] = useState(entry ? folderOf(entry.path) : 'folder' in request ? request.folder : ROOT)
-  const [text, setText] = useState('')
+  const [text, setText] = useState('text' in request ? request.text ?? '' : '')
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<{ readonly field?: 'name' | 'text'; readonly message: string }>()
   const { type } = request

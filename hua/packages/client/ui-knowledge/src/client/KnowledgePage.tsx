@@ -1,16 +1,18 @@
 /** 知识库页面：左侧是目录和搜索，右侧直接编辑文件。 */
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
-  IconDatabaseOutlineRegular, IconFolderOpenOutlineRegular, IconPlusOutlineRegular, Menu,
+  IconDatabaseOutlineRegular, IconChevronLeftOutlineRegular, IconPlusOutlineRegular, Menu,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { ProjectId } from '@hua/ids'
+import { LibraryHome, type Selection, type Workspace } from './LibraryHome.tsx'
+import { Workspaces } from './Workspaces.tsx'
+import { dropped, importSources, type Source } from './import.ts'
 import type { KnowledgeDeleted, KnowledgeEntry, KnowledgeMatches, KnowledgeScope, KnowledgeTree } from '@hua/knowledge/types'
-import { Button, CloseButton, EmptyState, Select } from '@hua/ui-kit/client'
+import { Button, CloseButton, EmptyState, KnowledgeCover, ToolbarButton } from '@hua/ui-kit/client'
 import { ConflictDialog, DeletedDialog, displayName, EntryForm, LeaveDialog, targetPath, type FormRequest, type FormResult } from './dialogs.tsx'
 import { Draft } from './draft.ts'
 import { Editor } from './Editor.tsx'
 import css from './knowledge.module.css'
-import { buildTree, decodeText, folderOf, movedPath, ROOT, titleOf } from './text.ts'
+import { buildTree, folderOf, movedPath, ROOT, titleOf } from './text.ts'
 import { EntryMenu, Matches, Tree, type EntryAction } from './Tree.tsx'
 import { errorCode, errorKey, type KnowledgeActions, type KnowledgeTranslate } from './types.ts'
 import { useHandler } from './useHandler.ts'
@@ -24,54 +26,55 @@ export interface KnowledgePageProps {
 /** 先处理未保存的修改，再执行会离开当前资料的操作。 */
 type Guard = (go: () => void) => void
 
-type Directory = Awaited<ReturnType<KnowledgeActions['workspaces']>>
+function Heading({ children }: { readonly children: ReactNode }) {
+  return <header className={css.heading} data-window-drag>{children}</header>
+}
 
-/** 选择工作区。切换前保存正在编辑的资料。 */
+interface Shelf {
+  readonly projects: readonly Workspace[]
+  readonly libraries: Awaited<ReturnType<KnowledgeActions['libraries']>>
+}
+
+/** 工作区变化只刷新引用列表，编辑中的资料始终属于打开的库。 */
 export function KnowledgePage({ actions, t }: KnowledgePageProps) {
-  const [directory, setDirectory] = useState<Directory>()
+  const [shelf, setShelf] = useState<Shelf>()
   const [failed, setFailed] = useState(false)
-  const [choice, setChoice] = useState<ProjectId>()
-  const guard = useRef<Guard>(go => { go() })
+  const [selection, select] = useState<Selection>()
+  const [query, setQuery] = useState('')
   const generation = useRef(0)
-  const load = useCallback(() => {
+  const load = useCallback(async () => {
     const request = ++generation.current
-    setFailed(false)
-    void actions.workspaces().then(value => {
+    try {
+      const [libraries, directory] = await Promise.all([actions.libraries(), actions.workspaces()])
+      const visible = (directory.workspaces ?? []).filter(item => item.registered || item.projectId === directory.currentProjectId)
+      const title = (name: string) => name === 'default-workspace' ? t('defaultWorkspace') : name
+      const projects = await Promise.all(visible.map(async ({ projectId: id, title: name }) => {
+        const duplicate = visible.some(item => item.projectId !== id && title(item.title) === title(name))
+        const refs = await actions.references(id)
+        return { id, label: title(name) + (duplicate ? ' · ' + id.slice(-6) : ''),
+          libraries: new Set(refs.filter(item => item.enabled).map(item => item.libraryId)) }
+      }))
       if (request !== generation.current) return
-      guard.current(() => {
-        if (request === generation.current) setDirectory(value)
-      })
-    }, () => {
-      if (request !== generation.current) return
-      guard.current(() => {
-        if (request === generation.current) setFailed(true)
-      })
-    })
-  }, [actions])
+      setFailed(false)
+      setShelf({ libraries, projects })
+    } catch (_error) {
+      if (request === generation.current) setFailed(true)
+    }
+  }, [actions, t])
+  const refresh = useCallback(() => { void load() }, [load])
+  const back = useHandler(() => { select(undefined); refresh() })
   useEffect(() => {
-    load()
-    const stop = actions.onWorkspaceChange?.(load)
-    return () => { generation.current++; stop?.() }
-  }, [actions, load])
-  const projects = (directory?.workspaces ?? []).filter(item => item.registered || item.projectId === directory?.currentProjectId)
-  const selected = projects.find(item => item.projectId === (choice ?? directory?.currentProjectId))?.projectId ?? projects[0]?.projectId
-  const label = (title: string) => title === 'default-workspace' ? t('defaultWorkspace') : title
-  const options = projects.map(({ projectId, title }) => {
-    const duplicate = projects.some(item => item.projectId !== projectId && label(item.title) === label(title))
-    return { value: projectId, label: label(title) + (duplicate ? ' · ' + projectId.slice(-6) : '') }
-  })
-  const changeProject = useCallback((value: ProjectId) => { guard.current(() => { setChoice(value) }) }, [])
+    refresh()
+    const stop = actions.onWorkspaceChange?.(refresh)
+    window.addEventListener('focus', refresh)
+    return () => { generation.current++; stop?.(); window.removeEventListener('focus', refresh) }
+  }, [actions, refresh])
   return <main className={css.page} data-testid="hua-knowledge">
-    <header className={css.heading} data-window-drag>
-      <h1>{t('panel')}</h1>
-      {selected && <div className={css.workspace}>
-        <Select aria-label={t('workspace')} value={selected} options={options} onChange={changeProject} />
-      </div>}
-    </header>
-    {failed ? <div className={css.blank} role="alert"><p>{t('loadFailed')}</p><Button onClick={load}>{t('retry')}</Button></div>
-      : !directory ? <div className={css.blank} role="status"><p>{t('loading')}</p></div>
-        : !selected ? <EmptyState icon={<IconFolderOpenOutlineRegular />} title={t('noWorkspace')} description={t('noWorkspaceHint')} />
-          : <Sources key={selected} projectId={selected} actions={actions} t={t} guard={guard} />}
+    {failed && <div className={css.feedback} role="alert">{t('loadFailed')}<Button onClick={refresh}>{t('retry')}</Button></div>}
+    {selection ? <Sources key={selection.library.id} actions={actions} t={t} selection={selection} projects={shelf?.projects ?? []}
+      reload={load} back={back}/> : shelf
+      ? <LibraryHome Heading={Heading} actions={actions} t={t} {...shelf} query={query} setQuery={setQuery} open={select}/>
+      : !failed && <div className={css.blank} role="status"><p>{t('loading')}</p></div>}
   </main>
 }
 
@@ -80,11 +83,17 @@ interface Feedback {
   readonly undo?: KnowledgeDeleted
 }
 
-function Sources({ projectId, actions, t, guard: outer }: KnowledgePageProps & {
-  readonly projectId: ProjectId
-  readonly guard: { current: Guard }
+function Sources({ selection, projects, actions, t, back, reload }: KnowledgePageProps & {
+  readonly selection: Selection
+  readonly projects: readonly Workspace[]
+  readonly back: () => void
+  readonly reload: () => Promise<void>
 }) {
-  const scope = useMemo<KnowledgeScope>(() => ({ projectId }), [projectId])
+  const { library, path: initial } = selection
+  const libraryId = library.id
+  const scope = useMemo<KnowledgeScope>(() => ({ libraryId }), [libraryId])
+  const [pinned, setPinned] = useState<ReadonlySet<string>>(new Set())
+  const [pinBusy, setPinBusy] = useState(false)
   const [draft] = useState(() => new Draft({
     read: path => actions.read(scope, path),
     write: (path, text, version) => actions.write(scope, path, text, version),
@@ -96,7 +105,7 @@ function Sources({ projectId, actions, t, guard: outer }: KnowledgePageProps & {
   const [error, setError] = useState<unknown>()
   const [revision, setRevision] = useState(0)
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
-  const [folder, setFolder] = useState(ROOT)
+  const [folder, setFolder] = useState(initial ? folderOf(initial) : ROOT)
   const [query, setQuery] = useState('')
   const [matches, setMatches] = useState<KnowledgeMatches>()
   const [adding, setAdding] = useState(false)
@@ -104,23 +113,40 @@ function Sources({ projectId, actions, t, guard: outer }: KnowledgePageProps & {
   const [showDeleted, setShowDeleted] = useState(false)
   const [showConflict, setShowConflict] = useState(false)
   const [leave, setLeave] = useState<() => void>()
-  const [feedback, setFeedback] = useState<Feedback>()
+  const [feedback, setFeedback] = useState<Feedback | undefined>(selection.message ? { message: selection.message } : undefined)
   const [importing, setImporting] = useState(false)
+  const book = useRef<HTMLDivElement>(null)
   const picker = useRef<HTMLInputElement>(null)
   const latest = useRef(0)
 
   const load = useCallback(async () => {
     const turn = ++latest.current
     try {
-      const next = await actions.list(scope)
+      const [next, paths] = await Promise.all([actions.list(scope), actions.pinned(libraryId)])
       if (turn !== latest.current) return
+      setPinned(new Set(paths))
       setTree(next)
       setError(undefined)
       setRevision(turn)
     } catch (reason) {
       if (turn === latest.current) setError(reason)
     }
-  }, [actions, scope])
+  }, [actions, libraryId, scope])
+
+  const pin = useHandler(async (path: string, enabled: boolean) => {
+    setPinBusy(true)
+    try {
+      await actions.setAlways(libraryId, path, enabled)
+      await load()
+    } catch (reason) {
+      setFeedback({ message: t(errorKey(reason)) })
+    } finally {
+      setPinBusy(false)
+    }
+  })
+
+  const togglePin = useHandler((path: string, enabled: boolean) => { void pin(path, enabled) })
+  useEffect(() => { if (initial) void draft.open(initial) }, [draft, initial])
 
   const refresh = useCallback(() => {
     void load()
@@ -153,20 +179,13 @@ function Sources({ projectId, actions, t, guard: outer }: KnowledgePageProps & {
     })
   }, [draft])
   useEffect(() => {
-    outer.current = guard
-    const release = actions.deferLeave(guard)
-    return () => {
-      release()
-      outer.current = go => { go() }
-    }
-  }, [actions, guard, outer])
+    return actions.deferLeave(guard)
+  }, [actions, guard])
 
   const term = query.trim()
   useEffect(() => {
-    if (!term) {
-      setMatches(undefined)
-      return
-    }
+    setMatches(undefined)
+    if (!term) return
     const controller = new AbortController()
     const timer = setTimeout(() => {
       actions.search(scope, term, controller.signal).then(result => {
@@ -254,26 +273,12 @@ function Sources({ projectId, actions, t, guard: outer }: KnowledgePageProps & {
     await load()
   }, [actions, draft, load, open, request, scope])
 
-  const upload = async (files: readonly File[]) => {
+  const upload = async (files: readonly Source[]) => {
+    if (importing || !files.length) return
     setImporting(true)
-    const created: string[] = []
-    const failures: string[] = []
-    for (const file of files) {
-      try {
-        const text = /\.(?:md|markdown|txt)$/iu.test(file.name) ? decodeText(new Uint8Array(await file.arrayBuffer())) : undefined
-        if (text === undefined) failures.push(file.name)
-        else created.push(await actions.create(scope, { kind: 'file', folder: target, name: file.name.replace(/\.markdown$/iu, '.md'), text, keepBoth: true }))
-      } catch (_error) {
-        // 逐个导入，失败的文件名在结束后一并提示。
-        failures.push(file.name)
-      }
-    }
+    const { created, message } = await importSources(actions, libraryId, target, files, t)
     setImporting(false)
-    const names = failures.join('、')
-    setFeedback({
-      message: !failures.length ? t('imported', { count: created.length })
-        : created.length ? t('importPartial', { count: created.length, names }) : t('importFailed', { names }),
-    })
+    setFeedback({ message })
     setQuery('')
     await load()
     if (created.length === 1 && created[0]) open(created[0])
@@ -318,14 +323,47 @@ function Sources({ projectId, actions, t, guard: outer }: KnowledgePageProps & {
     leave?.()
   })
 
+  const paste = useHandler((event: ClipboardEvent) => {
+    // 在空白处点击后粘贴事件会发到 body，输入框和其他面板仍由各自的编辑器处理。
+    const element = event.target
+    if (event.defaultPrevented || request || showDeleted || showConflict || leave || !event.clipboardData) return
+    if (!(element instanceof HTMLElement) || element.isContentEditable || element.closest('input, textarea, [role="dialog"]')) return
+    if (element !== document.body && !book.current?.contains(element)) return
+    const text = event.clipboardData.getData('text/plain')
+    if (!text.trim()) return
+    event.preventDefault()
+    setRequest({ type: 'pasteText', folder: target, text })
+  })
+  useEffect(() => {
+    document.addEventListener('paste', paste)
+    return () => { document.removeEventListener('paste', paste) }
+  }, [paste])
+
+  const goBack = useHandler(() => { guard(back) })
   const empty = tree && !entries.length && !tree.truncated && state.path === undefined
   const deletedButton = <Button variant="ghost" onClick={openDeleted}>{t('deleted')}</Button>
   const current: KnowledgeEntry | undefined = state.path === undefined ? undefined : { path: state.path, kind: 'file' }
-  const addMenu = <Menu portal autoFocus align={empty ? 'start' : 'end'} open={adding} onClose={closeAdding} onSelect={add}
+  const addMenu = <Menu portal autoFocus align="end" open={adding} onClose={closeAdding} onSelect={add}
     anchor={<Button variant="primary" busy={importing} aria-haspopup="menu" aria-expanded={adding}
       onClick={toggleAdding}><IconPlusOutlineRegular size={16} aria-hidden="true" />{t('add')}</Button>}
     items={(['newFile', 'newFolder', 'importFiles', 'pasteText'] as const).map(id => ({ id, label: t(id) }))} />
-  return <>
+  return <div ref={book} className={css.book} onDragOver={event => {
+    if (event.dataTransfer.types.includes('Files')) event.preventDefault()
+  }} onDrop={event => {
+    if (!event.dataTransfer.types.includes('Files')) return
+    event.preventDefault()
+    if (event.target instanceof Node && event.currentTarget.contains(event.target)) void upload(dropped(event.dataTransfer))
+  }}>
+    <Heading>
+      <ToolbarButton label={t('back')} className={css.back} onClick={goBack}><IconChevronLeftOutlineRegular size={18}/></ToolbarButton>
+      <KnowledgeCover cover={library.cover} width={66}/>
+      <div className={css.details}>
+        <h1>{library.name}</h1>
+        {tree && <small>{t('count', { count: String(tree.entries.filter(item => item.kind === 'file').length) + (tree.truncated ? '+' : '') })}</small>}
+        <Workspaces projects={projects} libraryId={libraryId} reload={reload} t={t} actions={actions}/>
+      </div>
+      {addMenu}
+    </Heading>
     <input ref={picker} hidden multiple type="file" accept=".md,.markdown,.txt" data-testid="knowledge-import" onChange={event => {
       const files = Array.from(event.currentTarget.files ?? [])
       event.currentTarget.value = ''
@@ -336,7 +374,7 @@ function Sources({ projectId, actions, t, guard: outer }: KnowledgePageProps & {
       {error !== undefined && <Button onClick={refresh}>{t('retry')}</Button>}
     </div>
       : empty ? <div className={css.emptyPage} data-testid="knowledge-empty">
-        <EmptyState icon={<IconDatabaseOutlineRegular />} title={t('emptyTitle')} description={t('emptyHint')} action={addMenu} />
+        <EmptyState icon={<IconDatabaseOutlineRegular />} title={t('emptyTitle')} description={t('emptyHint')} />
         <footer>{deletedButton}</footer>
       </div>
         : <div className={css.columns}>
@@ -344,17 +382,21 @@ function Sources({ projectId, actions, t, guard: outer }: KnowledgePageProps & {
             <div className={css.tools}>
               <input type="search" value={query} maxLength={200} aria-label={t('search')} placeholder={t('search')}
                 onChange={event => { setQuery(event.currentTarget.value) }} />
-              {addMenu}
+              <span>{t('always')}</span>
             </div>
             <div className={css.list}>
               {error !== undefined && <p className={css.note} role="alert">{t(errorKey(error))}</p>}
               {term ? !matches ? <p className={css.note} role="status">{t('loading')}</p>
-                : matches.items.length ? <Matches items={matches.items} selected={state.path} onOpen={open} />
+                : matches.items.length ? <Matches t={t} pinned={pinned} onPin={togglePin} pinBusy={pinBusy} items={matches.items} selected={state.path} onOpen={open} />
                   : <p className={css.note} role="status">{t('searchEmpty')}</p>
-                : <Tree nodes={nodes} collapsed={collapsed} selected={state.path} onToggle={toggle} onOpen={open} onAction={act} t={t} />}
+                : <Tree pinned={pinned} onPin={togglePin} pinBusy={pinBusy} nodes={nodes} collapsed={collapsed} selected={state.path} onToggle={toggle} onOpen={open} onAction={act} t={t} />}
               {(term ? matches?.truncated : tree.truncated) && <p className={css.note}>{t(term ? 'searchCut' : 'treeCut')}</p>}
             </div>
-            <footer>{deletedButton}</footer>
+            <footer>
+              <button type="button" className={css.drop} disabled={importing} onClick={() => { add('pasteText') }}>{t('drop')}</button>
+              <p className={css.note}>{t('alwaysHint')}</p>
+              {deletedButton}
+            </footer>
           </aside>
           <Editor draft={draft} state={state} t={t} onConflict={openConflict}
             menu={current && <EntryMenu entry={current} t={t} onAction={act} />} />
@@ -368,5 +410,5 @@ function Sources({ projectId, actions, t, guard: outer }: KnowledgePageProps & {
     {showDeleted && <DeletedDialog load={loadDeleted} restore={recover} t={t} onClose={closeDeleted} />}
     {showConflict && state.conflict && <ConflictDialog state={state} t={t} onClose={closeConflict} onResolve={resolve} />}
     {leave && state.path !== undefined && <LeaveDialog path={state.path} t={t} onStay={stay} onDrop={drop} />}
-  </>
+  </div>
 }
