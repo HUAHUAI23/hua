@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { newProjectId } from '@hua/ids'
 import type { CollectionId, KnowledgeLibrary, KnowledgeText, KnowledgeVersion } from '@hua/knowledge/types'
 import { afterEach, expect, it, vi } from 'vitest'
-import { KnowledgePage } from '../src/client/KnowledgePage.tsx'
+import { KnowledgePage, type KnowledgePageProps } from '../src/client/KnowledgePage.tsx'
 import { en, zh } from '../src/client/locales.ts'
 import type { KnowledgeActions, KnowledgeTranslate } from '../src/client/types.ts'
 
@@ -24,7 +24,7 @@ async function enter() {
   fireEvent.click(await screen.findByRole('button', { name: /^山谷/u }))
 }
 
-function mount(initial: Record<string, string> = {}, override: Partial<KnowledgeActions> = {}, translate = t) {
+function mount(initial: Record<string, string> = {}, override: Partial<KnowledgeActions> = {}, translate = t, startChat: KnowledgePageProps['startChat'] = async () => undefined) {
   let counter = 0
   const files = new Map<string, KnowledgeText>()
   const folders = new Set<string>()
@@ -108,7 +108,7 @@ function mount(initial: Record<string, string> = {}, override: Partial<Knowledge
     },
     ...override,
   }
-  render(<KnowledgePage actions={actions} t={translate} />)
+  render(<KnowledgePage startChat={startChat} actions={actions} t={translate} />)
   return { files, put, changed: () => { notify() }, leave: (resume: () => void) => { leave?.(resume) } }
 }
 
@@ -339,4 +339,17 @@ it('imports all batches of a dropped directory under the folder name allocated b
     [{ libraryId: book.id }, { folder: '知识库/岛 (2)', kind: 'file', name: '海.md', text: '记录', keepBoth: true }],
     [{ libraryId: book.id }, { folder: '知识库/岛 (2)', kind: 'file', name: '灯塔.txt', text: '记录', keepBoth: true }],
   ])
+})
+
+it('开始对话失败后留在库内，显示原因并允许重试', async () => {
+  const start = vi.fn<KnowledgePageProps['startChat']>()
+    .mockResolvedValueOnce('errorWorkspace').mockResolvedValueOnce('loadFailed').mockRejectedValueOnce(new Error())
+  mount({}, {}, t, start)
+  await enter()
+  const button = await screen.findByRole('button', { name: zh.startChat })
+  for (const message of [zh.errorWorkspace, zh.loadFailed, zh.chatFailed]) {
+    fireEvent.click(button)
+    expect(await screen.findByText(message)).toBeTruthy()
+    expect(start).toHaveBeenLastCalledWith(book.id)
+  }
 })

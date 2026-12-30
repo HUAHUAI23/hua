@@ -6,7 +6,8 @@ import {
 import { LibraryHome, type Selection, type Workspace } from './LibraryHome.tsx'
 import { Workspaces } from './Workspaces.tsx'
 import { dropped, importSources, type Source } from './import.ts'
-import type { KnowledgeDeleted, KnowledgeEntry, KnowledgeMatches, KnowledgeScope, KnowledgeTree } from '@hua/knowledge/types'
+import type { KnowledgeLocaleKey } from './locales.ts'
+import type { CollectionId, KnowledgeDeleted, KnowledgeEntry, KnowledgeMatches, KnowledgeScope, KnowledgeTree } from '@hua/knowledge/types'
 import { Button, CloseButton, EmptyState, KnowledgeCover, ToolbarButton } from '@hua/ui-kit/client'
 import { ConflictDialog, DeletedDialog, displayName, EntryForm, LeaveDialog, targetPath, type FormRequest, type FormResult } from './dialogs.tsx'
 import { Draft } from './draft.ts'
@@ -20,6 +21,7 @@ import { useHandler } from './useHandler.ts'
 /** 页面由插件入口注入 Host 操作和翻译函数。 */
 export interface KnowledgePageProps {
   readonly actions: KnowledgeActions
+  readonly startChat: (library: CollectionId) => Promise<KnowledgeLocaleKey | undefined>
   readonly takeTarget?: () => Selection | 'new' | undefined
   readonly t: KnowledgeTranslate
 }
@@ -37,7 +39,7 @@ interface Shelf {
 }
 
 /** 工作区变化只刷新引用列表，编辑中的资料始终属于打开的库。 */
-export function KnowledgePage({ actions, t, takeTarget }: KnowledgePageProps) {
+export function KnowledgePage({ actions, startChat, t, takeTarget }: KnowledgePageProps) {
   const [shelf, setShelf] = useState<Shelf>()
   const [failed, setFailed] = useState(false)
   const [creating, setCreating] = useState(false)
@@ -79,7 +81,7 @@ export function KnowledgePage({ actions, t, takeTarget }: KnowledgePageProps) {
   }, [actions, refresh])
   return <main className={css.page} data-testid="hua-knowledge">
     {failed && <div className={css.feedback} role="alert">{t('loadFailed')}<Button onClick={refresh}>{t('retry')}</Button></div>}
-    {selection ? <Sources key={selection.library.id} actions={actions} t={t} selection={selection} projects={shelf?.projects ?? []}
+    {selection ? <Sources startChat={startChat} key={selection.library.id} actions={actions} t={t} selection={selection} projects={shelf?.projects ?? []}
       reload={load} back={back}/> : shelf
       ? <LibraryHome Heading={Heading} actions={actions} t={t} {...shelf} query={query} setQuery={setQuery} open={select} creatingInitially={creating} onCreated={created}/>
       : !failed && <div className={css.blank} role="status"><p>{t('loading')}</p></div>}
@@ -91,7 +93,7 @@ interface Feedback {
   readonly undo?: KnowledgeDeleted
 }
 
-function Sources({ selection, projects, actions, t, back, reload }: KnowledgePageProps & {
+function Sources({ selection, projects, actions, startChat, t, back, reload }: KnowledgePageProps & {
   readonly selection: Selection
   readonly projects: readonly Workspace[]
   readonly back: () => void
@@ -347,6 +349,16 @@ function Sources({ selection, projects, actions, t, back, reload }: KnowledgePag
     return () => { document.removeEventListener('paste', paste) }
   }, [paste])
 
+  const [starting, setStarting] = useState(false)
+  const begin = useHandler(() => {
+    if (starting) return
+    guard(() => {
+      setStarting(true)
+      void startChat(libraryId).then(problem => {
+        if (problem) setFeedback({ message: t(problem) })
+      }, () => { setFeedback({ message: t('chatFailed') }) }).finally(() => { setStarting(false) })
+    })
+  })
   const goBack = useHandler(() => { guard(back) })
   const empty = tree && !entries.length && !tree.truncated && state.path === undefined
   const deletedButton = <Button variant="ghost" onClick={openDeleted}>{t('deleted')}</Button>
@@ -370,6 +382,7 @@ function Sources({ selection, projects, actions, t, back, reload }: KnowledgePag
         {tree && <small>{t('count', { count: String(tree.entries.filter(item => item.kind === 'file').length) + (tree.truncated ? '+' : '') })}</small>}
         <Workspaces projects={projects} libraryId={libraryId} reload={reload} t={t} actions={actions}/>
       </div>
+      <Button busy={starting} onClick={begin}>{t('startChat')}</Button>
       {addMenu}
     </Heading>
     <input ref={picker} hidden multiple type="file" accept=".md,.markdown,.txt" data-testid="knowledge-import" onChange={event => {

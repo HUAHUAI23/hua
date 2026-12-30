@@ -1,4 +1,6 @@
 /** 注册侧边栏「知识库」页面。资料由 Host 直接读写各知识库的文件。 */
+import { createElement } from 'react'
+import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
@@ -30,7 +32,7 @@ export const KNOWLEDGE_PANEL_ID = 'hua-knowledge' as MainPanelId
 const NS = 'huaKnowledge'
 
 /** 页面、侧边栏和工作区列表所需的客户端服务。 */
-export const inject = ['slots', 'locale', 'remote', 'layout', 'remote.canvas']
+export const inject = ['slots', 'locale', 'remote', 'layout', 'uiWorkspace', 'remote.canvas']
 
 function unwrap<T>(result: RemoteResult<T>): T {
   if (!result.ok) throw result.error
@@ -98,7 +100,7 @@ function register(ctx: Context): void {
     target = to
     ctx.layout.selectPanel(KNOWLEDGE_PANEL_ID)
   }
-  registerPicker(ctx, actions, () => { navigate('new') })
+  const enable = registerPicker(ctx, actions, () => { navigate('new') })
   registerSources(ctx, actions, navigate)
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main', key: KNOWLEDGE_PANEL_ID, locale: NS, inject: () => ({ actions, takeTarget: () => {
@@ -106,7 +108,30 @@ function register(ctx: Context): void {
       target = undefined
       return next
     } }),
-  }, KnowledgePage))
+  }, function LibraryPanel({ useWorkspaces, ...props }) {
+    const items = useWorkspaces(state => state.items)
+    return createElement(KnowledgePage, {
+      ...props,
+      async startChat(libraryId) {
+        const current = ctx.uiWorkspace.mainSession.getSnapshot()
+        const selected = current ? items.find(item => item.sessionIds.includes(current)) : undefined
+        const target = selected ?? items[0]
+        if (!target) return 'errorWorkspace'
+        const navigation = ctx.layout.beginNavigation()
+        const active = () => !navigation.aborted
+        try {
+          await actions.list({ libraryId })
+        } catch {
+          return 'loadFailed'
+        }
+        if (!active()) return
+        const id = await ctx.uiWorkspace.connectWorkspace(target.workspaceId)
+        if (!active()) return
+        await enable(id, libraryId)
+        if (active()) ctx.uiWorkspace.openSession(id)
+      },
+    })
+  }))
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
     name: 'sidebar.panellist',
     id: KNOWLEDGE_PANEL_ID,
