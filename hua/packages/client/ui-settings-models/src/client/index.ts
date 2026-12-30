@@ -110,6 +110,18 @@ export { en, zh, type ModelsSettingsLocaleKey } from './locales.ts'
 declare module '@deepseek-ai/cordis' {
   interface Events {
     /**
+     * Check saved credentials without exposing connection details.
+     * @mode bail
+     * @returns Whether any connection has a key.
+     */
+    'hua/models/has-key'(): Promise<boolean> | undefined
+    /**
+     * Refresh credential hints after settings load or a saved connection changes.
+     * @mode emit
+     */
+    'hua/models/connections-changed'(): void
+
+    /**
      * Open the active package at a canvas capability.
      * @mode emit
      * @param ability - Canvas action displayed by the assistant or its result card.
@@ -203,6 +215,8 @@ function registerExtensions(ctx: Context): void {
 function registerModelsSection(ctx: Context, tests: ConnectionTests): void {
   const t = ctx.locale.bind(NS) as (key: ModelsSettingsLocaleKey) => string
 
+  ctx.on('hua/models/has-key', async () => (await actions.listConnections()).some(item => item.credentialConfigured))
+  const changed = () => { ctx.emit('hua/models/connections-changed') }
   const actions: ModelsSettingsActions = {
     // The gateway counts positional arguments before omitting undefined fields on the wire.
     listModels: () => ctx.remote.generation.models(undefined).then(unwrap),
@@ -213,9 +227,13 @@ function registerModelsSection(ctx: Context, tests: ConnectionTests): void {
     upsertConnection: async input => {
       const saved = unwrap(await ctx.remote.connections.upsert(input))
       if (input.kind === 'llm') ctx.get('modelDirectories')?.refreshCatalog()
+      changed()
       return saved
     },
-    removeConnection: id => ctx.remote.connections.removeConnection(id).then(unwrap),
+    removeConnection: async id => {
+      unwrap(await ctx.remote.connections.removeConnection(id))
+      changed()
+    },
     testConnection: id => ctx.remote.connections.test(id).then(unwrap),
     getCapabilitySource: kind => ctx.remote.connections.sourceFor(kind).then(unwrap),
     setCapabilitySource: (kind, source) => ctx.remote.connections.setSourceFor(kind, source).then(unwrap),
@@ -244,6 +262,7 @@ function registerModelsSection(ctx: Context, tests: ConnectionTests): void {
     }),
   }, ModelManagement))
   const priceFocus = createPriceFocus()
+  changed()
   ctx.on('hua/models/open-price', modelKey => {
     priceFocus.request(modelKey)
     ctx.emit('settings/open-section', HUA_MODELS_SETTINGS_SECTION_ID)

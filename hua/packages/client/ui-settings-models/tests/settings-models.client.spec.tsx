@@ -1316,7 +1316,11 @@ describe('plugin apply', () => {
     expect(entry.inject()).toMatchObject({ page: 'assistant' })
     const { actions } = entry.inject() as { actions: ModelsSettingsActions }
     await actions.listModels()
-    await actions.listConnections()
+    const changed = vi.fn()
+    ctx.on('hua/models/connections-changed', changed)
+    expect(await ctx.bail('hua/models/has-key')).toBe(true)
+    listConnections.mockResolvedValueOnce({ ok: true, value: [] })
+    expect(await ctx.bail('hua/models/has-key')).toBe(false)
     expect(await actions.listVendors()).toBe(vendors)
     await actions.upsertConnection({
       id: sampleConnections[0]!.id, kind: 'llm', source: 'byok', upstream: 'OpenAI Gateway',
@@ -1326,6 +1330,7 @@ describe('plugin apply', () => {
     await actions.removeConnection(sampleConnections[0]!.id)
     expect(listModels).toHaveBeenCalledWith(undefined)
     expect(listConnections).toHaveBeenCalledWith(undefined)
+    expect(changed).toHaveBeenCalledTimes(2)
     expect(removeConnection).toHaveBeenCalledWith(sampleConnections[0]!.id)
 
     const priceInput = { provider: 'p', model: 'm', currency: 'CNY' as const, input: 1, output: 2 }

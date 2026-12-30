@@ -4,6 +4,7 @@
   "include": ["src"],
   "references": [
     { "path": "../ui-kit" },
+    { "path": "../ui-settings-models" },
     { "path": "../../../../packages/client/ui-primitives" },
     { "path": "../../../../packages/client/ui-sidebar" },
     { "path": "../../../../packages/client/ui-workspace/tsconfig.client.json" },

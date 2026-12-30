@@ -27,6 +27,11 @@ test('画布首页并列显示新建、最近的视频和空画板', async () =>
     expect(cover.width / cover.height).toBeCloseTo(1.6, 2)
     await expect(cards.last().locator('svg[viewBox="0 0 320 200"]')).toBeVisible()
     await captureThemes(page, 'gallery')
+    await page.getByRole('searchbox', { name: '搜索画布' }).fill('不存在的画布')
+    await expect(page.getByText('没有找到匹配的画布')).toBeVisible()
+    await expect(page.getByText('最近更新 · 0')).toHaveCount(0)
+    await captureThemes(page, 'search')
+    await page.getByRole('button', { name: '清除搜索' }).click()
     await expect(list.getByTitle(/未命名画布 2/u)).toHaveCount(1)
     for (const card of [cards.last(), video]) {
       await card.getByRole('button', { name: /更多/u }).click()

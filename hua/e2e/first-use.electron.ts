@@ -1,6 +1,7 @@
 /** 首次使用与出错后的恢复，桌面操作只走用户界面。 */
 import { createServer } from 'node:http'
 import { expect, test, type Page } from 'playwright/test'
+import { captureThemes } from './helpers/creation.ts'
 import { withApp } from './fixtures.ts'
 import { addAssistantConnection, closeConnectionResult } from './helpers/product-ui.ts'
 
@@ -59,7 +60,9 @@ test('没有账号或密钥时从草稿设置两类模型，首次连接后直�
       const button = (name: string) => page.getByRole('button', { name, exact: true })
       await expect(button('新建画布')).toBeEnabled()
       await expect(page.getByText(/设置 → 助手模型.*设置 → 生成模型/u)).toBeVisible()
-      await shot(page, 'home')
+      await expect(page.getByText('最近更新 · 0')).toHaveCount(0)
+      await expect(page.getByText('画布会放在这里')).toHaveCount(0)
+      await captureThemes(page, 'home')
       await button('新建会话').first().click()
       const draft = page.locator('[data-composer-input][contenteditable=true]')
       await expect(button('发送消息')).toBeDisabled()
@@ -152,6 +155,9 @@ test('没有账号或密钥时从草稿设置两类模型，首次连接后直�
       await expect(draft).toHaveText(followUp)
       await shot(page, 'reselect')
       expect(chats).toHaveLength(before)
+      await page.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '画布', exact: true }).click()
+      await expect(button('新建画布')).toBeEnabled()
+      await expect(page.getByText(/设置 → 助手模型.*设置 → 生成模型/u)).toHaveCount(0)
       await expect(page.getByText(/no adapter registered|NO_ADAPTER/iu)).toHaveCount(0)
     }, { models: 'product', imageConnection: false })
   } finally {

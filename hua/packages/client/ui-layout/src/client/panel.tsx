@@ -154,6 +154,7 @@ export interface CanvasPanelInjected {
   /** Startup has not yet determined whether the main view has a Workspace. */
   readonly restoring?: () => boolean
   readonly onReset: (refresh: () => void) => () => void
+  readonly watchKeyHint?: (notify: (visible: boolean) => void) => () => void
   readonly previewCanvas: (id: CanvasId) => Promise<CanvasPreview>
   readonly manageCanvas: (input: CanvasManagement) => Promise<CanvasMeta>
   readonly listCanvases: () => Promise<CanvasListValue>
