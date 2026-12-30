@@ -2280,7 +2280,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
       run,
       activeRuns: () => [],
       cancel: (id: FlowRunView['id']) => {
-        ctx.emit('hua/canvas/run-cancel-requested', ctx.flows.status(id))
+        ctx.emit('hua/canvas/run-cancel-requested', ctx.flows.status(id), new Set())
         return Promise.resolve()
       },
       status: (id: FlowRunView['id']) => {

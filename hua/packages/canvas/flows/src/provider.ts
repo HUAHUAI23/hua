@@ -482,9 +482,39 @@ export function installFlows(ctx: Context, groupConcurrency: number, recoverOnSt
     }
   })
 
+  function cancelPreparation(run: FlowRunView, nodeId: NodeId) {
+    const key = `${run.id}:${nodeId}`
+    const controller = deriving.get(key)
+    if (!controller) throw new FlowError('HUA_FLOW_STORAGE_FAILED')
+    deriving.delete(key)
+    controller.abort()
+    finish(run, nodeId, 'cancelled')
+  }
+
+  function stopDownstream(current: FlowRunView) {
+    const related = new Set<FlowRunId>()
+    ctx.emit('hua/canvas/run-cancel-requested', current, related)
+    related.delete(current.id)
+    if (!related.size) return
+    // 链上的其他运行只停止新提交，已发出的请求继续等待回执。
+    const active = store.active({ canvasId: current.canvasId }).filter(run => related.has(run.id))
+    ctx.huaDb.transaction(db => {
+      for (const run of active) {
+        for (const node of run.nodes) {
+          if (node.status === 'running') ctx.genTasks.blockSubmission(db, `${run.id}:${node.nodeId}`)
+        }
+      }
+    })
+    for (const run of active) {
+      for (const node of run.nodes) {
+        if (deriving.has(`${run.id}:${node.nodeId}`)) cancelPreparation(run, node.nodeId)
+      }
+    }
+  }
+
   ctx.on('hua/task/cancel-requested', task => {
     for (const run of store.active({ taskId: task.id })) {
-      if (!cancelling.has(run.id)) ctx.emit('hua/canvas/run-cancel-requested', run)
+      if (!cancelling.has(run.id)) stopDownstream(run)
     }
   })
 
@@ -523,7 +553,7 @@ export function installFlows(ctx: Context, groupConcurrency: number, recoverOnSt
 
     async cancel(id) {
       const current = store.status(id)
-      ctx.emit('hua/canvas/run-cancel-requested', current)
+      stopDownstream(current)
       if (current.status !== 'running') return
       const pending = cancelling.get(id)
       if (pending) return pending
@@ -534,12 +564,7 @@ export function installFlows(ctx: Context, groupConcurrency: number, recoverOnSt
         const active = run.nodes.filter(node => node.status === 'running')
         await Promise.all(active.map(async node => {
           if (!node.genTaskId) {
-            const key = `${id}:${node.nodeId}`
-            const controller = deriving.get(key)
-            if (!controller) throw new FlowError('HUA_FLOW_STORAGE_FAILED')
-            deriving.delete(key)
-            controller.abort()
-            finish(run, node.nodeId, 'cancelled')
+            cancelPreparation(run, node.nodeId)
             return
           }
           await cancelTask(node.genTaskId)

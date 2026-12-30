@@ -142,15 +142,16 @@ it('未结算就返回各项节点和任务，后台回执区分已关联图片�
 })
 
 it.each([false, true])('提交首项时停止，保留迟到的首张图且不再提交下一项，直接生成 %s', async direct => {
-  const { ctx, agent, scope, storyAssets, names, outcomes, create, tasks, settle, approval } = await setup()
+  const { ctx, agent, bindings, registration, scope, storyAssets, names, outcomes, create, tasks, settle, approval, draw } = await setup()
   ctx.huaPolicy.setDirect(agent.session, direct)
   const assets = names.map(name => storyAssets.upsert(scope, { name, type: 'character' }, { author: 'person' }))
   outcomes.push('queued', 'queued')
   const stop = new AbortController()
   ctx.on('hua/canvas/run-state', () => { if (tasks.size === 1) stop.abort() })
-  await executeModelToolFixture(ctx, {
-    agent, name: 'generate_asset_images', callId: ToolCallId('stop-batch'), arguments: { refs: names }, signal: stop.signal,
+  const replay = (signal: AbortSignal) => executeModelToolFixture(ctx, {
+    agent, name: 'generate_asset_images', callId: ToolCallId('stop-batch'), arguments: { refs: names }, signal,
   })
+  await replay(stop.signal)
   expect(stop.signal.aborted).toBe(true)
   expect(approval).toHaveBeenCalledTimes(direct ? 0 : 1)
   expect(create).toHaveBeenCalledOnce()
@@ -158,7 +159,18 @@ it.each([false, true])('提交首项时停止，保留迟到的首张图且不�
   settle(first!, 'succeeded')
   expect(storyAssets.get(assets[0]!.id).images).toHaveLength(1)
   expect(storyAssets.get(assets[1]!.id).images).toHaveLength(0)
+  await registration.dispose()
+  await ctx.plugin(bindings)
+  const nodes = ctx.canvas.read(scope.id).nodes
+  const quote = vi.spyOn(ctx.generation, 'quote')
+  expect(await replay(new AbortController().signal)).toMatchObject({ isError: true })
   expect(create).toHaveBeenCalledOnce()
+  expect(approval).toHaveBeenCalledTimes(direct ? 0 : 1)
+  expect(quote).not.toHaveBeenCalled()
+  expect(ctx.canvas.read(scope.id).nodes).toEqual(nodes)
+  expect((await draw()).value).toMatchObject({ results: [{ ref: names[1], status: 'queued' }] })
+  expect(create).toHaveBeenCalledTimes(2)
+  expect(approval).toHaveBeenCalledTimes(direct ? 0 : 2)
 })
 
 it.each([false, true])('只补画失败项，保留已成功的任务与图片，直接生成 %s', async direct => {

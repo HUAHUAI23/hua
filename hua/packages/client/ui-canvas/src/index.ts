@@ -332,7 +332,8 @@ export class CanvasImages extends TypertRemoteService {
     nodeId: NodeId
     plan: DownstreamRunnablePlan
     first: CanvasFlowRunHandle
-    owns: (id: FlowRunId) => boolean
+    runs: ReadonlySet<FlowRunId>
+    active: ReadonlyMap<NodeId, FlowRunId>
     stop: () => void
   }>()
 
@@ -342,9 +343,11 @@ export class CanvasImages extends TypertRemoteService {
       for (const watcher of this.downstreamWatchers) watcher.stop()
       this.downstreamWatchers.clear()
     }, 'canvas downstream rerun watchers')
-    this.ctx.on('hua/canvas/run-cancel-requested', ({ id }) => {
+    this.ctx.on('hua/canvas/run-cancel-requested', ({ id }, related) => {
       for (const watcher of this.downstreamWatchers) {
-        if (watcher.owns(id)) watcher.stop()
+        if (!watcher.runs.has(id)) continue
+        for (const runId of watcher.active.values()) related.add(runId)
+        watcher.stop()
       }
     })
     this.ctx.on('hua/canvas/run-state', (view: FlowRunView) => {
@@ -752,6 +755,7 @@ export class CanvasImages extends TypertRemoteService {
       return { id: firstRun.id, createdAt: firstRun.createdAt }
     }
 
+    const runs = new Set([firstRun.id])
     const activeRuns = new Map<NodeId, FlowRunId>([[nodeId, firstRun.id]])
     const remaining = new Set<NodeId>(plan.order.slice(1))
     const succeeded = new Set<NodeId>()
@@ -793,6 +797,7 @@ export class CanvasImages extends TypertRemoteService {
           remaining.delete(candidate)
           try {
             const nextRun = flows.run(canvasId, { nodeId: candidate }, origin)
+            runs.add(nextRun.id)
             activeRuns.set(candidate, nextRun.id)
           } catch (_runError) {
             // Stop dependents of a downstream node that could not be started while letting independent branches continue.
@@ -833,7 +838,7 @@ export class CanvasImages extends TypertRemoteService {
     }
     const watcher = {
       canvasId, nodeId, plan, first: { id: firstRun.id, createdAt: firstRun.createdAt },
-      owns: (id: FlowRunId) => firstRun.id === id || [...activeRuns.values()].includes(id),
+      runs, active: activeRuns,
       stop: cleanup,
     }
     this.downstreamWatchers.add(watcher)

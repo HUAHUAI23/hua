@@ -137,7 +137,7 @@ export interface GenTask {
 /** Criteria for the local task list. */
 export interface GenTaskFilter {
   readonly origin?: TaskOrigin
-  /** 匹配首次提交、当前重试或已归档尝试的助手调用。 */
+  /** 匹配首次提交或任一次已入队的助手重试，包括未选到连接的重试。 */
   readonly acceptedCall?: AgentInitiator
   readonly statuses?: readonly GenTaskStatus[]
   readonly limit?: number
@@ -328,16 +328,15 @@ interface TransitionFields {
 
 const TASK_OWNER_ROLE = 'result'
 
-// The current retry can still be queued. Earlier approvals live on the submitted attempts.
+// 选线失败不会产生厂商尝试。按入队时写入的调用记录去重。
 const acceptedCallClause = `(
   (json_extract(origin_json,'$.initiator.sessionId') = ? AND json_extract(origin_json,'$.initiator.callId') = ?)
-  OR (json_extract(retry_approval_json,'$.initiator.sessionId') = ? AND json_extract(retry_approval_json,'$.initiator.callId') = ?)
-  OR id IN (SELECT task_id FROM gen_task_attempts WHERE json_extract(retry_approval_json,'$.initiator.sessionId') = ?
-    AND json_extract(retry_approval_json,'$.initiator.callId') = ?)
+  OR EXISTS (SELECT 1 FROM json_each(retry_calls_json)
+    WHERE json_extract(value,'$.sessionId') = ? AND json_extract(value,'$.callId') = ?)
 )`
 
 function callParameters({ sessionId, callId }: AgentInitiator) {
-  return [sessionId, callId, sessionId, callId, sessionId, callId]
+  return [sessionId, callId, sessionId, callId]
 }
 
 /** Owns task persistence, submission, result import and transient jobs. */
@@ -653,6 +652,11 @@ export class GenTasksService implements GenTasks {
       [target, target, options.approval ? JSON.stringify(options.approval) : null,
         target, target, target, now + this.#config.defaultDeadlineMs, now, taskId, prior.status, integer(prior.status_version)])
       if (Number(update.changes) !== 1) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+      if (options.approval) {
+        const { sessionId, callId } = options.approval.initiator
+        db.run(`UPDATE gen_tasks SET retry_calls_json=json_insert(retry_calls_json,'$[#]',json_object('sessionId',?,'callId',?))
+          WHERE id=?`, [sessionId, callId, taskId])
+      }
       const draft = GenerationTaskDraftSchema.parse(parseJson(prior.draft_json))
       inputRefs(this.dependencies.mediaStore, db, taskId, draft, 'ref')
       if (retryDownload) db.run("UPDATE gen_task_attempts SET state='downloading',error_code=NULL,settled_at=NULL WHERE task_id=? AND attempt=?",
@@ -683,6 +687,10 @@ export class GenTasksService implements GenTasks {
   async cancel(id: GenTaskId): Promise<void> {
     if (this.#disposed) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
     const task = this.requireTask(GenTaskIdSchema.parse(id))
+    // 已发送的请求仍需核对回执，明确拒收也不能换线。
+    if (task.source === 'byok' && task.status === 'submitting') {
+      this.dependencies.database.transaction(db => { this.blockSubmission(db, task.idempotencyKey) })
+    }
     this.dependencies.emit?.('hua/task/cancel-requested', task)
     const attempt = this.#active.get(id)
     if (task.status === 'downloading') {

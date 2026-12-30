@@ -14,7 +14,7 @@ import { quoteStillValid, taskQuote, type CostEstimate } from '@hua/generation'
 import type { AssetScope, ImageResultPolicy } from '@hua/story-assets'
 import type {} from '@hua/style-profiles'
 import { Big } from 'big.js'
-import { bindImage, imageRequest, priorImage, requestedVariant, reserveImage } from '@hua/story-assets'
+import { acceptedBatch, bindImage, imageRequest, priorImage, requestedVariant, reserveImage } from '@hua/story-assets'
 
 export const resultPolicy = {
   type: 'string', enum: ['primary', 'additional', 'candidate'],
@@ -69,7 +69,7 @@ function plan(ctx: Context, args: Args, exec: ToolExecution) {
       }
     }
     const prior = !redraw && asset.images.some(image => image.variantId === id)
-      ? '已有图片' : priorImage(ctx, variant, sessionId, exec.callId)
+      ? '已有图片' : priorImage(ctx, variant)
     if (prior) {
       skipped.push(`${ref}：${prior}`)
       return []
@@ -96,6 +96,9 @@ function changed() {
 }
 
 async function quote(ctx: Context, args: Args, exec: ToolExecution) {
+  if (exec.agent && acceptedBatch(ctx, exec.agent.session.id, exec.callId)) {
+    throw new ToolArgsError(['此调用已提交，请核对原任务。'])
+  }
   const input = plan(ctx, args, exec)
   const prices = await Promise.all(input.items.map(item => ctx.generation.quote(item.validated, input.source, exec.signal)))
   exec.signal.throwIfAborted()

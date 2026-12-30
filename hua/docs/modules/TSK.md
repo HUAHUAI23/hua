@@ -52,6 +52,7 @@ gen_tasks(
   origin_kind TEXT NOT NULL,
   origin_ref TEXT NOT NULL,
   idempotency_key TEXT NOT NULL UNIQUE,
+  retry_calls_json TEXT NOT NULL DEFAULT '[]',
   model_key TEXT NOT NULL,
   config_json TEXT NOT NULL,
   connection_source TEXT NOT NULL,
@@ -103,6 +104,7 @@ gen_task_deliveries(
 
 | 事件 | 时机 | 载荷 | 消费者 |
 |---|---|---|---|
+| `hua/task/cancel-requested` | 收到取消请求，厂商回执仍可能到达 | 任务快照 | FLW 下游调度 |
 | `hua/task/updated` | 每次成功状态迁移 | task id、旧状态、新状态、attempt、status_version | UI、任务列表 |
 | `hua/task/settled` | succeeded、failed、cancelled 或 unknown 状态提交后 | task 摘要、origin、结果媒体 id、错误码、status_version | B4、B6、用量 |
 | `hua/task/recovered` | 启动重新纳入调度 | task id、恢复状态 | 诊断 |
@@ -127,11 +129,11 @@ gen_task_deliveries(
 | `downloading` | 所有结果导入 B2 并登记资源 | `succeeded` | 事务内写入资源和终态；同一事务增加 `status_version` 并创建投递收据 |
 | `downloading` | 下载重试耗尽或结果地址过期 | `failed` | 记录稳定任务错误；不得重新调用生成接口 |
 | `downloading` | 用户取消 | `cancelled` | 停止下载并清理未提交的临时文件 |
-| `failed` | 用户显式 retry | `queued` | 增加 attempt；重试会创建新的外部生成调用并可能再次收费 |
+| `failed` | 用户显式 retry | `queued` | 助手重试在入队事务中将会话和调用 ID 写入 `retry_calls_json`。选线失败不增加 attempt，重放已受理的调用不再审批或入队 |
 | `queued`、`submitting`、`running`、`downloading` | 从数据库备份恢复后首次启动 | `unknown` | 保留已有提交键、连接绑定和厂商回执，禁止自动调度 |
 | `unknown` | 用户显式 `retry({ confirmUnknown: true })` | `queued` | 用户确认可能重复收费后创建新的 submission token |
 
-`succeeded`、`failed`、`cancelled` 没有出边。`unknown` 不是任务终态，而是外部提交结果需要人确认的状态。它触发 `settled` 通知是为了报告“结果未决”，B6 收到后不得将它当作失败或完成，且不得据此自动重提。
+`succeeded`、`cancelled` 没有出边。`unknown` 不是任务终态，而是外部提交结果需要人确认的状态。它触发 `settled` 通知是为了报告“结果未决”，B6 收到后不得将它当作失败或完成，且不得据此自动重提。
 
 每次迁移都在同一事务中令 `status_version = status_version + 1`，并用旧状态条件更新。`hua/task/updated` 携带提交后的版本。迁移到 `succeeded`、`failed`、`cancelled` 或 `unknown` 时，在同一事务插入主键为 `(task_id, status_version)` 的 `gen_task_deliveries` 行，初始 `state = 'pending'`。投递前通过条件更新领取租约（`pending` → `delivering`），flush 确认后置为 `delivered`。flush 未确认表示投递结果未知，必须置为 `unknown`；Host 下次启动时先扫描 Session 日志中的通知键，已存在则置为 `delivered`，否则重投。Host 启动后和 `ctx.genTasks` 订阅建立后都扫描 `state != 'delivered'` 的收据，并把发往同一 Session 的通知合并为一条消息。
 

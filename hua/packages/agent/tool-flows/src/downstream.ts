@@ -115,8 +115,12 @@ export function followDownstream(
     : quote.items.filter(item => states.get(item.id)?.status === 'queued').map(({ estimate }) => ({
       tool: 'run_downstream', amount: estimate.amount, currency: estimate.currency,
     })))
-  const stopCancellation = ctx.on('hua/canvas/run-cancel-requested', ({ id }) => {
-    if (own.has(id)) stopDispatch()
+  const stopCancellation = ctx.on('hua/canvas/run-cancel-requested', ({ id }, related) => {
+    if (!own.has(id)) return
+    for (const node of states.values()) {
+      if (node.status === 'running') related.add(node.runId)
+    }
+    stopDispatch()
   })
   const stop = ctx.on('hua/canvas/run-state', view => {
     if (!own.has(view.id) || (cancelled && view.status === 'running')) return

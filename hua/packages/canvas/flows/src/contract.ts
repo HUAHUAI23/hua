@@ -195,8 +195,9 @@ declare module '@deepseek-ai/cordis' {
      * 运行或所属任务收到停止请求。下游调度立即停止，已提交节点仍可结算。
      * @mode emit
      * @param view - 收到停止请求的运行快照，可为已完成的下游起点。
+     * @param related - 调度器同步加入同一条链仍活跃的运行 ID，禁止它们发起新提交。
      */
-    'hua/canvas/run-cancel-requested'(view: FlowRunView): void
+    'hua/canvas/run-cancel-requested'(view: FlowRunView, related: Set<FlowRunId>): void
     /**
      * A run was created, its execution changed, or a member’s output freshness changed.
      * @mode emit

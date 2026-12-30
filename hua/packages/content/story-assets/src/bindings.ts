@@ -14,6 +14,18 @@ function taskFor(ctx: Context, row: SqliteRow) {
   return ctx.genTasks.list({ origin, limit: 1 })[0]
 }
 
+/**
+ * @param ctx - 当前助手的 Host 服务。
+ * @param session - 原会话 ID。
+ * @param call - 整批资产图使用的工具调用 ID。
+ * @returns 首项登记后整次调用即已受理，包括中途停止的批次。
+ */
+export function acceptedBatch(ctx: Context, session: string, call: string) {
+  return ctx.huaDb.read(db => !!db.get(
+    'SELECT 1 FROM asset_image_requests WHERE session_id=? AND call_id=? LIMIT 1', [session, call],
+  ))
+}
+
 /** 查询尚未绑定、不能重新提交的任务。已失败的下载只能重试下载。 */
 export function pendingImages(ctx: Context, variant: AssetVariant) {
   const rows = ctx.huaDb.read(db => db.all(
@@ -32,12 +44,8 @@ export function pendingImages(ctx: Context, variant: AssetVariant) {
   })
 }
 
-/** 同一调用不会再次提交。其他调用只补画已知失败或缺图的目标。 */
-export function priorImage(ctx: Context, variant: AssetVariant, session: string, call: string) {
-  if (ctx.huaDb.read(db => db.get(
-    'SELECT 1 FROM asset_image_requests WHERE variant_id=? AND session_id=? AND call_id=?',
-    [variant.id, session, call],
-  ))) return '此调用已提交，请核对原任务'
+/** 新调用只补画已知失败或缺图的目标。 */
+export function priorImage(ctx: Context, variant: AssetVariant) {
   const pending = pendingImages(ctx, variant)[0]
   return pending && `${pending.reason} ${pending.taskId}`
 }

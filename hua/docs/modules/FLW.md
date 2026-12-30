@@ -27,6 +27,7 @@ interface Flows {
   run(canvasId: CanvasId, target: { nodeId: NodeId } | { groupId: NodeId }, origin: CanvasOrigin): FlowRun
   cancel(runId: FlowRunId): Promise<void>
   status(runId: FlowRunId): FlowRunView
+  activeRuns(canvasId: CanvasId): readonly FlowRunView[]
   nodeState(canvasId: CanvasId, nodeId: NodeId): NodeRunState | undefined
   effectiveOutput(canvasId: CanvasId, nodeId: NodeId): MediaObjectId[] | undefined
   selectOutput(canvasId: CanvasId, nodeId: NodeId, selected: SelectedOutput | null, origin: CanvasOrigin): void
@@ -34,8 +35,9 @@ interface Flows {
 ```
 
 - `run` 接受一个可运行节点、流程组或普通组，组内须有可运行的生成节点。普通组包含各级子组的图片和视频生成节点，旧资产组和旧分镜组按普通组处理。成员按依赖顺序各运行一次。每次调用创建新运行，返回含 id、画布、目标、来源、状态和时间的快照。真实运行可能产生生成费用。每个成员的任务幂等键为 `<runId>:<nodeId>`。
-- `cancel` 停止派发并请求取消未完成的成员，重复调用或终态调用无副作用，已产生的费用不保证退回。
+- `cancel` 停止派发并请求取消未完成的成员，重复调用不改变已结算的结果。已完成的起点仍可用于停止同一条链的后续提交。已产生的费用不保证退回。
 - `status` 返回运行快照及 `nodes` 成员状态。运行状态为 `running`、`succeeded`、`failed`、`cancelled`、`unknown`。节点还可处于 `queued` 或 `skipped`。
+- `activeRuns` 返回画布上所有仍在运行的流程，包括节点最新状态已被其他运行覆盖的流程。
 - `nodeState` 返回该画布中最近发起且包含该节点的运行内的状态。旧运行稍后结束不会覆盖新运行。没有记录时返回 `undefined`。
 - `effectiveOutput` 按 CNV 的 `mediaView.selected` 取指定任务和下标的单项数组，否则取最后追加的成功版本的全部媒体。无成功版本返回 `undefined`。运行失败和取消都保留先前的成功输出。
 - `selectOutput` 选定图片或视频节点成功版本中的一项媒体，传 `null` 恢复自动跟随。指定的任务或下标不存在时返回 `HUA_FLOW_NO_OUTPUT`，原有选择保持不变。客户端和 Agent 都通过 Host 的画布事务写入 `mediaView.selected`。变化随事务持久化，`describeChanges` 返回带有发起来源的 `output_selected` 记录。
@@ -56,6 +58,7 @@ interface Flows {
 
 | 事件 | 时机 | 载荷 | 消费者 |
 |---|---|---|---|
+| `hua/canvas/run-cancel-requested` | 运行或其任务收到停止请求 | 运行快照和 `related` 集合 | 助手和画布调度器停止派发，同步登记仍活跃的运行 ID，供 FLW 禁止新提交 |
 | `hua/canvas/run-state` | 运行创建、成员或运行状态改变的事务提交后，每次提交一次，重复取消不发 | `FlowRunView`，含画布、运行 ID 和成员快照 | B5 画布、B6 工具 |
 
 ## 6. 给模型的工具

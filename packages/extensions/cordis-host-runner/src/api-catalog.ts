@@ -6580,10 +6580,10 @@ export const EVENT_API: readonly EventApiEntry[] = [
   {
     name: 'hua/canvas/run-cancel-requested',
     mode: 'emit',
-    signature: '\'hua/canvas/run-cancel-requested\'(view: FlowRunView): void',
+    signature: '\'hua/canvas/run-cancel-requested\'(view: FlowRunView, related: Set<FlowRunId>): void',
     summary: '运行或所属任务收到停止请求。下游调度立即停止，已提交节点仍可结算。',
     description: '运行或所属任务收到停止请求。下游调度立即停止，已提交节点仍可结算。',
-    parameters: [{ name: 'view', description: '收到停止请求的运行快照，可为已完成的下游起点。' }],
+    parameters: [{ name: 'view', description: '收到停止请求的运行快照，可为已完成的下游起点。' }, { name: 'related', description: '调度器同步加入同一条链仍活跃的运行 ID，禁止它们发起新提交。' }],
   },
   {
     name: 'hua/canvas/run-state',

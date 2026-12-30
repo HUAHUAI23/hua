@@ -842,6 +842,25 @@ it.each(['derive', 'import'] as const)('fails a continuation on %s error and ski
   expect(JSON.stringify(events)).not.toContain(error.message)
 })
 
+it('stops a downstream shot still deriving its input when its completed root is cancelled', async () => {
+  const { ctx, canvasId, id, derive, importStream, submitted, succeed } = await shots()
+  const tail = Promise.withResolvers<{ bytes: Buffer }>()
+  derive.mockReturnValue(tail.promise)
+  const first = ctx.flows.run(canvasId, { nodeId: id('A') }, origin)
+  succeed('A')
+  const next = ctx.flows.run(canvasId, { nodeId: id('B') }, origin)
+  ctx.on('hua/canvas/run-cancel-requested', (view, related) => {
+    if (view.id === first.id) related.add(next.id)
+  })
+  await ctx.flows.cancel(first.id)
+  expect(derive.mock.calls[0]?.[2]?.aborted).toBe(true)
+  tail.resolve({ bytes: Buffer.from('late') })
+  await tail.promise
+  expect(ctx.flows.status(next.id).status).toBe('cancelled')
+  expect(importStream).not.toHaveBeenCalled()
+  expect(submitted()).toEqual(['A'])
+})
+
 it('cancels a pending tail frame and ignores a late result before task creation', async () => {
   const { ctx, runGroup, derive, importStream, submitted, succeed, cancel } = await shots()
   const tail = Promise.withResolvers<{ bytes: Buffer }>()
