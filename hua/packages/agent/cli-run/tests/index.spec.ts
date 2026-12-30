@@ -87,14 +87,14 @@ async function fixture(options: { allowSpend?: boolean; json?: boolean; provider
     await ctx.serial('headless/report', agent, result)
     return result
   }
-  function approve(toolName: string, budgetDecision?: 'deny_budget') {
+  function approve(toolName: string, budgetDecision?: 'deny_budget', signal?: AbortSignal) {
     ctx.emit('session/event', session as never, { type: 'hua/approval', data: {
       callId: 'call', stage: 'request', action: toolName, target: nodeId, model: 'GPT image 1', spec: { quality: 'medium' },
       estimate: { amount: 0.042, currency: 'USD', metrics: { images: 2 } }, quotaSource: 'byok', sessionSpent: { amount: 1, currency: 'USD' },
       ...budgetDecision === undefined ? {} : { budgetDecision },
     } } as never)
     return ctx.waterfall(scopeTarget(agent, agent), 'approval/request',
-      { agent, toolName, callId: 'call' as never, reason: '说明' }, () => Promise.resolve('unavailable' as const))
+      { agent, toolName, callId: 'call' as never, reason: '说明', ...signal && { signal } }, () => Promise.resolve('unavailable' as const))
   }
   return {
     ctx, agent, cancel, create, attachSession, canvases, jobs, undelivered, settle, report, approve,
@@ -156,6 +156,7 @@ it('--allow-spend 只放行生成，超出预算和其他权限不受影响', as
   const { approve } = await fixture({ allowSpend: true })
   await expect(approve('generate_image')).resolves.toBe('allowed-once')
   await expect(approve('generate_image', 'deny_budget')).resolves.toBe('rejected')
+  await expect(approve('generate_image', undefined, AbortSignal.abort())).resolves.toBe('cancelled')
   await expect(approve('shell')).resolves.toBe('unavailable')
 })
 

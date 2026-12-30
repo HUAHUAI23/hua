@@ -118,6 +118,17 @@ async function quote(ctx: Context, args: Args, exec: ToolExecution) {
 type Quote = Awaited<ReturnType<typeof quote>>
 type Item = Quote['input']['items'][number]
 
+// 放置节点和提交前一项都会同步通知其他插件，下一项的输入可能已经变化。
+function stillPlanned(ctx: Context, args: Args, exec: ToolExecution, approved: Quote, item: Item) {
+  try {
+    const current = plan(ctx, { ...args, refs: [item.ref] }, exec)
+    return isDeepStrictEqual(current, { ...approved.input, items: [item], skipped: [] })
+  } catch (error) {
+    if (!(error instanceof ToolArgsError)) throw error
+    return false
+  }
+}
+
 function submit(ctx: Context, approved: Quote, item: Item, index: number, nodeId: TaskOrigin['nodeId']) {
   const { canvasId, sessionId, callId, source } = approved.input
   const initiator = { author: 'agent', sessionId, callId } as const
@@ -240,8 +251,13 @@ export function registerGeneration(ctx: Context) {
         },
       })), { author: 'agent', sessionId, callId })
       const results = items.map((item, index) => {
+        exec.signal.throwIfAborted()
         const nodeId = created[`image-${index}`]
         if (!nodeId) throw changed()
+        if (!stillPlanned(ctx, args, exec, approved, item)) {
+          return { ref: item.ref, nodeId, status: 'failed', detail: '未提交，请核对资产和生成参数后重新报价' }
+        }
+        exec.signal.throwIfAborted()
         let task: GenTask
         try {
           task = submit(ctx, approved, item, index, nodeId)

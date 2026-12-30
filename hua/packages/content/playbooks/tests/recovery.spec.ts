@@ -389,6 +389,20 @@ it.each(['手改', '回执未决'])('分集连写发生%s时即时暂停，保�
   expect(dispatch).toHaveBeenCalledTimes(1)
 })
 
+it('分集连写首集回执到达后立即停止，迟到的重复回执不派发下一集', async () => {
+  const { first, work, scope, start, complete, dispatch, settled, apply } = autoFixture()
+  const auto = start()
+  const runId = first.runner.read(work.id).activeRun!.chainRunId!
+  complete()
+  first.runner.stopAutoWrite(work.id, auto.id)
+  first.ctx.emit('hua/chains/settled', { scope, runId, seq: 1, state: 'succeeded' })
+  await new Promise<void>(resolve => setImmediate(resolve))
+  expect(first.runner.read(work.id).autoWrite).toBeUndefined()
+  expect(settled).toHaveBeenCalledOnce()
+  expect(dispatch).toHaveBeenCalledOnce()
+  expect(apply).toHaveBeenCalledOnce()
+})
+
 it('分集连写重放第一集取消不会停止下一集，取消未生效时不会报已停止', async () => {
   const { first, work, start, complete, dispatch, cancel } = autoFixture()
   const auto = start()
