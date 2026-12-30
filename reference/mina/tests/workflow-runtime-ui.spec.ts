@@ -233,13 +233,12 @@ const openAssetGeneration = async (page: Page, initial: 'empty' | 'upstream-runn
 
 test('asset reference generation locks submission and the whole chain, then resumes reference generation after reload', async ({ page }) => {
   const control = await openAssetGeneration(page)
-  const first = page.getByRole('button', { name: '生成参考图（3）', exact: true })
   const generating = page.getByRole('button', { name: '正在生成参考图…', exact: true })
   const regenerate = page.getByRole('button', { name: '检查并补齐参考图', exact: true })
-  await expect(first).toBeEnabled()
+  await expect(regenerate).toBeEnabled()
   control.hold()
   // Two immediate clicks must still submit just one run, even before HTTP responds.
-  await first.evaluate((button: HTMLButtonElement) => { button.click(); button.click() })
+  await regenerate.evaluate((button: HTMLButtonElement) => { button.click(); button.click() })
   await expect(generating).toBeDisabled()
   await expect.poll(() => control.submissions).toEqual(['section'])
   await expect(page.getByRole('alertdialog')).toHaveCount(0)

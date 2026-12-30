@@ -1,3 +1,5 @@
+import { HttpError } from '../../lib/http/http-error'
+import type { MinaDbTransaction } from '../../db/client'
 import { createHash } from 'node:crypto'
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { documentShotBindings } from '@mina/contracts/modules/canvas/shot-bindings'
@@ -5,9 +7,9 @@ import { storyboardNodeInputDigest } from '@mina/contracts/modules/series/storyb
 import { normalizeStoryboardText, parseStoryboardProtocol } from '@mina/contracts/modules/series/storyboard-protocol'
 import { diffEdit, editDurationMs, MediaObservationSchema, type MediaObservation, type WatchObservation } from '@mina/contracts/modules/production/edit-protocol'
 import type { MediaComposition } from '@mina/contracts/modules/media/composition'
-import { agentLlmCalls, agentObjectives, agentToolCalls, mediaObjects, mediaViewings } from '../../db/schema'
+import { canvasMediaReferences, agentLlmCalls, agentObjectives, agentToolCalls, mediaObjects, mediaViewings } from '../../db/schema'
 import type { SessionRef } from '../../modules/agent-kernel/public/capability'
-import type { ProductionEditingPort, ProductionWorkspace, ShotFact, WorkspaceOverview } from '../../modules/agent-capabilities/production/ports'
+import type { ProductionEditingPort, ProductionWorkspace, ShotFact, WorkspaceOverview } from '../../modules/agent-capabilities/video-studio/ports'
 import { TakesRepository, type TakeNode } from '../../modules/production-editing/takes.repository'
 import type { ProductionAdapterDeps } from './production'
 
@@ -55,39 +57,53 @@ export function createProductionEditing(deps: ProductionAdapterDeps, canvasOf: (
         ...(view?.outputResourceId ? { currentResourceId: view.outputResourceId } : {}), ...(view?.outputIndex !== undefined ? { currentIndex: view.outputIndex } : {}) }]
     })
   }
-  const round: ProductionEditingPort['round'] = async (session, key, phase, action) => deps.db.transaction(async tx => {
+  const round: ProductionEditingPort['round'] = async (session, key, phase, action, transaction, page) => {
+    if (!transaction) return deps.db.transaction(tx => round(session, key, phase, action, tx, page))
+    const tx = transaction
     // Short transaction only: the model/ffmpeg runs after the durable reservation commits.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'production-round:' + session.sessionId}))`)
     const [call] = await tx.select().from(agentToolCalls).where(and(eq(agentToolCalls.sessionId, session.sessionId), eq(agentToolCalls.idempotencyKey, key))).limit(1)
     const [objective] = call?.objectiveId ? await tx.select().from(agentObjectives).where(eq(agentObjectives.id, call.objectiveId)).limit(1).for('update') : await tx.select().from(agentObjectives).where(and(eq(agentObjectives.sessionId, session.sessionId), inArray(agentObjectives.status, ['active', 'waiting', 'paused', 'stalled', 'blocked', 'reconciling']))).limit(1).for('update')
+    if (call?.objectiveId && objective?.revision !== call.objectiveRevision) return { allowed: false, used: 0, limit: 0, stopped: false }
     const field = phase === 'review' ? 'reviewRoundCount' : 'finalCheckCount'
     const receipt = (call?.receipt ?? {}) as Record<string, unknown>
     const marker = `productionRound:${phase}`
     const [fallback] = !objective ? await tx.execute(sql`select count(*) filter(where receipt->>${marker}='true')::int as used, bool_or(receipt->>'productionReviewStopped'='true') as stopped from agent_tool_calls where session_id=${session.sessionId} and objective_id is null`) : []
     let used = objective?.metrics[field] ?? Number((fallback as { used?: number } | undefined)?.used ?? 0)
-    let stopped = Boolean(objective?.metrics.reviewStopped || (fallback as { stopped?: boolean } | undefined)?.stopped)
+    let stopped = phase === 'review' && Boolean(objective?.metrics.reviewStopped || (fallback as { stopped?: boolean } | undefined)?.stopped)
     const limit = session.settings?.reviewRounds ?? 3
     if (action === 'stop') {
       stopped = true
       if (objective) await tx.update(agentObjectives).set({ metrics: { ...objective.metrics, reviewStopped: 1 } }).where(eq(agentObjectives.id, objective.id))
       if (call) await tx.update(agentToolCalls).set({ receipt: { ...receipt, productionReviewStopped: true } }).where(eq(agentToolCalls.id, call.id))
     }
+    // A page can continue the current round only once, against the same immutable selection.
+    const prior = page && phase === 'review' && objective && used > 0 && page.offset > 0
+      ? await tx.select({ receipt:agentToolCalls.receipt }).from(agentToolCalls).where(and(
+        eq(agentToolCalls.sessionId,session.sessionId),eq(agentToolCalls.objectiveId,objective.id),
+        eq(agentToolCalls.objectiveRevision,objective.revision),eq(agentToolCalls.name,'review_shots'),
+        sql`${agentToolCalls.receipt}->'reviewPage'->>'scope'=${page.scope}`,
+        sql`${agentToolCalls.receipt}->'reviewPage'->>'round'=${String(used)}`,
+        sql`${agentToolCalls.receipt}->>${marker}='true'`)) : []
+    const continuation = Boolean(page && prior.length && !prior.some(row =>
+      (row.receipt as {reviewPage:{offset:number}}).reviewPage.offset === page.offset))
     const already = receipt[marker] === true
-    if (action === 'reserve' && !already && !stopped && used < limit) {
+    if (action === 'reserve' && !already && !stopped && (continuation || used < limit)) {
       if (!call) throw new Error('A review needs a durable tool call before it can start.')
-      used++
+      if (!continuation) used++
       if (objective) await tx.update(agentObjectives).set({ metrics: { ...objective.metrics, [field]: used } }).where(eq(agentObjectives.id, objective.id))
-      await tx.update(agentToolCalls).set({ receipt: { ...receipt, [marker]: true } }).where(eq(agentToolCalls.id, call.id))
+      await tx.update(agentToolCalls).set({ receipt: { ...receipt, [marker]: true, ...(page ? { reviewPage:{...page, round:used,continuation} } : {}) } }).where(eq(agentToolCalls.id, call.id))
       return { allowed: true, used, limit, stopped }
     }
     if (action === 'release' && already) {
-      used = Math.max(0, used - 1)
+      if (!(receipt.reviewPage as {continuation?:boolean} | undefined)?.continuation) used = Math.max(0, used - 1)
       if (objective) await tx.update(agentObjectives).set({ metrics: { ...objective.metrics, [field]: used } }).where(eq(agentObjectives.id, objective.id))
       await tx.update(agentToolCalls).set({ receipt: { ...receipt, [marker]: false } }).where(eq(agentToolCalls.id, call!.id))
     }
-    return { allowed: !stopped && (already || used < limit), used, limit, stopped }
-  })
-  const record: ProductionEditingPort['record'] = async (session, key, metrics) => deps.db.transaction(async tx => {
+    return { allowed: !stopped && (already || continuation || used < limit), used, limit, stopped }
+  }
+  const record: ProductionEditingPort['record'] = async (session, key, metrics) => deps.db.transaction(tx => recordIn(tx, session, key, metrics))
+  const recordIn = async (tx: MinaDbTransaction, session: SessionRef, key: string, metrics: Record<string, number>) => {
     const [call] = await tx.select().from(agentToolCalls).where(and(eq(agentToolCalls.sessionId, session.sessionId), eq(agentToolCalls.idempotencyKey, session.sessionId + ':' + key))).limit(1).for('update')
     const [actual] = call ? [call] : await tx.select().from(agentToolCalls).where(and(eq(agentToolCalls.sessionId, session.sessionId), eq(agentToolCalls.idempotencyKey, key))).limit(1).for('update')
     if (!actual?.objectiveId) return
@@ -95,7 +111,7 @@ export function createProductionEditing(deps: ProductionAdapterDeps, canvasOf: (
     if (receipt[mark]) return
     await tx.update(agentToolCalls).set({ receipt: { ...receipt, [mark]: true } }).where(eq(agentToolCalls.id, actual.id))
     for (const [field, delta] of Object.entries(metrics)) if (/^[a-zA-Z]+$/.test(field) && Number.isFinite(delta)) await tx.update(agentObjectives).set({ metrics: sql`jsonb_set(${agentObjectives.metrics}, array[${field}], to_jsonb(coalesce((${agentObjectives.metrics}->>${field})::int,0) + ${Math.round(delta)}::int))` }).where(eq(agentObjectives.id, actual.objectiveId))
-  })
+  }
   const observations: NonNullable<ProductionEditingPort['observations']> = async (session, items) => {
     const found: WatchObservation[] = []
     for (const item of items) {
@@ -124,17 +140,38 @@ export function createProductionEditing(deps: ProductionAdapterDeps, canvasOf: (
       await tx.update(agentToolCalls).set({ receipt: { ...receipt, deliveredMedia: [...new Set([...previous, ...ids])].slice(0, 200) } }).where(eq(agentToolCalls.id, call.id))
     })
   }
+  const requireWriter = (session:SessionRef) => {
+    if (session.settings?.editingOwner !== 'editor') throw new HttpError(409, 'EDITROOM_OWNS_EDIT',
+      'Open the editing room to change this timeline.')
+  }
   const port: ProductionEditingPort = {
     get: (session, workspace) => service.get(scope(session, workspace)),
     history: (session, workspace, before, limit) => service.history(scope(session, workspace), before, limit),
     version: (session, workspace, version) => service.version(scope(session, workspace), version),
-    save: async (session, workspace, input, by, requestId) => {
-      const saved = await service.save(scope(session, workspace), input, by, session.userId, requestId)
+    save: async (session, workspace, input, by, requestId, guard) => {
+      requireWriter(session)
+      const ids = [...new Set([...input.edit.clips.map(clip=>clip.take.mediaObjectId),
+        ...(input.edit.audioRegions??[]).map(region=>region.mediaObjectId)])]
+      if (ids.length) {
+        const allowed = await deps.db.select({id:canvasMediaReferences.mediaObjectId}).from(canvasMediaReferences)
+          .where(and(eq(canvasMediaReferences.workflowId,workspace.workflowId),
+            eq(canvasMediaReferences.nodeId,'edit:'+workspace.episodeId),inArray(canvasMediaReferences.mediaObjectId,ids)))
+        if (new Set(allowed.map(row=>row.id)).size!==ids.length)
+          throw new HttpError(409,'EDITROOM_MATERIAL_MISSING','Refresh the room or add the selected material to the bin first.')
+      }
+      const saved = await service.save(scope(session, workspace), input, by, session.userId, requestId, guard)
       if (!('conflict' in saved)) await deps.publishEdit?.(scope(session, workspace), saved.current.version)
       return saved
     },
-    finalize: async (session, workspace, version, by, expectedHash) => {
-      const result = await service.finalize(scope(session, workspace), version, by, session.userId, expectedHash)
+    acceptReview: async (session, workspace, input, commit) => {
+      requireWriter(session)
+      const account = scope(session, workspace)
+      const result = await service.finalize(account, input.version, 'person', session.userId, input.hash, commit, input.documentId)
+      return { current: result.current, afterCommit: async () => { await deps.publishEdit?.(account, result.current.version) } }
+    },
+    finalize: async (session, workspace, version, by, expectedHash, commit) => {
+      requireWriter(session)
+      const result = await service.finalize(scope(session, workspace), version, by, session.userId, expectedHash, commit)
       await deps.publishEdit?.(scope(session, workspace), result.current.version)
       return result
     },
@@ -156,6 +193,8 @@ export function createProductionEditing(deps: ProductionAdapterDeps, canvasOf: (
       const spec = await nodes(session, workspace), current = scope(session, workspace)
       const items: Awaited<ReturnType<ProductionEditingPort['resolve']>>['items'] = [], problems: string[] = []
       const add = (id: string, mediaObjectId: string, range?: [number, number], comparison?: string) => { if (!items.some(i => i.mediaObjectId === mediaObjectId && JSON.stringify(i.range) === JSON.stringify(range))) items.push({ id, mediaObjectId, ...(range ? { range } : {}), ...(comparison ? { comparison } : {}) }) }
+      const assetsForWatch = targets.some(target => 'asset' in target)
+        ? await deps.assets.listAssets(session.accountId, { type: 'project', id: workspace.projectId }, {}) : undefined
       for (const target of targets) {
         if ('cuts' in target) {
           if (session.settings?.editing !== 'advanced') { problems.push('Cuts are available in editor mode.'); continue }
@@ -179,10 +218,10 @@ export function createProductionEditing(deps: ProductionAdapterDeps, canvasOf: (
           const final = (await deps.compositions.list(session.accountId, `episode:${workspace.episodeId}`, 1))[0]
           if (final?.outputMediaObjectId) add(final.id, final.outputMediaObjectId); else problems.push('There is no exported final cut yet.')
         } else if ('asset' in target) {
-          const assets = await deps.assets.listAssets(session.accountId, { type: 'project', id: workspace.projectId }, {})
-          const asset = assets.items.find(a => a.refKey === target.asset || a.variants.some(v => v.refKey === target.asset)), state = asset?.variants.find(v => v.refKey === target.asset) ?? asset?.variants[0]
+          const asset = assetsForWatch?.items.find(a => a.refKey === target.asset || a.variants.some(v => v.refKey === target.asset))
+          const state = asset?.variants.find(v => v.refKey === target.asset) ?? asset?.variants.find(v => v.isDefault) ?? asset?.variants[0]
           const image = asset?.images.find(i => i.variantId === state?.id && i.isPrimary)
-          if (image?.mediaObjectId) add(target.asset, image.mediaObjectId, undefined, JSON.stringify({ asset: asset?.description, state: state?.description }))
+          if (image?.mediaObjectId) add(target.asset, image.mediaObjectId, undefined, target.compare ? JSON.stringify({ asset: asset?.description, state: state?.description }) : undefined)
           else problems.push(`No image exists for ${target.asset}.`)
         } else {
           let cursor: string | undefined, found = false
@@ -195,6 +234,18 @@ export function createProductionEditing(deps: ProductionAdapterDeps, canvasOf: (
             // The chain input is bounded, and the caller is told which targets need another page.
             if (items.length >= 40) { problems.push('This viewing contains 40 materials. Watch the remaining takes in a separate call.'); break }
           } while (cursor && (!found || 'shot' in target))
+          if (!found && 'take' in target) {
+            const [media] = await deps.db.select({ id: mediaObjects.id }).from(canvasMediaReferences)
+              .innerJoin(mediaObjects,eq(mediaObjects.id,canvasMediaReferences.mediaObjectId))
+              .where(and(eq(canvasMediaReferences.workflowId,workspace.workflowId),
+                eq(canvasMediaReferences.nodeId,'edit:'+workspace.episodeId),eq(mediaObjects.id,target.take),
+                eq(mediaObjects.accountId,session.accountId),eq(mediaObjects.status,'ready'),
+                inArray(mediaObjects.kind,['image','video','audio']),sql`${mediaObjects.deletedAt} is null`)).limit(1)
+            if (media) {
+              add(media.id,media.id,target.rangeMs ? [Math.round(target.rangeMs[0]),Math.round(target.rangeMs[1])] : undefined)
+              found = true
+            }
+          }
           if (!found) problems.push(`Material ${'take' in target ? target.take : target.shot} could not be found.`)
         }
       }
@@ -224,6 +275,14 @@ export function createProductionEditing(deps: ProductionAdapterDeps, canvasOf: (
         ...(regenerationCredits !== undefined ? { regenerationCredits } : {}), ...(ownKey ? { ownKey } : {}) }
     },
     round, record, observations, delivered,
+    async receivedMedia(session, requested) {
+      if (!requested.length) return []
+      const calls = await deps.db.select({ ids: sql<unknown>`${agentToolCalls.receipt}->'deliveredMedia'` })
+        .from(agentToolCalls).where(and(eq(agentToolCalls.sessionId, session.sessionId),
+          sql`jsonb_typeof(${agentToolCalls.receipt}->'deliveredMedia') = 'array'`))
+      const seen = new Set(calls.flatMap(row => Array.isArray(row.ids) ? row.ids : []))
+      return requested.filter(id => seen.has(id))
+    },
   }
   const facts = async (session: SessionRef, workspace: ProductionWorkspace, shots: ShotFact[], _final?: MediaComposition): Promise<Pick<WorkspaceOverview, 'edit' | 'review'>> => {
     const advanced = session.settings?.editing === 'advanced'
@@ -234,7 +293,7 @@ export function createProductionEditing(deps: ProductionAdapterDeps, canvasOf: (
     const [objective] = await deps.db.select({ metrics: agentObjectives.metrics }).from(agentObjectives).where(and(eq(agentObjectives.sessionId, session.sessionId), inArray(agentObjectives.status, ['active','waiting','paused','blocked','stalled','reconciling']))).limit(1)
     const review = { used: phase.used, limit: phase.limit, finalChecks: objective?.metrics.finalCheckCount ?? 0, stopped: phase.stopped }
     if (!edit) return { review }
-    const ids = [...new Set(edit.edit.clips.map(clip => clip.take.mediaObjectId))]
+    const ids = [...new Set([...edit.edit.clips.map(clip => clip.take.mediaObjectId), ...(edit.edit.audioRegions ?? []).map(r => r.mediaObjectId)])]
     const ready = new Set((ids.length ? await deps.db.select({ id: mediaObjects.id }).from(mediaObjects).where(and(eq(mediaObjects.accountId, session.accountId), inArray(mediaObjects.id, ids), sql`${mediaObjects.deletedAt} is null`)) : []).map(m => m.id))
     const used = new Set(ids), missing = ids.filter(id => !ready.has(id))
     const unusedNewTakes = shots.filter(shot => shot.videoMediaObjectId && !used.has(shot.videoMediaObjectId)).length
@@ -244,8 +303,8 @@ export function createProductionEditing(deps: ProductionAdapterDeps, canvasOf: (
     ])
     const identicalTo = history.items.find(item => item.version !== edit.version && item.hash === edit.hash)?.version
     const recentChanges = previous ? diffEdit(previous.current.edit, edit.edit).length : undefined
-    return { review, edit: { version: edit.version, state: edit.state, by: edit.by, hash: edit.hash, clips: edit.edit.clips.length, durationMs: editDurationMs(edit.edit), unusedNewTakes, missing,
+    return { review, edit: { documentId: edit.documentId, ...(edit.finalizedBy ? { finalizedBy: edit.finalizedBy } : {}), version: edit.version, state: edit.state, by: edit.by, hash: edit.hash, clips: edit.edit.clips.length, durationMs: editDurationMs(edit.edit), unusedNewTakes, missing,
       ...(identicalTo !== undefined ? { identicalTo } : {}), ...(recentChanges !== undefined ? { recentChanges } : {}) } }
   }
-  return { port, facts }
+  return { port, facts, recordIn }
 }

@@ -135,6 +135,7 @@ export const taskFromRow = (row: TaskRow): Task =>
     ...(row.credentialVersionId ? { credentialVersionId: row.credentialVersionId } : {}),
     ...(row.platformChannelId ? { platformChannelId: row.platformChannelId } : {}),
     ...(row.reviewSpace ? { reviewSpace: row.reviewSpace } : {}),
+    ...(row.executionAuthorization != null ? { authorization: row.executionAuthorization as NonNullable<ReturnType<typeof getTaskExecutionBinding>['authorization']> } : {}),
     ...(row.leaseToken ? { lease: { token: row.leaseToken, status: row.status } } : {}),
   })
 
@@ -158,6 +159,7 @@ const credentialBindingColumns = (task: Task): { credentialSource: CredentialSou
 
 const taskInsertFromTask = (task: Task): TaskInsert => ({
   ...credentialBindingColumns(task),
+  executionAuthorization: getTaskExecutionBinding(task).authorization ?? null,
   id: task.id,
   idempotencyKey: task.idempotencyKey ?? null,
   accountId: task.accountId,
@@ -408,6 +410,7 @@ const releaseTaskHoldInTransaction = async (tx: MinaDbTransaction, row: TaskRow)
 
 export class DrizzleTaskRepository implements TaskRepository {
   readonly releasesBillingHoldsAtomically = true
+  readonly chargesQuotaAtomically = true
   constructor(private readonly db: MinaDbClient) {}
 
   async assertExecution(task: Task): Promise<void> {
@@ -476,8 +479,8 @@ export class DrizzleTaskRepository implements TaskRepository {
     return this.claim(limit, leaseSeconds, and(eq(tasks.status, 'queued'), retryDue()))
   }
 
-  async claimPreparingTasks(limit: number, leaseSeconds: number): Promise<Task[]> {
-    return this.claim(limit, leaseSeconds, and(eq(tasks.status, 'preparing'), retryDue()), tasks.updatedAt)
+  async claimPreparingTasks(limit: number, leaseSeconds: number, changed?: readonly string[]): Promise<Task[]> {
+    return this.claim(limit, leaseSeconds, and(eq(tasks.status, 'preparing'), changed ? inArray(tasks.id, [...changed]) : retryDue()), tasks.updatedAt)
   }
 
   async claimExpiredRunningTasks(limit: number, leaseSeconds: number): Promise<Task[]> {
@@ -542,7 +545,8 @@ export class DrizzleTaskRepository implements TaskRepository {
     })
   }
 
-  async create(task: Task, resources: TaskResource[]): Promise<TaskCreateResult> {
+  async create(task: Task, resources: TaskResource[], charge?: import('./tasks.repository').TaskCharge,
+    admit?: import('./tasks.repository').TaskAdmission): Promise<TaskCreateResult> {
     if (task.idempotencyKey) {
       const existing = await this.findByIdempotencyKey(task.accountId, task.idempotencyKey)
       if (existing) {
@@ -551,16 +555,30 @@ export class DrizzleTaskRepository implements TaskRepository {
     }
 
     const insertedId = await this.db.transaction(async (tx) => {
+      // Lock run and account before a task FK can take a conflicting key-share lock.
+      const holdId = await admit?.(tx)
+      if (holdId) task.cost.billingHoldId = holdId
       const inserted = await tx
         .insert(tasks)
         .values(taskInsertFromTask(task))
-        .onConflictDoNothing({
-          target: [tasks.accountId, tasks.idempotencyKey],
-        })
+        // Deterministic task ids and the account/request index can race independently.
+        // Accept either conflict only after matching the persisted request below.
+        .onConflictDoNothing()
         .returning({ id: tasks.id })
 
       if (inserted.length === 0) {
+        if (admit && !(await tx.select({ id: tasks.id }).from(tasks)
+          .where(and(eq(tasks.id, task.id), eq(tasks.accountId, task.accountId), eq(tasks.idempotencyKey, task.idempotencyKey!))).limit(1)).length) {
+          throw new Error('Task identity conflict without a matching request.')
+        }
         return undefined
+      }
+      if (charge) {
+        const unit = await charge(tx)
+        if (unit) {
+          await tx.update(tasks).set({ quotaCharge: unit }).where(eq(tasks.id, task.id))
+          task.cost.quota = unit
+        }
       }
 
       if (resources.length > 0) {
@@ -576,6 +594,7 @@ export class DrizzleTaskRepository implements TaskRepository {
       }
     }
 
+    if (!insertedId) throw new Error('Task identity conflict without a matching request.')
     return { created: true, task }
   }
 

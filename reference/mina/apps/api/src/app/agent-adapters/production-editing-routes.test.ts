@@ -3,7 +3,7 @@ import { Hono } from 'hono'
 import type { AgentSession } from '@mina/contracts/modules/agent-kernel'
 import type { EditVersion } from '@mina/contracts/modules/production/edit-protocol'
 import type { AccountsService } from '../../modules/accounts/accounts.service'
-import type { ProductionEditingPort } from '../../modules/agent-capabilities/production/ports'
+import type { ProductionEditingPort } from '../../modules/agent-capabilities/video-studio/ports'
 import { HttpError } from '../../lib/http/http-error'
 import { createEditingRoutes } from './production-editing-routes'
 

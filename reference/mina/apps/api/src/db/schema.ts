@@ -1504,6 +1504,7 @@ export const tasks = pgTable(
     platformChannelId: text('platform_channel_id'),
     /** Real-person tasks: the review space their media are registered in; submission stays inside it. */
     reviewSpace: text('review_space'),
+    executionAuthorization: jsonb('execution_authorization'),
     estimatedCost: numeric('estimated_cost', { precision: 16, scale: 6 }).notNull(),
     actualCost: numeric('actual_cost', { precision: 16, scale: 6 }),
     billingHoldId: text('billing_hold_id').references(() => billingHolds.id),
@@ -1521,6 +1522,7 @@ export const tasks = pgTable(
     leaseToken: text('lease_token'),
     leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true }),
     /** Where the membership quota for a BYOK task came from; see `TaskCost.quota`. */
+    quotaRefundedAt: timestamp('quota_refunded_at', { withTimezone: true }),
     quotaCharge: jsonb('quota_charge').$type<NonNullable<TaskCost['quota']>>(),
     submittedAt: timestamp('submitted_at', { withTimezone: true }),
     lastPolledAt: timestamp('last_polled_at', { withTimezone: true }),
@@ -2177,9 +2179,6 @@ export const storyAssetImages = pgTable(
     uniqueIndex('story_asset_images_ref_key_uidx')
       .on(table.refKey)
       .where(sql`${table.deletedAt} is null`),
-    uniqueIndex('story_asset_images_auto_reference_uidx')
-      .on(table.variantId, sql`(${table.profile}->>'renderKey')`)
-      .where(sql`${table.isAutoManaged} = true and ${table.deletedAt} is null`),
     uniqueIndex('story_asset_images_variant_primary_uidx')
       .on(table.variantId)
       .where(sql`${table.isPrimary} = true and ${table.deletedAt} is null`),
@@ -2884,6 +2883,7 @@ export const chatAssistantRuns = pgTable(
     formTarget: jsonb('form_target').$type<NodeFormSnapshot>(),
     /** An agent's context for this run: the person's words and the brief (docs/design/agent-plaza/34). */
     callerContext: jsonb('caller_context').$type<ChainCallerContext>(),
+    budgetDelegation: jsonb('budget_delegation').$type<import('../lib/ai/model-call-budget').ModelDelegation>(),
     generatedResponse: jsonb('generated_response').$type<ChatGeneratedResponse>(),
     runIntent: jsonb('run_intent').$type<RunIntent>(),
     locale: text('locale').$type<MinaLocale>(),
@@ -3400,6 +3400,7 @@ export const agentSessions = pgTable('agent_sessions', {
   /** Model steps taken since the person last wrote. */
   turnSteps: integer('turn_steps').notNull().default(0),
   /** The reasoning segment running now. */
+  permissionRevision: integer('permission_revision').notNull().default(1),
   activeRun: jsonb('active_run').$type<ActiveRunRecord>(),
   pendingUserTurn: jsonb('pending_user_turn').$type<PendingUserTurnRecord>(),
   /** The last segment ended in an error the person has not answered yet. */
@@ -3468,6 +3469,13 @@ export const agentObjectiveSteps = pgTable('agent_objective_steps', {
 
 /** Per-call cost reservations for the orchestrator model, separate from paid capability jobs. */
 export const agentObjectiveModelCalls = pgTable('agent_objective_model_calls', {
+  /** A delegated request's trace lives on the child thread, even after the parent has ended. */
+  requestThreadId: text('request_thread_id'),
+  platformBilled: boolean('platform_billed'),
+  parentCallId: text('parent_call_id'),
+  runAttempt: integer('run_attempt'),
+  logicalStepId: text('logical_step_id'),
+  callAttempt: integer('call_attempt'),
   callId: text('call_id').primaryKey(),
   runId: text('run_id').notNull(),
   sessionId: text('session_id').notNull().references(() => agentSessions.id, { onDelete: 'cascade' }),
@@ -3499,8 +3507,78 @@ export const agentObjectiveModelCalls = pgTable('agent_objective_model_calls', {
   check('agent_objective_model_calls_state_check', sql`${table.status} in ('held', 'settled', 'released', 'unknown')`),
 ])
 
+/** Immutable terms and one confirmation per operator request. Target execution state lives separately. */
+export const agentExecutionPlans = pgTable('agent_execution_plans', {
+  id: text('id').primaryKey(),
+  sessionId: text('session_id').notNull().references(() => agentSessions.id, { onDelete: 'cascade' }),
+  accountId: text('account_id').notNull(),
+  actor: text('actor').notNull(),
+  requestKey: text('request_key').notNull(),
+  tool: text('tool').notNull(),
+  toolVersion: integer('tool_version').notNull(),
+  inputHash: text('input_hash').notNull(),
+  planHash: text('plan_hash').notNull(),
+  scope: jsonb('scope').notNull(),
+  body: jsonb('body').notNull(),
+  quote: jsonb('quote').notNull(),
+  confirmationRequired: boolean('confirmation_required').notNull(),
+  status: text('status').$type<'proposed' | 'committed' | 'expired' | 'superseded' | 'rejected'>().notNull().default('proposed'),
+  callId: text('call_id'),
+  decision: jsonb('decision'),
+  reason: text('reason'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  sealedAt: timestamp('sealed_at', { withTimezone: true }),
+  closedAt: timestamp('closed_at', { withTimezone: true }),
+  nextCheckAt: timestamp('next_check_at', { withTimezone: true }),
+  leaseUntil: timestamp('lease_until', { withTimezone: true }),
+  leaseToken: text('lease_token'),
+}, table => [
+  uniqueIndex('agent_execution_plans_request_uidx').on(table.sessionId, table.actor, table.requestKey),
+  uniqueIndex('agent_execution_plans_call_uidx').on(table.sessionId, table.callId),
+  index('agent_execution_plans_session_idx').on(table.sessionId, table.createdAt),
+  index('agent_execution_plans_expiry_idx').on(table.status, table.expiresAt),
+  index('agent_execution_plans_compact_idx').on(table.closedAt).where(sql`${table.closedAt} is not null and ${table.sealedAt} is not null and ${table.status}='committed' and ${table.decision} is not null and not (${table.body} ? 'compacted')`),
+  index('agent_execution_plans_prune_idx').on(table.closedAt).where(sql`${table.closedAt} is not null and ${table.decision} is null and ${table.body} ? 'args'`),
+  index('agent_execution_plans_due_idx').on(table.nextCheckAt, table.leaseUntil).where(sql`${table.closedAt} is null`),
+])
+
+export const agentExecutionTargets = pgTable('agent_execution_targets', {
+  planId: text('plan_id').notNull().references(() => agentExecutionPlans.id, { onDelete: 'cascade' }),
+  targetKey: text('target_key').notNull(),
+  ordinal: integer('ordinal').notNull(),
+  admissionKey: text('admission_key').notNull(),
+  status: text('status').$type<'pending' | 'accepted' | 'skipped' | 'declined'>().notNull().default('pending'),
+  kind: text('kind'), refId: text('ref_id'),
+  settlement: text('settlement').$type<'pending' | 'succeeded' | 'failed' | 'cancelled' | 'unknown'>(),
+  reason: text('reason'),
+  reserved: numeric('reserved', { precision: 16, scale: 6 }).notNull().default('0'),
+  spent: numeric('spent', { precision: 16, scale: 6 }),
+  receipt: jsonb('receipt'),
+  cancellationRequested: boolean('cancellation_requested').notNull().default(false),
+  cancelAfter: timestamp('cancel_after', { withTimezone: true }),
+  cancelAttempt: integer('cancel_attempt').notNull().default(0),
+  cancelSentAt: timestamp('cancel_sent_at', { withTimezone: true }),
+  admittedAt: timestamp('admitted_at', { withTimezone: true }),
+  settledAt: timestamp('settled_at', { withTimezone: true }),
+}, table => [
+  primaryKey({ columns: [table.planId, table.targetKey], name: 'agent_execution_targets_pk' }),
+  uniqueIndex('agent_execution_targets_admission_uidx').on(table.admissionKey),
+  uniqueIndex('agent_execution_targets_ordinal_uidx').on(table.planId, table.ordinal),
+  index('agent_execution_targets_status_idx').on(table.planId, table.status, table.settlement),
+  index('agent_execution_targets_ref_idx').on(table.kind, table.refId),
+  index('agent_execution_targets_cancel_idx').on(table.cancelAfter).where(sql`${table.cancellationRequested} and ${table.spent} is null`),
+])
+
 /** Durable intent/result ledger for every tool call that can cross a process boundary. */
 export const agentToolCalls = pgTable('agent_tool_calls', {
+  planId: text('plan_id'),
+  toolVersion: integer('tool_version'),
+  controlRevision: integer('control_revision'),
+  permissionRevision: integer('permission_revision'),
+  actor: text('actor'),
+  decision: jsonb('decision'),
+  reservedAt: timestamp('reserved_at', { withTimezone: true }),
   id: text('id').primaryKey(),
   sessionId: text('session_id').notNull().references(() => agentSessions.id, { onDelete: 'cascade' }),
   objectiveId: text('objective_id').references(() => agentObjectives.id, { onDelete: 'set null' }),
@@ -3522,6 +3600,7 @@ export const agentToolCalls = pgTable('agent_tool_calls', {
   errorCode: text('error_code'),
   errorMessage: text('error_message'),
 }, table => [
+  uniqueIndex('agent_tool_calls_plan_uidx').on(table.planId).where(sql`${table.planId} is not null`),
   uniqueIndex('agent_tool_calls_session_call_uidx').on(table.sessionId, table.callId),
   uniqueIndex('agent_tool_calls_idempotency_uidx').on(table.idempotencyKey),
   index('agent_tool_calls_objective_status_idx').on(table.objectiveId, table.status, table.intentAt),
@@ -3569,6 +3648,21 @@ export const agentSessionItems = pgTable('agent_session_items', {
   index('agent_session_items_retention_idx').on(table.createdAt).where(sql`${table.folded} = true`),
 ])
 
+// Ordered, rebuildable bin. The workflow owns file retention, the session owns this index.
+export const editroomMaterials = pgTable('editroom_materials', {
+  id: bigint('id', { mode: 'number' }).primaryKey().generatedAlwaysAsIdentity(),
+  sessionId: text('session_id').notNull().references(() => agentSessions.id, { onDelete: 'cascade' }),
+  media: text('media').notNull(),
+  task: text('task').notNull().default(''),
+  node: text('node').notNull().default(''),
+  output: integer('output').notNull().default(-1),
+  name: text('name'),
+}, table => [
+  uniqueIndex('editroom_materials_origin_uidx').on(table.sessionId, table.media, table.task, table.node, table.output),
+  index('editroom_materials_version_idx').on(table.sessionId, table.node, table.id),
+  index('editroom_materials_page_idx').on(table.sessionId, table.id),
+])
+
 /** One tool call running in the background. */
 export const agentSessionJobs = pgTable('agent_session_jobs', {
   id: text('id').primaryKey(),
@@ -3584,15 +3678,17 @@ export const agentSessionJobs = pgTable('agent_session_jobs', {
   settledTargets: integer('settled_targets').notNull().default(0),
   failedTargets: integer('failed_targets').notNull().default(0),
   estimateCredits: numeric('estimate_credits', { precision: 16, scale: 6 }).notNull().default('0'),
-  result: jsonb('result').$type<{ summary: string; data?: unknown; artifacts?: AgentArtifactRef[]; full?: { summary: string; data?: unknown } }>(),
+  result: jsonb('result').$type<{ summary: string; targets?: Array<{kind:string;refId:string;status:string}>; data?: unknown; artifacts?: AgentArtifactRef[]; full?: { summary: string; data?: unknown } }>(),
   deadlineAt: timestamp('deadline_at', { withTimezone: true }),
   /** When the scheduler next asks the targets for their state. */
   checkAt: timestamp('check_at', { withTimezone: true }),
+  roomSyncAt: timestamp('room_sync_at', { withTimezone: true }),
   startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
   settledAt: timestamp('settled_at', { withTimezone: true }),
 }, table => [
   uniqueIndex('agent_session_jobs_call_uidx').on(table.sessionId, table.callId),
   index('agent_session_jobs_session_status_idx').on(table.sessionId, table.status),
+  index('agent_session_jobs_room_idx').on(table.roomSyncAt, table.id).where(sql`${table.roomSyncAt} is not null`),
   index('agent_session_jobs_check_idx').on(table.checkAt).where(sql`${table.status} = 'running'`),
 ])
 
@@ -3610,6 +3706,9 @@ export const agentJobTargets = pgTable('agent_job_targets', {
 
 /** A point where the session waits for the person. */
 export const agentSessionGates = pgTable('agent_session_gates', {
+  planId: text('plan_id'),
+  permissionRevision: integer('permission_revision'),
+  toolVersion: integer('tool_version'),
   id: text('id').primaryKey(),
   sessionId: text('session_id').notNull().references(() => agentSessions.id, { onDelete: 'cascade' }),
   accountId: text('account_id').notNull().references(() => accounts.id),
@@ -3630,6 +3729,7 @@ export const agentSessionGates = pgTable('agent_session_gates', {
   resolvedAt: timestamp('resolved_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, table => [
+  uniqueIndex('agent_session_gates_plan_uidx').on(table.planId).where(sql`${table.planId} is not null`),
   index('agent_session_gates_session_idx').on(table.sessionId, table.createdAt),
   index('agent_session_gates_open_idx').on(table.sessionId).where(sql`${table.status} = 'open'`),
   index('agent_session_gates_objective_idx').on(table.objectiveId, table.objectiveRevision),
@@ -3649,6 +3749,7 @@ export const workflowRuns = pgTable(
     runMode: text('run_mode').$type<WorkflowRunMode>().notNull(),
     selectedNodeId: text('selected_node_id').notNull(),
     idempotencyKey: text('idempotency_key'),
+    executionConstraints: jsonb('execution_constraints'),
     scopeGroupNodeId: text('scope_group_node_id'),
     status: text('status').$type<WorkflowRunStatus>().notNull(),
     error: text('error'),
@@ -4951,6 +5052,16 @@ export const marketModerationEvents = pgTable('market_moderation_events', {
 export * from './knowledge-schema'
 export * from './product-help-schema'
 
+export const storyAssetImageReceipts = pgTable('story_asset_image_receipts', {
+  accountId: text('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+  planId: text('plan_id').notNull(),
+  identityKey: text('identity_key').notNull(),
+  nodeId: text('node_id').notNull(),
+  lastJobId: bigint('last_job_id', { mode: 'number' }).notNull(),
+  status: text('status').notNull(),
+  reason: text('reason'),
+}, table => [primaryKey({ columns: [table.accountId, table.planId, table.identityKey, table.nodeId] })])
+
 /** Private image synchronization work. Task status and resources remain authoritative. */
 export const storyAssetImageSyncJobs = pgTable('story_asset_image_sync_jobs', {
   id: bigint('id', { mode: 'number' }).primaryKey().generatedAlwaysAsIdentity(),
@@ -4961,6 +5072,10 @@ export const storyAssetImageSyncJobs = pgTable('story_asset_image_sync_jobs', {
   assetId: text('asset_id').notNull(),
   variantId: text('variant_id').notNull(),
   renderKey: text('render_key').notNull(),
+  planId: text('plan_id'),
+  identityKey: text('identity_key'),
+  candidate: boolean('candidate').notNull().default(false),
+  dismissed: integer('dismissed').array().notNull().default([]),
   profile: jsonb('profile').$type<StoryAssetImageProfile>(),
   selectionVersion: integer('selection_version').notNull(),
   isPrimary: boolean('is_primary').notNull(),
@@ -4978,7 +5093,8 @@ export const storyAssetImageSyncJobs = pgTable('story_asset_image_sync_jobs', {
     .where(sql`${table.status} in ('pending', 'waiting')`),
   index('story_asset_image_sync_jobs_ready_idx').on(table.availableAt, table.id)
     .where(sql`${table.status} in ('ready', 'retry')`),
-  index('story_asset_image_sync_jobs_target_idx').on(table.variantId, table.renderKey, table.id),
+  index('story_asset_image_sync_jobs_primary_idx').on(table.variantId, table.id).where(sql`${table.isPrimary}`),
+  index('story_asset_image_sync_jobs_plan_idx').on(table.accountId, table.planId, table.identityKey),
   index('story_asset_image_sync_jobs_cleanup_idx').on(table.updatedAt, table.id)
     .where(sql`${table.status} in ('done', 'skipped')`),
 ])

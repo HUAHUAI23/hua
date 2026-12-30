@@ -49,10 +49,20 @@ export class MediaReviewEngine {
     private readonly options: ReviewEngineOptions,
   ) {}
 
-  async advance(): Promise<void> {
+  async advance(onSettled?: (taskIds: string[]) => Promise<unknown>): Promise<void> {
     await this.repository.sweepUses(this.options.releaseGraceSeconds())
     const due = await this.repository.claimDue(BATCH_SIZE, LEASE_SECONDS)
-    await this.settle(due, review => this.work(review))
+    await this.settle(due, async review => {
+      // Notify as each registration settles. Other inspections can be slow. A failed
+      // notification must never change the recorded result or resubmit the media.
+      if (!(await this.work(review)) || !onSettled) return
+      try {
+        const taskIds = await this.repository.waitingTasks(review.id)
+        if (taskIds.length) await onSettled(taskIds)
+      } catch (error) {
+        appLogger.warn({ error, reviewId: review.id }, 'Preparation wake failed. Scheduled checks will resume the tasks.')
+      }
+    })
     const releases = await this.repository.claimReleases(BATCH_SIZE, LEASE_SECONDS)
     await this.settle(releases, review => this.release(review))
   }
@@ -73,7 +83,7 @@ export class MediaReviewEngine {
     return undefined
   }
 
-  private async work(review: StoredReview): Promise<void> {
+  private async work(review: StoredReview): Promise<boolean | void> {
     const opened = await this.open(review)
     // No working settings for the space: the tasks waiting on it see that and give up.
     if (!opened) {
@@ -91,8 +101,8 @@ export class MediaReviewEngine {
       }
       const inspection = await driver.inspect(context, review.remoteId!)
       if (inspection.state === 'processing') await this.repository.updateReview(review, { retryInSeconds: POLL_SECONDS })
-      else if (inspection.state === 'ready') await this.repository.updateReview(review, { status: 'ready', ref: inspection.ref, errorCode: null, errorDetail: null })
-      else await this.repository.updateReview(review, { status: 'rejected', errorCode: 'rejected', errorDetail: inspection.detail ?? null })
+      else if (inspection.state === 'ready') return await this.repository.updateReview(review, { status: 'ready', ref: inspection.ref, errorCode: null, errorDetail: null })
+      else return await this.repository.updateReview(review, { status: 'rejected', errorCode: 'rejected', errorDetail: inspection.detail ?? null })
     } catch (error) {
       const code = reviewErrorCode(error)
       const detail = error instanceof Error ? error.message : null
@@ -106,9 +116,9 @@ export class MediaReviewEngine {
         await this.bindings.reportFailure(binding, code, failureDetailOf(error))
         await this.repository.updateReview(review, { ...uncounted, errorCode: code, errorDetail: detail, retryInSeconds: SETTINGS_WAIT_SECONDS })
       } else if (!isRetryableReviewError(code)) {
-        await this.repository.updateReview(review, { ...uncounted, status: 'rejected', errorCode: code, errorDetail: detail })
+        return await this.repository.updateReview(review, { ...uncounted, status: 'rejected', errorCode: code, errorDetail: detail })
       } else if (review.status === 'submitting' && review.attempts >= MAX_SUBMIT_ATTEMPTS) {
-        await this.repository.updateReview(review, { status: 'failed', errorCode: code, errorDetail: detail })
+        return await this.repository.updateReview(review, { status: 'failed', errorCode: code, errorDetail: detail })
       } else {
         await this.repository.updateReview(review, { errorCode: code, errorDetail: detail,
           retryInSeconds: review.status === 'submitting' ? backoffSeconds(review.attempts) : POLL_SECONDS * 2 })

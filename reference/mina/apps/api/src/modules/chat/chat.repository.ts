@@ -42,6 +42,7 @@ export interface ChatAssistantRun {
   /** Durable current-form truth so scheduler retries use the exact submitted snapshot. */
   formTarget?: NodeFormSnapshot
   /** An agent's context for the run: the person's words and the brief. */
+  budgetDelegation?: import('../../lib/ai/model-call-budget').ModelDelegation
   callerContext?: ChainCallerContext
   generatedResponse?: ChatGeneratedResponse
   errorCode?: ChatAssistantErrorCode
@@ -149,6 +150,7 @@ export interface CreateChatMessageWithAssistantRunInput extends ChatMessagePlace
   clientMessageId?: string
   documentTarget?: DocumentTarget
   formTarget?: NodeFormSnapshot
+  budgetDelegation?: import('../../lib/ai/model-call-budget').ModelDelegation
   callerContext?: ChainCallerContext
   locale?: MinaLocale
   maxAttempts: number

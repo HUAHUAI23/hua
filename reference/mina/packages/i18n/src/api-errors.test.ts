@@ -3,6 +3,13 @@ import { describe, expect, test } from 'bun:test'
 
 import { classifyTaskError, contentRejectionCode, getApiErrorMessageKeyForCode, realPersonRejectionCode, translateApiErrorMessage } from './api-errors'
 
+test('A19: a disabled operation and a missing quote have distinct guidance in both languages', () => {
+  const key = getApiErrorMessageKeyForCode('AGENT_EXECUTION_UNAVAILABLE')!
+  expect(key).not.toBe(getApiErrorMessageKeyForCode('AGENT_PLAN_REQUIRED'))
+  expect(translateApiErrorMessage(key, 'zh-Hans')).toContain('暂时无法提交')
+  expect(translateApiErrorMessage(key, 'en')).toContain('temporarily unavailable')
+})
+
 describe('authentication error messages', () => {
   test('SMS code failures explain what to check in both supported locales', () => {
     const key = getApiErrorMessageKeyForCode('SMS_CODE_INVALID')!

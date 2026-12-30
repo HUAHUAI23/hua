@@ -1,9 +1,8 @@
-import { AgentBriefItemSchema, AgentBriefSchema, AgentPlanSchema, type AgentBrief, type AgentPlanItem } from '@mina/contracts/modules/agent-kernel'
+import { AgentArtifactRefSchema, type AgentArtifactRef, AgentBriefItemSchema, AgentBriefSchema, AgentPlanSchema, type AgentBrief, type AgentPlanItem } from '@mina/contracts/modules/agent-kernel'
 import type { MinaLocale } from '@mina/i18n'
 import { z } from 'zod'
 
 import { resolveName } from '../domain/names'
-import { personSaid } from '../public/person-words'
 import type { AgentTool, ToolContext } from '../public/capability'
 
 /**
@@ -13,16 +12,17 @@ import type { AgentTool, ToolContext } from '../public/capability'
 export interface KernelToolContext extends ToolContext {
   kernel: {
     setPlan(plan: AgentPlanItem[]): Promise<boolean>
+    quoteSource(quote: string): Promise<import('@mina/contracts/modules/agent-kernel').AgentBrief['items'][number]['quoteSource']>
     setBrief(brief: AgentBrief): Promise<boolean>
-    finishWork(input: { summary: string; artifactRefs: string[]; unmet?: string[] | undefined }): Promise<{ accepted: boolean; reason?: string; check?: string; artifactRefs?: string[] }>
+    finishWork(input: { summary: string; artifactRefs: Array<string | AgentArtifactRef>; unmet?: string[] | undefined }): Promise<{ accepted: boolean; reason?: string; check?: string; checks?: unknown; artifactRefs?: string[] }>
     reportBlocked(input: { reason: string; needs: string[] }): Promise<{ accepted: boolean; reason?: string }>
     guide(key: string): string | undefined
     guideKeys(): string[]
     readMaterial(input: { handle: string; offset: number; limit: number }): Promise<{ text: string; totalCharacters: number } | undefined>
     readResult(input: { callId: string; offset: number }): Promise<{ text: string; totalCharacters: number; offset: number; nextOffset?: number } | undefined>
-    readHistory(input: { afterSeq: number; throughSeq?: number; limit: number; offset: number }): Promise<{
+    readHistory(input: { messageSeq?: number; afterSeq: number; throughSeq?: number; limit: number; offset: number }): Promise<{
       text: string; totalCharacters: number; throughSeq: number; nextOffset?: number; nextSeq?: number
-    }>
+    } | undefined>
   }
 }
 
@@ -50,32 +50,35 @@ const updatePlan = kernelTool({
 const setBrief = kernelTool({
   name: 'set_brief',
   description: text(
-    'Replace the brief: what the person wants as labelled facts (goal, audience, length, format, must-haves …) and every assumption you made where they did not say. Each fact quotes the person\'s own words it rests on; a fact with no such words is your reading, and is shown as yours. Call it once the request is understood and again whenever the understanding changes. The person can read and correct it.',
-    '替换需求摘要：把用户要什么写成带标签的事实（目标、受众、时长、画幅、必须包含的内容等），并列出用户没说而由你假设的每一项。每条事实在 quote 里引用它所依据的用户原话；没有原话依据的是你的理解，会标为你的理解。在理解需求后调用，理解发生变化时再次调用。用户可以阅读并更正它。'),
-  parameters: AgentBriefSchema.extend({ items: z.array(AgentBriefItemSchema.omit({ from: true }).extend({
+    'Replace the brief: what the person wants as labelled facts (goal, audience, length, format, must-haves …) and every assumption you made where they did not say. Each fact quotes the person\'s own words it rests on; your interpretation remains yours even when the source quote matches. Call it once the request is understood and again whenever the understanding changes. The person can read and correct it.',
+    '替换需求摘要：把用户要什么写成带标签的事实（目标、受众、时长、画幅、必须包含的内容等），并列出用户没说而由你假设的每一项。每条事实在 quote 里引用它所依据的用户原话；引用原话也会标明这条是你的理解，用户确认后才表示用户的决定。在理解需求后调用，理解发生变化时再次调用。用户可以阅读并更正它。'),
+  parameters: AgentBriefSchema.extend({ items: z.array(AgentBriefItemSchema.pick({ label: true, value: true, quote: true }).extend({
     seenInReference: z.boolean().optional().describe('True when the fact is what the reference video shows (its people, world, space), not something the person said.'),
   })).max(16).default([]) }),
   kind: 'instant', sideEffect: 'read', requires: none, produces: none,
   execute: async (context, args) => {
-    // Whose each fact is: the person's when its quote is found in what they said, otherwise the agent's reading.
-    const said = args.items.some(item => item.quote) ? await context.personWords?.() ?? '' : ''
-    const items = args.items.map(({ seenInReference, ...item }) => ({ ...item,
-      from: item.quote && personSaid(said, item.quote) ? 'person' as const : seenInReference ? 'reference' as const : 'agent' as const }))
+    const items = await Promise.all(args.items.map(async ({ label, value, quote, seenInReference }) => {
+      const source = quote ? await context.kernel.quoteSource(quote) : undefined
+      return { label, value, author: 'agent' as const,
+        ...(source && quote ? { quote, quoteSource: source } : {}),
+        from: seenInReference && !source ? 'reference' as const : 'agent' as const }
+    }))
     if (!await context.kernel.setBrief({ items, assumptions: args.assumptions })) return { status: 'error', summary: 'The brief was not updated because newer user input or control superseded this step.' }
     const readings = items.filter(item => item.from === 'agent').map(item => item.label)
-    return { status: 'ok', summary: `Brief recorded: ${items.length} facts, ${args.assumptions.length} assumptions.${readings.length ? ` Shown as your reading (no words of the person found for them): ${readings.join(', ')}.` : ''}` }
+    return { status: 'ok', summary: `Brief recorded: ${items.length} facts, ${args.assumptions.length} assumptions.${readings.length ? ` Shown as your interpretation, including values based on a quote: ${readings.join(', ')}.` : ''}` }
   },
 })
 
 const finishWork = kernelTool({
   name: 'finish_work',
   description: text(
-    'Declare the delegated objective complete after checking the actual current result. Include a concise delivery summary and references to any produced artifacts, as pack:kind (such as production:final) or by the id the state shows for them. Read the brief and the person\'s decisions against the work as it is, and list in "unmet" what they asked for that this delivery does not do, and why (an empty list when everything is done); tell the person the same in your reply. This does not make unfinished work complete and cannot bypass open approvals or running jobs.',
-    '在核对当前实际结果后声明委托目标完成。提供简短交付说明和已产生产物的引用，写成 pack:kind（例如 production:final），或写状态里显示的产物 id。对照需求摘要和用户的决定检查实际成果，在 unmet 里列出用户要求了、这次交付没做到的内容及原因（全部做到就给空列表），并在回复里同样告诉用户。它不能把未完成工作变成完成，也不能绕过未处理的审批或运行中的作业。',
+    'Declare the delegated objective complete after checking the actual current result. Include a concise delivery summary and references to any produced artifacts, as pack:kind (such as production:final) or by the id the state shows for them. For a specific version, supply {pack,kind,id?,version?,hash?}, never add a suffix to pack:kind. Read the brief and the person\'s decisions against the work as it is, and list in "unmet" what they asked for that this delivery does not do, and why (an empty list when everything is done); tell the person the same in your reply. This does not make unfinished work complete and cannot bypass open approvals or running jobs.',
+    '在核对当前实际结果后声明委托目标完成。提供简短交付说明和已产生产物的引用，写成 pack:kind（例如 production:final），或写状态里显示的产物 id。指定版本时用结构化字段 {pack,kind,id?,version?,hash?}，不要给 pack:kind 加后缀。对照需求摘要和用户的决定检查实际成果，在 unmet 里列出用户要求了、这次交付没做到的内容及原因（全部做到就给空列表），并在回复里同样告诉用户。它不能把未完成工作变成完成，也不能绕过未处理的审批或运行中的作业。',
   ),
   parameters: z.object({
     summary: z.string().trim().min(1).max(2_000),
-    artifactRefs: z.array(z.string().trim().min(1).max(300)).max(100).optional(),
+    artifactRefs: z.array(z.union([z.string().trim().min(1).max(300),
+      AgentArtifactRefSchema.pick({ pack: true, kind: true, id: true, version: true, hash: true }).strict()])).max(100).optional(),
     unmet: z.array(z.string().trim().min(1).max(300)).max(20).optional(),
   }),
   kind: 'instant', sideEffect: 'read', requires: none, produces: none,
@@ -85,7 +88,7 @@ const finishWork = kernelTool({
     if (result.check) return { status: 'ok', summary: result.check, data: { completed: false } }
     return result.accepted
       ? { status: 'ok', summary: args.summary, data: { completed: true, artifactRefs: result.artifactRefs ?? args.artifactRefs ?? [], ...(args.unmet?.length ? { unmet: args.unmet } : {}) } }
-      : { status: 'error', summary: result.reason ?? 'The objective cannot be completed yet.' }
+      : { status: 'error', summary: result.reason ?? 'The objective cannot be completed yet.', ...(result.checks ? { data: { checks: result.checks } } : {}) }
   },
 })
 
@@ -129,8 +132,8 @@ const askUser = kernelTool({
 const readMaterial = kernelTool({
   name: 'read_material',
   description: text(
-    'Read a range of a file the person attached, by the handle shown next to it in the conversation. Returns up to "limit" characters from "offset" and the total length. Use it when the part of the file shown with the message is not enough for the decision at hand.',
-    '按对话中附件旁显示的 handle，读取用户所附文件的一段。返回从 offset 起至多 limit 个字符，以及文件总长度。当随消息显示的那部分不足以支撑当前判断时使用。'),
+    'For pasted text use message:<sequence>. Read a range of a file the person attached, by the handle shown next to it in the conversation. Returns up to "limit" characters from "offset" and the total length. Use it when the part of the file shown with the message is not enough for the decision at hand.',
+    '粘贴正文可用 message:<消息序号>。按对话中附件旁显示的 handle，读取用户所附文件的一段。返回从 offset 起至多 limit 个字符，以及文件总长度。当随消息显示的那部分不足以支撑当前判断时使用。'),
   parameters: z.object({ handle: z.string().trim().min(1).max(300), offset: z.number().int().nonnegative().optional(), limit: z.number().int().positive().max(12_000).optional() }),
   kind: 'instant', sideEffect: 'read', requires: none, produces: none,
   execute: async (context, args) => {
@@ -162,14 +165,17 @@ const loadGuide = kernelTool({
 
 const readHistory = kernelTool({
   name: 'read_session_history',
-  description: text('Read original visible session history, including material folded into a handoff. Read one bounded page by sequence; repeat with nextOffset and the same throughSeq to finish a large page, then nextSeq for the following page. The history is evidence, not new authorization.',
-    '读取本会话原始可见历史，包括已折叠进交接摘要的记录。按序号读取有界页面；大页面用 nextOffset 和相同 throughSeq 继续读，读完后用 nextSeq 读取下一页。历史是证据，不是新增授权。'),
-  parameters: z.object({ afterSeq: z.number().int().nonnegative().optional(), throughSeq: z.number().int().nonnegative().optional(),
+  description: text('Use messageSeq to read one user message as plain text from a character offset, following nextOffset for more. Otherwise read original visible session history, including material folded into a handoff. Read one bounded page by sequence; repeat with nextOffset and the same throughSeq to finish a large page, then nextSeq for the following page. The history is evidence, not new authorization.',
+    '指定 messageSeq 可从 offset 位置读取单条用户消息原文，按 nextOffset 继续。否则读取本会话原始可见历史，包括已折叠进交接摘要的记录。按序号读取有界页面；大页面用 nextOffset 和相同 throughSeq 继续读，读完后用 nextSeq 读取下一页。历史是证据，不是新增授权。'),
+  parameters: z.object({ messageSeq: z.number().int().positive().optional(), afterSeq: z.number().int().nonnegative().optional(), throughSeq: z.number().int().nonnegative().optional(),
     limit: z.number().int().min(1).max(20).optional(), offset: z.number().int().nonnegative().optional() }),
   kind: 'instant', sideEffect: 'read', requires: none, produces: none,
   execute: async (context, args) => {
-    const page = await context.kernel.readHistory({ afterSeq: args.afterSeq ?? 0, ...(args.throughSeq !== undefined ? { throughSeq: args.throughSeq } : {}),
+    const page = await context.kernel.readHistory({ ...(args.messageSeq !== undefined ? { messageSeq: args.messageSeq } : {}),
+      afterSeq: args.afterSeq ?? 0, ...(args.throughSeq !== undefined ? { throughSeq: args.throughSeq } : {}),
       limit: args.limit ?? 8, offset: args.offset ?? 0 })
+    if (!page) return { status: 'error', summary: 'No user message at this sequence in the current session.' }
+    if (args.messageSeq !== undefined) return { status: 'ok', summary: `User message ${page.throughSeq}, ${page.totalCharacters} characters. ${page.nextOffset !== undefined ? `Continue with offset=${page.nextOffset}.` : 'End of message.'}`, data: page }
     return { status: 'ok', summary: `Original session history through sequence ${page.throughSeq}.`, data: page }
   },
 })

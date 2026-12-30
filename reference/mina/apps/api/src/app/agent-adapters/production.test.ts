@@ -1,8 +1,10 @@
 import { assetStyleRevision } from '@mina/contracts/modules/story-assets'
 import { describe, expect, test } from 'bun:test'
 
+import type { WorkflowCanvasNode } from '@mina/contracts/modules/canvas'
 import type { SessionRef } from '../../modules/agent-kernel/public/capability'
-import { shotTextDigest, styleDigest } from '@mina/contracts/modules/series/shot-compile-inputs'
+import { NO_IMAGE_MEDIA, shotTextDigest, styleDigest } from '@mina/contracts/modules/series/shot-compile-inputs'
+import { recordChoice, subjectFor, visualInputs } from '../../modules/agent-capabilities/video-studio/visual-inputs'
 import { createProductionPorts, type ProductionAdapterDeps } from './production'
 import { ToolRejectedError } from '../../modules/agent-kernel/public/capability'
 import { HttpError } from '../../lib/http/http-error'
@@ -19,9 +21,11 @@ const image = (id: string, parentId: string, sources: string[] = []) => ({ id, p
   mediaSlots: { referenceImages: sources.map(nodeId => ({ source: { type: 'node_output', nodeId } })) } } })
 
 /** Hand-written stand-ins for the platform services the adapter calls; each records what it was asked. */
-function harness(options: { targetSeconds?: number; nodes?: unknown[]; shotBindings?: Record<string, unknown>; runtime?: unknown[]; pendingRunNodes?: string[]; tasks?: Record<string, unknown>; storyboard?: boolean
+function harness(options: { isolatedWatch?: (accountId: string) => boolean; targetSeconds?: number; nodes?: unknown[]; shotBindings?: Record<string, unknown>; runtime?: unknown[]; pendingRunNodes?: string[]; tasks?: Record<string, unknown>; storyboard?: boolean
   runs?: Record<string, Record<string, unknown>>; messages?: Record<string, unknown>; messageByClientId?: boolean; workflowRuns?: Record<string, { accountId: string; status: string }>
-  createRunError?: (selectedNodeId: string, created: number) => Error | undefined; recordedBeforeError?: string[]; planItems?: unknown[]; realPersonOn?: boolean; realPersonAvailable?: boolean; continuity?: boolean; estimateError?: Error; profile?: Record<string, unknown>
+  createRunError?: (selectedNodeId: string, created: number) => Error | undefined; recordedBeforeError?: string[]; planItems?: unknown[]; receipts?: Map<string, string>; planCreatedAt?: string; planName?: string; realPersonOn?: boolean; realPersonAvailable?: boolean; continuity?: boolean; estimateError?: Error; profile?: Record<string, unknown>
+  bindingRefused?: boolean; assets?: unknown[]; links?: unknown[]; assistantRunId?: string
+  candidates?: Array<{ id: string; variantId: string; mediaObjectId: string; createdAt: string }>
   bindings?: Array<{ id?: number; variantId: string; status: string; reason: string | null }>; syncStates?: Record<number, 'ended' | 'pending'>; storyboardContent?: string } = {}) {
   const calls = { threads: [] as unknown[], messages: [] as Array<Record<string, unknown>>, createdRuns: [] as string[], runTargets: [] as Array<string[] | undefined>, cancelledRuns: [] as string[], cancelledMessages: [] as string[], taskReads: [] as string[], taskQueries: 0, assetWrites: [] as Array<Record<string, unknown>>, layers: [] as unknown[] }
   const recorded = new Map<string, string>()
@@ -31,6 +35,7 @@ function harness(options: { targetSeconds?: number; nodes?: unknown[]; shotBindi
     return task.accountId === 'acct' ? [{ id, output: task.output, media: task.media, error: task.error?.message, code: task.error?.code, messageKey: task.error?.messageKey }] : []
   })
   const deps = {
+    isolatedWatch: options.isolatedWatch,
     db: { select: () => ({ from: () => ({ where: async () => { calls.taskQueries++; return taskRows } }) }) } as never,
     chat: {
       createThread: async (_accountId: string, input: unknown) => { calls.threads.push(input); return { id: `thread_${calls.threads.length}` } },
@@ -39,6 +44,7 @@ function harness(options: { targetSeconds?: number; nodes?: unknown[]; shotBindi
       cancelAssistantMessage: async (_accountId: string, _threadId: string, messageId: string) => { calls.cancelledMessages.push(messageId) },
     },
     chatRepository: {
+      listThreads: async () => ({ items: [{ id: 'thread_1' }] }),
       findMessageByClientId: async () => options.messageByClientId ? { id: 'receipt-message', threadId: 'thread_1' } : undefined,
       findAssistantRun: async (input: { accountId: string; runId?: string; userMessageId?: string }) => {
         if (input.userMessageId) return { id: `run_for_${input.userMessageId}`, status: 'queued' }
@@ -65,7 +71,8 @@ function harness(options: { targetSeconds?: number; nodes?: unknown[]; shotBindi
       realPersonMode: async () => options.realPersonOn ?? false,
       realPersonAvailable: async () => options.realPersonAvailable ?? true,
     },
-    imageBindings: { outcomesForRuns: async () => (options.bindings ?? []).map((row, index) => ({ id: row.id ?? index + 1, ...row })),
+    imageCandidates: { candidates: async () => options.candidates ?? [] },
+    imageBindings: { planReceipts: async () => options.receipts ?? new Map(), outcomesForRuns: async () => (options.bindings ?? []).map((row, index) => ({ id: row.id ?? index + 1, ...row })),
       jobState: async (_account: string, id: number) => options.syncStates?.[id] },
     modelRegistry: {} as never,
     documents: { findCurrentDocument: async (_accountId: string, _scope: unknown, docType: string) => docType === 'storyboard' && options.storyboard !== false
@@ -78,16 +85,34 @@ function harness(options: { targetSeconds?: number; nodes?: unknown[]; shotBindi
       listHistory: async () => ({ items: [
         { version: 2, actorType: 'human', authoredAt: '2026-11-16T07:00:00.000Z' }, { version: 1, actorType: 'ai', authoredAt: '2026-11-16T06:00:00.000Z' }] }) },
     assets: {
-      listAssets: async () => ({ items: [{ id: 'asset_1', refKey: 'char_1', name: '她', assetType: 'character',
+      listAssets: async () => ({ items: options.assets ?? [{ id: 'asset_1', refKey: 'char_1', name: '她', assetType: 'character',
         variants: [{ id: 'v1', refKey: 'var_char-1-base', title: '通勤装' }, { id: 'v2', refKey: 'var_char-1-2', title: '居家' }], images: [{ variantId: 'v1' }] }] }),
       createAsset: async (_accountId: string, _userId: string, _scope: unknown, input: { name: string; assetType: string }) => { calls.assetWrites.push({ op: 'create', ...input })
         return { id: 'asset_new', refKey: 'prop_1', name: input.name, variants: [{ id: 'v_new', refKey: 'var_prop-1-base' }], images: [] } },
-      bindImage: async (_accountId: string, assetId: string, input: Record<string, unknown>) => { calls.assetWrites.push({ op: 'bind', assetId, ...input }) },
+      bindImage: async (_accountId: string, assetId: string, input: Record<string, unknown>) => {
+        calls.assetWrites.push({ op: 'bind', assetId, ...input })
+        return { images: options.bindingRefused ? [] : [{ ...input, id: 'picture', refKey: 'img_1', updatedAt: 'now' }] }
+      },
     },
-    episodeAssets: { addManualLink: async (_accountId: string, episodeId: string, assetId: string) => { calls.assetWrites.push({ op: 'link', episodeId, assetId }) } },
+    episodeAssets: { listLinksForEpisode: async () => options.links ?? [],
+      addManualLink: async (_accountId: string, episodeId: string, assetId: string) => { calls.assetWrites.push({ op: 'link', episodeId, assetId }) } },
     styles: { find: async () => ({ version: 4 }) },
-    plans: { getPlan: async () => ({ id: 'plan', planGraph: { items: options.planItems ?? [] } }) },
+    plans: {
+      getPlan: async () => ({ id: 'plan', assistantRunId: options.assistantRunId, createdAt: options.planCreatedAt, workflowId: 'wf', accountId: 'acct', chainKey: 'assets.extract', planGraph: { imagePurpose: options.assistantRunId === 'edit' ? 'edit' : 'batch', items: options.planItems ?? [] } }),
+      findLatestPlan: async () => ({ id: options.planName ?? 'plan', assistantRunId: options.assistantRunId, createdAt: options.planCreatedAt, workflowId: 'wf', accountId: 'acct', chainKey: 'assets.extract', planGraph: { imagePurpose: options.assistantRunId === 'edit' ? 'edit' : 'batch', items: options.planItems ?? [] } }),
+    },
     workflows: {
+      prepareRestrictedRuns: async (_accountId: string, _workflowId: string, inputs: { selectedNodeId: string; targetNodeIds?: string[] }[], _mode: boolean,
+        project: (canvas: unknown) => { nodes: WorkflowCanvasNode[] }) => {
+        const { nodes } = project(snapshot)
+        return inputs.map(run => {
+          const ids = run.targetNodeIds ?? [run.selectedNodeId]
+          return { key: run.selectedNodeId, constraints: {
+            semanticHash: JSON.stringify(nodes.filter(node => ids.includes(node.id)).map(node => node.data)),
+            nodes: Object.fromEntries(ids.map(id => [id, { credits: 12, model: 'm', usageHash: 'u', usage: 1, metric: 'image' }])),
+          } }
+        })
+      },
       createRun: async (_workflowId: string, input: { selectedNodeId: string; targetNodeIds?: string[] }) => {
         const error = options.createRunError?.(input.selectedNodeId, calls.createdRuns.length)
         if (error && options.recordedBeforeError?.includes(input.selectedNodeId)) recorded.set(input.selectedNodeId, `wfrun_${input.selectedNodeId}`)
@@ -116,6 +141,248 @@ function harness(options: { targetSeconds?: number; nodes?: unknown[]; shotBindi
   return { ports: createProductionPorts(deps as unknown as ProductionAdapterDeps), calls }
 }
 
+describe('visual inputs at planning and admission', () => {
+  const wedding = () => {
+    const names = ['groom', 'bride', 'hall', 'ring', 'flowers', 'cake', 'car']
+    const assets = names.map((name, i) => ({
+      id: name, name, refKey: 'prop_' + (i + 1), assetType: 'prop',
+      variants: [{ id: name, refKey: 'var_' + name, isDefault: true, title: name, stateKey: 'base' }],
+      images: [] as Array<{ id: string; refKey: string; mediaObjectId: string; variantId: string; supplied: boolean; isPrimary: boolean }>,
+    }))
+    const planItems = assets.map(asset => ({
+      key: 'item_' + asset.id, title: asset.name, status: 'planned', identity: { kind: 'asset_variant', variantId: asset.id },
+      report: { issues: [], adjustments: [] }, edges: [],
+      nodes: [{ key: 'node_' + asset.id, nodeType: 'image_generation', title: asset.name, prompt: 'new ' + asset.name, promptMentions: [],
+        mediaSlots: [] as unknown[], taskDraft: { kind: 'image_generation', provider: 'p', model: 'm', prompt: 'p', params: {} },
+        assetBinding: { storyAssetId: asset.id, variantId: asset.id, refKey: asset.refKey, isPrimary: true } }],
+    }))
+    const supply = (index: number) => {
+      const owner = assets[index]!
+      owner.images.push({ id: owner.id, refKey: 'img_' + owner.id, mediaObjectId: 'photo_' + owner.id,
+        variantId: owner.id, supplied: true, isPrimary: true })
+    }
+    const h = harness({ assets, planItems })
+    return { ...h, assets, planItems, supply, prepare: h.ports.canvas.prepareAssetRuns! }
+  }
+
+  test('explicitly redrawing an uploaded primary is priced as a replacement and ignores a stale supplement', async () => {
+    const h = wedding()
+    h.supply(0)
+    const primary = h.planItems[0]!
+    const stale = structuredClone(primary)
+    stale.key = 'stale'
+    stale.nodes[0]!.key = 'stale_node'
+    Object.assign(stale.identity, { renderKey: 'side' })
+    Object.assign(stale.nodes[0]!.assetBinding, { isPrimary: false,
+      profile: { renderKey: 'side', sourceRevision: 'stale', styleRevision: assetStyleRevision(undefined) } })
+    h.planItems.push(stale)
+    const only = ['var_groom']
+    expect((await h.ports.canvas.estimateAssetImages(session, workspace, { only })).units?.[0]?.count).toBe(0)
+    const request = { only, regenerate: only }
+    const batch = await h.prepare(session, workspace, request)
+    expect(batch.targets).toHaveLength(1)
+    expect(batch.targets[0]!.terms.selection.replace).toBe(true)
+    expect(batch.targets[0]!.terms.label).toContain('替换主图')
+    expect(batch.targets[0]!.terms.charges).toHaveLength(1)
+    expect((await h.ports.canvas.estimateAssetImages(session, workspace, request)).units?.[0]?.count).toBe(1)
+    expect(primary.nodes[0]!.assetBinding).not.toHaveProperty('replacePrimary')
+  })
+
+  test('regeneration cannot turn an edit candidate into a primary or bill a completed candidate twice', async () => {
+    const h = wedding()
+    h.supply(0)
+    const item = h.planItems[0]!
+    Object.assign(item.identity, { revision: 'edit' })
+    Object.assign(item.report, { adjustments: [{ code: 'image_planned', params: { reason: 'explicit_edit' } }] })
+    Object.assign(item.nodes[0]!.assetBinding, { isPrimary: false, request: { operation: 'edit', resultPolicy: 'candidate' } })
+    const receipts = new Map<string, string>()
+    const { ports } = harness({ assets: h.assets, planItems: [item], assistantRunId: 'edit', receipts })
+    const prepare = ports.canvas.prepareAssetRuns!
+    const args = { planId: 'plan' }
+    await expect(prepare(session, workspace, { ...args, regenerate: ['var_groom'] })).rejects.toMatchObject({ code: 'plan_changed' })
+    const batch = await prepare(session, workspace, args)
+    expect(batch.targets[0]!.terms.selection.replace).toBe(false)
+    expect(batch.targets[0]!.terms.label).toContain('等待采用')
+    receipts.set('asset_variant:groom:edit', 'candidate')
+    await expect(prepare(session, workspace, args)).rejects.toMatchObject({ code: 'nothing_to_do' })
+  })
+
+  test('a remake reuses a dependency supplied after planning and prices only the requested picture', async () => {
+    const h = wedding()
+    h.supply(0)
+    h.supply(1)
+    const items = h.planItems.slice(0, 2)
+    for (const [i, item] of items.entries()) {
+      const reason = i === 0 ? 'missing_inheritance_reference' : 'explicit_remake'
+      Object.assign(item.report, { adjustments: [{ code: 'image_planned', params: { reason } }] })
+    }
+    items[1]!.nodes[0]!.mediaSlots.push({ key: 'base', slot: 'inputImages', order: 0, required: true,
+      source: { type: 'plan_node_output', nodeKey: 'node_groom' } })
+    const { ports } = harness({ assets: h.assets, planItems: items, assistantRunId: 'edit' })
+    const batch = await ports.canvas.prepareAssetRuns!(session, workspace, { planId: 'plan' })
+    expect(batch.targets[0]!.terms.charges).toHaveLength(1)
+  })
+
+  test('a requested remake is consumed once, even with the previous primary still in the library', async () => {
+    const h = wedding()
+    const asset = h.assets[0]!
+    const item = h.planItems[0]!
+    const remake = { ...item, report: { issues: [], adjustments: [{ code: 'image_planned', params: { reason: 'explicit_remake' } }] } }
+    const picture = { id: 'old', variantId: asset.id, refKey: 'img_old', mediaObjectId: 'old', isPrimary: true,
+      supplied: false, createdAt: '2026-01-01T00:00:00Z' }
+    asset.images.push(picture)
+    const receipts = new Map<string, string>()
+    const { ports } = harness({ assets: [asset], planItems: [remake], receipts, planCreatedAt: '2026-01-02T00:00:00Z' })
+    expect((await ports.reader.overview(session, workspace)).imagePlan?.remaining).toBe(1)
+    const replacement = { ...picture, id: 'new', refKey: 'img_new', mediaObjectId: 'new', isPrimary: false, createdAt: '2026-01-03T00:00:00Z' }
+    asset.images.push(replacement)
+    // A later unrelated image cannot satisfy this request.
+    expect((await ports.reader.overview(session, workspace)).imagePlan?.remaining).toBe(1)
+    receipts.set('asset_variant:groom', 'bound')
+    expect((await ports.reader.overview(session, workspace)).imagePlan?.remaining).toBe(0)
+    await expect(ports.canvas.prepareAssetRuns!(session, workspace, {})).rejects.toMatchObject({ code: 'nothing_to_do' })
+  })
+
+  test('a succeeded canvas task without a linked output needs inspection, a failed render can be retried', async () => {
+    const { assets, planItems } = wedding()
+    const receipts = new Map<string, string>()
+    const runtime = [{ nodeId: 'picture', status: 'succeeded' }]
+    const nodes = [{ id: 'picture', position: { x: 0, y: 0 }, data: { nodeType: 'image_generation', config: {
+      planItemRef: { planId: 'plan', identityKey: 'asset_variant:groom' } } } }]
+    const { ports } = harness({ assets, planItems: planItems.slice(0, 1), runtime, nodes, receipts })
+    const read = async () => (await ports.reader.overview(session, workspace)).imagePlan
+    expect(await read()).toMatchObject({ remaining: 0, issues: [{ code: 'unavailable' }], canRetry: false })
+    await expect(ports.canvas.prepareAssetRuns!(session, workspace, {})).rejects.toMatchObject({ code: 'nothing_to_do' })
+    receipts.set('asset_variant:groom', 'sync_failed')
+    expect(await read()).toMatchObject({ remaining: 0, issues: [{ code: 'sync_failed' }] })
+    receipts.set('asset_variant:groom', 'generation_failed')
+    runtime[0]!.status = 'failed'
+    expect(await read()).toMatchObject({ remaining: 1, issues: [] })
+    expect((await ports.canvas.prepareAssetRuns!(session, workspace, {})).targets).toHaveLength(1)
+  })
+
+  test('seven plans, then two supplied primaries and five payable targets, then no batch when all are supplied', async () => {
+    const h = wedding()
+    const initial = await h.ports.reader.overview(session, workspace)
+    expect(initial.imagePlan).toMatchObject({ remaining: 7, ready: 7 })
+    expect(visualInputs(initial, session).every(input => !input.available && input.phase === 'planned')).toBe(true)
+    const seven = await h.prepare(session, workspace, {})
+    h.supply(0)
+    h.supply(1)
+    await expect(h.prepare(session, workspace, {}, seven.targets.map(t => t.terms))).rejects.toMatchObject({ code: 'plan_changed' })
+    const five = await h.prepare(session, workspace, {})
+    const charges = five.targets.flatMap(t => t.terms.charges)
+    expect(charges).toHaveLength(5)
+    expect(charges.map(charge => charge.label).sort()).toEqual(['cake', 'car', 'flowers', 'hall', 'ring'])
+    expect(charges.reduce((sum, charge) => sum + charge.credits, 0)).toBe(60)
+    expect(five.summary).not.toContain('groom')
+    expect(five.summary).not.toContain('bride')
+    expect(five.summary).toContain('生成 5 张，已有 2 张')
+    expect((await h.ports.reader.overview(session, workspace)).imagePlan?.remaining).toBe(5)
+    for (let i = 2; i < 7; i++) h.supply(i)
+    expect((await h.ports.reader.overview(session, workspace)).imagePlan?.remaining).toBe(0)
+    await expect(h.prepare(session, workspace, {})).rejects.toMatchObject({ code: 'nothing_to_do' })
+    expect(h.calls.createdRuns).toEqual([])
+  })
+
+  test('the gap and the billable line name the same requested view', async () => {
+    const h = wedding()
+    const variant = h.assets[0]!.variants[0]!
+    Object.assign(variant, { productionContext: { references: [{ renderKey: 'side', title: '侧面', description: '' }] } })
+    const item = h.planItems[0]!
+    Object.assign(item.identity, { renderKey: 'side' })
+    Object.assign(item.nodes[0]!.assetBinding, { profile: { renderKey: 'side', styleRevision: assetStyleRevision(undefined) } })
+    const inputs = visualInputs(await h.ports.reader.overview(session, workspace), session)
+    expect(inputs.find(input => input.ref === 'var_groom#side')?.label).toBe('groom · 侧面')
+    const batch = await h.prepare(session, workspace, { only: ['var_groom#side'] })
+    expect(batch.summary).toContain('groom · 侧面')
+    expect(batch.targets[0]?.terms.charges[0]?.label).toBe('groom · 侧面')
+  })
+
+  test('an edit of a supplied image is a separate named proposal, never the implicit remaining batch', async () => {
+    const h = wedding()
+    h.supply(0)
+    const first = h.planItems[0]!
+    const edit = { ...first, identity: { ...first.identity, revision: 'edit' },
+      report: { issues: [], adjustments: [{ code: 'image_planned', params: { reason: 'explicit_edit' } }] } }
+    const { ports, calls } = harness({ assets: h.assets, planItems: [edit], assistantRunId: 'edit' })
+    expect((await ports.reader.overview(session, workspace)).imagePlan).toBeUndefined()
+    await expect(ports.canvas.prepareAssetRuns!(session, workspace, {})).rejects.toMatchObject({ code: 'plan_changed' })
+    const plan = await ports.canvas.prepareAssetRuns!(session, workspace, { planId: 'plan' })
+    expect(plan.targets).toHaveLength(1)
+    expect(calls.createdRuns).toEqual([])
+  })
+
+  test('a scoped answer selects only requested images, ignores an excluded dependency and preserves other work', async () => {
+    const h = wedding()
+    const inputs = visualInputs(await h.ports.reader.overview(session, workspace), session)
+    const subject = (refs: string[]) => subjectFor(inputs, refs, 'objective')!
+    const skipped = recordChoice({}, session, subject(['prop_4']), 'ignore', { gate: 'g1' })
+    const uploading = recordChoice(skipped, session, subject(['var_bride']), 'upload', { message: 'm1' })
+    const saved = recordChoice(uploading, session, subject(['var_groom', 'prop_3']), 'generate', { gate: 'g2' })
+    const scoped = { ...session, packState: () => saved }
+    const batch = await h.prepare(scoped, workspace, {})
+    expect(batch.targets.flatMap(t => t.terms.charges)).toHaveLength(2)
+    expect(batch.summary).toContain('groom')
+    expect(batch.summary).toContain('hall')
+    expect((await h.prepare(scoped, workspace, { only: ['prop_1', 'prop_7'] })).targets).toHaveLength(1)
+    await expect(h.prepare(scoped, workspace, { only: ['prop_7'] })).rejects.toMatchObject({ code: 'nothing_to_do' })
+    await expect(h.prepare(scoped, workspace, { only: ['prop_4', 'var_bride'] })).rejects.toMatchObject({ code: 'nothing_to_do' })
+    await expect(h.prepare(scoped, workspace, { only: ['var_unknown'] })).rejects.toMatchObject({ code: 'plan_changed' })
+    h.planItems[0]!.nodes[0]!.mediaSlots.push({ key: 'base', slot: 'inputImages', order: 0, required: true,
+      source: { type: 'plan_node_output', nodeKey: 'node_bride' } })
+    expect((await h.ports.reader.overview(scoped, workspace)).imagePlan?.remaining).toBe(1)
+    const independent = await h.prepare(scoped, workspace, {})
+    expect(independent.targets.flatMap(t => t.terms.charges)).toHaveLength(1)
+    expect(independent.summary).toContain('hall')
+    h.supply(1)
+    expect((await h.prepare(scoped, workspace, {})).targets.flatMap(t => t.terms.charges)).toHaveLength(2)
+  })
+
+  test('a failed plan for the requested picture cannot turn into an offer for the other six pictures', async () => {
+    const h = wedding()
+    const inputs = visualInputs(await h.ports.reader.overview(session, workspace), session)
+    const saved = recordChoice({}, session, subjectFor(inputs, ['var_bride'], 'objective')!, 'generate', { gate: 'g' })
+    const scoped = { ...session, packState: () => saved }
+    h.planItems[1]!.status = 'failed'
+    h.planItems[1]!.nodes = []
+    const overview = await h.ports.reader.overview(scoped, workspace)
+    expect(overview.imagePlan).toMatchObject({ remaining: 0, ready: 6, failed: 1 })
+    await expect(h.prepare(scoped, workspace, {})).rejects.toMatchObject({ code: 'nothing_to_do' })
+    expect(h.calls.createdRuns).toEqual([])
+  })
+
+  test('only a shot that actually depended on a legacy fallback through a keyframe needs recompiling', async () => {
+    const source = image('old', 'assets')
+    const generated = { ...source, data: { ...source.data, config: { ...source.data.config, assetBinding: { profile: { tags: ['generative-fallback'] } } } } }
+    const dependent = { ...video('dep'), data: { ...video('dep').data, mediaSlots: { referenceImages: [{ source: { type: 'node_output', nodeId: 'frame' } }] } } }
+    const { ports } = harness({ nodes: [generated, image('frame', 'g', ['old']), dependent, video('other')],
+      shotBindings: { 'doc_board:sh_a001': { video: 'dep' }, 'doc_board:sh_a002': { video: 'other' } } })
+    const shots = (await ports.reader.overview(session, workspace)).shots
+    expect(shots[0]?.staleReasons).toEqual(['reference_changed'])
+    expect(shots[1]?.stale).toBeUndefined()
+  })
+
+  test('an asset alias resolves to the episode state regardless of shot angles, including when compiled without an image', async () => {
+    const h = wedding()
+    const asset = h.assets[0]!
+    const variant = { id: 'night', refKey: 'var_prop-1-night', isDefault: false, title: '夜晚', stateKey: 'night',
+      productionContext: { references: [{ renderKey: 'side', title: '侧面', description: '' }] } }
+    asset.variants.push(variant)
+    h.supply(0)
+    const withoutImage = (id: string, title: string, body: string) => video(id, undefined, {
+      shot: shotTextDigest({ title, body }), refs: [{ ref: 'prop_1', media: NO_IMAGE_MEDIA }], style: styleDigest({ version: 4 } as never) })
+    const { ports } = harness({ assets: [asset], links: [{ storyAssetId: asset.id, usages: [
+      { shotId: 'sh_a001', variantId: 'night', renderKeys: ['side'] }, { shotId: 'sh_a002', variantId: 'groom' },
+    ] }], nodes: [withoutImage('first', '清晨地铁站', '画面：站台。'), withoutImage('second', '产品特写', '画面：瓶身。')],
+    shotBindings: { 'doc_board:sh_a001': { video: 'first' }, 'doc_board:sh_a002': { video: 'second' } } })
+    const shots = (await ports.reader.overview(session, workspace)).shots
+    expect(shots[0]?.visualRefs).toEqual(['var_prop-1-night'])
+    expect(shots[0]?.stale).toBeUndefined()
+    expect(shots[1]?.staleReasons).toEqual(['reference_changed'])
+  })
+})
+
 describe('production ports over the platform services', () => {
   test('reconciles an accepted chain from its idempotency receipt without creating another message', async () => {
     const { ports, calls } = harness({ messageByClientId: true })
@@ -127,6 +394,24 @@ describe('production ports over the platform services', () => {
     const { ports, calls } = harness()
     await expect(ports.chains.reconcile(session, workspace, { chain: 'storyboard', idempotencyKey: 'sess:missing' })).resolves.toBeUndefined()
     expect(calls.messages).toEqual([])
+  })
+
+  test('the watch queue can revert independently while keeping the same task and billing identity', async () => {
+    const { ports, calls } = harness({ isolatedWatch: () => false })
+    const items = [{ id: 'scene', mediaObjectId: 'img-1' }]
+    await ports.chains.invoke(session, workspace, { chain: 'watch', request: '', intent: { kind: 'watch', items }, idempotencyKey: 'fallback-watch' })
+    expect(calls.threads).toEqual([{ ensure: true, workflowId: 'wf', purpose: 'episode' }])
+    expect(calls.messages[0]).toMatchObject({ clientMessageId: 'fallback-watch', chainKey: 'production.watch', runIntent: { mode: 'watch_media', items } })
+  })
+
+  test('watch has an isolated bounded workflow queue and pins its material', async () => {
+    const { ports, calls } = harness()
+    const items = [{ id: 'scene', mediaObjectId: 'img-1' }]
+    await ports.chains.invoke(session, workspace, { chain: 'watch', request: '', intent: { kind: 'watch', items }, idempotencyKey: 'call-watch' })
+    await ports.chains.invoke(session, workspace, { chain: 'assets_revise', request: '修订', intent: { kind: 'revise', assetEdits: ['char_1'], priorImagePlanId: 'plan-1' }, idempotencyKey: 'call-revise' })
+    expect(calls.threads).toEqual([{ ensure: true, workflowId: 'wf', purpose: 'production_watch' }, { ensure: true, workflowId: 'wf', purpose: 'episode' }])
+    expect(calls.messages[0]).toMatchObject({ clientMessageId: 'call-watch', chainKey: 'production.watch', runIntent: { mode: 'watch_media', items } })
+    expect(calls.messages[1]).toMatchObject({ runIntent: { mode: 'revise', assetEdits: ['char_1'], priorImagePlanId: 'plan-1' } })
   })
 
   test('a capability chain is started as a message in the episode conversation, the person\'s words first and unchanged', async () => {
@@ -166,9 +451,8 @@ describe('production ports over the platform services', () => {
     expect(calls.assetWrites.filter(write => write.op === 'link')).toEqual([{ op: 'link', episodeId: 'ep', assetId: 'asset_1' }])
     await ports.assets.useImage(session, workspace, { name: '同事', type: 'character', imageRef: 'media_c' })
     expect(calls.assetWrites.filter(write => write.op === 'link').at(-1)).toEqual({ op: 'link', episodeId: 'ep', assetId: 'asset_new' })
-    // Refs from a revision name the asset or one of its states; unknown refs are skipped.
-    await ports.assets.linkToEpisode!(session, workspace, ['var_char-1-2', 'char_1', 'prop_missing'])
-    expect(calls.assetWrites.filter(write => write.op === 'link').at(-1)).toEqual({ op: 'link', episodeId: 'ep', assetId: 'asset_1' })
+    // Revision membership is applied by the delegated chain (agent-responder.test.ts), never by a completion probe.
+    expect(calls.assetWrites.filter(write => write.op === 'link')).toHaveLength(2)
   })
 
   test('a script revision from an earlier version carries that version in its run intent', async () => {
@@ -206,6 +490,43 @@ describe('production ports over the platform services', () => {
     expect(calls.messages[0]).not.toHaveProperty('documentTarget')
     await ports.chains.invoke(session, workspace, { chain: 'shot_revise', request: '第二镜换成窗边', intent: { kind: 'revise', targetIds: ['sh_a002'] }, idempotencyKey: 'call_3' })
     expect(calls.messages[1]).toMatchObject({ chainKey: 'production.storyboard_to_video', runIntent: { mode: 'revise', targetIds: ['sh_a002'] } })
+  })
+
+  test('a replaced image candidate changes the review identity independently of the catalogue and listing order', async () => {
+    const candidates = ['a', 'b'].map(id => ({ id, variantId: 'v1', mediaObjectId: 'media_' + id, createdAt: '2026-01-01' }))
+    const { ports } = harness({ candidates })
+    const read = async () => (await ports.reader.overview(session, workspace)).assets[0]!
+    const before = await read()
+    expect(before.states[0]!.candidates).toBe(2)
+    candidates.reverse()
+    expect((await read()).mediaDigest).toBe(before.mediaDigest)
+    candidates[0]!.mediaObjectId = 'media_new'
+    const after = await read()
+    expect(after.sourceDigest).toBe(before.sourceDigest)
+    expect(after.mediaDigest).not.toBe(before.mediaDigest)
+    expect(after.states[0]!.candidates).toBe(2)
+  })
+
+  test('the workspace and the outcome expose the same partial image plan without upstream diagnostics', async () => {
+    const planItems = Array.from({ length: 28 }, (_, index) => {
+      const ready = index < 24
+      return { key: 'key-' + index, title: 'State ' + index, status: ready ? 'planned' : index === 27 ? 'blocked' : 'failed',
+        identity: { kind: 'asset_variant', variantId: 'v' + index }, nodes: ready ? [{ nodeType: 'image_generation' }] : [],
+        report: { adjustments: [], blockedRefs: [], issues: ready ? [] : [{ severity: 'error', code: 'image_plan_generation_failed',
+          message: 'private upstream detail', params: { errorCode: index === 26 ? 'not a safe code' : 'AI_PROVIDER_UNAVAILABLE', debug: 'secret header' } }] } }
+    })
+    const { ports } = harness({ planItems, runs: { run: { id: 'run', threadId: 't', assistantMessageId: 'a', status: 'succeeded' } },
+      messages: { a: { parts: [{ type: 'asset_changes', applied: [], rejected: [] },
+        { type: 'plan', chainKey: 'assets.extract', planId: 'plan', itemCount: 28, blockedCount: 1, failedCount: 3 }] } } })
+    const outcome = await ports.chains.outcome(session, 'run')
+    const overview = await ports.reader.overview(session, workspace)
+    for (const summary of [outcome.imagePlan, overview.imagePlan]) {
+      expect(summary).toMatchObject({ planId: 'plan', total: 28, ready: 24, failed: 3, blocked: 1 })
+      expect(summary?.issues.map(issue => issue.title)).toEqual(['State 24', 'State 25', 'State 26', 'State 27'])
+      expect(summary?.issues[0]?.errorCode).toBe('AI_PROVIDER_UNAVAILABLE')
+      expect(summary?.issues[2]?.errorCode).toBeUndefined()
+      expect(JSON.stringify(summary)).not.toMatch(/private upstream|secret header|not a safe/)
+    }
   })
 
   test('a finished chain reports what it committed; a proposal, an error part and a cancelled run are told apart', async () => {
@@ -259,9 +580,9 @@ describe('production ports over the platform services', () => {
     })
     const overview = await ports.reader.overview(session, workspace)
     expect(overview.shots).toEqual([
-      { id: 'sh_a001', index: 1, title: '清晨地铁站', target: 'g1', node: 'n1', status: 'succeeded', videoMediaObjectId: 'media_1', unreferenced: true },
-      { id: 'sh_a002', index: 2, title: '产品特写', target: 'n2', node: 'n2', status: 'running', unreferenced: true },
-      { id: 'sh_a003', index: 3, title: '挤地铁', target: 'n3', node: 'n3', status: 'failed', error: '画面包含未备案的真人面部', rejection: 'real_person', unreferenced: true },
+      { id: 'sh_a001', index: 1, title: '清晨地铁站', inputDigest: expect.any(String), target: 'g1', node: 'n1', status: 'succeeded', videoMediaObjectId: 'media_1', unreferenced: true },
+      { id: 'sh_a002', index: 2, title: '产品特写', inputDigest: expect.any(String), target: 'n2', node: 'n2', status: 'running', phase: 'queued', unreferenced: true },
+      { id: 'sh_a003', index: 3, title: '挤地铁', inputDigest: expect.any(String), target: 'n3', node: 'n3', status: 'failed', error: '画面包含未备案的真人面部', rejection: 'real_person', unreferenced: true },
       // A binding to a node that is gone reads as not compiled.
       { id: 'sh_a004', index: 4, title: '收尾', status: 'not_compiled', unreferenced: true },
     ])
@@ -305,7 +626,7 @@ describe('production ports over the platform services', () => {
       } }
     const waiting = await harness({ ...base, pendingRunNodes: ['n2'],
       runtime: [{ nodeId: 'n1', status: 'running', latestTaskId: 't1_next', latestSucceededTaskId: 't1' }, { nodeId: 'n2', status: 'succeeded', latestTaskId: 't2' }] }).ports.reader.overview(session, workspace)
-    expect(waiting.shots.find(shot => shot.id === 'sh_a002')).toMatchObject({ status: 'running', waitingFor: 'sh_a001' })
+    expect(waiting.shots.find(shot => shot.id === 'sh_a002')).toMatchObject({ status: 'running', waitingFor: 'sh_a001', waitingForIndex: 1 })
     const before = await harness({ ...base,
       runtime: [{ nodeId: 'n1', status: 'succeeded', latestTaskId: 't1' }, { nodeId: 'n2', status: 'succeeded', latestTaskId: 't2' }] }).ports.reader.overview(session, workspace)
     expect(before.shots.find(shot => shot.id === 'sh_a002')).toMatchObject({ status: 'succeeded', renderedWithoutContinuation: true })
@@ -346,7 +667,7 @@ describe('production ports over the platform services', () => {
       nodes: [video('n1')], shotBindings: { 'doc_board:sh_a001': { video: 'n1' } }, runtime: [{ nodeId: 'n1', status: 'succeeded', latestTaskId: 't1' }],
       tasks: { t1: { accountId: 'someone_else', status: 'succeeded', output: { resources: [{ kind: 'video', mediaObjectId: 'not_yours' }] } } },
     })
-    expect((await ports.reader.overview(session, workspace)).shots[0]).toEqual({ id: 'sh_a001', index: 1, title: '清晨地铁站', target: 'n1', node: 'n1', status: 'succeeded', unreferenced: true })
+    expect((await ports.reader.overview(session, workspace)).shots[0]).toEqual({ id: 'sh_a001', index: 1, title: '清晨地铁站', inputDigest: expect.any(String), target: 'n1', node: 'n1', status: 'succeeded', unreferenced: true })
   })
 
   test('reference images run as one section run, holding only what is pending, in dependency order', async () => {
@@ -365,20 +686,35 @@ describe('production ports over the platform services', () => {
 
   test('a supplied image is bound to the asset it names, or to a new asset; a wrong name changes nothing', async () => {
     const { ports, calls } = harness()
-    expect(await ports.assets.useImage(session, workspace, { asset: 'var_char-1-2', imageRef: 'media_photo' })).toEqual({ assetRef: 'char_1', assetName: '她', stateRef: 'var_char-1-2', created: false })
+    expect(await ports.assets.useImage(session, workspace, { asset: 'var_char-1-2', imageRef: 'media_photo' })).toEqual({ assetRef: 'char_1', assetName: '她', stateRef: 'var_char-1-2', created: false, selection: expect.any(String), picture: expect.any(String) })
     expect(calls.assetWrites).toEqual([{ op: 'bind', assetId: 'asset_1', mediaObjectId: 'media_photo', variantId: 'v2', isPrimary: true }, { op: 'link', episodeId: 'ep', assetId: 'asset_1' }])
     // By ref of the asset itself, the image goes to its first state.
     await ports.assets.useImage(session, workspace, { asset: 'char_1', imageRef: 'media_photo' })
     expect(calls.assetWrites.at(-2)).toMatchObject({ op: 'bind', variantId: 'v1' })
-    expect(await ports.assets.useImage(session, workspace, { name: '无糖气泡水', type: 'prop', description: '薄荷绿罐装', imageRef: 'media_can' })).toEqual({ assetRef: 'prop_1', assetName: '无糖气泡水', stateRef: 'var_prop-1-base', created: true })
+    expect(await ports.assets.useImage(session, workspace, { name: '无糖气泡水', type: 'prop', description: '薄荷绿罐装', imageRef: 'media_can' })).toEqual({ assetRef: 'prop_1', assetName: '无糖气泡水', stateRef: 'var_prop-1-base', created: true, selection: expect.any(String), picture: expect.any(String) })
     expect(calls.assetWrites.slice(-3)).toEqual([
       { op: 'create', assetType: 'prop', name: '无糖气泡水', aliases: [], attributes: {}, description: '薄荷绿罐装' },
       { op: 'bind', assetId: 'asset_new', mediaObjectId: 'media_can', variantId: 'v_new', isPrimary: true },
       { op: 'link', episodeId: 'ep', assetId: 'asset_new' }])
     const before = calls.assetWrites.length
     expect(await ports.assets.useImage(session, workspace, { asset: 'char_9', imageRef: 'media_photo' })).toMatchObject({ problem: expect.stringContaining('No asset "char_9"') })
+    expect(await ports.assets.useImage(session, workspace, { asset: 'char_9', name: '她', type: 'character', imageRef: 'media_photo' })).toMatchObject({ problem: expect.stringContaining('No asset "char_9"') })
     expect(await ports.assets.useImage(session, workspace, { asset: 'char_1', state: 'var_char-1-9', imageRef: 'media_photo' })).toMatchObject({ problem: expect.stringContaining('no state') })
     expect(calls.assetWrites).toHaveLength(before)
+  })
+
+  test('a library no-op cannot create proof of a different primary', async () => {
+    const h = harness({ bindingRefused: true })
+    expect(await h.ports.assets.useImage(session, workspace, { asset: 'char_1', imageRef: 'media_wrong' }))
+      .toMatchObject({ problem: expect.stringContaining('not selected') })
+    expect(h.calls.assetWrites.some(row => row.op === 'link')).toBe(false)
+  })
+
+  test('a duplicate display name cannot select an arbitrary primary for an upload', async () => {
+    const h = harness({ assets: ['first', 'second'].map(refKey => ({ id: refKey, refKey, name: '主人公', variants: [], images: [] })) })
+    expect(await h.ports.assets.useImage(session, workspace, { name: '主人公', imageRef: 'media', type: 'character' }))
+      .toMatchObject({ problem: expect.stringContaining('ambiguous') })
+    expect(h.calls.assetWrites).toEqual([])
   })
 
   test('an image named to be rendered again runs although it has finished output, and one that is busy is left alone', async () => {
@@ -393,8 +729,27 @@ describe('production ports over the platform services', () => {
       report: { issues: [], adjustments: [] }, edges: [], nodes: [{ key: `node-${variantId}`, nodeType: 'image_generation', title: variantId, prompt: 'p', promptMentions: [], mediaSlots: [],
         taskDraft: { kind: 'image_generation', provider: 'p', model: 'm', prompt: 'p', params: {} },
         assetBinding: { storyAssetId: 'asset_1', variantId, refKey: 'char_1', isPrimary: true, profile: { renderKey: 'object_anchor', styleRevision: assetStyleRevision(undefined), ...(sourceRevision ? { sourceRevision } : {}) } } }] })
-    const { ports } = harness({ planItems: [item('v1', 'asset-v1-written-before-the-change'), item('v2')] })
+    const selected = item('v2')
+    const options = { planName: 'plan', runtime: [] as unknown[], planItems: [item('v1', 'asset-v1-written-before-the-change'), selected] }
+    const { ports, calls } = harness(options)
     expect(await ports.canvas.estimateAssetImages(session, workspace, { planId: 'plan' })).toEqual({ credits: 80, units: [{ label: '参考图', count: 1 }] })
+    // B15. Only a fresh, unspecified request may use the latest plan. The next checks use the stored plan id.
+    const prepare = ports.canvas.prepareAssetRuns!
+    const first = await prepare(session, workspace, {})
+    expect(first.summary).toContain('var_char-1-base')
+    const terms = first.targets.map(target => target.terms)
+    expect(terms).toMatchObject([{ key: 'asset_section_ep', selection: { planId: 'plan', replace: false }, charges: [{ credits: 12 }] }])
+    await expect(first.withoutRunning!([terms[0]!.charges[0]!.key])).rejects.toMatchObject({ code: 'already_running' })
+    options.planName = 'new-plan'
+    expect((await prepare(session, workspace, {}, terms)).targets[0]!.terms).toEqual(terms[0]!)
+    await expect(prepare(session, workspace, { planId: 'other' })).rejects.toMatchObject({ code: 'plan_changed' })
+    await expect(prepare(session, workspace, { regenerate: ['bad-state'] })).rejects.toMatchObject({ code: 'plan_changed' })
+    // B16. Changing the plan in place also invalidates the original terms, even if the price stays equal.
+    Object.assign(selected.nodes[0]!.assetBinding, { replacePrimary: true })
+    expect((await prepare(session, workspace, {}, terms)).targets[0]!.terms.semanticHash).not.toBe(terms[0]!.semanticHash)
+    options.runtime.push({ nodeId: terms[0]!.charges[0]!.key, status: 'running' })
+    expect((await prepare(session, workspace, {}, terms)).targets[0]!.skip).toBe('already_running')
+    expect(calls.createdRuns).toEqual([])
   })
 
   test('the generation settings chosen when starting become the new canvas\'s own; real-person mode is switched alone, or refused with the reason', async () => {
@@ -438,7 +793,7 @@ describe('production ports over the platform services', () => {
     expect(calls.messages[0]).toMatchObject({ runIntent: { mode: 'write_episode_storyboard', skipReview: true } })
   })
 
-  test('a chain run that failed on a passing provider fault is sent once more, and the retry answers', async () => {
+  test('B17: checking a transient failure cannot publish a replacement chain message', async () => {
     const failed = (id: string, clientId: string) => ({ id, threadId: 't', assistantMessageId: `a_${id}`, userMessageId: `u_${id}`, status: 'failed', errorCode: 'AI_PROVIDER_NETWORK',
       chainKey: 'writing.storyboard', runIntent: { mode: 'write_episode_storyboard', skipReview: true }, documentTarget: { docType: 'storyboard', episodeId: 'ep' }, clientId })
     const { ports, calls } = harness({
@@ -446,17 +801,18 @@ describe('production ports over the platform services', () => {
       messages: { u_net: { clientMessageId: 'call_9', parts: [{ type: 'text', text: '写分镜' }, { type: 'image', mediaObjectId: 'media_face', alt: 'face.png' }] }, u_again: { clientMessageId: 'call_9:retry', parts: [{ type: 'text', text: '写分镜' }] },
         u_refused: { clientMessageId: 'call_8', parts: [{ type: 'text', text: '写分镜' }] } },
     })
-    expect(await ports.chains.status(session, 'net')).toBe('pending')
-    expect(calls.messages).toEqual([{ threadId: 't', clientMessageId: 'call_9:retry', chainKey: 'writing.storyboard', runIntent: { mode: 'write_episode_storyboard', skipReview: true },
-      documentTarget: { docType: 'storyboard', episodeId: 'ep' }, parts: [{ type: 'text', text: '写分镜' }, { type: 'image', mediaObjectId: 'media_face', alt: 'face.png' }] }])
-    // A retry that fails too is the result, and a refusal by the platform is never retried.
+    for (let probe = 0; probe < 3; probe++) {
+      expect(await ports.chains.status(session, 'net')).toBe('failed')
+      expect((await ports.chains.outcome(session, 'net')).status).toBe('failed')
+    }
     expect(await ports.chains.status(session, 'again')).toBe('failed')
     expect(await ports.chains.status(session, 'refused')).toBe('failed')
-    expect(calls.messages).toHaveLength(1)
-    // The job follows the retry by its run id; the retry itself and a refusal have none.
-    expect(await ports.chains.retry(session, 'net')).toStartWith('run_for_msg_')
+    expect(await ports.chains.retry(session, 'net')).toBeUndefined()
+    expect(calls.messages).toHaveLength(0)
     expect(await ports.chains.retry(session, 'again')).toBeUndefined()
     expect(await ports.chains.retry(session, 'refused')).toBeUndefined()
+    expect(calls.messages).toHaveLength(0)
+    expect(calls.threads).toHaveLength(0)
   })
 
   test('a model that stayed silent until our own wait ran out is not sent again, and the agent is told what happened', async () => {

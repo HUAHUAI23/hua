@@ -8,7 +8,7 @@ import { z } from 'zod'
 const id = z.string().min(1).max(200)
 const isoDateTime = z.string().datetime()
 
-export const MAX_COMPOSITION_CLIPS = 120
+export const MAX_COMPOSITION_CLIPS = 1024
 
 export const CompositionClipSchema = z.object({
   mediaObjectId: id,
@@ -28,10 +28,23 @@ export const CompositionClipSchema = z.object({
 }).refine(clip => clip.trimStartMs === undefined || clip.trimEndMs === undefined || clip.trimEndMs > clip.trimStartMs, {
   message: 'The trim must end after it starts.', path: ['trimEndMs'] })
 
+const ms = z.number().int().min(0).max(86_400_000)
+export const AudioRegionSchema = z.object({
+  id, mediaObjectId: id, trackId: id, linkedClipId: id.optional(),
+  startMs: ms, sourceInMs: ms, sourceOutMs: ms,
+  gainDb: z.number().min(-96).max(24).default(0),
+  fadeInMs: ms.default(0), fadeOutMs: ms.default(0), mute: z.boolean().default(false),
+}).refine(r => r.sourceOutMs > r.sourceInMs && r.fadeInMs + r.fadeOutMs <= r.sourceOutMs - r.sourceInMs,
+  'The source range must be positive and contain both fades.')
+export type AudioRegion = z.infer<typeof AudioRegionSchema>
+export const AudioRegionsSchema = z.array(AudioRegionSchema).max(512)
+  .refine(items => new Set(items.map(r => r.id)).size === items.length, 'Duplicate audio region ID.')
+
 export const CompositionTimelineSchema = z.object({
   audioCrossfadeMs: z.number().int().min(0).max(100).optional(),
   sourceEdit: z.object({ documentId: id, version: z.number().int().positive(), hash: z.string().max(128) }).optional(),
   preview: z.object({ sourceMediaObjectId: id, spec: z.literal('edit-v1') }).optional(),
+  audioRegions: AudioRegionsSchema.optional(),
   clips: z.array(CompositionClipSchema).min(1).max(MAX_COMPOSITION_CLIPS),
 })
 

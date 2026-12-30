@@ -17,22 +17,34 @@ import { threadClient } from './thread-client'
 
 const PAGE = 40
 
+/** An event refresh may have started before a message or a decision was accepted. */
+export function currentSession(old: AgentSession | undefined, next: AgentSession): AgentSession {
+  if (!old || old.id !== next.id) return next
+  if (old.revision !== undefined && next.revision !== undefined && next.revision < old.revision) return old
+  const closed = new Map(old.gates.filter(gate => gate.status !== 'open').map(gate => [gate.id, gate]))
+  if (!next.gates.some(gate => gate.status === 'open' && closed.has(gate.id))) return next
+  const gates = next.gates.map(gate => gate.status === 'open' ? closed.get(gate.id) ?? gate : gate)
+  return { ...next, gates, openGates: gates.filter(gate => gate.status === 'open').length }
+}
+
 export function useSession(id: string) {
   // Unknown until the session is read once; the socket's own state then decides how often to look.
   const threadId = useQueryClient().getQueryData<AgentSession>(agentKeys.session(id))?.threadId
   const live = useChatThreadRealtimeConnected(threadId)
   return useQuery({
     queryKey: agentKeys.session(id), queryFn: ({ signal }) => agentsClient.sessions.get(id, signal), retry: false,
+    structuralSharing: (old, next) => currentSession(old as AgentSession | undefined, next as AgentSession),
     // Polling only catches an event that never arrived: relaxed while the socket is open, gone when nothing is in flight.
     refetchInterval: query => {
       const session = query.state.data
+      if (session?.openGates && !live) return 15_000
       if (!session || (session.status !== 'running' && session.status !== 'waiting_jobs' && session.workStatus !== 'working' && session.workStatus !== 'reconciling')) return false
       return live ? CHAT_REALTIME_FALLBACK_MS * 2 : 6_000
     },
   })
 }
 
-export const writeSession = (client: QueryClient, session: AgentSession): void => { client.setQueryData(agentKeys.session(session.id), session) }
+export const writeSession = (client: QueryClient, session: AgentSession): void => { client.setQueryData<AgentSession>(agentKeys.session(session.id), old => currentSession(old, session)) }
 
 export const writeSessionMessages = (client: QueryClient, sessionId: string, messages: readonly ChatMessage[]): void => {
   client.setQueryData<AgentChatMessageListCache>(agentKeys.messages(sessionId), current => messages.reduce<AgentChatMessageListCache | undefined>((next, message) => upsertChatMessage(next, message), current))
@@ -83,7 +95,19 @@ export function useSessionEvents(sessionId: string, threadId: string | undefined
     let stream: ChatStreamConsumer | undefined
     let steps: ChatStepEventBuffer | undefined
     const reads = createRefreshCoalescer(queryKey => { void client.invalidateQueries({ queryKey }) })
-    const refresh = (kind: string) => { for (const queryKey of sessionRefreshKeys(sessionId, kind)) reads.request(queryKey) }
+    const roomReads = createRefreshCoalescer(queryKey => {
+      const state = client.getQueryState(queryKey)
+      if (!state) return
+      // TanStack reuses the initial read while data is undefined. Abort it on a
+      // signal to avoid missing a handoff that committed during that first read.
+      if (state.data === undefined && state.fetchStatus === 'fetching') {
+        void client.cancelQueries({ queryKey }).then(() => client.invalidateQueries({ queryKey }))
+      } else void client.invalidateQueries({ queryKey })
+    })
+    const refresh = (kind: string) => {
+      const keys = sessionRefreshKeys(sessionId, kind)
+      for (const queryKey of keys) (queryKey[0] === 'editing-room' ? roomReads : reads).request(queryKey)
+    }
     const close = keepSocketOpen(() => chatEventUrl(threadId), 'mina-chat', {
       message: (data, socket) => {
         const event = parseChatEvent(data)
@@ -131,6 +155,6 @@ export function useSessionEvents(sessionId: string, threadId: string | undefined
       },
       closed: () => { presence(false); stream?.flush(); steps?.flush() },
     })
-    return () => { close(); presence(false); stream?.close(); steps?.close(); reads.dispose() }
+    return () => { close(); presence(false); stream?.close(); steps?.close(); reads.dispose(); roomReads.dispose() }
   }, [client, sessionId, threadId])
 }

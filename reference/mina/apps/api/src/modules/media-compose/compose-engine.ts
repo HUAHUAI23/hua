@@ -137,6 +137,7 @@ export const joinArguments = (list: string, output: string, threads: number): st
 export interface ComposeResult { method: 'copy' | 'encode'; durationMs: number; width: number; height: number; peakRssBytes?: number }
 
 export interface ComposeOptions {
+  layers?: AudioLayer[]
   audioCrossfadeMs?: number
   advanced?: boolean
   workDir: string
@@ -177,11 +178,16 @@ export const composeClips = async (inputs: readonly ComposeInput[], output: stri
   }
   options.onStage?.('reading clips')
   const probes: ClipProbe[] = []
-  for (const input of inputs) probes.push(await probeClip(input.path, options.signal))
+  const known = new Map<string, ClipProbe>()
+  for (const input of inputs) {
+    const probe = known.get(input.path) ?? await probeClip(input.path, options.signal)
+    known.set(input.path, probe)
+    probes.push(probe)
+  }
   const durationMs = timelineDurationMs(inputs, probes)
   const frame = frameOf(probes)
   const done = (method: ComposeResult['method']): ComposeResult => ({ method, durationMs, ...frame, ...(peakRssBytes !== undefined ? { peakRssBytes } : {}) })
-  if (!options.advanced && options.audioCrossfadeMs === undefined && canStreamCopy(inputs, probes)) {
+  if (!options.layers?.length && !options.advanced && options.audioCrossfadeMs === undefined && canStreamCopy(inputs, probes)) {
     options.onStage?.('joining by copy')
     const list = await listFile(options.workDir, 'clips.txt', inputs.map(input => input.path))
     try {
@@ -192,20 +198,48 @@ export const composeClips = async (inputs: readonly ComposeInput[], output: stri
       if (options.signal?.aborted) throw error
     }
   }
-  if (options.advanced || options.audioCrossfadeMs !== undefined || inputs.some(editsBeyondTrim)) {
+  if (options.layers?.length || options.advanced || options.audioCrossfadeMs !== undefined || inputs.some(editsBeyondTrim)) {
     options.onStage?.('encoding timeline')
-    await run(timelineArguments(inputs, probes, frame, output, threads, options.audioCrossfadeMs ?? 30), durationMs)
+    const fade = options.audioCrossfadeMs ?? 30
+    if (inputs.length <= 48) {
+      await run(timelineArguments(inputs, probes, frame, output, threads, fade, options.layers), durationMs)
+    } else {
+      // Render with neighbours on both sides of each boundary. Crop the overlapping
+      // handles in frames and samples, then mix independent regions once in project time.
+      const placed = placeClips(inputs, probes)
+      const parts: ComposeInput[] = []
+      const info: ClipProbe[] = []
+      const frameAt = (time: number) => Math.round(time * 30 / 1000)
+      for (let i = 0; i < inputs.length; i += 32) {
+        const next = Math.min(inputs.length, i + 32)
+        const first = Math.max(0, i - 2), last = Math.min(inputs.length, next + 2)
+        const from = placed[i]!.start, to = placed[next]?.start ?? durationMs
+        const count = frameAt(to)-frameAt(from)
+        if (count <= 0) continue
+        const offset = from - placed[first]!.start
+        const path = join(options.workDir, `render-${i}.mov`)
+        const args = timelineArguments(inputs.slice(first,last),probes.slice(first,last),frame,path,threads,fade)
+        const filter = args.indexOf('-filter_complex')+1
+        args[filter] += `;[v]tpad=stop_mode=clone:stop_duration=0.1,trim=start_frame=${frameAt(offset)}:end_frame=${frameAt(offset)+count},setpts=PTS-STARTPTS[partv];[a]apad,atrim=start_sample=${offset*48}:end_sample=${(offset+to-from)*48},asetpts=PTS-STARTPTS[parta]`
+        args.splice(filter+1,args.length, '-map','[partv]','-map','[parta]','-c:v','libx264','-crf','16','-preset','veryfast','-threads',String(threads),'-c:a','pcm_s16le',path)
+        await run(args, to-from)
+        parts.push({path,trimEndMs:to-from})
+        info.push({ ...await probeClip(path,options.signal), durationMs:to-from })
+      }
+      await run(timelineArguments(parts,info,frame,output,threads,0,options.layers),durationMs)
+    }
     const actual = await probeClip(output, options.signal)
     if (Math.abs(actual.durationMs - durationMs) > 1000 / 30 + 1) throw new Error(`Timeline duration ${actual.durationMs} ms differs from its clips (${durationMs} ms) by more than one frame.`)
     return { ...done('encode'), durationMs: actual.durationMs }
   }
+  const lastUse = new Map(inputs.map((input, index) => [input.path, index]))
   const parts: string[] = []
   for (const [index, input] of inputs.entries()) {
     options.onStage?.(`encoding clip ${index + 1}/${inputs.length}`)
     const part = join(options.workDir, `part-${String(index).padStart(3, '0')}.mov`)
     await run(normalizeArguments(input, probes[index]!, frame, part, threads), clipDurationMs(input, probes[index]!))
     parts.push(part)
-    if (options.removeInputs) await rm(input.path, { force: true })
+    if (options.removeInputs && lastUse.get(input.path) === index) await rm(input.path, { force: true })
   }
   options.onStage?.('joining encoded clips')
   await run(joinArguments(await listFile(options.workDir, 'parts.txt', parts), output, threads), durationMs)
@@ -236,7 +270,8 @@ const cropFilter = (reframe: NonNullable<ComposeInput['reframe']>): string => {
  * the picture cut moved by the clip's audioShiftMs, the sound on each side reaching past it by half the
  * crossfade; a dissolve crossfades the sound over the dissolve. Sound beyond the footage is silence.
  */
-export function timelineArguments(inputs: readonly ComposeInput[], probes: readonly ClipProbe[], frame: Frame, output: string, threads = 2, crossfadeMs = 30): string[] {
+type AudioLayer = NonNullable<import('@mina/contracts/modules/media/composition').CompositionTimeline['audioRegions']>[number] & { path: string }
+export function timelineArguments(inputs: readonly ComposeInput[], probes: readonly ClipProbe[], frame: Frame, output: string, threads = 2, crossfadeMs = 30, layers: AudioLayer[] = []): string[] {
   const FPS = 30, frameAt = (ms: number) => Math.round(ms * FPS / 1000)
   const placed = placeClips(inputs, probes), total = placed.at(-1)?.end ?? 0
   const graph: string[] = []
@@ -296,7 +331,18 @@ export function timelineArguments(inputs: readonly ComposeInput[], probes: reado
     graph.push(overlap > 0 ? `[${audio}][a${i}]acrossfade=d=${seconds(overlap)}:c1=tri:c2=tri[${next}]` : `[${audio}][a${i}]concat=n=2:v=0:a=1[${next}]`)
     audio = next
   }
+  const active = layers.filter(r => !r.mute && r.startMs < total)
+  if (active.length) {
+    const sources = active.map((r, index) => {
+      const fadeIn = r.fadeInMs ? `,afade=t=in:d=${seconds(r.fadeInMs)}` : ''
+      const fadeOut = r.fadeOutMs ? `,afade=t=out:st=${seconds(r.sourceOutMs-r.sourceInMs-r.fadeOutMs)}:d=${seconds(r.fadeOutMs)}` : ''
+      graph.push(`[${inputs.length+index}:a:0]atrim=start=${seconds(r.sourceInMs)}:end=${seconds(r.sourceOutMs)},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume=${r.gainDb}dB${fadeIn}${fadeOut},adelay=${r.startMs}:all=1[layer${index}]`)
+      return `[layer${index}]`
+    })
+    graph.push(`[${audio}]${sources.join('')}amix=inputs=${active.length+1}:duration=first:normalize=0,alimiter=limit=0.98:level=0:latency=1[mixed]`)
+    audio = 'mixed'
+  }
   graph.push(`[${audio}]apad,atrim=duration=${seconds(total)}[a]`)
-  return ['-filter_complex_threads', '1', ...inputs.flatMap(input => ['-threads', '1', '-i', input.path]), '-filter_complex', graph.join(';'),
+  return ['-filter_complex_threads', '1', ...[...inputs, ...active].flatMap(input => ['-threads', '1', '-i', input.path]), '-filter_complex', graph.join(';'),
     '-map', '[v]', '-map', '[a]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-threads', String(threads), '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', output]
 }

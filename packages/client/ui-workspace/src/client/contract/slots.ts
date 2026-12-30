@@ -370,6 +370,7 @@ export type RowToast =
   | { kind: 'unpinFailed' }
   | { kind: 'archivedNotOpenable' }
   | { kind: 'defaultWorkspaceFailed' }
+  | { kind: 'directoryUnavailable'; workspace: WorkspaceView; permissionDenied: boolean }
   | { kind: 'forkRequiresOpen'; sessionId: SessionId }
   | { kind: 'shortcutForkFailed'; reason: 'unavailable' | 'failed' }
   /**
@@ -586,7 +587,10 @@ export type WorkspacePickerProps =
  * flow opens. Once the list is ready with no Workspaces, an open request
  * raises the directory flow directly and calls `onClose`.
  */
-export type WorkspacePickerInput = EmptyWorkspaceOwnerProps
+export type WorkspacePickerInput = EmptyWorkspaceOwnerProps & {
+  /** Start with a specific registration's recovery dialog instead of the menu. */
+  recovery?: Extract<RowToastState, { kind: 'directoryUnavailable' }>
+}
 
 /** Complete props of the `workspace.picker` Factory definition. */
 export type WorkspacePickerFactoryProps = FactoryComponentPropsOf<'workspace.picker'>

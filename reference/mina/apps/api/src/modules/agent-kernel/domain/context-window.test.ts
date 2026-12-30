@@ -59,6 +59,19 @@ describe('bounded Agent working context', () => {
     expect(String(original.payload.text).length).toBeGreaterThan(20_000)
   })
 
+  test('long requests retain closing instructions, attachments and a source reference across handoffs', () => {
+    const text = '开头' + '文'.repeat(999_992) + '请总结全文。'
+    const source = item(1, 'user', { text, attachments: [{ handle: 'doc:1', kind: 'file', name: 'source' }] })
+    const entries = renderTranscript([source], { budget: 2200 }).entries
+    expect(estimateTokens(entries)).toBeLessThanOrEqual(2200)
+    const view = JSON.stringify(entries)
+    for (const phrase of ['开头', '请总结全文。', 'messageSeq=1', 'doc:1']) expect(view).toContain(phrase)
+    const prefix = handoffPrefix([source, ...Array.from({ length: 12 }, (_, i) => batch(i * 2 + 2, '文'.repeat(350))).flat()], 4000)
+    expect(handoffSource(prefix)).toContain('请总结全文。')
+    expect(estimateTokens(handoffSource(prefix))).toBeLessThanOrEqual(2000)
+    expect(source.payload.text === text).toBe(true)
+  })
+
   test('a paged window reports a readable range and keeps recent evidence beside a large user request', () => {
     const items = [item(1, 'user', { text: 'Keep the selected model. ' + 'Long requirement. '.repeat(2000) }), ...batch(700)]
     const projected = renderTranscript(items, { budget: 1400, omittedRange: { from: 2, through: 699 } })

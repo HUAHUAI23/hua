@@ -1,7 +1,7 @@
 import type { CompositionTimeline, MediaComposition, MediaCompositionStatus } from '@mina/contracts/modules/media/composition'
 import { and, asc, desc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm'
 
-import type { MinaDbClient } from '../../db/client'
+import type { MinaDbClient, MinaDbTransaction } from '../../db/client'
 import { mediaCompositions } from '../../db/schema'
 
 type Row = typeof mediaCompositions.$inferSelect
@@ -35,6 +35,7 @@ export interface ClaimOutcome {
 }
 
 export interface MediaCompositionsRepository {
+  insert?(input: Parameters<MediaCompositionsRepository['create']>[0], tx: MinaDbTransaction): Promise<{ record: CompositionRecord; created: boolean }>
   create(input: { id: string; accountId: string; userId?: string; ownerRef: string; workflowId?: string; clientRequestId?: string; timeline: CompositionTimeline }): Promise<{ record: CompositionRecord; created: boolean }>
   find(accountId: string, id: string): Promise<CompositionRecord | undefined>
   findByClientRequestId(accountId: string, clientRequestId: string): Promise<CompositionRecord | undefined>
@@ -51,16 +52,28 @@ export interface MediaCompositionsRepository {
   cancel(accountId: string, id: string): Promise<CompositionRecord | undefined>
 }
 
+/** Serialize publication and delivery of an owner's latest export, including a concurrent first export. */
+export const lockCompositionOwner = async (tx: MinaDbTransaction, accountId: string, ownerRef: string) => {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${accountId}), hashtext(${'composition:' + ownerRef}))`)
+}
+
 export class DrizzleMediaCompositionsRepository implements MediaCompositionsRepository {
   constructor(private readonly db: MinaDbClient) {}
 
   async create(input: Parameters<MediaCompositionsRepository['create']>[0]): Promise<{ record: CompositionRecord; created: boolean }> {
-    const [row] = await this.db.insert(mediaCompositions).values({
+    return this.db.transaction(async tx => {
+      await lockCompositionOwner(tx, input.accountId, input.ownerRef)
+      return this.insert(input, tx)
+    })
+  }
+
+  async insert(input: Parameters<MediaCompositionsRepository['create']>[0], tx: MinaDbTransaction) {
+    const [row] = await tx.insert(mediaCompositions).values({
       id: input.id, accountId: input.accountId, createdByUserId: input.userId ?? null, ownerRef: input.ownerRef, workflowId: input.workflowId ?? null,
       clientRequestId: input.clientRequestId ?? null, timeline: input.timeline,
     }).onConflictDoNothing().returning()
     if (row) return { record: fromRow(row), created: true }
-    const [existing] = input.clientRequestId ? await this.db.select().from(mediaCompositions)
+    const [existing] = input.clientRequestId ? await tx.select().from(mediaCompositions)
       .where(and(eq(mediaCompositions.accountId, input.accountId), eq(mediaCompositions.clientRequestId, input.clientRequestId))).limit(1) : []
     if (!existing) throw new Error('Failed to create the composition.')
     return { record: fromRow(existing), created: false }
@@ -84,7 +97,7 @@ export class DrizzleMediaCompositionsRepository implements MediaCompositionsRepo
 
   async listForOwner(accountId: string, ownerRef: string, limit: number): Promise<CompositionRecord[]> {
     const rows = await this.db.select().from(mediaCompositions)
-      .where(and(eq(mediaCompositions.accountId, accountId), eq(mediaCompositions.ownerRef, ownerRef))).orderBy(desc(mediaCompositions.createdAt)).limit(limit)
+      .where(and(eq(mediaCompositions.accountId, accountId), eq(mediaCompositions.ownerRef, ownerRef))).orderBy(desc(mediaCompositions.createdAt), desc(mediaCompositions.id)).limit(limit)
     return rows.map(fromRow)
   }
 

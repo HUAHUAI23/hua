@@ -55,6 +55,9 @@ export const ModelCallDiagnosticsSchema = z.object({
   /** Version of shared failure classification; absent on historical observations. */
   classificationVersion: z.number().int().positive().optional(),
   protocolMode: z.enum(['schema', 'json', 'text']).optional(),
+  /** Stable across compaction, protocol fallbacks, completion requests and transient retries. */
+  logicalStepId: z.string().regex(/^[A-Za-z0-9_.-]{1,128}$/).optional(),
+  toolProtocol: z.enum(['native', 'envelope', 'none']).optional(),
   callKind: z.enum(['creative', 'structured', 'auxiliary']).optional(),
   callAttempt: z.number().int().positive().optional(),
   requestCharacters: z.number().int().nonnegative().optional(),
@@ -93,6 +96,10 @@ export const ModelCallDiagnosticsSchema = z.object({
   /** Which local connection/generation timer fired; unobservable upstream timeouts leave this absent. */
   timeoutPhase: z.enum(['connect', 'first_chunk', 'idle', 'total']).optional(),
   queueWaitMs: milliseconds.optional(),
+  activeAtAdmission: z.number().int().positive().optional(),
+  admissionCapacity: z.number().int().positive().optional(),
+  /** Interval between the first and last meaningful deltas, within the call's duration. */
+  outputMs: milliseconds.optional(),
   firstChunkMs: milliseconds.optional(),
   lastChunkMs: milliseconds.optional(),
   firstTextMs: milliseconds.optional(),

@@ -28,6 +28,8 @@ export interface ResolveWorkflowNodeMediaInput {
   run: {
     accountId: string
     id: string
+    /** Presence means the restricted run pins all ordinary reads, including an absent optional input. */
+    deferredSources?: readonly string[]
     runMode: WorkflowRunMode
     workflowId: string
   }
@@ -187,9 +189,11 @@ export class WorkflowMediaResolver {
 
     const sourceNode = await input.getSourceNode(item.source.nodeId)
     // A source the run left unpinned is read as it is now: its latest successful version.
-    const pinned = sourceNode && isMediaWorkflowNode(sourceNode) ? sourceNode.data.mediaView : undefined
+    const deferred = isContinuationItem(item) && input.run.deferredSources?.includes(item.source.nodeId)
+    const pinned = !deferred && sourceNode && isMediaWorkflowNode(sourceNode) ? sourceNode.data.mediaView : undefined
+    const follow = deferred || input.run.deferredSources === undefined
     const taskId = sourceNode && isMediaWorkflowNode(sourceNode)
-      ? pinned?.taskId ?? await input.getLatestSucceededTaskId?.(sourceNode.id) : undefined
+      ? pinned?.taskId ?? (follow ? await input.getLatestSucceededTaskId?.(sourceNode.id) : undefined) : undefined
     const view = taskId ? { ...(pinned?.taskId ? pinned : {}), taskId } : undefined
     const missing = (message: string): null => {
       if (item.required && sourceNode && isContinuationItem(item)) throw continuationSourceMissingError(sourceNode)

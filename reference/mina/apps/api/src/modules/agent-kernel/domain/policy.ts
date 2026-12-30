@@ -20,13 +20,12 @@ export const decideCall = (input: CallPolicyInput): CallDecision => {
   if (input.sideEffect !== 'spend') return { action: 'run' }
   const { limit, spent, reserved } = input.budget
   const over = limit === undefined || input.estimate <= 0 ? 0 : Math.max(0, spent + reserved + input.estimate - limit)
-  // Past the budget every mode asks, and approving is what adds the difference.
+  // Applies to ordinary calls only. A media batch never raises the budget.
   if (over > 0) return { action: 'approve', overBudgetBy: over }
   if (input.autonomy === 'auto') return { action: 'run' }
   return input.granted ? { action: 'run' } : { action: 'approve' }
 }
 
-/** After a draft is written: only a person who asked to confirm every step reviews it. */
 /** Every draft in "confirm each step"; in "confirm at key points" only the pack's key decisions. */
 export const reviewsCheckpoint = (autonomy: AgentAutonomy, checkpoint: string | undefined, key = false): boolean =>
   Boolean(checkpoint) && (autonomy === 'step' || (autonomy === 'checkpoint' && key))

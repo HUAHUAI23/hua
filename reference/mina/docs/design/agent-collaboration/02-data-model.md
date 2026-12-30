@@ -94,8 +94,8 @@ export const storyAssetImages = pgTable(
     mediaObjectId: text('media_object_id').notNull().references(() => mediaObjects.id),
     refKey: text('ref_key').notNull(),        // 'img_<shortId>' — globally unique
     profile: jsonb('profile').$type<StoryAssetImageProfile>(),
-    // renderKey (which view of the state), description (what this image is:
-    // angle, close-up, or a shot's keyframe), framing, viewAngle, tags[]
+    // renderKey links a generation to its target. Use description and tags[]
+    // for the visible content, including pose, framing and camera angle.
     isPrimary: boolean('is_primary').notNull().default(false),
     sortOrder: integer('sort_order').notNull().default(0),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),

@@ -7,21 +7,77 @@ import { MediaObservationSchema, type MediaObservation, type MediaViewingResult 
 import type { ScratchSpace } from '../../lib/process/scratch'
 import { HttpError } from '../../lib/http/http-error'
 import type { ReferenceMedia } from '../reference-video/reference-video.service'
-import { audioClip, detectHardCuts, detectSilence, probeVideo, proxyClip } from './media-processing'
+import { measureAudio, audioClip, detectHardCuts, detectSilence, probeVideo, proxyClip } from './media-processing'
 import { frameSheets, soundTimeline, type ViewingRange } from './processing'
 import type { ViewingKey, ViewingRepository } from './viewing.repository'
 
 export interface ViewingModel {
   key: string; video: boolean; vision: boolean
   observe(input: { method: 'video' | 'frames'; from: number; to: number; frames?: Array<{ times: number[]; bytes: Uint8Array }>; video?: Uint8Array | string; mime?: string; signal: AbortSignal }): Promise<{ result: MediaObservation; tokens: number }>
+  listen?(bytes: Uint8Array, startMs: number, signal: AbortSignal): Promise<{ summary: string; tokens: number }>
   rejectVideo(reason: string): void
   transcribe?(bytes: Uint8Array, signal?: AbortSignal): Promise<Array<{ start: number; end: number; text: string }>>
 }
 export type ViewingResult = MediaViewingResult
 export class MediaViewingService {
   constructor(private readonly deps: { media: ReferenceMedia; repository: ViewingRepository; scratch: ScratchSpace; maxBytes?: number }) {}
+  private audioCache = new Map<string,ReturnType<typeof measureAudio>>()
+  async audio(accountId:string, mediaObjectId:string) {
+    const source = await this.deps.media.getReadyMediaObject(accountId,mediaObjectId)
+    const key=JSON.stringify([accountId,mediaObjectId])
+    const cached=this.audioCache.get(key)
+    if(cached) return cached
+    const max=this.deps.maxBytes ?? 512*1024**2
+    const work=this.deps.scratch.use('mina-audio-',(source.byteSize??max)+1024**2,async dir=>{
+      const signal=AbortSignal.timeout(180000)
+      const path=join(dir.path,'source')
+      await pipeline(Readable.fromWeb(await this.deps.media.readObjectStream(accountId,mediaObjectId,max,signal) as never),createWriteStream(path),{signal})
+      return measureAudio(path,signal)
+    })
+    if(this.audioCache.size>=256) this.audioCache.delete(this.audioCache.keys().next().value!)
+    this.audioCache.set(key,work)
+    try { return await work } catch(error){ this.audioCache.delete(key); throw error }
+  }
   async watch(accountId: string, mediaObjectId: string, range: [number, number] | undefined, model: ViewingModel, signal?: AbortSignal, detail: 'quality' | 'economy' = 'economy'): Promise<ViewingResult> {
     const source = await this.deps.media.getReadyMediaObject(accountId, mediaObjectId)
+    if (source.kind === 'audio') {
+      signal?.throwIfAborted()
+      const measured = await this.audio(accountId, mediaObjectId)
+      signal?.throwIfAborted()
+      const start = Math.round(range?.[0] ?? 0)
+      const end = Math.min(measured.durationMs, Math.round(range?.[1] ?? measured.durationMs))
+      if (start < 0 || end <= start) throw new HttpError(422, 'MEDIA_VIEWING_RANGE', 'Choose a range inside this audio file.')
+      const pauses = measured.silence.filter(s => s.startMs < end && s.endMs > start)
+        .map(s => ({ from: Math.max(start, s.startMs) / 1000, to: Math.min(end, s.endMs) / 1000 }))
+      const from = Math.floor(start * measured.waveform.length / measured.durationMs)
+      const to = Math.ceil(end * measured.waveform.length / measured.durationMs)
+      const levels = measured.waveform.slice(from, to)
+      let heard: { summary: string; tokens: number } | undefined
+      if (model.listen && end - start <= 120000) {
+        const max = this.deps.maxBytes ?? 512 * 1024 ** 2
+        const stop = signal ? AbortSignal.any([signal, AbortSignal.timeout(180000)]) : AbortSignal.timeout(180000)
+        try {
+          heard = await this.deps.scratch.use('mina-listen-', (source.byteSize ?? max) + 1024 ** 2, async dir => {
+            const path = join(dir.path, 'source')
+            await pipeline(Readable.fromWeb(await this.deps.media.readObjectStream(accountId, mediaObjectId, max, stop) as never), createWriteStream(path), { signal: stop })
+            const bytes = await audioClip(path, start / 1000, end / 1000, dir.path, stop)
+            return model.listen!(bytes, start, stop)
+          })
+        } catch (error) {
+          signal?.throwIfAborted()
+          // Only a model without audio support can degrade to measurements here.
+          // Propagate policy, quota, IO and other failures through normal job handling.
+          if (!(error instanceof Error) || !/^(Audio unavailable|unsupported)$|(?:audio|file).{0,48}(?:unsupported|not supported)|(?:unsupported|does not support).{0,48}audio/i.test(error.message)) throw error
+        }
+      }
+      const summary = heard?.summary.slice(0, 7000) ?? (end - start > 120000
+        ? 'Waveform only. Use ranges of up to 120 seconds for native audio analysis.'
+        : 'Waveform only. Timbre, words and rhythm have not been verified.')
+      return { mediaObjectId, range: [start, end], method: heard ? 'audio' : 'waveform', cached: false,
+        tokens: heard?.tokens ?? 0, sourceDurationMs: measured.durationMs,
+        result: { picture: [], defects: [], usable: [], sound: { speech: [], recognized: false, pauses },
+          summary: summary + '\nNormalized peaks at ' + (measured.durationMs / measured.waveform.length).toFixed(1) + ' ms intervals from bin ' + from + ': ' + JSON.stringify(levels) } }
+    }
     const image = source.kind === 'image'
     if (!model.vision && (!model.video || image)) throw new HttpError(422, 'MEDIA_VIEWING_NO_VISION', { fallbackMessage: 'No model that can read images is available. The picture cannot be checked.' })
     const fromMs = range ? Math.round(range[0]) : 0

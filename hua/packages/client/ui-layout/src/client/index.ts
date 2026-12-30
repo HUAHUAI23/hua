@@ -358,12 +358,22 @@ function registerCanvas(ctx: Context): void {
       return ctx.remote.canvas.create({ title, ...(sessionId && { sessionId }) }).then(unwrap)
     },
     async ensureMainSession(canvasId, signal) {
-      const result = unwrap(await ctx.remote.canvasLayout.ensureMainSession({ canvasId, draft: true }))
+      const response = await ctx.remote.canvasLayout.ensureMainSession({ canvasId, draft: true })
+      signal.throwIfAborted()
+      if (!response.ok) {
+        ctx.uiWorkspace.reportDirectoryFailure(response.error)
+        throw response.error
+      }
+      const result = response.value
       await waitForSession(result.sessionId, signal)
+      ctx.uiWorkspace.checkSessionDirectory(result.sessionId, signal)
       return result
     },
     trackDraft: (sessionId, canvasId) => ctx.on('hua/canvas/draft-target', id => id === sessionId ? canvasId : undefined),
-    openSessionCanvas: sessionId => ctx.remote.canvasLayout.openSessionCanvas(sessionId).then(result => unwrap(result).canvasId),
+    openSessionCanvas: async (sessionId) => {
+      ctx.uiWorkspace.checkSessionDirectory(sessionId)
+      return unwrap(await ctx.remote.canvasLayout.openSessionCanvas(sessionId)).canvasId
+    },
     retain: (sessionId: import('@deepseek-ai/dsh-session/types').SessionId) => ctx.sessions.retain(sessionId, {
       source: 'huaCanvas',
       facets: { conversation: true },

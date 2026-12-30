@@ -58,5 +58,5 @@ export interface WorkflowRunNodeStateRepository {
   markNodeRunning(input: MarkNodeRunningInput): Promise<boolean>
   markNodeSucceeded(input: MarkNodeSucceededInput): Promise<boolean>
   summarizeRunStates(workflowRunId: string): Promise<WorkflowRunStateSummary>
-  tryMarkNodeStarting(input: TryMarkNodeStartingInput): Promise<boolean>
+  tryMarkNodeStarting(input: TryMarkNodeStartingInput, tx?: import('../../../db/client').MinaDbTransaction): Promise<boolean>
 }

@@ -10,9 +10,9 @@ import { join } from 'node:path'
 const root = join(import.meta.dir, '../../..')
 const sources = async (): Promise<Array<{ file: string; text: string }>> => {
   const files = [
-    'modules/agent-apps/aigc/guides.ts', 'modules/agent-apps/aigc/manifest.ts', 'modules/agent-capabilities/production/pack.ts',
-    ...(await readdir(join(root, 'modules/agent-capabilities/production/tools'))).filter(name => name.endsWith('.ts') && !name.endsWith('.test.ts'))
-      .map(name => `modules/agent-capabilities/production/tools/${name}`),
+    'modules/agent-apps/aigc/guides.ts', 'modules/agent-apps/aigc/manifest.ts', 'modules/agent-capabilities/video-studio/pack.ts',
+    ...(await readdir(join(root, 'modules/agent-capabilities/video-studio/tools'))).filter(name => name.endsWith('.ts') && !name.endsWith('.test.ts'))
+      .map(name => `modules/agent-capabilities/video-studio/tools/${name}`),
     ...(await readdir(join(root, 'modules/agent/chains/prompt-pack'), { recursive: true })).filter(name => name.endsWith('.md'))
       .map(name => `modules/agent/chains/prompt-pack/${name}`),
   ]

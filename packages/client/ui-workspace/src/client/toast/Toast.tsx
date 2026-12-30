@@ -45,6 +45,19 @@ export function WorkspaceToast({ seq, text, tone, holdMs, actions, onDone }: Wor
     {...actions === undefined ? {} : { actions }} />
 }
 
+/**
+ * Open the same recovery dialog for the sidebar, conversation and canvas.
+ * @param props - Failed registration and dismissal after recovery or cancellation.
+ * @returns The folder picker with the original registration selected.
+ */
+export function DirectoryRecovery(props: PropsRuntime<'workspace.toast', 'directoryUnavailable'> & PropsRenderFactories) {
+  const { dismissToast, renderFactorySlot, workspace, permissionDenied, seq } = props
+  return renderFactorySlot('workspace.picker', {
+    open: false, onClose: dismissToast, onPick: dismissToast,
+    recovery: { kind: 'directoryUnavailable', workspace, permissionDenied, seq },
+  }, { fallback: null })
+}
+
 /** Attach the selected folder or the Workspace created by the web picker. */
 export interface RecoveryActions {
   recover: (target: { path: string } | { workspaceId: WorkspaceId }) => Promise<void>

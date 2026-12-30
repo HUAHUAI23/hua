@@ -11,7 +11,8 @@ export const ShotCompileInputsSchema = z.object({
   /** Digest of the shot's own text: body, duration and title. */
   shot: z.string().min(1).max(64),
   /** The asset media each reference bound when it was compiled. */
-  refs: z.array(z.object({ ref: z.string().min(1).max(200), media: z.string().min(1).max(200) })).max(64).default([]),
+  refs: z.array(z.object({ ref: z.string().min(1).max(200), media: z.string().min(1).max(200),
+    assetId: z.string().optional(), variantId: z.string().optional() })).max(64).default([]),
   /** The style revision the prompt was written under; absent when no style applied. */
   style: z.string().max(200).optional(),
   /** Digest of the video prompt as the compiler wrote it; a node whose prompt differs was edited by hand. */
@@ -69,6 +70,7 @@ export const styleDigest = (style: { image?: unknown; video?: unknown } | undefi
 
 /** The parts of an asset this check reads; both full assets and lighter projections fit. */
 export interface CompileInputAsset {
+  id?: string | undefined
   refKey: string
   variants: ReadonlyArray<{ id: string; refKey: string }>
   images: ReadonlyArray<{ refKey: string; mediaObjectId: string; variantId?: string | undefined; isPrimary?: boolean | undefined }>
@@ -80,8 +82,15 @@ export interface CompileInputAsset {
  * A reference to an asset this scope cannot see counts as unchanged — absence of knowledge is not
  * evidence of change.
  */
-const referenceChanged = (entry: { ref: string; media: string }, assets: readonly CompileInputAsset[],
+const referenceChanged = (entry: ShotCompileInputs['refs'][number], assets: readonly CompileInputAsset[],
   bindingChanged?: ReferenceBindingJudge): boolean => {
+  // A missing exact ref is evidence of deletion only if its owner was loaded.
+  if (entry.assetId && entry.ref.startsWith('img_')) {
+    const owner = assets.find(asset => asset.id === entry.assetId)
+    if (!owner) return false
+    const named = owner.images.find(image => image.refKey === entry.ref)
+    return !named || named.mediaObjectId !== entry.media || (!!entry.variantId && named.variantId !== entry.variantId)
+  }
   const judged = bindingChanged?.(entry.ref, entry.media)
   if (judged === 'same') return false
   if (judged === 'changed') return true

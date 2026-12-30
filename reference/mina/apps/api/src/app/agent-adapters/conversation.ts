@@ -6,6 +6,7 @@ import type { AgentKernel } from '../../modules/agent-kernel/agent-kernel'
 import type { MaterialReader, Transcript, TranscriptCard, TurnRunner, TurnTrigger } from '../../modules/agent-kernel/public/ports'
 import { applicationFailure } from '../../modules/chat/chat-error-classifier'
 import { ConversationRunCancelledError } from '../../modules/chat/superseded-assistant-run'
+import { preserveRoomMessages } from './editroom-index'
 import { purgeThreads } from '../../modules/chat/chat-thread-purge.drizzle-repository'
 import type { ChatRepository } from '../../modules/chat/chat.repository'
 import type { ChatService } from '../../modules/chat/chat.service'
@@ -55,7 +56,10 @@ export const createTurnRunner = (chat: AgentChatRuntime, db: MinaDbClient): Turn
   // The conversation keeps the choice too: a segment queued without a model of its own answers with the conversation's.
   chooseModel: async (session, model) => { await chat.chooseThreadModel(session.accountId, session.threadId, model) },
   cancel: async (session, messageId) => { await chat.cancelAssistantMessage(session.accountId, session.threadId, messageId) },
-  purge: threadIds => purgeThreads(db, threadIds),
+  purge: async threadIds => {
+    await preserveRoomMessages(db, threadIds)
+    await purgeThreads(db, threadIds)
+  },
   pruneProcess: (before, limit) => chat.pruneRunSteps({ purpose: 'agent_session', before, limit }),
 })
 
@@ -85,7 +89,7 @@ export const createMaterialReader = (chat: AgentChatRuntime): MaterialReader => 
     const message = await chat.getMessage(session.accountId, session.threadId, handle.slice(0, separator)).catch(() => undefined)
     const part = message?.role === 'user' ? message.parts[partIndex] : undefined
     if (part?.type === 'image') return { kind: 'image', name: part.alt || 'image', ref: part.mediaObjectId }
-    if (part?.type === 'file') return { kind: part.mimeType?.startsWith('video/') ? 'video' : 'file', name: part.name, ref: part.mediaObjectId }
+    if (part?.type === 'file') return { kind: part.mimeType?.startsWith('image/') ? 'image' : part.mimeType?.startsWith('video/') ? 'video' : 'file', name: part.name, ref: part.mediaObjectId }
     return undefined
   },
 })
@@ -94,10 +98,10 @@ const triggerOf = (message: ChatMessage): TurnTrigger => ({
   messageId: message.id,
   ...(message.clientMessageId ? { clientMessageId: message.clientMessageId } : {}),
   role: message.role === 'user' ? 'user' : 'system',
-  text: message.parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n').trim(),
+  text: message.parts.flatMap(part => part.type === 'text' || part.type === 'document' ? [part.text] : []).join('\n').trim(),
   attachments: message.parts.flatMap((part, index): TurnTrigger['attachments'] => part.type === 'image'
     ? [{ handle: `${message.id}:${index}`, name: part.alt || 'image', kind: 'image' as const, ...(part.byteSize !== undefined ? { byteSize: part.byteSize } : {}) }]
-    : part.type === 'file' ? [{ handle: `${message.id}:${index}`, name: part.name, kind: part.mimeType?.startsWith('video/') ? 'video' as const : 'file' as const, ...(part.byteSize !== undefined ? { byteSize: part.byteSize } : {}) }] : []),
+    : part.type === 'file' ? [{ handle: `${message.id}:${index}`, name: part.name, kind: part.mimeType?.startsWith('image/') ? 'image' as const : part.mimeType?.startsWith('video/') ? 'video' as const : 'file' as const, ...(part.byteSize !== undefined ? { byteSize: part.byteSize } : {}) }] : []),
 })
 
 /**
@@ -106,6 +110,7 @@ const triggerOf = (message: ChatMessage): TurnTrigger => ({
  * through a getter.
  */
 export const createAgentConversationDomain = (input: {
+  owner?: (threadId: string) => Promise<AgentKernel | undefined>
   kernel: () => AgentKernel | undefined
   chatRepository: Pick<ChatRepository, 'findMessageById'>
   runsPerAccount: () => number
@@ -113,14 +118,14 @@ export const createAgentConversationDomain = (input: {
   chainKeys: [AGENT_TURN_CHAIN],
   runsPerAccount: input.runsPerAccount,
   messageSubmitted: async ({ message, run, thread, tx }) => {
-    const kernel = input.kernel()
+    const kernel = await input.owner?.(thread.id) ?? input.kernel()
     if (!kernel) throw new Error('The agent kernel is unavailable for message delivery.')
     await kernel.turns.receive({ threadId: thread.id, runId: run.id, assistantMessageId: run.assistantMessageId, trigger: triggerOf(message) }, tx)
   },
-  messageCommitted: ({ message, run, thread }) => input.kernel()?.turns.interruptCommitted(thread.id, message.id, run.id) ?? Promise.resolve(),
+  messageCommitted: async ({ message, run, thread }) => (await input.owner?.(thread.id) ?? input.kernel())?.turns.interruptCommitted(thread.id, message.id, run.id) ?? Promise.resolve(),
   context: {
     assemble: async (run, thread) => {
-      const kernel = input.kernel()
+      const kernel = await input.owner?.(thread.id) ?? input.kernel()
       const trigger = await input.chatRepository.findMessageById({ threadId: thread.id, messageId: run.userMessageId })
       const turn = await kernel?.turns.open({
         threadId: thread.id, runId: run.id, assistantMessageId: run.assistantMessageId,
@@ -132,7 +137,7 @@ export const createAgentConversationDomain = (input: {
     },
   },
   runSettled: async ({ run, thread, status, tx }) => {
-    await input.kernel()?.turns.settle({
+    await (await input.owner?.(thread.id) ?? input.kernel())?.turns.settle({
       threadId: thread.id,
       runId: run.id,
       status,

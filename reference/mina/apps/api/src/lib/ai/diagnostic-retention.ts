@@ -4,7 +4,7 @@ import { sql, type SQLWrapper } from 'drizzle-orm'
  * routing, usage certainty and failure evidence must remain authoritative. */
 const observations = [
   'requestCharacters', 'receivedCharacters', 'totalTimeoutMs', 'firstChunkTimeoutMs', 'idleTimeoutMs',
-  'queueWaitMs', 'firstChunkMs', 'lastChunkMs', 'firstTextMs', 'firstReasoningMs', 'maxProgressGapMs',
+  'queueWaitMs', 'activeAtAdmission', 'admissionCapacity', 'outputMs', 'firstChunkMs', 'lastChunkMs', 'firstTextMs', 'firstReasoningMs', 'maxProgressGapMs',
   'progressEvents', 'reasoningEvents', 'textEvents', 'responseHeadersMs', 'transportEvents', 'lastTransportMs',
   'formatFallbacks', 'requestComposition',
 ]

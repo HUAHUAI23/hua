@@ -94,7 +94,7 @@ export const PlanMediaSlotSourceSchema = z.discriminatedUnion('type', [
 ])
 
 export const PlanMediaSlotItemSchema = z.object({
-  role: z.enum(['base', 'style_reference', 'continuity']).optional(),
+  role: z.enum(['base', 'reference', 'style_reference', 'continuity']).optional(),
   key: z.string().min(1),
   slot: MediaSlotNameSchema,
   order: z.number().int().nonnegative(),
@@ -157,7 +157,7 @@ export const PlanItemSchema = z.object({
   title: z.string().trim().min(1).max(500),
   status: PlanItemStatusSchema,
   identity: PlanItemIdentitySchema.optional(),
-  /** Identifies the inputs of a reusable, validated shot compilation. */
+  /** Identifies the inputs of a reusable, validated shot compilation or asset image prompt. */
   compilationFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   /** What this shot was compiled from, carried onto its canvas node to tell when it is out of date. */
   compileInputs: ShotCompileInputsSchema.optional(),
@@ -172,6 +172,7 @@ export const PlanItemSchema = z.object({
 })
 
 export const PlanGraphSchema = z.object({
+  imagePurpose: z.enum(['batch', 'edit', 'supplement']).optional(),
   items: z.array(PlanItemSchema).min(1),
 })
 

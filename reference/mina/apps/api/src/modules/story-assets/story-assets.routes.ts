@@ -34,13 +34,13 @@ import type { StoryAssetsService } from './story-assets.service'
 import type { StoryAssetImageSyncService } from './story-asset-image-sync.service'
 import { HttpError } from '../../lib/http/http-error'
 
-const StoryAssetCandidateParamsSchema = z.object({ id: z.string().trim().min(1).max(200), candidateId: z.string().trim().regex(/^\d{1,18}$/) })
+const StoryAssetCandidateParamsSchema = z.object({ id: z.string().trim().min(1).max(200), candidateId: z.string().trim().regex(/^\d{1,18}(?:\.[1-9]\d{0,5})?$/) })
 
 export const createStoryAssetsRoutes = (
   storyAssetsService: StoryAssetsService,
   accountsService: AccountsService,
   /** Rendered images that wait as candidates, and adopting one (docs/design/agent-plaza/12). */
-  imageCandidates?: Pick<StoryAssetImageSyncService, 'candidates' | 'adopt'>,
+  imageCandidates?: Pick<StoryAssetImageSyncService, 'candidates' | 'adopt'> & Partial<Pick<StoryAssetImageSyncService, 'retrySync' | 'dismiss'>>,
 ): Hono =>
   new Hono()
     .get('/story-assets/:id/candidates', apiValidator('param', StoryAssetParamsSchema), async (c) => {
@@ -48,6 +48,22 @@ export const createStoryAssetsRoutes = (
       const asset = await storyAssetsService.getAsset(actor.accountId, c.req.valid('param').id)
       const items = imageCandidates ? await imageCandidates.candidates(actor.accountId, asset.variants.map(variant => variant.id)) : []
       return c.json(StoryAssetImageCandidatesResponseSchema.parse({ items }))
+    })
+    .post('/story-assets/:id/candidates/:candidateId/dismiss', apiValidator('param', StoryAssetCandidateParamsSchema), async (c) => {
+      const actor = await requireAuthActor(c, accountsService)
+      const { id, candidateId } = c.req.valid('param')
+      if (!await imageCandidates?.dismiss?.(actor.accountId, id, candidateId))
+        throw new HttpError(409, 'STORY_ASSET_SYNC_CHANGED', 'This candidate is no longer available.')
+      return c.json({ accepted: true })
+    })
+    .post('/story-assets/:id/candidates/:candidateId/retry', apiValidator('param', StoryAssetCandidateParamsSchema), async (c) => {
+      const actor = await requireAuthActor(c, accountsService)
+      const { id, candidateId } = c.req.valid('param')
+      await storyAssetsService.getAsset(actor.accountId, id)
+      if (!await imageCandidates?.retrySync?.(actor.accountId, id, candidateId)) {
+        throw new HttpError(409, 'STORY_ASSET_SYNC_CHANGED', 'This image is no longer waiting for a sync retry.')
+      }
+      return c.json({ accepted: true }, 202)
     })
     .post('/story-assets/:id/candidates/:candidateId/adopt', apiValidator('param', StoryAssetCandidateParamsSchema), async (c) => {
       const actor = await requireAuthActor(c, accountsService)

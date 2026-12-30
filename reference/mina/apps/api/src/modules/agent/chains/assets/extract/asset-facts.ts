@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { assetAnchorRenderKey, StoryAssetTypeSchema, type StoryAssetProductionContext } from '@mina/contracts/modules/story-assets'
 import type { EntityExtraction } from './schema'
@@ -32,14 +31,8 @@ export const AssetFactSchema = z.object({
     assumed: z.string().trim().max(600).optional(),
     segments: z.array(key).max(100).default([]),
     // The main image is supplied automatically; only its visual brief is optional.
+    pictureRefs: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
     imageDescription: z.string().trim().max(8_000).optional(),
-    views: z.array(z.object({
-      title: z.string().trim().min(1).max(160),
-      description: text,
-      purpose: z.string().trim().min(1).max(2_000),
-      excerpt: z.string().trim().min(1).max(8_000),
-      population: population.optional(),
-    })).max(12).default([]),
   })).max(80),
 })
 export const AssetFactsSchema = z.object({
@@ -58,11 +51,6 @@ export interface ExtractionInventoryAsset {
   variantSummaries?: Array<{ id?: string; isDefault?: boolean; stateKey: string; description?: string | undefined; title: string; refKey: string; inheritsFromVariantId?: string | undefined; productionContext?: StoryAssetProductionContext | undefined }>
   variants?: Array<{ id?: string; isDefault?: boolean; stateKey: string; description?: string | undefined; title?: string; refKey?: string; inheritsFromVariantId?: string | undefined; productionContext?: StoryAssetProductionContext | undefined }>
 }
-
-/** An asset image depicts only its own asset; named people in a view are shot material, not view content. */
-const imagePopulation = (value: AssetFact['states'][number]['views'][number]['population']) => value && value.mode !== 'subjects'
-  ? { mode: value.mode, ...(value.description ? { description: value.description } : {}) }
-  : undefined
 
 /** The state an asset's other states derive from. */
 export const defaultStateKey = (asset: ExtractionInventoryAsset | undefined): string => {
@@ -94,6 +82,7 @@ export function factsToExtraction(facts: AssetFacts, inventory: readonly Extract
         && (!state.population || JSON.stringify(state.population) === JSON.stringify(current.productionContext?.population))
         && assumed === (current.productionContext?.assumed ?? '')
       result.stateChanges.push({ refKey: fact.ref, stateKey: state.key, title: state.title, description: state.description,
+        ...(state.pictureRefs ? { pictureRefs: state.pictureRefs } : {}),
         action: unchanged ? 'reuse' : registered ? 'update' : 'create', ...(parent ? { inheritsFrom: parent } : {}),
         // A look once marked as assumed stays marked until an extraction or the author says otherwise.
         ...((state.population || state.excerpt || assumed || current?.productionContext?.assumed) ? { productionContext: {
@@ -112,14 +101,6 @@ export function factsToExtraction(facts: AssetFacts, inventory: readonly Extract
         }),
         ...(state.imageDescription ? { description: state.imageDescription } : {}),
       })
-      for (const view of state.views) {
-        const digest = createHash('sha256').update(JSON.stringify([view.title, view.description])).digest('hex').slice(0, 16)
-        const population = imagePopulation(view.population)
-        result.referenceRequests!.push({ refKey: fact.ref, stateKey: state.key, renderKey: `view-${digest}`,
-          title: view.title, description: view.description, purpose: view.purpose, evidence: { excerpt: view.excerpt },
-          ...(population ? { population } : {}),
-        })
-      }
       for (const segmentKey of state.segments.length ? state.segments : [undefined]) result.usages!.push({
         refKey: fact.ref, stateKey: state.key, renderKeys: [anchor], ...(segmentKey ? { segmentKey } : {}),
         ...(state.excerpt ? { evidence: { excerpt: state.excerpt } } : {}),
@@ -148,11 +129,10 @@ export function reconcileAssetFacts(facts: AssetFact[], inventory: readonly Extr
       ...(subject.stateKey ? { stateKey: key(subject.assetRef, subject.stateKey) } : {}) })) } : {}),
   })
   return facts.map(fact => ({ ...fact, ref: refs.get(fact.ref)!, states: (fact.states.length ? fact.states
-    : inventory.some(asset => asset.refKey === refs.get(fact.ref)) ? [] : [{ key: 'base', title: fact.name, description: fact.description, segments: [], views: [] }])
+    : inventory.some(asset => asset.refKey === refs.get(fact.ref)) ? [] : [{ key: 'base', title: fact.name, description: fact.description, segments: [] }])
     .map(state => ({ ...state, key: key(fact.ref, state.key),
       ...(state.inheritsFrom ? { inheritsFrom: key(fact.ref, state.inheritsFrom) } : {}),
       ...(state.population ? { population: population(state.population)! } : {}),
-      views: state.views.map(view => ({ ...view, ...(view.population ? { population: population(view.population)! } : {}) })),
     })),
   }))
 }

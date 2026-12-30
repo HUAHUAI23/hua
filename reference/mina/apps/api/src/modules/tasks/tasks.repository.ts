@@ -33,7 +33,12 @@ export interface TaskBillingCaptureInput {
   taskKind?: string
 }
 
+/** Verify the live run and reserve its credits in the same transaction as the task. */
+export type TaskAdmission = (tx: import('../../db/client').MinaDbTransaction) => Promise<string | undefined>
+export type TaskCharge = (tx: import('../../db/client').MinaDbTransaction) => Promise<Task['cost']['quota']>
+
 export interface TaskRepository {
+  readonly chargesQuotaAtomically?: boolean
   /** Production repositories settle failure/cancellation in the task status transaction. */
   readonly releasesBillingHoldsAtomically?: boolean
   assertExecution(task: Task): Promise<void>
@@ -46,7 +51,7 @@ export interface TaskRepository {
   cancel(id: string, accountId: string): Promise<Task>
   claimQueuedTask(id: string, leaseSeconds: number): Promise<Task | undefined>
   /** Real-person tasks waiting for their media to be registered. */
-  claimPreparingTasks(limit: number, leaseSeconds: number): Promise<Task[]>
+  claimPreparingTasks(limit: number, leaseSeconds: number, changed?: readonly string[]): Promise<Task[]>
   claimExpiredRunningTasks(limit: number, leaseSeconds: number): Promise<Task[]>
   claimQueuedTasksForStart(limit: number, leaseSeconds: number): Promise<Task[]>
   claimRunningAsyncTasksForPolling(limit: number, leaseSeconds: number): Promise<Task[]>
@@ -56,7 +61,7 @@ export interface TaskRepository {
     task: Task
   }): Promise<Task>
   completeWithResources?(task: Task, resources: TaskResource[]): Promise<Task>
-  create(task: Task, resources: TaskResource[]): Promise<TaskCreateResult>
+  create(task: Task, resources: TaskResource[], charge?: TaskCharge, admit?: TaskAdmission): Promise<TaskCreateResult>
   findById(id: string): Promise<Task | undefined>
   findByIdempotencyKey(accountId: string, idempotencyKey: string): Promise<Task | undefined>
   list(input: ListTasksInput): Promise<ListTasksResult>

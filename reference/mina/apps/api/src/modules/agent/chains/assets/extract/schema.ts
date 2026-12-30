@@ -40,6 +40,7 @@ export const ExistingAssetUpdateSchema = z.object({
 })
 
 export const AssetStateChangeSchema = z.object({
+  pictureRefs: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
   action: z.enum(['reuse', 'update', 'create']).optional(),
   productionContext: extractionProductionContext.optional(),
   refKey: z.string().trim().min(1).max(160),
@@ -74,31 +75,25 @@ export const EntityExtractionSchema = z.object({
   unresolved: z.array(z.string().trim().min(1).max(300)).max(40).default([]),
 })
 
-export const ImageVariantSchema = z.object({
-  faceVisibility: z.string().trim().min(1).max(120).optional(),
-  framing: z.string().trim().min(1).max(120).optional(),
-  key: z.string().trim().min(1).max(80).optional(),
-  title: z.string().trim().min(1).max(120).optional(),
-  prompt: z.string().trim().min(1).max(8_000),
-  tags: z.array(z.string().trim().min(1).max(80)).max(20).default([]),
-  negativePrompt: z.string().trim().max(2_000).optional(),
-  viewAngle: z.string().trim().min(1).max(120).optional(),
-})
-
-/** One asset's image-generation prompt plan (base prompt + variants). */
+// The server selects the target. Each sub-call writes exactly one picture.
 export const AssetImagePlanSchema = z.object({
+  description: z.string().trim().min(1).max(500).optional(),
+  tags: z.array(z.string().trim().min(1).max(80)).max(12).optional(),
+  imageInputs: z.array(z.object({
+    ref: z.string().trim().min(1).max(200),
+    role: z.enum(['base', 'reference']),
+    note: z.string().trim().min(1).max(400),
+  })).max(8).optional(),
   prompt: z.string().trim().min(1).max(8_000),
   negativePrompt: z.string().trim().max(2_000).optional(),
   /** Reference shots (R numbers) whose stills become input images of this picture, in order; none: drawn from text. */
   referenceShots: z.array(z.number().int().positive()).max(8).optional()
     .describe('Shot numbers of the offered reference stills to use as input images, in the order they become image 1, image 2…; omit to draw from text alone'),
-  variants: z.array(ImageVariantSchema).max(6).default([]),
 })
 
 export type AssetImagePlan = z.infer<typeof AssetImagePlanSchema>
 export type EntityExtraction = z.infer<typeof EntityExtractionSchema>
 export type ExtractedEntity = z.infer<typeof ExtractedEntitySchema>
-export type ImageVariant = z.infer<typeof ImageVariantSchema>
 
 const parseExtractionJson = jsonProtocolParser(EntityExtractionSchema)
 const parseFacts = jsonProtocolParser(AssetFactsSchema)
@@ -119,7 +114,6 @@ export const extractionParserForAssets = (assets: ExtractionInventoryAsset[]) =>
     ...extractionIssues(parsed.value, assets).map(issue => `${issue.path}: ${issue.message}`)]
   return errors.length ? { ok: false as const, errors } : { ok: true as const, value: orderExtractionStates(parsed.value) }
 }, { outputSchema: AssetFactsSchema })
-/** Read old variants, but new calls produce exactly one prompt for the server-selected target. */
 export const parseAssetImagePlan = Object.assign(jsonProtocolParser(AssetImagePlanSchema), {
-  outputSchema: AssetImagePlanSchema.pick({ prompt: true, negativePrompt: true, referenceShots: true }),
+  outputSchema: AssetImagePlanSchema,
 })

@@ -111,6 +111,7 @@ export interface MediaReviewRepository {
    */
   attach(input: { taskId?: string | undefined; accountId: string; upstream: AiUpstream; spaceKey: string; items: readonly ReviewAttachment[] }): Promise<void>
   usesOf(taskId: string): Promise<ReviewUse[]>
+  waitingTasks(reviewId: string): Promise<string[]>
   /** Registrations with upstream work due: to submit, to recover, or to look at. */
   claimDue(limit: number, leaseSeconds: number): Promise<StoredReview[]>
   /** Registrations nothing uses any more whose grace has run out. */

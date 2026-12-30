@@ -1,6 +1,7 @@
 import type {
   AgentPlanRecord,
   AgentPlansRepository,
+  LatestPlanQuery,
   CreateAgentPlanRecordInput,
 } from '../../../modules/agent/repositories/agent-plans.repository'
 import { clone } from '../shared/clone'
@@ -91,20 +92,16 @@ export class FakeAgentPlansRepository implements AgentPlansRepository {
     return plan?.accountId === input.accountId ? clone(plan) : undefined
   }
 
-  async findLatestPlan(input: {
-    accountId: string
-    chainKey: AgentPlanRecord['chainKey']
-    threadId?: string
-    workflowId?: string
-  }): Promise<AgentPlanRecord | undefined> {
+  async findLatestPlan(input: LatestPlanQuery): Promise<AgentPlanRecord | undefined> {
     const plan = [...this.#plans.values()]
       .filter((candidate) =>
         candidate.accountId === input.accountId &&
         candidate.chainKey === input.chainKey &&
+        (!input.imagePurpose || candidate.planGraph?.imagePurpose === input.imagePurpose) &&
         (input.workflowId
           ? candidate.workflowId === input.workflowId
           : input.threadId ? candidate.threadId === input.threadId : true))
       .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id))[0]
-    return plan ? clone(plan) : undefined
+    return plan ? clone(input.includeItems === false ? { ...plan, items: [] } : plan) : undefined
   }
 }

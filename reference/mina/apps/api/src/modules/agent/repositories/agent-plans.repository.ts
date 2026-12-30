@@ -61,6 +61,16 @@ export interface CreateAgentPlanRecordInput {
   workflowId?: string
 }
 
+export interface LatestPlanQuery {
+  imagePurpose?: 'batch' | 'edit' | 'supplement'
+  accountId: string
+  chainKey: ChainKey
+  threadId?: string
+  workflowId?: string
+  /** Overview reads need only the plan graph. Omit the per-item source and generated text rows. */
+  includeItems?: boolean
+}
+
 export interface AgentPlansRepository {
   listPlansForScope(input: { accountId: string; workflowId?: string; threadId?: string }): Promise<AgentPlanRecord[]>
   createPlan(input: CreateAgentPlanRecordInput): Promise<AgentPlanRecord>
@@ -69,12 +79,7 @@ export interface AgentPlansRepository {
   listPlansByIds(input: { accountId: string; planIds: readonly string[] }): Promise<AgentPlanRecord[]>
   findPlanByAssistantRunId(input: { accountId: string; assistantRunId: string }): Promise<AgentPlanRecord | undefined>
   findPlanById(input: { accountId: string; planId: string }): Promise<AgentPlanRecord | undefined>
-  findLatestPlan(input: {
-    accountId: string
-    chainKey: ChainKey
-    threadId?: string
-    workflowId?: string
-  }): Promise<AgentPlanRecord | undefined>
+  findLatestPlan(input: LatestPlanQuery): Promise<AgentPlanRecord | undefined>
 }
 
 export interface AssetVariantContextRepair {

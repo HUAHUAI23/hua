@@ -76,6 +76,7 @@ export type ToolLoopEntry =
 
 /** What one recorded model step led to. */
 export interface ToolLoopAdvance {
+  superseded?: boolean
   /** The model should speak again with the results; otherwise this run ends here. */
   continue: boolean
   /** Accepted delivery text, so a terminal control tool needs no extra model request. */
@@ -95,7 +96,11 @@ export interface ToolLoopAdvance {
 export interface ToolLoopSession {
   system: string
   tools: ToolLoopToolSpec[]
-  beforeStep?(): Promise<boolean>
+  beforeStep?(stepId?: string): Promise<boolean>
+  /** Only new, long task requests need an auxiliary goal summary before the first action. */
+  sourceScope?: string
+  goalSummary?: { seq: number; text: string; save(goal: string): Promise<boolean> }
+  prepareStep?(): Promise<{ stepId: string; system: string; tools: ToolLoopToolSpec[] } | undefined>
   /** Optional rolling handoff owned by the domain; the chain accounts for the model call. */
   compaction?(options?: { budget?: number }): Promise<{
     throughSeq: number
@@ -107,6 +112,7 @@ export interface ToolLoopSession {
   entries(options?: { budget?: number }): Promise<ToolLoopEntry[]>
   /** Records one model step durably, then runs its calls. */
   advance(step: {
+    stepId?: string
     text: string
     calls: Array<{ id?: string; name: string; args: unknown }>
     /** Some or all of the tools the reply asked for could not be read; the readable calls still run and the model is told. */

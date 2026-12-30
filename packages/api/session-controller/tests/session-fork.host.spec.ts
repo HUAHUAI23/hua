@@ -461,14 +461,14 @@ describe('sessions.fork', () => {
     }
   })
 
-  it('rejects a missing workspace before publishing a fork', async () => {
+  it.each(['missing-dir', 'permission-denied'] as const)('rejects %s before publishing a fork', async (reason) => {
     const { workspace, attachSession } = attachingWorkspace([sid('source')])
-    vi.spyOn(workspace, 'status').mockResolvedValue('missing-dir')
+    vi.spyOn(workspace, 'status').mockResolvedValue(reason)
     const ctx = await composed([workspace])
     try {
       const source = await liveAgent(ctx, 'source', 1)
       const response = await (await remote(ctx)).fork({ sessionId: source.id })
-      expect(response).toMatchObject({ ok: false, error: { code: 'gateway/bad-request' } })
+      expect(response).toMatchObject({ ok: false, error: { code: 'workspace/directory-unavailable', details: { reason } } })
       expect(ctx.sessions.list().map(session => session.id)).toEqual([source.id])
       expect(attachSession).not.toHaveBeenCalled()
     } finally {

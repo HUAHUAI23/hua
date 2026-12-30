@@ -7,7 +7,7 @@ import { reviewShotText } from '../../../core/runtime/quality-review-snapshots'
 import { createHash } from 'node:crypto'
 import { boundShotVideoNode } from '@mina/contracts/modules/canvas/shot-bindings'
 import { continuationFirstFrameOnly, createVideoCapabilityProbe } from '../../../compiler/capability'
-import { compileShot } from '../../../compiler/compile-shot'
+import { compileShot, shotCompilationProfile } from '../../../compiler/compile-shot'
 import { compileTexts } from '../../../compiler/compile-text'
 import { stateSubstitutionWarnings, type ShotSource } from '../../../compiler/shot-fidelity'
 import { shotTimingErrors } from '../../../compiler/shot-timing'
@@ -222,7 +222,7 @@ export const createStoryboardVideoExecutor = (deps: ChainRuntimeDeps, documentOv
       }
     }
 
-    const generationProfile = requireGenerationProfile(context)
+    const generationProfile = shotCompilationProfile(requireGenerationProfile(context), Boolean(input.run?.budgetDelegation))
     // Shot continuity (docs/design/agent-plaza/36): while it is off, a continuation line is not compiled.
     const continuityOn = generationProfile.shotContinuity !== false
     const system = await assembleSystemForChain(deps, input, chainKey, prompts)

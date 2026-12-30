@@ -140,8 +140,8 @@ describe('agent chain and prompt package routes', () => {
     expect(modules.length).toBeGreaterThan(0)
     expect(modules.every((module) => !module.id.startsWith('default_prompt_module_'))).toBe(true)
     expect(modules.every((module) => module.packageId === packageId)).toBe(true)
-    expect(modules.map((module) => module.name)).toContain('Continuity discipline')
-    expect(zhModules.map((module) => module.name)).toContain('连续性规则')
+    expect(modules.map((module) => module.name)).toContain('Evidence of continuity')
+    expect(zhModules.map((module) => module.name)).toContain('连续性的依据')
   })
 
   test('appends a confirmed systemic revision rule to the active package', async () => {
@@ -260,7 +260,7 @@ describe('agent chain and prompt package routes', () => {
     const zhListed = await getModules(app, token, packageId, chainKey, 'zh-Hans')
     const enListed = await getModules(app, token, packageId, chainKey, 'en')
     expect(zhListed.map((module) => module.name)).toEqual(['中文连续性'])
-    expect(enListed.map((module) => module.name)).toContain('Continuity discipline')
+    expect(enListed.map((module) => module.name)).toContain('Evidence of continuity')
     expect(enListed.map((module) => module.name)).not.toContain('中文连续性')
   })
 

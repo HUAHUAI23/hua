@@ -22,6 +22,7 @@ import type { StoryboardIntentClassifier, StoryboardIntent } from './core/contex
 import type { AssetIntentClassifier, AssetIntent, AssetIntentState } from './core/context/asset-intent'
 import { storyboardWritingChain } from './chains/writing/storyboard/chain'
 import { assetExtractChain } from './chains/assets/extract/chain'
+import { routeAssetRequest } from './chains/assets/shared/asset-routing'
 import { resolveQualityReviewRepair } from './core/runtime/quality-review-repair'
 import { assetReviewTargets, reviewShotText } from './core/runtime/quality-review-snapshots'
 import { createHash } from 'node:crypto'
@@ -376,6 +377,7 @@ const productionDependencies = async (profile: GenerationProfile = devProfile())
   }, productionLifecycle)
   return {
     agentPlansRepository,
+    seriesRepository,
     dependencies: {
       agentPlansService: new AgentPlansService(agentPlansRepository),
       episodeAssetsService: new EpisodeAssetsService(seriesRepository, storyAssetsRepository),
@@ -608,6 +610,33 @@ describe('asset request routing', () => {
   const auditDecision: AssetIntent = { operation: 'audit', scope: 'selected', targetRefs: ['char_lihua'], source: 'request',
     planImages: false, certainty: 'clear', question: '', requirements: [{ title: '李华的高中校服', kind: 'state',
       assetRef: 'char_lihua', stateKey: 'school-uniform', description: '核对校服状态与图片', evidence: '李华的高中校服都有吗' }] }
+
+  test('explicit existing asset and state edits skip classification, unknown targets cannot become another write', async () => {
+    const production = await productionDependencies()
+    let classifications = 0
+    const classify: AssetIntentClassifier = async () => {
+      classifications++
+      return { operation: 'revise', scope: 'selected', targetRefs: ['char_lihua'], source: 'none',
+        planImages: false, certainty: 'clear', question: '', requirements: [] }
+    }
+    const deps = { ...await runtimeDeps(undefined, production.dependencies), assetIntentClassifier: classify }
+    const route = (assetEdits?: string[]) => {
+      const input = productionInput('assets.curation', '修改描述')
+      input.run = { ...input.run!, runIntent: { mode: 'revise', ...(assetEdits ? { assetEdits } : {}) } }
+      return routeAssetRequest(deps, input, () => undefined)
+    }
+    expect(await route(['char_lihua', 'var_beans-base', 'char_lihua'])).toMatchObject({
+      kind: 'execute', chainKey: 'assets.curation', input: { assetIntent: {
+        operation: 'revise', scope: 'selected', targetRefs: ['char_lihua', 'var_beans-base'], planImages: false,
+      } },
+    })
+    expect(classifications).toBe(0)
+    expect(await route(['char_lihua', 'unknown'])).toMatchObject({ kind: 'result' })
+    expect(classifications).toBe(1)
+    expect(await route()).toMatchObject({ kind: 'execute', chainKey: 'assets.curation' })
+    expect(classifications).toBe(2)
+    expect(production.agentPlansRepository.plansForTest).toHaveLength(0)
+  })
 
   test.each(['assets.extract', 'assets.curation'] as const)('long inventory questions are read-only on %s, even with generate UI mode', async chainKey => {
     const production = await productionDependencies()
@@ -901,7 +930,7 @@ describe('AgentResponder', () => {
       text: '分镜表已生成。',
       type: 'text',
     })
-    expect(JSON.stringify(model.doStreamCalls[0]?.prompt)).toContain('只返回下面的分镜协议')
+    expect(JSON.stringify(model.doStreamCalls[0]?.prompt)).toContain('仅返回本次写入范围内的镜头块')
     expect(storyboardWritingChain.definition.contextNeeds.documents).toEqual({ episodeScript: true })
     expect(storyboardWritingChain.definition.contextNeeds.styleProfile).toBe(true)
   })
@@ -2286,6 +2315,28 @@ Clean repaired prompt.`),
       .toContain('Style: painted fabric, readable silhouette')
   })
 
+  test('editing a named picture with replace=false compiles a candidate with the exact original as its base', async () => {
+    const production = await productionDependencies()
+    const model = new MockLanguageModelV3({ doStream: async () => generatedText(JSON.stringify({
+      prompt: '将图1中的袋子改为牛皮纸色', description: '牛皮纸色的蚕豆袋', tags: ['牛皮纸'],
+    })) })
+    const deps = await runtimeDeps(model, production.dependencies)
+    deps.attachmentReader = new ChatAttachmentReader({ readBody: async () => new TextEncoder().encode('image-bytes') })
+    const input = productionInput('assets.extract', '把袋子改为牛皮纸色，先看效果。')
+    input.run = { ...input.run!, runIntent: { mode: 'edit_asset_image', target: 'img_beans', replace: false,
+      sources: [{ role: 'base', kind: 'current' }] } }
+    await new AgentResponder(deps).streamAssistantMessage(input, () => undefined)
+    const node = production.agentPlansRepository.plansForTest[0]?.planGraph?.items[0]?.nodes[0]
+    if (node?.nodeType !== 'image_generation') throw new Error('expected image generation')
+    expect(production.agentPlansRepository.plansForTest[0]?.planGraph?.items[0]?.report.adjustments)
+      .toContainEqual(expect.objectContaining({ code: 'image_planned', params: expect.objectContaining({ reason: 'explicit_edit' }) }))
+    expect(node.mediaSlots[0]?.source).toEqual({ mediaObjectId: 'media_beans', type: 'media_object' })
+    expect(node.assetBinding).toMatchObject({ isPrimary: false,
+      request: { operation: 'edit', resultPolicy: 'candidate', sourceImage: 'img_beans', previousImage: 'img_beans' },
+      profile: { description: '牛皮纸色的蚕豆袋', tags: ['牛皮纸'] } })
+    expect(node.assetBinding?.replacePrimary).not.toBe(true)
+  })
+
   test.each(['current_image', 'new'] as const)('a remake with basis %s edits the current picture only when it keeps it, and otherwise draws from text', async basis => {
     const production = await productionDependencies()
     const model = new MockLanguageModelV3({ doStream: async () => generatedText(JSON.stringify({
@@ -2307,7 +2358,7 @@ Clean repaired prompt.`),
       // A redo is drawn from text: the old picture reaches neither the image model nor the writer.
       expect(node?.mediaSlots).toEqual([])
       expect(node?.nodeType === 'image_generation' && node.assetBinding?.replacePrimary).toBe(true)
-      expect(writerPrompt).toContain('REDO: the new image is drawn from text alone')
+      expect(writerPrompt).toContain('REDO: the old image is not a base')
       expect(writerPrompt).not.toContain('Write the prompt as an edit of that image')
       expect(writerPrompt).not.toContain('style and layout ONLY')
     }
@@ -2459,7 +2510,7 @@ Clean repaired prompt.`),
     expect(student.images.map(image => image.mediaObjectId)).toEqual(['media_student'])
   })
 
-  test('applies asset curation operations from chat uploads', async () => {
+  test.each([false, true])('applies asset curation operations from chat uploads, delegated=%s', async delegated => {
     const production = await productionDependencies()
     await production.mediaRepository.create(buildReadyMediaObject({
       accountId: 'account_1',
@@ -2487,14 +2538,17 @@ Clean repaired prompt.`),
     })
     const responder = new AgentResponder(await runtimeDeps(model, production.dependencies))
 
-    const result = await responder.streamAssistantMessage(
-      productionInput('assets.curation', '这是阿强的形象照和音色。', [
+    const request = productionInput('assets.curation', '这是阿强的形象照和音色。', [
         { type: 'text', text: '这是阿强的形象照和音色。' },
         { mediaObjectId: 'media_new_face', mimeType: 'image/png', type: 'image' },
         { mediaObjectId: 'media_new_voice', name: 'voice.mp3', type: 'file', mimeType: 'audio/mpeg' },
-      ]),
-      () => undefined,
-    )
+      ])
+    if (delegated) {
+      await production.seriesRepository.createEpisode({ id: 'episode', accountId: 'account_1', projectId: 'project_1',
+        workflowId: 'workflow_1', episodeNumber: 1, title: 'Test', timestamp })
+      request.run!.budgetDelegation = { sessionId: 's', parentKey: 's:revise' }
+    }
+    const result = await responder.streamAssistantMessage(request, () => undefined)
 
     expect(result.parts[0]).toMatchObject({
       type: 'asset_changes',
@@ -2511,6 +2565,8 @@ Clean repaired prompt.`),
       scope: { id: 'project_1', type: 'project' },
     })
     const created = allAssets.find((asset) => asset.name === '阿强')
+    if (delegated) expect(await production.dependencies.episodeAssetsService.listLinksForEpisode('account_1', 'episode'))
+      .toMatchObject([{ storyAssetId: created!.id }])
     expect(created?.images).toHaveLength(1)
     expect(created?.images[0]?.isPrimary).toBe(true)
     expect(created?.voices).toHaveLength(1)
@@ -2710,7 +2766,8 @@ Clean repaired prompt.`),
       refKey: created?.refKey ?? '',
       storyAssetId: created?.id ?? '',
     })
-    expect(node.prompt).toContain('三视图')
+    expect(node.prompt).toContain('Streetwear sidekick with dyed hair, urban night backdrop.')
+    expect(node.prompt).not.toContain('夜市雨中状态')
     expect(node.taskDraft.kind).toBe('image_generation')
   })
 
@@ -2863,8 +2920,9 @@ Clean repaired prompt.`),
     // The form is snapshotted onto the state it produces, so a second
     // state of the same character cannot overwrite it.
     expect(stateVariant?.productionRecipe).toMatchObject({
-      referenceMediaObjectIds: ['media_lihua'],
+      referenceMediaObjectIds: [],
     })
+    expect(stateVariant?.productionContext?.renderRecipes?.identity_anchor?.referenceMediaObjectIds).toEqual([])
     expect(after?.productionRecipe).toBeUndefined()
   })
 
@@ -2958,6 +3016,49 @@ Clean repaired prompt.`),
       kind: 'asset_variant',
       variantId: 'asset_missing_base',
     })
+  })
+
+  test('a scoped image-plan retry routes only the failed view and preserves the already planned parent', async () => {
+    const production = await productionDependencies()
+    const updated = await production.dependencies.storyAssetsService.createVariant('account_1', 'asset_missing', {
+      description: '现代便装，身份不变。', stateKey: 'modern', title: '现代便装',
+    })
+    const modern = updated.variants.find(variant => variant.stateKey === 'modern')!
+    const first = new MockLanguageModelV3({
+      doStream: async options => {
+        if (!JSON.stringify(options.prompt).includes('default=true')) throw new Error('provider unavailable')
+        return generatedText(JSON.stringify({ prompt: '阿明主图', negativePrompt: '' }))
+      },
+    })
+    const firstInput = productionInput('assets.extract', '补齐现代状态。')
+    firstInput.run = { ...firstInput.run!, runIntent: { mode: 'fill_gaps', targetIds: [modern.refKey] } }
+    await new AgentResponder(await runtimeDeps(first, production.dependencies)).streamAssistantMessage(firstInput, () => undefined)
+    const original = production.agentPlansRepository.plansForTest[0]!
+    const source = original.planGraph!.items
+    const snapshot = await production.dependencies.agentPlansService.findLatestPlan({
+      accountId: 'account_1', chainKey: 'assets.extract', workflowId: 'workflow_1', includeItems: false,
+    })
+    expect(snapshot?.items).toEqual([])
+    expect(snapshot?.planGraph).toEqual(original.planGraph)
+    expect(original.items).toHaveLength(2)
+    expect(original.status).toBe('partial')
+    expect(source.map(item => item.status)).toEqual(['planned', 'failed'])
+    const model = new MockLanguageModelV3({ doStream: generatedText(JSON.stringify({ prompt: '阿明现代状态', negativePrompt: '' })) })
+    const input = productionInput('assets.extract', '仅补未就绪的参考图规划。')
+    input.run = { ...input.run!, id: 'retry_run', assistantMessageId: 'retry_message', runIntent: {
+      mode: 'fill_gaps', targetIds: [modern.refKey + '#identity_anchor'], retryPlanId: original.id, skipReview: true,
+    } }
+    const result = await new AgentResponder(await runtimeDeps(model, production.dependencies)).streamAssistantMessage(input, () => undefined)
+    const plan = production.agentPlansRepository.plansForTest.find(plan => plan.assistantRunId === 'retry_run')
+    expect(model.doStreamCalls).toHaveLength(1)
+    expect(result.parts.find(part => part.type === 'plan')).toMatchObject({ itemCount: 2, failedCount: 0 })
+    expect(plan?.id).not.toBe(original.id)
+    expect(plan?.planGraph?.items[0]).toEqual(source[0]!)
+    expect(plan?.planGraph?.items[1]?.status).toBe('planned')
+    expect(plan?.planGraph?.items[1]?.nodes[0]?.prompt).toContain('阿明现代状态')
+    expect(plan?.planGraph?.items[1]?.nodes[0]?.mediaSlots.some(slot =>
+      slot.source.type === 'plan_node_output' && slot.source.nodeKey === source[0]!.nodes[0]!.key)).toBe(true)
+    expect(production.agentPlansRepository.plansForTest.find(plan => plan.id === original.id)?.planGraph?.items).toEqual(source)
   })
 
   test('retains a dependent prompt for recompilation without marking it runnable when its base source fails', async () => {
@@ -3943,8 +4044,40 @@ test('scene states plan pure-space images from their own lineage, and a characte
   const heroNode = nodes.find(node => node.nodeType === 'image_generation' && node.assetBinding?.storyAssetId === hero.id)!
   expect(heroNode.prompt).toContain('脸部特写')
   if (heroNode.nodeType !== 'image_generation') throw new Error('Expected image node')
-  expect(heroNode.assetBinding?.profile?.framing).toBe('full_body_with_face')
+  expect(heroNode.assetBinding?.profile?.tags).toContain('full_body_with_face')
   // Only the character's prompt call is told the sheet layout.
   expect(model.doStreamCalls.filter(call => JSON.stringify(call.prompt).includes('Main reference layout'))).toHaveLength(1)
   expect(model.doStreamCalls).toHaveLength(4)
+})
+
+test('an upload can lend clothing without becoming a base or entering every planned picture', async () => {
+  const production = await productionDependencies()
+  const facts = { assets: [
+    { ref: 'lin', assetType: 'character', name: '阿林', description: '青年', states: [{ key: 'base', title: '日常', pictureRefs: ['upload_1'], description: '蓝色上衣' }] },
+    { ref: 'book', assetType: 'prop', name: '笔记本', description: '纸质', states: [{ key: 'base', title: '日常', pictureRefs: [], description: '牛皮纸封面' }] },
+  ] }
+  let calls = 0
+  const model = new MockLanguageModelV3({ doStream: async ({ prompt }) => {
+    if (calls++ === 0) return generatedText(JSON.stringify(facts))
+    return generatedText(JSON.stringify(JSON.stringify(prompt).includes('Asset type: character')
+      ? { prompt: '图1仅参考上衣的配色，人物正面全身', imageInputs: [{ ref: 'upload_1', role: 'reference', note: '上衣配色' }] }
+      : { prompt: '牛皮纸封面的笔记本', imageInputs: [] }))
+  } })
+  const deps = await runtimeDeps(model, production.dependencies)
+  deps.attachmentReader = new ChatAttachmentReader({ readBody: async () => new TextEncoder().encode('image-bytes') })
+  const text = '建立阿林和笔记本，附件只参考上衣配色'
+  await production.mediaRepository.create(buildReadyMediaObject({ accountId: 'account_1', id: 'media_shirt', kind: 'image', mimeType: 'image/png', purpose: 'chat_attachment' }))
+  const input = productionInput('assets.extract', text, [{ type: 'text', text }, { type: 'image', mediaObjectId: 'media_shirt' }])
+  await new AgentResponder(deps).streamAssistantMessage(input, () => {})
+  const plan = production.agentPlansRepository.plansForTest[0]!
+  expect(plan.status).toBe('planned')
+  const nodes = plan.planGraph!.items.flatMap(item => item.nodes)
+  expect(nodes).toHaveLength(2)
+  const propPrompt = model.doStreamCalls.find(call => JSON.stringify(call.prompt).includes('Asset type: prop'))
+  expect(propPrompt).toBeDefined()
+  expect(JSON.stringify(propPrompt!.prompt)).not.toContain('"type":"image"')
+  expect(nodes.find(n => n.prompt.includes('上衣'))?.mediaSlots).toMatchObject([
+    { role: 'reference', required: true, source: { type: 'media_object', mediaObjectId: 'media_shirt' } },
+  ])
+  expect(nodes.find(n => n.prompt.includes('笔记本'))?.mediaSlots).toEqual([])
 })

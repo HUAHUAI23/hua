@@ -31,8 +31,8 @@ import { materializeVideoInputs } from './media/materialize-video-inputs'
 import { continuationSourceMissingError, isContinuationItem } from './media/continuation-sources'
 import { videoInputProblem } from '@mina/contracts/modules/media/video-input'
 import type { WorkflowMediaResolver } from './media/workflow-media-resolver'
-import type { WorkflowNodeTaskRepository } from './repositories/workflow-node-task.repository'
-import type { WorkflowRunRepository } from './repositories/workflow-run.repository'
+import type { WorkflowNodeRuntimeRow, WorkflowNodeTaskRepository } from './repositories/workflow-node-task.repository'
+import type { CreateRunWithSnapshotInput, WorkflowRunRepository } from './repositories/workflow-run.repository'
 import type { WorkflowRunNodeStateRepository } from './repositories/workflow-run-node-state.repository'
 import type { WorkflowRunNodeDependency, WorkflowRunRecord } from './repositories/workflow-types'
 import { validateFlowGroup } from './validation'
@@ -112,7 +112,24 @@ export class WorkflowRunsService {
   async createRunFromSnapshot(
     workflow: WorkflowSnapshotInput,
     input: CreateWorkflowRunInput,
+    runtime: readonly WorkflowNodeRuntimeRow[],
   ): Promise<WorkflowRun> {
+    const prepared = await this.prepareRunFromSnapshot(workflow, input)
+    const selected = workflow.nodes.find(node => node.id === input.selectedNodeId)
+    if (!input.targetNodeIds?.length && selected?.data.nodeType === 'node_group' && selected.data.config.section?.kind === 'episode_assets') {
+      prepared.assetSectionRuntime = new Map(runtime.map(row => [row.nodeId, row.status]))
+    }
+    const created = await this.repositories.runs.createRunWithSnapshot(prepared)
+    return this.startPersistedRun(created)
+  }
+
+  async startPersistedRun(created: WorkflowRun): Promise<WorkflowRun> {
+    await this.recordWorkflowRunEvent(created, 'workflow.run.created', 'Workflow run was created.')
+    return this.reconcileRun(created.id)
+  }
+
+  async prepareRunFromSnapshot(workflow: WorkflowSnapshotInput, input: CreateWorkflowRunInput,
+    precedingNodes: ReadonlySet<string> = new Set(), deferredSources: readonly string[] = []): Promise<CreateRunWithSnapshotInput> {
     const retainedNodesById = getNodeMap(workflow.nodes)
     // Older compiled plans and ungrouped canvases can retain run_output outside
     // a flow. Repair the execution snapshot so saved nodes work without rewiring.
@@ -149,6 +166,13 @@ export class WorkflowRunsService {
     }
     for (const nodeId of executableNodeIds) {
       const retained = retainedNodesById.get(nodeId)
+      if (retained?.data.nodeType === 'image_generation' && retained.data.config.assetBinding?.request) {
+        const draft = retained.data.config.task
+        const count = retained.data.mediaSlots?.inputImages?.length ?? 0
+        const max = draft && this.taskConfigAssembler.mediaCapabilities(draft)?.inputImages?.max
+        if (!draft || count > (max ?? 0)) throw new HttpError(422, 'WORKFLOW_IMAGE_INPUT_INVALID',
+          `The selected model accepts ${max ?? 0} image inputs. This request has ${count}.`)
+      }
       if (retained?.data.nodeType !== 'video_generation' || !retained.data.config.videoInput) continue
       const problem = videoInputProblem(retained.data.mediaSlots ?? {}, retained.data.config.videoInput,
         retained.data.config.task ? this.taskConfigAssembler.mediaCapabilities(retained.data.config.task) : undefined)
@@ -168,7 +192,7 @@ export class WorkflowRunsService {
         (group?.data.nodeType === 'flow_group' && group.data.config.assetIds?.length)
           || (group?.data.nodeType === 'node_group' && group.data.config.section?.kind === 'episode_assets') ? executableNodeIds : undefined)
     } else {
-      await this.preflightIsolatedNode(workflow, selectedNode)
+      await this.preflightIsolatedNode(workflow, selectedNode, precedingNodes, deferredSources)
     }
 
     // Digests come from the nodes as authored, not the repaired execution snapshot, so the canvas
@@ -199,7 +223,7 @@ export class WorkflowRunsService {
       startedAt: timestamp,
     }
 
-    const created = await this.repositories.runs.createRunWithSnapshot({
+    return {
       run: { ...runRecordFromRun(run), ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}) },
       snapshotNodes: run.snapshotNodes,
       snapshotEdges: run.snapshotEdges,
@@ -209,9 +233,7 @@ export class WorkflowRunsService {
         ...dependency,
         workflowRunId: run.id,
       })),
-    })
-    await this.recordWorkflowRunEvent(created, 'workflow.run.created', 'Workflow run was created.')
-    return this.reconcileRun(created.id)
+    }
   }
 
   findRunByIdempotencyKey(accountId: string, idempotencyKey: string): Promise<WorkflowRun | undefined> {
@@ -225,6 +247,11 @@ export class WorkflowRunsService {
   async cancelRun(runId: string): Promise<void> {
     const run = await this.getRun(runId)
     if (run.status !== 'running' && run.status !== 'queued') {
+      const prior = (await this.repositories.runs.getSnapshot(runId))?.run
+      if (prior?.executionConstraints) {
+        if (prior.status === 'cancelled') await this.cancelRestrictedTasks(prior)
+        return
+      }
       throw new HttpError(409, 'WORKFLOW_RUN_NOT_CANCELLABLE', {
         fallbackMessage: 'Only queued or running workflow runs can be cancelled.',
         messageKey: 'api_error_workflow_run_not_cancellable',
@@ -240,6 +267,15 @@ export class WorkflowRunsService {
         workflowRunId: run.id,
       })
       this.eventPublisher.publishRunStatus({ run: cancelled, runId: cancelled.id, status: cancelled.status })
+      await this.cancelRestrictedTasks(cancelled)
+    }
+  }
+
+  private async cancelRestrictedTasks(run: import('./repositories/workflow-types').WorkflowRunRecord) {
+    // The run has already closed under its row lock. Late task inserts must observe
+    // that status, and a retry can find every already committed task by its key.
+    for (const node of Object.keys(run.executionConstraints?.nodes ?? {})) {
+      await this.tasksService.cancelByCreationKey(run.accountId, `workflow_run:${run.id}:node:${node}`)
     }
   }
 
@@ -415,7 +451,8 @@ export class WorkflowRunsService {
     return sortNodesForExecution(workflow.nodes.filter((node) => closure.has(node.id))).map((node) => node.id)
   }
 
-  private async preflightIsolatedNode(workflow: WorkflowSnapshotInput, node: WorkflowCanvasNode): Promise<void> {
+  private async preflightIsolatedNode(workflow: WorkflowSnapshotInput, node: WorkflowCanvasNode, preceding: ReadonlySet<string>,
+    deferredSources: readonly string[]): Promise<void> {
     const nodeMap = getNodeMap(workflow.nodes)
     for (const item of activeMediaSlotItemsForNode(node)) {
       if (!item.required) {
@@ -448,8 +485,10 @@ export class WorkflowRunsService {
         throw missing()
       }
       // An unpinned continuation source still rendering is waited for; otherwise its latest success is read.
-      let taskId = sourceNode.data.mediaView?.taskId
+      const view = isContinuationItem(item) && deferredSources.includes(sourceNode.id) ? undefined : sourceNode.data.mediaView
+      let taskId = view?.taskId
       if (!taskId && isContinuationItem(item)) {
+        if (preceding.has(sourceNode.id)) continue
         if (await this.repositories.nodeStates.hasActiveNodeState({ workflowId: workflow.id, nodeId: sourceNode.id, exceptWorkflowRunId: '' })) continue
         const row = (await this.repositories.nodeTasks.listLatestNodeTasks(workflow.id)).find(candidate => candidate.nodeId === sourceNode.id)
         taskId = row?.status === 'succeeded' ? row.latestTaskId : row?.latestSucceededTaskId
@@ -459,7 +498,7 @@ export class WorkflowRunsService {
       }
 
       const output = await this.tasksService.getTaskOutputForAccount(workflow.accountId, taskId)
-      const resource = output ? findCurrentOutput(output, sourceNode.data.mediaView ?? {}, item.source.selector) : undefined
+      const resource = output ? findCurrentOutput(output, view ?? {}, item.source.selector) : undefined
       const expectedKind = slotToResourceKind(item.slot)
       if (!resource) {
         throw missing()

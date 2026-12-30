@@ -138,10 +138,22 @@ function chooseAdd(): void {
 }
 
 describe('WorkspacePicker', () => {
+  it('explains system authorization without showing the workspace error code', async () => {
+    const create = vi.fn().mockRejectedValueOnce(Object.assign(new Error('workspace/invalid-path'), {
+      name: 'WorkspaceCreateError', rpcError: { code: 'workspace/invalid-path', details: { path: '/private', permissionDenied: true } },
+    }))
+    const b = mount([workspace('alpha')], create)
+    chooseAdd()
+    await act(async () => { b.probe.owner!.onPicked('/private') })
+    const dialog = screen.getByRole('dialog')
+    expect(dialog.textContent).toContain('系统设置')
+    expect(dialog.textContent).not.toMatch(/找不到文件夹|workspace\//u)
+  })
+
   it('keeps a missing folder on its original registration after retrying the picker', async () => {
     const alpha = workspace('alpha', 'Alpha')
     const create = vi.fn().mockRejectedValueOnce(Object.assign(new Error(), {
-      name: 'WorkspaceCreateError', rpcError: { code: 'workspace/invalid-path' },
+      name: 'WorkspaceCreateError', rpcError: { code: 'workspace/invalid-path', details: { path: '/wrong' } },
     })).mockResolvedValueOnce(alpha)
     const b = mount([alpha], create, occupancySource(), async () => [alpha.workspaceId])
     fireEvent.click(await screen.findByRole('menuitem', { name: /找不到文件夹/u }))

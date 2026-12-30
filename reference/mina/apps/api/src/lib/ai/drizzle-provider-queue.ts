@@ -45,6 +45,7 @@ export class DrizzleModelProviderQueue implements ModelProviderAdmission {
       await this.db.delete(modelProviderLeases).where(and(eq(modelProviderLeases.id, id), eq(modelProviderLeases.channelKey, key)))
     }
     let first = true
+    let occupancy: Pick<ModelProviderLease, 'activeAtAdmission' | 'admissionCapacity'> = {}
     try {
       while (true) {
         signal.throwIfAborted()
@@ -68,12 +69,12 @@ export class DrizzleModelProviderQueue implements ModelProviderAdmission {
           if (index < concurrency - active) {
             await tx.update(modelProviderLeases).set({ state: 'running', expiresAt: sql`now() + ${this.leaseMs} * interval '1 millisecond'` })
               .where(eq(modelProviderLeases.id, id))
-            return true
+            return { activeAtAdmission: active + 1, admissionCapacity: concurrency }
           }
           return false
         }), signal, Math.min(waitMs, 10_000))
         first = false
-        if (admitted) break
+        if (admitted) { occupancy = admitted; break }
         await waitForModelRetry(this.pollMs, signal)
       }
       clearTimeout(deadline)
@@ -101,7 +102,7 @@ export class DrizzleModelProviderQueue implements ModelProviderAdmission {
           }).finally(() => { heartbeatPending = false })
       }, this.heartbeatMs)
       input.signal?.addEventListener('abort', release, { once: true })
-      return { signal, waitMs: Date.now() - started, release }
+      return { signal, waitMs: Date.now() - started, ...occupancy, release }
     } catch (error) {
       clearTimeout(deadline)
       void clean().catch(() => {})

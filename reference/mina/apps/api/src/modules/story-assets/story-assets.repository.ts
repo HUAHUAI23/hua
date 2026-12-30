@@ -87,6 +87,7 @@ export interface UpdateStoryAssetVariantRecordInput {
 }
 
 export interface UpdateStoryAssetImageRecordInput {
+  expectedVariantId?: string
   accountId: string
   imageId: string
   isPrimary?: boolean
@@ -118,6 +119,15 @@ export interface UpdateStoryAssetVoiceRecordInput {
 }
 
 export interface SetPrimaryStoryAssetImageInput {
+  /** Attach and select a chat image under the caller's lease, only while
+   * the asset, state and previous primary still match the request. */
+  guarded?: {
+    commit?: import('../../db/client').CommitWrite
+    assetVersion: string
+    variantVersion: string
+    previous?: Pick<StoryAssetImage, 'id' | 'updatedAt'>
+    create?: CreateStoryAssetImageRecordInput
+  }
   accountId: string
   imageId: string
   storyAssetId: string
@@ -133,6 +143,7 @@ export interface SetPrimaryStoryAssetVoiceInput {
 }
 
 export interface ListStoryAssetsInput {
+  coversOnly?: boolean
   accountId: string
   /**
    * Caps how many assets are hydrated. Callers that only need working

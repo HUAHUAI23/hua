@@ -212,16 +212,31 @@ export class WorkspaceEntity implements Workspace {
       : record)
   }
 
-  async status(): Promise<'ok' | 'missing-dir'> {
+  async status(): ReturnType<Workspace['status']> {
+    const { path } = this.record
+    let key: string | undefined
     try {
-      const { path, directoryKey: saved } = this.record
-      const key = await directoryKey(path)
-      return saved === undefined || key === saved ? 'ok' : 'missing-dir'
-    } catch {
-      // Any stat failure (ENOENT, dangling parent, permission loss) means the
-      // directory is not usable right now; the record itself never mutates.
+      key = await directoryKey(path)
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && (error.code === 'EPERM' || error.code === 'EACCES')) {
+        return 'permission-denied'
+      }
       return 'missing-dir'
     }
+    await this.rememberDirectory(path, key)
+    return 'ok'
+  }
+
+  /**
+   * Refresh a live directory identity only while the probed path still belongs to this registration.
+   * @param path - Canonical path that was checked.
+   * @param key - Current filesystem identity, if available.
+   */
+  async rememberDirectory(path: string, key: string | undefined): Promise<void> {
+    if (this.record.directoryKey === key) return
+    await this.mutate(record => record.path === path && record.directoryKey !== key
+      ? { ...record, directoryKey: key }
+      : record)
   }
 
   /** Stamp the current record in its write slot and publish it only after durability. */

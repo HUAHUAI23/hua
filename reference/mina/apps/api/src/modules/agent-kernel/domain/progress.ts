@@ -1,18 +1,23 @@
 import type { SessionItem } from './transcript'
 import type { AssistantPayload, ToolResultPayload } from './transcript'
 
+const OMIT = new Set(['callId', 'providerCallId', 'jobId', 'gateId', 'timestamp', 'createdAt', 'updatedAt', 'observedAt', 'elapsedMs'])
 const canonical = (value: unknown): string => {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
   if (value && typeof value === 'object') {
     const record = value as Record<string, unknown>
-    return `{${Object.keys(record).sort().map(key => `${JSON.stringify(key)}:${canonical(record[key])}`).join(',')}}`
+    return `{${Object.keys(record).filter(key => !OMIT.has(key)).sort().map(key => `${JSON.stringify(key)}:${canonical(record[key])}`).join(',')}}`
   }
   return JSON.stringify(value) ?? 'null'
 }
 
-const resultKey = (name: string, args: unknown, payload: ToolResultPayload): string => {
-  const { callId: _callId, ...evidence } = payload
-  return `${name}\u0000${canonical(args)}\u0000${canonical(evidence)}`
+const resultKey = (name: string, args: unknown, payload: ToolResultPayload, scope?: string): string => {
+  const input = args && typeof args === 'object' && !Array.isArray(args)
+    ? Object.fromEntries(Object.entries(args).filter(([key]) => key !== 'basis')) : args
+  // Archived error rows before stable result codes have only a description of the failure.
+  const evidence = { status: payload.status, code: payload.code, data: payload.data,
+    ...(payload.status === 'error' && !payload.code && !payload.data ? { legacyReason: payload.summary } : {}) }
+  return canonical([scope, name, input, evidence])
 }
 
 /**
@@ -34,13 +39,15 @@ const BOOKKEEPING_TOOLS = new Set(['update_plan', 'set_brief'])
  */
 export const turnHasNewEvidence = (items: readonly SessionItem[], runId: string, options: { factsChanged?: boolean } = {}): boolean => {
   if (options.factsChanged) return true
-  const callById = new Map<string, { name: string; args: unknown }>()
+  const callById = new Map<string, { name: string; args: unknown; scope?: string }>()
   const prior = new Set<string>()
 
   for (const item of items) {
     if (item.kind === 'assistant') {
-      for (const call of (item.payload as unknown as AssistantPayload).calls ?? []) {
-        callById.set(call.id, { name: call.name, args: call.args })
+      const { offer, calls } = item.payload as unknown as AssistantPayload
+      for (const call of calls ?? []) {
+        callById.set(call.id, { name: call.name, args: call.args,
+          ...(offer?.objectiveId ? { scope: `${offer.objectiveId}:${offer.objectiveRevision}` } : {}) })
       }
       continue
     }
@@ -53,7 +60,7 @@ export const turnHasNewEvidence = (items: readonly SessionItem[], runId: string,
     const call = callById.get(payload.callId)
     const name = payload.name || call?.name || 'unknown_tool'
     if (BOOKKEEPING_TOOLS.has(name)) continue
-    const key = resultKey(name, call?.args, payload)
+    const key = resultKey(name, call?.args, payload, call?.scope)
     if (item.runId === runId && !prior.has(key)) return true
     prior.add(key)
   }

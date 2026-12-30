@@ -10,6 +10,7 @@ import type { MediaReviewConnection } from '@mina/contracts/modules/media-review
 import type { MediaInput, Task, TaskMediaConfig } from '@mina/contracts/modules/tasks'
 import { AiUpstreamSchema, type AiUpstream } from '@mina/contracts/schemas/ai-upstreams'
 
+import { digest } from '../../lib/content-digest'
 import { HttpError } from '../../lib/http/http-error'
 import { getTaskExecutionBinding } from '../tasks/execution-binding'
 import type { ParsedTask } from '../tasks/models/model-spec'
@@ -71,9 +72,15 @@ export class MediaReviewTaskPort implements TaskMediaReview {
 
   async plan(task: Task, parsed: ParsedTask<Record<string, unknown>>, context: { workflowId?: string }): Promise<string | undefined> {
     if (task.kind !== 'video_generation' || !context.workflowId) return undefined
+    const authorization = getTaskExecutionBinding(task).authorization
+    const currentMode = await this.options.realPersonMode(task.accountId, context.workflowId)
+    if (authorization && (authorization.workflowId !== context.workflowId || currentMode !== authorization.realPersonMode
+      || authorization.mediaHash !== digest(task.config.media))) {
+      throw new HttpError(409, 'GENERATION_AUTHORIZATION_CHANGED', 'The real-person mode or authorized media changed.')
+    }
     // Nothing to register: a prompt-only video is the same in real-person mode.
     if (!slotInputs(task.config.media).length) return undefined
-    if (!(await this.options.realPersonMode(task.accountId, context.workflowId))) return undefined
+    if (!currentMode) return undefined
     if (!this.drivers.supportsAnywhere(task.model)) {
       throw new HttpError(409, 'REAL_PERSON_MODEL_UNSUPPORTED', { fallbackMessage: `${task.model} cannot run in real-person mode.`, params: { model: task.model } })
     }
@@ -125,6 +132,9 @@ export class MediaReviewTaskPort implements TaskMediaReview {
    */
   async preregister(input: { task: Task; workflowId: string; mediaObjectIds: readonly string[] }): Promise<boolean> {
     const { task } = input
+    // Restricted runs register the selected tail, if needed, at consumption. A later canvas edit
+    // cannot create a new registration for an earlier run.
+    if (getTaskExecutionBinding(task).authorization) return false
     if (!input.mediaObjectIds.length || !(await this.options.realPersonMode(task.accountId, input.workflowId))) return false
     let space = decodeReviewSpace(getTaskExecutionBinding(task).reviewSpace)
     if (!space) {
@@ -147,6 +157,11 @@ export class MediaReviewTaskPort implements TaskMediaReview {
   }
 
   async attach(task: Task): Promise<void> {
+    const authorization = getTaskExecutionBinding(task).authorization
+    if (authorization && (!authorization.realPersonMode || authorization.mediaHash !== digest(task.config.media)
+      || !await this.options.realPersonMode(task.accountId, authorization.workflowId))) {
+      throw new HttpError(409, 'GENERATION_AUTHORIZATION_CHANGED', 'Permission to register these media was withdrawn.')
+    }
     const space = decodeReviewSpace(getTaskExecutionBinding(task).reviewSpace)
     const driver = space ? this.drivers.find(space.upstream) : undefined
     if (!space || !driver) return
@@ -154,6 +169,10 @@ export class MediaReviewTaskPort implements TaskMediaReview {
   }
 
   async check(task: Task): Promise<TaskReviewCheck> {
+    const authorization = getTaskExecutionBinding(task).authorization
+    if (authorization && (!authorization.realPersonMode || !await this.options.realPersonMode(task.accountId, authorization.workflowId))) {
+      return { state: 'failed', code: 'GENERATION_AUTHORIZATION_CHANGED', message: 'Permission to register these media was withdrawn.' }
+    }
     const space = decodeReviewSpace(getTaskExecutionBinding(task).reviewSpace)
     if (!space) return { state: 'ready' }
     let uses = await this.repository.usesOf(task.id)

@@ -111,3 +111,23 @@ export const proxyClip = async (path: string, start: number, end: number, qualit
     ...(hasAudio ? ['-c:a', 'aac', '-b:a', '48k', '-ac', '1'] : ['-an']), '-movflags', '+faststart', output], stepTimeoutMs(end - start, 30_000, 1_500), { ...(signal ? { signal } : {}) })
   return new Uint8Array(await readFile(output))
 }
+
+/** One peak per equal-size window. No PCM buffers retained on the server. */
+export async function measureAudio(path:string,signal?:AbortSignal) {
+  const options = signal ? {signal} : {}
+  const probe=await runMediaCommand('ffprobe',['-v','error','-select_streams','a:0','-show_entries','stream=sample_rate,duration:format=duration','-of','json',path],30000,options)
+  const {streams,format}=JSON.parse(probe.stdout)
+  const seconds=Number(streams?.[0]?.duration??format?.duration)
+  const rate=Number(streams?.[0]?.sample_rate)
+  if(!Number.isFinite(seconds)||seconds<=0||!rate) throw new Error('No measurable audio stream.')
+  const size=Math.ceil(seconds*rate/512)
+  const {stderr}=await runMediaCommand('ffmpeg',['-hide_banner','-nostats','-i',path,'-map','0:a:0','-vn','-af',
+    'asetnsamples=n='+size+':p=0,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.Peak_level',
+    '-f','null','-'],stepTimeoutMs(seconds),{...options,keepStderr:'all'})
+  const db=[...stderr.matchAll(/Overall\.Peak_level=(-?[\d.]+|-inf)/g)].map(m=>Number(m[1]))
+  if(!db.length) throw new Error('Missing audio measurements.')
+  const waveform=db.map(v=>Number.isFinite(v)?Number((10**(v/20)).toFixed(5)):0)
+  const peak=Math.max(...db.filter(Number.isFinite))
+  const silence=(await detectSilence(path,seconds,signal)).map(({start,end})=>({startMs:Math.round(start*1000),endMs:Math.round(end*1000)}))
+  return {durationMs:Math.round(seconds*1000),peakDb:Number.isFinite(peak)?peak:null,waveform,silence}
+}

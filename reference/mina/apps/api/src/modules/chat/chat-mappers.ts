@@ -109,6 +109,7 @@ export const chatAssistantRunFromRow = (row: ChatAssistantRunRow): ChatAssistant
   ...(row.documentTarget ? { documentTarget: row.documentTarget } : {}),
   ...(row.formTarget ? { formTarget: row.formTarget } : {}),
   ...(row.callerContext ? { callerContext: row.callerContext } : {}),
+  ...(row.budgetDelegation ? { budgetDelegation: row.budgetDelegation } : {}),
   ...(row.generatedResponse ? { generatedResponse: row.generatedResponse } : {}),
   ...(row.locale ? { locale: row.locale } : {}),
   createdAt: toIso(row.createdAt),

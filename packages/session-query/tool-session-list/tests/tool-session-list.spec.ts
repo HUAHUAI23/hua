@@ -168,12 +168,15 @@ describe('read-only Session list tools', () => {
     const path = await directory()
     const secondPath = join(path, 'second')
     await mkdir(secondPath)
-    const first = workspace(path, [], 'First')
-    const second = workspace(secondPath, [], 'Second')
-    const mounted = await mount({ workspaces: [['z-workspace', first], ['a-workspace', second]] })
-    const rows = [first, second].map((record, index) => ({
-      workspace_id: index === 0 ? 'z-workspace' : 'a-workspace',
-      title: record.title, path: record.path, created_at: record.createdAt, updated_at: record.updatedAt,
+    const workspaces: Array<[string, WorkspaceRecord]> = [
+      ['z-workspace', workspace(path, [], 'First')],
+      ['a-workspace', workspace(secondPath, [], 'Second')],
+    ]
+    const mounted = await mount({ workspaces })
+    const rows = workspaces.map(([id, record]) => ({
+      workspace_id: id, title: record.title, path: record.path, created_at: record.createdAt,
+      // Registry startup can persist a directory identity and advance the update time.
+      updated_at: mounted.ctx.workspaceRegistry.get(WorkspaceId(id))!.updatedAt,
     }))
     expect(value(await mounted.call('list_workspace'))).toEqual(rows)
     expect(value(await mounted.call('list_workspace', { limit: 1, offset: 1 }))).toEqual([rows[1]])

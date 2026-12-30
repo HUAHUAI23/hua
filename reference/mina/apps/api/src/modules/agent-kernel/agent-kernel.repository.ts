@@ -1,15 +1,29 @@
 import type {
-  AgentArtifactRef, AgentAutonomy, AgentBrief, AgentFocus, AgentGateKind, AgentGatePayload, AgentGateResolution, AgentGateStatus, AgentJobStatus,
+  AgentArtifactRef, AgentAutonomy, AgentBrief, AgentControlVersion, AgentFocus, AgentGateKind, AgentGatePayload, AgentGateResolution, AgentGateStatus, AgentJobStatus,
   AgentPlanItem, AgentSessionStatus, AgentWorkMode, AgentWorkStatus, AgentSessionSettings,
 } from '@mina/contracts/modules/agent-kernel'
 import type { MinaLocale } from '@mina/i18n'
 
 import type { MinaDbTransaction } from '../../db/client'
-import type { JobTargetStatus } from './public/capability'
+import type { ReviewBatch } from './domain/review-batch'
+import type { UnreadObservation } from './domain/observations'
+import type { JobTargetStatus, ReviewPart } from './public/capability'
 import type { ActiveRunRecord, PendingUserTurnRecord } from './public/runtime-state'
+
+/** An explicit panel selection waiting for its last prerequisite. It carries no consent to run. */
+export interface GenerationSelection {
+  gateId: string
+  workspace: string
+  tool: string
+  version: number
+  args: Record<string, unknown>
+  key: string
+  expected: AgentControlVersion
+}
 
 export interface SessionRecord {
   id: string
+  permissionRevision: number
   revision: number
   accountId: string
   userId: string
@@ -35,7 +49,10 @@ export interface SessionRecord {
   reservedCredits: number
   model?: string
   locale?: MinaLocale
-  workspaces: Record<string, { ref: unknown; fingerprint?: string }>
+  workspaces: Record<string, { ref: unknown; fingerprint?: string
+    state?: import('./public/capability').PackState
+    acceptedParts?: Record<string, ReviewPart[]>; reviewBatch?: ReviewBatch; generationSelection?: GenerationSelection
+    unreadObservation?: UnreadObservation }>
   brief: AgentBrief
   plan: AgentPlanItem[]
   focus?: AgentFocus
@@ -53,9 +70,10 @@ export interface SessionRecord {
 }
 
 export type SessionPatch = Partial<Pick<SessionRecord,
-  'status' | 'workMode' | 'workStatus' | 'noProgressCount' | 'activeObjectiveId'
+  'permissionRevision' | 'status' | 'workMode' | 'workStatus' | 'noProgressCount'
   | 'paused' | 'autonomy' | 'settings' | 'granted' | 'spentCredits' | 'reservedCredits' | 'workspaces' | 'brief' | 'plan' | 'summary'
   | 'summaryThroughSeq' | 'turnSteps' | 'lastRunFailed' | 'wakePending' | 'lastActivityAt' | 'agentVersion' | 'locale'>> & {
+  activeObjectiveId?: string | null
   budgetCredits?: number | null
   model?: string | null
   focus?: AgentFocus | null
@@ -88,6 +106,8 @@ export interface NewItem {
 }
 
 export interface JobRecord {
+  /** The durable call that started a running job defines the input it belongs to. */
+  scope?: AgentControlVersion
   id: string
   sessionId: string
   accountId: string
@@ -101,7 +121,7 @@ export interface JobRecord {
   settledTargets: number
   failedTargets: number
   estimateCredits: number
-  result?: { summary: string; data?: unknown; artifacts?: AgentArtifactRef[]
+  result?: { summary: string; suggestion?: import('@mina/contracts/modules/agent-kernel').AgentJobSuggestion; data?: unknown; artifacts?: AgentArtifactRef[]
     /** The whole result when summary/data were shortened for the working log; read with read_result. */
     full?: { summary: string; data?: unknown } }
   deadlineAt?: string
@@ -113,6 +133,10 @@ export interface JobRecord {
 export interface JobTargetRecord { kind: string; refId: string; jobId: string; sessionId: string; status: JobTargetStatus }
 
 export interface GateRecord {
+  planId?: string
+  permissionRevision?: number
+  toolVersion?: number
+  resolvedByUserId?: string
   id: string
   sessionId: string
   accountId: string
@@ -238,10 +262,25 @@ export interface ObjectiveStepRecord {
 }
 
 export type ObjectivePatch = Partial<Pick<ObjectiveRecord,
-  'goal' | 'revision' | 'status' | 'stopDetail' | 'noProgressCount' | 'controlRevision'
-  | 'spentCredits' | 'reservedCredits'>> & { budgetCredits?: number | null; stopReason?: string | null; lastProgressAt?: string | null; lastHeartbeatAt?: string | null; nextWakeAt?: string | null; completedAt?: string | null }
+  'goal' | 'revision' | 'status' | 'noProgressCount' | 'controlRevision'
+  | 'spentCredits' | 'reservedCredits'>> & {
+    budgetCredits?: number | null
+    stopReason?: string | null
+    stopDetail?: Record<string, unknown> | null
+    lastProgressAt?: string | null
+    lastHeartbeatAt?: string | null
+    nextWakeAt?: string | null
+    completedAt?: string | null
+  }
 
 export interface ToolCallRecord {
+  planId?: string
+  toolVersion?: number
+  controlRevision?: number
+  permissionRevision?: number
+  reservedAt?: string
+  actor?: string
+  decision?: unknown
   id: string
   sessionId: string
   objectiveId?: string
@@ -295,18 +334,29 @@ export type ToolCallSettlement = {
   | { workerId?: never; expectedStatus: 'intent' | 'unknown_outcome' }
 )
 
+export interface TerminalSettlement {
+  callId: string
+  workerId: string
+  runId?: string
+  timestamp: string
+  result: import('./domain/transcript').ToolResultPayload
+  skipped: ReadonlyArray<{ id: string; name: string }>
+  validate?(tx: MinaDbTransaction): Promise<boolean>
+}
+
 /** Persistence of sessions, their item log, background jobs and gates. */
 export interface AgentKernelRepository {
+  readonly execution?: import('./execution-store').ExecutionStore
   createSession(input: Pick<SessionRecord, 'id' | 'accountId' | 'userId' | 'threadId' | 'agentKey' | 'agentVersion' | 'autonomy'>
   & { budgetCredits?: number; model?: string; locale?: MinaLocale; workMode?: AgentWorkMode; workGoal?: string; settings?: AgentSessionSettings }): Promise<SessionRecord>
   findSession(accountId: string, sessionId: string): Promise<SessionRecord | undefined>
-  findSessionById(sessionId: string, tx?: MinaDbTransaction): Promise<SessionRecord | undefined>
+  findSessionById(sessionId: string, tx?: MinaDbTransaction, mode?: 'settlement'): Promise<SessionRecord | undefined>
   findSessionByThread(threadId: string, tx?: MinaDbTransaction): Promise<SessionRecord | undefined>
   listSessions(accountId: string, input: { cursor?: string; limit: number; agentKey?: string }): Promise<{ items: SessionListRow[]; nextCursor?: string }>
   updateSession(sessionId: string, patch: SessionPatch, tx?: MinaDbTransaction): Promise<SessionRecord | undefined>
   /** Runs `change` on the row while it is locked; returns the row after the change. */
-  lockSession<T>(sessionId: string, change: (session: SessionRecord, tx: MinaDbTransaction) => Promise<{ patch?: SessionPatch; value: T }>, tx?: MinaDbTransaction): Promise<{ session: SessionRecord; value: T } | undefined>
-  softDeleteSession(accountId: string, sessionId: string, timestamp: string): Promise<SessionRecord | undefined>
+  lockSession<T>(sessionId: string, change: (session: SessionRecord, tx: MinaDbTransaction) => Promise<{ patch?: SessionPatch; value: T }>, tx?: MinaDbTransaction, mode?: 'settlement'): Promise<{ session: SessionRecord; value: T } | undefined>
+  softDeleteSession(accountId: string, sessionId: string, timestamp: string, tx?: MinaDbTransaction): Promise<SessionRecord | undefined>
   listPurgeableSessions(deletedBefore: string, limit: number): Promise<SessionRecord[]>
   listSessionsWithPendingWake(limit: number): Promise<SessionRecord[]>
   /** Fair, bounded candidates whose chat run may need rebinding after a process exit. */
@@ -322,22 +372,26 @@ export interface AgentKernelRepository {
   findObjective(objectiveId: string, tx?: MinaDbTransaction): Promise<ObjectiveRecord | undefined>
   findOpenObjective(sessionId: string, tx?: MinaDbTransaction): Promise<ObjectiveRecord | undefined>
   listUnknownToolCalls(sessionId: string, tx?: MinaDbTransaction): Promise<ToolCallRecord[]>
+  /** Claimed calls, including the interval before their background job is registered. */
+  listActiveToolInputs(sessionId: string, names: string[], tx: MinaDbTransaction): Promise<Array<{
+    name: string; args: Record<string, unknown>; scope?: AgentControlVersion }>>
   /** Calls of one tool in a session that began after a moment, oldest first. */
   listToolCallsSince?(sessionId: string, name: string, since: string): Promise<ToolCallRecord[]>
   updateObjective(objectiveId: string, patch: ObjectivePatch, tx?: MinaDbTransaction): Promise<ObjectiveRecord | undefined>
   incrementObjectiveMetrics(objectiveId: string, patch: Partial<AgentObjectiveMetrics>, tx?: MinaDbTransaction): Promise<ObjectiveRecord | undefined>
   lockObjective<T>(objectiveId: string, change: (objective: ObjectiveRecord, tx: MinaDbTransaction) => Promise<{ patch?: ObjectivePatch; value: T }>): Promise<{ objective: ObjectiveRecord; value: T } | undefined>
-  settleObjective(objectiveId: string, input: { status: Extract<ObjectiveStatus, 'completed' | 'blocked' | 'failed' | 'cancelled'>; stopReason: string; stopDetail?: Record<string, unknown>; completedAt?: string; expectedRevision?: number; expectedControlRevision?: number; expectedSessionRevision?: number; requireNoPendingWork?: boolean; requireNoUnknownOutcomes?: boolean; excludeToolCallId?: string; sessionPatch?: SessionPatch; eventKey: string; eventKind: string; eventPayload: Record<string, unknown> }): Promise<ObjectiveRecord | undefined>
+  settleObjective(objectiveId: string, input: { status: Extract<ObjectiveStatus, 'completed' | 'blocked' | 'failed' | 'cancelled'>; stopReason: string; stopDetail?: Record<string, unknown>; completedAt?: string; expectedRevision?: number; expectedControlRevision?: number; expectedSessionRevision?: number; requireNoPendingWork?: boolean; requireNoUnknownOutcomes?: boolean; excludeToolCallId?: string; terminal?: TerminalSettlement; sessionPatch?: SessionPatch; eventKey: string; eventKind: string; eventPayload: Record<string, unknown> }): Promise<ObjectiveRecord | undefined>
 
   recordToolIntent(input: {
+    planId?: string; toolVersion?: number; controlRevision?: number; permissionRevision?: number; actor?: string; decision?: unknown; reservedAt?: string
     id: string; sessionId: string; objectiveId?: string; objectiveRevision: number; callId: string; name: string;
     args: Record<string, unknown>; argsHash: string; idempotencyKey: string; estimateCredits?: number; timestamp: string
-  }): Promise<{ call: ToolCallRecord; created: boolean }>
+  }, tx?: MinaDbTransaction): Promise<{ call: ToolCallRecord; created: boolean }>
   findToolCall(sessionId: string, callId: string, tx?: MinaDbTransaction): Promise<ToolCallRecord | undefined>
   /** Claims an intent for one worker. A false claim must never execute the side effect again. */
-  startToolCall(sessionId: string, callId: string, input: { workerId: string; timestamp: string; leaseMs: number; runId?: string; objectiveId?: string; objectiveRevision?: number; controlRevision?: number }): Promise<{ call: ToolCallRecord; claimed: boolean } | undefined>
+  startToolCall(sessionId: string, callId: string, input: { workerId: string; timestamp: string; leaseMs: number; runId?: string; objectiveId?: string; objectiveRevision?: number; controlRevision?: number; permissionRevision?: number }, tx?: MinaDbTransaction): Promise<{ call: ToolCallRecord; claimed: boolean } | undefined>
   renewToolCallLease(sessionId: string, callId: string, input: { workerId: string; timestamp: string; leaseMs: number }): Promise<boolean>
-  settleToolCall(sessionId: string, callId: string, input: ToolCallSettlement): Promise<ToolCallRecord | undefined>
+  settleToolCall(sessionId: string, callId: string, input: ToolCallSettlement, tx?: MinaDbTransaction): Promise<ToolCallRecord | undefined>
   listStaleToolCalls(now: string, intentStaleBefore: string, limit: number): Promise<ToolCallRecord[]>
   markToolCallUnknown(sessionId: string, callId: string, input: { timestamp: string; intentStaleBefore: string; workerId?: string }): Promise<ToolCallRecord | undefined>
   enqueueOutbox(input: { id: string; sessionId: string; objectiveId?: string; eventKey: string; kind: string; payload: Record<string, unknown>; availableAt?: string }, tx?: MinaDbTransaction): Promise<{ event: OutboxRecord; created: boolean }>
@@ -347,10 +401,12 @@ export interface AgentKernelRepository {
 
   listObjectiveSteps(objectiveId: string): Promise<ObjectiveStepRecord[]>
   replaceObjectiveSteps(objectiveId: string, steps: ReadonlyArray<Pick<ObjectiveStepRecord, 'stepKey' | 'title' | 'status' | 'artifactRefs'>>, revision: number, tx?: MinaDbTransaction): Promise<ObjectiveStepRecord[]>
-  reserveCredits(input: { sessionId: string; objectiveId?: string; amount: number }): Promise<boolean>
+  reserveCredits(input: { sessionId: string; objectiveId?: string; amount: number }, tx?: MinaDbTransaction): Promise<boolean>
   settleCredits(input: { sessionId: string; objectiveId?: string; reserved: number; spent: number }, tx?: MinaDbTransaction): Promise<void>
 
+  bindObjective?(sessionId: string, seq: number, objectiveId: string, tx: MinaDbTransaction): Promise<void>
   appendItems(session: { id: string; accountId: string }, items: readonly NewItem[], tx?: MinaDbTransaction): Promise<ItemRecord[]>
+  userItems?(sessionId: string, scope?: { objectiveId: string | undefined; seq?: number; handle?: string }): Promise<ItemRecord[]>
   listItems(sessionId: string, afterSeq: number, tx?: MinaDbTransaction): Promise<ItemRecord[]>
   /** Bounded working pages; complete history remains available through readItemPage. */
   readContextItems(sessionId: string, afterSeq: number, edge: 'oldest' | 'newest', tx?: MinaDbTransaction): Promise<{ items: ItemRecord[]; hasMore: boolean }>
@@ -360,7 +416,7 @@ export interface AgentKernelRepository {
 
   /** Idempotent per (session, call): a second insert returns the existing job untouched. */
   insertJob(job: Omit<JobRecord, 'settledTargets' | 'failedTargets' | 'status' | 'startedAt' | 'result' | 'settledAt'>,
-    targets: ReadonlyArray<{ kind: string; refId: string }>): Promise<{ job: JobRecord; created: boolean }>
+    targets: ReadonlyArray<{ kind: string; refId: string }>, tx?: MinaDbTransaction): Promise<{ job: JobRecord; created: boolean }>
   findJob(jobId: string): Promise<JobRecord | undefined>
   /** The job a tool call started, if it started one. */
   findJobByCall(sessionId: string, callId: string): Promise<JobRecord | undefined>
@@ -384,12 +440,15 @@ export interface AgentKernelRepository {
 
   /** Idempotent per (session, call) when the gate has a call. */
   insertGate(gate: Omit<GateRecord, 'status' | 'createdAt' | 'resolution' | 'resolvedAt'>, tx?: MinaDbTransaction): Promise<{ gate: GateRecord; created: boolean }>
-  findGate(sessionId: string, gateId: string): Promise<GateRecord | undefined>
-  listGates(sessionId: string, limit: number): Promise<GateRecord[]>
+  findGate(sessionId: string, gateId: string, tx?: MinaDbTransaction): Promise<GateRecord | undefined>
+  /** Latest review for each producing tool; not bounded by the transcript or history window. */
+  latestReviews(sessionId: string, pack: string, tx?: MinaDbTransaction): Promise<GateRecord[]>
+  listGates(sessionId: string, limit: number, tx?: MinaDbTransaction): Promise<GateRecord[]>
   listOpenGates(sessionId: string, tx?: MinaDbTransaction): Promise<GateRecord[]>
   /** Newest first by creation; see `SessionRecordQuery`. */
   pageGates(sessionId: string, query: SessionRecordQuery): Promise<GateRecord[]>
   countRecords(sessionId: string): Promise<{ gates: number; jobs: number }>
   /** Resolves an open gate once; a second caller gets `undefined`. */
+  bindDecision(gate: GateRecord, callId: string, tx: MinaDbTransaction): Promise<boolean>
   resolveGate(gateId: string, input: { status: Exclude<AgentGateStatus, 'open'>; resolution?: AgentGateResolution; userId?: string; timestamp: string; expectedScope?: { objectiveId: string; objectiveRevision: number; controlRevision: number } }, tx?: MinaDbTransaction): Promise<GateRecord | undefined>
 }

@@ -5,7 +5,7 @@ import type {
   PlanNode,
 } from '@mina/contracts/modules/agent/plan-graph'
 import type { StylePromptProfile } from '@mina/contracts/modules/agent/style-profile'
-import { assetReferencePopulation, assetStyleRevision, assetAnchorRenderKey, assetReferenceRequirements, assetReferenceRevision, imageMatchesAssetReference, type AssetReferenceRequirement, type StoryAsset, type StoryAssetImage, type StoryAssetVariant } from '@mina/contracts/modules/story-assets'
+import { assetReferencePopulation, assetStyleRevision, assetAnchorRenderKey, assetStateDefaultImage, assetStateBinding, assetReferenceRevision, type ImageRequest, type AssetReferenceRequirement, type StoryAsset, type StoryAssetImage, type StoryAssetVariant } from '@mina/contracts/modules/story-assets'
 import type { MinaLocale } from '@mina/i18n'
 
 import type { VideoCapabilityProbe } from './compiler-types'
@@ -14,15 +14,16 @@ import { deriveEdges, toTaskDraft } from './plan-graph-builder'
 import { applyStyleToPrompt } from './style-injection'
 
 export interface AssetImagePlanVariant {
-  faceVisibility?: string
-  framing?: string
   key: string
+  description?: string
   negativePrompt?: string
   prompt: string
   tags?: string[]
   title?: string
-  viewAngle?: string
 }
+
+export type PictureSource = { label: string; source: PlanMediaSlotItem['source'] }
+type SelectedPicture = PictureSource & { role: 'base' | 'reference' }
 
 interface CompileAssetImagePlanInput {
   asset: StoryAsset
@@ -31,6 +32,7 @@ interface CompileAssetImagePlanInput {
   locale: MinaLocale
   inheritedSourceNodeKey?: string
   inheritedCanvasNodeId?: string
+  selectedPictures?: readonly SelectedPicture[]
   /** A character sheet's fixed layout, appended so the frame-decided layout holds whatever the prompt says. */
   layoutLine?: string
   reference?: AssetReferenceRequirement
@@ -40,11 +42,12 @@ interface CompileAssetImagePlanInput {
   editBase?: StoryAssetImage
   /**
    * An edit from given pictures: the base first, then references, in the order the prompt names
-   * them (image 1, image 2 …). Takes the place of `editBase`. At most what the model accepts.
+   * them (image 1, image 2 …). Takes the place of `editBase`.
    */
-  inputs?: Array<{ mediaObjectId: string; label: string; role?: 'base' | 'style_reference' | 'continuity' }>
+  inputs?: Array<{ mediaObjectId: string; label: string; role?: 'base' | 'reference' | 'style_reference' | 'continuity' }>
   /** The person asked the result to replace the state's main image (see StoryAssetBinding.replacePrimary). */
   replacePrimary?: boolean
+  request?: ImageRequest
   targetVariant: StoryAssetVariant
   variants: AssetImagePlanVariant[]
 }
@@ -53,13 +56,6 @@ const variantNodePrompt = (variant: AssetImagePlanVariant): string =>
   variant.negativePrompt
     ? `${variant.prompt}\n\nAvoid: ${variant.negativePrompt}`
     : variant.prompt
-
-const primaryImageForVariant = (asset: StoryAsset, variantId: string): StoryAssetImage | undefined => {
-  const variant = asset.variants.find(item => item.id === variantId)
-  const anchor = variant && assetReferenceRequirements(asset, variant).find(item => item.renderKey === assetAnchorRenderKey(asset.assetType))
-  const images = variant && anchor ? asset.images.filter(image => imageMatchesAssetReference(asset, variant, anchor, image)) : []
-  return images.find(image => image.isPrimary) ?? images[0]
-}
 
 const mediaObjectSlot = (
   asset: StoryAsset,
@@ -89,7 +85,7 @@ const imageInputsUnsupportedIssue = {
   code: 'image_inputs_unsupported',
   message: 'The selected image model does not support image inputs, so continuity references were not linked.',
   params: {},
-  severity: 'warning' as const,
+  severity: 'error' as const,
 }
 
 /**
@@ -97,9 +93,7 @@ const imageInputsUnsupportedIssue = {
  * state's description: the one a remake that keeps the picture starts from.
  */
 export const currentReferenceImage = (asset: StoryAsset, variant: StoryAssetVariant, renderKey: string): StoryAssetImage | undefined => {
-  const anchor = assetAnchorRenderKey(asset.assetType)
-  const images = asset.images.filter(image => image.variantId === variant.id && (image.profile?.renderKey ?? anchor) === renderKey)
-  return images.find(image => image.isPrimary) ?? images[0]
+  return assetStateBinding(asset, variant, { renderKey })?.image
 }
 
 export const assetImagePlanNodeKey = (
@@ -115,27 +109,28 @@ export const compileAssetImagePlan = (input: CompileAssetImagePlanInput): PlanIt
     blockedRefs: [],
     issues: [],
   }
-  const existingImage = input.reference ? input.asset.images.find(image => imageMatchesAssetReference(input.asset, input.targetVariant, input.reference!, image, assetStyleRevision(input.imageStyle))) : primaryImageForVariant(input.asset, input.targetVariant.id)
+  const main = assetStateDefaultImage(input.asset, input.targetVariant)
+  const existingImage = assetStateBinding(input.asset, input.targetVariant, { renderKey: input.reference?.renderKey })?.image
   const isAdditionalView = Boolean(input.reference && input.reference.renderKey !== assetAnchorRenderKey(input.asset.assetType))
+  const request: ImageRequest = input.request ?? {
+    operation: input.replacePrimary !== undefined ? 'edit' : 'create',
+    resultPolicy: isAdditionalView ? 'additional' : input.replacePrimary === false ? 'candidate' : 'primary',
+    previousImage: main?.refKey ?? null,
+  }
   const inheritedVariant = isAdditionalView ? input.targetVariant : input.asset.variants.find((variant) => variant.id === input.targetVariant.inheritsFromVariantId)
     ?? input.asset.variants.find((variant) => variant.isDefault)
   const inheritedImage = input.inheritedSourceNodeKey || (!isAdditionalView && (input.targetVariant.isDefault || inheritedVariant?.id === input.targetVariant.id))
     ? undefined
-    : inheritedVariant ? primaryImageForVariant(input.asset, inheritedVariant.id) : undefined
+    : inheritedVariant ? assetStateDefaultImage(input.asset, inheritedVariant) : undefined
   const canUseImageInputs = input.capability.maxImageInputs > 0
-  const variants = existingImage && !input.force ? [] : input.variants
+  const variants = existingImage && !input.force && request.operation === 'create' && request.resultPolicy === 'primary' ? [] : input.variants
   const needsSource = !input.targetVariant.isDefault || isAdditionalView
   const hasSourceNode = input.inheritedSourceNodeKey || input.inheritedCanvasNodeId
 
-  if ((input.editBase || input.inputs?.length || (needsSource && (inheritedImage || hasSourceNode))) && !canUseImageInputs) {
+  if (needsSource && (inheritedImage || hasSourceNode) && !canUseImageInputs) {
     report.issues.push(imageInputsUnsupportedIssue)
   }
-  // An edit names its pictures itself; more than the model accepts are left out, last first.
-  const inputs = canUseImageInputs ? (input.inputs ?? []).slice(0, input.capability.maxImageInputs) : []
-  if (input.inputs && inputs.length < input.inputs.length && canUseImageInputs) {
-    report.issues.push({ code: 'image_inputs_truncated', message: `The image model takes ${input.capability.maxImageInputs} input images; the rest were left out.`,
-      params: { kept: inputs.length, given: input.inputs.length }, severity: 'warning' })
-  }
+  const inputs = input.inputs ?? []
   if (needsSource && !inheritedImage && !hasSourceNode && !input.editBase && !inputs.length) {
     report.issues.push({
       code: 'variant_source_image_missing',
@@ -147,7 +142,8 @@ export const compileAssetImagePlan = (input: CompileAssetImagePlanInput): PlanIt
 
   const nodes: PlanNode[] = []
   for (const [index, variant] of variants.entries()) {
-    const isPrimaryReference = index === 0 && !isAdditionalView
+    const output = index === 0 ? request : { ...request, resultPolicy: 'additional' as const }
+    const isPrimaryReference = output.resultPolicy === 'primary'
     const nodeKey = assetImagePlanNodeKey(input.asset, input.targetVariant, variant.key)
     const prompt = applyStyleToPrompt(
       variantNodePrompt(input.layoutLine && !variant.prompt.includes(input.layoutLine)
@@ -176,23 +172,35 @@ export const compileAssetImagePlan = (input: CompileAssetImagePlanInput): PlanIt
         mediaSlots.push(nodeOutputSlot(previousNode.key, input.asset.name))
       }
     }
+    if (index === 0) {
+      for (const { source, label, role } of input.selectedPictures ?? []) {
+        const order = mediaSlots.length
+        mediaSlots.push({ key: 'selected-' + order, label, order, required: true, slot: 'inputImages', role, source })
+      }
+      if (mediaSlots.some((slot, index) => slot.role === 'base' && index !== 0)) {
+        report.issues.push({ code: 'image_base_conflict', severity: 'error', params: {},
+          message: 'Only the first input can be a base. Use references for additional pictures.' })
+      }
+      if (mediaSlots.length > input.capability.maxImageInputs || (input.editBase && !canUseImageInputs)) {
+        report.issues.push({ code: 'image_input_capacity', severity: 'error', params: {},
+          message: 'The selected pictures exceed the model input limit. Choose fewer pictures or another model.' })
+      }
+    }
     nodes.push({
       assetBinding: {
+        request: output,
         isPrimary: isPrimaryReference,
-        ...(input.replacePrimary && isPrimaryReference ? { replacePrimary: true } : {}),
+        ...(isPrimaryReference && output.operation !== 'create' ? { replacePrimary: true } : {}),
         refKey: input.asset.refKey,
         storyAssetId: input.asset.id,
         variantId: input.targetVariant.id,
         profile: {
-          description: [input.asset.description, input.targetVariant.description, input.reference?.description].filter(Boolean).join('\n').slice(0, 4_000),
+          description: variant.description ?? [input.asset.description, input.targetVariant.description, input.reference?.description].filter(Boolean).join('\n').slice(0, 4_000),
           renderKey: variant.key,
           styleRevision: assetStyleRevision(input.imageStyle),
           sourceRevision: assetReferenceRevision(input.asset, input.targetVariant, variant.key),
           ...(assetReferencePopulation(input.asset, input.targetVariant, input.reference) ? { population: assetReferencePopulation(input.asset, input.targetVariant, input.reference) } : {}),
-          ...(variant.faceVisibility ? { faceVisibility: variant.faceVisibility } : {}),
-          ...(variant.framing ? { framing: variant.framing } : {}),
-          tags: [...new Set([variant.key, ...(variant.tags ?? [])])],
-          ...(variant.viewAngle ? { viewAngle: variant.viewAngle } : {}),
+          tags: [...new Set(variant.tags ?? [])],
         },
       },
       key: nodeKey,

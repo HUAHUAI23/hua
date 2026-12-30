@@ -9,7 +9,7 @@ export const modelProviderQueueKey = (baseUrl?: string, apiKey?: string) =>
 type Waiter = { grant(): void; cancel(error: unknown): void }
 type Channel = { active: number; waiting: Waiter[] }
 
-export interface ModelProviderLease { waitMs: number; signal?: AbortSignal; release(): void }
+export interface ModelProviderLease { waitMs: number; activeAtAdmission?: number; admissionCapacity?: number; signal?: AbortSignal; release(): void }
 export interface ModelAdmissionRequest {
   signal?: AbortSignal
   deadlineAt?: number
@@ -99,7 +99,7 @@ export class ModelProviderQueue implements ModelProviderAdmission {
     } else channel.active++
     let released = false
     return {
-      waitMs: Date.now() - started,
+      waitMs: Date.now() - started, activeAtAdmission: channel.active, admissionCapacity: this.capacity(input.slots),
       release: () => {
         if (released) return
         released = true

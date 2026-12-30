@@ -1,3 +1,4 @@
+import { AGENT_REF_NAMESPACE } from '@mina/contracts/modules/agent-kernel'
 import { MediaViewingService } from '../modules/media-viewing/media-viewing.service'
 import { DrizzleViewingRepository } from '../modules/media-viewing/viewing.repository'
 import { EditingService } from '../modules/production-editing/editing.service'
@@ -97,6 +98,7 @@ import { workspacePromotionMedia } from './workspace-promotions-composition'
 import type { MarketKind } from '@mina/contracts/modules/market'
 import type { MarketPackSource } from '../modules/market/ports'
 import { createFreeChatCore, type FreeChatModule } from './free-chat-composition'
+import { executionRollout, watchRollout } from './agent-execution-rollout'
 import { createAgentCore, type AgentModule } from './agent-composition'
 import { DrizzleMediaCompositionsRepository } from '../modules/media-compose/media-compositions.repository'
 import { MediaCompositionsService } from '../modules/media-compose/media-compositions.service'
@@ -154,6 +156,7 @@ import { AgentPlansService } from '../modules/agent/services/agent-plans.service
 import { CompilePreflightService } from '../modules/agent/services/compile-preflight.service'
 import { AgentResponder } from '../modules/agent/agent-responder'
 import { LlmTraceService } from '../modules/agent/services/llm-trace.service'
+import { verifyModelDelegation } from './agent-adapters/model-delegation'
 import { DrizzleObjectiveModelBudget } from '../modules/agent-kernel/objective-model-budget'
 import { GenerationProfileService } from '../modules/agent/services/generation-profile.service'
 import { PromptModulesService } from '../modules/agent/services/prompt-modules.service'
@@ -553,7 +556,7 @@ export const createAppDependencies = (): AppDependencies => {
   )
 
   const pricingService = new PricingService(repositories.pricingRepository)
-  const objectiveModelBudget = new DrizzleObjectiveModelBudget(db)
+  const objectiveModelBudget = new DrizzleObjectiveModelBudget(db, verifyModelDelegation)
   // What people on the platform's AI may switch a conversation or script to, and at what price.
   const platformLanguageModelsService = new PlatformLanguageModelsService({
     catalogue: languageModelsService,
@@ -813,7 +816,9 @@ export const createAppDependencies = (): AppDependencies => {
   )
   const workflowMediaResolver = new WorkflowMediaResolver(mediaObjectService, tasksService)
   const workflowEventBus: WorkflowEventBus = bridged(new InMemoryWorkflowEventBus(), 'workflow', event => event.workflowId)
-  const chatEventBus: ChatEventBus = bridged(new InMemoryChatEventBus(), 'chat', event => event.threadId)
+  const localChatEvents = new InMemoryChatEventBus()
+  realtimeBridge?.onResubscribed(() => localChatEvents.resynchronize(AGENT_REF_NAMESPACE))
+  const chatEventBus: ChatEventBus = bridged(localChatEvents, 'chat', event => event.threadId)
   const collaborationService = new CollaborationService(
     collaborationRepository,
     accessAuthorizer,
@@ -1171,8 +1176,13 @@ export const createAppDependencies = (): AppDependencies => {
   })
   const mediaCompositions = new MediaCompositionsService(new DrizzleMediaCompositionsRepository(db), mediaObjectService, { observers: [agentCore.onCompositionSettled], scratch })
   const mediaPreviews = new MediaPreviewService({ db, media: mediaObjectService, scratch, guard: operationGuard })
-  prepareMediaDuration = (accountId, id) => mediaPreviews.duration(accountId, id)
+  prepareMediaDuration = async (accountId, id) => {
+    const media = await mediaObjectService.getReadyMediaObject(accountId,id)
+    return media.kind==='audio' ? (await mediaViewing.audio(accountId,id)).durationMs : mediaPreviews.duration(accountId, id)
+  }
   const agents = agentCore.attach({
+    executionMode: executionRollout(apiEnv.agentExecutionRollout, apiEnv.nodeEnv),
+    isolatedWatch: watchRollout(apiEnv.agentWatchRollout),
     db, chat: chatService, chatRepository: repositories.chatRepository, accounts: accountsService, operationGuard,
     projects: projectsService, episodes: episodesService, documents: storyDocumentsService, assets: storyAssetsService, episodeAssets: episodeAssetsService,
     styles: styleProfileService, plans: agentPlansService, workflows: workflowsService,
@@ -1180,10 +1190,10 @@ export const createAppDependencies = (): AppDependencies => {
     editing,
     ensurePreviews: (accountId, userId, workflowId, ids) => mediaPreviews.ensure(accountId, userId, workflowId, ids),
     tasks: tasksService, compositions: mediaCompositions, generationProfiles: generationProfileService, modelRegistry,
-    preflight: compilePreflightService,
     imageBindings: storyAssetImageSyncStore,
     references: referenceVideoService,
     imageCandidates: storyAssetImageSyncService,
+    measureAudio:(accountId,id)=>mediaViewing.audio(accountId,id),
     mediaDuration: async (accountId, mediaObjectId) => (await mediaObjectService.getReadyMediaObject(accountId, mediaObjectId).catch(() => undefined))?.durationSeconds,
     generationAccess: async (accountId, capability, provider, model) => {
       try { await credentialResolver.resolveActive({ accountId, capability, provider, model }); return undefined }

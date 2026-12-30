@@ -52,9 +52,8 @@ export function assetReferenceRevision(asset: StoryAsset, variant: StoryAssetVar
     current = asset.variants.find(item => item.id === current?.inheritsFromVariantId)
   }
   const ref = variant.productionContext?.references?.find(item => item.renderKey === renderKey)
-  // Preserve the exact legacy fingerprint when kind is absent.
   const source = JSON.stringify([asset.assetType, asset.description, asset.attributes, lineage,
-    ref ? [ref.renderKey, ref.description, ref.viewAngle, ref.framing, ref.population, ...(ref.kind ? [ref.kind] : [])] : renderKey])
+    ref ? [ref.renderKey, ref.description, ref.population, ...(ref.kind ? [ref.kind] : [])] : renderKey])
   let hash = 2166136261
   for (let i = 0; i < source.length; i++) hash = Math.imul(hash ^ source.charCodeAt(i), 16777619)
   return `asset-v1-${(hash >>> 0).toString(36)}`
@@ -127,24 +126,17 @@ export interface AssetStateBinding {
 }
 
 /**
- * The image a state stands for when it is referenced without naming a specific image, or for
- * one view of it: a current image when there is one (the primary first), otherwise the image
- * the state has, outdated, with the reasons. An image made under an earlier style or
- * description still shows who or what the state is; leaving it out would put a paraphrase in
- * place of that fact. Only a state with no image at all binds nothing.
+ * Default references follow the chosen image, including a supplementary picture
+ * promoted by the author. A revision mismatch is reported without changing faces.
+ * A named supplementary request can only use its own pictures.
  */
 export function assetStateBinding(asset: StoryAsset, variant: StoryAssetVariant,
   options: { styleRevision?: string | undefined; renderKey?: string | undefined } = {}): AssetStateBinding | undefined {
-  const anchor = assetAnchorRenderKey(asset.assetType)
-  const own = asset.images.filter(image => image.variantId === variant.id)
-  const view = options.renderKey && options.renderKey !== anchor ? options.renderKey : undefined
-  const candidates = view ? own.filter(image => image.profile?.renderKey === view) : own
-  const current = candidates.filter(image => assetImageIsCurrent(asset, variant, image, options))
-  const chosen = current.find(image => image.isPrimary) ?? current[0]
-  if (chosen) return { image: chosen, outdated: [] }
-  const anchored = candidates.filter(image => (image.profile?.renderKey ?? anchor) === (view ?? anchor))
-  const fallback = candidates.find(image => image.isPrimary) ?? anchored[0] ?? candidates[0]
-  return fallback ? { image: fallback, outdated: assetImageOutdatedReasons(asset, variant, fallback, options) } : undefined
+  const view = options.renderKey && options.renderKey !== assetAnchorRenderKey(asset.assetType) ? options.renderKey : undefined
+  const candidates = asset.images.filter(image => image.variantId === variant.id && (!view || image.profile?.renderKey === view))
+  const chosen = candidates.find(image => image.isPrimary)
+    ?? candidates.findLast(image => assetImageIsCurrent(asset, variant, image, options)) ?? candidates.at(-1)
+  return chosen ? { image: chosen, outdated: assetImageOutdatedReasons(asset, variant, chosen, options) } : undefined
 }
 
 /** {@link assetStateBinding}'s image: what a state reference resolves to. */
@@ -164,9 +156,7 @@ export function assetStateBindingChanged(assets: readonly StoryAsset[], ref: str
     const variant = asset.variants.find(item => item.refKey === ref)
     if (!variant) continue
     if (media === options.noImageMedia) return assetStateBinding(asset, variant, options) ? 'changed' : 'same'
-    const used = asset.images.find(image => image.variantId === variant.id && image.mediaObjectId === media)
-    if (!used) return 'changed'
-    const bound = assetStateBinding(asset, variant, { ...options, renderKey: used.profile?.renderKey })
+    const bound = assetStateBinding(asset, variant, options)
     return bound?.image.mediaObjectId === media ? 'same' : 'changed'
   }
   return 'unknown'
@@ -181,7 +171,10 @@ export function assetStateSuggestedReferences(asset: StoryAsset, variant: StoryA
 
 export function assetReferenceCoverage(asset: StoryAsset, variant: StoryAssetVariant, renderKeys?: readonly string[], styleRevision?: string) {
   return assetReferenceRequirements(asset, variant).filter(ref => !renderKeys?.length || renderKeys.includes(ref.renderKey))
-    .map(requirement => ({ requirement, images: asset.images.filter(image => imageMatchesAssetReference(asset, variant, requirement, image, styleRevision)) }))
+    .map(requirement => {
+      const bound = assetStateBinding(asset, variant, { renderKey: requirement.renderKey, styleRevision })
+      return { requirement, images: bound ? [bound.image] : [], outdated: bound?.outdated ?? [] }
+    })
 }
 
 export function assetStyleRevision(style: { prompt: string; negativePrompt?: string | undefined } | undefined): string {

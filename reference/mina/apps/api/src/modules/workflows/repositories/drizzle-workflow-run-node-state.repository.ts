@@ -2,7 +2,7 @@ import type { WorkflowRunNodeState } from '@mina/contracts/modules/workflows'
 import { and, eq, inArray, ne, notExists, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
-import type { MinaDbClient } from '../../../db/client'
+import type { MinaDbClient, MinaDbTransaction } from '../../../db/client'
 import {
   workflowRunNodeDependencies,
   workflowRunNodeStates,
@@ -237,8 +237,13 @@ export class DrizzleWorkflowRunNodeStateRepository implements WorkflowRunNodeSta
     return summary
   }
 
-  async tryMarkNodeStarting(input: TryMarkNodeStartingInput): Promise<boolean> {
-    const result = await this.db.transaction(async (tx) => {
+  async tryMarkNodeStarting(input: TryMarkNodeStartingInput, transaction?: MinaDbTransaction): Promise<boolean> {
+    const check = async (tx: MinaDbTransaction) => {
+      if (transaction) {
+        const [active] = await tx.select({ id: workflowRuns.id }).from(workflowRuns)
+          .where(and(eq(workflowRuns.id, input.workflowRunId), eq(workflowRuns.status, 'running'))).for('share')
+        if (!active) return false
+      }
       const [row] = await tx
         .select({ nodeId: workflowRunNodeStates.nodeId })
         .from(workflowRunNodeStates)
@@ -252,8 +257,8 @@ export class DrizzleWorkflowRunNodeStateRepository implements WorkflowRunNodeSta
         .limit(1)
         .for('update')
       return row !== undefined
-    })
-    return result
+    }
+    return transaction ? check(transaction) : this.db.transaction(check)
   }
 
   private async touchRun(workflowRunId: string, timestamp: string): Promise<void> {

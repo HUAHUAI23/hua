@@ -65,7 +65,7 @@ Electron 主进程（apps/desktop，品牌化后）
 
 | 目录 | 内容 | 版本 |
 |---|---|---|
-| `reference/mina/` | mina 源码，直接存放在本仓库中（产品负责人确定的参考基线，不含 git 历史，与 mina 的 GitHub 无关联） | 2026-12-11 确定版本（基于 mina `8eba5577` 并含若干本地改动），不再更新 |
+| `reference/mina/` | mina 源码，直接存放在本仓库中（产品负责人确定的参考基线，不含 git 历史，与 mina 的 GitHub 无关联） | 2026-12-29 确定版本（mina `37c4f99d`），不再更新 |
 | `reference/dsh-base/` | harness 原始基线的只读检出，本地生成、不提交（`bash hua/scripts/setup-reference.sh`） | 标签 `base/dsh-0.2.3-alpha.4`（官方提交 `da0d984253`） |
 
 规则：只读、不参与构建与检查；移植时把代码复制到 `hua/` 下改写，提交信息注明来源（`Refs: reference/mina/<路径>`）。详见 `reference/README.md`。

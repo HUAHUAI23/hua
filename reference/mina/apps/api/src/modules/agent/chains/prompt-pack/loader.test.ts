@@ -3,7 +3,10 @@ import { describe, expect, test } from 'bun:test'
 import { PromptPackChainKeySchema } from '@mina/contracts/modules/agent/chain'
 import { minaLocales } from '@mina/i18n'
 
+import { assemblePrompt } from '../../core/prompting/assemble-prompt'
+import { assetIntentSystem } from '../../core/context/asset-intent'
 import { chainRegistry } from '..'
+import { imagePromptPrompts } from '../assets/extract/prompt'
 import { promptPackDescription, promptPackName, promptPackScopes } from '.'
 import { loadPromptPack, parsePromptPackSections } from './loader'
 
@@ -70,6 +73,32 @@ describe('prompt pack', () => {
     }
   })
 
+  test('assembled production defaults contain neither a fictional example nor a prescribed creative solution', () => {
+    for (const locale of minaLocales) {
+      for (const key of ['writing.screenplay', 'style.bind', 'assets.extract', 'assets.curation', 'writing.storyboard',
+        'production.storyboard_to_video', 'production.single_shot', 'production.review'] as const) {
+        const prompts = chainRegistry.get(key).prompts
+        const modules = prompts.defaultModules(locale)
+        const surfaces = key === 'assets.extract' ? [prompts, imagePromptPrompts] : [prompts]
+        for (const surface of surfaces) {
+          const text = assemblePrompt({ locale, modules, prompts: surface })
+          expect(text).not.toMatch(/char_lihua|容黛|快递工作服|courier uniform|harsh flash, lens flare|客厅|hospital-gown|bloodied/i)
+          expect(text).not.toMatch(/总时长严格等于|换人说话都是|Divide a dialogue scene by its passages|必须.*过渡镜头/i)
+        }
+      }
+    }
+    expect(assetIntentSystem).not.toMatch(/Contrasting examples|陈尘|王严/)
+  })
+
+  test('the asset identity context and the extraction protocol use the same public fields', () => {
+    for (const locale of minaLocales) {
+      const prompts = chainRegistry.get('assets.extract').prompts
+      const text = assemblePrompt({ locale, modules: prompts.defaultModules(locale), prompts })
+      for (const key of ['assets', 'aliases', 'states', 'unresolved']) expect(text).toContain(key)
+      expect(text).not.toMatch(/identityLinks|stateChanges/)
+    }
+  })
+
   test('the compiled module matches the authored markdown', () => {
     expect(promptPackScopes()).toEqual(pack.scopes)
     expect(promptPackName).toBe(pack.name)
@@ -96,7 +125,7 @@ describe('design 34 fact standards in the default pack', () => {
     for (const locale of ['zh-Hans', 'en'] as const) {
       for (const chain of chains) {
         const text = promptPackModulesByLocale[locale][chain].map(module => module.content).join('\n')
-        expect(`${locale} ${chain}: ${text.includes(PROVENANCE[locale])}`).toBe(`${locale} ${chain}: true`)
+        expect(`${locale} ${chain}: ${text.toLowerCase().includes(PROVENANCE[locale])}`).toBe(`${locale} ${chain}: true`)
       }
     }
   })

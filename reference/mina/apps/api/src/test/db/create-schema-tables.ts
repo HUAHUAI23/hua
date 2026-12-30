@@ -11,7 +11,9 @@ import { SCRIPT_BASIS_HOLDERS, ensureScriptReferenceFunctions, ensureScriptRefer
 const IMPLIED_TABLES: Readonly<Record<string, readonly string[]>> = {
   // Stage reads pin market methods through the shared snapshot table.
   script_stage_runs: ['script_shared_playbook_snapshots'],
-  workflow_run_node_tasks: ['story_asset_image_sync_jobs'],
+  agent_sessions: ['editroom_materials', 'agent_execution_plans', 'agent_execution_targets'],
+  workflow_run_node_tasks: ['story_asset_image_sync_jobs', 'story_asset_image_receipts'],
+  story_asset_image_sync_jobs: ['story_asset_image_receipts'],
   // Their triggers write the derived basis links.
   ...Object.fromEntries(SCRIPT_BASIS_HOLDERS.map(holder => [holder.table, ['script_basis_links']])),
 }

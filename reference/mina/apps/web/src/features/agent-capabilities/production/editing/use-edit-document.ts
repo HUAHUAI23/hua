@@ -1,3 +1,4 @@
+import { followPicture } from './audio-gesture'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { mergeEdit, type Edit, type EditConflict, type EditVersion } from '@mina/contracts/modules/production/edit-protocol'
@@ -94,7 +95,7 @@ export function useEditDocument(sessionId: string, initialDraft?: Edit) {
     const before = state.current.draft
     if (!before || state.current.conflict) return
     const edit = typeof next === 'function' ? next(before) : next
-    if (history.current?.change(edit, record)) { seedPending.current = false; publish() }
+    if (history.current?.change(followPicture(before,edit), record)) { seedPending.current = false; publish() }
   }, [publish])
 
   const begin = useCallback(() => { if (!state.current.conflict) { history.current?.begin(); setGesturing(true) } }, [])
@@ -189,10 +190,10 @@ export function useEditDocument(sessionId: string, initialDraft?: Edit) {
     const edit = collision.conflicts.reduce((next, conflict, i) => resolveField(next, conflict, choices[i] ?? false), collision.merged)
     install(edit, collision.current); setCollision(undefined)
   }
-  const finalize = async () => {
-    if (!await flush() || !state.current.base || !same(state.current.draft, state.current.base.edit)) return false
+  const finalize = async (gateId?: string) => {
+    if (status !== 'saved' || !state.current.base || !same(state.current.draft, state.current.base.edit)) return false
     try {
-      const result = await editingClient.finalize(sessionId, state.current.base.version, state.current.base.hash)
+      const result = await editingClient.finalize(sessionId, state.current.base.version, state.current.base.hash, gateId)
       if (!result.current) return false
       state.current.base = result.current; setCurrent(result.current)
       // Finalization changes metadata, not local edit history. A person may

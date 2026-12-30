@@ -109,6 +109,14 @@ interface GenerativeFallbackResult {
   refs: ResolvedPromptReference[]
 }
 
+/** Agent renders have separate, per-batch image authorization. Only a studio
+ * compilation can add a new asset render to the video graph. */
+export function shotCompilationProfile(profile: CompileShotInput['generationProfile'], delegated: boolean) {
+  return delegated && profile.videoDefaults.characterImageFallback
+    ? { ...profile, videoDefaults: { ...profile.videoDefaults, characterImageFallback: false } }
+    : profile
+}
+
 /**
  * Each imageless asset gets one run-scoped image node; every shot that
  * needs the same ref points at that shared output.
@@ -446,9 +454,13 @@ export const compileShot = (input: CompileShotInput): CompileShotOutput => {
         prompt: applyStyleToPrompt(node.prompt, imageStyle, report, 'image'),
       }))
     : fallbackNodes
+  const fixedOwner = (ref: typeof resolved.promptRefs[number]) => {
+    const picture = ref.asset?.images.find(image => image.refKey === ref.refKey)
+    return picture && ref.asset ? { assetId: ref.asset.id, variantId: picture.variantId } : {}
+  }
   const compileRefs = [...new Map([
     ...resolved.promptRefs.flatMap(ref => ref.mediaObjectId && ref.kind === 'visual'
-      ? [[`${ref.refKey}:${ref.mediaObjectId}`, { ref: ref.refKey, media: ref.mediaObjectId }] as const] : []),
+      ? [[`${ref.refKey}:${ref.mediaObjectId}`, { ref: ref.refKey, media: ref.mediaObjectId, ...fixedOwner(ref) }] as const] : []),
     // Compiled without an image: once one exists, the shot reads as out of date.
     ...described.imageless.map(refKey => [`${refKey}:${NO_IMAGE_MEDIA}`, { ref: refKey, media: NO_IMAGE_MEDIA }] as const),
   ]).values()].slice(0, 64)

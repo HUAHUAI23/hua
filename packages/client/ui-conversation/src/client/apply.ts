@@ -288,6 +288,8 @@ export function apply(ctx: Context, config: SyncedConfig<Omit<ConversationConfig
     }
   }, 'ui-conversation: View selection')
 
+  const reportPromptFailure: ComposerBarInjected['reportPromptFailure'] = error =>
+    ctx.bail('conversation/prompt-failure', error) === true
   const stop = (sessionId: SessionId): void => {
     scopedConversation(sessions, sessionId).cancel().catch((_error: unknown) => {
       // Stop failure is published through Session promptError.
@@ -599,6 +601,7 @@ export function apply(ctx: Context, config: SyncedConfig<Omit<ConversationConfig
               span: { ...selection, draftRev: snapshot.draftRev },
             })
           },
+        reportPromptFailure,
         stop: () => { stop(sessionId) },
         retry: (failureSeq) => { inputHub.retry(sessionId, failureSeq) },
         hooks: {

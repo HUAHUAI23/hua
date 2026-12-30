@@ -2,6 +2,7 @@ import type {
   AgentKernelRepository, AgentObjectiveMetrics, GateRecord, ItemKind, ItemRecord, JobRecord, JobTargetRecord, NewItem, ObjectiveRecord, ObjectivePatch, ObjectiveStepRecord, OutboxRecord,
   SessionListRow, SessionPatch, SessionRecord, SessionRecordQuery, ToolCallRecord,
 } from '../../../modules/agent-kernel/agent-kernel.repository'
+import { recordTerminal } from '../../../modules/agent-kernel/terminal-settlement'
 import { estimateTokens } from '../../../modules/agent-kernel/domain/tokens'
 import type { MinaDbTransaction } from '../../../db/client'
 
@@ -41,7 +42,7 @@ export class FakeAgentKernelRepository implements AgentKernelRepository {
   async createSession(input: Parameters<AgentKernelRepository['createSession']>[0]): Promise<SessionRecord> {
     const timestamp = this.stamp()
     const session: SessionRecord = {
-      id: input.id, revision: 1, accountId: input.accountId, userId: input.userId, threadId: input.threadId, agentKey: input.agentKey, agentVersion: input.agentVersion,
+      id: input.id, revision: 1, permissionRevision: 1, accountId: input.accountId, userId: input.userId, threadId: input.threadId, agentKey: input.agentKey, agentVersion: input.agentVersion,
       status: 'idle', workMode: input.workMode ?? 'conversation', workStatus: 'idle', noProgressCount: 0,
       ...(input.workGoal ? { workGoal: input.workGoal } : {}),
       paused: false, autonomy: input.autonomy, granted: [], spentCredits: 0, reservedCredits: 0,
@@ -163,6 +164,13 @@ export class FakeAgentKernelRepository implements AgentKernelRepository {
 
   async findObjective(objectiveId: string) { const item = this.objectives.get(objectiveId); return item ? clone(item) : undefined }
   async findOpenObjective(sessionId: string) { const item = [...this.objectives.values()].find(value => value.sessionId === sessionId && ['active', 'waiting', 'reconciling', 'paused', 'blocked', 'stalled'].includes(value.status)); return item ? clone(item) : undefined }
+  async listActiveToolInputs(sessionId: string, names: string[]) {
+    return [...this.toolCalls.values()].filter(call => {
+      if (call.sessionId !== sessionId || !names.includes(call.name)) return false
+      const job = [...this.jobs.values()].find(item => item.sessionId === sessionId && item.callId === call.callId)
+      return job ? job.status === 'running' : ['running', 'unknown_outcome'].includes(call.status)
+    }).map(({ name, args }) => ({ name, args: clone(args) }))
+  }
   async listUnknownToolCalls(sessionId: string) { return [...this.toolCalls.values()].filter(call => call.sessionId === sessionId && call.status === 'unknown_outcome').map(clone) }
   async updateObjective(objectiveId: string, patch: ObjectivePatch) {
     const item = this.objectives.get(objectiveId)
@@ -203,6 +211,7 @@ export class FakeAgentKernelRepository implements AgentKernelRepository {
       (input.expectedRevision !== undefined && objective.revision !== input.expectedRevision) ||
       (input.expectedControlRevision !== undefined && objective.controlRevision !== input.expectedControlRevision) ||
       (input.expectedSessionRevision !== undefined && session.revision !== input.expectedSessionRevision)) return undefined
+    if (!await recordTerminal(this, session, input, {} as MinaDbTransaction)) return undefined
     Object.assign(objective, { status: input.status, stopReason: input.stopReason, ...(input.stopDetail ? { stopDetail: clone(input.stopDetail) } : {}), ...(input.completedAt ? { completedAt: input.completedAt } : {}), nextWakeAt: undefined, controlRevision: objective.controlRevision + 1, updatedAt: this.stamp() })
     if (input.sessionPatch) await this.updateSession(session.id, input.sessionPatch)
     await this.enqueueOutbox({ id: `agent_outbox_${objectiveId}_${input.eventKey}`, sessionId: objective.sessionId, objectiveId, eventKey: input.eventKey, kind: input.eventKind, payload: input.eventPayload })
@@ -458,6 +467,15 @@ export class FakeAgentKernelRepository implements AgentKernelRepository {
   }
 
   async findGate(sessionId: string, gateId: string) { const g = this.gates.get(gateId); return g && g.sessionId === sessionId ? clone(g) : undefined }
+  async latestReviews(sessionId: string, pack: string) {
+    const latest = new Map<string, GateRecord>()
+    for (const gate of this.gates.values()) {
+      if (gate.sessionId === sessionId && gate.kind === 'review' && gate.pack === pack) {
+        latest.set(gate.payload.reviewKey ?? gate.payload.artifact?.kind ?? '', clone(gate))
+      }
+    }
+    return [...latest.values()]
+  }
   async listGates(sessionId: string, limit: number) { return [...this.gates.values()].filter(g => g.sessionId === sessionId).slice(-limit).map(clone) }
   async pageGates(sessionId: string, query: SessionRecordQuery) {
     return pageRecords([...this.gates.values()].filter(g => g.sessionId === sessionId && (!query.settled || g.status !== 'open')), gate => gate.createdAt, query).map(clone)
@@ -467,6 +485,12 @@ export class FakeAgentKernelRepository implements AgentKernelRepository {
   }
   async listOpenGates(sessionId: string) { return [...this.gates.values()].filter(g => g.sessionId === sessionId && g.status === 'open').map(clone) }
 
+  async bindDecision(gate: GateRecord, callId: string) {
+    const saved = this.gates.get(gate.id)
+    if (!saved || saved.args?.beneficiary && saved.args.beneficiary !== callId) return false
+    saved.args = { ...saved.args, beneficiary: callId }
+    return true
+  }
   async resolveGate(gateId: string, input: Parameters<AgentKernelRepository['resolveGate']>[1]) {
     const gate = this.gates.get(gateId)
     if (!gate || gate.status !== 'open') return undefined

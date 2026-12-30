@@ -45,6 +45,19 @@ export const assetCurationChain: ChainModule = {
     const scope = requireChainScope(context, chainKey)
     const locale = runLocale(input)
     const texts = compileTexts(locale)
+    // A delegated revision belongs to its episode. Record membership while applying
+    // the original chain, never from a later job probe or completion callback.
+    const recordUsage = async (changes: ChatAssetChangesPart['applied']) => {
+      if (!input.run?.budgetDelegation || !context.episode || !changes.length) return
+      const refs = new Set(changes.flatMap(change => [change.assetRef, change.variantRef].filter(Boolean)))
+      const assets = await deps.storyAssetsRepository.listAssets({ accountId: input.accountId, scope })
+      for (const asset of assets) {
+        if (refs.has(asset.refKey) || asset.variants.some(v => refs.has(v.refKey))) {
+          await deps.episodeAssetsService.addManualLink(input.accountId, context.episode.id, asset.id)
+        }
+      }
+      return assets
+    }
     const confirmedMerges = confirmedAssetMergeOperations(input.run?.runIntent)
     if (confirmedMerges) {
       const confirmedOutcome = await withStep(input, 'curation.merge_confirmed', 'apply', { chainKey }, () =>
@@ -56,6 +69,7 @@ export const assetCurationChain: ChainModule = {
           uploads: [],
           userId: input.userId,
         }))
+      await recordUsage(confirmedOutcome.applied)
       return {
         parts: [
           {
@@ -126,7 +140,8 @@ export const assetCurationChain: ChainModule = {
     }
 
     const plan = completion.value
-    const scoped = scopeAssetOperations(plan.operations, input.assetIntent, context.storyAssets)
+    const scoped = scopeAssetOperations(plan.operations, input.assetIntent, context.storyAssets,
+      input.run?.runIntent?.mode === 'revise' ? input.run.runIntent.assetEdits : undefined)
     const splitOperations = splitAssetMergeOperations(scoped.allowed, context.storyAssets)
     const outcome = await withStep(input, 'curation.apply', 'apply', { chainKey }, () =>
       deps.storyAssetsService.applyCurationOperations({
@@ -149,18 +164,20 @@ export const assetCurationChain: ChainModule = {
     const mergeConfirmation = splitOperations.proposals.length > 0
       ? assetMergeConfirmationPart({ chainKey, locale, proposals: splitOperations.proposals })
       : undefined
+    const linkedAssets = await recordUsage(outcome.applied)
     const changedRefs = [...new Set(outcome.applied.flatMap(summary => summary.variantRef ? [summary.variantRef] : summary.assetRef ? [summary.assetRef] : []))]
     const revisedVisualRefs = outcome.applied.filter(item => ['update_description', 'update_variant'].includes(item.op))
       .flatMap(item => item.variantRef ? [item.variantRef] : item.assetRef ? [item.assetRef] : [])
     if (input.assetIntent && (input.assetIntent.planImages || revisedVisualRefs.length) && changedRefs.length && input.run) {
-      const assets = await deps.storyAssetsRepository.listAssets({ accountId: input.accountId, scope })
+      const assets = linkedAssets ?? await deps.storyAssetsRepository.listAssets({ accountId: input.accountId, scope })
       const variantRefs = assets.flatMap(asset => asset.variants.filter(variant => changedRefs.includes(variant.refKey) ||
         changedRefs.includes(asset.refKey) && variant.isDefault).map(variant => variant.refKey))
       if (variantRefs.length) {
         const { assetExtractChain } = await import('../extract/chain')
         const planned = await assetExtractChain.createExecutor(deps)({ ...input,
           assetIntent: { ...input.assetIntent, planImages: true, operation: revisedVisualRefs.length ? 'remake' : 'plan_images', basis: input.assetIntent.basis ?? 'new', targetRefs: variantRefs, scope: 'selected', source: 'none' },
-          run: { ...input.run, chainKey: 'assets.extract', runIntent: { mode: 'fill_gaps', targetIds: variantRefs } },
+          run: { ...input.run, chainKey: 'assets.extract', runIntent: { mode: 'fill_gaps', targetIds: variantRefs,
+            ...(input.run.runIntent?.mode === 'revise' && input.run.runIntent.priorImagePlanId ? { priorImagePlanId: input.run.runIntent.priorImagePlanId } : {}) } },
         }, () => undefined)
         return { ...planned, parts: [assetChangesPart, ...(mergeConfirmation ? [mergeConfirmation] : []), ...planned.parts] }
       }

@@ -41,16 +41,14 @@ import { storyboardContinuityText } from '@mina/contracts/modules/series/shot-co
  */
 const referenceStoryboardStandard = {
   zh: [
-    '按参考片写分镜时：参考片的镜头是机位镜头，本分镜的每个 #shot 仍是一个生成单元，可以按参考片的切镜节奏包含多个构图并以硬切相接；单元的总时长服从模型范围。每个 #shot 正文的第一行写「参考镜头: R起–R止」，列出该单元复刻的参考镜头（不复刻任何参考镜头的单元不写这一行）。参考镜头里观察到的机位、焦段与景深、光、动作、表情与身体、群像、视线与时长比例，是对应构图的事实来源；人选择跟随的层和用户原话说明哪些沿用、哪些改，本片的内容、人物与台词来自文案与资产，参考片的出场按上面的替换关系处理。',
-    '标着「接上一镜，同一连续镜头」的参考片段，在原片里与上一片段是同一个不间断的镜头，中间没有剪辑点；机位从哪里出发、经过什么、停在哪里，是这个镜头的事实。',
-    '标着「后期图形画面，新片不生成」的参考片段（字卡、界面页、片尾卡、黑场）和参考片的画面文字不写进分镜：本片只生成拍摄画面，剪辑包装由用户后期添加。图形里交代的信息，文案用得上时已在台词或画面里，不另做画面；标着「画面静止」的拍摄画面按一个不动或极慢的构图写。图形里的人像不写成出场人物。',
-    '目标时长是要接近的目标；参考片里图形占的时长不靠生成画面来填，内容装完后实际总时长与目标的差距在回复里说明。',
+    '参考片中的机位镜头和 #shot 生成单元没有固定的数量对应关系。参考片标记为同一个连续镜头的片段之间没有原片剪辑点。',
+    '原片后期图形与拍摄内容分属不同来源。标记为不生成的后期内容不属于本次拍摄画面。参考片的时长包含原片的全部内容，当前交付范围内的时长可以不同。',
+    '用户明确限定的相似范围、时长和例外保留其原意。参考事实与新片的创作决定分别归属。'
   ].join('\n'),
   en: [
-    'When the storyboard follows a reference: the reference\'s shots are camera shots, while each #shot here stays a generation unit that may hold several compositions joined by hard cuts at the reference\'s cutting rhythm; a unit\'s length stays within the model\'s range. The first line of each #shot body is "Reference shots: Rfirst–Rlast", naming the reference shots that unit follows (a unit that follows none has no such line). What was observed in a reference shot (camera position, lens and focus, light, action, faces and bodies, crowd, eyelines, share of time) is the source of fact for its composition; the layers the person chose and their own words say what is kept and what changes, this video\'s content, people and lines come from its script and assets, and the reference\'s cast is replaced as stated above.',
-    'Reference pieces marked "continues the shot before" are, in the original, one unbroken shot with the piece before, with no cut between them; where the camera starts, what it passes and where it stops are facts of that shot.',
-    'Reference pieces marked "graphic added in the edit, not made in the new video" (cards, interface pages, end cards, black) and the reference\'s on-screen words are left out of the storyboard: this video makes filmed picture only, and the person adds the edit\'s graphics later. What a graphic told is already in the lines or the picture when the script needs it, and gets no picture of its own; a filmed piece marked "picture stands still" is written as one composition that does not move, or barely. The faces in a graphic never become cast.',
-    'The target length is a target to approach; time the reference spends on graphics is not filled with generated picture, and once the content is in, the reply states how far the total is from the target.',
+    'There is no fixed mapping from reference camera shots to #shot generation units. Reference segments marked as part of one continuous shot have no original cut between them.',
+    'Post-production graphics and filmed action are different sources. Material marked as excluded from generation is outside this filming scope. Reference duration includes the original in full and can differ from the requested scope.',
+    'The scope of resemblance, timing and exceptions explicitly specified by the person retain their original meaning. Reference facts and new creative decisions have distinct provenance.'
   ].join('\n'),
 } as const
 

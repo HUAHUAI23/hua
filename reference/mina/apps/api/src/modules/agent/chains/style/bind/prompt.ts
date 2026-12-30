@@ -22,10 +22,6 @@ Return only JSON, and which shape depends on whether the context carries a curre
 
 **A current style profile is in the context** — return only the fields this request overwrites:
 
-\`\`\`json
-{ "image": { "negativePrompt": "harsh flash, lens flare" } }
-\`\`\`
-
 Rules:
 - Every field you leave out keeps its bound value exactly. Never restate a field you are not changing, and never re-derive the whole profile because the conversation drifted.
 - A project-wide palette or medium change includes every affected summary, image, video, and negative-prompt field in the patch. An explicitly image-only or video-only request changes only that medium; preserve unrelated fields.
@@ -48,10 +44,6 @@ Rules:
 \`\`\`
 
 **上下文里已有当前 style profile** —— 只返回本次请求要覆盖的字段：
-
-\`\`\`json
-{ "image": { "negativePrompt": "harsh flash, lens flare" } }
-\`\`\`
 
 规则：
 - 没写出来的字段会原样保留已绑定的值。不要重复输出你并不打算修改的字段，也不要因为对话跑远了就重新推导整份档案。

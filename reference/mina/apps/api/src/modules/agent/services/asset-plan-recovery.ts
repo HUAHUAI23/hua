@@ -92,6 +92,7 @@ export function recoverAssetPlan(input: {
     const spec = input.modelRegistry.get(draft.kind, draft.provider, draft.model)
     const next = compileAssetImagePlan({ asset, targetVariant: variant, reference, force: true,
       locale: input.locale ?? 'zh-Hans',
+      ...(binding.request ? { request: binding.request } : {}),
       ...(inherited?.type === 'plan_node_output' && storedNodeKeys.has(inherited.nodeKey) && !ownNodeKeys.has(inherited.nodeKey) ? { inheritedSourceNodeKey: inherited.nodeKey } : {}),
       ...(inherited?.type === 'canvas_node_output' ? { inheritedCanvasNodeId: inherited.nodeId } : {}),
       capability: { maxImageInputs: spec.capabilities.media.inputImages?.max ?? 0,
@@ -104,14 +105,27 @@ export function recoverAssetPlan(input: {
     next.key = item.key
     next.identity = item.identity
     const originalKeyByCompiled = new Map(next.nodes.map((node, index) => [node.key, originalNodes[index]!.key]))
-    next.nodes = imageNodes(next.nodes).map((compiled, index): ImagePlanNode => ({ ...compiled,
-      key: originalNodes[index]!.key,
-      mediaSlots: compiled.mediaSlots.map(slot => slot.source.type === 'plan_node_output'
-        ? { ...slot, source: { ...slot.source, nodeKey: originalKeyByCompiled.get(slot.source.nodeKey) ?? slot.source.nodeKey } } : slot),
-      taskDraft: { ...originalNodes[index]!.taskDraft!, prompt: compiled.prompt },
-      assetBinding: { ...compiled.assetBinding!, profile: { ...originalNodes[index]!.assetBinding!.profile!,
-        ...compiled.assetBinding!.profile!, styleRevision: originalNodes[index]!.assetBinding!.profile!.styleRevision } },
-    }))
+    next.report.adjustments = item.report.adjustments
+    next.nodes = imageNodes(next.nodes).map((compiled, index): ImagePlanNode => {
+      const original = originalNodes[index]!
+      // Repair only the missing inheritance edge. Keep explicit files and selected
+      // character dependencies in their original order, with their roles and labels.
+      const inheritedKeys = new Set(['slot-image-previous-output', 'slot-image-existing-node', 'slot-image-existing-asset'])
+      const explicit = original.mediaSlots.filter(slot => !inheritedKeys.has(slot.key))
+      const fixed = original.mediaSlots.some(slot => slot.key === 'slot-image-edit-base' || slot.key.startsWith('slot-image-input-'))
+      const continuity = fixed ? [] : compiled.mediaSlots.map(slot => slot.source.type === 'plan_node_output'
+        ? { ...slot, source: { ...slot.source, nodeKey: originalKeyByCompiled.get(slot.source.nodeKey) ?? slot.source.nodeKey } } : slot)
+      const mediaSlots = [...continuity, ...explicit].map((slot, order) => ({ ...slot, order }))
+      if (mediaSlots.length > (spec.capabilities.media.inputImages?.max ?? 0)
+          || mediaSlots.some(slot => slot.role === 'base' && slot.order !== 0)) {
+        next.status = 'failed'
+        next.report.issues.push({ code: 'invalid_image_input', severity: 'error', params: {},
+          message: 'The repaired dependency conflicts with an explicit input. Replan this image.' })
+      }
+      return { ...compiled, key: original.key, mediaSlots, taskDraft: original.taskDraft!,
+        assetBinding: { ...original.assetBinding!, profile: { ...original.assetBinding!.profile!,
+          sourceRevision: compiled.assetBinding!.profile!.sourceRevision } } }
+    })
     next.edges = deriveEdges(next.nodes)
     return next
   })
@@ -125,5 +139,5 @@ export function recoverAssetPlan(input: {
       if (missing) { item.status = 'failed'; item.report.issues.push({ code: 'variant_source_plan_missing', severity: 'error', params: {} }); changed = true }
     }
   }
-  return { graph: { items }, assetVariantRepairs }
+  return { graph: { ...graph, items }, assetVariantRepairs }
 }

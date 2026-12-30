@@ -1,17 +1,25 @@
+import { AGENT_GOAL_MAX_CHARS } from '@mina/contracts/modules/agent-kernel'
 import type { MinaDbTransaction } from '../../../db/client'
 import type { NewItem, SessionRecord } from '../agent-kernel.repository'
+import { skippedAfterTerminal } from '../terminal-settlement'
 import { deriveSessionStatus } from '../domain/session-status'
-import { decisionLines, renderState } from '../domain/state-message'
+import { decisionLines, decisionTitle, renderState } from '../domain/state-message'
 import { composeSystemPrompt } from '../domain/system-prompt'
+import { initialTaskGoal, textBoundary } from '../domain/user-message'
 import { clampText, estimateTokens } from '../domain/tokens'
 import { danglingCalls, renderTranscript, type AssistantPayload, type NoticePayload, type SessionItem } from '../domain/transcript'
 import { actionHistory, turnHasNewEvidence } from '../domain/progress'
+import { controlVersion, openObjective } from '../domain/authority'
+import { sameObservationScope } from '../domain/observations'
 import { automaticRunAllowed, runScopeMatches } from '../domain/run-scope'
 import { handoffPrefix, handoffSource } from '../domain/handoff'
+import { measureExecution } from '../execution-observations'
+import { digest, modelCallId } from '../public/execution-identity'
+import type { StepOffer } from '../public/runtime-state'
 import type { ResolvedAgent } from '../public/manifest'
 import type { KernelTurn, TurnAdvance, TurnEntry, TurnOpening, TurnStep } from '../public/ports'
 import type { DispatchCard, Dispatcher } from './dispatcher'
-import { addressOf, kernelLimits, localeOf, newId, nowIso, recordObjectiveMetrics, type KernelDeps } from './kernel-deps'
+import { addressOf, kernelLimits, localeOf, newId, nowIso, objectiveKeyOf, recordObjectiveMetrics, type KernelDeps } from './kernel-deps'
 import type { WakeService } from './wake.service'
 
 /**
@@ -56,44 +64,27 @@ export class TurnsService {
 
   constructor(private readonly deps: KernelDeps, private readonly dispatcher: Dispatcher, private readonly wake: WakeService) {}
 
-  /**
-   * A message the person sends while a decision waits for them is their word on it: no card stays
-   * open beside work the message already started (docs/design/agent-plaza/14 §3, 30 §E22).
-   * An open review closes as a change request carrying the message, and the revised work is
-   * reviewed again when it ends. A question that takes a free answer closes with the message as
-   * the answer. An approval, or a question that only takes one of its choices, closes without a
-   * decision: a sentence never approves a spend nor stands for a choice, so nothing runs, and the
-   * agent asks again if the call or the choice is still needed after the message. (In a task the
-   * message also moves the objective's control revision, after which the old approval could no
-   * longer be approved anyway.)
-   */
-  private async decisionsClosedByMessage(session: SessionRecord, text: string, tx: MinaDbTransaction): Promise<void> {
+  /** A message closes every open decision card so stale prompts never linger beside
+   * the conversation. No message implicitly approves a review, makes a choice or authorizes spend. */
+  private async decisionsClosedByMessage(session: SessionRecord, text: string, messageId: string, tx: MinaDbTransaction): Promise<void> {
     const repository = this.deps.repository
+    await repository.execution?.revoke(session.id, new Date(nowIso(this.deps)), tx)
     const open = await repository.listOpenGates(session.id, tx)
     if (!open.length) return
-    const note = text.trim().slice(0, 4_000)
+    const trimmed = text.trim()
+    const note = trimmed.slice(0, textBoundary(trimmed, 4_000))
     const timestamp = nowIso(this.deps)
     const notices: Array<{ kind: 'notice'; refId: string; payload: { text: string } }> = []
     const notice = (gate: { id: string }, body: string) => notices.push({ kind: 'notice', refId: `gate:${gate.id}:message`, payload: { text: body } })
     for (const gate of open) {
-      if (gate.kind === 'question' && gate.payload.allowCustom !== false) {
-        const answered = await repository.resolveGate(gate.id, { status: 'answered', userId: session.userId, timestamp,
-          resolution: { ...(note ? { text: note } : {}), byMessage: true } }, tx)
-        if (answered) notice(gate, `The person wrote while "${gate.payload.title}" (gate ${gate.id}) was open; the question is closed with their message. Where the message answers it, act on that answer; where it is about something else and the answer is still needed, ask again.`)
-        continue
-      }
-      if (gate.kind === 'review') {
-        const resolved = await repository.resolveGate(gate.id, { status: 'rejected', userId: session.userId, timestamp,
-          resolution: { ...(note ? { note } : {}), byMessage: true } }, tx)
-        if (resolved) notice(gate, `${gate.payload.title} (gate ${gate.id}) was waiting for the person's review; their message is their word on it, so the review is closed. Do what the message asks; the revised work is reviewed again when it ends.`)
-        continue
-      }
       const closed = await repository.resolveGate(gate.id, { status: 'superseded', userId: session.userId, timestamp,
-        resolution: { ...(note ? { note } : {}), byMessage: true } }, tx)
+        resolution: { ...(note ? { note } : {}), byMessage: true, ...(gate.kind === 'question' && gate.args?.subject ? { replyId: messageId } : {}) } }, tx)
       if (!closed) continue
       notice(gate, gate.kind === 'approval'
-        ? `The person wrote instead of deciding on ${gate.tool ?? gate.payload.title} ("${gate.payload.title}", gate ${gate.id}). A message is not an approval: the request is closed and nothing ran. Act on their message; if that call is still right after it, make it again and they are asked anew.`
-        : `The person wrote instead of choosing in "${gate.payload.title}" (gate ${gate.id}); the question is closed without a choice. Act on their message; if the choice is still needed after it, ask again.`)
+        ? `The person wrote instead of deciding on ${gate.tool ?? gate.payload.title} ("${gate.payload.title}", gate ${gate.id}). A message is not an approval: the request is closed and nothing ran. Their latest message determines the current request. Discussion alone requests no new submission.`
+        : gate.kind === 'review'
+          ? `The person sent a message while ${gate.payload.title} (gate ${gate.id}) was awaiting review. The review card is closed without a decision; this version is neither accepted nor rejected. Downstream work that depends on ${gate.payload.title} still requires an accepted review of the current version.`
+          : `The person wrote instead of choosing in "${gate.payload.title}" (gate ${gate.id}); the question is closed without a choice. Their latest message determines whether that choice is still relevant.`)
     }
     if (notices.length) await repository.appendItems(session, notices, tx)
   }
@@ -104,17 +95,26 @@ export class TurnsService {
     const found = await repository.findSessionByThread(input.threadId, tx)
     if (!found) throw new Error('The conversation has no agent session.')
     await repository.lockSession(found.id, async (session, transaction) => {
-      const written = await repository.appendItems(session, [{ kind: 'user', refId: input.trigger.messageId, payload: {
-        text: clampText(input.trigger.text), ...(input.trigger.attachments.length ? { attachments: input.trigger.attachments } : {}),
+      const written = await repository.appendItems(session, [{ kind: 'user', refId: input.trigger.messageId, runId: input.runId, payload: {
+        objectiveKey: objectiveKeyOf(session),
+        text: input.trigger.text, ...(input.trigger.attachments.length ? { attachments: input.trigger.attachments } : {}),
       } }], transaction)
       const active = session.activeRun
       if (!written.length) return { value: undefined }
-      await this.decisionsClosedByMessage(session, input.trigger.text, transaction)
-      const initialGoal = session.workGoal ?? input.trigger.text.trim().slice(0, 4_000)
+      await this.decisionsClosedByMessage(session, input.trigger.text, input.trigger.messageId, transaction)
+      const prior = session.activeObjectiveId ? await repository.findObjective(session.activeObjectiveId, transaction) : undefined
+      const existing = openObjective(prior)
+      const initialGoal = existing?.goal ?? initialTaskGoal(input.trigger.text, written[0]!.seq, localeOf(session))
       const objective = session.workMode === 'task' && initialGoal
         ? await repository.ensureObjective({ sessionId: session.id, accountId: session.accountId,
           goal: initialGoal, ...(session.budgetCredits !== undefined ? { budgetCredits: session.budgetCredits } : {}) }, transaction)
         : undefined
+      if (objective) await repository.bindObjective?.(session.id, written[0]!.seq, objective.id, transaction)
+      // A queued follow-up may supersede the first run before it gets to summarize.
+      const owner = session.pendingUserTurn ?? active
+      const goalSourceSeq = !existing
+        ? input.trigger.text.trim().length > AGENT_GOAL_MAX_CHARS ? written[0]!.seq : undefined
+        : owner?.objectiveId === existing.id && owner.objectiveRevision === existing.revision ? owner.goalSourceSeq : undefined
       const unknown = session.workMode === 'task' ? await repository.listUnknownToolCalls(session.id, transaction) : []
       const controlRevision = objective ? objective.controlRevision + 1 : undefined
       if (objective) await repository.updateObjective(objective.id, {
@@ -122,7 +122,14 @@ export class TurnsService {
         status: unknown.length ? 'reconciling' : 'active', stopReason: unknown.length ? RECONCILIATION_REASON : null,
       }, transaction)
       return { value: undefined, patch: {
-        pendingUserTurn: { runId: input.runId, messageId: input.trigger.messageId, assistantMessageId: input.assistantMessageId,
+        // Feedback retires old decisions. Unread evidence in this task still
+        // belongs to the new response, never to a superseded writer.
+        ...(Object.values(session.workspaces).some(item => item.reviewBatch || item.generationSelection || item.unreadObservation) ? { workspaces: Object.fromEntries(
+          Object.entries(session.workspaces).map(([key, { reviewBatch: _closed, generationSelection: _selection, unreadObservation, ...stored }]) => [key,
+            objective && unreadObservation && sameObservationScope(unreadObservation.scope, controlVersion(session, objective))
+              ? { ...stored, unreadObservation } : stored])) } : {}),
+        ...(!objective ? { permissionRevision: session.permissionRevision + 1 } : {}),
+        pendingUserTurn: { ...(objective && goalSourceSeq ? { goalSourceSeq } : {}), runId: input.runId, messageId: input.trigger.messageId, assistantMessageId: input.assistantMessageId,
           submittedAt: nowIso(this.deps), firstSubmittedAt: session.pendingUserTurn?.firstSubmittedAt ?? session.pendingUserTurn?.submittedAt ?? nowIso(this.deps),
           ...(objective ? { objectiveId: objective.id, objectiveRevision: objective.revision, controlRevision: controlRevision! } : {}) },
         ...(active && active.runId !== input.runId ? { activeRun: { ...active, interruptedBy: input.trigger.messageId } } : {}),
@@ -141,9 +148,11 @@ export class TurnsService {
       this.deps.logger?.warn({ error, sessionId: session.id }, 'Superseded agent run could not be cancelled immediately.'))
   }
 
-  private async beforeStep(sessionId: string, runId: string): Promise<boolean> {
+  private async beforeStep(sessionId: string, runId: string, stepId?: string): Promise<boolean> {
     const session = await this.deps.repository.findSessionById(sessionId)
     if (!session?.activeRun || session.activeRun.runId !== runId || session.activeRun.interruptedBy || session.paused) return false
+    const pending = session.activeRun.pendingStep
+    if (stepId && (!pending || pending.stepId !== stepId || pending.permissionRevision !== session.permissionRevision)) return false
     const objective = session.activeObjectiveId ? await this.deps.repository.findObjective(session.activeObjectiveId) : undefined
     return runScopeMatches(session.activeRun, objective)
       && (session.workMode !== 'task' || Boolean(objective && ['active', 'waiting'].includes(objective.status)))
@@ -160,6 +169,12 @@ export class TurnsService {
     const locked = await repository.lockSession(found.id, async (current, tx) => {
       const objective = current.activeObjectiveId ? await repository.findObjective(current.activeObjectiveId, tx) : undefined
       const existingClaim = current.activeRun
+      if (existingClaim?.runId === opening.runId && objective && ['completed', 'blocked', 'cancelled'].includes(objective.status)) return { value: false }
+      if (fromPerson && opening.trigger && !current.pendingUserTurn && existingClaim?.runId !== opening.runId) {
+        const received = await repository.findItemByRef(current.id, 'user', opening.trigger.messageId, tx)
+        // A committed inbox message with neither its queue reservation nor an active owner was revoked.
+        if (current.paused || received?.runId) return { value: false }
+      }
       if (fromPerson && current.pendingUserTurn) {
         const pending = current.pendingUserTurn
         if (pending.runId !== opening.runId) return { value: false }
@@ -192,8 +207,9 @@ export class TurnsService {
       if (!fromPerson && (current.paused || !runScopeMatches(existingClaim, objective))) return { value: false }
       if (opening.trigger && fromPerson && !await repository.findItemByRef(current.id, 'user', opening.trigger.messageId, tx)) {
         await repository.appendItems(current, [{ kind: 'user', refId: opening.trigger.messageId, payload: {
-          text: clampText(opening.trigger.text), ...(opening.trigger.attachments.length ? { attachments: opening.trigger.attachments } : {}) } }], tx)
-        await this.decisionsClosedByMessage(current, opening.trigger.text, tx)
+          objectiveKey: objectiveKeyOf(current), ...(objective ? { objectiveId: objective.id } : {}),
+          text: opening.trigger.text, ...(opening.trigger.attachments.length ? { attachments: opening.trigger.attachments } : {}) } }], tx)
+        await this.decisionsClosedByMessage(current, opening.trigger.text, opening.trigger.messageId, tx)
       }
       if (objective) {
         const firstOpening = existingClaim?.runId !== opening.runId || !existingClaim.openedAt
@@ -206,14 +222,15 @@ export class TurnsService {
         ...(fromPerson ? { pendingUserTurn: null } : {}),
         status: 'running' as const, activeRun: {
           ...((!fromPerson || existingClaim?.runId === opening.runId) && existingClaim ? existingClaim : {}),
+          ...(fromPerson && current.pendingUserTurn?.goalSourceSeq ? { goalSourceSeq: current.pendingUserTurn.goalSourceSeq } : {}),
           runId: opening.runId, messageId: opening.assistantMessageId,
           openedAt: existingClaim?.runId === opening.runId && existingClaim.openedAt ? existingClaim.openedAt : nowIso(this.deps),
-          ...(fromPerson && objective ? { objectiveId: objective.id, objectiveRevision: objective.revision, controlRevision: objective.controlRevision } : {}),
+          ...(objective ? { objectiveId: objective.id, objectiveRevision: objective.revision, controlRevision: objective.controlRevision } : {}),
         }, wakePending: false, checkAt: new Date((this.deps.now ?? Date.now)() + RUN_RECOVERY_LEASE_MS).toISOString(), locale,
         agentVersion: agent.manifest.version, lastRunFailed: false, lastActivityAt: nowIso(this.deps),
         ...(current.workMode === 'task' ? { workStatus: 'working' as const, workStopReason: null } : {}),
         // Writing resumes a paused session and starts a fresh step allowance.
-        ...(fromPerson ? { paused: false, turnSteps: 0 } : {}),
+        ...(fromPerson && existingClaim?.runId !== opening.runId ? { paused: false, turnSteps: 0 } : {}),
       } }
     })
     if (!locked?.value) return undefined
@@ -223,31 +240,111 @@ export class TurnsService {
     // A segment that died between recording a step and its results: finish those calls first.
     const { items } = await repository.readContextItems(session.id, session.summaryThroughSeq, 'newest')
     const latestUserSeq = items.filter(item => item.kind === 'user').at(-1)?.seq ?? 0
-    const lastAssistantSeq = items.filter(item => item.kind === 'assistant').at(-1)?.seq ?? 0
-    for (const call of danglingCalls(items as SessionItem[])) {
-      const result = latestUserSeq > lastAssistantSeq
-        ? { payload: { callId: call.id, name: call.name, status: 'error', summary: 'Not executed: newer user input superseded this unstarted call.' } }
-        : await this.dispatcher.dispatch(session.id, agent, call, { runId: opening.runId })
+    const last = items.filter(item => item.kind === 'assistant').at(-1)
+    const lastReply = last?.payload as unknown as AssistantPayload | undefined
+    const prior = lastReply?.offer
+    const recover = prior && last && last.seq > latestUserSeq
+      && prior.permissionRevision === session.permissionRevision && prior.version === agent.manifest.version
+      && prior.objectiveId === session.activeObjectiveId && prior.controlRevision === session.activeRun?.controlRevision
+      && prior.objectiveRevision === session.activeRun?.objectiveRevision && await this.beforeStep(session.id, opening.runId)
+    const pendingCalls = danglingCalls(items as SessionItem[])
+    for (const [index, call] of pendingCalls.entries()) {
+      const result = recover && prior
+        ? await this.dispatcher.dispatch(session.id, agent, call, { runId: opening.runId, offer: prior, batch: lastReply?.calls, tail: pendingCalls.slice(index + 1) })
+        : { payload: { callId: call.id, name: call.name, status: 'error', code: 'control_changed', summary: 'Not executed: the original tool offer or authority is no longer current.' } }
+      if ('persisted' in result && result.persisted) return undefined
       await repository.appendItems(session, [{ kind: 'tool_result', refId: call.id, runId: opening.runId, payload: { ...result.payload } }])
     }
     this.deps.transcript.signal(addressOf(session), 'session')
     const limits = kernelLimits(this.deps)
     const stepsLeft = Math.max(1, limits.maxTurnSteps - session.turnSteps)
+    const declare = (current: SessionRecord) => {
+      const available = this.dispatcher.available(agent, current.accountId)
+      const system = composeSystemPrompt(available, locale, current.settings)
+      const tools = this.dispatcher.specs(available, locale, current.settings)
+      const run = current.activeRun
+      const offer: StepOffer = {
+        stepId: newId('step'), version: agent.manifest.version, permissionRevision: current.permissionRevision,
+        tools: this.dispatcher.offered(available, current.settings).map(({ tool }) => ({ name: tool.name, version: tool.version ?? 1 })),
+        toolHash: digest(tools), systemHash: digest(system), guideHash: digest(agent.manifest.guides.map(g => [g.key, g.content(locale)])),
+        throughSeq: current.summaryThroughSeq, ...(run?.objectiveId ? { objectiveId: run.objectiveId } : {}),
+        ...(run?.controlRevision !== undefined ? { controlRevision: run.controlRevision } : {}),
+        ...(run?.objectiveRevision !== undefined ? { objectiveRevision: run.objectiveRevision } : {}),
+      }
+      return { offer, system, tools }
+    }
+    const initial = declare(session)
+    const seq = session.activeRun?.goalSourceSeq
+    const source = seq ? items.find(item => item.seq === seq)
+      ?? (await repository.readItemPage(session.id, { afterSeq: seq - 1, throughSeq: seq, limit: 1 }))[0] : undefined
+    let pending: StepOffer | undefined
     return {
-      system: composeSystemPrompt(agent, locale, session.settings),
-      tools: this.dispatcher.specs(agent, locale, session.settings ?? {}),
-      beforeStep: () => this.beforeStep(session.id, opening.runId),
+      system: initial.system, tools: initial.tools, sourceScope:session.activeObjectiveId ?? session.id,
+      ...(source?.kind === 'user' && typeof source.payload.text === 'string' ? { goalSummary: {
+        seq: source.seq, text: source.payload.text,
+        save: (goal: string) => this.saveGoalSummary(session, opening.runId, source.seq, goal),
+      } } : {}),
+      beforeStep: stepId => this.beforeStep(session.id, opening.runId, stepId),
+      prepareStep: async () => {
+        const claim = await repository.lockSession(session.id, async (current, tx) => {
+          const run = current.activeRun
+          const objective = current.activeObjectiveId ? await repository.findObjective(current.activeObjectiveId, tx) : undefined
+          if (!run || run.runId !== opening.runId || run.interruptedBy || !automaticRunAllowed(current, objective)
+            || !runScopeMatches(run, objective)) return { value: undefined }
+          // A gate and its answer are already represented by the user interface.
+          // A fresh segment starts from the decision, never from the pending question.
+          if ((await repository.listOpenGates(session.id, tx)).length) return { value: undefined }
+          const declaration = declare(current)
+          declaration.offer.decisionCursor = (await repository.listGates(session.id, 1, tx))[0]?.id ?? ''
+          const previous = run.pendingStep
+          const { offer } = declaration
+          if (previous && previous.version === offer.version && previous.toolHash === offer.toolHash
+            && previous.permissionRevision === offer.permissionRevision && previous.systemHash === offer.systemHash
+            && previous.guideHash === offer.guideHash && previous.controlRevision === offer.controlRevision && previous.decisionCursor === offer.decisionCursor) {
+            return { value: { ...declaration, offer: previous } }
+          }
+          return { value: declaration, patch: { activeRun: { ...run, pendingStep: offer } } }
+        })
+        pending = claim?.value?.offer
+        if (!pending || !claim?.value) return undefined
+        return { stepId: pending.stepId, tools: claim.value.tools, system: claim.value.system }
+      },
       compaction: options => this.compaction(session.id, opening.runId, options?.budget),
-      entries: options => this.entries(session.id, agent, options?.budget),
-      advance: step => this.advance(session.id, agent, opening.runId, step),
+      entries: options => measureExecution(this.deps.observe, { phase: 'step_read', entry: 'model' },
+        () => this.entries(session.id, agent, options?.budget, pending)),
+      advance: step => this.advance(session.id, agent, opening.runId, step, pending ?? initial.offer),
       expectsActions: protocol => this.expectsActions(session.id, opening.runId, protocol),
       maxSteps: Math.min(limits.maxRunSteps, stepsLeft),
-      report: { agent: agent.manifest.key, agentVersion: agent.manifest.version, autonomy: session.autonomy, tools: this.dispatcher.entries(agent).length },
+      report: { agent: agent.manifest.key, agentVersion: agent.manifest.version, autonomy: session.autonomy, tools: initial.tools.length, registeredTools: this.dispatcher.entries(agent).length },
     }
   }
 
+  /** A summary describes the same request. It cannot change authorization or reopen a task. */
+  private async saveGoalSummary(session: SessionRecord, runId: string, seq: number, summary: string): Promise<boolean> {
+    const goal = summary.trim()
+    if (!goal || goal.length > AGENT_GOAL_MAX_CHARS) return false
+    const repository = this.deps.repository
+    const saved = await repository.lockSession(session.id, async (current, tx) => {
+      const run = current.activeRun
+      if (!run || run.runId !== runId || run.goalSourceSeq !== seq || run.interruptedBy || current.paused
+        || current.workMode !== 'task' || !run.objectiveId || run.objectiveId !== current.activeObjectiveId
+        || current.workGoal !== session.workGoal || current.permissionRevision !== session.permissionRevision) return { value: false }
+      const objective = await repository.findObjective(run.objectiveId, tx)
+      if (!objective || objective.goal !== current.workGoal || !runScopeMatches(session.activeRun, objective)
+        || !runScopeMatches(run, objective) || !automaticRunAllowed(current, objective)) return { value: false }
+      if (!await repository.updateObjective(objective.id, { goal }, tx)) return { value: false }
+      await repository.appendItems(current,[{kind:'notice',refId:'summary:'+objective.id+':'+seq,
+        payload:{text:'Working interpretation of message '+seq+': '+goal,objectiveId:objective.id,
+          revision:objective.revision,goal,sourceSeq:seq,by:'agent'}}],tx)
+      const { goalSourceSeq: _done, ...activeRun } = run
+      return { value: true, patch: { workGoal: goal, activeRun } }
+    })
+    if (saved?.value) this.deps.transcript.signal(addressOf(session), 'session')
+    return saved?.value ?? false
+  }
+
   /** The transcript as the model reads it now, ending with the current state. */
-  async entries(sessionId: string, agent: ResolvedAgent, contextBudget?: number): Promise<TurnEntry[]> {
+  async entries(sessionId: string, agent: ResolvedAgent, contextBudget?: number, pending?: StepOffer): Promise<TurnEntry[]> {
     const repository = this.deps.repository
     const session = await repository.findSessionById(sessionId)
     if (!session) return []
@@ -264,21 +361,62 @@ export class TurnsService {
     const budget = Math.min(limits.contextTokenBudget, contextBudget ?? Infinity)
     const state: TurnEntry = { role: 'context', text: renderState({
       workMode: session.workMode, workStatus: session.workStatus, ...(session.workGoal ? { workGoal: session.workGoal } : {}), noProgressCount: session.noProgressCount,
+      toolPolicy: this.dispatcher.policy(agent, session),
       autonomy: session.autonomy, paused: session.paused, granted: session.granted, plan: session.plan, brief: session.brief, focus: session.focus,
       budget: { limit: session.budgetCredits, spent: session.spentCredits, reserved: session.reservedCredits },
       jobs: jobs.map(job => ({ id: job.id, tool: job.tool, title: job.title, done: job.settledTargets - job.failedTargets, failed: job.failedTargets, total: job.totalTargets })),
-      gates: gates.map(gate => ({ id: gate.id, kind: gate.kind, title: gate.payload.title, tool: gate.tool })),
+      gates: gates.map(gate => ({ id: gate.id, kind: gate.kind, title: decisionTitle(gate.payload), tool: gate.tool })),
       decisions: decisionLines(settled),
       packs: packs.flatMap(pack => pack.facts ? [{ key: pack.key, text: pack.facts.text }] : []),
       actions: actionHistory(items as SessionItem[]),
       stepsLeft: Math.max(0, limits.maxTurnSteps - session.turnSteps),
     }, Math.max(128, Math.floor(budget * 0.45) - 16)) }
-    const history = latestUser && !items.some(item => item.seq === latestUser.seq) ? [latestUser, ...items] : items
-    const { entries } = renderTranscript(history.filter(item => item.kind !== 'summary' || !item.payload.throughSeq) as SessionItem[], {
+    const history = items.filter(item => item.kind !== 'summary' || !item.payload.throughSeq)
+    if (latestUser && !items.some(item => item.seq === latestUser.seq)) history.unshift(latestUser)
+    // A handoff summary or a page boundary can hide the notice even though the
+    // session cursor has passed it. Read back only missing, still-pending facts.
+    const observations = agent.packs.flatMap(pack => {
+      const unread = session.workspaces[pack.key]?.unreadObservation
+      return unread && (!pending || sameObservationScope(unread.scope, pending)) ? [unread] : []
+    })
+    // Bound read-back queries per step without dropping older unseen evidence.
+    const priorityNotices = new Set(observations.flatMap(item => [...item.notices.slice(0, 12), item.through]))
+    const outside = [...priorityNotices].filter(seq => !history.some(item => item.seq === seq))
+    if (outside.length) {
+      const restored = await Promise.all(outside.map(seq =>
+        repository.readItemPage(session.id, { afterSeq: seq - 1, throughSeq: seq, limit: 1 })))
+      for (const [index, page] of restored.entries()) {
+        const seq = outside[index]!
+        // Retention can remove the underlying item. Surface that absence just
+        // like a failed observation, never silently infer a usable result.
+        history.push(page[0]?.kind === 'notice' ? page[0] : { sessionId, seq, kind: 'notice', tokenEstimate: 30,
+          payload: { text: `The observation result at seq ${seq} is unavailable. It supplies no visual evidence.` } })
+      }
+      history.sort((a, b) => a.seq - b.seq)
+    }
+    const { entries, shownNotices } = renderTranscript(history, {
+      priorityNotices,
       ...(session.summary ? { summary: session.summary } : {}), budget, reserveTokens: estimateTokens(state),
       ...(page.hasMore && items.length ? { omittedRange: { from: session.summaryThroughSeq + 1, through: items[0]!.seq - 1 } } : {}),
     })
     entries.push(state)
+    if (pending) {
+      const cursor = { throughSeq: items.at(-1)?.seq ?? session.summaryThroughSeq, summaryThroughSeq: session.summaryThroughSeq,
+        ...(shownNotices.length ? { observationCursors: shownNotices } : {}),
+        entriesHash: digest(entries), stateHash: digest(state), factsHash: digest(packs.map(p => [p.key, p.facts?.fingerprint])) }
+      const saved = await repository.lockSession(session.id, async current => {
+        const run = current.activeRun
+        const offer = run?.pendingStep
+        if (!run || !offer || offer.stepId !== pending.stepId || current.permissionRevision !== offer.permissionRevision
+          || current.paused || run.interruptedBy || current.summaryThroughSeq !== session.summaryThroughSeq) return { value: false }
+        if (offer.entriesHash && offer.entriesHash !== cursor.entriesHash) {
+          const { pendingStep: _superseded, ...released } = run
+          return { value: false, patch: { activeRun: released } }
+        }
+        return { value: true, patch: { activeRun: { ...run, pendingStep: { ...offer, ...cursor } } } }
+      })
+      if (saved?.value) Object.assign(pending, cursor)
+    }
     return entries
   }
 
@@ -313,44 +451,109 @@ export class TurnsService {
     }
   }
 
-  async advance(sessionId: string, agent: ResolvedAgent, runId: string, step: TurnStep): Promise<TurnAdvance> {
+  private async advance(sessionId: string, agent: ResolvedAgent, runId: string, step: TurnStep, offered: StepOffer): Promise<TurnAdvance> {
     const repository = this.deps.repository
-    const session = await repository.findSessionById(sessionId)
-    if (!session) return { continue: false }
-    if (!await this.beforeStep(sessionId, runId)) {
-      // A model reply produced before an insertion/control change is retained for audit, but
-      // its unstarted calls must be answered so crash recovery cannot replay stale actions.
-      const calls = step.calls.map(call => ({ id: call.id?.trim() || newId('call'), name: call.name, args: call.args ?? {} }))
-      await repository.appendItems(session, [
-        { kind: 'assistant', runId, payload: { text: clampText(step.text), calls } },
-        ...calls.map(call => ({ kind: 'tool_result' as const, refId: call.id, runId, payload: {
-          callId: call.id, name: call.name, status: 'error', summary: 'Not executed: a newer user message or control superseded this reasoning segment.',
-        } })),
-      ])
-      return { continue: false, calls: calls.map(call => ({ id: call.id, name: call.name, status: 'error', summary: 'Not executed: superseded by user input or control.' })) }
-    }
-    if (session.activeObjectiveId) await repository.updateObjective(session.activeObjectiveId, { lastHeartbeatAt: nowIso(this.deps) })
-    const calls = step.calls.map(call => ({ id: call.id?.trim() || newId('call'), name: call.name, args: call.args ?? {} }))
+    const stepId = step.stepId ?? newId('step')
+    const calls = step.calls.map((call, index) => ({ id: modelCallId(sessionId, stepId, index),
+      ...(call.id !== undefined ? { providerCallId: call.id } : {}), name: call.name, args: call.args ?? {} }))
     const asksForTools = calls.length > 0 || Boolean(step.problem)
-    await recordObjectiveMetrics(this.deps, session, { modelCallCount: 1, ...(calls.length ? { toolCallCount: calls.length } : {}),
-      ...(asksForTools ? step.native ? { nativeStepCount: 1 } : { envelopeStepCount: 1 } : {}),
-      ...(step.repaired ? { envelopeRepairCount: 1 } : {}), ...(step.problem ? { envelopeProblemCount: 1 } : {}),
-      ...(step.completion === 'completed' && calls.length ? { envelopeCompletionCount: 1 } : {}) })
-    // How the calls were read stays on the step itself, so a conversation without an objective can be audited too.
-    // The protocol is kept on every step: a reply in the envelope that asked for nothing is how the
-    // kernel knows the model wrote no actions block at all.
-    const items: NewItem[] = [{ kind: 'assistant', runId, payload: { text: clampText(step.text), calls,
-      protocol: step.native ? 'native' : 'envelope', ...(step.repaired ? { repaired: true } : {}), ...(step.problem ? { problem: step.problem } : {}),
-      ...(step.repeatCollapsed ? { repeatCollapsed: true } : {}), ...(step.completion ? { completion: step.completion } : {}) } }]
-    if (step.problem) items.push({ kind: 'notice', runId, payload: { text: calls.length
-      ? `Part of the actions in your last reply could not be read: ${step.problem} The readable actions ran; their results follow. Send the unreadable ones again if they are still needed.`
-      : `The actions block of your last reply could not be read: ${step.problem} Nothing was executed. Reply again with a valid block, or without one if no tool is needed.` } })
-    await repository.appendItems(session, items)
-    const turnSteps = session.turnSteps + 1
-    await repository.updateSession(session.id, { turnSteps })
+    const actions = calls.map(({ name, args }) => this.dispatcher.identity(agent, name, args))
+    const identity = digest(actions)
+    type Acceptance = { offer: StepOffer; moreObservations: boolean } | { reply: TurnAdvance }
+    const accepted = await repository.lockSession<Acceptance>(sessionId, async (current, tx) => {
+      const prior = await repository.findItemByRef(sessionId, 'assistant', stepId, tx)
+      if (prior) {
+        const conflict = prior.payload.identity !== identity || prior.runId !== runId
+        const rows = await Promise.all(calls.map(async ({ id, name }) => {
+          const result = !conflict && await repository.findItemByRef(sessionId, 'tool_result', id, tx)
+          return { id, name, status: result ? String(result.payload.status) : conflict ? 'error' : 'pending',
+            summary: result ? String(result.payload.summary) : conflict ? 'Conflicting content for an accepted step.' : 'Step already accepted.' }
+        }))
+        return { value: { reply: { continue: false, calls: rows, ...(conflict || prior.payload.superseded ? { superseded: true } : {}) } } }
+      }
+      const active = current.activeRun
+      const snapshot = active?.pendingStep
+      const offer = snapshot?.stepId === stepId ? snapshot : { ...offered, stepId }
+      const objective = current.activeObjectiveId ? await repository.findObjective(current.activeObjectiveId, tx) : undefined
+      const changed = offer.decisionCursor !== undefined &&
+        ((await repository.listGates(sessionId, 1, tx))[0]?.id ?? '') !== offer.decisionCursor
+      const valid = !changed && active?.runId === runId && !active.interruptedBy && !current.paused
+        && (!step.stepId ? !snapshot : snapshot?.stepId === stepId && offered.stepId === stepId)
+        && current.permissionRevision === offer.permissionRevision && agent.manifest.version === offer.version
+        && runScopeMatches(active, objective) && (current.workMode !== 'task' || Boolean(objective && ['active', 'waiting'].includes(objective.status)))
+      const items: NewItem[] = [{ kind: 'assistant', runId, refId: stepId, payload: { text: valid ? clampText(step.text) : '', calls, identity,
+        ...(valid ? { offer } : { superseded: true }), protocol: step.native ? 'native' : 'envelope',
+        ...(step.repaired ? { repaired: true } : {}), ...(step.problem ? { problem: step.problem } : {}),
+        ...(step.repeatCollapsed ? { repeatCollapsed: true } : {}), ...(step.completion ? { completion: step.completion } : {}) } }]
+      if (!valid) {
+        const rows = calls.map(({ id, name }) => ({ id, name, status: 'error', summary: 'Not executed: superseded by user input or control.' }))
+        await repository.appendItems(current, [...items, ...rows.map(({ id, ...result }) => ({
+          kind: 'tool_result' as const, refId: id, runId, payload: { ...result, callId: id, code: 'control_changed' },
+        }))], tx)
+        return { value: { reply: { continue: false, calls: rows, superseded: true } } }
+      }
+      if (step.problem) items.push({ kind: 'notice', runId, payload: { text: calls.length
+        ? `Part of the actions in your last reply could not be read: ${step.problem} The readable actions ran; their results follow. Send the unreadable ones again if they are still needed.`
+        : `The actions block of your last reply could not be read: ${step.problem} Nothing was executed. Reply again with a valid block, or without one if no tool is needed.` } })
+      await repository.appendItems(current, items, tx)
+      const { pendingStep: _consumed, ...rest } = active
+      // Neither loading the transcript nor a late reply constitutes a decision
+      // about an observation. A valid response must cover the completed notice.
+      let workspaces: SessionRecord['workspaces'] | undefined
+      let moreObservations = false
+      if (offer.entriesHash && !step.problem) for (const pack of agent.packs) {
+        const stored = current.workspaces[pack.key]
+        const unread = stored?.unreadObservation
+        if (!unread || !sameObservationScope(unread.scope, offer) || unread.through > offer.throughSeq) continue
+        const unseen = unread.notices.filter(seq => !offer.observationCursors?.includes(seq))
+        if (unseen.length || !offer.observationCursors?.includes(unread.through)) {
+          // A very small model window may only fit some results. Page forward
+          // on an accepted response, keeping dependent work blocked throughout.
+          if (unseen.length < unread.notices.length) {
+            moreObservations = true
+            workspaces = { ...(workspaces ?? current.workspaces), [pack.key]: {
+              ...stored, unreadObservation: { ...unread, notices: unseen },
+            } }
+          }
+          continue
+        }
+        // Asking for more evidence (including read_result) is an intermediate
+        // step. A dependent action or the end of the response is a decision.
+        if (actions.length && !actions.some(action => action.name === 'finish_work' || action.name === 'report_blocked'
+          || pack.tools.some(tool => tool.name === action.name && tool.waitsForObservations === unread.kind))) continue
+        // If the writer started first, a reply before it finishes cannot have
+        // assessed its draft. Completion will wake the agent with both results.
+        const corrections = pack.tools.filter(tool => tool.produces.includes(unread.kind))
+        // The response can itself initiate a correction. Keep the decision pending
+        // through the edit, including the gap before the new job is registered.
+        if (corrections.some(tool => actions.some(action => action.name === tool.name))) continue
+        const writers = pack.tools.filter(tool => tool.kind === 'job' && (corrections.includes(tool)
+          || tool.waitsForObservations === unread.kind && !tool.generation))
+        if ((await repository.listActiveToolInputs(current.id, writers.map(tool => tool.name), tx)).length) continue
+        const rewriting = actions.flatMap((action, index) => writers.some(tool => action.name === tool.name) ? [calls[index]!.id] : [])
+        const { unreadObservation: _read, ...keep } = stored
+        workspaces = { ...(workspaces ?? current.workspaces), [pack.key]: rewriting.length
+          ? { ...keep, unreadObservation: { ...unread, writers: rewriting } } : keep }
+      }
+      if (objective) {
+        await repository.updateObjective(objective.id, { lastHeartbeatAt: nowIso(this.deps) }, tx)
+        await repository.incrementObjectiveMetrics(objective.id, { modelCallCount: 1, ...(calls.length ? { toolCallCount: calls.length } : {}),
+          ...(asksForTools ? step.native ? { nativeStepCount: 1 } : { envelopeStepCount: 1 } : {}),
+          ...(step.repaired ? { envelopeRepairCount: 1 } : {}), ...(step.problem ? { envelopeProblemCount: 1 } : {}),
+          ...(step.completion === 'completed' && calls.length ? { envelopeCompletionCount: 1 } : {}) }, tx)
+      }
+      return { value: { offer, moreObservations }, patch: { activeRun: rest, turnSteps: current.turnSteps + 1, ...(workspaces ? { workspaces } : {}) } }
+    })
+    if (!accepted) return { continue: false, superseded: true }
+    if ('reply' in accepted.value) return accepted.value.reply
+    const { session } = accepted
+    const { offer, moreObservations } = accepted.value
+    const turnSteps = session.turnSteps
     const hasSteps = turnSteps < kernelLimits(this.deps).maxTurnSteps
     if (!calls.length) {
-      if (step.problem) return { continue: hasSteps }
+      if (step.problem || moreObservations) return { continue: hasSteps }
+      const review = await this.dispatcher.deliverReview(session, agent, offer)
+      if (review) return { continue: false, cards: [review] }
       // Asked for the block in this same step, the model answered that nothing should run now: a
       // reminder would only ask the same question again.
       if (step.completion === 'declined') return { continue: false }
@@ -361,11 +564,11 @@ export class TurnsService {
     }
     const cards: DispatchCard[] = []
     const rows: NonNullable<TurnAdvance['calls']> = []
-    let reacts = false
+    let reacts = moreObservations
     for (const [index, call] of calls.entries()) {
-      const result = await this.dispatcher.dispatch(session.id, agent, call, { runId })
+      const result = await this.dispatcher.dispatch(session.id, agent, call, { runId, offer, batch: calls, tail: calls.slice(index + 1) })
       // Each result lands as soon as it exists: a retried segment finds it and does not run the call again.
-      await repository.appendItems(session, [{ kind: 'tool_result', refId: call.id, runId, payload: { ...result.payload } }])
+      if (!result.persisted) await repository.appendItems(session, [{ kind: 'tool_result', refId: call.id, runId, payload: { ...result.payload } }])
       cards.push(...result.cards)
       rows.push({ id: call.id, name: call.name, status: result.payload.status, summary: result.payload.summary })
       // A finish turned into the one look back over the brief (completed: false) keeps the segment going.
@@ -374,9 +577,8 @@ export class TurnsService {
         // Terminal control tools include the model's final delivery. Do not spend another
         // model call after the objective ended, or replay the rest of this batch on resume.
         for (const skipped of calls.slice(index + 1)) {
-          const payload = { callId: skipped.id, name: skipped.name, status: 'error' as const,
-            summary: 'This call was not executed because the objective already ended.' }
-          await repository.appendItems(session, [{ kind: 'tool_result', refId: skipped.id, runId, payload }])
+          const payload = skippedAfterTerminal(skipped)
+          if (!result.persisted) await repository.appendItems(session, [{ kind: 'tool_result', refId: skipped.id, runId, payload }])
           rows.push({ id: skipped.id, name: skipped.name, status: payload.status, summary: payload.summary })
         }
         return { continue: false, cards, calls: rows, finalText: result.payload.summary }
@@ -384,6 +586,8 @@ export class TurnsService {
       if (result.payload.status === 'unknown_outcome') return { continue: false, cards, calls: rows }
       if (!result.suspends) reacts = true
     }
+    // An earlier read in the same step cannot trigger another model request over an unanswered card.
+    if (cards.some(card => card.kind === 'gate')) return { continue: false, cards, calls: rows }
     // An unreadable call gets the model another step to send it again, even when the rest suspended.
     return { continue: (reacts || Boolean(step.problem)) && hasSteps, cards, calls: rows }
   }
@@ -525,7 +729,8 @@ export class TurnsService {
     const terminalWorkStatus: readonly SessionRecord['workStatus'][] = ['completed', 'blocked', 'stalled', 'failed', 'paused', 'reconciling']
     // Something arrived while the run was going (a decision, a job's end): the turn simply had not seen
     // it yet, so it is neither judged for progress nor reminded; the next turn reads it.
-    const canEvaluateProgress = session.workMode === 'task' && !session.paused && !reconciling && input.status === 'succeeded' && !gates.length && !jobs.length && !terminalWorkStatus.includes(session.workStatus)
+    const deferred = session.workStopReason === 'generation_deferred'
+    const canEvaluateProgress = !deferred && session.workMode === 'task' && !session.paused && !reconciling && input.status === 'succeeded' && !gates.length && !jobs.length && !terminalWorkStatus.includes(session.workStatus)
       && !session.wakePending
     const progressed = canEvaluateProgress && turnHasNewEvidence(await repository.listItems(session.id, 0, tx) as SessionItem[], input.runId, { factsChanged })
     const noProgressCount = canEvaluateProgress ? progressed ? 0 : session.noProgressCount + 1 : session.noProgressCount
@@ -556,7 +761,7 @@ export class TurnsService {
       : retryLater ? 'working' as const
       : input.status === 'failed' ? 'failed' as const
       : cancelled ? 'paused' as const
-      : gates.length ? 'waiting_user' as const
+      : gates.length || deferred ? 'waiting_user' as const
       : jobs.length ? 'waiting_jobs' as const
       : stalledForNoProgress ? 'stalled' as const
       : session.workMode === 'task'
@@ -654,7 +859,11 @@ export class TurnsService {
     }
     if (notes.length) await this.deps.repository.appendItems(session, [{ kind: 'notice', payload: {
       text: `Since your last step the workspace changed outside your own tool calls (the person edited it, or earlier work finished):\n${notes.join('\n')}\nThe current versions are authoritative; never overwrite the person's edits with an older draft.` } }])
-    return await this.deps.repository.updateSession(session.id, { workspaces }) ?? session
+    // Never overwrite a concurrent job's delivery or the person's accepted baseline.
+    return (await this.deps.repository.lockSession(session.id, async current => ({ value: true, patch: {
+      workspaces: Object.fromEntries(Object.entries(current.workspaces).map(([key, value]) => [key,
+        { ...value, ...(workspaces[key]?.fingerprint ? { fingerprint: workspaces[key]!.fingerprint } : {}) }])),
+    } })))?.session ?? session
   }
 
   private async rememberFingerprints(session: SessionRecord, agent: ResolvedAgent): Promise<void> {

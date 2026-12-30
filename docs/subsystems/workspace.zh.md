@@ -382,9 +382,10 @@ Host service backing the generated `ctx.remote.workspace` namespace.
 ```ts cordis-catalog
 /**
  * Check folder availability when the workspace chooser opens.
- * @returns Registrations whose directory is currently unavailable.
+ * @param workspaceId - Limit the check to one registration and report denied access separately.
+ * @returns Registrations whose directory is missing.
  */
-@Remote('missingDirectories') missingDirectories(): Promise<WorkspaceId[]>
+@Remote('missingDirectories') async missingDirectories(workspaceId?: WorkspaceId): Promise<WorkspaceId[]>
 
 /**
  * Create or idempotently resolve one Workspace over an existing directory.
@@ -716,16 +717,15 @@ pinSession(sessionId: SessionId): Promise<void>
 unpinSession(sessionId: SessionId): Promise<void>
 
 /**
- * Resolve by canonical directory path without creating or mutating a
- * workspace. A missing path rejects during `realpath`; an existing unowned
- * directory or a replacement at the same path returns `undefined`.
+ * Resolve an accessible canonical directory without creating a workspace.
+ * A missing path rejects during `realpath`.
  * @param path - Existing directory path in a fully qualified spelling.
  * @returns the workspace owning the canonical path, when one exists.
  */
 async resolveByPath(path: string): Promise<Workspace | undefined>
 
 /**
- * Check current folder availability without modifying any registration.
+ * Check current folder availability and refresh identities at usable paths.
  * @param path - Optional directory being added. Only likely matches are returned when supplied.
  * @returns Missing registrations, without changing their ownership.
  */

@@ -1,5 +1,5 @@
 import {
-  AgentCatalogResponseSchema, AgentCreateResponseSchema, AgentDirectActionResponseSchema, AgentDirectActionSchema, AgentDirectEstimateResponseSchema, AgentDirectEstimateSchema, AgentGatePageSchema, AgentGateParamsSchema, AgentJobPageSchema, AgentSendResponseSchema, AgentSessionRecordsQuerySchema, AgentSessionListResponseSchema, AgentSessionParamsSchema,
+  AgentExecutionPlanQuerySchema, AgentExecutionPlanPageSchema, AgentCatalogResponseSchema, AgentCreateResponseSchema, AgentDirectActionResponseSchema, AgentDirectActionSchema, AgentDirectEstimateResponseSchema, AgentDirectEstimateSchema, AgentGatePageSchema, AgentGateParamsSchema, AgentJobPageSchema, AgentSendResponseSchema, AgentSessionRecordsQuerySchema, AgentSessionListResponseSchema, AgentSessionParamsSchema,
   AgentSessionResponseSchema, AgentUnknownCallParamsSchema, AgentWorkspaceParamsSchema, AgentWorkspaceViewResponseSchema, CreateAgentSessionSchema, ListAgentSessionsQuerySchema, ResolveAgentGateSchema, ResolveAgentUnknownSchema, SendAgentMessageSchema,
   StopAgentSessionSchema, UpdateAgentSessionSchema,
 } from '@mina/contracts/modules/agent-kernel'
@@ -94,16 +94,23 @@ export const createAgentKernelRoutes = (deps: AgentKernelRouteDeps): Hono => {
       await assertModelAllowed(c, actor)
       return c.json(AgentSessionResponseSchema.parse({ session: await sessions.reconcileUnknown(actor.accountId, actor.userId, sessionId, callId, input) }))
     })
+    .get('/sessions/:sessionId/plans/:planId', apiValidator('param', AgentSessionParamsSchema.extend({ planId: AgentSessionParamsSchema.shape.sessionId })),
+      apiValidator('query', AgentExecutionPlanQuerySchema), async c => {
+        const actor = await actorOf(c)
+        const { sessionId, planId } = c.req.valid('param')
+        const { offset, limit } = c.req.valid('query')
+        return c.json(AgentExecutionPlanPageSchema.parse(await actions.page(actor.accountId, actor.userId, sessionId, planId, offset, limit)))
+      })
     .post('/sessions/:sessionId/actions/estimate', apiValidator('param', AgentSessionParamsSchema), apiValidator('json', AgentDirectEstimateSchema), async c => {
       const actor = await actorOf(c)
-      return c.json(AgentDirectEstimateResponseSchema.parse(await actions.estimate(actor.accountId, c.req.valid('param').sessionId, c.req.valid('json'))))
+      return c.json(AgentDirectEstimateResponseSchema.parse(await actions.estimate(actor.accountId, c.req.valid('param').sessionId, c.req.valid('json'), actor.userId)))
     })
     .post('/sessions/:sessionId/actions', apiValidator('param', AgentSessionParamsSchema), apiValidator('json', AgentDirectActionSchema), async c => {
       const actor = await actorOf(c)
       const { sessionId } = c.req.valid('param')
       // A direct action starts work, possibly paid work: the same standing check as approving it.
       await assertModelAllowed(c, actor)
-      const result = await actions.run(actor.accountId, sessionId, c.req.valid('json'))
+      const result = await actions.run(actor.accountId, sessionId, c.req.valid('json'), actor.userId)
       return c.json(AgentDirectActionResponseSchema.parse({ result, session: await sessions.get(actor.accountId, sessionId) }))
     })
     .post('/sessions/:sessionId/gates/:gateId/resolve', apiValidator('param', AgentGateParamsSchema), apiValidator('json', ResolveAgentGateSchema), async c => {

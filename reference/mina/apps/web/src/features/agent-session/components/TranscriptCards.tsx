@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react'
 import type { AgentGate, AgentJob } from '@mina/contracts/modules/agent-kernel'
-import { ArrowUpRight, Check, CircleHelp, Loader, Minus, X } from 'lucide-react'
+import { ArrowUpRight, CircleAlert, Check, CircleHelp, Loader, Minus, X } from 'lucide-react'
 import { Button } from '@mina/ui/components/button'
-import { Input } from '@mina/ui/components/input'
-import { Textarea } from '@mina/ui/components/textarea'
+import { requestsGeneration } from '../domain/action-requests'
 import { cn } from '@mina/ui/lib/utils'
 
 import { useI18n } from '../../../app/i18n-provider'
 import type { WebMessages } from '../../../lib/i18n-messages'
 import { credits, messageByKey } from '../../agent-plaza/domain/agent-copy'
 import { reviewPreview, workspacePanel } from '../domain/panel-registry'
+import { DirectAction } from './DirectAction'
+import { ExecutionPlan, usePlanExpired } from './ExecutionPlan'
 import { useSessionController } from './session-context'
 
 const cardClassName = 'grid min-w-0 gap-2.5 rounded-md border border-border bg-background p-3.5'
@@ -58,10 +59,26 @@ function Elapsed({ since }: { since: string }) {
  */
 export function JobRow({ jobId }: { jobId: string }) {
   const { messages: m } = useI18n()
-  const job = useSessionController().job(jobId)
+  const c = useSessionController()
+  const job = c.job(jobId)
+  const plan = job?.callId ? c.session?.executionPlans?.find(item => item.callId === job.callId) : undefined
+  const details = plan ? <details className="text-xs text-muted-foreground">
+    <summary className="cursor-pointer rounded-sm hover:underline">{m.agent_execution_receipt()}</summary>
+    <ExecutionPlan sessionId={c.id} plan={plan} />
+  </details> : null
   if (!job) return null
   const { done, failed, total } = job.progress
-  if (job.status !== 'running') return <SettledJob job={job} />
+  // A candidate can suggest generation until a later decision or feedback takes over.
+  const suggestion = job.suggestion
+  const superseded = suggestion && (c.session?.gates.some(gate => gate.tool === suggestion.tool &&
+    (gate.status === 'open' || gate.createdAt >= (job.settledAt ?? job.startedAt))) ||
+    c.messages.some(message => message.role === 'user' && message.createdAt > (job.settledAt ?? job.startedAt)))
+  if (job.status !== 'running') return <div className="grid min-w-0 gap-1">
+    <SettledJob job={job} />
+    {details}
+    {suggestion && !superseded ? <div><DirectAction action={{ tool: suggestion.tool, args: suggestion.args }} label={suggestion.label}
+      onEstimate={c.estimate} onAct={c.act} disabled={c.session?.status === 'paused'} /></div> : null}
+  </div>
   const several = total > 1
   return <div className="grid min-w-0 gap-1.5 py-0.5" aria-live="polite">
     <div className="flex min-w-0 items-center gap-2 text-sm">
@@ -76,6 +93,7 @@ export function JobRow({ jobId }: { jobId: string }) {
     {several ? <div className="h-0.5 max-w-64 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={done + failed} aria-label={job.title}>
       <div className="h-full rounded-full bg-foreground transition-[width] motion-reduce:transition-none" style={{ width: `${Math.round(((done + failed) / total) * 100)}%` }} />
     </div> : null}
+    {details}
   </div>
 }
 
@@ -85,14 +103,15 @@ function SettledJob({ job }: { job: AgentJob }) {
   const [open, setOpen] = useState(false)
   const bad = job.status === 'failed'
   const failed = job.progress.failed
-  const reason = (bad || failed) && job.summary ? job.summary : undefined
+  const partial = job.status === 'partial'
+  const reason = (bad || partial || failed) && job.summary ? job.summary : undefined
   return <span className="inline-grid min-w-0 max-w-full gap-1">
     <span className="inline-flex min-w-0 flex-none items-center gap-1.5 text-xs text-muted-foreground">
       {job.status === 'cancelled' ? <Minus aria-hidden="true" className="size-3.5 flex-none" />
-        : bad ? <X aria-hidden="true" className="size-3.5 flex-none text-destructive" /> : <Check aria-hidden="true" className="size-3.5 flex-none" />}
+        : partial ? <CircleAlert aria-hidden="true" className="size-3.5 flex-none text-warning" /> : bad ? <X aria-hidden="true" className="size-3.5 flex-none text-destructive" /> : <Check aria-hidden="true" className="size-3.5 flex-none" />}
       <span className="min-w-0 truncate text-foreground-secondary">{job.title}</span>
       {job.status === 'cancelled' ? <span>{m.agent_job_cancelled()}</span> : bad ? <span>{m.agent_job_failed()}</span>
-        : failed ? <span>{m.agent_job_failed_count({ count: failed })}</span> : null}
+        : partial ? <span className="text-warning">{m.agent_job_partial()}</span> : failed ? <span>{m.agent_job_failed_count({ count: failed })}</span> : null}
       {reason ? <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}
         className="rounded-sm text-muted-foreground underline decoration-foreground-faint underline-offset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-(--ring-soft) focus-visible:outline-none">
         {open ? m.agent_job_reason_hide() : m.agent_job_reason_show()}</button> : null}
@@ -102,8 +121,12 @@ function SettledJob({ job }: { job: AgentJob }) {
 }
 
 const resolvedLine = (m: WebMessages, gate: AgentGate): string => {
+  if (gate.status === 'superseded' && gate.resolution?.requote) return m.api_error_agent_plan_expired()
   if (gate.status === 'superseded') return gate.resolution?.byMessage
-    ? gate.kind === 'question' ? m.agent_gate_question_closed_by_message() : m.agent_gate_closed_by_message() : m.agent_gate_superseded()
+    ? gate.kind === 'question' ? m.agent_gate_question_closed_by_message()
+      : gate.kind === 'review' ? m.agent_gate_revised_by_message() : m.agent_gate_closed_by_message()
+    : m.agent_gate_superseded()
+  if (gate.status === 'rejected' && gate.payload.executionPlan?.generation) return m.agent_generation_deferred()
   if (gate.kind === 'approval') return gate.status === 'approved' ? m.agent_gate_approved() : m.agent_gate_declined({ note: gate.resolution?.note ?? '' }).trim()
   if (gate.kind === 'review') return gate.status === 'approved' ? m.agent_gate_passed()
     : gate.resolution?.byMessage ? m.agent_gate_revised_by_message() : m.agent_gate_declined({ note: gate.resolution?.note ?? '' }).trim()
@@ -117,16 +140,17 @@ const resolvedLine = (m: WebMessages, gate: AgentGate): string => {
  * in view whatever the conversation scrolled to; where it arose in the conversation it is one line
  * pointing there (docs/design/agent-plaza/14 §4). Resolved: one line saying what was decided.
  */
-export function GateCard({ gateId, placement = 'inline' }: { gateId: string; placement?: 'inline' | 'dock' }) {
+export function GateCard({ gateId, placement = 'inline', onAttachImage }: { gateId: string; placement?: 'inline' | 'dock'; onAttachImage?: () => void }) {
   const { messages: m, locale } = useI18n()
   const c = useSessionController()
   const gate = c.gate(gateId)
-  const [declining, setDeclining] = useState(false)
-  const [note, setNote] = useState('')
-  const [custom, setCustom] = useState('')
+  const plan = gate?.payload.executionPlan
+  const expired = usePlanExpired(plan)
   if (!gate) return null
   if (gate.status !== 'open') return <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-xs text-muted-foreground">
     <span className="min-w-0 truncate text-foreground-secondary">{gate.payload.title}</span>
+    {gate.kind === 'review' && gate.payload.artifact?.version !== undefined
+      ? <span className="shrink-0 tabular-nums">{m.agent_review_version({ version: gate.payload.artifact.version })}</span> : null}
     <span className="min-w-0 truncate">{resolvedLine(m, gate)}</span>
   </span>
   if (placement === 'inline') return <button type="button" onClick={() => document.querySelector(`[data-open-gate="${gate.id}"]`)?.scrollIntoView({ block: 'nearest' })}
@@ -135,13 +159,27 @@ export function GateCard({ gateId, placement = 'inline' }: { gateId: string; pla
     <span className="min-w-0 truncate">{gate.payload.title}</span>
     <span className="flex-none text-muted-foreground">{m.agent_gate_waiting_below()}</span>
   </button>
-  const busy = c.resolving === gate.id
+  const busy = Boolean(c.resolving) || c.editingGate === gate.id
+  const batch = plan?.generation
+  const legacy = gate.kind === 'approval' && requestsGeneration(gate.tool ?? '') && !batch
+  const confirmGeneration = batch?.kind === 'image'
+    ? (batch.redraw ? m.agent_generation_redraw : m.agent_generation_images)({ count: batch.count })
+    : batch ? (batch.redraw ? m.agent_generation_regenerate : m.agent_generation_videos)({ count: batch.count }) : m.agent_gate_approve()
+  const missing = batch && plan?.quote.credits ? Math.max(0, ...[c.session?.budget, c.session?.objective?.budget].map(budget =>
+    budget?.limit === undefined ? 0 : plan.quote.credits! + budget.spent + budget.reserved - budget.limit)) : 0
+  const unavailable = Boolean(plan && (plan.status !== 'proposed' || plan.quote.pricing === 'unavailable' || plan.quote.credits === undefined))
   const { payload } = gate
   const Preview = gate.kind === 'review' && payload.artifact ? reviewPreview(payload.artifact.pack) : undefined
+  const accept = ({
+    script: m.agent_review_accept_script, style: m.agent_review_accept_style, assets: m.agent_review_accept_assets,
+    images: m.agent_review_accept_images, storyboard: m.agent_review_accept_storyboard, compilation: m.agent_review_accept_compilation,
+    shots: m.agent_review_accept_shots, edit: m.agent_review_accept_edit,
+  } as Record<string, () => string>)[payload.reviewKey ?? payload.artifact?.kind ?? ''] ?? m.agent_gate_pass
   const estimate = payload.estimate
   const artifact = payload.artifact ? c.session?.artifacts.find(entry => entry.pack === payload.artifact!.pack && entry.kind === payload.artifact!.kind) : undefined
 
-  return <section role="group" aria-label={payload.title} className={cardClassName} data-open-gate={gate.id}>
+  return <section role="group" aria-label={payload.title} className={cardClassName} data-open-gate={gate.id}
+    onKeyDownCapture={event => { if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault() }}>
     <div className="grid gap-1">
       <h3 className="m-0 flex min-w-0 items-center gap-2 text-sm font-semibold text-foreground">
         {gate.kind === 'question' ? <CircleHelp aria-hidden="true" className="size-4 flex-none text-muted-foreground" /> : null}
@@ -149,14 +187,16 @@ export function GateCard({ gateId, placement = 'inline' }: { gateId: string; pla
       </h3>
       {/* A review shows what changed; its summary is written for the model and stays with it. */}
       {gate.kind === 'review'
-        ? Preview && payload.artifact && c.session ? <Preview session={c.session} artifact={payload.artifact} /> : null
-        : payload.summary ? <p className="m-0 text-xs leading-5 text-foreground-secondary">{payload.summary}</p> : null}
-      {gate.kind === 'approval' ? <p className="m-0 flex flex-wrap gap-x-3 text-xs text-muted-foreground tabular-nums">
+        ? Preview && payload.artifact && c.session ? <Preview session={c.session} artifact={payload.artifact} reviewKey={payload.reviewKey} changes={payload.changes} /> : null
+        : payload.summary && !plan && !legacy ? <p className="m-0 text-xs leading-5 text-foreground-secondary">{payload.summary}</p> : null}
+      {c.editingGate === gate.id ? <p className="m-0 text-xs text-warning">{m.agent_review_save_first()}</p> : null}
+      {missing > 0 ? <p role="alert" className="m-0 text-xs text-warning">{m.agent_gate_over_budget({ amount: credits(missing, locale) })}</p> : null}
+      {legacy ? <p role="alert" className="m-0 text-xs text-warning">{m.agent_generation_legacy()}</p> : plan ? <ExecutionPlan sessionId={c.id} plan={plan} /> : gate.kind === 'approval' ? <p className="m-0 flex flex-wrap gap-x-3 text-xs text-muted-foreground tabular-nums">
         {estimate?.units?.map(unit => <span key={unit.label}>{unit.count} {unit.label}</span>)}
-        {estimate?.credits !== undefined ? <span>{m.agent_gate_estimate({ amount: credits(estimate.credits, locale) })}</span> : null}
+        {estimate?.credits ? <span>{m.agent_gate_estimate({ amount: credits(estimate.credits, locale) })}</span> : null}
         {payload.overBudgetBy ? <span className="text-warning">{m.agent_gate_over_budget({ amount: credits(payload.overBudgetBy, locale) })}</span> : null}
       </p> : null}
-      {payload.items?.length ? <ul className="m-0 flex list-none flex-wrap gap-1 p-0">
+      {!plan && payload.items?.length ? <ul className="m-0 flex list-none flex-wrap gap-1 p-0">
         {payload.items.slice(0, 12).map(item => <li key={item.label} className="rounded-sm bg-muted px-1.5 py-0.5 text-xs text-foreground-secondary">{item.label}</li>)}
       </ul> : null}
       {payload.basis ? <p className="m-0 text-xs text-muted-foreground">{m.agent_gate_basis({ basis: payload.basis })}</p> : null}
@@ -164,29 +204,21 @@ export function GateCard({ gateId, placement = 'inline' }: { gateId: string; pla
 
     {gate.kind === 'question' ? <div className="grid gap-1.5">
       {payload.options?.map(option => <Button key={option.id} variant="outline" size="sm" disabled={busy} className="h-auto min-h-8 justify-start py-1.5 text-left whitespace-normal"
-        onClick={() => void c.resolve(gate.id, { decision: 'answer', optionId: option.id })}>
+        onClick={() => option.action === 'attach_image' ? onAttachImage?.() : void c.resolve(gate.id, { decision: 'answer', optionId: option.id })}>
         <span className="grid gap-0.5"><span>{option.label}</span>{option.detail ? <span className="text-xs font-normal text-muted-foreground">{option.detail}</span> : null}</span>
       </Button>)}
-      {payload.allowCustom !== false ? <form className="flex gap-1.5" onSubmit={event => { event.preventDefault(); if (custom.trim()) void c.resolve(gate.id, { decision: 'answer', text: custom.trim() }) }}>
-        <Input value={custom} disabled={busy} aria-label={m.agent_gate_custom_answer()} placeholder={m.agent_gate_custom_answer()} onChange={event => setCustom(event.target.value)} />
-        <Button type="submit" size="sm" variant="outline" disabled={busy || !custom.trim()}>{m.agent_gate_answer()}</Button>
-      </form> : null}
-    </div> : declining ? <div className="grid gap-1.5">
-      <Textarea autoFocus value={note} aria-label={m.agent_gate_decline_reason()} placeholder={m.agent_gate_decline_reason()} className="min-h-16 resize-none text-sm" onChange={event => setNote(event.target.value)}
-        onKeyDown={event => { if (event.key === 'Escape') setDeclining(false) }} />
-      <div className="flex justify-end gap-1.5">
-        <Button size="sm" variant="ghost" onClick={() => setDeclining(false)}>{m.common_cancel()}</Button>
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => void c.resolve(gate.id, { decision: 'reject', ...(note.trim() ? { note: note.trim() } : {}) })}>{m.agent_gate_decline()}</Button>
-      </div>
     </div> : <div className="flex flex-wrap items-center gap-1.5">
       {gate.kind === 'approval' ? <>
-        <Button size="sm" disabled={busy} onClick={() => void c.resolve(gate.id, { decision: 'approve' })}>{m.agent_gate_approve()}</Button>
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => void c.resolve(gate.id, { decision: 'approve', grant: true })}>{m.agent_gate_approve_always()}</Button>
+        {!legacy && <Button type="button" size="sm" disabled={busy || expired || unavailable || missing > 0}
+          onClick={event => { if (event.detail <= 1) void c.resolve(gate.id, { decision: 'approve' }) }}>{confirmGeneration}</Button>}
+        <Button size="sm" variant="ghost" disabled={busy} className="text-muted-foreground"
+          onClick={() => void c.resolve(gate.id, { decision: 'reject' })}>
+          {batch || legacy ? m.agent_generation_defer() : m.agent_gate_decline()}
+        </Button>
       </> : <>
-        <Button size="sm" disabled={busy} onClick={() => void c.resolve(gate.id, { decision: 'pass' })}>{m.agent_gate_pass()}</Button>
-        {artifact ? <Button size="sm" variant="outline" onClick={() => c.openPanel(artifact.panel)}>{m.agent_artifact_open()}</Button> : null}
+        <Button type="button" size="sm" disabled={busy} onClick={event => { if (event.detail <= 1) void c.resolve(gate.id, { decision: 'pass' }) }}>{accept()}</Button>
+        {artifact ? <Button size="sm" variant="outline" onClick={() => c.openPanel(artifact.panel)}>{payload.reviewKey === 'edit' ? m.agent_review_open_timeline() : m.agent_artifact_open()}</Button> : null}
       </>}
-      <Button size="sm" variant="ghost" disabled={busy} className="text-muted-foreground" onClick={() => setDeclining(true)}>{m.agent_gate_decline_start()}</Button>
     </div>}
   </section>
 }

@@ -393,6 +393,14 @@ export class LlmPoolModels {
     return { baseUrl: member.baseUrl, apiKey: member.apiKey, model: upstream, fetch: rejectWebPageResponses(member.fetch ?? globalThis.fetch, [member.apiKey]) }
   }
 
+  /** A successful speech-to-text probe alone does not establish chat audio support. */
+  audioInputConfirmed(logical: string): boolean {
+    return this.serving(logical).some(member => {
+      const learned = this.runtime.capabilities?.get(member.routeId, member.upstreamModel(logical)!)
+      return learned?.audioInput === true && learned.audioTransport === 'chat_audio'
+    })
+  }
+
   /** Whether every serving route refused audio recently: transcription is skipped and the words come from the picture. */
   audioInputRefused(logical: string): boolean {
     const serving = this.serving(logical)

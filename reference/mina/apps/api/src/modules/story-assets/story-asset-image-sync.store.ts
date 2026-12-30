@@ -1,17 +1,26 @@
 import { and, asc, desc, eq, inArray, isNull, lte, sql } from 'drizzle-orm'
-import { assetAnchorRenderKey, assetImageIsCurrent, assetReferenceRequirements, assetStyleRevision,
+import { imageReceiptWithRuntime, imageWork, remainingAssetSection, type ImageReceipt } from './asset-image-work'
+import { assetAnchorRenderKey, assetImageIsCurrent, assetStateBinding, assetStyleRevision,
   StoryAssetBindingSchema, type AssetScope, type StoryAsset } from '@mina/contracts/modules/story-assets'
+import { HttpError } from '../../lib/http/http-error'
 import type { MinaDbClient, MinaDbTransaction } from '../../db/client'
 import { storyAssetImageSyncJobs as jobs, storyAssets, storyAssetVariants, storyAssetImages, styleProfiles,
   projectWorkflows, projects, mediaObjects, tasks, workflowRuns } from '../../db/schema'
 import type { CreateRunWithSnapshotInput } from '../workflows/repositories/workflow-run.repository'
 import { taskIdForCreateInput } from '../tasks/task-identity'
-import { storyAssetFromRow, storyAssetVariantFromRow } from './story-asset-mappers'
+import { storyAssetFromRow, storyAssetImageFromRow, storyAssetVariantFromRow } from './story-asset-mappers'
 
 export type ImageSyncNotice = { accountId: string; assetId: string; scope: AssetScope }
-export interface StoryAssetImageCandidate { id: string; assetId: string; variantId: string; renderKey: string; mediaObjectId: string; createdAt: string; reason?: 'manual_selection' | 'sync_conflict' }
+export interface StoryAssetImageCandidate { id: string; assetId: string; variantId: string; renderKey: string; mediaObjectId: string; createdAt: string; reason?: typeof CANDIDATE_REASONS[number] }
 type Job = typeof jobs.$inferSelect
 type AssetRow = typeof storyAssets.$inferSelect
+
+// The task output is immutable. Use the same ordering for binding, listing and adopting.
+function generatedImageIds(output: typeof tasks.$inferSelect['output']) {
+  return [...new Set((output?.resources ?? [])
+    .filter(r => r.kind === 'image' && r.role === 'generated_image' && r.mediaObjectId)
+    .sort((a, b) => a.index - b.index || a.id.localeCompare(b.id)).map(r => r.mediaObjectId!))]
+}
 
 async function scopeMatches(tx: MinaDbTransaction, asset: AssetRow, workflowId: string) {
   if (asset.scopeType === 'workflow') return asset.scopeId === workflowId
@@ -22,52 +31,169 @@ async function scopeMatches(tx: MinaDbTransaction, asset: AssetRow, workflowId: 
   return Boolean(membership)
 }
 
-/** Missing business destinations never reject generation. Only valid targets get work. */
+async function receiptsForPlans(db: MinaDbClient | MinaDbTransaction, accountId: string, planIds: string[]) {
+  const plans = new Map<string, Map<string, ImageReceipt>>()
+  if (!planIds.length) return plans
+  // A single MVCC snapshot sees each receipt either before or after archival.
+  const rows = await db.execute<{ planId: string; identity: string; status: string; reason: string | null }>(sql`
+    SELECT DISTINCT ON (plan_id, identity_key, node_id) plan_id AS "planId", identity_key AS identity, status, reason
+    FROM (
+      SELECT plan_id, identity_key, node_id, id, status, reason FROM story_asset_image_sync_jobs
+      WHERE account_id = ${accountId} AND plan_id IN ${planIds}
+      UNION ALL
+      SELECT plan_id, identity_key, node_id, last_job_id, status, reason FROM story_asset_image_receipts
+      WHERE account_id = ${accountId} AND plan_id IN ${planIds}
+    ) r ORDER BY plan_id, identity_key, node_id, id DESC`)
+  for (const { planId, identity, status, reason } of rows) {
+    if (!planId || !identity) continue
+    const receipts = plans.get(planId) ?? new Map<string, ImageReceipt>()
+    const state: ImageReceipt = status === 'done' ? 'bound' : status !== 'skipped' ? 'pending'
+      : reason === 'generation_failed' || reason === 'sync_failed' ? reason
+      : CANDIDATE_REASONS.some(value => value === reason) ? 'candidate' : 'unavailable'
+    const prior = receipts.get(identity)
+    // Never render a whole multi-node item again just because its last sibling failed.
+    receipts.set(identity, !prior || prior === state ? state : prior === 'pending' || state === 'pending' ? 'pending'
+      : prior === 'sync_failed' || state === 'sync_failed' ? 'sync_failed' : 'partial')
+    plans.set(planId, receipts)
+  }
+  return plans
+}
+
+function byAsset<T extends { storyAssetId: string }>(rows: T[]) {
+  const groups = new Map<string, T[]>()
+  for (const row of rows) {
+    const group = groups.get(row.storyAssetId)
+    if (group) group.push(row)
+    else groups.set(row.storyAssetId, [row])
+  }
+  return groups
+}
+
+/** New asset requests must still be valid when the run snapshot is committed. */
+const staleInput = () => new HttpError(409, 'WORKFLOW_ASSET_INPUT_CHANGED', {
+  fallbackMessage: 'The asset, image inputs or style changed. Check the current selection before generating.',
+  messageKey: 'api_error_workflow_version_conflict',
+})
 export async function prepareStoryAssetImageSync(tx: MinaDbTransaction, input: CreateRunWithSnapshotInput) {
   const selected = new Set(input.executableNodeIds)
-  const nodes = input.snapshotNodes.filter(node => selected.has(node.id) && node.data.nodeType === 'image_generation')
-    .sort((a, b) => {
-      const key = (node: typeof a) => node.data.nodeType === 'image_generation' ? `${node.data.config.assetBinding?.storyAssetId}:${node.id}` : node.id
-      return key(a).localeCompare(key(b))
-    })
+  const nodes = input.snapshotNodes.flatMap(node => {
+    if (!selected.has(node.id) || node.data.nodeType !== 'image_generation' || !node.data.config.assetBinding) return []
+    const parsed = StoryAssetBindingSchema.safeParse(node.data.config.assetBinding)
+    if (!parsed.success) {
+      if (node.data.config.assetBinding.request) throw staleInput()
+      return []
+    }
+    return [{ node, binding: parsed.data, plan: node.data.config.planItemRef }]
+  })
+  if (!nodes.length) return input
+  // Acquire all asset locks in the same order even when two canvases differ.
+  nodes.sort((a, b) => a.binding.storyAssetId.localeCompare(b.binding.storyAssetId))
   type Target = { asset: AssetRow; variants: (typeof storyAssetVariants.$inferSelect)[]; domain: StoryAsset; styleRevision: string }
   const loaded = new Map<string, Target | null>()
-  for (const node of nodes) {
-    if (node.data.nodeType !== 'image_generation') continue
-    const parsed = StoryAssetBindingSchema.safeParse(node.data.config.assetBinding)
-    if (!parsed.success) continue
-    const binding = parsed.data
-    if (!loaded.has(binding.storyAssetId)) {
-      const [asset] = await tx.select().from(storyAssets).where(and(eq(storyAssets.id, binding.storyAssetId),
-        eq(storyAssets.accountId, input.run.accountId), isNull(storyAssets.deletedAt))).limit(1).for('update')
-      if (!asset || !await scopeMatches(tx, asset, input.run.workflowId)) { loaded.set(binding.storyAssetId, null); continue }
-      const variants = await tx.select().from(storyAssetVariants).where(and(eq(storyAssetVariants.storyAssetId, asset.id),
-        eq(storyAssetVariants.accountId, input.run.accountId), isNull(storyAssetVariants.deletedAt))).orderBy(asc(storyAssetVariants.id)).for('update')
-      const [style] = await tx.select().from(styleProfiles).where(and(eq(styleProfiles.accountId, input.run.accountId),
-        eq(styleProfiles.scopeType, asset.scopeType), eq(styleProfiles.scopeId, asset.scopeId))).limit(1)
-      loaded.set(asset.id, { asset, variants, domain: storyAssetFromRow(asset, [], [], variants.map(storyAssetVariantFromRow)),
-        styleRevision: assetStyleRevision(style?.imageProfile) })
-    }
+  const section = input.run.executionConstraints ? undefined : input.assetSectionRuntime
+  const { accountId, workflowId } = input.run
+  const planIds = new Set(nodes.flatMap(({ plan }) => section && plan ? [plan.planId] : []))
+  const ids = [...new Set(nodes.map(({ binding }) => binding.storyAssetId))]
+  const assets = await tx.select().from(storyAssets).where(and(eq(storyAssets.accountId, accountId),
+    inArray(storyAssets.id, ids), isNull(storyAssets.deletedAt))).orderBy(asc(storyAssets.id)).for('update')
+  const scopes = [...new Set(assets.map(asset => asset.scopeId))]
+  const memberships = new Set(assets.some(asset => asset.scopeType === 'project') ?
+    (await tx.select({ id: projects.id }).from(projectWorkflows).innerJoin(projects, eq(projectWorkflows.projectId, projects.id))
+      .where(and(eq(projectWorkflows.workflowId, workflowId), inArray(projects.id, scopes),
+        eq(projects.accountId, accountId), isNull(projects.deletedAt)))).map(row => row.id) : [])
+  const allowed = assets.filter(asset => asset.scopeType === 'workflow' ? asset.scopeId === workflowId : memberships.has(asset.scopeId))
+  const variantsByAsset = byAsset(await tx.select().from(storyAssetVariants).where(and(
+    eq(storyAssetVariants.accountId, accountId), inArray(storyAssetVariants.storyAssetId, allowed.map(a => a.id)),
+    isNull(storyAssetVariants.deletedAt))).orderBy(asc(storyAssetVariants.id)).for('update'))
+  const styles = await tx.select().from(styleProfiles).where(and(eq(styleProfiles.accountId, accountId), inArray(styleProfiles.scopeId, scopes)))
+  const requested = [...new Set(nodes.flatMap(({ binding }) => binding.request ? [binding.variantId] : []))]
+  const imagesByAsset = byAsset(requested.length ? await tx.select().from(storyAssetImages).where(and(
+    eq(storyAssetImages.accountId, accountId), inArray(storyAssetImages.variantId, requested), isNull(storyAssetImages.deletedAt)))
+    .orderBy(asc(storyAssetImages.sortOrder), asc(storyAssetImages.id)) : [])
+  for (const asset of allowed) {
+    const variants = variantsByAsset.get(asset.id) ?? []
+    const images = imagesByAsset.get(asset.id) ?? []
+    const style = styles.find(row => row.scopeType === asset.scopeType && row.scopeId === asset.scopeId)
+    loaded.set(asset.id, { asset, variants, domain: storyAssetFromRow(asset, images.map(image => storyAssetImageFromRow(image)), [], variants.map(storyAssetVariantFromRow)),
+      styleRevision: assetStyleRevision(style?.imageProfile) })
+  }
+  // Read receipts after acquiring the asset locks. A second concurrent batch sees the first admission.
+  const receipts = await receiptsForPlans(tx, input.run.accountId, [...planIds])
+  const omitted = new Map<string, string | undefined>()
+  const pending = []
+  for (const { node, binding, plan } of nodes) {
     const target = loaded.get(binding.storyAssetId)
     const variant = target?.variants.find(item => item.id === binding.variantId)
-    if (!target || !variant) continue
+    if (!target || !variant) {
+      if (binding.request) throw staleInput()
+      continue
+    }
     const renderKey = binding.profile?.renderKey ?? assetAnchorRenderKey(target.asset.assetType)
-    if (!assetReferenceRequirements(target.domain, storyAssetVariantFromRow(variant)).some(ref => ref.renderKey === renderKey)) continue
-    if (renderKey === assetAnchorRenderKey(target.asset.assetType) && binding.isPrimary === false) continue
+    const policy = binding.request?.resultPolicy ?? (binding.isPrimary === false ? 'additional' : 'primary')
+    const current = binding.request && assetStateBinding(target.domain, storyAssetVariantFromRow(variant), {
+      styleRevision: target.styleRevision, renderKey,
+    })?.image
+    if (section && binding.request) {
+      const receipt = plan && imageReceiptWithRuntime(receipts.get(plan.planId)?.get(plan.identityKey), section.get(node.id))
+      // An edit has its own approval. Filling a section must never replay it or replace a chosen primary.
+      if (binding.request.operation !== 'create' || policy === 'candidate' ||
+        imageWork(receipt, !!current) !== 'generate') {
+        omitted.set(node.id, current?.mediaObjectId)
+        continue
+      }
+    }
+    pending.push({ node, binding, target, variant, plan, policy, renderKey, current })
+  }
+  const snapshot = remainingAssetSection(input, omitted)
+  const running = new Set(snapshot.executableNodeIds)
+  const files = new Set<string>()
+  for (const { id, data } of snapshot.snapshotNodes) {
+    if (!running.has(id)) continue
+    if (data.nodeType !== 'image_generation' || !data.config.assetBinding?.request) continue
+    for (const slot of data.mediaSlots?.inputImages ?? []) if (slot.source.type === 'media_object') files.add(slot.source.mediaObjectId)
+  }
+  if (files.size) {
+    const ready = await tx.select({ id: mediaObjects.id }).from(mediaObjects).where(and(
+      eq(mediaObjects.accountId, input.run.accountId), inArray(mediaObjects.id, [...files]),
+      eq(mediaObjects.kind, 'image'), eq(mediaObjects.status, 'ready'), isNull(mediaObjects.deletedAt)))
+    if (ready.length !== files.size) throw staleInput()
+  }
+  const refs = [...new Set(pending.flatMap(({ binding }) => binding.request?.sourceImage ? [binding.request.sourceImage] : []))]
+  const sources = new Set(refs.length ? (await tx.select({ ref: storyAssetImages.refKey, media: storyAssetImages.mediaObjectId,
+    scope: storyAssets.scopeType, id: storyAssets.scopeId }).from(storyAssetImages)
+    .innerJoin(storyAssets, eq(storyAssets.id, storyAssetImages.storyAssetId)).where(and(
+      eq(storyAssetImages.accountId, accountId), eq(storyAssets.accountId, accountId), inArray(storyAssetImages.refKey, refs),
+      isNull(storyAssetImages.deletedAt), isNull(storyAssets.deletedAt))))
+    .map(row => JSON.stringify([row.ref, row.media, row.scope, row.id])) : [])
+  const inserts: (typeof jobs.$inferInsert)[] = []
+  for (const { node, binding, target, variant, plan, policy, renderKey, current } of pending) {
+    if (!running.has(node.id) || node.data.nodeType !== 'image_generation') continue
     const eligible = Boolean(binding.profile?.sourceRevision && binding.profile.styleRevision) && assetImageIsCurrent(target.domain,
       storyAssetVariantFromRow(variant), { variantId: variant.id, profile: binding.profile }, { styleRevision: target.styleRevision })
-    await tx.insert(jobs).values({ accountId: input.run.accountId, runId: input.run.id, nodeId: node.id,
+    if (binding.request && !eligible) throw staleInput()
+    // A soft-deleted asset picture can still have a readable file in workflow history.
+    if (binding.request?.sourceImage) {
+      const base = node.data.mediaSlots?.inputImages?.[0]?.source
+      if (base?.type !== 'media_object') throw staleInput()
+      if (!sources.has(JSON.stringify([binding.request.sourceImage, base.mediaObjectId, target.asset.scopeType, target.asset.scopeId]))) throw staleInput()
+    }
+    if (policy === 'primary' && binding.request?.previousImage !== undefined) {
+      if ((current?.refKey ?? null) !== binding.request.previousImage) throw staleInput()
+    }
+    inserts.push({ accountId: input.run.accountId, runId: input.run.id, nodeId: node.id,
       taskId: taskIdForCreateInput(input.run.accountId, `workflow_run:${input.run.id}:node:${node.id}`),
       assetId: target.asset.id, variantId: variant.id, renderKey, profile: binding.profile ?? null,
       selectionVersion: variant.primarySelectionVersion, eligible,
-      isPrimary: binding.isPrimary !== false && renderKey === assetAnchorRenderKey(target.asset.assetType),
-      replacePrimary: binding.replacePrimary === true && binding.isPrimary !== false && renderKey === assetAnchorRenderKey(target.asset.assetType) })
+      planId: plan?.planId, identityKey: plan?.identityKey, candidate: policy === 'candidate',
+      isPrimary: policy === 'primary', replacePrimary: policy === 'primary' && binding.replacePrimary === true })
   }
+  for (let i = 0; i < inserts.length; i += 500) await tx.insert(jobs).values(inserts.slice(i, i + 500))
+  return snapshot
 }
 
 /** Rendered images that were not attached and wait for the person: kept back by their choice, or blocked by a conflict. */
-export const CANDIDATE_REASONS = ['manual_selection', 'sync_conflict'] as const
-
+export const CANDIDATE_REASONS = ['manual_selection', 'sync_conflict', 'candidate', 'superseded', 'sync_failed'] as const
+export const MAX_SYNC_FAILURES = 8
 /** An integrity violation (SQLSTATE 23xxx) somewhere on an error chain: retrying the same write cannot succeed. */
 export const integrityViolation = (error: unknown): { code: string; constraint?: string } | undefined => {
   for (let node: unknown = error, depth = 0; node && typeof node === 'object' && depth < 6; depth += 1) {
@@ -140,9 +266,8 @@ export class StoryAssetImageSyncStore {
       }
       const [task] = await tx.select().from(tasks).where(and(eq(tasks.id, job.taskId), eq(tasks.accountId, job.accountId))).limit(1)
       if (task?.status !== 'succeeded') { await finish('skipped', 'generation_failed'); return null }
-      const resource = task.output?.resources.filter(r => r.kind === 'image' && r.role === 'generated_image' && r.mediaObjectId)
-        .sort((a, b) => a.index - b.index || a.id.localeCompare(b.id))[0]
-      if (!resource?.mediaObjectId) { await finish('skipped', 'output_unavailable'); return null }
+      const outputs = generatedImageIds(task.output)
+      if (!outputs.length) { await finish('skipped', 'output_unavailable'); return null }
       const [asset] = await tx.select().from(storyAssets).where(and(eq(storyAssets.id, job.assetId),
         eq(storyAssets.accountId, job.accountId), isNull(storyAssets.deletedAt))).limit(1).for('update')
       if (!asset) { await finish('skipped', 'target_deleted'); return null }
@@ -159,59 +284,42 @@ export class StoryAssetImageSyncStore {
       const current = Boolean(job.profile?.sourceRevision && job.profile.styleRevision) && assetImageIsCurrent(domain,
         storyAssetVariantFromRow(variant), { variantId: variant.id, profile: job.profile ?? undefined }, { styleRevision: assetStyleRevision(style?.imageProfile) })
       if (!job.eligible || !current) { await finish('skipped', 'requirements_changed'); return null }
-      // Pending group reuse is not a new generation request. Genuine task creation
-      // or a terminal failed start activates ordering; cached reuse never does.
-      const [latest] = await tx.select({ id: jobs.id }).from(jobs).where(and(eq(jobs.accountId, job.accountId),
-        eq(jobs.variantId, job.variantId), eq(jobs.renderKey, job.renderKey), eq(jobs.eligible, true),
-        sql`${jobs.reason} is distinct from 'reused'`,
-        sql`(${jobs.status} <> 'pending' OR EXISTS (SELECT 1 FROM tasks t WHERE t.id = ${jobs.taskId} AND t.account_id = ${jobs.accountId}))`))
-        .orderBy(desc(jobs.id)).limit(1)
-      if (latest?.id !== job.id) { await finish('skipped', 'superseded'); return null }
-      // A choice the person made after this run started always wins. A choice made before it is
-      // kept too, unless the person asked this very image to replace it.
-      if (variant.primarySelectionVersion !== job.selectionVersion || (job.isPrimary && !job.replacePrimary && variant.primarySelectionMode === 'manual')) {
-        await finish('skipped', 'manual_selection'); return null
+      // Only writers to the primary compete. Candidates and additions can finish in any order.
+      if (job.isPrimary) {
+        const [latest] = await tx.select({ id: jobs.id }).from(jobs).where(and(eq(jobs.accountId, job.accountId),
+          eq(jobs.variantId, job.variantId), eq(jobs.isPrimary, true), eq(jobs.eligible, true),
+          sql`${jobs.reason} is distinct from 'reused'`,
+          sql`(${jobs.status} <> 'pending' OR EXISTS (SELECT 1 FROM tasks t WHERE t.id = ${jobs.taskId} AND t.account_id = ${jobs.accountId}))`))
+          .orderBy(desc(jobs.id)).limit(1)
+        if (latest?.id !== job.id) { await finish('skipped', 'superseded'); return null }
       }
       const images = await tx.select().from(storyAssetImages).where(and(eq(storyAssetImages.variantId, variant.id),
         eq(storyAssetImages.accountId, job.accountId), isNull(storyAssetImages.deletedAt)))
-      const existing = images.find(image => image.isAutoManaged && image.profile?.renderKey === job.renderKey)
-      const manual = images.some(image => !image.isAutoManaged && (job.isPrimary ? image.isPrimary : image.profile?.renderKey === job.renderKey))
-      if (manual && !job.replacePrimary && (job.isPrimary || !existing)) { await finish('skipped', 'manual_selection'); return null }
-      if (images.some(image => image.mediaObjectId === resource.mediaObjectId && image.id !== existing?.id)) {
-        await finish('skipped', 'manually_kept'); return null
-      }
-      const [media] = await tx.select({ id: mediaObjects.id }).from(mediaObjects).where(and(eq(mediaObjects.id, resource.mediaObjectId),
+      const manual = variant.primarySelectionMode === 'manual' || images.some(image => image.isPrimary && !image.isAutoManaged)
+      const held = job.candidate ? 'candidate' : job.isPrimary &&
+        (variant.primarySelectionVersion !== job.selectionVersion || (manual && !job.replacePrimary)) ? 'manual_selection' : undefined
+      const available = await tx.select({ id: mediaObjects.id }).from(mediaObjects).where(and(inArray(mediaObjects.id, outputs),
         eq(mediaObjects.accountId, job.accountId), eq(mediaObjects.kind, 'image'), eq(mediaObjects.status, 'ready'),
-        isNull(mediaObjects.deletedAt))).limit(1).for('share')
-      if (!media) { await finish('skipped', 'output_unavailable'); return null }
-      if (job.replacePrimary) {
-        // The new image becomes the main one; every earlier image stays, so the person can switch back.
-        // A state holds one automatic image per view (story_asset_images_auto_reference_uidx): the
-        // one it had for this view is kept as an ordinary image, no longer managed or main.
-        if (existing) await tx.update(storyAssetImages).set({ isAutoManaged: false, isPrimary: false, updatedAt: new Date() })
-          .where(eq(storyAssetImages.id, existing.id))
-        await tx.update(storyAssetImages).set({ isPrimary: false, updatedAt: new Date() })
-          .where(and(eq(storyAssetImages.variantId, variant.id), eq(storyAssetImages.accountId, job.accountId), eq(storyAssetImages.isPrimary, true), isNull(storyAssetImages.deletedAt)))
-        await tx.insert(storyAssetImages).values({ id: `story_asset_image_${crypto.randomUUID()}`,
-          storyAssetId: asset.id, accountId: job.accountId, variantId: variant.id, mediaObjectId: media.id,
-          refKey: `img_${crypto.randomUUID().replaceAll('-', '')}`, profile: job.profile, isPrimary: true,
-          isAutoManaged: true, sortOrder: Math.floor(Date.now() / 1000) })
-        await tx.update(storyAssetVariants).set({ primarySelectionMode: 'auto', primarySelectionVersion: sql`${storyAssetVariants.primarySelectionVersion} + 1` })
-          .where(eq(storyAssetVariants.id, variant.id))
-        await finish('done', 'replaced')
+        isNull(mediaObjects.deletedAt))).for('share')
+      if (available.length !== outputs.length) { await finish('skipped', 'output_unavailable'); return null }
+      if (held) {
+        await finish('skipped', held)
         return { accountId: job.accountId, assetId: asset.id, scope: { type: asset.scopeType, id: asset.scopeId } }
       }
-      if (existing) {
-        await tx.update(storyAssetImages).set({ mediaObjectId: media.id, profile: job.profile, isPrimary: job.isPrimary, updatedAt: new Date() })
-          .where(eq(storyAssetImages.id, existing.id))
-      } else {
-        const inserted = await tx.insert(storyAssetImages).values({ id: `story_asset_image_${crypto.randomUUID()}`,
-          storyAssetId: asset.id, accountId: job.accountId, variantId: variant.id, mediaObjectId: media.id,
-          refKey: `img_${crypto.randomUUID().replaceAll('-', '')}`, profile: job.profile, isPrimary: job.isPrimary,
-          isAutoManaged: true, sortOrder: Math.floor(Date.now() / 1000) }).onConflictDoNothing().returning({ id: storyAssetImages.id })
-        if (!inserted.length) { await finish('skipped', 'manually_kept'); return null }
+      if (images.some(image => image.mediaObjectId === outputs[0])) { await finish('skipped', 'manually_kept'); return null }
+      if (job.isPrimary) {
+        await tx.update(storyAssetImages).set({ isPrimary: false, isAutoManaged: false, updatedAt: new Date() })
+          .where(and(eq(storyAssetImages.variantId, variant.id), eq(storyAssetImages.accountId, job.accountId),
+            eq(storyAssetImages.isPrimary, true), isNull(storyAssetImages.deletedAt)))
+        await tx.update(storyAssetVariants).set({ primarySelectionMode: 'auto',
+          primarySelectionVersion: sql`${storyAssetVariants.primarySelectionVersion} + 1` }).where(eq(storyAssetVariants.id, variant.id))
       }
-      await finish('done', 'updated')
+      // An @img always names the same file. Only the first output can become primary.
+      await tx.insert(storyAssetImages).values(outputs.filter(id => !images.some(image => image.mediaObjectId === id))
+        .map((mediaObjectId, i) => ({ id: `story_asset_image_${crypto.randomUUID()}`, storyAssetId: asset.id,
+          accountId: job.accountId, variantId: variant.id, mediaObjectId, refKey: `img_${crypto.randomUUID().replaceAll('-', '')}`,
+          profile: job.profile, isPrimary: job.isPrimary && !i, isAutoManaged: job.isPrimary && !i, sortOrder: Math.floor(Date.now() / 1000) + i })))
+      await finish('done', job.replacePrimary ? 'replaced' : 'updated')
       return { accountId: job.accountId, assetId: asset.id, scope: { type: asset.scopeType, id: asset.scopeId } }
     }).catch(error => { if (claimedId !== undefined) throw new StoryAssetImageSyncFailure(claimedId, error); throw error })
     if (settled && claimedId !== undefined) this.#notify([claimedId])
@@ -224,25 +332,24 @@ export class StoryAssetImageSyncStore {
    */
   async candidates(accountId: string, variantIds: readonly string[], limit = 24): Promise<StoryAssetImageCandidate[]> {
     if (!variantIds.length) return []
-    const rows = await this.db.select({ id: jobs.id, variantId: jobs.variantId, assetId: jobs.assetId, renderKey: jobs.renderKey, reason: jobs.reason, createdAt: jobs.createdAt, output: tasks.output })
+    const rows = await this.db.select({ id: jobs.id, variantId: jobs.variantId, assetId: jobs.assetId, renderKey: jobs.renderKey, reason: jobs.reason, createdAt: jobs.createdAt, dismissed: jobs.dismissed, output: tasks.output })
       .from(jobs).innerJoin(tasks, and(eq(tasks.id, jobs.taskId), eq(tasks.accountId, jobs.accountId)))
       .where(and(eq(jobs.accountId, accountId), inArray(jobs.variantId, [...variantIds]), eq(jobs.status, 'skipped'),
         inArray(jobs.reason, [...CANDIDATE_REASONS]), eq(tasks.status, 'succeeded')))
       .orderBy(desc(jobs.id)).limit(limit * 2)
-    const media = rows.map(row => ({ row, mediaObjectId: row.output?.resources.filter(resource => resource.kind === 'image' && resource.role === 'generated_image' && resource.mediaObjectId)
-      .sort((a, b) => a.index - b.index || a.id.localeCompare(b.id))[0]?.mediaObjectId })).filter((entry): entry is typeof entry & { mediaObjectId: string } => Boolean(entry.mediaObjectId))
+    const media = rows.flatMap(row => generatedImageIds(row.output).flatMap((mediaObjectId, index) => row.dismissed.includes(index) ? [] : [{ row, mediaObjectId, index }]))
     if (!media.length) return []
     const [attached, ready] = await Promise.all([
-      this.db.select({ mediaObjectId: storyAssetImages.mediaObjectId }).from(storyAssetImages).where(and(eq(storyAssetImages.accountId, accountId),
-        inArray(storyAssetImages.variantId, [...variantIds]), isNull(storyAssetImages.deletedAt))),
+      this.db.select({ assetId: storyAssetImages.storyAssetId, mediaObjectId: storyAssetImages.mediaObjectId }).from(storyAssetImages).where(and(eq(storyAssetImages.accountId, accountId),
+        inArray(storyAssetImages.storyAssetId, [...new Set(rows.map(row => row.assetId))]), isNull(storyAssetImages.deletedAt))),
       this.db.select({ id: mediaObjects.id }).from(mediaObjects).where(and(eq(mediaObjects.accountId, accountId),
-        inArray(mediaObjects.id, media.map(entry => entry.mediaObjectId)), eq(mediaObjects.status, 'ready'), isNull(mediaObjects.deletedAt))),
+        inArray(mediaObjects.id, media.map(entry => entry.mediaObjectId)), eq(mediaObjects.kind, 'image'), eq(mediaObjects.status, 'ready'), isNull(mediaObjects.deletedAt))),
     ])
-    const taken = new Set(attached.map(row => row.mediaObjectId)), live = new Set(ready.map(row => row.id))
-    return media.filter(entry => !taken.has(entry.mediaObjectId) && live.has(entry.mediaObjectId)).slice(0, limit).map(entry => ({
-      id: String(entry.row.id), assetId: entry.row.assetId, variantId: entry.row.variantId, renderKey: entry.row.renderKey,
+    const taken = new Set(attached.map(row => JSON.stringify([row.assetId, row.mediaObjectId]))), live = new Set(ready.map(row => row.id))
+    return media.filter(entry => !taken.has(JSON.stringify([entry.row.assetId, entry.mediaObjectId])) && live.has(entry.mediaObjectId)).slice(0, limit).map(entry => ({
+      id: entry.index ? `${entry.row.id}.${entry.index}` : String(entry.row.id), assetId: entry.row.assetId, variantId: entry.row.variantId, renderKey: entry.row.renderKey,
       mediaObjectId: entry.mediaObjectId, createdAt: entry.row.createdAt.toISOString(),
-      ...(entry.row.reason === 'manual_selection' || entry.row.reason === 'sync_conflict' ? { reason: entry.row.reason } : {}) }))
+      reason: entry.row.reason as typeof CANDIDATE_REASONS[number] }))
   }
 
   /**
@@ -258,30 +365,81 @@ export class StoryAssetImageSyncStore {
     return rows.map(row => row.id)
   }
 
-  /** The person takes a candidate as the state's main image; earlier images stay. */
-  async adopt(accountId: string, candidateId: string): Promise<ImageSyncNotice | undefined> {
+  /** Dismiss one output only. The successful task and any siblings remain available. */
+  async dismiss(accountId: string, assetId: string, candidateId: string): Promise<ImageSyncNotice | undefined> {
+    const [jobId, index = 0] = candidateId.split('.').map(Number)
+    if (!jobId || !Number.isSafeInteger(jobId) || !Number.isSafeInteger(index)) return
     return this.db.transaction(async tx => {
-      const [job] = await tx.select().from(jobs).where(and(eq(jobs.accountId, accountId), eq(jobs.id, Number(candidateId)),
+      const [row] = await tx.select({ job: jobs, output: tasks.output, scopeType: storyAssets.scopeType, scopeId: storyAssets.scopeId })
+        .from(jobs).innerJoin(tasks, and(eq(tasks.id, jobs.taskId), eq(tasks.accountId, accountId), eq(tasks.status, 'succeeded')))
+        .innerJoin(storyAssets, and(eq(storyAssets.id, jobs.assetId), eq(storyAssets.accountId, accountId), isNull(storyAssets.deletedAt)))
+        .where(and(eq(jobs.id, jobId), eq(jobs.accountId, accountId), eq(jobs.assetId, assetId), eq(jobs.status, 'skipped'),
+          inArray(jobs.reason, [...CANDIDATE_REASONS]))).for('update', { of: jobs })
+      if (!row) return
+      const ids = generatedImageIds(row.output)
+      if (!ids[index] || row.job.dismissed.includes(index)) return
+      const attached = await tx.select({ id: storyAssetImages.mediaObjectId }).from(storyAssetImages).where(and(
+        eq(storyAssetImages.storyAssetId, assetId), isNull(storyAssetImages.deletedAt), inArray(storyAssetImages.mediaObjectId, ids)))
+      const taken = new Set(attached.map(item => item.id))
+      if (taken.has(ids[index])) return
+      const dismissed = [...row.job.dismissed, index]
+      const complete = ids.every((id, i) => taken.has(id) || dismissed.includes(i))
+      await tx.update(jobs).set({ dismissed, updatedAt: new Date(),
+        ...(complete ? { status: taken.size ? 'done' as const : 'skipped' as const, reason: taken.size ? 'adopted' : 'dismissed' }
+          : { reason: 'candidate' }) }).where(eq(jobs.id, jobId))
+      return { accountId, assetId, scope: { type: row.scopeType, id: row.scopeId } }
+    })
+  }
+
+  /** The person takes a candidate as the state's main image; earlier images stay. */
+  async adopt(accountId: string, candidateId: string, commit?: import('../../db/client').CommitWrite): Promise<ImageSyncNotice | undefined> {
+    const [jobId, index = '0'] = candidateId.split('.')
+    if (!Number.isSafeInteger(Number(jobId)) || !Number.isSafeInteger(Number(index))) return undefined
+    const write = async (tx: MinaDbTransaction): Promise<ImageSyncNotice | undefined> => {
+      const [job] = await tx.select().from(jobs).where(and(eq(jobs.accountId, accountId), eq(jobs.id, Number(jobId)),
         eq(jobs.status, 'skipped'), inArray(jobs.reason, [...CANDIDATE_REASONS]))).limit(1).for('update')
       if (!job) return undefined
       const [task] = await tx.select().from(tasks).where(and(eq(tasks.id, job.taskId), eq(tasks.accountId, accountId))).limit(1)
-      const mediaObjectId = task?.status === 'succeeded' ? task.output?.resources.filter(resource => resource.kind === 'image' && resource.role === 'generated_image' && resource.mediaObjectId)
-        .sort((a, b) => a.index - b.index || a.id.localeCompare(b.id))[0]?.mediaObjectId : undefined
-      if (!mediaObjectId) return undefined
+      const outputs = task?.status === 'succeeded' ? generatedImageIds(task.output) : []
+      const mediaObjectId = outputs[Number(index)]
+      if (!mediaObjectId || job.dismissed.includes(Number(index))) return undefined
       const [asset] = await tx.select().from(storyAssets).where(and(eq(storyAssets.id, job.assetId), eq(storyAssets.accountId, accountId), isNull(storyAssets.deletedAt))).limit(1).for('update')
       const [variant] = await tx.select().from(storyAssetVariants).where(and(eq(storyAssetVariants.id, job.variantId), eq(storyAssetVariants.accountId, accountId), isNull(storyAssetVariants.deletedAt))).limit(1).for('update')
-      if (!asset || !variant) return undefined
-      if (job.isPrimary) await tx.update(storyAssetImages).set({ isPrimary: false, updatedAt: new Date() })
+      if (!asset || !variant || variant.storyAssetId !== asset.id) return undefined
+      const [ready] = await tx.select({ id: mediaObjects.id }).from(mediaObjects).where(and(eq(mediaObjects.id, mediaObjectId),
+        eq(mediaObjects.accountId, accountId), eq(mediaObjects.status, 'ready'), eq(mediaObjects.kind, 'image'), isNull(mediaObjects.deletedAt))).for('share')
+      if (!ready) return undefined
+      const attached = await tx.select({ id: storyAssetImages.mediaObjectId }).from(storyAssetImages).where(and(
+        eq(storyAssetImages.storyAssetId, asset.id), isNull(storyAssetImages.deletedAt), inArray(storyAssetImages.mediaObjectId, outputs)))
+      if (attached.some(row => row.id === mediaObjectId)) return undefined
+      const primary = job.isPrimary || job.candidate
+      if (primary) await tx.update(storyAssetImages).set({ isPrimary: false, updatedAt: new Date() })
         .where(and(eq(storyAssetImages.variantId, variant.id), eq(storyAssetImages.accountId, accountId), eq(storyAssetImages.isPrimary, true), isNull(storyAssetImages.deletedAt)))
       await tx.insert(storyAssetImages).values({ id: `story_asset_image_${crypto.randomUUID()}`, storyAssetId: asset.id, accountId, variantId: variant.id,
-        mediaObjectId, refKey: `img_${crypto.randomUUID().replaceAll('-', '')}`, profile: job.profile, isPrimary: job.isPrimary,
+        mediaObjectId, refKey: `img_${crypto.randomUUID().replaceAll('-', '')}`, profile: job.profile, isPrimary: primary,
         isAutoManaged: false, sortOrder: Math.floor(Date.now() / 1000) })
       // Adopting is the person's own choice: it is kept as theirs, like any image they pick.
-      await tx.update(storyAssetVariants).set({ ...(job.isPrimary ? { primarySelectionMode: 'manual' } : {}), primarySelectionVersion: sql`${storyAssetVariants.primarySelectionVersion} + 1` })
+      if (primary) await tx.update(storyAssetVariants).set({ primarySelectionMode: 'manual', primarySelectionVersion: sql`${storyAssetVariants.primarySelectionVersion} + 1` })
         .where(eq(storyAssetVariants.id, variant.id))
-      await tx.update(jobs).set({ status: 'done', reason: 'adopted', updatedAt: new Date() }).where(eq(jobs.id, job.id))
+      if (outputs.every((id, i) => id === mediaObjectId || job.dismissed.includes(i) || attached.some(a => a.id === id))) await tx.update(jobs).set({ status: 'done', reason: 'adopted', updatedAt: new Date() }).where(eq(jobs.id, job.id))
+      else if (job.reason === 'sync_failed') await tx.update(jobs).set({ reason: 'candidate', updatedAt: new Date() }).where(eq(jobs.id, job.id))
       return { accountId, assetId: asset.id, scope: { type: asset.scopeType, id: asset.scopeId } }
-    })
+    }
+    return commit ? commit(write) : this.db.transaction(write)
+  }
+
+  /** Actual receipts, scoped to the same plan and item. Failed attempts remain retryable. */
+  async planReceipts(accountId: string, planId: string) {
+    return (await receiptsForPlans(this.db, accountId, [planId])).get(planId) ?? new Map<string, ImageReceipt>()
+  }
+
+  /** Requeue only the original attachment, preserving its original selection fence and task. */
+  async retrySync(accountId: string, assetId: string, id: number) {
+    if (!Number.isSafeInteger(id)) return false
+    const [row] = await this.db.update(jobs).set({ status: 'ready', reason: null, attempts: 0, availableAt: new Date(), updatedAt: new Date() })
+      .where(and(eq(jobs.accountId, accountId), eq(jobs.assetId, assetId), eq(jobs.id, id), eq(jobs.status, 'skipped'),
+        eq(jobs.reason, 'sync_failed'))).returning({ id: jobs.id })
+    return Boolean(row)
   }
 
   /** How the images of these runs were (or were not) attached to their asset states. */
@@ -293,7 +451,7 @@ export class StoryAssetImageSyncStore {
       .leftJoin(tasks, and(eq(tasks.id, jobs.taskId), eq(tasks.accountId, jobs.accountId)))
       .where(and(eq(jobs.accountId, accountId), inArray(jobs.runId, [...runIds]))).orderBy(asc(jobs.id))
     return rows.map(({ output, errorCode, ...row }) => {
-      const mediaObjectId = output?.resources.find(resource => resource.kind === 'image' && resource.role === 'generated_image')?.mediaObjectId
+      const mediaObjectId = generatedImageIds(output)[0]
       return { ...row, ...(mediaObjectId ? { mediaObjectId } : {}), ...(errorCode ? { errorCode } : {}) }
     })
   }
@@ -315,10 +473,20 @@ export class StoryAssetImageSyncStore {
     return row.status === 'done' || row.status === 'skipped' ? 'ended' : 'pending'
   }
 
-  async deferFailure(id: number) {
-    await this.db.update(jobs).set({ status: 'retry', reason: 'storage_failed', attempts: sql`${jobs.attempts} + 1`,
-      availableAt: sql`clock_timestamp() + least(3600, power(2, least(${jobs.attempts}, 12))) * interval '1 second'`, updatedAt: new Date() })
+  async deferFailure(id: number): Promise<ImageSyncNotice | void> {
+    const exhausted = sql`${jobs.attempts} + 1 >= ${MAX_SYNC_FAILURES}`
+    const [row] = await this.db.update(jobs).set({
+      status: sql`case when ${exhausted} then 'skipped' else 'retry' end`,
+      reason: sql`case when ${exhausted} then 'sync_failed' else 'storage_failed' end`,
+      attempts: sql`${jobs.attempts} + 1`,
+      availableAt: sql`clock_timestamp() + power(2, least(${jobs.attempts}, 12)) * interval '1 second'`, updatedAt: new Date() })
       .where(and(eq(jobs.id, id), inArray(jobs.status, ['ready', 'retry'])))
+      .returning({ id: jobs.id, status: jobs.status, accountId: jobs.accountId, assetId: jobs.assetId })
+    if (row?.status !== 'skipped') return
+    this.#notify([row.id])
+    const [asset] = await this.db.select({ type: storyAssets.scopeType, id: storyAssets.scopeId }).from(storyAssets)
+      .where(and(eq(storyAssets.id, row.assetId), eq(storyAssets.accountId, row.accountId), isNull(storyAssets.deletedAt)))
+    if (asset) return { accountId: row.accountId, assetId: row.assetId, scope: asset }
   }
 
   /** Keep one ordering fence per live target; never delete media or task history. */
@@ -327,15 +495,28 @@ export class StoryAssetImageSyncStore {
       WITH expired AS (
         SELECT j.id FROM story_asset_image_sync_jobs j
         WHERE j.status IN ('done', 'skipped') AND j.updated_at < ${cutoff.toISOString()}::timestamptz
-          AND (NOT j.eligible OR j.reason = 'reused'
-            OR NOT EXISTS (SELECT 1 FROM story_assets a JOIN story_asset_variants v ON v.story_asset_id = a.id
+          AND (NOT EXISTS (SELECT 1 FROM story_assets a JOIN story_asset_variants v ON v.story_asset_id = a.id
               WHERE a.id = j.asset_id AND v.id = j.variant_id AND a.account_id = j.account_id AND a.deleted_at IS NULL AND v.deleted_at IS NULL)
+            OR ((j.reason IS NULL OR j.reason NOT IN ('candidate','manual_selection','superseded','sync_conflict','sync_failed'))
+              AND (NOT j.is_primary OR NOT j.eligible OR j.reason = 'reused'
             OR EXISTS (SELECT 1 FROM story_asset_image_sync_jobs newer
-              WHERE newer.account_id = j.account_id AND newer.variant_id = j.variant_id AND newer.render_key = j.render_key
+              WHERE newer.account_id = j.account_id AND newer.variant_id = j.variant_id AND newer.is_primary
                 AND newer.id > j.id AND newer.eligible AND newer.reason IS DISTINCT FROM 'reused'
-                AND (newer.status <> 'pending' OR EXISTS (SELECT 1 FROM tasks t WHERE t.id = newer.task_id AND t.account_id = newer.account_id))))
+                AND (newer.status <> 'pending' OR EXISTS (SELECT 1 FROM tasks t WHERE t.id = newer.task_id AND t.account_id = newer.account_id))))))
         ORDER BY j.updated_at, j.id LIMIT ${Math.max(1, Math.min(limit, 500))} FOR UPDATE OF j SKIP LOCKED
-      ) DELETE FROM story_asset_image_sync_jobs j USING expired e WHERE j.id = e.id RETURNING j.id`)
+      ), removed AS (
+        DELETE FROM story_asset_image_sync_jobs j USING expired e WHERE j.id = e.id
+        RETURNING j.account_id, j.plan_id, j.identity_key, j.node_id, j.id, j.status, j.reason
+      ), archived AS (
+        INSERT INTO story_asset_image_receipts(account_id, plan_id, identity_key, node_id, last_job_id, status, reason)
+        SELECT DISTINCT ON (account_id, plan_id, identity_key, node_id)
+          account_id, plan_id, identity_key, node_id, id, status, reason FROM removed
+        WHERE plan_id IS NOT NULL AND identity_key IS NOT NULL
+        ORDER BY account_id, plan_id, identity_key, node_id, id DESC
+        ON CONFLICT (account_id, plan_id, identity_key, node_id) DO UPDATE
+        SET last_job_id = excluded.last_job_id, status = excluded.status, reason = excluded.reason
+        WHERE excluded.last_job_id > story_asset_image_receipts.last_job_id
+      ) SELECT id FROM removed`)
     return result.length
   }
 }

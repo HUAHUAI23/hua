@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import {
   DeleteStoryAssetResponseSchema,
   MergeStoryAssetsResponseSchema,
@@ -38,13 +39,19 @@ export const updateStoryAssetProductionRecipe = async (
   return readJson(response, StoryAssetResponseSchema)
 }
 
-export const listStoryAssets = async (scope: AssetScope): Promise<StoryAssetListResponse> => {
+export const getStoryAsset = async (id: string) => {
+  const response = await apiClient.api['story-assets'][':id'].$get({ param: { id } })
+  return (await readJson(response, StoryAssetResponseSchema)).item
+}
+
+export const listStoryAssets = async (scope: AssetScope, coversOnly = false): Promise<StoryAssetListResponse> => {
+  const query = coversOnly ? { images: 'covers' as const } : {}
   const response = scope.type === 'project'
     ? await apiClient.api.projects[':projectId']['story-assets'].$get({
-        param: { projectId: scope.id },
+        param: { projectId: scope.id }, query,
       })
     : await apiClient.api.workflows[':workflowId']['story-assets'].$get({
-        param: { workflowId: scope.id },
+        param: { workflowId: scope.id }, query,
       })
   return readJson(response, StoryAssetListResponseSchema)
 }
@@ -117,6 +124,16 @@ export const bindStoryAssetImage = async (
 /** Rendered images that wait because the person's own image was kept. */
 export const getStoryAssetCandidates = async (assetId: string): Promise<StoryAssetImageCandidate[]> =>
   (await readJson(await apiClient.api['story-assets'][':id'].candidates.$get({ param: { id: assetId } }), StoryAssetImageCandidatesResponseSchema)).items
+
+export const dismissStoryAssetCandidate = async (assetId: string, candidateId: string) => {
+  const response = await apiClient.api['story-assets'][':id'].candidates[':candidateId'].dismiss.$post({ param: { id: assetId, candidateId } })
+  return readJson(response, z.object({ accepted: z.literal(true) }))
+}
+
+export const retryStoryAssetSync = async (assetId: string, candidateId: string) => {
+  const response = await apiClient.api['story-assets'][':id'].candidates[':candidateId'].retry.$post({ param: { id: assetId, candidateId } })
+  return readJson(response, z.object({ accepted: z.literal(true) }))
+}
 
 /** Takes a waiting image as its state's main image. */
 export const adoptStoryAssetCandidate = async (assetId: string, candidateId: string): Promise<StoryAssetResponse> =>

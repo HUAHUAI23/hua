@@ -2,7 +2,16 @@ import type { WorkflowCanvasEdge, WorkflowCanvasNode } from '@mina/contracts/mod
 import type { LocalizedErrorDetails } from '@mina/contracts/schemas/api-error'
 import type { WorkflowRunMode, WorkflowRunStatus } from '@mina/contracts/modules/workflows'
 
+export interface WorkflowExecutionConstraints {
+  version: 1
+  semanticHash: string
+  /** Only unpinned last-frame reads from these nodes may resolve after admission. */
+  deferredSources?: string[]
+  nodes: Record<string, import('../../../lib/generation-authorization').GenerationAuthorization>
+}
+
 export interface WorkflowRunRecord {
+  executionConstraints?: WorkflowExecutionConstraints
   accountId: string
   completedAt?: string
   createdAt: string

@@ -1,5 +1,4 @@
 # Watching material
 
-## Observation
-
-Observe directly visible content, actions, expressions, movement, words and physical defects with source timestamps in seconds. Do not judge purpose or infer unseen content. Sound is measured separately. Never guess speech. Report uncertainty explicitly. Where each person is in the frame (left or right, near or far), which way they face and look, and what is behind them are part of what is visible.
+## 可见证据
+素材中的主体、动作、表情、运动、可见文字与物理变化对应原片时间点，单位为秒。声音另有测量，静帧无法证明台词。画面位置、朝向、视线和背景提供空间依据。遮挡、帧间间隔与清晰度会限制判断。

@@ -4,8 +4,11 @@ import type { WorkflowRun, WorkflowRunNodeState } from '@mina/contracts/modules/
 import type { LocalizedErrorDetails } from '@mina/contracts/schemas/api-error'
 import { and, asc, desc, eq, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm'
 
-import type { MinaDbClient } from '../../../db/client'
+import { HttpError } from '../../../lib/http/http-error'
+import { taskIdForCreateInput } from '../../tasks/task-identity'
+import type { MinaDbClient, MinaDbTransaction } from '../../../db/client'
 import {
+  billingHolds, tasks, taskResources, workflowYjsSnapshots, workflowYjsUpdates,
   workflowRunEdges,
   workflowRunNodeDependencies,
   workflowRunNodeStates,
@@ -84,6 +87,7 @@ const runRecordFromRow = (row: WorkflowRunRow): WorkflowRunRecord => {
   const error = runErrorFromRow(row)
   return {
     id: row.id,
+    ...(row.executionConstraints != null ? { executionConstraints: row.executionConstraints as NonNullable<WorkflowRunRecord['executionConstraints']> } : {}),
     ...(row.idempotencyKey ? { idempotencyKey: row.idempotencyKey } : {}),
     workflowId: row.workflowId,
     accountId: row.accountId,
@@ -259,8 +263,7 @@ export class DrizzleWorkflowRunRepository implements WorkflowRunRepository {
     }))
   }
 
-  async createRunWithSnapshot(input: CreateRunWithSnapshotInput): Promise<WorkflowRun> {
-    const created = await this.db.transaction(async (tx) => {
+  private async writeSnapshot(input: CreateRunWithSnapshotInput, tx: MinaDbTransaction) {
       const [inserted] = await tx.insert(workflowRuns).values({
         id: input.run.id,
         workflowId: input.run.workflowId,
@@ -276,7 +279,8 @@ export class DrizzleWorkflowRunRepository implements WorkflowRunRepository {
         errorMessageKey: input.run.error?.messageKey ?? null,
         errorParams: input.run.error?.params ?? null,
         errorDebugMessage: input.run.error?.debugMessage ?? null,
-        nextReconcileAt: null,
+        executionConstraints: input.run.executionConstraints ?? null,
+        nextReconcileAt: input.run.executionConstraints ? new Date(input.run.createdAt) : null,
         leaseUntil: null,
         leasedBy: null,
         leaseToken: null,
@@ -287,7 +291,7 @@ export class DrizzleWorkflowRunRepository implements WorkflowRunRepository {
       }).onConflictDoNothing({ target: [workflowRuns.accountId, workflowRuns.idempotencyKey] }).returning({ id: workflowRuns.id })
       if (!inserted) return false
 
-      await prepareStoryAssetImageSync(tx, input)
+      input = await prepareStoryAssetImageSync(tx, input)
 
       const nodes = nodeSnapshotRows(input.run.id, input.snapshotNodes, input.run.createdAt)
       if (nodes.length > 0) {
@@ -322,13 +326,94 @@ export class DrizzleWorkflowRunRepository implements WorkflowRunRepository {
         await tx.insert(workflowRunNodeDependencies).values(dependencies)
       }
       return true
-    })
+  }
 
+  /** The same row guards collaborative appends, compaction and admission. */
+  async insertPrepared(input: CreateRunWithSnapshotInput, tx: MinaDbTransaction, verifyRuntime?: () => Promise<void>) {
+    const { run } = input
+    if (!run.executionConstraints || !run.idempotencyKey) throw new Error('A prepared run needs internal constraints and an admission key.')
+    const [snapshot] = await tx.select({ version: workflowYjsSnapshots.version }).from(workflowYjsSnapshots)
+      .where(eq(workflowYjsSnapshots.workflowId, run.workflowId)).limit(1).for('update')
+    const [pending] = await tx.select({ id: workflowYjsUpdates.id }).from(workflowYjsUpdates)
+      .where(eq(workflowYjsUpdates.workflowId, run.workflowId)).limit(1)
+    if (!snapshot || snapshot.version !== run.workflowVersion || pending) {
+      throw new HttpError(409, 'WORKFLOW_VERSION_CONFLICT', 'The canvas changed during run preparation.')
+    }
+    // A different proposal may have been accepted since selection, with no task link yet.
+    // Serialize the overlap check with other admissions and allow same-key recovery.
+    const [prior] = await tx.select().from(workflowRuns)
+      .where(and(eq(workflowRuns.accountId, run.accountId), eq(workflowRuns.idempotencyKey, run.idempotencyKey))).limit(1)
+    if (prior && prior.workflowId === run.workflowId && prior.selectedNodeId === run.selectedNodeId
+      && runRecordFromRow(prior).executionConstraints?.semanticHash === run.executionConstraints.semanticHash) return prior.id
+    if (!prior) {
+      const [busy] = await tx.select({ id: workflowRuns.id }).from(workflowRuns)
+        .innerJoin(workflowRunNodeStates, eq(workflowRunNodeStates.workflowRunId, workflowRuns.id))
+        .where(and(eq(workflowRuns.workflowId, run.workflowId), eq(workflowRuns.status, 'running'),
+          inArray(workflowRunNodeStates.nodeId, input.executableNodeIds),
+          inArray(workflowRunNodeStates.status, ['pending', 'running']))).limit(1)
+      if (busy) throw new HttpError(409, 'WORKFLOW_VERSION_CONFLICT', 'A selected node is already running.')
+      await verifyRuntime?.()
+      if (await this.writeSnapshot(input, tx)) return run.id
+    }
+    throw new HttpError(409, 'WORKFLOW_RUN_IDEMPOTENCY_CONFLICT', 'The admission key has different inputs.')
+  }
+
+  /** Read only the current run's task keys. Asset reuse never inherits a past task's charge. */
+  async costReceipt(accountId: string, workflowId: string, runId: string) {
+    const [run] = await this.db.select().from(workflowRuns).where(and(eq(workflowRuns.id, runId),
+      eq(workflowRuns.accountId, accountId), eq(workflowRuns.workflowId, workflowId))).limit(1)
+    if (!run || !['succeeded', 'failed', 'cancelled'].includes(run.status)) return undefined
+    const constraints = runRecordFromRow(run).executionConstraints
+    if (!constraints || constraints.version !== 1) return undefined
+    const limits = new Map(Object.entries(constraints.nodes).map(([node, terms]) => [
+      taskIdForCreateInput(accountId, `workflow_run:${runId}:node:${node}`), terms.credits,
+    ]))
+    const ids = [...limits.keys()]
+    if (!ids.length) return undefined
+    const [charges, states, owned, inputs] = await Promise.all([
+      this.db.select({ id: billingHolds.id, taskId: billingHolds.sourceId, amount: billingHolds.capturedAmount, status: billingHolds.status })
+        .from(billingHolds).where(and(eq(billingHolds.accountId, accountId), eq(billingHolds.sourceType, 'task'), inArray(billingHolds.sourceId, ids))),
+      this.db.select({ taskId: workflowRunNodeStates.taskId, nodeId: workflowRunNodeStates.nodeId, status: workflowRunNodeStates.status })
+        .from(workflowRunNodeStates).where(eq(workflowRunNodeStates.workflowRunId, runId)),
+      this.db.select({ id: tasks.id, status: tasks.status, holdId: tasks.billingHoldId, estimatedCost: tasks.estimatedCost })
+        .from(tasks).where(and(eq(tasks.accountId, accountId), inArray(tasks.id, ids))),
+      this.db.select({ taskId: taskResources.taskId, slot: taskResources.slot, mediaId: taskResources.mediaObjectId,
+        source: taskResources.source }).from(taskResources)
+        .where(and(eq(taskResources.accountId, accountId), inArray(taskResources.taskId, ids), eq(taskResources.direction, 'input')))
+        .orderBy(taskResources.taskId, taskResources.slot, taskResources.slotOrder),
+    ])
+    if (charges.some(item => !['captured', 'released'].includes(item.status))
+      || owned.some(item => !['succeeded', 'failed', 'cancelled'].includes(item.status)
+        || Number(item.estimatedCost) > 0 && !charges.some(hold => hold.id === item.holdId))
+      || states.some(row => row.taskId && ids.includes(row.taskId) && !owned.some(item => item.id === row.taskId))) return undefined
+    // Each node owns its own ceiling; a cheaper sibling cannot cover an inconsistent receipt.
+    let total = 0
+    for (const [id, limit] of limits) {
+      const paid = charges.filter(charge => charge.taskId === id)
+      const amount = Math.round(Number(paid[0]?.amount ?? 0) * 1_000_000)
+      if (paid.length > 1 || !Number.isSafeInteger(amount) || amount < 0 || !Number.isFinite(limit)
+        || amount > Math.round(limit * 1_000_000) || (amount > 0 && !owned.some(task => task.id === id && task.holdId === paid[0]?.id))) return undefined
+      total += amount
+    }
+    // Copy only durable identifiers, never URLs, prompts, raw resource metadata or credentials.
+    const sources = inputs.flatMap(({ taskId, slot, mediaId, source }) =>
+      source && (source.type === 'workflow_current_media' || source.type === 'workflow_run_output')
+        && source.workflowId === workflowId && typeof source.nodeId === 'string' && typeof source.taskId === 'string'
+        ? [{ taskId, slot, mediaId, nodeId: source.nodeId, sourceTaskId: source.taskId,
+          ...(typeof source.outputResourceId === 'string' ? { resourceId: source.outputResourceId } : {}) }] : [])
+    return { spent: total / 1_000_000, evidence: { runId, charges, sources,
+      tasks: states.map(row => ({ ...row, reused: Boolean(row.taskId && !limits.has(row.taskId)) })) } }
+  }
+
+  async createRunWithSnapshot(input: CreateRunWithSnapshotInput): Promise<WorkflowRun> {
+    const created = await this.db.transaction(tx => this.writeSnapshot(input, tx))
     if (!created) {
       const existing = input.run.idempotencyKey
         ? await this.findRunByIdempotencyKey(input.run.accountId, input.run.idempotencyKey)
         : undefined
-      if (existing) return existing
+      if (existing && existing.workflowId === input.run.workflowId && existing.selectedNodeId === input.run.selectedNodeId &&
+        (input.assetSectionRuntime || JSON.stringify(Object.keys(existing.nodeStates).sort()) === JSON.stringify([...input.executableNodeIds].sort()))) return existing
+      if (existing) throw new HttpError(409, 'WORKFLOW_RUN_IDEMPOTENCY_CONFLICT', 'The request already names a different workflow run.')
       throw new Error('Workflow run conflicts with an existing record.')
     }
 

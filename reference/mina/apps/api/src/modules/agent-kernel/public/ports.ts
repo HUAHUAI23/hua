@@ -8,6 +8,7 @@ import type { z } from 'zod'
  * and `Transcript`, and the composition root adapts them.
  */
 export interface SessionAddress {
+  linkedRoom?: boolean
   sessionId: string
   accountId: string
   userId: string
@@ -97,6 +98,8 @@ export type TurnEntry =
 
 export interface TurnAdvance {
   continue: boolean
+  /** Revoke the unaccepted step, including any streamed draft. */
+  superseded?: boolean
   /** A model-authored delivery or blocking summary accepted by the task control tool. */
   finalText?: string
   cards?: Array<{ namespace: string; kind: string; id: string; version?: number; label?: string }>
@@ -107,6 +110,7 @@ export interface TurnAdvance {
 
 /** One model step as the chain read it. */
 export interface TurnStep {
+  stepId?: string
   text: string
   calls: Array<{ id?: string; name: string; args: unknown }>
   /** Some or all requested calls could not be read; the readable ones are in `calls`. */
@@ -130,7 +134,11 @@ export interface KernelTurn {
   system: string
   tools: TurnToolSpec[]
   /** False yields to a newer user message or control before issuing another model request. */
-  beforeStep?(): Promise<boolean>
+  beforeStep?(stepId?: string): Promise<boolean>
+  /** Only new, long task requests need an auxiliary goal summary before the first action. */
+  sourceScope?: string
+  goalSummary?: { seq: number; text: string; save(goal: string): Promise<boolean> }
+  prepareStep?(): Promise<{ stepId: string; system: string; tools: TurnToolSpec[] } | undefined>
   compaction?(options?: { budget?: number }): Promise<{
     throughSeq: number
     previousSummary?: string
