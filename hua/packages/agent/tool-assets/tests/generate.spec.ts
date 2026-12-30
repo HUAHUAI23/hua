@@ -3,6 +3,8 @@ import { isDeepStrictEqual } from 'node:util'
 import { createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import UserQuestionService, { type AskUserQuestionRequest } from '@deepseek-ai/dsh-user-questions'
 import type { ChainRunId } from '@hua/chains'
+import { compilePlanGraph } from '@hua/compiler'
+import { DocumentIdSchema, ModelKeySchema, ShotIdSchema } from '@hua/contracts'
 import { installBindings, pendingImages } from '@hua/story-assets'
 import * as flows from '@hua/flows'
 import type { GenTask, GenTasks } from '@hua/gen-tasks'
@@ -335,11 +337,15 @@ async function visualFixture() {
   }))
   await ctx.plugin(UserQuestionService)
   ctx.on('user-questions/request', request => ask(request))
-  return { ...host, looks, refs: looks.map(item => item.refKey), doc, check, ask }
+  const record = (choice: Awaited<ReturnType<typeof check>>) => {
+    const message = createToolResultMessage({ callId: ToolCallId('visuals'), content: choice.content, isError: false })
+    host.agent.session.append('tool/result', { turn: 0, step: 0, message, meta: choice.meta! }, { surfaceOp: 'append' })
+  }
+  return { ...host, looks, refs: looks.map(item => item.refKey), doc, check, ask, record }
 }
 
 it('只对选中镜头的缺图提问，忽略仅适用于指定造型、阶段和当前目标', async () => {
-  const { agent, ask, check, refs, approval, create } = await visualFixture()
+  const { agent, ask, check, refs, approval, create, record } = await visualFixture()
   const first = await check({ askRefs: [refs[3]] })
   expect(first.value).toMatchObject({ missing: refs.slice(0, 3) })
   expect(ask).not.toHaveBeenCalled()
@@ -351,8 +357,7 @@ it('只对选中镜头的缺图提问，忽略仅适用于指定造型、阶段�
   expect(question.detail).toContain('林雾')
   expect(question.detail).not.toContain('婚戒')
   expect(question.options?.map(option => option.label)).toEqual(['自己上传', '让 AI 补图', '仅本次忽略并继续'])
-  const message = createToolResultMessage({ callId: ToolCallId('visuals'), content: choice.content, isError: false })
-  agent.session.append('tool/result', { turn: 0, step: 0, message, meta: choice.meta! }, { surfaceOp: 'append' })
+  record(choice)
   expect((await check({ askRefs: [refs[2]] })).value).toMatchObject({ missing: refs.slice(0, 2) })
   expect(ask).toHaveBeenCalledOnce()
   expect((await check({ stage: 'storyboard' })).value).toMatchObject({ missing: refs.slice(0, 3) })
@@ -361,6 +366,71 @@ it('只对选中镜头的缺图提问，忽略仅适用于指定造型、阶段�
   expect((await check()).value).toMatchObject({ missing: refs.slice(0, 3) })
   expect(approval).not.toHaveBeenCalled()
   expect(create).not.toHaveBeenCalled()
+})
+
+it.each(['running', 'succeeded'] as const)('答题期间其他造型从排队变为 %s，保留决定并返回最新图片和任务', async status => {
+  const { ask, check, refs, record, draw, outcomes, tasks, settle } = await visualFixture()
+  outcomes.push('queued')
+  await draw([refs[0]!])
+  const task = [...tasks.values()][0]!
+  ask.mockImplementationOnce(async ({ questions }) => {
+    settle(task, status)
+    return { answers: [{ id: questions[0]!.id, selected: ['仅本次忽略并继续'] }] }
+  })
+  const askRefs = [refs[2]]
+  const choice = await check({ shotIds: ['sh_aaaa', 'sh_bbbb'], askRefs })
+  expect(choice.value).toMatchObject({ choice: 'ignore', refs: askRefs, missing: [refs[1], refs[3]] })
+  const update = status === 'running' ? { tasks: [{ status }] } : { tasks: [], images: [{ isPrimary: true }] }
+  const { inputs } = choice.meta as { inputs: { ref: string }[] }
+  expect(inputs.find(item => item.ref === refs[0])).toMatchObject(update)
+  record(choice)
+  if (status === 'running') settle(task, 'succeeded')
+  expect((await check({ shotIds: ['sh_bbbb', 'sh_aaaa'], askRefs })).value).toMatchObject({ missing: [refs[1], refs[3]] })
+  expect(ask).toHaveBeenCalledOnce()
+})
+
+it('镜号换序不重复询问，目标内容改变后重新判断', async () => {
+  const { ask, check, refs, record, documents, doc } = await visualFixture()
+  const askRefs = [refs[2]]
+  const shotIds = ['sh_aaaa', 'sh_bbbb']
+  record(await check({ shotIds, askRefs }))
+  const reversed = await check({ shotIds: shotIds.toReversed(), askRefs })
+  expect(reversed.value).toMatchObject({ missing: [refs[0], refs[1], refs[3]] })
+  expect(ask).toHaveBeenCalledOnce()
+  documents.save(doc.id, documents.read(doc.id).content.replace('打开', '收起'), { author: 'person', expectedVersion: 1 })
+  expect((await check({ shotIds })).value).toMatchObject({ missing: refs })
+})
+
+it('独立画布节点换序和重复传入都沿用本次忽略', async () => {
+  const { ctx, scope, ask, call, refs, record } = await visualFixture()
+  const { created } = ctx.canvas.apply(scope.id, ['雨伞', '婚戒'].map(title => ({
+    op: 'add_node' as const, tempId: title, node: { nodeType: 'image_generation' as const, title, prompt: '@' + title },
+  })), { author: 'person', clientId: 'test' })
+  const args = { stage: 'storyboard', askRefs: [refs[2]] }
+  const nodeIds = Object.values(created)
+  record(await call('check_visual_inputs', { ...args, nodeIds }))
+  const reversed = await call('check_visual_inputs', { ...args, nodeIds: [...nodeIds.toReversed(), nodeIds[0]] })
+  expect(reversed.value).toMatchObject({ missing: [refs[3]] })
+  expect(ask).toHaveBeenCalledOnce()
+})
+
+it.each(['任务', '候选', '描述', '用户消息'])('答题期间所问造型的%s变化时拒绝旧答复', async change => {
+  const { ask, check, refs, agent, scope, storyAssets, outcomes, draw, call } = await visualFixture()
+  const askRefs = [refs[0]!]
+  ask.mockImplementationOnce(async ({ questions }) => {
+    if (change === '任务') {
+      outcomes.push('queued')
+      await draw(askRefs)
+    } else if (change === '候选') {
+      await call('generate_asset_images', { refs: askRefs, resultPolicy: 'candidate' })
+    } else if (change === '描述') {
+      storyAssets.upsert(scope, { name: '林雾', type: 'character', description: '长发' }, { author: 'person' })
+    } else {
+      agent.session.append('user/message', createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '换个目标' }] }), { surfaceOp: 'append' })
+    }
+    return { answers: [{ id: questions[0]!.id, selected: ['仅本次忽略并继续'] }] }
+  })
+  expect(await check({ askRefs })).toMatchObject({ isError: true, error: { info: { code: 'INVALID_ARGS', name: 'ToolArgsError' } } })
 })
 
 it('上传两张原图只为剩余一项估价，正在生成和已绑定均不重复补图', async () => {
@@ -425,6 +495,44 @@ it('首帧和视频按各自提示词找造型，默认主图不掩盖雨衣缺�
   expect(JSON.stringify(result.content)).toContain('雨夜')
 })
 
+it('缺图引用经编译消失后，首帧和视频节点均要求按原分镜核对', async () => {
+  const { ctx, scope, agent, call, ask, doc, storyAssets, looks, check, refs } = await visualFixture()
+  expect(ctx.tools.get('check_visual_inputs', agent)?.description).toMatch(/createdBy=plan.*documentId.*shotIds.*nodeIds/)
+  const asset = storyAssets.get(looks[0]!.assetId)
+  const prompt = '@' + asset.refKey + ' 在渡口'
+  const plan = compilePlanGraph({
+    documentId: DocumentIdSchema.parse(doc.id),
+    shots: [{ shotId: ShotIdSchema.parse('sh_aaaa'), ordinal: 1, title: '渡口', body: prompt, keyframe: { prompt } }],
+    snapshot: { assets: [asset], voices: [], uploads: [] },
+    video: { model: ModelKeySchema.parse('video'), params: {} },
+    firstFrame: { model: openAIImageSpec.key, params: {} },
+    capabilities: {
+      maxReferenceImages: 2, maxReferenceAudio: 0, maxReferenceVideos: 0, maxKeyframeInputs: 1,
+      referenceAudioRequiresVisualInput: false, defaultDurationSeconds: 5,
+      durations: { text_to_video: [5], reference_images: [5], first_frame: [5] },
+    },
+    compilerVersion: '1', locale: 'zh-Hans',
+  })
+  if (!plan.ok) throw new Error(plan.code)
+  expect(plan.graph.items[0]!.report.issues).toContainEqual(expect.objectContaining({ code: 'reference_without_image' }))
+  if (!ctx.canvas.insertPlan) throw new Error('测试画布缺少分镜插入能力')
+  ctx.canvas.insertPlan(scope.id, {
+    scope, canvasId: scope.id, expectedFingerprint: ctx.canvas.fingerprint(scope.id), graph: plan.graph,
+  }, { author: 'plan', planRunId: 'visuals' })
+  const { nodes } = ctx.canvas.read(scope.id)
+  for (const stage of ['storyboard', 'video']) {
+    const kind = stage === 'storyboard' ? 'image_generation' : 'video_generation'
+    const node = nodes.find(item => item.data.nodeType === kind)
+    if (node?.data.nodeType !== kind) throw new Error(`画布缺少编译节点 ${kind}`)
+    expect(node.data.prompt).not.toContain('@')
+    const result = await call('check_visual_inputs', { stage, nodeIds: [node.id] })
+    expect(result).toMatchObject({ isError: true, error: { info: { name: 'ToolArgsError', code: 'INVALID_ARGS' } } })
+    expect(JSON.stringify(result.content)).toMatch(/documentId.*shotIds/)
+    expect((await check({ stage })).value).toMatchObject({ missing: refs.slice(0, 3) })
+  }
+  expect(ask).not.toHaveBeenCalled()
+})
+
 it('直接生成也先遵循用户的上传选择，补图不额外审批', async () => {
   const { ctx, agent, ask, check, refs, draw, approval, create } = await visualFixture()
   ctx.huaPolicy.setDirect(agent.session, true)
@@ -437,7 +545,7 @@ it('直接生成也先遵循用户的上传选择，补图不额外审批', asyn
 })
 
 it('自由文本澄清不记为忽略，未采用的候选图仍需要用户选择', async () => {
-  const { agent, ask, check, refs, call } = await visualFixture()
+  const { ask, check, refs, call, record } = await visualFixture()
   const args = { askRefs: [refs[1]] }
   await call('generate_asset_images', { refs: args.askRefs, resultPolicy: 'candidate' })
   ask.mockImplementationOnce(async ({ questions }) => ({
@@ -446,8 +554,7 @@ it('自由文本澄清不记为忽略，未采用的候选图仍需要用户选�
   const answer = await check(args)
   expect(answer.value).toMatchObject({ choice: 'custom', custom: '忽略会怎样？', ignored: [] })
   expect(ask.mock.calls[0]![0].questions[0]!.detail).toContain('待选')
-  const message = createToolResultMessage({ callId: ToolCallId('custom'), content: answer.content, isError: false })
-  agent.session.append('tool/result', { turn: 0, step: 0, message, meta: answer.meta! }, { surfaceOp: 'append' })
+  record(answer)
   expect((await check(args)).value).toMatchObject({ choice: 'ignore', refs: args.askRefs })
   expect(ask).toHaveBeenCalledTimes(2)
 })

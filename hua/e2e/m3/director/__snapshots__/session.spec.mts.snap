@@ -22,7 +22,7 @@ A user may also invoke a skill directly; its <skill_content> block then appears 
       "type": "text",
     },
   ],
-  "descriptions": 1959,
+  "descriptions": 1965,
   "facts": [
     [
       "Canvas overview:
@@ -89,7 +89,7 @@ Load referenced resources only as needed.
       "type": "text",
     },
   ],
-  "schemas": 12560,
+  "schemas": 12566,
   "tools": [
     "skill",
     "canvas_read",

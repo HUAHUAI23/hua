@@ -24,9 +24,9 @@ Host 工具通过 `@hua/agent-kit` 注册 `asset_list`、`asset_read`、`create_
 
 ## 生成资产图
 
-`check_visual_inputs` 按本次分镜的 `documentId` 和 `shotIds` 或当前画布的 `nodeIds` 核对引用。分镜图（`stage=storyboard`）优先取首帧，视频（`stage=video`）同时核对正文和首帧。每个造型的 `inputs` 包含图片、候选、待处理任务和所选范围内受影响的镜头。工具正文及提问卡都从这份记录生成。未绑定的候选不算主图，正在生成或待核实的任务不进入本次待补列表。
+`check_visual_inputs` 按本次分镜的 `documentId` 和 `shotIds` 或当前画布独立节点的 `nodeIds` 核对引用。编译后的提示词可能丢失缺图引用，传入编译节点（`createdBy=plan`）时工具会拒绝核对并提示改传原分镜和镜号。分镜图（`stage=storyboard`）优先取首帧，视频（`stage=video`）同时核对正文和首帧。每个造型的 `inputs` 包含图片、候选、待处理任务和所选范围内受影响的镜头。工具正文及提问卡都从这份记录生成。未绑定的候选不算主图，正在生成或待核实的任务不进入本次待补列表。
 
-先只读核对，再用 `askRefs` 指定需要用户决定的造型引用。提问卡仅询问相关缺图，用户可上传、让 AI 补图、仅本次忽略或另写要求。会话回执只在当前用户目标、画布、阶段、镜头及输入版本一致时恢复忽略。上传后原样采用用 `asset_attach_image` 并设 `isPrimary=true`，重新核对后只对明确要求补齐的剩余造型调用 `generate_asset_images`。提问不报价、不启动任务，授权沿用生成设置。
+先只读核对，再用 `askRefs` 指定需要用户决定的造型引用。提问卡仅询问相关缺图，用户可上传、让 AI 补图、仅本次忽略或另写要求。答复和已记录的忽略只在当前用户消息、画布、阶段、目标内容和所问造型的输入版本一致时有效。镜号或节点换序、其他造型的任务进度或出图不影响决定，回执按答题后的最新状态列出待补项。上传后原样采用时用 `asset_attach_image` 并设 `isPrimary=true`，重新核对后只对明确要求补齐的剩余造型调用 `generate_asset_images`。提问不报价、不启动任务，授权沿用生成设置。
 
 `generate_asset_images`（`spend` / `job`）接受已入库的资产名、资产引用或状态引用数组 `refs`。例如用户在 `extract_assets` 的候选卡片上选用林雾和夏舟后，助手可直接调用 `generate_asset_images({"refs":["林雾","夏舟"],"request":"白底正面"})`。默认使用画布首个有连接的图片模型，可用 `model` 指定。提示词包含资产类别、名称、状态、描述、已定图片风格及补充要求。
 

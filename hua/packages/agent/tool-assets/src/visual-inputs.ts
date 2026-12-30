@@ -19,7 +19,7 @@ interface Target {
 
 function unique(ids: readonly string[]) {
   if (!ids.length || ids.some(id => !id.trim())) throw new ToolArgsError(['请指定本次生成的镜头或节点。'])
-  return [...new Set(ids)]
+  return [...new Set(ids)].sort()
 }
 
 function targets(ctx: Context, scope: AssetScope, canvasId: CanvasId | undefined, args: Target) {
@@ -28,9 +28,13 @@ function targets(ctx: Context, scope: AssetScope, canvasId: CanvasId | undefined
     const { nodes } = ctx.canvas.read(canvasId)
     const byId = new Map(nodes.map(node => [node.id, node.data]))
     return unique(args.nodeIds).map(id => {
-      const data = nodes.find(node => node.id === id)?.data
+      const node = nodes.find(item => item.id === id)
       const kind = args.stage === 'video' ? 'video_generation' : 'image_generation'
-      if (!data || data.nodeType !== kind) throw new ToolArgsError(['请用 canvas_read 核对节点及其生成类型。'])
+      if (!node || node.data.nodeType !== kind) throw new ToolArgsError(['请用 canvas_read 核对节点及其生成类型。'])
+      if (node.createdBy === 'plan') {
+        throw new ToolArgsError([`节点 ${id} 由分镜编译生成，提示词可能缺少原始引用。请改传原分镜的 documentId 和本次 shotIds 核对参考图。`])
+      }
+      const { data } = node
       const media = Object.values(data.mediaSlots).flatMap(items => items.flatMap(({ source }) => {
         if (source.type === 'media_object') return [source.mediaObjectId]
         const upstream = byId.get(source.nodeId)

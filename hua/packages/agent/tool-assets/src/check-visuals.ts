@@ -23,7 +23,7 @@ async function decisions(agent: Agent) {
     if (!meta || typeof meta !== 'object' || Array.isArray(meta) || meta.schema !== schema || !Array.isArray(meta.ignored)) continue
     for (const key of meta.ignored) if (typeof key === 'string') ignored.add(key)
   }
-  return { ignored, seq: 0 }
+  return { ignored, seq: undefined }
 }
 
 type Input = ReturnType<typeof visualInputs>['inputs'][number]
@@ -38,11 +38,24 @@ function describe(input: Input) {
   return `${input.label}（${input.ref}）${status}，影响${shots}`
 }
 
+function review({ target, inputs }: ReturnType<typeof visualInputs>, ignored: ReadonlySet<string>) {
+  const related = inputs.filter(item => item.affected.length)
+  const gaps = related.filter(item => item.missing && !item.tasks.length && !ignored.has(item.revision))
+  const report = related.map(item => describe(item) + (ignored.has(item.revision) ? '（仅本次已忽略）' : '')).join('\n')
+  return {
+    gaps,
+    result: {
+      target, inputs, summary: report || '所选镜头未引用资产造型。',
+      missing: gaps.map(item => item.ref), ignored: [] as string[],
+    },
+  }
+}
+
 /** 生成视频或分镜图之前核对指定镜头。 */
 export function visualTool(ctx: Context) {
   return defineHuaTool({
     name: 'check_visual_inputs',
-    description: '生成视频或分镜图前，按分镜 documentId 和 shotIds 或当前画布 nodeIds 核对造型、缺图和任务。只为影响本次且用户尚未决定的缺图传 askRefs，用现有提问卡询问。只读免费，不授权生成。',
+    description: '生成视频或分镜图前核对造型、缺图和任务，分镜及其编译节点（createdBy=plan）须传原分镜 documentId 和本次 shotIds，独立画布节点才传 nodeIds。只为影响本次且用户尚未决定的缺图传 askRefs，用现有提问卡询问。只读免费，不授权生成。',
     hua: { sideEffect: 'read', kind: 'instant', requires: ['story-assets', 'canvas'] },
     parameters: {
       stage: { ...text, enum: ['storyboard', 'video'], description: '分镜图用 storyboard，视频用 video。' },
@@ -70,19 +83,13 @@ export function visualTool(ctx: Context) {
         throw new ToolArgsError(['请先选定分镜所在的工作区或画布。'])
       }
       const previous = await decisions(agent)
-      const { target, inputs } = read()
-      const related = inputs.filter(item => item.affected.length)
-      const gaps = related.filter(item => item.missing && !item.tasks.length && !previous.ignored.has(item.revision))
-      const report = related.map(item => describe(item) + (previous.ignored.has(item.revision) ? '（仅本次已忽略）' : '')).join('\n')
-      const selected = gaps.filter(item => args.askRefs?.includes(item.ref))
+      const initial = review(read(), previous.ignored)
+      const { target, inputs, summary: report } = initial.result
+      const selected = initial.gaps.filter(item => args.askRefs?.includes(item.ref))
       if (args.askRefs && (!args.askRefs.length || args.askRefs.some(ref => !inputs.some(item => item.ref === ref)))) {
         throw new ToolArgsError(['请传核对结果中需要询问的造型 ref。'])
       }
-      const result = {
-        target, inputs, summary: report || '所选镜头未引用资产造型。',
-        missing: gaps.map(item => item.ref), ignored: [] as string[],
-      }
-      if (!selected.length) return result
+      if (!selected.length) return initial.result
       const service = ctx.get('userQuestions')
       if (!service) throw new ToolArgsError(['当前无法显示提问卡，请先在对话中确认缺图的处理方式。'])
       const stage = args.stage === 'video' ? '视频' : '分镜图'
@@ -93,9 +100,8 @@ export function visualTool(ctx: Context) {
       }] })
       signal.throwIfAborted()
       const current = await decisions(agent)
-      const latest = read()
-      if (current.seq !== previous.seq || related.some(item => !latest.inputs.some(row => row.revision === item.revision))
-        || selected.some(item => current.ignored.has(item.revision))) {
+      const { gaps, result } = review(read(), current.ignored)
+      if (current.seq !== previous.seq || selected.some(item => !gaps.some(row => row.revision === item.revision))) {
         throw new ToolArgsError(['生成目标、图片或任务已变化，请重新核对参考图。'])
       }
       const answer = answers.find(item => item.id === target)
@@ -109,7 +115,7 @@ export function visualTool(ctx: Context) {
         result.missing = result.missing.filter(ref => !refs.includes(ref))
       }
       return { ...result, choice: choice ?? 'custom', refs, ...(answer?.custom && { custom: answer.custom }),
-        summary: `${report}\n用户对本次${stage}的 ${refs.join('、')} 选择：${reply}。仅适用于上述造型和本次目标。` }
+        summary: `${result.summary}\n用户对本次${stage}的 ${refs.join('、')} 选择：${reply}。仅适用于上述造型和本次目标。` }
     },
   })
 }
