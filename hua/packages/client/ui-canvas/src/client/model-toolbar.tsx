@@ -176,7 +176,7 @@ function durationField(field: ModelParamField, fixed: boolean, fallback: unknown
 }
 
 /** Present each model's declared parameters once, with dependent options updated in the same edit. */
-export function ModelControls(props: Controls & { personGeneration?: string | undefined }) {
+export function ModelControls(props: Controls & { personGeneration?: string | undefined; referenceDuration?: boolean }) {
   const { ui, values, onChange, disabled = false, t } = props
   const drafts = useParamDrafts(props)
   const mode = values.omniReferenceTaskType
@@ -198,7 +198,8 @@ export function ModelControls(props: Controls & { personGeneration?: string | un
     const translated = current.options ? { ...current, options: current.options.map(option => ({
       ...option, label: optionLabel(option, t),
     })) } : current
-    const input = renderField(translated, values, ui.defaults, disabled, name ? t(name) : field.label, next => {
+    const label = props.referenceDuration && name === 'durationSeconds' ? t('referenceDuration') : name ? t(name) : field.label
+    const input = renderField(translated, values, ui.defaults, disabled, label, next => {
       if (key === 'omniReferenceTaskType') {
         if (next[key] === 'edit' || next[key] === 'extend') next.ratio = 'adaptive'
         if (next[key] === 'edit') next.durationSeconds = -1

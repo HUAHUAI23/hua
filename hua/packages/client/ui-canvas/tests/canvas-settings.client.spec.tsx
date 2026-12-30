@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
 /** Canvas generation defaults are local to the selected canvas and independent of package activation. */
-import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ModelKeySchema } from '@hua/contracts'
-import { newCanvasId } from '@hua/ids'
-import { CanvasSettings, generationChoice, useCanvasDefaults } from '../src/client/canvas-settings.tsx'
+import { CanvasSettings, generationChoice } from '../src/client/canvas-settings.tsx'
 import type { GenerationModelOption } from '../src/types.ts'
 
 const video: GenerationModelOption = {
@@ -17,13 +16,12 @@ const pinned = { model: other.key, params: { durationSeconds: 7 } }
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
-  localStorage.clear()
 })
 
 it('keeps settings open and dismissible when the prompt slot has no registration', () => {
   const onClose = vi.fn()
-  const { result } = renderHook(useCanvasDefaults, { initialProps: newCanvasId() })
-  render(<CanvasSettings preferences={result.current} models={[]} t={key => key} onClose={onClose}
+  const preferences = { defaults: {}, error: false, saving: false, update: vi.fn() }
+  render(<CanvasSettings preferences={preferences} models={[]} t={key => key} onClose={onClose}
     renderSlot={(_key, _owner, options) => <>{options?.fallback}</>} />)
   fireEvent.click(screen.getByRole('button', { name: 'promptPackages' }))
   expect(screen.getByRole('dialog', { name: 'canvasSettings' })).toBeTruthy()
@@ -33,8 +31,8 @@ it('keeps settings open and dismissible when the prompt slot has no registration
 
 it('offers one route to model settings for missing connections and closes the canvas dialog first', () => {
   const steps: string[] = []
-  const { result } = renderHook(useCanvasDefaults, { initialProps: newCanvasId() })
-  const props = { preferences: result.current, onClose: () => { steps.push('close') }, openModels: () => { steps.push('open') } }
+  const preferences = { defaults: {}, error: false, saving: false, update: vi.fn() }
+  const props = { preferences: preferences, onClose: () => { steps.push('close') }, openModels: () => { steps.push('open') } }
   const view = render(<CanvasSettings {...props} models={[{ ...video, hasConnection: false }]} t={key => key} />)
   fireEvent.click(screen.getByRole('button', { name: 'configureModels' }))
   expect(steps).toEqual(['close', 'open'])
@@ -44,32 +42,22 @@ it('offers one route to model settings for missing connections and closes the ca
   expect(screen.queryByRole('button', { name: 'configureModels' })).toBeNull()
 })
 
-it('restores independent choices on canvas switches and removes only the reset kind', () => {
-  const id = newCanvasId()
-  const { result, rerender } = renderHook(useCanvasDefaults, { initialProps: id })
-  act(() => { result.current.update('video', pinned) })
-  act(() => { result.current.update('image', { model: 'image/provider/one', params: {} }) })
-  rerender(newCanvasId())
-  expect(result.current.defaults).toEqual({})
-  rerender(id)
-  expect(result.current.defaults.video).toEqual(pinned)
-  act(() => { result.current.update('video') })
-  expect(result.current.defaults.image?.model).toBe('image/provider/one')
-  expect(result.current.defaults.video).toBeUndefined()
+it('shows the supported reference duration and only submits the edited choice to the Host', () => {
+  const preferences = { defaults: { video: pinned }, error: false, saving: false, update: vi.fn() }
+  const props = { models: [video, other], onClose: vi.fn(), t: (key: string) => key === 'referenceDurationRange' ? '{range}' : key }
+  const view = render(<CanvasSettings {...props} preferences={preferences} />)
+  expect(screen.getByText('2–8')).toBeTruthy()
+  const duration = screen.getByLabelText('referenceDuration')
+  fireEvent.change(duration, { target: { value: '6' } })
+  expect(preferences.update).toHaveBeenCalledWith('video', { model: other.key, params: { durationSeconds: 6 } })
+  view.rerender(<CanvasSettings {...props} preferences={{ ...preferences, error: true }} />)
+  expect(screen.getByRole('alert').textContent).toBe('defaultsError')
+  expect(duration).toHaveProperty('value', '7')
 })
 
-it('falls back without mixing parameters and resumes the saved model when reconnected', () => {
+it('avoids silently switching models and resumes the saved model when reconnected', () => {
   expect(generationChoice('video', [video, { ...other, hasConnection: false }], pinned))
-    .toMatchObject({ model: video, params: undefined, missing: true })
+    .toMatchObject({ model: undefined, params: undefined, missing: true })
   expect(generationChoice('video', [video, other], pinned)).toMatchObject({ model: other, params: pinned.params, missing: false })
   expect(generationChoice('image', [video, other]).model).toBeUndefined()
-})
-
-it('keeps the last saved model when storage rejects a change', () => {
-  const { result } = renderHook(useCanvasDefaults, { initialProps: newCanvasId() })
-  act(() => { result.current.update('video', pinned) })
-  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full') })
-  act(() => { result.current.update('video') })
-  expect(result.current.error).toBe(true)
-  expect(result.current.defaults.video).toEqual(pinned)
 })
