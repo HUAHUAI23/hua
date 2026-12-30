@@ -1,4 +1,7 @@
 /** Connecting images and shots to video nodes: the use is decided on drop and can be changed in the node form. */
+import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { expect, test, type Locator, type Page } from 'playwright/test'
 import { beginConnection, replaceUpload, selectUploadToolbar } from './helpers/canvas.ts'
 import { cropFixture } from './helpers/image-crop.ts'
@@ -289,4 +292,106 @@ test('视频拖到新的视频节点成为接续，一起运行时等待上一�
     await expect(second.getByTestId('node-stale-badge')).toBeVisible()
     await screenshots(page, resizeWindow, 'stale')
   }, { mediaImport: true, asyncProviders: { videoPollsBeforeSuccess: 1, videoClips: [1, 1, 2] } })
+})
+
+test('素材备案：人脸被拦后配置，从原节点重试，重启后继续，停止与拒绝均不提交视频', async () => {
+  test.setTimeout(180_000)
+  const decision = test.info().outputPath('decision')
+  const uploads = test.info().outputPath('uploads')
+  await writeFile(decision, 'processing')
+  const patch = `
+- id: hua-media-review
+  config:
+    pollMs: 250
+- insert:
+    - id: studio-review
+      name: ${JSON.stringify(join(import.meta.dirname, 'media-review-plugin.mjs'))}
+      config:
+        decision: ${JSON.stringify(decision)}
+        uploads: ${JSON.stringify(uploads)}
+`
+  await withApp(async ({ openCanvas, page, resizeWindow, providerReplay, restart, reopenCanvas, home }) => {
+    await resizeWindow(1440, 900)
+    await openCanvas()
+    const panel = page.getByRole('dialog', { name: 'Canvas settings' })
+    await page.getByRole('button', { name: 'Canvas settings', exact: true }).click()
+    await expect(panel.getByRole('switch', { name: 'Real person mode' })).toBeDisabled()
+    await page.keyboard.press('Escape')
+    const video = await addVideo(page, 0.72, 0.27)
+    const id = await video.getAttribute('data-id')
+    const dock = page.getByTestId('generation-composer')
+    await dock.getByLabel('Prompt', { exact: true }).fill('A rider crosses the bridge')
+    await clearSelection(page)
+    const first = await dropImage(page, 'bridge.png', MOCK_PNG_BASE64.scene, 0.22, 0.24)
+    await dragOnto(page, first, video)
+    await expect(page.locator('g[data-edge-slot="firstFrame"]')).toHaveCount(1)
+    await clearSelection(page)
+    await video.click({ position: { x: 32, y: 24 } })
+    await dock.getByTestId('node-run-button').click()
+    const retry = video.getByRole('button', { name: 'Enable real person mode and retry' })
+    await expect(retry).toBeVisible()
+    await retry.click()
+    const settings = page.getByRole('dialog', { name: 'Settings' })
+    await settings.getByText(/Media registration ·/).click({ timeout: 15_000 })
+    await settings.getByLabel('Project code').fill('blocked')
+    await settings.getByLabel('Studio key', { exact: true }).fill('mock-review-token')
+    const save = settings.getByRole('button', { name: 'Check and save' })
+    await save.click()
+    await expect(settings.getByText('Unavailable. Check service and storage permissions.')).toBeVisible()
+    await settings.getByLabel('Project code').fill('studio')
+    await save.click()
+    await expect(settings.getByText('Media registration · Available')).toBeVisible({ timeout: 10_000 })
+    await expect(settings.getByLabel('Studio key', { exact: true })).toHaveValue('')
+    await settings.getByRole('button', { name: 'Check again' }).click()
+    await expect(settings.getByText('Media registration · Available')).toBeVisible({ timeout: 10_000 })
+    await screenshots(page, resizeWindow, 'registration')
+    await page.keyboard.press('Escape')
+    await expect(settings).toBeHidden()
+    await retry.click()
+    await expect(video.getByTestId('node-run-bar')).toContainText('Registering media 0/1')
+    await expect(dock.getByTestId('inspector-status')).toHaveText('Registering media 0/1')
+    await page.getByRole('button', { name: 'Dismiss', exact: true }).click()
+    await screenshots(page, resizeWindow, 'progress')
+    await expect.poll(async () => (await readFile(uploads, 'utf8')).trim().split('\n').length).toBe(1)
+    const checkPending = async () => {
+      const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
+      try {
+        const task = db.prepare('SELECT status, error_code, error_detail FROM gen_tasks ORDER BY created_at DESC LIMIT 1').get()
+        expect(task).toEqual({ status: 'queued', error_code: null, error_detail: null })
+      } finally { db.close() }
+    }
+    const next = await restart(undefined, checkPending)
+    await resizeWindow(1440, 900)
+    await reopenCanvas()
+    await checkPending()
+    const restored = next.locator(`.react-flow__node[data-id="${id}"]`)
+    await expect(restored.getByTestId('node-run-bar')).toContainText('Registering media 0/1')
+    await writeFile(decision, 'ready')
+    await expect(restored.locator('[data-run-status="succeeded"]').first()).toBeVisible()
+    expect((await readFile(uploads, 'utf8')).trim().split('\n')).toHaveLength(1)
+    expect(providerReplay?.videoRequests).toHaveLength(1)
+    expect(JSON.stringify(providerReplay?.videoRequests[0]?.body.content)).toContain('asset://')
+    await next.getByRole('button', { name: 'Canvas settings', exact: true }).click()
+    await expect(next.getByRole('switch', { name: 'Real person mode' })).toBeChecked()
+    await next.keyboard.press('Escape')
+    await writeFile(decision, 'processing')
+    await clearSelection(next)
+    const end = await dropImage(next, 'end.png', MOCK_PNG_BASE64.shot1, 0.2, 0.68)
+    await clearSelection(next)
+    await next.getByRole('button', { name: 'Fit view', exact: true }).click()
+    await expect(end.locator('[data-side="source"]')).toHaveCount(1)
+    await dragOnto(next, end, restored)
+    await expect(next.locator('g[data-edge-slot="lastFrame"]')).toHaveCount(1)
+    await clearSelection(next)
+    await restored.click({ position: { x: 32, y: 24 } })
+    const composer = next.getByTestId('generation-composer')
+    await composer.getByTestId('node-run-button').click()
+    await expect(restored.getByTestId('node-run-bar')).toContainText('Registering media 1/2')
+    await composer.getByTestId('node-cancel-button').click()
+    await expect(restored.getByTestId('node-run-badge')).toHaveAttribute('data-run-status', 'cancelled')
+    await writeFile(decision, 'rejected')
+    await composer.getByTestId('node-run-button').click()
+    await expect(restored.getByTestId('node-run-bar')).toContainText('Image 2 · Registration rejected')
+    expect(providerReplay?.videoRequests).toHaveLength(1)
+  }, { mediaImport: true, patch, asyncProviders: { videoPollsBeforeSuccess: 1, requireRegisteredImage: true } })
 })
