@@ -57,7 +57,7 @@ async function boot(mode?: 'real' | 'mock') {
 
 it('uses relay paths for Imagen and Veo including the operation name and confirmed cancellation', async () => {
   const { service, http, route, selector } = await boot('real')
-  for (const record of selector.list()) selector.replace({ ...record, endpoints: record.kind === 'video'
+  for (const { visionModels: _chat, ...record } of selector.list()) selector.replace({ ...record, models: [...record.models], endpoints: record.kind === 'video'
     ? { videoCreate: '/movie/{model}', videoQuery: '/query/{id}' } : { imageGeneration: '/draw/{model}' } })
   const name = 'models/veo-3.1-generate-preview/operations/job'
   http.mockResolvedValueOnce(Response.json({ predictions: [{ bytesBase64Encoded: 'YWJj', mimeType: 'image/png' }] }))

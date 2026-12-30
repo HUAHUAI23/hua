@@ -1,5 +1,6 @@
 /** Draft, defaults, and validation of the connection dialog. Vendors, addresses, and models come from the Host's vendor list. */
 
+import { endpointIssue, endpointOperations, suggestedQueryEndpoint, type EndpointOperation, type ProviderEndpoints } from '@hua/connections/types'
 import type {
   ConnectionChannel, ConnectionKind, ConnectionSettingsView, ConnectionVendorView, VendorModelView, VendorOfferView,
 } from '@hua/connections/types'
@@ -36,6 +37,7 @@ export interface ConnectionDraft {
   readonly secret: string
   /** Relay address. */
   readonly baseUrl: string
+  readonly endpoints: ProviderEndpoints
   readonly name: string
   /** {@link AUTO_FORMAT}, {@link CUSTOM_FORMAT}, or a format identifier. */
   readonly format: string
@@ -54,6 +56,7 @@ export interface ConnectionDraft {
 export interface ConnectionDraftErrors {
   readonly secret?: ModelsSettingsLocaleKey
   readonly baseUrl?: ModelsSettingsLocaleKey
+  readonly endpoints?: ModelsSettingsLocaleKey
   readonly name?: ModelsSettingsLocaleKey
   readonly format?: ModelsSettingsLocaleKey
   readonly models?: ModelsSettingsLocaleKey
@@ -113,6 +116,7 @@ export function createDraft(
     channel: draftOffer(vendors, { kind, vendor })?.baseUrl === undefined ? 'relay' : 'official',
     secret: '',
     baseUrl: '',
+    endpoints: {},
     name: '',
     format: AUTO_FORMAT,
     customFormat: '',
@@ -126,7 +130,7 @@ export function createDraft(
 }
 
 /**
- * Load a saved connection for editing. The address and key stay blank because the Host never returns them.
+ * Load a saved connection for editing. Only media relays expose the editable address. The key stays blank.
  * @param vendors - Vendor list from the Host.
  * @param connection - Saved connection view.
  * @returns Draft holding the saved values.
@@ -141,7 +145,8 @@ export function editDraft(vendors: readonly ConnectionVendorView[], connection: 
     vendor,
     channel,
     secret: '',
-    baseUrl: '',
+    baseUrl: channel === 'relay' && endpointOperations(connection.format, connection.kind).length ? connection.baseUrl : '',
+    endpoints: connection.endpoints ?? {},
     name: connection.upstream,
     format: connection.format === automatic ? AUTO_FORMAT : listed ? connection.format : CUSTOM_FORMAT,
     customFormat: connection.format === automatic || listed ? '' : connection.format,
@@ -261,6 +266,40 @@ export function addressHost(address: string): string {
   return URL.parse(address.trim())?.hostname ?? ''
 }
 
+/** @param draft 当前表单。
+ * @param format 当前格式。
+ * @param operation 刚编辑的操作。
+ * @param value 输入值。
+ * @returns 提交路径变化时同步自动建议，保留用户手填的查询路径。
+ */
+export function editEndpoint(draft: ConnectionDraft, format: string, operation: EndpointOperation, value: string): ProviderEndpoints {
+  const paths = { ...draft.endpoints, [operation]: value }
+  if (operation === 'videoCreate' && (!paths.videoQuery || paths.videoQuery === suggestedQueryEndpoint(format, draft.endpoints.videoCreate ?? ''))) {
+    paths.videoQuery = suggestedQueryEndpoint(format, value)
+  }
+  return paths
+}
+
+/** @param address 中转地址。
+ * @param format 当前格式。
+ * @param operation 需要预览的操作。
+ * @param model 首个可用模型的上游名称。
+ * @returns 对应调用方在未配置中转路径时使用的完整地址模板。
+ */
+export function defaultEndpoint(address: URL, format: string, operation: EndpointOperation, model: string): string {
+  const prefix = address.pathname.replace(/\/+$/u, '')
+  const video = operation === 'videoCreate' || operation === 'videoQuery'
+  if (format === 'google-genai') {
+    const base = address.origin + prefix + (video && !prefix.endsWith('/v1beta') ? '/v1beta' : '')
+    if (operation === 'videoQuery') return base + '/{id}'
+    const method = video ? 'predictLongRunning' : model.startsWith('imagen-') ? 'predict' : 'generateContent'
+    return `${base}/models/{model}:${method}`
+  }
+  const base = address.origin + (prefix || (format === 'openai-images' ? '/v1' : '/api/v3'))
+  if (video) return base + '/contents/generations/tasks' + (operation === 'videoQuery' ? '/{id}' : '')
+  return base + (operation === 'imageEdit' ? '/images/edits' : '/images/generations')
+}
+
 function addressError(address: string): ModelsSettingsLocaleKey | undefined {
   const url = URL.parse(address)
   if (!url || !['http:', 'https:'].includes(url.protocol) || /[?#\s]/u.test(address) || url.username || url.password) {
@@ -290,12 +329,19 @@ export function validateDraft(draft: ConnectionDraft, context: ConnectionDraftCo
   const secretError = ((): ModelsSettingsLocaleKey | undefined => {
     if (secret) return /^[!-~]+$/u.test(secret) ? undefined : 'errorSecretInvalid'
     if (!connection) return 'errorSecretRequired'
-    if (address) return 'errorSecretForNewAddress'
+    if (address && (!URL.parse(connection.baseUrl) || URL.parse(address)?.origin !== URL.parse(connection.baseUrl)?.origin)) return 'errorSecretForNewAddress'
     return connection.credentialConfigured || !connection.enabled ? undefined : 'errorSecretRequired'
   })()
+  const operations = draft.channel === 'relay' ? endpointOperations(format, draft.kind) : []
+  const endpoints: ProviderEndpoints = {}
+  for (const operation of operations) {
+    const path = draft.endpoints[operation]?.trim()
+    if (path) endpoints[operation] = path
+  }
+  const endpointError = endpointIssue(format, draft.kind, endpoints)
   const baseUrlError = address
     ? addressError(address)
-    : draft.channel === 'relay' && !connection ? 'errorBaseUrlRequired' : undefined
+    : draft.channel === 'relay' && (!connection || operations.length > 0) ? 'errorBaseUrlRequired' : undefined
   const modelsError: ModelsSettingsLocaleKey | undefined = draft.models.length === 0 && (!knowsModels(offer) || (draft.kind === 'llm' && !draft.includeCatalog)) ? 'errorModelsRequired'
     : draft.models.length > 1_000 ? 'errorModelsTooMany' : undefined
 
@@ -311,6 +357,7 @@ export function validateDraft(draft: ConnectionDraft, context: ConnectionDraftCo
   }
 
   const errors: ConnectionDraftErrors = {
+    ...(endpointError && { endpoints: endpointError }),
     ...(secretError ? { secret: secretError } : {}),
     ...(baseUrlError ? { baseUrl: baseUrlError } : {}),
     ...(name.length > 200 ? { name: 'errorNameTooLong' as const } : {}),
@@ -322,7 +369,7 @@ export function validateDraft(draft: ConnectionDraft, context: ConnectionDraftCo
   if (Object.keys(errors).length > 0) return { ok: false, errors }
 
   // A saved connection keeps its address unless another one is typed.
-  const baseUrl = address || (connection ? undefined : offer?.baseUrl)
+  const baseUrl = address === connection?.baseUrl ? undefined : address || (connection ? undefined : offer?.baseUrl)
   const id = connection?.id ?? context.savedId
   return {
     ok: true,
@@ -333,6 +380,7 @@ export function validateDraft(draft: ConnectionDraft, context: ConnectionDraftCo
       upstream: name,
       format,
       ...(baseUrl === undefined ? {} : { baseUrl }),
+      ...((Object.keys(endpoints).length || connection?.endpoints || context.savedId) && { endpoints }),
       ...(draft.vendor ? { vendor: draft.vendor } : {}),
       models: draft.models,
       ...(draft.includeCatalog && draft.models.length > 0 && { includeCatalog: true }),

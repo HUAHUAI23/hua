@@ -33,6 +33,7 @@ export interface ConnectionUpsertPayload {
   readonly format: string
   /** Omitted to keep the saved address. */
   readonly baseUrl?: string
+  readonly endpoints?: NonNullable<ConnectionSettingsView['endpoints']>
   readonly vendor?: string
   /** Empty for every model of the vendor. */
   readonly models: readonly string[]

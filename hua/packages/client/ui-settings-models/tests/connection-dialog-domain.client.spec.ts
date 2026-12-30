@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ConnectionSettingsView } from '@hua/connections/types'
 import {
-  AUTO_FORMAT, CUSTOM_FORMAT, addressHost, createDraft, draftOffer, editDraft, hasAdvancedError, isCustomized, isDraftDirty,
+  AUTO_FORMAT, CUSTOM_FORMAT, addressHost, createDraft, defaultEndpoint, editEndpoint, draftOffer, editDraft, hasAdvancedError, isCustomized, isDraftDirty,
   modelChoices, uniqueName, validateDraft, vendorsFor, type ConnectionDraft,
 } from '../src/client/connection-dialog-domain.ts'
 import { seedream, seedreamPro, vendors } from './fixtures.client.ts'
@@ -9,7 +9,7 @@ import { seedream, seedreamPro, vendors } from './fixtures.client.ts'
 const context = { vendors, defaultName: '默认名称' }
 const saved: ConnectionSettingsView = {
   id: '018f2f4e-7a50-7cc0-8a12-0d8d4ef00001', kind: 'image', source: 'byok', vendor: 'volcengine', channel: 'relay',
-  upstream: '中转 · relay.example.test · 图片', format: 'volcengine-ark', baseUrl: 'https://••••', models: [],
+  upstream: '中转 · relay.example.test · 图片', format: 'volcengine-ark', baseUrl: 'https://relay.example.test/v1', models: [],
   weight: 1, enabled: false, health: 'healthy', healthScore: 1, credentialConfigured: true, maskedSecret: '••••abcd',
 }
 
@@ -91,6 +91,42 @@ describe('saved connections', () => {
       },
     })
     expect(validateDraft({ ...editDraft(vendors, saved), name: '' }, editing)).toMatchObject({ payload: { upstream: saved.upstream } })
+  })
+
+  it('edits a saved path or prefix without re-entering the key and supports clearing all overrides', () => {
+    const connection = { ...saved, endpoints: { imageGeneration: '/draw/{model}' } }
+    const opened = editDraft(vendors, connection)
+    expect(opened).toMatchObject({ baseUrl: saved.baseUrl, endpoints: connection.endpoints, secret: '' })
+    const updated = { ...opened, baseUrl: 'https://relay.example.test/new', endpoints: { imageGeneration: ' /start ' } }
+    expect(validateDraft(updated, { ...editing, connection })).toMatchObject({
+      payload: { baseUrl: updated.baseUrl, endpoints: { imageGeneration: '/start' } },
+    })
+    expect(validateDraft({ ...opened, endpoints: { imageGeneration: ' ' } }, { ...editing, connection }))
+      .toMatchObject({ payload: { endpoints: {} } })
+    expect(validateDraft({ ...opened, baseUrl: '' }, editing)).toMatchObject({ errors: { baseUrl: 'errorBaseUrlRequired' } })
+  })
+
+  it('suggests a matching query while retaining a manually entered one', () => {
+    const video = draft({ channel: 'relay', baseUrl: saved.baseUrl }, 'video')
+    const format = 'volcengine-ark'
+    const endpoints = editEndpoint(video, format, 'videoCreate', '/tasks/')
+    expect(endpoints.videoQuery).toBe('/tasks/{id}')
+    expect(editEndpoint({ ...video, endpoints }, format, 'videoCreate', '/new').videoQuery).toBe('/new/{id}')
+    const manual = { ...endpoints, videoQuery: '/query/{id}' }
+    expect(editEndpoint({ ...video, endpoints: manual }, format, 'videoCreate', '/new').videoQuery).toBe(manual.videoQuery)
+    expect(editEndpoint(video, 'google-genai', 'videoCreate', '/g/models/{model}:start').videoQuery).toBe('/g/{id}')
+    expect(validateDraft({ ...video, endpoints: { videoCreate: '/x' } }, context)).toMatchObject({ errors: { endpoints: 'errorEndpointPair' } })
+    expect(validateDraft({ ...video, endpoints: { ...endpoints, videoQuery: '/x' } }, context))
+      .toMatchObject({ errors: { endpoints: 'errorEndpointId' } })
+  })
+
+  it('previews the exact default prefixes of the corresponding callers', () => {
+    const root = new URL('https://relay.test')
+    expect(defaultEndpoint(root, 'openai-images', 'imageEdit', '')).toBe('https://relay.test/v1/images/edits')
+    expect(defaultEndpoint(root, 'volcengine-ark', 'videoQuery', '')).toBe('https://relay.test/api/v3/contents/generations/tasks/{id}')
+    const google = new URL('/proxy/v1beta/', root)
+    expect(defaultEndpoint(google, 'google-genai', 'videoCreate', '')).toBe('https://relay.test/proxy/v1beta/models/{model}:predictLongRunning')
+    expect(defaultEndpoint(google, 'google-genai', 'imageGeneration', 'imagen-4')).toBe('https://relay.test/proxy/v1beta/models/{model}:predict')
   })
 
   it('asks for the key again when the address changes', () => {

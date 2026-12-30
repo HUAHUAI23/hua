@@ -535,6 +535,31 @@ describe('ModelsSettingsSection', () => {
     expect(document.body.textContent).not.toContain('sk-super-secret')
   })
 
+  it('previews both OpenAI relay paths and shows the failed request without the key', async () => {
+    const actions = createActions({ testConnection: async () => ({
+      ok: false, outcome: 'endpoint', message: '', status: 404, path: '/custom/draw', latencyMs: 5,
+    }) })
+    const dialog = await openNew(actions)
+    expect(dialog.queryByRole('button', { name: en.endpointSettings })).toBeNull()
+    fireEvent.click(dialog.getByRole('radio', { name: /^Relay/u }))
+    type(dialog.getByLabelText(en.fieldBaseUrl), 'https://relay.test/v2')
+    const toggle = dialog.getByRole('button', { name: en.endpointSettings })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+    type(dialog.getByLabelText(en.imageGeneration), '/custom/draw')
+    expect(dialog.getByText('https://relay.test/custom/draw')).toBeTruthy()
+    expect(dialog.getByText('https://relay.test/v2/images/edits')).toBeTruthy()
+    type(dialog.getByLabelText(en.imageEdit), '/custom/edit')
+    type(dialog.getByLabelText(en.fieldSecret), 'sk-test-only')
+    fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
+    const result = await dialog.findByTestId('connection-test-result')
+    expect(result.textContent).toContain('/custom/draw · HTTP 404')
+    expect(result.textContent).not.toContain('sk-test-only')
+    expect(actions.upsertConnection).toHaveBeenCalledWith(expect.objectContaining({
+      endpoints: { imageGeneration: '/custom/draw', imageEdit: '/custom/edit' },
+    }))
+  })
+
   it('returns from a failed test with the input kept and saves the same connection again', async () => {
     const testConnection = vi.fn<ModelsSettingsActions['testConnection']>()
       .mockResolvedValueOnce({ ok: false, outcome: 'unreachable', latencyMs: 5, message: '' })
@@ -556,6 +581,20 @@ describe('ModelsSettingsSection', () => {
     expect(actions.upsertConnection).toHaveBeenLastCalledWith(expect.objectContaining({
       id: '018f2f4e-7a50-7cc0-8a12-0d8d4ef00099', upstream: 'Relay · relay.example.test · Images', baseUrl: 'https://relay.example.test/v2',
     }))
+  })
+
+  it('clears a previously saved key on cross-origin changes after a failed relay test', async () => {
+    const actions = createActions({ testConnection: async () => ({ ok: false, outcome: 'auth', latencyMs: 5, message: '' }) })
+    const dialog = await openNew(actions)
+    fireEvent.click(dialog.getByRole('radio', { name: /^Relay/u }))
+    type(dialog.getByLabelText(en.fieldBaseUrl), 'https://relay.test/v2')
+    type(dialog.getByLabelText(en.fieldSecret), 'sk-test-only')
+    fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
+    fireEvent.click(await dialog.findByRole('button', { name: en.dialogReturn }))
+    type(dialog.getByLabelText(en.fieldBaseUrl), 'https://other.test/v2')
+    expect(dialog.getByLabelText<HTMLInputElement>(en.fieldSecret).value).toBe('')
+    fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
+    expect(actions.upsertConnection).toHaveBeenCalledOnce()
   })
 
   it('reveals a custom name error even after advanced settings have been closed', async () => {

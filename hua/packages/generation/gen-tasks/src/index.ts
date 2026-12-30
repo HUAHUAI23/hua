@@ -9,8 +9,8 @@ import type { CostEstimate, GenerationTaskDraft, ValidatedGeneration, Connection
 import { GenerationTaskDraftSchema, GenerationError, InputMediaError, RetryableSubmissionRejection, HUA_GEN_ERROR_CODES, quoteExpired, quoteStillValid } from '@hua/generation'
 import type { GenerationRouteResolver } from '@hua/generation-route'
 import { ReviewError, type PreparedReview, type TaskMediaReview } from '@hua/media-review'
-import { ConnectionRecordSchema, type ConnectionRecord } from '@hua/connections'
-import { endpointIssue } from '@hua/connections/types'
+import { ConnectionRecordSchema, endpointIssue, type ConnectionRecord } from '@hua/connections'
+
 import { type ConnectionId, type GenTaskId, newGenTaskId, uuidv7 } from '@hua/ids'
 import { ConnectionIdSchema, GenTaskIdSchema, MediaObjectIdSchema, TaskInitiatorSchema, TaskOriginSchema, GenTaskStatusSchema, type TaskOrigin, type GenTaskStatus } from '@hua/contracts'
 import type { MediaObjectId } from '@hua/ids'

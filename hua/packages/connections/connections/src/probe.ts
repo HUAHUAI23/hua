@@ -1,4 +1,4 @@
-/** Free connection test: authenticated model-list requests with a deadline shared by keychain and HTTP. */
+/** Free model listing or HEAD requests to configured relay paths with one deadline. */
 
 import { credentialRef, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import { byokTransport, savedKey } from './byok.ts'
@@ -129,6 +129,7 @@ async function listModels(
   record: ConnectionRecord,
   credentials: Pick<CredentialProvider, 'resolve'> | undefined,
   signal: AbortSignal,
+  reportPath: (path: string) => void,
   vendors?: GenerationVendors,
   model?: string,
 ): Promise<Diagnostic> {
@@ -161,13 +162,14 @@ async function listModels(
   }
 
   signal.throwIfAborted()
-  if (record.endpoints && Object.keys(record.endpoints).length) {
+  if (record.endpoints) {
     const transport = byokTransport(record, key, signal, { request: fetch }, () => { signal.throwIfAborted() })
     const name = model && (record.modelAliases?.[model] ?? model.split('/').at(-1))
     for (const operation of endpointOperations(record.format, record.kind)) {
       const url = transport.customEndpoint(operation, name || 'probe', 'probe')
       if (!url) continue
       const path = url.pathname.replaceAll(key, '••••').replaceAll(encodeURIComponent(key), '••••')
+      reportPath(path)
       // HEAD 不创建收费任务。只支持 POST 的中转和不存在的探测任务都不能验证密钥。
       const response = await transport.request(url, { method: 'HEAD' }).catch(() => undefined)
       if (!response) return { ...failure('unreachable', probeMessages.unreachable), path }
@@ -192,16 +194,17 @@ async function listModels(
   let last: Diagnostic = failure('endpoint', '上游未返回有效的模型列表，请检查地址与协议')
   let notFound = 0
   for (const url of urls) {
-    const path = new URL(url).pathname.replaceAll(key, '••••')
+    const path = new URL(url).pathname.replaceAll(key, '••••').replaceAll(encodeURIComponent(key), '••••')
+    if (record.kind !== 'llm') reportPath(path)
     const response = await fetch(url, { method: 'GET', headers, redirect: 'error', signal }).catch(() => undefined)
-    if (!response) return { ...failure('unreachable', probeMessages.unreachable), path }
+    if (!response) return { ...failure('unreachable', probeMessages.unreachable), ...(record.kind !== 'llm' && { path }) }
     const { status } = response
     const text = await readText(response) ?? ''
     if (response.ok && isListing(text, google)) return { ok: true, outcome: 'ok', status, message: '连接成功，已获取模型列表' }
     last = response.ok
       ? { ...failure('endpoint', '上游未返回有效的模型列表，请检查地址与协议'), status }
       : rejected(status, text)
-    last = { ...last, path }
+    if (record.kind !== 'llm') last = { ...last, path }
     if (status === 404) notFound++
     // A refused key, an empty account or a failing service is the same at every address.
     if (last.outcome !== 'endpoint') return last
@@ -226,16 +229,17 @@ export async function testConnection(
   if (!record) return { ...failure('cancelled', '找不到该连接'), latencyMs: 0 }
   const { signal } = controller
   const timer = setTimeout(() => { controller.abort('timeout') }, timeoutMs)
+  let activePath: string | undefined
   const cancelled = Promise.withResolvers<Diagnostic>()
   signal.addEventListener('abort', () => {
     cancelled.resolve(signal.reason === 'timeout'
-      ? failure('unreachable', '连接测试超时，请检查网络后重试')
+      ? { ...failure('unreachable', '连接测试超时，请检查网络后重试'), ...(activePath && { path: activePath }) }
       : failure('cancelled', '连接已更改或测试已取消'))
   }, { once: true })
   try {
     const result = await Promise.race([
       cancelled.promise,
-      listModels(record, credentials, signal, vendors, model).catch(() => failure('unreachable', '无法连接上游，请检查网络和地址')),
+      listModels(record, credentials, signal, path => { activePath = path }, vendors, model).catch(() => failure('unreachable', '无法连接上游，请检查网络和地址')),
     ])
     return { ...result, latencyMs: Math.round(performance.now() - start) }
   } finally {

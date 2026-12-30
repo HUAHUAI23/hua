@@ -30,6 +30,7 @@ export type ConnectionTestState =
     /** `info` means nothing is wrong, but the key was not checked. */
     readonly status: 'success' | 'info' | 'error'
     readonly messageKey: ModelsSettingsLocaleKey
+    readonly diagnostic?: string
     /** Vendor directory at the start of a probe that reported no support. */
     readonly vendorRevision?: number
   }
@@ -97,5 +98,7 @@ export function testMessage(outcome: ConnectionTestOutcome): Pick<Extract<Connec
  * @returns State with one sentence for the outcome.
  */
 export function toConnectionTestState(result: ConnectionTestResult): ConnectionTestState {
-  return testMessage(result.outcome)
+  const message = testMessage(result.outcome)
+  if (message.status !== 'error' || !result.path) return message
+  return { ...message, diagnostic: result.status ? `${result.path} · HTTP ${result.status}` : result.path }
 }

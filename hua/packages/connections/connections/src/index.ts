@@ -86,6 +86,7 @@ export {
   type CloudCatalogSource,
   type CloudConnectionsOptions,
 } from './cloud-catalog.ts'
+export { endpointIssue } from './endpoints.ts'
 export {
   bindLlmModelInfoCache,
   extractBuiltInCatalogPrice,
@@ -193,8 +194,7 @@ const ConnectionBaseUrlSchema = z.url({ protocol: /^https?$/ }).refine(value => 
   return url !== null && !/[?#]/.test(value) && !url.username && !url.password
 }, 'Connection URLs cannot contain credentials, query parameters or fragments')
 
-const EndpointPath = z.string().trim().min(1).max(2000)
-const EndpointsSchema = z.partialRecord(z.enum(['imageGeneration', 'imageEdit', 'videoCreate', 'videoQuery']), EndpointPath)
+const EndpointsSchema = z.partialRecord(z.enum(['imageGeneration', 'imageEdit', 'videoCreate', 'videoQuery']), z.string().trim().min(1).max(2000))
 
 const VendorSchema = z.string().trim().min(1).max(100)
 const ModelAliasesSchema = z.record(z.string().trim().min(1).max(200), z.string().trim().regex(/^\S+$/).max(200))
