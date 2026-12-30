@@ -133,6 +133,7 @@ function mount(
   workspaceRows: WorkspaceView[] = [{ ...workspace('one'), sessionIds: [SID] }],
   retargetWorkspace = vi.fn<WorkspaceSelectedHandler>(async () => {}),
   options: {
+    reportPromptFailure?: InputBarProps['reportPromptFailure']
     heroCopy?: () => { headline: string; placeholder: string }
     /** Explicit undefined exercises the shell before a Session is selected. */
     sessionId?: SessionId | undefined
@@ -306,6 +307,7 @@ function mount(
       return (
         <InputBar
           sessionId={SID}
+          reportPromptFailure={options.reportPromptFailure}
           SessionProvider={({ children }) => children}
           useContextMenu={contextMenuHook()} {...responsiveHooks()} {...themeHooks()} useResource={useResource}
           useSession={useSession}
@@ -971,6 +973,14 @@ describe('ConversationRoot resident composer', () => {
     const cold = mount(sessionSnapshotOf(), [], undefined, { sessionId: undefined })
     expect(cold.slotCalls).toContain('conversation.hero.agentPreset')
     expect(cold.slotCalls).not.toContain('conversation.hero.options')
+  })
+
+  it('leaves a recoverable folder failure to its dialog without another diagnostic toast', () => {
+    const error = new RemoteError('workspace/directory-unavailable', 'internal', { workspaceId: wid('one'), reason: 'missing-dir' })
+    const reportPromptFailure = vi.fn(() => true)
+    const b = mount(sessionSnapshotOf({ promptError: { op: 'send', error } }), undefined, undefined, { reportPromptFailure })
+    expect(reportPromptFailure).toHaveBeenCalledWith(error)
+    expect(b.view.queryByRole('alert')).toBeNull()
   })
 
   it('prompt failure renders the promptError strip (ordinary failure, no transaction UI)', () => {

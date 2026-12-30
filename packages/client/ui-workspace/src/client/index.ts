@@ -182,6 +182,7 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
   const uiWorkspace = new UiWorkspaceService(
     ctx, ctx.remote.directoryPicker, workspaces, sessions, viewInstance.actions, notify, config.recentViewLimit,
   )
+  ctx.on('conversation/prompt-failure', error => uiWorkspace.reportDirectoryFailure(error) || undefined)
   ctx.slots.provideRoot({
     hooks: { workspaces: workspaces.list },
     keyedHooks: {

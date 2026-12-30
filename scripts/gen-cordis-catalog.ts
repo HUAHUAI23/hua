@@ -333,6 +333,7 @@ export const EVENT_WALK_EXEMPTIONS: Record<string, string> = {
   'account-ui/change': 'client-side account lifecycle signal — packages/client/ui-settings-account/README.md owns the API',
   'account-ui/refresh': 'client-side account refresh signal — packages/client/ui-settings-account/README.md owns the API',
   'conversation/hero-copy': 'client-side blank Session copy — packages/client/ui-conversation/README.md owns the API',
+  'conversation/prompt-failure': 'client-side prompt failure presentation — packages/client/ui-conversation/README.md owns the API',
   'workspace/blank-reserved': 'client-side blank Session reuse — packages/client/ui-workspace/README.md owns the API',
   'workspace/archive-notice': 'client-face archive follow-up copy — packages/client/ui-workspace/README.md owns the API',
   'workspace/archive-followup-failed': 'client-face archive follow-up failure — packages/client/ui-workspace/README.md owns the API',
