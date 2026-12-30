@@ -3,7 +3,8 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, type Page } from 'playwright/test'
 import { withApp } from '../fixtures.ts'
-import { closeConnectionResult, openModelsSettings } from '../helpers/product-ui.ts'
+import { addAssistantConnection, closeConnectionResult, openModelsSettings, openSettings } from '../helpers/product-ui.ts'
+import { expandSidebar } from '../helpers/sidebar.ts'
 import { openAccount } from '../helpers/account.ts'
 
 async function control(action: 'pay' | 'offline' | 'online' | 'gateway-offline' | 'hold' | 'release') {
@@ -40,6 +41,11 @@ async function authorize(verification: string) {
 
 const imageModel = 'image/volcengine/doubao-seedream-5-0-pro-260628'
 const videoModel = 'video/volcengine/doubao-seedance-2-0-260128'
+
+async function newSession(page: Page) {
+  await expandSidebar(page)
+  await page.getByRole('button', { name: '新建会话', exact: true }).first().click()
+}
 
 async function sendCloudChat(page: Page, prompt: string) {
   // The previous session can still have the same model and an editable composer during navigation.
@@ -79,8 +85,7 @@ function tasks(home: string) {
 }
 
 async function checkBilling(page: Page, count: 2 | 3 | 4) {
-  await page.getByRole('button', { name: '设置', exact: true }).click()
-  const settings = page.getByRole('dialog', { name: '设置' })
+  const settings = await openSettings(page)
   await settings.getByRole('button', { name: '账号', exact: true }).click()
   const account = settings.getByRole('region', { name: 'hua 账号' })
   await account.getByRole('button', { name: '刷新', exact: true }).click()
@@ -107,19 +112,11 @@ async function checkBilling(page: Page, count: 2 | 3 | 4) {
 }
 
 async function addByok(page: Page) {
-  await page.getByRole('button', { name: '设置', exact: true }).click()
-  const settings = page.getByRole('dialog', { name: '设置' })
+  const settings = await openSettings(page)
   await settings.getByRole('button', { name: '助手模型' }).click()
-  await settings.getByRole('button', { name: '新增连接' }).first().click()
-  const dialog = page.getByRole('dialog', { name: '新增连接' })
-  await dialog.getByRole('radio', { name: /^OpenAI(?! compatible)/u }).click()
-  await dialog.getByRole('button', { name: '继续' }).click()
-  const relay = dialog.getByRole('radio', { name: /^中转站/u })
-  if (await relay.isVisible()) await relay.click()
-  await dialog.getByLabel('地址', { exact: true }).fill(process.env.HUA_E2E_FAKES + '/byok/v1')
-  await dialog.getByLabel('API 密钥', { exact: true }).fill('local-only-test-key')
-  await dialog.getByRole('button', { name: '保存连接' }).click()
-  await expect(dialog.getByTestId('connection-test-result')).toBeVisible()
+  const dialog = await addAssistantConnection(page, {
+    kind: 'gpt', relayUrl: process.env.HUA_E2E_FAKES + '/byok/v1', apiKey: 'local-only-test-key',
+  })
   await closeConnectionResult(dialog)
   await expect(settings.locator('[data-capability="llm"]').getByRole('button', { name: '我的连接' })).toBeEnabled()
   await page.keyboard.press('Escape')
@@ -137,13 +134,12 @@ async function expectCloudOnly(page: Page) {
   expect(await response.json()).toBe(0)
 }
 
-async function expectRefusal(page: Page, prompt: string, code: string, reason: string, recovery: string) {
-  await page.getByRole('button', { name: '新建会话', exact: true }).first().click()
+async function expectRefusal(page: Page, prompt: string, code: string, message: string) {
+  await newSession(page)
   await sendCloudChat(page, prompt)
   const error = page.locator('[data-conversation-content]').getByRole('status').filter({ hasText: code })
   await expect(error).toBeVisible()
-  await expect(error.getByText(reason)).toBeVisible()
-  await expect(error.getByText(recovery)).toBeVisible()
+  await expect(error).toContainText(message)
   await test.info().attach(code, { body: await error.innerText(), contentType: 'text/plain' })
   await expectCloudOnly(page)
 }
@@ -196,7 +192,7 @@ test('隔离云端逐笔核对对话和生成费用，重启取回视频，余�
       await expect(source).toHaveAttribute('aria-pressed', 'true')
     }
     await page.keyboard.press('Escape')
-    await page.getByRole('button', { name: '新建会话', exact: true }).first().click()
+    await newSession(page)
     await page.getByRole('button', { name: /选择模型/u }).click()
     await page.getByRole('menuitemradio', { name: /Local chat/u }).click()
     await sendCloudChat(page, '描写清晨的湖泊')
@@ -227,14 +223,13 @@ test('隔离云端逐笔核对对话和生成费用，重启取回视频，余�
     await expectCloudOnly(restored)
     await control('hold')
     await expectRefusal(restored, '再写一句湖边的景色', 'HUA_GW_INSUFFICIENT_CREDITS',
-      '云端额度不足', '在「设置」的「账号」中查看额度流水或购买额度')
+      '云端额度不足，请在「设置」的「账号」中查看额度流水或购买额度')
     await control('release')
     await control('gateway-offline')
     await expectRefusal(restored, '描写湖上的清风', 'HUA_ACCOUNT_UNAVAILABLE',
-      '无法连接云端网关', '检查网络连接后重新发送消息')
+      '无法连接云端网关，请检查网络连接后重新发送消息')
     await checkBilling(restored, 4)
-    await restored.getByRole('button', { name: '设置', exact: true }).click()
-    const panel = restored.getByRole('dialog', { name: '设置' })
+    const panel = await openSettings(restored)
     await panel.getByRole('button', { name: '账号', exact: true }).click()
     const profile = panel.getByRole('region', { name: 'hua 账号' })
     await control('offline')
@@ -248,7 +243,7 @@ test('隔离云端逐笔核对对话和生成费用，重启取回视频，余�
     const nodes = restored.locator('.react-flow__node-text')
     await expect(nodes).toHaveCount(1)
     await control('online')
-    await restored.getByRole('button', { name: '设置', exact: true }).click()
+    await openSettings(restored)
     await panel.getByRole('button', { name: '助手模型' }).click()
     const own = panel.locator('[data-capability="llm"]').getByRole('button', { name: '我的连接' })
     await own.click()
