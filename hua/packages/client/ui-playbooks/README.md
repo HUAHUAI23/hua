@@ -58,8 +58,8 @@
 - `reference/mina/apps/web/src/features/screenwriting/components/StepRail.tsx`：步骤序号、状态标记，以及切换后把当前步骤滚动到可见处。
 - `reference/mina/apps/web/src/features/screenwriting/components/StageActionBar.tsx`：左侧说明、右侧唯一主操作，以及按运行状态划分的操作。
 - `reference/mina/apps/web/src/features/screenwriting/components/SessionPanel.tsx`：单输入框交互、按步骤提示写作要求或修改意见，保留写作进度。
-- `reference/mina/apps/web/src/features/screenwriting/components/EpisodeScopePicker.tsx` 与 `domain/episode-scope.ts`：顶栏分集范围选择器（进度条、8 列分集状态网格、上游跟随提示）与底部自动连写控制栏（集数步进、范围与预计费用展示、直接启动与随时停止）。
-- `reference/mina/apps/web/src/features/screenwriting/components/StageRunNotices.tsx`：把运行提示与分集自动连写进度、停顿原因及继续/重试/结束操作放在会话与稿件分栏之外。
+- `reference/mina/apps/web/src/features/screenwriting/components/EpisodeScopePicker.tsx` 与 `domain/episode-scope.ts`：顶栏分集范围选择器（进度条、8 列分集状态网格、上游跟随提示）与底部自动连写控制栏（集数步进、范围与预计费用展示、直接启动与连写进度）。
+- `reference/mina/apps/web/src/features/screenwriting/components/StageRunNotices.tsx`：把运行提示与分集自动连写的停顿原因及继续/重试/结束操作放在会话与稿件分栏之外。
 - `reference/mina/apps/web/src/features/screenwriting/components/DocumentPanel.tsx`：稿件标题栏、放大与收起，写作时跟随末尾和字数。
 - `reference/mina/apps/web/src/features/screenwriting/components/ScriptWorkProcess.tsx`：写作阶段、用时和可展开的过程。
 - `reference/mina/apps/web/src/features/screenwriting/store/live-text.ts`：逐段正文的外部订阅。
@@ -76,11 +76,11 @@
 
 工作区只用会话输入框。占位文字随步骤和审阅状态更新，附件、会话模型和权限仍用会话工具栏。可用的步骤模型显示在输入框上方，写作时优先使用。点击「开始写作」把未发出的文本作为本轮要求，启动成功且草稿没有新编辑时清空。附件随会话发送。「重写」从头写，保留输入。确认只在底部工具条。
 
-输入框上方的单行状态条显示步骤、写作阶段、用时和停止按钮。展开可查看材料、模型思考和各步稿件。放大稿件或窄窗遮住会话时，写作中的状态条移到底栏。分集连写沿用范围进度与停止按钮。
+输入框上方的单行状态条显示步骤、写作阶段、用时和停止按钮。展开可查看材料、模型思考和各步稿件。放大稿件或窄窗遮住会话时，写作中的状态条移到底栏。分集连写共用这条进度，显示当前集与集范围，展开可查看步数。停止按钮结束整次连写。暂停时按运行区分当前步骤与连写的诊断，同一次失败只在当前步骤解释一次。
 
 `liveWriting.ts` 订阅 `playbooks.watchWriting`，按位置拼接正文与思考，只有显示它们的组件随之更新。订阅断开后逐次延长间隔重试，首帧恢复当前全文。`LiveManuscript.tsx` 在稿件面板逐段显示正文和字数，读者向上翻时停止跟随。运行结束后保留最后的正文，直到取得候选稿。每次写作开始时展开稿件并切到正文一次，之后保留作者选择的页签或收起状态。作者去看别处的稿件后，不随后续写作切走。
 
-`view.unfinished` 存在时显示停下前写出的内容，标明未完成并可复制。稿件打开时，停下的原因与续写、从头写操作放在正文上方，收起时回到输入框上方。关闭状态后点步骤条上的「未完成」找回。可续写时底栏主操作为「接着写」。已有正式稿时先显示正式稿，可切换查看。「接着写」以 `continueFrom` 发起新的运行，并带上输入框中的要求。
+`view.unfinished` 存在时显示停下前写出的内容，标明未完成并可复制。稿件打开时，停下的原因与续写、从头写操作放在正文上方，收起时回到输入框上方。关闭状态后点步骤条上的「未完成」找回。步骤允许写作时才提供「接着写」和「从头写」。手改稿待采用、结果待核对或缺少前置稿时，底栏保留相应的主操作。已有正式稿时先显示正式稿，可切换查看。「接着写」以 `continueFrom` 发起新的运行，并带上输入框中的要求。
 
 `writingContext.follow` 提供当前写作位置。Host 在用户消息首次入队时按消息 ID 保存作品、修订、阶段、步骤和集号。当前步骤待审时还保存运行 ID 和本机手改的候选正文。作品正在写时保存运行 ID、位置和停下后恢复的候选稿 ID。助手先核对能否从当前位置续写，不能续写时告诉作者写完再改。当前步骤停在半途时保存可接着写的运行 ID。切换作品或离开工作区会取消订阅，已排队的消息仍沿用发送时的位置。处理时，参考数据紧跟对应消息写入会话日志。普通问题照常回答，改稿由助手调用 `playbook_run`。
 

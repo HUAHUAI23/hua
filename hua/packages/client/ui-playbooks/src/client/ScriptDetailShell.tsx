@@ -287,6 +287,8 @@ export function ScriptDetailShell({
   }, [actions, sessionId, target, placeholder])
 
   const candidateRunId = step?.status === 'review' ? focused?.activeRun?.id : undefined
+  const canResume = focused?.unfinished?.continuable && !manuscript.dirty && !manuscript.busy && !writing.candidateEdited
+    && (focused.actions.includes('estimate') || (candidateRunId && focused.actions.includes('adopt')))
   const candidateText = candidateRunId && writing.candidateEdited ? writing.candidate : undefined
   useEffect(() => {
     setContextError(false)
@@ -303,7 +305,7 @@ export function ScriptDetailShell({
         ...(isWriting(focused.activeRun) ? { writing: {
           runId: focused.activeRun.id, position: focused.activeRun.position,
           ...(focused.activeRun.progress?.candidateRunId && { candidateRunId: focused.activeRun.progress.candidateRunId }),
-        } } : focused.unfinished?.continuable && { unfinishedRunId: focused.unfinished.runId }),
+        } } : canResume && { unfinishedRunId: focused.unfinished.runId }),
         ...(focused.autoWrite && {
           autoWrite: {
             autoWriteId: focused.autoWrite.id,
@@ -323,7 +325,7 @@ export function ScriptDetailShell({
     const closed = () => { if (!signal.aborted) setContextError(true) }
     void follow().then(closed, closed)
     return () => { controller.abort() }
-  }, [actions, sessionId, focused, stage, step?.title, candidateRunId, candidateText, failed, scope])
+  }, [actions, sessionId, focused, stage, step?.title, candidateRunId, candidateText, canResume, failed, scope])
   const connected = sessionId !== undefined
   const hasManuscript = manuscript.saved !== undefined || writing.candidate !== undefined || focused?.unfinished !== undefined
     || (activeRun !== undefined && samePosition(activeRun.position, activeFocus)
@@ -441,11 +443,11 @@ export function ScriptDetailShell({
   )
   // 关闭状态只影响本次运行。候选稿和手改稿仍可按原流程采用。
   const covered = split && !panel.closed && (expanded || narrow)
-  const visible = stopped && dismissed !== stoppedId && focused?.autoWrite?.state !== 'paused'
+  const visible = stopped && dismissed !== stoppedId
   const inPanel = split && !panel.closed
-  const canResume = focused?.unfinished?.continuable && !working && !autoRunning && !manuscript.dirty && !manuscript.busy
-    && !writing.candidateEdited && (!activeRun || (activeRun.state === 'awaiting_checkpoint' && samePosition(activeRun.position, focused.focus)))
-  const resumePrimary = canResume && (visible || (!activeRun && step?.status !== 'done')) ? continueWritten : undefined
+  const resumePrimary = canResume && (action?.kind === 'write'
+    || (visible && step?.status === 'done' && action?.kind !== 'prerequisite' && action?.kind !== 'gate'))
+    ? continueWritten : undefined
   const stoppedText = stopped && (focused?.stoppedRun?.reason ?? writing.stopped?.reason
     ?? (stopped.state === 'unknown' ? 'writeUnknown' : stopped.state === 'failed' ? 'writeFailed'
       : stopped.state === 'interrupted' ? 'writeInterrupted' : focused?.unfinished ? 'incomplete' : 'stoppedCancelled'))
@@ -485,7 +487,7 @@ export function ScriptDetailShell({
   )
   const card = focused && (
     <>
-      {covered || autoRunning ? null : progress}
+      {covered ? null : progress}
       {availableModel && <span className={styles.stepModel} title={availableModel.model}>
         {formatMessage(t('writingModel'), { model: availableModel.model })}
       </span>}
@@ -601,7 +603,7 @@ export function ScriptDetailShell({
       {focused && action ? (
         <StageActionBar
           action={action}
-          progress={covered && working && !autoRunning ? progress : null}
+          progress={covered && working ? progress : null}
           resume={resumePrimary}
           gate={action.kind === 'gate' && <EpisodeGate actions={actions} count={action.count} disabled={locked}
             key={focused.id + ':' + String(action.count)} onUpdated={enterEpisodes} script={focused} t={t} />}

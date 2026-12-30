@@ -120,6 +120,7 @@ export function autoWriting(auto: AutoWriteView) {
     totalSteps: auto.totalSteps,
     writtenEpisodes: [...auto.writtenEpisodes],
     ...(auto.currentRunId && { runId: auto.currentRunId }),
+    ...(auto.reason && { reason: writingReasons[auto.reason] }),
     ...(auto.pauseReason && { pauseReason: auto.pauseReason }),
     ...(auto.missing && { missing: { ...auto.missing } }),
     ...(auto.errorCode && { errorCode: auto.errorCode }),

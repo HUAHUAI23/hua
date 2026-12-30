@@ -28,10 +28,16 @@ Linux Electron 全窗口截图，使用本地模拟模型。改前基线为 `f51
 
 [展开过程与材料](writing-1-thinking-dark.png)　[收起稿件](collapsed-dark.png)　[窄窗](narrow-dark.png)
 
+## 分集连写
+
+连写第 1–3 集，当前正在写第 2 集。状态条显示当前步骤、集范围、阶段、用时和停止连写按钮。展开「过程」可查看步数进度和材料。
+
+[亮色全窗口](auto-write-2-running-light.png)　[暗色全窗口](auto-write-2-running-dark.png)
+
 ## 复现
 
 在仓库根目录使用当前构建的工作台和本地模拟模型执行以下用例。失败用例检查通知与状态条给出的原因、关闭与找回。写作用例检查 40 px 状态条、停止、续写、改写与采用。
 
 ```sh
-source hua/scripts/engineer-env.sh E2 >/dev/null && xvfb-run -a pnpm --filter @hua/e2e exec playwright test playbooks.electron.ts --workers 1 -g '助手写作失败只|写作时稿件逐段|助手在画布对话中发起'
+source hua/scripts/engineer-env.sh E2 >/dev/null && xvfb-run -a pnpm --filter @hua/e2e exec playwright test playbooks.electron.ts --workers 1 -g '助手写作失败只|写作时稿件逐段|助手在画布对话中发起|分集自动连写展示'
 ```

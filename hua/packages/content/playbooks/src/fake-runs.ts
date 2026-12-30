@@ -96,6 +96,7 @@ export function createRuns(
   const activeAutos = new Map<ScriptId, AutoEntry>()
 
   function toAutoView(auto: AutoEntry): AutoWriteView & { readonly terminal?: 'completed' | 'cancelled' } {
+    const reason = auto.state === 'paused' && auto.currentRunId ? runs.get(auto.currentRunId)?.view.reason : undefined
     const writtenEpisodes = auto.writtenEpisodeKeys
       .map(key => auto.script.episodeKeys.indexOf(key) + 1)
       .filter(ep => ep > 0)
@@ -113,6 +114,7 @@ export function createRuns(
       totalSteps: auto.totalSteps,
       writtenEpisodes,
       ...(auto.currentRunId ? { currentRunId: auto.currentRunId } : {}),
+      ...(reason && { reason }),
       ...(auto.pauseReason ? { pauseReason: auto.pauseReason } : {}),
       ...(auto.missing ? { missing: auto.missing } : {}),
       ...(auto.errorCode ? { errorCode: auto.errorCode } : {}),
@@ -448,6 +450,7 @@ export function createRuns(
     if (state === 'unknown') {
       pauseAuto(auto, 'outcome_unknown', entry.view.position, {
         errorCode: 'HUA_PLY_OUTCOME_UNKNOWN',
+        ...(entry.view.chainErrorCode && { chainErrorCode: entry.view.chainErrorCode }),
         currentRunId: entry.view.id,
       })
       return
@@ -464,6 +467,7 @@ export function createRuns(
     }
     if (state === 'failed' || state === 'interrupted') {
       pauseAuto(auto, state === 'interrupted' ? 'interrupted' : 'failed', entry.view.position, {
+        currentRunId: entry.view.id,
         ...(entry.view.errorCode && { errorCode: entry.view.errorCode }),
         ...(entry.view.chainErrorCode && { chainErrorCode: entry.view.chainErrorCode }),
       })

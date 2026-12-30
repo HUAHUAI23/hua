@@ -341,6 +341,23 @@ describe('持久单步写作运行与候选决策', () => {
     const text = (delta: string): ChainPreviewEvent => ({ kind: 'text', delta, runId: newChainRunId(), unit: 0, attempt: 1 })
     const v2 = { ...simpleMethod, formatVersion: 2 } as const
 
+    it('正式稿手改后仍保留未完成正文，采用手改前不提供续写', () => {
+      const { runner, work, seedCheckpoint, sourceDoc, previews, execute, documents } = setup({ method: v2 })
+      const saved = seedCheckpoint(work.id, work.focus, [{ documentId: sourceDoc.id, version: 1, position: null }], '第一集', '正式稿')
+      const step = stepOf(runner.read(work.id, work.focus))
+      execute.mockImplementationOnce(pending)
+      const run = runner.run(step, runner.estimate(step).id, reqId())
+      previews[0]!(text('未完成的重写'))
+      runner.cancel(run.id)
+      documents.save(saved.documentId, '保留手改', { ...person, expectedVersion: 1 })
+      expect(runner.read(work.id, work.focus)).toMatchObject({
+        actions: ['amend'], unfinished: { runId: run.id, text: '未完成的重写', continuable: false },
+      })
+      runner.amend(step, { documentId: saved.documentId, version: 2 })
+      expect(documents.read(saved.documentId).content).toBe('保留手改')
+      expect(execute).toHaveBeenCalledOnce()
+    })
+
     it('停止后保留并可在重启后接着写，写好后不再显示', async () => {
       const { runner, work, makeRunner, previews, execute } = setup({ method: v2 })
       const step = stepOf(work)

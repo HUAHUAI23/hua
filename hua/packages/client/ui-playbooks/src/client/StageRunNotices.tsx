@@ -7,7 +7,8 @@ import { uuidv7 } from '@hua/ids'
 import type { AutoWriteView, Position, RequestId, ScriptView } from '@hua/playbooks/types'
 import { Button } from '@hua/ui-kit/client'
 import { extractUnpricedModel, mapPlaybookErrorKey } from './domain.ts'
-import { deriveStageEpisodeScope, formatAutoWriteCost } from './episodeScope.ts'
+import { autoWriteProgress, deriveStageEpisodeScope, formatAutoWriteCost } from './episodeScope.ts'
+import { isWriting } from './liveWriting.ts'
 import { formatMessage, type PlaybooksLocaleKey, type TranslateFn } from './locales.ts'
 import { samePosition } from './progress.ts'
 import { useAutoWriteQuote, type PlaybooksActions } from './queries.ts'
@@ -28,11 +29,11 @@ function autoWriteReasonKey(autoWrite: AutoWriteView, view: ScriptView): Playboo
         ? 'autoWriteReasonBudgetUnavailable'
         : 'autoWriteReasonBudget'
     case 'failed':
-      return samePosition(autoWrite.position, view.focus) && view.stoppedRun?.reason ? view.stoppedRun.reason : 'autoWriteReasonFailed'
+      return autoWrite.reason ?? 'autoWriteReasonFailed'
     case 'interrupted':
-      return 'autoWriteReasonInterrupted'
+      return autoWrite.reason ?? 'writeInterrupted'
     case 'outcome_unknown':
-      return 'autoWriteReasonUnknown'
+      return autoWrite.reason ?? 'writeUnknown'
     case undefined:
       return 'autoWriteReasonReady'
     default:
@@ -118,18 +119,11 @@ function AutoWriteNotice({
     const activeEpisode = view.activeRun?.position.stageId === autoWrite.stageId && view.activeRun.position.episode !== null
       ? view.activeRun.position.episode
       : autoWrite.position.episode ?? autoWrite.fromEpisode
-    const stepProgress = Math.min(autoWrite.completedSteps + 1, Math.max(1, autoWrite.totalSteps))
     return (
       <div className={styles.notice} data-testid="auto-write-notice" role="status">
         <IconLoadingOutlineRegular aria-hidden="true" className={styles.spin} size={14} />
         <span className={styles.autoWriteNoticeText}>
-          {formatMessage(t('autoWriteRunning'), {
-            from: autoWrite.fromEpisode,
-            to: autoWrite.toEpisode,
-            episode: activeEpisode,
-            completed: stepProgress,
-            total: Math.max(1, autoWrite.totalSteps),
-          })}
+          {autoWriteProgress(autoWrite, activeEpisode, t)}
         </span>
         {!samePosition(targetPosition, view.focus) ? (
           <Button onClick={goRunningTarget} variant="ghost">
@@ -145,6 +139,7 @@ function AutoWriteNotice({
   }
 
   const episode = autoWrite.position.episode ?? autoWrite.fromEpisode
+  const shownAtStep = autoWrite.currentRunId !== undefined && autoWrite.currentRunId === view.stoppedRun?.runId
   const reasonText = t(autoWriteReasonKey(autoWrite, view))
   const isRetry = autoWrite.pauseReason === 'failed' || autoWrite.pauseReason === 'interrupted'
 
@@ -156,7 +151,8 @@ function AutoWriteNotice({
         data-tone={autoWrite.pauseReason === 'failed' ? 'error' : 'warn'}
       />
       <span className={styles.autoWriteNoticeText} title={autoWrite.chainErrorCode ?? autoWrite.errorCode}>
-        {formatMessage(t('autoWritePaused'), { episode, reason: reasonText })}
+        {shownAtStep ? formatMessage(t('autoWritePausedAt'), { episode })
+          : formatMessage(t('autoWritePaused'), { episode, reason: reasonText })}
       </span>
       {upstreamTarget ? (
         <Button onClick={goUpstreamTarget} variant="ghost">
@@ -237,7 +233,7 @@ export function StageRunNotices({
   const unpriced = failure?.unpriced
   const openPrice = useHandler(() => { onOpenPrice(unpriced ?? '') })
   const keepMine = useHandler(() => { void manuscript.save(true) })
-  const autoWrite = view?.autoWrite
+  const autoWrite = view?.autoWrite?.state === 'running' && isWriting(view.activeRun) ? undefined : view?.autoWrite
 
   return (
     <>

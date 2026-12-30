@@ -40,6 +40,8 @@ function isWritingReason(key: string): key is WritingReason {
 function notice(source: unknown) {
   if (!source || typeof source !== 'object' || !('kind' in source) || source.kind !== 'tool-jobs'
     || !('form' in source) || source.form !== 'notice' || !('summary' in source) || typeof source.summary !== 'string') return
+  const auto = /^hua-playbook-auto-write playbook_auto_write (\S+) \[status: failed, (\w+) /.exec(source.summary)
+  if (auto?.[1] && auto[2] && isWritingReason(auto[2])) return { id: auto[1], key: auto[2], auto: true }
   const match = /^hua-chain screenplay (\S+) \[status: (completed|failed|killed)(?:, ([^\]]+))?(?:\]|…)$/.exec(source.summary)
   if (!match) return
   const [, id, status, detail] = match
@@ -49,14 +51,14 @@ function notice(source: unknown) {
     : reason && isWritingReason(reason) ? reason
     : detail?.includes('interru') ? 'writeInterrupted'
     : detail?.includes('unknown') || detail === 'HUA_CHAIN_OUTCOME_UNKNOWN' ? 'writeUnknown' : 'writeFailed'
-  return { id, key } as const
+  return { id, key, auto: false } as const
 }
 
 function ResultCard({ results: { view, place, t, open }, result }: {
   readonly results: Results
-  readonly result: { readonly id: string, readonly key: NonNullable<ReturnType<typeof notice>>['key'] & string }
+  readonly result: { readonly id: string, readonly auto: boolean, readonly key: NonNullable<ReturnType<typeof notice>>['key'] & string }
 }) {
-  const stored = place.read().writingSteps?.[result.id]
+  const stored = result.auto ? undefined : place.read().writingSteps?.[result.id]
   const saved = stored?.scriptId === view.id ? stored : undefined
   const episode = saved?.episode == null ? null : view.episodeKeys.indexOf(saved.episode) + 1
   const position = view.activeRun?.chainRunId === result.id ? view.activeRun.position
@@ -69,7 +71,7 @@ function ResultCard({ results: { view, place, t, open }, result }: {
       <div className={styles.cardRow}>
         <strong className={styles.cardTitle}>
           {position?.episode ? formatMessage(t('episodeNumberLabel'), { episode: position.episode }) + ' · ' : ''}
-          {step?.title ?? t('writingResult')}
+          {step?.title ?? t(result.auto ? 'autoWriteLabel' : 'writingResult')}
         </strong>
         <span>{t(result.key)}</span>
         {step && <Button variant="ghost" onClick={openDraft}>{t('cardSee')}</Button>}
@@ -117,7 +119,7 @@ export function WritingPresentation({ node, nodes, children }: { node: ChatNode,
     const result = notice(node.data.source)
     if (!result) return children
     const { id, key } = result
-    return key ? <ResultCard results={results} result={{ id, key }} /> : null
+    return key ? <ResultCard results={results} result={{ id, key, auto: result.auto }} /> : null
   }
   const { location } = node
   if (location.kind !== 'turn' && location.kind !== 'step') return children

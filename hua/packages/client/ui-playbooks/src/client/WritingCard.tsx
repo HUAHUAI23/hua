@@ -5,6 +5,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { Button } from '@hua/ui-kit/client'
 import type { Position, RunView, ScriptView, WritingPhase } from '@hua/playbooks/types'
+import { autoWriteProgress } from './episodeScope.ts'
 import { locationLabel } from './BasisPath.tsx'
 import { isWriting, useLiveWriting, useNow, type LiveWritingSource } from './liveWriting.ts'
 import { formatMessage, STEP_LABELS, type PlaybooksLocaleKey, type TranslateFn } from './locales.ts'
@@ -54,15 +55,20 @@ function WritingProgress({ view, run, source, drafts, showCharacters, disabled, 
   const [expanded, setExpanded] = useState(false)
   const toggle = useHandler(() => { setExpanded(value => !value) })
   const open = useHandler(() => { onOpen(run.position) })
+  const auto = view.autoWrite?.state === 'running' ? view.autoWrite : undefined
+  const progress = auto && autoWriteProgress(auto, run.position.episode ?? auto.fromEpisode, t)
   const materials = live?.materials.map(({ documentId, position }) =>
     !position && documentId !== view.source.documentId
       ? view.supplements?.find(item => item.documentId === documentId)?.title ?? t('supplementRemoved')
       : locationLabel(view, position, t))
   return (
     <>
-      <div className={styles.progressRow}>
+      <div className={styles.progressRow} data-testid={auto ? 'auto-write-notice' : undefined}>
         <IconLoadingOutlineRegular aria-hidden="true" className={styles.spin} size={16} />
-        <button className={styles.cardOpen} onClick={open} title={t('openManuscript')} type="button">{placeLabel(view, run.position, t)}</button>
+        <button className={styles.cardOpen} onClick={open} title={progress ?? t('openManuscript')} type="button">
+          {placeLabel(view, run.position, t)}
+          {auto ? ' · ' + formatMessage(t('autoWriteRange'), { from: auto.fromEpisode, to: auto.toEpisode }) : null}
+        </button>
         <span className={styles.phase} role="status">{t(PHASES[live?.phase ?? 'reading'])}</span>
         {live ? <span className={styles.metrics}>{elapsedLabel(now - live.startedAt, t)}</span> : null}
         {live?.text && showCharacters
@@ -70,10 +76,13 @@ function WritingProgress({ view, run, source, drafts, showCharacters, disabled, 
         <button aria-expanded={expanded} aria-label={t('writingProcess')} className={styles.cardToggle} onClick={toggle} title={t('writingProcess')} type="button">
           <IconChevronDownOutlineRegular aria-hidden="true" size={14} />
         </button>
-        <Button disabled={disabled} onClick={onStop} variant="ghost">{t('writingCancel')}</Button>
+        <Button data-testid={auto ? 'auto-write-notice-stop' : undefined} disabled={disabled} onClick={onStop} variant="ghost">
+          {t(auto ? 'autoWriteStop' : 'writingCancel')}
+        </Button>
       </div>
       {expanded ? (
         <div className={styles.process} data-testid="writing-process">
+          {progress ? <p>{progress}</p> : null}
           {drafts}
           {live && now - live.activeAt >= QUIET_MS ? <p className={styles.muted} role="status">{t('writingQuiet')}</p> : null}
           <p>{formatMessage(t('processMaterials'), { materials: materials?.join(t('listSeparator')) || t('processNoMaterials') })}</p>

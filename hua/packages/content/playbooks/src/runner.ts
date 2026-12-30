@@ -126,6 +126,21 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     return cached
   }
 
+  function autoView(stored: StoredAutoWrite, keys: readonly number[]) {
+    const view = toAutoWriteView(stored, keys)
+    if (stored.state !== 'paused' || !stored.currentRunId
+      || (stored.pauseReason !== 'failed' && stored.pauseReason !== 'interrupted' && stored.pauseReason !== 'outcome_unknown')) return view
+    const id = stored.currentRunId
+    let reason = runMeta.get(id)?.reason
+    if (!reason) {
+      const run = storage(() => database.read(db => findRunById(db, id)))
+      if (run) reason = stoppedMeta(id, run.chainRunId)?.reason
+    }
+    const fallback = stored.pauseReason === 'outcome_unknown' ? 'HUA_CHAIN_OUTCOME_UNKNOWN'
+      : stored.pauseReason === 'interrupted' ? 'HUA_CHAIN_INTERRUPTED' : undefined
+    return { ...view, reason: reason ?? writingReason(view.chainErrorCode ?? fallback) }
+  }
+
   function runView(run: StoredScriptRun, meta = runMeta.get(run.id)): RunView {
     if (run.state === 'failed' || run.state === 'unknown' || run.state === 'interrupted') meta = stoppedMeta(run.id, run.chainRunId) ?? meta
     const progress = live.progress(run)
@@ -179,7 +194,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     }
     const auto = findActiveAutoWrite(db, work.id)
     if (auto) {
-      const { terminal: _terminal, ...view } = toAutoWriteView(auto, work.episodeKeys)
+      const { terminal: _terminal, ...view } = autoView(auto, work.episodeKeys)
       work.autoWrite = view
     }
   })
@@ -370,7 +385,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     else if (error.code === 'HUA_PLY_BUDGET_EXCEEDED' || error.code === 'HUA_PLY_BUDGET_UNAVAILABLE') reason = 'budget_exceeded'
     else if (error.code === 'HUA_PLY_MISSING_INPUT' || error.code === 'HUA_PLY_STALE_INPUT') reason = 'missing_input'
     pauseStoredAutoWrite(run.scriptId, auto.id, reason, run.position, {
-      currentRunId: isActiveRunState(run.state) ? runId : null,
+      currentRunId: runId,
       errorCode: unresolved ? 'HUA_PLY_OUTCOME_UNKNOWN' : error.code,
       chainErrorCode: cause instanceof ChainError ? cause.code : null,
     })
@@ -585,7 +600,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
   function notifyAutoWriteSettled(stored: StoredAutoWrite, episodeKeys: readonly number[]): void {
     permissions.delete(stored.id)
     try {
-      options.onAutoWriteSettled?.(toAutoWriteView(stored, episodeKeys), stored.origin)
+      options.onAutoWriteSettled?.(autoView(stored, episodeKeys), stored.origin)
     } catch (error) {
       options.logger?.warn('Auto-write settled listener failed', { error })
     }
@@ -839,7 +854,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
                 state: 'paused',
                 pauseReason: last.state === 'interrupted' ? 'interrupted' : 'failed',
                 position: last.position,
-                currentRunId: null,
+                currentRunId: last.id,
                 errorCode: last.errorCode ?? 'HUA_PLY_CHAIN_FAILED',
                 chainErrorCode: runMeta.get(last.id)?.chainErrorCode ?? null,
                 now: Date.now(),
@@ -1075,7 +1090,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
               position,
               completedSteps,
               writtenEpisodeKeys: writtenKeys,
-              currentRunId: active ? active.id : null,
+              currentRunId: active?.id ?? (last && last.state !== 'adopted' ? last.id : null),
               errorCode,
               chainErrorCode: (active && runMeta.get(active.id)?.chainErrorCode)
                 ?? (last && runMeta.get(last.id)?.chainErrorCode)
@@ -1153,7 +1168,9 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
         ...(versions.length && { candidateVersions: versions }),
         ...(unfinished && { stoppedRun: { runId: unfinished.runId, state: unfinished.state, ...(reason && { reason }) } }),
         ...(unfinished?.text && { unfinished: {
-          runId: unfinished.runId, state: unfinished.state, text: unfinished.text, continuable: isStopped(unfinished.state) && splitWrittenText(unfinished.text) !== undefined,
+          runId: unfinished.runId, state: unfinished.state, text: unfinished.text,
+          continuable: (view.actions.includes('estimate') || view.actions.includes('adopt'))
+            && isStopped(unfinished.state) && splitWrittenText(unfinished.text) !== undefined,
         } }),
       }
     },
@@ -1200,7 +1217,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
           || existing.prior.toEpisode !== request.toEpisode) {
           throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT', { scriptId: request.scriptId })
         }
-        const { terminal: _terminal, ...view } = toAutoWriteView(existing.prior, existing.keys)
+        const { terminal: _terminal, ...view } = autoView(existing.prior, existing.keys)
         return view
       }
 
@@ -1307,7 +1324,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       }))
 
       if (!reservation.created) {
-        const { terminal: _terminal, ...view } = toAutoWriteView(reservation.auto, reservation.keys)
+        const { terminal: _terminal, ...view } = autoView(reservation.auto, reservation.keys)
         return view
       }
 
@@ -1326,7 +1343,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       const latest = storage(() => database.read(db => {
         const loaded = script(db, request.scriptId)
         const found = findAutoWriteById(db, reservation.auto.id) ?? reservation.auto
-        return toAutoWriteView(found, loaded.episodeKeys)
+        return autoView(found, loaded.episodeKeys)
       }))
       const { terminal: _terminal, ...view } = latest
       return view
@@ -1371,7 +1388,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
         if (current && isActiveRunState(current.state)) reconcile(current.id)
       }
       const refreshed = storage(() => database.read(db => findAutoWriteById(db, id))) ?? stored
-      return toAutoWriteView(refreshed, keys)
+      return autoView(refreshed, keys)
     },
     run(step, quoteId, requestId) {
       checkRunIds(step)

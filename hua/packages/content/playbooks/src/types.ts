@@ -492,7 +492,10 @@ export interface AutoWriteView {
   readonly totalSteps: number
   /** 本次连写已完成整集采用且仍在目录中的显示集号。 */
   readonly writtenEpisodes: readonly number[]
+  /** 当前步骤的运行。失败暂停时保留，用于核对同一次调用。 */
   readonly currentRunId?: RunId
+  /** 该次运行停下的原因和安全的下一步。 */
+  readonly reason?: WritingReason
   readonly pauseReason?: AutoWritePauseReason
   /** 缺前置稿时指向最早缺少的位置。 */
   readonly missing?: Position

@@ -901,6 +901,37 @@ describe('写作过程', () => {
     await waitFor(() => { expect(estimate).toHaveBeenCalledWith(expect.objectContaining({ continueFrom: stopped, candidate: { runId: candidate } })) })
   })
 
+  it('重写停下后手改正式稿并保存，关闭与找回提示都保留采用入口', async () => {
+    const { open, adopt, work, playbooks, actions, follow, execute } = setup()
+    await adopt(at.outline)
+    const runId = brandString<RunId>(uuidv7())
+    actions.readScript = async (id, focus) => {
+      const view = playbooks.read(id, focus)
+      return view.focus.stepId === at.outline.stepId ? {
+        ...view, unfinished: { runId, state: 'cancelled', text: '重写到一半', continuable: true },
+      } : view
+    }
+    await open()
+    fireEvent.click(steps()[0]!)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    expect(primary().textContent).toBe(zh.continueWritten)
+    fireEvent.click(button(zh.unfinishedView))
+    fireEvent.click(button(zh.unfinishedLeave))
+    fireEvent.change(editor(), { target: { value: '手改正式稿' } })
+    fireEvent.keyDown(editor(), { key: 's', ctrlKey: true })
+    await waitFor(() => { expect(steps()[0]!.dataset.status).toBe('edited') })
+    expect(follow.mock.calls.at(-1)![1].unfinishedRunId).toBeUndefined()
+    expect(screen.queryByText(zh.restartWriting)).toBeNull()
+    expect(screen.queryByText(zh.continueWritten)).toBeNull()
+    fireEvent.click(button(zh.dismissWriting))
+    expect(primary().textContent).toBe(zh.barAmend)
+    fireEvent.click(steps()[0]!)
+    expect(primary().textContent).toBe(zh.barAmend)
+    fireEvent.click(primary())
+    await waitFor(() => { expect(playbooks.read(work.id, at.outline).checkpoints.at(-1)?.version).toBe(2) })
+    expect(execute).toHaveBeenCalledOnce()
+  })
+
   it('改写停在半途时先显示正式稿，可切换查看未完成的内容', async () => {
     const { open, actions, playbooks, adopt } = setup()
     await adopt(at.outline)
@@ -1912,7 +1943,7 @@ it('无法读取的附件提示错误，保留填写的资料名称', async () =
 
 describe('分集自动连写界面', () => {
   it('集范围选择器展示范围与预计费用，启动后跨集推进并支持中途停止保留已采用各集', async () => {
-    const { open, work, playbooks, execute, actions } = setup({ method: SAMPLE_METHOD_DEF, episodes: 4 })
+    const { open, work, playbooks, execute, actions, announceWriting } = setup({ method: SAMPLE_METHOD_DEF, episodes: 4 })
     const slow = Promise.withResolvers<undefined>()
     vi.spyOn(actions, 'estimateAutoWrite').mockImplementationOnce(async request => {
       await slow.promise
@@ -1966,17 +1997,85 @@ describe('分集自动连写界面', () => {
       })
       expect(playbooks.read(work.id).activeRun?.position.episode).toBe(3)
     })
-    await waitFor(() => {
-      expect(screen.getByTestId('auto-write-notice').textContent).toContain('正在连写第 1–3 集')
-    })
-
-    fireEvent.click(screen.getByTestId('auto-write-notice-stop'))
+    await announceWriting(work.id, { text: '正在写第三集', elapsedMs: 42_000 })
+    const row = within(await screen.findByTestId('auto-write-notice'))
+    await row.findByText(zh.phaseWriting)
+    expect(row.getByText(/已用 4\d 秒/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: zh.writingCancel })).toBeNull()
+    expect(screen.getAllByRole('button', { name: zh.autoWriteStop })).toHaveLength(1)
+    fireEvent.click(row.getByRole('button', { name: zh.writingProcess }))
+    expect(screen.getByTestId('writing-process').textContent).toContain('正在连写第 1–3 集')
+    fireEvent.click(button(zh.manuscriptExpand))
+    expect(within(screen.getByRole('toolbar', { name: zh.barLabel })).getByText(zh.phaseWriting)).toBeTruthy()
+    fireEvent.click(button(zh.autoWriteStop))
     gateEp3.resolve(undefined)
     await waitFor(() => {
       expect(playbooks.read(work.id).autoWrite).toBeUndefined()
     })
     expect(playbooks.handoff(work.id, 1)).toBeDefined()
     expect(playbooks.handoff(work.id, 2)).toBeDefined()
+  })
+
+  it.each([
+    ['QUOTA', 'failed', zh.writeQuota, '半集正文'],
+    ['TIMEOUT', 'unknown', zh.writeTimeout, ''],
+    ['STREAM_CLOSED', 'unknown', zh.writeOffline, '半集正文'],
+  ] as const)('连写因 %s 暂停，当前步骤只解释一次，关闭后可找回', async (code, state, message, text) => {
+    const { open, execute, actions, playbooks } = setup({ method: SAMPLE_METHOD_DEF })
+    execute.mockResolvedValueOnce({
+      status: state, errorCode: state === 'failed' ? 'HUA_CHAIN_MODEL_UNAVAILABLE' : 'HUA_CHAIN_OUTCOME_UNKNOWN',
+      diagnostics: [{ code, message: '原始诊断' }], usage: { currency: 'CNY', amount: 0, metrics: { calls: 1 } },
+    })
+    actions.readScript = async (id, focus) => {
+      const view = playbooks.read(id, focus)
+      const stopped = view.stoppedRun
+      return text && stopped ? { ...view, unfinished: { ...stopped, text, continuable: state === 'failed' } } : view
+    }
+    await open()
+    fireEvent.click(screen.getByTestId('writing-episode'))
+    await waitFor(() => { expect(screen.getByTestId<HTMLButtonElement>('auto-write-start').disabled).toBe(false) })
+    fireEvent.click(screen.getByTestId('auto-write-start'))
+    await screen.findByTestId('auto-write-end')
+    expect(screen.getAllByText(message)).toHaveLength(1)
+    expect(primary().textContent).toBe(state === 'failed' ? zh.continueWritten : zh.writingReconcile)
+    if (text) expect(screen.getByTestId('unfinished-manuscript').textContent).toBe(text)
+    fireEvent.click(button(zh.dismissWriting))
+    expect(screen.queryByText(message)).toBeNull()
+    fireEvent.click(steps()[0]!)
+    expect(screen.getAllByText(message)).toHaveLength(1)
+    expect(execute).toHaveBeenCalledOnce()
+  })
+
+  it('连写暂停时其他集能找回自己的未完成稿，缺前置稿时保留补写入口', async () => {
+    const { open, execute, actions, playbooks, follow } = setup({ method: SAMPLE_METHOD_DEF })
+    const runId = brandString<RunId>(uuidv7())
+    execute.mockResolvedValueOnce({
+      status: 'failed', errorCode: 'HUA_CHAIN_MODEL_UNAVAILABLE', diagnostics: [{ code: 'QUOTA', message: '' }],
+      usage: { currency: 'CNY', amount: 0, metrics: { calls: 1 } },
+    })
+    actions.readScript = async (id, focus) => {
+      const view = playbooks.read(id, focus)
+      return view.focus.episode === 2 ? {
+        ...view, stoppedRun: { runId, state: 'interrupted', reason: 'writeInterrupted' },
+        unfinished: { runId, state: 'interrupted', text: '第二集草稿', continuable: true },
+      } : view
+    }
+    await open()
+    fireEvent.click(screen.getByTestId('writing-episode'))
+    await waitFor(() => { expect(screen.getByTestId<HTMLButtonElement>('auto-write-start').disabled).toBe(false) })
+    fireEvent.click(screen.getByTestId('auto-write-start'))
+    await screen.findByTestId('auto-write-end')
+    await choose('writing-episode', /^第 2 集/)
+    await screen.findByText(zh.writeInterrupted)
+    expect(screen.getByTestId('auto-write-notice').textContent).toContain(zh.writeQuota)
+    expect(primary().textContent).toContain('先完成')
+    expect(screen.queryByText(zh.restartWriting)).toBeNull()
+    expect(follow.mock.calls.at(-1)![1].unfinishedRunId).toBeUndefined()
+    fireEvent.click(button(zh.dismissWriting))
+    fireEvent.click(steps()[0]!)
+    await screen.findByText(zh.writeInterrupted)
+    expect(screen.getByTestId('unfinished-manuscript').textContent).toBe('第二集草稿')
+    expect(execute).toHaveBeenCalledOnce()
   })
 
   it('连写遇到候选诊断或缺失前置阶段时停在对应集，确认或失败后可继续与重试', async () => {

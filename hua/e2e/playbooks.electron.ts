@@ -1244,13 +1244,21 @@ test('分集自动连写展示集范围与预计费用，实时推进多集并�
     await expect(page.getByTestId('writing-episode')).toHaveAttribute('data-value', '2')
     await expect(live).toContainText('渡船失联，雾笛在海面回响')
     const notice = detail.getByTestId('auto-write-notice')
-    await expect(notice).toContainText('正在连写第 1–3 集 · 当前第 2 集（2/3）')
+    await expect(notice).toContainText('第 2 集 · 剧本')
+    await expect(notice).toContainText('正在写正文')
+    await expect(notice).toContainText(/已用 \d+ 秒/)
+    await expect(detail.getByRole('button', { name: /^停止(连写)?$/ })).toHaveCount(1)
     await captureThemes(page, 'auto-write-2-running')
+    const processToggle = notice.getByRole('button', { name: '过程' })
+    await processToggle.click()
+    await expect(detail.getByTestId('writing-process')).toContainText('正在连写第 1–3 集 · 当前第 2 集（2/3）')
+    await processToggle.click()
 
-    // 连写途中展开集选择器，可查看已完成集数、当前正在写的集和停止操作。
+    // 连写途中展开集选择器，可查看已完成集数和当前正在写的集。
     await page.getByTestId('writing-episode').click()
     await expect(popover.getByText('已完成 1 / 4 集', { exact: true })).toBeVisible()
     await expect(popover.getByTestId('auto-write-row')).toContainText('正在连写第 1–3 集 · 当前第 2 集（2/3）')
+    await expect(page.getByTestId('auto-write-notice-stop')).toHaveCount(1)
     await captureThemes(page, 'auto-write-3-scope-open')
     await page.keyboard.press('Escape')
 

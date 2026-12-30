@@ -674,6 +674,7 @@ export const en = {
   autoWriteStop: 'Stop auto-write',
   autoWriteEnd: 'End auto-write',
   autoWriteRunning: 'Auto-writing Ep {from}–{to} · now on Ep {episode} ({completed}/{total})',
+  autoWritePausedAt: 'Auto-write paused at Ep {episode}',
   autoWritePaused: 'Paused at Ep {episode}: {reason}',
   autoWriteGoEpisode: 'Open Ep {episode}',
   autoWriteGoUpstream: 'Open earlier stage',
@@ -683,9 +684,7 @@ export const en = {
   autoWriteReasonBudget: 'Remaining session budget is not enough for the next step',
   autoWriteReasonBudgetUnavailable: 'Session budget or model unit price could not be verified',
   autoWriteReasonFailed: 'This step did not finish',
-  autoWriteReasonInterrupted: 'Writing was interrupted',
   autoWriteReasonReady: 'Ready to continue',
-  autoWriteReasonUnknown: 'Check the last step result before continuing',
 } as const
 
 export type PlaybooksLocaleKey = keyof typeof en
@@ -1347,6 +1346,7 @@ export const zh: Record<PlaybooksLocaleKey, string> = {
   autoWriteStop: '停止连写',
   autoWriteEnd: '结束连写',
   autoWriteRunning: '正在连写第 {from}–{to} 集 · 当前第 {episode} 集（{completed}/{total}）',
+  autoWritePausedAt: '连写已停在第 {episode} 集',
   autoWritePaused: '第 {episode} 集已停下：{reason}',
   autoWriteGoEpisode: '打开第 {episode} 集',
   autoWriteGoUpstream: '去完成前置稿',
@@ -1356,9 +1356,7 @@ export const zh: Record<PlaybooksLocaleKey, string> = {
   autoWriteReasonBudget: '会话剩余预算不足',
   autoWriteReasonBudgetUnavailable: '无法核对会话预算或模型未设单价',
   autoWriteReasonFailed: '这一步没有写成',
-  autoWriteReasonInterrupted: '写作中断了',
   autoWriteReasonReady: '可以继续连写',
-  autoWriteReasonUnknown: '上一步结果尚不明确，请先核对',
 }
 
 /** 各步骤状态的说法。 */
