@@ -11,6 +11,7 @@
     { "path": "../../../../packages/session/session-projection" },
     { "path": "../../../../packages/session/session-title" },
     { "path": "../../canvas/canvas" },
+    { "path": "../../content/documents" },
     { "path": "../../foundation/contracts" },
     { "path": "../../generation/generation" }
   ]

@@ -135,7 +135,7 @@ function summary(work: ScriptView) {
     && active.position.episode === work.focus.episode
   return {
     status: 'script', scriptId: work.id, revision: work.revision, position: { ...work.focus }, actions: [...work.actions],
-    episodeCount: work.episodeCount,
+    source: { ...work.source }, episodeCount: work.episodeCount,
     ...(work.suggestedEpisodeCount && { suggestedEpisodeCount: work.suggestedEpisodeCount }),
     ...(work.creativeNotes && { creativeNotes: work.creativeNotes }),
     ...(latest && receipt(latest)),

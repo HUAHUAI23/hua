@@ -228,11 +228,7 @@ async function openWritingStep(sessionBudget: number, model?: string, episodes =
   await first.ctx.plugin(Approval)
   await first.ctx.plugin(kit)
   await first.ctx.plugin(policy, { autonomy: 'ask_every_time', singleCallThreshold: 1, sessionBudget })
-  const canvas = first.ctx.canvas.create({ title: '主画布' })
-  const agent = await first.openSession('ui-session')
-  first.ctx.canvas.bindSession(canvas.id, agent.session.id)
-  const scope = { kind: 'canvas', id: canvas.id } as const
-
+  const scope = playbooks.WRITING_SCOPE
   const ownerA = first.makePeer({ kind: 'owner' })
   const definition = model ? {
     ...METHOD_DEF,
@@ -264,8 +260,58 @@ async function openWritingStep(sessionBudget: number, model?: string, episodes =
     ...work.focus,
   }
 
+  const agent = await first.openSession(playbooks.writingSessionId(work.id))
   return { state, first, agent, ownerA, scope, work, step }
 }
+
+it('没有工作区时同名作品并发打开只各建一个会话，归档、恢复和删除跟随作品', async () => {
+  const { first, state } = await createPlaybooksHostFixture()
+  const { ctx } = first
+  const scope = playbooks.WRITING_SCOPE
+  const methodId = ctx.playbooks.publish(scope, METHOD_DEF).id
+  const create = (text: string) => ctx.playbooks.createFromText(scope, {
+    title: '来信', methodId, text, requestId: brandString<RequestId>(uuidv7()),
+  }, 'person')
+  const one = create('灯塔')
+  const two = create('雪原')
+  expect(ctx.playbooks.listMethods(scope).defaultMethod?.id).toBe(methodId)
+  const a = playbooks.writingSessionId(one.id)
+  const b = playbooks.writingSessionId(two.id)
+  const archived = new Set<SessionId>()
+  const open = vi.fn(async ({ sessionId }: { sessionId: SessionId, cwd: string }) => {
+    await first.openSession(sessionId)
+    return { sessionId }
+  })
+  ctx.provide('workspaceRegistry', {
+    get archivedSessionIds() { return [...archived] },
+    archiveSession: vi.fn(async (id: SessionId) => { archived.add(id) }),
+    unarchiveSession: vi.fn(async (id: SessionId) => { archived.delete(id) }),
+  })
+  ctx.provide('sessionController', {
+    resolveAgent: async () => ({ error: { code: 'session/not-found' } }), create: open,
+  })
+  vi.stubEnv('HUA_HOME', state.home)
+  onTestFinished(() => { vi.unstubAllEnvs() })
+  const ensure = (id: ScriptView['id']) => ctx.playbooks.ensureSession!(id)
+  expect(await Promise.all([ensure(one.id), ensure(two.id), ensure(one.id)])).toEqual([a, b, a])
+  expect(open).toHaveBeenCalledTimes(2)
+  expect(open).toHaveBeenCalledWith({ sessionId: a, cwd: join(state.home, 'writing', one.id) })
+  expect(open).toHaveBeenCalledWith({ sessionId: b, cwd: join(state.home, 'writing', two.id) })
+  expect(state.workspaces).toHaveLength(0)
+  expect(state.canvases.size).toBe(0)
+  const edit = { scriptId: one.id, expectedRevision: one.revision }
+  const saved = ctx.playbooks.update(edit, { kind: 'archive' })
+  expect([...archived]).toEqual([a])
+  expect(() => ensure(one.id)).toThrow('HUA_PLY_NOT_FOUND')
+  const restored = ctx.playbooks.update({ ...edit, expectedRevision: saved.revision }, { kind: 'unarchive' })
+  expect(await ensure(one.id)).toBe(a)
+  expect(archived.size).toBe(0)
+  ctx.playbooks.remove({ ...edit, expectedRevision: restored.revision })
+  expect([...archived]).toEqual([a])
+  expect(() => ensure(one.id)).toThrow('HUA_PLY_NOT_FOUND')
+  expect(await ensure(two.id)).toBe(b)
+  expect(open).toHaveBeenCalledTimes(2)
+})
 
 it('工作台逐集写作与采纳只产生三次写稿请求，不向会话投递完成消息', async () => {
   const { first, ownerA, agent, work } = await openWritingStep(1, undefined, 3)
@@ -290,7 +336,7 @@ it('助手发起的写作在稿件完成后只唤醒原会话一次，即使没�
   const { first, agent, scope, step } = await openWritingStep(1)
   const run = playbooks.runWithPlaybookToolInvocation({
     author: { author: 'agent', sessionId: agent.id, callId: ToolCallId('write') },
-    owner: agent, scope, canvasId: scope.id, approved: () => true,
+    owner: agent, scope, approved: () => true,
   }, () => {
     const quote = first.ctx.playbooks.estimate(step)
     return first.ctx.playbooks.run(step, quote.id, brandString<RequestId>(uuidv7()))
@@ -302,7 +348,7 @@ it('助手发起的写作在稿件完成后只唤醒原会话一次，即使没�
   expect(first.adapter.requests[1]?.messages.some(message => message.source?.kind === 'tool-jobs')).toBe(true)
 })
 
-it.each(['automatic', 'open', 'create', 'cwd'] as const)('普通会话经 %s 写作，脱离工具调用后仍以原作用域自动采纳', async mode => {
+it.each(['automatic', 'open', 'create', 'cwd'] as const)('普通会话经 %s 发起，作品会话接收通知并独立于画布自动采纳', async mode => {
   const { state, first } = await createPlaybooksHostFixture()
   const { ctx } = first
   await ctx.plugin(kit)
@@ -315,33 +361,35 @@ it.each(['automatic', 'open', 'create', 'cwd'] as const)('普通会话经 %s 写
     const canvas = ctx.canvas.create({ title: '渡口' })
     ctx.canvasSelection.select(ctx.canvas, agent.session, canvas.id, mode)
   }
-  const run = ctx.canvasSelection.run(call, () => {
-    const scope = mode === 'cwd' ? { kind: 'project', id: projectId } as const
-      : { kind: 'canvas', id: ctx.canvasSelection.target(ctx.canvas, agent.session, call) } as const
-    return playbooks.runWithPlaybookToolInvocation({
-      author: { author: 'agent', sessionId: agent.id, callId: ToolCallId('write') },
-      owner: agent, scope, ...(scope.kind === 'canvas' && { canvasId: scope.id }), approved: () => true,
-    }, () => {
-      const method = ctx.playbooks.publish(scope, {
-        ...METHOD_DEF, formatVersion: 2, stages: [{ id: stageId, title: '初稿', steps: [{
-          id: stepId, title: '剧本', instruction: '写全剧', scope: 'series', checkpoint: 'auto_if_ready', context: [{ kind: 'source' }],
-        }] }],
-      })
-      const doc = ctx.documents.create(scope, { kind: 'text', title: '原文', content: '雨夜', author: 'person' })
-      const work = ctx.playbooks.create(scope, { title: '渡口', methodId: method.id, source: { documentId: doc.id, version: 1 } })
-      const step = { scriptId: work.id, expectedRevision: work.revision, ...work.focus }
-      const quote = ctx.playbooks.estimate(step)
-      return ctx.playbooks.run(step, quote.id, brandString<RequestId>(uuidv7()))
+  const scope = playbooks.WRITING_SCOPE
+  const access = {
+    author: { author: 'agent' as const, sessionId: agent.id, callId: ToolCallId('write') },
+    owner: agent, scope, approved: () => true,
+  }
+  const work = playbooks.runWithPlaybookToolInvocation(access, () => {
+    const method = ctx.playbooks.publish(scope, {
+      ...METHOD_DEF, formatVersion: 2, stages: [{ id: stageId, title: '初稿', steps: [{
+        id: stepId, title: '剧本', instruction: '写全剧', scope: 'series', checkpoint: 'auto_if_ready', context: [{ kind: 'source' }],
+      }] }],
     })
+    const doc = ctx.documents.create(scope, { kind: 'text', title: '原文', content: '雨夜', author: 'person' })
+    return ctx.playbooks.create(scope, { title: '渡口', methodId: method.id, source: { documentId: doc.id, version: 1 } })
   })
-  vi.spyOn(ctx.canvasSelection, 'active').mockReturnValue(undefined)
-  await first.waitForWriting(run, agent.id)
-  await agent.whenIdle()
-  expect(ctx.playbooks.read(run.scriptId).checkpoints).toMatchObject([{ runId: run.id, kind: 'adopt' }])
-  expect(first.adapter.requests).toHaveLength(2)
+  const writer = await first.openSession(playbooks.writingSessionId(work.id))
+  const run = ctx.canvasSelection.run(call, () => playbooks.runWithPlaybookToolInvocation(access, () => {
+    const step = { scriptId: work.id, expectedRevision: work.revision, ...work.focus }
+    const quote = ctx.playbooks.estimate(step)
+    return ctx.playbooks.run(step, quote.id, brandString<RequestId>(uuidv7()))
+  }))
   state.workspaces.length = 0
   state.canvases.clear()
-  expect(() => ctx.chains.get(run.chainRunId!)).toThrow()
+  await first.waitForWriting(run, writer.id)
+  await writer.whenIdle()
+  expect(ctx.playbooks.read(run.scriptId).checkpoints).toMatchObject([{ runId: run.id, kind: 'adopt' }])
+  expect(first.adapter.requests).toHaveLength(2)
+  expect(ctx.jobs.list(agent.id)).toHaveLength(0)
+  expect(ctx.chains.get(run.chainRunId!, writer.id).id).toBe(run.chainRunId)
+  expect(() => ctx.chains.get(run.chainRunId!, agent.id)).toThrow('HUA_CHAIN_FORBIDDEN')
 })
 
 it.each(['job-limit', 'throw', 'cancel'] as const)('派发同步结束（%s）不保留待补发会话', async mode => {
@@ -356,7 +404,7 @@ it.each(['job-limit', 'throw', 'cancel'] as const)('派发同步结束（%s）�
   }
   const dispatch = () => playbooks.runWithPlaybookToolInvocation({
     author: { author: 'agent', sessionId: agent.id, callId: ToolCallId('write') },
-    owner: agent, scope, canvasId: scope.id, approved: () => true,
+    owner: agent, scope, approved: () => true,
   }, () => {
     const quote = ctx.playbooks.estimate(step)
     return ctx.playbooks.run(step, quote.id, brandString<RequestId>(uuidv7()))
@@ -466,7 +514,7 @@ it('工作台无法读取会话用量时停止派发并说明无法核对预算'
   expect(first.stream).not.toHaveBeenCalled()
 })
 
-it('按认证 Peer、实时画布域和单次报价台账执行 Remote 估价、派发与采纳', async () => {
+it('按认证 Peer、文字创作域和单次报价台账执行 Remote 估价、派发与采纳', async () => {
   const { state, first, agent, ownerA, scope, work, step } = await openWritingStep(1)
   const approval = vi.spyOn(first.ctx.approval, 'request').mockResolvedValue('rejected')
   const ownerB = first.makePeer({ kind: 'owner' })
@@ -569,9 +617,7 @@ it('按认证 Peer、实时画布域和单次报价台账执行 Remote 估价、
 it.each(['person', 'agent', 'open'])('冷启动核对 %s 发起的中断写作与已提交检查点，仅助手保留待投递记录', async author => {
   const { state, first, reopen } = await createPlaybooksHostFixture()
   const canvas = first.ctx.canvas.create({ title: '恢复画布' })
-  const agent = await first.openSession('recover-session')
-  first.ctx.canvas.bindSession(canvas.id, agent.session.id)
-  const scope = { kind: 'canvas', id: canvas.id } as const
+  const scope = playbooks.WRITING_SCOPE
   const peer = first.makePeer({ kind: 'owner' })
 
   const method = await first.invoke<MethodSnapshot>(peer, 'publish', { scope, definition: METHOD_DEF })
@@ -605,6 +651,7 @@ it.each(['person', 'agent', 'open'])('冷启动核对 %s 发起的中断写作�
   const workA = await first.invoke<ScriptView>(peer, 'update', {
     edit: { scriptId: workADraft.id, expectedRevision: 1 }, change: { kind: 'setEpisodeCount', count: 1, confirmed: false },
   })
+  const agent = await first.openSession(playbooks.writingSessionId(workA.id))
   const stepA: Step = { scriptId: workA.id, expectedRevision: 2, ...workA.focus }
   const quoteA = await first.invoke<Quote>(peer, 'estimate', { step: stepA })
   const reqA = brandString<RequestId>(uuidv7())
@@ -619,7 +666,7 @@ it.each(['person', 'agent', 'open'])('冷启动核对 %s 发起的中断写作�
     ? await first.invoke<RunView>(peer, 'run', { step: stepA, quoteId: quoteA.id, requestId: reqA })
     : first.ctx.canvasSelection.run(call, () => playbooks.runWithPlaybookToolInvocation({
       author: { author: 'agent', sessionId: writer.id, callId: ToolCallId('write') },
-      owner: writer, scope, canvasId: canvas.id, approved: () => true,
+      owner: writer, scope, approved: () => true,
     }, () => first.ctx.playbooks.run(stepA, quoteA.id, reqA)))
   await enteredStream.promise
 
@@ -635,6 +682,7 @@ it.each(['person', 'agent', 'open'])('冷启动核对 %s 发起的中断写作�
   const workB = await first.invoke<ScriptView>(peer, 'update', {
     edit: { scriptId: workBDraft.id, expectedRevision: 1 }, change: { kind: 'setEpisodeCount', count: 1, confirmed: false },
   })
+  await first.openSession(playbooks.writingSessionId(workB.id))
   const stepB: Step = { scriptId: workB.id, expectedRevision: 2, ...workB.focus }
   const quoteB = await first.invoke<Quote>(peer, 'estimate', { step: stepB })
   const runB = await first.invoke<RunView>(peer, 'run', {
@@ -664,8 +712,8 @@ it.each(['person', 'agent', 'open'])('冷启动核对 %s 发起的中断写作�
   expect(first.stream).toHaveBeenCalledTimes(2)
   const crashedSnapshot = first.database.backup()
   holdStream.resolve(undefined)
-  await first.waitForWriting(runA, writer.id)
-  await writer.whenIdle()
+  await first.waitForWriting(runA, agent.id)
+  await agent.whenIdle()
   await first.close()
   await rm(`${state.dbPath}-wal`, { force: true })
   await rm(`${state.dbPath}-shm`, { force: true })
@@ -689,10 +737,10 @@ it.each(['person', 'agent', 'open'])('冷启动核对 %s 发起的中断写作�
   expect(afterB.checkpoints[0]).toMatchObject({ runId: runB.id, kind: 'adopt', seq: 1, version: 1 })
   expect(restarted.ctx.documents.list(scope, { kind: 'script' })).toHaveLength(1)
   expect(playbooks.pendingWritingNotices(restarted.database)).toEqual(author === 'person' ? [] : [{
-    id: runA.id, sessionId: writer.id, chainRunId: runA.chainRunId, state: 'interrupted',
+    id: runA.id, scriptId: workA.id, sessionId: agent.id, chainRunId: runA.chainRunId, state: 'interrupted',
   }])
   expect(restarted.stream).not.toHaveBeenCalled()
-  const restored = await restarted.openSession(writer.id)
+  const restored = await restarted.openSession(agent.id)
   restarted.ctx.provide('sessionController', { resolveAgent: () => ({ agent: restored }) })
   await restarted.ctx.plugin({
     name: 'writing-recovery',

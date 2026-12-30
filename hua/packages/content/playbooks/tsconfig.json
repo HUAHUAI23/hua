@@ -5,6 +5,8 @@
   "references": [
     { "path": "../../../../vendor/cordis" },
     { "path": "../../../../packages/attachment/attachment" },
+    { "path": "../../../../packages/api/session-controller/tsconfig.host.json" },
+    { "path": "../../../../packages/workspace/workspace" },
     { "path": "../../../../packages/core/agent" },
     { "path": "../../../../packages/core/session" },
     { "path": "../../../../packages/jobs/jobs" },

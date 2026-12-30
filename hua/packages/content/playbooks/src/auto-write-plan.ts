@@ -2,7 +2,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ChainRequest, Chains } from '@hua/chains'
-import type { DocumentScope } from '@hua/documents'
+import { writingSessionId, type ScriptId } from './types.ts'
 import type { CostEstimate } from '@hua/generation'
 import { PlaybookError } from './errors.ts'
 import { stepGuidance } from './guidance.ts'
@@ -62,7 +62,7 @@ type StepGrant = {
 }
 
 /** 当前会话、价格与计费来源的标识，只用于核对本次授权。 */
-export type AutoWriteStamp = (scope: DocumentScope, route: Quote['route']) => string
+export type AutoWriteStamp = (scriptId: ScriptId, route: Quote['route']) => string
 
 function location(work: ScriptState, { position }: Slot) {
   const episodeKey = position.episode === null ? null : work.episodeKeys[position.episode - 1]
@@ -81,7 +81,7 @@ export function checkAutoDispatch(work: ScriptState, remaining: readonly StepGra
   const first = remaining[0]
   const last = remaining.at(-1)
   if (!first || !last || !samePosition(first.position, quote.step) || !isDeepStrictEqual(first.route, quote.route)
-    || first.binding !== (stamp?.(work.method.scope, quote.route) ?? '')
+    || first.binding !== (stamp?.(work.id, quote.route) ?? '')
     || first.ceiling.currency !== quote.ceiling.currency || quote.ceiling.amount > first.ceiling.amount) {
     throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
   }
@@ -114,9 +114,9 @@ export function planAutoWrite(
   work: ScriptState,
   request: AutoWriteRequest,
   chains: Pick<Chains, 'estimate' | 'outcome'> & {
-    estimate(req: ChainRequest, sessionId?: undefined, model?: StepDefinition['model']): CostEstimate
+    estimate(req: ChainRequest, sessionId?: ReturnType<typeof writingSessionId>, model?: StepDefinition['model']): CostEstimate
   },
-  resolveRoute?: (scope: DocumentScope, model: StepDefinition['model']) => NonNullable<Quote['route']>,
+  resolveRoute?: (scriptId: ScriptId, model: StepDefinition['model']) => NonNullable<Quote['route']>,
   stamp?: AutoWriteStamp,
 ): PlannedAutoWrite {
   if (!Number.isSafeInteger(request.expectedRevision) || request.expectedRevision < 1) {
@@ -141,7 +141,7 @@ export function planAutoWrite(
   const fromEpisode = firstSlot.position.episode ?? 1
   if (request.toEpisode < fromEpisode) throw new PlaybookError('HUA_PLY_INVALID_POSITION')
 
-  const firstRoute = resolveRoute?.(work.method.scope, firstSlot.definition.model)
+  const firstRoute = resolveRoute?.(work.id, firstSlot.definition.model)
   const firstStepInput = {
     scriptId: work.id,
     expectedRevision: work.revision,
@@ -149,21 +149,21 @@ export function planAutoWrite(
   }
   const firstChains: Pick<Chains, 'estimate' | 'outcome'> = firstRoute?.mode === 'step'
     ? {
-        estimate: req => chains.estimate(req, undefined, { provider: firstRoute.provider, model: firstRoute.model }),
+        estimate: req => chains.estimate(req, writingSessionId(work.id), { provider: firstRoute.provider, model: firstRoute.model }),
         outcome: id => chains.outcome(id),
       }
-    : { estimate: req => chains.estimate(req), outcome: id => chains.outcome(id) }
+    : { estimate: req => chains.estimate(req, writingSessionId(work.id)), outcome: id => chains.outcome(id) }
   const firstPrepared = quoteStep(work, firstStepInput, firstChains, firstRoute)
 
   const grants: StepGrant[] = []
   function grant(slot: Slot, route: Quote['route'], ceiling: CostEstimate) {
     grants.push({
-      ...location(work, slot), route, ceiling, binding: stamp?.(work.method.scope, route) ?? '',
+      ...location(work, slot), route, ceiling, binding: stamp?.(work.id, route) ?? '',
     })
   }
   grant(firstSlot, firstRoute, firstPrepared.quote.ceiling)
   for (const slot of slots.slice(1)) {
-    const route = resolveRoute?.(work.method.scope, slot.definition.model)
+    const route = resolveRoute?.(work.id, slot.definition.model)
     const guidance = stepGuidance(work.method, stage, slot.definition)
     const syntheticRequest: ChainRequest<'screenplay'> = {
       chain: 'screenplay',
@@ -190,8 +190,8 @@ export function planAutoWrite(
     let raw: CostEstimate
     try {
       raw = route?.mode === 'step'
-        ? chains.estimate(syntheticRequest, undefined, { provider: route.provider, model: route.model })
-        : chains.estimate(syntheticRequest)
+        ? chains.estimate(syntheticRequest, writingSessionId(work.id), { provider: route.provider, model: route.model })
+        : chains.estimate(syntheticRequest, writingSessionId(work.id))
     } catch (cause) {
       throw mapRunError(cause)
     }

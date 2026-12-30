@@ -367,7 +367,7 @@ describe('product profile LLM pricing & limits resolution without static routes'
     expect(approvalRequests).toHaveLength(0)
 
     // 4. Playbooks workbench synchronous estimate & run without static routes.
-    const pbScope = { kind: 'canvas', id: dsSession.canvasId } as const
+    const pbScope = playbooks.WRITING_SCOPE
     const stageId = brandString<playbooks.StageId>('draft')
     const stepId = brandString<playbooks.StepId>('write')
     const method = ctx.playbooks.publish(pbScope, {
@@ -387,6 +387,7 @@ describe('product profile LLM pricing & limits resolution without static routes'
       methodId: method.id,
       source: { documentId: srcDoc.id, version: 1 },
     })
+    await openSession(playbooks.writingSessionId(script.id), { provider: 'deepseek', model: 'deepseek-flash' })
     const pbQuote = ctx.playbooks.estimate({
       scriptId: script.id,
       expectedRevision: script.revision,

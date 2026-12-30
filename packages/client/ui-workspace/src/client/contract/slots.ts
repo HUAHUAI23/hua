@@ -317,6 +317,8 @@ export type WorkspaceBrowserInjected = {
     query: string,
     signal: AbortSignal,
   ) => Promise<{ items: readonly SessionSearchResultItem[]; hasMore: boolean }>
+  /** Omit Sessions whose navigation belongs to a separate view. */
+  sessionVisible?: (id: SessionId) => boolean
   /** Maximum number of merged rows rendered for one search. */
   searchResultLimit: number
   /** Open the Session rename dialog (a row title double-click); the rename action entry raises the same request. */

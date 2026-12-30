@@ -5,6 +5,7 @@ import { createUserMessage, type MessageId, type UserMessage } from '@deepseek-a
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { Remote, TypertRemoteService, type RemoteStream } from '@deepseek-ai/dsh-typert-protocol'
+import { writingSessionId } from '@hua/playbooks/types'
 import { CanvasIdSchema } from '@hua/contracts'
 import type { ComposeScope } from '@hua/compose/types'
 import type { CanvasId, MediaObjectId } from '@hua/ids'
@@ -101,14 +102,14 @@ export class WritingContext extends TypertRemoteService {
   }
 
   /**
-   * @param sessionId - 工作区嵌入的画布主会话。
+   * @param sessionId - 当前作品专属会话。
    * @param focus - 客户端显示的作品和位置，不授予访问权限。
    * @param signal - 切换作品、步骤或离开工作区时取消。
    * @returns 位置生效通知，断开订阅即释放。
    */
   @Remote({ mode: 'stream' })
   async *follow(sessionId: SessionId, focus: WritingFocus, signal: AbortSignal): RemoteStream<boolean> {
-    if (signal.aborted) return
+    if (signal.aborted || sessionId !== writingSessionId(focus.scriptId)) return
     const end = Promise.withResolvers<void>()
     const close = () => { end.resolve() }
     signal.addEventListener('abort', close, { once: true })

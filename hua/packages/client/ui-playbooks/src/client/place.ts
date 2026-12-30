@@ -1,7 +1,6 @@
 /** 在本机记住打开的作品、稿件面板布局和未保存的修改，切换页面或重启后恢复。 */
 import type { Review } from './SelectionEditor.tsx'
 import type { DocumentId } from '@hua/documents/types'
-import type { CanvasId, ProjectId } from '@hua/ids'
 import type { Position, ScriptId } from '@hua/playbooks/types'
 
 const STORAGE_KEY = 'hua.playbooks.place'
@@ -11,8 +10,6 @@ export const PANEL_WIDTH = { min: 30, max: 70, initial: 46 } as const
 
 /** 离开时打开的作品与位置。 */
 export interface OpenPlace {
-  readonly canvasId?: CanvasId
-  readonly projectId?: ProjectId
   readonly scriptId: ScriptId
   readonly title: string
   readonly position?: Position | undefined
@@ -67,7 +64,7 @@ function isPosition(value: unknown): value is Position {
 }
 
 function isOpen(value: unknown): value is OpenPlace {
-  return isRecord(value) && (typeof value.canvasId === 'string' || typeof value.projectId === 'string') && typeof value.scriptId === 'string'
+  return isRecord(value) && typeof value.scriptId === 'string'
     && typeof value.title === 'string' && (value.position === undefined || isPosition(value.position))
 }
 

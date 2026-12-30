@@ -46,11 +46,12 @@ const errorCodeSchema = z.enum(HUA_PLY_ERROR_CODES)
  * @returns 未确认投递的助手写作运行与原会话。
  */
 export function pendingWritingNotices(database: HuaDb) {
-  return database.read(db => db.all(`SELECT r.id, r.pending_agent_session, r.chain_run_id, r.state
+  return database.read(db => db.all(`SELECT r.id, r.script_id, r.pending_agent_session, r.chain_run_id, r.state
     FROM script_runs r JOIN scripts s ON s.id=r.script_id
-    WHERE r.pending_agent_session IS NOT NULL AND r.chain_run_id IS NOT NULL AND s.deleted_at IS NULL
+    WHERE r.pending_agent_session IS NOT NULL AND r.chain_run_id IS NOT NULL AND s.deleted_at IS NULL AND s.archived=0
       AND r.state NOT IN ('queued','running')`).map(row => ({
     id: runIdSchema.parse(row.id),
+    scriptId: scriptIdSchema.parse(row.script_id),
     sessionId: SessionId(z.string().min(1).parse(row.pending_agent_session)),
     chainRunId: chainRunIdSchema.parse(row.chain_run_id),
     state: row.state === 'applying' ? 'unknown' as const : stateSchema.parse(row.state),

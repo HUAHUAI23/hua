@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
+import type {} from '@hua/playbooks'
 import type {} from '@hua/policy'
 import { CanvasError, type CanvasWorkspace } from '@hua/canvas'
 import type {} from '@hua/canvas/selection'
@@ -34,10 +35,16 @@ export class CanvasSessionRemoteController extends TypertRemoteService {
   @Remote('ensureMainSession')
   async ensureMainSession(request: EnsureCanvasMainSessionRequest, signal: AbortSignal): Promise<EnsureCanvasMainSessionValue> {
     signal.throwIfAborted()
-    if ('projectId' in request) {
-      const owner = this.ctx.canvas.workspaces?.().find(item => item.projectId === request.projectId)
-      if (!owner) throw new CanvasError('工作区不存在', 'HUA_CANVAS_NOT_FOUND')
-      return this.ensureSession(SessionId(`writing-${request.projectId}`), signal, owner)
+    if ('scriptId' in request) {
+      const peer = this.ctx.invocation?.peer
+      if (peer?.signal.aborted) {
+        throw new CanvasError('作品不可用', 'HUA_CANVAS_NOT_FOUND')
+      }
+      const service = this.ctx.get('playbooks')
+      if (!service?.ensureSession) throw new CanvasError('文字创作不可用', 'HUA_CANVAS_NOT_FOUND')
+      const sessionId = await service.ensureSession(request.scriptId)
+      signal.throwIfAborted()
+      return { sessionId }
     }
     const meta = this.ctx.canvas.list().find(canvas => canvas.id === request.canvasId)
     if (meta === undefined) throw new CanvasError('Canvas was not found', 'HUA_CANVAS_NOT_FOUND')

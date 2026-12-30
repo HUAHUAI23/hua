@@ -10,8 +10,10 @@
     { "path": "../../../../packages/api/session-controller/tsconfig.host.json" },
     { "path": "../../../../vendor/cordis" },
     { "path": "../../../../packages/typert/protocol/tsconfig.json" },
+    { "path": "../../content/playbooks" },
     { "path": "../../agent/policy" },
     { "path": "../../canvas/canvas" },
+    { "path": "../../foundation/contracts" },
     { "path": "../../foundation/ids" }
   ]
 }

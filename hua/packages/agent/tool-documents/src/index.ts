@@ -1,9 +1,10 @@
 /** 文档工具与编辑器共用 Host 的版本、依据和写入检查。 */
+import { WRITING_SCOPE, isWritingSession } from '@hua/documents/types'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { InferArgs, InferValue, ToolExecution } from '@deepseek-ai/dsh-tools'
-import { defineHuaTool, huaToolText } from '@hua/agent-kit'
+import { defineHuaTool, huaToolText, productionProject } from '@hua/agent-kit'
 import { DocumentError, type DocumentId, type DocumentKind, type DocumentScope } from '@hua/documents'
 import type {} from '@hua/canvas'
 import { assetNames } from '@hua/story-assets/types'
@@ -21,7 +22,7 @@ const scope = {
   },
 } as const
 const kind = { type: 'string', enum: ['script', 'storyboard', 'text'] } as const
-const documentId = { type: 'string', required: true, description: 'doc_list 返回的文档 ID。' } as const
+const documentId = { type: 'string', required: true, description: '文档或作品工具返回的文档 ID。' } as const
 const version = { type: 'integer', required: true } as const
 const body = {
   content: { type: 'string', required: true, description: '新版本的完整正文。' },
@@ -56,9 +57,15 @@ function invalid(message: string): never {
   throw new HarnessError(message, 'HUA_DOC_INVALID_ARGS')
 }
 
-function parseScope(ctx: Context, exec: ToolExecution, value: InferArgs<typeof listParameters>['scope']): DocumentScope {
+function documentProject(ctx: Context, exec: ToolExecution, kind?: DocumentKind) {
   const session = exec.agent?.session
-  const projectId = session && ctx.canvas.projectForSession?.(session.id, session.header.cwd)
+  if (!session) return
+  if (isWritingSession(session.id) && kind !== 'storyboard') return WRITING_SCOPE.id
+  return productionProject(ctx, session)
+}
+
+function parseScope(ctx: Context, exec: ToolExecution, value: InferArgs<typeof listParameters>['scope'], kind?: DocumentKind): DocumentScope {
+  const projectId = documentProject(ctx, exec, kind)
   if (projectId) {
     if (value && (value.kind !== 'project' || value.id !== projectId)) invalid('请使用当前工作区。')
     return { kind: 'project', id: projectId }
@@ -151,12 +158,10 @@ export function apply(ctx: Context): void {
   const documents = ctx.documents
   function ownedId(value: string, exec: ToolExecution) {
     const id = parseId(value)
-    const session = exec.agent?.session
-    const project = session && ctx.canvas.projectForSession?.(session.id, session.header.cwd)
-    if (project) {
-      const { scope } = documents.read(id).document
-      if (scope.kind !== 'project' || scope.id !== project) throw new DocumentError('HUA_DOC_NOT_FOUND')
-    }
+    const { scope, kind } = documents.read(id).document
+    if (kind !== 'storyboard' && scope.kind === WRITING_SCOPE.kind && scope.id === WRITING_SCOPE.id) return id
+    const project = documentProject(ctx, exec, kind)
+    if (project && (scope.kind !== 'project' || scope.id !== project)) throw new DocumentError('HUA_DOC_NOT_FOUND')
     return id
   }
   function encodeContent(owner: DocumentScope, documentKind: DocumentKind, content: string) {
@@ -194,8 +199,8 @@ export function apply(ctx: Context): void {
     },
     execute: (args, exec) => call(listParameters, args, () => {
       const { offset, limit } = page(args, maxList)
-      if (!args.scope && exec.agent && !ctx.canvas.projectForSession?.(exec.agent.session.id, exec.agent.session.header.cwd) && !ctx.canvasSelection.current(ctx.canvas, exec.agent.session)) return { documents: [] }
-      const views = documents.list(parseScope(ctx, exec, args.scope), args.kind ? { kind: args.kind } : undefined)
+      if (!args.scope && exec.agent && !isWritingSession(exec.agent.session.id) && !ctx.canvas.projectForSession?.(exec.agent.session.id, exec.agent.session.header.cwd) && !ctx.canvasSelection.current(ctx.canvas, exec.agent.session)) return { documents: [] }
+      const views = documents.list(parseScope(ctx, exec, args.scope, args.kind), args.kind ? { kind: args.kind } : undefined)
       return {
         documents: views.slice(offset, offset + limit).map(({ id, title, kind, currentVersion }) => ({ id, title, kind, currentVersion })),
         ...(offset + limit < views.length ? { nextOffset: offset + limit } : {}),
@@ -327,7 +332,7 @@ export function apply(ctx: Context): void {
     output: changeOutput,
     execute: (args, exec) => call(createParameters, args, (): Change => {
       if (!args.title.trim()) invalid('请提供非空文档标题。')
-      const owner = parseScope(ctx, exec, args.scope)
+      const owner = parseScope(ctx, exec, args.scope, args.kind)
       const content = encodeContent(owner, args.kind, args.content)
       const input = { kind: args.kind, title: args.title, content, ...authorship(args) }
       const view = documents.create(owner, input)

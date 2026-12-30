@@ -283,9 +283,15 @@ export function createPlaybookCatalogCore(
     validateMethod(definition)
     const { name, description, language, formatVersion, modules, stages, delivery } = definition
     const json = JSON.stringify({ name, description, language, formatVersion, modules, stages, delivery })
+    const digest = fingerprint(json)
+    if (state === 'builtin') {
+      const existing = db.get(`SELECT id FROM script_methods WHERE scope_kind=? AND scope_id=?
+        AND library_state='builtin' AND fingerprint=? AND deleted_at IS NULL LIMIT 1`, [scope.kind, scope.id, digest])
+      if (existing) return method(db, brandString<MethodId>(text(existing.id)), scope)
+    }
     const id = brandString<MethodId>(uuidv7())
     db.writeSyncable('script_methods', {
-      id, scope_kind: scope.kind, scope_id: scope.id, name, definition_json: json, fingerprint: fingerprint(json),
+      id, scope_kind: scope.kind, scope_id: scope.id, name, definition_json: json, fingerprint: digest,
       library_state: state,
     })
     return method(db, id, scope)

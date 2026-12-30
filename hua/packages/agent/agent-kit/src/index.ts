@@ -14,7 +14,7 @@ import { taskTools, type TaskHandler } from './tasks.ts'
 
 export { approvalTargets, type ApprovalTargets } from './approval-targets.ts'
 export type { CanvasSelection } from '@hua/canvas/selection'
-export type { CanvasSelectionEvent } from './canvas-selection.ts'
+export { productionProject, type CanvasSelectionEvent } from './canvas-selection.ts'
 export type { TaskHandler, TaskReport } from './tasks.ts'
 
 /** Host-only metadata shared by tool policy and preset assembly. */

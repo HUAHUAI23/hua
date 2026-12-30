@@ -52,7 +52,7 @@ function pageOf<T extends MethodSummary | ScriptSummary>(rows: T[], page?: Page)
 export function createFakePlaybooks(options: FakePlaybooksOptions): Playbooks {
   const methods = new Map<MethodId, MethodSnapshot>()
   const requests = new Map<string, { id: ScriptId; payload: string }>()
-  const builtins = new Set<MethodId>()
+  const builtins = new Map<MethodId, string>()
   const defaults = new Map<string, MethodId>()
   const key = (scope: DocumentScope) => scope.kind + scope.id
   const scripts = new Map<ScriptId, ScriptState>()
@@ -106,9 +106,16 @@ export function createFakePlaybooks(options: FakePlaybooksOptions): Playbooks {
   function insert(scope: DocumentScope, { purpose, ...definition }: PublishMethodInput, replace?: MethodId) {
     authorize(scope)
     validateMethod(definition)
+    if (purpose === 'builtin') {
+      const json = JSON.stringify(definition)
+      for (const [id, saved] of builtins) {
+        const existing = methods.get(id)
+        if (existing && json === saved && sameScope(existing.scope, scope)) return structuredClone(existing)
+      }
+    }
     const id = brandString<MethodId>(uuidv7())
     const snapshot = structuredClone({ ...definition, id, scope, stageCount: definition.stages.length, updatedAt: Date.now() })
-    if (purpose === 'builtin') builtins.add(id)
+    if (purpose === 'builtin') builtins.set(id, JSON.stringify(definition))
     else if (purpose === 'activate') defaults.set(key(scope), id)
     else if (replace) {
       methods.delete(replace)

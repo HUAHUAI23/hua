@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness, provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { WRITING_SCOPE } from '@hua/documents/types'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
@@ -60,7 +61,7 @@ export async function host(projectId?: ProjectId, sessionBudget: 'unlimited' | n
     setup: async scoped => { await scoped.plugin(tools) },
   })
   const canvasId = ctx.canvas.create({ title: '工作台', ...(projectId && { projectId }) }).id
-  const scope = projectId ? { kind: 'project', id: projectId } as const : { kind: 'canvas', id: canvasId } as const
+  const scope = WRITING_SCOPE
   ctx.canvas.bindSession(canvasId, agent.session.id)
   const documents = createFakeDocuments()
   const price = { currency: 'CNY', amount: 2, metrics: { calls: 1 } }

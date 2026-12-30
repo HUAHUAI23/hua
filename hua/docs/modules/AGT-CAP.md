@@ -27,7 +27,7 @@
 | `canvas.create` | 已有工具 | `create_canvas` | 用标题建空画布，返回 ID 并选中 |
 | `canvas.preview` | 纯显示状态 | — | 列表卡片展示节点数、近期图片和布局位置 |
 | `canvas.manage` | 已有工具 | `manage_canvas` | 重命名、独立复制、核对原名后软删除 |
-| `canvasLayout.ensureMainSession` | 纯显示状态 | — | 仅服务于画布面板首次发消息。助手用 `open_canvas` 选择操作画布，不创建或改绑主会话 |
+| `canvasLayout.ensureMainSession` | 纯显示状态 | — | 为作品打开独立会话，或在画布首次发消息时打开主会话。助手用 `open_canvas` 选择操作画布，不创建或改绑主会话 |
 | `canvasLayout.openSessionCanvas` | 已有工具 | `list_canvases`、`create_canvas`、`open_canvas` | 普通会话打开助手当前选择的画布，没有目标时按会话主题创建并选中 |
 | `canvasLayout.generationPermission` | 本人操作 | — | 仅用户可在会话权限菜单查看和切换生成确认方式，助手不能代改 |
 | `canvas.snapshot` | 已有工具 | `canvas_read` | 节点与边的当前内容，向量增量由界面同步 |
@@ -148,7 +148,7 @@
 | `playbooks.setDefaultMethod` | 已有工具 | `playbook_activate` | 设置新作默认方法 |
 | `playbooks.previewMethodImport` | 已有工具 | `playbook_import` | 导入前校验文件并预览 |
 | `playbooks.create` | 已有工具 | `playbook_create` | 从已有文档的当前版本创建作品 |
-| `playbooks.createFromText` | 已有工具 | `playbook_create_from_text` | 在同一事务中保存原文与初版并创建作品，按作用域和请求 ID 去重 |
+| `playbooks.createFromText` | 已有工具 | `playbook_create_from_text` | 在同一事务中保存原文与初版并创建作品，省略方法时使用共用默认方法，按文字创作域和请求 ID 去重 |
 | `playbooks.update` | 已有工具 | `playbook_set_creative_notes`、`playbook_rename`、`playbook_archive`、`playbook_unarchive`、`playbook_episode_count`、`playbook_episode_add`、`playbook_episode_rename`、`playbook_episode_delete`、`playbook_material_add`、`playbook_material_replace`、`playbook_material_rename`、`playbook_material_remove`、`playbook_material_select` | 校验修订后管理作品、分集、文字和附件资料，按步骤选择参考 |
 | `playbooks.removeScript` | 已有工具 | `playbook_delete` | 经作者确认删除作品，保留文档与画布内容 |
 | `playbooks.estimate` | 已有工具 | `playbook_run` | 写作前内部估算，#818 |

@@ -8,7 +8,7 @@ import type {} from '@hua/attachments-media'
 import { MediaObjectIdSchema, ScriptIdSchema } from '@hua/contracts'
 import type {} from '@hua/documents'
 import type { ProjectId } from '@hua/ids'
-import { runWithPlaybookToolInvocation } from '@hua/playbooks'
+import { WRITING_SCOPE, runWithPlaybookToolInvocation } from '@hua/playbooks'
 import { requireAgent } from './tool-utils.ts'
 
 export function invalid(message: string): never {
@@ -52,20 +52,20 @@ async function read(ctx: Context, exec: ToolExecution, projectId: ProjectId, sou
     const scriptId = ScriptIdSchema.parse(id)
     return runWithPlaybookToolInvocation({
       owner, author: { author: 'agent', sessionId: session.id, callId: exec.rootCallId },
-      scope: { kind: 'project', id: projectId }, approved: () => false,
+      scope: WRITING_SCOPE, approved: () => false,
     }, () => {
       const playbooks = ctx.get('playbooks')
       const documents = ctx.get('documents')
       if (!playbooks || !documents) invalid('文字创作或文档服务不可用，请重新打开工作区。')
       const work = playbooks.read(scriptId)
-      if (work.scope.kind !== 'project' || work.scope.id !== projectId) invalid('请选择当前工作区的作品。')
+      if (work.scope.kind !== 'project' || work.scope.id !== WRITING_SCOPE.id) invalid('请选择文字创作中的作品。')
       const ref = documentId === undefined || documentId === work.source.documentId ? work.source
         : work.finalDrafts.find(item => item.documentId === documentId)
           ?? (version === undefined ? work.checkpoints.findLast(item => item.documentId === documentId) : undefined)
       if (version !== undefined && ref?.version !== version) invalid('定稿已经变更，请重新核对作品的交付版本。')
       if (!ref) invalid('请使用该作品的原文或已采用稿件的文档 ID。')
       const { content, document } = documents.read(ref.documentId, { version: ref.version })
-      if (document.scope.kind !== 'project' || document.scope.id !== projectId) invalid('请核对作品所属工作区。')
+      if (document.scope.kind !== 'project' || document.scope.id !== WRITING_SCOPE.id) invalid('请核对作品文档。')
       return { text: content, key: 'work:' + scriptId + '/' + ref.documentId }
     })
   }

@@ -1,4 +1,5 @@
 /** Host 向工作台、工具和事实摘要提供的同步服务。 */
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { BasisRef, DocumentScope } from '@hua/documents'
 import type {
   AutoWriteId, AutoWriteQuote, AutoWriteRequest, AutoWriteView,
@@ -12,12 +13,17 @@ export type { PlaybookChanged, PlaybookCheckpointEvent, PlaybookRunEvent }
 
 /** 每次访问均检查 Host 授权，越域和不存在统一报 HUA_PLY_NOT_FOUND。 */
 export interface Playbooks {
+  /**
+   * @param id - 未归档的作品。
+   * @returns 桌面 Host 已打开的作品会话，供工作台保留。
+   */
+  ensureSession?(id: ScriptId): Promise<SessionId>
   /** 只列出已注册且可枚举的对话模型。 */
   listModels?(scope: DocumentScope): Promise<readonly WritingModel[]>
   /** 动态模型路由在同步校验写作材料之前读取模型能力。 */
   prepareModel?(scope: DocumentScope, step: Position & Pick<Step, 'scriptId'>): Promise<void>
   /**
-   * @param scope - 项目或独立画布。
+   * @param scope - 文字创作域。
    * @param page - 可选的分页条件。
    * @returns 域内已发布的方法摘要。
    */
@@ -34,26 +40,26 @@ export interface Playbooks {
    */
   publish(scope: DocumentScope, definition: PublishMethodInput): MethodSnapshot
   /** 复制为独立方法。
-   * @param scope - 项目或独立画布。
+   * @param scope - 文字创作域。
    * @param id - 当前库中的方法标识。
    * @param name - 新名称。
    * @returns 新发布的方法。
    */
   copyMethod(scope: DocumentScope, id: MethodId, name: string): MethodSnapshot
   /** 换名后旧作品仍使用原方法。
-   * @param scope - 项目或独立画布。
+   * @param scope - 文字创作域。
    * @param id - 当前库中的方法标识。
    * @param name - 新名称。
    * @returns 新发布的方法。
    */
   renameMethod(scope: DocumentScope, id: MethodId, name: string): MethodSnapshot
   /** 从库中移除，保留旧作品。
-   * @param scope - 项目或独立画布。
+   * @param scope - 文字创作域。
    * @param id - 当前库中的方法标识。
    */
   deleteMethod(scope: DocumentScope, id: MethodId): void
   /** 设置新建作品的默认方法，传 null 恢复内置方法。
-   * @param scope - 项目或独立画布。
+   * @param scope - 文字创作域。
    * @param id - 当前库中的方法标识。
    */
   setDefaultMethod(scope: DocumentScope, id: MethodId | null): void

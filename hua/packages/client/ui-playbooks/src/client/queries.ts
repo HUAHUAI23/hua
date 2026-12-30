@@ -1,6 +1,5 @@
 /** TanStack Query keys, hooks, and Host action contract for `@hua/ui-playbooks`. */
 import type { SoundtrackList, WritingFocus } from '../types.ts'
-import type { CanvasListValue } from '@hua/canvas-yjs/types'
 import type { AssetView } from '@hua/story-assets/types'
 import type { ChainRunId, ChainSnapshot, RemoteChainOutcome } from '@hua/chains/types'
 import { QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -50,7 +49,7 @@ import type {
   WritingFrame,
 } from '@hua/playbooks/types'
 
-/** Minimal canvas metadata needed for workspace scope selection and conversation retention. */
+/** Canvas identity and workspace used for composition. */
 export interface PlaybookCanvasSummary {
   readonly id: CanvasId
   readonly projectId?: ProjectId
@@ -85,8 +84,7 @@ export interface ComposeActions {
 /** Host remote and client navigation operations consumed by `PlaybooksWorkspace`. */
 export interface PlaybooksActions {
   readonly compose?: ComposeActions
-  listStoryAssets(scope: DocumentScope): Promise<readonly Pick<AssetView, 'type' | 'name' | 'description' | 'refKey'>[]>
-  directory?(): Promise<CanvasListValue>
+  listStoryAssets(selectedCanvas: CanvasId | undefined): Promise<readonly Pick<AssetView, 'type' | 'name' | 'description' | 'refKey'>[]>
   listCanvases(): Promise<readonly PlaybookCanvasSummary[]>
   listScripts(scope: DocumentScope, page?: Page): Promise<PageOf<ScriptSummary>>
   readScript(id: ScriptId, focus?: Position): Promise<ScriptView>
@@ -106,8 +104,6 @@ export interface PlaybooksActions {
   saveSource(id: DocumentId, content: string, expectedVersion: number): Promise<BasisRef>
   updateScript(edit: Edit, change: ScriptChange): Promise<ScriptView>
   removeScript(edit: Edit): Promise<void>
-  /** 画布面板最近显示过的画布，本次运行还没打开过时为 `undefined`。 */
-  currentCanvas?(): CanvasId | undefined
   readChainOutcome(session: SessionId, id: ChainRunId): Promise<RemoteChainOutcome | null>
   readDraft(id: DocumentId, version?: number): Promise<DocumentContent>
   draftStaleness(id: DocumentId): Promise<BasisStaleness>
@@ -136,8 +132,7 @@ export interface PlaybooksActions {
   watchScript?(request: PlaybookWatchRequest, signal: AbortSignal): AsyncIterable<PlaybookWatchFrame>
   /** 正在写的正文、思考和进度。首帧为当前全文，断开后重新订阅即可恢复。 */
   watchWriting?(id: ScriptId, signal: AbortSignal): AsyncIterable<WritingFrame>
-  ensureWritingSession?(projectId: ProjectId, signal: AbortSignal): Promise<{ readonly sessionId: SessionId }>
-  ensureMainSession?(canvasId: CanvasId, signal: AbortSignal): Promise<{ readonly sessionId: SessionId }>
+  ensureWritingSession?(scriptId: ScriptId, signal: AbortSignal): Promise<{ readonly sessionId: SessionId }>
   retainSession?(sessionId: SessionId): SessionReference
   openCanvas(canvasId?: CanvasId): void
   openDocuments?(scope?: DocumentScope, documentId?: DocumentId): void
@@ -198,7 +193,7 @@ export function createPlaybooksQueryClient(): QueryClient {
 }
 
 /**
- * Query available canvas workspaces for scope selection.
+ * Query canvases to resolve the workspace for composition.
  * @param actions - Playbooks client actions.
  * @returns TanStack Query result of canvas summaries.
  */
@@ -213,25 +208,13 @@ export function useCanvasScopesQuery(actions: PlaybooksActions) {
  * Paginated query for script summaries in the active scope.
  * @param actions - Playbooks client actions.
  * @param scope - Active document scope.
- * @param projects - 全部工作区按同一时间和 ID 游标取下一页。
  * @returns TanStack infinite query result.
  */
-export function useScriptsPagesQuery(actions: PlaybooksActions, scope: DocumentScope | undefined, projects?: readonly ProjectId[]) {
+export function useScriptsPagesQuery(actions: PlaybooksActions, scope: DocumentScope) {
   return useInfiniteQuery({
-    queryKey: projects ? [...scriptLists, 'all', projects] : playbooksKeys.scripts(scope),
-    enabled: !!projects?.length || scope !== undefined,
+    queryKey: playbooksKeys.scripts(scope),
     initialPageParam: undefined as Page | undefined,
     queryFn: async ({ pageParam }): Promise<PageOf<ScriptSummary>> => {
-      if (projects?.length) {
-        const limit = 20
-        const result = await Promise.all(projects.map(id => actions.listScripts({ kind: 'project', id }, { ...pageParam, limit })))
-        const rows = result.flatMap(page => page.items).sort((a, b) => b.updatedAt - a.updatedAt || b.id.localeCompare(a.id))
-        const items = rows.slice(0, limit)
-        const last = items.at(-1)
-        return last && (rows.length > limit || result.some(page => page.next))
-          ? { items, next: { before: { id: last.id, updatedAt: last.updatedAt } } } : { items }
-      }
-      if (!scope) return Promise.resolve({ items: [] } as PageOf<ScriptSummary>)
       return actions.listScripts(scope, pageParam)
     },
     getNextPageParam: (lastPage) => lastPage.next,

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Button, Dialog, isSaveShortcut } from '@hua/ui-kit/client'
 import { assetNames } from '@hua/story-assets/types'
 import { useQuery, QueryClientProvider, type QueryClient } from '@tanstack/react-query'
+import { WRITING_SCOPE } from '@hua/documents/types'
 import type { DocumentAuthor, DocumentContent, DocumentId, DocumentKind, DocumentScope } from '@hua/documents/types'
 import { buildDocumentConflict, type DocumentConflictState } from './conflict.ts'
 import { ConflictDialog, type TranslateFn } from './ConflictDialog.tsx'
@@ -98,7 +99,8 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
   const current = canvasesQuery.data?.currentProjectId
   const scopeKey = selectedCanvas?.projectId ? 'project:' + selectedCanvas.projectId
     : selectedScope ? `${selectedScope.kind}:${selectedScope.id}` : current ? 'project:' + current : scopes.keys().next().value
-  const activeScope = scopeKey ? scopes.get(scopeKey)?.scope : undefined
+  const writing = selectedScope?.kind === 'project' && selectedScope.id === WRITING_SCOPE.id
+  const activeScope = writing ? WRITING_SCOPE : scopeKey ? scopes.get(scopeKey)?.scope : undefined
 
   const listQuery = useDocumentsListQuery(
     actions,
@@ -499,6 +501,7 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
   }, [])
 
   const totalCount = listQuery.data?.length ?? 0
+  const emptyDescription = writing ? 'writingEmpty' : 'emptyListDescription'
 
   const discardLeave = useCallback(() => {
     setLeave(undefined)
@@ -519,31 +522,38 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
             <h2 className={styles.title}>{t('boardTitle')}</h2>
             <span className={styles.countChip}>{t('countSummary', { count: totalCount })}</span>
           </div>
-          <p className={styles.subtitle}>{t('boardSubtitle')}</p>
+          <p className={styles.subtitle}>{t(writing ? 'writingSubtitle' : 'boardSubtitle')}</p>
         </div>
 
         <div className={styles.headerActions}>
-          <label className={styles.scopeLabel}>
+          {(!writing || scopes.size > 0) && <label className={styles.scopeLabel}>
             <span>{t('scopeLabel')}</span>
             <select
               className={styles.scopeSelect}
               aria-label={t('scopeLabel')}
-              disabled={scopes.size === 0}
-              value={activeScope ? scopeKey : ''}
+              disabled={scopes.size === 0 || saveMutation.isPending}
+              value={activeScope && !writing ? scopeKey : ''}
               onChange={event => {
                 const target = scopes.get(event.target.value)
                 if (target) {
-                  setSelectedScope(target.scope)
-                  setSelectedDocumentId(undefined)
+                  const switchScope = () => {
+                    setSelectedScope(target.scope)
+                    setSelectedDocumentId(undefined)
+                    setKindFilter('all')
+                    setSearchQuery('')
+                  }
+                  if (isDirty) setLeave(() => switchScope)
+                  else switchScope()
                 }
               }}
             >
+              {writing && <option value="" disabled>{t('browseWorkspace')}</option>}
               {!activeScope && <option value="" disabled>{t(scopes.size ? 'scopeUnavailable' : 'scopeEmpty')}</option>}
               {Array.from(scopes, ([key, option]) => (
                 <option key={key} value={key}>{option.label}</option>
               ))}
             </select>
-          </label>
+          </label>}
 
           <button
             type="button"
@@ -580,6 +590,7 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
           <aside className={styles.sidebar}>
             <div className={styles.filterTabs} role="tablist" aria-label={t('createKindLabel')}>
               {(['all', 'script', 'storyboard', 'text'] as const).map(tab => {
+                if (writing && tab === 'storyboard') return null
                 const labelKey: DocumentsLocaleKey = tab === 'all' ? 'filterAll' : kindLocaleKey(tab)
                 const active = kindFilter === tab
                 return (
@@ -626,7 +637,7 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
                     {totalCount === 0 ? t('emptyListTitle') : t('emptyFilteredTitle')}
                   </p>
                   <p className={styles.stateDescription}>
-                    {totalCount === 0 ? t('emptyListDescription') : t('emptyFilteredDescription')}
+                    {t(totalCount === 0 ? emptyDescription : 'emptyFilteredDescription')}
                   </p>
                 </div>
               ) : (
@@ -801,6 +812,7 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
 
       {createOpen ? (
         <CreateDocumentModal
+          allowStoryboard={!writing}
           defaultKind={kindFilter === 'all' ? 'script' : kindFilter}
           isSubmitting={createMutation.isPending}
           errorMessage={createError}

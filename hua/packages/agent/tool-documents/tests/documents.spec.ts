@@ -10,6 +10,7 @@ import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as kit from '@hua/agent-kit'
 import { openTestDatabase } from '@hua/db'
 import * as documents from '@hua/documents'
+import { WRITING_SCOPE } from '@hua/documents/types'
 import { createFakeStoryAssets } from '@hua/story-assets'
 import { newCanvasId, newProjectId } from '@hua/ids'
 import { assert, expect, it, onTestFinished } from 'vitest'
@@ -21,7 +22,7 @@ const scope = { kind: 'project', id: newProjectId() } as const
 const draft = { kind: 'script', title: '序幕', content: '开场🌙夜景' } as const
 const input = { ...draft, author: 'person' } as const
 
-async function fixture(bound = true) {
+async function fixture(bound = true, id = sessionId, projects: (typeof scope.id)[] = []) {
   const { database, cleanup } = openTestDatabase()
   onTestFinished(cleanup)
   const ctx = new Context()
@@ -32,9 +33,13 @@ async function fixture(bound = true) {
   await ctx.plugin(kit)
   ctx.provide('storyAssets', createFakeStoryAssets())
   const canvasId = newCanvasId()
-  ctx.provide('canvas', { get: () => ({ id: canvasId, projectId: scope.id }), canvasForSession: () => bound ? canvasId : undefined })
+  ctx.provide('canvas', {
+    get: () => ({ id: canvasId, projectId: scope.id }),
+    canvasForSession: () => bound ? canvasId : undefined,
+    workspaces: () => projects.map(projectId => ({ projectId, workspaceId: 'workspace-' + projectId })),
+  })
   const harness = await mountAgentLoopTestHarness(ctx)
-  const agent = await harness.create(sessionId)
+  const agent = await harness.create(id)
   const registration = agent.ctx.plugin(plugin)
   await registration
   const invoke = (name: string, args: unknown) => executeModelToolFixture(ctx, {
@@ -191,6 +196,23 @@ it('exposes documents to hua-general and keeps other preset scopes unchanged', a
   expect(ctx.huaTools.list(general.key).map(tool => tool.name).sort()).toEqual(['check_doc_sources', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'list_doc_versions', 'restore_doc_version'])
   expect(ctx.huaTools.list(other.key)).toEqual([])
   expect(ctx.huaTools.list()).toEqual([])
+})
+
+it('作品稿件不依赖工作区，交接的分镜只写入已确定的制作工作区', async () => {
+  const projects: (typeof scope.id)[] = []
+  const { remote, invoke } = await fixture(false, SessionId('writing-018f2f4e-7a50-7cc0-8a12-0d8d4ef0b101'), projects)
+  const storyboard = { ...draft, kind: 'storyboard' }
+  expect((await invoke('doc_create', draft)).isError).toBe(false)
+  expect(remote.list(WRITING_SCOPE)).toMatchObject([{ kind: 'script' }])
+  expect((await invoke('doc_create', storyboard)).isError).toBe(true)
+  projects.push(scope.id)
+  expect((await invoke('doc_create', storyboard)).isError).toBe(false)
+  expect(remote.list(scope)).toMatchObject([{ kind: 'storyboard' }])
+  const documentId = remote.list(scope)[0]!.id
+  expect((await invoke('doc_read', { documentId })).isError).toBe(false)
+  projects.push(newProjectId())
+  expect((await invoke('doc_create', storyboard)).isError).toBe(true)
+  expect(remote.list(scope)).toHaveLength(1)
 })
 
 it('binds storyboard names in the owning project on create and save and rejects ambiguous edits', async () => {

@@ -11,12 +11,12 @@ import { getPlaybookToolAccess } from '../src/index.ts'
 import { expect, it, vi } from 'vitest'
 import { host, method } from './fixture.ts'
 
-it('项目画布回执保留核验过的来源，模型摘要不含导航字段', async () => {
+it('普通会话回执指向文字创作，模型摘要不含导航字段', async () => {
   const projectId = newProjectId()
-  const { invoke, canvasId } = await host(projectId)
+  const { invoke, scope } = await host(projectId)
   expect(await invoke('read', { view: 'models' })).toMatchObject({ value: { status: 'models', items: [] } })
   const list = await invoke('read', { view: 'scripts' })
-  expect(list).toMatchObject({ meta: { scope: { kind: 'project', id: projectId }, canvasId } })
+  expect(list).toMatchObject({ meta: { scope } })
   expect(list.content).toEqual([{ type: 'text', text: JSON.stringify({ status: 'scripts', items: [] }) }])
 })
 
@@ -85,7 +85,7 @@ it('分页返回方法、集与位置，缺稿时交接只报告阻塞位置', a
   expect(await invoke('read', { view: 'scripts', limit: 21 })).toMatchObject({ isError: true })
 })
 
-it('拒绝伪造作用域、跨画布访问及步骤前向引用，底层错误不泄露正文', async () => {
+it('拒绝伪造作用域及步骤前向引用，切换画布不影响作品，底层错误不泄露正文', async () => {
   const { invoke, service, create, ctx } = await host()
   const { scriptId } = await create()
   expect(await invoke('read', { view: 'scripts', scope: {} })).toMatchObject({ isError: true })
@@ -97,7 +97,7 @@ it('拒绝伪造作用域、跨画布访问及步骤前向引用，底层错误�
   expect(failure.isError).toBe(true)
   expect(JSON.stringify(failure)).not.toContain('PRIVATE')
   vi.spyOn(ctx.canvas, 'canvasForSession').mockReturnValue(ctx.canvas.create({ title: '其他' }).id)
-  expect(await invoke('read', { view: 'script', id: scriptId })).toMatchObject({ isError: true })
+  expect(await invoke('read', { view: 'script', id: scriptId })).toMatchObject({ isError: false })
 })
 
 it('方法包预览拒批不写库，激活和重命名沿用新标识，删除不影响旧作品', async () => {
@@ -194,7 +194,7 @@ it('删除前一集后，交接回执区分显示集号与画布分区的永久�
 })
 
 it('采纳与手改分别确认，重读和交接不能把历史摘要替换成新稿', async () => {
-  const { ctx, service, invoke, create, documents, doc, execute, canvasId } = await host()
+  const { ctx, service, invoke, create, documents, doc, execute, scope } = await host()
   const { scriptId, step } = await create()
   const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
   const started = await invoke('run', { ...step, requestId: 'first', authorRequest: '以雨夜开场' })
@@ -202,7 +202,7 @@ it('采纳与手改分别确认，重读和交接不能把历史摘要替换成�
   expect(jobId).toBeTypeOf('string')
   expect(chainRunId).toBeTypeOf('string')
   expect(started).toMatchObject({ isError: false, meta: {
-    scope: { kind: 'canvas', id: canvasId }, canvasId,
+    scope,
     status: 'running', estimate: { amount: 2, currency: 'CNY' }, jobId, chainRunId,
   } })
   expect(getPlaybookToolAccess()).toBeUndefined()

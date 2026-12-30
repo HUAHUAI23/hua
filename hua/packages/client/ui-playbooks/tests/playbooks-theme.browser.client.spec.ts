@@ -45,7 +45,7 @@ import { PlaybooksWorkspace } from ${JSON.stringify(workspacePath)}
 import { createPlaybooksQueryClient } from ${JSON.stringify(queriesPath)}
 import { zh } from ${JSON.stringify(localesPath)}
 import { zh as docs } from ${JSON.stringify(resolve(repoRoot, 'hua/packages/client/ui-documents/src/client/locales.ts'))}
-import { builtinSnapshot } from ${JSON.stringify(resolve(repoRoot, 'hua/packages/content/playbooks/src/types.ts'))}
+import { builtinSnapshot, WRITING_SCOPE } from ${JSON.stringify(resolve(repoRoot, 'hua/packages/content/playbooks/src/types.ts'))}
 
 import { installIconSprite } from ${JSON.stringify(resolve(repoRoot, 'packages/client/ui-theme/src/client/icon-sprite.ts'))}
 installIconSprite({ effect: run => { run() }, on() {} }, undefined)
@@ -73,7 +73,7 @@ const scriptId2 = uuidv7()
 const methodId = uuidv7()
 const unused = () => { throw new Error('unused') }
 
-const scope = { kind: 'canvas', id: canvasId }
+const scope = WRITING_SCOPE
 const method = builtinSnapshot(scope, 'zh-Hans')
 const stage = method.stages[0]
 const writingModel = { provider: 'local', model: 'Qwen3.5-Plus' }
@@ -92,13 +92,14 @@ const actions = {
   ],
   retainSession: sessionId => ({
     sessionId, ready: Promise.resolve(), release() {},
+    binding: { session: { projections: { faceOf: () => ({ subscribe: () => () => {}, getSnapshot: () => canvasId }) } } },
   }),
   listCanvases: async () => [{ id: canvasId, title: '主画布 · 第一集', sessionId: 'writing' }],
   listScripts: async () => ({
     items: [
       {
         id: scriptId1,
-        scope: { kind: 'canvas', id: canvasId },
+        scope,
         title: '雨夜归客', archived: false, episodeCount: 6, excerpt: '大雨封港的那一晚，末班渡轮载来了一位故人。',
         methodId,
         revision: 3,
@@ -107,7 +108,7 @@ const actions = {
       },
       {
         id: scriptId2,
-        scope: { kind: 'canvas', id: canvasId },
+        scope,
         title: '旧港档案', archived: false, episodeCount: null, excerpt: '一份旧档案，牵出三十年前的航海往事。',
         methodId,
         revision: 1,
@@ -132,7 +133,7 @@ const actions = {
     ],
     nextCursor: null,
   }),
-  ensureMainSession: async () => ({ sessionId: 'session' }),
+  ensureWritingSession: async id => ({ sessionId: 'writing-' + id }),
   updateScript: async (edit, change) => {
     if (edit.expectedRevision !== revision || change.kind !== 'setCreativeNotes') throw new Error('Unexpected edit')
     creativeNotes = change.text.trim()

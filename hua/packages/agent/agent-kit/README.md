@@ -1,5 +1,7 @@
 # @hua/agent-kit
 
+`productionProject` 为建图、保存分镜和拆分原文确定制作工作区。普通会话沿用所属工作区。作品会话优先用已选画布所在的已登记工作区。没有选择时只接受唯一已登记的工作区。显式建图和工具自动建图遵守同一规则。无法确定时提示先打开目标工作区的画布，保留当前选择。
+
 Host 依赖 `sessionProjections`。工具从 `ctx.canvasSelection` 读取会话操作目标，首次使用时可按对话主题建图。`recordMain` 只在投影中尚无选择时记录已绑定的主画布。普通对话分支沿用分支点之前最后选中的画布，后续选择各自记录。两边编辑同一张画布，不复制内容、任务或花费授权。侧对话和子助手不继承选择。已删除的选择在列表和读取中视为空。会话恢复后同样检查目标，写入前须明确选择或新建画布。选择写入可忽略的 `hua/canvas-selected` 事件，客户端通过 `huaCanvas` 读取，语义见 [CNV §3](../../../docs/modules/CNV.md#3-服务接口)。
 
 Host 插件提供 Hua 工具声明与元数据查询。注册工具和查询元数据只需声明 `inject: ['huaTools']`，用 `ctx.huaTools.register(defineHuaTool({ ...definition, hua }))` 注册。返回的 disposer 和插件卸载都会同时移除工具与元数据。按 Agent 注册时，从 `agent.ctx.get('huaTools')` 取得注册表再调用 `register`。若调用方隔离了 `tools` 且未提供该服务，注册会报错。

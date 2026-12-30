@@ -32,12 +32,13 @@ function setup() {
 it('普通会话在移除和重新登记目录后仍只列出本工作区的同名角色，未知会话没有候选', async () => {
   const { ctx, database, assets } = setup()
   const sessionId = SessionId('ordinary')
+  const writing = SessionId('writing-018f2f4e-7a50-7cc0-8a12-0d8d4ef0b101')
   const a = { id: WorkspaceId('a'), title: '甲', path: '/default-workspace', createdAt: '1', sessionIds: [] }
   const b = { id: WorkspaceId('b'), title: '乙', path: '/film', createdAt: '2', sessionIds: [sessionId] }
   let registrations = [a, b]
   ctx.provide('workspaceRegistry', { list: () => registrations })
   const header = { cwd: b.path }
-  const closeSession = ctx.provide('sessions', { get: (id: SessionId) => id === sessionId ? { header } : undefined })
+  const closeSession = ctx.provide('sessions', { get: (id: SessionId) => id === sessionId || id === writing ? { header } : undefined })
   const provider = new CanvasYjsProviderService(database, Config({}))
   onTestFinished(() => { provider.dispose() })
   const canvas = new CanvasServiceController(ctx, provider)
@@ -50,6 +51,8 @@ it('普通会话在移除和重新登记目录后仍只列出本工作区的同�
     return assets.list({ kind: 'project', id: currentProjectId }).map(asset => asset.id)
   }
   expect(await candidates()).toEqual([alpha!.id])
+  expect(canvas.projectForSession(writing, b.path)).toBeUndefined()
+  expect(await candidates(writing)).toEqual([])
   expect(await candidates(sessionId)).toEqual([beta!.id])
   registrations = [a]
   expect(await candidates(sessionId)).toEqual([beta!.id])

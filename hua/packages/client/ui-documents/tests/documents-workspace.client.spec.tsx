@@ -17,6 +17,7 @@ import {
   type SaveDocumentOptions,
 } from '@hua/documents'
 import { newCanvasId, newProjectId } from '@hua/ids'
+import { WRITING_SCOPE } from '@hua/documents/types'
 import * as uiDocuments from '../src/client/index.ts'
 import {
   createDocumentsQueryClient,
@@ -139,6 +140,34 @@ describe('DocumentsWorkspace render safety', () => {
     })
     return spy
   }
+
+  it('从文字创作切到工作区前确认未保存的修改，工作区选项只列出真实工作区', async () => {
+    const projectId = newProjectId()
+    const { store, actions } = createFakeActions([])
+    const original = store.create(WRITING_SCOPE, { kind: 'text', title: 'Original', content: 'draft', author: 'person' })
+    store.create({ kind: 'project', id: projectId }, { kind: 'storyboard', title: 'Shots', content: 'scene', author: 'person' })
+    render(<DocumentsWorkspace actions={{ ...actions,
+      directory: async () => ({ items: [], views: [], workspaces: [{ projectId, title: 'Film', registered: true }] }),
+      onNavigate(listener) {
+        listener({ scope: WRITING_SCOPE })
+        return () => {}
+      },
+    }} queryClient={createDocumentsQueryClient()} t={createTranslator('en')} />)
+    await open('Original')
+    const picker = screen.getByLabelText<HTMLSelectElement>(en.scopeLabel)
+    expect([...picker.options].filter(option => !option.disabled).map(option => option.label)).toEqual(['Film'])
+    expect(screen.queryByRole('tab', { name: en.kindStoryboard })).toBeNull()
+    fireEvent.change(await screen.findByDisplayValue('draft'), { target: { value: 'revised' } })
+    const switchToFilm = () => fireEvent.change(picker, { target: { value: 'project:' + projectId } })
+    switchToFilm()
+    fireEvent.click(within(await screen.findByRole('dialog')).getByText(en.cancel))
+    expect(screen.getByDisplayValue('revised')).toBeTruthy()
+    switchToFilm()
+    fireEvent.click(within(await screen.findByRole('dialog')).getByText(en.saveLeave))
+    await open('Shots')
+    expect(await screen.findByDisplayValue('scene')).toBeTruthy()
+    expect(store.read(original.id).content).toBe('revised')
+  })
 
   it('opens the writing canvas list even when another canvas is first', async () => {
     const canvas = { id: newCanvasId(), title: 'Writing' }

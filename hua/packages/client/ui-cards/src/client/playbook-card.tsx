@@ -16,13 +16,14 @@ interface Props {
 }
 
 function navigationTarget({ canvasId, scope, scriptId, methodId, position, status }: PlaybookCardMeta): PlaybookNavigateTarget | undefined {
-  if (!canvasId || !scope) return undefined
+  if (!scope) return undefined
+  const destination = { scope, ...(canvasId && { canvasId }) }
   if (scriptId) return {
-    canvasId, scope, scriptId: brandString<NonNullable<PlaybookNavigateTarget['scriptId']>>(scriptId),
+    ...destination, scriptId: brandString<NonNullable<PlaybookNavigateTarget['scriptId']>>(scriptId),
     ...(position && { position }),
   }
-  if (methodId) return { canvasId, scope, methodId: brandString<NonNullable<PlaybookNavigateTarget['methodId']>>(methodId) }
-  return { canvasId, scope, view: status === 'methods' ? 'methods' : 'scripts' }
+  if (methodId) return { ...destination, methodId: brandString<NonNullable<PlaybookNavigateTarget['methodId']>>(methodId) }
+  return { ...destination, view: status === 'methods' ? 'methods' : 'scripts' }
 }
 
 /** @param props - 当次工作台摘要和导航入口。
