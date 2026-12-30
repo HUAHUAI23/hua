@@ -30,7 +30,7 @@ it('connects, disconnects, groups, ungroups, moves and removes nodes on the boun
   const position = { x: 40, y: 90 }
   const size = { width: 700, height: 400 }
   expect((await invoke('canvas_group', { nodeIds: [], position }, 'empty-flow')).isError).toBe(false)
-  const groupId = ctx.canvas.read(id).nodes.find(node => node.data.nodeType === 'flow_group')!.id
+  const groupId = ctx.canvas.read(id).nodes.find(node => node.data.nodeType === 'node_group')!.id
   expect((await invoke('canvas_move_nodes', { moves: [{ nodeId: groupId, size }] }, 'resize')).isError).toBe(false)
   expect(await invoke('canvas_group', { nodeIds: [a, b], groupId }, 'attach')).toMatchObject({ isError: false, value: { groupId } })
   expect(ctx.canvas.read(id).nodes.filter(node => node.frame.parentId === groupId)).toHaveLength(2)
@@ -52,7 +52,7 @@ it('connects, disconnects, groups, ungroups, moves and removes nodes on the boun
 
   const grouped = await invoke('canvas_group', { nodeIds: [a, b], title: '双镜组' })
   const snapshot = ctx.canvas.read(id)
-  const group = snapshot.nodes.find(node => node.data.nodeType === 'flow_group')
+  const group = snapshot.nodes.find(node => node.data.nodeType === 'node_group')
   assert.isDefined(group)
   expect(group.data.title).toBe('双镜组')
   expect(grouped).toMatchObject({ isError: false, value: { groupId: group.id, seq: snapshot.seq } })

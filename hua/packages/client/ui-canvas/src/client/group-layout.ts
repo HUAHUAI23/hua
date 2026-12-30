@@ -1,9 +1,6 @@
 import type { Edge, NodeChange } from '@xyflow/react'
 import { canvasGroupPadding } from '@hua/canvas/types'
-import type { CanvasNode } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
-import { canParentCanvasGroup } from '../sections.ts'
-import type { CanvasGroupKind } from '../types.ts'
 import type { Card } from './mirror.ts'
 
 /** Horizontal padding around child nodes inside an expanded group container. */
@@ -20,8 +17,7 @@ export const MIN_GROUP_WIDTH = 320
 export const MIN_GROUP_HEIGHT = 180
 
 /** Compact dimensions used when a group container is collapsed. */
-export const COLLAPSED_FLOW_GROUP_SIZE = { width: 320, height: 84 } as const
-export const COLLAPSED_NODE_GROUP_SIZE = { width: 280, height: 68 } as const
+export const COLLAPSED_GROUP_SIZE = { width: 320, height: 84 } as const
 
 /** Dynamic layout measurements reported by a group card for non-overlapping chrome and collapsed content. */
 export interface GroupLayoutMetrics {
@@ -32,8 +28,8 @@ export interface GroupLayoutMetrics {
 }
 
 /** Return true when a canvas node type represents a container group. */
-export function isGroupNodeType(nodeType: string): nodeType is CanvasGroupKind {
-  return nodeType === 'flow_group' || nodeType === 'node_group'
+export function isGroupNodeType(nodeType: string): nodeType is 'node_group' {
+  return nodeType === 'node_group'
 }
 
 /** Collect all direct and nested descendant node IDs belonging to a group. */
@@ -61,28 +57,13 @@ export function getGroupDescendantIds(nodes: readonly Card[], groupId: string): 
 }
 
 /**
- * Validate whether the current selection can be grouped into the target group kind
- * without violating Host canvas nesting invariants.
+ * Groups can contain groups at any depth. Episode sections stay at the root of the canvas.
  * @param selected - Currently selected React Flow cards.
- * @param kind - Target group kind (`flow_group` or `node_group`).
- * @param getNode - Lookup for confirmed CanvasNode snapshots by ID.
  * @returns True when Host `canvas.apply` will accept a `group` op for this selection.
  */
-export function canGroupSelection(
-  selected: readonly Card[],
-  kind: CanvasGroupKind,
-  getNode: (id: string) => CanvasNode | undefined,
-): boolean {
-  if (selected.length === 0) return false
-  const firstParent = selected[0]?.data.parentId
-  const parentNode = firstParent ? getNode(firstParent) : undefined
-  for (const card of selected) {
-    if (card.data.parentId !== firstParent) return false
-    if (card.data.nodeType === 'node_group') return false
-    if (kind === 'flow_group' && card.data.nodeType === 'flow_group') return false
-  }
-  if (firstParent === undefined) return true
-  return parentNode?.data.nodeType === 'node_group' && (kind === 'flow_group' || !parentNode.frame.parentId)
+export function canGroupSelection(selected: readonly Card[]): boolean {
+  const parent = selected[0]?.data.parentId
+  return selected.length > 0 && selected.every(({ data }) => data.parentId === parent && !data.section)
 }
 
 /**
@@ -107,14 +88,12 @@ export function groupSelectionTarget(selected: readonly Card[]) {
 export function groupDropTarget(node: Card, nodes: readonly Card[], collapsed: ReadonlySet<string>) {
   const x = node.position.x + (node.width ?? 0) / 2
   const y = node.position.y + (node.height ?? 0) / 2
-  if (node.data.nodeType === 'node_group' && (node.data.section ||
-    nodes.some(child => child.data.parentId === node.id && child.data.nodeType === 'node_group'))) return
+  if (node.data.section) return
   let target: string | undefined
   let area = Infinity
   for (const group of nodes) {
     if (group.id === node.id || group.hidden || collapsed.has(group.id) || !isGroupNodeType(group.data.nodeType)
-      || group.data.parentId !== node.data.parentId
-      || !canParentCanvasGroup(node.data.nodeType, group.data.nodeType, !group.data.parentId)) continue
+      || group.data.parentId !== node.data.parentId) continue
     const { position, width, height } = group
     if (width && height && width * height < area && x >= position.x && x <= position.x + width
       && y >= position.y && y <= position.y + height) {
@@ -125,16 +104,14 @@ export function groupDropTarget(node: Card, nodes: readonly Card[], collapsed: R
   return target
 }
 
-function groupTier(card: Pick<Card, 'data'>): number {
-  if (card.data.nodeType === 'node_group') return card.data.parentId ? 0 : -1
-  if (card.data.nodeType === 'flow_group') return 1
-  return 2
-}
-
-function groupZIndex(card: Pick<Card, 'data'>, selected?: boolean): number {
-  if (card.data.nodeType === 'node_group') return card.data.parentId ? -20 : -30
-  if (card.data.nodeType === 'flow_group') return -10
-  return selected ? 2 : 1
+/** Count the groups enclosing each group. Members that are not groups have no entry. */
+function groupDepths(nodes: readonly Card[]): ReadonlyMap<string, number> {
+  const parents = new Map(nodes.flatMap(({ id, data }) => isGroupNodeType(data.nodeType) ? [[id, data.parentId] as const] : []))
+  return new Map([...parents.keys()].map(id => {
+    const enclosing = new Set<string>()
+    for (let parent = parents.get(id); parent && !enclosing.has(parent); parent = parents.get(parent)) enclosing.add(parent)
+    return [id, enclosing.size]
+  }))
 }
 
 /**
@@ -148,9 +125,9 @@ export function visibleGroupBounds(nodes: readonly Card[]) {
 
 /**
  * Project absolute-coordinate mirror nodes into layered React Flow group containers:
- * - computes expanded group bounds from children bottom-up (`flow_group`, `node_group`)
+ * - computes expanded group bounds from children bottom-up (innermost groups first)
  * - shrinks collapsed groups and hides their descendants and incident edges
- * - orders container nodes behind their children with stable z-index tiers
+ * - orders container nodes behind their children, outermost groups at the back
  * @param nodes - Flat React Flow cards in absolute coordinates.
  * @param edges - React Flow edges.
  * @param collapsedGroupIds - Group node IDs currently collapsed in local view state.
@@ -165,8 +142,11 @@ export function projectGroupedGraph<E extends Edge = Edge>(
 ): { nodes: Card[]; edges: E[] } {
   const map = new Map<string, Card>()
   const childrenByParent = new Map<string, string[]>()
+  const depths = groupDepths(nodes)
+  const layers = Math.max(0, ...depths.values()) + 1
   for (const node of nodes) {
-    map.set(node.id, { ...node, hidden: false, zIndex: groupZIndex(node, node.selected) })
+    const depth = depths.get(node.id)
+    map.set(node.id, { ...node, hidden: false, zIndex: depth === undefined ? node.selected ? 2 : 1 : depth - layers })
     const parentId = node.data.parentId
     if (parentId) {
       const list = childrenByParent.get(parentId)
@@ -183,18 +163,13 @@ export function projectGroupedGraph<E extends Edge = Edge>(
     }
   }
 
-  const groupIds = nodes
-    .filter(node => isGroupNodeType(node.data.nodeType))
-    .sort((left, right) => groupTier(right) - groupTier(left))
-    .map(node => node.id)
+  const groupIds = [...depths].sort(([, left], [, right]) => right - left).map(([id]) => id)
 
   for (const groupId of groupIds) {
     const group = map.get(groupId)
     if (!group) continue
     if (collapsedGroupIds.has(groupId)) {
-      const compact = group.data.nodeType === 'flow_group'
-        ? COLLAPSED_FLOW_GROUP_SIZE
-        : COLLAPSED_NODE_GROUP_SIZE
+      const compact = COLLAPSED_GROUP_SIZE
       // Moving header actions to the toolbar can make the card shorter than its initial estimate.
       const height = groupMetrics?.get(groupId)?.collapsedHeight ?? compact.height
       map.set(groupId, {
@@ -257,7 +232,7 @@ export function projectGroupedGraph<E extends Edge = Edge>(
   }
 
   const projectedNodes = Array.from(map.values()).sort(
-    (left, right) => groupTier(left) - groupTier(right),
+    (left, right) => (depths.get(left.id) ?? layers) - (depths.get(right.id) ?? layers),
   )
 
   const projectedEdges = hiddenIds.size > 0

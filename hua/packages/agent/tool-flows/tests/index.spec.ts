@@ -35,8 +35,8 @@ async function setup(budget: number | null = 1, video = false) {
   assert.isDefined(a)
   assert.isDefined(b)
   assert.isDefined(note)
-  ctx.canvas.apply(id, [{ op: 'group', kind: 'flow_group', nodeIds: [a, b, note] }], person)
-  const groupId = ctx.canvas.read(id).nodes.find(node => node.data.nodeType === 'flow_group')?.id
+  ctx.canvas.apply(id, [{ op: 'group', nodeIds: [a, b, note] }], person)
+  const groupId = ctx.canvas.read(id).nodes.find(node => node.data.nodeType === 'node_group')?.id
   assert.isDefined(groupId)
   const run = vi.spyOn(ctx.flows, 'run')
   const invoke = (args: unknown, name = 'flow_run', caller = agent) => executeModelToolFixture(ctx, {
@@ -120,6 +120,28 @@ it('rejects Seedance reference videos before approving the upstream generation',
   const approve = vi.spyOn(ctx.approval, 'request')
   const result = await invoke({ groupId })
   expect(result.error?.message).toContain('公网 HTTPS')
+  expect(approve).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
+})
+
+it('names the unfinished upstream outside the run before pricing or approval', async () => {
+  const { ctx, id, a, b, groupId, create, invoke } = await setup(0)
+  const { created: { outside } } = ctx.canvas.apply(id, [
+    { op: 'add_node', tempId: 'outside', node: { nodeType: 'image_generation', model: openAIImageSpec.key, title: '港口设定', prompt: 'port' } },
+  ], person)
+  assert.isDefined(outside)
+  ctx.canvas.apply(id, [
+    { op: 'connect', edge: { kind: 'media', source: outside, target: a, targetSlot: 'inputImages' } },
+    { op: 'connect', edge: { kind: 'media', source: a, target: b, targetSlot: 'inputImages' } },
+  ], person)
+  const quote = vi.spyOn(ctx.generation, 'quote')
+  const approve = vi.spyOn(ctx.approval, 'request')
+  const group = await invoke({ groupId })
+  expect(group.error?.message).toContain(`「港口设定」（${outside}）`)
+  // Leaving a member out of the run makes it an upstream outside the run.
+  const partial = await invoke({ groupId, memberIds: [b] })
+  expect(partial.error?.message).toContain(`「A」（${a}）`)
+  expect(quote).not.toHaveBeenCalled()
   expect(approve).not.toHaveBeenCalled()
   expect(create).not.toHaveBeenCalled()
 })
@@ -550,13 +572,13 @@ it.each(['spec', 'price version', 'unchanged'] as const)(
   },
 )
 
-it('offers ordinary groups directly to the model and submits their nested generators once', async () => {
+it('offers groups directly to the model and submits their nested generators once', async () => {
   const { ctx, agent, id, projectId, groupId, a, b, invoke, run, create, jobs } = await setup()
   const tool = ctx.tools.get('flow_run', agent)
-  expect(tool?.description).toMatch(/普通组.*嵌套/)
-  expect(tool?.parameters).toHaveProperty('properties.groupId.description', expect.stringContaining('node_group'))
+  expect(tool?.description).toContain('含子组')
+  expect(tool?.parameters).toHaveProperty('properties.groupId')
   const { created: { outer } } = ctx.canvas.apply(id, [
-    { op: 'group', kind: 'node_group', tempId: 'outer', nodeIds: [groupId] },
+    { op: 'group', tempId: 'outer', nodeIds: [groupId] },
   ], person)
   assert.isDefined(outer)
   const approve = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')

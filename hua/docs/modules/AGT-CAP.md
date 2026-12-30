@@ -53,7 +53,6 @@
 | `canvasImages.collageSources` | 已有工具 | `canvas_update_node` | 界面用来源记录提示重新拼图，助手按指定节点调用同一合成服务 |
 | `canvasImages.groupNodes` | 已有工具 | `canvas_group` | 返回组 ID |
 | `canvasImages.ungroupNode` | 已有工具 | `canvas_ungroup` | 保留成员 |
-| `canvasImages.changeGroupMode` | 已有工具 | `canvas_ungroup`、`canvas_group` | 拆旧组再按目标类型编组，组 ID 会变 |
 | `canvasImages.connectEdge` | 已有工具 | `canvas_connect` | 返回边 ID |
 | `canvasImages.disconnectEdge` | 已有工具 | `canvas_disconnect` | 同步清理输入槽 |
 | `canvasImages.changeVideoInput` | 已有工具 | `canvas_update_node` | 通过 mediaSlots 同步素材用途与边 |
@@ -61,7 +60,7 @@
 | `canvasImages.estimateNode` | 已有工具 | `generate_image`、`generate_video`、`flow_run` | 生成前展示预计费用，不单独审批 |
 | `canvasImages.quoteNode` | 已有工具 | `flow_run` | 运行前免费估价，按当前节点参数与云端连接计算 |
 | `canvasImages.runNode` | 已有工具 | `generate_image`、`generate_video`、`flow_run` | 单节点运行 |
-| `canvasImages.runGroup` | 已有工具 | `flow_run` | 整组或 memberIds 指定的组内生成节点共用一次审批 |
+| `canvasImages.runGroup` | 已有工具 | `flow_run` | 整组（含子组）或 memberIds 指定的组内生成节点共用一次审批，缺组外上游时说明节点 |
 | `canvasImages.runDownstream` | 已有工具 | `run_downstream` | C4 · 支持起点和可选终点 until，返回运行 ID |
 | `canvasImages.read` | 已有工具 | `check_task` | 按任务 ID 读取生成状态与产物 |
 | `canvasImages.nodeHistory` | 已有工具 | `list_node_attempts` | 节点尝试含手动失败记录、时间和提示词 |
@@ -258,7 +257,7 @@ KBL-1 已提供的 Host 方法中，`knowledge.updateLibrary`、`knowledge.delet
 | `canvas_remove_nodes` | 画布 | 是 | `delete_nodes` | 删除的节点 ID |
 | `canvas_connect` | 画布 | 是 | `connect_nodes` | 新边 ID |
 | `canvas_disconnect` | 画布 | 是 | `disconnect_nodes` | 断开的边 ID |
-| `canvas_group` | 画布 | 是 | `group_nodes` | 创建同级分组或空组，也可传 groupId 加入已有分组并保留原 ID |
+| `canvas_group` | 画布 | 是 | `group_nodes` | 将同级节点或组编组，可以嵌套，也可创建空组，或传 groupId 加入已有组并保留原 ID |
 | `canvas_ungroup` | 画布 | 是 | `ungroup_nodes` | 已解散组 ID |
 | `canvas_select_output` | 画布 | 是 | `select_output` | 选版后的节点 ID，含恢复跟随最新 |
 | `undo_edit` | 画布 | 是 | `undo_edit` | 撤销本会话的画布编辑或原文拆分，返回调用 ID 和新序号或批次 ID |
@@ -428,7 +427,7 @@ KBL-1 已提供的 Host 方法中，`knowledge.updateLibrary`、`knowledge.delet
 | C1 | 0.5 | 约 500 | 画布目录与创建，隔离无权访问的画布 |
 | C2 | 1 | 约 250 | 切换画布并交接主会话，验证旧会话不被重绑，定位失败可恢复 |
 | C3 | 1 | 约 500 | 按来源撤销与重做，验证不同作者交错编辑，禁止冒充客户端或跨来源弹栈 |
-| C4 | 1 | 约 250 | 补流程组成员筛选和下游运行，验证终点、环路与一次审批 |
+| C4 | 1 | 约 250 | 补组成员筛选和下游运行，验证终点、环路与一次审批 |
 | C5 | 0.5 | 约 500 | 读取剪辑清单与独立预检，验证错误镜号、时长和空间 |
 | C6 | 0.5 | 约 250 | 成片按任务导出，复用 #803 文件范围与不覆盖规则 |
 | T1 | 1 | 约 500 | 按项目或画布发现任务和节点尝试，验证手动失败记录、分页和权限 |

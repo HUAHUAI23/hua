@@ -103,7 +103,6 @@ export const PlanEdgeSchema = z.discriminatedUnion('kind', [
 
 /** 可选的镜头分组，包含该镜头的全部节点。 */
 export const PlanGroupSchema = z.strictObject({
-  containerType: z.enum(['flow_group', 'node_group']),
   title: NodeTitleSchema,
 })
 

@@ -16,7 +16,7 @@ import {
 import { Mirror } from '../src/client/mirror.ts'
 import { defaultMediaUrlFor, type CanvasNodeRuntimeState, type CanvasTranslate } from '../src/client/node-registry.ts'
 import { CanvasNodeProvider, createDefaultNodeUiRegistry, RegisteredNodeView } from '../src/client/node-renderer.tsx'
-import { FlowGroupNodeCard, NodeGroupNodeCard } from '../src/client/group-node.tsx'
+import { GroupNodeCard } from '../src/client/group-node.tsx'
 import { RunSlot } from '../src/client/node-toolbar.tsx'
 import { CanvasEdits } from '../src/client/editor-draft.ts'
 import { createPendingNodeEditStore } from '../src/client/pending-edits.ts'
@@ -188,7 +188,7 @@ function makeFlowGroup(id: NodeId, title: string): CanvasNode {
     id,
     createdBy: 'person',
     frame: { position: { x: 0, y: 0 }, size: { width: 500, height: 320 } },
-    data: { nodeType: 'flow_group', title },
+    data: { nodeType: 'node_group', title },
   }
 }
 
@@ -547,12 +547,11 @@ describe('Cloud prices before submission', () => {
     const a = makeImageNode({ title: 'A', parentId: group.id })
     const b = makeImageNode({ title: 'B', parentId: group.id })
     const target = kind === 'group' ? nested : section
-    const Card = kind === 'group' ? FlowGroupNodeCard : NodeGroupNodeCard
     const toolbar = document.createElement('span')
     const { billing, quoteNode, offline } = prices()
     const runGroup = vi.fn(async () => ({ id: 'group' }))
-    const view = render(<RunSlot.Provider value={{ id: target.id, element: toolbar, disabled: false, changeMode: vi.fn(), fit: vi.fn() }}>
-      <Card id={target.id} node={target} selected urlFor={defaultMediaUrlFor} t={t}
+    const view = render(<RunSlot.Provider value={{ id: target.id, element: toolbar, disabled: false, fit: vi.fn() }}>
+      <GroupNodeCard id={target.id} node={target} selected urlFor={defaultMediaUrlFor} t={t}
         nodes={[section, nested, a, b, makeImageNode({ title: 'Other' })]} groupMembers={kind === 'group' ? [a, b] : [nested]}
         flows={{ run: vi.fn(), cancel: vi.fn(), runGroup }} billing={billing} quoteNode={quoteNode} />
     </RunSlot.Provider>)

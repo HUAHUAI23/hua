@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import { assistantGeneration, generationDetails, approvalTargets, budgetedGeneration, generationQuote } from '@hua/agent-kit'
-import { CanvasError, type CanvasSnapshot } from '@hua/canvas'
+import { CanvasError, missingRunInputs, type CanvasSnapshot } from '@hua/canvas'
 import type {} from '@hua/connections'
 import type { CanvasNode } from '@hua/contracts'
 import { FlowError, resolveNodeQuoteInput } from '@hua/flows'
@@ -69,7 +69,7 @@ function cloudTerms(estimates: readonly CostEstimate[]): CloudQuoteTerms | undef
   return { accountId, environment, priceVersion, expiresAt: Math.min(...terms.map(item => item.expiresAt)) }
 }
 
-/** 只计算直接属于 flow_group 的生成节点，单节点运行不递归计费。 */
+/** 整组包含各级子组的生成节点，单节点运行只计这一个。缺上游结果时在审批前指出节点。 */
 export async function quote(ctx: Context, args: RunArgs, exec: ToolExecution) {
   try {
     const scope = binding(ctx, exec)
@@ -79,6 +79,11 @@ export async function quote(ctx: Context, args: RunArgs, exec: ToolExecution) {
     const { snapshot, differences } = assistantGeneration(ctx.generation, saved, new Set(plan.map(item => item.node.id)), args.userOverride)
     const resolved = new Map(snapshot.nodes.map(node => [node.id, node]))
     const id = 'nodeId' in target ? target.nodeId : target.groupId
+    const missing = missingRunInputs(snapshot.nodes, snapshot.edges, plan.map(({ node }) => node.id))
+    if (missing.length) {
+      const names = missing.map(({ id, data }) => `「${data.title}」（${id}）`).join('、')
+      throw new InputError('HUA_FLOW_NO_OUTPUT', `请先完成本次运行之外的上游节点：${names}。`)
+    }
     const items = await Promise.all(plan.map(async ({ node, inputs }) => ({
       ...await price(ctx, snapshot, resolved.get(node.id) ?? node, inputs, exec), inputs,
     })))

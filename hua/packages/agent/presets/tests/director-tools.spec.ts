@@ -155,8 +155,8 @@ it('requires a binding and accepts an explicit upload on the bound standalone ca
 
 it('quotes a group together and dispatches only the separately approved node', async () => {
   const { ctx, agent, invoke, a, b, id, person, create } = await setup()
-  ctx.canvas.apply(id, [{ op: 'group', kind: 'flow_group', nodeIds: [a, b] }], person)
-  const groupId = ctx.canvas.read(id).nodes.find(node => node.data.nodeType === 'flow_group')?.id
+  ctx.canvas.apply(id, [{ op: 'group', nodeIds: [a, b] }], person)
+  const groupId = ctx.canvas.read(id).nodes.find(node => node.data.nodeType === 'node_group')?.id
   assert.isDefined(groupId)
   expect(ctx.tools.get('flow_run', agent)?.parameters.properties).toMatchObject({ nodeId: { type: 'string' }, groupId: { type: 'string' } })
   const ask = vi.fn<() => Promise<'allowed-once' | 'rejected'>>(async () => {

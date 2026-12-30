@@ -132,7 +132,7 @@ function project(graph: PlanGraph, previous: Map<string, Projection>, previousEd
       return row
     }
 
-    if (group && groupId) put(groupKey, groupId, { nodeType: group.containerType, title: group.title })
+    if (group && groupId) put(groupKey, groupId, { nodeType: 'node_group', title: group.title })
     const receipts = item.nodes.map(draft => {
       const key = projectionKey(item, draft.key)
       const id = resolveId(draft.key)

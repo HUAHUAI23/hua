@@ -36,7 +36,6 @@ const dict = {
   offline: '画布连接已断开。', retry: '重新连接', failed: '无法保存更改。',
   input: '新节点文本', zoomIn: '放大', zoomOut: '缩小',
   agentBadge: 'Agent', planBadge: '计划',
-  flowGroupTitle: '流程组', nodeGroupTitle: '节点组',
   runGroup: '运行组', collapseGroup: '收起', expandGroup: '展开',
   videoNodeTitle: '生视频', imageNodeTitle: '生图',
 }
@@ -47,7 +46,7 @@ function build1000NodeM2Update() {
   const framesMap = doc.getMap('nodeFrames')
   const edgesMap = doc.getMap('edges')
 
-  // 40 groups (20 flow_group + 20 node_group), each containing 24 child nodes (960 children + 40 groups = 1000 nodes).
+  // 40 groups, each containing 24 child nodes (960 children + 40 groups = 1000 nodes).
   // Child mix per group: 6 video_generation, 6 image_generation, 12 text, with edges connecting text -> image -> video chains.
   const GROUP_COUNT = 40
   const COLS = 8
@@ -66,14 +65,13 @@ function build1000NodeM2Update() {
     const groupId = newNodeId()
     const gx = (g % COLS) * (GROUP_W + GAP_X)
     const gy = Math.floor(g / COLS) * (GROUP_H + GAP_Y)
-    const isFlow = g % 2 === 0
 
     const groupNode = new Y.Map()
     groupNode.set('id', groupId)
     groupNode.set('createdBy', 'person')
     const groupData = new Y.Map()
-    groupData.set('nodeType', isFlow ? 'flow_group' : 'node_group')
-    groupData.set('title', (isFlow ? '流程组 ' : '节点组 ') + (g + 1))
+    groupData.set('nodeType', 'node_group')
+    groupData.set('title', '组 ' + (g + 1))
     groupNode.set('data', groupData)
     nodesMap.set(groupId, groupNode)
 

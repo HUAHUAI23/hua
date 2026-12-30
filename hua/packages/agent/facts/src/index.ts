@@ -284,7 +284,7 @@ class FactsReadError extends HarnessError {
 
 function overview(title: string, nodes: CanvasSnapshot['nodes']): CanvasFactsOverview {
   const counts = {
-    image_generation: 0, text: 0, local_upload: 0, video_generation: 0, flow_group: 0, node_group: 0, document_ref: 0,
+    image_generation: 0, text: 0, local_upload: 0, video_generation: 0, node_group: 0, document_ref: 0,
   } satisfies CanvasFactsOverview['typeCounts']
   let other = 0
   for (const { data } of nodes) {

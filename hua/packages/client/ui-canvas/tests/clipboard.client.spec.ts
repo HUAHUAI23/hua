@@ -26,8 +26,8 @@ async function groupedImage() {
   const origin = { author: 'person', clientId: invocation.peer.id } as const
   const { created } = ctx.canvas.apply(canvasId, [
     { op: 'add_node', tempId: 'image', node: { nodeType: 'image_generation', title: 'A', prompt: '', params: { quality: 'low' } } },
-    { op: 'group', kind: 'flow_group', tempId: 'inner', memberTempIds: ['image'], nodeIds: [] },
-    { op: 'group', kind: 'node_group', tempId: 'outer', memberTempIds: ['inner'], nodeIds: [] },
+    { op: 'group', tempId: 'inner', memberTempIds: ['image'], nodeIds: [] },
+    { op: 'group', tempId: 'outer', memberTempIds: ['inner'], nodeIds: [] },
   ], origin)
   const read = () => ctx.canvas.read(canvasId)
   const image = read().nodes.find(node => node.id === created.image)!

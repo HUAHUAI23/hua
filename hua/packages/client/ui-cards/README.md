@@ -2,7 +2,7 @@
 
 Web 插件在 `tool.call.toolview` 注册 `canvas_add_nodes`、`canvas_update_node`、`canvas_read`、`generate_image`、`generate_video`、`compose_final_cut`、`compose_status`、`compose_cancel`、`flow_run`、`create_asset`、`update_asset`、旧版 `asset_upsert`、`asset_attach_image`、`doc_create` 和 `doc_save`。路由按工具名调用对应的 v1 解析器，支持直接元数据和 `presentationMeta` 封装。未完成、报错、被拒绝、缺字段、错误版本和无法识别的 JSON 均显示 Harness 通用工具行。
 
-画布节点卡片只用记录中的数据重建内容。图片裁切卡片按结果媒体 ID 显示缩略图，点击可查看原尺寸图片。修改记录没有新标题时，节点编号只显示一行，悬停可查看完整编号。「撤销这次修改」只撤销该卡片记录的调用，后续修改已覆盖时显示原因。读取卡默认折叠，展开后按当前语言显示节点类型，包括视频生成、流程组、节点组和文档引用。新增和修改卡向 Host 查询撤销状态，在连接重置或收到 `hua/canvas/changed` 后刷新。撤销后显示“已撤销”和“重做”，恢复后可再次撤销。查询、撤销与重做都传画布 ID、调用 ID 和工具回执的写入序号。只有点击按钮才提交撤销或重做。
+画布节点卡片只用记录中的数据重建内容。图片裁切卡片按结果媒体 ID 显示缩略图，点击可查看原尺寸图片。修改记录没有新标题时，节点编号只显示一行，悬停可查看完整编号。「撤销这次修改」只撤销该卡片记录的调用，后续修改已覆盖时显示原因。读取卡默认折叠，展开后按当前语言显示节点类型，包括视频生成、组和文档引用。新增和修改卡向 Host 查询撤销状态，在连接重置或收到 `hua/canvas/changed` 后刷新。撤销后显示“已撤销”和“重做”，恢复后可再次撤销。查询、撤销与重做都传画布 ID、调用 ID 和工具回执的写入序号。只有点击按钮才提交撤销或重做。
 
 任务卡片可展开查看本次提交的提示词、模型、分辨率、时长和参考素材，与画布选中节点共用只读详情。流程卡按节点分别展开和复制，等待上游时显示本次运行的待提交参数。
 
@@ -20,7 +20,7 @@ Web 插件在 `tool.call.toolview` 注册 `canvas_add_nodes`、`canvas_update_no
 
 成片卡按提交、查询、取消分别读取 `hua.compose.final-cut.v1`、`hua.compose.status.v1`、`hua.compose.cancel.v1`，展示记录时的阶段进度、时长或错误位置。提交卡还显示镜头数和输出规格。卡片不显示媒体、任务和 Job 的内部编号。渲染和冷恢复不访问任务、模型或媒体服务。
 
-流程运行进度卡（`hua.flow.run.v1`，对应 `flow_run`）通过 `CardTasksRemote` 的 `getFlowRun` / `watchFlowRun` / `cancelFlowRun` 读取并订阅持久流程运行快照。同一 `runId` 仅渲染一张卡，按时间戳与状态单调推进合并乱序和重复事件；展示完成/失败/跳过计数、各节点状态与错误摘要，提供定位到画布节点（或流程组）与运行中取消入口。
+流程运行进度卡（`hua.flow.run.v1`，对应 `flow_run`）通过 `CardTasksRemote` 的 `getFlowRun` / `watchFlowRun` / `cancelFlowRun` 读取并订阅持久流程运行快照。同一 `runId` 仅渲染一张卡，按时间戳与状态单调推进合并乱序和重复事件；展示完成/失败/跳过计数、各节点状态与错误摘要，提供定位到画布节点（或组）与运行中取消入口。
 
 点击定位时先用 `hasNode` 验证目标，失败时留在当前对话并提示。成功后通过 Cordis 事件 `hua/canvas/navigate` 传递 `canvasId` 与 `nodeId`，由布局打开画布并让 React Flow 居中选中节点。`canvas_add_nodes` 结果和计划回执只列出各节点，忽略旧记录里的 `sectionNodeId`。
 

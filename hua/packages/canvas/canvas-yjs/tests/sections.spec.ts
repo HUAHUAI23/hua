@@ -137,7 +137,7 @@ it('preserves the reflowed row when appending also shifts the section past its n
   const after = read()
   const positions = [created.shots, created.old, appended.created.new].map(nodeId =>
     after.nodes.find(node => node.id === nodeId)!.frame.position)
-  expect(positions).toEqual([{ x: 1260, y: 240 }, { x: 1292, y: 304 }, { x: 1756, y: 304 }])
+  expect(positions).toEqual([{ x: 1300, y: 240 }, { x: 1332, y: 304 }, { x: 1796, y: 304 }])
   canvas.undo(id, origin)
   expect(read().nodes).toEqual(before.nodes)
   canvas.redo(id, origin)
@@ -152,8 +152,8 @@ it('creates a section and lays out nested groups in one Agent call without flatt
     { op: 'ensure_section', section, title: 'Section', tempId: 'section' },
     { op: 'add_node', tempId: 'a', node: { nodeType: 'image_generation', title: 'A' } },
     { op: 'add_node', tempId: 'b', node: { nodeType: 'video_generation', title: 'B' } },
-    { op: 'group', nodeIds: [], memberTempIds: ['a', 'b'], kind: 'flow_group', tempId: 'flow' },
-    { op: 'group', nodeIds: [], memberTempIds: ['flow'], kind: 'node_group', tempId: 'visual' },
+    { op: 'group', nodeIds: [], memberTempIds: ['a', 'b'], tempId: 'flow' },
+    { op: 'group', nodeIds: [], memberTempIds: ['flow'], tempId: 'visual' },
     { op: 'insert_section_nodes', sectionTempId: 'section', nodeIds: [], memberTempIds: ['visual'] },
   ], agent)
   const { created } = result
@@ -195,7 +195,7 @@ it('keeps a flow before its sibling when appending to a mixed row', () => {
   const { created } = canvas.apply(id, [
     { op: 'add_node', tempId: 'note', node: { nodeType: 'text', title: 'Sibling' } },
     { op: 'add_node', tempId: 'image', node: { nodeType: 'image_generation', title: 'Image' } },
-    { op: 'group', nodeIds: [], memberTempIds: ['image'], kind: 'flow_group', tempId: 'flow' },
+    { op: 'group', nodeIds: [], memberTempIds: ['image'], tempId: 'flow' },
     { op: 'insert_section_nodes', sectionId, nodeIds: [], memberTempIds: ['flow', 'note'] },
   ], origin)
   const positions = () => [created.image, created.note].map(member => read().nodes.find(node => node.id === member)!.frame.position.x)
@@ -250,7 +250,7 @@ it('copies, ungroups and removes legacy groups with their nested contents intact
   remote.edit(target, { op: 'remove_nodes', nodeIds: [copy.id] })
   canvas.apply(id, [
     { op: 'add_node', tempId: 'note', node: { nodeType: 'text', title: 'Note', text: 'Keep this' } },
-    { op: 'group', tempId: 'inner', kind: 'node_group', nodeIds: [], memberTempIds: ['note'] },
+    { op: 'group', tempId: 'inner', nodeIds: [], memberTempIds: ['note'] },
     { op: 'insert_section_nodes', sectionId, nodeIds: [], memberTempIds: ['inner'] },
   ], origin)
   const rename = { op: 'rename_group', nodeId: sectionId, title: 'Renamed', expectedTitle: 'Assets' } as const

@@ -3,16 +3,18 @@ import { dirname, join } from 'node:path'
 import { Config as MediaConfig, MEDIA_MIGRATIONS } from '@hua/media-store'
 import { MediaGc } from '../../../media/media-store/src/gc.ts'
 import { Store } from '../../../media/media-store/src/store.ts'
-import type { CanvasOp, CanvasSnapshot } from '@hua/canvas'
+import { collectGroupRunIds, type CanvasOp, type CanvasSnapshot } from '@hua/canvas'
+import { ScriptIdSchema } from '@hua/contracts'
 import type { PeerId, RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import * as ids from '@hua/ids'
-import { newCanvasId, newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newProjectId, newSlotItemId } from '@hua/ids'
+import { newCanvasId, newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newProjectId, newSlotItemId, uuidv7, type NodeId } from '@hua/ids'
 import { Context } from '@deepseek-ai/cordis'
 import * as Y from 'yjs'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Config as DbConfig, HuaDatabase, openTestDatabase, resolveConfig, restoreDatabase } from '../../../foundation/db/src/index.ts'
 import { pasteNodes } from '../src/clipboard.ts'
+import { validateCanvas } from '../src/validate.ts'
 import { apply, CanvasRemoteController, CANVAS_MIGRATIONS, CanvasServiceController, CanvasYjsProviderService, type Config } from '../src/index.js'
 
 const config = { snapshotUpdateThreshold: 50, snapshotIdleMs: 30_000, maxFrameBytes: 1_048_576, ackTimeoutMs: 30_000 } satisfies Config
@@ -324,8 +326,8 @@ describe('@hua/canvas-yjs', () => {
     const { created } = context.canvas.apply(id, [
       { op: 'add_node', tempId: 'a', node: { nodeType: 'text', title: 'A' } },
       { op: 'add_node', tempId: 'b', node: { nodeType: 'text', title: 'B' } },
-      { op: 'group', kind: 'flow_group', tempId: 'inner', memberTempIds: ['a', 'b'], nodeIds: [] },
-      { op: 'group', kind: 'node_group', tempId: 'outer', memberTempIds: ['inner'], nodeIds: [] },
+      { op: 'group', tempId: 'inner', memberTempIds: ['a', 'b'], nodeIds: [] },
+      { op: 'group', tempId: 'outer', memberTempIds: ['inner'], nodeIds: [] },
     ], origin)
     remote.edit(target, { op: 'duplicate_nodes', nodeIds: [created.outer!, created.a!] })
     expect(context.canvas.read(id).nodes).toHaveLength(8)
@@ -353,12 +355,12 @@ describe('@hua/canvas-yjs', () => {
     const { created } = context.canvas.apply(id, [
       { op: 'add_node', tempId: 'a', node: { nodeType: 'text', title: 'A' } },
       { op: 'add_node', tempId: 'b', node: { nodeType: 'text', title: 'B' } },
-      { op: 'group', kind: 'flow_group', tempId: 'flow', memberTempIds: ['a'], nodeIds: [] },
-      { op: 'group', kind: 'node_group', tempId: 'outer', nodeIds: [], emptyPosition: { x: 400, y: 0 } },
+      { op: 'group', tempId: 'flow', memberTempIds: ['a'], nodeIds: [] },
+      { op: 'group', tempId: 'outer', nodeIds: [], emptyPosition: { x: 400, y: 0 } },
     ], origin)
     const before = context.canvas.read(id)
     const attach = (groupId: string, nodeIds: string[]) => remote.edit(target, { op: 'attach_to_group', groupId, nodeIds })
-    expect(() => attach(created.flow!, [created.b!, created.outer!])).toThrow()
+    expect(() => attach(created.flow!, [created.flow!])).toThrow()
     expect(() => attach(created.outer!, [created.b!, created.a!])).toThrow()
     expect(context.canvas.read(id)).toEqual(before)
     remote.edit(target, {
@@ -375,8 +377,8 @@ describe('@hua/canvas-yjs', () => {
     const { context, id } = menuCanvas()
     const { created } = context.canvas.apply(id, [
       { op: 'add_node', tempId: 'leaf', node: { nodeType: 'text', title: 'A' } },
-      { op: 'group', kind: 'flow_group', tempId: 'inner', nodeIds: [], memberTempIds: ['leaf'] },
-      { op: 'group', kind: 'node_group', tempId: 'outer', nodeIds: [], memberTempIds: ['inner'] },
+      { op: 'group', tempId: 'inner', nodeIds: [], memberTempIds: ['leaf'] },
+      { op: 'group', tempId: 'outer', nodeIds: [], memberTempIds: ['inner'] },
     ], origin)
     const before = context.canvas.read(id)
     const check = vi.fn(() => true as const)
@@ -396,7 +398,7 @@ describe('@hua/canvas-yjs', () => {
     const { context, id, remote } = menuCanvas()
     const target = { canvasId: id }
     const { created } = context.canvas.apply(id, [
-      { op: 'group', kind: 'node_group', tempId: 'group', nodeIds: [], emptyPosition: { x: 0, y: 0 } },
+      { op: 'group', tempId: 'group', nodeIds: [], emptyPosition: { x: 0, y: 0 } },
       { op: 'add_node', tempId: 'far', node: { nodeType: 'text', title: 'Far' }, frame: { position: { x: 1200, y: 0 } } },
       { op: 'add_node', tempId: 'source', node: { nodeType: 'text', title: 'Copy' }, frame: { position: { x: 0, y: 208 } } },
     ], origin)
@@ -419,7 +421,7 @@ describe('@hua/canvas-yjs', () => {
   it('resizes and copies empty groups, attaches with a drop in one undo step and keeps the frame after removal', () => {
     const { context, id, remote } = menuCanvas()
     const target = { canvasId: id }
-    remote.edit(target, { op: 'add_node', node: { nodeType: 'flow_group', title: 'Flow' }, x: 30, y: 20 })
+    remote.edit(target, { op: 'add_node', node: { nodeType: 'node_group', title: 'Flow' }, x: 30, y: 20 })
     const groupId = context.canvas.read(id).nodes[0]!.id
     const resize = { op: 'resize_group', groupId, x: 20, y: 25, width: 720, height: 420 } as const
     remote.edit(target, resize)
@@ -505,17 +507,17 @@ describe('@hua/canvas-yjs', () => {
     remote.edit(target, { op: 'add_node', node: { nodeType: 'text', title: 'Text' }, x: 30, y: 40 })
     remote.edit(target, { op: 'add_node', node: { nodeType: 'local_upload', title: 'Upload' }, x: 50, y: 60 })
     const flow = remote.edit(target, {
-      op: 'add_node', node: { nodeType: 'flow_group', title: 'Flow' }, x: 70, y: 80,
+      op: 'add_node', node: { nodeType: 'node_group', title: 'Flow' }, x: 70, y: 80,
     })
     const nodes = context.canvas.read(id).nodes
     expect(video).toEqual({ seq: 1, nodeId: nodes.find(node => node.data.nodeType === 'video_generation')?.id })
     expect(nodes.map(node => [node.data.nodeType, node.frame.position])).toEqual(expect.arrayContaining([
       ['video_generation', { x: 10, y: 20 }], ['text', { x: 30, y: 40 }], ['local_upload', { x: 50, y: 60 }],
-      ['flow_group', { x: 70, y: 80 }],
+      ['node_group', { x: 70, y: 80 }],
     ]))
     expect(nodes.find(node => node.data.nodeType === 'video_generation')?.data).toMatchObject({ model: 'vid', prompt: '' })
     expect(typeof flow === 'object' && flow.seq).toBe(4)
-    const group = nodes.find(node => node.data.nodeType === 'flow_group')
+    const group = nodes.find(node => node.data.nodeType === 'node_group')
     expect(typeof flow === 'object' && flow.nodeId).toBe(group?.id)
     expect(nodes).toHaveLength(4)
     remote.undo(target)
@@ -1296,40 +1298,69 @@ describe('@hua/canvas-yjs', () => {
     return { id, provider, database, run, read: () => context.canvas.read(id), a: created.a, b: created.b, image: created.image }
   }
 
-  it('persists a flow inside a visual group and restores membership on ungroup', () => {
+  it('persists a group inside another group and restores membership on ungroup', () => {
     const { run, read, a, b, image, provider, database, id } = mediaCanvas()
     const frame = read().nodes.find(node => node.id === a)!.frame
-    run({ op: 'group', kind: 'node_group', nodeIds: [a, b, image] })
+    run({ op: 'group', nodeIds: [a, b, image] })
     const outer = read().nodes.find(node => node.data.nodeType === 'node_group')!.id
-    run({ op: 'group', kind: 'flow_group', nodeIds: [a, b] })
-    const flow = read().nodes.find(node => node.data.nodeType === 'flow_group')!
+    run({ op: 'group', nodeIds: [a, b] })
+    const flow = read().nodes.find(node => node.data.nodeType === 'node_group' && node.id !== outer)!
     expect(flow.frame.parentId).toBe(outer)
     expect(read().nodes.find(node => node.id === a)?.frame).toEqual({ ...frame, parentId: flow.id })
     run({ op: 'ungroup', groupId: flow.id })
     expect(read().nodes.find(node => node.id === a)?.frame.parentId).toBe(outer)
     run({ op: 'ungroup', groupId: outer })
     expect(read().nodes.map(node => node.frame.parentId)).toEqual([undefined, undefined, undefined])
-    run({ op: 'group', kind: 'flow_group', nodeIds: [a, b] })
+    run({ op: 'group', nodeIds: [a, b] })
     const snapshot = read()
     provider.compact(id)
     provider.dispose()
     expect(createProvider(database, providers).read(id)).toEqual(snapshot)
   })
 
-  it('rejects empty, repeated, missing, mixed-parent and nested flow members atomically', () => {
+  it('rejects empty, repeated, missing and mixed-parent group members atomically', () => {
     const { run, read, a, b, image } = mediaCanvas()
-    run({ op: 'group', kind: 'flow_group', nodeIds: [a, b] })
+    run({ op: 'group', nodeIds: [a, b] })
     const before = read()
-    const group = before.nodes.find(node => node.data.nodeType === 'flow_group')!
-    for (const nodeIds of [[], [image, image], [newNodeId()], [a, image], [group.id], [a, b]]) {
+    const group = before.nodes.find(node => node.data.nodeType === 'node_group')!
+    for (const nodeIds of [[], [image, image], [newNodeId()], [a, image], [group.id, a]]) {
       expect(() => run(
         { op: 'update_node', nodeId: a, patch: { nodeType: 'video_generation', prompt: 'discard' } },
-        { op: 'group', kind: 'flow_group', nodeIds },
+        { op: 'group', nodeIds },
       )).toThrow()
     }
     expect(() => run({ op: 'ungroup', groupId: image })).toThrow()
     expect(() => run({ op: 'move', frames: { [image]: { position: { x: 1, y: 2 }, parentId: a } } })).toThrow()
     expect(read()).toEqual(before)
+  })
+
+  it('nests groups at any depth, and rejects groups that contain themselves or an episode section', () => {
+    const { run, read, a, b, provider, database, id } = mediaCanvas()
+    let member = a
+    for (const tempId of ['inner', 'middle', 'outer', 'outermost']) {
+      const next = run({ op: 'group', tempId, nodeIds: [member] }).created[tempId]
+      if (!next) throw new Error('Missing group')
+      member = next
+    }
+    const { nodes } = read()
+    const chain: string[] = []
+    for (let parent = nodes.find(node => node.id === a)?.frame.parentId; parent; parent = nodes.find(node => node.id === parent)?.frame.parentId) chain.push(parent)
+    expect(chain).toHaveLength(4)
+    expect(collectGroupRunIds(nodes, member)).toEqual([a])
+    const [inner] = chain
+    const cyclic = nodes.map(node => node.id === member ? { ...node, frame: { ...node.frame, parentId: inner as NodeId } } : node)
+    expect(() => { validateCanvas(cyclic, []) }).toThrow('cannot contain themselves')
+
+    const section = { kind: 'episode_shots', episodeId: { scriptId: ScriptIdSchema.parse(uuidv7()), episode: 1 } } as const
+    const sectionId = run({ op: 'ensure_section', section, title: 'Shots', tempId: 'section' }).created.section!
+    const before = read()
+    expect(() => run({ op: 'group', nodeIds: [sectionId, b] })).toThrow()
+    expect(() => run({ op: 'attach_to_group', groupId: member, nodeIds: [sectionId] })).toThrow()
+    expect(read()).toEqual(before)
+    provider.compact(id)
+    provider.dispose()
+    const parents = (snapshot: CanvasSnapshot) => new Map(snapshot.nodes.map(node => [node.id, node.frame.parentId]))
+    expect(parents(createProvider(database, providers).read(id))).toEqual(parents(before))
   })
 
   it('keeps references out of the DAG and binds media items through disconnect and source deletion', () => {

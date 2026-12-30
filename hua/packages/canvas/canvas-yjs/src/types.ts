@@ -13,8 +13,7 @@ export const canvasNodeSizes = {
   video_generation: media,
   local_upload: media,
   document_ref: { w: 420, h: 180 },
-  flow_group: { w: 560, h: 340 },
-  node_group: { w: 520, h: 300 },
+  node_group: { w: 560, h: 340 },
 } as const
 
 /** Input for creating a canvas from Home. */
@@ -60,7 +59,7 @@ export type CanvasAddLeaf =
   | { readonly nodeType: 'local_upload'; readonly title: string; readonly media?: LocalUploadMedia }
 
 /** Groups start empty and use their own frame until populated. */
-export type CanvasAddNode = CanvasAddLeaf | { readonly nodeType: 'node_group' | 'flow_group'; readonly title: string }
+export type CanvasAddNode = CanvasAddLeaf | { readonly nodeType: 'node_group'; readonly title: string }
 
 /** Visible rectangle in absolute canvas coordinates. */
 export interface CanvasViewport { x: number; y: number; width: number; height: number }

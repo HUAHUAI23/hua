@@ -373,7 +373,6 @@ export function apply(ctx) {
             {
               op: 'group',
               tempId: 'sceneFlow',
-              kind: 'flow_group',
               title: '场景三视图组',
               nodeIds: [],
               memberTempIds: ['sceneFront', 'sceneSide'],

@@ -22,6 +22,8 @@ export function parseChoice(value: unknown) {
   return parsed.data
 }
 
+const DEFAULT_GROUP_TITLE = '组'
+
 /**
  * @param message - Invalid operation detail.
  * @param cause - Optional parser diagnostic.
@@ -241,7 +243,7 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
       }
       case 'remove_node': {
         const { data } = edit(op.nodeId)
-        if (data.nodeType === 'flow_group' || data.nodeType === 'node_group') throw invalidOperation('Use ungroup to remove a group')
+        if (data.nodeType === 'node_group') throw invalidOperation('Use ungroup to remove a group')
         remove(op.nodeId)
         break
       }
@@ -291,8 +293,8 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
           register(op.tempId, id)
           const frame = NodeFrameSchema.safeParse({ position: op.emptyPosition, size: op.emptySize })
           if (!frame.success) throw invalidOperation('Invalid empty group frame')
-          const title = NodeTitleSchema.parse(op.title ?? (op.kind === 'flow_group' ? '流程组' : '节点组'))
-          nodes.set(id, { id, createdBy: origin.author, data: { nodeType: op.kind, title }, frame: frame.data })
+          const title = NodeTitleSchema.parse(op.title ?? DEFAULT_GROUP_TITLE)
+          nodes.set(id, { id, createdBy: origin.author, data: { nodeType: 'node_group', title }, frame: frame.data })
           changed.add(id)
           break
         }
@@ -323,7 +325,7 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
           frame.parentId = id
         }
         nodes.set(id, {
-          id, createdBy: origin.author, data: { nodeType: op.kind, title: NodeTitleSchema.parse(op.title ?? (op.kind === 'flow_group' ? '流程组' : '节点组')) },
+          id, createdBy: origin.author, data: { nodeType: 'node_group', title: NodeTitleSchema.parse(op.title ?? DEFAULT_GROUP_TITLE) },
           frame: parentId ? { position, parentId } : { position },
         })
         changed.add(id)
@@ -331,7 +333,7 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
       }
       case 'attach_to_group': {
         const group = nodes.get(op.groupId)
-        if (!group || (group.data.nodeType !== 'flow_group' && group.data.nodeType !== 'node_group')) {
+        if (group?.data.nodeType !== 'node_group') {
           throw invalidOperation('Select a target group')
         }
         if (!op.nodeIds.length || new Set(op.nodeIds).size !== op.nodeIds.length) throw invalidOperation('Select distinct members')
@@ -354,7 +356,7 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
       }
       case 'ungroup': {
         const group = edit(op.groupId)
-        if (group.data.nodeType !== 'node_group' && group.data.nodeType !== 'flow_group') {
+        if (group.data.nodeType !== 'node_group') {
           throw invalidOperation('Ungroup requires a group node')
         }
         for (const node of nodes.values()) {

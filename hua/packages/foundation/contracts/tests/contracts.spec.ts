@@ -84,14 +84,14 @@ describe('canvas nodes', () => {
     expect(CanvasNodeSchema.parse({ ...imageNode, data: { nodeType: 'local_upload', title: 'Sound', media } }).data).toMatchObject({ media })
   })
 
-  it.each(['video_generation', 'flow_group', 'node_group', 'document_ref'])('rejects image slots or fields on %s', (nodeType) => {
+  it.each(['video_generation', 'node_group', 'document_ref'])('rejects image slots or fields on %s', (nodeType) => {
     expect(CanvasNodeSchema.safeParse({ ...imageNode, data: { ...imageNode.data, nodeType } }).success).toBe(false)
   })
 
   it('reads strict video, group and document records and limits frame slots', () => {
     const video = { ...imageNode.data, nodeType: 'video_generation', mediaSlots: { firstFrame: [mediaSlotItem] } }
     const document = { nodeType: 'document_ref', title: 'Script', documentId: newNodeId() }
-    for (const data of [video, document, ...['node_group', 'flow_group'].map(nodeType => ({ nodeType, title: 'Group' }))]) {
+    for (const data of [video, document, { nodeType: 'node_group', title: 'Group' }]) {
       expect(CanvasNodeSchema.parse({ ...imageNode, data }).data).toEqual(data)
       expect(CanvasNodeSchema.safeParse({ ...imageNode, data: { ...data, state: 'running' } }).success).toBe(false)
     }
@@ -106,7 +106,6 @@ describe('canvas nodes', () => {
     const data = { nodeType: 'node_group', title: 'Section', config }
     expect(CanvasNodeSchema.parse({ ...imageNode, data }).data).toEqual(data)
     expect(NodePatchSchema.safeParse(data).success).toBe(false)
-    expect(CanvasNodeSchema.safeParse({ ...imageNode, data: { ...data, nodeType: 'flow_group' } }).success).toBe(false)
     for (const section of [
       { kind: 'other', episodeId }, { kind, episodeId: 'ep' }, { kind, episodeId: { ...episodeId, scriptId: 'work' } },
       { kind, episodeId: { ...episodeId, episode: 0 } }, { kind, episodeId: { ...episodeId, episode: 1.5 } },

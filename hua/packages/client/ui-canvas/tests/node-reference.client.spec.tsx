@@ -424,7 +424,7 @@ it('opens the same add menu from the toolbar, a pane right-click and a pane doub
   await vi.waitFor(() => { expect(button.hasAttribute('disabled')).toBe(false) })
   const pane = view.container.querySelector('.react-flow__pane')!
   const kinds = () => screen.getAllByRole('menuitem').map(item => item.getAttribute('data-node-kind'))
-  const all = ['image_generation', 'video_generation', 'local_upload', 'audio', 'text', 'node_group', 'flow_group']
+  const all = ['image_generation', 'video_generation', 'local_upload', 'audio', 'text', 'node_group']
 
   fireEvent.click(button)
   expect(kinds()).toEqual(all)
@@ -457,8 +457,7 @@ it('opens the same add menu from the toolbar, a pane right-click and a pane doub
   await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: /^addText/ })) })
   expect(edit).toHaveBeenLastCalledWith(canvasId, expect.objectContaining({ op: 'add_node', node: { nodeType: 'text', title: 'addText' } }))
   for (const [name, node] of [
-    [/^addNodeGroup/, { nodeType: 'node_group', title: 'addNodeGroup' }],
-    [/^addFlowGroup/, { nodeType: 'flow_group', title: 'addFlowGroup' }],
+    [/^addGroup/, { nodeType: 'node_group', title: 'addGroup' }],
   ] as const) {
     fireEvent.doubleClick(pane, { clientX: 300, clientY: 200 })
     await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name })) })

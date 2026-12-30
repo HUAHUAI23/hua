@@ -41,7 +41,7 @@ import { videoSourceName } from './continuation.ts'
 import { ExpandEditor } from './expanded-editor.tsx'
 import { GenerationComposer } from './generation-composer.tsx'
 import { formatVideoDuration, resolveVideoMediaId, videoNodeDefinition } from './video-node.tsx'
-import { flowGroupNodeDefinition, nodeGroupNodeDefinition } from './group-node.tsx'
+import { groupNodeDefinition } from './group-node.tsx'
 import { isGroupNodeType, MIN_GROUP_WIDTH, MIN_GROUP_HEIGHT } from './group-layout.ts'
 import { generationReadiness } from './generation-readiness.ts'
 import { isBusyRuntimeState } from './node-runtime.ts'
@@ -347,8 +347,7 @@ export function createDefaultNodeUiRegistry(): NodeUiRegistry {
   registry.register(imageNodeDefinition)
   registry.register(uploadNodeDefinition)
   registry.register(videoNodeDefinition)
-  registry.register(flowGroupNodeDefinition)
-  registry.register(nodeGroupNodeDefinition)
+  registry.register(groupNodeDefinition)
   registry.register(documentRefNodeDefinition)
   return registry
 }
@@ -522,12 +521,15 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
     if (!ctx || !node || (!isGroup && !continuationSourceId && !watchDownstream)) return noopSubscribe()
     const { mirror } = ctx
     const stops = [mirror.subscribeStructure(listener)]
-    if (ctx.billing) {
+    if (ctx.billing || isGroup) {
       const nodes = ctx.listNodes?.() ?? mirror.listNodes()
       let members: readonly NodeId[] = []
-      if (node.data.nodeType === 'node_group') members = collectGroupRunIds(nodes, node.id)
-      else if (isGroup) members = nodes.filter(item => item.frame.parentId === node.id).map(item => item.id)
-      else if (continuationSourceId) {
+      if (isGroup) {
+        const own = new Set(collectGroupRunIds(nodes, node.id))
+        // The run waits for upstream nodes outside the group, so their results update its state.
+        const upstream = allEdges.filter(edge => edge.kind !== 'reference' && own.has(edge.target)).map(edge => edge.source)
+        members = ctx.billing ? [...own, ...upstream] : upstream
+      } else if (continuationSourceId) {
         const start = missingContinuationStart(node.id, id => mirror.getNode(id), allEdges)
         if (start) members = downstreamNodes(start, nodes, allEdges, node.id).map(item => item.id)
       }

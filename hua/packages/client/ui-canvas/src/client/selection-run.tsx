@@ -1,13 +1,13 @@
-/** Batch submission from the canvas dock. A selected flow group owns the runs of its members. */
+/** Batch submission from the canvas dock. A selected group owns the runs of its members. */
 import { useCallback, useMemo, useState, useSyncExternalStore } from 'react'
 import { IconPlayOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { collectGroupMemberIds, collectGroupRunIds } from '@hua/canvas'
+import { collectGroupRunIds } from '@hua/canvas'
 import type { CanvasEdge, CanvasNode } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
 import type { CanvasFlowActions, CanvasGroupRunTarget } from '../types.ts'
 import { localizeGenerationError } from './generation-composer.tsx'
 import type { CanvasNodeRuntimeState, CanvasTranslate } from './node-registry.ts'
-import { RunEstimate, useRunPrice, type RunPricing } from './run-price.tsx'
+import { missingInputNames, RunEstimate, useRunPrice, type RunPricing } from './run-price.tsx'
 import { isBusyRuntimeState } from './node-runtime.ts'
 import css from './surface.module.css'
 
@@ -22,64 +22,46 @@ function reachable(ids: readonly NodeId[], adjacency: ReadonlyMap<NodeId, NodeId
 }
 
 /**
- * Keep selected generators and intermediates on paths between them, excluding unrelated branches.
- * A selected group is one Host plan that owns every generator inside it.
+ * Selected members of one outermost group share a Host plan, together with the generators on paths between them.
+ * A lone selected node or group runs by itself, and a selected group owns every generator inside it.
  */
 export function selectionRunTargets(
   nodes: readonly CanvasNode[], selected: ReadonlySet<NodeId>, edges: readonly CanvasEdge[] = [],
 ): Target[] {
   const byId = new Map(nodes.map(node => [node.id, node]))
-  const targets = new Map<NodeId, Target>()
-  const grouped = new Map<NodeId, NodeId[]>()
-  const covered = new Set<NodeId>()
+  const batches = new Map<NodeId, { target: Target; ids: readonly NodeId[]; enclosing: readonly NodeId[] }[]>()
   for (const node of nodes) {
-    if (!selected.has(node.id) || node.data.nodeType !== 'node_group') continue
-    if (node.frame.parentId && selected.has(node.frame.parentId)) continue
-    for (const id of collectGroupMemberIds(nodes, node.id)) covered.add(id)
-    if (collectGroupRunIds(nodes, node.id).length) targets.set(node.id, { groupId: node.id })
-  }
-  for (const node of nodes) {
-    if (covered.has(node.id)) continue
-    if (node.data.nodeType === 'flow_group' && selected.has(node.id)) {
-      targets.set(node.id, { groupId: node.id })
-      continue
-    }
-    if (!('mediaView' in node.data)) continue
-    const parent = node.frame.parentId && byId.get(node.frame.parentId)
-    const outer = parent?.frame.parentId
-    if (!selected.has(node.id) && !(parent && selected.has(parent.id)) && !(outer && selected.has(outer))) continue
-    if (parent?.data.nodeType !== 'flow_group') {
-      targets.set(node.id, { nodeId: node.id })
-    } else if (!selected.has(parent.id)) {
-      const members = grouped.get(parent.id) ?? []
-      if (!members.length) targets.set(parent.id, { nodeId: node.id })
-      members.push(node.id)
-      grouped.set(parent.id, members)
-    }
+    if (!selected.has(node.id)) continue
+    // Innermost group first.
+    const enclosing: NodeId[] = []
+    for (let id = node.frame.parentId; id; id = byId.get(id)?.frame.parentId) enclosing.push(id)
+    if (enclosing.some(id => selected.has(id))) continue
+    const group = node.data.nodeType === 'node_group'
+    const ids = group ? collectGroupRunIds(nodes, node.id) : 'mediaView' in node.data ? [node.id] : []
+    if (!ids.length) continue
+    const root = enclosing.at(-1) ?? node.id
+    const batch = batches.get(root) ?? []
+    batch.push({ target: group ? { groupId: node.id } : { nodeId: node.id }, ids, enclosing })
+    batches.set(root, batch)
   }
 
-  const incoming = new Map<NodeId, NodeId[]>()
-  const outgoing = new Map<NodeId, NodeId[]>()
-  for (const { source, target, kind } of edges) {
-    if (kind === 'reference') continue
-    const from = byId.get(source)
-    const to = byId.get(target)
-    if (!from || !to || !('mediaView' in from.data) || !('mediaView' in to.data)) continue
-    if (!from.frame.parentId || from.frame.parentId !== to.frame.parentId || !grouped.has(from.frame.parentId)) continue
-    const inputs = incoming.get(target) ?? []
-    inputs.push(source)
-    incoming.set(target, inputs)
-    const outputs = outgoing.get(source) ?? []
-    outputs.push(target)
-    outgoing.set(source, outputs)
-  }
-  for (const [groupId, ids] of grouped) {
-    if (ids.length === 1) continue
+  return [...batches.values()].flatMap(batch => {
+    const [first, ...others] = batch
+    if (!first) return []
+    const groupId = first.enclosing.find(id => others.every(item => item.enclosing.includes(id)))
+    if (!others.length || !groupId) return batch.map(item => item.target)
+    const generators = new Set(collectGroupRunIds(nodes, groupId))
+    const incoming = new Map<NodeId, NodeId[]>()
+    const outgoing = new Map<NodeId, NodeId[]>()
+    for (const { source, target, kind } of edges) {
+      if (kind === 'reference' || !generators.has(source) || !generators.has(target)) continue
+      incoming.set(target, [...incoming.get(target) ?? [], source])
+      outgoing.set(source, [...outgoing.get(source) ?? [], target])
+    }
+    const ids = batch.flatMap(item => item.ids)
     const upstream = reachable(ids, incoming)
-    const memberIds = [...reachable(ids, outgoing)].filter(id => upstream.has(id))
-    targets.set(groupId, { groupId, memberIds })
-  }
-  return [...targets.values()]
+    return [{ groupId, memberIds: [...reachable(ids, outgoing)].filter(id => upstream.has(id)) }]
+  })
 }
 
 /** Use the same runtime subscriptions and submission checks as the selected node. */
@@ -94,19 +76,21 @@ export function SelectionRun({ t, nodes, edges, selected, flows, disabled, subsc
   runtime: (id: NodeId) => CanvasNodeRuntimeState | undefined
 }) {
   const targets = useMemo(() => selectionRunTargets(nodes, new Set(selected), edges), [nodes, selected, edges])
-  const { watched, groups } = useMemo(() => {
+  const { watched, groups, missingNames } = useMemo(() => {
     const groups = new Map<NodeId, NodeId>()
+    const missing = new Set<string>()
     const watched = targets.flatMap(target => {
       if ('nodeId' in target) return [target.nodeId]
       const { groupId, memberIds } = target
-      const members = memberIds ?? (nodes.find(node => node.id === groupId)?.data.nodeType === 'node_group'
-        ? collectGroupRunIds(nodes, groupId)
-        : nodes.filter(node => node.frame.parentId === groupId && 'mediaView' in node.data).map(node => node.id))
+      const members = memberIds ?? collectGroupRunIds(nodes, groupId)
       for (const id of members) groups.set(id, groupId)
+      const names = missingInputNames(nodes, edges, members, t)
+      if (names) missing.add(names)
       return [groupId, ...members]
     })
-    return { watched, groups }
-  }, [nodes, targets])
+    return { watched, groups, missingNames: [...missing].join(' · ') }
+  }, [edges, nodes, t, targets])
+  const missing = missingNames && t('selectionMissingInputs', { names: missingNames })
   const members = useMemo(() => {
     const ids = new Set(watched)
     return nodes.filter(node => ids.has(node.id) && 'mediaView' in node.data)
@@ -136,9 +120,9 @@ export function SelectionRun({ t, nodes, edges, selected, flows, disabled, subsc
     }
   }
   return <>
-    <RunEstimate price={price} t={t} />
+    <RunEstimate price={price} missing={missing} t={t} />
     <button type="button" title={t('runSelected')} aria-label={t('runSelected')}
-      disabled={disabled || !price.ready() || submitting || running || !targets.length || (!flows.runGroup && targets.some(target => 'groupId' in target))}
+      disabled={disabled || Boolean(missing) || !price.ready() || submitting || running || !targets.length || (!flows.runGroup && targets.some(target => 'groupId' in target))}
       onClick={() => { void run() }}>
       <IconPlayOutlineRegular size={17} />
     </button>

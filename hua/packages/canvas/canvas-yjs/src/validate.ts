@@ -28,11 +28,13 @@ export function validateCanvas(nodes: readonly CanvasNode[], edges: readonly Can
   const downstream = new Map<NodeId, NodeId[]>()
   for (const { id, data, frame } of nodes) {
     if (!frame.parentId) continue
-    const parent = byId.get(frame.parentId)?.data
-    if (parent?.nodeType !== 'node_group' && parent?.nodeType !== 'flow_group') invalid('Canvas parent must be a group')
-    if ((data.nodeType === 'node_group' && (data.config || parent.nodeType !== 'node_group' || byId.get(frame.parentId)?.frame.parentId || id === frame.parentId))
-      || (data.nodeType === 'flow_group' && parent.nodeType !== 'node_group')) {
-      invalid('Invalid canvas group nesting')
+    if (byId.get(frame.parentId)?.data.nodeType !== 'node_group') invalid('Canvas parent must be a group')
+    if (data.nodeType !== 'node_group') continue
+    if (data.config) invalid('Canvas sections cannot be nested')
+    const seen = new Set([id])
+    for (let parent: NodeId | undefined = frame.parentId; parent; parent = byId.get(parent)?.frame.parentId) {
+      if (seen.has(parent)) invalid('Canvas groups cannot contain themselves')
+      seen.add(parent)
     }
   }
 
