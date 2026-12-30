@@ -181,6 +181,8 @@
 .mediaCard .thumbButton { padding: 0; border-radius: inherit; cursor: zoom-in; }
 .videoPoster, .uploadPreview img, .uploadPreview video { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
 .uploadPreview img, .uploadPreview video { object-fit: contain; }
+.videoPoster[data-loading='true'] { opacity: 0; }
+.posterLoading { position: absolute; inset: calc(50% + 24px) 0 auto; text-align: center; font-size: 13px; }
 .videoPlaceholder, .uploadEmpty, .uploadPreview { display: grid; place-items: center; width: 100%; height: 100%; font-weight: 600; }
 .uploadEmpty { align-content: center; gap: 8px; text-align: center; padding: 0 20px; box-sizing: border-box; line-height: 20px; }
 button.uploadEmpty { border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; border-radius: inherit; }

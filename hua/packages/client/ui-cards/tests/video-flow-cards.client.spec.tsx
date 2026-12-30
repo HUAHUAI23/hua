@@ -445,11 +445,26 @@ describe('GenerateVideoCard', () => {
       emitError()
       emitReset()
     })
+    const player = view.container.querySelector('video')
+    vi.useFakeTimers()
+    try {
+      const cover = view.container.querySelector('img')!
+      fireEvent.error(cover)
+      expect(view.getByText(en.videoPosterLoading)).toBeTruthy()
+      act(() => { vi.advanceTimersByTime(1000) })
+      const retry = view.container.querySelector('img')!
+      expect(retry).not.toBe(cover)
+      fireEvent.load(retry)
+      expect(player?.getAttribute('poster')).toBe(retry.getAttribute('src'))
+      expect(view.container.querySelector('video')).toBe(player)
+    } finally {
+      vi.useRealTimers()
+    }
     const img = view.container.querySelector('video')
     expect(img).toBeTruthy()
     if (img) fireEvent.error(img)
     expect(view.container.textContent).toContain(en.videoCoverUnavailable)
-    expect(view.container.textContent).toContain(mediaId)
+    expect(view.container.textContent).not.toContain(mediaId)
     fireEvent.click(view.getByRole('button', { name: en.retryThumb }))
     expect(view.container.querySelector('video')).toBeTruthy()
     await act(async () => {

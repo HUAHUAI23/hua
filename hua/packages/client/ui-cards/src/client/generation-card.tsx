@@ -3,7 +3,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { ResultActionsRow, type ResultActions } from './result-actions.tsx'
 import type { GenTaskStatus } from '@hua/contracts'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
-import { Dialog, generationPause } from '@hua/ui-kit/client'
+import { Dialog, generationPause, useVideoPoster } from '@hua/ui-kit/client'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { CardTaskMedia, CardTaskRetryTarget, CardTaskSnapshot, CardTaskTarget } from '../types.ts'
@@ -70,6 +70,25 @@ const ERROR_KEYS: Readonly<Record<string, CanvasCardsLocaleKey>> = {
   HUA_TASK_NOT_FOUND: 'errorNotFound',
   HUA_TASK_CANCELLED: 'errorCancelled',
   HUA_TASK_CANCEL_UNCONFIRMED: 'errorCancelUnconfirmed',
+}
+
+function ResultVideo({ item, title, loading, onError }: {
+  item: CardTaskMedia
+  title: string
+  loading: string
+  onError: (id: MediaObjectId) => void
+}) {
+  const poster = useVideoPoster(item.thumbUrl)
+  const fallback = poster.status === 'fallback'
+  return <>
+    {!fallback && <span hidden>
+      <img key={poster.key} src={item.thumbUrl} alt="" onLoad={poster.onLoad} onError={poster.onError} />
+    </span>}
+    <video controls playsInline preload={fallback ? 'auto' : 'metadata'}
+      poster={poster.status === 'ready' ? item.thumbUrl : undefined}
+      src={item.fullUrl} aria-label={title} onError={() => { onError(item.id) }} />
+    {!fallback && poster.status !== 'ready' && <small role="status">{loading}</small>}
+  </>
 }
 
 const MAX_WATCH_RECOVERY_ATTEMPTS = 1
@@ -234,6 +253,14 @@ export function GenerationCard({ session, meta, callId, t, actions }: Generation
     }
   }, [actions, isOwner, meta.canvasId, meta.nodeId, meta.taskId, refreshTick])
 
+  const markCoverFailed = useCallback((id: MediaObjectId) => {
+    setFailedCovers(prev => {
+      const next = new Set(prev)
+      next.add(id)
+      return next
+    })
+  }, [])
+
   if (!isOwner) return null
 
   const locate = async () => {
@@ -293,14 +320,6 @@ export function GenerationCard({ session, meta, callId, t, actions }: Generation
 
   const refresh = () => {
     setRefreshTick(value => value + 1)
-  }
-
-  const markCoverFailed = (id: MediaObjectId) => {
-    setFailedCovers(prev => {
-      const next = new Set(prev)
-      next.add(id)
-      return next
-    })
   }
 
   const retryCover = (id: MediaObjectId) => {
@@ -385,11 +404,10 @@ export function GenerationCard({ session, meta, callId, t, actions }: Generation
             return <figure key={`${item.id}:${index}`}>
               {failedCovers.has(item.id) ? <div className={css.thumbFallback}>
                 <span>{t(video ? 'videoCoverUnavailable' : 'thumbUnavailable')}</span>
-                {task.source !== 'cloud' && <code className={css.mediaId}>{item.id}</code>}
                 <button type="button" onClick={() => { retryCover(item.id) }}>{t('retryThumb')}</button>
               </div> : video
-                ? <video key={attempt} controls playsInline preload="metadata" poster={item.thumbUrl}
-                  src={item.fullUrl} aria-label={task.modelName} onError={() => { markCoverFailed(item.id) }} />
+                ? <ResultVideo key={attempt} item={item} title={task.modelName} loading={t('videoPosterLoading')}
+                  onError={markCoverFailed} />
                 : <button type="button" className={css.thumbButton} aria-haspopup="dialog"
                   aria-label={t('openViewer')} onClick={open}>
                   <img key={attempt} src={item.thumbUrl} alt={task.modelName} onError={() => { markCoverFailed(item.id) }} />
@@ -409,7 +427,6 @@ export function GenerationCard({ session, meta, callId, t, actions }: Generation
           : task.mediaIds.map(id => (
             <div key={id} className={css.thumbFallback}>
               <span>{t(video ? 'videoCoverUnavailable' : 'thumbUnavailable')}</span>
-              {task.source !== 'cloud' && <code className={css.mediaId}>{id}</code>}
               <button type="button" onClick={refresh}>{t('retryThumb')}</button>
             </div>
           ))}

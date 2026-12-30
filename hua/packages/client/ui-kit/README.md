@@ -106,6 +106,8 @@ fireEvent.click(screen.getByRole('menuitem', { name: '剧本' }))
 
 `ProjectGrid` 只在有可见项目时显示最近更新的数量，不计新建和示例。可选提示显示在卡片下方。列表里的 `ProjectCard` 使用 16:10 封面、单行标题和一行辅助信息。`ProjectTime` 按本地日历显示更新时间。`ProjectMenu` 在悬停、键盘聚焦和触屏下提供更多操作。
 
+`useVideoPoster` 在首次失败后的 1、3、10 秒间隔重试同一地址。画布和对话各自展示加载状态，重试用尽后使用原件首帧。
+
 ## 知识库封面
 
 `KnowledgeCover` 接收库的 `cover` 字段和可选宽度，按 300∶380 显示。内置标识见 `knowledgeCovers`，自定义封面使用内嵌 WebP 图片。空值和未知标识使用山谷图案，不请求外部地址。

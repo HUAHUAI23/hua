@@ -267,10 +267,10 @@ describe('GenerateImageCard', () => {
     fireEvent.click(view.getByRole('button', { name: en.kitClose }))
     expect(view.queryByRole('dialog')).toBeNull()
 
-    // Thumbnail load failure preserves status + mediaId and supports retry
+    // Thumbnail load failure preserves status and supports retry
     fireEvent.error(thumb)
     expect(view.getByText(en.thumbUnavailable)).toBeTruthy()
-    expect(view.getByText(mediaId)).toBeTruthy()
+    expect(view.queryByText(mediaId)).toBeNull()
     expect(view.container.textContent).toContain(en.statusSucceeded)
     fireEvent.click(view.getByRole('button', { name: en.retryThumb }))
     expect(view.getByRole('button', { name: en.openViewer }).querySelector('img')?.getAttribute('src'))
