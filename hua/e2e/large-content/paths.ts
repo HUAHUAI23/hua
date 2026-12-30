@@ -89,7 +89,10 @@ export async function visit(page: Page, long: string) {
   const scroll = await motion(page, 'assets')
   const session = await measure(page, () => page.locator(`[data-row-key="session:${long}"]`).click(),
     () => !!document.querySelector<HTMLElement>('[data-ordinary=true]')?.innerText?.includes('镜头 500 定稿 · 10'))
-  const knowledge = await measure(page, panel(/^(Knowledge|知识库)$/u),
+  const knowledge = await measure(page, async () => {
+    await panel(/^(Knowledge|知识库)$/u)()
+    await page.getByTestId('hua-knowledge').getByRole('button', { name: /^外景地/u }).click()
+  },
     () => document.querySelectorAll('[data-testid="hua-knowledge"] [data-file]').length === 500)
   const search = await measure(page, () => page.getByTestId('hua-knowledge').getByRole('searchbox').fill('REL4999'),
     () => !!document.querySelector<HTMLElement>('[data-testid="hua-knowledge"] ul')?.innerText.includes('潮位编号 REL4999 蓝色浮标'), 'input')
