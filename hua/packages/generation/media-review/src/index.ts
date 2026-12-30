@@ -323,7 +323,10 @@ export class MediaReviewService implements TaskMediaReview {
         return entry && supportsInputs(entry.adapter, model, images.length > 0)
       })
       if (!binding) {
-        if (candidates.some(row => !bindings.registrations.has(row.adapter))) {
+        // 同一插件也可能提供视频渠道。停用时选线器会隐藏渠道，已占用的备案仍等待原空间。
+        const paused = pin && !bindings.registrations.has(pin.adapter) && choices.some(row =>
+          bindings.host.connections.list('video').some(connection => bindings.matches(row, connection)))
+        if (paused || candidates.some(row => !bindings.registrations.has(row.adapter))) {
           await this.#wait(signal)
           continue
         }

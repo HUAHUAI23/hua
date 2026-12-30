@@ -5,6 +5,8 @@ import { expect, type Page } from 'playwright/test'
 import { RIVER_CLIENT, RIVER_KEY, type startRiverVendor } from '../fixtures/river-vendor.ts'
 import { createScriptedLlmServer, type ScriptedLlmReply, type ScriptedMessageBlock } from '../fixtures/three-shot-llm.ts'
 import { approveSpend, waitForApprovalPrompt } from './approval.ts'
+import { beginConnection } from './canvas.ts'
+import { expandSidebar } from './sidebar.ts'
 import { captureThemes, sendMessage } from './creation.ts'
 import { closeConnectionResult, connectionCard, openModelsSettings } from './product-ui.ts'
 
@@ -33,6 +35,8 @@ const relayDocument = (baseUrl: string) => [
   '每次请求带 X-Client 和 Api-Key 两把密钥，X-Region 可选 east 或 west，X-Project 填项目名。GET /models 免费。',
   'POST /images/generations 传 model、prompt、size、quality、n=1、response_format=url，返回 data[0].url。',
   'POST /videos/generations 传 model=doubao-seedance-2-0、content（含 type=text 的提示词）、duration、ratio、resolution，返回 id。',
+  '真人模式下图片须备案，沿用连接认证和账号空间。GET /assets?page=1&page_size=1 免费检查，按 name 模糊查 items，用 name 精确匹配 id。无删除接口。',
+  'POST /assets 传 asset_type=image、source_url（临时 HTTPS 地址）和 name，返回 id。GET /assets/{id} 返回 status（processing/failed/disabled/active），通过后以 asset://编号传给视频接口。',
   'GET /videos/generations/{id} 返回 id、status（running/failed/succeeded）、content.video_url 和 usage.billable_output_seconds。',
 ].join('')
 
@@ -73,8 +77,10 @@ export function modelPluginAssistant(vendor: Vendor) {
       const file = files[results.length - 1]
       if (file) {
         const source = await readFile(join(vendor.relay ? relayTemplate : template, file), 'utf8')
-        if (vendor.relay) expect(results[0]).toContain('`channels`')
-        else expect(results[0]).toContain(source.trim())
+        if (vendor.relay) {
+          expect(results[0]).toContain('`channels`')
+          expect(results[0]).toContain('ctx.mediaReview.register(review)')
+        } else expect(results[0]).toContain(source.trim())
         return { name: 'write', input: {
           file_path: `river-generation/${file}`, content: vendor.relay
             ? relaySource(source, vendor.baseUrl) : source.replace('http://127.0.0.1:9234/v1', vendor.baseUrl),
@@ -194,6 +200,13 @@ export async function connectAndGenerate(page: Page, vendor: Vendor) {
     await closeConnectionResult(dialog)
   }
   await expect(connectionCard(page, /^River/)).toHaveCount(2)
+  if (vendor.relay) {
+    await settings.getByText('素材备案 · 未配置').click()
+    await settings.getByRole('button', { name: '检查并保存' }).click()
+    await expect(settings.getByText('素材备案 · 可用')).toBeVisible()
+    expect(vendor.checks).toBe(1)
+    expect(vendor.assets).toEqual([])
+  }
   // 测试连接不提交生成。
   expect(vendor.submissions).toHaveLength(0)
   await page.keyboard.press('Escape')
@@ -220,11 +233,35 @@ export async function connectAndGenerate(page: Page, vendor: Vendor) {
   await expect(choice).toHaveCount(1)
   await choice.click()
   await composer.getByRole('textbox', { name: '提示词' }).fill('镜头缓缓推向雪山，云雾散开')
+  if (vendor.relay) {
+    await page.getByRole('button', { name: '画布设置', exact: true }).click()
+    const panel = page.getByRole('dialog', { name: '画布设置' })
+    await panel.getByRole('switch', { name: '真人模式' }).click()
+    await page.keyboard.press('Escape')
+    await node('image').hover()
+    await beginConnection(node('image').locator('[data-handle-id="output"]'))
+    const target = (await node('video').boundingBox())!
+    await page.mouse.move(target.x + target.width * 0.6, target.y + target.height * 0.3, { steps: 12 })
+    await page.mouse.up()
+    await expect(page.locator('g[data-edge-slot="firstFrame"]')).toHaveCount(1)
+    await node('video').click({ position: { x: 32, y: 24 } })
+  }
   // 画布在保存连接前已打开，可能还显示旧的连接状态。
   const recheck = composer.getByTestId('inspector-recheck-connection')
   await recheck.or(composer.locator('[data-testid="node-run-button"]:enabled')).first().waitFor()
   if (await recheck.isVisible()) await recheck.click()
   await composer.getByTestId('node-run-button').click()
+  if (vendor.relay) {
+    await expect.poll(() => vendor.inspections.length).toBeGreaterThan(0)
+    await say(ASK.disable, '已停用。')
+    const count = vendor.inspections.length
+    vendor.approveAsset()
+    await expect(node('video').getByTestId('node-run-bar')).toContainText(/素材备案中 0\/1|已暂停/)
+    await captureThemes(page, 'mrv-5-paused')
+    expect(vendor.inspections).toHaveLength(count)
+    expect(vendor.submissions).toHaveLength(1)
+    await say(ASK.enable, '已重新启用。')
+  }
   await expect.poll(() => vendor.polled.length).toBeGreaterThan(0)
   await expect(node('video').getByTestId('node-run-bar')).toContainText('生成中')
 }
@@ -286,6 +323,22 @@ export async function resumeRelay(page: Page, vendor: Vendor, received: readonly
   ])
   expect(vendor.submissions.every(({ token }) => token)).toBe(true)
   expect(new Set(vendor.polled)).toEqual(new Set(['river-job-2']))
-  for (const key of [RIVER_KEY, RIVER_CLIENT]) expect(received.join('\n')).not.toContain(key)
+  expect(vendor.assets).toEqual([{
+    asset_type: 'image', source_url: expect.stringMatching(/^https:\/\/temporary\.invalid\//), name: expect.stringMatching(/^hua-/),
+  }])
+  expect(vendor.submissions[1]?.body.content).toContainEqual(expect.objectContaining({ image_url: { url: 'asset://river-asset' } }))
   await captureThemes(page, 'upa-2-result')
+  await say(ASK.remove, '已卸载。')
+  await expandSidebar(page)
+  await page.getByRole('navigation', { name: '全局面板' }).getByRole('button', { name: '资产', exact: true }).click()
+  await page.getByTestId('hua-library').getByRole('button', { name: '备案管理' }).click()
+  const manager = page.getByRole('dialog', { name: '备案管理' })
+  await expect(manager.getByText('清理时间 · 已暂停')).toBeVisible()
+  await manager.getByRole('button', { name: '仅清理本机记录' }).click()
+  const confirm = page.getByRole('dialog', { name: '删除备案？' })
+  await expect(confirm.getByText(/厂商处的副本仍在，需要到厂商控制台删除/)).toBeVisible()
+  await captureThemes(page, 'mrv-5-local')
+  await confirm.getByRole('button', { name: '仅清理本机记录' }).click()
+  await expect(manager.getByText('暂无素材备案')).toBeVisible()
+  for (const key of [RIVER_KEY, RIVER_CLIENT]) expect(received.join('\n')).not.toContain(key)
 }

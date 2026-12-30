@@ -403,7 +403,7 @@ it('rejects out-of-range inputs before acquiring or uploading any material', asy
   expect(service.list()).toEqual([])
 })
 
-it('resumes after adapter reactivation and looks up an interrupted submit without sending it twice', async () => {
+it.each([true, false])('recovers an interrupted submit when the plugin also owns the route: %s', async ownsRoute => {
   const { service, input, id } = fixture()
   const sent = Promise.withResolvers<undefined>()
   const late = Promise.withResolvers<string>()
@@ -413,12 +413,15 @@ it('resumes after adapter reactivation and looks up an interrupted submit withou
   })
   const disable = service.register({ ...adapter, submit })
   await service.configure(id, adapter.id, {})
-  const work = service.prepare(input)
+  let enabled = true
+  const work = service.prepare({ ...input, candidates: () => ownsRoute && !enabled ? [] : input.candidates() })
   await sent.promise
+  enabled = false
   disable()
   late.resolve('late')
   await new Promise(resolve => setImmediate(resolve))
   expect(service.progress(input.taskId).ready).toBe(0)
+  enabled = true
   service.register({ ...adapter, submit, find: async () => 'found' })
   expect([...(await work).references.values()]).toEqual(['asset://found'])
   expect(submit).toHaveBeenCalledOnce()
@@ -859,6 +862,7 @@ it('uses the same relay plugin and saved connection for Seedance and media regis
       effect(register: () => () => void): void
     }): void
   }
+  const register = vi.spyOn(service, 'register')
   const undo: Array<() => void> = []
   relay.apply({ connections: { registerGenerationVendor }, mediaReview: service, effect: register => { undo.push(register()) } })
   const vendor = registerGenerationVendor.mock.calls[0]![0]
@@ -881,7 +885,54 @@ it('uses the same relay plugin and saved connection for Seedance and media regis
   expect(posts).toHaveLength(1)
   expect(posts[0]!.url).toBe(record.baseUrl + '/assets')
   expect(await posts[0]!.json()).toMatchObject({ asset_type: 'image', source_url: 'https://temporary.invalid/picture' })
+  const review = register.mock.calls[0]![0]
+  const context = {
+    connection: record, settings: {}, transport: host.transport, space: id, signal: input.signal,
+  }
+  const other = { id: 'wrong', name: 'same-more' }
+  const match = { id: 'ours', name: 'same' }
+  request.mockResolvedValueOnce(Response.json({ items: [other, match] }))
+  expect(await review.find(context, 'same')).toBe('ours')
+  for (const items of [[match, { ...match, id: 'other' }], [{ ...match, id: ' ' }]]) {
+    request.mockResolvedValueOnce(Response.json({ items }))
+    await expect(review.find(context, 'same')).rejects.toThrow()
+  }
+  request.mockResolvedValueOnce(Response.json({ items: [other], total: 2 }))
+  await expect(review.find(context, 'same')).rejects.toThrow()
+  request.mockResolvedValueOnce(new Response(null, { status: 404 }))
+  await expect(review.inspect(context, 'missing')).resolves.toEqual({ state: 'rejected' })
   for (const remove of undo.reverse()) remove()
   expect(service.settings(id).adapters).toEqual([])
   expect(dispose).toHaveBeenCalledOnce()
+})
+
+it('uploads a file with the bundled review template and recovers a lost response by exact name', async () => {
+  const { service, id, host, connection, input, request, mediaObjectId } = fixture()
+  const video = 'video/river/motion'
+  host.connections = { list: () => [{ ...connection, format: 'river-v1', vendor: 'river', models: [video] }] }
+  const template = await import(new URL('../../../agent/skills/model-plugin/template/review.js', import.meta.url).href) as {
+    apply(ctx: { mediaReview: MediaReviewService; effect(register: () => () => void): void }): void
+  }
+  template.apply({ mediaReview: service, effect: register => { cleanup.push(register()) } })
+  const uploads: Request[] = []
+  let name = ''
+  request.mockImplementation(async (url, init) => {
+    const req = new Request(url, init)
+    const { pathname, searchParams } = new URL(req.url)
+    if (pathname.endsWith('/space')) return Response.json({ space: 'river-1' })
+    if (req.method === 'POST') {
+      name = searchParams.get('name') ?? ''
+      uploads.push(req)
+      throw new Error('lost response')
+    }
+    if (pathname.endsWith('/assets')) return Response.json({ items: [{ id: 'other', name: name + '-other' }, { id: 'one', name }] })
+    return Response.json({ id: 'one', status: 'active' })
+  })
+  await service.configure(id, 'river-assets', {})
+  const ready = await service.prepare({ ...input, model: video })
+  expect(ready.references.get(mediaObjectId)).toBe('asset://one')
+  expect(name).toMatch(/^hua-/)
+  expect(uploads).toHaveLength(1)
+  expect(uploads[0]?.headers.get('content-type')).toBe('image/png')
+  expect(await uploads[0]?.bytes()).toEqual(Uint8Array.of(42))
 })
