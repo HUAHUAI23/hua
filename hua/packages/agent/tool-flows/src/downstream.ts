@@ -1,6 +1,6 @@
 /** 和画布一样以起点的运行 ID 标识下游调用，后继只在前驱成功后交给 Flows。 */
 import type { Context } from '@deepseek-ai/cordis'
-import { FlowError, type FlowRun, type FlowRunView, type NodeRunState } from '@hua/flows'
+import { FlowError, type FlowRun, type FlowRunId, type FlowRunView, type NodeRunState } from '@hua/flows'
 import { GenerationError } from '@hua/generation'
 import type { NodeId } from '@hua/ids'
 import type { Quote } from './quote.ts'
@@ -33,7 +33,7 @@ export interface DownstreamRun {
  * @returns 下游进度与监听器的释放函数。
  */
 export function followDownstream(
-  ctx: Context, first: FlowRunView, quote: Quote, submit: (nodeId: NodeId) => FlowRun,
+  ctx: Context, first: FlowRunView, quote: Quote, submit: (nodeId: NodeId, predecessorRuns: readonly FlowRunId[]) => FlowRun,
   update: (view: FlowRunView) => void,
 ) {
   const states = new Map<NodeId, NodeRunState>(first.nodes.map(node => [node.nodeId, node]))
@@ -55,9 +55,14 @@ export function followDownstream(
     update(record.view)
   }
 
-  async function cancel() {
+  function stopDispatch() {
+    if (cancelled) return
     cancelled = true
     advance()
+  }
+
+  async function cancel() {
+    stopDispatch()
     await Promise.all([...states.values()].filter(node => node.status === 'running').map(node => ctx.flows.cancel(node.runId)))
   }
 
@@ -86,7 +91,7 @@ export function followDownstream(
             continue
           }
           cursor = changes.at(-1)?.seq ?? cursor
-          child = submit(item.id)
+          child = submit(item.id, item.inputs.map(id => state(id).runId))
           own.add(child.id)
           const [member] = ctx.flows.status(child.id).nodes
           if (!member) throw new FlowError('HUA_FLOW_RUN_NOT_FOUND')
@@ -110,6 +115,13 @@ export function followDownstream(
     : quote.items.filter(item => states.get(item.id)?.status === 'queued').map(({ estimate }) => ({
       tool: 'run_downstream', amount: estimate.amount, currency: estimate.currency,
     })))
+  const stopCancellation = ctx.on('hua/canvas/run-cancel-requested', ({ id }, related) => {
+    if (!own.has(id)) return
+    for (const node of states.values()) {
+      if (node.status === 'running') related.add(node.runId)
+    }
+    stopDispatch()
+  })
   const stop = ctx.on('hua/canvas/run-state', view => {
     if (!own.has(view.id) || (cancelled && view.status === 'running')) return
     const [node] = view.nodes
@@ -121,6 +133,7 @@ export function followDownstream(
     record, advance,
     stop: () => {
       stop()
+      stopCancellation()
       releaseBudget()
       delete record.cancel
     },

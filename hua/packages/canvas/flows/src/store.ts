@@ -8,7 +8,7 @@ import { UUID_V7_PATTERN, type CanvasId, type GenTaskId, type NodeId } from '@hu
 import { z } from 'zod'
 import {
   FlowError, HUA_FLOW_ERROR_CODES, newFlowRunId,
-  type FlowErrorCode, type FlowRunId, type FlowRunStatus, type FlowRunView, type NodeRunState,
+  type FlowErrorCode, type FlowRunId, type FlowRunRequest, type FlowRunStatus, type FlowRunView, type NodeRunState,
 } from './contract.ts'
 import { dependenciesSchema, type Dependencies } from './dependencies.ts'
 import type { FlowMember } from './graph.ts'
@@ -78,7 +78,7 @@ const memberSchema = z.object({
 })
 const planSchema = z.array(z.object({ nodeId: NodeIdSchema, predecessors: z.array(NodeIdSchema) }))
 
-type StartTarget = { readonly nodeId: NodeId } | { readonly groupId: NodeId; readonly plan: readonly FlowMember[] }
+type StartTarget = Extract<FlowRunRequest, { nodeId: NodeId }> | { readonly groupId: NodeId; readonly plan: readonly FlowMember[] }
 type Outcome = Exclude<FlowRunStatus, 'running'>
 
 function times(row: z.infer<typeof runSchema> | z.infer<typeof memberSchema>) {
@@ -147,6 +147,23 @@ function updateRun(db: SqliteSession, id: FlowRunId, now: number): void {
     [status, now, status === 'running' ? null : now, id])
 }
 
+function settleQueuedDescendants(db: SqliteSession, id: FlowRunId, nodeId: NodeId, now: number, status: 'cancelled' | 'skipped') {
+  const nodes = members(db, id)
+  const queued = new Set(nodes.filter(node => node.status === 'queued').map(node => node.nodeId))
+  const blocked = new Set([nodeId])
+  let changed = false
+  for (const member of readPlan(db, id, nodes)) {
+    if (!member.predecessors.some(source => blocked.has(source))) continue
+    blocked.add(member.nodeId)
+    if (!queued.has(member.nodeId)) continue
+    db.run(`UPDATE flow_node_states SET status = ?, updated_at = ?, settled_at = ?, error_code = ?
+      WHERE run_id = ? AND node_id = ? AND status = 'queued'`,
+    [status, now, now, status === 'skipped' ? 'HUA_FLOW_UPSTREAM_FAILED' : null, id, member.nodeId])
+    changed = true
+  }
+  return changed
+}
+
 /** Member changes, dependency skips and aggregate status commit before publication. */
 export class FlowStore {
   constructor(private readonly database: HuaDb) {}
@@ -176,10 +193,15 @@ export class FlowStore {
     const now = Date.now()
     const group = 'groupId' in target
     this.write(db => {
+      const plan = group ? target.plan : target.predecessorRuns?.map(runId => {
+        const row = db.get(`SELECT n.gen_task_id FROM flow_node_states n JOIN flow_runs r ON r.id=n.run_id
+          WHERE r.id=? AND r.canvas_id=? AND r.target_kind='node' AND n.status='succeeded'`, [runId, canvasId])
+        return GenTaskIdSchema.parse(row?.gen_task_id)
+      })
       db.run(`INSERT INTO flow_runs (id, canvas_id, target_kind, target_id, status, origin_json, created_at, updated_at, plan_json)
         VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?)`,
       [id, canvasId, group ? 'group' : 'node', group ? target.groupId : target.nodeId,
-        JSON.stringify(originSchema.parse(origin)), now, now, group ? JSON.stringify(target.plan) : null])
+        JSON.stringify(originSchema.parse(origin)), now, now, plan ? JSON.stringify(plan) : null])
       for (const nodeId of group ? target.plan.map(member => member.nodeId) : [target.nodeId]) {
         const estimate = reservations && estimateSchema.parse(reservations.get(nodeId))
         db.run(`INSERT INTO flow_node_states (run_id, node_id, status, created_at, updated_at, started_at, estimate_json)
@@ -192,6 +214,20 @@ export class FlowStore {
 
   plan(run: FlowRunView): FlowMember[] {
     return storage(() => this.database.read(db => readPlan(db, run.id, run.nodes)))
+  }
+
+  /** 单节点向下重跑的前驱在运行开始时已确定，组内前驱在本节点就绪时才有任务 ID。 */
+  upstreamTasks(run: FlowRunView, nodeId: NodeId): GenTaskId[] {
+    return storage(() => this.database.read(db => {
+      if ('nodeId' in run.target) {
+        const json = db.get('SELECT plan_json FROM flow_runs WHERE id=?', [run.id])?.plan_json
+        return json === null ? [] : z.array(GenTaskIdSchema).parse(JSON.parse(z.string().parse(json)))
+      }
+      const member = readPlan(db, run.id, run.nodes).find(node => node.nodeId === nodeId)
+      if (!member) throw new Error('Flow plan is missing the requested member')
+      const tasks = new Map(run.nodes.map(node => [node.nodeId, node.genTaskId]))
+      return member.predecessors.map(id => GenTaskIdSchema.parse(tasks.get(id)))
+    }))
   }
 
   /** Mark a queued member as starting before attempting task creation. */
@@ -257,19 +293,18 @@ export class FlowStore {
       } else {
         db.run('UPDATE flow_node_states SET inputs_json = NULL WHERE run_id = ? AND node_id = ?', [run.id, nodeId])
       }
-      if (group && status !== 'succeeded') {
-        const nodes = members(db, run.id)
-        const queued = new Set(nodes.filter(node => node.status === 'queued').map(node => node.nodeId))
-        const blocked = new Set([nodeId])
-        for (const member of readPlan(db, run.id, nodes)) {
-          if (!member.predecessors.some(source => blocked.has(source))) continue
-          blocked.add(member.nodeId)
-          if (!queued.has(member.nodeId)) continue
-          db.run(`UPDATE flow_node_states SET status = 'skipped', updated_at = ?, settled_at = ?, error_code = 'HUA_FLOW_UPSTREAM_FAILED'
-            WHERE run_id = ? AND node_id = ?`, [now, now, run.id, member.nodeId])
-        }
-      }
+      if (group && status !== 'succeeded') settleQueuedDescendants(db, run.id, nodeId, now, 'skipped')
       updateRun(db, run.id, now)
+      return true
+    })
+  }
+
+  /** 上游取消尚待确认时，先释放排队后继的预留，保留所有在途任务。 */
+  cancelQueuedDescendants(id: FlowRunId, nodeId: NodeId): boolean {
+    const now = Date.now()
+    return this.write(db => {
+      if (!settleQueuedDescendants(db, id, nodeId, now, 'cancelled')) return false
+      updateRun(db, id, now)
       return true
     })
   }
@@ -285,7 +320,7 @@ export class FlowStore {
     return this.write(db => {
       db.run("UPDATE flow_runs SET cancel_requested = 1, updated_at = ? WHERE id = ? AND status = 'running' AND cancel_requested = 0", [now, id])
       for (const member of members(db, id)) {
-        if (member.status === 'running') tasks.blockSubmission(db, `${id}:${member.nodeId}`)
+        tasks.blockSubmission(db, `${id}:${member.nodeId}`)
       }
       const result = db.run(`UPDATE flow_node_states SET status = 'cancelled', updated_at = ?, settled_at = ?
         WHERE run_id = ? AND status = 'queued'`, [now, now, id])
@@ -312,12 +347,13 @@ export class FlowStore {
     }))
   }
 
-  active(taskId?: GenTaskId): FlowRunView[] {
+  active(filter?: { taskId: GenTaskId } | { canvasId: CanvasId }): FlowRunView[] {
     return storage(() => this.database.read(db => {
-      const rows = taskId
+      const rows = filter && 'taskId' in filter
         ? db.all(`SELECT r.* FROM flow_runs r JOIN flow_node_states n ON r.id = n.run_id
-            WHERE n.gen_task_id = ? AND n.status = 'running' AND r.status = 'running'`, [taskId])
-        : db.all("SELECT * FROM flow_runs WHERE status = 'running'")
+            WHERE n.gen_task_id = ? AND r.status = 'running'`, [filter.taskId])
+        : db.all("SELECT * FROM flow_runs WHERE status = 'running' AND (? IS NULL OR canvas_id = ?)",
+          [filter?.canvasId ?? null, filter?.canvasId ?? null])
       return rows.map(row => decodeRun(db, row))
     }))
   }

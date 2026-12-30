@@ -2,6 +2,7 @@
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { expect, type Page } from 'playwright/test'
+import { replaceUpload } from './canvas.ts'
 import { captureThemes } from './creation.ts'
 
 function scene(name: string, width: number, hue: number) {
@@ -81,10 +82,7 @@ export async function collageUploads(page: Page) {
   await fit.click()
   await page.locator('.react-flow__pane').click({ position: { x: 24, y: 100 } })
   const source = uploads.filter({ hasText: '星潮.png' })
-  await source.hover()
-  const replace = page.waitForEvent('filechooser')
-  await page.locator('[data-node-toolbar]').getByRole('button', { name: '替换素材' }).click()
-  await (await replace).setFiles(scene('新星潮.png', 640, 45))
+  await replaceUpload(source, scene('新星潮.png', 640, 45))
   await expect(source).toContainText('新星潮.png')
   const collages = uploads.filter({ hasText: '拼图' })
   const original = await collages.getAttribute('data-id')

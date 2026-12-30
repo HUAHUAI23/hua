@@ -124,6 +124,18 @@ export const GEN_TASK_MIGRATIONS: readonly ModuleMigration[] = [{
       ALTER TABLE gen_tasks ADD COLUMN provider_failure_confirmed INTEGER NOT NULL DEFAULT 0 CHECK(provider_failure_confirmed IN (0, 1));
     `)
   },
+}, {
+  version: 9,
+  up(db) {
+    db.exec(`ALTER TABLE gen_tasks ADD COLUMN retry_calls_json TEXT NOT NULL DEFAULT '[]'
+      CHECK(json_valid(retry_calls_json) AND json_type(retry_calls_json)='array')`)
+  },
+}, {
+  version: 10,
+  up(db) {
+    db.exec(`ALTER TABLE gen_tasks ADD COLUMN upstream_task_ids_json TEXT NOT NULL DEFAULT '[]'
+      CHECK(json_valid(upstream_task_ids_json) AND json_type(upstream_task_ids_json)='array')`)
+  },
 }]
 
 /** SQLite schema for the TSK-owned local execution queue. */

@@ -33,7 +33,7 @@ export type Confirm = (lines: readonly string[], question: string, signal?: Abor
 
 /**
  * 建立按到达顺序提问的函数，同一时刻终端上只有一个问题。
- * @returns 提问函数。只有明确输入 y 或 yes 才同意，关闭输入视为拒绝。
+ * @returns 提问函数。只有明确输入 y 或 yes 才同意，关闭输入视为拒绝。停止后忽略迟到的答复。
  */
 export function createConfirm(): Confirm {
   let queue: Promise<unknown> = Promise.resolve()
@@ -42,6 +42,7 @@ export function createConfirm(): Confirm {
       if (signal?.aborted) return 'cancelled'
       internals.stderr.write(`\n${lines.join('\n')}\n`)
       const answer = await internals.ask(`${question}输入 y 同意，其他输入都算拒绝：`, signal)
+      signal?.throwIfAborted()
       return /^y(?:es)?$/iu.test(answer.trim()) ? 'allowed-once' : 'rejected'
     }).catch((): ApprovalOutcome => 'cancelled')
     queue = turn

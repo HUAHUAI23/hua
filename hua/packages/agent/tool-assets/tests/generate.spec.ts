@@ -1,6 +1,7 @@
 /** 两次模型工具调用经过真实链工具、审批策略、画布与流程服务，替身只返回提取候选和生成回执。 */
 import { isDeepStrictEqual } from 'node:util'
 import { createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import UserQuestionService, { type AskUserQuestionRequest } from '@deepseek-ai/dsh-user-questions'
 import type { ChainRunId } from '@hua/chains'
 import { compilePlanGraph } from '@hua/compiler'
@@ -140,8 +141,41 @@ it('未结算就返回各项节点和任务，后台回执区分已关联图片�
   expect(create).toHaveBeenCalledTimes(3)
 })
 
-it('只补画失败项，保留已成功的任务与图片', async () => {
-  const { ctx, scope, storyAssets, names, outcomes, draw, create } = await setup()
+it.each([false, true])('提交首项时停止，保留迟到的首张图且不再提交下一项，直接生成 %s', async direct => {
+  const { ctx, agent, bindings, registration, scope, storyAssets, names, outcomes, create, tasks, settle, approval, draw } = await setup()
+  ctx.huaPolicy.setDirect(agent.session, direct)
+  const assets = names.map(name => storyAssets.upsert(scope, { name, type: 'character' }, { author: 'person' }))
+  outcomes.push('queued', 'queued')
+  const stop = new AbortController()
+  ctx.on('hua/canvas/run-state', () => { if (tasks.size === 1) stop.abort() })
+  const replay = (signal: AbortSignal) => executeModelToolFixture(ctx, {
+    agent, name: 'generate_asset_images', callId: ToolCallId('stop-batch'), arguments: { refs: names }, signal,
+  })
+  await replay(stop.signal)
+  expect(stop.signal.aborted).toBe(true)
+  expect(approval).toHaveBeenCalledTimes(direct ? 0 : 1)
+  expect(create).toHaveBeenCalledOnce()
+  const [first] = tasks.values()
+  settle(first!, 'succeeded')
+  expect(storyAssets.get(assets[0]!.id).images).toHaveLength(1)
+  expect(storyAssets.get(assets[1]!.id).images).toHaveLength(0)
+  await registration.dispose()
+  await ctx.plugin(bindings)
+  const nodes = ctx.canvas.read(scope.id).nodes
+  const quote = vi.spyOn(ctx.generation, 'quote')
+  expect(await replay(new AbortController().signal)).toMatchObject({ isError: true })
+  expect(create).toHaveBeenCalledOnce()
+  expect(approval).toHaveBeenCalledTimes(direct ? 0 : 1)
+  expect(quote).not.toHaveBeenCalled()
+  expect(ctx.canvas.read(scope.id).nodes).toEqual(nodes)
+  expect((await draw()).value).toMatchObject({ results: [{ ref: names[1], status: 'queued' }] })
+  expect(create).toHaveBeenCalledTimes(2)
+  expect(approval).toHaveBeenCalledTimes(direct ? 0 : 2)
+})
+
+it.each([false, true])('只补画失败项，保留已成功的任务与图片，直接生成 %s', async direct => {
+  const { ctx, agent, scope, storyAssets, names, outcomes, draw, create } = await setup()
+  ctx.huaPolicy.setDirect(agent.session, direct)
   const assets = names.map(name => storyAssets.upsert(scope, { name, type: 'character' }, { author: 'person' }))
   outcomes.push('succeeded', 'failed')
   expect((await draw()).value).toMatchObject({ results: [{ status: 'succeeded' }, { status: 'failed' }] })
@@ -152,6 +186,26 @@ it('只补画失败项，保留已成功的任务与图片', async () => {
   expect(storyAssets.get(assets[0]!.id).images).toEqual(first)
   expect((await draw()).isError).toBe(true)
   expect(create).toHaveBeenCalledTimes(3)
+})
+
+it.each([false, true])('首项入队后第二项描述已变，需重新报价且只补画第二项，直接生成 %s', async direct => {
+  const { ctx, agent, scope, storyAssets, names, create, tasks, draw } = await setup()
+  ctx.huaPolicy.setDirect(agent.session, direct)
+  const person = { author: 'person' } as const
+  for (const name of names) storyAssets.upsert(scope, { name, type: 'character' }, person)
+  const dispose = ctx.on('hua/canvas/run-state', () => {
+    if (tasks.size === 1) {
+      dispose()
+      storyAssets.upsert(scope, { name: names[1]!, type: 'character', description: '改为短发' }, person)
+    }
+  })
+  expect((await draw()).value).toMatchObject({ results: [
+    { status: 'succeeded' }, { status: 'failed', detail: '未提交，请核对资产和生成参数后重新报价' },
+  ] })
+  expect(create).toHaveBeenCalledOnce()
+  expect((await draw()).value).toMatchObject({ results: [{ ref: names[1], status: 'succeeded' }] })
+  expect(create).toHaveBeenCalledTimes(2)
+  expect(create.mock.calls[1]![0].draft.params?.prompt).toContain('改为短发')
 })
 
 it('拒绝批准或审批时修改资产不会放置节点或提交任务', async () => {

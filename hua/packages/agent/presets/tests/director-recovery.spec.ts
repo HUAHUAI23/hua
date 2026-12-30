@@ -10,7 +10,7 @@ import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { setApprovalPolicy, type ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import { ConnectionIdSchema } from '@hua/contracts'
 import * as tasks from '@hua/gen-tasks'
-import { GenerationError, type ModelSpec } from '@hua/generation'
+import { GenerationError, RetryableSubmissionRejection, type ModelSpec } from '@hua/generation'
 import { recordUsage } from '@hua/usage'
 import { openAIImageSpec } from '@hua/generation-openai-images'
 import { GOOGLE_GENAI_MODEL_SPECS, VOLCENGINE_SEEDREAM_SPECS, volcengineSeedance20Spec } from '@hua/model-catalog'
@@ -20,6 +20,8 @@ import {
 } from '@hua/provider-callers'
 import { assert, expect, it, onTestFinished, vi } from 'vitest'
 import { Playback } from '../../../../evals/run.ts'
+import { CanvasImages } from '../../../client/ui-canvas/src/index.ts'
+import { TaskQueueRemote } from '../../../client/ui-tasks/src/index.ts'
 import { createCaller } from '../../../generation/generation-openai-images/src/caller.ts'
 import { binding, routeResolver } from '../../../generation/gen-tasks/tests/fixture.ts'
 import { presetId } from '../src/index.ts'
@@ -29,7 +31,7 @@ const sessionId = SessionId('director-recovery')
 
 function provider(download?: Promise<never>, http?: { spec: ModelSpec; caller: ModelCaller; transport: HttpTransport; backup?: boolean }) {
   return {
-    http,
+    http, backup: http?.backup ?? false,
     adapter: new Playback({ prompt: '', replies: [], tools: [], errors: [] }),
     submit: vi.fn<tasks.GenTaskDependencies['submit']>(),
     poll: vi.fn<NonNullable<tasks.TaskCaller['poll']>>(),
@@ -66,18 +68,18 @@ async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot, budget:
         ? { ...binding, format: http.caller.format, kind: http.spec.kind, models: [http.spec.key] }
         : { ...binding, models: [openAIImageSpec.key] }
       const backup = { ...connection, id: ConnectionIdSchema.parse('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b003') }
-      ctx.provide('connections', taskConnections(http?.backup ? [connection, backup] : [connection]))
+      ctx.provide('connections', taskConnections(fake.backup ? [connection, backup] : [connection]))
+      ctx.provide('generationRouteResolver', {
+        resolve: (record: typeof connection, taskId: string, token: string) => ({
+          ...routeResolver.resolve(record, taskId, token), connectionId: record.id,
+          ...(http && { format: record.format, baseUrl: record.baseUrl, transport: http.transport }),
+        }),
+      })
       if (http) {
-        const { spec, caller, transport } = http
-        ctx.provide('generationRouteResolver', {
-          resolve: (record: typeof connection, taskId: string, token: string) => ({
-            ...routeResolver.resolve(record, taskId, token), connectionId: record.id, format: record.format, baseUrl: record.baseUrl, transport,
-          }),
-        })
+        const { spec, caller } = http
         if (spec.key !== openAIImageSpec.key) ctx.generation.models.register(spec)
         ctx.generation.registerCaller(caller.format, spec.key, caller)
       } else {
-        ctx.provide('generationRouteResolver', routeResolver)
         vi.spyOn(ctx.generation, 'submit').mockImplementation(fake.submit)
         const caller: tasks.TaskCaller = {
           format: binding.format, key: openAIImageSpec.key, start: vi.fn(), poll: fake.poll, cancel: fake.cancel,
@@ -134,7 +136,7 @@ async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot, budget:
     const decision = (amount: number) => ctx.huaPolicy.evaluate(agent.session, 'generate_image', {
       amount, currency: 'USD', metrics: {},
     }).kind
-    expect(decision(usd)).toBe('require_approval')
+    expect(decision(usd)).toBe(ctx.huaPolicy.direct(agent.session) ? 'allow' : 'require_approval')
     expect(decision(Number((usd + 0.000001).toFixed(6)))).toBe('deny_budget')
   }
   return { ctx, agent, ask, requests, invoke, generate, snapshot, notices, receipts, usage, expectRemaining }
@@ -221,6 +223,391 @@ it('画三张不同角度的猫，直接生成不询问，切回确认后整组�
 
 const budgetDenied = { isError: true, error: { info: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } } }
 
+it.each([false, true])('同一调用并发进入只占一次预算，重复回执只结一次账，直接生成 %s', async direct => {
+  const fake = provider()
+  const receipt = Promise.withResolvers<Awaited<ReturnType<typeof fake.submit>>>()
+  fake.submit.mockReturnValue(receipt.promise)
+  const { ctx, agent, a, b, invoke, ask, expectRemaining, usage } = await scene(fake)
+  agent.session.append('turn/start', { turn: 1 })
+  ctx.huaPolicy.setDirect(agent.session, direct)
+  const atQueue: string[] = []
+  ctx.on('hua/task/updated', task => {
+    if (task.status === 'queued') atQueue.push(ctx.huaPolicy.evaluate(agent.session, 'generate_image', {
+      amount: 0.958, currency: 'USD', metrics: {},
+    }).kind)
+  })
+  const send = () => invoke('generate_image', { nodeId: a }, 'same-request')
+  const results = await Promise.all([send(), send()])
+  expect(results).toContainEqual(expect.objectContaining({ isError: false }))
+  await vi.waitFor(() => { expect(fake.submit).toHaveBeenCalledOnce() })
+  expect(ctx.genTasks.list()).toHaveLength(1)
+  expect(atQueue).toEqual([direct ? 'allow' : 'require_approval'])
+  const audit = async () => (await agent.session.readEvents()).filter(event => event.type === 'hua/approval')
+  const approved = await audit()
+  expect(await send()).toMatchObject({ value: { taskId: ctx.genTasks.list()[0]!.id } })
+  expect(await invoke('generate_image', { nodeId: b }, 'same-request')).toMatchObject({
+    isError: true, error: { info: { code: 'HUA_TASK_STATE_CONFLICT' } },
+  })
+  expect(await audit()).toEqual(approved)
+  expect(ask).toHaveBeenCalledTimes(direct ? 0 : 1)
+  expectRemaining(0.958)
+  const bytes = Buffer.from(imagenOutput.bytesBase64Encoded, 'base64')
+  const { id: mediaObjectId } = await ctx.mediaStore.importStream(ReadableStream.from([bytes]), { purpose: 'generation_output' })
+  receipt.resolve({ status: 'succeeded', outputs: [{ mediaObjectId }], usage: { images: 1, actualAmount: 0.031 } })
+  await vi.waitFor(() => { expect(usage()).toMatchObject([{ calls: 1, costRef: 0.031 }]) })
+  const [task] = ctx.genTasks.list()
+  assert.isDefined(task)
+  ctx.emit('hua/task/settled', task, 'downloading')
+  expectRemaining(0.969)
+  expect(usage()).toMatchObject([{ calls: 1, costRef: 0.031 }])
+  expect(fake.submit).toHaveBeenCalledOnce()
+})
+
+it.each([false, true])('视频已发出但尚未返回回执时重放不再审批或提交，直接生成 %s', async direct => {
+  const spec = GOOGLE_GENAI_MODEL_SPECS.find(item => item.key === veoModel)
+  assert.isDefined(spec)
+  const response = Promise.withResolvers<Response>()
+  const request = vi.fn<HttpTransport['request']>(() => response.promise)
+  const fake = provider(undefined, { spec, caller: new GoogleVeoCaller(spec.key), transport: { request } })
+  const { ctx, invoke, ask, agent } = await boot(fake, undefined, null)
+  const { id } = ctx.canvas.create({ title: '视频重放' })
+  ctx.canvas.bindSession(id, sessionId)
+  const { created: { nodeId } } = ctx.canvas.apply(id, [{
+    op: 'add_node', tempId: 'nodeId', node: { nodeType: 'video_generation', title: '视频', prompt: '湖面', model: spec.key },
+  }], { author: 'person', clientId: 'canvas' })
+  agent.session.append('turn/start', { turn: 1 })
+  ctx.huaPolicy.setDirect(agent.session, direct)
+  const send = () => invoke('generate_video', { nodeId }, 'same-video')
+  expect(await send()).toMatchObject({ isError: false })
+  await vi.waitFor(() => { expect(request).toHaveBeenCalledOnce() })
+  const taskId = ctx.genTasks.list()[0]!.id
+  const audit = async () => (await agent.session.readEvents()).filter(event => event.type === 'hua/approval')
+  const previous = await audit()
+  expect(await send()).toMatchObject({ value: { taskId, status: 'submitting' } })
+  expect(await audit()).toEqual(previous)
+  expect(ask).toHaveBeenCalledTimes(direct ? 0 : 1)
+  response.resolve(Response.json({ error: googleError }, { status: 400 }))
+  await vi.waitFor(() => { expect(ctx.genTasks.get(taskId)?.status).toBe('failed') })
+  expect(request).toHaveBeenCalledOnce()
+})
+
+it.each([
+  [false, false], [true, false], [false, true], [true, true],
+])('直接生成 %s，前两次入队后选线失败 %s，后续拒收和重启后仍识别旧重试', async (direct, disconnected) => {
+  const fake = provider()
+  fake.submit.mockRejectedValue(new GenerationError('rejected', 'HUA_GEN_PROVIDER_FAILED', { submissionRejected: true }))
+  const before = await scene(fake)
+  const firstAttempt = disconnected ? 0 : 1
+  if (disconnected) {
+    const missing = () => { throw new GenerationError('disconnected', 'HUA_GEN_CONNECTION_MISSING') }
+    vi.spyOn(before.ctx.connections, 'select').mockImplementationOnce(missing).mockImplementationOnce(missing)
+  }
+  const approval = vi.spyOn(before.ctx.approval, 'request').mockResolvedValue('allowed-once')
+  before.ctx.huaPolicy.setDirect(before.agent.session, direct)
+  await before.invoke('generate_image', { nodeId: before.a }, 'create')
+  const taskId = before.ctx.genTasks.list()[0]!.id
+  const failed = (attempt: number) => vi.waitFor(() => {
+    expect(before.ctx.genTasks.get(taskId)).toMatchObject({ status: 'failed', attempt })
+  })
+  await failed(firstAttempt)
+  const retry = (call: string) => before.invoke('retry_task', { taskId }, call)
+  expect(await retry('retry-1')).toMatchObject({ isError: false })
+  await failed(2 * firstAttempt)
+  expect(await retry('retry-1')).toMatchObject({ value: { taskId, status: 'failed' } })
+  expect(fake.submit).toHaveBeenCalledTimes(2 * firstAttempt)
+  expect(await retry('retry-2')).toMatchObject({ isError: false })
+  const attempts = 2 * firstAttempt + 1
+  await failed(attempts)
+  expect(approval).toHaveBeenCalledTimes(direct ? 0 : 3)
+  await before.agent.whenIdle()
+  const saved = await before.snapshot()
+  await before.ctx.fiber.dispose()
+  const after = await boot(fake, saved)
+  after.ctx.huaPolicy.setDirect(after.agent.session, direct)
+  const restoredApproval = vi.spyOn(after.ctx.approval, 'request').mockResolvedValue('allowed-once')
+  expect(await after.invoke('retry_task', { taskId }, 'retry-1')).toMatchObject({ value: { taskId, status: 'failed' } })
+  expect(restoredApproval).not.toHaveBeenCalled()
+  expect(after.ctx.genTasks.get(taskId)?.attempt).toBe(attempts)
+  expect(fake.submit).toHaveBeenCalledTimes(attempts)
+})
+
+const stopCases = (['agent', 'canvas'] as const).flatMap(source =>
+  [false, true].flatMap(direct =>
+    (['task', 'run', 'panel'] as const).flatMap(stop =>
+      (['submitting', 'polling', 'succeeded'] as const).flatMap(stage =>
+        (['flow_group', 'node_group', 'downstream', 'independent'] as const).map(relation =>
+          ({ source, direct, stop, stage, relation }))))))
+
+it.each(stopCases)('停止后提交与实扣 $source direct=$direct $stop $stage $relation', async ({ source, direct, stop, stage, relation }) => {
+  const fake = provider()
+  const { ctx, agent, invoke, a, b, usage, expectRemaining } = await scene(fake)
+  ctx.huaPolicy.setDirect(agent.session, direct)
+  agent.session.append('turn/start', { turn: 1 })
+  const canvasId = ctx.canvas.canvasForSession(sessionId)!
+  const canvas = new CanvasImages(ctx)
+  const person = { author: 'person', clientId: 'canvas' } as const
+  if (relation !== 'independent') {
+    ctx.canvas.apply(canvasId, [
+      { op: 'connect', edge: { kind: 'media', source: a, target: b, targetSlot: 'inputImages' } },
+    ], person)
+  }
+
+  // B 即便已开始选线，也要等到停止 A 后才能尝试提交。
+  const ready = Promise.withResolvers<undefined>()
+  const resolve = ctx.generationRouteResolver.resolve.bind(ctx.generationRouteResolver)
+  vi.spyOn(ctx.generationRouteResolver, 'resolve').mockImplementation(async (...args) => {
+    if (ctx.genTasks.get(args[1])?.origin.nodeId === b) await ready.promise
+    return resolve(...args)
+  })
+  const bytes = Buffer.from(imagenOutput.bytesBase64Encoded, 'base64')
+  const { id: mediaObjectId } = await ctx.mediaStore.importStream(ReadableStream.from([bytes]), { purpose: 'generation_output' })
+  const success = { status: 'succeeded', outputs: [{ mediaObjectId }], usage: { images: 1, actualAmount: 0.031 } } as const
+  const receipt = Promise.withResolvers<typeof success>()
+  const cancelled = Promise.withResolvers<undefined>()
+  fake.submit.mockResolvedValue(success)
+  if (stage === 'submitting') fake.submit.mockReturnValueOnce(receipt.promise)
+  if (stage === 'polling') {
+    fake.submit.mockResolvedValueOnce({ status: 'running', providerTaskId: 'remote' })
+    fake.poll.mockImplementation(async () => ({ ...await receipt.promise, providerTaskId: 'remote' }))
+    fake.cancel.mockReturnValueOnce(cancelled.promise)
+  }
+  if (relation === 'downstream') {
+    if (source === 'agent') expect(await invoke('run_downstream', { nodeId: a }, 'chain')).toMatchObject({ isError: false })
+    else canvas.runDownstream({ canvasId, nodeId: a })
+  } else {
+    const kind = relation === 'node_group' ? 'node_group' : 'flow_group'
+    const { created: { groupId } } = ctx.canvas.apply(canvasId, [{ op: 'group', kind, nodeIds: [a, b], tempId: 'groupId' }], person)
+    assert.isDefined(groupId)
+    if (source === 'agent') expect(await invoke('flow_run', { groupId }, 'group')).toMatchObject({ isError: false })
+    else canvas.runGroup({ canvasId, groupId })
+  }
+  const { genTaskId, runId } = ctx.flows.nodeState(canvasId, a)!
+  assert.isDefined(genTaskId)
+  await vi.waitFor(() => {
+    expect(fake.submit).toHaveBeenCalledOnce()
+    if (stage === 'polling') expect(fake.poll).toHaveBeenCalledOnce()
+    if (stage === 'succeeded') expect(ctx.flows.nodeState(canvasId, a)?.status).toBe('succeeded')
+    if (stage === 'succeeded' || relation === 'independent') {
+      expect(ctx.genTasks.get(ctx.flows.nodeState(canvasId, b)!.genTaskId!)?.status).toBe('submitting')
+    }
+  })
+  async function cancel() {
+    if (stop === 'run') return canvas.cancelRun({ runId })
+    if (stop === 'panel') return new TaskQueueRemote(ctx).cancel({ taskId: genTaskId! })
+    return invoke('cancel_task', { taskId: genTaskId }, 'stop')
+  }
+  const stopping = Promise.allSettled([cancel()])
+  if (stage === 'polling') await vi.waitFor(() => { expect(fake.cancel).toHaveBeenCalledOnce() })
+  else await stopping
+  if (source === 'agent' && stage !== 'succeeded' && relation !== 'independent') expectRemaining(0.958)
+  receipt.resolve(success)
+  await vi.waitFor(() => { expect(ctx.flows.nodeState(canvasId, a)?.status).toBe('succeeded') })
+  cancelled.resolve(undefined)
+  ready.resolve(undefined)
+  const [outcome] = await stopping
+  if (stop === 'panel') expect(outcome).toMatchObject({ status: 'rejected', reason: { code: 'HUA_TASK_STATE_CONFLICT' } })
+  if (stop === 'task') expect(outcome).toMatchObject({ status: 'fulfilled', value: { isError: true, error: { info: { code: 'HUA_TASK_STATE_CONFLICT' } } } })
+  if (stop === 'run') expect(outcome.status).toBe('fulfilled')
+  await vi.waitFor(() => { expect(ctx.flows.activeRuns(canvasId)).toHaveLength(0) })
+  const count = relation === 'independent' && stop !== 'run' ? 2 : 1
+  expect(fake.submit).toHaveBeenCalledTimes(count)
+  expect(ctx.flows.effectiveOutput(canvasId, a)).toEqual([mediaObjectId])
+  expect(ctx.flows.effectiveOutput(canvasId, b)).toEqual(count === 2 ? [mediaObjectId] : undefined)
+  expect(ctx.genTasks.list().filter(task => task.status === 'succeeded').map(task => task.actualAmount)).toEqual(Array(count).fill(0.031))
+  if (source === 'agent') {
+    expect(usage().filter(group => group.metric === 'image')).toMatchObject([{ calls: count, costRef: count * 0.031 }])
+    expectRemaining(1 - count * 0.031)
+  }
+})
+
+it.each([
+  ['agent', 'canvas', 'start'], ['canvas', 'agent', 'start'],
+  ['agent', 'canvas', 'middle'], ['canvas', 'agent', 'middle'],
+  ['agent', 'canvas', 'finished-root'], ['canvas', 'agent', 'finished-root'],
+  ['agent', 'panel', 'middle'], ['canvas', 'panel', 'start'],
+  ['canvas', 'canvas', 'submitting'], ['agent', 'canvas', 'submitting'],
+  ['canvas', 'panel', 'submitting'], ['agent', 'panel', 'submitting'],
+] as const)('%s 发起下游，%s 在 %s 停止后保留迟到成功且不再派发', async (source, stop, stage) => {
+  const fake = provider()
+  const { ctx, agent, invoke, a, b, usage } = await scene(fake)
+  const canvasId = ctx.canvas.canvasForSession(sessionId)!
+  const canvas = new CanvasImages(ctx)
+  const panel = new TaskQueueRemote(ctx)
+  agent.session.append('turn/start', { turn: 1 })
+  const person = { author: 'person', clientId: 'canvas' } as const
+  const { created: { c } } = ctx.canvas.apply(canvasId, [{
+    op: 'add_node', tempId: 'c', node: { nodeType: 'image_generation', title: 'C', prompt: 'C', model: openAIImageSpec.key },
+  }], person)
+  assert.isDefined(c)
+  ctx.canvas.apply(canvasId, [
+    { op: 'connect', edge: { kind: 'media', source: a, target: b, targetSlot: 'inputImages' } },
+    { op: 'connect', edge: { kind: 'media', source: b, target: c, targetSlot: 'inputImages' } },
+  ], person)
+  const bytes = Buffer.from(imagenOutput.bytesBase64Encoded, 'base64')
+  const { id: mediaObjectId } = await ctx.mediaStore.importStream(ReadableStream.from([bytes]), { purpose: 'generation_output' })
+  const success = { status: 'succeeded', outputs: [{ mediaObjectId }], usage: { images: 1, actualAmount: 0.031 } } as const
+  const receipt = Promise.withResolvers<typeof success>()
+  const cancelled = Promise.withResolvers<undefined>()
+  const middle = stage === 'middle' || stage === 'finished-root'
+  if (middle) fake.submit.mockResolvedValueOnce(success)
+  if (stage === 'submitting') fake.submit.mockReturnValueOnce(receipt.promise)
+  else {
+    fake.submit.mockResolvedValueOnce({ status: 'running', providerTaskId: 'remote' })
+    fake.poll.mockImplementation(async () => ({ ...await receipt.promise, providerTaskId: 'remote' }))
+    fake.cancel.mockReturnValueOnce(cancelled.promise)
+  }
+  if (source === 'agent') expect(await invoke('run_downstream', { nodeId: a }, 'chain')).toMatchObject({ isError: false })
+  else canvas.runDownstream({ canvasId, nodeId: a })
+  const nodeId = middle ? b : a
+  const count = middle ? 2 : 1
+  await vi.waitFor(() => { expect(stage === 'submitting' ? fake.submit : fake.poll).toHaveBeenCalledOnce() })
+  const { genTaskId } = ctx.flows.nodeState(canvasId, nodeId)!
+  const { runId } = ctx.flows.nodeState(canvasId, stage === 'finished-root' ? a : nodeId)!
+  assert.isDefined(genTaskId)
+  async function cancel() {
+    if (stop === 'canvas') return canvas.cancelRun({ runId })
+    if (stop === 'agent') return invoke('cancel_task', { taskId: runId }, 'stop')
+    return panel.cancel({ taskId: genTaskId! })
+  }
+  const stopping = Promise.allSettled([cancel()])
+  if (stage === 'submitting' || stage === 'finished-root') await stopping
+  else await vi.waitFor(() => { expect(fake.cancel).toHaveBeenCalledOnce() })
+  receipt.resolve(success)
+  await vi.waitFor(() => { expect(ctx.genTasks.get(genTaskId)?.status).toBe('succeeded') })
+  cancelled.resolve(undefined)
+  const [outcome] = await stopping
+  if (outcome.status === 'rejected') {
+    expect(stop).toBe('panel')
+    expect(outcome.reason).toMatchObject({ code: 'HUA_TASK_STATE_CONFLICT' })
+  } else if (stop === 'agent') expect(outcome.value).toMatchObject({ isError: false })
+  const task = ctx.genTasks.get(genTaskId)!
+  expect(task).toMatchObject({ resources: [{ mediaId: mediaObjectId }], actualAmount: 0.031 })
+  expect(ctx.flows.effectiveOutput(canvasId, nodeId)).toEqual([mediaObjectId])
+  ctx.emit('hua/task/settled', task, 'downloading')
+  expect(ctx.flows.nodeState(canvasId, middle ? c : b)).toBeUndefined()
+  expect(fake.submit).toHaveBeenCalledTimes(count)
+  if (source === 'agent') expect(usage().filter(group => group.metric === 'image')).toMatchObject([{ calls: count, costRef: count * 0.031 }])
+})
+
+it.each([
+  ['agent', false, 'cancelled'], ['canvas', false, 'cancelled'], ['agent', true, 'cancelled'], ['canvas', true, 'cancelled'],
+  ['agent', false, 'succeeded'], ['canvas', true, 'succeeded'],
+  ['agent', true, 'sibling'], ['canvas', false, 'sibling'],
+] as const)('%s 发起下游，直接生成 %s，跨入口停止后子项拒收不换线且保留成功回执 %s', async (source, direct, outcome) => {
+  const fake = provider()
+  fake.backup = true
+  const { ctx, agent, invoke, a, b, expectRemaining } = await scene(fake)
+  ctx.huaPolicy.setDirect(agent.session, direct)
+  agent.session.append('turn/start', { turn: 1 })
+  const canvasId = ctx.canvas.canvasForSession(sessionId)!
+  const canvas = new CanvasImages(ctx)
+  const person = { author: 'person', clientId: 'canvas' } as const
+  const targets = [b]
+  if (outcome === 'sibling') {
+    const { created: { c } } = ctx.canvas.apply(canvasId, [{
+      op: 'add_node', tempId: 'c', node: { nodeType: 'image_generation', title: 'C', prompt: 'C', model: openAIImageSpec.key },
+    }], person)
+    assert.isDefined(c)
+    targets.push(c)
+  }
+  ctx.canvas.apply(canvasId, targets.map(target => ({
+    op: 'connect', edge: { kind: 'media', source: a, target, targetSlot: 'inputImages' },
+  })), person)
+  const bytes = Buffer.from(imagenOutput.bytesBase64Encoded, 'base64')
+  const { id: mediaObjectId } = await ctx.mediaStore.importStream(ReadableStream.from([bytes]), { purpose: 'generation_output' })
+  const success = { status: 'succeeded', outputs: [{ mediaObjectId }], usage: { images: 1, actualAmount: 0.031 } } as const
+  const receipt = Promise.withResolvers<typeof success>()
+  fake.submit.mockResolvedValueOnce(success)
+  for (const _target of targets) fake.submit.mockReturnValueOnce(receipt.promise)
+  fake.submit.mockResolvedValue(success)
+  if (source === 'agent') expect(await invoke('run_downstream', { nodeId: a }, 'chain')).toMatchObject({ isError: false })
+  else canvas.runDownstream({ canvasId, nodeId: a })
+  const count = 1 + targets.length
+  await vi.waitFor(() => { expect(fake.submit).toHaveBeenCalledTimes(count) })
+  const { runId } = ctx.flows.nodeState(canvasId, outcome === 'sibling' ? targets[1]! : a)!
+  const children = () => targets.map(node => ctx.genTasks.get(ctx.flows.nodeState(canvasId, node)!.genTaskId!))
+  if (source === 'agent') await canvas.cancelRun({ runId })
+  else expect(await invoke('cancel_task', { taskId: runId }, 'stop')).toMatchObject({ isError: false })
+  expect(children()).toMatchObject(targets.map(() => ({ status: 'submitting' })))
+  if (outcome === 'succeeded') receipt.resolve(success)
+  else receipt.reject(new RetryableSubmissionRejection('rejected before acceptance'))
+  await vi.waitFor(() => { expect(children().map(task => task?.status)).not.toContain('submitting') })
+  expect(fake.submit).toHaveBeenCalledTimes(count)
+  const status = outcome === 'succeeded' ? 'succeeded' : 'cancelled'
+  expect(children()).toMatchObject(targets.map(() => ({ status, attempt: 1 })))
+  expect(ctx.flows.effectiveOutput(canvasId, b)).toEqual(outcome === 'succeeded' ? [mediaObjectId] : undefined)
+  if (source === 'agent') expectRemaining(outcome === 'succeeded' ? 0.938 : 0.969)
+})
+
+it('整组、子集、单节点交叠时各自复用仍活跃的原请求', async () => {
+  const fake = provider()
+  fake.submit.mockReturnValue(new Promise(() => {}))
+  const { ctx, a, b } = await scene(fake)
+  const canvasId = ctx.canvas.canvasForSession(sessionId)!
+  const { created: { groupId } } = ctx.canvas.apply(canvasId, [
+    { op: 'group', kind: 'flow_group', nodeIds: [a, b], tempId: 'groupId' },
+  ], { author: 'person', clientId: 'canvas' })
+  assert.isDefined(groupId)
+  const canvas = new CanvasImages(ctx)
+  const group = () => canvas.runGroup({ canvasId, groupId })
+  const subset = () => canvas.runGroup({ canvasId, groupId, memberIds: [a] })
+  const single = () => canvas.runNode({ canvasId, nodeId: a })
+  const all = group()
+  const part = subset()
+  expect(group()).toEqual(all)
+  const node = single()
+  expect(canvas.runGroup({ canvasId, groupId, memberIds: [b, a] })).toEqual(all)
+  const second = canvas.runNode({ canvasId, nodeId: b })
+  canvas.runGroup({ canvasId, groupId, memberIds: [b] })
+  expect(subset()).toEqual(part)
+  expect(group()).toEqual(all)
+  expect(canvas.runNode({ canvasId, nodeId: b })).toEqual(second)
+  expect(single()).toEqual(node)
+  expect(ctx.genTasks.list()).toHaveLength(6)
+})
+
+it.each([false, true])('整组部分成功按实际金额结算，重试只占用失败项的预算，直接生成 %s', async direct => {
+  const fake = provider()
+  const { ctx, agent, a, b, invoke, expectRemaining, ask, usage } = await scene(fake, 0.084)
+  agent.session.append('turn/start', { turn: 1 })
+  ctx.huaPolicy.setDirect(agent.session, direct)
+  const canvasId = ctx.canvas.canvasForSession(sessionId)
+  assert.isDefined(canvasId)
+  const { created } = ctx.canvas.apply(canvasId, [
+    { op: 'group', tempId: 'batch', kind: 'flow_group', nodeIds: [a, b] },
+  ], { author: 'person', clientId: 'batch' })
+  const bytes = Buffer.from(imagenOutput.bytesBase64Encoded, 'base64')
+  const { id: mediaObjectId } = await ctx.mediaStore.importStream(ReadableStream.from([bytes]), { purpose: 'generation_output' })
+  const success = { status: 'succeeded', outputs: [{ mediaObjectId }], usage: { images: 1, actualAmount: 0.025 } } as const
+  const retry = Promise.withResolvers<Awaited<ReturnType<typeof fake.submit>>>()
+  fake.submit.mockResolvedValueOnce(success)
+    .mockRejectedValueOnce(new GenerationError('rejected', 'HUA_GEN_PROVIDER_FAILED', { submissionRejected: true }))
+    .mockReturnValueOnce(retry.promise)
+  expect(await invoke('flow_run', { groupId: created.batch }, 'batch')).toMatchObject({ isError: false })
+  await vi.waitFor(() => {
+    expect(ctx.genTasks.list({ statuses: ['succeeded'] })).toHaveLength(1)
+    expect(ctx.genTasks.list({ statuses: ['failed'] })).toHaveLength(1)
+  })
+  const [done] = ctx.genTasks.list({ statuses: ['succeeded'] })
+  const [failed] = ctx.genTasks.list({ statuses: ['failed'] })
+  assert.isDefined(done)
+  assert.isDefined(failed)
+  expectRemaining(0.059)
+  expect(await invoke('retry_task', { taskId: done.id }, 'skip')).toMatchObject({ isError: true })
+  expect(await invoke('retry_task', { taskId: failed.id }, 'retry')).toMatchObject({ isError: false })
+  await vi.waitFor(() => { expect(fake.submit).toHaveBeenCalledTimes(3) })
+  expectRemaining(0.017)
+  retry.resolve(success)
+  await vi.waitFor(() => { expect(ctx.genTasks.get(failed.id)?.status).toBe('succeeded') })
+  expect(ctx.genTasks.get(done.id)).toEqual(done)
+  expect(ctx.genTasks.get(failed.id)?.attempt).toBe(2)
+  expect(usage()).toHaveLength(2)
+  expect(usage()).toContainEqual(expect.objectContaining({ metric: 'call', calls: 1, costRef: 0 }))
+  expect(usage()).toContainEqual(expect.objectContaining({ metric: 'image', calls: 2, costRef: 0.05, currency: 'USD' }))
+  expectRemaining(0.034)
+  expect(ask).toHaveBeenCalledTimes(direct ? 0 : 2)
+})
+
 it('reserves the fifth group member after flow_run returns and transfers it when the first image settles', async () => {
   const fake = provider()
   const first = Promise.withResolvers<Awaited<ReturnType<typeof fake.submit>>>()
@@ -284,10 +671,11 @@ it('restores an unanswered approval without submitting or granting the next call
   expect(after.usage()).toEqual([])
 })
 
-it('looks up an unconfirmed submission without sending the provider request again', async () => {
+it.each([false, true])('looks up an unconfirmed submission without sending the provider request again (direct %s)', async direct => {
   const fake = provider()
   fake.submit.mockReturnValueOnce(new Promise<never>(() => {}))
   const before = await scene(fake)
+  before.ctx.huaPolicy.setDirect(before.agent.session, direct)
   expect((await before.generate(before.a)).message.isError).toBe(false)
   await vi.waitFor(() => { expect(fake.submit).toHaveBeenCalledOnce() })
   const [task] = before.ctx.genTasks.list()
@@ -299,10 +687,14 @@ it('looks up an unconfirmed submission without sending the provider request agai
   const after = await boot(fake, saved)
   await vi.waitFor(() => { expect(after.receipts()).toEqual(['delivered']) })
   await after.agent.whenIdle()
+  expect(after.ctx.huaPolicy.direct(after.agent.session)).toBe(direct)
   const { id: taskId } = task
   expect(after.ctx.genTasks.list()).toMatchObject([{ id: taskId, status: 'unknown', attempt: 1, estimate: task.estimate }])
   after.expectRemaining(0.958)
   expect(await after.invoke('check_task', { taskId }, 'check')).toMatchObject({ value: { taskId, status: 'unknown' } })
+  expect(await after.invoke('retry_task', { taskId }, 'unsafe-retry')).toMatchObject({
+    isError: true, error: { info: { code: 'HUA_TASK_STATE_CONFLICT' } },
+  })
   expect(await after.notices()).toEqual([{ taskId, statusVersion: task.statusVersion + 1 }])
   expect(after.requests()).toHaveLength(1)
   expect(JSON.stringify(after.requests()[0]?.messages)).toContain('请勿自动重试')
@@ -761,6 +1153,29 @@ it.each([true, false])('checks a failed Seedance poll with output present = %s',
 
 const openAICaller = createCaller(({ transport }) => ({ transport, url: new URL('https://fake.invalid/v1/images/generations') }))
 const openAIOutput = { data: [{ b64_json: imagenOutput.bytesBase64Encoded }] }
+it.each([
+  ['agent', false], ['panel', false], ['agent', true], ['panel', true],
+] as const)('%s 按生成任务 ID 停止后，首个 POST 返回 429 不再换线，直接生成 %s', async (stop, direct) => {
+  const receipt = Promise.withResolvers<Response>()
+  const request = vi.fn<HttpTransport['request']>().mockReturnValueOnce(receipt.promise).mockResolvedValue(Response.json(openAIOutput))
+  const { ctx, agent, invoke, a, expectRemaining } = await scene(provider(undefined, {
+    spec: openAIImageSpec, caller: openAICaller, transport: { request }, backup: true,
+  }))
+  agent.session.append('turn/start', { turn: 1 })
+  ctx.huaPolicy.setDirect(agent.session, direct)
+  expect(await invoke('generate_image', { nodeId: a }, 'create')).toMatchObject({ isError: false })
+  await vi.waitFor(() => { expect(request).toHaveBeenCalledOnce() })
+  const taskId = ctx.genTasks.list()[0]!.id
+  if (stop === 'panel') await expect(new TaskQueueRemote(ctx).cancel({ taskId })).rejects.toMatchObject({ code: 'HUA_TASK_STATE_CONFLICT' })
+  else expect(await invoke('cancel_task', { taskId }, 'stop')).toMatchObject({ isError: true, error: { info: { code: 'HUA_TASK_STATE_CONFLICT' } } })
+  expect(ctx.genTasks.get(taskId)?.status).toBe('submitting')
+  receipt.resolve(Response.json({ error: { type: 'rate_limit_error' } }, { status: 429 }))
+  await vi.waitFor(() => { expect(ctx.genTasks.get(taskId)?.status).not.toBe('submitting') })
+  expect(request.mock.calls.map(([, init]) => init?.method)).toEqual(['POST'])
+  expect(ctx.genTasks.get(taskId)).toMatchObject({ status: 'cancelled', attempt: 1 })
+  expectRemaining(1)
+})
+
 it.each([
   { status: 400, receipt: openAIOutput, backup: false, retry: false },
   { status: 429, receipt: openAIOutput, backup: false, retry: false },

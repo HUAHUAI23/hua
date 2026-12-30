@@ -137,6 +137,8 @@ export interface GenTask {
 /** Criteria for the local task list. */
 export interface GenTaskFilter {
   readonly origin?: TaskOrigin
+  /** 匹配首次提交或任一次已入队的助手重试，包括未选到连接的重试。 */
+  readonly acceptedCall?: AgentInitiator
   readonly statuses?: readonly GenTaskStatus[]
   readonly limit?: number
 }
@@ -168,7 +170,7 @@ export interface GenTaskDependencies {
   readonly startJob: (spec: JobSpec) => JobId
   readonly canvas?: () => Pick<CanvasService, 'get' | 'read'> | undefined
   readonly mediaStore: MediaStoreHost
-  readonly emit?: (event: 'hua/task/updated' | 'hua/task/settled', task: GenTask, previousStatus?: GenTaskStatus) => void
+  readonly emit?: (event: 'hua/task/updated' | 'hua/task/settled' | 'hua/task/cancel-requested', task: GenTask, previousStatus?: GenTaskStatus) => void
   readonly callFinished?: (event: GenerationCallFinishedEvent) => void
   readonly recovered?: (id: GenTaskId, status: GenTaskStatus) => void
   readonly now?: () => number
@@ -214,6 +216,8 @@ export interface GenTasks {
     readonly origin: TaskOrigin
     readonly source: ConnectionSource
     readonly idempotencyKey: string
+    /** 本次调度直接依赖的生成任务。独立任务省略，重试沿用入队时的依赖。 */
+    readonly upstreamTaskIds?: readonly GenTaskId[]
     readonly approvalDigest?: string
     /** Approved cloud quote from `ctx.generation.quote`. Required for Agent tasks on the cloud source and rejected for BYOK. */
     readonly quote?: CostEstimate
@@ -326,6 +330,28 @@ interface TransitionFields {
 
 const TASK_OWNER_ROLE = 'result'
 
+// 选线失败不会产生厂商尝试。按入队时写入的调用记录去重。
+const acceptedCallClause = `(
+  (json_extract(origin_json,'$.initiator.sessionId') = ? AND json_extract(origin_json,'$.initiator.callId') = ?)
+  OR EXISTS (SELECT 1 FROM json_each(retry_calls_json)
+    WHERE json_extract(value,'$.sessionId') = ? AND json_extract(value,'$.callId') = ?)
+)`
+
+function callParameters({ sessionId, callId }: AgentInitiator) {
+  return [sessionId, callId, sessionId, callId]
+}
+
+// 只沿本次派发时的依赖查找，画布编辑和同节点的其他运行不改变停止范围。
+function submissionBlocked(db: SqliteSession, ids: readonly GenTaskId[]): boolean {
+  return !!db.get(`WITH RECURSIVE required(id) AS (
+    SELECT value FROM json_each(?)
+    UNION
+    SELECT parent.value FROM required r JOIN gen_tasks t ON t.id=r.id, json_each(t.upstream_task_ids_json) parent
+  )
+  SELECT 1 FROM required r LEFT JOIN gen_tasks t ON t.id=r.id
+  WHERE t.id IS NULL OR t.submission_blocked=1 LIMIT 1`, [JSON.stringify(ids)])
+}
+
 /** Owns task persistence, submission, result import and transient jobs. */
 export class GenTasksService implements GenTasks {
   readonly #listeners = new Map<string, Set<(task: GenTask, previous?: GenTaskStatus) => void>>()
@@ -424,13 +450,15 @@ export class GenTasksService implements GenTasks {
     const deadlineAt = now + this.#config.defaultDeadlineMs
     try {
       this.dependencies.database.transaction(db => {
+        const upstream = input.upstreamTaskIds ?? []
+        if (upstream.length && submissionBlocked(db, upstream)) throw new GenTaskError('HUA_TASK_CANCELLED')
         const cloud = input.source === 'cloud' ? this.#pinCloud(validated, input.quote?.cloud) : undefined
         db.run(`INSERT INTO gen_tasks(id,origin_json,idempotency_key,model_key,draft_json,config_json,
-          connection_source,connection_id,cloud_account_id,cloud_environment,status,status_version,attempt,deadline_at,cost_estimate_json,approval_digest,created_at,updated_at)
-          VALUES(?,?,?,?,?,?,?,?,?,?,'queued',1,0,?,?,?,?,?)`, [
+          connection_source,connection_id,cloud_account_id,cloud_environment,status,status_version,attempt,deadline_at,cost_estimate_json,approval_digest,created_at,updated_at,upstream_task_ids_json)
+          VALUES(?,?,?,?,?,?,?,?,?,?,'queued',1,0,?,?,?,?,?,?)`, [
           id, JSON.stringify(origin), idempotencyKey, String(validated.model), JSON.stringify(input.draft),
           JSON.stringify(validated.config), input.source, cloud?.connectionId ?? null, cloud?.accountId ?? null,
-          cloud?.environment ?? null, deadlineAt, JSON.stringify(estimate), digest, now, now,
+          cloud?.environment ?? null, deadlineAt, JSON.stringify(estimate), digest, now, now, JSON.stringify(upstream),
         ])
         inputRefs(this.dependencies.mediaStore, db, id, input.draft, 'ref')
       })
@@ -596,6 +624,10 @@ export class GenTasksService implements GenTasks {
       clauses.push('origin_json=?')
       params.push(JSON.stringify(TaskOriginSchema.parse(filter.origin)))
     }
+    if (filter.acceptedCall) {
+      clauses.push(acceptedCallClause)
+      params.push(...callParameters(filter.acceptedCall))
+    }
     params.push(limit)
     return this.dependencies.database.read(db => db.all(
       `SELECT id FROM gen_tasks ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT ?`, params,
@@ -610,6 +642,9 @@ export class GenTasksService implements GenTasks {
       const prior = db.get(`SELECT draft_json,status,status_version,attempt,provider_result_json,error_code,connection_source,
         provider_task_id,provider_failure_confirmed FROM gen_tasks WHERE id=?`, [taskId])
       if (!prior || typeof prior.status !== 'string') throw new GenTaskError('HUA_TASK_NOT_FOUND')
+      if (options.approval && db.get(`SELECT id FROM gen_tasks WHERE ${acceptedCallClause}`, callParameters(options.approval.initiator))) {
+        throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+      }
       if (prior.error_code === 'HUA_TASK_APPROVAL_REQUIRED') throw new GenTaskError('HUA_TASK_APPROVAL_REQUIRED')
       if (prior.connection_source === 'cloud' && !this.#matchingBinding(taskId)) throw new GenTaskError('HUA_TASK_OWNER_MISMATCH')
       const retryDownload = prior.status === 'failed' && typeof prior.provider_result_json === 'string'
@@ -622,16 +657,22 @@ export class GenTasksService implements GenTasks {
         ((integer(prior.attempt) > 0 || prior.provider_task_id !== null) && prior.provider_failure_confirmed !== 1))) {
         throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
       }
+      if (!retryDownload && submissionBlocked(db, [taskId])) throw new GenTaskError('HUA_TASK_CANCELLED')
       const target = retryDownload ? 'downloading' : 'queued'
       const update = db.run(`UPDATE gen_tasks SET status=?,status_version=status_version+1,
         retry_approval_json=CASE WHEN ?='downloading' THEN retry_approval_json ELSE ? END,
         submission_token=CASE WHEN ?='downloading' THEN submission_token ELSE NULL END,
         provider_task_id=CASE WHEN ?='downloading' THEN provider_task_id ELSE NULL END,provider_failure_confirmed=0,
         provider_result_json=CASE WHEN ?='downloading' THEN provider_result_json ELSE NULL END,
-        cloud_cancel_requested_at=NULL,submission_blocked=0,error_code=NULL,error_detail=NULL,settled_at=NULL,next_poll_at=NULL,deadline_at=?,updated_at=? WHERE id=? AND status=? AND status_version=?`,
+        cloud_cancel_requested_at=NULL,error_code=NULL,error_detail=NULL,settled_at=NULL,next_poll_at=NULL,deadline_at=?,updated_at=? WHERE id=? AND status=? AND status_version=?`,
       [target, target, options.approval ? JSON.stringify(options.approval) : null,
         target, target, target, now + this.#config.defaultDeadlineMs, now, taskId, prior.status, integer(prior.status_version)])
       if (Number(update.changes) !== 1) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+      if (options.approval) {
+        const { sessionId, callId } = options.approval.initiator
+        db.run(`UPDATE gen_tasks SET retry_calls_json=json_insert(retry_calls_json,'$[#]',json_object('sessionId',?,'callId',?))
+          WHERE id=?`, [sessionId, callId, taskId])
+      }
       const draft = GenerationTaskDraftSchema.parse(parseJson(prior.draft_json))
       inputRefs(this.dependencies.mediaStore, db, taskId, draft, 'ref')
       if (retryDownload) db.run("UPDATE gen_task_attempts SET state='downloading',error_code=NULL,settled_at=NULL WHERE task_id=? AND attempt=?",
@@ -646,13 +687,12 @@ export class GenTasksService implements GenTasks {
 
   blockSubmission(db: SqliteSession, idempotencyKey: string): void {
     db.run(`UPDATE gen_tasks SET submission_blocked=1,updated_at=?
-      WHERE idempotency_key=? AND status IN ('queued','submitting') AND submission_blocked=0`, [this.#now(), idempotencyKey])
+      WHERE idempotency_key=? AND submission_blocked=0`, [this.#now(), idempotencyKey])
   }
 
   // Only safe before sending or after the provider confirms it did not accept the request.
   #cancelIfBlocked(task: GenTask, unusedSelection?: ConnectionRecord): boolean {
-    const blocked = this.dependencies.database.read(db =>
-      db.get('SELECT submission_blocked FROM gen_tasks WHERE id=?', [task.id])?.submission_blocked === 1)
+    const blocked = this.dependencies.database.read(db => submissionBlocked(db, [task.id]))
     if (!blocked) return false
     if (unusedSelection) this.dependencies.releaseConnection(unusedSelection)
     this.#transition(task, 'cancelled', { errorCode: 'HUA_TASK_CANCELLED' })
@@ -662,6 +702,9 @@ export class GenTasksService implements GenTasks {
   async cancel(id: GenTaskId): Promise<void> {
     if (this.#disposed) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
     const task = this.requireTask(GenTaskIdSchema.parse(id))
+    // 厂商可能已完成该任务。先记录停止意图，后继和换线不依赖取消回执。
+    this.dependencies.database.transaction(db => { this.blockSubmission(db, task.idempotencyKey) })
+    this.dependencies.emit?.('hua/task/cancel-requested', task)
     const attempt = this.#active.get(id)
     if (task.status === 'downloading') {
       if (task.source === 'cloud') throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
@@ -1071,15 +1114,33 @@ export class GenTasksService implements GenTasks {
           this.#expire(id)
           return
         }
-        const beforeStart = () => {
+        const checkSubmission = () => {
           signal.throwIfAborted()
+          if (this.#cancelIfBlocked(submitting, attempt.selection)) {
+            attempt.submission = 'unsent'
+            throw new GenTaskError('HUA_TASK_CANCELLED')
+          }
+        }
+        const beforeStart = () => {
+          checkSubmission()
           attempt.submission = 'sent'
         }
         if (route.source === 'cloud' && !cloudInputs) beforeStart()
         startedAt = this.#now()
         try {
+          // 调用器可能还要异步解析媒体。云端免费上传完成后才进入 sent，已发出的请求继续收回执。
+          let dispatched = false
           const submission = this.dependencies.submit(validated, {
             ...route, ...(resolveMedia && { resolveMedia }), ...(cloudInputs && { cloudInputs }),
+            transport: {
+              request: (input, init) => {
+                if (!dispatched && attempt.submission === 'sent') {
+                  checkSubmission()
+                  dispatched = true
+                }
+                return route.transport.request(input, init)
+              },
+            },
             ...(route.source === 'byok' && { beforeStart }),
           })
           // 自定义提交实现返回在途请求后，即使没有触发回调也不再允许重发。
@@ -1832,6 +1893,12 @@ declare module '@deepseek-ai/cordis' {
      * @param status Persisted state before reconciliation.
      */
     'hua/task/recovered'(id: GenTaskId, status: GenTaskStatus): void
+    /**
+     * 在请求厂商取消前停止派发后继。任务本身仍可能成功。
+     * @mode emit
+     * @param task - 收到取消请求时的任务。
+     */
+    'hua/task/cancel-requested'(task: GenTask): void
     /**
      * A task state transaction committed.
      * @mode emit

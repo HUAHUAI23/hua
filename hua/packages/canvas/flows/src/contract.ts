@@ -51,8 +51,10 @@ export type NodeTaskRequest = Pick<Parameters<GenTasks['create']>[0], 'draft' | 
 /** A group target can be a flow_group or a node_group. */
 export type FlowTarget = { readonly nodeId: NodeId } | { readonly groupId: NodeId }
 
-/** Only group invocations can restrict the persisted plan to specific generators. */
-export type FlowRunRequest = { readonly nodeId: NodeId } | { readonly groupId: NodeId; readonly memberIds?: readonly NodeId[] }
+/** 向下重跑传入本次调度的直接前驱运行。单独运行节点时省略，组内依赖由组计划确定。 */
+export type FlowRunRequest =
+  | { readonly nodeId: NodeId; readonly predecessorRuns?: readonly FlowRunId[] }
+  | { readonly groupId: NodeId; readonly memberIds?: readonly NodeId[] }
 
 /** An unknown generation outcome requires confirmation before retrying. */
 export type FlowRunStatus = 'running' | 'succeeded' | 'failed' | 'cancelled' | 'unknown'
@@ -157,6 +159,11 @@ export interface Flows {
    */
   status(runId: FlowRunId): FlowRunView
   /**
+   * @param canvasId - 运行所属画布。
+   * @returns 仍在执行的所有运行，包括节点被后续运行覆盖的组。
+   */
+  activeRuns(canvasId: CanvasId): readonly FlowRunView[]
+  /**
    * @param canvasId - canvas containing the node.
    * @param nodeId - member to inspect.
    * @returns State in its most recently started run, or undefined before first use.
@@ -186,6 +193,13 @@ declare module '@deepseek-ai/cordis' {
   }
 
   interface Events {
+    /**
+     * 运行或所属任务收到停止请求。下游调度立即停止，已提交节点仍可结算。
+     * @mode emit
+     * @param view - 收到停止请求的运行快照，可为已完成的下游起点。
+     * @param related - 调度器同步加入同一条链仍活跃的运行 ID，禁止它们发起新提交。
+     */
+    'hua/canvas/run-cancel-requested'(view: FlowRunView, related: Set<FlowRunId>): void
     /**
      * A run was created, its execution changed, or a member’s output freshness changed.
      * @mode emit

@@ -274,7 +274,7 @@ describe('generate_image', () => {
 
   it('blocks a source switch in the flow after the tool has already rechecked approval', async () => {
     const { ctx, invoke, resolveSource, create, attachJob } = await setup()
-    vi.spyOn(ctx.genTasks, 'list').mockImplementationOnce(() => {
+    vi.spyOn(ctx.genTasks, 'list').mockReturnValueOnce([]).mockImplementationOnce(() => {
       resolveSource.mockReturnValue('cloud')
       return []
     })
@@ -284,12 +284,14 @@ describe('generate_image', () => {
     expect(attachJob).not.toHaveBeenCalled()
   })
 
-  it('reuses the task for a repeated Agent call without another billable run', async () => {
-    const { ctx, invoke, create } = await setup()
+  it.each(['image', 'video'] as const)('reuses the task for a repeated Agent call without another billable run or approval (%s)', async kind => {
+    const { ctx, invokeTool, create, approve } = await setup('queued', kind)
+    const invoke = () => invokeTool(`generate_${kind}`, { nodeId })
     const run = vi.spyOn(ctx.flows, 'run')
     expect(await invoke()).toMatchObject({ value: { taskId } })
     expect(await invoke()).toMatchObject({ value: { taskId } })
     expect(run).toHaveBeenCalledOnce()
+    expect(approve).toHaveBeenCalledOnce()
     expect(create).toHaveBeenCalledOnce()
   })
 
@@ -440,7 +442,7 @@ describe('Agent video generation tasks', () => {
 
   it('checks pricing again at flow submission after the last asynchronous quote', async () => {
     const { ctx, invokeTool, create, attachJob } = await continuation()
-    vi.spyOn(ctx.genTasks, 'list').mockImplementationOnce(() => {
+    vi.spyOn(ctx.genTasks, 'list').mockReturnValueOnce([]).mockImplementationOnce(() => {
       vi.spyOn(ctx.generation, 'estimate').mockReturnValue({ currency: 'CNY', amount: 5, metrics: {} })
       return []
     })
@@ -618,7 +620,7 @@ async function manualTasks(status: GenTaskStatus = 'failed') {
     errorDetail: 'private-url', ...(status === 'failed' && { errorCode: 'HUA_TASK_PROVIDER_FAILED' }),
   }
   const tasks = new Map([[taskId, task]])
-  vi.spyOn(ctx.genTasks, 'list').mockImplementation(() => [...tasks.values()])
+  vi.spyOn(ctx.genTasks, 'list').mockImplementation(filter => filter?.acceptedCall ? [] : [...tasks.values()])
   vi.spyOn(ctx.genTasks, 'get').mockImplementation(id => tasks.get(id))
   env.cancel.mockImplementation(async id => { tasks.set(id, { ...task, id, status: 'cancelled' }) })
   return { ...env, task, tasks }

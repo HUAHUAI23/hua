@@ -281,7 +281,7 @@ export function observeRun(ctx: Context, config: ReturnType<typeof Config>, opti
 
   ctx.on('approval/request', async (request, next): Promise<ApprovalOutcome> => {
     if (!owner || released || !ownsSession(request.agent.id)) return next()
-    if (io.signal?.aborted) return 'cancelled'
+    if (io.signal?.aborted || request.signal?.aborted) return 'cancelled'
     const spend = request.callId === undefined ? undefined : spends.get(request.callId)
     if (spend?.budgetDecision === 'deny_budget') {
       note(request.reason ?? '本次生成超出会话预算，没有提交。')

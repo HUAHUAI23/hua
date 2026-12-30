@@ -749,7 +749,7 @@ describe('@hua/gen-tasks', () => {
       const input = { origin, source: 'cloud' as const, idempotencyKey: 'create',
         draft: { model: openAIImageSpec.key, params: { prompt: 'sky' } } }
       const stored = () => env.database.read(db => db.get('SELECT * FROM gen_tasks'))
-      return { open, input, stored, media, store, gateway, request, submit, routeResolver, database: env.database }
+      return { open, input, stored, media, store, gateway, request, submit, routeResolver, generation, database: env.database }
     }
 
     it('streams each approved original and commits only ordered gateway IDs before a single paid POST', async () => {
@@ -832,6 +832,31 @@ describe('@hua/gen-tasks', () => {
       expect(request.mock.calls.filter(([, operation]) => operation.name === 'submitMediaTask')).toHaveLength(submissions)
       expect(gateway.freezes).toHaveLength(submissions)
       if (!submissions) expect(callFinished).not.toHaveBeenCalled()
+    })
+
+    it('云端输入落库后停止，付费请求不发出且不冻结额度', async () => {
+      const { open, input, media, request, gateway, database, generation } = await gatewayFixture()
+      const callFinished = vi.fn<NonNullable<GenTaskDependencies['callFinished']>>()
+      const tasks = open({
+        callFinished,
+        submit(task, route) {
+          const inputs = route.cloudInputs
+          if (!inputs || !('onInputsPrepared' in inputs)) throw new Error('Expected pending inputs')
+          return generation.submit(task, { ...route, cloudInputs: {
+            ...inputs,
+            async onInputsPrepared(token, ids) {
+              await inputs.onInputsPrepared(token, ids)
+              database.transaction(db => { tasks.blockSubmission(db, input.idempotencyKey) })
+            },
+          } })
+        },
+      })
+      const draft = { ...input.draft, media: [{ mediaObjectId: media.id, kind: 'image' as const }] }
+      const { id } = tasks.create({ ...input, draft })
+      await vi.waitFor(() => { expect(tasks.get(id)?.status).toBe('cancelled') })
+      expect(request.mock.calls.map(([, operation]) => operation.name)).toEqual(['prepareMediaInput'])
+      expect(gateway.freezes).toHaveLength(0)
+      expect(callFinished).not.toHaveBeenCalled()
     })
 
     it('stops before the paid POST if the uploaded input IDs cannot be saved', async () => {
@@ -1323,6 +1348,33 @@ describe('@hua/gen-tasks', () => {
       costRef: 1, outcome: 'succeeded',
     })
     tracked.dispose()
+  })
+
+  it('自备密钥调用器准备媒体期间停止，首个厂商请求不发出也不计费', async () => {
+    const { deps } = await fixture()
+    const callFinished = vi.fn<NonNullable<GenTaskDependencies['callFinished']>>()
+    const request = vi.fn(async () => new Response('{}'))
+    const preparing = Promise.withResolvers<undefined>()
+    const ready = Promise.withResolvers<undefined>()
+    const service = new GenTasksService({
+      ...deps, callFinished,
+      resolveRoute: async (...args) => ({ ...await deps.resolveRoute(...args), transport: { request } }),
+      async submit(_, route) {
+        route.beforeStart?.()
+        preparing.resolve(undefined)
+        await ready.promise
+        await route.transport.request('https://media.example.test/tasks', { method: 'POST' })
+        return { status: 'running', providerTaskId: 'remote' }
+      },
+    })
+    const { id } = service.create({ draft: { model }, origin, source: 'byok', idempotencyKey: 'preparing' })
+    await preparing.promise
+    await expect(service.cancel(id)).rejects.toThrow('HUA_TASK_STATE_CONFLICT')
+    ready.resolve(undefined)
+    await vi.waitFor(() => { expect(service.get(id)?.status).toBe('cancelled') })
+    expect(request).not.toHaveBeenCalled()
+    expect(callFinished).not.toHaveBeenCalled()
+    service.dispose()
   })
 
   it('does not record a task cancelled before provider submission', async () => {
@@ -2211,16 +2263,55 @@ describe('@hua/gen-tasks', () => {
     service.dispose()
   })
 
-  it('requires confirmation to retry a timed-out submission', async () => {
+  it.each([false, true])('超时结果仍未知，确认重试不能越过停止请求 stopped=%s', async stopped => {
     const { service, id } = await remote({}, { submit: () => new Promise<never>(() => {}) })
-    await expect(service.cancel(id)).rejects.toThrow('HUA_TASK_STATE_CONFLICT')
+    if (stopped) await expect(service.cancel(id)).rejects.toThrow('HUA_TASK_STATE_CONFLICT')
     await vi.advanceTimersByTimeAsync(100)
     expect(service.get(id)?.status).toBe('unknown')
     expect(() => service.retry(id)).toThrow('HUA_TASK_STATE_CONFLICT')
-    service.retry(id, { confirmUnknown: true })
+    if (stopped) expect(() => service.retry(id, { confirmUnknown: true })).toThrow('HUA_TASK_CANCELLED')
+    else service.retry(id, { confirmUnknown: true })
     await vi.advanceTimersByTimeAsync(0)
-    expect(service.get(id)?.attempt).toBe(2)
+    expect(service.get(id)?.attempt).toBe(stopped ? 1 : 2)
     service.dispose()
+  })
+
+  it.each(['queued', 'retry', 'fallback'] as const)('重启或换线前沿任务依赖检查已停止的间接上游 %s', async stage => {
+    const submit = vi.fn<GenTaskDependencies['submit']>()
+    const { service: initial, deps, media } = await fixture(submit)
+    initial.dispose()
+    const service = new GenTasksService({ ...deps, createToken: () => uuidv7() })
+    const input = { draft: { model }, origin, source: 'byok' as const }
+    const success = { status: 'succeeded', outputs: [{ mediaObjectId: media.id }] } as const
+    submit.mockResolvedValue(success)
+    const a = service.create({ ...input, idempotencyKey: 'a' })
+    await vi.waitFor(() => { expect(service.get(a.id)?.status).toBe('succeeded') })
+    const b = service.create({ ...input, idempotencyKey: 'b', upstreamTaskIds: [a.id] })
+    await vi.waitFor(() => { expect(service.get(b.id)?.status).toBe('succeeded') })
+    const pending = Promise.withResolvers<ProviderStart>()
+    if (stage === 'retry') submit.mockRejectedValueOnce(new GenerationError(
+      'rejected', 'HUA_GEN_PROVIDER_FAILED', { submissionRejected: true },
+    ))
+    if (stage === 'fallback') submit.mockReturnValueOnce(pending.promise)
+    const c = service.create({ ...input, idempotencyKey: 'c', upstreamTaskIds: [b.id] })
+    if (stage === 'retry') await vi.waitFor(() => { expect(service.get(c.id)?.status).toBe('failed') })
+    if (stage === 'fallback') await vi.waitFor(() => { expect(submit).toHaveBeenCalledTimes(3) })
+    const stop = service.cancel(a.id)
+    if (stage === 'queued') service.dispose()
+    await expect(stop).rejects.toThrow('HUA_TASK_STATE_CONFLICT')
+    if (stage === 'fallback') {
+      pending.reject(new RetryableSubmissionRejection('rejected'))
+      await vi.waitFor(() => { expect(service.get(c.id)?.status).toBe('cancelled') })
+    }
+    service.dispose()
+    const recovered = new GenTasksService(deps)
+    try {
+      if (stage === 'retry') expect(() => recovered.retry(c.id)).toThrow('HUA_TASK_CANCELLED')
+      else await vi.waitFor(() => { expect(recovered.get(c.id)?.status).toBe('cancelled') })
+      expect(recovered.get(a.id)?.status).toBe('succeeded')
+      expect(recovered.get(b.id)?.status).toBe('succeeded')
+      expect(submit).toHaveBeenCalledTimes(stage === 'queued' ? 2 : 3)
+    } finally { recovered.dispose() }
   })
 
   it('stops scheduled polls on disposal without recording a remote cancellation', async () => {

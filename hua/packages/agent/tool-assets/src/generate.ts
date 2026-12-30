@@ -14,7 +14,7 @@ import { quoteStillValid, taskQuote, type CostEstimate } from '@hua/generation'
 import type { AssetScope, ImageResultPolicy } from '@hua/story-assets'
 import type {} from '@hua/style-profiles'
 import { Big } from 'big.js'
-import { bindImage, imageRequest, priorImage, requestedVariant, reserveImage } from '@hua/story-assets'
+import { acceptedBatch, bindImage, imageRequest, priorImage, requestedVariant, reserveImage } from '@hua/story-assets'
 
 export const resultPolicy = {
   type: 'string', enum: ['primary', 'additional', 'candidate'],
@@ -69,7 +69,7 @@ function plan(ctx: Context, args: Args, exec: ToolExecution) {
       }
     }
     const prior = !redraw && asset.images.some(image => image.variantId === id)
-      ? '已有图片' : priorImage(ctx, variant, sessionId, exec.callId)
+      ? '已有图片' : priorImage(ctx, variant)
     if (prior) {
       skipped.push(`${ref}：${prior}`)
       return []
@@ -96,6 +96,9 @@ function changed() {
 }
 
 async function quote(ctx: Context, args: Args, exec: ToolExecution) {
+  if (exec.agent && acceptedBatch(ctx, exec.agent.session.id, exec.callId)) {
+    throw new ToolArgsError(['此调用已提交，请核对原任务。'])
+  }
   const input = plan(ctx, args, exec)
   const prices = await Promise.all(input.items.map(item => ctx.generation.quote(item.validated, input.source, exec.signal)))
   exec.signal.throwIfAborted()
@@ -117,6 +120,17 @@ async function quote(ctx: Context, args: Args, exec: ToolExecution) {
 
 type Quote = Awaited<ReturnType<typeof quote>>
 type Item = Quote['input']['items'][number]
+
+// 放置节点和提交前一项都会同步通知其他插件，下一项的输入可能已经变化。
+function stillPlanned(ctx: Context, args: Args, exec: ToolExecution, approved: Quote, item: Item) {
+  try {
+    const current = plan(ctx, { ...args, refs: [item.ref] }, exec)
+    return isDeepStrictEqual(current, { ...approved.input, items: [item], skipped: [] })
+  } catch (error) {
+    if (!(error instanceof ToolArgsError)) throw error
+    return false
+  }
+}
 
 function submit(ctx: Context, approved: Quote, item: Item, index: number, nodeId: TaskOrigin['nodeId']) {
   const { canvasId, sessionId, callId, source } = approved.input
@@ -240,8 +254,13 @@ export function registerGeneration(ctx: Context) {
         },
       })), { author: 'agent', sessionId, callId })
       const results = items.map((item, index) => {
+        exec.signal.throwIfAborted()
         const nodeId = created[`image-${index}`]
         if (!nodeId) throw changed()
+        if (!stillPlanned(ctx, args, exec, approved, item)) {
+          return { ref: item.ref, nodeId, status: 'failed', detail: '未提交，请核对资产和生成参数后重新报价' }
+        }
+        exec.signal.throwIfAborted()
         let task: GenTask
         try {
           task = submit(ctx, approved, item, index, nodeId)

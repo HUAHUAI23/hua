@@ -603,6 +603,23 @@ it('cancels queued members before active tasks can release their successors', as
   })
 })
 
+it('组成员停止后立即释放排队后继，重载后保留迟到成功并派发独立分支', async () => {
+  const { ctx, plugin, task, id, succeed, submitted, runGroup } = await setupGroup(
+    ['A', 'B', 'C', 'D'], [['A', 'B'], ['B', 'C']], 1,
+  )
+  const run = runGroup()
+  const state = (label: string) => ctx.flows.status(run.id).nodes.find(node => node.nodeId === id(label))?.status
+  ctx.emit('hua/task/cancel-requested', task('A'))
+  expect(['A', 'B', 'C', 'D'].map(state)).toEqual(['running', 'cancelled', 'cancelled', 'queued'])
+  await plugin.dispose()
+  succeed('A')
+  await ctx.plugin(flows, { groupConcurrency: 1 })
+  expect(submitted()).toEqual(['A', 'D'])
+  succeed('D')
+  expect(['A', 'B', 'C', 'D'].map(state)).toEqual(['succeeded', 'cancelled', 'cancelled', 'succeeded'])
+  expect(ctx.flows.status(run.id).status).toBe('cancelled')
+})
+
 it('resumes waiting members after reload using the accepted graph despite canvas edits', async () => {
   const { ctx, canvasId, plugin, succeed, submitted, runGroup } = await setupGroup(['A', 'B'], [['A', 'B']])
   const run = runGroup()
@@ -840,6 +857,25 @@ it.each(['derive', 'import'] as const)('fails a continuation on %s error and ski
   })
   expect(submitted()).toEqual(['A'])
   expect(JSON.stringify(events)).not.toContain(error.message)
+})
+
+it('stops a downstream shot still deriving its input when its completed root is cancelled', async () => {
+  const { ctx, canvasId, id, derive, importStream, submitted, succeed } = await shots()
+  const tail = Promise.withResolvers<{ bytes: Buffer }>()
+  derive.mockReturnValue(tail.promise)
+  const first = ctx.flows.run(canvasId, { nodeId: id('A') }, origin)
+  succeed('A')
+  const next = ctx.flows.run(canvasId, { nodeId: id('B') }, origin)
+  ctx.on('hua/canvas/run-cancel-requested', (view, related) => {
+    if (view.id === first.id) related.add(next.id)
+  })
+  await ctx.flows.cancel(first.id)
+  expect(derive.mock.calls[0]?.[2]?.aborted).toBe(true)
+  tail.resolve({ bytes: Buffer.from('late') })
+  await tail.promise
+  expect(ctx.flows.status(next.id).status).toBe('cancelled')
+  expect(importStream).not.toHaveBeenCalled()
+  expect(submitted()).toEqual(['A'])
 })
 
 it('cancels a pending tail frame and ignores a late result before task creation', async () => {

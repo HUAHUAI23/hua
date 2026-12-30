@@ -1,10 +1,11 @@
 import { ReadableStream } from 'node:stream/web'
+import { isDeepStrictEqual } from 'node:util'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import { CANVAS_UPLOAD_PATH } from './types.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { Remote, TypertRemoteService, type RemoteStream } from '@deepseek-ai/dsh-typert-protocol'
-import { COLLAGE_LAYOUTS, CanvasError, type CanvasAnnotateImageInput, type CanvasCollageInput, type CanvasCollageResult, type CanvasCropImageInput, type CanvasCropImageResult, type CanvasOrigin } from '@hua/canvas'
+import { COLLAGE_LAYOUTS, CanvasError, collectGroupMemberIds, type CanvasAnnotateImageInput, type CanvasCollageInput, type CanvasCollageResult, type CanvasCropImageInput, type CanvasCropImageResult, type CanvasOrigin } from '@hua/canvas'
 import type {} from '@hua/canvas-yjs'
 import { listVisionChatModels } from '@hua/connections'
 import {
@@ -18,13 +19,13 @@ import {
   SelectedOutputSchema,
   type NodePatch,
 } from '@hua/contracts'
-import { FlowError, resolveNodeQuoteInput, resolveNodeTaskInput, validatePlanReferences, type FlowErrorCode, type FlowRunId, type FlowRunView, type NodeRunState } from '@hua/flows'
+import { FlowError, resolveNodeQuoteInput, resolveNodeTaskInput, validatePlanReferences, type FlowErrorCode, type FlowRunId, type FlowRunView, type Flows, type NodeRunState } from '@hua/flows'
 import { GenTaskError, type GenTask } from '@hua/gen-tasks'
 import { GenerationError } from '@hua/generation'
 import type { CanvasId, GenTaskId, NodeId } from '@hua/ids'
 import { MediaError } from '@hua/media-store'
 import { z } from 'zod'
-import { collectDownstreamRunnablePlan, limitDownstreamPlan } from './continuation.ts'
+import { collectDownstreamRunnablePlan, limitDownstreamPlan, type DownstreamRunnablePlan } from './continuation.ts'
 import { reconcileModelParams, validateModelParams } from './model-params.ts'
 import { canConvertCanvasGroupMode } from './sections.ts'
 import { videoInputOperations } from './video-input.ts'
@@ -309,6 +310,16 @@ const VideoInputChangeSchema = z.discriminatedUnion('kind', [
 
 const GroupKindSchema = z.enum(['flow_group', 'node_group'])
 
+function activePersonRun(flows: Flows, canvasId: CanvasId, target: { nodeId: NodeId } | { groupId: NodeId; members: ReadonlySet<NodeId> }) {
+  const run = flows.activeRuns(canvasId).find(run => {
+    if (run.origin.author !== 'person') return false
+    if ('nodeId' in target) return 'nodeId' in run.target && run.target.nodeId === target.nodeId
+    return 'groupId' in run.target && run.target.groupId === target.groupId
+      && run.nodes.length === target.members.size && run.nodes.every(node => target.members.has(node.nodeId))
+  })
+  return run && { id: run.id, createdAt: run.createdAt }
+}
+
 /** The Client cannot choose the initiator, connection source or result URLs. */
 export class CanvasImages extends TypertRemoteService {
   static inject = ['remoteAccess', 'typert', 'typertGateway', 'canvas', 'generation', 'connections', 'genTasks', 'mediaStore']
@@ -316,14 +327,29 @@ export class CanvasImages extends TypertRemoteService {
   private readonly recoveryErrors = new Map<GenTaskId, DownloadRecoveryError>()
   private readonly settledFlowTasks = new Set<GenTaskId>()
   private readonly recoverySubscribers = new Map<CanvasId, Set<(update: CanvasNodeRunStateUpdate) => void>>()
-  private readonly downstreamWatchers = new Set<() => void>()
+  private readonly downstreamWatchers = new Set<{
+    canvasId: CanvasId
+    nodeId: NodeId
+    plan: DownstreamRunnablePlan
+    first: CanvasFlowRunHandle
+    runs: ReadonlySet<FlowRunId>
+    active: ReadonlyMap<NodeId, FlowRunId>
+    stop: () => void
+  }>()
 
   constructor(ctx: Context) {
     super(ctx, 'canvasImagesRemote', { namespace: 'canvasImages' })
     this.ctx.effect(() => () => {
-      for (const dispose of this.downstreamWatchers) dispose()
+      for (const watcher of this.downstreamWatchers) watcher.stop()
       this.downstreamWatchers.clear()
     }, 'canvas downstream rerun watchers')
+    this.ctx.on('hua/canvas/run-cancel-requested', ({ id }, related) => {
+      for (const watcher of this.downstreamWatchers) {
+        if (!watcher.runs.has(id)) continue
+        for (const runId of watcher.active.values()) related.add(runId)
+        watcher.stop()
+      }
+    })
     this.ctx.on('hua/canvas/run-state', (view: FlowRunView) => {
       for (const member of view.nodes) {
         if (!member.genTaskId) continue
@@ -672,6 +698,11 @@ export class CanvasImages extends TypertRemoteService {
     }
     const flows = this.ctx.get('flows')
     if (!flows) throw new CanvasError('Canvas flows service is unavailable', 'HUA_CANVAS_OP_INVALID')
+    const active = activePersonRun(flows, canvasId, { nodeId })
+    if (active && node && 'mediaView' in node.data && node.data.model) {
+      this.ctx.connections.resolveSource(node.data.nodeType === 'image_generation' ? 'image' : 'video', node.data.model)
+      return active
+    }
     const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
     const run = flows.run(canvasId, { nodeId }, origin)
     return { id: run.id, createdAt: run.createdAt }
@@ -711,14 +742,23 @@ export class CanvasImages extends TypertRemoteService {
     const flows = this.ctx.get('flows')
     if (!flows) throw new CanvasError('Canvas flows service is unavailable', 'HUA_CANVAS_OP_INVALID')
     const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
+    for (const watcher of this.downstreamWatchers) {
+      if (watcher.canvasId !== canvasId || watcher.nodeId !== nodeId) continue
+      if (!isDeepStrictEqual(watcher.plan, plan)) throw new FlowError('HUA_FLOW_TARGET_INVALID')
+      return watcher.first
+    }
+    const active = activePersonRun(flows, canvasId, { nodeId })
+    if (active && plan.order.length > 1) throw new FlowError('HUA_FLOW_TARGET_INVALID')
+    if (active) return active
     const firstRun = flows.run(canvasId, { nodeId }, origin)
     if (plan.order.length <= 1) {
       return { id: firstRun.id, createdAt: firstRun.createdAt }
     }
 
+    const runs = new Set([firstRun.id])
     const activeRuns = new Map<NodeId, FlowRunId>([[nodeId, firstRun.id]])
     const remaining = new Set<NodeId>(plan.order.slice(1))
-    const succeeded = new Set<NodeId>()
+    const succeeded = new Map<NodeId, FlowRunId>()
     const blocked = new Set<NodeId>()
     let disposed = false
 
@@ -745,7 +785,7 @@ export class CanvasImages extends TypertRemoteService {
       let progressed = true
       while (progressed) {
         progressed = false
-        for (const candidate of Array.from(remaining)) {
+        for (const candidate of remaining) {
           const preds = plan.predecessors.get(candidate) ?? []
           if (preds.some(pred => blocked.has(pred))) {
             remaining.delete(candidate)
@@ -753,10 +793,12 @@ export class CanvasImages extends TypertRemoteService {
             progressed = true
             continue
           }
-          if (!preds.every(pred => succeeded.has(pred))) continue
+          const predecessorRuns = preds.map(pred => succeeded.get(pred))
+          if (!predecessorRuns.every(id => id !== undefined)) continue
           remaining.delete(candidate)
           try {
-            const nextRun = flows.run(canvasId, { nodeId: candidate }, origin)
+            const nextRun = flows.run(canvasId, { nodeId: candidate, predecessorRuns }, origin)
+            runs.add(nextRun.id)
             activeRuns.set(candidate, nextRun.id)
           } catch (_runError) {
             // Stop dependents of a downstream node that could not be started while letting independent branches continue.
@@ -780,7 +822,7 @@ export class CanvasImages extends TypertRemoteService {
         activeRuns.delete(member.nodeId)
         updated = true
         if (member.status === 'succeeded') {
-          succeeded.add(member.nodeId)
+          succeeded.set(member.nodeId, member.runId)
         } else {
           markBlocked(member.nodeId)
         }
@@ -791,17 +833,23 @@ export class CanvasImages extends TypertRemoteService {
     cleanup = () => {
       if (disposed) return
       disposed = true
+      remaining.clear()
       disposeListener()
-      this.downstreamWatchers.delete(cleanup)
+      this.downstreamWatchers.delete(watcher)
     }
-    this.downstreamWatchers.add(cleanup)
+    const watcher = {
+      canvasId, nodeId, plan, first: { id: firstRun.id, createdAt: firstRun.createdAt },
+      runs, active: activeRuns,
+      stop: cleanup,
+    }
+    this.downstreamWatchers.add(watcher)
 
     // Handle synchronous settlement of the initial run if it already completed before listener registration.
     const initialState = flows.nodeState(canvasId, nodeId)
     if (initialState && initialState.runId === firstRun.id && initialState.status !== 'running' && initialState.status !== 'queued') {
       activeRuns.delete(nodeId)
       if (initialState.status === 'succeeded') {
-        succeeded.add(nodeId)
+        succeeded.set(nodeId, firstRun.id)
       } else {
         markBlocked(nodeId)
       }
@@ -821,6 +869,15 @@ export class CanvasImages extends TypertRemoteService {
     if (!flows) throw new CanvasError('Canvas flows service is unavailable', 'HUA_CANVAS_OP_INVALID')
     const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
     const memberIds = z.array(NodeIdSchema).min(1).optional().parse(request.memberIds)
+    const { nodes } = this.ctx.canvas.read(canvasId)
+    const group = new Set(collectGroupMemberIds(nodes, groupId))
+    const generators = nodes.filter(node => group.has(node.id) && 'mediaView' in node.data)
+    const members = new Set(memberIds ?? generators.map(node => node.id))
+    if (memberIds && (members.size !== memberIds.length || generators.filter(node => members.has(node.id)).length !== members.size)) {
+      throw new FlowError('HUA_FLOW_TARGET_INVALID')
+    }
+    const active = activePersonRun(flows, canvasId, { groupId, members })
+    if (active) return active
     const run = flows.run(canvasId, memberIds ? { groupId, memberIds } : { groupId }, origin)
     return { id: run.id, createdAt: run.createdAt }
   }

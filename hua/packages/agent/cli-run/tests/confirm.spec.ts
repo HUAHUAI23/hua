@@ -32,6 +32,15 @@ it('同时到达的请求依次提问，已取消的不再提问', async () => {
   expect(shown).not.toContain('第二项')
 })
 
+it('终端同意回调晚于停止信号时取消本次生成', async () => {
+  const stop = new AbortController()
+  internals.ask = async () => {
+    stop.abort()
+    return 'y'
+  }
+  await expect(createConfirm()([], '提交生成？', stop.signal)).resolves.toBe('cancelled')
+})
+
 it('终端出错时视为取消，不影响下一个问题', async () => {
   internals.ask = vi.fn().mockRejectedValueOnce(new Error('EIO')).mockResolvedValueOnce('y')
   const confirm = createConfirm()
